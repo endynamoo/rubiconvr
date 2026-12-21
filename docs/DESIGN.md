@@ -26,9 +26,11 @@ stable beats one that is ambitious and half-tested.
 | Head camera | First person from the AC's head; head tracking (rotation and position) on top of the game's camera; room scale: leaning and stepping move the view within limits |
 | Culling | The AC's head, camera unit and anything that sits in front of the eyes hidden from the view only (shadows and reflections keep them) |
 | Motion controls | **A v1 priority** (section 5c): the controllers drive the AC (move, boost, fire each arm, lock-on), through OpenXR actions sent straight to the game's input, not a fake gamepad. A real gamepad keeps working |
-| Aim | The game's own aim and lock-on stay; the head looks freely within the camera's frame. Aiming with the hands is decided in section 5c once the research shows how the game aims |
+| VR body and physical play | **The few physical systems** (section 5e): the AC's arms follow your hands (VRIK), weapons in **holsters** you reach for, **physical hand-to-hand melee** in place of the flat game's boost kick, and **aim-cone targeting**: lock-on picks targets within a radius of where your weapon points. "That's about as crazy as I want to get with converting things" (the owner, 2026-12-21) |
+| Aim | The game's own aim and lock-on stay underneath; aim-cone targeting (5e) chooses what they lock onto from where your weapon points. The head looks freely within the camera's frame |
 | HUD | The game's HUD drawn on one flat quad in front of the player (Genkō's lesson: one flat quad, sized from the headset's resolution) |
-| Menus, garage, briefings, cutscenes | On a large flat screen in the headset; cutscenes in stereo where the camera allows, a screen otherwise |
+| Menus, garage, briefings, cutscenes | A **theater screen**: everything that isn't flying and fighting stays the game's own, on a large flat screen in the headset; cutscenes in stereo where the camera allows, the screen otherwise |
+| Rendering | Native stereo (5b) with **AMD FSR per eye** (section 5d): FSR 4's ML upscaler on RX 9000 cards, FSR 3.1 (MIT) everywhere else |
 | Comfort | Vignette on boosts and fast turns (on by default, adjustable); a recentre; seated or standing calibration |
 | Launcher | Install, update, uninstall, a VR or flat start, the game folder check, offline only (refuses to start with EAC) |
 | Releases | Built on GitHub Actions from the repo, as Genkō's are since 2026-12-21 |
@@ -37,7 +39,9 @@ stable beats one that is ambitious and half-tested.
 - A modelled cockpit (the game has none: a Nexus commenter on the first-person camera mod notes there is no
   cockpit model). The owner, 2026-12-21: a cockpit "will likely need to be another team forking this"; the
   README invites one.
-- Hand-held weapon models.
+- Hand-held weapon models (the AC's own weapons are on its arms; the VR body (5e) moves those).
+- Any other conversion beyond 5e: the owner's line is VRIK bodies, holsters, physical melee and aim-cone
+  targeting; everything else stays the game's own, on the theater screen.
 - Online play of any kind, PvP, or anything touching EAC.
 - New missions, balance changes, or the AC's parts.
 
@@ -161,6 +165,48 @@ The owner, 2026-12-21: "motion controls are first". The design, to be made concr
 - **Comfort:** smooth or snap turning, as in Genkō's COMFORT.md.
 - **A gamepad still works** throughout, for players who prefer it.
 
+## 5d. AMD FSR per eye (the owner, 2026-12-21: "AMD neural rendering … whichever one can fit an MIT license")
+
+Checked against the licence file in AMD's FidelityFX SDK repository (v2.4.0, 2026-10-28):
+
+| | FSR 3.1 | FSR 4 ("Redstone": ML upscaling 4.1.2, ML frame generation, ray regeneration) |
+|---|---|---|
+| Neural | No (hand-written temporal upscaler) | Yes |
+| Licence | **MIT, full source** (FidelityFX SDK 1.1.x) | **AMD's binary licence**: prebuilt signed DLLs, redistributable in binary form with AMD's notice, no reverse engineering. Only the SDK's samples and listed files are MIT |
+| GPUs | Any | AMD RX 9000 (RDNA 4) |
+| How it ships | Compiled into `rubiconvr.asi` | AMD's DLLs bundled in the release zip (not in the repo), listed under "Bundled binary" in THIRD_PARTY_NOTICES.md with AMD's notice, called through the MIT API headers |
+
+**The plan:** FSR 4 ML upscaling on RX 9000 cards, FSR 3.1 on every other GPU; the launcher picks by GPU and
+the player can override. Our code stays MIT; AMD's DLLs carry their own licence beside it.
+
+**What it needs from the game:** a temporal upscaler takes the scene's **depth and motion vectors** and
+jitters the projection. The owner's earlier project only managed spatial FSR because it never found motion
+vectors; AC6 has its own TAA, so it makes them internally. Finding them is research for **M2**, done with
+native stereo, since each eye needs its own history anyway (5b item 2). FSR runs per eye at the headset's
+per-eye size. Frame generation (FSR 4's ML frame generation) is not planned: generated frames in VR need
+care with head motion, and the headset's own rate is met by rendering, never by lowering it.
+
+## 5e. The physical systems: VR bodies, holsters, melee and aim-cone targeting
+
+The owner, 2026-12-21: "set up VRIK bodies for the mechs, and then have holsters for the weapons and any
+other physical weapons, and then have physical hand-to-hand to replace that jump kick that the game has for
+flat screen players, so that VR players have some sort of melee. And I think that's about as crazy as I want
+to get with converting things. … And then we can implement the auto targeting to work with the radius of
+where you aim your weapon. But I think as we play the game, it'll kind of show us how we need to actually
+build these mechanics."
+
+So these four are built **from play**: each starts as the simplest version that can be tried in the headset,
+and the play decides what it becomes. Genkō's pieces (MIT, same author) are the starting points.
+
+| System | First version | From Genkō | Research it needs |
+|---|---|---|---|
+| **VRIK body** | The AC's arms (and a little torso lean) follow the player's hands by inverse kinematics, so the arms in view are the player's; the head camera stays where 5b/M3 put it | The arm IK and body-follow work (`docs/` on native arms, spine, posture) | The AC's skeleton: where its bones are posed each frame and where a pose can be set before rendering (PRIOR-WORK.md lists the Havok skeleton's load sites as a start). Data writes, never code patches inside the exe (Arxan) |
+| **Holsters** | Reach to a spot on the body (shoulder, hip, back) and grip to bring that weapon to hand: arm and shoulder weapons, and any other physical weapon | The weapon system's holster and back slots (`WeaponObjects.h`, `BackSlot.h`) | Which of the game's weapon-select and bay actions can be driven directly (research item 7) |
+| **Physical melee** | A real punch or strike with the hand does the AC's melee in place of the flat game's boost kick: speed and direction from the hand, the game's own melee action underneath | The physical-hit work (speed thresholds, the swing classifier) | The game's kick/melee action and how to trigger it at a chosen moment; what a melee arm weapon (a blade) does when swung |
+| **Aim-cone targeting** | Lock-on picks the target nearest to where the weapon hand points, within a cone (a radius around the aim), instead of the camera's centre | The aim and assist ideas from the bow and kunai | How the game's Target Assist chooses its target, and whether the choice can be steered |
+
+Each one keeps a button fallback, and none of them runs until it feels right in the headset.
+
 ## 6. Milestones (each tested in the headset before the next)
 
 | M | Goal | Done when |
@@ -170,7 +216,7 @@ The owner, 2026-12-21: "motion controls are first". The design, to be made concr
 | M2 | Native stereo first person | Both eyes rendered each frame from the AC's head (section 5b), each with its own camera and projection; no head tracking yet |
 | M3 | Head tracking and room scale | Looking and leaning move the view; recentre works |
 | M4 | Culling and the HUD quad | No head geometry in the view; the HUD readable on one flat quad |
-| M5 | Motion controls (5c) | M5a: the whole game playable on the controllers' buttons; M5b: the physical aims and gestures that test well |
+| M5 | Motion controls (5c) and the physical systems (5e) | M5a: the whole game playable on the controllers' buttons; M5b: aim-cone targeting; M5c: holsters and physical melee; M5d: the VRIK body. Each built from play, in the order play asks for |
 | M6 | Menus, garage, cutscenes, comfort | Every screen of the game usable, with the controllers' laser or buttons; vignette on boosts |
 | M7 | First public release | The whole campaign played through once in VR, a clean install, a release from CI |
 
@@ -181,6 +227,11 @@ The README keeps one line of status and a short known-issues list from M0 on.
 - **Native stereo's cost and its shared state.** A second render per frame doubles the GPU work, and every
   piece of state the two renders share is a possible flicker or ghost (section 5b). The list is known from
   Genkō; each item is checked before M2 is called done.
+- **The VR body touches the game's animation.** Posing the AC's arms means writing bone data each frame
+  before render; if the game rewrites it afterwards, or if the right place to write is inside Arxan's
+  reach, the first version may be arms drawn by the mod over the game's (Genkō's gadget-mesh approach).
+- **FSR needs motion vectors.** If AC6's TAA inputs can't be found, FSR stays spatial (RCAS sharpening only)
+  until they are.
 - **Speed and motion sickness.** AC6 is fast (boosts, quick turns, assault boost). The vignette and the
   recentre matter more than in Genkō; first person may need a comfort option to sit further back.
 - **No cockpit.** First person from the head with nothing around the player can feel floaty. v1 accepts it;

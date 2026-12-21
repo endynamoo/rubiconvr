@@ -12,8 +12,12 @@ yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 - The whole game in a PC VR headset (OpenXR): missions, the garage, menus, briefings and cutscenes.
 - A head camera from the AC's head, with your own head tracking and room scale on top.
 - The AC's own head hidden from your view, so nothing blocks it.
-- The HUD on one flat panel, menus on a large screen, and comfort options for the game's speed.
+- The HUD on one flat panel, and comfort options for the game's speed.
 - **Motion controls**, a priority for the first release: your hands drive the AC. A gamepad still works.
+- **A VR body for your AC:** its arms follow your hands. Weapons in holsters you reach for, real
+  hand-to-hand melee in place of the boost kick, and lock-on that picks targets around where you aim.
+- **Everything else stays the game's own,** on a theater screen: menus, the garage, briefings and cutscenes.
+- **Sharp at the headset's rate:** native stereo with AMD FSR per eye (FSR 4's ML upscaling on RX 9000 cards).
 - No cockpit: the game has no cockpit model, and building one is a project of its own. If your team wants
   to take that on, fork this repo; we'd be glad to link to it.
 
