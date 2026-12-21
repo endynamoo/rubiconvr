@@ -1,5 +1,6 @@
 // Adapted from Genkō: Fallen Tsushima (endynamoo/tsushimavr, MIT, same author),
-// src/loader/AsiMain.cpp at commit 088f0ed6b. M0: the log and the start-up watch only; no hooks.
+// src/loader/AsiMain.cpp at commit 088f0ed6b. M0: the log and the start-up watch; M1: the VR screen
+// (xr/XrScreen.h: DXGI hooks in dxgi.dll, never in the game's exe, and the OpenXR thread).
 #include <windows.h>
 
 #include <string>
@@ -9,6 +10,7 @@
 #include "common/LogFormat.h"
 #include "mod_version.h"
 #include "platform/StartupWatch.h"
+#include "xr/XrScreen.h"
 
 namespace {
 
@@ -45,10 +47,12 @@ DWORD WINAPI MainThread(LPVOID) {
             RUBICONVR_COMMIT[0] ? RUBICONVR_COMMIT : "unknown");
     LogHost();
     // A start that goes quiet before the headset shows the game: one report of the threads, the
-    // loader lock and the hooks' freezes. Read only; before any hook. Nothing calls MarkShown yet
-    // (M0), so one report after 10 quiet seconds is expected until the watch gives up.
+    // loader lock and the hooks' freezes. Read only; before any hook. The XR thread calls MarkShown
+    // at the game's first image in the headset (with the VR screen off, the watch gives up later).
     rv::startupwatch::Start();
-    rv::Log("loader: M0 skeleton, nothing else to start");
+    // M1: the game's image on a flat screen in the headset, unless rubiconvr_flat.txt is next to
+    // the game's exe. Before the game makes its swap chain (the launcher loads us suspended).
+    rv::xrscreen::Start();
     return 0;
 }
 
