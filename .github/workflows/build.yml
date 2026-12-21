@@ -1,0 +1,76 @@
+# Adapted from Genkō: Fallen Tsushima (endynamoo/tsushimavr, MIT, same author),
+# .github/workflows/build.yml at commit 088f0ed6b, made simple: no release packaging yet (M6).
+# Builds every pull request and every push to main on GitHub's Windows machines from a clean copy
+# of the commit, runs every self-test and the log format check, and keeps the mod and the logs
+# as build artifacts for 14 days.
+name: Build and test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configure
+        shell: powershell
+        run: |
+          cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'configure failed' }
+
+      - name: Build
+        shell: powershell
+        env:
+          MSBUILDDISABLENODEREUSE: "1"
+        run: |
+          cmake --build build --config Release -- -m
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+
+      - name: Self-tests
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_selftests.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'a self-test failed' }
+
+      - name: Log formats
+        shell: powershell
+        env:
+          MSBUILDDISABLENODEREUSE: "1"
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\check_formats.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'a log format does not match its arguments' }
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs
+          path: |
+            build/selftests/*.log
+            build/selftests/*.log.err
+            build-analyze/analyze.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Keep the mod
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rubiconvr
+          path: build/bin/rubiconvr.asi
+          if-no-files-found: error
+          retention-days: 14

@@ -4,7 +4,8 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
-**Status: design.** Nothing to download yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
+**Status: M0, the skeleton: the mod builds and logs; nothing in the game yet.** Nothing to download
+yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## What it will be
 
@@ -28,6 +29,20 @@ VR start.
 What we learned making [Genkō: Fallen Tsushima](https://github.com/endynamoo/tsushimavr), a VR total
 conversion for another PC game: its OpenXR and DirectX 12 plumbing, launcher, CI and self-tests carry over
 (MIT, credited in each file they come from).
+
+## Building
+
+Visual Studio 2026 (C++ desktop) and CMake 3.25 or later:
+
+```
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+cmake --build build --config Release -- -m
+powershell -File tools\run_selftests.ps1
+powershell -File tools\check_formats.ps1
+```
+
+`build\bin\rubiconvr.asi` is the mod; loaded into the game, it writes `rubiconvr.log` next to the
+game's executable. Third-party code is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Licence
 
