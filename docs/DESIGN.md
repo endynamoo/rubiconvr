@@ -21,7 +21,7 @@ stable beats one that is ambitious and half-tested.
 ### In v1
 | Part | What the player gets |
 |---|---|
-| Stereo view | Both eyes, the headset's own rate, never capped below it |
+| Stereo view | **Native stereo from the start** (section 5b): both eyes rendered from the same moment each frame, at the headset's own rate, never capped below it |
 | Head camera | First person from the AC's head; head tracking (rotation and position) on top of the game's camera; room scale: leaning and stepping move the view within limits |
 | Culling | The AC's head, camera unit and anything that sits in front of the eyes hidden from the view only (shadows and reflections keep them) |
 | Aim | Aiming stays the game's (the right stick and lock-on); the head looks freely within the camera's frame, so the game plays as designed |
@@ -58,7 +58,7 @@ Copied with credit (both MIT), adapted, never linked across repos:
 | Piece | Genkō source | Note |
 |---|---|---|
 | OpenXR session, swapchains, frame loop, layers | `src/xr/` | AC6 is DirectX 12 too [to verify], the same path |
-| Stereo: alternate eye rendering first | `docs/NATIVE-STEREO.md` | Genkō shipped AER first and native stereo later; same order here |
+| Native stereo: the second render and its per-eye state | `docs/NATIVE-STEREO.md` (Part B, B8-B12) | Genkō shipped alternate-eye rendering first and spent weeks making native stereo right; here it is the plan from day one (section 5b) |
 | Frame pacing at the headset's rate | `docs/XR-ENDFRAME-STALL.md` | Never lower the headset's frame rate; fewer layers keep xrEndFrame fast |
 | One flat HUD quad | `docs/VR-UI-SINGLE-QUAD.md`, `docs/VR-UI-WINDOW.md` | Not two curved quads |
 | Eye/camera anchor, room scale | `docs/EYE-ANCHOR.md`, `docs/CAMERA-ANCHOR.md` | The head camera's model |
@@ -89,13 +89,62 @@ To find, each written into `docs/RE-NOTES.md` with how it was found:
 5. What to cull: the draws of the AC's own head and camera unit in first person.
 6. Loading screens, menus and cutscenes: how to tell them apart from play (for the screen vs the view).
 
+## 5b. Native stereo from the start (the owner, 2026-12-21)
+
+"I want native stereo off the bat. The game is only going to have one camera so we will need to add another
+and then hook it up to both eyes." No alternate-eye rendering (one eye per game frame) as the shipped mode:
+both eyes come from the same game moment, every frame, each with the game's full renderer.
+
+### The second camera
+
+The game renders one view per frame from one camera. Two ways to get a second, decided by the research
+(section 5, items 2 and 3):
+
+| Way | How | Trade-off |
+|---|---|---|
+| **A. A second view in the same frame** | If the engine already renders more than one view in a frame (reflections, shadow views, a picture-in-picture or menu preview), add one more view for the right eye with its own camera and target | Cheapest on the CPU, but only where the engine supports extra views |
+| **B. The render half of the frame, run twice** | Genkō's way (NATIVE-STEREO.md Part B): after the frame's render, run the render half again with the game's clock held and the camera set for the other eye | Works with any engine; a second full render (roughly double the GPU, plus CPU) |
+
+Either way: one game tick per pair of eyes, at the headset's rate.
+
+### What two renders share, and must not (Genkō's list, B8 to B12)
+
+Rendering twice is the easy part; the work is everything the second render would otherwise take from the
+first. Each item gets a check in the log and a self-test where its logic is pure:
+
+1. **Per-eye camera and projection**: each eye its own view matrix and an **off-axis** frustum (not one wide
+   symmetric frustum for both), at the headset's per-eye size.
+2. **Temporal history**: TAA/upscaler history, motion vectors, and any pass that blends with the last frame
+   (volumetric fog, shadow masks, screen effects) need **one history per eye**, or the right eye ghosts the
+   left's image.
+3. **Buffers the CPU writes each frame** (instance streams, light and shadow buffers, view constants): the
+   second render must not overwrite them before the GPU has drawn the first: its own copies, or a wait for
+   the first eye's fence.
+4. **Shadows**: the sun's cascades fit to the camera flicker if each eye fits its own; fit them **once per
+   pair** (to both eyes) and reuse them.
+5. **Culling and occlusion**: per eye (each eye's frustum, its own depth), or objects pop at the edges of the
+   right eye.
+6. **Things built from the camera's position**: the sky's sun and moon, fog rays, particle lighting, object
+   fades: each needs the eye's own origin.
+7. **Skinning and animation ready**: the second render waits for (or skips on) the frame's skinning.
+8. **Pacing and keying**: one tick per pair at the headset's rate; each image keyed to its eye by the frame's
+   id, not by the order of presents.
+9. **No silent fall-back** (B8): if the second render can't run, the log and the launcher say so. A plain
+   alternate-eye mode exists only as a developer switch for comparison, never as a quiet substitute.
+
+### Cost
+
+Native stereo roughly doubles the GPU's rendering work. The headset's frame rate is never lowered to pay for
+it: render size and the upscaler (FSR per eye, as in Genkō) carry the cost, and the launcher picks them for
+the GPU.
+
 ## 6. Milestones (each tested in the headset before the next)
 
 | M | Goal | Done when |
 |---|---|---|
 | M0 | Repo, CI, launcher skeleton, the offline check | CI builds; the launcher refuses with EAC; the DLL loads and logs |
 | M1 | The game on a flat screen in the headset | Menus and play visible on a screen in VR at the headset's rate |
-| M2 | Stereo first person (AER) | Both eyes from the AC's head, the game's camera, no head tracking yet |
+| M2 | Native stereo first person | Both eyes rendered each frame from the AC's head (section 5b), each with its own camera and projection; no head tracking yet |
 | M3 | Head tracking and room scale | Looking and leaning move the view; recentre works |
 | M4 | Culling and the HUD quad | No head geometry in the view; the HUD readable on one flat quad |
 | M5 | Menus, garage, cutscenes, comfort | Every screen of the game usable; vignette on boosts |
@@ -105,6 +154,9 @@ The README keeps one line of status and a short known-issues list from M0 on.
 
 ## 7. Risks
 
+- **Native stereo's cost and its shared state.** A second render per frame doubles the GPU work, and every
+  piece of state the two renders share is a possible flicker or ghost (section 5b). The list is known from
+  Genkō; each item is checked before M2 is called done.
 - **Speed and motion sickness.** AC6 is fast (boosts, quick turns, assault boost). The vignette and the
   recentre matter more than in Genkō; first person may need a comfort option to sit further back.
 - **No cockpit.** First person from the head with nothing around the player can feel floaty. v1 accepts it;
