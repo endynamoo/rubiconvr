@@ -1,0 +1,37 @@
+// Adapted from Genkō: Fallen Tsushima (endynamoo/tsushimavr, MIT, same author),
+// src/loader/Mod.rc at commit 088f0ed6b.
+// Who made the mod and what it is, shown in rubiconvr.asi's Properties > Details. Antivirus
+// heuristics distrust DLLs without it. mod_version.h is written by CMakeLists.txt into the build's
+// generated folder; it holds RUBICONVR_VERSION and RUBICONVR_RC_VERSION.
+#include <winver.h>
+#include "mod_version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION RUBICONVR_RC_VERSION
+PRODUCTVERSION RUBICONVR_RC_VERSION
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "endynamoo"
+            VALUE "FileDescription", "Rubicon Eyes VR mod"
+            VALUE "FileVersion", RUBICONVR_VERSION
+            VALUE "InternalName", "rubiconvr"
+            VALUE "LegalCopyright", "MIT License, endynamoo and contributors"
+            VALUE "OriginalFilename", "rubiconvr.asi"
+            VALUE "ProductName", "Rubicon Eyes (RubiconVR)"
+            VALUE "ProductVersion", RUBICONVR_VERSION
+            VALUE "Comments", "Open source: https://github.com/endynamoo/rubiconvr"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

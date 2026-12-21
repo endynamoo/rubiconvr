@@ -1,0 +1,47 @@
+# Build trees
+build/
+build-analyze/
+out/
+bin/
+obj/
+
+# Visual Studio
+.vs/
+*.vcxproj
+*.vcxproj.filters
+*.sln
+*.slnx
+*.user
+
+# Logs, dumps and captures (never in the repo)
+*.log
+*.log.err
+*.dmp
+*.rdc
+*.cap
+captures/
+scan*.txt
+
+# Game files and assets: never in the repo (AGENTS.md)
+*.bin
+*.dcx
+*.bdt
+*.bhd
+*.sl2
+*.dds
+*.obj
+*.fbx
+*.glb
+*.gltf
+
+# Local tools and notes
+_refs/
+.claude/
+
+# OS
+Thumbs.db
+desktop.ini
+
+# Python caches
+__pycache__/
+*.pyc
