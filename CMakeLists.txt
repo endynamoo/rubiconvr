@@ -74,6 +74,9 @@ add_library(rubiconvr SHARED
     src/loader/Mod.rc
     src/common/Log.cpp
     src/platform/StartupWatch.cpp
+    src/render/FrameCopy.cpp
+    src/render/PresentHook.cpp
+    src/xr/XrScreen.cpp
     ${RV_SAFETYHOOK_SOURCES}
 )
 
@@ -99,7 +102,32 @@ target_compile_options(rubiconvr PRIVATE
     /MP
 )
 
-target_link_libraries(rubiconvr PRIVATE version)
+target_link_libraries(rubiconvr PRIVATE version d3d12 dxgi)
+
+# --- OpenXR ---------------------------------------------------------------------------------
+# The OpenXR loader (Apache-2.0), built static into the mod: as Genkō's CMakeLists.txt at 088f0ed6b
+# (FetchContent of OpenXR-SDK release-1.0.34). Used by src/xr/XrScreen.cpp (M1, the VR screen).
+include(FetchContent)
+set(BUILD_API_LAYERS OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_ALL_EXTENSIONS OFF CACHE BOOL "" FORCE)
+set(BUILD_LOADER ON CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    openxr
+    GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
+    GIT_TAG release-1.0.34
+)
+# OpenXR looks for Python with a module CMake has removed (CMP0148). Python is only needed to
+# regenerate files this release already includes, so the search is skipped.
+set(CMAKE_DISABLE_FIND_PACKAGE_PythonInterp TRUE)
+FetchContent_MakeAvailable(openxr)
+unset(CMAKE_DISABLE_FIND_PACKAGE_PythonInterp)
+target_include_directories(rubiconvr PRIVATE ${openxr_SOURCE_DIR}/include)
+target_link_libraries(rubiconvr PRIVATE openxr_loader)
+# The loader with the mod's static C runtime (below).
+set_property(TARGET openxr_loader PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# --- end OpenXR -----------------------------------------------------------------------------
 
 # The static C runtime: the mod must load on a PC without the Visual C++ runtime (it would fail
 # to load, with no message). No CRT object crosses its boundary.
@@ -145,3 +173,10 @@ rv_selftest(startup_watch_selftest)
 # safetyhook's thread freeze from several threads at once and while threads come and go (the
 # vendored, patched externals/safetyhook; Genkō's docs/STARTUP-HANG.md).
 rv_selftest(freeze_race_selftest SAFETYHOOK)
+# M1: the VR screen's size and swapchain format (src/xr/ScreenMath.h).
+rv_selftest(screen_math_selftest)
+# M1: the ring of copies between the game's present and the XR thread, the rate line and the
+# stall watch (src/render/FrameRing.h).
+rv_selftest(frame_ring_selftest)
+# M1: the hook guard, nothing hooked in the game's exe (src/render/HookTarget.h).
+rv_selftest(hook_target_selftest)

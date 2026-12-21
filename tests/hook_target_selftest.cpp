@@ -1,0 +1,39 @@
+// The hook guard: nothing in the game's exe is hooked (src/render/HookTarget.h). Run:
+//   build\bin\hook_target_selftest.exe
+#include <cstdio>
+#include <cstring>
+
+#include "render/HookTarget.h"
+
+using namespace rv::hooktarget;
+
+namespace {
+int g_failures = 0;
+void Check(bool ok, const char* what) {
+    std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+}  // namespace
+
+int main() {
+    const uintptr_t base = 0x140000000ull;
+    const size_t size = 0x6A00000;
+    Check(InsideImage(base, base, size), "the exe's first byte: inside");
+    Check(InsideImage(base + size - 1, base, size), "its last byte: inside");
+    Check(!InsideImage(base + size, base, size), "just past it: outside");
+    Check(!InsideImage(base - 1, base, size), "just before it: outside");
+    Check(!InsideImage(0x7FFB12340000ull, base, size), "dxgi.dll's code: outside");
+    Check(!InsideImage(base, 0, size), "no base: never inside");
+
+    Check(std::strcmp(BaseName("C:\\Windows\\System32\\dxgi.dll"), "dxgi.dll") == 0, "a path's file name");
+    Check(std::strcmp(BaseName("dxgi.dll"), "dxgi.dll") == 0, "a bare name");
+    Check(std::strcmp(BaseName(nullptr), "") == 0, "no path");
+
+    Check(AllowedModule("dxgi.dll") && AllowedModule("DXGI.DLL"), "dxgi.dll is allowed, any case");
+    Check(!AllowedModule("armoredcore6.exe"), "the game's exe never");
+    Check(!AllowedModule("dxgi.dll.bak") && !AllowedModule("dxg"), "only the exact name");
+    Check(!AllowedModule("GameOverlayRenderer64.dll") && !AllowedModule(nullptr), "nothing else");
+
+    std::printf("hook_target_selftest: %d failure(s)\n", g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
