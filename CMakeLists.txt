@@ -180,3 +180,27 @@ rv_selftest(screen_math_selftest)
 rv_selftest(frame_ring_selftest)
 # M1: the hook guard, nothing hooked in the game's exe (src/render/HookTarget.h).
 rv_selftest(hook_target_selftest)
+
+# --- Launcher -------------------------------------------------------------------------------
+# RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
+# backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic
+# (Vdf.h, LaunchRules.h) is covered by launcher_selftest. The static C runtime, as the mod's.
+add_executable(rubiconvr_launcher WIN32
+    src/launcher/Launcher.cpp
+    src/launcher/Launcher.rc
+    src/launcher/RubiconVR.manifest
+)
+target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/generated")
+target_compile_definitions(rubiconvr_launcher PRIVATE
+    WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
+target_link_libraries(rubiconvr_launcher PRIVATE comctl32 shell32 ole32 advapi32 user32 gdi32)
+set_property(TARGET rubiconvr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set_target_properties(rubiconvr_launcher PROPERTIES
+    OUTPUT_NAME "RubiconVR"
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+# Steam's library files, the start rules, the environment block and the save backups' names.
+rv_selftest(launcher_selftest)

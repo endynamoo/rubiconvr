@@ -1,8 +1,8 @@
 # Adapted from Genko: Fallen Tsushima (endynamoo/tsushimavr, MIT, same author),
 # tools/check_formats.ps1 at commit 088f0ed6b.
-# Checks every Log format against its arguments with MSVC's /analyze (Log.h marks the format with
-# _Printf_format_string_). In Genko a %s given a number crashed the game. Builds the mod in
-# build-analyze; exits 1 on a mismatch or a failed build.
+# Checks every Log format against its arguments with MSVC's /analyze (Log.h and the launcher's Log
+# mark the format with _Printf_format_string_). In Genko a %s given a number crashed the game.
+# Builds the mod and the launcher in build-analyze; exits 1 on a mismatch or a failed build.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $dir = Join-Path $root 'build-analyze'
@@ -13,7 +13,7 @@ if (-not (Test-Path (Join-Path $dir 'CMakeCache.txt'))) {
 }
 $env:CL = '/analyze'
 try {
-    cmake --build $dir --config Release --target rubiconvr -- -m *> $log
+    cmake --build $dir --config Release --target rubiconvr rubiconvr_launcher -- -m *> $log
     $built = $LASTEXITCODE
 } finally {
     Remove-Item Env:CL
