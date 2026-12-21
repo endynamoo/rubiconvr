@@ -11,7 +11,8 @@ Tsushima (TsushimaVR, `C:\Apps\tsushimavr`; its rules in `AGENTS.md`, its lesson
 played as it is, in a PC VR headset: a **head camera** (first person from the AC's head, 6DOF tracked,
 with room scale as in Genkō), the AC's own head and camera geometry **culled from the view**, and
 everything else (missions, the garage, menus, briefings, cutscenes, the HUD) working and readable in the
-headset. Played with a gamepad, offline, **without Easy Anti-Cheat**.
+headset. Played with **motion controls** (a v1 priority, the owner, 2026-12-21: "motion controls are first")
+or a gamepad, offline, **without Easy Anti-Cheat**.
 
 Not the Genkō way: no new game systems, no economy, no story rework. A conversion that is finished and
 stable beats one that is ambitious and half-tested.
@@ -24,7 +25,8 @@ stable beats one that is ambitious and half-tested.
 | Stereo view | **Native stereo from the start** (section 5b): both eyes rendered from the same moment each frame, at the headset's own rate, never capped below it |
 | Head camera | First person from the AC's head; head tracking (rotation and position) on top of the game's camera; room scale: leaning and stepping move the view within limits |
 | Culling | The AC's head, camera unit and anything that sits in front of the eyes hidden from the view only (shadows and reflections keep them) |
-| Aim | Aiming stays the game's (the right stick and lock-on); the head looks freely within the camera's frame, so the game plays as designed |
+| Motion controls | **A v1 priority** (section 5c): the controllers drive the AC (move, boost, fire each arm, lock-on), through OpenXR actions sent straight to the game's input, not a fake gamepad. A real gamepad keeps working |
+| Aim | The game's own aim and lock-on stay; the head looks freely within the camera's frame. Aiming with the hands is decided in section 5c once the research shows how the game aims |
 | HUD | The game's HUD drawn on one flat quad in front of the player (Genkō's lesson: one flat quad, sized from the headset's resolution) |
 | Menus, garage, briefings, cutscenes | On a large flat screen in the headset; cutscenes in stereo where the camera allows, a screen otherwise |
 | Comfort | Vignette on boosts and fast turns (on by default, adjustable); a recentre; seated or standing calibration |
@@ -32,8 +34,10 @@ stable beats one that is ambitious and half-tested.
 | Releases | Built on GitHub Actions from the repo, as Genkō's are since 2026-12-21 |
 
 ### Not in v1 (maybe later, each its own decision)
-- Motion controls, a modelled cockpit (the game has none: a Nexus commenter on the first-person camera
-  mod notes there is no cockpit model), hand-held weapons.
+- A modelled cockpit (the game has none: a Nexus commenter on the first-person camera mod notes there is no
+  cockpit model). The owner, 2026-12-21: a cockpit "will likely need to be another team forking this"; the
+  README invites one.
+- Hand-held weapon models.
 - Online play of any kind, PvP, or anything touching EAC.
 - New missions, balance changes, or the AC's parts.
 
@@ -88,6 +92,9 @@ To find, each written into `docs/RE-NOTES.md` with how it was found:
 4. The AC's head bone or camera position, for the head camera.
 5. What to cull: the draws of the AC's own head and camera unit in first person.
 6. Loading screens, menus and cutscenes: how to tell them apart from play (for the screen vs the view).
+7. Input: how the game reads the gamepad (XInput, its own input layer), where its actions (move, boost,
+   quick boost, jump, each arm and shoulder weapon, lock-on, menus) can be set directly, and how it aims,
+   so motion controls can drive them without an emulated pad (Genkō's lesson: no ViGEm).
 
 ## 5b. Native stereo from the start (the owner, 2026-12-21)
 
@@ -138,6 +145,22 @@ Native stereo roughly doubles the GPU's rendering work. The headset's frame rate
 it: render size and the upscaler (FSR per eye, as in Genkō) carry the cost, and the launcher picks them for
 the GPU.
 
+## 5c. Motion controls (a v1 priority)
+
+The owner, 2026-12-21: "motion controls are first". The design, to be made concrete by research item 7:
+
+- **The path:** OpenXR actions (the runtime's bindings for each controller) mapped to the game's own actions,
+  written straight into its input, as Genkō did after retiring its virtual gamepad (ViGEm). No emulated pad,
+  no driver for the player to install.
+- **First pass (M5a):** every action on the controllers' buttons, sticks and triggers: the left stick moves,
+  the right turns, the triggers fire the arm weapons, the grips the shoulder weapons, and the face buttons
+  boost, jump, quick boost and lock on, with a menu button. Playable start to finish without a gamepad.
+- **Second pass (M5b), physical where it helps:** what the hands themselves can do well: e.g. each arm
+  weapon aimed where its hand points (if the game's aim can be driven per arm), a lean or throttle gesture
+  for boost. Each one tried in the headset before it stays; a button binding always remains.
+- **Comfort:** smooth or snap turning, as in Genkō's COMFORT.md.
+- **A gamepad still works** throughout, for players who prefer it.
+
 ## 6. Milestones (each tested in the headset before the next)
 
 | M | Goal | Done when |
@@ -147,8 +170,9 @@ the GPU.
 | M2 | Native stereo first person | Both eyes rendered each frame from the AC's head (section 5b), each with its own camera and projection; no head tracking yet |
 | M3 | Head tracking and room scale | Looking and leaning move the view; recentre works |
 | M4 | Culling and the HUD quad | No head geometry in the view; the HUD readable on one flat quad |
-| M5 | Menus, garage, cutscenes, comfort | Every screen of the game usable; vignette on boosts |
-| M6 | First public release | The whole campaign played through once in VR, a clean install, a release from CI |
+| M5 | Motion controls (5c) | M5a: the whole game playable on the controllers' buttons; M5b: the physical aims and gestures that test well |
+| M6 | Menus, garage, cutscenes, comfort | Every screen of the game usable, with the controllers' laser or buttons; vignette on boosts |
+| M7 | First public release | The whole campaign played through once in VR, a clean install, a release from CI |
 
 The README keeps one line of status and a short known-issues list from M0 on.
 
@@ -160,7 +184,9 @@ The README keeps one line of status and a short known-issues list from M0 on.
 - **Speed and motion sickness.** AC6 is fast (boosts, quick turns, assault boost). The vignette and the
   recentre matter more than in Genkō; first person may need a comfort option to sit further back.
 - **No cockpit.** First person from the head with nothing around the player can feel floaty. v1 accepts it;
-  a cockpit is a later decision.
+  a cockpit is left to another team's fork (section 2).
+- **Motion controls depend on the game's input.** If its actions can't be set directly, the fallback is
+  writing the game's own gamepad state (as Genkō's PadInject does), never an emulated driver.
 - **Updates.** Game patches move code: signatures, and the launcher's game-version check.
 - **Anti-cheat.** Never touched: the mod only runs where EAC isn't started.
 
