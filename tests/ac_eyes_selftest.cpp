@@ -1,0 +1,112 @@
+// M3, the AC's eyes: the eye anchor (src/body/AcEyes.h) and the head on top of it (camwrite/CamMath.h
+// HeadCamera): the eye in front of and above the anchor bone along the facing, the facing from the
+// game camera's yaw or the AC body's, the head's room-scale movement and rotation from there, nothing
+// smoothed. Run:
+//   build\bin\ac_eyes_selftest.exe
+#include <cmath>
+#include <cstdio>
+
+#include "body/AcEyes.h"
+
+using namespace rv::acEyes;
+using rv::camwrite::CamPose;
+using rv::camwrite::HeadCamera;
+using rv::camwrite::HeadDelta;
+using rv::camwrite::Len;
+
+namespace {
+int g_failures = 0;
+void Check(bool ok, const char* what) {
+    std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+bool Near(V3 a, V3 b, float eps = 1e-4f) { return Len(a - b) < eps; }
+
+// A game camera at `pos` looking along yaw `yawDeg` (0 = +Z, 90 = +X), pitched down `pitchDeg`.
+CamPose GameCam(V3 pos, float yawDeg, float pitchDeg) {
+    const float y = yawDeg * 0.017453292f, p = pitchDeg * 0.017453292f;
+    CamPose c;
+    c.fwd = {std::sin(y) * std::cos(p), -std::sin(p), std::cos(y) * std::cos(p)};
+    c.right = {std::cos(y), 0, -std::sin(y)};
+    c.up = rv::camwrite::Cross(c.fwd, c.right);
+    c.pos = pos;
+    return c;
+}
+}  // namespace
+
+int main() {
+    Anchor a;
+    a.bone = {100, 12, -30};
+    const EyeOptions defaults;
+    Check(defaults.forward == 0.8f && defaults.up == 0.6f && !defaults.bodyFacing, "defaults: 0.8 m forward, 0.6 m up, the camera's yaw");
+
+    // The chase camera 15 m behind, looking along +X and 20 deg down.
+    const CamPose game = GameCam({85, 18, -30}, 90, 20);
+    bool usedBody = true;
+    CamPose e = EyeBase(game, a, defaults, &usedBody);
+    Check(!usedBody && Near(e.fwd, {1, 0, 0}) && Near(e.up, {0, 1, 0}) && Near(e.right, {0, 0, -1}),
+          "facing the camera's yaw, upright (the camera's pitch dropped)");
+    Check(Near(e.pos, {100.8f, 12.6f, -30}), "the eye: the bone + 0.6 m up + 0.8 m along the facing");
+    Check(Near(rv::camwrite::Cross(e.right, e.up), e.fwd), "the eye's frame: right x up = forward (the game's handedness)");
+
+    // The body's yaw, when asked for and known.
+    a.hasBodyFwd = true;
+    a.bodyFwd = {0, 0.2f, 1};  // tilted: only its yaw counts
+    EyeOptions body = defaults;
+    body.bodyFacing = true;
+    e = EyeBase(game, a, body, &usedBody);
+    Check(usedBody && Near(e.fwd, {0, 0, 1}) && Near(e.pos, {100, 12.6f, -29.2f}), "facing body: the body's yaw, on the floor");
+    a.hasBodyFwd = false;
+    e = EyeBase(game, a, body, &usedBody);
+    Check(!usedBody && Near(e.fwd, {1, 0, 0}), "facing body, the body's yaw not known: the camera's");
+    a.hasBodyFwd = true;
+    a.bodyFwd = {0, 1, 0};
+    e = EyeBase(game, a, body, &usedBody);
+    Check(!usedBody && Near(e.fwd, {1, 0, 0}), "facing body, the body pointing straight up: the camera's");
+    a.hasBodyFwd = false;
+
+    // The camera straight down: its up gives the yaw.
+    CamPose down;
+    down.fwd = {0, -1, 0};
+    down.up = {0, 0, 1};
+    down.right = {1, 0, 0};
+    e = EyeBase(down, a, defaults);
+    Check(Near(e.fwd, {0, 0, 1}), "the camera looking straight down: facing where its up points");
+    CamPose broken;
+    broken.fwd = {0, -1, 0};
+    broken.up = {0, -1, 0};
+    e = EyeBase(broken, a, defaults);
+    Check(Near(e.fwd, {0, 0, 1}), "no yaw anywhere: +Z, no NaN");
+
+    // Custom offsets: behind and below works too (a bone above the eyes).
+    EyeOptions o = defaults;
+    o.forward = -0.5f;
+    o.up = -1;
+    e = EyeBase(game, a, o);
+    Check(Near(e.pos, {99.5f, 11, -30}), "eye_forward -0.5, eye_up -1");
+
+    // The head on top: room scale from the eye, in the facing's frame, real metres at scale 1.
+    e = EyeBase(game, a, defaults);
+    HeadDelta head;
+    head.pos = {0.1f, -0.05f, 0.2f};  // 10 cm right, 5 down, 20 forward of where the head began
+    CamPose v = HeadCamera(e, head, 1.0f);
+    Check(Near(v.pos, e.pos + V3{0.2f, -0.05f, -0.1f}), "head movement: forward is +X here, right is -Z, at 1:1");
+    Check(Near(v.fwd, e.fwd), "no head rotation: looking along the facing");
+    v = HeadCamera(e, head, 2.0f);
+    Check(Near(v.pos, e.pos + V3{0.4f, -0.1f, -0.2f}), "scale 2 doubles the movement");
+    // A head turned 90 deg to the right (game handedness: about +Y, z toward x).
+    const float s45 = std::sqrt(0.5f);
+    head = {};
+    head.q = {0, s45, 0, s45};
+    v = HeadCamera(e, head, 1.0f);
+    Check(Near(v.fwd, {0, 0, -1}) && Near(v.pos, e.pos), "the head turned right: looking along the facing's right, from the eye");
+
+    // Nothing smoothed: the next frame's bone is the next frame's eye.
+    Anchor b = a;
+    b.bone = a.bone + V3{3, 0, 0};
+    const CamPose e1 = EyeBase(game, a, defaults), e2 = EyeBase(game, b, defaults);
+    Check(Near(e2.pos - e1.pos, {3, 0, 0}), "the bone moves 3 m: the eye moves 3 m in the same frame (no lag)");
+
+    std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
+    return g_failures ? 1 : 0;
+}

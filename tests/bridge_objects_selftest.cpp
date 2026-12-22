@@ -69,6 +69,16 @@ int main() {
     w[12] = 20.0f;
     Check(c1.SetWorld(w) && c1.World(w) && w[12] == 20.0f, "camera 1: matrix written and read back");
     Check(!mgr.At(4).Valid() && !mgr.At(99).Valid(), "cameras past 3: none");
+    float nearCopies[Camera::kNearCopies] = {};
+    Check(c1.NearCopies(nearCopies) && nearCopies[0] == 0.1f, "camera 1: the near plane's copies read");
+    const float pushed[Camera::kNearCopies] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    bool nearAll = c1.SetNearCopies(pushed);
+    for (uint32_t off : layout::kNear) {
+        float v = 0;
+        m.Read(static_cast<uintptr_t>(c1.Address() + off), &v);
+        nearAll &= v == 0.5f;
+    }
+    Check(nearAll, "camera 1: all five near-plane copies written (M3's near push)");
 
     // A camera swapped for another class: refused, reads and writes.
     space.Put<uint64_t>(heap + 0x1400, 0x1438D7030ull);  // camera 2 now has the base camera's vtable

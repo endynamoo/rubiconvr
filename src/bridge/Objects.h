@@ -79,6 +79,20 @@ public:
         }
         return true;
     }
+    // The near plane's five copies (which one the renderer reads is not known), read and written.
+    static constexpr size_t kNearCopies = sizeof(layout::kNear) / sizeof(layout::kNear[0]);
+    bool NearCopies(float out[kNearCopies]) const {
+        for (size_t i = 0; i < kNearCopies; ++i) {
+            if (!Get(layout::kNear[i], &out[i])) return false;
+        }
+        return true;
+    }
+    bool SetNearCopies(const float v[kNearCopies]) const {
+        for (size_t i = 0; i < kNearCopies; ++i) {
+            if (!Set(layout::kNear[i], v[i])) return false;
+        }
+        return true;
+    }
     // The whole object, for the probe's scan of its fields.
     bool Bytes(uint8_t out[layout::kPerspSize]) const { return GetBytes(0, out, layout::kPerspSize); }
 };

@@ -189,6 +189,8 @@ overlay) before making it pretty.
 Each step has a switch file, a log line per check, and a go/no-go. The coordinator runs the live tests.
 
 ### V1: read-only probe (`vrik_probe.txt`)
+Built as `rubiconvr_body_probe.txt` with the eye anchor (steps 1-4b and 6): see [AC-EYES.md](AC-EYES.md).
+
 At our Present hook (no exe code touched), once a second in a mission, and in a 3-frame burst on a key:
 1. **Player:** `wcm = [0x144E0F598]`; `p = [wcm+0xA5A0]`; log both and `[p]` (vtable); go if it is
    `0x1438A9858`. If not, scan `wcm+0x0..0xAF00` for a pointer whose vtable is that and log the offset.

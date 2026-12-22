@@ -256,6 +256,17 @@ rv_selftest(cam_config_selftest)
 rv_selftest(cam_timing_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
+# --- AC eyes ---------------------------------------------------------------------------------
+# M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found
+# through the bridge (read-only), the head camera at the AC's head (`anchor ac` in the head file), and
+# the body probe (rubiconvr_body_probe.txt). Pure parts: the bone maths (body/BodyPose.h), the Havok
+# skeleton, RTTI and the walk over fake memory (body/Havok.h, BodyFind.h), the eye anchor (AcEyes.h).
+target_sources(rubiconvr PRIVATE src/body/AcEyes.cpp)
+rv_selftest(body_pose_selftest)
+rv_selftest(body_find_selftest)
+rv_selftest(ac_eyes_selftest)
+# --- end AC eyes -----------------------------------------------------------------------------
+
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
 # backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic

@@ -48,6 +48,11 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **The AC's eyes:** the head camera can sit in your AC's head (`anchor ac`): the mod finds the AC's
+  skeleton and pose in the game's memory (read-only), puts the view just in front of its head and lets
+  you lean and look around from there at real scale, falling back to the chase camera when the AC isn't
+  found; a near-plane setting keeps the AC's own head out of the view until it can be hidden, and a body
+  probe logs the bones, the arms down to any fingers, and the head's dummy points (#?).
 - ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
   data only, never the game's code; every address is checked by its signature at start, and a feature whose
   address moved after a game update switches off cleanly instead of crashing (#31).

@@ -1,0 +1,89 @@
+#pragma once
+
+// M3, the AC's eyes (docs/AC-EYES.md): the head camera at the AC's head. Each frame the camera write
+// (render/CamWrite.cpp, `anchor ac` in rubiconvr_cam_head.txt) asks Latest() for the AC's anchor bone
+// in the world, read right then from the game's pose (body/BodyFind.h), and builds the camera the
+// head moves from:
+//   eye      = the anchor bone + eye_up (world up) + eye_forward (along the facing, on the floor)
+//   facing   = the game camera's yaw (default: where the game aims, the AC turns to it), or the AC
+//              body's own yaw (`facing body`, when its placement was found)
+//   then the head on top, as before: position + the head's room-scale movement in the facing's frame
+//   (times `scale`, default 1: real metres, so leaning matches what the body feels), orientation =
+//   the facing's yaw x the head's rotation.
+// Nothing is smoothed (no lag: the bone is read in the frame the game drew it). With no anchor (not
+// found yet, a menu, a cutscene, a read that failed) the game camera's own position is used, as
+// `anchor camera`, with one log line each way.
+//
+// The body probe (rubiconvr_body_probe.txt next to the game; read-only) logs the finding and, each
+// second, the bones next to the camera into rubiconvr_body_probe.log (VRIK-BODIES.md 6, V1 steps 1-4b
+// and 6). The pure parts here: acEyes_selftest.
+
+#include <cstdint>
+
+#include "camwrite/CamMath.h"
+
+namespace rv::acEyes {
+
+using camwrite::CamPose;
+using camwrite::V3;
+
+struct EyeOptions {
+    float forward = 0.8f;     // metres in front of the anchor bone, along the facing
+    float up = 0.6f;          // metres above it
+    bool bodyFacing = false;  // the AC body's yaw instead of the game camera's
+};
+
+// The anchor, as Latest() read it.
+struct Anchor {
+    V3 bone;                 // the anchor bone's world position
+    bool hasBodyFwd = false;
+    V3 bodyFwd;              // the AC model's forward (+Z of its placement), when the pose is in model space
+    int boneIndex = -1;
+    char boneName[32] = {};
+};
+
+// `v` on the floor, unit length; false when it points (almost) straight up or down.
+inline bool Flat(V3 v, V3* out) {
+    V3 f{v.x, 0, v.z};
+    const float l = camwrite::Len(f);
+    if (l < 1e-3f) return false;
+    *out = f * (1.0f / l);
+    return true;
+}
+
+// The camera the head moves from, at the AC's eyes: upright, facing the chosen yaw. `usedBody` says
+// whether the body's yaw was used (asked for and known).
+inline CamPose EyeBase(const CamPose& game, const Anchor& a, const EyeOptions& o, bool* usedBody = nullptr) {
+    V3 f{0, 0, 1};
+    bool body = false;
+    if (o.bodyFacing && a.hasBodyFwd && Flat(a.bodyFwd, &f)) {
+        body = true;
+    } else if (!Flat(game.fwd, &f) && !Flat(game.up, &f)) {
+        // The game camera looking straight down has its up on the floor, pointing where it faced (the
+        // top of the image); neither on the floor: +Z.
+        f = {0, 0, 1};
+    }
+    if (usedBody) *usedBody = body;
+    CamPose p;
+    p.fwd = f;
+    p.up = {0, 1, 0};
+    p.right = camwrite::Cross(p.up, f);
+    p.pos = a.bone + p.up * o.up + f * o.forward;
+    return p;
+}
+
+// ---- The running module (AcEyes.cpp) ----------------------------------------------------------------
+
+inline constexpr const wchar_t* kProbeFile = L"rubiconvr_body_probe.txt";
+inline constexpr const wchar_t* kProbeLog = L"rubiconvr_body_probe.log";
+
+// From the loader's thread after bridge::Start: starts the finder now when the probe's file is there.
+void Start();
+
+// The anchor bone in the world now (`bone`: a bone's name; null or "" for Head, else Neck). The first
+// call starts the finder; false until it has found the AC's bones, and whenever this frame's read
+// fails (`why`: one short phrase, a constant). Cheap: a few guarded reads (the whole pose only when it
+// is stored parent-relative). Any thread.
+bool Latest(Anchor* out, const char* bone, const char** why);
+
+}  // namespace rv::acEyes

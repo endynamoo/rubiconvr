@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "body/AcEyes.h"
 #include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -57,6 +58,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // The game bridge: the exe's build and every address the features use, checked once; features
     // that need something missing stay off (bridge/Bridge.h, docs/GAME-BRIDGE.md). Data reads only.
     rv::bridge::Start();
+    // M3, the AC's eyes: the body probe, only with rubiconvr_body_probe.txt next to the game's exe
+    // (body/AcEyes.h; read-only). Without it, the finder starts when the head file asks for `anchor ac`.
+    rv::acEyes::Start();
     // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
     rv::nsprobe::Start();
