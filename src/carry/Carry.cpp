@@ -143,7 +143,9 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
     for (int i = 0; i < kSides; ++i) {
         HandIn& h = in.hand[i];
         h.tracked = havePoses && poses.valid[i] && g_body.Have();
-        if (h.tracked) h.body = g_body.In(poses.grip[i].p);
+        // As the runtime has it, seen or not: a hand on its way behind the shoulder leaves the cameras' sight, and the held
+        // place (xr/HandTrack.h) would stop short of the holster there.
+        if (h.tracked) h.body = g_body.In(poses.raw[i]);
         h.grip = !controls || touch.grip[i] == xrinput::kGripGone ? Grip::Gone
                  : touch.grip[i] == xrinput::kGripPressed         ? Grip::Pressed
                                                                   : Grip::Open;
