@@ -59,6 +59,8 @@ public:
     virtual void DoneReading(const EyeImage pair[2], uint64_t xrFenceValue) = 0;
     // The session ends (the XR queue is idle): GPU objects go.
     virtual void Release() = 0;
+    // The player recentred the headset (LOCAL moved): anything placed in front of them goes there again.
+    virtual void Recentre() {}
 };
 
 }  // namespace rv::stereo

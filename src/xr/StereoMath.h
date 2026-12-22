@@ -253,7 +253,7 @@ inline EyeSize PerEyeSize(uint32_t recommendedW, uint32_t recommendedH, int perc
 // Drawn with clears only (no shader): rectangles of one colour each.
 //
 // - A wall of dots 2 m ahead of `anchor` (a level pose in LOCAL: the head's place and heading when
-//   the pattern started, as M1's screen is placed, since LOCAL's own origin may face behind the player), facing it: 21 x 21 dots 0.2 m apart (4 x 4 m), each
+//   the pattern started, then lazily following it as M1's screen does, xr/PanelFollow.h, since LOCAL's own origin may face behind the player), facing it: 21 x 21 dots 0.2 m apart (4 x 4 m), each
 //   4 cm wide, white; the middle one and the four corners bigger and yellow. Placed in the world and
 //   drawn with each eye's own pose and FOV, so with both eyes open the dots fuse into ONE wall at 2 m
 //   that stays put when the head turns. Doubled dots: the pose or the FOV an eye got is wrong.
