@@ -492,6 +492,40 @@ every game tick renders BOTH eyes, from the same game moment, each eye into its 
 any change to the exe's code. Everything below is data written into game memory, plus hooks in the D3D12
 runtime (D3D12Core.dll / dxgi.dll), which is where the M1, P1 and P2 hooks already live.
 
+### 8.0 The two lanes, weighed against Genkō's (credit: Genkō: Fallen Tsushima, endynamoo/tsushimavr, MIT, same author, `docs/NATIVE-STEREO.md` part B and `src/game/Stereo*.h` on test/beta)
+
+Genkō renders both eyes in one tick by **running the engine's render half a second time** after the
+tick's frame end, with the clock frozen and the right eye folded into the view-projection (B1-B5). It
+could hook its exe. It then spent B7 to B13 on what that second CPU pass got wrong:
+- the sun's cascades fitted again per eye, so the leaf shadows flickered (B9, B10: `cascades=left`,
+  `shadow_maps=left`);
+- the CPU-written buffers rewritten before the GPU had drawn the first eye (B11 `gpu_wait`, B12-A own
+  streams);
+- skinning not ready (B11 `skin_wait`);
+- the job scheduler's counts after the flip (B5 step 1);
+- one TAA, fog and screen-effect history for both eyes (B12-C `history_eyes`);
+- LOD and occlusion radii per eye (B12-F, B13-radius), particles and fades stepped twice (B12-D, B13);
+- a hang guard (B13).
+
+Here the exe's code may not change (Arxan), so there are two lanes:
+
+| | **Call the draw step twice** (Genkō's way, "call, don't patch") | **Replay the scene's command lists** (GPU side) |
+|---|---|---|
+| Where it runs | The game thread, after `STEP_WaitFinishDrawStep`, calling `CSDrawStep`/`CSGraphicsStep` functions with the right eye written. This needs a foothold on that thread at that moment without a byte changed. PHYSICAL-WORLD 1.2 has the same need for rays, and the same thread/TLS risk (Genkō's bout 234: no thread state, no rays). Debug registers are an anti-debug target, so not a safe foothold | Our ExecuteCommandLists hook in D3D12Core.dll, on GXRenderThread. It is already there (P1, P2) |
+| What runs twice | The whole CPU render half: culling, LOD, shadow fit, skinning, particles, scheduler | Only GPU work. The CPU half runs ONCE |
+| Genkō's B9-B13 problems | All of them again, each found and fixed by its own RE | **Gone by construction**: one shadow fit, one cull, one LOD and occlusion verdict, one skinning, one particle step, no CPU buffer race, no scheduler count. These are exactly the states Genkō forced to "left" one by one |
+| What it needs | The draw step's functions and their order (static RE of FD4's step table), the frame's jobs and the GX thread's display-list ring | **The view constants' place** (8b), lists that can run twice, per-eye history by GPU copies |
+| Per-eye camera | Write CSCamera per eye (P2 proves it) | Patch VP/view per eye on the GPU side: Genkō's B3 fold, VP' = T(-d)·VP about the centre camera, ports as is |
+| Shared temporal state | Genkō's `history_eyes` (B12-C): a second set of the game's own history targets | The same idea with our own copies: copy each eye's TAA, velocity and fog history out and in around its run |
+
+**Choice: the replay (C).** It keeps Arxan entirely out of it (system DLL hooks and data only). It
+inherits Genkō's hardest-won lesson for free: the eyes share everything that is not the view. Genkō's
+pieces are ported in from the start: the fold (`StereoGeometry`'s FoldOffset), the off-axis eye projection
+(`EyeProjection`), per-eye history (`StereoHistory`), the pass cut (`StereoPassCut`: which passes are scene
+and which are post or UI), present keying by frame id (`StereoKeying` here), and the no-silent-fall-back
+rule (`NativeStereoFailure`). **Calling the draw step** stays the fall-back if the constants cannot be
+patched. If it is ever built, it needs every B9-B13 fix and a foothold that does not touch the exe.
+
 ### 8a. The route: replay the frame's scene work for the second eye (way C), in our D3D12 hooks
 
 The game builds each frame's GPU work once (GXRenderThread's command lists). D3D12 allows a closed command
@@ -571,3 +605,39 @@ game's resolution setting (the launcher's per-eye mode) or larger resources at c
 - What goes: the alternation and the lag-based tagging (AerTag.h). Both eyes now carry the same frame id, and
   the pair is made by `PairBook` (StereoKeying.h) instead of `aer::NewestPair`. The write log stays as the
   record of which camera each frame used.
+
+### 8f. Step 1, built: the view-constant search (2026-12-21)
+
+The probe (`rubiconvr_ns_probe.txt`) now runs a search after each burst. Code: `probe/ViewConstScan.h`,
+`ns_viewconst_selftest`, the search in `render/NsProbe.cpp`.
+
+1. **The window.** For 30 Presents:
+   - the main camera's world matrix is read at each Present (data reads; the newest 24 distinct frames are
+     used);
+   - every `CreateConstantBufferView` the game makes is noted (a new hook in D3D12Core.dll).
+2. **The scan.** Every CPU-visible buffer the game made is scanned, smallest first, at most 64 MB each, for
+   30 s at most, on the probe's thread, never the game's. The probe already maps these buffers itself. It
+   looks for four triples, each as a row and as a column (stride 4):
+   - the camera's position;
+   - the view matrix's translation;
+   - the right axis;
+   - the forward axis, which is also the view-projection's w column whatever the projection.
+
+   The signatures are rebuilt from the newest cameras every 100 ms while it scans.
+3. **The report.**
+   - `rubiconvr.log`: one line, `ns: view constants N: FOUND ... | NOT FOUND ...`.
+   - The probe log: the best 12 buffers, each hit's kind and offset, the CBVs created over it in the window
+     (so: a descriptor-table CBV or not), the 256 bytes around it with the 4×4 matrices found there, and
+     whether the same place holds the newest camera 250 ms later (a fixed place, or a ring).
+
+**Go:**
+- FOUND with the translation or the forward/w column in a buffer, newest camera age 0-3, and CBVs over it.
+  That is the view block the scene reads through a descriptor table.
+- Next, step 2 of 8c, the replay with the same camera. Then step 3 patches that block per eye: for a fixed
+  place, by a GPU copy between the two runs; for a ring, by writing the right eye's copy into a slot of our
+  own and pointing a CBV at it.
+
+**No-go:**
+- NOT FOUND: the constants are built on the GPU or copied into a default buffer earlier. Next, record
+  `CopyBufferRegion` sources on the frame's lists, and the root constants.
+- FOUND only as the position, with no CBV: a lighting or fog parameter, not the view. Same next step.

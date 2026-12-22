@@ -37,6 +37,7 @@
 #include "probe/D3D12Slots.h"
 #include "probe/MatrixScan.h"
 #include "probe/PassSummary.h"
+#include "probe/ViewConstScan.h"
 #include "render/CamWrite.h"
 #include "render/HookTarget.h"
 #include "render/PresentHook.h"
@@ -605,6 +606,9 @@ Hook<PFN_CreateCommandQueue> g_hCreateQueue;
 Hook<PFN_CreateRtv> g_hCreateRtv;
 Hook<PFN_CreateDsv> g_hCreateDsv;
 Hook<PFN_CopyDescriptorsSimple> g_hCopyDescriptors;
+using PFN_CreateCbv = void(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_CONSTANT_BUFFER_VIEW_DESC*,
+                                               D3D12_CPU_DESCRIPTOR_HANDLE);
+Hook<PFN_CreateCbv> g_hCreateCbv;
 Hook<PFN_CreateCommitted> g_hCommitted;
 Hook<PFN_CreatePlaced> g_hPlaced;
 Hook<PFN_CreateCommitted1> g_hCommitted1;
@@ -699,6 +703,34 @@ UINT MipOfDsv(const D3D12_DEPTH_STENCIL_VIEW_DESC* d) {
         case D3D12_DSV_DIMENSION_TEXTURE1D: return d->Texture1D.MipSlice;
         default: return 0;
     }
+}
+
+// ---- Native stereo step 1: the view constants (probe/ViewConstScan.h, docs/NATIVE-STEREO-RESEARCH.md 8b) ----
+// After each burst, a search: for kVcWindowFrames Presents the main camera is read at each Present (data
+// reads) and every CBV the game creates is noted; then every CPU-visible buffer is scanned (on the probe's
+// thread) for numbers only a view constant built from those cameras would hold.
+
+namespace vc = rv::probe::viewconst;
+constexpr int kVcRing = 64;            // camera frames kept (the Present thread writes, the probe reads)
+constexpr int kVcHistory = 24;         // of those, the newest used for signatures
+constexpr int kVcWindowFrames = 30;    // Presents of CBV notes before the scan starts
+constexpr size_t kVcCbvCap = 300000;
+float g_vcCams[kVcRing][16];
+std::atomic<uint64_t> g_vcSeq{0};       // camera frames written
+std::atomic<bool> g_vcCamsOn{false};    // the Present thread reads the camera
+std::atomic<int> g_vcWindowLeft{0};     // Presents until the scan
+std::atomic<bool> g_vcCbvsOn{false};
+std::mutex g_cbvMutex;
+std::vector<vc::Cbv> g_cbvs;
+std::atomic<uint64_t> g_cbvsSeen{0};
+
+void STDMETHODCALLTYPE HkCreateCbv(ID3D12Device* self, const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc,
+                                   D3D12_CPU_DESCRIPTOR_HANDLE h) {
+    Orig(g_hCreateCbv)(self, desc, h);
+    if (!desc || !g_vcCbvsOn.load(std::memory_order_relaxed)) return;
+    g_cbvsSeen.fetch_add(1, std::memory_order_relaxed);
+    std::lock_guard lock(g_cbvMutex);
+    if (g_cbvs.size() < kVcCbvCap) g_cbvs.push_back({desc->BufferLocation, desc->SizeInBytes});
 }
 
 void STDMETHODCALLTYPE HkCreateRtv(ID3D12Device* self, ID3D12Resource* res, const D3D12_RENDER_TARGET_VIEW_DESC* desc,
@@ -1168,6 +1200,8 @@ void InstallDeviceHooks(ID3D12Device* device, const char* when) {
             "Device::CreateDepthStencilView");
     Install(g_hCopyDescriptors, vt[s.deviceCopyDescriptorsSimple], reinterpret_cast<void*>(&HkCopyDescriptors),
             "Device::CopyDescriptorsSimple");
+    Install(g_hCreateCbv, vt[s.deviceCreateConstantBufferView], reinterpret_cast<void*>(&HkCreateCbv),
+            "Device::CreateConstantBufferView");
     Install(g_hCommitted, vt[s.deviceCreateCommittedResource], reinterpret_cast<void*>(&HkCommitted),
             "Device::CreateCommittedResource");
     Install(g_hPlaced, vt[s.deviceCreatePlacedResource], reinterpret_cast<void*>(&HkPlaced),
@@ -1762,12 +1796,251 @@ void CameraSecond() {
     last = s;
 }
 
+// The main camera's world matrix from a camera read: the first perspective camera that is live (rigid,
+// not the constructor's identity).
+bool LiveCameraWorld(const CamSnap& s, float out[16]) {
+    for (size_t i = 0; i < kCameraCount; ++i) {
+        if (!s.cam[i].ok || VtableOf(s.cam[i].bytes) != kPerspVtable) continue;
+        const Mat4 m = CameraMatrix(s.cam[i].bytes);
+        if (IsIdentity(m) || !IsRigidRows(m)) continue;
+        std::memcpy(out, s.cam[i].bytes + kCameraMatrixOffset, 16 * sizeof(float));
+        return true;
+    }
+    return false;
+}
+
+// The Present thread, while the search runs: one camera frame into the ring.
+void VcNoteCamera() {
+    CamSnap s;
+    ReadCameras(&s);
+    float w[16];
+    if (!LiveCameraWorld(s, w)) return;
+    const uint64_t seq = g_vcSeq.load(std::memory_order_relaxed);
+    std::memcpy(g_vcCams[seq % kVcRing], w, sizeof(w));
+    g_vcSeq.store(seq + 1, std::memory_order_release);
+}
+
+// Signatures from the newest settled camera frames (the newest one may be being written), identical
+// neighbours once.
+vc::Matcher VcMatcher(int* frames) {
+    std::vector<vc::Signature> sigs;
+    const uint64_t seq = g_vcSeq.load(std::memory_order_acquire);
+    *frames = 0;
+    const float* last = nullptr;
+    for (uint64_t age = 0; age < static_cast<uint64_t>(kVcHistory) && age + 2 <= seq; ++age) {
+        const float* w = g_vcCams[(seq - 2 - age) % kVcRing];
+        if (last && std::memcmp(last, w, 16 * sizeof(float)) == 0) continue;
+        last = w;
+        vc::AddSignatures(w, static_cast<uint16_t>(age), &sigs);
+        ++*frames;
+    }
+    return vc::Matcher(std::move(sigs));
+}
+
+struct VcBuffer {
+    uint64_t va = 0;
+    Upload up;
+};
+
+// Whether the triple at `cpu` still matches the newest camera (the place re-read later).
+bool VcStillMatches(const uint8_t* cpu, uint8_t stride) {
+    float f[9];
+    const size_t n = stride == 4 ? 9 : 3;
+    if (!GuardedCopy(f, cpu, n * sizeof(float))) return false;
+    int frames = 0;
+    const vc::Matcher m = VcMatcher(&frames);
+    std::vector<vc::Hit> hits;
+    m.Scan(f, n, 0, &hits, 4);
+    for (const vc::Hit& h : hits)
+        if (h.offset == 0 && h.stride == stride && h.age <= 2) return true;
+    return false;
+}
+
+void ViewConstSearch(uint32_t id) {
+    constexpr size_t kChunk = 1u << 20, kOverlap = 64, kMaxPerBuffer = 64ull << 20;
+    constexpr double kBudgetMs = 30000;
+    const int64_t t0 = Qpc();
+    int frames = 0;
+    vc::Matcher m = VcMatcher(&frames);
+    if (frames == 0) {
+        Log("ns: view constants %u: no live camera was read in the window (a menu? loading?): not searched", id);
+        return;
+    }
+    std::vector<VcBuffer> buffers;
+    AcquireSRWLockShared(&g_uploadLock);
+    buffers.reserve(g_uploads.size());
+    for (const auto& [va, up] : g_uploads) buffers.push_back({va, up});
+    ReleaseSRWLockShared(&g_uploadLock);
+    // Small buffers first: constant rings are small, texture uploads large, and the upload heaps' CPU
+    // mapping is write-combined (slow to read), so the budget goes where the constants likely are.
+    std::stable_sort(buffers.begin(), buffers.end(),
+                     [](const VcBuffer& a, const VcBuffer& b) { return a.up.size < b.up.size; });
+    std::vector<vc::Cbv> cbvs;
+    {
+        std::lock_guard lock(g_cbvMutex);
+        cbvs = g_cbvs;
+    }
+
+    std::map<uint64_t, vc::BufferHits> per;  // by the buffer's VA
+    std::vector<std::pair<uint64_t, vc::Hit>> firstHits;  // the first hit of each kind and stride, per buffer
+    std::vector<float> chunk((kChunk + kOverlap) / sizeof(float));
+    uint64_t bytes = 0;
+    size_t scanned = 0, cut = 0, unreadable = 0, rebuilt = 0;
+    bool timedOut = false;
+    int64_t built = Qpc();
+    for (const VcBuffer& b : buffers) {
+        if (Ms(Qpc() - t0) > kBudgetMs) {
+            timedOut = true;
+            break;
+        }
+        if (Ms(Qpc() - built) > 100) {  // the camera moves on while we scan: newer signatures
+            m = VcMatcher(&frames);
+            built = Qpc();
+            ++rebuilt;
+        }
+        const uint64_t n = std::min<uint64_t>(b.up.size, kMaxPerBuffer);
+        if (b.up.size > kMaxPerBuffer) ++cut;
+        bool ok = true;
+        for (uint64_t off = 0; off < n && ok; off += kChunk) {
+            const size_t len = static_cast<size_t>(std::min<uint64_t>(kChunk + kOverlap, n - off)) & ~size_t{3};
+            if (!GuardedCopy(chunk.data(), b.up.cpu + off, len)) {
+                ok = false;
+                ++unreadable;
+                break;
+            }
+            std::vector<vc::Hit> hits;
+            m.Scan(chunk.data(), len / sizeof(float), static_cast<size_t>(off), &hits, 512);
+            for (const vc::Hit& h : hits) {
+                if (h.offset >= off + kChunk) continue;  // the overlap: the next chunk's
+                vc::BufferHits& bh = per[b.va];
+                bh.va = b.va;
+                bh.size = b.up.size;
+                bool firstOfKind = true;
+                for (const auto& [va, fh] : firstHits)
+                    if (va == b.va && fh.kind == h.kind && fh.stride == h.stride) firstOfKind = false;
+                if (firstOfKind && firstHits.size() < 4096) firstHits.push_back({b.va, h});
+                bh.Add(h);
+            }
+            bytes += std::min<uint64_t>(kChunk, n - off);
+        }
+        ++scanned;
+    }
+    const double scanMs = Ms(Qpc() - t0);
+
+    std::vector<vc::BufferHits> ranked;
+    for (const auto& [va, bh] : per) ranked.push_back(bh);
+    vc::RankBuffers(&ranked);
+
+    float newest[16];
+    const uint64_t seqNow = g_vcSeq.load(std::memory_order_acquire);
+    std::memcpy(newest, g_vcCams[(seqNow >= 2 ? seqNow - 2 : 0) % kVcRing], sizeof(newest));
+    if (OpenProbeLog()) {
+        P("\n=== view constants search %u (native stereo step 1; NATIVE-STEREO-RESEARCH 8b) ===\n", id);
+        P("camera (newest of %d distinct frames): pos (%.4f %.4f %.4f) fwd (%.4f %.4f %.4f)\n", frames, newest[12],
+          newest[13], newest[14], newest[8], newest[9], newest[10]);
+        P("scanned %.1f MB in %zu of %zu CPU-visible buffers in %.0f ms (%zu cut at 64 MB, %zu unreadable%s); "
+          "signatures rebuilt %zu times; %zu CBVs created in the window (%llu seen)\n",
+          static_cast<double>(bytes) / 1048576.0, scanned, buffers.size(), scanMs, cut, unreadable,
+          timedOut ? ", the 30 s budget ran out" : "", rebuilt, cbvs.size(),
+          static_cast<unsigned long long>(g_cbvsSeen.load()));
+        size_t shown = 0;
+        for (const vc::BufferHits& bh : ranked) {
+            if (shown++ >= 12) break;
+            P("buffer va=0x%llX size %llu: %u hits (position %u, view translation %u, right %u, forward/w %u), newest "
+              "camera age %u\n",
+              static_cast<unsigned long long>(bh.va), static_cast<unsigned long long>(bh.size), bh.total,
+              bh.count[vc::kPosition], bh.count[vc::kTranslation], bh.count[vc::kRight], bh.count[vc::kForward],
+              static_cast<unsigned>(bh.newestAge));
+            const auto it = std::find_if(buffers.begin(), buffers.end(), [&](const VcBuffer& b) { return b.va == bh.va; });
+            for (const auto& [va, h] : firstHits) {
+                if (va != bh.va) continue;
+                const vc::CbvCover cov = vc::CoverOf(cbvs, va + h.offset);
+                P("  %s as a %s at +0x%zX (camera age %u); CBVs over it in the window: %u",
+                  vc::KindName(h.kind), h.stride == 1 ? "row" : "column (stride 4)", h.offset,
+                  static_cast<unsigned>(h.age), cov.count);
+                if (cov.count)
+                    P(" (the last: va=0x%llX size %u, the hit at +0x%llX in it)", static_cast<unsigned long long>(cov.loc),
+                      cov.size, static_cast<unsigned long long>(va + h.offset - cov.loc));
+                P("\n");
+                if (it == buffers.end()) continue;
+                // The 256 bytes around it, and the 4x4 matrices there.
+                const size_t at = h.offset >= 96 ? (h.offset - 96) & ~size_t{15} : 0;
+                const size_t len = static_cast<size_t>(std::min<uint64_t>(256, bh.size - at)) & ~size_t{15};
+                uint8_t window[256];
+                if (len < 64 || !GuardedCopy(window, it->up.cpu + at, len)) continue;
+                for (size_t o = 0; o + 16 <= len; o += 16) {
+                    float f[4];
+                    std::memcpy(f, window + o, 16);
+                    P("    +0x%06zX: %12.5f %12.5f %12.5f %12.5f\n", at + o, f[0], f[1], f[2], f[3]);
+                }
+                for (const MatHit& mh : ScanBlob(window, len, 8))
+                    P("    matrix at +0x%zX: %s %s\n", at + mh.offset, KindName(mh.kind), M4(mh.stored).c_str());
+            }
+        }
+        if (ranked.empty()) P("no hit: the view constants are not in CPU-visible memory as the camera's numbers\n");
+        std::fflush(g_probeFile);
+    }
+
+    // The best candidate re-read: the same place with the newest camera = a fixed place; else a ring.
+    std::string stable = "-";
+    if (!ranked.empty()) {
+        Sleep(250);
+        const vc::BufferHits& best = ranked.front();
+        const auto it = std::find_if(buffers.begin(), buffers.end(), [&](const VcBuffer& b) { return b.va == best.va; });
+        for (const auto& [va, h] : firstHits) {
+            if (va != best.va || it == buffers.end()) continue;
+            stable = VcStillMatches(it->up.cpu + h.offset, h.stride) ? "the same place holds the newest camera 250 ms "
+                                                                         "later (a fixed place)"
+                                                                       : "the place no longer holds the newest camera "
+                                                                         "250 ms later (a ring, or the camera stopped)";
+            break;
+        }
+    }
+    if (ranked.empty()) {
+        Log("ns: view constants %u: NOT FOUND in %.0f MB of %zu CPU-visible buffers (%.0f ms, %d camera frames): next, "
+            "the default-heap copies and root constants (8b) -> %ls",
+            id, static_cast<double>(bytes) / 1048576.0, scanned, scanMs, frames, kProbeLogFile);
+    } else {
+        const vc::BufferHits& best = ranked.front();
+        const vc::CbvCover cov = vc::CoverOf(cbvs, best.va + best.firstOffset);
+        Log("ns: view constants %u: FOUND in %zu buffer(s); best va=0x%llX (size %llu): %d kinds, %u hits from +0x%zX, "
+            "camera age %u, %u CBVs over it in the window (%s); %s; %.0f MB scanned in %.0f ms -> %ls",
+            id, ranked.size(), static_cast<unsigned long long>(best.va), static_cast<unsigned long long>(best.size),
+            best.Kinds(), best.total, best.firstOffset, static_cast<unsigned>(best.newestAge), cov.count,
+            cov.count ? "a descriptor-table CBV" : "no CBV made over it: a root CBV, a copy source or not a constant",
+            stable.c_str(), static_cast<double>(bytes) / 1048576.0, scanMs, kProbeLogFile);
+    }
+}
+
+// The search's steps, on the probe's thread: open the window (cameras, CBVs), then scan.
+void VcStart() {
+    {
+        std::lock_guard lock(g_cbvMutex);
+        g_cbvs.clear();
+    }
+    g_cbvsSeen.store(0);
+    g_vcCbvsOn.store(true);
+    g_vcCamsOn.store(true);
+    g_vcWindowLeft.store(kVcWindowFrames, std::memory_order_release);
+}
+
 DWORD WINAPI ProbeThread(void*) {
     uint64_t lastFile = 0, lastCam = 0, lastSummary = GetTickCount64();
     bool deleteFailedLogged = false;
+    bool vcPending = false;
     for (;;) {
         WaitForSingleObject(g_flushEvent, 50);
-        if (g_busy.load(std::memory_order_acquire)) Flush();
+        if (g_busy.load(std::memory_order_acquire)) {
+            Flush();
+            VcStart();  // step 1: the view-constant search follows every burst
+            vcPending = true;
+        }
+        if (vcPending && g_vcWindowLeft.load(std::memory_order_acquire) <= 0) {
+            vcPending = false;
+            g_vcCbvsOn.store(false);
+            ViewConstSearch(g_burstId.load());  // the cameras keep coming while it scans
+            g_vcCamsOn.store(false);
+        }
         const uint64_t now = GetTickCount64();
         if (now - lastFile >= 250) {
             lastFile = now;
@@ -1841,6 +2114,10 @@ void OnPresent() {
     if (!g_enabled.load(std::memory_order_relaxed)) return;
     const int64_t now = Qpc();
     g_presents.fetch_add(1, std::memory_order_relaxed);
+    if (g_vcCamsOn.load(std::memory_order_relaxed)) {  // step 1's search: the camera at each Present
+        VcNoteCamera();
+        g_vcWindowLeft.fetch_sub(1, std::memory_order_acq_rel);
+    }
     int64_t first = g_firstPresentQpc.load(std::memory_order_relaxed);
     if (!first) {
         g_firstPresentQpc.store(now);

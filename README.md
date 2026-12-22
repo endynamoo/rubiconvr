@@ -22,6 +22,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **Toward true stereo (both eyes from the same moment):** the probe now searches the game's GPU-side
+  memory for where it keeps the camera's view for drawing, the place a second eye's view has to go. The
+  plan replays each frame's drawing for the second eye, so shadows, culling and animation are shared by
+  both eyes from the start, and no code in the game is touched (#28).
 - 🧪 **The game in stereo, first try:** behind a test file, the game draws one frame for your left eye and
   the next for your right, each from that eye's place in your head, with a field of view that covers what
   each eye sees; every image goes to the eye it was drawn for, tagged by the camera write itself, and the

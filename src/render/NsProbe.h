@@ -12,7 +12,11 @@
 //   again whenever rubiconvr_ns_burst.txt appears next to the exe (the probe deletes it);
 // - each burst goes to rubiconvr_ns_probe.log (queues, command lists, passes, the main pass's
 //   constant buffers scanned for matrices, the cameras, TAA jitter), one line to rubiconvr.log;
-// - rubiconvr.log gets the cameras once a second and a summary every 10 s.
+// - rubiconvr.log gets the cameras once a second and a summary every 10 s;
+// - native stereo step 1 (docs/NATIVE-STEREO-RESEARCH.md 8b): after each burst, a VIEW-CONSTANT SEARCH:
+//   the main camera read at each Present and the game's CBVs noted for 30 frames, then every CPU-visible
+//   buffer scanned for the camera's position, view translation and axes (probe/ViewConstScan.h). One line
+//   "ns: view constants N: FOUND ... / NOT FOUND ..." in rubiconvr.log, the details in the probe log.
 
 #include <d3d12.h>
 

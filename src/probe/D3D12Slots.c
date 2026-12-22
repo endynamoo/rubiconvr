@@ -39,4 +39,5 @@ const struct RvD3D12Slots rv_d3d12_slots = {
     RV_SLOT(ID3D12GraphicsCommandList, ClearRenderTargetView),
     RV_SLOT(ID3D12GraphicsCommandList, BeginEvent),
     RV_SLOT(ID3D12GraphicsCommandList, ExecuteIndirect),
+    RV_SLOT(ID3D12Device, CreateConstantBufferView),
 };

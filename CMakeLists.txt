@@ -224,6 +224,8 @@ rv_selftest(ns_pass_selftest)
 rv_selftest(ns_burst_selftest)
 rv_selftest(ns_camera_selftest)
 rv_selftest(ns_slots_selftest SOURCES src/probe/D3D12Slots.c)
+# Native stereo step 1: the view-constant scan of the game's CPU-visible buffers (src/probe/ViewConstScan.h).
+rv_selftest(ns_viewconst_selftest)
 # --- end NS probe -----------------------------------------------------------------------------
 
 # --- Camera write -----------------------------------------------------------------------------

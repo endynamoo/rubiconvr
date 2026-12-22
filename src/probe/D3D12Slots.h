@@ -41,6 +41,8 @@ struct RvD3D12Slots {
     unsigned listClearRenderTargetView;
     unsigned listBeginEvent;
     unsigned listExecuteIndirect;
+    // Native stereo step 1 (the view-constant search): the CBVs the game makes
+    unsigned deviceCreateConstantBufferView;
 };
 
 extern const struct RvD3D12Slots rv_d3d12_slots;
