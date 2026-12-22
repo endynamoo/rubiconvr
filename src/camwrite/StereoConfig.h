@@ -60,6 +60,12 @@ struct StereoConfig {
     // and view-projections patched only in ranges of these origins (bits as nstereo::RangeKind; 0: all).
     bool noPrevVp = false;
     uint32_t vpFrom = 0;
+    // Which view-projections the right eye patches: 0 all, 1 only those bound by lists that draw the scene
+    // (a pass with the screen-sized depth target), 2 none.
+    int vpMode = 0;
+    // The frustum: false `cover` (the eyes' full height; 16:9 makes it wider than needed), true `width` (the
+    // eyes' width; the top and bottom edges of the view are cut, more pixels per degree).
+    bool fitWidth = false;
 };
 
 struct StereoParse {
@@ -204,6 +210,22 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                 }
                 if (ok) r.notes.push_back("vpfrom mask " + std::to_string(c.vpFrom));
                 else error("vpfrom takes cbv rootcbv rootsrv rootuav copy learned table");
+            } else if (key == "vp") {
+                const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+                if (v == "all" || v == "scene" || v == "none") {
+                    c.vpMode = v == "all" ? 0 : (v == "scene" ? 1 : 2);
+                    r.notes.push_back("vp " + v);
+                } else {
+                    error("vp takes all, scene or none");
+                }
+            } else if (key == "fit") {
+                const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+                if (v == "cover" || v == "width") {
+                    c.fitWidth = v == "width";
+                    r.notes.push_back("fit " + v);
+                } else {
+                    error("fit takes cover or width");
+                }
             } else if (key == "noskipshadow") {
                 c.noSkipShadow = true;
                 r.notes.push_back("noskipshadow");

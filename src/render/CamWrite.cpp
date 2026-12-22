@@ -597,6 +597,13 @@ bool PrepareStereo(const Settings& s, StereoPass* sp) {
         f.tanV *= s.st.fovScale;
         f.fovY = 2.0f * std::atan(f.tanV);
     }
+    if (s.st.fitWidth && g_gameAspect > 0.5f) {
+        // `fit width`: the game keeps its own aspect (run20: 16:9), so cover the eyes' WIDTH with it and let the
+        // top and bottom of their view go: more pixels per degree than covering their height.
+        f.tanV = f.tanH / g_gameAspect;
+        f.fovY = 2.0f * std::atan(f.tanV);
+        f.aspect = f.tanH / f.tanV;
+    }
     g_frustum = f;
     sp->native = s.st.eyes;
     sp->eye = sp->native ? stereo::aer::kLeft : g_log.EyeFor(sp->frame);

@@ -60,6 +60,10 @@ int main() {
         Check(b.errors.empty() && b.config.noPatch == ((1u << 4) | (1u << 5)) && b.config.noSkipShadow && b.config.snap,
               "the bisect words: nopatch kinds, noskipshadow, snap");
         Check(ParseStereoConfig("nopatch all\n").config.noPatch == ~0u, "nopatch all");
+        const StereoParse g = ParseStereoConfig("vp scene\nfit width\n");
+        Check(g.errors.empty() && g.config.vpMode == 1 && g.config.fitWidth, "vp scene, fit width");
+        Check(ParseStereoConfig("").config.vpMode == 0 && !ParseStereoConfig("").config.fitWidth, "defaults: vp all, fit cover");
+        Check(!ParseStereoConfig("vp some\n").errors.empty(), "vp: an unknown mode is an error");
         const StereoParse f = ParseStereoConfig("noprevvp\nvpfrom table cbv\n");
         Check(f.errors.empty() && f.config.noPrevVp && f.config.vpFrom == ((1u << 6) | 1u), "noprevvp, vpfrom origins");
         Check(!ParseStereoConfig("nopatch lights\n").errors.empty(), "an unknown kind is an error");

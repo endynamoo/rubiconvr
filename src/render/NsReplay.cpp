@@ -38,6 +38,7 @@
 #include "render/PresentHook.h"
 #include "xr/EyeFrustum.h"
 #include "xr/GameEyeSource.h"
+#include "xr/XrStereo.h"
 
 namespace rv::nsreplay {
 namespace {
@@ -61,6 +62,7 @@ std::atomic<bool> g_replayOn{false}, g_eyesOn{false}, g_patchPos{true};
 // The bisect kit (camwrite/StereoConfig.h): kinds not patched, shadow lists replayed too, one snapshot wanted.
 std::atomic<uint32_t> g_noPatch{0};
 std::atomic<bool> g_noSkipShadow{false}, g_snapWanted{false}, g_noPrevVp{false};
+std::atomic<int> g_vpMode{0};  // 0 all, 1 only ranges bound by scene lists, 2 none
 std::atomic<uint32_t> g_vpFrom{0};
 std::wstring g_dir;
 double g_qpcPerMs = 1.0;
@@ -88,6 +90,7 @@ struct ListInfo {
     // Its passes: depth-only at a size other than the screen's (shadow and light maps), or anything else. A list
     // with shadow passes only is NOT replayed for the right eye: both eyes use one shadow map (Genko B10).
     uint32_t shadowPasses = 0, otherPasses = 0;
+    uint32_t scenePasses = 0;  // passes with the screen-sized depth target (the scene's own drawing)
     std::atomic<uint64_t> frame{0};  // the frame it was last submitted in (0: not yet)
 };
 SRWLOCK g_listsLock = SRWLOCK_INIT;
@@ -430,7 +433,9 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
             const bool previous = static_cast<int>(which) != job.current;
             (previous ? diag->vpPrev : diag->vpCurrent)++;
             const uint32_t from = g_vpFrom.load(std::memory_order_relaxed);
-            if ((previous && g_noPrevVp.load(std::memory_order_relaxed)) || (from && !(kinds & from))) {
+            const int vpMode = g_vpMode.load(std::memory_order_relaxed);
+            if ((previous && g_noPrevVp.load(std::memory_order_relaxed)) || (from && !(kinds & from)) || vpMode == 2 ||
+                (vpMode == 1 && !(kinds & nstereo::kFromScene))) {
                 ++diag->offByWord;
                 off += 48;
                 continue;
@@ -762,19 +767,38 @@ void Search() {
 
 std::atomic<uint32_t> g_screenW{0}, g_screenH{0};  // the back buffer's size (the main view's)
 
+// The scene's target sizes this second (the largest colour drawn with a depth target, and that depth).
+std::atomic<uint32_t> g_sceneColW{0}, g_sceneColH{0}, g_sceneDepW{0}, g_sceneDepH{0};
+
 void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
+    if (kind == listmirror::kRenderTarget0) {
+        uint32_t cw = 0, ch = 0, dw = 0, dh = 0;
+        if (!size || !nsprobe::TargetSize(va, &cw, &ch) || !nsprobe::TargetSize(size, &dw, &dh)) return;
+        if (static_cast<uint64_t>(cw) * ch > static_cast<uint64_t>(g_sceneColW.load()) * g_sceneColH.load()) {
+            g_sceneColW.store(cw);
+            g_sceneColH.store(ch);
+            g_sceneDepW.store(dw);
+            g_sceneDepH.store(dh);
+        }
+        return;
+    }
     if (kind == listmirror::kRenderTargets) {
         if (!g_eyesOn.load(std::memory_order_relaxed)) return;
         // va: the number of render targets; size: the depth target. Depth-only at another size: a shadow pass.
         bool shadow = false;
         uint32_t w = 0, h = 0;
-        if (va == 0 && size && nsprobe::TargetSize(size, &w, &h))
-            shadow = nstereo::ShadowTarget(w, h, g_screenW.load(std::memory_order_relaxed),
-                                           g_screenH.load(std::memory_order_relaxed));
+        bool scene = false;
+        if (size && nsprobe::TargetSize(size, &w, &h)) {
+            if (va == 0)
+                shadow = nstereo::ShadowTarget(w, h, g_screenW.load(std::memory_order_relaxed),
+                                               g_screenH.load(std::memory_order_relaxed));
+            scene = w == g_screenW.load(std::memory_order_relaxed) && h == g_screenH.load(std::memory_order_relaxed);
+        }
         ListInfo* info = InfoOf(mirror, true);
         if (!info) return;
         AcquireSRWLockExclusive(&info->lock);
         ++(shadow ? info->shadowPasses : info->otherPasses);
+        if (scene) ++info->scenePasses;
         ReleaseSRWLockExclusive(&info->lock);
         return;
     }
@@ -996,6 +1020,40 @@ void LogSecond() {
             g_lastDiag.haveDump = false;
         }
         if (nowMs - lastDump >= 9000) g_dumpWanted.store(true);
+        {
+            // Sizes and pixels per degree (the owner: "pixelated even at 4K"), and each eye's frustum.
+            const uint32_t sw = g_screenW.load(), sh = g_screenH.load();
+            const uint32_t cw = g_sceneColW.exchange(0), ch = g_sceneColH.exchange(0), dw = g_sceneDepW.exchange(0),
+                           dh = g_sceneDepH.exchange(0);
+            float p00 = 0, p11 = 0;
+            const uint32_t a = g_measuredP00.load(), b = g_measuredP11.load();
+            std::memcpy(&p00, &a, 4);
+            std::memcpy(&p11, &b, 4);
+            stereo::HeadSnapshot snap;
+            const bool haveSnap = xrstereo::ReadPose(&snap) && snap.valid;
+            constexpr double kRadD = 0.017453292519943295;
+            // Centre density: image pixels per tangent unit times one degree (d tan / d angle = 1 at the centre).
+            const double ppdH = p00 > 0 ? sw * p00 / 2.0 * kRadD : 0, ppdV = p11 > 0 ? sh * p11 / 2.0 * kRadD : 0;
+            double hpdH = 0, hpdV = 0;
+            if (haveSnap) {
+                const stereo::Fov& f = snap.eye[0].fov;
+                hpdH = snap.eyeWidth / (std::tan(f.angleRight) - std::tan(f.angleLeft)) * kRadD;
+                hpdV = snap.eyeHeight / (std::tan(f.angleUp) - std::tan(f.angleDown)) * kRadD;
+            }
+            Log("native: sizes: the swap chain (each eye's image) %ux%u; the scene drawn at %ux%u colour, %ux%u depth (the "
+                "largest colour target drawn with depth this second); each eye %.1f px/deg across, %.1f up-down at the "
+                "centre, the headset %.1f / %.1f (%ux%u per eye)",
+                sw, sh, cw, ch, dw, dh, ppdH, ppdV, hpdH, hpdV, haveSnap ? snap.eyeWidth : 0u, haveSnap ? snap.eyeHeight : 0u);
+            if (haveSnap && p00 > 0 && p11 > 0) {
+                const stereo::Fov& L = snap.eye[0].fov;
+                const stereo::Fov& R = snap.eye[1].fov;
+                Log("native: frustum (tangents left/right/up/down): each eye rendered -%.3f/%.3f/%.3f/-%.3f (symmetric, "
+                    "submitted as rendered); the headset's left eye %.3f/%.3f/%.3f/%.3f, right eye %.3f/%.3f/%.3f/%.3f",
+                    1.0f / p00, 1.0f / p00, 1.0f / p11, 1.0f / p11, std::tan(L.angleLeft), std::tan(L.angleRight),
+                    std::tan(L.angleUp), std::tan(L.angleDown), std::tan(R.angleLeft), std::tan(R.angleRight),
+                    std::tan(R.angleUp), std::tan(R.angleDown));
+            }
+        }
         Log("native: last frame: the lens drawn: %s; our camera pos (%.3f %.3f %.3f) fwd (%.3f %.3f %.3f); %s view pos "
             "(%.3f %.3f %.3f) fwd (%.3f %.3f %.3f); right eye: the first view patched x-translation %.4f -> %.4f (%s)",
             lens.empty() ? "none found" : lens.c_str(), ours[12], ours[13], ours[14], ours[8], ours[9], ours[10],
@@ -1055,6 +1113,10 @@ void ReadSwitch(bool first) {
     g_noPatch.store(there ? p.config.noPatch : 0u, std::memory_order_release);
     g_noSkipShadow.store(there && p.config.noSkipShadow, std::memory_order_release);
     g_noPrevVp.store(there && p.config.noPrevVp, std::memory_order_release);
+    g_vpMode.store(there ? p.config.vpMode : 0, std::memory_order_release);
+    if (there) Log("native: vp %s (view-projections patched: %s); fit %s", p.config.vpMode == 0 ? "all" : (p.config.vpMode == 1 ? "scene" : "none"),
+                   p.config.vpMode == 0 ? "everywhere they match" : (p.config.vpMode == 1 ? "only in what the scene's lists bind" : "nowhere"),
+                   p.config.fitWidth ? "width" : "cover");
     g_vpFrom.store(there ? p.config.vpFrom : 0u, std::memory_order_release);
     static bool snapBefore = false;
     if (there && p.config.snap && !snapBefore) g_snapWanted.store(true, std::memory_order_release);
@@ -1463,7 +1525,7 @@ void OnReset(void* list) {
     info->roots.clear();
     info->binds.clear();
     info->tables.clear();
-    info->shadowPasses = info->otherPasses = 0;
+    info->shadowPasses = info->otherPasses = info->scenePasses = 0;
     ReleaseSRWLockExclusive(&info->lock);
 }
 
@@ -1619,7 +1681,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
 
     // Every resource back to the state the frame's lists begin with.
     std::vector<Transition> all;
-    std::vector<uint64_t> tableHandles;
+    std::vector<std::pair<uint64_t, uint32_t>> tableHandles;  // (GPU handle, kFromScene or 0)
     std::vector<Range> regions = std::move(cbvs);
     for (Range& r : regions) r.kinds |= nstereo::kFromCbv;
     // With `eyes`, the shadow-only lists are left out of the right eye's replay: it reads the maps the left eye's
@@ -1647,9 +1709,13 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         AcquireSRWLockShared(&info->lock);
         all.insert(all.end(), info->transitions.begin(), info->transitions.end());
         if (eyesNow) {
-            for (uint64_t va : info->roots) regions.push_back({va, kRootCbvBytes, nstereo::kFromRootCbv});
-            for (const Range& b : info->binds) regions.push_back(b);
-            tableHandles.insert(tableHandles.end(), info->tables.begin(), info->tables.end());
+            const uint32_t scene = info->scenePasses ? static_cast<uint32_t>(nstereo::kFromScene) : 0u;
+            for (uint64_t va : info->roots) regions.push_back({va, kRootCbvBytes, nstereo::kFromRootCbv | scene});
+            for (Range b : info->binds) {
+                b.kinds |= scene;
+                regions.push_back(b);
+            }
+            for (uint64_t t : info->tables) tableHandles.push_back({t, scene});
         }
         ReleaseSRWLockShared(&info->lock);
     }
@@ -1657,18 +1723,28 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     // The tables' CBVs, through the heaps (the first kTableSlotsRead descriptors of each table).
     if (eyesNow && !tableHandles.empty() && g_descInc) {
         std::sort(tableHandles.begin(), tableHandles.end());
-        tableHandles.erase(std::unique(tableHandles.begin(), tableHandles.end()), tableHandles.end());
+        // One per handle, the scene flag kept if any list that bound it draws the scene.
+        std::vector<std::pair<uint64_t, uint32_t>> uniq;
+        for (const auto& t : tableHandles) {
+            if (!uniq.empty() && uniq.back().first == t.first) uniq.back().second |= t.second;
+            else uniq.push_back(t);
+        }
+        tableHandles.swap(uniq);
         std::vector<nstereo::Heap> heaps;
         AcquireSRWLockShared(&g_heapLock);
         heaps = g_heaps;
         ReleaseSRWLockShared(&g_heapLock);
         AcquireSRWLockShared(&g_slotLock);
-        for (uint64_t gpu : tableHandles) {
+        for (const auto& [gpu, scene] : tableHandles) {
             const uint64_t cpu = nstereo::CpuOfGpu(heaps, gpu);
             if (!cpu) continue;
             for (int k = 0; k < kTableSlotsRead; ++k) {
                 auto it = g_slots.find(cpu + static_cast<uint64_t>(k) * g_descInc);
-                if (it != g_slots.end()) regions.push_back(it->second);
+                if (it != g_slots.end()) {
+                    Range r = it->second;
+                    r.kinds |= scene;
+                    regions.push_back(r);
+                }
             }
         }
         ReleaseSRWLockShared(&g_slotLock);

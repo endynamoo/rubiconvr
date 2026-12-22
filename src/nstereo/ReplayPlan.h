@@ -66,12 +66,13 @@ enum RangeKind : uint32_t {
     kFromCopySrc = 16,   // the source of a CopyBufferRegion (constants staged, then copied to the GPU's memory)
     kFromLearned = 32,   // a place a camera matrix was found before
     kFromTable = 64,     // a CBV in a descriptor table the frame's lists bound (resolved through the heaps)
-    kRangeKinds = 7,
+    kFromScene = 128,    // bound by a list that draws the scene (a pass with the screen-sized depth target)
+    kRangeKinds = 8,
 };
 
 inline const char* RangeKindName(int bit) {
     static const char* const kNames[kRangeKinds] = {"CBV", "root CBV", "root SRV", "root UAV", "copy source", "learned",
-                                                    "table CBV"};
+                                                    "table CBV", "scene list"};
     return bit >= 0 && bit < kRangeKinds ? kNames[bit] : "?";
 }
 

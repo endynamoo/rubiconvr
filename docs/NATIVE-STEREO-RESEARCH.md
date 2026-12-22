@@ -993,3 +993,36 @@ candidates:
 - **`vpfrom <origins>`.** View-projections are patched only in ranges of those origins.
 - **The log** splits the view-projection matches into this frame's camera and earlier ones, with their
   ranges.
+
+### 8r. The integrated test build: AC eyes, the render size, the frustum (2026-12-21)
+
+**Merged into `feat/eye-render`:**
+- **`feat/ac-eyes` (2f7adbb).** With `rubiconvr_cam_head.txt` = `anchor ac`, the per-eye write puts the left
+  eye at the AC's head ⊕ the head pose, and the right eye is that ⊕ the IPD. The AC-eyes gate also holds the
+  stereo write: out of play, the game's camera, lens and near plane stay the game's, and that frame gives no
+  eye images (the flat screen shows).
+- **`feat/render-size` (33e79ae).** The render size above the monitor's, behind `rubiconvr_render_size.txt`,
+  and FSR per eye (not wired).
+
+**The view-projections.**
+- `vp all` (the default) patches them everywhere they match. Run28's streaks are now explained by the Hi-Z
+  and half-resolution depth that were skipped as "shadow", which 8q fixed.
+- `vp scene` patches them only in what the lists that draw the scene bind: a list with a pass on the
+  screen-sized depth target. Its root CBVs, bound buffers and resolved table CBVs carry a "scene list" flag.
+- `vp none` leaves them alone (no parallax).
+
+**The frustum.**
+- **Shape.** Each eye is rendered with the game's symmetric 16:9 frustum, centred on that eye's own axis.
+  The layer is told exactly that frustum, so the scale and convergence are right. An off-axis frustum per
+  eye would need the left eye's projection changed before the game draws it; it cannot be patched after the
+  fact like the right eye's.
+- **Density.** With `fit cover` (the default) the frustum covers the eyes' full height (110°), and 16:9
+  makes it 137° wide, more than the eyes need. That costs pixels per degree: at 2560×1440 about 8.8 px/deg
+  at the centre, against the headset's 21. `fit width` covers the eyes' width instead (±54°). The top and
+  bottom of the view are cut, but the density nearly doubles: about 16 px/deg at 2560 wide and about 24 at
+  3840.
+- **The log**, every second:
+  - the swap chain's size (each eye's image);
+  - the scene's colour and depth target sizes (the largest colour target drawn with depth);
+  - each eye's pixels per degree against the headset's;
+  - each eye's rendered frustum tangents beside the headset's left and right eyes.

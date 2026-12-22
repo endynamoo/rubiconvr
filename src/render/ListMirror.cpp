@@ -157,6 +157,8 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             const auto args = std::forward_as_tuple(a...);
             const D3D12_CPU_DESCRIPTOR_HANDLE* dsv = std::get<3>(args);
             Report(m, kRenderTargets, std::get<0>(args), dsv ? dsv->ptr : 0);
+            const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs = std::get<1>(args);
+            if (std::get<0>(args) > 0 && rtvs) Report(m, kRenderTarget0, rtvs[0].ptr, dsv ? dsv->ptr : 0);
         }
     }
 
