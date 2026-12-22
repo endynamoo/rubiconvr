@@ -56,6 +56,11 @@ int main() {
         const StereoParse q = ParseStereoConfig("eyes\npatchpos off\n");
         Check(q.errors.empty() && q.config.replay && q.config.eyes && !q.config.patchPos, "native: eyes implies replay");
         Check(std::wstring(kNativeFile) == L"rubiconvr_native.txt", "the native file's name");
+        const StereoParse b = ParseStereoConfig("eyes\nnopatch invvp pos\nnoskipshadow\nsnap\n");
+        Check(b.errors.empty() && b.config.noPatch == ((1u << 4) | (1u << 5)) && b.config.noSkipShadow && b.config.snap,
+              "the bisect words: nopatch kinds, noskipshadow, snap");
+        Check(ParseStereoConfig("nopatch all\n").config.noPatch == ~0u, "nopatch all");
+        Check(!ParseStereoConfig("nopatch lights\n").errors.empty(), "an unknown kind is an error");
     }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

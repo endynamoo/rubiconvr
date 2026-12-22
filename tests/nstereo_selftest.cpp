@@ -7,6 +7,7 @@
 #include <string>
 
 #include "nstereo/EyePatch.h"
+#include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
 
 using namespace rv::nstereo;
@@ -260,6 +261,16 @@ int main() {
         while (safety.Judge(8.3, false) == ReplaySkip::Loading) ++skipped;
         Check(skipped == kLoadingCooldown, "nor the next frames until the cool-down ends");
         Check(safety.Judge(8.3, false) == ReplaySkip::None, "then replays again");
+        Check(safety.Judge(60.0, false, 150.0) == ReplaySkip::None, "while patching, a 60 ms frame is not a load");
+        Check(safety.Judge(200.0, false, 150.0) == ReplaySkip::Loading, "a 200 ms one is");
+    }
+    {
+        const uint8_t px[2 * 2 * 4] = {255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 9, 9, 9, 0};
+        const std::string png = EncodePng(2, 2, [&](uint32_t y) { return px + y * 8; });
+        const uint8_t crcCheck[] = {'I', 'E', 'N', 'D'};
+        Check(png.compare(0, 8, "\x89PNG\r\n\x1a\n") == 0 && png.size() == 8 + 25 + (12 + 2 + 5 + 18 + 4) + 12,
+              "a 2x2 PNG: signature, IHDR, one stored IDAT block, IEND");
+        Check(Crc32(crcCheck, 4) == 0xAE426082u, "the IEND chunk's CRC is PNG's known value");
     }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

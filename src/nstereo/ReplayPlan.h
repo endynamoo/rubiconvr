@@ -212,8 +212,10 @@ inline constexpr int kLoadingCooldown = 120;
 struct FrameSafety {
     int cooldown = 0;  // frames left after a slow one
     // `frameMs`: since the last Present; `unsafe`: a signal the game could see early in this frame.
-    ReplaySkip Judge(double frameMs, bool unsafe) {
-        if (frameMs > kLoadingFrameMs) cooldown = kLoadingCooldown;
+    // `slowMs`: what counts as a load's frame (higher while the right eye is patched: our own patch makes frames
+    // slower, run24: the 40 ms rule kept dropping the right eye).
+    ReplaySkip Judge(double frameMs, bool unsafe, double slowMs = kLoadingFrameMs) {
+        if (frameMs > slowMs) cooldown = kLoadingCooldown;
         if (cooldown > 0) {
             --cooldown;
             return ReplaySkip::Loading;

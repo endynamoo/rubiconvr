@@ -51,6 +51,11 @@ struct StereoConfig {
     bool replay = false;
     bool eyes = false;
     bool patchPos = true;
+    // The bisect kit (live): kinds not patched (bit = nstereo::PatchKind; ~0u = all), replay the shadow lists
+    // too, and write one frame's two eye images to PNG files.
+    uint32_t noPatch = 0;
+    bool noSkipShadow = false;
+    bool snap = false;
 };
 
 struct StereoParse {
@@ -156,6 +161,32 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                 if (OnOff(w, &c.eyes)) r.notes.push_back(std::string("eyes ") + (c.eyes ? "on" : "off"));
                 else error("eyes takes on or off");
                 if (c.eyes) c.replay = true;
+            } else if (key == "nopatch") {
+                // view viewproj world invvp pos view3 world3 | all (bits as nstereo::PatchKind)
+                static const char* const kNames[] = {"", "view", "viewproj", "world", "invvp", "pos", "view3", "world3"};
+                bool ok = w.size() >= 2;
+                for (size_t i = 1; ok && i < w.size(); ++i) {
+                    const std::string v = Lower(w[i]);
+                    if (v == "all") {
+                        c.noPatch = ~0u;
+                        continue;
+                    }
+                    bool known = false;
+                    for (uint32_t k = 1; k < 8; ++k)
+                        if (v == kNames[k]) {
+                            c.noPatch |= 1u << k;
+                            known = true;
+                        }
+                    ok = known;
+                }
+                if (ok) r.notes.push_back("nopatch mask " + std::to_string(c.noPatch));
+                else error("nopatch takes view viewproj world invvp pos view3 world3 or all");
+            } else if (key == "noskipshadow") {
+                c.noSkipShadow = true;
+                r.notes.push_back("noskipshadow");
+            } else if (key == "snap") {
+                c.snap = true;
+                r.notes.push_back("snap");
             } else if (key == "patchpos") {
                 if (OnOff(w, &c.patchPos)) r.notes.push_back(std::string("patchpos ") + (c.patchPos ? "on" : "off"));
                 else error("patchpos takes on or off");

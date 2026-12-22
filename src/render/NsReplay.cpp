@@ -30,6 +30,7 @@
 #include "camwrite/StereoConfig.h"
 #include "common/Log.h"
 #include "nstereo/EyePatch.h"
+#include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
 #include "render/CamWrite.h"
 #include "render/ListMirror.h"
@@ -57,6 +58,9 @@ constexpr double kHoldMostMs = 100.0;     // a held signal older than this is re
 
 std::atomic<bool> g_armed{false};
 std::atomic<bool> g_replayOn{false}, g_eyesOn{false}, g_patchPos{true};
+// The bisect kit (camwrite/StereoConfig.h): kinds not patched, shadow lists replayed too, one snapshot wanted.
+std::atomic<uint32_t> g_noPatch{0};
+std::atomic<bool> g_noSkipShadow{false}, g_snapWanted{false};
 std::wstring g_dir;
 double g_qpcPerMs = 1.0;
 
@@ -344,6 +348,13 @@ struct Diag {
     float txBefore = 0, txAfter = 0;  // the first view patched: its translation x before and after
     bool havePatch = false;
     // Every 10 s: the 512 bytes around the first view-projection matched (as the game wrote them).
+    uint64_t offByWord = 0;  // matched but not patched (`nopatch`)
+    struct PosRange {
+        uint64_t va;
+        uint32_t kinds, off, n;
+        float around[12];  // the 16 bytes before the first position patched, the position's 16, the 16 after
+    } posRange[8];
+    int posRangeCount = 0;
     int overCap = 0;        // a kind over its per-frame cap: the frame was refused (restored before the replay)
     uint64_t insane = 0;    // patched values that were not finite or sane: not written
     bool haveDump = false;
@@ -371,7 +382,8 @@ void NoteLens(Diag* d, float p00, float p11) {
 
 // One region: every camera matrix rewritten for the right eye (saved for the restore).
 void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std::vector<Saved>* saved,
-              uint64_t counts[nstereo::kPatchKinds], std::vector<Vp>* vps, bool* any, Diag* diag, uint32_t kinds) {
+              uint64_t counts[nstereo::kPatchKinds], std::vector<Vp>* vps, bool* any, Diag* diag, uint32_t kinds,
+              uint64_t regionVa) {
     for (size_t off = 0; off + 64 <= len; off += 16) {
         float m[16];
         std::memcpy(m, base + off, 64);
@@ -404,6 +416,11 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
             diag->dumpLen = static_cast<uint32_t>(n);
             diag->dumpVa = reinterpret_cast<uint64_t>(cpu + from);
             diag->haveDump = true;
+        }
+        if (kind != nstereo::kNone && (g_noPatch.load(std::memory_order_relaxed) & (1u << kind))) {
+            ++diag->offByWord;  // `nopatch` this kind: left as the left eye's
+            off += 48;
+            continue;
         }
         if (kind != nstereo::kNone) {
             ++diag->bySource[std::min<size_t>(job.sources[which], 4)];
@@ -449,7 +466,7 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
             off += 48;  // past this matrix
             continue;
         }
-        if (!job.patchPos) continue;
+        if (!job.patchPos || (g_noPatch.load(std::memory_order_relaxed) & (1u << nstereo::kPosition))) continue;
         for (const nstereo::EyeCamera& c : job.cams) {
             if (!nstereo::Close3(m, c.p, 1e-6f)) continue;
             Saved s;
@@ -472,6 +489,22 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
                 saved->push_back(s);
                 ++counts[nstereo::kPosition];
                 *any = true;
+                // Which ranges hold them (run24: 3721 a second; light or probe positions equal to the camera's?).
+                bool known = false;
+                for (int i = 0; i < diag->posRangeCount; ++i)
+                    if (diag->posRange[i].va == regionVa) {
+                        ++diag->posRange[i].n;
+                        known = true;
+                    }
+                if (!known && diag->posRangeCount < 8) {
+                    Diag::PosRange& pr = diag->posRange[diag->posRangeCount++];
+                    pr.va = regionVa;
+                    pr.kinds = kinds;
+                    pr.off = static_cast<uint32_t>(off);
+                    pr.n = 1;
+                    const size_t from = off >= 16 ? off - 16 : off;
+                    std::memcpy(pr.around, base + from, std::min<size_t>(48, len - from));
+                }
             }
             break;
         }
@@ -493,7 +526,8 @@ void PatchRegions(const Job& job, std::vector<Saved>* saved, uint64_t counts[nst
         if (!StreamRead(buf.data(), cpu, len)) continue;
         *bytes += len;
         bool any = false;
-        PatchOne(job, cpu, len, reinterpret_cast<const uint8_t*>(buf.data()), saved, counts, &vps, &any, diag, r.kinds);
+        PatchOne(job, cpu, len, reinterpret_cast<const uint8_t*>(buf.data()), saved, counts, &vps, &any, diag, r.kinds,
+                 r.va);
         if (diag->overCap) return;  // refused: RunJob restores what was written
         if (any) Learn(r);
         scanned.push_back({cpu, len});
@@ -544,7 +578,8 @@ void RunJob(const Job& job, HANDLE event) {
     uint64_t counts[nstereo::kPatchKinds] = {};
     uint64_t bytes = 0;
     Diag diag;
-    if (WaitFence(job.waitA, event, &waited) && GetTickCount64() >= g_patchPausedUntil.load()) {
+    if (WaitFence(job.waitA, event, &waited) && GetTickCount64() >= g_patchPausedUntil.load() &&
+        g_noPatch.load(std::memory_order_relaxed) != ~0u) {
         const int64_t t0 = Qpc();
         PatchRegions(job, &saved, counts, &bytes, &diag);
         patchMs = Ms(Qpc() - t0);
@@ -877,6 +912,19 @@ void LogSecond() {
                           d.lens[i].p00, d.lens[i].p11, h, v, d.lens[i].p11 / d.lens[i].p00, d.lens[i].n);
             lens += t;
         }
+        for (int i = 0; i < d.posRangeCount && i < 3; ++i) {
+            const Diag::PosRange& pr = d.posRange[i];
+            std::string from;
+            for (int k = 0; k < nstereo::kRangeKinds; ++k)
+                if (pr.kinds & (1u << k)) from += std::string(from.empty() ? "" : "+") + nstereo::RangeKindName(k);
+            Log("native: last frame: %u position patches in range 0x%llX (%s), the first at +0x%X; around it: [%.3f %.3f "
+                "%.3f %.3f] [%.3f %.3f %.3f %.3f] [%.3f %.3f %.3f %.3f]",
+                pr.n, static_cast<unsigned long long>(pr.va), from.c_str(), pr.off, pr.around[0], pr.around[1],
+                pr.around[2], pr.around[3], pr.around[4], pr.around[5], pr.around[6], pr.around[7], pr.around[8],
+                pr.around[9], pr.around[10], pr.around[11]);
+        }
+        if (d.offByWord) Log("native: last frame: %llu matrices matched but left unpatched (nopatch)",
+                             static_cast<unsigned long long>(d.offByWord));
         static uint64_t lastDump = 0;
         const uint64_t nowMs = GetTickCount64();
         if (d.haveDump && nowMs - lastDump >= 10000) {
@@ -961,6 +1009,17 @@ void ReadSwitch(bool first) {
     g_replayOn.store(replay, std::memory_order_release);
     g_eyesOn.store(eyes, std::memory_order_release);
     g_patchPos.store(p.config.patchPos, std::memory_order_release);
+    g_noPatch.store(there ? p.config.noPatch : 0u, std::memory_order_release);
+    g_noSkipShadow.store(there && p.config.noSkipShadow, std::memory_order_release);
+    static bool snapBefore = false;
+    if (there && p.config.snap && !snapBefore) g_snapWanted.store(true, std::memory_order_release);
+    snapBefore = there && p.config.snap;
+    if (there && (p.config.noPatch || p.config.noSkipShadow || p.config.snap)) {
+        Log("native: bisect: nopatch mask 0x%X%s%s%s", p.config.noPatch,
+            p.config.noPatch == ~0u ? " (ALL: the right eye replays the left eye's constants at its own pose)" : "",
+            p.config.noSkipShadow ? "; the shadow-only lists replayed too" : "",
+            p.config.snap ? "; snap: the next frame's two eye images -> rubiconvr_eye_L.png / _R.png" : "");
+    }
     listmirror::SetOn(replay);
     stereo::gameeyes::SetSameFramePairs(eyes);
     Log("native: %ls %s: %s", camwrite::kNativeFile, there ? "read" : "gone",
@@ -1091,6 +1150,117 @@ DWORD WINAPI Worker(void*) {
             lastFences = now;
         }
     }
+}
+
+// ---- `snap`: one frame's left and right images to PNG files (the bisect kit) -----------------------------------
+
+struct SnapGpu {
+    ComPtr<ID3D12Resource> rb[2];
+    ComPtr<ID3D12CommandAllocator> alloc[2];
+    ComPtr<ID3D12GraphicsCommandList> list[2];
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+    uint32_t w = 0, h = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+};
+SnapGpu g_snap;
+std::atomic<bool> g_snapBusy{false};
+
+// The back buffer (in PRESENT) copied into eye `e`'s read-back buffer, on `queue`.
+bool SnapCopy(int e, ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
+    ComPtr<ID3D12Device> device;
+    if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device)))) return false;
+    const D3D12_RESOURCE_DESC d = backbuffer->GetDesc();
+    if (!g_snap.rb[e] || g_snap.w != d.Width || g_snap.h != d.Height) {
+        UINT rows = 0;
+        UINT64 rowBytes = 0, total = 0;
+        device->GetCopyableFootprints(&d, 0, 1, 0, &g_snap.fp, &rows, &rowBytes, &total);
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
+        D3D12_RESOURCE_DESC b{};
+        b.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        b.Width = total;
+        b.Height = 1;
+        b.DepthOrArraySize = 1;
+        b.MipLevels = 1;
+        b.SampleDesc.Count = 1;
+        b.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        for (int i = 0; i < 2; ++i) {
+            g_snap.rb[i].Reset();
+            if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &b, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                       nullptr, IID_PPV_ARGS(&g_snap.rb[i]))))
+                return false;
+            if (!g_snap.alloc[i] &&
+                (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&g_snap.alloc[i]))) ||
+                 FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g_snap.alloc[i].Get(), nullptr,
+                                                  IID_PPV_ARGS(&g_snap.list[i])))))
+                return false;
+            if (g_snap.list[i]) g_snap.list[i]->Close();
+        }
+        g_snap.w = static_cast<uint32_t>(d.Width);
+        g_snap.h = d.Height;
+        g_snap.format = d.Format;
+    }
+    ID3D12GraphicsCommandList* list = g_snap.list[e].Get();
+    g_snap.alloc[e]->Reset();
+    list->Reset(g_snap.alloc[e].Get(), nullptr);
+    D3D12_RESOURCE_BARRIER bar{};
+    bar.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    bar.Transition.pResource = backbuffer;
+    bar.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    bar.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+    bar.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    list->ResourceBarrier(1, &bar);
+    D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+    to.pResource = g_snap.rb[e].Get();
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = g_snap.fp;
+    from.pResource = backbuffer;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    std::swap(bar.Transition.StateBefore, bar.Transition.StateAfter);
+    list->ResourceBarrier(1, &bar);
+    if (FAILED(list->Close())) return false;
+    ID3D12CommandList* lists[] = {list};
+    queue->ExecuteCommandLists(1, lists);
+    return true;
+}
+
+// Once the GPU passed `value`: both images to PNG next to the game (a thread of its own).
+void SnapWrite(uint64_t value) {
+    HANDLE t = CreateThread(
+        nullptr, 0,
+        [](void* p) -> DWORD {
+            const uint64_t v = reinterpret_cast<uint64_t>(p);
+            HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            if (g_fence->GetCompletedValue() < v) {
+                g_fence->SetEventOnCompletion(v, ev);
+                WaitForSingleObject(ev, 5000);
+            }
+            if (ev) CloseHandle(ev);
+            const bool bgra = g_snap.format == DXGI_FORMAT_B8G8R8A8_UNORM || g_snap.format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+            for (int e = 0; e < 2; ++e) {
+                uint8_t* data = nullptr;
+                if (FAILED(g_snap.rb[e]->Map(0, nullptr, reinterpret_cast<void**>(&data))) || !data) continue;
+                const uint32_t pitch = g_snap.fp.Footprint.RowPitch;
+                const std::string png = nstereo::EncodePng(
+                    g_snap.w, g_snap.h, [&](uint32_t y) { return data + static_cast<size_t>(y) * pitch; }, bgra);
+                const D3D12_RANGE none{0, 0};
+                g_snap.rb[e]->Unmap(0, &none);
+                const std::wstring path = g_dir + (e == 0 ? L"rubiconvr_eye_L.png" : L"rubiconvr_eye_R.png");
+                HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                DWORD wrote = 0;
+                if (f != INVALID_HANDLE_VALUE) {
+                    WriteFile(f, png.data(), static_cast<DWORD>(png.size()), &wrote, nullptr);
+                    CloseHandle(f);
+                }
+                Log("native: snap: %ls written (%ux%u, %lu bytes)", path.c_str(), g_snap.w, g_snap.h,
+                    static_cast<unsigned long>(wrote));
+            }
+            g_snapBusy.store(false);
+            return 0;
+        },
+        reinterpret_cast<void*>(value), 0, nullptr);
+    if (t) CloseHandle(t);
+    else g_snapBusy.store(false);
 }
 
 D3D12_RESOURCE_BARRIER ToBarrier(const Transition& t) {
@@ -1350,7 +1520,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     const int64_t nowQpc = Qpc();
     const double frameMs = g_lastPresentQpc ? Ms(nowQpc - g_lastPresentQpc) : 0.0;
     g_lastPresentQpc = nowQpc;
-    const ReplaySkip safety = g_safety.Judge(frameMs, unsafe);
+    const ReplaySkip safety = g_safety.Judge(frameMs, unsafe, eyes ? 150.0 : nstereo::kLoadingFrameMs);
     // Frames collapsing while the right eye is patched (run23: 13 presents a second, then a GPU hang): patching
     // pauses for 30 s at the third slow frame within 2 s; the replay itself goes on (or skips, as loads do).
     if (eyes && frameMs > 50.0) {
@@ -1414,7 +1584,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     for (void* l : lists) {
         ListInfo* info = InfoOf(l, false);
         bool shadowOnly = false;
-        if (eyesNow && info) {
+        if (eyesNow && info && !g_noSkipShadow.load(std::memory_order_relaxed)) {
             AcquireSRWLockShared(&info->lock);
             shadowOnly = info->shadowPasses > 0 && info->otherPasses == 0;
             ReleaseSRWLockShared(&info->lock);
@@ -1471,6 +1641,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
 
     uint64_t v = g_fenceValue.load(std::memory_order_relaxed);
     stereo::aer::Tag leftTag = left;  // with the lens actually drawn, below
+    bool snapping = false;
     if (eyesNow) {
         // The layer is told the lens actually drawn (the main projection in the constants), never what we
         // asked for: if the game keeps its 16:9 aspect, each eye shows that frustum and nothing is stretched.
@@ -1485,6 +1656,10 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             }
         }
         stereo::gameeyes::Submit(backbuffer, queue, leftTag);  // the left eye's image, before the replay
+        if (!g_snapBusy.load() && g_snapWanted.exchange(false)) {
+            snapping = SnapCopy(0, backbuffer, queue);
+            if (snapping) g_snapBusy.store(true);
+        }
         Job job;
         std::memcpy(job.ours, left.world, sizeof(job.ours));
         // Every camera the renderer may have drawn from: ours and the game's own slot values, the newest
@@ -1537,8 +1712,10 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         right.eye = stereo::aer::kRight;
         right.view = leftTag.other;
         stereo::gameeyes::Submit(backbuffer, queue, right);  // the right eye's image
+        if (snapping) snapping = SnapCopy(1, backbuffer, queue);
     }
     queue->Signal(g_fence.Get(), ++v);
+    if (snapping) SnapWrite(v);
     g_listDone[li] = v;
     g_fenceValue.store(v, std::memory_order_release);
     listmirror::Release(lists.data(), lists.size(), g_fence.Get(), v);  // reusable once the replay is done

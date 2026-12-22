@@ -943,3 +943,31 @@ cascades are fitted once and both eyes read one shadow map.
 - **The queues.** The log now counts the lists per second on the present queue (replayed) and on other
   direct, compute and copy queues. Those are not replayed: both eyes share their output. That says whether
   lighting work runs on async compute.
+
+### 8p. Run24: no hang, lighting still missing in the right eye; a bisect kit (2026-12-21)
+
+**Run24** (`3ebabc4`):
+- No hang and no crash; 0 frames refused; 190 shadow-only lists left out of the right eye's replay.
+- All kinds were patched every frame, but the owner saw "Right eye doesn't match the left. Missing
+  lighting."
+- The lists by queue: the present queue about 3200-9300 a second (replayed), our own XR queue (the "other
+  direct" one, priority 100) about 340-660, and the game's 7 compute queues and its copy queue 0. So no
+  async compute is involved.
+- The 40 ms load rule kept firing on our own patched frames (about 50 fps), dropping the right eye for 120
+  frames each time. While `eyes` is on, a frame now counts as a load only past 150 ms.
+
+**The bisect kit** (`rubiconvr_native.txt`, live):
+- `nopatch <kinds>`, the kinds being `view viewproj world invvp pos view3 world3`, or `all`: the right eye
+  keeps the left eye's values for those kinds. With `all` the replay runs with the left eye's constants at
+  the right eye's pose.
+- `noskipshadow`: the shadow-only lists are replayed too.
+- `snap`: when the word appears, the next frame's left and right images are written to
+  `Game\rubiconvr_eye_L.png` and `_R.png` (uncompressed PNG, `nstereo/PngWrite.h`, tested). Remove the word
+  and add it again for another snap.
+- The log names the ranges the position patches are in (up to 3 a second), with the 48 bytes around the
+  first one, to tell light or probe positions from eye-relative constants.
+
+How to read the bisect:
+- Lighting right with `nopatch all`: a patch kills it; add the kinds back one at a time.
+- Still missing with `nopatch all`: the replay itself loses it. Then try `noskipshadow`, then compare the
+  snaps.
