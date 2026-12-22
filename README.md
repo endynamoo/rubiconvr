@@ -4,6 +4,16 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
+## Not a one-to-one conversion
+
+This will not be a true one-to-one VR conversion. We tweak the game, and reinvent some of its features where that suits VR
+better, so that it feels like a game made for VR.
+
+- **You perform the motion.** You swing the sword, take the magazine and seat it, and point the gun yourself, instead of
+  pressing a button that plays an animation. A button stays only for what really needs one.
+- **A modern character controller.** You walk where you face, your AC's arms are your arms, and your head steers the
+  assault boost. How your AC moves and answers you is built for VR, not carried over from a gamepad.
+
 ## Developer preview: the alpha is planned for Friday, December 25
 
 Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
@@ -152,6 +162,8 @@ The ✅ lines were seen in the headset on the day-one test build; their code lan
   thumps when you hit, and a low rumble during the assault boost. Not tried in the headset yet. (#42)
 - **Still open:** hands and guns can still look mangled. The new arms that should end that did not switch on in today's test;
   the cause is found and being fixed. (#42)
+- 📣 **Not a one-to-one conversion:** the top of this page now says what kind of VR mod this is: features are tweaked or
+  reinvented for VR, and you perform the motion instead of pressing a button. (#42)
 - 📣 **Developer preview:** what works today is at the top of this page, and the alpha is planned for Friday, December 25. (#41)
 - ✅ **Walk backwards while you look forward:** the AC's legs turn and walk, and its upper body keeps facing where you
   look. (#41)
