@@ -355,6 +355,8 @@ inline constexpr float kLeanSeconds = 0.12f;    // the lean is evened out over t
 inline constexpr float kMostGrowth = 1.6f;      // past this the hand is nowhere a person's can be (a controller left on a desk)
 inline constexpr float kFoldedDeg = 8.0f;       // the elbow's least angle then (20 deg was tried: the arm's snaps with a hand at
                                                 // the shoulder stayed, and the joint went out 0.9 m instead of 0.4)
+inline constexpr float kAimSeconds = 0.2f;       // the hand turns from its grip to the controller's ray in this time as it takes a gun, and
+                                                // back as it lets go: up to 94 degrees, and no joint speed holds it any more
 inline constexpr float kFoldedRoom = 1.15f;     // of the reach at that angle: closer than this the shoulder goes back
 
 // How far the shoulder joint goes toward a goal `d` from it (negative: away from it). `least` and `reach`: the arm's
@@ -565,7 +567,8 @@ private:
         bool on = false;         // the fade is up and there is a goal
         MapSettings map;
         float l1 = 0, l2 = 0, l3 = 0;  // the game's lengths: upper arm, forearm, wrist to hand
-        Quat asked;              // the barrel's frame, model space
+        Quat asked;              // the barrel's frame, model space (also while the hand is empty)
+        float aimShare = 0;      // 1: the hand is turned by the ray, 0: as the grip is held
         Quat inHand;             // the barrel's frame in the hand bone's
         bool have = false;    // `turn` holds a solve
         Quat turn[kParts];    // each part in its parent, as last solved
@@ -635,13 +638,18 @@ private:
 
     // The rotation of the hand bone for a goal: the gun along the controller's ray, else the grip's own directions.
     static bool HandTurn(const BodyRig& rig, int side, const ArmState& s, const ArmReport& r, Quat* out) {
-        if (r.aimed) {
-            *out = QMul(s.asked, QConj(s.inHand));
+        const Quat aimed = QMul(s.asked, QConj(s.inHand));
+        if (s.aimShare >= 1) {
+            *out = aimed;
             return true;
         }
         V3 want[3], own[3];
-        if (!rig.haveAxes[side] || !MakeFrame(r.goal.fingers, r.goal.thumb, want) || !MakeFrame(rig.fingersOwn[side], rig.acrossOwn[side], own)) return false;
+        if (!rig.haveAxes[side] || !MakeFrame(r.goal.fingers, r.goal.thumb, want) || !MakeFrame(rig.fingersOwn[side], rig.acrossOwn[side], own)) {
+            *out = aimed;
+            return r.aimed;
+        }
         *out = QNorm(QMul(FromAxes(want[0], want[1], want[2]), QConj(FromAxes(own[0], own[1], own[2]))));
+        if (s.aimShare > 0) *out = Nlerp(*out, aimed, s.aimShare * s.aimShare * (3 - 2 * s.aimShare));
         return true;
     }
 
@@ -684,8 +692,11 @@ private:
         s.map.flipX = c.flipX;
         // The barrel along the controller's ray: the weapon bone's rotation from it, the hand's from that.
         s.inHand = QNorm(QMul(WeaponInHand(rig, a, game).q, aim::BarrelInBone(c.barrel, c.barrelUp, side)));
-        r.aimed = c.aim && c.wrist && s.steady.have && !in.empty[side];
-        s.asked = r.aimed ? aim::BarrelToModel(s.steady.q, s.map, in.lean) : Quat{};
+        const bool ray = c.aim && c.wrist && s.steady.have;
+        r.aimed = ray && !in.empty[side];
+        s.asked = ray ? aim::BarrelToModel(s.steady.q, s.map, in.lean) : Quat{};
+        const float share = r.aimed ? 1.0f : 0.0f, step = dt / kAimSeconds;
+        s.aimShare = s.have && ray && c.freeReach ? s.aimShare + std::clamp(share - s.aimShare, -step, step) : share;
         const HandGoal& v = s.goal.g;
         // (`origin shoulder`: from the AC's shoulder, known only once the chest is posed.)
         r.goal.grip = Rot(in.lean, BaseToModel(v.grip, s.map)) + (c.fromShoulder ? V3{} : origin_);
