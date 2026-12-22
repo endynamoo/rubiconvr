@@ -184,7 +184,7 @@ bool VrPadForGame(XPad& out, uint32_t* changes = nullptr) {
     if (changes) *changes += blade::input::Changes();
     stickframe::HoldRight(&out, static_cast<uint32_t>(GetTickCount64()));
     triggerhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // reloads by hand: an empty weapon's trigger
-    holsterhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // holsters: a grip at a hip, a stowed weapon's trigger
+    holsterhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // holsters: a grip behind the shoulder, a stowed weapon's trigger
     swordpush::pad::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // the sword's push, `way boost`: a quick boost at the enemy
     return true;
 }

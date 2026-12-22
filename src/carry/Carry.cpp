@@ -1,4 +1,4 @@
-// Holsters at the hips, the live part of the hands (carry/Carry.h). What is decided is CarryFlow.h's; this file only reads
+// Holsters behind the shoulders, the live part of the hands (carry/Carry.h). What is decided is CarryFlow.h's; this file only reads
 // the controllers and hands the answer on.
 //
 // Threads: the arms' thread (body/Vrik.cpp) calls AfterArms and owns everything under "The arms' thread"; a thread of ours
@@ -34,8 +34,7 @@ namespace rv::carry {
 namespace {
 
 constexpr uint64_t kFreshMs = 250;
-constexpr float kTold = 20.0f;   // cm outside a hip's zone: a grip nearer than this was meant for it, and is explained
-constexpr float kNearby = 45.0f; // cm: a hand this near a hip makes the line a second
+constexpr float kNearby = 28.0f; // cm: a hand this near a holster makes the line a second; at rest they are further off (run69)
 
 const char* Side(int i) { return i == 0 ? "left" : "right"; }
 
@@ -71,8 +70,10 @@ uint64_t g_player = 0;
 uint32_t g_events = 0;
 double g_whyAt[kSides] = {-1e9, -1e9};
 uint32_t g_pairs[kSides] = {};
+bool g_behind[kSides] = {};
+bool g_everSeen[kSides] = {};  // the runtime does say when a camera sees this controller
 
-// A hand's place for the log: what the next choice of hips and zone is made from.
+// A hand's place for the log: what the next choice of places and zone is made from.
 struct PlaceText {
     char s[64];
     explicit PlaceText(V3 b) {
@@ -80,18 +81,27 @@ struct PlaceText {
     }
 };
 
+// ... and how long the headset has not seen it.
+struct LostText {
+    char s[48] = "";
+    explicit LostText(float lost) {
+        if (lost > 0 && lost < 1000) std::snprintf(s, sizeof(s), "; out of the cameras' sight for %.2f s", lost);
+    }
+};
+
 void Tell(const Input& in, const Output& out) {
     const Carry& c = out.carry;
-    const PlaceText at(in.hand[c.eventHand].body);
-    const char *weapon = Side(c.eventWeapon), *hip = Side(c.eventSide), *hand = Side(c.eventHand);
+    const PlaceText at(in.hand[c.eventHand].raw);
+    const LostText lost(out.lost[c.eventHand]);
+    const char *weapon = Side(c.eventWeapon), *shoulder = Side(c.eventSide), *hand = Side(c.eventHand);
     const float cm = c.reachCm[c.eventHand];
     switch (c.event) {
-        case Event::Stowed: Log("holsters: STOWED: the %s arm's weapon is at the %s hip (the hand %.0f cm from it: %s)", weapon, hip, cm, at.s); break;
-        case Event::Drawn: Log("holsters: DRAWN: the %s arm's weapon is in the hand, from the %s hip (%.0f cm: %s)", weapon, hip, cm, at.s); break;
+        case Event::Stowed: Log("holsters: STOWED: the %s arm's weapon is behind the %s shoulder (the hand %.0f cm from the holster: %s%s)", weapon, shoulder, cm, at.s, lost.s); break;
+        case Event::Drawn: Log("holsters: DRAWN: the %s arm's weapon is in the hand, from behind the %s shoulder (%.0f cm: %s%s)", weapon, shoulder, cm, at.s, lost.s); break;
         case Event::Near:
-            if (g_cfg.sim) Log("holsters: the %s hand came to the %s hip, %.0f cm (%s): a squeeze moves the weapon", hand, hip, cm, at.s);
+            if (g_cfg.sim) Log("holsters: the %s hand came behind the %s shoulder, %.0f cm (%s%s): a squeeze moves the weapon", hand, shoulder, cm, at.s, lost.s);
             break;
-        case Event::Refused: Log("holsters: REFUSED: the %s hand at the %s hip, %.0f cm", hand, hip, cm); break;
+        case Event::Refused: Log("holsters: REFUSED: the %s hand behind the %s shoulder, %.0f cm", hand, shoulder, cm); break;
         default: break;
     }
 }
@@ -107,15 +117,15 @@ void Count(const Input& in, const Output& out) {
         s.claimed[i] += out.carry.gripTaken[i];
         if (out.carry.reachCm[i] >= 0 && out.carry.reachCm[i] < s.nearest[i]) {
             s.nearest[i] = out.carry.reachCm[i];
-            s.place[i] = in.hand[i].body;
+            s.place[i] = in.hand[i].raw;
         }
         s.weapon[i] = out.carry.weapon[i];
     }
     ReleaseSRWLockExclusive(&g_lock);
 }
 
-// `only`: the reload's words, when nothing but its grips is asked for.
-void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::hands::Config* only) {
+// `words`: the reload's; `only`: nothing but its grips is asked for.
+void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::hands::Config& words, bool only) {
     const uint32_t gen = g_cfgGen.load(std::memory_order_acquire);
     if (gen != g_usedGen && g_cfgBox.Read(&g_cfg)) g_usedGen = gen;
     const uint64_t ms = GetTickCount64();
@@ -143,9 +153,12 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
     for (int i = 0; i < kSides; ++i) {
         HandIn& h = in.hand[i];
         h.tracked = havePoses && poses.valid[i] && g_body.Have();
-        // As the runtime has it, seen or not: a hand on its way behind the shoulder leaves the cameras' sight, and the held
-        // place (xr/HandTrack.h) would stop short of the holster there.
-        if (h.tracked) h.body = g_body.In(poses.raw[i]);
+        if (h.tracked) {
+            h.body = g_body.In(poses.grip[i].p);
+            h.raw = g_body.In(poses.raw[i]);  // the held place would stop short of a holster (xr/HandTrack.h)
+            g_everSeen[i] = g_everSeen[i] || poses.tracked[i];
+            h.seen = poses.tracked[i] || !g_everSeen[i];
+        }
         h.grip = !controls || touch.grip[i] == xrinput::kGripGone ? Grip::Gone
                  : touch.grip[i] == xrinput::kGripPressed         ? Grip::Pressed
                                                                   : Grip::Open;
@@ -154,14 +167,19 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
         h.rest = controls && touch.rest[i];
     }
 
-    Output out = g_flow.Step(in, only ? Config::ForReloads(*only) : g_cfg);
+    g_cfg.hips = words;
+    Output out = g_flow.Step(in, only ? Config::ForReloads(words) : g_cfg);
     out.carry.tickMs = ms;
-    holsterhold::Publish(out.carry.gripTaken, out.withhold, static_cast<uint32_t>(ms));
-    for (int i = 0; i < kSides; ++i) g_pairs[i] = out.pairs[i];
+    holsterhold::Publish(out.carry.gripTaken, out.withhold, out.press, static_cast<uint32_t>(ms));
+    for (int i = 0; i < kSides; ++i) {
+        g_pairs[i] = out.pairs[i];
+        g_behind[i] = out.behind[i];
+    }
     if (only) {
         if (out.why == Why::NoThumb && nowSec - g_whyAt[out.whyHand] > 0.5) {
             g_whyAt[out.whyHand] = nowSec;
-            Log("reload: the %s grip %.0f cm from a hip: %s", Side(out.whyHand), out.carry.reachCm[out.whyHand], WhyText(out.why));
+            Log("reload: the %s grip %.0f cm from a hip: %s", Side(out.whyHand), reload::hands::HipDistance(words, in.hand[out.whyHand].body),
+                WhyText(out.why));
         }
         return;
     }
@@ -172,10 +190,10 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
         Tell(in, out);
     }
     const int i = out.whyHand;
-    if (out.why != Why::None && nowSec - g_whyAt[i] > 0.5 && out.carry.reachCm[i] < g_cfg.place.zone + kTold) {
+    if (out.why != Why::None && nowSec - g_whyAt[i] > 0.5) {
         g_whyAt[i] = nowSec;
-        Log("holsters: the %s grip %.0f cm from a hip (%s), %.0f cm/s: %s", Side(i), out.carry.reachCm[i],
-            PlaceText(in.hand[i].body).s, out.speed[i], WhyText(out.why));
+        Log("holsters: the %s grip %.0f cm from its holster (%s%s), %.0f cm/s: %s", Side(i), out.carry.reachCm[i],
+            PlaceText(in.hand[i].raw).s, LostText(out.lost[i]).s, out.speed[i], WhyText(out.why));
     }
     Count(in, out);
 }
@@ -234,8 +252,8 @@ void PollFile() {
 }
 
 void WeaponText(const Weapon& w, char* s, size_t n) {
-    std::snprintf(s, n, "%s%s", w.way < 1.0f ? "on its way to " : "",
-                  w.Held() ? "the hand" : (w.side == 0 ? "the left hip" : "the right hip"));
+    std::snprintf(s, n, "%s%s", w.way < 1.0f ? "on its way to be " : "",
+                  w.Held() ? "in the hand" : (w.side == 0 ? "behind the left shoulder" : "behind the right shoulder"));
 }
 
 void OnceASecond() {
@@ -253,8 +271,8 @@ void OnceASecond() {
     g_waitingLogged = false;
     const uint32_t grips = holsterhold::g_grips.load(std::memory_order_relaxed), triggers = holsterhold::g_triggers.load(std::memory_order_relaxed);
     const bool kept = grips != g_saidGrips || triggers != g_saidTriggers;
-    const bool atHip = s.nearest[0] < kNearby || s.nearest[1] < kNearby;
-    if (!g_logOn || (!kept && !atHip && s.weapon[0].Held() && s.weapon[1].Held())) return;  // nothing goes on
+    const bool close = s.nearest[0] < kNearby || s.nearest[1] < kNearby;
+    if (!g_logOn || (!kept && !close && s.weapon[0].Held() && s.weapon[1].Held())) return;  // nothing goes on
     char hand[kSides][160], weapon[kWeapons][48];
     for (int i = 0; i < kSides; ++i) {
         const char* grip = s.grip[i] == Grip::Gone ? ", no grip" : (s.grip[i] == Grip::Pressed ? ", squeezed" : "");
@@ -265,7 +283,7 @@ void OnceASecond() {
             std::snprintf(hand[i], sizeof(hand[i]), "%.0f cm (%s)%s%s", std::min(s.nearest[i], 999.0f), PlaceText(s.place[i]).s, grip, mine);
         WeaponText(s.weapon[i], weapon[i], sizeof(weapon[i]));
     }
-    Log("holsters: L weapon in %s, R in %s; nearest to a hip L %s, R %s; kept from the game: %u reads with a grip, %u with a trigger; "
+    Log("holsters: L weapon %s, R %s; nearest to a holster L %s, R %s; kept from the game: %u reads with a grip, %u with a trigger; "
         "%u steps%s",
         weapon[0], weapon[1], hand[0], hand[1], grips - g_saidGrips, triggers - g_saidTriggers, s.steps, s.paused ? " (some paused)" : "");
     g_saidGrips = grips;
@@ -308,19 +326,22 @@ void AfterArms(double nowSec) {
     reload::hands::ForGrips reload;
     reload::hands::Config words;
     const bool with = reload::hands::Grips(&reload, &words);
-    if (g_on.load(std::memory_order_acquire)) Step(nowSec, reload, nullptr);
-    else if (with) Step(nowSec, reload, &words);
+    const bool on = g_on.load(std::memory_order_acquire);
+    if (on || with) Step(nowSec, reload, words, !on);
 }
 
-void Pairs(uint32_t out[kSides]) {
-    for (int i = 0; i < kSides; ++i) out[i] = g_pairs[i];
+void ForReload(uint32_t pairs[kSides], bool behind[kSides]) {
+    for (int i = 0; i < kSides; ++i) {
+        pairs[i] = g_pairs[i];
+        behind[i] = g_behind[i];
+    }
 }
 
 void Start() {
     if (g_started.exchange(true)) return;
     g_dir = ExeDir();
     if (HANDLE t = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(t);
-    Log("holsters: watching for %ls (weapons at the hips; off without it)", kFile);
+    Log("holsters: watching for %ls (weapons behind the shoulders; off without it)", kFile);
 }
 
 }  // namespace rv::carry

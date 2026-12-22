@@ -245,7 +245,7 @@ DWORD WINAPI Thread(void*) {
     const HANDLE kick = g_kick.load(std::memory_order_acquire);
     Output out;
     Where where;
-    Hips hips;
+    Shoulders shoulders;
     uint64_t retryAt = 0, quietSince = 0, lookedAt = 0;
     double last = Seconds();
     bool saidNone = false;
@@ -307,10 +307,10 @@ DWORD WINAPI Thread(void*) {
         turn.output = out.IsOpen();
         const auto read = g_where.load(std::memory_order_acquire);
         if (!read || !read(&where)) where = Where{};
-        if (where.head) hips.Step(where.headPose, turn.dt);
-        else hips.Reset();
+        if (where.head) shoulders.Step(where.headPose, turn.dt);
+        else shoulders.Reset();
         turn.where = &where;
-        turn.hips = &hips;
+        turn.shoulders = &shoulders;
         turn.hands = &g_hands;
         for (int hand = 0; hand < 2; ++hand) g_hands.Hold(hand, g_held[hand].load(std::memory_order_relaxed));
         bool busy = false;
