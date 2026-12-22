@@ -28,6 +28,8 @@ TARGETS = {
     "CSRemo": (0x4E17A80, "load"),
     "CSRemoManSteps": (0x4E17FD0, "lea"),
     "hkaSkeletonVtable": (0x3DD5F00, "lea"),
+    "ChrCamVtable": (0x37C7470, "lea"),
+    "FollowCam2Vtable": (0x37D0320, "lea"),
 }
 
 path = sys.argv[1]

@@ -289,6 +289,13 @@ rv_selftest(body_place_selftest)
 # Which way the AC faces, found beside its position by watching it move (body/BodyTurn.h).
 rv_selftest(body_turn_selftest)
 rv_selftest(ac_eyes_selftest)
+# M3, face-look (docs/FACE-LOOK.md): the head's yaw (and pitch) drive the game's camera rig, ChrCam's follow
+# camera, behind rubiconvr_face_look.txt; the probe finds the rig's angle fields live. Pure parts: the
+# angles, the smoothing, the switch file and the controller (camwrite/FaceLook.h), the probe's scorer
+# (probe/FieldScan.h).
+target_sources(rubiconvr PRIVATE src/render/FaceLook.cpp)
+rv_selftest(face_look_selftest)
+rv_selftest(field_scan_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

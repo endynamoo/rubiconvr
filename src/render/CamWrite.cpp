@@ -28,11 +28,13 @@
 #include "camwrite/CamConfig.h"
 #include "camwrite/CamMath.h"
 #include "camwrite/CamTiming.h"
+#include "camwrite/FaceLook.h"
 #include "camwrite/StereoConfig.h"
 #include "common/Log.h"
 #include "launcher/GraphicsConfig.h"
 #include "probe/CameraScan.h"
 #include "probe/D3D12Slots.h"
+#include "render/FaceLook.h"
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/PresentHook.h"
@@ -182,6 +184,34 @@ bool g_haveHead = false;
 uint64_t g_headFrame = 0;
 stereo::HeadSnapshot g_snap;  // the newest pose snapshot (stereo uses both eyes)
 bool g_haveSnap = false;
+
+// --- Face-look (render/FaceLook.h): the reference published for its thread (counted, with its yaw), a
+// recenter it asked for, and the yaw the head camera last turned from. ---
+struct RefPub {
+    stereo::Pose ref;
+    uint32_t generation = 0;
+    float yaw = 0;
+};
+stereo::SeqBox<RefPub> g_refPub;  // one writer: UpdateHead, under g_camLock
+uint32_t g_refGen = 0;            // g_camLock
+float g_refYaw = 0;               // g_camLock
+std::atomic<bool> g_recenter{false};
+std::atomic<uint32_t> g_facingBits{0};
+std::atomic<bool> g_haveFacing{false};
+
+// The head turns from face-look's yaw base while it holds one (never from the rig it writes: no loop),
+// else from `p`'s own; the yaw used is published for face-look's engage (no jump in the view).
+CamPose FaceLookBase(CamPose p) {
+    float yaw = 0;
+    if (g_haveRef && facelook::ViewYaw(g_refGen, g_refYaw, &yaw)) p = facelook::WithYaw(p, yaw);
+    else yaw = facelook::YawOf(p.fwd, facelook::YawOf(p.up));
+    uint32_t bits = 0;
+    std::memcpy(&bits, &yaw, 4);
+    g_facingBits.store(bits, std::memory_order_relaxed);
+    g_haveFacing.store(true, std::memory_order_release);
+    return p;
+}
+// --- end Face-look ---
 
 // ---- Native stereo: the cameras the renderer may draw from (CameraCandidates) ---------------------------------
 
@@ -524,6 +554,7 @@ CamMatrix Compose(const CamMatrix& base, const Settings& s) {
     if (s.head && s.headCfg.anchorAc && g_haveAc)
         p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto}, &g_acUsedBody);
     // --- end AC eyes ---
+    if (s.head) p = FaceLookBase(p);  // --- Face-look ---
     if (s.head && g_haveHead) {
         HeadDelta h = g_head;
         if (!s.headCfg.position) h.pos = {};
@@ -555,9 +586,14 @@ void UpdateHead(const Settings& s) {
         g_noHead.store(true, std::memory_order_relaxed);
         return;
     }
+    if (g_recenter.exchange(false, std::memory_order_acq_rel)) g_haveRef = false;  // --- Face-look: `recenter` ---
     if (!g_haveRef) {
         g_ref = snap.head;
         g_haveRef = true;
+        // --- Face-look: the new reference, counted, for its thread ---
+        g_refYaw = facelook::RefYaw(g_ref);
+        g_refPub.Write({g_ref, ++g_refGen, g_refYaw});
+        // --- end Face-look ---
     }
     g_head = HeadFromXr(g_ref, snap.head);
     g_headFrame = snap.frameId;
@@ -639,6 +675,7 @@ CamMatrix ComposeEye(const CamMatrix& base, const stereo::Pose& eye, const Setti
     if (s.head && s.headCfg.anchorAc && g_haveAc)
         p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto},
                             &g_acUsedBody);
+    p = FaceLookBase(p);  // --- Face-look ---
     return ToMatrix(HeadCamera(p, HeadFromXr(g_ref, eye), 1.0f), base);
 }
 
@@ -667,6 +704,7 @@ void ApplyLocked(Source src) {
     bool haveEyeWorld = false;
     bool acKicked = false;  // AC eyes: the anchor thread asked once per game write
     bool acGated = false;   // AC eyes: the gate decided once per pass
+    bool faceKicked = false;  // Face-look: its thread woken once per pass with a game write
     UpdateAcEyes(s);        // AC eyes: the newest published anchor (a copy, no game memory)
     for (size_t c = 0; c < kCameraCount; ++c) {
         CamState& st = g_cams[c];
@@ -695,6 +733,10 @@ void ApplyLocked(Source src) {
             if (!acKicked && s.head && s.headCfg.anchorAc) {  // --- AC eyes: read the frame's anchor ---
                 acEyes::Kick();
                 acKicked = true;
+            }
+            if (!faceKicked) {  // --- Face-look: the rig's update for this frame has run ---
+                facelook::Kick(g_presentSeq.load(std::memory_order_relaxed));
+                faceKicked = true;
             }
             // --- AC eyes: the gate, from one camera only (cam1, the game's; another when it is not live):
             // 22d8e1f decided per camera and flipped between them every few ms ---
@@ -1390,6 +1432,31 @@ stereo::aer::Tag TagPresentBack(int back) {
     ReleaseSRWLockShared(&g_logLock);
     return tag;
 }
+
+// --- Face-look ---
+bool HeadReference(stereo::Pose* out, uint32_t* generation, float* refYaw) {
+    RefPub r;
+    if (!g_refPub.Read(&r) || !r.generation) return false;
+    *out = r.ref;
+    *generation = r.generation;
+    *refYaw = r.yaw;
+    return true;
+}
+
+void RequestRecenter() { g_recenter.store(true, std::memory_order_release); }
+
+bool LastFacingYaw(float* out) {
+    if (!g_haveFacing.load(std::memory_order_acquire)) return false;
+    const uint32_t bits = g_facingBits.load(std::memory_order_relaxed);
+    std::memcpy(out, &bits, 4);
+    return true;
+}
+
+bool AcEyesOn() {
+    return g_enabled.load(std::memory_order_relaxed) && g_active.load(std::memory_order_acquire) &&
+           g_acState.load(std::memory_order_relaxed) == 1;
+}
+// --- end Face-look ---
 
 void OnExecuteCommandLists(ID3D12CommandQueue* queue) {
     if (!g_enabled.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed)) return;

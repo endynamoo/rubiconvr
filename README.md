@@ -55,6 +55,13 @@ view is still being fixed, so only the left is shown. The flat game window, reco
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
+**2026-12-22**
+- 🧪 **The AC faces where you look (face-look), first build:** behind `rubiconvr_face_look.txt`, your
+  headset's turn (and, if you ask, its up and down) turns the game's own camera, so the AC turns and aims
+  where you look instead of steering like a tank; the stick still turns you, smoothly, and your view never
+  chases the AC's turn. A read-only probe finds the camera's angle fields live, writes stop on their own if
+  the game puts its own back, and nothing is written in the garage or outside normal play (#?).
+
 **2026-12-21, day one**
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
   frame's drawing again for your right eye, with the camera moved by the distance between your eyes. Both

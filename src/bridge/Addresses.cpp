@@ -33,6 +33,10 @@ const AddressDef kDefs[kAddrCount] = {
      {"4C 8D 05 ?? ?? ?? ?? 48 8B D0 48 8B CB E8 ?? ?? ?? ?? 90 48 8D 4D", kRip7, 0x11EEFD1}, "CUTSCENES.md 2"},
     {Addr::HkaSkeletonVtable, "hkaSkeleton vtable", AddrKind::Vtable, rva1900::kHkaSkeletonVtable,
      {"48 8D 05 ?? ?? ?? ?? 4C 89 64 24 58 48 89 01 48", kRip7, 0x1FF135D}, "VRIK-BODIES.md 2.2"},
+    {Addr::ChrCamVtable, "ChrCam vtable", AddrKind::Vtable, rva1900::kChrCamVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B 99 68", kRip7, 0x247812}, "AC-PLACE-CAMRIG.md 1"},
+    {Addr::FollowCam2Vtable, "ChrFollowCam2 vtable", AddrKind::Vtable, rva1900::kFollowCam2Vtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 81 C1 88 08 00", kRip7, 0x6CBBBB}, "FACE-LOOK.md 2.1 (its destructor)"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.
