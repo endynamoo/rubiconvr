@@ -6,8 +6,9 @@ motion controls to fly and fight with your hands.
 
 **Status: the game loads in VR.** M1 works: the launcher starts the game offline with the mod loaded, and
 the game plays on a big screen in front of you in the headset, at the headset's own rate (tested on a Quest 3
-over Virtual Desktop, 2026-12-21). Next: native stereo (both eyes, from the AC's head). Nothing to download
-yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
+over Virtual Desktop, 2026-12-21). On the day-two test build it plays in true native stereo from the AC's head,
+and the AC's arms follow your controllers; that code lands here next. Nothing to download yet. The plan is in
+[docs/DESIGN.md](docs/DESIGN.md).
 
 <p align="center">
   <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Rubicon Eyes loaded">
@@ -67,12 +68,49 @@ apply that patch only to the passes that draw geometry, so both eyes get full de
 turns to follow while your view stays steady. In AC test, one eye's view; the flat game window, recorded on
 the PC.*
 
+<p align="center">
+  <img src="assets/weapon-firing.gif" width="640" alt="Firing from the AC's head in AC test: the right arm's gun flashes, then both shoulder cannons swing forward beside the view and fire a blue beam">
+</p>
+
+*Firing from the cockpit (day two): the arm gun, then both shoulder cannons folding forward past your head and
+firing. In AC test, one eye's view; the flat game window, recorded on the PC.*
+
+<p align="center">
+  <img src="assets/arms-follow-hands.gif" width="560" alt="Both of the AC's arms and the guns in its hands lift, turn and lower as the player moves the motion controllers">
+</p>
+
+*Your arms are the AC's arms (day two): both arms, hands and guns follow the motion controllers. The arms still
+drop out for single frames; that is being fixed.*
+
+<p align="center">
+  <img src="assets/arms-firing.gif" width="560" alt="The right gun fires while held up by the player's own hand, then a shoulder cannon fires a blue beam over both raised guns">
+</p>
+
+*Firing with your own arms raised (day two). The shots still go to the game's reticle; aiming each gun with its own
+hand is being built, and the shoulder weapons will keep the reticle.*
+
 ## Changelog
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day two**
+
+The ✅ lines were seen in the headset on the day-two test build; their code lands in pull requests still to come.
+- 📼 **Weapons from the AC's head:** clips of the arm guns and the shoulder cannons firing, seen from inside.
+- ✅ **Native stereo, both eyes lit right:** the right eye's dark walls and streaks are gone. The mod had mistaken
+  other data for a camera value and written over it. Finding the camera values takes about 1 ms a frame, down
+  from 29.
+- ✅ **The camera sits at the AC's real head, and stays there:** it was on a copy of the AC's position that fell up
+  to 8 m behind in a boost. Measured along the ground against the head as the game draws it, it now stays within
+  about 15 cm at every speed. A slight flicker at the fastest boost is still being worked on.
+- ✅ **Your arms are the AC's arms:** the AC's arms, hands and guns follow the motion controllers, and its chest
+  turns under your head. The first try spun wildly and then lagged: the game was being read while it was still
+  mixing its animation, so up to 80 of 105 updates a second were thrown away. Such a read is now recognised, and
+  the arms move every frame. Still open: they drop out for single frames, about 1 in 15.
+- 🧪 **A sharper picture:** each eye is upscaled on its own, to the headset's own resolution.
+- 🧪 **Tab out without pausing:** the game keeps running while you type on the desktop, and the desktop's mouse no
+  longer turns the AC.
 - 🧪 **Smooth locomotion:** you walk where you face; when you look more than 15° to the side, the AC turns
   to follow your look, through the game's own stick input, and your view stays steady. Seen working in
   the headset on a test build; this pull request is the clip and this note, and the code lands with the
