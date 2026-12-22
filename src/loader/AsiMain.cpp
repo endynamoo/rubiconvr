@@ -22,6 +22,10 @@
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
+#include "reload/MagazineView.h"
+#include "reload/Reload.h"
+#include "reload/ReloadSound.h"
+#include "reload/WeaponAmmo.h"
 #include "render/CamWrite.h"
 #include "render/FaceLook.h"
 #include "render/NsProbe.h"
@@ -140,6 +144,11 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3, the VRIK body: the AC's arms follow the controllers; only while rubiconvr_vrik.txt next to the game's
     // exe says so (body/Vrik.h, docs/VRIK-V1-BUILD.md; re-read live). Data through the bridge only.
     rv::vrik::Start();
+    // Reloads by hand: a magazine from the hip into the other arm's weapon; only while rubiconvr_reload.txt is next to
+    // the game's exe (reload/Reload.h, docs/RELOAD.md; re-read live). It runs right after the arms above.
+    rv::reload::Start();
+    // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
+    rv::reload::view::Start(&rv::weaponammo::Latest);
     // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
     // rubiconvr_blade.txt is next to the game's exe (re-read live). It runs right after the arms above.
     rv::blade::Start();
@@ -147,6 +156,11 @@ DWORD WINAPI MainThread(LPVOID) {
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.
     rv::shots::Start();
+    // Manual reloads, the game's side (reload/WeaponAmmo.h, docs/RELOAD.md): the arm weapons' reload waits for the
+    // player's magazine; only while rubiconvr_reload.txt says `hold on` (re-read live). Data through the bridge only.
+    // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are the picture's: where
+    // a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
+    rv::weaponammo::Start(&rv::reload::view::WellOf, &rv::reload::view::OnEvent);
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);
@@ -163,6 +177,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3: room scale's log thread (roomscale/RoomScaleLive.h); room scale itself is off unless the head file
     // says `roomscale on`: the head's place inside the AC, and the AC walking after the player (left stick).
     rv::roomscale::Start();
+    // Manual reloads' sounds (reload/ReloadSound.h, docs/RELOAD.md): only while rubiconvr_reload.txt is next to the
+    // game's exe. A thread of ours and Windows' sound output; nothing of the game's.
+    rv::reloadsound::Start();
     // Background focus: while the headset shows the game, clicking the desktop does not pause it
     // (platform/BackgroundFocus.h; user32 hooks and a subclass of the game's window, in-process).
     // rubiconvr_focus.txt `off` turns it off; on without the file.

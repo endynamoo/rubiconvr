@@ -20,7 +20,7 @@ namespace rv::blade {
 
 enum class Event : uint8_t;  // BladeFlow.h: Lit, WentOut, NoPower, Swung, Hit
 
-// The other parts, each set once at the start (before the first sortie; nullptr: not there). All are called on one
+// The other parts, each set once, before Start (nullptr: not there). All are called on one
 // thread at a time, once per camera write, nearly always the arms' thread: no waiting, no logging per call.
 struct Parts {
     // The energy, at most once a camera write, only in play. `on`: the blade is lit, or is to be lit now (the first call
@@ -28,6 +28,9 @@ struct Parts {
     // left, -1 not read. While the game stands still it is not called: the blade stays lit and costs nothing.
     // Without it the blade costs nothing.
     bool (*energy)(float dt, bool on, float* share) = nullptr;
+    // What the energy is to cost, from the file (Tuning's drainShare, igniteShare): at each change of it, from this
+    // module's own thread.
+    void (*cost)(float drainShare, float igniteShare) = nullptr;
     // The hits: the Blade of this camera write, before it is published. Returns how many it has made so far (any start
     // value): what it grows by is added to Blade::hits.
     uint32_t (*hits)(const Blade& b) = nullptr;
@@ -56,6 +59,7 @@ void Start();
 // The arms as just solved, for AfterArms. Pointers are only good during the call.
 struct ArmsNow {
     double now = 0;                              // seconds, the solve's clock
+    uint64_t frame = 0;                          // the present count at the camera write
     const vrik::SolveReport* report = nullptr;
     const vrik::Solution* pose = nullptr;        // nullptr: nothing is posed this frame
     int weaponBone[kArms] = {-1, -1}, handBone[kArms] = {-1, -1};

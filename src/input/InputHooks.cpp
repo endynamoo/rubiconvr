@@ -27,6 +27,7 @@
 #include "input/PadSnapshot.h"
 #include "input/SteamVirtual.h"
 #include "input/StickFrame.h"
+#include "input/TriggerHold.h"
 #include "input/TurnInject.h"
 #include "render/HookTarget.h"
 #include "xr/XrInput.h"
@@ -162,6 +163,7 @@ bool VrPadForGame(XPad& out, uint32_t* changes = nullptr) {
     blade::input::Apply(&out, static_cast<uint32_t>(GetTickCount64()));
     if (changes) *changes += blade::input::Changes();
     stickframe::HoldRight(&out, static_cast<uint32_t>(GetTickCount64()));
+    triggerhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // reloads by hand: an empty weapon's trigger
     return true;
 }
 
@@ -261,7 +263,7 @@ DWORD OnGetState(int slot, DWORD user, XINPUT_STATE* state) {
             state->Gamepad.sThumbLX = padmap::ToShort(lx);
             state->Gamepad.sThumbLY = padmap::ToShort(ly);
         }
-        state->dwPacketNumber += turninject::Changes() + stickframe::Changes();
+        state->dwPacketNumber += turninject::Changes() + stickframe::Changes() + triggerhold::Changes();
     }
     if (!padmap::IsNeutral(vr)) {
         Bump(kServedXInput);

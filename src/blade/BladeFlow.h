@@ -287,6 +287,7 @@ inline const char* OffText(Off o) {
 struct Input {
     Mode mode = Mode::Away;
     double now = 0;           // seconds
+    uint64_t frame = 0;       // the present count at the camera write
     int arm = 0;
     // The weapon.
     bool weaponRead = false;  // this look; else the last one stands for kWeaponHold
@@ -455,7 +456,10 @@ private:
             }
             haveLine_ = true;
             lineAt_ = in.now;
+            b_.frame = in.frame;
         }
+        // Without a line this once the blade stays the last frame's, and says so. One that is not to be seen is this one's.
+        if (!b_.there || !(b_.lit > 0)) b_.frame = in.frame;
 
         // The swing: only of a blade that is lit, by an arm that is the player's.
         const float poseDt = in.tracked && in.mode == Mode::Play ? hand_.Step(in.poseNs, in.hand, in.handTurn, in.recentred, dt, c) : 0.0f;

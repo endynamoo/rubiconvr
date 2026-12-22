@@ -282,6 +282,10 @@ target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
 # The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
 rv_selftest(pace_replay_selftest)
+# Long frames (`long`): which part was late, counts a second (src/pace/LongFrame.h; pipelines made: ShaderWatch).
+target_sources(rubiconvr PRIVATE src/render/LongFrameLive.cpp src/render/ShaderWatch.cpp)
+rv_selftest(long_frame_selftest)
+rv_selftest(long_frame_live_selftest SOURCES src/render/LongFrameLive.cpp)
 # --- end Frame pacing -------------------------------------------------------------------------
 
 # --- Eye render -------------------------------------------------------------------------------
@@ -388,6 +392,12 @@ rv_selftest(reticle_ray_selftest)
 target_sources(rubiconvr PRIVATE src/aim/HandRay.cpp src/xr/XrAimDots.cpp)
 rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
 # --- end Hand rays ---
+# Manual reloads, the game's side (docs/RELOAD.md): the arm weapons' magazines read through the bridge, and their
+# reload held open until the player's magazine is in, behind rubiconvr_reload.txt (hold on) and the read-only
+# rubiconvr_reload_probe.txt. Pure parts: the words (reload/AmmoConfig.h), the hold (AmmoHold.h), the probe's lines
+# (AmmoProbe.h), the slots (bridge/AmmoObjects.h).
+target_sources(rubiconvr PRIVATE src/reload/WeaponAmmo.cpp)
+rv_selftest(weapon_ammo_selftest SOURCES src/bridge/Addresses.cpp)
 # --- Energy blade, the hand (docs/BLADE.md): the melee weapon's trigger as a switch, the blade's line and its swing,
 # behind rubiconvr_blade.txt. Pure parts: blade/BladeConfig.h, BladeWeapon.h, BladeFlow.h and BladeInput.h.
 target_sources(rubiconvr PRIVATE src/blade/Blade.cpp)
@@ -434,6 +444,26 @@ rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/upscal
 target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 # --- end FSR per eye --------------------------------------------------------------------------
+# --- Flicker meter ------------------------------------------------------------------------------
+# Every pair of eye images looked at as it goes to the headset, both eyes at the full rate, and what the mod knows about
+# the frames that flickered (docs/FLICKER-METER.md), behind rubiconvr_flicker.txt.
+target_sources(rubiconvr PRIVATE
+    src/flicker/FlickerGpu.cpp
+    src/flicker/FlickerMeter.cpp
+)
+# What counts as flicker, on made-up pictures; the switch file; the notes about each frame (flicker/FlickerMath.h).
+rv_selftest(flicker_selftest)
+# The shrinking and the way back on WARP, and the whole meter with a made-up headset thread.
+rv_selftest(flicker_gpu_selftest SOURCES src/flicker/FlickerGpu.cpp src/flicker/FlickerMeter.cpp)
+target_compile_definitions(flicker_gpu_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(flicker_gpu_selftest PRIVATE d3d12 dxgi)
+# The same judgement on a recording's frames from a pipe (tools/flicker_offline.cpp); built only when asked for.
+add_executable(flicker_offline EXCLUDE_FROM_ALL tools/flicker_offline.cpp)
+target_include_directories(flicker_offline PRIVATE src)
+target_compile_definitions(flicker_offline PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(flicker_offline PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(flicker_offline PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}")
+# --- end Flicker meter --------------------------------------------------------------------------
 # --- Head hide ------------------------------------------------------------------------------
 # M3, the AC's own head out of the VR view (src/body/HeadHide.h, docs/HEAD-HIDE.md): a read-only probe of
 # the player's part models (rubiconvr_head_probe.txt) and a first toggle of the head's draw parameters
@@ -457,12 +487,44 @@ rv_selftest(palette_live_selftest SOURCES src/render/Palette.cpp)
 target_compile_definitions(palette_live_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(palette_live_selftest PRIVATE winmm)
 target_include_directories(palette_live_selftest PRIVATE ${openxr_SOURCE_DIR}/include)  # xr/XrInput.h, declarations only
+# The same module through a sortie as run62's log shows the game: one table a draw, a palette copy a draw, 0 to 229 m/s.
+rv_selftest(palette_sortie_selftest SOURCES src/render/Palette.cpp)
+target_compile_definitions(palette_sortie_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(palette_sortie_selftest PRIVATE winmm)
+target_include_directories(palette_sortie_selftest PRIVATE ${openxr_SOURCE_DIR}/include)
 # The head's true transform (src/body/HeadXf.h, docs/HEAD-TRANSFORM.md): the head file's `source rest|pose|draw`,
 # the moving pose read in sync on the character's own matrix, the drawn head from the draws' constants, and the
 # probe behind rubiconvr_head_xf.txt. Pure parts: the sources, hkaPose's stale bones, the scan, the tracker.
 target_sources(rubiconvr PRIVATE src/body/HeadXf.cpp)
 rv_selftest(head_xf_selftest)
 # --- end Head hide --------------------------------------------------------------------------
+# --- Reload sound -----------------------------------------------------------------------------
+# Manual reloads (docs/RELOAD.md "Sound and feel"): a sound for each reload::Event, made at the start and played
+# through WASAPI while rubiconvr_reload.txt is there (src/reload/ReloadSound.h). Pure parts: the synthesis
+# (ReloadSynth.h), the ring, the takes and the mixer (ReloadSoundLogic.h), the vibration patterns (ReloadFeel.h).
+# reload_sound_selftest --write-wavs <folder> writes docs/reload-sounds; it plays nothing.
+target_sources(rubiconvr PRIVATE src/reload/ReloadSound.cpp)
+target_link_libraries(rubiconvr PRIVATE avrt ole32)
+rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/common/Log.cpp)
+target_compile_definitions(reload_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
+# The hands: a magazine from the hip with the thumbrest, the magnet at the other arm's weapon, the withheld trigger.
+# Pure parts: reload/ReloadConfig.h, ReloadFlow.h, ReloadSim.h and input/TriggerHold.h.
+target_sources(rubiconvr PRIVATE src/reload/Reload.cpp)
+rv_selftest(reload_flow_selftest)
+# --- end Reload sound -------------------------------------------------------------------------
+# --- Reload picture ---------------------------------------------------------------------------
+# Manual reloads (docs/RELOAD.md "The magazine and its well"): each arm weapon's magazine well for the hands, and our own
+# magazines drawn into both finished eye images (src/reload/MagazineView.h), behind rubiconvr_reload.txt's `mesh` and
+# `well` lines. Pure parts: the shapes (MagMesh.h), the wells and words (WellMath.h), falling, sparks, projection and
+# light (MagMotion.h), what a frame shows (MagScene.h), the weapons' bones (WeaponBones.h).
+target_sources(rubiconvr PRIVATE src/reload/MagDraw.cpp src/reload/MagazineView.cpp)
+rv_selftest(magazine_selftest)
+# The drawing on WARP: both eyes, hidden by a scene's depth, the debug layer silent. --png <folder> writes the pictures.
+rv_selftest(magazine_draw_selftest SOURCES src/reload/MagDraw.cpp src/common/Log.cpp)
+target_compile_definitions(magazine_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
+# --- end Reload picture -----------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,

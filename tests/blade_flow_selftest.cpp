@@ -89,6 +89,7 @@ struct Play {
         in.line = LineOf(p, c);
         in.line.viewTip = in.line.viewTip + nudge;
         in.now = now;
+        ++in.frame;
         in.placed = placed;
         in.own = own;
         in.controls = controls;
@@ -438,6 +439,7 @@ void AtSpeed() {
         const P3 root = p.out.blade.root;
         p.placed = false;
         p.Step(1 / hz);
+        Check(p.out.blade.frame == p.in.frame - 1, "speed: a frame without the AC's place: the blade says it is of the one before");
         Check(p.out.blade.dt == 0 && Dist(p.out.blade.root, root) == 0 && Dist(p.out.blade.rootBefore, root) == 0, "speed: a frame without the AC's place sweeps nothing");
         p.placed = true;
         p.Step(1 / hz);
@@ -448,7 +450,11 @@ void AtSpeed() {
         p.Step(1 / hz);
         Check(p.out.blade.dt == 0 && Dist(p.out.blade.root, p.out.blade.rootBefore) == 0, "speed: an AC put 400 m away swept nothing");
         p.Step(1 / hz);
-        Check(p.out.blade.dt > 0, "speed: ... and it goes on from there");
+        Check(p.out.blade.dt > 0 && p.out.blade.frame == p.in.frame, "speed: ... and it goes on from there, each of its own frame");
+        p.placed = false;
+        p.in.inHand = false;
+        p.Run(0.4f);
+        Check(p.out.blade.lit == 0 && p.out.blade.frame == p.in.frame, "speed: a blade that is in says so for its own frame");
     }
 }
 

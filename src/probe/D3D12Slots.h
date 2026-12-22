@@ -54,6 +54,10 @@ struct RvD3D12Slots {
     unsigned deviceCreateUnorderedAccessView;
     // Native stereo: which descriptors of a table are constant buffers (render/RootSignatures.h)
     unsigned deviceCreateRootSignature;
+    // Pipelines made while playing (render/ShaderWatch.h)
+    unsigned deviceCreateGraphicsPipelineState;
+    unsigned deviceCreateComputePipelineState;
+    unsigned device2CreatePipelineState;
 };
 
 extern const struct RvD3D12Slots rv_d3d12_slots;

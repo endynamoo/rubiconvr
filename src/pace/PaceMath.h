@@ -51,6 +51,8 @@
 #include <string>
 #include <string_view>
 
+#include "pace/LongFrame.h"
+
 namespace rv::pace {
 
 inline constexpr const wchar_t* kFile = L"rubiconvr_pace.txt";
@@ -80,9 +82,11 @@ struct Settings {
     bool log = false;
     bool ahead = true;
     bool buffer = false;
+    double longMs = 0;  // `long`: a log line for each game frame over this (pace/LongFrame.h); 0: off
 
     bool operator==(const Settings& o) const {
-        return on == o.on && leadNs == o.leadNs && log == o.log && ahead == o.ahead && buffer == o.buffer;
+        return on == o.on && leadNs == o.leadNs && log == o.log && ahead == o.ahead && buffer == o.buffer &&
+               longMs == o.longMs;
     }
 };
 
@@ -131,6 +135,19 @@ inline Settings Parse(bool there, std::string_view text) {
         } else if (w == "buffer") {  // alone: on
             s.buffer = true;
             if (i + 1 < n && (words[i + 1] == "on" || words[i + 1] == "off")) s.buffer = words[++i] == "on";
+        } else if (w == "long") {  // alone: the usual limit; or ms, on, off
+            s.longMs = longframe::kDefaultMs;
+            if (i + 1 < n) {
+                const std::string& v = words[i + 1];
+                char* end = nullptr;
+                const double ms = std::strtod(v.c_str(), &end);
+                if (v == "on" || v == "off") {
+                    if (words[++i] == "off") s.longMs = 0;
+                } else if (end != v.c_str() && *end == '\0') {  // taken in any case: a 0 left over would mean "pacing off"
+                    s.longMs = !(ms > 0) ? 0 : ms < longframe::kLeastMs ? longframe::kLeastMs : ms > longframe::kMostMs ? longframe::kMostMs : ms;
+                    ++i;
+                }
+            }
         } else if (w == "log") {
             s.log = true;
         } else if (OnOff(w, &b)) {
@@ -517,6 +534,7 @@ struct Summary {
     uint64_t passed = 0;       // finished pairs never shown (more than one was waiting)
     uint64_t late = 0;         // game frames released at once, behind their slot
     uint64_t lost = 0;         // slots the game missed
+    uint64_t withheld = 0;     // pairs never offered: kept back by the camera guard, or the scene stands still
 };
 
 // After "pace: ": "headset 72.0 Hz; game frames 72.0; held avg 4.81 ms (max 5.60); frame done 1.12/1.58/2.31
@@ -542,12 +560,17 @@ inline std::string SummaryText(const Summary& s) {
     if (!s.buffer) return t;
     // The repeats no pacing can avoid: headset frames the game made no frame for.
     const uint64_t least = w.headset > s.gameFrames ? w.headset - s.gameFrames : 0;
-    char b[320];
+    // Why the skipped were: passed over by the rule here, kept back, or no pair was ever made (no right eye).
+    const uint64_t skipped = w.Skipped(s.gameFrames), known = s.withheld + s.passed;
+    const uint64_t unmade = skipped > known ? skipped - known : 0;
+    char b[512];
     std::snprintf(b, sizeof(b),
                   "; buffer ON: a pair waited for the next headset frame %.1f times a second, %.1f passed over; the "
-                  "game behind its slot in %.1f frames, %.1f slots missed; the fewest repeats possible %.1f",
+                  "game behind its slot in %.1f frames, %.1f slots missed; the fewest repeats possible %.1f; not our rule's: %.1f pairs kept back (the camera guard), "
+                  "%.1f frames without a right eye",
                   static_cast<double>(s.waited) / sec, static_cast<double>(s.passed) / sec,
-                  static_cast<double>(s.late) / sec, static_cast<double>(s.lost) / sec, static_cast<double>(least) / sec);
+                  static_cast<double>(s.late) / sec, static_cast<double>(s.lost) / sec, static_cast<double>(least) / sec,
+                  static_cast<double>(s.withheld) / sec, static_cast<double>(unmade) / sec);
     return std::string(t) + b;
 }
 

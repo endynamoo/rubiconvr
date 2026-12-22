@@ -171,7 +171,7 @@ int main() {
             }
         }
     }
-    Check(wellFormed, "every binding is a hand's input path, every action known");
+    Check(wellFormed, "every binding is a hand's path, every action known");
     Check(noDuplicates, "no input bound twice in a profile");
     bool touchHasAll = true;
     for (int a = 0; a < kActCount; ++a) {
@@ -192,6 +192,18 @@ int main() {
         perHandBoth = perHandBoth && other;
     }
     Check(perHandBoth, "Touch: every per-hand action on both hands");
+    bool shakes = true;
+    for (size_t p = 0; p < kProfileCount; ++p) {
+        int hands = 0;
+        for (size_t i = 0; i < kProfiles[p].count; ++i) {
+            const Binding& b = kProfiles[p].bindings[i];
+            const bool output = std::strstr(b.path, "/output/") != nullptr;
+            shakes = shakes && output == (kActs[static_cast<int>(b.act)].kind == Kind::Vibration);
+            if (output) hands += 1 + HandOf(b.path);
+        }
+        shakes = shakes && hands == 3;
+    }
+    Check(shakes, "every profile vibrates both hands, and only the vibration is an output");
     bool namesOk = true;
     for (int a = 0; a < kActCount; ++a) {
         for (const char* c = kActs[a].name; *c; ++c) {
@@ -200,6 +212,7 @@ int main() {
     }
     Check(namesOk, "action names are OpenXR-legal (lower case, digits, _ - .)");
     Check(HandOf("/user/hand/left/input/x/click") == 0 && HandOf("/user/hand/right/input/a/click") == 1 &&
+              HandOf("/user/hand/left/output/haptic") == 0 && HandOf("/user/hand/right/output/haptic") == 1 &&
               HandOf("/user/head/input/x") == -1,
           "hands from paths");
 

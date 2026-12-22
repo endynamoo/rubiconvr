@@ -52,6 +52,7 @@ std::atomic<uint64_t> g_stepAt{0};  // the newest step in play, GetTickCount64
 std::atomic<bool> g_live{false};    // since then nobody has told the flow that it is over
 
 std::atomic<decltype(Parts::energy)> g_energy{nullptr};
+std::atomic<decltype(Parts::cost)> g_cost{nullptr};
 std::atomic<decltype(Parts::hits)> g_hits{nullptr};
 std::atomic<decltype(Parts::draw)> g_draw{nullptr};
 std::atomic<decltype(Parts::event)> g_event{nullptr};
@@ -191,6 +192,7 @@ void Step(const ArmsNow& a) {
 
     Input in;
     in.now = a.now;
+    in.frame = a.frame;
     padsnapshot::Published pad;
     in.controls = xrinput::NewestPad(pad) && padsnapshot::Live(pad, ms, kFreshMs);
     // Another program has the controls, or the game stands still: the trigger is a menu's. No pad for a moment while the
@@ -323,6 +325,7 @@ void PollFile() {
     g_cfg = p.config;
     ReleaseSRWLockExclusive(&g_lock);
     g_tuning.Write({p.config.tuning, p.config.on ? 1u : 0u});
+    if (const auto cost = g_cost.load(std::memory_order_acquire)) cost(p.config.tuning.drainShare, p.config.tuning.igniteShare);
     g_on.store(p.config.on, std::memory_order_release);
     g_waitingLogged = false;
     if (!has) {
@@ -397,6 +400,7 @@ DWORD WINAPI Thread(void*) {
 
 void Use(const Parts& parts) {
     g_energy.store(parts.energy, std::memory_order_release);
+    g_cost.store(parts.cost, std::memory_order_release);
     g_hits.store(parts.hits, std::memory_order_release);
     g_draw.store(parts.draw, std::memory_order_release);
     g_event.store(parts.event, std::memory_order_release);

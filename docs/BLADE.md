@@ -99,9 +99,11 @@ A word this part does not know is named in the log as another part's.
 
 - `blade::Latest(&b)`: the newest `Blade`, any thread, lock-free; false when it is over 0.25 s old (off, no arms, a pause).
   `blade::LatestTuning(&t)`: the numbers in force.
-- `blade::Use(Parts)`, once at the start: `energy`, `hits`, `draw`, `event` (Lit, WentOut, NoPower, Swung, Hit) and `inHand`.
-  Called one at a time, once per camera write; `Blade.h` says what each is for.
-- `Blade::arm` is new: the arm slot the blade is in.
+- `blade::Use(Parts)`, once, before `blade::Start`: `energy`, `hits`, `draw`, `event` (Lit, WentOut, NoPower, Swung, Hit) and
+  `inHand`, called one at a time, once per camera write; and `cost`, called at each change of `drain` and `ignite`.
+  `Blade.h` says what each is for.
+- `Blade::arm` is the arm slot the blade is in. `Blade::frame` is the frame its line is of: the one before when the arm or the
+  AC's place could not be read this once.
 - While the blade is out, `tipSpeed` and `swing` are 0.
 
 ### The live test

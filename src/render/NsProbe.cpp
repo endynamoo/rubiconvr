@@ -46,6 +46,7 @@
 #include "render/NsReplay.h"
 #include "render/Palette.h"
 #include "render/PresentHook.h"
+#include "render/ShaderWatch.h"
 #include "ui/UiSplit.h"
 #include "xr/XrScreen.h"
 
@@ -1353,6 +1354,7 @@ void InstallDeviceHooks(ID3D12Device* device, const char* when) {
         d10->Release();
     }
     InstallListHooks(device);
+    shaderwatch::Install(device);  // pipelines counted, for `long` in rubiconvr_pace.txt (without it: nothing hooked)
     // Native stereo: mirror recording, over the probe's own list hooks (it sees the mirrors' calls too).
     if (nsreplay::Armed()) {
         listmirror::Install(device);

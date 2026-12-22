@@ -19,6 +19,7 @@
 #include <cstring>
 
 #include "bridge/Addresses.h"
+#include "bridge/AimObjects.h"
 #include "bridge/Memory.h"
 #include "bridge/Objects.h"
 
@@ -191,7 +192,7 @@ public:
             s.ok = s.empty = true;
             return s;
         }
-        if (!PlausiblePointer(s.unit.row)) return no("the weapon's row is no pointer");
+        if (!PlausibleRow(s.unit.row)) return no("the weapon's row is no pointer");
         auto rounds = [](int v) { return v >= -1 && v <= kMostRounds; };
         if (!rounds(s.unit.rounds) || !rounds(s.unit.aside) || s.unit.reserve < -1) return no("its rounds make no sense");
         s.ok = true;
@@ -201,7 +202,7 @@ public:
     Row ReadRow(uint64_t row) const {
         Row r;
         uint8_t b[at::kRowBytes];
-        if (!m_ || !PlausiblePointer(row) || !m_->ReadBytes(static_cast<uintptr_t>(row), b, sizeof(b))) return r;
+        if (!m_ || !PlausibleRow(row) || !m_->ReadBytes(static_cast<uintptr_t>(row), b, sizeof(b))) return r;
         r.type = b[at::kRowType];
         r.reloadKind = b[at::kRowReloadKind];
         r.magazine = detail::From<int>(b, at::kRowMagazine);

@@ -84,7 +84,7 @@ enum PaletteEventKind : int {
     kPalReset = 0,      // the list starts again
     kPalTargets,        // as kEvTargets
     kPalPipeline,       // a = the pipeline state's pointer (its identity only)
-    kPalGfxRootSig,
+    kPalGfxRootSig,     // a = the root signature's pointer
     kPalCmpRootSig,
     kPalIndexBuffer,    // a = the index buffer's GPU address
     kPalGfxCbv, kPalGfxSrv, kPalGfxTable,              // a = the root index, b = the GPU address or table handle
@@ -97,6 +97,17 @@ enum PaletteEventKind : int {
 };
 using PaletteEvent = bool (*)(void* gameList, int kind, uint64_t a, uint64_t b, uint64_t c);
 void SetPaletteEvent(PaletteEvent fn);
+
+// While one is alive, what this thread records goes straight to Direct3D: a list of OURS drawn at Present (the reload's
+// magazines) is not mirrored, not redirected by the VR UI and not looked at for the head or the palettes. Every use of
+// that list, its Reset and Close included, must be inside one.
+class OwnLists {
+public:
+    OwnLists();
+    ~OwnLists();
+    OwnLists(const OwnLists&) = delete;
+    OwnLists& operator=(const OwnLists&) = delete;
+};
 
 struct Stats {
     uint64_t hooked = 0;      // methods hooked
