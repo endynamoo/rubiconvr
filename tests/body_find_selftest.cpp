@@ -237,6 +237,31 @@ int main() {
     tiny.maxNodes = 3;
     Check(Walk(m, pf.player, tiny, {playerVt, wcmVt}, leaf).full, "walk: stops at its object limit");
 
+    // The walk's order and early end (run24: the AC's rig was past a 20000-object budget): the root's
+    // known offsets go first, and `enough` ends the walk once an AC skeleton is in.
+    const std::vector<uint32_t> firstOffs = {0x190};
+    const WalkResult wf = Walk(m, pf.player, limits, {playerVt, wcmVt}, leaf, firstOffs);
+    Check(wf.nodes.size() > 1 && wf.nodes[1].off == 0x190 && wf.nodes[1].parent == 0, "walk: the root's known offset first");
+    const auto acSkel = [&](uint64_t addr, uint64_t vt) {
+        Skeleton k;
+        std::string why2;
+        return vt == skelVt && ParseSkeleton(m, addr, &k, &why2) && k.IsAcBody();
+    };
+    const WalkResult we = Walk(m, pf.player, limits, {playerVt, wcmVt}, leaf, firstOffs, acSkel);
+    bool haveSkel = false;
+    for (const auto& n : we.nodes) haveSkel |= n.addr == skel;
+    Check(we.satisfied && haveSkel && we.nodes.size() < w.nodes.size(), "walk: ends once the AC skeleton is in, smaller than the full walk");
+    NodePath ab;
+    NodePath pa2 = PathTo(w, modelNode), pb2;
+    pb2.off[0] = 0x40;
+    pb2.off[1] = 0x8;
+    pb2.steps = 2;
+    pb2.vtable = 0x1234;
+    Check(ConcatPath(pa2, pb2, &ab) && PathText(ab) == "+0x190 +0x10 +0x40 +0x8" && ab.vtable == 0x1234, "paths joined");
+    NodePath longP;
+    longP.steps = 7;
+    Check(!ConcatPath(longP, pb2, &ab), "paths too long to join: refused");
+
     // ---- 3. The skeleton ----
     int failed = 0;
     std::string why;
@@ -304,10 +329,10 @@ int main() {
           "frame: near the origin with the AC there too: model; far from both: unknown");
     Check(!poses.empty() && !poses[0].Usable(), "poses: none usable before the moving check (a still buffer may be a copy)");
     for (auto& c : poses) c.moved = c.data == poseLocal;
-    std::stable_sort(poses.begin(), poses.end(), [&](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b, w); });
+    std::stable_sort(poses.begin(), poses.end(), [&](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b); });
     Check(poses[0].data == poseLocal && poses[0].Usable(), "ranking: the moving buffer first");
     for (auto& c : poses) c.moved = true;
-    std::stable_sort(poses.begin(), poses.end(), [&](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b, w); });
+    std::stable_sort(poses.begin(), poses.end(), [&](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b); });
     Check(poses[0].data == poseWorld, "ranking: all moving: the world buffer first (no placement needed)");
     Check(PoseMoved({Xf{}}, {Xf{}}) == false && PoseMoved({Xf{}}, {FromQs({{0, 0.01f, 0}, {}, {1, 1, 1}})}), "moved: 1 cm yes, none no");
 

@@ -202,10 +202,12 @@ struct Finder {
     uint64_t playerSince = 0;
     bool detailed = false;          // the probe's detail logged for this player
     std::string lastWhy;
-    WalkResult walk;
-    std::vector<FoundSkeleton> skels;
+    WalkResult skelWalk;            // 1: the skeletons (its own budget, the known paths first)
+    WalkResult walk;                // 2: the player's objects (the placement search, the poses)
+    std::vector<FoundSkeleton> skels;  // from skelWalk
     std::vector<int> acSkels;       // indexes of the AC skeletons (Neck + Pelvis)
-    std::vector<int> placeNodes;    // the watched objects' walk nodes
+    std::vector<NodePath> placePaths;  // the watched objects: their paths from the player
+    std::vector<uint64_t> placeAddrs;  // ... and addresses
     PlaceSearch search;
     uint64_t searchStart = 0, lastProgress = 0;
     bool placed = false;
@@ -238,30 +240,98 @@ void Fail(Finder& f, const std::string& why) {
     }
 }
 
-// The walk and the skeletons, then the placement search's objects. `detail`: the probe's walk, bones and
-// arms (once per player object).
+// The walks' budgets. run24: one 20000-object walk spent itself before the AC's rig (six steps in, under
+// +0x10/+0x28), so the skeletons get their own walk, known paths first, ending once an AC skeleton is in.
+WalkLimits SkeletonWalkLimits() {
+    WalkLimits l;
+    l.maxNodes = 80000;
+    l.maxDepth = 7;
+    return l;
+}
+WalkLimits HavokWalkLimits() {
+    WalkLimits l;
+    l.maxNodes = 20000;
+    l.maxDepth = 4;
+    l.plainDepth = 3;
+    l.rootScan = 0x800;
+    return l;
+}
+
+void AddWatched(Finder& f, const NodePath& path, uint64_t addr, uint8_t depth, bool preferred, std::vector<uint8_t>* buf) {
+    const size_t got = ReadNode(bridge::Mem(), addr, kPlaceScan, buf);
+    if (!got) return;
+    f.search.AddObject(static_cast<int>(f.placePaths.size()), depth, buf->data(), got, preferred);
+    f.placePaths.push_back(path);
+    f.placeAddrs.push_back(addr);
+}
+
+// Havok's characters, found from the physics world (hknpWorld, by RTTI, wherever the player's walk met
+// it): a walk of its own into Havok's objects, and one step past the signal slots naming a character.
+// Paths are the world's path from the player, then the character's from the world.
+size_t WatchHavokCharacters(Finder& f, std::vector<uint8_t>* buf) {
+    Memory& m = bridge::Mem();
+    const auto& t = bridge::Table();
+    std::vector<uint64_t> worlds;
+    size_t added = 0, walked = 0;
+    bool full = false;
+    for (size_t i = 0; i < f.walk.nodes.size() && worlds.size() < 2; ++i) {
+        const WalkNode& n = f.walk.nodes[i];
+        if (!n.vtable || n.stopped || ClassOf(n.vtable) != "hknpWorld") continue;
+        if (std::find(worlds.begin(), worlds.end(), n.addr) != worlds.end()) continue;
+        worlds.push_back(n.addr);
+        const NodePath worldPath = PathTo(f.walk, static_cast<int>(i));
+        WalkResult hw = Walk(m, n.addr, HavokWalkLimits(),
+                             {t.Get(bridge::Addr::PlayerInsVtable), t.Get(bridge::Addr::WorldChrManVtable)}, nullptr);
+        walked += hw.nodes.size();
+        full |= hw.full;
+        for (int c : AddHavokCharacters(m, &hw, [](uint64_t vt) { return ClassOf(vt); })) {
+            NodePath p;
+            if (!ConcatPath(worldPath, PathTo(hw, c), &p)) continue;
+            const WalkNode& cn = hw.nodes[c];
+            PLog("proxy: %s at %s (0x%llX)", ClassOf(cn.vtable).c_str(), PathText(p).c_str(), static_cast<unsigned long long>(cn.addr));
+            AddWatched(f, p, cn.addr, static_cast<uint8_t>(p.steps), true, buf);
+            ++added;
+        }
+    }
+    PLog("proxy: %zu Havok character(s) from %zu physics world(s) (%zu objects walked inside%s)", added, worlds.size(), walked,
+         full ? ", STOPPED at that walk's limit" : "");
+    if (worlds.empty()) PLog("proxy: no hknpWorld met in the player's walk: no Havok characters this time");
+    return added;
+}
+
+// The walks, the skeletons, then the placement search's objects. `detail`: the probe's walk, bones and
+// arms (once per player object). Which step ran out is logged once per player object.
 void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
     Memory& m = bridge::Mem();
     const auto& t = bridge::Table();
     const uint64_t playerVt = t.Get(bridge::Addr::PlayerInsVtable);
+    const uint64_t wcmVt = t.Get(bridge::Addr::WorldChrManVtable);
     const uint64_t skelVt = t.Get(bridge::Addr::HkaSkeletonVtable);
     const uint64_t t0 = GetTickCount64();
     f.searchStart = f.lastProgress = t0;
     f.placed = false;
     f.poseTries = 0;
     f.search.Reset();
-    f.placeNodes.clear();
+    f.placePaths.clear();
+    f.placeAddrs.clear();
     PLog("find: player 0x%llX (WorldChrMan 0x%llX +0x%X%s)", static_cast<unsigned long long>(pf.player),
          static_cast<unsigned long long>(pf.wcm), pf.offset, pf.byScan ? ", FOUND BY SCAN, not at +0xA5A0" : "");
+    const auto leaf = [skelVt](uint64_t vt) { return HavokLeaf(vt, skelVt); };
 
-    const WalkLimits limits;
-    f.walk = Walk(m, pf.player, limits, {playerVt, t.Get(bridge::Addr::WorldChrManVtable)},
-                  [skelVt](uint64_t vt) { return HavokLeaf(vt, skelVt); });
-    if (detail) LogWalk(f.walk);
-
+    // 1. The skeletons.
+    const auto enough = [&m, skelVt](uint64_t addr, uint64_t vt) {
+        if (vt != skelVt) return false;
+        Skeleton k;
+        std::string why;
+        return ParseSkeleton(m, addr, &k, &why) && k.IsAcBody();
+    };
+    f.skelWalk = Walk(m, pf.player, SkeletonWalkLimits(), {playerVt, wcmVt}, leaf, KnownFirst(), enough);
+    PLog("find: step 1, skeletons: %zu objects walked (known paths +0x10 +0x28 +0x320 first)%s", f.skelWalk.nodes.size(),
+         f.skelWalk.satisfied ? ", ended at the first AC skeleton"
+                              : f.skelWalk.full ? ", RAN OUT at its object limit without an AC skeleton" : ", all walked");
     int failed = 0;
     std::string why;
-    f.skels = FindSkeletons(m, f.walk, skelVt, &failed, &why);
+    f.skels = FindSkeletons(m, f.skelWalk, skelVt, &failed, &why);
     f.acSkels.clear();
     for (size_t i = 0; i < f.skels.size(); ++i) {
         const Skeleton& k = f.skels[i].skeleton;
@@ -271,61 +341,47 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
         const int head = AnchorBone(k, "");
         const std::vector<Xf> rest = RestModel(k);
         PLog("skeleton: at %s (0x%llX): '%s', %d bones%s; rest '%s' at (%.2f, %.2f, %.2f)",
-             PathText(PathTo(f.walk, f.skels[i].node)).c_str(), static_cast<unsigned long long>(k.address), k.name.c_str(),
-             k.Count(), ac ? ", an AC skeleton (Neck + Pelvis)" : "", head >= 0 ? k.bones[head].c_str() : "-",
+             PathText(PathTo(f.skelWalk, f.skels[i].node)).c_str(), static_cast<unsigned long long>(k.address),
+             k.name.c_str(), k.Count(), ac ? ", an AC skeleton (Neck + Pelvis)" : "", head >= 0 ? k.bones[head].c_str() : "-",
              head >= 0 && head < static_cast<int>(rest.size()) ? rest[head].t.x : 0.0f,
              head >= 0 && head < static_cast<int>(rest.size()) ? rest[head].t.y : 0.0f,
              head >= 0 && head < static_cast<int>(rest.size()) ? rest[head].t.z : 0.0f);
     }
     if (f.acSkels.empty()) {
         char line[256];
-        std::snprintf(line, sizeof(line), "no AC skeleton (Neck + Pelvis) among %zu walked objects: %zu parsed, %d not%s%s%s",
-                      f.walk.nodes.size(), f.skels.size(), failed, failed ? " (" : "", failed ? why.c_str() : "",
-                      failed ? ")" : "");
+        std::snprintf(line, sizeof(line),
+                      "no AC skeleton (Neck + Pelvis) among %zu walked objects%s: %zu parsed, %d not%s%s%s",
+                      f.skelWalk.nodes.size(), f.skelWalk.full ? " (the skeleton walk RAN OUT)" : "", f.skels.size(), failed,
+                      failed ? " (" : "", failed ? why.c_str() : "", failed ? ")" : "");
         Fail(f, line);
         return;
     }
-    if (detail) {
-        // The first AC skeleton in full; the others by their counts above.
-        const Skeleton& k = f.skels[f.acSkels[0]].skeleton;
-        LogBones(k);
-    }
+    if (detail) LogBones(f.skels[f.acSkels[0]].skeleton);
 
-    // The placement search's objects: Havok's characters first (preferred: the AC's physics body, when
-    // one of them moves as the AC), then the player's objects.
+    // 2. The player's objects, for the placement search and the poses (a budget of their own).
+    f.walk = Walk(m, pf.player, WalkLimits{}, {playerVt, wcmVt}, leaf, KnownFirst());
+    if (detail) LogWalk(f.walk);
+    PLog("find: step 2, the player's objects: %zu walked%s", f.walk.nodes.size(), f.walk.full ? " (at its object limit)" : "");
+
+    // 3. Havok's characters through the physics world (preferred), then the player's objects.
     std::vector<uint8_t> buf;
-    const std::vector<int> chars = AddHavokCharacters(m, &f.walk, [](uint64_t vt) { return ClassOf(vt); });
-    for (int node : chars) {
-        const WalkNode& n = f.walk.nodes[node];
-        PLog("proxy: %s at %s (0x%llX)", ClassOf(n.vtable).c_str(), PathText(PathTo(f.walk, node)).c_str(),
-             static_cast<unsigned long long>(n.addr));
-        const size_t got = ReadNode(m, n.addr, kPlaceScan, &buf);
-        if (!got) continue;
-        f.search.AddObject(node, n.depth, buf.data(), got, true);
-        f.placeNodes.push_back(node);
-    }
-    if (chars.empty()) PLog("proxy: no Havok character (hknpCharacterProxy / hknpCharacterRigidBody) reached from the player");
-    for (int node : PlaceObjects(f.walk)) {
-        if (std::find(chars.begin(), chars.end(), node) != chars.end()) continue;
-        const size_t got = ReadNode(m, f.walk.nodes[node].addr, kPlaceScan, &buf);
-        if (!got) continue;
-        f.search.AddObject(node, f.walk.nodes[node].depth, buf.data(), got);
-        f.placeNodes.push_back(node);
-    }
+    const size_t chars = WatchHavokCharacters(f, &buf);
+    for (int node : PlaceObjects(f.walk))
+        AddWatched(f, PathTo(f.walk, node), f.walk.nodes[node].addr, f.walk.nodes[node].depth, false, &buf);
     f.searchStart = f.lastProgress = GetTickCount64();
-    PLog("find: watching %zu objects (%zu Havok characters; %zu positions) for the AC's placement, from %d s after the "
-         "player appeared: boost 20 m or more for 3 s (walk and skeletons in %llu ms)",
-         f.search.Objects(), chars.size(), f.search.Slots(), kSettleMs / 1000, static_cast<unsigned long long>(GetTickCount64() - t0));
-    Log("body: %zu AC skeleton(s) found; the AC's position is found once it moves (boost or walk about 15 m)", f.acSkels.size());
+    PLog("find: step 3, watching %zu objects (%zu Havok characters; %zu positions) for the AC's placement, from %d s after "
+         "the player appeared: boost 20 m or more for 3 s (steps 1-3 in %llu ms)",
+         f.search.Objects(), chars, f.search.Slots(), kSettleMs / 1000, static_cast<unsigned long long>(GetTickCount64() - t0));
+    Log("body: %zu AC skeleton(s) found; the AC's position is found once it moves (boost about 20 m)", f.acSkels.size());
 }
 
 void LogPlaceTop(const Finder& f, const char* what) {
     for (const PlaceChoice& c : f.search.Top(8)) {
-        const int node = f.placeNodes[c.obj];
-        PLog("place: %s %s +0x%X: got %.1f m from where it started; in the camera's frame at (%.1f, %.1f, %.1f) "
+        PLog("place: %s %s%s +0x%X: got %.1f m from where it started; in the camera's frame at (%.1f, %.1f, %.1f) "
              "(right, up, forward), wandering %.2f m; %.1f m from the camera on average; %d looks%s",
-             what, PathText(PathTo(f.walk, node)).c_str(), c.off, c.extent, c.camLocal.x, c.camLocal.y, c.camLocal.z,
-             c.spread, c.meanDist, c.samples, c.qualified ? ", QUALIFIES" : "");
+             what, f.search.ObjectAt(c.obj).preferred ? "(Havok character) " : "", PathText(f.placePaths[c.obj]).c_str(),
+             c.off, c.extent, c.camLocal.x, c.camLocal.y, c.camLocal.z, c.spread, c.meanDist, c.samples,
+             c.qualified ? ", QUALIFIES" : "");
     }
 }
 
@@ -343,13 +399,13 @@ void SamplePlacement(Finder& f, const PlayerFind& pf) {
     }
     f.saidGarage = false;
     Memory& m = bridge::Mem();
-    std::vector<std::vector<uint8_t>> bytes(f.placeNodes.size());
-    std::vector<const uint8_t*> ptrs(f.placeNodes.size(), nullptr);
-    for (size_t i = 0; i < f.placeNodes.size(); ++i) {
+    std::vector<std::vector<uint8_t>> bytes(f.placeAddrs.size());
+    std::vector<const uint8_t*> ptrs(f.placeAddrs.size(), nullptr);
+    for (size_t i = 0; i < f.placeAddrs.size(); ++i) {
         const auto& o = f.search.ObjectAt(static_cast<int>(i));
         if (o.dead) continue;
         bytes[i].resize(o.size);
-        if (m.ReadBytes(static_cast<uintptr_t>(f.walk.nodes[f.placeNodes[i]].addr), bytes[i].data(), o.size)) ptrs[i] = bytes[i].data();
+        if (m.ReadBytes(static_cast<uintptr_t>(f.placeAddrs[i]), bytes[i].data(), o.size)) ptrs[i] = bytes[i].data();
     }
     if (!GameCamera(&after) || camwrite::Len(after.pos - before.pos) > 3.0f) return;
     camwrite::CamPose cam = after;
@@ -367,14 +423,13 @@ void SamplePlacement(Finder& f, const PlayerFind& pf) {
         }
         return;
     }
-    const int node = f.placeNodes[c.obj];
     Layout L;
     L.ok = true;
     L.player = pf.player;
     L.playerVt = bridge::Table().Get(bridge::Addr::PlayerInsVtable);
     L.skeleton = RestSkeleton(f.skels, f.acSkels);
     L.restModel = RestModel(L.skeleton);
-    L.placeOwner = PathTo(f.walk, node);
+    L.placeOwner = f.placePaths[c.obj];
     L.posOff = c.off;
     L.rot = c.rot;
     L.rotOff = c.rotOff;
@@ -383,17 +438,17 @@ void SamplePlacement(Finder& f, const PlayerFind& pf) {
     f.lastWhy.clear();
     LogPlaceTop(f, "candidate");
     const int head = AnchorBone(L.skeleton, "");
-    Log("body: the AC found: its position at %s +0x%X (got %.0f m from where it started while staying at (%.1f, %.1f, "
+    Log("body: the AC found: its position at %s%s +0x%X (got %.0f m from where it started while staying at (%.1f, %.1f, "
         "%.1f) in the camera's frame, wandering %.2f m, over %d looks; %d of %zu positions qualified); its turn: %s; eyes "
         "from skeleton '%s' (%d bones), rest '%s' %.2f m up",
-        PathText(L.placeOwner).c_str(), L.posOff, c.extent, c.camLocal.x, c.camLocal.y, c.camLocal.z, c.spread, c.samples,
-        c.qualified, f.search.Slots(), RotText(L.rot),
+        f.search.ObjectAt(c.obj).preferred ? "(a Havok character) " : "", PathText(L.placeOwner).c_str(), L.posOff, c.extent,
+        c.camLocal.x, c.camLocal.y, c.camLocal.z, c.spread, c.samples, c.qualified, f.search.Slots(), RotText(L.rot),
         L.skeleton.name.c_str(), L.skeleton.Count(), head >= 0 ? L.skeleton.bones[head].c_str() : "-",
         head >= 0 ? L.restModel[head].t.y : 0.0f);
     PLog("find: CHOSEN placement %s +0x%X, turn %s at +0x%X", PathText(L.placeOwner).c_str(), L.posOff, RotText(L.rot), L.rotOff);
 }
 
-// The moving pose: tried every 5 s, six times, once the placement is known.
+// The moving pose: tried every 5 s, six times, once the placement is known; in both walks.
 void TryPose(Finder& f, bool detail) {
     Memory& m = bridge::Mem();
     Layout L = Current();
@@ -406,7 +461,14 @@ void TryPose(Finder& f, bool detail) {
     if (skels.empty()) return;
     const WalkLimits limits;
     const uint64_t skelVt = bridge::Table().Get(bridge::Addr::HkaSkeletonVtable);
-    std::vector<PoseCandidate> poses = FindPoses(m, f.walk, limits, skels, skelVt, place.pos);
+    const WalkResult* walks[2] = {&f.skelWalk, &f.walk};
+    std::vector<PoseCandidate> poses;
+    for (int w = 0; w < 2; ++w) {
+        for (PoseCandidate c : FindPoses(m, *walks[w], limits, skels, skelVt, place.pos)) {
+            c.walkId = w;
+            poses.push_back(c);
+        }
+    }
     std::vector<std::vector<Xf>> first(poses.size());
     for (size_t i = 0; i < poses.size(); ++i)
         ReadBones(m, poses[i].data, skels[poses[i].skel]->Count(), poses[i].rep, &first[i]);
@@ -416,20 +478,20 @@ void TryPose(Finder& f, bool detail) {
         poses[i].moved = ReadBones(m, poses[i].data, skels[poses[i].skel]->Count(), poses[i].rep, &again) &&
                          PoseMoved(first[i], again);
     }
-    std::stable_sort(poses.begin(), poses.end(), [&](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b, f.walk); });
+    std::stable_sort(poses.begin(), poses.end(), [](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b); });
     PLog("pose: try %d: %zu candidate buffer(s), the AC at (%.2f, %.2f, %.2f)", f.poseTries, poses.size(), place.pos.x,
          place.pos.y, place.pos.z);
     for (const auto& c : poses) {
         if (!detail) break;
         PLog("pose: at %s +0x%X -> 0x%llX: skeleton %d bones, %s, %s (%d/%d at rest length, %d/%d at rest offset), %s, pelvis "
              "(%.2f, %.2f, %.2f)%s",
-             PathText(PathTo(f.walk, c.node)).c_str(), c.off, static_cast<unsigned long long>(c.data), skels[c.skel]->Count(),
-             RepText(c.rep), SpaceText(c.fit.space), c.fit.hierOk, c.fit.checked, c.fit.localOk, c.fit.checked,
-             FrameText(c.frame), c.pelvis.x, c.pelvis.y, c.pelvis.z, c.moved ? ", MOVING" : ", still");
+             PathText(PathTo(*walks[c.walkId], c.node)).c_str(), c.off, static_cast<unsigned long long>(c.data),
+             skels[c.skel]->Count(), RepText(c.rep), SpaceText(c.fit.space), c.fit.hierOk, c.fit.checked, c.fit.localOk,
+             c.fit.checked, FrameText(c.frame), c.pelvis.x, c.pelvis.y, c.pelvis.z, c.moved ? ", MOVING" : ", still");
     }
     if (poses.empty() || !poses[0].Usable()) return;
     const PoseCandidate& best = poses[0];
-    SetPose(&L, f.walk, *skels[best.skel], best);
+    SetPose(&L, *walks[best.walkId], *skels[best.skel], best);
     Publish(L);
     Log("body: the AC's moving pose found: %s +0x%X (%s, %s, %s), skeleton '%s' %d bones: the eyes follow its animation",
         PathText(L.poseOwner).c_str(), L.arrayOff, RepText(L.rep), SpaceText(L.space), FrameText(L.frame),

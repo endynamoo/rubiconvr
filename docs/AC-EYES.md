@@ -120,6 +120,18 @@ below the camera (`+0x1A0 +0x10 +0xD0 +0x150 +0x4E0`) after 8 looks. The gate wa
 - **The rest pose:** never the pilot's rigs (`c0000`, `c0001`).
 - **No turn found:** the head's height above the AC only, facing the game camera's yaw (the default).
 
+run24 (f4adf39): the garage was left alone, but the AC test never found the AC: the one 20000-object walk
+spent itself (on Havok's objects and the four-step vtable objects) before the AC's rig, so `no AC
+skeleton`. Now three walks, each with its own budget, and the step that ran out logged once per player:
+
+1. **Skeletons:** up to 80000 objects, seven steps, the player's known offsets first (`+0x10`, `+0x28`:
+   the rig resources in runs 12, 17 and 19; `+0x320`: the modules), ending as soon as an AC skeleton is
+   in (its siblings in the same list come with it).
+2. **The player's objects** (placement search, poses): 20000 objects, the same known offsets first.
+3. **Havok's characters through the physics world:** from each `hknpWorld` the player's walk meets, a
+   walk of its own into Havok's objects (20000, four steps) and one step past the signal slots naming a
+   character; their paths are the world's path from the player plus the character's from the world.
+
 Next if this still finds nothing: a direct source, the AC's physics body in the Havok world
 (PHYSICAL-WORLD.md: `[+0x4E210F8]` CSHavokMan, `+0x78` the world; `hknpCharacterProxy` and
 `hknpCharacterRigidBody` have RTTI) or the chase camera's own target point.

@@ -118,7 +118,15 @@ struct WalkLimits {
 struct WalkResult {
     std::vector<WalkNode> nodes;  // nodes[0] is the root
     bool full = false;            // stopped at maxNodes
+    bool satisfied = false;       // stopped because `enough` said so
 };
+
+// Where the walk goes first from the root (BFS keeps the order at every level below): the player's
+// rig and skeleton resources (+0x10, +0x28: run12, run17, run19) and its modules (+0x320).
+inline const std::vector<uint32_t>& KnownFirst() {
+    static const std::vector<uint32_t> k = {0x10, 0x28, 0x320};
+    return k;
+}
 
 // A vtable: in the exe's image, in a section that is neither code nor writable.
 inline bool IsVtable(const bridge::ImageLayout& img, uint64_t v) {
@@ -149,8 +157,11 @@ inline bool Contains(const std::vector<uint64_t>& v, uint64_t x) { return std::f
 
 // `stop`: vtables walked into but not out of, nor searched (other characters, the manager); `leaf`:
 // vtables walked into but not out of (a skeleton, Havok's resources).
+// `first`: the root's offsets walked before its others. `enough(addr, vtable)`: checked on every object
+// added; once it says yes, the walk ends after the object being expanded (its siblings are all in).
 inline WalkResult Walk(Memory& m, uint64_t root, const WalkLimits& l, const std::vector<uint64_t>& stop,
-                       const std::function<bool(uint64_t)>& leaf) {
+                       const std::function<bool(uint64_t)>& leaf, const std::vector<uint32_t>& first = {},
+                       const std::function<bool(uint64_t, uint64_t)>& enough = {}) {
     WalkResult r;
     const bridge::ImageLayout& img = m.Image();
     uint64_t rootVt = 0;
@@ -168,7 +179,14 @@ inline WalkResult Walk(Memory& m, uint64_t root, const WalkLimits& l, const std:
         if (i > 0 && node.vtable && leaf && leaf(node.vtable)) continue;
         if (!node.vtable && node.depth > l.plainDepth) continue;
         const size_t n = ReadNode(m, node.addr, ScanSize(node, l), &buf);
-        for (size_t off = node.vtable ? 8 : 0; off + 8 <= n; off += 8) {
+        // The offsets in order: at the root, the `first` ones before the rest.
+        std::vector<size_t> order;
+        if (i == 0)
+            for (uint32_t f : first)
+                if (f + 8 <= n) order.push_back(f);
+        for (size_t off = node.vtable ? 8 : 0; off + 8 <= n; off += 8)
+            if (i != 0 || std::find(first.begin(), first.end(), static_cast<uint32_t>(off)) == first.end()) order.push_back(off);
+        for (size_t off : order) {
             uint64_t q = 0;
             std::memcpy(&q, buf.data() + off, 8);
             if (!PlausiblePointer(q) || img.Inside(static_cast<uintptr_t>(q)) || seen.count(q)) continue;
@@ -179,9 +197,11 @@ inline WalkResult Walk(Memory& m, uint64_t root, const WalkLimits& l, const std:
                 r.full = true;
                 return r;
             }
-            r.nodes.push_back({q, IsVtable(img, vt) ? vt : 0, static_cast<int>(i), static_cast<uint32_t>(off),
-                               static_cast<uint8_t>(node.depth + 1)});
+            const uint64_t v = IsVtable(img, vt) ? vt : 0;
+            r.nodes.push_back({q, v, static_cast<int>(i), static_cast<uint32_t>(off), static_cast<uint8_t>(node.depth + 1)});
+            if (enough && enough(q, v)) r.satisfied = true;
         }
+        if (r.satisfied) return r;
     }
     return r;
 }
@@ -215,6 +235,16 @@ inline std::string PathText(const NodePath& p) {
         s += part;
     }
     return s;
+}
+
+// `a` then `b` (b starts where a ends); false when longer than a chain can be.
+inline bool ConcatPath(const NodePath& a, const NodePath& b, NodePath* out) {
+    if (a.steps + b.steps > bridge::kMostSteps) return false;
+    NodePath p = a;
+    for (int i = 0; i < b.steps; ++i) p.off[p.steps++] = b.off[i];
+    p.vtable = b.steps ? b.vtable : a.vtable;
+    *out = p;
+    return true;
 }
 
 // Follows a path from `root` now: each step re-read, a plausible pointer; the end's vtable checked.
@@ -337,6 +367,8 @@ struct PoseCandidate {
     Frame frame = Frame::Unknown;
     V3 pelvis;               // its pelvis (or root) in the buffer's frame
     bool moved = false;      // changed between two looks (set by the caller)
+    uint8_t depth = 0;       // its object's depth in the walk
+    int walkId = 0;          // which walk it came from (set by the caller)
 
     bool Usable() const { return (frame == Frame::World || frame == Frame::Model) && moved; }
 };
@@ -452,6 +484,7 @@ inline std::vector<PoseCandidate> FindPoses(Memory& m, const WalkResult& w, cons
                     c.off = static_cast<uint32_t>(off);
                     c.countIsEnd = isEnd;
                     c.data = p;
+                    c.depth = w.nodes[i].depth;
                     c.rep = reps[r];
                     c.pelvis = pelvis.t;
                     c.frame = FrameByPlacement(pelvis.t, acPos);
@@ -468,14 +501,14 @@ inline std::vector<PoseCandidate> FindPoses(Memory& m, const WalkResult& w, cons
 
 // Better first: usable (in a known frame and moving), then in the world (no placement needed), then
 // hierarchical (one bone to read per frame), then nearer the player.
-inline bool BetterPose(const PoseCandidate& a, const PoseCandidate& b, const WalkResult& w) {
+inline bool BetterPose(const PoseCandidate& a, const PoseCandidate& b) {
     auto rank = [](const PoseCandidate& c) {
         return (c.Usable() ? 8 : 0) + (c.moved ? 4 : 0) + (c.frame == Frame::World ? 2 : 0) +
                (c.fit.space == PoseSpace::Hierarchical ? 1 : 0);
     };
     const int ra = rank(a), rb = rank(b);
     if (ra != rb) return ra > rb;
-    return w.nodes[a.node].depth < w.nodes[b.node].depth;
+    return a.depth < b.depth;
 }
 
 // Whether a buffer changed between two looks (any bone moved over 1 mm).
