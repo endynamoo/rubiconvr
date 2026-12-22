@@ -21,6 +21,7 @@
 #include "common/Log.h"
 #include "render/FrameCopy.h"
 #include "render/HookTarget.h"
+#include "render/NsProbe.h"
 #include "render/VTable.h"
 
 namespace rv::presenthook {
@@ -93,13 +94,13 @@ bool InsideGameExe(const void* address) {
     return hooktarget::InsideImage(reinterpret_cast<uintptr_t>(address), base, nt->OptionalHeader.SizeOfImage);
 }
 
-// Every hook target passes here first: refused (and logged) unless it is in dxgi.dll and not in
-// the game's executable.
+// Every hook target passes here first: refused (and logged) unless it is in an allowed system DLL
+// (HookTarget.h) and not in the game's executable.
 bool TargetAllowed(const void* address, const char* what) {
     char name[MAX_PATH]{};
     const bool inModule = ModuleOf(address, name, sizeof(name), nullptr);
     if (InsideGameExe(address) || !inModule || !hooktarget::AllowedModule(name)) {
-        Log("hooks: %s at %p is in %s: NOT hooked (only dxgi.dll is hooked; never the game's exe)", what, address,
+        Log("hooks: %s at %p is in %s: NOT hooked (only dxgi.dll and the D3D12 runtime are hooked; never the game's exe)", what, address,
             inModule ? name : "no module");
         return false;
     }
@@ -141,6 +142,7 @@ template <typename T> T WaitForTrampoline(const std::atomic<T>& slot) {
 void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) return;
     framecopy::NotePresent();
+    nsprobe::OnPresent();  // M2 P1: the native-stereo probe's burst clock (off: returns at once)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");
     if (!framecopy::Wanted()) return;
@@ -262,6 +264,7 @@ void RememberPresentQueue(IUnknown* deviceOrQueue) {
         static_cast<unsigned long>(luid.LowPart),
         old ? (oldDevice == device ? " (a new swap chain)" : " (a NEW DEVICE: the headset's session is on the old one)")
             : "");
+    nsprobe::OnSwapchain(device, queue);  // M2 P1 (off: returns at once)
 }
 
 HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc,

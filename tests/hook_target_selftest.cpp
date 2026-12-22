@@ -33,6 +33,9 @@ int main() {
     Check(!AllowedModule("armoredcore6.exe"), "the game's exe never");
     Check(!AllowedModule("dxgi.dll.bak") && !AllowedModule("dxg"), "only the exact name");
     Check(!AllowedModule("GameOverlayRenderer64.dll") && !AllowedModule(nullptr), "nothing else");
+    Check(AllowedModule("d3d12.dll") && AllowedModule("D3D12Core.dll"), "the D3D12 runtime (the NS probe)");
+    Check(!AllowedModule("d3d12core.dll.old") && !AllowedModule("d3d11.dll") && !AllowedModule("d3d12"),
+          "only the runtime's exact names");
 
     std::printf("hook_target_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;

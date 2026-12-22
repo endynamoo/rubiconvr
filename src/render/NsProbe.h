@@ -1,0 +1,39 @@
+#pragma once
+
+// M2 step P1, the first native-stereo probe (docs/NATIVE-STEREO-RESEARCH.md, "What the first probe
+// build should log"). Read-only toward the game: it hooks D3D12 methods inline in the system's
+// runtime (d3d12.dll: D3D12CreateDevice; D3D12Core.dll: the device's, queue's and command list's
+// methods), never anything in armoredcore6.exe (render/HookTarget.h), and reads the camera objects
+// as data, guarded. It writes nothing into the game.
+//
+// Armed only by rubiconvr_ns_probe.txt next to the game's exe (read once at start); without it
+// nothing is hooked and every entry point returns at once. When on:
+// - a burst of 3 frames (Present to Present) is recorded 20 s after the game's first frame, and
+//   again whenever rubiconvr_ns_burst.txt appears next to the exe (the probe deletes it);
+// - each burst goes to rubiconvr_ns_probe.log (queues, command lists, passes, the main pass's
+//   constant buffers scanned for matrices, the cameras, TAA jitter), one line to rubiconvr.log;
+// - rubiconvr.log gets the cameras once a second and a summary every 10 s.
+
+#include <d3d12.h>
+
+namespace rv::nsprobe {
+
+inline constexpr const wchar_t* kSwitchFile = L"rubiconvr_ns_probe.txt";
+inline constexpr const wchar_t* kBurstFile = L"rubiconvr_ns_burst.txt";
+inline constexpr const wchar_t* kProbeLogFile = L"rubiconvr_ns_probe.log";
+
+// From the loader's thread, before xrscreen::Start (the launcher loads the mod into the game
+// started suspended, so D3D12CreateDevice is hooked before the game makes its device). Reads the
+// switch; when on, hooks D3D12CreateDevice and starts the probe's own thread. In flat mode
+// (rubiconvr_flat.txt) it installs the Present hook itself (it needs the frames).
+void Start();
+bool Enabled();
+
+// From the Present hook (render/PresentHook.cpp) when the game's swap chain is made: its device and
+// queue. If the device was made before our hook, the device's methods are hooked here (late).
+void OnSwapchain(ID3D12Device* device, ID3D12CommandQueue* queue);
+
+// From the Present hook, at each real Present (depth 1, not a test): steps the burst clock.
+void OnPresent();
+
+}  // namespace rv::nsprobe
