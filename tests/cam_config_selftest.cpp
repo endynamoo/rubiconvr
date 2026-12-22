@@ -111,6 +111,17 @@ int main() {
     Check(r.errors.size() == 2 && r.config.headSource == 1, "a source that is not one, or none: refused, the one before kept");
     r = ParseCamConfig("source pose", false);
     Check(r.errors.size() == 1 && r.config.headSource == 0, "the test file has no source word");
+    // The camera's path (docs/CAMERA-PATH.md): the head file's `step` and `path` words.
+    r = ParseCamConfig("anchor ac", true);
+    Check(r.config.step == 0 && !r.config.pathCsv, "no step word: live; no path word: no CSV");
+    r = ParseCamConfig("step old", true);
+    Check(r.errors.empty() && r.config.step == 2, "step old");
+    r = ParseCamConfig("step old\nStep Ahead\npath CSV", true);
+    Check(r.errors.empty() && r.config.step == 1 && r.config.pathCsv, "step ahead, path csv, in any case; the last wins");
+    r = ParseCamConfig("step ahead\nstep live\npath csv\npath off", true);
+    Check(r.errors.empty() && r.config.step == 0 && !r.config.pathCsv, "step live, path off");
+    r = ParseCamConfig("step old\nstep new\nstep\npath on", true);
+    Check(r.errors.size() == 3 && r.config.step == 2 && !r.config.pathCsv, "words that are none: refused, the one before kept");
 
     // M3, room scale: the head file's roomscale words (roomscale/RoomScale.h).
     r = ParseCamConfig("", true);

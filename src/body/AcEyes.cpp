@@ -31,12 +31,14 @@
 #include "body/BodyTurn.h"
 #include "body/CamRig.h"
 #include "body/HeadXf.h"
+#include "body/LivePlace.h"
 #include "body/LockOn.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "camwrite/FaceLook.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "common/NewestBox.h"
 #include "platform/CleanExit.h"
 #include "input/PadSnapshot.h"
 #include "input/StickFrame.h"
@@ -74,10 +76,10 @@ struct Snap {
     const char* why = "";
     Anchor anchor;
 };
-stereo::SeqBox<Snap> g_snap;
+NewestBox<Snap> g_snap;  // a reader always finds a whole one (common/NewestBox.h): no missed reads
 std::atomic<int> g_source{0};  // the head file's `source` word (headxf::Source)
 std::atomic<uint32_t> g_kickSeq{0};
-V3 g_lastVel;  // the anchor thread only
+std::atomic<int64_t> g_kickQpc{0};  // when: the camera write a read comes after (body/LivePlace.h Travel)
 
 std::wstring ExeDir() {
     wchar_t path[MAX_PATH]{};
@@ -1106,6 +1108,7 @@ DWORD WINAPI AnchorThread(void*) {
     while (!exiting::Leaving()) {
         WaitForSingleObject(g_kick, 50);
         const uint32_t kickSeen = g_kickSeq.load(std::memory_order_acquire);
+        const int64_t kickQpc = g_kickQpc.load(std::memory_order_relaxed);
         char bone[32];
         AcquireSRWLockShared(&g_boneLock);
         std::memcpy(bone, g_bone, sizeof(bone));
@@ -1148,6 +1151,7 @@ DWORD WINAPI AnchorThread(void*) {
         lr.chrCam = rig.chrCam;
         bool chrCamOk = false, camRotOk = false, rigPosOk = false;
         V3 rigPos;
+        uint64_t followCam = 0;  // the follow camera camRotYaw was read from
         float physYaw = 0, chrCamYaw = 0, camRotYaw = 0;
         if (rigOk) physYaw = FwdYaw(rig.place.fwd);
         if (rig.chrCam) {
@@ -1168,6 +1172,7 @@ DWORD WINAPI AnchorThread(void*) {
                 std::fabs(rad) < 10.0f) {
                 camRotOk = true;
                 camRotYaw = rad * 57.29578f;
+                followCam = follow;
                 lr.frameOk = true;
                 lr.frame = camRotYaw;
                 // Target Assist, as the last update left it (docs/LOCK-ON.md 1.2).
@@ -1306,6 +1311,25 @@ DWORD WINAPI AnchorThread(void*) {
                         s.anchor.acPos = a.acPos + shift;
                         if (pick.used == headxf::Used::RestToday) s.anchor.bone = s.anchor.bone + shift;
                     }
+                    // --- Live place (body/LivePlace.h): where the camera write finds this place itself ---
+                    if (rigOk) {
+                        static_assert(liveplace::kRotAt == acplace::rig::kPhysRot && liveplace::kPosAt == acplace::rig::kPhysPos);
+                        liveplace::Source& live = s.anchor.live;
+                        live.physics = rig.physics;
+                        live.physicsVt = rig.physicsVt;
+                        live.up = rig.place.pos.y - rig.place.raw.y;
+                        live.at = chr;
+                        live.turns = pick.used != headxf::Used::RestToday;
+                        live.yawOffset = g_tune.offsetDeg + (g_tune.flip ? 180.0f : 0.0f);
+                        if (g_tune.src == FaceSrc::Physics) {
+                            live.yawFrom = liveplace::YawFrom::Physics;
+                        } else if (g_tune.src == FaceSrc::CamRot && camRotOk) {
+                            live.yawFrom = liveplace::YawFrom::Address;
+                            live.yawObject = followCam;
+                            live.yawVt = at.Get(bridge::Addr::FollowCam2Vtable);
+                            live.yawAt = bridge::layout::kFollowCamYaw;
+                        }
+                    }
                     if (rigPosOk) {  // --- Cam trace: the rig's copy, for comparison only ---
                         s.anchor.tr.rigOk = true;
                         s.anchor.tr.rig = rigPos;
@@ -1369,38 +1393,23 @@ DWORD WINAPI AnchorThread(void*) {
         fr.player = g_layout.player;
         ReleaseSRWLockShared(&g_lock);
         s.kick = kickSeen;
-        // The AC's velocity from two reads, for the camera write's one-frame step ahead (run45-48's analysis:
-        // the anchor is a frame old when the next camera is written; the camera trailed the AC by v x frame).
+        // The AC's velocity (body/LivePlace.h, docs/CAMERA-PATH.md): between the camera writes the reads came after,
+        // for a step ahead when the camera write cannot take the place itself; and as it was taken before
+        // 2026-12-22, for `step old`.
         {
-            static bool have = false;
-            static V3 lastPos;
-            static int64_t lastQ = 0;
+            static liveplace::Travel travel;
+            static liveplace::OldTravel old;
             LARGE_INTEGER q, f;
             QueryPerformanceCounter(&q);
             QueryPerformanceFrequency(&f);
+            const double perSec = static_cast<double>(f.QuadPart);
             if (s.valid) {
-                const double dt = have ? static_cast<double>(q.QuadPart - lastQ) / static_cast<double>(f.QuadPart) : 0.0;
-                const V3 d = s.anchor.acPos - lastPos;
-                const float dist = camwrite::Len(d);
-                if (have && dt > 0.002 && dt < 0.1 && dist < 20.0f) {
-                    if (dist > 1e-5f) {  // a read between two camera updates sees the same latched place: keep the last
-                        s.anchor.vel = d * static_cast<float>(1.0 / dt);
-                        lastPos = s.anchor.acPos;
-                        lastQ = q.QuadPart;
-                        g_lastVel = s.anchor.vel;
-                    } else {
-                        s.anchor.vel = dt < 0.05 ? g_lastVel : V3{};
-                        if (dt >= 0.05) g_lastVel = V3{};
-                    }
-                } else {
-                    lastPos = s.anchor.acPos;
-                    lastQ = q.QuadPart;
-                    g_lastVel = V3{};
-                    have = true;
-                }
+                s.anchor.vel = old.Read(s.anchor.acPos, q.QuadPart, perSec);
                 s.anchor.qpc = q.QuadPart;
+                s.anchor.live.vel = travel.Read(s.anchor.acPos, kickQpc, perSec);
+                s.anchor.live.qpc = kickQpc;
             } else {
-                have = false;
+                old.Missed();
             }
         }
         {  // --- Cam trace: when and what this read was (camtrace/CamTrace.h) ---
@@ -1470,6 +1479,9 @@ void Start() {
 
 void Kick() {
     StartThreads();
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    g_kickQpc.store(now.QuadPart, std::memory_order_relaxed);
     g_kickSeq.fetch_add(1, std::memory_order_release);
     if (g_kick) SetEvent(g_kick);
 }

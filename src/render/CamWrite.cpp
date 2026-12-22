@@ -24,6 +24,8 @@
 
 // --- AC eyes (M3, docs/AC-EYES.md) ---
 #include "body/AcEyes.h"
+#include "body/LivePlace.h"
+#include "body/LockOn.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 // --- end AC eyes ---
@@ -38,6 +40,7 @@
 #include "launcher/GraphicsConfig.h"
 #include "probe/CameraScan.h"
 #include "probe/D3D12Slots.h"
+#include "render/AcPathLive.h"  // --- The camera's path ---
 #include "render/CamTraceLive.h"  // --- Cam trace ---
 #include "render/FaceLook.h"
 #include "render/HookTarget.h"
@@ -287,7 +290,9 @@ WritePacer g_pacer;  // g_camLock
 // for it: run12's flicker). The state for the log: 0 off, 1 at the AC's eyes, 2 no anchor, 3 the game
 // camera away from the AC (garage, menus): in 2 and 3 the game's camera is left alone.
 bool g_haveAc = false;
-acEyes::Anchor g_ac;
+bool g_acGateOn = false;  // the head camera has the game's cameras (DecideAcGate)
+acEyes::Anchor g_ac;      // as the camera uses it: g_acRead brought to the frame's place (PlaceAnchor)
+acEyes::Anchor g_acRead;  // as the anchor thread read it
 bool g_acUsedBody = false;
 std::atomic<int> g_acState{0};
 std::atomic<const char*> g_acWhy{""};
@@ -301,6 +306,91 @@ std::atomic<uint64_t> g_acHeld{0}, g_acLost{0};  // per second: frames held, los
 bool g_trAcHeld = false;  // Cam trace: the anchor in use is a held one (g_camLock)
 V3 g_trStep;              // Cam trace: the step ahead added to the anchor in use (g_camLock)
 
+// --- The camera's path (body/LivePlace.h, docs/CAMERA-PATH.md; g_camLock): the AC's place as this thread read it when
+// it last saw the game write its cameras (TakePlace): the one the frame's AC is drawn at. ---
+struct TakenPlace {
+    uint64_t physics = 0;  // the module it was read from (0: it could not be)
+    body::Xf at;
+    bool hasYaw = false;
+    float yawDeg = 0;
+};
+TakenPlace g_taken;
+acpath::MoveWatch g_moveWatch;  // `path csv`: when the place changes
+
+bool ReadPlace(const liveplace::Source& src, body::Xf* at) {
+    uint8_t b[liveplace::kBlock];
+    return src.physics && TryRead(b, static_cast<uintptr_t>(src.physics), sizeof(b)) && liveplace::FromBlock(b, sizeof(b), src, at);
+}
+
+// g_acRead brought to the frame's place: the taken one, else a step ahead by the AC's velocity.
+void PlaceAnchor(const Settings& s) {
+    g_ac = g_acRead;
+    const liveplace::Step mode = static_cast<liveplace::Step>(s.headCfg.step);
+    const liveplace::Source& src = g_acRead.live;
+    if (mode == liveplace::Step::Live && src.physics && g_taken.physics == src.physics && liveplace::Reachable(src, g_taken.at)) {
+        liveplace::Carry(&g_ac.live, g_taken.at, &g_ac.acPos, &g_ac.bone, &g_ac.boneX, &g_ac.boneY, &g_ac.boneZ);
+        if (g_taken.hasYaw && g_ac.hasBodyFwd) {
+            const float yaw = g_taken.yawDeg * kDegToRad;
+            g_ac.bodyFwd = {std::sin(yaw), 0, std::cos(yaw)};
+        }
+    } else {
+        const double perSec = g_qpcPerMs * 1000.0;
+        const V3 step = mode == liveplace::Step::Old ? liveplace::OldAheadBy(g_ac.vel, g_ac.qpc, Qpc(), perSec)
+                                                     : liveplace::AheadBy(src, Qpc(), perSec);
+        g_ac.acPos = g_ac.acPos + step;
+        g_ac.bone = g_ac.bone + step;
+    }
+    g_trStep = g_ac.acPos - g_acRead.acPos;  // Cam trace
+}
+
+// The game has just written a camera: the AC's place (and the yaw its eyes face) as they are now, from the addresses
+// the anchor thread checked a frame ago (two or three guarded copies, under a microsecond together).
+void TakePlace(const Settings& s) {
+    if (!s.head || !s.headCfg.anchorAc || !g_haveAc || s.headCfg.step != static_cast<int>(liveplace::Step::Live)) return;
+    const liveplace::Source& src = g_acRead.live;
+    g_taken.physics = ReadPlace(src, &g_taken.at) ? src.physics : 0;
+    g_taken.hasYaw = false;
+    if (g_taken.physics) {
+        uint64_t vt = 0;
+        float radians = 0;
+        const bool have = src.yawFrom == liveplace::YawFrom::Address && TryRead(&vt, static_cast<uintptr_t>(src.yawObject), 8) &&
+                          vt == src.yawVt && TryRead(&radians, static_cast<uintptr_t>(src.yawObject + src.yawAt), 4);
+        g_taken.hasYaw = liveplace::YawOf(src, g_taken.at, have, radians, &g_taken.yawDeg);
+    }
+    PlaceAnchor(s);
+}
+
+// The drawn camera (slot 0) has its value for this frame: where it was put, and where the AC is, read again now.
+void NotePath(const Settings& s, uint64_t frame) {
+    if (!s.head || !s.headCfg.anchorAc || !g_haveAc || !g_acGateOn) return;
+    acpath::Note n;
+    n.qpc = Qpc();
+    n.present = frame;
+    n.used = g_ac.acPos - V3{0, lockon::kPointUp, 0};
+    body::Xf at;
+    n.bodyOk = ReadPlace(g_acRead.live, &at);
+    n.body = at.t;
+    n.step = static_cast<uint8_t>(s.headCfg.step);
+    n.taken = s.headCfg.step == static_cast<int>(liveplace::Step::Live) && g_taken.physics && g_taken.physics == g_acRead.live.physics;
+    n.readQpc = g_acRead.qpc;
+    n.ahead = Len(g_trStep);
+    if (g_haveSnap) {
+        n.displayTime = g_snap.displayTime;
+        n.headFrame = g_snap.frameId;
+    }
+    if (s.headCfg.pathCsv) g_moveWatch.Take(&n);
+    acpath::Push(n);
+}
+
+// `path csv`: whether the AC's place changed since the poll before.
+void WatchPlace(const Settings& s) {
+    if (!s.headCfg.pathCsv || !g_haveAc || !g_acRead.live.physics) return;
+    V3 p;
+    if (TryRead(&p, static_cast<uintptr_t>(g_acRead.live.physics + liveplace::kPosAt), sizeof(p)) && g_moveWatch.Changed(p))
+        g_moveWatch.Moved(Qpc());
+}
+// --- end The camera's path ---
+
 void UpdateAcEyes(const Settings& s) {
     if (!s.head || !s.headCfg.anchorAc) {
         g_haveAc = false;
@@ -310,29 +400,18 @@ void UpdateAcEyes(const Settings& s) {
     const char* why = "";
     const uint64_t now = GetTickCount64();
     acEyes::SetSource(s.headCfg.headSource);  // the head file's `source` word (two atomic stores)
-    if (acEyes::Latest(&g_ac, s.headCfg.bone.c_str(), &why)) {  // writes g_ac only when it succeeds
+    if (acEyes::Latest(&g_acRead, s.headCfg.bone.c_str(), &why)) {  // writes g_acRead only when it succeeds
         g_haveAc = true;
         g_acLastGood = now;
-        // Stepped ahead to now by the AC's velocity (at most 50 ms): the read is from the last frame's camera.
         g_trAcHeld = false;  // Cam trace
-        g_trStep = V3{};
-        if (g_ac.qpc) {
-            LARGE_INTEGER q, f;
-            QueryPerformanceCounter(&q);
-            QueryPerformanceFrequency(&f);
-            const double age = static_cast<double>(q.QuadPart - g_ac.qpc) / static_cast<double>(f.QuadPart);
-            if (age > 0 && age < 0.05) {
-                const V3 step = g_ac.vel * static_cast<float>(age);
-                g_ac.acPos = g_ac.acPos + step;
-                g_ac.bone = g_ac.bone + step;
-                g_trStep = step;  // Cam trace
-            }
-        }
+        PlaceAnchor(s);
         return;
     }
     if (g_haveAc && now - g_acLastGood <= kAcHoldMs) {
         g_acHeld.fetch_add(1, std::memory_order_relaxed);
         g_trAcHeld = true;  // Cam trace
+        // The last good read, brought to the frame's place like any other (`step old`: left where the poll before put it).
+        if (s.headCfg.step != static_cast<int>(liveplace::Step::Old)) PlaceAnchor(s);
         return;
     }
     if (g_haveAc) g_acLost.fetch_add(1, std::memory_order_relaxed);
@@ -347,7 +426,6 @@ void UpdateAcEyes(const Settings& s) {
 // FOV: an anchor (a sortie's player), not the garage's FOV, the camera within 100 m of the AC (no facing
 // test: run27); with hysteresis (on after 1 s of passing, off after 0.5 s of failing).
 acEyes::Hysteresis g_acGate;
-bool g_acGateOn = false;
 float g_acGameFov = 0;
 acEyes::MoveArm g_acArm;  // the AC must have really moved (run30: a garage screen with another FOV)
 
@@ -975,6 +1053,7 @@ void ApplyLocked(Source src) {
     float eyeGameFov = 0;
     bool haveEyeWorld = false;
     bool acGated = false;   // AC eyes: the gate decided once per pass
+    bool placeTaken = false;  // The camera's path: the AC's place read once per pass that saw a game write
     TracePass trPass;         // Cam trace: this pass's wait for the anchor
     // Between seeing the game's value in a camera and ours landing in it there is only what the write needs.
     // The renderer reads the camera on its own clock, and a read inside that gap draws a whole frame from the
@@ -983,6 +1062,7 @@ void ApplyLocked(Source src) {
     // SetEvent calls) wait until every camera of this pass is written: `gameSeen`, `ourDone`.
     int64_t gameSeen[kCameraCount] = {}, ourDone[kCameraCount] = {};
     UpdateAcEyes(s);        // AC eyes: the newest published anchor (a copy, no game memory)
+    WatchPlace(s);          // The camera's path, `path csv` only
     for (size_t c = 0; c < kCameraCount; ++c) {
         CamState& st = g_cams[c];
         if (st.ptr != r.cam[c]) {
@@ -1005,6 +1085,10 @@ void ApplyLocked(Source src) {
             st.base = cur;
             st.haveBase = true;
             gameSeen[c] = seenAt;  // noted after the cameras are written (below the loop)
+            if (!placeTaken) {  // The camera's path: this frame's place of the AC, not the anchor thread's last one
+                placeTaken = true;
+                TakePlace(s);
+            }
             if (s.head && s.headCfg.anchorAc && camtrace::On()) trPass.kicked = true;  // --- Cam trace ---
             // --- AC eyes: the gate, from one camera only (cam1, the game's; another when it is not live):
             // 22d8e1f decided per camera and flipped between them every few ms ---
@@ -1121,6 +1205,7 @@ void ApplyLocked(Source src) {
         st.fovSeenOk = true;
     }
     if (published) Publish();
+    if (gameSeen[0]) NotePath(s, g_presentSeq.load(std::memory_order_relaxed));  // The camera's path: slot 0 is the drawn one
     // What waited for the writes: each game write and each of ours for the timing log, the native scan's
     // candidates and the pacer; last of all (below) the other threads' wake-ups, once per pass with a game write.
     bool anyGame = false;
@@ -1155,7 +1240,7 @@ void ApplyLocked(Source src) {
     if (anyGame) {
         // --- AC eyes: read the next frame's anchor. No wait (runs 47-48: waiting up to 1 ms for a fresh read
         // left the game's own third-person camera in place, and whole frames were drawn from it, 4 a second).
-        // The anchor is stepped ahead by the AC's velocity instead (UpdateAcEyes). ---
+        // The camera write reads the AC's place itself instead (TakePlace; docs/CAMERA-PATH.md). ---
         if (s.head && s.headCfg.anchorAc) acEyes::Kick();
         facelook::Kick(g_presentSeq.load(std::memory_order_relaxed));  // --- Face-look: the rig's update has run ---
         vrik::Kick(g_presentSeq.load(std::memory_order_relaxed));      // --- VRIK: its `camera` hook point ---
@@ -1427,6 +1512,7 @@ void CheckFiles(bool first) {
             RestoreLocked();
         }
         g_settings = next;
+        acpath::Configure(g_dir, next.head && next.headCfg.anchorAc && next.headCfg.pathCsv, next.headCfg.step);
         g_acEyeForward.store(next.head && next.headCfg.anchorAc ? next.headCfg.eyeForward : 0.0f, std::memory_order_relaxed);
         g_eyeScale.store(next.stereo ? next.st.scale : next.head ? next.headCfg.scale : 1.0f, std::memory_order_relaxed);
         if (headChanged) g_haveRef = false;
@@ -1666,6 +1752,7 @@ DWORD WINAPI Keeper(void*) {
                 static_cast<unsigned long long>(freed - lastFreed));
             lastFreed = freed;
         }
+        acpath::Tick();  // The camera's path: the notes since the last look, and the CSV
         if (!g_active.load(std::memory_order_acquire)) {
             lastSecond = tick;
             cpuAt = ThreadCpu100ns(g_watcherThread);
@@ -1677,6 +1764,7 @@ DWORD WINAPI Keeper(void*) {
             const uint64_t polls = g_polls.load(std::memory_order_relaxed);
             const double wallMs = static_cast<double>(tick - lastSecond);
             LogSecond(wallMs / 1000.0, static_cast<double>(cpu - cpuAt) / 100.0 / wallMs, polls - pollsAt);
+            acpath::LogSecond();  // The camera's path: the `path:` line
             lastSecond = tick;
             cpuAt = cpu;
             pollsAt = polls;

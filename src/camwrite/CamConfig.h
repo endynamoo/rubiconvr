@@ -30,6 +30,11 @@
 //                         the rest pose's head on the character's own matrix (body: the real place, steady;
 //                         eye_up and eye_forward 0); the moving pose's head on it (pose: animated); or the head
 //                         as it was drawn (draw; falling back to pose, then body)
+//   step live|ahead|old   which moment's place of the AC the eyes take (docs/CAMERA-PATH.md): the one in the
+//                         game's memory as the camera is written (live, the default); the last read moved on by
+//                         the AC's velocity (ahead); or as it was until 2026-12-22 (old: a frame behind now and then)
+//   path csv|off          every frame's path of the camera and the AC into rubiconvr_ac_path.csv (default off;
+//                         the `path:` line in the log is always there)
 //   --- end AC eyes ---
 //   --- Room scale (docs/ROOM-SCALE.md, roomscale/RoomScale.h) ---
 //   roomscale off         off (the default) | on (= standing) | standing | seated: your head moves the view
@@ -96,6 +101,8 @@ struct CamConfig {
     bool facingAuto = true;  // the body's yaw when known, else the camera's
     float nearPlane = 0;  // 0: the game's
     int headSource = 0;   // 0 rest (the default), 1 pose, 2 draw, 3 body (body/HeadXf.h Source)
+    int step = 0;         // 0 live (the default), 1 ahead, 2 old (body/LivePlace.h Step)
+    bool pathCsv = false;
     // --- end AC eyes ---
     // --- Room scale (the head file): room.on false = off ---
     roomscale::Settings room;
@@ -322,6 +329,22 @@ inline ParseResult ParseCamConfig(std::string_view text, bool head) {
                 r.notes.push_back("source " + v);
             } else {
                 error("source takes rest, body, pose or draw");
+            }
+        } else if (head && key == "step") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "live" || v == "ahead" || v == "old") {
+                c.step = v == "ahead" ? 1 : v == "old" ? 2 : 0;
+                r.notes.push_back("step " + v);
+            } else {
+                error("step takes live, ahead or old");
+            }
+        } else if (head && key == "path") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "csv" || v == "off") {
+                c.pathCsv = v == "csv";
+                r.notes.push_back("path " + v);
+            } else {
+                error("path takes csv or off");
             }
         } else if (head && key == "near") {
             float v;
