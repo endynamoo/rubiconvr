@@ -37,6 +37,7 @@ enum class Feature : uint8_t {
     MoveWrite,     // a velocity for one frame, by the game's own two ways (the sword's push)
     EffectRead,    // the game's effects alive: ids, states, what they hang on (SWORD-EFFECT.md)
     MovieRead,     // whether a full-screen movie plays (the director, DIRECTOR.md)
+    PartsRead,     // the arm weapons' own bones (RELOAD-PARTS.md)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -88,6 +89,9 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
      {Addr::WorldChrMan, Addr::PlayerInsVtable, Addr::PhysicsModuleVtable, Addr::MoveModuleVtable}, 4},
     {Feature::EffectRead, "effect read", false, {Addr::SfxManager, Addr::SfxSingleVtable, Addr::SfxTraceVtable, Addr::LocMatrixVtable}, 4},
     {Feature::MovieRead, "movie read", false, {Addr::CSMovie, Addr::CSMovieVtable, Addr::CSMovieInsVtable}, 3},
+    // With ammo read and body read, whose addresses it needs too (four fit here).
+    {Feature::PartsRead, "weapon parts read", false,
+     {Addr::AsmModelVtable, Addr::PartModelVtable, Addr::PoserVtable, Addr::AnimPoseVtable}, 4},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

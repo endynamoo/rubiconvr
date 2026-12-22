@@ -75,6 +75,10 @@ enum class Addr : uint8_t {
     CSMovie,            // the movies' instance pointer (.data) (CUTSCENES.md 3.2)
     CSMovieVtable,
     CSMovieInsVtable,   // one movie
+    AsmModelVtable,     // the model of the AC's 33 parts, CSChrAsmModelIns (RELOAD-PARTS.md, the watch)
+    PartModelVtable,    // one part's, CSPartsModelIns: an arm weapon's too
+    PoserVtable,        // what turns its animation into its moving bones ("...chrDecoAnimData.animpose")
+    AnimPoseVtable,     // ... and what holds them, with Havok's hkaPose in it ("AnimCtrl(...).m_animPose")
     Count
 };
 inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
@@ -119,6 +123,10 @@ inline constexpr uint32_t kCSRemoManVtable = 0x3A3E818;
 inline constexpr uint32_t kCSMovie = 0x4F2ECF8;
 inline constexpr uint32_t kCSMovieVtable = 0x3B4A188;
 inline constexpr uint32_t kCSMovieInsVtable = 0x3B4B438;
+inline constexpr uint32_t kAsmModelVtable = 0x39F8B10;
+inline constexpr uint32_t kPartModelVtable = 0x39FBC40;
+inline constexpr uint32_t kPoserVtable = 0x3A79088;
+inline constexpr uint32_t kAnimPoseVtable = 0x3A7BA58;
 }  // namespace rva1900
 
 // A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast
