@@ -55,10 +55,12 @@ enum class Stage : uint8_t {
     InHand,    // the magazine is in the hand
     Magnet,    // near the well: the magazine leaves the hand's line for the well's
     Seating,   // on the well's line, going in
+    Parts,     // the magazine is in; the weapon's own parts are still to be shut (reload/PartTypes.h)
 };
 
+// PartUp, PartTouched, PartShut: a part of the weapon springs open, is met by a hand, locks home (Flow::part says which).
 // Perfect is Seated's other sound and feel (ReloadFeel.h HeardAs), never Flow::event.
-enum class Event : uint8_t { None, Grabbed, NothingLeft, OldOut, MagnetOn, MagnetOff, Seated, Dropped, DryFire, Perfect, Count };
+enum class Event : uint8_t { None, Grabbed, NothingLeft, OldOut, MagnetOn, MagnetOff, Seated, Dropped, DryFire, PartUp, PartTouched, PartShut, Perfect, Count };
 
 // What the hands decided for one frame.
 struct Flow {
@@ -76,6 +78,7 @@ struct Flow {
     Arm eventWeapon = Arm::Right;
     bool thrown = false;        // OldOut: thrown out on purpose, with rounds in it: the game is still to take it out
     bool perfect = false;       // Seated: slammed in
+    int part = -1;              // the plan's part the hand works, or `event` is about
     int bonus = 0;              // ... and the rounds over the magazine's size that brings, out of the reserve
 };
 
