@@ -1,0 +1,41 @@
+#pragma once
+
+// Native stereo, step 2's fix (docs/NATIVE-STEREO-RESEARCH.md 8h): MIRROR RECORDING. run11 showed the game resets
+// and re-records its command lists before the frame's Present (every frame skipped: "a list re-recorded"), so
+// the lists cannot be run again at Present. Instead, every command the game records into a DIRECT command list
+// is also recorded into a list of ours (its mirror): the same method, the same arguments, right after the
+// game's. A mirror is never reset by the game, so the frame's mirrors can run again at Present (the replay,
+// render/NsReplay.cpp), and they are reused only after our fence says the replay is done.
+//
+// Hooks: every recording method of ID3D12GraphicsCommandList (up to the newest version the runtime has), inline
+// in D3D12Core.dll (render/HookTarget.h), installed after the probe's own list hooks, so the probe and the
+// replay's records see the mirror's calls too. Nothing in the game's exe. No D3D12 types in this header.
+
+#include <cstddef>
+#include <cstdint>
+
+namespace rv::listmirror {
+
+// Hooks the list methods, once (`device`: the game's ID3D12Device*). False: not installed (logged).
+bool Install(void* device);
+bool Installed();
+// Mirror the recordings that start (Reset) from now on.
+void SetOn(bool on);
+
+// At ExecuteCommandLists: the closed mirror of `gameList`'s current recording (an ID3D12CommandList* of ours),
+// pinned until Release or Drop. nullptr: none (recorded before mirroring was on, not a DIRECT list, not closed).
+void* Take(void* gameList);
+// After the replay is queued: free once `fence` (an ID3D12Fence*) reaches `value`.
+void Release(void* const* mirrors, size_t n, void* fence, uint64_t value);
+// Taken but not replayed (the frame was skipped).
+void Drop(void* const* mirrors, size_t n);
+
+struct Stats {
+    uint64_t hooked = 0;      // methods hooked
+    uint64_t mirrors = 0;     // mirror lists made
+    uint64_t recordings = 0;  // recordings mirrored
+    uint64_t noFree = 0;      // a recording not mirrored: none free and the cap reached
+};
+Stats GetStats();
+
+}  // namespace rv::listmirror

@@ -40,6 +40,7 @@
 #include "probe/ViewConstScan.h"
 #include "render/CamWrite.h"
 #include "render/HookTarget.h"
+#include "render/ListMirror.h"
 #include "render/NsReplay.h"
 #include "render/PresentHook.h"
 #include "xr/XrScreen.h"
@@ -1242,6 +1243,11 @@ void InstallDeviceHooks(ID3D12Device* device, const char* when) {
         d10->Release();
     }
     InstallListHooks(device);
+    // Native stereo: mirror recording, over the probe's own list hooks (it sees the mirrors' calls too).
+    if (nsreplay::Armed()) {
+        listmirror::Install(device);
+        nsreplay::OnMirrorInstalled();
+    }
 }
 
 HRESULT WINAPI HkCreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID riid, void** out) {

@@ -1,0 +1,453 @@
+// Native stereo: mirror recording (render/ListMirror.h). Written new. This file uses D3D12's C interface
+// (CINTERFACE): the vtable structs of ID3D12GraphicsCommandList10 give every method's slot and exact signature,
+// so one template forwards each method to the game's list and then to its mirror.
+#define CINTERFACE
+#define COBJMACROS
+#include <windows.h>
+#include <d3d12.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstring>
+#include <mutex>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
+
+#include <safetyhook.hpp>
+
+#include "common/Log.h"
+#include "render/HookTarget.h"
+#include "render/ListMirror.h"
+
+namespace rv::listmirror {
+namespace {
+
+using List = ID3D12GraphicsCommandList10;
+using VT = ID3D12GraphicsCommandList10Vtbl;
+
+constexpr size_t kMaxMirrors = 4096;
+
+std::atomic<bool> g_on{false};
+std::atomic<bool> g_installed{false};
+std::atomic<uint64_t> g_hooked{0}, g_made{0}, g_recordings{0}, g_noFree{0};
+
+struct GameList;
+
+struct Mirror {
+    List* list = nullptr;
+    ID3D12CommandAllocator* alloc = nullptr;
+    bool recording = false;   // between the game's Reset and Close
+    bool closed = false;      // a finished recording
+    int pins = 0;             // frames holding it for a replay
+    GameList* owner = nullptr;  // the game list it mirrors now (nullptr: detached)
+    ID3D12Fence* fence = nullptr;
+    uint64_t freeAt = 0;      // reusable once `fence` reaches this
+};
+
+struct GameList {
+    std::atomic<Mirror*> current{nullptr};
+};
+
+std::mutex g_poolMutex;
+std::vector<Mirror*> g_all;   // every mirror made (never freed)
+std::vector<Mirror*> g_free;  // detached and unpinned
+std::unordered_map<void*, Mirror*> g_byList;  // a mirror's list -> the mirror (g_poolMutex)
+SRWLOCK g_mapLock = SRWLOCK_INIT;
+std::unordered_map<void*, GameList*> g_games;  // a game list -> its record (never freed)
+
+GameList* Find(void* list, bool create) {
+    AcquireSRWLockShared(&g_mapLock);
+    auto it = g_games.find(list);
+    GameList* g = it != g_games.end() ? it->second : nullptr;
+    ReleaseSRWLockShared(&g_mapLock);
+    if (g || !create) return g;
+    AcquireSRWLockExclusive(&g_mapLock);
+    GameList*& slot = g_games[list];
+    if (!slot) slot = new GameList;
+    g = slot;
+    ReleaseSRWLockExclusive(&g_mapLock);
+    return g;
+}
+
+thread_local void* t_lastList = nullptr;
+thread_local GameList* t_lastGame = nullptr;
+
+// The mirror being recorded for `self`, if any. The hot path: one compare on the thread's cache.
+List* MirrorFor(List* self) {
+    if (!g_on.load(std::memory_order_relaxed)) return nullptr;
+    GameList* g;
+    if (self == t_lastList) {
+        g = t_lastGame;
+    } else {
+        g = Find(self, false);
+        t_lastList = self;
+        t_lastGame = g;
+    }
+    if (!g) return nullptr;
+    Mirror* m = g->current.load(std::memory_order_acquire);
+    return m && m->recording ? m->list : nullptr;
+}
+
+// ---- The forwarding detours ------------------------------------------------------------------------------
+
+template <size_t Slot, typename Fn>
+struct Fwd;
+
+template <size_t Slot, typename R, typename... A>
+struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
+    using F = R(STDMETHODCALLTYPE*)(List*, A...);
+    static inline std::atomic<F> orig{nullptr};
+    static inline SafetyHookInline hook;
+
+    static F Orig() {
+        F o = orig.load(std::memory_order_acquire);
+        while (!o) {
+            YieldProcessor();
+            o = orig.load(std::memory_order_acquire);
+        }
+        return o;
+    }
+
+    static R STDMETHODCALLTYPE Hk(List* self, A... a) {
+        const F o = Orig();
+        List* m = MirrorFor(self);
+        if constexpr (std::is_void_v<R>) {
+            o(self, a...);
+            if (m) o(m, a...);
+        } else {
+            R r = o(self, a...);
+            if (m) o(m, a...);
+            return r;
+        }
+    }
+
+    static bool Install(void* target) {
+        hook = safetyhook::create_inline(target, reinterpret_cast<void*>(&Hk));
+        if (!hook) return false;
+        orig.store(hook.template original<F>(), std::memory_order_release);
+        return true;
+    }
+};
+
+struct Method {
+    size_t slot;
+    bool (*install)(void*);
+    const char* name;
+};
+
+#define RV_MIRROR(name)                                                                                          \
+    Method {                                                                                                     \
+        offsetof(VT, name) / sizeof(void*),                                                                      \
+            &Fwd<offsetof(VT, name) / sizeof(void*), decltype(static_cast<VT*>(nullptr)->name)>::Install, #name \
+    }
+
+// Every recording method after Close and Reset (their own detours, below), in the vtable's order.
+const Method kMethods[] = {
+    RV_MIRROR(ClearState), RV_MIRROR(DrawInstanced), RV_MIRROR(DrawIndexedInstanced), RV_MIRROR(Dispatch),
+    RV_MIRROR(CopyBufferRegion), RV_MIRROR(CopyTextureRegion), RV_MIRROR(CopyResource), RV_MIRROR(CopyTiles),
+    RV_MIRROR(ResolveSubresource), RV_MIRROR(IASetPrimitiveTopology), RV_MIRROR(RSSetViewports),
+    RV_MIRROR(RSSetScissorRects), RV_MIRROR(OMSetBlendFactor), RV_MIRROR(OMSetStencilRef), RV_MIRROR(SetPipelineState),
+    RV_MIRROR(ResourceBarrier), RV_MIRROR(ExecuteBundle), RV_MIRROR(SetDescriptorHeaps),
+    RV_MIRROR(SetComputeRootSignature), RV_MIRROR(SetGraphicsRootSignature), RV_MIRROR(SetComputeRootDescriptorTable),
+    RV_MIRROR(SetGraphicsRootDescriptorTable), RV_MIRROR(SetComputeRoot32BitConstant),
+    RV_MIRROR(SetGraphicsRoot32BitConstant), RV_MIRROR(SetComputeRoot32BitConstants),
+    RV_MIRROR(SetGraphicsRoot32BitConstants), RV_MIRROR(SetComputeRootConstantBufferView),
+    RV_MIRROR(SetGraphicsRootConstantBufferView), RV_MIRROR(SetComputeRootShaderResourceView),
+    RV_MIRROR(SetGraphicsRootShaderResourceView), RV_MIRROR(SetComputeRootUnorderedAccessView),
+    RV_MIRROR(SetGraphicsRootUnorderedAccessView), RV_MIRROR(IASetIndexBuffer), RV_MIRROR(IASetVertexBuffers),
+    RV_MIRROR(SOSetTargets), RV_MIRROR(OMSetRenderTargets), RV_MIRROR(ClearDepthStencilView),
+    RV_MIRROR(ClearRenderTargetView), RV_MIRROR(ClearUnorderedAccessViewUint), RV_MIRROR(ClearUnorderedAccessViewFloat),
+    RV_MIRROR(DiscardResource), RV_MIRROR(BeginQuery), RV_MIRROR(EndQuery), RV_MIRROR(ResolveQueryData),
+    RV_MIRROR(SetPredication), RV_MIRROR(SetMarker), RV_MIRROR(BeginEvent), RV_MIRROR(EndEvent),
+    RV_MIRROR(ExecuteIndirect), RV_MIRROR(AtomicCopyBufferUINT), RV_MIRROR(AtomicCopyBufferUINT64),
+    RV_MIRROR(OMSetDepthBounds), RV_MIRROR(SetSamplePositions), RV_MIRROR(ResolveSubresourceRegion),
+    RV_MIRROR(SetViewInstanceMask), RV_MIRROR(WriteBufferImmediate), RV_MIRROR(SetProtectedResourceSession),
+    RV_MIRROR(BeginRenderPass), RV_MIRROR(EndRenderPass), RV_MIRROR(InitializeMetaCommand),
+    RV_MIRROR(ExecuteMetaCommand), RV_MIRROR(BuildRaytracingAccelerationStructure),
+    RV_MIRROR(EmitRaytracingAccelerationStructurePostbuildInfo), RV_MIRROR(CopyRaytracingAccelerationStructure),
+    RV_MIRROR(SetPipelineState1), RV_MIRROR(DispatchRays), RV_MIRROR(RSSetShadingRate),
+    RV_MIRROR(RSSetShadingRateImage), RV_MIRROR(DispatchMesh), RV_MIRROR(Barrier),
+    RV_MIRROR(OMSetFrontAndBackStencilRef), RV_MIRROR(RSSetDepthBias), RV_MIRROR(IASetIndexBufferStripCutValue),
+    RV_MIRROR(SetProgram), RV_MIRROR(DispatchGraph),
+};
+
+// ---- Reset and Close: the mirror's life ------------------------------------------------------------------
+
+using PFN_Reset = HRESULT(STDMETHODCALLTYPE*)(List*, ID3D12CommandAllocator*, ID3D12PipelineState*);
+using PFN_Close = HRESULT(STDMETHODCALLTYPE*)(List*);
+std::atomic<PFN_Reset> g_reset{nullptr};
+std::atomic<PFN_Close> g_close{nullptr};
+SafetyHookInline g_resetHook, g_closeHook;
+
+template <typename F>
+F Wait(const std::atomic<F>& a) {
+    F f = a.load(std::memory_order_acquire);
+    while (!f) {
+        YieldProcessor();
+        f = a.load(std::memory_order_acquire);
+    }
+    return f;
+}
+
+// A detached mirror goes back to the pool once nothing pins it. g_poolMutex held.
+void DetachLocked(Mirror* m) {
+    m->owner = nullptr;
+    m->recording = false;
+    if (m->pins == 0) g_free.push_back(m);
+}
+
+// A free mirror whose last replay is done, or a new one. g_poolMutex held. nullptr: none (the cap).
+Mirror* TakeFreeLocked(List* like) {
+    for (size_t i = 0; i < g_free.size(); ++i) {
+        Mirror* m = g_free[i];
+        if (m->fence && ID3D12Fence_GetCompletedValue(m->fence) < m->freeAt) continue;
+        g_free.erase(g_free.begin() + static_cast<ptrdiff_t>(i));
+        return m;
+    }
+    if (g_all.size() >= kMaxMirrors) return nullptr;
+    ID3D12Device* device = nullptr;
+    if (FAILED(ID3D12GraphicsCommandList10_GetDevice(like, IID_ID3D12Device, reinterpret_cast<void**>(&device))) ||
+        !device)
+        return nullptr;
+    auto* m = new Mirror;
+    HRESULT hr = ID3D12Device_CreateCommandAllocator(device, D3D12_COMMAND_LIST_TYPE_DIRECT, IID_ID3D12CommandAllocator,
+                                                     reinterpret_cast<void**>(&m->alloc));
+    if (SUCCEEDED(hr))
+        hr = ID3D12Device_CreateCommandList(device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, m->alloc, nullptr,
+                                            IID_ID3D12GraphicsCommandList10, reinterpret_cast<void**>(&m->list));
+    ID3D12Device_Release(device);
+    if (FAILED(hr) || !m->list) {
+        if (m->alloc) ID3D12CommandAllocator_Release(m->alloc);
+        delete m;
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 3) Log("native: could not make a mirror list (0x%08X)", static_cast<unsigned>(hr));
+        return nullptr;
+    }
+    Wait(g_close)(m->list);  // made open: closed until its first use
+    g_all.push_back(m);
+    g_byList[m->list] = m;
+    g_made.fetch_add(1, std::memory_order_relaxed);
+    return m;
+}
+
+HRESULT STDMETHODCALLTYPE HkReset(List* self, ID3D12CommandAllocator* alloc, ID3D12PipelineState* pso) {
+    const PFN_Reset reset = Wait(g_reset);
+    const HRESULT hr = reset(self, alloc, pso);
+    GameList* g = Find(self, false);
+    if (!g && (!g_on.load(std::memory_order_relaxed) || FAILED(hr))) return hr;
+    if (!g) {
+        if (ID3D12GraphicsCommandList10_GetType(self) != D3D12_COMMAND_LIST_TYPE_DIRECT) return hr;
+        g = Find(self, true);
+    }
+    t_lastList = self;
+    t_lastGame = g;
+    std::lock_guard lock(g_poolMutex);
+    if (Mirror* old = g->current.exchange(nullptr, std::memory_order_acq_rel)) DetachLocked(old);
+    if (FAILED(hr) || !g_on.load(std::memory_order_relaxed)) return hr;
+    Mirror* m = TakeFreeLocked(self);
+    if (!m) {
+        g_noFree.fetch_add(1, std::memory_order_relaxed);
+        return hr;
+    }
+    if (FAILED(ID3D12CommandAllocator_Reset(m->alloc)) || FAILED(reset(m->list, m->alloc, pso))) {
+        g_free.push_back(m);
+        return hr;
+    }
+    m->recording = true;
+    m->closed = false;
+    m->owner = g;
+    g->current.store(m, std::memory_order_release);
+    g_recordings.fetch_add(1, std::memory_order_relaxed);
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE HkClose(List* self) {
+    const PFN_Close close = Wait(g_close);
+    const HRESULT hr = close(self);
+    GameList* g = (self == t_lastList) ? t_lastGame : Find(self, false);
+    if (!g) return hr;
+    Mirror* m = g->current.load(std::memory_order_acquire);
+    if (m && m->recording) {
+        const HRESULT h2 = close(m->list);
+        std::lock_guard lock(g_poolMutex);
+        m->recording = false;
+        m->closed = SUCCEEDED(h2) && SUCCEEDED(hr);
+    }
+    return hr;
+}
+
+bool Allowed(void* target, const char* what) {
+    HMODULE mod = nullptr;
+    char name[MAX_PATH] = {};
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            static_cast<LPCSTR>(target), &mod) ||
+        !mod) {
+        Log("native: mirror: %s at %p is in no module: NOT hooked", what, target);
+        return false;
+    }
+    char path[MAX_PATH] = {};
+    GetModuleFileNameA(mod, path, MAX_PATH);
+    std::strncpy(name, hooktarget::BaseName(path), MAX_PATH - 1);
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    if (hooktarget::InsideImage(reinterpret_cast<uintptr_t>(target), base, nt->OptionalHeader.SizeOfImage) ||
+        !hooktarget::AllowedModule(name)) {
+        Log("native: mirror: %s at %p is in %s: NOT hooked (only the D3D12 runtime; never the game's exe)", what, target,
+            name);
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool Install(void* devicePtr) {
+    if (g_installed.exchange(true)) return true;
+    auto* device = static_cast<ID3D12Device*>(devicePtr);
+    ID3D12CommandAllocator* alloc = nullptr;
+    ID3D12GraphicsCommandList* list = nullptr;
+    if (FAILED(ID3D12Device_CreateCommandAllocator(device, D3D12_COMMAND_LIST_TYPE_DIRECT, IID_ID3D12CommandAllocator,
+                                                   reinterpret_cast<void**>(&alloc))) ||
+        FAILED(ID3D12Device_CreateCommandList(device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr,
+                                              IID_ID3D12GraphicsCommandList, reinterpret_cast<void**>(&list)))) {
+        Log("native: mirror: no command list to find the methods: mirror recording is OFF");
+        if (alloc) ID3D12CommandAllocator_Release(alloc);
+        return false;
+    }
+    // The newest list interface the runtime has: its vtable's size bounds the slots hooked.
+    struct Version {
+        const IID* iid;
+        size_t slots;
+        int n;
+    };
+    const Version versions[] = {
+        {&IID_ID3D12GraphicsCommandList10, sizeof(ID3D12GraphicsCommandList10Vtbl) / sizeof(void*), 10},
+        {&IID_ID3D12GraphicsCommandList9, sizeof(ID3D12GraphicsCommandList9Vtbl) / sizeof(void*), 9},
+        {&IID_ID3D12GraphicsCommandList8, sizeof(ID3D12GraphicsCommandList8Vtbl) / sizeof(void*), 8},
+        {&IID_ID3D12GraphicsCommandList7, sizeof(ID3D12GraphicsCommandList7Vtbl) / sizeof(void*), 7},
+        {&IID_ID3D12GraphicsCommandList6, sizeof(ID3D12GraphicsCommandList6Vtbl) / sizeof(void*), 6},
+        {&IID_ID3D12GraphicsCommandList5, sizeof(ID3D12GraphicsCommandList5Vtbl) / sizeof(void*), 5},
+        {&IID_ID3D12GraphicsCommandList4, sizeof(ID3D12GraphicsCommandList4Vtbl) / sizeof(void*), 4},
+        {&IID_ID3D12GraphicsCommandList1, sizeof(ID3D12GraphicsCommandList1Vtbl) / sizeof(void*), 1},
+    };
+    size_t slots = sizeof(ID3D12GraphicsCommandListVtbl) / sizeof(void*);
+    int version = 0;
+    void** vt = *reinterpret_cast<void***>(list);
+    for (const Version& v : versions) {
+        void* q = nullptr;
+        if (SUCCEEDED(ID3D12GraphicsCommandList_QueryInterface(list, *v.iid, &q)) && q) {
+            vt = *reinterpret_cast<void***>(q);
+            static_cast<IUnknown*>(q)->lpVtbl->Release(static_cast<IUnknown*>(q));
+            slots = v.slots;
+            version = v.n;
+            break;
+        }
+    }
+    // Reset and Close first: their detours make and close the mirrors.
+    const size_t resetSlot = offsetof(VT, Reset) / sizeof(void*), closeSlot = offsetof(VT, Close) / sizeof(void*);
+    bool ok = Allowed(vt[resetSlot], "Reset") && Allowed(vt[closeSlot], "Close");
+    if (ok) {
+        g_resetHook = safetyhook::create_inline(vt[resetSlot], reinterpret_cast<void*>(&HkReset));
+        g_closeHook = safetyhook::create_inline(vt[closeSlot], reinterpret_cast<void*>(&HkClose));
+        ok = g_resetHook && g_closeHook;
+        if (ok) {
+            g_reset.store(g_resetHook.original<PFN_Reset>(), std::memory_order_release);
+            g_close.store(g_closeHook.original<PFN_Close>(), std::memory_order_release);
+        }
+    }
+    size_t hooked = ok ? 2 : 0, skipped = 0, failed = 0;
+    std::vector<void*> seen = {vt[resetSlot], vt[closeSlot]};
+    for (const Method& m : kMethods) {
+        if (!ok) break;
+        if (m.slot >= slots) {
+            ++skipped;  // a newer interface than the runtime's: the game cannot call it
+            continue;
+        }
+        void* target = vt[m.slot];
+        bool dup = false;
+        for (void* s : seen) dup |= s == target;
+        if (dup) {
+            ++skipped;  // two slots, one function (already forwarded)
+            continue;
+        }
+        seen.push_back(target);
+        if (!Allowed(target, m.name) || !m.install(target)) {
+            ++failed;
+            Log("native: mirror: %s could not be hooked", m.name);
+        } else {
+            ++hooked;
+        }
+    }
+    ID3D12GraphicsCommandList_Close(list);
+    ID3D12GraphicsCommandList_Release(list);
+    ID3D12CommandAllocator_Release(alloc);
+    g_hooked.store(hooked);
+    if (!ok || failed) {
+        Log("native: mirror recording: %zu methods hooked, %zu FAILED (Reset/Close %s): a frame whose lists use an "
+            "unmirrored method would replay wrong; mirroring stays OFF",
+            hooked, failed, ok ? "ok" : "NOT hooked");
+        g_on.store(false);
+        g_installed.store(ok);
+        return false;
+    }
+    Log("native: mirror recording installed: %zu methods of ID3D12GraphicsCommandList%d hooked in D3D12Core.dll "
+        "(%zu newer or shared slots skipped); every DIRECT list's commands are also recorded into a list of ours",
+        hooked, version, skipped);
+    return true;
+}
+
+bool Installed() { return g_installed.load(std::memory_order_acquire) && g_hooked.load() > 0; }
+
+void SetOn(bool on) { g_on.store(on && Installed(), std::memory_order_release); }
+
+void* Take(void* gameList) {
+    GameList* g = Find(gameList, false);
+    if (!g) return nullptr;
+    std::lock_guard lock(g_poolMutex);
+    Mirror* m = g->current.load(std::memory_order_acquire);
+    if (!m || !m->closed || m->recording) return nullptr;
+    ++m->pins;
+    return m->list;
+}
+
+namespace {
+Mirror* MirrorOfList(void* list) {
+    const auto it = g_byList.find(list);
+    return it != g_byList.end() ? it->second : nullptr;
+}
+}  // namespace
+
+void Release(void* const* mirrors, size_t n, void* fence, uint64_t value) {
+    std::lock_guard lock(g_poolMutex);
+    for (size_t i = 0; i < n; ++i) {
+        Mirror* m = MirrorOfList(mirrors[i]);
+        if (!m || m->pins <= 0) continue;
+        --m->pins;
+        m->fence = static_cast<ID3D12Fence*>(fence);
+        if (value > m->freeAt) m->freeAt = value;
+        if (m->pins == 0 && !m->owner) g_free.push_back(m);
+    }
+}
+
+void Drop(void* const* mirrors, size_t n) {
+    std::lock_guard lock(g_poolMutex);
+    for (size_t i = 0; i < n; ++i) {
+        Mirror* m = MirrorOfList(mirrors[i]);
+        if (!m || m->pins <= 0) continue;
+        --m->pins;
+        if (m->pins == 0 && !m->owner) g_free.push_back(m);
+    }
+}
+
+Stats GetStats() {
+    Stats s;
+    s.hooked = g_hooked.load();
+    s.mirrors = g_made.load();
+    s.recordings = g_recordings.load();
+    s.noFree = g_noFree.load();
+    return s;
+}
+
+}  // namespace rv::listmirror

@@ -25,7 +25,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
   frame's drawing again for your right eye, with the camera moved by the distance between your eyes. Both
   eyes come from the same moment, and shadows, culling and animation are shared. Behind a test file, with
-  an unchanged-replay check first; no code in the game is touched (#28).
+  an unchanged-replay check first. The game re-records its drawing lists before each frame ends, so the mod
+  records a copy of every drawing command as the game makes it, and runs the copy again for the right eye.
+  No code in the game is touched (#28).
 - 🧪 **Toward true stereo (both eyes from the same moment):** the probe now searches the game's GPU-side
   memory for where it keeps the camera's view for drawing, the place a second eye's view has to go. The
   plan replays each frame's drawing for the second eye, so shadows, culling and animation are shared by

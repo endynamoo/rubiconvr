@@ -252,7 +252,7 @@ rv_selftest(stereo_config_selftest)
 # Native stereo steps 2 and 3 (docs/NATIVE-STEREO-RESEARCH.md 8g): armed only by rubiconvr_native.txt. The
 # frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
-target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp)
+target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp)
 rv_selftest(nstereo_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 

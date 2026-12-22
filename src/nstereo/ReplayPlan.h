@@ -96,7 +96,7 @@ private:
 enum class ReplaySkip : int {
     None = 0,
     NoLists,       // nothing was submitted on the present queue since the last Present
-    ListReused,    // a list of the frame was reset (re-recorded) before the Present
+    NoMirror,      // a list of the frame has no mirror (recorded before mirroring was on, or not mirrorable)
     TooMany,       // more lists than we keep for one frame
     Off,           // the word is off
     Busy,          // the previous frame's patch is still running
@@ -107,7 +107,7 @@ inline const char* ReplaySkipName(ReplaySkip s) {
     switch (s) {
         case ReplaySkip::None: return "ran";
         case ReplaySkip::NoLists: return "no lists";
-        case ReplaySkip::ListReused: return "a list re-recorded before the Present";
+        case ReplaySkip::NoMirror: return "a list without a mirror";
         case ReplaySkip::TooMany: return "too many lists";
         case ReplaySkip::Off: return "off";
         case ReplaySkip::Busy: return "the last patch still running";

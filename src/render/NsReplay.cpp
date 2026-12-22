@@ -30,6 +30,7 @@
 #include "nstereo/EyePatch.h"
 #include "nstereo/ReplayPlan.h"
 #include "render/CamWrite.h"
+#include "render/ListMirror.h"
 #include "render/NsProbe.h"
 #include "render/PresentHook.h"
 #include "xr/GameEyeSource.h"
@@ -97,9 +98,9 @@ ListInfo* InfoOf(void* list, bool create) {
 
 std::mutex g_frameMutex;
 uint64_t g_frameNo = 1;                        // the frame being submitted now
-std::vector<ID3D12CommandList*> g_frameLists;  // AddRef'd
+std::vector<void*> g_frameLists;  // the frame's MIRRORS (render/ListMirror.h), pinned until the replay or a skip
 std::vector<Range> g_frameCbvs;
-bool g_frameDirty = false;
+bool g_frameNoMirror = false;
 bool g_frameTooMany = false;
 
 std::mutex g_cbvMutex;
@@ -462,6 +463,15 @@ void LogSecond() {
         s.ran ? static_cast<double>(s.restores) / static_cast<double>(s.ran) : 0.0,
         static_cast<unsigned long long>(s.held), static_cast<unsigned long long>(s.heldFlushedLate),
         static_cast<unsigned long long>(s.heldFlushedByWait), static_cast<unsigned long long>(s.notHoldable));
+    {
+        static listmirror::Stats last;
+        const listmirror::Stats m = listmirror::GetStats();
+        Log("native: per second: mirror recording: %llu methods hooked, %llu recordings mirrored this second, %llu "
+            "mirror lists in all, %llu recordings NOT mirrored (no free mirror, the cap)",
+            static_cast<unsigned long long>(m.hooked), static_cast<unsigned long long>(m.recordings - last.recordings),
+            static_cast<unsigned long long>(m.mirrors), static_cast<unsigned long long>(m.noFree - last.noFree));
+        last = m;
+    }
     if (s.patchJobs || s.noNativeTag) {
         const double jobs = s.patchJobs ? static_cast<double>(s.patchJobs) : 1.0;
         Log("native: per second: right eye: %llu frames patched: %llu view, %llu view-proj, %llu camera world, %llu "
@@ -506,6 +516,7 @@ void ReadSwitch(bool first) {
     g_replayOn.store(replay, std::memory_order_release);
     g_eyesOn.store(eyes, std::memory_order_release);
     g_patchPos.store(p.config.patchPos, std::memory_order_release);
+    listmirror::SetOn(replay);
     stereo::gameeyes::SetSameFramePairs(eyes);
     Log("native: %ls %s: %s", camwrite::kNativeFile, there ? "read" : "gone",
         eyes ? "EYES: the game draws the left eye, the replay of the same frame's lists the right (patchpos as set)"
@@ -595,6 +606,8 @@ void Start() {
 
 bool Armed() { return g_armed.load(std::memory_order_acquire); }
 
+void OnMirrorInstalled() { listmirror::SetOn(g_replayOn.load(std::memory_order_acquire)); }
+
 void SetSignalFn(void* original) { g_signal.store(reinterpret_cast<PFN_Signal>(original), std::memory_order_release); }
 
 void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists) {
@@ -608,9 +621,13 @@ void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists) {
             g_frameTooMany = true;
             break;
         }
-        lists[i]->AddRef();
-        g_frameLists.push_back(lists[i]);
-        if (ListInfo* info = InfoOf(lists[i], true)) info->frame.store(g_frameNo, std::memory_order_release);
+        // The game's list may be reset and re-recorded before the Present (run11): its mirror is what runs again.
+        void* mirror = listmirror::Take(lists[i]);
+        if (!mirror) {
+            g_frameNoMirror = true;
+            continue;
+        }
+        g_frameLists.push_back(mirror);
     }
 }
 
@@ -650,10 +667,6 @@ void OnReset(void* list) {
     if (!Armed()) return;
     ListInfo* info = InfoOf(list, false);
     if (!info) return;
-    {
-        std::lock_guard lock(g_frameMutex);
-        if (info->frame.load(std::memory_order_acquire) == g_frameNo) g_frameDirty = true;
-    }
     AcquireSRWLockExclusive(&info->lock);
     info->transitions.clear();
     info->roots.clear();
@@ -699,31 +712,32 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     const bool replay = g_replayOn.load(std::memory_order_acquire);
     const bool eyes = g_eyesOn.load(std::memory_order_acquire);
     // Close the frame.
-    std::vector<ID3D12CommandList*> lists;
+    std::vector<void*> lists;  // the frame's mirrors, in submission order
     std::vector<Range> cbvs;
-    bool dirty = false, tooMany = false;
+    bool noMirror = false, tooMany = false;
     {
         std::lock_guard lock(g_frameMutex);
         lists.swap(g_frameLists);
         cbvs.swap(g_frameCbvs);
-        dirty = g_frameDirty;
+        noMirror = g_frameNoMirror;
         tooMany = g_frameTooMany;
-        g_frameDirty = g_frameTooMany = false;
+        g_frameNoMirror = g_frameTooMany = false;
         ++g_frameNo;
     }
     {
         std::lock_guard lock(g_statsMutex);
         ++g_stats.frames;
     }
+    bool queued = false;
     auto finish = [&] {
-        for (ID3D12CommandList* l : lists) l->Release();
+        if (!queued) listmirror::Drop(lists.data(), lists.size());
         std::lock_guard lock(g_holdMutex);
         FlushHeldLocked();  // the game's held signals go after the replay
     };
     ReplaySkip skip = ReplaySkip::None;
     if (!replay) skip = ReplaySkip::Off;
     else if (lists.empty()) skip = ReplaySkip::NoLists;
-    else if (dirty) skip = ReplaySkip::ListReused;
+    else if (noMirror) skip = ReplaySkip::NoMirror;
     else if (tooMany) skip = ReplaySkip::TooMany;
     else if (!queue || !backbuffer || !EnsureGpu(queue)) skip = ReplaySkip::Off;
     const int li = g_nextList;
@@ -745,7 +759,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     // Every resource back to the state the frame's lists begin with.
     std::vector<Transition> all;
     std::vector<Range> regions = std::move(cbvs);
-    for (ID3D12CommandList* l : lists) {
+    for (void* l : lists) {
         ListInfo* info = InfoOf(l, false);
         if (!info) continue;
         AcquireSRWLockShared(&info->lock);
@@ -800,7 +814,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     std::vector<ID3D12CommandList*> submit;
     submit.reserve(lists.size() + 1);
     submit.push_back(ours);
-    submit.insert(submit.end(), lists.begin(), lists.end());
+    for (void* l : lists) submit.push_back(static_cast<ID3D12CommandList*>(l));
     queue->ExecuteCommandLists(static_cast<UINT>(submit.size()), submit.data());
     if (eyesNow) {
         queue->Signal(g_fence.Get(), ++v);  // waitC: the right eye's lists are done
@@ -813,6 +827,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     queue->Signal(g_fence.Get(), ++v);
     g_listDone[li] = v;
     g_fenceValue.store(v, std::memory_order_release);
+    listmirror::Release(lists.data(), lists.size(), g_fence.Get(), v);  // reusable once the replay is done
+    queued = true;
     {
         std::lock_guard lock(g_statsMutex);
         ++g_stats.ran;

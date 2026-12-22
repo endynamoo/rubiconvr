@@ -183,7 +183,7 @@ int main() {
         book.SawWait(7);
         book.SawWait(7);
         Check(!book.Holdable(7) && book.Waited() == 1, "once a queue waits on it: never held");
-        Check(std::string(ReplaySkipName(ReplaySkip::ListReused)).find("re-recorded") != std::string::npos, "skip names");
+        Check(std::string(ReplaySkipName(ReplaySkip::NoMirror)).find("mirror") != std::string::npos, "skip names");
     }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

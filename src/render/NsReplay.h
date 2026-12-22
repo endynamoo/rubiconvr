@@ -30,6 +30,8 @@ namespace rv::nsreplay {
 void Start();
 bool Armed();
 
+// From the probe, once the mirror recording's hooks are in (render/ListMirror.h): mirroring follows `replay`.
+void OnMirrorInstalled();
 // From the probe's D3D12 hooks (render/NsProbe.cpp). All return at once when not armed.
 void SetSignalFn(void* originalSignal);
 void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists);

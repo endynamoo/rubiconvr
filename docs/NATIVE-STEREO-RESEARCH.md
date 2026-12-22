@@ -692,3 +692,40 @@ The probe (`rubiconvr_ns_probe.txt`) now runs a search after each burst. Code: `
 
 **Arxan:** unchanged. The only hooks are the probe's, in D3D12Core.dll, plus dxgi.dll. The writes are data
 into the game's own GPU upload buffers and the camera objects. No exe code is called or patched.
+
+### 8h. Step 2 again: mirror recording (2026-12-21, after run11)
+
+**Run11** (build `d6e826b`, `replay`, the title and menus) skipped every frame: "120 frames, skipped 120 a list
+re-recorded before the Present". The game resets and re-records its command lists before the frame's
+Present. D3D12 allows a list to be reset as soon as it is submitted, so the list objects no longer hold the
+frame's commands when Present comes. The held signals were fine: about 30 a frame (3570 a second), all
+released at each Present and none late.
+
+**The options, and the choice:**
+- **(a) Mirror recording.** Every command the game records into a DIRECT list is recorded again, right
+  after, into a list of ours, with the same method and the same arguments. The game never resets those,
+  so they can run again at Present. **Chosen:**
+  - it is the general fix, and stays entirely in the D3D12 runtime's hooks (data only, no exe code);
+  - the scene's passes depend on each other through shared targets, so only a whole frame run again in
+    order is correct.
+
+  Its cost: the game's command recording on the CPU roughly doubles, spread over its recording threads.
+- **(b) Replay at each ExecuteCommandLists.** Wrong: the frame comes in about 30 submissions over shared
+  targets. Running each one twice in place interleaves the eyes (the right eye's G-buffer would overwrite
+  the left's before the left's lighting reads it), unless every target is duplicated.
+- **(c) Delay the game's Reset.** Its recording thread needs the list at once. Holding it until Present
+  stalls or deadlocks the frame that Present ends.
+- **(d) Call the draw step twice.** Needs a foothold in the exe, plus all of Genkō's B9-B13 fixes. Stays the
+  last resort.
+
+**Built** (`render/ListMirror.cpp`, D3D12's C interface for every method's exact signature):
+- 77 methods of `ID3D12GraphicsCommandList` (up to the newest version the runtime gives) are hooked inline
+  in D3D12Core.dll, on top of the probe's hooks, so the probe and the replay's records see the mirrors'
+  calls as well.
+- Reset hands the game's list a free mirror (reset with the same pipeline state); every other method runs
+  on the game's list, then on its mirror; Close closes both.
+- At ExecuteCommandLists the replay takes each list's closed mirror, which stays pinned until our fence
+  passes the replay. A list submitted again without a new recording keeps its mirror.
+- Mirrors are reused only once our fence has passed. At most 4096 mirrors exist.
+- If any method cannot be hooked, mirroring stays off and every frame is logged as "a list without a
+  mirror".
