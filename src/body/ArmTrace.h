@@ -77,7 +77,7 @@ struct Arm {
     uint32_t flags = 0;
     stereo::Vec3 raw, used;  // the grip's place in LOCAL: the runtime's, and the one the arm took
     Quat aim;                // the controller's aim in LOCAL, unfiltered
-    V3 goal, shoulder, hand, muzzle, barrel;  // model space, as solved (`hand`: the Hand bone)
+    V3 goal, shoulder, hand, muzzle, barrel;  // model space, as solved (`hand`: the point on the player's hand: Vrik.cpp)
     float longer = 0, offDeg = 0, fade = 0, trigger = 0;
 };
 // What the arms' bones held when a thread of the game looked.
@@ -85,7 +85,7 @@ struct Look {
     uint32_t looks = 0;  // since the solve; the last one's values stand
     float afterMs = 0;   // milliseconds after the solve
     uint32_t ours[2] = {};
-    V3 hand[2];          // the Hand bone found there, model space
+    V3 hand[2];          // the same point as found there, model space
 };
 struct Row {
     uint64_t frame = 0, tickMs = 0;
