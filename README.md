@@ -123,6 +123,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **One director for the view (untested in the headset):** you are in the cockpit in stereo while you have control; a scene, a
+  movie, a load or the wreck goes to the big screen, and the cockpit is back at once when control is, without walking three
+  metres first. Arms, aim, sword and reloads let go with it. Off without `rubiconvr_director.txt`; `watch` in it only
+  writes down what it would do ([docs/DIRECTOR.md](docs/DIRECTOR.md), [docs/MISSION-TEST.md](docs/MISSION-TEST.md)) (#?).
 - 🧪 **Reloads by hand, the second round (untested in the headset):** a magazine only once the old one is out, from either hip.
   Quick: the empty gun itself to a hip, grip and thumbrest together, and it is loaded. By hand: take a magazine and slam it in,
   and a perfect reload rings, kicks in both hands and brings a few extra rounds out of the reserve (35 of 30; into the game only
@@ -132,8 +136,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   fly level. It moves the game's own camera with the right stick; push that stick yourself and you win. Afterwards the
   camera goes back to level. Off without `rubiconvr_boost_steer.txt`; `gain`, `dead` and `invert` in it set the feel
   ([docs/BOOST-STEER.md](docs/BOOST-STEER.md)) (#?).
+- 🧪 **The sword finds its enemy (untested in the headset):** put the reticle on an enemy up to 50 to 90 m away and swing: your AC
+  flies all the way to it, and the swing lands as you arrive, once. The reticle picks the enemy, not the lock. Only the pulse blade is
+  swung for now; every other melee weapon keeps the game's own attack, and guns in both hands stay guns. `magnet off` in
+  `rubiconvr_sword_push.txt` turns it off ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#?).
 - 🧪 **Momentum behind your sword (untested in the headset):** each swing pushes your AC at the enemy, and a harder swing
-  pushes further: a step on the ground, a big lunge in the air. It goes to the locked enemy, else to the one you look at,
+  pushes further: a step on the ground, a big lunge in the air. It goes to the enemy at the reticle
   and stops just short of it. Walls stop it, and your view does not turn. `rubiconvr_sword_push.txt`; `sim` in it only
   writes down what it would do ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#?).
 - 🧪 **A slash along your real cut (untested in the headset):** each swing of the sword leaves a bright line with sparks at the angle

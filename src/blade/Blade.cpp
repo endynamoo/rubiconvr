@@ -91,6 +91,7 @@ constexpr double kAttackMost = 2.5;     // s: the game's own attack has overheat
 sword::Rule g_sword;
 bool g_swordEnd = false;                // used up: the flow puts it away in the next step
 bool g_swordOut = false;                // as the last step left it
+bool g_litNow = false;                  // a blade is out, or on its way in
 sword::Cooler g_cool;                   // the overheating at the end
 bool g_coolSaid = false, g_hot = false;
 double g_hotAt = 0, g_askedAt = -1;
@@ -113,9 +114,13 @@ void TellWeapon(int arm, const ArmWeapon& w, const Config& c) {
         Log("blade: the %s arm holds no weapon", Side(arm));
         return;
     }
-    Log("blade: the %s arm's weapon is %d (type %d, magazine %d, rounds %d, cooling %.2f): %s; %s", Side(arm), w.id, w.type, w.size,
-        w.rounds, w.cooling, w.melee ? "a MELEE weapon" : "not a melee weapon",
-        IsBlade(w, arm, c) ? "its trigger switches the blade" : "its trigger is the game's");
+    char kind[48] = "not a melee weapon";
+    if (w.melee) std::snprintf(kind, sizeof(kind), "a MELEE weapon of kind %d", KindOf(w.id));
+    const bool blade = IsBlade(w, arm, c);
+    char more[96] = "";
+    if (w.melee && !blade && c.sword.on) std::snprintf(more, sizeof(more), " (`kind %d swing` in rubiconvr_sword.txt makes it a sword)", KindOf(w.id));
+    Log("blade: the %s arm's weapon is %d (type %d, magazine %d, rounds %d, cooling %.2f): %s; %s%s", Side(arm), w.id, w.type, w.size,
+        w.rounds, w.cooling, kind, blade ? "its trigger switches the blade" : "its trigger and its attack are the game's", more);
 }
 
 void Tell(Event e, const Blade& b, double now, const Config& c) {
@@ -275,14 +280,6 @@ void SwordRule(const Input& in, const Output& out, const ArmsNow& a, const Confi
     }
 }
 
-// Which arm's weapon is the blade: the one it is in, while it is one; else the first that is.
-int PickArm(const Config& c) {
-    if (IsBlade(g_weapon[g_arm], g_arm, c)) return g_arm;
-    for (int arm = 0; arm < kArms; ++arm)
-        if (IsBlade(g_weapon[arm], arm, c)) return arm;
-    return g_arm;
-}
-
 void Count(const Input& in, const Output& out) {
     AcquireSRWLockExclusive(&g_lock);
     Second& s = g_second;
@@ -322,6 +319,13 @@ void Step(const ArmsNow& a) {
     in.mode = !camwrite::AcEyesOn() ? Mode::Away : unfocused || stereo::gameeyes::SceneStill() ? Mode::Paused : Mode::Play;
 
     // The weapons.
+    const auto inHand = g_inHand.load(std::memory_order_acquire);
+    bool held[kArms];
+    float trigger[kArms] = {};
+    for (int arm = 0; arm < kArms; ++arm) {
+        held[arm] = !inHand || inHand(arm);
+        if (in.controls) trigger[arm] = (arm == 0 ? pad.pad.leftTrigger : pad.pad.rightTrigger) / 255.0f;
+    }
     if (a.player) {
         ArmWeapon now[kArms];
         g_reader.Read(bridge::Mem(), bridge::Table(), a.player, now);
@@ -329,16 +333,17 @@ void Step(const ArmsNow& a) {
             TellWeapon(arm, now[arm], c);
             if (now[arm].read) g_weapon[arm] = now[arm];
         }
-        g_arm = PickArm(c);
+        const Pick pick = PickArm(g_weapon, held, trigger, g_arm, g_swordOut || g_litNow, c);
+        g_arm = pick.arm;
+        in.pulled = pick.pulled;
         in.weaponRead = now[g_arm].read;
         in.blade = IsBlade(now[g_arm], g_arm, c);
     }
     in.arm = g_arm;
-    const auto inHand = g_inHand.load(std::memory_order_acquire);
-    in.inHand = !inHand || inHand(g_arm);
+    in.inHand = held[g_arm];
 
     // The controller.
-    if (in.controls) in.trigger = (g_arm == 0 ? pad.pad.leftTrigger : pad.pad.rightTrigger) / 255.0f;
+    in.trigger = trigger[g_arm];
     if (a.hands && a.hands->valid[g_arm]) {
         const stereo::Pose& p = a.hands->grip[g_arm];
         in.tracked = true;
@@ -379,9 +384,13 @@ void Step(const ArmsNow& a) {
     }
 
     in.end = g_swordEnd && c.sword.on;
+    in.last = c.sword.on && g_sword.Used() >= c.sword.swings;
     const Output out = g_flow.Step(
         in, c, [&](float dt, bool on, float* share) { return c.sword.on ? SwordEnergy(dt, on, share, c) : Energy(dt, on, share, c); });
-    for (int arm = 0; arm < kArms; ++arm) input::Publish(arm, arm == g_arm && out.withhold, tick);
+    // With a sword in each hand the other one's pull is a switch too, not the game's attack.
+    for (int arm = 0; arm < kArms; ++arm)
+        input::Publish(arm, out.withhold && (arm == g_arm || (held[arm] && IsBlade(g_weapon[arm], arm, c))), tick);
+    g_litNow = out.blade.on || out.blade.lit > 0;
     Hand(out, in.now, c);
     SwordRule(in, out, a, c);
     Count(in, out);

@@ -39,9 +39,11 @@ void SetSameFramePairs(bool on);
 // up, and the runtime reprojects it for that frame).
 void Withhold(uint64_t frame);
 // The game draws no scene now (its pause menu; nstereo/CamGuard.h StillScene): noted at each such frame. SceneStill():
-// noted within the last quarter second.
+// noted within the last quarter second, or the director says everything stays as it is (docs/DIRECTOR.md, its Menu).
+// SceneStillNoted(): the note alone, one of the director's signs.
 void NoteSceneStill();
 bool SceneStill();
+bool SceneStillNoted();
 // The Present thread, each Present with native stereo: whether the frame was drawn from our camera (in play), drawn or
 // not for the right eye. CameraLostMs(): since the first frame without; 0: the newest frame has it. False: never had.
 void NoteCamera(bool ours);

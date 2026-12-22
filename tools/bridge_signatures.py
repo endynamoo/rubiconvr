@@ -44,6 +44,11 @@ TARGETS = {
     "SfxTraceVtable": (0x3B106D8, "lea"),
     "LocMatrixVtable": (0x3A78D00, "lea"),
     "LocChrMatrixVtable": (0x382D908, "lea"),
+    "CSRemoVtable": (0x3A38FE0, "lea"),
+    "CSRemoManVtable": (0x3A3E818, "lea"),
+    "CSMovie": (0x4F2ECF8, "load"),
+    "CSMovieVtable": (0x3B4A188, "lea"),
+    "CSMovieInsVtable": (0x3B4B438, "lea"),
 }
 
 path = sys.argv[1]

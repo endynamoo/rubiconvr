@@ -60,7 +60,7 @@ class SwingTrigger {
 public:
     static constexpr float kFaster = 1.03f;  // so much faster is worth a raise
     static constexpr float kLate = 0.4f;     // s after it was counted: too late to begin
-    static constexpr float kGrows = 1.0f;    // s: so long a swing may still get faster (its wind-up came first)
+    static constexpr float kGrows = 1.5f;    // s: so long a swing may still get faster (its wind-up came first)
 
     SwingDo Step(const SwingIn& in, const Config& c, float* strength) {
         const bool fresh = in.now - in.swungAt <= kLate;
@@ -340,6 +340,22 @@ public:
         seconds_ = std::max((air_ ? c.airTime : c.groundTime).At(strength), 2 * distance_ / c.most);
     }
 
+    // A plain push that is over, and its swing got faster (the wind-up was counted, and now comes the cut): what the stronger
+    // one would have gone further. False: nothing to add.
+    bool More(const Config& c, float strength, float room, V3 own, double now) {
+        if (run_ || pull_ || strength <= strength_) return false;
+        const float left = std::min((air_ ? c.air : c.ground).At(strength) * share_ - gave_ - done_, room);
+        if (left < kLeast) return false;
+        gave_ += done_;
+        done_ = added_ = asked_ = got_ = 0;
+        base_ = std::max(0.0f, Dot(own, first_));
+        t0_ = moved_ = now;
+        strength_ = strength;
+        distance_ = left;
+        seconds_ = std::max((air_ ? c.airTime : c.groundTime).At(strength), 2 * left / c.most);
+        return run_ = true;
+    }
+
     // The push never gives more than its own speed, and nothing at all while the AC goes that fast without it (the game's
     // own dash): it does not stack.
     End Step(const PushIn& in, PushOut* out) {
@@ -403,7 +419,7 @@ private:
     }
     bool run_ = false, air_ = false, pull_ = false;
     float share_ = 1, strength_ = 0, distance_ = 0, seconds_ = 1, base_ = 0, most_ = 0;
-    float added_ = 0, done_ = 0, asked_ = 0, got_ = 0;
+    float added_ = 0, done_ = 0, asked_ = 0, got_ = 0, gave_ = 0;  // gave_: before More
     double t0_ = 0, moved_ = 0;  // moved_: when the AC last did what was asked
     V3 first_;
 };

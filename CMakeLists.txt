@@ -553,6 +553,12 @@ rv_selftest(reload_flow_selftest)
 target_sources(rubiconvr PRIVATE src/carry/Carry.cpp)
 rv_selftest(carry_flow_selftest)
 # --- end Reload sound -------------------------------------------------------------------------
+# --- The director -----------------------------------------------------------------------------
+# docs/DIRECTOR.md: which situation the game is in, and the view handed over and back; behind rubiconvr_director.txt.
+# Pure: director/Director.h (the states and the table) and DirectorConfig.h.
+target_sources(rubiconvr PRIVATE src/director/Director.cpp)
+rv_selftest(director_selftest)
+# --- end The director -------------------------------------------------------------------------
 # --- Holster and blade sound --------------------------------------------------------------------
 # docs/HOLSTERS.md, docs/BLADE.md "Sound and feel": two more sources of the player, behind rubiconvr_holsters.txt and
 # rubiconvr_blade.txt. Pure parts: carry/CarrySynth.h, CarryWatch.h, CarrySource.h, blade/BladeSynth.h, BladeVoice.h,

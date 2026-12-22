@@ -468,7 +468,7 @@ DWORD WINAPI Thread(LPVOID) {
             why = "the list mirror is not installed (native stereo's hooks: rubiconvr_native.txt)";
             if (!saidNoMirror) Log("drawhide: waiting: %s", why);
             saidNoMirror = true;
-        } else if (!camwrite::AcEyesOn()) {
+        } else if (!camwrite::HeadAtEyes()) {
             why = "the AC eyes' gate is off (the garage, a menu, no anchor)";
         } else if (!acEyes::Peek(&anchor, &peekWhy)) {
             why = peekWhy;

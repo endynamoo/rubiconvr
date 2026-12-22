@@ -19,6 +19,9 @@
 #include "aim/ReticleRay.h"
 #include "blade/Blade.h"
 #include "blade/BladeHits.h"
+#include "blade/BladeRide.h"
+#include "blade/BladeWeapon.h"
+#include "bridge/WeaponRows.h"
 #include "blade/HitEngine.h"
 #include "bridge/Bridge.h"
 #include "bridge/EnergyObjects.h"
@@ -235,7 +238,8 @@ struct Running {
     uint32_t swing = 0;
     float strength = 0;
     float peak = 0;          // m/s the AC went that way
-    int frames = 0, given = 0, waited = 0;
+    int frames = 0, given = 0, waited = 0, set = 0;  // set: the game set the velocity itself in that many
+    uint8_t setHow = 0;
     double from = 0, looked = 0;
 };
 
@@ -356,19 +360,31 @@ private:
     }
 
     // The same swing got faster. A stronger one reaches further: one that was too weak for the magnet may be strong enough now.
+    // And when the wind-up has had its way already, the cut has its own.
     void Stronger(bridge::Memory& m, double now, World& w, const blade::Blade& b, float strength) {
         if (r_.swing != b.swings || !r_.swing) return;
         r_.strength = strength;
-        if (r_.haveFoe && !r_.push.Pulling() && r_.way == Way::Velocity && Reaim(m, w) && Pulls(g_cfg, r_.aim, r_.air, strength) &&
-            r_.push.Pull(g_cfg, strength, r_.air, r_.aim, w.frame.own, now)) {
-            r_.from = now;
+        const bool runs = r_.push.Runs();
+        if (!runs && !w.haveFrame) return;
+        if (r_.haveFoe && !(runs && r_.push.Pulling()) && r_.way == Way::Velocity && bridge::StillUp(m, r_.foe) && Reaim(m, w) &&
+            Pulls(g_cfg, r_.aim, r_.air, strength) && r_.push.Pull(g_cfg, strength, r_.air, r_.aim, w.frame.own, now)) {
+            Again(now, runs);
             if (g_cfg.log)
                 Log("push: swing %u is at %.0f m/s now (strength %.2f): PULLED to %08X: %.1f m in %.2f s", r_.swing, trigger_.Peak(), strength,
                     Name(r_.foe.handle), r_.push.Distance(), r_.push.Seconds());
             Owe(now, b);
-        } else if (r_.push.Runs()) {
+        } else if (runs) {
             r_.push.Raise(g_cfg, strength, r_.aim.room, now);
+        } else if (r_.way != Way::Boost && r_.push.More(g_cfg, strength, r_.aim.at == At::Ahead ? 1e9f : r_.aim.room, w.frame.own, now)) {
+            Again(now, false);
+            if (g_cfg.log)
+                Log("push: swing %u is at %.0f m/s now (strength %.2f): another %.1f m in %.2f s", r_.swing, trigger_.Peak(), strength, r_.push.Distance(),
+                    r_.push.Seconds());
         }
+    }
+    void Again(double now, bool ran) {
+        r_.from = r_.looked = now;
+        if (!ran) r_.frames = r_.given = r_.waited = r_.set = 0, r_.setHow = 0, r_.peak = 0;
     }
 
     // The AC as the last frame left it, for a way to somebody.
@@ -414,6 +430,8 @@ private:
         }
         if (r_.aim.at != At::Ahead && !Reaim(m, w)) return Finish(End::Gone, now, w);
         ++r_.frames;
+        r_.set += f.set != 0;
+        r_.setHow |= f.set;
         r_.peak = std::max(r_.peak, Dot(f.real, r_.aim.way));
         PushIn in;
         in.now = now;
@@ -425,6 +443,8 @@ private:
         PushOut o;
         const End e = r_.push.Step(in, &o);
         if (e != End::None) return Finish(e, now, w);
+        // For the hands: how far along to the enemy (blade/BladeRide.h). A plain push has nobody at its end.
+        if (r_.push.Pulling() && !r_.sim) blade::ride::Pull(r_.push.Gone() / std::max(r_.push.Gone() + r_.aim.room, 1.0f), static_cast<uint32_t>(GetTickCount64()));
         const V3 ask = r_.way == Way::Carry ? r_.aim.way * o.total : o.ask;
         if (r_.sim || Len(ask) <= 0.05f) return;
         const AskNo no = w.mover.Ask(r_.way == Way::Carry ? Channel::Carry : Channel::Add, ask);
@@ -448,9 +468,9 @@ private:
         if (e != End::Close && e != End::Next)
             if (Meetings::One* o = meet_.Find(r_.swing)) o->until = now;
         if (g_cfg.log)
-            Log("push: swing %u: %s: %.1f of %.1f m given in %.2f s and %d frames (%d asked, %d waited); the AC went %.1f m that way, at most %.0f m/s; "
+            Log("push: swing %u: %s: %.1f of %.1f m given in %.2f s and %d frames (%d asked, %d waited, the game set the velocity itself in %d (%u)); the AC went %.1f m that way, at most %.0f m/s; "
                 "%.1f m to the enemy's hull%s",
-                r_.swing, EndText(e), r_.push.Given(), r_.push.Distance(), now - r_.from, r_.frames, r_.given, r_.waited, r_.push.Gone(), r_.peak,
+                r_.swing, EndText(e), r_.push.Given(), r_.push.Distance(), now - r_.from, r_.frames, r_.given, r_.waited, r_.set, r_.setHow, r_.push.Gone(), r_.peak,
                 r_.aim.at == At::Ahead ? -1.0f : r_.aim.gap, r_.sim ? " (SIM)" : "");
     }
 
@@ -459,6 +479,10 @@ private:
     void Owe(double now, const blade::Blade& b) {
         if (!g_cfg.meet || r_.sim) return;
         const double until = now + (r_.push.Runs() ? r_.push.Seconds() + Push::kPullOver : 0.0) + 0.5;
+        if (Meetings::One* o = meet_.Find(b.swings)) {  // the same swing again: what it gave stays given
+            o->until = std::max(o->until, until);
+            return;
+        }
         bool full = true;
         for (const Meetings::One& o : meet_.All()) full &= o.swing != 0;
         if (full && g_cfg.log) Log("push: swing %u: two older ones are on their way still: the older of them is dropped, NO hit", b.swings);
@@ -574,6 +598,36 @@ void Probe(const World& w, double now, bool newFrame) {
         w.proof.Proven() ? ", proven" : "");
 }
 
+// `weapons`: every weapon of the game's, once: how many of each type, and each melee one with its name.
+bool g_weaponsSaid = false;
+void TellWeapons() {
+    const char* why = "";
+    bridge::Memory& m = bridge::Mem();
+    const auto all = bridge::rows::List(m, bridge::Table(), &why);
+    if (all.empty()) {
+        Log("push: weapons: no list: %s", why);
+        return;
+    }
+    int types[256] = {}, first[256] = {};
+    for (const auto& w : all)
+        if (!types[w.row.type & 255]++) first[w.row.type & 255] = w.id;
+    std::string line;
+    for (int i = 0; i < 256; ++i) {
+        char s[64];
+        std::snprintf(s, sizeof(s), " | 0x%02X: %d, from %d", i, types[i], first[i]);
+        if (types[i]) line += s;
+    }
+    Log("push: weapons: %zu rows, by type%s", all.size(), line.c_str());
+    int said = 0;
+    for (const auto& w : all) {
+        const bool melee = blade::IsMelee(w.id, w.row.type), shield = w.row.type == blade::kShieldType || w.row.type == blade::kShieldType2;
+        if ((!melee && !shield) || said >= 150) continue;
+        ++said;
+        Log("push: weapons: %d, type 0x%02X, %s '%s' (magazine %d, cooling %.0f)", w.id, w.row.type, melee ? "melee" : "perhaps a shield",
+            bridge::rows::NameOf(m, bridge::Table(), w.id).c_str(), w.row.magazine, w.row.cooling);
+    }
+}
+
 DWORD WINAPI Thread(void*) {
     static World w;
     static Pusher p;
@@ -591,6 +645,8 @@ DWORD WINAPI Thread(void*) {
             Sleep(250);
             continue;
         }
+        if (g_cfg.weapons && !g_weaponsSaid) TellWeapons();
+        g_weaponsSaid = g_cfg.weapons;
         const bool open = camwrite::AcEyesOn();  // in play: no menu, garage, scene or loading
         blade::Blade b;
         const bool have = blade::Latest(&b);
