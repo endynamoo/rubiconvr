@@ -35,55 +35,58 @@ then the missions, which we have not played in VR yet.
 There is nothing to download yet. The preview runs on our test build, and its code lands here in pull requests this
 week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
-<p align="center">
-  <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Rubicon Eyes loaded">
-</p>
-
-*The title screen running with Rubicon Eyes, the first evening of the project: captured on the PC during the
-first headset session; in the headset it plays on the big M1 screen, 2560 x 1440 at 90 Hz.*
-
 ### Seen in the headset
 
-The tests below were watched in the headset on day zero. Each GIF is the flat game window, recorded on the
-PC; in the headset this is the floating screen. The pilot name is blurred.
+Newest first. Everything here was watched in the headset. Unless a caption says otherwise, a clip is the flat game window,
+recorded on the PC; the pilot name is blurred.
 
 <p align="center">
-  <img src="assets/camera-write-toggle.gif" width="640" alt="The garage view jumping between the game's own camera angle and a 15 degree turn every two seconds">
+  <img src="assets/dive-slash.gif" width="600" alt="Diving from high above the arena with the sword raised, then a slash across the training AC as the AC reaches it">
 </p>
 
-*The camera write: every 2 s our write switches on and off, and the garage view jumps between the game's own
-angle and a 15° turn. Our values reach the game's camera.*
+*A sword slash from the air (day one): the swing starts 55 m away and pulls the AC down to the enemy. In AC test, one eye's
+view; the flat game window, recorded on the PC.*
 
 <p align="center">
-  <img src="assets/head-camera.gif" width="640" alt="The garage view turning and tilting as the player moves their head in the headset">
+  <img src="assets/ground-slash.gif" width="600" alt="A short assault boost along the floor, then a slash that leaves a green line and a shower of sparks across the training AC">
 </p>
 
-*Your head drives the game's camera: the garage view turns and tilts as the head moves in the headset
-(3 s; the rest of that test was behind the game's system menu).*
+*A slash along the floor (day one): the green line and the sparks lie along the real cut.*
 
 <p align="center">
-  <img src="assets/fov-zoom.gif" width="640" alt="The garage view at the game's field of view, then much wider with our field of view of 1.2 radians">
+  <img src="assets/boost-slash.gif" width="600" alt="From the AC's head: an assault boost across the whole arena with the green sword held out, ending in a slash right in front of the training AC">
 </p>
 
-*The FOV write: the same camera at the game's field of view, then at ours (1.2 rad), much wider. The switch
-itself happened behind the system menu, so this is a cut from just before to just after.*
+*Assault boost into a slash (day one): the sword held out, then one real swing of the arm. The swing carries the AC the rest
+of the way and lands. In AC test, one eye's view; the flat game window, recorded on the PC.*
 
 <p align="center">
-  <img src="assets/native-stereo-left-eye.gif" width="560" alt="The left eye's view in the training arena, wide and moving with the player's head as they look around">
+  <img src="assets/shoulder-cannons.gif" width="560" alt="From the AC's head: both shoulder cannons swing up beside the view, charge, and fire together at the training AC, which is staggered">
 </p>
 
-*Native stereo, first light: the left eye's render, with the player's head driving the game's camera at a
-wide headset field of view, in AC test. Both eyes are now drawn from the same game frame; the right eye's
-view is still being fixed, so only the left is shown. The flat game window, recorded on the PC.*
+*Both shoulder cannons against the training AC (day one): the grips charge and fire them, the hit staggers it. In AC
+test, one eye's view; the flat game window, recorded on the PC.*
 
 <p align="center">
-  <img src="assets/ns-right-eye-before-after.jpg" width="800" alt="The right eye's image sent to the headset: before, with dark walls and vertical streaks; after, clean and lit like the left eye">
+  <img src="assets/arms-firing.gif" width="560" alt="The right gun fires while held up by the player's own hand, then a shoulder cannon fires a blue beam over both raised guns">
 </p>
 
-*Native stereo, the right eye as the headset gets it (captured from the mod's eye images, not the flat
-window): before (left), its lighting was broken, with dark walls and vertical streaks; after (right), clean
-and lit like the left eye. A live bisect found the one camera patch that broke the lighting passes. Next:
-apply that patch only to the passes that draw geometry, so both eyes get full depth with correct lighting.*
+*Firing with your own arms raised (day one), when the shots still went to the game's reticle. Since then the right gun
+shoots where your hand points it.*
+
+<p align="center">
+  <img src="assets/arms-follow-hands.gif" width="560" alt="Both of the AC's arms and the guns in its hands lift, turn and lower as the player moves the motion controllers">
+</p>
+
+*Your arms are the AC's arms (day one): both arms, hands and guns follow the motion controllers. The arms still
+drop out for single frames; that is being fixed.*
+
+<p align="center">
+  <img src="assets/weapon-firing.gif" width="640" alt="Firing from the AC's head in AC test: the right arm's gun flashes, then both shoulder cannons swing forward beside the view and fire a blue beam">
+</p>
+
+*Firing from the cockpit (day one): the arm gun, then both shoulder cannons folding forward past your head and
+firing. In AC test, one eye's view; the flat game window, recorded on the PC.*
 
 <p align="center">
   <img src="assets/smooth-locomotion.gif" width="640" alt="The view from the AC's head in AC test: the player looks to one side and the AC turns to follow, while the view stays steady">
@@ -94,51 +97,48 @@ turns to follow while your view stays steady. In AC test, one eye's view; the fl
 the PC.*
 
 <p align="center">
-  <img src="assets/weapon-firing.gif" width="640" alt="Firing from the AC's head in AC test: the right arm's gun flashes, then both shoulder cannons swing forward beside the view and fire a blue beam">
+  <img src="assets/ns-right-eye-before-after.jpg" width="800" alt="The right eye's image sent to the headset: before, with dark walls and vertical streaks; after, clean and lit like the left eye">
 </p>
 
-*Firing from the cockpit (day one): the arm gun, then both shoulder cannons folding forward past your head and
-firing. In AC test, one eye's view; the flat game window, recorded on the PC.*
+*Native stereo (day zero), the right eye as the headset gets it (captured from the mod's eye images, not the flat
+window): before (left), its lighting was broken, with dark walls and vertical streaks; after (right), clean
+and lit like the left eye. A live bisect found the one camera patch that broke the lighting passes.*
 
 <p align="center">
-  <img src="assets/arms-follow-hands.gif" width="560" alt="Both of the AC's arms and the guns in its hands lift, turn and lower as the player moves the motion controllers">
+  <img src="assets/native-stereo-left-eye.gif" width="560" alt="The left eye's view in the training arena, wide and moving with the player's head as they look around">
 </p>
 
-*Your arms are the AC's arms (day one): both arms, hands and guns follow the motion controllers. The arms still
-drop out for single frames; that is being fixed.*
+*Native stereo, first light (day zero): the left eye's render, with the player's head driving the game's camera at a
+wide headset field of view, in AC test. Both eyes were drawn from the same game frame, but the right
+eye's lighting was still broken, so only the left is shown. The flat game window, recorded on the PC.*
 
 <p align="center">
-  <img src="assets/arms-firing.gif" width="560" alt="The right gun fires while held up by the player's own hand, then a shoulder cannon fires a blue beam over both raised guns">
+  <img src="assets/fov-zoom.gif" width="640" alt="The garage view at the game's field of view, then much wider with our field of view of 1.2 radians">
 </p>
 
-*Firing with your own arms raised (day one), when the shots still went to the game's reticle. Since then the right gun
-shoots where your hand points it.*
+*The FOV write (day zero): the same camera at the game's field of view, then at ours (1.2 rad), much wider. The switch
+itself happened behind the system menu, so this is a cut from just before to just after.*
 
 <p align="center">
-  <img src="assets/shoulder-cannons.gif" width="560" alt="From the AC's head: both shoulder cannons swing up beside the view, charge, and fire together at the training AC, which is staggered">
+  <img src="assets/head-camera.gif" width="640" alt="The garage view turning and tilting as the player moves their head in the headset">
 </p>
 
-*Both shoulder cannons against the training AC (day one): the grips charge and fire them, the hit staggers it. In AC
-test, one eye's view; the flat game window, recorded on the PC.*
+*Your head drives the game's camera (day zero): the garage view turns and tilts as the head moves in the headset
+(3 s; the rest of that test was behind the game's system menu).*
 
 <p align="center">
-  <img src="assets/boost-slash.gif" width="600" alt="From the AC's head: an assault boost across the whole arena with the green sword held out, ending in a slash right in front of the training AC">
+  <img src="assets/camera-write-toggle.gif" width="640" alt="The garage view jumping between the game's own camera angle and a 15 degree turn every two seconds">
 </p>
 
-*Assault boost into a slash (day one): the sword held out, then one real swing of the arm. The swing carries the AC the rest
-of the way and lands. In AC test, one eye's view; the flat game window, recorded on the PC.*
+*The camera write (day zero): every 2 s our write switches on and off, and the garage view jumps between the game's own
+angle and a 15° turn. Our values reach the game's camera.*
 
 <p align="center">
-  <img src="assets/ground-slash.gif" width="600" alt="A short assault boost along the floor, then a slash that leaves a green line and a shower of sparks across the training AC">
+  <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Rubicon Eyes loaded">
 </p>
 
-*The same along the floor (day one): the green line and the sparks lie along the real cut.*
-
-<p align="center">
-  <img src="assets/dive-slash.gif" width="600" alt="Diving from high above the arena with the sword raised, then a slash across the training AC as the AC reaches it">
-</p>
-
-*From the air (day one): the swing starts 55 m away and pulls the AC down to the enemy.*
+*The title screen running with Rubicon Eyes, the first evening of the project: captured on the PC during the
+first headset session; in the headset it plays on the big M1 screen, 2560 x 1440 at 90 Hz.*
 
 ## Changelog
 
@@ -148,6 +148,16 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- ✅ **The HUD on a curved panel of its own:** it is off the picture and wraps round you, sharp and easy to read, and the
+  picture no longer freezes with it. Being built: the reticle and the gauges round it on a layer that is locked to your
+  head. (#43)
+- ✅ **Quick reload and perfect reload:** bring the gun to your hip and it reloads itself, or slam the magazine in by hand
+  and get a few extra rounds. (#43)
+- ✅ **Holsters over your shoulders, first try:** reach over a shoulder and squeeze the grip to stow or draw. With your arms
+  relaxed at your sides, the grips fire the shoulder weapons again. (#43)
+- **Still open:** the arms do not follow your hands closely enough yet, and they still flash into the game's own pose for
+  single frames. Five pieces of that are being worked on. (#43)
+- 📼 **The clips above now run newest to oldest.** (#43)
 - ✅ **The sword carries you to the enemy:** swing with an enemy in range and your AC is pulled all the way to it, and the
   cut lands as you arrive. In today's test all 7 swings in range hit, from standing still, from a boost and from 55 m away
   in the air. The range is 50 to 70 m on the ground and 70 to 90 m in the air, further with a harder swing. Three clips
