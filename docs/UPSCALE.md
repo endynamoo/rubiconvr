@@ -175,6 +175,11 @@ change nothing.
 | `crop on` / `crop off` | Keep only the eye's own view (off: the whole image at the headset's density, about 6200 x 3450 for fit cover) | on |
 | `margin <0..30>` | Degrees kept around the eye's view, each side | 5 |
 | `dll <file.dll>` | `fsr` loads this FidelityFX-API DLL from beside the mod instead of AMD's (at start) | AMD's |
+| `calm <0..1>` | With `spatial`: RCAS sharpens strong edges (thin bright lines) less ("The shimmer" below) | 0 |
+| `soften <0..1>` | With `spatial`: lines one pixel thin are softened before the upscale | 0 |
+| `steady <0..0.95>` | With `spatial`: each eye's image is mixed with its own last ones, turned with the camera | 0 |
+| `far <10..1000>` | `steady`: metres; while the camera travels, nearer things keep no history | 100 |
+| `depth probe` | Logs what the game does with the scene's depth target (read-only; "Each eye's depth" below) | off |
 
 ### Offline results (2026-12-22)
 
@@ -208,3 +213,100 @@ change nothing.
    FSR 4). Compare with `spatial` live.
 5. Note from the per-second line the GPU ms per eye, and from "xr stereo: per second" that the pairs and layers
    per second did not drop.
+
+## The shimmer (2026-12-22, feat/flicker-shimmer)
+
+**Not built, not run, not tried in the headset yet.** Written while the PC was held for the owner's test; the figures
+its self-tests print do not exist yet.
+
+**What it is.** The owner's flicker report has several causes; this is only the one of fine detail: thin lines (the
+test arena's blue floor grid is the worst) crawl and blink when the view turns. From the code, not measured: the
+game's TAA is off in native stereo, so each image is one sample a pixel and a line thinner than a pixel is drawn as
+dashes that jump as it moves; the kept part (2082 x 1440 in run61's log, drawn at 3151 x 2161) is then drawn 1.5 times
+larger, so a dash is a bright block; and RCAS (at `sharpness 1` in run61) raises its contrast. Nothing afterwards averages over time.
+
+### What was built
+
+All with `spatial` only, all 0 by default, all read live. At 0 the passes, their inputs and the picture are as before
+(the shader has one more constant, 0, and a branch on it).
+
+| Word | What it does | What it cannot do |
+|---|---|---|
+| `calm` | In RCAS: where the five pixels differ much, the sharpening is reduced (by all of it at 1 from half the range) | It only stops making the shimmer worse. No extra pass or texture |
+| `soften` | Before EASU: a pixel brighter (or darker) than both its neighbours across is part of a thin line or of a gap in one, and goes towards the 3x3 average. Edges between areas stay | Thin lines get dimmer, up to half at 1. A dash longer than a pixel's gap stays a dash |
+| `steady` | A history per eye before EASU: the last result, turned to where each pixel was, limited to the new image's colours round the pixel, mixed in with this share (0.85: about the last 6 images) | See "Honest limits" |
+
+`src/upscale/CalmMath.h` (the maths, and the shader's steps in C++), `CalmShaders.h`, `CalmPass.*`; wired in
+`StereoUpscale.cpp`. `soften` and `steady` are one pass over the kept part into a half-float texture; EASU then reads that.
+Two such textures per eye, made only when a word asks for them: about 25 MB each at run61's size (100 MB in all).
+
+**Whose camera.** The history is turned by the camera the image was drawn from, the game's (mech) and the head's
+together. `Tag::world` (`src/xr/AerTag.h`, from `CamWrite.cpp` NoteNative) is the CSCamera matrix written for that very
+frame and travels with its image (`GameEyeSource.cpp`, each slot's tag); the pair is matched by the tag's frame, and a frame
+whose constants showed another camera is withheld (docs/CAMERA-GUARD.md). `EyeImage::camera` now carries it out, the
+right eye's moved by the tag's `shift` along its right axis. A frame without a native tag has no camera: no history.
+A frame the guard could not judge ("unknown") is still shown, so its camera is taken on trust.
+
+**Turning is exact, travel is not.** A turn moves a pixel the same whatever its distance. Travel moves it by travel /
+distance, and there is no depth, so nothing is shifted for travel. Instead the pass works out, per pixel, how far a thing
+`far` metres away would have shifted, and lowers the history's share from half a pixel, to none at one and a half. So:
+standing and turning: full. Boosting straight ahead: full in the middle of the view, less to the sides. Boosting sideways at
+1 m a frame: 1.6 pixels at 100 m, so no history at all: today's picture.
+
+**A new start** (counted by reason in the log): no last image, no camera, another image size or format, no image for
+250 ms, more than 25 m or 60 degrees between two images. The kept part's corner may move by a pixel; that is in the maths.
+
+**Honest limits.**
+- The limit to the new image's colours looks 3 pixels along and across. Where a thin line's gap is longer, the
+  new image shows only floor there, so the line's history is thrown away and that part of the shimmer stays.
+- Things nearer than `far` while moving, enemies, the AC's own arms (they move against the camera) are looked up in the
+  wrong place. The colour limit hides most of it; on busy ground some smear is likely. It needs the headset.
+- Near the picture's border a turn brings in new pixels, which start fresh.
+
+### Each eye's depth: not taken, and why
+
+With depth, `steady` could follow travel too. Nothing keeps a depth today. The right eye's lists draw into the same
+targets as the left's, so after the replay the texture should hold the right eye's; two copies a frame would be needed,
+beside the colour copies (the left's before the replay is submitted, the right's after), each 2560 x 1440
+D32_FLOAT_S8X24. Two things must be known first, and the source and the old probe logs (run6, 10, 13, 18) do not say:
+
+1. **Its state at the end of the frame.** A barrier from the wrong state can remove the device. No log holds it.
+2. **Whether it is still the scene's.** After the scene, the HUD's passes bind a depth of the same size and format again
+   (run6, burst 4: the scene in lists 40-42, then lists 43, 44 and 47). The logs give size and format, not which texture.
+
+So no copy was written. `depth probe` answers both without touching the GPU (`src/render/DepthProbe.*`,
+`src/nstereo/DepthTrace.h`; four lines in `NsReplay.cpp`): once a second, each depth texture of the screen's size, the
+first and last list that bound it, and the state its first transition came from and its last left it in. It does not
+show whether a pass writes the depth or clears it, and it does not look at lists the right eye skips (it logs how many).
+
+### The log
+
+- `upscale: calmer lines: calm 0.50, soften 0.00, steady 0.85 (the travel judged at 100 m)` when the file is read.
+- `upscale: per second: spatial (EASU + RCAS, sharpness 1.00, calm 0.50); ...`: its GPU ms per eye include the new pass.
+- `upscale: calmer lines: per second: ... history in 88 of 90 eye images; new starts: 0 first, ...; the camera between two
+  images: turned ... deg, travelled ... m; GPU ms per eye ...`, only with `soften` or `steady`. History in none of them:
+  the reasons say why.
+- `upscale: depth probe: ...`, with `depth probe`.
+
+### To run when the PC is free
+
+1. The build, the format check, then `stereo_upscale_math_selftest`, `calm_selftest`, `spatial_pass_selftest`,
+   `depth_trace_selftest`. `calm_selftest` prints the flicker and ghosting figures on a made-up floor of thin lines, for
+   each word; its limits were set before any run, so a failure there may be the limit or the pass. Put the figures here.
+2. `python -I tools/shimmer_measure.py D:\RubiconVR-recordings\run61\run61.mp4 --from 2.5 --to 5 --from 9 --to 41 --sheet
+   sheet.png`: look at the sheet, give the arms to `--exclude`, run it again. That is today's figure. The script stops by itself
+   while a VR game runs or the PC is held.
+
+### In the headset
+
+Native stereo and `spatial` as usual, in the test arena, looking at the floor grid. One change at a time; each save works
+within a second.
+
+1. No new words: stand and turn the head slowly, then turn the AC with the stick, then boost ahead and sideways.
+2. `sharpness 0.5` instead of 1, no new words: how much of it is the sharpening.
+3. `sharpness 1` and `calm 1`: the lines calmer, small text and panels as sharp as before?
+4. `calm 0`, `soften 0.5`: calmer; are the lines too dim?
+5. `soften 0`, `steady 0.85`: turning head and AC should be clearly calmer. Look for smears behind the AC's arms, enemies
+   and shots, on the ground while boosting, and at the picture's sides on a fast turn. If it smears: `steady 0.7`, `far 200`.
+6. The best of them together. Read the GPU ms per eye, and check that pairs and layers a second did not drop.
+7. Once, for a minute in a mission: `depth probe`, without `skiplists`; keep the log.
