@@ -89,6 +89,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   smaller render, through AMD's own signed FidelityFX DLL beside the mod (swappable, never built in). Offline on
   an RX 9070 XT, AMD's driver gave both eyes FSR 4; wiring it into each eye's render comes with native
   stereo (#32).
+- 🧪 **Room scale (built, not yet in the game's camera):** lean, crouch and look around inside the AC's head;
+  walk away from its centre and the AC walks after you on the left stick (your own stick always wins), then
+  stops under you; recentre puts you back at its eyes. Genkō's room-scale rules, scaled to an AC; off unless
+  `rubiconvr_roomscale.txt` is next to the game (docs/ROOM-SCALE.md) (#?).
 - ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
   data only, never the game's code; every address is checked by its signature at start, and a feature whose
   address moved after a game update switches off cleanly instead of crashing (#31).

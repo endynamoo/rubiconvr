@@ -18,6 +18,7 @@
 #include "render/NsReplay.h"
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
+#include "roomscale/RoomScaleLive.h"
 #include "xr/XrScreen.h"
 
 namespace {
@@ -89,6 +90,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);
+    // M3: room scale, only with rubiconvr_roomscale.txt next to the game's exe (roomscale/RoomScaleLive.h):
+    // the head's place inside the AC, and the AC walking after the player through the left stick.
+    rv::roomscale::Start();
     return 0;
 }
 

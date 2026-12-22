@@ -311,6 +311,16 @@ target_include_directories(fsr_dispatch_selftest PRIVATE third_party/fidelityfx/
 target_compile_definitions(fsr_dispatch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
 # --- end FSR per eye --------------------------------------------------------------------------
+# --- Room scale -------------------------------------------------------------------------------
+# M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, armed only
+# by rubiconvr_roomscale.txt next to the game. Pure parts: roomscale/RoomScale.h (the room, the follow,
+# the settings) and RoomScaleInput.h (the stick merge), both in room_scale_selftest.
+target_sources(rubiconvr PRIVATE
+    src/roomscale/RoomScaleLive.cpp
+    src/roomscale/RoomScaleInput.cpp
+)
+rv_selftest(room_scale_selftest)
+# --- end Room scale ---------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
