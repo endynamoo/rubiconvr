@@ -242,8 +242,9 @@ public:
         count = n;
         top = t;
     }
-    // The hand was lost for a moment, or jumped: nothing of its motion counts, but the last swing stays open for its cut.
+    // The hand was lost for a moment, or jumped: nothing of its motion counts. But the sword's last swing stays open for its cut.
     void Lose(float dt, const Config& c, bool last) {
+        if (!last) return Reset();
         const float rest = in_ && told_ ? Rest(c, last) : rest_, since = since_;
         Reset();
         rest_ = std::max(0.0f, rest - dt);
