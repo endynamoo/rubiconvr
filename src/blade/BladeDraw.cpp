@@ -23,6 +23,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/NewestBox.h"
+#include "effect/SwordEffect.h"
 #include "reload/MagDraw.h"
 #include "render/CamWrite.h"
 #include "render/ListMirror.h"
@@ -139,7 +140,7 @@ bool Prepare(const reload::view::EyeShot& e, Pass& pass) {
         if (any && seen.lateBlade) Count(g_lateBlade);
     }
     Count(g_frames);
-    if (!any) return false;
+    if (!any || effect::Shows()) return false;  // the game's own is held out: never two swords
     if (!ready) {
         Count(g_notReady);
         return false;

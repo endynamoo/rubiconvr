@@ -33,8 +33,11 @@ inline constexpr float Strength(Weight w) { return w == Weight::Light ? 0.8f : w
 // and the new one lands in it, so those two are the other arm's. A dry fire has no magazine in a hand: call the
 // sound with the weapon's own arm.
 inline Arm HeardAt(Event e, Arm magazineHand) {
-    return e == Event::OldOut || e == Event::Seated ? Other(magazineHand) : magazineHand;
+    return e == Event::OldOut || e == Event::Seated || e == Event::Perfect ? Other(magazineHand) : magazineHand;
 }
+
+// A magazine slammed in is heard and felt as Perfect.
+inline Event HeardAs(const Flow& f) { return f.event == Event::Seated && f.perfect ? Event::Perfect : f.event; }
 
 // ---- The patterns ------------------------------------------------------------------------------------------------
 
@@ -64,6 +67,9 @@ inline constexpr Pulse kPullWeapon[] = {{340, 40, 0.60f, 0}};
 inline constexpr Pulse kLetGo[] = {{0, 15, 0.35f, 0}, {30, 90, 0.18f, 0}};
 inline constexpr Pulse kSeatHand[] = {{0, 75, 1.00f, 60}, {86, 25, 0.50f, 0}};
 inline constexpr Pulse kSeatWeapon[] = {{0, 80, 1.00f, 60}, {86, 30, 0.60f, 0}, {265, 50, 0.90f, 0}};
+// The slam: harder and longer than a seating, then the ring of it, in both hands.
+inline constexpr Pulse kSlamHand[] = {{0, 110, 1.00f, 50}, {118, 40, 0.85f, 0}, {200, 150, 0.45f, 70}, {360, 160, 0.20f, 60}};
+inline constexpr Pulse kSlamWeapon[] = {{0, 110, 1.00f, 50}, {118, 60, 1.00f, 0}, {195, 45, 0.85f, 0}, {260, 180, 0.40f, 70}};
 inline constexpr Pulse kDrop[] = {{0, 15, 0.30f, 0}};
 inline constexpr Pulse kDry[] = {{0, 25, 0.60f, 0}};
 template <int N>
@@ -81,6 +87,7 @@ inline Feel FeelOf(Event e) {
         case Event::MagnetOn: return {Of(kPull), Of(kPullWeapon)};
         case Event::MagnetOff: return {Of(kLetGo), {}};
         case Event::Seated: return {Of(kSeatHand), Of(kSeatWeapon)};
+        case Event::Perfect: return {Of(kSlamHand), Of(kSlamWeapon)};
         case Event::Dropped: return {Of(kDrop), {}};
         case Event::DryFire: return {{}, Of(kDry)};
         default: return {};

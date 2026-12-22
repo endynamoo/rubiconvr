@@ -56,6 +56,7 @@ stereo::SeqBox<Stamped> g_flowBox;  // one writer: the arms' thread
 using AmmoPart = bool (*)(Arm, Ammo*);
 using WellPart = bool (*)(Arm, const Carrier&, Place*);
 using EventPart = void (*)(const Flow&, const Ammo*);
+using EjectPart = bool (*)(Arm);
 
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_on{false};
@@ -63,6 +64,7 @@ std::atomic<bool> g_forget{false};  // the AC was out of play since the last ste
 std::atomic<AmmoPart> g_ammo{nullptr};
 std::atomic<WellPart> g_well{nullptr};
 std::atomic<EventPart> g_event{nullptr};
+std::atomic<EjectPart> g_ejects{nullptr};
 
 // The settings, and what the line a second says: ours and the arms' thread's, held for a copy only.
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -74,6 +76,8 @@ struct Second {
     float nearHip[kArms] = {1e6f, 1e6f};
     bool tracked[kArms] = {}, rest[kArms] = {};
     float nearWell = 1e6f;
+    bool flick = false;
+    float roll[kArms] = {};  // degrees, the hardest (`eject flick`)
     Stage stage = Stage::Idle;
     Arm hand = Arm::Left;
     Ammo ammo[kArms];
@@ -93,7 +97,12 @@ uint32_t g_usedGen = 0;
 double g_last = -1;
 bool g_trigger[kArms] = {};
 double g_magnetAt = 0, g_missAt = -1e9;
+double g_noEjectAt = -1e9;
 uint32_t g_seq = 0;
+uint32_t g_pairs[kArms] = {};  // carry::Pairs, as last seen
+ForGrips g_forGrips;           // ... and what they get back
+Config g_words;
+uint64_t g_forGripsMs = 0;
 
 vrik::HandGoal g_goal[kArms];  // the player's own, before any pull
 struct Pulled {
@@ -124,8 +133,9 @@ Pose3 Fist(V3 grip, const vrik::HandGoal& g) {
 
 // The event's sound and what each hand feels of it (ReloadFeel.h).
 void Perform(const Flow& f, const Ammo& a, double now) {
-    reloadsound::Play(f.event, f.event == Event::OldOut || f.event == Event::Seated || f.event == Event::DryFire ? f.eventWeapon : f.hand, a);
-    const Feel feel = FeelOf(f.event);
+    const Event heard = HeardAs(f);
+    reloadsound::Play(heard, f.event == Event::OldOut || f.event == Event::Seated || f.event == Event::DryFire ? f.eventWeapon : f.hand, a);
+    const Feel feel = FeelOf(heard);
     const Weight w = WeightOf(a);
     const bool ends = f.event == Event::MagnetOff || f.event == Event::Seated || f.event == Event::Dropped;
     g_felt[static_cast<int>(f.hand)].Start(feel.magazine, w, now, ends);
@@ -143,22 +153,41 @@ void Tell(const Output& out, const Ammo& a, const Config& c, double now) {
     const float hip = out.hipCm[static_cast<int>(f.hand)];
     switch (f.event) {
         case Event::Grabbed:
+            if (f.own) {
+                Log("reload: QUICK: the %s arm's weapon itself is at a hip (%.0f cm) with grip and thumb held: loading it (%d of %d in it, %d in "
+                    "reserve)", weapon, hip, a.inMagazine, a.magazineSize, a.reserve);
+                break;
+            }
             Log("reload: the %s hand took a magazine %.0f cm from a hip (%s) for the %s arm's weapon: %d of %d in it, %d in reserve",
-                hand, hip, out.arrived ? "it came there with the thumb down" : "a new touch", weapon, a.inMagazine, a.magazineSize,
-                a.reserve);
+                hand, hip, out.paired ? "thumb and grip" : out.arrived ? "it came there with the thumb down" : "a new touch", weapon,
+                a.inMagazine, a.magazineSize, a.reserve);
             break;
         case Event::NothingLeft:
             Log("reload: the %s hand at the hip (%.0f cm): nothing left in reserve for the %s arm's weapon", hand, hip, weapon);
             break;
-        case Event::OldOut: Log("reload: the %s arm's old magazine is out (%d left in it)", weapon, a.inMagazine); break;
+        case Event::OldOut:
+            if (f.thrown)
+                Log("reload: the %s arm's magazine is THROWN OUT, %d of %d still in it: the gun rolled %.0f deg in a flick", weapon,
+                    a.inMagazine, a.magazineSize, out.roll[static_cast<int>(f.eventWeapon)]);
+            else Log("reload: the %s arm's old magazine is out (%d left in it)", weapon, a.inMagazine);
+            break;
         case Event::MagnetOn:
             g_magnetAt = now;
             Log("reload: the magnet has the %s hand's magazine, %.0f cm from the %s well's line", hand, std::max(out.wellCm, 0.0f), weapon);
             break;
         case Event::MagnetOff: Log("reload: carried away from the %s well: the magnet let go", weapon); break;
         case Event::Seated:
-            Log("reload: SEATED in the %s arm's weapon, %.2f s after the magnet took it (it had %d of %d)", weapon, now - g_magnetAt,
-                a.inMagazine, a.magazineSize);
+            if (f.own) Log("reload: SEATED in the %s arm's weapon: the quick reload, no bonus", weapon);
+            else if (f.perfect)
+                Log("reload: SEATED in the %s arm's weapon, PERFECT: slammed in at %.0f cm/s along the well's line (%.0f in all), %.2f s after "
+                    "the magnet took it: %d round(s) over its %d%s", weapon, out.pushCm, out.moveCm, now - g_magnetAt, f.bonus, a.magazineSize,
+                    f.bonus ? ", out of the reserve" : ": the reserve has none to spare, or this weapon takes one at a time");
+            else {
+                char need[48] = "";
+                if (c.slam > 0) std::snprintf(need, sizeof(need), "; %.0f along it is a perfect one", c.slam);
+                Log("reload: SEATED in the %s arm's weapon, %.2f s after the magnet took it: the hand pushed at %.0f cm/s at most along the well's "
+                    "line, %.0f in all%s", weapon, now - g_magnetAt, out.pushCm, out.moveCm, need);
+            }
             break;
         case Event::Dropped: Log("reload: the %s hand's magazine is dropped, nothing lost", hand); break;
         case Event::DryFire:
@@ -180,6 +209,7 @@ void Count(const Input& in, const Output& out) {
         s.ammo[i] = in.ammo[i];
         s.well[i] = in.well[i].ok;
         s.withhold[i] = out.flow.withhold[i];
+        s.roll[i] = std::max(s.roll[i], out.roll[i]);
     }
     if (out.wellCm >= 0) s.nearWell = std::min(s.nearWell, out.wellCm);
     s.stage = out.flow.stage;
@@ -227,6 +257,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
         in.mode = Mode::Paused;
     }
     const Pose3 carrier{ac.pos, ac.turn};
+    in.turn = ac.turn;
 
     stereo::HeadSnapshot head;
     if (xrstereo::ReadPose(&head) && head.valid) g_body.Step(head.head, dt);
@@ -235,9 +266,13 @@ void Step(double nowSec, const vrik::SolveReport& r) {
     for (const vrik::ArmReport& a : r.arm)
         if (a.scale > 0.1f) in.scale = a.scale;
 
+    uint32_t pairs[kArms];
+    carry::Pairs(pairs);  // counted a moment ago, in this same camera write
     for (int i = 0; i < kArms; ++i) {
         const vrik::ArmReport& a = r.arm[i];
         HandIn& h = in.hand[i];
+        h.pair = pairs[i] != g_pairs[i];
+        g_pairs[i] = pairs[i];
         h.rest = controls && touch.rest[i];
         g_trigger[i] = controls && touch.trigger[i] > (g_trigger[i] ? padmap::kReleaseAt : padmap::kPressAt);
         h.trigger = g_trigger[i];
@@ -253,20 +288,24 @@ void Step(double nowSec, const vrik::SolveReport& r) {
     const bool carried = carry::Latest(&held);
     const AmmoPart ammoPart = g_ammo.load(std::memory_order_acquire);
     const WellPart wellPart = g_well.load(std::memory_order_acquire);
+    const EjectPart ejectPart = g_ejects.load(std::memory_order_acquire);
+    Ammo real[kArms];
     for (int i = 0; i < kArms; ++i) {
         const Arm arm = static_cast<Arm>(i);
+        if (!ammoPart || !ammoPart(arm, &real[i])) real[i].ok = false;
+        in.ejects[i] = c.sim || (ejectPart && ejectPart(arm));
         if (c.sim) {
             // The energy blade's trigger fires nothing: no made-up magazine runs empty under it, or it would go dead.
             const bool blade = blade::input::Withheld(i, static_cast<uint32_t>(GetTickCount64()));
             if (in.mode == Mode::Play) g_sim[i].Step(g_trigger[i] && !blade, dt, c);
-            in.ammo[i] = g_sim[i].Now();
+            in.ammo[i] = g_sim[i].Practice(real[i], c);
             if (in.hand[i].tracked) {
                 // Under the fist, going up into it, as a pistol's is.
                 const Pose3 fist = PoseOf(in.hand[i].world);
                 in.well[i] = At(fist.pos - vrik::Rot(fist.turn, V3{0, 0, kSimWellDown * in.scale / 100}), fist.turn);
             }
         } else {
-            if (!ammoPart || !ammoPart(arm, &in.ammo[i])) in.ammo[i].ok = false;
+            in.ammo[i] = real[i];
             if (!placed || !wellPart || !wellPart(arm, ac, &in.well[i])) in.well[i].ok = false;
         }
         if (carried && !carry::Ready(held, i)) in.ammo[i].ok = false;  // in its holster (carry/): it takes no magazine
@@ -274,6 +313,10 @@ void Step(double nowSec, const vrik::SolveReport& r) {
 
     const Output out = g_flow.Step(in, c);
     const Flow& f = out.flow;
+    g_forGrips = g_flow.Grips(c);
+    if (in.mode == Mode::Away) g_forGrips.on = false;
+    g_words = c;
+    g_forGripsMs = ms;
 
     // The arm's goal for the next solve, in the AC's own space, so the AC's speed is not in it.
     g_pulled.on = f.pull > 0 && f.pullTo.ok;
@@ -295,8 +338,9 @@ void Step(double nowSec, const vrik::SolveReport& r) {
             const Ammo& a = in.ammo[static_cast<int>(f.eventWeapon)];
             Tell(out, a, c, nowSec);
             Perform(f, a, nowSec);
-            if (const EventPart part = g_event.load(std::memory_order_acquire)) part(f, in.ammo);
-            if (c.sim && f.event == Event::Seated) g_sim[static_cast<int>(f.eventWeapon)].Seated();
+            if (const EventPart part = g_event.load(std::memory_order_acquire)) part(f, real);
+            if (c.sim && f.event == Event::Seated) g_sim[static_cast<int>(f.eventWeapon)].Seated(f.bonus);
+            if (c.sim && f.thrown) g_sim[static_cast<int>(f.eventWeapon)].Eject();
         }
     }
     for (int i = 0; i < kArms; ++i) {
@@ -312,8 +356,12 @@ void Step(double nowSec, const vrik::SolveReport& r) {
             g_missAt = nowSec;
             Log("reload: the %s thumb came down %.0f cm from a hip, %.0f ahead of it (within %.0f and at most %.0f ahead takes): %s",
                 Side(out.missHand), cm, in.hand[i].body.z, c.zone, c.front, MissText(out.miss));
-            if (out.miss == Miss::NotAtHip) Buzz(i, 0.3f, 40, 0, c);  // Genkō's near miss
+            if (out.miss == Miss::NotAtHip || out.miss == Miss::StillIn) Buzz(i, 0.3f, 40, 0, c);  // Genkō's near miss
         }
+    }
+    if (out.noEject && nowSec - g_noEjectAt > 5) {
+        g_noEjectAt = nowSec;
+        Log("reload: a gun was flicked, but its magazine stays in: that needs `hold on` (or `sim`)");
     }
 
     const uint32_t tick = static_cast<uint32_t>(ms);
@@ -393,9 +441,10 @@ const char* StageText(Stage s) {
 
 void OnceASecond() {
     AcquireSRWLockExclusive(&g_lock);
-    const Second s = g_second;
+    Second s = g_second;
     g_second = Second{};
     const bool log = g_cfg.log;
+    s.flick = g_cfg.flick > 0;
     ReleaseSRWLockExclusive(&g_lock);
     if (!s.steps) {
         if (!g_waitingLogged && camwrite::AcEyesOn()) {
@@ -415,12 +464,14 @@ void OnceASecond() {
         else std::snprintf(gun[i], sizeof(gun[i]), "%d/%d +%d%s%s", a.inMagazine, a.magazineSize, a.reserve, s.well[i] ? "" : ", no well",
                            s.withhold[i] ? ", trigger withheld" : "");
     }
+    char roll[64] = "";
+    if (s.flick) std::snprintf(roll, sizeof(roll), ", hardest roll L %.0f, R %.0f deg", s.roll[0], s.roll[1]);
     char well[48] = "";
     if (s.nearWell < 1e5f) std::snprintf(well, sizeof(well), ", nearest %.0f cm from the well's line", s.nearWell);
     const uint32_t withheld = triggerhold::Withheld();
-    Log("reload: %s%s%s; nearest to a hip L %s, R %s; weapons L %s, R %s; %u steps%s, scale %.2f, %u dry reads withheld",
+    Log("reload: %s%s%s; nearest to a hip L %s, R %s; weapons L %s, R %s; %u steps%s, scale %.2f, %u dry reads withheld%s",
         StageText(s.stage), s.stage == Stage::Idle ? "" : Side(s.hand), well, hand[0], hand[1], gun[0], gun[1], s.steps,
-        s.paused ? " (some paused)" : "", s.scale, withheld - g_saidWithheld);
+        s.paused ? " (some paused)" : "", s.scale, withheld - g_saidWithheld, roll);
     g_saidWithheld = withheld;
 }
 
@@ -449,6 +500,7 @@ void Use(const Parts& parts) {
     g_ammo.store(parts.ammo, std::memory_order_release);
     g_well.store(parts.well, std::memory_order_release);
     g_event.store(parts.event, std::memory_order_release);
+    g_ejects.store(parts.ejects, std::memory_order_release);
 }
 
 bool LatestFlow(Flow* out) {
@@ -459,6 +511,13 @@ bool LatestFlow(Flow* out) {
 }
 
 namespace hands {
+
+bool Grips(ForGrips* out, Config* words) {
+    if (!g_on.load(std::memory_order_acquire) || !g_forGrips.on || GetTickCount64() - g_forGripsMs > kFlowMs) return false;
+    *out = g_forGrips;
+    *words = g_words;
+    return true;
+}
 
 void PullGoal(int side, vrik::HandGoal* goal) {
     if (!g_on.load(std::memory_order_acquire) || side < 0 || side >= kArms) return;

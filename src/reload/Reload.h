@@ -27,8 +27,11 @@ struct Parts {
     bool (*ammo)(Arm arm, Ammo* out) = nullptr;
     // From `ac`, not from a place read at another moment: at 85 m/s a frame is 0.7 m.
     bool (*well)(Arm arm, const Carrier& ac, Place* out) = nullptr;
-    // Every event once (Flow holds only the newest), with both weapons as they were.
+    // Every event once (Flow holds only the newest), with both weapons as the GAME has them (never `sim`'s made-up rounds;
+    // not ok: not read).
     void (*event)(const Flow& flow, const Ammo ammo[kArms]) = nullptr;
+    // Whether somebody takes a magazine out of this arm's weapon when an OldOut says so (Flow::thrown).
+    bool (*ejects)(Arm arm) = nullptr;
 };
 void Use(const Parts& parts);
 
@@ -39,6 +42,12 @@ bool LatestFlow(Flow* out);
 void Start();
 
 namespace hands {
+struct ForGrips;
+struct Config;
+// What the holsters must know of the reload before they take a grip (carry/Carry.cpp, ReloadFlow.h), as of the last step,
+// and this part's words. The arms' thread only. False: the reload is off, or has not stepped for a quarter of a second.
+bool Grips(ForGrips* out, Config* words);
+
 // The arms' two calls (body/Vrik.cpp, VrikFrame.h), on their thread under their lock.
 void PullGoal(int side, vrik::HandGoal* goal);              // the hand's goal, before the arm is solved for it
 void AfterArms(double nowSec, const vrik::SolveReport& r);  // both arms solved

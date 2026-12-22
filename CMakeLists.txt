@@ -374,6 +374,10 @@ rv_selftest(body_lock_selftest)
 # pause, the view and the sticks under Target Assist. Pure parts: body/LockOn.h, body/BodyLock.h's lock state, and the
 # left stick in the player's frame (input/StickFrame.h).
 rv_selftest(lock_on_selftest)
+# The assault boost steered with the head, up and down (docs/BOOST-STEER.md), behind rubiconvr_boost_steer.txt. Pure parts:
+# body/BoostSteer.h (the words, is it an assault boost, the loop) and input/PitchInject.h (the stick handed to the hooks).
+target_sources(rubiconvr PRIVATE src/body/BoostSteerLive.cpp)
+rv_selftest(boost_steer_selftest)
 rv_selftest(field_scan_selftest)
 # M3, the VRIK body, first build (docs/VRIK-V1-BUILD.md): the AC's arms follow the controllers by writing the
 # arm's bones into the AC's own pose, behind rubiconvr_vrik.txt (probe | test raise | arms on), with the counts
@@ -587,6 +591,14 @@ rv_selftest(blade_draw_selftest SOURCES src/blade/BladePass.cpp src/common/Log.c
 target_compile_definitions(blade_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(blade_draw_selftest PRIVATE d3d12 dxgi)
 # --- end Blade picture ------------------------------------------------------------------------
+# --- The slash along the real cut (docs/SWORD-SLASH.md) ---------------------------------------
+# Behind rubiconvr_sword_slash.txt (src/slash/SwordSlash.h). Pure parts: the cut (SlashPlane.h), where a slash is and for how
+# long (SlashStory.h), the words (SlashConfig.h). sword_slash_selftest also draws on WARP; --png <folder> writes pictures.
+target_sources(rubiconvr PRIVATE src/slash/SlashPass.cpp src/slash/SwordSlash.cpp)
+rv_selftest(sword_slash_selftest SOURCES src/slash/SlashPass.cpp src/common/Log.cpp)
+target_compile_definitions(sword_slash_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(sword_slash_selftest PRIVATE d3d12 dxgi)
+# --- end The slash along the real cut ---------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,

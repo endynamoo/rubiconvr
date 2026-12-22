@@ -16,6 +16,8 @@ namespace rv::reload::hands {
 
 inline constexpr const wchar_t* kFile = L"rubiconvr_reload.txt";
 
+inline constexpr float kFlick = 60;  // degrees: `eject flick` without a number
+
 struct Config {
     bool on = false;
     // Where a magazine is taken: at either hip, or anywhere.
@@ -23,20 +25,25 @@ struct Config {
     float height = 175;              // the player's, for how far the hips are under the eyes
     float hipOut = 20, hipBack = 5;  // each hip from the neck: sideways, behind it
     float hipDown = 0;               // the hips under the neck; 0: from `height` (HipDown)
-    float zone = 26;                 // this near the hip takes
-    float front = 10;                // no further ahead of the body than this
+    float zone = 45;                 // this near the hip takes
+    float front = 30;                // no further ahead of the body than this
     float keep = 6;                  // past both by this the hand has left
     // The thumb, seconds.
     float touch = 0.05f;             // a new touch counts after this
     float early = 1.0f;              // a touch this fresh still counts when the hand gets to the hip
     float lift = 0.17f;              // the thumb was off at least this long before a new touch
     float grace = 0.25f;             // the thumb may read off this long and still hold the magazine
-    float arrive = 0.5f;             // a RESTING thumb takes one when the hand arrives and the weapon has this share or less; <0: never
+    bool arrive = true;              // a RESTING thumb takes one as the hand arrives
     float arriveTime = 0.12f;
+    // The grip with it (carry/CarryFlow.h decides whose squeeze it is), seconds.
+    float pair = 0.3f;               // thumb and grip this far apart, in either order, are one press
+    float after = 0.5f;              // a hand that just had a magazine stows nothing for this long
+    // The quick reload: the weapon itself at a hip, grip and thumb held. No bonus.
+    float quick = 0.3f;              // s for its magazine to go in; 0: no quick reload
     // The magazine in the hand, from the grip: up out of the fist, ahead.
     float holdUp = 8, holdAhead = 3;
     // The magnet.
-    float reach = 20;                // from the well's line
+    float reach = 35;                // from the well's line
     float span = 15;                 // how long that line is, before the well
     float leave = 8;                 // past the reach by this lets go
     float angle = 180;               // degrees: the magazine's most turn from the well's line (180: any)
@@ -45,6 +52,12 @@ struct Config {
     float back = 0.2f;               // s for the hand to be the player's again
     bool arm = true;                 // the AC's hand goes along (off: only the magazine)
     float turn = 0;                  // degrees that hand turns with it, at most (it holds a gun: 0 keeps the gun's line)
+    // The perfect reload.
+    float slam = 120;                // cm/s along the well's line, toward it, or more: slammed in; 0: never
+    float slamWait = 0.25f;          // s the magnet leaves a hand that still moves the time for it
+    float bonus = 0.15f;             // rounds over the magazine's size, a share of it, from the reserve
+    // A part-used magazine thrown out on purpose: the gun rolled sharply about its barrel by this much; 0: no way to.
+    float flick = 0;
     // The rest.
     bool withhold = true;            // an empty weapon's trigger does not reach the game
     bool keepWalk = false;           // the walk goes on as it was while the left thumb is off the stick
@@ -109,6 +122,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"reach", &c.reach, 2, 100},         {"span", &c.span, 0, 100},        {"leave", &c.leave, 0, 100},
         {"angle", &c.angle, 0, 180},         {"lock", &c.lock, 0, 2},          {"pull_in", &c.pullIn, 0, 500},
         {"back", &c.back, 0, 3},             {"turn", &c.turn, 0, 180},        {"haptics", &c.haptics, 0, 2},    {"sim_rate", &c.simRate, 0.1f, 100},
+        {"pair", &c.pair, 0, 1},             {"after", &c.after, 0, 3},        {"slam_wait", &c.slamWait, 0, 2},
     };
     struct Switch {
         const char* word;
@@ -151,9 +165,22 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "reload" && (arg == "on" || arg == "off")) c.on = arg == "on";
         else if (key == "zone" && (arg == "hip" || arg == "any")) c.anywhere = arg == "any";
         else if (key == "zone") add(&r.errors, at + "zone takes hip or any");
-        else if (key == "arrive" && arg == "off") c.arrive = -1;
-        else if (key == "arrive" && num && v >= 0 && v <= 1) c.arrive = v;
-        else if (key == "arrive") add(&r.errors, at + "arrive takes off, or a share of the magazine from 0 to 1");
+        else if (key == "arrive" && (arg == "on" || arg == "off")) c.arrive = arg == "on";
+        else if (key == "arrive" && num && v >= 0 && v <= 1) c.arrive = true;  // once a share of the magazine
+        else if (key == "arrive") add(&r.errors, at + "arrive takes on or off");
+        else if (key == "quick" && (arg == "on" || arg == "off")) c.quick = arg == "on" ? Config{}.quick : 0;
+        else if (key == "quick" && num && v >= 0.05f && v <= 3) c.quick = v;
+        else if (key == "quick") add(&r.errors, at + "quick takes on, off, or seconds from 0.05 to 3");
+        else if (key == "slam" && (arg == "on" || arg == "off")) c.slam = arg == "on" ? Config{}.slam : 0;
+        else if (key == "slam" && num && v >= 20 && v <= 1000) c.slam = v;
+        else if (key == "slam") add(&r.errors, at + "slam takes on, off, or cm/s from 20 to 1000");
+        else if (key == "bonus" && arg == "off") c.bonus = 0;
+        else if (key == "bonus" && num && v >= 0 && v <= 0.5f) c.bonus = v;
+        else if (key == "bonus") add(&r.errors, at + "bonus takes off, or a share of the magazine from 0 to 0.5");
+        else if (key == "eject" && arg == "off") c.flick = 0;
+        else if (key == "eject" && arg == "flick") c.flick = kFlick;
+        else if (key == "eject" && w.size() == 3 && w[1] == "flick" && detail::Number(w[2], &v) && v >= 20 && v <= 150) c.flick = v;
+        else if (key == "eject") add(&r.errors, at + "eject takes off, or flick with degrees from 20 to 150");
         else if (key == "hip" && w.size() == 4 && detail::Number(w[1], &v) && detail::Number(w[2], &u) && detail::Number(w[3], &t) &&
                  v >= 0 && v <= 60 && u >= 0 && u <= 120 && std::fabs(t) <= 50) {
             c.hipOut = v;
@@ -176,18 +203,21 @@ inline ConfigParse ParseConfig(std::string_view text) {
         r.notes = "off";
         return r;
     }
-    char s[1024], arrive[48];
-    std::snprintf(arrive, sizeof(arrive), "a resting thumb at %.0f %% or less", c.arrive * 100);
+    char s[1024], more[400], quick[96] = "no quick reload", slam[96] = "no perfect reload", eject[80] = "only an empty one";
+    if (c.quick > 0) std::snprintf(quick, sizeof(quick), "a weapon brought to a hip with both is loaded in %g s", c.quick);
+    if (c.slam > 0) std::snprintf(slam, sizeof(slam), "slammed in at %g cm/s or more: %.0f %% more rounds", c.slam, c.bonus * 100);
+    if (c.flick > 0) std::snprintf(eject, sizeof(eject), "an empty one, or a gun rolled %g deg in a flick", c.flick);
+    std::snprintf(more, sizeof(more), "; thumb and grip within %g s are one press, %s; %s; thrown out: %s", c.pair, quick, slam, eject);
     std::snprintf(s, sizeof(s),
                   "on; magazines %s (%s), within %g cm, at most %g ahead, height %g (hips %.0f under the neck, %g out, %g back); in the "
                   "hand %g up %g ahead; magnet %g cm round %g cm of the well's line, let go %g past it, any turn to %g deg, on in "
                   "%g s, in at %g cm/s, back in %g s, the arm %s; dry trigger %s; walk %s; haptics %g%s",
-                  c.anywhere ? "ANYWHERE" : "at the hips", c.arrive < 0 || c.anywhere ? "a new touch only" : arrive, c.zone, c.front,
+                  c.anywhere ? "ANYWHERE" : "at the hips", !c.arrive || c.anywhere ? "a new touch only" : "a resting thumb too as the hand comes", c.zone, c.front,
                   c.height, HipDown(c), c.hipOut, c.hipBack, c.holdUp, c.holdAhead, c.reach, c.span, c.leave, c.angle, c.lock,
                   c.pullIn, c.back, c.arm ? "goes along" : "stays", c.withhold ? "withheld" : "passed on",
                   c.keepWalk ? "kept while the left hand reloads" : "stops with the thumb", c.haptics,
                   c.sim ? "; SIM: made-up magazines and wells" : "");
-    r.notes = s;
+    r.notes = std::string(s) + more;
     if (c.sim) {
         std::snprintf(s, sizeof(s), " (%d rounds, %d in reserve, %g a second)", c.simRounds, c.simReserve, c.simRate);
         r.notes += s;
