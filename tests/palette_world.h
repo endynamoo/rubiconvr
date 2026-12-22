@@ -316,6 +316,10 @@ void Hold(bool on) { g_held.store(on ? 1 : 0); }
 
 
 std::wstring g_file;
+// The words file lies next to the program: of the tests that write it one runs at a time.
+void OneAtATime() {
+    WaitForSingleObject(CreateMutexW(nullptr, FALSE, L"Local\\rubiconvr_palette_selftests"), 600000);  // the process's end lets it go
+}
 void Words(const char* text) {
     HANDLE f = CreateFileW(g_file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     DWORD wrote = 0;

@@ -295,6 +295,7 @@ int main(int argc, char** argv) {
     g_file = path;
     g_file.resize(g_file.find_last_of(L"\\/") + 1);
     g_file += rv::palette::kFile;
+    OneAtATime();
     DeleteFileW(g_file.c_str());
     timeBeginPeriod(1);
 
@@ -429,7 +430,8 @@ int main(int argc, char** argv) {
     game.Run(200);
     Check(right == 0 && wrong == 0 && Logged("the VRIK body gives no arms") > 0, "arms with a VRIK body that gives none (no controller): said, and nothing written");
     g_haveAnswer = true;
-    game.Run(40);
+    // The player's body comes on after a run of whole frames, and some seconds after the last change.
+    for (int i = 0; i < 40 && LastLogged("palette: ARMS:").find("body is ON") == std::string::npos; ++i) game.Run(60);
     right = close = wrong = untouched = others = 0, worst = 0;
     game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(), {"left arm"}); };
     game.Run(300);
