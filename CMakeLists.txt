@@ -219,10 +219,13 @@ rv_selftest(panel_follow_selftest)
 # xr/XrBindings.h). dxguid: the DirectInput GUIDs for the probe's own keyboard device.
 target_sources(rubiconvr PRIVATE
     src/xr/XrInput.cpp
+    src/xr/HandTrackLive.cpp
     src/input/InputHooks.cpp
 )
 target_link_libraries(rubiconvr PRIVATE dxguid)
 rv_selftest(pad_map_selftest)
+# A controller the headset does not see is held where it was (xr/HandTrack.h).
+rv_selftest(hand_track_selftest)
 rv_selftest(input_route_selftest)
 # --- end VR controls --------------------------------------------------------------------------
 

@@ -19,7 +19,9 @@
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
 #include "roomscale/RoomScaleInput.h"
+#include "xr/HandTrackLive.h"
 #include "xr/XrBindings.h"
+#include "xr/XrStereo.h"
 
 namespace rv::xrinput {
 namespace {
@@ -159,11 +161,12 @@ XrSpace MakePoseSpace(XrSession session, xb::Act act, int hand, const char* what
     return XR_NULL_HANDLE;
 }
 
-bool LocatePose(XrSpace space, XrSpace base, XrTime time, stereo::Pose* out) {
+bool LocatePose(XrSpace space, XrSpace base, XrTime time, stereo::Pose* out, XrSpaceLocationFlags* flags = nullptr) {
     if (space == XR_NULL_HANDLE) return false;
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
     constexpr XrSpaceLocationFlags kBoth = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     if (XR_FAILED(xrLocateSpace(space, base, time, &loc)) || (loc.locationFlags & kBoth) != kBoth) return false;
+    if (flags) *flags = loc.locationFlags;
     out->p = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
     out->q = {loc.pose.orientation.x, loc.pose.orientation.y, loc.pose.orientation.z, loc.pose.orientation.w};
     return true;
@@ -360,10 +363,49 @@ void LocateHands(XrSpace base, XrTime time) {
     stereo::HandsSnapshot snap;
     snap.displayTime = time;
     snap.tickMs = GetTickCount64();
+    // A controller no camera sees is held where it was (xr/HandTrack.h).
+    static stereo::HandTrack hold[2];
+    static int64_t before = 0;
+    static uint64_t toldAt[2] = {};
+    static bool sureLogged[2] = {};
+    handtrack::Start();
+    const stereo::HandTrackConfig words = handtrack::Words();
+    const float dt = before ? static_cast<float>(static_cast<double>(time - before) * 1e-9) : 0.0f;
+    before = time;
+    stereo::HeadSnapshot head;
+    const bool haveHead = xrstereo::ReadPose(&head) && head.valid;
+    handtrack::Row row;
+    row.tickMs = snap.tickMs;
+    row.timeNs = time;
+    row.head = head.head;
     for (int hand = 0; hand < 2; ++hand) {
-        if (!LocatePose(g_handSpace[hand], base, time, &snap.grip[hand])) continue;
+        XrSpaceLocationFlags flags = 0;
+        if (!LocatePose(g_handSpace[hand], base, time, &snap.grip[hand], &flags)) {
+            hold[hand].Step(false, false, {}, dt, words, nullptr, nullptr);
+            continue;
+        }
         snap.valid[hand] = 1;
         snap.aimValid[hand] = LocatePose(g_aimSpace[hand], base, time, &snap.aim[hand]) ? 1u : 0u;
+        const bool seen = (flags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) != 0;
+        snap.tracked[hand] = seen ? 1u : 0u;
+        snap.raw[hand] = snap.grip[hand].p;
+        row.flags[hand] = static_cast<uint32_t>(flags);
+        row.raw[hand] = snap.grip[hand];
+        row.aim[hand] = snap.aim[hand];
+        // Without the head there is nothing to hold it by.
+        const stereo::HandTrack::Lost lost =
+            hold[hand].Step(true, seen || !haveHead, head.head.p, dt, words, &snap.grip[hand], snap.aimValid[hand] ? &snap.aim[hand] : nullptr);
+        row.used[hand] = snap.grip[hand].p;
+        if (hold[hand].Sure() && !sureLogged[hand]) {
+            sureLogged[hand] = true;
+            Log("hands: the runtime says when the %s controller is seen", hand == 0 ? "left" : "right");
+        }
+        if (lost.told && snap.tickMs - toldAt[hand] > 500) {
+            toldAt[hand] = snap.tickMs;
+            Log("hands: the %s controller was out of the cameras' sight for %.2f s: held; the headset's guess had gone up to %.0f cm from there, the hand came "
+                "back %.0f cm from it",
+                hand == 0 ? "left" : "right", lost.seconds, lost.guessCm, lost.realCm);
+        }
         if (!g_handsLogged[hand]) {
             g_handsLogged[hand] = true;
             // The angle between the two is the runtime's own choice for the controller: the offset to look at when a gun
@@ -378,6 +420,7 @@ void LocateHands(XrSpace base, XrTime time) {
         }
     }
     g_handsBox.Write(snap);
+    handtrack::Trace(row);
 }
 
 void WantHands(bool want) { g_wantHands.store(want, std::memory_order_relaxed); }
