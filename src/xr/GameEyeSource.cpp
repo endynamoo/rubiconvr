@@ -291,7 +291,25 @@ void SetSameFramePairs(bool on) { g_sameFrame.store(on, std::memory_order_releas
 
 namespace {
 std::atomic<uint64_t> g_stillMs{0};
+std::atomic<uint64_t> g_cameraLost{0};  // when; 0: not lost
+std::atomic<bool> g_cameraEver{false};
+std::atomic<uint32_t> g_playHoldMs{PairHold::kPlayMs};
 }
+void NoteCamera(bool ours) {
+    if (ours) {
+        g_cameraLost.store(0, std::memory_order_relaxed);
+        g_cameraEver.store(true, std::memory_order_release);
+    } else if (!g_cameraLost.load(std::memory_order_relaxed)) {
+        g_cameraLost.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+}
+bool CameraLostMs(uint64_t* ms) {
+    const uint64_t at = g_cameraLost.load(std::memory_order_relaxed);
+    *ms = at ? GetTickCount64() - at : 0;
+    return g_cameraEver.load(std::memory_order_acquire);
+}
+void SetPlayHoldMs(uint32_t ms) { g_playHoldMs.store(ms, std::memory_order_relaxed); }
+uint32_t PlayHoldMs() { return g_playHoldMs.load(std::memory_order_relaxed); }
 void NoteSceneStill() { g_stillMs.store(GetTickCount64(), std::memory_order_relaxed); }
 bool SceneStill() {
     const uint64_t at = g_stillMs.load(std::memory_order_relaxed);

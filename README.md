@@ -85,6 +85,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
   ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
 **2026-12-22, day two**
+- 🧪 **Slow stretches keep both eyes (untested in the headset):** when a fight got slow, the mod took it for a loading
+  screen and dropped to the flat screen for seconds, and it sometimes held the game up for a tenth of a second itself.
+  Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
+  a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
+  it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
 - 🧪 **The arms written into the picture itself, against the flicker (untested in the headset):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before

@@ -34,6 +34,7 @@
 #include "nstereo/EyeDiff.h"
 #include "nstereo/EyePatch.h"
 #include "nstereo/EyeScan.h"
+#include "nstereo/LoadWatch.h"
 #include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
 #include "nstereo/BoundPlaces.h"
@@ -64,7 +65,8 @@ constexpr size_t kMaxAllCbvs = 200000;
 constexpr uint64_t kRootCbvBytes = 2048;  // a root CBV's size is not known: the mission's camera block is 2 KB (run10)
 constexpr int kMaxJobs = 3;
 constexpr DWORD kFenceWaitMs = 2000;      // the worker never leaves the queue waiting longer
-constexpr double kHoldMostMs = 100.0;     // a held signal older than this is released (the game may wait on it)
+constexpr double kHoldMostMs = 100.0;     // `stallwatch off`: a held signal older than this is released, whatever happens
+constexpr double kHoldLongMs = 250.0;     // with it (StallWatch.h sees the game waiting): the game goes on submitting
 
 std::atomic<bool> g_armed{false};
 std::atomic<bool> g_replayOn{false}, g_eyesOn{false}, g_patchPos{true};
@@ -149,7 +151,11 @@ std::vector<Range> g_frameCbvs;
 bool g_frameNoMirror = false;
 bool g_frameTooMany = false;
 std::atomic<bool> g_frameUnsafe{false};  // a signal the game could see before this frame's replay
-nstereo::FrameSafety g_safety;           // the Present thread's
+nstereo::FrameSafety g_safety;           // the Present thread's (`replay`, and `loadrule old`)
+nstereo::LoadWatch g_load;               // the Present thread's: is the game loading (`eyes`)
+std::atomic<bool> g_loadOld{false}, g_stallOn{true};  // `loadrule old`, `stallwatch off` (docs/DROPOUTS.md)
+std::atomic<bool> g_holdOn{true};        // our camera is in the frames: the game's signals are held for the replay
+std::atomic<uint64_t> g_copyLists{0};    // lists on copy queues since the last Present
 int64_t g_lastPresentQpc = 0;
 std::atomic<bool> g_removed{false};      // the device was removed: off for the run
 
@@ -203,7 +209,8 @@ struct FenceRec {
     std::atomic<bool> gpuWaited{false}, cpuWatched{false};  // ever (the log)
     std::atomic<uint64_t> lastWaitMs{0}, lastCpuMs{0};      // GetTickCount64 when last seen (the policy)
     std::atomic<int> heldNow{0};                            // its signals held at this moment
-    std::atomic<uint32_t> lastPollThread{0};                // who read it last while one was held
+    std::atomic<uint64_t> issued{0};                        // the last value let through to it
+    nstereo::StallWatch::Spin spin;                         // the game reading it again and again
     std::atomic<uint64_t> sigPresent{0}, sigOther{0}, waits{0}, polls{0}, events{0}, held{0}, passed{0}, unsafe{0};
     std::atomic<void*> waitQueue{nullptr}, signalQueue{nullptr};
     uint64_t logged[8] = {};  // the counters at the last log (the worker's)
@@ -244,8 +251,10 @@ size_t FlushHeld(HoldBusy busy, bool early) {
             if (watched) g_frameUnsafe.store(true, std::memory_order_release);
         }
         for (const Held& h : out) {
+            FenceRec* r = FenceOf(h.fence);
+            r->issued.store(h.value, std::memory_order_release);
             call(h.queue, h.fence, h.value);
-            FenceOf(h.fence)->heldNow.fetch_sub(1, std::memory_order_acq_rel);
+            r->heldNow.fetch_sub(1, std::memory_order_acq_rel);
             h.fence->Release();
             h.queue->Release();
         }
@@ -926,6 +935,17 @@ void RunJob(const Job& job, HANDLE event) {
     if (guardNote.judged && guardNote.result.mixed) NoteStrays(job, plan.diag, &strays);
     if (patchRan && !scratch.fellBack && !job.wide.empty() && ++lookCount % kLookEvery == 0) LookUnbound(job, job.waitC, &look);
     WaitFence(job.waitC, event, &waited2);  // the right eye's lists are done
+    // Three right eyes in 2 s that took the GPU over 100 ms each (run23's GPU hang began so): a 5 s pause.
+    static nstereo::PatchPause pause;
+    if (!paused && !g_loadOld.load(std::memory_order_relaxed) &&
+        GetTickCount64() >= g_quietUntil.load(std::memory_order_relaxed) && pause.Ran(waited2, GetTickCount64()) &&
+        !g_noPause.load(std::memory_order_relaxed)) {
+        g_patchPausedUntil.store(GetTickCount64() + nstereo::PatchPause::kPauseMs);
+        Log("native: PATCHING PAUSED for %.0f s: three right eyes within 2 s took the GPU over %.0f ms each (the right eye "
+            "shows the left's view meanwhile)", static_cast<double>(nstereo::PatchPause::kPauseMs) / 1000.0,
+            nstereo::PatchPause::kGpuMs);
+        LogFlush();
+    }
     {
         const int64_t t0 = Qpc();
         overwritten = RestoreRegions(saved);
@@ -1300,8 +1320,9 @@ void LogSecond() {
     }
     static uint64_t stallsWas = 0, wrongWas = 0;
     Log("native: per second: %llu frames, replayed %llu (%llu with the right eye's constants); skipped: %s; %.1f lists "
-        "and %.1f restoring transitions a replay; game signals held %llu (released late %llu, by a queue's wait %llu, "
-        "as the game waited for one %llu times, for nothing %llu times: quiet %.1f ms in good frames, limit %.1f; %llu on queue-waited AND CPU-watched fences: unsafe)",
+        "and %.1f restoring transitions a replay; game signals held %llu (released late %llu, by another queue's wait or signal %llu, "
+        "as the game waited for one %llu times, %llu of them for nothing: good frames read for %.1f ms, limit %.1f, are quiet "
+        "for %.1f ms, limit %.1f; %llu on queue-waited AND CPU-watched fences: unsafe)",
         static_cast<unsigned long long>(s.frames), static_cast<unsigned long long>(s.ran),
         static_cast<unsigned long long>(s.eyes), skips.empty() ? "none" : skips.c_str(),
         s.ran ? static_cast<double>(s.lists) / static_cast<double>(s.ran) : 0.0,
@@ -1309,6 +1330,7 @@ void LogSecond() {
         static_cast<unsigned long long>(s.held), static_cast<unsigned long long>(s.heldFlushedLate),
         static_cast<unsigned long long>(s.heldFlushedByWait), static_cast<unsigned long long>(g_stall.Stalls() - stallsWas),
         static_cast<unsigned long long>(g_stall.Wrong() - wrongWas), g_stall.LearnedMs(), g_stall.LimitMs(),
+        g_stall.LearnedQuietMs(), g_stall.QuietLimitMs(),
         static_cast<unsigned long long>(s.notHoldable));
     stallsWas = g_stall.Stalls();
     wrongWas = g_stall.Wrong();
@@ -1668,6 +1690,12 @@ void ReadSwitch(bool first) {
             "another frame) is %s%s",
             p.config.guard ? "on" : "OFF", p.config.guard ? "kept from the headset" : "counted only",
             p.config.guardLog ? "; each one is logged (guard log)" : "");
+    g_loadOld.store(there && p.config.loadRuleOld, std::memory_order_release);
+    g_stallOn.store(!there || p.config.stallWatch, std::memory_order_release);
+    stereo::gameeyes::SetPlayHoldMs(static_cast<uint32_t>(p.config.pairHoldMs));
+    if (eyes)
+        Log("native: slow stretches: loadrule %s, stallwatch %s, pairhold %d ms (0: off) (docs/DROPOUTS.md)",
+            p.config.loadRuleOld ? "OLD" : "new", p.config.stallWatch ? "on" : "OFF", p.config.pairHoldMs);
     if (there && (p.config.slowScan || p.config.verifyFast))
         Log("native: scan: slowscan %s (the scan without the prefilter, as before: about 30 ms a frame); verifyfast %s "
             "(every 16th frame both scans run and their plans are compared: a hitch on those frames)",
@@ -1763,26 +1791,33 @@ void CheckDevice() {
     LogFlush();
 }
 
-// The game waited for a held signal: which fence it read, from which thread (the first few, then one a second).
-void LogStall(size_t n, double quiet, double limit) {
-    static uint64_t last = 0, count = 0;
-    const uint64_t now = GetTickCount64();
-    if (!n || (++count > 12 && now - last < 1000)) return;
-    last = now;
-    void* fence = nullptr;
-    uint32_t thread = 0;
-    uint64_t newest = 0;
-    AcquireSRWLockShared(&g_fenceLock);
-    for (const auto& [f, r] : g_fences) {
-        const uint64_t t = r->lastCpuMs.load(std::memory_order_relaxed);
-        if (!r->lastPollThread.load(std::memory_order_relaxed) || t < newest) continue;
-        newest = t;
-        fence = f;
-        thread = r->lastPollThread.load(std::memory_order_relaxed);
-    }
-    ReleaseSRWLockShared(&g_fenceLock);
-    Log("native: the game waits for a held signal (%llu so far): quiet for %.1f ms (limit %.1f, good frames %.1f), thread %u reads "
-        "fence %p: %zu released early", static_cast<unsigned long long>(count), quiet, limit, g_stall.LearnedMs(), thread, fence, n);
+// A wait of the game's for a held signal, past its limit (StallWatch.h Read): the thread that saw it lets the signals
+// go, or asks the worker to.
+struct Ask {
+    std::atomic<FenceRec*> rec{nullptr};
+    std::atomic<void*> fence{nullptr};
+    std::atomic<uint32_t> thread{0};
+};
+Ask g_ask;
+std::atomic<uint32_t> g_workThread{0};  // who submitted to the present queue last (the log)
+
+// No lock of ours is held here; FlushHeld issues with none either (SignalHold.h).
+void EndStall(void* fence, uint32_t thread) {
+    const int64_t now = Qpc();
+    const double waited = g_stall.WaitedMs(now), limit = g_stall.LimitMs();
+    if (!g_stall.Released(now)) return;
+    const size_t n = FlushHeld(HoldBusy::Leave, true);
+    if (!n) return g_stall.NotReleased();
+    // The first few, then one a second.
+    static std::atomic<uint64_t> last{0}, count{0};
+    const uint64_t ms = GetTickCount64(), nth = count.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (nth > 12 && ms - last.load(std::memory_order_relaxed) < 1000) return;
+    last.store(ms, std::memory_order_relaxed);
+    Log("native: the game waits for a held signal (%llu so far): thread %u%s reads fence %p for %.1f ms, which has reached "
+        "all it was sent (limit %.1f, good frames %.1f): %zu released early%s",
+        static_cast<unsigned long long>(nth), thread,
+        thread == g_workThread.load(std::memory_order_relaxed) ? " (the one that submits)" : "", fence, waited, limit,
+        g_stall.LearnedMs(), n, GetCurrentThreadId() == thread ? "" : " by the worker");
 }
 
 DWORD WINAPI Worker(void*) {
@@ -1808,16 +1843,19 @@ DWORD WINAPI Worker(void*) {
             RunJob(job, event);
             g_jobsQueued.fetch_sub(1, std::memory_order_acq_rel);
         }
-        if (g_held.Since() && g_stall.Stalled(Qpc())) {
-            const double quiet = g_stall.QuietMs(Qpc()), limit = g_stall.LimitMs();
-            const size_t n = FlushHeld(HoldBusy::Leave, true);
-            if (n) g_stall.Released(Qpc());
-            LogStall(n, quiet, limit);
-        }
-        if (const int64_t since = g_held.Since(); since && (Ms(Qpc() - since) > kHoldMostMs || exiting::Quiet())) {
-            const size_t n = FlushHeld(HoldBusy::Leave, true);
-            std::lock_guard s(g_statsMutex);
-            g_stats.heldFlushedLate += n;
+        if (FenceRec* r = g_ask.rec.exchange(nullptr, std::memory_order_acq_rel); r && g_stall.Waiting(r->spin, Qpc()))
+            EndStall(g_ask.fence.load(), g_ask.thread.load());
+        if (const int64_t since = g_held.Since()) {
+            const bool watch = g_stallOn.load(std::memory_order_relaxed);
+            const int64_t at = Qpc();
+            const bool quiet = watch && g_stall.TooQuiet(at);
+            if (quiet || Ms(at - since) > (watch ? kHoldLongMs : kHoldMostMs) || exiting::Quiet()) {
+                const bool told = quiet && g_stall.Released(at, true);
+                const size_t n = FlushHeld(HoldBusy::Leave, true);
+                if (told && !n) g_stall.NotReleased();
+                std::lock_guard s(g_statsMutex);
+                g_stats.heldFlushedLate += n;
+            }
         }
         const uint64_t now = GetTickCount64();
         if (now - lastFile >= 250) {
@@ -2161,11 +2199,13 @@ void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists) {
                          : lastType == D3D12_COMMAND_LIST_TYPE_COMPUTE ? 2
                                                                         : 3;
         g_queueLists[slot].fetch_add(n, std::memory_order_relaxed);
+        if (slot == 3) g_copyLists.fetch_add(n, std::memory_order_relaxed);
     }
     if (!g_replayOn.load(std::memory_order_relaxed) || !lists || queue != PresentQueue() || presenthook::InPresent() ||
         exiting::Quiet())
         return;
-    g_stall.Work(Qpc());
+    g_stall.Work(Qpc(), g_held.Since() != 0);
+    g_workThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     std::lock_guard lock(g_frameMutex);
     for (UINT i = 0; i < n; ++i) {
         if (!lists[i]) continue;
@@ -2187,36 +2227,51 @@ bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value) {
     if (!Armed() || !fence || presenthook::InPresent() || fence == g_fence.Get()) return false;
     FenceRec* r = FenceOf(fence);
     r->signalQueue.store(queue, std::memory_order_relaxed);
+    const auto pass = [&] {  // the hook sends it now
+        r->issued.store(value, std::memory_order_release);
+        return false;
+    };
     if (queue != PresentQueue()) {
         r->sigOther.fetch_add(1, std::memory_order_relaxed);
-        return false;
+        // The game uses a fence on more than one queue (its uploads'). An older value of it that we keep goes first: sent
+        // after this one it would set the fence back, and the game would wait for work long done.
+        if (r->heldNow.load(std::memory_order_acquire) > 0) {
+            const size_t n = FlushHeld(HoldBusy::WaitBriefly, true);
+            std::lock_guard s(g_statsMutex);
+            g_stats.heldFlushedByWait += n;
+        }
+        return pass();
     }
     r->sigPresent.fetch_add(1, std::memory_order_relaxed);
-    if (!g_replayOn.load(std::memory_order_relaxed) || !g_signal.load(std::memory_order_acquire)) return false;
+    if (!g_replayOn.load(std::memory_order_relaxed) || !g_signal.load(std::memory_order_acquire)) return pass();
     switch (nstereo::PolicyFor(UseOf(r))) {
         case nstereo::FencePolicy::Pass:  // queues wait on it, the CPU never reads it: GPU sync frees nothing
             r->passed.fetch_add(1, std::memory_order_relaxed);
-            return false;
+            return pass();
         case nstereo::FencePolicy::Unsafe: {  // cannot be held, and the CPU may recycle early
             r->unsafe.fetch_add(1, std::memory_order_relaxed);
             g_frameUnsafe.store(true, std::memory_order_release);
             std::lock_guard s(g_statsMutex);
             ++g_stats.notHoldable;
-            return false;
+            return pass();
         }
         case nstereo::FencePolicy::Hold:
             break;
     }
-    if (exiting::Quiet()) {  // the game is closing: nothing is held, and what was goes first (the values only grow)
+    // The game is closing, or our camera is not in its frames (a menu, a load: no replay comes): nothing is held, and
+    // what was goes first (the values only grow). The first frame with our camera again is unsafe, once.
+    const bool hold = g_holdOn.load(std::memory_order_acquire);
+    if (exiting::Quiet() || !hold) {
         FlushHeld(HoldBusy::Wait, true);
-        return false;
+        if (!hold) g_frameUnsafe.store(true, std::memory_order_release);
+        return pass();
     }
     queue->AddRef();
     fence->AddRef();
     const int64_t now = Qpc();
     r->heldNow.fetch_add(1, std::memory_order_acq_rel);
     g_held.Keep({queue, fence, value}, now);
-    g_stall.Work(now);
+    g_stall.Work(now, true);
     r->held.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard s(g_statsMutex);
     ++g_stats.held;
@@ -2239,22 +2294,42 @@ void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence, bool inSubmit) {
     }
 }
 
-void OnFencePoll(ID3D12Fence* fence, bool event) {
-    if (!Armed() || !fence) return;
+namespace {
+// The record of the fence this thread reads (the hot ones are read 100,000 times a second).
+FenceRec* ReadRec(ID3D12Fence* fence) {
     static thread_local void* lastFence = nullptr;
     static thread_local FenceRec* lastRec = nullptr;
-    FenceRec* r = fence == lastFence ? lastRec : FenceOf(fence);
-    lastFence = fence;
-    lastRec = r;
+    if (fence != lastFence) {
+        lastRec = FenceOf(fence);
+        lastFence = fence;
+    }
+    return lastRec;
+}
+}  // namespace
+
+void OnFencePoll(ID3D12Fence* fence, bool event) {
+    if (!Armed() || !fence) return;
+    FenceRec* r = ReadRec(fence);
     if (!r->cpuWatched.load(std::memory_order_relaxed)) r->cpuWatched.store(true, std::memory_order_release);
     // GetTickCount64 is a memory read; stored only when it moved (the hot fences are read ~1200 times a second).
     const uint64_t now = GetTickCount64();
     if (r->lastCpuMs.load(std::memory_order_relaxed) != now) r->lastCpuMs.store(now, std::memory_order_release);
     (event ? r->events : r->polls).fetch_add(1, std::memory_order_relaxed);
-    if (r->heldNow.load(std::memory_order_acquire) > 0) {
-        r->lastPollThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
-        g_stall.Poll(Qpc());
+}
+
+void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit) {
+    if (!Armed() || !fence) return;
+    FenceRec* r = ReadRec(fence);
+    if (r->heldNow.load(std::memory_order_acquire) <= 0 || !g_stallOn.load(std::memory_order_relaxed)) return;
+    // It has reached every value let through to it: only one we keep can be waited for.
+    if (!g_stall.Read(r->spin, Qpc(), value >= r->issued.load(std::memory_order_acquire))) return;
+    if (!inSubmit && !presenthook::InPresent()) {
+        EndStall(fence, GetCurrentThreadId());
+        return;
     }
+    g_ask.fence.store(fence);
+    g_ask.thread.store(GetCurrentThreadId());
+    g_ask.rec.store(r, std::memory_order_release);
 }
 
 void OnReset(void* list) {
@@ -2419,14 +2494,33 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     }
     const bool unsafe = g_frameUnsafe.exchange(false, std::memory_order_acq_rel);
     const int64_t nowQpc = Qpc();
-    g_stall.Work(nowQpc);
+    g_stall.Work(nowQpc, g_held.Since() != 0);
     g_stall.Frame();
     const double frameMs = g_lastPresentQpc ? Ms(nowQpc - g_lastPresentQpc) : 0.0;
     g_lastPresentQpc = nowQpc;
-    const ReplaySkip safety = g_safety.Judge(frameMs, unsafe, eyes ? 150.0 : nstereo::kLoadingFrameMs);
-    // Frames collapsing while the right eye is patched (run23: 13 presents a second, then a GPU hang): patching
-    // pauses for 30 s at the third slow frame within 2 s; the replay itself goes on (or skips, as loads do).
-    if (eyes && frameMs > 50.0 && !g_noPause.load(std::memory_order_relaxed) &&
+    // The left eye's record: the camera written for the frame this image was drawn from.
+    const stereo::aer::Tag left = camwrite::TagCurrentPresent();
+    const bool camera = left.Usable() && left.native;
+    if (eyes) stereo::gameeyes::NoteCamera(camera);
+    const bool newRule = eyes && !g_loadOld.load(std::memory_order_relaxed);
+    const uint64_t copies = g_copyLists.exchange(0, std::memory_order_relaxed);
+    ReplaySkip safety;
+    if (newRule) {
+        safety = g_load.Judge({frameMs, unsafe, camera, camwrite::AcEyesOn(), lists.size(), copies, GetTickCount64()});
+        static uint64_t saidMs = 0;
+        if (g_load.Began() && camera && GetTickCount64() - saidMs >= 1000) {
+            saidMs = GetTickCount64();
+            Log("native: a load (%s: a %.0f ms frame, %zu lists, %llu on copy queues): no right eye until %d normal frames in "
+                "a row", nstereo::LoadWatch::Name(g_load.Reason()), frameMs, lists.size(), static_cast<unsigned long long>(copies),
+                g_load.Reason() == nstereo::LoadWatch::Why::Slow ? nstereo::kLoadingCooldown : nstereo::LoadWatch::kSettle);
+        }
+    } else {
+        safety = g_safety.Judge(frameMs, unsafe, eyes ? 150.0 : nstereo::kLoadingFrameMs);
+    }
+    // `loadrule old` (new: the worker's PatchPause, by the GPU's time). Frames collapsing while the right eye is patched
+    // (run23: 13 presents a second, then a GPU hang): patching pauses for 30 s at the third slow frame within 2 s; the
+    // replay itself goes on (or skips, as loads do).
+    if (eyes && !newRule && frameMs > 50.0 && !g_noPause.load(std::memory_order_relaxed) &&
         GetTickCount64() >= g_quietUntil.load(std::memory_order_relaxed)) {
         static uint64_t slow[3] = {};
         static int slowAt = 0;
@@ -2449,6 +2543,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     auto finish = [&] {
         if (!queued) listmirror::Drop(lists.data(), lists.size());
         FlushHeld(HoldBusy::Wait, false);  // the game's held signals go after the replay
+        g_holdOn.store(!newRule || g_load.Hold(), std::memory_order_release);
     };
     ReplaySkip skip = ReplaySkip::None;
     if (!replay) skip = ReplaySkip::Off;
@@ -2460,10 +2555,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     else if (!queue || !backbuffer || !EnsureGpu(queue)) skip = ReplaySkip::Off;
     const int li = g_nextList;
     if (skip == ReplaySkip::None && g_fence->GetCompletedValue() < g_listDone[li]) skip = ReplaySkip::Busy;
-    // The left eye's record: the camera written for the frame this image was drawn from.
-    const stereo::aer::Tag left = camwrite::TagCurrentPresent();
-    const bool eyesNow = eyes && skip == ReplaySkip::None && left.Usable() && left.native;
-    if (eyes && skip == ReplaySkip::None && !eyesNow) {
+    const bool eyesNow = eyes && skip == ReplaySkip::None && camera;
+    if (eyes && !camera && (skip == ReplaySkip::None || skip == ReplaySkip::NoCamera)) {
         std::lock_guard lock(g_statsMutex);
         ++g_stats.noNativeTag;
     }

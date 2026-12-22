@@ -308,6 +308,9 @@ rv_selftest(cam_guard_selftest)
 rv_selftest(signal_hold_selftest)
 # The game waiting on the CPU for a held signal (src/nstereo/StallWatch.h): told in a few ms, learned from good frames.
 rv_selftest(stall_watch_selftest)
+# Slow stretches (docs/DROPOUTS.md): the load rule (src/nstereo/LoadWatch.h), what the headset shows without a new pair
+# (src/xr/PairHold.h), and what holding the signals costs a slow game; the runs' timing played through.
+rv_selftest(dropout_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 # --- AC eyes ---------------------------------------------------------------------------------
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found

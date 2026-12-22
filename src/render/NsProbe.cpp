@@ -687,6 +687,8 @@ void STDMETHODCALLTYPE HkCopyRanges(ID3D12Device* self, UINT nDst, const D3D12_C
     }
 }
 
+thread_local int t_inSubmit = 0;  // this thread is inside the runtime's ExecuteCommandLists
+
 using PFN_FenceValue = UINT64(STDMETHODCALLTYPE*)(ID3D12Fence*);
 using PFN_FenceEvent = HRESULT(STDMETHODCALLTYPE*)(ID3D12Fence*, UINT64, HANDLE);
 Hook<PFN_FenceValue> g_hFenceValue;
@@ -696,7 +698,9 @@ Hook<PFN_FenceEvent> g_hFenceEvent;
 UINT64 STDMETHODCALLTYPE HkFenceValue(ID3D12Fence* self) {
     const auto call = Orig(g_hFenceValue);
     nsreplay::OnFencePoll(self, false);
-    return call(self);
+    const UINT64 value = call(self);
+    nsreplay::OnFenceRead(self, value, t_inSubmit > 0);
+    return value;
 }
 
 HRESULT STDMETHODCALLTYPE HkFenceEvent(ID3D12Fence* self, UINT64 value, HANDLE event) {
@@ -928,7 +932,6 @@ HRESULT STDMETHODCALLTYPE HkPlaced2(ID3D12Device10* self, ID3D12Heap* heap, UINT
 
 // ---- Queue detours ------------------------------------------------------------------------------------------
 
-thread_local int t_inSubmit = 0;  // this thread is inside the runtime's ExecuteCommandLists
 
 void STDMETHODCALLTYPE HkEcl(ID3D12CommandQueue* self, UINT n, ID3D12CommandList* const* lists) {
     const auto call = Orig(g_hEcl);

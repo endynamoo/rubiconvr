@@ -1322,3 +1322,7 @@ times 1.5 plus 1 ms, 3 to 25 ms), and a held fence still being read. Then the si
 right eye. The per-second line counts them ("as the game waited for one N times, for nothing N times"); each of the first
 is logged with the fence and the thread. If a heavy scene shows them every frame, the wait is part of the game's frame
 there (an upload ring that is full?) and needs its own answer.
+
+### 8x. Slow play is not a load (2026-12-22)
+
+The slow-frame rule of 8i, the 30 s patch pause and the stall watch of 8w are replaced: `docs/DROPOUTS.md`.
