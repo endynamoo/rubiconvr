@@ -4,7 +4,9 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
-**Status: M0, the skeleton: the mod builds and logs; nothing in the game yet.** Nothing to download
+**Status: the game loads in VR.** M1 works: the launcher starts the game offline with the mod loaded, and
+the game plays on a big screen in front of you in the headset, at the headset's own rate (tested on a Quest 3
+over Virtual Desktop, 2026-12-21). Next: native stereo (both eyes, from the AC's head). Nothing to download
 yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## What it will be
