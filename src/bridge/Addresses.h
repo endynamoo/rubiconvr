@@ -54,6 +54,7 @@ enum class Addr : uint8_t {
     CSRemo,             // [guess] the cutscene manager's instance pointer (.data)
     CSRemoManSteps,     // CSRemoMan's step table (.data)
     HkaSkeletonVtable,  // Havok's hkaSkeleton (RTTI)
+    ChrCamVtable,       // the player's camera rig, ChrCam (AC-PLACE-CAMRIG.md 1)
     Count
 };
 inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
@@ -77,6 +78,7 @@ inline constexpr uint32_t kCSMenuMan = 0x4E155E0;
 inline constexpr uint32_t kCSRemo = 0x4E17A80;
 inline constexpr uint32_t kCSRemoManSteps = 0x4E17FD0;
 inline constexpr uint32_t kHkaSkeletonVtable = 0x3DD5F00;
+inline constexpr uint32_t kChrCamVtable = 0x37C7470;
 }  // namespace rva1900
 
 // A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast

@@ -268,6 +268,10 @@ rv_selftest(body_find_selftest)
 # Where the AC is, found by watching it move with the chase camera (body/BodyPlace.h).
 rv_selftest(body_place_selftest)
 rv_selftest(ac_eyes_selftest)
+# The AC's place as the chase camera reads it (body/CamRig.h, docs/AC-PLACE-CAMRIG.md; the probe behind
+# rubiconvr_place_camrig.txt, read-only).
+target_sources(rubiconvr PRIVATE src/body/CamRig.cpp)
+rv_selftest(cam_rig_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------

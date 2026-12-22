@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "body/AcEyes.h"
+#include "body/CamRig.h"
 #include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -61,6 +62,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3, the AC's eyes: the body probe, only with rubiconvr_body_probe.txt next to the game's exe
     // (body/AcEyes.h; read-only). Without it, the finder starts when the head file asks for `anchor ac`.
     rv::acEyes::Start();
+    // The AC's place as the chase camera reads it, only with rubiconvr_place_camrig.txt next to the
+    // game's exe (body/CamRig.h; read-only).
+    rv::acplace::CamRig::Start();
     // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
     rv::nsprobe::Start();
