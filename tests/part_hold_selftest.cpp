@@ -89,13 +89,17 @@ void TestWords() {
     Check(p.config.test && !p.config.testNow && p.config.testBone == -1 && p.errors.empty(), "words: parts test");
     p = ParseConfig("Parts TEST now bone 7 0.4 # the cover\n");
     Check(p.config.test && p.config.testNow && p.config.testBone == 7 && std::fabs(p.config.testUp - 0.4f) < 1e-6f, "words: parts test now bone 7 0.4");
+    p = ParseConfig("parts test now bone 0 0.4 hide 5\n");
+    Check(p.config.testNow && p.config.testBone == 0 && p.config.testHide == 5 && p.errors.empty(), "words: parts test now bone 0 0.4 hide 5");
+    p = ParseConfig("parts test hide 5\n");
+    Check(p.config.test && p.config.testBone == -1 && p.config.testHide == 5 && p.errors.empty(), "words: parts test hide 5");
     p = ParseConfig("parts test bone 7 0.4\nparts test off\n");
     Check(!p.config.test && p.errors.empty(), "words: parts test off");
     bool all = true;
     for (const char* bad : {"parts test bone 7", "parts test bone 64 1", "parts test bone x 1", "parts test bone 3 9", "parts test 7", "parts hide away",
-                            "parts write 3"})
+                            "parts write 3", "parts test hide", "parts test hide 64", "parts test hide 3 4", "parts test hide 3 bone 2 1"})
         all &= !ParseConfig(bad).config.test && !ParseConfig(bad).errors.empty();
-    Check(all, "words: seven wrong ones are named and do nothing");
+    Check(all, "words: eleven wrong ones are named and do nothing");
     p = ParseConfig("parts off\nparts test\n");
     Check(!p.config.on && !p.config.test, "words: parts off beats the trial");
     Check(!ParseConfig("off\n").config.on, "words: the whole feature's off is ours too");
@@ -570,6 +574,7 @@ void TestTrial() {
         l.See(gun, ModelOf(local), {0, 1, 0}, {1, 0, 0});
     }
     Check(l.bone == Cover && Near(l.open, CoverOpen(), 0.02f), "trial: the bone the reload lifts most is the cover, at its highest");
+    Check(l.fell == Magazine, "trial: ... and the magazine is what fell out");
     Check(l.metres > 0.35f && l.metres < 0.9f, "trial: ... and by how much");
     Lifted still;
     for (int i = 0; i < 100; ++i) still.See(gun, gun.home, {0, 1, 0}, {1, 0, 0});
@@ -588,14 +593,35 @@ void TestTrial() {
     g.Rest();
     Qs up = g.arm.TheGun().home[Cover];
     up.t.y += 0.4f;
-    g.plan = TrialPlan(g.arm.TheGun(), 10020100, Cover, up);
+    g.plan = TrialPlan(g.arm.TheGun(), 10020100, Cover, up, -1);
     g.in.want = Hold(1);
     for (int i = 0; i < 200; ++i) {
         if (i % 8 == 0) g.Animate();
         g.Step();
     }
     Check(g.plan.ok && g.Shows(Cover, up) && g.Shows(Magazine, TheGun().home[Magazine]), "trial: `bone N UP` holds that bone up, and nothing else");
-    Check(!TrialPlan(g.arm.TheGun(), 1, kBones, up).ok && !TrialPlan(g.arm.TheGun(), 1, -1, up).ok, "trial: a bone the gun has not: no trial");
+    Check(!TrialPlan(g.arm.TheGun(), 1, kBones, up, -1).ok && !TrialPlan(g.arm.TheGun(), 1, -1, up, kBones).ok &&
+              !TrialPlan(g.arm.TheGun(), 1, -1, up, -1).ok,
+          "trial: a bone the gun has not: no trial");
+    // The whole gun lifted by its root, and its magazine hidden.
+    Game all;
+    all.Rest();
+    Qs root = all.arm.TheGun().home[Root];
+    root.t.y += 0.4f;
+    all.plan = TrialPlan(all.arm.TheGun(), 10020100, Root, root, Magazine);
+    all.in.want = Hold(1, true);
+    for (int i = 0; i < 200; ++i) {
+        if (i % 8 == 0) all.Animate();
+        all.Step();
+    }
+    const std::vector<Qs> rest = ModelOf(HomeLocal());
+    bool lifted = true;
+    for (int i : {Root, Body, Cover, Handle, Half, Twin, Bolt}) lifted &= Near(all.Bone(kModelAt, i).t, rest[i].t + V3{0, 0.4f, 0}, 2e-3f);
+    Check(lifted && std::fabs(all.Bone(kModelAt, Round).s.x - kGone) < 1e-3f,
+          "trial: `bone 0 0.4 hide N`: the whole gun goes up, its magazine is out of sight");
+    all.in.want = {};
+    for (int i = 0; i < 200; ++i) all.Step();
+    Check(all.IsHome(), "trial: and it all comes home");
 }
 
 }  // namespace

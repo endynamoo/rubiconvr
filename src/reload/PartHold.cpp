@@ -57,8 +57,8 @@ ArmState g_arm[kArms];
 struct TrialState {
     Trial trial;
     Lifted watching;                // the reload that runs
-    int bone = -1;                  // learned from a whole one, and
-    Qs open;                        // ... where it stood then
+    int bone = -1, fell = -1;       // learned from a whole one: what went up, what fell out, and
+    Qs open;                        // ... where the first stood at its highest
     float metres = 0;
     uint32_t weapon = 0;
     bool wasEmpty = false, reloads = false, due = false;
@@ -107,7 +107,8 @@ void PollFile() {
     ConfigParse p;
     if (has) p = ParseConfig(text);
     g_cfg = p.config;
-    if (was.test != g_cfg.test || was.testNow != g_cfg.testNow || was.testBone != g_cfg.testBone || was.testUp != g_cfg.testUp)
+    if (was.test != g_cfg.test || was.testNow != g_cfg.testNow || was.testBone != g_cfg.testBone ||
+        was.testHide != g_cfg.testHide || was.testUp != g_cfg.testUp)
         g_trial = TrialState{};
     if (!has) {
         Log("parts: hold: %ls is gone: every part of the guns is the game's", kFile);
@@ -143,9 +144,12 @@ void WatchReload(ArmState& s, bool empty) {
             t.bone = t.watching.bone;
             t.open = t.watching.open;
             t.metres = t.watching.metres;
+            t.fell = t.watching.fell;
             t.due = true;  // shown at once, not only at the next empty magazine
-            Log("parts: test: the game's reload lifts bone %d '%s' (on '%s') most, %.2f m: held up now, and at every empty magazine", t.bone,
-                BoneName(s.gun, t.bone), BoneName(s.gun, s.parts.TheGun().parents[static_cast<size_t>(t.bone)]), t.metres);
+            Log("parts: test: the game's reload lifts bone %d '%s' (on '%s') most, %.2f m, and bone %d '%s' falls out: tried now, and at every "
+                "empty magazine",
+                t.bone, BoneName(s.gun, t.bone), BoneName(s.gun, s.parts.TheGun().parents[static_cast<size_t>(t.bone)]), t.metres, t.fell,
+                t.fell < 0 ? "none" : BoneName(s.gun, t.fell));
         } else {
             Log("parts: test: no bone of this gun was seen to go up in that reload%s: write `parts test bone N UP`",
                 s.parts.RestSeen() ? "" : " (how it stands at rest was not seen: leave it loaded and still for three seconds first)");
@@ -166,10 +170,12 @@ bool TrialWant(ArmState& s, double now, bool play, Want* want) {
         t.weapon = s.gun.weapon;
     }
     const bool empty = s.ammo.ok && s.ammo.weapon == s.gun.weapon && ByHand(s.ammo.feed) && s.ammo.inMagazine == 0;
-    if (g_cfg.testBone < 0) WatchReload(s, empty);
+    const bool told = g_cfg.testBone >= 0 || g_cfg.testHide >= 0;
+    if (!told) WatchReload(s, empty);
     const Gun& gun = s.parts.TheGun();
-    const int bone = g_cfg.testBone >= 0 ? g_cfg.testBone : t.bone;
-    const bool can = bone >= 0 && static_cast<size_t>(bone) < gun.home.size();
+    const int bones = static_cast<int>(gun.home.size()), bone = told ? g_cfg.testBone : t.bone;
+    int hide = told ? g_cfg.testHide : t.fell;
+    const bool can = bone < bones && hide < bones && (bone >= 0 || hide >= 0);
     const bool start = can && (g_cfg.testNow || t.due || (empty && !t.wasEmpty));
     t.wasEmpty = empty;
     const bool ran = t.trial.Runs();
@@ -181,22 +187,25 @@ bool TrialWant(ArmState& s, double now, bool play, Want* want) {
             open = gun.home[static_cast<size_t>(bone)];
             open.t = open.t + InModel(gun, {0, 1, 0}) * g_cfg.testUp;
         }
-        WeaponPlan plan = TrialPlan(gun, s.gun.weapon, bone, open);
-        // With a plan the magazine's hiding is tried in the same moment.
+        WeaponPlan plan = TrialPlan(gun, s.gun.weapon, bone, open, hide);
+        // The weapon's own plan knows its magazine better than one reload seen in passing.
         WeaponPlan real;
-        const bool magazine = g_sources.plan && g_sources.plan(Arm::Right, s.gun.weapon, &real) && real.ok && real.magazineBone >= 0 &&
-                              real.magazineBone != bone;
-        if (magazine) {
-            plan.magazineBone = real.magazineBone;
+        if (!told && g_sources.plan && g_sources.plan(Arm::Right, s.gun.weapon, &real) && real.ok && real.magazineBone >= 0 &&
+            real.magazineBone != bone) {
+            plan.magazineBone = hide = real.magazineBone;
             plan.magazineIn = real.magazineIn;
             plan.magazineWith = real.magazineWith;
             plan.into = real.into;
         }
         s.plan = plan;
         s.planFor = s.gun.weapon;
-        Log("parts: test: bone %d '%s' of the right gun (%s) is HELD UP now for %.0f s, then let down in %.1f s%s%s. LOOK AT THE GUN", bone,
-            BoneName(s.gun, bone), ModelName(s.gun), Trial::kUp, Trial::kDown,
-            magazine ? "; its magazine is out of sight as long as it is up: " : "", magazine ? BoneName(s.gun, real.magazineBone) : "");
+        char up[160] = "", away[160] = "";
+        if (bone >= 0)
+            std::snprintf(up, sizeof(up), "bone %d '%s' is HELD UP for %.0f s and let down in %.1f s", bone, BoneName(s.gun, bone), Trial::kUp,
+                          Trial::kDown);
+        if (plan.magazineBone >= 0)
+            std::snprintf(away, sizeof(away), "bone %d '%s' is OUT OF SIGHT for %.0f s", hide, BoneName(s.gun, hide), Trial::kUp);
+        Log("parts: test: LOOK AT THE RIGHT GUN (%s): %s%s%s", ModelName(s.gun), up, *up && *away ? "; " : "", away);
     } else if (ran && !t.trial.Runs()) {
         Log("parts: test: over; the gun is the game's again");
     }
@@ -204,7 +213,7 @@ bool TrialWant(ArmState& s, double now, bool play, Want* want) {
         const uint64_t ms = GetTickCount64();
         if (!can && ms >= t.saidAt + kSayWhyMs) {
             t.saidAt = ms;
-            if (g_cfg.testBone >= 0) Log("parts: test: the right gun has %zu bones: no bone %d", gun.home.size(), bone);
+            if (told) Log("parts: test: the right gun has %d bones: no bone %d", bones, std::max(bone, hide));
             else Log("parts: test: waits for one whole reload of the game's own (empty the right magazine)%s",
                      s.parts.RestSeen() ? "" : "; the gun was not seen at rest yet");
         }

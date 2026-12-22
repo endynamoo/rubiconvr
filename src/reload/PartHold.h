@@ -54,17 +54,20 @@ inline constexpr double kRestSeconds = 0.3;   // the gun still for this long: th
 // In rubiconvr_reload.txt, lines that start with `parts` (the other parts read their own from the same lines):
 //   parts off                     no part is held (nor by `parts test`)
 //   parts test                    a trial without hands, right arm: each time the magazine runs empty, the bone that went up
-//                                 furthest in the game's last reload is held up for 3 s, then let down slowly. The first
-//                                 reload is only watched; the trial follows it at once
+//                                 furthest in the game's last reload is held up for 3 s, then let down slowly, and the one
+//                                 that fell is out of sight meanwhile. The first reload is only watched; the trial follows
+//                                 it at once
 //   parts test now                ... over and over, whatever is in the magazine
-//   parts test [now] bone N UP    bone N of the weapon's skeleton, UP metres up (0.02 to 3): nothing to watch first
+//   parts test [now] bone N UP    bone N of the weapon's skeleton, UP metres up (0.02 to 3): nothing to watch first.
+//                                 `parts test now bone 0 0.4` lifts the whole gun: does the picture follow the pose at all?
+//   parts test [now] hide N       bone N out of sight (after `bone N UP`, or alone)
 //   parts hide scale|inside       the gun's own magazine out of sight by size (the default), or pushed into the gun
 //   parts write off               worked out and published, not written into the pose
 
 struct Config {
     bool on = true, write = true, inside = false;
     bool test = false, testNow = false;
-    int testBone = -1;  // -1: the one the game's reload lifts most
+    int testBone = -1, testHide = -1;  // both -1: what the game's reload lifts most, and what falls out of the gun
     float testUp = 0;
 };
 struct ConfigParse {
@@ -106,23 +109,34 @@ inline ConfigParse ParseConfig(const std::string& text) {
             size_t i = 2;
             const bool now = i < w.size() && w[i] == "now";
             if (now) ++i;
-            int bone = -1;
+            int bone = -1, hide = -1;
             float up = 0;
-            bool good = i == w.size();
-            if (i + 3 == w.size() && w[i] == "bone") {
-                char *a = nullptr, *b = nullptr;
-                const long n = std::strtol(w[i + 1].c_str(), &a, 10);
-                up = std::strtof(w[i + 2].c_str(), &b);
-                good = !*a && !*b && n >= 0 && n < kMostBones && std::fabs(up) >= 0.02f && std::fabs(up) <= 3;
-                bone = static_cast<int>(n);
+            bool good = true;
+            auto number = [&](const std::string& s) {
+                char* end = nullptr;
+                const long n = std::strtol(s.c_str(), &end, 10);
+                good &= end != s.c_str() && !*end && n >= 0 && n < kMostBones;
+                return static_cast<int>(n);
+            };
+            if (i + 3 <= w.size() && w[i] == "bone") {
+                char* end = nullptr;
+                bone = number(w[i + 1]);
+                up = std::strtof(w[i + 2].c_str(), &end);
+                good &= !*end && std::fabs(up) >= 0.02f && std::fabs(up) <= 3;
+                i += 3;
             }
-            if (!good) {
-                error("parts test takes now, and bone with its number (0 to 63) and metres up (0.02 to 3)");
+            if (i + 2 <= w.size() && w[i] == "hide") {
+                hide = number(w[i + 1]);
+                i += 2;
+            }
+            if (!good || i != w.size()) {
+                error("parts test takes now, then bone with its number (0 to 63) and metres up (0.02 to 3), then hide with a number");
                 continue;
             }
             c.test = true;
             c.testNow = now;
             c.testBone = bone;
+            c.testHide = hide;
             c.testUp = up;
         }  // any other word is another part's
     }
@@ -136,8 +150,10 @@ inline ConfigParse ParseConfig(const std::string& text) {
     if (c.test) {
         char s[160];
         if (c.testBone >= 0) std::snprintf(s, sizeof(s), "; TEST: bone %d of the right gun held %.2f m up for 3 s", c.testBone, c.testUp);
+        else if (c.testHide >= 0) std::snprintf(s, sizeof(s), "; TEST: the right gun for 3 s");
         else std::snprintf(s, sizeof(s), "; TEST: the part of the right gun that the game's reload lifts most, held up for 3 s");
         r.notes += s;
+        if (c.testHide >= 0) r.notes += " with bone " + std::to_string(c.testHide) + " out of sight";
         r.notes += c.testNow ? ", over and over" : ", each time the magazine runs empty";
     }
     return r;
@@ -756,6 +772,7 @@ public:
             const float own = lift(o), most = std::max({own, lift(o + along * 0.5f), lift(o - along * 0.5f)});
             if (own < -0.3f || vrik::Len(at.t - o) > 1.5f) {
                 dropped_ |= 1ull << i;
+                if (fell < 0 && own < -0.3f) fell = static_cast<int>(i);
                 if (bone == static_cast<int>(i)) bone = -1, metres = 0;
                 continue;
             }
@@ -769,6 +786,7 @@ public:
     int bone = -1;
     float metres = 0;
     Qs open;  // the bone at its highest, model space, with the rest of the gun at home
+    int fell = -1;  // the first that dropped out of the gun: its magazine, most likely
 
 private:
     uint64_t dropped_ = 0;
@@ -797,12 +815,19 @@ private:
     double from_ = -1, until_ = -1e9;
 };
 
-// A plan of one part, for the trial: `bone` from the gun's rest to `open` (model space).
-inline WeaponPlan TrialPlan(const Gun& g, uint32_t weapon, int bone, const Qs& open) {
+// A plan for the trial: `bone` from the gun's rest to `open` (model space), `hide` for a magazine; -1: none.
+inline WeaponPlan TrialPlan(const Gun& g, uint32_t weapon, int bone, const Qs& open, int hide) {
     WeaponPlan p;
-    if (bone < 0 || static_cast<size_t>(bone) >= g.home.size()) return p;
+    const int n = static_cast<int>(g.home.size());
+    if (bone >= n || hide >= n || (bone < 0 && hide < 0)) return p;
     p.ok = true;
     p.weapon = weapon;
+    p.magazineBone = -1;
+    if (hide >= 0 && hide != bone) {
+        p.magazineBone = hide;
+        p.magazineIn = body::Compose(body::FromQs(g.home[static_cast<size_t>(hide)]), g.toWeapon);
+    }
+    if (bone < 0) return p;
     p.parts = 1;
     p.part[0].bone = bone;
     p.part[0].kind = PartKind::Press;
