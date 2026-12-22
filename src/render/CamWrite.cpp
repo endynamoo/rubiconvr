@@ -235,13 +235,20 @@ SRWLOCK g_candLock = SRWLOCK_INIT;
 CameraCandidate g_cand[kCandidates];
 size_t g_candNext = 0, g_candCount = 0;
 
-void AddCandidate(const CamMatrix& m, uint8_t source, size_t slot) {
+void AddCandidate(const CamMatrix& m, uint8_t source, size_t slot, uint64_t frame) {
     const uint8_t bit = static_cast<uint8_t>(1u << (slot & 7));
     AcquireSRWLockExclusive(&g_candLock);
+    for (size_t i = 0; source != 0 && i < g_candCount; ++i) {  // the game's copy of a value of ours is not the game's
+        if (g_cand[i].source == 0 && std::memcmp(g_cand[i].world, m.f, sizeof(m.f)) == 0) {
+            ReleaseSRWLockExclusive(&g_candLock);
+            return;
+        }
+    }
     for (size_t i = 0; i < g_candCount; ++i) {  // the same value again: not a new candidate (its slot is noted)
         CameraCandidate& c = g_cand[(g_candNext + kCandidates - 1 - i) % kCandidates];
         if ((c.source != 0) == (source != 0) && std::memcmp(c.world, m.f, sizeof(c.world)) == 0) {
             c.slots |= bit;
+            c.frame = frame;
             ReleaseSRWLockExclusive(&g_candLock);
             return;
         }
@@ -251,6 +258,7 @@ void AddCandidate(const CamMatrix& m, uint8_t source, size_t slot) {
     std::memcpy(c.world, m.f, sizeof(c.world));
     c.source = source;
     c.slots = bit;
+    c.frame = frame;
     g_candNext = (g_candNext + 1) % kCandidates;
     if (g_candCount < kCandidates) ++g_candCount;
     ReleaseSRWLockExclusive(&g_candLock);
@@ -1098,16 +1106,17 @@ void ApplyLocked(Source src) {
     // candidates and the pacer; last of all (below) the other threads' wake-ups, once per pass with a game write.
     bool anyGame = false;
     const bool candidates = s.stereo && s.st.eyes;
+    const uint64_t candFrame = stereoState >= 0 ? sp.frame : g_presentSeq.load(std::memory_order_acquire);
     for (size_t c = 0; c < kCameraCount; ++c) {
         if (!gameSeen[c]) continue;
         anyGame = true;
         NoteGameWrite(gameSeen[c]);
-        if (candidates) AddCandidate(g_cams[c].base, static_cast<uint8_t>(1 + c), c);
+        if (candidates) AddCandidate(g_cams[c].base, static_cast<uint8_t>(1 + c), c, candFrame);
         g_pacer.OnGameWrite(Ms(gameSeen[c]));
     }
     for (size_t c = 0; c < kCameraCount; ++c) {
         if (!ourDone[c]) continue;
-        if (candidates) AddCandidate(g_cams[c].written, 0, c);
+        if (candidates) AddCandidate(g_cams[c].written, 0, c, candFrame);
         NoteOurWrite(ourDone[c], src, gameSeen[c] ? Ms(ourDone[c] - gameSeen[c]) * 1000.0 : -1.0);
     }
     if (s.stereo && (wroteEye || keptGame)) {

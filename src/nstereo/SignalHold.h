@@ -5,7 +5,7 @@
 // time, and NEVER with the lock held: `issue` calls into Direct3D, which takes its queue's own lock, and Direct3D
 // calls the mod's hooks (a queue's Wait inside ExecuteCommandLists, for the swap chain) with that lock already
 // taken. Run60 (2026-12-22, 11:26:45) hung on exactly that: the worker held this lock and waited for the queue's,
-// the game's render thread held the queue's and waited for this one (docs/NATIVE-STEREO-RESEARCH.md 8v).
+// the game's render thread held the queue's and waited for this one (docs/NATIVE-STEREO-RESEARCH.md 8w).
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>

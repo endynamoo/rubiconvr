@@ -63,6 +63,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   faces. Under Target Assist the mech stays on the enemy, the right stick turns your view without breaking the lock,
   and a flick of it still reaches the game. In the pause menu nothing is pushed any more, and the view is where you
   left it when you resume ([docs/LOCK-ON.md](docs/LOCK-ON.md)) (#?).
+- 🧪 **The camera guard no longer throws away good frames (untested in the headset):** it held back frames "drawn with
+  the game's camera", but nearly all of them were ours: the game copies our camera from slot to slot, and a few
+  left-over views outvoted the 145 other values of a frame. Each one held back made the world stand still for a frame.
+  It now knows which frame every camera value belongs to, counts everything, and names what it finds: this frame's
+  camera, ours of an older or newer frame, or the game's own ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)) (#?).
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right

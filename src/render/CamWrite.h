@@ -64,12 +64,15 @@ stereo::aer::Tag TagPresentBack(int back);
 void RecentreHead(int64_t changeTime);
 
 // Native stereo: the cameras the renderer may have drawn from, newest first: every value the game wrote into
-// a camera slot (source 1 + slot) and every one we wrote (source 0), distinct, the last kCandidates. run18: in
+// a camera slot (source 1 + slot) and every one we wrote (source 0), distinct, the last kCandidates. The game
+// copies slot 3 to slot 1 and slot 1 to slot 0, so most values it "writes" are OURS, copied: those are not noted
+// as the game's (docs/CAMERA-GUARD.md). run18: in
 // the AC test the constants matched none of OUR cameras; which one they match is the question.
 struct CameraCandidate {
     float world[16];   // CSCamera world rows R, U, F, P
     uint8_t source;    // 0: ours (the left eye); 1..4: the game's own value of slot 0..3
     uint8_t slots;     // the slots this very value was written into (ours) or seen in (the game's): bit = slot
+    uint64_t frame;    // the frame it was written in (the Present count, as the write log's records)
 };
 inline constexpr size_t kCandidates = 24;
 size_t CameraCandidates(CameraCandidate* out, size_t max);
