@@ -388,6 +388,12 @@ rv_selftest(reticle_ray_selftest)
 target_sources(rubiconvr PRIVATE src/aim/HandRay.cpp src/xr/XrAimDots.cpp)
 rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
 # --- end Hand rays ---
+# --- The blade's hits (docs/BLADE.md "The hits"): the swept beam against the enemies near and the AP it takes, behind
+# rubiconvr_blade.txt (hits log | on | kill, enemies). Pure parts: blade/BladeSweep.h, HitsConfig.h, HitEngine.h, and the
+# bridge's bridge/TargetObjects.h and TargetWrite.h.
+target_sources(rubiconvr PRIVATE src/blade/BladeHits.cpp)
+rv_selftest(blade_sweep_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end the blade's hits ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

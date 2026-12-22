@@ -47,7 +47,7 @@ addresses, reads and guards. Here features talk only to the bridge, never to raw
 
 ## The registry (1.9.0.0)
 
-All sixteen have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
+All eighteen have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
 (the fast check at their place, and a full scan as for an unknown build: each found exactly once, same
 address).
 
@@ -69,6 +69,8 @@ address).
 | CSChrWeaponModule vtable | `+0x3829510` | vtable | SHOT-AIM 2 (its constructor) |
 | `CSBulletManager` | `+0x4E09A00` | global | SHOT-AIM 3 |
 | CSBulletIns vtable | `+0x37C2DE8` | vtable | SHOT-AIM 3 (its constructor) |
+| CSChrDataModule vtable | `+0x38067B8` | vtable | BLADE, "The hits" (its constructor) |
+| table of sides | `+0x4CB31C0` | table | BLADE, "The hits" |
 
 **How the signatures were made** (our own read of the exe, read-only, the game not run): numpy finds every
 4-byte RIP-relative displacement in the plain `.text` that names the address; of those, the
@@ -119,6 +121,8 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `AimRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrShootModule vtable | no |
 | `ShotRead` | CSChrWeaponModule vtable, CSBulletManager, CSBulletIns vtable | no |
 | `AimWrite` | as `AimRead` | yes (known build only): the four weapon slots' shot matrix and its valid byte ([SHOT-AIM.md](SHOT-AIM.md), the shoulders' [SHOULDER-AIM.md](SHOULDER-AIM.md)) |
+| `TargetRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrDataModule vtable | no |
+| `TargetWrite` | WorldChrMan, PlayerIns vtable, CSChrDataModule vtable, the table of sides (and `TargetRead`) | yes (known build only): an enemy's AP, and at 0 its last attacker and its "is to die" bit ([BLADE.md](BLADE.md)) |
 
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a

@@ -27,6 +27,8 @@ enum class Feature : uint8_t {
     AimRead,       // the player's shoot module: who fires, and the per-slot shot matrix (SHOT-AIM.md)
     ShotRead,      // its weapon slots and the bullets it makes (the aim probe)
     AimWrite,      // writing the arm weapons' shot matrix (hand aim)
+    TargetRead,    // the characters near: side, place, AP (the blade's hits, BLADE.md)
+    TargetWrite,   // taking AP from an enemy (the blade's hits)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -60,6 +62,10 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
     {Feature::ShotRead, "shot read", false, {Addr::WeaponModuleVtable, Addr::BulletManager, Addr::BulletInsVtable}, 3},
     {Feature::AimWrite, "aim write", true,
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::ShootModuleVtable}, 4},
+    {Feature::TargetRead, "target read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::ChrDataVtable}, 4},
+    // With target read, whose addresses it needs too (four fit here).
+    {Feature::TargetWrite, "target write", true, {Addr::WorldChrMan, Addr::PlayerInsVtable, Addr::ChrDataVtable, Addr::TeamTable}, 4},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

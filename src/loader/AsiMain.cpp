@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "aim/ShotAim.h"
+#include "blade/BladeHits.h"
 #include "body/AcEyes.h"
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
@@ -143,6 +144,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.
     rv::shots::Start();
+    // The energy blade's hits (docs/BLADE.md): what the swung blade goes through, and the AP it takes; only while
+    // rubiconvr_blade.txt next to the game's exe says so (blade/BladeHits.h; re-read live). Data through the bridge only.
+    rv::blade::hits::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);
