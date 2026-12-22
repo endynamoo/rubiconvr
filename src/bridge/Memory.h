@@ -128,6 +128,8 @@ public:
     // A 4-aligned word set to `now` only while it still holds `was`, in one step (no thread of the game gets in
     // between); `seen`: what it held. False when it faulted, or the backend cannot.
     virtual bool RawSwap32(uintptr_t, uint32_t /*was*/, uint32_t /*now*/, uint32_t* /*seen*/) { return false; }
+    // The same for two words side by side, 8-aligned.
+    virtual bool RawSwap64(uintptr_t, uint64_t /*was*/, uint64_t /*now*/, uint64_t* /*seen*/) { return false; }
     virtual uint64_t NowMs() = 0;
 };
 
@@ -318,6 +320,16 @@ public:
             v = WriteVerdict::NotMapped;
         }
         if (why) *why = v;
+        if (v != WriteVerdict::Ok) writes_refused_.fetch_add(1, std::memory_order_relaxed);
+        return v == WriteVerdict::Ok;
+    }
+    // Two words side by side that belong together, over both of them or not at all.
+    bool Swap64(uintptr_t a, uint64_t was, uint64_t now, uint64_t* seen) {
+        WriteVerdict v = (a & 7) ? WriteVerdict::NotWritable : CheckWrite(a, 8);
+        if (v == WriteVerdict::Ok && !space_->RawSwap64(a, was, now, seen)) {
+            Forget(a);
+            v = WriteVerdict::NotMapped;
+        }
         if (v != WriteVerdict::Ok) writes_refused_.fetch_add(1, std::memory_order_relaxed);
         return v == WriteVerdict::Ok;
     }

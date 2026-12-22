@@ -1,7 +1,8 @@
 // Holsters at the hips, the hands (src/carry/CarryFlow.h, CarryConfig.h, src/input/HolsterHold.h, docs/HOLSTERS.md): a grip
 // at a hip stows and draws and never reaches the shoulder weapon, whenever the game happens to read the pad; a grip from
 // elsewhere always does and never stows; lost hands and controllers, both hands at once, a menu, a scene, long frames; and
-// a magazine taken by the same hand at the same hip (src/reload/ReloadFlow.h). Run:
+// a magazine taken by the same hand at the same hip (src/reload/ReloadFlow.h, both flows together): thumb and grip in every
+// order, the three moments of run65 that stowed the sword as well, and random play in which no squeeze does two things. Run:
 //   build\bin\carry_flow_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -49,11 +50,13 @@ struct Pilot {
     // The pilot.
     V3 hand[2];
     float grip[2] = {}, trigger[2] = {};
+    bool rest[2] = {};          // the thumb on its rest
     bool tracked[2] = {true, true}, there[2] = {true, true};  // there: the controller answers
     // The XR thread's.
     uint16_t before = 0;
     pm::XPad pad;
     Grip touch[2] = {Grip::Open, Grip::Open};
+    bool felt[2] = {};
     // What the game got.
     pm::XPad got;
     int shoulder[2] = {}, shots[2] = {};  // ms with the shoulder's button down, ms with the arm's trigger pulled
@@ -65,7 +68,8 @@ struct Pilot {
     bool oneByOne = true;
     float jump = 0;             // the most `way` moved a weapon in a step, as a share of the whole way
     std::vector<Why> whys;
-    std::function<void(const Input&)> each;
+    std::function<void(Input&)> each;         // before our step
+    std::function<void(const Input&)> then;   // after it
 
     Pilot() {
         c.on = true;
@@ -98,6 +102,7 @@ struct Pilot {
             if (tracked[i]) in.hand[i].body = hand[i];
             in.hand[i].grip = touch[i];
             in.hand[i].trigger = there[i] && trigger[i] > pm::kPressAt;
+            in.hand[i].rest = felt[i];
         }
         const Weapon was[2] = {out.carry.weapon[0], out.carry.weapon[1]};
         if (each) each(in);
@@ -111,6 +116,7 @@ struct Pilot {
             at.push_back(out.carry);
         }
         if (out.why != Why::None) whys.push_back(out.why);
+        if (then) then(in);
     }
     void Ms() {
         ++g_clock;
@@ -126,6 +132,7 @@ struct Pilot {
             before = pad.buttons;
             for (int i = 0; i < 2; ++i)
                 touch[i] = !there[i] ? Grip::Gone : (pad.buttons & hh::kGripButton[i] ? Grip::Pressed : Grip::Open);
+            for (int i = 0; i < 2; ++i) felt[i] = there[i] && rest[i];
         }
         if (!stopped && --untilGame <= 0) {
             untilGame = gameMs;
@@ -835,86 +842,339 @@ void TurnedBack() {
     Check(p.jump < 0.06f, "... from where it was, without a jump");
 }
 
-// The same hand at the same hip with its thumb and its grip.
-void WithTheReloads() {
-    struct Both : Pilot {
-        rh::ReloadFlow reload;
-        rh::Config rc;
-        bool rest[2] = {};
-        rl::Ammo ammo[2];
-        std::vector<rl::Event> said;
-        uint32_t rseq = 0;
-        rh::Output ro;
-        bool ask = true;  // reload/Reload.cpp: a weapon that is not in its hand is not read
-        Both() {
-            rc.on = true;
+// ---- The same hand at the same hip with its thumb and its grip -------------------------------------------------------
+
+// Both flows, as carry/Carry.cpp and reload/Reload.cpp run them in one camera write: the holsters first, with what the
+// reload said the last time, then the reload with their word.
+struct Both : Pilot {
+    rh::ReloadFlow reload;
+    rh::Config rc;
+    rl::Ammo ammo[2];
+    std::vector<rl::Flow> said;
+    uint32_t rseq = 0, paired[2] = {};
+    rh::Output ro;
+    bool ask = true;  // reload/Reload.cpp: a weapon that is not in its hand is not read
+    // `left`, `right`: rounds of 30.
+    explicit Both(int left = 30, int right = 0) {
+        rc.on = true;
+        Set(0, left);
+        Set(1, right);
+        each = [this](Input& in) {
+            in.reload = reload.Grips(rc);
+            if (in.mode == Mode::Away) in.reload.on = false;
+        };
+        then = [this](const Input& in) {
+            rh::Input r;
+            r.mode = in.mode;
+            r.dt = in.dt;
             for (int i = 0; i < 2; ++i) {
-                ammo[i].ok = true;
-                ammo[i].feed = rl::Feed::Magazine;
-                ammo[i].weapon = 10 + i;
-                ammo[i].magazineSize = 30;
-                ammo[i].inMagazine = 3;
-                ammo[i].reserve = 90;
+                r.hand[i].tracked = in.hand[i].tracked;
+                r.hand[i].body = in.hand[i].body;
+                r.hand[i].rest = in.hand[i].rest;
+                r.hand[i].trigger = in.hand[i].trigger;
+                r.hand[i].pair = out.pairs[i] != paired[i];
+                paired[i] = out.pairs[i];
+                r.hand[i].world = rh::At(in.hand[i].body * (r.scale / 100), vr::AxisAngle({1, 0, 0}, -90 * vr::kRad));
+                r.ammo[i] = ammo[i];
+                // Under the fist, going up into it.
+                r.well[i] = rh::At((in.hand[i].body + V3{0, -8, 0}) * (r.scale / 100), vr::AxisAngle({1, 0, 0}, -90 * vr::kRad));
+                if (ask && !Ready(out.carry, i)) r.ammo[i].ok = false;
             }
-            each = [this](const Input& in) {
-                rh::Input r;
-                r.mode = in.mode;
-                r.dt = in.dt;
-                for (int i = 0; i < 2; ++i) {
-                    r.hand[i].tracked = in.hand[i].tracked;
-                    r.hand[i].body = in.hand[i].body;
-                    r.hand[i].rest = rest[i];
-                    r.hand[i].world = rh::At(in.hand[i].body * (r.scale / 100), {});
-                    r.ammo[i] = ammo[i];
-                    r.well[i] = rh::At((in.hand[i].body + V3{0, 0, -8}) * (r.scale / 100), {});
-                    if (ask && !Ready(out.carry, i)) r.ammo[i].ok = false;
+            ro = reload.Step(r, rc);
+            if (ro.flow.eventSeq != rseq) {
+                rseq = ro.flow.eventSeq;
+                if (ro.flow.event != rl::Event::None) said.push_back(ro.flow);
+                if (ro.flow.event == rl::Event::Seated) {
+                    rl::Ammo& a = ammo[static_cast<int>(ro.flow.eventWeapon)];
+                    const int all = a.inMagazine + a.reserve;
+                    a.inMagazine = std::min(all, a.magazineSize + ro.flow.bonus);
+                    a.reserve = all - a.inMagazine;
                 }
-                ro = reload.Step(r, rc);
-                if (ro.flow.eventSeq != rseq) {
-                    rseq = ro.flow.eventSeq;
-                    if (ro.flow.event != rl::Event::None) said.push_back(ro.flow.event);
-                }
-            };
-            Run(300);
-            said.clear();
-            Clear();
-        }
-        int Took() const {
-            int n = 0;
-            for (rl::Event e : said) n += e == rl::Event::Grabbed;
-            return n;
-        }
-        bool Holds() const { return ro.flow.stage == rl::Stage::InHand; }
-    };
-    // Every order of the two at the hip, against each by itself.
-    int wrong = 0;
-    for (int order = -200; order <= 200; order += 20) {
-        Both b;
-        b.Move(0, b.Hip(0), 300);
-        for (int k = 0; k < 700; ++k) {
-            b.rest[0] = k >= 200;
-            b.grip[0] = k >= 200 + order && k < 400 + order ? 1.0f : 0.0f;
-            b.Ms();
-        }
-        wrong += !(b.At(0, 0) && b.Holds() && b.Took() == 1 && b.Count(Event::Stowed) == 1 && b.shoulder[0] == 0);
+            }
+        };
+        Run(300);
+        Clean();
     }
-    Check(wrong == 0, "a thumb and a grip at the same hip, in any order: the magazine is taken once and the weapon stowed once");
+    void Set(int i, int rounds) {
+        ammo[i] = rl::Ammo{};
+        ammo[i].ok = true;
+        ammo[i].feed = rl::Feed::Magazine;
+        ammo[i].weapon = 10 + i;
+        ammo[i].magazineSize = 30;
+        ammo[i].inMagazine = rounds;
+        ammo[i].reserve = 90;
+    }
+    void Sword(int i) {
+        ammo[i] = rl::Ammo{};
+        ammo[i].ok = true;
+        ammo[i].feed = rl::Feed::Heat;
+        ammo[i].weapon = 20;
+    }
+    void NoHolsters() { c = Config::ForReloads(rc); }
+    void Clean() {
+        said.clear();
+        Clear();
+    }
+    int Of(rl::Event e, int own = -1) const {
+        int n = 0;
+        for (const rl::Flow& f : said) n += f.event == e && (own < 0 || f.own == (own != 0));
+        return n;
+    }
+    int Took() const { return Of(rl::Event::Grabbed, 0); }
+    int Quick() const { return Of(rl::Event::Seated, 1); }
+    bool Carries() const { return ro.flow.stage == rl::Stage::InHand; }
+    // At `at`, both come down, the grip `order` ms after the thumb, and are held for `ms`.
+    void Squeeze(int i, int order, int ms = 700, bool lift = false) {
+        const int thumb = std::max(0, -order), close = std::max(0, order);
+        for (int k = 0; k < std::max(thumb, close) + ms; ++k) {
+            rest[i] = k >= thumb;
+            grip[i] = k >= close ? 1.0f : 0.0f;
+            Ms();
+        }
+        grip[i] = 0;
+        if (lift) rest[i] = false;
+        Run(150);
+    }
+};
+
+void ThumbAndGrip() {
+    // The three moments of run65, 2026-12-22, in which a magazine was taken and the sword went into its holster as well.
+    // When each came down, and where, off the log; the left hand has the sword, the right a rifle of 30.
+    struct Moment {
+        const char* what;
+        int order;  // ms the grip came after the thumb
+        V3 at;
+        int rounds;
+    };
+    const Moment moments[] = {{"13:35:33, the grip 0.24 s before the thumb, the rifle empty", -244, {-20, -46, 16}, 0},
+                              {"13:35:39, both at once, the rifle empty", -1, {-25, -45, 12}, 0},
+                              {"13:35:45, the thumb 0.03 s before the grip, 25 of 30 in the rifle", 25, {-25, -44, 11}, 25}};
+    for (const Moment& m : moments) {
+        for (bool holsters : {true, false}) {
+            int right = 0, runs = 0;
+            for (int headset : {8, 11, 14}) {
+                for (int game : {11, 16, 22, 33, 45}) {
+                    for (int early = 0; early < 3; ++early) {
+                        ++runs;
+                        Both b(30, m.rounds);
+                        b.Sword(0);
+                        if (!holsters) b.NoHolsters();
+                        b.headsetMs = headset;
+                        b.gameMs = game;
+                        b.Move(0, m.at, 300);
+                        b.Run(100 + 7 * early);
+                        b.Clean();
+                        b.Squeeze(0, m.order, 1100);
+                        const int took = b.Took();
+                        const bool still = b.Held(0) && b.Held(1) && b.Count(Event::Stowed) == 0 && b.Count(Event::Drawn) == 0 && b.shoulder[0] == 0;
+                        if (m.rounds > 0) {
+                            right += still && took == 0;
+                            continue;
+                        }
+                        b.Move(0, Pilot::Ahead(1) + V3{0, -8, -8}, 400);
+                        b.Run(400);
+                        right += still && took == 1 && b.Of(rl::Event::Seated) == 1 && b.ammo[1].inMagazine >= 30 && b.Held(0);
+                    }
+                }
+            }
+            const std::string what = std::string("run65, ") + m.what + (holsters ? "" : " (holsters off)") +
+                                     (m.rounds ? ": no magazine while one is in, and the sword stays" : ": the magazine and nothing else, and it goes in");
+            Check(right == runs, what.c_str());
+        }
+    }
+
+    // Every order of the two, 72 to 125 Hz, each hand at each hip.
+    int took = 0, quick = 0, part = 0, off = 0, both = 0, full = 0, runs = 0;
+    for (int order = -240; order <= 400; order += 40) {
+        for (int k = 0; k < 4; ++k) {
+            const int i = k % 2, side = k / 2;
+            auto run = [&](int own, int other, bool holsters) {
+                Both b(i ? other : own, i ? own : other);
+                if (!holsters) b.NoHolsters();
+                b.headsetMs = 8 + (k * 5 + order / 40 + 6) % 7;
+                b.gameMs = 11 + (k * 7 + order / 40 + 6) % 23;
+                b.Move(i, b.Hip(side, {2, 5, 3}), 300);
+                b.Run(60);
+                b.Clean();
+                b.Squeeze(i, order);
+                return b;
+            };
+            auto still = [&](const Both& b) { return b.Held(i) && b.Count(Event::Stowed) == 0 && b.shoulder[i] == 0 && b.oneByOne; };
+            ++runs;
+            Both b = run(30, 0, true);
+            took += still(b) && b.Took() == 1 && b.Quick() == 0 && b.Carries();
+            b = run(30, 0, false);
+            off += still(b) && b.Took() == 1 && b.Carries();
+            b = run(30, 12, true);
+            part += still(b) && b.said.empty() && b.Count(Event::Refused) == 1;
+            b = run(30, 30, true);
+            full += b.At(i, side) && b.Count(Event::Stowed) == 1 && b.said.empty() && b.shoulder[i] == 0;
+            if (order > 240) continue;
+            b = run(0, 30, true);
+            const bool one = still(b) && b.Quick() == 1 && b.Took() == 0 && b.ammo[i].inMagazine == 30;
+            b = run(0, 30, false);
+            quick += one && still(b) && b.Quick() == 1;
+            b = run(0, 0, true);
+            both += still(b) && b.said.size() >= 2 && b.said[0].own && b.said[1].own && b.said[1].event == rl::Event::Seated;
+        }
+    }
+    const int near = runs - 4 * 4;
+    std::printf("      %d orders and hips: %d, %d without holsters, %d part-used, %d full; %d of %d its own, %d both out\n", runs, took, off, part, full, quick, near, both);
+    Check(took == runs, "the other's magazine out, thumb and grip 0.24 s apart either way or more: one magazine, no stow, no missile");
+    Check(off == runs, "... without the holsters' file too");
+    Check(part == runs, "a part-used one still in: no magazine, and no stow either, in any order");
+    Check(full == runs, "both full: the thumb changes nothing, the weapon is stowed");
+    Check(quick == near, "its own magazine out: the weapon is loaded, no stow, no missile, with or without the holsters");
+    Check(both == near, "both out: this hand's own first");
+
+    {
+        // The thumb rests all the time, as thumbs do.
+        int right = 0, all = 0;
+        for (int i = 0; i < 2; ++i) {
+            for (int wait : {0, 100, 500, 1500, 3000}) {
+                ++all;
+                Both b(i ? 30 : 0, i ? 0 : 30);
+                b.rest[i] = true;
+                b.Run(2000);
+                b.Move(i, b.Hip(i, {2, 5, 3}), 300);
+                b.Run(wait);
+                b.Clean();
+                b.Press(i, 400);
+                right += b.Held(i) && b.Quick() == 1 && b.Count(Event::Stowed) == 0 && b.shoulder[i] == 0;
+            }
+        }
+        Check(right == all, "a thumb that rests all along, the hand at the hip for up to 3 s: the grip reloads, it does not stow");
+        int kept = 0;
+        for (int wait = 0; wait < 1600; wait += 16) {  // over every edge of `stay`
+            Both b(30, 12);
+            b.rest[0] = true;
+            b.Run(1500);
+            b.Move(0, b.Hip(0, {-20, 14, 14}), 300);
+            b.Run(wait);
+            b.Press(0, 400);
+            kept += b.Count(Event::Stowed) == 0 && b.Held(0);
+        }
+        Check(kept == 100, "... nor with a part-used one, however long the hand was there");
+    }
+    {
+        Both b(30, 30);
+        b.Move(0, b.Hip(0), 300);
+        b.grip[0] = 1;
+        int ms = 0;
+        for (; ms < 600 && b.Count(Event::Stowed) == 0; ++ms) b.Ms();
+        Both p(30, 12);
+        p.Move(0, p.Hip(0), 300);
+        p.grip[0] = 1;
+        int partMs = 0;
+        for (; partMs < 600 && p.Count(Event::Stowed) == 0; ++partMs) p.Ms();
+        Both e(30, 0);
+        e.Move(0, e.Hip(0), 300);
+        e.grip[0] = 1;
+        int outMs = 0;
+        for (; outMs < 900 && e.Count(Event::Stowed) == 0; ++outMs) e.Ms();
+        std::printf("      the grip alone: stowed after %d ms, %d with a part-used magazine somewhere, %d with one out\n", ms, partMs, outMs);
+        Check(ms < 260 && partMs < 380 && outMs < 580 && p.shoulder[0] + b.shoulder[0] + e.shoulder[0] == 0, "the grip alone stows as before, a little later while a magazine is wanted");
+        Both t(30, 0);
+        t.Move(0, t.Hip(0), 300);
+        t.Press(0, 90);
+        t.Run(500);
+        Check(t.At(0, 0) && t.shoulder[0] == 0, "... a tap too");
+        t.Go(0, 0);
+        t.Run(300);
+        Check(t.Held(0) && t.Took() == 0, "... and draws it again");
+    }
+    {
+        Both b;  // it has a magazine
+        b.Move(0, b.Hip(0), 300);
+        b.rest[0] = true;
+        b.Run(200);
+        const bool took = b.Carries();
+        for (int k = 0; k < 4; ++k) b.Press(0, 250);
+        Check(took && b.Carries() && b.Held(0) && b.Count(Event::Stowed) == 0 && b.shoulder[0] == 0, "a hand with a magazine stows nothing, however often it squeezes");
+        b.rest[0] = false;
+        b.Run(320);
+        const bool dropped = !b.Carries();
+        b.Press(0, 250);
+        Check(dropped && b.Held(0) && b.shoulder[0] == 0, "... nor just after it let go of one");
+        b.Move(0, Pilot::Ahead(0), 300);
+        b.Run(700);
+        b.Go(0, 0);
+        b.Run(300);
+        Check(b.At(0, 0), "... a second later it does again");
+    }
     {
         Both b;
         b.Move(0, b.Hip(0), 300);
         b.rest[0] = true;
         b.Run(200);
-        const bool took = b.Holds();
-        b.Press(0, 250);
-        b.Run(100);
-        const bool stowed = b.At(0, 0) && b.Holds();
-        b.Press(0, 250);
-        Check(took && stowed && b.Held(0) && b.Holds(), "a hand with a magazine stows and draws its own weapon, and keeps the magazine");
-        b.grip[0] = 0.0f;
-        b.Move(0, b.Hip(0, {0, 5, 60}), 300);
+        b.Move(0, b.Hip(0, {0, 5, 60}), 150);
         b.Clear();
+        b.Press(0, 100);
+        const bool holding = b.shoulder[0] == 0 && b.Carries();
+        b.Run(400);
         b.Press(0, 200);
-        Check(b.shoulder[0] >= 185 && b.Holds(), "away from the hip its grip fires the shoulder weapon, magazine or not");
+        Check(holding && b.shoulder[0] >= 185 && b.Carries(), "carried off: the grip that closes at once only holds it; half a second later it fires the shoulder weapon");
+    }
+    {
+        // A gun held at rest near the hip, the thumb off, fires missiles however empty the other one is.
+        for (bool holsters : {true, false}) {
+            Both b;
+            if (!holsters) b.NoHolsters();
+            b.Move(0, b.Hip(0, {-20, 20, 20}), 300);
+            b.Run(1500);
+            b.Clean();
+            for (int k = 0; k < 3; ++k) b.Press(0, 200);
+            Check(b.shoulder[0] >= 555 && b.said.empty() && b.Held(0), "a hand that hangs by the hip fires its shoulder weapon at once, a magazine out or not");
+        }
+        Both b;
+        b.NoHolsters();
+        b.Move(0, b.Hip(0), 300);
+        b.Clean();
+        b.Press(0, 600);
+        const int late = b.shoulder[0];
+        Both q(30, 12);
+        q.NoHolsters();
+        q.Move(0, q.Hip(0), 300);
+        q.Clean();
+        q.rest[0] = true;
+        q.Press(0, 200);
+        const bool refused = q.shoulder[0] == 0 && q.Only(Event::Refused);
+        Both a(30, 12);
+        a.NoHolsters();
+        a.Move(0, a.Hip(0), 300);
+        a.Clean();
+        a.Press(0, 200);
+        Check(late > 230 && late < 330 && a.shoulder[0] >= 180, "holsters off, at the hip: a grip alone fires after 0.3 s if a magazine is out, at once if none is");
+        Check(refused && !q.out.withhold[0] && q.Held(0), "... thumb and grip for a magazine that is not out yet: refused, and no missile");
+        a.Move(0, Pilot::Ahead(0), 300);
+        a.Clean();
+        for (int k = 0; k < 5; ++k) a.Go(0, k % 2);
+        Check(a.Held(0) && a.events.empty() && !a.out.withhold[0], "... and nothing is ever stowed or ticked");
+    }
+    {
+        // Lost in the middle of it.
+        Both b;
+        b.Move(0, b.Hip(0), 300);
+        b.grip[0] = 1;
+        b.Run(120);
+        b.there[0] = false;
+        b.Run(400);
+        b.there[0] = true;
+        b.Run(400);
+        Check(b.Held(0) && b.Count(Event::Stowed) == 0 && b.shoulder[0] == 0, "the controller gone while the grip waits for its thumb: nothing");
+        b.grip[0] = 0;
+        b.Run(200);
+        Both m;
+        m.Move(0, m.Hip(0), 300);
+        m.grip[0] = 1;
+        m.Run(120);
+        m.mode = Mode::Paused;
+        m.Run(300);
+        const bool quiet = m.shoulder[0] == 0;
+        m.grip[0] = 0;
+        m.Run(100);
+        m.Press(0, 200);
+        Check(quiet && m.shoulder[0] >= 185 && m.Held(0), "a menu meanwhile: that squeeze is nobody's, the next is the menu's");
     }
     {
         // The magazine is for the other arm's weapon; that one goes into its holster meanwhile.
@@ -924,7 +1184,7 @@ void WithTheReloads() {
         b.Run(200);
         b.Go(1, 1);
         b.Run(700);
-        Check(b.At(1, 1) && !b.Holds() && b.said.back() == rl::Event::Dropped, "its weapon stowed, a magazine is let go");
+        Check(b.At(1, 1) && !b.Carries() && b.said.back().event == rl::Event::Dropped, "its weapon stowed, a magazine is let go");
         b.rest[0] = false;
         b.Run(300);
         b.said.clear();
@@ -935,16 +1195,72 @@ void WithTheReloads() {
         b.Run(300);
         b.Go(1, 1);
         b.rest[0] = true;
-        b.Run(300);
-        Check(b.Held(1) && b.Holds(), "drawn again, it takes one");
+        b.Run(400);
+        Check(b.Held(1) && b.Carries(), "drawn again, it takes one");
     }
-    {
-        Both b;
-        b.Move(0, b.Hip(0), 300);
-        b.said.clear();
-        for (int k = 0; k < 6; ++k) b.Press(0, 250);
-        Check(b.Took() == 0 && b.Held(0) && b.Count(Event::Stowed) == 3, "a grip alone takes no magazine");
+}
+
+// Two hands, thumbs and grips at random, both flows: no squeeze does two things, and none with the thumb down stows while a
+// magazine is wanted.
+void AnyReload() {
+    int squeezes = 0, twice = 0, wrong = 0, took = 0, quick = 0, stowed = 0, missiles = 0;
+    for (int game = 0; game < 20; ++game) {
+        std::mt19937 rng(100 + game);
+        auto r = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
+        Both b(20, 20);
+        if (game % 4 == 3) b.NoHolsters();
+        b.headsetMs = 8 + game % 7;
+        b.gameMs = 11 + (game * 5) % 34;
+        struct Now {
+            bool down = false, thumb = false, back = false;
+            Place place = Place::Hand;
+            int fired = 0;
+            uint32_t pairs = 0;
+        } now[2];
+        auto reloads = b.then;
+        b.then = [&](const Input& in) {
+            for (int i = 0; i < 2; ++i) {
+                Now& n = now[i];
+                const rh::ForGrips& g = in.reload;
+                if (!n.down && in.hand[i].grip == Grip::Pressed) {
+                    n = {true, in.hand[i].rest && (g.out[0] || g.out[1] || g.part[0] || g.part[1]), false, n.place, b.shoulder[i], n.pairs};
+                    ++squeezes;
+                }
+                if (n.down && in.hand[i].grip == Grip::Open) {
+                    const bool moved = b.W(i).place != n.place, paired = b.out.pairs[i] != n.pairs, fired = b.shoulder[i] > n.fired;
+                    twice += moved + paired + fired > 1;
+                    wrong += n.thumb && moved && n.place == Place::Hand;
+                    stowed += moved && n.place == Place::Hand;
+                    missiles += fired;
+                    n.down = false;
+                }
+                if (!n.down) {
+                    n.place = b.W(i).place;
+                    n.pairs = b.out.pairs[i];
+                }
+            }
+            reloads(in);
+        };
+        for (int n = 0; n < 1500; ++n) {
+            const int i = r(0, 1) < 0.5f ? 0 : 1;
+            const float what = r(0, 1);
+            if (what < 0.3f) b.Move(i, b.Hip(r(0, 1) < 0.7f ? i : 1 - i, {r(-15, 15), r(-15, 15), r(-8, 8)}), static_cast<int>(r(60, 300)));
+            else if (what < 0.45f) b.Move(i, Pilot::Ahead(r(0, 1) < 0.5f ? i : 1 - i) + V3{0, r(-12, 0), 0}, static_cast<int>(r(60, 300)));
+            else if (what < 0.65f) b.grip[i] = b.grip[i] > 0 ? 0.0f : 1.0f;
+            else if (what < 0.85f) b.rest[i] = !b.rest[i];
+            else if (what < 0.93f) b.Squeeze(i, static_cast<int>(r(-300, 300)), 300, r(0, 1) < 0.7f);
+            else b.ammo[i].inMagazine = r(0, 1) < 0.7f ? 0 : 12;
+            if (r(0, 1) < 0.05f) b.tracked[i] = false;
+            b.Run(static_cast<int>(r(5, 90)));
+            b.tracked[0] = b.tracked[1] = true;
+        }
+        took += b.Took();
+        quick += b.Quick();
     }
+    std::printf("      %d squeezes: %d magazines taken, %d quick reloads, %d stowed, %d at the shoulder\n", squeezes, took, quick, stowed, missiles);
+    Check(twice == 0, "random play with both: no squeeze does two things");
+    Check(wrong == 0, "... and none with the thumb down stows while a magazine is wanted");
+    Check(took > 50 && quick > 30 && stowed > 50 && missiles > 50, "... and each of them happens");
 }
 
 // Where a pilot of 175 cm has the hands, by the headset alone (xr poses in metres, LOCAL).
@@ -1065,7 +1381,8 @@ int main() {
     Triggers();
     LettingGo();
     TurnedBack();
-    WithTheReloads();
+    ThumbAndGrip();
+    AnyReload();
     Postures();
     AnyPlay();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);

@@ -8,7 +8,7 @@
 // word is on or somebody asks; otherwise it looks at the two files four times a second.
 //
 // It lets go, and the game finishes the reload by itself within a second, when: the hold is switched off or its file
-// is gone, the hands' flow has not come for a quarter second, the other hand is not tracked or the weapon's magazine
+// is gone, the hands' flow has not come for a quarter second, no hand is tracked or the weapon's magazine
 // well not found for 2 s, the head camera is not at the AC's eyes in play (menu, scene, garage, loading), the game is
 // paused or closing, the AC or the weapon is another, a check fails, or the thread stops.
 #include "reload/Reload.h"
@@ -21,7 +21,7 @@ using Well = bool (*)(reload::Arm arm, const reload::Carrier& ac, reload::Place*
 using Listener = void (*)(const reload::Flow& flow, const reload::Ammo* ammo);
 
 // Once, at the mod's start, after the bridge: the thread, and the hands' other parts (reload::Use): the ammunition, the
-// events (Seated ends a held reload, OldOut with a magazine in the hand starts one early) and `well`. Without a well a
+// events (Seated ends a held reload, a magazine thrown out on purpose starts one early) and `well`. Without a well a
 // magazine can never be put in, so nothing is held but by `hold test`. `also`: who else hears every event (the picture).
 void Start(Well well, Listener also);
 

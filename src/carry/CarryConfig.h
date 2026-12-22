@@ -18,6 +18,7 @@ inline constexpr const wchar_t* kFile = L"rubiconvr_holsters.txt";
 struct Config {
     bool on = false;
     bool sim = false;             // tried without the picture: this part says more in the log
+    bool stows = true;            // no word: false when only the reloads are on, and need their grips kept (ForReloads)
     // Where the hips are (`height`, `hip`): the magazines' own (reload/ReloadConfig.h). How near is there (`zone_*`) is
     // wider here: in run64 the pilot's hands stopped 24 to 39 cm from the hips and never got into the magazines' 26.
     reload::hands::Config place = Wide();
@@ -44,6 +45,15 @@ struct Config {
         p.front = 30;
         p.keep = 12;
         return p;
+    }
+    // Without the holsters' file: every weapon stays in its hand, and only a grip that takes a magazine is kept from the
+    // game (CarryFlow.h "WITH THE RELOADS"), at the reload's own hips.
+    static Config ForReloads(const reload::hands::Config& words) {
+        Config c;
+        c.on = true;
+        c.stows = c.withhold = c.hint = false;
+        c.place = words;
+        return c;
     }
 };
 

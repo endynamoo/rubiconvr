@@ -266,7 +266,7 @@ private:
     // as it was when the hands asked.
     void Magazine(const Flow& f, Body* b) const {
         if (f.stage == Stage::Idle || !f.magazine.ok) return;
-        const int w = static_cast<int>(Other(f.hand));
+        const int w = static_cast<int>(WeaponOf(f));
         b->magazine = Straight(Back(f.magazine, b->ac));
         b->inHand = b->look[w];
         const float k = f.stage == Stage::Seating ? 1.0f : f.stage == Stage::Magnet ? std::clamp(f.pull, 0.0f, 1.0f) : 0.0f;

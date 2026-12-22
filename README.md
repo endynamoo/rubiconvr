@@ -102,6 +102,11 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Reloads by hand, the second round (untested in the headset):** a magazine only once the old one is out, from either hip.
+  Quick: the empty gun itself to a hip, grip and thumbrest together, and it is loaded. By hand: take a magazine and slam it in,
+  and a perfect reload rings, kicks in both hands and brings a few extra rounds out of the reserve (35 of 30; into the game only
+  with `perfect on`, off until it is tried). Thumb and grip at a hip no longer put a weapon away as well. `eject flick`: shake
+  a part-used magazine out ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Holsters at the hips: the hands (untested in the headset):** bring an open hand to either hip, feel a tick, squeeze the
   grip, and that hand's weapon goes there; the same again draws it. That grip never fires the shoulder weapon; one squeezed
   without a tick always does. A stowed weapon's trigger and aim dot are off. Nothing drops when the headset loses a hand.

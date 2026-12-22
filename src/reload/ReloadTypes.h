@@ -9,6 +9,8 @@
 //   ReloadSound               one sound for each event
 //
 // One writer each, the newest value read by the others. Places are the game's world: metres, y up. Pure types only.
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 #include "camwrite/CamMath.h"
@@ -23,6 +25,7 @@ inline constexpr Arm Other(Arm a) { return a == Arm::Left ? Arm::Right : Arm::Le
 
 // How a weapon takes ammunition: only Magazine and Single are reloaded by hand.
 enum class Feed : uint8_t { Unknown, None, Magazine, Single, Heat, Melee };
+inline constexpr bool ByHand(Feed f) { return f == Feed::Magazine || f == Feed::Single; }
 
 struct Ammo {
     bool ok = false;         // read this frame
@@ -32,6 +35,14 @@ struct Ammo {
     bool reloading = false;  // the game's own reload runs
     float left = 0, total = 0;  // its seconds
 };
+
+// The rounds a perfect reload brings over the magazine's size: `share` of it, rounded up, out of what the reserve has left
+// once the magazine is full. Never from nothing, and none for a weapon that takes one shell at a time.
+inline int BonusRounds(const Ammo& a, float share) {
+    if (a.feed != Feed::Magazine || a.magazineSize <= 1 || !(share > 0)) return 0;
+    const int most = static_cast<int>(std::ceil(static_cast<float>(a.magazineSize) * share - 0.001f));
+    return std::clamp(a.reserve - std::max(0, a.magazineSize - a.inMagazine), 0, most);
+}
 
 // A place with a direction: `x`, `y`, `z` are its axes. For a well, z is the way the magazine goes IN.
 struct Place {
@@ -46,12 +57,14 @@ enum class Stage : uint8_t {
     Seating,   // on the well's line, going in
 };
 
-enum class Event : uint8_t { None, Grabbed, NothingLeft, OldOut, MagnetOn, MagnetOff, Seated, Dropped, DryFire, Count };
+// Perfect is Seated's other sound and feel (ReloadFeel.h HeardAs), never Flow::event.
+enum class Event : uint8_t { None, Grabbed, NothingLeft, OldOut, MagnetOn, MagnetOff, Seated, Dropped, DryFire, Perfect, Count };
 
 // What the hands decided for one frame.
 struct Flow {
     Stage stage = Stage::Idle;
-    Arm hand = Arm::Left;       // the hand with the magazine; the weapon is the other arm's
+    Arm hand = Arm::Left;       // the hand with the magazine; the weapon is the other arm's (WeaponOf)
+    bool own = false;           // the quick reload: `hand` brought its own weapon to the hip, and that is where it goes in
     Place magazine;             // where to draw it
     float pull = 0;             // 0..1: how far the hand is drawn to the well (the arm's goal, as Genko's finishers do)
     Place pullTo;               // where to
@@ -61,6 +74,12 @@ struct Flow {
     // The arm whose weapon `event` is about. Usually the one across from `hand`; not when a weapon runs empty or fires
     // dry while its own hand carries the other's magazine.
     Arm eventWeapon = Arm::Right;
+    bool thrown = false;        // OldOut: thrown out on purpose, with rounds in it: the game is still to take it out
+    bool perfect = false;       // Seated: slammed in
+    int bonus = 0;              // ... and the rounds over the magazine's size that brings, out of the reserve
 };
+
+// The arm whose weapon the magazine is for.
+inline constexpr Arm WeaponOf(const Flow& f) { return f.own ? f.hand : Other(f.hand); }
 
 }  // namespace rv::reload

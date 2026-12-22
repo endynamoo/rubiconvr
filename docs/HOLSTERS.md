@@ -90,10 +90,27 @@ the pilot's again. In a menu, every grip and trigger is the menu's.
 
 ### A magazine at the same hip
 
-The thumb takes magazines and the grip moves weapons, and neither looks at the other. A hand can do both, in any order or
-at once: it stows its weapon with a magazine on its thumb, and still has the magazine. The one rule between them: a weapon
-that is not in its hand takes no magazine. A magazine that was on its way to it is let go after half a second, and nothing
-is lost.
+Run65: each time the pilot took a magazine their sword went into its holster as well, three times out of three. The rule was
+"the thumb takes magazines, the grip moves weapons, neither looks at the other", but a thing is held with both: the grip came
+0.24 s before the thumb, with it, and 0.03 s after it. Since then one place (`CarryFlow.h` "WITH THE RELOADS") says whose a squeeze
+at a hip is, and it is one thing's only, until the grip opens:
+
+| At a hip | The squeeze |
+|---|---|
+| thumb and grip, a weapon's magazine is out | takes a magazine, or loads this hand's own empty weapon. No weapon moves |
+| the grip alone, a magazine is out | waits 0.3 s (`pair` in `rubiconvr_reload.txt`) for the thumb, then stows or draws |
+| thumb and grip, none out but one part-used | refused with the buzz: there is nothing to take yet, and no weapon moves |
+| the grip alone, one part-used | waits 0.12 s, then stows; a thumb within 0.3 s still turns the weapon back |
+| thumb or not, every magazine full | stows or draws at once |
+| a hand with a magazine, or half a second after (`after`) | moves nothing |
+
+Away from the hips a grip fires the shoulder weapon, also with a magazine in that hand; only one that closes within half a
+second of taking it is still part of holding it. A hand that hangs by the hip and did not just come there fires at once, unless
+its thumb is down right at the hip (26 cm) while a magazine is out. All of this runs without `rubiconvr_holsters.txt` too: then
+nothing is ever stowed, but the squeeze that takes a magazine still fires no missile.
+
+A weapon that is not in its hand takes no magazine. One that was on its way to it is let go after half a second, and nothing is
+lost.
 
 ### Lost hands and everything else that goes away
 
