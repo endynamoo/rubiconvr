@@ -67,7 +67,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22**
 - **The builds on GitHub no longer fail at random:** the test runner lost the exit code of a test that
   finished very fast and counted it as failed, and one test failed when its threads started late. Both
-  fixed, at the cause.
+  fixed, at the cause. (#35)
 
 **2026-12-21, day one**
 - 🧪 **Native stereo: the right eye's lighting fixed (in a test mode).** The right eye had unlit walls and
