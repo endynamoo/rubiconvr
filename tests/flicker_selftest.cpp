@@ -285,7 +285,8 @@ int main() {
         Check(Flickers(r) == 1 && f && f->seq[1] == 31, "the arm elsewhere for one frame in the right eye: that frame, and only that");
         Check(f && f->eye == Eye::Right && f->tiles[0] == 0 && f->tiles[1] >= 2, "... in the right eye only");
         Check(f && f->cause == Cause::None && r.total.cause[static_cast<int>(Cause::None)] == 1, "... with no known cause");
-        Check(f && (f->region == 7 || f->region == 8), "... at the bottom, where the arm is");
+        // The plate: 0.28 to 0.78 below the axis at distance 1, so rows 41 to 58 of 80, columns 32 to 48: the middle ninth.
+        Check(f && f->region == 4, "... in the middle ninth, where the arm is");
         if (f) std::printf("      %s\n", FindingText(*f).c_str());
         const std::optional<Finding> l = First(Play(60, badArm(1, 30, 0, 0)));
         Check(l && l->eye == Eye::Left, "the same in the left eye: left only");
@@ -320,6 +321,18 @@ int main() {
         const std::optional<Finding> f = First(r);
         Print("bad frame in a pan", r);
         Check(Flickers(r) == 1 && f && f->eye == Eye::Right, "one bad frame in the right eye in the middle of a pan (60 deg a second): found");
+    }
+    {
+        const Result r = Play(120, [](int i, Frame& f) {
+            Camera c;
+            c.at = {-14.0f + 0.25f * static_cast<float>(i), 9.0f, 0.1f * static_cast<float>(i) - 12.0f};
+            c.yaw = Rad(0.3f) * static_cast<float>(i) - Rad(18.0f);
+            Same(f, c);
+            if (i == 60) f.scene[1].armSide = 0.25f;
+        });
+        const std::optional<Finding> f = First(r);
+        if (f) std::printf("      %s\n", FindingText(*f).c_str());
+        Check(Flickers(r) == 1 && f && f->seq[1] == 61 && f->eye == Eye::Right, "the same in the middle of a boost (32 m a second, turning): found");
     }
     {
         // One frame drawn from another place than the mod says, both eyes: the guard's case.

@@ -559,7 +559,7 @@ public:
             sinceSides_ = 0;
             sides_.Look(At(1));
             now_.lasting = sides_.Lasting(&now_.right, now_.lastingWhere);
-            if (!out->flicker && now_.lasting >= kSidesTiles && (sidesSaid_ == 0 || info.ms - sidesSaid_ > 60000.0)) {
+            if (!out->flicker && now_.lasting >= kSidesTiles && (sidesSaid_ == 0 || info.ms - sidesSaid_ > kSidesAgainMs)) {
                 sidesSaid_ = info.ms;
                 SidesFinding(out);
             }
@@ -584,6 +584,7 @@ public:
 
 private:
     static constexpr int kSidesEvery = 4, kSidesTiles = 3;
+    static constexpr double kSidesAgainMs = 300000.0;  // each takes one of the run's pictures
 
     const Shot& At(int back) const { return shots_[(next_ + 3 - back) % 3]; }
 
