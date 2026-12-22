@@ -211,6 +211,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
   from the game. Both controllers vibrate. `rubiconvr_reload.txt`; `sim` in it tries the gesture with made-up magazines
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **The whole upper body is yours:** the chest stands upright under your head and the shoulders hold still on it. The game's own lean, recoil and
+  turning movement no longer reach them, and the arms go straight into what is drawn, so the game's arms should not flash up when you shoot or
+  turn. `upper game` in `rubiconvr_vrik.txt` brings the game's movement back (#?).
 - 🧪 **B dodges:** in play B is the quick boost, a burst the way your left stick points, and X switches the boost on and off. In menus B still
   goes back (#?).
 - 🧪 **Manual reloads: rack it:** the part on top of the rifle stays on the gun. With the magazine in it glows: grip it, pull it back, let go, and it
@@ -321,12 +324,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
   a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
   it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
-- 🧪 **The arms written into the picture itself, against the flicker (never came on in its first headset try, mended since, untested):** about 1 frame in 15
+- 🧪 **The arms written into the picture itself, against the flicker (its first run showed the game's arms for seconds and a hand without its gun; mended since, untested):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
   the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
-  `rubiconvr_palette.txt` before the start, then walk, turn and aim for some seconds: until it knows every part, all of
-  the AC stays the game's. Take the word out and the game's own arms are back at once
+  `rubiconvr_palette.txt` before the start, then walk, turn and aim for some seconds. The write into the pose goes on all
+  the time: until every part is known the arms are as without the file, and they are again when you take the word out
   ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
 - 🧪 **A flicker meter for both eyes (untested in the headset):** put `on` or `snap` in `rubiconvr_flicker.txt` and every
   pair of eye images is looked at as it goes to the headset. The log then says each second how many flickered, where,

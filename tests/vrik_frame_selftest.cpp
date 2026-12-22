@@ -807,6 +807,59 @@ int main(int argc, char** argv) {
         BodySolver s2;
         for (int i = 0; i < 60; ++i) s2.Step(rig, off, In(p, &(now.at = 100 + i / 90.0, now), 100 + i / 90.0, yawFor(-60)), &m, &r);
         Check(Diff(m[rig.chest], now.model[rig.chest]).radians == 0 && r.torsoFade == 0, "torso off: the chest is the game's, bit for bit");
+        // `upper still` (run74: the arm was moved about by the first shot and by every turn): the game leans and swings its chest, jerks
+        // both collars at each shot and rolls what carries it all. In the view neither the chest nor a collar turns, the hands stay.
+        for (const bool still : {true, false}) {
+            Config c = defaults;
+            c.upperStill = still;
+            BodySolver s3;
+            const int over = rig.parents[rig.spine];
+            float chestMost = 0, collarMost = 0, handMost = 0, lengths = 0, told = 0;
+            Quat chest0, collar0[2];
+            V3 hand3[2];
+            for (int i = 0; i < 360; ++i) {
+                const float at = i / 90.0f;
+                std::vector<Qs> l = ac.rest;
+                auto turnBy = [&](int b, V3 axis, float deg) { l[b].q = QNorm(QMul(l[b].q, AxisAngle(axis, deg * kRad))); };
+                if (i >= 90) {
+                    turnBy(over, {1, 0, 0}, 12 * std::sin(at * 5));
+                    turnBy(rig.spine, {0, 0, 1}, 15 * std::sin(at * 7));
+                    for (int side = 0; side < 2; ++side) turnBy(rig.arm[side].clavicle, {0, 1, 0}, i % 20 < 4 ? 14.0f : 0.0f);
+                    l[rig.arm[0].clavicle].t = l[rig.arm[0].clavicle].t * 1.1f;  // other parts than the rest pose's: their length stays
+                }
+                now = Whole(rig, l, 300 + at);
+                const float yaw = yawFor(30 * std::sin(at * 3));
+                SolveInput in = In(p, &now, 300 + at, yaw);
+                in.haveEye = true;  // measured from the camera, as in play: it stands still in the view, the game's Head bone does not
+                in.eye = Rot(AxisAngle({0, 1, 0}, yaw), {0, rig.restModel[rig.head].t.y, 0});
+                if (!s3.Step(rig, c, in, &m, &r)) continue;
+                const Quat chestNow = InView(yaw, m[rig.chest].q), collars[2] = {InView(yaw, m[rig.arm[0].clavicle].q), InView(yaw, m[rig.arm[1].clavicle].q)};
+                const V3 hands[2] = {ToView(yaw, m[rig.arm[0].hand].t), ToView(yaw, m[rig.arm[1].hand].t)};
+                if (i == 89) {
+                    chest0 = chestNow;
+                    for (int side = 0; side < 2; ++side) collar0[side] = collars[side], hand3[side] = hands[side];
+                }
+                if (i < 90) continue;
+                chestMost = std::max(chestMost, Deg(QAngle(chest0, chestNow)));
+                for (int side = 0; side < 2; ++side) {
+                    collarMost = std::max(collarMost, Deg(QAngle(collar0[side], collars[side])));
+                    handMost = std::max(handMost, Len(hands[side] - hand3[side]));
+                }
+                const int collar = rig.arm[0].clavicle;
+                lengths = std::max(lengths, std::fabs(Len(m[collar].t - m[rig.parents[collar]].t) - Len(now.model[collar].t - now.model[rig.parents[collar]].t)));
+                told = std::max(told, r.gameLeanDeg);
+            }
+            if (still) {
+                CheckUnder(chestMost, 1.0, "the game leans, swings and rolls its chest: the player's stands still in the view, deg");
+                CheckUnder(collarMost, 1.0, "... and so do both shoulders through every shot, deg");
+                CheckUnder(lengths, 0.001, "... with the bones as long as this AC's parts have them, metres");
+                Check(told > 15, "... and the log is told how far the game would have leaned it");
+            } else {
+                Check(chestMost > 10 && collarMost > 10, "`upper game`: both go with the game's animation, as before");
+            }
+            CheckUnder(handMost, 0.05, "... the hands on the player's all the while, metres");
+        }
+        now = Whole(rig, ac.rest, 0);
         // The head: a glance moves no shoulder; a turned player does; looking down is not a turn.
         TorsoFollow f;
         const TorsoLimits l;
@@ -1234,6 +1287,8 @@ int main(int argc, char** argv) {
                   p.config.torsoSlackDeg == 5 && p.config.jointSpeed == 0 && p.config.wristOffset[0] == 10 && p.config.wristOffset[1] == -20 &&
                   p.config.wristOffset[2] == 30 && p.errors.empty() && p.notes.find("only published") != std::string::npos,
               "every new word, and `at none`: solved, not written");
+        p = ParseConfig("arms on\nupper game\n");
+        Check(ParseConfig("arms on\n").config.upperStill && !p.config.upperStill && p.errors.empty() && !ParseConfig("arms on\nupper half\n").errors.empty(), "upper still by itself, `upper game` by the word");
         p = ParseConfig("arms on\ntorso_limit 200\nwrist_offset 1 2\njoint_speed -4\ntorso maybe\nat none\nat pose\n");
         Check(p.config.torso && p.config.torsoLimitDeg == 180 && p.config.wristOffset[0] == 0 && p.config.jointSpeed == 900 && p.config.write &&
                   p.config.at == Hook::Pose && p.errors.find("line 2") != std::string::npos && p.errors.find("line 3") != std::string::npos &&

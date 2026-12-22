@@ -47,5 +47,8 @@ bool LatestSolution(Solution* out);
 // what was written is put back: the palettes' writer (render/Palette.h) puts it into the draw data instead, and two
 // writers would fight. Any thread.
 void HoldWrites(bool held);
+// True: the arms in the picture are the palettes' (render/Palette.h), each of its own frame; the pose is written all the same, for
+// what the game decides by it. Any thread.
+void DrawnByPalettes(bool drawn);
 
 }  // namespace rv::vrik

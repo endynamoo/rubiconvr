@@ -314,6 +314,8 @@ bool LatestAnswer(rv::vrik::Solution* out) {
 }
 std::atomic<int> g_held{-1};
 void Hold(bool on) { g_held.store(on ? 1 : 0); }
+std::atomic<int> g_drawnHere{-1};
+void DrawnHere(bool on) { g_drawnHere.store(on ? 1 : 0); }
 
 
 std::wstring g_file;
