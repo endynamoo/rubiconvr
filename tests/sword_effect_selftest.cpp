@@ -422,7 +422,10 @@ void TestRebind() {
     Check(!again::Rebind(caught, shared, 0x201, now, &out), "again: another neighbour, no draw");
     Check(!again::Rebind(caught, 0, 0x200, now, &out), "again: nothing in common, no draw");
     now.rootSig = 0x901;
-    Check(!again::Rebind(caught, shared, 0x200, now, &out) && again::SharedRoots(caught, now) == 0, "again: another signature, no draw");
+    Check(!again::Rebind(caught, shared, 0x200, now, &out), "again: another signature, no draw");
+    Bound other = beside;
+    other.rootSig = 0x901;
+    Check(again::SharedRoots(caught, other) == 0, "again: the same addresses under another signature are nothing in common");
 }
 
 void TestCarry() {

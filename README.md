@@ -102,6 +102,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **The game's own green sword, first look (untested in the headset):** `probe` in `rubiconvr_sword_effect.txt` writes down what a real
+  attack brings with it, its effects and its draws, so that the real blade can be held out in place of our copy. A first try at
+  keeping it from fading is in, off by default ([docs/SWORD-EFFECT.md](docs/SWORD-EFFECT.md)) (#?).
 - 🧪 **The green sword in your hand (untested in the headset):** the left trigger brings the pulse blade's sword out along your
   forearm and puts it away again, both for nothing. Your first real swing pays for the attack, you have two, and they land
   when the blade touches. Then it goes, and the weapon cools for the game's own five seconds. `rubiconvr_sword.txt`; `pay hit`
