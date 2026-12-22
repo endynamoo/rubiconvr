@@ -17,6 +17,15 @@ bool CopyGuarded(void* dst, const void* src, size_t n) {
     return true;
 }
 
+bool SwapGuarded(volatile long* at, uint32_t was, uint32_t now, uint32_t* seen) {
+    __try {
+        *seen = static_cast<uint32_t>(InterlockedCompareExchange(at, static_cast<long>(now), static_cast<long>(was)));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return true;
+}
+
 class WinSpace final : public Space {
 public:
     bool Query(uintptr_t address, Region* out) override {
@@ -42,6 +51,9 @@ public:
     }
     bool RawWrite(uintptr_t address, const void* src, size_t n) override {
         return CopyGuarded(reinterpret_cast<void*>(address), src, n);
+    }
+    bool RawSwap32(uintptr_t address, uint32_t was, uint32_t now, uint32_t* seen) override {
+        return SwapGuarded(reinterpret_cast<volatile long*>(address), was, now, seen);
     }
     uint64_t NowMs() override { return GetTickCount64(); }
 };

@@ -12,6 +12,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "pace/PaceMath.h"
+#include "render/LongFrameLive.h"
 #include "xr/StereoPose.h"
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
@@ -30,6 +31,7 @@ int64_t g_qpcFrequency = 0;
 // ---- Settings (the pace thread writes, everyone reads) ----
 std::atomic<bool> g_on{true}, g_logEverySecond{false}, g_aheadWanted{true}, g_buffer{false};
 std::atomic<int64_t> g_leadSetting{-1};
+std::atomic<double> g_longMs{0};
 
 // ---- The XR thread's ----
 PhaseLock g_lock;
@@ -38,6 +40,7 @@ PoseAhead g_ahead;
 uint64_t g_statsAtMs = 0;
 uint64_t g_marginValue = 0;  // the finished frame the last margin was taken from
 uint64_t g_waited = 0, g_passed = 0;  // `buffer`: NotePairs' counts since the last line
+std::atomic<uint64_t> g_withheld{0};  // pairs kept back, since the last line
 SeqBox<Grid> g_grid;
 std::atomic<int> g_aheadFrames{0};
 
@@ -95,12 +98,13 @@ Settings CurrentSettings() {
     s.log = g_logEverySecond.load(std::memory_order_relaxed);
     s.ahead = g_aheadWanted.load(std::memory_order_relaxed);
     s.buffer = g_buffer.load(std::memory_order_relaxed);
+    s.longMs = g_longMs.load(std::memory_order_relaxed);
     return s;
 }
 
 // rubiconvr_pace.txt, read whole (small). False: not there.
-bool ReadFile(std::string* text) {
-    FILE* f = _wfopen((g_dir + kFile).c_str(), L"rb");
+bool ReadFile(const std::wstring& dir, std::string* text) {
+    FILE* f = _wfopen((dir + kFile).c_str(), L"rb");
     if (!f) return false;
     char buf[1024];
     size_t n;
@@ -112,7 +116,7 @@ bool ReadFile(std::string* text) {
 
 void ReadSettings(bool first) {
     std::string text;
-    const bool there = ReadFile(&text);
+    const bool there = ReadFile(g_dir, &text);
     const Settings s = Parse(there, text);
     if (!first && s == CurrentSettings()) return;
     g_on.store(s.on, std::memory_order_relaxed);
@@ -120,11 +124,12 @@ void ReadSettings(bool first) {
     g_logEverySecond.store(s.log, std::memory_order_relaxed);
     g_aheadWanted.store(s.ahead, std::memory_order_relaxed);
     g_buffer.store(s.buffer, std::memory_order_relaxed);
+    g_longMs.store(s.longMs, std::memory_order_relaxed);
     char lead[48];
     if (s.leadNs >= 0) std::snprintf(lead, sizeof(lead), "%.2f ms", static_cast<double>(s.leadNs) / static_cast<double>(kMs));
     else std::snprintf(lead, sizeof(lead), "measured (1..3 ms)");
     Log("pace: %ls %s: %s; one game frame for each headset frame, each done %s before the headset takes it; the "
-        "camera's pose %s; %s; a line every %s (words: on|off, lead <ms>|auto, log, ahead on|off, buffer on|off; read "
+        "camera's pose %s; %s; a line every %s (words: on|off, lead <ms>|auto, log, ahead on|off, buffer on|off, long [<ms>]; read "
         "again every second). A cap AT the headset's rate only: a slower game is never held, the headset's rate is "
         "never touched",
         kFile, there ? "read" : "is not there (the defaults)", s.on ? "ON" : "OFF", lead,
@@ -133,6 +138,7 @@ void ReadSettings(bool first) {
                            "late game is never held"
                          : "buffer off: the newest finished pair each time",
         s.log ? "second" : "5 s");
+    longframe::Configure(s.longMs);
 }
 
 DWORD WINAPI PaceThread(void*) {
@@ -261,6 +267,13 @@ void NotePairs(int waiting, int passed) {
     if (passed > 0) g_passed += static_cast<uint64_t>(passed);
 }
 
+void NoteWithheld() { g_withheld.fetch_add(1, std::memory_order_relaxed); }
+
+bool LongFramesWanted(const std::wstring& dir) {
+    std::string text;
+    return ReadFile(dir, &text) && Parse(true, text).longMs > 0;
+}
+
 void HeadsetStopped() {
     if (!g_started.load(std::memory_order_acquire)) return;
     g_lock.Reset();
@@ -302,6 +315,7 @@ void HeadsetFrame(const HeadsetFrameInfo& f) {
     s.buffer = Buffering();
     s.waited = g_waited;
     s.passed = g_passed;
+    s.withheld = g_withheld.exchange(0, std::memory_order_relaxed);
     s.late = st.late - g_statsBefore.late;
     s.lost = st.lost - g_statsBefore.lost;
     g_waited = g_passed = 0;

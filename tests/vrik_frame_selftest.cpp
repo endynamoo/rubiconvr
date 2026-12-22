@@ -294,6 +294,105 @@ int main() {
         }
         Check(lr.arm[0].miss < 0.05f && std::fabs(lr.arm[0].solved.l1 - 2.594f * 1.25f) < 1e-3f && std::fabs(lr.arm[0].scale - 4.914f * 1.25f / 0.6f) < 0.01f,
               "... solved with its own lengths and scale");
+        // arm_length and arm_stretch: a hand out of reach. The game's arm misses it, a longer one by less, and one that
+        // stretches reaches it; near the body nothing stretches.
+        {
+            Check(TakePose(rig, model, local, none, &g, &t), "the game's own pose again");
+            Player out;
+            for (int k = 0; k < 2; ++k) out.grip[k].p.z -= 0.25f;
+            auto settle = [&](float length, float stretch, const Player& who, std::vector<Qs>* pose) {
+                Config c = defaults;
+                c.armLength = length;
+                c.armStretch = stretch;
+                BodySolver solver;
+                SolveReport rep;
+                for (int i = 0; i < 90; ++i) {
+                    t.at = i / 90.0;
+                    solver.Step(rig, c, In(who, &t, t.at, kPi), pose, &rep);
+                }
+                return rep;
+            };
+            std::vector<Qs> pa, pb, pc, pn;
+            const SolveReport a = settle(1.0f, 0.0f, out, &pa), b = settle(1.1f, 0.0f, out, &pb), c = settle(1.1f, 0.12f, out, &pc);
+            const SolveReport near1 = settle(1.1f, 0.12f, Player{}, &pn);
+            std::printf("      a hand 25 cm further out: misses %.2f m as the game's arm, %.2f m at 1.1, %.2f m at 1.1 with 0.12 of stretch (arm x%.3f); "
+                        "the usual pose: arm x%.3f, miss %.3f m\n",
+                        a.arm[1].miss, b.arm[1].miss, c.arm[1].miss, c.arm[1].longer, near1.arm[1].longer, near1.arm[1].miss);
+            Check(a.arm[1].longer == 1.0f && b.arm[1].longer == 1.1f && c.arm[1].longer > 1.1f && c.arm[1].longer <= 1.1f * 1.12f + 1e-4f,
+                  "the arm: as it is, a tenth longer, and stretched no further than asked");
+            Check(b.arm[1].miss < a.arm[1].miss - 0.2f && c.arm[1].miss < b.arm[1].miss - 0.1f, "... each reaches further than the one before");
+            const int up = rig.arm[1].upper, fore = rig.arm[1].fore, wrist = rig.arm[1].wrist;
+            Check(std::fabs(Len(pc[fore].t - pc[up].t) - 2.594f * c.arm[1].longer) < 2e-3f &&
+                      std::fabs(Len(pc[wrist].t - pc[fore].t) - 2.320f * c.arm[1].longer) < 2e-3f,
+                  "... both its bones by the same share, in the pose itself");
+            const Plan w = PlanWrites(t.model, &t.local, pc, rig.parents, Space::Both);
+            Check(w.ok, "... and the pose can be written");
+        }
+        // Run64: the game wrote only the arm's turns and left our longer places, so the next look took them for its own
+        // and the arm grew again on top of itself. The arm must stay at what was asked for, frame after frame.
+        {
+            const int fore = rig.arm[1].fore, wrist = rig.arm[1].wrist, up = rig.arm[1].upper;
+            auto play = [&](bool hold, float length, float stretch, float* most, float* least) {
+                Config c = defaults;
+                c.armLength = length;
+                c.armStretch = stretch;
+                BodySolver solver;
+                ArmOffsets offsets;
+                SolveReport rep;
+                std::vector<Qs> pose, memLocal = ac.rest, memModel = ac.model;
+                GamePose last, now;
+                *most = 0;
+                *least = 1e9f;
+                for (int i = 0; i < 240; ++i) {
+                    if (!TakePose(rig, Bytes(memModel), Bytes(memLocal), none, i ? &last : nullptr, &now)) return false;
+                    now.at = i / 120.0;
+                    if (hold) offsets.Hold(rig, c, now.at, &now);
+                    last = now;
+                    if (!solver.Step(rig, c, In(Player{}, &last, last.at, kPi), &pose, &rep)) continue;
+                    if (i >= 60) {
+                        const float fur = Len(pose[fore].t - pose[up].t) / 2.594f;
+                        *most = std::max(*most, fur);
+                        *least = std::min(*least, fur);
+                    }
+                    // The game's next pose: its own turns, and in two frames of three our places left in both arms.
+                    memLocal = ac.rest;
+                    if (i % 3)
+                        for (int side = 0; side < 2; ++side)
+                            for (int b2 : {rig.arm[side].fore, rig.arm[side].wrist})
+                                memLocal[b2].t = LocalFromModel(pose[rig.parents[b2]], pose[b2]).t;
+                    memModel = Composed(memLocal, ac.parents);
+                }
+                return true;
+            };
+            float most = 0, least = 0, was = 0, wasLeast = 0;
+            Check(play(false, 1.1f, 0.0f, &was, &wasLeast), "(as it was in run64)");
+            Check(play(true, 1.1f, 0.0f, &most, &least), "our longer places left in the game's pose");
+            std::printf("      our places left in the pose: the upper arm x%.3f to x%.3f before the fix, x%.3f to x%.3f now\n", wasLeast, was, least, most);
+            Check(was > 1.2f, "... made the arm longer on top of itself before");
+            Check(std::fabs(most - 1.1f) < 2e-3f && std::fabs(least - 1.1f) < 2e-3f, "... and leave it exactly a tenth longer now");
+            Check(play(true, 1.0f, 0.12f, &most, &least) && least > 0.999f && most < 1.1201f, "... and stretched no further than asked");
+            // Another part: a longer arm of the game's own is believed once nothing of ours is in the pose any more.
+            ArmOffsets offsets;
+            Config c = defaults;
+            GamePose own;
+            Check(TakePose(rig, model, local, none, nullptr, &own), "(the game's pose)");
+            const GamePose shortArm = own;
+            offsets.Hold(rig, c, 0, &own);
+            c.armLength = 1.1f;
+            std::vector<Qs> bigger = ac.rest;
+            for (int b2 : {fore, wrist}) bigger[b2].t = bigger[b2].t * 1.25f;
+            GamePose big;
+            Check(TakePose(rig, Bytes(Composed(bigger, ac.parents)), Bytes(bigger), none, nullptr, &big), "(a longer one)");
+            GamePose look = big;
+            Check(offsets.Hold(rig, c, 0.1, &look) && Diff(look.model[wrist], shortArm.model[wrist]).metres < 1e-3f,
+                  "while the arm is made longer, a longer look is ours");
+            c.armLength = 1.0f;
+            for (int i = 0; i < 20; ++i) {
+                look = big;
+                offsets.Hold(rig, c, 2.0 + i / 120.0, &look);
+            }
+            Check(Diff(look.model[wrist], big.model[wrist]).metres < 1e-4f, "... and a second after that it is the game's");
+        }
         std::vector<Qs> parked = ac.model;
         parked[bone("L_Weapon_00")].t = parked[bone("L_Weapon_00")].t + V3{0, 4.5f, 0};
         Check(TakePose(rig, Bytes(parked), local, none, &g, &t) && Near(t.model[bone("L_Weapon_00")].t, parked[bone("L_Weapon_00")].t),
@@ -373,6 +472,21 @@ int main() {
                 o.Step(rig, defaults, in, &m, &r);
             }
             Check(Near(r.arm[0].goal.grip, before, 0.01f), "... but not back to a camera that looks at the AC from 10 m behind");
+        }
+        {
+            // A reload by hand draws the left hand to a magazine well (reload/Reload.h): the arm is solved for that.
+            BodySolver e;
+            SolveInput in = In(p, &now, 0, yaw);
+            in.pullGoal = [](int side, HandGoal* goal) {
+                if (side == 0) goal->grip = goal->grip + V3{-0.4f, 0.3f, 0};
+            };
+            const V3 left = r.arm[0].goal.grip, right = r.arm[1].goal.grip;
+            for (int i = 0; i < 90; ++i) {
+                in.now = now.at = i / 90.0;
+                e.Step(rig, defaults, in, &m, &r);
+            }
+            Check(Near(r.arm[0].goal.grip - left, {-0.4f, 0.3f, 0}, 0.01f) && Near(r.arm[1].goal.grip, right, 0.01f) && r.arm[0].miss < 0.02f,
+                  "a goal drawn aside: that hand goes there, the other stays");
         }
         // Neutral: the grip held as the rest hand lies gives the rest hand.
         Player n = p;

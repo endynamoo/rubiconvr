@@ -27,9 +27,11 @@
 #include <unordered_map>
 #include <vector>
 
+#include "blade/BladeDraw.h"
 #include "camwrite/StereoConfig.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "flicker/FrameNotes.h"
 #include "nstereo/CamGuard.h"
 #include "nstereo/EyeDiff.h"
 #include "nstereo/EyePatch.h"
@@ -40,13 +42,18 @@
 #include "nstereo/BoundPlaces.h"
 #include "nstereo/SignalHold.h"
 #include "nstereo/StallWatch.h"
+#include "reload/MagazineView.h"
+#include "reload/MagMotion.h"
 #include "render/CamWrite.h"
 #include "render/DepthProbe.h"
 #include "render/FrameCopy.h"
 #include "render/ListMirror.h"
+#include "render/LongFrameLive.h"
 #include "render/NsProbe.h"
+#include "render/Palette.h"
 #include "render/PresentHook.h"
 #include "render/RootSignatures.h"
+#include "ui/UiSplit.h"
 #include "xr/EyeFrustum.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrStereo.h"
@@ -124,6 +131,7 @@ struct ListInfo {
     // with shadow passes only is NOT replayed for the right eye: both eyes use one shadow map (Genko B10).
     uint32_t shadowPasses = 0, otherPasses = 0;
     uint32_t scenePasses = 0;  // passes with the screen-sized depth target (the scene's own drawing)
+    reload::DepthVote depths;  // the depth targets of the picture's shape, only while magazines are drawn
     std::atomic<uint64_t> frame{0};  // the frame it was last submitted in (0: not yet)
 };
 SRWLOCK g_listsLock = SRWLOCK_INIT;
@@ -483,6 +491,7 @@ std::mutex g_diagMutex;
 Diag g_lastDiag;
 float g_ours[16] = {};
 std::atomic<uint32_t> g_measuredP00{0}, g_measuredP11{0};  // float bits: the main lens drawn (0: none yet)
+std::atomic<uint32_t> g_measuredA{0}, g_measuredB{0};      // ... and its depth: d = a + b / z
 std::atomic<uint64_t> g_measuredAt{0};
 
 // ---- The scan (nstereo/EyeScan.h): the frame's constants read into our memory, then a plan of writes ----------
@@ -912,6 +921,10 @@ void RunJob(const Job& job, HANDLE event) {
             std::memcpy(&b, &diag.lens[best].p11, 4);
             g_measuredP00.store(a, std::memory_order_relaxed);
             g_measuredP11.store(b, std::memory_order_relaxed);
+            std::memcpy(&a, &diag.lens[best].a, 4);
+            std::memcpy(&b, &diag.lens[best].b, 4);
+            g_measuredA.store(a, std::memory_order_relaxed);
+            g_measuredB.store(b, std::memory_order_relaxed);
             g_measuredAt.store(GetTickCount64(), std::memory_order_release);
         }
         std::lock_guard lock(g_diagMutex);
@@ -953,6 +966,14 @@ void RunJob(const Job& job, HANDLE event) {
         const int64_t t0 = Qpc();
         overwritten = RestoreRegions(saved);
         restoreMs = Ms(Qpc() - t0);
+    }
+    if (flicker::Asked()) {  // before signalD, so before the frame's images can be picked for the headset
+        uint32_t notes = guardNote.keep ? flicker::kNoteWithheld : 0u;
+        if (guardNote.judged && nstereo::guard::Elsewhere(guardNote.result.verdict)) notes |= flicker::kNoteOtherCamera;
+        if (guardNote.judged && guardNote.result.verdict == nstereo::guard::Verdict::Unknown) notes |= flicker::kNoteNoCamera;
+        if (saved.empty()) notes |= flicker::kNoteRightAsLeft;
+        if (stale || overwritten) notes |= flicker::kNoteRightPart;
+        flicker::g_notes.Add(job.frame, notes);
     }
     if (job.snap) {
         std::lock_guard lock(g_snapInfoMutex);
@@ -1193,17 +1214,21 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
         bool shadow = false;
         uint32_t w = 0, h = 0;
         bool scene = false;
+        uint64_t depth = 0;
         if (size && nsprobe::TargetSize(size, &w, &h)) {
             if (va == 0)
                 shadow = nstereo::ShadowTarget(w, h, g_screenW.load(std::memory_order_relaxed),
                                                g_screenH.load(std::memory_order_relaxed));
-            scene = w == g_screenW.load(std::memory_order_relaxed) && h == g_screenH.load(std::memory_order_relaxed);
+            const uint32_t sw = g_screenW.load(std::memory_order_relaxed), sh = g_screenH.load(std::memory_order_relaxed);
+            scene = w == sw && h == sh;
+            if ((reload::view::Wants() || blade::draw::Wants()) && reload::PictureShaped(w, h, sw, sh)) depth = nsprobe::TargetId(size);
         }
         ListInfo* info = InfoOf(mirror, true);
         if (!info) return;
         AcquireSRWLockExclusive(&info->lock);
         ++(shadow ? info->shadowPasses : info->otherPasses);
         if (scene) ++info->scenePasses;
+        if (depth) info->depths.Bound(depth, static_cast<int>(va));
         ReleaseSRWLockExclusive(&info->lock);
         if (scene) depthprobe::OnTargets(mirror, size, static_cast<uint32_t>(va));
         return;
@@ -2327,7 +2352,9 @@ void OnFencePoll(ID3D12Fence* fence, bool event) {
 void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit) {
     if (!Armed() || !fence) return;
     FenceRec* r = ReadRec(fence);
-    if (r->heldNow.load(std::memory_order_acquire) <= 0 || !g_stallOn.load(std::memory_order_relaxed)) return;
+    const bool held = r->heldNow.load(std::memory_order_acquire) > 0;
+    if (longframe::On()) longframe::FenceRead(value >= r->issued.load(std::memory_order_acquire), held);
+    if (!held || !g_stallOn.load(std::memory_order_relaxed)) return;
     // It has reached every value let through to it: only one we keep can be waited for.
     if (!g_stall.Read(r->spin, Qpc(), value >= r->issued.load(std::memory_order_acquire))) return;
     if (!inSubmit && !presenthook::InPresent()) {
@@ -2349,6 +2376,7 @@ void OnReset(void* list) {
     info->binds.clear();
     info->tables.clear();
     info->shadowPasses = info->otherPasses = info->scenePasses = 0;
+    info->depths.Clear();
     info->root[0] = info->root[1] = nullptr;
     ReleaseSRWLockExclusive(&info->lock);
     depthprobe::OnReset(list);
@@ -2478,6 +2506,32 @@ void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HAN
 
 uint64_t GuardFrame() { return g_guardFrameNow; }
 
+// The reload's magazines (reload/MagazineView.h): the scene's depth target this frame, by the lists that drew with it.
+uint64_t SceneDepth(const std::vector<void*>& lists) {
+    reload::DepthVote votes;
+    for (void* l : lists) {
+        ListInfo* info = InfoOf(l, false);
+        if (!info) continue;
+        AcquireSRWLockShared(&info->lock);
+        info->depths.Each([&](uint64_t resource, int n) { votes.Add(resource, n); });
+        ReleaseSRWLockShared(&info->lock);
+    }
+    return votes.Best();
+}
+
+// The state `resource` is in after these lists ran in this order. False: none of them says (`state` is left alone).
+bool StateAfter(const std::vector<void*>& lists, uint64_t resource, uint32_t* state) {
+    bool found = false;
+    for (void* l : lists) {
+        ListInfo* info = InfoOf(l, false);
+        if (!info) continue;
+        AcquireSRWLockShared(&info->lock);
+        found = reload::LastState(info->transitions, resource, state) || found;
+        ReleaseSRWLockShared(&info->lock);
+    }
+    return found;
+}
+
 bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     g_guardFrameNow = 0;
     if (!Armed()) return false;
@@ -2571,6 +2625,14 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         ++g_stats.noNativeTag;
     }
     if (eyesNow && g_jobsQueued.load(std::memory_order_acquire) >= kMaxJobs) skip = ReplaySkip::Busy;
+    if (flicker::Asked()) {
+        uint32_t notes = palette::TakeFrameNotes();
+        if (unsafe) notes |= flicker::kNoteEarly;
+        if (left.recordOf != left.frame) notes |= flicker::kNoteCarried;
+        if (!eyesNow || skip != ReplaySkip::None) notes |= flicker::kNoteNoRight;
+        if (uisplit::Enabled() && !uisplit::Splitting()) notes |= flicker::kNoteHudIn;
+        flicker::g_notes.Open(left.frame, notes, left.native ? left.world : nullptr, left.shift);
+    }
     if (skip != ReplaySkip::None) {
         if (skip != ReplaySkip::Off) CountSkip(skip);
         finish();
@@ -2700,6 +2762,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     stereo::aer::Tag leftTag = left;  // with the lens actually drawn, below
     bool snapping = false;
     uint32_t snapSeq = 0;
+    const float shift = g_zeroShift.load(std::memory_order_relaxed) ? 0.0f : left.shift;
+    reload::view::EyeShot magazine;  // image null: none
     if (eyesNow) {
         // The layer is told the lens actually drawn (the main projection in the constants), never what we
         // asked for: if the game keeps its 16:9 aspect, each eye shows that frustum and nothing is stretched.
@@ -2712,6 +2776,22 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
                 leftTag.view.fov = stereo::SymmetricFov(1.0f / p00, 1.0f / p11);
                 leftTag.other.fov = leftTag.view.fov;
             }
+        }
+        // The reload's magazines and the energy blade, into each finished eye before it is copied out. The depth target is
+        // touched only when this frame's own lists drew with it and say what state they left it in: then it is alive.
+        if (reload::view::Wants() || blade::draw::Wants()) {
+            magazine.image = backbuffer;
+            magazine.queue = queue;
+            magazine.tag = &leftTag;
+            if (GetTickCount64() - g_measuredAt.load(std::memory_order_acquire) < 1000) {
+                const uint32_t a = g_measuredA.load(std::memory_order_relaxed), b = g_measuredB.load(std::memory_order_relaxed);
+                std::memcpy(&magazine.depthA, &a, 4);
+                std::memcpy(&magazine.depthB, &b, 4);
+            }
+            const uint64_t depth = SceneDepth(lists);
+            if (depth && StateAfter(lists, depth, &magazine.depthState)) magazine.depth = reinterpret_cast<ID3D12Resource*>(depth);
+            reload::view::DrawEye(magazine);
+            blade::draw::DrawEye(magazine);
         }
         {
             const int64_t t0 = Qpc();
@@ -2790,7 +2870,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         }
         job.regions = nstereo::MergeRanges(std::move(regions), 64u << 10);
         job.tableCbvs = std::move(tableCbvs);
-        job.shift = g_zeroShift.load(std::memory_order_relaxed) ? 0.0f : left.shift;
+        job.shift = shift;
         job.patchPos = g_patchPos.load(std::memory_order_relaxed);
         job.snap = snapping;
         job.snapSeq = snapSeq = snapping ? g_snapSeq.fetch_add(1, std::memory_order_acq_rel) + 1 : 0;
@@ -2824,6 +2904,14 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         stereo::aer::Tag right = leftTag;
         right.eye = stereo::aer::kRight;
         right.view = leftTag.other;
+        if (magazine.image) {
+            // The replay drew the right eye into the same depth target and left it as its own lists do.
+            magazine.right = true;
+            magazine.shift = shift;
+            if (magazine.depth) StateAfter(replayLists, reinterpret_cast<uint64_t>(magazine.depth), &magazine.depthState);
+            reload::view::DrawEye(magazine);
+            blade::draw::DrawEye(magazine);
+        }
         {
             const int64_t t0 = Qpc();
             stereo::gameeyes::Submit(backbuffer, queue, right);  // the right eye's image
