@@ -15,6 +15,7 @@
 //   ipd 1            the eyes' separation times this (0 = both eyes at the head's centre: flat 3D)
 //   fovscale 1       the written FOV's tangent times this (0.5..2), for tuning; the layer follows
 //   margin 0         degrees added on every side of the covering frustum (0..10)
+//   rest off         the watcher spins all the time (on: it rests after each game write, CamTiming.h WriteRest)
 //   window 0         the watcher: as rubiconvr_cam_test.txt's (0 spins; N sleeps until N ms before)
 //   gamesetting Antialiasing OFF
 //                    for the LAUNCHER: written into the game's GraphicsConfig.xml before the start
@@ -57,6 +58,7 @@ struct StereoConfig {
     float fovScale = 1.0f;
     float marginDeg = 0.0f;
     float windowMs = 0.0f;
+    bool rest = true;
     std::vector<std::pair<std::string, std::string>> gameSettings;  // the launcher's
     // rubiconvr_native.txt
     bool replay = false;
@@ -369,6 +371,9 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                 } else {
                     error("margin needs degrees, 0..10");
                 }
+            } else if (key == "rest") {
+                if (OnOff(w, &c.rest)) r.notes.push_back(std::string("rest ") + (c.rest ? "on" : "off"));
+                else error("rest takes on or off");
             } else if (key == "window") {
                 if (w.size() == 2 && Number(w[1], 0, 50, &v)) {
                     c.windowMs = v;

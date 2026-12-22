@@ -82,6 +82,9 @@ std::atomic<bool> g_kicked{false};
 std::atomic<uint64_t> g_kickFrame{0};  // the present count of the newest kick
 std::atomic<uint32_t> g_busy[kHooks];  // visits skipped because the lock was taken
 HANDLE g_kick = nullptr;
+std::atomic<int64_t> g_kickQpc{0};      // when: the game's newest camera write
+HANDLE g_poseWake = nullptr;            // there is an answer again: the pose thread's
+std::atomic<bool> g_poseIdle{false};    // no answer and nothing of ours in the pose
 std::atomic<bool> g_poseThread{false};
 std::wstring g_dir;
 double g_qpcPerSec = 1.0;
@@ -156,6 +159,8 @@ struct Stats {
     uint32_t syncOk[kHooks] = {}, syncAll[kHooks] = {};
     uint32_t gateOff = 0, noPose = 0, planFail = 0, refused = 0;
     uint32_t polls = 0, reasserts = 0;
+    static constexpr int kTakeMs = 24;
+    uint32_t takes[kTakeMs + 1] = {};  // ... by the whole ms since the game's camera write (the last: later)
     uint32_t restored = 0, restoredGone = 0;
     int modelBones = 0, localBones = 0;
     const char* why = "";  // the last reason nothing was written (a constant)
@@ -668,6 +673,7 @@ void SolveFrame(uint64_t frame) {
     }
     const char* why = "";
     int bone = -1;
+    const bool had = HaveAnswer();
     if (!MakeSolution(g_rig, g_pose, g_posed, frame, GetTickCount64(), &g_answer, &why, &bone)) {
         ++g_stats.kept;
         g_stats.why = g_stats.keptWhy = why;
@@ -678,6 +684,7 @@ void SolveFrame(uint64_t frame) {
         if (!g_cfg.test) TellBlade(frame, now, HaveAnswer());
         return;
     }
+    if (!had && g_poseWake) SetEvent(g_poseWake);
     g_answer.layout = g_layoutGen;
     g_carry.Put(g_back, g_rig, &g_answer);
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
@@ -826,7 +833,11 @@ void WriteAnswer(Hook hook, const Buffers& b) {
 // The pose thread's quick look: true when the chest, both upper arms and both hands still hold the answer in
 // every array it goes into (nothing to do).
 bool StillOurs() {
-    if (!HaveAnswer()) return g_ledger.All().empty();
+    if (!HaveAnswer()) {
+        const bool nothing = g_ledger.All().empty();
+        if (nothing) g_poseIdle.store(true, std::memory_order_relaxed);
+        return nothing;
+    }
     if (!g_fast.model || GetTickCount64() - g_fastTick > 100) return false;
     const Space space = SpaceNow(g_fast);
     auto holds = [&](Array a, int bone) {
@@ -890,6 +901,10 @@ void VisitLocked(Hook hook, uint64_t frame) {
         }
         if (b.local) ReadArray(b.local, b.n, &g_bytes[kLocal]);
         ++g_stats.reasserts;
+        if (const int64_t kicked = g_kickQpc.load(std::memory_order_relaxed)) {
+            const double ms = static_cast<double>(Qpc() - kicked) * 1000.0 / g_qpcPerSec;
+            ++g_stats.takes[ms < Stats::kTakeMs ? std::max(0, static_cast<int>(ms)) : Stats::kTakeMs];
+        }
     }
 
     // When the game writes the pose, and whether what we wrote is still there.
@@ -991,6 +1006,15 @@ std::string HeldText(const Ledger& l, Array a) {
                  c.reverted);
     }
     return s.empty() ? "no look yet" : s;
+}
+
+// "; in the ms after the game's camera write: 0:52 3:7 24+:1": where in its frame the game writes the pose. Were a part of the
+// frame always empty, the pose thread could rest in it.
+std::string TakesText(const Stats& st) {
+    std::string s;
+    for (int i = 0; i <= Stats::kTakeMs; ++i)
+        if (st.takes[i]) s += Fmt(i < Stats::kTakeMs ? " %d:%u" : " %d+:%u", i, st.takes[i]);
+    return s.empty() ? s : "; by the ms after the game's camera write:" + s;
 }
 
 std::string ClockText(const PoseClock& c, Array a) {
@@ -1200,8 +1224,8 @@ void Second() {
                             HeldText(g_ledger, Array::Model) + " | local array: " + HeldText(g_ledger, Array::Local));
             if (cfg.at == Hook::Pose)
                 lines.push_back(Fmt("vrik: at pose: the game took the bones back %u time(s) this second (the same bytes put back at once, "
-                                    "no new solve)",
-                                    st.reasserts));
+                                    "no new solve)%s",
+                                    st.reasserts, TakesText(st).c_str()));
         }
         lines.push_back("vrik: the game changed the arms' bones between hook points: model array: " + ClockText(g_clock, Array::Model) +
                         " | local array: " + ClockText(g_clock, Array::Local));
@@ -1292,6 +1316,7 @@ void Second() {
 
 DWORD WINAPI PoseThread(void*) {
     const exiting::ThreadScope scope("vrik pose");
+    uint32_t looks = 0;
     while (!exiting::Leaving()) {
         if (g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Pose) || g_held.load(std::memory_order_relaxed)) {
             Sleep(50);  // (held: what was written is put back at the next camera write)
@@ -1302,8 +1327,19 @@ DWORD WINAPI PoseThread(void*) {
             Sleep(20);
             continue;
         }
+        g_poseIdle.store(false, std::memory_order_relaxed);
         Visit(Hook::Pose);
-        SwitchToThread();
+        if (g_poseIdle.load(std::memory_order_relaxed)) {  // nothing to keep: until the next answer (SolveFrame wakes us)
+            WaitForSingleObject(g_poseWake, 5);
+            continue;
+        }
+        // Between two looks, in play: no rest, the game takes the bones back at any moment of its frame. But looks with nothing but a
+        // SwitchToThread between them took a quarter to a third of its speed from whatever thread shared the core; with these pauses
+        // it is a seventh to a fifth [measured 2026-12-22 on a Ryzen 7 7800X3D with a made-up worker: 64 to 76 % left before, 79 to
+        // 86 % now]. The price: each look comes about 0.2 us later. The core is still offered to a thread that waits for one, every
+        // eighth look.
+        for (int i = 0; i < 16; ++i) YieldProcessor();
+        if ((++looks & 7) == 0) SwitchToThread();
     }
     return 0;
 }
@@ -1414,7 +1450,8 @@ void Start() {
     QueryPerformanceFrequency(&f);
     g_qpcPerSec = static_cast<double>(f.QuadPart);
     g_kick = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_kick) return;
+    g_poseWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_kick || !g_poseWake) return;
     armtrace::Start();
     if (HANDLE t = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(t);
     Log("vrik: watching for %ls (probe | test raise | arms on; off without it)", kFile);
@@ -1423,6 +1460,7 @@ void Start() {
 void Kick(uint64_t frame) {
     if (!g_any.load(std::memory_order_relaxed)) return;
     g_kickFrame.store(frame, std::memory_order_relaxed);
+    g_kickQpc.store(Qpc(), std::memory_order_relaxed);
     g_kicked.store(true, std::memory_order_release);
     if (g_kick) SetEvent(g_kick);
 }

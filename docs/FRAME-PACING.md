@@ -278,6 +278,25 @@ the render thread and the camera moved by the 9.7 ms of the hold; `main` stayed 
 Off, it is one load at each of its places. On, the presenting thread asks Windows for three counts a frame: about 4 us
 in the self-test's small process, not measured in the game; the second's line says what it took.
 
+## Our spinning threads
+
+Status: built, tested offline (`cam_timing_selftest`), **untested in the headset**. Two threads of ours look all the time, a core each:
+the camera watcher (`src/render/CamWrite.cpp`, ours over the game's camera within a microsecond) and the pose thread
+(`src/body/Vrik.cpp`, the arms back over the game's animation).
+
+- **The watcher rests** from 1 ms after a frame's camera write until half of the shortest of the last 120 frames, 8 ms at most
+  (`src/camwrite/CamTiming.h`, WriteRest). Run76 and run77's own gaps between two camera writes played through the rule (20,025, from the
+  arm trace; its time is taken after the arms are solved, a little unevener than the write): shortest 3.2 ms in the arena and
+  11.7 ms in the mission; none came inside a rest or in the ms after one. It would have rested 20 % of the time in the arena, 25 % in
+  the mission. Only in stereo, where it writes over a game write and nothing else. `rest off` in `rubiconvr_native.txt` or
+  `rubiconvr_stereo.txt`: it spins as before. The `cam:` line: `CPU 78% of a core, rests until 4.2 ms after a write (...)`.
+- **The pose thread cannot**, as far as is known: the game takes the bones back 3 to 5 times a frame, and the counts between the hook points show
+  no quiet part. Its line now says when, by the ms after the camera write (`vrik: at pose: ... by the ms after the game's camera write: 0:52
+  3:7`): a part that stays empty through a mission is where it could rest. Until then it only takes less from its neighbour: pauses
+  between two looks. A made-up worker on the same core ran at 64 to 76 % of its speed beside the old loop, at 79 to 86 % beside this one. With
+  nothing of ours in the pose it sleeps.
+- MWAITX (a wait for a cache line) was measured too: no better than the old loop.
+
 ## Open
 
 - `buffer` is untested in the headset. If the game's simulation is not tied to its presenting thread (it steps on its own

@@ -1,7 +1,11 @@
 # Native stereo: our own part of the frame made short
 
-**State (2026-12-22): written, not compiled, not tested in the headset.** The times below are run61's log or
+**State (2026-12-22): built, `ns_apply_selftest` passes, not tested in the headset.** The times below are run61's log or
 arithmetic on it, and say which.
+
+**Run76 (a fight in the arena):** the writes and the undoing take 0.62 + 0.61 ms a frame, 760 places, against 0.28 for both when it is quiet.
+The worker's own steps fill 8 to 9.6 ms of each frame's 9.7 there: the seconds with the fullest worker are the slowest (4.5 ms: 114 fps; 9.4 ms: 99),
+so this ms is on the way. The self-test in write-combined memory: 410 places 272 us both ways one by one, 89 us eight at a time.
 
 ## Why
 
