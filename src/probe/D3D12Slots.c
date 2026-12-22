@@ -44,5 +44,7 @@ const struct RvD3D12Slots rv_d3d12_slots = {
     RV_SLOT(ID3D12Fence, SetEventOnCompletion),
     RV_SLOT(ID3D12Device, CreateDescriptorHeap),
     RV_SLOT(ID3D12Device, CopyDescriptors),
+    RV_SLOT(ID3D12Device, CreateShaderResourceView),
+    RV_SLOT(ID3D12Device, CreateUnorderedAccessView),
     RV_SLOT(ID3D12Device, CreateRootSignature),
 };

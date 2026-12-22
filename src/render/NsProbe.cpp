@@ -44,6 +44,7 @@
 #include "render/HookTarget.h"
 #include "render/ListMirror.h"
 #include "render/NsReplay.h"
+#include "render/Palette.h"
 #include "render/PresentHook.h"
 #include "ui/UiSplit.h"
 #include "xr/XrScreen.h"
@@ -620,6 +621,13 @@ HRESULT STDMETHODCALLTYPE HkCreateRootSignature(ID3D12Device* self, UINT nodes, 
 HRESULT STDMETHODCALLTYPE HkCreateHeap(ID3D12Device* self, const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID riid,
                                        void** out) {
     const HRESULT hr = Orig(g_hCreateHeap)(self, desc, riid, out);
+    if (SUCCEEDED(hr) && out && *out && desc && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && palette::Armed()) {
+        ID3D12DescriptorHeap* heap = nullptr;  // every heap of buffers and textures: the tables' descriptors are copied from
+        if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&heap))) && heap) {  // the others
+            palette::OnHeap(heap, *desc, self->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
+            heap->Release();
+        }
+    }
     if (SUCCEEDED(hr) && out && *out && desc && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV &&
         (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)) {
         ID3D12DescriptorHeap* heap = nullptr;
@@ -629,6 +637,24 @@ HRESULT STDMETHODCALLTYPE HkCreateHeap(ID3D12Device* self, const D3D12_DESCRIPTO
         }
     }
     return hr;
+}
+
+// The AC's bone palettes (render/Palette.h; only with rubiconvr_palette.txt): the buffers shaders read and write.
+using PFN_CreateSrv = void(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Resource*, const D3D12_SHADER_RESOURCE_VIEW_DESC*,
+                                               D3D12_CPU_DESCRIPTOR_HANDLE);
+using PFN_CreateUav = void(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Resource*, ID3D12Resource*,
+                                               const D3D12_UNORDERED_ACCESS_VIEW_DESC*, D3D12_CPU_DESCRIPTOR_HANDLE);
+Hook<PFN_CreateSrv> g_hCreateSrv;
+Hook<PFN_CreateUav> g_hCreateUav;
+void STDMETHODCALLTYPE HkCreateSrv(ID3D12Device* self, ID3D12Resource* res, const D3D12_SHADER_RESOURCE_VIEW_DESC* desc,
+                                   D3D12_CPU_DESCRIPTOR_HANDLE h) {
+    Orig(g_hCreateSrv)(self, res, desc, h);
+    palette::OnSrv(res, desc, h);
+}
+void STDMETHODCALLTYPE HkCreateUav(ID3D12Device* self, ID3D12Resource* res, ID3D12Resource* counter,
+                                   const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE h) {
+    Orig(g_hCreateUav)(self, res, counter, desc, h);
+    palette::OnUav(res, desc, h);
 }
 
 void STDMETHODCALLTYPE HkCopyRanges(ID3D12Device* self, UINT nDst, const D3D12_CPU_DESCRIPTOR_HANDLE* dstStarts,
@@ -645,6 +671,8 @@ void STDMETHODCALLTYPE HkCopyRanges(ID3D12Device* self, UINT nDst, const D3D12_C
         if (run) {
             nsreplay::OnCopyDescriptor(run, {dstStarts[di].ptr + static_cast<SIZE_T>(dOff) * inc},
                                        {srcStarts[si].ptr + static_cast<SIZE_T>(sOff) * inc});
+            palette::OnCopyDescriptor(run, {dstStarts[di].ptr + static_cast<SIZE_T>(dOff) * inc},
+                                      {srcStarts[si].ptr + static_cast<SIZE_T>(sOff) * inc});
         }
         dOff += run;
         sOff += run;
@@ -795,6 +823,7 @@ void STDMETHODCALLTYPE HkCreateCbv(ID3D12Device* self, const D3D12_CONSTANT_BUFF
                                    D3D12_CPU_DESCRIPTOR_HANDLE h) {
     Orig(g_hCreateCbv)(self, desc, h);
     nsreplay::OnCbv(desc, h);  // native stereo: the frame's constant buffers (off: returns at once)
+    palette::OnCbv(desc, h);   // the AC's bone palettes (off: returns at once)
     if (!desc || !g_vcCbvsOn.load(std::memory_order_relaxed)) return;
     g_cbvsSeen.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard lock(g_cbvMutex);
@@ -819,7 +848,10 @@ void STDMETHODCALLTYPE HkCreateDsv(ID3D12Device* self, ID3D12Resource* res, cons
 void STDMETHODCALLTYPE HkCopyDescriptors(ID3D12Device* self, UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst,
                                          D3D12_CPU_DESCRIPTOR_HANDLE src, D3D12_DESCRIPTOR_HEAP_TYPE type) {
     Orig(g_hCopyDescriptors)(self, n, dst, src, type);
-    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) nsreplay::OnCopyDescriptor(n, dst, src);
+    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
+        nsreplay::OnCopyDescriptor(n, dst, src);
+        palette::OnCopyDescriptor(n, dst, src);
+    }
     if (type != D3D12_DESCRIPTOR_HEAP_TYPE_RTV && type != D3D12_DESCRIPTOR_HEAP_TYPE_DSV) return;
     const UINT inc = type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV ? g_rtvInc : g_dsvInc;
     if (!inc) return;
@@ -902,6 +934,7 @@ void STDMETHODCALLTYPE HkEcl(ID3D12CommandQueue* self, UINT n, ID3D12CommandList
     const auto call = Orig(g_hEcl);
     camwrite::OnExecuteCommandLists(self);  // M2 P2's frame timing (off: returns at once)
     nsreplay::OnEcl(self, n, lists);        // native stereo: the frame's lists (off: returns at once)
+    palette::OnEcl(n, lists);               // the AC's bones, written before the GPU reads them (off: returns at once)
     g_eclCalls.fetch_add(1, std::memory_order_relaxed);
     g_listsSubmitted.fetch_add(n, std::memory_order_relaxed);
     const DWORD tid = GetCurrentThreadId();
@@ -1325,6 +1358,12 @@ void InstallDeviceHooks(ID3D12Device* device, const char* when) {
                 "Device::CreateDescriptorHeap");
         Install(g_hCopyRanges, vt[s.deviceCopyDescriptors], reinterpret_cast<void*>(&HkCopyRanges),
                 "Device::CopyDescriptors");
+        if (palette::Armed()) {
+            Install(g_hCreateSrv, vt[s.deviceCreateShaderResourceView], reinterpret_cast<void*>(&HkCreateSrv),
+                    "Device::CreateShaderResourceView");
+            Install(g_hCreateUav, vt[s.deviceCreateUnorderedAccessView], reinterpret_cast<void*>(&HkCreateUav),
+                    "Device::CreateUnorderedAccessView");
+        }
         Install(g_hCreateRootSignature, vt[s.deviceCreateRootSignature], reinterpret_cast<void*>(&HkCreateRootSignature),
                 "Device::CreateRootSignature");
         ID3D12Fence* fence = nullptr;

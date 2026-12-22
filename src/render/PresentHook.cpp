@@ -29,6 +29,7 @@
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/NsReplay.h"
+#include "render/Palette.h"
 #include "render/RenderSize.h"
 #include "render/VTable.h"
 #include "ui/UiHooks.h"
@@ -163,6 +164,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     vrik::OnPresent();  // M3, the VRIK body's `present` hook point (off: returns at once)
     rendersize::OnPresent();  // the render size's 30 s summary (off: returns)
     drawhide::OnPresent();    // the head's draws: the next frame's looks (one store)
+    palette::OnPresent();     // the AC's bone palettes: the frame ends, before its lists run again (off: returns)
     headxf::OnPresent();      // the head's transform from the draws (off: one load)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");

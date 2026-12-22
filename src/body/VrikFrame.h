@@ -24,6 +24,7 @@
 #include <cstring>
 #include <vector>
 
+#include "aim/BarrelAim.h"
 #include "body/VrikMath.h"
 #include "body/VrikPlan.h"
 #include "body/VrikSolution.h"
@@ -259,6 +260,9 @@ struct SolveInput {
     stereo::Pose ref, head;          // OpenXR LOCAL: the view base's reference, the headset now
     bool hand[2] = {};
     stereo::Pose grip[2];
+    bool aiming[2] = {};             // `aim` is there (the controller's aim pose: -Z ahead, +Y up)
+    stereo::Pose aim[2];
+    Quat lean;                       // the physics body's whole rotation undone after its yaw (identity: it stands upright)
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
     void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
 };
@@ -269,6 +273,13 @@ struct ArmReport {
     ArmSolved solved;
     float scale = 0, fade = 0;
     float miss = 0;      // the posed hand bone to the goal, metres
+    // The gun, as posed.
+    bool aimed = false;  // the barrel follows the controller's aim ray
+    float offDeg = 0;    // the posed barrel from the ray asked for
+    float bendDeg = 0;   // the ray asked for from the forearm
+    bool limited = false;  // the wrist limit held the barrel short of it
+    V3 muzzle, barrel;   // model space; `barrel` unit
+    V3 viewMuzzle, viewBarrel;  // the same in the view base's frame, from the eyes (x right, y up, z ahead)
 };
 
 struct SolveReport {
@@ -367,7 +378,7 @@ public:
         MapSettings ahead;
         ahead.yawRad = yaw_;
         // Not a camera set back to look at the AC from outside (run51's eye_forward -10).
-        origin_ = eye_ + BaseToModel({0, 0, std::fabs(in.eyeForward) <= kMostEyeForward ? in.eyeForward : 0.0f}, ahead);
+        origin_ = eye_ + Rot(in.lean, BaseToModel({0, 0, std::fabs(in.eyeForward) <= kMostEyeForward ? in.eyeForward : 0.0f}, ahead));
 
         bool any = tf > 0;
         for (int side = 0; side < 2; ++side)
@@ -377,14 +388,18 @@ public:
     }
 
 private:
-    static constexpr int kChestSlot = 0, kSlots = 7;  // the chest, then upper arm, forearm and hand of each side
+    static constexpr int kParts = 4;                   // upper arm, forearm, wrist, hand
+    static constexpr int kChestSlot = 0, kSlots = 1 + 2 * kParts;
+    static int Slot(int side, int part) { return 1 + side * kParts + part; }
 
     struct ArmState {
         TimedFade fade;
         GoalSmoother goal;    // in the VIEW's frame, from the head (or the shoulder)
         ElbowKeeper elbow;
+        float elbowWay = 0;      // aim::ElbowBehindGun's
+        aim::SteadyTurn steady;  // the barrel asked for, in the VIEW's frame (aim::AskedBarrel)
         bool have = false;    // `turn` holds a solve
-        Quat turn[3];         // upper arm, forearm, hand: each in its parent, as last solved
+        Quat turn[kParts];    // each part in its parent, as last solved
     };
     struct StepNow {
         Quat view;
@@ -400,6 +415,24 @@ private:
     }
     static Quat InParent(const BodyRig& rig, const std::vector<Qs>& m, int bone, Quat q) {
         return QNorm(QMul(QConj(ParentTurn(rig, m, bone)), q));
+    }
+    // The rotation of `bone`'s parent when `from`, above it, is turned to `q` (model space): the bones between them
+    // as the game has them this frame.
+    Quat ParentUnder(const BodyRig& rig, int from, int bone, Quat q) const {
+        int path[8], n = 0;
+        for (int b = rig.parents[bone]; b >= 0 && b != from && n < 8; b = rig.parents[b]) path[n++] = b;
+        while (n) q = QMul(q, local_[path[--n]].q);
+        return QNorm(q);
+    }
+    // The weapon bone in its hand: as the game has it, or as at rest when the game keeps it elsewhere.
+    static Qs WeaponInHand(const BodyRig& rig, const ArmBones& a, const std::vector<Qs>& game) {
+        Qs x;
+        if (a.weapon < 0 || a.weapon >= rig.n) return x;
+        x = LocalFromModel(game[a.hand], game[a.weapon]);
+        if (WholeQs(x) && Len(x.t) <= aim::kWeaponNear) return x;
+        x = LocalFromModel(rig.restModel[a.hand], rig.restModel[a.weapon]);
+        if (!(Len(x.t) <= aim::kWeaponNear)) x.t = {};
+        return x;
     }
     void Compose(const BodyRig& rig, const std::vector<int>& bones, std::vector<Qs>* m) const {
         for (int b : bones) {
@@ -433,7 +466,10 @@ private:
     bool Arm(const BodyRig& rig, const Config& c, const SolveInput& in, int side, bool good, float dt, const ModelAxes& ax,
              std::vector<Qs>* m) {
         const ArmBones& a = rig.arm[side];
-        const int bone[3] = {a.upper, a.fore, a.wrist};
+        // The wrist is one joint or two (WristRoll): the Hand bone is set too wherever it is its own bone, or the
+        // game's own bend of it (up to 11 degrees while its arm aims, run51) stays on top of ours.
+        const int bone[kParts] = {a.upper, a.fore, a.wrist, a.hand};
+        const int parts = a.hand != a.wrist ? kParts : kParts - 1;
         ArmState& s = arm_[side];
         ArmReport& r = step_.rep->arm[side];
         r.on = side == 0 ? c.left : c.right;
@@ -452,15 +488,17 @@ private:
             grip.q = QMul(grip.q, QMul(AxisAngle({0, 1, 0}, mirror * o[1] * kRad),
                                        QMul(AxisAngle({1, 0, 0}, o[0] * kRad), AxisAngle({0, 0, 1}, mirror * o[2] * kRad))));
             s.goal.Step(MapHand(ref_, head_, grip, V3{}, side, map), dt, c.smooth);  // map.yawRad 0: in the view's frame
+            if (in.aiming[side]) s.steady.Step(aim::AskedBarrel(ref_, in.aim[side], c.aimOffset[side]), dt, c.steadyHz, c.steadyBeta);
         }
         const float fade = r.fade = s.fade.Step(hand && good, in.now, dt);
         if (!(fade > 0) || !(c.weight > 0) || !s.goal.have) {
             if (!(fade > 0)) {
                 s.goal.Reset();
+                s.steady.Reset();
                 s.have = false;
             }
             s.elbow.Reset();
-            for (int k = 0; k < 3; ++k) Leave(1 + side * 3 + k, (*m)[bone[k]].q);
+            for (int k = 0; k < parts; ++k) Leave(Slot(side, k), (*m)[bone[k]].q);
             return false;
         }
 
@@ -475,10 +513,18 @@ private:
         map.yawRad = yaw_;
         map.flipX = c.flipX;
         const HandGoal& v = s.goal.g;
-        r.goal.grip = (c.fromShoulder ? shoulder : origin_) + BaseToModel(v.grip, map);
-        r.goal.fingers = BaseToModel(v.fingers, map);
-        r.goal.thumb = BaseToModel(v.thumb, map);
+        r.goal.grip = (c.fromShoulder ? shoulder : origin_) + Rot(in.lean, BaseToModel(v.grip, map));
+        r.goal.fingers = Rot(in.lean, BaseToModel(v.fingers, map));
+        r.goal.thumb = Rot(in.lean, BaseToModel(v.thumb, map));
         if (in.pullGoal) in.pullGoal(side, &r.goal);
+
+        // The barrel along the controller's ray: the weapon bone's rotation from it, the hand's from that.
+        const Qs held = WeaponInHand(rig, a, game);
+        const Quat inBone = aim::BarrelInBone(c.barrel, c.barrelUp, side);
+        const Quat inHand = QNorm(QMul(held.q, inBone));  // the barrel's frame in the hand bone's
+        const V3 barrelInHand = Rot(inHand, {1, 0, 0});
+        r.aimed = c.aim && c.wrist && s.steady.have;
+        const Quat asked = r.aimed ? aim::BarrelToModel(s.steady.q, map, in.lean) : Quat{};
 
         ArmGoal g;
         const V3 to = r.goal.grip - shoulder;
@@ -488,10 +534,15 @@ private:
         g.haveHand = c.wrist;
         g.fingers = r.goal.fingers;
         g.thumb = r.goal.thumb;
+        g.haveTurn = r.aimed;
+        g.turn = QMul(asked, QConj(inHand));
         g.up = ax.up;
         auto toChest = [&](V3 x) { return V3{Dot(x, ax.right), Dot(x, ax.up), Dot(x, ax.fwd)}; };
-        const V3 elbow = s.elbow.Step(toChest(reach), toChest(ElbowField(ax, side, reach, c.elbowOut, c.elbowDown, c.elbowBack)),
-                                      kElbowSpeed, dt);
+        V3 toElbow = ElbowField(ax, side, reach, c.elbowOut, c.elbowDown, c.elbowBack);
+        TwoBone plain;
+        if (r.aimed && c.elbowAim > 0 && SolveTwoBone(shoulder, l1, l2, g.grip, toElbow, c.limits, &plain))
+            toElbow = aim::ElbowBehindGun(toElbow, reach, Rot(asked, {1, 0, 0}), UnitOr(plain.wrist - plain.elbow, reach), c.elbowAim, &s.elbowWay);
+        const V3 elbow = s.elbow.Step(toChest(reach), toChest(toElbow), kElbowSpeed, dt);
         g.elbowDir = ax.right * elbow.x + ax.up * elbow.y + ax.fwd * elbow.z;
         g.haveElbow = true;
         if (rig.coneBone[side] >= 0) {
@@ -502,25 +553,56 @@ private:
         if (!HingeAxis(c.hinge, &g.hingeLocal)) g.hingeLocal = rig.hinge[side];
         r.solved = SolveArm(&scratch_, rig.parents, a, g, c.limits);
         if (r.solved.ok) {
-            for (int k = 0; k < 3; ++k) s.turn[k] = InParent(rig, scratch_, bone[k], scratch_[bone[k]].q);
+            Quat own = scratch_[a.hand].q, wrist = scratch_[a.wrist].q;
+            if (c.wrist) {
+                // Aiming: the wrist inside its limit, then shared between its two joints: the roll about the forearm on the
+                // Wrist bone, the bend on the Hand bone (only where the two are in one place). A hand that follows the grip
+                // has no limit, and far bent back its roll would spin: there both bones turn as one piece.
+                const V3 fore = UnitOr(scratch_[a.wrist].t - scratch_[a.fore].t, ax.fwd);
+                const aim::WristBend bend = aim::LimitBend(Rot(own, barrelInHand), fore, r.aimed ? c.wristLimitDeg : 180.0f);
+                r.bendDeg = bend.askedDeg;
+                r.limited = bend.askedDeg - bend.deg > 0.05f;
+                own = QNorm(QMul(bend.turn, own));
+                wrist = QNorm(QMul(bend.turn, wrist));
+                if (r.aimed && parts == kParts && Len(scratch_[a.hand].t - scratch_[a.wrist].t) < 0.02f) {
+                    const Quat atRest = QMul(scratch_[a.fore].q, QConj(rig.restModel[a.fore].q));
+                    const Quat roll = aim::WristRoll(own, QMul(atRest, rig.restModel[a.hand].q), barrelInHand, fore);
+                    wrist = QNorm(QMul(roll, QMul(atRest, rig.restModel[a.wrist].q)));
+                }
+            }
+            s.turn[0] = InParent(rig, scratch_, a.upper, scratch_[a.upper].q);
+            s.turn[1] = InParent(rig, scratch_, a.fore, scratch_[a.fore].q);
+            s.turn[2] = InParent(rig, scratch_, a.wrist, wrist);
+            if (parts == kParts) s.turn[3] = QNorm(QMul(QConj(ParentUnder(rig, a.wrist, a.hand, wrist)), own));
             s.have = true;
         }
         if (!s.have) {
-            for (int k = 0; k < 3; ++k) Leave(1 + side * 3 + k, (*m)[bone[k]].q);
+            for (int k = 0; k < parts; ++k) Leave(Slot(side, k), (*m)[bone[k]].q);
             return false;
         }
 
         // From the game's arm to the player's by turning each joint, so half way in is an arm half way there (the
         // first build moved the goal instead, and its elbow was at the hint's side from the first hundredth on).
-        if (!c.wrist) s.turn[2] = local_[a.wrist].q;  // the hand rides the forearm as the game holds it
+        if (!c.wrist)  // the hand rides the forearm as the game holds it
+            for (int k = 2; k < parts; ++k) s.turn[k] = local_[bone[k]].q;
         const float w = std::min(fade * c.weight, 1.0f);
-        for (int k = 0; k < 3; ++k) local_[bone[k]].q = w >= 1.0f ? s.turn[k] : Nlerp(local_[bone[k]].q, s.turn[k], w);
+        for (int k = 0; k < parts; ++k) local_[bone[k]].q = w >= 1.0f ? s.turn[k] : Nlerp(local_[bone[k]].q, s.turn[k], w);
         Compose(rig, rig.armTree[side], m);
-        Quat want[3];
-        for (int k = 0; k < 3; ++k) want[k] = (*m)[bone[k]].q;
-        for (int k = 0; k < 3; ++k) {
-            local_[bone[k]].q = InParent(rig, *m, bone[k], Held(1 + side * 3 + k, bone[k], want[k]));
+        Quat want[kParts];
+        for (int k = 0; k < parts; ++k) want[k] = (*m)[bone[k]].q;
+        for (int k = 0; k < parts; ++k) {
+            local_[bone[k]].q = InParent(rig, *m, bone[k], Held(Slot(side, k), bone[k], want[k]));
             Compose(rig, rig.armTree[side], m);
+        }
+        // The gun as it is now posed: where its muzzle is and where it points.
+        {
+            const Qs weapon = Mul((*m)[a.hand], held);
+            const Quat barrel = QMul(weapon.q, inBone);
+            r.barrel = Rot(barrel, {1, 0, 0});
+            r.muzzle = aim::MuzzleAt(weapon.t, barrel, c.muzzle);
+            r.offDeg = r.aimed ? AngleBetween(r.barrel, Rot(asked, {1, 0, 0})) / kRad : 0.0f;
+            r.viewBarrel = ModelToBase(Rot(QConj(in.lean), r.barrel), map);
+            r.viewMuzzle = ModelToBase(Rot(QConj(in.lean), r.muzzle - origin_), map);
         }
         if (c.fingers) CurlFingers(m, rig.parents, a, in.curl[side] * w, c.fingerDeg, c.fingerFlip);
         r.miss = Len((*m)[a.hand].t - r.goal.grip);

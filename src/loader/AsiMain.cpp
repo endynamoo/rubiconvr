@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "aim/ShotAim.h"
 #include "body/AcEyes.h"
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
@@ -24,6 +25,7 @@
 #include "render/FaceLook.h"
 #include "render/NsProbe.h"
 #include "render/NsReplay.h"
+#include "render/Palette.h"
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
 #include "roomscale/RoomScaleLive.h"
@@ -109,6 +111,14 @@ DWORD WINAPI MainThread(LPVOID) {
     // The VR UI (docs/VR-UI.md): rubiconvr_vr_ui.txt, read before the probe's hooks go in (its CreateRenderTargetView
     // detour feeds the split from the first descriptor the game makes).
     rv::uisplit::Configure(ExeDir());
+    // M3: the AC's bones as drawn (render/Palette.h, docs/BONE-PALETTE.md): the arms or the head changed in the AC
+    // parts' bone palettes, in upload memory, just before the game submits the lists that use them. Only with
+    // rubiconvr_palette.txt next to the game's exe at start (it arms the probe's descriptor hooks), and only with
+    // native stereo's. Nothing in the exe. The arms are the VRIK body's answer (body/Vrik.h), which then leaves the
+    // AC's pose alone.
+    rv::palette::SetArmSource(&rv::vrik::LatestSolution);
+    rv::palette::SetPoseHold(&rv::vrik::HoldWrites);
+    rv::palette::Start();
     rv::nsprobe::Start();
     // The VR UI's hooks after the probe's (ui/UiPass.h PlanHooks): with native stereo the split rides on the list
     // mirror's detours; otherwise its own, outermost. Before the game makes its device.
@@ -129,6 +139,10 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3, the VRIK body: the AC's arms follow the controllers; only while rubiconvr_vrik.txt next to the game's
     // exe says so (body/Vrik.h, docs/VRIK-V1-BUILD.md; re-read live). Data through the bridge only.
     rv::vrik::Start();
+    // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
+    // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
+    // Data through the bridge only.
+    rv::shots::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

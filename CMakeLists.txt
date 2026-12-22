@@ -362,6 +362,18 @@ target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
 rv_selftest(vrik_math_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Hand aim (docs/SHOT-AIM.md): each arm weapon's shots go where that hand's gun points, the shoulders keep the
+# game's reticle and lock, behind rubiconvr_aim.txt (probe | aim slots). Pure parts: the switch file
+# (aim/AimConfig.h), the ray maths (aim/AimMath.h), the writer of the shoot module's slot matrices
+# (aim/AimSlots.h, bridge/AimObjects.h) and the probe's judging (aim/AimProbe.h). The hands' rays come from
+# aim/HandRay.cpp, below.
+target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp)
+rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp)
+# --- Hand rays (docs/HAND-RAY.md): each gun's barrel along its controller's aim ray, the ray published for the shots
+# (aim/HandRay.h), and a mark for each hand in the headset (rubiconvr_aim_dots.txt).
+target_sources(rubiconvr PRIVATE src/aim/HandRay.cpp src/xr/XrAimDots.cpp)
+rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
+# --- end Hand rays ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
@@ -410,6 +422,17 @@ rv_selftest(head_hide_selftest)
 # ignored as the camera's, a key's verdict and the lock-free table, the passes, the head's steadiness.
 target_sources(rubiconvr PRIVATE src/render/DrawHide.cpp)
 rv_selftest(draw_hide_selftest)
+# The AC's bones as drawn (docs/BONE-PALETTE.md): its parts' bone palettes found in the frame's upload memory and
+# the arms' (or the head's) entries rewritten there just before the game submits the lists that use them, behind
+# rubiconvr_palette.txt. Pure parts: the entries' layouts and spaces, the two proofs, the rewrite (body/PaletteMath.h).
+target_sources(rubiconvr PRIVATE src/render/Palette.cpp)
+rv_selftest(palette_selftest)
+# The running module itself (src/render/Palette.cpp) against a made-up game: an AC that walks, its palettes in an
+# upload ring, its lists recorded and submitted; the hooks, the bridge and the camera are stand-ins (no GPU, no game).
+rv_selftest(palette_live_selftest SOURCES src/render/Palette.cpp)
+target_compile_definitions(palette_live_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(palette_live_selftest PRIVATE winmm)
+target_include_directories(palette_live_selftest PRIVATE ${openxr_SOURCE_DIR}/include)  # xr/XrInput.h, declarations only
 # The head's true transform (src/body/HeadXf.h, docs/HEAD-TRANSFORM.md): the head file's `source rest|pose|draw`,
 # the moving pose read in sync on the character's own matrix, the drawn head from the draws' constants, and the
 # probe behind rubiconvr_head_xf.txt. Pure parts: the sources, hkaPose's stale bones, the scan, the tracker.

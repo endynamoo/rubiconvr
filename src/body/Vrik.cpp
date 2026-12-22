@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "aim/HandRayStore.h"
 #include "body/AcLayout.h"
 #include "body/CamRig.h"
 #include "body/VrikFrame.h"
@@ -58,6 +59,7 @@ std::atomic<bool> g_started{false};
 std::atomic<bool> g_any{false};    // the file asks for something
 std::atomic<int> g_at{-1};         // the write's hook point while the file asks for a write, else -1
 std::atomic<bool> g_lookAll{false};  // every hook point looks (probe, test raise); else only the write's own
+std::atomic<bool> g_held{false};   // HoldWrites: another writer has the answer
 std::atomic<bool> g_kicked{false};
 std::atomic<uint64_t> g_kickFrame{0};  // the present count of the newest kick
 std::atomic<uint32_t> g_busy[kHooks];  // visits skipped because the lock was taken
@@ -94,6 +96,18 @@ Solution g_answer;               // what is kept and written; bones 0: nothing
 stereo::SeqBox<Solution> g_published;
 uint64_t g_solvedFrame = ~0ull;  // the frame of the last solve from a whole look
 uint64_t g_lastFrame = ~0ull;
+
+// What the hands' rays need beside the solve (aim/HandRay.h): the AC's own matrix as the solve read it, and the head
+// pose it used.
+struct AimFrame {
+    bool place = false;
+    V3 pos;
+    Quat rot;
+    Quat lean;               // undoes the body's rotation less its yaw (kept when a read fails)
+    uint64_t headFrame = 0;
+    stereo::Pose ref;
+};
+AimFrame g_aimFrame;
 
 // The pose's two arrays, as found at a visit.
 struct Buffers {
@@ -182,6 +196,7 @@ bool SamePlace(const body::Layout& a, const body::Layout& b) {
 }
 
 void Unpublish() {
+    aim::Unpublish();
     if (!g_answer.bones) return;
     g_answer.bones = 0;
     g_published.Write(g_answer);
@@ -366,13 +381,18 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     if (camwrite::HeadReference(&in.ref, &refGen, &refYaw) && xrstereo::ReadPose(&head) && head.valid) {
         in.head = head.head;
         in.haveHead = true;
+        g_aimFrame.headFrame = head.frameId;
+        g_aimFrame.ref = in.ref;
     }
+    g_aimFrame.place = false;
     const uint64_t now = GetTickCount64();
     stereo::HandsSnapshot hands;
     if (xrinput::NewestHands(&hands) && now - hands.tickMs < 250) {
         for (int side = 0; side < 2; ++side) {
             in.hand[side] = hands.valid[side] != 0;
             in.grip[side] = hands.grip[side];
+            in.aiming[side] = in.hand[side] && hands.aimValid[side] != 0;
+            in.aim[side] = hands.aim[side];
         }
     }
     // The view's base in the model's space: the head camera's last facing against the physics module's rotation
@@ -391,6 +411,16 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     in.haveView = !g_cfg.yawFromView || g_stats.haveYaw;
     in.yawRad = WrapPi(g_cfg.yawOffsetDeg * kRad + (g_cfg.yawFromView ? viewYaw - rig.place.yawDeg * kRad : g_rig.frontYaw));
     g_stats.usedYawDeg = in.yawRad / kRad;
+    // The matrix that carries the model into the world (docs/HEAD-TRANSFORM.md 2). The view's base is upright whatever
+    // the AC does, so what its rotation holds beside the yaw is taken off again for the hands and the aim.
+    if (rigOk) {
+        const float* q = rig.place.rot;
+        g_aimFrame.place = true;
+        g_aimFrame.pos = rig.place.pos;
+        g_aimFrame.rot = QNorm({q[0], q[1], q[2], q[3]});
+        g_aimFrame.lean = QNorm(QMul(QConj(g_aimFrame.rot), AxisAngle({0, 1, 0}, rig.place.yawDeg * kRad)));
+    }
+    if (g_cfg.yawFromView) in.lean = g_aimFrame.lean;
     padsnapshot::Published pad;
     if (g_cfg.fingers && xrinput::NewestPad(pad) && padsnapshot::Live(pad, now, 250)) {
         in.curl[0] = pad.pad.leftTrigger / 255.0f;
@@ -398,6 +428,35 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     }
     in.pullGoal = reload::hands::PullGoal;
     return in;
+}
+
+// Where each gun points, from the answer just made (aim/HandRay.h): the muzzle and the barrel as posed, through the
+// AC's own matrix into the world, and in the player's space for the aim dots. Only while the arm is all the player's.
+void PublishRays(uint64_t frame, uint64_t tickMs) {
+    for (int side = 0; side < 2; ++side) {
+        const ArmReport& a = g_stats.body.arm[side];
+        const bool points = a.posed && a.fade >= 0.99f && Finite(a.muzzle) && Finite(a.barrel);
+        if (points && !g_aimFrame.place) continue;  // the AC's place was not read this once: the last ray stands (0.25 s)
+        aim::HandRay world{};
+        aim::ViewRay view;
+        world.tickMs = view.tickMs = tickMs;
+        view.frame = frame;
+        view.headFrame = g_aimFrame.headFrame;
+        view.ref = g_aimFrame.ref;
+        if (points) {
+            const V3 o = g_aimFrame.pos + Rot(g_aimFrame.rot, a.muzzle), d = UnitOr(Rot(g_aimFrame.rot, a.barrel), V3{0, 0, 1});
+            const float from[3] = {o.x, o.y, o.z}, along[3] = {d.x, d.y, d.z};
+            for (int i = 0; i < 3; ++i) {
+                world.origin[i] = from[i];
+                world.dir[i] = along[i];
+            }
+            world.valid = true;
+            view.valid = 1;
+            view.origin = a.viewMuzzle;
+            view.dir = a.viewBarrel;
+        }
+        aim::Publish(side, world, view);
+    }
 }
 
 // Once per game frame, at the camera write (again for the same frame only after a torn look): the arrays as just
@@ -458,6 +517,7 @@ void SolveFrame(uint64_t frame) {
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
     g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
     g_published.Write(g_answer);
+    if (!g_cfg.test) PublishRays(frame, g_answer.tickMs);
 }
 
 inline constexpr uint64_t kAnswerMs = 500;  // an answer older than this is nobody's: no camera write came since
@@ -585,7 +645,8 @@ void VisitLocked(Hook hook, uint64_t frame) {
         g_clock.Visit(static_cast<Array>(a), hook, WatchHash(g_bytes[a]));
         g_ledger.Look(static_cast<Array>(a), hook, g_bytes[a].data(), static_cast<size_t>(b.n));
     }
-    const bool mayWrite = g_cfg.Writes() && g_cfg.write && bridge::Has(bridge::Feature::BodyWrite);
+    const bool mayWrite =
+        g_cfg.Writes() && g_cfg.write && !g_held.load(std::memory_order_relaxed) && bridge::Has(bridge::Feature::BodyWrite);
     if (hook == Hook::Pose) {  // racing whatever reads the pose next: the kept bytes, and nothing else
         if (mayWrite) WriteAnswer(hook, b);
         else PutBackAll();
@@ -608,7 +669,8 @@ void VisitLocked(Hook hook, uint64_t frame) {
     }
     if (hook == Hook::Camera) SolveFrame(frame);
     if (!mayWrite) {
-        if (g_cfg.write) g_stats.why = "the bridge's body write is off (not the known build)";
+        if (g_held.load(std::memory_order_relaxed)) g_stats.why = "";
+        else if (g_cfg.write) g_stats.why = "the bridge's body write is off (not the known build)";
         PutBackAll();
         return;
     }
@@ -637,6 +699,30 @@ std::string Fmt(_Printf_format_string_ const char* fmt, ...) {
     std::vsnprintf(s, sizeof(s), fmt, a);
     va_end(a);
     return s;
+}
+
+// Where the guns point, for the log (under the lock). Yaw and pitch are the player's: from the view base, right and up.
+std::string AimText(const SolveReport& r) {
+    std::string s = "vrik: aim:";
+    for (int side = 0; side < 2; ++side) {
+        const ArmReport& a = r.arm[side];
+        const char* name = side == 0 ? "L" : "R";
+        aim::HandRay ray{};
+        if (!a.posed) {
+            s += Fmt(" %s not posed |", name);
+            continue;
+        }
+        const V3 d = a.viewBarrel;
+        s += Fmt(" %s barrel at yaw %+.1f pitch %+.1f deg, %s", name, std::atan2(d.x, d.z) / kRad,
+                 std::asin(std::clamp(d.y, -1.0f, 1.0f)) / kRad, a.aimed ? "" : "as the grip is held (no aim pose, or aim off)");
+        if (a.aimed)
+            s += Fmt("%.2f deg off the controller's ray (wrist bent %.0f deg%s)", a.offDeg, a.bendDeg, a.limited ? ", LIMITED" : "");
+        if (aim::LatestRay(side, &ray))
+            s += Fmt(", ray from (%.2f,%.2f,%.2f) along (%.3f,%.3f,%.3f) |", ray.origin[0], ray.origin[1], ray.origin[2], ray.dir[0],
+                     ray.dir[1], ray.dir[2]);
+        else s += ", NO ray |";
+    }
+    return s + Fmt(" the AC leans %.1f deg", QAngle(g_aimFrame.lean, Quat{}) / kRad);
 }
 
 std::string HeldText(const Ledger& l, Array a) {
@@ -834,7 +920,10 @@ void Second() {
             // At `pose` the camera's visit puts each new answer in, and the pose thread keeps it there.
             uint32_t w = st.writes[static_cast<int>(cfg.at)];
             if (cfg.at == Hook::Pose) w += st.writes[static_cast<int>(Hook::Camera)];
-            if (!cfg.write)
+            if (g_held.load(std::memory_order_relaxed))
+                lines.push_back("vrik: solved and published only: the palettes' writer puts it into the draw data (rubiconvr_palette.txt), nothing "
+                                "is written into the pose");
+            else if (!cfg.write)
                 lines.push_back("vrik: at none: solved and published only, nothing is written into the pose");
             else
                 lines.push_back(Fmt("vrik: written at %s: %u time(s) this second (%d model + %d local bone(s) the last time; %u refused by "
@@ -876,6 +965,7 @@ void Second() {
             s += Fmt(" yaw: view %.1f, the body's +Z (its back) %.1f deg%s, the view in the model %+.1f deg%s%s", st.viewYawDeg,
                      st.bodyYawDeg, st.haveYaw ? "" : " (NOT both read)", st.usedYawDeg, st.body.why[0] ? " | " : "", st.body.why);
             lines.push_back(s);
+            if (st.body.arm[0].posed || st.body.arm[1].posed) lines.push_back(AimText(st.body));
         }
         if (cfg.probe && !gate) {
             lines.push_back(Fmt("vrik: probe: waiting for the AC eyes' gate (%s)", st.why));
@@ -918,8 +1008,8 @@ void Second() {
 DWORD WINAPI PoseThread(void*) {
     const exiting::ThreadScope scope("vrik pose");
     while (!exiting::Leaving()) {
-        if (g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Pose)) {
-            Sleep(50);
+        if (g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Pose) || g_held.load(std::memory_order_relaxed)) {
+            Sleep(50);  // (held: what was written is put back at the next camera write)
             continue;
         }
         if (!camwrite::AcEyesOn()) {
@@ -1031,6 +1121,9 @@ void Kick(uint64_t frame) {
 bool LatestSolution(Solution* out) {
     return g_published.Read(out) && out->bones > 0 && GetTickCount64() - out->tickMs <= kAnswerMs;
 }
+
+// What stands in the pose is put back by the next camera visit (VisitLocked, not mayWrite).
+void HoldWrites(bool held) { g_held.store(held, std::memory_order_relaxed); }
 
 // With `arms on` alone the game's threads are visited only when they are the write's hook point: the looks
 // from the other points are for the probe and the test.
