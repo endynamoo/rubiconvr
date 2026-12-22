@@ -91,6 +91,7 @@ PartTrack Watch(const Gun& g, const How& how = {}) {
     t.model = g.arm == Arm::Left ? "WP_L_1" : "WP_R_1";
     t.arm = g.arm;
     t.weapon = kGun;
+    t.measured = true;
     t.seconds = g.seconds;
     std::vector<Xf> home;
     for (const Bone& b : g.bones) {
@@ -136,6 +137,15 @@ PartTrack Watch(const Gun& g, const How& how = {}) {
             }
         t.sample.push_back(k);
     }
+    return t;
+}
+
+// The same track with the model standing so in the weapon bone's frame.
+PartTrack Put(PartTrack t, const Xf& toWeapon) {
+    t.toWeapon = toWeapon;
+    for (Xf& x : t.rest) x = rv::body::Compose(x, toWeapon);
+    for (TrackSample& s : t.sample)
+        for (Xf& x : s.bone) x = rv::body::Compose(x, toWeapon);
     return t;
 }
 
@@ -612,6 +622,16 @@ void NoPlan() {
     for (TrackSample& s : t.sample)
         if (s.at > 0.4f && s.at < 0.6f) s.unread |= 1ull << 3;
     Refuse("one bone is missing for as long", t, "bone 3 Cover could not be read");
+    t = Watch(Plain());
+    t.left = 5;
+    const PlanMade early = MakePlan(t, kGun, Feed::Magazine, 24);
+    std::printf("      %s\n", early.why.c_str());
+    Check(!early.plan.ok && !early.wantsFree && early.why.find("still 5 rounds in it") != std::string::npos, "only the magazine moved, with rounds left in it: no plan yet");
+    t.left = 0;
+    Check(MakePlan(t, kGun, Feed::Magazine, 24).plan.ok, "... from empty: a plan");
+    t = Watch(Rifle());
+    t.left = 5;
+    Check(MakePlan(t, kGun, Feed::Magazine, 24).plan.ok, "... and with a part seen it is one either way");
     t = Watch(Rifle());
     t.ours = true;
     Refuse("our own doing", t, "we moved its parts ourselves");
@@ -700,6 +720,13 @@ void Geometry() {
     Check(SwingOf(home, to, &axis, &deg, &hinge, &slide) && Near(axis, a, 1e-3f) && Near(deg, 130, 0.05f) && Near(slide, 0.2f, 1e-3f) &&
               Near(Cross(hinge - at, a), {0, 0, 0}, 2e-3f), "a swing's axis, degrees, hinge and slide, from its two ends");
     Check(Near(planning::TurnOf(Turned({0, 0, -1}, 180), &axis), 180, 0.1f) && Near(std::fabs(axis.z), 1, 1e-3f), "half a turn has an axis too");
+    // A cover whose bone sits at its model's own origin says nothing of where the cover is, wherever that model stands.
+    Gun bare = Rifle();
+    bare.bones[3].place = {0, 0, 0};
+    const PartStep there = MakePlan(Put(Watch(bare), At({0.4f, -0.2f, 0.1f})), kGun, Feed::Magazine, 24).plan.part[0];
+    const PartStep here = MakePlan(Watch(bare), kGun, Feed::Magazine, 24).plan.part[0];
+    Check(there.bone == 3 && here.bone == 3 && Near(there.touchSure, 0.1f, 1e-4f) && Near(here.touchSure, 0.1f, 1e-4f) && Near(there.travel, 0.42f, 0.01f),
+          "a bone at the gun's origin, or at its model's: the touch is a guess, and says so");
     // As the hands read a Turn: `shut` is `open` turned by +turnDeg about `axis`.
     const PartStep s = MakePlan(Watch(BreakOpen()), kGun, Feed::Single, 1).plan.part[0];
     const Xf again = Swung(s.open, kBreech, s.axis, s.turnDeg);
@@ -725,7 +752,7 @@ bool Same(const Xf& a, const Xf& b) { return planning::Apart(a, b) < 2e-3f; }
 bool Same(const plans::Card& a, const plans::Card& b) {
     const WeaponPlan &p = a.plan, &q = b.plan;
     bool same = a.arm == b.arm && a.model == b.model && a.bones == b.bones && a.mark == b.mark && a.size == b.size && a.magazineName == b.magazineName &&
-                p.ok == q.ok && p.weapon == q.weapon && p.magazineBone == q.magazineBone && p.magazineWith == q.magazineWith && p.parts == q.parts &&
+                Same(a.toWeapon, b.toWeapon) && p.ok == q.ok && p.weapon == q.weapon && p.magazineBone == q.magazineBone && p.magazineWith == q.magazineWith && p.parts == q.parts &&
                 Same(p.magazineIn, q.magazineIn) && Near(p.well, q.well, 1e-3f) && Near(p.into, q.into, 1e-3f) && Near(p.seconds, q.seconds, 1e-3f);
     for (int i = 0; same && i < p.parts; ++i) {
         const PartStep &s = p.part[i], &t = q.part[i];
@@ -774,7 +801,8 @@ void TheBook() {
         {"travel 0.42", "travel 0,42"}, {"travel 0.42", "travel"}, {"travel 0.42", "travl 0.42"}, {"travel 0.42", "travel 40"}, {"travel 0.42", "travel nan"},
         {"  travel 0.42\n", ""}, {"bone 3 Cover", "bone 2 Cover"}, {"bone 3 Cover", "bone 7"}, {"bone 3 Cover", "bone -1"}, {"part press", "part push"},
         {"along 0 -1 0", "along 0 0 0"}, {"open_at 0.3", "open_at 0.99"}, {"magazine 2 Mag", "magazine 2 Mag\nmagazine_with 3"}, {"skeleton 7", "skeleton 1"},
-        {"size 24", "size 0"}, {"weapon 10020100", "weapon x"}, {"end\n", ""}, {"size 24\n", ""}, {"arm right", "arm left"}, {"seconds 1.5", "seconds 1.5 2"}};
+        {"size 24", "size 0"}, {"weapon 10020100", "weapon x"}, {"end\n", ""}, {"size 24\n", ""}, {"arm right", "arm left"}, {"seconds 1.5", "seconds 1.5 2"},
+        {"stands 0 0 0 0 0 0 1\n", ""}, {"stands 0 0 0 0 0 0 1", "stands 0 0 0 0 0 0 2"}, {"stands 0 0 0 0 0 0 1", "stands 90 0 0 0 0 0 1"}};
     int refused = 0;
     for (const auto& [a, b] : bad) {
         p = plans::ParseBook(Swapped(text, a, b));
@@ -783,7 +811,7 @@ void TheBook() {
         refused += ok;
     }
     std::printf("      %s\n", p.errors.empty() ? "" : p.errors[0].c_str());
-    Check(refused == static_cast<int>(std::size(bad)), "20 slips: that weapon is left out with a reason, the other one stays");
+    Check(refused == static_cast<int>(std::size(bad)), "23 slips: that weapon is left out with a reason, the other one stays");
     p = plans::ParseBook("");
     Check(p.cards.empty() && p.errors.empty(), "an empty file is no error");
     // Any text at all: nothing breaks.
@@ -828,7 +856,7 @@ void TheShelf() {
     auto hold = [&d](const PartTrack& t, uint32_t weapon) {  // this weapon in its arm
         const int i = static_cast<int>(t.arm);
         d.ammo[i] = {true, Feed::Magazine, weapon, 0, 24, 240, false, 0, 0};
-        d.rig[i] = {weapon, t.model, t.names, t.parents};
+        d.rig[i] = {weapon, t.model, t.names, t.parents, t.toWeapon, t.measured};
     };
     const PartTrack track = Watch(Rifle()), left = Watch(Mirrored(Rifle()));
     plans::Shelf shelf(w);
@@ -948,6 +976,69 @@ void TheShelf() {
         blind.Look("");
     }
     Check(free == 3, "free reloads the watch never brings: three, then held again");
+
+    // How the model stands in the hand: a track from before it was measured is told and not kept, a plan waits for the
+    // measure, and it is given out for the rig as it was measured in this run.
+    PartTrack raw = track;
+    raw.measured = false;
+    hold(raw, kGun);
+    d.has = false;
+    d.file.clear();
+    d.log.clear();
+    d.writes = 0;
+    plans::Shelf early(w);
+    early.Learn(raw);
+    early.Learn(raw);
+    int told = 0;
+    for (const std::string& s : d.log) told += s.find("NOT KEPT") != std::string::npos && s.find("press the part on top down 0.42 m") != std::string::npos;
+    std::printf("      %s\n", d.log.empty() ? "" : d.log[0].c_str());
+    Check(told == 1 && !early.Count() && !d.writes && !early.Shown(Arm::Right).ok, "a track from before the measuring: told once, not kept");
+    PartTrack stuck = held;
+    stuck.measured = false;
+    early.Learn(stuck);
+    Check(early.Free(Arm::Right) == 0, "... and no free reload is asked for that would teach nothing");
+    early.Learn(held);
+    Check(early.Free(Arm::Right) == kGun && said("; its next reload runs by itself"), "... only once it is measured");
+    auto stands = [&](V3 at, float deg) {
+        Xf x = Turned(planning::UnitOr({0.2f, 0.3f, 0.9f}, {}), deg);
+        x.t = at;
+        return x;
+    };
+    const Xf then = stands({0.3f, -0.1f, 0.05f}, 20), now = stands({0.32f, -0.1f, 0.04f}, 21);
+    const PartTrack put = Put(track, then);
+    hold(put, kGun);
+    early.Learn(put);
+    d.log.clear();
+    early.Look("");
+    const std::string file = d.file;
+    Check(early.Shown(Arm::Right).ok && d.log.empty(), "measured: learned, and given out at once");
+    plans::Shelf day(w);
+    d.rig[1].measured = false;
+    d.rig[1].toWeapon = Xf{};
+    day.Look("");
+    day.Look("");
+    day.Learn(raw);
+    day.Learn(put);
+    told = 0;
+    for (const std::string& s : d.log) told += s.find("it waits until it is measured") != std::string::npos;
+    Check(!day.Shown(Arm::Right).ok && told == 1 && d.file == file && day.Count() == 1, "the next day, not measured yet: not given out, said once, and not learned over");
+    d.rig[1].measured = true;
+    d.rig[1].toWeapon = now;
+    day.Look("");
+    const WeaponPlan p = day.Shown(Arm::Right), q = BuildPlan(track, kGun, Feed::Magazine, 24);
+    const Xf back = rv::body::InvRigid(now);
+    Check(p.ok && p.parts == 1 && Same(rv::body::Compose(p.part[0].shut, back), q.part[0].shut) && Same(rv::body::Compose(p.part[0].open, back), q.part[0].open) &&
+              Same(rv::body::Compose(p.magazineIn, back), q.magazineIn) && Near(rv::body::Apply(back, p.part[0].touch), q.part[0].touch, 2e-3f) &&
+              Near(rv::body::ApplyDir(back, p.part[0].along), q.part[0].along, 2e-3f) && Near(rv::body::Apply(back, p.well), q.well, 2e-3f) &&
+              Near(p.part[0].travel, 0.42f, 2e-3f) && d.file == file,
+          "measured a little differently: every place still goes back to the very same bones, and the file stays as it is");
+    d.rig[1].measured = false;
+    day.Look("");
+    Check(!day.Shown(Arm::Right).ok, "not measured any more: not given out");
+    hold(track, kGun);
+    d.has = false;
+    d.file.clear();
+
     d.ammo[1].feed = Feed::Heat;
     d.log.clear();
     never.Learn(track);

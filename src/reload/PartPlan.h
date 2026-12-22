@@ -46,6 +46,11 @@ struct PartTrack {
     std::vector<body::Xf> rest;       // the skeleton's reference pose in the same frame (empty: not read)
     std::vector<TrackSample> sample;  // rising `at`, one a game frame; missing ones are fine
     bool ours = false;                // PartHold wrote bones of this arm during it (Writing(arm)): our own doing, never a plan
+    // From the model's own space to the weapon bone's frame, as the samples and `rest` were put into it (watch::Rig::toWeapon).
+    // `measured` false: it was not known, they are in the model's own space.
+    body::Xf toWeapon;
+    bool measured = false;
+    int left = -1;                    // rounds still in the magazine as the reload began (-1: not known)
 };
 
 // What a good track has: from a little before the reload (0.1 s is enough) until the gun has been still again for a tenth of
@@ -729,8 +734,8 @@ inline PartStep StepOf(const Work& w, size_t b, const Out& use, const PlanMade& 
         const V3 outward = Len(across) > 0.1f ? UnitOr(across, up) : up;
         on = child < w.bones ? w.home[child].t : hinge + UnitOr(Cross(outward, axis), V3{1, 0, 0}) * 0.6f;
         s.touchSure = child < w.bones ? 0.5f : 0.3f;
-    } else if (Len(on) < 0.05f) {
-        // The bone sits at the gun's own origin, the grip: that says nothing of the part. Over the magazine, on the side it opens to.
+    } else if (Len(on) < 0.05f || Len(on - w.t.toWeapon.t) < 0.05f) {
+        // The bone sits at the gun's own origin, the grip, or at its model's: that says nothing of the part. Over the magazine, on the side it opens to.
         on = V3{r.plan.magazineBone >= 0 ? std::max(0.4f, r.plan.well.x) : 1.2f, 0, 0} + up * 0.2f + UnitOr(s.open.t - s.shut.t, up) * 0.3f;
         s.touchSure = 0.1f;
     }
@@ -844,13 +849,38 @@ inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int
     // An energy weapon's parts stay in the plan for the log, but nobody is to work them.
     if (feed == Feed::Heat) r.why = "it cools by itself: there is nothing to load by hand";
     else if (r.plan.magazineBone < 0 && !r.plan.parts) r.why = "nothing leaves the gun and nothing opens: no part of it was seen to move";
-    else if (r.plan.magazineBone < 0) r.notes.push_back("the magazine was not seen to move: its well stays the file's, or the guess");
+    else if (track.left > 0 && !r.plan.parts) {
+        // A slide or a cover may stay open only on an empty gun. Better no plan yet than one without its part for good.
+        r.why = "there were still " + std::to_string(track.left) + " rounds in it, and only the magazine moved: a reload from empty has to show whether a part opens";
+        r.wantsFree = false;
+    }
+    if (r.why.empty() && r.plan.magazineBone < 0) r.notes.push_back("the magazine was not seen to move: its well stays the file's, or the guess");
+    if (!track.measured) r.notes.push_back("its places are the model's own: how it stands in the hand was not measured yet");
     r.plan.ok = r.why.empty();
     r.wantsFree = r.wantsFree && !r.plan.ok;
     return r;
 }
 
 inline WeaponPlan BuildPlan(const PartTrack& track, uint32_t weapon, Feed feed, int size) { return MakePlan(track, weapon, feed, size).plan; }
+
+// A plan that was made with one `toWeapon` (PartTrack's), as it is with another. Who writes a place back to its bone does it
+// with the rig's toWeapon of that moment, and that is measured anew in every run of the game.
+inline WeaponPlan InFrame(WeaponPlan p, const body::Xf& from, const body::Xf& to) {
+    if (planning::Apart(from, to) < 1e-6f) return p;
+    const body::Xf way = body::Compose(body::InvRigid(from), to);
+    p.magazineIn = body::Compose(p.magazineIn, way);
+    p.well = body::Apply(way, p.well);
+    p.into = body::ApplyDir(way, p.into);
+    for (int i = 0; i < p.parts; ++i) {
+        PartStep& s = p.part[i];
+        s.shut = body::Compose(s.shut, way);
+        s.open = body::Compose(s.open, way);
+        s.touch = body::Apply(way, s.touch);
+        s.along = body::ApplyDir(way, s.along);
+        s.axis = body::ApplyDir(way, s.axis);
+    }
+    return p;
+}
 
 // The plan's well in the numbers of WellMath.h (`well id N ...`), for the picture and the hands. Only with a magazine bone. Its
 // place is the bone's, seated: how far that is from the magazine's mouth, no bone can tell.

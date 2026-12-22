@@ -34,6 +34,8 @@ struct Rigged {
     std::string model;
     std::vector<std::string> names;
     std::vector<int16_t> parents;
+    body::Xf toWeapon;                 // watch::Rig's, and whether it is measured
+    bool measured = false;
 };
 struct Others {
     bool (*ammo)(Arm arm, Ammo* out) = nullptr;    // weaponammo::Latest
@@ -43,7 +45,8 @@ struct Others {
 // Once, at the mod's start: a thread of ours looks twice a second, and only while rubiconvr_reload.txt is there.
 void Start(const Others& others);
 
-// The plan of the weapon in this arm; the hands' reload::PartSources::plan. Any thread, no lock, no waiting. False: none.
+// The plan of the weapon in this arm; the hands' reload::PartSources::plan. Any thread, no lock, no waiting. False: none, or
+// it is not measured yet how the weapon's model stands in the hand (Rigged::measured): its places would be somewhere else.
 bool Plan(Arm arm, uint32_t weapon, WeaponPlan* out);
 
 // A whole watched reload of the game's own: makes the plan if there is none, keeps it, says so in the log. On a slow thread
@@ -64,6 +67,7 @@ struct Card {
     int size = 0;                      // the magazine's
     std::string magazineName, partName[kMostParts];
     WeaponPlan plan;
+    body::Xf toWeapon;                 // what the plan's places were made with (PartTrack's, always a measured one)
 };
 
 // FNV-1a over every bone's name and parent: another model, or another version of it, has another one.
@@ -108,6 +112,7 @@ inline std::string WhyNotSound(const Card& c) {
     if (c.bones < 2 || c.bones > kMostTrackBones) return "its skeleton line";
     if (c.size < 1 || c.size > 100000) return "its size";
     if (!(p.seconds >= 0.2f && p.seconds <= 30)) return "its seconds";
+    if (!body::IsRigid(c.toWeapon, 0.01f) || !place(c.toWeapon.t)) return "its stands line";
     if (p.magazineBone < -1 || p.magazineBone >= c.bones) return "its magazine's bone";
     if (p.magazineBone < 0 && !p.parts) return "neither a magazine nor a part";
     if (p.parts < 0 || p.parts > kMostParts) return "too many parts";
@@ -177,6 +182,7 @@ inline std::string CardText(const Card& c) {
     s += "weapon " + std::to_string(p.weapon) + "\narm " + (c.arm == Arm::Left ? "left" : "right") + "\n";
     if (!Word(c.model).empty()) s += "model " + Word(c.model) + "\n";
     s += "skeleton " + std::to_string(c.bones) + " " + mark + "\nsize " + std::to_string(c.size) + "\nseconds" + Numbers({p.seconds}) + "\n";
+    s += "stands" + Text(c.toWeapon) + "\n";
     auto name = [](const std::string& n) { return Word(n).empty() ? std::string() : " " + Word(n); };
     if (p.magazineBone >= 0) {
         s += "magazine " + std::to_string(p.magazineBone) + name(c.magazineName) + "\n";
@@ -201,8 +207,9 @@ inline std::string BookText(const std::vector<Card>& cards) {
         "# Every number may be corrected here; it counts within a second. Places and ways are metres in the weapon bone's frame:\n"
         "# x along the barrel, y up (down for the left arm's guns), z across; the four numbers after a place are its turn (a\n"
         "# quaternion). open_at and shut_at are shares of the game's reload. A weapon whose lines do not add up is left out and\n"
-        "# learned again. To learn a weapon again, delete its lines (weapon to end); for all of them delete this file, or write\n"
-        "# `parts learn` into rubiconvr_reload.txt for a moment.\n";
+        "# learned again. `stands` is how the weapon's model stood in that frame when it was learned: measured, best left as it is.\n"
+        "# To learn a weapon again, delete its lines (weapon to end); for all of them delete this file, or write `parts learn` into\n"
+        "# rubiconvr_reload.txt for a moment.\n";
     for (const Card& c : cards) s += "\n" + CardText(c);
     return s;
 }
@@ -226,7 +233,7 @@ inline BookParse ParseBook(const std::string& text) {
     };
     auto close = [&] {
         if (part) missing({"bone", "shut", "open", "along", "travel", "touch", "open_at", "shut_at"});
-        else missing({"arm", "skeleton", "size", "seconds"});
+        else missing({"arm", "skeleton", "size", "seconds", "stands"});
         if (!part && c.plan.magazineBone >= 0) missing({"magazine_in", "well", "into"});
         had = " ";
     };
@@ -340,6 +347,7 @@ inline BookParse ParseBook(const std::string& text) {
                 one(&f);
                 c.size = static_cast<int>(std::clamp(f, 0.0f, 1e6f));
             } else if (k == "seconds") one(&p.seconds);
+            else if (k == "stands") pose(&c.toWeapon);
             else if (k == "magazine") bone(&p.magazineBone, &c.magazineName);
             else if (k == "magazine_with") bones(&p.magazineWith);
             else if (k == "magazine_in") pose(&p.magazineIn);
@@ -416,18 +424,26 @@ public:
         Read();
         Ammo a;
         if (!t.weapon || !w_.ammo(t.arm, &a) || a.weapon != t.weapon || !ByHand(a.feed)) return;
-        if (Find(t.arm, t.weapon) >= 0 && shown_[static_cast<int>(t.arm)].ok && shown_[static_cast<int>(t.arm)].weapon == t.weapon) return;
-        const PlanMade m = MakePlan(t, t.weapon, a.feed, a.magazineSize);
+        // Learned once, whether it is given out already or not. (Another reload time or magazine: Check forgets it.)
+        if (const int at = Find(t.arm, t.weapon); at >= 0 && cards_[static_cast<size_t>(at)].mark == MarkOf(t.names, t.parents)) return;
+        // Not measured how the model stands in the hand: what a part's place is guessed from (where up is, the grip) is not
+        // known either. Such a track is only told, for whoever reads the log, and the next one is learned from.
+        PlanMade m = MakePlan(t, t.weapon, a.feed, a.magazineSize);
+        if (!t.measured) m.wantsFree = false;
         const std::string who = std::string(t.arm == Arm::Left ? "L" : "R") + " arm " + std::to_string(t.weapon);
         Tried& tried = TriesOf(t.arm, t.weapon);
         if (!m.plan.ok) {
             if (m.wantsFree) tried.free = tried.frees < kMostFree;
-            else if (tried.free && ++tried.frees >= kMostFree) tried.free = false;
-            if (tried.why != m.why) w_.say(who + ": no plan yet, it is reloaded with its magazine alone: " + m.why + (tried.free ? "; its next reload runs by itself" : ""));
-            tried.why = m.why;
+            else if (t.measured && tried.free && ++tried.frees >= kMostFree) tried.free = false;
+            const std::string why = m.why + (tried.free ? "; its next reload runs by itself" : "");
+            if (tried.why != why) w_.say(who + ": no plan yet, it is reloaded with its magazine alone: " + why);
+            tried.why = why;
             return;
         }
-        tried = Tried{t.arm, t.weapon};
+        const std::string early = "NOT KEPT, for it is not measured yet how the model stands in the hand; it would be ";
+        if (!t.measured && tried.why == early) return;
+        if (t.measured) tried = Tried{t.arm, t.weapon};
+        else tried.why = early;
         Card c;
         c.arm = t.arm;
         c.model = t.model;
@@ -435,17 +451,20 @@ public:
         c.mark = MarkOf(t.names, t.parents);
         c.size = a.magazineSize;
         c.plan = m.plan;
+        c.toWeapon = t.toWeapon;
         if (m.plan.magazineBone >= 0) c.magazineName = t.names[static_cast<size_t>(m.plan.magazineBone)];
         for (int i = 0; i < m.plan.parts; ++i) c.partName[i] = t.names[static_cast<size_t>(m.plan.part[i].bone)];
         if (const std::string why = WhyNotSound(c); !why.empty()) {
             w_.say(who + ": no plan yet: what came of it does not add up: " + why);
             return;
         }
-        Forget(t.arm, t.weapon);
-        cards_.push_back(c);
-        shown_[static_cast<int>(t.arm)] = c.plan;
-        const bool saved = Save();
-        w_.say("NEW PLAN, " + PlanText(c.plan, c.arm) + (saved ? "" : "; it could NOT be written to the file"));
+        bool saved = true;
+        if (t.measured) {
+            Forget(t.arm, t.weapon);
+            cards_.push_back(c);
+            saved = Save();
+        }
+        w_.say((t.measured ? "NEW PLAN, " : early) + PlanText(c.plan, c.arm) + (saved ? "" : "; it could NOT be written to the file"));
         char s[400];
         std::snprintf(s, sizeof(s), "  %s, %d bones, reload %.2f s; magazine %s, out at %.2f, in at %.2f, seat (%.2f, %.2f, %.2f), way in (%.2f, %.2f, %.2f)%s",
                       c.model.empty() ? "a model not known" : c.model.c_str(), c.bones, c.plan.seconds,
@@ -460,9 +479,10 @@ public:
             w_.say(s);
         }
         for (const std::string& n : m.notes) w_.say("  " + n);
+        Check(t.arm);  // given out at once
     }
 
-    // The weapon now shown for an arm: ok only after its skeleton was seen to be the plan's.
+    // The weapon now shown for an arm: ok only after its skeleton was seen to be the plan's, and its place in the hand measured.
     const WeaponPlan& Shown(Arm a) const { return shown_[static_cast<int>(a)]; }
     // The weapon in this arm whose next reload should run by itself (0: none).
     uint32_t Free(Arm a) const {
@@ -564,7 +584,15 @@ private:
         times = slow ? times + 1 : 0;
         if (other.empty() && times >= 2) other = "the game's reload takes another time now";
         if (other.empty()) {
-            shown = c.plan;
+            uint32_t& waits = waits_[static_cast<int>(arm)];
+            if (!r.measured) {
+                if (waits != a.weapon) w_.say(PlanText(c.plan, arm) + "; it waits until it is measured how the model stands in the hand");
+                waits = a.weapon;
+                shown = WeaponPlan{};
+                return;
+            }
+            waits = 0;
+            shown = InFrame(c.plan, c.toWeapon, r.toWeapon);  // measured anew in every run of the game, never to the last digit
             return;
         }
         w_.say(std::string(arm == Arm::Left ? "L" : "R") + " arm " + std::to_string(a.weapon) + ": " + other + ": learned again");
@@ -579,6 +607,7 @@ private:
     std::string text_;
     bool read_ = false, has_ = false, lost_ = false;
     int otherTime_[kArms] = {};
+    uint32_t waits_[kArms] = {};       // said that this weapon's plan waits for the measure
     bool asked_ = false;
     uint32_t askedFor_ = 0;
 };
