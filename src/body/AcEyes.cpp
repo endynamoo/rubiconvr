@@ -29,6 +29,7 @@
 #include "body/BodyPlace.h"
 #include "body/BodyTurn.h"
 #include "body/CamRig.h"
+#include "body/HeadXf.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "camwrite/FaceLook.h"
@@ -68,6 +69,7 @@ struct Snap {
     Anchor anchor;
 };
 stereo::SeqBox<Snap> g_snap;
+std::atomic<int> g_source{0};  // the head file's `source` word (headxf::Source)
 std::atomic<uint32_t> g_kickSeq{0};
 
 std::wstring ExeDir() {
@@ -968,6 +970,23 @@ DWORD WINAPI AnchorThread(void*) {
                                             at.Get(bridge::Addr::WorldChrManVtable), at.Get(bridge::Addr::PlayerInsVtable),
                                             at.Get(bridge::Addr::ChrCamVtable), &rig) == acplace::RigFail::None &&
                            rig.chrIsPlayer && rig.place.hasRot;
+        // The head's own transform (HeadXf.h): the character's matrix as the game builds it, from the same
+        // read (the physics module's position, with its height offset when its state says so, and quaternion).
+        const int xfSource = g_source.load(std::memory_order_relaxed);
+        const bool xfProbe = headxf::ProbeOn();
+        const bool xfPush = xfProbe || xfSource == static_cast<int>(headxf::Source::Draw);
+        const Xf chr = rigOk ? PlaceXf(rig.place.pos, rig.place.rot) : Xf{};
+        headxf::FrameRead fr;
+        if (xfPush) {
+            LARGE_INTEGER q;
+            QueryPerformanceCounter(&q);
+            fr.rec.qpc = q.QuadPart;
+            fr.source = xfSource;
+            fr.hasPhys = rigOk;
+            fr.physPos = rig.place.pos;
+            fr.physYaw = rig.place.yawDeg;
+            fr.offsetOn = rig.place.offsetOn;
+        }
         // The live facing's other sources: ChrCam's own camera (+0x10) and its follow camera's m_camRot.y.
         PollFaceTune();
         bool chrCamOk = false, camRotOk = false;
@@ -1025,15 +1044,57 @@ DWORD WINAPI AnchorThread(void*) {
             if (i < 0) {
                 s.why = "the AC's skeleton has no bone of that name";
             } else {
-                AnchorRead a;
-                const ReadFail r = ReadAnchor(bridge::Mem(), g_layout, i, &a);
+                // The head's own transform (HeadXf.h, docs/HEAD-TRANSFORM.md): the rest pose as before (the
+                // default), or the moving pose or the drawn head on the character's own matrix (the physics
+                // module's position and quaternion, read above). The moving pose is read only when asked for.
+                HeadRead a;
+                const ReadFail r = ReadHead(bridge::Mem(), g_layout, i, rigOk ? &chr : nullptr, xfSource != 0 || xfProbe, &a);
                 if (r == ReadFail::None) {
+                    headxf::DrawHead drawn;
+                    const bool drawOk = xfSource == static_cast<int>(headxf::Source::Draw) && headxf::LatestDraw(&drawn);
+                    const headxf::Choice pick = headxf::Choose(headxf::SourceOf(xfSource), a.restToday, a.hasChr, chr, a.restChr,
+                                                               a.poseChrOk, a.poseChr, drawOk, drawn.local);
                     s.valid = 1;
-                    s.anchor.bone = a.bone;
+                    s.anchor.bone = pick.pos;
+                    s.anchor.used = static_cast<uint8_t>(pick.used);
+                    s.anchor.hasBoneRot = pick.hasRot;
+                    if (pick.hasRot) {
+                        s.anchor.boneX = pick.rot.r0;
+                        s.anchor.boneY = pick.rot.r1;
+                        s.anchor.boneZ = pick.rot.r2;
+                    }
                     s.anchor.acPos = a.acPos;
                     s.anchor.hasBodyFwd = a.hasRot;
                     s.anchor.bodyFwd = a.bodyFwd;
-                    s.anchor.fromPose = a.fromPose;
+                    s.anchor.fromPose = pick.used == headxf::Used::PoseChr || pick.used == headxf::Used::Draw;
+                    if (xfPush) {
+                        fr.valid = true;
+                        fr.used = static_cast<int>(pick.used);
+                        fr.acPos = a.acPos;
+                        fr.restToday = a.restToday;
+                        fr.restModel = a.restModel;
+                        fr.restChr = a.restChr;
+                        fr.hasPoseToday = a.hasPose;
+                        fr.poseToday = a.poseToday;
+                        fr.poseChrOk = a.poseChrOk;
+                        fr.poseChr = a.poseChr;
+                        fr.poseModel = a.pose.model.t;
+                        fr.poseHow = static_cast<int>(a.pose.how);
+                        fr.poseComposed = a.pose.composed;
+                        fr.poseDirty = a.pose.dirty;
+                        fr.poseFlags = a.pose.hasFlags;
+                        fr.poseFlag = a.pose.flag;
+                        fr.poseWhy = !g_layout.hasPose ? "no moving pose found yet" : a.hasPose ? "" : ReadFailText(a.poseFail);
+                        fr.rec.hasChr = a.hasChr;
+                        fr.rec.chr = chr;
+                        fr.rec.has[0] = a.poseChrOk;
+                        fr.rec.ref[0] = a.poseChr.t;
+                        fr.rec.has[1] = a.hasChr;
+                        fr.rec.ref[1] = a.restChr.t;
+                        fr.rec.has[2] = true;
+                        fr.rec.ref[2] = a.restToday;
+                        strncpy_s(fr.bone, g_layout.skeleton.bones[i].c_str(), _TRUNCATE);
+                    }
                     s.anchor.boneIndex = i;
                     strncpy_s(s.anchor.boneName, g_layout.skeleton.bones[i].c_str(), _TRUNCATE);
                     if (tunedOk) {
@@ -1058,9 +1119,26 @@ DWORD WINAPI AnchorThread(void*) {
             }
         }
         const bool hadLayout = g_layout.ok;
+        fr.player = g_layout.player;
         ReleaseSRWLockShared(&g_lock);
         s.kick = kickSeen;
         g_snap.Write(s);
+        // The head transform's tracker and probe (after the anchor is out: nothing here delays the camera).
+        if (xfPush) {
+            if (!fr.valid) fr.poseWhy = s.why;
+            const uint64_t part = xfProbe ? headxf::HeadEntity() : 0;
+            float box[8];
+            // The head part's box (its CSModelDispEntity's "m_aabbExporter": min at +0x40, max at +0x50).
+            if (part && fr.valid && bridge::Mem().ReadBytes(static_cast<uintptr_t>(part + 0x40), box, sizeof(box))) {
+                const V3 lo{box[0], box[1], box[2]}, hi{box[4], box[5], box[6]};
+                if (Finite(lo) && Finite(hi) && hi.x >= lo.x && hi.y >= lo.y && hi.z >= lo.z && camwrite::Len(hi - lo) < 50.0f) {
+                    fr.hasBox = true;
+                    fr.boxMin = lo;
+                    fr.boxMax = hi;
+                }
+            }
+            headxf::PushRead(fr);
+        }
         // About a second of failed reads with a layout: the finder looks again.
         if (s.valid || !hadLayout) {
             g_failStreak.store(0, std::memory_order_relaxed);
@@ -1148,6 +1226,11 @@ bool Latest(Anchor* out, const char* bone, const char** why) {
     }
     *out = s.anchor;
     return true;
+}
+
+void SetSource(int source) {
+    g_source.store(source, std::memory_order_relaxed);
+    headxf::SetSource(source);
 }
 
 bool Peek(Anchor* out, const char** why) {

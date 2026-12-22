@@ -25,6 +25,9 @@
 //   facing auto|camera|body  the yaw the head turns from: the AC's when known, else the camera's (auto,
 //                         the default), or always the game camera's, or always the AC's
 //   near 0.5              the near plane in metres, written into the camera (default: the game's)
+//   source rest|pose|draw what the anchor bone is taken from (docs/HEAD-TRANSFORM.md): the rest pose on
+//                         PlayerIns +0x5F0 (the default, as before), the moving pose on the character's own
+//                         matrix, or the head as it was drawn (falling back to pose, then rest)
 //   --- end AC eyes ---
 //   --- Room scale (docs/ROOM-SCALE.md, roomscale/RoomScale.h) ---
 //   roomscale off         off (the default) | on (= standing) | standing | seated: your head moves the view
@@ -90,6 +93,7 @@ struct CamConfig {
     bool bodyFacing = false;
     bool facingAuto = true;  // the body's yaw when known, else the camera's
     float nearPlane = 0;  // 0: the game's
+    int headSource = 0;   // 0 rest (the default), 1 pose, 2 draw (body/HeadXf.h Source)
     // --- end AC eyes ---
     // --- Room scale (the head file): room.on false = off ---
     roomscale::Settings room;
@@ -308,6 +312,14 @@ inline ParseResult ParseCamConfig(std::string_view text, bool head) {
                 r.notes.push_back("facing " + v);
             } else {
                 error("facing takes auto, camera or body");
+            }
+        } else if (head && key == "source") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "rest" || v == "pose" || v == "draw") {
+                c.headSource = v == "pose" ? 1 : v == "draw" ? 2 : 0;
+                r.notes.push_back("source " + v);
+            } else {
+                error("source takes rest, pose or draw");
             }
         } else if (head && key == "near") {
             float v;

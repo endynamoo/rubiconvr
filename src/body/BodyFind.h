@@ -648,4 +648,140 @@ inline ReadFail ReadAnchor(Memory& m, const Layout& L, int bone, AnchorRead* out
     return ReadFail::None;
 }
 
+// ---- The head's own transform (docs/HEAD-TRANSFORM.md) -------------------------------------------------------
+
+// How the moving pose's bone was taken.
+enum class PoseHow : uint8_t { None, ModelEntry, ModelEntryNoFlags, ComposedFromSync, ComposedLocal };
+
+inline const char* PoseHowText(PoseHow h) {
+    switch (h) {
+        case PoseHow::None: return "none";
+        case PoseHow::ModelEntry: return "the model array's entry (in sync by its flag)";
+        case PoseHow::ModelEntryNoFlags: return "the model array's entry (no flags to check it by)";
+        case PoseHow::ComposedFromSync: return "composed from the local array (its model entry was stale)";
+        case PoseHow::ComposedLocal: return "composed from a local buffer";
+    }
+    return "?";
+}
+
+struct PoseBone {
+    Xf model;                 // the bone in MODEL space (the character's own frame)
+    PoseHow how = PoseHow::None;
+    int composed = 0;         // local transforms composed (0: the model array's own entry)
+    bool hasFlags = false;
+    uint32_t flag = 0;        // the bone's own hkaPose flags
+    int dirty = 0;            // bones with F_BONE_MODEL_DIRTY in the whole pose
+};
+
+// Bone `bone` of the moving pose in model space, the way Havok's own hkaPose would hand it out: for a
+// hierarchical hkQsTransform array ({pointer, count}), the flags array one hkArray after it says whether
+// the bone's entry is in sync; when it is not, the bone is composed from the local array one hkArray
+// before it (BodyPose.h PoseBoneModel). Either neighbour missing (another count, no pointer, words that
+// are not flags): the model entry as stored, as before. A local buffer: composed up the parents.
+inline ReadFail ReadPoseBone(Memory& m, const Layout& L, int bone, PoseBone* out) {
+    const int n = L.skeleton.Count();
+    if (!L.ok || !L.hasPose || bone < 0 || bone >= n) return ReadFail::NoLayout;
+    uint64_t owner = 0;
+    if (!FollowPath(m, L.player, L.poseOwner, &owner)) return ReadFail::PoseOwner;
+    const size_t stride = Stride(L.rep);
+    const bool hk = L.space == PoseSpace::Hierarchical && L.rep == BoneRep::Qs && !L.countIsEnd && L.arrayOff >= kPoseLocalBefore;
+    uint64_t arr[6] = {};  // local {pointer, count}, model, flags (hk); else arr[2..3] only
+    if (hk) {
+        if (!m.ReadBytes(static_cast<uintptr_t>(owner + L.arrayOff - kPoseLocalBefore), arr, sizeof(arr))) return ReadFail::PoseArray;
+    } else if (!m.ReadBytes(static_cast<uintptr_t>(owner + L.arrayOff), &arr[2], 16)) {
+        return ReadFail::PoseArray;
+    }
+    if (!PlausiblePointer(arr[2])) return ReadFail::PoseArray;
+    if (L.countIsEnd ? arr[3] != arr[2] + n * stride : static_cast<uint32_t>(arr[3]) != static_cast<uint32_t>(n))
+        return ReadFail::PoseArray;
+    PoseBone p;
+    if (L.space == PoseSpace::Local) {
+        std::vector<Xf> bones;
+        if (!ReadBones(m, arr[2], static_cast<size_t>(n), L.rep, &bones) || !ModelFromLocal(bones, L.skeleton.parents, bone, &p.model))
+            return ReadFail::Bone;
+        p.how = PoseHow::ComposedLocal;
+        *out = p;
+        return ReadFail::None;
+    }
+    std::vector<uint32_t> flags;
+    if (hk && PlausiblePointer(arr[4]) && static_cast<uint32_t>(arr[5]) == static_cast<uint32_t>(n)) {
+        flags.resize(static_cast<size_t>(n));
+        if (!m.ReadBytes(static_cast<uintptr_t>(arr[4]), flags.data(), flags.size() * 4) || !PlausibleBoneFlags(flags)) flags.clear();
+    }
+    if (!flags.empty()) {
+        p.hasFlags = true;
+        p.flag = flags[static_cast<size_t>(bone)];
+        for (uint32_t f : flags) p.dirty += (f & kBoneModelDirty) ? 1 : 0;
+        const bool localThere = PlausiblePointer(arr[0]) && static_cast<uint32_t>(arr[1]) == static_cast<uint32_t>(n);
+        if ((p.flag & kBoneModelDirty) && localThere) {
+            std::vector<Xf> local, model;
+            if (ReadBones(m, arr[0], static_cast<size_t>(n), L.rep, &local) && ReadBones(m, arr[2], static_cast<size_t>(n), L.rep, &model) &&
+                PoseBoneModel(local, model, flags, L.skeleton.parents, bone, &p.model, &p.composed)) {
+                p.how = PoseHow::ComposedFromSync;
+                *out = p;
+                return ReadFail::None;
+            }
+        }
+    }
+    uint8_t bytes[kMat4Size];
+    if (!m.ReadBytes(static_cast<uintptr_t>(arr[2] + bone * stride), bytes, stride) || !LoadBone(bytes, L.rep, &p.model))
+        return ReadFail::Bone;
+    p.how = p.hasFlags ? PoseHow::ModelEntry : PoseHow::ModelEntryNoFlags;
+    *out = p;
+    return ReadFail::None;
+}
+
+// The head (any bone) every way the mod can place it, for the camera's `source` word and the probe.
+// "today": on PlayerIns +0x5F0 with the bone's height only, as the eyes were placed until now. "chr": on
+// the character's own matrix (the physics module's position and quaternion), position and orientation.
+struct HeadRead {
+    V3 acPos;                 // PlayerIns +0x5F0 (the placement as found)
+    bool hasRot = false;
+    V3 bodyFwd{0, 0, 1};
+    V3 restToday;             // the rest pose's bone, today's way
+    Xf restModel;             // ... in model space
+    bool hasPose = false;     // the moving pose read
+    ReadFail poseFail = ReadFail::None;
+    PoseBone pose;
+    V3 poseToday;             // the moving pose's bone, today's way
+    bool hasChr = false;      // `chr` was given
+    Xf restChr, poseChr;      // on the character's matrix
+    bool poseChrOk = false;   // poseChr is set (a moving pose, and a matrix to place it by)
+};
+
+// `chr`: the character's matrix (BodyPose.h PlaceXf), or null when it could not be read. `wantPose`: read
+// the moving pose too (the rest pose costs no read beyond the placement's).
+inline ReadFail ReadHead(Memory& m, const Layout& L, int bone, const Xf* chr, bool wantPose, HeadRead* out) {
+    const int n = L.skeleton.Count();
+    if (!L.ok || bone < 0 || bone >= n || static_cast<size_t>(bone) >= L.restModel.size()) return ReadFail::NoLayout;
+    if (!m.HasVtable(L.player, L.playerVt)) return ReadFail::Player;
+    Placement place;
+    const ReadFail pf = ReadPlace(m, L, &place);
+    if (pf != ReadFail::None) return pf;
+    HeadRead h;
+    h.acPos = place.pos;
+    h.hasRot = place.hasRot;
+    h.bodyFwd = place.hasRot ? ApplyDir(place.rot, V3{0, 0, 1}) : V3{0, 0, 1};
+    h.restModel = L.restModel[static_cast<size_t>(bone)];
+    h.restToday = PlaceModelPoint(place, h.restModel.t);
+    if (!Finite(h.restToday)) return ReadFail::Bone;
+    if (chr) {
+        h.hasChr = true;
+        h.restChr = Compose(h.restModel, *chr);
+    }
+    if (wantPose && L.hasPose) {
+        h.poseFail = ReadPoseBone(m, L, bone, &h.pose);
+        if (h.poseFail == ReadFail::None && Finite(h.pose.model.t)) {
+            h.hasPose = true;
+            h.poseToday = L.frame == Frame::World ? h.pose.model.t : PlaceModelPoint(place, h.pose.model.t);
+            // A pose already in the world needs no placement; a model-space one goes through the character's.
+            h.poseChrOk = L.frame == Frame::World || chr != nullptr;
+            if (L.frame == Frame::World) h.poseChr = h.pose.model;
+            else if (chr) h.poseChr = Compose(h.pose.model, *chr);
+        }
+    }
+    *out = h;
+    return ReadFail::None;
+}
+
 }  // namespace rv::body

@@ -288,6 +288,7 @@ void UpdateAcEyes(const Settings& s) {
     }
     const char* why = "";
     const uint64_t now = GetTickCount64();
+    acEyes::SetSource(s.headCfg.headSource);  // the head file's `source` word (two atomic stores)
     if (acEyes::Latest(&g_ac, s.headCfg.bone.c_str(), &why)) {  // writes g_ac only when it succeeds
         g_haveAc = true;
         g_acLastGood = now;

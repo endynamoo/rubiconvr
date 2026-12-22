@@ -48,6 +48,12 @@ struct Anchor {
     bool fromPose = false;   // the bone from the moving pose (else from the rest pose)
     int boneIndex = -1;
     char boneName[32] = {};
+    // The head's own transform (body/HeadXf.h, docs/HEAD-TRANSFORM.md; the head file's `source` word): what
+    // `bone` came from (headxf::Used), and the bone's world orientation when the source has one (its X, Y and
+    // Z axes in the world; `source rest` has none).
+    uint8_t used = 0;
+    bool hasBoneRot = false;
+    V3 boneX{1, 0, 0}, boneY{0, 1, 0}, boneZ{0, 0, 1};
     // Where bodyFwd comes from, for the probes' facing comparison: a constant (BodyTurn.h's TurnText for
     // the turn search, BodyPlace.h's RotText for the placement's own rotation), "" when the turn is not known.
     const char* facingFrom = "";
@@ -178,5 +184,9 @@ bool Latest(Anchor* out, const char* bone, const char** why);
 // changes the bone asked for (the camera watcher owns that). False when the AC eyes are not running,
 // nothing valid was published, or it is over 1 s old (`why`, when given: one short phrase, a constant).
 bool Peek(Anchor* out, const char** why = nullptr);
+
+// The head file's `source` word (0 rest, 1 pose, 2 draw: headxf::Source), from the camera write: what the
+// anchor bone is taken from, from the anchor thread's next read. An atomic store.
+void SetSource(int source);
 
 }  // namespace rv::acEyes
