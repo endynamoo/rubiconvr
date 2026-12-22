@@ -5,7 +5,8 @@
 // The game's reload (+0x908940) counts seconds up to a total and then loads the magazine. ArmHold keeps the count a
 // little under the total until the magazine is seated, then puts it past the total: the game loads the magazine
 // itself. Nothing is ever taken away from the game, so letting go is only to stop writing: the count runs on, and the
-// weapon is loaded at most kMargin later.
+// weapon is loaded at most kMargin later. `time N` puts it N seconds under the total instead, and the game runs the rest: the
+// reload's own sounds seem to come with the count (docs/GAME-SOUNDS.md).
 //
 // A perfect reload's extra rounds come after that load (`perfect on`): rounds and reserve in one step, 30 and 570 to 35
 // and 565. The game's own load (+0x90BD60) adds rounds without looking at the magazine's size, its supply (+0x907750)
@@ -119,6 +120,7 @@ struct HoldIn {
     int bonus = 0;              // ... with this many rounds over the magazine's size
     bool start = false;
     bool gameTime = false;
+    float lastSec = 0;          // s of the count that still run once it is seated (0: none, or all with gameTime)
 };
 
 struct HoldOut {
@@ -189,15 +191,18 @@ public:
                 out.news = "seated";
             }
             if (phase_ == Phase::Finishing) {
-                if (in.now - since_ > (in.gameTime ? static_cast<uint64_t>(u.total * 1000.0f) : 0) + kFinishMs) {
+                const float runs = in.gameTime ? u.total : std::min(in.lastSec, u.total);
+                if (in.now - since_ > static_cast<uint64_t>(runs * 1000.0f) + kFinishMs) {
                     gaveUp_ = true;
                     phase_ = Phase::Free;
                     out.news = "let go", out.why = "the game did not load it";
                     return out;
                 }
-                if (in.gameTime || u.elapsed >= u.total) return out;
+                // With seconds to run: only forward, and once it is there the count is the game's.
+                const float to = in.lastSec > 0 ? u.total - runs : u.total;
+                if (in.gameTime || u.elapsed >= to) return out;
                 out.act = Do::Elapsed;
-                out.elapsed = u.total + kPast;
+                out.elapsed = in.lastSec > 0 ? to : u.total + kPast;
                 wrote_ = true;
                 return out;
             }

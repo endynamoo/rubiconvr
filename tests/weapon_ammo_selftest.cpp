@@ -127,6 +127,7 @@ struct Run {
     const char* letGo[2] = {"", ""};
     bool ours = true;       // our thread runs
     bool gameTime = false;
+    float lastSec = 0;
     bool seat[2] = {}, start[2] = {};
     int bonus = 0;          // of each seated one
     std::string news;       // the last word of either arm
@@ -152,6 +153,7 @@ struct Run {
             in.start = start[a];
             in.bonus = in.seated ? bonus : 0;
             in.gameTime = gameTime;
+            in.lastSec = lastSec;
             seat[a] = start[a] = false;
             const HoldOut o = hold[a].Tick(in);
             if (*o.news) news = std::string(o.news) + (*o.why ? std::string(": ") + o.why : "");
@@ -198,6 +200,10 @@ void Words() {
     Check(!p.config.Holds() && ParseConfig("hold on\nsim off").config.Holds(), "words: `sim`: made-up magazines, the game's own are left alone");
     p = ParseConfig("Hold LEFT\ntime game");
     Check(p.config.hold[0] && !p.config.hold[1] && p.config.gameTime, "words: hold left, time game");
+    p = ParseConfig("time 0.3");
+    Check(p.config.lastSec == 0.3f && !p.config.gameTime && p.errors.empty() && p.notes.find("the last 300 ms") != std::string::npos, "words: time 0.3");
+    Check(ParseConfig("time 0.3\ntime now").config.lastSec == 0 && ParseConfig("time 0.3\ntime game").config.lastSec == 0 && !ParseConfig("time game\ntime 0.3").config.gameTime,
+          "words: the last `time` counts");
     p = ParseConfig("hold right\nhold test 3 early");
     Check(!p.config.hold[0] && p.config.hold[1] && p.config.testSec == 3 && p.config.testEarly, "words: hold right, a test with early");
     Check(!ParseConfig("hold off\nhold test 3").config.Holds() && !ParseConfig("sim").config.Holds() && !ParseConfig("on\nhold off").config.Holds(),
@@ -207,9 +213,9 @@ void Words() {
           "words: perfect on, as without the word; perfect off: no extra rounds are written");
     Check(!ParseConfig("hold on\nhold off").config.Holds() && !ParseConfig("off\nhold on\n").config.Holds(), "words: hold off, and off wherever it stands");
     for (const char* bad : {"hold", "hold maybe", "hold on now", "hold test", "hold test 0", "hold test x", "hold test 3 late", "hold test nan", "time",
-                            "time 3", "perfect 5", "perfect on on"}) {
+                            "time 3", "time 0", "time nan", "time 0.3 s", "perfect 5", "perfect on on"}) {
         p = ParseConfig(bad);
-        Check(!p.errors.empty() && p.config.hold[0] && p.config.hold[1] && p.config.perfect && !p.config.gameTime && p.config.testSec == 0,
+        Check(!p.errors.empty() && p.config.hold[0] && p.config.hold[1] && p.config.perfect && !p.config.gameTime && p.config.lastSec == 0 && p.config.testSec == 0,
               (std::string("words: refused, everything as without it: ") + bad).c_str());
     }
 }
@@ -356,6 +362,43 @@ void Holding() {
         Check(r.w.Rounds(kR) == 0, "time game: not at once");
         r.For(0.4);
         Check(r.w.Rounds(kR) == 10, "time game: after the second it still had");
+    }
+    {
+        // `time 0.3`: the count goes 0.3 s under its end in one step, and every moment after that is the game's own.
+        Run r;
+        r.lastSec = 0.3f;
+        r.w.Fire(kR, 10);
+        r.For(5);
+        const float total = r.w.Get<float>(World::UnitAt(kR) + at::kReloadTotal), held = r.w.Get<float>(World::UnitAt(kR) + at::kReloadElapsed);
+        Check(r.w.Rounds(kR) == 0 && held < total - 0.9f, "time N: held as ever until it is seated");
+        r.seat[kR] = true;
+        const int writes = r.writes;
+        std::vector<float> seen;
+        r.frame = [&] { if (r.w.Rounds(kR) == 0) seen.push_back(r.w.Get<float>(World::UnitAt(kR) + at::kReloadElapsed)); };
+        r.For(0.2);
+        Check(r.w.Rounds(kR) == 0 && r.writes == writes + 1, "time N: one write, not loaded yet");
+        bool on = seen.size() > 10 && seen[1] >= total - 0.31f && seen[1] <= total - 0.27f;
+        for (size_t i = 2; i < seen.size(); ++i) on &= seen[i] > seen[i - 1] && seen[i] - seen[i - 1] < 0.02f;
+        Check(on, "time N: from there the count runs on without a leap");
+        r.For(0.2);
+        Check(r.w.Rounds(kR) == 10, "time N: loaded when those seconds are over");
+        r.frame = nullptr;
+        r.w.Fire(kR, 10);
+        r.For(3);
+        Check(r.w.Rounds(kR) == 0 && r.hold[kR].Held(), "time N: the next one waits for the hand again");
+    }
+    {
+        Run r;  // less is left than asked for: nothing is taken back
+        r.lastSec = 1;
+        r.w.total = 0.6f;
+        r.w.Fire(kR, 10);
+        r.For(3);
+        const float held = r.w.Get<float>(World::UnitAt(kR) + at::kReloadElapsed);
+        r.seat[kR] = true;
+        r.For(0.05);
+        Check(r.w.Rounds(kR) == 0 && r.w.Get<float>(World::UnitAt(kR) + at::kReloadElapsed) > held, "time N: longer than what is left: only let go");
+        r.For(0.5);
+        Check(r.w.Rounds(kR) == 10, "time N: ... and loaded");
     }
     {
         Run r;

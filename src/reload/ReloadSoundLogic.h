@@ -19,15 +19,17 @@ namespace rv::reload {
 
 // ---- The word in rubiconvr_reload.txt ----------------------------------------------------------------------
 
-inline constexpr float kSoundVolume = 0.6f;  // the file is there and says nothing of the sound
+// The reload is heard with the game's own sounds (the owner, 2026-12-22; docs/GAME-SOUNDS.md). The set made here is off unless
+// asked for.
+inline constexpr float kSoundVolume = 0.6f;  // `sound made`
 
 struct SoundWord {
-    float volume = kSoundVolume;  // 0: no sound
+    float volume = 0;  // the made set's; 0: it is silent
     bool seen = false;
     std::string error;
 };
 
-// `sound 0..1`, `sound on` or `sound off`; '#' starts a comment. The file is shared with the reload's other parts:
+// `sound game` (the default) or `sound off`: the made set is silent. `sound made`, `sound on` or `sound 0..1`: it plays. '#' starts a comment. The file is shared with the reload's other parts:
 // their words are theirs to judge.
 inline SoundWord ParseSoundWord(std::string_view text) {
     SoundWord r;
@@ -53,10 +55,10 @@ inline SoundWord ParseSoundWord(std::string_view text) {
         const std::string arg = words.size() == 2 ? words[1] : "";
         char* rest = nullptr;
         const float v = std::strtof(arg.c_str(), &rest);
-        if (arg == "on") r.volume = kSoundVolume, r.seen = true;
-        else if (arg == "off") r.volume = 0, r.seen = true;
+        if (arg == "on" || arg == "made") r.volume = kSoundVolume, r.seen = true;
+        else if (arg == "off" || arg == "game") r.volume = 0, r.seen = true;
         else if (!arg.empty() && !*rest && v >= 0 && v <= 1) r.volume = v, r.seen = true;
-        else r.error = "line " + std::to_string(lineNo) + ": sound takes a number from 0 to 1, on or off";
+        else r.error = "line " + std::to_string(lineNo) + ": sound takes game, made, off, or a number from 0 to 1 (the made set's volume)";
     }
     return r;
 }

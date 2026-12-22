@@ -211,10 +211,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
   from the game. Both controllers vibrate. `rubiconvr_reload.txt`; `sim` in it tries the gesture with made-up magazines
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
-- 🧪 **Manual reloads: their sounds (made by the mod; to be replaced by the game's own):** grabbing a magazine, the old one leaving, the magnet
+- 🧪 **Manual reloads: their sounds:** the game's own are to be heard, and the set made by the mod is silent unless `sound made` asks for it
+  ([docs/GAME-SOUNDS.md](docs/GAME-SOUNDS.md); not tried in the headset yet). The made set: grabbing a magazine, the old one leaving, the magnet
   taking hold and letting go, the magazine seated, dropped, none left, and a dry trigger. All computed by the mod when
   it starts, no recordings: heavy steel, hydraulics and a low end, heavier for a bigger magazine, panned to the hand.
-  Vibration patterns go with them. `sound 0..1` in `rubiconvr_reload.txt`; listen
+  Vibration patterns go with the reload either way. `sound game`, `made`, `off` or `0..1` in `rubiconvr_reload.txt`; listen
   without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Manual reloads, the game's side (first try in the headset 2026-12-22):** with `rubiconvr_reload.txt` there an arm weapon
   that has thrown out its magazine stays empty until yours is in, then is ready at once; the shoulder weapons reload as

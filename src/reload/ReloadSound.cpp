@@ -42,8 +42,8 @@ public:
         if (!w.error.empty()) Log("reload sound: %ls: %s", kFile, w.error.c_str());
         if (volume_ == was && has == had) return;  // another part's word changed
         if (!has) Log("reload sound: off (%ls is gone)", kFile);
-        else if (volume_ <= 0) Log("reload sound: off (%ls says sound 0)", kFile);
-        else Log("reload sound: on, volume %.2f%s", volume_, w.seen ? "" : " (no `sound` word in the file: the default)");
+        else if (volume_ <= 0) Log("reload sound: the made set is silent, the game's own sounds are heard%s", w.seen ? "" : " (no `sound` word in the file: the default)");
+        else Log("reload sound: the made set is on, volume %.2f", volume_);
     }
     bool On() const override { return volume_ > 0; }
     bool Audible() const override { return volume_ > 0; }

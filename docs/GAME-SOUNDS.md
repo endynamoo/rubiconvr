@@ -48,6 +48,26 @@ Lines, each beginning with `sounds: `:
 
 **Not yet run in the game.** The tables' layouts are [static] only.
 
+## How the reload gets them
+
+By the game's own reload, which runs anyway while we hold it. Nothing of the game's is called.
+
+- The magazine out: heard today, held or not (below).
+- The later sounds: they seem to come with the reload's count, and `time now` (ready at once) leaps over the place where they are. `time game` lets
+  all of what is left run after the magazine is seated, `time N` only the last N seconds (0.05 to 1). The gun still stays empty until the hand has loaded
+  it; it is then ready N seconds later instead of at once.
+- For the rifle 10020100 the later sounds begin about 0.25 s before the count's end, so `time 0.35` should begin just ahead of them. [guess]: from one
+  free reload, and whether a count that leaps to there still sets them off is not known. Other weapons will have other times: the watch shows them.
+- A trigger on nothing: if the game has a click for it, `withhold off` is enough to hear it. If it has none, none can be had from the game.
+- Asking the sound engine to play an event (a call into the exe) is **not built**: it is only needed if the above does not do.
+
+| `rubiconvr_reload.txt` | |
+|---|---|
+| `sound game` | the default: the mod's made set is silent. The vibrations stay |
+| `sound made`, `sound 0..1` | the made set, at 0.6 or that volume |
+| `sound off` | as `sound game`: the game's own sounds are not ours to switch off |
+| `time 0.35` | see above; `time now` is the default |
+
 ## What the recordings say
 
 Rifle 10020100, times from the moment the game's reload begins (its count starts; it is 1.50 s long). Run 72 is the measure: our synthesized

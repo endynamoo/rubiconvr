@@ -15,6 +15,7 @@
 //   perfect off           they are not: a perfect reload only sounds and feels like one
 //   sim                   made-up magazines for the hands: the game's own weapons reload by themselves
 //   time now | game       a seated magazine is ready at once (default), or after what the game's reload has left
+//   time N                ... or after the last N seconds of it (0.05..1), with the game's own sounds in them (GAME-SOUNDS.md)
 //   off                   everything of the reload
 // The probe has its own file, rubiconvr_reload_probe.txt: there, it is on.
 #include <cstdlib>
@@ -32,6 +33,7 @@ inline constexpr const wchar_t* kProbeFile = L"rubiconvr_reload_probe.txt";
 struct Config {
     bool hold[reload::kArms] = {};
     bool gameTime = false;
+    float lastSec = 0;       // `time N`
     float testSec = 0;       // 0: the hands' flow decides
     bool testEarly = false;
     bool testPerfect = false;
@@ -101,8 +103,11 @@ inline ConfigParse ParseConfig(const std::string& text) {
             if (w.size() == 1 || (w.size() == 2 && (arg == "on" || arg == "off"))) c.perfect = arg != "off";
             else error("perfect takes on or off");
         } else if (w[0] == "time") {
-            if (w.size() == 2 && (arg == "now" || arg == "game")) c.gameTime = arg == "game";
-            else error("time takes now or game");
+            char* end = nullptr;
+            const float v = std::strtof(arg.c_str(), &end);
+            if (w.size() == 2 && (arg == "now" || arg == "game")) c.gameTime = arg == "game", c.lastSec = 0;
+            else if (w.size() == 2 && !*end && v >= 0.05f && v <= 1) c.gameTime = false, c.lastSec = v;
+            else error("time takes now, game, or seconds from 0.05 to 1");
         }
     }
     if (off) c = Config{};
@@ -111,7 +116,7 @@ inline ConfigParse ParseConfig(const std::string& text) {
         return r;
     }
     r.notes = std::string("hold ") + (c.hold[0] && c.hold[1] ? "both arms" : c.hold[0] ? "the left arm" : "the right arm") +
-              (c.gameTime ? ", then the game's time" : ", then ready at once") +
+              (c.gameTime ? ", then the game's time" : c.lastSec > 0 ? ", then the last " + std::to_string(static_cast<int>(c.lastSec * 1000 + 0.5f)) + " ms of the game's" : std::string(", then ready at once")) +
               (c.perfect ? "; a perfect reload's extra rounds are WRITTEN (perfect on)" : "; a perfect reload brings no extra rounds (perfect off)");
     if (c.testSec > 0)
         r.notes += ", TEST: seated by itself after " + std::to_string(static_cast<int>(c.testSec + 0.5f)) + " s" +
