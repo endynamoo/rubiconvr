@@ -32,6 +32,7 @@
 #include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
 #include "push/SwordPush.h"
+#include "reload/GameSounds.h"
 #include "reload/MagazineView.h"
 #include "reload/PartHold.h"
 #include "reload/PartPlanStore.h"
@@ -259,6 +260,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // Manual reloads' sounds (reload/ReloadSound.h, docs/RELOAD.md): only while rubiconvr_reload.txt is next to the
     // game's exe. A thread of ours and Windows' sound output; nothing of the game's.
     rv::reloadsound::Start();
+    // Which of the game's own sounds belong to a reload (reload/GameSounds.h, docs/GAME-SOUNDS.md): read only, and only while
+    // rubiconvr_reload.txt says `sounds watch`.
+    rv::reload::gamesound::Start();
     // The holsters' and the energy blade's (carry/CarrySound.h, blade/BladeSound.h), in the same stream: only while
     // rubiconvr_holsters.txt or rubiconvr_blade.txt is there. First what the player asks of the headset.
     rv::sound::ConnectHeadset();

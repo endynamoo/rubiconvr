@@ -86,6 +86,14 @@ const AddressDef kDefs[kAddrCount] = {
       "?? ?? ?? ?? 90 49 89 B7 B8 00 00 00 49 8D", kRip7, 0x12E4EF8}, "RELOAD-PARTS.md, the watch (its constructor)"},
     {Addr::AnimPoseVtable, "animated pose vtable", AddrKind::Vtable, rva1900::kAnimPoseVtable,
      {"48 8D 05 ?? ?? ?? ?? 49 89 06 49 8D 7E 78", kRip7, 0x12F6B0C}, "RELOAD-PARTS.md, the watch (its constructor)"},
+    {Addr::SoundCounter, "Wwise's sound counter", AddrKind::Counter, rva1900::kSoundCounter,
+     {"F0 0F C1 2D ?? ?? ?? ?? 4C 8B 4C 24 70", {4, 8}, 0x2CF68BA}, "GAME-SOUNDS.md (exported: g_PlayingID)"},
+    {Addr::SoundPlaying, "Wwise's playing sounds", AddrKind::Global, rva1900::kSoundPlaying,
+     {"48 8B 0D ?? ?? ?? ?? 41 8B D0 41 8B", kRip7, 0x2808EBB}, "GAME-SOUNDS.md"},
+    {Addr::SoundObjects, "Wwise's game objects", AddrKind::Global, rva1900::kSoundObjects,
+     {"48 8B 0D ?? ?? ?? ?? 44 8B 49 30 45", kRip7, 0x2CEACC5}, "GAME-SOUNDS.md"},
+    {Addr::SoundEvents, "Wwise's events", AddrKind::Global, rva1900::kSoundEvents,
+     {"48 8B 35 ?? ?? ?? ?? 8B F9 48 81 C6 40 02", kRip7, 0xBE9082}, "GAME-SOUNDS.md"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.

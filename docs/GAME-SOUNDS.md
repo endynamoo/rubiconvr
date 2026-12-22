@@ -1,0 +1,70 @@
+# The game's own sounds in a reload
+
+The manual reload should be heard with the game's own sounds, played by the game (the owner, 2026-12-22: "let's just reuse what
+the game already has instead of making new sounds"). This page has what is known so far. **[static]**: read in the exe's plain code or its
+export table. **[live]**: seen in the running game. **[audio]**: from a recording of the game's audio. **[guess]**: neither.
+
+Nothing of the game's is in this repository: no sound, no bank, no piece of a recording.
+
+## The engine
+
+- The game's sounds are played by Audiokinetic Wwise, linked into `armoredcore6.exe`; its public `AK::` functions are among the exe's
+  exports, by name. [static, 1.9.0.0]
+- Every sound that is started gets the next number of one counter, `g_PlayingID` (exported by name too). The number is taken
+  *before* the sound is written into the table of what plays, so a reader may have to look twice. [static]
+- That table has, for each sound that plays: the event's number, the object it was started on, its own number. A second table has the
+  objects and their places, a third the events that are in memory. [static]
+
+The four addresses are in the bridge's registry (`SoundCounter`, `SoundPlaying`, `SoundObjects`, `SoundEvents`), each with a signature;
+the layouts are in `src/bridge/SoundObjects.h`. The counter has a kind of its own there, `AddrKind::Counter`: the code never loads
+it, it only counts it up (`lock xadd`), so neither the load nor the lea the other signatures are made of exists for it.
+
+How it was read: from the plain code section. A first version of the reading script followed the exported query functions' jumps a few
+instructions into the exe's second code section, which this project does not read; it was then bounded, and nothing here comes from there.
+
+## The watch
+
+`src/reload/SoundWatch.h` (pure), `src/reload/GameSounds.cpp` (live). It writes down which sounds the game starts around a reload and around a
+trigger pulled on nothing. It only reads, through the bridge's guarded reads, on one thread of ours, about 500 looks a second, and only in play
+and only when asked. It calls, hooks and writes nothing of the game's, and takes none of its locks: a table caught in the middle of a change gives
+a sound too few, which is counted and said.
+
+`rubiconvr_reload.txt`, re-read live:
+
+| word | |
+|---|---|
+| `sounds watch` | the lines below, in the log |
+| `sounds watch all` | and every sound of the game in `rubiconvr_sounds.csv` next to the game (at most 48 MB) |
+| `sounds off` | nothing: the default |
+
+Lines, each beginning with `sounds: `:
+
+- `the game's sound engine is read: N sounds started so far`: it works. `... is NOT read`, or `the bridge cannot read ...`: it does not.
+- `R arm 10020100: the game's reload: N sound(s) in ... s`, then one line for each with its time from the last round, the event, the object, how far
+  that is from the AC, the reload's own count then, and how long it lasted.
+- `ALWAYS in the game's reload, 3 so far`: from the second reload of a weapon on, the events that come every time. A line with `NOT STEADY` or many
+  `elsewhere` is most likely another sound of the fight.
+- `the trigger on nothing`: the same for a pull on an empty weapon. With `withhold on` the game never sees that pull, and the line says so.
+
+**Not yet run in the game.** The tables' layouts are [static] only.
+
+## What the recordings say
+
+Rifle 10020100, times from the moment the game's reload begins (its count starts; it is 1.50 s long). Run 72 is the measure: our synthesized
+set was off in all of it, so what is heard is the game. It has one reload that was held and then let go, and one that ran free. [audio]
+
+| | the free reload | the held one |
+|---|---|---|
+| the first sound (the magazine out) | +0.31 s | +0.31 s: **heard while we hold** |
+| the later ones | from about +1.25 s, to +1.7 | not at +1.25; they begin at about +4.25 s, 0.4 s after it was let go with its count at 0.76 |
+
+- So the game's reload has at least these two groups of sounds, and the first is the burst run 71's held reloads have too (0.32 to 0.35 s, seven of
+  them).
+- The later group seems to wait for the reload's count: let go at 0.76, it comes when the count is near 1.2, as in the free one. That is what
+  letting the game's own reload make the sounds needs. **One reload only**, and there is other noise around it: to be seen again with the watch.
+- Loading by jumping the count to its end may therefore skip the later group. [guess]
+- The tones about 0.05 and 0.37 s after the last round in the older runs are not in run 72: they are most likely our own set's. [guess]
+- Whether the game has a click of its own for a trigger on nothing is **not known**: in run 72 the one pull was withheld from the game.
+
+An earlier version of this page compared run 71 with "automatic reloads" of runs 67 to 70. That was wrong: those runs had `sim` on, whose magazines are
+made up, so their last round was not the game's.

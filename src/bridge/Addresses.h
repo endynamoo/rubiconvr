@@ -79,6 +79,10 @@ enum class Addr : uint8_t {
     PartModelVtable,    // one part's, CSPartsModelIns: an arm weapon's too
     PoserVtable,        // what turns its animation into its moving bones ("...chrDecoAnimData.animpose")
     AnimPoseVtable,     // ... and what holds them, with Havok's hkaPose in it ("AnimCtrl(...).m_animPose")
+    SoundCounter,       // Wwise's count of sounds started (.data; the exe exports it by name) (GAME-SOUNDS.md)
+    SoundPlaying,       // ... its pointer to what plays (.data)
+    SoundObjects,       // ... to the objects sounds are started on (.data)
+    SoundEvents,        // ... to the index the events it has in memory are in (.data)
     Count
 };
 inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
@@ -88,6 +92,7 @@ enum class AddrKind : uint8_t {
     Global,  // a pointer the game keeps in its writable data
     Table,   // a table in its writable data
     Vtable,  // a vtable in its read-only data
+    Counter, // a number in its writable data that its code only ever counts up (`lock xadd`)
 };
 
 // 1.9.0.0's RVAs, also for the old probe headers' constants (probe/CameraScan.h).
@@ -127,6 +132,10 @@ inline constexpr uint32_t kAsmModelVtable = 0x39F8B10;
 inline constexpr uint32_t kPartModelVtable = 0x39FBC40;
 inline constexpr uint32_t kPoserVtable = 0x3A79088;
 inline constexpr uint32_t kAnimPoseVtable = 0x3A7BA58;
+inline constexpr uint32_t kSoundCounter = 0x4FD62E8;
+inline constexpr uint32_t kSoundPlaying = 0x4FD62B8;
+inline constexpr uint32_t kSoundObjects = 0x4FD6330;
+inline constexpr uint32_t kSoundEvents = 0x4FD6310;
 }  // namespace rva1900
 
 // A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast
