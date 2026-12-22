@@ -388,8 +388,10 @@ rv_selftest(field_scan_selftest)
 # hkQsTransform, two-bone IK, the player's space to the AC's), the switch file, the write plan and the
 # held/reverted ledger (body/VrikPlan.h), and the frame's one solve: the game's pose taken whole, the chest and
 # the arms, the answer put back (body/VrikFrame.h; its self-test replays run51's spinning arms).
-target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
+target_sources(rubiconvr PRIVATE src/body/Vrik.cpp src/body/ArmTrace.cpp)
 rv_selftest(vrik_math_selftest)
+# The arm's trace (docs/ARM-TRUTH.md): its angles and its word (src/body/ArmTrace.h).
+rv_selftest(arm_trace_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
 # Holsters, the picture (docs/HOLSTERS.md): a stowed weapon at the AC's hip, its way to the hand and the empty hand, behind
