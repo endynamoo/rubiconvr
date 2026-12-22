@@ -53,6 +53,11 @@ TARGETS = {
     "PartModelVtable": (0x39FBC40, "lea"),
     "PoserVtable": (0x3A79088, "lea"),
     "AnimPoseVtable": (0x3A7BA58, "lea"),
+    # Wwise's (GAME-SOUNDS.md). Its counter, 0x4FD62E8, is only ever counted up (`lock xadd [rip+disp32], reg`): the exe
+    # exports it by name, and its pattern was made by hand.
+    "SoundPlaying": (0x4FD62B8, "load"),
+    "SoundObjects": (0x4FD6330, "load"),
+    "SoundEvents": (0x4FD6310, "load"),
 }
 
 path = sys.argv[1]

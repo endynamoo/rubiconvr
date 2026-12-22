@@ -38,6 +38,7 @@ enum class Feature : uint8_t {
     EffectRead,    // the game's effects alive: ids, states, what they hang on (SWORD-EFFECT.md)
     MovieRead,     // whether a full-screen movie plays (the director, DIRECTOR.md)
     PartsRead,     // the arm weapons' own bones (RELOAD-PARTS.md)
+    SoundRead,     // which sounds the game starts, on what (GAME-SOUNDS.md)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -92,6 +93,7 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
     // With ammo read and body read, whose addresses it needs too (four fit here).
     {Feature::PartsRead, "weapon parts read", false,
      {Addr::AsmModelVtable, Addr::PartModelVtable, Addr::PoserVtable, Addr::AnimPoseVtable}, 4},
+    {Feature::SoundRead, "sound read", false, {Addr::SoundCounter, Addr::SoundPlaying, Addr::SoundObjects, Addr::SoundEvents}, 4},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

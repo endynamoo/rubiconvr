@@ -166,9 +166,12 @@ int main() {
             Pattern p;
             parse &= ParsePattern(d[i].sig.pattern, &p) && p.length >= 12;
             // The disp32 is wildcarded, and the opcode matches the kind: a load for a global, a lea else.
-            for (int k = 3; k < 7; ++k) parse &= !p.fixed[k];
+            const bool counter = d[i].kind == AddrKind::Counter;
+            for (int k = 3; k < 7; ++k) parse &= !p.fixed[k + counter];
             const uint8_t want = d[i].kind == AddrKind::Global ? 0x8B : 0x8D;
-            opcode &= (p.bytes[0] == 0x48 || p.bytes[0] == 0x4C) && p.bytes[1] == want && (p.bytes[2] & 0xC7) == 0x05;
+            // A counter: `lock xadd [rip+disp32], reg`, with the operand one byte further on.
+            if (counter) opcode &= p.bytes[0] == 0xF0 && p.bytes[1] == 0x0F && p.bytes[2] == 0xC1 && (p.bytes[3] & 0xC7) == 0x05 && p.fixed[3];
+            else opcode &= (p.bytes[0] == 0x48 || p.bytes[0] == 0x4C) && p.bytes[1] == want && (p.bytes[2] & 0xC7) == 0x05;
             const Section* text = ac6.PlainText();
             site &= d[i].sig.siteRva >= text->rva && d[i].sig.siteRva + p.length <= text->rva + text->size;
             const Section* s = ac6.At(ac6.base + d[i].rva);
@@ -181,7 +184,7 @@ int main() {
                 d[static_cast<int>(Addr::WorldChrMan)].rva == 0x4E0F598;
         Check(order, "registry: in Addr order, named, with sources");
         Check(parse, "registry: every signature parses, 12+ bytes, operand wildcarded");
-        Check(opcode, "registry: a RIP-relative load for each global, a lea for each vtable and table");
+        Check(opcode, "registry: a RIP-relative load for each global, a lea for each vtable and table, a locked add for each counter");
         Check(site, "registry: every signature's place is in the plain .text, never Arxan's second one");
         Check(section, "registry: globals and tables in .data, vtables in .rdata (1.9.0.0's layout)");
         Check(rvas, "registry: the RVAs the probe and camwrite measured");

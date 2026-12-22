@@ -423,6 +423,10 @@ rv_selftest(weapon_ammo_selftest SOURCES src/bridge/Addresses.cpp)
 # parts: the way to them (reload/PartFind.h), one reload out of the stream and the trace's lines (PartTrack.h).
 target_sources(rubiconvr PRIVATE src/reload/PartWatch.cpp)
 rv_selftest(part_watch_selftest SOURCES src/bridge/Addresses.cpp)
+# The game's own sounds of a reload (docs/GAME-SOUNDS.md): which ones it starts and when, read only, behind `sounds watch` in
+# rubiconvr_reload.txt. Pure parts: the sound engine's tables (bridge/SoundObjects.h), the watch (reload/SoundWatch.h).
+target_sources(rubiconvr PRIVATE src/reload/GameSounds.cpp)
+rv_selftest(sound_watch_selftest SOURCES src/bridge/Addresses.cpp)
 # --- The blade's energy (docs/BLADE.md "The energy"): what the energy blade takes from the AC's own energy, one payment a
 # game frame (blade/EnergyDrain.h, bridge/EnergyObjects.h), and the read-only probe behind rubiconvr_energy_probe.txt
 # (blade/EnergyProbe.h). The self-test plays the game's own energy rules.
