@@ -13,7 +13,8 @@
 //      Anti-Cheat) and the process we started exits. That is reported plainly; the launcher never
 //      loads anything into another process.
 // The game's code is never changed from here (it ships Arxan anti-tamper); only our DLL is loaded.
-// RubiconVR.exe --dry-run does 1 and 2 and prints what it would do, starting and writing nothing
+// RubiconVR.exe --dry-run does 1 and 2 and prints what it would do, starting and writing nothing;
+// --start does all of it without the window (a developer's test cycle), printing each step
 // but its log. The log: %LOCALAPPDATA%\RubiconVR\launcher.log.
 //
 // Small patterns follow Genkō: Fallen Tsushima's launcher (endynamoo/tsushimavr, MIT, same author),
@@ -676,12 +677,18 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool dryRun = false;
-    for (int i = 1; argv && i < argc; ++i) dryRun = dryRun || launch::IEquals(argv[i], L"--dry-run");
+    bool start = false;
+    for (int i = 1; argv && i < argc; ++i) {
+        dryRun = dryRun || launch::IEquals(argv[i], L"--dry-run");
+        start = start || launch::IEquals(argv[i], L"--start");
+    }
     LocalFree(argv);
 
-    if (dryRun) {
+    // --start (2026-12-21, the owner: "you can close the game and launch when necessary"): the same
+    // Start in VR as the button, without the window, its lines printed; for a developer's test cycle.
+    if (dryRun || start) {
         OpenOutput();
-        const Outcome outcome = StartInVr(true, [](const std::wstring& line) { Print(line); });
+        const Outcome outcome = StartInVr(dryRun, [](const std::wstring& line) { Print(line); });
         Print(outcome.message);
         return outcome.started ? 0 : 2;
     }

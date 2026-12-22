@@ -138,4 +138,41 @@ inline bool NeedNewSwapchain(uint32_t haveW, uint32_t haveH, int64_t haveGameFor
     return haveW != w || haveH != h || haveGameFormat != gameFormat;
 }
 
+// Where the screen hangs: `distanceM` ahead of the head along its facing, level (the head's yaw only,
+// so tilting the head when it is placed doesn't tilt the screen), at the head's height. The pose is in
+// the same space as the head's; the quad faces back at the head (OpenXR's forward is -Z, and a quad
+// is seen from its +Z side). 2026-12-21: the first M1 launch put the screen 2.5 m ahead of the LOCAL
+// space's origin, which faces where the headset looked when the session began: behind the owner,
+// who started the game facing the desk. `qx..qw` is the head's orientation (OpenXR's x, y, z, w).
+struct Placement {
+    float px = 0, py = 0, pz = 0;     // position
+    float qx = 0, qy = 0, qz = 0, qw = 1;  // orientation: a yaw about +Y only
+    bool ok = false;                  // false: the head looked straight up or down (no yaw): keep the old
+};
+
+inline Placement PlaceInFront(float hx, float hy, float hz, float qx, float qy, float qz, float qw,
+                              float distanceM) {
+    Placement p;
+    // The head's forward, -Z rotated by q: v' = v + 2w(q x v) + 2 q x (q x v), with v = (0, 0, -1).
+    const float vx = 0.0f, vy = 0.0f, vz = -1.0f;
+    const float cx = qy * vz - qz * vy, cy = qz * vx - qx * vz, cz = qx * vy - qy * vx;  // q x v
+    const float dx = qy * cz - qz * cy, dy = qz * cx - qx * cz, dz = qx * cy - qy * cx;  // q x (q x v)
+    float fx = vx + 2.0f * (qw * cx + dx);
+    float fz = vz + 2.0f * (qw * cz + dz);
+    (void)dy;
+    const float len = std::sqrt(fx * fx + fz * fz);
+    if (!(len > 0.05f)) return p;  // looking almost straight up or down: no reliable heading
+    fx /= len;
+    fz /= len;
+    p.px = hx + fx * distanceM;
+    p.py = hy;
+    p.pz = hz + fz * distanceM;
+    // A yaw `a` turns -Z into (-sin a, 0, -cos a); we want that to be (fx, 0, fz).
+    const float a = std::atan2(-fx, -fz);
+    p.qy = std::sin(a * 0.5f);
+    p.qw = std::cos(a * 0.5f);
+    p.ok = true;
+    return p;
+}
+
 }  // namespace rv::screen
