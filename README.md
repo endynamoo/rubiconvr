@@ -4,11 +4,25 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
-**Status: the game loads in VR.** M1 works: the launcher starts the game offline with the mod loaded, and
-the game plays on a big screen in front of you in the headset, at the headset's own rate (tested on a Quest 3
-over Virtual Desktop, 2026-12-21). On the day-one test build it plays in true native stereo from the AC's head,
-and the AC's arms follow your controllers; that code lands here next. Nothing to download yet. The plan is in
-[docs/DESIGN.md](docs/DESIGN.md).
+## Developer preview: the alpha is planned for Friday, December 25
+
+Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
+headset every day (Quest 3 over Virtual Desktop, 120 Hz). The **alpha is planned for Friday, December 25, 2026**, and it
+will be the first version you can download.
+
+**Working in the headset today:**
+- True native stereo: both eyes are drawn from the same moment of the game, not one after the other.
+- The camera sits at your AC's real head, with head tracking, and stays there in a turbo boost.
+- Your arms are the AC's arms. The right gun shoots where you point it, and the shoulder weapons hit where you look.
+- You swing the AC's green sword yourself, and a swing pulls you toward an enemy in the air.
+- You reload by hand, with a magazine from your hip.
+- You walk where you face, backwards too, with your upper body still facing forward.
+
+**Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, aiming the sword
+with the reticle, and then the missions, which we have not played in VR yet.
+
+There is nothing to download yet. The preview runs on our test build, and its code lands here in pull requests this
+week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 <p align="center">
   <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Rubicon Eyes loaded">
@@ -342,6 +356,14 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- 📣 **Developer preview:** what works today is at the top of this page, and the alpha is planned for Friday, December 25. (#41)
+- ✅ **Walk backwards while you look forward:** the AC's legs turn and walk, and its upper body keeps facing where you
+  look. (#41)
+- ✅ **Swing the sword yourself:** the left trigger brings the green sword out for free, your first swing pays the game's
+  normal energy, and you get two swings before it cools down. In the air a swing pulls you to the enemy, from up to 70 m
+  away in today's test. Still open: some swings did not count because the arm froze for moments, and the game's own attack
+  sometimes started beside yours. The cause is found, and the fix is built but not tried yet. Being built: the reticle
+  picks the enemy you strike. (#41)
 - ✅ **Reload by hand:** an empty gun throws out its magazine. Rest your thumb on the thumbrest at either hip to take a
   new one, bring it to the gun, and a magnet seats it. For now it runs beside the game's own reload, which
   still fills the gun by itself. Being built: a quick reload with the gun brought to your hip, and a few extra rounds
