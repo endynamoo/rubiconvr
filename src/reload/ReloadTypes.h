@@ -58,6 +58,9 @@ struct Flow {
     bool withhold[kArms] = {};  // this arm's trigger does not reach the game
     uint32_t eventSeq = 0;      // counts events; `event` is the newest
     Event event = Event::None;
+    // The arm whose weapon `event` is about. Usually the one across from `hand`; not when a weapon runs empty or fires
+    // dry while its own hand carries the other's magazine.
+    Arm eventWeapon = Arm::Right;
 };
 
 }  // namespace rv::reload
