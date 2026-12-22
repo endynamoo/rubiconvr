@@ -406,9 +406,11 @@ inline PoseSync CheckSync(const std::vector<Qs>& local, const std::vector<Qs>& m
 
 // A transform the game finished: finite, a quaternion of length 1 (to half a percent), a sane scale. The game
 // blends its animations in these same arrays: between its first sample and its last step every number is a
-// weighted sum (run51 10:12:36: quaternions of length 0.022 at scale 0.022).
+// weighted sum (run51 10:12:36: quaternions of length 0.022 at scale 0.022). The quaternions are made unit length
+// before the rest is divided by the weights, so the scale tells as well (run58: arms measured 1.5 to 11.8 times too
+// long in 8 of 10 looks while the AC moved; none of its bones is scaled when the game is done).
 inline bool WholeQs(const Qs& x) {
-    if (!body::PlausibleQs(x)) return false;
+    if (!body::PlausibleQs(x) || !UnitScale(x, 0.01f)) return false;
     const float n = std::sqrt(x.q.x * x.q.x + x.q.y * x.q.y + x.q.z * x.q.z + x.q.w * x.q.w);
     return std::fabs(n - 1.0f) < 0.005f;
 }
