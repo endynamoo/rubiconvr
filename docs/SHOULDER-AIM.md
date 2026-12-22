@@ -5,7 +5,7 @@ Shoulder weapons remain reticle based." Then: "Grip will fire shoulder weapons, 
 reticle", and "Shoulder weapons will auto reload as normal."
 
 Marks: **[static]** read from armoredcore6.exe 1.9.0.0 on disk; **[log]**, **[picture]** from the recorded runs; **[guess]**.
-**Nothing here has run in the game yet.** The slots, the shot matrix and its writer are SHOT-AIM.md's.
+**`shoulder reticle` has not moved a shot yet** (section 2.1: run63). The slots, the shot matrix and its writer are SHOT-AIM.md's.
 
 ## 1. Where the reticle is [picture]
 
@@ -55,6 +55,15 @@ This table is geometry from the two rules, not measured shots. In the logs of ru
 moved, the head was over 3 deg off the front in 59 % of those with the mech at rest, and over 10 deg in 14 %; while it turned,
 over 10 deg in 45 % [log].
 
+### 2.1 run63: right about the game, stopped by our own check [log]
+
+`shoulder reticle` was on, and the four shoulder shots (124 to 127) were the game's: along its camera's heading (0.4 to 1.5 deg off,
+so the mech's front), 15 to 35 deg beside the reticle, no lock. As section 2 has it. Both muzzles were learned. Every line said
+`no weapon read`: the launch row's address was turned away because it does not start on 8 bytes. It need not: it is a row of a parameter
+table, packed in its file (`+0x158E770` puts it there, from the weapon row's `+0x398`). The same rule had hidden the left arm's own
+row (it fired, `limits not read`). Rows are now taken at any address (`PlausibleRow`). That this was the reason is [static] and these
+lines; the next run's `launch row 0x..` proves it.
+
 **So the shot is moved, not the reticle.** The reticle is where the player looks, and the shot has a clean way in. Drawing
 the reticle where the barrel points (the other way round) would tie it to the mech again. It stays the fallback if the
 matrix turns out not to work for slots 2 and 3.
@@ -72,6 +81,8 @@ matrix turns out not to work for slots 2 and 3.
 3. **The limit**: a shoulder weapon turns at most 60 deg off the AC's front; past that it shoots as far round as it goes.
 4. **The muzzle**: no bone of a shoulder weapon is known, so its place is learned from the game's own shot, in the AC's
    frame. **The first shot of each shoulder is the game's**; another weapon there is learned again.
+5. **How it launches not readable**: taken as along the barrel, and the log says `ASSUMED`. If the shot that showed the muzzle left
+   over 40 deg up, it stays the game's.
 
 **The game keeps the slot** (its matrix off, the reason in the log) while a target is locked, for launch 3 and 4, before the
 muzzle is known, without native stereo's `eyes`, and outside play.
@@ -106,7 +117,8 @@ AC test, a cannon or a gun on one shoulder and a missile launcher on the other, 
 5. The same with the HUD on its panel (`on` in `rubiconvr_vr_ui.txt`).
 
 Once a second: `aim: shoulders: the reticle is seen at yaw .. pitch .., N deg off the AC's front, in the picture | L shoulder: launches along the
-barrel (2), muzzle known | ...`. `NOT held:` in `aim: slots` gives the reason.
+barrel (2), muzzle known | ...`. `NOT held:` in `aim: slots` gives the reason. Once per change:
+`aim: L shoulder: weapon row 0x.., launches along the barrel (2) | raw: asked -1, mode 0, in use 1, launch row 0x.., its kind 0`.
 
 If the slots are held and the shots still go along the barrel, the way in is wrong for the shoulders: draw the reticle where
 they aim (section 2).

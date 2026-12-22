@@ -57,7 +57,8 @@ struct World {
     }
     static uint64_t SlotAt(int s) { return kModule + at::kSlot + static_cast<uint64_t>(s) * at::kSlotSize; }
     static uint64_t UnitAt(int s, int u = 0) { return SlotAt(s) + at::kUnit + static_cast<uint64_t>(u) * at::kUnitSize; }
-    static uint64_t RowAt(int s) { return kRows + static_cast<uint64_t>(s) * 0x1000; }
+    // Only the right arm's starts on 8 bytes: the game's rows lie packed (run63: the left arm's and both shoulders' did not).
+    static uint64_t RowAt(int s) { return kRows + static_cast<uint64_t>(s) * 0x1000 + (s == kR ? 0u : s == kL ? 4u : 2u); }
     void Equip(int s, int weapon, int size, int kind, float cooling = 0) {
         const uint64_t u = UnitAt(s), row = RowAt(s);
         space.Put<int>(SlotAt(s) + at::kUnitCount, 1);
@@ -201,6 +202,11 @@ void Slots() {
     ammo::Slot s = mod.Read(kR);
     Check(mod.Valid() && s.ok && !s.empty && s.unit.weapon == 1001 && s.unit.rounds == 10 && s.unit.reserve == 100, "slots: the right arm's weapon and rounds");
     Check(mod.ReadRow(s.unit.row).ok && mod.ReadRow(s.unit.row).magazine == 10, "slots: its row");
+    s = mod.Read(kL);
+    Check(s.ok && !s.empty && (s.unit.row & 7) == 4 && mod.ReadRow(s.unit.row).ok && mod.ReadRow(s.unit.row).magazine == 10 && mod.Read(kLS).ok &&
+              mod.ReadRow(mod.Read(kLS).unit.row).ok,
+          "slots: a row that does not start on 8 bytes is read as well (run63: the left arm's)");
+    Check(!mod.ReadRow(0).ok && !mod.ReadRow(0x7).ok && !mod.ReadRow(~0ull).ok, "slots: ... but no nonsense is");
     Check(!mod.Read(4).ok && !mod.Read(-1).ok, "slots: only the four");
     Check(!ammo::WeaponModule::Find(w.m, w.t, kPlayer + 0x100).Valid(), "slots: another character: no module");
     w.space.Put<uint64_t>(kModule + at::kModuleOwner, kPlayer + 8);

@@ -30,6 +30,7 @@
 #include "camwrite/StereoConfig.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "flicker/FrameNotes.h"
 #include "nstereo/CamGuard.h"
 #include "nstereo/EyeDiff.h"
 #include "nstereo/EyePatch.h"
@@ -46,9 +47,12 @@
 #include "render/DepthProbe.h"
 #include "render/FrameCopy.h"
 #include "render/ListMirror.h"
+#include "render/LongFrameLive.h"
 #include "render/NsProbe.h"
+#include "render/Palette.h"
 #include "render/PresentHook.h"
 #include "render/RootSignatures.h"
+#include "ui/UiSplit.h"
 #include "xr/EyeFrustum.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrStereo.h"
@@ -961,6 +965,14 @@ void RunJob(const Job& job, HANDLE event) {
         const int64_t t0 = Qpc();
         overwritten = RestoreRegions(saved);
         restoreMs = Ms(Qpc() - t0);
+    }
+    if (flicker::Asked()) {  // before signalD, so before the frame's images can be picked for the headset
+        uint32_t notes = guardNote.keep ? flicker::kNoteWithheld : 0u;
+        if (guardNote.judged && nstereo::guard::Elsewhere(guardNote.result.verdict)) notes |= flicker::kNoteOtherCamera;
+        if (guardNote.judged && guardNote.result.verdict == nstereo::guard::Verdict::Unknown) notes |= flicker::kNoteNoCamera;
+        if (saved.empty()) notes |= flicker::kNoteRightAsLeft;
+        if (stale || overwritten) notes |= flicker::kNoteRightPart;
+        flicker::g_notes.Add(job.frame, notes);
     }
     if (job.snap) {
         std::lock_guard lock(g_snapInfoMutex);
@@ -2339,7 +2351,9 @@ void OnFencePoll(ID3D12Fence* fence, bool event) {
 void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit) {
     if (!Armed() || !fence) return;
     FenceRec* r = ReadRec(fence);
-    if (r->heldNow.load(std::memory_order_acquire) <= 0 || !g_stallOn.load(std::memory_order_relaxed)) return;
+    const bool held = r->heldNow.load(std::memory_order_acquire) > 0;
+    if (longframe::On()) longframe::FenceRead(value >= r->issued.load(std::memory_order_acquire), held);
+    if (!held || !g_stallOn.load(std::memory_order_relaxed)) return;
     // It has reached every value let through to it: only one we keep can be waited for.
     if (!g_stall.Read(r->spin, Qpc(), value >= r->issued.load(std::memory_order_acquire))) return;
     if (!inSubmit && !presenthook::InPresent()) {
@@ -2608,6 +2622,14 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         ++g_stats.noNativeTag;
     }
     if (eyesNow && g_jobsQueued.load(std::memory_order_acquire) >= kMaxJobs) skip = ReplaySkip::Busy;
+    if (flicker::Asked()) {
+        uint32_t notes = palette::TakeFrameNotes();
+        if (unsafe) notes |= flicker::kNoteEarly;
+        if (left.recordOf != left.frame) notes |= flicker::kNoteCarried;
+        if (!eyesNow || skip != ReplaySkip::None) notes |= flicker::kNoteNoRight;
+        if (uisplit::Enabled() && !uisplit::Splitting()) notes |= flicker::kNoteHudIn;
+        flicker::g_notes.Open(left.frame, notes, left.native ? left.world : nullptr, left.shift);
+    }
     if (skip != ReplaySkip::None) {
         if (skip != ReplaySkip::Off) CountSkip(skip);
         finish();

@@ -75,11 +75,17 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   its way into the gun and falling out of it, hidden by what is in front and lit by what is around it. Its shape follows
   the weapon: a box, a drum or one large shell. Where each gun's magazine well is starts as a guess and is tuned live:
   `mesh show` and `well` in `rubiconvr_reload.txt` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
-- ✅ **Each gun shoots where you point it:** both barrels follow their controllers, and the shots leave along the barrel
+- ✅ **The gun shoots where you point it (seen with the right one; a gun in the left hand is still to try):** both barrels follow their controllers, and the shots leave along the barrel
   instead of being pulled to the reticle (the right gun, 150 shots: typically 0.1° off the controller's line, wherever the
   reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#?).
 - 🧪 **Longer arms that stretch a little (untested in the headset):** `arm_length` makes the AC's arms longer, and
   `arm_stretch` lets them grow a bit more when your hand is out of their reach (#?).
+- 🧪 **The log says what made a frame long (untested in the headset):** `long` in `rubiconvr_pace.txt` writes a line for
+  each game frame over 11 ms: which part was late (our work, the Present, our hold, the render thread, the game's camera),
+  whether the game was waiting for a signal the mod holds, which threads really ran, page faults, files read and shaders
+  made; and once a second the counts and the worst three. Off without the word. The `pace:` line also says which skipped
+  pairs were kept back by the camera guard and which never had a right eye
+  ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
 - 🧪 **Shoulder weapons fire with the grips, where you see the reticle (untested in the headset):** the reticle moves with
   your head and the mech follows later, so a shoulder shot could leave well beside it. `shoulder reticle` in
   `rubiconvr_aim.txt` sends the shot along your line of sight through the reticle, with the HUD in the picture or on
@@ -146,6 +152,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
   `rubiconvr_palette.txt` before the start, then move both arms for a while so it can tell which bone is which
   ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
+- 🧪 **A flicker meter for both eyes (untested in the headset):** put `on` or `snap` in `rubiconvr_flicker.txt` and every
+  pair of eye images is looked at as it goes to the headset. The log then says each second how many flickered, where,
+  in which eye and with which known cause, and how many with none; `snap` keeps pictures of the worst ones
+  ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)) (#?).
 - 🧪 **The headset runtime's crash when the game closes (untested in the headset; run against a stand-in runtime):**
   our session was still alive when the game's process ended, and Virtual Desktop's runtime crashed destroying it.
   The mod now stops first: from the window's close on nothing of the game's is written, held or replayed; at
