@@ -1,18 +1,20 @@
 #pragma once
 
-// M3, the AC's eyes (docs/AC-EYES.md): the head camera at the AC's head. Each frame the camera write
-// (render/CamWrite.cpp, `anchor ac` in rubiconvr_cam_head.txt) asks Latest() for the AC's anchor bone
-// in the world, read right then from the game's pose (body/BodyFind.h), and builds the camera the
-// head moves from:
+// M3, the AC's eyes (docs/AC-EYES.md): the head camera at the AC's head. The camera write
+// (render/CamWrite.cpp, `anchor ac` in rubiconvr_cam_head.txt) calls Kick() when it sees the game write
+// its camera; our anchor thread then reads the AC's anchor bone in the world (body/BodyFind.h: the AC's
+// placement, found by watching it move, and the moving pose or the rest pose) and publishes it; the
+// watcher only reads the newest published anchor (Latest(): no game memory on its path, run12's
+// flicker) and builds the camera the head moves from:
 //   eye      = the anchor bone + eye_up (world up) + eye_forward (along the facing, on the floor)
 //   facing   = the game camera's yaw (default: where the game aims, the AC turns to it), or the AC
 //              body's own yaw (`facing body`, when its placement was found)
 //   then the head on top, as before: position + the head's room-scale movement in the facing's frame
 //   (times `scale`, default 1: real metres, so leaning matches what the body feels), orientation =
 //   the facing's yaw x the head's rotation.
-// Nothing is smoothed (no lag: the bone is read in the frame the game drew it). With no anchor (not
-// found yet, a menu, a cutscene, a read that failed) the game camera's own position is used, as
-// `anchor camera`, with one log line each way.
+// Nothing is smoothed. Only in play: with no anchor (not found yet, the garage, a menu, a read that
+// failed) or the game camera away from the AC (InPlay), the camera write leaves the game's camera
+// alone (the owner, run12: the garage must not be the head's), with one log line each way.
 //
 // The body probe (rubiconvr_body_probe.txt next to the game; read-only) logs the finding and, each
 // second, the bones next to the camera into rubiconvr_body_probe.log (VRIK-BODIES.md 6, V1 steps 1-4b
@@ -37,10 +39,17 @@ struct EyeOptions {
 struct Anchor {
     V3 bone;                 // the anchor bone's world position
     bool hasBodyFwd = false;
-    V3 bodyFwd;              // the AC model's forward (+Z of its placement), when the pose is in model space
+    V3 bodyFwd;              // the AC's forward (+Z of its placement), when its turn is known
+    V3 acPos;                // the AC's placement (where it stands)
+    bool fromPose = false;   // the bone from the moving pose (else from the rest pose)
     int boneIndex = -1;
     char boneName[32] = {};
 };
+
+// In play: the game camera follows the AC (within 30 m of it). The garage's camera stands 35 m away
+// [live, run12]; a menu over play keeps the chase camera (see AC-EYES.md 3b).
+inline constexpr float kInPlayRange = 30.0f;
+inline bool InPlay(const CamPose& game, const Anchor& a) { return camwrite::Len(game.pos - a.acPos) < kInPlayRange; }
 
 // `v` on the floor, unit length; false when it points (almost) straight up or down.
 inline bool Flat(V3 v, V3* out) {
@@ -80,10 +89,13 @@ inline constexpr const wchar_t* kProbeLog = L"rubiconvr_body_probe.log";
 // From the loader's thread after bridge::Start: starts the finder now when the probe's file is there.
 void Start();
 
-// The anchor bone in the world now (`bone`: a bone's name; null or "" for Head, else Neck). The first
-// call starts the finder; false until it has found the AC's bones, and whenever this frame's read
-// fails (`why`: one short phrase, a constant). Cheap: a few guarded reads (the whole pose only when it
-// is stored parent-relative). Any thread.
+// The game wrote its camera: read the anchor now (on our anchor thread). Never blocks. The first call
+// starts the finder and the anchor thread.
+void Kick();
+
+// The newest anchor (`bone`: a bone's name; null or "" for Head, else Neck; a change applies from the
+// next read). No game memory read, no lock: a copy. False until the AC is found, when the newest read
+// failed, or when it is older than 100 ms (`why`: one short phrase, a constant).
 bool Latest(Anchor* out, const char* bone, const char** why);
 
 }  // namespace rv::acEyes

@@ -1,6 +1,6 @@
 // M3, the AC's eyes: the bone maths (src/body/BodyPose.h): Havok's hkQsTransform and 4x4 rows into
 // one transform, local and hierarchical buffers told apart by the skeleton's rest lengths, the chain
-// composed up the parents, world or model space by the camera, a model's placement. Run:
+// composed up the parents, rigid matrices. Run:
 //   build\bin\body_pose_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -104,15 +104,6 @@ int main() {
     for (int i = 0; i < 6; ++i) world[i] = Compose(model[i], place);
     f = FitPose(world, parents, refT);
     Check(f.space == PoseSpace::Hierarchical, "a world-space buffer is hierarchical too (lengths do not care where)");
-    const V3 cam = place.t + V3{-8, 6, 0};
-    Check(FrameByCamera(world[3].t, cam) == Frame::World, "the neck 10 m from the camera, 110 from the origin: world");
-    Check(FrameByCamera(model[3].t, cam) == Frame::Model, "the neck 5 m from the origin, 110 from the camera: model");
-    Check(FrameByCamera({500, 0, 0}, cam) == Frame::Unknown, "far from both: unknown");
-    Check(FrameByCamera(world[3].t, world[3].t + V3{0, 0.5f, 0.8f}) == Frame::World,
-          "our camera at the AC's head (under a metre): world");
-    Check(PlacesNearCamera(place, model[3].t, cam) && !PlacesNearCamera(Xf{}, model[3].t, cam),
-          "the placement puts the neck near the camera; the identity does not");
-
     // Garbage: neither.
     std::vector<Xf> junk(6);
     for (int i = 0; i < 6; ++i) junk[i].t = {static_cast<float>(i * i * 7 % 5), static_cast<float>(i * 3), -static_cast<float>(i)};
@@ -130,21 +121,21 @@ int main() {
     PutQs(buf, 4, {0, 0, 0}, {0, 0, 0, 0});
     Check(!LoadBones(buf.data(), 20, BoneRep::Qs, &bones), "two bad of 20 (90 %): not a buffer");
 
-    // A placement: rigid, not the identity's origin, no scale.
+    // A rigid matrix (the AC's turn, when stored as one).
     std::vector<uint8_t> pm(kMat4Size);
     PutMat(pm, 0, place);
     Xf got;
-    Check(LoadPlacement(pm.data(), &got) && Near(got.t, place.t), "a turned, moved rigid matrix: a placement");
+    Check(LoadRigid(pm.data(), &got) && Near(got.t, place.t) && Near(got.r2, place.r2), "a turned, moved rigid matrix");
     PutMat(pm, 0, Xf{});
-    Check(!LoadPlacement(pm.data(), &got), "the identity at the origin: not a placement");
+    Check(LoadRigid(pm.data(), &got), "the identity at the origin: rigid (the AC test starts there)");
     Xf scaled = place;
     scaled.r0 = scaled.r0 * 2;
     PutMat(pm, 0, scaled);
-    Check(!LoadPlacement(pm.data(), &got), "a scaled axis: not a placement");
+    Check(!LoadRigid(pm.data(), &got), "a scaled axis: not rigid");
     Xf mirrored = place;
     mirrored.r2 = mirrored.r2 * -1;
     PutMat(pm, 0, mirrored);
-    Check(!LoadPlacement(pm.data(), &got), "a mirrored basis: not a placement");
+    Check(!LoadRigid(pm.data(), &got), "a mirrored basis: not rigid");
 
     // Yaws for the log.
     Check(std::fabs(YawDeg({1, 0, 0}) - 90) < 1e-3f && std::fabs(YawDeg({0, 0, 1})) < 1e-3f, "yaw: +Z is 0, +X is 90");

@@ -4,124 +4,151 @@ The owner, 2026-12-21: "Want to start hooking VR camera in mech?" DESIGN 5e / M3
 the AC's eyes, your head moves it (Genkō-style room scale: lean and look around inside the AC's head), the
 AC's own head is hidden from the view and nearby geometry culled, with a VRIK body later.
 
-Status: built on `feat/ac-eyes`, self-tested, **not run in the game yet**. Everything about where the
-game keeps the AC's pose is a guess until the first live run's `rubiconvr_body_probe.log`.
+Status: second build (after run12), self-tested, **not run in the game yet**. The first build (d0ce408)
+ran once (run12): the skeletons and bones were found, the eyes were placed wrong, and the garage
+flickered (section 0).
 
 Code: `src/body/BodyPose.h` (bone maths), `src/body/Havok.h` (hkaSkeleton, RTTI, debug names),
-`src/body/BodyFind.h` (the player, the walk, the skeleton, the pose, the frame read), `src/body/AcEyes.h`
-and `.cpp` (the eye anchor, the finder thread, the probe's log), wired into `src/render/CamWrite.cpp` in
+`src/body/BodyPlace.h` (where the AC is, by watching it move), `src/body/BodyFind.h` (the player, the
+walk, the skeletons, the pose, the frame read), `src/body/AcEyes.h` and `.cpp` (the eye anchor, the
+in-play gate, the finder and anchor threads, the probe's log), wired into `src/render/CamWrite.cpp` in
 blocks marked `--- AC eyes ---`. Self-tests: `body_pose_selftest`, `body_find_selftest`,
-`ac_eyes_selftest`, and new checks in `cam_config_selftest` and `bridge_objects_selftest`.
+`body_place_selftest`, `ac_eyes_selftest`, and checks in `cam_config_selftest` and
+`bridge_objects_selftest`.
 
-## 1. Finding the AC's bones (read-only, through the bridge)
+## 0. run12 (2026-12-21): what the first build did
 
-VRIK-BODIES.md 6, V1 steps 1-4b and 6. Every read goes through `bridge::Mem()` (guarded, page-checked);
-nothing is written; nothing in the exe is touched.
+Logs: `D:\RubiconVR-recordings\run12\rubiconvr_body_probe.log`, `rubiconvr_session.log`. The garage with
+`anchor ac`, then the AC test with the probe only (standing, boosting, turning).
 
-| Step | How | Guess until live |
+| Seen | Why | Fixed by |
 |---|---|---|
-| 1. The player | `[WorldChrMan] + 0xA5A0`, checked by PlayerIns' vtable; else the first pointer in WorldChrMan's 0xAF00 bytes with that vtable (the log says "FOUND BY SCAN" and the offset) | `+0xA5A0` [guess, VRIK-BODIES 2.3] |
-| 2. The walk | pointers out of the player, breadth first: 5 levels, 6000 objects, 0x2000 bytes of the player, 0x800 of an object with a vtable, 0x200 of one without (followed only 2 levels deep); never into the exe's image, never out of another PlayerIns or WorldChrMan, never past an hkaSkeleton. Each object keeps its path (the offsets from the player). The probe names each object by its **RTTI class** (the locator at vtable - 8) and its debug name at +0x48 | that the AC's skeleton and pose are within 5 levels; that RTTI is present for the game's classes |
-| 3. The skeleton | walked objects with hkaSkeleton's vtable, parsed with Havok's public 64-bit layout (parents, bones {name, lock}, reference hkQsTransforms as hkArrays {pointer, int32 size, int32 capacity}); the arrays are tried at +0x18, +0x10 and +0x20, the parents must form a tree, 90 % of the names must read. The AC's is the nearest with `Neck` and `Pelvis` | the field layout (tried three ways) |
-| 4. The pose | any {pointer, count = bones} or {begin, end} pair in the walked objects whose buffer holds that many plausible hkQsTransforms (0x30) or 4x4 rows (0x40), and fits the skeleton: **local** (each bone at its rest offset) or **hierarchical** (each bone its rest length from its parent: true in model and world space alike, with no axis convention assumed). The reference pose is left out. A hierarchical buffer near the camera is world space; near the origin, model space, which then needs a **placement**: a rigid world matrix, in the pose's object or its parents first, that puts the anchor bone within 40 m of the camera | all of it: which buffer the game draws from (`m_drawPose` +0x640?), and the placement |
-| Ranking | usable (world, or model + placement) > moving (two looks 300 ms apart) > world > hierarchical > nearer the player | |
+| The player at `[WorldChrMan] + 0xA5A0`, PlayerIns' vtable | VRIK-BODIES 2.3's guess holds | (kept) |
+| The game's own classes have **no RTTI**; Havok's have (`hkaSkeleton`, `hkaSkeletonMapper`, `hknpPhysicsSceneData`, `hkaAnimationBinding`, ...). The player's ~60 modules hang off **PlayerIns +0x320** (a plain array of objects with vtables) | MSVC RTTI stripped for game code | the walk no longer relies on names |
+| The walk stopped at its 6000 objects inside Havok's resources (`+0x10 +0x128`: seven {physics scene data, two mappers} groups) | no pruning | Havok classes are leaves now (except `hkaAnimatedSkeleton`); 20000 objects, 6 levels |
+| Skeletons: in the garage `c0200` (182 bones) and `c0100` (210); in the AC test seven `Master` (136 x3, 210, 182, 114, 130) each paired with a `Ragdoll_*` (12-29 bones) | each group is a loaded rig: the animation skeleton (Master) and its ragdoll, joined by the mappers: **resources, not instances**. Which one animates the player is told by the moving pose buffer's bone count, not by the skeleton list | the pose search tries every AC skeleton's count |
+| The 136-bone Master has a full upper body: `Spine`, `Spine1`, `Neck`, `Head`, clavicles, `L/R_ArmJoint`, `UpperArm`, `ForeArm`, `Wrist`, `Hand`, **five fingers of three joints each** (`L_Finger0..4`, `..1`, `..2`), `L/R_Weapon_00`; legs for 2-leg, reverse-joint and 4-leg (`LB/LF/RB/RF_*`), `Tank_Height`, `*_Hover` | VRIK-BODIES 6 step 4b answered: **the AC has fingers** (6b applies) | |
+| The chosen "pose" stayed at Pelvis (0, 2, 0), Head (0, 7.98, -0.08) while boosting | it was another skeleton's **reference pose** (`skeleton +0x40`, same bone count as the chosen skeleton, so not excluded) | rest poses and copies of them are left out; a pose must move to be used |
+| The "placement" at `+0x80 +0x270` = (0, 0, 1), yaw 0 always | a constant matrix that happened to fit | the AC's position is now found by motion (1b) |
+| The camera write fell to 86-92 % in time (ours up to 26-46 ms late, 7-14 frames a second with no write) once `anchor ac` read the pose on the watcher's thread | game-memory reads on the camera's critical path | the watcher reads only a published copy (2b) |
+| In the garage the head drove the game's camera (`anchor camera` fall-back), 35 m from the AC | no gate | outside play the game's camera is left alone (3b) |
 
-A pose buffer seen from two objects keeps the smaller offset (the walk reads past an object's end, so a
-large offset may be the neighbour's field).
+## 1. Finding the AC (read-only, through the bridge)
 
-**Every frame** the chosen paths are followed again from the player (each step re-read, the end's vtable
-checked, the buffer's count checked): a moved or freed object is refused, never read as something else.
-About a second of failed reads makes the finder look again; a new player object (a new sortie) too.
+VRIK-BODIES.md 6, V1. Every read goes through `bridge::Mem()` (guarded, page-checked); nothing is
+written; nothing in the exe is touched.
+
+| Step | How | Status |
+|---|---|---|
+| 1. The player | `[WorldChrMan] + 0xA5A0`, checked by PlayerIns' vtable; else a scan of WorldChrMan | [live] run12 |
+| 2. The walk | pointers out of the player, breadth first: 6 levels, 20000 objects; never into the exe's image, never out of another PlayerIns or WorldChrMan, never out of a Havok resource (RTTI `hk*`, except `hkaAnimatedSkeleton`) | |
+| 3. The skeletons | hkaSkeleton objects (arrays at +0x20 [live]); the AC's have `Neck` and `Pelvis` | [live] run12 |
+| 4. **The placement** (1b) | where the AC stands, found by watching it move | new, [guess] until live |
+| 5. The pose (optional) | a buffer of as many transforms as an AC skeleton's bones, that fits it (local or hierarchical), is not a reference pose or a copy, sits at the placement (world space) or at the origin (model space), and **moves** (two looks 300 ms apart). Tried every 5 s, six times, once the placement is known | [guess] |
+
+Without a moving pose the eyes use the first AC skeleton's **rest pose** turned and placed by the
+placement (the head 7.98 m up on the 136-bone Master); with one, the animated head.
+
+### 1b. The placement: watching the AC move
+
+The game's classes are unnamed, so the AC's world position is found by what it does: it moves with the
+chase camera. Candidates: every 16-byte-aligned float triple in the player and every object up to two
+steps from it (their first 0x400 bytes: the ~60 modules included), read four times a second. A candidate
+qualifies when, over 8 or more looks: it stays within 30 m of the game camera, is not the camera (1.5 m
+or more away on average), is in front of the camera in 70 % of the looks, and has travelled 15 m. World
+fixtures never travel; enemies and debris drift out of range; things on the AC (weapons, parts) qualify
+too and lose on how closely their moves follow the camera's. Ties go to the nearer object and the
+smaller offset. The turn: a rigid row matrix ending at the position, else a yaw-only unit quaternion
+within 0x80 bytes that turned between the first and the last look; none found: the head's height only
+(an AC's head is nearly straight above its origin: 7.98 m up, 8 cm back).
+
+**So the AC is found once it has moved about 15 m with the camera (a short boost).** Until then, and in
+the garage (nothing moves), there is no anchor. No choice in two minutes: the walk starts again.
 
 ## 2. The anchor rule
 
 ```
 eye    = anchor bone (Head, else Neck; `bone NAME`) + eye_up (world up) + eye_forward (along the facing, on the floor)
-facing = the game camera's yaw (default) | the AC body's yaw (`facing body`: the placement's +Z, when known)
+bone   = placement x (the moving pose's bone, or the rest pose's)
+facing = the game camera's yaw (default) | the AC's yaw (`facing body`: the placement's +Z, when its turn is known)
 view   = eye + the head's room-scale movement in the facing's frame x scale;  orientation = facing's yaw x head rotation
 ```
 
-- **Nothing is smoothed.** The bone is read right after the game writes its camera, and the game draws the
-  AC's pose (`ChrIns_UpdateDraw`) before `CameraStep` (VRIK-BODIES 2.2): the eye is this frame's.
-- **Facing: the camera's yaw by default.** The game turns the AC to where the camera aims, the camera's
-  matrix is already verified, and a body yaw needs the model's placement (and which axis is its forward),
-  both unknown until live. `facing body` is there to compare; the probe logs both yaws every second.
-- **Scale 1 by default (real metres).** Leaning 30 cm moves the eye 30 cm: inside the AC's head, as the
-  owner asked, and matched to what the inner ear feels and to the (unscaled) eye distance, so the world
-  keeps its size. An AC is about 10 m tall; `scale 5` makes you the AC (a 30 cm lean is 1.5 m, out of
-  the head), for trying.
-- **Defaults 0.8 m forward, 0.6 m up** from the bone: in front of an AC head's face (about a metre deep),
-  so the head mesh is behind the camera; tuned live.
-- **Fall-back:** no anchor (not found yet, a menu or the garage, a failed read) uses the game camera's own
-  position, exactly `anchor camera`, with one `cam:` log line each way.
+- **Scale 1 by default (real metres)**: leaning 30 cm moves the eye 30 cm, inside the AC's head; the
+  inner ear and the eye distance agree, so the world keeps its size. `scale` is there to try.
+- **Defaults 0.8 m forward, 0.6 m up** from the bone: in front of the head's face; tuned live.
+- **Nothing is smoothed.**
+
+### 2b. Off the camera's critical path (run12's flicker)
+
+The watcher (CamWrite.cpp) never reads the game's memory for the eyes. When it sees the game write its
+camera it calls `acEyes::Kick()` (an event) and writes at once with the newest published anchor; our
+anchor thread wakes, reads the frame's anchor (a few guarded reads) and publishes it through a sequence
+lock; the watcher's next poll sees it and writes again, well before the render thread starts. The
+watcher's own cost is a lock-free copy per poll. `near` uses the FOV write's own guarded copies, not the
+bridge, for the same reason. The probe's logging is on the finder thread only. Goal: 120/120 in time, as
+before the eyes.
 
 ## 3. The near plane and hiding the head
 
 `near N` (metres) writes the camera's five near-plane copies (+0x9C +0xA0 +0xA4 +0xB4 +0xB8, NATIVE-STEREO
-6; the game's is 0.1 in missions) through the bridge's camera view (vtable checked, heap only), the FOV
-write's way: a value that is not ours is the game's, ours replaces it, removing the word puts the game's
-back. It is the quick cull while the head (or the core's top) fills the view. The log line each second
-says the game's near and ours.
+6; 0.1 in missions) at each game write, the FOV's way: removing the word puts the game's back. The quick
+cull while the head or the core's top fills the view.
 
-The real head hide (view only, the shadow keeps the head) is later work. In order (VRIK-BODIES 3):
-1. **The camera fade** (`CamFadePlayerModelTargetAlpha`, `CameraDitherFadeID`, separate `DitherFade` and
-   `ShadowDitherFade`): the game already fades the AC near the camera, maybe per part and view-only. Test
-   with the camera inside the head: does the head fade, the whole AC, or nothing?
-2. **The Helmet slot's model**: the probe lists the part models (RTTI `...PartsModel...` / `...ModelItem`)
-   with their debug names; find the head's, then a per-model display mask (`primDispMask_00..31`,
-   `DivisionDrawMask%d`) or visibility flag that the main view honours and the shadow pass does not.
-3. **Its draw calls** (Genkō HEAD-SHADOW-PLAN 6): mark the head part's draws by the NS probe's pass data
-   (its bone palette's constant buffer or its vertex buffers) and skip them in the main view only.
+The real head hide (view only, the shadow keeps the head) is later work, in order (VRIK-BODIES 3): the
+game's camera fade (`CamFadePlayerModelTargetAlpha`, `CameraDitherFadeID`, separate `DitherFade` and
+`ShadowDitherFade`) with the camera inside the head; a per-model display mask on the head part; skipping
+the head part's draws in the main view only (Genkō HEAD-SHADOW-PLAN 6). Never collapse the head's bones
+(the shadow would lose it too).
 
-Never collapse the head's bones: one pose feeds every pass, so the shadow would lose the head too (Genkō
-HEAD-SHADOW-PLAN 2).
+### 3b. Only in play
+
+With `anchor ac`, the head camera takes the game's camera only when there is an anchor **and** the game
+camera is within 30 m of the AC (`acEyes::InPlay`): the chase camera follows the AC; the garage's stands
+35 m off [run12]. Otherwise the game's camera is left as the game wrote it (and our near plane taken
+back): the garage, menus with their own camera, loading, the AC not found yet. One `cam:` line each way.
+
+Open: a pause menu over play keeps the chase camera, so the head camera stays. The probe hunts for a menu
+flag: CSMenuMan's first 0x800 bytes each second, logging 4-byte words that were steady and then flipped
+(`menu: flips:`); open and close the pause menu a few times in the next run to find it.
 
 ## 4. The body probe (`rubiconvr_body_probe.txt`)
 
-An empty file next to the game's exe. Without it, the finder still runs when the head file says
-`anchor ac`, with its summary in `rubiconvr.log` (`body:` lines). With it, `rubiconvr_body_probe.log`
-next to the exe gets, once per player object:
-
-- `find:` the player (and whether it was at +0xA5A0 or found by scan), the camera;
-- `walk:` every walked object with a vtable to depth 2, and deeper ones whose class names a skeleton,
-  pose, model, animation, dummy point, part, physics, behaviour or chr (800 lines at most): path,
-  address, vtable RVA, RTTI class, debug name;
-- `skeleton:` each hkaSkeleton: path, name, bone count, whether it is the AC's body;
-- `bones:` the AC skeleton's every bone `index name<parent>`, 8 a line;
-- `arm:` below `L_ArmJoint` and `R_ArmJoint`, every bone with its parent and rest length (step 4b: are
-  there fingers?);
-- `pose:` every candidate buffer: path, layout, local or hierarchical (how many bones fit), world or model
-  space, placement, the anchor bone's position, moving or still; `find: CHOSEN`;
-- `dummy:` the model items' `+0x650` (`m_mdlDmypolyPose`) and `+0x640` (`m_drawPose`) targets: their rigid
-  matrices and each one's distance from the anchor bone (step 6: the eye's dummy point);
-
-and every second: `bones:` Pelvis, Spine1, Neck, Head, the clavicles and arm joints in the world next to
-the camera; `arm:` each ArmJoint and two bones down with the segment lengths; `yaw:` the placement's yaw
-against the camera's.
+An empty file next to the game's exe. Without it the finder still runs when the head file says
+`anchor ac` (summary in `rubiconvr.log`, `body:` lines). With it, `rubiconvr_body_probe.log` gets, per
+player object: `find:` the player; `walk:` the objects to depth 2 and every RTTI-named one deeper;
+`skeleton:` each skeleton with its count and its rest head; `bones:` the first AC skeleton's bones;
+`find: watching N objects`; `place:` every 10 s while looking, the most travelled candidates (path,
+offset, metres moved, distance from the camera, how far off the camera's moves, QUALIFIES), and the
+choice; `pose: try N` and, on the first try, every candidate buffer (path, skeleton, layout, space,
+frame, MOVING or still); `dummy:` objects whose debug name says Model, their +0x650/+0x640 matrices.
+Every second: `bones (rest pose | moving pose):` Pelvis, Spine1, Neck, Head, arm joints, hands in the
+world, the AC's position, the camera and its distance; `yaw:` the AC's against the camera's; `menu:`.
 
 ## 5. The live test
 
-Files next to `armoredcore6.exe`:
+Files next to `armoredcore6.exe`: `rubiconvr_body_probe.txt` (empty) and `rubiconvr_cam_head.txt` with
+`anchor ac`.
 
-- `rubiconvr_body_probe.txt`: empty.
-- `rubiconvr_cam_head.txt`:
-  ```
-  anchor ac
-  ```
-  (add `near 1` if the head fills the view; `facing body` to compare; `eye_forward`/`eye_up` to tune).
+1. **Garage:** the game's own camera, untouched by the head, no flicker (`cam: AC eyes: no anchor ...`).
+2. **AC test, standing:** still the game's camera (the AC is not found until it moves).
+3. **Boost about 15-20 m:** `body: the AC found: its position at ...` and `cam: AC eyes ON`; the view
+   jumps to the AC's head height, just in front of it, facing where the game camera faced. Look around,
+   lean, look down at the arms and weapons.
+4. **Boost, turn, jump:** the view stays at the AC's head without lagging or wobbling; the `cam:` line
+   each second says in time 120/120 (or close to it).
+5. **Pause menu open and close** three times (for the menu flag), then back to the garage: the game's
+   camera again (`more than 30 m from the AC` or `no anchor`).
 
-Where: a mission (or the AC test / simulator), standing, then moving, boosting and turning; also the
-garage and a menu to see the fall-back.
-
-| What you see | What it means | Next |
+| What you see | Meaning | Next |
 |---|---|---|
-| The view from the AC's head: the arena at the AC's height, the arms and weapons below when you look down; lean and look around from there | it works | tune `eye_forward`/`eye_up`/`near`; then the head hide |
-| The chase camera as before, `cam: AC eyes: no anchor (...)` in rubiconvr.log | the bones were not found or the read fails | `rubiconvr_body_probe.log`: which step (`find:` / `skeleton:` / `pose:`) |
-| The view inside or blocked by the head or the core | the eye is inside the mesh | `near 1` (or 2), or `eye_forward 1.5` |
-| The view jumps between two places, or floats away from the AC | a pose copy or the wrong placement chosen | the `pose:` lines: which buffer moved; the `yaw:` line |
-| The view lags or wobbles behind the AC when boosting | the pose is a frame late against the camera | the `cam:` per-second line: the anchor's distance from the game camera |
+| Step 3 never happens | no candidate qualified | `place:` lines: the most travelled candidates and why they fail |
+| The view at the AC but too high or low, or inside the head | rest head height or offsets | `eye_up`, `eye_forward`, `near 1` |
+| The view at a weapon or beside the AC | a part on the AC won the ranking | `place:` lines; we pin the right offset |
+| The view lags a frame when boosting | the anchor arrives after the write | the `cam:` in-time line |
+| Still flicker | something else on the watcher's path | the `cam:` lines: in time, late, no write |
 
 Sources: VRIK-BODIES.md 2-3 and 6, NATIVE-STEREO-RESEARCH.md 6; Genkō (MIT, same author)
 `docs/EYE-ANCHOR.md` and `CAMERA-ANCHOR.md` (one rigid anchor, no smoothing chain), `HEAD-SHADOW-PLAN.md`;
 Havok's public SDK headers for the hkaSkeleton/hkArray/hkQsTransform field order; MSVC's documented RTTI
-layout (the complete object locator and type descriptor).
+layout.

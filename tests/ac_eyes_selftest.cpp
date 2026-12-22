@@ -1,7 +1,7 @@
 // M3, the AC's eyes: the eye anchor (src/body/AcEyes.h) and the head on top of it (camwrite/CamMath.h
 // HeadCamera): the eye in front of and above the anchor bone along the facing, the facing from the
 // game camera's yaw or the AC body's, the head's room-scale movement and rotation from there, nothing
-// smoothed. Run:
+// smoothed; the in-play gate (the camera follows the AC). Run:
 //   build\bin\ac_eyes_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -106,6 +106,15 @@ int main() {
     b.bone = a.bone + V3{3, 0, 0};
     const CamPose e1 = EyeBase(game, a, defaults), e2 = EyeBase(game, b, defaults);
     Check(Near(e2.pos - e1.pos, {3, 0, 0}), "the bone moves 3 m: the eye moves 3 m in the same frame (no lag)");
+
+    // In play: the game camera follows the AC; the garage's stands 35 m off [run12].
+    Anchor at;
+    at.acPos = {0, 0, -16};
+    CamPose chase = GameCam({0, 6, -26}, 0, 15);
+    CamPose garage = GameCam({-17.476f, 3.308f, 12.525f}, 120, 6);
+    Check(InPlay(chase, at) && !InPlay(garage, at), "in play: the chase camera 10 m off yes, the garage's 35 m off no");
+    chase.pos = at.acPos + V3{0, 0, 29.9f};
+    Check(InPlay(chase, at), "in play: just inside 30 m");
 
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

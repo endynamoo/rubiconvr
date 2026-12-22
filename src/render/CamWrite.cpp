@@ -163,9 +163,10 @@ uint64_t g_headFrame = 0;
 
 WritePacer g_pacer;  // g_camLock
 
-// --- AC eyes (M3, docs/AC-EYES.md; g_camLock): the AC's anchor bone, read once per game camera write
-// (the game draws the AC's pose before it places the camera, so this is the frame's pose); the state
-// for the log (0 off, 1 at the AC's eyes, 2 fallen back to the game camera, with why).
+// --- AC eyes (M3, docs/AC-EYES.md; g_camLock): the newest anchor the AC eyes' own thread published
+// (acEyes::Kick at each game write asks it for the frame's; this thread never reads the game's memory
+// for it: run12's flicker). The state for the log: 0 off, 1 at the AC's eyes, 2 no anchor, 3 the game
+// camera away from the AC (garage, menus): in 2 and 3 the game's camera is left alone.
 bool g_haveAc = false;
 acEyes::Anchor g_ac;
 bool g_acUsedBody = false;
@@ -180,8 +181,20 @@ void UpdateAcEyes(const Settings& s) {
     }
     const char* why = "";
     g_haveAc = acEyes::Latest(&g_ac, s.headCfg.bone.c_str(), &why);
-    g_acState.store(g_haveAc ? 1 : 2, std::memory_order_relaxed);
-    g_acWhy.store(why, std::memory_order_relaxed);
+    if (!g_haveAc) {
+        g_acState.store(2, std::memory_order_relaxed);
+        g_acWhy.store(why, std::memory_order_relaxed);
+    }
+}
+
+// Whether the head camera may take this camera: always without `anchor ac`; with it, only with an
+// anchor and the game camera following the AC (in play).
+bool AcEyesAllow(const Settings& s, const CamMatrix& game) {
+    if (!s.head || !s.headCfg.anchorAc) return true;
+    if (!g_haveAc) return false;
+    const bool inPlay = acEyes::InPlay(FromMatrix(game), g_ac);
+    g_acState.store(inPlay ? 1 : 3, std::memory_order_relaxed);
+    return inPlay;
 }
 // --- end AC eyes ---
 
@@ -385,29 +398,42 @@ bool WriteFov(uint64_t cam, const FovGroup& g, uint32_t mask) {
 }
 
 // --- AC eyes: `near N`, as the FOV: a value that is not ours is the game's (the base); ours replaces it;
-// 0 puts the game's back where ours still is. Through the bridge's camera view (vtable checked, heap only).
+// 0 puts the game's back where ours still is. With the FOV's own guarded copies (the camera was checked
+// by Resolve this pass; the bridge's reads stay off the watcher's path: run12).
+bool ReadNear(uint64_t cam, NearGroup* out) {
+    for (size_t i = 0; i < bridge::Camera::kNearCopies; ++i)
+        if (!TryRead(&out->v[i], cam + bridge::layout::kNear[i], 4)) return false;
+    return true;
+}
+
+bool WriteNear(uint64_t cam, const NearGroup& g) {
+    for (size_t i = 0; i < bridge::Camera::kNearCopies; ++i) {
+        if (!TryWrite(cam + bridge::layout::kNear[i], &g.v[i], 4)) {
+            g_writeFaults.fetch_add(1, std::memory_order_relaxed);
+            g_lastFault.store(cam, std::memory_order_relaxed);
+            return false;
+        }
+    }
+    return true;
+}
+
 void ApplyNear(CamState& st, float want) {
     if (!want && !st.nearWrittenOk) return;
     if (!bridge::Has(bridge::Feature::CameraWrite)) return;
-    const bridge::Camera cam(&bridge::Mem(), st.ptr, kPerspVtable);
     NearGroup cur;
-    if (!cam.NearCopies(cur.v)) return;
+    if (!ReadNear(st.ptr, &cur)) return;
     if (!(st.nearWrittenOk && SameNear(cur, st.nearWritten))) {
         st.nearBase = cur;
         st.nearBaseOk = true;
     }
     if (!want) {
-        if (SameNear(cur, st.nearWritten)) cam.SetNearCopies(st.nearBase.v);
+        if (SameNear(cur, st.nearWritten)) WriteNear(st.ptr, st.nearBase);
         st.nearWrittenOk = false;
         return;
     }
     NearGroup w;
     for (float& v : w.v) v = want;
-    if (!SameNear(cur, w) && !cam.SetNearCopies(w.v)) {
-        g_writeFaults.fetch_add(1, std::memory_order_relaxed);
-        g_lastFault.store(st.ptr, std::memory_order_relaxed);
-        return;
-    }
+    if (!SameNear(cur, w) && !WriteNear(st.ptr, w)) return;
     st.nearWritten = w;
     st.nearWrittenOk = true;
 }
@@ -470,7 +496,8 @@ void ApplyLocked(Source src) {
     const bool write = (s.cfg.timing & kSourceTiming[src]) != 0;
     const uint32_t fovMask = s.test && s.cfg.hasFov ? s.cfg.fovMask : 0;
     bool published = false;
-    bool acFresh = false;  // AC eyes: the anchor read once per game write
+    bool acKicked = false;  // AC eyes: the anchor thread asked once per game write
+    UpdateAcEyes(s);        // AC eyes: the newest published anchor (a copy, no game memory)
     for (size_t c = 0; c < kCameraCount; ++c) {
         CamState& st = g_cams[c];
         if (st.ptr != r.cam[c]) {
@@ -494,12 +521,20 @@ void ApplyLocked(Source src) {
             st.haveBase = true;
             NoteGameWrite(seenAt);
             g_pacer.OnGameWrite(Ms(seenAt));
-            if (!acFresh) {  // --- AC eyes ---
-                UpdateAcEyes(s);
-                acFresh = true;
+            if (!acKicked && s.head && s.headCfg.anchorAc) {  // --- AC eyes: read the frame's anchor ---
+                acEyes::Kick();
+                acKicked = true;
             }
         }
         if (!write || !st.haveBase) continue;
+        // --- AC eyes: not in play: the game's camera stays the game's (and its near plane) ---
+        if (!AcEyesAllow(s, st.base)) {
+            if (st.nearWrittenOk) ApplyNear(st, 0.0f);
+            if (st.haveWritten) published = true;
+            st.haveWritten = false;
+            continue;
+        }
+        // --- end AC eyes ---
         if (!(s.cfg.camMask ? IsRigid(st.base) : IsLiveCamera(st.base))) continue;
         const CamMatrix target = Compose(st.base, s);
         if (!SameBits(target, cur)) {
@@ -817,9 +852,10 @@ void LogSecond(double seconds, double cpuPercent, uint64_t polls) {
     // --- AC eyes ---
     if (acOn && haveAc && cam >= 0) {
         const CamPose o = FromMatrix(st.written), g = FromMatrix(st.base);
-        Log("cam: AC eyes: '%s' at (%.2f,%.2f,%.2f), ours %.2f m from it, %.2f m from the game camera; facing %s%s; near "
-            "game %.3f ours %s%.3f",
-            ac.boneName, ac.bone.x, ac.bone.y, ac.bone.z, Len(o.pos - ac.bone), Len(o.pos - g.pos),
+        Log("cam: AC eyes: '%s' (%s pose) at (%.2f,%.2f,%.2f), the AC at (%.2f,%.2f,%.2f); ours %.2f m from the bone, %.2f m "
+            "from the game camera; facing %s%s; near game %.3f ours %s%.3f",
+            ac.boneName, ac.fromPose ? "moving" : "rest", ac.bone.x, ac.bone.y, ac.bone.z, ac.acPos.x, ac.acPos.y, ac.acPos.z,
+            Len(o.pos - ac.bone), Len(o.pos - g.pos),
             acBody ? "the body" : "the camera", ac.hasBodyFwd ? "" : " (the body's yaw not known)",
             st.nearBaseOk ? st.nearBase.v[0] : -1.0f, st.nearWrittenOk ? "" : "the game's ",
             st.nearWrittenOk ? st.nearWritten.v[0] : (st.nearBaseOk ? st.nearBase.v[0] : -1.0f));
@@ -873,8 +909,12 @@ DWORD WINAPI Watcher(void*) {
             if (acState == 1)
                 Log("cam: AC eyes ON: the head camera sits at the AC's head (body/AcEyes.h)");
             else if (acState == 2)
-                Log("cam: AC eyes: no anchor (%s): the head camera falls back to the game camera's position",
+                Log("cam: AC eyes: no anchor (%s): the game's camera is left alone",
                     g_acWhy.load(std::memory_order_relaxed));
+            else if (acState == 3)
+                Log("cam: AC eyes: the game camera is over %.0f m from the AC (the garage or a menu): the game's camera is "
+                    "left alone",
+                    acEyes::kInPlayRange);
             else if (lastAcState)
                 Log("cam: AC eyes off (anchor camera)");
             lastAcState = acState;

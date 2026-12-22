@@ -1,8 +1,9 @@
 // M3, the AC's eyes: finding the player AC's bones over the bridge's fake memory (src/body/Havok.h,
 // src/body/BodyFind.h): the player through WorldChrMan (and by scan), RTTI names, debug names, the walk
 // (not into another character), the Havok skeleton's parse (offset tried, owned-string bit, tree check),
-// the pose buffers (model space with its placement, local, the reference pose left out) and the frame
-// read through the paths, refused when an object changes. Run:
+// the placement's objects, the pose buffers (model, local and world space; rest copies left out) and
+// the anchor read through the paths (placement x pose, or the rest pose), refused when an object
+// changes. Run:
 //   build\bin\body_find_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -166,7 +167,26 @@ int main() {
     place.r2 = {1, 0, 0};
     place.t = {200, 5, -40};
     h.Mat(model + 0x100, place);
-    const V3 cam = place.t + V3{-10, 8, 0};
+    // The AC's "physics module": its own vtable, two steps in (player +0x320 -> a bag -> +0x8), its position
+    // at +0x70 and a yaw quaternion (90 deg) at +0x50: where the placement search would find it.
+    const uint64_t moduleVt = B + 0x3900200;
+    const uint64_t modBag = h.Alloc(0x100), module = h.Alloc(0x200);
+    space.Put<uint64_t>(player + 0x320, modBag);
+    space.Put<uint64_t>(modBag, heapBase + 0xC0);
+    space.Put<uint64_t>(modBag + 0x8, module);
+    space.Put<uint64_t>(module, moduleVt);
+    const Quat yaw90 = AxisAngle({0, 1, 0}, 90);
+    for (int i = 0; i < 4; ++i) space.Put<float>(module + 0x50 + i * 4, (&yaw90.x)[i]);
+    for (int i = 0; i < 3; ++i) space.Put<float>(module + 0x70 + i * 4, (&place.t.x)[i]);
+    // A copy of the reference pose (not the skeleton's own array): left out as a rest copy. And the
+    // pose in the world (placement x model) in another array.
+    const uint64_t restCopy = h.Alloc(kN * kQsSize), poseWorld = h.Alloc(kN * kQsSize);
+    for (int i = 0; i < kN; ++i) {
+        h.Qs(restCopy + i * kQsSize, kRest[i], {});
+        h.Qs(poseWorld + i * kQsSize, Apply(place, modelPose[i].t), {});
+    }
+    putArray(model + 0x90, restCopy, kN);
+    putArray(model + 0xA0, poseWorld, kN);
 
     // ---- 1. The player ----
     PlayerFind pf = FindPlayer(m, t);
@@ -196,7 +216,8 @@ int main() {
 
     // ---- 2. The walk ----
     const WalkLimits limits;
-    const WalkResult w = Walk(m, pf.player, limits, {playerVt, wcmVt}, {skelVt});
+    const auto leaf = [&](uint64_t vt) { return vt == skelVt; };
+    const WalkResult w = Walk(m, pf.player, limits, {playerVt, wcmVt}, leaf);
     int modelNode = -1, skelNodes = 0, otherSkelSeen = 0;
     for (size_t i = 0; i < w.nodes.size(); ++i) {
         if (w.nodes[i].addr == model) modelNode = static_cast<int>(i);
@@ -214,7 +235,7 @@ int main() {
     Check(anc.size() == 3 && anc[0] == modelNode && anc[2] == 0, "walk: the model's ancestry up to the player");
     WalkLimits tiny;
     tiny.maxNodes = 3;
-    Check(Walk(m, pf.player, tiny, {playerVt, wcmVt}, {skelVt}).full, "walk: stops at its object limit");
+    Check(Walk(m, pf.player, tiny, {playerVt, wcmVt}, leaf).full, "walk: stops at its object limit");
 
     // ---- 3. The skeleton ----
     int failed = 0;
@@ -250,87 +271,123 @@ int main() {
     Check(!ParseSkeleton(m, skel3, &s3, &why), "skeleton: parents in a loop (no root): refused");
     Check(!ParentsAreATree({0}) && ParentsAreATree({-1, 0, 0, 2}) && !ParentsAreATree({-1, 5}), "parents: self, tree, out of range");
 
-    // ---- 4. The poses ----
-    std::vector<PoseCandidate> poses = FindPoses(m, w, limits, s, AnchorBone(s, ""), cam);
-    int modelCands = 0, localCands = 0, refCands = 0;
+    // ---- 4. The placement's objects ----
+    const std::vector<int> watched = PlaceObjects(w);
+    bool hasModule = false, hasOther = false, deepOnly = true;
+    for (int i : watched) {
+        hasModule |= w.nodes[i].addr == module;
+        hasOther |= w.nodes[i].addr == other;
+        deepOnly &= w.nodes[i].depth <= 2;
+    }
+    Check(hasModule && !hasOther && deepOnly, "placement: the module two steps in is watched; the other character is not");
+
+    // ---- 5. The poses ----
+    const std::vector<const Skeleton*> acSkels = {&s};
+    std::vector<PoseCandidate> poses = FindPoses(m, w, limits, acSkels, skelVt, place.t);
+    const PoseCandidate* cm = nullptr;
+    const PoseCandidate* cl = nullptr;
+    const PoseCandidate* cw = nullptr;
+    int restCands = 0;
     for (const auto& c : poses) {
-        if (c.data == poseModel) ++modelCands;
-        if (c.data == poseLocal) ++localCands;
-        if (c.data == ref) ++refCands;
+        if (c.data == poseModel) cm = &c;
+        if (c.data == poseLocal) cl = &c;
+        if (c.data == poseWorld) cw = &c;
+        if (c.data == ref || c.data == restCopy) ++restCands;
     }
-    Check(modelCands == 1 && localCands == 1 && refCands == 0, "poses: the model-space and the local buffer, not the reference pose");
-    for (auto& c : poses) {
-        if (c.frame == Frame::Model) FindPlacement(m, w, limits, &c, cam);
-    }
-    bool allPlaced = true;
-    for (const auto& c : poses) {
-        const bool isModel = c.data == poseModel;
-        if (isModel)
-            Check(c.fit.space == PoseSpace::Hierarchical && c.frame == Frame::Model && c.node == modelNode && c.off == 0x60,
-                  "pose: model space, hierarchical, in the model at +0x60");
-        else
-            Check(c.fit.space == PoseSpace::Local && c.frame == Frame::Model, "pose: the local buffer, composed: model space");
-        allPlaced &= c.placed && c.placeNode == modelNode && c.placeOff == 0x100;
-    }
-    Check(allPlaced, "placement: the model's matrix at +0x100 for both");
+    Check(cm && cl && cw && restCands == 0, "poses: model, local and world buffers; neither the reference pose nor a copy of it");
+    Check(cm && cm->fit.space == PoseSpace::Hierarchical && cm->frame == Frame::Model && cm->node == modelNode && cm->off == 0x60 &&
+              cm->skel == 0,
+          "pose: model space, hierarchical, in the model at +0x60 (smallest offset kept)");
+    Check(cl && cl->fit.space == PoseSpace::Local && cl->frame == Frame::Model, "pose: the local buffer, composed: model space");
+    Check(cw && cw->fit.space == PoseSpace::Hierarchical && cw->frame == Frame::World, "pose: the world buffer: at the AC's placement");
+    Check(FrameByPlacement({0, 3, 0}, {0.5f, 0, 1}) == Frame::Model && FrameByPlacement({300, 3, 0}, place.t) == Frame::Unknown,
+          "frame: near the origin with the AC there too: model; far from both: unknown");
+    Check(!poses.empty() && !poses[0].Usable(), "poses: none usable before the moving check (a still buffer may be a copy)");
+    for (auto& c : poses) c.moved = c.data == poseLocal;
     std::stable_sort(poses.begin(), poses.end(), [&](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b, w); });
-    Check(!poses.empty() && poses[0].data == poseModel, "ranking: hierarchical over local (one bone a frame)");
-    poses[1].moved = true;
+    Check(poses[0].data == poseLocal && poses[0].Usable(), "ranking: the moving buffer first");
+    for (auto& c : poses) c.moved = true;
     std::stable_sort(poses.begin(), poses.end(), [&](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b, w); });
-    Check(poses[0].data == poseLocal, "ranking: a moving buffer over a still one");
-    poses[0].placed = false;  // the moving one without its placement: not usable, ranked below
-    std::stable_sort(poses.begin(), poses.end(), [&](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b, w); });
-    Check(poses[0].data == poseModel && poses[0].Usable(), "ranking: usable first, moving or not");
-    for (auto& c : poses) c.placed = true;
-    std::stable_sort(poses.begin(), poses.end(), [&](const PoseCandidate& a, const PoseCandidate& b) {
-        return a.data == poseModel && b.data != poseModel;
-    });
+    Check(poses[0].data == poseWorld, "ranking: all moving: the world buffer first (no placement needed)");
+    Check(PoseMoved({Xf{}}, {Xf{}}) == false && PoseMoved({Xf{}}, {FromQs({{0, 0.01f, 0}, {}, {1, 1, 1}})}), "moved: 1 cm yes, none no");
 
     // ---- The frame's read ----
-    Layout L = MakeLayout(w, player, playerVt, s, poses[0]);
-    Check(L.ok && L.frame == Frame::Model && L.placed && PathText(L.poseOwner) == "+0x190 +0x10" && L.arrayOff == 0x60,
-          "layout: model-space pose with its placement");
-    const V3 headWorld = Apply(place, modelPose[4].t);
-    Xf x, wx;
-    bool placed = false;
-    Check(ReadBoneWorld(m, L, 4, &x, &wx, &placed) == ReadFail::None && Near(x.t, headWorld) && placed && Near(wx.r2, place.r2),
-          "read: the head in the world (placement x model pose), and the body's forward");
-    // The AC moves: the next read follows.
+    int moduleNode = -1;
+    for (size_t i = 0; i < w.nodes.size(); ++i)
+        if (w.nodes[i].addr == module) moduleNode = static_cast<int>(i);
+    Layout L;
+    L.ok = true;
+    L.player = player;
+    L.playerVt = playerVt;
+    L.skeleton = s;
+    L.restModel = RestModel(s);
+    L.placeOwner = PathTo(w, moduleNode);
+    L.posOff = 0x70;
+    L.rot = RotKind::Quat;
+    L.rotOff = 0x50;
+    Check(PathText(L.placeOwner) == "+0x320 +0x8", "layout: the module's path");
+    Placement pl;
+    Check(ReadPlace(m, L, &pl) == ReadFail::None && Near(pl.pos, place.t) && pl.hasRot && Near(ApplyDir(pl.rot, {0, 0, 1}), {1, 0, 0}),
+          "placement read: the position, and the yaw quaternion (90 deg: forward +X)");
+    AnchorRead a;
+    const V3 restHead = L.restModel[4].t;
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None && !a.fromPose && Near(a.bone, place.t + ApplyDir(pl.rot, restHead)) &&
+              Near(a.acPos, place.t) && a.hasRot && Near(a.bodyFwd, {1, 0, 0}),
+          "anchor, no pose: the rest head turned and placed; the AC's position and forward");
+    L.rot = RotKind::None;
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None && Near(a.bone, place.t + V3{0, restHead.y, 0}) && !a.hasRot,
+          "anchor, no turn known: the rest head's height above the AC");
+    L.rot = RotKind::Quat;
+    // With the moving model-space pose: the head from the pose, through the placement.
+    const PoseCandidate* pm = nullptr;
+    for (const auto& c : poses)
+        if (c.data == poseModel) pm = &c;
+    SetPose(&L, w, s, *pm);
+    Check(L.hasPose && PathText(L.poseOwner) == "+0x190 +0x10" && L.arrayOff == 0x60 && L.frame == Frame::Model, "layout: the pose's path");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None && a.fromPose && Near(a.bone, place.t + ApplyDir(pl.rot, modelPose[4].t)),
+          "anchor, pose: the head from the model-space pose, placed");
     h.Qs(poseModel + 4 * kQsSize, modelPose[4].t + V3{0, 0.5f, 0}, {});
-    Check(ReadBoneWorld(m, L, 4, &x) == ReadFail::None && Near(x.t, Apply(place, modelPose[4].t + V3{0, 0.5f, 0})),
-          "read: the bone moved, the read follows (nothing cached)");
-    // The local layout composes the chain.
-    PoseCandidate lc = poses[1];
-    Layout LL = MakeLayout(w, player, playerVt, s, lc);
-    Check(LL.ok && LL.space == PoseSpace::Local && ReadBoneWorld(m, LL, 3, &x) == ReadFail::None &&
-              Near(x.t, Apply(place, modelPose[3].t)),
-          "read: a local layout, composed up the parents and placed");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None && Near(a.bone, place.t + ApplyDir(pl.rot, modelPose[4].t + V3{0, 0.5f, 0})),
+          "anchor: the bone moved, the read follows (nothing cached)");
+    // The AC moves: the anchor moves with it.
+    space.Put<float>(module + 0x70, place.t.x + 3);
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None && Near(a.acPos, place.t + V3{3, 0, 0}), "anchor: the AC moved 3 m, so did the eyes");
+    space.Put<float>(module + 0x70, place.t.x);
     // Failures, each named.
     space.Put<int32_t>(model + 0x68, kN + 1);
-    Check(ReadBoneWorld(m, L, 4, &x) == ReadFail::PoseArray, "read: the buffer's count changed: refused");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::PoseArray, "read: the buffer's count changed: refused");
     space.Put<int32_t>(model + 0x68, kN);
     space.Put<uint64_t>(model, otherVt);
-    Check(ReadBoneWorld(m, L, 4, &x) == ReadFail::PoseOwner, "read: the model's vtable changed: refused");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::PoseOwner, "read: the model's vtable changed: refused");
     space.Put<uint64_t>(model, modelVt);
-    h.Mat(model + 0x100, Xf{});
-    Check(ReadBoneWorld(m, L, 4, &x) == ReadFail::Placement, "read: the placement is no longer one: refused");
-    h.Mat(model + 0x100, place);
+    space.Put<uint64_t>(module, otherVt);
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::Placement, "read: the placement's object changed: refused");
+    space.Put<uint64_t>(module, moduleVt);
+    space.Put<float>(module + 0x74, NAN);
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::Placement, "read: a NaN position: refused");
+    space.Put<float>(module + 0x74, place.t.y);
     space.Put<uint64_t>(player, otherVt);
-    Check(ReadBoneWorld(m, L, 4, &x) == ReadFail::Player, "read: the player changed class: refused");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::Player, "read: the player changed class: refused");
     space.Put<uint64_t>(player, playerVt);
-    Check(ReadBoneWorld(m, L, 99, &x) == ReadFail::NoLayout && ReadBoneWorld(m, Layout{}, 4, &x) == ReadFail::NoLayout,
+    Check(ReadAnchor(m, L, 99, &a) == ReadFail::NoLayout && ReadAnchor(m, Layout{}, 4, &a) == ReadFail::NoLayout,
           "read: a bone past the end, or no layout: refused");
-    Check(ReadBoneWorld(m, L, 4, &x) == ReadFail::None, "read: everything back: reads again");
-    // A world-space pose: no placement needed.
-    PoseCandidate wc = poses[0];
-    wc.frame = Frame::World;
-    wc.placed = false;
-    Layout LW = MakeLayout(w, player, playerVt, s, wc);
-    Check(LW.ok && ReadBoneWorld(m, LW, 4, &x, nullptr, &placed) == ReadFail::None && !placed,
-          "read: a world-space layout reads the bone as it is, no body forward");
-    PoseCandidate uc = poses[0];
-    uc.placed = false;
-    Check(!MakeLayout(w, player, playerVt, s, uc).ok, "layout: model space without a placement: not usable");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None, "read: everything back: reads again");
+    // A local pose composes the chain.
+    const PoseCandidate* plc = nullptr;
+    for (const auto& c : poses)
+        if (c.data == poseLocal) plc = &c;
+    Layout LL = L;
+    SetPose(&LL, w, s, *plc);
+    Check(LL.space == PoseSpace::Local && ReadAnchor(m, LL, 3, &a) == ReadFail::None &&
+              Near(a.bone, place.t + ApplyDir(pl.rot, modelPose[3].t)),
+          "anchor: a local pose, composed up the parents and placed");
+    // A world pose: as stored.
+    const PoseCandidate* pwc = nullptr;
+    for (const auto& c : poses)
+        if (c.data == poseWorld) pwc = &c;
+    Layout LW = L;
+    SetPose(&LW, w, s, *pwc);
+    Check(ReadAnchor(m, LW, 3, &a) == ReadFail::None && Near(a.bone, Apply(place, modelPose[3].t)), "anchor: a world pose, as stored");
 
     // Text helpers.
     std::string text;

@@ -260,10 +260,13 @@ rv_selftest(cam_timing_selftest)
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found
 # through the bridge (read-only), the head camera at the AC's head (`anchor ac` in the head file), and
 # the body probe (rubiconvr_body_probe.txt). Pure parts: the bone maths (body/BodyPose.h), the Havok
-# skeleton, RTTI and the walk over fake memory (body/Havok.h, BodyFind.h), the eye anchor (AcEyes.h).
+# skeleton, RTTI and the walk over fake memory (body/Havok.h, BodyFind.h), the placement search
+# (body/BodyPlace.h), the eye anchor and the in-play gate (AcEyes.h).
 target_sources(rubiconvr PRIVATE src/body/AcEyes.cpp)
 rv_selftest(body_pose_selftest)
 rv_selftest(body_find_selftest)
+# Where the AC is, found by watching it move with the chase camera (body/BodyPlace.h).
+rv_selftest(body_place_selftest)
 rv_selftest(ac_eyes_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 

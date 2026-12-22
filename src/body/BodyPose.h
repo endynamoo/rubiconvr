@@ -9,8 +9,8 @@
 // - hierarchical: each bone sits its rest length away from its parent (model or world space: the
 //   distance between a bone and its parent does not depend on rotations, so no axis convention is
 //   assumed);
-// and a hierarchical buffer is in the world when its bones are near the game camera, in model space
-// when they are near the origin. Pure (no Windows or game code): body_pose_selftest.
+// and a hierarchical buffer is in the world when its bones are at the AC's placement, in model space
+// when they are near the origin (BodyFind.h FrameByPlacement). Pure (no Windows or game code): body_pose_selftest.
 
 #include <algorithm>
 #include <cmath>
@@ -221,25 +221,9 @@ inline const char* FrameText(Frame f) {
     return "?";
 }
 
-// The game camera follows the AC (the chase camera 3..40 m away, or ours at its head): a point within
-// kNearCamera of it and nearer to it than to the origin is in the world; a point within kNearOrigin of
-// the origin and nearer to it than to the camera is in the AC's model space.
-inline constexpr float kNearCamera = 40.0f;
-inline constexpr float kNearOrigin = 25.0f;
-
-inline Frame FrameByCamera(V3 p, V3 cam) {
-    const float dc = camwrite::Len(p - cam), d0 = camwrite::Len(p);
-    if (dc < kNearCamera && dc < d0) return Frame::World;
-    if (d0 < kNearOrigin && d0 <= dc) return Frame::Model;
-    return Frame::Unknown;
-}
-
-// A model-to-world candidate `w` puts the model-space point `p` near the camera.
-inline bool PlacesNearCamera(const Xf& w, V3 p, V3 cam) { return camwrite::Len(Apply(w, p) - cam) < kNearCamera; }
-
-// A rigid row-vector world matrix (unit, orthogonal axes, right x up = forward, w column 0,0,0,1)
-// that is not the identity and not at the origin: a model's placement in the world.
-inline bool LoadPlacement(const uint8_t* p, Xf* out) {
+// A rigid row matrix (unit, orthogonal axes, right x up = forward, w column 0,0,0,1), anywhere (the
+// AC test starts at the origin).
+inline bool LoadRigid(const uint8_t* p, Xf* out) {
     Xf x;
     if (!LoadMat4Xf(p, &x)) return false;
     const float eps = 2e-3f;
@@ -249,7 +233,6 @@ inline bool LoadPlacement(const uint8_t* p, Xf* out) {
         std::fabs(camwrite::Dot(x.r1, x.r2)) > eps)
         return false;
     if (camwrite::Len(camwrite::Cross(x.r0, x.r1) - x.r2) > 4 * eps) return false;
-    if (camwrite::Len(x.t) < 0.5f) return false;
     *out = x;
     return true;
 }
