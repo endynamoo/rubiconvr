@@ -1,17 +1,23 @@
-// M3, the VRIK body, first build (body/Vrik.h, docs/VRIK-V1-BUILD.md): the switch file, the visits at the
-// hook points, the reads and writes of the AC's pose through the game bridge, and the log. The maths is
-// body/VrikMath.h's and the plan and book-keeping body/VrikPlan.h's (pure: vrik_math_selftest,
-// vrik_plan_selftest).
+// M3, the VRIK body (body/Vrik.h, docs/VRIK-V1-BUILD.md): the switch file, the visits at the hook points,
+// the reads and writes of the AC's pose through the game bridge, and the log. The maths is body/VrikMath.h's,
+// the frame's one solve body/VrikFrame.h's and the plan and book-keeping body/VrikPlan.h's (pure:
+// vrik_math_selftest, vrik_frame_selftest, vrik_plan_selftest).
 //
-// Threads and locks. One lock (g_lock) guards everything here. A visit is one look at the pose (and the write,
-// when the visit is the chosen hook point):
-// - `camera`: our thread, woken by Kick (the camera watcher saw the game's write); it also re-reads the file
+// The flow of a frame (section 12 of the document):
+// - at the camera write the game's pose is read once, whole (TakePose), and the chest and both arms are solved
+//   from it once (BodySolver); the answer is published (LatestSolution) and kept. Nothing else ever solves.
+// - the chosen hook point writes the kept answer into the arrays (ApplySolution); `at pose` writes the same
+//   bytes again each time the game overwrites them.
+//
+// Threads and locks. One lock (g_lock) guards everything here but the published answer (lock-free). A visit is
+// one look at the pose (and the write, when the visit is the chosen hook point):
+// - `camera`: our thread, woken by Kick (the camera watcher saw the game's write); it solves, re-reads the file
 //   every 250 ms and writes the log once a second, so no game or XR thread ever logs or waits for the file;
 // - `present` and `render`: the game's own threads, inside our hooks in dxgi.dll and D3D12Core.dll: they only
 //   TRY the lock (a visit that finds it taken is skipped and counted), and do no more than read the two arrays,
-//   compare, and, when chosen, solve and write a few dozen bones;
+//   compare, and, when chosen, write a few dozen bones;
 // - `pose`: a second thread of ours, only while the file says `at pose`: it polls the bones we wrote and
-//   writes again the moment they are no longer ours (the game wrote its pose), yielding between looks.
+//   writes them again the moment they are no longer ours (the game wrote its pose), yielding between looks.
 // Nothing is written unless camwrite::AcEyesOn() (the head camera at the AC's eyes, in play).
 #include "body/Vrik.h"
 
@@ -28,6 +34,7 @@
 
 #include "body/AcLayout.h"
 #include "body/CamRig.h"
+#include "body/VrikFrame.h"
 #include "body/VrikMath.h"
 #include "body/VrikPlan.h"
 #include "bridge/Bridge.h"
@@ -50,6 +57,7 @@ std::atomic<bool> g_any{false};    // the file asks for something
 std::atomic<int> g_at{-1};         // the write's hook point while the file asks for a write, else -1
 std::atomic<bool> g_lookAll{false};  // every hook point looks (probe, test raise); else only the write's own
 std::atomic<bool> g_kicked{false};
+std::atomic<uint64_t> g_kickFrame{0};  // the present count of the newest kick
 std::atomic<uint32_t> g_busy[kHooks];  // visits skipped because the lock was taken
 HANDLE g_kick = nullptr;
 std::atomic<bool> g_poseThread{false};
@@ -67,20 +75,23 @@ bool g_hadFile = false;
 body::Layout g_layout;
 uint32_t g_layoutGen = 0;
 bool g_layoutNew = false;        // the probe's once-per-layout lines are owed
-std::vector<Qs> g_restModel;     // the skeleton's rest pose in model space
-ArmBones g_arm[2];
-int g_head = -1, g_testBone = -1;
-std::vector<int> g_testTree;     // the test bone and every bone below it
+BodyRig g_rig;                   // the skeleton's fixed facts: trees, hinges, front, rest pose
+int g_testBone = -1;
 std::vector<int> g_watch;        // the bones whose bytes tell when the game writes the pose: both arms
-bool g_haveCone[2] = {};
-V3 g_coneLocal[2];               // the rest upper arm's direction in the shoulder joint's own frame
+std::vector<int> g_sentinels;    // the few posed bones the pose thread's quick look compares
 bool g_localTrusted = false;     // the array next to the model one composed into it at least once
 
 Ledger g_ledger;
 PoseClock g_clock;
-GoalSmoother g_smooth[2];
-float g_fade[2] = {};
-int64_t g_lastWriteQpc = 0;
+
+// The frame's one answer.
+BodySolver g_solver;
+GamePose g_pose, g_look;         // the newest whole pose of the game's; the look being judged
+std::vector<Qs> g_posed;
+Solution g_answer;               // what is kept and written; bones 0: nothing
+stereo::SeqBox<Solution> g_published;
+uint64_t g_solvedFrame = ~0ull;  // the frame of the last solve from a whole look
+uint64_t g_lastFrame = ~0ull;
 
 // The pose's two arrays, as found at a visit.
 struct Buffers {
@@ -94,28 +105,27 @@ Buffers g_fast;            // the last visit's, for the pose thread's quick look
 uint64_t g_fastTick = 0;
 
 std::vector<uint8_t> g_bytes[kArrays], g_again;
-std::vector<Qs> g_base[kArrays], g_new;
-
-struct ArmLine {
-    bool tried = false;
-    ArmSolved solved;
-    HandGoal goal;
-    float scale = 0, fade = 0;
-    bool hand = false;
-};
+std::vector<Qs> g_base[kArrays];  // the arrays decoded, for the agreement count and the probe
 
 struct Stats {
     uint32_t visits[kHooks] = {}, writes[kHooks] = {};
     uint32_t syncOk[kHooks] = {}, syncAll[kHooks] = {};
-    uint32_t gateOff = 0, noPose = 0, planFail = 0, refused = 0, moved = 0;
+    uint32_t gateOff = 0, noPose = 0, planFail = 0, refused = 0;
     uint32_t polls = 0, reasserts = 0;
     uint32_t restored = 0, restoredGone = 0;
     int modelBones = 0, localBones = 0;
     const char* why = "";  // the last reason nothing was written (a constant)
-    ArmLine arm[2];
+    // The solve.
+    uint32_t frames = 0, solves = 0;       // game frames seen at the camera write; solves
+    uint32_t torn = 0, kept = 0;           // looks that were not a whole pose; answers kept because a new one was no good
+    const char* tornWhy = "";
+    int tornBone = -1;
+    SolveReport body;                      // the last solve's
+    float spinDeg = 0, spinRate = 0;       // the second's largest turn of one bone between two solves
+    int spinBone = -1;
+    uint32_t slowed = 0;
     bool haveYaw = false;
-    float viewYawDeg = 0, modelYawDeg = 0, usedYawDeg = 0;
-    const char* armsWhy = "";
+    float viewYawDeg = 0, bodyYawDeg = 0, usedYawDeg = 0;
 };
 Stats g_stats;
 
@@ -149,12 +159,6 @@ bool ReadText(std::string* out) {
     return true;
 }
 
-float WrapRad(float a) {
-    a = std::fmod(a + kPi, 2 * kPi);
-    if (a < 0) a += 2 * kPi;
-    return a - kPi;
-}
-
 const std::string& BoneName(int i) {
     static const std::string none = "-";
     return i >= 0 && i < g_layout.skeleton.Count() ? g_layout.skeleton.bones[i] : none;
@@ -164,41 +168,59 @@ const std::string& BoneName(int i) {
 
 bool LayoutStale() { return acEyes::LayoutGeneration() != g_layoutGen || g_layoutGen == 0; }
 
+// The same object, the same path and the same skeleton: the finder only went on searching.
+bool SamePlace(const body::Layout& a, const body::Layout& b) {
+    if (a.player != b.player || a.playerVt != b.playerVt || a.hasPose != b.hasPose || a.arrayOff != b.arrayOff || a.space != b.space ||
+        a.rep != b.rep || a.countIsEnd != b.countIsEnd || a.poseOwner.steps != b.poseOwner.steps ||
+        a.poseOwner.vtable != b.poseOwner.vtable || a.skeleton.address != b.skeleton.address || a.skeleton.bones != b.skeleton.bones)
+        return false;
+    for (int i = 0; i < a.poseOwner.steps; ++i)
+        if (a.poseOwner.off[i] != b.poseOwner.off[i]) return false;
+    return true;
+}
+
+void Unpublish() {
+    if (!g_answer.bones) return;
+    g_answer.bones = 0;
+    g_published.Write(g_answer);
+}
+
+void ForgetSolve() {
+    g_solver.Reset();
+    g_stats.body = SolveReport{};
+    g_pose.ok = false;
+    g_solvedFrame = ~0ull;
+    Unpublish();
+}
+
 void RefreshLayout() {
     if (!LayoutStale()) return;
+    body::Layout next;
+    const uint32_t gen = acEyes::CopyLayout(&next);
+    const bool same = g_layoutGen != 0 && g_layout.ok && next.ok && SamePlace(g_layout, next);
+    g_layout = next;
+    g_layoutGen = gen;
+    if (same) return;  // what we wrote and the fades stand
     // What we wrote went into the old layout's arrays: never put back through a new one's addresses.
     g_ledger.Clear();
     g_clock.Reset();
-    g_layoutGen = acEyes::CopyLayout(&g_layout);
     g_layoutNew = true;
     g_localTrusted = false;
     g_fast = Buffers{};
-    g_smooth[0].Reset();
-    g_smooth[1].Reset();
-    g_fade[0] = g_fade[1] = 0;
+    ForgetSolve();
     const body::Skeleton& k = g_layout.skeleton;
-    g_restModel.assign(k.reference.size(), Qs{});
-    for (int i = 0; i < static_cast<int>(k.reference.size()); ++i) ModelFromLocal(k.reference, k.parents, i, &g_restModel[i]);
-    g_head = k.Find("Head");
+    g_rig = MakeBodyRig(k.bones, k.parents, k.reference);
     g_watch.clear();
-    for (int side = 0; side < 2; ++side) {
-        g_arm[side] = FindArm(k.bones, k.parents, side);
-        const ArmBones& a = g_arm[side];
-        g_haveCone[side] = false;
-        if (!a.Usable()) continue;
-        for (int b : Subtree(k.parents, a.upper)) g_watch.push_back(b);
-        const int frame = a.joint >= 0 ? a.joint : a.clavicle;
-        const int n = static_cast<int>(g_restModel.size());
-        if (frame >= 0 && frame < n && a.upper < n && a.fore < n) {
-            V3 dir = g_restModel[a.fore].t - g_restModel[a.upper].t;
-            if (Unit(&dir)) {
-                g_coneLocal[side] = Rot(QConj(g_restModel[frame].q), dir);
-                g_haveCone[side] = true;
-            }
+    g_sentinels.clear();
+    if (g_rig.spine >= 0) g_sentinels.push_back(g_rig.spine);
+    if (g_rig.Usable()) {
+        for (const ArmBones& a : g_rig.arm) {
+            g_watch.insert(g_watch.end(), g_rig.armTree[a.side].begin(), g_rig.armTree[a.side].end());
+            g_sentinels.push_back(a.upper);
+            g_sentinels.push_back(a.hand);
         }
     }
     g_testBone = -1;
-    g_testTree.clear();
 }
 
 // The pose's arrays from the player, every step re-read and checked. The AC eyes found one array of
@@ -271,18 +293,29 @@ uint64_t WatchHash(const std::vector<uint8_t>& bytes) {
 
 // Every bone that still holds what we wrote gets the game's own bytes back: each is read now, and only one
 // that is still ours is written. The game rewrites its pose every frame anyway; this matters when it does not
-// (a pause), and when a bone we posed is left to the game again.
+// (a pause), and when a bone we posed is left to the game again. A value the game was still blending when we
+// wrote over it is never put back: the last whole pose's is.
 void PutBack(const Buffers& b, const Kept& k) {
     Memory& m = bridge::Mem();
     const uint64_t data = k.array == Array::Local ? b.local : b.model;
-    uint8_t now[kQs];
+    uint8_t now[kQs], back[kQs];
+    std::memcpy(back, k.game, kQs);
+    if (!k.sane) {
+        const std::vector<Qs>& whole = k.array == Array::Local ? g_pose.local : g_pose.model;
+        if (!g_pose.ok || k.bone < 0 || static_cast<size_t>(k.bone) >= whole.size()) {
+            ++g_stats.restoredGone;
+            return;
+        }
+        StoreQs(back, whole[k.bone]);
+    }
     if (data && k.bone >= 0 && k.bone < b.n && m.ReadBytes(static_cast<uintptr_t>(data + k.bone * kQs), now, kQs) &&
-        std::memcmp(now, k.ours, kQs) == 0 && m.WriteBytes(static_cast<uintptr_t>(data + k.bone * kQs), k.game, kQs))
+        std::memcmp(now, k.ours, kQs) == 0 && m.WriteBytes(static_cast<uintptr_t>(data + k.bone * kQs), back, kQs))
         ++g_stats.restored;
     else ++g_stats.restoredGone;
 }
 
-void Restore() {
+void PutBackAll() {
+    if (g_ledger.All().empty()) return;
     Buffers b;
     const char* why = "";
     const bool found = Resolve(&b, &why);
@@ -292,67 +325,57 @@ void Restore() {
         else ++g_stats.restoredGone;
     }
     g_ledger.Clear();
-    g_smooth[0].Reset();
-    g_smooth[1].Reset();
-    g_fade[0] = g_fade[1] = 0;
 }
 
-// ---- The new pose --------------------------------------------------------------------------------------------------
-
-bool SaneBones(const std::vector<Qs>& pose, const std::vector<int>& bones) {
-    for (int b : bones)
-        if (b < 0 || static_cast<size_t>(b) >= pose.size() || !body::PlausibleQs(pose[b])) return false;
-    return true;
+// Nothing of ours any more: the gate shut, the file's word gone, another writer chosen.
+void Stop() {
+    if (g_ledger.All().empty() && !g_answer.bones && !g_pose.ok) return;
+    PutBackAll();
+    ForgetSolve();
 }
+
+// ---- The frame's one solve -------------------------------------------------------------------------------------------
+
+double Seconds() { return static_cast<double>(Qpc()) / g_qpcPerSec; }
 
 // `test raise`: one bone turned about a model axis.
-bool TestPose(const std::vector<int16_t>& parents, std::vector<Qs>* pose) {
-    if (g_testBone < 0) {
-        g_testBone = g_layout.skeleton.Find(g_cfg.bone);
-        g_testTree = Subtree(parents, g_testBone);
-    }
+bool TestPose(std::vector<Qs>* pose) {
+    if (g_testBone < 0) g_testBone = g_layout.skeleton.Find(g_cfg.bone);
     if (g_testBone < 0) {
         g_stats.why = "the skeleton has no bone of the test's name";
         return false;
     }
-    if (!SaneBones(*pose, g_testTree)) {
-        g_stats.why = "the test bone's values are not sane";
-        return false;
-    }
+    *pose = g_pose.model;
     const V3 axis{g_cfg.axis == 0 ? 1.0f : 0.0f, g_cfg.axis == 1 ? 1.0f : 0.0f, g_cfg.axis == 2 ? 1.0f : 0.0f};
-    TurnSubtree(pose, parents, g_testBone, AxisAngle(axis, g_cfg.deg * kRad), g_cfg.subtree);
+    TurnSubtree(pose, g_layout.skeleton.parents, g_testBone, AxisAngle(axis, g_cfg.deg * kRad), g_cfg.subtree);
     return true;
 }
 
-// `arms on`: both arms toward the controllers.
-bool ArmsPose(const std::vector<int16_t>& parents, const std::vector<Qs>& base, std::vector<Qs>* pose, float dt) {
-    stereo::Pose ref;
+// `arms on`: the player's side of the solve, as it is now.
+SolveInput Inputs(uint64_t frame, double nowSec) {
+    SolveInput in;
+    in.frame = frame;
+    in.now = nowSec;
+    in.pose = &g_pose;
+    in.eyeForward = camwrite::AcEyeForward();
     uint32_t refGen = 0;
     float refYaw = 0;
     stereo::HeadSnapshot head;
-    if (!camwrite::HeadReference(&ref, &refGen, &refYaw) || !xrstereo::ReadPose(&head) || !head.valid) {
-        g_stats.armsWhy = "no head pose or no head reference";
-        return false;
+    if (camwrite::HeadReference(&in.ref, &refGen, &refYaw) && xrstereo::ReadPose(&head) && head.valid) {
+        in.head = head.head;
+        in.haveHead = true;
     }
     const uint64_t now = GetTickCount64();
     stereo::HandsSnapshot hands;
-    const bool haveHands = xrinput::NewestHands(&hands) && now - hands.tickMs < 250;
-    if (g_head < 0 || static_cast<size_t>(g_head) >= base.size() || !g_arm[0].Usable() || !g_arm[1].Usable()) {
-        g_stats.armsWhy = "the skeleton has no Head bone or not both arm chains";
-        return false;
+    if (xrinput::NewestHands(&hands) && now - hands.tickMs < 250) {
+        for (int side = 0; side < 2; ++side) {
+            in.hand[side] = hands.valid[side] != 0;
+            in.grip[side] = hands.grip[side];
+        }
     }
-    if (!SaneBones(base, g_watch) || !body::PlausibleQs(base[g_head])) {
-        g_stats.armsWhy = "the pose's arm bones are not sane";
-        return false;
-    }
-    ModelAxes axes;
-    AxesFromShoulders(base[g_arm[0].upper].t, base[g_arm[1].upper].t, &axes);
-
-    MapSettings map;
-    map.flipX = g_cfg.flipX;
-    map.fromShoulder = g_cfg.fromShoulder;
-    // The view's base yaw against the model's own: the head camera's last facing, and the physics module's
-    // rotation (body/CamRig.h's chain: its +Z is the AC's front, run35).
+    // The view's base in the model's space: the head camera's last facing against the physics module's rotation
+    // (body/CamRig.h's chain), which carries the model into the world as it is. The model looks along its -Z, so
+    // that rotation's +Z is the AC's back: 180 degrees between the two is an AC that faces where the player does.
     float viewYaw = 0;
     const auto& t = bridge::Table();
     acplace::RigRead rig;
@@ -362,86 +385,150 @@ bool ArmsPose(const std::vector<int16_t>& parents, const std::vector<Qs>& base, 
     const bool haveView = camwrite::LastFacingYaw(&viewYaw);
     g_stats.haveYaw = rigOk && haveView;
     g_stats.viewYawDeg = viewYaw / kRad;
-    g_stats.modelYawDeg = rig.place.yawDeg;
-    map.yawRad = g_cfg.yawOffsetDeg * kRad;
-    if (g_cfg.yawFromView && rigOk && haveView) map.yawRad += WrapRad(viewYaw - rig.place.yawDeg * kRad);
-    g_stats.usedYawDeg = WrapRad(map.yawRad) / kRad;
-
+    g_stats.bodyYawDeg = rig.place.yawDeg;
+    in.haveView = !g_cfg.yawFromView || g_stats.haveYaw;
+    in.yawRad = WrapPi(g_cfg.yawOffsetDeg * kRad + (g_cfg.yawFromView ? viewYaw - rig.place.yawDeg * kRad : g_rig.frontYaw));
+    g_stats.usedYawDeg = in.yawRad / kRad;
     padsnapshot::Published pad;
-    const bool havePad = g_cfg.fingers && xrinput::NewestPad(pad) && padsnapshot::Live(pad, now, 250);
-    bool any = false;
-    for (int side = 0; side < 2; ++side) {
-        ArmLine& line = g_stats.arm[side];
-        line = ArmLine{};
-        if (!(side == 0 ? g_cfg.left : g_cfg.right)) continue;
-        const ArmBones& a = g_arm[side];
-        const bool hand = haveHands && hands.valid[side];
-        // A quarter of a second in and out, so a hand that appears or is lost does not snap the arm.
-        g_fade[side] = std::clamp(g_fade[side] + (hand ? 4.0f : -4.0f) * std::clamp(dt, 0.0f, 0.1f), 0.0f, 1.0f);
-        line.tried = true;
-        line.hand = hand;
-        line.fade = g_fade[side];
-        if (!(g_fade[side] > 0)) {
-            g_smooth[side].Reset();
-            continue;
-        }
-        const float armLen = Len(base[a.fore].t - base[a.upper].t) + Len(base[a.wrist].t - base[a.fore].t) +
-                             Len(base[a.hand].t - base[a.wrist].t);
-        map.scale = g_cfg.autoScale ? armLen / g_cfg.humanArm : g_cfg.scale;
-        line.scale = map.scale;
-        HandGoal goal = g_smooth[side].g;
-        if (hand || !g_smooth[side].have) {
-            const V3 anchor = g_cfg.fromShoulder ? base[a.upper].t : base[g_head].t;
-            goal = g_smooth[side].Step(MapHand(ref, head.head, hands.grip[side], anchor, side, map), dt, g_cfg.smooth);
-        }
-        line.goal = goal;
-        ArmGoal g;
-        g.grip = goal.grip;
-        g.haveHand = g_cfg.wrist;
-        g.fingers = goal.fingers;
-        g.thumb = goal.thumb;
-        g.pole = ElbowPole(axes, side, g_cfg.elbowOut, g_cfg.elbowDown, g_cfg.elbowBack);
-        g.up = axes.up;
-        const int frame = a.joint >= 0 ? a.joint : a.clavicle;
-        if (g_haveCone[side] && frame >= 0 && static_cast<size_t>(frame) < base.size() && body::PlausibleQs(base[frame])) {
-            g.coneAxis = Rot(base[frame].q, g_coneLocal[side]);
-            g.haveCone = Unit(&g.coneAxis);
-        }
-        g.haveHinge = HingeAxis(g_cfg.hinge, &g.hingeLocal);
-        g.weight = g_cfg.weight * g_fade[side];
-        line.solved = SolveArm(pose, parents, a, g, g_cfg.limits);
-        if (!line.solved.ok) continue;
-        any = true;
-        if (havePad) {
-            const float curl = (side == 0 ? pad.pad.leftTrigger : pad.pad.rightTrigger) / 255.0f;
-            CurlFingers(pose, parents, a, curl * g_fade[side], g_cfg.fingerDeg, g_cfg.fingerFlip);
+    if (g_cfg.fingers && xrinput::NewestPad(pad) && padsnapshot::Live(pad, now, 250)) {
+        in.curl[0] = pad.pad.leftTrigger / 255.0f;
+        in.curl[1] = pad.pad.rightTrigger / 255.0f;
+    }
+    return in;
+}
+
+// Once per game frame, at the camera write (again for the same frame only after a torn look): the arrays as just
+// read (g_bytes) make the game's pose, the pose and the player make the answer. A torn look skips only itself:
+// the last whole pose serves, up to a quarter of a second old.
+void SolveFrame(uint64_t frame) {
+    if (frame != g_lastFrame) ++g_stats.frames;
+    g_lastFrame = frame;
+    if (frame == g_solvedFrame) return;
+    const double now = Seconds();
+    if (!g_rig.Usable()) {
+        g_stats.why = "the skeleton has no Head bone, not both arm chains, no rest pose, or too many bones";
+        return;
+    }
+    const std::vector<uint8_t> none;
+    g_look.frame = frame;
+    g_look.at = now;
+    if (TakePose(g_rig, g_bytes[static_cast<int>(Array::Model)], g_localTrusted ? g_bytes[static_cast<int>(Array::Local)] : none, g_ledger,
+                 &g_pose, &g_look)) {
+        std::swap(g_pose, g_look);
+        g_solvedFrame = frame;
+    } else {
+        ++g_stats.torn;
+        g_stats.tornWhy = g_look.why;
+        g_stats.tornBone = g_look.bone;
+        if (!g_pose.ok) {
+            g_stats.why = g_look.why;
+            return;
         }
     }
-    if (!any) g_stats.armsWhy = haveHands ? "no arm could be solved (the lines below say why)" : "no hand poses (controllers off, or not tracked)";
-    else g_stats.armsWhy = "";
-    return any;
+    bool posed;
+    if (g_cfg.test) {
+        posed = now - g_pose.at <= kHoldSeconds && TestPose(&g_posed);
+    } else {
+        SolveReport& r = g_stats.body;
+        posed = g_solver.Step(g_rig, g_cfg, Inputs(frame, now), &g_posed, &r);
+        if (r.spinDeg > g_stats.spinDeg) {
+            g_stats.spinDeg = r.spinDeg;
+            g_stats.spinRate = r.spinRate;
+            g_stats.spinBone = r.spinBone;
+        }
+        g_stats.slowed += static_cast<uint32_t>(r.slowed);
+        if (!posed) g_stats.why = r.why;
+    }
+    ++g_stats.solves;
+    if (!posed) {
+        Unpublish();
+        return;
+    }
+    const char* why = "";
+    if (!MakeSolution(g_rig, g_pose, g_posed, frame, GetTickCount64(), &g_answer, &why)) {
+        ++g_stats.kept;
+        g_stats.why = why;
+        return;
+    }
+    g_answer.layout = g_layoutGen;
+    g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
+    g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
+    g_published.Write(g_answer);
+}
+
+inline constexpr uint64_t kAnswerMs = 500;  // an answer older than this is nobody's: no camera write came since
+
+bool HaveAnswer() { return g_answer.bones > 0 && GetTickCount64() - g_answer.tickMs <= kAnswerMs; }
+
+Space SpaceNow(const Buffers& b) { return b.local && g_localTrusted ? g_cfg.space : Space::Model; }
+
+// The kept answer into the arrays (g_bytes holds them as just read).
+void WriteAnswer(Hook hook, const Buffers& b) {
+    if (!HaveAnswer()) {
+        PutBackAll();  // nothing is posed (no hands, faded out): the game's own pose again
+        return;
+    }
+    if (g_cfg.space == Space::Local && SpaceNow(b) != Space::Local) {
+        g_stats.why = "space local, but no array next to the model one composes into it";
+        ++g_stats.planFail;
+        PutBackAll();
+        return;
+    }
+    // Just before the write: the player, the path and the arrays once more.
+    Buffers again;
+    const char* why = "";
+    if (!Resolve(&again, &why) || !again.Same(b)) {
+        ++g_stats.planFail;
+        g_stats.why = "the pose moved between the look and the write";
+        return;
+    }
+    Memory& m = bridge::Mem();
+    std::vector<Kept> stale;
+    const Applied done = ApplySolution(g_answer, SpaceNow(b), g_bytes, &g_ledger, &stale, [&](Array a, int first, const uint8_t* bytes, int count) {
+        const uint64_t data = a == Array::Local ? b.local : b.model;
+        return m.WriteBytes(static_cast<uintptr_t>(data + static_cast<uint64_t>(first) * kQs), bytes, static_cast<size_t>(count) * kQs);
+    });
+    // A bone posed before and left to the game now (another test bone, an arm switched off).
+    for (const Kept& k : stale) {
+        PutBack(b, k);
+        std::vector<uint8_t>& now = g_bytes[static_cast<int>(k.array)];
+        if (k.sane && static_cast<size_t>(k.bone + 1) * kQs <= now.size()) std::memcpy(now.data() + k.bone * kQs, k.game, kQs);
+    }
+    g_stats.refused += static_cast<uint32_t>(done.refused);
+    if (!done.model && !done.local) return;
+    for (int a = 0; a < kArrays; ++a)
+        if (!g_bytes[a].empty()) g_clock.Left(static_cast<Array>(a), WatchHash(g_bytes[a]));
+    ++g_stats.writes[static_cast<int>(hook)];
+    g_stats.modelBones = done.model;
+    g_stats.localBones = done.local;
+    g_stats.why = "";
 }
 
 // ---- A visit ---------------------------------------------------------------------------------------------------------
 
-// The pose thread's quick look: true when every array we wrote still starts with our bytes (nothing to do).
+// The pose thread's quick look: true when the chest, both upper arms and both hands still hold the answer in
+// every array it goes into (nothing to do).
 bool StillOurs() {
-    if (!g_fast.model || GetTickCount64() - g_fastTick > 100 || !g_ledger.AnyLive()) return false;
-    bool seen[kArrays] = {};
-    for (const Kept& k : g_ledger.All()) {
-        const int a = static_cast<int>(k.array);
-        if (!k.live || seen[a]) continue;
-        seen[a] = true;
-        const uint64_t data = k.array == Array::Local ? g_fast.local : g_fast.model;
-        uint8_t now[kQs];
-        if (!data || !bridge::Mem().ReadBytes(static_cast<uintptr_t>(data + k.bone * kQs), now, kQs) ||
-            std::memcmp(now, k.ours, kQs) != 0)
-            return false;
-    }
+    if (!HaveAnswer()) return g_ledger.All().empty();
+    if (!g_fast.model || GetTickCount64() - g_fastTick > 100) return false;
+    const Space space = SpaceNow(g_fast);
+    auto holds = [&](Array a, int bone) {
+        const uint64_t data = a == Array::Local ? g_fast.local : g_fast.model;
+        const uint8_t flag = a == Array::Local ? kMovedLocal : kMovedModel;
+        if (bone < 0 || space == (a == Array::Local ? Space::Model : Space::Local) || !(g_answer.moved[bone] & flag)) return true;
+        uint8_t now[kQs], want[kQs];
+        if (!data || !bridge::Mem().ReadBytes(static_cast<uintptr_t>(data + bone * kQs), now, kQs)) return false;
+        std::memcpy(want, now, kQs);
+        StoreQs(want, a == Array::Local ? g_answer.local[bone] : g_answer.solved[bone]);
+        return std::memcmp(now, want, kQs) == 0;
+    };
+    if (g_cfg.test) return holds(Array::Local, g_testBone) && holds(Array::Model, g_testBone);
+    for (int bone : g_sentinels)
+        if (!holds(Array::Local, bone) || !holds(Array::Model, bone)) return false;
     return true;
 }
 
-void VisitLocked(Hook hook) {
+void VisitLocked(Hook hook, uint64_t frame) {
     const int h = static_cast<int>(hook);
     if (hook == Hook::Pose && StillOurs()) {
         ++g_stats.polls;
@@ -455,7 +542,7 @@ void VisitLocked(Hook hook) {
     if (!camwrite::AcEyesOn()) {
         ++g_stats.gateOff;
         g_stats.why = "the head camera is not at the AC's eyes (garage, menu, scene, loading, or no `anchor ac`)";
-        if (!g_ledger.All().empty()) Restore();
+        Stop();
         return;
     }
     Buffers b;
@@ -489,111 +576,43 @@ void VisitLocked(Hook hook) {
     }
 
     // When the game writes the pose, and whether what we wrote is still there.
-    const std::vector<int16_t>& parents = g_layout.skeleton.parents;
     for (int a = 0; a < kArrays; ++a) {
         if (g_bytes[a].empty()) continue;
         g_clock.Visit(static_cast<Array>(a), hook, WatchHash(g_bytes[a]));
         g_ledger.Look(static_cast<Array>(a), hook, g_bytes[a].data(), static_cast<size_t>(b.n));
     }
+    const bool mayWrite = g_cfg.Writes() && g_cfg.write && bridge::Has(bridge::Feature::BodyWrite);
+    if (hook == Hook::Pose) {  // racing whatever reads the pose next: the kept bytes, and nothing else
+        if (mayWrite) WriteAnswer(hook, b);
+        else PutBackAll();
+        return;
+    }
     // Whether the two arrays are one pose right now (and so whether the second one is the local array at all).
     Decode(g_bytes[kModel], &g_base[kModel]);
     if (b.local) {
         Decode(g_bytes[kLocal], &g_base[kLocal]);
-        const PoseSync sync = CheckSync(g_base[kLocal], g_base[kModel], parents);
+        const PoseSync sync = CheckSync(g_base[kLocal], g_base[kModel], g_layout.skeleton.parents);
         ++g_stats.syncAll[h];
         if (sync.checked && sync.agree * 10 >= sync.checked * 9) {
             ++g_stats.syncOk[h];
             g_localTrusted = true;
         }
     }
-
-    const bool wants = g_cfg.Writes() && bridge::Has(bridge::Feature::BodyWrite);
-    if (!wants) {
-        if (g_cfg.Writes()) g_stats.why = "the bridge's body write is off (not the known build)";
-        if (!g_ledger.All().empty()) Restore();
+    if (!g_cfg.Writes()) {
+        Stop();
         return;
     }
-    if (hook != g_cfg.at) return;
-
-    // The game's own pose: the arrays as read, with the game's bytes back in every bone that still holds ours
-    // (so a write that held is not turned again on top of itself).
-    for (const Kept& k : g_ledger.All()) {
-        const int a = static_cast<int>(k.array);
-        if (!k.live || k.bone < 0 || k.bone >= b.n || g_bytes[a].empty()) continue;
-        g_base[a][k.bone] = body::LoadQs(k.game);
-    }
-    const bool useLocal = b.local && g_localTrusted;
-    Space space = g_cfg.space;
-    if (!useLocal) {
-        if (space == Space::Local) {
-            g_stats.why = "space local, but no array next to the model one composes into it";
-            ++g_stats.planFail;
-            if (g_ledger.AnyLive()) Restore();
-            return;
-        }
-        space = Space::Model;
-    }
-    const int64_t nowQpc = Qpc();
-    const float dt = g_lastWriteQpc ? static_cast<float>(static_cast<double>(nowQpc - g_lastWriteQpc) / g_qpcPerSec) : 0.0f;
-    g_lastWriteQpc = nowQpc;
-    g_new = g_base[kModel];
-    const bool posed = g_cfg.test ? TestPose(parents, &g_new) : ArmsPose(parents, g_base[kModel], &g_new, dt);
-    if (!posed) {
-        ++g_stats.planFail;
-        if (!g_cfg.test) g_stats.why = g_stats.armsWhy;
-        if (g_ledger.AnyLive()) Restore();  // nothing to pose (no hands): the game's own pose again
+    if (hook == Hook::Camera) SolveFrame(frame);
+    if (!mayWrite) {
+        if (g_cfg.write) g_stats.why = "the bridge's body write is off (not the known build)";
+        PutBackAll();
         return;
     }
-    const Plan plan = PlanWrites(g_base[kModel], useLocal ? &g_base[kLocal] : nullptr, g_new, parents, space);
-    if (!plan.ok) {
-        ++g_stats.planFail;
-        g_stats.why = plan.why;
-        if (g_ledger.AnyLive()) Restore();
-        return;
-    }
-    // Just before the write: the player, the path and the arrays once more.
-    Buffers again;
-    if (!Resolve(&again, &why) || !again.Same(b)) {
-        ++g_stats.planFail;
-        g_stats.why = "the pose moved between the look and the write";
-        return;
-    }
-    bool wrote[kArrays] = {};
-    for (const BoneWrite& w : plan.writes) {
-        const int a = static_cast<int>(w.array);
-        const uint64_t data = w.array == Array::Local ? b.local : b.model;
-        uint8_t* cur = g_bytes[a].data() + static_cast<size_t>(w.bone) * kQs;
-        uint8_t ours[kQs];
-        std::memcpy(ours, cur, kQs);
-        StoreQs(ours, w.value);
-        if (!m.WriteBytes(static_cast<uintptr_t>(data + static_cast<uint64_t>(w.bone) * kQs), ours, kQs)) {
-            ++g_stats.refused;
-            continue;
-        }
-        g_ledger.Wrote(w.array, w.bone, ours, cur);
-        std::memcpy(cur, ours, kQs);
-        wrote[a] = true;
-    }
-    std::vector<Kept> stale;
-    for (int a = 0; a < kArrays; ++a) {
-        if (!wrote[a]) continue;
-        g_ledger.Batch(static_cast<Array>(a), &stale);
-        // A bone posed before and left to the game now (another test bone, an arm switched off).
-        for (const Kept& k : stale) {
-            PutBack(b, k);
-            if (static_cast<size_t>(k.bone + 1) * kQs <= g_bytes[a].size()) std::memcpy(g_bytes[a].data() + k.bone * kQs, k.game, kQs);
-        }
-        stale.clear();
-        g_clock.Left(static_cast<Array>(a), WatchHash(g_bytes[a]));
-    }
-    ++g_stats.writes[h];
-    g_stats.modelBones = plan.modelBones;
-    g_stats.localBones = plan.localBones;
-    g_stats.moved += static_cast<uint32_t>(plan.writes.size());
-    g_stats.why = "";
+    // A new answer goes in at once when the pose thread keeps it there.
+    if (hook == g_cfg.at || (hook == Hook::Camera && g_cfg.at == Hook::Pose)) WriteAnswer(hook, b);
 }
 
-void Visit(Hook hook) {
+void Visit(Hook hook, uint64_t frame = 0) {
     const bool ours = hook == Hook::Camera || hook == Hook::Pose;
     if (ours) {
         AcquireSRWLockExclusive(&g_lock);
@@ -601,7 +620,7 @@ void Visit(Hook hook) {
         g_busy[static_cast<int>(hook)].fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    VisitLocked(hook);
+    VisitLocked(hook, frame);
     ReleaseSRWLockExclusive(&g_lock);
 }
 
@@ -640,7 +659,7 @@ std::string ClockText(const PoseClock& c, Array a) {
 
 // The probe's lines for one arm from the arrays as read now (under the lock; logged after it).
 void ProbeArm(int side, const Buffers& b, std::vector<std::string>* lines) {
-    const ArmBones& a = g_arm[side];
+    const ArmBones& a = g_rig.arm[side];
     const char* name = side == 0 ? "L" : "R";
     if (!a.Usable()) {
         lines->push_back(Fmt("vrik: probe: %s arm: the skeleton has no UpperArm > ForeArm > Wrist/Hand chain by these names", name));
@@ -686,9 +705,9 @@ void ProbeArm(int side, const Buffers& b, std::vector<std::string>* lines) {
 void ProbeLayout(std::vector<std::string>* lines) {
     const body::Skeleton& k = g_layout.skeleton;
     lines->push_back(Fmt("vrik: probe: skeleton '%s', %d bones, the pose at %s +0x%X (%s); Head #%d", k.name.c_str(), k.Count(),
-                         body::PathText(g_layout.poseOwner).c_str(), g_layout.arrayOff, body::SpaceText(g_layout.space), g_head));
+                         body::PathText(g_layout.poseOwner).c_str(), g_layout.arrayOff, body::SpaceText(g_layout.space), g_rig.head));
     for (int side = 0; side < 2; ++side) {
-        const ArmBones& a = g_arm[side];
+        const ArmBones& a = g_rig.arm[side];
         const char* name = side == 0 ? "L" : "R";
         if (!a.Usable()) continue;
         std::string chain;
@@ -711,16 +730,30 @@ void ProbeLayout(std::vector<std::string>* lines) {
                              a.fingerBones, a.fingerBones ? ": " : "", fingers.c_str(), BoneName(a.weapon).c_str(), a.weapon,
                              static_cast<int>(Subtree(k.parents, a.upper).size())));
     }
-    if (g_arm[0].Usable() && g_arm[1].Usable() && static_cast<size_t>(g_arm[1].upper) < g_restModel.size() &&
-        static_cast<size_t>(g_arm[0].upper) < g_restModel.size()) {
-        ModelAxes ax;
-        const V3 l = g_restModel[g_arm[0].upper].t, r = g_restModel[g_arm[1].upper].t;
-        if (AxesFromShoulders(l, r, &ax))
-            lines->push_back(Fmt("vrik: probe: the rest pose's shoulders: left (%.2f,%.2f,%.2f), right (%.2f,%.2f,%.2f): the model's "
-                                 "right is (%.2f,%.2f,%.2f), so its front is (%.2f,%.2f,%.2f), %.0f deg from +Z (yaw_offset takes "
-                                 "that when it is not 0)",
-                                 l.x, l.y, l.z, r.x, r.y, r.z, ax.right.x, ax.right.y, ax.right.z, ax.fwd.x, ax.fwd.y, ax.fwd.z,
-                                 body::YawDeg(ax.fwd)));
+    if (!g_rig.Usable()) {
+        lines->push_back("vrik: probe: the body cannot be posed: no Head bone, not both arm chains, no rest pose, or too many bones");
+        return;
+    }
+    const V3 l = g_rig.restModel[g_rig.arm[0].upper].t, r = g_rig.restModel[g_rig.arm[1].upper].t;
+    lines->push_back(Fmt("vrik: probe: the rest pose's shoulders: left (%.2f,%.2f,%.2f), right (%.2f,%.2f,%.2f): the model looks along "
+                         "(%.2f,%.2f,%.2f), %.0f deg from its +Z; the physics body's rotation carries the model as it is, so its +Z is "
+                         "the AC's %s and yaw_offset stays 0",
+                         l.x, l.y, l.z, r.x, r.y, r.z, g_rig.front.x, g_rig.front.y, g_rig.front.z, g_rig.frontYaw / kRad,
+                         g_rig.front.z < 0 ? "back" : "front"));
+    lines->push_back(Fmt("vrik: probe: the chest turns at %s#%d with %d bones (the legs are not among them); the shoulders ride %s#%d",
+                         BoneName(g_rig.spine).c_str(), g_rig.spine, static_cast<int>(g_rig.torsoTree.size()),
+                         BoneName(g_rig.chest).c_str(), g_rig.chest));
+    for (int side = 0; side < 2; ++side) {
+        const ArmBones& a = g_rig.arm[side];
+        V3 fingers, across;
+        if (!HandAxes(g_rig.restModel, a, &fingers, &across)) continue;
+        const Quat own = QConj(g_rig.restModel[a.hand].q);
+        fingers = Rot(own, fingers);
+        across = Rot(own, across);
+        lines->push_back(Fmt("vrik: probe: %s hand in its bone's own frame: the fingers run along (%.2f,%.2f,%.2f), little to index along "
+                             "(%.2f,%.2f,%.2f): the grip's -Y and -Z go there; the elbow's hinge in the upper arm's (%.0f,%.0f,%.0f)",
+                             side == 0 ? "L" : "R", fingers.x, fingers.y, fingers.z, across.x, across.y, across.z, g_rig.hinge[side].x,
+                             g_rig.hinge[side].y, g_rig.hinge[side].z));
     }
 }
 
@@ -786,23 +819,35 @@ void Second() {
                             st.visits[1], busy[1], st.visits[2], busy[2], st.visits[3], st.polls,
                             st.noPose || st.gateOff ? "; waiting: " : "", st.noPose || st.gateOff ? st.why : ""));
         if (cfg.Writes()) {
-            const uint32_t w = st.writes[static_cast<int>(cfg.at)];
-            lines.push_back(Fmt("vrik: written at %s: %u time(s) this second (%d model + %d local bone(s) each; %u refused by the "
-                                "bridge)%s%s",
-                                HookText(cfg.at), w, st.modelBones, st.localBones, st.refused, w ? "" : "; NOT written: ",
-                                w ? "" : st.why));
+            const SolveReport& r = st.body;
+            lines.push_back(Fmt("vrik: body: %u solve(s) for %u game frame(s); torn looks skipped %u%s%s%s%s; answers kept %u | fade L %.2f R "
+                                "%.2f chest %.2f | torso %+.1f deg (asked %+.1f; the AC's front is %+.1f deg from the view) | SPIN: the "
+                                "most one bone turned between two frames %.1f deg (%s, %.0f deg/s); held back by joint_speed %u",
+                                st.solves, st.frames, st.torn, st.torn ? " (the last: " : "", st.torn ? st.tornWhy : "",
+                                st.torn && st.tornBone >= 0 ? (" at " + BoneName(st.tornBone)).c_str() : "", st.torn ? ")" : "", st.kept,
+                                r.arm[0].fade, r.arm[1].fade, r.torsoFade, r.twistDeg, r.wantDeg, r.frontDeg, st.spinDeg,
+                                BoneName(st.spinBone).c_str(), st.spinRate, st.slowed));
+            // At `pose` the camera's visit puts each new answer in, and the pose thread keeps it there.
+            uint32_t w = st.writes[static_cast<int>(cfg.at)];
+            if (cfg.at == Hook::Pose) w += st.writes[static_cast<int>(Hook::Camera)];
+            if (!cfg.write)
+                lines.push_back("vrik: at none: solved and published only, nothing is written into the pose");
+            else
+                lines.push_back(Fmt("vrik: written at %s: %u time(s) this second (%d model + %d local bone(s) the last time; %u refused by "
+                                    "the bridge)%s%s",
+                                    HookText(cfg.at), w, st.modelBones, st.localBones, st.refused, w ? "" : "; NOT written: ",
+                                    w ? "" : st.why));
             lines.push_back("vrik: still ours at the first look from each hook point after a write: model array: " +
                             HeldText(g_ledger, Array::Model) + " | local array: " + HeldText(g_ledger, Array::Local));
             if (cfg.at == Hook::Pose)
-                lines.push_back(Fmt("vrik: at pose: the game took the bones back %u time(s) this second (each written again at once)",
+                lines.push_back(Fmt("vrik: at pose: the game took the bones back %u time(s) this second (the same bytes put back at once, "
+                                    "no new solve)",
                                     st.reasserts));
         }
         lines.push_back("vrik: the game changed the arms' bones between hook points: model array: " + ClockText(g_clock, Array::Model) +
                         " | local array: " + ClockText(g_clock, Array::Local));
-        lines.push_back(Fmt("vrik: local composes into model (looks that agreed / all): camera %u/%u, present %u/%u, render %u/%u, pose "
-                            "%u/%u%s",
-                            st.syncOk[0], st.syncAll[0], st.syncOk[1], st.syncAll[1], st.syncOk[2], st.syncAll[2], st.syncOk[3],
-                            st.syncAll[3], g_localTrusted ? "" : " (the local array is not trusted yet: not written)"));
+        lines.push_back(Fmt("vrik: local composes into model (looks that agreed / all): camera %u/%u, present %u/%u, render %u/%u%s",
+                            st.syncOk[0], st.syncAll[0], st.syncOk[1], st.syncAll[1], st.syncOk[2], st.syncAll[2], g_localTrusted ? "" : " (the local array is not trusted yet: not written)"));
         if (st.restored || st.restoredGone)
             lines.push_back(Fmt("vrik: put back: %u bone(s) got the game's values again; %u had already been rewritten by the game or "
                                 "were out of reach",
@@ -810,22 +855,22 @@ void Second() {
         if (cfg.arms) {
             std::string s = "vrik: arms:";
             for (int side = 0; side < 2; ++side) {
-                const ArmLine& a = st.arm[side];
+                const ArmReport& a = st.body.arm[side];
                 const char* name = side == 0 ? "L" : "R";
-                if (!a.tried) {
+                if (!a.on && !a.posed) {
                     s += Fmt(" %s off |", name);
-                } else if (!a.solved.ok) {
+                } else if (!a.posed) {
                     s += Fmt(" %s %s, fade %.2f%s%s |", name, a.hand ? "hand tracked" : "NO hand pose", a.fade,
-                             a.fade > 0 ? ", not solved: " : "", a.fade > 0 ? a.solved.why : "");
+                             a.solved.why[0] ? ", not solved: " : "", a.solved.why);
                 } else {
-                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) hand (%.2f,%.2f,%.2f) miss %.2f m, elbow %.0f deg%s%s, scale %.2f, fade %.2f |",
-                             name, a.goal.grip.x, a.goal.grip.y, a.goal.grip.z, a.solved.grip.x, a.solved.grip.y, a.solved.grip.z,
-                             a.solved.miss, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
-                             a.solved.coned ? ", shoulder cone" : "", a.scale, a.fade);
+                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) miss %.2f m, elbow %.0f deg%s%s%s, scale %.2f, fade %.2f%s |", name, a.goal.grip.x,
+                             a.goal.grip.y, a.goal.grip.z, a.miss, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
+                             a.solved.coned ? ", shoulder cone" : "", a.hand ? "" : ", NO hand pose now", a.scale, a.fade,
+                             a.solved.ok ? "" : ", kept from the last solve");
                 }
             }
-            s += Fmt(" yaw: view %.1f, model %.1f deg%s, used %+.1f deg%s%s", st.viewYawDeg, st.modelYawDeg,
-                     st.haveYaw ? "" : " (NOT both read)", st.usedYawDeg, st.armsWhy[0] ? " | " : "", st.armsWhy);
+            s += Fmt(" yaw: view %.1f, the body's +Z (its back) %.1f deg%s, the view in the model %+.1f deg%s%s", st.viewYawDeg,
+                     st.bodyYawDeg, st.haveYaw ? "" : " (NOT both read)", st.usedYawDeg, st.body.why[0] ? " | " : "", st.body.why);
             lines.push_back(s);
         }
         if (cfg.probe && !gate) {
@@ -854,8 +899,10 @@ void Second() {
     }
     // A new second.
     const char* keepWhy = g_stats.why;
+    const SolveReport keepBody = g_stats.body;
     g_stats = Stats{};
     g_stats.why = keepWhy;
+    g_stats.body = keepBody;
     g_ledger.EndSecond();
     g_clock.EndSecond();
     ReleaseSRWLockExclusive(&g_lock);
@@ -890,9 +937,16 @@ void PollFile() {
     if (has) p = ParseConfig(text);
     AcquireSRWLockExclusive(&g_lock);
     const bool was = g_cfg.Any();
+    // Another writer, place or test pose: what was written goes back first and the solve starts afresh. A
+    // number changed live (a limit, a weight, an angle) leaves the arms where they are.
+    const Config& o = g_cfg;
+    const Config& c = p.config;
+    if (o.Writes() && (o.test != c.test || o.arms != c.arms || o.at != c.at || o.write != c.write || o.space != c.space ||
+                       (c.test && (o.bone != c.bone || o.axis != c.axis || o.deg != c.deg || o.subtree != c.subtree))))
+        Stop();
     g_cfg = p.config;
     g_testBone = -1;
-    g_testTree.clear();
+    g_solvedFrame = ~0ull;
     g_layoutNew = true;
     ReleaseSRWLockExclusive(&g_lock);
     if (!has) {
@@ -906,12 +960,12 @@ void PollFile() {
     }
     // One visit with the new words while the hook points still call in: what was written under the old ones
     // is put back now, not at the next frame (there may be none: a menu, a file deleted in the garage).
-    if (was || p.config.Any()) Visit(Hook::Camera);
+    if (was || p.config.Any()) Visit(Hook::Camera, g_kickFrame.load(std::memory_order_relaxed));
     xrinput::WantHands(p.config.arms);
-    g_at.store(p.config.Writes() ? static_cast<int>(p.config.at) : -1, std::memory_order_relaxed);
+    g_at.store(p.config.Writes() && p.config.write ? static_cast<int>(p.config.at) : -1, std::memory_order_relaxed);
     g_lookAll.store(p.config.probe || p.config.test, std::memory_order_relaxed);
     g_any.store(p.config.Any(), std::memory_order_release);
-    if (p.config.Writes() && p.config.at == Hook::Pose && !g_poseThread.exchange(true)) {
+    if (p.config.Writes() && p.config.write && p.config.at == Hook::Pose && !g_poseThread.exchange(true)) {
         if (HANDLE t = CreateThread(nullptr, 0, PoseThread, nullptr, 0, nullptr)) CloseHandle(t);
     }
 }
@@ -922,7 +976,14 @@ DWORD WINAPI Thread(void*) {
     for (;;) {
         WaitForSingleObject(g_kick, g_any.load(std::memory_order_relaxed) ? 50 : 250);
         const uint64_t now = GetTickCount64();
-        if (g_kicked.exchange(false, std::memory_order_acq_rel) && g_any.load(std::memory_order_acquire)) Visit(Hook::Camera);
+        if (g_kicked.exchange(false, std::memory_order_acq_rel)) {
+            if (g_any.load(std::memory_order_acquire)) Visit(Hook::Camera, g_kickFrame.load(std::memory_order_relaxed));
+        } else if (g_any.load(std::memory_order_relaxed) && !camwrite::AcEyesOn()) {
+            // The gate shut and the game writes no camera (a load): no visit would put the pose back.
+            AcquireSRWLockExclusive(&g_lock);
+            Stop();
+            ReleaseSRWLockExclusive(&g_lock);
+        }
         if (now - lastPoll >= 250) {
             lastPoll = now;
             PollFile();
@@ -952,10 +1013,15 @@ void Start() {
     Log("vrik: watching for %ls (probe | test raise | arms on; off without it)", kFile);
 }
 
-void Kick(uint64_t) {
+void Kick(uint64_t frame) {
     if (!g_any.load(std::memory_order_relaxed)) return;
+    g_kickFrame.store(frame, std::memory_order_relaxed);
     g_kicked.store(true, std::memory_order_release);
     if (g_kick) SetEvent(g_kick);
+}
+
+bool LatestSolution(Solution* out) {
+    return g_published.Read(out) && out->bones > 0 && GetTickCount64() - out->tickMs <= kAnswerMs;
 }
 
 // With `arms on` alone the game's threads are visited only when they are the write's hook point: the looks

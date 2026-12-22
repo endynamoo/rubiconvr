@@ -63,6 +63,14 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   head as it was drawn); `rest`, the default, is as before. `rubiconvr_head_xf.txt` logs every candidate side
   by side once a second, with the matrices the frame is drawn with
   ([docs/HEAD-TRANSFORM.md](docs/HEAD-TRANSFORM.md)).
+- 🧪 **The VRIK body, second build: the arms' spinning found and fixed, and the chest comes under your head (untested in
+  the headset):** the first build solved the arms again every time the game wrote its pose, often from a half-blended
+  one, and each bad look started the fade over; now the game's pose is read once per frame at the camera write, the
+  arms are solved once, and those same bytes are put back. Losing the hands or the pose for a quarter of a second
+  changes nothing. The AC's upper body turns at the waist toward where you look (`torso on|off`, `torso_limit`,
+  `torso_smooth`), because a standing AC keeps its legs the other way; the elbows no longer pop when an arm goes
+  straight, and a `SPIN` number in the log says how much any bone turned in one frame. A self-test replays the
+  failed run ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md) section 12) (#?).
 - 🧪 **One game frame for each headset frame (untested in the headset):** the game ran 120 frames a second
   against the headset's 72, so each headset frame showed the world one or two game steps on in turn, and the
   camera "ping-ponged" whenever the AC moved. The mod now holds the game's Present (in dxgi.dll, never the
