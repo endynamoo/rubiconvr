@@ -257,6 +257,11 @@ target_sources(rubiconvr PRIVATE src/render/CamWrite.cpp)
 rv_selftest(cam_math_selftest)
 rv_selftest(cam_config_selftest)
 rv_selftest(cam_timing_selftest)
+# The camera trace (src/camtrace/CamTrace.h, docs/CAM-TRACE.md): a per-frame record of every camera write
+# while rubiconvr_cam_trace.txt says `on`, then rubiconvr_cam_trace.csv and the statistics in the log
+# (tools/cam_trace_report.py reads the CSV; its own tests: python -I tests/cam_trace_report_test.py).
+target_sources(rubiconvr PRIVATE src/render/CamTraceLive.cpp)
+rv_selftest(cam_trace_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
 # --- Eye render -------------------------------------------------------------------------------

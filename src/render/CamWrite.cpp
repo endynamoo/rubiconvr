@@ -35,6 +35,7 @@
 #include "launcher/GraphicsConfig.h"
 #include "probe/CameraScan.h"
 #include "probe/D3D12Slots.h"
+#include "render/CamTraceLive.h"  // --- Cam trace ---
 #include "render/FaceLook.h"
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
@@ -279,6 +280,7 @@ std::atomic<const char*> g_acWhy{""};
 constexpr uint64_t kAcHoldMs = 250;
 uint64_t g_acLastGood = 0;
 std::atomic<uint64_t> g_acHeld{0}, g_acLost{0};  // per second: frames held, losses past the hold
+bool g_trAcHeld = false;  // Cam trace: the anchor in use is a held one (g_camLock)
 
 void UpdateAcEyes(const Settings& s) {
     if (!s.head || !s.headCfg.anchorAc) {
@@ -291,10 +293,12 @@ void UpdateAcEyes(const Settings& s) {
     if (acEyes::Latest(&g_ac, s.headCfg.bone.c_str(), &why)) {  // writes g_ac only when it succeeds
         g_haveAc = true;
         g_acLastGood = now;
+        g_trAcHeld = false;  // Cam trace
         return;
     }
     if (g_haveAc && now - g_acLastGood <= kAcHoldMs) {
         g_acHeld.fetch_add(1, std::memory_order_relaxed);
+        g_trAcHeld = true;  // Cam trace
         return;
     }
     if (g_haveAc) g_acLost.fetch_add(1, std::memory_order_relaxed);
@@ -611,6 +615,99 @@ bool RoomView(const Settings& s, const CamPose& game, const CamPose& eyeBase, V3
 }
 // --- end Room scale ---
 
+// --- Cam trace (camtrace/CamTrace.h, docs/CAM-TRACE.md): what the last Compose / ComposeEye was made of
+// (g_camLock; a few stores), and the record of one camera of one pass. ---
+bool g_trRoomOn = false;
+V3 g_trRoom;
+
+void Put3(float* out, V3 v) {
+    out[0] = v.x;
+    out[1] = v.y;
+    out[2] = v.z;
+}
+
+struct TracePass {
+    bool kicked = false, timedOut = false;
+    uint32_t waitUs = 0;
+};
+
+struct StereoPass;
+void TraceEye(camtrace::Record* r, const StereoPass& sp);
+
+// Only called while the trace records (camtrace::On()). `game`: the game's value (the base); `ours`: what
+// was written this pass, or null; `sp`: the eye's pass when stereo wrote it.
+void TraceNote(size_t c, uint32_t src, int64_t seenAt, const CamMatrix& game, const CamMatrix* ours, const Settings& s,
+               const StereoPass* sp, const TracePass& tp, float gameFov) {
+    const int64_t q = seenAt ? seenAt : Qpc();
+    camtrace::Record* r = camtrace::g_ring.Begin(q);
+    if (!r) return;
+    const uint32_t seq = r->seq;
+    *r = camtrace::Record{};
+    r->seq = seq;
+    r->qpc = q;
+    r->present = g_presentSeq.load(std::memory_order_relaxed);
+    r->cam = static_cast<uint8_t>(c);
+    r->source = static_cast<uint8_t>(src);
+    r->acState = static_cast<uint8_t>(g_acState.load(std::memory_order_relaxed));
+    r->waitUs = tp.waitUs;
+    r->gameFov = gameFov;
+    uint32_t flags = (seenAt ? camtrace::kGameWrite : 0u) | (ours ? camtrace::kWrote : 0u) |
+                     (tp.kicked ? camtrace::kKicked : 0u) | (tp.timedOut ? camtrace::kKickTimeout : 0u) |
+                     (g_acGateOn ? camtrace::kGateOn : 0u);
+    const CamPose g = FromMatrix(game);
+    Put3(r->game, g.pos);
+    Put3(r->game + 3, g.fwd);
+    if (ours) {
+        const CamPose o = FromMatrix(*ours);
+        Put3(r->ours, o.pos);
+        Put3(r->ours + 3, o.fwd);
+        const uint32_t bits = g_facingBits.load(std::memory_order_relaxed);
+        std::memcpy(&r->baseYaw, &bits, 4);  // the yaw FaceLookBase turned this camera from
+        if (g_trRoomOn) {
+            flags |= camtrace::kRoomOn;
+            Put3(r->room, g_trRoom);
+        }
+        if (g_acUsedBody) flags |= camtrace::kBodyFacing;
+    }
+    if (s.head && s.headCfg.anchorAc && g_haveAc) {
+        const acEyes::Anchor& a = g_ac;
+        flags |= camtrace::kHaveAnchor | (a.fromPose ? camtrace::kFromPose : 0u) |
+                 (g_trAcHeld ? camtrace::kAnchorHeld : 0u) | (a.tr.rigOk ? camtrace::kRigOk : 0u) |
+                 (a.hasViewYaw ? camtrace::kViewYawLock : 0u);
+        Put3(r->bone, a.bone);
+        Put3(r->acPos, a.acPos);
+        Put3(r->rawBone, a.tr.rawBone);
+        Put3(r->rawAc, a.tr.rawAc);
+        Put3(r->rig, a.tr.rig);
+        Put3(r->rigOff, a.tr.rigOff);
+        if (a.hasBodyFwd) Put3(r->bodyFwd, a.bodyFwd);
+        r->anchorQpc = a.tr.qpc;
+        r->anchorSeq = a.tr.seq;
+        r->anchorKick = a.tr.kick;
+        r->lockState = a.tr.lockState;
+        r->lockBase = a.tr.lockBase;
+        r->mechYaw = a.tr.mechYaw;
+        r->inject = a.tr.inject;
+        r->lockHead = a.tr.lockHead;
+    }
+    if (g_haveHead) {
+        flags |= camtrace::kHaveHead;
+        Put3(r->headPos, g_head.pos);
+        r->headQ[0] = g_head.q.x;
+        r->headQ[1] = g_head.q.y;
+        r->headQ[2] = g_head.q.z;
+        r->headQ[3] = g_head.q.w;
+        r->headFrame = static_cast<uint32_t>(g_headFrame);
+    }
+    if (sp) {
+        flags |= camtrace::kStereo;
+        TraceEye(r, *sp);
+    }
+    r->flags = flags | r->flags;
+    camtrace::g_ring.End();
+}
+// --- end Cam trace ---
+
 // The body lock's view base, when the head camera sits at the AC's eyes and the anchor carries one.
 const float* BodyLockYaw(const Settings& s) {
     return s.head && s.headCfg.anchorAc && g_haveAc && g_ac.hasViewYaw ? &g_ac.viewYaw : nullptr;
@@ -628,8 +725,15 @@ CamMatrix Compose(const CamMatrix& base, const Settings& s) {
         HeadDelta h = g_head;
         if (!s.headCfg.position) h.pos = {};
         V3 room;
-        if (RoomView(s, game, p, &room)) p = RoomCamera(p, h.q, room, V3{});  // --- Room scale ---
-        else p = HeadCamera(p, h, s.headCfg.scale);
+        g_trRoomOn = RoomView(s, game, p, &room);  // --- Room scale --- (kept for the cam trace)
+        if (g_trRoomOn) {
+            g_trRoom = room;
+            p = RoomCamera(p, h.q, room, V3{});
+        } else {
+            p = HeadCamera(p, h, s.headCfg.scale);
+        }
+    } else {
+        g_trRoomOn = false;
     }
     if (s.test && s.cfg.hasOffset) p = Offset(p, {s.cfg.offset[0], s.cfg.offset[1], s.cfg.offset[2]});
     if (s.test && s.cfg.hasYaw) p = YawWorld(p, s.cfg.yawDeg * kDegToRad);
@@ -776,9 +880,21 @@ CamMatrix ComposeEye(const CamMatrix& base, const StereoPass& sp, const Settings
     p = FaceLookBase(p, BodyLockYaw(s));  // --- Face-look, body lock ---
     const HeadDelta eye = HeadFromXr(g_ref, sp.pose);
     V3 room;  // --- Room scale ---
-    if (RoomView(s, game, p, &room)) return ToMatrix(RoomCamera(p, eye.q, room, InStartFrame(g_ref, sp.eyeOffset)), base);
+    g_trRoomOn = RoomView(s, game, p, &room);  // (kept for the cam trace)
+    if (g_trRoomOn) {
+        g_trRoom = room;
+        return ToMatrix(RoomCamera(p, eye.q, room, InStartFrame(g_ref, sp.eyeOffset)), base);
+    }
     return ToMatrix(HeadCamera(p, eye, 1.0f), base);
 }
+
+// --- Cam trace: the eye's part of a record ---
+void TraceEye(camtrace::Record* r, const StereoPass& sp) {
+    r->eye = static_cast<int8_t>(sp.eye == stereo::aer::kRight ? 1 : 0);
+    r->shift = sp.shift;
+    if (sp.native) r->flags |= camtrace::kNative;
+}
+// --- end Cam trace ---
 
 // One pass over the cameras: notice the game's writes and, when `src` is a write point of the timing,
 // write ours. Under g_camLock. Stereo writes a camera only in the pass that saw the game's own write (right
@@ -806,6 +922,7 @@ void ApplyLocked(Source src) {
     bool acKicked = false;  // AC eyes: the anchor thread asked once per game write
     bool acGated = false;   // AC eyes: the gate decided once per pass
     bool faceKicked = false;  // Face-look: its thread woken once per pass with a game write
+    TracePass trPass;         // Cam trace: this pass's wait for the anchor
     UpdateAcEyes(s);        // AC eyes: the newest published anchor (a copy, no game memory)
     for (size_t c = 0; c < kCameraCount; ++c) {
         CamState& st = g_cams[c];
@@ -834,7 +951,13 @@ void ApplyLocked(Source src) {
             if (!acKicked && s.head && s.headCfg.anchorAc) {  // --- AC eyes: read the frame's anchor ---
                 // The frame's own anchor before the camera is written (stereo writes it once a frame).
                 static std::atomic<uint64_t> lateAnchors{0};
-                if (!acEyes::KickAndWait(1000)) lateAnchors.fetch_add(1, std::memory_order_relaxed);
+                const bool inTime = acEyes::KickAndWait(1000);
+                if (!inTime) lateAnchors.fetch_add(1, std::memory_order_relaxed);
+                if (camtrace::On()) {  // --- Cam trace ---
+                    trPass.kicked = true;
+                    trPass.timedOut = !inTime;
+                    trPass.waitUs = static_cast<uint32_t>(Ms(Qpc() - seenAt) * 1000.0);
+                }
                 UpdateAcEyes(s);
                 acKicked = true;
             }
@@ -859,6 +982,7 @@ void ApplyLocked(Source src) {
             if (s.stereo && seenAt) keptGame = true;  // this frame is the game's camera: no eye images
         }
         // --- end AC eyes ---
+        bool trWrote = false, trEye = false;  // Cam trace: ours was written this pass (a new value, or at a game write)
         if (write && st.haveBase && acAllow && (s.cfg.camMask ? IsRigid(st.base) : IsLiveCamera(st.base))) {
             bool doWrite = true;
             CamMatrix target;
@@ -888,6 +1012,8 @@ void ApplyLocked(Source src) {
                     }
                 }
                 if (landed) {
+                    trWrote = seenAt != 0 || !st.haveWritten || !SameBits(st.written, target);  // Cam trace
+                    trEye = s.stereo;
                     if (!st.haveWritten || !SameBits(st.written, target)) published = true;
                     st.written = target;
                     st.haveWritten = true;
@@ -910,6 +1036,12 @@ void ApplyLocked(Source src) {
                 }
             }
         }
+
+        // --- Cam trace: one record per game write of this camera, and per new value of ours ---
+        if ((seenAt || trWrote) && camtrace::On() && st.haveBase)
+            TraceNote(c, src, seenAt, st.base, trWrote ? &st.written : nullptr, s, trEye ? &sp : nullptr, trPass,
+                      st.fovBaseOk ? st.fovBase.v[0] : 0.0f);
+        // --- end Cam trace ---
 
         // The lens fields, the same way: the game's value is the base; ours replaces the masked fields.
         uint32_t lensMask = testFovMask;
@@ -1526,6 +1658,7 @@ void Start(bool vrScreen) {
         kTestFile, test ? "there" : "absent", kHeadFile, head ? "there" : "absent", kStereoFile,
         stereoFile ? "there" : "absent");
     g_enabled.store(true, std::memory_order_release);
+    camtrace::Start(g_dir);  // --- Cam trace: its own low-priority thread (rubiconvr_cam_trace.txt) ---
     CheckFiles(true);
     if (!vrScreen) {
         Log("cam: flat mode: the camera write hooks Present itself (frame timing)");

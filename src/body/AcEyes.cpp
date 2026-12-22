@@ -1041,6 +1041,8 @@ DWORD WINAPI AnchorThread(void*) {
                     s.valid = 1;
                     s.anchor.bone = a.bone;
                     s.anchor.acPos = a.acPos;
+                    s.anchor.tr.rawBone = a.bone;  // --- Cam trace ---
+                    s.anchor.tr.rawAc = a.acPos;
                     // The camera's frame: the rig's latched place plus its slowly followed offset to the AC's
                     // place (run47, 2026-12-22, the owner: "the camera disconnects from the head bone ... ping
                     // ponging": +0x5F0 was read a frame of travel early or late against the camera's write).
@@ -1052,6 +1054,9 @@ DWORD WINAPI AnchorThread(void*) {
                             if (!have || camwrite::Len(d - off) > 5.0f) off = d;
                             else off = off + (d - off) * 0.02f;
                             have = true;
+                            s.anchor.tr.rigOk = true;  // --- Cam trace ---
+                            s.anchor.tr.rig = rigPos;
+                            s.anchor.tr.rigOff = off;
                             const V3 shift = (rigPos + off) - a.acPos;
                             s.anchor.acPos = s.anchor.acPos + shift;
                             s.anchor.bone = s.anchor.bone + shift;
@@ -1088,6 +1093,19 @@ DWORD WINAPI AnchorThread(void*) {
         const bool hadLayout = g_layout.ok;
         ReleaseSRWLockShared(&g_lock);
         s.kick = kickSeen;
+        {  // --- Cam trace: when and what this read was (camtrace/CamTrace.h) ---
+            static uint32_t reads = 0;
+            LARGE_INTEGER q;
+            QueryPerformanceCounter(&q);
+            s.anchor.tr.qpc = q.QuadPart;
+            s.anchor.tr.seq = ++reads;
+            s.anchor.tr.kick = kickSeen;
+            s.anchor.tr.lockState = static_cast<uint8_t>(g_bl.state());
+            s.anchor.tr.lockBase = g_bl.base();
+            s.anchor.tr.mechYaw = g_blMech;
+            s.anchor.tr.inject = g_bl.inject();
+            s.anchor.tr.lockHead = g_bl.head();
+        }
         g_snap.Write(s);
         // About a second of failed reads with a layout: the finder looks again.
         if (s.valid || !hadLayout) {

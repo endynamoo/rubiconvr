@@ -56,6 +56,19 @@ struct Anchor {
     // from bodyFwd (the mech's front, which still places the eyes): the auto-turn turns the mech, not the view.
     bool hasViewYaw = false;
     float viewYaw = 0;
+    // --- Cam trace (camtrace/CamTrace.h): what this read was made of, for the per-frame trace. Filled on
+    // every read (a few stores); nothing else uses it. ---
+    struct Trace {
+        int64_t qpc = 0;       // QueryPerformanceCounter at the read
+        uint32_t seq = 0;      // the anchor thread's read counter
+        uint32_t kick = 0;     // the newest Kick() the read came after
+        bool rigOk = false;    // follow +0x160 was read
+        V3 rawBone, rawAc;     // the bone and PlayerIns +0x5F0 as read, before the rig's shift
+        V3 rig, rigOff;        // follow +0x160, and the averaged offset to +0x5F0 in use
+        uint8_t lockState = 0; // body lock (bodylock::State)
+        float lockBase = 0, mechYaw = 0, inject = 0, lockHead = 0;  // degrees, degrees, stick, degrees
+    } tr;
+    // --- end Cam trace ---
 };
 
 // In play: the game camera within 100 m of the AC (a scene's camera far away is not). No facing test:
