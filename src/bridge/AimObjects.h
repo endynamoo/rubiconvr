@@ -27,6 +27,8 @@ inline constexpr uint32_t kModuleOwner = 0x08;        // a module's character
 // there is one, else the common one (PlayerIns' vtable +0x6B0).
 inline constexpr uint32_t kPlayerLock = 0x2F0;
 inline constexpr uint32_t kPlayerLockSide[2] = {0x4A60, 0x4A80};
+// PlayerIns, a byte: with both bits 0xC the player's shot is aimed along a 1000 m line from +0x2A0 instead.
+inline constexpr uint32_t kPlayerAimFlags = 0x365;
 // CSChrShootModule (0xCC0 bytes).
 inline constexpr size_t kShootSize = 0xCC0;
 inline constexpr uint32_t kShootTotal = 0x28;         // bullets made so far
@@ -35,6 +37,7 @@ inline constexpr uint32_t kShootAny = 0x130;          // byte: the game precompu
 inline constexpr uint32_t kShootWanted = 0x134;       // the slots it is to precompute
 inline constexpr uint32_t kShootEntry = 0x140;        // the slot entries
 inline constexpr uint32_t kShootEntrySize = 0x40;
+inline constexpr uint32_t kShootLaunch = 0xBC0;       // int[]: the slot's launch type; -1: the weapon's own
 inline constexpr uint32_t kEntryValid = 0x04;         // byte: fire uses the matrix below, not its own aim
 inline constexpr uint32_t kEntryMatrix = 0x10;        // 3x4, columns X, Y, Z (the shot's direction), position
 // CSChrWeaponModule: one weapon object per slot, in place; its parameter row at +0x18 (shared: every character's
@@ -111,6 +114,9 @@ public:
     }
     bool Precompute(uint8_t* any, uint32_t* wanted) const {
         return Owned() && Get(layout::kShootAny, any) && Get(layout::kShootWanted, wanted);
+    }
+    bool LaunchType(int slot, int32_t* type) const {
+        return IsWeaponSlot(slot) && Owned() && Get(layout::kShootLaunch + static_cast<uint32_t>(slot) * 4, type);
     }
     bool Entry(int slot, ShootEntry* out) const {
         return IsWeaponSlot(slot) && Owned() && GetBytes(EntryOff(slot), out->bytes, sizeof(out->bytes));

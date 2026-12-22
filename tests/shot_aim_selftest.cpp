@@ -200,6 +200,11 @@ void ObjectTests() {
     w.space.Put<int32_t>(World::kShoot + 0x28, 9);
     int32_t c[kSlots], total;
     Check(s.Counts(c, &total) && c[0] == 0 && c[1] == 7 && total == 9, "shoot module: the shots by slot");
+    int32_t launch = 0;
+    w.space.Put<int32_t>(World::kShoot + 0xBC0 + 4, -1);
+    w.space.Put<int32_t>(World::kShoot + 0xBC0 + 8, 3);
+    Check(s.LaunchType(1, &launch) && launch == -1 && s.LaunchType(2, &launch) && launch == 3 && !s.LaunchType(4, &launch),
+          "shoot module: the launch type by slot");
     int yaw = 0, pitch = 0;
     Check(TurnLimits(w.m, w.t, World::kPlayer, 1, &yaw, &pitch) && yaw == 12 && pitch == 8, "weapon slot: how far its shots are turned");
     Check(!TurnLimits(w.m, w.t, World::kPlayer, 3, &yaw, &pitch), "weapon slot: an empty one has no row");
