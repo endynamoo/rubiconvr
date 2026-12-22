@@ -74,6 +74,30 @@ int main() {
     Check(NeedNewSwapchain(2560, 1440, 28, 1920, 1080, 28), "a resolution change: a new swapchain");
     Check(NeedNewSwapchain(2560, 1440, 28, 2560, 1440, 24), "a format change: a new swapchain");
 
+    // Placing the screen in front of the head (the first launch had it behind the owner).
+    {
+        const Placement ahead = PlaceInFront(0, 1.6f, 0, 0, 0, 0, 1, 2.5f);
+        Check(ahead.ok && Near(ahead.px, 0, 1e-5f) && Near(ahead.py, 1.6f, 1e-5f) && Near(ahead.pz, -2.5f, 1e-5f),
+              "facing -Z: 2.5 m ahead at eye height");
+        Check(Near(ahead.qy, 0, 1e-5f) && Near(ahead.qw, 1, 1e-5f), "facing -Z: no turn");
+        const float s = std::sin(kPi / 2), c = std::cos(kPi / 2);  // the head turned 180 deg about +Y
+        const Placement behind = PlaceInFront(0, 1.5f, 0, 0, s, 0, c, 2.5f);
+        Check(behind.ok && Near(behind.pz, 2.5f, 1e-4f) && Near(behind.px, 0, 1e-4f),
+              "the head turned round (the owner at launch): the screen goes to +Z, in front of the head");
+        const float s90 = std::sin(kPi / 4), c90 = std::cos(kPi / 4);  // turned 90 deg left (+Y)
+        const Placement left = PlaceInFront(1, 1.7f, 2, 0, s90, 0, c90, 2.0f);
+        Check(left.ok && Near(left.px, 1 - 2.0f, 1e-4f) && Near(left.pz, 2, 1e-4f), "turned left: ahead is -X");
+        // the screen's own -Z must point where the head looks: (-sin a, -cos a) = forward
+        const float a = 2.0f * std::atan2(left.qy, left.qw);
+        Check(Near(-std::sin(a), -1.0f, 1e-4f) && Near(-std::cos(a), 0.0f, 1e-4f), "turned left: the screen faces the head");
+        const float sp = std::sin(-kPi / 8), cp = std::cos(-kPi / 8);  // pitched 45 deg down
+        const Placement down = PlaceInFront(0, 1.6f, 0, sp, 0, 0, cp, 2.5f);
+        Check(down.ok && Near(down.pz, -2.5f, 1e-4f) && Near(down.py, 1.6f, 1e-5f) && Near(down.qx, 0, 1e-6f),
+              "looking down: still level, at eye height, straight ahead");
+        const float su = std::sin(kPi / 4), cu = std::cos(kPi / 4);  // pitched straight up
+        Check(!PlaceInFront(0, 1.6f, 0, su, 0, 0, cu, 2.5f).ok, "looking straight up: no heading, keep the old place");
+    }
+
     std::printf("screen_math_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

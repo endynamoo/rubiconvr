@@ -20,7 +20,8 @@
 //   forever; "Restore my graphics settings" and --restore-graphics put it back). No headset: the
 //   game's settings stay as they are. GameResolution.h, GraphicsConfig.h and Ini.h hold the logic.
 // RubiconVR.exe --dry-run does 1 and 2, reads the headset, and prints what it would do, starting and
-// writing nothing but its log. The log: %LOCALAPPDATA%\RubiconVR\launcher.log.
+// writing nothing but its log; --start does all of it without the window (a developer's test cycle),
+// printing each step. The log: %LOCALAPPDATA%\RubiconVR\launcher.log.
 // Other switches: --scale N (saves the percentage, 50..200 in steps of 10; with --dry-run only used
 // for that run), --restore-graphics (puts the first GraphicsConfig.xml backup back).
 //
@@ -1011,11 +1012,13 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
     }
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    bool dryRun = false, restore = false, scaleGiven = false, scaleBad = false;
+    bool dryRun = false, start = false, restore = false, scaleGiven = false, scaleBad = false;
     int scale = 0;
     for (int i = 1; argv && i < argc; ++i) {
         if (launch::IEquals(argv[i], L"--dry-run")) {
             dryRun = true;
+        } else if (launch::IEquals(argv[i], L"--start")) {
+            start = true;
         } else if (launch::IEquals(argv[i], L"--restore-graphics")) {
             restore = true;
         } else if (launch::IEquals(argv[i], L"--scale")) {
@@ -1050,11 +1053,13 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         }
     }
 
-    if (dryRun) {
+    // --start (2026-12-21, the owner: "you can close the game and launch when necessary"): the same
+    // Start in VR as the button, without the window, its lines printed; for a developer's test cycle.
+    if (dryRun || start) {
         OpenOutput();
         Print(L"Scale " + std::to_wstring(g_scale) + L"% (" + (scaleGiven ? L"--scale, not saved" : L"from " + IniPath()) +
               L")");
-        const Outcome outcome = StartInVr(true, [](const std::wstring& line) { Print(line); });
+        const Outcome outcome = StartInVr(dryRun, [](const std::wstring& line) { Print(line); });
         Print(outcome.message);
         return outcome.started ? 0 : 2;
     }
