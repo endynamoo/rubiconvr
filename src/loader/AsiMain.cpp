@@ -112,7 +112,10 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3: the AC's bones as drawn (render/Palette.h, docs/BONE-PALETTE.md): the arms or the head changed in the AC
     // parts' bone palettes, in upload memory, just before the game submits the lists that use them. Only with
     // rubiconvr_palette.txt next to the game's exe at start (it arms the probe's descriptor hooks), and only with
-    // native stereo's. Nothing in the exe.
+    // native stereo's. Nothing in the exe. The arms are the VRIK body's answer (body/Vrik.h), which then leaves the
+    // AC's pose alone.
+    rv::palette::SetArmSource(&rv::vrik::LatestSolution);
+    rv::palette::SetPoseHold(&rv::vrik::HoldWrites);
     rv::palette::Start();
     rv::nsprobe::Start();
     // The VR UI's hooks after the probe's (ui/UiPass.h PlanHooks): with native stereo the split rides on the list

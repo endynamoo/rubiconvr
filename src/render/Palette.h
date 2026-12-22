@@ -18,7 +18,7 @@
 
 #include <cstdint>
 
-#include "body/ArmPose.h"
+#include "body/VrikSolution.h"
 
 namespace rv::palette {
 
@@ -28,12 +28,15 @@ inline constexpr const wchar_t* kFile = L"rubiconvr_palette.txt";
 void Start();
 bool Armed();
 
-// Where `arms` gets its poses from. nullptr (the default): only `arms test` moves anything.
-void SetArmSource(body::ArmPoseFn fn);
+// Where `arms` gets its answer from: vrik::LatestSolution (any thread, lock-free). nullptr (the default): only `arms
+// test` moves anything. And what is told while the VRIK body must not write the AC's pose itself (vrik::HoldWrites):
+// one writer at a time.
+void SetArmSource(bool (*latest)(vrik::Solution*));
+void SetPoseHold(void (*hold)(bool));
 
-// The camera write's watcher saw the game write its camera: the pose just copied for drawing is read now, on a
-// thread of ours. Never blocks.
-void Kick();
+// The camera write's watcher saw the game write its camera (`frame`: the present count, the same vrik::Kick gets):
+// the pose is watched for the next milliseconds on a thread of ours, until the game has finished it. Never blocks.
+void Kick(uint64_t frame);
 // From the Present hook, at each real Present, before native stereo's.
 void OnPresent();
 // From the probe's ExecuteCommandLists detour, before the call: the write.

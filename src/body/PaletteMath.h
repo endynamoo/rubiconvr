@@ -22,8 +22,10 @@
 //
 // The rewrite needs only what the entries themselves say (FitSpace): V = M_b^-1 x IB^-1 x E, the same from every
 // entry when the pose is the one the palette was made from. So the pose is picked by how well the entries agree,
-// and the AC's exact place in the drawn frame (interpolated or not) comes out of the palette. A bone moved by
-// D_b = M_b^-1 x M'_b in model space becomes  E' = E x V^-1 x D_b x V  (MoveEntry).
+// and the AC's exact place in the drawn frame (interpolated or not) comes out of the palette. A bone put at M'_b
+// in model space becomes  E' = IB x M'_b x V  (PlaceEntry): nothing of the game's own animation of it is left, so a
+// solve made from another frame's pose does not shake. An entry with a movement of its own keeps that, and takes the
+// change D_b = M_b^-1 x M'_b only:  E' = E x V^-1 x D_b x V  (MoveEntry).
 
 #include <algorithm>
 #include <cmath>
@@ -312,6 +314,35 @@ inline bool PoseMoved(const Pose& a, const Pose& b, float deg = 2.0f, float metr
 }
 // Still enough for a first look: a snapshot a few milliseconds off the drawn frame then makes no difference.
 inline bool Quiet(const Pose& p) { return p.speed < 0.5f && p.turn < 5.0f; }
+// Whether a pose is one the game has finished. It blends its animations in the same arrays: until the last step every
+// place and scale is a weighted sum (run58: 1.5 to 11.8 times too large in 8 of 10 looks at the camera write) while the
+// turns are unit length already. `line`: the bones from the hands and the head down to the root, which must all be whole
+// (none of the AC's bones is scaled); of the others one in ten may not be.
+inline bool WholeBone(const Qs& x) {
+    if (!body::PlausibleQs(x)) return false;
+    const float q = x.q.x * x.q.x + x.q.y * x.q.y + x.q.z * x.q.z + x.q.w * x.q.w;
+    return std::fabs(q - 1.0f) < 0.01f && std::fabs(x.s.x - 1) < 0.01f && std::fabs(x.s.y - 1) < 0.01f && std::fabs(x.s.z - 1) < 0.01f;
+}
+inline bool WholePose(const Qs* pose, int n, const std::vector<uint8_t>& line) {
+    int torn = 0;
+    for (int i = 0; i < n; ++i) {
+        if (WholeBone(pose[i])) continue;
+        if (static_cast<size_t>(i) < line.size() && line[i]) return false;
+        ++torn;
+    }
+    return torn * 10 <= n;
+}
+// Those bones by name.
+inline std::vector<uint8_t> LineToRoot(const std::vector<std::string>& names, const std::vector<int16_t>& parents) {
+    const int n = static_cast<int>(std::min(names.size(), parents.size()));
+    std::vector<uint8_t> line(static_cast<size_t>(n), 0);
+    for (int i = 0; i < n; ++i) {
+        if (names[i] != "L_Hand" && names[i] != "R_Hand" && names[i] != "Head") continue;
+        for (int b = i, guard = 0; b >= 0 && b < n && guard <= n; b = parents[b], ++guard) line[b] = 1;
+    }
+    return line;
+}
+
 // Slow enough for a later one.
 inline bool Slow(const Pose& p) { return p.speed < 6.0f && p.turn < 60.0f; }
 
@@ -805,14 +836,19 @@ inline Learned LearnMoving(const Track& t, const Run& r, const Xf* refInv, const
 // What a palette's own entries say about V for one pose.
 struct Fit {
     bool ok = false;
+    bool rough = false;         // near it: the pose is a frame or two off the drawn one (PickPose's second choice)
     Xf v;
     float metres = 0, deg = 0;  // how far the entries disagree
     float offV = 0;             // metres from the V the pose expects (the AC interpolated, or another AC)
     float Score() const { return metres + deg * 0.1f; }
+    // The snapshot is the drawn frame's, not one a frame off: the entries agree on one place.
+    bool Exact() const { return ok && metres <= 0.02f && deg <= 0.3f; }
 };
 inline constexpr float kFitMetres = 0.08f;
 inline constexpr float kFitDeg = 1.5f;
 inline constexpr float kFitPlace = 6.0f;
+inline constexpr float kRoughMetres = 1.0f;  // what a frame or two of a fast move changes; another AC's pose is further off
+inline constexpr float kRoughDeg = 20.0f;
 
 // `test[k]`: the entry l.tests[k] as the palette has it.
 inline Fit FitSpace(const Learned& l, const Xf* test, const Pose& p, const Xf& found) {
@@ -832,8 +868,24 @@ inline Fit FitSpace(const Learned& l, const Xf* test, const Pose& p, const Xf& f
     if (l.nTests < 1) return f;
     const Xf want = SpaceXf(l.space, p, found);
     f.offV = Apart(f.v, want);
-    f.ok = f.metres <= kFitMetres && f.deg <= kFitDeg && f.offV <= kFitPlace && AxesF2(f.v, want) <= F2OfDeg(20.0f);
+    const bool place = f.offV <= kFitPlace && AxesF2(f.v, want) <= F2OfDeg(20.0f);
+    f.ok = place && f.metres <= kFitMetres && f.deg <= kFitDeg;
+    f.rough = place && f.metres <= kRoughMetres && f.deg <= kRoughDeg;
     return f;
+}
+
+// The entry nearest the skeleton's root, by an exact bone: it moves least between two frames, so it says best where
+// the AC is when no snapshot is the drawn frame's. -1: none.
+inline int AnchorEntry(const Learned& l, const std::vector<int16_t>& parents) {
+    int best = -1, bestDepth = 1 << 30;
+    const int n = static_cast<int>(parents.size());
+    for (int i = 0; i < l.count; ++i) {
+        if (l.bone[i] < 0 || l.bone[i] >= n || (l.how[i] != How::Sure && l.how[i] != How::Rest)) continue;
+        int depth = 0;
+        for (int b = l.bone[i]; b >= 0 && depth <= n; b = parents[b]) ++depth;
+        if (depth < bestDepth) bestDepth = depth, best = i;
+    }
+    return best;
 }
 
 // Whether a run IS this palette (another draw of the same part, or a copy of its own): every entry that follows a bone
@@ -855,23 +907,27 @@ inline bool SamePalette(const Learned& l, const std::vector<Xf>& e, const Pose& 
 }
 
 // Which of the poses (newest first) the palette was made from: the best fit; a newer pose wins when it fits as well
-// to 1 cm (the AC stands still). -1: none fits, and nothing may be written.
+// to 1 cm (the AC stands still). When none fits, the nearest rough one: the arms a hand's breadth off for one frame
+// are not seen, the game's own arms for one frame are a flicker. -1: not even that; nothing may be written.
 inline int PickPose(const Fit* fits, int n) {
     int best = -1;
     for (int k = 0; k < n; ++k) {
         if (!fits[k].ok) continue;
         if (best < 0 || fits[k].Score() < fits[best].Score() - 0.01f) best = k;
     }
+    if (best >= 0) return best;
+    for (int k = 0; k < n; ++k)
+        if (fits[k].rough && (best < 0 || fits[k].Score() < fits[best].Score())) best = k;
     return best;
 }
 
-// One frame's moved bones, as the change each makes in model space: D = M^-1 x M'.
+// One frame's moved bones: where each goes in model space (M'), and the change that is (D = M^-1 x M').
 struct Moves {
     bool ok = false;
-    uint64_t frame = 0;  // the arms' own frame number
     int n = 0;
     int moved = 0;
     uint8_t on[kBones] = {};
+    Xf to[kBones];
     Xf d[kBones];
 };
 // From the pose an arm solve started from and the pose it made (both in model space).
@@ -888,7 +944,25 @@ inline void MakeMoves(const Qs* source, const Qs* solved, int n, Moves* out) {
         const Xf a = body::FromQs(source[b]), c = body::FromQs(solved[b]);
         if (Close(a, c, 1e-8f, 1e-5f)) continue;
         out->on[b] = 1;
+        out->to[b] = c;
         out->d[b] = Mul(Inverse(a), c);
+        ++out->moved;
+    }
+    out->ok = true;
+}
+// From the drawn frame's pose to an answer solved elsewhere (the VRIK body's: `moved[b]` nonzero for the bones it
+// placed), whatever pose that was solved from.
+inline void MovesTo(const Pose& drawn, const Qs* solved, const uint8_t* moved, int n, Moves* out) {
+    out->n = std::min({n, drawn.n, kBones});
+    out->moved = 0;
+    out->ok = false;
+    for (int b = 0; b < out->n; ++b) {
+        out->on[b] = 0;
+        if (!moved[b]) continue;
+        if (!body::PlausibleQs(solved[b])) return;  // a broken solve: nothing of it is used
+        out->on[b] = 1;
+        out->to[b] = body::FromQs(solved[b]);
+        out->d[b] = Mul(Inverse(drawn.model[b]), out->to[b]);
         ++out->moved;
     }
     out->ok = true;
@@ -905,6 +979,7 @@ inline bool SameMove(const BoneSet& set, int bone, const Moves& m) {
 }
 
 inline Xf MoveEntry(const Xf& e, const Xf& v, const Xf& d) { return Mul(e, Mul(Mul(Inverse(v), d), v)); }
+inline Xf PlaceEntry(const Xf& ib, const Xf& to, const Xf& v) { return Mul(Mul(ib, to), v); }
 // Every vertex of the entry onto one point of the model (the neck): no area, so nothing is drawn.
 inline Xf CollapseEntry(const Xf& v, V3 modelPoint) {
     Xf x;
@@ -1105,6 +1180,9 @@ inline Part NamePart(const Learned& l, const BoneGroups& g) {
 //   learn               read-only: find the AC's palettes and log them
 //   arms [test]         write the arms' bones into them: from the VRIK body's solve, or with `test` a fixed pose
 //                       (the right upper arm turned 60 degrees about the model's z, with everything below it)
+//   pose                leave the VRIK body's own write into the AC's pose (rubiconvr_vrik.txt `at ...`) on as well.
+//                       Without it `arms` and `learn` hold that write back: one writer, and the palettes the game
+//                       builds are of its own pose alone
 //   hide head           the head part's entries onto the neck, in the view's passes, when the shadow passes have a
 //                       copy of their own; `hide head shadows`: whatever the shadows do
 //   hide head draws     its draws left out of the view's passes instead (the shadow keeps the head)
@@ -1114,6 +1192,8 @@ struct Config {
     bool learn = false, arms = false, test = false;
     bool hide = false, hideShadows = false, hideDraws = false;
     bool sweep = false, list = false;
+    bool pose = false;
+    bool HoldsPose() const { return (arms || learn) && !pose; }
     bool Writes() const { return arms || (hide && !hideDraws); }
     bool Any() const { return learn || arms || hide || sweep; }
 };
@@ -1145,6 +1225,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         if (w[i] == "learn") c.learn = true;
         else if (w[i] == "sweep") c.sweep = true;
         else if (w[i] == "list") c.list = true;
+        else if (w[i] == "pose") c.pose = true;
         else if (w[i] == "arms") {
             c.arms = next != "off";
             c.test = next == "test";

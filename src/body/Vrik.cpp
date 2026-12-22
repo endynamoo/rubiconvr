@@ -56,6 +56,7 @@ std::atomic<bool> g_started{false};
 std::atomic<bool> g_any{false};    // the file asks for something
 std::atomic<int> g_at{-1};         // the write's hook point while the file asks for a write, else -1
 std::atomic<bool> g_lookAll{false};  // every hook point looks (probe, test raise); else only the write's own
+std::atomic<bool> g_held{false};   // HoldWrites: another writer has the answer
 std::atomic<bool> g_kicked{false};
 std::atomic<uint64_t> g_kickFrame{0};  // the present count of the newest kick
 std::atomic<uint32_t> g_busy[kHooks];  // visits skipped because the lock was taken
@@ -581,7 +582,8 @@ void VisitLocked(Hook hook, uint64_t frame) {
         g_clock.Visit(static_cast<Array>(a), hook, WatchHash(g_bytes[a]));
         g_ledger.Look(static_cast<Array>(a), hook, g_bytes[a].data(), static_cast<size_t>(b.n));
     }
-    const bool mayWrite = g_cfg.Writes() && g_cfg.write && bridge::Has(bridge::Feature::BodyWrite);
+    const bool mayWrite =
+        g_cfg.Writes() && g_cfg.write && !g_held.load(std::memory_order_relaxed) && bridge::Has(bridge::Feature::BodyWrite);
     if (hook == Hook::Pose) {  // racing whatever reads the pose next: the kept bytes, and nothing else
         if (mayWrite) WriteAnswer(hook, b);
         else PutBackAll();
@@ -604,7 +606,8 @@ void VisitLocked(Hook hook, uint64_t frame) {
     }
     if (hook == Hook::Camera) SolveFrame(frame);
     if (!mayWrite) {
-        if (g_cfg.write) g_stats.why = "the bridge's body write is off (not the known build)";
+        if (g_held.load(std::memory_order_relaxed)) g_stats.why = "";
+        else if (g_cfg.write) g_stats.why = "the bridge's body write is off (not the known build)";
         PutBackAll();
         return;
     }
@@ -830,7 +833,10 @@ void Second() {
             // At `pose` the camera's visit puts each new answer in, and the pose thread keeps it there.
             uint32_t w = st.writes[static_cast<int>(cfg.at)];
             if (cfg.at == Hook::Pose) w += st.writes[static_cast<int>(Hook::Camera)];
-            if (!cfg.write)
+            if (g_held.load(std::memory_order_relaxed))
+                lines.push_back("vrik: solved and published only: the palettes' writer puts it into the draw data (rubiconvr_palette.txt), nothing "
+                                "is written into the pose");
+            else if (!cfg.write)
                 lines.push_back("vrik: at none: solved and published only, nothing is written into the pose");
             else
                 lines.push_back(Fmt("vrik: written at %s: %u time(s) this second (%d model + %d local bone(s) the last time; %u refused by "
@@ -913,8 +919,8 @@ void Second() {
 
 DWORD WINAPI PoseThread(void*) {
     for (;;) {
-        if (g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Pose)) {
-            Sleep(50);
+        if (g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Pose) || g_held.load(std::memory_order_relaxed)) {
+            Sleep(50);  // (what was written is put back at the next camera write)
             continue;
         }
         if (!camwrite::AcEyesOn()) {

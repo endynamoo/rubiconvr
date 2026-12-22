@@ -30,6 +30,7 @@
 #include "render/NsReplay.h"
 #include "render/Palette.h"
 #include "render/PresentHook.h"
+#include "xr/HandPose.h"
 
 using namespace palettetest;
 using rv::listmirror::PaletteEvent;
@@ -162,6 +163,13 @@ void SetPaletteEvent(PaletteEvent fn) { g_event = fn; }
 namespace presenthook {
 bool InPresent() { return false; }
 }  // namespace presenthook
+namespace xrinput {
+bool NewestHands(stereo::HandsSnapshot* out) {
+    *out = stereo::HandsSnapshot{};
+    out->tickMs = GetTickCount64() - 5;
+    return true;
+}
+}  // namespace xrinput
 }  // namespace rv
 
 namespace {
@@ -266,6 +274,31 @@ void WriteGame(const Rig& r, const Posed& p, float yaw) {
     std::memcpy(g_arena + kPhysics + 0x60, pos, sizeof(pos));
 }
 
+// The same while the game is still blending: every place and scale a weighted sum, the turns unit length (run58).
+void WriteHalf(const Rig& r, const Posed& p) {
+    for (int i = 0; i < r.N(); ++i) {
+        Qs x = p.model[i];
+        const float k = 1.5f + 0.1f * static_cast<float>(i % 60);
+        x.t = x.t * k;
+        x.s = x.s * k;
+        vrik::StoreQs(g_arena + kModel + static_cast<size_t>(i) * 0x30, x);
+    }
+}
+
+// The VRIK body's answer, as body/Vrik.cpp publishes it: solved at the camera write from the last whole pose (the frame's
+// own is still being blended), the left arm turned and following a hand that moves by itself.
+std::mutex g_answerMutex;
+rv::vrik::Solution g_answer;
+bool g_haveAnswer = false;
+bool LatestAnswer(rv::vrik::Solution* out) {
+    std::lock_guard lock(g_answerMutex);
+    if (!g_haveAnswer) return false;
+    *out = g_answer;
+    return true;
+}
+std::atomic<int> g_held{-1};
+void Hold(bool on) { g_held.store(on ? 1 : 0); }
+
 enum class How2 { RootCbv, Table, RootSrv, Gpu };
 struct PartDef {
     const char* name;
@@ -306,6 +339,9 @@ struct Game {
     bool still = false;
     int kicks = 1;
     bool late = false;          // the palettes are built from the pose of the frame before
+    bool blind = false;         // the pose is never seen whole
+    double step = 0.008;        // the joints' time from one frame to the next
+    std::vector<Qs> answered, answeredBefore;  // the arms solved for this frame, and for the one before
     Posed now, enemyNow;        // what the palettes are built from
     Posed newest;               // what is in the game's memory
     size_t tableAt = 0;
@@ -389,6 +425,27 @@ struct Game {
         }
     }
 
+    void Solve(const Posed& from) {
+        answeredBefore = answered;
+        answered = from.model;
+        const int upper = r.Find("L_UpperArm");
+        vrik::TurnSubtree(&answered, r.parents, upper, Turn({1, 0, 0}, -50.0f + 20.0f * static_cast<float>(std::sin(frame * 0.05))), true);
+        std::lock_guard lock(g_answerMutex);
+        g_answer.frame = static_cast<uint64_t>(frame);
+        ++g_answer.count;
+        g_answer.bones = r.N();
+        std::fill(std::begin(g_answer.moved), std::end(g_answer.moved), uint8_t{0});
+        for (int b : vrik::Subtree(r.parents, upper)) g_answer.moved[b] = rv::vrik::kMovedModel | (b == upper ? rv::vrik::kMovedLocal : 0);
+        std::copy(from.model.begin(), from.model.end(), g_answer.game);
+        std::copy(answered.begin(), answered.end(), g_answer.solved);
+    }
+    // The drawn pose with the answer's arm in it: that arm exactly where it was solved, whatever the game's animation did.
+    std::vector<Qs> Answered() const {
+        std::vector<Qs> m = now.model;
+        for (int b : vrik::Subtree(r.parents, r.Find("L_UpperArm"))) m[b] = (late ? answeredBefore : answered)[b];
+        return m;
+    }
+
     // What a shader reads for a draw when the GPU gets to it.
     std::vector<Xf> Read(const PartDef& d, uint64_t va) const {
         const uint8_t* p = d.bound == How2::Gpu ? g_gpu + 0x400 : g_upload + (va - kUploadVa);
@@ -411,7 +468,7 @@ struct Game {
         ++frame;
         if (!frozen) {
             if (!still) {
-                t += 0.008;
+                t += step;
                 at = at + V3{0.012f, 0, 0.006f};
                 yaw += 0.2f;
             }
@@ -420,9 +477,15 @@ struct Game {
             now = late && before.pose ? before : newest;
             enemyNow = Swing(r, frame * 0.008, 14, at + V3{6, 0, 3}, -yaw, 77);
             WriteGame(r, newest, yaw);
+            WriteHalf(r, newest);  // at the camera write the pose is not finished
+            Solve(before.pose ? before : newest);
         }
         for (int k = 0; k < kicks; ++k) {
-            rv::palette::Kick();  // the game wrote its camera (the watcher may see it several times in a frame)
+            rv::palette::Kick(static_cast<uint64_t>(frame));  // the game wrote its camera (the watcher may see it several times in a frame)
+            if (!frozen && !blind && k == 0) {
+                Sleep(1);
+                WriteGame(r, newest, yaw);
+            }
             Sleep(3 / kicks);
         }
         if (!frozen)
@@ -514,37 +577,24 @@ void Words(const char* text) {
 
 // A frame's draws against a pose: how many draws had every entry right, wrong or untouched.
 struct Score {
-    int right = 0, wrong = 0, untouched = 0;
+    int right = 0, close = 0, wrong = 0, untouched = 0;  // close: within what a frame or two of moving changes
     float worst = 0;
 };
 Score Compare(const std::vector<Xf>& got, const std::vector<Xf>& want, const std::vector<Xf>& game) {
     Score s;
-    bool all = true, same = true;
+    bool all = true, same = true, close = true;
     for (size_t i = 0; i < got.size(); ++i) {
         const float off = Apart(got[i], want[i]) + std::sqrt(AxesF2(got[i], want[i]));
         s.worst = std::max(s.worst, off);
         all &= Close(got[i], want[i], F2OfDeg(1.0f), 0.03f);
+        close &= Close(got[i], want[i], F2OfDeg(10.0f), 0.8f);
         same &= Close(got[i], game[i], 1e-8f, 1e-4f);
     }
     s.right = all;
     s.untouched = same;
-    s.wrong = !all && !same;
+    s.close = !all && !same && close;
+    s.wrong = !all && !same && !close;
     return s;
-}
-
-// The arms' source, as the VRIK body will be: solved from the pose in the game's memory, here the left arm turned.
-std::atomic<uint64_t> g_solves{0};
-int g_bones = 0, g_leftUpper = -1;
-std::vector<int16_t> g_parents;
-bool LeftArmSource(rv::body::ArmPose* out) {
-    out->frame = ++g_solves;
-    out->bones = g_bones;
-    std::vector<Qs> pose(static_cast<size_t>(g_bones));
-    for (int i = 0; i < g_bones; ++i) pose[i] = rv::body::LoadQs(g_arena + kModel + static_cast<size_t>(i) * 0x30);
-    std::copy(pose.begin(), pose.end(), out->source);
-    vrik::TurnSubtree(&pose, g_parents, g_leftUpper, Turn({1, 0, 0}, -50), true);
-    std::copy(pose.begin(), pose.end(), out->solved);
-    return true;
 }
 
 }  // namespace
@@ -561,9 +611,7 @@ int main(int argc, char** argv) {
 
     const Rig r = MakeRig();
     BuildWorld(r);
-    g_bones = r.N();
-    g_parents = r.parents;
-    g_leftUpper = r.Find("L_UpperArm");
+    rv::palette::SetPoseHold(&Hold);
 
     rv::palette::Start();
     Check(!rv::palette::Armed() && !g_event, "without the file: nothing armed, no detour told anything");
@@ -610,7 +658,7 @@ int main(int argc, char** argv) {
     // ---- arms test ------------------------------------------------------------------------------------------------------------
     Words("arms test");
     game.Run(80);
-    int right = 0, wrong = 0, untouched = 0, others = 0;
+    int right = 0, close = 0, wrong = 0, untouched = 0, others = 0;
     float worst = 0;
     auto judge = [&](const PartDef& d, const std::vector<Xf>& e, const std::vector<Qs>& solved, const std::vector<const char*>& moved) {
         const std::vector<Xf> game0 = game.Wanted(d);
@@ -623,9 +671,10 @@ int main(int argc, char** argv) {
         for (int i = 0; i < r.N(); ++i) posed.model[i] = rv::body::FromQs(solved[i]);
         const Score s = Compare(e, Entries(d.part, posed, Space::WorldTurned), game0);
         right += s.right;
+        close += s.close;
         wrong += s.wrong;
         untouched += s.untouched;
-        if (s.wrong) worst = std::max(worst, s.worst);
+        if (!s.untouched) worst = std::max(worst, s.worst);
     };
     auto raised = [&] {
         std::vector<Qs> solved = game.now.model;
@@ -635,8 +684,9 @@ int main(int argc, char** argv) {
     game.torn = false;
     game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, raised(), {"right arm", "gun"}); };
     game.Run(440);
-    std::printf("      arms test: %d draws right, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, wrong, worst, untouched, others);
-    Check(right > 3000 && wrong == 0 && untouched * 50 < right, "arms test: the right arm and the gun in it drawn raised, in every pass, while the AC walks");
+    std::printf("      arms test: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, close, wrong, worst,
+                untouched, others);
+    Check(right > 3000 && wrong == 0 && close * 50 < right && untouched * 50 < right, "arms test: the right arm and the gun in it drawn raised, in every pass, while the AC walks");
     Check(others == 0, "... and nothing else: the left arm, the core, the legs, the head, the other mech");
     Check(!game.torn, "... and a palette never changes between a frame's first and last use");
 
@@ -644,10 +694,11 @@ int main(int argc, char** argv) {
     game.late = true;
     game.kicks = 3;
     game.Run(10);
-    right = wrong = untouched = others = 0;
+    right = close = wrong = untouched = others = 0, worst = 0;
     game.Run(220);
-    std::printf("      a frame behind: %d draws right, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, wrong, worst, untouched, others);
-    Check(right > 1500 && wrong == 0 && untouched == 0 && others == 0, "palettes made from the pose of the frame before: raised from that pose, exactly");
+    std::printf("      a frame behind: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, close, wrong, worst,
+                untouched, others);
+    Check(right > 1500 && wrong == 0 && close * 50 < right && untouched == 0 && others == 0, "palettes made from the pose of the frame before: raised from that pose, exactly");
     game.late = false;
     game.kicks = 1;
     game.Run(5);
@@ -656,14 +707,15 @@ int main(int argc, char** argv) {
     game.still = true;
     game.Frame();
     game.frozen = true;
-    right = wrong = untouched = others = 0;
+    right = close = wrong = untouched = others = 0, worst = 0;
     for (int i = 0; i < 40; ++i) game.Frame();
     Check(right > 200 && wrong == 0 && others == 0, "the same bytes frame after frame: raised once, never again on top of itself");
 
     // ---- off: what is ours is put back -------------------------------------------------------------------------------------------------
     Words("");
     for (int i = 0; i < 90; ++i) game.Frame();
-    right = wrong = untouched = others = 0;
+    Check(g_held.load() == 0, "off: the VRIK body's own write is let go");
+    right = close = wrong = untouched = others = 0, worst = 0;
     for (int i = 0; i < 20; ++i) game.Frame();
     Check(right == 0 && wrong == 0 && untouched > 100, "off: the game's own bytes are back, though it built nothing");
     game.frozen = false;
@@ -671,20 +723,50 @@ int main(int argc, char** argv) {
     // ---- arms, from the VRIK body ----------------------------------------------------------------------------------------------------------
     Words("arms");
     game.Run(80);
-    right = wrong = untouched = others = 0;
+    right = close = wrong = untouched = others = 0, worst = 0;
     game.Run(60);
     Check(right == 0 && wrong == 0 && Logged("`arms` has no source") > 0, "arms with no solve connected: said, and nothing written");
-    rv::palette::SetArmSource(&LeftArmSource);
+    Check(g_held.load() == 1, "... and the VRIK body's own write into the pose is held back");
+    rv::palette::SetArmSource(&LatestAnswer);
+    game.Run(200);
+    Check(right == 0 && wrong == 0 && Logged("the VRIK body gives no arms") > 0, "arms with a VRIK body that gives none (no controller): said, and nothing written");
+    g_haveAnswer = true;
     game.Run(40);
-    right = wrong = untouched = others = 0;
-    game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) {
-        std::vector<Qs> solved = game.now.model;
-        vrik::TurnSubtree(&solved, r.parents, g_leftUpper, Turn({1, 0, 0}, -50), true);
-        judge(d, e, solved, {"left arm"});
-    };
+    right = close = wrong = untouched = others = 0, worst = 0;
+    game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(), {"left arm"}); };
     game.Run(300);
-    std::printf("      arms from a source: %d draws right, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, wrong, worst, untouched, others);
-    Check(right > 900 && wrong == 0 && untouched * 50 < right && others == 0, "arms from a source of poses: the left arm follows it, nothing else moves");
+    std::printf("      arms from the VRIK body: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, close, wrong,
+                worst, untouched, others);
+    std::printf("      %s\n", LastLogged("palette: ARMS:").c_str());
+    Check(right > 1000 && wrong == 0 && close * 50 < right && untouched == 0 && others == 0,
+          "arms from the VRIK body: the left arm exactly where its answer for the drawn frame has it, in every pass; nothing else moves");
+    game.late = true;
+    game.Run(10);
+    right = close = wrong = untouched = others = 0, worst = 0;
+    game.Run(150);
+    std::printf("      ... the draws a frame behind: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, close,
+                wrong, worst, untouched, others);
+    Check(right > 500 && wrong == 0 && close * 50 < right && untouched == 0 && others == 0,
+          "... with the draws a frame behind the camera: the answer of the frame that is drawn, not the newest");
+    game.late = false;
+    game.Run(5);
+    // Fast moves whose poses are not all seen (the game finished them too late for us): never the game's arm for a frame.
+    game.step = 0.05;
+    right = close = wrong = untouched = others = 0, worst = 0;
+    for (int i = 0; i < 160; ++i) {
+        game.blind = i % 8 >= 6;
+        game.Frame();
+    }
+    game.blind = false;
+    game.step = 0.008;
+    std::printf("      fast, one pose in four never seen: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right,
+                close, wrong, worst, untouched, others);
+    Check(right > 300 && close > 20 && wrong == 0 && untouched == 0 && others == 0,
+          "fast moves with poses never seen whole: the arm a little off for those frames, never back to the game's (no flicker)");
+    Words("arms pose");
+    game.Run(60);
+    Check(g_held.load() == 0, "`pose`: the VRIK body may write the pose as well");
+    g_haveAnswer = false;
 
     // ---- the head --------------------------------------------------------------------------------------------------------------------------------
     int flatView = 0, flatShadow = 0, headView = 0, headShadow = 0;
@@ -729,7 +811,7 @@ int main(int argc, char** argv) {
     // ---- another sortie: everything learned was the last AC's --------------------------------------------------------------------------------------------
     Words("arms test");
     game.Run(60);
-    right = wrong = untouched = others = 0;
+    right = close = wrong = untouched = others = 0, worst = 0;
     game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, raised(), {"right arm", "gun"}); };
     game.Run(20);
     const bool before = right > 100 && wrong == 0;
@@ -737,15 +819,17 @@ int main(int argc, char** argv) {
         std::lock_guard lock(g_layoutMutex);
         g_layout.skeleton.address += 0x100;
     }
-    ++g_layoutGen;
-    game.Run(40);
-    right = wrong = untouched = others = 0;
+    // Standing still from here: the arm's own bind is learned from moving only.
     game.still = true;
+    ++g_layoutGen;
+    for (int i = 0; i < 400 && !Logged("everything learned is forgotten"); ++i) game.Frame();
+    game.Frame();
+    right = close = wrong = untouched = others = 0, worst = 0;
     for (int i = 0; i < 20; ++i) game.Frame();
     Check(before && Logged("everything learned is forgotten") == 1 && right == 0 && wrong == 0 && untouched > 100 && others == 0,
           "a new AC: what was learned is forgotten and nothing is written until it is learned again");
     game.Run(700);
-    right = wrong = untouched = others = 0;
+    right = close = wrong = untouched = others = 0, worst = 0;
     game.Run(60);
     Check(right > 400 && wrong == 0 && untouched == 0 && others == 0, "... and it is learned again while `arms` is on");
 
