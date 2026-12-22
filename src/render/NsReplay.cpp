@@ -1790,6 +1790,29 @@ void OnHeap(ID3D12DescriptorHeap* heap) {
         static_cast<unsigned long long>(h.cpu), static_cast<unsigned long long>(h.gpu));
 }
 
+void ScreenSize(uint32_t* width, uint32_t* height) {
+    *width = g_screenW.load(std::memory_order_relaxed);
+    *height = g_screenH.load(std::memory_order_relaxed);
+}
+
+bool TableCbv(uint64_t table, unsigned index, uint64_t* va, uint32_t* size) {
+    if (!g_descInc) return false;
+    AcquireSRWLockShared(&g_heapLock);
+    const uint64_t cpu = nstereo::CpuOfGpu(g_heaps, table);
+    ReleaseSRWLockShared(&g_heapLock);
+    if (!cpu) return false;
+    bool found = false;
+    AcquireSRWLockShared(&g_slotLock);
+    const auto it = g_slots.find(cpu + static_cast<uint64_t>(index) * g_descInc);
+    if (it != g_slots.end()) {
+        *va = it->second.va;
+        *size = static_cast<uint32_t>(it->second.size);
+        found = true;
+    }
+    ReleaseSRWLockShared(&g_slotLock);
+    return found;
+}
+
 void OnCopyDescriptor(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src) {
     if (!Armed() || !g_descInc || n == 0) return;
     AcquireSRWLockExclusive(&g_slotLock);

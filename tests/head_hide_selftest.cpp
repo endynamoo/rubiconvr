@@ -2,6 +2,7 @@
 // parts by model name, the walk from the player, the draw-parameter block's shape and its ranking across
 // parts, the switch files, and the toggle's writes (held, counted when the game reverts, put back). Run:
 //   build\bin\head_hide_selftest.exe
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -381,6 +382,43 @@ int main() {
         const uint8_t b2[8] = {1, 0, 0, 0, 6, 0, 0, 0};
         const std::vector<Change> d = Diff(a, b2, 8, 10);
         Check(d.size() == 1 && d[0].off == 4 && d[0].was == 5 && d[0].now == 6, "diff: the changed dword");
+    }
+
+    // ---- The probe's extras: the sets from one walk to the next, and where an entity's pointers lead ----
+    {
+        const std::vector<SetMark> before = {{0x1000, {0x10, 0x20, 0x30}}, {0x2000, {0x40}}};
+        Check(SetsChange({}, before) == "the first walk with a player", "sets: the first walk has nothing to compare");
+        Check(SetsChange(before, before) == "set 0 the same (3 entities); set 1 the same (1 entities)", "sets: nothing changed");
+        const std::vector<SetMark> moved = {{0x1000, {0x10, 0x20, 0x30}}, {0x2800, {0x48}}};
+        Check(SetsChange(before, moved) ==
+                  "set 0 the same (3 entities); set 1 CHANGED: holder NEW, 0 of 1 entities at the same addresses (1 before)",
+              "sets: the second set is a new object with a new entity");
+        const std::vector<SetMark> swapped = {{0x1000, {0x10, 0x20, 0x38}}};
+        Check(SetsChange(before, swapped) ==
+                  "set 0 CHANGED: holder the same, 2 of 3 entities at the same addresses (3 before); 1 set(s) GONE",
+              "sets: one entity replaced in place, one set gone");
+        const std::vector<SetMark> more = {{0x1000, {0x10, 0x20, 0x30}}, {0x2000, {0x40}}, {0x3000, {0x50, 0x60}}};
+        Check(SetsChange(before, more).find("set 2 NEW (holder 0x3000, 2 entities)") != std::string::npos, "sets: a new third set");
+
+        const uint64_t obj = heap + 0x40000, a = heap + 0x41000, b = heap + 0x42000;
+        es.Put<uint64_t>(obj, kVtEntity);
+        es.Put<uint64_t>(obj + 0x10, a);
+        es.Put<uint64_t>(obj + 0x20, b);
+        es.Put<uint64_t>(obj + 0x28, 0x3F8000003F800000ull);  // two floats, not a pointer
+        es.Put<uint64_t>(obj + 0x30, obj);                    // itself
+        es.Put<uint64_t>(obj + 0x38, B + 0x3A73A78);          // into the exe
+        es.Put<uint64_t>(obj + 0x40, heap + 0x90000);         // not readable
+        es.Put<uint64_t>(a, kVtExp);
+        PutName(es, a + 0x48, "CSModelDispEntity(HD_M_4010).m_aabbExporter", a + 0x400);
+        PutBlock(es, b + 0x30);
+        const std::vector<EntityPointer> ptrs = EntityPointers(em, obj);
+        Check(ptrs.size() == 2 && ptrs[0].off == 0x10 && ptrs[0].target == a && ptrs[0].vtable == kVtExp &&
+                  ptrs[0].name == "CSModelDispEntity(HD_M_4010).m_aabbExporter",
+              "pointers: an object with a class and a name");
+        Check(ptrs.size() == 2 && ptrs[1].off == 0x20 && ptrs[1].target == b && ptrs[1].vtable == 0 && ptrs[1].name.empty() &&
+                  std::find(ptrs[1].ctxAt.begin(), ptrs[1].ctxAt.end(), 0x30u) != ptrs[1].ctxAt.end(),
+              "pointers: a plain block where the draw-parameter shape fits at +0x30");
+        Check(EntityPointers(em, heap + 0x90000).empty(), "pointers: an unreadable object gives none");
     }
 
     std::printf("%s (%d failure(s))\n", bridgetest::g_failures ? "FAILED" : "all passed", bridgetest::g_failures);

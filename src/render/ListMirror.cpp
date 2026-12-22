@@ -76,6 +76,7 @@ GameList* Find(void* list, bool create) {
 std::atomic<BindObserver> g_observer{nullptr};
 std::atomic<TargetRedirect> g_redirect{nullptr};  // the VR UI's split (SetTargetHooks)
 std::atomic<ClearObserver> g_cleared{nullptr};
+std::atomic<DrawEvent> g_drawEvent{nullptr};      // the head's draws (SetDrawEvent)
 std::atomic<int> g_targetHooks{0};  // OMSetRenderTargets and ClearRenderTargetView hooked (2: both)
 
 constexpr size_t SlotOf(size_t offset) { return offset / sizeof(void*); }
@@ -93,6 +94,11 @@ constexpr size_t kSlotCmp32 = SlotOf(offsetof(VT, SetComputeRoot32BitConstants))
 constexpr size_t kSlotImmediate = SlotOf(offsetof(VT, WriteBufferImmediate));
 constexpr size_t kSlotSetRts = SlotOf(offsetof(VT, OMSetRenderTargets));
 constexpr size_t kSlotClearRtv = SlotOf(offsetof(VT, ClearRenderTargetView));
+constexpr size_t kSlotDrawIndexed = SlotOf(offsetof(VT, DrawIndexedInstanced));
+constexpr size_t kSlotDrawInstanced = SlotOf(offsetof(VT, DrawInstanced));
+constexpr size_t kSlotIndirect = SlotOf(offsetof(VT, ExecuteIndirect));
+constexpr size_t kSlotSetIb = SlotOf(offsetof(VT, IASetIndexBuffer));
+constexpr size_t kSlotGfxRootSig = SlotOf(offsetof(VT, SetGraphicsRootSignature));
 
 void Report(List* mirror, int kind, uint64_t va, uint64_t size) {
     if (BindObserver fn = g_observer.load(std::memory_order_acquire)) fn(mirror, kind, va, size);
@@ -198,7 +204,33 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
                 rtvs = &ours;
             }
         }
+        if (const DrawEvent fn = g_drawEvent.load(std::memory_order_relaxed))
+            fn(self, kEvTargets, n, n && rtvs ? static_cast<uint64_t>(rtvs[0].ptr) : 0, dsv ? static_cast<uint64_t>(dsv->ptr) : 0);
         Forward(self, n, rtvs, range, dsv);
+    }
+
+    // The head's draws (SetDrawEvent): what the list binds for its draws, and each indexed draw BEFORE it is
+    // recorded. True: the draw is left out of the game's list and of its mirror.
+    static bool DrawEvents(List* self, A... a) {
+        const DrawEvent fn = g_drawEvent.load(std::memory_order_relaxed);
+        if (!fn) return false;
+        const auto args = std::forward_as_tuple(a...);
+        if constexpr (Slot == kSlotDrawIndexed) {
+            // (index count, instance count, first index, base vertex, first instance)
+            return fn(self, kEvDrawIndexed, std::get<0>(args), std::get<2>(args), std::get<1>(args));
+        } else if constexpr (Slot == kSlotDrawInstanced || Slot == kSlotIndirect) {
+            fn(self, kEvDrawOther, 0, 0, 0);
+        } else if constexpr (Slot == kSlotSetIb) {
+            const D3D12_INDEX_BUFFER_VIEW* view = std::get<0>(args);
+            fn(self, kEvIndexBuffer, view ? view->BufferLocation : 0, view ? view->SizeInBytes : 0, 0);
+        } else if constexpr (Slot == kSlotGfxCbv) {
+            fn(self, kEvRootCbv, std::get<0>(args), static_cast<uint64_t>(std::get<1>(args)), 0);
+        } else if constexpr (Slot == kSlotGfxTable) {
+            fn(self, kEvRootTable, std::get<0>(args), std::get<1>(args).ptr, 0);
+        } else if constexpr (Slot == kSlotGfxRootSig) {
+            fn(self, kEvRootSignature, 0, 0, 0);
+        }
+        return false;
     }
 
     // ClearRenderTargetView: the game's clear and its mirror's first, then the VR UI's look at it (its own clear of
@@ -216,6 +248,12 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         } else if constexpr (Slot == kSlotClearRtv) {
             ClearTarget(self, a...);
         } else {
+            if constexpr (Slot == kSlotDrawIndexed) {
+                if (DrawEvents(self, a...)) return;  // the head's draw: recorded nowhere
+            } else if constexpr (Slot == kSlotDrawInstanced || Slot == kSlotIndirect || Slot == kSlotSetIb ||
+                                 Slot == kSlotGfxCbv || Slot == kSlotGfxTable || Slot == kSlotGfxRootSig) {
+                DrawEvents(self, a...);
+            }
             return Forward(self, a...);
         }
     }
@@ -505,6 +543,8 @@ void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared) {
     g_redirect.store(redirect, std::memory_order_release);
     g_cleared.store(cleared, std::memory_order_release);
 }
+
+void SetDrawEvent(DrawEvent fn) { g_drawEvent.store(fn, std::memory_order_release); }
 
 bool TargetHooksInstalled() { return g_targetHooks.load(std::memory_order_acquire) == 2; }
 

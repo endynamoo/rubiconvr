@@ -740,6 +740,87 @@ inline std::vector<EntitySet> FindEntitySets(Memory& m, uint64_t player, const W
 // The player's own AC: the first set, if it has a head and three of the four frame parts, all of one class.
 inline bool IsPlayerSet(const EntitySet& s) { return s.head && s.frameParts >= 3 && s.oneVtable; }
 
+// ---- The probe's extras (2026-12-22, after run41/42: the states are kept but the head stays) -----------
+
+// The sets of one walk, to compare with the next: do the entities drawn in play stay the same objects?
+struct SetMark {
+    uint64_t holder = 0;
+    std::vector<uint64_t> ents;
+};
+inline std::vector<SetMark> MarksOf(const std::vector<EntitySet>& sets) {
+    std::vector<SetMark> out;
+    for (const EntitySet& s : sets) {
+        SetMark m;
+        m.holder = s.holder;
+        for (const Entity& e : s.ents) m.ents.push_back(e.addr);
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
+// One phrase per set of `now` against `before` (matched by holder, else by its place in the list).
+inline std::string SetsChange(const std::vector<SetMark>& before, const std::vector<SetMark>& now) {
+    if (before.empty()) return "the first walk with a player";
+    std::string text;
+    for (size_t k = 0; k < now.size(); ++k) {
+        const SetMark* was = nullptr;
+        for (const SetMark& b : before)
+            if (b.holder == now[k].holder) was = &b;
+        const bool sameHolder = was != nullptr;
+        if (!was && k < before.size()) was = &before[k];
+        char t[160];
+        if (!was) {
+            std::snprintf(t, sizeof(t), "set %zu NEW (holder 0x%llX, %zu entities)", k,
+                          static_cast<unsigned long long>(now[k].holder), now[k].ents.size());
+        } else {
+            size_t same = 0;
+            for (uint64_t e : now[k].ents) same += std::find(was->ents.begin(), was->ents.end(), e) != was->ents.end() ? 1 : 0;
+            if (sameHolder && same == now[k].ents.size() && same == was->ents.size())
+                std::snprintf(t, sizeof(t), "set %zu the same (%zu entities)", k, same);
+            else
+                std::snprintf(t, sizeof(t), "set %zu CHANGED: holder %s, %zu of %zu entities at the same addresses (%zu before)", k,
+                              sameHolder ? "the same" : "NEW", same, now[k].ents.size(), was->ents.size());
+        }
+        text += (text.empty() ? "" : "; ") + std::string(t);
+    }
+    if (now.size() < before.size()) text += "; " + std::to_string(before.size() - now.size()) + " set(s) GONE";
+    return text.empty() ? "no sets now" : text;
+}
+
+// Where each pointer of an entity leads: the entity's per-part draw parameters, if it has any, are behind one
+// of them (the block of section 2, or a class the render side reads).
+struct EntityPointer {
+    uint32_t off = 0;
+    uint64_t target = 0;
+    uint64_t vtable = 0;         // the target's, when it has one in the exe's read-only data
+    std::string name;            // its debug name at +0x48, when it has one
+    std::vector<uint32_t> ctxAt; // where the draw-parameter block's shape fits in its first kHopSpan bytes
+    uint8_t first[0x40] = {};
+};
+inline std::vector<EntityPointer> EntityPointers(Memory& m, uint64_t entity, uint32_t span = kOwnerSpan) {
+    std::vector<EntityPointer> out;
+    std::vector<uint8_t> own(span), hop(kHopSpan);
+    if (!m.ReadBytes(static_cast<uintptr_t>(entity), own.data(), span)) return out;
+    const ImageLayout& img = m.Image();
+    for (uint32_t off = 8; off + 8 <= span; off += 8) {
+        uint64_t p = 0;
+        std::memcpy(&p, own.data() + off, 8);
+        if (!PlausiblePointer(p) || img.Inside(static_cast<uintptr_t>(p)) || p == entity) continue;
+        if (!m.ReadBytes(static_cast<uintptr_t>(p), hop.data(), kHopSpan)) continue;
+        EntityPointer e;
+        e.off = off;
+        e.target = p;
+        uint64_t vt = 0;
+        std::memcpy(&vt, hop.data(), 8);
+        if (InReadOnlyData(img, vt)) e.vtable = vt;
+        ReadDebugName(m, p + 0x48, &e.name);
+        e.ctxAt = ShapeHits(hop.data(), kHopSpan);
+        std::memcpy(e.first, hop.data(), sizeof(e.first));
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
 // ---- The toggle's switch file --------------------------------------------------------------------------
 
 inline constexpr uint32_t kMostRawOffset = 0x400;

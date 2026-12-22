@@ -56,6 +56,11 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day two**
+- 🧪 **The AC's own head out of your view, a second way (untested):** the entity fields tried so far did not
+  hide the head in play, so the mod can now leave the head's draw calls out in its own D3D12 layer, for both
+  eyes, in the passes that draw your view only, so the head's shadow stays. `learn` in
+  `rubiconvr_head_hide.txt` lists the draws nearest the head bone in the log, `draws on` leaves them out;
+  never in the garage or menus, and nothing in the game is written (#?).
 - 🧪 **Body lock and auto-rotate:** behind `rubiconvr_body_lock.txt` (`on`), the right stick still sets where
   the AC's front points, your head looks around freely, and once you look more than 15° away from the AC's
   front the AC turns itself toward where you look and stops within 3°, without your view turning with it.

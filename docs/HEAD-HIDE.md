@@ -1,6 +1,6 @@
 # The AC's own head, out of the view only (M3): research and the first step
 
-Date: 2026-12-21. Code: `src/body/HeadHide.h` (pure), `src/body/HeadHide.cpp` (the thread), self-test
+Date: 2026-12-21; section 9 (the draw-level route, built) 2026-12-22. Code: `src/body/HeadHide.h` (pure), `src/body/HeadHide.cpp` (the thread), self-test
 `head_hide_selftest`. DESIGN 5e / M3: the VR camera sits at the AC's eyes; its own head must not block the
 view, but should keep its shadow (and reflections where the game has them): "hidden in the view only".
 
@@ -164,3 +164,99 @@ belong to the head. The merge point is that template (owned by the eye-render wo
 `ShouldSkipDraw(list, args)` it asks before forwarding, which the head hide sets. Identifying the head's
 buffers needs a per-pass draw log keyed by the head's AABB (from the entity, `+0x40/+0x50`) projected on
 screen, since Genkō found index counts alone unusable.
+
+## 9. Route (b), built (2026-12-22): the head's draws left out in our D3D12 layer
+
+**Why now.** Run41/42 (`D:\RubiconVR-recordings\run41`, `run42`): the probe finds the player's AC (13 display
+entities, head `HD_M_4010`), and `state all 2` holds (read-back `2 2 2 2`, reverted 0), but the head is still
+drawn in play, and in the garage it showed highlighted. The day before, the fade and alpha route (39 fields) showed nothing either. So
+the scene's draw does not read these fields in play. This route needs no field of the game's.
+
+Code: `src/body/DrawHide.h` (pure), `src/render/DrawHide.cpp` (the running module), the detours in
+`src/render/ListMirror.cpp` (`SetDrawEvent`), self-test `draw_hide_selftest`. **Untested in the game.**
+
+**How a draw is left out.** The list mirror's detours (D3D12Core.dll, 77 methods) see every command the game
+records. A `DrawIndexedInstanced` whose detour does not forward it is recorded nowhere: not in the game's own
+list (the left eye) and not in its mirror (the right eye's replay), so both eyes agree. Nothing in the exe is
+hooked, read or written.
+
+**Which draws are the head's.**
+- A draw's **key** is its index buffer's GPU address, its index count and its first index.
+- A few draws a frame (at most 32) are **looked at**: the constant buffers bound for the draw are read from
+  the game's upload memory through the probe's own mapping (the first 1 KB of each root CBV and of the first 4
+  CBVs of each root descriptor table) and searched for a rigid transform at every 16 bytes, in three forms:
+  row vectors (rows X, Y, Z, T), column vectors (translation in the fourth column), and three rows (a
+  `float3x4`). Run42's dump shows both conventions side by side in the game's buffers.
+- A transform whose translation lies within `radius` (1.2 m) of the AC's 'Head' bone (the AC eyes' anchor) is
+  a **hit**. A key that hits in 3 of 4 looks is the head's. The verdict is kept per key, so every other draw
+  costs one table look-up. The head's keys are looked at again every 16th draw, other keys rarely, and the
+  counts are halved at 64, so a verdict follows a buffer the game reuses for another mesh.
+- **The camera is at the head bone**, so its own matrices would be hits in every draw. Two guards: a
+  translation within 2 mm of a camera position written lately (ours or the game's, `camwrite::CameraCandidates`)
+  is left out; and a place (source, offset, form) that is within the radius in over half of its source's looks
+  is ignored. A source's first 32 looks only teach its places.
+- Looks are taken only while the head moves slowly enough (the constants may be a frame older than the bone
+  just read): under about 13 m/s at the default radius. Stand still or walk while it learns.
+
+**Where it is left out.** By the targets bound when the draw is recorded:
+
+| Pass | Targets | The head's draw |
+|---|---|---|
+| view | colour and depth; or depth only in the screen's proportions (the pre-pass, its halves) | left out |
+| shadow | depth only at another shape (`nstereo::ShadowTarget`, as native stereo's shared shadow map) | **kept**: the shadow stays (`shadows hide` leaves it out too) |
+| flat | no depth target (post-processing, the HUD) | never looked at: a full-screen pass can never be taken for the head |
+| unknown | a depth target of unknown size, or no screen size yet | kept |
+
+**The gate.** Nothing runs without a draw word in the file. With one, the detours are live only while the AC
+eyes' gate is on (`camwrite::AcEyesOn`: an anchor in a sortie, not the garage's FOV, the AC has moved, the game
+camera near it) and the anchor is fresh; in the garage and in menus every draw is forwarded. The keys are
+forgotten after 5 s with the gate off, and when the radius or the key lists change. It needs native stereo's
+hooks (`rubiconvr_native.txt`): the list mirror, the probe's upload mapping and its target sizes.
+
+**The words**, in `rubiconvr_head_hide.txt` beside the entity words of section 6 (re-read every 250 ms; the
+entity toggle is handed the other words only):
+
+| Words | |
+|---|---|
+| `learn` | each second in `rubiconvr.log`: the draws by pass, then the 12 nearest keys: index buffer, count, first index, verdict, draws, looks and hits, the nearest matrix's distance and place; then the places ignored as the camera's |
+| `draws on` / `draws off` | leave the head's draws out (off by default) |
+| `radius <m>` | 0.05..20, default 1.2 |
+| `shadows keep` / `shadows hide` | default keep |
+| `key <hex ib> <count>` | a key left out whatever its matrix (up to 16; copy it from a `learn` line) |
+| `keep <hex ib> <count>` | a key never left out (up to 16: something else the radius catches) |
+
+**The cost.** With no draw word, or the gate off: one atomic load in seven detours. Active: per indexed draw
+in a view pass, one hash and one table read; per frame at most 32 looks of a few KB each (streaming loads),
+and far fewer once the keys are decided. No frame-rate cap, no waiting.
+
+**What the first `learn` run must answer** (the route's open questions):
+1. Are the AC's parts drawn with `DrawIndexedInstanced` at all? The `learn` line counts indexed draws by pass
+   beside "other draws" (not indexed, or `ExecuteIndirect`). If the view passes show almost none, the parts go
+   through indirect draws and the keys must come from the indirect arguments instead.
+2. Is there a matrix near the head? The nearest keys should show a handful at 0 to about 1 m from the bone,
+   each `HEAD` after 4 looks, and the core, arms and weapons further away. If every key's nearest matrix is
+   about 9.7 m away (the AC's placement: run42's head is 9.73 m above it), the parts are skinned from one root
+   matrix with a bone palette, and the look must read the palette (an SRV buffer) instead.
+3. `blind` looks (no readable constants): the draw's constants are in GPU-only memory (copied there from an
+   upload buffer); the look would have to follow the copy's source.
+4. Do the looks read this frame's constants? A look reads the buffers when the draw is recorded. If the game
+   fills them later (before it submits the list), the distances jump about from second to second and nothing
+   settles; the look would then have to run when the list is closed or submitted.
+5. With `draws on`: is the head gone in both eyes, is its shadow still on the ground, is anything else gone
+   (a lamp, the sky, a shoulder unit)? `radius` and `keep` are the levers.
+
+**The live recipe** (AC TEST, native stereo on as in run42):
+1. `rubiconvr_head_hide.txt` = `learn`. Sortie, boost 3 m so the AC eyes take over, then stand 5 s and walk a
+   little. Read the `drawhide:` lines.
+2. If keys are marked `HEAD`: add `draws on` (the file: `learn draws on`). Look down at the shadow, look
+   around, boost, check both eyes. `SKIPPED +N draws` in the `1s` line says how many were left out.
+3. Something else missing: lower `radius` (e.g. `radius 0.8`) or `keep <ib> <count>` from its `learn` line.
+   Part of the head still there: raise `radius`, or `key <ib> <count>`.
+4. Garage and menus: the `1s` line must say `gate OFF` and the AC must be whole.
+5. Remove the words (or the file): every draw is forwarded again at once.
+
+**Also in the probe** (`rubiconvr_head_probe.txt`, read-only, each 10 s walk): one line comparing the entity
+sets with the last walk's (which set's objects are new from one sortie to the next, with the AC eyes' gate
+then and now; the garage has no player object, so its AC is in neither set), and once per head entity every
+pointer in its first 0x400 bytes: the target, its class, its debug name, where the draw-parameter block's
+shape fits in it, and its first 0x40 bytes. That is the list to retry the entity route from.
