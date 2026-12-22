@@ -18,6 +18,13 @@
 //   Turn   as a press, along the arc the touched place goes
 //   tap    a way too short to feel: shut as the hand arrives
 //
+// STRAIGHT IN. Many a cover goes home on a slant: the rifle's 0.46 m back and 0.25 m down. "Press it back down" is a hand that
+// goes down. So a press that sinks into the gun has two measures from where the palm met it, and the larger counts: along its
+// own way, and straight into the gun (Way::in), where as far as the part itself sinks, or `kInWay`, is the whole of it. The
+// part goes its own way by that share. Such a push begins at the open part's face; a hand that goes mostly sideways is on its
+// way elsewhere, and one that slides over a part never leaves it lower than the palm is. A palm that comes down fast (`kSlap`)
+// needs only half the way. A part that only slides along the barrel has no such measure.
+//
 // NOTHING BLOCKS. A part nobody comes to for `parts_wait` shuts by itself, and all behind it, and three times that long
 // after it began whatever a hand does with it. The quick reload shuts them all. Then the weapon is loaded.
 //
@@ -61,6 +68,15 @@ inline constexpr float kUnsure = 0.4f;       // the zone wider by this share whe
 inline constexpr float kUpLate = 0.45f;      // s after the magazine flew out, when the plan does not say (its shake is over)
 inline constexpr float kPartHand = 1200.0f;  // cm/s: faster is no hand
 inline constexpr float kMostSeconds = 10.0f; // of a plan's reload
+// Straight into the gun.
+inline constexpr float kInWay = 3.0f;        // cm of the palm's that shut a part so, at least
+inline constexpr float kGoesIn = 0.2f;       // a part of whose way less than this share goes into the gun only slides along it
+inline constexpr float kBarrel = 0.2f;       // m: the barrel's line over the weapon bone, about
+inline constexpr float kAtFace = 3.0f;       // cm: met further past its face than this, it is not pushed in
+inline constexpr float kAstray = 3.0f;       // cm a push may go sideways, and
+inline constexpr float kSlant = 2.0f;        // ... this much for each cm of it that goes in
+inline constexpr float kSlap = 80.0f;        // cm/s, straight in: met faster than this it is struck, and `kStays` of the way shuts it
+inline constexpr float kLean = 0.1f;         // s for the drawn hand to go from the one measure's place to the other's
 
 // ---- A part's way ------------------------------------------------------------------------------------------------------
 
@@ -75,8 +91,8 @@ struct Spot {
 class Way {
 public:
     Way() = default;
-    // `u`: the game's metres for one of the player's cm.
-    Way(const PartStep& s, float u, float zone) {
+    // `u`: the game's metres for one of the player's cm. `up`: 1, or -1 for the left arm's weapon, whose upper side is at -y.
+    Way(const PartStep& s, float u, float zone, float up = 1) {
         const float k = u > 1e-4f ? 1.0f / u : 1.0f;
         kind = s.kind == PartKind::None ? PartKind::Press : s.kind;
         const float sure = std::isfinite(s.touchSure) ? std::clamp(s.touchSure, 0.0f, 1.0f) : 0.0f;
@@ -90,6 +106,15 @@ public:
         tap = s.tap || (kind != PartKind::Turn && !straight) || !(length >= kTapWay) || length > 200;
         if (tap) length = std::clamp(std::isfinite(length) ? length : 0.0f, 0.0f, 200.0f);
         if (!straight && kind != PartKind::Turn) along = {0, -1, 0};
+        if (kind != PartKind::Press || tap) return;
+        // Down on a part that lies on top (up on one below), from a side toward the barrel's line.
+        const V3 lies{0, s.touch.y - kBarrel * up, s.touch.z};
+        in = std::fabs(lies.y) >= std::fabs(lies.z) ? V3{0, lies.y > 0 ? -1.0f : 1.0f, 0} : V3{0, -lies.y, -lies.z};
+        if (!vrik::Unit(&in)) return;
+        const float share = vrik::Dot(along, in);
+        sinks = share * length;
+        inward = std::max(kInWay, sinks);
+        into = share >= kGoesIn && share * inward < 0.97f * length;  // else its own way says as much already
     }
 
     // The place a hand meets the part at, this share of the way along.
@@ -120,6 +145,11 @@ public:
     float length = 0;
     float catches = 0;  // cm beside it
     V3 from, along{0, -1, 0};
+    // A press that is shut straight into the gun as well.
+    bool into = false;
+    V3 in{0, -1, 0};    // unit
+    float sinks = 0;    // cm the part itself goes that way
+    float inward = 0;   // cm of the palm's that way that are the whole of it
 
 private:
     // The arc of the touched place: the turn that brings the bone from open to shut, about the point that stands still in it.
@@ -199,11 +229,11 @@ public:
 
     void Forget() { *this = PartWork{}; }
 
-    // The weapon is empty, its magazine out.
-    void Begin(const WeaponPlan& p, float u, float zone) {
+    // The weapon is empty, its magazine out. `up`: as Way has it.
+    void Begin(const WeaponPlan& p, float u, float zone, float up = 1) {
         Forget();
         plan_ = p;
-        for (int k = 0; k < plan_.parts; ++k) way_[k] = Way(plan_.part[k], u, zone);
+        for (int k = 0; k < plan_.parts; ++k) way_[k] = Way(plan_.part[k], u, zone, up);
         phase_ = Phase::Out;
     }
     // The magazine is in. `slam`: perfectly so far; `bonus`: the rounds that brings.
@@ -220,6 +250,8 @@ public:
     struct Last {
         float stroke = 0, since = 0;
         int tries = 0;
+        bool straight = false;  // pushed straight into the gun, more than along its own way
+        bool slap = false;
     };
     const Last& last() const { return last_; }
 
@@ -230,7 +262,7 @@ public:
     }
     void LoseHand() {
         have_ = touch_ = false;
-        low_ = kFar;
+        low_ = lowIn_ = kFar;
     }
 
     // `since`: s since the magazine flew out.
@@ -266,19 +298,37 @@ public:
             if (touch_ || snaps_) return 1;
             return cm_ < w.catches ? kOverIt * (1.0f - std::max(cm_ - kPalm, 0.0f) / w.catches) : 0.0f;
         }
-        const Spot s = w.Of(hand_);
-        const float d = (1.0f - open_[at_]) * w.length, x = s.x + kPalm;
-        *to = hand_ + (s.on - hand_) * kOverIt;
-        if (touch_ || snaps_) {
-            *to = *to + s.along * (d - x);  // its palm on the part, however far the player's own has gone
-            return 1;
+        const Palm s = PalmAt(w, hand_);
+        const float depth = 1.0f - open_[at_], d = depth * w.length, dIn = depth * w.sinks;
+        const Spot on = w.Of(hand_);
+        const V3 rel = hand_ - w.At(depth), beside = rel - w.in * vrik::Dot(rel, w.in);
+        V3 own = hand_ + (on.on - hand_) * kOverIt, in = hand_ - beside * kOverIt;
+        const bool held = touch_ || snaps_;
+        if (held) {  // its palm on the part, however far the player's own has gone
+            own = own + on.along * (d - s.x);
+            in = in + w.in * (dIn - s.in);
         }
-        if (x > d || x < d - kReachOut || s.off > w.catches) return 0;
-        return 1.0f - (d - x) / kReachOut;
+        *to = w.into ? vrik::Lerp(own, in, lean_) : own;
+        if (held) return 1;
+        const bool last = w.into && s.in - dIn < s.x - d;  // which of the two it has yet to come to
+        const float before = last ? dIn - s.in : d - s.x;
+        if (before < 0 || before > kReachOut || (last ? s.offIn : s.off) > w.catches) return 0;
+        return 1.0f - before / kReachOut;
     }
 
 private:
     static constexpr float kFar = 1e6f;
+
+    // The palm at a press, cm from the open part's face: along the part's own way and beside that, straight in and beside that.
+    struct Palm {
+        float x = 0, off = 0, in = 0, offIn = 0;
+    };
+    static Palm PalmAt(const Way& w, V3 p) {
+        const Spot s = w.Of(p);
+        const V3 d = p - w.from;
+        const float in = vrik::Dot(d, w.in);
+        return {s.x + kPalm, s.off, in + kPalm, vrik::Len(d - w.in * in)};
+    }
 
     float UpAt(int k) const {
         const float at = plan_.part[k].openAt;
@@ -295,17 +345,17 @@ private:
     void Next() {
         since_ = wait_ = 0;
         sinceSaid_ = kFar;
-        touch_ = snaps_ = pulled_ = begun_ = false;
-        stroke_ = far_ = lost_ = 0;
+        touch_ = snaps_ = pulled_ = begun_ = straight_ = leads_ = slap_ = false;
+        stroke_ = far_ = lost_ = lean_ = 0;
         tries_ = 0;
-        low_ = kFar;
+        low_ = lowIn_ = kFar;
     }
 
     template <class Say>
     void Shut(bool byHand, const Config& c, Say&& say) {
         const float most = way_[at_].kind == PartKind::Pull ? 2 * kStroke : kStroke;
         struck_ = struck_ && byHand && tries_ == 0 && stroke_ <= most && since_ <= c.perfectParts;
-        last_ = {stroke_, since_, tries_};
+        last_ = {stroke_, since_, tries_, leads_, slap_};
         const int k = at_;
         open_[k] = 0;
         ++at_;
@@ -330,8 +380,36 @@ private:
     }
     void LetGo() {
         if (begun_) ++tries_;
-        touch_ = begun_ = false;
-        low_ = kFar;
+        touch_ = begun_ = slap_ = false;
+        low_ = lowIn_ = kFar;
+    }
+    // A palm meets the press at `at`: from here on both measures count, the second only at the face.
+    template <class Say>
+    void Meet(const Way& w, float depth, float x, float in, V3 at, bool slap, Say&& say) {
+        offset_ = x - depth * w.length;
+        offsetIn_ = in - depth * w.inward;
+        straight_ = w.into && in - depth * w.sinks <= kAtFace;
+        met_ = at;
+        slap_ = slap && (straight_ || !w.into);
+        Touch(say);
+    }
+    // How much of the way the palm has pushed it, the larger of both measures.
+    float Pushed(const Way& w, float depth, const Palm& s) {
+        float own = (s.x - offset_) / std::max(w.length, 1e-3f);
+        leads_ = false;
+        if (!w.into) return own;
+        const V3 gone = hand_ - met_;
+        const auto astray = [&](V3 way, float room, float slant) {
+            const float by = vrik::Dot(gone, way);
+            return vrik::Len(gone - way * by) > room + slant * std::max(by, 0.0f);
+        };
+        // Met further down the gun: only a push along its own way, not a hand that drops past it.
+        if (!straight_) return astray(w.along, 1.0f, 1.2f) ? std::min(own, depth) : own;
+        own = std::min(own, s.in / w.sinks);  // never lower than the palm that slides over it
+        float in = (s.in - offsetIn_) / w.inward;
+        if (astray(w.in, kAstray, kSlant)) in = std::min(in, depth);
+        leads_ = in > own;
+        return std::max(own, in);
     }
 
     // Reads the hand; false: it is not there this step (a part under it stays as it is for a moment).
@@ -340,7 +418,7 @@ private:
         *was = hand_;
         if (!in.seen || !vrik::Finite(in.at)) {
             have_ = false;
-            low_ = kFar;
+            low_ = lowIn_ = kFar;
             lost_ += dt;
             if (touch_ && lost_ > kPartLost) LetGo();
             return false;
@@ -370,38 +448,41 @@ private:
                 snaps_ = true;
             }
         } else if (here && !snaps_) {
-            const Spot s = w.Of(hand_);
-            const float x = s.x + kPalm, d = depth * w.length;
+            const Palm s = PalmAt(w, hand_);
+            const float d = depth * w.length, dIn = depth * w.sinks;
+            const bool there = s.x >= d && (!w.into || s.in >= dIn);
             if (!touch_ && had && dt > 0) {
-                const Spot b = w.Of(was);
-                const float bx = b.x + kPalm;
-                if (bx < d && x >= d) {  // through its face: where it was then counts, however fast it goes on
-                    const float f = (d - bx) / std::max(x - bx, 1e-4f);
-                    if (b.off + (s.off - b.off) * f <= w.catches) {
-                        offset_ = 0;
-                        Touch(say);
-                    }
-                } else if (s.off <= w.catches && x >= d && x <= d + kDeep + w.length) {
-                    if (low_ >= kFar || x < low_) low_ = x;
-                    if (low_ <= d + kDeep && x - low_ >= kMeant) {
-                        offset_ = low_ - d;
-                        Touch(say);
-                    }
+                const Palm b = PalmAt(w, was);
+                const bool own = b.x < d, in = w.into && b.in < dIn;
+                if (there && (own || in)) {  // through its face: where it was then counts, however fast it goes on
+                    const float f = own ? (d - b.x) / std::max(s.x - b.x, 1e-4f) : 0.0f, fIn = in ? (dIn - b.in) / std::max(s.in - b.in, 1e-4f) : 0.0f;
+                    const float at = std::max(f, fIn);
+                    const auto then = [at](float from, float to) { return from + (to - from) * at; };
+                    if ((fIn > f ? then(b.offIn, s.offIn) : then(b.off, s.off)) <= w.catches)
+                        Meet(w, depth, then(b.x, s.x), then(b.in, s.in), vrik::Lerp(was, hand_, at), (w.into ? s.in - b.in : s.x - b.x) > kSlap * dt, say);
+                } else if (there && s.off <= w.catches && s.x <= d + kDeep + w.length) {
+                    low_ = std::min(low_, s.x);
+                    lowIn_ = std::min(lowIn_, s.in);
+                    if (low_ <= d + kDeep && s.x - low_ >= kMeant) Meet(w, depth, low_, s.in, hand_, false, say);
+                    else if (w.into && lowIn_ <= dIn + kAtFace && s.in - lowIn_ >= kMeant) Meet(w, depth, s.x, s.in, hand_, false, say);
                 } else {
-                    low_ = kFar;
+                    low_ = lowIn_ = kFar;
                 }
             }
             if (touch_) {
-                const float pushed = (x - offset_) / std::max(w.length, 1e-3f);
+                const float pushed = Pushed(w, depth, s);
                 if (pushed > depth) depth = std::min(pushed, 1.0f);
                 else if (depth < kStays) depth = std::max({pushed, 0.0f, depth - dt / kSpring});
                 open_[at_] = 1.0f - depth;
                 stroke_ = depth > kGoneBegun ? stroke_ + dt : 0.0f;
                 if (begun_ && depth < 0.5f * kGoneBegun) ++tries_, begun_ = false;  // up again, the hand still on it
                 begun_ = begun_ || depth > kGoneBegun;
-                if (depth >= kSnaps) snaps_ = true;
-                else if (s.off > w.catches + kBeside || x - offset_ < depth * w.length - kLoose) LetGo();
+                const bool back = s.x - offset_ < depth * w.length - kLoose && (!straight_ || s.in - offsetIn_ < depth * w.inward - kLoose);
+                if (depth >= (slap_ ? kStays : kSnaps)) snaps_ = true;
+                else if (back || (straight_ ? std::min(s.off, s.offIn) : s.off) > w.catches + kBeside) LetGo();
             }
+            const bool in = w.into && (touch_ || snaps_ ? leads_ : s.in - dIn < s.x - d);
+            lean_ = std::clamp(lean_ + (in ? dt : -dt) / kLean, 0.0f, 1.0f);
         }
         if (!snaps_) return;
         open_[at_] = std::max(0.0f, open_[at_] - dt / kLock);
@@ -455,6 +536,13 @@ private:
     bool pulled_ = false;  // a Pull: it was all the way out
     float offset_ = 0;     // cm: the hand's place on the way over the part's own when they met
     float low_ = kFar;     // the least far along a hand inside the zone has been
+    // ... and the same straight into the gun.
+    float offsetIn_ = 0, lowIn_ = kFar;
+    bool straight_ = false;  // they met at its face: that measure counts
+    bool leads_ = false;     // ... and is the larger one
+    bool slap_ = false;      // struck
+    V3 met_;                 // where the hand was then
+    float lean_ = 0;         // the drawn hand: 0 on the part's own way, 1 straight over it
     float far_ = 0;        // a tap: the farthest the hand has been
     float stroke_ = 0;     // s it takes
     int tries_ = 0;        // times it was begun and let go, or let up again
