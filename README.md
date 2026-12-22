@@ -123,6 +123,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **One director for the view (untested in the headset):** you are in the cockpit in stereo while you have control; a scene, a
+  movie, a load or the wreck goes to the big screen, and the cockpit is back at once when control is, without walking three
+  metres first. Arms, aim, sword and reloads let go with it. Off without `rubiconvr_director.txt`; `watch` in it only
+  writes down what it would do ([docs/DIRECTOR.md](docs/DIRECTOR.md), [docs/MISSION-TEST.md](docs/MISSION-TEST.md)) (#?).
 - 🧪 **Reloads by hand, the second round (untested in the headset):** a magazine only once the old one is out, from either hip.
   Quick: the empty gun itself to a hip, grip and thumbrest together, and it is loaded. By hand: take a magazine and slam it in,
   and a perfect reload rings, kicks in both hands and brings a few extra rounds out of the reserve (35 of 30; into the game only

@@ -9,6 +9,7 @@
 //   that shows nothing new for 2 s hangs or loads.
 // - Otherwise (a menu, a loading screen, the end of a sortie): the source's own time, 300 ms, as before.
 // - Paused with the game's menu on a panel of its own: for as long as the pause.
+// - The director gave the view to the game (docs/DIRECTOR.md: a scene, a movie, a load): not at all.
 // Then the flat screen, until kPairs new pairs came close together: one stray pair does not bring the eyes back for a
 // moment only.
 #include <cstdint>
@@ -22,7 +23,7 @@ public:
     static constexpr int kPairs = 3;              // new pairs before the eyes are back ...
     static constexpr uint32_t kTogetherMs = 250;  // ... each this soon after the one before
 
-    enum class Flat { No, NoPair, NotInPlay, TooOld, Settling, kCount };
+    enum class Flat { No, NoPair, NotInPlay, TooOld, Settling, Theater, kCount };
     static const char* Name(Flat f) {
         switch (f) {
             case Flat::No: return "stereo";
@@ -30,6 +31,7 @@ public:
             case Flat::NotInPlay: return "not in play";
             case Flat::TooOld: return "the last pair too old";
             case Flat::Settling: return "waiting for steady pairs";
+            case Flat::Theater: return "the game has the view";
             case Flat::kCount: break;
         }
         return "?";
@@ -41,6 +43,7 @@ public:
         bool havePair = false;     // one was shown before (or now)
         bool paused = false;       // the game draws no scene: its pause menu
         bool panel = false;        // ... and that menu is on a panel of its own
+        bool theater = false;      // the director: the game has the view, no old pair of ours
         bool everCamera = false;   // the game has drawn from our camera
         uint64_t cameraLostMs = 0; // since its first frame without; 0: its newest frame has it
         uint32_t staleMs = 0;      // the source's own time (0: its pairs never go stale: the test pattern)
@@ -56,6 +59,10 @@ public:
         }
         if (!in.havePair) return Say(Flat::NoPair);
         age_ = in.nowMs - lastPair_;
+        if (in.theater) {
+            together_ = 0;  // back only with pairs drawn after it
+            return Say(Flat::Theater);
+        }
         if (!in.staleMs) return Say(Flat::No);
         const bool play = in.playMs && !in.paused && in.everCamera && in.cameraLostMs <= kGraceMs;
         const uint32_t most = play && in.playMs > in.staleMs ? in.playMs : in.staleMs;

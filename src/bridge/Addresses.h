@@ -51,7 +51,7 @@ enum class Addr : uint8_t {
     WorldChrManVtable,
     PlayerInsVtable,
     CSMenuMan,          // [guess] CSMenuMan's instance pointer (.data)
-    CSRemo,             // [guess] the cutscene manager's instance pointer (.data)
+    CSRemo,             // the cutscene manager's instance pointer (.data)
     CSRemoManSteps,     // CSRemoMan's step table (.data)
     HkaSkeletonVtable,  // Havok's hkaSkeleton (RTTI)
     ChrCamVtable,       // the player's camera rig, ChrCam (AC-PLACE-CAMRIG.md 1)
@@ -70,6 +70,11 @@ enum class Addr : uint8_t {
     SfxTraceVtable,     // a trail, CSFD4TraceSfxIns
     LocMatrixVtable,    // what an effect hangs on: a plain matrix, and a character's
     LocChrMatrixVtable,
+    CSRemoVtable,       // the scene manager CSRemo points at (CUTSCENES.md 2.2)
+    CSRemoManVtable,    // ... and what it holds: whether a scene plays
+    CSMovie,            // the movies' instance pointer (.data) (CUTSCENES.md 3.2)
+    CSMovieVtable,
+    CSMovieInsVtable,   // one movie
     Count
 };
 inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
@@ -109,6 +114,11 @@ inline constexpr uint32_t kSfxSingleVtable = 0x3B10358;
 inline constexpr uint32_t kSfxTraceVtable = 0x3B106D8;
 inline constexpr uint32_t kLocMatrixVtable = 0x3A78D00;
 inline constexpr uint32_t kLocChrMatrixVtable = 0x382D908;
+inline constexpr uint32_t kCSRemoVtable = 0x3A38FE0;
+inline constexpr uint32_t kCSRemoManVtable = 0x3A3E818;
+inline constexpr uint32_t kCSMovie = 0x4F2ECF8;
+inline constexpr uint32_t kCSMovieVtable = 0x3B4A188;
+inline constexpr uint32_t kCSMovieInsVtable = 0x3B4B438;
 }  // namespace rva1900
 
 // A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast

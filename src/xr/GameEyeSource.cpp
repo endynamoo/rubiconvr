@@ -12,6 +12,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "director/DirectorLive.h"
 #include "nstereo/CamGuard.h"
 #include "pace/PaceMath.h"
 #include "render/FramePace.h"
@@ -328,7 +329,8 @@ bool CameraLostMs(uint64_t* ms) {
 void SetPlayHoldMs(uint32_t ms) { g_playHoldMs.store(ms, std::memory_order_relaxed); }
 uint32_t PlayHoldMs() { return g_playHoldMs.load(std::memory_order_relaxed); }
 void NoteSceneStill() { g_stillMs.store(GetTickCount64(), std::memory_order_relaxed); }
-bool SceneStill() {
+bool SceneStill() { return SceneStillNoted() || director::Paused(); }
+bool SceneStillNoted() {
     const uint64_t at = g_stillMs.load(std::memory_order_relaxed);
     return at && GetTickCount64() - at < 250;
 }
