@@ -42,8 +42,9 @@ in the `pace:` line). By this calculation the hand's age when it lit up was, sec
   does so shows in the traces, where the number of frames ahead changed while a hand or the head moved (49 samples, noisy): each ms
   more asked for moved the pose on by 0.86 ms of its way (correlation 0.88).
 - **One frame more while the arms are written `at pose`** (`late auto`). Such an answer is drawn on the game's next frame, not on the
-  camera it was solved for: VRIK-V1-BUILD.md 12.8 says so, and in run70's picture the drawn gun was 6 to 15 ms older than the head
-  pose of the same picture (good to 4 or 5 ms). The palettes' writer puts each answer on its own frame: nothing added there.
+  camera it was solved for, by VRIK-V1-BUILD.md 12.8 and the code. **Not measured:** run70's picture cannot tell 0 from 8 ms (a first
+  number, 6 to 15 ms, was withdrawn: the points it came from had been chosen with a lag assumed). `late auto` against `late off` in
+  the headset decides. The palettes' writer puts each answer on its own frame: nothing added there.
   Before this, the hand was that much later than the table above says.
 - **Less while braking**: the lead shrinks with the hand's speed against 25 ms before, place and turn each for itself.
 - **Grip and aim get one lead**: the aim is moved as the grip was.
