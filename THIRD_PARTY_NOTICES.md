@@ -19,6 +19,15 @@ is loaded at run time from beside the mod and will be bundled in the release zip
 safetyhook is vendored as Genkō: Fallen Tsushima has it (commit 088f0ed6b), with Genkō's two
 patches in `safetyhook.cpp` (each marked "TsushimaVR patch"); see `externals/safetyhook/PROVENANCE.md`.
 
+## Sound recordings
+
+The reload sounds planned for the alpha are layered from recordings in the
+[Sonniss GDC 2026 Game Audio Bundle](https://sonniss.com/gameaudiogdc/), by 344 Audio, Sonic Bat, SoundBits,
+InMotionAudio and Epic Stock Media, under the
+[GDC Game Audio bundle licence](https://sonniss.com/gdc-bundle-license/). They will be packed inside the release
+zip. The recordings are not in this repository and are not covered by its MIT licence: neither the originals nor
+the edited sounds may be passed on as sound files, or used to train or develop AI.
+
 ## Carried over from Genkō: Fallen Tsushima
 
 Code from [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr) (MIT, the same author) is
