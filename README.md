@@ -109,6 +109,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   weapon, a trail when you swing it and a flash when it comes on, in both eyes, each with the blade of its own frame.
   `colour`, `core`, `glow`, `width`, `trail` and more in `rubiconvr_blade.txt`; `test` shows one without a weapon
   ([docs/BLADE.md](docs/BLADE.md)) (#?).
+- 🧪 **The sound and feel of the holsters and the energy blade (untested in the headset):** a servo, a magnet and a clunk that
+  rings out in the hip; an electric crack and a roar, a deep hum that rises and tears with your swing and bends past your
+  head, a hissing cut. All computed by the mod, no recordings, each heard at its hand or hip as you turn, and both hands
+  feel it. Under 15 % energy the hum stutters. `sound`, `volume` and `haptics` in `rubiconvr_holsters.txt` and
+  `rubiconvr_blade.txt` ([docs/BLADE.md](docs/BLADE.md), [docs/HOLSTERS.md](docs/HOLSTERS.md)) (#?).
 - 🧪 **Manual reloads: the hands (untested in the headset):** a thumb on the thumbrest at either hip takes a magazine, even
   while that hand holds and fires a gun; near the other arm's weapon a magnet turns it onto the magazine well's line, draws
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept

@@ -1,6 +1,7 @@
 #pragma once
 // The reload sounds' player without Windows (reload/ReloadSound.cpp is the rest): the settings word, the asks'
-// ring between the game's thread and the player's, which take is played, and the mixer. Pure: reload_sound_selftest.
+// ring between the game's thread and the player's, which take is played, and its voices in the mod's mixer
+// (sound/Mixer.h). Pure: reload_sound_selftest.
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -12,6 +13,7 @@
 
 #include "reload/ReloadFeel.h"
 #include "reload/ReloadSynth.h"
+#include "sound/Mixer.h"
 
 namespace rv::reload {
 
@@ -131,33 +133,12 @@ static_assert(static_cast<int>(Event::Count) <= 16 && kWeights <= 4);
 
 // ---- Which take ------------------------------------------------------------------------------------------------------
 
-// Never the take just played, and each a little faster or slower: no two the same.
-class Takes {
+class Takes : public sound::TakesOf<kEvents, synth::kTakes> {
 public:
-    int Next(Event e) {
-        uint8_t& last = last_[static_cast<int>(e)];
-        const int step = noise_.Next() < 0 ? 1 : 2;
-        last = static_cast<uint8_t>((last + step) % synth::kTakes);
-        return last;
-    }
-    float Rate() { return 1.0f + 0.02f * static_cast<float>(noise_.Next()); }
-
-private:
-    uint8_t last_[kEvents] = {};
-    synth::Noise noise_;
+    int Next(Event e) { return TakesOf::Next(static_cast<int>(e)); }
 };
-static_assert(synth::kTakes == 3);
 
 // ---- The mixer ----------------------------------------------------------------------------------------------------------
-
-struct Gains {
-    float left, right;
-};
-// The hand's side, never the far ear alone: a voice in one ear only is unpleasant in a headset.
-inline Gains PanOf(Arm side) {
-    constexpr float kNear = 0.94f, kFar = 0.34f;  // equal power, 9 dB between the ears
-    return side == Arm::Left ? Gains{kNear, kFar} : Gains{kFar, kNear};
-}
 
 // What a new event cuts short: the magnet's hum, once it let go or the magazine is in.
 inline bool Ends(Event next, Event playing) {
@@ -173,66 +154,29 @@ inline float Soft(float x) {
     return x < 0 ? -y : y;
 }
 
-// The player's thread only. No allocation: the sounds are the player's own buffers and outlive it.
+// The reload's voices in the mod's mixer (sound/Mixer.h): two places, the hands, and one volume. The player's thread
+// only. No allocation: the sounds are the player's own buffers and outlive it.
 class Mixer {
 public:
-    static constexpr int kVoices = 12, kHeard = 8;  // the rest are fading out
+    Mixer() {
+        for (int side = 0; side < 2; ++side) voices_.Move(side, sound::SideEars(side));
+    }
+    // Where a hand is heard now: its side, until this is called.
+    void Move(Arm side, const sound::Ears& e) { voices_.Move(static_cast<int>(side), e); }
 
     void Play(const std::vector<float>& pcm, Event e, Arm side, float rate) {
         if (pcm.size() < 2) return;
-        int heard = 0;
-        Voice* oldest = nullptr;
-        for (Voice& v : voice_) {
-            if (!v.pcm) continue;
-            if (Ends(e, v.event)) v.FadeOver(0.045f);
-            if (v.fadeStep > 0) continue;
-            ++heard;
-            if (!oldest || v.order < oldest->order) oldest = &v;
-        }
-        if (heard >= kHeard) oldest->FadeOver(0.006f);
-        Voice* spare = &voice_[0];
-        for (Voice& v : voice_) {
-            if (!v.pcm) {
-                spare = &v;
-                break;
-            }
-            if (v.fade < spare->fade) spare = &v;  // none free: the quietest
-        }
-        *spare = Voice{&pcm, 0.0, rate, PanOf(side), 1.0f, 0.0f, ++order_, e};
+        if (Ends(e, Event::MagnetOn)) voices_.Fade(static_cast<int>(Event::MagnetOn), 0.045f);
+        voices_.Play(pcm, static_cast<int>(side), static_cast<int>(e), rate);
     }
 
-    bool Busy() const {
-        for (const Voice& v : voice_) {
-            if (v.pcm) return true;
-        }
-        return false;
-    }
-
-    void Clear() {
-        for (Voice& v : voice_) v = Voice{};
-    }
+    bool Busy() const { return voices_.Busy(); }
+    void Clear() { voices_.Clear(); }
 
     // `frames` stereo frames into `out` (written over).
     void Render(float* out, int frames, float volume) {
         std::fill(out, out + 2 * static_cast<size_t>(frames), 0.0f);
-        for (Voice& v : voice_) {
-            if (!v.pcm) continue;
-            const std::vector<float>& s = *v.pcm;
-            const double last = static_cast<double>(s.size() - 1);
-            for (int i = 0; i < frames; ++i) {
-                if (v.at >= last || v.fade <= 0) {
-                    v = Voice{};
-                    break;
-                }
-                const size_t k = static_cast<size_t>(v.at);
-                const float x = static_cast<float>(v.at - static_cast<double>(k));
-                const float y = (s[k] + (s[k + 1] - s[k]) * x) * v.fade;
-                out[2 * i] += y * v.gain.left;
-                out[2 * i + 1] += y * v.gain.right;
-                v.at += v.rate;
-                v.fade -= v.fadeStep;
-            }
-        }
+        voices_.Render(out, frames);
         if (volume_ < 0) volume_ = volume;
         for (int i = 0; i < frames; ++i) {
             volume_ += (volume - volume_) * 0.002f;  // a changed volume glides (10 ms)
@@ -242,17 +186,7 @@ public:
     }
 
 private:
-    struct Voice {
-        const std::vector<float>* pcm = nullptr;
-        double at = 0, rate = 1;
-        Gains gain{0, 0};
-        float fade = 1, fadeStep = 0;
-        uint64_t order = 0;
-        Event event = Event::None;
-        void FadeOver(float seconds) { fadeStep = std::max(fadeStep, 1.0f / (seconds * synth::kRate)); }
-    };
-    Voice voice_[kVoices];
-    uint64_t order_ = 0;
+    sound::Mixer voices_{8};
     float volume_ = -1;
 };
 

@@ -10,6 +10,7 @@
 #include "blade/BladeEnergy.h"
 #include "blade/Blade.h"
 #include "blade/BladeHits.h"
+#include "blade/BladeSound.h"
 #include "body/AcEyes.h"
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
@@ -18,6 +19,7 @@
 #include "body/Vrik.h"
 #include "blade/BladeDraw.h"
 #include "bridge/Bridge.h"
+#include "carry/CarrySound.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
 #include "input/InputHooks.h"
@@ -37,6 +39,7 @@
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
 #include "roomscale/RoomScaleLive.h"
+#include "sound/Player.h"
 #include "ui/UiHooks.h"
 #include "ui/UiSplit.h"
 #include "xr/XrScreen.h"
@@ -160,6 +163,7 @@ DWORD WINAPI MainThread(LPVOID) {
         parts.energy = &rv::blade::TakeEnergy;
         parts.cost = &rv::blade::SetEnergyCost;
         parts.hits = [](const rv::blade::Blade& b) { return rv::blade::hits::Give(b.arm, b); };
+        parts.event = &rv::bladesound::Tell;
         rv::blade::Use(parts);
         rv::blade::Start();
         // In both eyes (blade/BladeDraw.h); the word `test` in the same file draws one without a melee weapon.
@@ -199,6 +203,11 @@ DWORD WINAPI MainThread(LPVOID) {
     // Manual reloads' sounds (reload/ReloadSound.h, docs/RELOAD.md): only while rubiconvr_reload.txt is next to the
     // game's exe. A thread of ours and Windows' sound output; nothing of the game's.
     rv::reloadsound::Start();
+    // The holsters' and the energy blade's (carry/CarrySound.h, blade/BladeSound.h), in the same stream: only while
+    // rubiconvr_holsters.txt or rubiconvr_blade.txt is there. First what the player asks of the headset.
+    rv::sound::ConnectHeadset();
+    rv::carrysound::Start();
+    rv::bladesound::Start();
     // Background focus: while the headset shows the game, clicking the desktop does not pause it
     // (platform/BackgroundFocus.h; user32 hooks and a subclass of the game's window, in-process).
     // rubiconvr_focus.txt `off` turns it off; on without the file.

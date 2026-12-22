@@ -370,3 +370,81 @@ In `rubiconvr_blade.txt`, beside the other parts' words; each part passes over t
 3. `test swing`: the slashes leave a trail that is gone at once; every 8 s it goes in and comes out with a flash.
 4. Without `test`, with the hand's part: lit, does it start on the weapon? Boost and turn hard: it must not leave the weapon.
    If it runs ahead or behind: `lag 1`, then `lag -1`.
+
+## Sound and feel
+
+Status: built 2026-12-22, self-tests pass, **untested in the headset** (🧪), and nobody has listened to it in the game yet.
+Code: `src/blade/BladeSynth.h` (the single sounds), `BladeVoice.h` (the hum), `BladeWatch.h` (what happened), `BladeFeel.h`
+(vibrations), `BladeSource.h` and `BladeSound.cpp` (the part as the player runs it); `src/sound/` (the player, shared).
+Self-tests: `carry_sound_selftest`, `sound_player_selftest`. To listen without the game:
+`carry_sound_selftest --preview <folder>` writes 38 WAV files and a page with players (not in the repository).
+
+### What is heard
+
+Everything is computed, no recording, nothing of the game's. The single sounds are made at the start, three takes each.
+
+| When | What it is |
+|---|---|
+| it lights (`on`) | a hard electric crack into a rising roar, 1.3 s; the hum climbs with `lit` underneath |
+| it is lit | the hum: two voices a hair apart that beat, a fifth and an octave over them; 62 Hz at rest |
+| it swings (`swing`, `tipSpeed`) | the hum opens and rises to about 110 Hz, and noise tears over it, by speed, either way; 11 to 12 dB louder than at rest |
+| a stroke counts (`swings`) | the air torn open, once |
+| it hits (`hits`) | a thump, a hissing cut, sparks; louder and deeper the harder the swing. Several hits between two looks are one |
+| it is held in something | hits one after another with hardly a swing: a frying burn, not a cut each time |
+| under 15 % energy | the hum drops out for moments, more often the less there is |
+| it goes out | the roar falls with a fizz; lower when the energy ran out; nothing when it was a menu |
+| no energy to light it | a dry click |
+
+**No seam.** The hum is not a loop: its oscillators run on while the blade is lit, so there is no loop point to click. Every
+value that comes in glides to the samples over about 10 ms.
+
+**Where.** The hand's sounds are at the hand, the hum, the swing and the hit on the beam: the controller's ray, as long as the
+beam is out, heard where it is nearest to the head. Coming nearer bends it up, going away down, an eighth at most. All of
+it in the player's own metres: how fast the AC flies does not matter. Without a tracked hand: at the hand's side.
+
+**Stale.** A Blade older than 0.25 s, a menu, a pause, the garage: silent within 30 ms, and what is counted meanwhile is
+not played afterwards.
+
+### What the hand feels
+
+`BladeFeel.h`: lighting, a hit (a full kick of 95 ms, then less), going out and the refusal have patterns timed with their
+sounds. While it is lit a light hum runs in the hand (0.055 of full at rest, up to about 0.35 in a full swing, more while it
+burns). A new vibration ends the one running in a hand, so the hum waits while a pattern has it, a reload's too.
+
+### The words
+
+In `rubiconvr_blade.txt`, read once a second; without the file there is no sound of the blade:
+
+| Word | |
+|---|---|
+| `sound on` / `off` | on with the file; off leaves the vibrations |
+| `volume 0..2` | all of it (1) |
+| `volume_hum`, `volume_swing`, `volume_hit`, `volume_power` | 0..2 each (1); power: lighting, going out, the click |
+| `haptics 0..2` | the vibrations (1) |
+
+### The one stream
+
+`src/sound/Player.cpp` has one thread and one WASAPI stream (shared mode, 48 kHz, 20 ms) for every sound of the mod. The
+reload, the holsters and the blade are its sources: each reads its own file, makes its sounds (one at a time, at the lowest
+priority, never while something plays) and adds its samples; a limiter that looks 1.5 ms ahead keeps the sum under -3 dBFS.
+It asks `carry::Latest` and `blade::Latest` a hundred times a second; nothing is called from the game's threads. Silent for
+0.4 s, the stream stops. The stream belongs to the game's session in Windows' volume mixer, so the game's mute mutes it
+too; the log says so (`sound: MUTED`) and nothing changes the mixer.
+
+### For the main session
+
+- `Parts::event` of `blade/Blade.h` should be, or call, `bladesound::Tell`: only its NoPower is used. The Blade itself does not
+  show a second refusal in a row, so without it only the first one clicks.
+- Everything else joins itself: the sources include `blade/Blade.h`, `carry/Carry.h` and `xr/HandTouch.h` when they are there.
+
+### The live test
+
+1. `rubiconvr_blade.txt` in place. The log: `blade sound: on, volume 1.00 ...`, `blade sound: its 15 sounds are made`, `sound:
+   the default output is open`. If `sound: MUTED` follows, unmute the game in Windows' volume mixer.
+2. Light it: the crack, the roar, then the hum at that hand; the log: `blade sound: the first one plays`. Turn the head: the
+   hum stays with the hand.
+3. Hold it still for half a minute. Is the hum tiring, or lost under the game? `volume_hum`.
+4. Swing slowly, then hard, both ways, and once past the face.
+5. Cut something; hold the blade in it.
+6. Let the energy run down: it stutters, goes out; light it at once: a click.
+7. Open the menu with it lit: silent. Back: the hum, no lighting sound.
