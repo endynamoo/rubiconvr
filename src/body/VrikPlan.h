@@ -24,6 +24,7 @@
 //   arm_length <0.8..1.5>    the AC's upper arm and forearm this many times as long
 //   arm_stretch <0..0.5>     how much longer still they may grow toward a hand out of reach (0.1: a tenth)
 //   yaw view|mech, yaw_offset <deg>, flip_x on|off
+//   upper still|game         still: the chest upright and the shoulders at rest on it, nothing of the game's animation (needs torso on)
 //   torso on|off, torso_limit <deg>, torso_smooth <seconds>, torso_slack <deg>    the chest under the head
 //   aim on|off               each gun's barrel along its controller's aim ray (off: the hand as the grip is held)
 //   aim_offset [left|right] <pitch up> <yaw right> <roll clockwise>   degrees on top of the controller's ray
@@ -107,6 +108,10 @@ struct Config {
     int hinge = 0;  // 0 auto (the skeleton's: +y of the upper arm [live, run51]), +-1 x, +-2 y, +-3 z of its frame
     ArmLimits limits;
     bool torso = true;            // the chest turns under the head
+    // The owner, run74: "we need to remove any influence to the top half for now so VRIK can completely control it first". So the
+    // chest stands upright and the shoulders rest on it, whatever the game's animation does with them. `upper game`: as it was,
+    // the game's lean and the shoulders' own movement in it.
+    bool upperStill = true;
     float torsoLimitDeg = 180;    // from the body's front; all the way round: walking backwards the top half looks ahead (run 66)
     float torsoSmooth = 0.15f;    // seconds
     float torsoSlackDeg = 20;     // the head turns this far before the chest follows at once
@@ -292,6 +297,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
                 error("limit takes the elbow's least and most angle (1..179, least first) and the shoulder cone (10..180)");
             }
         } else if (key == "torso") onOff(&c.torso);
+        else if (key == "upper" && w.size() == 2 && (w[1] == "still" || w[1] == "game")) c.upperStill = w[1] == "still";
+        else if (key == "upper") error("upper takes still or game");
         else if (key == "torso_limit") ranged(&c.torsoLimitDeg, 0.0f, 180.0f);
         else if (key == "torso_smooth") ranged(&c.torsoSmooth, 0.0f, 2.0f);
         else if (key == "torso_slack") ranged(&c.torsoSlackDeg, 0.0f, 90.0f);
@@ -366,10 +373,10 @@ inline ConfigParse ParseConfig(std::string_view text) {
                       c.write ? HookText(c.at) : "none (not written)", SpaceWord(c.space));
         r.notes = s;
     } else if (c.arms) {
-        char scale[32], torso[96];
+        char scale[32], torso[128];
         std::snprintf(scale, sizeof(scale), "%g", c.scale);
-        std::snprintf(torso, sizeof(torso), "on (limit %g deg, smooth %g s, slack %g deg)", c.torsoLimitDeg, c.torsoSmooth,
-                      c.torsoSlackDeg);
+        std::snprintf(torso, sizeof(torso), "on (limit %g deg, smooth %g s, slack %g deg, %s)", c.torsoLimitDeg, c.torsoSmooth,
+                      c.torsoSlackDeg, c.upperStill ? "upright, shoulders still" : "the game's lean");
         std::snprintf(s, sizeof(s),
                       "%sarms on (%s%s%s), written at %s into %s; torso %s; scale %s (human arm %g m, the AC's x%g, stretching %g), origin %s (the eye: %s), yaw %s %+g deg%s, "
                       "wrist %s, offset %g %g %g deg, elbow out %g down %g back %g, hinge %d, limits elbow %g..%g shoulder %g deg, "

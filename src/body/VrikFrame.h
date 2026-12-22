@@ -45,6 +45,7 @@ struct BodyRig {
     int spine = -1;                          // the bone the chest turns at, with everything above it (-1: none)
     int chest = -1;                          // the bone that carries the shoulders (Spine1)
     std::vector<int> armTree[2], torsoTree;  // parents before children
+    std::vector<int> carriers;               // what turns the shoulders: the bones from the chest's turn to both upper arms, without either
     std::vector<int> jointTree[2];           // from the shoulder joint on (the arm with what it hangs from)
     V3 palm[2];                              // the grip of the gun in the hand bone's frame: where the player's hand is
     V3 fingersOwn[2], acrossOwn[2];          // the hand's own directions in that frame (HandAxes)
@@ -112,6 +113,9 @@ inline BodyRig MakeBodyRig(const std::vector<std::string>& names, const std::vec
         r.torsoTree = tree(r.spine);
         const int c = FindBone(names, "Spine1");
         r.chest = c >= 0 && IsUnder(parents, c, r.spine) ? c : r.spine;
+        for (int i : r.torsoTree)
+            if (i != r.spine && ((i != r.arm[0].upper && IsUnder(parents, r.arm[0].upper, i)) || (i != r.arm[1].upper && IsUnder(parents, r.arm[1].upper, i))))
+                r.carriers.push_back(i);
     }
     r.need.assign(static_cast<size_t>(n), 0);
     auto line = [&](int from) {
@@ -433,6 +437,7 @@ struct SolveReport {
     bool eyeCamera = false;  // the hands are measured from the camera's own eye
     V3 eye, eyeBone;         // the origin in use, and what `eye bone` makes of it: model space, before the head's movement
     float leanDeg = 0;   // the chest's lean after the hands
+    float gameLeanDeg = 0;  // the game's own lean of it, which `upper still` leaves out
     const char* why = "";
 };
 
@@ -505,8 +510,8 @@ public:
         // Where each hand should be: before the chest, which leans after them.
         for (int side = 0; side < 2; ++side) Goal(rig, c, in, side, good, dt);
 
-        // The chest. Its yaw is given outright (the player's shoulders do not swing with the AC's walk); its lean
-        // stays the game's.
+        // The chest. Its yaw is given outright (the player's shoulders do not swing with the AC's walk); its lean is none
+        // (`upper still`), or stays the game's.
         const bool wantTorso = c.torso && rig.spine >= 0;
         const float tf = torsoFade_.Step(wantTorso && good, in.now, dt);
         const float bodyFront = WrapPi(rig.frontYaw - yaw_);
@@ -517,7 +522,15 @@ public:
             const float twist = torso_.Step(headYaw_, bodyFront, dt, {c.torsoLimitDeg * kRad, c.torsoSmooth, c.torsoSlackDeg * kRad});
             rep->twistDeg = twist / kRad;
             rep->wantDeg = torso_.want / kRad;
-            const Quat game = local_[rig.spine].q;
+            Quat game = local_[rig.spine].q;
+            rep->gameLeanDeg = AngleBetween(Rot(QMul(m[rig.spine].q, QConj(rig.restModel[rig.spine].q)), {0, 1, 0}), {0, 1, 0}) / kRad;
+            if (c.upperStill) {
+                // Upright as at rest, whatever the bones under it do (the hips still carry it: its place is theirs). The bones keep
+                // their lengths, which are this AC's parts'.
+                haveTilt_ = false;
+                game = Nlerp(game, InParent(rig, m, rig.spine, rig.restModel[rig.spine].q), tf);
+                for (int b : rig.carriers) local_[b].q = Nlerp(local_[b].q, rig.restLocal[b].q, tf);
+            }
             tilt_ = haveTilt_ ? Nlerp(tilt_, game, 1.0f - std::exp(-dt / kTiltSeconds)) : game;
             haveTilt_ = true;
             local_[rig.spine].q = Nlerp(game, tilt_, tf);

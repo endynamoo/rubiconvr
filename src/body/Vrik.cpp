@@ -1229,7 +1229,7 @@ void Second() {
                              a.solved.ok ? "" : ", kept from the last solve");
                 }
             }
-            s += Fmt(" the chest leans %.1f deg after them |", st.body.leanDeg);
+            s += Fmt(" the chest leans %.1f deg after them, the game would lean it %.1f (%s) |", st.body.leanDeg, st.body.gameLeanDeg, g_cfg.upperStill ? "left out" : "kept");
             s += Fmt(" yaw: view %.1f, the body's +Z (its back) %.1f deg%s, the view in the model %+.1f deg%s%s", st.viewYawDeg,
                      st.bodyYawDeg, st.haveYaw ? "" : " (NOT both read)", st.usedYawDeg, st.body.why[0] ? " | " : "", st.body.why);
             lines.push_back(s);
