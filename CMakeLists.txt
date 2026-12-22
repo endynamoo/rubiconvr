@@ -391,13 +391,18 @@ target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust 
 # upscaler above, single-frame (the eye images have no depth or vectors yet).
 target_sources(rubiconvr PRIVATE
     src/upscale/SpatialPass.cpp
+    src/upscale/CalmPass.cpp
     src/upscale/StereoUpscale.cpp
 )
 # The switch file, the part of the image each eye keeps and its size, the held size, RCAS's sharpness, the
 # passes' constants (upscale/StereoUpscaleMath.h).
 rv_selftest(stereo_upscale_math_selftest)
-# The shaders compiled and run on WARP: flat colours kept through an _SRGB target, no ringing, the kept part.
-rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/common/Log.cpp)
+# Calmer fine lines (upscale/CalmMath.h): the history's camera maths, and flicker and ghosting measured on a scene
+# of thin lines. Its shader is run by spatial_pass_selftest.
+rv_selftest(calm_selftest)
+# The shaders compiled and run on WARP: flat colours kept through an _SRGB target, no ringing, the kept part;
+# the calm pass's shader against the same steps in C++ (upscale/CalmMath.h CalmPixel).
+rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp src/common/Log.cpp)
 target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 # --- end FSR per eye --------------------------------------------------------------------------

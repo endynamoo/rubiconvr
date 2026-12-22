@@ -7,6 +7,8 @@
 // - RCAS raises the edge's contrast;
 // - the kept part (srcX..) is what is drawn;
 // - a BGRA image keeps its red red; a float image keeps values past 1;
+// - `calm`: RCAS sharpens a strong edge less;
+// - the calm pass (src/upscale/CalmPass.h) gives what the same steps in C++ give (CalmMath.h CalmPixel), pixel by pixel;
 // - the D3D12 debug layer (when the PC has it) reports no error.
 // SKIP (exit 0) without a D3D12 WARP device. Run: build\bin\spatial_pass_selftest.exe
 #include <windows.h>
@@ -16,10 +18,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 #include <vector>
 
+#include "upscale/CalmPass.h"
 #include "upscale/SpatialPass.h"
 #include "upscale/StereoUpscaleMath.h"
 
@@ -336,7 +340,7 @@ int main(int argc, char** argv) {
     }
     std::printf("      WARP device; D3D12 debug layer %s\n", debug ? "on" : "not available");
     SpatialPass pass;
-    Check(pass.Init(g.device), "the root signature (ten constants, one SRV)");
+    Check(pass.Init(g.device), "the root signature (eleven constants, one SRV)");
 
     constexpr uint32_t W = 64, H = 48, OW = 150, OH = 110;
     const D3D12_RESOURCE_FLAGS rt = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -421,6 +425,17 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < r.size(); i += 4) rlo = (std::min)(rlo, static_cast<int>(r[i])), rhi = (std::max)(rhi, static_cast<int>(r[i]));
         std::printf("      edge 50 | 200 through EASU + RCAS (1): %d..%d\n", rlo, rhi);
         Check(ok && !r.empty() && (rhi > hi || rlo < lo), "RCAS: the edge's contrast rises (sharpened)");
+        // `calm` 1 on so strong an edge: nearer to what EASU gave.
+        ok = Pass(g, pass, SpatialKind::Rcas, mid, 2, plain, unorm, OW, OH, MakeConstants(whole, 1.0f, false, 1.0f),
+                  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        const std::vector<uint8_t> q = Read(g, plain, D3D12_RESOURCE_STATE_RENDER_TARGET, 4);
+        int most = 0, moved = 0;
+        for (size_t i = 0; i < q.size() && i < e.size() && i < r.size(); i += 4) {
+            most = (std::max)(most, std::abs(static_cast<int>(q[i]) - static_cast<int>(e[i])));
+            moved = (std::max)(moved, std::abs(static_cast<int>(r[i]) - static_cast<int>(e[i])));
+        }
+        std::printf("      the edge moved by sharpening: at most %d, with `calm 1` %d\n", moved, most);
+        Check(ok && !q.empty() && most < moved, "RCAS with `calm`: a strong edge is sharpened less");
         Check(ok && !r.empty() && r[(OH / 2 * OW + 2) * 4] <= 51 && r[(OH / 2 * OW + OW - 3) * 4] >= 199,
               "RCAS: far from the edge, the colours are unchanged");
     }
@@ -486,6 +501,102 @@ int main(int argc, char** argv) {
         Check(ok && worst < 0.01f, "a half-float image: 2.5 stays 2.5 (HDR values are not clipped)");
         Release(f16);
         Release(f16out);
+    }
+
+    // --- The calm pass: the shader gives what CalmPixel gives ---
+    {
+        Check(CalmPass::Compile(), "the calm shader compiles");
+        CalmPass calmPass;
+        Check(calmPass.Init(g.device), "the calm pass's root signature and pipeline");
+        constexpr uint32_t T = 64;  // the two results' size
+        ID3D12Resource* was = Texture(g, kCalmFormat, T, T, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON);
+        ID3D12Resource* now = Texture(g, kCalmFormat, T, T, rt, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        std::vector<uint8_t> px(W * H * 4);
+        std::vector<uint16_t> old(T * T * 4);
+        uint32_t seed = 12345;
+        auto next = [&]() { return seed = seed * 1664525u + 1013904223u, static_cast<float>(seed >> 16) / 65535.0f; };
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                const bool line = (x + y * 3) % 11 == 0 || y % 9 == 4;
+                for (int k = 0; k < 3; ++k) px[(y * W + x) * 4 + k] = static_cast<uint8_t>(line ? 120 + 40 * k + next() * 40 : 10 + next() * 60);
+                px[(y * W + x) * 4 + 3] = 255;
+            }
+        for (uint32_t i = 0; i < T * T; ++i) {
+            for (int k = 0; k < 3; ++k) old[i * 4 + k] = FloatToHalf(0.1f + 0.5f * next());
+            old[i * 4 + 3] = FloatToHalf(1.0f + std::floor(next() * 8.0f));
+        }
+        bool ok = was && now && Upload(g, image, px.data(), 4) && Upload(g, was, old.data(), 8);
+        const EyePlan before = Plan(W, H, 4, 2, 56, 42, OW, OH), here = Plan(W, H, 3, 3, 57, 41, OW, OH);
+        rv::stereo::Fov lens{-0.7854f, 0.7854f, 0.6435f, -0.6435f};
+        // Row by row: right, up, forward, position; `here` turned a degree to the right and a little on.
+        const float s = 0.0174524f, c = 0.9998477f;
+        const float camWas[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 8, 3, 1};
+        const float camNow[16] = {c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 5.8f, 8, 3.5f, 1};
+        const calm::Shot a = calm::ShotOf(camWas, lens, before, kFmtRgba8Unorm, 1), b = calm::ShotOf(camNow, lens, here, kFmtRgba8Unorm, 15);
+        for (const bool history : {false, true}) {
+            const calm::CalmConstants k = calm::MakeCalm(b, history ? &a : nullptr, 0.9f, 0.6f, 100.0f, T, T);
+            Check(((k.flags & calm::kCalmHistory) != 0) == history, history ? "with a history" : "without one");
+            D3D12_SHADER_RESOURCE_VIEW_DESC none{};
+            none.Format = kCalmFormat;
+            none.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            none.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            none.Texture2D.MipLevels = 1;
+            if (ok) {
+                g.device->CreateShaderResourceView(image, nullptr, Cpu(g.srv, g.srvStep, 0));
+                g.device->CreateShaderResourceView(history ? was : nullptr, history ? nullptr : &none, Cpu(g.srv, g.srvStep, 1));
+                g.device->CreateRenderTargetView(now, nullptr, Cpu(g.rtv, g.rtvStep, 0));
+                Begin(g);
+                ID3D12DescriptorHeap* heaps[] = {g.srv};
+                g.list->SetDescriptorHeaps(1, heaps);
+                ok = calmPass.Draw(g.list, GpuH(g.srv, g.srvStep, 0), Cpu(g.rtv, g.rtvStep, 0), here.srcW, here.srcH, k);
+                ok = Finish(g) && ok;  // the textures in COMMON are read as they are (promoted)
+            }
+            const std::vector<uint8_t> out = ok ? Read(g, now, D3D12_RESOURCE_STATE_RENDER_TARGET, 8) : std::vector<uint8_t>();
+            float worst = out.empty() ? 99.0f : 0.0f;
+            int counts = 0, mixed = 0;
+            for (uint32_t y = 0; y < here.srcH && !out.empty(); ++y)
+                for (uint32_t x = 0; x < here.srcW; ++x) {
+                    auto half = [&](int ix, int iy, int ch) {
+                        ix = (std::min)((std::max)(ix, 0), static_cast<int>(T) - 1);
+                        iy = (std::min)((std::max)(iy, 0), static_cast<int>(T) - 1);
+                        return HalfToFloat(old[(iy * T + ix) * 4 + ch]);
+                    };
+                    const calm::Pixel want = calm::CalmPixel(
+                        k, static_cast<int>(x), static_cast<int>(y),
+                        [&](int ix, int iy) {
+                            ix = (std::min)((std::max)(ix, 0), static_cast<int>(W) - 1);
+                            iy = (std::min)((std::max)(iy, 0), static_cast<int>(H) - 1);
+                            calm::Rgb p;
+                            for (int ch = 0; ch < 3; ++ch) p.v[ch] = px[(iy * W + ix) * 4 + ch] / 255.0f;
+                            return p;
+                        },
+                        [&](float fx, float fy) {
+                            const float x0 = std::floor(fx - 0.5f), y0 = std::floor(fy - 0.5f), u = fx - 0.5f - x0, v = fy - 0.5f - y0;
+                            const int ix = static_cast<int>(x0), iy = static_cast<int>(y0);
+                            calm::Rgb p;
+                            for (int ch = 0; ch < 3; ++ch)
+                                p.v[ch] = (half(ix, iy, ch) * (1 - u) + half(ix + 1, iy, ch) * u) * (1 - v) +
+                                          (half(ix, iy + 1, ch) * (1 - u) + half(ix + 1, iy + 1, ch) * u) * v;
+                            return p;
+                        },
+                        [&](int ix, int iy) { return half(ix, iy, 3); });
+                    uint16_t got[4];
+                    std::memcpy(got, &out[(y * T + x) * 8], 8);
+                    if (std::fabs(HalfToFloat(got[3]) - want.count) > 0.02f) {
+                        ++counts;  // on the border between two of the last result's pixels, either may be read
+                        continue;
+                    }
+                    if (want.count > 1.0f) ++mixed;
+                    for (int ch = 0; ch < 3; ++ch) worst = (std::max)(worst, std::fabs(HalfToFloat(got[ch]) - want.c.v[ch]));
+                }
+            std::printf("      calm pass %s: largest difference %.4f; %d pixels mixed, %d with another count\n",
+                        history ? "with a history" : "without one", worst, mixed, counts);
+            Check(ok && worst < 0.015f && counts < 40, "the shader gives what the same steps in C++ give");
+            Check(history ? mixed > 1000 : mixed == 0, history ? "most pixels are mixed with the last result" : "nothing is mixed");
+        }
+        calmPass.Release();
+        Release(was);
+        Release(now);
     }
 
     Check(SUCCEEDED(g.device->GetDeviceRemovedReason()), "the device is still alive");

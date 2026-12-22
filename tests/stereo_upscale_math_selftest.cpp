@@ -50,6 +50,16 @@ int main() {
                   p.settings.outH == 3200 && !p.settings.crop && Near(p.settings.marginDeg, 10, 1e-6) &&
                   p.settings.dll == "my_ffx-4.dll" && p.errors.empty() && p.notes.size() == 6,
               "every word, CRLF lines and comments");
+        Check(p.settings.calm == 0 && p.settings.soften == 0 && p.settings.steady == 0 && p.settings.farM == kDefaultFarM &&
+                  !p.settings.depthProbe,
+              "calmer lines: off unless asked for");
+        p = ParseEyeOut("spatial\ncalm 0.5\nsoften 1\nsteady 0.85\nfar 60\ndepth probe\n");
+        Check(Near(p.settings.calm, 0.5, 1e-6) && Near(p.settings.soften, 1, 1e-6) && Near(p.settings.steady, 0.85, 1e-6) &&
+                  Near(p.settings.farM, 60, 1e-6) && p.settings.depthProbe && p.errors.empty() && p.notes.size() == 6,
+              "calm, soften, steady, far and depth probe");
+        p = ParseEyeOut("calm 2\nsoften x\nsteady 0.96\nfar 5\ndepth on\n");
+        Check(p.errors.size() == 5 && p.settings.calm == 0 && p.settings.soften == 0 && p.settings.steady == 0,
+              "out of range or not a number: an error each, nothing changed");
         p = ParseEyeOut("OUT 2688X2880\nSpatial\n");
         Check(p.settings.outW == 2688 && p.settings.outH == 2880 && p.settings.mode == EyeMode::Spatial,
               "words and sizes in any case");
