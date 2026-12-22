@@ -28,6 +28,14 @@
 // headset frames (no session, a stalled XR thread, a menu before the session runs) and never longer than one
 // period + 2 ms.
 //
+// `buffer` in the file (run61, 2026-12-22): the hold above aims at one phase, and the headset takes the NEWEST
+// finished pair. In play the game's frame ends anywhere within a few ms of that, and at 120 fps on a 120 Hz
+// headset the game has no time left to catch up with, so frames end just before a pick or just after it: two in
+// one interval (the older is never shown) and none in the next (the pair before it is shown twice). With
+// `buffer` a finished pair is not passed over for a newer one: it is shown next, and ONE newer pair may wait for
+// the headset frame after (PickPair); and a late game is released at once until it is back on its schedule, never
+// held for the next grid point (PlanSteady). See "The one-pair buffer" below.
+//
 // Genkō: Fallen Tsushima (endynamoo/tsushimavr, MIT, same author) caps at the headset's rate too
 // (src/xr/FpsCap.h, HeadTracking.cpp PaceGamePresent): from it come the rule "a cap AT the headset's rate,
 // never lower, never dynamic", the timer-then-spin wait (TimerPart100ns, copied) and the grid that starts
@@ -63,15 +71,18 @@ inline constexpr int kMeasureFrames = 8;          // frames measured before the 
 //   log              the line every second
 //   ahead on|off     the game's camera gets the head pose predicted for the headset frame that will show
 //                    the image (on), or for the headset's current frame as before (off)
+//   buffer on|off    one finished pair may wait for the next headset frame, so none is passed over, and a late
+//                    game is never held (on); or the newest finished pair, as before (off, the default)
 
 struct Settings {
     bool on = true;
     int64_t leadNs = -1;  // -1: measured
     bool log = false;
     bool ahead = true;
+    bool buffer = false;
 
     bool operator==(const Settings& o) const {
-        return on == o.on && leadNs == o.leadNs && log == o.log && ahead == o.ahead;
+        return on == o.on && leadNs == o.leadNs && log == o.log && ahead == o.ahead && buffer == o.buffer;
     }
 };
 
@@ -117,6 +128,9 @@ inline Settings Parse(bool there, std::string_view text) {
             }
         } else if (w == "ahead" && i + 1 < n) {
             if (OnOff(words[i + 1], &b)) s.ahead = b, ++i;
+        } else if (w == "buffer") {  // alone: on
+            s.buffer = true;
+            if (i + 1 < n && (words[i + 1] == "on" || words[i + 1] == "off")) s.buffer = words[++i] == "on";
         } else if (w == "log") {
             s.log = true;
         } else if (OnOff(w, &b)) {
@@ -306,6 +320,99 @@ inline Hold PlanHold(const HoldIn& in) {
     return h;
 }
 
+// ---- The one-pair buffer (`buffer`) -------------------------------------------------------------------
+//
+// Pair n is finished at some time and shown at a pick. Taking the newest each time, every pair is shown once only
+// while each one ends in an interval of its own: a window of ONE period, and the hold puts the frames 1 to 3 ms
+// before its end. A frame 3 ms late falls in the next interval, together with the next frame: one repeat and one
+// skip. Showing them in order, with at most ONE left waiting, the window is TWO periods: the late frame is one
+// repeat, the two that follow are both shown, and from then on a pair is waiting, so the next late frame costs
+// nothing. The wait ends by itself when the game misses a frame (that gap is not seen either).
+// The price: while a pair waits, the picture is up to one headset frame older.
+
+// Which of the finished pairs `ids[0..n)` (0: none; any order) this headset frame shows: of those newer than
+// `shown`, the oldest that leaves at most `keep` newer ones waiting (0: the newest). -1: none is new.
+struct PairChoice {
+    int at = -1;
+    int waiting = 0;  // newer pairs left for the next headset frame
+    int passed = 0;   // pairs never shown: more than `keep` were waiting (the XR thread missed headset frames)
+};
+inline PairChoice PickPair(const uint64_t* ids, int n, uint64_t shown, int keep) {
+    PairChoice c;
+    int fresh = 0;
+    for (int i = 0; i < n; ++i)
+        if (ids[i] > shown) ++fresh;
+    if (!fresh) return c;
+    c.waiting = fresh - 1 < keep ? fresh - 1 : keep;
+    c.passed = fresh - 1 - c.waiting;
+    for (int i = 0; i < n; ++i) {
+        if (ids[i] <= shown) continue;
+        int newer = 0;
+        for (int k = 0; k < n; ++k)
+            if (ids[k] > ids[i]) ++newer;
+        if (newer == c.waiting) return c.at = i, c;
+    }
+    return c;
+}
+inline constexpr int kKeepWaiting = 1;
+
+// The hold that goes with it. The game has a schedule: one release a period, on the same grid as PlanHold's.
+// - Early: held until its slot (the cap at the headset's rate, exactly).
+// - Late by less than a period: released at once, frame after frame, until it is back on its slots. PlanHold holds
+//   such a frame for the NEXT grid point when it is late by more than half a period, which costs a game frame;
+//   here the buffer takes the two frames that then end close together.
+// - Late by a period or more: that slot is lost (`lost`: the game was slower than the headset; one repeat each).
+// The grid's phase follows the measured frame time slowly (kPhaseStepNs a frame), so one slow frame does not move
+// the releases, and with them the game's own steps.
+inline constexpr int64_t kPhaseStepNs = 50 * kUs;
+
+struct Steady {
+    bool have = false;
+    int64_t slotNs = 0;    // the last release's slot
+    int64_t phaseNs = 0;   // lead + frame time, followed slowly
+    uint64_t lost = 0;     // slots the game missed, since the start
+    void Reset() { have = false; }
+};
+
+inline Hold PlanSteady(const HoldIn& in, Steady* s) {
+    Hold h;
+    h.releaseNs = in.nowNs;
+    const Grid& g = in.grid;
+    auto none = [&](Why w) { return s->Reset(), h.why = w, h; };
+    if (!in.on) return none(Why::Off);
+    if (!PeriodValid(g.periodNs) || !g.showing) return none(Why::NoHeadset);
+    const int64_t T = g.periodNs;
+    if (in.nowNs - g.lastNs > T * 5 / 2 || in.nowNs < g.lastNs - T) return none(Why::Stalled);
+    if (in.frameNs <= 0) return none(Why::Measuring);
+    const int64_t want = in.leadNs + in.frameNs;
+    int64_t target;
+    if (!s->have) {
+        s->have = true;
+        s->phaseNs = want;
+        target = FirstGridAtOrAfter(g.anchorNs - s->phaseNs, T, in.nowNs);
+    } else {
+        // The short way round: a frame time one period longer is the same grid.
+        int64_t d = want - s->phaseNs;
+        d -= FloorDiv(d + T / 2, T) * T;
+        s->phaseNs += d > kPhaseStepNs ? kPhaseStepNs : (d < -kPhaseStepNs ? -kPhaseStepNs : d);
+        target = NearestGrid(g.anchorNs - s->phaseNs, T, s->slotNs + T);
+        if (in.nowNs - target >= T) {
+            const int64_t missed = (in.nowNs - target) / T;
+            target += missed * T;
+            s->lost += static_cast<uint64_t>(missed);
+        }
+        if (target - in.nowNs > T) target -= T;  // the grid has moved (it started again): never more than a period
+    }
+    s->slotNs = target;
+    h.pickNs = target + want;
+    const int64_t hold = target - in.nowNs;
+    if (hold <= 0) return h.why = Why::Late, h;
+    h.holdNs = hold;
+    h.releaseNs = in.nowNs + hold;
+    h.why = Why::Held;
+    return h;
+}
+
 // How a wait of `remainingNs` is spent (Genkō's xr/FpsCap.h TimerPart100ns): the waitable timer for all but
 // the last `spinNs` (a timer can wake late), then a spin on the clock. The timer's part in 100 ns units
 // (0: spin only).
@@ -348,6 +455,9 @@ struct ShowStats {
     bool Locked(uint64_t gameFrames) const {
         return headset >= 10 && once * 10 >= headset * 9 && Skipped(gameFrames) * 10 <= headset;
     }
+    // With `buffer`: the game may miss frames and the pairs still come in order, each shown (`once` counts a
+    // repeated pair out, and the frame before it): new pairs in most headset frames are enough.
+    bool Following() const { return headset >= 10 && fresh * 10 >= headset * 7; }
     // A new period: the counts go, the last frame's state stays.
     void Next() {
         const bool p = pending;
@@ -369,12 +479,13 @@ public:
         ++hist_[ageFrames > kAheadMax ? kAheadMax + 1 : ageFrames];
         ++n_;
     }
-    // The end of a period. Returns the frames ahead to predict from now on.
-    int Decide(bool wanted, bool locked) {
+    // The end of a period. Returns the frames ahead to predict from now on. `steady` (with `buffer`): a value in
+    // force changes only for one that three pairs in five had (a pair that waits is one frame older).
+    int Decide(bool wanted, bool locked, bool steady = false) {
         int best = 0;
         for (int i = 1; i <= kAheadMax + 1; ++i)
             if (hist_[i] > hist_[best]) best = i;
-        const bool clear = n_ >= 10 && hist_[best] * 2 >= n_;
+        const bool clear = n_ >= 10 && (steady && held_ > 0 ? hist_[best] * 5 >= n_ * 3 : hist_[best] * 2 >= n_);
         if (!wanted || !locked) held_ = 0;
         else if (clear) held_ = best > kAheadMax ? kAheadMax : best;
         for (uint64_t& h : hist_) h = 0;
@@ -401,6 +512,11 @@ struct Summary {
     int64_t frameNs = 0, frameDevNs = 0, leadNs = 0;
     int ahead = 0;
     Why why = Why::NoHeadset;  // the newest frame's
+    bool buffer = false;       // `buffer` is on: its own part at the end of the line
+    uint64_t waited = 0;       // headset frames that left a finished pair waiting for the next one
+    uint64_t passed = 0;       // finished pairs never shown (more than one was waiting)
+    uint64_t late = 0;         // game frames released at once, behind their slot
+    uint64_t lost = 0;         // slots the game missed
 };
 
 // After "pace: ": "headset 72.0 Hz; game frames 72.0; held avg 4.81 ms (max 5.60); frame done 1.12/1.58/2.31
@@ -423,7 +539,16 @@ inline std::string SummaryText(const Summary& s) {
                   static_cast<double>(w.repeated) / sec, static_cast<double>(w.Skipped(s.gameFrames)) / sec,
                   static_cast<double>(s.frameNs) / ms, static_cast<double>(s.frameDevNs) / ms,
                   static_cast<double>(s.leadNs) / ms, s.ahead, WhyName(s.why));
-    return t;
+    if (!s.buffer) return t;
+    // The repeats no pacing can avoid: headset frames the game made no frame for.
+    const uint64_t least = w.headset > s.gameFrames ? w.headset - s.gameFrames : 0;
+    char b[320];
+    std::snprintf(b, sizeof(b),
+                  "; buffer ON: a pair waited for the next headset frame %.1f times a second, %.1f passed over; the "
+                  "game behind its slot in %.1f frames, %.1f slots missed; the fewest repeats possible %.1f",
+                  static_cast<double>(s.waited) / sec, static_cast<double>(s.passed) / sec,
+                  static_cast<double>(s.late) / sec, static_cast<double>(s.lost) / sec, static_cast<double>(least) / sec);
+    return std::string(t) + b;
 }
 
 }  // namespace rv::pace

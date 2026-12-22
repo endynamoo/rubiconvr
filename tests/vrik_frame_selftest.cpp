@@ -294,6 +294,40 @@ int main() {
         }
         Check(lr.arm[0].miss < 0.05f && std::fabs(lr.arm[0].solved.l1 - 2.594f * 1.25f) < 1e-3f && std::fabs(lr.arm[0].scale - 4.914f * 1.25f / 0.6f) < 0.01f,
               "... solved with its own lengths and scale");
+        // arm_length and arm_stretch: a hand out of reach. The game's arm misses it, a longer one by less, and one that
+        // stretches reaches it; near the body nothing stretches.
+        {
+            Check(TakePose(rig, model, local, none, &g, &t), "the game's own pose again");
+            Player out;
+            for (int k = 0; k < 2; ++k) out.grip[k].p.z -= 0.25f;
+            auto settle = [&](float length, float stretch, const Player& who, std::vector<Qs>* pose) {
+                Config c = defaults;
+                c.armLength = length;
+                c.armStretch = stretch;
+                BodySolver solver;
+                SolveReport rep;
+                for (int i = 0; i < 90; ++i) {
+                    t.at = i / 90.0;
+                    solver.Step(rig, c, In(who, &t, t.at, kPi), pose, &rep);
+                }
+                return rep;
+            };
+            std::vector<Qs> pa, pb, pc, pn;
+            const SolveReport a = settle(1.0f, 0.0f, out, &pa), b = settle(1.1f, 0.0f, out, &pb), c = settle(1.1f, 0.12f, out, &pc);
+            const SolveReport near1 = settle(1.1f, 0.12f, Player{}, &pn);
+            std::printf("      a hand 25 cm further out: misses %.2f m as the game's arm, %.2f m at 1.1, %.2f m at 1.1 with 0.12 of stretch (arm x%.3f); "
+                        "the usual pose: arm x%.3f, miss %.3f m\n",
+                        a.arm[1].miss, b.arm[1].miss, c.arm[1].miss, c.arm[1].longer, near1.arm[1].longer, near1.arm[1].miss);
+            Check(a.arm[1].longer == 1.0f && b.arm[1].longer == 1.1f && c.arm[1].longer > 1.1f && c.arm[1].longer <= 1.1f * 1.12f + 1e-4f,
+                  "the arm: as it is, a tenth longer, and stretched no further than asked");
+            Check(b.arm[1].miss < a.arm[1].miss - 0.2f && c.arm[1].miss < b.arm[1].miss - 0.1f, "... each reaches further than the one before");
+            const int up = rig.arm[1].upper, fore = rig.arm[1].fore, wrist = rig.arm[1].wrist;
+            Check(std::fabs(Len(pc[fore].t - pc[up].t) - 2.594f * c.arm[1].longer) < 2e-3f &&
+                      std::fabs(Len(pc[wrist].t - pc[fore].t) - 2.320f * c.arm[1].longer) < 2e-3f,
+                  "... both its bones by the same share, in the pose itself");
+            const Plan w = PlanWrites(t.model, &t.local, pc, rig.parents, Space::Both);
+            Check(w.ok, "... and the pose can be written");
+        }
         std::vector<Qs> parked = ac.model;
         parked[bone("L_Weapon_00")].t = parked[bone("L_Weapon_00")].t + V3{0, 4.5f, 0};
         Check(TakePose(rig, Bytes(parked), local, none, &g, &t) && Near(t.model[bone("L_Weapon_00")].t, parked[bone("L_Weapon_00")].t),

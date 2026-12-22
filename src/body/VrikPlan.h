@@ -14,6 +14,8 @@
 //   bone R_UpperArm, axis x|y|z, deg 60, subtree on|off      (test raise)
 //   left on|off, right on|off, weight 0..1, smooth <seconds>
 //   scale auto|<n>, human_arm <metres>, origin head|shoulder
+//   arm_length <0.8..1.5>    the AC's upper arm and forearm this many times as long
+//   arm_stretch <0..0.5>     how much longer still they may grow toward a hand out of reach (0.1: a tenth)
 //   yaw view|mech, yaw_offset <deg>, flip_x on|off
 //   torso on|off, torso_limit <deg>, torso_smooth <seconds>, torso_slack <deg>    the chest under the head
 //   aim on|off               each gun's barrel along its controller's aim ray (off: the hand as the grip is held)
@@ -81,6 +83,8 @@ struct Config {
     bool autoScale = true;
     float scale = 6.0f;
     float humanArm = 0.60f;  // the player's shoulder to grip, metres
+    float armLength = 1.0f;   // the AC's arm against the game's
+    float armStretch = 0.0f;  // and what it may add to that when the hand is out of reach
     bool fromShoulder = false;
     bool yawFromView = true;  // the view's base yaw less the model's; else the model's front is the view's base
     float yawOffsetDeg = 0;
@@ -225,6 +229,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
             if (num && c.scale == v) c.autoScale = false;
             else c.scale = before;
         } else if (key == "human_arm") ranged(&c.humanArm, 0.2f, 1.5f);
+        else if (key == "arm_length") ranged(&c.armLength, 0.8f, 1.5f);
+        else if (key == "arm_stretch") ranged(&c.armStretch, 0.0f, 0.5f);
         else if (key == "origin" && w.size() == 2 && (arg == "head" || arg == "shoulder")) c.fromShoulder = arg == "shoulder";
         else if (key == "origin") error("origin takes head or shoulder");
         else if (key == "yaw" && w.size() == 2 && (arg == "view" || arg == "mech")) c.yawFromView = arg == "view";
@@ -336,12 +342,12 @@ inline ConfigParse ParseConfig(std::string_view text) {
         std::snprintf(torso, sizeof(torso), "on (limit %g deg, smooth %g s, slack %g deg)", c.torsoLimitDeg, c.torsoSmooth,
                       c.torsoSlackDeg);
         std::snprintf(s, sizeof(s),
-                      "%sarms on (%s%s%s), written at %s into %s; torso %s; scale %s (human arm %g m), origin %s, yaw %s %+g deg%s, "
+                      "%sarms on (%s%s%s), written at %s into %s; torso %s; scale %s (human arm %g m, the AC's x%g, stretching %g), origin %s, yaw %s %+g deg%s, "
                       "wrist %s, offset %g %g %g deg, elbow out %g down %g back %g, hinge %d, limits elbow %g..%g shoulder %g deg, "
                       "joint speed %g deg/s, weight %g, smooth %g s, fingers %s",
                       c.probe ? "probe + " : "", c.left ? "left" : "", c.left && c.right ? " and " : "", c.right ? "right" : "",
                       c.write ? HookText(c.at) : "none (only published)", SpaceWord(c.space), c.torso ? torso : "off",
-                      c.autoScale ? "auto" : scale, c.humanArm,
+                      c.autoScale ? "auto" : scale, c.humanArm, c.armLength, c.armStretch,
                       c.fromShoulder ? "shoulder" : "head", c.yawFromView ? "view" : "mech", c.yawOffsetDeg, c.flipX ? ", x flipped" : "",
                       c.wrist ? "on" : "off", c.wristOffset[0], c.wristOffset[1], c.wristOffset[2], c.elbowOut, c.elbowDown,
                       c.elbowBack, c.hinge, c.limits.elbowMinDeg, c.limits.elbowMaxDeg, c.limits.shoulderDeg, c.jointSpeed, c.weight,
@@ -392,6 +398,7 @@ struct BoneWrite {
 };
 
 inline constexpr const char* kSamePose = "the new pose is the game's";
+inline constexpr float kLongerM = 0.005f;  // a bone moved this far in its parent was moved on purpose
 
 struct Plan {
     bool ok = false;
@@ -440,8 +447,14 @@ inline Plan PlanWrites(const std::vector<Qs>& baseModel, const std::vector<Qs>* 
             if (par >= 0 && static_cast<size_t>(par) < n) local = LocalFromModel(newModel[par], newModel[i]);
             const QsDiff ld = Diff((*baseLocal)[i], local);
             if (ld.metres < 1e-4f && ld.radians < 1e-4f) continue;  // carried by its parent: its own place is the same
-            // Only the turn is new: the bone keeps the offset and scale the game gave it.
+            // The bone keeps the offset and scale the game gave it, and only its turn is new; but an arm made longer
+            // (arm_length, arm_stretch) moves it in its parent. Against the model array's own offset, so two arrays that
+            // are not of one frame do not read as a longer arm.
+            V3 moved = local.t;
+            if (par >= 0 && static_cast<size_t>(par) < n) moved = local.t - LocalFromModel(baseModel[par], baseModel[i]).t;
+            else moved = local.t - baseModel[i].t;
             local.t = (*baseLocal)[i].t;
+            if (Len(moved) > kLongerM) local.t = local.t + moved;
             local.s = (*baseLocal)[i].s;
             if (!Writable(local)) {
                 p.why = "a new local value is not finite or not sane";

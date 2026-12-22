@@ -13,6 +13,7 @@
 #include "aim/AimProbe.h"
 #include "aim/AimSlots.h"
 #include "bridge/AimObjects.h"
+#include "bridge/ShoulderWeapon.h"
 #include "bridge/Status.h"
 #include "bridge_fake.h"
 
@@ -53,6 +54,22 @@ void ConfigTests() {
     p = ParseConfig("aim\ntest x\ntest 200\naim up\nshoulders on");
     Check(!p.config.Any() && p.config.testDeg == 0 && p.errors.find("line 1") == 0 && p.errors.find("line 5") != std::string::npos,
           "file: what is not understood is named by its line and changes nothing");
+    p = ParseConfig("shoulder reticle");
+    Check(Slots(p.config, false, false, true, true) && p.errors.empty() && p.config.reticle.distanceM == 150 && p.config.reticle.limitDeg == 60 &&
+              p.notes.find("reticle") != std::string::npos,
+          "file: shoulder reticle: both shoulders, no arm");
+    p = ParseConfig("shoulder reticle\naim slots right-arm\naim off\naim slots left-arm");
+    Check(Slots(p.config, true, false, true, true), "file: shoulder reticle stands whatever aim says of the arms");
+    p = ParseConfig("aim slots left-shoulder\nshoulder game");
+    Check(!p.config.Any() && p.errors.empty(), "file: shoulder game: the game's own aim");
+    p = ParseConfig("shoulder reticle\noff");
+    Check(!p.config.Any(), "file: off ends the shoulders' too");
+    p = ParseConfig("shoulder reticle\nshoulder distance 80\nshoulder limit 45.5");
+    Check(p.config.Shoulders() && p.config.reticle.distanceM == 80 && p.config.reticle.limitDeg == 45.5f && p.errors.empty(), "file: distance and limit");
+    p = ParseConfig("shoulder distance 5\nshoulder limit x\nshoulder limit\nshoulder up");
+    Check(!p.config.Any() && p.config.reticle.distanceM == 150 && p.config.reticle.limitDeg == 60 && p.errors.find("line 1") == 0 &&
+              p.errors.find("line 2") != std::string::npos && p.errors.find("line 3") != std::string::npos && p.errors.find("line 4") != std::string::npos,
+          "file: a shoulder line that is wrong is named and changes nothing");
 }
 
 void MathTests() {
@@ -233,6 +250,33 @@ void ObjectTests() {
     t.knownBuild = false;
     Check((Available(t, Defs()) & Bit(Feature::AimRead)) && !(Available(t, Defs()) & Bit(Feature::AimWrite)),
           "features: an unknown build may look, never write");
+}
+
+void ShoulderTests() {
+    World w;
+    const ShootModule s = ShootModule::Find(w.m, w.t, World::kPlayer);
+    const uint64_t weapon = World::kWeapon + 0x10 + 2 * 0x480ull, launch = World::kRow + 0x900;
+    w.space.Put<int32_t>(World::kShoot + 0xBC0 + 8, -1);
+    ShoulderWeapon k;
+    Check(!ReadShoulderWeapon(w.m, w.t, s, 2, &k), "shoulder: a weapon whose mode is not in use is none");
+    w.space.Put<uint8_t>(weapon + 0x48, 1);
+    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == kLaunchBarrelTurned && k.row == World::kRow + 0x800, "shoulder: no launch row: along the barrel");
+    w.space.Put<uint64_t>(weapon + 0x48 + 0x40, launch);
+    int32_t got[4] = {};
+    for (uint8_t kind = 0; kind < 4; ++kind) {
+        w.space.Put<uint8_t>(launch + 0x11, kind);
+        if (ReadShoulderWeapon(w.m, w.t, s, 2, &k)) got[kind] = k.launch;
+    }
+    Check(got[0] == 2 && got[1] == 3 && got[2] == 4 && got[3] == 2, "shoulder: its launch row: 1 straight up, 2 the bare barrel, else the barrel");
+    w.space.Put<int32_t>(weapon + 0x264, 1);
+    Check(!ReadShoulderWeapon(w.m, w.t, s, 2, &k), "shoulder: its other mode, not in use");
+    w.space.Put<uint8_t>(weapon + 0x48 + 0x110, 1);
+    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == 2, "shoulder: its other mode's own launch");
+    w.space.Put<int32_t>(World::kShoot + 0xBC0 + 8, 3);
+    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == 3, "shoulder: what an action asks for comes first");
+    w.space.Put<int32_t>(weapon + 0x264, 2);
+    Check(!ReadShoulderWeapon(w.m, w.t, s, 2, &k) && !ReadShoulderWeapon(w.m, w.t, s, 3, &k) && !ReadShoulderWeapon(w.m, w.t, ShootModule{}, 2, &k),
+          "shoulder: no third mode, no empty slot, no module");
 }
 
 void WriterTests() {
@@ -504,6 +548,7 @@ int main() {
     ConfigTests();
     MathTests();
     ObjectTests();
+    ShoulderTests();
     WriterTests();
     BulletTests();
     JudgeTests();

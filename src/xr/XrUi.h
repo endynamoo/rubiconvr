@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "ui/HudPlace.h"
 #include "xr/ScreenMath.h"
 
 struct ID3D12Device;
@@ -52,5 +53,8 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const scree
 void End();
 // The player recentred: the HUD goes in front again at once.
 void Recentred();
+// Where the HUD's layer stands, as last submitted (LOCAL). Any thread, never blocks. False: the HUD is not on a layer
+// of its own now, so whatever it shows is in the game's picture.
+bool HudPlaceNow(ui::HudPlace* out);
 
 }  // namespace rv::xrui

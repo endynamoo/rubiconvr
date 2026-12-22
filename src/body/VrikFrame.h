@@ -247,6 +247,13 @@ inline constexpr float kTiltSeconds = 0.1f;             // the chest's own lean,
 inline constexpr float kEyeSeconds = 0.5f;              // the eyes' place in the model: the camera does not bob with the walk
 inline constexpr float kMostEyeForward = 1.5f;          // metres: an eye_forward past this is a debugging view
 inline constexpr float kSoftShare = 0.07f;              // of the arm: where a reach starts to ease (SoftReach)
+// How many times its own length an arm stretches (arm_stretch) for a hand `dist` from its shoulder: 1 until the reach
+// starts to ease, then evenly up to the whole stretch at the farthest reach, so the elbow straightens as it grows.
+inline float ArmGrowth(float dist, float own, float whole, float stretch) {
+    const float from = own * (1.0f - kSoftShare);
+    if (!(stretch > 0) || !(whole > from) || !(dist > from)) return 1.0f;
+    return 1.0f + stretch * std::min((dist - from) / (whole - from), 1.0f);
+}
 inline constexpr float kElbowSpeed = 360 * kRad;        // the elbow's fastest turn about the reach
 
 struct SolveInput {
@@ -272,6 +279,8 @@ struct ArmReport {
     HandGoal goal;       // model space
     ArmSolved solved;
     float scale = 0, fade = 0;
+    float longer = 1;    // the arm against the game's (arm_length, arm_stretch)
+    float whole = 0;     // the farthest it reaches with both, shoulder to grip, metres
     float miss = 0;      // the posed hand bone to the goal, metres
     // The gun, as posed.
     bool aimed = false;  // the barrel follows the controller's aim ray
@@ -503,12 +512,16 @@ private:
         }
 
         // The arm from its rest pose on this frame's shoulder: the answer does not depend on how the game holds it.
-        scratch_ = *m;
-        for (int b : rig.armTree[side]) {
-            Qs l = rig.restLocal[b];
-            if (b == a.upper || b == a.fore || b == a.wrist || b == a.hand) l.t = local_[b].t;
-            scratch_[b] = Mul(scratch_[rig.parents[b]], l);
-        }
+        auto poseRest = [&](float longer) {
+            scratch_ = *m;
+            for (int b : rig.armTree[side]) {
+                Qs l = rig.restLocal[b];
+                if (b == a.upper || b == a.fore || b == a.wrist || b == a.hand) l.t = local_[b].t;
+                if (b == a.fore || b == a.wrist) l.t = l.t * longer;
+                scratch_[b] = Mul(scratch_[rig.parents[b]], l);
+            }
+        };
+        poseRest(c.armLength);
         const V3 shoulder = scratch_[a.upper].t;
         map.yawRad = yaw_;
         map.flipX = c.flipX;
@@ -528,9 +541,13 @@ private:
 
         ArmGoal g;
         const V3 to = r.goal.grip - shoulder;
-        const float whole = l1 + l2 + l3;
+        const float ownLen = (l1 + l2) * c.armLength + l3;     // the arm as long as it is meant to be ...
+        const float whole = r.whole = ownLen * (1.0f + c.armStretch);  // ... and stretched as far as it may
         const V3 reach = UnitOr(to, ax.fwd);
-        g.grip = shoulder + reach * SoftReach(Len(to), whole, kSoftShare * whole);
+        const float dist = SoftReach(Len(to), whole, kSoftShare * whole);
+        g.grip = shoulder + reach * dist;
+        const float longer = r.longer = ArmGrowth(dist, ownLen, whole, c.armStretch) * c.armLength;
+        if (longer != c.armLength) poseRest(longer);
         g.haveHand = c.wrist;
         g.fingers = r.goal.fingers;
         g.thumb = r.goal.thumb;
@@ -540,7 +557,7 @@ private:
         auto toChest = [&](V3 x) { return V3{Dot(x, ax.right), Dot(x, ax.up), Dot(x, ax.fwd)}; };
         V3 toElbow = ElbowField(ax, side, reach, c.elbowOut, c.elbowDown, c.elbowBack);
         TwoBone plain;
-        if (r.aimed && c.elbowAim > 0 && SolveTwoBone(shoulder, l1, l2, g.grip, toElbow, c.limits, &plain))
+        if (r.aimed && c.elbowAim > 0 && SolveTwoBone(shoulder, l1 * longer, l2 * longer, g.grip, toElbow, c.limits, &plain))
             toElbow = aim::ElbowBehindGun(toElbow, reach, Rot(asked, {1, 0, 0}), UnitOr(plain.wrist - plain.elbow, reach), c.elbowAim, &s.elbowWay);
         const V3 elbow = s.elbow.Step(toChest(reach), toChest(toElbow), kElbowSpeed, dt);
         g.elbowDir = ax.right * elbow.x + ax.up * elbow.y + ax.fwd * elbow.z;
@@ -587,6 +604,7 @@ private:
             for (int k = 2; k < parts; ++k) s.turn[k] = local_[bone[k]].q;
         const float w = std::min(fade * c.weight, 1.0f);
         for (int k = 0; k < parts; ++k) local_[bone[k]].q = w >= 1.0f ? s.turn[k] : Nlerp(local_[bone[k]].q, s.turn[k], w);
+        for (int b : {a.fore, a.wrist}) local_[b].t = local_[b].t * (1.0f + (longer - 1.0f) * w);
         Compose(rig, rig.armTree[side], m);
         Quat want[kParts];
         for (int k = 0; k < parts; ++k) want[k] = (*m)[bone[k]].q;

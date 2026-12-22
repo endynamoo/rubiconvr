@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "body/LivePlace.h"
 #include "camwrite/CamMath.h"
 
 namespace rv::acEyes {
@@ -45,7 +46,8 @@ struct Anchor {
     bool hasBodyFwd = false;
     V3 bodyFwd;              // the AC's forward (+Z of its placement), when its turn is known
     V3 acPos;                // the AC's placement (where it stands)
-    V3 vel;                  // its velocity, m/s, from the last two reads (zero when unknown)
+    V3 vel;                  // its velocity as `step old` took it (body/LivePlace.h OldTravel)
+    liveplace::Source live;  // how the camera write takes the place itself, and the velocity for a step ahead
     int64_t qpc = 0;         // QueryPerformanceCounter at the read (0: unknown)
     bool fromPose = false;   // the bone from the moving pose (else from the rest pose)
     int boneIndex = -1;

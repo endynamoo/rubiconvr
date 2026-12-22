@@ -105,7 +105,7 @@ struct Pulled {
 // The goal as the arm can follow it (VrikFrame.h eases the last of the reach): the magazine stays in the drawn hand.
 V3 Reachable(const vrik::ArmReport& a, V3 grip) {
     const V3 to = grip - a.solved.shoulder;
-    const float whole = a.solved.l1 + a.solved.l2 + vrik::Len(a.solved.grip - a.solved.wrist);
+    const float whole = a.whole;  // with arm_length and arm_stretch
     const float d = vrik::Len(to);
     if (!(d > 1e-3f) || !(whole > 1e-3f)) return grip;
     return a.solved.shoulder + to * (vrik::SoftReach(d, whole, vrik::kSoftShare * whole) / d);

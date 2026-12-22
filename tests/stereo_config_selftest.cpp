@@ -85,6 +85,18 @@ int main() {
               "the camera guard: on by default, `guard off`, `guard log` (it stays on), `guard on`");
         Check(!ParseStereoConfig("guard\n").errors.empty() && !ParseStereoConfig("guard maybe\n").errors.empty(),
               "guard: nothing or an unknown word is an error");
+        const StereoParse s0 = ParseStereoConfig("eyes\n"),
+                          s1 = ParseStereoConfig("eyes\nloadrule old\nstallwatch off\npairhold off\n"),
+                          s2 = ParseStereoConfig("loadrule new\nstallwatch on\npairhold 1500\n");
+        Check(!s0.config.loadRuleOld && s0.config.stallWatch && s0.config.pairHoldMs == 2000,
+              "slow stretches: the new load rule, the stall watch and a 2 s hold by default");
+        Check(s1.errors.empty() && s1.config.loadRuleOld && !s1.config.stallWatch && s1.config.pairHoldMs == 0,
+              "loadrule old, stallwatch off, pairhold off: as before");
+        Check(s2.errors.empty() && !s2.config.loadRuleOld && s2.config.stallWatch && s2.config.pairHoldMs == 1500,
+              "and the words for the new ones");
+        Check(!ParseStereoConfig("loadrule\n").errors.empty() && !ParseStereoConfig("pairhold 100\n").errors.empty() &&
+                  !ParseStereoConfig("pairhold\n").errors.empty() && !ParseStereoConfig("stallwatch maybe\n").errors.empty(),
+              "nothing, a hold under 300 ms or an unknown word is an error");
         const StereoParse one = ParseStereoConfig("skiplists 7\n");
         Check(one.errors.empty() && one.config.skipFirst == 7 && one.config.skipLast == 7, "skiplists N: that one list");
         const StereoConfig none = ParseStereoConfig("eyes\n").config;

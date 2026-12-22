@@ -28,7 +28,7 @@ std::atomic<bool> g_started{false};
 int64_t g_qpcFrequency = 0;
 
 // ---- Settings (the pace thread writes, everyone reads) ----
-std::atomic<bool> g_on{true}, g_logEverySecond{false}, g_aheadWanted{true};
+std::atomic<bool> g_on{true}, g_logEverySecond{false}, g_aheadWanted{true}, g_buffer{false};
 std::atomic<int64_t> g_leadSetting{-1};
 
 // ---- The XR thread's ----
@@ -37,6 +37,7 @@ ShowStats g_show;
 PoseAhead g_ahead;
 uint64_t g_statsAtMs = 0;
 uint64_t g_marginValue = 0;  // the finished frame the last margin was taken from
+uint64_t g_waited = 0, g_passed = 0;  // `buffer`: NotePairs' counts since the last line
 SeqBox<Grid> g_grid;
 std::atomic<int> g_aheadFrames{0};
 
@@ -65,6 +66,7 @@ struct PresentSide {
     uint64_t measuredValue = 0;
     FrameTime frame;
     int64_t prevReleaseNs = 0;
+    Steady steady;  // `buffer`: the game's schedule
     HANDLE timer = nullptr;
     bool timerTried = false;
     bool queuedThisFrame = false;
@@ -76,6 +78,7 @@ std::atomic_flag g_presentBusy = ATOMIC_FLAG_INIT;  // one presenting thread at 
 // What the presenting thread tells the XR thread's line.
 struct PresentStats {
     uint64_t frames = 0, heldFrames = 0;
+    uint64_t late = 0, lost = 0;  // `buffer`: frames behind their slot, slots missed
     int64_t heldSumNs = 0;
     int64_t frameNs = 0, frameDevNs = 0, leadNs = 0;
     int32_t why = static_cast<int32_t>(Why::NoHeadset);
@@ -91,6 +94,7 @@ Settings CurrentSettings() {
     s.leadNs = g_leadSetting.load(std::memory_order_relaxed);
     s.log = g_logEverySecond.load(std::memory_order_relaxed);
     s.ahead = g_aheadWanted.load(std::memory_order_relaxed);
+    s.buffer = g_buffer.load(std::memory_order_relaxed);
     return s;
 }
 
@@ -115,14 +119,19 @@ void ReadSettings(bool first) {
     g_leadSetting.store(s.leadNs, std::memory_order_relaxed);
     g_logEverySecond.store(s.log, std::memory_order_relaxed);
     g_aheadWanted.store(s.ahead, std::memory_order_relaxed);
+    g_buffer.store(s.buffer, std::memory_order_relaxed);
     char lead[48];
     if (s.leadNs >= 0) std::snprintf(lead, sizeof(lead), "%.2f ms", static_cast<double>(s.leadNs) / static_cast<double>(kMs));
     else std::snprintf(lead, sizeof(lead), "measured (1..3 ms)");
     Log("pace: %ls %s: %s; one game frame for each headset frame, each done %s before the headset takes it; the "
-        "camera's pose %s; a line every %s (words: on|off, lead <ms>|auto, log, ahead on|off; read again every "
-        "second). A cap AT the headset's rate only: a slower game is never held, the headset's rate is never touched",
+        "camera's pose %s; %s; a line every %s (words: on|off, lead <ms>|auto, log, ahead on|off, buffer on|off; read "
+        "again every second). A cap AT the headset's rate only: a slower game is never held, the headset's rate is "
+        "never touched",
         kFile, there ? "read" : "is not there (the defaults)", s.on ? "ON" : "OFF", lead,
         s.ahead ? "is predicted for the headset frame that shows the image" : "is the headset's current frame's",
+        s.on && s.buffer ? "buffer ON: one finished pair may wait for the next headset frame, so none is passed over, and a "
+                           "late game is never held"
+                         : "buffer off: the newest finished pair each time",
         s.log ? "second" : "5 s");
 }
 
@@ -245,6 +254,13 @@ PickStamp Pick() {
 
 int PoseAheadFrames() { return g_aheadFrames.load(std::memory_order_relaxed); }
 
+bool Buffering() { return g_on.load(std::memory_order_relaxed) && g_buffer.load(std::memory_order_relaxed); }
+
+void NotePairs(int waiting, int passed) {
+    if (waiting > 0) ++g_waited;
+    if (passed > 0) g_passed += static_cast<uint64_t>(passed);
+}
+
 void HeadsetStopped() {
     if (!g_started.load(std::memory_order_acquire)) return;
     g_lock.Reset();
@@ -283,9 +299,15 @@ void HeadsetFrame(const HeadsetFrameInfo& f) {
     s.frameDevNs = st.frameDevNs;
     s.leadNs = st.leadNs;
     s.why = static_cast<Why>(st.why);
+    s.buffer = Buffering();
+    s.waited = g_waited;
+    s.passed = g_passed;
+    s.late = st.late - g_statsBefore.late;
+    s.lost = st.lost - g_statsBefore.lost;
+    g_waited = g_passed = 0;
     // The pose's display time, from what this period's pairs showed; in force from the next headset frame.
-    const bool locked = g_show.Locked(s.gameFrames) && s.heldFrames * 2 >= s.gameFrames;
-    const int ahead = g_ahead.Decide(g_aheadWanted.load(std::memory_order_relaxed), locked);
+    const bool locked = s.buffer ? g_show.Following() : g_show.Locked(s.gameFrames) && s.heldFrames * 2 >= s.gameFrames;
+    const int ahead = g_ahead.Decide(g_aheadWanted.load(std::memory_order_relaxed), locked, s.buffer);
     if (ahead != g_aheadFrames.exchange(ahead, std::memory_order_relaxed)) {
         Log("pace: the game's camera now gets the head pose predicted %d headset frame(s) ahead of the current one "
             "(%s)", ahead, ahead ? "the frame that shows its image" : "the pacing is not locked, or `ahead off`");
@@ -343,7 +365,13 @@ void HoldAfterPresent() {
     in.prevReleaseNs = p.prevReleaseNs;
     in.frameNs = p.frame.Ready() ? p.frame.MeanNs() : 0;
     in.leadNs = LeadNs(settings, p.frame.DevNs());
-    Hold h = PlanHold(in);
+    Hold h;
+    if (settings.buffer) {
+        h = PlanSteady(in, &p.steady);
+    } else {
+        p.steady.Reset();
+        h = PlanHold(in);
+    }
     // Without this frame's fence signal there is nothing to aim at: not held.
     if (h.holdNs > 0 && !p.queuedThisFrame) h.holdNs = 0, h.why = Why::Measuring;
     if (h.holdNs > 0) {
@@ -372,6 +400,8 @@ void HoldAfterPresent() {
         g_stats.heldSumNs += held;
         if (held > g_heldMaxNs.load(std::memory_order_relaxed)) g_heldMaxNs.store(held, std::memory_order_relaxed);
     }
+    if (h.why == Why::Late) ++g_stats.late;
+    g_stats.lost = p.steady.lost;
     g_stats.frameNs = p.frame.MeanNs();
     g_stats.frameDevNs = p.frame.DevNs();
     g_stats.leadNs = in.leadNs;

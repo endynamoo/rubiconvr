@@ -81,8 +81,8 @@ held it is only rewritten when the aim moves. A slot's aim is a `SlotAim` (`src/
 direction, or with a point to hit.
 
 **The shoulders** are the same function with slot 2 and 3 and no branch of their own that I saw, so they should take the
-matrix as well: not proven. They have no aim of ours yet (feat/shoulder-aim), so without `test` they stay the game's.
-For whoever aims them: the matrix replaces the launch direction of every weapon, a missile's that leaves upward too;
+matrix as well: not proven. `shoulder reticle` aims them where the reticle is seen ([SHOULDER-AIM.md](SHOULDER-AIM.md)).
+To watch there: the matrix replaces the launch direction of every weapon, a missile's that leaves upward too;
 one matrix is one origin, for a launcher with many tubes as well; and no bone of theirs is known, so the probe logs
 their muzzles in the AC's frame.
 
@@ -105,7 +105,8 @@ slot `+0xAA8`). A handle's low 14 bits are its place in the pool. Read only, by 
 |---|---|
 | `probe` | read-only: one line per shot, a summary every 5 s |
 | `aim slots`, `aim off` | the arm weapons fire along the hands' rays (`aim/HandRay.h`) |
-| `aim slots left-arm right-arm left-shoulder right-shoulder` | only the slots named |
+| `aim slots left-arm right-arm left-shoulder right-shoulder` | only the slots named; a shoulder named goes to the reticle |
+| `shoulder reticle`, `shoulder game`, `shoulder distance N`, `shoulder limit N` | both shoulders, whatever `aim` says of the arms ([SHOULDER-AIM.md](SHOULDER-AIM.md) 4) |
 | `test N` | with `aim slots`: no hands needed, those weapons fire N degrees above the horizon, ahead of the game's camera (1 to 80) |
 
 Writes only with the known build, while the head camera sits at the AC's eyes in play (not the garage, a menu, a scene),
@@ -122,7 +123,7 @@ Arms on (`arms on` in `rubiconvr_vrik.txt`), in the AC test with an enemy, stand
    Lock on to an enemy and do the same.
 2. **Whether the way in works (15 s).** The file: `probe`, `aim slots`, `test 30` on three lines. Fire each arm a few
    times with the guns pointing anywhere, then each shoulder. **The arms' shots must climb at 30 degrees; the
-   shoulders' must go to the reticle.**
+   shoulders' must not.**
 3. **The shoulders' way in (15 s, for feat/shoulder-aim).** After step 1 without closing the game: `probe`, `aim slots
    left-shoulder right-shoulder`, `test 30`. Fire each shoulder: its shots must climb, the arms' must not.
 

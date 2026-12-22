@@ -118,7 +118,7 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `BodyWrite` | as `BodyRead` | yes (known build only): the arm bones in the AC's pose arrays (the VRIK body, [VRIK-V1-BUILD.md](VRIK-V1-BUILD.md)) |
 | `AimRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrShootModule vtable | no |
 | `ShotRead` | CSChrWeaponModule vtable, CSBulletManager, CSBulletIns vtable | no |
-| `AimWrite` | as `AimRead` | yes (known build only): the four weapon slots' shot matrix and its valid byte ([SHOT-AIM.md](SHOT-AIM.md)) |
+| `AimWrite` | as `AimRead` | yes (known build only): the four weapon slots' shot matrix and its valid byte ([SHOT-AIM.md](SHOT-AIM.md), the shoulders' [SHOULDER-AIM.md](SHOULDER-AIM.md)) |
 | `AmmoRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrWeaponModule vtable | no |
 | `AmmoWrite` | the same | yes (known build only): the arm weapons' reload timer, and the two round counts of a reload started early ([RELOAD.md](RELOAD.md)) |
 

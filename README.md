@@ -75,6 +75,23 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   its way into the gun and falling out of it, hidden by what is in front and lit by what is around it. Its shape follows
   the weapon: a box, a drum or one large shell. Where each gun's magazine well is starts as a guess and is tuned live:
   `mesh show` and `well` in `rubiconvr_reload.txt` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- ✅ **Each gun shoots where you point it:** both barrels follow their controllers, and the shots leave along the barrel
+  instead of being pulled to the reticle (the right gun, 150 shots: typically 0.1° off the controller's line, wherever the
+  reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#?).
+- 🧪 **Longer arms that stretch a little (untested in the headset):** `arm_length` makes the AC's arms longer, and
+  `arm_stretch` lets them grow a bit more when your hand is out of their reach (#?).
+- 🧪 **Shoulder weapons fire with the grips, where you see the reticle (untested in the headset):** the reticle moves with
+  your head and the mech follows later, so a shoulder shot could leave well beside it. `shoulder reticle` in
+  `rubiconvr_aim.txt` sends the shot along your line of sight through the reticle, with the HUD in the picture or on
+  its own panel. With a target locked the game aims as before, missiles that launch upward stay the game's, and so does
+  each shoulder's first shot, which shows where its muzzle is. The grips are settled: left and right fire that shoulder's
+  weapon, hold for a charged one, and do nothing else in play ([docs/SHOULDER-AIM.md](docs/SHOULDER-AIM.md)) (#?).
+- ✅ **No more flicker in a turbo boost:** the camera now stays exactly on the AC at any speed (0.0 cm off in every
+  frame at up to 172 m/s). Before, in about one frame in ten the camera was
+  put where the AC had been a frame earlier (0.8 m behind at 90 m/s), so its body jumped forward and back. The AC's
+  place is now read at the moment the camera is written, with nothing predicted or smoothed; `step old` in
+  `rubiconvr_cam_head.txt` brings the old way back to compare, and the log's `path:` line gives the largest distance in
+  cm each second ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)) (#?).
 - 🧪 **Where the shots go, the game's side of the hand aim (untested in the headset):** each weapon slot's shots can be
   sent along a line of ours through the shot matrix the game keeps for that slot, with no pull toward the lock; the
   arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot
@@ -113,6 +130,16 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   final write is never redirected, and if the scene still stops reaching the screen the split switches itself off
   and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
   ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
+- 🧪 **No finished picture is passed over any more (untested in the headset):** at 120 fps in a 120 Hz headset the
+  game's frames ended just before or just after the headset took one, so up to 28 times a second one pair of eyes was
+  shown twice and the next one never: a double step, seen as flicker while boosting. With `buffer` in
+  `rubiconvr_pace.txt` the pairs are shown in order, one may wait for the next headset frame, and a late game is never
+  held; the `pace:` log line counts what is left ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+- 🧪 **Slow stretches keep both eyes (untested in the headset):** when a fight got slow, the mod took it for a loading
+  screen and dropped to the flat screen for seconds, and it sometimes held the game up for a tenth of a second itself.
+  Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
+  a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
+  it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
 - 🧪 **The arms written into the picture itself, against the flicker (untested in the headset):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
