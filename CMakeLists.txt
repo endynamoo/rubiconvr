@@ -587,6 +587,11 @@ rv_selftest(magazine_draw_selftest SOURCES src/reload/MagDraw.cpp src/common/Log
 target_compile_definitions(magazine_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
 # --- end Reload picture -----------------------------------------------------------------------
+# --- Reload parts: the plan --------------------------------------------------------------------
+# A weapon's plan from one watched reload (docs/RELOAD-PARTS.md; src/reload/PartPlan.h, pure), learned once and kept on
+# the player's own PC (PartPlanStore.h, .cpp).
+rv_selftest(part_plan_selftest)
+# --- end Reload parts: the plan ----------------------------------------------------------------
 # --- Blade picture ----------------------------------------------------------------------------
 # The energy blade in both finished eye images (docs/BLADE.md "The picture"): the beam, its glow and its trail, behind
 # rubiconvr_blade.txt (src/blade/BladeDraw.h). Pure parts: the words (BladeDrawConfig.h), the beam and the ribbon for an
