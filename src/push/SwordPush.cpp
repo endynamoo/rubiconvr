@@ -19,6 +19,7 @@
 #include "aim/ReticleRay.h"
 #include "blade/Blade.h"
 #include "blade/BladeHits.h"
+#include "blade/BladeRide.h"
 #include "blade/BladeWeapon.h"
 #include "bridge/WeaponRows.h"
 #include "blade/HitEngine.h"
@@ -442,6 +443,8 @@ private:
         PushOut o;
         const End e = r_.push.Step(in, &o);
         if (e != End::None) return Finish(e, now, w);
+        // For the hands: how far along to the enemy (blade/BladeRide.h). A plain push has nobody at its end.
+        if (r_.push.Pulling() && !r_.sim) blade::ride::Pull(r_.push.Gone() / std::max(r_.push.Gone() + r_.aim.room, 1.0f), static_cast<uint32_t>(GetTickCount64()));
         const V3 ask = r_.way == Way::Carry ? r_.aim.way * o.total : o.ask;
         if (r_.sim || Len(ask) <= 0.05f) return;
         const AskNo no = w.mover.Ask(r_.way == Way::Carry ? Channel::Carry : Channel::Add, ask);

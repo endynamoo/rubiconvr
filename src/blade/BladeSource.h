@@ -18,12 +18,13 @@ namespace rv::blade {
 
 struct SoundConfig {
     bool sound = true;
-    float volume = 1, hum = 1, swing = 1, hit = 1, power = 1, haptics = 1;
+    float volume = 1, hum = 1, swing = 1, hit = 1, power = 1, haptics = 1, hapticsBoost = 1;
 };
 inline SoundConfig ParseSound(std::string_view text, std::string* errors) {
     SoundConfig c;
     const sound::Word words[] = {{"volume", &c.volume, 2},         {"volume_hum", &c.hum, 2},     {"volume_swing", &c.swing, 2},
-                                 {"volume_hit", &c.hit, 2},        {"volume_power", &c.power, 2}, {"haptics", &c.haptics, 2}};
+                                 {"volume_hit", &c.hit, 2},        {"volume_power", &c.power, 2}, {"haptics", &c.haptics, 2},
+                                 {"haptics_boost", &c.hapticsBoost, 2}};
     *errors = sound::ReadWords(text, &c.sound, words, static_cast<int>(std::size(words)));
     return c;
 }
@@ -47,7 +48,8 @@ public:
         return ++made_ < synth::kCues * synth::kTakes;
     }
 
-    bool Step(const sound::Turn& t, const Blade* b, uint32_t refused, const SoundConfig& cfg) {
+    // `ride`: what carries the AC (blade/BladeRide.h); `killed`: the newest hit was the enemy's last.
+    bool Step(const sound::Turn& t, const Blade* b, uint32_t refused, const SoundConfig& cfg, const ride::Now& ride = {}, bool killed = false) {
         fresh_ = b && t.now - b->tickMs < 2000;
         if (b) arm_ = ArmOf(*b);
         Heard h = watch_.Step(b, refused, t.now, t.playing);
@@ -82,9 +84,18 @@ public:
                 mixer_.Play(pcm_[static_cast<int>(o.cue)][takes_.Next(static_cast<int>(o.cue))], out ? 1 : 0, static_cast<int>(o.cue),
                             takes_.Rate() * o.rate, o.gain * Group(cfg, o.cue));
             }
-            t.hands->Start(arm_, FeelOf(o.cue), cfg.haptics * o.gain, t.now);
+            const bool hit = o.cue == synth::Cue::Hit;
+            t.hands->Start(arm_, hit && killed ? reload::feel::Of(feel::kKill) : FeelOf(o.cue), cfg.haptics * o.gain, t.now);
+            if (hit) t.hands->Start(arm_ ^ 1, reload::feel::Of(feel::kHitOther), cfg.haptics * o.gain, t.now);
         }
         t.hands->Hum(arm_, cfg.haptics * HumFeel(h.hum));
+        const bool boost = ride.boost && t.playing;
+        const float carried = t.playing ? std::max(cfg.haptics * PullFeel(ride.pull), boost ? cfg.hapticsBoost * kBoostFeel : 0.0f) : 0.0f;
+        for (int hand = 0; hand < 2; ++hand) {
+            if (boost && !boost_) t.hands->Start(hand, reload::feel::Of(feel::kBoost), cfg.hapticsBoost, t.now);
+            if (carried > 0) t.hands->Hum(hand, carried);
+        }
+        boost_ = boost;
         return heard && (mixer_.Busy() || voice_.Busy());
     }
 
@@ -123,7 +134,7 @@ private:
     sound::Bus bus_;
     sound::TakesOf<synth::kCues, synth::kTakes> takes_;
     float volume_ = 1;
-    bool fresh_ = false, playing_ = false;
+    bool fresh_ = false, playing_ = false, boost_ = false;
 };
 
 }  // namespace rv::blade
