@@ -110,6 +110,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   forearm and puts it away again, both for nothing. Your first real swing pays for the attack, you have two, and they land
   when the blade touches. Then it goes, and the weapon cools for the game's own five seconds. `rubiconvr_sword.txt`; `pay hit`
   makes a miss free, `attack game` adds the game's own attack ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
+- 🧪 **Files you can check (untested in the headset):** both of our files say who made them and what they are, the launcher has
+  an icon, both are built with Windows' own guards on, and every build on GitHub is checked for it. Releases will come with
+  hashes and GitHub's proof of where they were built; signing is prepared. For you: [docs/TRUST.md](docs/TRUST.md) (#?).
 - 🧪 **Holsters at the hips: the hands (untested in the headset):** bring an open hand to either hip, feel a tick, squeeze the
   grip, and that hand's weapon goes there; the same again draws it. That grip never fires the shoulder weapon; one squeezed
   without a tick always does. A stowed weapon's trigger and aim dot are off. Nothing drops when the headset loses a hand.
@@ -465,6 +468,8 @@ Rubicon Eyes runs **only when the game is started without Easy Anti-Cheat**, for
 patches, disables or works around the anti-cheat, and it refuses to load when the anti-cheat is running.
 Online play and PvP are never touched. Back up your saves; the launcher will do this for you before the first
 VR start.
+
+Can you trust the files? What they do, what they never do and how to check a download: [docs/TRUST.md](docs/TRUST.md).
 
 ## Built on
 
