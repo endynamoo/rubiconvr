@@ -70,6 +70,72 @@ std::string Which(int e, int w, int t) {
     return std::string(synth::Name(static_cast<Event>(e))) + " " + synth::Name(static_cast<Weight>(w)) + " " + std::to_string(t + 1);
 }
 
+// How loud its loudest tenth of a second is on a headset's speakers, which play little under 150 Hz.
+double Loudest(const Pcm& s) {
+    const Pcm low = Under(s, 150);
+    const size_t n = synth::kRate / 10;
+    double sum = 0, most = 0;
+    std::vector<double> e(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        const double v = static_cast<double>(s[i]) - low[i];
+        sum += e[i] = v * v;
+        if (i >= n) sum -= e[i - n];
+        most = std::max(most, sum);
+    }
+    return most;
+}
+const Pcm& Of(Event e, int w, int t) { return g_all[static_cast<int>(e)][w][t]; }
+
+// The weapon's own parts: a sentence with its weight at the end.
+void TestParts() {
+    std::string order, slam, alone, bolt, hiss, stop, tick, blows, open;
+    double least = 1e9, slams = 1e9;
+    for (int w = 0; w < kWeights; ++w) {
+        auto mean = [&](Event e) {
+            double sum = 0;
+            for (const Pcm& s : g_all[static_cast<int>(e)][w]) sum += Loudest(s);
+            return sum / synth::kTakes;
+        };
+        const double shuts = mean(Event::PartShut);
+        const std::string weight = std::string(synth::Name(static_cast<Weight>(w))) + "; ";
+        if (shuts < mean(Event::Seated)) order += weight;
+        if (mean(Event::PerfectEnd) < 1.15 * shuts || mean(Event::PerfectEnd) < 1.15 * mean(Event::HalfwaySlam)) slam += weight;
+        for (int t = 0; t < synth::kTakes; ++t) {
+            const std::string who = std::string(synth::Name(static_cast<Weight>(w))) + " " + std::to_string(t + 1) + "; ";
+            const Pcm &half = Of(Event::Halfway, w, t), &shut = Of(Event::PartShut, w, t), &hard = Of(Event::HalfwaySlam, w, t),
+                      &end = Of(Event::PerfectEnd, w, t), &up = Of(Event::PartUp, w, t), &touch = Of(Event::PartTouched, w, t),
+                      &seat = Of(Event::Seated, w, t), &dry = Of(Event::DryFire, w, t), &knocks = Of(Event::StillOpen, w, t);
+            least = std::min(least, Loudest(shut) / Loudest(half));
+            slams = std::min(slams, Energy(end) / Energy(shut));
+            if (Loudest(shut) < 1.6 * Loudest(half) || Energy(shut) < 1.4 * Energy(half)) order += who;
+            if (Energy(end) < 1.5 * Energy(shut) || Loudest(hard) < Loudest(half) || end.size() <= shut.size()) slam += who;
+            if (std::fabs(Alike(end, shut)) > 0.8 || std::fabs(Alike(end, Of(Event::Perfect, w, t))) > 0.8 || std::fabs(Alike(shut, seat)) > 0.8) alone += who;
+            const double s = Stretch(static_cast<Weight>(w));
+            // Where a seating has its bolt, a magazine that does not load the gun has none.
+            if (Energy(half, 0.26 * s, 0.32 * s) > 0.05 * Energy(seat, 0.26 * s, 0.32 * s)) bolt += who;
+            // Gas first, more of it over 1.5 kHz than under; then the stop.
+            if (Energy(up, 0.03 * s, 0.10 * s) < 2 * Energy(Under(up, 1500), 0.03 * s, 0.10 * s)) hiss += who;
+            if (Energy(up, 0.110 * s, 0.140 * s) < 3 * Energy(up, 0.075 * s, 0.105 * s)) stop += who;
+            for (int e = 1; e < kEvents; ++e) {
+                if (e != static_cast<int>(Event::PartTouched) && Energy(g_all[e][w][t]) < 3 * Energy(touch)) tick += Which(e, w, t) + "; ";
+            }
+            // The second blow is the harder one: the bolt after the cover.
+            if (Energy(shut, 0.100 * s, 0.140 * s) < 1.1 * Energy(shut, 0, 0.040 * s)) blows += who;
+            if (std::fabs(Alike(knocks, dry)) > 0.8 || Energy(knocks, 0.145 * s, 0.20 * s) < 10 * Energy(dry, 0.145 * s, 0.20 * s)) open += who;
+        }
+    }
+    std::printf("      part shut: at least %.2f times as strong as the magazine before it; after a slam %.2f times its own energy\n", least, slams);
+    CheckAll(order, "parts: the magazine goes in quietly, the part shut is the end, no weaker than a seating without one");
+    CheckAll(slam, "parts: slammed and struck shut: stronger and longer still");
+    CheckAll(alone, "parts: no end to be mistaken for another");
+    CheckAll(bolt, "parts: no bolt while a part is up");
+    CheckAll(hiss, "parts: it springs up on gas");
+    CheckAll(stop, "... and hits its stop");
+    CheckAll(tick, "parts: the touch is the least of all sounds");
+    CheckAll(blows, "parts: two blows, the second the harder");
+    CheckAll(open, "parts: the trigger with a part up is no plain dry click");
+}
+
 void TestSounds() {
     const auto began = std::chrono::steady_clock::now();
     for (int e = 1; e < kEvents; ++e) {
@@ -121,7 +187,7 @@ void TestSounds() {
     Check(synth::Render(Event::None, Weight::Medium, 0).empty(), "no event, no sound");
     Check(synth::Render(Event::Seated, Weight::Heavy, 1) == g_all[static_cast<int>(Event::Seated)][2][1], "the same sound every time it is made");
     std::printf("      made in %.0f ms, %.1f MB\n", ms, static_cast<double>(bytes) / 1e6);
-    Check(bytes < 12u << 20, "under 12 MB in all");
+    Check(bytes < 21u << 20, "under 22 MB in all");
 
     // Heavier: longer and darker, on average over the takes.
     std::string light;
@@ -136,11 +202,13 @@ void TestSounds() {
     CheckAll(light, "a heavier magazine sounds longer and darker");
 
     const Pcm& seat = g_all[static_cast<int>(Event::Seated)][1][0];
-    bool best = true;
+    // What ends a reload: the magazine, or the part shut after it; and either after a slam.
+    auto last = [](Event e) { return e == Event::Seated || e == Event::PartShut || e == Event::Perfect || e == Event::PerfectEnd; };
+    std::string best;
     for (int e = 1; e < kEvents; ++e) {
-        if (e != static_cast<int>(Event::Seated) && e != static_cast<int>(Event::Perfect) && Energy(g_all[e][1][0]) >= Energy(seat)) best = false;
+        if (!last(static_cast<Event>(e)) && Energy(g_all[e][1][0]) >= Energy(seat)) best += std::string(synth::Name(static_cast<Event>(e))) + "; ";
     }
-    Check(best, "seated is the strongest of them");
+    CheckAll(best, "seated is the strongest of them, but for what ends a reload as well");
     std::string weak, same;
     double least = 1e9;
     for (int w = 0; w < kWeights; ++w) {
@@ -155,6 +223,7 @@ void TestSounds() {
     std::printf("      perfect: at least %.2f times the energy of seated\n", least);
     CheckAll(weak, "... but for the perfect one: stronger and longer");
     CheckAll(same, "... and not to be mistaken for it");
+    TestParts();
     const double low = Energy(Under(seat, 150)) / Energy(seat);
     std::printf("      seated: %.0f%% of it under 150 Hz\n", 100 * low);
     Check(low > 0.15, "seated has a low end");
@@ -164,6 +233,157 @@ void TestSounds() {
     Check(Energy(hum, 0.34, 0.42) > Energy(hum, 0.24, 0.32), "... and locks with a clank");
     const Pcm& off = g_all[static_cast<int>(Event::MagnetOff)][1][0];
     Check(Energy(off, 0.02, 0.12) > 3 * Energy(off, 0.22, 0.32), "letting go, it falls away");
+}
+
+Flow Said(Event e, int partsLeft = 0, bool perfect = false, int part = -1) {
+    Flow f;
+    f.event = e;
+    f.hand = Arm::Left;
+    f.eventWeapon = Arm::Right;
+    f.partsLeft = partsLeft;
+    f.perfect = perfect;
+    f.part = part;
+    f.byHand = e == Event::PartShut;
+    return f;
+}
+
+void TestPartsFeel() {
+    // How each is heard.
+    Check(HeardAs(Said(Event::Seated, 1)) == Event::Halfway && HeardAs(Said(Event::Seated, 2, true)) == Event::HalfwaySlam &&
+              HeardAs(Said(Event::Seated)) == Event::Seated && HeardAs(Said(Event::Seated, 0, true)) == Event::Perfect,
+          "a magazine with a part still up is halfway, without one it is the end");
+    Check(HeardAs(Said(Event::PartShut)) == Event::PartShut && HeardAs(Said(Event::PartShut, 0, true)) == Event::PerfectEnd &&
+              HeardAs(Said(Event::PartShut, 1, true)) == Event::Halfway,
+          "the last part shut is the end, perfect after a slam; one of several is halfway");
+    Check(HeardAs(Said(Event::DryFire)) == Event::DryFire && HeardAs(Said(Event::DryFire, 0, false, 0)) == Event::StillOpen,
+          "the trigger: nothing in it, or a part still up");
+    Check(SideOf(Said(Event::PartUp)) == Arm::Right && SideOf(Said(Event::PartShut)) == Arm::Right && SideOf(Said(Event::DryFire)) == Arm::Right &&
+              SideOf(Said(Event::PartTouched)) == Arm::Left && SideOf(Said(Event::Grabbed)) == Arm::Left,
+          "a part is heard at its weapon, the touch at the hand");
+    {
+        Flow own = Said(Event::Seated, 2);
+        own.own = true;
+        own.eventWeapon = own.hand;
+        Flow after = own;
+        after.event = Event::PartShut;
+        after.partsLeft = 0;
+        PatternPlayer p[kArms];
+        StartFeel(SensedOf(own, Ammo{}), own, 1, 10.0, p);
+        StartFeel(SensedOf(after, Ammo{}), after, 1, 10.01, p);
+        Check(SideOf(own) == Arm::Left && HeardAs(own) == Event::Seated && HeardAs(after) == Event::None && p[0].Busy(10.02),
+              "the quick reload: one sound and one feel, and the parts that follow by themselves do not cut it off");
+        Flow alone = Said(Event::PartShut);
+        alone.byHand = false;
+        const Sensed s = SensedOf(alone, Ammo{});
+        Check(s.heard == Event::PartShut && !s.feel.magazine.count && s.feel.weapon.count, "a part nobody came for: heard, and felt in the gun's hand alone");
+    }
+    Ammo big;
+    big.magazineSize = 3;
+    Check(SensedOf(Said(Event::PartShut), big, true).weight == Weight::Light && SensedOf(Said(Event::PartShut), big).weight == Weight::Heavy &&
+              SensedOf(Said(Event::Seated, 1), big, true).weight == Weight::Heavy,
+          "a part too short to push clicks lightly, whatever the weapon; its magazine is as heavy as ever");
+
+    // Which hand feels what.
+    const Feel up = FeelOf(Event::PartUp), shut = FeelOf(Event::PartShut), end = FeelOf(Event::PerfectEnd), open = FeelOf(Event::StillOpen);
+    const Feel half = FeelOf(Event::Halfway), dry = FeelOf(Event::DryFire);
+    auto sum = [](const Pattern& p) {
+        float s = 0;
+        for (int i = 0; i < p.count; ++i) s += p.pulses[i].ms * p.pulses[i].strength;
+        return s;
+    };
+    auto two = [](const Pattern& p) { return p.count >= 2 && p.pulses[0].strength >= 0.9f && p.pulses[1].strength >= 0.9f && p.pulses[1].atMs < 130; };
+    Check(!up.magazine.count && up.weapon.count, "a part springs up in the gun's hand");
+    Check(two(shut.magazine) && two(shut.weapon) && two(end.magazine) && two(end.weapon), "it locks with a double blow in both hands");
+    Check(sum(end.magazine) > 1.5f * sum(shut.magazine) && sum(end.weapon) > 1.5f * sum(shut.weapon), "... far more of it when it was perfect");
+    Check(sum(shut.magazine) > 1.5f * sum(half.magazine) && sum(shut.weapon) > 1.5f * sum(half.weapon), "... and the magazine before it is felt less");
+    Check(sum(open.weapon) > sum(dry.weapon) && open.magazine.count, "a part still up: more than a dry click, and the free hand is told");
+    auto rises = [](const Pcm& s, float atMs) {
+        const double at = atMs / 1000.0;
+        return Energy(s, at, at + 0.02) > 2 * Energy(s, at - 0.02, at);
+    };
+    std::string late;
+    for (int w = 0; w < kWeights; ++w) {
+        const Weight v = static_cast<Weight>(w);
+        const std::string who = std::string(synth::Name(v)) + "; ";
+        for (int t = 0; t < synth::kTakes; ++t) {
+            if (!rises(Of(Event::PartUp, w, t), Weighed(up.weapon.pulses[2], v).atMs)) late += "the stop, " + who;
+            if (!rises(Of(Event::PartShut, w, t), Weighed(shut.weapon.pulses[1], v).atMs)) late += "the bolt, " + who;
+            if (!rises(Of(Event::StillOpen, w, t), Weighed(open.weapon.pulses[2], v).atMs)) late += "the knock, " + who;
+            if (!rises(Of(Event::DryFire, w, t), Weighed(dry.weapon.pulses[1], v).atMs)) late += "the hammer's way back, " + who;
+        }
+    }
+    CheckAll(late, "parts: each blow is felt as it is heard");
+
+    // Both hands through the players; `parts_haptics` is for the parts' events alone.
+    auto felt = [](const Flow& f, float parts, int hand) {
+        PatternPlayer p[kArms];
+        StartFeel(SensedOf(f, Ammo{}), f, parts, 10.0, p);
+        float s = 0;
+        Pulse out;
+        for (int i = 0; i < 90; ++i) {
+            if (p[hand].Next(10.0 + i / 90.0, &out)) s += out.ms * out.strength;
+        }
+        return s;
+    };
+    const Flow done = Said(Event::PartShut), in = Said(Event::Seated, 1);
+    Check(felt(done, 1, 0) > 0 && felt(done, 1, 1) > 0 && felt(done, 0, 0) == 0 && felt(done, 0, 1) == 0, "`parts_haptics 0`: a part is not felt");
+    Check(std::fabs(felt(done, 0.5f, 0) - 0.5f * felt(done, 1, 0)) < 0.01f, "`parts_haptics 0.5`: half as strong");
+    Check(felt(in, 0, 1) > 0 && felt(in, 0, 1) == felt(in, 1, 1), "... the magazine as ever");
+    {
+        PatternPlayer p;
+        Pulse out;
+        p.Start(FeelOf(Event::Seated).magazine, Weight::Medium, 5.0, true);
+        const bool first = p.Next(5.0, &out), busy = p.Busy(5.05);
+        const bool second = p.Next(5.09, &out);
+        Check(first && busy && second && p.Busy(5.10) && !p.Busy(5.13), "a hand is busy until its pattern's last pulse has ended");
+    }
+
+    // The pull while a part is pushed.
+    bool grows = true;
+    for (float g = 0.02f; g <= 1.0f; g += 0.02f) grows = grows && PartPull::Level(g) > PartPull::Level(g - 0.02f);
+    Check(grows && PartPull::Level(0) > 0 && PartPull::Level(1) >= 4 * PartPull::Level(0), "the pull grows all the way");
+    Check(PartPull::Level(-1) == PartPull::Level(0) && PartPull::Level(7) == PartPull::Level(1), "... and is bounded");
+    for (double hz : {90.0, 180.0, 40.0}) {
+        PartPull p;
+        Pulse out;
+        int given = 0;
+        float before = 0;
+        double at = -1, gap = 0;
+        bool rising = true;
+        for (int i = 0; i <= static_cast<int>(hz * 0.5); ++i) {  // shut in half a second
+            const double now = 3 + i / hz;
+            if (!p.Next(true, static_cast<float>(2 * i / hz), Weight::Medium, now, &out)) continue;
+            ++given;
+            rising = rising && out.strength >= before && out.ms >= 10 && out.strength <= 1;
+            if (at >= 0) gap = std::max(gap, now - at);
+            before = out.strength;
+            at = now;
+        }
+        Check(rising && given >= 9 && given <= 18 && gap * 1000 < PartPull::kMs, "a part pushed: one pull after the other, without a hole, 34 a second at most");
+    }
+    {
+        PartPull p;
+        Pulse out;
+        float moving = 0, held = 1;
+        for (int i = 0; i < 90; ++i) {
+            if (p.Next(true, 0.5f, Weight::Medium, i / 90.0, &out)) (i < 10 ? moving : held) = out.strength;
+        }
+        Check(held < 0.5f * moving && held > 0, "a part held still: most of the pull goes");
+        Check(!p.Next(false, 0.5f, Weight::Medium, 1.0, &out) && p.Next(true, 0.5f, Weight::Medium, 1.01, &out) && out.strength == moving,
+              "let go: nothing; taken again: at once");
+        Check(!p.Next(true, std::nanf(""), Weight::Medium, 1.2, &out), "a share that is no number: nothing");
+    }
+    {
+        PartReminder r;
+        int n = 0;
+        double first = 0;
+        for (int i = 0; i < 90 * 10; ++i) {
+            if (r.Due(true, i / 90.0) && !n++) first = i / 90.0;
+        }
+        Check(n == 4 && first > 1.1 && first < 1.3, "a part nobody shuts: a reminder after 1.2 s, then every 2.5 s");
+        Check(!r.Due(false, 10.0) && !r.Due(true, 10.1) && !r.Due(true, 11.0) && r.Due(true, 11.4), "... from the start again once a hand was on it");
+        Check(Waits().count == 2, "... two ticks");
+    }
 }
 
 void TestFeel() {
@@ -190,6 +410,7 @@ void TestFeel() {
     CheckAll(bounds, "each pulse 10 to 300 ms, its strength in 0..1");
     CheckAll(over, "no two pulses of a hand overlap (the second would cut the first)");
     CheckAll(alone, "no pulse after its sound has ended");
+    TestPartsFeel();
     const Feel seat = FeelOf(Event::Seated);
     Check(seat.magazine.count && seat.weapon.count, "seated is felt in both hands");
     const Feel slam = FeelOf(Event::Perfect);
@@ -267,6 +488,14 @@ void TestRing() {
     r.Post({Event::DryFire, Arm::Right, Weight::Heavy, 0xABCDEFu});
     Check(r.Take(&a) && a.event == Event::DryFire && a.side == Arm::Right && a.weight == Weight::Heavy && a.ms == 0xABCDEFu, "ring: what went in comes out");
     Check(!r.Take(&a), "ring: once");
+    bool every = true;
+    for (int e = 1; e < kEvents; ++e) {
+        for (int s = 0; s < 2 * kWeights; ++s) {
+            r.Post({static_cast<Event>(e), static_cast<Arm>(s & 1), static_cast<Weight>(s / 2), 0xFFFFFFu});
+            every = every && r.Take(&a) && static_cast<int>(a.event) == e && static_cast<int>(a.side) == (s & 1) && static_cast<int>(a.weight) == s / 2 && a.ms == 0xFFFFFFu;
+        }
+    }
+    Check(every, "ring: every event, side and weight");
     for (uint32_t i = 0; i < 100; ++i) r.Post({Event::Grabbed, Arm::Left, Weight::Light, i});
     int n = 0;
     bool order = true;

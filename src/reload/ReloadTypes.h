@@ -59,8 +59,16 @@ enum class Stage : uint8_t {
 };
 
 // PartUp, PartTouched, PartShut: a part of the weapon springs open, is met by a hand, locks home (Flow::part says which).
-// Perfect is Seated's other sound and feel (ReloadFeel.h HeardAs), never Flow::event.
-enum class Event : uint8_t { None, Grabbed, NothingLeft, OldOut, MagnetOn, MagnetOff, Seated, Dropped, DryFire, PartUp, PartTouched, PartShut, Perfect, Count };
+// From Perfect on: how one of them is heard and felt (ReloadFeel.h HeardAs), never Flow::event.
+enum class Event : uint8_t {
+    None, Grabbed, NothingLeft, OldOut, MagnetOn, MagnetOff, Seated, Dropped, DryFire, PartUp, PartTouched, PartShut,
+    Perfect,      // Seated, slammed in, and the weapon is loaded with it
+    Halfway,      // the magazine is in, or a part is shut, and a part is still up: not loaded yet
+    HalfwaySlam,  // ... the magazine slammed in
+    PerfectEnd,   // the last part struck shut after a slammed magazine
+    StillOpen,    // the trigger pulled with the magazine in and a part still up
+    Count
+};
 
 // What the hands decided for one frame.
 struct Flow {

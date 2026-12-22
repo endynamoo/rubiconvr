@@ -127,11 +127,10 @@ void Start() {
     sound::Start();
 }
 
-void Play(Event event, Arm side, const Ammo& weapon) {
+void Play(Event event, Arm side, Weight weight) {
     if (event == Event::None || event >= Event::Count || exiting::Quiet()) return;
     // The reload's own vibration for this event: the blade's hum in that hand waits.
     const Feel feel = FeelOf(event);
-    const Weight weight = WeightOf(weapon);
     auto end = [&](const Pattern& p) {
         if (!p.count) return 0.0f;
         const Pulse last = Weighed(p.pulses[p.count - 1], weight);
