@@ -971,3 +971,25 @@ How to read the bisect:
 - Lighting right with `nopatch all`: a patch kills it; add the kinds back one at a time.
 - Still missing with `nopatch all`: the replay itself loses it. Then try `noskipshadow`, then compare the
   snaps.
+
+### 8q. Run28: the bisect points at the view-projections; depth pyramids are not shadows (2026-12-21)
+
+**The live bisect** (`16cb0af`, the AC test, TAA off; `D:\RubiconVR-recordings\run28\snap1-4.png`):
+- **Everything patched:** the right eye shows dark unlit walls and vertical streaks.
+- **`nopatch all`:** clean (the left's view).
+- **`nopatch invvp`, `pos`, `world`, `view3`, `view`:** still streaked.
+- **`nopatch viewproj`:** CLEAN.
+
+So a patched view-projection feeds a screen-space pass that does not match its inputs. The likely
+candidates:
+- a half-resolution depth or Hi-Z level. The shadow classification took those for shadow maps and did not
+  replay them;
+- a previous frame's view-projection.
+
+**Built:**
+- **`ShadowTarget` (tested).** Only depth-only targets NOT in the screen's proportions are shared. The
+  screen size and its halves are replayed for each eye.
+- **`noprevvp`.** Earlier frames' view-projections are left alone.
+- **`vpfrom <origins>`.** View-projections are patched only in ranges of those origins.
+- **The log** splits the view-projection matches into this frame's camera and earlier ones, with their
+  ranges.

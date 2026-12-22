@@ -60,6 +60,8 @@ int main() {
         Check(b.errors.empty() && b.config.noPatch == ((1u << 4) | (1u << 5)) && b.config.noSkipShadow && b.config.snap,
               "the bisect words: nopatch kinds, noskipshadow, snap");
         Check(ParseStereoConfig("nopatch all\n").config.noPatch == ~0u, "nopatch all");
+        const StereoParse f = ParseStereoConfig("noprevvp\nvpfrom table cbv\n");
+        Check(f.errors.empty() && f.config.noPrevVp && f.config.vpFrom == ((1u << 6) | 1u), "noprevvp, vpfrom origins");
         Check(!ParseStereoConfig("nopatch lights\n").errors.empty(), "an unknown kind is an error");
     }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");

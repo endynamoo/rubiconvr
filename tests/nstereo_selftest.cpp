@@ -253,6 +253,11 @@ int main() {
               "waited 5 s ago (the load), read now: held again (run15's AC test)");
         Check(PolicyFor(RecentUse(10000, 0, 0)) == FencePolicy::Hold, "never seen: held");
         Check(PolicyFor(RecentUse(10000, 9500, 1000)) == FencePolicy::Pass, "waited now, read long ago: passed");
+        Check(ShadowTarget(2048, 2048, 2560, 1440) && ShadowTarget(4096, 2048, 2560, 1440), "cascades and atlases: shadow");
+        Check(!ShadowTarget(1280, 720, 2560, 1440) && !ShadowTarget(640, 360, 2560, 1440) &&
+                  !ShadowTarget(160, 90, 2560, 1440) && !ShadowTarget(2560, 1440, 2560, 1440),
+              "the screen's size and its halves (Hi-Z, half-res depth): not shadow (run28)");
+        Check(!ShadowTarget(1280, 721, 2560, 1440), "a half with rounding: not shadow");
         FrameSafety safety;
         Check(safety.Judge(8.3, false) == ReplaySkip::None, "a normal frame is replayed");
         Check(safety.Judge(8.3, true) == ReplaySkip::Unsafe, "a frame with a signal the game could see early is not");

@@ -56,6 +56,10 @@ struct StereoConfig {
     uint32_t noPatch = 0;
     bool noSkipShadow = false;
     bool snap = false;
+    // Finer: view-projections of PREVIOUS frames' cameras left alone (the motion vectors' and reprojections'),
+    // and view-projections patched only in ranges of these origins (bits as nstereo::RangeKind; 0: all).
+    bool noPrevVp = false;
+    uint32_t vpFrom = 0;
 };
 
 struct StereoParse {
@@ -181,6 +185,25 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                 }
                 if (ok) r.notes.push_back("nopatch mask " + std::to_string(c.noPatch));
                 else error("nopatch takes view viewproj world invvp pos view3 world3 or all");
+            } else if (key == "noprevvp") {
+                c.noPrevVp = true;
+                r.notes.push_back("noprevvp");
+            } else if (key == "vpfrom") {
+                // cbv rootcbv rootsrv rootuav copy learned table (bits as nstereo::RangeKind)
+                static const char* const kOrigins[] = {"cbv", "rootcbv", "rootsrv", "rootuav", "copy", "learned", "table"};
+                bool ok = w.size() >= 2;
+                for (size_t i = 1; ok && i < w.size(); ++i) {
+                    const std::string v = Lower(w[i]);
+                    bool known = false;
+                    for (uint32_t k = 0; k < 7; ++k)
+                        if (v == kOrigins[k]) {
+                            c.vpFrom |= 1u << k;
+                            known = true;
+                        }
+                    ok = known;
+                }
+                if (ok) r.notes.push_back("vpfrom mask " + std::to_string(c.vpFrom));
+                else error("vpfrom takes cbv rootcbv rootsrv rootuav copy learned table");
             } else if (key == "noskipshadow") {
                 c.noSkipShadow = true;
                 r.notes.push_back("noskipshadow");

@@ -115,6 +115,17 @@ inline std::vector<Range> MergeRanges(std::vector<Range> in, uint64_t maxSize = 
     return out;
 }
 
+// A depth-only pass counts as a shadow or light-map pass only when its target is NOT in the screen's proportions
+// (cascades and atlases are square or odd sizes; a half-resolution depth or Hi-Z level of the scene keeps the
+// screen's aspect and must be drawn again for each eye: run28's streaks).
+inline bool ShadowTarget(uint32_t w, uint32_t h, uint32_t screenW, uint32_t screenH) {
+    if (!w || !h || !screenW || !screenH) return false;
+    if (w == screenW && h == screenH) return false;
+    const uint64_t a = static_cast<uint64_t>(w) * screenH, b = static_cast<uint64_t>(h) * screenW;
+    const uint64_t diff = a > b ? a - b : b - a;
+    return diff > static_cast<uint64_t>(screenW + screenH) * 2;  // not the screen's aspect (to rounding)
+}
+
 inline uint64_t TotalBytes(const std::vector<Range>& r) {
     uint64_t n = 0;
     for (const Range& x : r) n += x.size;

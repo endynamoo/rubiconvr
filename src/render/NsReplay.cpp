@@ -60,7 +60,8 @@ std::atomic<bool> g_armed{false};
 std::atomic<bool> g_replayOn{false}, g_eyesOn{false}, g_patchPos{true};
 // The bisect kit (camwrite/StereoConfig.h): kinds not patched, shadow lists replayed too, one snapshot wanted.
 std::atomic<uint32_t> g_noPatch{0};
-std::atomic<bool> g_noSkipShadow{false}, g_snapWanted{false};
+std::atomic<bool> g_noSkipShadow{false}, g_snapWanted{false}, g_noPrevVp{false};
+std::atomic<uint32_t> g_vpFrom{0};
 std::wstring g_dir;
 double g_qpcPerMs = 1.0;
 
@@ -286,6 +287,7 @@ struct Job {
     std::vector<nstereo::EyeCamera> cams;
     std::vector<uint8_t> sources;  // each camera's source (camwrite::CameraCandidate)
     float ours[16] = {};           // the left eye's camera written this frame (the log's comparison)
+    int current = -1;              // the index in `cams` of the camera this image was drawn with (ours)
     float shift = 0;
     bool patchPos = true;
 };
@@ -348,7 +350,13 @@ struct Diag {
     float txBefore = 0, txAfter = 0;  // the first view patched: its translation x before and after
     bool havePatch = false;
     // Every 10 s: the 512 bytes around the first view-projection matched (as the game wrote them).
-    uint64_t offByWord = 0;  // matched but not patched (`nopatch`)
+    uint64_t offByWord = 0;  // matched but not patched (`nopatch`, `noprevvp`, `vpfrom`)
+    uint64_t vpCurrent = 0, vpPrev = 0;  // view-projections matched: of this frame's camera, of an earlier one
+    struct VpRange {
+        uint64_t va;
+        uint32_t kinds, n;
+    } vpRange[8];
+    int vpRangeCount = 0;
     struct PosRange {
         uint64_t va;
         uint32_t kinds, off, n;
@@ -416,6 +424,24 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
             diag->dumpLen = static_cast<uint32_t>(n);
             diag->dumpVa = reinterpret_cast<uint64_t>(cpu + from);
             diag->haveDump = true;
+        }
+        if (kind == nstereo::kViewProj) {
+            // Current frame's camera (the job's first) or a previous one (motion vectors, reprojection)?
+            const bool previous = static_cast<int>(which) != job.current;
+            (previous ? diag->vpPrev : diag->vpCurrent)++;
+            const uint32_t from = g_vpFrom.load(std::memory_order_relaxed);
+            if ((previous && g_noPrevVp.load(std::memory_order_relaxed)) || (from && !(kinds & from))) {
+                ++diag->offByWord;
+                off += 48;
+                continue;
+            }
+            bool known = false;
+            for (int i = 0; i < diag->vpRangeCount; ++i)
+                if (diag->vpRange[i].va == regionVa) {
+                    ++diag->vpRange[i].n;
+                    known = true;
+                }
+            if (!known && diag->vpRangeCount < 8) diag->vpRange[diag->vpRangeCount++] = {regionVa, kinds, 1};
         }
         if (kind != nstereo::kNone && (g_noPatch.load(std::memory_order_relaxed) & (1u << kind))) {
             ++diag->offByWord;  // `nopatch` this kind: left as the left eye's
@@ -743,7 +769,8 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
         bool shadow = false;
         uint32_t w = 0, h = 0;
         if (va == 0 && size && nsprobe::TargetSize(size, &w, &h))
-            shadow = !(w == g_screenW.load(std::memory_order_relaxed) && h == g_screenH.load(std::memory_order_relaxed));
+            shadow = nstereo::ShadowTarget(w, h, g_screenW.load(std::memory_order_relaxed),
+                                           g_screenH.load(std::memory_order_relaxed));
         ListInfo* info = InfoOf(mirror, true);
         if (!info) return;
         AcquireSRWLockExclusive(&info->lock);
@@ -923,8 +950,24 @@ void LogSecond() {
                 pr.around[2], pr.around[3], pr.around[4], pr.around[5], pr.around[6], pr.around[7], pr.around[8],
                 pr.around[9], pr.around[10], pr.around[11]);
         }
-        if (d.offByWord) Log("native: last frame: %llu matrices matched but left unpatched (nopatch)",
+        if (d.offByWord) Log("native: last frame: %llu matrices matched but left unpatched (nopatch/noprevvp/vpfrom)",
                              static_cast<unsigned long long>(d.offByWord));
+        {
+            std::string ranges;
+            for (int i = 0; i < d.vpRangeCount; ++i) {
+                std::string from;
+                for (int k = 0; k < nstereo::kRangeKinds; ++k)
+                    if (d.vpRange[i].kinds & (1u << k)) from += std::string(from.empty() ? "" : "+") + nstereo::RangeKindName(k);
+                char t[128];
+                std::snprintf(t, sizeof(t), "%s0x%llX (%s) x%u", ranges.empty() ? "" : "; ",
+                              static_cast<unsigned long long>(d.vpRange[i].va), from.c_str(), d.vpRange[i].n);
+                ranges += t;
+            }
+            Log("native: last frame: view-projections matched: %llu of this frame's camera, %llu of earlier ones "
+                "(motion vectors, reprojection); in ranges: %s",
+                static_cast<unsigned long long>(d.vpCurrent), static_cast<unsigned long long>(d.vpPrev),
+                ranges.empty() ? "none" : ranges.c_str());
+        }
         static uint64_t lastDump = 0;
         const uint64_t nowMs = GetTickCount64();
         if (d.haveDump && nowMs - lastDump >= 10000) {
@@ -1011,10 +1054,13 @@ void ReadSwitch(bool first) {
     g_patchPos.store(p.config.patchPos, std::memory_order_release);
     g_noPatch.store(there ? p.config.noPatch : 0u, std::memory_order_release);
     g_noSkipShadow.store(there && p.config.noSkipShadow, std::memory_order_release);
+    g_noPrevVp.store(there && p.config.noPrevVp, std::memory_order_release);
+    g_vpFrom.store(there ? p.config.vpFrom : 0u, std::memory_order_release);
     static bool snapBefore = false;
     if (there && p.config.snap && !snapBefore) g_snapWanted.store(true, std::memory_order_release);
     snapBefore = there && p.config.snap;
-    if (there && (p.config.noPatch || p.config.noSkipShadow || p.config.snap)) {
+    if (there && (p.config.noPatch || p.config.noSkipShadow || p.config.snap || p.config.noPrevVp || p.config.vpFrom)) {
+        Log("native: bisect: noprevvp %s, vpfrom mask 0x%X", p.config.noPrevVp ? "on" : "off", p.config.vpFrom);
         Log("native: bisect: nopatch mask 0x%X%s%s%s", p.config.noPatch,
             p.config.noPatch == ~0u ? " (ALL: the right eye replays the left eye's constants at its own pose)" : "",
             p.config.noSkipShadow ? "; the shadow-only lists replayed too" : "",
@@ -1678,6 +1724,14 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             if (dup) continue;
             job.cams.push_back(nstereo::MakeEyeCamera(cands[i].world));
             job.sources.push_back(cands[i].source);
+        }
+        for (size_t ci = 0; ci < job.cams.size(); ++ci)
+            if (std::memcmp(job.cams[ci].p, left.world + 12, 12) == 0 && std::memcmp(job.cams[ci].f, left.world + 8, 12) == 0)
+                job.current = static_cast<int>(ci);
+        if (job.current < 0) {  // the tag's camera fell out of the candidates: add it, it is the current one
+            job.current = static_cast<int>(job.cams.size());
+            job.cams.push_back(nstereo::MakeEyeCamera(left.world));
+            job.sources.push_back(0);
         }
         for (Range r : Learned()) {
             r.kinds |= nstereo::kFromLearned;
