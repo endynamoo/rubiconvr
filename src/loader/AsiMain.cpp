@@ -14,6 +14,8 @@
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
 #include "render/NsProbe.h"
+#include "render/RenderSize.h"
+#include "render/RenderSizeMath.h"
 #include "xr/XrScreen.h"
 
 namespace {
@@ -54,6 +56,17 @@ DWORD WINAPI MainThread(LPVOID) {
     // loader lock and the hooks' freezes. Read only; before any hook. The XR thread calls MarkShown
     // at the game's first image in the headset (with the VR screen off, the watch gives up later).
     rv::startupwatch::Start();
+    // The render size above the monitor's, only with rubiconvr_render_size.txt next to the game's exe
+    // (render/RenderSize.h): dxgi.dll's and user32.dll's monitor answers, before the game asks.
+    rv::rendersize::Start();
+    // The launcher holds the game suspended until this event is set (at most a few seconds), so the
+    // hooks above are in before the game's first instruction.
+    const std::wstring ready = rv::rendersize::ReadyEventName(GetCurrentProcessId());
+    if (HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, ready.c_str())) {
+        SetEvent(event);
+        CloseHandle(event);
+        rv::Log("loader: told the launcher the early hooks are in (%ls)", ready.c_str());
+    }
     // The game bridge: the exe's build and every address the features use, checked once; features
     // that need something missing stay off (bridge/Bridge.h, docs/GAME-BRIDGE.md). Data reads only.
     rv::bridge::Start();

@@ -49,6 +49,14 @@ int main() {
           "input: nothing else");
     Check(!AllowedModule("steamclient64.dll"), "the render list stays dxgi.dll only");
 
+    // The render size hooks: dxgi.dll and user32.dll (system DLLs), never the exe or the game's AGS.
+    Check(AllowedDisplayModule("dxgi.dll") && AllowedDisplayModule("USER32.dll"), "render size: dxgi and user32");
+    Check(!AllowedDisplayModule("armoredcore6.exe") && !AllowedDisplayModule("amd_ags_x64.dll") &&
+              !AllowedDisplayModule("win32u.dll") && !AllowedDisplayModule("user32.dll.bak") &&
+              !AllowedDisplayModule(nullptr),
+          "render size: nothing else");
+    Check(!AllowedModule("user32.dll"), "the render list does not take user32");
+
     std::printf("hook_target_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

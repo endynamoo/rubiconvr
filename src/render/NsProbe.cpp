@@ -1682,14 +1682,23 @@ void Summary(uint64_t ms) {
         subs += t;
     }
     size_t views = 0;
+    // The scene's size (docs/RENDER-SIZE.md): the largest D32_FLOAT_S8X24 (20) depth view, the
+    // format of the main view's reversed-Z depth (NATIVE-STEREO-RESEARCH 1).
+    uint32_t sceneW = 0, sceneH = 0;
     AcquireSRWLockShared(&g_viewLock);
     views = g_views.size();
+    for (const auto& [handle, t] : g_views) {
+        if (t.format == 20 && static_cast<uint64_t>(t.width) * t.height > static_cast<uint64_t>(sceneW) * sceneH) {
+            sceneW = t.width;
+            sceneH = t.height;
+        }
+    }
     ReleaseSRWLockShared(&g_viewLock);
     Log("ns: 10 s: %.1f presents/s, %.2f ECL and %.2f lists per present; submitters (lists):%s tracked: %llu "
-        "CPU-visible buffers (%llu not mappable), %zu RTV/DSV views",
+        "CPU-visible buffers (%llu not mappable), %zu RTV/DSV views; scene depth (format 20) %ux%u",
         r.presentsPerSecond, r.eclPerPresent, r.listsPerPresent, subs.empty() ? " none;" : subs.c_str(),
         static_cast<unsigned long long>(g_uploadsTracked.load()),
-        static_cast<unsigned long long>(g_uploadMapFailed.load()), views);
+        static_cast<unsigned long long>(g_uploadMapFailed.load()), views, sceneW, sceneH);
     lastPresents = presents;
     lastEcl = ecl;
     lastLists = lists;

@@ -56,6 +56,11 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **Sharper than the monitor:** the game capped its resolution to the monitor's (2560 x 1440), so each eye
+  had half the headset's rows. With `rubiconvr_render_size.txt` beside the game, the mod tells the game the
+  monitor also takes the headset's size (from Windows' own display DLLs, never the game's code) and the
+  launcher sets 16:9 at the eye's full height (5120 x 2880 on a Quest 3 at Ultra; heavy until FSR is wired
+  in). Off by default (#?).
 - 🧪 **Native stereo, first light:** the game's whole frame is now drawn a second time for the right eye in
   the same game frame (stable through loads, the garage and missions); the left eye is right and follows
   your head, the right eye's view is being fixed. GIF of the left eye added (#33).
