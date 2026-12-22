@@ -56,6 +56,14 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day two**
+- 🧪 **One game frame for each headset frame (untested in the headset):** the game ran 120 frames a second
+  against the headset's 72, so each headset frame showed the world one or two game steps on in turn, and the
+  camera "ping-ponged" whenever the AC moved. The mod now holds the game's Present (in dxgi.dll, never the
+  game's exe) so the game makes exactly one frame, one pair of eyes, per headset frame, finished 1 to 3 ms
+  before the headset takes it, and draws it with the head pose predicted for the headset frame that shows it.
+  A cap at the headset's own rate only: a slower game is never held and the headset's rate is never touched.
+  `rubiconvr_pace.txt` (`on|off`, `lead <ms>`, `log`, `ahead on|off`); the `pace:` log line counts pairs shown
+  once, repeated and skipped ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
 - 🧪 **The AC's own head out of your view, a second way (untested):** the entity fields tried so far did not
   hide the head in play, so the mod can now leave the head's draw calls out in its own D3D12 layer, for both
   eyes, in the passes that draw your view only, so the head's shadow stays. `learn` in

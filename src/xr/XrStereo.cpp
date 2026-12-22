@@ -21,6 +21,7 @@
 
 #include "camwrite/StereoConfig.h"
 #include "common/Log.h"
+#include "render/FramePace.h"
 #include "upscale/StereoUpscale.h"
 #include "xr/GameEyeSource.h"
 #include "xr/PanelFollow.h"
@@ -77,6 +78,8 @@ bool g_firstShown = false;
 uint64_t g_lastPairMs = 0;  // when the source last gave a new pair (the stale check)
 bool g_stale = false;       // the source went quiet: M1's flat screen shows (logged on each change)
 bool g_live = false;        // the layer has a pair to show (not stale), whether or not this frame renders
+bool g_newPair = false;     // this headset frame put a new pair in the swapchains
+int64_t g_newPairAge = -1;  // ... drawn with the pose published this many headset frames ago (-1: not known)
 
 uint64_t g_statsAt = 0, g_pairs = 0, g_layers = 0, g_maxAge = 0, g_untracked = 0;
 
@@ -198,12 +201,12 @@ bool MakeLists() {
     return true;
 }
 
-// Locates both eyes and the head for this frame and publishes them. Returns whether both eyes'
-// poses are valid.
-bool LocateAndPublish(const XrFrameState& frame, EyeView out[2]) {
+// Both eyes (LOCAL) and the head (VIEW in LOCAL) at `time`. Returns whether a view came back at all; `valid`:
+// both eyes' poses are tracked.
+bool LocateAt(XrTime time, EyeView out[2], stereo::Pose* head, bool* headValid, bool* valid) {
     XrViewLocateInfo info{XR_TYPE_VIEW_LOCATE_INFO};
     info.viewConfigurationType = g_info.viewConfig;
-    info.displayTime = frame.predictedDisplayTime;
+    info.displayTime = time;
     info.space = g_info.local;
     XrViewState state{XR_TYPE_VIEW_STATE};
     XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
@@ -212,22 +215,54 @@ bool LocateAndPublish(const XrFrameState& frame, EyeView out[2]) {
     const XrView& r = views[count > 1 ? 1 : 0];
     out[0] = {ToPose(views[0].pose), ToFov(views[0].fov)};
     out[1] = {ToPose(r.pose), ToFov(r.fov)};
-    const bool valid = (state.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) &&
-                       (state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) && count == 2;
-    stereo::Pose head;
-    bool headValid = false;
+    *valid = (state.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) &&
+             (state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) && count == 2;
+    *headValid = false;
     if (g_info.view != XR_NULL_HANDLE) {
         XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-        if (XR_SUCCEEDED(xrLocateSpace(g_info.view, g_info.local, frame.predictedDisplayTime, &loc)) &&
+        if (XR_SUCCEEDED(xrLocateSpace(g_info.view, g_info.local, time, &loc)) &&
             (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
             (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
-            head = ToPose(loc.pose);
-            headValid = true;
+            *head = ToPose(loc.pose);
+            *headValid = true;
         }
     }
-    const stereo::HeadSnapshot snap = stereo::MakeSnapshot(g_frameId, frame.predictedDisplayTime,
-                                                           frame.predictedDisplayPeriod, out[0], out[1], head,
-                                                           headValid, valid, g_size);
+    return true;
+}
+
+// Locates both eyes and the head for this frame and publishes them. Returns whether both eyes'
+// poses are valid. `out` is always this headset frame's own views.
+//
+// What the game's camera gets (the snapshot): with the frame pacing locked (render/FramePace.h), the image the
+// game draws from this snapshot reaches the headset a known number of headset frames later (the engine's
+// pipeline, measured from the pairs shown: pace::PoseAheadFrames); the poses are then located for THAT frame's
+// display time, this frame's + that many periods, so each game frame is drawn with the pose predicted for the
+// headset frame that shows it. The image is submitted with the pose it was drawn with, as always
+// (StereoKeying.h). Not locked, or `ahead off` in rubiconvr_pace.txt: this frame's own time, as before.
+bool LocateAndPublish(const XrFrameState& frame, EyeView out[2]) {
+    stereo::Pose head;
+    bool headValid = false, valid = false;
+    if (!LocateAt(frame.predictedDisplayTime, out, &head, &headValid, &valid)) return false;
+    EyeView game[2] = {out[0], out[1]};
+    stereo::Pose gameHead = head;
+    bool gameHeadValid = headValid;
+    XrTime gameTime = frame.predictedDisplayTime;
+    const int ahead = frame.predictedDisplayPeriod > 0 ? pace::PoseAheadFrames() : 0;
+    if (ahead > 0 && valid) {
+        EyeView later[2];
+        stereo::Pose laterHead;
+        bool laterHeadValid = false, laterValid = false;
+        const XrTime t = frame.predictedDisplayTime + ahead * frame.predictedDisplayPeriod;
+        if (LocateAt(t, later, &laterHead, &laterHeadValid, &laterValid) && laterValid) {
+            game[0] = later[0];
+            game[1] = later[1];
+            gameHead = laterHead;
+            gameHeadValid = laterHeadValid;
+            gameTime = t;
+        }
+    }
+    const stereo::HeadSnapshot snap = stereo::MakeSnapshot(g_frameId, gameTime, frame.predictedDisplayPeriod, game[0],
+                                                           game[1], gameHead, gameHeadValid, valid, g_size);
     g_pose.Write(snap);
     if (valid && !g_poseLogged) {
         g_poseLogged = true;
@@ -345,6 +380,8 @@ bool TestOn() { return g_testOn; }
 bool GameOn() { return g_gameOn; }
 bool Active() { return g_active; }
 bool Live() { return g_active && g_live; }
+bool NewPairThisFrame() { return g_newPair; }
+int64_t NewPairPoseAge() { return g_newPairAge; }
 
 bool ReadPose(stereo::HeadSnapshot* out) { return g_pose.Read(out); }
 
@@ -388,6 +425,8 @@ void Begin(const SessionInfo& info) {
 
 const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gameFormat) {
     ++g_frameId;
+    g_newPair = false;
+    g_newPairAge = -1;
     EyeView views[2];
     const bool tracked = LocateAndPublish(frame, views);
     if (!g_active) return nullptr;
@@ -468,6 +507,9 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
                     }
                     ++g_pairs;
                     g_lastPairMs = GetTickCount64();
+                    g_newPair = true;
+                    if (pair[0].headFrame && pair[0].headFrame <= g_frameId)
+                        g_newPairAge = static_cast<int64_t>(g_frameId - pair[0].headFrame);
                 } else {
                     Log("xr stereo: the copy's list did not close (0x%08X)", static_cast<unsigned>(hr));
                 }

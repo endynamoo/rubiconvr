@@ -32,6 +32,7 @@
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
+#include "render/FramePace.h"
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
 #include "ui/UiPass.h"
@@ -805,6 +806,7 @@ void RunSession() {
         if (!PumpEvents(running)) break;
         if (!running) {
             SetStage(ring::Stage::Idle);
+            pace::HeadsetStopped();  // the game is not held while no headset frames come
             Sleep(10);
             continue;
         }
@@ -837,7 +839,10 @@ void RunSession() {
             continue;
         }
         SetStage(ring::Stage::Copy);
-        if (CopyNewest()) ++newImages;
+        // Frame pacing (render/FramePace.h): this is the moment the game's frame must be finished by.
+        const pace::PickStamp pick = pace::Pick();
+        const bool newScreen = CopyNewest();
+        if (newScreen) ++newImages;
         LocateViewsOnce(frameState.predictedDisplayTime);
         SizeQuad();
         // With the stereo path on (rubiconvr_stereo_test.txt), its projection layer replaces the quad.
@@ -877,6 +882,17 @@ void RunSession() {
             layerCount = 1;
         }
         const uint32_t baseLayers = layerCount;
+        {
+            // What this headset frame got from the game, for the pacing's grid and its line.
+            pace::HeadsetFrameInfo paced;
+            paced.pick = pick;
+            paced.periodNs = frameState.predictedDisplayPeriod;
+            paced.showing = baseLayers > 0;
+            const bool stereoShown = baseLayers > 0 && layers[0] == stereoLayer && stereoLayer;
+            paced.newImage = stereoShown ? xrstereo::NewPairThisFrame() : newScreen;
+            paced.poseAgeFrames = stereoShown ? xrstereo::NewPairPoseAge() : -1;
+            pace::HeadsetFrame(paced);
+        }
         if (frameState.shouldRender && uiLayer) layers[layerCount++] = uiLayer;
         SetStage(ring::Stage::EndFrame);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
@@ -918,6 +934,7 @@ void RunSession() {
         framecopy::SetWanted(false);
         xrEndSession(g_session);
     }
+    pace::HeadsetStopped();
     SetStage(ring::Stage::Idle);
 }
 
@@ -1000,6 +1017,7 @@ bool Start() {
         Log("xr: the DXGI hooks failed: the VR screen is off");
         return false;
     }
+    pace::Start(g_exeDir);  // rubiconvr_pace.txt: one game frame for each headset frame (never in flat mode)
     g_running.store(true);
     g_thread = std::thread(ThreadMain);
     g_watchdog = std::thread(WatchdogMain);

@@ -211,6 +211,7 @@ public:
             out[e].height = g.height;
             out[e].format = g.format;
             out[e].slot = pick[e];
+            out[e].headFrame = g.tag.headFrame;
             if (slot.written > lastShown_[e]) {  // this image's first time in the headset
                 lastShown_[e] = slot.written;
                 if (g_qpcPerMs > 0) pace_.AddAge(static_cast<double>(now - g.captureQpc) / g_qpcPerMs);

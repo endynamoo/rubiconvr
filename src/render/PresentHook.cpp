@@ -23,6 +23,7 @@
 #include "body/Vrik.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
+#include "render/FramePace.h"
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/NsReplay.h"
@@ -197,7 +198,13 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flag
     PresentScope scope;
     if (PresentRecursing()) return S_OK;
     OnPresent(self, flags);
-    return call(self, sync, flags);
+    // Frame pacing (render/FramePace.h, pace/PaceMath.h): one game frame for each headset frame. A frame is one
+    // outermost Present that shows something; the hold comes after the game's own Present returned.
+    const bool frame = t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST);
+    if (frame) pace::FrameQueued(g_queue.load(std::memory_order_acquire));
+    const HRESULT hr = call(self, sync, flags);
+    if (frame) pace::HoldAfterPresent();
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT flags,
@@ -206,7 +213,11 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
     PresentScope scope;
     if (PresentRecursing()) return S_OK;
     OnPresent(self, flags);
-    return call(self, sync, flags, params);
+    const bool frame = t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST);
+    if (frame) pace::FrameQueued(g_queue.load(std::memory_order_acquire));
+    const HRESULT hr = call(self, sync, flags, params);
+    if (frame) pace::HoldAfterPresent();
+    return hr;
 }
 
 // The game's buffers go: the copies already queued on its queue are let finish first (the owner's
