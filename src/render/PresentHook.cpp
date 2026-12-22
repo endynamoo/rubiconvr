@@ -19,6 +19,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "render/CamWrite.h"
 #include "render/FrameCopy.h"
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
@@ -143,6 +144,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) return;
     framecopy::NotePresent();
     nsprobe::OnPresent();  // M2 P1: the native-stereo probe's burst clock (off: returns at once)
+    camwrite::OnPresent();  // M2 P2: the camera write's frame clock and its Present write (off: returns)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");
     if (!framecopy::Wanted()) return;
@@ -265,6 +267,7 @@ void RememberPresentQueue(IUnknown* deviceOrQueue) {
         old ? (oldDevice == device ? " (a new swap chain)" : " (a NEW DEVICE: the headset's session is on the old one)")
             : "");
     nsprobe::OnSwapchain(device, queue);  // M2 P1 (off: returns at once)
+    camwrite::OnSwapchain(queue);         // M2 P2 (off: returns at once)
 }
 
 HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc,
@@ -324,7 +327,22 @@ bool PatchSlot(VTablePatch& patch, void** vtable, size_t index, void* detour, co
 
 }  // namespace
 
+static bool InstallOnce();
+
 bool Install() {
+    // Once: the VR screen, the probe (flat mode) and the camera write (flat mode) may each ask.
+    static std::atomic<int> once{0};
+    int expected = 0;
+    if (!once.compare_exchange_strong(expected, 1)) {
+        while (once.load(std::memory_order_acquire) == 1) Sleep(1);
+        return once.load(std::memory_order_acquire) == 2;
+    }
+    const bool ok = InstallOnce();
+    once.store(ok ? 2 : 3, std::memory_order_release);
+    return ok;
+}
+
+static bool InstallOnce() {
     // The system's dxgi.dll, loaded now if the game has not yet (it is the same module the game
     // gets: one per process).
     HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
