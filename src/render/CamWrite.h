@@ -6,7 +6,9 @@
 // - rubiconvr_cam_test.txt: a fixed edit added to the game camera every frame (offset in metres in the
 //   camera's frame, yaw in degrees, a FOV in radians) and when to write it (camwrite/CamConfig.h);
 // - rubiconvr_cam_head.txt: the head-tracked camera (the game camera's position plus the head's
-//   movement since head mode began, its yaw times the head's rotation), from xrstereo::ReadPose.
+//   movement since head mode began, its yaw times the head's rotation), from xrstereo::ReadPose. With
+//   `roomscale on`, the head's movement is room scale's (roomscale/RoomScaleLive.h: held inside the AC's
+//   head, the AC walked after a step), for both eyes.
 // - rubiconvr_stereo.txt (M2 P3): the per-eye camera for alternate-eye rendering (below); it takes
 //   precedence over the two test files.
 // If no file is there when the game starts, nothing is installed and every entry point returns
@@ -54,6 +56,12 @@ stereo::aer::Tag TagCurrentPresent();
 // The tag of the Present `back` Presents before this one (native stereo: the previous cameras, for the
 // replay's previous-frame matrices).
 stereo::aer::Tag TagPresentBack(int back);
+
+// --- Room scale (roomscale/RoomScaleLive.h) ---: the runtime's recentre (XR_TYPE_EVENT_DATA_REFERENCE_SPACE_
+// CHANGE_PENDING, from the XR thread). With `roomscale on` in the head file, the head's reference is taken again
+// at the first pose at or after `changeTime` (XrTime; at most 1 s later): the view goes back to the AC's eyes,
+// facing its front, and the room recentres with it. Without room scale: nothing (as before).
+void RecentreHead(int64_t changeTime);
 
 // Native stereo: the cameras the renderer may have drawn from, newest first: every value the game wrote into
 // a camera slot (source 1 + slot) and every one we wrote (source 0), distinct, the last kCandidates. run18: in

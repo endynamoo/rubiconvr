@@ -71,22 +71,40 @@ inline constexpr float kJumpSpeed = 6.0f;     // m/s: (or faster than a head can
 inline constexpr float kTeleportLeast = 5.0f;   // m: the AC moving this far in a step is not a walk
 inline constexpr float kTeleportSpeed = 150.0f; // m/s
 
-// ---- Settings: rubiconvr_roomscale.txt ----------------------------------------------------------
+// ---- Settings: the head file's `roomscale` words ------------------------------------------------
 //
-// There turns room scale on (no file: off, the camera as before). One setting a line, '#' comments:
-//   scale 1            AC metres of view per metre of your head's movement (0.1..20)
+// Off by default. rubiconvr_cam_head.txt turns it on (camwrite/CamConfig.h: `roomscale on|standing|seated`)
+// and carries every word below with a `roomscale_` in front (`roomscale_scale 2`, `roomscale_radius 0.8`);
+// Parse below reads the bare words (the self-tests, and a text of them). One setting a line, '#' comments:
+//   scale auto         AC metres of view per metre of your head's movement: auto (the default) is the
+//                      eyes' own scale (ResolveScale), or a number 0.1..20
+//   radius 0.6         AC metres the view may leave the AC's eyes forward, sideways and down; back and up
+//                      two thirds of it (the reach's shape, below). The last 15 % is a soft edge
 //   bubble 0.30        m: your neck may leave the AC's centre this far (level) before the AC follows
 //   hold 0.25          s outside the bubble before the follow starts
 //   stop 0.06          m: the follow ends this near
 //   follow on|off      whether the AC walks after you (default on standing, off seated)
-//   seated / standing  seated: no follow unless "follow on" comes after it
+//   seated / standing  seated: no follow unless "follow on" is said too
 //   stick 0.5          the most the follow pushes the left stick (0.05..1)
 //   brake 0.3          s: the push stops when the AC would close the gap within this long (its coast)
 //   reach 0.6 0.4 0.6 0.4 0.6   AC metres the view may leave the eyes: forward back side up down
 //                      (one number: all five). Past it the view stops and the rest is dropped.
 //   height 0           AC metres added to the view's height
+//
+// Why scale auto (= 1 unless the eyes are scaled): the two eyes are drawn the headset's IPD apart times
+// the stereo file's `scale`. If a lean moved the view by any other factor, the parallax from moving and the
+// parallax between the eyes would disagree, and the world would seem to slide as you lean (Genkō: "a VR
+// view must be raw"; docs/AC-EYES.md 2: "the inner ear and the eye distance agree"). At 1, a 30 cm lean
+// moves 30 cm inside the AC's head: its rest head is 9.61 m up (AC-EYES.md 1), so the AC is about six
+// people tall and its head 1.5 to 2 m across, roomy for a 0.6 m reach. To feel the AC's size instead (the
+// world small, your lean as big as its head), raise the stereo file's `scale`: the eyes and the lean grow
+// together and auto follows. A number here moves only the lean, for trying.
+inline constexpr float kReachShape[5] = {1.0f, 2.0f / 3.0f, 1.0f, 2.0f / 3.0f, 1.0f};  // of `radius`
+inline constexpr float kDefaultRadius = 0.6f;
+
 struct Settings {
-    bool on = false;  // the file is there
+    bool on = false;  // the head file's `roomscale on|standing|seated` (Parse: on)
+    bool scaleAuto = true;  // the eyes' scale (ResolveScale); false: `scale`
     float scale = 1.0f;
     float bubble = 0.30f;
     float hold = 0.25f;
@@ -100,6 +118,19 @@ struct Settings {
 };
 
 enum Reach { kForward = 0, kBack, kSide, kUp, kDown };
+
+// `radius`: the reach in the default's shape (forward, side and down `radius`; back and up two thirds).
+inline void SetRadius(Settings& s, float radius) {
+    for (int i = 0; i < 5; ++i) s.reach[i] = radius * kReachShape[i];
+}
+
+// The scale in use: `scale` when set, else the eyes' (`eyeScale`: the stereo file's `scale`, or the head
+// file's without stereo), kept within 0.1..20 (1 when it is not a number).
+inline float ResolveScale(const Settings& s, float eyeScale) {
+    float v = s.scaleAuto ? eyeScale : s.scale;
+    if (!std::isfinite(v)) return 1.0f;
+    return v < 0.1f ? 0.1f : (v > 20.0f ? 20.0f : v);
+}
 
 struct ParseResult {
     Settings settings;
@@ -140,6 +171,93 @@ inline bool Number(const std::string& s, float lo, float hi, float* out) {
 
 }  // namespace detail
 
+// One setting: `w[0]` the word (without any prefix), the rest its values, into `s`. `prefix` goes in front
+// of the word in the note and the error (the head file's "roomscale_"). `followSaid` carries between the
+// lines of one text (an explicit `follow` wins over seated/standing, in either order). False: not a room
+// scale word (nothing changed); true with `error` set: the word with bad values (the setting kept).
+inline bool ParseWord(const std::vector<std::string>& w, std::string_view prefix, Settings& s, bool& followSaid,
+                      std::string* note, std::string* error) {
+    using namespace detail;
+    if (w.empty()) return false;
+    const std::string key = Lower(w[0]);
+    const std::string name = std::string(prefix) + key;
+    note->clear();
+    error->clear();
+    auto one = [&](float lo, float hi, float* out, const char* what) {
+        float v = 0;
+        if (w.size() == 2 && Number(w[1], lo, hi, &v)) {
+            *out = v;
+            *note = name + " " + w[1];
+        } else {
+            *error = name + " " + what;
+        }
+    };
+    if (key == "scale") {
+        float v = 0;
+        if (w.size() == 2 && Lower(w[1]) == "auto") {
+            s.scaleAuto = true;
+            *note = name + " auto";
+        } else if (w.size() == 2 && Number(w[1], 0.1f, 20.0f, &v)) {
+            s.scale = v;
+            s.scaleAuto = false;
+            *note = name + " " + w[1];
+        } else {
+            *error = name + " needs auto or one number, 0.1..20";
+        }
+    } else if (key == "radius") {
+        float v = 0;
+        if (w.size() == 2 && Number(w[1], 0.05f, 5.0f, &v)) {
+            SetRadius(s, v);
+            *note = name + " " + w[1] + " m";
+        } else {
+            *error = name + " needs metres, 0.05..5";
+        }
+    } else if (key == "bubble") {
+        one(0.05f, 2.0f, &s.bubble, "needs metres, 0.05..2");
+    } else if (key == "hold") {
+        one(0.0f, 2.0f, &s.hold, "needs seconds, 0..2");
+    } else if (key == "stop") {
+        one(0.01f, 0.5f, &s.stop, "needs metres, 0.01..0.5");
+    } else if (key == "stick") {
+        one(0.05f, 1.0f, &s.stick, "needs a push, 0.05..1");
+    } else if (key == "brake") {
+        one(0.0f, 2.0f, &s.brake, "needs seconds, 0..2");
+    } else if (key == "height") {
+        one(-2.0f, 2.0f, &s.height, "needs metres, -2..2");
+    } else if (key == "follow") {
+        const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+        if (v == "on" || v == "off") {
+            s.follow = v == "on";
+            followSaid = true;
+            *note = name + " " + v;
+        } else {
+            *error = name + " takes on or off";
+        }
+    } else if (key == "seated" || key == "standing") {
+        if (w.size() == 1) {
+            s.seated = key == "seated";
+            if (!followSaid) s.follow = !s.seated;
+            *note = name;
+        } else {
+            *error = name + " takes no value";
+        }
+    } else if (key == "reach") {
+        float v[5] = {};
+        bool ok = w.size() == 2 || w.size() == 6;
+        for (size_t i = 1; ok && i < w.size(); ++i) ok = Number(w[i], 0.05f, 5.0f, &v[i - 1]);
+        if (ok) {
+            for (int i = 0; i < 5; ++i) s.reach[i] = w.size() == 2 ? v[0] : v[i];
+            *note = name + " set";
+        } else {
+            *error = name + " needs one or five numbers of metres (forward back side up down), 0.05..5";
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// A text of the bare words (the self-tests): on, with every word it gives.
 inline ParseResult Parse(std::string_view text) {
     using namespace detail;
     ParseResult r;
@@ -158,62 +276,12 @@ inline ParseResult Parse(std::string_view text) {
         if (hash != std::string_view::npos) line = line.substr(0, hash);
         const std::vector<std::string> w = Words(line);
         if (w.empty()) continue;
-        const std::string key = Lower(w[0]);
-        auto error = [&](const std::string& what) {
-            r.errors.push_back("line " + std::to_string(lineNo) + ": " + what);
-        };
-        auto one = [&](float lo, float hi, float* out, const char* what) {
-            float v = 0;
-            if (w.size() == 2 && Number(w[1], lo, hi, &v)) {
-                *out = v;
-                r.notes.push_back(key + " " + w[1]);
-            } else {
-                error(what);
-            }
-        };
-        if (key == "scale") {
-            one(0.1f, 20.0f, &s.scale, "scale needs one number, 0.1..20");
-        } else if (key == "bubble") {
-            one(0.05f, 2.0f, &s.bubble, "bubble needs metres, 0.05..2");
-        } else if (key == "hold") {
-            one(0.0f, 2.0f, &s.hold, "hold needs seconds, 0..2");
-        } else if (key == "stop") {
-            one(0.01f, 0.5f, &s.stop, "stop needs metres, 0.01..0.5");
-        } else if (key == "stick") {
-            one(0.05f, 1.0f, &s.stick, "stick needs a push, 0.05..1");
-        } else if (key == "brake") {
-            one(0.0f, 2.0f, &s.brake, "brake needs seconds, 0..2");
-        } else if (key == "height") {
-            one(-2.0f, 2.0f, &s.height, "height needs metres, -2..2");
-        } else if (key == "follow") {
-            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
-            if (v == "on" || v == "off") {
-                s.follow = v == "on";
-                followSaid = true;
-                r.notes.push_back("follow " + v);
-            } else {
-                error("follow takes on or off");
-            }
-        } else if (key == "seated" || key == "standing") {
-            if (w.size() == 1) {
-                s.seated = key == "seated";
-                if (!followSaid) s.follow = !s.seated;
-                r.notes.push_back(key);
-            } else {
-                error(key + " takes no value");
-            }
-        } else if (key == "reach") {
-            float v[5];
-            bool ok = w.size() == 2 || w.size() == 6;
-            for (size_t i = 1; ok && i < w.size(); ++i) ok = Number(w[i], 0.05f, 5.0f, &v[i - 1]);
-            if (ok) {
-                for (int i = 0; i < 5; ++i) s.reach[i] = w.size() == 2 ? v[0] : v[i];
-                r.notes.push_back("reach set");
-            } else {
-                error("reach needs one or five numbers of metres (forward back side up down), 0.05..5");
-            }
+        std::string note, error;
+        if (!ParseWord(w, "", s, followSaid, &note, &error)) error = "unknown setting '" + w[0] + "'";
+        if (!error.empty()) {
+            r.errors.push_back("line " + std::to_string(lineNo) + ": " + error);
         } else {
-            error("unknown setting '" + w[0] + "'");
+            r.notes.push_back(note);
         }
     }
     return r;

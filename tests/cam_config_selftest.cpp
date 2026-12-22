@@ -1,5 +1,6 @@
 // M2 P2: the camera write's switch files (src/camwrite/CamConfig.h). Run:
 //   build\bin\cam_config_selftest.exe
+#include <cmath>
 #include <cstdio>
 
 #include "camwrite/CamConfig.h"
@@ -95,6 +96,47 @@ int main() {
           "bad anchor, facing, near (0 and 50), eye_up 11, bone with no or two names: refused, defaults kept");
     r = ParseCamConfig("anchor ac\nnear 0.5", false);
     Check(r.errors.size() == 2 && !r.config.anchorAc, "the test file has no anchor words");
+
+    // M3, room scale: the head file's roomscale words (roomscale/RoomScale.h).
+    r = ParseCamConfig("", true);
+    Check(!r.config.room.on && r.config.room.scaleAuto && !r.config.recenter && r.config.room.reach[0] == 0.6f &&
+              r.config.room.reach[1] == 0.4f,
+          "head file empty: room scale off, scale auto, the 0.6 m radius (0.4 back and up), no recenter");
+    r = ParseCamConfig("roomscale on\n", true);
+    Check(r.errors.empty() && r.config.room.on && !r.config.room.seated && r.config.room.follow,
+          "roomscale on: on, standing (the AC follows a step)");
+    r = ParseCamConfig("roomscale seated\n", true);
+    Check(r.errors.empty() && r.config.room.on && r.config.room.seated && !r.config.room.follow,
+          "roomscale seated: on, lean only (no follow)");
+    r = ParseCamConfig("roomscale_follow on\nroomscale seated\n", true);
+    Check(r.errors.empty() && r.config.room.seated && r.config.room.follow,
+          "roomscale_follow on said first is kept by roomscale seated");
+    r = ParseCamConfig("roomscale_scale 2\nroomscale_radius 0.9\nroomscale_bubble 0.4\nroomscale_height -0.1\nrecenter\n",
+                       true);
+    Check(r.errors.empty() && !r.config.room.on && !r.config.room.scaleAuto && r.config.room.scale == 2.0f &&
+              r.config.room.reach[0] == 0.9f && r.config.room.reach[2] == 0.9f && r.config.room.reach[4] == 0.9f &&
+              std::fabs(r.config.room.reach[1] - 0.6f) < 1e-6f && std::fabs(r.config.room.reach[3] - 0.6f) < 1e-6f &&
+              r.config.room.bubble == 0.4f && r.config.room.height == -0.1f && r.config.recenter,
+          "roomscale_scale, _radius (back and up two thirds), _bubble, _height, recenter; still off without roomscale on");
+    Check(r.notes.size() == 5 && r.notes[0] == "roomscale_scale 2" && r.notes[1] == "roomscale_radius 0.9 m" &&
+              r.notes[4] == "recenter",
+          "the notes name the head file's words");
+    r = ParseCamConfig("RoomScale ON\nROOMSCALE_SCALE AUTO\nRecentre", true);
+    Check(r.errors.empty() && r.config.room.on && r.config.room.scaleAuto && r.config.recenter,
+          "the room words in any case; recentre spelled either way");
+    r = ParseCamConfig("roomscale on\nroomscale off\n", true);
+    Check(r.errors.empty() && !r.config.room.on, "the last roomscale wins (off)");
+    r = ParseCamConfig("roomscale maybe\nroomscale_scale 0\nroomscale_wings 2\nroomscale_\nrecenter now\nroomscale\n"
+                       "roomscale_radius 9\n",
+                       true);
+    Check(r.errors.size() == 7 && !r.config.room.on && r.config.room.scaleAuto && r.config.room.reach[0] == 0.6f,
+          "bad roomscale, _scale 0, an unknown roomscale_ word, a bare roomscale_, recenter with a value, roomscale "
+          "alone, _radius 9: refused, defaults kept");
+    Check(r.errors.size() == 7 && r.errors[2] == "line 3: unknown setting 'roomscale_wings'" &&
+              r.errors[1] == "line 2: roomscale_scale needs auto or one number, 0.1..20",
+          "the errors give the line and the head file's word");
+    r = ParseCamConfig("roomscale on\nroomscale_scale 2\nrecenter", false);
+    Check(r.errors.size() == 3 && !r.config.room.on, "the test file has no room scale words");
 
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

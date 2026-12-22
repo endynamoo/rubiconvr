@@ -30,10 +30,10 @@
 
 #include "common/Log.h"
 #include "platform/StartupWatch.h"
+#include "render/CamWrite.h"
 #include "render/FrameCopy.h"
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
-#include "roomscale/RoomScaleLive.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
 #include "xr/XrStereo.h"
@@ -688,7 +688,9 @@ bool PumpEvents(bool& running) {
             Log("xr: the headset was recentred: the screen will be placed in front of the head again");
             g_screenPanel.follow.Recentre();
             xrstereo::Recentred();
-            roomscale::Recentre();  // --- Room scale ---: back at the AC's eyes
+            // --- Room scale ---: back at the AC's eyes, facing its front: the camera takes the head's reference
+            // again once the poses are in the new space, and the room recentres with it.
+            camwrite::RecentreHead(reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event).changeTime);
         } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             Log("xr: the runtime is going away (instance loss pending)");
             running = false;

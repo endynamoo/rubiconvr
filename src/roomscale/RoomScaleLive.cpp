@@ -1,11 +1,12 @@
-// Room scale's runtime (roomscale/RoomScaleLive.h): the switch file, the camera's call, the follow handed
-// to the input side, and the log once a second while it is on. The logic is RoomScale.h's.
+// Room scale's runtime (roomscale/RoomScaleLive.h): the settings from the head file, the camera's call, the
+// follow handed to the input side, and the log once a second while it is on. The logic is RoomScale.h's.
 #include "roomscale/RoomScaleLive.h"
 
 #include <windows.h>
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -17,7 +18,7 @@
 namespace rv::roomscale {
 namespace {
 
-constexpr wchar_t kFile[] = L"rubiconvr_roomscale.txt";
+constexpr wchar_t kRetiredFile[] = L"rubiconvr_roomscale.txt";  // before the head file's words (feat/room-scale)
 constexpr uint64_t kFollowMaxAgeMs = 150;  // an older push is dropped (the camera stopped calling)
 constexpr double kLeastStepS = 0.002;      // calls closer than this reuse the last step
 
@@ -34,11 +35,13 @@ struct Second {
     float viewMost = 0;
     float stickMost = 0;
     float slid = 0, dropped = 0, drift = 0;
+    float scale = 1.0f, bubble = 0;  // in use (scale auto: the eyes')
+    uint32_t scaleAuto = 0;
     int starts = 0, blocks = 0, recentres = 0;
     uint32_t followingNow = 0, blockedNow = 0;
 };
 
-stereo::SeqBox<Settings> g_settings;
+stereo::SeqBox<Settings> g_settings;  // one writer: CamWrite's watcher (Configure)
 stereo::SeqBox<FollowMsg> g_follow;
 stereo::SeqBox<Second> g_second;
 std::atomic<bool> g_on{false};
@@ -56,6 +59,7 @@ RoomScale g_room;
 int64_t g_freq = 0;
 int64_t g_lastQpc = 0;
 Output g_last;
+float g_lastScale = 0;  // the scale in use at the last step (0: none yet)
 Second g_acc;
 int64_t g_secondQpc = 0;
 float g_slidAt = 0, g_droppedAt = 0;
@@ -69,69 +73,28 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(const std::wstring& path, std::string* out) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buffer[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buffer, sizeof(buffer), &got, nullptr);
-    CloseHandle(f);
-    out->assign(buffer, ok ? got : 0);
-    return true;
-}
-
-void LogSettings(const ParseResult& p) {
-    const Settings& s = p.settings;
-    Log("room: %ls there: room scale ON (%s): scale %.2f, bubble %.2f m (%.2f in effect), hold %.2f s, stop %.2f m, "
-        "follow %s, stick %.2f, brake %.2f s, reach %.2f %.2f %.2f %.2f %.2f m (forward back side up down), "
-        "height %.2f m; recentred",
-        kFile, s.seated ? "seated" : "standing", s.scale, s.bubble, EffectiveBubble(s), s.hold, s.stop,
-        s.follow ? "on" : "off", s.stick, s.brake, s.reach[kForward], s.reach[kBack], s.reach[kSide],
-        s.reach[kUp], s.reach[kDown], s.height);
-    for (const std::string& e : p.errors) Log("room: %ls %s (ignored)", kFile, e.c_str());
-}
-
-void CheckFile(const std::wstring& path, bool first) {
-    static bool had = false;
-    static std::string last;
-    std::string text;
-    const bool has = ReadText(path, &text);
-    if (!first && has == had && text == last) return;
-    had = has;
-    last = text;
-    if (!has) {
-        g_on.store(false, std::memory_order_release);
-        g_settings.Write(Settings{});
-        if (!first) Log("room: %ls gone: room scale OFF (the camera as before, no follow)", kFile);
-        return;
-    }
-    const ParseResult p = Parse(text);
-    g_settings.Write(p.settings);
-    g_recentre.store(true, std::memory_order_release);
-    g_on.store(true, std::memory_order_release);
-    LogSettings(p);
-}
-
 void LogSecond(const Second& s) {
-    Log("room: head offset (%.3f, %.3f, %.3f) m in the AC's frame (%.3f at most; %u of %u steps placed); "
-        "follow %s (%u of %u steps; %d started, %d walls%s); stick added (%.2f, %.2f), %.2f at most, the follow's "
-        "share %.2f; origin drift %.3f m from the recentre (slid %.3f, dropped %.3f this second); %d recentres",
-        s.view[0], s.view[1], s.view[2], s.viewMost, s.valid, s.steps, s.followingNow ? "ON" : "off", s.following,
-        s.steps, s.starts, s.blocks, s.blockedNow ? ", held at a wall" : "", g_addedX.load(std::memory_order_relaxed),
+    Log("room: head offset (%.3f, %.3f, %.3f) m in the AC's frame (%.3f at most; %u of %u steps placed); scale %.2f%s, "
+        "bubble %.2f m in effect; follow %s (%u of %u steps; %d started, %d walls%s); stick added (%.2f, %.2f), %.2f at "
+        "most, the follow's share %.2f; origin drift %.3f m from the recentre (slid %.3f, dropped %.3f this second); %d "
+        "recentres",
+        s.view[0], s.view[1], s.view[2], s.viewMost, s.valid, s.steps, s.scale, s.scaleAuto ? " (auto: the eyes')" : "",
+        s.bubble, s.followingNow ? "ON" : "off", s.following, s.steps, s.starts, s.blocks,
+        s.blockedNow ? ", held at a wall" : "", g_addedX.load(std::memory_order_relaxed),
         g_addedY.load(std::memory_order_relaxed), g_addedMost.exchange(0.0f, std::memory_order_relaxed),
         g_share.load(std::memory_order_relaxed), s.drift, s.slid, s.dropped, s.recentres);
 }
 
 void Thread() {
-    const std::wstring path = ExeDir() + kFile;
-    CheckFile(path, true);
-    Log("room: room scale is %s (%ls %s)", g_on.load() ? "ON" : "off", kFile, g_on.load() ? "there" : "absent");
+    if (GetFileAttributesW((ExeDir() + kRetiredFile).c_str()) != INVALID_FILE_ATTRIBUTES) {
+        Log("room: %ls is no longer read: room scale is `roomscale on` in rubiconvr_cam_head.txt, its words "
+            "`roomscale_<word>` there (docs/ROOM-SCALE.md 5)",
+            kRetiredFile);
+    }
     uint32_t lastSeconds = 0;
     int quiet = 0;  // quarter seconds on without a camera call
-    for (uint64_t n = 0;; ++n) {
+    for (;;) {
         Sleep(250);
-        if (n % 2 == 1) CheckFile(path, false);
         const bool on = g_on.load(std::memory_order_acquire);
         const uint32_t seconds = g_second.Writes();
         if (seconds != lastSeconds) {
@@ -140,8 +103,8 @@ void Thread() {
             Second s;
             if (on && g_second.Read(&s)) LogSecond(s);
         } else if (on && ++quiet == 20) {
-            Log("room: on, but the camera has not asked for 5 s (the head camera off, rubiconvr_cam_head.txt "
-                "absent, or no head pose)");
+            Log("room: on, but the camera has not asked for 5 s (no head pose, `position off`, or the game's camera "
+                "left alone: the garage, a menu, the AC's eyes not found)");
         } else if (!on) {
             quiet = 0;
         }
@@ -156,6 +119,25 @@ void Start() {
     QueryPerformanceFrequency(&f);
     g_freq = f.QuadPart;
     std::thread(Thread).detach();
+}
+
+void Configure(const Settings& s) {
+    const bool was = g_on.load(std::memory_order_acquire);
+    g_settings.Write(s);
+    g_recentre.store(true, std::memory_order_release);
+    g_on.store(s.on, std::memory_order_release);
+    if (!s.on) {
+        if (was) Log("room: room scale OFF (no `roomscale on` in rubiconvr_cam_head.txt): the camera as before, no follow");
+        return;
+    }
+    char scale[48];
+    if (s.scaleAuto) snprintf(scale, sizeof(scale), "auto (the eyes' scale)");
+    else snprintf(scale, sizeof(scale), "%.2f (the lean only; the eyes keep theirs)", s.scale);
+    Log("room: room scale ON (%s, rubiconvr_cam_head.txt): scale %s, reach %.2f %.2f %.2f %.2f %.2f m (forward back "
+        "side up down; the last 15%% soft), bubble %.2f m, hold %.2f s, stop %.2f m, follow %s, stick %.2f, brake "
+        "%.2f s, height %.2f m; recentred",
+        s.seated ? "seated" : "standing", scale, s.reach[kForward], s.reach[kBack], s.reach[kSide], s.reach[kUp],
+        s.reach[kDown], s.bubble, s.hold, s.stop, s.follow ? "on" : "off", s.stick, s.brake, s.height);
 }
 
 void Recentre() { g_recentre.store(true, std::memory_order_release); }
@@ -188,6 +170,11 @@ bool OnCamera(const CameraIn& in, float view[3]) {
     i.followShare = g_share.load(std::memory_order_relaxed);
     i.dt = static_cast<float>(since);
     i.recentre = g_recentre.exchange(false, std::memory_order_acq_rel);
+    s.scale = ResolveScale(s, in.eyeScale);
+    if (s.scale != g_lastScale) {
+        i.recentre = true;  // a new scale starts again from the eyes (the room's metres would jump by the change)
+        g_lastScale = s.scale;
+    }
     const Output o = g_room.Step(i, s);
     g_last = o;
     g_lastQpc = now.QuadPart;
@@ -219,6 +206,9 @@ bool OnCamera(const CameraIn& in, float view[3]) {
         g_slidAt = g_room.slidTotal();
         g_droppedAt = g_room.droppedTotal();
         g_acc.drift = g_room.OriginDrift();
+        g_acc.scale = s.scale;
+        g_acc.scaleAuto = s.scaleAuto ? 1u : 0u;
+        g_acc.bubble = EffectiveBubble(s);
         g_acc.starts = g_room.starts();
         g_acc.blocks = g_room.blocks();
         g_acc.recentres = g_room.recentres();

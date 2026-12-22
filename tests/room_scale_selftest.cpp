@@ -3,6 +3,7 @@
 //   build\bin\room_scale_selftest.exe
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 #include "roomscale/RoomScale.h"
 #include "roomscale/RoomScaleInput.h"
@@ -116,6 +117,35 @@ void TestParse() {
     p = Parse("scale nan\nscale inf\nbubble -1\nstick 2\nreach 1 2\nfollow maybe\nwings 2\nseated 1\n");
     Check(p.errors.size() == 8 && p.settings.scale == 1.0f && p.settings.bubble == 0.30f && p.settings.stick == 0.5f,
           "parse: NaN, inf, out of range, wrong counts and unknown words are errors and keep the defaults");
+    // The head file's words (camwrite/CamConfig.h passes `roomscale_<word>` here without its prefix).
+    p = Parse("scale auto\nradius 0.9\n");
+    Check(p.errors.empty() && p.settings.scaleAuto && p.settings.reach[kForward] == 0.9f &&
+              Near(p.settings.reach[kBack], 0.6f, 1e-6f) && Near(p.settings.reach[kUp], 0.6f, 1e-6f) &&
+              p.settings.reach[kSide] == 0.9f && p.settings.reach[kDown] == 0.9f,
+          "parse: scale auto; radius 0.9 sets the reach in the default's shape (back and up two thirds)");
+    p = Parse("scale 2\nradius 0.9\nreach 1 0.5 0.8 0.3 0.9\n");
+    Check(p.errors.empty() && !p.settings.scaleAuto && p.settings.reach[kBack] == 0.5f,
+          "parse: a number turns auto off; reach after radius wins (the last word)");
+    Check(Parse("").settings.scaleAuto && Parse("").settings.reach[kForward] == kDefaultRadius,
+          "parse: the defaults are scale auto and the 0.6 m radius");
+    p = Parse("radius 0.01\nradius 6\nscale autos\n");
+    Check(p.errors.size() == 3 && p.settings.reach[kForward] == 0.6f && p.settings.scaleAuto,
+          "parse: radius out of 0.05..5 and a misspelt auto refused");
+    {
+        Settings w;
+        bool followSaid = false;
+        std::string note, error;
+        const bool known = ParseWord({"wings", "2"}, "roomscale_", w, followSaid, &note, &error);
+        Check(!known && note.empty() && error.empty(), "ParseWord: an unknown word is not taken (the caller says so)");
+        ParseWord({"bubble", "9"}, "roomscale_", w, followSaid, &note, &error);
+        Check(error == "roomscale_bubble needs metres, 0.05..2" && w.bubble == 0.30f,
+              "ParseWord: the prefix in the error, the setting kept");
+        ParseWord({"follow", "off"}, "roomscale_", w, followSaid, &note, &error);
+        ParseWord({"standing"}, "", w, followSaid, &note, &error);
+        Check(!w.follow && followSaid, "ParseWord: an explicit follow off survives standing");
+    }
+    Check(ResolveScale(Settings{}, 1.5f) == 1.5f && ResolveScale(Parse("scale 3\n").settings, 1.5f) == 3.0f,
+          "the scale in use: auto follows the eyes, a number is kept");
     Settings s;
     s.scale = 3.0f;
     Check(Near(EffectiveBubble(s), 0.8f * 0.4f / 3.0f, 1e-6f),

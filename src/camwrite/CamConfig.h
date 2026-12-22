@@ -25,6 +25,20 @@
 //                         the default), or always the game camera's, or always the AC's
 //   near 0.5              the near plane in metres, written into the camera (default: the game's)
 //   --- end AC eyes ---
+//   --- Room scale (docs/ROOM-SCALE.md, roomscale/RoomScale.h) ---
+//   roomscale off         off (the default) | on (= standing) | standing | seated: your head moves the view
+//                         inside the AC's head from a recentred room origin; standing, a step away makes the
+//                         AC walk after you; seated, it never walks (lean only)
+//   roomscale_scale auto  AC metres of view per metre of your head: auto (the default) = the eyes' own scale
+//                         (the stereo file's `scale`, else this file's `scale`: 1 unless set), or 0.1..20
+//   roomscale_radius 0.6  AC metres the view may leave the AC's eyes forward, sideways and down (back and up
+//                         two thirds of it); the last 15 % slows to a stop, past it the view stays at the edge
+//                         and stepping back moves it at once
+//   roomscale_<word>      room scale's other words (RoomScale.h): bubble, hold, stop, follow, stick, brake,
+//                         reach, height
+//   recenter              (or recentre) the head and the room recentred now: any edit of this file does it;
+//                         the word just names it in the log
+//   --- end Room scale ---
 // An empty file is all defaults.
 
 #include <cctype>
@@ -33,6 +47,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "roomscale/RoomScale.h"  // --- Room scale: the settings and their words ---
 
 namespace rv::camwrite {
 
@@ -74,6 +90,10 @@ struct CamConfig {
     bool facingAuto = true;  // the body's yaw when known, else the camera's
     float nearPlane = 0;  // 0: the game's
     // --- end AC eyes ---
+    // --- Room scale (the head file): room.on false = off ---
+    roomscale::Settings room;
+    bool recenter = false;
+    // --- end Room scale ---
 
     bool Any() const { return hasOffset || hasYaw || hasFov; }
 };
@@ -130,6 +150,7 @@ inline ParseResult ParseCamConfig(std::string_view text, bool head) {
     using namespace detail;
     ParseResult r;
     CamConfig& c = r.config;
+    bool roomFollowSaid = false;  // Room scale: an explicit roomscale_follow wins over seated/standing
     int lineNo = 0;
     size_t start = 0;
     while (start <= text.size()) {
@@ -295,6 +316,34 @@ inline ParseResult ParseCamConfig(std::string_view text, bool head) {
             } else {
                 error("near needs metres, 0.01..20");
             }  // --- end AC eyes ---
+        } else if (head && key == "roomscale") {  // --- Room scale: roomscale, roomscale_<word>, recenter ---
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "on" || v == "off" || v == "standing" || v == "seated") {
+                c.room.on = v != "off";
+                std::string note, err;
+                if (v == "standing" || v == "seated") roomscale::ParseWord({v}, "", c.room, roomFollowSaid, &note, &err);
+                r.notes.push_back("roomscale " + v);
+            } else {
+                error("roomscale takes on, off, standing or seated");
+            }
+        } else if (head && key.size() > 10 && key.compare(0, 10, "roomscale_") == 0) {
+            std::vector<std::string> rw = w;
+            rw[0] = w[0].substr(10);
+            std::string note, err;
+            if (!roomscale::ParseWord(rw, "roomscale_", c.room, roomFollowSaid, &note, &err)) {
+                error("unknown setting '" + w[0] + "'");
+            } else if (!err.empty()) {
+                error(err);
+            } else {
+                r.notes.push_back(note);
+            }
+        } else if (head && (key == "recenter" || key == "recentre")) {
+            if (w.size() == 1) {
+                c.recenter = true;
+                r.notes.push_back(key);
+            } else {
+                error(key + " takes no value");
+            }  // --- end Room scale ---
         } else {
             error("unknown setting '" + w[0] + "'");
         }
