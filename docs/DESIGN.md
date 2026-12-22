@@ -14,6 +14,11 @@ everything else (missions, the garage, menus, briefings, cutscenes, the HUD) wor
 headset. Played with **motion controls** (a v1 priority, the owner, 2026-12-21: "motion controls are first")
 or a gamepad, offline, **without Easy Anti-Cheat**.
 
+**Widened on 2026-12-22 (the owner):** this will not be a true one-to-one VR conversion. Some features are tweaked or
+reinvented where that suits VR better, to bring the game to a native VR feel: a modern character controller, and the
+player performs the motion instead of pressing a button, unless it is something that really needs to be on a button.
+Where an older line in this document says a feature stays exactly the game's own, this paragraph wins.
+
 Not the Genkō way: no new game systems, no economy, no story rework. A conversion that is finished and
 stable beats one that is ambitious and half-tested.
 
