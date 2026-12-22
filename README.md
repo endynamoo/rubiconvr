@@ -9,6 +9,13 @@ the game plays on a big screen in front of you in the headset, at the headset's 
 over Virtual Desktop, 2026-12-21). Next: native stereo (both eyes, from the AC's head). Nothing to download
 yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
+<p align="center">
+  <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Rubicon Eyes loaded">
+</p>
+
+*The title screen running with Rubicon Eyes, the first evening of the project: captured on the PC during the
+first headset session; in the headset it plays on the big M1 screen, 2560 x 1440 at 90 Hz.*
+
 ## What it will be
 
 - The whole game in a PC VR headset (OpenXR): missions, the garage, menus, briefings and cutscenes.
