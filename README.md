@@ -78,6 +78,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot
   followed (the barrel, the reticle, the lock), `aim slots` writes, and `test 30` proves it without hands
   ([docs/SHOT-AIM.md](docs/SHOT-AIM.md)) (#?).
+- 🧪 **Manual reloads: their sounds (untested in the headset):** grabbing a magazine, the old one leaving, the magnet
+  taking hold and letting go, the magazine seated, dropped, none left, and a dry trigger. All computed by the mod when
+  it starts, no recordings: heavy steel, hydraulics and a low end, heavier for a bigger magazine, panned to the hand.
+  Vibration patterns for the same moments are written, not played yet. `sound 0..1` in `rubiconvr_reload.txt`; listen
+  without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
 - 🧪 **No more tenth-of-a-second freezes in heavy scenes (untested in the headset):** the game sometimes waits for a
   signal the mod keeps back for the right eye, and only a 100 ms limit let it go; two of those also switched the headset
