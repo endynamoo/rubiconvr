@@ -299,9 +299,9 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         } else if constexpr (Slot == kSlotPipeline) {
             fn(self, kPalPipeline, reinterpret_cast<uint64_t>(std::get<0>(args)), 0, 0);
         } else if constexpr (Slot == kSlotGfxRootSig) {
-            fn(self, kPalGfxRootSig, 0, 0, 0);
+            fn(self, kPalGfxRootSig, reinterpret_cast<uint64_t>(std::get<0>(args)), 0, 0);
         } else if constexpr (Slot == kSlotCmpRootSig) {
-            fn(self, kPalCmpRootSig, 0, 0, 0);
+            fn(self, kPalCmpRootSig, reinterpret_cast<uint64_t>(std::get<0>(args)), 0, 0);
         } else if constexpr (Slot == kSlotSetIb) {
             const D3D12_INDEX_BUFFER_VIEW* view = std::get<0>(args);
             fn(self, kPalIndexBuffer, view ? view->BufferLocation : 0, 0, 0);

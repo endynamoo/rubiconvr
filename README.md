@@ -137,6 +137,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   pair of eye images is looked at as it goes to the headset. The log then says each second how many flickered, where,
   in which eye and with which known cause, and how many with none; `snap` keeps pictures of the worst ones
   ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)) (#?).
+  `rubiconvr_palette.txt` before the start, then walk, turn and aim for a few seconds. The first try in the game
+  found the bones but hardly wrote the arms; the causes are known and the mend (arms, chest and guns change over
+  together or not at all) is in work ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
 - 🧪 **The headset runtime's crash when the game closes (untested in the headset; run against a stand-in runtime):**
   our session was still alive when the game's process ended, and Virtual Desktop's runtime crashed destroying it.
   The mod now stops first: from the window's close on nothing of the game's is written, held or replayed; at

@@ -476,6 +476,11 @@ rv_selftest(palette_live_selftest SOURCES src/render/Palette.cpp)
 target_compile_definitions(palette_live_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(palette_live_selftest PRIVATE winmm)
 target_include_directories(palette_live_selftest PRIVATE ${openxr_SOURCE_DIR}/include)  # xr/XrInput.h, declarations only
+# The same module through a sortie as run62's log shows the game: one table a draw, a palette copy a draw, 0 to 229 m/s.
+rv_selftest(palette_sortie_selftest SOURCES src/render/Palette.cpp)
+target_compile_definitions(palette_sortie_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(palette_sortie_selftest PRIVATE winmm)
+target_include_directories(palette_sortie_selftest PRIVATE ${openxr_SOURCE_DIR}/include)
 # The head's true transform (src/body/HeadXf.h, docs/HEAD-TRANSFORM.md): the head file's `source rest|pose|draw`,
 # the moving pose read in sync on the character's own matrix, the drawn head from the draws' constants, and the
 # probe behind rubiconvr_head_xf.txt. Pure parts: the sources, hkaPose's stale bones, the scan, the tracker.
