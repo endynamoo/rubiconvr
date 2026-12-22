@@ -171,7 +171,7 @@ How to read it:
 
 | The log shows | Meaning |
 |---|---|
-| `+0x5F0 = origin + (0.00,6.00,0.00)` standing, a metre or two aside when boosting | section 2a and 2b, live |
+| `+0x5F0 = origin + (0.00,6.00,0.00)` standing, a metre or two aside when boosting; with a target it is the target's point ([LOCK-ON.md](LOCK-ON.md)) | section 2a and 2b, live |
 | a draw `from pose` about (0,0,0), wander and step near 0 under one pairing | the pose on the character's matrix **is** the drawn head, and that pairing is the read the frame was drawn from. `source pose` is exact |
 | the same but `from pose` a constant offset (say (0, 0.3, 0)) | the drawn part's origin is not the bone: the offset is the part's own; `source draw` carries it, or `eye_up` takes it |
 | the mean under one pairing is 0 and under the other a frame of travel along z (speed / frame rate) | which read belongs to the drawn frame (the lag); `source draw` cancels it either way |

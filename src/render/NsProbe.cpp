@@ -32,6 +32,7 @@
 #include <safetyhook.hpp>
 
 #include "bridge/Bridge.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "probe/BurstClock.h"
 #include "probe/CameraScan.h"
@@ -927,6 +928,8 @@ HRESULT STDMETHODCALLTYPE HkPlaced2(ID3D12Device10* self, ID3D12Heap* heap, UINT
 
 // ---- Queue detours ------------------------------------------------------------------------------------------
 
+thread_local int t_inSubmit = 0;  // this thread is inside the runtime's ExecuteCommandLists
+
 void STDMETHODCALLTYPE HkEcl(ID3D12CommandQueue* self, UINT n, ID3D12CommandList* const* lists) {
     const auto call = Orig(g_hEcl);
     camwrite::OnExecuteCommandLists(self);  // M2 P2's frame timing (off: returns at once)
@@ -966,7 +969,9 @@ void STDMETHODCALLTYPE HkEcl(ID3D12CommandQueue* self, UINT n, ID3D12CommandList
             AddEvent(std::move(e));
         }
     }
+    ++t_inSubmit;  // Direct3D may wait for the swap chain in here: HkWait, with the queue's lock held
     call(self, n, lists);
+    --t_inSubmit;
 }
 
 void FenceEvent(Event::Kind kind, ID3D12CommandQueue* self, ID3D12Fence* fence, UINT64 value) {
@@ -996,7 +1001,7 @@ HRESULT STDMETHODCALLTYPE HkSignal(ID3D12CommandQueue* self, ID3D12Fence* fence,
 HRESULT STDMETHODCALLTYPE HkWait(ID3D12CommandQueue* self, ID3D12Fence* fence, UINT64 value) {
     const auto call = Orig(g_hWait);
     FenceEvent(Event::kWait, self, fence, value);
-    nsreplay::OnWait(self, fence);
+    nsreplay::OnWait(self, fence, t_inSubmit > 0);
     return call(self, fence, value);
 }
 
@@ -2037,7 +2042,7 @@ void ViewConstSearch(uint32_t id) {
     bool timedOut = false;
     int64_t built = Qpc();
     for (const VcBuffer& b : buffers) {
-        if (Ms(Qpc() - t0) > kBudgetMs) {
+        if (Ms(Qpc() - t0) > kBudgetMs || exiting::Quiet()) {
             timedOut = true;
             break;
         }
@@ -2173,10 +2178,11 @@ void VcStart() {
 }
 
 DWORD WINAPI ProbeThread(void*) {
+    const exiting::ThreadScope scope("D3D12 probe");
     uint64_t lastFile = 0, lastCam = 0, lastSummary = GetTickCount64();
     bool deleteFailedLogged = false;
     bool vcPending = false;
-    for (;;) {
+    while (!exiting::Leaving()) {
         WaitForSingleObject(g_flushEvent, 50);
         if (g_busy.load(std::memory_order_acquire)) {
             Flush();
@@ -2212,6 +2218,7 @@ DWORD WINAPI ProbeThread(void*) {
             lastSummary = now;
         }
     }
+    return 0;
 }
 
 }  // namespace

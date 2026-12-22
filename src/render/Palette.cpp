@@ -39,6 +39,7 @@
 #include "body/VrikSolution.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "render/CamWrite.h"
 #include "render/ListMirror.h"
@@ -594,10 +595,11 @@ DWORD WINAPI SnapThread(LPVOID) {
     int64_t kicked = 0;
     uint64_t kick = 0;
     bool watching = false;
-    for (;;) {
+    const exiting::ThreadScope scope("palette poses");
+    while (!exiting::Leaving()) {
         DWORD got;
         if (!watching) {
-            got = WaitForSingleObject(g_kick, 1000);
+            got = WaitForSingleObject(g_kick, 100);
         } else if (timer) {
             LARGE_INTEGER due;
             due.QuadPart = -kLookEvery;
@@ -634,6 +636,7 @@ DWORD WINAPI SnapThread(LPVOID) {
             if (arms && !s.haveAnswer) Add(kSolveNone);
         }
     }
+    return 0;
 }
 
 // ---- Upload memory (guarded) -------------------------------------------------------------------------------------------
@@ -2025,7 +2028,8 @@ DWORD WINAPI FindThread(LPVOID) {
     Config cfg;
     bool listening = false, writing = false, holding = false, saidMirror = false, swept = false;
     uint64_t lastFile = 0, lastSecond = 0, gateSince = 0;
-    for (;;) {
+    const exiting::ThreadScope scope("palette finder");
+    while (!exiting::Leaving()) {
         const DWORD got = WaitForSingleObject(g_jobEvent, f.sweep.on ? 4 : 50);
         if (got == WAIT_OBJECT_0) {
             if (listening) f.RunJob(g_job);
@@ -2075,6 +2079,8 @@ DWORD WINAPI FindThread(LPVOID) {
             why = "the list mirror is not installed (native stereo's hooks: rubiconvr_native.txt)";
             if (!saidMirror) Log("palette: waiting: %s", why);
             saidMirror = true;
+        } else if (exiting::Quiet()) {
+            why = "the game is closing";
         } else if (!camwrite::AcEyesOn()) {
             why = "the AC eyes' gate is off (the garage, a menu, a scene, or no `anchor ac`)";
         } else {
@@ -2113,6 +2119,7 @@ DWORD WINAPI FindThread(LPVOID) {
             }
         }
     }
+    return 0;
 }
 
 }  // namespace
@@ -2211,7 +2218,7 @@ void OnPresent() {
 }
 
 void OnEcl(unsigned n, ID3D12CommandList* const* lists) {
-    if (!g_listen.load(std::memory_order_relaxed) || !lists || presenthook::InPresent()) return;
+    if (!g_listen.load(std::memory_order_relaxed) || !lists || presenthook::InPresent() || exiting::Quiet()) return;
     const bool writing = g_writing.load(std::memory_order_acquire);
     const uint32_t present = g_present.load(std::memory_order_relaxed);
     if (!writing && static_cast<int32_t>(g_restoreUntil.load(std::memory_order_relaxed) - present) <= 0) return;

@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "render/FrameRing.h"
 #include "ui/SceneWatch.h"
@@ -401,10 +402,11 @@ std::string ReadConfigFile() {
 // `dump`, live: each save of the file that has the word asks for one (the layout's words are the XR thread's, xr/
 // XrUi.cpp; the split's own need a restart).
 DWORD WINAPI FileThread(void*) {
+    const exiting::ThreadScope scope("ui file");
     WIN32_FILE_ATTRIBUTE_DATA d{};
     FILETIME last{};
     if (GetFileAttributesExW(g_configPath.c_str(), GetFileExInfoStandard, &d)) last = d.ftLastWriteTime;
-    for (;;) {
+    while (!exiting::Leaving()) {
         Sleep(500);
         if (!GetFileAttributesExW(g_configPath.c_str(), GetFileExInfoStandard, &d)) continue;
         if (CompareFileTime(&d.ftLastWriteTime, &last) == 0) continue;
@@ -413,6 +415,7 @@ DWORD WINAPI FileThread(void*) {
         Log("ui: `dump` in %ls: the next frame's HUD texture and back buffer go to PNG files next to the game", ui::kVrUiFile);
         g_dumpWanted.store(true, std::memory_order_release);
     }
+    return 0;
 }
 
 // ---- The log ----------------------------------------------------------------------------------------

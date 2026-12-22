@@ -64,6 +64,14 @@ int main() {
               !AllowedFocusModule("user32.dll.bak") && !AllowedFocusModule(nullptr),
           "focus: nothing else");
 
+    // The exit hook: kernel32.dll and kernelbase.dll only (ExitProcess).
+    Check(AllowedExitModule("KERNEL32.DLL") && AllowedExitModule("kernelbase.dll"), "exit: kernel32 and kernelbase");
+    Check(!AllowedExitModule("armoredcore6.exe") && !AllowedExitModule("ntdll.dll") && !AllowedExitModule("user32.dll") &&
+              !AllowedExitModule("kernel32.dll.bak") && !AllowedExitModule(nullptr),
+          "exit: nothing else");
+    Check(!AllowedModule("kernel32.dll") && !AllowedInputModule("kernel32.dll") && !AllowedFocusModule("kernel32.dll"),
+          "no other list takes kernel32");
+
     std::printf("hook_target_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -62,8 +62,12 @@ The two lanes are written as `(pitch, yaw, 0, 0)` at `+0x6D147C..+0x6D149C` and 
 change them in the same update:
 
 - **Reset behind the character** (`+0x6D0362`): `m_camRot = (0, yaw of (+0x150, 0, +0x158), 0, 0)`.
-- **Lock-on tracking** (`+0x6D14BA..+0x6D15B1`, flag byte `+0x5AC`, a timer `+0x5B0`): `m_camRot` moves toward
-  a target pair at `+0x5C0` by a rate (`+0x5B8`) times dt, the difference wrapped (`+0x6E0260`).
+- **A timed ease** (`+0x6D14BA..+0x6D15B1`, flag byte `+0x5AC`, a timer `+0x5B0`): `m_camRot` moves toward
+  a stored pair at `+0x5C0` by a rate (`+0x5B8`) times dt, the difference wrapped (`+0x6E0260`). Taken for lock-on
+  tracking until 2026-12-22; it is asked for by `+0x5AB` and looks like the reset to the front.
+- **Lock-on tracking (Target Assist)** (`+0x6D0705..+0x6D12E2`, flag byte `+0x5A8`, kept for readers at `+0x5AA`; the
+  target's id `+0x5A0`): `m_camRot` goes toward the target's direction, and the stick's turn is skipped
+  ([LOCK-ON.md](LOCK-ON.md) 1.2).
 - **Looking at a point while the camera moves** (`+0x6D1DB1..+0x6D1F14`, flags `+0x6C9..+0x6CC`, `+0x740`):
   the yaw gets the change in yaw of the point `+0x750` as seen from the old and new places.
 - **Pitch smoothing** (`+0x6D1A59..+0x6D1A9E`): `x = wrap(prev + wrap(x - prev) * f(dt * [+0x38C]))` from

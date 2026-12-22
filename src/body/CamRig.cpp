@@ -18,7 +18,9 @@
 
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
+#include "platform/CleanExit.h"
 #include "xr/StereoPose.h"
 
 namespace rv::acplace {
@@ -301,10 +303,11 @@ void LogSecond(State& s, const RigRead& r) {
 }
 
 DWORD WINAPI RigThread(void*) {
+    const exiting::ThreadScope scope("camera rig probe");
     State s;
     uint64_t lastLook = 0, lastSecond = 0, lastFollowers = 0, lastFailSecond = 0;
     bool saidOff = false, wasOn = false;
-    for (;;) {
+    while (!exiting::Leaving()) {
         // The switch: off, nothing of the game's is read and nothing published; on again, a fresh start.
         if (!g_on.load(std::memory_order_acquire)) {
             if (wasOn) {
@@ -332,7 +335,7 @@ DWORD WINAPI RigThread(void*) {
                 PLog("rig: the bridge's player read is OFF (rubiconvr_bridge_status.txt says why): nothing to do");
                 saidOff = true;
             }
-            Sleep(5000);
+            cleanexit::Pause(5000);
             continue;
         }
         RigRead r;
@@ -403,6 +406,7 @@ DWORD WINAPI RigThread(void*) {
         }
         Sleep(8);
     }
+    return 0;
 }
 
 }  // namespace

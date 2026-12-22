@@ -1283,3 +1283,42 @@ the copy, and let the mirrors bind the copies. No write into the game's memory, 
   2 ms of the scan.
 - *The verdict:* worth building only if case 3 above shows up. Otherwise it is a large, risky change (a wrong twin
   descriptor is a GPU fault) for about half a millisecond.
+
+### 8v. Run58: 8u confirmed; the guard's "game's camera" was left-over views (2026-12-22)
+
+**Run58** (8u merged; 41 seconds of play, 4347 frames): writes skipped 10 in all, in 4 frames (run57: hundreds a
+second), all ten through a descriptor written more than a frame ago: a table's left-over descriptors still reach a
+freed page now and then. The guard's "the game's" fell from 19 a second to 3.6, and those 149 frames were good ones
+too: not one had nothing to patch, and the matches per frame rise, not fall, with their share. The evidence, the
+corrected verdict and what the next run should read: [CAMERA-GUARD.md](CAMERA-GUARD.md).
+
+Also settled there: the left eye is not drawn again from the mirrors (D3D12 removes the device when a list is
+submitted while its last run is still on the GPU), and what would correct a frame of another camera without a second
+replay, if the next run shows that enough of them are real.
+
+### 8w. Run60: the hang (2026-12-22)
+
+The game stopped presenting at 11:26:45, still running. The stacks of the hung process:
+
+- our worker, in `FlushHeldLocked`: held `g_holdMutex` (it was releasing the game's late signals) and waited in Direct3D
+  for the queue's own lock;
+- the game's render thread, in `ExecuteCommandLists`: Direct3D held the queue's lock and called `Wait` for the swap
+  chain, our `HkWait` -> `OnWait` waited for `g_holdMutex`.
+
+A deadlock, in the code since the signals are held; it needs a late release (over 100 ms) to meet a submit, and the last
+12 s ran at 40-70 fps with 45 late releases a second. The HUD split had no part in it.
+
+Now `src/nstereo/SignalHold.h` keeps the signals: one thread issues at a time and never with the lock held. A game wait on
+a signal that is on its way out waits for it; one from inside a submit waits 5 ms at most. `signal_hold_selftest` runs the
+three threads against a fake queue's lock.
+
+**The stalls behind it.** The late releases were not chance: in 113 of run58's 391 seconds (39 of 396 in run59, 19 of 246
+in run60) the longest frame was about 107 ms, the 100 ms limit plus a frame. The game reads the busy fence 42.5 times a
+frame in good frames and about 240 times more in each of these: it waits, within the frame, for work whose signal we
+hold. Two in a row pass the 150 ms rule for loads: 120 frames without the right eye, the flat screen in the headset.
+
+`src/nstereo/StallWatch.h` tells it: signals held, nothing submitted for longer than good frames are quiet (learned,
+times 1.5 plus 1 ms, 3 to 25 ms), and a held fence still being read. Then the signals go early and that one frame has no
+right eye. The per-second line counts them ("as the game waited for one N times, for nothing N times"); each of the first
+is logged with the fence and the thread. If a heavy scene shows them every frame, the wait is part of the game's frame
+there (an upload ring that is full?) and needs its own answer.

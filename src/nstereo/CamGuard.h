@@ -7,40 +7,49 @@
 // (render/CamWrite.cpp). The renderer reads that object on its own clock; when its read falls into the few
 // microseconds between the two writes, the WHOLE frame is drawn from the game's third-person camera with the
 // game's lens: one frame of another picture in the headset (runs 45-49, 2026-12-22: about 0.1 to 0.2 a second;
-// 4 a second while the write waited up to 1 ms). The watcher cannot see it (its camera is in place when it
-// looks), but the frame's constants say which camera it was drawn with: native stereo already scans them at
-// Present (nstereo/EyeScan.h).
+// 4 a second while the write waited up to 1 ms). A read BEFORE the game's write draws the frame from our camera of
+// the frame before (run56: one frame's travel, 1 m, behind). The watcher cannot see either (its camera is in place
+// when it looks), but the frame's constants say which camera it was drawn with: native stereo already scans them
+// at Present (nstereo/EyeScan.h).
 //
-// The evidence, per frame:
-// - the view matrices (V in rows, last row 0 0 0 1: the shape the shaders' main view has, some dozens a frame)
-//   at a camera WE wrote, this frame's or one of the last few: those the scan's exact matcher took (axes and
-//   translations to 1e-4) and those it did not that still sit there (a few mm, a tenth of a degree);
-// - the same kind of view at a value the GAME wrote into a camera slot (the watcher saw it: CamWrite keeps each);
-// - whatever else of ours was matched (view-projections, inverses, bare positions);
-// - the main projections in the constants, by lens: ours (the FOV we wrote), the game's (the FOV it wrote).
-// The verdict: ours / the game's / unknown (no camera found: menus, loading, a paused scene). Views are counted
-// like for like and the larger count wins: something that reads the camera object later than the renderer does
-// may put a few matrices of the other camera into the same frame.
+// The evidence, per frame, is EVERY matrix and bare position of a camera in the constants, by whose it is (When):
+// - this frame's: a value we wrote in the frame the image is tagged with, or one in the same place;
+// - ours, but of another frame (newer or older): the picture is a frame's travel away from the pose it is shown at;
+// - the game's own value (the third-person camera; never its copies of ours, render/CamWrite.cpp AddCandidate).
+// And the main projections, by lens: ours (the FOV we wrote), the game's (the FOV it wrote).
+// The larger count wins, like against like: a frame holds 5 to 50 whole views but 145 to 320 matrices and positions
+// in all. Until run58 only the whole views were compared: 6 left-over views of the frame before against 5 of this
+// frame's called a frame "the game's" whose 145 other values were all this frame's (docs/CAMERA-GUARD.md 2). Where
+// the count of whole views says another camera, that camera's other values are counted too (EyeScan.h CountCamera).
 
 #include <cmath>
 #include <cstdint>
 
 namespace rv::nstereo::guard {
 
-enum class Verdict : uint8_t { Unknown = 0, Ours, Games };
-inline constexpr int kVerdicts = 3;
+enum class Verdict : uint8_t { Unknown = 0, Ours, Games, Older, Newer };
+inline constexpr int kVerdicts = 5;
+// The picture is of another camera than the one it is shown with.
+inline bool Elsewhere(Verdict v) { return v == Verdict::Games || v == Verdict::Older || v == Verdict::Newer; }
+
+// Whose a camera value is, against the frame's own record.
+enum class When : uint8_t { This = 0, Newer, Older, Games };
+inline constexpr int kWhens = 4;
 
 enum class Why : uint8_t {
     NoCamera = 0,  // nothing of ours and nothing of the game's found
     OurView,       // matrices of a camera we wrote
-    GameView,      // more views at a camera value the game wrote than at ours
+    GameView,      // more at a camera value the game wrote than at ours
     GameLens,      // our camera's place, but only the game's lens (none of ours)
+    OtherFrame,    // more at our camera of another frame than at this frame's
 };
 
 inline const char* VerdictName(Verdict v) {
     switch (v) {
         case Verdict::Ours: return "ours";
         case Verdict::Games: return "the game's";
+        case Verdict::Older: return "an older one of ours";
+        case Verdict::Newer: return "a newer one of ours";
         case Verdict::Unknown: break;
     }
     return "unknown";
@@ -98,6 +107,19 @@ inline bool SameView(const float pos[3], const float fwd[3], const Cam& c, const
     return AngleDeg(fwd, c.fwd) <= t.fwdDeg;
 }
 
+// Two cameras nobody can tell apart in the headset: 2 cm and a twentieth of a degree.
+inline bool SamePlace(const Cam& a, const Cam& b) { return Distance(a.pos, b.pos) < 0.02f && AngleDeg(a.fwd, b.fwd) < 0.05f; }
+
+// A camera value we wrote (`ours`) or the game did, written in `frame`, against the frame the image was drawn from
+// (`recordOf`, at `current`). The three slots of one frame are written some 40 microseconds apart, now and then with
+// a newer head pose in the last: they are all this frame's.
+inline When WhenOf(const Cam& c, bool ours, uint64_t frame, const Cam& current, uint64_t recordOf) {
+    if (SamePlace(c, current)) return When::This;
+    if (!ours) return When::Games;
+    if (frame == recordOf) return When::This;
+    return frame > recordOf ? When::Newer : When::Older;
+}
+
 enum class Whose : uint8_t { Neither = 0, Ours, Games };
 
 // One view against our camera and the game's (ours first: where both are the same place, it is ours).
@@ -130,9 +152,11 @@ inline Whose WhoseLens(float p11, float oursP11, float gameP11, const Tolerance&
 
 // What one frame's constants held.
 struct Evidence {
-    uint32_t oursViews = 0;  // views (rows, last row 0 0 0 1) at a camera we wrote: exact, or within the tolerance
-    uint32_t gameViews = 0;  // the same kind of view, of none of ours, at a camera value the game wrote
-    uint32_t oursOther = 0;  // other matrices and bare positions of a camera we wrote
+    uint32_t oursViews = 0;  // views (rows, last row 0 0 0 1) at this frame's camera: exact, or within the tolerance
+    uint32_t oursOther = 0;  // other matrices and bare positions of it
+    uint32_t gameViews = 0;  // at a value the game wrote: its views, or everything once counted (CountCamera)
+    uint32_t newer = 0;      // at our camera of a newer frame, the same way
+    uint32_t older = 0;      // ... of an older one
     uint32_t oursLens = 0;   // main projections with our lens
     uint32_t gameLens = 0;   // ... with the game's
 };
@@ -140,22 +164,28 @@ struct Evidence {
 struct Result {
     Verdict verdict = Verdict::Unknown;
     Why why = Why::NoCamera;
-    bool mixed = false;         // ours, but some views at the game's camera were there too (counted, shown)
+    bool mixed = false;         // ours, but some values of another camera were there too (counted, shown)
     bool gameLensOnly = false;  // unknown, and the only lens found was the game's (counted, shown)
 };
 
-// The verdict. More views at the game's camera than at ours: the game's. Else, with anything of ours in place,
+// The verdict. More at another camera than at this frame's: that camera's. Else, with anything of ours in place,
 // ours, unless the lens is only the game's (our place with the game's FOV is another picture too). Nothing of
 // either: unknown, and the frame goes through (the game's lens alone is not enough: the constants read may
 // simply not hold the main view).
 inline Result Judge(const Evidence& e) {
     Result r;
-    if (e.gameViews > e.oursViews) {
+    const uint32_t ours = e.oursViews + e.oursOther;
+    if (e.gameViews > ours && e.gameViews >= e.older && e.gameViews >= e.newer) {
         r.verdict = Verdict::Games;
         r.why = Why::GameView;
         return r;
     }
-    if (e.oursViews > 0 || e.oursOther > 0) {
+    if (e.older > ours || e.newer > ours) {
+        r.verdict = e.older >= e.newer ? Verdict::Older : Verdict::Newer;
+        r.why = Why::OtherFrame;
+        return r;
+    }
+    if (ours > 0) {
         if (e.gameLens > 0 && e.oursLens == 0) {
             r.verdict = Verdict::Games;
             r.why = Why::GameLens;
@@ -163,7 +193,7 @@ inline Result Judge(const Evidence& e) {
         }
         r.verdict = Verdict::Ours;
         r.why = Why::OurView;
-        r.mixed = e.gameViews > 0;
+        r.mixed = e.gameViews > 0 || e.older > 0 || e.newer > 0;
         return r;
     }
     r.gameLensOnly = e.gameLens > 0 && e.oursLens == 0;
@@ -173,7 +203,7 @@ inline Result Judge(const Evidence& e) {
 // One frame, or a few, are kept from the headset; a longer run is not a lost race but a state (a scene's own
 // camera, a matcher that is wrong here): after kMostInARow in a row the frames go through again (counted), so
 // the picture can never freeze. And never more than an allowance over time: kBudget frames at once, one more
-// every kRefillFrames frames (about 40 a second at 120 frames a second; lost races are a few a second at the very
+// every kRefillFrames frames (about 40 a second at 120 frames a second; real ones are about one a second at the very
 // most), so a verdict that is wrong every other frame cannot take the picture apart either.
 inline constexpr int kMostInARow = 3;
 inline constexpr int kBudget = 30;
@@ -189,7 +219,7 @@ struct Run {
             sinceRefill = 0;
             if (budget < kBudget) ++budget;
         }
-        if (v != Verdict::Games) {
+        if (!Elsewhere(v)) {
             inARow = 0;
             return false;
         }

@@ -37,7 +37,8 @@ void SetSignalFn(void* originalSignal);
 void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists);
 // True: the signal is held (the hook must not call the original; it is issued after the replay).
 bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value);
-void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence);
+// `inSubmit`: the call comes from inside ExecuteCommandLists (Direct3D holds its queue's lock): never block then.
+void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence, bool inSubmit);
 // The CPU reads a fence's progress (GetCompletedValue) or asks for an event (SetEventOnCompletion).
 void OnFencePoll(ID3D12Fence* fence, bool event);
 void OnReset(void* list);

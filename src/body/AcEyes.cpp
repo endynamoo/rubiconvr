@@ -31,14 +31,19 @@
 #include "body/BodyTurn.h"
 #include "body/CamRig.h"
 #include "body/HeadXf.h"
+#include "body/LockOn.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "camwrite/FaceLook.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
+#include "platform/CleanExit.h"
 #include "input/PadSnapshot.h"
+#include "input/StickFrame.h"
 #include "input/TurnInject.h"
 #include "probe/MatrixScan.h"
 #include "render/CamWrite.h"
+#include "xr/GameEyeSource.h"
 #include "xr/XrInput.h"
 #include "xr/XrStereo.h"
 #include "xr/StereoPose.h"
@@ -688,10 +693,11 @@ void LogMenuFlips() {
 }
 
 DWORD WINAPI FinderThread(void*) {
+    const exiting::ThreadScope scope("AC finder");
     Finder f;
     bool saidOff = false;
     uint64_t lastSecond = 0;
-    for (;;) {
+    while (!exiting::Leaving()) {
         if (!bridge::Started()) {
             Sleep(250);
             continue;
@@ -702,7 +708,7 @@ DWORD WINAPI FinderThread(void*) {
                 PLog("find: the bridge's body read is OFF: nothing to do");
                 saidOff = true;
             }
-            Sleep(5000);
+            cleanexit::Pause(5000);
             continue;
         }
         const uint64_t now = GetTickCount64();
@@ -718,7 +724,7 @@ DWORD WINAPI FinderThread(void*) {
                 f.player = 0;
             }
             Fail(f, std::string("no player: ") + pf.why);
-            Sleep(1000);
+            cleanexit::Pause(1000);
             continue;
         }
         const bool newPlayer = pf.player != f.player;
@@ -752,6 +758,7 @@ DWORD WINAPI FinderThread(void*) {
         }
         Sleep(250);
     }
+    return 0;
 }
 
 // ---- Live facing (rubiconvr_facing.txt; tuned live with the owner in the headset, 2026-12-22) ------------
@@ -844,7 +851,25 @@ bool g_blHadFile = false;
 const char* g_blWhy = nullptr;  // why it waits, as last logged
 bodylock::State g_blState = bodylock::State::Waiting;
 float g_blHeadRad = 0, g_blStick = 0, g_blMech = 0;
-uint32_t g_blServed = 0;
+uint32_t g_blServed = 0, g_blTurned = 0;
+
+// --- Lock-on (body/LockOn.h, docs/LOCK-ON.md): what this tick read about the target and the AC's place. ---
+struct LockReads {
+    bool frameOk = false;  // m_camRot.y was read: the yaw the game's left stick moves along, degrees
+    float frame = 0;
+    bool flagOk = false, flag = false;  // the follow camera's +0x5AA
+    int32_t targetId = -1;              // its +0x5A0
+    bool physOk = false;
+    V3 phys;                            // the AC's feet
+    lockon::PlaceOut place;             // the AC's place and the target's
+    uint64_t chrCam = 0;
+};
+lockon::AcPlace g_place;
+lockon::SteerWatch g_steer;
+lockon::StillWatch g_still;
+lockon::Steer g_steerWas = lockon::Steer::None;
+bool g_stillWas = false, g_targetWas = false;
+// --- end Lock-on ---
 
 void PollBodyLock(uint64_t now) {
     static uint64_t lastCheck = 0;
@@ -872,9 +897,48 @@ void PollBodyLock(uint64_t now) {
     Log("turn: %ls: %s%s%s", bodylock::kFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
 }
 
+// Lock-on's changes, one line each (at most two a second: a target's box may come and go).
+void LogLockChanges(uint64_t now, const LockReads& lr, lockon::Steer by, bool still) {
+    static uint64_t lastSteer = 0, lastTarget = 0;
+    if (by != g_steerWas && (lockon::Locked(by) || lockon::Locked(g_steerWas)) && now - lastSteer >= 500) {
+        lastSteer = now;
+        if (lockon::Locked(by)) {
+            Log("lock: ON (%s): the view keeps its own base %.1f deg; the right stick turns it (%.0f deg/s) and is withheld from "
+                "the game%s; the mech's front %.1f is the game's",
+                lockon::SteerText(by), g_bl.base(), g_blCfg.turnRate, g_blCfg.flick ? " but for a flick" : "",
+                bodylock::Wrap(g_blMech));
+        } else {
+            Log("lock: off: the view stays at %.1f deg, the head %+.1f deg off the mech's front; the auto-turn starts gently",
+                g_bl.base(), g_bl.off());
+        }
+        g_steerWas = by;
+    } else if (!lockon::Locked(by) && !lockon::Locked(g_steerWas)) {
+        g_steerWas = by;
+    }
+    if (still != g_stillWas) {
+        g_stillWas = still;
+        Log(still ? "lock: the game stands still (its pause menu?): nothing injected, the left stick as pushed, the view's base "
+                    "stays %.1f deg"
+                  : "lock: the game goes on: the view's base still %.1f deg, the auto-turn starts gently",
+            g_bl.base());
+    }
+    if (lr.place.target != g_targetWas && now - lastTarget >= 500) {
+        lastTarget = now;
+        g_targetWas = lr.place.target;
+        if (g_targetWas) {
+            Log("lock: a target: PlayerIns +0x5F0 is (%.1f, %.1f, %.1f), %.1f m from the AC at (%.1f, %.1f, %.1f): the camera "
+                "stays at the AC",
+                lr.place.at.x, lr.place.at.y, lr.place.at.z, lr.place.apart, lr.place.ac.x, lr.place.ac.y, lr.place.ac.z);
+        } else {
+            Log("lock: no target (PlayerIns +0x5F0 is the AC's own again)");
+        }
+    }
+}
+
 // One tick. `mechOk`/`mechDeg`: the mech's front from the follow camera's m_camRot (the live facing's camrot
 // source). True when the view turns from *viewYawDeg (the lock's own base).
-bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, uint64_t chrCam, float* viewYawDeg) {
+bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, const LockReads& lr, float* viewYawDeg) {
+    const uint64_t chrCam = lr.chrCam;
     PollBodyLock(now);
     static int64_t lastQpc = 0;
     static double qpcPerSec = 0;
@@ -893,6 +957,7 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, uint64_t chrCam, flo
     in.dt = dt;
     in.mech = mechDeg;
     const char* why = nullptr;
+    padmap::XPad vrPad;  // the player's own sticks (for the log), at rest while the pad is not live
     if (g_blCfg.on) {
         int32_t mode = -1;
         padsnapshot::Published pad;
@@ -911,6 +976,7 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, uint64_t chrCam, flo
             in.stick = 0;
         } else {
             in.active = true;
+            vrPad = pad.pad;
             in.stick = pad.pad.rx / 32767.0f;
             stereo::Pose ref;
             uint32_t refGen = 0;
@@ -923,10 +989,44 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, uint64_t chrCam, flo
             }
         }
     }
+    // --- Lock-on: who turns the mech, whether the game stands still, and what the sticks do about it. ---
+    static V3 lastPhys;
+    static float lastFrame = 0;
+    const bool acMoved = lr.physOk && camwrite::Len(lr.phys - lastPhys) > 1e-4f;
+    const bool turnedNow = lr.frameOk && std::fabs(bodylock::Wrap(lr.frame - lastFrame)) > 1e-3f;
+    lastPhys = lr.phys;
+    lastFrame = lr.frame;
+    const float bearing = lr.place.target ? lockon::Bearing(lr.place.ac, lr.place.at) : 0.0f;
+    lockon::Steer by = lockon::Steer::None;
+    if (in.active) {
+        in.still = g_still.Tick(stereo::gameeyes::SceneStill(), (vrPad.buttons & padmap::kStart) != 0, acMoved || turnedNow, dt);
+        in.moving = acMoved || !lr.physOk;
+        in.align = (vrPad.buttons & padmap::kLeftThumb) != 0;
+        in.haveFrame = lr.frameOk;
+        in.frame = lr.frame;
+        lockon::SteerIn si;
+        si.flagOk = lr.flagOk;
+        si.flag = lr.flag;
+        si.mech = mechDeg;
+        si.target = lr.place.target;
+        si.bearing = bearing;
+        si.stick = std::fabs(in.stick) > std::fabs(g_bl.inject()) ? in.stick : g_bl.inject();
+        si.still = in.still;
+        si.dt = dt;
+        by = g_steer.Tick(si);
+        in.locked = lockon::Locked(by);
+        in.turning = by == lockon::Steer::Turning;
+    } else {
+        g_steer.Reset();
+    }
+    // --- end Lock-on ---
     const bodylock::Outputs o = g_bl.Tick(g_blCfg, in);
     turninject::Publish(o.inject, static_cast<uint32_t>(now));
+    stickframe::PublishMove(o.move, static_cast<uint32_t>(now));
+    stickframe::PublishHold(o.hold, o.pass, static_cast<uint32_t>(now));
     g_blStick = in.stick;
     g_blMech = mechDeg;
+    if (g_blCfg.on) LogLockChanges(now, lr, by, in.still);
 
     const bodylock::State st = g_bl.state();
     if (g_blCfg.on && (st != g_blState || (st == bodylock::State::Waiting && why != g_blWhy))) {
@@ -944,6 +1044,8 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, uint64_t chrCam, flo
             Log("turn: idle: head off body by %+.1f deg (%s)", g_bl.off(),
                 std::fabs(in.stick) > bodylock::kPlayerStick ? "the player's stick took over"
                 : !in.haveHead                               ? "no head pose"
+                : g_bl.stalled()                             ? "the stick turns nothing: let go until something moves"
+                : in.turning                                 ? "the mech turns by itself"
                                                              : "within the release angle");
         }
     }
@@ -967,6 +1069,27 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, uint64_t chrCam, flo
                 g_bl.measured() ? g_bl.slope() : g_bl.FullRate(g_blCfg),
                 g_blCfg.rate > 0 ? "given" : (g_bl.measured() ? "measured" : "assumed until a turn is measured"),
                 g_bl.Sign(g_blCfg), served - g_blServed);
+            // Lock-on's own line (docs/LOCK-ON.md 5).
+            char target[96];
+            if (lr.place.target) {
+                std::snprintf(target, sizeof(target), "target %.1f m at %.1f deg", static_cast<double>(lr.place.apart),
+                              static_cast<double>(bearing));
+            } else {
+                std::snprintf(target, sizeof(target), "no target%s", lr.physOk ? "" : " known (the AC's physics is not read)");
+            }
+            float lx = vrPad.lx / 32767.0f, ly = vrPad.ly / 32767.0f;
+            const float ix = lx, iy = ly;
+            stickframe::Turn(&lx, &ly, o.move);
+            const uint32_t turned = stickframe::Turned();
+            const auto who = [&s](bodylock::By b) { return static_cast<double>(s.by[static_cast<int>(b)]); };
+            Log("lock: %s (%s); game flag %s, id %d; %s; M %.1f, B %.1f, head %+.1f; left stick (%+.2f,%+.2f) -> (%+.2f,%+.2f), "
+                "turned by %+.1f deg, the game read it %u times; M turned: player %+.1f, auto-turn %+.1f, game %+.1f, still "
+                "%+.1f deg; right stick %s",
+                lockon::Locked(by) ? "ON" : "OFF", lockon::SteerText(by), !lr.flagOk ? "?" : lr.flag ? "1" : "0",
+                static_cast<int>(lr.targetId), target, bodylock::Wrap(g_blMech), g_bl.base(), g_bl.head(), ix, iy, lx, ly, o.move,
+                turned - g_blTurned, who(bodylock::By::Player), who(bodylock::By::Auto), who(bodylock::By::Game),
+                who(bodylock::By::Still), !o.hold ? "to the game" : o.pass != 0.0f ? "flick" : "withheld");
+            g_blTurned = turned;
         }
         g_blServed = served;
     }
@@ -978,8 +1101,9 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, uint64_t chrCam, flo
 // ---- The anchor thread -----------------------------------------------------------------------------------
 
 DWORD WINAPI AnchorThread(void*) {
+    const exiting::ThreadScope scope("AC eyes");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-    for (;;) {
+    while (!exiting::Leaving()) {
         WaitForSingleObject(g_kick, 50);
         const uint32_t kickSeen = g_kickSeq.load(std::memory_order_acquire);
         char bone[32];
@@ -1020,6 +1144,8 @@ DWORD WINAPI AnchorThread(void*) {
         }
         // The live facing's other sources: ChrCam's own camera (+0x10) and its follow camera's m_camRot.y.
         PollFaceTune();
+        LockReads lr;
+        lr.chrCam = rig.chrCam;
         bool chrCamOk = false, camRotOk = false, rigPosOk = false;
         V3 rigPos;
         float physYaw = 0, chrCamYaw = 0, camRotYaw = 0;
@@ -1042,6 +1168,13 @@ DWORD WINAPI AnchorThread(void*) {
                 std::fabs(rad) < 10.0f) {
                 camRotOk = true;
                 camRotYaw = rad * 57.29578f;
+                lr.frameOk = true;
+                lr.frame = camRotYaw;
+                // Target Assist, as the last update left it (docs/LOCK-ON.md 1.2).
+                uint8_t locked = 0;
+                lr.flagOk = bridge::Mem().Read(static_cast<uintptr_t>(follow + bridge::layout::kFollowCamLocked), &locked) && locked <= 1;
+                lr.flag = lr.flagOk && locked == 1;
+                if (!bridge::Mem().Read(static_cast<uintptr_t>(follow + bridge::layout::kFollowCamTargetId), &lr.targetId)) lr.targetId = -1;
                 // The AC's place as the camera rig latched it for this frame (follow +0x160 [live, run33: it
                 // follows the AC exactly]): written in the camera's update, so it belongs to the camera write
                 // that kicked this read; PlayerIns +0x5F0 is written by the simulation at another moment.
@@ -1081,10 +1214,37 @@ DWORD WINAPI AnchorThread(void*) {
             case FaceSrc::Camera: tunedOk = false; break;
         }
         tunedYaw += g_tune.offsetDeg + (g_tune.flip ? 180.0f : 0.0f);
+        // The AC's place (body/LockOn.h, docs/LOCK-ON.md 3.1): the physics module's, at any distance from PlayerIns
+        // +0x5F0, which is the TARGET's point while there is one (run56: the camera stood at the enemy).
+        bool placeRead = false;
+        if (bridge::Mem().HasVtable(rig.player, at.Get(bridge::Addr::PlayerInsVtable))) {
+            static int64_t lastQ = 0;
+            LARGE_INTEGER q, f;
+            QueryPerformanceCounter(&q);
+            QueryPerformanceFrequency(&f);
+            float pt[3];
+            lockon::PlaceIn pi;
+            pi.physOk = rigOk;
+            pi.phys = rig.place.pos;
+            pi.player = rig.player;
+            pi.dt = lastQ ? static_cast<float>(static_cast<double>(q.QuadPart - lastQ) / static_cast<double>(f.QuadPart)) : 0.0f;
+            const bool pointOk = bridge::Mem().ReadBytes(static_cast<uintptr_t>(rig.player + bridge::layout::kPlayerPosition),
+                                                         reinterpret_cast<uint8_t*>(pt), sizeof(pt)) &&
+                                 std::isfinite(pt[0]) && std::isfinite(pt[1]) && std::isfinite(pt[2]);
+            if (pointOk) pi.point = V3{pt[0], pt[1], pt[2]};
+            else pi.point = V3{rig.place.pos.x, rig.place.pos.y + lockon::kPointUp, rig.place.pos.z};
+            if (pointOk || rigOk) {
+                lr.place = g_place.Tick(pi);
+                placeRead = true;
+                lastQ = q.QuadPart;
+            }
+        }
+        lr.physOk = rigOk;
+        lr.phys = rig.place.pos;
         // Body lock: the view's own yaw base, and the auto-turn's stick (only from the camrot source: the
         // yaw the right stick turns).
         float lockYawDeg = 0;
-        const bool lockView = BodyLockTick(s.tick, tunedOk && g_tune.src == FaceSrc::CamRot, tunedYaw, rig.chrCam, &lockYawDeg);
+        const bool lockView = BodyLockTick(s.tick, tunedOk && g_tune.src == FaceSrc::CamRot, tunedYaw, lr, &lockYawDeg);
         AcquireSRWLockShared(&g_lock);
         if (!g_layout.ok) {
             s.why = ReadFailText(ReadFail::NoLayout);
@@ -1102,7 +1262,11 @@ DWORD WINAPI AnchorThread(void*) {
                                       xfSource == static_cast<int>(headxf::Source::Draw);
                 // The default is the rest pose: steady. The animated head rises and falls ~0.3 m with the walk (run48).
                 const ReadFail r = ReadHead(bridge::Mem(), g_layout, i, rigOk ? &chr : nullptr, wantPose, &a);
-                if (r == ReadFail::None) {
+                if (r == ReadFail::None && placeRead && !lr.place.ok) {
+                    // The physics is not read and +0x5F0 is a target's point, or nowhere the AC can be: a missed read
+                    // (the camera holds its last anchor), never the enemy's place.
+                    s.why = "the AC's physics module is not read, and PlayerIns +0x5F0 is not where the AC can be (a target's point?)";
+                } else if (r == ReadFail::None) {
                     headxf::DrawHead drawn;
                     const bool drawOk = xfSource == static_cast<int>(headxf::Source::Draw) && headxf::LatestDraw(&drawn);
                     const headxf::Choice pick = headxf::Choose(headxf::SourceOf(xfSource), a.restToday, a.hasChr, chr, a.restChr,
@@ -1134,14 +1298,13 @@ DWORD WINAPI AnchorThread(void*) {
                     s.anchor.acPos = a.acPos;
                     s.anchor.tr.rawBone = pick.pos;  // --- Cam trace ---
                     s.anchor.tr.rawAc = a.acPos;
-                    // Everything on the physics position (above): +0x5F0 stands 6 m over it and trails at speed. A bone
-                    // on the character's matrix is there already.
+                    // Everything on the physics position (above): +0x5F0 stands 6 m over it and trails at speed, or is
+                    // the target's point (docs/LOCK-ON.md 1.1; a limit of 10 m here left the camera at the enemy, run56).
+                    // A bone on the character's matrix is there already.
                     if (rigOk) {
-                        const V3 shift = V3{chr.t.x, chr.t.y + 6.0f, chr.t.z} - a.acPos;
-                        if (camwrite::Len(shift) < 10.0f) {
-                            s.anchor.acPos = a.acPos + shift;
-                            if (pick.used == headxf::Used::RestToday) s.anchor.bone = s.anchor.bone + shift;
-                        }
+                        const V3 shift = V3{chr.t.x, chr.t.y + lockon::kPointUp, chr.t.z} - a.acPos;
+                        s.anchor.acPos = a.acPos + shift;
+                        if (pick.used == headxf::Used::RestToday) s.anchor.bone = s.anchor.bone + shift;
                     }
                     if (rigPosOk) {  // --- Cam trace: the rig's copy, for comparison only ---
                         s.anchor.tr.rigOk = true;
@@ -1278,6 +1441,7 @@ DWORD WINAPI AnchorThread(void*) {
             g_failStreak.store(0, std::memory_order_relaxed);
         }
     }
+    return 0;
 }
 
 void StartThreads() {

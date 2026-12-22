@@ -14,6 +14,7 @@
 #include "body/CamRig.h"
 #include "body/HavokPlace.h"
 #include "body/PlaceMath.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 
 namespace rv::acplace {
@@ -149,12 +150,13 @@ std::string ScoresText(const FacingScore* scores) {
 }
 
 DWORD WINAPI Thread(void*) {
+    const exiting::ThreadScope scope("place probes");
     bool rigOn = false, havokOn = false;
     uint64_t lastSwitch = 0, lastLine = 0;
     HeadingTrack track;
     int trackSrc = -1;
     FacingScore scores[kSources];
-    for (;;) {
+    while (!exiting::Leaving()) {
         const uint64_t now = GetTickCount64();
         if (now - lastSwitch >= kSwitchMs) {
             lastSwitch = now;
@@ -198,6 +200,7 @@ DWORD WINAPI Thread(void*) {
         }
         Sleep(kLookMs);
     }
+    return 0;
 }
 
 }  // namespace

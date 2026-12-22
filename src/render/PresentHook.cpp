@@ -20,6 +20,7 @@
 
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "body/Vrik.h"
 #include "render/CamWrite.h"
@@ -156,6 +157,7 @@ template <typename T> T WaitForTrampoline(const std::atomic<T>& slot) {
 // calls are the same frame, and a TEST present shows nothing.
 void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) return;
+    exiting::OnPresent(GetTickCount64());  // a game still presenting is not closing (common/Exiting.h)
     framecopy::NotePresent();
     nsprobe::OnPresent();  // M2 P1: the native-stereo probe's burst clock (off: returns at once)
     camwrite::OnPresent();  // M2 P2: the camera write's frame clock and its Present write (off: returns)

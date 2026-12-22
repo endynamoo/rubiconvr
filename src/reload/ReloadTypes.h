@@ -1,0 +1,63 @@
+#pragma once
+// Manual reloads: what the parts hand each other (docs/RELOAD.md). The owner, 2026-12-22: "grab a magazine with the
+// thumbrest of either hand even if it's occupied to reload, it should be magnetic like our animations we did for
+// Genko on the bow and finishers".
+//
+//   WeaponAmmo   (game side)  what each arm's weapon has in its magazine; starts, holds off and ends a reload
+//   ReloadFlow   (hands)      the thumbrest, the magazine in the hand, the magnet, the events
+//   MagazineView (picture)    where a weapon's magazine well is; draws the magazine in both eyes
+//   ReloadSound               one sound for each event
+//
+// One writer each, the newest value read by the others. Places are the game's world: metres, y up. Pure types only.
+#include <cstdint>
+
+#include "camwrite/CamMath.h"
+
+namespace rv::reload {
+
+using camwrite::V3;
+
+enum class Arm : int { Left = 0, Right = 1 };
+inline constexpr int kArms = 2;
+inline constexpr Arm Other(Arm a) { return a == Arm::Left ? Arm::Right : Arm::Left; }
+
+// How a weapon takes ammunition: only Magazine and Single are reloaded by hand.
+enum class Feed : uint8_t { Unknown, None, Magazine, Single, Heat, Melee };
+
+struct Ammo {
+    bool ok = false;         // read this frame
+    Feed feed = Feed::Unknown;
+    uint32_t weapon = 0;     // the weapon's id in the game's data (what a magazine looks and sounds like)
+    int inMagazine = 0, magazineSize = 0, reserve = 0;
+    bool reloading = false;  // the game's own reload runs
+    float left = 0, total = 0;  // its seconds
+};
+
+// A place with a direction: `x`, `y`, `z` are its axes. For a well, z is the way the magazine goes IN.
+struct Place {
+    bool ok = false;
+    V3 pos, x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
+};
+
+enum class Stage : uint8_t {
+    Idle,
+    InHand,    // the magazine is in the hand
+    Magnet,    // near the well: the magazine leaves the hand's line for the well's
+    Seating,   // on the well's line, going in
+};
+
+enum class Event : uint8_t { None, Grabbed, NothingLeft, OldOut, MagnetOn, MagnetOff, Seated, Dropped, DryFire, Count };
+
+// What the hands decided for one frame.
+struct Flow {
+    Stage stage = Stage::Idle;
+    Arm hand = Arm::Left;       // the hand with the magazine; the weapon is the other arm's
+    Place magazine;             // where to draw it
+    float pull = 0;             // 0..1: how far the hand is drawn to the well (the arm's goal, as Genko's finishers do)
+    Place pullTo;               // where to
+    bool withhold[kArms] = {};  // this arm's trigger does not reach the game
+    uint32_t eventSeq = 0;      // counts events; `event` is the newest
+    Event event = Event::None;
+};
+
+}  // namespace rv::reload

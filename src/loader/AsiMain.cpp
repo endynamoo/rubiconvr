@@ -18,6 +18,7 @@
 #include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/BackgroundFocus.h"
+#include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
 #include "render/FaceLook.h"
@@ -124,6 +125,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M1: the game's image on a flat screen in the headset, unless rubiconvr_flat.txt is next to
     // the game's exe. Before the game makes its swap chain (the launcher loads us suspended).
     const bool vrScreen = rv::xrscreen::Start();
+    // The mod's exit (platform/CleanExit.h, docs/EXIT.md): the game's ExitProcess waits, bounded, until the
+    // headset's session has ended. Not in flat mode: no session, nothing hooked.
+    if (vrScreen) rv::cleanexit::Start();
     // M2 P2: the camera write, only with rubiconvr_cam_test.txt or rubiconvr_cam_head.txt next to the
     // game's exe (render/CamWrite.h). Data writes into the camera objects; nothing in the exe's code.
     rv::camwrite::Start(vrScreen);
@@ -159,6 +163,20 @@ DWORD WINAPI MainThread(LPVOID) {
 
 }  // namespace
 
+// The DLL's entry (CMakeLists.txt: /ENTRY), in front of the C runtime's. When the process ends, our static objects
+// are NOT destroyed: the other threads are gone by then, maybe with our locks, and D3D12, whose objects those
+// statics hold, may have had its own exit already; Windows takes the memory back anyway. Only what the log still
+// holds is written, waiting for nothing. No /GS check: on attach its cookie is not made yet.
+extern "C" BOOL WINAPI _DllMainCRTStartup(HINSTANCE instance, DWORD reason, LPVOID reserved);
+extern "C" __declspec(safebuffers) BOOL WINAPI RubiconDllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved) {
+    if (reason == DLL_PROCESS_DETACH && reserved) {
+        static const char kLast[] = "loader: the process ends\n";
+        rv::LogRaw(kLast, sizeof(kLast) - 1);
+        return TRUE;
+    }
+    return _DllMainCRTStartup(instance, reason, reserved);
+}
+
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     switch (reason) {
         case DLL_PROCESS_ATTACH:
@@ -167,7 +185,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
                 CloseHandle(thread);
             }
             break;
-        case DLL_PROCESS_DETACH:
+        case DLL_PROCESS_DETACH:  // unloaded on its own (never by the game): the process's end stops in RubiconDllEntry
             rv::LogClose();
             break;
         default:

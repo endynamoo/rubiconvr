@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdio>
 
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "safetyhook.hpp"
 
@@ -93,10 +94,11 @@ void Report(uint64_t quietMs) {
 }
 
 DWORD WINAPI WatchThread(void*) {
+    const exiting::ThreadScope scope("start-up watch");
     const Settings s;
     bool reported = false;
     uint64_t lastAtReport = 0;
-    for (;;) {
+    while (!exiting::Leaving()) {
         Sleep(static_cast<DWORD>(s.tickMs));
         const uint64_t now = GetTickCount64();
         const uint64_t last = LogLastTick();
@@ -115,6 +117,7 @@ DWORD WINAPI WatchThread(void*) {
                 break;
         }
     }
+    return 0;
 }
 
 }  // namespace
