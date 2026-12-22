@@ -94,7 +94,7 @@ struct Config {
     int hinge = 0;  // 0 auto (the skeleton's: +y of the upper arm [live, run51]), +-1 x, +-2 y, +-3 z of its frame
     ArmLimits limits;
     bool torso = true;            // the chest turns under the head
-    float torsoLimitDeg = 100;    // from the body's front (180: all the way round)
+    float torsoLimitDeg = 180;    // from the body's front; all the way round: walking backwards the top half looks ahead (run 66)
     float torsoSmooth = 0.15f;    // seconds
     float torsoSlackDeg = 20;     // the head turns this far before the chest follows at once
     float wristOffset[3] = {};    // pitch, yaw, roll of the hand on the grip, degrees (the left hand mirrored)
@@ -405,12 +405,15 @@ struct Plan {
     const char* why = "";  // when not ok (a constant)
     std::vector<BoneWrite> writes;
     int localBones = 0, modelBones = 0;
+    int bone = -1;  // the one `why` is about
 };
+
+inline constexpr float kScaleOff = 0.1f;  // how far from 1 the scale of a bone that is moved may be
 
 // The bone writes that turn the game's pose (`baseModel`, and `baseLocal` when the local array is there)
 // into `newModel`: for the model array, every bone that moved; for the local array, every moved bone whose
 // place in its parent changed (a rigid piece's inner bones keep theirs). Refused, with nothing to write,
-// when a moved bone or its parent is not at scale 1, or a value is not finite and sane.
+// when a moved bone or its parent is not near scale 1, or a value is not finite and sane.
 inline Plan PlanWrites(const std::vector<Qs>& baseModel, const std::vector<Qs>* baseLocal, const std::vector<Qs>& newModel,
                        const std::vector<int16_t>& parents, Space space) {
     Plan p;
@@ -430,11 +433,14 @@ inline Plan PlanWrites(const std::vector<Qs>& baseModel, const std::vector<Qs>* 
         const int par = parents[i];
         if (!Writable(newModel[i])) {
             p.why = "a new bone value is not finite or not sane";
+            p.bone = static_cast<int>(i);
             p.writes.clear();
             return p;
         }
-        if (!UnitScale(baseModel[i]) || (par >= 0 && static_cast<size_t>(par) < n && !UnitScale(baseModel[par]))) {
-            p.why = "a bone of the arm (or its parent) is not at scale 1";
+        // The maths carries a scale; a little one is not worth an arm that stands still.
+        if (!UnitScale(baseModel[i], kScaleOff) || (par >= 0 && static_cast<size_t>(par) < n && !UnitScale(baseModel[par], kScaleOff))) {
+            p.why = "a bone of the arm (or its parent) is not near scale 1";
+            p.bone = static_cast<int>(i);
             p.writes.clear();
             return p;
         }
@@ -458,6 +464,7 @@ inline Plan PlanWrites(const std::vector<Qs>& baseModel, const std::vector<Qs>* 
             local.s = (*baseLocal)[i].s;
             if (!Writable(local)) {
                 p.why = "a new local value is not finite or not sane";
+                p.bone = static_cast<int>(i);
                 p.writes.clear();
                 return p;
             }

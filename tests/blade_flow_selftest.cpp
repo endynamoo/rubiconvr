@@ -775,8 +775,8 @@ void TheGamesTrigger() {
     Check(bi::Changes() == changes + 1, "trigger: a new packet for the game when it changes");
     read(200, 100, ms + 20);
     Check(bi::Changes() == changes + 1, "trigger: ... and none when it does not");
-    p = read(200, 0, ms + 400);
-    Check(p.leftTrigger == 200, "trigger: the writer gone for 150 ms: the player's own");
+    p = read(200, 0, ms + 500);
+    Check(p.leftTrigger == 200, "trigger: the writer gone for 400 ms: the player's own");
     ms += 500;
     bi::Publish(0, true, ms);
     Check(bi::AskSlash(0, ms) && !bi::AskSlash(0, ms + 5), "trigger: an asked slash is taken once");

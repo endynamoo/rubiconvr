@@ -713,7 +713,8 @@ private:
 // `posed` beside the pose it came from, as the published answer: which bones moved, and which of them changed
 // their place in their parent. False (with `why`) when a value may not be written; `s` is then as it was.
 inline bool MakeSolution(const BodyRig& rig, const GamePose& pose, const std::vector<Qs>& posed, uint64_t frame, uint64_t tickMs,
-                         Solution* s, const char** why) {
+                         Solution* s, const char** why, int* bone = nullptr) {
+    if (bone) *bone = -1;
     if (!pose.ok || rig.n > kMostBones || posed.size() != static_cast<size_t>(rig.n)) {
         *why = "no pose to publish";
         return false;
@@ -721,6 +722,7 @@ inline bool MakeSolution(const BodyRig& rig, const GamePose& pose, const std::ve
     const Plan plan = PlanWrites(pose.model, &pose.local, posed, rig.parents, Space::Both);
     if (!plan.ok && std::strcmp(plan.why, kSamePose) != 0) {
         *why = plan.why;
+        if (bone) *bone = plan.bone;
         return false;
     }
     s->frame = frame;

@@ -149,7 +149,22 @@ int main() {
         std::vector<Qs> sNext = scaled.model;
         TurnSubtree(&sNext, scaled.parents, 3, AxisAngle({1, 0, 0}, 0.5f));
         p = PlanWrites(scaled.model, &scaled.local, sNext, scaled.parents, Space::Both);
-        Check(!p.ok && Has(p.why, "scale"), "a moved bone under a scaled parent: refused");
+        Check(!p.ok && Has(p.why, "scale") && p.bone >= 0, "a moved bone under a scaled parent: refused, and it says which");
+        Chain little;
+        little.local[2].s = {1.03f, 1.03f, 1.03f};
+        little.Compose();
+        std::vector<Qs> lNext = little.model;
+        TurnSubtree(&lNext, little.parents, 3, AxisAngle({1, 0, 0}, 0.5f));
+        p = PlanWrites(little.model, &little.local, lNext, little.parents, Space::Both);
+        std::vector<Qs> lLocal = little.local;
+        for (const BoneWrite& w : p.writes)
+            if (w.array == Array::Local) lLocal[w.bone] = w.value;
+        bool one = p.ok && p.localBones == 1;
+        for (int i = 0; i < static_cast<int>(lNext.size()); ++i) {
+            Qs m;
+            one = one && ModelFromLocal(lLocal, little.parents, i, &m) && Diff(m, lNext[i]).metres < 1e-3f && Diff(m, lNext[i]).radians < 1e-3f;
+        }
+        Check(one, "a parent 3 % off scale 1: written, and the local array composes into the new pose");
 
         PoseSync s = CheckSync(c.local, c.model, c.parents);
         Check(s.checked == 6 && s.agree == 6 && s.worstM < 1e-5f, "a local array and its model array: one pose");

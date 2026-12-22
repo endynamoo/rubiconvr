@@ -146,6 +146,9 @@ struct Stats {
     uint32_t torn = 0, kept = 0;           // looks that were not a whole pose; answers kept because a new one was no good
     const char* tornWhy = "";
     int tornBone = -1;
+    const char* keptWhy = "";
+    int keptBone = -1;
+    V3 keptScale{1, 1, 1};
     uint32_t ownLength = 0;                // looks with our longer arm left in them, given the game's lengths back
     SolveReport body;                      // the last solve's
     float spinDeg = 0, spinRate = 0;       // the second's largest turn of one bone between two solves
@@ -479,6 +482,10 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
 }
 
 // The energy blade in the AC's hand (blade/Blade.h): the arms as just solved. `posed`: g_answer is this frame's.
+inline constexpr uint64_t kAnswerMs = 500;  // an answer older than this is nobody's: no camera write came since
+
+bool HaveAnswer() { return g_answer.bones > 0 && GetTickCount64() - g_answer.tickMs <= kAnswerMs; }
+
 void TellBlade(uint64_t frame, double now, bool posed) {
     if (!blade::Wanted()) return;
     blade::ArmsNow a;
@@ -558,9 +565,15 @@ void SolveFrame(uint64_t frame) {
         return;
     }
     const char* why = "";
-    if (!MakeSolution(g_rig, g_pose, g_posed, frame, GetTickCount64(), &g_answer, &why)) {
+    int bone = -1;
+    if (!MakeSolution(g_rig, g_pose, g_posed, frame, GetTickCount64(), &g_answer, &why, &bone)) {
         ++g_stats.kept;
-        g_stats.why = why;
+        g_stats.why = g_stats.keptWhy = why;
+        g_stats.keptBone = bone;
+        if (bone >= 0 && bone < static_cast<int>(g_pose.model.size())) g_stats.keptScale = g_pose.model[bone].s;
+        // The arm stands as it was. The sword must hear of every frame all the same: its hold on the trigger runs out
+        // without it, and the game's own attack starts beside ours (run 66).
+        if (!g_cfg.test) TellBlade(frame, now, HaveAnswer());
         return;
     }
     g_answer.layout = g_layoutGen;
@@ -579,10 +592,6 @@ void SolveFrame(uint64_t frame) {
                                          {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
     blade::draw::AfterSolve(g_answer, blocks);
 }
-
-inline constexpr uint64_t kAnswerMs = 500;  // an answer older than this is nobody's: no camera write came since
-
-bool HaveAnswer() { return g_answer.bones > 0 && GetTickCount64() - g_answer.tickMs <= kAnswerMs; }
 
 Space SpaceNow(const Buffers& b) { return b.local && g_localTrusted ? g_cfg.space : Space::Model; }
 
@@ -977,6 +986,10 @@ void Second() {
                                 st.torn && st.tornBone >= 0 ? (" at " + BoneName(st.tornBone)).c_str() : "", st.torn ? ")" : "", st.kept,
                                 r.arm[0].fade, r.arm[1].fade, r.torsoFade, r.twistDeg, r.wantDeg, r.frontDeg, st.spinDeg,
                                 BoneName(st.spinBone).c_str(), st.spinRate, st.slowed, st.ownLength));
+            if (st.kept)
+                lines.push_back(Fmt("vrik: %u frame(s) kept the last answer, the arms stood still in them: %s, at %s (its scale %.4f %.4f %.4f)",
+                                    st.kept, st.keptWhy, st.keptBone >= 0 ? BoneName(st.keptBone).c_str() : "no bone", st.keptScale.x,
+                                    st.keptScale.y, st.keptScale.z));
             // At `pose` the camera's visit puts each new answer in, and the pose thread keeps it there.
             uint32_t w = st.writes[static_cast<int>(cfg.at)];
             if (cfg.at == Hook::Pose) w += st.writes[static_cast<int>(Hook::Camera)];
