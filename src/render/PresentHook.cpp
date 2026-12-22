@@ -27,6 +27,7 @@
 #include "render/FrameCopy.h"
 #include "render/FramePace.h"
 #include "render/HookTarget.h"
+#include "render/LongFrameLive.h"
 #include "render/NsProbe.h"
 #include "render/NsReplay.h"
 #include "render/Palette.h"
@@ -157,6 +158,7 @@ template <typename T> T WaitForTrampoline(const std::atomic<T>& slot) {
 // calls are the same frame, and a TEST present shows nothing.
 void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) return;
+    longframe::FrameStart();  // `long` in rubiconvr_pace.txt: which part of a long frame was late (off: one load each)
     exiting::OnPresent(GetTickCount64());  // a game still presenting is not closing (common/Exiting.h)
     framecopy::NotePresent();
     nsprobe::OnPresent();  // M2 P1: the native-stereo probe's burst clock (off: returns at once)
@@ -212,8 +214,11 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flag
     // outermost Present that shows something; the hold comes after the game's own Present returned.
     const bool frame = t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST);
     if (frame) pace::FrameQueued(g_queue.load(std::memory_order_acquire));
+    if (frame) longframe::Stamp(longframe::kOurs);
     const HRESULT hr = call(self, sync, flags);
+    if (frame) longframe::Stamp(longframe::kPresent);
     if (frame) pace::HoldAfterPresent();
+    if (frame) longframe::Stamp(longframe::kReleased);
     return hr;
 }
 
@@ -225,8 +230,11 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
     OnPresent(self, flags);
     const bool frame = t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST);
     if (frame) pace::FrameQueued(g_queue.load(std::memory_order_acquire));
+    if (frame) longframe::Stamp(longframe::kOurs);
     const HRESULT hr = call(self, sync, flags, params);
+    if (frame) longframe::Stamp(longframe::kPresent);
     if (frame) pace::HoldAfterPresent();
+    if (frame) longframe::Stamp(longframe::kReleased);
     return hr;
 }
 

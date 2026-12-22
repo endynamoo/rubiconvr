@@ -45,6 +45,7 @@
 #include "render/DepthProbe.h"
 #include "render/FrameCopy.h"
 #include "render/ListMirror.h"
+#include "render/LongFrameLive.h"
 #include "render/NsProbe.h"
 #include "render/Palette.h"
 #include "render/PresentHook.h"
@@ -2338,7 +2339,9 @@ void OnFencePoll(ID3D12Fence* fence, bool event) {
 void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit) {
     if (!Armed() || !fence) return;
     FenceRec* r = ReadRec(fence);
-    if (r->heldNow.load(std::memory_order_acquire) <= 0 || !g_stallOn.load(std::memory_order_relaxed)) return;
+    const bool held = r->heldNow.load(std::memory_order_acquire) > 0;
+    if (longframe::On()) longframe::FenceRead(value >= r->issued.load(std::memory_order_acquire), held);
+    if (!held || !g_stallOn.load(std::memory_order_relaxed)) return;
     // It has reached every value let through to it: only one we keep can be waited for.
     if (!g_stall.Read(r->spin, Qpc(), value >= r->issued.load(std::memory_order_acquire))) return;
     if (!inSubmit && !presenthook::InPresent()) {

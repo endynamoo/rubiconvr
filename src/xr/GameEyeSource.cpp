@@ -337,6 +337,7 @@ void Withhold(uint64_t frame) {
     State& s = S();
     std::lock_guard lock(s.mutex);
     s.withheld.Add(frame);
+    pace::NoteWithheld();
 }
 
 void SetReadFence(ID3D12Fence* fence) {
