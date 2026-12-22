@@ -509,11 +509,20 @@ struct EntryBone {
     int fails = 0;
 };
 
+// What a look's pose is: one of some snapshots, any of them; the very one the frame was drawn in, proven by the arms' own palette;
+// or one made of that palette's entries (PoseOf), when no snapshot caught it: right for the bones it has, a guess for the others.
+enum class Seen : uint8_t { Any, Exact, Made };
+inline constexpr float kExactDeg = 0.5f;
+inline constexpr float kExactFollow = 0.04f;  // metres: what a ring still holds of eight frames ago is further off at 3 m/s
+
 class Track {
 public:
     // The first look at a run. `only`: the space, when it is known (every entry is then watched, for every bone);
     // Space::Count: all of them are tried on a few entries.
-    void Start(const std::vector<Xf>& e, std::shared_ptr<const Pose> at, Space only) {
+    // `strict`: `at` is the very pose it was drawn in, and so will be the later looks'.
+    void Start(const std::vector<Xf>& e, std::shared_ptr<const Pose> at, Space only, bool strict = false) {
+        strict_ = strict;
+        lastExplained_ = 0;
         e0_ = e;
         pose0_ = std::move(at);
         last_ = pose0_;
@@ -538,22 +547,26 @@ public:
     bool Started() const { return pose0_ != nullptr; }
     int Entries() const { return static_cast<int>(e0_.size()); }
     int Looks() const { return obs_; }
+    bool Strict() const { return strict_; }
+    int Explained() const { return lastExplained_; }  // how many entries lay on some bone's way in the last look
     Space Fixed() const { return fixed_; }
     const Pose& First() const { return *pose0_; }
+    const Xf& At(int entry) const { return e0_[entry]; }  // as it was in the first look
 
     // A later look: the same run's entries now, and the poses it may have been made from (newest first; the drawn
     // frame can be one or two behind). Counted only when the AC moved since the last one counted. False: not
     // counted.
-    bool Look(const std::vector<Xf>& e, const std::shared_ptr<const Pose>* poses, int nPoses, const Xf& found, bool haveFound) {
+    bool Look(const std::vector<Xf>& e, const std::shared_ptr<const Pose>* poses, int nPoses, const Xf& found, bool haveFound, Seen seen = Seen::Any) {
         // Longer than at first or shorter: the buffer goes on with whatever was there before, or it is being built over. An entry
         // that is not there is one that follows nothing.
         const size_t have = e.size();
         if (!Started() || (have < e0_.size() && e0_.size() < 4) || have < 1 || nPoses < 1 || poses[0]->n != pose0_->n) return false;
         if (!PoseMoved(*last_, *poses[0])) return false;
         const int n = pose0_->n;
-        const float f2 = F2OfDeg(kFollowDeg), movedF2 = F2OfDeg(3.0f);
+        const bool any = seen == Seen::Any;
+        const float f2 = F2OfDeg(any ? kFollowDeg : kExactDeg), follow = any ? kFollowMetres : kExactFollow, movedF2 = F2OfDeg(3.0f);
         std::vector<Xf> g(static_cast<size_t>(n) * nPoses);
-        if (fixed_ != Space::Count && pick_.size() >= 3) {
+        if (fixed_ != Space::Count && (pick_.size() >= 3 || !any)) {
             // Our threads may come late: the snapshot of the frame this was drawn in was never taken, or the run's place in
             // memory is built over by now. Then every bone misses, the right one like its neighbours, and the look would
             // blur what tells them apart. It is counted apart: a run that is hardly ever explained is not the AC's.
@@ -573,7 +586,7 @@ public:
                     bool fits = false;
                     for (int b = 0; b < n && static_cast<size_t>(pick_[i]) < have; ++b) {
                         const Xf want = Mul(e0_[pick_[i]], to[b]);
-                        if (!Close(e[pick_[i]], want, f2, kFollowMetres)) continue;
+                        if (!Close(e[pick_[i]], want, f2, follow)) continue;
                         fits = true;
                         err = std::min(err, std::sqrt(AxesF2(e[pick_[i]], want)) + Apart(e[pick_[i]], want));
                     }
@@ -582,12 +595,15 @@ public:
                 }
                 if (good > explained || (good == explained && sum < least)) which = k, explained = good, least = sum;
             }
-            // Fewer than at its best: the arms of another moment (what lies behind the palette is never explained).
-            if (explained < 3 || explained * 4 < static_cast<int>(pick_.size()) || explained * 10 < explained_ * 9) {
-                ++unexplained_;
+            lastExplained_ = explained;
+            const int all = static_cast<int>(pick_.size());
+            // Fewer than at its best: the arms of another moment. (With the very pose there is no other moment: then what lies behind
+            // the palette, of an older frame, is explained while the AC stands and not when it moves.)
+            if (any ? explained * 10 < all * 4 || explained * 10 < explained_ * 9 : explained < std::min(all, 3)) {
+                if (seen != Seen::Made) ++unexplained_;
                 return true;
             }
-            if (explained * 10 > explained_ * 11 && obs_ > 0) {  // so the looks before were not whole ones
+            if (any && explained * 10 > explained_ * 11 && obs_ > 0) {  // so the looks before were not whole ones
                 obs_ = 0;
                 for (int s = 0; s < kSpaces; ++s) {
                     std::fill(fails_[s].begin(), fails_[s].end(), uint16_t{0});
@@ -633,7 +649,7 @@ public:
                     // neighbour's that moves almost alike is not.
                     for (int k = 0; k < nPoses && (!ok || !error_.empty()); ++k) {
                         const Xf want = Mul(a, g[static_cast<size_t>(k) * n + b]);
-                        ok |= there && Close(now, want, f2, kFollowMetres);
+                        ok |= there && Close(now, want, f2, follow);
                         if (!error_.empty()) err = std::min(err, there ? std::sqrt(AxesF2(now, want)) + Apart(now, want) : 100.0f);
                     }
                     if (!ok && fails_[s][cell] < 60000) ++fails_[s][cell];
@@ -688,11 +704,12 @@ public:
     int EntryAt(int i) const { return pick_[i]; }
 
     // How many of the watched entries follow a bone in a space. `idle`: and how many stayed where they were, as bones did.
-    int Followers(Space space, int* idle = nullptr) const {
+    int Followers(Space space, int* idle = nullptr, int* last = nullptr) const {
         int k = 0;
         for (int i = 0; i < Watched(); ++i) {
             const EntryBone r = Follows(space, i);
             if (r.bone < 0 || r.loose) continue;
+            if (last) *last = i + 1;
             if (!r.idle) ++k;
             else if (idle) ++*idle;
         }
@@ -707,9 +724,10 @@ public:
             *space = fixed_;
             if (unexplained_ >= 24 && unexplained_ > 4 * obs_) return Verdict::No;
             if (obs_ < need) return Verdict::Watching;
-            int idle = 0;
-            const int k = Followers(fixed_, &idle), n = Watched();
-            auto enough = [n](int k) { return n >= 3 ? (k >= 3 && k * 4 >= n) : k == n; };
+            if (strict_ && moved_[static_cast<int>(fixed_)][0] < kNeedMoved) return Verdict::Watching;  // until the AC itself has moved
+            int idle = 0, last = 0;
+            const int k = Followers(fixed_, &idle, &last), n = Watched() >= 3 ? last : Watched();  // (behind the last that follows: not of it)
+            auto enough = [n](int k) { return n >= 3 ? (k >= 3 && k * 10 >= n * 4) : k > 0 && k == n; };
             if (enough(k)) return Verdict::Ac;
             // Bones that have not moved yet (the head of an AC that stands) say neither yes nor no.
             return obs_ >= (enough(k + idle) ? kIdleLooks : 12) ? Verdict::No : Verdict::Watching;
@@ -758,7 +776,8 @@ private:
     std::vector<Xf> e0_;
     std::shared_ptr<const Pose> pose0_, last_;
     Space fixed_ = Space::Count;
-    int obs_ = 0, unexplained_ = 0;
+    bool strict_ = false;
+    int obs_ = 0, unexplained_ = 0, lastExplained_ = 0;
     int explained_ = 0;  // how many entries one snapshot explained at best
     std::vector<int> pick_;
     std::vector<uint16_t> fails_[kSpaces];  // pick x bone
@@ -796,6 +815,7 @@ struct Learned {
     // may begin with the root as well.
     int still[6] = {-1, -1, -1, -1, -1, -1};
     int nStill = 0;
+    std::vector<Xf> at;           // the pose the binds are from (each bone there), for the other bones of `set`
     std::vector<int16_t> below;   // for each entry another on a bone its own carries (-1: none)
     std::vector<int16_t> anchor;  // for each Loose entry an exact one of the bone it is carried with (-1: none)
     // How far a test entry's bone can get from the bone that carries its arm (or the neck), whatever the pose; SetReach.
@@ -981,6 +1001,7 @@ inline Learned LearnStatic(const std::vector<Xf>& e, const Run& r, const StaticM
     l.ib.resize(e.size());
     l.how.assign(e.size(), How::None);
     l.set = m.set;
+    l.at.assign(p.model, p.model + p.n);
     const Xf v = SpaceXf(m.space, p, found);
     auto bind = [&](int i, int b) { return Mul(e[i], Inverse(Mul(p.model[b], v))); };
     for (size_t i = 0; i < e.size(); ++i) {
@@ -1006,6 +1027,7 @@ inline Learned LearnMoving(const Track& t, const Run& r, const Xf* refInv, const
     l.count = t.Entries();
     l.space = t.Fixed();
     l.moving = true;
+    l.at.assign(t.First().model, t.First().model + t.First().n);
     l.bone.assign(static_cast<size_t>(l.count), -1);
     l.ib.resize(static_cast<size_t>(l.count));
     l.how.assign(static_cast<size_t>(l.count), How::None);
@@ -1216,6 +1238,99 @@ inline int WrongBones(const Learned& l, const Pose& p, const Xf& v, const uint8_
         if (!wrong++ && first) *first = i;
     }
     return wrong;
+}
+
+// How a palette lies on the pose its frame is known to be drawn in. `measured`: the bones that pose is certain of (null: all).
+struct Lies {
+    int seen = 0;       // entries looked at
+    int off = 0;        // ... that do not lie where their bone is
+    int tied = 0;       // ... but where another one is that had moved like it
+    int bones = 0;      // bones none of whose entries lies on them: a bind from another moment, or the wrong bone
+    int first = -1;     // the first such entry
+    bool soft = false;  // one lies elsewhere whose bone the pose is not certain of
+};
+// `to` (when asked for): the entry and the bone it lies on, for each of `tied`.
+template <class EntryOf>
+inline Lies LiesOn(const Learned& l, const Pose& p, const BoneSet* measured, const Xf& v, const uint8_t* on, int n, EntryOf entry,
+                   std::vector<std::pair<int, int>>* to = nullptr) {
+    Lies r;
+    BoneSet used, fits;
+    std::vector<int> off;
+    const float f2 = F2OfDeg(3.0f);
+    n = std::min(n, p.n);
+    for (int i = 0; i < l.count; ++i) {
+        const int b = l.bone[i];
+        if (b < 0 || b >= n || !on[b] || l.how[i] == How::Loose || l.how[i] == How::None) continue;
+        ++r.seen;
+        if (Close(entry(i), Predict(l.ib[i], p.model[b], v), f2, 0.10f)) fits.Add(b);
+        else if (measured && !measured->Has(b)) r.soft = true;
+        else off.push_back(i), used.Add(b);
+    }
+    for (int i : off) {
+        const int b = l.bone[i];
+        ++r.off;
+        if (r.first < 0) r.first = i;
+        if (!fits.Has(b) && used.Has(b)) ++r.bones, used.w[b >> 6] &= ~(1ull << (b & 63));
+        const Xf rest = Mul(l.ib[i], l.at[b]);
+        for (int o = 0; o < n; ++o) {
+            if (o == b || !l.set[i].Has(o) || (measured && !measured->Has(o))) continue;
+            if (!Close(entry(i), Predict(Mul(rest, Inverse(l.at[o])), p.model[o], v), f2, 0.10f)) continue;
+            ++r.tied;
+            if (to) to->push_back({i, o});
+            break;
+        }
+    }
+    return r;
+}
+
+// Entries onto the bones they were seen to lie on, now that those no longer move as the ones they were given.
+inline void Rename(Learned* l, const std::vector<std::pair<int, int>>& to, const Xf* refInv, const std::vector<int16_t>& parents) {
+    for (const auto& [i, o] : to) {
+        const int b = l->bone[i];
+        l->ib[i] = Mul(Mul(l->ib[i], l->at[b]), Inverse(l->at[o]));
+        l->bone[i] = static_cast<int16_t>(o);
+        l->set[i].w[b >> 6] &= ~(1ull << (b & 63));
+    }
+    NoteBind(l, refInv);
+    PickTests(l, parents);
+    Relate(l, parents);
+}
+
+// The pose a palette of many bones was drawn in, from its own entries, the AC standing at `v`. `p` comes with the nearest
+// snapshot: a bone the palette does not have stays to its parent as it is there. `measured`: those it has.
+template <class EntryOf>
+inline void PoseOf(const Learned& l, const Xf& v, const std::vector<int16_t>& parents, EntryOf entry, Pose* p, BoneSet* measured) {
+    const int n = std::min(p->n, static_cast<int>(parents.size()));
+    const Xf back = Inverse(v);
+    const std::vector<Xf> old(p->model, p->model + n);
+    std::vector<uint8_t> done(static_cast<size_t>(n), 0);
+    std::vector<Xf> first(static_cast<size_t>(n));
+    *measured = BoneSet{};
+    for (int i = 0; i < l.count; ++i) {
+        const int b = l.bone[i];
+        if (b < 0 || b >= n || done[b] == 2 || (l.how[i] != How::Sure && l.how[i] != How::Rest) || !l.named[i]) continue;
+        const Xf at = Mul(Mul(Inverse(l.ib[i]), entry(i)), back);
+        if (!RigidAxes(at)) continue;
+        if (!done[b]) first[b] = p->model[b] = at, done[b] = 1;
+        else if (Close(at, first[b], F2OfDeg(0.5f), 0.02f)) done[b] = 2;       // two say the same
+        else if (!Close(p->model[b], at, F2OfDeg(0.5f), 0.02f)) p->model[b] = at;  // one of them has a movement of its own
+        measured->Add(b);
+    }
+    for (int b = 0; b < n; ++b)
+        if (done[b] == 2) p->model[b] = first[b];
+    for (bool more = true; more;) {
+        more = false;
+        for (int b = 0; b < n; ++b) {
+            if (done[b]) continue;
+            const int up = parents[b];
+            if (up >= 0 && up < n && !done[up]) {
+                more = true;
+                continue;
+            }
+            if (up >= 0 && up < n) p->model[b] = Mul(Mul(old[b], Inverse(old[up])), p->model[up]);
+            done[b] = 1;
+        }
+    }
 }
 
 // Whether a run is this palette by the entries on the root, the AC standing at `v`.

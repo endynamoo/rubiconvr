@@ -89,6 +89,7 @@ struct Sortie {
     float speed = 0, turn = 0;   // metres and degrees a second
     float enemyAway = 40;
     bool late = false;    // the module's threads are, and nobody waits for them
+    bool swing = false;   // a sword attack: the left arm and the chest through a big arc, written four times a frame (run65)
     bool locked = false;  // the game aims both arms, several times a frame
     bool between = false;        // the frame is drawn half way between the last two poses, and places
     bool blind = false;          // the pose is never seen whole
@@ -214,6 +215,18 @@ struct Sortie {
         return p;
     }
 
+    // The game's sword attack: twice a second the arm goes through 260 degrees and the chest through 70, whatever our hand does.
+    Posed Swung(int step) {
+        Posed p = AcPose(r, joints, 1, at, yaw, 9);
+        const float way = static_cast<float>(std::fmod(clock + step * 0.002, 0.5) * 2.0);
+        vrik::TurnSubtree(&p.model, r.parents, r.Find("Spine"), Turn({0, 1, 0}, -35 + 70 * way), true);
+        vrik::TurnSubtree(&p.model, r.parents, r.Find("L_UpperArm"), Turn({0.3f, 0.95f, 0}, -130 + 260 * way), true);
+        vrik::TurnSubtree(&p.model, r.parents, r.Find("L_ForeArm"), Turn({1, 0, 0}, 40 - 80 * way), true);
+        for (int b = 0; b < r.N(); ++b) p.pose->model[b] = rv::body::FromQs(p.model[b]);
+        return p;
+    }
+    Posed Animated(int step) { return swing ? Swung(step) : Aimed(step); }
+
     // The player's chest, arms and wrists on the last whole pose (the frame's own is still being blended).
     void Solve(const Posed& from) {
         answered = from.model;
@@ -328,15 +341,15 @@ struct Sortie {
         WriteHalf(r, newest);  // at the camera write the pose is not finished
         Solve(old.pose ? old : newest);
         rv::palette::Kick(static_cast<uint64_t>(frame));
-        if (locked) {
+        if (locked || swing) {
             // A lock: the game writes both arms two to four times a frame, 60 to 90 degrees from the pose before. The one it draws
             // is the last, and it is there for a moment only (our thread may see it or not).
-            for (int k = 0, n = 2 + frame % 3; k < n; ++k) {
-                newest = now = Aimed(k);
+            for (int k = 0, n = swing ? 4 : 2 + frame % 3; k < n; ++k) {
+                newest = now = Animated(k);
                 WriteGame(r, newest, yaw);
                 if (k + 1 < n || frame % 4 == 0) Sleep(1);
             }
-            WriteGame(r, Aimed(5), yaw);
+            WriteGame(r, Animated(5), yaw);
             Sleep(1);
         } else if (!blind) {
             Sleep(1);
@@ -563,6 +576,21 @@ int main(int argc, char** argv) {
     if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
     Check(locked.ours == locked.frames, "locked on, the game's arms written 2 to 4 times a frame, 60 to 90 deg from each other: the player's in every frame");
 
+    // A sword attack: the game's arm swings far from ours, four poses a frame.
+    const Tally calm = s.tally;
+    s.firstWrong.clear();
+    s.locked = false;
+    s.swing = true;
+    s.Run(2, 20, 60);
+    s.Run(1, 150, 30);
+    s.Run(1, 0.1f, 0);
+    s.swing = false;
+    s.locked = true;
+    const Tally sword = s.Since(calm);
+    SayTally("a sword attack", sword);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(sword.ours == sword.frames, "a sword attack, the game's arm through 260 deg twice a second: the player's in every frame");
+
     // The module's own threads 5 to 40 ms late at every step.
     const Tally quick = s.tally;
     s.firstWrong.clear();
@@ -572,7 +600,9 @@ int main(int argc, char** argv) {
     s.locked = false;
     s.Run(2, 0.1f, 0);
     s.Run(3, 229, 70);
+    s.swing = true;
     s.Run(2, 44, -250);
+    s.swing = false;
     const Tally late = s.Since(quick);
     SayTally("the module's threads 5 to 40 ms late", late);
     if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
@@ -591,6 +621,7 @@ int main(int argc, char** argv) {
     ++g_layoutGen;
     for (int i = 0; i < 6; ++i) {
         s.locked = i % 2 != 0;
+        s.swing = i == 4;
         s.Run(3, i % 3 ? 41.0f : 0.1f, i % 3 ? 90.0f : 0.0f);
     }
     s.locked = false;

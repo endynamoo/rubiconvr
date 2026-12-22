@@ -64,6 +64,7 @@ constexpr uint32_t kMostSlots = 64;       // ... and when it is
 constexpr size_t kReadBytes = 12u << 10;  // of one buffer in one look (a palette of 182 bones is 8.5 to 11.4 KB)
 constexpr int kDrawsPerFrame = 48;        // draws handed to the finder in one frame
 constexpr double kJobMs = 2.0;            // the finder's time for one frame's draws (every second frame at most)
+constexpr int kStrongJobs = 45;          // frames looked at while the AC moves, their pose known, before the parts found are all there are
 constexpr size_t kMostTracks = 160;
 constexpr int kMostSmall = 60;            // ... of which runs of one to three matrices (every prop has one)
 constexpr size_t kMostPalettes = 1024;
@@ -310,6 +311,9 @@ struct SiteTable {
 std::atomic<const SiteTable*> g_sites{nullptr};
 // The Present at which a draw of such a mesh was last recorded that nobody has looked at yet (its palette may be the arms').
 std::atomic<uint32_t> g_unplacedAt{0};
+// Parts of the AC may still be unknown: the finder says when all there is has been watched while the AC moved.
+std::atomic<bool> g_open{true};
+std::atomic<const char*> g_openWhy{"the AC's parts are not all looked at yet"};
 // GPU-only buffers a palette was seen in: a copy into one of them carries the palette (its source is then written).
 struct GpuHome {
     std::atomic<uint64_t> va{0};
@@ -768,8 +772,10 @@ bool g_frameWrote = false, g_frameLeft = false;
 std::shared_ptr<const Pose> g_framePose;
 // ... and when every entry of the arms, both hands with them, lies where that snapshot has its bone: what the finder learns
 // the others' bones from, whatever a lock or a late thread made of the snapshots around it.
-std::shared_ptr<const Pose> g_frameWhole, g_jobPose;
-bool g_jobAsked = false;   // the job's frame had such a palette
+// When no snapshot caught it, it is made of that palette's own entries (PoseOf), and `g_frameMeasured` are the bones it has.
+std::shared_ptr<const Pose> g_frameWhole;
+bool g_frameMade = false;
+BoneSet g_frameMeasured;
 uint64_t g_frameKick = 0;  // the newest camera write at the frame's first palette
 uint64_t g_lag = 0;        // how many camera writes back the drawn one is, from the last frame that showed it
 bool g_frameSure = false;  // this one shows it: the AC moved enough to tell its snapshots apart
@@ -895,6 +901,9 @@ int g_othersN = 0;
 bool g_frameLeave = false;                // the frame is not certain: all of it stays the game's
 std::atomic<int> g_wrongBones[kMostPalettes];  // frames in a row in which an entry of it did not lie where its bone was; kUnlearn: learn it again
 constexpr int kWrongFrames = 3, kUnlearn = 1 << 20;
+std::atomic<int> g_proofs[kMostPalettes];      // frames in which all of it lay where the drawn pose has its bones
+std::atomic<bool> g_armsKnown{false};          // a palette with both hands is known: it says which pose that is
+int g_unproved = 0;                            // frames in a row in which that one was drawn and lay on no snapshot's
 Xf g_frameRoot, g_lastRoot;               // (the last frame's: a draw may read those bones as well, for its motion vectors)
 
 // What each palette came to in the last second, for the log.
@@ -920,12 +929,13 @@ void Judge(const FrameTally& f, uint32_t present) {
     const uint32_t open = g_unplacedAt.load(std::memory_order_relaxed);
     const bool unplaced = open && std::abs(static_cast<int32_t>(present - open)) < 30;
     const bool clean = !f.cannot, both = f.hands == 3;
-    g_whole.good = clean && both && !unplaced ? g_whole.good + 1 : 0;
+    g_whole.good = clean && both && !unplaced && !g_open.load(std::memory_order_relaxed) ? g_whole.good + 1 : 0;
     g_whole.bad = std::clamp(g_whole.bad + (clean ? -1 : 4), 0, kBadMost);
     if (!g_whole.on)
         g_whole.why = !clean     ? f.why
                       : !both    ? "an arm's palette is not known yet"
                       : unplaced ? "draws of the arms' meshes nobody has looked at yet"
+                      : g_open.load(std::memory_order_relaxed) ? g_openWhy.load(std::memory_order_relaxed)
                       : !f.head  ? "the head's palette is not known yet (waiting for it a few seconds)"
                                  : "waiting for a run of whole frames";
     if (g_whole.changed && Ms(now - g_whole.changed) < kStayMs) return;
@@ -958,6 +968,7 @@ void Latch(uint32_t present) {
         g_frameArms = nullptr;
         g_framePose = nullptr;
         g_frameWhole = nullptr;
+        g_frameMade = false;
         g_frameSure = false;
         g_frameKick = g_kickFrame.load(std::memory_order_acquire);
         for (int k = 0; k < g_frameMovesN; ++k) g_frameMoves[k].pose = nullptr;
@@ -1285,27 +1296,120 @@ void Note(uint16_t palette, const Stand& s, bool ours) {
     std::copy(std::begin(s.fit.eachDeg), std::end(s.fit.eachDeg), d.deg);
 }
 
-// Whether a palette's entries were taken for other bones than their own: asked in every frame whose pose is known, of each
-// palette once. One frame may be our own mistake (a pose read half); some in a row are not. g_writeLock held.
+// Whether a palette was learned right: asked in every frame whose pose is known, of each palette once, before anything is
+// shown and as long as it is. The arms' palette with both hands says which pose that is (every entry of it lies on its
+// bone); then each other one must lie on it as well, some times over, or it is learned again. Wrong: an entry on another
+// bone than its own, or a bind taken from another moment's pose. One frame may be our own mistake (a pose read half); some
+// in a row are not. g_writeLock held.
+constexpr int kProofs = 3;
+constexpr int kUnprovedMost = 1800;  // frames without one proof of the arms (one in which a snapshot nearly was it counts for four)
+enum class Proof : uint8_t { Right, Open, Wrong };
+// What the arms' list, the switches and the log go by, from its entries' bones.
+void Describe(Known* k, const Skel& skel, const Pose& p) {
+    k->part = NamePart(k->l, skel.groups);
+    SetReach(&k->l, skel.parents, skel.groups.arm, skel.groups.head, p);
+    k->head = k->part.Head();
+    k->arms = false;
+    k->hands = 0;
+    for (int b : k->l.bone) k->arms |= b >= 0 && b < static_cast<int>(skel.groups.upper.size()) && skel.groups.upper[b];
+    if (k->part.leg > 2 && k->part.leg > 3 * (k->part.arm + k->part.head)) k->arms = false;  // the legs, whatever an entry of theirs did like the chest
+    if (k->l.nBones >= 4)  // the arms themselves: what a hand holds has its bone or two as well
+        for (int b : k->l.bone) k->hands |= b >= 0 && b < static_cast<int>(skel.groups.hand.size()) ? skel.groups.hand[b] : 0;
+    k->ready = k->l.Counted(How::None) * 8 <= k->l.count;
+}
+
+// A palette has several copies in a frame, one for each draw and pass, and at some places one that an older frame left: one
+// that lies on the pose is enough. `known` may become another: entries renamed.
+struct Asked {
+    uint32_t at = 0;
+    int tries = 0, first = 0;
+    bool good = false, bad = false;
+};
+Asked g_asked[kMostPalettes];
 template <class EntryOf>
-bool WrongBone(uint16_t palette, bool hands, const Learned& l, int k, const Fit& fit, const Xf& v, const Moves* moves, EntryOf entry) {
-    static uint32_t asked[kMostPalettes];
-    std::atomic<int>& wrong = g_wrongBones[palette];
-    if (wrong.load(std::memory_order_relaxed) >= kUnlearn) return true;
-    const Pose& p = *g_latched[k].pose;
-    if (asked[palette] == g_frameAt || !((l.nBones >= 3 && fit.Exact()) || g_latched[k].pose == g_framePose)) return false;
-    if (!Close(SpaceXf(l.space, p, g_foundTurn), v, F2OfDeg(0.5f), 0.05f)) return false;
-    asked[palette] = g_frameAt;
-    int first = -1, off = 0;
-    const int found = WrongBones(l, p, v, moves->on, moves->n, [&](int i) { return Unpack(entry(i), l.layout); }, &first, &off);
-    if (hands && !off) g_frameWhole = g_latched[k].pose;
-    if (!found) {
-        wrong.store(0, std::memory_order_relaxed);
-        return false;
+Proof Prove(uint16_t palette, const Known** known, int k, const Fit& fit, const Xf& v, const Moves* moves, EntryOf entry) {
+    std::atomic<int>&wrong = g_wrongBones[palette], &proofs = g_proofs[palette];
+    if (wrong.load(std::memory_order_relaxed) >= kUnlearn) return Proof::Wrong;
+    const Learned& l = (*known)->l;
+    const bool hands = (*known)->hands == 3;
+    Asked& a = g_asked[palette];
+    if (a.at != g_frameAt) {
+        if (a.good) wrong.store(0, std::memory_order_relaxed);
+        else if (a.bad && wrong.fetch_add(1, std::memory_order_relaxed) + 1 >= kWrongFrames) {
+            wrong.store(kUnlearn + std::max(a.first, 0), std::memory_order_relaxed);
+            a = Asked{};
+            return Proof::Wrong;
+        }
+        a = Asked{};
+        a.at = g_frameAt;
     }
-    if (wrong.fetch_add(1, std::memory_order_relaxed) + 1 < kWrongFrames) return false;
-    wrong.store(kUnlearn + first, std::memory_order_relaxed);
-    return true;
+    const bool proven = proofs.load(std::memory_order_relaxed) >= kProofs;
+    auto now = [&] { return proofs.load(std::memory_order_relaxed) >= kProofs || !g_armsKnown.load(std::memory_order_relaxed) ? Proof::Right : Proof::Open; };
+    auto at = [&](int i) { return Unpack(entry(i), l.layout); };
+    if (a.good || a.tries >= 6 || (!hands && !g_frameWhole)) return now();
+    ++a.tries;
+    static std::vector<std::pair<int, int>> to;
+    to.clear();
+    auto rename = [&](const Pose& p) {
+        const std::shared_ptr<const Skel> skel = SkelNow();
+        if (!skel) return;
+        auto* made = new Known(**known);
+        Rename(&made->l, to, skel->refInv.data(), skel->parents);
+        Describe(made, *skel, p);
+        g_palettes[palette].store(made, std::memory_order_release);  // the one before stays (a list may still name it)
+        *known = made;
+        a.good = true;
+    };
+    if (!hands) {
+        const Lies x = LiesOn(l, *g_frameWhole, g_frameMade ? &g_frameMeasured : nullptr, v, moves->on, moves->n, at, &to);
+        if (x.off && x.tied == x.off) {
+            rename(*g_frameWhole);
+            return now();
+        }
+        // (An entry alone off its bone, once it was proven: a part with a movement of its own, a gun's recoil.)
+        if (x.bones || (!proven && x.off)) a.bad = true, a.first = x.first;
+        else if (x.seen && !x.soft) a.good = true;
+        if (a.good && !x.off) proofs.fetch_add(1, std::memory_order_relaxed);
+        return now();
+    }
+    // The arms': a snapshot in which all of it lies.
+    const Pose& p = *g_latched[k].pose;
+    int first = 0, off = 0, found = 0;
+    const bool exact = l.nBones >= 3 && fit.Exact();
+    if (exact) found = WrongBones(l, p, v, moves->on, moves->n, at, &first, &off);
+    if (off) {
+        const Lies x = LiesOn(l, p, nullptr, v, moves->on, moves->n, at, &to);
+        if (x.tied == x.off) {
+            rename(p);
+            return now();  // (its pose from the next frame on)
+        }
+    }
+    const bool whole = exact && !found && (proven ? off * 10 <= l.count : !off);
+    if (whole || proven) {
+        auto made = std::make_shared<Pose>(p);
+        const bool placed = l.space != Space::Model && l.space != Space::CamTurned && l.space != Space::CamWorld;
+        if (placed) made->world = Mul(Inverse(TurnOf(l.space, g_foundTurn)), v);  // where the AC is drawn, whenever the snapshot was taken
+        const std::shared_ptr<const Skel> skel = SkelNow();
+        if (whole || (placed && skel)) {
+            if (!whole) PoseOf(l, v, skel->parents, at, made.get(), &g_frameMeasured);
+            g_frameMade = !whole;
+            g_frameWhole = std::move(made);
+        }
+    }
+    a.tries = 6;  // (its other copies say the same: all of them stand at the frame's place)
+    if (whole) {
+        g_unproved = 0;
+        a.good = true;
+        proofs.fetch_add(1, std::memory_order_relaxed);
+    } else if (found) {
+        a.bad = true, a.first = first;
+    }
+    if (!whole && !proven && (g_unproved += exact ? 4 : 1) > kUnprovedMost) {  // learned from a wrong pose
+        g_unproved = 0;
+        wrong.store(kUnlearn, std::memory_order_relaxed);
+        return Proof::Wrong;
+    }
+    return now();
 }
 
 // One palette of a list about to be submitted. g_writeLock held.
@@ -1432,9 +1536,12 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
         if (!moves || moves->moved == 0) {
             cannot(kNoArms, "the VRIK body gives no arms");
             moves = nullptr;
-        } else if (!known->ready || WrongBone(ref.palette, known->hands == 3, l, k, fit, v, moves, entry)) {
-            cannot(kWaits, known->ready ? "an entry of a palette does not lie where its bone is: it is learned again" : "a palette's bones are not all known yet");
-            if (known->ready && g_whole.on) {  // never a wrong bone: at once, whatever was changed lately
+        } else if (const Proof proof = known->ready ? Prove(ref.palette, &known, k, fit, v, moves, entry) : Proof::Open; proof != Proof::Right) {
+            g_frame.arms |= known->hands == 3;
+            cannot(kWaits, proof == Proof::Wrong ? "an entry of a palette does not lie where its bone is: it is learned again"
+                           : known->ready        ? "a palette is not checked against the arms' pose yet"
+                                                 : "a palette's bones are not all known yet");
+            if (proof == Proof::Wrong && g_whole.on) {  // never a wrong bone: at once, whatever was changed lately
                 g_whole.on = false;
                 g_whole.good = g_whole.bad = 0;
                 g_whole.changed = Qpc();
@@ -1456,6 +1563,7 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
     }
 
     // All the new entries first, then the writes: an entry that cannot be written leaves the palette whole.
+    const Learned& now = known->l;  // (Prove may have renamed entries)
     static std::vector<std::pair<int, Xf>> out;
     out.clear();
     if (head) {
@@ -1472,16 +1580,16 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
         // the player's bone and the AC's place are all there is to it: nothing of any snapshot, which may be of another moment,
         // with the game's arms (and their lengths) elsewhere.
         for (int i = 0; i < l.count; ++i) {
-            const int b = l.bone[i];
+            const int b = now.bone[i];
             if (b < 0 || b >= moves->n || !moves->on[b]) continue;
             const Xf was = Unpack(entry(i), l.layout);  // read in any case: the ledger keeps the game's bytes
-            const int with = l.how[i] == How::Loose ? l.anchor[i] : -1;
+            const int with = now.how[i] == How::Loose ? now.anchor[i] : -1;
             if (with < 0) {
-                out.push_back({i, PlaceEntry(l.ib[i], moves->to[b], v)});
+                out.push_back({i, PlaceEntry(now.ib[i], moves->to[b], v)});
                 continue;
             }
             // One with a movement of its own on that bone keeps it: the bone as drawn is in the palette itself.
-            const Xf drawn = Mul(Inverse(l.ib[with]), Unpack(entry(with), l.layout));
+            const Xf drawn = Mul(Inverse(now.ib[with]), Unpack(entry(with), l.layout));
             out.push_back({i, Mul(Mul(was, Inverse(drawn)), Mul(moves->to[b], v))});
         }
     }
@@ -1512,7 +1620,27 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
 
 // ---- The detours' side --------------------------------------------------------------------------------------------------------
 
+// Where in a draw's arguments a run of matrices sits.
+struct Place {
+    uint64_t id = 0;
+    uint8_t kind = kNone, root = 0, desc = 0;
+    bool compute = false;
+    uint32_t off = 0;
+    bool operator==(const Place& o) const {
+        return id == o.id && kind == o.kind && root == o.root && desc == o.desc && compute == o.compute && off == o.off;
+    }
+};
+struct PlaceHash {
+    size_t operator()(const Place& p) const {
+        const uint64_t x = static_cast<uint64_t>(p.off) << 24 | static_cast<uint64_t>(p.root) << 16 | static_cast<uint64_t>(p.desc) << 8 |
+                           static_cast<uint64_t>(p.kind) << 1 | (p.compute ? 1u : 0u);
+        return static_cast<size_t>(p.id ^ x * 0x9E3779B97F4A7C15ull);
+    }
+};
+
 struct DrawRec {
+    const ListState* list = nullptr;
+    uint32_t present = 0, firstGrab = 0, grabs = 0;  // when it was recorded; its buffers in Evidence::grabs
     uint64_t id = 0, ib = 0;
     uint32_t a = 0, b = 0, c = 0;
     uint8_t kind = 0;  // 0 indexed, 1 not indexed, 2 dispatch
@@ -1521,7 +1649,39 @@ struct DrawRec {
     RootArg args[kRoots];
 };
 SRWLOCK g_recLock = SRWLOCK_INIT;
-std::vector<DrawRec> g_recs, g_job;
+std::vector<DrawRec> g_recs;  // recorded, their lists not submitted yet
+
+// What a frame's draws read, as it was when their lists were submitted: complete by then, and not built over yet, however
+// late the finder's thread comes to look at it.
+struct Grab {
+    Place place;
+    uint8_t kind = kNone;
+    uint64_t va = 0, from = 0;  // where the draw has it; where the bytes are (a copy's source; 0: in the GPU's own memory)
+    uint32_t size = 0, stride = 0, start = 0, bytes = 0;
+    size_t at = 0;              // in Evidence::data
+};
+constexpr size_t kGrabMost = 768u << 10;  // bytes in a frame
+struct Evidence {
+    std::vector<DrawRec> recs;
+    std::vector<Grab> grabs;
+    std::vector<__m128i> data;
+    size_t used = 0;
+    std::shared_ptr<const Pose> pose;  // g_frameWhole
+    bool asked = false, exact = false; // there was a palette with both hands; its pose is a snapshot
+    Shot shots[kTry];                  // the newest snapshots then
+    int nShots = 0;
+    void Clear() {
+        recs.clear();
+        grabs.clear();
+        used = 0;
+        pose = nullptr;
+        asked = exact = false;
+        for (Shot& s : shots) s = Shot{};
+        nShots = 0;
+    }
+};
+SRWLOCK g_grabLock = SRWLOCK_INIT;
+Evidence g_taken, g_job;  // g_grabLock; the finder's while g_jobBusy
 std::atomic<bool> g_jobBusy{false};
 HANDLE g_jobEvent = nullptr;
 
@@ -1570,6 +1730,8 @@ void Offer(const ListState* s, uint64_t id, int kind, uint32_t a, uint32_t b, ui
     if (g_credit.fetch_sub(1, std::memory_order_relaxed) <= 0) return;
     g_due.due[at].store(now + 20, std::memory_order_relaxed);  // the finder sets the real one
     DrawRec r;
+    r.list = s;
+    r.present = now;
     r.id = id;
     r.ib = kind == 0 ? s->ib : s->pso;
     r.a = a, r.b = b, r.c = c;
@@ -1579,6 +1741,124 @@ void Offer(const ListState* s, uint64_t id, int kind, uint32_t a, uint32_t b, ui
     std::copy(std::begin(kind == 2 ? s->cmp : s->gfx), std::end(kind == 2 ? s->cmp : s->gfx), std::begin(r.args));
     Exclusive lock(&g_recLock);
     if (g_recs.size() < kDrawsPerFrame) g_recs.push_back(r);
+}
+
+// One buffer of a draw. False: no room left in this frame. g_grabLock held.
+bool GrabBuffer(const Place& place, uint8_t kind, uint64_t va, uint32_t size, uint32_t stride) {
+    static std::unordered_map<uint64_t, uint32_t> cursor;  // a big buffer -> where its next look starts
+    Evidence& t = g_taken;
+    Grab g;
+    g.place = place;
+    g.kind = kind;
+    g.va = g.from = va;
+    g.size = size;
+    g.stride = stride;
+    uint8_t* cpu = nullptr;
+    size_t avail = 0;
+    if (kind == kUav) g.from = 0;
+    else if (!nsprobe::UploadCpu(va, &cpu, &avail) || !cpu) {
+        g.from = CopySource(va);
+        if (g.from && (!nsprobe::UploadCpu(g.from, &cpu, &avail) || !cpu)) g.from = 0;
+    }
+    if (!g.from) {
+        t.grabs.push_back(g);
+        return true;
+    }
+    size_t bytes = size ? std::min<size_t>(size, avail) : avail;
+    if (size && bytes > kReadBytes) {
+        // A big buffer (all the scene's bones in one?): a window that moves on at each look.
+        if (cursor.size() > 8192) cursor.clear();
+        uint32_t& c = cursor[va];
+        g.start = c < bytes - 48 ? c : 0;
+        c = g.start + kReadBytes / 2 >= bytes ? 0 : g.start + static_cast<uint32_t>(kReadBytes / 2);
+    }
+    bytes = std::min(bytes - g.start, kReadBytes) & ~size_t{15};
+    if (bytes < 48) return true;
+    g.bytes = static_cast<uint32_t>(bytes);
+    for (const Grab& o : t.grabs)  // bound by another draw as well
+        if (o.from == g.from && o.start == g.start && o.bytes >= g.bytes) {
+            g.at = o.at;
+            t.grabs.push_back(g);
+            return true;
+        }
+    if ((t.used + bytes) > kGrabMost) return false;
+    if (t.data.size() < kGrabMost / 16) t.data.resize(kGrabMost / 16);
+    g.at = t.used;
+    if (!StreamRead(reinterpret_cast<uint8_t*>(t.data.data()) + g.at, cpu + g.start, bytes)) return true;
+    t.used += bytes;
+    t.grabs.push_back(g);
+    return true;
+}
+
+// The buffers of the draws in the lists about to be submitted, before anything of ours is written into them.
+void TakeDraws(unsigned n, ID3D12CommandList* const* lists) {
+    static std::vector<DrawRec> mine;
+    static std::vector<uint64_t> tables;
+    const uint32_t present = g_present.load(std::memory_order_relaxed);
+    Exclusive lock(&g_grabLock);
+    mine.clear();
+    {
+        Exclusive recs(&g_recLock);
+        if (g_recs.empty()) return;
+        std::erase_if(g_recs, [&](const DrawRec& r) {
+            bool in = false;
+            for (unsigned i = 0; i < n && !in; ++i) in = lists[i] && FindList(lists[i]) == r.list;
+            if (in) mine.push_back(r);
+            return in || present - r.present > 4;
+        });
+    }
+    tables.clear();
+    for (const DrawRec& r : mine)
+        for (const RootArg& a : r.args)
+            if (a.va && a.kind == kTable) tables.push_back(a.va);
+    std::sort(tables.begin(), tables.end());
+    for (DrawRec& r : mine) {
+        r.firstGrab = static_cast<uint32_t>(g_taken.grabs.size());
+        bool room = true;
+        for (int root = 0; root < kRoots && room; ++root) {
+            const RootArg& a = r.args[root];
+            if (!a.va || a.kind == kNone) continue;
+            Place p;
+            p.id = r.id;
+            p.kind = a.kind;
+            p.root = static_cast<uint8_t>(root);
+            p.compute = r.kind == 2;
+            if (a.kind != kTable) {
+                room = GrabBuffer(p, a.kind, a.va, 0, 0);
+                continue;
+            }
+            // Its root signature says how long it is and which of it are constant buffers. (Reading past a table's end
+            // finds the next draw's: run62 took a full-screen triangle for a draw with the AC's legs.)
+            uint32_t slots = kTableSlots;
+            const nstereo::TableLayout* t = nullptr;
+            if (r.layout) {
+                if (static_cast<size_t>(root) >= r.layout->params.size()) continue;
+                t = &r.layout->params[root];
+                slots = std::min(t->size, t->size == nstereo::kToTheEnd ? uint32_t{kTableSlots} : kMostSlots);
+            } else {  // not known: it ends where the next one bound begins, at the latest
+                const auto next = std::upper_bound(tables.begin(), tables.end(), a.va);
+                const Heap* h = HeapOf(a.va, true);
+                if (h && next != tables.end()) slots = static_cast<uint32_t>(std::min<uint64_t>(slots, (*next - a.va) / h->inc));
+            }
+            for (uint32_t k = 0; k < slots && room; ++k) {
+                bool cbv = false;
+                if (t)
+                    for (const auto& s : t->cbvs) cbv |= k >= s.first && k - s.first < s.count;
+                const DescView d = TableDesc(a.va, k);
+                if (!d.va) continue;
+                p.desc = static_cast<uint8_t>(k);
+                const bool uav = !cbv && d.kind == kUav && r.kind == 2;
+                if (uav || (t ? d.kind == (cbv ? kCbv : kSrv) : d.kind == kCbv || d.kind == kSrv)) room = GrabBuffer(p, d.kind, d.va, d.size, d.stride);
+            }
+        }
+        if (!room) {
+            g_taken.grabs.resize(r.firstGrab);
+            SetDue(r.id, 2);
+            continue;
+        }
+        r.grabs = static_cast<uint32_t>(g_taken.grabs.size()) - r.firstGrab;
+        g_taken.recs.push_back(r);
+    }
 }
 
 // A draw or dispatch. True: left out (`hide head draws`).
@@ -1687,24 +1967,6 @@ bool OnEvent(void* list, int kind, uint64_t a, uint64_t b, uint64_t c) {
 
 // ---- The finder ------------------------------------------------------------------------------------------------------------------
 
-// Where in a draw's arguments a run of matrices sits.
-struct Place {
-    uint64_t id = 0;
-    uint8_t kind = kNone, root = 0, desc = 0;
-    bool compute = false;
-    uint32_t off = 0;
-    bool operator==(const Place& o) const {
-        return id == o.id && kind == o.kind && root == o.root && desc == o.desc && compute == o.compute && off == o.off;
-    }
-};
-struct PlaceHash {
-    size_t operator()(const Place& p) const {
-        const uint64_t x = static_cast<uint64_t>(p.off) << 24 | static_cast<uint64_t>(p.root) << 16 | static_cast<uint64_t>(p.desc) << 8 |
-                           static_cast<uint64_t>(p.kind) << 1 | (p.compute ? 1u : 0u);
-        return static_cast<size_t>(p.id ^ x * 0x9E3779B97F4A7C15ull);
-    }
-};
-
 struct Found {  // one run being watched, or known
     Run run;
     Track track;
@@ -1717,6 +1979,8 @@ struct Found {  // one run being watched, or known
     uint32_t bufferSize = 0, bufferStride = 0;
     uint32_t seenJob = 0, publishedAt = 0;
     bool doubted = false;  // proven, and its last looks said no
+    bool live = false;     // it followed the AC's bones in its last look at a moving AC (what an older frame left behind does not)
+    bool strict = false;   // published from looks whose very pose was known
     int sure = 0, doubt = 1 << 30;
     // How its buffer behaves.
     uint64_t lastVa = 0, lastHash = 0, gpuVa = 0;
@@ -1740,7 +2004,6 @@ struct Finder {
     std::unordered_map<Place, At, PlaceHash> byPlace;
     std::unordered_map<uint64_t, GpuOnly> gpuOnly;
     std::unordered_map<uint64_t, uint64_t> uavWriter;  // a UAV's address -> the dispatch that has it
-    std::unordered_map<uint64_t, uint32_t> cursor;     // a big buffer -> where its next look starts
     int saidNo = 0;
     std::unordered_map<uint64_t, int> refusals;        // a draw -> how often a run of its was said not to be the AC's
     std::unordered_map<uint64_t, uint64_t> meshOf;     // an indexed draw looked at -> its index buffer
@@ -1760,14 +2023,16 @@ struct Finder {
     Learned pendingLearned;
     std::vector<__m128i> buf;
 
+    const Evidence* ev = nullptr;           // this job's
     std::shared_ptr<const Pose> poses[kTry];
-    std::shared_ptr<const Pose> framePose;  // g_jobPose, g_jobAsked
-    bool frameAsked = false;
+    std::shared_ptr<const Pose> framePose;  // Evidence::pose, asked, exact
+    bool frameAsked = false, frameExact = false;
+    int strong = 0;                         // jobs with a snapshot for the pose, the AC moving, since the arms are known
     int nPoses = 0;
 
     // This job's: the buffers read, the addresses and tables its draws bind (where one ends, another begins).
     std::unordered_map<uint64_t, std::vector<std::pair<uint32_t, int>>> blocks;  // address -> (offset, index in `found`)
-    std::vector<uint64_t> starts, tables;
+    std::vector<uint64_t> starts;
 
     struct Sweep {
         bool on = false;
@@ -1783,11 +2048,15 @@ struct Finder {
         if (nextPalette || !found.empty()) Log("palette: everything learned is forgotten (%s)", why);
         g_epoch.fetch_add(1, std::memory_order_relaxed);  // what the lists noted names palettes that are gone
         g_sites.store(nullptr, std::memory_order_release);
+        for (int i = 0; i < nextPalette; ++i) {  // (kept in memory: a list being submitted may be reading one)
+            g_palettes[i].store(nullptr, std::memory_order_release);
+            g_wrongBones[i].store(0, std::memory_order_relaxed);
+            g_proofs[i].store(0, std::memory_order_relaxed);
+        }
         found.clear();
         byPlace.clear();
         gpuOnly.clear();
         uavWriter.clear();
-        cursor.clear();
         meshOf.clear();
         refusals.clear();
         seen.clear();
@@ -1796,6 +2065,9 @@ struct Finder {
         haveTurn = dirty = false;
         nextPalette = refused = 0;
         pending = -1;
+        strong = 0;
+        g_armsKnown.store(false, std::memory_order_relaxed);
+        g_open.store(true, std::memory_order_relaxed);
         sweep.on = false;
         g_due.Clear();
         g_gpuHomeN.store(0, std::memory_order_release);
@@ -1898,17 +2170,11 @@ struct Finder {
             f->palette = nextPalette++;
         }
         const Known* had = g_palettes[f->palette].load(std::memory_order_relaxed);
-        g_wrongBones[f->palette].store(0, std::memory_order_relaxed);
+        if (g_wrongBones[f->palette].load(std::memory_order_relaxed) < kUnlearn) g_wrongBones[f->palette].store(0, std::memory_order_relaxed);
+        if (!had) g_proofs[f->palette].store(0, std::memory_order_relaxed);
         auto* k = new Known;
         k->l = std::move(l);
-        k->part = NamePart(k->l, skel->groups);
-        SetReach(&k->l, skel->parents, skel->groups.arm, skel->groups.head, *poses[0]);
-        k->head = k->part.Head();
-        for (int b : k->l.bone) k->arms |= b >= 0 && b < static_cast<int>(skel->groups.upper.size()) && skel->groups.upper[b];
-        if (k->part.leg > 2 && !k->part.arm && !k->part.head) k->arms = false;  // the legs, whatever the chest's bones did alike with theirs
-        if (k->l.nBones >= 4)  // the arms themselves: what a hand holds has its bone or two as well
-            for (int b : k->l.bone) k->hands |= b >= 0 && b < static_cast<int>(skel->groups.hand.size()) ? skel->groups.hand[b] : 0;
-        k->ready = k->l.Counted(How::None) * 8 <= k->l.count;
+        Describe(k, *skel, *poses[0]);
         g_palettes[f->palette].store(k, std::memory_order_release);  // the one before stays (a list may still name it)
         if (k->arms && !(had && had->arms)) {
             {
@@ -1950,6 +2216,15 @@ struct Finder {
         dirty = false;
         std::unordered_map<uint64_t, Site> sites;
         std::vector<uint64_t> meshes;
+        bool both = false;
+        for (const auto& f : found) both |= f && KnownOf(*f) && KnownOf(*f)->hands == 3;
+        if (both && !g_armsKnown.load(std::memory_order_relaxed)) {
+            // From now on the frame's pose is known: what was refused before by a guess at it is looked at again.
+            strong = 0;
+            for (const auto& [id, n] : refusals) SetDue(id, 1);
+            refusals.clear();
+        }
+        g_armsKnown.store(both, std::memory_order_relaxed);
         for (const auto& f : found) {
             const Known* k = f ? KnownOf(*f) : nullptr;
             if (!k || (!k->arms && !k->head)) continue;
@@ -2103,7 +2378,7 @@ struct Finder {
         const int index = NewFound(run);
         if (index < 0) return -1;
         Found& f = *found[index];
-        f.track.Start(e, frameAsked ? framePose : poses[0], m.Exact(n) ? m.space : space);
+        f.track.Start(e, frameExact ? framePose : poses[0], m.Exact(n) ? m.space : space, frameExact);
         if (m.Exact(n)) {
             Settle(m.space);
             pending = index;
@@ -2114,6 +2389,16 @@ struct Finder {
                 n, m.distinct, SpaceText(m.space));
         }
         return index;
+    }
+
+    // One to three matrices that go with the AC as a whole: a draw's own object matrix, no bones of an arm.
+    bool WithRoot(const Found& f, const std::vector<Xf>& e) const {
+        const Space s = f.track.Fixed();
+        if (e.size() > 3 || s == Space::Count) return false;
+        const Xf go = Mul(Inverse(SpaceXf(s, f.track.First(), turn)), SpaceXf(s, *framePose, turn));
+        for (int i = 0; i < f.track.Entries() && i < static_cast<int>(e.size()); ++i)
+            if (!Close(e[i], Mul(f.track.At(i), go), F2OfDeg(kExactDeg), kExactFollow)) return false;
+        return true;
     }
 
     // A later look at a run being watched. False: it is not the AC's (removed).
@@ -2133,14 +2418,25 @@ struct Finder {
             }
         }
         if (f.decided != Space::Count) {
-            if (frameAsked ? !framePose : !Quiet(p)) return true;
-            f.track.Start(e, frameAsked ? framePose : poses[0], f.decided);
+            if (frameAsked ? !frameExact : !Quiet(p)) return true;
+            f.track.Start(e, frameExact ? framePose : poses[0], f.decided, frameExact);
             f.decided = Space::Count;
+            return true;
+        }
+        if (frameExact && !f.track.Strict() && f.track.Fixed() != Space::Count) {  // what it was watched by so far was a guess at the pose
+            f.track.Start(e, framePose, f.track.Fixed(), true);
             return true;
         }
         // Once the arms are known they say which snapshot the frame is drawn from, or that there is none.
         if (frameAsked ? !framePose : !Slow(p)) return true;
-        if (!(frameAsked ? f.track.Look(e, &framePose, 1, turn, haveTurn) : f.track.Look(e, poses, nPoses, turn, haveTurn))) return true;
+        if (!(frameAsked ? f.track.Look(e, &framePose, 1, turn, haveTurn, frameExact ? rv::palette::Seen::Exact : rv::palette::Seen::Made) : f.track.Look(e, poses, nPoses, turn, haveTurn)))
+            return true;
+        if (frameAsked && f.palette < 0 && Moves(*framePose)) {
+            const bool follows = f.track.Explained() >= std::min(f.track.Entries(), 3) && !WithRoot(f, e);
+            // (Refused again and again: it goes with the AC and is no part of it.)
+            const auto no = refusals.find(f.examplePlace.id);
+            if (follows || frameExact) f.live = follows && (no == refusals.end() || no->second < 3);
+        }
         Space s = Space::Count;
         const Track::Verdict v = f.track.Judge(&s);
         if (v == Track::Verdict::Watching) return true;
@@ -2171,9 +2467,10 @@ struct Finder {
         if (had && had->l.moving && g_present.load(std::memory_order_relaxed) - f.publishedAt < 120) return true;
         Learned l = LearnMoving(f.track, f.run, skel->refInv.data(), turn, skel->parents, skel->line);
         const int sure = l.Counted(How::Sure), doubt = l.Doubt();
-        if (had && had->l.moving && sure <= f.sure && doubt >= f.doubt && had->l.bone == l.bone) return true;
+        if (had && had->l.moving && sure <= f.sure && doubt >= f.doubt && had->l.bone == l.bone && f.strict == f.track.Strict()) return true;
         f.sure = sure;
         f.doubt = doubt;
+        f.strict = f.track.Strict();
         if (had && had->l.moving && had->l.count == l.count) {  // more looks tell apart what fitted alike; they never move an entry elsewhere
             for (int i = 0; i < l.count; ++i)
                 if (had->l.how[i] == How::Sure && l.bone[i] != had->l.bone[i] && (had->l.named[i] || l.bone[i] < 0 || !had->l.set[i].Has(l.bone[i]))) return true;
@@ -2191,13 +2488,24 @@ struct Finder {
             test[i] = e[k.l.tests[i]];
         }
         Agree best = Agree::No;
+        if (framePose) {  // of this frame: it stands where the AC is drawn; else an older one's, left there
+            const Fit f = FitSpace(k.l, test, *framePose, turn, SlackOf(*framePose));
+            if (Fresh(f, k.l)) return Agree::Yes;
+            best = Agree::Roughly;
+        }
         for (int i = 0; i < nPoses && best != Agree::Yes; ++i) {
             Fit f = FitSpace(k.l, test, *poses[i], turn, SlackOf(*poses[i]));
             // One or two bones lie to each other alike for some frames: only their place tells which snapshot it is.
             if (f.ok && k.l.nBones < 3) f.ok = f.offV <= kFollowMetres && f.offDeg <= kFollowDeg, f.rough = true;
             best = f.ok ? Agree::Yes : f.rough ? Agree::Roughly : best;
         }
-        return best;
+        return framePose ? Agree::Roughly : best;
+    }
+    // Whether it is the drawn frame's own, by the pose of that. (One on bones that pose only guesses at: near it.)
+    bool Fresh(const Fit& f, const Learned& l) const {
+        if (!f.read || f.alien) return false;
+        if (f.ok && f.offV < 0.06f && f.offDeg < 0.6f) return true;
+        return !frameExact && !l.rooted && (f.ok || f.rough) && f.offV < 1.0f && f.offDeg < 15.0f;
     }
 
     // The known palette a run has the form of: an index in `found`, or -1.
@@ -2270,6 +2578,14 @@ struct Finder {
                 return;
             }
             if (index < 0) index = KnownAs(run, e);  // another draw of a part already known
+            if (index >= 0 && framePose && found[index]->palette >= 0 && Agrees(*KnownOf(*found[index]), e) != Agree::Yes) {
+                *due = std::min(*due, 6u);  // an older frame's, behind what this draw reads
+                return;
+            }
+            if (index < 0 && frameAsked && !frameExact) {  // a first look needs all the bones' places
+                *due = std::min(*due, 2u);
+                return;
+            }
             if (index < 0) {
                 index = Meet(run, e, due);
                 if (index < 0) return;
@@ -2304,43 +2620,31 @@ struct Finder {
 
     // ---- One buffer, one draw, one frame's draws -------------------------------------------------------------------------------------
 
-    void LookAtBuffer(const DrawRec& r, Place place, uint8_t kind, uint64_t va, uint32_t size, uint32_t stride, uint32_t* due) {
-        uint8_t* cpu = nullptr;
-        size_t avail = 0;
-        uint64_t from = va;
-        if (!nsprobe::UploadCpu(va, &cpu, &avail) || !cpu) {
-            {
-                Hurry hurry;
-                from = CopySource(va);
+    void LookAtBuffer(const DrawRec& r, const Grab& g, uint32_t* due) {
+        Place place = g.place;
+        if (g.kind == kUav) {
+            if (uavWriter.size() < 8192) uavWriter[g.va] = r.id;
+            return;
+        }
+        if (!g.from) {
+            Add(kGpuOnly);
+            if (gpuOnly.size() < 4096) {
+                GpuOnly& o = gpuOnly[g.va];
+                o.size = g.size;
+                o.stride = g.stride;
+                ++o.draws;
+                o.place = place;
+                o.dispatch = uavWriter.count(g.va) != 0;
             }
-            if (!from || !nsprobe::UploadCpu(from, &cpu, &avail) || !cpu) {
-                Add(kGpuOnly);
-                if (gpuOnly.size() < 4096) {
-                    GpuOnly& g = gpuOnly[va];
-                    g.size = size;
-                    g.stride = stride;
-                    ++g.draws;
-                    g.place = place;
-                    g.dispatch = uavWriter.count(va) != 0;
-                }
-                return;
-            }
+            return;
         }
-        size_t bytes = size ? std::min<size_t>(size, avail) : avail;
-        if (!size) {  // a root argument has no size: it ends where the next buffer bound begins, at the latest
-            const auto next = std::upper_bound(starts.begin(), starts.end(), va);
-            if (next != starts.end()) bytes = static_cast<size_t>(std::min<uint64_t>(bytes, *next - va));
+        size_t bytes = g.bytes;
+        if (!g.size) {  // a root argument has no size: it ends where the next buffer bound begins, at the latest
+            const auto next = std::upper_bound(starts.begin(), starts.end(), g.va);
+            if (next != starts.end()) bytes = static_cast<size_t>(std::min<uint64_t>(bytes, *next - g.va)) & ~size_t{15};
         }
-        uint32_t start = 0;
-        if (size && bytes > kReadBytes) {
-            // A big buffer (all the scene's bones in one?): a window that moves on at each look.
-            uint32_t& c = cursor[va];
-            start = c < bytes - 48 ? c : 0;
-            c = start + kReadBytes / 2 >= bytes ? 0 : start + static_cast<uint32_t>(kReadBytes / 2);
-        }
-        bytes = std::min(bytes - start, kReadBytes) & ~size_t{15};
         if (bytes < 48) return;
-        const auto [known, fresh] = blocks.try_emplace(from + start);
+        const auto [known, fresh] = blocks.try_emplace(g.from + g.start);
         if (!fresh) {
             const std::vector<std::pair<uint32_t, int>> runs = known->second;
             for (const auto& [off, index] : runs) {
@@ -2351,73 +2655,28 @@ struct Finder {
             }
             return;
         }
-        if (seen.size() < 4096) seen.push_back({from, bytes + start, place});
-        else seen[seenNext++ % seen.size()] = {from, bytes + start, place};
-        if (buf.size() < kReadBytes / 16) buf.resize(kReadBytes / 16);
-        if (!StreamRead(buf.data(), cpu + start, bytes)) return;
+        if (seen.size() < 4096) seen.push_back({g.from, bytes + g.start, place});
+        else seen[seenNext++ % seen.size()] = {g.from, bytes + g.start, place};
         Add(kBuffers);
         Add(kBytes, bytes);
-        const float* f = reinterpret_cast<const float*>(buf.data());
+        const float* f = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(ev->data.data()) + g.at);
         static std::vector<Run> runs;
         runs.clear();
         FindRuns(f, bytes / 4, 1, 24, &runs);
         std::vector<std::pair<uint32_t, int>> met;
         for (const Run& run : runs) {
             Add(kRuns);
-            place.off = start + run.off;
-            LookAtRun(r, place, kind, size, stride, from + place.off, from != va ? va + place.off : 0, run, f, bytes / 4, due, &met);
+            place.off = g.start + run.off;
+            LookAtRun(r, place, g.kind, g.size, g.stride, g.from + place.off, g.from != g.va ? g.va + place.off : 0, run, f, bytes / 4, due, &met);
         }
-        blocks[from + start] = std::move(met);
+        blocks[g.from + g.start] = std::move(met);
     }
 
     void LookAtDraw(const DrawRec& r) {
         Add(kLooks);
         if (r.kind == 0 && meshOf.size() < 32768) meshOf[r.id] = r.ib;
         uint32_t due = 900;
-        for (int root = 0; root < kRoots; ++root) {
-            const RootArg& a = r.args[root];
-            if (!a.va || a.kind == kNone) continue;
-            Place p;
-            p.id = r.id;
-            p.kind = a.kind;
-            p.root = static_cast<uint8_t>(root);
-            p.compute = r.kind == 2;
-            if (a.kind == kUav) {
-                uavWriter[a.va] = r.id;
-            } else if (a.kind != kTable) {
-                LookAtBuffer(r, p, a.kind, a.va, 0, 0, &due);
-            } else {
-                // Its root signature says how long it is and which of it are constant buffers. (Reading past a table's end
-                // finds the next draw's: run62 took a full-screen triangle for a draw with the AC's legs.)
-                const nstereo::TableLayout* t = nullptr;
-                if (r.layout) {
-                    if (static_cast<size_t>(root) >= r.layout->params.size()) continue;
-                    t = &r.layout->params[root];
-                    for (uint32_t k = 0; k < std::min(t->size, t->size == nstereo::kToTheEnd ? uint32_t{kTableSlots} : kMostSlots); ++k) {
-                        bool cbv = false;
-                        for (const auto& s : t->cbvs) cbv |= k >= s.first && k - s.first < s.count;
-                        const DescView d = TableDesc(a.va, k);
-                        if (!d.va) continue;
-                        p.desc = static_cast<uint8_t>(k);
-                        if (!cbv && d.kind == kUav && r.kind == 2 && uavWriter.size() < 8192) uavWriter[d.va] = r.id;
-                        if (d.kind == (cbv ? kCbv : kSrv)) LookAtBuffer(r, p, d.kind, d.va, d.size, d.stride, &due);
-                    }
-                    continue;
-                }
-                // Not known: it ends where the next one bound begins, at the latest.
-                int slots = kTableSlots;
-                const auto next = std::upper_bound(tables.begin(), tables.end(), a.va);
-                const Heap* h = HeapOf(a.va, true);
-                if (h && next != tables.end()) slots = static_cast<int>(std::min<uint64_t>(slots, (*next - a.va) / h->inc));
-                for (int k = 0; k < slots; ++k) {
-                    const DescView d = TableDesc(a.va, static_cast<uint32_t>(k));
-                    if (!d.va) continue;
-                    p.desc = static_cast<uint8_t>(k);
-                    if (d.kind == kUav && r.kind == 2 && uavWriter.size() < 8192) uavWriter[d.va] = r.id;
-                    if (d.kind == kCbv || d.kind == kSrv) LookAtBuffer(r, p, d.kind, d.va, d.size, d.stride, &due);
-                }
-            }
-        }
+        for (uint32_t i = 0; i < r.grabs; ++i) LookAtBuffer(r, ev->grabs[r.firstGrab + i], &due);
         SetDue(r.id, due);
     }
 
@@ -2431,8 +2690,18 @@ struct Finder {
             now = SkelNow();
         }
         nPoses = 0;
-        for (int i = 0; i < n; ++i)
-            if (shots[i].pose) poses[nPoses++] = shots[i].pose;
+        if (ev && ev->nShots) {
+            // Those there were when the lists were submitted, and one that came after (the pose thread may be the late one).
+            int later = n;
+            while (later > 0 && shots[later - 1].pose && ev->shots[0].pose && shots[later - 1].pose->frame <= ev->shots[0].pose->frame) --later;
+            for (int i = std::max(0, later - 2); i < later; ++i)
+                if (shots[i].pose) poses[nPoses++] = shots[i].pose;
+            for (int i = 0; i < ev->nShots && nPoses < kTry; ++i)
+                if (ev->shots[i].pose) poses[nPoses++] = ev->shots[i].pose;
+        } else {
+            for (int i = 0; i < n; ++i)
+                if (shots[i].pose) poses[nPoses++] = shots[i].pose;
+        }
         if (now != skel) {
             skel = now;
             Forget("a new AC or sortie");
@@ -2443,35 +2712,50 @@ struct Finder {
         return skel && nPoses > 0 && poses[0]->n == skel->n && Ms(Qpc() - poses[0]->qpc) < 200;
     }
 
-    void RunJob(const std::vector<DrawRec>& recs) {
-        if (!TakePoses()) {
+    static bool Moves(const Pose& p) { return p.speed > 3.0f || p.turn > 20.0f; }
+
+    void RunJob(const Evidence& job_) {
+        ev = &job_;
+        const std::vector<DrawRec>& recs = job_.recs;
+        const bool ready = TakePoses();
+        if (ready) {
+            framePose = job_.pose;
+            frameAsked = job_.asked;
+            frameExact = job_.exact && framePose;
+            TestDelay();
+            ++job;
+            blocks.clear();
+            starts.clear();
+            for (const auto& s : g_starts)
+                if (const uint64_t va = s.load(std::memory_order_relaxed)) starts.push_back(va);
+            std::sort(starts.begin(), starts.end());
+            const int64_t t0 = Qpc();
+            for (const DrawRec& r : recs) {
+                if (Ms(Qpc() - t0) > kJobMs) SetDue(r.id, 2);  // no time left this frame
+                else LookAtDraw(r);
+            }
+            RebuildSites();
+            Open();
+        } else {
             for (const DrawRec& r : recs) SetDue(r.id, 10);
-            return;
         }
-        {
-            Hurry hurry;
-            Exclusive lock(&g_writeLock);
-            framePose = g_jobPose;
-            frameAsked = g_jobAsked;
-        }
-        TestDelay();
-        ++job;
-        blocks.clear();
-        starts.clear();
-        tables.clear();
-        for (const DrawRec& r : recs)
-            for (const RootArg& a : r.args)
-                if (a.va && a.kind == kTable) tables.push_back(a.va);
-        std::sort(tables.begin(), tables.end());
-        for (const auto& s : g_starts)
-            if (const uint64_t va = s.load(std::memory_order_relaxed)) starts.push_back(va);
-        std::sort(starts.begin(), starts.end());
-        const int64_t t0 = Qpc();
-        for (const DrawRec& r : recs) {
-            if (Ms(Qpc() - t0) > kJobMs) SetDue(r.id, 2);  // no time left this frame
-            else LookAtDraw(r);
-        }
-        RebuildSites();
+        ev = nullptr;
+    }
+
+    // Whether a part of the AC may still be unknown: then the player's body is not shown yet.
+    void Open() {
+        const bool arms = g_armsKnown.load(std::memory_order_relaxed);
+        if (arms && frameExact && Moves(*framePose)) ++strong;
+        const char* why = !arms                 ? "an arm's palette is not known yet"
+                          : strong < kStrongJobs ? "the AC's parts are being watched: move and turn"
+                                                 : nullptr;
+        for (const auto& f : found)
+            if (arms && !why && f && f->palette < 0 && f->live) why = "a part of the AC is being watched, its bones not known yet";
+        if (why) g_openWhy.store(why, std::memory_order_relaxed);
+        g_open.store(why != nullptr, std::memory_order_relaxed);
+        if (why && arms)  // so that the next frame has something to look at
+            for (const auto& f : found)
+                if (const Known* k = f ? KnownOf(*f) : nullptr; k && k->hands == 3 && !f->places.empty()) SetDue(f->examplePlace.id, 1);
     }
 
     // ---- Every byte of the game's upload memory, a megabyte at a time ---------------------------------------------------------------
@@ -2732,7 +3016,7 @@ DWORD WINAPI FindThread(LPVOID) {
         const DWORD got = WaitForSingleObject(g_jobEvent, f.sweep.on ? 4 : 50);
         if (got == WAIT_OBJECT_0) {
             if (listening) f.RunJob(g_job);
-            g_job.clear();
+            g_job.Clear();
             g_jobBusy.store(false, std::memory_order_release);
         }
         if (f.sweep.on && listening) f.StepSweep();
@@ -2852,7 +3136,6 @@ void Start() {
     g_jobEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!g_kick || !g_jobEvent) return;
     g_recs.reserve(kDrawsPerFrame);
-    g_job.reserve(kDrawsPerFrame);
     g_armed.store(true, std::memory_order_release);
     listmirror::SetPaletteEvent(&OnEvent);
     if (HANDLE t = CreateThread(nullptr, 0, SnapThread, nullptr, 0, nullptr)) CloseHandle(t);
@@ -2901,32 +3184,32 @@ void OnPresent() {
         }
     }
     // The frame's draws to the finder, when it is done with the last ones; none are kept for it meanwhile.
-    if (!g_looking.load(std::memory_order_relaxed) || g_jobBusy.load(std::memory_order_acquire)) {
-        g_credit.store(0, std::memory_order_relaxed);
+    const bool free_ = g_looking.load(std::memory_order_relaxed) && !g_jobBusy.load(std::memory_order_acquire);
+    Exclusive lock(&g_grabLock);
+    if (!free_ || g_taken.recs.empty()) {
+        for (const DrawRec& r : g_taken.recs) SetDue(r.id, 2);
+        g_taken.Clear();
+        g_credit.store(free_ ? kDrawsPerFrame : 0, std::memory_order_relaxed);
         return;
     }
-    bool any = false;
+    std::swap(g_job, g_taken);
+    g_credit.store(0, std::memory_order_relaxed);
     {
-        Exclusive lock(&g_recLock);
-        any = !g_recs.empty();
-        if (any) g_job.swap(g_recs);
-        g_recs.clear();
-    }
-    g_credit.store(any ? 0 : kDrawsPerFrame, std::memory_order_relaxed);
-    if (any) {
-        {
-            Exclusive lock(&g_writeLock);
-            const bool drawn = g_frameAt + 1 == present;
-            g_jobAsked = drawn && g_frame.arms;
-            g_jobPose = drawn ? g_frameWhole : nullptr;
+        Exclusive write(&g_writeLock);
+        if (g_frameAt + 1 == present) {
+            g_job.asked = g_frame.arms;
+            g_job.pose = g_frameWhole;
+            g_job.exact = g_frameWhole && !g_frameMade;
         }
-        g_jobBusy.store(true, std::memory_order_release);
-        SetEvent(g_jobEvent);
     }
+    g_job.nShots = NewestShots(g_job.shots, kTry);
+    g_jobBusy.store(true, std::memory_order_release);
+    SetEvent(g_jobEvent);
 }
 
 void OnEcl(unsigned n, ID3D12CommandList* const* lists) {
     if (!g_listen.load(std::memory_order_relaxed) || !lists || presenthook::InPresent() || exiting::Quiet()) return;
+    if (g_looking.load(std::memory_order_relaxed)) TakeDraws(n, lists);
     const bool writing = g_writing.load(std::memory_order_acquire);
     const uint32_t present = g_present.load(std::memory_order_relaxed);
     if (!writing && static_cast<int32_t>(g_restoreUntil.load(std::memory_order_relaxed) - present) <= 0) return;
