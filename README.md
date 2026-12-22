@@ -59,6 +59,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - ✅ **The gun shoots where you point it (seen with the right one; a gun in the left hand is still to try):** both barrels follow their controllers, and the shots leave along the barrel
   instead of being pulled to the reticle (the right gun, 150 shots: typically 0.1° off the controller's line, wherever the
   reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#?).
+- 🧪 **A stowed weapon hangs at the AC's hip (untested in the headset):** it flies the last bit between your hand and the
+  hip, and the empty hand opens. `show both` in `rubiconvr_holsters.txt` hangs both there to look at (#?).
 - 🧪 **Longer arms that stretch a little (untested in the headset):** `arm_length` makes the AC's arms longer, and
   `arm_stretch` lets them grow a bit more when your hand is out of their reach (#?).
 - 🧪 **Shoulder weapons fire with the grips, where you see the reticle (untested in the headset):** the reticle moves with

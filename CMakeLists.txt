@@ -374,6 +374,9 @@ target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
 rv_selftest(vrik_math_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Holsters, the picture (docs/HOLSTERS.md): a stowed weapon at the AC's hip, its way to the hand and the empty hand, behind
+# rubiconvr_holsters.txt. Header only: carry/CarryPose.h (the bones), carry/CarryPalette.h (the same in the draw data).
+rv_selftest(carry_pose_selftest)
 # Hand aim (docs/SHOT-AIM.md): each arm weapon's shots go where that hand's gun points, the shoulders keep the
 # game's reticle and lock, behind rubiconvr_aim.txt (probe | aim slots). Pure parts: the switch file
 # (aim/AimConfig.h), the ray maths (aim/AimMath.h), the writer of the shoot module's slot matrices
