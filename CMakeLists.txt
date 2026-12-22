@@ -417,6 +417,11 @@ rv_selftest(game_sword_selftest SOURCES src/bridge/Addresses.cpp)
 target_sources(rubiconvr PRIVATE src/blade/BladeHits.cpp)
 rv_selftest(blade_sweep_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end the blade's hits ---
+# --- The sword's push (docs/SWORD-PUSH.md): each swing moves the AC at the enemy, behind rubiconvr_sword_push.txt. Pure parts:
+# push/PushConfig.h, PushMath.h and PushPad.h, and the bridge's bridge/MoveObjects.h.
+target_sources(rubiconvr PRIVATE src/push/SwordPush.cpp)
+rv_selftest(sword_push_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end the sword's push ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

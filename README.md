@@ -102,6 +102,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Momentum behind your sword (untested in the headset):** each swing pushes your AC at the enemy, and a harder swing
+  pushes further: a step on the ground, a big lunge in the air. It goes to the locked enemy, else to the one you look at,
+  and stops just short of it. Walls stop it, and your view does not turn. `rubiconvr_sword_push.txt`; `sim` in it only
+  writes down what it would do ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#?).
 - 🧪 **The green sword in your hand (untested in the headset):** the left trigger brings the pulse blade's sword out along your
   forearm and puts it away again, both for nothing. Your first real swing pays for the attack, you have two, and they land
   when the blade touches. Then it goes, and the weapon cools for the game's own five seconds. `rubiconvr_sword.txt`; `pay hit`

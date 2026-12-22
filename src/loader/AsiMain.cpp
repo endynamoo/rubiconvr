@@ -28,6 +28,7 @@
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
+#include "push/SwordPush.h"
 #include "reload/MagazineView.h"
 #include "reload/Reload.h"
 #include "reload/ReloadSound.h"
@@ -193,6 +194,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // The energy blade's hits (docs/BLADE.md): what the swung blade goes through, and the AP it takes; only while
     // rubiconvr_blade.txt next to the game's exe says so (blade/BladeHits.h; re-read live). Data through the bridge only.
     rv::blade::hits::Start();
+    // The momentum behind a sword swing (push/SwordPush.h, docs/SWORD-PUSH.md): each one moves the AC at the enemy; only while
+    // rubiconvr_sword_push.txt is next to the game's exe (re-read live). Data through the bridge only.
+    rv::swordpush::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

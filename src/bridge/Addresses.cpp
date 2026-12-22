@@ -52,6 +52,10 @@ const AddressDef kDefs[kAddrCount] = {
      {"48 8D 05 ?? ?? ?? ?? 48 89 03 48 8D 4B 10 E8 ?? ?? ?? ?? 90 33 ED 48 89 6B 70", kRip7, 0x829183}, "BLADE.md (its constructor)"},
     {Addr::TeamTable, "table of sides", AddrKind::Table, rva1900::kTeamTable,
      {"48 8D 05 ?? ?? ?? ?? 48 8B 0C C8 48 8B 01 44 0F B6 C3 48 8D 54 24 50 FF 10 0F B6 C0 EB 09", kRip7, 0x9931D7}, "BLADE.md"},
+    {Addr::PhysicsModuleVtable, "physics module vtable", AddrKind::Vtable, rva1900::kPhysicsModuleVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 07 48 8D 4F 10 48 8B D3 E8", kRip7, 0x8C5024}, "SWORD-PUSH.md (its constructor)"},
+    {Addr::MoveModuleVtable, "movement module vtable", AddrKind::Vtable, rva1900::kMoveModuleVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 06 48 8D 4E 10 33 D2", kRip7, 0x837039}, "SWORD-PUSH.md (its constructor)"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.
