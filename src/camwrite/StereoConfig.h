@@ -89,6 +89,7 @@ struct StereoConfig {
     // before (the reference; about 30 ms a frame). `verifyfast`: every 16th frame both scans run over the same
     // bytes and their plans are compared (logged; they must be the same, bit for bit).
     bool slowScan = false;
+    bool scanAlone = false;  // `scanalone`: without its helper threads
     bool verifyFast = false;
     // `fastpatch`: the writes for the right eye, and their undoing, with streaming reads (nstereo/PatchApply.h).
     bool fastPatch = true;
@@ -277,6 +278,9 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "nopause") {
                 c.noPause = true;
                 r.notes.push_back("nopause");
+            } else if (key == "scanalone") {
+                c.scanAlone = true;
+                r.notes.push_back("scanalone");
             } else if (key == "slowscan") {
                 c.slowScan = true;
                 r.notes.push_back("slowscan");

@@ -336,7 +336,8 @@ In `rubiconvr_reload.txt`, read again every 250 ms.
 Status: the first set was heard in the headset in run71. The owner, 2026-12-22: "the sound design needs to be redone to be more
 metal clunks ... It should sound more like a click, like the nail of the hammer of a trigger ... so it goes click, click, click
 instead of boom, boom, boom." A second synthesized set did not do either. **What plays now is recorded**: the owner chose it by ear out of
-three sets (version C), outside the game. **Not heard in the headset yet** (🧪). Code:
+three sets (version C), outside the game, and it was heard in the headset the same day ("The reloads feel pretty good"). The rack's two sounds came
+after that and are **not heard in the headset yet** (🧪). Code:
 `src/sound/Pack.h`, `PackFile.cpp` (the recorded set's file), `src/reload/ReloadSoundLogic.h` (the settings words, which sound, the ring, its voices),
 `ReloadSound.cpp` (its part of the player), `ReloadSynth.h` (the made set), `src/sound/` (the thread, the output, the mixer), `ReloadFeel.h` (the
 vibrations, how heavy a magazine is). Self-tests: `sound_pack_selftest`, `reload_sound_selftest`.
@@ -344,7 +345,7 @@ vibrations, how heavy a magazine is). Self-tests: `sound_pack_selftest`, `reload
 ### The recorded sounds
 
 One file, `rubiconvr_sounds.pak`, **next to `rubiconvr.asi`** (the launcher loads that from its own folder, so: next to `RubiconVR.exe`). The mod
-reads it once at its start, 0.6 MB. Without it, or with one that is damaged, these moments are silent, the log says why in one line, and everything else
+reads it once at its start, 0.7 MB. Without it, or with one that is damaged, these moments are silent, the log says why in one line, and everything else
 goes on:
 
 `sound: rubiconvr_sounds.pak next to rubiconvr.asi: it is not there. The recorded sounds are SILENT (...)`
@@ -359,6 +360,8 @@ goes on:
 | `shut` | 2 | a part of the gun is shut, each of them | 0, **90**, 150 | -28.5 |
 | `stow` | 2 | a weapon is in its holster ([HOLSTERS.md](HOLSTERS.md)) | 0, 42, **94**, 160, 202 | -30 |
 | `draw` | 2 | ... leaves it | 0, 66, 98, 118 | -31 |
+| `rackback` | 2 | the rack is at its stop ([RACK.md](RACK.md)) | 0, 12, **40**, 106, 142 | -30 |
+| `rackhome` | 2 | ... it has snapped home, by itself too: a spring for 28 ms, then a double clack, its landing and its bounce | **28**, **82**, 136, 178, a rattle to 300 | -27.5 |
 
 No take plays twice running, and each is up to 2 % faster or slower. All weapons have the same ones: a heavy one is felt harder, not heard deeper. The
 other events of a reload are silent and only felt: the old magazine and the cover springing open have the game's own sounds
@@ -370,7 +373,8 @@ flying with the boosters -49 and never more than -44. So the dry click is 15 dB 
 over all none comes within 5 dB of a shot. `tools/make_sound_pack.py` sets each take's level to it.
 
 **The file.** `sound/Pack.h` describes it. Anybody can put a file there, so every size, offset, level and checksum is checked before it is
-used, and with one thing wrong none of it is taken. `sound_pack_selftest` tries 29 lies, a cut after every byte and 200,000 files with noise in the header, with
+used, and with one thing wrong none of it is taken. A pack from before the rack is read as ever, with `take` and `shut` in place of its two sounds; the other way round it is
+refused, since an older mod does not know those two: **a new pack goes out with a new `rubiconvr.asi`**. `sound_pack_selftest` tries 29 lies, a cut after every byte and 200,000 files with noise in the header, with
 sounds of its own; `sound_pack_selftest --read <pack>` lists a real one.
 
 **Why it is not here.** The sounds are layered and edited from recordings of the Sonniss GDC bundle ([credits](../THIRD_PARTY_NOTICES.md)). Its licence lets them go out in the mod's release; as files that can be taken out
@@ -427,13 +431,14 @@ numbers are in.
 **Playing them**, from any thread, at the frame an event happens (`Flow::eventSeq` changed):
 
 ```cpp
-const Sensed s = SensedOf(flow, ammo[static_cast<int>(flow.eventWeapon)], tap, reloadsound::Recorded());  // how it is heard, where, how heavy
+const Sensed s = SensedOf(flow, ammo[static_cast<int>(flow.eventWeapon)], tap, reloadsound::Recorded(), rack);  // how it is heard, where, how heavy
 reloadsound::Play(s);
 StartFeel(s, flow, partsHaptics, now, felt);  // felt: a PatternPlayer a hand
 ```
 
 What happens at the weapon is heard at `flow.eventWeapon`, the rest at the hand (`SideOf`). `tap`: a part too short to push
-(`PartStep::tap`) clicks lightly whatever the weapon. MagnetOff, Dropped and a magazine that is in end a MagnetOn that
+(`PartStep::tap`) clicks lightly whatever the weapon. `rack`: the part is one that is pulled (`Output::eventPulls`): its PartUp by hand is the end of the pull,
+its PartShut is home, and both have sounds of their own (`By`). MagnetOff, Dropped and a magazine that is in end a MagnetOn that
 still hums.
 
 **The player.** `Play` writes one 64-bit slot of a 16-slot ring and wakes the mod's sound thread: no lock, no wait, no
@@ -449,7 +454,7 @@ under full scale, each at its hand as the head turns. A sound asked for more tha
 | `sound 0..1` | the recorded set, so loud: 1 is 6 dB over the default |
 | `sound off`, `sound game` | neither set: only the game's own sounds |
 | `sound made` | the made set, at 0.6, and the vibrations that go with it |
-| `sound_part off` | a part shut is left to the game, whose own closing sounds follow up to 0.35 s after the press; `on` is the default: the hand is answered at once |
+| `sound_part off` | a part shut, or the rack home, is left to the game, whose own closing sounds follow up to 0.35 s after it; `on` is the default: the hand is answered at once |
 
 **When it is silent**, the log says why, one line each time it changes:
 
@@ -468,6 +473,8 @@ table above; `make_sound_pack.py` prints them), and as long for a heavy weapon a
 
 **While a part is pushed** (`PartPull`): a pull from 0.10 to 0.62 that grows with how far the part has gone, as vibrations of
 80 ms given every 30, so there is no hole; a part held still for a quarter of a second keeps a third of it.
+**While the rack is pulled** (`PartTeeth`): a tick of 12 ms at each of six teeth along the part's own way, 0.33 to 0.55, none after the last but the stop; softer on a hand that
+takes it home again, nothing while it is held still. Then a hard tick at the end of the pull, and let go, two kicks at full strength in both hands.
 **While a part waits** (`PartReminder`, with `hint on`): two ticks in the gun's hand after 1.2 s, then every 2.5 s.
 
 **Who plays them.** `src/reload/Reload.cpp` runs one `PatternPlayer` a hand, once per camera write, times `haptics`. Each

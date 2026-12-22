@@ -27,7 +27,7 @@ inline constexpr float kSoundVolume = 0.6f;  // `sound made`
 struct SoundWord {
     bool made = false;                  // the made set, not the recorded one
     float volume = sound::kPackVolume;  // the set's; 0: silent
-    bool part = true;                   // `sound_part`: a part shut is heard, of the recorded set
+    bool part = true;                   // `sound_part`: a part shut, or the rack home, is heard, of the recorded set
     bool seen = false;                  // there was a `sound` that could be read
     std::string error;
 };
@@ -74,24 +74,33 @@ inline SoundWord ParseSoundWord(std::string_view text) {
 
 // ---- Which recording ------------------------------------------------------------------------------------------------
 
-// What an event sounds like in the recorded set (reload/ReloadFeel.h HeardAs, and whether a part of the weapon did it). kNoClip: it is
-// silent: the game has its own sound for it, or it needs none.
-inline sound::Clip ClipOf(Event heard, bool part) {
+// What an event sounds like in the recorded set (reload/ReloadFeel.h HeardAs, and what did it). kNoClip: it is silent: the game has
+// its own sound for it, or it needs none.
+inline sound::Clip ClipOf(Event heard, By by) {
     using sound::Clip;
+    const bool rack = by == By::Rack;
     switch (heard) {
         case Event::DryFire:
         case Event::StillOpen: return Clip::Empty;
         case Event::Grabbed: return Clip::Take;
         case Event::MagnetOn: return Clip::Magnet;
-        case Event::Halfway: return part ? Clip::Shut : Clip::Home;
+        case Event::Halfway: return rack ? Clip::RackHome : by == By::Part ? Clip::Shut : Clip::Home;
         case Event::Seated: return Clip::Home;
         case Event::Perfect:
         case Event::HalfwaySlam: return Clip::Slam;
+        case Event::PartUp: return rack ? Clip::RackBack : sound::kNoClip;
         case Event::PartShut:
-        case Event::PerfectEnd: return Clip::Shut;
+        case Event::PerfectEnd: return rack ? Clip::RackHome : Clip::Shut;
         default: return sound::kNoClip;
     }
 }
+// A pack from before the rack has neither of its sounds: what was heard there then.
+inline sound::Clip InPlaceOf(sound::Clip c) {
+    using sound::Clip;
+    return c == Clip::RackBack ? Clip::Take : c == Clip::RackHome ? Clip::Shut : c;
+}
+// What `sound_part off` leaves to the game.
+inline bool Shuts(sound::Clip c) { return c == sound::Clip::Shut || c == sound::Clip::RackHome; }
 
 // ---- The ring: from the camera-write thread to the player's ----------------------------------------------------
 
@@ -99,11 +108,11 @@ struct Ask {
     Event event = Event::None;
     Arm side = Arm::Left;
     Weight weight = Weight::Medium;
-    uint32_t ms = 0;    // when, the low 23 bits of GetTickCount64
-    bool part = false;  // a part of the weapon did it
+    uint32_t ms = 0;  // when, the low 22 bits of GetTickCount64
+    By by = By::Else;
 };
 
-inline constexpr uint32_t kAskMs = 0x7FFFFFu;
+inline constexpr uint32_t kAskMs = 0x3FFFFFu;
 // How long ago (ms); a stamp a little ahead of `now` (another thread's clock read) is now.
 inline uint32_t AgeOf(const Ask& a, uint64_t now) {
     const uint32_t d = (static_cast<uint32_t>(now) - a.ms) & kAskMs;
@@ -119,7 +128,7 @@ public:
 
     void Post(const Ask& a) {
         const uint32_t n = next_.fetch_add(1, std::memory_order_acq_rel);
-        const uint64_t v = static_cast<uint64_t>(n + 1) << 32 | static_cast<uint64_t>(a.part) << 31 | static_cast<uint64_t>(a.ms & kAskMs) << 8 |
+        const uint64_t v = static_cast<uint64_t>(n + 1) << 32 | static_cast<uint64_t>(a.by) << 30 | static_cast<uint64_t>(a.ms & kAskMs) << 8 |
                            static_cast<uint64_t>(a.weight) << 6 | static_cast<uint64_t>(a.side) << 5 |
                            static_cast<uint64_t>(a.event);
         // Never over a newer ask (a writer stopped here while the others went round the ring).
@@ -150,7 +159,7 @@ public:
             out->side = static_cast<Arm>(v >> 5 & 1);
             out->weight = static_cast<Weight>(v >> 6 & 3);
             out->ms = static_cast<uint32_t>(v >> 8) & kAskMs;
-            out->part = (v >> 31 & 1) != 0;
+            out->by = static_cast<By>(v >> 30 & 3);
             return true;
         }
     }
@@ -163,7 +172,7 @@ private:
     uint32_t read_ = 0, lost_ = 0;
 };
 static_assert(std::atomic<uint64_t>::is_always_lock_free);
-static_assert(static_cast<int>(Event::Count) <= 32 && kWeights <= 4);
+static_assert(static_cast<int>(Event::Count) <= 32 && kWeights <= 4 && static_cast<int>(By::Rack) <= 3);
 
 // ---- Which take ------------------------------------------------------------------------------------------------------
 

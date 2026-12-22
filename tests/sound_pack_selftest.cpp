@@ -74,6 +74,17 @@ void TestGood() {
     Check(!p.Has(Clip::Take) && !p.Has(kNoClip) && p.Samples() == 97348, "... what it has not got, it has not got");
     Check(p.pcm[0][1].size() == 200 && std::fabs(p.pcm[0][1][7] - 107.0f / 32768 * 0.25f) < 1e-9f && std::fabs(p.pcm[3][0][60] - 410.0f / 32768 * 0.5f) < 1e-9f,
           "... each sample at its sound's level");
+    // The pack of the day before the rack: its eight moments are read, the two new ones are silent.
+    std::vector<One> eight;
+    for (int c = 0; c < 8; ++c) eight.push_back({c, 0, 100, 0.5f}), eight.push_back({c, 1, 100, 0.5f});
+    Pack old;
+    Check(Read(Write(eight), &old).empty() && old.Count() == 16 && old.Has(Clip::Draw) && !old.Has(Clip::RackBack) && !old.Has(Clip::RackHome),
+          "an old pack, from before the rack, is read as ever");
+    eight.push_back({static_cast<int>(Clip::RackBack), 0, 100, 0.5f});
+    eight.push_back({static_cast<int>(Clip::RackHome), 0, 100, 0.5f});
+    Check(static_cast<int>(Clip::RackBack) == 8 && static_cast<int>(Clip::RackHome) == 9 && Read(Write(eight), &old).empty() && old.Has(Clip::RackBack) &&
+              old.Has(Clip::RackHome),
+          "... and one with it; the numbers in the file stay what they were");
     Check(pak::Crc32(reinterpret_cast<const uint8_t*>("123456789"), 9) == 0xCBF43926u, "the checksum is the usual CRC-32 (Python's zlib.crc32)");
 }
 
@@ -91,11 +102,11 @@ void TestWrong() {
         {"44100 a second", "48000", [](Bytes* b) { Put<uint32_t>(b, 12, 44100); }},
         {"no entries", "table", [](Bytes* b) { Put<uint32_t>(b, 16, 0); }},
         {"four thousand million entries", "table", [](Bytes* b) { Put<uint32_t>(b, 16, 0xFFFFFFFFu); }},
-        {"33 entries", "table", [](Bytes* b) { Put<uint32_t>(b, 16, 33); }},
+        {"one entry too many", "table", [](Bytes* b) { Put<uint32_t>(b, 16, pak::kMostEntries + 1); }},
         {"entries of another size", "table", [](Bytes* b) { Put<uint32_t>(b, 20, 0); }},
         {"longer than it is", "cut off", [](Bytes* b) { Put<uint64_t>(b, 24, b->size() + 1); }},
         {"something attached", "cut off", [](Bytes* b) { b->push_back(0); }},
-        {"a clip there is not", "moment", [](Bytes* b) { Put<uint16_t>(b, 32, 8); }},
+        {"a clip there is not", "moment", [](Bytes* b) { Put<uint16_t>(b, 32, static_cast<uint16_t>(kClips)); }},
         {"a take there is not", "moment", [](Bytes* b) { Put<uint16_t>(b, 34, 4); }},
         {"0xFFFF as a clip", "moment", [](Bytes* b) { Put<uint16_t>(b, 32, 0xFFFF); }},
         {"no samples", "too short", [](Bytes* b) { Put<uint32_t>(b, 36, 0); }},

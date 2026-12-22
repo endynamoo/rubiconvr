@@ -514,8 +514,9 @@ struct Scratch {
 };
 
 // `ranges`, read once into `s->mem` (upload memory is write-combined: one streaming read, then every look
-// is at our copy). Ranges that cannot be read are left out.
-void ReadRegions(const std::vector<Range>& ranges, Scratch* s) {
+// is at our copy). Ranges that cannot be read are left out. `now` false: each only gets its place there, and the scan fetches
+// it a piece at a time (ScanParams::read).
+void ReadRegions(const std::vector<Range>& ranges, Scratch* s, bool now = true) {
     s->regions.clear();
     s->rangeOf.clear();
     s->ranges = &ranges;
@@ -542,7 +543,7 @@ void ReadRegions(const std::vector<Range>& ranges, Scratch* s) {
     for (size_t i = 0; i < s->regions.size(); ++i) {
         nstereo::ScanRegion region = s->regions[i];
         region.data = reinterpret_cast<uint8_t*>(s->mem.data()) + at;
-        if (!StreamRead(region.data, reinterpret_cast<const uint8_t*>(region.cpu), region.len)) continue;
+        if (now && !StreamRead(region.data, reinterpret_cast<const uint8_t*>(region.cpu), region.len)) continue;
         at += region.len;
         s->rangeOf[kept] = s->rangeOf[i];
         s->regions[kept++] = region;
@@ -569,16 +570,22 @@ struct VerifyResult {
     double otherMs = 0;
 };
 
+// The scan's helpers (nstereo/Crew.h): the worker's while it runs. `scanalone`: the worker without them.
+constexpr int kScanHelpers = 3;
+nstereo::Crew* g_crew = nullptr;
+std::atomic<int> g_scanHelp{kScanHelpers};
+
 // The frame's plan (nothing is written to the game's memory here). With `verifyfast`, now and then the other
 // scan runs over a copy of the same bytes and the two plans are compared.
 void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs, double* matchMs, VerifyResult* verify) {
     static nstereo::ScanPlan other;
     static uint32_t verifyCount = 0;
     const int64_t t0 = Qpc();
-    ReadRegions(job.regions, s);
-    const int64_t t1 = Qpc();
-    *readMs = Ms(t1 - t0);
+    const bool check = g_verifyFast.load(std::memory_order_relaxed) && (verifyCount++ % 16) == 0;
+    ReadRegions(job.regions, s, check);  // `verifyfast` keeps a copy of the bytes as they were read
     nstereo::ScanParams p;
+    p.read = check ? nullptr : &StreamRead;
+    p.crew = g_scanHelp.load(std::memory_order_relaxed) > 0 ? g_crew : nullptr;
     p.cams = job.cams.data();
     p.sources = job.sources.data();
     p.camCount = job.cams.size();
@@ -592,16 +599,16 @@ void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs
     p.dumpWanted = g_dumpWanted.load();
     GuardParams(job, &p);
     const bool fast = !g_slowScan.load(std::memory_order_relaxed);
-    const bool check = g_verifyFast.load(std::memory_order_relaxed) && (verifyCount++ % 16) == 0;
     size_t total = 0;
     for (const nstereo::ScanRegion& r : s->regions) total += r.len;
     if (check) {  // the bytes as read, before the plan's own writes into our copy
         if (s->copy.size() < total / 16) s->copy.resize(total / 16);
         std::memcpy(s->copy.data(), s->mem.data(), total);
     }
-    const int64_t t2 = Qpc();
     nstereo::PlanFrame(p, s->regions.data(), s->regions.size(), fast, plan);
-    *matchMs = Ms(Qpc() - t2);
+    *readMs = plan->siftMs;
+    *matchMs = Ms(Qpc() - t0) - plan->siftMs;
+    p.read = nullptr;
     if (check) {
         std::vector<nstereo::ScanRegion> again = s->regions;
         const uint8_t* mem = reinterpret_cast<const uint8_t*>(s->mem.data());
@@ -1557,7 +1564,7 @@ void LogSecond() {
         const Stats::Cost& c = s.cost;
         const double jobs = static_cast<double>(c.jobs), presents = c.presents ? static_cast<double>(c.presents) : 1.0;
         const double frames = static_cast<double>(s.frames);
-        Log("native: cost: scan %.2f ms (%llu bytes, %llu candidates; read %.2f + match %.2f, %s), patch %.3f, restore "
+        Log("native: cost: scan %.2f ms (%llu bytes, %llu candidates; fetch and sift %.2f + match %.2f, %s, %d helper(s)), patch %.3f, restore "
             "%.3f, replay submit %.2f (prepare %.2f, the two eye copies %.2f, the lists %.2f), wait %.2f (the left "
             "eye's GPU %.2f, the right eye's %.2f); total %.2f ms/frame (max %.1f); recording the mirrors %.2f ms/frame "
             "(%llu calls); %llu writes skipped (the game had changed the place), %llu overwritten by the game while the "
@@ -1565,7 +1572,8 @@ void LogSecond() {
             "frames",
             (c.readMs + c.matchMs) / jobs, static_cast<unsigned long long>(c.bytes / c.jobs),
             static_cast<unsigned long long>(c.candidates / c.jobs), c.readMs / jobs, c.matchMs / jobs,
-            g_slowScan.load() ? "WITHOUT the prefilter (slowscan)" : "with the prefilter", c.applyMs / jobs,
+            g_slowScan.load() ? "WITHOUT the prefilter (slowscan)" : "with the prefilter",
+            g_scanHelp.load(std::memory_order_relaxed) > 0 && g_crew ? kScanHelpers : 0, c.applyMs / jobs,
             c.restoreMs / jobs, c.presentMs / presents, c.prepareMs / presents, c.xrCopyMs / presents,
             c.listsMs / presents, (c.waitLeftMs + c.waitRightMs) / jobs, c.waitLeftMs / jobs, c.waitRightMs / jobs,
             c.totalMs / jobs, c.totalMsMax, frames > 0 ? mirrorMs / frames : 0.0,
@@ -1698,6 +1706,7 @@ void ReadSwitch(bool first) {
     g_zeroShift.store(there && p.config.zeroShift, std::memory_order_release);
     g_noPause.store(there && p.config.noPause, std::memory_order_release);
     g_slowScan.store(there && p.config.slowScan, std::memory_order_release);
+    g_scanHelp.store(there && p.config.scanAlone ? 0 : kScanHelpers, std::memory_order_release);
     g_verifyFast.store(there && p.config.verifyFast, std::memory_order_release);
     g_guardOn.store(!there || p.config.guard, std::memory_order_release);
     g_guardLog.store(there && p.config.guardLog, std::memory_order_release);
@@ -1846,6 +1855,9 @@ DWORD WINAPI Worker(void*) {
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     // Twice a frame the GPU's queue waits for this thread to wake (the writes, then putting them back).
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    nstereo::Crew crew(kScanHelpers);  // gone before this thread is
+    crew.EachThread([](void* t) { SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL); });
+    g_crew = &crew;
     uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0, lastFences = GetTickCount64();
     while (!exiting::Leaving() || g_jobsQueued.load(std::memory_order_acquire) > 0) {
         Job job;

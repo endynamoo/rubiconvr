@@ -83,7 +83,7 @@ $theirs = @{
 }
 # The recorded sounds (docs/RELOAD.md), made on the maintainer's PC by tools/make_sound_pack.py, which prints this hash. By the
 # licence of the recordings they may go out in a release, never into the repository. Without the pack the mod is silent there, and nothing else.
-$sounds = @{ Name = 'rubiconvr_sounds.pak'; Sha256 = '7902C272767050C45200D4A150CA4AEF158FD4896A9C1CBC53BAED203E9CEDDE' }
+$sounds = @{ Name = 'rubiconvr_sounds.pak'; Sha256 = 'ABBE9CA5DE8EF94918A4036F91AED9AEB7A8BB3622433849582BBDFC43184560' }
 $texts = 'LICENSE.txt', 'THIRD_PARTY_NOTICES.md', 'TRUST.md', 'FILES.txt', 'licences'
 
 # Calls that scanners weigh. Any of these in our imports must be in a file's Calls above.

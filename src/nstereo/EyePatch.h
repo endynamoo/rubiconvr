@@ -145,7 +145,9 @@ inline bool Sane(const float* m, int n) {
 
 // The most of each kind one frame may patch (run22/23's good seconds: about 20-30 inverse view-projections a
 // frame, 100 positions); far above means the matcher is wrong for this frame: nothing of it is patched.
-inline constexpr uint32_t kMostPerFrame[kPatchKinds] = {0, 512, 512, 1024, 256, 2048, 1024, 512};
+// The first mission (run77) has 60 to 210 views and view-projections in an ordinary frame, over 512 views or 256 inverses in every
+// second one: with the caps of the AC test (512, 512, 1024, 256, 2048, 1024, 512) those frames were flat.
+inline constexpr uint32_t kMostPerFrame[kPatchKinds] = {0, 8192, 8192, 8192, 8192, 32768, 16384, 8192};
 
 // M = V^-1 K (the camera world times anything: the inverse view-projection): moving the camera by s R gives
 // T(s R) M: rows 0..2 gain s R_i times row 3.

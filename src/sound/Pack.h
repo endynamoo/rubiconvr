@@ -27,7 +27,7 @@ namespace rv::sound {
 inline constexpr const wchar_t* kPackFile = L"rubiconvr_sounds.pak";
 
 // The moments, by the numbers in the file: new ones at the end.
-enum class Clip : uint8_t { Empty, Take, Magnet, Home, Slam, Shut, Stow, Draw, Count };
+enum class Clip : uint8_t { Empty, Take, Magnet, Home, Slam, Shut, Stow, Draw, RackBack, RackHome, Count };
 inline constexpr int kClips = static_cast<int>(Clip::Count);
 inline constexpr Clip kNoClip = Clip::Count;
 inline constexpr int kMostTakes = 4;
@@ -35,7 +35,7 @@ inline constexpr int kMostTakes = 4;
 inline constexpr float kPackVolume = 0.5f;
 
 inline const char* NameOf(Clip c) {
-    static constexpr const char* kNames[kClips] = {"empty", "take", "magnet", "home", "slam", "shut", "stow", "draw"};
+    static constexpr const char* kNames[kClips] = {"empty", "take", "magnet", "home", "slam", "shut", "stow", "draw", "rackback", "rackhome"};
     return c < Clip::Count ? kNames[static_cast<int>(c)] : "none";
 }
 
