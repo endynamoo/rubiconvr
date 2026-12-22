@@ -26,9 +26,8 @@ Arxan and EAC are only noted where they make a choice risky; how they work is no
 - **The camera is found statically, and it is the same shape the Elden Ring community documents.** The
   `CSCamera` singleton's pointer lives at **`+0x4E09E80`** (`.data`); the object (0x40 bytes) holds four
   perspective cameras (0x130 bytes each) at +0x08/+0x10/+0x18/+0x20, each with a 4x4 camera matrix at
-  +0x10, initialised to identity by the base constructor [static]. The public Elden Ring layout puts FOV,
-  aspect, near and far at +0x50..+0x5C of the same objects [public]. Reading and writing these is data
-  only: no code patch.
+  +0x10, initialised to identity by the base constructor [static]. FOV, aspect, near and far are found
+  live by the first probe. Reading and writing these is data only: no code patch.
 - **The engine splits the frame into a game-thread "draw step" and a separate `GXRenderThread`** that turns
   display lists into D3D12 work [static]. So the render half is separable in principle (Genkō's way B), but
   re-running it means calling or hooking code inside the exe, where Arxan's stubs sit between the game's
@@ -95,8 +94,10 @@ For **one burst of 3 frames** in each of: title, garage, a mission in combat (a 
    view matrix (orthonormal 3x3 rows), and a pair that differs by sub-pixel offsets in P20/P21 frame to
    frame (TAA jitter). Log the CB's GPU VA, offset and the matrices found.
 4. **Camera (data read only, from our own thread at Present):** `[0x144E09E80]` → CSCamera; its four
-   perspective-camera pointers; for each, the 4x4 at +0x10 and the four floats at +0x50..+0x5C; and the
-   camera mask at CSCamera +0x28 [public layout]. Then compare with the CB matrices from 3: the inverse of
+   perspective-camera pointers; for each, the 4x4 at +0x10 (our static reading: the base constructor's
+   identity), and a scan of the object's first 0x130 bytes for floats that look like a vertical FOV
+   (0.5..2.5 rad), an aspect (1.0..3.0), a near plane (0.01..1) and a far plane (>100): the camera's other
+   fields are found live, not taken from elsewhere. Then compare with the CB matrices from 3: the inverse of
    one should match the other's view part, and FOV/aspect/near/far should build the projection found.
 5. **Pacing:** game presents/s, `ExecuteCommandLists` per present, time from the main pass's first draw
    to Present (how long the GPU half is), and the headset's rate (already logged).
@@ -136,14 +137,11 @@ camera objects only, and build our own projection).
 
 ### Public descriptions [public]
 
-- **Elden Ring's layout** (fromsoftware-rs, `crates/eldenring/src/cs/camera.rs`,
-  <https://github.com/vswarte/fromsoftware-rs>): the `CSCamera` singleton holds a vtable, four
-  perspective-camera pointers (`pers_cam_1..4` at +0x8..+0x20) and a camera mask at +0x28 whose bits copy
-  camera 2, 3 or 4 into camera 1; the camera base has its matrix at +0x10 (rows: right, up, forward,
-  position: a camera-to-world matrix, not a view-projection), then FOV, aspect, near and far as four floats
-  (+0x50..+0x5C by the field order). `ChrCam` (the character camera) owns more perspective cameras (follow,
-  aim, distant view). **AC6 matches the parts we can check statically** (0x40-byte singleton, four cameras
-  at the same places, matrix at +0x10). [guess] `pers_cam_1` is the one the frame is drawn from.
+- A public Rust library of Elden Ring structures was consulted and is **not used here**: its licence is
+  an "MIT NON-AI" variant that forbids machine-learning use, outside this project's MIT/BSD/Apache rule
+  (2026-12-21). The camera's fields (the mask, FOV, aspect, near and far) are found live by the probe
+  instead; what's above is our own reading of the exe. [guess] the first of the four cameras is the one the
+  frame is drawn from.
 - FOV mods for Elden Ring change the FOV in memory at run time as a percentage
   ([EldenRingFpsUnlockAndMore](https://github.com/uberhalit/EldenRingFpsUnlockAndMore)); AC6's
   Camera-Adjust offers an FOV multiplier, and static FOV/first-person mods edit camera params in
@@ -273,7 +271,6 @@ Each step ends with a go/no-go in the log; the coordinator runs the live tests.
 - **Dynamic resolution and the title's depth rebuild** move targets under the probe [static/live].
 - **Updates:** the exe is pinned by hash; every address above is a starting point for signatures.
 
-Sources: [fromsoftware-rs](https://github.com/vswarte/fromsoftware-rs) (Elden Ring camera layout,
-`crates/eldenring/src/cs/camera.rs`), [EldenRingFpsUnlockAndMore](https://github.com/uberhalit/EldenRingFpsUnlockAndMore)
+Sources: [EldenRingFpsUnlockAndMore](https://github.com/uberhalit/EldenRingFpsUnlockAndMore)
 (FOV changed in memory), [ac6-freecam](https://github.com/vswarte/ac6-freecam) and the Nexus camera/FP
 mods via [RESEARCH-AC6.md](RESEARCH-AC6.md) sections 3-4; Genkō `docs/NATIVE-STEREO.md` Part B (B1-B13).
