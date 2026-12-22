@@ -351,6 +351,7 @@ struct Input {
     double now = 0;           // seconds
     uint64_t frame = 0;       // the present count at the camera write
     int arm = 0;
+    bool pulled = false;      // `arm` is another than before, by the pull of its trigger (PickArm)
     // The weapon.
     bool weaponRead = false;  // this look; else the last one stands for kWeaponHold
     bool blade = false;       // it can be one (IsBlade)
@@ -405,6 +406,7 @@ public:
             Put(Off::NoBlade, true);
             there_ = false;
             b_.arm = static_cast<uint8_t>(in.arm);
+            if (in.pulled) pull_.state = TriggerPull::State::Up;  // it was up until this very pull
         }
         b_.dt = 0;
         b_.rootBefore = b_.root;

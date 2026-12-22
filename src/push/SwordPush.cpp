@@ -19,6 +19,8 @@
 #include "aim/ReticleRay.h"
 #include "blade/Blade.h"
 #include "blade/BladeHits.h"
+#include "blade/BladeWeapon.h"
+#include "bridge/WeaponRows.h"
 #include "blade/HitEngine.h"
 #include "bridge/Bridge.h"
 #include "bridge/EnergyObjects.h"
@@ -574,6 +576,36 @@ void Probe(const World& w, double now, bool newFrame) {
         w.proof.Proven() ? ", proven" : "");
 }
 
+// `weapons`: every weapon of the game's, once: how many of each type, and each melee one with its name.
+bool g_weaponsSaid = false;
+void TellWeapons() {
+    const char* why = "";
+    bridge::Memory& m = bridge::Mem();
+    const auto all = bridge::rows::List(m, bridge::Table(), &why);
+    if (all.empty()) {
+        Log("push: weapons: no list: %s", why);
+        return;
+    }
+    int types[256] = {}, first[256] = {};
+    for (const auto& w : all)
+        if (!types[w.row.type & 255]++) first[w.row.type & 255] = w.id;
+    std::string line;
+    for (int i = 0; i < 256; ++i) {
+        char s[64];
+        std::snprintf(s, sizeof(s), " | 0x%02X: %d, from %d", i, types[i], first[i]);
+        if (types[i]) line += s;
+    }
+    Log("push: weapons: %zu rows, by type%s", all.size(), line.c_str());
+    int said = 0;
+    for (const auto& w : all) {
+        const bool melee = blade::IsMelee(w.id, w.row.type), shield = w.row.type == blade::kShieldType || w.row.type == blade::kShieldType2;
+        if ((!melee && !shield) || said >= 150) continue;
+        ++said;
+        Log("push: weapons: %d, type 0x%02X, %s '%s' (magazine %d, cooling %.0f)", w.id, w.row.type, melee ? "melee" : "perhaps a shield",
+            bridge::rows::NameOf(m, bridge::Table(), w.id).c_str(), w.row.magazine, w.row.cooling);
+    }
+}
+
 DWORD WINAPI Thread(void*) {
     static World w;
     static Pusher p;
@@ -591,6 +623,8 @@ DWORD WINAPI Thread(void*) {
             Sleep(250);
             continue;
         }
+        if (g_cfg.weapons && !g_weaponsSaid) TellWeapons();
+        g_weaponsSaid = g_cfg.weapons;
         const bool open = camwrite::AcEyesOn();  // in play: no menu, garage, scene or loading
         blade::Blade b;
         const bool have = blade::Latest(&b);
