@@ -37,6 +37,8 @@ TARGETS = {
     "EnergyModuleVtable": (0x3816F48, "lea"),
     "ChrDataVtable": (0x38067B8, "lea"),
     "TeamTable": (0x4CB31C0, "lea"),
+    "PhysicsModuleVtable": (0x3821ED8, "lea"),
+    "MoveModuleVtable": (0x38114F8, "lea"),
 }
 
 path = sys.argv[1]
