@@ -114,7 +114,7 @@ not played afterwards.
 
 `BladeFeel.h`: lighting, a hit (a full kick of 95 ms, then less), going out and the refusal have patterns timed with their
 sounds. While it is lit a light hum runs in the hand (0.055 of full at rest, up to about 0.35 in a full swing, more while it
-burns). A pattern has the hand before the hum, and a reload's own vibration before both.
+burns). A new vibration ends the one running in a hand, so the hum waits while a pattern has it, a reload's too.
 
 ### The words
 

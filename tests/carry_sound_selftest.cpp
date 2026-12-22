@@ -213,6 +213,15 @@ Sounds& Made() {
 
 // ---- The scene: the player's thread as Player.cpp runs it, 10 ms a turn -------------------------------------------------------
 
+// An event of this weapon's own arm at its own hip.
+template <class C>
+void By(C* c, carry::Event e, uint8_t weapon) {
+    c->event = e;
+    c->eventWeapon = c->eventSide = weapon;
+    if constexpr (requires { c->eventHand; }) c->eventHand = weapon;  // feat/holster-hands
+    ++c->events;
+}
+
 struct Given {
     uint64_t ms;
     int hand;
@@ -319,11 +328,7 @@ struct Scene {
             Turn();
         }
     }
-    void Tell(carry::Event e, int weapon) {
-        c.event = e;
-        c.eventWeapon = c.eventSide = static_cast<uint8_t>(weapon);
-        ++c.events;
-    }
+    void Tell(carry::Event e, int weapon) { By(&c, e, static_cast<uint8_t>(weapon)); }
     size_t At() const { return out.size() / 2; }
 };
 
@@ -592,11 +597,7 @@ void TestCarry() {
         c.tickMs = now;
         return w.Step(&c, now, playing);
     };
-    auto tell = [&](Event e, uint8_t weapon) {
-        c.event = e;
-        c.eventWeapon = c.eventSide = weapon;
-        ++c.events;
-    };
+    auto tell = [&](Event e, uint8_t weapon) { By(&c, e, weapon); };
     Check(step().count == 0, "holsters: a late start plays nothing old");
     // As the hands publish it: the place changes, the weapon flies 0.2 s, the event as it arrives.
     c.weapon[0] = {Place::Holster, 0, 0.0f};

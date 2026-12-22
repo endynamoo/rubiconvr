@@ -1,7 +1,7 @@
 #pragma once
 // What the hands feel (docs/BLADE.md "Sound and feel"): one running pattern a hand, and under it a steady hum.
-// OpenXR plays one vibration a hand and a new one ends the last, so whoever is stronger has the hand: a pattern over
-// the hum, a reload's pattern (played by the reload itself) over both. The player's thread. Pure: carry_sound_selftest.
+// OpenXR plays one vibration a hand and a new one ends the last, so the hum waits while a pattern has the hand, ours or a
+// reload's (played by the reload itself: Hold). The player's thread. Pure: carry_sound_selftest.
 #include <algorithm>
 #include <cstdint>
 
