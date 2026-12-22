@@ -168,6 +168,7 @@ struct Game {
         g_answer.awayHand[1] = g_answer.awayWrist[1] = hip;
         g_answer.handBone[1] = hand;
         g_answer.wristBone[1] = wrist;
+        g_answer.weaponBone[1] = gun;
         for (int b : vrik::Subtree(r.parents, wrist)) g_answer.below[b] = vrik::IsUnder(r.parents, b, hand) ? 4 : 3;
         answered[gun] = vrik::Mul(hip, vrik::LocalFromModel(from.model[hand], from.model[gun]));
     }

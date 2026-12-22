@@ -594,6 +594,7 @@ struct Snapper {
             a->solved[b] = answer.solved[b];
         }
         carry::CarriedBones(answer, &a->carried);
+        carry::LeaveInHand(answer, a->solved, a->moved);
         Add(kSolves);
         stereo::HandsSnapshot hands;
         if (xrinput::NewestHands(&hands)) {

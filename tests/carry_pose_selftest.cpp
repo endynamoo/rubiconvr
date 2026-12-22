@@ -660,6 +660,16 @@ int main() {
               "the sword, which hangs on the wrist, is at the left hip too, pointing down");
         // The arm keeps its own: in the answer's bones the wrist and the hand are the player's.
         Check(Len(answer.solved[lWrist].t - w.rep.arm[0].solved.wrist) < 0.05f && Len(answer.solved[lWrist].t - moves->to[lWrist].t) > 1.5f, "... while the arm's own wrist stays where the hand is");
+        // An entry of the hand that carries the weapon bone's name stays on the hand.
+        std::vector<Qs> solved(answer.solved, answer.solved + answer.bones);
+        std::vector<uint8_t> moved(answer.moved, answer.moved + answer.bones);
+        LeaveInHand(answer, solved.data(), moved.data());
+        const Qs inReal = LocalFromModel(solved[rHand], solved[rGun]), inGame = LocalFromModel(w.pose.model[rHand], w.pose.model[rGun]);
+        bool others = true;
+        for (int b = 0; b < answer.bones; ++b)
+            if (b != rGun && b != w.Bone("L_Weapon_00")) others = others && std::memcmp(&solved[b], &answer.solved[b], sizeof(Qs)) == 0;
+        Check(Len(inReal.t - inGame.t) < 1e-3f && moved[rGun] == moved[rHand] && others && Len(solved[rGun].t - answer.solved[rGun].t) > 2,
+              "for the arms' own palettes the weapon bone stays in the real hand: nothing is drawn from the hand to the hip");
         Solution plain = answer;
         plain.away[0] = plain.away[1] = 0;
         CarriedBones(plain, carried.get());

@@ -312,6 +312,7 @@ public:
             out->awayWrist[w] = s_[w].wristThere;
             out->handBone[w] = rig.arm[w].hand;
             out->wristBone[w] = rig.arm[w].wrist;
+            out->weaponBone[w] = rig.arm[w].weapon;
             for (int b : h.weaponTree[w]) out->moved[b] &= static_cast<uint8_t>(~vrik::kMovedLocal);
             if (s_[w].extra >= 0) out->moved[s_[w].extra] &= static_cast<uint8_t>(~vrik::kMovedLocal);
         }

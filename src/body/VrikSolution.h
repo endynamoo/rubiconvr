@@ -41,7 +41,7 @@ struct Solution {
     // in `solved` are the real hand's (and the weapon bone, which is at the hip). carry/CarryPalette.h reads it.
     uint8_t away[2] = {};
     uint8_t below[kMostBones] = {};  // while one is away: 1 and 2 the left arm's bones below the elbow (2: at or under the Hand), 3 and 4 the right's
-    int32_t handBone[2] = {-1, -1}, wristBone[2] = {-1, -1};
+    int32_t handBone[2] = {-1, -1}, wristBone[2] = {-1, -1}, weaponBone[2] = {-1, -1};
     body::Qs awayHand[2], awayWrist[2];
 };
 

@@ -41,6 +41,17 @@ inline void CarriedBones(const vrik::Solution& s, Carried* out) {
     }
 }
 
+// For every other palette: a stowed weapon's bone stays in the real hand. An entry of the hand can carry its name (they
+// have only ever moved as one), and would be drawn from the hand to the hip.
+inline void LeaveInHand(const vrik::Solution& s, body::Qs* solved, uint8_t* moved) {
+    for (int side = 0; side < 2; ++side) {
+        const int hand = s.handBone[side], weapon = s.weaponBone[side];
+        if (!s.away[side] || hand < 0 || hand >= s.bones || weapon < 0 || weapon >= s.bones) continue;
+        solved[weapon] = vrik::Mul(s.solved[hand], vrik::LocalFromModel(s.game[hand], s.game[weapon]));
+        moved[weapon] = moved[hand];
+    }
+}
+
 // Whose weapon a palette is, while that weapon is away: 1 the left arm's, 2 the right's; 0: none, leave it to the arms.
 // A weapon is modelled about an origin of its own (7.5 to 7.9 m from the rest pose [live, run62, run63]); the arms, with
 // the hands and fingers in one palette, are modelled in the rest pose (0.45 m).
