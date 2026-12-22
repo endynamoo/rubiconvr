@@ -54,6 +54,11 @@ void Begin(const SessionInfo& info);
 // Each headset frame, after xrBeginFrame. Publishes the poses; with the stereo path on and something
 // to show, returns the projection layer to submit (instead of the quad); else nullptr.
 const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gameFormat);
+// The XR thread, after Frame: the session has the stereo layer (a switch on and stereo views), and whether it has
+// eye images to show now (not gone quiet: a menu or a load shows M1's flat screen), whether or not this headset
+// frame renders. The VR UI splits the HUD off only while it is live (ui/UiPass.h SplitWanted).
+bool Active();
+bool Live();
 // Before the session goes: waits for the XR queue, destroys the swapchains, releases the source.
 void End();
 // The player recentred (XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING): the test wall goes in front again.

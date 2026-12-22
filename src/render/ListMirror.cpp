@@ -1,6 +1,8 @@
 // Native stereo: mirror recording (render/ListMirror.h). Written new. This file uses D3D12's C interface
 // (CINTERFACE): the vtable structs of ID3D12GraphicsCommandList10 give every method's slot and exact signature,
-// so one template forwards each method to the game's list and then to its mirror.
+// so one template forwards each method to the game's list and then to its mirror. Two methods do more: the VR UI's
+// split (SetTargetHooks, ui/UiSplit.h) decides OMSetRenderTargets' targets before either list records them, and
+// sees each ClearRenderTargetView after both.
 #define CINTERFACE
 #define COBJMACROS
 #include <windows.h>
@@ -72,6 +74,9 @@ GameList* Find(void* list, bool create) {
 }
 
 std::atomic<BindObserver> g_observer{nullptr};
+std::atomic<TargetRedirect> g_redirect{nullptr};  // the VR UI's split (SetTargetHooks)
+std::atomic<ClearObserver> g_cleared{nullptr};
+std::atomic<int> g_targetHooks{0};  // OMSetRenderTargets and ClearRenderTargetView hooked (2: both)
 
 constexpr size_t SlotOf(size_t offset) { return offset / sizeof(void*); }
 constexpr size_t kSlotGfxCbv = SlotOf(offsetof(VT, SetGraphicsRootConstantBufferView));
@@ -87,6 +92,7 @@ constexpr size_t kSlotGfx32 = SlotOf(offsetof(VT, SetGraphicsRoot32BitConstants)
 constexpr size_t kSlotCmp32 = SlotOf(offsetof(VT, SetComputeRoot32BitConstants));
 constexpr size_t kSlotImmediate = SlotOf(offsetof(VT, WriteBufferImmediate));
 constexpr size_t kSlotSetRts = SlotOf(offsetof(VT, OMSetRenderTargets));
+constexpr size_t kSlotClearRtv = SlotOf(offsetof(VT, ClearRenderTargetView));
 
 void Report(List* mirror, int kind, uint64_t va, uint64_t size) {
     if (BindObserver fn = g_observer.load(std::memory_order_acquire)) fn(mirror, kind, va, size);
@@ -162,7 +168,8 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         }
     }
 
-    static R STDMETHODCALLTYPE Hk(List* self, A... a) {
+    // The game's call, then its mirror's: the same method, the same arguments.
+    static R Forward(List* self, A... a) {
         const F o = Orig();
         List* m = MirrorFor(self);
         if (m) Observe(m, a...);
@@ -173,6 +180,43 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             R r = o(self, a...);
             if (m) o(m, a...);
             return r;
+        }
+    }
+
+    // OMSetRenderTargets (count, render targets, one range, depth target): the VR UI's redirect is decided once,
+    // BEFORE anything records, and the game's list and its mirror both get the result (docs/VR-UI.md 5).
+    static void SetTargets(List* self, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs, BOOL range,
+                           const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) {
+        D3D12_CPU_DESCRIPTOR_HANDLE ours{};
+        if (const TargetRedirect redirect = g_redirect.load(std::memory_order_acquire)) {
+            uint64_t out = 0;
+            if (redirect(n, n && rtvs ? static_cast<uint64_t>(rtvs[0].ptr) : 0, dsv ? static_cast<uint64_t>(dsv->ptr) : 0,
+                         &out) &&
+                out) {
+                ours.ptr = static_cast<SIZE_T>(out);
+                n = 1;
+                rtvs = &ours;
+            }
+        }
+        Forward(self, n, rtvs, range, dsv);
+    }
+
+    // ClearRenderTargetView: the game's clear and its mirror's first, then the VR UI's look at it (its own clear of
+    // our texture goes through `self`'s vtable, so it comes back here and is mirrored too).
+    static void ClearTarget(List* self, D3D12_CPU_DESCRIPTOR_HANDLE h, const FLOAT* color, UINT rects,
+                            const D3D12_RECT* r) {
+        Forward(self, h, color, rects, r);
+        if (const ClearObserver cleared = g_cleared.load(std::memory_order_acquire))
+            cleared(self, static_cast<uint64_t>(h.ptr), color, rects);
+    }
+
+    static R STDMETHODCALLTYPE Hk(List* self, A... a) {
+        if constexpr (Slot == kSlotSetRts) {
+            SetTargets(self, a...);
+        } else if constexpr (Slot == kSlotClearRtv) {
+            ClearTarget(self, a...);
+        } else {
+            return Forward(self, a...);
         }
     }
 
@@ -432,6 +476,7 @@ bool Install(void* devicePtr) {
             Log("native: mirror: %s could not be hooked", m.name);
         } else {
             ++hooked;
+            if (m.slot == kSlotSetRts || m.slot == kSlotClearRtv) g_targetHooks.fetch_add(1, std::memory_order_release);
         }
     }
     ID3D12GraphicsCommandList_Close(list);
@@ -455,6 +500,13 @@ bool Install(void* devicePtr) {
 bool Installed() { return g_installed.load(std::memory_order_acquire) && g_hooked.load() > 0; }
 
 void SetBindObserver(BindObserver fn) { g_observer.store(fn, std::memory_order_release); }
+
+void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared) {
+    g_redirect.store(redirect, std::memory_order_release);
+    g_cleared.store(cleared, std::memory_order_release);
+}
+
+bool TargetHooksInstalled() { return g_targetHooks.load(std::memory_order_acquire) == 2; }
 
 void SetOn(bool on) { g_on.store(on && Installed(), std::memory_order_release); }
 

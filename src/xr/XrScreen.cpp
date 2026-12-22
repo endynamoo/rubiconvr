@@ -33,6 +33,7 @@
 #include "render/FrameCopy.h"
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
+#include "ui/UiPass.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
 #include "xr/XrStereo.h"
@@ -812,10 +813,12 @@ void RunSession() {
         // With the stereo path on (rubiconvr_stereo_test.txt), its projection layer replaces the quad.
         const XrCompositionLayerBaseHeader* stereoLayer = xrstereo::Frame(frameState, g_swapGameFormat);
 
-        // The game's UI on its own quad (xr/XrUi.h; nullptr unless rubiconvr_vr_ui.txt says `on`). M1: always split
-        // (the test). Native stereo's merge: split only while the eyes show the game, not the theater screen.
+        // The game's UI on its own quad (xr/XrUi.h; nullptr unless rubiconvr_vr_ui.txt says `on`). M1's screen alone:
+        // always split (the test). With the stereo layer: split only while it shows the eyes' images, so menus, the
+        // garage and loads keep their HUD on the theater screen (ui/UiPass.h SplitWanted).
+        const bool uiSplit = ui::SplitWanted(xrstereo::Active(), xrstereo::Live());
         const XrCompositionLayerBaseHeader* uiLayer =
-            xrui::Frame(frameState, g_view, g_eyeWidth, g_eyeTanL, g_eyeTanR, /*split=*/true);
+            xrui::Frame(frameState, g_view, g_eyeWidth, g_eyeTanL, g_eyeTanR, uiSplit);
 
         // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame); with the VR
         // UI, its quad above it.

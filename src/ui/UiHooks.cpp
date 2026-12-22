@@ -1,5 +1,6 @@
-// The VR UI split's own D3D12 hooks (ui/UiHooks.h). The hook pattern (inline, in the system's D3D12 runtime only,
-// the method addresses from a list of our own) is render/NsProbe.cpp's.
+// The VR UI split's D3D12 hooks (ui/UiHooks.h): its own, or (native stereo) the list mirror's detours calling it.
+// The hook pattern (inline, in the system's D3D12 runtime only, the method addresses from a list of our own) is
+// render/NsProbe.cpp's.
 #include "ui/UiHooks.h"
 
 #include <windows.h>
@@ -7,12 +8,16 @@
 #include <safetyhook.hpp>
 
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 
 #include "common/Log.h"
 #include "probe/D3D12Slots.h"
 #include "render/HookTarget.h"
+#include "render/ListMirror.h"
 #include "render/NsProbe.h"
+#include "render/NsReplay.h"
+#include "ui/UiPass.h"
 #include "ui/UiSplit.h"
 
 namespace rv::uihooks {
@@ -93,6 +98,8 @@ Hook<PFN_SetRts> g_hSetRts;
 Hook<PFN_ClearRtv> g_hClearRtv;
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_deviceHooked{false};
+std::atomic<bool> g_viaMirror{false};
+ui::HookPlan g_plan;  // set once in Start, before any hook
 
 void STDMETHODCALLTYPE HkCreateRtv(ID3D12Device* self, ID3D12Resource* res, const D3D12_RENDER_TARGET_VIEW_DESC* desc,
                                    D3D12_CPU_DESCRIPTOR_HANDLE h) {
@@ -116,13 +123,35 @@ void STDMETHODCALLTYPE HkClearRtv(L* self, D3D12_CPU_DESCRIPTOR_HANDLE h, const 
     uisplit::OnClearRtv(self, h, color, rects);
 }
 
+// ---- Native stereo: the same entry points from the list mirror's detours (render/ListMirror.h SetTargetHooks) ----
+// The mirror's file speaks D3D12's C interface and keeps D3D12 types out of its header: the descriptors come as
+// integers and the list as the game's ID3D12GraphicsCommandList*. The mirror calls these before it records the bind
+// (and after the clear), so the game's list and its mirror get the same targets.
+
+bool MirrorRedirect(unsigned n, uint64_t rtv0, uint64_t dsv, uint64_t* out) {
+    const D3D12_CPU_DESCRIPTOR_HANDLE rt{static_cast<SIZE_T>(rtv0)};
+    const D3D12_CPU_DESCRIPTOR_HANDLE ds{static_cast<SIZE_T>(dsv)};
+    D3D12_CPU_DESCRIPTOR_HANDLE ours{};
+    if (!uisplit::RedirectTargets(n, rtv0 ? &rt : nullptr, dsv ? &ds : nullptr, &ours) || !ours.ptr) return false;
+    *out = static_cast<uint64_t>(ours.ptr);
+    return true;
+}
+
+void MirrorCleared(void* gameList, uint64_t rtv, const float* color, unsigned rects) {
+    uisplit::OnClearRtv(static_cast<ID3D12GraphicsCommandList*>(gameList), {static_cast<SIZE_T>(rtv)}, color, rects);
+}
+
 void InstallDeviceHooks(ID3D12Device* device, const char* when) {
     if (!device || g_deviceHooked.exchange(true)) return;
-    Log("ui: hooking the D3D12 device's and command lists' methods %s", when);
+    Log("ui: hooking %s %s", g_plan.ownDevice ? "the D3D12 device's and command lists' methods"
+                                              : "the command lists' methods (over the probe's)", when);
     void** vt = *reinterpret_cast<void***>(device);
     const auto& s = rv_d3d12_slots;
-    Install(g_hCreateRtv, vt[s.deviceCreateRenderTargetView], reinterpret_cast<void*>(&HkCreateRtv),
-            "Device::CreateRenderTargetView");
+    if (g_plan.ownDevice) {
+        Install(g_hCreateRtv, vt[s.deviceCreateRenderTargetView], reinterpret_cast<void*>(&HkCreateRtv),
+                "Device::CreateRenderTargetView");
+    }
+    if (!g_plan.ownLists) return;
     ID3D12CommandAllocator* alloc = nullptr;
     ID3D12GraphicsCommandList* list = nullptr;
     if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc))) || !alloc ||
@@ -157,22 +186,53 @@ HRESULT WINAPI HkCreateDevice(IUnknown* adapter, D3D_FEATURE_LEVEL level, REFIID
 }  // namespace
 
 void Start() {
-    if (!uisplit::Enabled() || g_started.exchange(true)) return;
-    if (nsprobe::Enabled()) {
-        Log("ui: the native-stereo probe is on and owns the D3D12 list hooks: the UI split is not hooked here (the "
-            "native-stereo merge calls it from the probe's hooks, docs/VR-UI.md 5)");
-        g_started.store(false);
+    if (!uisplit::Enabled() || g_started.load()) return;
+    g_plan = ui::PlanHooks(nsprobe::Enabled(), nsreplay::Armed());
+    if (g_plan.viaMirror) {
+        // Native stereo: the mirror's detours are the outermost on the two list methods; ours would sit over them
+        // and the mirror would record the game's own target. The descriptors come from the probe's detour.
+        listmirror::SetTargetHooks(&MirrorRedirect, &MirrorCleared);
+        g_viaMirror.store(true);
+        g_started.store(true);
+        Log("ui: native stereo is on: the UI split runs inside the list mirror's OMSetRenderTargets and "
+            "ClearRenderTargetView detours, before each command is mirrored, so the right eye's replay draws the HUD "
+            "into our texture too and both eyes' images are UI-free (docs/VR-UI.md 5)");
         return;
+    }
+    if (!g_plan.ownDevice) {
+        Log("ui: the native-stereo probe is on: the UI split's list hooks go over the probe's (outermost); the "
+            "render targets' descriptors come from the probe's detour");
     }
     HMODULE d3d12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     void* create = d3d12 ? reinterpret_cast<void*>(GetProcAddress(d3d12, "D3D12CreateDevice")) : nullptr;
+    // Installed after the probe's (nsprobe::Start runs first): ours is the outer detour, so the device's hooks (and
+    // with them the list hooks) are put in after the probe's.
     Install(g_hCreateDevice, create, reinterpret_cast<void*>(&HkCreateDevice), "D3D12CreateDevice");
+    g_started.store(true);
 }
 
-bool Installed() { return g_deviceHooked.load(); }
+bool Installed() {
+    if (g_viaMirror.load()) return listmirror::TargetHooksInstalled();
+    return g_deviceHooked.load();
+}
 
 void OnSwapchain(ID3D12Device* device) {
-    if (!g_started.load() || g_deviceHooked.load()) return;
+    if (!g_started.load()) return;
+    if (g_viaMirror.load()) {
+        // The probe hooks the mirror at its device hooks (at D3D12CreateDevice, or late just before this call).
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) {
+            if (listmirror::TargetHooksInstalled()) {
+                Log("ui: the list mirror's OMSetRenderTargets and ClearRenderTargetView detours are in: the UI split "
+                    "rides on them");
+            } else {
+                Log("ui: the list mirror's OMSetRenderTargets / ClearRenderTargetView are NOT hooked: the UI split "
+                    "cannot run (the game's HUD stays in the eye images; the per-second ui line shows 0 binds)");
+            }
+        }
+        return;
+    }
+    if (g_deviceHooked.load()) return;
     InstallDeviceHooks(device, "LATE, at the swap chain (render targets made earlier are not known)");
 }
 

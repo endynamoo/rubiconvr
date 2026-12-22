@@ -8,10 +8,10 @@
 // At each Present our texture is copied into a ring of slots (render/FrameRing.h's rules) for the XR thread,
 // which draws it onto one flat quad layer (xr/XrUi.cpp).
 //
-// The hook side is separate (ui/UiHooks.cpp installs its own hooks in D3D12Core.dll when the native-stereo probe
-// is off). With native stereo (feat/eye-render) the probe's and the list mirror's detours call the same three
-// entry points (OnCreateRtv, OnClearRtv, RedirectTargets) BEFORE the mirror records, so the replay draws the
-// right eye's UI into our texture too (or skips the UI passes: IsUiResource). docs/VR-UI.md 5.
+// The hook side is separate (ui/UiHooks.h, by ui/UiPass.h PlanHooks): its own hooks in D3D12Core.dll, or, with
+// native stereo, the list mirror's detours (render/ListMirror.h SetTargetHooks) call RedirectTargets and OnClearRtv
+// BEFORE the mirror records, and the probe's detour calls OnCreateRtv; the right eye's replay then draws the UI
+// into our texture again, after the Present's copy (harmless), never into the game's UI target. docs/VR-UI.md 5.
 //
 // Switch: rubiconvr_vr_ui.txt next to the game (ui/UiPass.h ParseConfig): `watch` finds the UI target and logs
 // its passes, changing nothing; `on` splits. Without the file nothing here does anything.
@@ -35,7 +35,7 @@ bool Enabled();  // watch or on
 // the headset is off or paused).
 void SetWanted(bool on);
 
-// ---- From the D3D12 hooks (any thread; the native-stereo merge calls these from its own detours) ----
+// ---- From the D3D12 hooks (any thread; with native stereo, from the list mirror's and the probe's detours) ----
 // Device::CreateRenderTargetView: which resource (and view format) a descriptor names.
 void OnCreateRtv(ID3D12Resource* resource, const D3D12_RENDER_TARGET_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE h);
 // List::ClearRenderTargetView, after the game's own clear: learns the UI target; while splitting, clears our

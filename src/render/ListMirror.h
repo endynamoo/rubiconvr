@@ -38,6 +38,21 @@ enum BindKind : int { kRootCbv = 0, kRootSrv, kRootUav, kCopySource, kTable, kRo
 using BindObserver = void (*)(void* mirrorList, int kind, uint64_t va, uint64_t size);
 void SetBindObserver(BindObserver fn);
 
+// The VR UI's split (ui/UiSplit.h, docs/VR-UI.md 5) runs INSIDE these detours, before the mirror records, so the
+// game's list and its mirror get the same commands and the replay never draws the HUD into an eye's image.
+// - `redirect`: at every OMSetRenderTargets, before the game's call and the mirror's: `n` targets, the first
+//   one's CPU descriptor (`rtv0`, 0: none) and the depth target's (`dsv`, 0: none). True: bind the ONE target
+//   `*out` instead, in the game's list and its mirror alike (the bind observer is told that one too).
+// - `cleared`: after every ClearRenderTargetView (the game's and the mirror's), with the game's list (an
+//   ID3D12GraphicsCommandList*); a clear it issues through that list comes back through these detours, so the
+//   mirror records it too.
+// Called for every list, mirrored or not (and while mirroring is off). nullptr: none (the default).
+using TargetRedirect = bool (*)(unsigned n, uint64_t rtv0, uint64_t dsv, uint64_t* out);
+using ClearObserver = void (*)(void* gameList, uint64_t rtv, const float* color, unsigned rects);
+void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared);
+// Whether OMSetRenderTargets and ClearRenderTargetView are both hooked here (the VR UI's split needs both).
+bool TargetHooksInstalled();
+
 struct Stats {
     uint64_t hooked = 0;      // methods hooked
     uint64_t mirrors = 0;     // mirror lists made

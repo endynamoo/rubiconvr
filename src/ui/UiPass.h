@@ -103,6 +103,42 @@ inline const char* ModeName(Mode m) {
     return "?";
 }
 
+// ---- Who calls the split, and when (docs/VR-UI.md 5) ----------------------------------------------------------
+
+// The split's entry points (ui/UiSplit.h) must run in the OUTERMOST detours of List::OMSetRenderTargets and
+// List::ClearRenderTargetView, so every other hook (the probe's records, native stereo's list mirror) sees the
+// targets the split chose. Who calls them:
+// - native stereo (rubiconvr_native.txt arms the probe, and the list mirror is hooked over the probe's list
+//   hooks): the MIRROR's detours (render/ListMirror.h SetTargetHooks) decide each bind BEFORE the mirror records
+//   it, so the right eye's replay draws the HUD into our texture as the game's list did, never into the game's UI
+//   target (both eyes' images are UI-free); the descriptors come from the probe's CreateRenderTargetView detour;
+// - the probe alone (rubiconvr_ns_probe.txt): ui/UiHooks' own list hooks, installed after the probe's (so they
+//   are the outermost); the descriptors from the probe's detour;
+// - neither: ui/UiHooks hooks all three methods.
+struct HookPlan {
+    bool viaMirror = false;  // the list mirror's detours call the split (listmirror::SetTargetHooks)
+    bool ownLists = false;   // ui/UiHooks hooks OMSetRenderTargets and ClearRenderTargetView itself
+    bool ownDevice = false;  // ui/UiHooks hooks Device::CreateRenderTargetView itself (else the probe's detour does)
+};
+
+inline HookPlan PlanHooks(bool probeOn, bool nativeArmed) {
+    HookPlan p;
+    p.viaMirror = nativeArmed && probeOn;  // the mirror is hooked from the probe's device hooks only
+    p.ownLists = !p.viaMirror;
+    p.ownDevice = !probeOn;
+    return p;
+}
+
+// Whether the UI comes off the game's image this headset frame (xr/XrUi.h Frame's `split`). With the stereo
+// layer set up (native stereo, alternate-eye rendering or the test pattern: xrstereo::Active), only while that
+// layer shows its eye images (xrstereo::Live): menus, the garage and loads (no eye pairs: the flat theater
+// screen shows) keep the HUD baked into the game's image (DESIGN.md 2). Without it (M1's screen alone), always:
+// the test of the layer (the screen without its HUD, the HUD on its own quad in front of it). Taken from whether
+// the layer is live, not from whether this headset frame renders, so a frame the runtime skips never stops it.
+inline bool SplitWanted(bool stereoLayerSetUp, bool stereoLayerLive) {
+    return !stereoLayerSetUp || stereoLayerLive;
+}
+
 // ---- The classifier -----------------------------------------------------------------------------------------
 
 // The 8-bit RGBA formats a UI target can be (DXGI: R8G8B8A8 typeless/unorm/srgb, B8G8R8A8 unorm/typeless/srgb).

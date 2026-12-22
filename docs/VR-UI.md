@@ -103,20 +103,27 @@ any coverage is exact over black and white; soft edges over mid scenes are withi
 textbook unpremultiply-decode-premultiply is off by up to 0.24 at text edges over dark scenes: bold text). The GPU's
 output matches the maths to 1/255 (ui_convert_selftest, on this PC's GPU) [test].
 
-**Menus and the garage stay the theater screen.** DESIGN.md 2: menus are flat UI, no stereo. With native stereo,
-`xrui::Frame(..., split)` is true only while the eyes show the game; in menus and the garage the theater screen
-shows the game's image whole (UI baked in) and the split is off. On main (M1 only), `on` splits on the flat
-screen too: that is the test of the layer (the screen without its HUD, the HUD on its own quad in front of it).
+**Menus and the garage stay the theater screen.** DESIGN.md 2: menus are flat UI, no stereo. With the stereo
+layer (native stereo), `xrui::Frame(..., split)` is true only while that layer shows the eyes' images
+(`ui::SplitWanted(xrstereo::Active(), xrstereo::Live())`, section 5); in menus, the garage and loads no eye pairs
+come, the theater screen shows the game's image whole (UI baked in) and the split is off. Without the stereo layer
+(M1 only), `on` splits on the flat screen too: that is the test of the layer (the screen without its HUD, the HUD on
+its own quad in front of it).
 
 ## 4. The switch, the log and the live test
 
 `rubiconvr_vr_ui.txt` next to `armoredcore6.exe` (words, any order): `watch` (the default for an empty file) / `on`
 / `off`; `coverage` / `transmittance`; `size 55`; `distance 1.6`. Needs the VR screen (not `rubiconvr_flat.txt`).
-With `rubiconvr_ns_probe.txt` on, the split is not hooked (section 5).
+With native stereo (`rubiconvr_native.txt`) the split runs inside the list mirror's detours; with the probe alone
+(`rubiconvr_ns_probe.txt`) its own list hooks go over the probe's (section 5).
 
 Log lines (`rubiconvr.log`):
 - `ui: rubiconvr_vr_ui.txt is next to the game: the VR UI is watch|on (alpha read as ...)`
-- `ui: ... hooked at ... (D3D12Core.dll)` (3 methods and D3D12CreateDevice)
+- `ui: ... hooked at ... (D3D12Core.dll)` (3 methods and D3D12CreateDevice; with the probe alone, the 2 list methods)
+- with native stereo instead: `ui: native stereo is on: the UI split runs inside the list mirror's OMSetRenderTargets
+  and ClearRenderTargetView detours, ...` and, at the swap chain, `ui: the list mirror's OMSetRenderTargets and
+  ClearRenderTargetView detours are in: the UI split rides on them` (or `... are NOT hooked: the UI split cannot
+  run ...`)
 - `ui: the game's output is 2560x1440: the UI target is looked for at that size`
 - `ui: the UI target is resource ...: format 28 (view 28) 2560x1440, cleared to 0,0,0,1 (1 learned)`
 - every 5 s: `ui: per second: 60.0 presents, 60.0 UI clears, N binds of the UI target (N with a depth-stencil),
@@ -133,22 +140,64 @@ Log lines (`rubiconvr.log`):
    the alpha guess is inverted: add `coverage`; (b) the menus and the garage (on the HUD quad in this test);
    (c) no flicker of the HUD on the screen (a missed bind); (d) frame rate unchanged.
 
-## 5. Merging with native stereo (`feat/eye-render`)
+## 5. With native stereo (`feat/int-vrui`, merged onto `feat/eye-render`)
 
-Native stereo's files are not touched here. Its D3D12 hooks (the probe's and `ListMirror`'s) already cover the
-three methods, so with the probe on `ui/UiHooks.cpp` installs nothing and logs why. At the merge:
-1. In the probe's `HkCreateRtv`: call `uisplit::OnCreateRtv(res, desc, h)`.
-2. In the **outermost** `OMSetRenderTargets` detour, before the mirror records and before the original:
-   `if (uisplit::RedirectTargets(n, rts, dsv, &ours)) { n = 1; rts = &ours; }` and record THOSE arguments into the
-   mirror. Likewise `uisplit::OnClearRtv(list, h, color, rects)` after the game's clear (its extra clear goes
-   through the list, so the mirror records it). Then the right eye's replay draws the UI into our texture again
-   (the same image: harmless) and never into the game's U, so both eyes are UI-free.
-3. Or skip the UI lists in the replay (`uisplit::IsUiResource(rt0)` on their binds): drawn once, into our texture.
-   An optimisation, not needed for correctness, once (2) is in.
-4. In `XrScreen.cpp`: pass `split = (the eyes show the game)` to `xrui::Frame`; the UI layer goes after the
-   projection layer (already: `layers[layerCount++] = uiLayer`).
-5. Present order: `uisplit::OnPresent` copies our texture before the replay; the replay's UI pass would redraw it
-   with the same content, so the order does not matter.
+Native stereo records every command the game puts in a DIRECT list into a mirror list of ours (render/ListMirror.cpp)
+and runs the frame's mirrors again at Present for the right eye (render/NsReplay.cpp). If the split ran in a detour
+under the mirror's, the mirror would record the game's own UI target and the right eye's replay would draw the HUD
+into the game's U, so the right eye's image would have it baked in. So, by `ui::PlanHooks` (ui/UiPass.h,
+ui_pass_selftest):
+
+| Switches | Who calls `OnCreateRtv` | Who calls `RedirectTargets` / `OnClearRtv` |
+|---|---|---|
+| `rubiconvr_native.txt` (it arms the probe; the mirror is hooked over the probe's list hooks) | the probe's `HkCreateRtv` | **the mirror's detours** (`listmirror::SetTargetHooks`, registered by `uihooks::Start`) |
+| `rubiconvr_ns_probe.txt` alone | the probe's `HkCreateRtv` | ui/UiHooks' own list hooks, installed after the probe's (outermost) |
+| neither | ui/UiHooks | ui/UiHooks |
+
+1. **The bind** (`render/ListMirror.cpp`, `Fwd<...>::SetTargets`): at every `OMSetRenderTargets` the mirror's detour
+   asks the split FIRST (`TargetRedirect`: the count, the first target's and the depth target's descriptors); when it
+   redirects, the one handle of ours replaces the game's in the arguments, and only then does the common forward
+   run: the bind observer (native stereo's pass counts) sees ours, the game's list gets ours, the mirror records
+   ours. One decision per bind, one count in the per-second line.
+2. **The clear** (`Fwd<...>::ClearTarget`): the game's clear goes to its list and the mirror, then the split looks at
+   it (`ClearObserver`, with the game's list). A UI clear makes the split clear our texture too, through the game's
+   list's vtable, so the call comes back through the same detour: the mirror records it (after the game's), and the
+   split recognises its own texture and stops there (no loop).
+3. **Both eyes UI-free:** the left eye is the game's own frame (its U only cleared, so its composite is the scene);
+   the right eye is the replay of the mirrors, which hold the same redirected binds and both clears, so the
+   replayed composite reads a cleared U too. The HUD is only ever in our texture.
+4. **The replay draws the HUD into our texture a second time, and that is harmless (chosen over skipping the UI
+   lists).** At Present (render/PresentHook.cpp) `uisplit::OnPresent` runs BEFORE `nsreplay::OnPresent`: our texture
+   is copied into the HUD ring on the present queue before the replay is queued on the same queue, so the copy holds
+   the game's own (left eye's) UI pass. The replay then clears our texture and draws the same UI into it again (with
+   the right eye's constants, if any UI constants were patched); nothing reads that: the game's next frame clears it
+   (the split's clear) and redraws it before the next copy. Our texture stays in `RENDER_TARGET` throughout (the
+   copy's own barriers put it back), and the game never names it in a barrier, so the replay's restoring
+   transitions leave it alone. The cost is the UI's few draws (1 to 4 small lists) once more on the GPU. Skipping
+   the UI lists (`uisplit::IsUiResource` on their binds) would save that, but leaving whole lists out of the replay
+   changes which transitions it restores (the UI lists bind the scene's D32S8 too) and needs live evidence first;
+   it stays an optimisation for later.
+5. **When it splits** (`ui::SplitWanted`, xr/XrScreen.cpp): with the stereo layer set up (`xrstereo::Active`), only
+   while it is live (`xrstereo::Live`: eye pairs come, whether or not that headset frame renders, so a frame the
+   runtime skips never flips the split); menus, the garage and loads (no pairs: the theater screen) keep the HUD in
+   the game's image. Without the stereo layer (M1's screen), always, as on main.
+6. **Order at start** (src/loader/AsiMain.cpp): `nsreplay::Start`, `uisplit::Configure` (so the probe's
+   `HkCreateRtv` feeds the split from the game's first descriptor), `nsprobe::Start`, then `uihooks::Start` (the plan
+   needs the probe's state). With the probe alone, ui/UiHooks' D3D12CreateDevice detour is installed after the
+   probe's, so it runs first, calls the probe's (which hooks the device) and then hooks the list methods over the
+   probe's; the late path (`RememberPresentQueue`) calls `nsprobe::OnSwapchain` before `uihooks::OnSwapchain`.
+7. **Known:** for the first one or two eye pairs after a menu the split was still off, so they may show the HUD
+   baked in; the split starts and stops between frames, so a list the game recorded ahead of the Present that flips
+   it can draw one frame's UI half into ours and half into U (one frame).
+
+**The live test with native stereo** (started from the launcher, `rubiconvr_native.txt` with `eyes`, the head file
+as for the stereo tests): `rubiconvr_vr_ui.txt` = `on`. In the log: the two `ui: native stereo is on ...` / `ui: the
+list mirror's ... detours are in` lines; in a mission, `ui: the split is ON: ...` and every 5 s `ui: per second:
+~fps presents, ~fps UI clears, 1-4x binds of the UI target (all with a depth-stencil), the same redirected to ours,
+~fps UI images copied, 0 skipped; 1 UI target(s) learned; splitting (the eyes get no UI)`; in a menu or the garage,
+`ui: the split is off: ...`. In the headset: no HUD in EITHER eye (close one eye, then the other), the HUD once on
+its quad at 1.4 m, sharp, not doubled; the monitor shows no HUD while splitting; the native-stereo per-second
+lines unchanged from a run without the file (no new skips).
 
 ## 6. Our own menu panel (the mod's settings): sketch only
 
@@ -180,11 +229,15 @@ them), so a setting made in the panel is the same as one made by hand.
 
 ## Files and tests
 
-- `src/ui/UiPass.h`: the switch's words, the UI clear, the learned targets, the classifier, the probe-line parser.
+- `src/ui/UiPass.h`: the switch's words, the UI clear, the learned targets, the classifier, the probe-line parser;
+  who calls the split (`PlanHooks`) and when it runs (`SplitWanted`).
 - `src/ui/UiMath.h`: the quad's size from the headset, the colour fit.
-- `src/ui/UiSplit.h/.cpp`: the redirect and the ring; `src/ui/UiHooks.h/.cpp`: its own D3D12 hooks (probe off).
+- `src/ui/UiSplit.h/.cpp`: the redirect and the ring; `src/ui/UiHooks.h/.cpp`: its own D3D12 hooks, or (native
+  stereo) the adapters the list mirror calls.
 - `src/ui/UiConvert.h/.cpp`: the shader (filter + colour fit); `src/xr/XrUi.h/.cpp`: the swapchain, follow, layer.
-- Wired in: `src/loader/AsiMain.cpp` (Configure, hooks), `src/render/PresentHook.cpp` (OnPresent, Drain, late
-  hooks), `src/xr/XrScreen.cpp` (Begin, End, Frame, Recentred; two layers).
-- `ui_pass_selftest` (the run6 lines), `ui_math_selftest` (sizing, colour fit), `ui_convert_selftest` (the shader on
+- Wired in: `src/loader/AsiMain.cpp` (Configure, hooks), `src/render/PresentHook.cpp` (OnPresent before the
+  replay, Drain, late hooks), `src/xr/XrScreen.cpp` (Begin, End, Frame with `SplitWanted`, Recentred; two layers),
+  `src/render/ListMirror.cpp` (`SetTargetHooks`: the redirect before the mirror records), `src/render/NsProbe.cpp`
+  (`HkCreateRtv` calls `OnCreateRtv`), `src/xr/XrStereo.cpp` (`Active`, `Live`).
+- `ui_pass_selftest` (the run6 lines, `PlanHooks`, `SplitWanted`), `ui_math_selftest` (sizing, colour fit), `ui_convert_selftest` (the shader on
   the GPU against the maths; SKIP without a GPU).

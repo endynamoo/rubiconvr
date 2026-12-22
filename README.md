@@ -56,6 +56,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **The VR UI in native stereo:** the HUD comes off both eyes' pictures, not just the left: the mod now
+  takes the HUD out inside the same drawing it copies for the right eye, so both eyes get the scene alone and
+  the HUD is drawn once, on its own flat quad. Only while the eyes show the game; menus and the garage keep
+  their HUD on the theater screen. Off by default (`rubiconvr_vr_ui.txt`); untested in the headset (#?).
 - 🧪 **The VR UI, first build:** the game's HUD comes off the picture and onto one flat quad of its own, 60
   degrees wide at 1.4 m, sized from your headset's resolution and following lazily like the screen. The game
   draws its HUD into a layer of its own; the mod sends that layer to the headset instead, so the eyes get the

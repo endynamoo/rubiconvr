@@ -186,6 +186,37 @@ int main() {
         Check(ParseConfig("on", true).alpha == AlphaMode::Transmittance, "the alpha is transmittance by default");
     }
 
+    // ---- Who calls the split (docs/VR-UI.md 5) ----
+    {
+        const HookPlan native = PlanHooks(/*probeOn=*/true, /*nativeArmed=*/true);
+        Check(native.viaMirror && !native.ownLists && !native.ownDevice,
+              "native stereo: the list mirror's detours run the split (before they record), the probe's the RTVs; no "
+              "hooks of our own");
+        const HookPlan probe = PlanHooks(true, false);
+        Check(!probe.viaMirror && probe.ownLists && !probe.ownDevice,
+              "the probe alone: our own list hooks (outermost, over the probe's), the probe's the RTVs");
+        const HookPlan none = PlanHooks(false, false);
+        Check(!none.viaMirror && none.ownLists && none.ownDevice, "neither: our own hooks for all three methods");
+        const HookPlan odd = PlanHooks(false, true);
+        Check(!odd.viaMirror && odd.ownLists && odd.ownDevice,
+              "native armed without the probe (no mirror can be hooked): our own hooks, never none");
+        bool everyCaseHooked = true;
+        for (int p = 0; p < 2; ++p)
+            for (int n = 0; n < 2; ++n) {
+                const HookPlan h = PlanHooks(p != 0, n != 0);
+                everyCaseHooked &= (h.viaMirror != h.ownLists) && (h.ownDevice != (p != 0));
+            }
+        Check(everyCaseHooked, "every case: exactly one caller for the list methods and one for the RTVs");
+    }
+
+    // ---- When the split runs (xr/XrUi.h Frame's `split`) ----
+    {
+        Check(SplitWanted(false, false), "M1's screen alone: always split (the screen without its HUD, the HUD quad)");
+        Check(SplitWanted(true, true), "native stereo, the eyes show the game: split (both eyes UI-free, the HUD quad)");
+        Check(!SplitWanted(true, false),
+              "native stereo, no eye pairs (a menu, the garage, a load): no split, the theater screen keeps its HUD");
+    }
+
     std::printf("ui_pass_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }
