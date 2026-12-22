@@ -1,10 +1,9 @@
 #pragma once
 
-// The game bridge's views for the hand aim (docs/HAND-AIM.md): the player's shoot module (which weapon slot
+// The game bridge's views for the hand aim (docs/SHOT-AIM.md): the player's shoot module (which weapon slot
 // fires, and the per-slot shot matrix), its weapon slots, and the bullets. Read from the exe on disk (1.9.0.0);
 // every access checks the vtable and, for the player's modules, that the module still belongs to that player.
-// Only the two arm weapons' matrices can be written here: the shoulders' setters do not exist. Pure:
-// hand_aim_selftest.
+// Only the four weapon slots' matrices can be written here, no body weapon's. Pure: shot_aim_selftest.
 
 #include <cmath>
 #include <cstddef>
@@ -38,7 +37,8 @@ inline constexpr uint32_t kShootEntry = 0x140;        // the slot entries
 inline constexpr uint32_t kShootEntrySize = 0x40;
 inline constexpr uint32_t kEntryValid = 0x04;         // byte: fire uses the matrix below, not its own aim
 inline constexpr uint32_t kEntryMatrix = 0x10;        // 3x4, columns X, Y, Z (the shot's direction), position
-// CSChrWeaponModule: one object per slot; its parameter row at +0x18.
+// CSChrWeaponModule: one weapon object per slot, in place; its parameter row at +0x18 (shared: every character's
+// weapon of that kind reads the same row, so never write one).
 inline constexpr uint32_t kWeaponSlot = 0x10;
 inline constexpr uint32_t kWeaponSlotSize = 0x480;
 inline constexpr uint32_t kSlotRow = 0x18;
@@ -66,6 +66,7 @@ inline constexpr int kHandlesPerEmitter = 0x80;
 // The weapon slots, in the game's own order (its table at +0x4CAFE70 names them in Japanese).
 inline constexpr int kSlotLeftArm = 0, kSlotRightArm = 1, kSlotLeftShoulder = 2, kSlotRightShoulder = 3;
 inline constexpr int kSlots = 4;
+inline bool IsWeaponSlot(int slot) { return slot >= 0 && slot < kSlots; }
 inline bool IsArmSlot(int slot) { return slot == kSlotLeftArm || slot == kSlotRightArm; }
 inline const char* SlotText(int slot) {
     switch (slot) {
@@ -112,15 +113,15 @@ public:
         return Owned() && Get(layout::kShootAny, any) && Get(layout::kShootWanted, wanted);
     }
     bool Entry(int slot, ShootEntry* out) const {
-        return slot >= 0 && slot < kSlots && Owned() && GetBytes(EntryOff(slot), out->bytes, sizeof(out->bytes));
+        return IsWeaponSlot(slot) && Owned() && GetBytes(EntryOff(slot), out->bytes, sizeof(out->bytes));
     }
-    // The arm weapons only.
-    bool SetArmMatrix(int slot, const float m[12]) const {
-        return IsArmSlot(slot) && Owned() && SetBytes(EntryOff(slot) + layout::kEntryMatrix, m, 48);
+    // The four weapon slots only.
+    bool SetMatrix(int slot, const float m[12]) const {
+        return IsWeaponSlot(slot) && Owned() && SetBytes(EntryOff(slot) + layout::kEntryMatrix, m, 48);
     }
-    bool SetArmValid(int slot, bool on) const {
+    bool SetValid(int slot, bool on) const {
         const uint8_t v = on ? 1 : 0;
-        return IsArmSlot(slot) && Owned() && Set(EntryOff(slot) + layout::kEntryValid, v);
+        return IsWeaponSlot(slot) && Owned() && Set(EntryOff(slot) + layout::kEntryValid, v);
     }
 
 private:
@@ -128,20 +129,30 @@ private:
     uint64_t owner_ = 0;
 };
 
-// How far the weapon in `slot` lets its shot be turned off the barrel toward the lock's point (degrees). False
-// when the slot is empty or unreadable.
-inline bool TurnLimits(Memory& m, const AddressTable& t, uint64_t player, int slot, int* yawDeg, int* pitchDeg) {
+// The weapon in `slot`: [player +0x320] +0x138, the module's vtable and owner checked, then the slot's object
+// (kWeaponSlotSize bytes, inside the module) and its parameter row. False when the slot is empty or unreadable.
+struct WeaponSlot {
+    uint64_t module = 0, object = 0, row = 0;
+};
+inline bool FindWeaponSlot(Memory& m, const AddressTable& t, uint64_t player, int slot, WeaponSlot* out) {
     uint64_t table = 0, mod = 0, owner = 0, row = 0;
-    uint8_t yaw = 0, pitch = 0;
-    if (slot < 0 || slot >= kSlots || !m.Read(static_cast<uintptr_t>(player + layout::kPlayerModules), &table) ||
+    if (!IsWeaponSlot(slot) || !player || !m.Read(static_cast<uintptr_t>(player + layout::kPlayerModules), &table) ||
         !PlausiblePointer(table) || !m.Read(static_cast<uintptr_t>(table + layout::kModuleWeapon), &mod) ||
         !m.HasVtable(mod, t.Get(Addr::WeaponModuleVtable)) ||
         !m.Read(static_cast<uintptr_t>(mod + layout::kModuleOwner), &owner) || owner != player)
         return false;
     const uint64_t at = mod + layout::kWeaponSlot + static_cast<uint64_t>(slot) * layout::kWeaponSlotSize;
-    if (!m.Read(static_cast<uintptr_t>(at + layout::kSlotRow), &row) || !PlausiblePointer(row) ||
-        !m.Read(static_cast<uintptr_t>(row + layout::kRowTurnYaw), &yaw) ||
-        !m.Read(static_cast<uintptr_t>(row + layout::kRowTurnPitch), &pitch))
+    if (!m.Read(static_cast<uintptr_t>(at + layout::kSlotRow), &row) || !PlausiblePointer(row)) return false;
+    *out = {mod, at, row};
+    return true;
+}
+
+// How far the weapon in `slot` lets its shot be turned off the barrel toward the lock's point (degrees).
+inline bool TurnLimits(Memory& m, const AddressTable& t, uint64_t player, int slot, int* yawDeg, int* pitchDeg) {
+    WeaponSlot w;
+    uint8_t yaw = 0, pitch = 0;
+    if (!FindWeaponSlot(m, t, player, slot, &w) || !m.Read(static_cast<uintptr_t>(w.row + layout::kRowTurnYaw), &yaw) ||
+        !m.Read(static_cast<uintptr_t>(w.row + layout::kRowTurnPitch), &pitch))
         return false;
     *yawDeg = yaw;
     *pitchDeg = pitch;

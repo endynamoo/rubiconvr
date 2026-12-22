@@ -1,8 +1,8 @@
 #pragma once
 
-// The aim probe's judging (docs/HAND-AIM.md 3): what one shot followed (the barrel, our hand's ray, the game's
+// The aim probe's judging (docs/SHOT-AIM.md 3): what one shot followed (the barrel, our hand's ray, the game's
 // camera, the view), whether our arm or the game's was in the pose when it left, the ranking of the vectors that
-// follow the game camera's ray, and the bullet's fields that lie along its flight. Pure: hand_aim_selftest.
+// follow the game camera's ray, and the bullet's fields that lie along its flight. Pure: shot_aim_selftest.
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +13,7 @@
 
 #include "aim/AimMath.h"
 
-namespace rv::aim {
+namespace rv::shots {
 
 // ---- One shot ------------------------------------------------------------------------------------------------
 
@@ -228,4 +228,4 @@ private:
     int bullets_ = 0;
 };
 
-}  // namespace rv::aim
+}  // namespace rv::shots

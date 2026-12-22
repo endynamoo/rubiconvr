@@ -1,10 +1,10 @@
 #pragma once
 
-// `aim slots` (docs/HAND-AIM.md 2): the arm weapons fire along our rays. The game's fire function takes a slot's
+// `aim slots` (docs/SHOT-AIM.md 2): a weapon slot fires where we say. The game's fire function takes a slot's
 // precomputed shot matrix instead of its own aim whenever the slot's valid byte is set, and for the player it
-// leaves those entries alone while it precomputes nothing itself; so the entry is ours to keep filled. Slots 0 and
-// 1 (the arms) only. The valid byte is set after the matrix and cleared before it is put back: a stale matrix
-// never stays behind. Pure, over the bridge's memory: hand_aim_selftest.
+// leaves those entries alone while it precomputes nothing itself; so the entry is ours to keep filled. Each
+// of the four slots is on or off by itself. The valid byte is set after the matrix and cleared before it is put back: a stale matrix
+// never stays behind. Pure, over the bridge's memory: shot_aim_selftest.
 
 #include <cmath>
 #include <cstdint>
@@ -14,27 +14,44 @@
 #include "aim/HandRay.h"
 #include "bridge/AimObjects.h"
 
-namespace rv::aim {
+namespace rv::shots {
+
+using aim::HandRay;
 
 inline constexpr uint64_t kRayMaxAgeMs = 150;
 inline constexpr float kMuzzleReach = 40.0f;  // metres from the AC: farther is not its gun
 
-// The hand's ray as a shot matrix. False (with a constant reason) when it must not be used.
-inline bool RayMatrix(const HandRay& r, uint64_t nowMs, V3 acPos, float out[12], const char** why) {
-    const V3 o{r.origin[0], r.origin[1], r.origin[2]}, d{r.dir[0], r.dir[1], r.dir[2]};
-    *why = "no ray";
-    if (!r.valid) return false;
-    *why = "the ray is old";
-    if (r.tickMs > nowMs + kRayMaxAgeMs || nowMs > r.tickMs + kRayMaxAgeMs) return false;
-    *why = "the ray is not a direction";
-    if (!Finite(d) || std::fabs(Len(d) - 1) > 0.05f) return false;
-    *why = "the ray's origin is not at the AC";
-    if (!Finite(o) || !(Len(o - acPos) < kMuzzleReach)) return false;
-    *why = "";
-    return ShotMatrix(o, d, out);
+// Where one slot's shots are to go: from `origin` (the muzzle) along `at` (unit), or, with `point`, to the place
+// `at`. The game's world, metres.
+struct SlotAim {
+    bool valid = false;
+    bool point = false;
+    V3 origin{}, at{};
+    uint64_t tickMs = 0;  // GetTickCount64 when it was made
+};
+inline constexpr float kPointNear = 2.0f;  // metres: an aim point nearer to the muzzle than this gives no direction
+
+inline SlotAim FromRay(const HandRay& r) {
+    return {r.valid, false, {r.origin[0], r.origin[1], r.origin[2]}, {r.dir[0], r.dir[1], r.dir[2]}, r.tickMs};
 }
 
-struct ArmWant {
+// It as a shot matrix. `acPos`: the AC's own place (the physics module's: PlayerIns' +0x5F0 is the TARGET's while
+// one is locked). False (with a constant reason) when it must not be used.
+inline bool AimMatrix(const SlotAim& a, uint64_t nowMs, V3 acPos, float out[12], const char** why) {
+    *why = "no aim";
+    if (!a.valid) return false;
+    *why = "the aim is old";
+    if (a.tickMs > nowMs + kRayMaxAgeMs || nowMs > a.tickMs + kRayMaxAgeMs) return false;
+    *why = "its origin is not at the AC";
+    if (!Finite(a.origin) || !Finite(acPos) || !(Len(a.origin - acPos) < kMuzzleReach)) return false;
+    const V3 d = a.point ? a.at - a.origin : a.at;
+    *why = a.point ? "the aim point is at the muzzle" : "the aim is not a direction";
+    if (!Finite(d) || (a.point ? Len(d) < kPointNear : std::fabs(Len(d) - 1) > 0.05f)) return false;
+    *why = "";
+    return ShotMatrix(a.origin, d, out);
+}
+
+struct SlotWant {
     bool on = false;
     float matrix[12] = {};
 };
@@ -49,38 +66,38 @@ struct SlotStats {
 
 class SlotWriter {
 public:
-    // `module` as found now (may be none), and what each arm's shot is to be.
-    void Tick(const bridge::ShootModule& module, const ArmWant want[2], SlotStats* s) {
+    // `module` as found now (may be none), and where each slot's shots are to go.
+    void Tick(const bridge::ShootModule& module, const SlotWant want[bridge::kSlots], SlotStats* s) {
         if (module.Address() != held_.Address() || module.Owner() != held_.Owner()) {
             Release(s);
             held_ = module;
         }
-        for (int a = 0; a < 2; ++a) {
-            if (want[a].on && held_.Address()) Hold(a, want[a].matrix, s);
-            else LetGo(a, s);
+        for (int i = 0; i < bridge::kSlots; ++i) {
+            if (want[i].on && held_.Address()) Hold(i, want[i].matrix, s);
+            else LetGo(i, s);
         }
     }
     // Everything of ours goes: the word is gone, the gate shut.
     void Release(SlotStats* s) {
-        for (int a = 0; a < 2; ++a) LetGo(a, s);
+        for (int i = 0; i < bridge::kSlots; ++i) LetGo(i, s);
     }
-    bool Holding(int arm) const { return arm_[arm].held; }
-    // What we last wrote for that arm.
-    bool Ours(int arm, float out[12]) const {
-        if (!arm_[arm].held) return false;
-        std::memcpy(out, arm_[arm].ours, 48);
+    bool Holding(int slot) const { return slot_[slot].held; }
+    // What we last wrote for that slot.
+    bool Ours(int slot, float out[12]) const {
+        if (!slot_[slot].held) return false;
+        std::memcpy(out, slot_[slot].ours, 48);
         return true;
     }
 
 private:
-    struct Arm {
+    struct Slot {
         bool held = false;
         float before[12] = {};  // the entry's matrix as the game had it
         float ours[12] = {};
     };
 
     void Hold(int slot, const float m[12], SlotStats* s) {
-        Arm& a = arm_[slot];
+        Slot& a = slot_[slot];
         bridge::ShootEntry e;
         if (!held_.Entry(slot, &e)) {
             a.held = false;  // the module is gone, and what we wrote with it
@@ -101,14 +118,14 @@ private:
             if (!same) ++s->games;
         }
         if (same && e.Valid() && std::memcmp(m, a.ours, 48) == 0) return;
-        if (!held_.SetArmMatrix(slot, m)) {
+        if (!held_.SetMatrix(slot, m)) {
             ++s->refused;
             LetGo(slot, s);
             return;
         }
         std::memcpy(a.ours, m, 48);
         a.held = true;
-        if (e.Valid() || held_.SetArmValid(slot, true)) {
+        if (e.Valid() || held_.SetValid(slot, true)) {
             ++s->writes;
         } else {
             ++s->refused;
@@ -117,15 +134,15 @@ private:
     }
 
     void LetGo(int slot, SlotStats* s) {
-        Arm& a = arm_[slot];
+        Slot& a = slot_[slot];
         if (!a.held) return;
         a.held = false;
         // The valid byte first: a shot between the two takes the game's own aim.
-        if (held_.SetArmValid(slot, false) && held_.SetArmMatrix(slot, a.before)) ++s->restored;
+        if (held_.SetValid(slot, false) && held_.SetMatrix(slot, a.before)) ++s->restored;
     }
 
     bridge::ShootModule held_;
-    Arm arm_[2];
+    Slot slot_[bridge::kSlots];
 };
 
-}  // namespace rv::aim
+}  // namespace rv::shots

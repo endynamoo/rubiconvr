@@ -1,7 +1,7 @@
-// Hand aim's pure parts (docs/HAND-AIM.md): the switch file, the ray to the game's shot matrix, the writer of the
-// arm slots over fake memory shaped like the game's (src/aim/AimSlots.h, src/bridge/AimObjects.h), the bullets'
+// Where the shots go, its pure parts (docs/SHOT-AIM.md): the switch file, the ray to the game's shot matrix, the writer of the
+// weapon slots over fake memory shaped like the game's (src/aim/AimSlots.h, src/bridge/AimObjects.h), the bullets'
 // pools, and the probe's judging and rankings (src/aim/AimProbe.h). Run:
-//   build\bin\hand_aim_selftest.exe
+//   build\bin\shot_aim_selftest.exe
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -17,7 +17,7 @@
 #include "bridge_fake.h"
 
 using namespace rv;
-using namespace rv::aim;
+using namespace rv::shots;
 using namespace rv::bridge;
 using bridgetest::Check;
 
@@ -27,22 +27,30 @@ bool Near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps;
 bool Near(V3 a, V3 b, float eps = 1e-3f) { return Len(a - b) <= eps; }
 
 HandRay Ray(V3 o, V3 d, uint64_t tick) { return {true, {o.x, o.y, o.z}, {d.x, d.y, d.z}, tick}; }
+bool RayMatrix(const HandRay& r, uint64_t now, V3 ac, float out[12], const char** why) { return AimMatrix(FromRay(r), now, ac, out, why); }
+bool Slots(const Config& c, bool la, bool ra, bool ls, bool rs) { return c.slot[0] == la && c.slot[1] == ra && c.slot[2] == ls && c.slot[3] == rs; }
 
 void ConfigTests() {
     ConfigParse p = ParseConfig("");
     Check(!p.config.Any() && p.errors.empty(), "file: empty: nothing");
     p = ParseConfig("\xEF\xBB\xBFprobe   # look\r\n");
-    Check(p.config.probe && !p.config.slots && p.errors.empty() && p.notes == "probe", "file: probe, a BOM, a comment and CRLF");
-    p = ParseConfig("Aim Slots\nhands right\n");
-    Check(p.config.slots && !p.config.hand[0] && p.config.hand[1] && p.errors.empty(), "file: aim slots, the right arm only");
+    Check(p.config.probe && !p.config.Slots() && p.errors.empty() && p.notes == "probe", "file: probe, a BOM, a comment and CRLF");
+    p = ParseConfig("Aim Slots");
+    Check(Slots(p.config, true, true, false, false) && p.errors.empty(), "file: aim slots alone: both arms, never a shoulder");
+    p = ParseConfig("aim slots right-arm\n");
+    Check(Slots(p.config, false, true, false, false) && p.errors.empty(), "file: aim slots, the right arm only");
+    p = ParseConfig("aim slots left-shoulder right-shoulder");
+    Check(Slots(p.config, false, false, true, true) && p.errors.empty(), "file: aim slots, the shoulders only");
+    p = ParseConfig("aim slots left-arm right-foot");
+    Check(!p.config.Any() && p.errors.find("right-foot") != std::string::npos, "file: a slot there is not: said, and none of the line taken");
     p = ParseConfig("aim slots\ntest 30\nprobe");
-    Check(p.config.slots && p.config.probe && p.config.testDeg == 30 && p.notes.find("TEST") != std::string::npos,
+    Check(p.config.Slots() && p.config.probe && p.config.testDeg == 30 && p.notes.find("TEST") != std::string::npos,
           "file: the test ray, said in the notes");
     p = ParseConfig("aim slots\naim off");
     Check(!p.config.Any(), "file: aim off wins when it comes last");
     p = ParseConfig("aim bullet");
     Check(!p.config.Any() && p.errors.find("not built") != std::string::npos, "file: aim bullet is said to be not built, nothing on");
-    p = ParseConfig("aim\ntest x\ntest 200\nhands up\nshoulders on");
+    p = ParseConfig("aim\ntest x\ntest 200\naim up\nshoulders on");
     Check(!p.config.Any() && p.config.testDeg == 0 && p.errors.find("line 1") == 0 && p.errors.find("line 5") != std::string::npos,
           "file: what is not understood is named by its line and changes nothing");
 }
@@ -99,12 +107,18 @@ void MathTests() {
     Check(RayMatrix(Ray({2, 6, -4}, {0, 0, -1}, 1000), 1050, ac, out, &why) && ShotDir(out).z == -1 && !*why, "ray: a fresh one is taken");
     HandRay r = Ray({2, 6, -4}, {0, 0, -1}, 1000);
     r.valid = false;
-    Check(!RayMatrix(r, 1050, ac, out, &why) && !std::strcmp(why, "no ray"), "ray: not valid");
-    Check(!RayMatrix(Ray({2, 6, -4}, {0, 0, -1}, 1000), 1200, ac, out, &why) && !std::strcmp(why, "the ray is old"), "ray: over 150 ms old");
+    Check(!RayMatrix(r, 1050, ac, out, &why) && !std::strcmp(why, "no aim"), "ray: not valid");
+    Check(!RayMatrix(Ray({2, 6, -4}, {0, 0, -1}, 1000), 1200, ac, out, &why) && !std::strcmp(why, "the aim is old"), "ray: over 150 ms old");
     Check(!RayMatrix(Ray({2, 6, -4}, {0, 0, -3}, 1000), 1000, ac, out, &why), "ray: not of unit length");
     Check(!RayMatrix(Ray({2, 6, -4}, {NAN, 0, -1}, 1000), 1000, ac, out, &why), "ray: not a number");
-    Check(!RayMatrix(Ray({200, 6, -4}, {0, 0, -1}, 1000), 1000, ac, out, &why) && !std::strcmp(why, "the ray's origin is not at the AC"),
+    Check(!RayMatrix(Ray({200, 6, -4}, {0, 0, -1}, 1000), 1000, ac, out, &why) && !std::strcmp(why, "its origin is not at the AC"),
           "ray: its origin 200 m from the AC");
+    SlotAim p{true, true, {2, 6, -4}, {2, 6, -304}, 1000};
+    Check(AimMatrix(p, 1000, ac, out, &why) && Near(ShotDir(out), {0, 0, -1}) && Near(ShotOrigin(out), {2, 6, -4}), "point: from the muzzle to it");
+    p.at = {2, 6, -5};
+    Check(!AimMatrix(p, 1000, ac, out, &why) && !std::strcmp(why, "the aim point is at the muzzle"), "point: 1 m from the muzzle: none");
+    p.at = {NAN, 6, -304};
+    Check(!AimMatrix(p, 1000, ac, out, &why), "point: not a number");
 }
 
 // The game's memory: a player, its module table, its shoot and weapon modules, the bullet manager.
@@ -180,8 +194,8 @@ void ObjectTests() {
     const float m[12] = {1, 0, 0, 9, 0, 1, 0, 9, 0, 0, 1, 9};
     const auto before = w.ShootBytes();
     bool refused = true;
-    for (int slot : {-1, 2, 3, 4, 16, 17, 31, 32}) refused &= !s.SetArmMatrix(slot, m) && !s.SetArmValid(slot, true);
-    Check(refused && w.ShootBytes() == before, "slots: no write to a shoulder or any other slot goes through");
+    for (int slot : {-1, 4, 16, 17, 31, 32}) refused &= !s.SetMatrix(slot, m) && !s.SetValid(slot, true);
+    Check(refused && w.ShootBytes() == before, "slots: no write to any but the four weapon slots goes through");
     w.space.Put<int32_t>(World::kShoot + 0xB0 + 4, 7);
     w.space.Put<int32_t>(World::kShoot + 0x28, 9);
     int32_t c[kSlots], total;
@@ -189,6 +203,10 @@ void ObjectTests() {
     int yaw = 0, pitch = 0;
     Check(TurnLimits(w.m, w.t, World::kPlayer, 1, &yaw, &pitch) && yaw == 12 && pitch == 8, "weapon slot: how far its shots are turned");
     Check(!TurnLimits(w.m, w.t, World::kPlayer, 3, &yaw, &pitch), "weapon slot: an empty one has no row");
+    WeaponSlot ws;
+    Check(FindWeaponSlot(w.m, w.t, World::kPlayer, 1, &ws) && ws.module == World::kWeapon && ws.object == World::kWeapon + 0x490 &&
+              ws.row == World::kRow + 0x400 && !FindWeaponSlot(w.m, w.t, World::kPlayer, 4, &ws) && !FindWeaponSlot(w.m, w.t, World::kPlayer2, 1, &ws),
+          "weapon slot: its object and its row; no fifth, and none of another player's");
     uint64_t h = 0;
     bool own = true;
     Check(!LockTarget(w.m, World::kPlayer, 0, &h, &own), "lock: none");
@@ -198,11 +216,11 @@ void ObjectTests() {
     Check(LockTarget(w.m, World::kPlayer, 1, &h, &own) && h == 0x66 && own && LockTarget(w.m, World::kPlayer, 2, &h, &own) && h == 0x55,
           "lock: the right side's own target is the right slots' only");
     w.space.Put<uint64_t>(World::kShoot + 8, World::kPlayer2);
-    Check(!s.Owned() && !s.SetArmValid(0, true) && !ShootModule::Find(w.m, w.t, World::kPlayer).Address(),
+    Check(!s.Owned() && !s.SetValid(0, true) && !ShootModule::Find(w.m, w.t, World::kPlayer).Address(),
           "shoot module: another character's is refused");
     w.space.Put<uint64_t>(World::kShoot + 8, World::kPlayer);
     w.space.Put<uint64_t>(World::kShoot, 0x1234ull);
-    Check(!s.SetArmMatrix(0, m) && !ShootModule::Find(w.m, w.t, World::kPlayer).Address(), "shoot module: a freed one is refused");
+    Check(!s.SetMatrix(0, m) && !ShootModule::Find(w.m, w.t, World::kPlayer).Address(), "shoot module: a freed one is refused");
 
     // Features.
     AddressTable t = w.t;
@@ -218,7 +236,7 @@ void WriterTests() {
     ShootModule s = ShootModule::Find(w.m, w.t, World::kPlayer);
     SlotWriter wr;
     SlotStats st;
-    ArmWant want[2];
+    SlotWant want[kSlots];
     ShotMatrix({-2, 6, -4}, {0.6f, 0, -0.8f}, want[0].matrix);
     ShotMatrix({2, 6, -4}, {-0.6f, 0, -0.8f}, want[1].matrix);
     wr.Tick(s, want, &st);
@@ -269,6 +287,19 @@ void WriterTests() {
           "writer: no ray for the left arm: its valid byte cleared and its bytes back, the right arm kept");
     wr.Release(&st);
     Check(w.ShootBytes() == clean, "writer: off: every byte as the game had it");
+
+    // A shoulder by itself, the arms the game's.
+    want[0].on = want[1].on = false;
+    want[3].on = true;
+    ShotMatrix({3, 9, 1}, {0, 0.6f, -0.8f}, want[3].matrix);
+    wr.Tick(s, want, &st);
+    w.SlotMatrix(3, m);
+    Check(w.ValidByte(3) == 1 && Near(ShotDir(m), {0, 0.6f, -0.8f}) && w.ValidByte(0) == 0 && w.ValidByte(1) == 0 && w.ValidByte(2) == 0 &&
+              wr.Holding(3) && !wr.Holding(1),
+          "writer: the right shoulder alone");
+    want[3].on = false;
+    wr.Tick(s, want, &st);
+    Check(w.ShootBytes() == clean, "writer: the shoulder put back");
 
     // The game's own precompute stands there before us: left alone.
     st = SlotStats{};

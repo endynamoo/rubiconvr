@@ -24,7 +24,7 @@ enum class Feature : uint8_t {
     LookRead,      // the player's camera rig, ChrCam and its follow camera (the face-look probe)
     LookWrite,     // writing the follow camera's orientation (face-look, FACE-LOOK.md)
     BodyWrite,     // writing the AC's pose arrays (the VRIK body, VRIK-V1-BUILD.md)
-    AimRead,       // the player's shoot module: who fires, and the per-slot shot matrix (HAND-AIM.md)
+    AimRead,       // the player's shoot module: who fires, and the per-slot shot matrix (SHOT-AIM.md)
     ShotRead,      // its weapon slots and the bullets it makes (the aim probe)
     AimWrite,      // writing the arm weapons' shot matrix (hand aim)
     Count

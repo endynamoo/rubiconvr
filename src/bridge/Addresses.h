@@ -56,9 +56,9 @@ enum class Addr : uint8_t {
     HkaSkeletonVtable,  // Havok's hkaSkeleton (RTTI)
     ChrCamVtable,       // the player's camera rig, ChrCam (AC-PLACE-CAMRIG.md 1)
     FollowCam2Vtable,   // ChrCam's follow camera, ChrFollowCam2 (FACE-LOOK.md 2.1)
-    ShootModuleVtable,  // a character's CSChrShootModule (HAND-AIM.md 2)
-    WeaponModuleVtable, // its CSChrWeaponModule (HAND-AIM.md 2)
-    BulletManager,      // the CSBulletManager singleton's pointer (.data) (HAND-AIM.md 3)
+    ShootModuleVtable,  // a character's CSChrShootModule (SHOT-AIM.md 2)
+    WeaponModuleVtable, // its CSChrWeaponModule (SHOT-AIM.md 2)
+    BulletManager,      // the CSBulletManager singleton's pointer (.data) (SHOT-AIM.md 3)
     BulletInsVtable,    // one bullet, CSBulletIns
     Count
 };

@@ -1,7 +1,7 @@
 #pragma once
 
-// The hand aim's maths (docs/HAND-AIM.md 2): a ray to the game's shot matrix and back, angles, and which axis of
-// the weapon bone is the barrel. Pure: hand_aim_selftest.
+// The hand aim's maths (docs/SHOT-AIM.md 2): a ray to the game's shot matrix and back, angles, and which axis of
+// the weapon bone is the barrel. Pure: shot_aim_selftest.
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +10,7 @@
 #include "body/BodyPose.h"
 #include "camwrite/CamMath.h"
 
-namespace rv::aim {
+namespace rv::shots {
 
 using camwrite::Cross;
 using camwrite::Dot;
@@ -110,4 +110,4 @@ inline V3 Raised(V3 fwd, float upDeg) {
     return f * std::cos(a) + V3{0, std::sin(a), 0};
 }
 
-}  // namespace rv::aim
+}  // namespace rv::shots

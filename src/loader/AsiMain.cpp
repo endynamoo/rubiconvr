@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "aim/HandAim.h"
+#include "aim/ShotAim.h"
 #include "body/AcEyes.h"
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
@@ -130,10 +130,10 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3, the VRIK body: the AC's arms follow the controllers; only while rubiconvr_vrik.txt next to the game's
     // exe says so (body/Vrik.h, docs/VRIK-V1-BUILD.md; re-read live). Data through the bridge only.
     rv::vrik::Start();
-    // M5, hand aim (docs/HAND-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
-    // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/HandAim.h; re-read live).
+    // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
+    // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.
-    rv::aim::Start();
+    rv::shots::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);
