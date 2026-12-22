@@ -20,6 +20,9 @@
 
 #include <d3d12.h>
 
+#include <cstddef>
+#include <cstdint>
+
 namespace rv::nsprobe {
 
 inline constexpr const wchar_t* kSwitchFile = L"rubiconvr_ns_probe.txt";
@@ -39,5 +42,9 @@ void OnSwapchain(ID3D12Device* device, ID3D12CommandQueue* queue);
 
 // From the Present hook, at each real Present (depth 1, not a test): steps the burst clock.
 void OnPresent();
+
+// Native stereo (render/NsReplay.cpp): a GPU virtual address in a CPU-visible buffer the game made -> the
+// probe's own mapping of it (readable and writable) and the bytes left in that buffer. False: not one.
+bool UploadCpu(uint64_t va, uint8_t** cpu, size_t* avail);
 
 }  // namespace rv::nsprobe

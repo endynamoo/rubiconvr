@@ -105,6 +105,20 @@ int main() {
         Check(alternates && allOk, "500 frames: the eyes alternate, each Present tagged with its own frame");
     }
     {
+        // Native stereo: the left eye's record carries the right eye's view, the camera and the shift.
+        WriteLog<16> log;
+        log.Note(3, kLeft, View(3, kLeft), 7);
+        float world[16] = {};
+        world[12] = 4.5f;
+        log.NoteNative(3, View(3, kRight), world, 0.06f);
+        const Tag t = TagPresent(log, 5, 2);
+        Check(t.status == TagStatus::Ok && t.native && t.eye == kLeft && t.other.pose.p.y == kRight &&
+                  t.world[12] == 4.5f && t.shift == 0.06f,
+              "native: the tag carries the right eye's view, the camera written and the shift");
+        log.Note(4, kLeft, View(4, kLeft), 8);
+        Check(!TagPresent(log, 6, 2).native, "a frame without the native part says so");
+    }
+    {
         PairPick p = NewestPair(0, 5, 0);
         Check(!p.show, "one eye alone: no pair");
         p = NewestPair(4, 5, 0);

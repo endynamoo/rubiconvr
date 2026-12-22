@@ -576,8 +576,9 @@ std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
 // (camwrite/StereoConfig.h), e.g. Antialiasing OFF and MotionBlur OFF while the eyes alternate. Backed
 // up first, like the resolution. Nothing without the file or without such lines.
 std::wstring ApplyStereoGameSettings(const std::wstring& gameDir, bool dryRun) {
-    const std::string text = ReadText(gameDir + camwrite::kStereoFile);
-    if (text.empty()) return L"";
+    // The alternating-eye file's lines, then native stereo's (rubiconvr_native.txt), both as written.
+    const std::string text = ReadText(gameDir + camwrite::kStereoFile) + "\n" + ReadText(gameDir + camwrite::kNativeFile);
+    if (text.size() <= 1) return L"";
     const camwrite::StereoParse parse = camwrite::ParseStereoConfig(text);
     if (parse.config.gameSettings.empty()) return L"";
     std::vector<std::pair<std::wstring, std::wstring>> values;
@@ -612,8 +613,8 @@ std::wstring ApplyStereoGameSettings(const std::wstring& gameDir, bool dryRun) {
         return L"Stereo test settings not set (the game is running or no backup could be made).";
     }
     if (!WriteWhole(path, edit.bytes)) return L"Stereo test settings could not be written (see the log).";
-    Log("graphics: stereo test (%ls): %s", camwrite::kStereoFile, Utf8(changes).c_str());
-    return L"Stereo test settings from " + std::wstring(camwrite::kStereoFile) + L": " + changes +
+    Log("graphics: stereo test (%ls / %ls): %s", camwrite::kStereoFile, camwrite::kNativeFile, Utf8(changes).c_str());
+    return L"Stereo test settings from " + std::wstring(camwrite::kStereoFile) + L" / " + camwrite::kNativeFile + L": " + changes +
            L" (your settings are backed up; --restore-graphics puts the first backup back).";
 }
 

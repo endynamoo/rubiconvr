@@ -50,6 +50,13 @@ int main() {
         Check(!p.errors.empty() && p.errors[0].rfind("line 1:", 0) == 0, "errors name their line");
     }
     Check(std::wstring(kStereoFile) == L"rubiconvr_stereo.txt", "the switch file's name");
+    {
+        const StereoParse p = ParseStereoConfig("replay\n");
+        Check(p.errors.empty() && p.config.replay && !p.config.eyes && p.config.patchPos, "native: replay alone");
+        const StereoParse q = ParseStereoConfig("eyes\npatchpos off\n");
+        Check(q.errors.empty() && q.config.replay && q.config.eyes && !q.config.patchPos, "native: eyes implies replay");
+        Check(std::wstring(kNativeFile) == L"rubiconvr_native.txt", "the native file's name");
+    }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

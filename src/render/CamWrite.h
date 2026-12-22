@@ -51,5 +51,8 @@ void OnExecuteCommandLists(ID3D12CommandQueue* queue);
 // From the Present hook, right after OnPresent: the tag of the image being presented now (the record of
 // the frame `lag` Presents back). Not stereo: a tag with no eye.
 stereo::aer::Tag TagCurrentPresent();
+// The tag of the Present `back` Presents before this one (native stereo: the previous cameras, for the
+// replay's previous-frame matrices).
+stereo::aer::Tag TagPresentBack(int back);
 
 }  // namespace rv::camwrite

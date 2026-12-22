@@ -30,6 +30,9 @@ void SetReadFence(ID3D12Fence* fence);
 
 // The Present thread, before the game's Present, with the Present's tag.
 void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Tag& tag);
+// Native stereo (render/NsReplay.h): both eyes' images come from the same Present; a pair is only ever made of
+// two images of the same game frame (off: the newest of each eye, alternate-eye rendering).
+void SetSameFramePairs(bool on);
 // ResizeBuffers: waits (at most `ms`) for the copies queued on the game's queue.
 bool Drain(unsigned ms);
 

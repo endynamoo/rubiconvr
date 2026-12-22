@@ -42,6 +42,12 @@ struct WriteRecord {
     bool gameKept = false;   // a write failed: the game's own camera stayed for this frame
     EyeView view;            // the eye's view of the last write (LOCAL, the FOV the image covers)
     uint64_t headFrame = 0;  // the headset frame whose pose it used
+    // Native stereo (both eyes in one frame): the camera written (CSCamera world rows) for the left eye, the
+    // right eye's view, and how far the right eye sits along the camera's right axis (game units).
+    bool native = false;
+    EyeView other;
+    float world[16] = {};
+    float shift = 0;
 };
 
 // The last N frames' records, indexed by frame. Not thread-safe: the camera write keeps it under a lock.
@@ -57,6 +63,16 @@ public:
         r.view = view;
         r.headFrame = headFrame;
         ++r.writes;
+    }
+
+    // Native stereo: the same frame's right eye and the camera written for the left (after Note).
+    void NoteNative(uint64_t frame, const EyeView& right, const float world[16], float shift) {
+        if (frame == 0) return;
+        WriteRecord& r = Open(frame);
+        r.native = true;
+        r.other = right;
+        for (int i = 0; i < 16; ++i) r.world[i] = world[i];
+        r.shift = shift;
     }
 
     // A write failed in `frame`: the game's camera is what the frame draws.
@@ -130,6 +146,10 @@ struct Tag {
     uint64_t recordOf = 0;   // the frame of the record used (== frame unless carried)
     EyeView view;
     uint64_t headFrame = 0;
+    bool native = false;  // the record's native-stereo part (other, world, shift) is there
+    EyeView other;
+    float world[16] = {};
+    float shift = 0;
 
     bool Usable() const { return (status == TagStatus::Ok || status == TagStatus::Carried) && eye != kNoEye; }
 };
@@ -159,6 +179,10 @@ Tag TagPresent(const WriteLog<N>& log, uint64_t presentSeq, int lag) {
             t.eye = r.eye;
             t.view = r.view;
             t.headFrame = r.headFrame;
+            t.native = r.native;
+            t.other = r.other;
+            for (int i = 0; i < 16; ++i) t.world[i] = r.world[i];
+            t.shift = r.shift;
         }
         return t;
     }

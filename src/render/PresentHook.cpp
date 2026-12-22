@@ -23,6 +23,7 @@
 #include "render/FrameCopy.h"
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
+#include "render/NsReplay.h"
 #include "render/VTable.h"
 #include "xr/GameEyeSource.h"
 
@@ -150,7 +151,8 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");
     const bool screen = framecopy::Wanted();
     const bool eyes = stereo::gameeyes::Wanted();  // M2 P3: alternate-eye rendering (off: false)
-    if (!screen && !eyes) return;
+    const bool native = nsreplay::Armed();         // native stereo: the frame's lists again, for the right eye
+    if (!screen && !eyes && !native) return;
     ID3D12CommandQueue* queue = g_queue.load(std::memory_order_acquire);
     if (!queue) return;
     // Flip-model swap chains rotate their buffers: the current index is the one being presented.
@@ -160,9 +162,12 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     swapchain3->Release();
     ID3D12Resource* buffer = nullptr;
     if (SUCCEEDED(self->GetBuffer(index, IID_PPV_ARGS(&buffer))) && buffer) {
+        // Native stereo first: it copies the left eye's image, replays the frame for the right eye (the back
+        // buffer then holds the right eye's picture) and copies that.
+        const bool nativeEyes = native && nsreplay::OnPresent(buffer, queue);
         if (screen) framecopy::Submit(buffer, queue);
         // The eye this image was drawn for, from the camera write's own record (xr/AerTag.h).
-        if (eyes) stereo::gameeyes::Submit(buffer, queue, camwrite::TagCurrentPresent());
+        if (eyes && !nativeEyes) stereo::gameeyes::Submit(buffer, queue, camwrite::TagCurrentPresent());
         buffer->Release();
     }
 }
@@ -188,7 +193,7 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
 // earlier AC6 project drained its queues here). The XR queue only reads the mod's own slot
 // textures, never the game's buffers, so it needs no wait. A resize is rare (a settings change).
 void BeforeResize(UINT width, UINT height) {
-    const bool drained = framecopy::Drain(500) && stereo::gameeyes::Drain(500);
+    const bool drained = framecopy::Drain(500) && stereo::gameeyes::Drain(500) && nsreplay::Drain(500);
     Log("present: the game resizes its swap chain to %ux%u%s", width, height,
         drained ? "" : " (the mod's last copy had not finished after 500 ms)");
 }
@@ -390,5 +395,7 @@ static bool InstallOnce() {
 ID3D12CommandQueue* Queue() { return g_queue.load(std::memory_order_acquire); }
 ID3D12Device* Device() { return g_device.load(std::memory_order_acquire); }
 bool SwapchainSeen() { return g_swapchainHooked.load(std::memory_order_acquire); }
+
+bool InPresent() { return t_presentDepth > 0; }
 
 }  // namespace rv::presenthook

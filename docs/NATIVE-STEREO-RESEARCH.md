@@ -641,3 +641,54 @@ The probe (`rubiconvr_ns_probe.txt`) now runs a search after each burst. Code: `
 - NOT FOUND: the constants are built on the GPU or copied into a default buffer earlier. Next, record
   `CopyBufferRegion` sources on the frame's lists, and the root constants.
 - FOUND only as the position, with no CBV: a lighting or fog parameter, not the view. Same next step.
+
+### 8g. Steps 2 and 3, built: the replay and the right eye's constants (2026-12-21)
+
+**What run10 showed** (step 1, live, the garage and a mission):
+- The camera's matrices are in one 512 MB upload buffer (va 0x201310000), in **column-vector form**.
+  - The view's row 0 is (R, −R·P).
+  - The projections have row 3 = (0, 0, 1, 0). The garage's main one is 2.2561 / 4.0108 with the TAA jitter
+    in column 2, reversed-Z, infinite far, near 0.1.
+  - There are also texture-space variants, e.g. 1.128 / −2.005 with 0.5 offsets.
+- **In the garage** they sit at a fixed place with no CBV created over it.
+- **In the mission** they form a per-frame ring of 2 KB blocks. 245 descriptor-table CBVs were made over one
+  block in 30 frames, and the block's place moved on within 250 ms.
+- The view translation is not zero, so the world is drawn in world space and only the view-built matrices
+  differ between the eyes.
+
+**Built** (`render/NsReplay.cpp`, `nstereo/ReplayPlan.h`, `nstereo/EyePatch.h`, `nstereo_selftest`):
+- **The switch:** `Game\rubiconvr_native.txt`, read live.
+  - `replay` is step 2.
+  - `eyes` is step 3 (it implies `replay`).
+  - `patchpos off` leaves bare positions alone.
+  - `lag N` and `gamesetting` work as in the AER file.
+
+  The file's presence at start arms the probe's D3D12 hooks, CamWrite and the XR layer.
+- **Per list, as the game records it:** its resource transitions (BEGIN_ONLY halves left out) and its root
+  CBVs. Per frame: the lists submitted on the present queue between two Presents, and the CBVs created.
+  The mod's own submissions from inside the Present detour are left out.
+- **At Present** (step 2):
+  - one list of ours restores every resource's first state from its last;
+  - the frame's lists are executed again on the present queue, and the picture is the second run's;
+  - the game's own signals on fences no queue ever waits on are held from the frame's start until this
+    point, so its allocators cannot be reset under the replay. A signal held longer than 100 ms is released,
+    and so is one on a fence that some queue is about to wait on.
+- **Skipped frames** (counted, logged each second): no lists, a list re-recorded before the Present, our
+  ring busy.
+- **Step 3:**
+  - CamWrite writes the LEFT eye's camera every frame (the covering frustum of 7b). The record keeps the
+    written camera, the right eye's view and its distance `s` along the camera's right axis.
+  - At Present: the left image is copied out. Then the queue signals our fence and waits.
+  - The worker then patches every matrix built from the last 4 written cameras, in the frame's CBVs, root
+    CBVs and learned places, from the left eye to the right: each row's w −= s·dot(xyz, R) for V and any
+    K·V; P += s·R for the camera world; the inverses of the view-projections found; and bare positions.
+  - The queue then runs the replay, waits again while the worker puts every changed float back (only where
+    it still holds our value), and the right image is copied out.
+  - Both images carry the same frame id, so the layer pairs only same-frame images.
+  - Every 2 s the worker also reads all CBVs ever made, for the fixed places no frame's CBVs cover (the
+    garage's).
+- **Not yet:** per-eye history (TAA blends the other eye's last image: Antialiasing OFF for now), the
+  off-axis projection per eye, and the HUD on its own quad.
+
+**Arxan:** unchanged. The only hooks are the probe's, in D3D12Core.dll, plus dxgi.dll. The writes are data
+into the game's own GPU upload buffers and the camera objects. No exe code is called or patched.

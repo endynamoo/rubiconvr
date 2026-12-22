@@ -22,6 +22,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
+  frame's drawing again for your right eye, with the camera moved by the distance between your eyes. Both
+  eyes come from the same moment, and shadows, culling and animation are shared. Behind a test file, with
+  an unchanged-replay check first; no code in the game is touched (#28).
 - 🧪 **Toward true stereo (both eyes from the same moment):** the probe now searches the game's GPU-side
   memory for where it keeps the camera's view for drawing, the place a second eye's view has to go. The
   plan replays each frame's drawing for the second eye, so shadows, culling and animation are shared by

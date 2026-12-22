@@ -30,6 +30,11 @@
 namespace rv::camwrite {
 
 inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
+// Native stereo (both eyes from one game frame, docs/NATIVE-STEREO-RESEARCH.md 8g): the same words, plus
+//   replay           step 2: every frame's command lists run a second time at Present, unchanged
+//   eyes             step 3: the game draws the left eye, the replay the right (implies replay)
+//   patchpos off     do not move bare camera positions in the constants (only the matrices)
+inline constexpr const wchar_t* kNativeFile = L"rubiconvr_native.txt";
 
 struct StereoConfig {
     int lag = 2;
@@ -42,6 +47,10 @@ struct StereoConfig {
     float marginDeg = 0.0f;
     float windowMs = 0.0f;
     std::vector<std::pair<std::string, std::string>> gameSettings;  // the launcher's
+    // rubiconvr_native.txt
+    bool replay = false;
+    bool eyes = false;
+    bool patchPos = true;
 };
 
 struct StereoParse {
@@ -140,6 +149,16 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "check") {
                 if (OnOff(w, &c.check)) r.notes.push_back(std::string("check ") + (c.check ? "on" : "off"));
                 else error("check takes on or off");
+            } else if (key == "replay") {
+                if (OnOff(w, &c.replay)) r.notes.push_back(std::string("replay ") + (c.replay ? "on" : "off"));
+                else error("replay takes on or off");
+            } else if (key == "eyes") {
+                if (OnOff(w, &c.eyes)) r.notes.push_back(std::string("eyes ") + (c.eyes ? "on" : "off"));
+                else error("eyes takes on or off");
+                if (c.eyes) c.replay = true;
+            } else if (key == "patchpos") {
+                if (OnOff(w, &c.patchPos)) r.notes.push_back(std::string("patchpos ") + (c.patchPos ? "on" : "off"));
+                else error("patchpos takes on or off");
             } else if (key == "aspect") {
                 if (OnOff(w, &c.aspect)) r.notes.push_back(std::string("aspect ") + (c.aspect ? "on" : "off"));
                 else error("aspect takes on or off");

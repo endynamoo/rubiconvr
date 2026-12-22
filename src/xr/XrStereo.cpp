@@ -305,10 +305,22 @@ void RecordCopy(ID3D12GraphicsCommandList* list, const stereo::EyeImage pair[2],
 
 }  // namespace
 
+// Native stereo's switch is there (read at start: the layer's source is chosen once; `replay` and `eyes` change
+// live, and the layer shows only while pairs come, the flat screen otherwise).
+bool NativeEyes(const std::wstring& exeDir) {
+    return GetFileAttributesW((exeDir + camwrite::kNativeFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
 void Configure(const std::wstring& exeDir) {
     g_testOn = GetFileAttributesW((exeDir + kStereoTestFile).c_str()) != INVALID_FILE_ATTRIBUTES;
     g_gameOn = GetFileAttributesW((exeDir + camwrite::kStereoFile).c_str()) != INVALID_FILE_ATTRIBUTES;
-    if (g_gameOn) {
+    if (NativeEyes(exeDir)) {
+        g_gameOn = true;
+        g_testOn = false;
+        Log("xr stereo: %ls: NATIVE STEREO on a projection layer while `eyes` is on (both eyes from the same game "
+            "frame: the left drawn by the game, the right by the replay); the flat screen whenever no pairs come",
+            camwrite::kNativeFile);
+    } else if (g_gameOn) {
         Log("xr stereo: %ls: the GAME in stereo (alternate-eye rendering, a developer path: frame N the left eye, "
             "N+1 the right) on a projection layer; M1's screen shows whenever no new eye images come (menus, loading)%s",
             camwrite::kStereoFile, g_testOn ? "; the test pattern file is ignored" : "");

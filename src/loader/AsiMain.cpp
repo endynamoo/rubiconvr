@@ -13,6 +13,7 @@
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
 #include "render/NsProbe.h"
+#include "render/NsReplay.h"
 #include "xr/XrScreen.h"
 
 namespace {
@@ -55,6 +56,8 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::startupwatch::Start();
     // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
+    // Native stereo (rubiconvr_native.txt): read first, it arms the probe's D3D12 hooks too.
+    rv::nsreplay::Start();
     rv::nsprobe::Start();
     // M1: the game's image on a flat screen in the headset, unless rubiconvr_flat.txt is next to
     // the game's exe. Before the game makes its swap chain (the launcher loads us suspended).

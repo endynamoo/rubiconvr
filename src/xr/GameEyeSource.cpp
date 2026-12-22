@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 
@@ -49,6 +50,7 @@ State& S() {
 }
 
 std::atomic<bool> g_wanted{false};
+std::atomic<bool> g_sameFrame{false};  // native stereo: pairs of one game frame only
 
 // The Present side's counts (read and differenced once a second by the XR thread).
 std::atomic<uint64_t> g_presents{0}, g_images[2]{}, g_dropped[aer::kTagStatusCount]{}, g_noSlot{0}, g_repeats{0};
@@ -172,6 +174,26 @@ public:
         const uint64_t done = s.fence->GetCompletedValue();
         int pick[2];
         for (int e = 0; e < 2; ++e) pick[e] = ring::PickShow(s.slots[e], ring::kSlots, done, 0);
+        if (g_sameFrame.load(std::memory_order_acquire)) {
+            // Native stereo: the newest game frame with both eyes finished.
+            pick[0] = pick[1] = -1;
+            uint64_t best = 0;
+            for (int i = 0; i < ring::kSlots; ++i) {
+                const ring::Slot& l = s.slots[0][i];
+                if (l.recording || !l.written || l.written > done) continue;
+                for (int j = 0; j < ring::kSlots; ++j) {
+                    const ring::Slot& r = s.slots[1][j];
+                    if (r.recording || !r.written || r.written > done) continue;
+                    if (s.gpu[0][i].tag.frame != s.gpu[1][j].tag.frame) continue;
+                    const uint64_t id = std::max(l.written, r.written);
+                    if (id > best) {
+                        best = id;
+                        pick[0] = i;
+                        pick[1] = j;
+                    }
+                }
+            }
+        }
         if (pick[0] < 0 || pick[1] < 0) return false;
         const aer::PairPick p = aer::NewestPair(s.slots[0][pick[0]].written, s.slots[1][pick[1]].written, shownId);
         if (!p.show) return false;
@@ -260,6 +282,8 @@ void SetWanted(bool on) {
 }
 
 bool Wanted() { return g_wanted.load(std::memory_order_acquire); }
+
+void SetSameFramePairs(bool on) { g_sameFrame.store(on, std::memory_order_release); }
 
 void SetReadFence(ID3D12Fence* fence) {
     State& s = S();

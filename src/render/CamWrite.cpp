@@ -438,6 +438,11 @@ struct StereoPass {
     uint64_t headFrame = 0;
     FovGroup lens;          // the lens fields for this eye
     uint32_t lensMask = 0;
+    // Native stereo (rubiconvr_native.txt `eyes`): the left eye is written; the right eye's view and its
+    // distance along the camera's right axis go into the record for the replay (render/NsReplay.cpp).
+    bool native = false;
+    stereo::EyeView other;
+    float shift = 0;
 };
 
 // This pass's eye (the frame's own if already written, else the other of the last frame's), its pose
@@ -454,7 +459,8 @@ bool PrepareStereo(const Settings& s, StereoPass* sp) {
         f.fovY = 2.0f * std::atan(f.tanV);
     }
     g_frustum = f;
-    sp->eye = g_log.EyeFor(sp->frame);
+    sp->native = s.st.eyes;
+    sp->eye = sp->native ? stereo::aer::kLeft : g_log.EyeFor(sp->frame);
     // The eye's place: the head's movement since the start (unless `position off`) plus the eye's own
     // offset from the head (times `ipd`), all times `scale`, from the start's position.
     const stereo::Pose& eye = snap.eye[sp->eye].pose;
@@ -464,8 +470,16 @@ bool PrepareStereo(const Settings& s, StereoPass* sp) {
     sp->pose.p = stereo::Add(g_ref.p, stereo::Scale(stereo::Add(moved, offset), s.st.scale));
     sp->view.pose = sp->pose;
     sp->view.fov = stereo::ImageFov(f, s.st.aspect, g_gameAspect);
+    if (sp->native) {
+        const stereo::Pose& rightEye = snap.eye[stereo::aer::kRight].pose;
+        const stereo::Vec3 rightOffset = stereo::Scale(stereo::Sub(rightEye.p, snap.head.p), s.st.ipd);
+        sp->other.pose.q = rightEye.q;
+        sp->other.pose.p = stereo::Add(g_ref.p, stereo::Scale(stereo::Add(moved, rightOffset), s.st.scale));
+        sp->other.fov = sp->view.fov;
+        sp->shift = stereo::Length(stereo::Sub(sp->other.pose.p, sp->pose.p));
+    }
     sp->headFrame = snap.frameId;
-    const float fovY = s.st.check && sp->eye == stereo::aer::kRight ? stereo::CheckFovY(f) : f.fovY;
+    const float fovY = s.st.check && !sp->native && sp->eye == stereo::aer::kRight ? stereo::CheckFovY(f) : f.fovY;
     for (size_t i = 0; i < kFovFieldCount; ++i) sp->lens.v[i] = fovY;
     for (size_t i = kAspectIndex; i < kLensCount; ++i) sp->lens.v[i] = f.aspect;
     sp->lensMask = kFovBits | (s.st.aspect ? kAspectBits : 0u);
@@ -498,6 +512,8 @@ void ApplyLocked(Source src) {
     };
     bool wroteEye = false, keptGame = false;
     bool published = false;
+    CamMatrix eyeWorld;  // the first camera written for the eye this pass (the native record's)
+    bool haveEyeWorld = false;
     for (size_t c = 0; c < kCameraCount; ++c) {
         CamState& st = g_cams[c];
         if (st.ptr != r.cam[c]) {
@@ -559,6 +575,10 @@ void ApplyLocked(Source src) {
                         wroteEye = true;
                         st.lensWant = sp.lens;
                         st.lensMask = sp.lensMask;
+                        if (!haveEyeWorld) {
+                            eyeWorld = target;
+                            haveEyeWorld = true;
+                        }
                     }
                 }
             }
@@ -602,6 +622,7 @@ void ApplyLocked(Source src) {
         stereoReady();  // sp.frame is set either way
         AcquireSRWLockExclusive(&g_logLock);
         if (wroteEye) g_log.Note(sp.frame, sp.eye, sp.view, sp.headFrame);
+        if (wroteEye && sp.native && haveEyeWorld) g_log.NoteNative(sp.frame, sp.other, eyeWorld.f, sp.shift);
         if (keptGame) g_log.NoteGameKept(sp.frame);
         ReleaseSRWLockExclusive(&g_logLock);
         if (sp.frame != g_lastNotedFrame) {
@@ -790,10 +811,16 @@ void LogGameGraphics() {
 void CheckFiles(bool first) {
     static bool hadTest = false, hadHead = false, hadStereo = false;
     static std::string lastTest, lastHead, lastStereo;
-    std::string test, head, stereoText;
+    std::string test, head, stereoText, nativeText;
     const bool hasTest = ReadText(kTestFile, &test);
     const bool hasHead = ReadText(kHeadFile, &head);
-    const bool hasStereo = ReadText(kStereoFile, &stereoText);
+    bool hasStereo = ReadText(kStereoFile, &stereoText);
+    // Native stereo's `eyes` (rubiconvr_native.txt) drives the same per-eye write, the left eye every frame;
+    // it takes precedence over the alternating-eye file.
+    if (ReadText(kNativeFile, &nativeText) && ParseStereoConfig(nativeText).config.eyes) {
+        stereoText = nativeText + "\n# native";
+        hasStereo = true;
+    }
     if (!first && hasTest == hadTest && hasHead == hadHead && hasStereo == hadStereo && test == lastTest &&
         head == lastHead && stereoText == lastStereo)
         return;
@@ -812,10 +839,16 @@ void CheckFiles(bool first) {
         next.stereo = true;
         next.st = p.config;
         next.cfg = CamConfig{};
+        if (p.config.eyes) {
+            Log("cam: %ls: NATIVE STEREO eyes: every frame's cameras written for the LEFT eye (the game draws it); "
+                "the right eye's view and its distance go to the replay, which draws it from the same frame",
+                kNativeFile);
+        }
         next.cfg.timing = kTimingThread;  // right after the game's own write, always
         next.cfg.windowMs = p.config.windowMs;
         Log("cam: %ls: STEREO (alternate-eye rendering): %s%s%s", kStereoFile, Joined(p.notes).c_str(),
             p.errors.empty() ? "" : "; IGNORED: ", p.errors.empty() ? "" : Joined(p.errors).c_str());
+        if (!p.config.eyes)
         Log("cam: stereo: each game frame's cameras are written for one eye, left then right, right after the game "
             "writes them; the image at Present N is the eye written lag=%d Presents earlier%s%s",
             p.config.lag, p.config.check ? "; CHECK: the right eye is drawn wider (it should look smaller in the RIGHT "
@@ -1056,7 +1089,8 @@ void Start(bool vrScreen) {
     g_dir = ExeDir();
     const bool test = GetFileAttributesW((g_dir + kTestFile).c_str()) != INVALID_FILE_ATTRIBUTES;
     const bool head = GetFileAttributesW((g_dir + kHeadFile).c_str()) != INVALID_FILE_ATTRIBUTES;
-    const bool stereoFile = GetFileAttributesW((g_dir + kStereoFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool stereoFile = GetFileAttributesW((g_dir + kStereoFile).c_str()) != INVALID_FILE_ATTRIBUTES ||
+                            GetFileAttributesW((g_dir + kNativeFile).c_str()) != INVALID_FILE_ATTRIBUTES;
     if (!test && !head && !stereoFile) return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
@@ -1106,10 +1140,14 @@ void OnPresent() {
     if (g_timing.load(std::memory_order_relaxed) & kTimingPresent) Apply(kFromPresent);
 }
 
-stereo::aer::Tag TagCurrentPresent() {
+stereo::aer::Tag TagCurrentPresent() { return TagPresentBack(0); }
+
+stereo::aer::Tag TagPresentBack(int back) {
     stereo::aer::Tag tag;
     if (!g_enabled.load(std::memory_order_relaxed) || !g_stereoOn.load(std::memory_order_acquire)) return tag;
-    const uint64_t seq = g_presentSeq.load(std::memory_order_acquire);
+    const uint64_t now = g_presentSeq.load(std::memory_order_acquire);
+    if (back < 0 || static_cast<uint64_t>(back) >= now) return tag;
+    const uint64_t seq = now - static_cast<uint64_t>(back);
     AcquireSRWLockShared(&g_logLock);
     tag = stereo::aer::TagPresent(g_log, seq, g_lag.load(std::memory_order_relaxed));
     ReleaseSRWLockShared(&g_logLock);

@@ -249,6 +249,11 @@ target_sources(rubiconvr PRIVATE src/xr/GameEyeSource.cpp)
 rv_selftest(aer_tag_selftest)
 rv_selftest(eye_frustum_selftest)
 rv_selftest(stereo_config_selftest)
+# Native stereo steps 2 and 3 (docs/NATIVE-STEREO-RESEARCH.md 8g): armed only by rubiconvr_native.txt. The
+# frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
+# parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
+target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp)
+rv_selftest(nstereo_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------

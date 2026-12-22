@@ -40,6 +40,7 @@
 #include "probe/ViewConstScan.h"
 #include "render/CamWrite.h"
 #include "render/HookTarget.h"
+#include "render/NsReplay.h"
 #include "render/PresentHook.h"
 #include "xr/XrScreen.h"
 
@@ -727,6 +728,7 @@ std::atomic<uint64_t> g_cbvsSeen{0};
 void STDMETHODCALLTYPE HkCreateCbv(ID3D12Device* self, const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc,
                                    D3D12_CPU_DESCRIPTOR_HANDLE h) {
     Orig(g_hCreateCbv)(self, desc, h);
+    nsreplay::OnCbv(desc);  // native stereo: the frame's constant buffers (off: returns at once)
     if (!desc || !g_vcCbvsOn.load(std::memory_order_relaxed)) return;
     g_cbvsSeen.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard lock(g_cbvMutex);
@@ -826,6 +828,7 @@ HRESULT STDMETHODCALLTYPE HkPlaced2(ID3D12Device10* self, ID3D12Heap* heap, UINT
 void STDMETHODCALLTYPE HkEcl(ID3D12CommandQueue* self, UINT n, ID3D12CommandList* const* lists) {
     const auto call = Orig(g_hEcl);
     camwrite::OnExecuteCommandLists(self);  // M2 P2's frame timing (off: returns at once)
+    nsreplay::OnEcl(self, n, lists);        // native stereo: the frame's lists (off: returns at once)
     g_eclCalls.fetch_add(1, std::memory_order_relaxed);
     g_listsSubmitted.fetch_add(n, std::memory_order_relaxed);
     const DWORD tid = GetCurrentThreadId();
@@ -882,12 +885,15 @@ void FenceEvent(Event::Kind kind, ID3D12CommandQueue* self, ID3D12Fence* fence, 
 HRESULT STDMETHODCALLTYPE HkSignal(ID3D12CommandQueue* self, ID3D12Fence* fence, UINT64 value) {
     const auto call = Orig(g_hSignal);
     FenceEvent(Event::kSignal, self, fence, value);
+    // Native stereo holds the game's CPU-only signals until the frame's replay is queued.
+    if (nsreplay::HoldSignal(self, fence, value)) return S_OK;
     return call(self, fence, value);
 }
 
 HRESULT STDMETHODCALLTYPE HkWait(ID3D12CommandQueue* self, ID3D12Fence* fence, UINT64 value) {
     const auto call = Orig(g_hWait);
     FenceEvent(Event::kWait, self, fence, value);
+    nsreplay::OnWait(self, fence);
     return call(self, fence, value);
 }
 
@@ -895,6 +901,7 @@ HRESULT STDMETHODCALLTYPE HkWait(ID3D12CommandQueue* self, ID3D12Fence* fence, U
 
 HRESULT STDMETHODCALLTYPE HkReset(L* self, ID3D12CommandAllocator* a, ID3D12PipelineState* pso) {
     const HRESULT hr = Orig(g_hReset)(self, a, pso);
+    if (SUCCEEDED(hr)) nsreplay::OnReset(self);
     RecScope scope;
     if (scope.on && SUCCEEDED(hr)) NewRec(self, false);
     return hr;
@@ -982,6 +989,7 @@ void STDMETHODCALLTYPE HkViewports(L* self, UINT n, const D3D12_VIEWPORT* vps) {
 
 void STDMETHODCALLTYPE HkBarrier(L* self, UINT n, const D3D12_RESOURCE_BARRIER* b) {
     const auto call = Orig(g_hBarrier);
+    nsreplay::OnBarrier(self, n, b);
     {
         RecScope scope;
         if (scope.on)
@@ -1011,6 +1019,7 @@ void STDMETHODCALLTYPE HkRoot32(L* self, UINT root, UINT n, const void* data, UI
 }
 
 void RootCbv(L* self, UINT root, D3D12_GPU_VIRTUAL_ADDRESS va, bool compute) {
+    nsreplay::OnRootCbv(self, va);
     RecScope scope;
     if (!scope.on) return;
     ListRec* r = RecFor(self);
@@ -1142,6 +1151,7 @@ void InstallQueueHooks(ID3D12CommandQueue* queue, const char* when) {
             "ID3D12CommandQueue::ExecuteCommandLists");
     Install(g_hSignal, vt[s.queueSignal], reinterpret_cast<void*>(&HkSignal), "ID3D12CommandQueue::Signal");
     Install(g_hWait, vt[s.queueWait], reinterpret_cast<void*>(&HkWait), "ID3D12CommandQueue::Wait");
+    nsreplay::SetSignalFn(reinterpret_cast<void*>(g_hSignal.fn.load(std::memory_order_acquire)));
 }
 
 void InstallListHooks(ID3D12Device* device) {
@@ -2070,9 +2080,17 @@ DWORD WINAPI ProbeThread(void*) {
 
 bool Enabled() { return g_enabled.load(std::memory_order_relaxed); }
 
+bool UploadCpu(uint64_t va, uint8_t** cpu, size_t* avail) {
+    const uint8_t* p = nullptr;
+    if (!ResolveUpload(va, &p, avail)) return false;
+    *cpu = const_cast<uint8_t*>(p);  // the probe's own mapping (Map gives a writable pointer)
+    return true;
+}
+
 void Start() {
     g_dir = ExeDir();
-    if (!FileThere(kSwitchFile)) return;
+    // Native stereo (render/NsReplay.h) rides on these hooks: its switch arms them too.
+    if (!FileThere(kSwitchFile) && !nsreplay::Armed()) return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     g_qpcPerMs = static_cast<double>(f.QuadPart) / 1000.0;

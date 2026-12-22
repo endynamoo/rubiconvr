@@ -25,5 +25,7 @@ ID3D12CommandQueue* Queue();
 ID3D12Device* Device();
 // Whether a swap chain was seen.
 bool SwapchainSeen();
+// Whether this thread is inside our Present detour (the mod's own submissions there are not the game's).
+bool InPresent();
 
 }  // namespace rv::presenthook

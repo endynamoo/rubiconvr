@@ -1,0 +1,119 @@
+#pragma once
+
+// Native stereo step 2 (docs/NATIVE-STEREO-RESEARCH.md 8g): running a frame's command lists a second time.
+// Pure (no Windows or D3D code): tests/nstereo_replay_selftest.cpp.
+//
+// - States: each list's resource transitions are recorded as the game records the list. After the frame's
+//   lists have run, each resource is in the state of its LAST transition; the replay's lists expect the
+//   state before the FIRST. RestoreTransitions gives the transitions that put each one back (last after ->
+//   first before), to be issued between the two runs.
+// - Regions: the constant-buffer ranges the frame's lists can read (the CBVs made this frame, the root
+//   CBVs set on its lists, the places learned earlier), sorted and merged for one pass of reads.
+// - Fences: the game's own signals on CPU-only fences (no queue ever waits on them on the GPU) are held
+//   until the replay is queued, so the game cannot reset the allocators of lists the replay still runs.
+//   A fence some queue waits on is never held (a wait on a held signal could deadlock the queue).
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <utility>
+#include <vector>
+
+namespace rv::nstereo {
+
+struct Transition {
+    uint64_t resource = 0;  // the ID3D12Resource*
+    uint32_t subresource = 0xFFFFFFFFu;  // D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES
+    uint32_t before = 0, after = 0;      // D3D12_RESOURCE_STATES
+};
+
+// The frame's transitions in submission order -> the ones that put every (resource, subresource) back from
+// its last state to its first. Unchanged ones are left out.
+inline std::vector<Transition> RestoreTransitions(const std::vector<Transition>& frame) {
+    std::map<std::pair<uint64_t, uint32_t>, std::pair<uint32_t, uint32_t>> firstLast;  // key -> (first before, last after)
+    std::vector<std::pair<uint64_t, uint32_t>> order;
+    for (const Transition& t : frame) {
+        const auto key = std::make_pair(t.resource, t.subresource);
+        auto it = firstLast.find(key);
+        if (it == firstLast.end()) {
+            firstLast[key] = {t.before, t.after};
+            order.push_back(key);
+        } else {
+            it->second.second = t.after;
+        }
+    }
+    std::vector<Transition> out;
+    for (const auto& key : order) {
+        const auto& fl = firstLast[key];
+        if (fl.first == fl.second) continue;
+        out.push_back({key.first, key.second, fl.second, fl.first});
+    }
+    return out;
+}
+
+struct Range {
+    uint64_t va = 0;
+    uint64_t size = 0;
+};
+
+// Sorted, overlapping and touching ranges merged, each at most `maxSize` (longer ones cut).
+inline std::vector<Range> MergeRanges(std::vector<Range> in, uint64_t maxSize = 1u << 20) {
+    std::vector<Range> out;
+    in.erase(std::remove_if(in.begin(), in.end(), [](const Range& r) { return r.va == 0 || r.size == 0; }), in.end());
+    std::sort(in.begin(), in.end(), [](const Range& a, const Range& b) { return a.va < b.va; });
+    for (Range r : in) {
+        if (r.size > maxSize) r.size = maxSize;
+        if (!out.empty() && r.va <= out.back().va + out.back().size) {
+            const uint64_t end = std::max(out.back().va + out.back().size, r.va + r.size);
+            out.back().size = end - out.back().va;
+        } else {
+            out.push_back(r);
+        }
+    }
+    return out;
+}
+
+inline uint64_t TotalBytes(const std::vector<Range>& r) {
+    uint64_t n = 0;
+    for (const Range& x : r) n += x.size;
+    return n;
+}
+
+// The fences seen in a queue's Wait; a signal on one of them is never held.
+class FenceBook {
+public:
+    void SawWait(uint64_t fence) {
+        if (std::find(waited_.begin(), waited_.end(), fence) == waited_.end()) waited_.push_back(fence);
+    }
+    bool Holdable(uint64_t fence) const { return std::find(waited_.begin(), waited_.end(), fence) == waited_.end(); }
+    size_t Waited() const { return waited_.size(); }
+
+private:
+    std::vector<uint64_t> waited_;
+};
+
+// What a frame's replay decided, for the log.
+enum class ReplaySkip : int {
+    None = 0,
+    NoLists,       // nothing was submitted on the present queue since the last Present
+    ListReused,    // a list of the frame was reset (re-recorded) before the Present
+    TooMany,       // more lists than we keep for one frame
+    Off,           // the word is off
+    Busy,          // the previous frame's patch is still running
+    kCount,
+};
+
+inline const char* ReplaySkipName(ReplaySkip s) {
+    switch (s) {
+        case ReplaySkip::None: return "ran";
+        case ReplaySkip::NoLists: return "no lists";
+        case ReplaySkip::ListReused: return "a list re-recorded before the Present";
+        case ReplaySkip::TooMany: return "too many lists";
+        case ReplaySkip::Off: return "off";
+        case ReplaySkip::Busy: return "the last patch still running";
+        case ReplaySkip::kCount: break;
+    }
+    return "?";
+}
+
+}  // namespace rv::nstereo

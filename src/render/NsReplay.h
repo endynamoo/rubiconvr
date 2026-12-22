@@ -1,0 +1,50 @@
+#pragma once
+
+// Native stereo, steps 2 and 3 (docs/NATIVE-STEREO-RESEARCH.md 8g): both eyes from ONE game frame. The game
+// draws its frame once, for the left eye (render/CamWrite.cpp writes the left eye's camera). At the frame's
+// Present the same command lists run again on the present queue for the right eye:
+//   1. the left eye's finished image is copied out (xr/GameEyeSource);
+//   2. every resource is put back into the state the frame's lists expect at their start (the transitions
+//      recorded as the game recorded them, nstereo/ReplayPlan.h);
+//   3. (step 3, `eyes`) the queue waits while our worker thread rewrites, in the frame's constant buffers
+//      (CPU-visible upload memory), every matrix built from the left eye's camera into the right eye's
+//      (nstereo/EyePatch.h), then the queue goes on;
+//   4. the lists run again: the right eye's image (and the monitor's picture);
+//   5. (step 3) the queue waits while the worker puts the constants back;
+//   6. the right image is copied out; the game's own fence signals held during the frame are released.
+// Nothing in the game's exe is touched: hooks only in D3D12Core.dll (the probe's, render/NsProbe.cpp) and
+// dxgi.dll; data writes only, into buffers the game made for the GPU.
+//
+// Switch: rubiconvr_native.txt next to the game (camwrite/StereoConfig.h): `replay` (step 2: the lists run
+// twice, unchanged: the picture must be the same) or `eyes` (step 3). Read at start (it arms the probe's
+// D3D12 hooks) and every 250 ms (the words change live). Without the file nothing here is installed.
+// The log: "native:" lines, a summary every second.
+
+#include <d3d12.h>
+
+#include <cstdint>
+
+namespace rv::nsreplay {
+
+// From the loader thread, before nsprobe::Start: reads the switch.
+void Start();
+bool Armed();
+
+// From the probe's D3D12 hooks (render/NsProbe.cpp). All return at once when not armed.
+void SetSignalFn(void* originalSignal);
+void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists);
+// True: the signal is held (the hook must not call the original; it is issued after the replay).
+bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value);
+void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence);
+void OnReset(void* list);
+void OnBarrier(void* list, UINT n, const D3D12_RESOURCE_BARRIER* barriers);
+void OnRootCbv(void* list, D3D12_GPU_VIRTUAL_ADDRESS va);
+void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc);
+
+// From the Present hook, before the game's Present (after camwrite::OnPresent). True when it handled the
+// eye images this frame (`eyes`): the alternating-eye capture must not run.
+bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue);
+// ResizeBuffers: waits for our work on the queue (at most `ms`).
+bool Drain(unsigned ms);
+
+}  // namespace rv::nsreplay

@@ -1,0 +1,210 @@
+#pragma once
+
+// Native stereo step 3 (docs/NATIVE-STEREO-RESEARCH.md 8g): the right eye's view constants, made from the
+// left eye's by shifting the camera `s` metres along its own right axis. Pure (no Windows or D3D code):
+// tests/nstereo_patch_selftest.cpp.
+//
+// What the game's constant buffers hold (run10's view-constant search, the garage and a mission [live]):
+// matrices in COLUMN-vector form, 16 floats row by row: the view V with row 0 = (R, -R.P), row 1 = (U, -U.P),
+// row 2 = (F, -F.P), row 3 = (0, 0, 0, 1) (R, U, F, P: the camera's right, up, forward, position, the
+// CSCamera world matrix's rows); projections with row 3 = (0, 0, 1, 0); and their products.
+//
+// The rule, for any matrix M = K V (a view-projection, a texture projection times the view, V itself): moving
+// the camera by s R changes only V's translation column, by -s in row 0, so
+//     M' = M - s K[:,0] e3^T,  and K[i][0] = dot(M row i's xyz, R)  (V's rotation is orthonormal),
+// i.e. each row's w loses s * dot(its xyz, R). Recognised by:
+//   - V: rows 0 and 2's xyz are R and F, row 3 is (0, 0, 0, 1);
+//   - K V with a perspective K: row 3 = V's row 2 = (F, -F.P) (a projection copies view z into w);
+//   - the camera's world (V's inverse): rows (R.x U.x F.x P.x), ..., or its transpose (CSCamera's own
+//     layout, rows R, U, F, P): P becomes P + s R;
+//   - each of those also stored transposed (HLSL column-major packing);
+//   - inverses of the view-projections found (InverseOf, Sherman-Morrison is not needed: the new one is
+//     inverted directly).
+// A bare camera position (a float3 at a 16-byte boundary equal to P) moves by s R as well.
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+namespace rv::nstereo {
+
+struct EyeCamera {
+    float r[3], u[3], f[3], p[3];  // right, up, forward, position (CSCamera world rows)
+    float t[3];                    // -R.P, -U.P, -F.P: V's translation column
+};
+
+inline EyeCamera MakeEyeCamera(const float w[16]) {
+    EyeCamera c;
+    for (int i = 0; i < 3; ++i) {
+        c.r[i] = w[i];
+        c.u[i] = w[4 + i];
+        c.f[i] = w[8 + i];
+        c.p[i] = w[12 + i];
+    }
+    auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    c.t[0] = -dot(c.r, c.p);
+    c.t[1] = -dot(c.u, c.p);
+    c.t[2] = -dot(c.f, c.p);
+    return c;
+}
+
+enum PatchKind : uint8_t {
+    kNone = 0,
+    kView,          // V (or its transpose)
+    kViewProj,      // K V with a perspective K (or transposed)
+    kWorld,         // V^-1 (or transposed: CSCamera's layout)
+    kInvViewProj,   // the inverse of a view-projection found in the same frame
+    kPosition,      // a bare camera position
+    kPatchKinds,
+};
+
+inline const char* PatchKindName(uint8_t k) {
+    switch (k) {
+        case kView: return "view";
+        case kViewProj: return "view-proj";
+        case kWorld: return "camera world";
+        case kInvViewProj: return "inverse view-proj";
+        case kPosition: return "position";
+    }
+    return "none";
+}
+
+inline bool Close(float a, float b, float rel) { return std::fabs(a - b) <= rel * (1.0f + std::fabs(b)); }
+inline bool Close3(const float* a, const float* b, float rel) {
+    return Close(a[0], b[0], rel) && Close(a[1], b[1], rel) && Close(a[2], b[2], rel);
+}
+// Three floats `stride` apart.
+inline bool Close3s(const float* a, int stride, const float* b, float rel) {
+    return Close(a[0], b[0], rel) && Close(a[stride], b[1], rel) && Close(a[2 * stride], b[2], rel);
+}
+
+inline void Transpose(float m[16]) {
+    for (int i = 0; i < 4; ++i)
+        for (int j = i + 1; j < 4; ++j) {
+            const float x = m[i * 4 + j];
+            m[i * 4 + j] = m[j * 4 + i];
+            m[j * 4 + i] = x;
+        }
+}
+
+// M (column-vector form, rows as stored) = K V: each row's w -= s * dot(xyz, R).
+inline void ShiftKV(float m[16], const EyeCamera& c, float s) {
+    for (int i = 0; i < 4; ++i) {
+        float* row = m + i * 4;
+        row[3] -= s * (row[0] * c.r[0] + row[1] * c.r[1] + row[2] * c.r[2]);
+    }
+}
+
+// Which camera-built matrix `m` is (the 16 floats as stored), for camera `c`. `transposed`: stored the other
+// way. Tolerances: axes 1e-4, positions and translations 1e-4 relative.
+inline PatchKind Classify(const float m[16], const EyeCamera& c, bool* transposed) {
+    constexpr float kTol = 1e-4f;
+    const float w4[4] = {c.f[0], c.f[1], c.f[2], c.t[2]};
+    // K V, rows: row 3 = (F, tz).
+    if (Close3(m + 12, c.f, kTol) && Close(m[15], c.t[2], kTol) && !(m[0] == 0 && m[1] == 0 && m[2] == 0)) {
+        *transposed = false;
+        // V itself has row 3 = (0,0,0,1): not this branch.
+        return kViewProj;
+    }
+    // K V, transposed: column 3 = (F, tz).
+    if (Close3s(m + 3, 4, c.f, kTol) && Close(m[15], w4[3], kTol) && !(m[0] == 0 && m[4] == 0 && m[8] == 0)) {
+        *transposed = true;
+        return kViewProj;
+    }
+    const bool lastRow0001 = m[12] == 0 && m[13] == 0 && m[14] == 0 && m[15] == 1;
+    const bool lastCol0001 = m[3] == 0 && m[7] == 0 && m[11] == 0 && m[15] == 1;
+    // V, rows: row 0 = (R, tx), row 2 = (F, tz).
+    if (lastRow0001 && Close3(m, c.r, kTol) && Close3(m + 8, c.f, kTol) && Close(m[3], c.t[0], kTol) &&
+        Close(m[11], c.t[2], kTol)) {
+        *transposed = false;
+        return kView;
+    }
+    // V transposed: column 0 = R, row 3 = translation.
+    if (lastCol0001 && Close3s(m, 4, c.r, kTol) && Close3s(m + 2, 4, c.f, kTol) && Close3(m + 12, c.t, kTol)) {
+        *transposed = true;
+        return kView;
+    }
+    // The camera's world, CSCamera's layout: rows R, U, F, P.
+    if (lastCol0001 && Close3(m, c.r, kTol) && Close3(m + 8, c.f, kTol) && Close3(m + 12, c.p, kTol)) {
+        *transposed = true;
+        return kWorld;
+    }
+    // ... and in column-vector form: column 0 = R, column 3 = P.
+    if (lastRow0001 && Close3s(m, 4, c.r, kTol) && Close3s(m + 2, 4, c.f, kTol) && Close3s(m + 3, 4, c.p, kTol)) {
+        *transposed = false;
+        return kWorld;
+    }
+    return kNone;
+}
+
+// The same matrix for the camera moved by s R. `kind`/`transposed` from Classify.
+inline void Patch(float m[16], PatchKind kind, bool transposed, const EyeCamera& c, float s) {
+    if (kind == kView || kind == kViewProj) {
+        if (transposed) Transpose(m);
+        ShiftKV(m, c, s);
+        if (transposed) Transpose(m);
+    } else if (kind == kWorld) {
+        if (transposed) {
+            for (int i = 0; i < 3; ++i) m[12 + i] += s * c.r[i];
+        } else {
+            for (int i = 0; i < 3; ++i) m[i * 4 + 3] += s * c.r[i];
+        }
+    }
+}
+
+// ---- Inverses (for the inverse view-projections) ------------------------------------------------------
+
+// The general 4x4 inverse (cofactors); false when singular.
+inline bool Invert(const float m[16], float out[16]) {
+    float inv[16];
+    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] +
+             m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] -
+             m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] +
+             m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] -
+              m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] -
+             m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] +
+             m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] -
+             m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] +
+              m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] +
+             m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] -
+             m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] +
+              m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] -
+              m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] -
+             m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] +
+             m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] -
+              m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] +
+              m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+    const double det = static_cast<double>(m[0]) * inv[0] + static_cast<double>(m[1]) * inv[4] +
+                       static_cast<double>(m[2]) * inv[8] + static_cast<double>(m[3]) * inv[12];
+    if (!(std::fabs(det) > 1e-20)) return false;
+    const float k = static_cast<float>(1.0 / det);
+    for (int i = 0; i < 16; ++i) out[i] = inv[i] * k;
+    return true;
+}
+
+// Whether `m` equals `want` (16 floats) to `rel` of the largest element.
+inline bool SameMatrix(const float m[16], const float want[16], float rel = 2e-4f) {
+    float big = 0;
+    for (int i = 0; i < 16; ++i) big = std::fmax(big, std::fabs(want[i]));
+    const float tol = rel * (1.0f + big);
+    for (int i = 0; i < 16; ++i)
+        if (!(std::fabs(m[i] - want[i]) <= tol)) return false;
+    return true;
+}
+
+}  // namespace rv::nstereo
