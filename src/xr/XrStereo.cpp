@@ -21,6 +21,7 @@
 
 #include "camwrite/StereoConfig.h"
 #include "common/Log.h"
+#include "upscale/StereoUpscale.h"
 #include "xr/GameEyeSource.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
@@ -35,6 +36,7 @@ using Microsoft::WRL::ComPtr;
 using stereo::EyeView;
 
 constexpr int kLists = 3;
+static_assert(kLists == upscale::eyes::kListSlots, "the upscaler keeps one set of descriptors and timestamps per list");
 constexpr uint64_t kStatsMs = 5000;
 
 bool g_testOn = false;
@@ -329,6 +331,9 @@ void Configure(const std::wstring& exeDir) {
         Log("xr stereo: %ls: the stereo test pattern on a projection layer replaces the VR screen", kStereoTestFile);
     }
     g_fixed = GetFileAttributesW((exeDir + panel::kScreenFixedFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+    // Each eye's image upscaled to the headset's per-eye size on its way in (rubiconvr_upscale.txt; the game's
+    // images only, not the test pattern).
+    if (g_gameOn) upscale::eyes::Configure(exeDir);
 }
 
 void Recentred() {
@@ -365,6 +370,7 @@ void Begin(const SessionInfo& info) {
         g_source = stereo::gameeyes::MakeSource();
         stereo::gameeyes::SetReadFence(info.fence);
         stereo::gameeyes::SetWanted(true);
+        upscale::eyes::Begin(info.device, info.queue, info.fence, info.fenceValue);
     } else {
         g_source = stereo::MakeTestPatternSource(g_fixed);
     }
@@ -382,11 +388,13 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
     const bool tracked = LocateAndPublish(frame, views);
     if (!g_active) return nullptr;
     if (!tracked) ++g_untracked;
+    if (g_gameOn) upscale::eyes::Poll();
 
     const int64_t testFormat = gameFormat ? gameFormat : screen::kRgba8Unorm;
     if (frame.shouldRender && (g_gameOn || EnsureChains(testFormat, g_size.width, g_size.height))) {
         const int li = g_nextList;
         if (WaitFence(g_listFence[li], 1000)) {
+            upscale::eyes::ListDone(li);
             g_nextList = (g_nextList + 1) % kLists;
             ID3D12GraphicsCommandList* list = g_lists[li].Get();
             g_allocators[li]->Reset();
@@ -405,15 +413,33 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
             stereo::EyeImage pair[2];
             uint32_t index[2] = {};
             bool newPair = g_source->NewestPair(g_shown.frameId, pair);
+            upscale::EyePlan plans[2];
+            bool upscaled = false;
             if (newPair) {
-                // The game's images: the swapchains at the image's own size (each eye's FOV says what it covers).
-                const bool chains = EnsureChains(pair[0].format, pair[0].width, pair[0].height);
+                // The game's images: the swapchains at the image's own size (each eye's FOV says what it covers),
+                // or, upscaled (rubiconvr_upscale.txt, upscale/StereoUpscale.h), at the size each eye's own part of
+                // its image is drawn at for the headset.
+                const stereo::Fov headset[2] = {views[0].fov, views[1].fov};
+                upscaled = g_gameOn && upscale::eyes::Plan(pair, headset, g_size.width, g_size.height, plans);
+                bool chains = EnsureChains(pair[0].format, upscaled ? plans[0].outW : pair[0].width,
+                                           upscaled ? plans[0].outH : pair[0].height);
+                if (upscaled && !chains) upscale::eyes::SwapchainRefused(plans[0].outW, plans[0].outH);
+                if (upscaled && (!chains || !upscale::eyes::Prepare(plans, pair[0].format, g_chainFormat))) {
+                    upscaled = false;  // logged: this pair as it is (and the next, until the file changes)
+                    chains = EnsureChains(pair[0].format, pair[0].width, pair[0].height);
+                }
                 if (!chains || !AcquireBoth(index)) {
                     g_source->DoneReading(pair, 0);  // not read: the slots are free again
                     newPair = false;
                 }
             }
-            if (newPair) RecordCopy(list, pair, index);
+            if (newPair && upscaled) {
+                // Per eye on this (the XR, high-priority) queue: EASU + RCAS or FSR, straight into the swapchain image.
+                ID3D12Resource* targets[2] = {g_chains[0].images[index[0]].texture, g_chains[1].images[index[1]].texture};
+                upscale::eyes::Record(list, li, pair, plans, targets);
+            } else if (newPair) {
+                RecordCopy(list, pair, index);
+            }
             const HRESULT hr = list->Close();
             if (SUCCEEDED(hr)) {
                 ID3D12CommandList* lists[] = {list};
@@ -432,6 +458,8 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
                     for (int e = 0; e < 2; ++e) {
                         g_shown.eye[e].frameId = pair[e].frameId;
                         g_shown.eye[e].view = pair[e].view;
+                        // Upscaled: the layer is told the angles of the part kept (the image's pose).
+                        if (upscaled) g_shown.eye[e].view.fov = plans[e].fov;
                         g_shown.eye[e].slot = pair[e].slot;
                     }
                     ++g_pairs;
@@ -504,6 +532,7 @@ void End() {
     if (g_gameOn) {
         stereo::gameeyes::SetWanted(false);
         stereo::gameeyes::SetReadFence(nullptr);
+        upscale::eyes::End();
     }
     DestroyChains();
     if (g_source) {

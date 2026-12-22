@@ -55,6 +55,14 @@ view is still being fixed, so only the left is shown. The flat game window, reco
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
+**2026-12-22**
+- 🧪 **A sharper picture in the headset (upscaling per eye):** each eye now keeps only the part of the game's
+  image it can see, and draws it at the headset's own resolution with AMD's sharp upscaler (FSR 1's EASU and
+  RCAS, our own shaders) instead of letting the headset stretch it. Or, with `fsr`, through AMD's FidelityFX
+  DLL beside the mod (FSR 4 on RX 9000 cards), which you can swap for another. Off unless
+  `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
+  depth and motion, which comes later.
+
 **2026-12-21, day one**
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
   frame's drawing again for your right eye, with the camera moved by the distance between your eyes. Both

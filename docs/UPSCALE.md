@@ -1,11 +1,12 @@
 # FSR per eye
 
-Written 2026-12-21 (feat/fsr-eyes). **Built and tested offline; not wired into the game yet, not tried in
-the headset.** The decisions are DESIGN.md 5d; the research FRAMEGEN-RESEARCH.md.
+Written 2026-12-21 (feat/fsr-eyes); wired into the stereo path 2026-12-22 (feat/int-fsr, below: "In the stereo
+path"). **Built and tested offline, not tried in the headset yet.** The decisions are DESIGN.md 5d; the research
+FRAMEGEN-RESEARCH.md.
 
 ## What is built
 
-`src/upscale/`, not yet called from the frame:
+`src/upscale/` (the stereo path calls it since 2026-12-22, `fsr` below):
 
 | Piece | What it does |
 |---|---|
@@ -98,3 +99,112 @@ Third-party tools (OptiScaler is GPL-3.0) are named only; we never ship, link or
   be too, or one eye's ghosts reach the other.
 - **Swapped DLLs:** a third-party DLL may lack a provider, refuse two contexts or crash: a refused context is
   logged and FSR turns off (the game keeps its own TAA); a crash is the swapped DLL's, so the guide says how to go back.
+
+## In the stereo path (2026-12-22, feat/int-fsr)
+
+**Why.** The owner, in the headset: "very pixelated". Measured: the game draws 2560 x 1440 (3840 x 2160 with
+the render-size switch), one symmetric 16:9 frustum for both eyes. With `fit cover` it covers about 137 x 110
+degrees, so the centre gets about 8.8 game pixels per degree where the Quest 3 shows about 21; each eye only
+sees about 94 x 99 degrees of it, and the compositor stretched the rest with its own (bilinear) filter.
+
+**What runs now** (behind `rubiconvr_upscale.txt` next to the game; no file or `off`: nothing changes):
+
+1. **Each eye keeps only its own view of the image** (`crop on`, `margin 5`): the part of the game's image
+   inside that eye's headset view, widened by the margin on every side (for the compositor's reprojection
+   when the head turns), snapped outward to whole pixels. The layer is told exactly that part's angles, with
+   the image's own pose: nothing moves or stretches, the rest is simply not sent. Quest 3, fit cover, 2560 x
+   1440: the left eye keeps about 1118 x 1207 pixels (margin 0) or 1345 x 1300 (margin 5).
+2. **It is drawn at the headset's pixels per degree**: the per-eye size (the runtime's recommended size x
+   launcher.ini's scale, or `out WxH`) spans the eye's whole view, so the kept part gets that density: about
+   2690 x 2880 at margin 0, 3237 x 3102 at margin 5 (x2.4). Never fewer pixels than the kept part has (EASU
+   is no downscaler: 4K with `fit width` is denser than the headset, so it is drawn 1:1 and only sharpened),
+   at most 16384 a side, both
+   eyes at the larger size, and a size within 1% of the swapchains' keeps theirs (no remake for a last-bit
+   wobble in a field of view).
+3. **The upscale itself, per eye, on the XR queue** (high priority, `D3D12_COMMAND_QUEUE_PRIORITY_HIGH`),
+   in `src/xr/XrStereo.cpp` Frame where the pair used to be copied (`RecordCopy`, still the path when off):
+   - `spatial` (the default word): **EASU** (FSR 1's edge-adaptive upscaler) into a 10-bit intermediate
+     (half floats for a float image), then **RCAS** (FSR 1's sharpening) straight into the swapchain image;
+     with `sharpness 0`, EASU straight in. Our own HLSL (`src/upscale/SpatialShaders.h`) after AMD's FSR 1
+     (MIT), compiled at start by the system's `d3dcompiler_47.dll`.
+   - `fsr`: **the FidelityFX API DLL's upscaler** (`EyeUpscaler`, two contexts, the FSR 4 provider when AMD's
+     driver offers it): the kept part copied out, upscaled into the intermediate (FSR's own RCAS for the
+     sharpness), copied into the swapchain image. AMD's signed `amd_fidelityfx_dx12.dll` beside the mod, or the
+     file named by `dll`: swappable as design 5d says; we never modify, ship modified or compile in AMD's DLL.
+   The swapchain images are written through their own (_SRGB) view; the shaders decode first, so the stored
+   bytes are the image's own encoding, as the copy left them.
+4. **The log**: the settings when read (and each time the file changes: it is looked at once a second); each
+   eye's plan when it changes ("upscale: the left eye keeps ... drawn at ... covering ... deg"); and once a
+   second while it runs:
+   `upscale: per second: spatial (EASU + RCAS, sharpness 0.50); 45.0 pairs; in 1345x1300 of 2560x1440 -> out
+   3237x3102 per eye (x2.41); GPU ms per eye: left 0.350 avg 0.410 max, right ...` (GPU timestamps around each
+   eye's whole work on the XR queue).
+
+The headset's frame rate is never lowered or capped, and there is no dynamic resolution: the upscale runs only
+when a new pair comes, on the XR queue, at a fixed size.
+
+### The gap: why FSR is single-frame here
+
+The images the stereo path gets are the game's **finished frames** (each Present's back buffer, copied per eye:
+`src/xr/GameEyeSource.cpp`), tone-mapped, after the game's own TAA. There is no depth and no motion vectors
+for them, and the right eye is our replay of the left's command lists with patched constants: its own depth
+exists only inside the replay, and its motion vectors would point at the left eye's last frame (5b item 2).
+A temporal upscaler fed that would smear. So:
+- `spatial` is the first step (what FSR 1 was made for: a finished, perceptual image);
+- `fsr` runs FSR 3.1/4 on its **single-frame path**: every dispatch resets the history, zero vectors, no jitter,
+  a zeroed depth (`FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE` and the sRGB dispatch flag for 8/10-bit images), auto
+  exposure on (FSR 4.1.2 refuses every dispatch, code 6, with neither auto exposure nor an exposure texture: found
+  offline 2026-12-22; a refused eye is drawn by EASU instead and `spatial` takes over, logged). It
+  exists to wire the swappable DLL into the real frame and to compare against EASU in the headset; it is not
+  FSR's temporal quality.
+- **The temporal path** needs, per eye: the scene's colour before the game's TAA, the depth (D32_FLOAT_S8X24,
+  reversed-Z), the motion vectors (each eye's against its own last frame), our jitter in each eye's projection
+  with the game's own jitter off, and a history per eye in the game's temporal passes. That is "Where it goes
+  in native stereo", way 1 (in place of `TempAA.ppo`), above, and waits for the replay to hand those over.
+
+### The switch file: `rubiconvr_upscale.txt` (next to the game)
+
+One setting a line, `#` comments; read at start, then again whenever it changes. Wrong lines are logged and
+change nothing.
+
+| Line | Meaning | Default |
+|---|---|---|
+| `off` / `spatial` / `fsr` | The mode (the last one wins). `fsr` needs the word in the file at start (the DLL is loaded then); without the DLL it runs `spatial` | `off` |
+| `sharpness <0..1>` | RCAS after the upscale; 0 none, 1 the most (stops = 2 - 2 x sharpness, as FSR's API) | 0.5 |
+| `out <w>x<h>` / `out headset` | The size the eye's whole view is drawn at | the headset's per-eye size |
+| `crop on` / `crop off` | Keep only the eye's own view (off: the whole image at the headset's density, about 6200 x 3450 for fit cover) | on |
+| `margin <0..30>` | Degrees kept around the eye's view, each side | 5 |
+| `dll <file.dll>` | `fsr` loads this FidelityFX-API DLL from beside the mod instead of AMD's (at start) | AMD's |
+
+### Offline results (2026-12-22)
+
+- `stereo_upscale_math_selftest`: the file's words and errors; the Quest 3 plans (fit cover at 2560 x 1440:
+  1118 x 1207 kept, drawn at the headset's 2688 x 2880 within the snap, angles mapping back onto the kept pixels
+  exactly; the right eye the left's mirror; the margin; crop off; 4K fit width drawn 1:1); refusals; the held
+  size; RCAS's sharpness; the constants (the output's centre samples the kept part's centre).
+- `spatial_pass_selftest`, on WARP with the D3D12 debug layer: the shaders compile; a flat colour comes out the
+  same bytes through EASU, RCAS and an _SRGB view; a step edge stays inside its colours and never turns back
+  under EASU, RCAS sharpens it (50..200 to 41..210); only the kept part is drawn; BGRA keeps red red; a float
+  image keeps 2.5; no debug-layer error.
+- `fsr_dispatch_selftest`, on the RX 9070 XT with AMD's DLL (SDK 1.1.4) and the debug layer, now also the stereo
+  path's shape: two FSR 4.1.2 contexts at 3237 x 3102 from up to 1345 x 1300, RGBA8 non-linear colour, a zeroed
+  R32 depth, zeroed vectors, a reset every frame, a 10-bit output: code 0 for every dispatch, each eye's flat colour
+  back within 0.2% (0.250 0.501 0.751 for 0.251 0.502 0.753), no runtime or debug-layer error. Without auto
+  exposure the same dispatches were refused (code 6) at every size tried: hence auto exposure on.
+- Not run: the game, the headset.
+
+### Live test (the owner's recipe)
+
+1. Next to the game, `rubiconvr_upscale.txt` with one line: `spatial`. Start from the launcher with native stereo
+   as usual. The log shows "upscale: rubiconvr_upscale.txt: spatial ...", "the spatial shaders ... compiled",
+   "upscale: ready on the headset's queue", then the two plan lines and the per-second line.
+2. In the headset: sharper edges and text than before; the view no wider or narrower; the image steady when
+   turning the head (black wedges at the far edges only on very fast turns: raise `margin`).
+3. Live, without restarting: `sharpness 0` / `sharpness 1` (RCAS off / most), `margin 0`, `crop off` (the whole
+   image: heavier, for comparison), `off` (back to the old copy). Each save shows in the log within a second.
+4. `fsr`: put `fsr` in the file **before** starting the game (the DLL is loaded at start; AMD's
+   `amd_fidelityfx_dx12.dll` must be beside `rubiconvr.asi`). The first `fsr` pair makes the two contexts on
+   the XR thread (a one-time pause, as when any size changes). The log names each context's provider (4.1.2 is
+   FSR 4). Compare with `spatial` live.
+5. Note from the per-second line the GPU ms per eye, and from "xr stereo: per second" that the pairs and layers
+   per second did not drop.

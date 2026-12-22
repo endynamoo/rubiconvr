@@ -293,8 +293,7 @@ rv_selftest(ac_eyes_selftest)
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
 # amd_fidelityfx_dx12.dll loaded from beside the mod (never compiled in or linked: swappable). Only the
-# SDK's MIT API headers are in the repo (third_party/fidelityfx). Not wired into the frame yet: that waits
-# for native stereo's per-eye renders.
+# SDK's MIT API headers are in the repo (third_party/fidelityfx). Used by the stereo path below (`fsr`).
 target_sources(rubiconvr PRIVATE
     src/upscale/FfxLoader.cpp
     src/upscale/EyeUpscaler.cpp
@@ -310,6 +309,21 @@ rv_selftest(fsr_dispatch_selftest SOURCES src/upscale/FfxLoader.cpp src/upscale/
 target_include_directories(fsr_dispatch_selftest PRIVATE third_party/fidelityfx/include)
 target_compile_definitions(fsr_dispatch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
+# In the stereo path (docs/UPSCALE.md "In the stereo path"): each eye's image upscaled on the XR queue before it
+# goes into the headset's swapchain, behind rubiconvr_upscale.txt (off by default). `spatial`: EASU + RCAS (FSR 1's
+# algorithm, our own HLSL compiled at run time by the system's d3dcompiler_47.dll); `fsr`: the FidelityFX DLL's
+# upscaler above, single-frame (the eye images have no depth or vectors yet).
+target_sources(rubiconvr PRIVATE
+    src/upscale/SpatialPass.cpp
+    src/upscale/StereoUpscale.cpp
+)
+# The switch file, the part of the image each eye keeps and its size, the held size, RCAS's sharpness, the
+# passes' constants (upscale/StereoUpscaleMath.h).
+rv_selftest(stereo_upscale_math_selftest)
+# The shaders compiled and run on WARP: flat colours kept through an _SRGB target, no ringing, the kept part.
+rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/common/Log.cpp)
+target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 # --- end FSR per eye --------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------

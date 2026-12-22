@@ -10,11 +10,13 @@ following third-party work. Full licence texts are beside the vendored source.
 | safetyhook | `externals/safetyhook` | BSL-1.0 | Copyright (c) 2023 cursey |
 | Zydis (amalgamated in safetyhook) | `externals/safetyhook/Zydis.*` | MIT | Copyright (c) 2014-2023 Florian Bernd, Joel Höner |
 | AMD FidelityFX SDK API headers (v1.1.4) | `third_party/fidelityfx/include` | MIT | Copyright (C) 2024 Advanced Micro Devices, Inc. |
+| AMD FidelityFX Super Resolution 1 (EASU, RCAS): the algorithms and their constants, written again in plain HLSL | `src/upscale/SpatialShaders.h` | MIT (the FidelityFX SDK's, `third_party/fidelityfx/LICENSE.txt`) | Copyright (c) 2021-2024 Advanced Micro Devices, Inc. |
 
 The FidelityFX headers are unchanged copies (`third_party/fidelityfx/PROVENANCE.md`); no AMD source or binary
 is compiled into or linked with the mod. AMD's signed `amd_fidelityfx_dx12.dll` (the same SDK release, MIT)
 is loaded at run time from beside the mod and will be bundled in the release zip, not the repository
-(docs/UPSCALE.md).
+(docs/UPSCALE.md). The spatial upscaler's shaders (`src/upscale/SpatialShaders.h`) are our own HLSL, written after
+FSR 1's EASU and RCAS (the row above), compiled at run time by Windows' own `d3dcompiler_47.dll`.
 
 safetyhook is vendored as Genkō: Fallen Tsushima has it (commit 088f0ed6b), with Genkō's two
 patches in `safetyhook.cpp` (each marked "TsushimaVR patch"); see `externals/safetyhook/PROVENANCE.md`.
