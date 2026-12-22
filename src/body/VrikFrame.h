@@ -333,6 +333,7 @@ struct SolveInput {
     stereo::Pose grip[2];
     bool aiming[2] = {};             // `aim` is there (the controller's aim pose: -Z ahead, +Y up)
     stereo::Pose aim[2];
+    bool empty[2] = {};              // no weapon in that hand (carry/CarryPose.h): it lies as the grip is held
     Quat lean;                       // the physics body's whole rotation undone after its yaw (identity: it stands upright)
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
     void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
@@ -600,7 +601,7 @@ private:
         const Quat inBone = aim::BarrelInBone(c.barrel, c.barrelUp, side);
         const Quat inHand = QNorm(QMul(held.q, inBone));  // the barrel's frame in the hand bone's
         const V3 barrelInHand = Rot(inHand, {1, 0, 0});
-        r.aimed = c.aim && c.wrist && s.steady.have;
+        r.aimed = c.aim && c.wrist && s.steady.have && !in.empty[side];
         const Quat asked = r.aimed ? aim::BarrelToModel(s.steady.q, map, in.lean) : Quat{};
 
         ArmGoal g;

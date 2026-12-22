@@ -54,6 +54,15 @@
 #include "xr/XrInput.h"
 #include "xr/XrStereo.h"
 
+// The holsters' picture (docs/HOLSTERS.md).
+#include "carry/CarryPose.h"
+#if __has_include("carry/Carry.h")  // the hands' part of the holsters says where the weapons are; without it only `show` does
+#include "carry/Carry.h"
+#define RV_CARRY_HANDS 1
+#else
+#define RV_CARRY_HANDS 0
+#endif
+
 namespace rv::vrik {
 namespace {
 
@@ -97,6 +106,10 @@ BodySolver g_solver;
 ArmOffsets g_offsets;           // the arms as long as the game has them, whatever we made of them
 GamePose g_pose, g_look;         // the newest whole pose of the game's; the look being judged
 std::vector<Qs> g_posed;
+carry::PoseConfig g_carryCfg;      // the picture's words in rubiconvr_holsters.txt
+carry::HipRig g_hips;
+carry::CarryPoser g_carry;         // the weapons at the hips and on their way (docs/HOLSTERS.md)
+double g_carryPlay = -1e9;         // when the head camera was last at the AC's eyes
 Solution g_answer;               // what is kept and written; bones 0: nothing
 stereo::SeqBox<Solution> g_published;
 uint64_t g_solvedFrame = ~0ull;  // the frame of the last solve from a whole look
@@ -176,8 +189,8 @@ int64_t Qpc() {
     return q.QuadPart;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+bool ReadText(std::string* out, const wchar_t* file = kFile) {
+    HANDLE f = CreateFileW((g_dir + file).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
     char buf[4096];
@@ -220,6 +233,7 @@ void ForgetSolve() {
     g_solver.Reset();
     g_offsets.Reset();
     g_stats.body = SolveReport{};
+    g_carry.Reset();
     g_pose.ok = false;
     g_solvedFrame = ~0ull;
     Unpublish();
@@ -242,6 +256,8 @@ void RefreshLayout() {
     ForgetSolve();
     const body::Skeleton& k = g_layout.skeleton;
     g_rig = MakeBodyRig(k.bones, k.parents, k.reference);
+    g_hips = carry::MakeHipRig(k.bones, k.parents, g_rig);
+    carry::FindCarriers(k.bones, &g_carryCfg);
     g_watch.clear();
     g_sentinels.clear();
     if (g_rig.spine >= 0) g_sentinels.push_back(g_rig.spine);
@@ -250,6 +266,7 @@ void RefreshLayout() {
             g_watch.insert(g_watch.end(), g_rig.armTree[a.side].begin(), g_rig.armTree[a.side].end());
             g_sentinels.push_back(a.upper);
             g_sentinels.push_back(a.hand);
+            if (a.weapon >= 0) g_sentinels.push_back(a.weapon);
         }
     }
     g_testBone = -1;
@@ -390,6 +407,15 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     in.now = nowSec;
     in.pose = &g_pose;
     in.eyeForward = camwrite::AcEyeForward();
+    carry::Carry carried;
+#if RV_CARRY_HANDS
+    const bool said = carry::Latest(&carried);  // last frame's: this one's is made from the arms solved below
+    if (said) carried.tickMs = GetTickCount64();  // how old it may be is Latest's to say (a paused game's stands)
+#else
+    const bool said = false;
+#endif
+    g_carry.Update(g_carryCfg, said ? &carried : nullptr, GetTickCount64(), nowSec);
+    for (int side = 0; side < 2; ++side) in.empty[side] = g_carry.Empty(side);
     uint32_t refGen = 0;
     float refYaw = 0;
     stereo::HeadSnapshot head;
@@ -545,6 +571,7 @@ void SolveFrame(uint64_t frame) {
     bool posed;
     if (g_cfg.test) {
         posed = now - g_pose.at <= kHoldSeconds && TestPose(&g_posed);
+        g_carry.Reset();
     } else {
         SolveReport& r = g_stats.body;
         posed = g_solver.Step(g_rig, g_cfg, Inputs(frame, now), &g_posed, &r);
@@ -557,6 +584,14 @@ void SolveFrame(uint64_t frame) {
         }
         g_stats.slowed += static_cast<uint32_t>(r.slowed);
         if (!posed) g_stats.why = r.why;
+        // The weapons that are not in their hands, also while the arms are the game's (a controller lost), but only in play:
+        // in the garage, a scene or a menu they are the game's too, and back at the hip at once afterwards.
+        if (camwrite::AcEyesOn()) g_carryPlay = now;
+        if (now - g_carryPlay > kHoldSeconds) g_carry.Reset();
+        else if (g_carry.Busy() && now - g_pose.at <= kHoldSeconds) {
+            if (!posed) g_posed = g_pose.model;
+            posed |= g_carry.Apply(g_hips, g_rig, g_carryCfg, g_cfg, g_pose.model, &g_posed);
+        }
     }
     ++g_stats.solves;
     if (!posed) {
@@ -577,6 +612,7 @@ void SolveFrame(uint64_t frame) {
         return;
     }
     g_answer.layout = g_layoutGen;
+    g_carry.Put(g_hips, g_rig, &g_answer);
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
     g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
     g_answer.placed = !g_cfg.test && g_aimFrame.place;
@@ -1018,6 +1054,7 @@ void Second() {
             lines.push_back(Fmt("vrik: put back: %u bone(s) got the game's values again; %u had already been rewritten by the game or "
                                 "were out of reach",
                                 st.restored, st.restoredGone));
+        if (cfg.arms && g_carryCfg.there) lines.push_back(g_carry.Text(g_hips));
         if (cfg.arms) {
             std::string s = "vrik: arms:";
             for (int side = 0; side < 2; ++side) {
@@ -1139,6 +1176,28 @@ void PollFile() {
     }
 }
 
+// The picture's words of the holsters (carry/CarryPoseConfig.h). The file without `arms on` does nothing here.
+void PollHolsters() {
+    static std::string last;
+    static bool had = false;
+    std::string text;
+    const bool has = ReadText(&text, carry::kPoseFile);
+    if (has == had && text == last) return;
+    had = has;
+    last = text;
+    carry::PoseConfigParse p;
+    if (has) p = carry::ParsePoseConfig(text);
+    AcquireSRWLockExclusive(&g_lock);
+    g_carryCfg = p.config;
+    carry::FindCarriers(g_layout.skeleton.bones, &g_carryCfg);
+    const bool arms = g_cfg.arms;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!has) Log("carry: %ls is gone: both weapons in their hands", carry::kPoseFile);
+    else
+        Log("carry: %ls, the picture's part: %s%s%s%s%s%s", carry::kPoseFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str(),
+            p.others.empty() ? "" : "; not the picture's words: ", p.others.c_str(), arms ? "" : "; NOTE: needs `arms on` in rubiconvr_vrik.txt");
+}
+
 DWORD WINAPI Thread(void*) {
     const exiting::ThreadScope scope("vrik");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -1157,6 +1216,7 @@ DWORD WINAPI Thread(void*) {
         if (now - lastPoll >= 250) {
             lastPoll = now;
             PollFile();
+            PollHolsters();
         }
         if (g_any.load(std::memory_order_acquire) && now - lastSecond >= 1000) {
             lastSecond = now;

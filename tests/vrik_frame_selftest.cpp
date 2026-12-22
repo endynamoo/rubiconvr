@@ -528,12 +528,14 @@ int main() {
         auto yawFor = [&](float front) { return WrapPi(rig.frontYaw - front * kRad); };
         BodySolver s;
         double t = 0;
+        Config limited = defaults;  // the stop at `torso_limit`; by default there is none (180)
+        limited.torsoLimitDeg = 100;
         auto run = [&](float front, int frames) {
             float most = 0;
             for (int i = 0; i < frames; ++i) {
                 t += 1 / 90.0;
                 now.at = t;
-                s.Step(rig, defaults, In(p, &now, t, yawFor(front)), &m, &r);
+                s.Step(rig, limited, In(p, &now, t, yawFor(front)), &m, &r);
                 most = std::max(most, r.spinDeg);
             }
             return most;
