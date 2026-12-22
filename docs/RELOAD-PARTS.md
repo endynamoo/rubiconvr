@@ -75,12 +75,28 @@ weapon cools by itself and has none.
 
 ## The hold
 
-The game goes on animating the weapon, so each frame the held parts are written over its pose: the cover up until it is pushed,
-then along the hand; the gun's own magazine out of sight until one is in. Letting go puts the game's own places back in a tenth
-of a second, and then nothing is written any more. That the picture is made from this pose has been seen for the AC's arms, not
-yet for a weapon: `parts test` is there to show it.
+The held parts are written into the weapon model's own pose, by the way the AC's arms are written into the AC's; no code of the
+game is changed. A part stands between shut and open by its share, along a line or round its hinge, and rides with the gun as
+the game moves it. The gun's own magazine is shrunk to 2 % where it sits until one is put in: not to nothing, which no renderer
+can turn back, and not far away, which would blow up the gun's bounds and its shadow.
 
-> GAP (HOLD): what is checked before a write, log lines, what is not known.
+The game writes its pose again every frame while it animates. A thread of ours looks some 250 times a second in play, without a
+pause while something is held, and puts ours in again whenever it finds the game's.
+
+**Before every write** it checks: in play with the camera at the AC's eyes, the same player, the same weapon object all the way
+down to these bones, their count and addresses. One of them wrong, and not a byte is written.
+
+**Letting go**: when the hands have said nothing for a quarter of a second, or speak of another weapon; `parts off`; no plan; out of
+play. The parts ease home in a tenth of a second, the game's own values are put back once, and then nothing is written any
+more. The last step is needed because a gun that nothing animates might keep our pose for good (a *guess*). With the player or
+the weapon gone, or the game closing, nothing is put back either.
+
+In the log: `parts: R: HELD, ...` once a second while it holds, with how often the game wrote over it and how many writes were
+refused; `parts: R: the parts are the game's again`; for the trial, `parts: test: ... is HELD UP now for 3 s ... LOOK AT THE GUN`.
+
+**How sure**: a write at this place in the AC's own pose shows in the picture *(seen)*. That a weapon's picture is drawn from its
+pose, and that the 2 % reaches it, has not been seen: `parts test` is there to show it. If the picture does not follow, the
+same places can go into the draw data instead (`parthold::LatestHeld`); nothing does that yet.
 
 ## The hands
 
@@ -132,9 +148,9 @@ seconds.
 | `perfect_parts N` | 1.2 | within this after the slam the parts have to be struck shut for the extra rounds (0.3 to 5); `off`: the slam alone brings them |
 | `parts_haptics N` | 1 | how strong the parts are felt, on top of `haptics` (0 to 2; 0: not at all) |
 | `sound N`, `haptics N`, `hint off` | 0.6, 1, on | the whole reload's volume, its vibration, and its reminders |
-| `parts test`, `parts test now` | off | a trial without hands: the part of the right gun that the game lifts most is held up for 3 s |
-| `parts test bone N UP` | | ... or bone N of its skeleton, UP metres up (0.02 to 3) |
-| `parts hide scale`, `parts hide inside` | scale | how the gun's own magazine is put out of sight |
+| `parts test`, `parts test now`, `parts test off` | off | a trial without hands, right arm: the game's first whole reload is watched, then the bone it lifted most is held up for 3 s, each time the magazine runs empty (`now`: over and over) |
+| `parts test bone N UP`, `parts test now bone N UP` | | ... bone N (0 to 63), UP metres up (0.02 to 3, or negative): nothing to watch first |
+| `parts hide scale`, `parts hide inside` | scale | the gun's own magazine shrunk, or pushed 0.5 m into the gun at its size |
 | `parts write off` | on | everything worked out, nothing written into the weapon |
 
 It needs what RELOAD.md's magazines need: `hold on`, or the game reloads by itself.
