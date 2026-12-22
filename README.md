@@ -299,12 +299,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
   a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
   it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
-- 🧪 **The arms written into the picture itself, against the flicker (never came on in its first headset try, mended since, untested):** about 1 frame in 15
+- 🧪 **The arms written into the picture itself, against the flicker (its first run showed the game's arms for seconds and a hand without its gun; mended since, untested):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
   the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
-  `rubiconvr_palette.txt` before the start, then walk, turn and aim for some seconds: until it knows every part, all of
-  the AC stays the game's. Take the word out and the game's own arms are back at once
+  `rubiconvr_palette.txt` before the start, then walk, turn and aim for some seconds. The write into the pose goes on all
+  the time: until every part is known the arms are as without the file, and they are again when you take the word out
   ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
 - 🧪 **A flicker meter for both eyes (untested in the headset):** put `on` or `snap` in `rubiconvr_flicker.txt` and every
   pair of eye images is looked at as it goes to the headset. The log then says each second how many flickered, where,

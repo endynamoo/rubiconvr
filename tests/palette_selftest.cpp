@@ -677,6 +677,85 @@ void TestCarry(const Rig& r) {
     Check(CarryRest(&none, r.parents) && none.Counted(How::None) == 0 && none.how[entryOf] == How::Loose && none.anchor[entryOf] >= 0 &&
               std::abs(none.bone[entryOf]) == l.bone[none.anchor[entryOf]],
           "an entry that follows nothing: carried with one beside it");
+    // run72: a bone of the collar's that moved as its neighbour did until a shot. All its entry has to go by is where it lies.
+    {
+        const int real = r.Find("L_ClavicleLink"), like = r.Find("Offset_R_Clavicle");
+        Learned arms;
+        for (int b = 0; b < r.N(); ++b)
+            if (const std::string& n = r.names[b]; n.rfind("L_", 0) == 0 || n.rfind("R_", 0) == 0 || n.rfind("Offset_", 0) == 0) arms.bone.push_back(static_cast<int16_t>(b));
+        arms.count = static_cast<int>(arms.bone.size());
+        arms.space = l.space;
+        arms.at = l.at;
+        int at = -1;
+        for (int i = 0; i < arms.count; ++i) {
+            const int b = arms.bone[i];
+            if (b == real) at = i;
+            arms.ib.push_back(r.refInv[b]);
+            arms.how.push_back(How::Sure);
+            arms.set.push_back(BoneSet{});
+            arms.set.back().Add(b);
+        }
+        arms.named.assign(arms.bone.size(), 1);
+        const Learned truth = arms;
+        arms.ib[at] = Mul(Mul(r.refInv[real], arms.at[real]), Inverse(arms.at[like]));
+        arms.bone[at] = static_cast<int16_t>(like);
+        Relate(&arms, r.parents);
+        Pose shot = *p.pose;
+        for (int b : vrik::Subtree(r.parents, real)) shot.model[b] = Mul(shot.model[b], Mul(Mul(Inverse(Rigid({}, shot.model[real].t)), Rigid(Turn({0, 1, 0}, 11), {})), Rigid({}, shot.model[real].t)));
+        std::vector<Xf> drawn;
+        for (int i = 0; i < arms.count; ++i) drawn.push_back(Predict(truth.ib[i], shot.model[truth.bone[i]], v));
+        auto lies = [&](int i) { return drawn[i]; };
+        Learned once = arms, later = arms;
+        const int now = ReHome(&once, shot, nullptr, v, on.data(), r.N(), false, lies, r.refInv.data(), r.parents);
+        bool all = true;
+        for (int i = 0; i < arms.count; ++i) all &= Close(Predict(once.ib[i], shot.model[once.bone[i]], v), drawn[i], F2OfDeg(1.0f), 0.02f);
+        std::printf("      %d entries, %d given another bone; entry %d: %s -> %s\n", arms.count, now, at, r.names[like].c_str(), r.names[once.bone[at]].c_str());
+        Check(at >= 0 && now == 1 && all && once.bone[at] != like, "an entry with a neighbour's name: at the first shot it gets the bone it lies on, the others keep theirs");
+        Check(once.set[at].Has(like), "... and may still have the old one");
+        // One that lies on none of the bones it could be keeps its name: one frame is no reason.
+        drawn[at] = Mul(Rigid(Turn({1, 0, 0}, 25), {0.4f, 0.3f, 0.2f}), drawn[at]);
+        const int then = ReHome(&later, shot, nullptr, v, on.data(), r.N(), false, lies, r.refInv.data(), r.parents);
+        Check(then == 0 && later.bone == arms.bone, "... one that lies on none of them keeps its name");
+        // A pose that is not the drawn one: most of the entries lie elsewhere, and nothing is changed.
+        const Posed else_ = MakePose(r, 31, 60, {10, 0, 20}, 30);
+        Learned same = truth;
+        Check(ReHome(&same, *else_.pose, nullptr, v, on.data(), r.N(), false, lies, r.refInv.data(), r.parents) == 0 && same.bone == truth.bone,
+              "... and of a pose that is another nothing is learned");
+        // One that is right but for a hand (the answer before): no name changes.
+        Pose turned = shot;
+        const int wrist = r.Find("R_Wrist");
+        const V3 pivot = turned.model[wrist].t;
+        for (int b : vrik::Subtree(r.parents, wrist)) turned.model[b] = Mul(turned.model[b], Mul(Mul(Rigid({}, pivot * -1.0f), Rigid(Turn({0.3f, 0.9f, 0.2f}, 14), {})), Rigid({}, pivot)));
+        std::vector<Xf> good;
+        for (int i = 0; i < truth.count; ++i) good.push_back(Predict(truth.ib[i], shot.model[truth.bone[i]], v));
+        Check(wrist >= 0 && ReHome(&same, turned, nullptr, v, on.data(), r.N(), false, [&](int i) { return good[i]; }, r.refInv.data(), r.parents) == 0 && same.bone == truth.bone,
+              "... nor of one that has a hand elsewhere");
+    }
+    // Both shoulders stood still against the chest in every look: left and right are the same till then but for the order of the entries.
+    {
+        Learned tied;
+        const std::vector<int> bones = {r.Find("L_ClavicleLink"), r.Find("L_ArmJoint"), r.Find("L_UpperArm"), r.Find("R_ClavicleLink"), r.Find("R_ArmJoint"), r.Find("R_UpperArm")};
+        for (int b : bones) {
+            tied.bone.push_back(static_cast<int16_t>(b));
+            tied.ib.push_back(r.refInv[b]);
+            tied.how.push_back(How::Sure);
+            tied.set.push_back(BoneSet{});
+            tied.set.back().Add(b);
+        }
+        tied.count = static_cast<int>(bones.size());
+        for (int i : {1, 4})
+            for (int b : {bones[1], bones[4], r.Find("Root_R_UpperArm")}) tied.set[i].Add(b);
+        const std::vector<uint8_t> line(static_cast<size_t>(r.N()), 1);
+        for (const float turned : {0.0f, 30.0f}) {  // a part bound like the rest pose, and one with an origin of its own
+            Learned l2 = tied;
+            const Xf own = Rigid(Turn({0, 1, 0}, turned), {0.3f, 0.2f, 0.1f});
+            for (Xf& ib : l2.ib) ib = Mul(own, ib);
+            NoteBind(&l2, r.refInv.data());
+            NameBones(&l2, r.N(), r.refInv.data(), line, [&](int, int b) { return Mul(own, r.refInv[b]); });
+            Check(l2.bone[1] == bones[1] && l2.bone[4] > bones[3] && l2.bone[4] < bones[5] && !l2.named[1] && l2.named[0],
+                  "a left joint that moved like the right one: named by the entries beside it");
+        }
+    }
     // Marks 3 m apart, the middle one missing: the place there is between the two, and not taken for one of them.
     Mark marks[3];
     for (int k = 0; k < 3; ++k) {
@@ -744,10 +823,11 @@ void TestConfig() {
     Check(!p.config.arms && p.config.hideShadows && p.config.sweep && p.config.list, "arms off, hide head shadows, sweep, list");
     Check(!p.config.HoldsPose(), "arms off: the VRIK body writes the pose as its file says");
     p = ParseConfig("arms");
-    Check(p.config.HoldsPose() && ParseConfig("learn").config.HoldsPose() && !ParseConfig("hide head").config.HoldsPose(),
-          "arms, learn: the VRIK body's own write is held back");
-    p = ParseConfig("arms on\npose");
-    Check(p.config.arms && !p.config.test && p.config.pose && !p.config.HoldsPose() && p.errors.empty(), "`pose`: it is not");
+    Check(!p.config.HoldsPose() && !ParseConfig("learn").config.HoldsPose(), "arms, learn: the VRIK body's own write into the pose goes on");
+    p = ParseConfig("arms on\nhold");
+    Check(p.config.arms && !p.config.test && p.config.HoldsPose() && p.errors.empty(), "`hold`: it does not");
+    p = ParseConfig("arms\npose");
+    Check(p.config.arms && !p.config.HoldsPose() && p.errors.empty(), "`pose`, a word of before: nothing is held back");
     p = ParseConfig("hide arms\nbones");
     Check(!p.config.hide && p.errors.find("'bones'") != std::string::npos, "what is not a word is said");
 }

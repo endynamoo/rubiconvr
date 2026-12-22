@@ -133,10 +133,11 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3: the AC's bones as drawn (render/Palette.h, docs/BONE-PALETTE.md): the arms or the head changed in the AC
     // parts' bone palettes, in upload memory, just before the game submits the lists that use them. Only with
     // rubiconvr_palette.txt next to the game's exe at start (it arms the probe's descriptor hooks), and only with
-    // native stereo's. Nothing in the exe. The arms are the VRIK body's answer (body/Vrik.h), which then leaves the
-    // AC's pose alone.
+    // native stereo's. Nothing in the exe. The arms are the VRIK body's answer (body/Vrik.h), which stays in the
+    // AC's pose as well: the game decides by that what is in the picture.
     rv::palette::SetArmSource(&rv::vrik::LatestSolution);
     rv::palette::SetPoseHold(&rv::vrik::HoldWrites);
+    rv::palette::SetDrawnHere(&rv::vrik::DrawnByPalettes);
     rv::palette::Start();
     // The game's own sword effect (effect/SwordEffect.h, docs/SWORD-EFFECT.md): only with rubiconvr_sword_effect.txt next to the
     // game's exe at start (it listens to the list mirror and notes the pipelines). `probe` only reads.

@@ -29,10 +29,12 @@ void Start();
 bool Armed();
 
 // Where `arms` gets its answer from: vrik::LatestSolution (any thread, lock-free). nullptr (the default): only `arms
-// test` moves anything. And what is told while the VRIK body must not write the AC's pose itself (vrik::HoldWrites):
-// one writer at a time.
+// test` moves anything. And what is told while the VRIK body must not write the AC's pose itself (vrik::HoldWrites): only with
+// the word `hold`. Without that write the game leaves out of the picture what its own arms have out of view (run72).
 void SetArmSource(bool (*latest)(vrik::Solution*));
 void SetPoseHold(void (*hold)(bool));
+// Told whenever it changes: the arms of the picture are the ones written here (true), or what stands in the pose (false).
+void SetDrawnHere(void (*drawn)(bool));
 
 // The camera write's watcher saw the game write its camera (`frame`: the present count, the same vrik::Kick gets):
 // the pose is watched for the next milliseconds on a thread of ours, until the game has finished it. Never blocks.
