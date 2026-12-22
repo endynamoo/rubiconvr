@@ -343,7 +343,7 @@ enum Tally : int {
     kRefs, kDrawsLeftOut,
     kWritten, kEntries, kAlready, kStale, kNoPose, kNoArms, kWaits, kNotUpload, kLate, kSharedHead, kRestored, kFault, kRough, kOther, kElse,
     kPose0, kPose1, kPose2, kPose3, kByRoot,
-    kArmFrames, kLeftFrames, kHeldFrames, kUnsure, kUnsureOlder, kUnsureDoubt, kAhead, kEarly, kMarkMissed, kAgain, kForeign, kCopies, kMinor, kFingers, kPartUnsure, kPartLeft, kSameFrame, kNewest, kAgeUs, kAges, kKeptAnswer,
+    kArmFrames, kLeftFrames, kHeldFrames, kUnsure, kUnsureOlder, kUnsureDoubt, kAhead, kByWeapon, kEarly, kMarkMissed, kAgain, kForeign, kCopies, kMinor, kFingers, kPartUnsure, kPartLeft, kSameFrame, kNewest, kAgeUs, kAges, kKeptAnswer,
     kHeadView, kHeadShadow, kHeadBoth,
     kSnaps, kSnapLooks, kSnapHalf, kSnapTorn, kSnapFail, kSolves, kSolveNone, kHandMs,
     kLooks, kBuffers, kBytes, kRuns, kNear, kGpuOnly, kViaCopy,
@@ -800,6 +800,7 @@ uint64_t g_lag = 0;        // how many camera writes back the drawn one is, from
 // What this frame says of it (-1: nothing), and the last one when that was another: one frame alone may be a chance (the game
 // writes its camera twice in some, and the AC may have stood half way).
 int g_lagHere = -1, g_lagNext = -1;
+uint32_t g_rootsAt = 0;
 int g_rootsHere = 0;       // frames in a row whose place was read from lists recorded since the Present before (else they are made ahead)
 bool g_frameSure = false;  // this one shows it: the AC moved enough to tell its snapshots apart
 struct FromPose {                          // ... as the change from each pose its palettes were made from
@@ -903,7 +904,7 @@ struct RootRef {
     std::atomic<uint64_t> va{0};
     std::atomic<uint64_t> what{0};  // the Present << 16 | the palette
 };
-constexpr uint32_t kRootRefs = 128;
+constexpr uint32_t kRootRefs = 512;
 RootRef g_rootRefs[kRootRefs];
 std::atomic<uint32_t> g_rootRefNext{0};
 void NoteRooted(uint64_t va, uint16_t palette) {
@@ -970,6 +971,8 @@ int g_marksN = 0;
 Xf g_others[8];                           // other mechs with the same parts in this frame, by their arms' and chests' palettes
 int g_othersN = 0;
 bool g_frameLeave = false;                // the frame is not certain: all of it stays the game's
+bool g_listLeave = false;                 // ... only the parts in the lists now submitted
+bool g_rootGuess = false;                 // the root is not from a palette with a root of its own: one that has may still correct it
 bool g_frameOlder = false;                // a part in it stood where the AC was a frame ago or more
 std::vector<Ref> g_unchecked;             // its palettes that came before the arms' own, so before its pose was known (Prove)
 std::atomic<int> g_wrongBones[kMostPalettes];  // frames in a row in which an entry of it did not lie where its bone was; kUnlearn: learn it again
@@ -1022,6 +1025,25 @@ void Judge(const FrameTally& f, uint32_t present) {
     ++g_whole.changes;
     if (!g_whole.on) g_whole.why = f.why;
 }
+
+// How many palettes of a frame lie at a camera write's place.
+struct MarkHits {
+    uint64_t seq = 0;
+    int n = 0;
+};
+void Hit(std::vector<MarkHits>* hits, int mark, int n = 1) {
+    if (mark < 0) return;
+    const uint64_t seq = g_marks[mark].seq;
+    for (MarkHits& h : *hits)
+        if (h.seq == seq) {
+            h.n += n;
+            return;
+        }
+    hits->push_back({seq, n});
+}
+
+std::vector<MarkHits> g_frameHits;  // this frame's
+int g_usualHits = 0;                // as many as the last rooted frame had at its own place
 
 // A palette has several copies in a frame, one for each draw and pass, and at some places one that an older frame left: one
 // that lies on the pose is enough (Prove).
@@ -1084,7 +1106,10 @@ void Latch(uint32_t present) {
         g_rootSeq = g_rootFrame = 0;
         g_othersN = 0;
         g_frameLeave = false;
-        g_frameOlder = false;
+        g_frameOlder = g_listLeave = g_rootGuess = false;
+        for (const MarkHits& h : g_frameHits)
+            if (h.seq == g_lastRootSeq && h.n) g_usualHits = h.n;
+        g_frameHits.clear();
         g_unchecked.clear();
         g_frameArms = nullptr;
         g_framePose = nullptr;
@@ -1378,33 +1403,35 @@ bool ReadTests(const Ref& ref, const Learned& l, Xf* test) {
 // What one palette says of it. Of several the one of the newest camera write is the drawn frame's: the others are of
 // frames that were drawn before. When the writes' places are not to be had, the one that is most like the AC's: near its way,
 // near the piece of it the snapshots are of, its pose near theirs (another mech ahead of the player's is on its way too).
-void FindRoot(const Ref& ref, RootPick* pick) {
+// Returns the camera write this one lies at (-1: none).
+int FindRoot(const Ref& ref, RootPick* pick) {
     const Known* known = g_palettes[ref.palette].load(std::memory_order_acquire);
-    if (!known || !g_latchedN || known->l.nTests < 1) return;
+    if (!known || !g_latchedN || known->l.nTests < 1) return -1;
     const Learned& l = known->l;
     if (!l.rooted || !Steady(g_latchedPose, g_latchedN, l.bone[l.tests[0]])) {
         pick->loose |= known->arms;
         if (known->arms) pick->space = l.space;
         // No bone of it stands still in the model. All its bones as a snapshot has them, at the place of a camera write, say it as well.
         Xf at[4];
-        if (!known->arms || l.nBones < 3 || !ReadTests(ref, l, at)) return;
+        if (!known->arms || l.nBones < 3 || !ReadTests(ref, l, at)) return -1;
         int k0 = -1;
         Fit fit;
         for (int k = 0; k < g_latchedN; ++k)
             if (const Fit f = FitSpace(l, at, *g_latched[k].pose, g_foundTurn, SlackOf(*g_latched[k].pose)); f.Exact() && (k0 < 0 || f.Score() < fit.Score())) k0 = k, fit = f;
-        if (k0 < 0) return;
-        const MarkFit m = MarkOf(g_marks, g_marksN, l.space, g_foundTurn, fit.v, 0.05f);  // (by a snapshot: not as exact)
-        if (m.at < 0 || m.between) return;
+        if (k0 < 0) return -1;
+        // (By a snapshot: not as exact, by as much as its entries disagree. A pose of the frame beside fits nearly as well where a swing turns.)
+        const MarkFit m = MarkOf(g_marks, g_marksN, l.space, g_foundTurn, fit.v, std::clamp(0.012f + 2 * fit.Score(), 0.012f, 0.05f));
+        if (m.at < 0 || m.between) return -1;
         int mark = m.at;
         for (int k = m.at; k <= m.last; ++k)
             if (g_marks[k].frame + g_lag == g_frameKick) mark = k;
         if (pick->mark < 0 || mark < pick->mark) pick->mark = mark, pick->v = fit.v, pick->any = true, pick->alone = m.at == m.last, pick->exact = m.exact, pick->ref = ref;
-        return;
+        return mark;
     }
     Xf test[4];
-    if (!known->arms || !ReadTests(ref, l, test)) return;
+    if (!known->arms || !ReadTests(ref, l, test)) return -1;
     const Stand s = WhereIs(l, test, true);
-    if (s.whose == Whose::Else || !s.byRoot) return;
+    if (s.whose == Whose::Else || !s.byRoot) return -1;
     if (const MarkFit f = MarkOf(g_marks, g_marksN, l.space, g_foundTurn, s.v); f.at >= 0) {
         // An AC that stands was there at several writes: the one as far back as the last time it was seen moving.
         int mark = f.at;
@@ -1412,22 +1439,61 @@ void FindRoot(const Ref& ref, RootPick* pick) {
             if (g_marks[k].frame + g_lag == g_frameKick) mark = k;
         if (pick->mark < 0 || mark < pick->mark)
             pick->mark = mark, pick->v = s.v, pick->any = true, pick->alone = f.at == f.last && !f.between, pick->exact = f.exact, pick->ref = ref;
-        return;
+        return mark;
     }
     if (g_marksN >= 4 && g_othersN < static_cast<int>(std::size(g_others))) {
         bool known2 = false;
         for (int i = 0; i < g_othersN; ++i) known2 |= Apart(g_others[i], s.v) < 0.05f;
         if (!known2) g_others[g_othersN++] = s.v;
     }
-    if (pick->mark >= 0 || s.whose != Whose::Ours || !s.fit.ok) return;
+    if (pick->mark >= 0 || s.whose != Whose::Ours || !s.fit.ok) return -1;
     pick->unmarked = true;
-    if (g_marksN >= 4 && g_unmarked < kUnmarkedFrames) return;  // of none of the last frames: not the AC's
+    if (g_marksN >= 4 && g_unmarked < kUnmarkedFrames) return -1;  // of none of the last frames: not the AC's
     const float score = s.offWay + 0.25f * OffWay(g_latchedPose, g_latchedN, l.space, g_foundTurn, s.v.t, 0.0f) + s.fit.Score();
     if (pick->any && Apart(pick->v, s.v) > 0.6f) pick->doubt = std::min(score, pick->score) * 2 + 0.5f > std::max(score, pick->score);
-    if (score >= pick->score) return;
+    if (score >= pick->score) return -1;
     pick->score = score;
     pick->v = s.v;
     pick->any = true;
+    return -1;
+}
+
+// The parts without a root (a weapon, the head) against the last camera writes' places, each with the snapshot that brings its bones
+// nearest: metres and a tenth of the degrees for each write, over all of them that are the AC's at one of the writes at all.
+constexpr int kNearMarks = 6;
+int FitLoose(const ListState* const* lists, unsigned n, float (&cost)[kNearMarks]) {
+    const int most = std::min(g_marksN, kNearMarks);
+    int parts = 0;
+    std::fill(std::begin(cost), std::end(cost), 0.0f);
+    for (unsigned i = 0; i < n; ++i)
+        for (const Ref& ref : lists[i]->refs) {
+            const Known* known = g_palettes[ref.palette].load(std::memory_order_acquire);
+            if (parts >= 16 || !known || !known->arms || known->minor || known->tail || known->l.nTests < 1) continue;
+            const Learned& l = known->l;
+            if (l.space == Space::Model || l.space == Space::CamTurned || l.space == Space::CamWorld || l.space == Space::Count) continue;
+            Xf test[4];
+            if (!ReadTests(ref, l, test)) continue;
+            const Xf turnOf = TurnOf(l.space, g_foundTurn);
+            float one[kNearMarks], least = 1e30f;
+            for (int m = 0; m < most; ++m) {
+                const Xf v = Mul(turnOf, g_marks[m].world);
+                one[m] = 1e30f;
+                for (int k = 0; k < g_latchedN; ++k) {
+                    float off = 0;
+                    for (int e = 0; e < l.nTests; ++e) {
+                        const Xf want = Predict(l.ib[l.tests[e]], g_latched[k].pose->model[l.bone[l.tests[e]]], v);
+                        off = std::max(off, Apart(want, test[e]) + 0.1f * DegOfF2(AxesF2(want, test[e])));
+                    }
+                    one[m] = std::min(one[m], off);
+                }
+                least = std::min(least, one[m]);
+            }
+            if (least > 1.0f) continue;  // another mech's, or in a pose none of them has
+            for (int m = 0; m < most; ++m) cost[m] += std::min(one[m], 10.0f);
+            ++parts;
+        }
+    for (int m = 0; m < most && parts; ++m) cost[m] /= static_cast<float>(parts);
+    return parts;
 }
 
 void FindPose(const Ref& ref, bool arms = true);
@@ -1483,13 +1549,16 @@ void SeeParts(const ListState* const* lists, unsigned n) {
             out = true;
             g_leftOut = {k, g_parts[k].m, g_parts[k].deg};
         }
-    if (!out || g_frameWrote) return;  // (some of the frame is the player's already: Latch counts it)
-    g_frameLeave = true;
-    Add(kPartUnsure);
+    // (That part alone keeps the game's bones: all of them for a frame would be the flash. Latch counts it.)
+    if (out && !g_frameWrote) Add(kPartUnsure);
 }
 
 // What the lists about to be submitted say of the frame, before anything of them is written. g_writeLock held.
+// A frame of the game's own arms between the player's is a flash [live, run69]. So where the place is not said by a palette with a
+// root of its own, everything else that says it is asked, and what is still not certain leaves the parts of these lists alone, not
+// the frame.
 void PlanFrame(const ListState* const* lists, unsigned n) {
+    g_listLeave = false;
     // A frame that was left to the game stays so, but its later lists still say where it was drawn: the next one goes by that
     // (a frame that begins with a weapon alone has nothing else to go by).
     const bool left = g_frameLeave;
@@ -1497,8 +1566,11 @@ void PlanFrame(const ListState* const* lists, unsigned n) {
     static std::vector<Ref> readAhead;
     readAhead.clear();
     for (unsigned i = 0; i < n; ++i)
-        for (const Ref& r : lists[i]->refs) FindRoot(r, &pick);
-    if (pick.mark >= 0) {
+        for (const Ref& r : lists[i]->refs) Hit(&g_frameHits, FindRoot(r, &pick));
+    const uint64_t newest = g_marksN ? g_marks[0].seq : 0;
+    bool guess = false, again = false;
+    if (pick.mark >= 0 && g_rootsAt != g_frameAt) {
+        g_rootsAt = g_frameAt;
         // When the game recorded it: since the Present before, or already before that one.
         const uint32_t next = g_rootRefNext.load(std::memory_order_relaxed);
         for (uint32_t k = 0; k < kRootRefs && k < next; ++k) {
@@ -1509,59 +1581,104 @@ void PlanFrame(const ListState* const* lists, unsigned n) {
             if (!here) Add(kEarly);
             break;
         }
-    } else if (!g_rootSeq && pick.loose && !left) {
-        // A weapon's lists go first. The arms' are recorded by now, and what they are drawn from is written: they are read ahead.
-        // The place is the one as many camera writes back as the last ones, or, where the game records nothing before the Present,
-        // the only one that was not drawn yet. Else a later frame's may be taken for this one's.
+    }
+    const bool drawnBefore = pick.mark >= 0 && g_marks[pick.mark].seq <= g_lastRootSeq && newest > g_marks[pick.mark].seq;
+    const bool ask = !g_rootSeq || (g_rootGuess && pick.mark >= 0 && g_marks[pick.mark].seq != g_rootSeq);
+    if (ask && !left && !pick.doubt && (pick.mark < 0 ? pick.loose : drawnBefore)) {
+        // A weapon's lists go first, or the frame is drawn from the camera write the last one was drawn from. The arms' are recorded by
+        // now, and what they are drawn from is written: they are read ahead. The place is the one as many camera writes back as the last
+        // ones, or, where the game records nothing before the Present, the only one that was not drawn yet. Else a later frame's may be
+        // taken for this one's.
         struct Ahead {
             Ref ref;
-            int mark;
-        } said[32];
-        int n2 = 0, looked = 0, only = -1;
-        bool two = false, older = false;
-        RootPick lagged, single;
+            int mark = -1, n = 0;
+        };
+        static std::vector<Ahead> said;
+        static std::vector<MarkHits> hits;
+        said.clear(), hits.clear();
+        int only = -1, older = 0;
+        bool two = false;
+        RootPick lagged, single, same;
         const uint32_t next = g_rootRefNext.load(std::memory_order_relaxed);
-        for (uint32_t k = 0; k < kRootRefs && k < next && looked < 64; ++k) {
+        for (uint32_t k = 0, stale = 0; k < kRootRefs && k < next && stale < 32; ++k) {
             const RootRef& r = g_rootRefs[(next - 1 - k) % kRootRefs];
             const uint64_t what = r.what.load(std::memory_order_acquire);
-            if (what >> 16 != g_frameAt) continue;
-            const Ref ref{r.va.load(std::memory_order_relaxed), static_cast<uint16_t>(what & 0xFFFF)};
-            if (std::any_of(said, said + n2, [&](const Ahead& x) { return x.ref.va == ref.va; })) continue;
-            ++looked;
-            RootPick one;
-            FindRoot(ref, &one);
-            if (one.mark < 0) continue;
-            if (n2 < static_cast<int>(std::size(said))) said[n2++] = {ref, one.mark};
-            // (The last frame's again: this frame's only when the camera was not written since.)
-            const uint64_t seq = g_marks[one.mark].seq;
-            if (seq < g_lastRootSeq || (seq == g_lastRootSeq && g_marks[0].seq != seq)) {
-                older = true;
+            if (what >> 16 != g_frameAt) {
+                ++stale;
                 continue;
             }
-            if ((seq == g_lastRootSeq || g_marks[one.mark].frame + g_lag == g_frameKick) && lagged.mark < 0) lagged = one;
+            const Ref ref{r.va.load(std::memory_order_relaxed), static_cast<uint16_t>(what & 0xFFFF)};
+            if (const auto had = std::find_if(said.begin(), said.end(), [&](const Ahead& x) { return x.ref.va == ref.va; }); had != said.end()) {
+                ++had->n;
+                continue;
+            }
+            if (said.size() >= 96) continue;
+            RootPick one;
+            FindRoot(ref, &one);
+            said.push_back({ref, one.mark, 1});
+            if (one.mark < 0) continue;
+            const uint64_t seq = g_marks[one.mark].seq;
+            if (seq <= g_lastRootSeq) {
+                if (seq == g_lastRootSeq && same.mark < 0) same = one;
+                continue;
+            }
+            if (g_marks[one.mark].frame + g_lag == g_frameKick && lagged.mark < 0) lagged = one;
             two |= only >= 0 && only != one.mark;
             if (only < 0) only = one.mark, single = one;
         }
-        const RootPick& ahead = lagged.mark >= 0 ? lagged : single;
-        if (ahead.mark >= 0 && (lagged.mark >= 0 || (!two && g_rootsHere >= 60 && g_lastRooted && g_lastRootSeq))) {
+        for (const Ahead& x : said) Hit(&hits, x.mark, x.n);
+        for (const MarkHits& h : hits)
+            if (h.seq == g_lastRootSeq) older = h.n;
+        const RootPick* ahead = nullptr;
+        if (lagged.mark >= 0) ahead = &lagged;
+        else if (single.mark >= 0 && !two && g_rootsHere >= 60 && g_lastRooted && g_lastRootSeq) ahead = &single;
+        // All of it where the last frame was, as many as that one had there: drawn from the same camera write once more. (A few of
+        // them would be what that frame left in the ring.)
+        else if (single.mark < 0 && same.mark >= 0 && (newest == g_lastRootSeq || (older * 2 > g_usualHits && g_rootsHere >= 60))) ahead = &same, again = true;
+        if (ahead) {
             const Space space = pick.space;
-            pick = ahead;
-            pick.loose = true;
-            pick.space = space;
+            const bool loose = pick.loose;
+            pick = *ahead;
+            pick.loose = loose;
+            if (loose) pick.space = space;
             Add(kAhead);
-            for (int k = 0; k < n2; ++k)
-                if (said[k].mark == pick.mark) readAhead.push_back(said[k].ref);
+            for (const Ahead& x : said)
+                if (x.mark == pick.mark) readAhead.push_back(x.ref);
         } else {
-            g_frameOlder |= older || ahead.mark >= 0;  // the game may have begun to draw as many writes back as that: the newest is no guess then
+            g_frameOlder |= !hits.empty();  // the game may have begun to draw as many writes back as that: the newest is no guess then
+            // The weapon itself says it: its bones lie where a snapshot has them, at one write and at no other.
+            float cost[kNearMarks];
+            if (pick.loose && FitLoose(lists, n, cost) > 0) {
+                const int most = std::min(g_marksN, kNearMarks);
+                int best = 0;
+                for (int m = 1; m < most; ++m)
+                    if (cost[m] < cost[best]) best = m;
+                float second = 1e30f;
+                for (int m = 0; m < most; ++m) {
+                    if (Close(g_marks[m].world, g_marks[best].world, F2OfDeg(0.2f), 0.03f)) {  // (an AC that stands was there at several)
+                        if (g_marks[m].frame + g_lag == g_frameKick && cost[m] <= cost[best] + 0.03f) best = m;
+                        continue;
+                    }
+                    second = std::min(second, cost[m]);
+                }
+                if ((cost[best] < 0.03f && second > cost[best] + 0.03f) || (cost[best] < 0.25f && second > 3 * cost[best] + 0.2f)) {
+                    pick.mark = best;
+                    pick.v = Mul(TurnOf(pick.space, g_foundTurn), g_marks[best].world);
+                    pick.any = pick.exact = true;
+                    pick.alone = false;
+                    guess = again = true;
+                    Add(kByWeapon);
+                }
+            }
         }
     }
-    const uint64_t newest = g_marksN ? g_marks[0].seq : 0;
     auto root = [&](const Xf& v, const Mark& m) {
         if (g_rootSeq) g_frameChosen = false, g_frameArms = nullptr, g_frameMovesN = 0;  // the first lists had only an older one
         g_frameRooted = true;
         g_frameRoot = v;
         g_rootSeq = m.seq;
         g_rootFrame = m.frame;
+        g_rootGuess = guess;
         // (Only from an AC that moves: where one stands it was at several writes, and any of them would do.)
         if (pick.alone && pick.exact && g_frameKick >= m.frame && g_frameKick - m.frame < 4) g_lagHere = static_cast<int>(g_frameKick - m.frame);
     };
@@ -1582,11 +1699,16 @@ void PlanFrame(const ListState* const* lists, unsigned n) {
     }
     if (pick.mark >= 0) {
         g_unmarked = 0;
-        // Of a write that was drawn before: what an earlier frame left in the ring. (The same again only when there is no newer.)
+        // Of a write that was drawn before: what an earlier frame left in the ring. (The same again only when there is no newer, or
+        // when all of the frame is there.)
         const uint64_t seq = g_marks[pick.mark].seq;
-        if (g_rootSeq == seq) {}
-        else if ((seq > g_lastRootSeq || (seq == g_lastRootSeq && newest == seq)) && seq > g_rootSeq) root(pick.v, g_marks[pick.mark]);
-        else if (!g_rootSeq) g_frameOlder = true;
+        if (g_rootSeq == seq) {
+            g_rootGuess &= guess;
+        } else if (seq > g_lastRootSeq || again || (seq == g_lastRootSeq && newest == seq)) {
+            if (seq > g_rootSeq || (g_rootGuess && !guess)) root(pick.v, g_marks[pick.mark]);
+        } else if (!g_rootSeq) {
+            g_frameOlder = true;
+        }
     } else {
         if (pick.unmarked && !g_frameRooted) g_unmarked = std::min(g_unmarked + 1, kUnmarkedFrames);
         if (pick.any && !g_frameRooted && !pick.doubt) {
@@ -1615,12 +1737,29 @@ void PlanFrame(const ListState* const* lists, unsigned n) {
     // A weapon or the head alone. When one camera write came since the last frame, it is that one's. (Not when a part of this frame
     // stood at an older one: then the game may have begun to draw a frame behind its camera, and the newest would be wrong.)
     if (!pick.doubt && !g_frameOlder && g_lastRootSeq && pick.space != Space::Count && g_marksN >= 2 && newest > g_lastRootSeq && g_marks[1].seq <= g_lastRootSeq) {
+        guess = true, pick.alone = false;
         root(Mul(TurnOf(pick.space, g_foundTurn), g_marks[0].world), g_marks[0]);
         if (g_whole.on) SeeParts(lists, n);
         return;
     }
-    // Where the AC is drawn is not known: nothing of the frame is written.
-    g_frameLeave = true;
+    // An AC that hardly moves: whichever of the last writes it is, the place is right to the hand's breadth.
+    if (!pick.doubt && g_lastRootSeq && pick.space != Space::Count && g_marksN >= 3) {
+        int at = 0;
+        bool near_ = true;
+        for (int k = 1; k < 3; ++k) near_ &= Close(g_marks[k].world, g_marks[0].world, F2OfDeg(1.0f), 0.15f);
+        for (int k = 0; k < 3; ++k)
+            if (g_marks[k].frame + g_lag == g_frameKick) at = k;
+        if (near_) {
+            guess = true, pick.alone = false;
+            root(Mul(TurnOf(pick.space, g_foundTurn), g_marks[at].world), g_marks[at]);
+            if (g_whole.on) SeeParts(lists, n);
+            return;
+        }
+    }
+    // Where the AC is drawn is not known. Without the camera writes' places nothing of the frame is written; with them the lists that
+    // come later say it, and only the parts in these ones stay the game's.
+    if (pick.doubt || g_marksN < 4) g_frameLeave = true;
+    else g_listLeave = true;
     Add(kUnsure);
     if (pick.doubt) Add(kUnsureDoubt);
     else if (g_frameOlder) Add(kUnsureOlder);
@@ -1893,9 +2032,10 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
         else if (before) g_ledger.Drop(va);
         return;
     }
-    if (g_frameLeave) {  // not certain where the AC is drawn: all of the frame stays the game's
+    if (g_frameLeave || g_listLeave) {  // not certain where the AC is drawn: all of the frame stays the game's, or these lists
         if (ours) PutBack(cpu, l.stride, *before);
         if (known->arms) ++g_frame.cannot, g_frame.why = "where the AC is drawn is not certain";
+        if (known->arms && g_listLeave) g_frameTried.push_back(va);  // a list that is submitted may be read: not later either
         return;
     }
     // The entries' floats as the game made them: read once each, or from the ledger where ours are.
@@ -3476,9 +3616,9 @@ void LogSecond(Finder& f, const Config& cfg, bool gate, const char* why, Seconds
     if (cfg.arms)
         Log("palette: write: buffers in the GPU's own memory at the places of the player's palettes that are none of them +%llu (copies seen +%llu); fingers that go "
             "along with their hand, named again +%llu times; one or two matrices that say where a weapon stands, left to the game's +%llu; the AC's place read ahead "
-            "in later lists +%llu (its lists made before the last Present +%llu; camera writes whose place could not be read +%llu; parts waited for too long and "
+            "in later lists +%llu, said by a weapon's own bones +%llu (its lists made before the last Present +%llu; camera writes whose place could not be read +%llu; parts waited for too long and "
             "learned again +%llu); not certain because a part stood at an older camera write +%llu, two places were as likely +%llu, no part said +%llu",
-            s[kForeign], s[kCopies], s[kFingers], s[kMinor], s[kAhead], s[kEarly], s[kMarkMissed], s[kAgain], s[kUnsureOlder], s[kUnsureDoubt], s[kUnsure] - s[kUnsureOlder] - s[kUnsureDoubt]);
+            s[kForeign], s[kCopies], s[kFingers], s[kMinor], s[kAhead], s[kByWeapon], s[kEarly], s[kMarkMissed], s[kAgain], s[kUnsureOlder], s[kUnsureDoubt], s[kUnsure] - s[kUnsureOlder] - s[kUnsureDoubt]);
     if (cfg.arms && (s[kPartUnsure] || s[kPartLeft])) {
         LeftOut last;
         {

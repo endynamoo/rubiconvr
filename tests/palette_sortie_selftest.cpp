@@ -82,6 +82,7 @@ struct Tally {
     int frames = 0;
     int ours = 0, game = 0, mixed = 0, wrong = 0;  // by frame
     int changes = 0;                               // from all the game's to all ours, or back
+    int flashes = 0;                               // the player's, then some or all the game's for ten frames at most, then the player's
     float worst = 0;
 };
 
@@ -539,6 +540,13 @@ struct Sortie {
             for (const auto& [name, n] : leftNow) left[name] += n;
         leftNow.clear();
         const int kind = wrong ? 0 : ours && !game ? 1 : game && !ours ? 2 : 0;
+        if (kind == 1) {
+            if (lastWhole >= 0 && frame - lastWhole > 1 && frame - lastWhole <= 11) {
+                ++tally.flashes;
+                if (++flashSaid <= 12) std::printf("      A FLASH: frames %d to %d, %.2f s, %.0f m/s\n", lastWhole + 1, frame - 1, clock, speed);
+            }
+            lastWhole = frame;
+        }
         tally.ours += kind == 1;
         tally.game += kind == 2;
         if ((kind == 2 && lastKind == 1) || (!wrong && kind == 0 && ours && ++mixedSaid <= 3))
@@ -551,6 +559,7 @@ struct Sortie {
         secondOurs += ours, secondGame += game, secondWrong += wrong, ++secondFrames;
     }
     int objectsOurs = 0, objectsLeft = 0, objectsWrong = 0;
+    int lastWhole = -1, flashSaid = 0;
     int mixedSaid = 0, secondOurs = 0, secondGame = 0, secondWrong = 0, secondFrames = 0;
 
     void Run(double seconds, float metres, float degrees) {
@@ -569,14 +578,14 @@ struct Sortie {
     }
     Tally Since(const Tally& t) const {
         Tally d = tally;
-        d.frames -= t.frames, d.ours -= t.ours, d.game -= t.game, d.mixed -= t.mixed, d.wrong -= t.wrong, d.changes -= t.changes;
+        d.frames -= t.frames, d.ours -= t.ours, d.game -= t.game, d.mixed -= t.mixed, d.wrong -= t.wrong, d.changes -= t.changes, d.flashes -= t.flashes;
         return d;
     }
 };
 
 void SayTally(const char* what, const Tally& t) {
-    std::printf("      %s: %d frames: %d all the player's, %d all the game's, %d MIXED, %d with a wrong draw; changed over %d times\n", what, t.frames, t.ours, t.game,
-                t.mixed, t.wrong, t.changes);
+    std::printf("      %s: %d frames: %d all the player's, %d all the game's, %d MIXED, %d with a wrong draw, %d FLASHES; changed over %d times\n", what, t.frames, t.ours, t.game,
+                t.mixed, t.wrong, t.flashes, t.changes);
 }
 
 }  // namespace
@@ -699,7 +708,7 @@ int main(int argc, char** argv) {
     SayTally("drawn a frame behind, on and off", lagged);
     if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
     Check(lagged.wrong == 0 && lagged.mixed == 0, "drawn a frame behind its camera writes, on and off at 229 m/s: never a wrong place, never some of each");
-    Check(lagged.ours * 20 >= lagged.frames * 19, "... and the player's in all but a frame at each change");
+    Check(lagged.ours == lagged.frames, "... and the player's in every frame, also where it changes");
 
     // The chest and all it carries the other way round than the legs, there and back at once: the stick pulled back.
     const Tally facing = s.tally;
@@ -748,7 +757,7 @@ int main(int argc, char** argv) {
     SayTally("a frame behind on and off, the threads late", both);
     if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
     Check(both.wrong == 0 && both.mixed == 0, "drawn a frame behind with the threads late: never a wrong bone, never some of each");
-    Check(both.ours * 20 >= both.frames * 19, "... and the player's in all but a frame at each change");
+    Check(both.ours == both.frames, "... and the player's in every frame, also where it changes");
 
     // Everything learned again like that, half of the time locked on: another AC.
     const Tally known = s.tally;
@@ -773,6 +782,8 @@ int main(int argc, char** argv) {
     Check(again.wrong == 0 && again.mixed == 0, "a new AC learned with the threads late and a lock on: never a wrong bone, never a mix");
     rv::palette::SetTestDelay(0);
 
+    std::printf("      flashes in all of it (the player's, the game's for ten frames at most, the player's): %d in %d frames\n", s.tally.flashes, s.tally.frames);
+    Check(s.tally.flashes == 0, "no flash of the game's arms between the player's");
     std::printf("      the weapons' own places: %d the player's, %d the game's, %d neither\n", s.objectsOurs, s.objectsLeft, s.objectsWrong);
     Check(s.objectsWrong == 0, "the one matrix that says where a weapon stands: the player's or the game's, never a third place");
     std::string leftIn;
