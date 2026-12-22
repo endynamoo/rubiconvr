@@ -33,6 +33,9 @@ enum class Feature : uint8_t {
     EnergyWrite,   // spending it: the frame's cost (the energy blade)
     TargetRead,    // the characters near: side, place, AP (the blade's hits, BLADE.md)
     TargetWrite,   // taking AP from an enemy (the blade's hits)
+    MoveRead,      // the player's physics and movement modules: its velocity (SWORD-PUSH.md)
+    MoveWrite,     // a velocity for one frame, by the game's own two ways (the sword's push)
+    EffectRead,    // the game's effects alive: ids, states, what they hang on (SWORD-EFFECT.md)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -78,6 +81,11 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::ChrDataVtable}, 4},
     // With target read, whose addresses it needs too (four fit here).
     {Feature::TargetWrite, "target write", true, {Addr::WorldChrMan, Addr::PlayerInsVtable, Addr::ChrDataVtable, Addr::TeamTable}, 4},
+    {Feature::MoveRead, "movement read", false,
+     {Addr::WorldChrMan, Addr::PlayerInsVtable, Addr::PhysicsModuleVtable, Addr::MoveModuleVtable}, 4},
+    {Feature::MoveWrite, "movement write", true,
+     {Addr::WorldChrMan, Addr::PlayerInsVtable, Addr::PhysicsModuleVtable, Addr::MoveModuleVtable}, 4},
+    {Feature::EffectRead, "effect read", false, {Addr::SfxManager, Addr::SfxSingleVtable, Addr::SfxTraceVtable, Addr::LocMatrixVtable}, 4},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

@@ -528,12 +528,14 @@ int main() {
         auto yawFor = [&](float front) { return WrapPi(rig.frontYaw - front * kRad); };
         BodySolver s;
         double t = 0;
+        Config limited = defaults;  // the stop at `torso_limit`; by default there is none (180)
+        limited.torsoLimitDeg = 100;
         auto run = [&](float front, int frames) {
             float most = 0;
             for (int i = 0; i < frames; ++i) {
                 t += 1 / 90.0;
                 now.at = t;
-                s.Step(rig, defaults, In(p, &now, t, yawFor(front)), &m, &r);
+                s.Step(rig, limited, In(p, &now, t, yawFor(front)), &m, &r);
                 most = std::max(most, r.spinDeg);
             }
             return most;
@@ -888,7 +890,7 @@ int main() {
     // ---- The new words ----
     {
         ConfigParse p = ParseConfig("arms on\n");
-        Check(p.config.torso && p.config.torsoLimitDeg == 100 && p.config.torsoSmooth == 0.15f && p.config.torsoSlackDeg == 20 &&
+        Check(p.config.torso && p.config.torsoLimitDeg == 180 && p.config.torsoSmooth == 0.15f && p.config.torsoSlackDeg == 20 &&
                   p.config.jointSpeed == 900 && p.config.write && p.errors.empty(),
               "arms on alone: the chest follows, limit 100 deg, 900 deg/s");
         p = ParseConfig("arms on\nat none\ntorso off\ntorso_limit 60\ntorso_smooth 0.3\ntorso_slack 5\njoint_speed 0\nwrist_offset 10 -20 30\n");
@@ -897,7 +899,7 @@ int main() {
                   p.config.wristOffset[2] == 30 && p.errors.empty() && p.notes.find("only published") != std::string::npos,
               "every new word, and `at none`: solved, not written");
         p = ParseConfig("arms on\ntorso_limit 200\nwrist_offset 1 2\njoint_speed -4\ntorso maybe\nat none\nat pose\n");
-        Check(p.config.torso && p.config.torsoLimitDeg == 100 && p.config.wristOffset[0] == 0 && p.config.jointSpeed == 900 && p.config.write &&
+        Check(p.config.torso && p.config.torsoLimitDeg == 180 && p.config.wristOffset[0] == 0 && p.config.jointSpeed == 900 && p.config.write &&
                   p.config.at == Hook::Pose && p.errors.find("line 2") != std::string::npos && p.errors.find("line 3") != std::string::npos &&
                   p.errors.find("line 4") != std::string::npos && p.errors.find("line 5") != std::string::npos,
               "words that make no sense change nothing and are named");

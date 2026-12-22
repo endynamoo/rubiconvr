@@ -56,6 +56,10 @@ int main() {
     Check(s.deviceCreateGraphicsPipelineState, 10, "ID3D12Device::CreateGraphicsPipelineState");
     Check(s.deviceCreateComputePipelineState, 11, "ID3D12Device::CreateComputePipelineState");
     Check(s.device2CreatePipelineState, 47, "ID3D12Device2::CreatePipelineState");
+    Check(s.device1CreatePipelineLibrary, 44, "ID3D12Device1::CreatePipelineLibrary");
+    Check(s.libraryLoadGraphicsPipeline, 9, "ID3D12PipelineLibrary::LoadGraphicsPipeline");
+    Check(s.libraryLoadComputePipeline, 10, "ID3D12PipelineLibrary::LoadComputePipeline");
+    Check(s.library1LoadPipeline, 13, "ID3D12PipelineLibrary1::LoadPipeline");
     std::printf("ns_slots_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

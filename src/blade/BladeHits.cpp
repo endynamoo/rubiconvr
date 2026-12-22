@@ -14,6 +14,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "blade/BladeFile.h"
 #include "blade/HitEngine.h"
 #include "blade/HitsConfig.h"
 #include "body/CamRig.h"
@@ -43,6 +44,12 @@ std::wstring g_dir;
 stereo::SeqBox<Blade> g_blades[kArms];
 stereo::SeqBox<Seen> g_seen[kArms];
 
+// Swings that arrived: one writer (Land), one reader (our thread).
+constexpr uint32_t kMostArrivals = 8;
+constexpr uint64_t kArrivalMs = 300;   // an older one is none
+Arrival g_arrivals[kMostArrivals];
+std::atomic<uint32_t> g_arrived{0}, g_landed{0};
+
 // ---- The thread's own state --------------------------------------------------------------------------------------------
 
 Config g_cfg;
@@ -70,22 +77,9 @@ const char* TeamText(uint8_t team) {
 // The low half of a handle names a character well enough for a log.
 unsigned Name(uint64_t handle) { return static_cast<unsigned>(handle); }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[8192];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
-
 void PollFile() {
     std::string text;
-    const bool has = ReadText(&text);
+    const bool has = ReadBladeText(g_dir, &text);
     if (has == g_hadFile && text == g_text) return;
     const bool was = g_cfg.Any();
     g_hadFile = has;
@@ -96,9 +90,9 @@ void PollFile() {
     g_apSeen.clear();
     g_censusSaid.clear();
     if (!has) {
-        if (was) Log("blade: hits: %ls is gone: off", kFile);
+        if (was) Log("blade: hits: neither %ls nor %ls: off", sword::kFile, kBladeFile);
     } else {
-        Log("blade: hits: %s%s%s", p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
+        Log("blade: hits: %ls: %s%s%s", BladeFileName(text), p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
     }
     if (g_cfg.Writes() && !bridge::Has(bridge::Feature::TargetWrite)) {
         Log("blade: hits: the bridge's target write is OFF (rubiconvr_bridge_status.txt says why): log only");
@@ -148,7 +142,7 @@ void SayEnemies() {
     }
 }
 
-void OnEvent(const HitEvent& e, uint64_t now) {
+void OnEvent(const HitEvent& e, uint64_t now, const Arrival* came = nullptr) {
     Second& s = g_second[e.arm];
     const bool good = e.done.no == bridge::HurtNo::None;
     if (!good) {
@@ -178,9 +172,31 @@ void OnEvent(const HitEvent& e, uint64_t now) {
     }
     if (e.pay.kind != HitKind::Cut && !e.done.killed) return;  // in the second's line
     const char* what = e.written ? (e.done.killed ? "KILLED" : "HIT") : good ? (e.done.killed ? "would have KILLED" : "would have hit") : "hit NOTHING of";
-    Log("blade: %s: %s enemy %08X (class +0x%X): AP %d -> %d (-%d)%s; %s, %.0f %% of a full hit, swing %.2f, depth %.2f%s%s", ArmText(e.arm), what,
-        Name(e.handle), e.classRva, e.done.before, e.done.after, e.done.before - e.done.after, e.done.held ? ", left at 1" : "",
-        KindText(e.pay.kind), e.pay.share * 100, e.swing, e.contact.depth, good ? "" : ": ", good ? "" : bridge::HurtNoText(e.done.no));
+    char how[80] = "by the sweep";
+    if (came) std::snprintf(how, sizeof(how), "ON ARRIVAL, after %.1f m in %.2f s", came->way, came->seconds);
+    Log("blade: %s: swing %u %s: %s enemy %08X (class +0x%X): AP %d -> %d (-%d)%s; %s, %.0f %% of a full hit, swing %.2f, depth %.2f%s%s",
+        ArmText(e.arm), e.number, how, what, Name(e.handle), e.classRva, e.done.before, e.done.after, e.done.before - e.done.after,
+        e.done.held ? ", left at 1" : "", KindText(e.pay.kind), e.pay.share * 100, e.swing, e.contact.depth, good ? "" : ": ",
+        good ? "" : bridge::HurtNoText(e.done.no));
+}
+
+// The swings that carried the AC to an enemy: after the blades of this wake, so that a sweep that got there first is known.
+void Arrivals(bool open, uint64_t now) {
+    for (uint32_t i = g_landed.load(std::memory_order_relaxed); i != g_arrived.load(std::memory_order_acquire); ++i) {
+        const Arrival a = g_arrivals[i % kMostArrivals];
+        g_landed.store(i + 1, std::memory_order_release);
+        const char* why = g_cfg.mode == Mode::Off ? "NO hit: `hits off`" : "NO hit: not in play any more";
+        if (open && g_cfg.mode != Mode::Off && !(now > a.tickMs && now - a.tickMs > kArrivalMs)) {
+            HitEvent e;
+            switch (g_engine.Land(bridge::Mem(), bridge::Table(), g_cfg, a.arm, a.swing, a.level, a.handle, a.at, now, &e)) {
+                case LandDone::Hit: OnEvent(e, now, &a); continue;
+                case LandDone::NoMore: continue;
+                case LandDone::Swept: why = "by the sweep already"; break;
+                case LandDone::NotKnown: why = "NO hit: that enemy is dead, or not among those near"; break;
+            }
+        }
+        Log("blade: %s: swing %u at enemy %08X, after %.1f m in %.2f s: %s", ArmText(a.arm), a.swing, Name(a.handle), a.way, a.seconds, why);
+    }
 }
 
 void SaySecond() {
@@ -207,6 +223,7 @@ DWORD WINAPI Thread(void*) {
         }
         if (!g_cfg.Any()) {
             wasOpen = false;
+            g_landed.store(g_arrived.load(std::memory_order_acquire), std::memory_order_release);
             Sleep(250);
             continue;
         }
@@ -238,6 +255,7 @@ DWORD WINAPI Thread(void*) {
             const int n = g_engine.Step(m, t, g_cfg, a, b, now, events, kMostEvents);
             for (int i = 0; i < n; ++i) OnEvent(events[i], now);
         }
+        Arrivals(open, now);
         if (g_cfg.enemies && now - lastLook >= kLookMs) {
             lastLook = now;
             g_census = g_engine.Refresh(m, t, g_cfg);
@@ -268,7 +286,7 @@ void Start() {
     g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!g_wake) return;
     if (HANDLE th = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(th);
-    Log("blade: hits: watching for %ls (hits log | on | kill, enemies; off without it)", kFile);
+    Log("blade: hits: watching for %ls, else %ls (hits log | on | kill, enemies; off without them)", sword::kFile, kBladeFile);
 }
 
 uint32_t Give(int arm, const Blade& b) {
@@ -277,6 +295,15 @@ uint32_t Give(int arm, const Blade& b) {
         SetEvent(g_wake);
     }
     return g_hits.load(std::memory_order_relaxed);
+}
+
+bool Land(const Arrival& a) {
+    const uint32_t put = g_arrived.load(std::memory_order_relaxed);
+    if (!g_on.load(std::memory_order_relaxed) || put - g_landed.load(std::memory_order_acquire) >= kMostArrivals) return false;
+    g_arrivals[put % kMostArrivals] = a;
+    g_arrived.store(put + 1, std::memory_order_release);
+    SetEvent(g_wake);
+    return true;
 }
 
 bool Latest(int arm, Seen* out) { return arm >= 0 && arm < kArms && out && g_seen[arm].Read(out); }

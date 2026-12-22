@@ -138,9 +138,23 @@ void TestSounds() {
     const Pcm& seat = g_all[static_cast<int>(Event::Seated)][1][0];
     bool best = true;
     for (int e = 1; e < kEvents; ++e) {
-        if (e != static_cast<int>(Event::Seated) && Energy(g_all[e][1][0]) >= Energy(seat)) best = false;
+        if (e != static_cast<int>(Event::Seated) && e != static_cast<int>(Event::Perfect) && Energy(g_all[e][1][0]) >= Energy(seat)) best = false;
     }
     Check(best, "seated is the strongest of them");
+    std::string weak, same;
+    double least = 1e9;
+    for (int w = 0; w < kWeights; ++w) {
+        for (int t = 0; t < synth::kTakes; ++t) {
+            const Pcm& usual = g_all[static_cast<int>(Event::Seated)][w][t];
+            const Pcm& slam = g_all[static_cast<int>(Event::Perfect)][w][t];
+            least = std::min(least, Energy(slam) / Energy(usual));
+            if (Energy(slam) < 1.15 * Energy(usual) || slam.size() <= usual.size()) weak += Which(static_cast<int>(Event::Perfect), w, t) + "; ";
+            if (std::fabs(Alike(slam, usual)) > 0.8) same += Which(static_cast<int>(Event::Perfect), w, t) + "; ";
+        }
+    }
+    std::printf("      perfect: at least %.2f times the energy of seated\n", least);
+    CheckAll(weak, "... but for the perfect one: stronger and longer");
+    CheckAll(same, "... and not to be mistaken for it");
     const double low = Energy(Under(seat, 150)) / Energy(seat);
     std::printf("      seated: %.0f%% of it under 150 Hz\n", 100 * low);
     Check(low > 0.15, "seated has a low end");
@@ -178,6 +192,26 @@ void TestFeel() {
     CheckAll(alone, "no pulse after its sound has ended");
     const Feel seat = FeelOf(Event::Seated);
     Check(seat.magazine.count && seat.weapon.count, "seated is felt in both hands");
+    const Feel slam = FeelOf(Event::Perfect);
+    auto felt = [](const Pattern& p) {
+        float sum = 0, end = 0;
+        bool apart = true;
+        for (int i = 0; i < p.count; ++i) {
+            sum += p.pulses[i].ms * p.pulses[i].strength;
+            apart = apart && p.pulses[i].atMs >= end;
+            end = p.pulses[i].atMs + p.pulses[i].ms;
+        }
+        return apart ? sum : -1.0f;
+    };
+    Check(felt(slam.magazine) > 1.5f * felt(seat.magazine) && felt(slam.weapon) > 1.2f * felt(seat.weapon) && felt(seat.weapon) > 0,
+          "a perfect one is felt harder and longer, in both hands");
+    Flow f;
+    f.event = Event::Seated;
+    const bool usual = HeardAs(f) == Event::Seated;
+    f.perfect = true;
+    const bool perfect = HeardAs(f) == Event::Perfect && HeardAt(Event::Perfect, Arm::Left) == Arm::Right;
+    f.event = Event::Dropped;
+    Check(usual && perfect && HeardAs(f) == Event::Dropped, "only a seated one is ever perfect");
     Check(!FeelOf(Event::None).magazine.count && !FeelOf(Event::Count).weapon.count, "no event, no pulse");
     // The bolt and the magnet's lock: felt where they are heard.
     auto rises = [](const Pcm& s, float atMs) {

@@ -18,16 +18,19 @@
 #include "body/PlaceProbes.h"
 #include "body/Vrik.h"
 #include "blade/BladeDraw.h"
+#include "slash/SwordSlash.h"
 #include "bridge/Bridge.h"
 #include "carry/Carry.h"
 #include "carry/CarrySound.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
+#include "effect/SwordEffect.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
+#include "push/SwordPush.h"
 #include "reload/MagazineView.h"
 #include "reload/Reload.h"
 #include "reload/ReloadSound.h"
@@ -131,6 +134,9 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::palette::SetArmSource(&rv::vrik::LatestSolution);
     rv::palette::SetPoseHold(&rv::vrik::HoldWrites);
     rv::palette::Start();
+    // The game's own sword effect (effect/SwordEffect.h, docs/SWORD-EFFECT.md): only with rubiconvr_sword_effect.txt next to the
+    // game's exe at start (it listens to the list mirror and notes the pipelines). `probe` only reads.
+    rv::effect::Start();
     rv::nsprobe::Start();
     // The VR UI's hooks after the probe's (ui/UiPass.h PlanHooks): with native stereo the split rides on the list
     // mirror's detours; otherwise its own, outermost. Before the game makes its device.
@@ -160,12 +166,13 @@ DWORD WINAPI MainThread(LPVOID) {
     // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
     rv::reload::view::Start(&rv::weaponammo::Latest);
     // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
-    // rubiconvr_blade.txt is next to the game's exe (re-read live). It runs right after the arms above, spends the AC's
+    // rubiconvr_blade.txt is next to the game's exe (re-read live; rubiconvr_sword.txt goes before it: docs/GAME-SWORD.md). It runs right after the arms above, spends the AC's
     // energy, and hands each blade to the hits and the picture.
     {
         rv::blade::Parts parts;
         parts.energy = &rv::blade::TakeEnergy;
         parts.cost = &rv::blade::SetEnergyCost;
+        parts.charge = &rv::blade::ChargeEnergy;  // rubiconvr_sword.txt (docs/GAME-SWORD.md)
         parts.hits = [](const rv::blade::Blade& b) { return rv::blade::hits::Give(b.arm, b); };
         parts.event = &rv::bladesound::Tell;
         parts.inHand = [](int arm) {  // a stowed sword is not lit, and goes out on its way to the hip
@@ -176,6 +183,7 @@ DWORD WINAPI MainThread(LPVOID) {
         rv::blade::Start();
         // In both eyes (blade/BladeDraw.h); the word `test` in the same file draws one without a melee weapon.
         rv::blade::draw::Start(&rv::blade::Latest);
+        rv::slash::Start();  // the slash along the real cut, behind rubiconvr_sword_slash.txt (docs/SWORD-SLASH.md)
     }
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
@@ -192,6 +200,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // The energy blade's hits (docs/BLADE.md): what the swung blade goes through, and the AP it takes; only while
     // rubiconvr_blade.txt next to the game's exe says so (blade/BladeHits.h; re-read live). Data through the bridge only.
     rv::blade::hits::Start();
+    // The momentum behind a sword swing (push/SwordPush.h, docs/SWORD-PUSH.md): each one moves the AC at the enemy; only while
+    // rubiconvr_sword_push.txt is next to the game's exe (re-read live). Data through the bridge only.
+    rv::swordpush::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

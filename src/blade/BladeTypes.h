@@ -10,7 +10,8 @@
 //   the picture (blade/BladeDraw.cpp)   the beam, its glow and its trail, in both eyes
 //   the sound   (blade/BladeSound.cpp)  ignition, hum, swing, hit, off
 //
-// Without rubiconvr_blade.txt nothing here runs, and the trigger does the game's own slash.
+// Without rubiconvr_blade.txt nothing here runs, and the trigger does the game's own slash. With rubiconvr_sword.txt the
+// same parts carry the game's sword by its own rules (blade/Sword.h, docs/GAME-SWORD.md).
 
 #include <cstdint>
 
@@ -22,7 +23,7 @@ struct P3 {
     float x = 0, y = 0, z = 0;  // world metres, the game's axes
 };
 
-enum class Off : uint8_t { None, Toggle, NoEnergy, Stowed, NotInPlay, NoBlade };
+enum class Off : uint8_t { None, Toggle, NoEnergy, Stowed, NotInPlay, NoBlade, Used };  // Used: the sword's swings are spent (blade/Sword.h)
 
 // One blade, whole, once per camera write.
 struct Blade {
@@ -39,6 +40,8 @@ struct Blade {
     float tipSpeed = 0;      // m/s against the AC's body: its own travel taken out
     float swing = 0;         // 0 at rest .. 1 a full swing: the damage, the sound and the trail follow it
     uint32_t swings = 0;     // counts each swing
+    float swingTop = 0;      // m/s: the fastest the tip has been in the swing that `swings` counts, so far
+    double swungAt = -1;     // when that one was counted (seconds of QueryPerformanceCounter): for whoever looks late
     uint32_t hits = 0;       // counts each hit (the hits' part)
     float energyShare = -1;  // 0..1 of the AC's energy left; -1: not read
     uint8_t arm = 0;         // the arm slot it is in (kArms)

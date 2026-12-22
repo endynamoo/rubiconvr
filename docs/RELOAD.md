@@ -4,47 +4,89 @@ The owner, 2026-12-22: "grab a magazine with the thumbrest of either hand even i
 be magnetic like our animations we did for genko on the bow and finishers", and "Magazines can still auto kick out
 but you have to manually reload them." The parts and what they hand each other: `src/reload/ReloadTypes.h`.
 
+The same evening, after run65: "once the magazine is ejected, you can grab a magazine from your left hip, let's say, or
+right hip, wouldn't matter. Even if you just bring the weapon towards your left hip, holding grip and thumb rest, it should
+reload that weapon for you. But in case you want to do the actual hand motion and slam it in there, you can do that, and
+we'll make it so that when you do that, you get a few extra rounds. It's like a perfect reload bonus."
+
 ## What the player does
 
-Status: written 2026-12-22, **untested in the headset** (🧪). Code: `src/reload/ReloadFlow.h` (what happens when),
-`ReloadConfig.h` (the words), `ReloadSim.h` (the stand-ins), `Reload.cpp` (the live part), `src/input/TriggerHold.h` (the
-withheld trigger). Self-test: `reload_flow_selftest`.
+Status: the first version ran in the headset 2026-12-22 with made-up magazines (run64, run65: taking one and putting it in
+works). **What came after run65 is untested in the headset** (🧪): the magazine that has to be out first, the quick reload,
+the perfect one, the flick, thumb and grip together. Code: `src/reload/ReloadFlow.h` (what happens when), `ReloadConfig.h`
+(the words), `ReloadSim.h` (the stand-ins), `Reload.cpp` (the live part), `src/carry/CarryFlow.h` (whose squeeze it is),
+`src/input/TriggerHold.h` (the withheld trigger). Self-tests: `reload_flow_selftest`, `carry_flow_selftest`.
 
-1. A weapon runs empty. The game throws its magazine out; its trigger now only clicks.
-2. The OTHER hand goes to a hip, either one, and its thumb comes down on the thumbrest. It takes a magazine although it
-   holds a gun: its trigger and grip keep working.
-3. The thumb stays down and the hand brings the magazine to the empty weapon.
-4. Within 20 cm of the well's line the magnet takes it: the magazine turns onto the line, the AC's hand goes along, both
+**First the old one is out.** A weapon that runs empty throws its magazine out; its trigger now only clicks. While one is
+still in a gun, with a single round left or all but one, no hand gets another for it: the thumb at the hip feels one short
+buzz, and the log says why. (To throw out a part-used one on purpose: "The flick", below.) Then one of two ways:
+
+**Quick: the gun to a hip.** Bring the empty gun itself to a hip, either one, and hold grip and thumbrest together. It is
+loaded in 0.3 s, whatever the hand does meanwhile. No extra rounds.
+
+**By hand: a magazine to the gun.**
+
+1. The OTHER hand goes to a hip, either one, and its thumb comes down on the thumbrest, with or without the grip. It takes a
+   magazine although it holds a gun: its trigger keeps working.
+2. The thumb stays down and the hand brings the magazine to the empty weapon.
+3. Within 35 cm of the well's line the magnet takes it: the magazine turns onto the line, the AC's hand goes along, both
    hands feel it.
-5. A sixth of a second later it is on the line and goes in by itself, faster the nearer it is, and seats with a thump.
-   The thumb may be off by then, and the hand on its way: a flick at the weapon is enough.
+4. It goes in by itself, faster the nearer it is, and seats with a thump. The thumb may be off by then, and the hand on its
+   way: a flick at the weapon is enough.
 
-A weapon that still has rounds is reloaded the same way; its old magazine goes out when the new one is on the line, not
-before, so changing one's mind never leaves an open gun. The thumb lifted anywhere else drops the magazine: it falls, and
-nothing is lost. With nothing in reserve the hand stays empty and gets one short, dull buzz. One magazine at a time.
-Shoulder weapons are not part of this.
+**Slammed in, it is a perfect reload**: 120 cm/s or more toward the well, along its line, as it goes home. A harder sound that
+rings, a longer and stronger blow in both hands, and 15 % more rounds than the magazine holds (5 on 30), out of the reserve.
+What the magnet does by itself is never one.
+
+The thumb lifted anywhere else drops the magazine: it falls, and nothing is lost. With nothing in reserve the hand stays
+empty and gets one short, dull buzz. One magazine at a time. Shoulder weapons are not part of this.
 
 ## The hands
 
 **A thumb rests on the thumbrest most of the time**, so a touch alone says little. A magazine is taken by
 
 - a **new touch** (the thumb was off for 0.17 s or more) at a hip, or made up to a second before the hand gets there; or
-- a hand that **arrives** at a hip with its thumb already down, but only when the weapon it would feed has half its
-  magazine or less, and once per arrival. `arrive off` leaves only the new touch.
+- a hand that **arrives** at a hip with its thumb already down, once per arrival. `arrive off` leaves only the new touch; or
+- **thumb and grip together** at a hip, in either order, 0.3 s apart at most.
+
+All three only for a weapon whose magazine is out. Thumb and grip load this hand's OWN weapon when that is the empty one;
+when both are, its own first. So when both are empty a thumb alone waits 0.3 s for a grip before it takes a magazine for
+the other.
 
 A hand that hangs at the hip never takes one, and neither does a hand in front of the body. The sensor itself reads off
 for up to 150 ms in a steady rest (measured in Genkō), so a held magazine survives 250 ms. An empty hand that comes to
 the hip while the weapon wants a magazine feels one tick: here it is.
 
+**One squeeze, one thing.** The grip at a hip also stows and draws, and elsewhere fires the shoulder weapon. In run65 all three
+magazines the pilot took put the sword away as well, because a thing is held with thumb and grip: the grip came 0.24 s before
+the thumb, with it, and 0.03 s after it. `carry/CarryFlow.h` now decides for both, also when `rubiconvr_holsters.txt` is not
+there. Its rule is in HOLSTERS.md "A magazine at the same hip"; the three moments are a test.
+
 **The hips** follow from the headset alone: under the neck, half a metre down for a player of 175 cm (`height`), 20 cm to
-each side. Nodding and glancing do not move them; turning round does. Within 26 cm takes, and at most 10 cm ahead of the
-body: hands that aim are further forward. Standing or sitting makes no difference.
+each side. Nodding and glancing do not move them; turning round does. Within 45 cm takes, and at most 30 cm ahead of the
+body (run64: with 26 and 10 the hands never got there); hands that aim are further forward. Standing or sitting makes no
+difference.
 
 **The magnet works in the well's own frame**, so neither the AC's speed (85 m/s is 0.7 m a frame) nor the weapon's arm
 moving shows in the magazine's way. What it draws the AC's hand to is a place, eased over 0.16 s and given back over 0.2 s
 (`Flow::pull`, `pullTo`); the arm is solved for the eased goal (`body/VrikFrame.h`, one call). By default that hand does
 not turn, since it holds a gun and the barrel follows the controller; `turn 40` lets it. All distances are the player's;
 the AC's arm is about 8.19 times as long, and the live scale of the arms is used.
+
+**The slam** is judged by the magazine's own movement, not by where it is, because every well is still a guess. The hand's
+speed is taken in the weapon's frame, so an AC at 85 m/s adds nothing, and a gun brought down onto the magazine counts as well.
+It has to last: 0.03 s and more, on a way of its own; one leap of the tracking, or a hand lost and found nearer, is none. Most of
+the movement has to go along the well's line: a hand that comes in fast from the side is only fast. Hands stop short of a
+place they cannot feel, so the magazine need not be home at that speed: a slam while the magnet has it carries it home. While
+the hand is still moving the magnet holds back for up to a quarter second, so that it does not seat what is about to be
+slammed. In run65 the hands moved at up to about 100 cm/s along the line, mostly under 75; the log names both speeds
+for every seated magazine.
+
+**The flick**, `eject flick` (off without the word): with the thumb on its rest, roll the gun sharply about its own barrel by 60
+degrees, as if to shake the magazine out, and a part-used one falls out; its rounds go back to the reserve with the reload.
+Why this one: it needs no new button, both hands stay on their guns, and aiming never does it, since a barrel that swings round
+does not roll. It does nothing at a hip, within 0.3 s of a shot, with a full magazine, with nothing in reserve, or while that
+hand has a magazine. In the game it needs `hold on` for that arm, since the game's side has to take the rounds out.
 
 **When something is missing.** The hand not tracked: the magazine is kept 2 s, and with the magnet on it goes in. The well
 or the ammunition not read: a quarter and half a second. A menu: everything stands still, and every trigger is the menu's.
@@ -64,23 +106,26 @@ Genkō's bow, scabbard and finishers (branch `test/next`, `src/game`), whose own
 
 | Number | From |
 |---|---|
-| hip zone 26 cm | the hip quiver's reach, 30 (25 was too small) |
+| hip zone 45 cm, 30 ahead; magnet 35 cm | run64, in the headset: 26, 10 and 20 were too small |
 | a touch up to 1 s early | hands closed 17 cm short of the quiver, 0.2 s early |
 | 250 ms and 0.17 s for the thumb | a steady rest that read off for 150 ms |
-| magnet 20 cm | the bow string's 25 (14 was too small), smaller because a well is a point |
 | lets go 8 cm further out | wiping the blade: takes at 9, lets go at 14 |
 | on the line in 0.16 s | turning a sword onto its scabbard's line |
 | in at 30 cm/s and more | the short sword's magnet |
 | back in 0.2 s | the hand leaving the bow string |
 
-Guesses: how much faster it gets near the well (4 times), the line's length (15 cm), the half magazine of `arrive`, where
-the magazine sits in the hand (8 cm over the grip, 3 ahead), and the hips' 20 cm to the side.
+Guesses: how much faster it gets near the well (4 times), the line's length (15 cm), where the magazine sits in the hand (8 cm
+over the grip, 3 ahead), the hips' 20 cm to the side; the slam's 120 cm/s (over everything measured in run65, but no slam was
+asked for then); the quick reload's 0.3 s; the bonus's 15 %; everything about the flick.
 
 ### Trying it without the game's magazines: `sim`
 
 `sim` in the file gives both arms a made-up magazine of 30 rounds and 150 in reserve that empties while the trigger is held,
 and a well under each fist, 8 cm below the grip, going up into it. The game's own weapon fires as usual until the made-up
-magazine is empty; then its trigger is withheld until the new one is in.
+magazine is empty; then its trigger is withheld until the new one is in. A weapon without a magazine (a sword) gets none. The
+bonus is in the made-up count and in the log: `35 of 30`. (The weapon 4026531842 in run65's log is no weapon: it was the
+mark of the made-up right magazine, 0xF0000002, handed on to the picture and the game's side. They now get the game's own
+ammunition and never see the made-up one.)
 
 ### The words
 
@@ -91,16 +136,23 @@ magazine is empty; then its trigger is withheld until the new one is in.
 |---|---|---|
 | `sim` | off | the stand-ins above; `sim_rounds 30`, `sim_reserve 150`, `sim_rate 8` a second |
 | `zone hip` / `zone any` | hip | a new touch takes a magazine at a hip, or anywhere |
-| `zone_size` | 26 | this near a hip |
-| `zone_front` | 10 | no further ahead of the neck than this |
+| `zone_size` | 45 | this near a hip |
+| `zone_front` | 30 | no further ahead of the neck than this |
 | `zone_keep` | 6 | past both by this the hand has left |
 | `height` | 175 | the player's height, for the hips |
 | `hip OUT DOWN BACK` | 20 0 5 | the hips from the neck instead; DOWN 0 is from the height |
-| `arrive` | 0.5 | a resting thumb that arrives takes one at this share of the magazine or less; `off` |
+| `arrive on/off` | on | a resting thumb that arrives takes one |
 | `arrive_time` | 0.12 | and stays there this long |
 | `touch`, `lift`, `grace`, `early` | 0.05, 0.17, 0.25, 1 | the thumb: down this long, off this long before a new touch, off this long and still holding, this long before the hip |
+| `pair` | 0.3 | thumb and grip count as together when this far apart |
+| `after` | 0.5 | this long after a hand had a magazine its grip still moves no weapon |
+| `quick` | 0.3 | the gun at a hip, thumb and grip: loaded in this time; `off` |
+| `slam` | 120 | cm a second toward the well for a perfect reload; `off` |
+| `slam_wait` | 0.25 | the magnet holds back at most this long for a hand still on its way |
+| `bonus` | 0.15 | a perfect one's extra rounds, as a share of the magazine; `off`. In the game only with `perfect on`, below |
+| `eject flick` / `eject off` | off | the flick; `eject flick 80`: degrees |
 | `hold UP AHEAD` | 8 3 | the magazine in the hand, from the grip |
-| `reach` | 20 | the magnet, from the well's line |
+| `reach` | 35 | the magnet, from the well's line |
 | `span` | 15 | that line's length |
 | `leave` | 8 | past the reach by this it lets go |
 | `angle` | 180 | the magazine may lean this many degrees off the line (180: any) |
@@ -121,7 +173,9 @@ magazine is empty; then its trigger is withheld until the new one is in.
 `reload::LatestFlow` gives the newest `Flow` to any thread. `reload::Use(Parts{...})`, once at the start, hands in the
 weapons' ammunition, the wells, and a call for every event (`Flow` itself holds only the newest one). A well is asked for
 with the AC's place as the hands were placed (`Carrier`): made from a place read at another moment it would be up to 0.7 m
-off at full speed. `Flow::eventWeapon` is the weapon an event is about. In the hand a magazine's z is up out of the fist
+off at full speed. `Flow::eventWeapon` is the weapon an event is about. `Flow::perfect` and `bonus` come with Seated, `thrown`
+with an OldOut the player asked for, and `own` says the magazine goes into the weapon of the hand that has it (`WeaponOf`).
+`Parts::ejects` says whether anybody can take a thrown magazine out. In the hand a magazine's z is up out of the fist
 and its y the way the fingers point.
 
 ## The magazine and its well
@@ -218,7 +272,7 @@ Self-test: `reload_sound_selftest`. To listen without the game: open `docs/reloa
 ### The sounds
 
 Each is computed when the mod starts, from ringing modes, falling sines, filtered noise and a small room: no
-recording, nothing of the game's, no file to ship. Three takes for each of three weights, 72 in all, 9.6 MB of
+recording, nothing of the game's, no file to ship. Three takes for each of three weights, 81 in all, 11.7 MB of
 memory. The seconds are for a medium magazine; a light one takes 0.85 of them, a heavy one 1.25.
 
 | Event | What it is | Seconds | Peak |
@@ -229,6 +283,7 @@ memory. The seconds are for a medium magazine; a light one takes 0.85 of them, a
 | MagnetOn | a hum rising for 0.34 s, faster and faster, that locks with a clank | 0.80 | 0.50 |
 | MagnetOff | the hum falling away | 0.42 | 0.36 |
 | Seated | the thump at once, two hard clicks at 0.09 s, the bolt slamming home at 0.27 s | 1.05 | 0.85 |
+| Perfect | a magazine slammed in, instead of Seated: the blow, harder and lower, the bolt at once behind it, and steel that rings on | 1.19 | 0.90 |
 | Dropped | let go; the ground 0.26 s later, and two bounces | 1.10 | 0.62 |
 | DryFire | one dry clack | 0.26 | 0.48 |
 
@@ -239,8 +294,11 @@ numbers are in.
 **Playing them**, from any thread, at the frame an event happens (`Flow::eventSeq` changed):
 
 ```cpp
-reloadsound::Play(flow.event, HeardAt(flow.event, flow.hand), ammo[static_cast<int>(Other(flow.hand))]);
+const Event e = HeardAs(flow);  // Perfect for a magazine slammed in
+reloadsound::Play(e, HeardAt(e, flow.hand), ammo[static_cast<int>(flow.eventWeapon)]);
 ```
+
+(`Reload.cpp`'s `Perform` asks `flow.eventWeapon` instead of `HeardAt`: in a quick reload the hand and the weapon are one side.)
 
 `HeardAt` puts OldOut and Seated at the weapon and the rest at the hand with the magazine. For a DryFire pass the
 weapon's own arm and its own ammunition. MagnetOff, Seated and Dropped end a MagnetOn that still hums.
@@ -316,18 +374,33 @@ event: that part is a guess.
 (it comes back by itself); no size and a cooling is Heat; no size and rounds of -1 is Melee; else None. Only Magazine
 and Single are ever held.
 
+**More rounds than the magazine holds** (for the perfect reload). All read from the exe [static]:
+
+- The load itself (`+0x90BD60`) adds `clamp(n, 0, reserve)` and what was aside to the rounds and never looks at the size.
+  Only where ammunition is free (`+0x904D90`) does it cut the rounds to the size, and only at the next load.
+- "Not full" (`+0x900800`, `+0x900820`) is `rounds < size`: 35 of 30 counts as full, so no reload is offered.
+- A supply (`+0x907750`) adds nothing to a magazine that is over its size, and takes nothing away.
+- The HUD asks two getters, for the rounds (`+0x902C20`) and the size (`+0x902B80`). **What it draws for 35 of 30 is not
+  known**, and neither is whether something that was not found cuts the number back.
+
 ### What the hold does
 
 Only with `hold on`, only in the two arm slots, and only these three fields: the seconds so far, the rounds, the
-rounds aside.
+rounds aside; with `perfect on` also the reserve.
 
 - **Held.** While an arm's reload runs with 0 rounds, its count is kept 1 s under its end (half the reload, when that is
   shorter). The game goes on believing it reloads. The empty magazine flies out as always.
 - **Seated.** The count is put past the end: the game loads the magazine itself in its next frame. `time game`: the
   count is only let go, and the last second runs.
-- **Early.** A magazine brought to a weapon that still has rounds: the game's own two writes. Not with nothing in
+- **Thrown out** (the hands' flick, or `hold test N early`): the game's own two writes. Not with nothing in
   reserve (the game would never begin, and the rounds would be stuck), a full magazine, rounds aside already, or while
   a burst leaves. The rounds left in the old magazine are not lost: they come back with the new one.
+
+- **Perfect**, only with `perfect on`: once the game has loaded the magazine, the extra rounds move from the reserve into it,
+  both numbers in one step and only over the very two that were read, so a shot in between is never undone and there are never
+  more rounds in all. A reserve of 2 gives 2. Then the count is watched for half a second: `the extra rounds STAYED`, or `the
+  game CUT the magazine back to its size`, after which that arm gets no more until the game is started again. Without the
+  word nothing is written, and the log says how many it would have been.
 
 **The trigger has no part in it.** The game reloads an empty weapon by itself, in the next frame, without a pull: only the
 counts and the animation's byte are asked. So withholding the dry trigger does not keep a weapon empty; the held count does.
@@ -335,8 +408,8 @@ counts and the animation's byte are asked. So withholding the dry trigger does n
 **How it lets go.** The game is never told to stop anything, so letting go is to stop writing, and the weapon is loaded
 at most 1 s later. That happens when:
 
-- the hands' flow has stopped (a quarter of a second), the hand that would bring the magazine has not been tracked for
-  2 s, or the weapon's magazine well has not been found for 2 s (or this build has no wells): a magazine that cannot be
+- the hands' flow has stopped (a quarter of a second), neither hand has been tracked for 2 s (either can reload it: one
+  brings a magazine, the other the gun to a hip), or the weapon's magazine well has not been found for 2 s (or this build has no wells): a magazine that cannot be
   put in is never waited for;
 - `hold off`, `off`, `sim`, or no file;
 - the head camera is not at the AC's eyes in play (menu, scene, garage, loading), or the game is paused or closing;
@@ -360,6 +433,8 @@ to its slot, every number's range, the known build, and the bridge's own rules.
 | `time now`, `time game` | seated: ready at once (default), or after what the game's reload has left |
 | `hold test N` | with `hold on`, no hands needed: each magazine counts as seated N seconds after the reload began (1 to 60) |
 | `hold test N early` | the same, and a reload begins 1.5 s after the last shot out of a part-used magazine |
+| `hold test N perfect` | the same, and each one counts as slammed in: with `perfect on` its extra rounds come too. `hold test N early perfect` is both |
+| `perfect on`, `perfect off` | a perfect reload's extra rounds are written into the game. **Off without it** |
 | `sim` | the hands play with made-up magazines: the game's own are left alone |
 | `off` | nothing |
 
@@ -400,7 +475,12 @@ magazine`, `seated`, `loaded`. A shoulder reloads as always. Then take `hold tes
 the arms off: the gun must reload by itself as always (nobody can bring it a magazine). Then `hold test 4 early`: fire three, wait
 1.5 s: `started early`.
 
-**3. With the hands**: `hold on` alone, after the wells are looked at (the next section has the whole order).
+**3. The extra rounds, without hands (30 s).** `hold on`, `perfect on`, `hold test 3 perfect`. Empty the right arm's rifle
+once. The log: `loaded`, `perfect: extra rounds out of the reserve`, then `the extra rounds STAYED` or `the game CUT ...`. Look at
+the HUD: what does it say for 35 of 30, and does its gauge stay whole? Fire: it should count 35, 34, 33, and the next
+reload should come at 0 as always.
+
+**4. With the hands**: `hold on` alone, after the wells are looked at (the next section has the whole order).
 
 ### Not known
 
@@ -408,6 +488,7 @@ the arms off: the gun must reload by itself as always (nobody can bring it a mag
   expect the arm to be back in its place by then. A guess.
 - Whether a lowered or raised arm animation lasts as long as the reload. If the gun stays down while it is held, say so:
   `kMargin` in `AmmoHold.h` moves the place where it waits.
+- What the HUD shows for a magazine with more rounds than its size, and whether anything cuts it back.
 - A weapon with two modes: only the current one's reload is held.
 - Whether some weapons keep their burst count above 0 at rest: an early reload would then never begin (`burst left` in
   the probe's lines says so).
@@ -429,5 +510,17 @@ from step 3 on `arms on` in `rubiconvr_vrik.txt` and native stereo's `eyes`.
    All of it in one eye only, or shaking: say which eye, and try `mesh nodepth`, then `mesh lag 1` and `mesh lag -1`.
 5. **The gesture with made-up magazines**: `sim` alone. Empty a gun, other hand to the hip, thumb down, bring it under the
    fist that holds the gun. The magazine is drawn all the way, although the well is the hands' made-up one.
-6. **All of it**: `hold on` alone. Empty a gun: it stays empty until a magazine from the hip is in. The shoulders reload by
-   themselves.
+6. **The ways to reload, with made-up magazines** (`sim`, and `eject flick` as a second line; two minutes). The log's
+   `reload:` lines name each.
+   1. Fire a few rounds, not all. Other hand to the hip, thumb down: a short buzz and no magazine.
+   2. Empty the gun. Bring THAT gun to the left hip, then grip and thumb: it is loaded. Empty it again, the same at the right hip.
+      The log: `QUICK`.
+   3. Empty it. Other hand to a hip, thumb and grip together as you did in run65, and push the magazine in slowly: a
+      thump, no bonus. No weapon goes into a holster and no missile leaves.
+   4. Again, but slam it in from below: a harder sound that rings, a longer blow in the hands. The log: `PERFECT`, `35 of 30`, and
+      the speeds. Five of each, slow and slammed: the speeds say whether 120 is right.
+   5. Fire a few rounds, then roll the gun sharply to the side with the thumb on its rest: the magazine falls out. Then aim
+      about quickly for ten seconds, and fire: it must not fall out.
+   6. The holsters: `on` in `rubiconvr_holsters.txt`, both guns full: grip alone at a hip stows and draws, thumb or no thumb.
+7. **All of it**: `hold on` alone. Empty a gun: it stays empty until a magazine from the hip is in. The shoulders reload by
+   themselves. Then `perfect on`, after part 3 of "The live test" has shown what the game makes of 35 of 30.

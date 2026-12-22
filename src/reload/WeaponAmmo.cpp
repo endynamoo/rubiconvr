@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <string>
@@ -27,6 +28,8 @@ namespace {
 
 using bridge::Memory;
 
+constexpr float kTestBonus = 0.15f;  // `hold test N perfect`: ReloadConfig.h's `bonus`
+
 std::atomic<bool> g_started{false};
 std::wstring g_dir;
 
@@ -43,7 +46,10 @@ std::atomic<Listener> g_also{nullptr};
 std::atomic<uint64_t> g_wellAt[reload::kArms]{};  // the last time each arm's well was found
 std::atomic<uint32_t> g_seated[reload::kArms]{};  // asks so far, by weapon
 std::atomic<uint32_t> g_start[reload::kArms]{};
+std::atomic<int> g_bonus[reload::kArms]{};        // the newest seated magazine's rounds over its size
+std::atomic<bool> g_mayThrow[reload::kArms]{};    // this arm may be held: a thrown magazine would be taken out
 std::atomic<bool> g_waits[reload::kArms]{};
+std::atomic<bool> g_cfgHolds{false};              // `hold` is on
 
 // ---- The thread's own state -------------------------------------------------------------------------------------
 
@@ -109,6 +115,7 @@ void PollFiles() {
     g_text = text;
     const ConfigParse p = has ? ParseConfig(text) : ConfigParse{};
     g_cfg = p.config;
+    g_cfgHolds.store(g_cfg.Holds(), std::memory_order_release);
     if (has) Log("reload: %ls, the game's side: %s%s%s", kFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
     else if (was.Holds()) Log("reload: %ls is gone: the game reloads by itself again", kFile);
     if (g_cfg.Holds() && !was.Holds()) {
@@ -149,7 +156,7 @@ const char* WhyLetGo(int arm, uint64_t now) {
     if (g_cfg.testSec > 0) return "";
     reload::Flow flow;
     if (!reload::LatestFlow(&flow)) return "no word from the hands (no arms, or they stopped)";
-    if (now > g_handAt[static_cast<int>(reload::Other(static_cast<Arm>(arm)))] + kGoneMs) return "the other hand is not tracked";
+    if (now > std::max(g_handAt[0], g_handAt[1]) + kGoneMs) return "no hand is tracked";
     if (!g_well.load(std::memory_order_acquire)) return "this build knows no magazine wells";
     if (now > g_wellAt[arm].load(std::memory_order_acquire) + kGoneMs) return "its magazine well is not found";
     return "";
@@ -166,6 +173,7 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
     const uint32_t seated = g_seated[arm].load(std::memory_order_acquire), start = g_start[arm].load(std::memory_order_acquire);
     in.seated = seated != g_seatedDone[arm];
     in.start = start != g_startDone[arm];
+    in.bonus = in.seated ? g_bonus[arm].load(std::memory_order_acquire) : 0;
     g_seatedDone[arm] = seated;
     g_startDone[arm] = start;
     if (in.read) {
@@ -175,13 +183,20 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
         in.size = l.row.magazine;
         if (g_cfg.testSec > 0)
             g_test[arm].Tick(now, g_cfg.testSec, g_cfg.testEarly, g_hold[arm].Held(), g_hold[arm].HeldMs(now), in.unit, in.size, &in.seated, &in.start);
+        if (g_cfg.testSec > 0 && g_cfg.testPerfect && in.seated) in.bonus = reload::BonusRounds(ToAmmo(l.slot, l.row), kTestBonus);
     }
+    if (in.bonus > 0 && !g_cfg.perfect) {
+        Log("reload: %s: a perfect reload would bring %d rounds more, but `perfect on` is not in the file", ammo::SlotName(arm), in.bonus);
+        in.bonus = 0;
+    }
+    g_mayThrow[arm].store(!*in.letGo && in.read, std::memory_order_release);
     const uint64_t held = g_hold[arm].HeldMs(now);
     const HoldOut out = g_hold[arm].Tick(in);
     if (out.act != HoldOut::Do::Nothing) {
-        const bool ok = Apply(w, arm, in.unitIndex, out);
+        const bool ok = Apply(w, arm, in.unitIndex, out), race = out.act == HoldOut::Do::Move;
+        g_hold[arm].Applied(out, ok);
         ++(ok ? g_wrote : g_refused);
-        if (!ok && g_refused == 1) Log("reload: %s: a write was REFUSED by the bridge", ammo::SlotName(arm));
+        if (!ok && !race && g_refused == 1) Log("reload: %s: a write was REFUSED by the bridge", ammo::SlotName(arm));
     }
     g_waits[arm].store(g_hold[arm].Held(), std::memory_order_release);
     if (*out.news) {
@@ -303,9 +318,13 @@ void OnEvent(const reload::Flow& flow, const reload::Ammo* ammo) {
     if (const Listener also = g_also.load(std::memory_order_acquire)) also(flow, ammo);
     const Ask a = AskOf(flow);
     const int weapon = static_cast<int>(flow.eventWeapon);
+    if (a.seated) g_bonus[weapon].store(a.bonus, std::memory_order_release);
     if (a.start) g_start[weapon].fetch_add(1, std::memory_order_acq_rel);
     if (a.seated) g_seated[weapon].fetch_add(1, std::memory_order_acq_rel);
 }
+
+// A magazine thrown out on purpose is only taken out while this side may hold the reload that follows.
+bool MayThrow(reload::Arm arm) { return g_cfgHolds.load(std::memory_order_acquire) && g_mayThrow[static_cast<int>(arm)].load(std::memory_order_acquire); }
 
 // The well as its own part gives it, watched: a weapon whose well is not found is never held.
 bool FindWell(reload::Arm arm, const reload::Carrier& ac, reload::Place* out) {
@@ -324,6 +343,7 @@ void Start(Well well, Listener also) {
     reload::Parts parts;
     parts.well = well ? &FindWell : nullptr;
     parts.event = &OnEvent;
+    parts.ejects = &MayThrow;
     if (bridge::Has(bridge::Feature::AmmoRead)) parts.ammo = &Latest;
     reload::Use(parts);
     if (!parts.ammo) {

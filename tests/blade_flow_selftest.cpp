@@ -47,6 +47,8 @@ struct Play {
     float trigger = 0;
     bool tracked = true, controls = true, placed = true, own = true;
     V3 nudge;                // added to the tip in the player's frame
+    bool kept = false;       // the arm keeps its last answer, as in the frames of run66 whose pose was not written
+    V3 armHand, armWay{0, 0, 1};
     int64_t ns = 5'000'000'000;
     float power = 1, drain = 0;  // the energy: left, and taken a second while lit
     bool haveEnergy = true;
@@ -77,16 +79,26 @@ struct Play {
         vr::MapSettings map;
         map.yawRad = vr::WrapPi(viewYaw - acYaw);
         const V3 eyes{0.1f, 8.6f, -0.3f};
-        const V3 wrist = eyes + vr::BaseToModel(hand * kScale, map), ahead = vr::UnitOr(vr::BaseToModel(way, map), {0, 0, 1});
+        if (!kept) armHand = hand, armWay = way;
+        const V3 wrist = eyes + vr::BaseToModel(armHand * kScale, map), ahead = vr::UnitOr(vr::BaseToModel(armWay, map), {0, 0, 1});
         const V3 side = vr::AnyPerpendicular(ahead);
         p.weapon.q = vr::FromAxes(ahead, side, vr::Cross(ahead, side));
         p.weapon.t = wrist + ahead * 0.64f;
         p.pos = ac;
         p.turn = vr::AxisAngle({0, 1, 0}, acYaw);
         p.yawRad = map.yawRad;
-        p.muzzle = p.weapon.t + ahead * 1.3f;
-        p.viewMuzzle = vr::ModelToBase(p.muzzle - eyes, map);
+        // This frame's solve is always the hand's; only the pose in the picture may be an older one.
+        Solved s;
+        s.hand = eyes + vr::BaseToModel(hand * kScale, map);
+        s.barrel = vr::UnitOr(vr::BaseToModel(way, map), {0, 0, 1});
+        s.elbow = s.hand - s.barrel * 3;
+        s.muzzle = s.hand + s.barrel * 1.94f;
+        s.viewMuzzle = vr::ModelToBase(s.muzzle - eyes, map);
+        p.muzzle = s.muzzle;
+        p.viewMuzzle = s.viewMuzzle;
         in.line = LineOf(p, c);
+        in.fresh = !kept;
+        in.tip = HandTip(s, true, p.lean, p.yawRad, p.flipX, c, &in.line.viewTip);
         in.line.viewTip = in.line.viewTip + nudge;
         in.now = now;
         ++in.frame;
@@ -563,6 +575,77 @@ void Swings() {
     }
 }
 
+// The arm keeps its last answer (run66: up to 58 of 110 frames a second): the swing is the hand's all the same.
+void KeptArm() {
+    float plain = 0;
+    for (const int mode : {0, 1, 2, 3}) {  // none; every other frame; twelve in the middle; the whole cut and a little after
+        Play p = Lit();
+        p.speed = {100, 0, -180};
+        p.way = {-0.8f, 0, 0.6f};
+        p.Run(0.6f);
+        p.Fresh();
+        int n = 0;
+        const V3 h = p.hand;
+        const double from = p.now;
+        double counted = 0;
+        p.Run(0.3f, [&](float t) {
+            ++n;
+            p.kept = mode == 1 ? n % 2 == 0 : mode == 2 ? n > 8 && n <= 20 : mode == 3;
+            const float k = 0.5f * (1 - std::cos(vr::kPi * t)), a = std::atan2(-0.8f, 0.6f) + 120 * vr::kRad * k;
+            p.way = {std::sin(a), 0, std::cos(a)};
+            p.hand = h + V3{0.45f * k, 0, 0};
+            if (!counted && p.Count(Event::Swung)) counted = p.now;
+        });
+        if (!mode) plain = p.peakSpeed;
+        const float at = p.peakSpeed;
+        const bool one = p.Count(Event::Swung) == 1 && counted > 0 && counted - from < 0.2;
+        p.Run(0.03f);
+        p.kept = false;
+        const P3 stood = p.out.blade.tip;
+        p.Step(1 / 90.0f);
+        const bool whole = Dist(p.out.blade.tipBefore, stood) < 1e-4f && (mode != 2 && mode != 1 || p.out.blade.dt > 0);
+        p.Run(0.5f);
+        const char* what[] = {"kept: none, for comparison", "kept: every other frame: one swing, as fast and at its moment",
+                              "kept: twelve frames in the cut: one swing, as fast and at its moment",
+                              "kept: the whole cut: one swing, as fast and at its moment"};
+        Check(one && Near(at, plain, 0.5f), what[mode]);
+        Check(p.Count(Event::Swung) == 1 && p.out.blade.swings == 1, "kept: ... and the arm that catches up is no other");
+        Check(whole, "kept: ... it goes on from where it stood");
+    }
+    Play p = Lit();
+    p.Run(0.3f);
+    p.Fresh();
+    const V3 h = p.hand;
+    for (int i = 0; i < 6; ++i) {  // about slowly, the arm half a second behind each time
+        p.kept = true;
+        p.Run(0.5f, [&](float t) { p.hand = h + V3{(i % 2 ? 1 - t : t) * 0.5f, 0, 0}; });
+        p.kept = false;
+        p.Run(0.1f);
+    }
+    Check(p.Count(Event::Swung) == 0 && p.peakSwing == 0, "kept: an arm that jumps after a slow hand swings nothing");
+    p.in.fresh = true;
+    // One that never moves again is not the hand's to wave with, and the hit thread sees no 100 m sweep.
+    p.kept = true;
+    p.Run(0.5f, [&](float t) { p.hand = h + V3{0, t * 3, 0}; });
+    p.kept = false;
+    p.Step(1 / 90.0f);
+    Check(p.out.blade.dt > 0 && Dist(p.out.blade.tip, p.out.blade.tipBefore) < 60, "kept: what it sweeps as it catches up is an arm's way");
+}
+
+void HandsTip() {
+    Config c;
+    c.tuning.length = 8;
+    Solved s;
+    s.elbow = {1, 5, 2}, s.hand = {1, 5, 6}, s.barrel = {0, 1, 0}, s.muzzle = {1, 6, 6}, s.viewMuzzle = {10, 20, 30};
+    V3 tip;
+    Check(HandTip(s, true, {}, 0, false, c, &tip) && Near(Len(tip - V3{10, 19, 38}), 0, 0.01f), "tip: along the forearm, from the hand bone");
+    Check(HandTip(s, false, {}, 0, false, c, &tip) && Near(Len(tip - V3{10, 27, 30}), 0, 0.01f), "tip: along the barrel");
+    s.hand = s.elbow;
+    Check(!HandTip(s, true, {}, 0, false, c, &tip), "tip: no forearm, none");
+    s.hand.x = std::numeric_limits<float>::quiet_NaN();
+    Check(!HandTip(s, false, {}, 0, false, c, &tip), "tip: no number, none");
+}
+
 void TrackingJumps() {
     Play p = Lit();
     // The controller is found again 0.6 m off; the AC's arm follows it over some frames (its joints' speed limit), so it
@@ -775,8 +858,8 @@ void TheGamesTrigger() {
     Check(bi::Changes() == changes + 1, "trigger: a new packet for the game when it changes");
     read(200, 100, ms + 20);
     Check(bi::Changes() == changes + 1, "trigger: ... and none when it does not");
-    p = read(200, 0, ms + 400);
-    Check(p.leftTrigger == 200, "trigger: the writer gone for 150 ms: the player's own");
+    p = read(200, 0, ms + 500);
+    Check(p.leftTrigger == 200, "trigger: the writer gone for 400 ms: the player's own");
     ms += 500;
     bi::Publish(0, true, ms);
     Check(bi::AskSlash(0, ms) && !bi::AskSlash(0, ms + 5), "trigger: an asked slash is taken once");
@@ -824,6 +907,8 @@ int main() {
     AtSpeed();
     NoSwing();
     Swings();
+    KeptArm();
+    HandsTip();
     TrackingJumps();
     OddNumbers();
     WhichWeapon();

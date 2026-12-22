@@ -22,6 +22,7 @@
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
 #include "platform/CleanExit.h"
+#include "reload/Reload.h"
 #include "render/CamWrite.h"
 #include "xr/GameEyeSource.h"
 #include "xr/StereoPose.h"
@@ -68,6 +69,7 @@ bool g_trigger[kSides] = {};
 uint64_t g_player = 0;
 uint32_t g_events = 0;
 double g_whyAt[kSides] = {-1e9, -1e9};
+uint32_t g_pairs[kSides] = {};
 
 // A hand's place for the log: what the next choice of hips and zone is made from.
 struct PlaceText {
@@ -111,7 +113,8 @@ void Count(const Input& in, const Output& out) {
     ReleaseSRWLockExclusive(&g_lock);
 }
 
-void Step(double nowSec) {
+// `only`: the reload's words, when nothing but its grips is asked for.
+void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::hands::Config* only) {
     const uint32_t gen = g_cfgGen.load(std::memory_order_acquire);
     if (gen != g_usedGen && g_cfgBox.Read(&g_cfg)) g_usedGen = gen;
     const uint64_t ms = GetTickCount64();
@@ -125,6 +128,7 @@ void Step(double nowSec) {
     if (player) g_player = player;
 
     Input in;
+    in.reload = reload;
     in.dt = g_last >= 0 ? static_cast<float>(nowSec - g_last) : 0.0f;
     g_last = nowSec;
     xrinput::HandTouch touch;
@@ -144,11 +148,20 @@ void Step(double nowSec) {
                                                                   : Grip::Open;
         g_trigger[i] = controls && touch.trigger[i] > (g_trigger[i] ? padmap::kReleaseAt : padmap::kPressAt);
         h.trigger = g_trigger[i];
+        h.rest = controls && touch.rest[i];
     }
 
-    Output out = g_flow.Step(in, g_cfg);
+    Output out = g_flow.Step(in, only ? Config::ForReloads(*only) : g_cfg);
     out.carry.tickMs = ms;
     holsterhold::Publish(out.carry.gripTaken, out.withhold, static_cast<uint32_t>(ms));
+    for (int i = 0; i < kSides; ++i) g_pairs[i] = out.pairs[i];
+    if (only) {
+        if (out.why == Why::NoThumb && nowSec - g_whyAt[out.whyHand] > 0.5) {
+            g_whyAt[out.whyHand] = nowSec;
+            Log("reload: the %s grip %.0f cm from a hip: %s", Side(out.whyHand), out.carry.reachCm[out.whyHand], WhyText(out.why));
+        }
+        return;
+    }
     g_box.Write(out.carry);
 
     if (out.carry.events != g_events) {
@@ -288,7 +301,15 @@ bool Latest(Carry* out) {
 }
 
 void AfterArms(double nowSec) {
-    if (g_on.load(std::memory_order_acquire)) Step(nowSec);
+    reload::hands::ForGrips reload;
+    reload::hands::Config words;
+    const bool with = reload::hands::Grips(&reload, &words);
+    if (g_on.load(std::memory_order_acquire)) Step(nowSec, reload, nullptr);
+    else if (with) Step(nowSec, reload, &words);
+}
+
+void Pairs(uint32_t out[kSides]) {
+    for (int i = 0; i < kSides; ++i) out[i] = g_pairs[i];
 }
 
 void Start() {

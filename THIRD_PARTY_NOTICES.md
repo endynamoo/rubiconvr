@@ -21,6 +21,22 @@ FSR 1's EASU and RCAS (the row above), compiled at run time by Windows' own `d3d
 safetyhook is vendored as Genkō: Fallen Tsushima has it (commit 088f0ed6b), with Genkō's two
 patches in `safetyhook.cpp` (each marked "TsushimaVR patch"); see `externals/safetyhook/PROVENANCE.md`.
 
+## Built in, fetched at build time
+
+| Component | From | License | Copyright |
+|---|---|---|---|
+| OpenXR loader (static, in `rubiconvr.asi` and `RubiconVR.exe`) | [KhronosGroup/OpenXR-SDK](https://github.com/KhronosGroup/OpenXR-SDK), release-1.0.34 | Apache-2.0 | Copyright (c) 2017-2024, The Khronos Group Inc. |
+| JsonCpp (inside the OpenXR loader) | the same | public domain or MIT | Copyright (c) 2007-2010 Baptiste Lepilleur and The JsonCpp Authors |
+
+## Bundled binary (releases only)
+
+| File | From | License | Signed by |
+|---|---|---|---|
+| `amd_fidelityfx_dx12.dll` 1.0.1.41314 | AMD's FidelityFX SDK v1.1.4, `PrebuiltSignedDLL/`, unchanged | MIT | Advanced Micro Devices |
+
+Its SHA-256 is pinned in `tools/check_release_files.ps1`. The licence texts of everything on this page are in the
+release's `licences` folder.
+
 ## Carried over from Genkō: Fallen Tsushima
 
 Code from [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr) (MIT, the same author) is

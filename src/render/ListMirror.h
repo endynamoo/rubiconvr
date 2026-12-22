@@ -98,6 +98,16 @@ enum PaletteEventKind : int {
 using PaletteEvent = bool (*)(void* gameList, int kind, uint64_t a, uint64_t b, uint64_t c);
 void SetPaletteEvent(PaletteEvent fn);
 
+// The sword's effect (effect/SwordEffect.h, docs/SWORD-EFFECT.md): a second one who hears the same events, before the first
+// and never leaving out a draw (its answer is not looked at), and these three more. nullptr: none.
+enum WatchEventKind : int {
+    kWatchVertexBuffers = 100,  // a = the first slot, b = how many, c = the views (const D3D12_VERTEX_BUFFER_VIEW*; may be null)
+    kWatchTopology,             // a = the primitive topology
+    kWatchIndirect,             // an ExecuteIndirect
+    kWatchMesh,                 // a DispatchMesh
+};
+void SetWatchEvent(PaletteEvent fn);
+
 // While one is alive, what this thread records goes straight to Direct3D: a list of OURS drawn at Present (the reload's
 // magazines) is not mirrored, not redirected by the VR UI and not looked at for the head or the palettes. Every use of
 // that list, its Reset and Close included, must be inside one.

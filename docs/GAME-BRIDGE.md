@@ -73,6 +73,11 @@ address).
 | CSEnergyModule vtable | `+0x3816F48` | vtable | BLADE, the energy (its constructor) |
 | CSChrDataModule vtable | `+0x38067B8` | vtable | BLADE, "The hits" (its constructor) |
 | table of sides | `+0x4CB31C0` | table | BLADE, "The hits" |
+| CSSfx manager | `+0x4E29820` | global | SWORD-EFFECT |
+| CSFD4SingleSfxIns vtable | `+0x3B10358` | vtable | SWORD-EFFECT |
+| CSFD4TraceSfxIns vtable | `+0x3B106D8` | vtable | SWORD-EFFECT |
+| effect location, matrix vtable | `+0x3A78D00` | vtable | SWORD-EFFECT |
+| effect location, character's matrix vtable | `+0x382D908` | vtable | SWORD-EFFECT |
 
 **How the signatures were made** (our own read of the exe, read-only, the game not run): numpy finds every
 4-byte RIP-relative displacement in the plain `.text` that names the address; of those, the
@@ -129,6 +134,9 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `EnergyWrite` | as `EnergyRead` | yes (known build only): this frame's energy cost and its "spent" byte ([BLADE.md](BLADE.md)); the cost through `Swap32`, a compare-and-swap, because the game's threads add to the same float |
 | `TargetRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrDataModule vtable | no |
 | `TargetWrite` | WorldChrMan, PlayerIns vtable, CSChrDataModule vtable, the table of sides (and `TargetRead`) | yes (known build only): an enemy's AP, and at 0 its last attacker and its "is to die" bit ([BLADE.md](BLADE.md)) |
+| `MoveRead` | WorldChrMan, PlayerIns vtable, the physics and movement modules' vtables | no |
+| `MoveWrite` | the same | yes (known build only): a velocity asked for one frame, by the game's own two channels for it ([SWORD-PUSH.md](SWORD-PUSH.md)) |
+| `EffectRead` | CSSfx manager, the two effect vtables, the matrix location's vtable | no by itself; with `on` and `way memory` in rubiconvr_sword_effect.txt an effect's clocks and its stop bit ([SWORD-EFFECT.md](SWORD-EFFECT.md)) |
 
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a
