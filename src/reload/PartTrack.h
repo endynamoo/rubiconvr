@@ -303,13 +303,193 @@ private:
     double t0_ = 0, restSince_ = 0, lastT_ = -1e9;
 };
 
+// ---- How the gun stands, and what its shots move -------------------------------------------------------------------------------------
+
+// A bone's place without its scale. False for one that is scaled away.
+inline bool Axes(body::Xf* x) {
+    for (V3* r : {&x->r0, &x->r1, &x->r2}) {
+        const float l = camwrite::Len(*r);
+        if (!(l > 0.02f)) return false;
+        *r = *r * (1 / l);
+    }
+    return true;
+}
+
+// One weapon's, over the whole run: where each of its bones stands for most of the time in which nothing is done with it. Never
+// the frames before a reload alone: in run72 the last shot's kick was in them. And how far each bone goes with a shot. Every
+// bone is told from its parent. Fed with every frame of the weapon.
+class Stance {
+public:
+    static constexpr double kCalm = 0.5;        // s after the last shot, and after a reload (some parts come home after its end)
+    static constexpr float kKnown = 1;          // s of calm in all: from then on it is known
+    static constexpr float kMost = 30;          // s in one place, after which the past counts half
+    static constexpr double kShot = 0.3;        // s a shot's kick lasts at most
+    static constexpr float kSamePlace = 0.02f;  // m, and half that for a radian: one place
+    static constexpr float kKicked = 0.03f;     // as far as this: the shot moved it
+
+    void Tick(const Frame& f) {
+        const size_t n = std::min<size_t>(f.bones.model.size(), 64);
+        if (!f.rig || f.rig->parents.size() < n) return;
+        if (n != bone_.size() || parents_ != f.rig->parents) {
+            *this = Stance{};
+            bone_.resize(n);
+            parents_ = f.rig->parents;
+            rest_ = f.rig->rest;
+        }
+        const Count& c = f.count;
+        const float dt = have_ ? static_cast<float>(std::clamp(f.t - t_, 0.0, 0.1)) : 0;
+        const bool same = have_ && c.ok && ok_ && c.weapon == weapon_ && c.aside == aside_;
+        const bool shot = same && !c.active && !active_ && !c.ours && c.rounds < rounds_;
+        // An empty gun may stand with its bolt open: it does not count.
+        if (!same || c.active || c.ours || c.waits || c.rounds <= 0 || c.rounds != rounds_) busyAt_ = f.t;
+        have_ = true;
+        t_ = f.t;
+        ok_ = c.ok;
+        active_ = c.active;
+        weapon_ = c.weapon;
+        rounds_ = c.rounds;
+        aside_ = c.aside;
+
+        if (shot) {
+            EndShot();
+            shotAt_ = f.t;
+            inShot_ = true;
+        } else if (inShot_ && (f.t - shotAt_ > kShot || c.active || c.ours || !same)) {
+            EndShot();
+        }
+        const bool calm = f.t - busyAt_ >= kCalm;
+        if (!calm && !inShot_) return;
+        if (calm) calm_ += dt;
+        for (size_t b = 0; b < n; ++b) {
+            const int p = parents_[b];
+            const uint64_t mine = (1ull << b) | (p >= 0 ? 1ull << p : 0);
+            Seen& s = bone_[b];
+            body::Xf x = f.bones.model[b], up = p >= 0 ? f.bones.model[static_cast<size_t>(p)] : body::Xf{};
+            const bool unread = (f.bones.unread & mine) != 0, there = !unread && !(f.bones.hidden & mine) && Axes(&x) && Axes(&up);
+            if (calm && !unread) {
+                s.all += dt;
+                if (!there) s.gone += dt;
+            }
+            if (!there) continue;
+            if (p >= 0) x = body::RelTo(x, up);
+            if (calm) s.Stands(x, dt);
+            if (!inShot_ || !Known()) continue;
+            const Place* home = s.Home();
+            const float off = home ? Off(x, home->at) : 0;
+            if (off > s.now) s.now = off, s.nowAt = x;
+        }
+    }
+
+    bool Known() const { return calm_ >= kKnown; }
+    int Shots() const { return shots_; }
+    // How many bones stand still, and how many of these not where the skeleton has them.
+    int Bones(int* elsewhere) const {
+        int n = 0;
+        for (size_t b = 0; b < bone_.size(); ++b) {
+            const Place* p = bone_[b].Home();
+            if (!p) continue;
+            ++n;
+            *elsewhere += b < rest_.size() && Off(p->at, Rest(b)) > 3 * kSamePlace;
+        }
+        return n;
+    }
+
+    // Into a track of this weapon, in the track's own frame. Nothing while it is not known.
+    void Fill(PartTrack* t) const {
+        const size_t n = bone_.size();
+        if (!Known() || !n || t->names.size() != n || t->parents != parents_) return;
+        std::vector<body::Xf> model(n);
+        t->stand.assign(n, body::Xf{});
+        t->stood.assign(n, 0);
+        t->kick = t->stand;
+        t->kicks = t->standHidden = 0;
+        t->shots = shots_;
+        for (size_t b = 0; b < n; ++b) {
+            const Seen& s = bone_[b];
+            const Place* home = s.Home();
+            const body::Xf up = parents_[b] >= 0 ? model[static_cast<size_t>(parents_[b])] : body::Xf{};
+            model[b] = body::Compose(home ? home->at : Rest(b), up);
+            t->stand[b] = body::Compose(model[b], t->toWeapon);
+            t->stood[b] = home ? home->s : 0;
+            if (s.gone > 0.5f * s.all) t->standHidden |= 1ull << b;
+            const bool kicks = home && s.kicks > 0 && s.kicks * 2 >= shots_;
+            t->kick[b] = kicks ? body::Compose(body::Compose(s.mostAt, up), t->toWeapon) : t->stand[b];
+            if (kicks) t->kicks |= 1ull << b;
+        }
+    }
+
+private:
+    struct Place {
+        body::Xf at;
+        float s = 0;
+    };
+    static float Off(const body::Xf& a, const body::Xf& b) { return camwrite::Len(a.t - b.t) + 0.5f * 0.017453292f * TurnBetween(a, b); }
+    struct Seen {
+        Place place[4];
+        float all = 0, gone = 0;     // s of calm, and of these not drawn
+        float now = 0, most = 0;     // the farthest off in this shot, and in all of them
+        body::Xf nowAt, mostAt;
+        int kicks = 0;
+        void Stands(const body::Xf& x, float dt) {
+            Place* least = &place[0];
+            for (Place& p : place) {
+                if (p.s > 0 && Off(p.at, x) < kSamePlace) {
+                    p.s += dt;
+                    if (p.s > kMost) {
+                        for (Place& o : place) o.s *= 0.5f;
+                        all *= 0.5f;
+                        gone *= 0.5f;
+                    }
+                    return;
+                }
+                if (p.s < least->s) least = &p;
+            }
+            *least = {x, std::max(dt, 1e-4f)};
+        }
+        // Where it is for more than half of the time.
+        const Place* Home() const {
+            const Place* best = &place[0];
+            for (const Place& p : place)
+                if (p.s > best->s) best = &p;
+            return best->s > 0.5f * all && best->s > 0.25f ? best : nullptr;
+        }
+    };
+    // The skeleton's own, from its parent.
+    body::Xf Rest(size_t b) const {
+        if (b >= rest_.size()) return {};
+        body::Xf x = rest_[b], up = parents_[b] >= 0 ? rest_[static_cast<size_t>(parents_[b])] : body::Xf{};
+        return Axes(&x) && Axes(&up) && parents_[b] >= 0 ? body::RelTo(x, up) : x;
+    }
+    void EndShot() {
+        if (inShot_ && Known()) {
+            ++shots_;
+            for (Seen& s : bone_) {
+                s.kicks += s.now > kKicked;
+                if (s.now > s.most) s.most = s.now, s.mostAt = s.nowAt;
+                s.now = 0;
+            }
+        }
+        inShot_ = false;
+    }
+
+    std::vector<Seen> bone_;
+    std::vector<int16_t> parents_;
+    std::vector<body::Xf> rest_;
+    float calm_ = 0;
+    int shots_ = 0, rounds_ = 0, aside_ = 0;
+    uint32_t weapon_ = 0;
+    bool have_ = false, ok_ = false, active_ = false, inShot_ = false;
+    double t_ = 0, busyAt_ = 0, shotAt_ = 0;
+};
+
 // ---- What a track says, in a few lines for the log --------------------------------------------------------------------------------
 
 struct Mover {
     int bone = 0;
-    float reach = 0, deg = 0;       // how far it went by itself: in its parent's own frame, from where it began
+    float reach = 0, deg = 0;       // how far it went by itself: in its parent's own frame, from its rest
     float leaves = 0, farAt = 0, back = -1;  // seconds after the reload began; back -1: it did not come back
-    float ends = 0;               // metres from where it began, at the end
+    float ends = 0;               // metres from its rest, at the end
+    float kick = 0;               // metres a shot moves it (0: it does not)
     bool hides = false;
 };
 
@@ -323,7 +503,8 @@ inline std::string ClockLine(const ClockFit& c) {
     return s;
 }
 
-// Every bone that moves in its parent's frame, the farthest first (a child carried along is not one).
+// Every bone that moves in its parent's frame, the farthest first (a child carried along is not one). From where it stands when
+// nothing is done with the gun; while that is not known, from where it was a little before the reload.
 inline std::vector<Mover> Movers(const PartTrack& t) {
     std::vector<Mover> out;
     if (t.sample.empty()) return out;
@@ -335,17 +516,21 @@ inline std::vector<Mover> Movers(const PartTrack& t) {
         }
         return x;
     };
+    const bool known = t.stand.size() == t.names.size() && t.stood.size() == t.names.size() && t.kick.size() == t.names.size();
     for (size_t b = 0; b < t.names.size() && b < first.bone.size() && b < 64; ++b) {
         const int p = b < t.parents.size() ? t.parents[b] : -1;
         const uint64_t mine = (1ull << b) | (p >= 0 ? 1ull << p : 0);
-        auto own = [&](const TrackSample& s) { return p >= 0 ? body::RelTo(axes(s.bone[b]), axes(s.bone[static_cast<size_t>(p)])) : axes(s.bone[b]); };
-        if (first.unread & mine) continue;
-        const body::Xf from = own(first);
+        auto local = [&](const std::vector<body::Xf>& of) { return p >= 0 ? body::RelTo(axes(of[b]), axes(of[static_cast<size_t>(p)])) : axes(of[b]); };
+        auto own = [&](const TrackSample& s) { return local(s.bone); };
+        const bool stands = known && t.stood[b] > 0;
+        if (!stands && (first.unread & mine)) continue;
+        const body::Xf from = stands ? local(t.stand) : own(first);
         Mover m;
+        if (stands && (t.kicks >> b & 1)) m.kick = camwrite::Len(t.kick[b].t - t.stand[b].t);
         m.bone = static_cast<int>(b);
         m.leaves = -1;
         for (const TrackSample& s : t.sample) {
-            if (s.bone.size() <= b || (s.unread & mine)) continue;
+            if (s.bone.size() <= b || (s.unread & mine) || (stands && s.at < 0)) continue;
             const body::Xf now = own(s);
             const float dist = camwrite::Len(now.t - from.t), deg = TurnBetween(now, from), at = s.at * t.seconds;
             const bool away = dist > 0.005f || deg > 1;
@@ -374,6 +559,10 @@ inline std::string MoverLine(const PartTrack& t, const Mover& m) {
     else std::snprintf(s, sizeof(s), "NOT back (%.3f m off at the end)", m.ends);
     line += s;
     if (m.hides) line += ", hidden for a while";
+    if (m.kick > 0) {
+        std::snprintf(s, sizeof(s), "; a shot moves it %.3f m", m.kick);
+        line += s;
+    }
     if (MagazineName(t.names[b])) line += " <- a magazine?";
     return line;
 }
@@ -426,6 +615,30 @@ inline std::string CsvRig(const Rig& r, Arm arm, uint32_t weapon) {
     std::snprintf(s, sizeof(s), "# %c %u %s: %d bones\n", arm == Arm::Left ? 'L' : 'R', weapon, r.model.c_str(), static_cast<int>(r.names.size()));
     std::string out = s;
     for (size_t i = 0; i < r.names.size(); ++i) out += "# " + RestLine(r, static_cast<int>(i)) + "\n";
+    return out;
+}
+
+// What the plan of a reload is made with beside its frames, as comment lines: how the gun stands, and what its shots move.
+inline std::string CsvStand(const PartTrack& t, int reload) {
+    char s[320];
+    const char arm = t.arm == Arm::Left ? 'L' : 'R';
+    if (t.stand.size() != t.names.size() || t.stood.size() != t.names.size() || t.kick.size() != t.names.size()) {
+        std::snprintf(s, sizeof(s), "# %c reload %d: how the gun stands at rest is not known yet\n", arm, reload);
+        return s;
+    }
+    const body::Xf back = body::InvRigid(t.toWeapon);
+    std::string out;
+    for (size_t b = 0; b < t.names.size(); ++b) {
+        const V3 at = body::Apply(back, t.stand[b].t), to = body::Apply(back, t.kick[b].t);
+        std::snprintf(s, sizeof(s), "# %c reload %d: bone %d stands at (%.3f, %.3f, %.3f), seen for %.1f s", arm, reload, static_cast<int>(b), at.x, at.y, at.z,
+                      t.stood[b]);
+        out += s;
+        if (t.kicks >> b & 1) {
+            std::snprintf(s, sizeof(s), "; its shots (%d) take it to (%.3f, %.3f, %.3f)", t.shots, to.x, to.y, to.z);
+            out += s;
+        }
+        out += "\n";
+    }
     return out;
 }
 

@@ -43,7 +43,7 @@ struct PartTrack {
     float seconds = 0;                // the game's own total for this reload
     std::vector<std::string> names;   // the bones', "" for one that could not be read
     std::vector<int16_t> parents;     // -1: a root. A parent comes before its children, as Havok has them
-    std::vector<body::Xf> rest;       // the skeleton's reference pose in the same frame (empty: not read)
+    std::vector<body::Xf> rest;       // the skeleton's reference pose in the same frame (empty: not read); only for the log
     std::vector<TrackSample> sample;  // rising `at`, one a game frame; missing ones are fine
     bool ours = false;                // PartHold wrote bones of this arm during it (Writing(arm)): our own doing, never a plan
     // From the model's own space to the weapon bone's frame, as the samples and `rest` were put into it (watch::Rig::toWeapon).
@@ -51,6 +51,17 @@ struct PartTrack {
     body::Xf toWeapon;
     bool measured = false;
     int left = -1;                    // rounds still in the magazine as the reload began (-1: not known)
+    // How the gun stands when nothing is done with it: loaded, half a second after the last shot and the last reload, for most
+    // of the time it was seen so in this run of the game (watch::Stance). Never from the frames before this reload: the last
+    // shot's kick is in them (run72). Empty: not known yet. In the same frame as the samples.
+    std::vector<body::Xf> stand;
+    std::vector<float> stood;         // seconds it was seen there; 0: this bone never stands still, and `stand` is a guess
+    uint64_t standHidden = 0;         // bit b: bone b is not drawn then (nor is it known where it is)
+    // What its own shots move: the farthest place of each bone in a shot, its parent standing still. `kicks`, bit b: with most
+    // of the `shots` that were seen.
+    std::vector<body::Xf> kick;
+    uint64_t kicks = 0;
+    int shots = 0;
 };
 
 // What a good track has: from a little before the reload (0.1 s is enough) until the gun has been still again for a tenth of
@@ -159,6 +170,21 @@ inline bool SwingOf(const body::Xf& from, const body::Xf& to, V3* axis, float* d
     if (hinge) *hinge = c + a * camwrite::Dot(from.t, a);
     if (slide) *slide = along;
     return true;
+}
+
+// Which way on the gun, as its owner would say it: "back and down".
+inline std::string WayText(V3 d, Arm arm) {
+    const V3 up{0, arm == Arm::Left ? -1.0f : 1.0f, 0};
+    const float rise = camwrite::Dot(d, up), side = camwrite::Dot(d, camwrite::Cross(up, V3{1, 0, 0}));
+    const std::pair<float, const char*> ways[] = {{std::fabs(rise), rise > 0 ? "up" : "down"},
+                                                  {std::fabs(d.x), d.x > 0 ? "forward" : "back"},
+                                                  {std::fabs(side), side > 0 ? "to the right" : "to the left"}};
+    int best = 0, next = -1;
+    for (int i = 1; i < 3; ++i)
+        if (ways[i].first > ways[best].first) best = i;
+    for (int i = 0; i < 3; ++i)
+        if (i != best && ways[i].first > 0.4f * ways[best].first && (next < 0 || ways[i].first > ways[next].first)) next = i;
+    return std::string(ways[best].second) + (next < 0 ? "" : std::string(" and ") + ways[next].second);
 }
 
 namespace planning {
@@ -292,31 +318,23 @@ struct Work {
         return true;
     }
 
-    // The gun as it is with everything shut: the first rest after the reload in which every bone is where it was before, or
-    // where the skeleton has it. `held`: the count still stands, for a magazine nobody has brought yet, but the animation has
+    // The gun as it is with everything shut: how it stands (PartTrack::stand), and the first rest after the reload in which
+    // every bone is there again. `held`: the count still stands, for a magazine nobody has brought yet, but the animation has
     // run on without it. "" or why there is none.
     std::string FindHome(bool held) {
         bool counted = false;
         for (const TrackSample& s : t.sample) counted = counted || s.count >= 0;
         std::vector<Xf> rest(bones);
         std::vector<uint8_t> haveRest(bones, 0);
-        for (size_t b = 0; b < bones && t.rest.size() == bones; ++b) {
+        for (size_t b = 0; b < bones; ++b) {
             const int p = t.parents[b];
             Xf me, up;
-            haveRest[b] = Straightened(t.rest[b], &me) && (p < 0 || Straightened(t.rest[static_cast<size_t>(p)], &up));
+            haveRest[b] = t.stood[b] > 0 && Straightened(t.stand[b], &me) && (p < 0 || Straightened(t.stand[static_cast<size_t>(p)], &up));
             if (haveRest[b]) rest[b] = p < 0 ? me : body::RelTo(me, up);
+            else if (!(t.standHidden >> b & 1)) way[b].spins = true;  // it never stands still, reload or not
         }
-        // Neither as it was at some moment before the reload (the last shot's kick may still shake it) nor as the skeleton has it.
-        auto odd = [&](size_t b, const Xf& now) {
-            if (way[b].spins || (haveRest[b] && Apart(rest[b], now) < kSame)) return false;
-            bool known = haveRest[b] != 0;
-            for (size_t k = 0; k < n && (At(k) <= 0.05f || k == 0); ++k) {
-                if (!ok[b][k]) continue;
-                if (Apart(local[b][k], now) < kSame) return false;
-                known = true;
-            }
-            return known;
-        };
+        // Not where it stands when nothing is done with the gun.
+        auto odd = [&](size_t b, const Xf& now) { return !way[b].spins && haveRest[b] && Apart(rest[b], now) >= kSame; };
         size_t over = 0;  // the first sample after the reload
         for (bool run = false; over < n; ++over) {
             run = run || t.sample[over].count >= 0;
@@ -351,7 +369,8 @@ struct Work {
         for (size_t b = 0; b < bones; ++b) {
             if (!ok[b][at] || !odd(b, local[b][at])) continue;
             // One that only stands turned on its spot (a drum that stepped on) is left out; anything else is a doubt.
-            if (!haveRest[b] || Len(rest[b].t - local[b][at].t) >= kSame) return "the gun ends in another shape than it began: " + BoneText(t, b);
+            if (Len(rest[b].t - local[b][at].t) >= kSame)
+                return BoneText(t, b) + " did not come back: " + Num(Len(rest[b].t - local[b][at].t)) + " m off its rest as the reload ends";
             way[b].spins = true;
         }
         last = end;
@@ -373,8 +392,56 @@ struct Work {
             for (size_t k = 0; k <= end; ++k)
                 if (ok[b][k]) home[b] = raw[b][k];
         }
+        // Shut is where it stands, to the millimetre, and not where the reload has just left it.
+        std::vector<uint8_t> turned(bones, 0);
+        for (size_t b = 0; b < bones; ++b) {
+            turned[b] = way[b].spins || (t.parents[b] >= 0 && turned[static_cast<size_t>(t.parents[b])]);
+            if (!turned[b] && !way[b].homeHidden && haveRest[b]) Straightened(t.stand[b], &home[b]);
+        }
         return "";
     }
+
+    // Whether the reload takes bone b, to `open`, only where every shot takes it: a bolt, a slide, a barrel that recoils.
+    bool AsAShot(size_t b, const Xf& open) const {
+        Xf shot;
+        if (t.shots <= 0 || !(t.kicks >> b & 1) || t.kick.size() != bones || !Straightened(t.kick[b], &shot)) return false;
+        const V3 by = open.t - way[b].home.t, kicked = shot.t - way[b].home.t;
+        V3 axis, about;
+        const float turn = TurnOf(MoveOf(way[b].home, open), &axis), turned = TurnOf(MoveOf(way[b].home, shot), &about);
+        const bool goes = Len(by) >= kPart, turns = turn >= 9;
+        if (goes && (Len(kicked) < 0.5f * Len(by) || Dot(by, kicked) < 0.9f * Len(by) * Len(kicked))) return false;
+        if (turns && (turned < 0.5f * turn || Dot(axis, about) < 0.9f)) return false;
+        return goes || turns;
+    }
+    // Whether the reload FINDS it out, and standing there: the last shot has left it open, and the reload is what shuts it.
+    bool FoundOpen(size_t b, const Out& use) const {
+        if (use.begins > 0) return false;
+        size_t first = n;
+        for (size_t k = 0; k <= last && At(k) <= kSettle; ++k) {
+            if (At(k) < 0 || !ok[b][k]) continue;
+            if (first == n) first = k;
+            else if (Apart(way[b].at[first], way[b].at[k]) >= kSame) return false;
+        }
+        return first < n;
+    }
+    // When a bone that is home at `in` set out for it: backwards from there as long as it was ever further off, and no further
+    // than to where it stood waiting. Told from its parent, which may move meanwhile; `seat`: its home there.
+    float ComesAt(size_t b, float in, V3 seat) const {
+        std::vector<std::pair<float, float>> way;  // when, and how far off
+        float most = 0, grew = in, was = 0;
+        for (size_t k = last + 1; k-- > 0;) {
+            if (At(k) >= in || !ok[b][k]) continue;
+            const float d = Len(local[b][k].t - seat);
+            if (hidden[b][k] || d + 0.03f < was || grew - At(k) > 0.04f) break;
+            if (d > most + 0.01f) most = d, grew = At(k);
+            way.push_back({At(k), d});
+            was = d;
+        }
+        for (const auto& [at, d] : way)
+            if (d >= 0.95f * most) return std::clamp(at, 0.0f, 1.0f);
+        return std::clamp(in, 0.0f, 1.0f);
+    }
+    V3 SeatOf(size_t b, size_t like) const { return t.parents[b] < 0 ? home[like].t : body::RelTo(home[like], home[static_cast<size_t>(t.parents[b])]).t; }
 
     // Every bone's spells away from home.
     void FindWays() {
@@ -392,7 +459,7 @@ struct Work {
                 if (!w.ok[k]) continue;
                 w.at[k] = p < 0 ? local[b][k] : body::Compose(local[b][k], home[static_cast<size_t>(p)]);
                 w.out[k] = Apart(w.home, w.at[k]);
-                w.most = std::max(w.most, w.out[k]);
+                if (At(k) >= 0) w.most = std::max(w.most, w.out[k]);  // before it: the last shots' kicks
             }
             // Hidden for a while and back again, the parent's own hiding apart.
             w.vanishes = gone >= 2 && !w.homeHidden && !(p >= 0 && way[static_cast<size_t>(p)].vanishes) && !w.spins;
@@ -420,7 +487,7 @@ struct Work {
                 if (isOut && v < low) {
                     isOut = false;
                     o.ends = std::max(o.begins, cross(low));
-                    w.outs.push_back(o);
+                    if (o.ends > 0) w.outs.push_back(o);
                 }
                 if (isOut) {
                     o.to = k;
@@ -597,6 +664,7 @@ inline std::string FindMagazine(Work& w, PlanMade* r, std::vector<uint8_t>* take
         bool comes = false;  // seen on its way in
     };
     std::vector<Leaver> leavers;
+    bool drops = false;
     for (size_t b = 0; b < w.bones; ++b) {
         Way& y = w.way[b];
         if (y.standsIn >= 0) (*taken)[b] = 1;
@@ -622,6 +690,24 @@ inline std::string FindMagazine(Work& w, PlanMade* r, std::vector<uint8_t>* take
         l.score = std::min(l.reach, 3.0f) / 3 + (l.comes || relieved ? 1.0f : 0) + (named ? 0.75f : 0) + (y.vanishes ? 0.5f : 0);
         leavers.push_back(l);
     }
+    // One that only drops a hand's width out of its well, and is then no longer drawn; no bone shows that. So the rifle
+    // 10020100 (run72's bones, run68's picture): 0.25 m down as the reload begins, the old one falls as a thing of its own,
+    // the new one is seen 0.25 m under its seat and goes up.
+    if (leavers.empty()) {
+        const V3 up = UpOf(w.t.arm);
+        for (size_t b = 0; b < w.bones; ++b) {
+            Way& y = w.way[b];
+            if (!y.moves || y.homeHidden || (*taken)[b] || Dot(w.home[b].t, up) > 0.1f || y.outs.size() != 1) continue;
+            const Out& o = y.outs[0];
+            if (o.stays || o.begins > 0.1f || o.ends - o.begins < 0.4f) continue;
+            V3 down{};
+            for (size_t k = o.from; k <= o.to; ++k)
+                if (y.ok[k] && Len(y.at[k].t - y.home.t) > Len(down)) down = y.at[k].t - y.home.t;
+            if (Len(down) < 0.15f || Dot(down, up) > -0.9f * Len(down)) continue;
+            y.leaves = drops = true;
+            leavers.push_back({b, Len(down), o.begins, o.ends, Len(down), true});
+        }
+    }
     if (leavers.empty()) return "";
     std::stable_sort(leavers.begin(), leavers.end(), [](const Leaver& a, const Leaver& b) { return a.score > b.score; });
     const Leaver best = leavers[0];
@@ -641,10 +727,12 @@ inline std::string FindMagazine(Work& w, PlanMade* r, std::vector<uint8_t>* take
     }
     const size_t m = mag.b;
     const V3 home = w.home[m].t, up = UpOf(w.t.arm);
-    V3 seat = w.SeatAt(m, mag.in);
+    V3 seat = drops ? home : w.SeatAt(m, mag.in);
     std::vector<V3> in = w.WayIn(m, mag.in, seat);
     r->magazineOut = std::clamp(mag.out, 0.0f, 1.0f);
     r->magazineBack = mag.in;
+    r->plan.closesAt = w.ComesAt(m, mag.in, w.SeatOf(m, m));
+    if (drops) r->notes.push_back("the magazine, " + BoneText(w.t, m) + ", is only seen to drop " + Num(mag.reach) + " m and to come up again");
     for (size_t b = 0; b < w.bones; ++b) {
         const int a = w.way[b].standsIn;
         if (a < 0 || !(twins >> a & 1)) continue;
@@ -655,6 +743,7 @@ inline std::string FindMagazine(Work& w, PlanMade* r, std::vector<uint8_t>* take
         in = w.WayIn(b, w.At(there), home);
         seat = home;
         r->magazineBack = w.At(there);
+        r->plan.closesAt = w.ComesAt(b, w.At(there), w.SeatOf(b, static_cast<size_t>(a)));
         r->notes.push_back("the new magazine is a bone of its own, " + BoneText(w.t, b));
     }
     WeaponPlan& p = r->plan;
@@ -753,11 +842,24 @@ inline PartStep StepOf(const Work& w, size_t b, const Out& use, const PlanMade& 
     if (swings) s.axis = axis * -1.0f, s.turnDeg = deg;  // from open to shut
     s.openAt = std::clamp(s.openAt, 0.0f, 1.0f);
     s.shutAt = std::clamp(use.ends, s.openAt, 1.0f);
+    s.startsAt = std::clamp(use.begins, 0.0f, s.openAt);
+    s.closesAt = s.openAt;
+    for (size_t k = use.from; k <= use.to; ++k)
+        if (y.ok[k] && Apart(y.at[k], s.open) < std::max(kStill, 0.05f * use.most)) s.closesAt = std::clamp(w.At(k), s.openAt, s.shutAt);
     s.tap = s.travel < kFeltWay * kAcMetres;
     return s;
 }
 
-// The parts for the hand: open while the magazine is out and shut after it is in, or taken out and home again after it.
+// Whether a hand would have to push it off the gun to shut it: no part of a gun is shut so, its places are wrong.
+inline bool PushedAway(const PartStep& s, Arm arm) {
+    if (s.kind == PartKind::Pull) return false;
+    const V3 up = UpOf(arm), out = V3{0, s.touch.y, s.touch.z} - up * 0.2f;  // from the barrel's line, some 0.2 over the bone
+    const V3 by = body::Apply(MoveOf(s.open, s.shut), s.touch) - s.touch;
+    return Len(out) > 0.1f && Dot(by, out) > 0.5f * Len(by) * Len(out);
+}
+
+// The parts for the hand: open while the magazine is out and shut after it is in, or taken out and home again after it. Not
+// one that only does what it does in every shot, unless the last shot has left it open.
 inline std::string FindParts(const Work& w, Feed feed, const std::vector<uint8_t>& taken, PlanMade* r) {
     std::vector<PartStep> found;
     const bool magazine = r->plan.magazineBone >= 0;
@@ -785,6 +887,10 @@ inline std::string FindParts(const Work& w, Feed feed, const std::vector<uint8_t
             const PartStep s = StepOf(w, b, *use, *r);
             if (s.kind == PartKind::None || s.travel < kPart) {
                 left(b, "hardly moves and is left out");
+            } else if (w.AsAShot(b, s.open) && !w.FoundOpen(b, *use)) {
+                left(b, "goes there with every shot too, and the reload did not find it open: the game's, left out");
+            } else if (PushedAway(s, w.t.arm)) {
+                return BoneText(w.t, b) + " would have to be pressed away from the gun, " + Num(s.travel) + " m " + WayText(s.along, w.t.arm);
             } else if (Len(s.touch) > kFarthest) {
                 left(b, "is out of reach and is left out");
             } else {
@@ -814,7 +920,11 @@ inline std::string FindParts(const Work& w, Feed feed, const std::vector<uint8_t
         found.resize(kMostParts);
     }
     std::stable_sort(found.begin(), found.end(), [](const PartStep& a, const PartStep& b) { return a.shutAt < b.shutAt; });
-    for (const PartStep& s : found) r->plan.part[r->plan.parts++] = s;
+    if (!magazine) r->plan.closesAt = 1;
+    for (const PartStep& s : found) {
+        r->plan.part[r->plan.parts++] = s;
+        r->plan.closesAt = std::min(r->plan.closesAt, s.closesAt);
+    }
     return "";
 }
 
@@ -835,6 +945,11 @@ inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int
     r.wantsFree = r.clock != PlanMade::Clock::Unknown;  // until there is a plan
     if (r.clock == PlanMade::Clock::Count) {
         r.why = "the reload was held and nothing moved meanwhile: its parts wait for the count, so one reload has to run free";
+        return r;
+    }
+    if (track.stand.size() != w.bones || track.stood.size() != w.bones) {
+        r.why = "it is not known yet how the gun stands at rest: it was not seen loaded and left alone for long enough before this reload";
+        r.wantsFree = false;
         return r;
     }
     r.why = w.FindHome(r.clock == PlanMade::Clock::Own);
@@ -903,16 +1018,12 @@ inline const char* PlaceText(V3 p, Arm arm) {
     if (std::fabs(up) >= std::fabs(side)) return up > 0 ? "on top" : "under the barrel";
     return side > 0 ? "on the right side" : "on the left side";
 }
-inline const char* WayText(V3 d, Arm arm) {
-    const float up = camwrite::Dot(d, planning::UpOf(arm)), side = camwrite::Dot(d, planning::RightOf(arm));
-    if (std::fabs(up) >= std::fabs(side) && std::fabs(up) >= std::fabs(d.x)) return up > 0 ? "up" : "down";
-    if (std::fabs(d.x) >= std::fabs(side)) return d.x > 0 ? "forward" : "back";
-    return side > 0 ? "to the right" : "to the left";
-}
 
 inline std::string StepText(const PartStep& s, Arm arm) {
     char t[160] = "nothing";
-    const char *place = PlaceText(s.touch, arm), *way = WayText(s.along, arm);
+    const char* place = PlaceText(s.touch, arm);
+    const std::string says = WayText(s.along, arm);
+    const char* way = says.c_str();
     if (s.kind == PartKind::Press) std::snprintf(t, sizeof(t), "%s the part %s %s %.2f m", s.tap ? "tap" : "press", place, way, s.travel);
     if (s.kind == PartKind::Pull) std::snprintf(t, sizeof(t), "pull the part %s %s %.2f m and let it go", place, way, s.travel);
     if (s.kind == PartKind::Turn) std::snprintf(t, sizeof(t), "swing the part %s %s, %.0f degrees, shut", place, way, s.turnDeg);

@@ -99,7 +99,10 @@ PartTrack Watch(const Gun& g, const How& how = {}) {
         t.parents.push_back(static_cast<int16_t>(b.parent));
         home.push_back(At(b.place));
     }
-    if (how.rest) t.rest = home;
+    if (how.rest) {
+        t.rest = t.stand = home;
+        t.stood.assign(home.size(), 20.0f);
+    }
     std::mt19937 rng(how.seed);
     std::normal_distribution<float> shake(0.0f, 1.0f);
     std::uniform_real_distribution<float> dice(0.0f, 1.0f);
@@ -144,6 +147,7 @@ PartTrack Watch(const Gun& g, const How& how = {}) {
 PartTrack Put(PartTrack t, const Xf& toWeapon) {
     t.toWeapon = toWeapon;
     for (Xf& x : t.rest) x = rv::body::Compose(x, toWeapon);
+    for (Xf& x : t.stand) x = rv::body::Compose(x, toWeapon);
     for (TrackSample& s : t.sample)
         for (Xf& x : s.bone) x = rv::body::Compose(x, toWeapon);
     return t;
@@ -602,10 +606,14 @@ void NoPlan() {
     Refuse("cut off while the cover still moves", Watch(late, Until(1.7f)), "still moves");
     Gun open = Rifle();
     open.bones[3].move = Slide({0, 0.42f, 0}, 0.5f, 0.6f, 99, 100);
-    Refuse("a cover that stays open", Watch(open), "in another shape than it began: bone 3 Cover");
+    Refuse("a cover that stays open", Watch(open), "bone 3 Cover did not come back: 0.42 m off its rest");
     How restless;
     restless.rest = false;
-    Refuse("a slide open from the start, and no rest pose to say so", Watch(Handgun(), restless), "in another shape than it began: bone 3 Slide");
+    Refuse("a gun nobody has seen at rest", Watch(Handgun(), restless), "not known yet how the gun stands at rest");
+    Check(!Made(Handgun(), restless).wantsFree, "... which asks for no free reload: the next one will do");
+    // A flap that sinks into the gun: to shut it a hand would have to pull it out by its face.
+    Refuse("a part that shuts away from the gun", Watch(With(Plain(), {"Flap", 1, {1.4f, 0.8f, 0}, Slide({0, -0.4f, 0}, 0.4f, 0.5f, 1.2f, 1.4f)})),
+           "would have to be pressed away from the gun, 0.40 m up");
 
     PartTrack t = Watch(Rifle());
     for (TrackSample& s : t.sample)
@@ -653,7 +661,7 @@ void NoPlan() {
     Refuse("nothing at all", PartTrack{}, "of another weapon");
     t = Watch(Rifle());
     for (TrackSample& s : t.sample) s.bone[2].t.y -= 9;
-    t.rest[2].t.y -= 9;
+    t.stand[2].t.y -= 9;
     Refuse("a magazine nine metres down", t, "cannot be true");
 }
 
@@ -707,6 +715,43 @@ void Held() {
     std::printf("      %s\n", alone.why.c_str());
     Check(!alone.plan.ok && !alone.plan.parts && alone.wantsFree, "held to the track's end with the cover still up: no plan, and a free one is asked for");
     Check(Made(Rifle()).clock == PlanMade::Clock::Unknown, "a free reload does not tell the clocks apart");
+}
+
+// A bolt that a shot throws back, and the reload too.
+void Shots() {
+    auto thrown = [](Move move, bool kicks, V3 kick = {-0.45f, 0, 0}) {
+        PartTrack t = Watch(With(Plain(0.9f), {"Bolt", 1, {0.8f, 0.5f, 0}, std::move(move)}));
+        t.kick = t.stand;
+        t.kick[3].t = t.kick[3].t + kick;
+        t.kicks = kicks ? 1ull << 3 : 0;
+        t.shots = 30;
+        return MakePlan(t, kGun, Feed::Magazine, 24);
+    };
+    auto note = [](const PlanMade& m, const char* what) {
+        for (const std::string& s : m.notes)
+            if (s.find(what) != std::string::npos) return true;
+        return false;
+    };
+    const Move pulled = Slide({-0.45f, 0, 0}, 0.5f, 0.6f, 1.1f, 1.25f), found = Slide({-0.45f, 0, 0}, -9, -8, 1.1f, 1.25f);
+    PlanMade m = thrown(pulled, true);
+    Check(m.plan.ok && !m.plan.parts && note(m, "bone 3 Bolt goes there with every shot too"), "the reload pulls the bolt as a shot does: the game's own, no part for the hand");
+    m = thrown(pulled, false);
+    Check(m.plan.ok && m.plan.parts == 1, "... no shot moves it: a part");
+    m = thrown(found, true);
+    Check(m.plan.ok && m.plan.parts == 1 && m.plan.part[0].bone == 3 && m.plan.part[0].along.x > 0.99f,
+          "the last shot leaves it back, the reload finds it there and shuts it: a part, pressed forward");
+    m = thrown(pulled, true, {0.1f, 0, 0});
+    Check(m.plan.ok && m.plan.parts == 1, "a shot moves it another way: a part");
+    m = thrown([](float s, Xf* x) {  // the last shot's kick runs into the reload, then the reload pulls it
+        x->t.x -= 0.45f * std::max(1 - Ramp(s, -0.1f, 0.06f), Trip(s, 0.5f, 0.6f, 1.1f, 1.25f));
+        return true;
+    }, true);
+    Check(m.plan.ok && !m.plan.parts, "the kick of the last shot runs into the reload: still the game's");
+    m = Made(Rifle());
+    const PartStep& s = m.plan.part[0];
+    Check(Near(s.startsAt, 0.51f / 1.5f, 0.01f) && s.startsAt < s.openAt && Near(s.closesAt, 1.22f / 1.5f, 0.02f) && s.closesAt < s.shutAt, "when the cover begins to open and to shut");
+    std::printf("      the first closes at %.3f and %.3f of the reload\n", m.plan.closesAt, Made(Bolt()).plan.closesAt);
+    Check(Near(m.plan.closesAt, 0.79f / 1.5f, 0.03f) && Near(Made(Bolt()).plan.closesAt, 0.6f / 1.5f, 0.03f), "the first that closes is the magazine");
 }
 
 void Geometry() {
@@ -802,7 +847,8 @@ void TheBook() {
         {"  travel 0.42\n", ""}, {"bone 3 Cover", "bone 2 Cover"}, {"bone 3 Cover", "bone 7"}, {"bone 3 Cover", "bone -1"}, {"part press", "part push"},
         {"along 0 -1 0", "along 0 0 0"}, {"open_at 0.3", "open_at 0.99"}, {"magazine 2 Mag", "magazine 2 Mag\nmagazine_with 3"}, {"skeleton 7", "skeleton 1"},
         {"size 24", "size 0"}, {"weapon 10020100", "weapon x"}, {"end\n", ""}, {"size 24\n", ""}, {"arm right", "arm left"}, {"seconds 1.5", "seconds 1.5 2"},
-        {"stands 0 0 0 0 0 0 1\n", ""}, {"stands 0 0 0 0 0 0 1", "stands 0 0 0 0 0 0 2"}, {"stands 0 0 0 0 0 0 1", "stands 90 0 0 0 0 0 1"}};
+        {"stands 0 0 0 0 0 0 1\n", ""}, {"stands 0 0 0 0 0 0 1", "stands 0 0 0 0 0 0 2"}, {"stands 0 0 0 0 0 0 1", "stands 90 0 0 0 0 0 1"},
+        {"\ncloses_at", "\n# closes_at"}, {"starts_at 0.", "starts_at 0.9"}, {"  closes_at 0.8", "  closes_at 0.9"}};
     int refused = 0;
     for (const auto& [a, b] : bad) {
         p = plans::ParseBook(Swapped(text, a, b));
@@ -811,7 +857,7 @@ void TheBook() {
         refused += ok;
     }
     std::printf("      %s\n", p.errors.empty() ? "" : p.errors[0].c_str());
-    Check(refused == static_cast<int>(std::size(bad)), "23 slips: that weapon is left out with a reason, the other one stays");
+    Check(refused == static_cast<int>(std::size(bad)), "26 slips (a plan from before `closes_at` is one): that weapon is left out with a reason, the other one stays");
     p = plans::ParseBook("");
     Check(p.cards.empty() && p.errors.empty(), "an empty file is no error");
     // Any text at all: nothing breaks.
@@ -1074,6 +1120,7 @@ int main() {
     NoPlan();
     BadReads();
     Held();
+    Shots();
     Geometry();
     TheWell();
     TheBook();
