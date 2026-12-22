@@ -33,6 +33,7 @@
 #include "platform/StartupWatch.h"
 #include "push/SwordPush.h"
 #include "reload/MagazineView.h"
+#include "reload/PartHold.h"
 #include "reload/PartPlanStore.h"
 #include "reload/PartWatch.h"
 #include "reload/Reload.h"
@@ -201,8 +202,8 @@ DWORD WINAPI MainThread(LPVOID) {
     // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are the picture's: where
     // a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
     rv::weaponammo::Start(&rv::reload::view::WellOf, &rv::reload::view::OnEvent);
-    // The weapon's own parts, shut by the player's hand (docs/RELOAD-PARTS.md): where each gun is, and its plan. Without a plan
-    // a weapon is loaded with its magazine.
+    // The weapon's own parts (docs/RELOAD-PARTS.md), the same file's `parts` words. The hands shut them: where each gun is, and
+    // its plan. Without a plan a weapon is loaded with its magazine.
     {
         rv::reload::PartSources parts;
         parts.gun = &rv::reload::view::GunOf;
@@ -217,12 +218,18 @@ DWORD WINAPI MainThread(LPVOID) {
                                   *out = {w.weapon, w.rig->model, w.rig->names, w.rig->parents};
                                   return true;
                               }});
-    // ... and the arm weapons' own bones they come from (reload/PartWatch.h): read only, while rubiconvr_reload.txt is there;
-    // `parts trace` in it writes every reload down.
+    // ... the watch, which finds each arm weapon's pose (reload/PartWatch.h; `parts trace` writes every reload down), and the
+    // hold, which keeps the parts in it where the player has them (reload/PartHold.h). One Start for the watch: a second does
+    // nothing.
     {
         rv::reload::watch::Others others;
+        others.writing = &rv::reload::parthold::Writing;
         others.track = &rv::reload::plans::Learn;
         rv::reload::watch::Start(others);
+        rv::reload::parthold::Sources held;
+        held.wanted = &rv::reload::LatestParts;
+        held.plan = &rv::reload::plans::Plan;
+        rv::reload::parthold::Start(held);
     }
     // The energy blade's cost (docs/BLADE.md): taken where the blade is stepped (blade/BladeEnergy.h TakeEnergy); this
     // starts its log lines and the read-only probe behind rubiconvr_energy_probe.txt.

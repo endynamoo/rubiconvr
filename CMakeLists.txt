@@ -601,6 +601,12 @@ target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
 target_sources(rubiconvr PRIVATE src/reload/PartPlanStore.cpp)
 rv_selftest(part_plan_selftest)
 # --- end Reload parts: the plan ----------------------------------------------------------------
+# --- Reload parts: the hold -------------------------------------------------------------------
+# A weapon's own moving parts kept where the player has them (docs/RELOAD-PARTS.md "The hold"), behind the `parts` words of
+# rubiconvr_reload.txt. Pure part: reload/PartHold.h.
+target_sources(rubiconvr PRIVATE src/reload/PartHold.cpp)
+rv_selftest(part_hold_selftest)
+# --- end Reload parts: the hold ---------------------------------------------------------------
 # --- Blade picture ----------------------------------------------------------------------------
 # The energy blade in both finished eye images (docs/BLADE.md "The picture"): the beam, its glow and its trail, behind
 # rubiconvr_blade.txt (src/blade/BladeDraw.h). Pure parts: the words (BladeDrawConfig.h), the beam and the ribbon for an
