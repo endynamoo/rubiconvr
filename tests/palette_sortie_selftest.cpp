@@ -88,6 +88,7 @@ struct Sortie {
     float yaw = 20, heading = 0;
     float speed = 0, turn = 0;   // metres and degrees a second
     float enemyAway = 40;
+    bool late = false;    // the module's threads are, and nobody waits for them
     bool locked = false;  // the game aims both arms, several times a frame
     bool between = false;        // the frame is drawn half way between the last two poses, and places
     bool blind = false;          // the pose is never seen whole
@@ -340,7 +341,7 @@ struct Sortie {
         } else if (!blind) {
             Sleep(1);
             WriteGame(r, newest, yaw);
-            Seen();
+            if (!late) Seen();
         }
         Sleep(2);
 
@@ -552,6 +553,7 @@ int main(int argc, char** argv) {
     const Tally quick = s.tally;
     s.firstWrong.clear();
     rv::palette::SetTestDelay(40);
+    s.late = true;
     s.Run(3, 60, 150);
     s.locked = false;
     s.Run(2, 0.1f, 0);

@@ -1197,15 +1197,18 @@ inline MarkFit MarkOf(const Mark* marks, int n, Space space, const Xf& found, co
 }
 
 // How many entries are on a wrong bone, by the pose the palette was made from: such a one does not lie where its bone is,
-// though what that bone carries does. (With both off it is the pose that differs: a lock rewrites the arms in between.)
+// though what that bone carries does. `off`: all that lie elsewhere. (With both off it is the pose that differs: a lock rewrites the arms in between.)
 template <class EntryOf>
-inline int WrongBones(const Learned& l, const Pose& p, const Xf& v, const uint8_t* on, int n, EntryOf entry, int* first = nullptr) {
+inline int WrongBones(const Learned& l, const Pose& p, const Xf& v, const uint8_t* on, int n, EntryOf entry, int* first = nullptr, int* off = nullptr) {
     auto fits = [&](int i) { return Close(entry(i), Predict(l.ib[i], p.model[l.bone[i]], v), F2OfDeg(3.0f), 0.10f); };
     int wrong = 0;
+    if (off) *off = 0;
     for (int i = 0; i < l.count; ++i) {
         const int b = l.bone[i], under = static_cast<size_t>(i) < l.below.size() ? l.below[i] : -1;
-        if (under < 0 || b < 0 || b >= std::min(n, p.n) || !on[b] || l.how[i] == How::Loose || l.how[i] == How::None) continue;
-        if (fits(i) || !fits(under)) continue;
+        if (b < 0 || b >= std::min(n, p.n) || !on[b] || l.how[i] == How::Loose || l.how[i] == How::None) continue;
+        if (fits(i)) continue;
+        if (off) ++*off;
+        if (under < 0 || !fits(under)) continue;
         if (!wrong++ && first) *first = i;
     }
     return wrong;
