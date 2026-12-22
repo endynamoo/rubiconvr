@@ -107,8 +107,8 @@ void PollFiles() {
     g_text = text;
     const ConfigParse p = has ? ParseConfig(text) : ConfigParse{};
     g_cfg = p.config;
-    if (has) Log("reload: %ls: %s%s%s", kFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
-    else if (was.Holds()) Log("reload: %ls is gone: the game reloads by itself", kFile);
+    if (has) Log("reload: %ls, the game's side: %s%s%s", kFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
+    else if (was.Holds()) Log("reload: %ls is gone: the game reloads by itself again", kFile);
     if (g_cfg.Holds() && !was.Holds()) {
         g_wrote = g_refused = 0;
         if (!bridge::Has(bridge::Feature::AmmoWrite))
