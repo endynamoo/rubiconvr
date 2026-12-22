@@ -39,6 +39,9 @@ void SetPoseHold(void (*hold)(bool));
 void Kick(uint64_t frame);
 // From the Present hook, at each real Present, before native stereo's.
 void OnPresent();
+// How the palettes of the frame that ends went, as the flicker meter's notes (flicker/FrameNotes.h). Once per Present, from
+// that thread, before anything of the next frame is submitted.
+uint32_t TakeFrameNotes();
 // From the probe's ExecuteCommandLists detour, before the call: the write.
 void OnEcl(unsigned n, ID3D12CommandList* const* lists);
 

@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -41,6 +42,7 @@
 #include "bridge/Objects.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "flicker/FrameNotes.h"
 #include "render/CamWrite.h"
 #include "render/ListMirror.h"
 #include "render/NsProbe.h"
@@ -2310,6 +2312,25 @@ void OnCopyDescriptor(unsigned n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DES
         d.va.store(s ? s->va.load(std::memory_order_relaxed) : 0, std::memory_order_relaxed);
         d.meta.store(s ? s->meta.load(std::memory_order_relaxed) : 0, std::memory_order_relaxed);
     }
+}
+
+uint32_t TakeFrameNotes() {
+    static constexpr struct {
+        Tally tally;
+        uint32_t note;
+    } kNotes[] = {
+        {kWritten, flicker::kNoteArms},        {kNoPose, flicker::kNoteArmsNoPose},   {kNoArms, flicker::kNoteArmsNone},
+        {kDoubt, flicker::kNoteArmsDoubt},     {kNotUpload, flicker::kNoteArmsReach}, {kLate, flicker::kNoteArmsReach},
+        {kFault, flicker::kNoteArmsReach},     {kRough, flicker::kNoteArmsRough},
+    };
+    static uint64_t last[std::size(kNotes)] = {};
+    uint32_t notes = 0;
+    for (size_t i = 0; i < std::size(kNotes); ++i) {
+        const uint64_t n = g_tally[kNotes[i].tally].load(std::memory_order_relaxed);
+        if (n != last[i]) notes |= kNotes[i].note;
+        last[i] = n;
+    }
+    return notes;
 }
 
 }  // namespace rv::palette

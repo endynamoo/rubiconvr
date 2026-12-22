@@ -85,6 +85,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
   ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
 **2026-12-22, day two**
+- 🧪 **A flicker meter for both eyes (untested in the headset):** put `on` or `snap` in `rubiconvr_flicker.txt` and every
+  pair of eye images is looked at as it goes to the headset. The log then says each second how many flickered, where,
+  in which eye and with which known cause, and how many with none; `snap` keeps pictures of the worst ones
+  ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)) (#?).
 - 🧪 **The arms written into the picture itself, against the flicker (untested in the headset):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
