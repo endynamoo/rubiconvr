@@ -191,6 +191,9 @@ rv_selftest(hook_target_selftest)
 rv_selftest(stereo_math_selftest)
 rv_selftest(stereo_keying_selftest)
 rv_selftest(stereo_pose_selftest)
+# Floating panels (M1's screen, the stereo test wall, later menus and the theater screen): the lazy
+# follow that brings them round in front (src/xr/PanelFollow.h).
+rv_selftest(panel_follow_selftest)
 # --- end XR stereo ---------------------------------------------------------------------------
 
 # --- VR controls (M5a): OpenXR actions into the game's input -------------------------------

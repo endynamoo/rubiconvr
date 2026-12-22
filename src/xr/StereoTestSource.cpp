@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "xr/PanelFollow.h"
 #include "xr/StereoKeying.h"
 
 namespace rv::stereo {
@@ -22,18 +23,22 @@ constexpr int64_t kFallbackFormat = 28;  // DXGI_FORMAT_R8G8B8A8_UNORM, before t
 
 class TestPatternSource final : public EyeSource {
 public:
+    explicit TestPatternSource(bool fixed) : fixed_(fixed) {}
+
     const char* Name() const override { return "test pattern"; }
+
+    // The wall is a floating panel (xr/PanelFollow.h), as M1's screen: placed 2 m in front of the head
+    // when the pattern starts and on recentre, then turned more than 30 deg away for 0.5 s it glides
+    // round in front (2026-12-21: the owner found it behind them). rubiconvr_screen_fixed.txt: it stays.
+    void Recentre() override { wall_.follow.Recentre(); }
 
     void Request(const EyeFrameRequest& req, const GpuContext& gpu) override {
         if (!gpu.device || !gpu.list || !req.width || !req.height || !req.frameId) return;
         const int64_t format = req.format ? req.format : kFallbackFormat;
         if (!Ensure(gpu.device, req.width, req.height, format)) return;
-        if (!anchored_) {
-            anchored_ = LevelAnchor(req.eye[0].pose, req.eye[1].pose, &anchor_);
-            if (!anchored_) return;  // looking straight up or down: wait for a heading
-            Log("xr stereo: test pattern: the wall of dots is 2 m ahead of the head (at %.2f %.2f %.2f, yaw %.0f deg)",
-                anchor_.p.x, anchor_.p.y, anchor_.p.z, 2.0f * std::atan2(anchor_.q.y, anchor_.q.w) * 57.29578f);
-        }
+        if (!FollowWall(req)) return;  // looking straight up or down before it was placed: wait for a heading
+        const panel::PanelPose a = wall_.follow.Anchor();
+        const Pose anchor{{a.qx, a.qy, a.qz, a.qw}, {a.px, a.py, a.pz}};
         const int slot = static_cast<int>(req.frameId % kSlots);
         ID3D12GraphicsCommandList* list = gpu.list;
         D3D12_RESOURCE_BARRIER b[2]{};
@@ -53,7 +58,7 @@ public:
         for (int e = 0; e < 2; ++e) {
             const D3D12_CPU_DESCRIPTOR_HANDLE rtv = Rtv(slot, e);
             list->ClearRenderTargetView(rtv, background, 0, nullptr);
-            const std::vector<PatternRect> rects = TestPattern(req.eye[e], e, width_, height_, anchor_);
+            const std::vector<PatternRect> rects = TestPattern(req.eye[e], e, width_, height_, anchor);
             std::vector<D3D12_RECT> dots, big, marker;
             for (const PatternRect& pr : rects) {
                 const D3D12_RECT r{pr.r.left, pr.r.top, pr.r.right, pr.r.bottom};
@@ -97,7 +102,8 @@ public:
 
     void Release() override {
         book_.Clear();
-        anchored_ = false;
+        // The wall keeps its place (Ensure releases on a new size or format; a new session makes a new
+        // source, placed afresh).
         for (auto& s : tex_)
             for (auto& t : s) t.Reset();
         heap_.Reset();
@@ -106,6 +112,38 @@ public:
     }
 
 private:
+    // The wall's place for this frame, from the head between the eyes. False: not placed yet.
+    bool FollowWall(const EyeFrameRequest& req) {
+        const Pose mid = MidPose(req.eye[0].pose, req.eye[1].pose);
+        const panel::Head head = panel::HeadFromPose(mid.p.x, mid.p.y, mid.p.z, mid.q.x, mid.q.y, mid.q.z, mid.q.w);
+        const float dt = (wallTime_ && req.displayTime > wallTime_)
+                             ? static_cast<float>(static_cast<double>(req.displayTime - wallTime_) * 1e-9)
+                             : 0.0f;
+        wallTime_ = req.displayTime;
+        panel::PanelFollow& f = wall_.follow;
+        f.distanceM = kWallDistanceM;
+        f.pinned = fixed_;
+        wall_.widthM = wall_.heightM = (kWallDots - 1) * kWallSpacingM;
+        const panel::Event e = wall_.Update(head, dt);
+        if (e == panel::Event::Placed) {
+            Log("xr stereo: test pattern: the wall of dots is 2 m ahead of the head (at %.2f %.2f %.2f, yaw %.0f deg)%s",
+                static_cast<double>(f.ox), static_cast<double>(f.oy), static_cast<double>(f.oz),
+                static_cast<double>(f.yaw / panel::kDeg), fixed_ ? "; it stays there (rubiconvr_screen_fixed.txt)" : "");
+        } else if ((e == panel::Event::GlideStart || e == panel::Event::GlideEnd) &&
+                   glideLog_.Allow(static_cast<double>(req.displayTime) * 1e-9)) {
+            const int held = glideLog_.TakeHeld();
+            if (e == panel::Event::GlideStart) {
+                Log("xr stereo: test pattern: the head turned %.0f deg away from the wall: it glides round in front "
+                    "(%d line(s) held)", static_cast<double>(f.glideFromDeg), held);
+            } else {
+                Log("xr stereo: test pattern: the wall is in front again: %.0f deg in %.2f s, %.1f deg off (glide %d; "
+                    "%d line(s) held)", static_cast<double>(f.glideFromDeg), static_cast<double>(f.glideS),
+                    static_cast<double>(f.glideEndDeg), f.glidesDone, held);
+            }
+        }
+        return wall_.Placed();
+    }
+
     bool Ensure(ID3D12Device* device, uint32_t w, uint32_t h, int64_t format) {
         if (heap_ && w == width_ && h == height_ && format == format_) return true;
         if (failed_ && w == width_ && h == height_ && format == format_) return false;
@@ -164,13 +202,15 @@ private:
     uint32_t width_ = 0, height_ = 0;
     int64_t format_ = 0;
     bool failed_ = false;
-    bool anchored_ = false;
-    Pose anchor_;
+    bool fixed_ = false;
+    panel::FloatingPanel wall_;
+    int64_t wallTime_ = 0;  // the display time of the wall's last update (0: none yet)
+    panel::LogGate glideLog_;
     PairBook<kSlots> book_;
 };
 
 }  // namespace
 
-std::unique_ptr<EyeSource> MakeTestPatternSource() { return std::make_unique<TestPatternSource>(); }
+std::unique_ptr<EyeSource> MakeTestPatternSource(bool fixed) { return std::make_unique<TestPatternSource>(fixed); }
 
 }  // namespace rv::stereo

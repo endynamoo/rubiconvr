@@ -144,6 +144,8 @@ inline bool NeedNewSwapchain(uint32_t haveW, uint32_t haveH, int64_t haveGameFor
 // is seen from its +Z side). 2026-12-21: the first M1 launch put the screen 2.5 m ahead of the LOCAL
 // space's origin, which faces where the headset looked when the session began: behind the owner,
 // who started the game facing the desk. `qx..qw` is the head's orientation (OpenXR's x, y, z, w).
+// Since 2026-12-21 the screen is a floating panel (xr/PanelFollow.h) whose snap is this placement
+// (panel_follow_selftest checks they agree); this stays as the reference.
 struct Placement {
     float px = 0, py = 0, pz = 0;     // position
     float qx = 0, qy = 0, qz = 0, qw = 1;  // orientation: a yaw about +Y only

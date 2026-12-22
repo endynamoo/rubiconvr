@@ -22,6 +22,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- ✅ **Screens follow you:** turn away from the screen and after half a second it glides smoothly round in
+  front of you, keeping its distance; recentring snaps it; one shared piece of code for every floating
+  panel, menus and cutscene screens next (#26).
 - ✅ **The game's camera found, live:** a read-only probe of the GPU's passes and the camera data showed the
   game camera (position, facing, FOV, 16:9 aspect) updating every frame in the title, the garage and
   missions, ready for a per-eye camera; the render thread does about 90 % of the GPU work (#25).
