@@ -60,6 +60,8 @@ learned of a weapon). `slide off` in `rubiconvr_reload.txt`: the part is lifted 
 | Home | 70 ms, faster and faster: a quarter of a swing | A spring's own motion. It takes as long from half the way. 70 ms is 5 frames at 72 Hz; the real 20 to 45 would be 2 or 3 |
 | Bounce | one, 6 % of the way, 50 ms | Real ones do; a second is not seen |
 | Loaded | as it hits home | With the sound of it, not after the bounce |
+| Heard | at the stop: its last teeth and a stop. Home: a double clack 28 and 82 ms after it lands, so the second is the bounce | Recorded steel ([RELOAD.md](RELOAD.md#the-recorded-sounds)). Only the slam is louder |
+| Felt | six ticks on the way back, each harder; a hard one at the stop; home, two at full strength in both hands | Each where its sound is. The hand has let go, but it still holds the controller |
 | Led home by the hand | counts too | Wrong on a real gun, no reason to punish it |
 | Not far enough | home by itself, nothing happens | It can be tried again at once |
 | Nobody comes | after `parts_wait` the part goes back in 90 ms and snaps home by itself: loaded | What is heard is seen |

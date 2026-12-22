@@ -50,7 +50,7 @@ public:
         else if (volume_ <= 0) Log("reload sound: SILENT (`sound off`): only the game's own sounds are heard");
         else if (w.made) Log("reload sound: the set made by the mod (`sound made`), volume %.2f", volume_);
         else Log("reload sound: the recorded set, volume %.2f%s%s", volume_, w.seen ? "" : " (no `sound` word in the file: the default)",
-                 w.part ? "" : "; a part shut is left to the game (`sound_part off`)");
+                 w.part ? "" : "; a part shut, or the rack home, is left to the game (`sound_part off`)");
     }
     bool On() const override { return volume_ > 0; }
     bool Audible() const override { return volume_ > 0; }
@@ -99,14 +99,16 @@ public:
                 continue;
             }
             if (word_.made) {
-                mixer_.Play(sound_[static_cast<int>(a.event)][static_cast<int>(a.weight)][takes_.Next(a.event)], a.event, a.side, takes_.Rate());
+                const Event e = MadeAs(a.event, a.by);
+                mixer_.Play(sound_[static_cast<int>(e)][static_cast<int>(a.weight)][takes_.Next(e)], e, a.side, takes_.Rate());
                 continue;
             }
             // One without a recording still ends the magnet's.
             static const sound::Pcm kNothing;
             const sound::Pack& pack = sound::Recorded();
-            const sound::Clip clip = ClipOf(a.event, a.part);
-            const bool heard = pack.Has(clip) && (word_.part || clip != sound::Clip::Shut);
+            sound::Clip clip = ClipOf(a.event, a.by);
+            if (!pack.Has(clip)) clip = InPlaceOf(clip);
+            const bool heard = pack.Has(clip) && (word_.part || !Shuts(clip));
             mixer_.Play(heard ? pack.pcm[static_cast<int>(clip)][clips_.Next(clip, pack.takes[static_cast<int>(clip)])] : kNothing, a.event, a.side, clips_.Rate());
         }
         return mixer_.Busy();
@@ -161,7 +163,7 @@ void Play(const Sensed& s) {
         for (int hand = 0; hand < 2; ++hand) sound::HoldHand(hand, static_cast<uint32_t>(ms));
     }
     if (!g_on.load(std::memory_order_acquire)) return;
-    g_ring.Post({s.heard, s.side, s.weight, static_cast<uint32_t>(GetTickCount64()) & kAskMs, s.part});
+    g_ring.Post({s.heard, s.side, s.weight, static_cast<uint32_t>(GetTickCount64()) & kAskMs, s.by});
     sound::Kick();
 }
 

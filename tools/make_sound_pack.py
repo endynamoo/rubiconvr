@@ -4,7 +4,7 @@
     python -I tools/make_sound_pack.py <folder with the wavs> <where to>/rubiconvr_sounds.pak
 
 The folder: 48 kHz PCM wavs, 16 or 24 bit, mono or stereo, named after their moment (empty, take, magnet, home, slam, shut, stow,
-draw), more takes numbered from 2: home.wav, home_2.wav. Whatever stands before the name and an underscore is ignored: C_home_2.wav.
+draw, rackback, rackhome), more takes numbered from 2: home.wav, home_2.wav. Whatever stands before the name and an underscore is ignored: C_home_2.wav.
 
 The sounds are made from the Sonniss GDC bundle (THIRD_PARTY_NOTICES.md). Its licence lets them go out inside the mod's release. It
 does not let them be handed on as files, and a public repository does that: NEITHER THE WAVS NOR THE PACK EVER GO INTO THE REPOSITORY. *.pak is ignored by
@@ -23,7 +23,7 @@ import wave
 import zlib
 
 RATE = 48000
-CLIPS = ("empty", "take", "magnet", "home", "slam", "shut", "stow", "draw")  # the order is the file's: new ones at the end
+CLIPS = ("empty", "take", "magnet", "home", "slam", "shut", "stow", "draw", "rackback", "rackhome")  # the order is the file's: new ones at the end
 MOST_TAKES = 4
 MOST_SECONDS = 2.0
 
@@ -32,7 +32,8 @@ MOST_SECONDS = 2.0
 # lower down), the game's own cover springing open -34, its closing clunks -41, the boosters -49 and never over -44. So a
 # slam has the edge of a shot without its body, the click of an empty gun is 15 dB clear of the boosters, and none of it reaches
 # a shot's loudness.
-LOUD = {"empty": -29.0, "take": -32.0, "magnet": -33.0, "home": -29.0, "slam": -27.0, "shut": -28.5, "stow": -30.0, "draw": -31.0}
+LOUD = {"empty": -29.0, "take": -32.0, "magnet": -33.0, "home": -29.0, "slam": -27.0, "shut": -28.5, "stow": -30.0, "draw": -31.0,
+        "rackback": -30.0, "rackhome": -27.5}
 WORD = 0.5  # src/sound/Pack.h kPackVolume
 EARS = 10 ** (-2.3 / 20)  # a hand 50 cm ahead, the mean of both ears (src/sound/Place.h HearAt; run 71 measured the same)
 
@@ -141,7 +142,7 @@ def build(folder):
             level = 1.0
         data = struct.pack(f"<{len(x)}h", *(max(-32768, min(32767, round(v * 32767))) for v in x))
         sounds.append((clip, take, len(x), level, data))
-        print(f"  {CLIPS[clip]:7s}{take + 1}  {1000 * len(x) / RATE:4.0f} ms  level {level:.3f}  blows at " + ", ".join(f"{ms} ({db})" for ms, db in blows(x)))
+        print(f"  {CLIPS[clip]:9s}{take + 1}  {1000 * len(x) / RATE:4.0f} ms  level {level:.3f}  blows at " + ", ".join(f"{ms} ({db})" for ms, db in blows(x)))
     at = 32 + 32 * len(sounds)
     table = samples = b""
     for clip, take, n, level, data in sounds:

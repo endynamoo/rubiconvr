@@ -1,8 +1,8 @@
 #pragma once
 // Manual reloads: what the hands feel at each event (docs/RELOAD.md "Sound and feel"), and how heavy a weapon's
 // magazine is, for its sound and its feel alike. Played by reload/Reload.cpp through xr/XrInput.h Vibrate, one
-// PatternPlayer a hand. The weapon's own moving parts (docs/RELOAD-PARTS.md): PartPull while one is pushed, PartReminder
-// while one waits. Pure: reload_sound_selftest, reload_flow_selftest.
+// PatternPlayer a hand. The weapon's own moving parts (docs/RELOAD-PARTS.md): PartPull while one is pushed, PartTeeth while
+// the rack is pulled, PartReminder while one waits. Pure: reload_sound_selftest, reload_flow_selftest.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -71,13 +71,19 @@ inline Event HeardAs(const Flow& f) {
             if (quick && !f.byHand) return Event::None;
             return more ? Event::Halfway : f.perfect ? Event::PerfectEnd : Event::PartShut;
         case Event::DryFire: return f.part >= 0 ? Event::StillOpen : Event::DryFire;
-        case Event::PartUp: return f.byHand ? Event::Grabbed : Event::PartUp;  // a slide all the way back: catches of metal, for now
         default: return f.event;
     }
 }
 
 // The events a weapon's own parts bring (Flow::event): `parts_haptics` is for these.
 inline constexpr bool OfParts(Event e) { return e == Event::PartUp || e == Event::PartTouched || e == Event::PartShut; }
+
+// What did it: the same event is another sound from a part that is pressed and from a rack that is pulled back and let go (PartKind::Pull;
+// its PartUp is the end of the pull, its PartShut is home).
+enum class By : uint8_t { Else, Part, Rack };
+
+// The made set (`sound made`) has no rack of its own: the end of its pull is the catches of a magazine taken.
+inline constexpr Event MadeAs(Event heard, By by) { return heard == Event::PartUp && by == By::Rack ? Event::Grabbed : heard; }
 
 // ---- The patterns ------------------------------------------------------------------------------------------------
 
@@ -155,6 +161,17 @@ inline constexpr Pulse kRecEndWeapon[] = {{0, 50, 1.00f, 60}, {90, 100, 1.00f, 4
 // A part shut with more still up: the main blow, no ring after it.
 inline constexpr Pulse kRecNextHand[] = {{0, 22, 0.50f, 0}, {90, 40, 0.80f, 55}};
 inline constexpr Pulse kRecNextWeapon[] = {{0, 22, 0.45f, 0}, {90, 44, 0.80f, 50}};
+// The rack at the end of its pull: its last teeth and the stop, in the hand that has it.
+inline constexpr Pulse kRecBackHand[] = {{0, 10, 0.35f, 0}, {12, 10, 0.40f, 0}, {40, 30, 0.90f, 0}, {106, 14, 0.35f, 0}, {142, 12, 0.25f, 0}};
+inline constexpr Pulse kRecBackWeapon[] = {{40, 24, 0.50f, 0}, {106, 12, 0.20f, 0}};
+// ... let go, it slams home: the spring, two hard kicks in both hands, the rattle.
+inline constexpr Pulse kRecRackHand[] = {{0, 24, 0.35f, 90}, {28, 50, 1.00f, 50}, {82, 50, 1.00f, 55}, {136, 30, 0.45f, 0}, {178, 50, 0.30f, 70}};
+inline constexpr Pulse kRecRackWeapon[] = {{28, 52, 1.00f, 50}, {82, 52, 1.00f, 50}, {136, 38, 0.48f, 0}, {178, 50, 0.35f, 70}, {232, 60, 0.20f, 65}};
+// ... after a slam: the second kick runs on.
+inline constexpr Pulse kRecRackEndHand[] = {{0, 24, 0.35f, 90}, {28, 52, 1.00f, 50}, {82, 90, 1.00f, 45}, {178, 70, 0.45f, 70}, {254, 100, 0.28f, 65}};
+inline constexpr Pulse kRecRackEndWeapon[] = {{28, 52, 1.00f, 50}, {82, 90, 1.00f, 45}, {178, 70, 0.48f, 70}, {254, 110, 0.30f, 65}};
+// ... with another part still to do: the kicks alone, softer.
+inline constexpr Pulse kRecRackNext[] = {{28, 40, 0.75f, 0}, {82, 36, 0.70f, 0}};
 // The click alone, and a tap in the hand that has to shut the part.
 inline constexpr Pulse kRecOpenHand[] = {{0, 18, 0.50f, 0}};
 template <int N>
@@ -189,19 +206,28 @@ inline Feel FeelOf(Event e) {
         default: return {};
     }
 }
-// ... with the recorded sounds. `part`: a part of the weapon did it. An event without a recording is silent, and felt as ever.
-inline Feel RecordedFeelOf(Event e, bool part) {
+// ... with the recorded sounds. An event without a recording is silent, and felt as ever.
+inline Feel RecordedFeelOf(Event e, By by) {
     using namespace feel;
+    const bool rack = by == By::Rack;
     switch (e) {
         case Event::Grabbed: return {Rec(kRecTake), {}};
         case Event::MagnetOn: return {Rec(kRecMagnet), Rec(kRecMagnetWeapon)};
         case Event::Seated: return {Rec(kRecHomeHand), Rec(kRecHomeWeapon)};
         case Event::Perfect: return {Rec(kRecSlamHand), Rec(kRecSlamWeapon)};
         case Event::DryFire: return {{}, Rec(kDry)};
-        case Event::PartShut: return {Rec(kRecShutHand), Rec(kRecShutWeapon)};
-        case Event::PerfectEnd: return {Rec(kRecEndHand), Rec(kRecEndWeapon)};
+        case Event::PartUp:
+            if (rack) return {Rec(kRecBackHand), Rec(kRecBackWeapon)};
+            return FeelOf(e);
+        case Event::PartShut:
+            if (rack) return {Rec(kRecRackHand), Rec(kRecRackWeapon)};
+            return {Rec(kRecShutHand), Rec(kRecShutWeapon)};
+        case Event::PerfectEnd:
+            if (rack) return {Rec(kRecRackEndHand), Rec(kRecRackEndWeapon)};
+            return {Rec(kRecEndHand), Rec(kRecEndWeapon)};
         case Event::Halfway:
-            if (part) return {Rec(kRecNextHand), Rec(kRecNextWeapon)};
+            if (rack) return {Rec(kRecRackNext), Rec(kRecRackNext)};
+            if (by == By::Part) return {Rec(kRecNextHand), Rec(kRecNextWeapon)};
             return {Rec(kRecHalfHand), Rec(kRecHalfWeapon)};
         case Event::HalfwaySlam: return {Rec(kRecHalfSlamHand), Rec(kRecHalfSlamWeapon)};
         case Event::StillOpen: return {Rec(kRecOpenHand), Rec(kDry)};
@@ -287,18 +313,18 @@ struct Sensed {
     Weight weight = Weight::Medium;
     Feel feel;
     bool ends = false;  // it stops what still ran in either hand
-    bool part = false;  // a part of the weapon did it (OfParts)
+    By by = By::Else;   // what did it
 };
 
-// `a`: Flow::eventWeapon's. `tap`: the part Flow::part is one too short to push (PartStep::tap). `recorded`: the vibrations go with
-// the recorded sounds, else with the made set.
-inline Sensed SensedOf(const Flow& f, const Ammo& a, bool tap = false, bool recorded = false) {
+// `a`: Flow::eventWeapon's. `tap`: the part Flow::part is one too short to push (PartStep::tap). `rack`: it is one that is pulled. `recorded`:
+// the vibrations go with the recorded sounds, else with the made set.
+inline Sensed SensedOf(const Flow& f, const Ammo& a, bool tap = false, bool recorded = false, bool rack = false) {
     Sensed s;
     s.heard = HeardAs(f);
     s.side = SideOf(f);
-    s.part = OfParts(f.event);
-    s.weight = s.part ? WeightOfPart(a, tap) : WeightOf(a);
-    s.feel = recorded ? RecordedFeelOf(s.heard, s.part) : FeelOf(s.heard);
+    s.by = !OfParts(f.event) ? By::Else : rack ? By::Rack : By::Part;
+    s.weight = s.by != By::Else ? WeightOfPart(a, tap) : WeightOf(a);
+    s.feel = recorded ? RecordedFeelOf(s.heard, s.by) : FeelOf(MadeAs(s.heard, s.by));
     if (f.event == Event::PartShut && !f.byHand) s.feel.magazine = {};  // it went by itself: no hand is on it
     s.ends = f.event == Event::MagnetOff || f.event == Event::Seated || f.event == Event::Dropped ||
              (f.event == Event::PartShut && s.heard != Event::None);
@@ -351,6 +377,40 @@ private:
     bool works_ = false;
     float mark_ = 0;
     double movedAt_ = 0, givenAt_ = -1e9;
+};
+
+// The rack under a hand is a ratchet: a short tick for each tooth it crosses, harder towards the end of the pull, softer on a hand that takes
+// it home again. Held still it gives nothing.
+class PartTeeth {
+public:
+    static constexpr int kTeeth = 6;
+    static constexpr float kTooth = 0.14f;  // of the part's own way, so they come slowly as the latch gives; after the last there is the stop
+    static constexpr float kPlay = 0.04f;   // a hand that trembles on a tooth does not rattle
+    static constexpr float kLeast = 0.28f, kMost = 0.55f, kHomeward = 0.6f;
+    static constexpr float kMs = 12;
+
+    static float Level(int tooth) { return kLeast + (kMost - kLeast) * static_cast<float>(tooth) / kTeeth; }
+    // Once a step, also while another pattern has the hand. `works`: this hand has the rack; `open`: 0 at home, 1 all the way
+    // back. True: the tick to give now (times `parts_haptics`).
+    bool Next(bool works, float open, Weight w, Pulse* out) {
+        if (!works || !std::isfinite(open)) {
+            works_ = false;
+            return false;
+        }
+        const float o = std::clamp(open, 0.0f, 1.0f);
+        const int over = std::min(static_cast<int>(o / kTooth), kTeeth), under = std::min(static_cast<int>((o + kPlay) / kTooth), kTeeth);
+        const int was = works_ ? at_ : over;  // taken on its way: from where it is
+        works_ = true;
+        at_ = std::max(std::min(was, under), over);
+        if (at_ == was) return false;
+        const float level = at_ > was ? Level(at_) : Level(at_) * kHomeward;
+        *out = {0, kMs, std::min(1.0f, level * Strength(w)), 0};
+        return true;
+    }
+
+private:
+    bool works_ = false;
+    int at_ = 0;
 };
 
 // The magazine is in, a part is up, and nobody shuts it: a double tick in the gun's hand (`hint`), soon at first, then

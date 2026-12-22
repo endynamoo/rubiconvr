@@ -219,8 +219,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **B dodges:** in play B is the quick boost, a burst the way your left stick points, and X switches the boost on and off. In menus B still
   goes back (#?).
 - 🧪 **Manual reloads: rack it:** the part on top of the rifle stays on the gun. With the magazine in it glows: grip it, pull it back, let go, and it
-  snaps home, loaded. Taking hold is forgiving, and a grip near it is never your shoulder weapon's. `slide off` in `rubiconvr_reload.txt` brings
-  the raised cover back (#?).
+  snaps home, loaded. You feel its teeth as you pull, hear it stop, and it slams shut with a double clack of real steel, felt in both hands. Taking
+  hold is forgiving, and a grip near it is never your shoulder weapon's. `slide off` in `rubiconvr_reload.txt` brings the raised cover back (#?).
 - 🧪 **Manual reloads: the grip does it all:** no thumb rest any more. A grip takes a magazine at your hip when a gun is empty, loads the gun you hold over
   one, and pulls the rack; everywhere else it fires your shoulder weapon. `take thumb` for the old way (#?).
 - 🧪 **Manual reloads: real metal (untested in the headset):** recorded clicks and clunks, layered from real things made of steel, beside the game's own
