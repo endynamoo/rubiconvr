@@ -22,6 +22,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 📐 **A physical world for the hands:** research and design for hands and forearms that rest on walls,
+  rocks, other ACs and the ground instead of going through: the game's own Havok physics world asked from
+  the game thread, the depth buffer and the ground under the feet as the fallback, Genkō's hand contact
+  scaled to the AC's hand, and one collision layer for hands, weapons and melee (#?).
 - 📐 **Hands in the plan:** if the AC's hands have fingers, they get Genkō's finger and hand contact (fingers
   bend round what they touch and stop at surfaces); the body probe checks for finger bones first (#30).
 - ✅ **Screens follow you:** turn away from the screen and after half a second it glides smoothly round in
