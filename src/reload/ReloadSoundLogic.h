@@ -142,7 +142,7 @@ public:
 
 // What a new event cuts short: the magnet's hum, once it let go or the magazine is in.
 inline bool Ends(Event next, Event playing) {
-    return playing == Event::MagnetOn && (next == Event::MagnetOff || next == Event::Seated || next == Event::Dropped);
+    return playing == Event::MagnetOn && (next == Event::MagnetOff || next == Event::Seated || next == Event::Perfect || next == Event::Dropped);
 }
 
 // Quiet passages as they are, loud ones bent under 1.

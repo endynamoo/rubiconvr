@@ -10,7 +10,8 @@
 //   the unit's row (+0x18): the weapon's parameters, shared by everyone who carries it: never written
 //
 // Only these can be written, and only in the two ARM slots: the reload's seconds, the rounds in the magazine, the
-// rounds put aside, and the three fields of an overheated weapon. A namespace of its own: the hand aim's views (AimObjects.h) know the same slots.
+// rounds put aside, the reserve (only together with the magazine, and never so that there are more rounds in all), and the
+// three fields of an overheated weapon. A namespace of its own: the hand aim's views (AimObjects.h) know the same slots.
 // Pure: weapon_ammo_selftest.
 
 #include <cmath>
@@ -214,7 +215,7 @@ public:
         return r;
     }
 
-    // The three writes, each only in an arm's slot and within its range.
+    // The writes, each only in an arm's slot and within its range.
     bool SetElapsed(int slot, int unit, float seconds) const {
         return seconds >= 0 && seconds <= kMostReload + 1 && SetArm(slot, unit, at::kReloadElapsed, seconds);
     }
@@ -223,6 +224,21 @@ public:
     }
     bool SetAside(int slot, int unit, int rounds) const {
         return rounds >= 0 && rounds <= kMostRounds && SetArm(slot, unit, at::kAside, rounds);
+    }
+    // Rounds moved between the reserve and the magazine, both in one step and only over the very pair that was read: a shot
+    // of the game's in between is never undone, and no round is there twice. False: refused, or the game was quicker.
+    bool MoveRounds(int slot, int unit, int wasRounds, int wasReserve, int rounds, int reserve) const {
+        static_assert(at::kReserve == at::kRounds + 4);
+        if (slot < 0 || slot >= kArmSlots || unit < 0 || unit >= at::kUnits || wasRounds < 0 || wasReserve < -1) return false;
+        if (rounds < 0 || rounds > kMostRounds) return false;
+        // Out of a reserve without end (-1) come rounds without a count; out of any other, exactly as many as it loses.
+        if (wasReserve < 0 ? reserve != wasReserve : reserve < 0 || rounds + reserve != wasRounds + wasReserve) return false;
+        if (!Valid()) return false;
+        auto both = [](int a, int b) { return static_cast<uint64_t>(static_cast<uint32_t>(a)) | static_cast<uint64_t>(static_cast<uint32_t>(b)) << 32; };
+        const uint64_t was = both(wasRounds, wasReserve);
+        const uint64_t at = obj_ + SlotAt(slot) + at::kUnit + static_cast<uint32_t>(unit) * at::kUnitSize + at::kRounds;
+        uint64_t seen = 0;
+        return m_->Swap64(static_cast<uintptr_t>(at), was, both(rounds, reserve), &seen) && seen == was;
     }
 
     // What the game's own attack leaves in a weapon that heats: full heat, `wait` seconds until it cools, and the mark

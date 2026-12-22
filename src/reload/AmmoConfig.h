@@ -7,6 +7,9 @@
 //   hold off
 //   hold test N           no hands needed: each magazine is taken as put in N seconds after the reload began (1..60)
 //   hold test N early     and a reload starts 1.5 s after the last shot out of a part-used magazine
+//   hold test N perfect   and each counts as slammed in: with `perfect on`, its extra rounds (both words may follow N)
+//   perfect on            a perfect reload's extra rounds are written into the game, out of the reserve (off by default,
+//                         and only with `hold on`): 35 of 30
 //   time now | game       a seated magazine is ready at once (default), or after what the game's reload has left
 //   off                   everything of the reload
 // The probe has its own file, rubiconvr_reload_probe.txt: there, it is on.
@@ -27,6 +30,8 @@ struct Config {
     bool gameTime = false;
     float testSec = 0;       // 0: the hands' flow decides
     bool testEarly = false;
+    bool testPerfect = false;
+    bool perfect = false;    // the bonus rounds of a perfect reload go into the game
     bool sim = false;        // the hands' word: they play with made-up magazines, so the game's own are left alone
     bool Holds() const { return !sim && (hold[0] || hold[1]); }
 };
@@ -67,12 +72,18 @@ inline ConfigParse ParseConfig(const std::string& text) {
         } else if (w[0] == "hold" && arg == "test") {
             char* end = nullptr;
             const float v = w.size() >= 3 ? std::strtof(w[2].c_str(), &end) : 0;
-            const bool early = w.size() == 4 && w[3] == "early";
-            if (!end || *end || !(v >= 1 && v <= 60) || (w.size() > 3 && !early)) {
-                error("hold test takes seconds from 1 to 60, and early");
+            bool early = false, perfect = false, known = true;
+            for (size_t i = 3; i < w.size(); ++i) {
+                if (w[i] == "early") early = true;
+                else if (w[i] == "perfect") perfect = true;
+                else known = false;
+            }
+            if (!end || *end || !(v >= 1 && v <= 60) || !known) {
+                error("hold test takes seconds from 1 to 60, then early and perfect");
             } else {
                 c.testSec = v;
                 c.testEarly = early;
+                c.testPerfect = perfect;
             }
         } else if (w[0] == "hold" && w.size() == 3 && arg.find_first_not_of("+-.0123456789") == std::string::npos) {
             continue;  // `hold <up> <ahead>`: the hands' word, where the magazine sits in the fist
@@ -81,6 +92,9 @@ inline ConfigParse ParseConfig(const std::string& text) {
             else if (w.size() == 2 && arg == "left") c.hold[0] = true, c.hold[1] = false;
             else if (w.size() == 2 && arg == "right") c.hold[0] = false, c.hold[1] = true;
             else error("hold takes on, left, right, off or test N");
+        } else if (w[0] == "perfect") {
+            if (w.size() == 1 || (w.size() == 2 && (arg == "on" || arg == "off"))) c.perfect = arg != "off";
+            else error("perfect takes on or off");
         } else if (w[0] == "time") {
             if (w.size() == 2 && (arg == "now" || arg == "game")) c.gameTime = arg == "game";
             else error("time takes now or game");
@@ -92,10 +106,11 @@ inline ConfigParse ParseConfig(const std::string& text) {
         return r;
     }
     r.notes = std::string("hold ") + (c.hold[0] && c.hold[1] ? "both arms" : c.hold[0] ? "the left arm" : "the right arm") +
-              (c.gameTime ? ", then the game's time" : ", then ready at once");
+              (c.gameTime ? ", then the game's time" : ", then ready at once") +
+              (c.perfect ? "; a perfect reload's extra rounds are WRITTEN (perfect on)" : "; a perfect reload brings no extra rounds (perfect off)");
     if (c.testSec > 0)
         r.notes += ", TEST: seated by itself after " + std::to_string(static_cast<int>(c.testSec + 0.5f)) + " s" +
-                   (c.testEarly ? ", started early too" : "");
+                   (c.testEarly ? ", started early too" : "") + (c.testPerfect ? ", each one perfect" : "");
     return r;
 }
 

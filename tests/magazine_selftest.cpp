@@ -333,6 +333,28 @@ BodyIn BodyAt(uint64_t frame, V3 pos, float yaw = 0) {
     return b;
 }
 
+// The quick reload: the magazine goes into the weapon of the hand that has it, and with that gun, not the other.
+void OwnGun() {
+    const PictureConfig c;
+    Scene s;
+    DrawItem it[kMostItems];
+    Scene::Seen seen;
+    Place well;
+    for (uint64_t f = 100; f < 110; ++f) s.Step(BodyAt(f, {10, 0, 0}), c);
+    s.WellOf(Arm::Left, rv::body::FromQs({{10, 0, 0}, Quat{}, {1, 1, 1}}), &well);
+    BodyIn b = BodyAt(110, {10, 0, 0});
+    b.haveFlow = true;
+    b.flow.stage = Stage::Seating;
+    b.flow.hand = Arm::Left;
+    b.flow.own = true;
+    b.flow.magazine = well;
+    b.flow.magazine.pos = well.pos - well.z * 0.4f;
+    b.weapon[0].t = b.weapon[0].t + V3{0, 0.5f, 0};
+    s.Step(b, c);
+    const int n = s.Items(110, c, Xf{}, 0, it, kMostItems, &seen);
+    Check(n == 1 && Near(it[0].at.pos, well.pos - well.z * 0.4f + V3{0, 0.5f, 0}, 0.01f), "the quick reload: up into the gun that is at the hip");
+}
+
 void Frames() {
     PictureConfig c;
     Scene s;
@@ -553,6 +575,7 @@ int main() {
     Moves();
     Eyes();
     Depths();
+    OwnGun();
     Frames();
     Bones();
     std::printf(bridgetest::g_failures ? "%d FAILED\n" : "all passed\n", bridgetest::g_failures);

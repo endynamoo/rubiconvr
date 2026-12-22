@@ -42,9 +42,11 @@
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "blade/BladeDraw.h"
+#include "slash/SwordSlash.h"
 #include "carry/Carry.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "effect/SwordEffect.h"
 #include "input/PadSnapshot.h"
 #include "reload/MagazineView.h"
 #include "reload/Reload.h"
@@ -53,6 +55,15 @@
 #include "xr/StereoPose.h"
 #include "xr/XrInput.h"
 #include "xr/XrStereo.h"
+
+// The holsters' picture (docs/HOLSTERS.md).
+#include "carry/CarryPose.h"
+#if __has_include("carry/Carry.h")  // the hands' part of the holsters says where the weapons are; without it only `show` does
+#include "carry/Carry.h"
+#define RV_CARRY_HANDS 1
+#else
+#define RV_CARRY_HANDS 0
+#endif
 
 namespace rv::vrik {
 namespace {
@@ -97,6 +108,10 @@ BodySolver g_solver;
 ArmOffsets g_offsets;           // the arms as long as the game has them, whatever we made of them
 GamePose g_pose, g_look;         // the newest whole pose of the game's; the look being judged
 std::vector<Qs> g_posed;
+carry::PoseConfig g_carryCfg;      // the picture's words in rubiconvr_holsters.txt
+carry::HipRig g_hips;
+carry::CarryPoser g_carry;         // the weapons at the hips and on their way (docs/HOLSTERS.md)
+double g_carryPlay = -1e9;         // when the head camera was last at the AC's eyes
 Solution g_answer;               // what is kept and written; bones 0: nothing
 stereo::SeqBox<Solution> g_published;
 uint64_t g_solvedFrame = ~0ull;  // the frame of the last solve from a whole look
@@ -146,6 +161,9 @@ struct Stats {
     uint32_t torn = 0, kept = 0;           // looks that were not a whole pose; answers kept because a new one was no good
     const char* tornWhy = "";
     int tornBone = -1;
+    const char* keptWhy = "";
+    int keptBone = -1;
+    V3 keptScale{1, 1, 1};
     uint32_t ownLength = 0;                // looks with our longer arm left in them, given the game's lengths back
     SolveReport body;                      // the last solve's
     float spinDeg = 0, spinRate = 0;       // the second's largest turn of one bone between two solves
@@ -173,8 +191,8 @@ int64_t Qpc() {
     return q.QuadPart;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+bool ReadText(std::string* out, const wchar_t* file = kFile) {
+    HANDLE f = CreateFileW((g_dir + file).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
     char buf[4096];
@@ -217,6 +235,7 @@ void ForgetSolve() {
     g_solver.Reset();
     g_offsets.Reset();
     g_stats.body = SolveReport{};
+    g_carry.Reset();
     g_pose.ok = false;
     g_solvedFrame = ~0ull;
     Unpublish();
@@ -239,6 +258,8 @@ void RefreshLayout() {
     ForgetSolve();
     const body::Skeleton& k = g_layout.skeleton;
     g_rig = MakeBodyRig(k.bones, k.parents, k.reference);
+    g_hips = carry::MakeHipRig(k.bones, k.parents, g_rig);
+    carry::FindCarriers(k.bones, &g_carryCfg);
     g_watch.clear();
     g_sentinels.clear();
     if (g_rig.spine >= 0) g_sentinels.push_back(g_rig.spine);
@@ -247,6 +268,7 @@ void RefreshLayout() {
             g_watch.insert(g_watch.end(), g_rig.armTree[a.side].begin(), g_rig.armTree[a.side].end());
             g_sentinels.push_back(a.upper);
             g_sentinels.push_back(a.hand);
+            if (a.weapon >= 0) g_sentinels.push_back(a.weapon);
         }
     }
     g_testBone = -1;
@@ -387,6 +409,15 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     in.now = nowSec;
     in.pose = &g_pose;
     in.eyeForward = camwrite::AcEyeForward();
+    carry::Carry carried;
+#if RV_CARRY_HANDS
+    const bool said = carry::Latest(&carried);  // last frame's: this one's is made from the arms solved below
+    if (said) carried.tickMs = GetTickCount64();  // how old it may be is Latest's to say (a paused game's stands)
+#else
+    const bool said = false;
+#endif
+    g_carry.Update(g_carryCfg, said ? &carried : nullptr, GetTickCount64(), nowSec);
+    for (int side = 0; side < 2; ++side) in.empty[side] = g_carry.Empty(side);
     uint32_t refGen = 0;
     float refYaw = 0;
     stereo::HeadSnapshot head;
@@ -479,8 +510,12 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
 }
 
 // The energy blade in the AC's hand (blade/Blade.h): the arms as just solved. `posed`: g_answer is this frame's.
+inline constexpr uint64_t kAnswerMs = 500;  // an answer older than this is nobody's: no camera write came since
+
+bool HaveAnswer() { return g_answer.bones > 0 && GetTickCount64() - g_answer.tickMs <= kAnswerMs; }
+
 void TellBlade(uint64_t frame, double now, bool posed) {
-    if (!blade::Wanted()) return;
+    if (!blade::Wanted() && !effect::Wanted()) return;
     blade::ArmsNow a;
     a.now = now;
     a.frame = frame;
@@ -503,7 +538,8 @@ void TellBlade(uint64_t frame, double now, bool posed) {
     a.flipX = g_cfg.flipX;
     a.refGen = g_aimFrame.refGen;
     a.hands = g_aimFrame.haveHands ? &g_aimFrame.hands : nullptr;
-    blade::AfterArms(a);
+    if (blade::Wanted()) blade::AfterArms(a);
+    effect::AfterArms(a);  // the game's own sword (effect/SwordEffect.h; off: one load)
 }
 
 // Once per game frame, at the camera write (again for the same frame only after a torn look): the arrays as just
@@ -538,6 +574,7 @@ void SolveFrame(uint64_t frame) {
     bool posed;
     if (g_cfg.test) {
         posed = now - g_pose.at <= kHoldSeconds && TestPose(&g_posed);
+        g_carry.Reset();
     } else {
         SolveReport& r = g_stats.body;
         posed = g_solver.Step(g_rig, g_cfg, Inputs(frame, now), &g_posed, &r);
@@ -550,6 +587,14 @@ void SolveFrame(uint64_t frame) {
         }
         g_stats.slowed += static_cast<uint32_t>(r.slowed);
         if (!posed) g_stats.why = r.why;
+        // The weapons that are not in their hands, also while the arms are the game's (a controller lost), but only in play:
+        // in the garage, a scene or a menu they are the game's too, and back at the hip at once afterwards.
+        if (camwrite::AcEyesOn()) g_carryPlay = now;
+        if (now - g_carryPlay > kHoldSeconds) g_carry.Reset();
+        else if (g_carry.Busy() && now - g_pose.at <= kHoldSeconds) {
+            if (!posed) g_posed = g_pose.model;
+            posed |= g_carry.Apply(g_hips, g_rig, g_carryCfg, g_cfg, g_pose.model, &g_posed);
+        }
     }
     ++g_stats.solves;
     if (!posed) {
@@ -558,12 +603,19 @@ void SolveFrame(uint64_t frame) {
         return;
     }
     const char* why = "";
-    if (!MakeSolution(g_rig, g_pose, g_posed, frame, GetTickCount64(), &g_answer, &why)) {
+    int bone = -1;
+    if (!MakeSolution(g_rig, g_pose, g_posed, frame, GetTickCount64(), &g_answer, &why, &bone)) {
         ++g_stats.kept;
-        g_stats.why = why;
+        g_stats.why = g_stats.keptWhy = why;
+        g_stats.keptBone = bone;
+        if (bone >= 0 && bone < static_cast<int>(g_pose.model.size())) g_stats.keptScale = g_pose.model[bone].s;
+        // The arm stands as it was. The sword must hear of every frame all the same: its hold on the trigger runs out
+        // without it, and the game's own attack starts beside ours (run 66).
+        if (!g_cfg.test) TellBlade(frame, now, HaveAnswer());
         return;
     }
     g_answer.layout = g_layoutGen;
+    g_carry.Put(g_hips, g_rig, &g_answer);
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
     g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
     g_answer.placed = !g_cfg.test && g_aimFrame.place;
@@ -578,11 +630,8 @@ void SolveFrame(uint64_t frame) {
     const int blocks[blade::kArms][3] = {{g_rig.arm[0].upper, g_rig.arm[0].fore, g_rig.arm[0].wrist},
                                          {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
     blade::draw::AfterSolve(g_answer, blocks);
+    slash::AfterSolve(g_answer);  // where its cut is (docs/SWORD-SLASH.md)
 }
-
-inline constexpr uint64_t kAnswerMs = 500;  // an answer older than this is nobody's: no camera write came since
-
-bool HaveAnswer() { return g_answer.bones > 0 && GetTickCount64() - g_answer.tickMs <= kAnswerMs; }
 
 Space SpaceNow(const Buffers& b) { return b.local && g_localTrusted ? g_cfg.space : Space::Model; }
 
@@ -977,6 +1026,10 @@ void Second() {
                                 st.torn && st.tornBone >= 0 ? (" at " + BoneName(st.tornBone)).c_str() : "", st.torn ? ")" : "", st.kept,
                                 r.arm[0].fade, r.arm[1].fade, r.torsoFade, r.twistDeg, r.wantDeg, r.frontDeg, st.spinDeg,
                                 BoneName(st.spinBone).c_str(), st.spinRate, st.slowed, st.ownLength));
+            if (st.kept)
+                lines.push_back(Fmt("vrik: %u frame(s) kept the last answer, the arms stood still in them: %s, at %s (its scale %.4f %.4f %.4f)",
+                                    st.kept, st.keptWhy, st.keptBone >= 0 ? BoneName(st.keptBone).c_str() : "no bone", st.keptScale.x,
+                                    st.keptScale.y, st.keptScale.z));
             // At `pose` the camera's visit puts each new answer in, and the pose thread keeps it there.
             uint32_t w = st.writes[static_cast<int>(cfg.at)];
             if (cfg.at == Hook::Pose) w += st.writes[static_cast<int>(Hook::Camera)];
@@ -1005,6 +1058,7 @@ void Second() {
             lines.push_back(Fmt("vrik: put back: %u bone(s) got the game's values again; %u had already been rewritten by the game or "
                                 "were out of reach",
                                 st.restored, st.restoredGone));
+        if (cfg.arms && g_carryCfg.there) lines.push_back(g_carry.Text(g_hips));
         if (cfg.arms) {
             std::string s = "vrik: arms:";
             for (int side = 0; side < 2; ++side) {
@@ -1126,6 +1180,28 @@ void PollFile() {
     }
 }
 
+// The picture's words of the holsters (carry/CarryPoseConfig.h). The file without `arms on` does nothing here.
+void PollHolsters() {
+    static std::string last;
+    static bool had = false;
+    std::string text;
+    const bool has = ReadText(&text, carry::kPoseFile);
+    if (has == had && text == last) return;
+    had = has;
+    last = text;
+    carry::PoseConfigParse p;
+    if (has) p = carry::ParsePoseConfig(text);
+    AcquireSRWLockExclusive(&g_lock);
+    g_carryCfg = p.config;
+    carry::FindCarriers(g_layout.skeleton.bones, &g_carryCfg);
+    const bool arms = g_cfg.arms;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!has) Log("carry: %ls is gone: both weapons in their hands", carry::kPoseFile);
+    else
+        Log("carry: %ls, the picture's part: %s%s%s%s%s%s", carry::kPoseFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str(),
+            p.others.empty() ? "" : "; not the picture's words: ", p.others.c_str(), arms ? "" : "; NOTE: needs `arms on` in rubiconvr_vrik.txt");
+}
+
 DWORD WINAPI Thread(void*) {
     const exiting::ThreadScope scope("vrik");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -1144,6 +1220,7 @@ DWORD WINAPI Thread(void*) {
         if (now - lastPoll >= 250) {
             lastPoll = now;
             PollFile();
+            PollHolsters();
         }
         if (g_any.load(std::memory_order_acquire) && now - lastSecond >= 1000) {
             lastSecond = now;

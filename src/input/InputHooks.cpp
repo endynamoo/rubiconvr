@@ -30,6 +30,7 @@
 #include "input/StickFrame.h"
 #include "input/TriggerHold.h"
 #include "input/TurnInject.h"
+#include "push/PushPad.h"
 #include "render/HookTarget.h"
 #include "xr/XrInput.h"
 
@@ -166,12 +167,14 @@ bool VrPadForGame(XPad& out, uint32_t* changes = nullptr) {
     stickframe::HoldRight(&out, static_cast<uint32_t>(GetTickCount64()));
     triggerhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // reloads by hand: an empty weapon's trigger
     holsterhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // holsters: a grip at a hip, a stowed weapon's trigger
+    swordpush::pad::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // the sword's push, `way boost`: a quick boost at the enemy
     return true;
 }
 // Its buttons alone, for the calls that ask for one: a grip that is a holster's is not the shoulder weapon's.
 bool VrButtonsForGame(XPad& out) {
     if (!VrPad(out)) return false;
     holsterhold::Buttons(&out, static_cast<uint32_t>(GetTickCount64()));
+    swordpush::pad::Buttons(&out, static_cast<uint32_t>(GetTickCount64()));
     return true;
 }
 
@@ -271,7 +274,8 @@ DWORD OnGetState(int slot, DWORD user, XINPUT_STATE* state) {
             state->Gamepad.sThumbLX = padmap::ToShort(lx);
             state->Gamepad.sThumbLY = padmap::ToShort(ly);
         }
-        state->dwPacketNumber += turninject::Changes() + stickframe::Changes() + triggerhold::Changes() + holsterhold::Changes();
+        state->dwPacketNumber += turninject::Changes() + stickframe::Changes() + triggerhold::Changes() + holsterhold::Changes() +
+                                 swordpush::pad::Changes();
     }
     if (!padmap::IsNeutral(vr)) {
         Bump(kServedXInput);

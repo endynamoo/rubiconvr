@@ -50,4 +50,8 @@ const struct RvD3D12Slots rv_d3d12_slots = {
     RV_SLOT(ID3D12Device, CreateGraphicsPipelineState),
     RV_SLOT(ID3D12Device, CreateComputePipelineState),
     RV_SLOT(ID3D12Device2, CreatePipelineState),
+    RV_SLOT(ID3D12Device1, CreatePipelineLibrary),
+    RV_SLOT(ID3D12PipelineLibrary, LoadGraphicsPipeline),
+    RV_SLOT(ID3D12PipelineLibrary, LoadComputePipeline),
+    RV_SLOT(ID3D12PipelineLibrary1, LoadPipeline),
 };

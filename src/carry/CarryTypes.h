@@ -9,7 +9,8 @@
 //   the blade   (blade/)                is off while its weapon is not in a hand
 //
 // The grip at a hip stows or draws; anywhere else it fires the shoulder weapon as before. The thumbrest at a hip takes
-// a magazine (reload/). Without rubiconvr_holsters.txt nothing here runs, and both weapons are in their hands.
+// a magazine (reload/), and thumb and grip together do that too while a magazine is out (carry/CarryFlow.h). Without
+// rubiconvr_holsters.txt no weapon is ever stowed: both are in their hands.
 
 #include <cstdint>
 

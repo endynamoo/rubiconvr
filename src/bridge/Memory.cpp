@@ -26,6 +26,15 @@ bool SwapGuarded(volatile long* at, uint32_t was, uint32_t now, uint32_t* seen) 
     return true;
 }
 
+bool SwapGuarded64(volatile long long* at, uint64_t was, uint64_t now, uint64_t* seen) {
+    __try {
+        *seen = static_cast<uint64_t>(InterlockedCompareExchange64(at, static_cast<long long>(now), static_cast<long long>(was)));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return true;
+}
+
 class WinSpace final : public Space {
 public:
     bool Query(uintptr_t address, Region* out) override {
@@ -55,6 +64,9 @@ public:
     bool RawSwap32(uintptr_t address, uint32_t was, uint32_t now, uint32_t* seen) override {
         return SwapGuarded(reinterpret_cast<volatile long*>(address), was, now, seen);
     }
+    bool RawSwap64(uintptr_t address, uint64_t was, uint64_t now, uint64_t* seen) override {
+        return SwapGuarded64(reinterpret_cast<volatile long long*>(address), was, now, seen);
+    }
     uint64_t NowMs() override { return GetTickCount64(); }
 };
 
@@ -64,6 +76,7 @@ Memory g_memory;
 }  // namespace
 
 Memory& Mem() { return g_memory; }
+Space& ProcessSpace() { return g_space; }
 
 // Bridge.cpp sets the process's memory once it has the exe's layout.
 void SetProcessImage(const ImageLayout& image) { g_memory.Reset(&g_space, image); }

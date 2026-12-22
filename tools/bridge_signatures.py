@@ -37,6 +37,13 @@ TARGETS = {
     "EnergyModuleVtable": (0x3816F48, "lea"),
     "ChrDataVtable": (0x38067B8, "lea"),
     "TeamTable": (0x4CB31C0, "lea"),
+    "PhysicsModuleVtable": (0x3821ED8, "lea"),
+    "MoveModuleVtable": (0x38114F8, "lea"),
+    "SfxManager": (0x4E29820, "load"),
+    "SfxSingleVtable": (0x3B10358, "lea"),
+    "SfxTraceVtable": (0x3B106D8, "lea"),
+    "LocMatrixVtable": (0x3A78D00, "lea"),
+    "LocChrMatrixVtable": (0x382D908, "lea"),
 }
 
 path = sys.argv[1]

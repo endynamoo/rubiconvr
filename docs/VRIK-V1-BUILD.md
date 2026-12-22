@@ -374,9 +374,9 @@ game turning the body under the player is no motion of the arms.
 - Its yaw is the player's: the head's, with 20 degrees of slack for a glance (then it follows at once; inside the
   slack it comes under the head over 1.5 s). The head's yaw is read from its right side, so looking straight down
   at the chest is not a turn. The chest's lean stays the game's.
-- Past `torso_limit` (100 degrees from the body's front) it stops and the arms reach for the rest; the hands stay
+- Past `torso_limit` (180 degrees from the body's front: never) it stops and the arms reach for the rest; the hands stay
   where the player has them, as far as the arm goes. Behind, it stays on its side until 30 degrees past straight
-  behind, then comes round the front at 240 deg/s. `torso_limit 180` lets it turn all the way round.
+  behind, then comes round the front at 240 deg/s. Since run 66 it turns all the way round: walking backwards, the top half goes on looking ahead.
 - **With body lock:** the lock compares the head with the game's **heading** (the follow camera's yaw, which the
   stick turns), not with the body, and turns that heading past 15 degrees. A standing AC's body does not follow
   its heading, so the chest fills the gap; as soon as the AC moves or fires the game turns the body to the heading
@@ -405,7 +405,7 @@ game turning the body under the player is no motion of the arms.
 |---|---|---|
 | `at ... \| none` | `camera` | `none`: solved and published, written nowhere. **Only `pose` has shown on screen** |
 | `torso on\|off` | on | the chest under the head |
-| `torso_limit <deg>` | 100 | 0..180 from the body's front |
+| `torso_limit <deg>` | 180 | 0..180 from the body's front |
 | `torso_smooth <s>` | 0.15 | |
 | `torso_slack <deg>` | 20 | how far a glance may go |
 | `joint_speed <deg/s>` | 900 | 0: no limit |

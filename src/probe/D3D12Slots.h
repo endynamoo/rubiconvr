@@ -58,6 +58,11 @@ struct RvD3D12Slots {
     unsigned deviceCreateGraphicsPipelineState;
     unsigned deviceCreateComputePipelineState;
     unsigned device2CreatePipelineState;
+    // The same out of a library (effect/PipelineBook.h)
+    unsigned device1CreatePipelineLibrary;
+    unsigned libraryLoadGraphicsPipeline;
+    unsigned libraryLoadComputePipeline;
+    unsigned library1LoadPipeline;
 };
 
 extern const struct RvD3D12Slots rv_d3d12_slots;
