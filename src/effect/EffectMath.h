@@ -27,6 +27,23 @@ inline constexpr const wchar_t* kFile = L"rubiconvr_sword_effect.txt";
 
 enum class Way : uint8_t { Draws, Memory };
 
+// A number of an effect that way A holds: in which of its objects (the game's own, the effect library's instance, and that one's nodes:
+// the first, the first below it, the one beside that, the first below that), and where in it.
+enum class Part : uint8_t { Effect, Library, Node, Child, Second, Third };
+inline constexpr int kParts = 6;
+inline constexpr uint32_t PartBytes(Part p) { return p == Part::Effect ? 0xC0 : p == Part::Library ? 0x100 : 0x180; }
+inline const char* PartText(Part p) {
+    static constexpr const char* kText[] = {"effect", "library", "node", "child", "second", "third"};
+    return kText[static_cast<int>(p)];
+}
+struct Keep {
+    Part part = Part::Effect;
+    uint32_t off = 0;
+    bool given = false;  // the value stands in the file; else as it is when the hold begins
+    float value = 0;
+};
+inline constexpr int kMostKeep = 8, kMostIds = 6;
+
 struct Words {
     bool probe = false;
     bool on = false;
@@ -35,6 +52,13 @@ struct Words {
     float move[3] = {};      // metres: ahead along the forearm, up, right
     float turn[3] = {};      // degrees: roll about the forearm, pitch, yaw
     float size = 1;
+    // way memory
+    float at = 0.15f;        // s after its birth: the hold begins
+    float hold = 3;          // s it lasts when the sword of rubiconvr_sword.txt is off (else: as long as that sword is out)
+    int id[kMostIds] = {};   // only these effects; none: those that were at the wrist in the attacks before
+    int ids = 0;
+    Keep keep[kMostKeep];    // only these numbers; none: those that were clocks in every life seen before
+    int keeps = 0;
     std::string unknown;     // the first word not understood, for the log
 };
 
@@ -77,6 +101,32 @@ inline Words ParseWords(const std::string& text) {
         else if (k == "move") for (int i = 0; i < 3; ++i) number(i + 1, -20, 20, &w.move[i]);
         else if (k == "turn") for (int i = 0; i < 3; ++i) number(i + 1, -360, 360, &w.turn[i]);
         else if (k == "size") number(1, 0.05f, 10, &w.size);
+        else if (k == "at") number(1, 0, 3, &w.at);
+        else if (k == "hold") number(1, 0, 60, &w.hold);
+        else if (k == "id") {
+            for (size_t i = 1; i < word.size() && w.ids < kMostIds; ++i)
+                if (const int v = std::atoi(word[i].c_str()); v > 0) w.id[w.ids++] = v;
+        } else if (k == "keep") {  // keep library+0x34 [value]
+            Keep q;
+            const std::string what = word.size() > 1 ? word[1] : "";
+            const size_t plus = what.find('+');
+            char* stop = nullptr;
+            int part = -1;
+            if (plus != std::string::npos) {
+                q.off = static_cast<uint32_t>(std::strtoul(what.c_str() + plus + 1, &stop, 16));
+                for (int i = 0; i < kParts; ++i)
+                    if (what.substr(0, plus) == PartText(static_cast<Part>(i))) part = i;
+            }
+            q.part = static_cast<Part>(part < 0 ? 0 : part);
+            if (word.size() > 2) {
+                q.value = std::nanf("");
+                number(2, -1e6f, 1e6f, &q.value);
+                q.given = true;
+            }
+            const bool good = part >= 0 && stop && stop != what.c_str() + plus + 1 && !*stop && !(q.off & 3) && q.off < PartBytes(q.part) && !std::isnan(q.value);
+            if (good && w.keeps < kMostKeep) w.keep[w.keeps++] = q;
+            else if (w.unknown.empty()) w.unknown = "keep " + what;
+        }
         else if (w.unknown.empty()) w.unknown = k;
     }
     return w;
@@ -99,8 +149,9 @@ struct Presence {
     std::atomic<float> share{0};        // of the last frames, how many it drew in: 0..1
     std::atomic<uint32_t> ring[kFrames] = {};  // frame << 12 | its draws
 
-    // A draw in `frame`. True: this is one of a rare pipeline.
-    bool Draw(uint32_t frame) {
+    // A draw in `frame`. True: this is one of a rare pipeline. `since`: the counting began again there; frames before it do not
+    // count as frames without a draw.
+    bool Draw(uint32_t frame, uint32_t since = 0) {
         std::atomic<uint32_t>& r = ring[frame % kFrames];
         const uint32_t tag = (frame & 0xFFFFF) << 12;
         uint32_t v = r.load(std::memory_order_relaxed);
@@ -111,7 +162,8 @@ struct Presence {
             }
             if (r.compare_exchange_weak(v, tag | 1, std::memory_order_relaxed)) {
                 const uint32_t before = last.exchange(frame, std::memory_order_relaxed);
-                const float gap = before && frame > before ? static_cast<float>(frame - before) : kPresenceFrames * 10;
+                const uint32_t from = before && before < since ? since - 1 : before;
+                const float gap = before && frame > from ? static_cast<float>(frame - from) : kPresenceFrames * 10;
                 float s = share.load(std::memory_order_relaxed);
                 s = s * std::exp(-gap / kPresenceFrames) + (1 - std::exp(-1.0f / kPresenceFrames));
                 share.store(s > 1 ? 1 : s, std::memory_order_relaxed);
