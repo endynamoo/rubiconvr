@@ -272,7 +272,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
   the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
-  `rubiconvr_palette.txt` before the start, then move both arms for a while so it can tell which bone is which
+  `rubiconvr_palette.txt` before the start, then walk, turn and aim for some seconds: until it knows every part, all of
+  the AC stays the game's. Take the word out and the game's own arms are back at once
   ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
 - 🧪 **A flicker meter for both eyes (untested in the headset):** put `on` or `snap` in `rubiconvr_flicker.txt` and every
   pair of eye images is looked at as it goes to the headset. The log then says each second how many flickered, where,
