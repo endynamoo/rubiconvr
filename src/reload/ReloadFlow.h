@@ -1021,7 +1021,7 @@ private:
         switch (w.phase()) {
             case Phase::Done:
                 // Kept shut until it has its rounds and the game's own animation would be over. Never loaded: from the start.
-                if (other || unread_[i] > kAmmoHold || (settle_[i] <= 0 && (a.inMagazine <= 0 || sinceOut_[i] >= w.Seconds() + kAfterGame))) w.Forget();
+                if (other || unread_[i] > kAmmoHold || (settle_[i] <= 0 && w.Still() && (a.inMagazine <= 0 || sinceOut_[i] >= w.Seconds() + kAfterGame))) w.Forget();
                 break;
             case Phase::Work:
                 if (other) {

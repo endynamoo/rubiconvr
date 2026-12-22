@@ -65,7 +65,7 @@ struct Card {
     int bones = 0;
     uint32_t mark = 0;                 // of the bones' names and parents
     int size = 0;                      // the magazine's
-    std::string magazineName, partName[kMostParts];
+    std::string magazineName, slideName, partName[kMostParts];
     WeaponPlan plan;
     body::Xf toWeapon;                 // what the plan's places were made with (PartTrack's, always a measured one)
 };
@@ -122,6 +122,12 @@ inline std::string WhyNotSound(const Card& c) {
     uint64_t used = p.magazineBone >= 0 ? 1ull << p.magazineBone : 0;
     if ((p.magazineWith & ~all) || (p.magazineWith & used)) return "magazine_with";
     used |= p.magazineWith;
+    if (p.slideBone < -1 || p.slideBone >= c.bones) return "its slide's bone";
+    if (p.slideBone >= 0) {
+        const uint64_t its = 1ull << p.slideBone;
+        if ((p.slideWith & its) || (p.slideWith & ~all) || (used & (its | p.slideWith))) return "slide_with";
+        if (!place(p.slideAt.t) || !(p.slideBack >= 0.01f && p.slideBack <= 2)) return "its slide's places";
+    }
     for (int i = 0; i < p.parts; ++i) {
         const PartStep& s = p.part[i];
         const std::string which = "part " + std::to_string(i + 1) + ": ";
@@ -137,7 +143,9 @@ inline std::string WhyNotSound(const Card& c) {
         if (!(s.startsAt >= 0 && s.startsAt <= s.openAt && s.openAt <= s.closesAt && s.closesAt <= s.shutAt && s.shutAt <= 1))
             return which + "starts_at, open_at, closes_at or shut_at";
         if (!(s.touchSure >= 0 && s.touchSure <= 1)) return which + "touch_sure";
+        if (!(s.back >= 0 && s.back <= 2)) return which + "its back";
     }
+    if ((p.itsOwn & ~all) || (p.itsOwn & used)) return "its_own";
     return "";
 }
 
@@ -191,6 +199,12 @@ inline std::string CardText(const Card& c) {
         if (p.magazineWith) s += "magazine_with" + Bones(p.magazineWith) + "\n";
         s += "magazine_in" + Text(p.magazineIn) + "\nwell" + Text(p.well) + "\ninto" + Text(p.into) + "\n";
     }
+    if (p.itsOwn) s += "its_own" + Bones(p.itsOwn) + "\n";
+    if (p.slideBone >= 0) {
+        s += "slide " + std::to_string(p.slideBone) + name(c.slideName) + "\n";
+        if (p.slideWith) s += "slide_with" + Bones(p.slideWith) + "\n";
+        s += "slide_at" + Text(p.slideAt) + "\nslide_back" + Numbers({p.slideBack}) + "\n";
+    }
     for (int i = 0; i < p.parts; ++i) {
         const PartStep& t = p.part[i];
         s += std::string("part ") + kKinds[static_cast<int>(t.kind)] + "\n  bone " + std::to_string(t.bone) + name(c.partName[i]) + "\n";
@@ -199,6 +213,7 @@ inline std::string CardText(const Card& c) {
         if (t.turnDeg > 0) s += "  axis" + Text(t.axis) + "\n  turn" + Numbers({t.turnDeg}) + "\n";
         s += "  touch" + Text(t.touch) + "\n  touch_sure" + Numbers({t.touchSure}) + "\n  starts_at" + Numbers({t.startsAt}) + "\n  open_at" + Numbers({t.openAt}) +
              "\n  closes_at" + Numbers({t.closesAt}) + "\n  shut_at" + Numbers({t.shutAt}) + "\n";
+        if (t.back > 0) s += "  back" + Numbers({t.back}) + "\n";
         if (t.tap) s += "  tap\n";
     }
     return s + "end\n";
@@ -210,7 +225,8 @@ inline std::string BookText(const std::vector<Card>& cards) {
         "# Every number may be corrected here; it counts within a second. Places and ways are metres in the weapon bone's frame:\n"
         "# x along the barrel, y up (down for the left arm's guns), z across; the four numbers after a place are its turn (a\n"
         "# quaternion). starts_at, open_at, closes_at and shut_at are shares of the game's reload: a part begins to open, is open,\n"
-        "# begins to shut, is shut; closes_at before the parts is the first of it all. A weapon whose lines do not add up is left\n"
+        "# begins to shut, is shut; closes_at before the parts is the first of it all. back and slide_back: so far every shot throws\n"
+        "# it straight back, which is how far the hand pulls it; its_own are bones that cycle with every shot. A weapon whose lines do not add up is left\n"
         "# out and learned again. `stands` is how the weapon's model stood in that frame when it was learned: measured, best left as it is.\n"
         "# To learn a weapon again, delete its lines (weapon to end); for all of them delete this file, or write `parts learn` into\n"
         "# rubiconvr_reload.txt for a moment.\n";
@@ -239,6 +255,7 @@ inline BookParse ParseBook(const std::string& text) {
         if (part) missing({"bone", "shut", "open", "along", "travel", "touch", "starts_at", "open_at", "closes_at", "shut_at"});
         else missing({"arm", "skeleton", "size", "seconds", "stands", "closes_at"});  // run72's had none, and its last shot's kick in it: again
         if (!part && c.plan.magazineBone >= 0) missing({"magazine_in", "well", "into"});
+        if (!part && c.plan.slideBone >= 0) missing({"slide_at", "slide_back"});
         had = " ";
     };
     auto finish = [&](bool whole) {
@@ -358,6 +375,11 @@ inline BookParse ParseBook(const std::string& text) {
             else if (k == "magazine_in") pose(&p.magazineIn);
             else if (k == "well") place(&p.well);
             else if (k == "into") unit(&p.into);
+            else if (k == "slide") bone(&p.slideBone, &c.slideName);
+            else if (k == "slide_with") bones(&p.slideWith);
+            else if (k == "its_own") bones(&p.itsOwn);
+            else if (k == "slide_at") pose(&p.slideAt);
+            else if (k == "slide_back") one(&p.slideBack);
             else if (bad.empty()) bad = "line " + std::to_string(no) + ": `" + k + "` is no word of a weapon's";
         } else {
             if (k == "bone") bone(&part->bone, &c.partName[p.parts - 1]);
@@ -374,6 +396,7 @@ inline BookParse ParseBook(const std::string& text) {
             else if (k == "open_at") one(&part->openAt);
             else if (k == "closes_at") one(&part->closesAt);
             else if (k == "shut_at") one(&part->shutAt);
+            else if (k == "back") one(&part->back);
             else if (k == "tap" && w.size() == 1) part->tap = true;
             else if (bad.empty()) bad = "line " + std::to_string(no) + ": `" + k + "` is no word of a part's";
         }
@@ -460,6 +483,7 @@ public:
         c.plan = m.plan;
         c.toWeapon = t.toWeapon;
         if (m.plan.magazineBone >= 0) c.magazineName = t.names[static_cast<size_t>(m.plan.magazineBone)];
+        if (m.plan.slideBone >= 0) c.slideName = t.names[static_cast<size_t>(m.plan.slideBone)];
         for (int i = 0; i < m.plan.parts; ++i) c.partName[i] = t.names[static_cast<size_t>(m.plan.part[i].bone)];
         if (const std::string why = WhyNotSound(c); !why.empty()) {
             w_.say(who + ": no plan yet: what came of it does not add up: " + why);
