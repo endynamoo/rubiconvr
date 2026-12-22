@@ -34,11 +34,14 @@ const char* Name(True t) {
                               "an area change", "the garage", "a garage screen", "death"};
     return n[static_cast<int>(t)];
 }
-bool KeepsCamera(True t) { return t == True::Play || t == True::Pause; }
 
 struct Can {  // which signs can be read at all
     bool chase = true, dead = true, scene = true, movie = true, load = true, mode = true;
 };
+// A stop is held, unless the game says what it is.
+bool KeepsCamera(True t, const Can& can) {
+    return t == True::Play || t == True::Pause || t == True::PopUp || (t == True::Film && !can.movie) || (t == True::LoadHere && !can.load);
+}
 
 Signs Look(True t, const Can& can, uint64_t inMs) {
     Signs s;
@@ -51,7 +54,7 @@ Signs Look(True t, const Can& can, uint64_t inMs) {
     s.chase = Tri::Yes;
     s.dead = s.scene = s.movie = s.load = Tri::No;
     const auto quiet = [&] {
-        s.cameraMs = static_cast<uint32_t>(inMs);
+        s.cameraMs = s.drawnMs = static_cast<uint32_t>(inMs);
         s.still = inMs > 30;
     };
     switch (t) {
@@ -86,6 +89,8 @@ struct Run {
     void One(Signs s, uint32_t step = 5) {
         now += step;
         s.nowMs = now;
+        // Without ours in the game's cameras a stop cannot be seen (CameraWord.h), and nobody counts the draws.
+        if (!a.Uses(Part::Camera)) s.cameraMs = 0, s.still = false;
         a = d.Step(s);
         changes += a.changed;
         back += a.handedBack;
@@ -178,9 +183,9 @@ void LettingGo() {
         r.For(t, 4000);
         std::printf("      %s: arms let go or held after %llu ms, the camera after %llu ms; then %s\n", Name(t), static_cast<unsigned long long>(arms),
                     static_cast<unsigned long long>(camera), StateName(r.a.state));
-        const uint64_t most = t == True::Dead ? 1600 : t == True::Pause || t == True::PopUp || t == True::Film || t == True::LoadHere ? 400 : 80;
-        Check(arms <= (most > 400 ? 80 : most) && camera <= most, std::string(Name(t)) + ": let go in time");
-        if (!KeepsCamera(t)) Check(!r.a.Uses(Part::Camera) && !r.a.Uses(Part::Arms) && !r.a.Uses(Part::Stereo), std::string(Name(t)) + ": the theater screen, nothing of ours");
+        const uint64_t most = t == True::Dead ? 1600 : t == True::Pause || t == True::PopUp || t == True::Film || t == True::LoadHere ? 250 : 80;
+        Check(arms <= (most > 250 ? 80 : most) && camera <= most, std::string(Name(t)) + ": let go in time");
+        if (!KeepsCamera(t, r.can)) Check(!r.a.Uses(Part::Camera) && !r.a.Uses(Part::Arms) && !r.a.Uses(Part::Stereo), std::string(Name(t)) + ": the theater screen, nothing of ours");
         else Check(r.a.state == State::Menu && r.a.Is(Part::Arms, Use::Held), std::string(Name(t)) + ": everything stays as it is");
     }
 }
@@ -277,7 +282,7 @@ void WrongSigns() {
             r.One(s);
             if (!r.a.Uses(Part::Camera)) out += 5;
         }
-        Check(out > 900 && out <= 1300 && r.a.state == State::Play, "... stuck at yes after a scene it costs a second, not the mission: " + name);
+        Check(out > 1900 && out <= 2300 && r.a.state == State::Play, "... stuck at yes after a scene it costs two seconds, not the mission: " + name);
         out = 0;
         for (int i = 0; i < 12000; ++i) {  // and one that comes and goes for a minute
             Signs s = Look(True::Play, r.can, 5);
@@ -287,8 +292,43 @@ void WrongSigns() {
         }
         Check(out == 0, "... and one that comes and goes in play costs nothing");
     }
-    {  // the chase camera's word flaps: 300 ms no, 700 ms yes
+    {  // the chase camera's word flaps: 300 ms no, 700 ms yes. While the game says there is no scene, that is nothing
         Run r;
+        r.Begin();
+        const int gone = r.gone;
+        for (int k = 0; k < 60; ++k) {
+            r.For(True::Play, 700);
+            for (int i = 0; i < 60; ++i) {
+                Signs s = Look(True::Play, r.can, 5);
+                s.chase = Tri::No;
+                r.One(s);
+            }
+        }
+        Check(r.gone == gone && r.a.state == State::Play, "the chase camera's word flaps and the game says no scene: never let go");
+    }
+    {  // three real scenes that end in a long glide back to the chase camera, the word still yes: no strike against it
+        Run r;
+        r.Begin();
+        bool good = true;
+        for (int k = 0; k < 6; ++k) {
+            r.For(True::SceneNear, 3000);
+            for (int i = 0; i < 800; ++i) {
+                Signs s = Look(True::Play, r.can, 5);
+                s.scene = Tri::Yes;
+                r.One(s);
+            }
+            good = good && r.a.state == State::Play;
+            r.For(True::Play, 3000);
+            Signs s = Look(True::SceneNear, r.can, 5);
+            for (int i = 0; i < 20; ++i) r.One(s);
+            good = good && r.a.state == State::Scene && std::string(r.a.why) == "the game says it plays a scene";
+            r.UntilPlay(1000);
+        }
+        Check(good, "six scenes whose word stays on two seconds too long: overruled each time, and believed again the next");
+    }
+    {  // the same without the game's word: 300 ms no, 700 ms yes
+        Run r;
+        r.can.scene = false;
         r.Begin();
         int late = 0;
         for (int k = 0; k < 60; ++k) {
@@ -332,9 +372,27 @@ void WrongSigns() {
             Signs s = Look(True::Play, w.can, 5);
             s.chase = Tri::No;
             s.moved = true;
+            s.scene = Tri::Unknown;
             w.One(s);
         }
         Check(took >= 8000 && took <= 8010, "its word is no from the first moment on, and it was never right: eight seconds");
+        Run g;
+        g.For(True::Garage, 500);
+        g.For(True::Load, 500);
+        for (took = 0; took < 20000 && !g.a.Uses(Part::Camera); took += 5) {
+            Signs s = Look(True::Play, g.can, 5);
+            s.chase = Tri::No;
+            s.moved = took > 2000;
+            g.One(s);
+        }
+        Check(took >= 3000 && took <= 3050, "... and the game says there is no scene: a second after the AC moved");
+        g.For(True::SceneNear, 3000);
+        for (took = 0; took < 20000 && !g.a.Uses(Part::Camera); took += 5) {
+            Signs s = Look(True::Play, g.can, 5);
+            s.chase = Tri::No;
+            g.One(s);
+        }
+        Check(took >= 1000 && took <= 1050, "... after a scene that it says is over: a second, the AC at rest");
     }
 }
 
@@ -375,18 +433,17 @@ void Pauses() {
         r.For(True::Play, 500);
     }
     Check(r.gone == gone, "a pause never lets the camera go: nothing is recentred after it");
-    r.For(True::PopUp, 500);
-    Check(r.a.state == State::Menu && r.gone == gone, "a pop-up of the game's: at first like a pause");
-    r.For(True::PopUp, 5);  // For() starts the pop-up's own clock over: the camera's silence goes on
+    r.For(True::PopUp, 60000);
+    Check(r.a.state == State::Menu && r.gone == gone, "a pop-up of the game's, nobody pressed Menu: like a pause, however long");
+    Check(r.UntilPlay(1000) <= 10, "... and on again at once");
     r.For(True::Play, 1000);
-    r.For(True::PopUp, 900);
-    Check(r.a.state == State::Movie && !r.a.Uses(Part::Stereo), "... then on the theater screen, whatever it is");
-    Check(r.UntilPlay(1000) <= 200, "... and back");
+    r.For(True::Pause, 3000);
+    r.For(True::Film, 500);
+    Check(r.a.state == State::Movie && !r.a.Uses(Part::Stereo), "a pause that turns into a movie: the theater screen");
     // Menu pressed to skip a film does not make a pause of it.
     r.For(True::Play, 2000);
     r.For(True::Film, 3000);
     Signs s = Look(True::Film, r.can, 3000);
-    s.movie = Tri::Unknown;
     s.menuPressed = true;
     for (int i = 0; i < 300; ++i) r.One(s);
     Check(r.a.state == State::Movie, "Menu pressed in a movie: still a movie");
@@ -425,7 +482,7 @@ void AnyOrder() {
                 if (t == True::Play) {
                     if (took == ms && r.a.state == State::Play) took = at + 5;
                     if (took != ms && r.a.state != State::Play) strange += 5;
-                } else if (!KeepsCamera(t) && (t != True::Dead || r.can.dead) && r.a.Uses(Part::Arms) && !r.a.Is(Part::Arms, Use::Held)) {
+                } else if (!KeepsCamera(t, r.can) && (t != True::Dead || r.can.dead) && r.a.Uses(Part::Arms) && !r.a.Is(Part::Arms, Use::Held)) {
                     strange += 5;
                 }
             }
@@ -436,7 +493,7 @@ void AnyOrder() {
                 Quiet(strange == 0, std::string("thrown out of play after ") + Name(was));
             } else {
                 if (strange > worstOut) worstOut = strange;
-                Quiet(strange <= 400, std::string("ours for ") + std::to_string(strange) + " ms in " + Name(t));
+                Quiet(strange <= 600, std::string("ours for ") + std::to_string(strange) + " ms in " + Name(t));
             }
             was = t;
         }

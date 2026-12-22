@@ -1,7 +1,8 @@
 # The first mission in the headset
 
 One page. The first three parts are for you in the headset, the rest is for whoever watches the log. What decides the view is the director
-([DIRECTOR.md](DIRECTOR.md)): `rubiconvr_director.txt` with `on` in it.
+([DIRECTOR.md](DIRECTOR.md)). **First with `watch` in `rubiconvr_director.txt`**: it only writes down what it would do, and the view changes by the
+old rules. `on` comes after a run whose log was right from start to end; what you should see below is written for `on`.
 
 **In short: when you have control you are in the cockpit, in stereo. When the game shows you something, it is on the big
 screen. When you have control again, the cockpit is back at once, without a step.**
@@ -22,7 +23,7 @@ If 1 fails, do not start the mission yet: see "If something is wrong".
 | 2 | Loading | The big screen | you see your own AC's inside, or a frozen cockpit |
 | 3 | Your AC arrives (a scene) | The big screen, the game's own camera | the scene moves with your head, or you are in the AC while it is thrown about |
 | 4 | **You have control** | **The cockpit, at once. Do not move at first: count "one"** | it needs a step, or more than one second |
-| 5 | First messages on how to play | Readable, in front of you. If the game stops for one, it may go to the big screen after half a second | you cannot read or close one |
+| 5 | First messages on how to play | Readable, in front of you. If the game stops for one, the picture stands still behind it, like in a pause | you cannot read or close one |
 | 6 | First enemies | Arms, aim, sword, reloads, holsters as in the AC test | an arm or a weapon is not where it should be |
 | 7 | Radio while you fly | Nothing changes | the view jumps |
 | 8 | Pause once in the fight | As in the AC test | a weapon is gone afterwards |
@@ -45,8 +46,10 @@ Look for `director:`. One line for each change, so the mission is a list to read
 | The AC test starts | `LOADING -> PLAY ... (the chase camera is drawn)` | `... (the AC moved and the camera is near (the old rule))`: its camera is not recognised. Read "m, deg off" in the lines, set `same` above it |
 | In play, every 30 s | `at most 0.4 m and 1.2 deg off ... (its word counts)` | near 1.5 m or 8 deg: `same 3 15` |
 | A scene | `PLAY -> SCENE`, and a line `the game says: scene yes` close to it | `scene yes` in PLAY and no change: the scene uses the chase camera. Note the time |
-| | | no `scene yes` at all in a scene: that sign is wrong. The view still changes by the camera |
-| A movie | `-> MOVIE`, `movie yes` | `MOVIE` in the middle of a fight: something stopped without Menu. Note the time |
+| | | no `scene yes` at all in a scene: that sign is wrong there, and you stay in the head. Note the time |
+| A movie | `-> MOVIE`, `movie yes` | `MENU` while a movie plays: its word is missing. Note the time |
+| A pause, a message that stops the game | `PLAY -> MENU`, then `MENU -> PLAY` at once when it goes on | anything else in between |
+| In play, any time | nothing but the 30 s line, with `ours over it` | **`PLAY -> SCENE` without a scene: the fault of run 68.** Keep the log, leave it on `watch` |
 | Shot down | `PLAY -> DEAD (the AC is down)`, `AP 0` | no DEAD: AP is not read as we think. The load still lets go |
 | After it | `LOADING -> PLAY` within a second of the player's "now" | seconds between them: the line says what was missing |
 | Any time | | the same two states to and fro: `chase off`, and keep the log |

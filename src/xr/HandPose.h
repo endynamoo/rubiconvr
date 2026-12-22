@@ -19,6 +19,9 @@ struct HandsSnapshot {
     uint32_t valid[2] = {};   // 1: position and orientation were valid
     Pose aim[2];
     uint32_t aimValid[2] = {};
+    // The poses above are held still while no camera of the headset sees the controller (xr/HandTrack.h).
+    uint32_t tracked[2] = {};  // 1: seen, as the runtime says
+    Vec3 raw[2];               // the grip's place as the runtime had it, guessed when not seen
 };
 
 }  // namespace rv::stereo
