@@ -1,0 +1,20 @@
+#pragma once
+
+// Where each hand's gun points, for the hand aim (docs/HAND-AIM.md): one ray per hand in the game's world
+// space (metres, the game's axes), its origin at the gun's muzzle, `dir` of unit length, `tickMs` the
+// GetTickCount64 it was made at. Any thread, never blocks. False (and `valid` false) while there is none.
+
+#include <cstdint>
+
+namespace rv::aim {
+
+struct HandRay {
+    bool valid;
+    float origin[3];
+    float dir[3];
+    uint64_t tickMs;
+};
+
+bool LatestRay(int hand /*0 left, 1 right*/, HandRay* out);
+
+}  // namespace rv::aim

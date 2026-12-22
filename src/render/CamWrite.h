@@ -89,6 +89,9 @@ bool AcEyesOn();
 // How far ahead of the AC's head bone the head camera sits, along the view's base, AC metres (the head file's
 // eye_forward; 0 without `anchor ac`): the VRIK body puts the hands' origin there too.
 float AcEyeForward();
+// AC metres of view for each metre of the player's (the stereo file's `scale`, else the head file's; 1 unless set):
+// the aim dots go into the player's space by it.
+float EyeScale();
 // --- end Face-look ---
 
 }  // namespace rv::camwrite

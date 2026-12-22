@@ -37,8 +37,10 @@
 #include "render/PresentHook.h"
 #include "ui/UiPass.h"
 #include "ui/UiSplit.h"
+#include "xr/GameEyeSource.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
+#include "xr/XrAimDots.h"
 #include "xr/XrStereo.h"
 #include "xr/XrInput.h"
 #include "xr/XrUi.h"
@@ -403,6 +405,16 @@ bool TryCreateSession() {
     uiInfo.pinned = g_screenFixed;
     uiInfo.cylinder = g_cylinder;
     xrui::Begin(uiInfo);
+    // The aim dots (xr/XrAimDots.h, docs/HAND-RAY.md): with `on` in rubiconvr_aim_dots.txt.
+    xraimdots::SessionInfo dotInfo;
+    dotInfo.session = g_session;
+    dotInfo.local = g_space;
+    dotInfo.formats = &g_formats;
+    dotInfo.device = g_device;
+    dotInfo.queue = g_xrQueue.Get();
+    dotInfo.fence = g_xrFence.Get();
+    dotInfo.fenceValue = &g_xrValue;
+    xraimdots::Begin(dotInfo);
     return true;
 }
 
@@ -422,6 +434,7 @@ void DestroySwapchain() {
 // headset is away).
 void DestroySession() {
     framecopy::SetWanted(false);
+    xraimdots::End();
     xrui::End();
     xrstereo::End();
     DestroySwapchain();
@@ -823,8 +836,10 @@ void RunSession() {
         longestWaitUs = (std::max)(longestWaitUs, nowUs() - t0);
         // The VR controls, once a headset frame (xr/XrInput.h): published for the input hooks.
         xrinput::Sync(g_session);
-        // The hands' grip poses for the VRIK body (only while it asks: xrinput::WantHands).
-        xrinput::LocateHands(g_space, frameState.predictedDisplayTime);
+        // The hands' grip and aim poses for the VRIK body (only while it asks: xrinput::WantHands), for the headset frame
+        // that will show the image the game draws from them: the head's own time (xrstereo's LocateAndPublish).
+        const int handsAhead = frameState.predictedDisplayPeriod > 0 ? pace::PoseAheadFrames() : 0;
+        xrinput::LocateHands(g_space, frameState.predictedDisplayTime + handsAhead * frameState.predictedDisplayPeriod);
         if (frameState.predictedDisplayPeriod > 0) {
             const double hz = 1e9 / static_cast<double>(frameState.predictedDisplayPeriod);
             if (hz - loggedHz > 0.5 || loggedHz - hz > 0.5) {
@@ -858,7 +873,7 @@ void RunSession() {
         // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame); with the VR
         // UI, its quad above it.
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        const XrCompositionLayerBaseHeader* layers[2] = {};
+        const XrCompositionLayerBaseHeader* layers[2 + xraimdots::kMostLayers] = {};
         uint32_t layerCount = 0;
         if (g_haveImage) UpdateScreenPanel(frameState.predictedDisplayTime);
         if (frameState.shouldRender && stereoLayer) {
@@ -892,6 +907,14 @@ void RunSession() {
             paced.newImage = stereoShown ? xrstereo::NewPairThisFrame() : newScreen;
             paced.poseAgeFrames = stereoShown ? xrstereo::NewPairPoseAge() : -1;
             pace::HeadsetFrame(paced);
+        }
+        // The aim dots, over the eyes and under the HUD: only while the eyes show the game in play (not its pause menu).
+        {
+            const XrCompositionLayerBaseHeader* dots[xraimdots::kMostLayers] = {};
+            const bool play = frameState.shouldRender && stereoLayer && xrstereo::Live() && camwrite::AcEyesOn() &&
+                              !stereo::gameeyes::SceneStill();
+            const int n = xraimdots::Frame(play, xrstereo::ShownHeadFrame(), dots);
+            for (int i = 0; i < n; ++i) layers[layerCount++] = dots[i];
         }
         if (frameState.shouldRender && uiLayer) layers[layerCount++] = uiLayer;
         SetStage(ring::Stage::EndFrame);

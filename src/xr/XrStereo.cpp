@@ -81,6 +81,7 @@ bool g_stale = false;       // the source went quiet: M1's flat screen shows (lo
 bool g_live = false;        // the layer has a pair to show (not stale), whether or not this frame renders
 bool g_newPair = false;     // this headset frame put a new pair in the swapchains
 int64_t g_newPairAge = -1;  // ... drawn with the pose published this many headset frames ago (-1: not known)
+uint64_t g_shownHeadFrame = 0;  // the shown pair's headset frame of that pose (0: not known)
 
 uint64_t g_statsAt = 0, g_pairs = 0, g_layers = 0, g_maxAge = 0, g_untracked = 0;
 
@@ -127,6 +128,7 @@ void DestroyChains() {
     g_chainFormat = 0;
     g_chainW = g_chainH = 0;
     g_shown = {};
+    g_shownHeadFrame = 0;
 }
 
 // Two swapchains of `w` x `h` (the per-eye size for the test pattern, the game image's for the game's
@@ -383,6 +385,7 @@ bool Active() { return g_active; }
 bool Live() { return g_active && g_live; }
 bool NewPairThisFrame() { return g_newPair; }
 int64_t NewPairPoseAge() { return g_newPairAge; }
+uint64_t ShownHeadFrame() { return g_shownHeadFrame; }
 
 bool ReadPose(stereo::HeadSnapshot* out) { return g_pose.Read(out); }
 
@@ -396,6 +399,7 @@ void Begin(const SessionInfo& info) {
     g_live = false;
     g_lastPairMs = 0;
     g_shown = {};
+    g_shownHeadFrame = 0;
     g_chainGameFormat = 0;
     g_chainRefused = false;
     g_scale = ReadScale();
@@ -509,6 +513,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
                     ++g_pairs;
                     g_lastPairMs = GetTickCount64();
                     g_newPair = true;
+                    g_shownHeadFrame = pair[0].headFrame;
                     if (pair[0].headFrame && pair[0].headFrame <= g_frameId)
                         g_newPairAge = static_cast<int64_t>(g_frameId - pair[0].headFrame);
                 } else {
