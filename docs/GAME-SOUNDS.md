@@ -54,6 +54,12 @@ Runs 67 to 71, lined up on the moment the magazine ran empty (rifle 10020100). [
 
 - In all of them there are tones at about +0.05 and +0.37 s.
 - The six automatic reloads of runs 67 to 70 have a textured stretch from about +1.0 to +1.5 s, probably the reload's own clunks. [guess]
-- Most of run 71's held reloads have a burst at about +0.6 s that none of the six has. **Whose it is, is not known**: our synthesized set was on
-  in every one of these runs.
-- At least one held reload is quiet where the automatic ones have their stretch, so the hold may keep the game's clunks from coming. [guess]
+- Run 71's held reloads have a burst that none of the six has. It could be timed in 7 of the 9 and comes 0.32 to 0.35 s after the game's own
+  reload began (a spread of 26 ms; from the last round it is 80 ms), and no event of our synthesized set is in the log there. So it is most
+  likely the game's, on the reload's own clock. [guess] Two things speak for care: our set was on in every one of these runs, and why the
+  automatic reloads do not have it is not explained (their logs do not say when the game's reload began).
+- At least one held reload (16:22:51.9) is quiet where the automatic ones have their stretch, so the hold may keep the later clunks from
+  coming. [guess]
+- Whether the game has a click of its own for a trigger on nothing: not looked at yet.
+
+Run 72 has a part without our set and without the hold, which tells the game's sounds from ours.
