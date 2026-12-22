@@ -1,0 +1,267 @@
+// The VR controllers' OpenXR actions (xr/XrInput.h). The steps (action set, actions with both hands
+// as subaction paths, one suggestion per profile, a refused profile logged and skipped, attach once
+// after xrCreateSession, xrSyncActions each frame) are adapted from Genkō: Fallen Tsushima
+// (endynamoo/tsushimavr, MIT, same author), src/xr/HeadTracking.cpp CreateActions and the frame
+// loop's sync, at commit 088f0ed6b. Genkō's poses, haptics and intent layer are left out.
+#include "xr/XrInput.h"
+
+#include <windows.h>
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "common/Log.h"
+#include "input/PadMap.h"
+#include "xr/XrBindings.h"
+
+namespace rv::xrinput {
+namespace {
+
+namespace xb = rv::xrbindings;
+
+XrInstance g_instance = XR_NULL_HANDLE;
+XrActionSet g_set = XR_NULL_HANDLE;
+XrAction g_actions[xb::kActCount] = {};
+XrPath g_hands[2] = {XR_NULL_PATH, XR_NULL_PATH};
+XrPath g_profiles[2] = {XR_NULL_PATH, XR_NULL_PATH};
+bool g_ready = false;
+bool g_wasFocused = false;
+uint16_t g_previousButtons = 0;
+uint64_t g_profileCheckAt = 0;
+int g_changesLogged = 0;
+padmap::XPad g_lastLogged;
+
+padsnapshot::SeqSnapshot<padsnapshot::Published> g_pad;
+padmap::XPad g_lastPublished;
+uint32_t g_changes = 0;
+
+XrPath Path(const char* text) {
+    XrPath path = XR_NULL_PATH;
+    if (XR_FAILED(xrStringToPath(g_instance, text, &path))) return XR_NULL_PATH;
+    return path;
+}
+
+std::string PathText(XrPath path) {
+    if (path == XR_NULL_PATH) return "none";
+    char text[XR_MAX_PATH_LENGTH]{};
+    uint32_t n = 0;
+    if (XR_FAILED(xrPathToString(g_instance, path, sizeof(text), &n, text))) return "?";
+    return text;
+}
+
+bool Ok(XrResult r, const char* what) {
+    if (XR_SUCCEEDED(r)) return true;
+    Log("xr input: %s failed: %d", what, static_cast<int>(r));
+    return false;
+}
+
+bool Suggest(const xb::Profile& profile) {
+    std::vector<XrActionSuggestedBinding> list;
+    std::string text;
+    for (size_t i = 0; i < profile.count; ++i) {
+        const xb::Binding& b = profile.bindings[i];
+        const XrPath path = Path(b.path);
+        if (path == XR_NULL_PATH) continue;
+        list.push_back({g_actions[static_cast<int>(b.act)], path});
+        text += std::string(text.empty() ? "" : ", ") + xb::kActs[static_cast<int>(b.act)].name + "=" + b.path;
+    }
+    XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+    suggested.interactionProfile = Path(profile.path);
+    suggested.suggestedBindings = list.data();
+    suggested.countSuggestedBindings = static_cast<uint32_t>(list.size());
+    const XrResult r = xrSuggestInteractionProfileBindings(g_instance, &suggested);
+    if (XR_FAILED(r)) {
+        Log("xr input: %s (%s) not suggested: the runtime refused it (%d)", profile.path, profile.name,
+            static_cast<int>(r));
+        return false;
+    }
+    Log("xr input: suggested %s (%s, %u bindings): %s", profile.path, profile.name,
+        suggested.countSuggestedBindings, text.c_str());
+    return true;
+}
+
+bool GetBool(xb::Act act, XrSession session, XrPath sub) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = g_actions[static_cast<int>(act)];
+    info.subactionPath = sub;
+    XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+    if (XR_FAILED(xrGetActionStateBoolean(session, &info, &state)) || !state.isActive) return false;
+    return state.currentState == XR_TRUE;
+}
+
+float GetFloat(xb::Act act, XrSession session, XrPath sub) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = g_actions[static_cast<int>(act)];
+    info.subactionPath = sub;
+    XrActionStateFloat state{XR_TYPE_ACTION_STATE_FLOAT};
+    if (XR_FAILED(xrGetActionStateFloat(session, &info, &state)) || !state.isActive) return 0.0f;
+    return state.currentState;
+}
+
+XrVector2f GetVector(xb::Act act, XrSession session, XrPath sub) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = g_actions[static_cast<int>(act)];
+    info.subactionPath = sub;
+    XrActionStateVector2f state{XR_TYPE_ACTION_STATE_VECTOR2F};
+    if (XR_FAILED(xrGetActionStateVector2f(session, &info, &state)) || !state.isActive) return {0.0f, 0.0f};
+    return state.currentState;
+}
+
+void Publish(const padmap::XPad& pad, bool focused) {
+    padsnapshot::Published p;
+    if (!(pad == g_lastPublished)) {
+        g_lastPublished = pad;
+        ++g_changes;
+    }
+    p.pad = pad;
+    p.changes = g_changes;
+    p.flags = focused ? padsnapshot::kFocused : 0;
+    p.tickMs = GetTickCount64();
+    g_pad.Write(p);
+}
+
+// The profile each hand is bound to, logged when it changes (checked once a second).
+void CheckProfiles(XrSession session) {
+    const uint64_t now = GetTickCount64();
+    if (now < g_profileCheckAt) return;
+    g_profileCheckAt = now + 1000;
+    for (int hand = 0; hand < 2; ++hand) {
+        XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};
+        if (XR_FAILED(xrGetCurrentInteractionProfile(session, g_hands[hand], &state))) continue;
+        if (state.interactionProfile != g_profiles[hand]) {
+            g_profiles[hand] = state.interactionProfile;
+            Log("xr input: the %s hand is bound as %s", hand == 0 ? "left" : "right",
+                PathText(state.interactionProfile).c_str());
+        }
+    }
+}
+
+}  // namespace
+
+bool Create(XrInstance instance, XrSession session) {
+    g_instance = instance;
+    g_ready = false;
+    g_hands[0] = Path("/user/hand/left");
+    g_hands[1] = Path("/user/hand/right");
+    g_profiles[0] = g_profiles[1] = XR_NULL_PATH;
+
+    XrActionSetCreateInfo setInfo{XR_TYPE_ACTION_SET_CREATE_INFO};
+    std::snprintf(setInfo.actionSetName, XR_MAX_ACTION_SET_NAME_SIZE, "mech");
+    std::snprintf(setInfo.localizedActionSetName, XR_MAX_LOCALIZED_ACTION_SET_NAME_SIZE, "Mech");
+    if (!Ok(xrCreateActionSet(instance, &setInfo, &g_set), "xrCreateActionSet")) return false;
+
+    for (int i = 0; i < xb::kActCount; ++i) {
+        const xb::ActInfo& a = xb::kActs[i];
+        XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};
+        info.actionType = a.kind == xb::Kind::Bool    ? XR_ACTION_TYPE_BOOLEAN_INPUT
+                          : a.kind == xb::Kind::Float ? XR_ACTION_TYPE_FLOAT_INPUT
+                                                      : XR_ACTION_TYPE_VECTOR2F_INPUT;
+        std::snprintf(info.actionName, XR_MAX_ACTION_NAME_SIZE, "%s", a.name);
+        std::snprintf(info.localizedActionName, XR_MAX_LOCALIZED_ACTION_NAME_SIZE, "%s", a.localized);
+        info.countSubactionPaths = 2;
+        info.subactionPaths = g_hands;
+        if (!Ok(xrCreateAction(g_set, &info, &g_actions[i]), a.name)) {
+            Destroy();
+            return false;
+        }
+    }
+
+    int accepted = 0;
+    for (size_t i = 0; i < xb::kProfileCount; ++i) {
+        if (Suggest(xb::kProfiles[i])) ++accepted;
+    }
+    if (!accepted) {
+        Log("xr input: the runtime took no controller profile: no VR controls this session");
+        Destroy();
+        return false;
+    }
+
+    XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+    attach.countActionSets = 1;
+    attach.actionSets = &g_set;
+    if (!Ok(xrAttachSessionActionSets(session, &attach), "xrAttachSessionActionSets")) {
+        Destroy();
+        return false;
+    }
+    g_ready = true;
+    g_wasFocused = false;
+    g_previousButtons = 0;
+    g_profileCheckAt = 0;
+    Log("xr input: controller actions attached (%d of %zu profiles suggested); synced each headset frame",
+        accepted, xb::kProfileCount);
+    return true;
+}
+
+void Sync(XrSession session) {
+    if (!g_ready) return;
+    XrActiveActionSet active{g_set, XR_NULL_PATH};
+    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+    sync.countActiveActionSets = 1;
+    sync.activeActionSets = &active;
+    const XrResult r = xrSyncActions(session, &sync);
+    // XR_SESSION_NOT_FOCUSED (a success code): the runtime's menu or another app has the controls.
+    const bool focused = r == XR_SUCCESS;
+    if (focused != g_wasFocused) {
+        g_wasFocused = focused;
+        Log("xr input: the controls are %s", focused ? "ours (focused)" : "not ours (session not focused)");
+    }
+    CheckProfiles(session);
+    if (!focused) {
+        g_previousButtons = 0;
+        Publish(padmap::XPad{}, false);
+        return;
+    }
+
+    padmap::VrControls c;
+    const XrVector2f left = GetVector(xb::Act::Stick, session, g_hands[0]);
+    const XrVector2f right = GetVector(xb::Act::Stick, session, g_hands[1]);
+    c.lx = left.x;
+    c.ly = left.y;
+    c.rx = right.x;
+    c.ry = right.y;
+    c.leftTrigger = GetFloat(xb::Act::Trigger, session, g_hands[0]);
+    c.rightTrigger = GetFloat(xb::Act::Trigger, session, g_hands[1]);
+    c.leftGrip = GetFloat(xb::Act::Grip, session, g_hands[0]);
+    c.rightGrip = GetFloat(xb::Act::Grip, session, g_hands[1]);
+    c.leftStickClick = GetBool(xb::Act::StickClick, session, g_hands[0]);
+    c.rightStickClick = GetBool(xb::Act::StickClick, session, g_hands[1]);
+    c.leftRest = GetBool(xb::Act::ThumbRest, session, g_hands[0]);
+    c.rightRest = GetBool(xb::Act::ThumbRest, session, g_hands[1]);
+    c.a = GetBool(xb::Act::A, session, XR_NULL_PATH);
+    c.b = GetBool(xb::Act::B, session, XR_NULL_PATH);
+    c.x = GetBool(xb::Act::X, session, XR_NULL_PATH);
+    c.y = GetBool(xb::Act::Y, session, XR_NULL_PATH);
+    c.menu = GetBool(xb::Act::Menu, session, XR_NULL_PATH);
+
+    const padmap::XPad pad = padmap::Map(c, g_previousButtons);
+    g_previousButtons = pad.buttons;
+    Publish(pad, true);
+
+    // The first button and trigger changes, for the first test's log (then quiet).
+    constexpr int kLogChanges = 40;
+    if (g_changesLogged < kLogChanges &&
+        (pad.buttons != g_lastLogged.buttons || (pad.leftTrigger > 0) != (g_lastLogged.leftTrigger > 0) ||
+         (pad.rightTrigger > 0) != (g_lastLogged.rightTrigger > 0))) {
+        ++g_changesLogged;
+        Log("xr input: VR pad buttons 0x%04X, triggers %u/%u, sticks L(%d,%d) R(%d,%d) (change %d of the first %d)",
+            static_cast<unsigned>(pad.buttons), static_cast<unsigned>(pad.leftTrigger),
+            static_cast<unsigned>(pad.rightTrigger), static_cast<int>(pad.lx), static_cast<int>(pad.ly),
+            static_cast<int>(pad.rx), static_cast<int>(pad.ry), g_changesLogged,
+            kLogChanges);
+        g_lastLogged = pad;
+    }
+}
+
+void Destroy() {
+    g_ready = false;
+    if (g_set != XR_NULL_HANDLE) xrDestroyActionSet(g_set);  // its actions go with it
+    g_set = XR_NULL_HANDLE;
+    for (XrAction& a : g_actions) a = XR_NULL_HANDLE;
+    g_previousButtons = 0;
+    Publish(padmap::XPad{}, false);
+}
+
+bool NewestPad(padsnapshot::Published& out) { return g_pad.Read(out); }
+
+}  // namespace rv::xrinput

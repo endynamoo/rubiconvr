@@ -2,8 +2,8 @@
 
 // M1, "the game on a flat screen in the headset": an OpenXR session on the game's own D3D12 device,
 // and each headset frame the game's newest image on ONE flat quad layer ~2.5 m ahead
-// (xr/ScreenMath.h), at the headset's rate. No stereo, no head tracking of the game's camera, no
-// input (DESIGN.md section 6, M1).
+// (xr/ScreenMath.h), at the headset's rate. No stereo, no head tracking of the game's camera
+// (DESIGN.md section 6, M1). The session also carries the VR controls' actions (xr/XrInput.h).
 //
 // Adapted from Genkō: Fallen Tsushima (endynamoo/tsushimavr, MIT, same author), src/xr/HeadTracking.cpp
 // at commit 088f0ed6b: TryCreateSession, CreateSession, CreateSwapchain, PumpEvents, ThreadMain,

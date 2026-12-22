@@ -77,6 +77,10 @@ add_library(rubiconvr SHARED
     src/render/FrameCopy.cpp
     src/render/PresentHook.cpp
     src/xr/XrScreen.cpp
+    # --- XR stereo: native stereo's headset side (src/xr/XrStereo.h) ---
+    src/xr/XrStereo.cpp
+    src/xr/StereoTestSource.cpp
+    # --- end XR stereo ---
     ${RV_SAFETYHOOK_SOURCES}
 )
 
@@ -180,6 +184,28 @@ rv_selftest(screen_math_selftest)
 rv_selftest(frame_ring_selftest)
 # M1: the hook guard, nothing hooked in the game's exe (src/render/HookTarget.h).
 rv_selftest(hook_target_selftest)
+# --- XR stereo -------------------------------------------------------------------------------
+# Native stereo's headset side: the eye math and reversed-Z off-axis projection (src/xr/StereoMath.h),
+# pairing eye images by frame id (src/xr/StereoKeying.h), the lock-free pose snapshot for the game's
+# camera (src/xr/StereoPose.h).
+rv_selftest(stereo_math_selftest)
+rv_selftest(stereo_keying_selftest)
+rv_selftest(stereo_pose_selftest)
+# --- end XR stereo ---------------------------------------------------------------------------
+
+# --- VR controls (M5a): OpenXR actions into the game's input -------------------------------
+# xr/XrInput.cpp: the action set on the VR screen's session; input/InputHooks.cpp: the Steam Input
+# and XInput routes and the input probe (hooks in Steam's and the system's DLLs only). Pure parts:
+# pad_map_selftest (input/PadMap.h, PadSnapshot.h), input_route_selftest (input/InputRoute.h,
+# xr/XrBindings.h). dxguid: the DirectInput GUIDs for the probe's own keyboard device.
+target_sources(rubiconvr PRIVATE
+    src/xr/XrInput.cpp
+    src/input/InputHooks.cpp
+)
+target_link_libraries(rubiconvr PRIVATE dxguid)
+rv_selftest(pad_map_selftest)
+rv_selftest(input_route_selftest)
+# --- end VR controls --------------------------------------------------------------------------
 
 # --- NS probe ---------------------------------------------------------------------------------
 # M2 step P1, the native-stereo probe (src/render/NsProbe.h, docs/NATIVE-STEREO-RESEARCH.md): armed
@@ -210,7 +236,9 @@ target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/g
 target_compile_definitions(rubiconvr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
-target_link_libraries(rubiconvr_launcher PRIVATE comctl32 shell32 ole32 advapi32 user32 gdi32)
+# The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
+target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)
+target_link_libraries(rubiconvr_launcher PRIVATE comctl32 shell32 ole32 advapi32 user32 gdi32 openxr_loader)
 set_property(TARGET rubiconvr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set_target_properties(rubiconvr_launcher PROPERTIES
     OUTPUT_NAME "RubiconVR"
@@ -218,5 +246,6 @@ set_target_properties(rubiconvr_launcher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
-# Steam's library files, the start rules, the environment block and the save backups' names.
+# Steam's library files, the start rules, the environment block, the save backups' names, the
+# game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)

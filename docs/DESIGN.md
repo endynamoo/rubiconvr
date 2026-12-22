@@ -174,10 +174,23 @@ Checked against the licence file in AMD's FidelityFX SDK repository (v2.4.0, 202
 | Neural | No (hand-written temporal upscaler) | Yes |
 | Licence | **MIT, full source** (FidelityFX SDK 1.1.x) | **AMD's binary licence**: prebuilt signed DLLs, redistributable in binary form with AMD's notice, no reverse engineering. Only the SDK's samples and listed files are MIT |
 | GPUs | Any | AMD RX 9000 (RDNA 4) |
-| How it ships | Compiled into `rubiconvr.asi` | AMD's DLLs bundled in the release zip (not in the repo), listed under "Bundled binary" in THIRD_PARTY_NOTICES.md with AMD's notice, called through the MIT API headers |
+| How it ships | AMD's signed FidelityFX API DLL (`amd_fidelityfx_dx12.dll`, SDK 1.1.x, MIT) beside `rubiconvr.asi`, called through the FidelityFX API: **swappable** (below) | AMD's DLLs bundled in the release zip (not in the repo), listed under "Bundled binary" in THIRD_PARTY_NOTICES.md with AMD's notice, called through the MIT API headers |
 
 **The plan:** FSR 4 ML upscaling on RX 9000 cards, FSR 3.1 on every other GPU; the launcher picks by GPU and
 the player can override. Our code stays MIT; AMD's DLLs carry their own licence beside it.
+
+**Swappable on purpose** (the owner, 2026-12-21: "We should make it so it's swappable. So if you do want
+to put AMDNR or something like that in there, you're able to."): FSR is never compiled into our DLL; we
+call the FidelityFX API and load AMD's signed DLL from beside the mod, like any game that ships FSR 3.1.
+That keeps two upgrades open to players without us shipping or linking anything else:
+- AMD's driver can upgrade a signed FSR 3.1 DLL to FSR 4 on RX 9000 cards;
+- third-party upscaler tools (OptiScaler, GPL-3.0; others as they appear) can intercept the FidelityFX
+  calls or replace the DLL. Players install those themselves; we never ship, link or bundle them, and
+  their licences stay theirs.
+A short "Optional: third-party upscalers" section in the docs (unsupported, at your own risk, offline
+only) is written once FSR is in and the swap has been tried: we run two FSR contexts per frame (one per
+eye, at the headset's eye size), which a flat-game tool may not expect, so it's tested before it's
+recommended.
 
 **What it needs from the game:** a temporal upscaler takes the scene's **depth and motion vectors** and
 jitters the projection. The owner's earlier project only managed spatial FSR because it never found motion

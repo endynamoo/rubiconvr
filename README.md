@@ -4,8 +4,43 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
-**Status: M0, the skeleton: the mod builds and logs; nothing in the game yet.** Nothing to download
+**Status: the game loads in VR.** M1 works: the launcher starts the game offline with the mod loaded, and
+the game plays on a big screen in front of you in the headset, at the headset's own rate (tested on a Quest 3
+over Virtual Desktop, 2026-12-21). Next: native stereo (both eyes, from the AC's head). Nothing to download
 yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
+
+<p align="center">
+  <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Rubicon Eyes loaded">
+</p>
+
+*The title screen running with Rubicon Eyes, the first evening of the project: captured on the PC during the
+first headset session; in the headset it plays on the big M1 screen, 2560 x 1440 at 90 Hz.*
+
+## Changelog
+
+Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
+headset; 🧪 means built and tested but not tried in the headset yet.
+
+**2026-12-21, day one**
+- ✅ **Native stereo, headset side:** each eye gets its own image on a projection layer at the headset's
+  full per-eye resolution (2688 × 2880 on a Quest 3 at Virtual Desktop's Ultra), 90 pairs a second, poses
+  and FOVs published for the game's camera (#21).
+- ✅ **Motion controls:** the VR controllers drive the game directly through its own Steam Input, no
+  virtual gamepad, no driver (#20).
+- ✅ **Sharper screen:** the launcher reads the headset's resolution and sets the game's to match, with a
+  percentage to scale it up or down in 10 % steps (#16).
+- ✅ **The game loads in VR:** the launcher starts the game offline with the mod loaded, and the game plays
+  on a big screen in front of you, placed where you're facing and moved again when you recentre (#9, #10,
+  #13).
+- Recording of every test run: only the game's window and its own sound (#14, #18).
+- Research, from public sources and our own read of the exe: starting the game without anti-cheat, the
+  renderer, the camera, input, cutscenes, the AC's skeleton and the VR body plan, frame generation and
+  upscaling for VR (#5, #7, #8, #15, #19, #22, #23).
+- FSR will be swappable: AMD's own signed DLL beside the mod, so the driver's FSR 4 upgrade or a player's
+  own upscaler tool can replace it (design 5d).
+- The design: native stereo from the start, motion controls in v1, VR bodies, holsters, physical melee,
+  aim-cone targeting, FSR per eye (#1, #3, #4, #11, #12).
+- The project starts: the repo, the skeleton DLL, self-tests and builds on GitHub (#1, #2, #6).
 
 ## What it will be
 

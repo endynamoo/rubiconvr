@@ -1,0 +1,119 @@
+#pragma once
+
+// The OpenXR actions of the VR controls (xr/XrInput.cpp) and the bindings suggested for each
+// controller profile: Oculus Touch first (Quest 3, the owner's headset), then Valve Index and the
+// Khronos simple controller as fallbacks. Pure (no OpenXR code): input_route_selftest.
+//
+// The approach (one action set, actions with both hands as subaction paths, bindings suggested per
+// profile, attached once right after xrCreateSession) is Genkō: Fallen Tsushima's
+// (endynamoo/tsushimavr, MIT, same author), src/xr/HeadTracking.cpp CreateActions at commit
+// 088f0ed6b; the action list and the tables are new.
+
+#include <cstddef>
+
+namespace rv::xrbindings {
+
+// Per-hand actions are read per hand (subaction path); the face buttons and menu once.
+enum class Act : int { Stick, Trigger, Grip, StickClick, ThumbRest, A, B, X, Y, Menu, Count };
+inline constexpr int kActCount = static_cast<int>(Act::Count);
+
+enum class Kind { Bool, Float, Vector2 };
+
+struct ActInfo {
+    const char* name;       // the OpenXR action name (lower case, no spaces)
+    const char* localized;
+    Kind kind;
+    bool perHand;
+};
+
+inline constexpr ActInfo kActs[kActCount] = {
+    {"stick", "Stick", Kind::Vector2, true},
+    {"trigger", "Trigger", Kind::Float, true},
+    {"grip", "Grip", Kind::Float, true},
+    {"stick_click", "Stick Click", Kind::Bool, true},
+    {"thumb_rest", "Thumb Rest Touch", Kind::Bool, true},
+    {"button_a", "A", Kind::Bool, false},
+    {"button_b", "B", Kind::Bool, false},
+    {"button_x", "X", Kind::Bool, false},
+    {"button_y", "Y", Kind::Bool, false},
+    {"menu", "Menu", Kind::Bool, false},
+};
+
+struct Binding {
+    Act act;
+    const char* path;
+};
+
+struct Profile {
+    const char* path;
+    const char* name;
+    const Binding* bindings;
+    size_t count;
+};
+
+inline constexpr Binding kTouch[] = {
+    {Act::Stick, "/user/hand/left/input/thumbstick"},
+    {Act::Stick, "/user/hand/right/input/thumbstick"},
+    {Act::Trigger, "/user/hand/left/input/trigger/value"},
+    {Act::Trigger, "/user/hand/right/input/trigger/value"},
+    {Act::Grip, "/user/hand/left/input/squeeze/value"},
+    {Act::Grip, "/user/hand/right/input/squeeze/value"},
+    {Act::StickClick, "/user/hand/left/input/thumbstick/click"},
+    {Act::StickClick, "/user/hand/right/input/thumbstick/click"},
+    {Act::ThumbRest, "/user/hand/left/input/thumbrest/touch"},
+    {Act::ThumbRest, "/user/hand/right/input/thumbrest/touch"},
+    {Act::A, "/user/hand/right/input/a/click"},
+    {Act::B, "/user/hand/right/input/b/click"},
+    {Act::X, "/user/hand/left/input/x/click"},
+    {Act::Y, "/user/hand/left/input/y/click"},
+    {Act::Menu, "/user/hand/left/input/menu/click"},  // the right one is the system button
+};
+
+// Index: the left hand's A/B are X/Y; the menu is a firm press on the left trackpad (its system
+// buttons belong to SteamVR).
+inline constexpr Binding kIndex[] = {
+    {Act::Stick, "/user/hand/left/input/thumbstick"},
+    {Act::Stick, "/user/hand/right/input/thumbstick"},
+    {Act::Trigger, "/user/hand/left/input/trigger/value"},
+    {Act::Trigger, "/user/hand/right/input/trigger/value"},
+    {Act::Grip, "/user/hand/left/input/squeeze/value"},
+    {Act::Grip, "/user/hand/right/input/squeeze/value"},
+    {Act::StickClick, "/user/hand/left/input/thumbstick/click"},
+    {Act::StickClick, "/user/hand/right/input/thumbstick/click"},
+    {Act::A, "/user/hand/right/input/a/click"},
+    {Act::B, "/user/hand/right/input/b/click"},
+    {Act::X, "/user/hand/left/input/a/click"},
+    {Act::Y, "/user/hand/left/input/b/click"},
+    {Act::Menu, "/user/hand/left/input/trackpad/force"},
+};
+
+// The simple controller: select fires the arm weapon of its hand, menu opens the menu.
+inline constexpr Binding kSimple[] = {
+    {Act::Trigger, "/user/hand/left/input/select/click"},
+    {Act::Trigger, "/user/hand/right/input/select/click"},
+    {Act::Menu, "/user/hand/left/input/menu/click"},
+};
+
+inline constexpr Profile kProfiles[] = {
+    {"/interaction_profiles/oculus/touch_controller", "Oculus Touch", kTouch, sizeof(kTouch) / sizeof(kTouch[0])},
+    {"/interaction_profiles/valve/index_controller", "Valve Index", kIndex, sizeof(kIndex) / sizeof(kIndex[0])},
+    {"/interaction_profiles/khr/simple_controller", "Khronos simple", kSimple, sizeof(kSimple) / sizeof(kSimple[0])},
+};
+inline constexpr size_t kProfileCount = sizeof(kProfiles) / sizeof(kProfiles[0]);
+
+inline bool StartsWith(const char* text, const char* prefix) {
+    if (!text || !prefix) return false;
+    for (; *prefix; ++text, ++prefix) {
+        if (*text != *prefix) return false;
+    }
+    return true;
+}
+
+// 0 for a left-hand path, 1 for a right-hand one, -1 otherwise.
+inline int HandOf(const char* path) {
+    if (StartsWith(path, "/user/hand/left/input/")) return 0;
+    if (StartsWith(path, "/user/hand/right/input/")) return 1;
+    return -1;
+}
+
+}  // namespace rv::xrbindings
