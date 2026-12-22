@@ -21,6 +21,8 @@ enum class Feature : uint8_t {
     BodyRead,      // its skeleton (VRIK)
     MenuRead,      // which menu is up (the theater screen)
     CutsceneRead,  // whether a real-time scene runs (the theater screen)
+    LookRead,      // the player's camera rig, ChrCam and its follow camera (the face-look probe)
+    LookWrite,     // writing the follow camera's orientation (face-look, FACE-LOOK.md)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -43,6 +45,10 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::HkaSkeletonVtable}, 4},
     {Feature::MenuRead, "menu read", false, {Addr::CSMenuMan}, 1},
     {Feature::CutsceneRead, "cutscene read", false, {Addr::CSRemo, Addr::CSRemoManSteps}, 2},
+    {Feature::LookRead, "player camera read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::ChrCamVtable, Addr::FollowCam2Vtable}, 4},
+    {Feature::LookWrite, "player camera write", true,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::ChrCamVtable, Addr::FollowCam2Vtable}, 4},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

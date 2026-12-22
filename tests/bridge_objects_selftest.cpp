@@ -133,8 +133,78 @@ int main() {
     Check(!p.Position(pos), "player: a position 1e9 m out is not one");
     space.Put<uint64_t>(player, B + rva1900::kWorldChrManVtable);
     Check(!Player::Find(m, t).Valid(), "player: another class at +0xA5A0, not the player");
+
+    // --- Face-look: the camera rig, [WorldChrMan] -> +0xA790 ChrCam -> +0x130 ChrFollowCam2 (FACE-LOOK.md 2) ---
+    {
+        const uint64_t rigVt = B + rva1900::kChrCamVtable, followVt = B + rva1900::kFollowCam2Vtable;
+        const uint64_t rigAt = heap + 0x5000, followAt = heap + 0x7000;  // 0x1190 and 0xAD0 bytes fit before 0x10000
+        Check(!ChrCam::Find(m, t).Valid(), "rig: not found while the registry lacks its vtables");
+        ok(Addr::ChrCamVtable, rva1900::kChrCamVtable);
+        ok(Addr::FollowCam2Vtable, rva1900::kFollowCam2Vtable);
+        Check(!ChrCam::Find(m, t).Valid(), "rig: no pointer at WorldChrMan +0xA790 yet");
+        space.Put<uint64_t>(wcm + layout::kWorldChrManChrCam, rigAt);
+        space.Put<uint64_t>(rigAt, rigVt);
+        for (int k = 0; k < 16; ++k) space.Put<float>(rigAt + layout::kChrCamMatrix + k * 4, (k % 5 == 0) ? 1.0f : 0.0f);
+        space.Put<int32_t>(rigAt + layout::kChrCamMode, 0);
+        space.Put<float>(rigAt + layout::kChrCamBlendLeft, 0.25f);
+        space.Put<float>(rigAt + layout::kChrCamBlendTime, 0.5f);
+        space.Put<uint64_t>(rigAt + layout::kChrCamFollow, followAt);
+        space.Put<uint64_t>(followAt, followVt);
+        space.Put<float>(followAt + layout::kFollowCamRot, -0.12f);
+        space.Put<float>(followAt + layout::kFollowCamYaw, 2.5f);
+        space.Put<float>(followAt + layout::kFollowCamPitchPrev, -0.12f);
+        const ChrCam rig = ChrCam::Find(m, t);
+        Check(rig.Valid() && rig.Address() == rigAt, "rig: ChrCam through WorldChrMan +0xA790, its vtable checked");
+        float rw[16] = {};
+        int32_t mode = -1;
+        float left = 0, len = 0;
+        Check(rig.World(rw) && rw[0] == 1.0f && rw[10] == 1.0f && rig.Mode(&mode) && mode == 0 && rig.Blend(&left, &len) &&
+                  left == 0.25f && len == 0.5f,
+              "rig: its matrix, mode (0 Follow) and blend");
+        const FollowCam fc = rig.Follow();
+        float pitch = 0, yaw = 0;
+        Check(fc.Valid() && fc.Address() == followAt && rig.FollowPointer() == followAt, "follow camera: +0x130, ChrFollowCam2's vtable");
+        Check(fc.CamRot(&pitch, &yaw) && pitch == -0.12f && yaw == 2.5f, "follow camera: m_camRot (pitch, yaw) at +0x1E0");
+        Check(fc.SetAngle(layout::kFollowCamYaw, -3.0f) && fc.CamRot(&pitch, &yaw) && yaw == -3.0f, "follow camera: the yaw written");
+        Check(fc.SetAngle(layout::kFollowCamPitchPrev, 0.3f), "follow camera: the pitch's smoothing start written");
+        // Refusals: not an angle there now (a pointer's half, a flag word), out of the object, unaligned, a bad value.
+        space.Put<uint32_t>(followAt + 0x100, 0xFFFFFFFFu);  // NaN as a float
+        space.Put<float>(followAt + 0x104, 1e6f);
+        Check(!fc.SetAngle(0x100, 0.5f) && !fc.SetAngle(0x104, 0.5f), "follow camera: never over a value that is not an angle");
+        Check(!fc.SetAngle(0x1E2, 0.5f) && !fc.SetAngle(static_cast<uint32_t>(layout::kFollowCamSize), 0.5f) &&
+                  !fc.SetAngle(0, 0.5f) && !fc.SetAngle(4, 0.5f),
+              "follow camera: unaligned, past its end, or over its vtable: refused");
+        Check(!fc.SetAngle(layout::kFollowCamYaw, NAN) && !fc.SetAngle(layout::kFollowCamYaw, 20.0f) && fc.CamRot(&pitch, &yaw) &&
+                  yaw == -3.0f,
+              "follow camera: a NaN or a value over two turns is never written");
+        // Another class at +0x130 (the aim camera, the ACV follow camera): not Valid, nothing written.
+        space.Put<uint64_t>(followAt, B + 0x37D3100);
+        const FollowCam other = rig.Follow();
+        Check(!other.Valid() && !other.SetAngle(layout::kFollowCamYaw, 1.0f) && !other.CamRot(&pitch, &yaw) &&
+                  rig.FollowPointer() == followAt,
+              "follow camera: another class is refused (its pointer still logged)");
+        space.Put<uint64_t>(followAt, followVt);
+        // The view taken, then the object freed: refused.
+        const FollowCam taken = rig.Follow();
+        space.Put<uint64_t>(followAt, 0);
+        Check(!taken.SetAngle(layout::kFollowCamYaw, 1.0f), "follow camera: freed after it was taken: the write is refused");
+        space.Put<uint64_t>(followAt, followVt);
+        space.Put<uint64_t>(rigAt, B + rva1900::kPerspCameraVtable);
+        Check(!ChrCam::Find(m, t).Valid(), "rig: a plain camera at +0xA790 is not ChrCam");
+        space.Put<uint64_t>(rigAt, rigVt);
+        space.Put<uint64_t>(rigAt + layout::kChrCamFollow, 0);
+        Check(ChrCam::Find(m, t).Valid() && !ChrCam::Find(m, t).Follow().Valid(), "rig: no follow camera yet");
+        // A "follow camera" in the exe's read-only data could never be written.
+        const uint64_t inRdata = B + 0x37D6000;
+        space.Put<uint64_t>(inRdata, followVt);
+        space.Put<float>(inRdata + layout::kFollowCamYaw, 0.5f);
+        FollowCam ro(&m, inRdata, followVt);
+        Check(ro.Valid() && !ro.SetAngle(layout::kFollowCamYaw, 1.0f), "follow camera: one in the exe's read-only data is never written");
+    }
+
     space.Put<uint64_t>(wcm, 0x1400);
     Check(!Player::Find(m, t).Valid(), "player: WorldChrMan's vtable wrong, nothing");
+    Check(!ChrCam::Find(m, t).Valid(), "rig: WorldChrMan's vtable wrong, nothing");
 
     std::printf("%s\n", bridgetest::g_failures ? "FAILED" : "all passed");
     return bridgetest::g_failures ? 1 : 0;

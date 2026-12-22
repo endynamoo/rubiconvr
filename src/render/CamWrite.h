@@ -65,4 +65,18 @@ struct CameraCandidate {
 inline constexpr size_t kCandidates = 24;
 size_t CameraCandidates(CameraCandidate* out, size_t max);
 
+// --- Face-look (render/FaceLook.h, docs/FACE-LOOK.md): what the face-look thread needs from the head
+// camera. Lock-free, no game memory: safe from any thread. ---
+// The head's reference pose (the pose that maps to the view's base yaw), the count of references taken so
+// far (it changes at each recenter or head-file edit) and its yaw (facelook::RefYaw). False before the first.
+bool HeadReference(stereo::Pose* out, uint32_t* generation, float* refYaw);
+// The next head pose becomes the reference (face-look's `recenter`).
+void RequestRecenter();
+// The yaw (radians, the game's convention) the head camera last turned from, face-look's or its own facing.
+bool LastFacingYaw(float* out);
+// The head camera sits at the AC's eyes, in play: the AC eyes' gate is on (an anchor in a sortie, not the
+// garage's FOV, the game camera near the AC).
+bool AcEyesOn();
+// --- end Face-look ---
+
 }  // namespace rv::camwrite

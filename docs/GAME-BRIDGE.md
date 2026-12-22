@@ -47,7 +47,7 @@ addresses, reads and guards. Here features talk only to the bridge, never to raw
 
 ## The registry (1.9.0.0)
 
-All ten have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
+All twelve have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
 (the fast check at their place, and a full scan as for an unknown build: each found exactly once, same
 address).
 
@@ -63,6 +63,8 @@ address).
 | `CSRemo` [guess] | `+0x4E17A80` | global | CUTSCENES 2 |
 | CSRemoMan steps | `+0x4E17FD0` | table | CUTSCENES 2 |
 | hkaSkeleton vtable | `+0x3DD5F00` | vtable | VRIK-BODIES 2.2 |
+| ChrCam vtable | `+0x37C7470` | vtable | AC-PLACE-CAMRIG 1 |
+| ChrFollowCam2 vtable | `+0x37D0320` | vtable | FACE-LOOK 2.1 (its destructor) |
 
 **How the signatures were made** (our own read of the exe, read-only, the game not run): numpy finds every
 4-byte RIP-relative displacement in the plain `.text` that names the address; of those, the
@@ -107,6 +109,8 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `BodyRead` | PlayerRead's + hkaSkeleton vtable | no |
 | `MenuRead` | CSMenuMan | no |
 | `CutsceneRead` | CSRemo, CSRemoMan steps | no |
+| `LookRead` | WorldChrMan, its vtable, ChrCam vtable, ChrFollowCam2 vtable | no |
+| `LookWrite` | the same | yes (known build only): face-look's floats in the follow camera |
 
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a

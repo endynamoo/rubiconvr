@@ -61,6 +61,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   and off live by its file next to the game, without a restart; once a second the log lines up the AC's
   facing by each probe and by the AC eyes against the way the AC travels, so one test run shows which is
   right (#?).
+- 🧪 **The AC faces where you look (face-look), first build:** behind `rubiconvr_face_look.txt`, your
+  headset's turn (and, if you ask, its up and down) turns the game's own camera, so the AC turns and aims
+  where you look instead of steering like a tank; the stick still turns you, smoothly, and your view never
+  chases the AC's turn. A read-only probe finds the camera's angle fields live, writes stop on their own if
+  the game puts its own back, and nothing is written in the garage or outside normal play (#?).
 
 **2026-12-21, day one**
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same

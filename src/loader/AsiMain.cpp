@@ -16,6 +16,7 @@
 #include "mod_version.h"
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
+#include "render/FaceLook.h"
 #include "render/NsProbe.h"
 #include "render/NsReplay.h"
 #include "render/RenderSize.h"
@@ -94,6 +95,10 @@ DWORD WINAPI MainThread(LPVOID) {
     // M2 P2: the camera write, only with rubiconvr_cam_test.txt or rubiconvr_cam_head.txt next to the
     // game's exe (render/CamWrite.h). Data writes into the camera objects; nothing in the exe's code.
     rv::camwrite::Start(vrScreen);
+    // M3, face-look: the head's yaw drives the game's camera rig, so the AC turns and aims where the player
+    // looks; only with rubiconvr_face_look.txt next to the game's exe (render/FaceLook.h, docs/FACE-LOOK.md).
+    // Data through the bridge only; after the camera write, whose head reference and gate it reads.
+    rv::facelook::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);
