@@ -45,6 +45,8 @@ struct Anchor {
     bool hasBodyFwd = false;
     V3 bodyFwd;              // the AC's forward (+Z of its placement), when its turn is known
     V3 acPos;                // the AC's placement (where it stands)
+    V3 vel;                  // its velocity, m/s, from the last two reads (zero when unknown)
+    int64_t qpc = 0;         // QueryPerformanceCounter at the read (0: unknown)
     bool fromPose = false;   // the bone from the moving pose (else from the rest pose)
     int boneIndex = -1;
     char boneName[32] = {};

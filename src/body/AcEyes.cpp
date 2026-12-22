@@ -70,6 +70,7 @@ struct Snap {
 };
 stereo::SeqBox<Snap> g_snap;
 std::atomic<uint32_t> g_kickSeq{0};
+V3 g_lastVel;  // the anchor thread only
 
 std::wstring ExeDir() {
     wchar_t path[MAX_PATH]{};
@@ -1092,6 +1093,40 @@ DWORD WINAPI AnchorThread(void*) {
         const bool hadLayout = g_layout.ok;
         ReleaseSRWLockShared(&g_lock);
         s.kick = kickSeen;
+        // The AC's velocity from two reads, for the camera write's one-frame step ahead (run45-48's analysis:
+        // the anchor is a frame old when the next camera is written; the camera trailed the AC by v x frame).
+        {
+            static bool have = false;
+            static V3 lastPos;
+            static int64_t lastQ = 0;
+            LARGE_INTEGER q, f;
+            QueryPerformanceCounter(&q);
+            QueryPerformanceFrequency(&f);
+            if (s.valid) {
+                const double dt = have ? static_cast<double>(q.QuadPart - lastQ) / static_cast<double>(f.QuadPart) : 0.0;
+                const V3 d = s.anchor.acPos - lastPos;
+                const float dist = camwrite::Len(d);
+                if (have && dt > 0.002 && dt < 0.1 && dist < 20.0f) {
+                    if (dist > 1e-5f) {  // a read between two camera updates sees the same latched place: keep the last
+                        s.anchor.vel = d * static_cast<float>(1.0 / dt);
+                        lastPos = s.anchor.acPos;
+                        lastQ = q.QuadPart;
+                        g_lastVel = s.anchor.vel;
+                    } else {
+                        s.anchor.vel = dt < 0.05 ? g_lastVel : V3{};
+                        if (dt >= 0.05) g_lastVel = V3{};
+                    }
+                } else {
+                    lastPos = s.anchor.acPos;
+                    lastQ = q.QuadPart;
+                    g_lastVel = V3{};
+                    have = true;
+                }
+                s.anchor.qpc = q.QuadPart;
+            } else {
+                have = false;
+            }
+        }
         g_snap.Write(s);
         // About a second of failed reads with a layout: the finder looks again.
         if (s.valid || !hadLayout) {

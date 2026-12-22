@@ -292,6 +292,18 @@ void UpdateAcEyes(const Settings& s) {
     if (acEyes::Latest(&g_ac, s.headCfg.bone.c_str(), &why)) {  // writes g_ac only when it succeeds
         g_haveAc = true;
         g_acLastGood = now;
+        // Stepped ahead to now by the AC's velocity (at most 50 ms): the read is from the last frame's camera.
+        if (g_ac.qpc) {
+            LARGE_INTEGER q, f;
+            QueryPerformanceCounter(&q);
+            QueryPerformanceFrequency(&f);
+            const double age = static_cast<double>(q.QuadPart - g_ac.qpc) / static_cast<double>(f.QuadPart);
+            if (age > 0 && age < 0.05) {
+                const V3 step = g_ac.vel * static_cast<float>(age);
+                g_ac.acPos = g_ac.acPos + step;
+                g_ac.bone = g_ac.bone + step;
+            }
+        }
         return;
     }
     if (g_haveAc && now - g_acLastGood <= kAcHoldMs) {
@@ -833,10 +845,10 @@ void ApplyLocked(Source src) {
             if (s.stereo && s.st.eyes) AddCandidate(cur, static_cast<uint8_t>(1 + c));
             g_pacer.OnGameWrite(Ms(seenAt));
             if (!acKicked && s.head && s.headCfg.anchorAc) {  // --- AC eyes: read the frame's anchor ---
-                // The frame's own anchor before the camera is written (stereo writes it once a frame).
-                static std::atomic<uint64_t> lateAnchors{0};
-                if (!acEyes::KickAndWait(1000)) lateAnchors.fetch_add(1, std::memory_order_relaxed);
-                UpdateAcEyes(s);
+                // No wait here (runs 47-48: waiting up to 1 ms for a fresh read left the game's own third-person
+                // camera in place, and whole frames were drawn from it, 4 a second). The anchor is stepped ahead
+                // by the AC's velocity instead (UpdateAcEyes).
+                acEyes::Kick();
                 acKicked = true;
             }
             if (!faceKicked) {  // --- Face-look: the rig's update for this frame has run ---
