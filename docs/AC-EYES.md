@@ -175,6 +175,8 @@ view   = eye + the head's room-scale movement in the facing's frame x scale;  or
 
 - **Scale 1 by default (real metres)**: leaning 30 cm moves the eye 30 cm, inside the AC's head; the
   inner ear and the eye distance agree, so the world keeps its size. `scale` is there to try.
+- **Room scale** (`roomscale on` in the same file, docs/ROOM-SCALE.md): that movement held inside the AC's
+  head (`roomscale_radius`, a soft edge), the AC walked after a step, recentred with the headset.
 - **Defaults 0.8 m forward, 0.6 m up** from the bone: in front of the head's face; tuned live.
 - **Nothing is smoothed.**
 

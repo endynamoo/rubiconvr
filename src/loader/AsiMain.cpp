@@ -21,6 +21,7 @@
 #include "render/NsReplay.h"
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
+#include "roomscale/RoomScaleLive.h"
 #include "xr/XrScreen.h"
 
 namespace {
@@ -105,6 +106,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3: the AC's head out of the view. The probe (rubiconvr_head_probe.txt, read-only) and the first
     // toggle (rubiconvr_head_hide.txt): data through the bridge, nothing in the exe (body/HeadHide.h).
     rv::headhide::Start();
+    // M3: room scale's log thread (roomscale/RoomScaleLive.h); room scale itself is off unless the head file
+    // says `roomscale on`: the head's place inside the AC, and the AC walking after the player (left stick).
+    rv::roomscale::Start();
     return 0;
 }
 

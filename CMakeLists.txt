@@ -340,6 +340,18 @@ target_sources(rubiconvr PRIVATE src/body/HeadHide.cpp)
 # Names, parts, the walk, the block's shape and ranking, the switch file, the writes over fake memory.
 rv_selftest(head_hide_selftest)
 # --- end Head hide --------------------------------------------------------------------------
+# --- Room scale -------------------------------------------------------------------------------
+# M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
+# rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,
+# the settings) and RoomScaleInput.h (the stick merge), both in room_scale_selftest; the camera write's
+# use of it (camwrite/CamMath.h RoomCamera, both eyes and native stereo's right eye) in room_camera_selftest.
+target_sources(rubiconvr PRIVATE
+    src/roomscale/RoomScaleLive.cpp
+    src/roomscale/RoomScaleInput.cpp
+)
+rv_selftest(room_scale_selftest)
+rv_selftest(room_camera_selftest)
+# --- end Room scale ---------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,

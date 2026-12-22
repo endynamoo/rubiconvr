@@ -13,6 +13,7 @@
 
 #include "common/Log.h"
 #include "input/PadMap.h"
+#include "roomscale/RoomScaleInput.h"
 #include "xr/XrBindings.h"
 
 namespace rv::xrinput {
@@ -218,6 +219,9 @@ void Sync(XrSession session) {
     const XrVector2f right = GetVector(xb::Act::Stick, session, g_hands[1]);
     c.lx = left.x;
     c.ly = left.y;
+    // --- Room scale --- (src/roomscale/RoomScaleInput.h): the AC walking after the player's head, added to
+    // the player's own left stick (the player's stick wins). Nothing changes while room scale is off.
+    roomscale::MergeLeftStick(&c.lx, &c.ly);
     c.rx = right.x;
     c.ry = right.y;
     c.leftTrigger = GetFloat(xb::Act::Trigger, session, g_hands[0]);

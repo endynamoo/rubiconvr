@@ -55,7 +55,7 @@ view is still being fixed, so only the left is shown. The flat game window, reco
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
-**2026-12-22**
+**2026-12-22, day two**
 - 🧪 **Which way the AC faces, three ways at once:** the two read-only probes of the AC's place (the chase
   camera's own chain and the physics world) and the head hide are now in the stereo build, each switched on
   and off live by its file next to the game, without a restart; once a second the log lines up the AC's
@@ -66,6 +66,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   where you look instead of steering like a tank; the stick still turns you, smoothly, and your view never
   chases the AC's turn. A read-only probe finds the camera's angle fields live, writes stop on their own if
   the game puts its own back, and nothing is written in the garage or outside normal play (#?).
+- 🧪 **Room scale in the AC's head:** with `roomscale on` in `rubiconvr_cam_head.txt`, leaning, crouching and
+  stepping move the view from the AC's eyes, in the AC's facing, and the view slows to a stop at the edge of
+  its head (`roomscale_radius`, 0.6 m) instead of leaving it; both eyes, native stereo's right eye included,
+  move together; recentring the headset puts you back at the AC's eyes, facing its front. The lean is 1:1 with
+  the eyes' own scale by default (`roomscale_scale auto`), so the world keeps its size; off by default
+  (docs/ROOM-SCALE.md) (#?).
 
 **2026-12-21, day one**
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
@@ -104,6 +110,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **The AC's head out of your view (first step):** research, a probe that finds the AC's own part models
   in the game (seen working in AC TEST), and switches that try each of their display settings, the first
   test to hide the head from your view while its shadow stays; not yet seen working (#?).
+- 🧪 **Room scale (built, not yet in the game's camera):** lean, crouch and look around inside the AC's head;
+  walk away from its centre and the AC walks after you on the left stick (your own stick always wins), then
+  stops under you; recentre puts you back at its eyes. Genkō's room-scale rules, scaled to an AC; off by
+  default (docs/ROOM-SCALE.md) (#?).
 - ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
   data only, never the game's code; every address is checked by its signature at start, and a feature whose
   address moved after a game update switches off cleanly instead of crashing (#31).

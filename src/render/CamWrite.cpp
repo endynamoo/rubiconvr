@@ -14,6 +14,7 @@
 #include <d3d12.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -38,6 +39,7 @@
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/PresentHook.h"
+#include "roomscale/RoomScaleLive.h"  // --- Room scale ---
 #include "xr/AerTag.h"
 #include "xr/EyeFrustum.h"
 #include "xr/StereoPose.h"
@@ -184,6 +186,12 @@ bool g_haveHead = false;
 uint64_t g_headFrame = 0;
 stereo::HeadSnapshot g_snap;  // the newest pose snapshot (stereo uses both eyes)
 bool g_haveSnap = false;
+// --- Room scale: the runtime's recentre (RecentreHead, from the XR thread): the XrTime from which the poses are
+// in the new space (0: none asked), when it was asked, and how many re-takes were done (for the log) ---
+std::atomic<int64_t> g_recentreAt{0};
+std::atomic<uint64_t> g_recentreTick{0};
+std::atomic<uint32_t> g_headRecentres{0};
+// --- end Room scale ---
 
 // --- Face-look (render/FaceLook.h): the reference published for its thread (counted, with its yaw), a
 // recenter it asked for, and the yaw the head camera last turned from. ---
@@ -572,8 +580,37 @@ void ApplyNear(CamState& st, float want) {
 }
 // --- end AC eyes ---
 
+// --- Room scale (roomscale/RoomScaleLive.h, docs/ROOM-SCALE.md): the head's centre held inside the AC's reach
+// from a recentred room origin (and, standing, the AC walked after it), in place of the head's raw movement times
+// `scale`. `game`: the game's own camera (the left stick's yaw; the AC's place without the AC's eyes); `eyeBase`:
+// the camera the head moves from (its yaw is the room's frame). False (room scale off, no head pose, `position
+// off`): the camera does as before. g_camLock held; the room steps at most every 2 ms (several cameras share one).
+bool RoomView(const Settings& s, const CamPose& game, const CamPose& eyeBase, V3* out) {
+    const bool position = s.stereo ? s.st.position : s.headCfg.position;
+    if (!s.head || !s.headCfg.room.on || !g_haveHead || !position) return false;
+    roomscale::CameraIn in;
+    in.head[0] = g_head.pos.x;
+    in.head[1] = g_head.pos.y;
+    in.head[2] = g_head.pos.z;
+    in.q = g_head.q;
+    const V3 ac = s.headCfg.anchorAc && g_haveAc ? g_ac.acPos : game.pos;
+    in.acValid = true;
+    in.ac[0] = ac.x;
+    in.ac[1] = ac.y;
+    in.ac[2] = ac.z;
+    in.frameYaw = roomscale::YawFromForward(eyeBase.fwd.x, eyeBase.fwd.z);
+    in.stickYaw = roomscale::YawFromForward(game.fwd.x, game.fwd.z);
+    in.eyeScale = s.stereo ? s.st.scale : s.headCfg.scale;
+    float v[3];
+    if (!roomscale::OnCamera(in, v)) return false;
+    *out = {v[0], v[1], v[2]};
+    return true;
+}
+// --- end Room scale ---
+
 CamMatrix Compose(const CamMatrix& base, const Settings& s) {
-    CamPose p = FromMatrix(base);
+    const CamPose game = FromMatrix(base);
+    CamPose p = game;
     // --- AC eyes: the head moves from the AC's eyes instead of the game camera ---
     if (s.head && s.headCfg.anchorAc && g_haveAc)
         p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto}, &g_acUsedBody);
@@ -582,7 +619,9 @@ CamMatrix Compose(const CamMatrix& base, const Settings& s) {
     if (s.head && g_haveHead) {
         HeadDelta h = g_head;
         if (!s.headCfg.position) h.pos = {};
-        p = HeadCamera(p, h, s.headCfg.scale);
+        V3 room;
+        if (RoomView(s, game, p, &room)) p = RoomCamera(p, h.q, room, V3{});  // --- Room scale ---
+        else p = HeadCamera(p, h, s.headCfg.scale);
     }
     if (s.test && s.cfg.hasOffset) p = Offset(p, {s.cfg.offset[0], s.cfg.offset[1], s.cfg.offset[2]});
     if (s.test && s.cfg.hasYaw) p = YawWorld(p, s.cfg.yawDeg * kDegToRad);
@@ -611,6 +650,19 @@ void UpdateHead(const Settings& s) {
         return;
     }
     if (g_recenter.exchange(false, std::memory_order_acq_rel)) g_haveRef = false;  // --- Face-look: `recenter` ---
+    // --- Room scale: the runtime's recentre re-takes the head's reference once the poses are in the new space
+    // (or after 1 s), with room scale on: the view back at the AC's eyes, facing its front ---
+    const int64_t recentreAt = g_recentreAt.load(std::memory_order_acquire);
+    if (recentreAt && (snap.displayTime >= recentreAt ||
+                       GetTickCount64() - g_recentreTick.load(std::memory_order_relaxed) > 1000)) {
+        int64_t expected = recentreAt;
+        if (g_recentreAt.compare_exchange_strong(expected, 0, std::memory_order_acq_rel) && s.head &&
+            s.headCfg.room.on) {
+            g_haveRef = false;
+            g_headRecentres.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    // --- end Room scale ---
     if (!g_haveRef) {
         g_ref = snap.head;
         // The reference's orientation is the room's own forward (OpenXR LOCAL, what the headset's recentre
@@ -622,6 +674,7 @@ void UpdateHead(const Settings& s) {
         g_refYaw = facelook::RefYaw(g_ref);
         g_refPub.Write({g_ref, ++g_refGen, g_refYaw});
         // --- end Face-look ---
+        roomscale::Recentre();  // --- Room scale: the room's origin with the head's new reference ---
     }
     g_head = HeadFromXr(g_ref, snap.head);
     g_headFrame = snap.frameId;
@@ -646,6 +699,7 @@ struct StereoPass {
     bool native = false;
     stereo::EyeView other;
     float shift = 0;
+    stereo::Vec3 eyeOffset;  // Room scale: the written eye's offset from the head (LOCAL), times ipd and scale
 };
 
 // This pass's eye (the frame's own if already written, else the other of the last frame's), its pose
@@ -678,6 +732,7 @@ bool PrepareStereo(const Settings& s, StereoPass* sp) {
     const stereo::Vec3 moved = s.st.position ? stereo::Sub(snap.head.p, g_ref.p) : stereo::Vec3{};
     sp->pose.q = eye.q;
     sp->pose.p = stereo::Add(g_ref.p, stereo::Scale(stereo::Add(moved, offset), s.st.scale));
+    sp->eyeOffset = stereo::Scale(offset, s.st.scale);  // --- Room scale ---
     sp->view.pose = sp->pose;
     sp->view.fov = stereo::ImageFov(f, s.st.aspect, g_gameAspect);
     if (sp->native) {
@@ -697,14 +752,20 @@ bool PrepareStereo(const Settings& s, StereoPass* sp) {
 }
 
 // The game camera turned and moved to the eye: its yaw frame, then the eye's pose relative to the start. With
-// the head file's `anchor ac` (AC eyes), the AC's eyes take the game camera's place first.
-CamMatrix ComposeEye(const CamMatrix& base, const stereo::Pose& eye, const Settings& s) {
-    CamPose p = FromMatrix(base);
+// the head file's `anchor ac` (AC eyes), the AC's eyes take the game camera's place first. With `roomscale on`,
+// the head's centre is where the room puts it and the eye its own (scaled) offset from there: the same room
+// offset for both eyes (native stereo's right eye is this camera moved by sp.shift along its right axis).
+CamMatrix ComposeEye(const CamMatrix& base, const StereoPass& sp, const Settings& s) {
+    const CamPose game = FromMatrix(base);
+    CamPose p = game;
     if (s.head && s.headCfg.anchorAc && g_haveAc)
         p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto},
                             &g_acUsedBody);
     p = FaceLookBase(p);  // --- Face-look ---
-    return ToMatrix(HeadCamera(p, HeadFromXr(g_ref, eye), 1.0f), base);
+    const HeadDelta eye = HeadFromXr(g_ref, sp.pose);
+    V3 room;  // --- Room scale ---
+    if (RoomView(s, game, p, &room)) return ToMatrix(RoomCamera(p, eye.q, room, InStartFrame(g_ref, sp.eyeOffset)), base);
+    return ToMatrix(HeadCamera(p, eye, 1.0f), base);
 }
 
 // One pass over the cameras: notice the game's writes and, when `src` is a write point of the timing,
@@ -794,7 +855,7 @@ void ApplyLocked(Source src) {
                     keptGame = true;
                     ++g_stereoNoPose;
                 } else {
-                    target = ComposeEye(st.base, sp.pose, s);
+                    target = ComposeEye(st.base, sp, s);
                 }
             } else {
                 target = Compose(st.base, s);
@@ -1127,7 +1188,20 @@ void CheckFiles(bool first) {
         if (!hasTest && !hasStereo) next.cfg = p.config;  // timing, cams, window from the head file
         Log("cam: %ls: the head-tracked camera ON (%s%s%s); the head is re-centred on its next pose", kHeadFile,
             Joined(p.notes).c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.empty() ? "" : Joined(p.errors).c_str());
+        // --- Room scale: what would keep it from doing what the file says ---
+        const roomscale::Settings& room = p.config.room;
+        const float eyes = hasStereo ? next.st.scale : p.config.scale;
+        if (room.on && !(hasStereo ? next.st.position : p.config.position))
+            Log("cam: %ls: roomscale on, but %ls says `position off`: room scale needs the head's position, so it "
+                "stays off", kHeadFile, hasStereo ? (next.st.eyes ? kNativeFile : kStereoFile) : kHeadFile);
+        if (room.on && !room.scaleAuto && std::fabs(room.scale - eyes) > 1e-3f)
+            Log("cam: %ls: roomscale_scale %.2f with the eyes at scale %.2f: a lean moves the view %.2f times what the "
+                "eyes' distance expects (the world may seem to slide; `roomscale_scale auto` matches them)",
+                kHeadFile, room.scale, eyes, room.scale / (eyes > 0.0f ? eyes : 1.0f));
+        // --- end Room scale ---
     }
+    // --- Room scale: the head file's words to the room (off without the head file); it recentres ---
+    if (first || headChanged) roomscale::Configure(next.headCfg.room);
     const bool active = next.test || next.head || next.stereo;
     {
         CamLock lock;
@@ -1305,6 +1379,7 @@ DWORD WINAPI Watcher(void*) {
     uint64_t lastFaults = 0;
     int lastAcState = 0;  // AC eyes
     uint64_t lastAcLog = 0;
+    uint32_t lastHeadRecentres = 0;  // Room scale
     for (;;) {
         const uint64_t tick = GetTickCount64();
         if (tick - lastFiles >= 250) {
@@ -1348,6 +1423,14 @@ DWORD WINAPI Watcher(void*) {
             lastAcState = acState;
         }
         // --- end AC eyes ---
+        // --- Room scale: the runtime's recentre, once taken ---
+        const uint32_t headRecentres = g_headRecentres.load(std::memory_order_relaxed);
+        if (headRecentres != lastHeadRecentres) {
+            Log("cam: the headset was recentred: the head's reference taken again in the new space (room scale): the "
+                "view back at the eyes, facing the front");
+            lastHeadRecentres = headRecentres;
+        }
+        // --- end Room scale ---
         const uint64_t faults = g_writeFaults.load(std::memory_order_relaxed);
         if (faults != lastFaults) {
             Log("cam: %llu write(s) FAULTED (the last at camera 0x%llX): skipped", static_cast<unsigned long long>(faults - lastFaults),
@@ -1454,6 +1537,14 @@ void OnPresent() {
 }
 
 stereo::aer::Tag TagCurrentPresent() { return TagPresentBack(0); }
+
+// --- Room scale ---
+void RecentreHead(int64_t changeTime) {
+    if (!g_enabled.load(std::memory_order_relaxed)) return;
+    g_recentreTick.store(GetTickCount64(), std::memory_order_relaxed);
+    g_recentreAt.store(changeTime > 0 ? changeTime : 1, std::memory_order_release);
+}
+// --- end Room scale ---
 
 size_t CameraCandidates(CameraCandidate* out, size_t max) {
     AcquireSRWLockShared(&g_candLock);
