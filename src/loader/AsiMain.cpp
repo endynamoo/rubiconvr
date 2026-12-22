@@ -22,8 +22,10 @@
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
+#include "reload/MagazineView.h"
 #include "reload/Reload.h"
 #include "reload/ReloadSound.h"
+#include "reload/WeaponAmmo.h"
 #include "render/CamWrite.h"
 #include "render/FaceLook.h"
 #include "render/NsProbe.h"
@@ -148,10 +150,17 @@ DWORD WINAPI MainThread(LPVOID) {
     // Holsters at the hips: the grip there stows a weapon and draws it; only while rubiconvr_holsters.txt is next to the
     // game's exe (carry/Carry.h, docs/HOLSTERS.md; re-read live). It runs right after the arms too.
     rv::carry::Start();
+    // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
+    rv::reload::view::Start(&rv::weaponammo::Latest);
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.
     rv::shots::Start();
+    // Manual reloads, the game's side (reload/WeaponAmmo.h, docs/RELOAD.md): the arm weapons' reload waits for the
+    // player's magazine; only while rubiconvr_reload.txt says `hold on` (re-read live). Data through the bridge only.
+    // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are the picture's: where
+    // a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
+    rv::weaponammo::Start(&rv::reload::view::WellOf, &rv::reload::view::OnEvent);
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

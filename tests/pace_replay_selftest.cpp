@@ -478,6 +478,12 @@ int main() {
         Check(t.find("; buffer ON: a pair waited for the next headset frame 60.0 times a second, 1.0 passed over; the game behind "
                      "its slot in 40.0 frames, 5.0 slots missed; the fewest repeats possible 5.0") != std::string::npos,
               "... the buffer's own counts");
+        // Run63: skipped, though the rule passed none over.
+        s.gameFrames = 123, s.passed = 1, s.withheld = 5;
+        Check(SummaryText(s).find("not our rule's: 5.0 pairs kept back (the camera guard), 2.0 frames without a right eye") != std::string::npos,
+              "... and which of the skipped were not its doing");
+        s.withheld = 40;
+        Check(SummaryText(s).find("40.0 pairs kept back (the camera guard), 0.0 frames without") != std::string::npos, "... never below none");
     }
     // ---- The word, and the pose with it ----
     {
@@ -486,6 +492,17 @@ int main() {
         Settings s = Parse(true, "on buffer off log");
         Check(s.on && !s.buffer && s.log, "buffer off leaves the pacing on");
         Check(!(Parse(true, "buffer") == Parse(true, "")), "a changed word is noticed");
+        Check(Parse(true, "on log buffer").longMs == 0 && Parse(true, "long").longMs == 11.0 && Parse(true, "long on").longMs == 11.0,
+              "`long` is off unless the file says it, then 11 ms");
+        s = Parse(true, "buffer long 9.5 log");
+        Check(s.longMs == 9.5 && s.on && s.buffer && s.log, "long 9.5");
+        s = Parse(true, "on long off");
+        Check(s.longMs == 0 && s.on, "long off leaves the pacing on");
+        s = Parse(true, "long 0 buffer");
+        Check(s.longMs == 0 && s.on && s.buffer, "long 0 is long off, never the pacing");
+        s = Parse(true, "long 1 buffer");
+        Check(s.longMs == 4.0 && s.on && s.buffer && Parse(true, "long 9999").longMs == 200.0, "a limit out of range: the nearest");
+        Check(!(Parse(true, "long") == Parse(true, "long 12")), "a changed limit is noticed");
         PoseAhead p;
         for (int i = 0; i < 110; ++i) p.Note(2);
         Check(p.Decide(true, true, true) == 2, "the pose: 2 headset frames ahead");

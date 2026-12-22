@@ -164,6 +164,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
                  std::fabs(u) <= 50) {
             c.holdUp = v;
             c.holdAhead = u;
+        } else if (key == "hold" && w.size() >= 2 && w[1].find_first_not_of("+-.0123456789") != std::string::npos) {
+            add(&r.others, key + " " + w[1]);  // the game side's (AmmoConfig.h)
         } else if (key == "hold") add(&r.errors, at + "hold takes two distances, each -50 to 50: up, ahead");
         else if (key == "sim_rounds" && num && v >= 1 && v <= 10000) c.simRounds = static_cast<int>(v);
         else if (key == "sim_reserve" && num && v >= 0 && v <= 100000) c.simReserve = static_cast<int>(v);

@@ -241,6 +241,70 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
     return true;
 }
 
+// The arms' own offsets (the forearm in the upper arm, the wrist in the forearm), kept from before arm_length and
+// arm_stretch moved them. The game often writes only a bone's turn and leaves its place: ours stays behind, byte
+// different from what we wrote, so the ledger takes it for the game's and the arm would be made longer again on top
+// of itself (run64: 1.1, 1.21 and 1.33 times, changing from frame to frame). They are lengths of the equipped parts
+// and do not change in play (run63: 2.594 to 2.596 m in 744 looks).
+class ArmOffsets {
+public:
+    static constexpr float kSameM = 0.0005f;
+    static constexpr int kLooks = 5;          // a new length is believed after this many equal looks in a row
+    static constexpr double kGone = 1.0;      // seconds after the last longer arm until every length is the game's again
+
+    void Reset() { *this = ArmOffsets{}; }
+
+    // `pose`: this frame's, just taken; its arms get their own offsets back. True when one had ours in it.
+    bool Hold(const BodyRig& rig, const Config& c, double now, GamePose* pose) {
+        if (!rig.Usable() || !pose->ok) return false;
+        const bool ask = c.armLength != 1.0f || c.armStretch > 0;
+        if (ask) {
+            asked_ = true;
+            last_ = now;
+        } else if (asked_ && now - last_ > kGone) {
+            asked_ = false;
+        }
+        bool any = false;
+        for (int side = 0; side < 2; ++side) {
+            const int bone[2] = {rig.arm[side].fore, rig.arm[side].wrist};
+            bool mine = false;
+            for (int k = 0; k < 2; ++k) {
+                Own& o = own_[side][k];
+                V3& t = pose->local[static_cast<size_t>(bone[k])].t;
+                if (o.looks && Len(t - o.seen) < kSameM) ++o.looks;
+                else o.looks = 1;
+                o.seen = t;
+                // Ours is never shorter than the game's while arm_length is 1 or more, so a shorter one is the game's.
+                const bool ownNow = !asked_ || (c.armLength >= 1.0f && Len(t) < Len(o.t));
+                if (!o.have || (o.looks >= kLooks && ownNow)) {
+                    o.t = t;
+                    o.have = true;
+                }
+                if (!asked_ || Len(t - o.t) < kSameM) continue;
+                t = o.t;
+                mine = true;
+            }
+            if (!mine) continue;
+            any = true;
+            for (int i : rig.armTree[side]) {
+                const int p = rig.parents[i];
+                if (p >= 0) pose->model[i] = Mul(pose->model[p], pose->local[i]);
+            }
+        }
+        return any;
+    }
+
+private:
+    struct Own {
+        V3 t, seen;
+        int looks = 0;
+        bool have = false;
+    };
+    Own own_[2][2];
+    bool asked_ = false;
+    double last_ = 0;
+};
+
 // ---- The solve ----------------------------------------------------------------------------------------------------------
 
 inline constexpr float kTiltSeconds = 0.1f;             // the chest's own lean, from the game, evened out over this

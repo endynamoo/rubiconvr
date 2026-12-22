@@ -44,6 +44,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
+#include "reload/MagazineView.h"
 #include "reload/Reload.h"
 #include "render/CamWrite.h"
 #include "xr/HandPose.h"
@@ -91,6 +92,7 @@ PoseClock g_clock;
 
 // The frame's one answer.
 BodySolver g_solver;
+ArmOffsets g_offsets;           // the arms as long as the game has them, whatever we made of them
 GamePose g_pose, g_look;         // the newest whole pose of the game's; the look being judged
 std::vector<Qs> g_posed;
 Solution g_answer;               // what is kept and written; bones 0: nothing
@@ -137,6 +139,7 @@ struct Stats {
     uint32_t torn = 0, kept = 0;           // looks that were not a whole pose; answers kept because a new one was no good
     const char* tornWhy = "";
     int tornBone = -1;
+    uint32_t ownLength = 0;                // looks with our longer arm left in them, given the game's lengths back
     SolveReport body;                      // the last solve's
     float spinDeg = 0, spinRate = 0;       // the second's largest turn of one bone between two solves
     int spinBone = -1;
@@ -205,6 +208,7 @@ void Unpublish() {
 
 void ForgetSolve() {
     g_solver.Reset();
+    g_offsets.Reset();
     g_stats.body = SolveReport{};
     g_pose.ok = false;
     g_solvedFrame = ~0ull;
@@ -480,6 +484,7 @@ void SolveFrame(uint64_t frame) {
     g_look.at = now;
     if (TakePose(g_rig, g_bytes[static_cast<int>(Array::Model)], g_localTrusted ? g_bytes[static_cast<int>(Array::Local)] : none, g_ledger,
                  &g_pose, &g_look)) {
+        if (g_offsets.Hold(g_rig, g_cfg, now, &g_look)) ++g_stats.ownLength;
         std::swap(g_pose, g_look);
         g_solvedFrame = frame;
     } else {
@@ -521,7 +526,11 @@ void SolveFrame(uint64_t frame) {
     g_answer.layout = g_layoutGen;
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
     g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
+    g_answer.placed = !g_cfg.test && g_aimFrame.place;
+    g_answer.acPos = g_aimFrame.pos;
+    g_answer.acTurn = g_aimFrame.rot;
     g_published.Write(g_answer);
+    reload::view::AfterSolve(g_answer, g_rig.arm[0].weapon, g_rig.arm[1].weapon);
     if (!g_cfg.test) PublishRays(frame, g_answer.tickMs);
 }
 
@@ -917,11 +926,11 @@ void Second() {
             const SolveReport& r = st.body;
             lines.push_back(Fmt("vrik: body: %u solve(s) for %u game frame(s); torn looks skipped %u%s%s%s%s; answers kept %u | fade L %.2f R "
                                 "%.2f chest %.2f | torso %+.1f deg (asked %+.1f; the AC's front is %+.1f deg from the view) | SPIN: the "
-                                "most one bone turned between two frames %.1f deg (%s, %.0f deg/s); held back by joint_speed %u",
+                                "most one bone turned between two frames %.1f deg (%s, %.0f deg/s); held back by joint_speed %u; our longer arm found in the game's pose %u",
                                 st.solves, st.frames, st.torn, st.torn ? " (the last: " : "", st.torn ? st.tornWhy : "",
                                 st.torn && st.tornBone >= 0 ? (" at " + BoneName(st.tornBone)).c_str() : "", st.torn ? ")" : "", st.kept,
                                 r.arm[0].fade, r.arm[1].fade, r.torsoFade, r.twistDeg, r.wantDeg, r.frontDeg, st.spinDeg,
-                                BoneName(st.spinBone).c_str(), st.spinRate, st.slowed));
+                                BoneName(st.spinBone).c_str(), st.spinRate, st.slowed, st.ownLength));
             // At `pose` the camera's visit puts each new answer in, and the pose thread keeps it there.
             uint32_t w = st.writes[static_cast<int>(cfg.at)];
             if (cfg.at == Hook::Pose) w += st.writes[static_cast<int>(Hook::Camera)];

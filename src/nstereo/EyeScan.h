@@ -46,6 +46,7 @@ struct ScanDiag {
     struct Lens {
         float p00, p11;
         uint32_t n;
+        float a, b;  // its depth: d = a + b / z (the third row's last two)
     } lens[8];
     int lensCount = 0;
     bool haveView = false;
@@ -99,14 +100,14 @@ struct ScanDiag {
     uint32_t posBySlots[16] = {};
 };
 
-inline void NoteLens(ScanDiag* d, float p00, float p11) {
+inline void NoteLens(ScanDiag* d, float p00, float p11, float a = 0, float b = 0) {
     for (int i = 0; i < d->lensCount; ++i) {
         if (std::fabs(d->lens[i].p00 - p00) < 1e-4f && std::fabs(d->lens[i].p11 - p11) < 1e-4f) {
             ++d->lens[i].n;
             return;
         }
     }
-    if (d->lensCount < 8) d->lens[d->lensCount++] = {p00, p11, 1};
+    if (d->lensCount < 8) d->lens[d->lensCount++] = {p00, p11, 1, a, b};
 }
 
 // The frame's cameras and the switch file's words, as one job sees them.
@@ -393,7 +394,7 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
         if (kind == kNone && (why & kWhyDiag)) {
             float p00, p11, pos[3], fwd[3];
             if (MainProjection(m, &p00, &p11)) {
-                NoteLens(diag, p00, p11);
+                NoteLens(diag, p00, p11, m[10], m[11]);
             } else if ((!diag->haveView || p.gameCamCount) && ViewLike(m, pos, fwd)) {
                 if (!diag->haveView) {
                     diag->haveView = true;

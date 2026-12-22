@@ -44,6 +44,7 @@
 #include "render/CamTraceLive.h"  // --- Cam trace ---
 #include "render/FaceLook.h"
 #include "render/HookTarget.h"
+#include "render/LongFrameLive.h"
 #include "render/NsProbe.h"
 #include "render/Palette.h"
 #include "render/PresentHook.h"
@@ -505,6 +506,7 @@ struct FrameLock {
 };
 
 void NoteGameWrite(int64_t q) {
+    longframe::Stamp(longframe::kCamera, q);
     FrameLock lock;
     if (!g_frameStart) return;
     const double ms = Ms(q - g_frameStart);
@@ -1954,11 +1956,13 @@ void OnExecuteCommandLists(ID3D12CommandQueue* queue) {
         if (g_gxSeen.exchange(true, std::memory_order_relaxed)) return;
         vrik::OnRenderFirstList();  // --- VRIK: its `render` hook point (off: returns at once) ---
         const int64_t now = Qpc();
+        longframe::Stamp(longframe::kRenderList, now);
         if (g_timing.load(std::memory_order_relaxed) & kTimingGx) Apply(kFromGx);
         NoteMarker(true, now, HeldOurs());
         return;
     }
     if (queue != presenthook::Queue()) return;
+    if (longframe::On() && !presenthook::InPresent()) longframe::Stamp(longframe::kFirstList);  // the game's; in the Present it is our own list
     if (g_mainSeen.exchange(true, std::memory_order_relaxed)) return;
     const int64_t now = Qpc();
     if (g_timing.load(std::memory_order_relaxed) & kTimingMain) Apply(kFromMain);
