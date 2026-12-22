@@ -52,7 +52,7 @@ Lines, each beginning with `sounds: `:
 
 By the game's own reload, which runs anyway while we hold it. Nothing of the game's is called.
 
-- The magazine out: heard today, held or not (below).
+- The first sounds: heard today, held or not (below).
 - The later sounds: they seem to come with the reload's count, and `time now` (ready at once) leaps over the place where they are. `time game` lets
   all of what is left run after the magazine is seated, `time N` only the last N seconds (0.05 to 1). The gun still stays empty until the hand has loaded
   it; it is then ready N seconds later instead of at once.
@@ -75,7 +75,7 @@ set was off in all of it, so what is heard is the game. It has one reload that w
 
 | | the free reload | the held one |
 |---|---|---|
-| the first sound (the magazine out) | +0.31 s | +0.31 s: **heard while we hold** |
+| the first sound (where the top cover opens) | +0.31 s | +0.31 s: **heard while we hold** |
 | the later ones | from about +1.25 s, to +1.7 | not at +1.25; they begin at about +4.25 s, 0.4 s after it was let go with its count at 0.76 |
 
 - So the game's reload has at least these two groups of sounds, and the first is the burst run 71's held reloads have too (0.32 to 0.35 s, seven of
@@ -85,6 +85,13 @@ set was off in all of it, so what is heard is the game. It has one reload that w
 - **The weapon's animation follows the count too.** [live, `rubiconvr_reload_parts.csv`, the same two reloads] By the count, in both: bone 6 moves at
   0.30 to 0.37 and 0.43 to 0.54, bone 5 at 0.53 to 0.57; then all of them stand still until 1.35 (held) and 1.40 (free), and move to the end. While we
   held the count at about 0.75 for some 3.1 s, nothing moved. The first sound is where bone 6 first moves; the later ones begin about 0.15 s before the bones do.
+- Which part is which (WATCH's reading of the same file and of run 68's picture): bones 3 and 4 are the magazine, down at 0.00 to 0.10 and up again at 1.36 to
+  1.44 (held) or 1.44 to 1.50 (free); bone 6 is the top cover, up from 0.30, down from about 1.46; bone 5 is the bolt. So the first sound belongs to the
+  cover's place in the reload. Whether the magazine's own drop makes one, under the last shots, is not known.
+- **One stop is all this rifle has room for.** The new magazine goes up and the cover comes down with no gap between them, less than 0.15 s before the
+  count's end. A second stop there (the magazine in, waiting for the cover) would leave our thread under 0.1 s: one stall, and the gun
+  loads itself. So the later sounds come together, when the hand has done the last thing the weapon asks for. Other weapons may have room.
+- Parts shut by hand stay shut while those last seconds run: the hands keep them for 1 s after the gun is loaded (`kSettle`). [code]
 - So this rifle's reload has a still stretch, from 0.57 to about 1.2, with neither movement nor (as far as heard) a sound of its own. The count may wait
   there, and a leap inside it should skip nothing. [guess]
 - Loading by jumping the count to its end may therefore skip the later group. [guess]
