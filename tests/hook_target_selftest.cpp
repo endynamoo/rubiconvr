@@ -34,6 +34,18 @@ int main() {
     Check(!AllowedModule("dxgi.dll.bak") && !AllowedModule("dxg"), "only the exact name");
     Check(!AllowedModule("GameOverlayRenderer64.dll") && !AllowedModule(nullptr), "nothing else");
 
+    // The input hooks' list: the system XInput/DirectInput DLLs and Steam's, never the exe.
+    Check(AllowedInputModule("XINPUT9_1_0.dll") && AllowedInputModule("xinput1_4.dll") &&
+              AllowedInputModule("XInput1_3.dll"),
+          "input: every XInput DLL, any case");
+    Check(AllowedInputModule("DINPUT8.dll"), "input: dinput8.dll");
+    Check(AllowedInputModule("steam_api64.dll") && AllowedInputModule("steamclient64.dll"), "input: Steam's DLLs");
+    Check(!AllowedInputModule("armoredcore6.exe"), "input: the game's exe never");
+    Check(!AllowedInputModule("dxgi.dll") && !AllowedInputModule("gameoverlayrenderer64.dll") &&
+              !AllowedInputModule("xinput1_4.dll.bak") && !AllowedInputModule(nullptr),
+          "input: nothing else");
+    Check(!AllowedModule("steamclient64.dll"), "the render list stays dxgi.dll only");
+
     std::printf("hook_target_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

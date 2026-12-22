@@ -193,6 +193,20 @@ rv_selftest(stereo_keying_selftest)
 rv_selftest(stereo_pose_selftest)
 # --- end XR stereo ---------------------------------------------------------------------------
 
+# --- VR controls (M5a): OpenXR actions into the game's input -------------------------------
+# xr/XrInput.cpp: the action set on the VR screen's session; input/InputHooks.cpp: the Steam Input
+# and XInput routes and the input probe (hooks in Steam's and the system's DLLs only). Pure parts:
+# pad_map_selftest (input/PadMap.h, PadSnapshot.h), input_route_selftest (input/InputRoute.h,
+# xr/XrBindings.h). dxguid: the DirectInput GUIDs for the probe's own keyboard device.
+target_sources(rubiconvr PRIVATE
+    src/xr/XrInput.cpp
+    src/input/InputHooks.cpp
+)
+target_link_libraries(rubiconvr PRIVATE dxguid)
+rv_selftest(pad_map_selftest)
+rv_selftest(input_route_selftest)
+# --- end VR controls --------------------------------------------------------------------------
+
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
 # backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic

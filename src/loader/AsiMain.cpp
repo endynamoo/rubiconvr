@@ -8,6 +8,7 @@
 
 #include "common/Log.h"
 #include "common/LogFormat.h"
+#include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/StartupWatch.h"
 #include "xr/XrScreen.h"
@@ -52,7 +53,10 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::startupwatch::Start();
     // M1: the game's image on a flat screen in the headset, unless rubiconvr_flat.txt is next to
     // the game's exe. Before the game makes its swap chain (the launcher loads us suspended).
-    rv::xrscreen::Start();
+    const bool vrScreen = rv::xrscreen::Start();
+    // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
+    // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
+    rv::inputhooks::Start(vrScreen);
     return 0;
 }
 

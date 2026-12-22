@@ -37,4 +37,31 @@ inline bool AllowedModule(const char* name) {
     return !*name && !*want;
 }
 
+// Whether two module names are the same, without case.
+inline bool SameModule(const char* name, const char* want) {
+    if (!name || !want) return false;
+    for (; *name && *want; ++name, ++want) {
+        char c = *name;
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        char w = *want;
+        if (w >= 'A' && w <= 'Z') w = static_cast<char>(w - 'A' + 'a');
+        if (c != w) return false;
+    }
+    return !*name && !*want;
+}
+
+// The modules the INPUT hooks may touch (input/InputHooks.cpp): the system's XInput and DirectInput
+// DLLs and Steam's own (the Steam API's flat thunks in steam_api64.dll lead into steamclient64.dll,
+// where ISteamInput lives). Never the game's exe (Arxan), whatever this list says.
+inline constexpr const char* kInputModules[] = {
+    "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll", "dinput8.dll", "steam_api64.dll", "steamclient64.dll",
+};
+
+inline bool AllowedInputModule(const char* name) {
+    for (const char* m : kInputModules) {
+        if (SameModule(name, m)) return true;
+    }
+    return false;
+}
+
 }  // namespace rv::hooktarget
