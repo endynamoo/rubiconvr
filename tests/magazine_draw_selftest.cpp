@@ -8,6 +8,11 @@
 // - with the GPU behind nothing waits: the draw is refused;
 // - the Direct3D 12 debug layer (when the PC has it) reports no error.
 // SKIP (exit 0) without a Direct3D 12 WARP device. Run: build\bin\magazine_draw_selftest.exe [--png <folder>]
+//   --gpu                  times it on this PC's own card
+//   --items <file> <out>   draws what the file lists, on black and on white (<out>_black.png, <out>_white.png): from the two
+//                          the drawing can be laid over any recorded frame. The file: `W H tanH tanV light`, then a line for
+//                          each thing: shape layer, place (x right, y up, z ahead of the eye, metres), its z axis, its y
+//                          axis, size, solid, glow
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -37,7 +42,7 @@ void Check(bool ok, const char* what) {
     if (!ok) ++g_failures;
 }
 
-constexpr UINT kW = 960, kH = 900;
+UINT kW = 960, kH = 900;  // `--items` has its own
 constexpr float kP00 = 0.95f, kP11 = 1.0f, kShift = 0.53f;
 constexpr DXGI_FORMAT kFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr float kWall = 3.0f, kFar = 60.0f;  // the scene: a wall on the left half, the far distance on the right
@@ -93,10 +98,11 @@ bool Texture(Gpu& g, DXGI_FORMAT f, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_S
     return SUCCEEDED(g.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, state, clear, IID_PPV_ARGS(out->ReleaseAndGetAddressOf())));
 }
 
-bool Open(Gpu& g) {
+bool Open(Gpu& g, bool warpOnly = true) {
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter> warp;
-    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))) ||
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+        FAILED(warpOnly ? factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)) : factory->EnumAdapters(0, &warp)) ||
         FAILED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g.device))))
         return false;
     D3D12_COMMAND_QUEUE_DESC qd{};
@@ -249,9 +255,116 @@ void Write(const std::string& path, const std::vector<uint8_t>& rgba) {
     std::printf("      wrote %s\n", path.c_str());
 }
 
+// `--items`.
+int Items(Gpu& g, FILE* list, const std::string& to, float tanH, float tanV, float light) {
+    std::vector<DrawItem> items;
+    int shape = 0, layer = 0;
+    V3 p, z, y;
+    float size = 1, solid = 1, glow = 0;
+    while (fscanf_s(list, "%d %d %f %f %f %f %f %f %f %f %f %f %f %f", &shape, &layer, &p.x, &p.y, &p.z, &z.x, &z.y, &z.z, &y.x, &y.y, &y.z, &size, &solid,
+                    &glow) == 14) {
+        DrawItem d;
+        d.shape = static_cast<Shape>(shape);
+        d.layer = static_cast<Layer>(layer);
+        d.at.ok = true;
+        d.at.pos = p;
+        d.at.z = z;
+        d.at.y = y;
+        d.at = Straight(d.at);
+        d.scale = V3{size, size, size};
+        d.solid = solid;
+        d.glow = glow;
+        items.push_back(d);
+    }
+    Painter painter;
+    if (items.empty() || !painter.Make(g.device.Get(), kFormat, kW, kH)) return 1;
+    const float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    std::array<V3, kRing> rgb;
+    std::array<bool, kRing> have;
+    have.fill(true);
+    rgb.fill(V3{light, light, light * 1.05f});
+    Light lights[kMostLights];
+    for (Light& l : lights) l = LightOf(rgb, have);
+    for (int white = 0; white < 2; ++white) {
+        const float back = static_cast<float>(white);
+        Paint(g, back, back, LensFrom(-0.00001f, 0.1f));
+        EyeImage e;
+        e.image = g.image.Get();
+        e.eye = MakeEye(world, 0, 1 / tanH, 1 / tanV);
+        const bool ok = painter.Draw(g.queue.Get(), e, items.data(), static_cast<int>(items.size()), lights, kMostLights);
+        painter.WaitIdle(60000);
+        if (!ok) return 1;
+        Write(to + (white ? "_white.png" : "_black.png"), Read(g));
+    }
+    return 0;
+}
+
+// `--gpu`: what the hips' magazines cost on this PC's own card, both in sight, against one in the hand.
+int Cost() {
+    kW = 2560;
+    kH = 1440;
+    Gpu g;
+    Painter painter;
+    if (!Open(g, false) || !painter.Make(g.device.Get(), kFormat, kW, kH)) return 1;
+    const float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const DepthLens lens = LensFrom(-0.00001f, 0.1f);
+    Paint(g, 0.3f, 0.3f, lens);
+    std::vector<DrawItem> hand = {ItemAt(Shape::Box, {0.4f, 0, 3})}, hips;
+    for (const float x : {-1.8f, 1.8f}) {
+        for (const Layer l : {Layer::Glow, Layer::Itself, Layer::Outline}) {
+            DrawItem d = ItemAt(l == Layer::Glow ? Shape::Halo : Shape::Box, {x, 0, 3.4f}, 0.5f, kLightShown);
+            if (l == Layer::Glow) {
+                d.at = Straight(Place{true, {x, -0.6f, 3.4f}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}});
+                d.scale = {kRackHalo, kRackHalo, kRackHalo};
+            }
+            d.layer = l;
+            d.glow = 0.7f;
+            d.hidden = kRackHidden;
+            hips.push_back(d);
+        }
+    }
+    Light lights[kMostLights];
+    for (const auto* items : {&hand, &hips}) {
+        double us = 0, ms = 0;
+        const int n = 400;
+        for (int i = 0; i < n; ++i) {
+            EyeImage e;
+            e.image = g.image.Get();
+            e.eye = MakeEye(world, 0, 1 / 1.597f, 1 / 0.898f);
+            e.lens = lens;
+            e.depth = g.depth.Get();
+            e.depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+            e.readLight = i % 2 == 0;
+            e.timed = true;
+            LARGE_INTEGER a, b, f;
+            QueryPerformanceFrequency(&f);
+            QueryPerformanceCounter(&a);
+            painter.Draw(g.queue.Get(), e, items->data(), static_cast<int>(items->size()), lights, kMostLights);
+            QueryPerformanceCounter(&b);
+            us += static_cast<double>(b.QuadPart - a.QuadPart) * 1e6 / static_cast<double>(f.QuadPart);
+            painter.WaitIdle(1000);
+            Patches p;
+            painter.TakePatches(&p);
+            ms = painter.GpuMs();
+        }
+        std::printf("%s: %.0f us of the CPU an eye, GPU %.3f ms an eye (%ux%u)\n", items == &hand ? "one in the hand" : "both hips glowing", us / n, ms, kW, kH);
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    FILE* list = nullptr;
+    float tanH = 1, tanV = 1, light = 0.4f;
+    if (argc == 4 && std::string(argv[1]) == "--items") {
+        if (fopen_s(&list, argv[2], "r") || !list || fscanf_s(list, "%u %u %f %f %f", &kW, &kH, &tanH, &tanV, &light) != 5) return 2;
+        Gpu g;
+        const int failed = Open(g) ? Items(g, list, argv[3], tanH, tanV, light) : 1;
+        std::fclose(list);
+        return failed;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--gpu") return Cost();
     std::string folder;
     for (int i = 1; i + 1 < argc; ++i)
         if (std::string(argv[i]) == "--png") folder = argv[i + 1];
@@ -351,6 +464,27 @@ int main(int argc, char** argv) {
     spark.shines = 3;
     const Changed s = shot(picture(false, true), {spark}, 0.1f, 0.1f);
     Check(s.n > 20 && s.bright > 120, "a spark shines by itself");
+
+    // At a hip: the outline and the glow round it, found in the dark, and through what hides it.
+    rgb.fill({0.05f, 0.05f, 0.05f});
+    for (Light& k : lights) k = LightOf(rgb, have);
+    auto hip = [&](V3 at, float glow) {
+        std::vector<DrawItem> v(3, ItemAt(Shape::Box, at));
+        v[0] = ItemAt(Shape::Halo, at + V3{0, -0.6f, 0}, 0);
+        v[0].at = Straight(Place{true, at + V3{0, -0.6f, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}});
+        v[0].scale = {kRackHalo, kRackHalo, kRackHalo};
+        v[0].layer = Layer::Glow;
+        v[2].layer = Layer::Outline;
+        for (DrawItem& d : v) d.glow = glow, d.hidden = kRackHidden;
+        return v;
+    };
+    const std::vector<DrawItem> alone = {hip(where, 0)[1]};
+    const Changed plain = shot(picture(false, true), alone, 0.05f, 0.05f), dim = shot(picture(false, true), hip(where, 0.5f), 0.05f, 0.05f),
+                  full = shot(picture(false, true), hip(where, 1), 0.05f, 0.05f), under = shot(picture(false, true), hip(cam + V3{-1.6f, 0.5f, 5.0f}, 1), 0.05f, 0.05f);
+    std::printf("      in the dark: plain %.0f of 255 over %d pixels, glowing half %.0f over %d, whole %.0f over %d; behind the wall %.0f over %d\n", plain.bright, plain.n,
+                dim.bright, dim.n, full.bright, full.n, under.bright, under.n);
+    Check(full.most > 200 && full.n > plain.n * 2 && full.bright > dim.bright && dim.bright * dim.n > 1.5 * plain.bright * plain.n, "at a hip: glows in the dark, round it too");
+    Check(under.n > plain.n && under.most > 60 && under.most < full.most * 0.8, "... and is still found behind the AC's own body, fainter");
 
     // The GPU behind: nobody waits.
     ComPtr<ID3D12Fence> gate;

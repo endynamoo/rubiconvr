@@ -78,6 +78,8 @@ struct Play {
     V3 lastMag;
     bool hadMag = false;
     std::function<void()> each;
+    bool racks = false;          // the magazines at the hips are known (`quick_way push`)
+    Place rack[2];               // ... as last given
 
     Play() {
         c.on = true;
@@ -109,6 +111,19 @@ struct Play {
         const Pose3 w = OutOf({ac, turn}, {cm * (scale / 100), TurnOf(p)});
         return At(w.pos, w.turn);
     }
+    // Hand i with its gun's well this far over the mouth of a hip's magazine, along the way in.
+    V3 Over(int side, float cm) const {
+        const auto at = rv::reload::RackAt(c.rack, HipDown(c), c.hipBack, side);
+        return at.mouth + at.into * cm + V3{0, 8, 0};
+    }
+    Place RackIn(int side) const {
+        const auto at = rv::reload::RackAt(c.rack, HipDown(c), c.hipBack, side);
+        Place p;
+        p.y = at.along;
+        p.z = at.into;
+        const Pose3 w = OutOf({ac, turn}, {at.mouth * (scale / 100), TurnOf(p)});
+        return At(w.pos, w.turn);
+    }
     // Each arm's weapon bone: x along the barrel, y up for the right one and down for the left, as the game has them.
     Place Gun(int i) const {
         const Place fist = World(hand[i], tilt[i], aim[i]);
@@ -129,6 +144,7 @@ struct Play {
         in.dt = dt;
         in.scale = scale;
         in.turn = turn;
+        for (int s = 0; s < 2 && racks; ++s) in.rack[s] = rack[s] = RackIn(s);
         for (int i = 0; i < 2; ++i) {
             if (untilOut[i] >= 0 && (untilOut[i] -= dt) <= 0) {
                 untilOut[i] = -1;
@@ -238,7 +254,7 @@ void Words() {
     Check(p.config.on && !p.config.sim && !p.config.anywhere && p.errors.empty() && p.config.reach == 35 && !p.config.keepWalk && p.config.zone == 45 &&
               p.config.front == 30 && p.config.arrive && p.config.quick == 0.3f && p.config.slam == 120 && p.config.bonus == 0.15f && p.config.flick == 0,
           "an empty file: on, at the hips, the game's own magazines, the walk not kept");
-    Check(Has(p.notes, "at the hips") && Has(p.notes, "35 cm round 15 cm") && Has(p.notes, "loaded in 0.3 s") && Has(p.notes, "120 cm/s or more: 15 % more") &&
+    Check(Has(p.notes, "at the hips") && Has(p.notes, "35 cm round 15 cm") && Has(p.notes, "after 0.3 s") && Has(p.notes, "120 cm/s or more: 15 % more") &&
               Has(p.notes, "thrown out: only an empty one"),
           "the notes say what is in force");
     p = ParseConfig("sim\r\nzone any   # to compare\nreach=25\nlock 0.1\narrive off\nhip 22 50 8\nhold 5 -2\nsound 0.4\nhaptics 0.5\nkeep_walk on\narm off\nsim_rounds 12\n");
@@ -248,6 +264,12 @@ void Words() {
           "every kind of word is taken");
     Check(p.errors.empty() && p.others.empty(), "`sound` is another part's word: no warning");
     p = ParseConfig("pair 0.2\nafter 0.7\nquick 0.6\nslam 90\nslam_wait 0.1\nbonus 0.3\neject flick 80\narrive 0.5\n");
+    const Config moved = ParseConfig("quick_way hold\nquick_reach 35\nquick_push 8\nrack always\nrack_at 25 10 20\nhold 9 1 4\n").config;
+    Check(!moved.quickPush && moved.quickReach == 35 && moved.quickWay == 8 && moved.rack.show == rv::reload::RackShow::Always && moved.rack.out == 25 &&
+              moved.rack.lift == 10 && moved.rack.ahead == 20 && moved.holdUp == 9 && moved.holdAhead == 1 && moved.holdSide == 4 &&
+              Has(ParseConfig("").notes, "seen there while one is needed (22 out, 18 above, 30 ahead of the hip)") && !ParseConfig("rack sometimes").errors.empty() &&
+              !ParseConfig("rack_at 1 2").errors.empty() && !ParseConfig("quick_way fast").errors.empty(),
+          "the words of the hips' magazines and of the way the quick reload goes");
     Check(p.config.pair == 0.2f && p.config.after == 0.7f && p.config.quick == 0.6f && p.config.slam == 90 && p.config.slamWait == 0.1f &&
               p.config.bonus == 0.3f && p.config.flick == 80 && p.config.arrive && p.errors.empty() && p.others.empty() && Has(p.notes, "rolled 80 deg"),
           "the words of the quick and the perfect reload; the old `arrive 0.5` is on");
@@ -920,6 +942,16 @@ void Weapons() {
 
 // ---- The quick reload -------------------------------------------------------------------------------------------------
 
+// The magazine on its way never backs off from its gun's well.
+void Check1Line(const Play& p, int i, float* line) {
+    const Flow& f = p.out.flow;
+    if (f.stage != Stage::Seating || !f.magazine.ok) return;
+    const V3 at = Into(PoseOf(p.World(p.hand[i] + V3{0, -8, 0}, 0)), PoseOf(f.magazine)).pos * (100 / p.scale);
+    if (p.out.onGun >= 1 && (std::fabs(at.x) + std::fabs(at.y) > 0.05f || at.z > 0.01f || at.z < -8.01f))
+        Check(false, "in line with the well once it is the gun's");
+    *line = at.z;
+}
+
 void Quick() {
     for (int i = 0; i < 2; ++i) {
         for (int side = 0; side < 2; ++side) {
@@ -1036,6 +1068,140 @@ void Quick() {
         t.well[0] = t.tracked[0] = false;
         t.Run(1);
         Check(t.Said({Event::Grabbed, Event::Seated}), "the hand and the well lost at the hip meanwhile: loaded");
+    }
+}
+
+// The gun comes down onto the magazine at a hip.
+void QuickPush() {
+    for (int i = 0; i < 2; ++i) {
+        for (int side = 0; side < 2; ++side) {
+            for (int hz : {72, 90, 125}) {
+                for (int how = 0; how < 4; ++how) {
+                    // 0: held still over it. 1: then pushed down. 2: brought down in one go. 3: it sinks there slowly.
+                    Play p;
+                    p.racks = true;
+                    p.speed = {60, 5, -40};
+                    p.Full(1 - i);
+                    p.Move(i, p.Over(side, how >= 2 ? 45.0f : 20.0f), 0.4f);
+                    // Thumb first, grip first, or both long before it is there.
+                    if (how != 1) p.rest[i] = true;
+                    if (how >= 1) p.grip[i] = true;
+                    p.Run(0.5f);
+                    const bool none = p.events.empty();
+                    p.rest[i] = p.grip[i] = true;
+                    const float dt = 1.0f / hz;
+                    float took = 0, start = -1, first = -1, line = 0;
+                    float at = how >= 2 ? 45.0f : 20.0f;
+                    while (p.Count(Event::Seated) == 0 && took < 3) {
+                        if (how == 1 && start >= 0 && took - start > 0.05f) at = std::max(at - 60 * dt, 12.0f);
+                        if (how == 2) at = std::max(at - 120 * dt, 10.0f);
+                        if (how == 3) at = std::max(at - 20 * dt, 2.0f);
+                        p.hand[i] = p.Over(side, at);
+                        p.Step(dt);
+                        took += dt;
+                        if (start < 0 && p.Count(Event::Grabbed)) {
+                            start = took;
+                            first = vr::Len(p.out.flow.magazine.pos - p.rack[side].pos) * 100 / p.scale;
+                            Check(p.out.tookAt == side && !p.out.wants[i], "it leaves that hip, and nobody else is to bring one");
+                        }
+                        if (p.Count(Event::Seated) == 0) Check1Line(p, i, &line);
+                    }
+                    const float t = took - start;
+                    const bool right = p.Said({Event::Grabbed, Event::Seated}) && p.flows[1].own && !p.flows[1].perfect && p.flows[1].bonus == 0 &&
+                                       p.weapons[1] == static_cast<Arm>(i) && p.ammo[i].inMagazine == 30;
+                    const float lo = how == 0 ? 0.53f : how == 3 ? 0.32f : 0.26f, hi = how == 0 ? 0.64f : how == 3 ? 0.40f : how == 1 ? 0.36f : 0.32f;
+                    const bool ok = none && right && t > lo && t < hi && p.out.quickIn == (how > 0) && first >= 0 && first < 8 && p.jump < 8;
+                    if (!ok) std::printf("      arm %d hip %d %d Hz how %d: %s, %.3f s, pushed %.1f, first %.1f cm, jump %.1f cm\n", i, side, hz, how, p.Text().c_str(), t,
+                                         p.out.quickPushed, first, p.jump);
+                    Check(ok, how == 0   ? "over the hip's magazine with both held: it jumps to the gun, and goes in by itself after 0.3 s"
+                              : how == 1 ? "... pushed down onto it: in at once"
+                              : how == 2 ? "... brought down in one go: the push is made on the way"
+                                         : "... one that sinks there slowly has pushed nothing yet: in after 5 cm more");
+                }
+            }
+        }
+    }
+    {
+        Play p;  // let go too early
+        p.racks = true;
+        p.Full(1);
+        p.Move(0, p.Over(0, 15), 0.4f);
+        p.Run(0.3f);
+        p.rest[0] = p.grip[0] = true;
+        p.Run(0.15f);
+        p.grip[0] = false;
+        p.Run(0.5f);
+        Check(p.Said({Event::Grabbed, Event::MagnetOff}) && p.flows[1].own && p.out.flow.stage == Stage::Idle && p.ammo[0].reserve == 150 && p.out.wants[0],
+              "let go before it is in: back at the hip, nothing lost");
+        p.grip[0] = true;
+        p.Run(1);
+        Check(p.Count(Event::Seated) == 1 && p.ammo[0].inMagazine == 30, "... and the next try loads it");
+    }
+    {
+        Play p;  // away with it, both still held
+        p.racks = true;
+        p.Full(1);
+        p.Move(0, p.Over(0, 15), 0.4f);
+        p.rest[0] = p.grip[0] = true;
+        p.Run(0.1f);
+        p.Move(0, Play::Front(0), 0.3f);
+        p.Run(0.3f);
+        Check(p.Said({Event::Grabbed, Event::Seated}), "the gun taken away with it, both still held: it goes in on the way");
+    }
+    {
+        Play p;  // not there yet
+        p.racks = true;
+        p.Full(1);
+        p.Move(0, p.Over(0, 45), 0.4f);
+        p.rest[0] = p.grip[0] = true;
+        bool far = false, ours = false;
+        p.each = [&] { far = far || p.out.quickFar[0], ours = ours || p.out.partGrip[0]; };
+        p.pair[0] = true;
+        p.Run(1);
+        Check(p.events.empty() && far && !ours, "too far from the magazine: nothing, whatever the holsters say, and the grip is the shoulder's");
+        p.Move(0, p.Over(0, 32), 0.1f);
+        Check(p.events.empty() && p.out.partGrip[0], "... nearly there that squeeze is no shoulder weapon's");
+        Play q;
+        q.racks = true;
+        q.Full(0);
+        q.Full(1);
+        q.Move(0, q.Over(0, 15), 0.4f);
+        q.rest[0] = q.grip[0] = true;
+        q.Run(1);
+        Check(q.events.empty() && !q.out.partGrip[0] && !q.out.wants[0], "nothing wanted: nothing taken, and the grip is the shoulder's");
+        Play h;
+        h.racks = true;
+        h.c.quickPush = false;
+        h.Full(1);
+        h.Move(0, h.Hip(0), 0.4f);
+        h.pair[0] = h.rest[0] = true;
+        h.Run(1);
+        Check(h.Said({Event::Grabbed, Event::Seated}), "`quick_way hold`: a hand at a hip is enough");
+    }
+    {
+        Play p;  // by hand, with the magazines known
+        p.racks = true;
+        p.speed = {60, 5, -40};
+        p.Full(0);
+        const V3 grip = rv::reload::RackAt(p.c.rack, HipDown(p.c), p.c.hipBack, 0).Grip();
+        p.Move(0, grip, 0.4f);
+        p.rest[0] = true;
+        float first = -1;
+        for (int k = 0; k < 40; ++k) {
+            p.Step();
+            if (first < 0 && p.Count(Event::Grabbed)) first = vr::Len(p.out.flow.magazine.pos - p.rack[0].pos) * 100 / p.scale;
+        }
+        Check(p.Said({Event::Grabbed}) && first >= 0 && first < 3 && p.jump < 4 && p.out.flow.stage == Stage::InHand,
+              "taken at the hip by hand: from where it hung into the hand, without a jump");
+        // The palm, and a gun in the hand.
+        Play q;
+        q.Full(0);
+        q.Grab(0, 0);
+        const V3 was = Into(PoseOf(q.World(q.hand[0], 0)), PoseOf(q.out.flow.magazine)).pos;
+        q.palm = {0, 0.64f, 0};
+        q.Run(0.1f);
+        const V3 out = Into(PoseOf(q.World(q.hand[0], 0)), PoseOf(q.out.flow.magazine)).pos - was;
+        Check(vr::Len(out - V3{0, 0.64f, 0}) < 0.001f, "the magazine is in the palm, not at the wrist");
     }
 }
 
@@ -2348,6 +2514,7 @@ void Anything() {
         p.c.anywhere = game % 5 == 0;
         p.c.flick = game % 3 == 0 ? kFlick : 0;
         p.takes = game % 7 == 0 ? -1.0f : 0.05f;
+        p.racks = game % 2 == 0;
         p.speed = {r(-85, 85), r(-20, 20), r(-85, 85)};
         // Two games in three with plans: every kind of part, one to three of them.
         if (game % 3)
@@ -2360,6 +2527,7 @@ void Anything() {
                     const float where = r(0, 1);
                     if (where > 0.94f) to[i] = AtPart(p, 1 - i, 0, -8);
                     else if (where > 0.88f) to[i] = AtPart(p, 1 - i, 0, 8);
+                    else if (where > 0.80f) to[i] = p.Over(i, r(-10, 30));
                     else to[i] = where < 0.4f ? p.Hip(i) + V3{r(-15, 15), r(-15, 15), r(-10, 10)} : (where < 0.7f ? p.AtWell(i) + V3{r(-15, 15), r(-15, 15), r(-15, 15)} : V3{r(-60, 60), r(-60, 40), r(-20, 70)});
                 }
                 p.hand[i] = vr::Lerp(p.hand[i], to[i], 0.06f);
@@ -2441,6 +2609,7 @@ int main() {
     Menu();
     Weapons();
     Quick();
+    QuickPush();
     Perfect();
     Flicks();
     Body();

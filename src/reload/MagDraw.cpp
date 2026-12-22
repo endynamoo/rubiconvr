@@ -20,6 +20,7 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr UINT kConstantBytes = 256;  // an item's, as a constant buffer view wants them
+constexpr float kOutline = 0.032f;    // metres: half a degree at the hips
 constexpr UINT kPatchRow = 256;       // a copied row, as a texture copy wants it
 constexpr UINT kPatchBytes = 1024;    // kPatch rows, on a multiple of 512
 static_assert(kPatch * kPatchRow <= kPatchBytes && kPatchBytes % 512 == 0);
@@ -137,11 +138,13 @@ ItemConstants ConstantsOf(const DrawItem& it, const EyeImage& to, const Light& l
     k.depth[0] = to.lens.a;
     k.depth[1] = to.lens.b;
     k.depth[2] = to.depth ? 1.0f : 0.0f;
-    k.depth[3] = to.hidden;
+    k.depth[3] = std::max(to.hidden, it.hidden);
     k.pixel[0] = depth.w / picture.w;
     k.pixel[1] = depth.h / picture.h;
     k.pixel[2] = depth.w - 1;
     k.pixel[3] = depth.h - 1;
+    k.glow[0] = static_cast<float>(it.layer);
+    k.glow[1] = it.glow;
     return k;
 }
 
@@ -205,6 +208,8 @@ void Painter::Release() {
     depth_.Reset();
     pso_.Reset();
     depthOnly_.Reset();
+    outline_.Reset();
+    glow_.Reset();
     root_.Reset();
     device_.Reset();
     constantsMapped_ = nullptr;
@@ -290,10 +295,20 @@ bool Painter::MakeAll(ID3D12Device* device, const char** what) {
     pd.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     pd.SampleDesc.Count = 1;
     if (!ok("the pipeline", device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(pso_.GetAddressOf())))) return false;
+    // The outline: the larger shape after the shape itself, all at one depth behind it, so each of its pixels once.
+    pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER;
+    if (!ok("the outline's pipeline", device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(outline_.GetAddressOf())))) return false;
+    pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+    // The glow is behind nothing of its own and hides nothing.
+    pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+    if (!ok("the glow's pipeline", device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(glow_.GetAddressOf())))) return false;
+    pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
     // Only its depth: a magazine seen through is drawn twice, or its pieces would show through each other.
     pd.PS = {};
     blend.BlendEnable = FALSE;
     blend.RenderTargetWriteMask = 0;
+    pd.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
     if (!ok("the depth pipeline", device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(depthOnly_.GetAddressOf())))) return false;
 
     // Our own depth, for the magazine's pieces among themselves.
@@ -322,9 +337,12 @@ bool Painter::MakeAll(ID3D12Device* device, const char** what) {
 
     // The meshes, a few thousand corners: read from the CPU's memory, no copy.
     std::vector<MagVertex> all;
-    for (int i = 0; i < kShapes; ++i) {
-        const Mesh& m = MeshOf(static_cast<Shape>(i));
+    for (int i = 0; i < 2 * kShapes; ++i) {
+        const Shape s = static_cast<Shape>(i % kShapes);
         first_[i] = static_cast<UINT>(all.size());
+        if (i >= kShapes && (s == Shape::Spark || s == Shape::Halo)) continue;  // these have none
+        const Mesh larger = i < kShapes ? Mesh{} : MakeMesh(s, kOutline);
+        const Mesh& m = i < kShapes ? MeshOf(s) : larger;
         count_[i] = static_cast<UINT>(m.v.size());
         all.insert(all.end(), m.v.begin(), m.v.end());
     }
@@ -402,7 +420,7 @@ void Painter::CopyPatches(Slot& s, const EyeImage& to, const DrawItem* items, in
         s.have[static_cast<size_t>(l)] = {};
         const DrawItem* it = nullptr;
         for (int i = 0; i < count && !it; ++i)
-            if (items[i].light == l && items[i].shines <= 0) it = &items[i];
+            if (items[i].light == l && items[i].shines <= 0 && items[i].layer == Layer::Itself) it = &items[i];
         if (!it) continue;
         const Mesh& m = MeshOf(it->shape);
         const V3 c = m.Centre();
@@ -483,26 +501,32 @@ void Painter::Record(Slot& s, int index, const EyeImage& to, const DrawItem* ite
     list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootSignature(root_.Get());
     list->SetGraphicsRootDescriptorTable(1, srvGpu);
-    list->SetPipelineState(pso_.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->IASetVertexBuffers(0, 1, &vbv_);
     const UINT64 base = static_cast<UINT64>(index) * kMostItems * kConstantBytes;
     const Light plain;
+    ID3D12PipelineState* now = nullptr;
+    auto draw = [&](ID3D12PipelineState* pso, int mesh) {
+        if (pso != now) list->SetPipelineState(pso);
+        now = pso;
+        list->DrawInstanced(count_[mesh], 1, first_[mesh], 0);
+    };
     for (int i = 0; i < count; ++i) {
         const DrawItem& it = items[i];
-        const int shape = static_cast<int>(it.shape);
-        if (!it.at.ok || shape < 0 || shape >= kShapes || !count_[shape]) continue;
+        const bool outline = it.layer == Layer::Outline;
+        const int shape = static_cast<int>(it.shape) + (outline ? kShapes : 0);
+        if (!it.at.ok || static_cast<int>(it.shape) >= kShapes || !count_[shape]) continue;
         const Light& light = lightCount <= 0 ? plain : lights[it.light >= 0 && it.light < lightCount ? it.light : 0];
         const ItemConstants k = ConstantsOf(it, to, light, picture, depth);
         const UINT64 at = base + static_cast<UINT64>(i) * kConstantBytes;
         std::memcpy(constantsMapped_ + at, &k, sizeof(k));
         list->SetGraphicsRootConstantBufferView(0, constants_->GetGPUVirtualAddress() + at);
-        if (it.shines <= 0 && (it.solid < 1 || to.hidden > 0)) {
-            list->SetPipelineState(depthOnly_.Get());
-            list->DrawInstanced(count_[shape], 1, first_[shape], 0);
-            list->SetPipelineState(pso_.Get());
+        if (it.layer == Layer::Glow) {
+            draw(glow_.Get(), shape);
+            continue;
         }
-        list->DrawInstanced(count_[shape], 1, first_[shape], 0);
+        if (it.shines <= 0 && !outline && (it.solid < 1 || std::max(to.hidden, it.hidden) > 0)) draw(depthOnly_.Get(), shape);
+        draw(outline ? outline_.Get() : pso_.Get(), shape);
     }
 
     n = 0;

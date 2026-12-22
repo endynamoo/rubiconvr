@@ -14,7 +14,8 @@
 //                                     goes in from the weapon's left, toward its right); SIZE of the magazine (1)
 //   well left|right R U F ...         that arm's weapon
 //   well id N R U F ...               the weapon with that id (reload::Ammo), in either arm
-//   well bone                         a weapon model with a magazine bone of its own puts the well there
+//   well bone                         the well where the weapon's learned plan has its magazine (PartPlanStore.h); without a
+//                                     plan at the model's own magazine bone, where it has one
 //   well bones                        lists the weapon models' bones in the log, once (read only)
 //   mesh show                         a magazine in each well and one beside each hand, all the time
 //   mesh test [M]                     one magazine M metres (4) ahead of the camera: the drawing alone, no body needed

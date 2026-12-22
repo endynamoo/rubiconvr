@@ -97,14 +97,15 @@ private:
     uint32_t width_ = 0, height_ = 0;
     ComPtr<ID3D12Device> device_;
     ComPtr<ID3D12RootSignature> root_;
-    ComPtr<ID3D12PipelineState> pso_, depthOnly_;
+    ComPtr<ID3D12PipelineState> pso_, depthOnly_;      // a thing, and its depth alone
+    ComPtr<ID3D12PipelineState> outline_, glow_;       // its larger shape behind it, and the glow round it
     ComPtr<ID3D12Resource> depth_, constants_, vertices_;
     ComPtr<ID3D12DescriptorHeap> rtvs_, dsv_, srvs_;
     ComPtr<ID3D12QueryHeap> times_;
     ComPtr<ID3D12Fence> fence_;
     uint8_t* constantsMapped_ = nullptr;
     D3D12_VERTEX_BUFFER_VIEW vbv_{};
-    UINT first_[kShapes] = {}, count_[kShapes] = {};
+    UINT first_[2 * kShapes] = {}, count_[2 * kShapes] = {};  // the shapes, then their outlines
     UINT rtvStep_ = 0, srvStep_ = 0;
     Slot slots_[kSlots];
     uint64_t lastValue_ = 0, drawn_ = 0, takenDraw_ = 0;
