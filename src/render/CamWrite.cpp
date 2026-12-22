@@ -39,6 +39,7 @@
 #include "render/FaceLook.h"
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
+#include "render/Palette.h"
 #include "render/PresentHook.h"
 #include "body/Vrik.h"  // --- VRIK ---
 #include "roomscale/RoomScaleLive.h"  // --- Room scale ---
@@ -975,6 +976,7 @@ void ApplyLocked(Source src) {
             if (!faceKicked) {  // --- Face-look: the rig's update for this frame has run ---
                 facelook::Kick(g_presentSeq.load(std::memory_order_relaxed));
                 vrik::Kick(g_presentSeq.load(std::memory_order_relaxed));  // --- VRIK: its `camera` hook point ---
+                palette::Kick();  // --- Bone palettes: the pose this frame is drawn from (off: returns at once) ---
                 faceKicked = true;
             }
             // --- AC eyes: the gate, from one camera only (cam1, the game's; another when it is not live):

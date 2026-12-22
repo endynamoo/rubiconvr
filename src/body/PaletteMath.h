@@ -1,0 +1,1139 @@
+#pragma once
+
+// M3, the AC's bones as DRAWN (docs/BONE-PALETTE.md): the maths of finding the AC parts' bone palettes in the
+// frame's upload memory and of rewriting chosen bones in them. Pure (no Windows, no D3D12): palette_selftest.
+//
+// Row vectors throughout, as BodyPose.h's Xf (p' = p x M): a palette entry of bone b is
+//
+//     E = IB x M_b x V            a skinned vertex: p_drawn = p_bind x E
+//
+//   IB   the part's inverse bind matrix of that bone: constant, and NOT known (a part can be modelled away from
+//        where the assembled AC's rest pose has it)
+//   M_b  the bone in the AC's model space, from the hkaPose
+//   V    model space to the space the shader works in: the AC's place in the world (its turn may be half a turn
+//        or a mirror from the physics module's), or nothing (the shader then has a world matrix of its own)
+//
+// Two proofs that a run of matrices is the AC's palette, and which bone each entry follows:
+// - STANDING STILL (MatchStatic): with the skeleton's rest pose for the bind, IB x M_b x V is known. At least
+//   four different bones of one run must fit; one fitting matrix, an identity or a repeated one prove nothing.
+// - MOVING (Track): IB never changes, so between a first look and a later one
+//       E(t) = E(0) x G_b(t),   G_b(t) = (M_b(0) V(0))^-1 x M_b(t) V(t)
+//   whatever IB is. A prop, another mech and a wrong bone all fail it as soon as they move differently.
+//
+// The rewrite needs only what the entries themselves say (FitSpace): V = M_b^-1 x IB^-1 x E, the same from every
+// entry when the pose is the one the palette was made from. So the pose is picked by how well the entries agree,
+// and the AC's exact place in the drawn frame (interpolated or not) comes out of the palette. A bone moved by
+// D_b = M_b^-1 x M'_b in model space becomes  E' = E x V^-1 x D_b x V  (MoveEntry).
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "body/BodyPose.h"
+
+namespace rv::palette {
+
+using body::Qs;
+using body::Xf;
+using camwrite::V3;
+
+inline constexpr int kBones = 256;        // the AC's skeletons have 133 to 136 [live, run32]
+inline constexpr int kMostEntries = 256;  // entries of one palette
+inline constexpr float kDeg = 57.29577951308232f;
+
+// ---- Small matrix maths ------------------------------------------------------------------------------------
+
+inline Xf Mul(const Xf& child, const Xf& parent) { return body::Compose(child, parent); }
+
+// The inverse of an affine transform (any axes that are not flat). A flat one gives the identity.
+inline Xf Inverse(const Xf& x) {
+    using camwrite::Cross;
+    using camwrite::Dot;
+    const V3 c0 = Cross(x.r1, x.r2), c1 = Cross(x.r2, x.r0), c2 = Cross(x.r0, x.r1);
+    const float det = Dot(x.r0, c0);
+    if (!(std::fabs(det) > 1e-12f)) return Xf{};
+    const float s = 1.0f / det;
+    Xf out;
+    out.r0 = {c0.x * s, c1.x * s, c2.x * s};
+    out.r1 = {c0.y * s, c1.y * s, c2.y * s};
+    out.r2 = {c0.z * s, c1.z * s, c2.z * s};
+    out.t = body::ApplyDir(out, x.t) * -1.0f;
+    return out;
+}
+
+// How far apart two sets of axes are: the sum of their squared differences. For two rotations `deg` apart it is
+// 4 (1 - cos deg); a rotation against a mirrored one is at least 4.
+inline float AxesF2(const Xf& a, const Xf& b) {
+    const V3 d0 = a.r0 - b.r0, d1 = a.r1 - b.r1, d2 = a.r2 - b.r2;
+    return camwrite::Dot(d0, d0) + camwrite::Dot(d1, d1) + camwrite::Dot(d2, d2);
+}
+inline float F2OfDeg(float deg) { return 4.0f * (1.0f - std::cos(deg / kDeg)); }
+inline float DegOfF2(float f2) {
+    const float c = 1.0f - f2 * 0.25f;
+    return std::acos(c > 1.0f ? 1.0f : c < -1.0f ? -1.0f : c) * kDeg;
+}
+inline float Apart(const Xf& a, const Xf& b) { return camwrite::Len(a.t - b.t); }
+inline bool Close(const Xf& a, const Xf& b, float f2, float metres) {
+    const V3 d = a.t - b.t;
+    if (!(camwrite::Dot(d, d) <= metres * metres)) return false;
+    const V3 d0 = a.r0 - b.r0;
+    if (!(camwrite::Dot(d0, d0) <= f2)) return false;
+    return AxesF2(a, b) <= f2;
+}
+inline bool IsIdentity(const Xf& x) { return AxesF2(x, Xf{}) < 1e-6f && camwrite::Len(x.t) < 1e-4f; }
+
+// ---- How an entry is stored --------------------------------------------------------------------------------
+
+enum class Layout : uint8_t {
+    Rows4,  // row vectors, 4x4: X 0 | Y 0 | Z 0 | T 1
+    Cols4,  // column vectors, 4x4: the transpose (T in the fourth column, the last row 0 0 0 1)
+    Cols3,  // column vectors, 3x4: the first three rows of that (HLSL float3x4 row_major, or float4x3)
+    Rows3,  // row vectors packed: X, Y, Z, T as twelve floats
+    Count,
+};
+inline const char* LayoutText(Layout l) {
+    switch (l) {
+        case Layout::Rows4: return "4x4, row vectors (X, Y, Z, T)";
+        case Layout::Cols4: return "4x4, column vectors (T in the fourth column)";
+        case Layout::Cols3: return "3x4, column vectors (three rows of axis | T)";
+        case Layout::Rows3: return "4x3 packed, row vectors (X, Y, Z, T as 12 floats)";
+        case Layout::Count: break;
+    }
+    return "?";
+}
+inline constexpr size_t FloatsOf(Layout l) { return l == Layout::Rows4 || l == Layout::Cols4 ? 16 : 12; }
+
+inline bool Near(float v, float want) { return std::fabs(v - want) <= 1e-4f; }
+
+// Three unit axes at right angles, right- or left-handed (a mirrored model), and a place within 100 km.
+inline bool RigidAxes(const Xf& x) {
+    using camwrite::Dot;
+    const float a = Dot(x.r0, x.r0), b = Dot(x.r1, x.r1), c = Dot(x.r2, x.r2);
+    if (!(std::fabs(a - 1) < 0.04f) || !(std::fabs(b - 1) < 0.04f) || !(std::fabs(c - 1) < 0.04f)) return false;
+    if (!(std::fabs(Dot(x.r0, x.r1)) < 0.02f) || !(std::fabs(Dot(x.r0, x.r2)) < 0.02f) || !(std::fabs(Dot(x.r1, x.r2)) < 0.02f))
+        return false;
+    return body::Finite(x.t) && std::fabs(x.t.x) < 1e5f && std::fabs(x.t.y) < 1e5f && std::fabs(x.t.z) < 1e5f;
+}
+
+// The entry at `m`, whatever its axes are.
+inline Xf Unpack(const float* m, Layout l) {
+    Xf x;
+    switch (l) {
+        case Layout::Rows4:
+            x.r0 = {m[0], m[1], m[2]}, x.r1 = {m[4], m[5], m[6]}, x.r2 = {m[8], m[9], m[10]}, x.t = {m[12], m[13], m[14]};
+            break;
+        case Layout::Rows3:
+            x.r0 = {m[0], m[1], m[2]}, x.r1 = {m[3], m[4], m[5]}, x.r2 = {m[6], m[7], m[8]}, x.t = {m[9], m[10], m[11]};
+            break;
+        default:
+            x.r0 = {m[0], m[4], m[8]}, x.r1 = {m[1], m[5], m[9]}, x.r2 = {m[2], m[6], m[10]}, x.t = {m[3], m[7], m[11]};
+            break;
+    }
+    return x;
+}
+
+// Into `m`; the floats a layout does not use for it (the fourth column or row) stay as they are.
+inline void Pack(const Xf& x, Layout l, float* m) {
+    switch (l) {
+        case Layout::Rows4:
+            m[0] = x.r0.x, m[1] = x.r0.y, m[2] = x.r0.z, m[4] = x.r1.x, m[5] = x.r1.y, m[6] = x.r1.z;
+            m[8] = x.r2.x, m[9] = x.r2.y, m[10] = x.r2.z, m[12] = x.t.x, m[13] = x.t.y, m[14] = x.t.z;
+            break;
+        case Layout::Rows3:
+            m[0] = x.r0.x, m[1] = x.r0.y, m[2] = x.r0.z, m[3] = x.r1.x, m[4] = x.r1.y, m[5] = x.r1.z;
+            m[6] = x.r2.x, m[7] = x.r2.y, m[8] = x.r2.z, m[9] = x.t.x, m[10] = x.t.y, m[11] = x.t.z;
+            break;
+        default:
+            m[0] = x.r0.x, m[4] = x.r0.y, m[8] = x.r0.z, m[1] = x.r1.x, m[5] = x.r1.y, m[9] = x.r1.z;
+            m[2] = x.r2.x, m[6] = x.r2.y, m[10] = x.r2.z, m[3] = x.t.x, m[7] = x.t.y, m[11] = x.t.z;
+            break;
+    }
+}
+
+// A rigid entry in this layout at `m` (`left` floats readable). False: not one.
+inline bool LoadEntry(const float* m, size_t left, Layout l, Xf* out) {
+    if (left < FloatsOf(l)) return false;
+    if (l == Layout::Rows4 && !(Near(m[3], 0) && Near(m[7], 0) && Near(m[11], 0) && Near(m[15], 1))) return false;
+    if (l == Layout::Cols4 && !(Near(m[12], 0) && Near(m[13], 0) && Near(m[14], 0) && Near(m[15], 1))) return false;
+    const Xf x = Unpack(m, l);
+    if (!RigidAxes(x)) return false;
+    *out = x;
+    return true;
+}
+
+// ---- Runs: arrays of rigid matrices at one stride -----------------------------------------------------------
+
+struct Run {
+    uint32_t off = 0;  // bytes from the block's start
+    Layout layout = Layout::Cols3;
+    uint32_t stride = 0;
+    int count = 0;
+};
+
+inline int CountRun(const float* f, size_t n, size_t at, Layout l, uint32_t strideFloats) {
+    int count = 0;
+    Xf x;
+    while (count < kMostEntries && at < n && LoadEntry(f + at, n - at, l, &x)) {
+        ++count;
+        at += strideFloats;
+    }
+    return count;
+}
+
+// Every run of `minCount` or more in `n` floats, at 16-byte steps. A run is taken in the layout and stride that
+// make it longest (the 4x4 forms win a tie: a 4x4 also reads as a 3x4 every 0x40).
+inline void FindRuns(const float* f, size_t n, int minCount, size_t most, std::vector<Run>* out) {
+    struct Form {
+        Layout layout;
+        uint32_t stride;
+    };
+    static constexpr Form kForms[] = {
+        {Layout::Rows4, 0x40}, {Layout::Cols4, 0x40}, {Layout::Cols3, 0x30}, {Layout::Cols3, 0x40}, {Layout::Rows3, 0x30}};
+    for (size_t i = 0; i + 12 <= n && out->size() < most;) {
+        // Every layout starts with a unit axis in its first three floats: most steps end here.
+        const float len = f[i] * f[i] + f[i + 1] * f[i + 1] + f[i + 2] * f[i + 2];
+        if (!(len > 0.96f && len < 1.04f)) {
+            i += 4;
+            continue;
+        }
+        Run best;
+        for (const Form& form : kForms) {
+            const int c = CountRun(f, n, i, form.layout, form.stride / 4);
+            if (c > best.count) best = {static_cast<uint32_t>(i * 4), form.layout, form.stride, c};
+        }
+        if (best.count < 1) {
+            i += 4;
+            continue;
+        }
+        if (best.count >= minCount) out->push_back(best);
+        i += static_cast<size_t>(best.count) * (best.stride / 4);
+    }
+}
+
+// How many different matrices there are (4 degrees or 5 cm apart), counted to `most`.
+inline int CountKinds(const std::vector<Xf>& e, int most = 24) {
+    std::vector<Xf> kinds;
+    for (const Xf& x : e) {
+        bool fresh = true;
+        for (const Xf& k : kinds) fresh &= !Close(k, x, F2OfDeg(4.0f), 0.05f);
+        if (fresh) kinds.push_back(x);
+        if (static_cast<int>(kinds.size()) >= most) break;
+    }
+    return static_cast<int>(kinds.size());
+}
+
+// The entries of a run.
+inline void LoadRun(const float* f, size_t n, const Run& r, std::vector<Xf>* out) {
+    out->clear();
+    for (int i = 0; i < r.count; ++i) {
+        const size_t at = r.off / 4 + static_cast<size_t>(i) * (r.stride / 4);
+        if (at + FloatsOf(r.layout) > n) break;
+        out->push_back(Unpack(f + at, r.layout));
+    }
+}
+
+// ---- A pose, and the spaces a palette can be in --------------------------------------------------------------
+
+struct Pose {
+    uint64_t frame = 0;  // a counter of the snapshots
+    int64_t qpc = 0;
+    int n = 0;           // bones
+    float speed = 0;     // the AC's, metres a second (from the last snapshot)
+    float turn = 0;      // degrees a second
+    bool hasCam = false;
+    V3 cam;              // the camera's place (for a camera-relative palette)
+    Xf world;            // the physics module: its quaternion and its position (the model's origin)
+    Xf model[kBones];
+};
+
+enum class Space : uint8_t {
+    World,         // V = the module's matrix
+    WorldTurned,   // the model turned half a turn about its up axis first (its front is -Z [live, run51])
+    WorldMirrorX,  // ... or mirrored left to right
+    WorldMirrorZ,  // ... or front to back
+    Model,         // V = nothing: the shader has the world matrix
+    CamTurned,     // WorldTurned less the camera's place
+    CamWorld,      // World less the camera's place
+    Found,         // V = a fixed turn found by RecoverSpace, then the module's matrix
+    Count,
+};
+inline constexpr int kSpaces = static_cast<int>(Space::Count);
+inline const char* SpaceText(Space s) {
+    switch (s) {
+        case Space::World: return "world space (the physics module's matrix)";
+        case Space::WorldTurned: return "world space (the model turned 180 deg, then the module's matrix)";
+        case Space::WorldMirrorX: return "world space (the model mirrored left-right, then the module's matrix)";
+        case Space::WorldMirrorZ: return "world space (the model mirrored front-back, then the module's matrix)";
+        case Space::Model: return "model space (the draw has a world matrix of its own)";
+        case Space::CamTurned: return "camera-relative (the model turned 180 deg, the module's matrix, less the camera)";
+        case Space::CamWorld: return "camera-relative (the module's matrix, less the camera)";
+        case Space::Found: return "world space (the model turned by the turn found, then the module's matrix)";
+        case Space::Count: break;
+    }
+    return "?";
+}
+
+// V for a pose. `found`: Space::Found's own turn.
+inline Xf SpaceXf(Space s, const Pose& p, const Xf& found) {
+    if (s == Space::Model) return Xf{};
+    Xf c;
+    if (s == Space::WorldTurned || s == Space::CamTurned) c.r0 = {-1, 0, 0}, c.r2 = {0, 0, -1};
+    if (s == Space::WorldMirrorX) c.r0 = {-1, 0, 0};
+    if (s == Space::WorldMirrorZ) c.r2 = {0, 0, -1};
+    if (s == Space::Found) c = found;
+    Xf v = Mul(c, p.world);
+    if (s == Space::CamTurned || s == Space::CamWorld) v.t = v.t - p.cam;
+    return v;
+}
+inline bool SpaceUsable(Space s, const Pose& p, bool haveFound) {
+    if (s == Space::Found) return haveFound;
+    if (s == Space::CamTurned || s == Space::CamWorld) return p.hasCam;
+    return true;
+}
+
+// The theory in one line (the tests, and what a first look expects): E for a bone.
+inline Xf Predict(const Xf& inverseBind, const Xf& bone, const Xf& v) { return Mul(Mul(inverseBind, bone), v); }
+
+// Whether the AC moved between two snapshots enough to be new evidence: some bone 2 degrees or 10 cm.
+inline bool PoseMoved(const Pose& a, const Pose& b, float deg = 2.0f, float metres = 0.10f) {
+    if (a.n != b.n) return true;
+    const float f2 = F2OfDeg(deg);
+    if (!Close(a.world, b.world, f2, metres)) return true;
+    for (int i = 0; i < a.n; ++i)
+        if (!Close(a.model[i], b.model[i], f2, metres)) return true;
+    return false;
+}
+// Still enough for a first look: a snapshot a few milliseconds off the drawn frame then makes no difference.
+inline bool Quiet(const Pose& p) { return p.speed < 0.5f && p.turn < 5.0f; }
+// Slow enough for a later one.
+inline bool Slow(const Pose& p) { return p.speed < 6.0f && p.turn < 60.0f; }
+
+// Whether a run's entries put a body at the AC: the image of the model's origin or of its middle (6 m up) lies
+// within `metres` of the AC's middle, for 7 entries of 10; or (`modelToo`) near the origin: a palette in model space.
+inline bool NearAc(const std::vector<Xf>& e, const Pose& p, bool modelToo = true, float metres = 14.0f) {
+    if (e.empty()) return false;
+    const V3 mid = p.world.t + V3{0, 6, 0};
+    size_t world = 0, model = 0;
+    for (const Xf& x : e) {
+        const V3 a = x.t, b = body::Apply(x, V3{0, 6, 0});
+        if (camwrite::Len(a - mid) < metres || camwrite::Len(b - mid) < metres) ++world;
+        if (camwrite::Len(b - V3{0, 6, 0}) < metres) ++model;
+    }
+    return world * 10 >= e.size() * 7 || (modelToo && model * 10 >= e.size() * 7);
+}
+
+// Bones as bits.
+struct BoneSet {
+    uint64_t w[kBones / 64] = {};
+    void Add(int b) {
+        if (b >= 0 && b < kBones) w[b >> 6] |= 1ull << (b & 63);
+    }
+    bool Has(int b) const { return b >= 0 && b < kBones && ((w[b >> 6] >> (b & 63)) & 1); }
+    int Count() const {
+        int n = 0;
+        for (uint64_t v : w)
+            for (; v; v &= v - 1) ++n;
+        return n;
+    }
+};
+
+// ---- Standing still: the rest pose for the bind ----------------------------------------------------------------
+
+inline constexpr float kStaticDeg = 1.0f;
+inline constexpr float kExactMetres = 0.03f;
+
+struct StaticMatch {
+    Space space = Space::Count;
+    int matched = 0;   // entries whose turn is some bone's
+    int distinct = 0;  // ... different matrices among them (2 degrees apart)
+    int exact = 0;     // ... whose place is that bone's too, to 3 cm
+    int exactDistinct = 0;
+    std::vector<int16_t> bone;  // each entry's best bone (-1: none)
+    std::vector<BoneSet> set;   // every bone that fits it as well (to 1 cm): they lie alike in this pose
+    // Enough of one run to be the AC's: four different bones, seven entries of ten.
+    bool Turns(int n) const { return distinct >= 4 && matched * 10 >= n * 7; }
+    bool Exact(int n) const { return exactDistinct >= 4 && exact * 10 >= n * 7; }
+};
+
+// The run against IB = the rest pose's inverse. `refInv`: each bone's inverse rest matrix in model space.
+inline StaticMatch MatchStatic(const std::vector<Xf>& e, const Pose& p, const Xf* refInv, Space s, const Xf& found) {
+    StaticMatch m;
+    m.space = s;
+    m.bone.assign(e.size(), -1);
+    m.set.assign(e.size(), BoneSet{});
+    const Xf v = SpaceXf(s, p, found);
+    static thread_local std::vector<Xf> want;
+    want.resize(static_cast<size_t>(p.n));
+    for (int b = 0; b < p.n; ++b) want[b] = Predict(refInv[b], p.model[b], v);
+    const float tol = F2OfDeg(kStaticDeg), apart = F2OfDeg(2.0f);
+    std::vector<int> kinds, exactKinds;  // entries that stand for the different matrices matched
+    for (size_t i = 0; i < e.size(); ++i) {
+        float bestM = 1e30f;
+        for (int b = 0; b < p.n; ++b) {
+            const V3 d0 = e[i].r0 - want[b].r0;
+            if (!(camwrite::Dot(d0, d0) <= tol) || !(AxesF2(e[i], want[b]) <= tol)) continue;
+            const float m1 = Apart(e[i], want[b]);
+            if (m1 < bestM) {
+                bestM = m1;
+                m.bone[i] = static_cast<int16_t>(b);
+            }
+        }
+        if (m.bone[i] < 0) continue;
+        ++m.matched;
+        for (int b = 0; b < p.n; ++b)
+            if (Close(e[i], want[b], tol, bestM + 0.01f)) m.set[i].Add(b);
+        const bool plain = IsIdentity(e[i]);  // an unused entry in a palette in model space
+        auto add = [&](std::vector<int>* list) {
+            if (plain) return;
+            for (int k : *list)
+                if (AxesF2(e[k], e[i]) < apart) return;
+            list->push_back(static_cast<int>(i));
+        };
+        add(&kinds);
+        if (bestM <= kExactMetres) {
+            ++m.exact;
+            add(&exactKinds);
+        }
+    }
+    m.distinct = static_cast<int>(kinds.size());
+    m.exactDistinct = static_cast<int>(exactKinds.size());
+    return m;
+}
+
+// The best space for the run, the exact ones first. Not Turns and not Exact: nothing fits standing still.
+inline StaticMatch MatchStaticAny(const std::vector<Xf>& e, const Pose& p, const Xf* refInv, const Xf& found, bool haveFound) {
+    StaticMatch best;
+    for (int s = 0; s < kSpaces; ++s) {
+        if (!SpaceUsable(static_cast<Space>(s), p, haveFound)) continue;
+        StaticMatch m = MatchStatic(e, p, refInv, static_cast<Space>(s), found);
+        if (best.space == Space::Count || m.exactDistinct > best.exactDistinct ||
+            (m.exactDistinct == best.exactDistinct && m.distinct > best.distinct))
+            best = std::move(m);
+    }
+    return best;
+}
+
+// With no space assumed: the turn V that makes the most different entries fit SOME bone's turn (rest pose for the
+// bind). One entry against each bone gives a V to try; the others vote. `turn`: what comes before the module's
+// matrix (V = turn x world), its axes only. Returns the different entries that agree (0: none tried).
+inline int RecoverSpace(const std::vector<Xf>& e, const Pose& p, const Xf* refInv, Xf* turn) {
+    const float apart = F2OfDeg(4.0f), tol = F2OfDeg(1.2f);
+    std::vector<Xf> kinds;
+    for (const Xf& x : e) {
+        bool fresh = true;
+        for (const Xf& k : kinds) fresh &= AxesF2(k, x) >= apart;
+        if (fresh) kinds.push_back(x);
+        if (kinds.size() >= 24) break;
+    }
+    if (kinds.size() < 4) return 0;
+    std::vector<Xf> skin(static_cast<size_t>(p.n));
+    for (int b = 0; b < p.n; ++b) skin[b] = Mul(refInv[b], p.model[b]);
+    int best = 0;
+    for (size_t first = 0; first < 2; ++first) {
+        for (int b0 = 0; b0 < p.n; ++b0) {
+            const Xf v = Mul(Inverse(skin[b0]), kinds[first]);
+            int votes = 0;
+            for (const Xf& k : kinds) {
+                for (int b = 0; b < p.n; ++b) {
+                    const V3 d0 = body::ApplyDir(v, skin[b].r0) - k.r0;  // most bones end here
+                    if (!(camwrite::Dot(d0, d0) <= tol) || AxesF2(Mul(skin[b], v), k) > tol) continue;
+                    ++votes;
+                    break;
+                }
+            }
+            if (votes > best) {
+                best = votes;
+                Xf c = Mul(v, Inverse(p.world));
+                c.t = {};
+                *turn = c;
+            }
+        }
+        if (best * 10 >= static_cast<int>(kinds.size()) * 8) break;
+    }
+    return best;
+}
+
+// ---- Moving: which bone each entry follows, whatever its bind ------------------------------------------------------
+
+inline constexpr float kFollowDeg = 1.5f;
+inline constexpr float kFollowMetres = 0.10f;
+inline constexpr int kFirstEntries = 12;  // entries watched while the space is not known
+
+// What one entry follows.
+struct EntryBone {
+    int bone = -1;       // the best bone (-1: nothing fits)
+    BoneSet set;         // the bones that fit as well (they moved as one so far)
+    bool loose = false;  // none fits; `bone` is the nearest on average (a part with a movement of its own)
+    int fails = 0;
+};
+
+class Track {
+public:
+    // The first look at a run. `only`: the space, when it is known (every entry is then watched, for every bone);
+    // Space::Count: all of them are tried on a few entries.
+    void Start(const std::vector<Xf>& e, std::shared_ptr<const Pose> at, Space only) {
+        e0_ = e;
+        pose0_ = std::move(at);
+        last_ = pose0_;
+        fixed_ = only;
+        obs_ = 0;
+        pick_.clear();
+        const int n = static_cast<int>(e.size());
+        if (only != Space::Count) {
+            for (int i = 0; i < n; ++i) pick_.push_back(i);
+        } else {
+            const int k = std::min(n, kFirstEntries);
+            for (int i = 0; i < k; ++i) pick_.push_back(static_cast<int>(static_cast<int64_t>(i) * n / k));
+        }
+        const size_t cells = pick_.size() * static_cast<size_t>(pose0_->n);
+        for (int s = 0; s < kSpaces; ++s) {
+            const bool on = only == Space::Count || static_cast<int>(only) == s;
+            fails_[s].assign(on ? cells : 0, 0);
+            moved_[s].assign(on ? static_cast<size_t>(pose0_->n) : 0, 0);
+        }
+        error_.assign(only != Space::Count ? cells : 0, 0.0f);
+    }
+    bool Started() const { return pose0_ != nullptr; }
+    int Entries() const { return static_cast<int>(e0_.size()); }
+    int Looks() const { return obs_; }
+    Space Fixed() const { return fixed_; }
+    const Pose& First() const { return *pose0_; }
+
+    // A later look: the same run's entries now, and the poses it may have been made from (newest first; the drawn
+    // frame can be one or two behind). Counted only when the AC moved since the last one counted. False: not
+    // counted.
+    bool Look(const std::vector<Xf>& e, const std::shared_ptr<const Pose>* poses, int nPoses, const Xf& found, bool haveFound) {
+        if (!Started() || e.size() < e0_.size() || nPoses < 1 || poses[0]->n != pose0_->n) return false;
+        if (!PoseMoved(*last_, *poses[0])) return false;
+        last_ = poses[0];
+        const int n = pose0_->n;
+        const float f2 = F2OfDeg(kFollowDeg), movedF2 = F2OfDeg(3.0f);
+        std::vector<Xf> g(static_cast<size_t>(n) * nPoses);
+        for (int s = 0; s < kSpaces; ++s) {
+            if (fails_[s].empty()) continue;
+            const Space space = static_cast<Space>(s);
+            if (!SpaceUsable(space, *pose0_, haveFound) || !SpaceUsable(space, *poses[0], haveFound)) {
+                fails_[s].clear();
+                continue;
+            }
+            const Xf v0 = SpaceXf(space, *pose0_, found);
+            for (int b = 0; b < n; ++b) {
+                const Xf inv = Inverse(Mul(pose0_->model[b], v0));
+                for (int k = 0; k < nPoses; ++k)
+                    g[static_cast<size_t>(k) * n + b] = Mul(inv, Mul(poses[k]->model[b], SpaceXf(space, *poses[k], found)));
+                if (!Close(g[b], Xf{}, movedF2, 0.3f)) ++moved_[s][b];
+            }
+            for (size_t i = 0; i < pick_.size(); ++i) {
+                const Xf& a = e0_[pick_[i]];
+                const Xf& now = e[pick_[i]];
+                // Bones that are out: far more misses than the best one while that one still fits (its average
+                // error is then never asked for), or, while the space is not known, missing most of the time.
+                const uint16_t* f = fails_[s].data() + i * n;
+                const int least = *std::min_element(f, f + n);
+                const bool good = least * 4 <= obs_;
+                for (int b = 0; b < n; ++b) {
+                    const size_t cell = i * n + b;
+                    if (good && f[b] > least + 6) continue;
+                    if (error_.empty() && f[b] >= 4 && f[b] * 2 > obs_) continue;
+                    float err = 1e30f;
+                    bool ok = false;
+                    for (int k = 0; k < nPoses && !ok; ++k) {
+                        const Xf want = Mul(a, g[static_cast<size_t>(k) * n + b]);
+                        ok = Close(now, want, f2, kFollowMetres);
+                        if (!error_.empty()) err = std::min(err, std::sqrt(AxesF2(now, want)) + Apart(now, want));
+                    }
+                    if (!ok && fails_[s][cell] < 60000) ++fails_[s][cell];
+                    if (!error_.empty()) error_[cell] += std::min(err, 100.0f);
+                }
+            }
+        }
+        ++obs_;
+        return true;
+    }
+
+    // What entry `pick` index i follows in `space`: the bones with the fewest misses, at most a quarter of the
+    // looks. At least four of the looks must be ones where that bone had moved.
+    EntryBone Follows(Space space, int i) const {
+        EntryBone r;
+        const int s = static_cast<int>(space), n = pose0_->n;
+        if (fails_[s].empty() || i < 0 || static_cast<size_t>(i) >= pick_.size()) return r;
+        const uint16_t* f = fails_[s].data() + static_cast<size_t>(i) * n;
+        int least = 1 << 30;
+        for (int b = 0; b < n; ++b)
+            if (moved_[s][b] >= kNeedMoved) least = std::min(least, static_cast<int>(f[b]));
+        if (least < (1 << 30) && least * 4 <= obs_) {
+            for (int b = 0; b < n; ++b) {
+                if (moved_[s][b] < kNeedMoved || f[b] > least + 2) continue;
+                if (r.bone < 0 || f[b] < f[r.bone]) r.bone = b;
+                r.set.Add(b);
+            }
+            r.fails = f[r.bone];
+        } else if (!error_.empty() && obs_ > 0) {
+            const float* err = error_.data() + static_cast<size_t>(i) * n;
+            for (int b = 0; b < n; ++b)
+                if (r.bone < 0 || err[b] < err[r.bone]) r.bone = b;
+            r.loose = true;
+            r.set.Add(r.bone);
+            r.fails = f[r.bone];
+        }
+        return r;
+    }
+    // How far entry `pick` index i was from following bone b, on average (the fixed space's; huge when not kept).
+    float Error(int i, int b) const {
+        return error_.empty() || obs_ < 1 ? 1e30f : error_[static_cast<size_t>(i) * pose0_->n + b] / static_cast<float>(obs_);
+    }
+    int Watched() const { return static_cast<int>(pick_.size()); }
+    int EntryAt(int i) const { return pick_[i]; }
+
+    // How many of the watched entries follow a bone in a space.
+    int Followers(Space space) const {
+        int k = 0;
+        for (int i = 0; i < Watched(); ++i) {
+            const EntryBone r = Follows(space, i);
+            if (r.bone >= 0 && !r.loose) ++k;
+        }
+        return k;
+    }
+
+    enum class Verdict : uint8_t { Watching, Space, Ac, No };
+    // Space: the space is decided (`*space`): start again with it. Ac: the AC's palette. No: something else.
+    Verdict Judge(Space* space) const {
+        const int need = Watched() >= 3 ? 5 : 12;  // one or two matrices alone need more looks
+        if (fixed_ != Space::Count) {
+            *space = fixed_;
+            if (obs_ < need) return Verdict::Watching;
+            const int k = Followers(fixed_);
+            const int n = Watched();
+            if (n >= 3 ? (k >= 3 && k * 10 >= n * 4) : k == n) return Verdict::Ac;
+            return obs_ >= 12 ? Verdict::No : Verdict::Watching;
+        }
+        if (obs_ < need) return Verdict::Watching;
+        int best = -1, second = 0, bestK = 0;
+        bool anyMoved = false;
+        for (int s = 0; s < kSpaces; ++s) {
+            for (uint16_t m : moved_[s]) anyMoved |= m >= kNeedMoved;
+            const int k = Followers(static_cast<Space>(s));
+            if (k > bestK) {
+                second = bestK;
+                bestK = k;
+                best = s;
+            } else {
+                second = std::max(second, k);
+            }
+        }
+        if (!anyMoved) return Verdict::Watching;
+        if (best < 0 || bestK * 10 < Watched() * 4) return obs_ >= 12 ? Verdict::No : Verdict::Watching;
+        if (second * 2 > bestK) return Verdict::Watching;  // walking straight ahead: the turned and mirrored spaces agree
+        *space = static_cast<Space>(best);
+        return Verdict::Space;
+    }
+
+    // An entry's inverse bind for a bone, from the first look.
+    Xf InverseBind(int entry, int bone, Space space, const Xf& found) const {
+        return Mul(e0_[entry], Inverse(Mul(pose0_->model[bone], SpaceXf(space, *pose0_, found))));
+    }
+
+private:
+    static constexpr int kNeedMoved = 4;
+    std::vector<Xf> e0_;
+    std::shared_ptr<const Pose> pose0_, last_;
+    Space fixed_ = Space::Count;
+    int obs_ = 0;
+    std::vector<int> pick_;
+    std::vector<uint16_t> fails_[kSpaces];  // pick x bone
+    std::vector<uint16_t> moved_[kSpaces];  // bone: looks where it had moved from the first
+    std::vector<float> error_;              // pick x bone, the fixed space's
+};
+
+// ---- A palette learned ------------------------------------------------------------------------------------------
+
+enum class How : uint8_t {
+    None,   // follows nothing known
+    Sure,   // one bone, or bones that moved as one
+    Rest,   // fits standing still (the rest pose for the bind)
+    Loose,  // follows no bone exactly: carried with the nearest one
+};
+
+struct Learned {
+    Layout layout = Layout::Cols3;
+    uint32_t stride = 0x30;
+    int count = 0;
+    Space space = Space::Count;
+    std::vector<int16_t> bone;
+    std::vector<Xf> ib;
+    std::vector<How> how;
+    std::vector<BoneSet> set;   // the bones that fit as well as the one kept
+    bool moving = false;        // proven while the AC moved
+    float bindMetres = 0, bindDeg = 0;  // the median distance of its binds from the rest pose's
+    int tests[4] = {-1, -1, -1, -1};    // the entries FitSpace reads
+    int nTests = 0;
+    int Counted(How h) const { return static_cast<int>(std::count(how.begin(), how.end(), h)); }
+    int Tied() const {
+        int n = 0;
+        for (const BoneSet& s : set) n += s.Count() > 1 ? 1 : 0;
+        return n;
+    }
+};
+
+// Up to four entries that say where the AC is: exact ones, on different bones as far apart in the run as can be.
+inline void PickTests(Learned* l) {
+    std::vector<int> good;
+    for (int i = 0; i < l->count; ++i) {
+        if (l->how[i] != How::Sure && l->how[i] != How::Rest) continue;
+        bool fresh = true;
+        for (int k : good) fresh &= l->bone[k] != l->bone[i];
+        if (fresh) good.push_back(i);
+    }
+    l->nTests = 0;
+    const int n = static_cast<int>(good.size()), k = std::min(n, 4);
+    for (int i = 0; i < k; ++i) l->tests[l->nTests++] = good[k == 1 ? 0 : static_cast<size_t>(i) * (n - 1) / (k - 1)];
+}
+
+inline void NoteBind(Learned* l, const Xf* refInv) {
+    std::vector<float> m, d;
+    for (int i = 0; i < l->count; ++i) {
+        if (l->bone[i] < 0 || l->how[i] == How::Loose) continue;
+        m.push_back(Apart(l->ib[i], refInv[l->bone[i]]));
+        d.push_back(DegOfF2(AxesF2(l->ib[i], refInv[l->bone[i]])));
+    }
+    if (m.empty()) return;
+    std::nth_element(m.begin(), m.begin() + m.size() / 2, m.end());
+    std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
+    l->bindMetres = m[m.size() / 2];
+    l->bindDeg = d[d.size() / 2];
+}
+
+// From a match standing still.
+inline Learned LearnStatic(const std::vector<Xf>& e, const Run& r, const StaticMatch& m, const Pose& p, const Xf* refInv,
+                           const Xf& found) {
+    Learned l;
+    l.layout = r.layout;
+    l.stride = r.stride;
+    l.count = static_cast<int>(e.size());
+    l.space = m.space;
+    l.bone = m.bone;
+    l.ib.resize(e.size());
+    l.how.assign(e.size(), How::None);
+    l.set = m.set;
+    const Xf v = SpaceXf(m.space, p, found);
+    for (size_t i = 0; i < e.size(); ++i) {
+        if (m.bone[i] < 0) continue;
+        l.ib[i] = Mul(e[i], Inverse(Mul(p.model[m.bone[i]], v)));
+        l.how[i] = How::Rest;
+    }
+    PickTests(&l);
+    NoteBind(&l, refInv);
+    return l;
+}
+
+// From a track judged Ac. Of the bones that fit an entry equally, the one whose bind is nearest the rest pose's
+// is kept (they moved as one so far; all of them stay in `set`). An entry that follows no bone (a spinning
+// barrel, an armour plate with a movement of its own) goes with the nearest of the bones the others follow.
+inline Learned LearnMoving(const Track& t, const Run& r, const Xf* refInv, const Xf& found) {
+    Learned l;
+    l.layout = r.layout;
+    l.stride = r.stride;
+    l.count = t.Entries();
+    l.space = t.Fixed();
+    l.moving = true;
+    l.bone.assign(static_cast<size_t>(l.count), -1);
+    l.ib.resize(static_cast<size_t>(l.count));
+    l.how.assign(static_cast<size_t>(l.count), How::None);
+    l.set.assign(static_cast<size_t>(l.count), BoneSet{});
+    for (int i = 0; i < t.Watched(); ++i) {
+        const int entry = t.EntryAt(i);
+        const EntryBone f = t.Follows(l.space, i);
+        if (f.bone < 0) continue;
+        int bone = f.bone;
+        if (!f.loose && f.set.Count() > 1) {
+            float best = 1e30f;
+            for (int b = 0; b < t.First().n; ++b) {
+                if (!f.set.Has(b)) continue;
+                const Xf ib = t.InverseBind(entry, b, l.space, found);
+                const float off = std::sqrt(AxesF2(ib, refInv[b])) * 10.0f + Apart(ib, refInv[b]);
+                if (off < best) best = off, bone = b;
+            }
+        }
+        l.bone[entry] = static_cast<int16_t>(bone);
+        l.ib[entry] = t.InverseBind(entry, bone, l.space, found);
+        l.how[entry] = f.loose ? How::Loose : How::Sure;
+        l.set[entry] = f.set;
+    }
+    BoneSet used;
+    for (int i = 0; i < l.count; ++i)
+        if (l.how[i] == How::Sure) used.Add(l.bone[i]);
+    for (int i = 0; i < t.Watched(); ++i) {
+        const int entry = t.EntryAt(i);
+        if (l.how[entry] != How::Loose) continue;
+        int bone = -1;
+        for (int b = 0; b < t.First().n; ++b)
+            if (used.Has(b) && (bone < 0 || t.Error(i, b) < t.Error(i, bone))) bone = b;
+        if (bone < 0) continue;
+        l.bone[entry] = static_cast<int16_t>(bone);
+        l.ib[entry] = t.InverseBind(entry, bone, l.space, found);
+        l.set[entry] = BoneSet{};
+        l.set[entry].Add(bone);
+    }
+    PickTests(&l);
+    NoteBind(&l, refInv);
+    return l;
+}
+
+// ---- The rewrite ----------------------------------------------------------------------------------------------------
+
+// What a palette's own entries say about V for one pose.
+struct Fit {
+    bool ok = false;
+    Xf v;
+    float metres = 0, deg = 0;  // how far the entries disagree
+    float offV = 0;             // metres from the V the pose expects (the AC interpolated, or another AC)
+    float Score() const { return metres + deg * 0.1f; }
+};
+inline constexpr float kFitMetres = 0.08f;
+inline constexpr float kFitDeg = 1.5f;
+inline constexpr float kFitPlace = 6.0f;
+
+// `test[k]`: the entry l.tests[k] as the palette has it.
+inline Fit FitSpace(const Learned& l, const Xf* test, const Pose& p, const Xf& found) {
+    Fit f;
+    for (int k = 0; k < l.nTests; ++k) {
+        const int i = l.tests[k], b = l.bone[i];
+        if (b < 0 || b >= p.n) return f;
+        const Xf v = Mul(Inverse(Mul(l.ib[i], p.model[b])), test[k]);
+        if (!RigidAxes(v)) return f;
+        if (k == 0) {
+            f.v = v;
+            continue;
+        }
+        f.metres = std::max(f.metres, Apart(f.v, v));
+        f.deg = std::max(f.deg, DegOfF2(AxesF2(f.v, v)));
+    }
+    if (l.nTests < 1) return f;
+    const Xf want = SpaceXf(l.space, p, found);
+    f.offV = Apart(f.v, want);
+    f.ok = f.metres <= kFitMetres && f.deg <= kFitDeg && f.offV <= kFitPlace && AxesF2(f.v, want) <= F2OfDeg(20.0f);
+    return f;
+}
+
+// Which of the poses (newest first) the palette was made from: the best fit; a newer pose wins when it fits as well
+// to 1 cm (the AC stands still). -1: none fits, and nothing may be written.
+inline int PickPose(const Fit* fits, int n) {
+    int best = -1;
+    for (int k = 0; k < n; ++k) {
+        if (!fits[k].ok) continue;
+        if (best < 0 || fits[k].Score() < fits[best].Score() - 0.01f) best = k;
+    }
+    return best;
+}
+
+// One frame's moved bones, as the change each makes in model space: D = M^-1 x M'.
+struct Moves {
+    bool ok = false;
+    uint64_t frame = 0;  // the arms' own frame number
+    int n = 0;
+    int moved = 0;
+    uint8_t on[kBones] = {};
+    Xf d[kBones];
+};
+// From the pose an arm solve started from and the pose it made (both in model space).
+inline void MakeMoves(const Qs* source, const Qs* solved, int n, Moves* out) {
+    out->n = std::min(n, kBones);
+    out->moved = 0;
+    out->ok = false;
+    for (int b = 0; b < out->n; ++b) {
+        out->on[b] = 0;
+        if (!body::PlausibleQs(source[b]) || !body::PlausibleQs(solved[b])) {
+            if (std::memcmp(&source[b], &solved[b], sizeof(Qs)) != 0) return;  // a broken solve: nothing of it is used
+            continue;
+        }
+        const Xf a = body::FromQs(source[b]), c = body::FromQs(solved[b]);
+        if (Close(a, c, 1e-8f, 1e-5f)) continue;
+        out->on[b] = 1;
+        out->d[b] = Mul(Inverse(a), c);
+        ++out->moved;
+    }
+    out->ok = true;
+}
+
+// Whether every bone that fits the entry moves alike this frame (then it does not matter which one it is).
+inline bool SameMove(const BoneSet& set, int bone, const Moves& m) {
+    for (int b = 0; b < m.n; ++b) {
+        if (b == bone || !set.Has(b)) continue;
+        if (m.on[b] != m.on[bone]) return false;
+        if (m.on[b] && !Close(m.d[b], m.d[bone], F2OfDeg(0.5f), 0.01f)) return false;
+    }
+    return true;
+}
+
+inline Xf MoveEntry(const Xf& e, const Xf& v, const Xf& d) { return Mul(e, Mul(Mul(Inverse(v), d), v)); }
+// Every vertex of the entry onto one point of the model (the neck): no area, so nothing is drawn.
+inline Xf CollapseEntry(const Xf& v, V3 modelPoint) {
+    Xf x;
+    x.r0 = x.r1 = x.r2 = V3{};
+    x.t = body::Apply(v, modelPoint);
+    return x;
+}
+// What may be written into the game's palette.
+inline bool Writable(const Xf& x) {
+    for (V3 r : {x.r0, x.r1, x.r2})
+        if (!body::Finite(r) || camwrite::Len(r) > 4.0f) return false;
+    return body::Finite(x.t) && camwrite::Len(x.t) < 1e5f;
+}
+
+// ---- What was written where: each palette once a frame, and never on top of itself --------------------------------
+
+// A palette's bytes in upload memory are written once between two Presents: every later list of the frame that
+// uses them (the pre-pass, the shadows, the scene, and the right eye's replay) sees the same ones. When the same
+// address comes up in a later frame still holding OUR bytes, the game did not build it again: the next write
+// starts from the game's own bytes, kept here, and `Restore` can put those back.
+struct Written {
+    uint64_t va = 0;
+    uint32_t present = 0;
+    uint32_t palette = 0;
+    size_t floats = 0;              // of each entry kept
+    std::vector<uint16_t> entry;    // which entries
+    std::vector<float> game, ours;  // floats x entries
+};
+
+class Ledger {
+public:
+    Written* Find(uint64_t va) {
+        const auto it = at_.find(va);
+        return it == at_.end() ? nullptr : &rec_[it->second];
+    }
+    // A record for this address (an old one is emptied).
+    Written* Take(uint64_t va, uint32_t present, uint32_t palette, size_t floats) {
+        Written* w = Find(va);
+        if (!w) {
+            size_t i;
+            if (!free_.empty()) {
+                i = free_.back();
+                free_.pop_back();
+            } else {
+                i = rec_.size();
+                rec_.emplace_back();
+            }
+            at_[va] = i;
+            w = &rec_[i];
+        }
+        w->va = va;
+        w->present = present;
+        w->palette = palette;
+        w->floats = floats;
+        w->entry.clear();
+        w->game.clear();
+        w->ours.clear();
+        return w;
+    }
+    static void Add(Written* w, int entry, const float* game, const float* ours) {
+        w->entry.push_back(static_cast<uint16_t>(entry));
+        w->game.insert(w->game.end(), game, game + w->floats);
+        w->ours.insert(w->ours.end(), ours, ours + w->floats);
+    }
+    // The kept entry's index in `w`, or -1.
+    static int Index(const Written& w, int entry) {
+        for (size_t k = 0; k < w.entry.size(); ++k)
+            if (w.entry[k] == entry) return static_cast<int>(k);
+        return -1;
+    }
+    void Drop(uint64_t va) {
+        const auto it = at_.find(va);
+        if (it == at_.end()) return;
+        free_.push_back(it->second);
+        at_.erase(it);
+    }
+    // Forgets what was last written more than `keep` Presents ago (its memory is the game's again).
+    void Age(uint32_t present, uint32_t keep) {
+        for (auto it = at_.begin(); it != at_.end();) {
+            if (present - rec_[it->second].present > keep) {
+                free_.push_back(it->second);
+                it = at_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    void Clear() {
+        at_.clear();
+        free_.clear();
+        rec_.clear();
+    }
+    size_t Size() const { return at_.size(); }
+
+private:
+    std::unordered_map<uint64_t, size_t> at_;
+    std::vector<Written> rec_;
+    std::vector<size_t> free_;
+};
+
+// ---- What a palette is a part of ------------------------------------------------------------------------------------
+
+// The bones by what the writer does with them.
+struct BoneGroups {
+    std::vector<uint8_t> arm;   // 1 left, 2 right: under UpperArm
+    std::vector<uint8_t> hand;  // 1 left, 2 right: under Wrist (else Hand)
+    std::vector<uint8_t> head;  // 1: Neck and everything under it (else Head)
+    std::vector<uint8_t> leg;   // 1: a Thigh, a Calf, a Foot, or under one
+    int neck = -1;
+};
+inline bool Under(const std::vector<int16_t>& parents, int bone, int root) {
+    const int n = static_cast<int>(parents.size());
+    for (int guard = 0; root >= 0 && bone >= 0 && bone < n && guard <= n; ++guard) {
+        if (bone == root) return true;
+        bone = parents[bone];
+    }
+    return false;
+}
+inline BoneGroups GroupBones(const std::vector<std::string>& names, const std::vector<int16_t>& parents) {
+    BoneGroups g;
+    const int n = static_cast<int>(std::min(names.size(), parents.size()));
+    auto find = [&](const char* name) {
+        for (int i = 0; i < n; ++i)
+            if (names[i] == name) return i;
+        return -1;
+    };
+    g.arm.assign(n, 0);
+    g.hand.assign(n, 0);
+    g.head.assign(n, 0);
+    g.leg.assign(n, 0);
+    g.neck = find("Neck");
+    const int head = find("Head");
+    if (g.neck < 0) g.neck = head;
+    for (int side = 0; side < 2; ++side) {
+        const std::string p = side == 0 ? "L_" : "R_";
+        const int upper = find((p + "UpperArm").c_str());
+        int wrist = find((p + "Wrist").c_str());
+        if (wrist < 0) wrist = find((p + "Hand").c_str());
+        for (int i = 0; i < n; ++i) {
+            if (Under(parents, i, upper)) g.arm[i] = static_cast<uint8_t>(side + 1);
+            if (Under(parents, i, wrist)) g.hand[i] = static_cast<uint8_t>(side + 1);
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        if (Under(parents, i, g.neck)) g.head[i] = 1;
+        for (int b = i, guard = 0; b >= 0 && b < n && guard <= n; b = parents[b], ++guard)
+            if (names[b].find("Thigh") != std::string::npos || names[b].find("Calf") != std::string::npos ||
+                names[b].find("Foot") != std::string::npos)
+                g.leg[i] = 1;
+    }
+    return g;
+}
+
+struct Part {
+    int arm = 0, hand = 0, head = 0, leg = 0, body = 0, none = 0;
+    int headTied = 0;  // entries put on the head that a bone outside it fits as well
+    const char* name = "";
+    bool Head() const { return head > 0 && headTied == 0 && arm + leg + body == 0; }
+};
+inline Part NamePart(const Learned& l, const BoneGroups& g) {
+    Part p;
+    const int n = static_cast<int>(g.arm.size());
+    for (int i = 0; i < l.count; ++i) {
+        const int b = l.bone[i];
+        if (b < 0 || b >= n) {
+            ++p.none;
+        } else if (g.arm[b]) {
+            ++p.arm;
+            if (g.hand[b]) ++p.hand;
+        } else if (g.head[b]) {
+            ++p.head;
+            for (int k = 0; k < n; ++k)
+                if (l.set[i].Has(k) && !g.head[k]) {
+                    ++p.headTied;
+                    break;
+                }
+        } else if (g.leg[b]) {
+            ++p.leg;
+        } else {
+            ++p.body;
+        }
+    }
+    const int all = p.arm + p.head + p.leg + p.body;
+    p.name = !all                          ? "nothing known"
+             : p.Head()                    ? "the head"
+             : p.hand == all               ? "a hand or what it holds"
+             : p.arm * 2 > all             ? "an arm"
+             : p.leg * 2 > all             ? "the legs"
+             : p.head && p.head * 2 > all  ? "the head, or the chest (not told apart yet)"
+                                           : "the core";
+    return p;
+}
+
+// ---- The switch file ---------------------------------------------------------------------------------------------------
+
+// rubiconvr_palette.txt, next to the game's exe. The file must be there when the game starts (its presence arms
+// the descriptor hooks); its words are re-read live:
+//   learn               read-only: find the AC's palettes and log them
+//   arms [test]         write the arms' bones into them: from the VRIK body's solve, or with `test` a fixed pose
+//                       (the right upper arm turned 60 degrees about the model's z, with everything below it)
+//   hide head           the head part's entries onto the neck, in the view's passes, when the shadow passes have a
+//                       copy of their own; `hide head shadows`: whatever the shadows do
+//   hide head draws     its draws left out of the view's passes instead (the shadow keeps the head)
+//   sweep               read all of the game's upload memory once for the palettes, whatever binds them
+//   list                every palette's entries in the log again
+struct Config {
+    bool learn = false, arms = false, test = false;
+    bool hide = false, hideShadows = false, hideDraws = false;
+    bool sweep = false, list = false;
+    bool Writes() const { return arms || (hide && !hideDraws); }
+    bool Any() const { return learn || arms || hide || sweep; }
+};
+struct ConfigParse {
+    Config config;
+    std::string errors;
+};
+inline ConfigParse ParseConfig(std::string_view text) {
+    ConfigParse r;
+    std::vector<std::string> w;
+    std::string cur;
+    bool comment = false;
+    for (size_t i = 0; i <= text.size(); ++i) {
+        const char ch = i < text.size() ? text[i] : '\n';
+        const bool eol = ch == '\n';
+        if (ch == '#') comment = true;
+        if (eol || ch == ' ' || ch == '\t' || ch == '\r' || ch == ',' || ch == '=' || comment) {
+            if (!cur.empty()) w.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch);
+        }
+        if (eol) comment = false;
+    }
+    Config& c = r.config;
+    auto error = [&](const std::string& s) { r.errors += (r.errors.empty() ? "" : "; ") + s; };
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string next = i + 1 < w.size() ? w[i + 1] : "";
+        if (w[i] == "learn") c.learn = true;
+        else if (w[i] == "sweep") c.sweep = true;
+        else if (w[i] == "list") c.list = true;
+        else if (w[i] == "arms") {
+            c.arms = next != "off";
+            c.test = next == "test";
+            if (next == "test" || next == "on" || next == "off") ++i;
+        } else if (w[i] == "hide") {
+            if (next != "head") {
+                error("hide takes head");
+                if (next == "off") ++i;
+                continue;
+            }
+            c.hide = true;
+            ++i;
+            while (i + 1 < w.size() && (w[i + 1] == "draws" || w[i + 1] == "shadows")) {
+                (w[i + 1] == "draws" ? c.hideDraws : c.hideShadows) = true;
+                ++i;
+            }
+        } else {
+            error("'" + w[i] + "' is not a word");
+        }
+    }
+    return r;
+}
+
+}  // namespace rv::palette

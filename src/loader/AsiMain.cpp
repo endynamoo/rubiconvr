@@ -22,6 +22,7 @@
 #include "render/FaceLook.h"
 #include "render/NsProbe.h"
 #include "render/NsReplay.h"
+#include "render/Palette.h"
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
 #include "roomscale/RoomScaleLive.h"
@@ -107,6 +108,11 @@ DWORD WINAPI MainThread(LPVOID) {
     // The VR UI (docs/VR-UI.md): rubiconvr_vr_ui.txt, read before the probe's hooks go in (its CreateRenderTargetView
     // detour feeds the split from the first descriptor the game makes).
     rv::uisplit::Configure(ExeDir());
+    // M3: the AC's bones as drawn (render/Palette.h, docs/BONE-PALETTE.md): the arms or the head changed in the AC
+    // parts' bone palettes, in upload memory, just before the game submits the lists that use them. Only with
+    // rubiconvr_palette.txt next to the game's exe at start (it arms the probe's descriptor hooks), and only with
+    // native stereo's. Nothing in the exe.
+    rv::palette::Start();
     rv::nsprobe::Start();
     // The VR UI's hooks after the probe's (ui/UiPass.h PlanHooks): with native stereo the split rides on the list
     // mirror's detours; otherwise its own, outermost. Before the game makes its device.

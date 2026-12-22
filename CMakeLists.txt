@@ -384,6 +384,11 @@ rv_selftest(head_hide_selftest)
 # ignored as the camera's, a key's verdict and the lock-free table, the passes, the head's steadiness.
 target_sources(rubiconvr PRIVATE src/render/DrawHide.cpp)
 rv_selftest(draw_hide_selftest)
+# The AC's bones as drawn (docs/BONE-PALETTE.md): its parts' bone palettes found in the frame's upload memory and
+# the arms' (or the head's) entries rewritten there just before the game submits the lists that use them, behind
+# rubiconvr_palette.txt. Pure parts: the entries' layouts and spaces, the two proofs, the rewrite (body/PaletteMath.h).
+target_sources(rubiconvr PRIVATE src/render/Palette.cpp)
+rv_selftest(palette_selftest)
 # --- end Head hide --------------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless

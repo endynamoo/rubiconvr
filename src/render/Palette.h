@@ -1,0 +1,49 @@
+#pragma once
+
+// M3, the AC's bones as DRAWN (docs/BONE-PALETTE.md): the AC parts' bone palettes found in the frame's upload
+// memory, and the arms' (or the head's) entries rewritten there just before the game's lists that use them are
+// submitted. At that moment the game has finished writing the palette and the GPU has not read it, so there is no
+// race with the game's animation, and every pass of the frame, both eyes and the shadows read the same bones.
+//
+// Behind rubiconvr_palette.txt next to the game's exe (body/PaletteMath.h ParseConfig lists the words): it must be
+// there when the game starts (it arms the descriptor hooks); its words are re-read live. Without it nothing here is
+// installed. Needs native stereo's hooks (rubiconvr_native.txt). Nothing is looked at or written unless the head
+// camera sits at the AC's eyes in play (camwrite::AcEyesOn).
+//
+// Nothing in the exe is hooked, called or changed: the detours are the list mirror's and the probe's in
+// D3D12Core.dll, the pose is read through the bridge, and the writes go into buffers the game made for the GPU.
+// The log: "palette:" lines in rubiconvr.log.
+
+#include <d3d12.h>
+
+#include <cstdint>
+
+#include "body/ArmPose.h"
+
+namespace rv::palette {
+
+inline constexpr const wchar_t* kFile = L"rubiconvr_palette.txt";
+
+// From the loader's thread, before nsprobe::Start (the device's hooks ask Armed()).
+void Start();
+bool Armed();
+
+// Where `arms` gets its poses from. nullptr (the default): only `arms test` moves anything.
+void SetArmSource(body::ArmPoseFn fn);
+
+// The camera write's watcher saw the game write its camera: the pose just copied for drawing is read now, on a
+// thread of ours. Never blocks.
+void Kick();
+// From the Present hook, at each real Present, before native stereo's.
+void OnPresent();
+// From the probe's ExecuteCommandLists detour, before the call: the write.
+void OnEcl(unsigned n, ID3D12CommandList* const* lists);
+
+// From the probe's device detours: which buffer each descriptor names.
+void OnHeap(ID3D12DescriptorHeap* heap, const D3D12_DESCRIPTOR_HEAP_DESC& desc, unsigned increment);
+void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot);
+void OnSrv(ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot);
+void OnUav(ID3D12Resource* resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot);
+void OnCopyDescriptor(unsigned n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src);
+
+}  // namespace rv::palette

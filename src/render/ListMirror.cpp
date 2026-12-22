@@ -87,6 +87,7 @@ std::atomic<BindObserver> g_observer{nullptr};
 std::atomic<TargetRedirect> g_redirect{nullptr};  // the VR UI's split (SetTargetHooks)
 std::atomic<ClearObserver> g_cleared{nullptr};
 std::atomic<DrawEvent> g_drawEvent{nullptr};      // the head's draws (SetDrawEvent)
+std::atomic<PaletteEvent> g_paletteEvent{nullptr};  // the AC's bone palettes (SetPaletteEvent)
 std::atomic<int> g_targetHooks{0};  // OMSetRenderTargets and ClearRenderTargetView hooked (2: both)
 
 constexpr size_t SlotOf(size_t offset) { return offset / sizeof(void*); }
@@ -109,6 +110,10 @@ constexpr size_t kSlotDrawInstanced = SlotOf(offsetof(VT, DrawInstanced));
 constexpr size_t kSlotIndirect = SlotOf(offsetof(VT, ExecuteIndirect));
 constexpr size_t kSlotSetIb = SlotOf(offsetof(VT, IASetIndexBuffer));
 constexpr size_t kSlotGfxRootSig = SlotOf(offsetof(VT, SetGraphicsRootSignature));
+constexpr size_t kSlotCmpRootSig = SlotOf(offsetof(VT, SetComputeRootSignature));
+constexpr size_t kSlotPipeline = SlotOf(offsetof(VT, SetPipelineState));
+constexpr size_t kSlotDispatch = SlotOf(offsetof(VT, Dispatch));
+constexpr size_t kSlotCopyResource = SlotOf(offsetof(VT, CopyResource));
 
 void Report(List* mirror, int kind, uint64_t va, uint64_t size) {
     if (BindObserver fn = g_observer.load(std::memory_order_acquire)) fn(mirror, kind, va, size);
@@ -241,6 +246,8 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         }
         if (const DrawEvent fn = g_drawEvent.load(std::memory_order_relaxed))
             fn(self, kEvTargets, n, n && rtvs ? static_cast<uint64_t>(rtvs[0].ptr) : 0, dsv ? static_cast<uint64_t>(dsv->ptr) : 0);
+        if (const PaletteEvent fn = g_paletteEvent.load(std::memory_order_relaxed))
+            fn(self, kPalTargets, n, n && rtvs ? static_cast<uint64_t>(rtvs[0].ptr) : 0, dsv ? static_cast<uint64_t>(dsv->ptr) : 0);
         Forward(self, n, rtvs, range, dsv);
     }
 
@@ -268,6 +275,51 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         return false;
     }
 
+    // The AC's bone palettes (SetPaletteEvent). True: a draw left out of the game's list and of its mirror.
+    static bool PaletteEvents(List* self, A... a) {
+        const PaletteEvent fn = g_paletteEvent.load(std::memory_order_relaxed);
+        if (!fn) return false;
+        const auto args = std::forward_as_tuple(a...);
+        if constexpr (Slot == kSlotDrawIndexed) {
+            return fn(self, kPalDrawIndexed, std::get<0>(args), std::get<2>(args), std::get<1>(args));
+        } else if constexpr (Slot == kSlotDrawInstanced) {
+            return fn(self, kPalDraw, std::get<0>(args), std::get<2>(args), std::get<1>(args));
+        } else if constexpr (Slot == kSlotDispatch) {
+            fn(self, kPalDispatch, std::get<0>(args), std::get<1>(args), std::get<2>(args));
+        } else if constexpr (Slot == kSlotPipeline) {
+            fn(self, kPalPipeline, reinterpret_cast<uint64_t>(std::get<0>(args)), 0, 0);
+        } else if constexpr (Slot == kSlotGfxRootSig) {
+            fn(self, kPalGfxRootSig, 0, 0, 0);
+        } else if constexpr (Slot == kSlotCmpRootSig) {
+            fn(self, kPalCmpRootSig, 0, 0, 0);
+        } else if constexpr (Slot == kSlotSetIb) {
+            const D3D12_INDEX_BUFFER_VIEW* view = std::get<0>(args);
+            fn(self, kPalIndexBuffer, view ? view->BufferLocation : 0, 0, 0);
+        } else if constexpr (Slot == kSlotGfxCbv || Slot == kSlotGfxSrv || Slot == kSlotCmpCbv || Slot == kSlotCmpSrv ||
+                             Slot == kSlotCmpUav) {
+            constexpr int kind = Slot == kSlotGfxCbv   ? kPalGfxCbv
+                                 : Slot == kSlotGfxSrv ? kPalGfxSrv
+                                 : Slot == kSlotCmpCbv ? kPalCmpCbv
+                                 : Slot == kSlotCmpSrv ? kPalCmpSrv
+                                                       : kPalCmpUav;
+            fn(self, kind, std::get<0>(args), static_cast<uint64_t>(std::get<1>(args)), 0);
+        } else if constexpr (Slot == kSlotGfxTable || Slot == kSlotCmpTable) {
+            fn(self, Slot == kSlotGfxTable ? kPalGfxTable : kPalCmpTable, std::get<0>(args), std::get<1>(args).ptr, 0);
+        } else if constexpr (Slot == kSlotCopyBuffer) {
+            // (dst, dstOffset, src, srcOffset, bytes)
+            ID3D12Resource *dst = std::get<0>(args), *src = std::get<2>(args);
+            if (dst && src)
+                fn(self, kPalCopyBuffer, ID3D12Resource_GetGPUVirtualAddress(dst) + std::get<1>(args),
+                   ID3D12Resource_GetGPUVirtualAddress(src) + std::get<3>(args), std::get<4>(args));
+        } else if constexpr (Slot == kSlotCopyResource) {
+            // (dst, src): a texture has no GPU address
+            ID3D12Resource *dst = std::get<0>(args), *src = std::get<1>(args);
+            const uint64_t from = dst && src ? ID3D12Resource_GetGPUVirtualAddress(src) : 0;
+            if (from) fn(self, kPalCopyResource, ID3D12Resource_GetGPUVirtualAddress(dst), from, reinterpret_cast<uint64_t>(src));
+        }
+        return false;
+    }
+
     // ClearRenderTargetView: the game's clear and its mirror's first, then the VR UI's look at it (its own clear of
     // our texture goes through `self`'s vtable, so it comes back here and is mirrored too).
     static void ClearTarget(List* self, D3D12_CPU_DESCRIPTOR_HANDLE h, const FLOAT* color, UINT rects,
@@ -283,6 +335,14 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         } else if constexpr (Slot == kSlotClearRtv) {
             ClearTarget(self, a...);
         } else {
+            if constexpr (Slot == kSlotDrawIndexed || Slot == kSlotDrawInstanced) {
+                if (PaletteEvents(self, a...)) return;  // a draw of the head's palette: recorded nowhere
+            } else if constexpr (Slot == kSlotDispatch || Slot == kSlotPipeline || Slot == kSlotGfxRootSig ||
+                                 Slot == kSlotCmpRootSig || Slot == kSlotSetIb || Slot == kSlotGfxCbv || Slot == kSlotGfxSrv ||
+                                 Slot == kSlotGfxTable || Slot == kSlotCmpCbv || Slot == kSlotCmpSrv || Slot == kSlotCmpUav ||
+                                 Slot == kSlotCmpTable || Slot == kSlotCopyBuffer || Slot == kSlotCopyResource) {
+                PaletteEvents(self, a...);
+            }
             if constexpr (Slot == kSlotDrawIndexed) {
                 if (DrawEvents(self, a...)) return;  // the head's draw: recorded nowhere
             } else if constexpr (Slot == kSlotDrawInstanced || Slot == kSlotIndirect || Slot == kSlotSetIb ||
@@ -405,6 +465,10 @@ Mirror* TakeFreeLocked(List* like) {
 HRESULT STDMETHODCALLTYPE HkReset(List* self, ID3D12CommandAllocator* alloc, ID3D12PipelineState* pso) {
     const PFN_Reset reset = Wait(g_reset);
     const HRESULT hr = reset(self, alloc, pso);
+    if (const PaletteEvent fn = g_paletteEvent.load(std::memory_order_relaxed)) {
+        fn(self, kPalReset, 0, 0, 0);
+        fn(self, kPalPipeline, reinterpret_cast<uint64_t>(pso), 0, 0);
+    }
     GameList* g = Find(self, false);
     if (!g && (!g_on.load(std::memory_order_relaxed) || FAILED(hr))) return hr;
     if (!g) {
@@ -580,6 +644,8 @@ void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared) {
 }
 
 void SetDrawEvent(DrawEvent fn) { g_drawEvent.store(fn, std::memory_order_release); }
+
+void SetPaletteEvent(PaletteEvent fn) { g_paletteEvent.store(fn, std::memory_order_release); }
 
 bool TargetHooksInstalled() { return g_targetHooks.load(std::memory_order_acquire) == 2; }
 

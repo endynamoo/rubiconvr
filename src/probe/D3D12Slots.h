@@ -49,6 +49,9 @@ struct RvD3D12Slots {
     // Native stereo: descriptor tables resolved to constant buffers
     unsigned deviceCreateDescriptorHeap;
     unsigned deviceCopyDescriptors;
+    // The AC's bone palettes: descriptor tables resolved to buffers a shader reads or writes (render/Palette.h)
+    unsigned deviceCreateShaderResourceView;
+    unsigned deviceCreateUnorderedAccessView;
 };
 
 extern const struct RvD3D12Slots rv_d3d12_slots;
