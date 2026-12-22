@@ -722,10 +722,12 @@ DWORD WINAPI FinderThread(void*) {
 //   flip                                  (the source + 180)
 // One `facing live:` line a second with every source's yaw, so the right one can be read off.
 enum class FaceSrc : uint8_t { Physics, ChrCam, CamRot, Camera };
+// Without the file: the setting verified live in the headset (2026-12-22): source camrot, flipped, offset 0.
+// A file there starts from physics, not flipped, offset 0 (as before) and sets what it names.
 struct FaceTune {
-    FaceSrc src = FaceSrc::Physics;
+    FaceSrc src = FaceSrc::CamRot;
     float offsetDeg = 0;
-    bool flip = false;
+    bool flip = true;
 };
 FaceTune g_tune;  // the anchor thread only
 const char* FaceSrcText(FaceSrc s) {
@@ -751,7 +753,7 @@ void PollFaceTune() {
     if (!there) {
         if (had) {
             g_tune = FaceTune{};
-            Log("facing live: rubiconvr_facing.txt is gone: source physics, offset 0");
+            Log("facing live: rubiconvr_facing.txt is gone: the default (source camrot, flipped, offset 0)");
         }
         had = false;
         return;
@@ -759,7 +761,7 @@ void PollFaceTune() {
     if (had && CompareFileTime(&fa.ftLastWriteTime, &lastWrite) == 0) return;
     had = true;
     lastWrite = fa.ftLastWriteTime;
-    FaceTune t;
+    FaceTune t{FaceSrc::Physics, 0.0f, false};  // a file: from physics, not flipped, as before
     if (FILE* f = _wfopen(path.c_str(), L"r")) {
         char line[128];
         while (std::fgets(line, sizeof(line), f)) {

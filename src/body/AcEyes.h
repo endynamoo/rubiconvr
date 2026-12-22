@@ -33,8 +33,8 @@ using camwrite::CamPose;
 using camwrite::V3;
 
 struct EyeOptions {
-    float forward = 0.8f;     // metres in front of the anchor bone, along the facing
-    float up = 0.6f;          // metres above it
+    float forward = 0.0f;     // metres in front of the anchor bone, along the facing (0: on the bone)
+    float up = 0.0f;          // metres above it
     bool bodyFacing = false;  // the AC body's yaw instead of the game camera's
     bool autoFacing = true;   // the body's yaw when it is known, else the camera's (the default)
 };

@@ -19,8 +19,9 @@
 //   --- AC eyes (M3, docs/AC-EYES.md) ---
 //   anchor camera|ac      where the head camera sits: the game camera (default) or the AC's eyes
 //   bone NAME             the AC's bone the eyes hang on (default Head, else Neck; case as in the log)
-//   eye_forward 0.8       metres in front of that bone, along the facing (on the floor)
-//   eye_up 0.6            metres above it
+//   eye_forward 0         metres in front of that bone, along the facing (on the floor); default 0:
+//                         the camera centred on the head bone (the owner, 2026-12-22)
+//   eye_up 0              metres above it
 //   facing auto|camera|body  the yaw the head turns from: the AC's when known, else the camera's (auto,
 //                         the default), or always the game camera's, or always the AC's
 //   near 0.5              the near plane in metres, written into the camera (default: the game's)
@@ -84,8 +85,8 @@ struct CamConfig {
     // --- AC eyes (the head file) ---
     bool anchorAc = false;
     std::string bone;  // "" = the default
-    float eyeForward = 0.8f;
-    float eyeUp = 0.6f;
+    float eyeForward = 0.0f;
+    float eyeUp = 0.0f;
     bool bodyFacing = false;
     bool facingAuto = true;  // the body's yaw when known, else the camera's
     float nearPlane = 0;  // 0: the game's

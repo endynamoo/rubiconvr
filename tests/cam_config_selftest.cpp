@@ -78,9 +78,9 @@ int main() {
 
     // M3, the AC's eyes: the head file's anchor words.
     r = ParseCamConfig("", true);
-    Check(!r.config.anchorAc && r.config.bone.empty() && r.config.eyeForward == 0.8f && r.config.eyeUp == 0.6f &&
+    Check(!r.config.anchorAc && r.config.bone.empty() && r.config.eyeForward == 0.0f && r.config.eyeUp == 0.0f &&
               !r.config.bodyFacing && r.config.facingAuto && r.config.nearPlane == 0,
-          "head file empty: anchor camera, default bone and eye, facing auto, the game's near plane");
+          "head file empty: anchor camera, default bone, the eye on the bone (0, 0), facing auto, the game's near plane");
     r = ParseCamConfig("anchor ac\nbone Neck\neye_forward 1.25\neye_up -0.5\nfacing body\nnear 0.5\n", true);
     Check(r.errors.empty() && r.config.anchorAc && r.config.bone == "Neck" && r.config.eyeForward == 1.25f &&
               r.config.eyeUp == -0.5f && r.config.bodyFacing && r.config.nearPlane == 0.5f,
@@ -91,7 +91,7 @@ int main() {
     r = ParseCamConfig("facing body\nfacing auto", true);
     Check(r.errors.empty() && r.config.facingAuto && !r.config.bodyFacing, "facing auto after body: auto");
     r = ParseCamConfig("anchor head\nfacing up\nnear 0\nnear 50\neye_up 11\nbone\nbone a b", true);
-    Check(r.errors.size() == 7 && !r.config.anchorAc && r.config.nearPlane == 0 && r.config.eyeUp == 0.6f &&
+    Check(r.errors.size() == 7 && !r.config.anchorAc && r.config.nearPlane == 0 && r.config.eyeUp == 0.0f &&
               r.config.bone.empty(),
           "bad anchor, facing, near (0 and 50), eye_up 11, bone with no or two names: refused, defaults kept");
     r = ParseCamConfig("anchor ac\nnear 0.5", false);

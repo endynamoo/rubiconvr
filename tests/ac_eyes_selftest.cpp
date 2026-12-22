@@ -38,8 +38,12 @@ CamPose GameCam(V3 pos, float yawDeg, float pitchDeg) {
 int main() {
     Anchor a;
     a.bone = {100, 12, -30};
-    const EyeOptions defaults;
-    Check(defaults.forward == 0.8f && defaults.up == 0.6f && !defaults.bodyFacing, "defaults: 0.8 m forward, 0.6 m up, the camera's yaw");
+    const EyeOptions centred;
+    Check(centred.forward == 0.0f && centred.up == 0.0f && !centred.bodyFacing, "defaults: on the bone (0 forward, 0 up), the camera's yaw");
+    // The rest of the test moves the eye off the bone (the first build's defaults), so the offsets are covered.
+    EyeOptions defaults = centred;
+    defaults.forward = 0.8f;
+    defaults.up = 0.6f;
 
     // The chase camera 15 m behind, looking along +X and 20 deg down.
     const CamPose game = GameCam({85, 18, -30}, 90, 20);
