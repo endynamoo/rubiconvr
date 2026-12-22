@@ -169,6 +169,30 @@ uint64_t g_headFrame = 0;
 stereo::HeadSnapshot g_snap;  // the newest pose snapshot (stereo uses both eyes)
 bool g_haveSnap = false;
 
+// ---- Native stereo: the cameras the renderer may draw from (CameraCandidates) ---------------------------------
+
+SRWLOCK g_candLock = SRWLOCK_INIT;
+CameraCandidate g_cand[kCandidates];
+size_t g_candNext = 0, g_candCount = 0;
+
+void AddCandidate(const CamMatrix& m, uint8_t source) {
+    AcquireSRWLockExclusive(&g_candLock);
+    for (size_t i = 0; i < g_candCount; ++i) {  // the same value again: not a new candidate
+        const CameraCandidate& c = g_cand[(g_candNext + kCandidates - 1 - i) % kCandidates];
+        if (c.source == source && std::memcmp(c.world, m.f, sizeof(c.world)) == 0) {
+            ReleaseSRWLockExclusive(&g_candLock);
+            return;
+        }
+        if (i >= 8) break;
+    }
+    CameraCandidate& c = g_cand[g_candNext];
+    std::memcpy(c.world, m.f, sizeof(c.world));
+    c.source = source;
+    g_candNext = (g_candNext + 1) % kCandidates;
+    if (g_candCount < kCandidates) ++g_candCount;
+    ReleaseSRWLockExclusive(&g_candLock);
+}
+
 // ---- Stereo (M2 P3): the frame clock, the write log, the frustum --------------------------------------
 
 std::atomic<uint64_t> g_presentSeq{0};  // real Presents since start (frame k = after Present k)
@@ -536,6 +560,7 @@ void ApplyLocked(Source src) {
             st.base = cur;
             st.haveBase = true;
             NoteGameWrite(seenAt);
+            if (s.stereo && s.st.eyes) AddCandidate(cur, static_cast<uint8_t>(1 + c));
             g_pacer.OnGameWrite(Ms(seenAt));
         }
         if (write && st.haveBase && (s.cfg.camMask ? IsRigid(st.base) : IsLiveCamera(st.base))) {
@@ -558,6 +583,7 @@ void ApplyLocked(Source src) {
                 bool landed = true;
                 if (!SameBits(target, cur)) {
                     if (WriteMatrix(st.ptr, target)) {
+                        if (s.stereo && s.st.eyes) AddCandidate(target, 0);
                         const int64_t done = Qpc();
                         NoteOurWrite(done, src, seenAt ? Ms(done - seenAt) * 1000.0 : -1.0);
                     } else {
@@ -1141,6 +1167,14 @@ void OnPresent() {
 }
 
 stereo::aer::Tag TagCurrentPresent() { return TagPresentBack(0); }
+
+size_t CameraCandidates(CameraCandidate* out, size_t max) {
+    AcquireSRWLockShared(&g_candLock);
+    size_t n = 0;
+    for (; n < g_candCount && n < max; ++n) out[n] = g_cand[(g_candNext + kCandidates - 1 - n) % kCandidates];
+    ReleaseSRWLockShared(&g_candLock);
+    return n;
+}
 
 stereo::aer::Tag TagPresentBack(int back) {
     stereo::aer::Tag tag;

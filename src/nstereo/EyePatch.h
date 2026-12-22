@@ -152,6 +152,37 @@ inline void Patch(float m[16], PatchKind kind, bool transposed, const EyeCamera&
     }
 }
 
+// ---- What the constants say (run18's question: which camera and which lens were drawn) -----------------
+
+// The main perspective projection as the game stores it: row 3 = (0, 0, 1, 0), positive scales, only small
+// jitter in column 2 (the texture-space variants have 0.5 there; shadow cascades are orthographic).
+inline bool MainProjection(const float m[16], float* p00, float* p11) {
+    if (!(m[12] == 0 && m[13] == 0 && std::fabs(m[14] - 1.0f) < 1e-6f && m[15] == 0)) return false;
+    if (m[1] != 0 || m[3] != 0 || m[4] != 0 || m[7] != 0 || m[8] != 0 || m[9] != 0) return false;
+    if (!(m[0] > 0.05f && m[0] < 50.0f && m[5] > 0.05f && m[5] < 50.0f)) return false;
+    if (std::fabs(m[2]) > 0.02f || std::fabs(m[6]) > 0.02f) return false;
+    *p00 = m[0];
+    *p11 = m[5];
+    return true;
+}
+
+// A view matrix (column-vector form): rows 0-2 an orthonormal basis with a translation, row 3 (0, 0, 0, 1).
+// Gives the camera's position (-R^T t) and forward (row 2). Not near the origin (|t| > 0.5).
+inline bool ViewLike(const float m[16], float pos[3], float fwd[3]) {
+    if (!(m[12] == 0 && m[13] == 0 && m[14] == 0 && m[15] == 1)) return false;
+    auto dot = [&](int a, int b) { return m[a * 4] * m[b * 4] + m[a * 4 + 1] * m[b * 4 + 1] + m[a * 4 + 2] * m[b * 4 + 2]; };
+    for (int i = 0; i < 3; ++i) {
+        if (std::fabs(dot(i, i) - 1.0f) > 1e-3f) return false;
+        for (int j = i + 1; j < 3; ++j)
+            if (std::fabs(dot(i, j)) > 1e-3f) return false;
+    }
+    const float t[3] = {m[3], m[7], m[11]};
+    if (std::fabs(t[0]) + std::fabs(t[1]) + std::fabs(t[2]) < 0.5f) return false;
+    for (int i = 0; i < 3; ++i) pos[i] = -(t[0] * m[i] + t[1] * m[4 + i] + t[2] * m[8 + i]);
+    for (int i = 0; i < 3; ++i) fwd[i] = m[8 + i];
+    return true;
+}
+
 // ---- Inverses (for the inverse view-projections) ------------------------------------------------------
 
 // The general 4x4 inverse (cofactors); false when singular.

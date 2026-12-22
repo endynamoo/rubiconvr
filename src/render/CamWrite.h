@@ -55,4 +55,14 @@ stereo::aer::Tag TagCurrentPresent();
 // replay's previous-frame matrices).
 stereo::aer::Tag TagPresentBack(int back);
 
+// Native stereo: the cameras the renderer may have drawn from, newest first: every value the game wrote into
+// a camera slot (source 1 + slot) and every one we wrote (source 0), distinct, the last kCandidates. run18: in
+// the AC test the constants matched none of OUR cameras; which one they match is the question.
+struct CameraCandidate {
+    float world[16];   // CSCamera world rows R, U, F, P
+    uint8_t source;    // 0: ours (the left eye); 1..4: the game's own value of slot 0..3
+};
+inline constexpr size_t kCandidates = 24;
+size_t CameraCandidates(CameraCandidate* out, size_t max);
+
 }  // namespace rv::camwrite

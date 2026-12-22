@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -33,6 +35,7 @@
 #include "render/ListMirror.h"
 #include "render/NsProbe.h"
 #include "render/PresentHook.h"
+#include "xr/EyeFrustum.h"
 #include "xr/GameEyeSource.h"
 
 namespace rv::nsreplay {
@@ -175,6 +178,7 @@ struct Stats {
     uint64_t patchJobs = 0, patched[nstereo::kPatchKinds] = {}, framesNoPatch = 0, regionBytes = 0;
     double patchMsSum = 0, patchMsMax = 0, gpuWaitMsMax = 0;
     uint64_t noNativeTag = 0;
+    uint64_t bySource[5] = {};  // matrices matched to our camera, the game's slot 0..3
 };
 std::mutex g_statsMutex;
 Stats g_stats;
@@ -257,6 +261,8 @@ struct Job {
     uint64_t waitA = 0, signalB = 0, waitC = 0, signalD = 0;
     std::vector<Range> regions;
     std::vector<nstereo::EyeCamera> cams;
+    std::vector<uint8_t> sources;  // each camera's source (camwrite::CameraCandidate)
+    float ours[16] = {};           // the left eye's camera written this frame (the log's comparison)
     float shift = 0;
     bool patchPos = true;
 };
@@ -297,28 +303,84 @@ struct Vp {
     float invOld[16], invNew[16];
 };
 
+// What one frame's constants said (the log's question: which camera and which lens were drawn).
+struct Diag {
+    uint64_t bySource[5] = {};     // matrices matched to: ours, the game's slot 0..3
+    struct Lens {
+        float p00, p11;
+        uint32_t n;
+    } lens[8];
+    int lensCount = 0;
+    bool haveView = false;
+    float viewPos[3] = {}, viewFwd[3] = {};  // the first view matrix found that matched no camera
+    bool haveMatchedView = false;
+    float matchedPos[3] = {}, matchedFwd[3] = {};
+    float txBefore = 0, txAfter = 0;  // the first view patched: its translation x before and after
+    bool havePatch = false;
+};
+
+std::mutex g_diagMutex;
+Diag g_lastDiag;
+float g_ours[16] = {};
+std::atomic<uint32_t> g_measuredP00{0}, g_measuredP11{0};  // float bits: the main lens drawn (0: none yet)
+std::atomic<uint64_t> g_measuredAt{0};
+
+void NoteLens(Diag* d, float p00, float p11) {
+    for (int i = 0; i < d->lensCount; ++i) {
+        if (std::fabs(d->lens[i].p00 - p00) < 1e-4f && std::fabs(d->lens[i].p11 - p11) < 1e-4f) {
+            ++d->lens[i].n;
+            return;
+        }
+    }
+    if (d->lensCount < 8) d->lens[d->lensCount++] = {p00, p11, 1};
+}
+
 // One region: every camera matrix rewritten for the right eye (saved for the restore).
 void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std::vector<Saved>* saved,
-              uint64_t counts[nstereo::kPatchKinds], std::vector<Vp>* vps, bool* any) {
+              uint64_t counts[nstereo::kPatchKinds], std::vector<Vp>* vps, bool* any, Diag* diag) {
     for (size_t off = 0; off + 64 <= len; off += 16) {
         float m[16];
         std::memcpy(m, base + off, 64);
         nstereo::PatchKind kind = nstereo::kNone;
         bool tr = false;
         const nstereo::EyeCamera* cam = nullptr;
-        for (const nstereo::EyeCamera& c : job.cams) {
-            kind = nstereo::Classify(m, c, &tr);
+        size_t which = 0;
+        for (size_t ci = 0; ci < job.cams.size(); ++ci) {
+            kind = nstereo::Classify(m, job.cams[ci], &tr);
             if (kind != nstereo::kNone) {
-                cam = &c;
+                cam = &job.cams[ci];
+                which = ci;
                 break;
             }
         }
+        if (kind == nstereo::kNone) {
+            float p00, p11, pos[3], fwd[3];
+            if (nstereo::MainProjection(m, &p00, &p11)) {
+                NoteLens(diag, p00, p11);
+            } else if (!diag->haveView && nstereo::ViewLike(m, pos, fwd)) {
+                diag->haveView = true;
+                std::memcpy(diag->viewPos, pos, sizeof(pos));
+                std::memcpy(diag->viewFwd, fwd, sizeof(fwd));
+            }
+        }
         if (kind != nstereo::kNone) {
+            ++diag->bySource[std::min<size_t>(job.sources[which], 4)];
+            if (kind == nstereo::kView && !diag->havePatch) {
+                diag->havePatch = true;
+                diag->txBefore = tr ? m[12] : m[3];
+                float pos[3], fwd[3];
+                if (!tr && nstereo::ViewLike(m, pos, fwd)) {
+                    diag->haveMatchedView = true;
+                    std::memcpy(diag->matchedPos, pos, sizeof(pos));
+                    std::memcpy(diag->matchedFwd, fwd, sizeof(fwd));
+                }
+            }
             Saved s;
             s.at = cpu + off;
             s.size = 64;
             std::memcpy(s.original, m, 64);
             nstereo::Patch(m, kind, tr, *cam, job.shift);
+            if (kind == nstereo::kView && diag->havePatch && diag->txAfter == 0) diag->txAfter = tr ? m[12] : m[3];
             std::memcpy(s.patched, m, 64);
             if (TryWrite(s.at, s.patched, 64)) {
                 saved->push_back(s);
@@ -355,7 +417,8 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
     }
 }
 
-void PatchRegions(const Job& job, std::vector<Saved>* saved, uint64_t counts[nstereo::kPatchKinds], uint64_t* bytes) {
+void PatchRegions(const Job& job, std::vector<Saved>* saved, uint64_t counts[nstereo::kPatchKinds], uint64_t* bytes,
+                  Diag* diag) {
     static thread_local std::vector<__m128i> buf;
     std::vector<Vp> vps;
     std::vector<std::pair<uint8_t*, size_t>> scanned;
@@ -369,7 +432,7 @@ void PatchRegions(const Job& job, std::vector<Saved>* saved, uint64_t counts[nst
         if (!StreamRead(buf.data(), cpu, len)) continue;
         *bytes += len;
         bool any = false;
-        PatchOne(job, cpu, len, reinterpret_cast<const uint8_t*>(buf.data()), saved, counts, &vps, &any);
+        PatchOne(job, cpu, len, reinterpret_cast<const uint8_t*>(buf.data()), saved, counts, &vps, &any, diag);
         if (any) Learn(r);
         scanned.push_back({cpu, len});
     }
@@ -410,10 +473,28 @@ void RunJob(const Job& job, HANDLE event) {
     std::vector<Saved> saved;
     uint64_t counts[nstereo::kPatchKinds] = {};
     uint64_t bytes = 0;
+    Diag diag;
     if (WaitFence(job.waitA, event, &waited)) {  // the left eye's lists are done with the constants
         const int64_t t0 = Qpc();
-        PatchRegions(job, &saved, counts, &bytes);
+        PatchRegions(job, &saved, counts, &bytes, &diag);
         patchMs = Ms(Qpc() - t0);
+    }
+    {
+        // The lens drawn: the most common main projection of the frame (the layer is told it, render/NsReplay.h).
+        int best = -1;
+        for (int i = 0; i < diag.lensCount; ++i)
+            if (best < 0 || diag.lens[i].n > diag.lens[best].n) best = i;
+        if (best >= 0) {
+            uint32_t a, b;
+            std::memcpy(&a, &diag.lens[best].p00, 4);
+            std::memcpy(&b, &diag.lens[best].p11, 4);
+            g_measuredP00.store(a, std::memory_order_relaxed);
+            g_measuredP11.store(b, std::memory_order_relaxed);
+            g_measuredAt.store(GetTickCount64(), std::memory_order_release);
+        }
+        std::lock_guard lock(g_diagMutex);
+        g_lastDiag = diag;
+        std::memcpy(g_ours, job.ours, sizeof(g_ours));
     }
     g_fence->Signal(job.signalB);  // always: the queue never stays waiting
     WaitFence(job.waitC, event, &waited2);  // the right eye's lists are done
@@ -427,6 +508,7 @@ void RunJob(const Job& job, HANDLE event) {
         total += counts[k];
     }
     if (!total) ++g_stats.framesNoPatch;
+    for (int i = 0; i < 5; ++i) g_stats.bySource[i] += diag.bySource[i];
     g_stats.regionBytes += bytes;
     g_stats.patchMsSum += patchMs;
     g_stats.patchMsMax = std::max(g_stats.patchMsMax, patchMs);
@@ -511,6 +593,36 @@ void LogSecond() {
             static_cast<unsigned long long>(m.hooked), static_cast<unsigned long long>(m.recordings - last.recordings),
             static_cast<unsigned long long>(m.mirrors), static_cast<unsigned long long>(m.noFree - last.noFree));
         last = m;
+    }
+    if (s.patchJobs) {
+        Diag d;
+        float ours[16];
+        {
+            std::lock_guard lock(g_diagMutex);
+            d = g_lastDiag;
+            std::memcpy(ours, g_ours, sizeof(ours));
+        }
+        Log("native: per second: the constants' matrices matched OUR camera %llu times, the game's own slot 0/1/2/3 "
+            "%llu/%llu/%llu/%llu times (the renderer draws from the one that matches)",
+            static_cast<unsigned long long>(s.bySource[0]), static_cast<unsigned long long>(s.bySource[1]),
+            static_cast<unsigned long long>(s.bySource[2]), static_cast<unsigned long long>(s.bySource[3]),
+            static_cast<unsigned long long>(s.bySource[4]));
+        std::string lens;
+        for (int i = 0; i < d.lensCount; ++i) {
+            char t[160];
+            const float h = std::atan(1.0f / d.lens[i].p00) * 57.29578f, v = std::atan(1.0f / d.lens[i].p11) * 57.29578f;
+            std::snprintf(t, sizeof(t), "%s%.4f x %.4f = +-%.1f x +-%.1f deg (aspect %.3f) x%u", lens.empty() ? "" : "; ",
+                          d.lens[i].p00, d.lens[i].p11, h, v, d.lens[i].p11 / d.lens[i].p00, d.lens[i].n);
+            lens += t;
+        }
+        Log("native: last frame: the lens drawn: %s; our camera pos (%.3f %.3f %.3f) fwd (%.3f %.3f %.3f); %s view pos "
+            "(%.3f %.3f %.3f) fwd (%.3f %.3f %.3f); right eye: the first view patched x-translation %.4f -> %.4f (%s)",
+            lens.empty() ? "none found" : lens.c_str(), ours[12], ours[13], ours[14], ours[8], ours[9], ours[10],
+            d.haveMatchedView ? "the matched" : (d.haveView ? "an UNMATCHED" : "no"),
+            d.haveMatchedView ? d.matchedPos[0] : d.viewPos[0], d.haveMatchedView ? d.matchedPos[1] : d.viewPos[1],
+            d.haveMatchedView ? d.matchedPos[2] : d.viewPos[2], d.haveMatchedView ? d.matchedFwd[0] : d.viewFwd[0],
+            d.haveMatchedView ? d.matchedFwd[1] : d.viewFwd[1], d.haveMatchedView ? d.matchedFwd[2] : d.viewFwd[2],
+            d.txBefore, d.txAfter, d.havePatch ? "the right eye's view differs from the left's" : "no view patched");
     }
     if (s.patchJobs || s.noNativeTag) {
         const double jobs = s.patchJobs ? static_cast<double>(s.patchJobs) : 1.0;
@@ -923,16 +1035,34 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     ours->Close();
 
     uint64_t v = g_fenceValue.load(std::memory_order_relaxed);
+    stereo::aer::Tag leftTag = left;  // with the lens actually drawn, below
     if (eyesNow) {
-        stereo::gameeyes::Submit(backbuffer, queue, left);  // the left eye's image, before the replay
+        // The layer is told the lens actually drawn (the main projection in the constants), never what we
+        // asked for: if the game keeps its 16:9 aspect, each eye shows that frustum and nothing is stretched.
+        if (GetTickCount64() - g_measuredAt.load(std::memory_order_acquire) < 1000) {
+            float p00, p11;
+            const uint32_t a = g_measuredP00.load(std::memory_order_relaxed), b = g_measuredP11.load(std::memory_order_relaxed);
+            std::memcpy(&p00, &a, 4);
+            std::memcpy(&p11, &b, 4);
+            if (p00 > 0 && p11 > 0) {
+                leftTag.view.fov = stereo::SymmetricFov(1.0f / p00, 1.0f / p11);
+                leftTag.other.fov = leftTag.view.fov;
+            }
+        }
+        stereo::gameeyes::Submit(backbuffer, queue, leftTag);  // the left eye's image, before the replay
         Job job;
-        for (int b = 0; b < 4; ++b) {  // this frame's camera and the previous ones (the motion vectors' matrices)
-            const stereo::aer::Tag t = b == 0 ? left : camwrite::TagPresentBack(b);
-            if (!t.Usable() || !t.native) continue;
+        std::memcpy(job.ours, left.world, sizeof(job.ours));
+        // Every camera the renderer may have drawn from: ours and the game's own slot values, the newest
+        // first, distinct (render/CamWrite.h CameraCandidates; run18: the AC test's constants matched none of ours).
+        camwrite::CameraCandidate cands[camwrite::kCandidates];
+        const size_t nc = camwrite::CameraCandidates(cands, camwrite::kCandidates);
+        for (size_t i = 0; i < nc && job.cams.size() < 12; ++i) {
             bool dup = false;
             for (const nstereo::EyeCamera& c : job.cams)
-                dup |= std::memcmp(c.p, t.world + 12, 12) == 0 && std::memcmp(c.f, t.world + 8, 12) == 0;
-            if (!dup) job.cams.push_back(nstereo::MakeEyeCamera(t.world));
+                dup |= std::memcmp(c.p, cands[i].world + 12, 12) == 0 && std::memcmp(c.f, cands[i].world + 8, 12) == 0;
+            if (dup) continue;
+            job.cams.push_back(nstereo::MakeEyeCamera(cands[i].world));
+            job.sources.push_back(cands[i].source);
         }
         for (const Range& r : Learned()) regions.push_back(r);
         job.regions = nstereo::MergeRanges(std::move(regions), 64u << 10);
@@ -960,9 +1090,9 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     if (eyesNow) {
         queue->Signal(g_fence.Get(), ++v);  // waitC: the right eye's lists are done
         queue->Wait(g_fence.Get(), ++v);    // signalD: the constants are back before anything of the game's runs
-        stereo::aer::Tag right = left;
+        stereo::aer::Tag right = leftTag;
         right.eye = stereo::aer::kRight;
-        right.view = left.other;
+        right.view = leftTag.other;
         stereo::gameeyes::Submit(backbuffer, queue, right);  // the right eye's image
     }
     queue->Signal(g_fence.Get(), ++v);

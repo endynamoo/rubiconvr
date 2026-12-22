@@ -807,3 +807,30 @@ would mean holding everything that queue submits after the Wait, and the game ma
 as it has submitted them (run11), so they would need mirrors of their own type (compute, copy). Frames with
 a fence both waited on and CPU-read in the last 2 s stay skipped. The 10 s fence lines show how often that
 happens.
+
+### 8l. Run18: the first `eyes`, and what the constants were drawn from (2026-12-21)
+
+**Run18** (`30a978b`, the AC test, TAA on). The owner: "The image is wrong possibly doubling. The camera
+direction and view seems to be disconnected."
+- The pairs flowed: 120 left and 120 right images a second, no mismatch, 90 pairs a second.
+- From the steady AC test on (21:40:21), the right eye's patch matched NOTHING. Earlier, during the
+  transition at about 50 fps, it had matched thousands of matrices a second. So the right eye was the left
+  image submitted at the right eye's pose: doubling.
+- The probe's camera reads at the same time show CSCamera's slots apart: cam0 held our camera, cam1 the
+  game's own value (forward 0.563 against our 0.942), and cam3 stood still. In the mission the renderer
+  most likely draws from a camera other than the one we write. That would explain both the unpatched
+  constants and the view that does not follow the head.
+
+**Built:**
+- **The candidates.** The patch matches against every camera the renderer may have used, not only ours:
+  each value the game wrote into a slot and each one we wrote, the newest 12 distinct
+  (`camwrite::CameraCandidates`). It logs how many matrices matched ours and how many matched the game's
+  slot 0/1/2/3.
+- **What the constants say.** For the last frame the log shows:
+  - the lens drawn: every main projection (P00, P11, the half-angles and the aspect);
+  - our camera beside the view matrix found in the constants (its position and forward), matched or not;
+  - for the first view patched, its x-translation before and after. They must differ: that proves the right
+    eye's view differs from the left's.
+- **The honest lens.** The layer is told the frustum actually drawn: the most common main projection of the
+  last second, ±atan(1/P00) × ±atan(1/P11). If the game ignored our aspect and drew 16:9, each eye shows
+  that 16:9 frustum unstretched.

@@ -151,6 +151,18 @@ int main() {
         Check(Classify(zero, left, &tr) == kNone, "zeros: none");
     }
 
+    {
+        float p00 = 0, p11 = 0, pos[3], fwd[3];
+        Check(MainProjection(p, &p00, &p11) && Near(p00, 2.25606f, 1e-6f) && Near(p11, 4.01078f, 1e-6f),
+              "run10's main projection is read: 2.256 x 4.011");
+        const float tex[16] = {1.12803f, 0, 0.5f, 0, 0, -2.00539f, 0.5f, 0, 0, 0, -0.00001f, 0.1f, 0, 0, 1, 0};
+        Check(!MainProjection(tex, &p00, &p11), "a texture-space projection is not the main one");
+        Check(ViewLike(vL, pos, fwd) && Near(pos[0], w[12], 1e-3f) && Near(pos[2], w[14], 1e-3f) &&
+                  Near(fwd[0], w[8], 1e-6f),
+              "a view's camera position and forward read back");
+        Check(!ViewLike(vpL, pos, fwd), "a view-projection is not a view");
+    }
+
     // The replay's plan.
     {
         const std::vector<Transition> frame = {
