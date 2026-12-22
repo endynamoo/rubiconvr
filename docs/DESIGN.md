@@ -214,11 +214,16 @@ Each one keeps a button fallback, and none of them runs until it feels right in 
 | M0 | Repo, CI, launcher skeleton, the offline check | CI builds; the launcher refuses with EAC; the DLL loads and logs |
 | M1 | The game on a flat screen in the headset | Menus and play visible on a screen in VR at the headset's rate |
 | M2 | Native stereo first person | Both eyes rendered each frame from the AC's head (section 5b), each with its own camera and projection; no head tracking yet |
-| M3 | Head tracking and room scale | Looking and leaning move the view; recentre works |
-| M4 | Culling and the HUD quad | No head geometry in the view; the HUD readable on one flat quad |
-| M5 | Motion controls (5c) and the physical systems (5e) | M5a: the whole game playable on the controllers' buttons; M5b: aim-cone targeting; M5c: holsters and physical melee; M5d: the VRIK body. Each built from play, in the order play asks for |
+| M3 | In the AC, in missions: the eyes in its head, the VRIK body (5e) | The camera placed at the AC's head with head tracking and room scale on top; the head hidden from the view; culling; the AC's arms following the hands. HUD on one flat quad |
+| M4 | Quick holsters and the shoulder weapons (5e) | Grab the primary arm weapons from holsters, left and right; shoulder weapons stay on the shoulders and fire from the **thumb rest** (Touch controllers, as in Genkō); controllers without a thumb rest: open (section 9) |
+| M5 | The rest of the motion controls (5c, 5e) | M5a: the whole game playable on the controllers; M5b: aim-cone targeting; M5c: physical melee. Each built from play, in the order play asks for |
 | M6 | Menus, garage, cutscenes, comfort | Every screen of the game usable, with the controllers' laser or buttons; vignette on boosts |
 | M7 | First public release | The whole campaign played through once in VR, a clean install, a release from CI |
+
+**The order** (the owner, 2026-12-21): M1 the screen; then native stereo (M2); then, in missions, the
+eyes hooked in at the AC's head with the head hidden, the culling and the VRIK body (M3); then a quick,
+dirty holster system for the left and right primaries with the shoulder weapons on the thumb rest (M4);
+the rest as play shows it's needed.
 
 The README keeps one line of status and a short known-issues list from M0 on.
 
@@ -250,6 +255,10 @@ The README keeps one line of status and a short known-issues list from M0 on.
 - Fix crashes at the root; features stay on; never lower the headset's frame rate.
 
 ## 9. Open questions for the owner
+
+0. **Shoulder weapons on controllers without a thumb rest** (the owner, 2026-12-21: "we'll have to figure
+   that one out"): Touch controllers fire the shoulder weapons from the thumb rest, as in Genkō; Index,
+   Vive, PSVR2 Sense and others need another binding or gesture. Decided once M4 is played.
 
 1. Third person as an option too (a VR camera behind the AC), or first person only?
 2. Which headsets to test on beyond the Quest 3 over Virtual Desktop?
