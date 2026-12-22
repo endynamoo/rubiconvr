@@ -47,7 +47,7 @@ addresses, reads and guards. Here features talk only to the bridge, never to raw
 
 ## The registry (1.9.0.0)
 
-All sixteen have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
+All seventeen have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
 (the fast check at their place, and a full scan as for an unknown build: each found exactly once, same
 address).
 
@@ -69,6 +69,7 @@ address).
 | CSChrWeaponModule vtable | `+0x3829510` | vtable | SHOT-AIM 2 (its constructor) |
 | `CSBulletManager` | `+0x4E09A00` | global | SHOT-AIM 3 |
 | CSBulletIns vtable | `+0x37C2DE8` | vtable | SHOT-AIM 3 (its constructor) |
+| CSEnergyModule vtable | `+0x3816F48` | vtable | BLADE, the energy (its constructor) |
 
 **How the signatures were made** (our own read of the exe, read-only, the game not run): numpy finds every
 4-byte RIP-relative displacement in the plain `.text` that names the address; of those, the
@@ -119,6 +120,8 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `AimRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrShootModule vtable | no |
 | `ShotRead` | CSChrWeaponModule vtable, CSBulletManager, CSBulletIns vtable | no |
 | `AimWrite` | as `AimRead` | yes (known build only): the four weapon slots' shot matrix and its valid byte ([SHOT-AIM.md](SHOT-AIM.md), the shoulders' [SHOULDER-AIM.md](SHOULDER-AIM.md)) |
+| `EnergyRead` | WorldChrMan, its vtable, PlayerIns vtable, CSEnergyModule vtable | no |
+| `EnergyWrite` | as `EnergyRead` | yes (known build only): this frame's energy cost and its "spent" byte ([BLADE.md](BLADE.md)); the cost through `Swap32`, a compare-and-swap, because the game's threads add to the same float |
 
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a

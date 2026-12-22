@@ -56,6 +56,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **The energy blade burns the AC's own energy (untested in the headset):** while it is lit it takes 6 % of the EN gauge a
+  second, and 3 % once as it lights, the same way a boost does, so the recharge delay and the empty generator stay the
+  game's; at zero it goes out. `rubiconvr_energy_probe.txt` only watches, to hold the numbers against the gauge
+  ([docs/BLADE.md](docs/BLADE.md)) (#?).
 - ✅ **The gun shoots where you point it (seen with the right one; a gun in the left hand is still to try):** both barrels follow their controllers, and the shots leave along the barrel
   instead of being pulled to the reticle (the right gun, 150 shots: typically 0.1° off the controller's line, wherever the
   reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#?).
