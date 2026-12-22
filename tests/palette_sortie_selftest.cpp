@@ -25,10 +25,15 @@ double Seconds() {
 
 // ---- The AC's movement ------------------------------------------------------------------------------------------------
 
+// How far the left hand's fingers are open. It is closed around what it holds from the start, and opens later (run67).
+float g_opened = 0;
+
 // Its joints at a moment. `life`: how much they swing (standing: a little).
 Posed AcPose(const Rig& r, double t, float life, V3 at, float yaw, uint64_t seed) {
     Rng rng(seed);
     std::vector<Qs> local = r.rest;
+    for (int i = 0; i < r.N(); ++i)
+        if (r.names[i].starts_with("L_Finger")) local[i].q = vrik::QNorm(vrik::QMul(local[i].q, Turn({1, 0, 0}, g_opened)));
     for (int i = 0; i < r.N(); ++i) {
         const std::string& name = r.names[i];
         const std::string part = name[1] == '_' ? name.substr(2) : name;
@@ -60,12 +65,15 @@ struct Mesh {
     std::vector<std::pair<uint32_t, uint32_t>> draws;  // (index count, first index)
     bool gun = false;     // its shader has another buffer before the bones
     bool enemy = false;
+    const char* attach = nullptr;  // the bone its object matrix is on (a weapon's place); else the AC's root
 };
 
 struct Drawn {
     const Mesh* mesh = nullptr;
     uint64_t va = 0;
 };
+constexpr uint64_t kGunHomes = kGpuVa, kViewHomes = kGpuVa + 0xC000, kStaticHome = kGpuVa + 0xF000;  // in the GPU's own memory
+constexpr int kGunSlots = 96, kViewSlots = 32;
 
 constexpr uint64_t kSigView = 0xA000, kSigGun = 0xA100, kSigShadow = 0xB000, kSigScreen = 0xC000;
 constexpr uint32_t kRing = 2u << 20;
@@ -162,6 +170,11 @@ struct Sortie {
         meshes.push_back({"blade", Mix(blade, {}, 78), 3072, 32, 0x255620000, {{3456, 210688}, {1200, 0}}});
         meshes.push_back({"head", Mix(head, {}, 0), 512, -1, 0x255700000, {{8000, 0}}});
         meshes.push_back({"another mech's arms", meshes[0].part, 6144, -1, 0x255480000, {{41256, 0}, {5400, 41256}}, false, true});
+        meshes.push_back({"another mech's gun", meshes[3].part, 512, -1, 0x2556A0000, {{15990, 0}, {600, 18990}}, true, true});
+        for (Mesh& m : meshes) {
+            if (m.gun) m.attach = "R_Weapon_00";
+            if (std::strcmp(m.name, "blade") == 0) m.attach = "L_Wrist";
+        }
         auto table = [&](uint64_t sig, unsigned cbvs, unsigned textures) {
             RootLayout& l = g_rootLayouts[sig];
             l.params.resize(2);
@@ -188,6 +201,10 @@ struct Sortie {
         std::memcpy(g_upload + (va - kUploadVa), m, sizeof(m));
     }
 
+    // The matrix of the model as a whole: one more of the draw's constants, which moves with the bone the part hangs on.
+    Xf ObjectOf(const Mesh& m, const std::vector<Qs>& model) const {
+        return m.attach ? Mul(rv::body::FromQs(model[r.Find(m.attach)]), RootOf(m)) : RootOf(m);
+    }
     Xf RootOf(const Mesh& m) const { return SpaceXf(Space::World, m.enemy ? *enemy.pose : *now.pose, Xf{}); }
     // An entry of the mesh with the bones where `model` has them.
     Xf Entry(const Mesh& m, size_t i, const std::vector<Qs>& model) const {
@@ -246,7 +263,7 @@ struct Sortie {
             vrik::TurnSubtree(&answered, r.parents, r.Find((p + "Wrist").c_str()), Turn({0, 0, 1}, swing(1.4, 45, 20)), true);
         }
         std::lock_guard lock(g_answerMutex);
-        g_answer.frame = static_cast<uint64_t>(frame);
+        g_answer.frame = kick + 1;
         ++g_answer.count;
         g_answer.bones = r.N();
         std::fill(std::begin(g_answer.moved), std::end(g_answer.moved), uint8_t{0});
@@ -257,6 +274,7 @@ struct Sortie {
         g_haveAnswer = true;
     }
 
+    uint64_t kick = 0;
     uint32_t lastReads = 0;
     void Seen() {  // the module's thread has had a look since (a busy machine may not have let it run)
         const uint32_t from = g_poseReads.load();
@@ -294,7 +312,7 @@ struct Sortie {
 
     void DrawMesh(int list, const Mesh& m, bool shadow, std::vector<Drawn>* drawn) {
         for (const auto& [count, first] : m.draws) {
-            const uint64_t bones = Take(m.bufferBytes);
+            const uint64_t built = Take(m.bufferBytes), bones = built;
             for (size_t i = 0; i < m.part.bones.size(); ++i) {
                 Xf e = Entry(m, i, m.enemy ? enemy.model : now.model);
                 if (static_cast<int>(i) == m.gap) e.r0 = e.r1 = e.r2 = V3{};
@@ -302,23 +320,59 @@ struct Sortie {
             }
             const uint64_t object = Take(512);  // the AC's root matrix, then other constants
             std::memset(g_upload + (object - kUploadVa), 0, 512);
-            PutAt(object, RootOf(m));
-            std::vector<std::pair<uint64_t, uint32_t>> cb = {{object, 512}, {bones, m.bufferBytes}};
+            PutAt(object, ObjectOf(m, m.enemy ? enemy.model : now.model));
+            if (m.attach && !m.enemy) objects.push_back({&m, object});
+            // One of the gun's reads its bones from the GPU's own memory, at another address each time: a copy fills it, in a list
+            // that is submitted before all the others.
+            uint64_t bound = bones;
+            if (homes && m.gun && !m.enemy && shadow && list == 1 && first == 0) {
+                bound = kGunHomes + static_cast<uint64_t>(frame % kGunSlots) * 512;
+                Copy(bound, bones, 512);
+            }
+            std::vector<std::pair<uint64_t, uint32_t>> cb = {{object, 512}, {bound, m.bufferBytes}};
             if (!shadow) {
                 const std::pair<uint64_t, uint32_t> material{Constants(512), 512};
                 if (m.gun) cb.insert(cb.begin() + 1, {Constants(512), 512});
                 const uint64_t two = Take(256);
-                PutAt(two, RootOf(m));
-                PutAt(two + 0x30, RootOf(m));
+                PutAt(two, ObjectOf(m, m.enemy ? enemy.model : now.model));
+                PutAt(two + 0x30, ObjectOf(m, m.enemy ? enemy.model : now.model));
                 cb.push_back(material);
                 cb.push_back({two, 256});
             }
             Say(list, rv::listmirror::kPalIndexBuffer, m.ib);
             Bind(list, shadow ? kSigShadow : m.gun ? kSigGun : kSigView, cb, shadow ? 2 : m.gun ? 5 : 6);
             Say(list, rv::listmirror::kPalDrawIndexed, count, first, 1);
-            drawn->push_back({&m, bones});
+            drawn->push_back({&m, bound});
+            // The same mesh again in another pass of the game's, whose shader has something else where the bones are bound: constants in
+            // the GPU's own memory, filled for this frame or once and for all (run67: two draws a frame, of any of the parts).
+            if (homes && !m.enemy && (frame * 7 + list * 13 + ++extra) % 23 == 0) {
+                uint64_t other = kStaticHome;
+                if (extra % 6) {
+                    other = kViewHomes + static_cast<uint64_t>(viewAt++ % kViewSlots) * 256;
+                    const uint64_t from = Constants(256);
+                    PutAt(from, Rigid(Turn({0, 1, 0}, yaw + 11), at + V3{0, 9, 14}));  // a camera's
+                    Copy(other, from, 256);
+                }
+                cb[m.gun && !shadow ? 2 : 1] = {other, 256};
+                Bind(list, shadow ? kSigShadow : m.gun ? kSigGun : kSigView, cb, shadow ? 2 : m.gun ? 5 : 6);
+                Say(list, rv::listmirror::kPalDrawIndexed, count, first, 1);
+            }
         }
     }
+    // A copy into the GPU's own memory: in the list that goes first, done once that is submitted.
+    void Copy(uint64_t dst, uint64_t src, uint32_t bytes) {
+        Say(3, rv::listmirror::kPalCopyBuffer, dst, src, bytes);
+        copies.push_back({dst, src, bytes});
+    }
+    struct Copied {
+        uint64_t dst, src;
+        uint32_t bytes;
+    };
+    std::vector<Copied> copies;
+    std::vector<Drawn> objects;  // the weapons' own places, as drawn
+    bool homes = true;
+    int extra = 0, viewAt = 0;
+    static const uint8_t* Bytes(uint64_t va) { return va >= kGpuVa ? g_gpu + (va - kGpuVa) : g_upload + (va - kUploadVa); }
     void DrawScenery(int list, int k, bool shadow) {
         const uint64_t object = Take(256);
         std::memset(g_upload + (object - kUploadVa), 0, 256);
@@ -340,14 +394,26 @@ struct Sortie {
         const double jointsBefore = joints;
         Move(dt);
         const Posed old = newest;
+        // The left hand opens after five seconds; the bend is drawn a quarter of a second before the pose we read has it.
+        const float ahead = 35 * std::clamp(static_cast<float>(clock - 5.0) / 0.4f, 0.0f, 1.0f);
+        g_opened = 35 * std::clamp(static_cast<float>(clock - 5.25) / 0.4f, 0.0f, 1.0f);
+        if (homes && frame % 40 == 0) {  // a frame of the game's that is never drawn: two camera writes
+            WriteGame(r, AcPose(r, (joints + jointsBefore) * 0.5, life, (at + before) * 0.5f, yaw - turn * static_cast<float>(dt) * 0.5f, 9), yaw);
+            rv::palette::Kick(++kick);
+        }
         newest = AcPose(r, joints, life, at, yaw, 9);
         now = between ? AcPose(r, (joints + jointsBefore) * 0.5, life, (at + before) * 0.5f, yaw - turn * static_cast<float>(dt) * 0.5f, 9) : newest;
+        if (ahead != g_opened && !between && !behind) {
+            const float seen = std::exchange(g_opened, ahead);
+            now = AcPose(r, joints, life, at, yaw, 9);
+            g_opened = seen;
+        }
         if (behind && old.pose) now = old;
         enemy = AcPose(r, clock + 3, 1, at + V3{enemyAway, 0, 3}, 200 - yaw, 9);
         WriteGame(r, newest, yaw);
         WriteHalf(r, newest);  // at the camera write the pose is not finished
         Solve(old.pose ? old : newest);
-        rv::palette::Kick(static_cast<uint64_t>(frame));
+        rv::palette::Kick(++kick);
         if (locked || swing) {
             // A lock: the game writes both arms two to four times a frame, 60 to 90 degrees from the pose before. The one it draws
             // is the last, and it is there for a moment only (our thread may see it or not).
@@ -366,6 +432,9 @@ struct Sortie {
         Sleep(2);
 
         std::vector<Drawn> drawn[3];
+        copies.clear();
+        objects.clear();
+        Say(3, kPalReset);
         for (int list = 0; list < 3; ++list) {  // two shadow cascades, the view
             const bool shadow = list < 2;
             boundSig = 0;
@@ -384,9 +453,11 @@ struct Sortie {
             }
             for (; next < meshes.size(); ++next) DrawMesh(list, meshes[next], shadow, &drawn[list]);
         }
-        for (int list = 0; list < 3; ++list) {
+        for (int list : {3, 0, 1, 2}) {
             ID3D12CommandList* l = reinterpret_cast<ID3D12CommandList*>(&lists[list]);
             rv::palette::OnEcl(1, &l);
+            for (const Copied& c2 : copies)
+                if (list == 3) std::memcpy(g_gpu + (c2.dst - kGpuVa), g_upload + (c2.src - kUploadVa), c2.bytes);
         }
         Judge(drawn);
         rv::palette::OnPresent();
@@ -398,6 +469,19 @@ struct Sortie {
         std::vector<Qs> solved = now.model;
         for (int b = 0; b < r.N(); ++b)
             if (upper[b]) solved[b] = (behind && !answeredBefore.empty() ? answeredBefore : answered)[b];
+        // A finger goes with its hand; its bend may be the answer's or the drawn one.
+        std::vector<Qs> carried = solved;
+        for (const char* side : {"L_", "R_"}) {
+            const int hand = r.Find((std::string(side) + "Hand").c_str());
+            for (int b : vrik::Subtree(r.parents, hand)) carried[b] = vrik::Mul(solved[hand], vrik::LocalFromModel(now.model[hand], now.model[b]));
+        }
+        for (const Drawn& d : objects) {  // seen or not (its shader has the bones), it is never at a third place
+            float f[12];
+            std::memcpy(f, Bytes(d.va), sizeof(f));
+            const Xf got = Unpack(f, Layout::Cols3);
+            const bool same = Close(got, ObjectOf(*d.mesh, now.model), 1e-8f, 1e-4f), right = Close(got, ObjectOf(*d.mesh, solved), F2OfDeg(6.0f), 0.25f);
+            ++(same ? objectsLeft : right ? objectsOurs : objectsWrong);
+        }
         int ours = 0, game = 0, wrong = 0;
         for (const auto& pass : drawn)
             for (const Drawn& d : pass) {
@@ -406,13 +490,14 @@ struct Sortie {
                 for (size_t i = 0; i < m.part.bones.size(); ++i) {
                     if (static_cast<int>(i) == m.gap) continue;
                     float f[12];
-                    std::memcpy(f, g_upload + (d.va - kUploadVa) + i * 0x30, sizeof(f));
+                    std::memcpy(f, Bytes(d.va) + i * 0x30, sizeof(f));
                     const Xf got = Unpack(f, Layout::Cols3), was = Entry(m, i, m.enemy ? enemy.model : now.model);
                     same &= Close(got, was, 1e-8f, 1e-4f);
                     if (m.enemy || m.part.bones[i] < 0 || !upper[m.part.bones[i]]) continue;
                     moved = true;
                     // The vertices a bone moves lie within a metre or two of it: 6 degrees and 25 cm are not seen for a frame.
                     const Xf want = Entry(m, i, solved);
+                    if (Close(got, Entry(m, i, carried), F2OfDeg(6.0f), 0.25f)) continue;
                     const float off = Apart(got, want) + std::sqrt(AxesF2(got, want));
                     tally.worst = std::max(tally.worst, same ? 0.0f : off);
                     if (!Close(got, want, F2OfDeg(6.0f), 0.25f)) {
@@ -465,6 +550,7 @@ struct Sortie {
         if (kind == 1 && firstOurs < 0) firstOurs = clock;
         secondOurs += ours, secondGame += game, secondWrong += wrong, ++secondFrames;
     }
+    int objectsOurs = 0, objectsLeft = 0, objectsWrong = 0;
     int mixedSaid = 0, secondOurs = 0, secondGame = 0, secondWrong = 0, secondFrames = 0;
 
     void Run(double seconds, float metres, float degrees) {
@@ -672,6 +758,8 @@ int main(int argc, char** argv) {
     Check(again.wrong == 0 && again.mixed == 0, "a new AC learned with the threads late and a lock on: never a wrong bone, never a mix");
     rv::palette::SetTestDelay(0);
 
+    std::printf("      the weapons' own places: %d the player's, %d the game's, %d neither\n", s.objectsOurs, s.objectsLeft, s.objectsWrong);
+    Check(s.objectsWrong == 0, "the one matrix that says where a weapon stands: the player's or the game's, never a third place");
     std::string leftIn;
     for (const auto& [name, n] : s.left) leftIn += name + " " + std::to_string(n) + ", ";
     if (!leftIn.empty()) std::printf("      left to the game beside the player's: %sdraws\n", leftIn.c_str());
