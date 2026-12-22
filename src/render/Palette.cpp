@@ -29,6 +29,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "body/AcEyes.h"
@@ -717,7 +718,7 @@ struct FromPose {                          // ... as the change from each pose i
     int weapon = 0;  // for that arm's stowed weapon alone (carry::WeaponOf); 0: the body and all it holds
 };
 FromPose g_frameMoves[9];
-const Learned* g_asking = nullptr;  // the palette ArmsFor is asked for
+const Learned* g_asking = nullptr;  // the palette the next ArmsFor is for, once; not said: the arms'
 int g_frameMovesN = 0;
 Xf g_foundTurn;                             // Space::Found's
 uint32_t g_lastBoth = 0, g_headSince = 0;  // Presents: a head palette used by a shadow and a view pass; the first seen
@@ -917,6 +918,7 @@ int ChoosePose(const Learned& l, const Fit* fits) {
 
 // The arms for a palette made from the snapshot `k`. g_writeLock held.
 const Moves* ArmsFor(int k) {
+    const Learned* asking = std::exchange(g_asking, nullptr);
     const Shot& shot = g_latched[k];
     if (g_testPose.load(std::memory_order_relaxed)) return shot.test.get();
     if (!g_frameChosen) {
@@ -940,7 +942,7 @@ const Moves* ArmsFor(int k) {
         }
     }
     if (!g_frameArms) return nullptr;
-    const int weapon = g_asking ? carry::WeaponOf(*g_asking, g_frameArms->carried) : 0;
+    const int weapon = asking ? carry::WeaponOf(*asking, g_frameArms->carried) : 0;
     for (int i = 0; i < g_frameMovesN; ++i)
         if (g_frameMoves[i].pose == shot.pose && g_frameMoves[i].weapon == weapon) return g_frameMoves[i].moves->ok ? g_frameMoves[i].moves.get() : nullptr;
     FromPose& f = g_frameMoves[g_frameMovesN < static_cast<int>(std::size(g_frameMoves)) ? g_frameMovesN++ : g_frameMovesN - 1];
@@ -1196,8 +1198,8 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
         }
     }
     const Moves* moves = nullptr;
-    g_asking = &l;
     if (wantArms) {
+        g_asking = &l;
         moves = ArmsFor(k);
         if (!moves || moves->moved == 0) {
             cannot(kNoArms, "the VRIK body gives no arms");
