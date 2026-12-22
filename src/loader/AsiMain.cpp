@@ -23,6 +23,7 @@
 #include "carry/CarrySound.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
+#include "effect/SwordEffect.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/BackgroundFocus.h"
@@ -132,6 +133,9 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::palette::SetArmSource(&rv::vrik::LatestSolution);
     rv::palette::SetPoseHold(&rv::vrik::HoldWrites);
     rv::palette::Start();
+    // The game's own sword effect (effect/SwordEffect.h, docs/SWORD-EFFECT.md): only with rubiconvr_sword_effect.txt next to the
+    // game's exe at start (it listens to the list mirror and notes the pipelines). `probe` only reads.
+    rv::effect::Start();
     rv::nsprobe::Start();
     // The VR UI's hooks after the probe's (ui/UiPass.h PlanHooks): with native stereo the split rides on the list
     // mirror's detours; otherwise its own, outermost. Before the game makes its device.
