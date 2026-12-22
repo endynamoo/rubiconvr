@@ -56,6 +56,11 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Manual reloads: their sounds (untested in the headset):** grabbing a magazine, the old one leaving, the magnet
+  taking hold and letting go, the magazine seated, dropped, none left, and a dry trigger. All computed by the mod when
+  it starts, no recordings: heavy steel, hydraulics and a low end, heavier for a bigger magazine, panned to the hand.
+  Vibration patterns for the same moments are written, not played yet. `sound 0..1` in `rubiconvr_reload.txt`; listen
+  without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Where the shots go, the game's side of the hand aim (untested in the headset):** each weapon slot's shots can be
   sent along a line of ours through the shot matrix the game keeps for that slot, with no pull toward the lock; the
   arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot
