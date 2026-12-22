@@ -1,0 +1,59 @@
+#pragma once
+
+// Native stereo's headset side (DESIGN.md 5b; NATIVE-STEREO-RESEARCH.md P5/P7), driven by
+// xr/XrScreen.cpp's frame loop:
+// - every headset frame: both eyes located (xrLocateViews, LOCAL, the frame's predicted display time)
+//   and the head (VIEW in LOCAL), published lock-free for the game's camera (ReadPose; StereoPose.h);
+// - with rubiconvr_stereo_test.txt next to the game (and, later, the game's second camera): an eye
+//   source (EyeSource.h) gives a pair of eye images keyed by frame id (StereoKeying.h); they are
+//   copied into two per-eye swapchains (the headset's recommended size x launcher.ini "scale") and
+//   shown as ONE projection layer, each eye with the pose and off-axis FOV its image was rendered
+//   with. That layer replaces M1's quad (still one layer a frame: docs/XR-ENDFRAME-STALL.md).
+// Without the switch nothing changes for M1: the poses are published, nothing else is made.
+
+#include <openxr/openxr.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "xr/StereoPose.h"
+
+struct ID3D12Device;
+struct ID3D12CommandQueue;
+struct ID3D12Fence;
+
+namespace rv::xrstereo {
+
+// Next to the game's exe: the stereo test pattern on a projection layer instead of M1's screen.
+inline constexpr const wchar_t* kStereoTestFile = L"rubiconvr_stereo_test.txt";
+
+// At Start: reads the switch (logged).
+void Configure(const std::wstring& exeDir);
+bool TestOn();
+
+struct SessionInfo {
+    XrSession session = XR_NULL_HANDLE;
+    XrSpace local = XR_NULL_HANDLE;
+    XrSpace view = XR_NULL_HANDLE;
+    XrViewConfigurationType viewConfig = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    uint32_t recommendedW = 0, recommendedH = 0;
+    const std::vector<int64_t>* formats = nullptr;  // the runtime's swapchain formats
+    ID3D12Device* device = nullptr;
+    ID3D12CommandQueue* queue = nullptr;  // the XR queue (the session's)
+    ID3D12Fence* fence = nullptr;         // the XR queue's fence, shared with XrScreen
+    uint64_t* fenceValue = nullptr;       // its last signalled value (XR thread only)
+};
+
+// After the session is made (the XR thread).
+void Begin(const SessionInfo& info);
+// Each headset frame, after xrBeginFrame. Publishes the poses; with the stereo path on and something
+// to show, returns the projection layer to submit (instead of the quad); else nullptr.
+const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gameFormat);
+// Before the session goes: waits for the XR queue, destroys the swapchains, releases the source.
+void End();
+
+// Any thread: the newest head and eye poses (false: none yet). The game's camera reads this.
+bool ReadPose(stereo::HeadSnapshot* out);
+
+}  // namespace rv::xrstereo
