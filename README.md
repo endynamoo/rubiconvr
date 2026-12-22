@@ -34,7 +34,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   #13).
 - Recording of every test run: only the game's window and its own sound (#14, #18).
 - Research, from public sources and our own read of the exe: starting the game without anti-cheat, the
-  renderer, the camera, input, cutscenes, the AC's skeleton and the VR body plan (#5, #7, #8, #15, #19, #22).
+  renderer, the camera, input, cutscenes, the AC's skeleton and the VR body plan, frame generation and
+  upscaling for VR (#5, #7, #8, #15, #19, #22, #23).
+- FSR will be swappable: AMD's own signed DLL beside the mod, so the driver's FSR 4 upgrade or a player's
+  own upscaler tool can replace it (design 5d).
 - The design: native stereo from the start, motion controls in v1, VR bodies, holsters, physical melee,
   aim-cone targeting, FSR per eye (#1, #3, #4, #11, #12).
 - The project starts: the repo, the skeleton DLL, self-tests and builds on GitHub (#1, #2, #6).
