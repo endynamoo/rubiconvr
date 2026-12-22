@@ -1,8 +1,10 @@
 #pragma once
 // Manual reloads: what the hands feel at each event (docs/RELOAD.md "Sound and feel"), and how heavy a weapon's
 // magazine is, for its sound and its feel alike. Played by reload/Reload.cpp through xr/XrInput.h Vibrate, one
-// PatternPlayer a hand. Pure: reload_sound_selftest, reload_flow_selftest.
+// PatternPlayer a hand. The weapon's own moving parts (docs/RELOAD-PARTS.md): PartPull while one is pushed, PartReminder
+// while one waits. Pure: reload_sound_selftest, reload_flow_selftest.
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 #include "reload/ReloadTypes.h"
@@ -22,6 +24,8 @@ inline Weight WeightOf(const Ammo& a) {
     if (a.magazineSize <= 0) return Weight::Medium;  // not known
     return a.magazineSize <= 6 ? Weight::Heavy : a.magazineSize <= 24 ? Weight::Medium : Weight::Light;
 }
+// A part too short to push (PartStep::tap) clicks shut, whatever the weapon.
+inline Weight WeightOfPart(const Ammo& a, bool tap) { return tap ? Weight::Light : WeightOf(a); }
 
 // Heavier is slower: every time in a sound and in a pattern is multiplied by this.
 inline constexpr float Stretch(Weight w) { return w == Weight::Light ? 0.85f : w == Weight::Heavy ? 1.25f : 1.0f; }
@@ -29,15 +33,50 @@ inline constexpr float Strength(Weight w) { return w == Weight::Light ? 0.8f : w
 
 // ---- Which side ----------------------------------------------------------------------------------------------
 
+// What happens at the weapon; the rest is heard at the hand that does it.
+inline constexpr bool AtWeapon(Event e) {
+    switch (e) {
+        case Event::OldOut:
+        case Event::Seated:
+        case Event::DryFire:
+        case Event::PartUp:
+        case Event::PartShut:
+        case Event::Perfect:
+        case Event::Halfway:
+        case Event::HalfwaySlam:
+        case Event::PerfectEnd:
+        case Event::StillOpen: return true;
+        default: return false;
+    }
+}
 // The arm an event is heard at, from Flow::hand (the hand with the magazine). The old magazine leaves the weapon
-// and the new one lands in it, so those two are the other arm's. A dry fire has no magazine in a hand: call the
-// sound with the weapon's own arm.
+// and the new one lands in it, so those are the other arm's. A dry fire has no magazine in a hand, and a quick reload has
+// both in one: SideOf knows.
 inline Arm HeardAt(Event e, Arm magazineHand) {
-    return e == Event::OldOut || e == Event::Seated || e == Event::Perfect ? Other(magazineHand) : magazineHand;
+    return AtWeapon(e) && e != Event::DryFire && e != Event::StillOpen ? Other(magazineHand) : magazineHand;
+}
+inline Arm SideOf(const Flow& f) { return AtWeapon(f.event) ? f.eventWeapon : f.hand; }
+
+// How an event is heard and felt. Only the sound that ENDS a reload has the bolt and the ring: with a part of the weapon
+// still up (Flow::partsLeft) neither the magazine nor another part may sound as if the gun were loaded. The quick reload
+// does it all in one go: its Seated is the whole sound, and the parts that shut by themselves a step later add none. (Its
+// own weapon's: the other gun's part may shut by itself meanwhile, and that one is heard.)
+inline Event HeardAs(const Flow& f) {
+    const bool more = f.partsLeft > 0, quick = f.own && f.eventWeapon == f.hand;
+    switch (f.event) {
+        case Event::Seated:
+            if (more && !quick) return f.perfect ? Event::HalfwaySlam : Event::Halfway;
+            return f.perfect ? Event::Perfect : Event::Seated;
+        case Event::PartShut:
+            if (quick && !f.byHand) return Event::None;
+            return more ? Event::Halfway : f.perfect ? Event::PerfectEnd : Event::PartShut;
+        case Event::DryFire: return f.part >= 0 ? Event::StillOpen : Event::DryFire;
+        default: return f.event;
+    }
 }
 
-// A magazine slammed in is heard and felt as Perfect.
-inline Event HeardAs(const Flow& f) { return f.event == Event::Seated && f.perfect ? Event::Perfect : f.event; }
+// The events a weapon's own parts bring (Flow::event): `parts_haptics` is for these.
+inline constexpr bool OfParts(Event e) { return e == Event::PartUp || e == Event::PartTouched || e == Event::PartShut; }
 
 // ---- The patterns ------------------------------------------------------------------------------------------------
 
@@ -71,7 +110,28 @@ inline constexpr Pulse kSeatWeapon[] = {{0, 80, 1.00f, 60}, {86, 30, 0.60f, 0}, 
 inline constexpr Pulse kSlamHand[] = {{0, 110, 1.00f, 50}, {118, 40, 0.85f, 0}, {200, 150, 0.45f, 70}, {360, 160, 0.20f, 60}};
 inline constexpr Pulse kSlamWeapon[] = {{0, 110, 1.00f, 50}, {118, 60, 1.00f, 0}, {195, 45, 0.85f, 0}, {260, 180, 0.40f, 70}};
 inline constexpr Pulse kDrop[] = {{0, 15, 0.30f, 0}};
-inline constexpr Pulse kDry[] = {{0, 25, 0.60f, 0}};
+// The only sign that a gun is empty, now that the game does not reload it: the hammer, and its way back.
+inline constexpr Pulse kDry[] = {{0, 28, 0.90f, 0}, {62, 18, 0.50f, 0}};
+// The weapon's own parts. The cover springs up: the catch, the gas, the stop.
+inline constexpr Pulse kUp[] = {{0, 14, 0.40f, 0}, {18, 86, 0.20f, 90}, {110, 45, 0.85f, 70}, {168, 16, 0.25f, 0}};
+inline constexpr Pulse kTouch[] = {{0, 12, 0.35f, 0}};
+inline constexpr Pulse kTouchWeapon[] = {{0, 12, 0.18f, 0}};
+// It locks: two blows, the cover and the bolt, in both hands.
+inline constexpr Pulse kShutHand[] = {{0, 60, 0.95f, 60}, {100, 70, 1.00f, 55}, {180, 90, 0.28f, 70}};
+inline constexpr Pulse kShutWeapon[] = {{0, 60, 0.90f, 60}, {100, 85, 1.00f, 50}, {195, 110, 0.35f, 70}};
+// ... after a slam: the blows run into each other, and the ring goes on in the hands.
+inline constexpr Pulse kEndHand[] = {{0, 78, 1.00f, 50}, {84, 120, 1.00f, 45}, {212, 130, 0.60f, 70}, {350, 170, 0.32f, 65}, {530, 150, 0.15f, 60}};
+inline constexpr Pulse kEndWeapon[] = {{0, 78, 1.00f, 50}, {84, 140, 1.00f, 45}, {232, 140, 0.65f, 70}, {380, 180, 0.35f, 65}, {570, 160, 0.16f, 60}};
+// In, but not loaded: the thump without the bolt; slammed, the blow without the ring.
+inline constexpr Pulse kHalfHand[] = {{0, 65, 0.85f, 60}, {86, 22, 0.45f, 0}};
+inline constexpr Pulse kHalfWeapon[] = {{0, 65, 0.80f, 60}, {86, 25, 0.55f, 0}};
+inline constexpr Pulse kHalfSlamHand[] = {{0, 110, 1.00f, 50}, {118, 35, 0.60f, 0}};
+inline constexpr Pulse kHalfSlamWeapon[] = {{0, 110, 1.00f, 50}, {118, 40, 0.70f, 0}};
+// The trigger with a part still up: a clack that finds nothing to hold it, and a tap in the hand that has to shut it.
+inline constexpr Pulse kOpen[] = {{0, 28, 0.85f, 0}, {70, 22, 0.55f, 0}, {150, 22, 0.70f, 0}};
+inline constexpr Pulse kOpenHand[] = {{150, 40, 0.45f, 0}};
+// Nobody shuts it (PartReminder).
+inline constexpr Pulse kWaits[] = {{0, 18, 0.35f, 0}, {110, 18, 0.35f, 0}};
 template <int N>
 constexpr Pattern Of(const Pulse (&p)[N]) {
     return {p, N};
@@ -90,6 +150,13 @@ inline Feel FeelOf(Event e) {
         case Event::Perfect: return {Of(kSlamHand), Of(kSlamWeapon)};
         case Event::Dropped: return {Of(kDrop), {}};
         case Event::DryFire: return {{}, Of(kDry)};
+        case Event::PartUp: return {{}, Of(kUp)};
+        case Event::PartTouched: return {Of(kTouch), Of(kTouchWeapon)};
+        case Event::PartShut: return {Of(kShutHand), Of(kShutWeapon)};
+        case Event::Halfway: return {Of(kHalfHand), Of(kHalfWeapon)};
+        case Event::HalfwaySlam: return {Of(kHalfSlamHand), Of(kHalfSlamWeapon)};
+        case Event::PerfectEnd: return {Of(kEndHand), Of(kEndWeapon)};
+        case Event::StillOpen: return {Of(kOpenHand), Of(kOpen)};
         default: return {};
     }
 }
@@ -117,13 +184,15 @@ inline int Due(const Pattern& p, Weight w, float fromMs, float toMs, Pulse* out,
 class PatternPlayer {
 public:
     void Stop() { p_ = {}; }
-    // `ends`: this event stops what was running, even with no pattern of its own for this hand.
-    void Start(const Pattern& p, Weight w, double nowSec, bool ends) {
-        if (p.count <= 0) {
+    // `ends`: this event stops what was running, even with no pattern of its own for this hand. `share`: of every pulse's
+    // strength; with none there is no pattern, as for a hand that has none.
+    void Start(const Pattern& p, Weight w, double nowSec, bool ends, float share = 1.0f) {
+        if (p.count <= 0 || !(share > 0)) {
             if (ends) Stop();
             return;
         }
         p_ = p;
+        share_ = share;
         weight_ = w;
         at_ = nowSec;
         done_ = 0;
@@ -136,15 +205,113 @@ public:
         const int n = Due(p_, weight_, done_, to, due, 8);
         done_ = std::max(done_, to);
         if (done_ > Weighed(p_.pulses[p_.count - 1], weight_).atMs) Stop();
-        if (n > 0) *out = due[n - 1];
+        if (n > 0) {
+            *out = due[n - 1];
+            out->strength = std::min(1.0f, out->strength * share_);
+            ends_ = nowSec + out->ms / 1000.0;
+        }
         return n > 0;
     }
+    // A pattern has the hand, its last pulse included: a new vibration would cut it off.
+    bool Busy(double nowSec) const { return p_.count > 0 || nowSec < ends_; }
 
 private:
     Pattern p_;
     Weight weight_ = Weight::Medium;
-    double at_ = 0;
+    float share_ = 1;
+    double at_ = 0, ends_ = -1e9;
     float done_ = 0;
 };
+
+// ---- One event, both hands -----------------------------------------------------------------------------------------
+
+struct Sensed {
+    Event heard = Event::None;
+    Arm side = Arm::Left;
+    Weight weight = Weight::Medium;
+    Feel feel;
+    bool ends = false;  // it stops what still ran in either hand
+};
+
+// `a`: Flow::eventWeapon's. `tap`: the part Flow::part is one too short to push (PartStep::tap).
+inline Sensed SensedOf(const Flow& f, const Ammo& a, bool tap = false) {
+    Sensed s;
+    s.heard = HeardAs(f);
+    s.side = SideOf(f);
+    s.weight = OfParts(f.event) ? WeightOfPart(a, tap) : WeightOf(a);
+    s.feel = FeelOf(s.heard);
+    if (f.event == Event::PartShut && !f.byHand) s.feel.magazine = {};  // it went by itself: no hand is on it
+    s.ends = f.event == Event::MagnetOff || f.event == Event::Seated || f.event == Event::Dropped ||
+             (f.event == Event::PartShut && s.heard != Event::None);
+    return s;
+}
+
+// `parts`: the word `parts_haptics`.
+inline void StartFeel(const Sensed& s, const Flow& f, float parts, double nowSec, PatternPlayer (&hand)[kArms]) {
+    const float share = OfParts(f.event) ? parts : 1.0f;
+    hand[static_cast<int>(f.hand)].Start(s.feel.magazine, s.weight, nowSec, s.ends, share);
+    hand[static_cast<int>(f.eventWeapon)].Start(s.feel.weapon, s.weight, nowSec, s.ends, share);
+}
+
+// ---- A part of the weapon under the hand ---------------------------------------------------------------------------
+
+// While a hand works a part: a pull that grows with how far it has gone, made of short vibrations, each given before the
+// last has ended (as sound/Hands.h's hum). A part held still lets most of it go: a hand that rests there is not buzzed.
+class PartPull {
+public:
+    static constexpr float kLeast = 0.10f, kMost = 0.62f;  // at the start of its way, at the end
+    static constexpr float kEveryS = 0.030f, kMs = 80;
+    static constexpr float kStillS = 0.25f, kStillWay = 0.03f, kStillShare = 0.35f;
+
+    static float Level(float gone) {
+        const float g = std::clamp(gone, 0.0f, 1.0f);
+        return kLeast + (kMost - kLeast) * g * std::sqrt(g);
+    }
+    // Once a step, also while another pattern has the hand. `works`: this hand has the part; `gone`: 0 as it was found, 1
+    // where it locks. True: the pulse to give now (times `parts_haptics`).
+    bool Next(bool works, float gone, Weight w, double nowSec, Pulse* out) {
+        if (!works || !std::isfinite(gone)) {
+            works_ = false;
+            return false;
+        }
+        if (!works_ || std::fabs(gone - mark_) > kStillWay) {
+            mark_ = gone;
+            movedAt_ = nowSec;
+        }
+        if (!works_) givenAt_ = -1e9;
+        works_ = true;
+        if (nowSec - givenAt_ < kEveryS) return false;
+        givenAt_ = nowSec;
+        const float share = nowSec - movedAt_ > kStillS ? kStillShare : 1.0f;
+        *out = {0, kMs, std::min(1.0f, Level(gone) * share * Strength(w)), 0};
+        return true;
+    }
+
+private:
+    bool works_ = false;
+    float mark_ = 0;
+    double movedAt_ = 0, givenAt_ = -1e9;
+};
+
+// The magazine is in, a part is up, and nobody shuts it: a double tick in the gun's hand (`hint`), soon at first, then
+// seldom.
+class PartReminder {
+public:
+    static constexpr double kFirstS = 1.2, kThenS = 2.5;
+    bool Due(bool waits, double nowSec) {
+        if (!waits) {
+            next_ = -1;
+            return false;
+        }
+        if (next_ < 0) next_ = nowSec + kFirstS;
+        if (nowSec < next_) return false;
+        next_ = nowSec + kThenS;
+        return true;
+    }
+
+private:
+    double next_ = -1;
+};
+inline Pattern Waits() { return feel::Of(feel::kWaits); }
 
 }  // namespace rv::reload

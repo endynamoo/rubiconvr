@@ -275,8 +275,9 @@ Self-test: `reload_sound_selftest`. To listen without the game: open `docs/reloa
 ### The sounds
 
 Each is computed when the mod starts, from ringing modes, falling sines, filtered noise and a small room: no
-recording, nothing of the game's, no file to ship. Three takes for each of three weights, 81 in all, 11.7 MB of
-memory. The seconds are for a medium magazine; a light one takes 0.85 of them, a heavy one 1.25.
+recording, nothing of the game's, no file to ship. Three takes for each of three weights, 144 in all, 19.9 MB of
+memory. The seconds are for a medium magazine; a light one takes 0.85 of them, a heavy one 1.25. The last seven are for a
+weapon with a part of its own to shut (docs/RELOAD-PARTS.md).
 
 | Event | What it is | Seconds | Peak |
 |---|---|---|---|
@@ -288,7 +289,21 @@ memory. The seconds are for a medium magazine; a light one takes 0.85 of them, a
 | Seated | the thump at once, two hard clicks at 0.09 s, the bolt slamming home at 0.27 s | 1.05 | 0.85 |
 | Perfect | a magazine slammed in, instead of Seated: the blow, harder and lower, the bolt at once behind it, and steel that rings on | 1.19 | 0.90 |
 | Dropped | let go; the ground 0.26 s later, and two bounces | 1.10 | 0.62 |
-| DryFire | one dry clack | 0.26 | 0.48 |
+| DryFire | the hammer on nothing, its way back at 0.06 s: louder since 2026-12-22 (0.48 before), the only sign that a gun is empty | 0.26 | 0.74 |
+| PartUp | a catch, gas let out, the part against its stop at 0.11 s | 0.56 | 0.62 |
+| PartTouched | a tick for the hand, hardly heard: the quietest of all, 5 dB or more under the next | 0.18 | 0.20 |
+| Halfway | the magazine is in, or a part shut, and a part is still up: a seating without its bolt | 0.50 | 0.55 |
+| HalfwaySlam | ... slammed in: the blow without its ring | 0.66 | 0.78 |
+| PartShut | the last part locks: the cover, a latch, the bolt at 0.10 s, a short ring | 1.08 | 0.88 |
+| PerfectEnd | ... after a slam: harder, the bolt at 0.08 s, the ring climbing an octave | 1.19 | 0.90 |
+| StillOpen | the trigger with a part still up: a clack, two hollow knocks | 0.40 | 0.64 |
+
+**What says "loaded".** Only four have the bolt and the ring: Seated and Perfect for a weapon that is loaded by its
+magazine, PartShut and PerfectEnd for one whose part has to be shut after it. `HeardAs` chooses, from `Flow::partsLeft`,
+`perfect`, `part` and `byHand`. The quick reload is one Seated; the parts that shut by themselves a step later are silent.
+
+Each event has its own noise for good (`SeedOf`): it was the event's number, and adding events before Perfect had changed
+Perfect's three takes without anybody asking.
 
 **Weight** (`WeightOf`): `Feed::Single` or a magazine of 6 rounds or fewer is heavy, up to 24 medium, more is light;
 not known is medium. Heavier is lower, longer and has more low end. The limits are a guess until the weapons' real
@@ -297,14 +312,14 @@ numbers are in.
 **Playing them**, from any thread, at the frame an event happens (`Flow::eventSeq` changed):
 
 ```cpp
-const Event e = HeardAs(flow);  // Perfect for a magazine slammed in
-reloadsound::Play(e, HeardAt(e, flow.hand), ammo[static_cast<int>(flow.eventWeapon)]);
+const Sensed s = SensedOf(flow, ammo[static_cast<int>(flow.eventWeapon)], tap);  // how it is heard, where, how heavy
+reloadsound::Play(s.heard, s.side, s.weight);
+StartFeel(s, flow, partsHaptics, now, felt);  // felt: a PatternPlayer a hand
 ```
 
-(`Reload.cpp`'s `Perform` asks `flow.eventWeapon` instead of `HeardAt`: in a quick reload the hand and the weapon are one side.)
-
-`HeardAt` puts OldOut and Seated at the weapon and the rest at the hand with the magazine. For a DryFire pass the
-weapon's own arm and its own ammunition. MagnetOff, Seated and Dropped end a MagnetOn that still hums.
+What happens at the weapon is heard at `flow.eventWeapon`, the rest at the hand (`SideOf`). `tap`: a part too short to push
+(`PartStep::tap`) clicks lightly whatever the weapon. MagnetOff, Dropped and a magazine that is in end a MagnetOn that
+still hums.
 
 **The player.** `Play` writes one 64-bit slot of a 16-slot ring and wakes the mod's sound thread: no lock, no wait, no
 allocation; a full ring drops its oldest. The thread, its one output and the limiter are shared with the holsters and the
@@ -325,7 +340,12 @@ under full scale, each at its hand as the head turns. A sound asked for more tha
 
 `FeelOf(event)` gives a pattern for the hand with the magazine and one for the weapon's hand; Seated has both. The
 times are the sound's, so a knock is felt as it is heard; `Weighed` applies the weight. Pulses in a hand never
-overlap, because a new vibration replaces the one running.
+overlap, because a new vibration replaces the one running. The locking of a part is a double blow in both hands, the
+second where the bolt is heard. `parts_haptics` (0 to 2) multiplies what the parts' own events give, on top of `haptics`.
+
+**While a part is pushed** (`PartPull`): a pull from 0.10 to 0.62 that grows with how far the part has gone, as vibrations of
+80 ms given every 30, so there is no hole; a part held still for a quarter of a second keeps a third of it.
+**While a part waits** (`PartReminder`, with `hint on`): two ticks in the gun's hand after 1.2 s, then every 2.5 s.
 
 **Who plays them.** `src/reload/Reload.cpp` runs one `PatternPlayer` a hand, once per camera write, times `haptics`. Each
 pulse goes through `xrinput::Vibrate` (any thread; one waiting per hand, the newest wins) to the XR thread, which gives it in

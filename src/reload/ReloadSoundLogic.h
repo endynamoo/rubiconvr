@@ -87,7 +87,7 @@ public:
     void Post(const Ask& a) {
         const uint32_t n = next_.fetch_add(1, std::memory_order_acq_rel);
         const uint64_t v = static_cast<uint64_t>(n + 1) << 32 | static_cast<uint64_t>(a.ms & kAskMs) << 8 |
-                           static_cast<uint64_t>(a.weight) << 5 | static_cast<uint64_t>(a.side) << 4 |
+                           static_cast<uint64_t>(a.weight) << 6 | static_cast<uint64_t>(a.side) << 5 |
                            static_cast<uint64_t>(a.event);
         // Never over a newer ask (a writer stopped here while the others went round the ring).
         std::atomic<uint64_t>& slot = slot_[n % kSlots];
@@ -113,9 +113,9 @@ public:
                 ++lost_;
                 continue;
             }
-            out->event = static_cast<Event>(v & 0xF);
-            out->side = static_cast<Arm>(v >> 4 & 1);
-            out->weight = static_cast<Weight>(v >> 5 & 3);
+            out->event = static_cast<Event>(v & 0x1F);
+            out->side = static_cast<Arm>(v >> 5 & 1);
+            out->weight = static_cast<Weight>(v >> 6 & 3);
             out->ms = static_cast<uint32_t>(v >> 8) & kAskMs;
             return true;
         }
@@ -129,7 +129,7 @@ private:
     uint32_t read_ = 0, lost_ = 0;
 };
 static_assert(std::atomic<uint64_t>::is_always_lock_free);
-static_assert(static_cast<int>(Event::Count) <= 16 && kWeights <= 4);
+static_assert(static_cast<int>(Event::Count) <= 32 && kWeights <= 4);
 
 // ---- Which take ------------------------------------------------------------------------------------------------------
 
@@ -142,7 +142,8 @@ public:
 
 // What a new event cuts short: the magnet's hum, once it let go or the magazine is in.
 inline bool Ends(Event next, Event playing) {
-    return playing == Event::MagnetOn && (next == Event::MagnetOff || next == Event::Seated || next == Event::Perfect || next == Event::Dropped);
+    return playing == Event::MagnetOn && (next == Event::MagnetOff || next == Event::Seated || next == Event::Perfect || next == Event::Halfway ||
+                                          next == Event::HalfwaySlam || next == Event::Dropped);
 }
 
 // Quiet passages as they are, loud ones bent under 1.
