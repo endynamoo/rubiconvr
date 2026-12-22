@@ -42,6 +42,7 @@ struct PartTrack {
     std::vector<int16_t> parents;     // -1: a root. A parent comes before its children, as Havok has them
     std::vector<body::Xf> rest;       // the skeleton's reference pose in the same frame (empty: not read)
     std::vector<TrackSample> sample;  // rising `at`, one a game frame; missing ones are fine
+    bool ours = false;                // PartHold wrote bones of this arm during it (Writing(arm)): our own doing, never a plan
 };
 
 // What a good track has: from a little before the reload (0.1 s is enough) until the gun has been still again for a tenth of
