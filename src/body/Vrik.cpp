@@ -402,6 +402,8 @@ bool TestPose(std::vector<Qs>* pose) {
     return true;
 }
 
+inline constexpr double kEyeFresh = 0.1;  // seconds: an older camera write is not this frame's
+
 // `arms on`: the player's side of the solve, as it is now.
 SolveInput Inputs(uint64_t frame, double nowSec) {
     SolveInput in;
@@ -421,7 +423,20 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     uint32_t refGen = 0;
     float refYaw = 0;
     stereo::HeadSnapshot head;
-    if (camwrite::HeadReference(&in.ref, &refGen, &refYaw) && xrstereo::ReadPose(&head) && head.valid) {
+    // The camera this frame is drawn from: its eye, the head pose it used and the AC's matrix it stands on, all of one
+    // camera write. The hands are measured from exactly that.
+    camwrite::DrawnEye eye;
+    const bool seen = g_cfg.eyeCamera && camwrite::LastDrawnEye(&eye) &&
+                      static_cast<double>(Qpc() - eye.qpc) < kEyeFresh * g_qpcPerSec;
+    if (seen) {
+        in.ref = eye.ref;
+        in.head = eye.head;
+        in.haveHead = in.haveEye = true;
+        in.eye = EyeInModel(eye.at, eye.centre);
+        g_aimFrame.headFrame = eye.headFrame;
+        g_aimFrame.ref = eye.ref;
+        g_aimFrame.refGen = eye.refGen;
+    } else if (camwrite::HeadReference(&in.ref, &refGen, &refYaw) && xrstereo::ReadPose(&head) && head.valid) {
         in.head = head.head;
         in.haveHead = true;
         g_aimFrame.headFrame = head.frameId;
@@ -447,10 +462,21 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     float viewYaw = 0;
     const auto& t = bridge::Table();
     acplace::RigRead rig;
-    const bool rigOk = acplace::ReadRig(bridge::Mem(), t.Get(bridge::Addr::WorldChrMan), t.Get(bridge::Addr::WorldChrManVtable),
+    bool rigOk = acplace::ReadRig(bridge::Mem(), t.Get(bridge::Addr::WorldChrMan), t.Get(bridge::Addr::WorldChrManVtable),
                                         t.Get(bridge::Addr::PlayerInsVtable), 0, &rig) == acplace::RigFail::None &&
                        rig.chrIsPlayer && rig.place.hasRot;
-    const bool haveView = camwrite::LastFacingYaw(&viewYaw);
+    bool haveView = camwrite::LastFacingYaw(&viewYaw);
+    if (seen && rig.chrIsPlayer) {  // the place and the yaw of that same write, not the ones a moment later
+        const Quat turn = TurnOf(eye.at);
+        rig.place.pos = eye.at.t;
+        rig.place.rot[0] = turn.x;
+        rig.place.rot[1] = turn.y;
+        rig.place.rot[2] = turn.z;
+        rig.place.rot[3] = turn.w;
+        rig.place.yawDeg = std::atan2(eye.at.r2.x, eye.at.r2.z) / kRad;
+        viewYaw = eye.yaw;
+        haveView = rigOk = true;
+    }
     g_stats.haveYaw = rigOk && haveView;
     g_aimFrame.player = rigOk ? rig.player : 0;
     g_stats.viewYawDeg = viewYaw / kRad;
@@ -1079,6 +1105,13 @@ void Second() {
             s += Fmt(" yaw: view %.1f, the body's +Z (its back) %.1f deg%s, the view in the model %+.1f deg%s%s", st.viewYawDeg,
                      st.bodyYawDeg, st.haveYaw ? "" : " (NOT both read)", st.usedYawDeg, st.body.why[0] ? " | " : "", st.body.why);
             lines.push_back(s);
+            {
+                const V3 d = st.body.eye - st.body.eyeBone;
+                lines.push_back(Fmt("vrik: eye: the hands are measured from %s: (%.2f,%.2f,%.2f) in the model; the other way's place is %.2f m from it "
+                                    "(%.2f higher): %.1f deg at a hand 4 m out",
+                                    st.body.eyeCamera ? "the camera's own eye" : "the Head bone's guess at the eye", st.body.eye.x, st.body.eye.y,
+                                    st.body.eye.z, Len(d), d.y, std::atan2(Len(d), 4.0f) / kRad));
+            }
             if (st.body.arm[0].posed || st.body.arm[1].posed) lines.push_back(AimText(st.body));
         }
         if (cfg.probe && !gate) {

@@ -27,6 +27,7 @@
 
 #include <d3d12.h>
 
+#include "body/BodyPose.h"
 #include "xr/AerTag.h"
 
 namespace rv::camwrite {
@@ -98,6 +99,21 @@ bool HeadAtEyes();
 // How far ahead of the AC's head bone the head camera sits, along the view's base, AC metres (the head file's
 // eye_forward; 0 without `anchor ac`): the VRIK body puts the hands' origin there too.
 float AcEyeForward();
+// The eye the player looks from, as the camera was last written at the AC's eyes: the VRIK body measures the hands
+// from it (body/VrikFrame.h). Written once per game frame, before vrik::Kick; everything in it is of that one write.
+struct DrawnEye {
+    uint64_t frame = 0;    // the Present count
+    int64_t qpc = 0;       // QueryPerformanceCounter at the write
+    V3 centre;             // between the two eyes, in the world: the head's own movement is in it, the stereo offset is not
+    body::Xf at;           // the AC's matrix it was made on: the one the renderer draws this frame's body with
+    float yaw = 0;         // the view base's yaw (LastFacingYaw's), radians
+    stereo::Pose ref, head;  // the head's reference, and the head pose the camera was written from
+    uint32_t refGen = 0;
+    uint64_t headFrame = 0;
+    int64_t displayTime = 0;  // XrTime (ns) that head pose is for: the hands seen beside it belong to the same time
+};
+// The newest one, from any thread (lock-free). False before the first.
+bool LastDrawnEye(DrawnEye* out);
 // AC metres of view for each metre of the player's (the stereo file's `scale`, else the head file's; 1 unless set):
 // the aim dots go into the player's space by it.
 float EyeScale();
