@@ -75,7 +75,7 @@ inline float PeakOf(Event e) {
         case Event::DryFire: return 0.74f;
         case Event::Perfect: return 0.90f;
         case Event::PartUp: return 0.62f;
-        case Event::PartTouched: return 0.30f;
+        case Event::PartTouched: return 0.20f;  // for the hand: hardly heard
         case Event::PartShut: return 0.88f;
         case Event::Halfway: return 0.55f;
         case Event::HalfwaySlam: return 0.78f;
