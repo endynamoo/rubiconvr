@@ -343,20 +343,30 @@ int main() {
         // 11:38:34: 120.0 fps, never held ("late, released at once"), frame time 8.6 ms (spread 0.24), and still 28
         // repeated and 28 skipped: every frame ended within a few tenths of a ms of the pick, and the game's own
         // limiter leaves no time to move away from it.
+        // When each frame is late for its pick or not by its own small jitter, with the chance p, a second has
+        // 120 p (1 - p) skips and as many repeats: 30 at most. 28 is that worst case, so nothing else has to add to it.
+        // The band of phases where it happens is as narrow as the jitter (about 0.4 ms of the 8.3): the steps here
+        // must be finer than that (20 steps of 0.42 ms went past it and found 9).
         Scene s;
-        s.cpu = 1.2, s.cpuJitter = 0.12, s.left = 0.6, s.right = 0.3, s.scan = 0.06, s.patch = s.restore = 0.0;
-        double worst = 0, worstNew = 0, skipNew = 0;
-        for (int i = 0; i < 20; ++i) {  // wherever the game's limiter happens to stand
-            s.firstFrame = i * 8.3333 / 20.0;
-            const Outcome x = Play(s, kNone, 20.0, 3), y = Play(s, kBuffer, 20.0, 3);
-            worst = std::max(worst, x.skipped);
+        s.cpu = 1.2, s.cpuJitter = 0.2, s.left = 0.6, s.right = 0.3, s.scan = 0.06, s.patch = s.restore = 0.0;
+        constexpr int kPhases = 100;
+        double worst = 0, worstRepeat = 0, spread = 0, worstNew = 0, skipNew = 0;
+        int bad = 0;
+        for (int i = 0; i < kPhases; ++i) {  // wherever the game's limiter happens to stand
+            s.firstFrame = i * 8.3333 / kPhases;
+            const Outcome x = Play(s, kNone, 10.0, 3), y = Play(s, kBuffer, 10.0, 3);
+            if (x.skipped > worst) worst = x.skipped, worstRepeat = x.repeated;
+            spread += x.spread / kPhases;
+            bad += x.skipped >= 15.0 ? 1 : 0;
             worstNew = std::max(worstNew, y.repeated);
             skipNew = std::max(skipNew, y.skipped);
         }
-        std::printf("  a steady game at 120 fps that nothing holds, over 20 phases: the newest pair skips up to %.1f a second; with "
-                    "`buffer` at most %.1f repeated, %.1f skipped\n",
-                    worst, worstNew, skipNew);
-        Check(worst >= 15.0, "the phase alone does it: 120 fps, steady, and 15 or more pairs a second never shown");
+        std::printf("  a steady game at 120 fps that nothing holds (spread %.2f ms), over %d phases: the newest pair skips up to "
+                    "%.1f and repeats %.1f a second (15 or more in %d phases); with `buffer` at most %.1f repeated, %.1f skipped\n",
+                    spread, kPhases, worst, worstRepeat, bad, worstNew, skipNew);
+        Check(worst >= 25.0 && worstRepeat >= 25.0 && worst < 33.0,
+              "the phase alone does it: 120 fps, steady, and about 28 pairs a second never shown, as many shown twice (run61: 28 and 28)");
+        Check(bad >= 1 && bad <= 15, "... only where the frames end within a few tenths of a ms of the pick");
         Check(worstNew <= 1.0 && skipNew <= 1.0, "`buffer`: at most one repeat and one skip a second at any phase");
     }
     {
@@ -388,11 +398,27 @@ int main() {
         Check(b.skipped <= 0.3, "`buffer`: no skips");
         Check(b.repeated <= b.headset - b.fps + 0.5, "... and only the repeats of the frames the game did not make");
         Check(b.fps > a.fps + 0.5, "... of which it makes more: a late game is not held");
-        // The same without the time our writes hold the GPU's queue, and half the scan (docs/FRAME-PACING.md).
-        s.scan = 0.9, s.patch = 0.15, s.restore = 0.15;
-        const Outcome light = Runs(s, kBuffer);
-        Print("  +0.7 ms:", light);
-        Check(light.fps > b.fps + 0.5, "our own time in the GPU's queue is game frames");
+        // What costs the game frames under 120: not our own time after the Present, the game's own long frames. Run61's
+        // log says so (docs/FRAME-PACING.md "Where the frames under 120 go"), and the made-up game must say the same.
+        auto lighter = [](Scene x) {  // half the scan, and the writes and their undoing 0.37 ms shorter
+            x.scan = 0.9, x.patch = 0.15, x.restore = 0.15;
+            return x;
+        };
+        const Outcome light = Runs(lighter(s), kBuffer);
+        Print("  ours less:", light);
+        Check(std::fabs(light.fps - b.fps) < 0.6, "half our own part: no more game frames (run61: 0.05 ms of frame for each ms of ours)");
+        Scene calm = s;
+        calm.spikes = 0.0;
+        const Outcome even = Runs(calm, kBuffer);
+        Print("  no spikes:", even);
+        Check(even.fps > 119.0 && even.repeated < 1.0, "without the game's long frames, with all of our part: the headset's rate");
+        // It would be game frames if the GPU were the limit: a left eye that takes the GPU 0.9 ms longer.
+        Scene heavy = s;
+        heavy.left = 5.2;
+        const Outcome full = Runs(heavy, kBuffer), fullLess = Runs(lighter(heavy), kBuffer);
+        Print("  GPU full:", full);
+        Print("  ours less:", fullLess);
+        Check(fullLess.fps > full.fps + 2.0, "with the GPU full our own part would count: the model can tell the two apart");
     }
     {
         // A game that makes 110.

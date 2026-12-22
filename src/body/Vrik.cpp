@@ -953,8 +953,8 @@ void Second() {
                     s += Fmt(" %s %s, fade %.2f%s%s |", name, a.hand ? "hand tracked" : "NO hand pose", a.fade,
                              a.solved.why[0] ? ", not solved: " : "", a.solved.why);
                 } else {
-                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) miss %.2f m, elbow %.0f deg%s%s%s, scale %.2f, fade %.2f%s |", name, a.goal.grip.x,
-                             a.goal.grip.y, a.goal.grip.z, a.miss, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
+                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) miss %.2f m, arm x%.2f, elbow %.0f deg%s%s%s, scale %.2f, fade %.2f%s |", name, a.goal.grip.x,
+                             a.goal.grip.y, a.goal.grip.z, a.miss, a.longer, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
                              a.solved.coned ? ", shoulder cone" : "", a.hand ? "" : ", NO hand pose now", a.scale, a.fade,
                              a.solved.ok ? "" : ", kept from the last solve");
                 }
