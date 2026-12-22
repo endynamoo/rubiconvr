@@ -25,12 +25,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - ✅ **The game's camera, driven by us:** a data-only write (no patch to the game) moves, turns and widens
   the game's own camera, landing in time on 100 % of frames with no flicker; your head can drive it. This
   is the base for rendering each eye (#27).
+- 📐 **Hands in the plan:** if the AC's hands have fingers, they get Genkō's finger and hand contact (fingers
+  bend round what they touch and stop at surfaces); the body probe checks for finger bones first (#28).
 - ✅ **Screens follow you:** turn away from the screen and after half a second it glides smoothly round in
   front of you, keeping its distance; recentring snaps it; one shared piece of code for every floating
   panel, menus and cutscene screens next (#26).
-- 🧪 **The first camera write:** behind two test files, the mod moves the game's own camera (an offset, a
-  turn, the FOV, or the headset's head pose) by writing its data, with a per-second log of when the game
-  writes its camera and whether ours was in place when the render thread began.
 - ✅ **The game's camera found, live:** a read-only probe of the GPU's passes and the camera data showed the
   game camera (position, facing, FOV, 16:9 aspect) updating every frame in the title, the garage and
   missions, ready for a per-eye camera; the render thread does about 90 % of the GPU work (#25).
