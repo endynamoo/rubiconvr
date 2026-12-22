@@ -287,6 +287,11 @@ struct Known {
     // hand's weapon, beside the bones their shaders read). Any rigid thing fits it. Written like the others when it is the
     // player's, but no reason to hold the body back.
     bool minor = false;
+    // Further on in a buffer, behind another part of it or behind nothing we know. It may be a piece of the AC (one palette can
+    // have a gap in it), and it may be what an older frame left in the ring behind a shorter palette: right for as long as the
+    // ring comes round alike, and wrong from one frame to the next. Nothing is drawn with that. So the body waits for it before
+    // it comes on, and never goes off for it.
+    bool tail = false;
 };
 std::atomic<const Known*> g_palettes[kMostPalettes];  // replaced ones are kept (few, and a list may still name them)
 std::atomic<uint32_t> g_placeMet[8192];              // the Present at which the writer last met the AC's own at a place of a draw (by its hash; 0 is nobody's)
@@ -1038,7 +1043,7 @@ void Settle() {
         } else if (a.bad && wrong.fetch_add(1, std::memory_order_relaxed) + 1 >= kWrongFrames) {
             wrong.store(kUnlearn + std::max(a.first, 0), std::memory_order_relaxed);
             const Known* known = g_palettes[k].load(std::memory_order_acquire);
-            if (!g_whole.on || !known || !known->arms || known->minor) continue;
+            if (!g_whole.on || !known || !known->arms || known->minor || known->tail) continue;
             g_whole.on = false;  // never a wrong bone: at once, whatever was changed lately
             g_whole.good = g_whole.bad = 0;
             g_whole.changed = Qpc();
@@ -1258,15 +1263,26 @@ Stand WhereIs(const Learned& l, const Xf* test, bool fresh = false) {
     if (!fresh && !rooted && g_frameRooted && g_frameWhole) {
         // The arms' own palette has these bones: what lies further off than a part moves by itself (a gun's recoil) is another mech's,
         // however near that one stands and whatever is in reach.
-        bool sure = true;
+        bool sure = true, away = false;
         float m = 0, deg = 0;
         for (int i = 0; i < l.nTests; ++i) {
             const int b = l.bone[l.tests[i]];
-            sure &= !g_frameMade || g_frameMeasured.Has(b);
+            if (g_frameMade && !g_frameMeasured.Has(b)) {
+                // A bone that palette does not have (a gun's): not further from the hand that holds it than it ever is.
+                sure = false;
+                const std::shared_ptr<const Skel> skel = SkelNow();
+                int a = skel && b < static_cast<int>(skel->parents.size()) ? skel->parents[b] : -1;
+                while (a >= 0 && !g_frameMeasured.Has(a)) a = skel->parents[a];
+                if (a < 0) continue;
+                const Xf bone = Mul(Inverse(l.ib[l.tests[i]]), test[i]);
+                away |= camwrite::Len(bone.t - Mul(g_frameWhole->model[a], g_frameRoot).t) >
+                        camwrite::Len(g_frameWhole->model[b].t - g_frameWhole->model[a].t) + kRoughMetres;
+                continue;
+            }
             const Xf want = Predict(l.ib[l.tests[i]], g_frameWhole->model[b], g_frameRoot);
             m = std::max(m, Apart(want, test[i])), deg = std::max(deg, DegOfF2(AxesF2(want, test[i])));
         }
-        if (sure && (m > kRoughMetres || deg > kRoughDeg)) {
+        if (away || (sure && (m > kRoughMetres || deg > kRoughDeg))) {
             s.sure = true;
             return s;
         }
@@ -1516,11 +1532,13 @@ void PlanFrame(const ListState* const* lists, unsigned n) {
             FindRoot(ref, &one);
             if (one.mark < 0) continue;
             if (n2 < static_cast<int>(std::size(said))) said[n2++] = {ref, one.mark};
-            if (g_marks[one.mark].seq <= g_lastRootSeq) {
+            // (The last frame's again: this frame's only when the camera was not written since.)
+            const uint64_t seq = g_marks[one.mark].seq;
+            if (seq < g_lastRootSeq || (seq == g_lastRootSeq && g_marks[0].seq != seq)) {
                 older = true;
                 continue;
             }
-            if (g_marks[one.mark].frame + g_lag == g_frameKick && lagged.mark < 0) lagged = one;
+            if ((seq == g_lastRootSeq || g_marks[one.mark].frame + g_lag == g_frameKick) && lagged.mark < 0) lagged = one;
             two |= only >= 0 && only != one.mark;
             if (only < 0) only = one.mark, single = one;
         }
@@ -1808,7 +1826,7 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
     auto cannot = [&](Tally why, const char* text) {
         Add(why);
         if (!wantArms || !writing) return;
-        if (known->minor) {
+        if (known->minor || (known->tail && g_whole.on)) {
             if (g_whole.on) Add(kMinor);
             ++g_diags[ref.palette].cannot;
             return;
@@ -1958,7 +1976,7 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
             cannot(kWaits, proof == Proof::Wrong ? "an entry of a palette does not lie where its bone is: it is learned again"
                            : known->ready        ? "a palette is not checked against the arms' pose yet"
                                                  : "a palette's bones are not all known yet");
-            if (proof == Proof::Wrong && g_whole.on && !known->minor) {  // never a wrong bone: at once, whatever was changed lately
+            if (proof == Proof::Wrong && g_whole.on && !known->minor && !known->tail) {  // never a wrong bone: at once, whatever was changed lately
                 g_whole.on = false;
                 g_whole.good = g_whole.bad = 0;
                 g_whole.changed = Qpc();
@@ -2497,6 +2515,7 @@ struct Finder {
         meshOf.clear();
         refusals.clear();
         relearned.clear();
+        tails.clear();
         seen.clear();
         seenNext = 0;
         space = Space::Count;
@@ -2605,6 +2624,8 @@ struct Finder {
     // ---- For the detours ------------------------------------------------------------------------------------------------------
 
     std::unordered_map<uint64_t, int> relearned;  // by index buffer: how often a part of it was learned again
+    std::unordered_map<uint64_t, int> tails;      // ... and what lies further on in its buffer, by both: the third time it is let be
+    static uint64_t TailKey(uint64_t ib, uint32_t off) { return ib * 0x9E3779B97F4A7C15ull ^ off; }
 
     void Publish(Found* f, Learned&& l) {
         if (const auto again = relearned.find(f->example.ib); again != relearned.end() && again->second >= 2 && CarryRest(&l, skel->parents))
@@ -2619,6 +2640,13 @@ struct Finder {
         auto* k = new Known;
         k->l = std::move(l);
         Describe(k, *skel, *poses[0]);
+        const Place& at = f->examplePlace;
+        k->tail = at.off >= 0x100;
+        for (const auto& o : found)
+            for (size_t i = 0; o && o.get() != f && i < o->places.size() && !k->tail; ++i) {
+                const Place& q = o->places[i];
+                k->tail = q.id == at.id && q.kind == at.kind && q.root == at.root && q.desc == at.desc && q.compute == at.compute && q.off < at.off;
+            }
         g_palettes[f->palette].store(k, std::memory_order_release);  // the one before stays (a list may still name it)
         if (k->arms && !(had && had->arms)) {
             if (!k->minor) {
@@ -2995,7 +3023,12 @@ struct Finder {
                     Log("palette: #%d: its bones are not all known, or could not be held against the arms': waited for %d frames, forgotten and learned again", w.palette, kStuckMost);
                 else Log("palette: #%d: its entry %d does not lie where '%s' is while the AC moves: forgotten, and learned again", w.palette, wrong - kUnlearn,
                     Bone(KnownOf(w)->l.bone[std::min(wrong - kUnlearn, KnownOf(w)->l.count - 1)]));
-                if (relearned.size() < 256) ++relearned[w.example.ib];
+                if (KnownOf(w)->tail) {
+                    if (tails.size() < 1024 && ++tails[TailKey(w.example.ib, place.off)] == 3)
+                        Log("palette: #%d: a run at +0x%X, behind the palette its draw reads: wrong three times over, so an older frame's: let be", w.palette, place.off);
+                } else if (relearned.size() < 256) {
+                    ++relearned[w.example.ib];
+                }
                 return Remove(index, true);
             }
             Agree agrees = Agree::Yes;
@@ -3017,6 +3050,7 @@ struct Finder {
             at->second.bad = 0;
             if (w.seenJob != job && agrees == Agree::Yes && !Again(index, e)) return;  // (roughly: no snapshot is that frame's, no evidence)
         } else {
+            if (const auto gone = place.off ? tails.find(TailKey(r.ib, place.off)) : tails.end(); gone != tails.end() && gone->second >= 3) return;
             for (size_t i = 0; i < found.size() && index < 0; ++i)  // each draw may have its own copy
                 if (found[i] && found[i]->seenJob == job && found[i]->lastHash == hash && found[i]->track.Entries() == run.count)
                     index = static_cast<int>(i);

@@ -512,7 +512,7 @@ struct Sortie {
                 }
                 if (m.enemy && !same && firstTouched.empty()) {
                     char s[160];
-                    std::snprintf(s, sizeof(s), "frame %d, %.1f s, the player at %.0f m/s, %.0f deg/s, the other mech %.0f m away", frame, clock, speed, turn, enemyAway);
+                    std::snprintf(s, sizeof(s), "frame %d, %.1f s, %s, the player at %.0f m/s, %.0f deg/s, the other mech %.0f m away", frame, clock, m.name, speed, turn, enemyAway);
                     firstTouched = s;
                 }
                 if (!m.enemy && moved && same) ++leftNow[m.name];
