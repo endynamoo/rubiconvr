@@ -1189,3 +1189,97 @@ behind the scan. Whether it reaches 90 is the GPU's two eyes at 4K; the cost lin
 2. Add `verifyfast` for a few seconds: "the plans are the same, bit for bit". Then take it out.
 3. `writes skipped` above a few a second: the game rewrites places between the Present and the left eye's end;
    look at which ranges (the next step would be to scan those after the wait).
+
+### 8u. Run53/run54: the skipped writes at 120 fps; only what the lists bind (2026-12-22)
+
+**Run53, run54** (`eyes`, the game at 120 fps, the headset at 120 Hz). The cost line: `N writes skipped (the game had
+changed the place)` with N = 600 to 2500 a second (half of the seconds), 9814 at most: 5 to 80 places a frame. The
+question was which places they are. (Run49, run51 and run54 read 0 at the median only because more than half of their
+seconds were menus, where nothing matches; in every second with camera values there were skips, in those runs too.)
+
+**What the logs say** (run53, 574 seconds with camera values; `[log]`):
+- **The scan read more than the frame's lists bind.** It read every constant buffer made in the frame, the 64
+  "learned" pages (any page where a camera's value was found before), and 16 descriptors of every table whatever its
+  size (the frame binds about 1470 tables and makes about 2900 CBVs, run10: two or so a table).
+- **The extra reading is where the extra matches are.** With the camera standing still at one place for minutes
+  (pos 11.630 9.590 -83.206), the matches a frame go from 171 to 270 as the learned places' share goes from 67 to
+  180: over the run, matches = 81 + 1.1 x learned. A still scene does not bind 100 more matrices from one second to
+  the next; the learned pages hold them.
+- **The skips follow it.** Median skips a frame by learned matches: 4 to 7 below 100, 11 at 100-120, 18 at 120-140, 22
+  at 140-160, 24 at 160-180 (a line: 0.21 x learned - 9).
+- **They grow with the frame rate.** Run53: 0 a frame at 20 fps, 4 at 40 to 60, 10 to 18 from 70 up. The right eye is
+  done 7 to 8 ms after the Present whatever the rate, so the faster the game, the closer the next Present comes.
+- **The pages are reused at once.** The first matches are in the same few pages at the start of the 512 MB upload
+  buffer (0x201312000, 0x201313000, 0x201317000 ...) in every second and in every run since run10: the game hands
+  out the lowest free page. Run10 (the game alone, no replay) made 245 CBVs over one 2 KB block in 30 frames, and
+  that block held values of cameras 0, 5 and 19 frames old side by side.
+- **No held fence leaks.** Every signal of the game on the present queue is held until the replay is queued (5040 a
+  second held, 0 released late, 0 unsafe), what look like its per-frame fences (six, each signalled every sixth
+  frame) and its page allocator's (11 a frame, read 95 000 times a second) among them. So a page the frame's lists
+  read comes back to the game only after the right eye, as long as the game recycles by its fences.
+
+**So** (`[inferred]`, until the new log lines confirm it): the skipped places are pages of the frame BEFORE. Its
+replay ended 1 ms before this Present, its fence passed, the pages are free, and the game writes its NEXT frame into
+them in the first 2 to 3 ms after the Present, which is when our scan has read them and our writes are due. They
+matched because the cameras of the last frames are matched too. The right eye's lists do not read them, so **a skip
+was not itself a wrong value in the right eye**.
+
+**What it did do.** Of the places that were NOT skipped, the game was about to write some at that very moment. The
+check ("still the bytes we scanned") and the write are two steps, about 0.7 us a place in write-combined memory, and
+putting back is the same. When the game's write lands between them, ours wins: the game's next frame gets the old
+frame's camera in one constant buffer, in the left eye or in both, for one frame. With about 8 such writes a ms over
+0.7 ms of patching and restoring that is of the order of one place a second (`[estimate]`; played through in
+`bound_places_selftest`). That is a flicker of one object or pass now and then, which the skip count never showed.
+
+**Built** (`nstereo/BoundPlaces.h`, `render/RootSignatures.cpp`, `bound_places_selftest`):
+- **The scan reads what the right eye's lists bind, and nothing else:** root CBVs and SRVs, copy sources, and the
+  tables' constant buffers. `CreateRootSignature` is hooked (in D3D12Core.dll, like the others) and read with the
+  runtime's own deserializer, so each table is read at its own size: exactly the descriptors that are constant
+  buffers, also past the 16th. A table of textures is not looked at. A root signature we did not see: the first 16
+  descriptors, as before. A null CBV written over a slot now empties it in our record.
+- **The wider look stays as the fallback** for a frame whose bound ranges show nothing camera-like at all (no lens,
+  no view, no matrix): a way of binding we do not see costs nothing that worked. Counted in the cost line.
+- **`unbound`** (`rubiconvr_native.txt`) patches everything as before, to compare live.
+- **The cost:** one more hook, called at loads; at each table bind one look-up; fewer ranges to gather, scan, write
+  and put back. Every 32nd frame a read-only look at the rest (below), done while the GPU draws the right eye, when
+  nothing waits for that thread.
+
+**The log, once a second:**
+- `native: cost: ... N writes skipped (the game had changed the place), M overwritten by the game while the right eye
+  was drawn; F frames patched the old, wider way`. **N and M must be 0.** M was never counted before.
+- `native: skipped:` only when N is not 0: how each place is bound, through how old a descriptor, its kind, whose
+  camera it held and holds now, whether the same address was skipped in the frame before, the pages and offsets, and
+  between which times after the Present it changed.
+- `native: unbound:` from the 32nd frames: the places with a camera's value that nothing of the right eye binds, how
+  many the game had written by the end of the frame, and with whose camera. If the reading above is right this is
+  where the old skips are now, and they turn into **a newer camera's**.
+- `native: bound:` table binds with and without a known root signature, ExecuteIndirect and bundles (what those bind
+  is not seen), copies longer than the 64 KB we read.
+
+**How to read it:**
+1. N = 0 and M = 0: done. The unbound places' "a newer one" confirms why.
+2. N or M not 0, `through a descriptor written more than a frame ago` about equal to N: a table's root signature has
+   more constant buffers than its shaders use, and the unused descriptors still name old pages. Harmless to the right
+   eye; leave those descriptors out.
+3. N or M not 0, the same addresses every frame: buffers the game writes in place each frame. Then the right eye
+   needs its own copies (below).
+4. An object or pass without depth in the right eye that had it before: `unbound` brings it back, and the `unbound:`
+   line's address says where its constants are (a structured buffer in a table is the first suspect: only CBVs are
+   resolved there).
+
+**The right eye's own copies (not built).** Copy each constant buffer that needs a patch into a ring of ours, patch
+the copy, and let the mirrors bind the copies. No write into the game's memory, nothing to put back.
+- *Root CBVs:* the mirror's address is ours to choose, but at record time, before the constants are complete. A
+  second upload buffer laid out like the game's (address + a constant) makes that possible: 512 MB more. No camera
+  value was ever found in a root CBV.
+- *Copy sources:* the same way, or a staging block of ours per copy: 13 a frame, easy.
+- *Tables:* nearly all of the camera's constants. The mirrors would set a shader-visible heap of ours, a twin of the
+  game's (1 000 000 descriptors), with every table handle shifted. Shader-visible heaps cannot be read back, so each
+  descriptor the game writes or copies into its heap is written into the twin too (CBVs, SRVs, UAVs, both copy calls:
+  five hooks on hot paths), and at the Present the patched CBVs get descriptors to our copies.
+- *What it would save:* the queue stands still while we patch and put back, 0.38 + 0.34 ms in run53, and for two
+  wake-ups of our thread: about 0.9 ms of an 8.3 ms frame, less now that fewer places are written. The scan would
+  still have to end before the right eye starts, so the wait does not go away where the left eye takes less than the
+  2 ms of the scan.
+- *The verdict:* worth building only if case 3 above shows up. Otherwise it is a large, risky change (a wrong twin
+  descriptor is a GPU fault) for about half a millisecond.

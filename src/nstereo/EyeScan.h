@@ -122,6 +122,8 @@ struct PatchRec {
     uint64_t at = 0;
     uint32_t size = 0;
     uint8_t kind = 0;
+    uint32_t from = 0;  // how its range is bound (RangeKind bits), and its GPU address: the log's
+    uint64_t va = 0;
     uint8_t original[64] = {};
     uint8_t patched[64] = {};
 };
@@ -386,6 +388,8 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             s.at = region->cpu + off;
             s.size = 64;
             s.kind = static_cast<uint8_t>(kind);
+            s.from = kinds;
+            s.va = regionVa + off;
             std::memcpy(s.original, m, 64);
             Patch(m, kind, tr, *cam, p.shift);
             if ((kind == kView || kind == kView3) && diag->havePatch && diag->txAfter == 0)
@@ -422,6 +426,8 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             s.at = region->cpu + off;
             s.size = 16;
             s.kind = kPosition;
+            s.from = kinds;
+            s.va = regionVa + off;
             std::memcpy(s.original, m, 16);
             float q[4];
             std::memcpy(q, m, 16);
@@ -472,6 +478,8 @@ inline int InverseAt(ScanRegion* region, size_t off, const std::vector<InvPair>&
         s.at = region->cpu + off;
         s.size = 64;
         s.kind = kInvViewProj;
+        s.from = region->kinds;
+        s.va = region->va + off;
         std::memcpy(s.original, m, 64);
         std::memcpy(s.patched, v.invNew, 64);
         if (plan->counts[kInvViewProj] >= kMostPerFrame[kInvViewProj]) {
@@ -655,7 +663,7 @@ inline int PlanDiff(const ScanPlan& a, const ScanPlan& b) {
     for (size_t i = 0; i < n; ++i) {
         const PatchRec& x = a.recs[i];
         const PatchRec& y = b.recs[i];
-        if (x.at != y.at || x.size != y.size || x.kind != y.kind || std::memcmp(x.original, y.original, x.size) != 0 ||
+        if (x.at != y.at || x.size != y.size || x.kind != y.kind || x.from != y.from || x.va != y.va || std::memcmp(x.original, y.original, x.size) != 0 ||
             std::memcmp(x.patched, y.patched, x.size) != 0)
             return static_cast<int>(i);
     }

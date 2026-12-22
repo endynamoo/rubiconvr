@@ -283,11 +283,16 @@ rv_selftest(stereo_config_selftest)
 # Native stereo steps 2 and 3 (docs/NATIVE-STEREO-RESEARCH.md 8g): armed only by rubiconvr_native.txt. The
 # frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
-target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp)
+target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp src/render/RootSignatures.cpp)
 rv_selftest(nstereo_selftest)
 # The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
 # a benchmark on 1.2 MB.
 rv_selftest(ns_scan_selftest)
+# Which constants the right eye's lists really read (src/nstereo/BoundPlaces.h: a table's constant buffers from its
+# root signature, the skipped places' book) and the ring reused under the scan, played through; no GPU.
+rv_selftest(bound_places_selftest SOURCES src/render/RootSignatures.cpp)
+target_compile_definitions(bound_places_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(bound_places_selftest PRIVATE d3d12)
 # --- end Eye render ---------------------------------------------------------------------------
 # --- AC eyes ---------------------------------------------------------------------------------
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found

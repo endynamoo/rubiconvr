@@ -34,10 +34,12 @@
 #include "nstereo/EyeScan.h"
 #include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
+#include "nstereo/BoundPlaces.h"
 #include "render/CamWrite.h"
 #include "render/ListMirror.h"
 #include "render/NsProbe.h"
 #include "render/PresentHook.h"
+#include "render/RootSignatures.h"
 #include "xr/EyeFrustum.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrStereo.h"
@@ -66,6 +68,7 @@ std::atomic<uint32_t> g_noPatch{0};
 std::atomic<bool> g_noSkipShadow{false}, g_snapWanted{false}, g_noPrevVp{false};
 std::atomic<int> g_vpMode{0};  // 0 all, 1 only ranges bound by scene lists, 2 none
 std::atomic<uint32_t> g_vpFrom{0};
+std::atomic<bool> g_unbound{false};  // `unbound`: places no list of the right eye binds are patched too (as before 8u)
 // Run41's kit: the right eye patched with a distance of 0 (its picture must equal the left's), no slow-frame
 // pause, lists left out of the right eye's replay (-1: none), the frame's lists logged once.
 std::atomic<bool> g_zeroShift{false}, g_noPause{false}, g_listsWanted{false};
@@ -91,12 +94,20 @@ ID3D12CommandQueue* PresentQueue() { return presenthook::Queue(); }
 
 // ---- Each list's record (written by its recording thread) ------------------------------------------------
 
+// A descriptor table a list binds: its GPU handle, and which of its descriptors are constant buffers (nullptr: its
+// root signature is not known; the first kUnknownTableSlots descriptors are looked at).
+struct TableBind {
+    uint64_t gpu = 0;
+    const nstereo::TableLayout* layout = nullptr;
+};
+
 struct ListInfo {
     SRWLOCK lock = SRWLOCK_INIT;
     std::vector<Transition> transitions;
     std::vector<uint64_t> roots;
     std::vector<Range> binds;  // what the list binds by address (render/ListMirror.h's observer), kinds set
-    std::vector<uint64_t> tables;  // the descriptor tables it binds (GPU handles), resolved at Present
+    std::vector<TableBind> tables;  // the descriptor tables it binds, resolved at Present
+    const nstereo::RootLayout* root[2] = {};  // the root signatures set now: graphics, compute (nullptr: not known)
     // Its passes: depth-only at a size other than the screen's (shadow and light maps), or anything else. A list
     // with shadow passes only is NOT replayed for the right eye: both eyes use one shadow map (Genko B10).
     uint32_t shadowPasses = 0, otherPasses = 0;
@@ -140,10 +151,32 @@ std::unordered_map<uint64_t, uint32_t> g_allCbvs;  // every CBV seen (the discov
 // copied there from another slot).
 SRWLOCK g_heapLock = SRWLOCK_INIT;
 std::vector<nstereo::Heap> g_heaps;
+// A CBV in a descriptor slot, and the frame (g_tick) the slot was written in.
+struct SlotCbv {
+    uint64_t va = 0;
+    uint32_t size = 0;
+    uint32_t tick = 0;
+};
+std::atomic<uint32_t> g_tick{1};  // Presents seen
 SRWLOCK g_slotLock = SRWLOCK_INIT;
-std::unordered_map<uint64_t, Range> g_slots;  // CPU descriptor handle -> its CBV's range
+std::unordered_map<uint64_t, SlotCbv> g_slots;  // CPU descriptor handle -> its CBV
 UINT g_descInc = 0;
-constexpr int kTableSlotsRead = 16;           // descriptors read from each table's start
+
+// The game's root signatures: which descriptors of each table are constant buffers. A layout is never freed (lists'
+// records point at it; the game makes a few hundred).
+SRWLOCK g_rootLock = SRWLOCK_INIT;
+std::unordered_map<uint64_t, const nstereo::RootLayout*> g_roots;  // ID3D12RootSignature* -> its layout
+std::atomic<uint64_t> g_rootsRead{0}, g_rootsUnread{0};
+std::atomic<uint64_t> g_tablesKnown{0}, g_tablesUnknown{0}, g_indirect{0};  // table binds; ExecuteIndirect and bundles
+std::atomic<uint64_t> g_longCopies{0}, g_longestCopy{0};  // copy sources of which only the first 64 KB are read
+
+const nstereo::RootLayout* LayoutOf(uint64_t signature) {
+    AcquireSRWLockShared(&g_rootLock);
+    const auto it = g_roots.find(signature);
+    const nstereo::RootLayout* l = it != g_roots.end() ? it->second : nullptr;
+    ReleaseSRWLockShared(&g_rootLock);
+    return l;
+}
 
 // ---- Held signals -----------------------------------------------------------------------------------------
 
@@ -221,6 +254,15 @@ struct Stats {
         uint64_t jobs = 0, bytes = 0, candidates = 0, stale = 0;
         double readMs = 0, matchMs = 0, applyMs = 0, restoreMs = 0, waitLeftMs = 0, waitRightMs = 0;
         double totalMs = 0, totalMsMax = 0;  // from the Present that made the job to the constants being back
+        uint64_t overwritten = 0;  // patched places the game wrote while the right eye's lists ran
+        uint64_t fellBack = 0;     // frames with no camera in what their lists bind: patched the wider, old way
+        // Every kLookEvery-th frame: the places with a camera's value that no list of the right eye binds (never
+        // written), by whose camera; and how many of them the game had written by the frame's end, and with whose.
+        struct Unbound {
+            uint64_t frames = 0, cut = 0, places = 0, was[4] = {}, looked = 0, changed = 0, now[4] = {}, kept = 0;
+            uint64_t keptVa = 0;  // one that still held this frame's camera at the end
+            double fromMs = 0, toMs = 0;
+        } unbound;
         uint64_t presents = 0;               // Presents that replayed with the right eye's constants
         double prepareMs = 0, xrCopyMs = 0, listsMs = 0, presentMs = 0;  // the Present thread's own part
         uint64_t verified = 0, verifyDiffers = 0;
@@ -299,9 +341,17 @@ bool TryEqual(const uint8_t* at, const void* want, size_t n) {
 
 using Saved = nstereo::PatchRec;  // one write: its place, what it replaces and the new bytes
 
+// A constant buffer in a table the right eye's lists bind, and the frames since its descriptor was written.
+struct TableCbvRange {
+    uint64_t va = 0;
+    uint32_t size = 0, age = 0;
+};
+
 struct Job {
     uint64_t waitA = 0, signalB = 0, waitC = 0, signalD = 0;
-    std::vector<Range> regions;
+    std::vector<Range> regions;  // what the right eye's lists bind (merged), and nothing else
+    std::vector<Range> wide;     // not merged: every CBV made in the frame and the learned places, bound or not
+    std::vector<TableCbvRange> tableCbvs;  // the log's: which descriptor names a skipped place
     std::vector<nstereo::EyeCamera> cams;
     std::vector<uint8_t> sources;  // each camera's source (camwrite::CameraCandidate)
     float ours[16] = {};           // the left eye's camera written this frame (the log's comparison)
@@ -385,17 +435,23 @@ std::atomic<bool> g_verifyFast{false};  // `verifyfast`: every 16th frame both s
 struct Scratch {
     std::vector<__m128i> mem, copy;
     std::vector<nstereo::ScanRegion> regions;
-    std::vector<size_t> rangeOf;  // each region's index in the job's ranges
+    std::vector<size_t> rangeOf;  // each region's index in `ranges`
+    const std::vector<Range>* ranges = nullptr;  // what was read: the job's, or `all`
+    std::vector<Range> all;       // the job's ranges and the wider ones, merged (the old way)
+    bool fellBack = false;        // the plan is from `all`
+    int64_t readQpc = 0;          // when the read began
 };
 
-// The job's ranges, read once into `s->mem` (upload memory is write-combined: one streaming read, then every look
+// `ranges`, read once into `s->mem` (upload memory is write-combined: one streaming read, then every look
 // is at our copy). Ranges that cannot be read are left out.
-void ReadRegions(const Job& job, Scratch* s) {
+void ReadRegions(const std::vector<Range>& ranges, Scratch* s) {
     s->regions.clear();
     s->rangeOf.clear();
+    s->ranges = &ranges;
+    s->readQpc = Qpc();
     size_t total = 0;
-    for (size_t i = 0; i < job.regions.size(); ++i) {
-        const Range& r = job.regions[i];
+    for (size_t i = 0; i < ranges.size(); ++i) {
+        const Range& r = ranges[i];
         uint8_t* cpu = nullptr;
         size_t avail = 0;
         if (!nsprobe::UploadCpu(r.va, &cpu, &avail) || !cpu) continue;
@@ -439,7 +495,7 @@ void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs
     static nstereo::ScanPlan other;
     static uint32_t verifyCount = 0;
     const int64_t t0 = Qpc();
-    ReadRegions(job, s);
+    ReadRegions(job.regions, s);
     const int64_t t1 = Qpc();
     *readMs = Ms(t1 - t0);
     nstereo::ScanParams p;
@@ -486,15 +542,144 @@ void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs
             }
         }
     }
+    // Nothing of any camera (no lens, no view, no matrix of ours) in anything the lists bind, as far as their
+    // bindings are known here: the wider look, as before 8u, so a way of binding we do not see costs nothing that
+    // worked. (A frame drawn with the game's own camera shows its lens and view: not this.)
+    s->fellBack = false;
+    const Diag& d = plan->diag;
+    if (plan->recs.empty() && !d.overCap && !d.offByWord && !d.insane && !d.lensCount && !d.haveView && !job.wide.empty()) {
+        const int64_t t4 = Qpc();
+        std::vector<Range> all = job.regions;
+        all.insert(all.end(), job.wide.begin(), job.wide.end());
+        s->all = nstereo::MergeRanges(std::move(all), 64u << 10);
+        ReadRegions(s->all, s);
+        nstereo::PlanFrame(p, s->regions.data(), s->regions.size(), fast, plan);
+        s->fellBack = !plan->recs.empty();
+        *matchMs += Ms(Qpc() - t4);
+    }
 }
 
 std::mutex g_lastRegionsMutex;
 std::vector<Range> g_lastRegions;  // the last job's ranges (the search says whether a hit was in them)
 
-void RestoreRegions(const std::vector<Saved>& saved) {
-    for (auto it = saved.rbegin(); it != saved.rend(); ++it)
+// Everything put back, where our value is still there. Returns the places where it was not (the game wrote them
+// while the right eye's lists ran: those lists may have read the next frame's value).
+uint64_t RestoreRegions(const std::vector<Saved>& saved) {
+    uint64_t lost = 0;
+    for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
         if (TryEqual(reinterpret_cast<const uint8_t*>(it->at), it->patched, it->size))
             TryWrite(reinterpret_cast<uint8_t*>(it->at), it->original, it->size);
+        else
+            ++lost;
+    }
+    return lost;
+}
+
+// ---- The skipped places, and the places nothing of the right eye binds (nstereo/BoundPlaces.h, the log's) -------
+
+nstereo::SkipBook g_skipBook;  // the worker's
+
+// This frame's skipped places (`which`: their records), noted once the queue has gone on.
+void NoteSkipped(const Job& job, const std::vector<Saved>& recs, const std::vector<uint32_t>& which, int64_t readQpc,
+                 int64_t writeQpc) {
+    std::vector<nstereo::SkipNote> notes;
+    notes.reserve(which.size());
+    for (const uint32_t i : which) {
+        const Saved& rec = recs[i];
+        nstereo::SkipNote n;
+        n.va = rec.va;
+        n.from = rec.from;
+        n.kind = rec.kind;
+        n.was = nstereo::WhoseValue(rec.original, rec.size, job.cams.data(), job.cams.size(), job.current);
+        uint8_t now[64] = {};
+        if (TryWrite(now, reinterpret_cast<const uint8_t*>(rec.at), rec.size))  // a guarded copy, out of the game's memory
+            n.now = nstereo::WhoseValue(now, rec.size, job.cams.data(), job.cams.size(), job.current);
+        for (const TableCbvRange& c : job.tableCbvs)  // the newest descriptor that names it
+            if (rec.va >= c.va && rec.va < c.va + c.size && (n.descriptorAge < 0 || static_cast<int32_t>(c.age) < n.descriptorAge))
+                n.descriptorAge = static_cast<int32_t>(c.age);
+        notes.push_back(n);
+    }
+    g_skipBook.Frame(notes, Ms(readQpc - job.madeQpc), Ms(writeQpc - job.madeQpc));
+}
+
+constexpr uint32_t kLookEvery = 32;  // frames
+
+// A look at the rest of the memory the scan used to patch: which places there hold a camera's value although no
+// list of the right eye binds them, and what the game does with them before the frame's end. Reads only, while the
+// right eye's lists run on the GPU (nothing waits for this thread then); it stops when they are done.
+struct UnboundLook {
+    struct Place {
+        uint64_t at, va;
+        uint32_t size;
+        nstereo::Whose was;
+        uint8_t bytes[64];
+    };
+    std::vector<Place> places;
+    Scratch scratch;
+    nstereo::ScanPlan plan;
+    std::vector<Range> one;
+    bool ran = false, cut = false;
+    double fromMs = 0;
+};
+
+void LookUnbound(const Job& job, uint64_t until, UnboundLook* look) {
+    look->places.clear();
+    look->ran = true;
+    look->cut = false;
+    look->fromMs = Ms(Qpc() - job.madeQpc);
+    nstereo::ScanParams p;
+    p.cams = job.cams.data();
+    p.sources = job.sources.data();
+    p.camCount = job.cams.size();
+    p.current = job.current;
+    p.shift = job.shift;
+    constexpr uint64_t kPiece = 128u << 10;
+    for (const Range& whole : nstereo::MergeRanges(job.wide, 64u << 10)) {
+        for (uint64_t at = 0; at < whole.size; at += kPiece) {
+            const Range r{whole.va + at, std::min(whole.size - at, kPiece), whole.kinds};
+            if (nstereo::Inside(job.regions, r.va, r.size)) continue;
+            if (g_fence->GetCompletedValue() >= until || look->places.size() >= 4096) {
+                look->cut = true;
+                return;
+            }
+            look->one.assign(1, r);
+            ReadRegions(look->one, &look->scratch);
+            nstereo::PlanFrame(p, look->scratch.regions.data(), look->scratch.regions.size(), true, &look->plan);
+            for (const Saved& rec : look->plan.recs) {
+                if (nstereo::Overlaps(job.regions, rec.va, rec.size)) continue;
+                UnboundLook::Place& to = look->places.emplace_back();
+                to.at = rec.at;
+                to.va = rec.va;
+                to.size = rec.size;
+                to.was = nstereo::WhoseValue(rec.original, rec.size, job.cams.data(), job.cams.size(), job.current);
+                std::memcpy(to.bytes, rec.original, sizeof(to.bytes));
+            }
+        }
+    }
+}
+
+// The same places once the frame is done (the queue goes on meanwhile; the next frame's job ends the look).
+void LookAgain(const Job& job, const UnboundLook& look, Stats::Cost::Unbound* out) {
+    ++out->frames;
+    if (look.cut) ++out->cut;
+    out->places += look.places.size();
+    out->fromMs += look.fromMs;
+    for (const UnboundLook::Place& p : look.places) ++out->was[static_cast<int>(p.was)];
+    for (const UnboundLook::Place& p : look.places) {
+        if (g_jobsQueued.load(std::memory_order_acquire) > 1) break;  // this job and a waiting one
+        ++out->looked;
+        if (TryEqual(reinterpret_cast<const uint8_t*>(p.at), p.bytes, p.size)) {
+            if (p.was == nstereo::Whose::This && !out->kept++) out->keptVa = p.va;
+            continue;
+        }
+        ++out->changed;
+        uint8_t now[64] = {};
+        nstereo::Whose whose = nstereo::Whose::None;
+        if (TryWrite(now, reinterpret_cast<const uint8_t*>(p.at), p.size))
+            whose = nstereo::WhoseValue(now, p.size, job.cams.data(), job.cams.size(), job.current);
+        ++out->now[static_cast<int>(whose)];
+    }
+    out->toMs += Ms(Qpc() - job.madeQpc);
 }
 
 void RunJob(const Job& job, HANDLE event) {
@@ -503,7 +688,13 @@ void RunJob(const Job& job, HANDLE event) {
     double waited = 0, waited2 = 0, readMs = 0, matchMs = 0, applyMs = 0, restoreMs = 0;
     std::vector<Saved> saved;
     uint64_t counts[nstereo::kPatchKinds] = {};
-    uint64_t bytes = 0, candidates = 0, stale = 0;
+    uint64_t bytes = 0, candidates = 0, stale = 0, overwritten = 0;
+    static std::vector<uint32_t> skipped;  // the records skipped
+    static UnboundLook look;
+    static uint32_t lookCount = 0;
+    skipped.clear();
+    look.ran = false;
+    int64_t writeQpc = 0;
     Diag diag;
     VerifyResult verify;
     const bool paused = GetTickCount64() < g_patchPausedUntil.load();
@@ -520,19 +711,22 @@ void RunJob(const Job& job, HANDLE event) {
         candidates = plan.candidates;
         diag = plan.diag;
         saved.reserve(plan.recs.size());
+        writeQpc = t0;
         for (const Saved& rec : plan.recs) {
             uint8_t* at = reinterpret_cast<uint8_t*>(rec.at);
             // Only where the game's bytes are still the ones the plan was made from (the scan read them a few
-            // milliseconds ago; a place the game has written since is the next frame's: left alone).
+            // milliseconds ago; a place the game has written since is the next frame's: left alone). What the
+            // frame's lists bind is not the game's to write before the replay is done, so none should be (8u).
             if (TryEqual(at, rec.original, rec.size) && TryWrite(at, rec.patched, rec.size)) {
                 saved.push_back(rec);
                 ++counts[rec.kind];
             } else {
                 ++stale;
+                skipped.push_back(static_cast<uint32_t>(&rec - plan.recs.data()));
             }
         }
         for (size_t i = 0; i < scratch.regions.size(); ++i)
-            if (scratch.regions[i].any) Learn(job.regions[scratch.rangeOf[i]]);
+            if (scratch.regions[i].any) Learn((*scratch.ranges)[scratch.rangeOf[i]]);
         applyMs = Ms(Qpc() - t0);
     }
     g_fence->Signal(job.signalB);  // always: the queue never stays waiting (and first: the right eye's lists start now)
@@ -565,12 +759,15 @@ void RunJob(const Job& job, HANDLE event) {
     }
     {
         std::lock_guard lock(g_lastRegionsMutex);
-        g_lastRegions = job.regions;
+        g_lastRegions = *(scratch.ranges ? scratch.ranges : &job.regions);
     }
+    // The queue runs the right eye's lists now: the notes for the log.
+    if (patchRan) NoteSkipped(job, plan.recs, skipped, scratch.readQpc, writeQpc);
+    if (patchRan && !scratch.fellBack && !job.wide.empty() && ++lookCount % kLookEvery == 0) LookUnbound(job, job.waitC, &look);
     WaitFence(job.waitC, event, &waited2);  // the right eye's lists are done
     {
         const int64_t t0 = Qpc();
-        RestoreRegions(saved);
+        overwritten = RestoreRegions(saved);
         restoreMs = Ms(Qpc() - t0);
     }
     if (job.snap) {
@@ -591,6 +788,8 @@ void RunJob(const Job& job, HANDLE event) {
     }
     g_fence->Signal(job.signalD);
     const double totalMs = job.madeQpc ? Ms(Qpc() - job.madeQpc) : 0.0;
+    Stats::Cost::Unbound unbound;
+    if (look.ran) LookAgain(job, look, &unbound);
     if (verify.ran && verify.differs)
         Log("native: verifyfast: THE TWO SCANS DIFFER: the first difference at record %d (%zu records %s, %zu %s), a %s at "
             "0x%llX",
@@ -611,6 +810,24 @@ void RunJob(const Job& job, HANDLE event) {
     g_stats.cost.bytes += bytes;
     g_stats.cost.candidates += candidates;
     g_stats.cost.stale += stale;
+    g_stats.cost.overwritten += overwritten;
+    if (patchRan && scratch.fellBack) ++g_stats.cost.fellBack;
+    if (look.ran) {
+        Stats::Cost::Unbound& u = g_stats.cost.unbound;
+        u.frames += unbound.frames;
+        u.cut += unbound.cut;
+        u.places += unbound.places;
+        u.looked += unbound.looked;
+        u.changed += unbound.changed;
+        u.kept += unbound.kept;
+        if (unbound.keptVa) u.keptVa = unbound.keptVa;
+        u.fromMs += unbound.fromMs;
+        u.toMs += unbound.toMs;
+        for (int i = 0; i < 4; ++i) {
+            u.was[i] += unbound.was[i];
+            u.now[i] += unbound.now[i];
+        }
+    }
     if (verify.ran) {
         ++g_stats.cost.verified;
         if (verify.differs) ++g_stats.cost.verifyDiffers;
@@ -761,6 +978,20 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
         ReleaseSRWLockExclusive(&info->lock);
         return;
     }
+    if (kind == listmirror::kRootSignature) {
+        if (!g_eyesOn.load(std::memory_order_relaxed)) return;
+        ListInfo* info = InfoOf(mirror, true);
+        if (!info) return;
+        const nstereo::RootLayout* layout = LayoutOf(va);
+        AcquireSRWLockExclusive(&info->lock);
+        info->root[size == listmirror::kComputeBind ? 1 : 0] = layout;
+        ReleaseSRWLockExclusive(&info->lock);
+        return;
+    }
+    if (kind == listmirror::kIndirect) {
+        g_indirect.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     if (kind >= 0 && kind < 7) g_binds[kind].fetch_add(1, std::memory_order_relaxed);
     if (!g_eyesOn.load(std::memory_order_relaxed) || !va) return;
     uint32_t bit = 0;
@@ -771,14 +1002,25 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
         case listmirror::kCopySource:
             bit = nstereo::kFromCopySrc;
             bytes = std::min<uint64_t>(size, 64u << 10);
+            if (size > bytes) {
+                g_longCopies.fetch_add(1, std::memory_order_relaxed);
+                if (size > g_longestCopy.load(std::memory_order_relaxed)) g_longestCopy.store(size, std::memory_order_relaxed);
+            }
             break;
         case listmirror::kTable: {
             ListInfo* info = InfoOf(mirror, true);
             if (!info) return;
+            const size_t param = static_cast<size_t>(size & 0xFFFFFFFFu);
+            const nstereo::TableLayout* layout = nullptr;
             AcquireSRWLockExclusive(&info->lock);
-            if (info->tables.size() < 16384 && (info->tables.empty() || info->tables.back() != va))
-                info->tables.push_back(va);
+            if (const nstereo::RootLayout* root = info->root[size & listmirror::kComputeBind ? 1 : 0])
+                if (param < root->params.size()) layout = &root->params[param];
+            // A table without constant buffers (textures, samplers) is nothing to look at.
+            if ((!layout || !layout->cbvs.empty()) && info->tables.size() < 16384 &&
+                (info->tables.empty() || info->tables.back().gpu != va || info->tables.back().layout != layout))
+                info->tables.push_back({va, layout});
             ReleaseSRWLockExclusive(&info->lock);
+            (layout ? g_tablesKnown : g_tablesUnknown).fetch_add(1, std::memory_order_relaxed);
             return;
         }
         default: return;  // UAVs are the GPU's own writes; root constants and immediate writes are counted only
@@ -1072,7 +1314,8 @@ void LogSecond() {
         Log("native: cost: scan %.2f ms (%llu bytes, %llu candidates; read %.2f + match %.2f, %s), patch %.3f, restore "
             "%.3f, replay submit %.2f (prepare %.2f, the two eye copies %.2f, the lists %.2f), wait %.2f (the left "
             "eye's GPU %.2f, the right eye's %.2f); total %.2f ms/frame (max %.1f); recording the mirrors %.2f ms/frame "
-            "(%llu calls); %llu writes skipped (the game had changed the place)",
+            "(%llu calls); %llu writes skipped (the game had changed the place), %llu overwritten by the game while the "
+            "right eye was drawn; %llu frames patched the old, wider way",
             (c.readMs + c.matchMs) / jobs, static_cast<unsigned long long>(c.bytes / c.jobs),
             static_cast<unsigned long long>(c.candidates / c.jobs), c.readMs / jobs, c.matchMs / jobs,
             g_slowScan.load() ? "WITHOUT the prefilter (slowscan)" : "with the prefilter", c.applyMs / jobs,
@@ -1080,7 +1323,41 @@ void LogSecond() {
             c.listsMs / presents, (c.waitLeftMs + c.waitRightMs) / jobs, c.waitLeftMs / jobs, c.waitRightMs / jobs,
             c.totalMs / jobs, c.totalMsMax, frames > 0 ? mirrorMs / frames : 0.0,
             static_cast<unsigned long long>(frames > 0 ? mirrorCalls / s.frames : 0),
-            static_cast<unsigned long long>(c.stale));
+            static_cast<unsigned long long>(c.stale), static_cast<unsigned long long>(c.overwritten),
+            static_cast<unsigned long long>(c.fellBack));
+        // Which places were skipped (docs/NATIVE-STEREO-RESEARCH.md 8u): none should be.
+        const std::string skippedText = g_skipBook.Take();
+        if (!skippedText.empty()) Log("native: skipped: %s", skippedText.c_str());
+        static uint64_t lastTables[4] = {};
+        const uint64_t tables[4] = {g_tablesKnown.load(std::memory_order_relaxed), g_tablesUnknown.load(std::memory_order_relaxed),
+                                    g_indirect.load(std::memory_order_relaxed), g_longCopies.load(std::memory_order_relaxed)};
+        if (c.unbound.frames) {
+            const Stats::Cost::Unbound& u = c.unbound;
+            const double looks = static_cast<double>(u.frames);
+            Log("native: unbound: %.0f places a frame hold a camera's value but no list of the right eye binds them (%llu "
+                "frames looked at, %llu in part; not patched): this frame's camera %.0f, a newer one %.0f, an older one "
+                "%.0f; between %.1f and %.1f ms after the Present the game wrote %.0f of the %.0f looked at again, now "
+                "this frame's camera %.0f, a newer one %.0f, an older one %.0f, none %.0f; %.0f still held this frame's "
+                "camera (one at 0x%llX; a still head makes every camera look like this frame's)",
+                static_cast<double>(u.places) / looks, static_cast<unsigned long long>(u.frames),
+                static_cast<unsigned long long>(u.cut), static_cast<double>(u.was[0]) / looks,
+                static_cast<double>(u.was[1]) / looks, static_cast<double>(u.was[2]) / looks, u.fromMs / looks, u.toMs / looks,
+                static_cast<double>(u.changed) / looks, static_cast<double>(u.looked) / looks,
+                static_cast<double>(u.now[0]) / looks, static_cast<double>(u.now[1]) / looks,
+                static_cast<double>(u.now[2]) / looks, static_cast<double>(u.now[3]) / looks,
+                static_cast<double>(u.kept) / looks, static_cast<unsigned long long>(u.keptVa));
+            Log("native: bound: %llu table binds with a known root signature, %llu without one (their first %u descriptors are "
+                "read), %llu ExecuteIndirect or bundles, %llu buffer copies longer than 64 KB (the longest ever %llu KB; their "
+                "first 64 KB are read); %llu root signatures read, %llu not",
+                static_cast<unsigned long long>(tables[0] - lastTables[0]),
+                static_cast<unsigned long long>(tables[1] - lastTables[1]), nstereo::kUnknownTableSlots,
+                static_cast<unsigned long long>(tables[2] - lastTables[2]),
+                static_cast<unsigned long long>(tables[3] - lastTables[3]),
+                static_cast<unsigned long long>(g_longestCopy.load(std::memory_order_relaxed) >> 10),
+                static_cast<unsigned long long>(g_rootsRead.load(std::memory_order_relaxed)),
+                static_cast<unsigned long long>(g_rootsUnread.load(std::memory_order_relaxed)));
+        }
+        std::memcpy(lastTables, tables, sizeof(lastTables));
         if (c.verified)
             Log("native: verifyfast: %llu frames scanned both ways this second: %s; %s %.2f ms, %s %.2f ms a frame",
                 static_cast<unsigned long long>(c.verified),
@@ -1123,6 +1400,10 @@ void ReadSwitch(bool first) {
     g_noPatch.store(there ? p.config.noPatch : 0u, std::memory_order_release);
     g_noSkipShadow.store(there && p.config.noSkipShadow, std::memory_order_release);
     g_noPrevVp.store(there && p.config.noPrevVp, std::memory_order_release);
+    g_unbound.store(there && p.config.unbound, std::memory_order_release);
+    if (there && p.config.unbound)
+        Log("native: unbound ON: camera values in memory no list of the right eye binds are patched too, as before (to "
+            "compare: the game writes some of those places for its next frame meanwhile)");
     g_vpMode.store(there ? p.config.vpMode : 0, std::memory_order_release);
     if (there) Log("native: vp %s (view-projections patched: %s); fit %s", p.config.vpMode == 0 ? "all" : (p.config.vpMode == 1 ? "scene" : "none"),
                    p.config.vpMode == 0 ? "everywhere they match" : (p.config.vpMode == 1 ? "only in what the scene's lists bind" : "nowhere"),
@@ -1693,6 +1974,7 @@ void OnReset(void* list) {
     info->binds.clear();
     info->tables.clear();
     info->shadowPasses = info->otherPasses = info->scenePasses = 0;
+    info->root[0] = info->root[1] = nullptr;
     ReleaseSRWLockExclusive(&info->lock);
 }
 
@@ -1738,6 +2020,20 @@ void OnHeap(ID3D12DescriptorHeap* heap) {
         static_cast<unsigned long long>(h.cpu), static_cast<unsigned long long>(h.gpu));
 }
 
+void OnRootSignature(ID3D12RootSignature* signature, const void* blob, size_t bytes) {
+    if (!Armed() || !signature) return;
+    auto* layout = new nstereo::RootLayout;
+    const bool ok = rootsig::Read(blob, bytes, layout);
+    if (!ok) {
+        delete layout;
+        layout = nullptr;
+    }
+    (ok ? g_rootsRead : g_rootsUnread).fetch_add(1, std::memory_order_relaxed);
+    AcquireSRWLockExclusive(&g_rootLock);
+    g_roots[reinterpret_cast<uint64_t>(signature)] = layout;  // an address used again: the newest one's
+    ReleaseSRWLockExclusive(&g_rootLock);
+}
+
 void ScreenSize(uint32_t* width, uint32_t* height) {
     *width = g_screenW.load(std::memory_order_relaxed);
     *height = g_screenH.load(std::memory_order_relaxed);
@@ -1754,7 +2050,7 @@ bool TableCbv(uint64_t table, unsigned index, uint64_t* va, uint32_t* size) {
     const auto it = g_slots.find(cpu + static_cast<uint64_t>(index) * g_descInc);
     if (it != g_slots.end()) {
         *va = it->second.va;
-        *size = static_cast<uint32_t>(it->second.size);
+        *size = it->second.size;
         found = true;
     }
     ReleaseSRWLockShared(&g_slotLock);
@@ -1763,12 +2059,15 @@ bool TableCbv(uint64_t table, unsigned index, uint64_t* va, uint32_t* size) {
 
 void OnCopyDescriptor(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src) {
     if (!Armed() || !g_descInc || n == 0) return;
+    const uint32_t tick = g_tick.load(std::memory_order_relaxed);
     AcquireSRWLockExclusive(&g_slotLock);
     for (UINT i = 0; i < n; ++i) {
         const uint64_t from = src.ptr + static_cast<uint64_t>(i) * g_descInc, to = dst.ptr + static_cast<uint64_t>(i) * g_descInc;
         auto it = g_slots.find(from);
         if (it != g_slots.end()) {
-            g_slots[to] = it->second;
+            SlotCbv c = it->second;  // a copy: the insertion may move the map
+            c.tick = tick;
+            g_slots[to] = c;
         } else {
             g_slots.erase(to);
         }
@@ -1777,10 +2076,17 @@ void OnCopyDescriptor(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIP
 }
 
 void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot) {
-    if (!Armed() || !desc || !desc->BufferLocation) return;
+    if (!Armed()) return;
+    if (!desc || !desc->BufferLocation) {  // a null descriptor: the slot names no buffer any more
+        AcquireSRWLockExclusive(&g_slotLock);
+        g_slots.erase(slot.ptr);
+        ReleaseSRWLockExclusive(&g_slotLock);
+        return;
+    }
     {
         AcquireSRWLockExclusive(&g_slotLock);
-        if (g_slots.size() < 2000000) g_slots[slot.ptr] = {desc->BufferLocation, desc->SizeInBytes, nstereo::kFromTable};
+        if (g_slots.size() < 2000000)
+            g_slots[slot.ptr] = {desc->BufferLocation, desc->SizeInBytes, g_tick.load(std::memory_order_relaxed)};
         ReleaseSRWLockExclusive(&g_slotLock);
     }
     if (!g_eyesOn.load(std::memory_order_relaxed)) return;
@@ -1809,6 +2115,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         g_frameNoMirror = g_frameTooMany = false;
         ++g_frameNo;
     }
+    const uint32_t tick = g_tick.fetch_add(1, std::memory_order_relaxed);  // the frame this Present ends
     if (backbuffer) {
         const D3D12_RESOURCE_DESC bd = backbuffer->GetDesc();
         g_screenW.store(static_cast<uint32_t>(bd.Width), std::memory_order_relaxed);
@@ -1872,9 +2179,16 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
 
     // Every resource back to the state the frame's lists begin with.
     std::vector<Transition> all;
-    std::vector<std::pair<uint64_t, uint32_t>> tableHandles;  // (GPU handle, kFromScene or 0)
-    std::vector<Range> regions = std::move(cbvs);
-    for (Range& r : regions) r.kinds |= nstereo::kFromCbv;
+    struct TableUse {
+        uint64_t gpu;
+        const nstereo::TableLayout* layout;
+        uint32_t scene;  // kFromScene or 0
+    };
+    std::vector<TableUse> tableUses;
+    std::vector<TableCbvRange> tableCbvs;
+    // What the lists replayed for the right eye bind, and only that: `cbvs` (every constant buffer made in the
+    // frame, for these lists or not) and the learned places go into the job's `wide` below (8u).
+    std::vector<Range> regions;
     // With `eyes`, the shadow-only lists are left out of the right eye's replay: it reads the maps the left eye's
     // lists drew (one map for both eyes, Genko NATIVE-STEREO.md B10), and their constants are not patched.
     std::vector<void*> replayLists;
@@ -1930,37 +2244,40 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
                 b.kinds |= scene;
                 regions.push_back(b);
             }
-            for (uint64_t t : info->tables) tableHandles.push_back({t, scene});
+            for (const TableBind& t : info->tables) tableUses.push_back({t.gpu, t.layout, scene});
         }
         ReleaseSRWLockShared(&info->lock);
     }
     const std::vector<Transition> back = nstereo::RestoreTransitions(all);
-    // The tables' CBVs, through the heaps (the first kTableSlotsRead descriptors of each table).
-    if (eyesNow && !tableHandles.empty() && g_descInc) {
-        std::sort(tableHandles.begin(), tableHandles.end());
-        // One per handle, the scene flag kept if any list that bound it draws the scene.
-        std::vector<std::pair<uint64_t, uint32_t>> uniq;
-        for (const auto& t : tableHandles) {
-            if (!uniq.empty() && uniq.back().first == t.first) uniq.back().second |= t.second;
+    // The tables' CBVs, through the heaps: the descriptors their root signature says are constant buffers.
+    if (eyesNow && !tableUses.empty() && g_descInc) {
+        std::sort(tableUses.begin(), tableUses.end(), [](const TableUse& a, const TableUse& b) {
+            return a.gpu != b.gpu ? a.gpu < b.gpu : std::less<const void*>()(a.layout, b.layout);
+        });
+        // One per handle and layout, the scene flag kept if any list that bound it draws the scene.
+        std::vector<TableUse> uniq;
+        for (const TableUse& t : tableUses) {
+            if (!uniq.empty() && uniq.back().gpu == t.gpu && uniq.back().layout == t.layout) uniq.back().scene |= t.scene;
             else uniq.push_back(t);
         }
-        tableHandles.swap(uniq);
+        tableUses.swap(uniq);
         std::vector<nstereo::Heap> heaps;
         AcquireSRWLockShared(&g_heapLock);
         heaps = g_heaps;
         ReleaseSRWLockShared(&g_heapLock);
         AcquireSRWLockShared(&g_slotLock);
-        for (const auto& [gpu, scene] : tableHandles) {
-            const uint64_t cpu = nstereo::CpuOfGpu(heaps, gpu);
+        for (const TableUse& t : tableUses) {
+            const uint64_t cpu = nstereo::CpuOfGpu(heaps, t.gpu);
             if (!cpu) continue;
-            for (int k = 0; k < kTableSlotsRead; ++k) {
-                auto it = g_slots.find(cpu + static_cast<uint64_t>(k) * g_descInc);
-                if (it != g_slots.end()) {
-                    Range r = it->second;
-                    r.kinds |= scene;
-                    regions.push_back(r);
-                }
-            }
+            nstereo::ForEachTableCbv(t.layout, [&](uint32_t k) {
+                const auto it = g_slots.find(cpu + static_cast<uint64_t>(k) * g_descInc);
+                if (it == g_slots.end()) return;
+                const SlotCbv& c = it->second;
+                const uint32_t age = tick - c.tick;
+                regions.push_back({c.va, c.size,
+                                   nstereo::kFromTable | t.scene | (age == 0 ? static_cast<uint32_t>(nstereo::kFromCbv) : 0u)});
+                tableCbvs.push_back({c.va, c.size, age});
+            });
         }
         ReleaseSRWLockShared(&g_slotLock);
     }
@@ -2032,11 +2349,18 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             job.cams.push_back(nstereo::MakeEyeCamera(left.world));
             job.sources.push_back(0);
         }
+        job.wide = std::move(cbvs);
+        for (Range& r : job.wide) r.kinds |= nstereo::kFromCbv;
         for (Range r : Learned()) {
             r.kinds |= nstereo::kFromLearned;
-            regions.push_back(r);
+            job.wide.push_back(r);
+        }
+        if (g_unbound.load(std::memory_order_relaxed)) {  // `unbound`: everything at once, as before
+            regions.insert(regions.end(), job.wide.begin(), job.wide.end());
+            job.wide.clear();
         }
         job.regions = nstereo::MergeRanges(std::move(regions), 64u << 10);
+        job.tableCbvs = std::move(tableCbvs);
         job.shift = g_zeroShift.load(std::memory_order_relaxed) ? 0.0f : left.shift;
         job.patchPos = g_patchPos.load(std::memory_order_relaxed);
         job.snap = snapping;
