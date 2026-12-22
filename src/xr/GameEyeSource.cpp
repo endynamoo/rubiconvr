@@ -12,6 +12,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "nstereo/CamGuard.h"
 #include "render/FrameRing.h"
 #include "xr/EyeFrustum.h"
 #include "xr/StereoPose.h"
@@ -41,6 +42,7 @@ struct State {
     ComPtr<ID3D12Fence> fence;
     uint64_t lastValue = 0;
     ComPtr<ID3D12Fence> readFence;  // the XR queue's
+    nstereo::guard::WithheldSet withheld;  // game frames drawn with the game's camera (the camera guard)
 };
 
 // Deliberately leaked: D3D objects must not be released from DllMain.
@@ -181,6 +183,7 @@ public:
             for (int i = 0; i < ring::kSlots; ++i) {
                 const ring::Slot& l = s.slots[0][i];
                 if (l.recording || !l.written || l.written > done) continue;
+                if (s.withheld.Has(s.gpu[0][i].tag.frame)) continue;  // the camera guard: never shown
                 for (int j = 0; j < ring::kSlots; ++j) {
                     const ring::Slot& r = s.slots[1][j];
                     if (r.recording || !r.written || r.written > done) continue;
@@ -285,6 +288,21 @@ void SetWanted(bool on) {
 bool Wanted() { return g_wanted.load(std::memory_order_acquire); }
 
 void SetSameFramePairs(bool on) { g_sameFrame.store(on, std::memory_order_release); }
+
+namespace {
+std::atomic<uint64_t> g_stillMs{0};
+}
+void NoteSceneStill() { g_stillMs.store(GetTickCount64(), std::memory_order_relaxed); }
+bool SceneStill() {
+    const uint64_t at = g_stillMs.load(std::memory_order_relaxed);
+    return at && GetTickCount64() - at < 250;
+}
+
+void Withhold(uint64_t frame) {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    s.withheld.Add(frame);
+}
 
 void SetReadFence(ID3D12Fence* fence) {
     State& s = S();

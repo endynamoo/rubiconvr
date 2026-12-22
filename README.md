@@ -56,6 +56,27 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day two**
+- 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
+  matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
+  the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right
+  eye's command lists bind (each table's size from its root signature), and the log counts what the game changes
+  under them: both counts in `native: cost:` should read 0; `unbound` in `rubiconvr_native.txt` brings the old way
+  back to compare ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8u) (#?).
+- 🧪 **The head's true transform (untested in the headset):** the camera sat 6 m above the AC's head and on its
+  vertical axis, because the bone was placed on a point 6 m over the model's origin and without the AC's
+  rotation (the pose itself was read correctly). The head file's new `source` word puts it on the character's
+  own matrix: `body` (the rest head: steady), `pose` (the animated head, with its orientation) or `draw` (the
+  head as it was drawn); `rest`, the default, is as before. `rubiconvr_head_xf.txt` logs every candidate side
+  by side once a second, with the matrices the frame is drawn with
+  ([docs/HEAD-TRANSFORM.md](docs/HEAD-TRANSFORM.md)).
+- 🧪 **The VRIK body, second build: the arms' spinning found and fixed, and the chest comes under your head (untested in
+  the headset):** the first build solved the arms again every time the game wrote its pose, often from a half-blended
+  one, and each bad look started the fade over; now the game's pose is read once per frame at the camera write, the
+  arms are solved once, and those same bytes are put back. Losing the hands or the pose for a quarter of a second
+  changes nothing. The AC's upper body turns at the waist toward where you look (`torso on|off`, `torso_limit`,
+  `torso_smooth`), because a standing AC keeps its legs the other way; the elbows no longer pop when an arm goes
+  straight, and a `SPIN` number in the log says how much any bone turned in one frame. A self-test replays the
+  failed run ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md) section 12) (#?).
 - 🧪 **One game frame for each headset frame (untested in the headset):** the game ran 120 frames a second
   against the headset's 72, so each headset frame showed the world one or two game steps on in turn, and the
   camera "ping-ponged" whenever the AC moved. The mod now holds the game's Present (in dxgi.dll, never the
@@ -64,6 +85,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   A cap at the headset's own rate only: a slower game is never held and the headset's rate is never touched.
   `rubiconvr_pace.txt` (`on|off`, `lead <ms>`, `log`, `ahead on|off`); the `pace:` log line counts pairs shown
   once, repeated and skipped ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+- 🧪 **No more one-frame flashes of the game's own camera (untested):** now and then the game drew a whole frame
+  from its third-person camera before the head camera replaced it. In native stereo the mod now checks each
+  frame's camera at Present and keeps such a frame from the headset (the one before stays up for that frame),
+  and the head camera is written sooner after the game's. `guard off` in `rubiconvr_native.txt` turns it off,
+  `guard log` logs each frame (#?).
 - 🧪 **The AC's own head out of your view, a second way (untested):** the entity fields tried so far did not
   hide the head in play, so the mod can now leave the head's draw calls out in its own D3D12 layer, for both
   eyes, in the passes that draw your view only, so the head's shadow stays. `learn` in

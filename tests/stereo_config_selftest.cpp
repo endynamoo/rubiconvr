@@ -71,10 +71,20 @@ int main() {
         Check(k.errors.empty() && k.config.zeroShift && k.config.noPause && k.config.listTable && k.config.skipFirst == 12 &&
                   k.config.skipLast == 20,
               "run41's kit: zeroshift, nopause, lists, skiplists A B");
+        Check(ParseStereoConfig("eyes\nunbound\n").config.unbound && !ParseStereoConfig("eyes\nunbound off\n").config.unbound &&
+                  !ParseStereoConfig("eyes\n").config.unbound && !ParseStereoConfig("unbound maybe\n").errors.empty(),
+              "unbound: the places nothing of the right eye binds (off by default)");
         const StereoParse scan = ParseStereoConfig("eyes\nverifyfast\nslowscan\n");
         Check(scan.errors.empty() && scan.config.verifyFast && scan.config.slowScan && !k.config.verifyFast &&
                   !k.config.slowScan,
               "the scan's words: verifyfast, slowscan (off by default)");
+        const StereoParse g0 = ParseStereoConfig("eyes\n"), g1 = ParseStereoConfig("eyes\nguard off\n"),
+                          g2 = ParseStereoConfig("eyes\nguard log\n"), g3 = ParseStereoConfig("guard off\nguard on\nguard log\n");
+        Check(g0.config.guard && !g0.config.guardLog && g1.errors.empty() && !g1.config.guard && g2.errors.empty() &&
+                  g2.config.guard && g2.config.guardLog && g3.config.guard && g3.config.guardLog,
+              "the camera guard: on by default, `guard off`, `guard log` (it stays on), `guard on`");
+        Check(!ParseStereoConfig("guard\n").errors.empty() && !ParseStereoConfig("guard maybe\n").errors.empty(),
+              "guard: nothing or an unknown word is an error");
         const StereoParse one = ParseStereoConfig("skiplists 7\n");
         Check(one.errors.empty() && one.config.skipFirst == 7 && one.config.skipLast == 7, "skiplists N: that one list");
         const StereoConfig none = ParseStereoConfig("eyes\n").config;

@@ -52,6 +52,7 @@ int main() {
     Check(s.deviceCopyDescriptors, 23, "ID3D12Device::CopyDescriptors");
     Check(s.deviceCreateShaderResourceView, 18, "ID3D12Device::CreateShaderResourceView");
     Check(s.deviceCreateUnorderedAccessView, 19, "ID3D12Device::CreateUnorderedAccessView");
+    Check(s.deviceCreateRootSignature, 16, "ID3D12Device::CreateRootSignature");
     std::printf("ns_slots_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

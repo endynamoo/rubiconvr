@@ -115,6 +115,13 @@ int main() {
         Check(t.status == TagStatus::Ok && t.native && t.eye == kLeft && t.other.pose.p.y == kRight &&
                   t.world[12] == 4.5f && t.shift == 0.06f,
               "native: the tag carries the right eye's view, the camera written and the shift");
+        Check(!t.haveGame && t.gameFovY == 0.0f, "native without the game's own camera: the tag says so");
+        float gameWorld[16] = {};
+        gameWorld[13] = 15.42f;
+        log.NoteNative(3, View(3, kRight), world, 0.06f, gameWorld, 0.7854f);
+        const Tag g = TagPresent(log, 5, 2);
+        Check(g.haveGame && g.gameWorld[13] == 15.42f && g.gameFovY == 0.7854f && g.world[12] == 4.5f,
+              "native: the tag carries the game's own camera and FOV of that frame (the camera guard's)");
         log.Note(4, kLeft, View(4, kLeft), 8);
         Check(!TagPresent(log, 6, 2).native, "a frame without the native part says so");
     }

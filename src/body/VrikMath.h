@@ -74,10 +74,12 @@ inline Quat AxisAngle(V3 axis, float radians) {
     const float s = std::sin(radians * 0.5f);
     return {axis.x * s, axis.y * s, axis.z * s, std::cos(radians * 0.5f)};
 }
-// The angle between two rotations, radians (0..pi).
+// The angle between two rotations, radians (0..pi). From the turn between them (its vector part against its
+// w), not from acos of their dot product: near 1 that turns a quaternion's rounding (1e-6) into 0.1 degrees,
+// and run51's writer took every bone of the body for a moved one (76 to 122 written where the arms have 54).
 inline float QAngle(Quat a, Quat b) {
-    const float d = std::fabs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
-    return 2.0f * std::acos(d > 1.0f ? 1.0f : d);
+    const Quat d = QMul(QConj(a), b);
+    return 2.0f * std::atan2(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), std::fabs(d.w));
 }
 // The angle between two directions, radians.
 inline float AngleBetween(V3 a, V3 b) {
@@ -91,6 +93,23 @@ inline Quat Nlerp(Quat a, Quat b, float t) {
     const float d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
     const float s = d < 0 ? -1.0f : 1.0f;
     return QNorm({a.x + (b.x * s - a.x) * t, a.y + (b.y * s - a.y) * t, a.z + (b.z * s - a.z) * t, a.w + (b.w * s - a.w) * t});
+}
+
+// From a toward b the shorter way, by at most `most` radians; `held` counts one when it was not all the way.
+inline Quat TurnToward(Quat a, Quat b, float most, int* held = nullptr) {
+    Quat d = QMul(b, QConj(a));  // d a = b
+    if (d.w < 0) d = {-d.x, -d.y, -d.z, -d.w};
+    const V3 axis{d.x, d.y, d.z};
+    const float angle = 2.0f * std::atan2(Len(axis), d.w);
+    if (!(angle > most)) return b;
+    if (held) ++*held;
+    return QNorm(QMul(AxisAngle(axis, most > 0 ? most : 0), a));
+}
+
+inline float WrapPi(float a) {
+    a = std::fmod(a + kPi, 2 * kPi);
+    if (a < 0) a += 2 * kPi;
+    return a - kPi;
 }
 
 // Any unit vector perpendicular to `v` (unit).
@@ -332,6 +351,15 @@ struct TwoBone {
     float short_ = 0;      // metres from the wrist to the target
 };
 
+// A reach eased toward the arm's whole length: unchanged up to `soft` short of it, then ever closer to it and
+// never there. Without it the elbow snaps as the arm comes straight: its angle changes by 9 rad for each metre
+// of the hand at 175 degrees (this AC's lengths), under 1 with 7 % of the arm to ease over.
+inline float SoftReach(float d, float whole, float soft) {
+    const float from = whole - soft;
+    if (!(soft > 1e-4f) || !(d > from)) return d;
+    return from + soft * (1.0f - std::exp(-(d - from) / soft));
+}
+
 // The distance from shoulder to wrist for an elbow inner angle.
 inline float ReachFor(float l1, float l2, float elbowDeg) {
     return std::sqrt(std::max(0.0f, l1 * l1 + l2 * l2 - 2 * l1 * l2 * std::cos(elbowDeg * kRad)));
@@ -379,6 +407,8 @@ struct ArmGoal {
     bool haveHand = false;   // the hand's turn from the two directions below (else it goes with the forearm)
     V3 fingers, thumb;       // unit, model space: along the open fingers, and from the little finger to the thumb
     V3 pole{0, -1, 0};       // where the elbow should point, model space
+    bool haveElbow = false;  // the elbow's direction itself (ElbowField, ElbowKeeper), instead of the pole
+    V3 elbowDir;             // unit, model space; the part across the reach is used
     V3 up{0, 1, 0};          // the model's up
     bool haveCone = false;   // the shoulder cone's axis, model space (unit)
     V3 coneAxis;
@@ -476,16 +506,20 @@ inline ArmSolved SolveArm(std::vector<Qs>* model, const std::vector<int16_t>& pa
         V3 reach = wristGoal - s0;
         if (!Unit(&reach)) reach = UnitOr(u0, V3{0, -1, 0});
         V3 elbowDir;
-        if (!ElbowDirection(g.pole, reach, g.up, 0.0f, &elbowDir) && !ElbowDirection(u0, reach, g.up, 0.0f, &elbowDir))
+        if (g.haveElbow) {
+            elbowDir = g.elbowDir - reach * Dot(g.elbowDir, reach);
+            if (!Unit(&elbowDir)) elbowDir = AnyPerpendicular(reach);
+        } else if (!ElbowDirection(g.pole, reach, g.up, 0.0f, &elbowDir) && !ElbowDirection(u0, reach, g.up, 0.0f, &elbowDir)) {
             elbowDir = AnyPerpendicular(reach);
+        }
         if (!SolveTwoBone(s0, r.l1, r.l2, wristGoal, elbowDir, lim, &tb)) {
             r.why = "the goal is of no use";
             return r;
         }
         r.clamped = tb.clamped;
         // The shoulder cone: the upper arm held on its edge, the forearm then pointed at the goal.
+        bool coned = false;
         if (g.haveCone) {
-            bool coned = false;
             const V3 dir = ClampToCone(UnitOr(tb.elbow - s0, reach), g.coneAxis, lim.shoulderDeg, &coned);
             if (coned) {
                 r.coned = true;
@@ -504,7 +538,9 @@ inline ArmSolved SolveArm(std::vector<Qs>* model, const std::vector<int16_t>& pa
             }
         }
         const V3 u1 = tb.elbow - s0, f1 = tb.wrist - tb.elbow;
-        V3 hinge1 = Cross(u1, f1);
+        // The hinge then: from the elbow's own direction, which stays exact however straight the arm is (the
+        // cross product of two bones nearly in line is mostly rounding).
+        V3 hinge1 = coned ? Cross(u1, f1) : Cross(elbowDir, reach);
         if (haveHinge0 && Unit(&hinge1)) {
             upperTurn = PieceTurn(u0, hinge0, u1, hinge1);
             foreTurn = PieceTurn(f0, hinge0, f1, hinge1);
@@ -651,6 +687,140 @@ inline V3 ElbowPole(const ModelAxes& ax, int side, float out, float down, float 
     const V3 outward = side == 0 ? ax.right * -1.0f : ax.right;
     return UnitOr(outward * out + ax.up * -down + ax.fwd * -back, V3{0, -1, 0});
 }
+
+// ---- The elbow's direction ---------------------------------------------------------------------------------------------
+
+// Where the elbow goes for a reach (unit, model space), from the chest's axes and the pole's three weights: the
+// pole's direction for an arm held down and ahead, carried to every other reach by the shortest turn. A pole
+// made perpendicular to the reach (ElbowDirection) has no answer along the pole and none along its opposite,
+// and the elbow whips round near both; here only one such reach is left, up and behind the shoulder.
+inline V3 ElbowField(const ModelAxes& ax, int side, V3 reach, float out, float down, float back) {
+    const V3 home = UnitOr(ax.fwd - ax.up, V3{0, -1, 0});
+    const V3 pole = ElbowPole(ax, side, out, down, back);
+    V3 e = pole - home * Dot(pole, home);
+    if (!Unit(&e)) e = UnitOr((ax.fwd + ax.up) * -1.0f, AnyPerpendicular(home));
+    return Rot(Arc(home, reach), e);
+}
+
+// The elbow's direction from frame to frame, in the chest's own frame: last frame's is carried along with the
+// reach, then turned about it toward the wanted one, no faster than `speed`. When the wanted one is about
+// opposite, it keeps going round the way it was going (no dithering between the two ways).
+struct ElbowKeeper {
+    bool have = false;
+    V3 reach, elbow;   // unit, in the chest's frame
+    float way = 0;     // the sign of the last turn
+    void Reset() { have = false; }
+    V3 Step(V3 newReach, V3 want, float speed, float dt) {
+        want = want - newReach * Dot(want, newReach);
+        if (!Unit(&want)) want = AnyPerpendicular(newReach);
+        V3 e = want;
+        if (have) {
+            V3 t = Rot(Arc(reach, newReach), elbow);
+            t = t - newReach * Dot(t, newReach);
+            if (Unit(&t)) {
+                float a = std::atan2(Dot(Cross(t, want), newReach), Dot(t, want));
+                if (std::fabs(a) > 150 * kRad && way != 0 && a * way < 0) a += way > 0 ? 2 * kPi : -2 * kPi;
+                const float most = speed * std::max(dt, 0.0f);
+                const float step = std::clamp(a, -most, most);
+                way = a > 0 ? 1.0f : a < 0 ? -1.0f : 0.0f;
+                e = Rot(AxisAngle(newReach, step), t);
+            }
+        }
+        have = true;
+        reach = newReach;
+        elbow = e;
+        return e;
+    }
+};
+
+// ---- The chest under the head --------------------------------------------------------------------------------------------
+
+// The head's yaw in the view base's frame, radians (positive to the right), from its right axis: it holds when
+// the player looks straight down at the chest, where the forward direction has none. After Genkō's
+// src/game/NativeSpine.h GazeHeading. False when the head lies on its side.
+inline bool HeadYaw(const stereo::Pose& ref, const stereo::Pose& head, float* out) {
+    const Quat rel = camwrite::FromXr(QMul(QConj(camwrite::XrYawOnly(ref.q)), head.q));
+    const V3 r = Rot(rel, V3{1, 0, 0});
+    if (!(r.x * r.x + r.z * r.z > 0.04f)) return false;
+    *out = std::atan2(-r.z, r.x);
+    return true;
+}
+
+struct TorsoLimits {
+    float limit = 100 * kRad;   // the chest's most turn from the body's front (180 deg: all the way round)
+    float smooth = 0.15f;       // seconds for 63 % of the way
+    float slack = 20 * kRad;    // the head turns this far before the chest goes along at once
+};
+inline constexpr float kTorsoSettle = 1.5f;         // seconds: inside the slack the chest comes under the head this slowly
+inline constexpr float kTorsoSpeed = 240 * kRad;    // the chest's fastest turn against the VIEW
+inline constexpr float kTorsoSide = 30 * kRad;      // past straight behind by this before the chest changes sides
+
+// The chest's turn against the legs. Everything is kept in the VIEW's frame, where the player is: when the
+// game turns the body under the view the chest stays where it is, and only its turn against the legs changes.
+// Past the limit the chest stops there and the rest of the angle is the arms' (they reach for the hands, which
+// stay in the view). Genkō's chest eases back to the front when the gaze passes behind (NativeSpine.h
+// TwistGoal); this one stays on its side until the view is 30 degrees past straight behind, because an AC
+// stands still with its legs the other way for as long as the player only looks and aims.
+struct TorsoFollow {
+    bool have = false;
+    float follow = 0;   // the yaw the shoulders want, in the view base's frame
+    float twist = 0;    // the chest against the body's front
+    float front = 0;    // the body's front in the view base's frame, last frame
+    float want = 0;     // the turn asked for, before the limit (for the log)
+    void Reset() { *this = TorsoFollow{}; }
+    float Step(float headYaw, float bodyFront, float dt, const TorsoLimits& l) {
+        const bool turret = l.limit >= kPi - 1e-3f;
+        if (!have) {
+            have = true;
+            follow = headYaw;
+            front = bodyFront;
+            want = WrapPi(follow - bodyFront);
+            twist = std::clamp(want, -l.limit, l.limit);
+            return twist;
+        }
+        twist -= WrapPi(bodyFront - front);
+        front = bodyFront;
+        if (std::fabs(twist) > kPi + kTorsoSide || turret) twist = WrapPi(twist);
+        const float off = WrapPi(headYaw - follow);
+        float go = off * (1.0f - std::exp(-dt / kTorsoSettle));
+        const float past = std::fabs(off) - l.slack;
+        if (past > std::fabs(go)) go = off > 0 ? past : -past;
+        follow = WrapPi(follow + go);
+        want = WrapPi(follow - bodyFront);
+        float step;
+        if (turret) {
+            step = WrapPi(want - twist);
+        } else {
+            if (twist > 0 && want < 0 && want + 2 * kPi < kPi + kTorsoSide) want += 2 * kPi;
+            else if (twist < 0 && want > 0 && want - 2 * kPi > -kPi - kTorsoSide) want -= 2 * kPi;
+            step = std::clamp(want, -l.limit, l.limit) - twist;
+        }
+        if (l.smooth > 1e-4f) step *= 1.0f - std::exp(-dt / l.smooth);
+        twist += std::clamp(step, -kTorsoSpeed * dt, kTorsoSpeed * dt);
+        return twist;
+    }
+};
+
+// ---- A fade that time drives ------------------------------------------------------------------------------------------------
+
+inline constexpr double kHoldSeconds = 0.25;   // a loss shorter than this changes nothing
+inline constexpr float kFadeSeconds = 0.25f;   // in, and out after the hold
+
+struct TimedFade {
+    float f = 0;
+    double lastGood = -1e9;
+    // `now` in seconds, `dt` since the last step. Good: toward 1. Lost for up to kHoldSeconds: as it was. Longer: toward 0.
+    float Step(bool good, double now, float dt) {
+        if (good) {
+            lastGood = now;
+            f += dt / kFadeSeconds;
+        } else if (now - lastGood > kHoldSeconds) {
+            f -= dt / kFadeSeconds;
+        }
+        f = std::clamp(f, 0.0f, 1.0f);
+        return f;
+    }
+};
 
 // ---- Smoothing (optional) --------------------------------------------------------------------------------------------
 

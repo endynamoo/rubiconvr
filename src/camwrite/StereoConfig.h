@@ -35,8 +35,10 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 //   replay           step 2: every frame's command lists run a second time at Present, unchanged
 //   eyes             step 3: the game draws the left eye, the replay the right (implies replay)
 //   patchpos off     do not move bare camera positions in the constants (only the matrices)
+//   unbound          also patch camera values no list of the right eye binds (as before 8u; to compare)
 // and the live bisect kit (docs/NATIVE-STEREO-RESEARCH.md 8p, 8q, 8s): nopatch, noprevvp, vpfrom, vp,
 // noskipshadow, snap, zeroshift, nopause, lists, skiplists; and the scan's (8t): slowscan, verifyfast.
+//   guard off        the camera guard off (docs/CAMERA-GUARD.md; on by default); `guard log` logs each frame
 inline constexpr const wchar_t* kNativeFile = L"rubiconvr_native.txt";
 
 struct StereoConfig {
@@ -72,11 +74,19 @@ struct StereoConfig {
     bool noPause = false;
     int skipFirst = -1, skipLast = -1;
     bool listTable = false;
+    // `unbound`: the right eye's values also go into places none of its lists bind (the frame's other constant
+    // buffers and the learned pages), as before 2026-12-22's second day; off: only what its lists bind.
+    bool unbound = false;
     // The scan for the right eye's constants (nstereo/EyeScan.h). `slowscan`: without the prefilter, as it was
     // before (the reference; about 30 ms a frame). `verifyfast`: every 16th frame both scans run over the same
     // bytes and their plans are compared (logged; they must be the same, bit for bit).
     bool slowScan = false;
     bool verifyFast = false;
+    // The camera guard (nstereo/CamGuard.h, docs/CAMERA-GUARD.md), on by default: a frame the constants show was
+    // drawn with the game's own camera is kept from the headset. `guard off` lets every frame through (the
+    // verdicts are still counted); `guard log` also logs each such frame.
+    bool guard = true;
+    bool guardLog = false;
     // Which view-projections the right eye patches: 0 all, 1 only those bound by lists that draw the scene
     // (a pass with the screen-sized depth target), 2 none.
     int vpMode = 0;
@@ -258,6 +268,14 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "verifyfast") {
                 c.verifyFast = true;
                 r.notes.push_back("verifyfast");
+            } else if (key == "guard") {
+                if (w.size() == 2 && (w[1] == "on" || w[1] == "off" || w[1] == "log")) {
+                    if (w[1] == "log") c.guardLog = true;
+                    else c.guard = w[1] == "on";
+                    r.notes.push_back("guard " + w[1]);
+                } else {
+                    error("guard takes on, off or log");
+                }
             } else if (key == "lists") {
                 c.listTable = true;
                 r.notes.push_back("lists");
@@ -271,6 +289,9 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                 } else {
                     error("skiplists takes one list number or a first and a last, 0..4095");
                 }
+            } else if (key == "unbound") {
+                if (OnOff(w, &c.unbound)) r.notes.push_back(std::string("unbound ") + (c.unbound ? "on" : "off"));
+                else error("unbound takes on or off");
             } else if (key == "snap") {
                 c.snap = true;
                 r.notes.push_back("snap");

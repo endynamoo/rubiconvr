@@ -599,6 +599,22 @@ using PFN_CopyRanges = void(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, const D3D12
                                                 D3D12_DESCRIPTOR_HEAP_TYPE);
 Hook<PFN_CreateHeap> g_hCreateHeap;
 Hook<PFN_CopyRanges> g_hCopyRanges;
+using PFN_CreateRootSignature = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, const void*, SIZE_T, REFIID, void**);
+Hook<PFN_CreateRootSignature> g_hCreateRootSignature;
+
+// Native stereo: which descriptors of each root table are constant buffers (render/NsReplay.h).
+HRESULT STDMETHODCALLTYPE HkCreateRootSignature(ID3D12Device* self, UINT nodes, const void* blob, SIZE_T bytes, REFIID riid,
+                                                void** out) {
+    const HRESULT hr = Orig(g_hCreateRootSignature)(self, nodes, blob, bytes, riid, out);
+    if (SUCCEEDED(hr) && out && *out) {
+        ID3D12RootSignature* rs = nullptr;
+        if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&rs))) && rs) {
+            nsreplay::OnRootSignature(rs, blob, bytes);
+            rs->Release();
+        }
+    }
+    return hr;
+}
 
 // Native stereo: shader-visible heaps, and descriptor copies range by range (render/NsReplay.h).
 HRESULT STDMETHODCALLTYPE HkCreateHeap(ID3D12Device* self, const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID riid,
@@ -1342,6 +1358,8 @@ void InstallDeviceHooks(ID3D12Device* device, const char* when) {
             Install(g_hCreateUav, vt[s.deviceCreateUnorderedAccessView], reinterpret_cast<void*>(&HkCreateUav),
                     "Device::CreateUnorderedAccessView");
         }
+        Install(g_hCreateRootSignature, vt[s.deviceCreateRootSignature], reinterpret_cast<void*>(&HkCreateRootSignature),
+                "Device::CreateRootSignature");
         ID3D12Fence* fence = nullptr;
         if (SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))) && fence) {
             void** fv = *reinterpret_cast<void***>(fence);

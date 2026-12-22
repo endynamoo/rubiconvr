@@ -19,6 +19,7 @@
 #include <safetyhook.hpp>
 
 #include "body/DrawHide.h"
+#include "body/HeadXf.h"
 #include "common/Log.h"
 #include "body/Vrik.h"
 #include "render/CamWrite.h"
@@ -162,6 +163,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     rendersize::OnPresent();  // the render size's 30 s summary (off: returns)
     drawhide::OnPresent();    // the head's draws: the next frame's looks (one store)
     palette::OnPresent();     // the AC's bone palettes: the frame ends, before its lists run again (off: returns)
+    headxf::OnPresent();      // the head's transform from the draws (off: one load)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");
     const bool screen = framecopy::Wanted();
@@ -188,7 +190,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
         // then holds the right eye's picture) and copies that.
         const bool nativeEyes = native && nsreplay::OnPresent(buffer, queue);
-        if (screen) framecopy::Submit(buffer, queue);
+        if (screen) framecopy::Submit(buffer, queue, nativeEyes ? nsreplay::GuardFrame() : 0);
         // The eye this image was drawn for, from the camera write's own record (xr/AerTag.h).
         if (eyes && !nativeEyes) stereo::gameeyes::Submit(buffer, queue, camwrite::TagCurrentPresent());
         buffer->Release();

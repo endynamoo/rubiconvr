@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "body/AcEyes.h"
+#include "body/HeadXf.h"
 #include "common/Log.h"
 #include "render/CamWrite.h"
 #include "render/ListMirror.h"
@@ -45,6 +46,7 @@ std::atomic<bool> g_active{false};  // a draw word in the file AND the AC eyes' 
 std::atomic<bool> g_learn{false}, g_draws{false}, g_hideShadows{false}, g_steady{false};
 std::atomic<float> g_radius{kDefaultRadius};
 std::atomic<uint32_t> g_epoch{1};   // raised when the lists' kept state must be dropped
+std::atomic<bool> g_listening{false};  // the detours kept the lists' state in the last event
 std::atomic<int> g_frameCredit{0};  // looks left this frame (OnPresent refills it)
 // The file's `key` (first kMostForced) and `keep` (the rest) lists.
 std::atomic<uint64_t> g_listIb[kMostForced * 2];
@@ -66,6 +68,7 @@ struct ListState {
     uint64_t table[kRoots] = {};
     Pass pass = Pass::Unknown;
     uint32_t drawNo = 0;
+    uint32_t xfNo = 0;  // the head transform's own draw counter
     uint32_t epoch = 0;
 };
 
@@ -166,6 +169,52 @@ void LookNow(const ListState* s, int at) {
     if (Counts(look)) g_keys.Count(at, IsHit(look, radius));
 }
 
+// ---- The head's transform from the draws (body/HeadXf.h, docs/HEAD-TRANSFORM.md) ---------------------------------
+// Only while its probe is on or the head file says `source draw`: a few draws a frame in the view's passes are
+// looked at for rigid matrices near the head candidates; what is found goes to its tracker. Never skips a draw.
+
+void XfBlock(uint64_t va, uint32_t limit, int source, const headxf::Refs& refs, const P3* cameras, size_t nCameras,
+             headxf::Hit* hits, size_t most, size_t* n) {
+    uint8_t* cpu = nullptr;
+    size_t avail = 0;
+    if (!va || !nsprobe::UploadCpu(va, &cpu, &avail) || !cpu) return;
+    size_t bytes = avail < limit ? avail : limit;
+    if (bytes > headxf::kReadBytes) bytes = headxf::kReadBytes;
+    bytes &= ~static_cast<size_t>(15);
+    if (bytes < 48) return;
+    alignas(16) float buf[headxf::kReadBytes / 4];
+    if (!StreamRead(buf, cpu, bytes)) return;
+    headxf::ScanBlock(buf, bytes / 4, source, refs, cameras, nCameras, [&](const headxf::Hit& h) {
+        if (*n < most) hits[(*n)++] = h;
+    });
+}
+
+void XfDraw(ListState* s, uint32_t count, uint32_t first) {
+    if (s->pass != Pass::View || !s->ib) return;
+    const uint64_t key = KeyId(s->ib, count, first);
+    if (!headxf::WantsLook(headxf::Tracked(key), ++s->xfNo, headxf::Frame()) || !headxf::TakeLook()) return;
+    headxf::Refs refs;
+    if (!headxf::DrawRefs(&refs)) return;
+    camwrite::CameraCandidate cand[kMostCameras];
+    P3 cameras[kMostCameras];
+    const size_t nCameras = camwrite::CameraCandidates(cand, kMostCameras);
+    for (size_t i = 0; i < nCameras; ++i) cameras[i] = {cand[i].world[12], cand[i].world[13], cand[i].world[14]};
+    constexpr size_t kMostHits = 24;
+    headxf::Hit hits[kMostHits];
+    size_t n = 0;
+    for (int root = 0; root < kRoots; ++root) {
+        if (s->cbv[root]) XfBlock(s->cbv[root], headxf::kReadBytes, SourceOfRoot(root), refs, cameras, nCameras, hits, kMostHits, &n);
+        if (!s->table[root]) continue;
+        for (int k = 0; k < kTableCbvs; ++k) {
+            uint64_t va = 0;
+            uint32_t size = 0;
+            if (nsreplay::TableCbv(s->table[root], static_cast<unsigned>(k), &va, &size))
+                XfBlock(va, size, SourceOfTable(root, k), refs, cameras, nCameras, hits, kMostHits, &n);
+        }
+    }
+    headxf::PushDraws(s->ib, count, first, hits, n);
+}
+
 // ---- The detours' side ------------------------------------------------------------------------------------------
 
 bool OnDraw(ListState* s, uint32_t count, uint32_t first, uint32_t instances) {
@@ -210,7 +259,15 @@ bool OnDraw(ListState* s, uint32_t count, uint32_t first, uint32_t instances) {
 }
 
 bool OnEvent(void* list, int kind, uint64_t a, uint64_t b, uint64_t c) {
-    if (!g_active.load(std::memory_order_relaxed)) return false;
+    const bool hide = g_active.load(std::memory_order_relaxed), xf = headxf::WantDraws();
+    if (!hide && !xf) {
+        if (g_listening.load(std::memory_order_relaxed)) g_listening.store(false, std::memory_order_relaxed);
+        return false;
+    }
+    // Listening again after a pause (the head transform's looks come and go on their own): what the lists
+    // bound meanwhile is unknown.
+    if (!g_listening.load(std::memory_order_relaxed) && !g_listening.exchange(true, std::memory_order_relaxed))
+        g_epoch.fetch_add(1, std::memory_order_relaxed);
     ListState* s = StateOf(list);
     const uint32_t epoch = g_epoch.load(std::memory_order_relaxed);
     if (s->epoch != epoch) {
@@ -240,7 +297,8 @@ bool OnEvent(void* list, int kind, uint64_t a, uint64_t b, uint64_t c) {
             if (a < kRoots) s->table[a] = b;
             return false;
         case listmirror::kEvDrawIndexed:
-            return OnDraw(s, static_cast<uint32_t>(a), static_cast<uint32_t>(b), static_cast<uint32_t>(c));
+            if (xf) XfDraw(s, static_cast<uint32_t>(a), static_cast<uint32_t>(b));
+            return hide && OnDraw(s, static_cast<uint32_t>(a), static_cast<uint32_t>(b), static_cast<uint32_t>(c));
         case listmirror::kEvDrawOther:
             if (g_learn.load(std::memory_order_relaxed)) g_otherDraws.fetch_add(1, std::memory_order_relaxed);
             return false;

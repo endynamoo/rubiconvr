@@ -283,11 +283,19 @@ rv_selftest(stereo_config_selftest)
 # Native stereo steps 2 and 3 (docs/NATIVE-STEREO-RESEARCH.md 8g): armed only by rubiconvr_native.txt. The
 # frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
-target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp)
+target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp src/render/RootSignatures.cpp)
 rv_selftest(nstereo_selftest)
+# Which constants the right eye's lists really read (src/nstereo/BoundPlaces.h: a table's constant buffers from its
+# root signature, the skipped places' book) and the ring reused under the scan, played through; no GPU.
+rv_selftest(bound_places_selftest SOURCES src/render/RootSignatures.cpp)
+target_compile_definitions(bound_places_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(bound_places_selftest PRIVATE d3d12)
 # The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
 # a benchmark on 1.2 MB.
 rv_selftest(ns_scan_selftest)
+# The camera guard (src/nstereo/CamGuard.h, docs/CAMERA-GUARD.md): was the frame drawn with our camera or the
+# game's own; the verdict from the scan's counts, the tolerances, the lens.
+rv_selftest(cam_guard_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 # --- AC eyes ---------------------------------------------------------------------------------
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found
@@ -331,11 +339,13 @@ rv_selftest(field_scan_selftest)
 # M3, the VRIK body, first build (docs/VRIK-V1-BUILD.md): the AC's arms follow the controllers by writing the
 # arm's bones into the AC's own pose, behind rubiconvr_vrik.txt (probe | test raise | arms on), with the counts
 # that say whether a write holds and at which hook point. Pure parts: the arm maths (body/VrikMath.h:
-# hkQsTransform, two-bone IK, the player's space to the AC's) and the switch file, the write plan and the
-# held/reverted ledger (body/VrikPlan.h).
+# hkQsTransform, two-bone IK, the player's space to the AC's), the switch file, the write plan and the
+# held/reverted ledger (body/VrikPlan.h), and the frame's one solve: the game's pose taken whole, the chest and
+# the arms, the answer put back (body/VrikFrame.h; its self-test replays run51's spinning arms).
 target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
 rv_selftest(vrik_math_selftest)
 rv_selftest(vrik_plan_selftest)
+rv_selftest(vrik_frame_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
@@ -394,6 +404,11 @@ rv_selftest(palette_selftest)
 rv_selftest(palette_live_selftest SOURCES src/render/Palette.cpp)
 target_compile_definitions(palette_live_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(palette_live_selftest PRIVATE winmm)
+# The head's true transform (src/body/HeadXf.h, docs/HEAD-TRANSFORM.md): the head file's `source rest|pose|draw`,
+# the moving pose read in sync on the character's own matrix, the drawn head from the draws' constants, and the
+# probe behind rubiconvr_head_xf.txt. Pure parts: the sources, hkaPose's stale bones, the scan, the tracker.
+target_sources(rubiconvr PRIVATE src/body/HeadXf.cpp)
+rv_selftest(head_xf_selftest)
 # --- end Head hide --------------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless

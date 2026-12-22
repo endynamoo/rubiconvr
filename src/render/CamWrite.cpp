@@ -7,7 +7,8 @@
 //   watcher (our thread), and from Present / ExecuteCommandLists when the timing asks for a write there.
 // - g_frameLock guards the frame's timeline and the second's stats; held for a few stores.
 // - The "is ours there?" checks at ExecuteCommandLists read a lock-free copy of what we wrote (SeqBox).
-// - Everything is logged from the watcher thread; the game's threads never format or write the log.
+// - Everything is logged from the keeper's thread (ours, beside the watcher, which only polls); the game's
+//   threads never format or write the log.
 #include "render/CamWrite.h"
 
 #include <windows.h>
@@ -209,6 +210,7 @@ float g_refYaw = 0;               // g_camLock
 std::atomic<bool> g_recenter{false};
 std::atomic<uint32_t> g_facingBits{0};
 std::atomic<bool> g_haveFacing{false};
+std::atomic<float> g_acEyeForward{0};  // --- VRIK: the head file's eye_forward while its anchor is the AC ---
 
 // The head turns from face-look's yaw base while it holds one (never from the rig it writes: no loop),
 // else from `p`'s own; the yaw used is published for face-look's engage (no jump in the view).
@@ -233,11 +235,13 @@ SRWLOCK g_candLock = SRWLOCK_INIT;
 CameraCandidate g_cand[kCandidates];
 size_t g_candNext = 0, g_candCount = 0;
 
-void AddCandidate(const CamMatrix& m, uint8_t source) {
+void AddCandidate(const CamMatrix& m, uint8_t source, size_t slot) {
+    const uint8_t bit = static_cast<uint8_t>(1u << (slot & 7));
     AcquireSRWLockExclusive(&g_candLock);
-    for (size_t i = 0; i < g_candCount; ++i) {  // the same value again: not a new candidate
-        const CameraCandidate& c = g_cand[(g_candNext + kCandidates - 1 - i) % kCandidates];
-        if (c.source == source && std::memcmp(c.world, m.f, sizeof(c.world)) == 0) {
+    for (size_t i = 0; i < g_candCount; ++i) {  // the same value again: not a new candidate (its slot is noted)
+        CameraCandidate& c = g_cand[(g_candNext + kCandidates - 1 - i) % kCandidates];
+        if ((c.source != 0) == (source != 0) && std::memcmp(c.world, m.f, sizeof(c.world)) == 0) {
+            c.slots |= bit;
             ReleaseSRWLockExclusive(&g_candLock);
             return;
         }
@@ -246,6 +250,7 @@ void AddCandidate(const CamMatrix& m, uint8_t source) {
     CameraCandidate& c = g_cand[g_candNext];
     std::memcpy(c.world, m.f, sizeof(c.world));
     c.source = source;
+    c.slots = bit;
     g_candNext = (g_candNext + 1) % kCandidates;
     if (g_candCount < kCandidates) ++g_candCount;
     ReleaseSRWLockExclusive(&g_candLock);
@@ -293,6 +298,7 @@ void UpdateAcEyes(const Settings& s) {
     }
     const char* why = "";
     const uint64_t now = GetTickCount64();
+    acEyes::SetSource(s.headCfg.headSource);  // the head file's `source` word (two atomic stores)
     if (acEyes::Latest(&g_ac, s.headCfg.bone.c_str(), &why)) {  // writes g_ac only when it succeeds
         g_haveAc = true;
         g_acLastGood = now;
@@ -935,11 +941,17 @@ void ApplyLocked(Source src) {
     bool wroteEye = false, keptGame = false;
     bool published = false;
     CamMatrix eyeWorld;  // the first camera written for the eye this pass (the native record's)
+    CamMatrix eyeGame;   // ... the game's own value it replaced, and the game's FOV there (the camera guard's)
+    float eyeGameFov = 0;
     bool haveEyeWorld = false;
-    bool acKicked = false;  // AC eyes: the anchor thread asked once per game write
     bool acGated = false;   // AC eyes: the gate decided once per pass
-    bool faceKicked = false;  // Face-look: its thread woken once per pass with a game write
     TracePass trPass;         // Cam trace: this pass's wait for the anchor
+    // Between seeing the game's value in a camera and ours landing in it there is only what the write needs.
+    // The renderer reads the camera on its own clock, and a read inside that gap draws a whole frame from the
+    // game's camera (runs 45-49: the rate follows the gap's length, about gap x game writes a second). So the
+    // bookkeeping (the timing log, the candidates, the pacer) and the wake-ups of the other threads (three
+    // SetEvent calls) wait until every camera of this pass is written: `gameSeen`, `ourDone`.
+    int64_t gameSeen[kCameraCount] = {}, ourDone[kCameraCount] = {};
     UpdateAcEyes(s);        // AC eyes: the newest published anchor (a copy, no game memory)
     for (size_t c = 0; c < kCameraCount; ++c) {
         CamState& st = g_cams[c];
@@ -962,23 +974,8 @@ void ApplyLocked(Source src) {
             st.haveSeen = true;
             st.base = cur;
             st.haveBase = true;
-            NoteGameWrite(seenAt);
-            if (s.stereo && s.st.eyes) AddCandidate(cur, static_cast<uint8_t>(1 + c));
-            g_pacer.OnGameWrite(Ms(seenAt));
-            if (!acKicked && s.head && s.headCfg.anchorAc) {  // --- AC eyes: read the frame's anchor ---
-                // No wait here (runs 47-48: waiting up to 1 ms for a fresh read left the game's own third-person
-                // camera in place, and whole frames were drawn from it, 4 a second). The anchor is stepped ahead
-                // by the AC's velocity instead (UpdateAcEyes).
-                acEyes::Kick();
-                if (camtrace::On()) trPass.kicked = true;  // --- Cam trace ---
-                acKicked = true;
-            }
-            if (!faceKicked) {  // --- Face-look: the rig's update for this frame has run ---
-                facelook::Kick(g_presentSeq.load(std::memory_order_relaxed));
-                vrik::Kick(g_presentSeq.load(std::memory_order_relaxed));  // --- VRIK: its `camera` hook point ---
-                palette::Kick();  // --- Bone palettes: the pose this frame is drawn from (off: returns at once) ---
-                faceKicked = true;
-            }
+            gameSeen[c] = seenAt;  // noted after the cameras are written (below the loop)
+            if (s.head && s.headCfg.anchorAc && camtrace::On()) trPass.kicked = true;  // --- Cam trace ---
             // --- AC eyes: the gate, from one camera only (cam1, the game's; another when it is not live):
             // 22d8e1f decided per camera and flipped between them every few ms ---
             if (!acGated && s.head && s.headCfg.anchorAc && (c == 1 || !r.ok[1])) {
@@ -1017,9 +1014,7 @@ void ApplyLocked(Source src) {
                 bool landed = true;
                 if (!SameBits(target, cur)) {
                     if (WriteMatrix(st.ptr, target)) {
-                        if (s.stereo && s.st.eyes) AddCandidate(target, 0);
-                        const int64_t done = Qpc();
-                        NoteOurWrite(done, src, seenAt ? Ms(done - seenAt) * 1000.0 : -1.0);
+                        ourDone[c] = Qpc();  // noted after the cameras are written (below the loop)
                     } else {
                         landed = false;
                         keptGame = keptGame || s.stereo;
@@ -1039,6 +1034,8 @@ void ApplyLocked(Source src) {
                         st.lensMask = sp.lensMask;
                         if (!haveEyeWorld) {
                             eyeWorld = target;
+                            eyeGame = st.base;
+                            eyeGameFov = st.fovBaseOk ? st.fovBase.v[0] : g_acGameFov;
                             haveEyeWorld = true;
                         }
                     }
@@ -1094,11 +1091,28 @@ void ApplyLocked(Source src) {
         st.fovSeenOk = true;
     }
     if (published) Publish();
+    // What waited for the writes: each game write and each of ours for the timing log, the native scan's
+    // candidates and the pacer; last of all (below) the other threads' wake-ups, once per pass with a game write.
+    bool anyGame = false;
+    const bool candidates = s.stereo && s.st.eyes;
+    for (size_t c = 0; c < kCameraCount; ++c) {
+        if (!gameSeen[c]) continue;
+        anyGame = true;
+        NoteGameWrite(gameSeen[c]);
+        if (candidates) AddCandidate(g_cams[c].base, static_cast<uint8_t>(1 + c), c);
+        g_pacer.OnGameWrite(Ms(gameSeen[c]));
+    }
+    for (size_t c = 0; c < kCameraCount; ++c) {
+        if (!ourDone[c]) continue;
+        if (candidates) AddCandidate(g_cams[c].written, 0, c);
+        NoteOurWrite(ourDone[c], src, gameSeen[c] ? Ms(ourDone[c] - gameSeen[c]) * 1000.0 : -1.0);
+    }
     if (s.stereo && (wroteEye || keptGame)) {
         stereoReady();  // sp.frame is set either way
         AcquireSRWLockExclusive(&g_logLock);
         if (wroteEye) g_log.Note(sp.frame, sp.eye, sp.view, sp.headFrame);
-        if (wroteEye && sp.native && haveEyeWorld) g_log.NoteNative(sp.frame, sp.other, eyeWorld.f, sp.shift);
+        if (wroteEye && sp.native && haveEyeWorld)
+            g_log.NoteNative(sp.frame, sp.other, eyeWorld.f, sp.shift, eyeGame.f, eyeGameFov);
         if (keptGame) g_log.NoteGameKept(sp.frame);
         ReleaseSRWLockExclusive(&g_logLock);
         if (sp.frame != g_lastNotedFrame) {
@@ -1106,6 +1120,15 @@ void ApplyLocked(Source src) {
             if (keptGame) ++g_keptFrames;
             else ++g_eyeFrames[sp.eye == stereo::aer::kRight ? 1 : 0];
         }
+    }
+    if (anyGame) {
+        // --- AC eyes: read the next frame's anchor. No wait (runs 47-48: waiting up to 1 ms for a fresh read
+        // left the game's own third-person camera in place, and whole frames were drawn from it, 4 a second).
+        // The anchor is stepped ahead by the AC's velocity instead (UpdateAcEyes). ---
+        if (s.head && s.headCfg.anchorAc) acEyes::Kick();
+        facelook::Kick(g_presentSeq.load(std::memory_order_relaxed));  // --- Face-look: the rig's update has run ---
+        vrik::Kick(g_presentSeq.load(std::memory_order_relaxed));      // --- VRIK: its `camera` hook point ---
+        palette::Kick(g_presentSeq.load(std::memory_order_relaxed));   // --- Bone palettes: the pose this frame is drawn from ---
     }
 }
 
@@ -1373,6 +1396,7 @@ void CheckFiles(bool first) {
             RestoreLocked();
         }
         g_settings = next;
+        g_acEyeForward.store(next.head && next.headCfg.anchorAc ? next.headCfg.eyeForward : 0.0f, std::memory_order_relaxed);
         if (headChanged) g_haveRef = false;
         g_pacer = WritePacer{};
         g_lastNotedFrame = 0;
@@ -1521,20 +1545,24 @@ void LogSecond(double seconds, double cpuPercent, uint64_t polls) {
     }
 }
 
-uint64_t ThreadCpu100ns() {
+uint64_t ThreadCpu100ns(HANDLE thread) {
     FILETIME c, e, k, u;
-    if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0;
+    if (!thread || !GetThreadTimes(thread, &c, &e, &k, &u)) return 0;
     const uint64_t kk = (static_cast<uint64_t>(k.dwHighDateTime) << 32) | k.dwLowDateTime;
     const uint64_t uu = (static_cast<uint64_t>(u.dwHighDateTime) << 32) | u.dwLowDateTime;
     return kk + uu;
 }
 
-DWORD WINAPI Watcher(void*) {
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);  // run39: preempted, it let the game's camera through
-    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
-                                          TIMER_ALL_ACCESS);
-    Log("cam: the watcher thread runs (priority highest; %s timer for its sleeps)", timer ? "a high-resolution" : "no high-resolution");
-    uint64_t lastFiles = 0, lastSecond = GetTickCount64(), cpuAt = ThreadCpu100ns(), polls = 0;
+// The watcher only polls. Everything else it once did between polls (re-reading the switch files every 250 ms:
+// four file opens; the state's log lines; the once-a-second lines) is on the keeper's thread: while the watcher
+// did those it did not look at the cameras for 0.1 to 0.3 ms, and a game write in that time stayed the game's
+// for as long (the camera guard's frames: docs/CAMERA-GUARD.md).
+HANDLE g_watcherThread = nullptr;
+std::atomic<uint64_t> g_polls{0};  // the watcher's passes since it started (one writer)
+
+DWORD WINAPI Keeper(void*) {
+    uint64_t lastFiles = 0, lastSecond = GetTickCount64(), cpuAt = ThreadCpu100ns(g_watcherThread);
+    uint64_t pollsAt = g_polls.load(std::memory_order_relaxed);
     int lastStatus = kStatusOk;
     bool lastNoHead = false;
     uint64_t lastFaults = 0;
@@ -1542,6 +1570,7 @@ DWORD WINAPI Watcher(void*) {
     uint64_t lastAcLog = 0;
     uint32_t lastHeadRecentres = 0;  // Room scale
     for (;;) {
+        Sleep(5);
         const uint64_t tick = GetTickCount64();
         if (tick - lastFiles >= 250) {
             lastFiles = tick;
@@ -1599,28 +1628,47 @@ DWORD WINAPI Watcher(void*) {
             lastFaults = faults;
         }
         if (!g_active.load(std::memory_order_acquire)) {
-            Sleep(50);
-            lastSecond = GetTickCount64();
-            cpuAt = ThreadCpu100ns();
-            polls = 0;
+            lastSecond = tick;
+            cpuAt = ThreadCpu100ns(g_watcherThread);
+            pollsAt = g_polls.load(std::memory_order_relaxed);
             continue;
         }
         if (tick - lastSecond >= 1000) {
-            const uint64_t cpu = ThreadCpu100ns();
+            const uint64_t cpu = ThreadCpu100ns(g_watcherThread);
+            const uint64_t polls = g_polls.load(std::memory_order_relaxed);
             const double wallMs = static_cast<double>(tick - lastSecond);
-            LogSecond(wallMs / 1000.0, static_cast<double>(cpu - cpuAt) / 100.0 / wallMs, polls);
+            LogSecond(wallMs / 1000.0, static_cast<double>(cpu - cpuAt) / 100.0 / wallMs, polls - pollsAt);
             lastSecond = tick;
             cpuAt = cpu;
-            polls = 0;
+            pollsAt = polls;
+        }
+    }
+}
+
+DWORD WINAPI Watcher(void*) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);  // run39: preempted, it let the game's camera through
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
+                                          TIMER_ALL_ACCESS);
+    Log("cam: the watcher thread runs (priority highest; %s timer for its sleeps; it only polls: the files and the log "
+        "are on a thread of their own)",
+        timer ? "a high-resolution" : "no high-resolution");
+    uint64_t polls = 0;
+    for (;;) {
+        if (!g_active.load(std::memory_order_acquire)) {
+            Sleep(50);
+            continue;
         }
         // Poll: notices the game's writes always (the timing log), writes only with "timing thread".
         double sleepMs = 0;
+        bool mayYield = false;
         {
             CamLock lock;
             ApplyLocked(kFromThread);
-            sleepMs = g_pacer.SleepMs(Ms(Qpc()), g_settings.cfg.windowMs);
+            const double now = Ms(Qpc());
+            sleepMs = g_pacer.SleepMs(now, g_settings.cfg.windowMs);
+            mayYield = MayYield(g_pacer.lastMs < 0 ? -1.0 : now - g_pacer.lastMs);
         }
-        ++polls;
+        g_polls.store(++polls, std::memory_order_relaxed);
         if (sleepMs >= 0.5 && timer) {
             LARGE_INTEGER due;
             due.QuadPart = -static_cast<LONGLONG>(sleepMs * 10000.0);
@@ -1628,12 +1676,14 @@ DWORD WINAPI Watcher(void*) {
         } else if (sleepMs >= 1.0) {
             Sleep(1);
         } else {
-            // Spin; hand the core away only once in 4096 polls (run39, 2026-12-22, the owner: "like the camera
-            // is going back to default and then our mod rehooks it"): with native stereo's load, a SwitchToThread
-            // every poll gave the core away for whole time slices (polls fell from ~900k to ~200k a second),
-            // and the render thread could take the game's camera before ours replaced it.
+            // Spin; hand the core away only now and then (run39, 2026-12-22, the owner: "like the camera is going
+            // back to default and then our mod rehooks it": with native stereo's load, a SwitchToThread every poll
+            // gave the core away for whole time slices, and the render thread could take the game's camera before
+            // ours replaced it). And only where a game write is least likely (camwrite/CamTiming.h MayYield): in
+            // the 1 to 3 ms after this frame's cameras were written, or when the game writes none. Anywhere else
+            // a time slice given away is a time the game's camera can sit in the slot.
             for (int i = 0; i < 32; ++i) YieldProcessor();
-            if ((polls & 4095) == 0) SwitchToThread();
+            if ((polls & 1023) == 0 && mayYield) SwitchToThread();
         }
     }
 }
@@ -1679,7 +1729,8 @@ void Start(bool vrScreen) {
         presenthook::Install();
     }
     if (ID3D12CommandQueue* q = presenthook::Queue()) InstallEclHook(q);
-    if (HANDLE t = CreateThread(nullptr, 0, Watcher, nullptr, 0, nullptr)) CloseHandle(t);
+    g_watcherThread = CreateThread(nullptr, 0, Watcher, nullptr, 0, nullptr);  // kept: the keeper reads its CPU time
+    if (HANDLE t = CreateThread(nullptr, 0, Keeper, nullptr, 0, nullptr)) CloseHandle(t);
 }
 
 void OnSwapchain(ID3D12CommandQueue* queue) {
@@ -1746,6 +1797,8 @@ bool LastFacingYaw(float* out) {
     std::memcpy(out, &bits, 4);
     return true;
 }
+
+float AcEyeForward() { return g_acEyeForward.load(std::memory_order_relaxed); }
 
 bool AcEyesOn() {
     return g_enabled.load(std::memory_order_relaxed) && g_active.load(std::memory_order_acquire) &&

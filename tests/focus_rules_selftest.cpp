@@ -15,6 +15,12 @@ void Check(bool ok, const char* what) {
 }  // namespace
 
 int main() {
+    // The desktop mouse never steers the game in the headset (run53: four camera turns at a tab-out).
+    Check(HoldMouse(true, false, false) && HoldMouse(true, true, false), "mouse: held in the headset, whoever has the desktop");
+    Check(!HoldMouse(true, false, true) && HoldMouse(true, true, true), "mouse: the word `mouse` frees it only with the game in front");
+    Check(!HoldMouse(false, false, false) && !HoldMouse(false, true, false), "mouse: the game's own outside the headset");
+    Check(!Parse("on").config.mouse && Parse("on mouse").config.mouse && Parse("on mouse").errors.empty(), "mouse: the word is read");
+
     // ---- The switch: on unless it says off.
     {
         const ParseResult none = Parse("");

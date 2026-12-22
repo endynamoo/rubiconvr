@@ -208,6 +208,86 @@ inline bool BoneInFrame(const std::vector<Xf>& bones, const std::vector<int16_t>
     return false;
 }
 
+// ---- hkaPose: the model pose is filled lazily (docs/HEAD-TRANSFORM.md 2) ------------------------------------
+//
+// Havok's hkaPose keeps a skeleton pointer, the local pose, the model pose and one flag word per bone, each an
+// hkArray 0x10 apart (the game's instance: local at +0x68, model at +0x78 of its owner, run32). A bone whose
+// model transform has not been recomputed since its local one changed carries F_BONE_MODEL_DIRTY, and its
+// entry in the model array is then an OLD value (Havok's public hkaPose.h: F_BONE_LOCAL_DIRTY = 1,
+// F_BONE_MODEL_DIRTY = 2). Read from outside, the model array alone can therefore jump between this frame's
+// and an older frame's head.
+inline constexpr uint32_t kBoneLocalDirty = 1, kBoneModelDirty = 2;
+inline constexpr uint32_t kPoseLocalBefore = 0x10;  // the local array's hkArray, before the model array's
+inline constexpr uint32_t kPoseFlagsAfter = 0x10;   // the flags' hkArray, after it
+
+// Whether `flags` can be hkaPose bone flags: every word a small set of bits.
+inline bool PlausibleBoneFlags(const std::vector<uint32_t>& flags) {
+    for (uint32_t f : flags)
+        if (f > 0x1F) return false;
+    return !flags.empty();
+}
+
+// Bone `i` in model space as Havok itself would give it: the model array's entry when it is in sync, else the
+// nearest ancestor that is in sync with the local transforms composed down from it (the root: the locals
+// alone). `composed`: how many local transforms were composed (0: the model array's own entry). False on a
+// bad index, a loop, or arrays of different sizes.
+inline bool PoseBoneModel(const std::vector<Xf>& local, const std::vector<Xf>& model, const std::vector<uint32_t>& flags,
+                          const std::vector<int16_t>& parents, int i, Xf* out, int* composed = nullptr) {
+    const int n = static_cast<int>(std::min({local.size(), model.size(), flags.size(), parents.size()}));
+    if (i < 0 || i >= n) return false;
+    int steps = 0;
+    Xf x;
+    bool have = false;
+    // Up the chain: the locals of the dirty bones, bone first.
+    int at = i;
+    for (int guard = 0; at >= 0; ++guard) {
+        if (at >= n || guard > n) return false;
+        if (!(flags[at] & kBoneModelDirty)) break;
+        x = have ? Compose(x, local[at]) : local[at];
+        have = true;
+        ++steps;
+        at = parents[at];
+    }
+    if (at >= 0) x = have ? Compose(x, model[at]) : model[at];
+    if (composed) *composed = steps;
+    *out = x;
+    return true;
+}
+
+// ---- The character's own matrix (docs/HEAD-TRANSFORM.md 3) ---------------------------------------------------
+
+// A position and a unit quaternion (x, y, z, w) as a transform: the character's world matrix from its
+// physics module (body/CamRig.h: +0x60 and +0x50), the frame the model-space pose is in.
+// The quaternion is made unit first (the game's is within 2 %: 2 % of a head 9 m up is 18 cm).
+inline Xf PlaceXf(V3 pos, const float q[4]) {
+    const float n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    const float k = n > 1e-6f && std::isfinite(n) ? 1.0f / n : 0.0f;
+    if (k == 0.0f) return FromQs({pos, Quat{0, 0, 0, 1}, V3{1, 1, 1}});
+    return FromQs({pos, Quat{q[0] * k, q[1] * k, q[2] * k, q[3] * k}, V3{1, 1, 1}});
+}
+
+// A world vector in a rigid transform's own axes.
+inline V3 ToLocalDir(const Xf& x, V3 v) { return {camwrite::Dot(v, x.r0), camwrite::Dot(v, x.r1), camwrite::Dot(v, x.r2)}; }
+// The inverse of a rigid transform (unit, orthogonal axes).
+inline Xf InvRigid(const Xf& x) {
+    Xf out;
+    out.r0 = {x.r0.x, x.r1.x, x.r2.x};
+    out.r1 = {x.r0.y, x.r1.y, x.r2.y};
+    out.r2 = {x.r0.z, x.r1.z, x.r2.z};
+    out.t = ToLocalDir(x, x.t) * -1.0f;
+    return out;
+}
+// `child` (a world transform) in `parent`'s frame: Compose(RelTo(child, parent), parent) == child.
+inline Xf RelTo(const Xf& child, const Xf& parent) { return Compose(child, InvRigid(parent)); }
+
+// Unit, orthogonal axes to `eps` (a scale or a shear fails).
+inline bool IsRigid(const Xf& x, float eps = 0.05f) {
+    for (V3 r : {x.r0, x.r1, x.r2})
+        if (!Finite(r) || std::fabs(camwrite::Len(r) - 1) > eps) return false;
+    return std::fabs(camwrite::Dot(x.r0, x.r1)) <= eps && std::fabs(camwrite::Dot(x.r0, x.r2)) <= eps &&
+           std::fabs(camwrite::Dot(x.r1, x.r2)) <= eps && Finite(x.t);
+}
+
 // ---- World or model space, by the camera --------------------------------------------------------------
 
 enum class Frame : uint8_t { Unknown, Model, World };

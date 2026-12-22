@@ -1,7 +1,7 @@
 #pragma once
 
-// M3, the VRIK body, first build (docs/VRIK-V1-BUILD.md; the research: docs/VRIK-BODIES.md): the AC's arms
-// follow the player's motion controllers, by writing the arm's bones into the AC's own pose (the hkaPose the
+// M3, the VRIK body (docs/VRIK-V1-BUILD.md; the research: docs/VRIK-BODIES.md): the AC's arms follow the
+// player's motion controllers and its chest comes under the player's head, by writing the arm's bones into the AC's own pose (the hkaPose the
 // AC eyes found: its local array and its model array), so the equipped arm parts and weapons move by
 // themselves. Whether such a write shows on screen, and where in the frame it must land, is the open
 // question; this module is built to answer it live:
@@ -10,7 +10,7 @@
 // or none of its three words: nothing at all.
 //   probe        read-only: the arm chains, the pose's arrays, when the game writes them, once a second
 //   test raise   one fixed pose on one arm bone each frame, at the chosen hook point, with held/reverted counts
-//   arms on      two-bone IK for both arms toward the controllers
+//   arms on      two-bone IK for both arms toward the controllers, the chest turned under the head
 //
 // Every access goes through the game bridge (guarded reads; writes only into the pose's heap arrays, each
 // re-found from the player by its path and re-checked just before the write: the player's vtable, the
@@ -20,6 +20,8 @@
 // rubiconvr.log.
 
 #include <cstdint>
+
+#include "body/VrikSolution.h"
 
 namespace rv::vrik {
 
@@ -33,5 +35,12 @@ void Kick(uint64_t frame);
 void OnPresent();
 // GXRenderThread's first ExecuteCommandLists of the frame (from the camera write's frame clock).
 void OnRenderFirstList();
+
+// The newest answer: every bone of the AC's skeleton in model space with the player's chest and arms in it,
+// the pose it was solved from, the frame's number and which bones moved (body/VrikSolution.h). Any thread,
+// lock-free, about 23 KB copied. False when nothing is posed (the file's word, the gate, no hands) or the
+// newest one is over half a second old. Solved once per game frame right after the camera write, whatever the
+// file says about where it is written (`at none`: nowhere).
+bool LatestSolution(Solution* out);
 
 }  // namespace rv::vrik

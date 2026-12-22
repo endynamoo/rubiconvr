@@ -69,6 +69,7 @@ void RecentreHead(int64_t changeTime);
 struct CameraCandidate {
     float world[16];   // CSCamera world rows R, U, F, P
     uint8_t source;    // 0: ours (the left eye); 1..4: the game's own value of slot 0..3
+    uint8_t slots;     // the slots this very value was written into (ours) or seen in (the game's): bit = slot
 };
 inline constexpr size_t kCandidates = 24;
 size_t CameraCandidates(CameraCandidate* out, size_t max);
@@ -85,6 +86,9 @@ bool LastFacingYaw(float* out);
 // The head camera sits at the AC's eyes, in play: the AC eyes' gate is on (an anchor in a sortie, not the
 // garage's FOV, the game camera near the AC).
 bool AcEyesOn();
+// How far ahead of the AC's head bone the head camera sits, along the view's base, AC metres (the head file's
+// eye_forward; 0 without `anchor ac`): the VRIK body puts the hands' origin there too.
+float AcEyeForward();
 // --- end Face-look ---
 
 }  // namespace rv::camwrite

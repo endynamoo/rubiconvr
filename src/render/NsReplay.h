@@ -47,10 +47,18 @@ void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HAN
 // Descriptor heaps and copies (the tables' CBVs are resolved through them at Present).
 void OnHeap(ID3D12DescriptorHeap* heap);
 void OnCopyDescriptor(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src);
+// A root signature the game made and the bytes it was made from: which descriptors of its tables are constant
+// buffers (render/RootSignatures.h), so a table is read at its own size.
+void OnRootSignature(ID3D12RootSignature* signature, const void* blob, size_t bytes);
 
 // From the Present hook, before the game's Present (after camwrite::OnPresent). True when it handled the
 // eye images this frame (`eyes`): the alternating-eye capture must not run.
 bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue);
+// The camera guard (nstereo/CamGuard.h), the Present thread, after OnPresent: the game frame this Present's
+// scan will judge (0: none: no job was queued). An image copied at this Present for the headset carries it, and
+// is never shown once the scan finds the frame was drawn with the game's own camera (the copy is queued behind
+// the scan's own signal, so the verdict is always there first).
+uint64_t GuardFrame();
 // ResizeBuffers: waits for our work on the queue (at most `ms`).
 bool Drain(unsigned ms);
 

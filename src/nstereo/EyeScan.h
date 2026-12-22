@@ -33,6 +33,7 @@
 #include <emmintrin.h>
 #include <xmmintrin.h>
 
+#include "nstereo/CamGuard.h"
 #include "nstereo/EyePatch.h"
 #include "nstereo/ReplayPlan.h"
 
@@ -80,6 +81,17 @@ struct ScanDiag {
     uint64_t dumpVa = 0;
     uint32_t dumpLen = 0;
     uint8_t dump[512];
+    // The camera guard (nstereo/CamGuard.h): views that matched no camera exactly, by whose place they sit at:
+    // a value the game wrote into a camera slot (the first one kept: where, and which of ScanParams::gameCams),
+    // or one of ours within the guard's own tolerance.
+    // `guardExactViews`: the views in the same form (rows, last row 0 0 0 1) the exact matcher took for one of ours.
+    uint32_t guardGameViews = 0, guardOursViews = 0, guardExactViews = 0;
+    float gameViewPos[3] = {}, gameViewFwd[3] = {};
+    uint32_t gameViewCam = 0;
+    // Bare camera positions matched, by which of our slots' values they equal (ScanParams::slotMasks: bit = slot;
+    // a position is matched to 1e-6, so slots written a few centimetres apart are told apart: which slot the
+    // renderer reads).
+    uint32_t posBySlots[16] = {};
 };
 
 inline void NoteLens(ScanDiag* d, float p00, float p11) {
@@ -105,7 +117,35 @@ struct ScanParams {
     uint32_t vpFrom = 0;
     int vpMode = 0;
     bool dumpWanted = false;
+    // The camera guard: the values the game wrote into its camera slots lately (never patched; only compared
+    // with the views that matched none of `cams`), and each of `cams`' slots (bit = slot; nullptr: not counted).
+    const guard::Cam* gameCams = nullptr;
+    size_t gameCamCount = 0;
+    const uint8_t* slotMasks = nullptr;
 };
+
+// One view that the exact matcher did not take (its camera position and forward): at a value the game wrote, at
+// one of ours, or neither.
+inline void GuardView(const ScanParams& p, const float pos[3], const float fwd[3], ScanDiag* diag) {
+    for (size_t i = 0; i < p.gameCamCount; ++i) {
+        if (!guard::SameView(pos, fwd, p.gameCams[i])) continue;
+        if (!diag->guardGameViews++) {
+            std::memcpy(diag->gameViewPos, pos, sizeof(diag->gameViewPos));
+            std::memcpy(diag->gameViewFwd, fwd, sizeof(diag->gameViewFwd));
+            diag->gameViewCam = static_cast<uint32_t>(i);
+        }
+        return;
+    }
+    for (size_t i = 0; i < p.camCount; ++i) {
+        if (p.sources && p.sources[i] != 0) continue;
+        guard::Cam c;
+        std::memcpy(c.pos, p.cams[i].p, sizeof(c.pos));
+        std::memcpy(c.fwd, p.cams[i].f, sizeof(c.fwd));
+        if (!guard::SameView(pos, fwd, c)) continue;
+        ++diag->guardOursViews;
+        return;
+    }
+}
 
 // One range of constants, read into our own memory.
 struct ScanRegion {
@@ -122,6 +162,8 @@ struct PatchRec {
     uint64_t at = 0;
     uint32_t size = 0;
     uint8_t kind = 0;
+    uint32_t from = 0;  // how its range is bound (RangeKind bits), and its GPU address: the log's
+    uint64_t va = 0;
     uint8_t original[64] = {};
     uint8_t patched[64] = {};
 };
@@ -317,10 +359,13 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             float p00, p11, pos[3], fwd[3];
             if (MainProjection(m, &p00, &p11)) {
                 NoteLens(diag, p00, p11);
-            } else if (!diag->haveView && ViewLike(m, pos, fwd)) {
-                diag->haveView = true;
-                std::memcpy(diag->viewPos, pos, sizeof(pos));
-                std::memcpy(diag->viewFwd, fwd, sizeof(fwd));
+            } else if ((!diag->haveView || p.gameCamCount) && ViewLike(m, pos, fwd)) {
+                if (!diag->haveView) {
+                    diag->haveView = true;
+                    std::memcpy(diag->viewPos, pos, sizeof(pos));
+                    std::memcpy(diag->viewFwd, fwd, sizeof(fwd));
+                }
+                if (p.gameCamCount) GuardView(p, pos, fwd, diag);  // the camera guard: whose view is it?
             }
             // A row of this frame's camera that no matched matrix holds (matched ones are stepped over whole).
             if (p.current >= 0) {
@@ -372,6 +417,7 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             ++diag->bySource[std::min<size_t>(p.sources ? p.sources[which] : 0, 4)];
             for (int k = 0; k < kRangeKinds; ++k)
                 if (kinds & (1u << k)) ++diag->byKind[k];
+            if (kind == kView && !tr && (!p.sources || p.sources[which] == 0)) ++diag->guardExactViews;
             if ((kind == kView || kind == kView3) && !diag->havePatch) {
                 diag->havePatch = true;
                 diag->txBefore = tr ? m[12] : m[3];
@@ -386,6 +432,8 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             s.at = region->cpu + off;
             s.size = 64;
             s.kind = static_cast<uint8_t>(kind);
+            s.from = kinds;
+            s.va = regionVa + off;
             std::memcpy(s.original, m, 64);
             Patch(m, kind, tr, *cam, p.shift);
             if ((kind == kView || kind == kView3) && diag->havePatch && diag->txAfter == 0)
@@ -422,6 +470,8 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             s.at = region->cpu + off;
             s.size = 16;
             s.kind = kPosition;
+            s.from = kinds;
+            s.va = regionVa + off;
             std::memcpy(s.original, m, 16);
             float q[4];
             std::memcpy(q, m, 16);
@@ -437,6 +487,7 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             }
             plan->recs.push_back(s);
             ++counts[kPosition];
+            if (p.slotMasks) ++diag->posBySlots[p.slotMasks[ci] & 15];
             region->any = true;
             // Which ranges hold them (run24: 3721 a second; light or probe positions equal to the camera's?).
             bool known = false;
@@ -472,6 +523,8 @@ inline int InverseAt(ScanRegion* region, size_t off, const std::vector<InvPair>&
         s.at = region->cpu + off;
         s.size = 64;
         s.kind = kInvViewProj;
+        s.from = region->kinds;
+        s.va = region->va + off;
         std::memcpy(s.original, m, 64);
         std::memcpy(s.patched, v.invNew, 64);
         if (plan->counts[kInvViewProj] >= kMostPerFrame[kInvViewProj]) {
@@ -648,6 +701,26 @@ inline void PlanFrame(const ScanParams& p, ScanRegion* regions, size_t regionCou
     if (!fast) plan->candidates += plan->steps;
 }
 
+// The camera guard's evidence from a frame's plan (nstereo/CamGuard.h): `oursP11` and `gameP11` are the two
+// lenses as a projection's vertical scale (0: not known). A refused frame's counts stop where it was refused:
+// no evidence (unknown).
+inline guard::Evidence GuardEvidence(const ScanPlan& plan, float oursP11, float gameP11) {
+    guard::Evidence e;
+    const ScanDiag& d = plan.diag;
+    if (d.overCap) return e;
+    const uint64_t exact = d.guardExactViews;
+    const uint64_t other = (d.bySource[0] > exact ? d.bySource[0] - exact : 0) + d.offByWord + plan.counts[kPosition];
+    e.oursViews = static_cast<uint32_t>(exact) + d.guardOursViews;
+    e.gameViews = d.guardGameViews;
+    e.oursOther = static_cast<uint32_t>(std::min<uint64_t>(other, 0xFFFFFFFFull));
+    for (int i = 0; i < d.lensCount; ++i) {
+        const guard::Whose w = guard::WhoseLens(d.lens[i].p11, oursP11, gameP11);
+        if (w == guard::Whose::Ours) e.oursLens += d.lens[i].n;
+        else if (w == guard::Whose::Games) e.gameLens += d.lens[i].n;
+    }
+    return e;
+}
+
 // Whether two plans are the same, bit for bit: the records in order, the counts, and what the log reads. -1: the
 // same; else the index of the first record that differs (or the record count when only the numbers differ).
 inline int PlanDiff(const ScanPlan& a, const ScanPlan& b) {
@@ -655,7 +728,7 @@ inline int PlanDiff(const ScanPlan& a, const ScanPlan& b) {
     for (size_t i = 0; i < n; ++i) {
         const PatchRec& x = a.recs[i];
         const PatchRec& y = b.recs[i];
-        if (x.at != y.at || x.size != y.size || x.kind != y.kind || std::memcmp(x.original, y.original, x.size) != 0 ||
+        if (x.at != y.at || x.size != y.size || x.kind != y.kind || x.from != y.from || x.va != y.va || std::memcmp(x.original, y.original, x.size) != 0 ||
             std::memcmp(x.patched, y.patched, x.size) != 0)
             return static_cast<int>(i);
     }
@@ -667,7 +740,10 @@ inline int PlanDiff(const ScanPlan& a, const ScanPlan& b) {
            std::memcmp(d.byKind, e.byKind, sizeof(d.byKind)) == 0 && d.offByWord == e.offByWord &&
            d.vpCurrent == e.vpCurrent && d.vpPrev == e.vpPrev && d.orphans == e.orphans && d.orphanVa == e.orphanVa &&
            d.overCap == e.overCap && d.insane == e.insane && d.lensCount == e.lensCount && d.haveView == e.haveView &&
-           d.havePatch == e.havePatch && d.haveDump == e.haveDump && d.dumpVa == e.dumpVa;
+           d.havePatch == e.havePatch && d.haveDump == e.haveDump && d.dumpVa == e.dumpVa &&
+           d.guardGameViews == e.guardGameViews && d.guardOursViews == e.guardOursViews &&
+           d.guardExactViews == e.guardExactViews &&
+           std::memcmp(d.posBySlots, e.posBySlots, sizeof(d.posBySlots)) == 0;
     for (int i = 0; same && i < d.lensCount; ++i)
         same = d.lens[i].p00 == e.lens[i].p00 && d.lens[i].p11 == e.lens[i].p11 && d.lens[i].n == e.lens[i].n;
     return same ? -1 : static_cast<int>(n);

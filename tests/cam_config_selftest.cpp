@@ -96,6 +96,21 @@ int main() {
           "bad anchor, facing, near (0 and 50), eye_up 11, bone with no or two names: refused, defaults kept");
     r = ParseCamConfig("anchor ac\nnear 0.5", false);
     Check(r.errors.size() == 2 && !r.config.anchorAc, "the test file has no anchor words");
+    // The head's own transform (docs/HEAD-TRANSFORM.md): the head file's `source` word.
+    r = ParseCamConfig("anchor ac", true);
+    Check(r.config.headSource == 0, "no source word: rest (as before)");
+    r = ParseCamConfig("anchor ac\nsource pose", true);
+    Check(r.errors.empty() && r.config.headSource == 1, "source pose");
+    r = ParseCamConfig("source POSE\nSource Draw", true);
+    Check(r.errors.empty() && r.config.headSource == 2, "source draw, in any case; the last wins");
+    r = ParseCamConfig("source draw\nsource rest", true);
+    Check(r.errors.empty() && r.config.headSource == 0, "source rest");
+    r = ParseCamConfig("source body", true);
+    Check(r.errors.empty() && r.config.headSource == 3, "source body");
+    r = ParseCamConfig("source pose\nsource head\nsource", true);
+    Check(r.errors.size() == 2 && r.config.headSource == 1, "a source that is not one, or none: refused, the one before kept");
+    r = ParseCamConfig("source pose", false);
+    Check(r.errors.size() == 1 && r.config.headSource == 0, "the test file has no source word");
 
     // M3, room scale: the head file's roomscale words (roomscale/RoomScale.h).
     r = ParseCamConfig("", true);

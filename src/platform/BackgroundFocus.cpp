@@ -92,6 +92,12 @@ bool Kept() {
     return g_acting.load(std::memory_order_relaxed) && g_desktopFront.load(std::memory_order_relaxed);
 }
 
+std::atomic<bool> g_mouseAllowed{false};  // the word `mouse`
+bool MouseHeld() {
+    return focus::HoldMouse(g_acting.load(std::memory_order_relaxed), g_desktopFront.load(std::memory_order_relaxed),
+                            g_mouseAllowed.load(std::memory_order_relaxed));
+}
+
 focus::Frame FrameOf(const void* address) {
     const auto a = reinterpret_cast<uintptr_t>(address);
     if (hooktarget::InsideImage(a, g_exeBase, g_exeSize)) return focus::Frame::Game;
@@ -222,7 +228,7 @@ SHORT WINAPI HkGetAsyncKeyState(int key) {
 
 BOOL WINAPI HkGetCursorPos(LPPOINT point) {
     const auto call = Wait(g_getCursor.fn);
-    if (!point || !Kept() || !GameCall(_ReturnAddress())) return call(point);
+    if (!point || !MouseHeld() || !GameCall(_ReturnAddress())) return call(point);
     AcquireSRWLockShared(&g_holdLock);
     const focus::CursorHold hold = g_hold;
     ReleaseSRWLockShared(&g_holdLock);
@@ -235,7 +241,7 @@ BOOL WINAPI HkGetCursorPos(LPPOINT point) {
 
 BOOL WINAPI HkSetCursorPos(int x, int y) {
     const auto call = Wait(g_setCursor.fn);
-    if (!Kept() || !focus::BlockCursor(true, GameCall(_ReturnAddress()), false)) return call(x, y);
+    if (!MouseHeld() || !focus::BlockCursor(true, GameCall(_ReturnAddress()), false)) return call(x, y);
     AcquireSRWLockExclusive(&g_holdLock);
     g_hold.GameSet(x, y);
     ReleaseSRWLockExclusive(&g_holdLock);
@@ -369,6 +375,7 @@ DWORD WINAPI Watcher(LPVOID) {
     bool whyLogged = false;
     bool wasFront = false;
     bool keptTab = false;  // this time away from the game, the game is kept focused
+    bool raised = false, raiseTried = false;  // the process above normal while the headset shows the game
     uint64_t frontSince = 0;
     uint64_t nextSecond = 0;
     uint64_t baselineAt = 0;  // 10 s after the subclass: what the game polls while it has the focus
@@ -419,7 +426,32 @@ DWORD WINAPI Watcher(LPVOID) {
 
         const int xrState = xrscreen::SessionState();
         const focus::Why why = focus::Decide(true, xrState, subclassed, presenthook::MadeWindowed());
+        // In the headset the game never waits behind the desktop's background work (run53, 2026-12-22: with the
+        // desktop in front Windows drops the front window's boost, and compilers at normal priority took the
+        // game from 120 to 5 frames a second for 10 s). Above normal while the headset shows it, normal again
+        // when not; a class the player set themselves is left alone.
+        if (const bool show = focus::Showing(xrState); show && !raised && !raiseTried) {
+            raiseTried = true;
+            if (GetPriorityClass(GetCurrentProcess()) == NORMAL_PRIORITY_CLASS)
+                raised = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) != 0;
+            Log("focus: the headset shows the game: process priority %s", raised ? "above normal" : "left as it is");
+        } else if (!show) {
+            if (raised && GetPriorityClass(GetCurrentProcess()) == ABOVE_NORMAL_PRIORITY_CLASS)
+                SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+            raised = raiseTried = false;
+        }
         g_acting.store(why == focus::Why::Acting, std::memory_order_relaxed);
+        // The held cursor: from where it was when the holding starts, then only where the game itself puts it, so the
+        // game never sees the mouse move. It is not started again at a tab-out: that new place was the jerk.
+        {
+            const bool hold = MouseHeld();
+            POINT p{};
+            if (hold) GetCursorPos(&p);
+            AcquireSRWLockExclusive(&g_holdLock);
+            if (hold && !g_hold.held) g_hold.Begin(p.x, p.y);
+            if (!hold) g_hold.End();
+            ReleaseSRWLockExclusive(&g_holdLock);
+        }
         if (!whyLogged || why != lastWhy) {
             whyLogged = true;
             lastWhy = why;
@@ -439,11 +471,6 @@ DWORD WINAPI Watcher(LPVOID) {
             second.Take();
             nextSecond = now + 1000;
             if (kept) {
-                POINT p{};
-                GetCursorPos(&p);
-                AcquireSRWLockExclusive(&g_holdLock);
-                g_hold.Begin(p.x, p.y);
-                ReleaseSRWLockExclusive(&g_holdLock);
                 ClipCursor(nullptr);  // the desktop's cursor free, whatever the game had clipped
                 Log("focus: the desktop took focus; the game is kept focused (%llu messages filtered, %llu calls "
                     "answered)",
@@ -453,9 +480,6 @@ DWORD WINAPI Watcher(LPVOID) {
             }
         } else if (!desktopFront && wasFront) {
             wasFront = false;
-            AcquireSRWLockExclusive(&g_holdLock);
-            g_hold.End();
-            ReleaseSRWLockExclusive(&g_holdLock);
             Snap s;
             s.Take();
             Log("focus: the game has the focus again after %.1f s%s (%llu messages filtered, %llu calls answered, "
@@ -472,11 +496,6 @@ DWORD WINAPI Watcher(LPVOID) {
                 if (!keptTab) {
                     // The session came back (or the window appeared) while the desktop was in front.
                     keptTab = true;
-                    POINT p{};
-                    GetCursorPos(&p);
-                    AcquireSRWLockExclusive(&g_holdLock);
-                    g_hold.Begin(p.x, p.y);
-                    ReleaseSRWLockExclusive(&g_holdLock);
                 }
                 Log("focus: the desktop took focus; the game is kept focused (%llu messages filtered, %llu calls "
                     "answered; in 1.0 s: the game asked GetForegroundWindow %llu, GetActiveWindow %llu, GetFocus %llu; "
@@ -490,9 +509,6 @@ DWORD WINAPI Watcher(LPVOID) {
                     s.v[kMsgKillFocus] - tabStart.v[kMsgKillFocus], s.v[kMsgNcActivate] - tabStart.v[kMsgNcActivate]);
             } else if (keptTab) {
                 keptTab = false;
-                AcquireSRWLockExclusive(&g_holdLock);
-                g_hold.End();
-                ReleaseSRWLockExclusive(&g_holdLock);
                 Log("focus: the desktop has the focus and the game is no longer kept focused (%s)", focus::WhyText(why));
             }
             second = s;
@@ -514,6 +530,7 @@ void Start(bool vrScreen) {
         const std::string text = ReadSwitch(ExeDir() + focus::kSwitchFile, &found);
         const focus::ParseResult parsed = focus::Parse(text);
         for (const std::string& e : parsed.errors) Log("focus: %ls %s (ignored)", focus::kSwitchFile, e.c_str());
+        g_mouseAllowed.store(parsed.config.mouse, std::memory_order_relaxed);
         if (!parsed.config.on) {
             Log("focus: off (%ls says off): the game pauses when the desktop takes the focus, as without the mod",
                 focus::kSwitchFile);
