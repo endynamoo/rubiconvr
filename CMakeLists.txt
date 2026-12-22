@@ -374,6 +374,12 @@ rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp)
 target_sources(rubiconvr PRIVATE src/aim/HandRay.cpp src/xr/XrAimDots.cpp)
 rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
 # --- end Hand rays ---
+# Manual reloads, the game's side (docs/RELOAD.md): the arm weapons' magazines read through the bridge, and their
+# reload held open until the player's magazine is in, behind rubiconvr_reload.txt (hold on) and the read-only
+# rubiconvr_reload_probe.txt. Pure parts: the words (reload/AmmoConfig.h), the hold (AmmoHold.h), the probe's lines
+# (AmmoProbe.h), the slots (bridge/AmmoObjects.h).
+target_sources(rubiconvr PRIVATE src/reload/WeaponAmmo.cpp)
+rv_selftest(weapon_ammo_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

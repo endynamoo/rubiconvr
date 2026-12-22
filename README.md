@@ -66,6 +66,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   it starts, no recordings: heavy steel, hydraulics and a low end, heavier for a bigger magazine, panned to the hand.
   Vibration patterns go with them. `sound 0..1` in `rubiconvr_reload.txt`; listen
   without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **Manual reloads, the game's side (untested in the headset):** with `hold on` in `rubiconvr_reload.txt` an arm weapon
+  that has thrown out its magazine stays empty until yours is in, then is ready at once; the shoulder weapons reload as
+  always. In a menu, a cutscene, or with the other hand lost for two seconds, the game finishes the reload by itself.
+  `rubiconvr_reload_probe.txt` logs what the mod reads of all four weapons, and writes nothing
+  ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Where the shots go, the game's side of the hand aim (untested in the headset):** each weapon slot's shots can be
   sent along a line of ours through the shot matrix the game keeps for that slot, with no pull toward the lock; the
   arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot

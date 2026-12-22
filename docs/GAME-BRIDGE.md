@@ -119,6 +119,8 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `AimRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrShootModule vtable | no |
 | `ShotRead` | CSChrWeaponModule vtable, CSBulletManager, CSBulletIns vtable | no |
 | `AimWrite` | as `AimRead` | yes (known build only): the four weapon slots' shot matrix and its valid byte ([SHOT-AIM.md](SHOT-AIM.md)) |
+| `AmmoRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrWeaponModule vtable | no |
+| `AmmoWrite` | the same | yes (known build only): the arm weapons' reload timer, and the two round counts of a reload started early ([RELOAD.md](RELOAD.md)) |
 
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a
