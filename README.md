@@ -62,6 +62,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   eye's command lists bind (each table's size from its root signature), and the log counts what the game changes
   under them: both counts in `native: cost:` should read 0; `unbound` in `rubiconvr_native.txt` brings the old way
   back to compare ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8u) (#?).
+- 🧪 **The VR UI no longer freezes the picture (untested in the headset):** with `rubiconvr_vr_ui.txt` on, the game's
+  picture stood still while the game ran on, because the scene's own image gets the same clear as the HUD's at the
+  title and was taken for it. The HUD's image is now found by what it does over many frames, the scene's
+  final write is never redirected, and if the scene still stops reaching the screen the split switches itself off
+  and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
+  ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
 - 🧪 **The head's true transform (untested in the headset):** the camera sat 6 m above the AC's head and on its
   vertical axis, because the bone was placed on a point 6 m over the model's origin and without the AC's
   rotation (the pose itself was read correctly). The head file's new `source` word puts it on the character's

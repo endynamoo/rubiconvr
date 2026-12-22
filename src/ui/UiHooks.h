@@ -1,15 +1,15 @@
 #pragma once
 
 // The VR UI split's D3D12 hooks (docs/VR-UI.md 5): who calls ui/UiSplit.h's entry points (OnCreateRtv,
-// RedirectTargets, OnClearRtv), by ui/UiPass.h PlanHooks. They must run in the OUTERMOST detours of
+// RedirectTargets, OnClearRtv, OnDraw), by ui/UiPass.h PlanHooks. They must run in the OUTERMOST detours of
 // List::OMSetRenderTargets and List::ClearRenderTargetView, so the other hooks see the targets the split chose:
 // - native stereo (rubiconvr_native.txt): the list mirror's detours call them (render/ListMirror.h
 //   SetTargetHooks) BEFORE the mirror records, so the game's list and its mirror get the same redirected binds and
 //   the right eye's replay never draws the HUD into the game's UI target; Device::CreateRenderTargetView is the
 //   probe's detour (render/NsProbe.cpp HkCreateRtv). Nothing is hooked here.
-// - the probe alone (rubiconvr_ns_probe.txt): our own two list hooks, installed after the probe's (outermost);
+// - the probe alone (rubiconvr_ns_probe.txt): our own four list hooks, installed after the probe's (outermost);
 //   the RTVs from the probe's detour.
-// - neither: our own hooks of all three, plus D3D12CreateDevice (d3d12.dll).
+// - neither: our own hooks of all five, plus D3D12CreateDevice (d3d12.dll).
 // Inline, in D3D12Core.dll only, guarded as the probe's (render/HookTarget.h: never the game's exe). Each detour
 // calls ui/UiSplit.h's entry point and nothing else.
 

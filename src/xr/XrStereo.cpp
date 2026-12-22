@@ -527,7 +527,9 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
     const uint32_t staleMs = g_source ? g_source->StaleAfterMs() : 0;
     // The game paused (it draws no scene) with its HUD on a panel of its own: the last pair stays, the menu is on the
     // panel. With the HUD still in the picture the flat screen shows it, as in any menu.
-    const bool still = g_gameOn && stereo::gameeyes::SceneStill() && uisplit::Enabled() && uisplit::Settings().mode == ui::Mode::On;
+    // `Splitting`: the menu really goes to the panel now (not only asked for: the UI target may not be known, or the
+    // split's safety net has switched it off).
+    const bool still = g_gameOn && stereo::gameeyes::SceneStill() && uisplit::Splitting();
     const bool stale = staleMs && g_shown.frameId && now - g_lastPairMs > staleMs && !still;
     if (stale != g_stale) {
         g_stale = stale;

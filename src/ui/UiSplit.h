@@ -1,7 +1,7 @@
 #pragma once
 
 // The VR UI's split (docs/VR-UI.md 2): the game draws its HUD and menus into a render target of their own (the
-// UI target, cleared to 0,0,0,1 each frame, ui/UiPass.h) and composites it over the scene. With the split on,
+// UI target; ui/UiJudge.h tells it from the scene's targets) and composites it over the scene. With the split on,
 // every bind of the UI target is redirected to a texture of ours (the same size and format, kept in
 // RENDER_TARGET), and the game's clear is done on both: the game's own UI target stays empty, so its composite
 // is the scene alone (the eye images are UI-free) and the UI is in our texture, exact (no "after minus before").
@@ -14,7 +14,11 @@
 // into our texture again, after the Present's copy (harmless), never into the game's UI target. docs/VR-UI.md 5.
 //
 // Switch: rubiconvr_vr_ui.txt next to the game (ui/UiPass.h ParseConfig): `watch` finds the UI target and logs
-// its passes, changing nothing; `on` splits. Without the file nothing here does anything.
+// what each candidate does, changing nothing; `on` splits; `dump` (live, each save of the file with it) writes the
+// HUD's texture and the back buffer to PNG. Without the file nothing here does anything.
+//
+// The safety net (ui/SceneWatch.h): while the split runs, a few texels of the back buffer are looked at; when they
+// stay the same while the scene is drawn and the camera moves, the split is off for the session.
 
 #include <d3d12.h>
 
@@ -36,25 +40,31 @@ bool Enabled();  // watch or on
 // called with true at least every 0.5 s (no GPU work for nothing, and the monitor keeps the game's own HUD while
 // the headset is off or paused).
 void SetWanted(bool on);
+// The game's UI really goes to our texture now (the split runs, the UI target is known): when false, the HUD and
+// the menus are in the game's image.
+bool Splitting();
 
 // ---- From the D3D12 hooks (any thread; with native stereo, from the list mirror's and the probe's detours) ----
 // Device::CreateRenderTargetView: which resource (and view format) a descriptor names.
 void OnCreateRtv(ID3D12Resource* resource, const D3D12_RENDER_TARGET_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE h);
-// List::ClearRenderTargetView, after the game's own clear: learns the UI target; while splitting, clears our
-// texture too (through the list, so a mirror records it).
+// CopyDescriptors*: `n` RTVs from `src` to `dst`, `increment` bytes apart.
+void OnCopyRtvs(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src, UINT increment);
+// List::ClearRenderTargetView, after the game's own clear: evidence (ui/UiJudge.h); while splitting, the UI target's
+// clear is done on our texture too (through the list, so a mirror records it).
 void OnClearRtv(ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE h, const FLOAT color[4], UINT rects);
-// List::OMSetRenderTargets, before the game's call: true when the bind must go to our texture; `out` then
-// holds the one handle to pass instead (n is 1; the single-range flag means nothing for one handle). `dsv` is
-// the game's depth-stencil argument (only counted, for the log).
-bool RedirectTargets(UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* handles, const D3D12_CPU_DESCRIPTOR_HANDLE* dsv,
-                     D3D12_CPU_DESCRIPTOR_HANDLE* out);
-// Whether `resource` is a learned UI target (for the stereo replay: those passes need not run again).
-bool IsUiResource(const void* resource);
+// List::OMSetRenderTargets, before the game's call: evidence; true when the bind must go to our texture: `out` then
+// holds the one handle to pass instead (n is 1; the single-range flag means nothing for one handle). `range`: the
+// handles are one range from handles[0]. `dsv`: the game's depth-stencil argument (nullptr: none).
+bool RedirectTargets(const void* list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* handles, bool range,
+                     const D3D12_CPU_DESCRIPTOR_HANDLE* dsv, D3D12_CPU_DESCRIPTOR_HANDLE* out);
+// List::Draw*: evidence (one compare when the list draws into no candidate).
+void OnDraw(const void* list);
 
 // ---- From the Present hook (render/PresentHook.cpp), before the game's Present ----
-// Learns the output size; while splitting, copies our texture into a free slot on `queue` (the present queue,
-// where the UI lists ran). Never waits.
-void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue);
+// The frame's end for the evidence; the output's size; while splitting, copies our texture into a free slot on
+// `queue` (the present queue, where the UI lists ran) and looks at the back buffer (the safety net). Never waits.
+// `cameraWorld`: the camera the mod wrote for this image (rows right, up, forward, position), nullptr: none.
+void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const float* cameraWorld);
 // ResizeBuffers: waits (at most `ms`) for our copies on the game's queue; the UI target is learned again.
 bool Drain(unsigned ms);
 
@@ -71,10 +81,9 @@ void DoneReading(int slot, uint64_t xrFenceValue);
 void SetReadFence(ID3D12Fence* fence);
 
 struct Stats {
-    uint64_t uiClears = 0;    // UI clears seen
-    uint64_t redirects = 0;   // binds sent to our texture
-    uint64_t uiBinds = 0;     // binds of the UI target seen (redirected or not)
-    uint64_t uiBindsDs = 0;   // of which with a depth-stencil bound
+    uint64_t uiClears = 0;    // clears of the UI target
+    uint64_t uiBinds = 0;     // binds of the UI target that could go to our texture
+    uint64_t redirects = 0;   // binds sent there
     uint64_t copies = 0;      // UI images copied for the headset
     uint64_t skipped = 0;     // not copied (no free slot, or a failure)
     uint64_t presents = 0;
