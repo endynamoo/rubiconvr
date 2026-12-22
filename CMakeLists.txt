@@ -408,6 +408,8 @@ rv_selftest(blade_energy_selftest SOURCES src/bridge/Addresses.cpp)
 # behind rubiconvr_blade.txt. Pure parts: blade/BladeConfig.h, BladeWeapon.h, BladeFlow.h and BladeInput.h.
 target_sources(rubiconvr PRIVATE src/blade/Blade.cpp)
 rv_selftest(blade_flow_selftest SOURCES src/bridge/Addresses.cpp)
+# The game's sword in the hand (docs/GAME-SWORD.md): the same parts by other rules, behind rubiconvr_sword.txt (blade/Sword.h).
+rv_selftest(game_sword_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end Energy blade, the hand ---
 # --- The blade's hits (docs/BLADE.md "The hits"): the swept beam against the enemies near and the AP it takes, behind
 # rubiconvr_blade.txt (hits log | on | kill, enemies). Pure parts: blade/BladeSweep.h, HitsConfig.h, HitEngine.h, and the

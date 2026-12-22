@@ -161,12 +161,13 @@ DWORD WINAPI MainThread(LPVOID) {
     // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
     rv::reload::view::Start(&rv::weaponammo::Latest);
     // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
-    // rubiconvr_blade.txt is next to the game's exe (re-read live). It runs right after the arms above, spends the AC's
+    // rubiconvr_blade.txt is next to the game's exe (re-read live; rubiconvr_sword.txt goes before it: docs/GAME-SWORD.md). It runs right after the arms above, spends the AC's
     // energy, and hands each blade to the hits and the picture.
     {
         rv::blade::Parts parts;
         parts.energy = &rv::blade::TakeEnergy;
         parts.cost = &rv::blade::SetEnergyCost;
+        parts.charge = &rv::blade::ChargeEnergy;  // rubiconvr_sword.txt (docs/GAME-SWORD.md)
         parts.hits = [](const rv::blade::Blade& b) { return rv::blade::hits::Give(b.arm, b); };
         parts.event = &rv::bladesound::Tell;
         parts.inHand = [](int arm) {  // a stowed sword is not lit, and goes out on its way to the hip

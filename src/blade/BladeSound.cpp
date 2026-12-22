@@ -13,6 +13,7 @@
 #define RV_BLADE_HAND 0
 #endif
 #include "blade/BladeSource.h"
+#include "blade/Sword.h"
 #include "common/Log.h"
 #include "sound/Player.h"
 
@@ -21,7 +22,14 @@ namespace {
 
 using namespace rv::blade;
 
-constexpr const wchar_t* kFile = L"rubiconvr_blade.txt";
+// The sword's file or the blade's (blade/Sword.h); `name` says which.
+bool ReadEither(std::string* text, const wchar_t** name) {
+    std::string mine, blade;
+    const bool haveSword = sound::ReadSettings(sword::kFile, &mine), haveBlade = sound::ReadSettings(L"rubiconvr_blade.txt", &blade);
+    const bool has = sword::Effective(haveSword, mine, haveBlade, blade, text);
+    *name = sword::LinesBefore(*text) ? sword::kFile : L"rubiconvr_blade.txt";
+    return has;
+}
 
 std::atomic<bool> g_started{false};
 std::atomic<uint32_t> g_refused{0};
@@ -40,14 +48,15 @@ class BladeSource final : public sound::Source {
 public:
     void Settings() override {
         std::string text;
-        const bool has = sound::ReadSettings(kFile, &text);
+        const wchar_t* kFile = nullptr;
+        const bool has = ReadEither(&text, &kFile);
         if (has == has_ && text == text_) return;
         const SoundConfig was = cfg_;
         const bool had = has_;
         has_ = has;
         text_ = text;
         std::string errors;
-        cfg_ = has ? ParseSound(text, &errors) : SoundConfig{};
+        cfg_ = has ? ParseSound(sword::OwnText(text), &errors) : SoundConfig{};
         if (!errors.empty()) Log("blade sound: %ls: %s", kFile, errors.c_str());
         if (!has) {
             Log("blade sound: off (%ls is gone)", kFile);

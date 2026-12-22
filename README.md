@@ -102,6 +102,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **The green sword in your hand (untested in the headset):** the left trigger brings the pulse blade's sword out along your
+  forearm and puts it away again, both for nothing. Your first real swing pays for the attack, you have two, and they land
+  when the blade touches. Then it goes, and the weapon cools for the game's own five seconds. `rubiconvr_sword.txt`; `pay hit`
+  makes a miss free, `attack game` adds the game's own attack ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
 - 🧪 **Holsters at the hips: the hands (untested in the headset):** bring an open hand to either hip, feel a tick, squeeze the
   grip, and that hand's weapon goes there; the same again draws it. That grip never fires the shoulder weapon; one squeezed
   without a tick always does. A stowed weapon's trigger and aim dot are off. Nothing drops when the headset loses a hand.

@@ -10,7 +10,8 @@
 //   the picture (blade/BladeDraw.cpp)   the beam, its glow and its trail, in both eyes
 //   the sound   (blade/BladeSound.cpp)  ignition, hum, swing, hit, off
 //
-// Without rubiconvr_blade.txt nothing here runs, and the trigger does the game's own slash.
+// Without rubiconvr_blade.txt nothing here runs, and the trigger does the game's own slash. With rubiconvr_sword.txt the
+// same parts carry the game's sword by its own rules (blade/Sword.h, docs/GAME-SWORD.md).
 
 #include <cstdint>
 
@@ -22,7 +23,7 @@ struct P3 {
     float x = 0, y = 0, z = 0;  // world metres, the game's axes
 };
 
-enum class Off : uint8_t { None, Toggle, NoEnergy, Stowed, NotInPlay, NoBlade };
+enum class Off : uint8_t { None, Toggle, NoEnergy, Stowed, NotInPlay, NoBlade, Used };  // Used: the sword's swings are spent (blade/Sword.h)
 
 // One blade, whole, once per camera write.
 struct Blade {

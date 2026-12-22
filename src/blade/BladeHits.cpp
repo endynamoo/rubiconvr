@@ -14,6 +14,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "blade/BladeFile.h"
 #include "blade/HitEngine.h"
 #include "blade/HitsConfig.h"
 #include "body/CamRig.h"
@@ -70,22 +71,9 @@ const char* TeamText(uint8_t team) {
 // The low half of a handle names a character well enough for a log.
 unsigned Name(uint64_t handle) { return static_cast<unsigned>(handle); }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[8192];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
-
 void PollFile() {
     std::string text;
-    const bool has = ReadText(&text);
+    const bool has = ReadBladeText(g_dir, &text);
     if (has == g_hadFile && text == g_text) return;
     const bool was = g_cfg.Any();
     g_hadFile = has;
@@ -96,9 +84,9 @@ void PollFile() {
     g_apSeen.clear();
     g_censusSaid.clear();
     if (!has) {
-        if (was) Log("blade: hits: %ls is gone: off", kFile);
+        if (was) Log("blade: hits: neither %ls nor %ls: off", sword::kFile, kBladeFile);
     } else {
-        Log("blade: hits: %s%s%s", p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
+        Log("blade: hits: %ls: %s%s%s", BladeFileName(text), p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
     }
     if (g_cfg.Writes() && !bridge::Has(bridge::Feature::TargetWrite)) {
         Log("blade: hits: the bridge's target write is OFF (rubiconvr_bridge_status.txt says why): log only");
@@ -268,7 +256,7 @@ void Start() {
     g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!g_wake) return;
     if (HANDLE th = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(th);
-    Log("blade: hits: watching for %ls (hits log | on | kill, enemies; off without it)", kFile);
+    Log("blade: hits: watching for %ls, else %ls (hits log | on | kill, enemies; off without them)", sword::kFile, kBladeFile);
 }
 
 uint32_t Give(int arm, const Blade& b) {

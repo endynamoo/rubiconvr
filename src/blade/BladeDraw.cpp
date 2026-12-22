@@ -17,6 +17,7 @@
 #include <string>
 
 #include "blade/BladeDrawConfig.h"
+#include "blade/BladeFile.h"
 #include "blade/BladePass.h"
 #include "blade/BladeStory.h"
 #include "common/Exiting.h"
@@ -31,7 +32,6 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-constexpr wchar_t kFile[] = L"rubiconvr_blade.txt";
 constexpr double kKeep = 0.5;       // seconds the objects outlive the file
 constexpr float kUpperArm = 0.60f;  // the AC's arms as rounded sticks, metres [guess, from the pictures]
 constexpr float kForeArm = 0.55f;
@@ -193,22 +193,9 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[8192];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
-
 void PollFile() {
     std::string text;
-    const bool has = ReadText(&text);
+    const bool has = ReadBladeText(g_dir, &text);
     if (has == g_hadFile && text == g_text) return;
     g_hadFile = has;
     g_text = text;
@@ -219,13 +206,13 @@ void PollFile() {
     if (!on) {
         if (was) {
             g_offAt = Now();
-            Log("blade: the picture: %s: nothing is drawn", has ? "off" : "rubiconvr_blade.txt is gone");
+            Log("blade: the picture: %s: nothing is drawn", has ? "off" : "neither rubiconvr_sword.txt nor rubiconvr_blade.txt is there");
         }
         return;
     }
     std::string ignored;
     for (const std::string& e : p.errors) ignored += (ignored.empty() ? "" : " | ") + e;
-    Log("blade: the picture: colour %06X, core %.2f, glow %.2f, %.2f m wide, the light wavers by %.0f %%, %s, hidden by %s%s%s%s", c.rgb, c.core,
+    Log("blade: the picture: a %s, colour %06X, core %.2f, glow %.2f, %.2f m wide, the light wavers by %.0f %%, %s, hidden by %s%s%s%s", c.flame ? "flame" : "beam", c.rgb, c.core,
         c.glow, c.width, c.flicker * 100, c.trail ? "with its trail" : "no trail",
         c.hide == DrawConfig::Hide::Depth ? "the scene's depth" : c.hide == DrawConfig::Hide::Arms ? "the AC's own arms only" : "nothing",
         c.test == DrawConfig::Test::No      ? ""

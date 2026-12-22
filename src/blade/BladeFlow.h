@@ -92,6 +92,20 @@ inline Line LineOf(const Posed& a, const Config& c) {
     return l;
 }
 
+// `mount forearm`: the game's own sword runs on from the forearm (the run65 recording), beside the fist. A frame at the
+// wrist, ahead along the forearm, its upper side the weapon's own turned onto it. False: no arm to speak of, *a stays.
+inline bool ForearmMount(const body::Qs& fore, const body::Qs& hand, Posed* a) {
+    using namespace vrik;
+    const V3 way = hand.t - fore.t, up = Rot(a->weapon.q, a->up);
+    if (!Finite(way) || !(Len(way) > 0.2f)) return false;
+    const V3 ahead = way * (1.0f / Len(way)), over = up - ahead * Dot(up, ahead);
+    if (!(Len(over) > 0.05f)) return false;  // the weapon's upper side along the forearm: no side is up
+    a->weapon.t = hand.t;
+    a->barrel = Rot(QConj(a->weapon.q), ahead);
+    a->up = Rot(QConj(a->weapon.q), over * (1.0f / Len(over)));
+    return true;
+}
+
 // ---- The trigger --------------------------------------------------------------------------------------------------
 
 class TriggerPull {
@@ -238,6 +252,8 @@ public:
         return counted;
     }
     float speed = 0, level = 0;
+    // The stroke that `level` is of has been counted.
+    bool Counted() const { return told_; }
     uint32_t count = 0;
     bool wild = false;
 
@@ -280,6 +296,7 @@ inline const char* OffText(Off o) {
         case Off::Stowed: return "its weapon is in the holster";
         case Off::NotInPlay: return "not in play, or its controller is gone";
         case Off::NoBlade: return "the arm holds no blade";
+        case Off::Used: return "used up";
         default: return "never lit";
     }
 }
@@ -293,6 +310,7 @@ struct Input {
     bool weaponRead = false;  // this look; else the last one stands for kWeaponHold
     bool blade = false;       // it can be one (IsBlade)
     bool inHand = true;       // carry::Ready
+    bool end = false;         // the sword is used up (blade/Sword.h): out, by its own reason
     // The trigger and the controller.
     bool controls = false;    // the triggers are ours and fresh
     float trigger = 0;        // 0..1, as the player pulls it
@@ -372,6 +390,7 @@ public:
         if (!there_) Put(Off::NoBlade, true);
         else if (!in.inHand) Put(Off::Stowed, false);
         else if (!haveSeen_ || in.now - seenAt_ > c.lost) Put(Off::NotInPlay, false);
+        if (in.end) Put(Off::Used, false);
         const bool mine = there_ && in.inHand;
 
         // The switch.
@@ -478,7 +497,8 @@ private:
         }
         if (unswung_ > 0) owed_ += poseDt;
         b_.tipSpeed = swing_.speed;
-        b_.swing = swing_.level;
+        // The sword is paid by the counted swing: one that is not (yet) counted neither cuts nor sounds.
+        b_.swing = c.sword.on && !swing_.Counted() ? 0.0f : swing_.level;
         b_.swings = swing_.count;
 
         out_.blade = b_;
