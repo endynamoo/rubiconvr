@@ -970,7 +970,8 @@ DWORD WINAPI AnchorThread(void*) {
                            rig.chrIsPlayer && rig.place.hasRot;
         // The live facing's other sources: ChrCam's own camera (+0x10) and its follow camera's m_camRot.y.
         PollFaceTune();
-        bool chrCamOk = false, camRotOk = false;
+        bool chrCamOk = false, camRotOk = false, rigPosOk = false;
+        V3 rigPos;
         float physYaw = 0, chrCamYaw = 0, camRotYaw = 0;
         if (rigOk) physYaw = FwdYaw(rig.place.fwd);
         if (rig.chrCam) {
@@ -991,6 +992,15 @@ DWORD WINAPI AnchorThread(void*) {
                 std::fabs(rad) < 10.0f) {
                 camRotOk = true;
                 camRotYaw = rad * 57.29578f;
+                // The AC's place as the camera rig latched it for this frame (follow +0x160 [live, run33: it
+                // follows the AC exactly]): written in the camera's update, so it belongs to the camera write
+                // that kicked this read; PlayerIns +0x5F0 is written by the simulation at another moment.
+                float f3[3];
+                if (bridge::Mem().ReadBytes(static_cast<uintptr_t>(follow + 0x160), reinterpret_cast<uint8_t*>(f3), sizeof(f3)) &&
+                    std::isfinite(f3[0]) && std::isfinite(f3[1]) && std::isfinite(f3[2])) {
+                    rigPosOk = true;
+                    rigPos = V3{f3[0], f3[1], f3[2]};
+                }
             }
         }
         {
@@ -1031,6 +1041,24 @@ DWORD WINAPI AnchorThread(void*) {
                     s.valid = 1;
                     s.anchor.bone = a.bone;
                     s.anchor.acPos = a.acPos;
+                    // The camera's frame: the rig's latched place plus its slowly followed offset to the AC's
+                    // place (run47, 2026-12-22, the owner: "the camera disconnects from the head bone ... ping
+                    // ponging": +0x5F0 was read a frame of travel early or late against the camera's write).
+                    {
+                        static bool have = false;
+                        static V3 off;
+                        if (rigPosOk) {
+                            const V3 d = a.acPos - rigPos;
+                            if (!have || camwrite::Len(d - off) > 5.0f) off = d;
+                            else off = off + (d - off) * 0.02f;
+                            have = true;
+                            const V3 shift = (rigPos + off) - a.acPos;
+                            s.anchor.acPos = s.anchor.acPos + shift;
+                            s.anchor.bone = s.anchor.bone + shift;
+                        } else {
+                            have = false;
+                        }
+                    }
                     s.anchor.hasBodyFwd = a.hasRot;
                     s.anchor.bodyFwd = a.bodyFwd;
                     s.anchor.fromPose = a.fromPose;
