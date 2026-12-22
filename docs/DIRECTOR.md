@@ -172,5 +172,8 @@ The first run with `watch`, 2026-12-22, in the AC test.
 
 Run 69, with the same code, showed the same: the intro right, SCENE as soon as the head camera was ours, four stops of which none was MENU.
 
+The new rule over run 53's recorded camera writes (12 s of play and one pause): the chase camera in 1,426 of 1,427 looks, where the old comparison
+said no 1,410 times, and the one stop of 4.7 s found.
+
 `tests/director_replay_selftest.cpp` plays those signs again in a world whose slots copy our camera on as the game's do. It fails with the code
 run 68 ran.
