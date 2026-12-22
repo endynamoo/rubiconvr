@@ -40,6 +40,47 @@ week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 Newest first. Everything here was watched in the headset. Unless a caption says otherwise, a clip is the flat game window,
 recorded on the PC; the pilot name is blurred.
 
+The next six clips show the build we are testing now, which is not released yet. The enemy's AI is switched on in the
+first five of them. All six are from AC test, one eye's view.
+
+<p align="center">
+  <img src="assets/fight-sword.gif" width="600" alt="From the AC's head: an assault boost through enemy fire, the green sword comes out, and one swing cuts the enemy AC, which is right in front of the view">
+</p>
+
+*Sword against an enemy that shoots back (day one): boost in through its fire, one swing of the arm, and the cut lands.*
+
+<p align="center">
+  <img src="assets/fight-dodge.gif" width="600" alt="From the AC's head: the rifle fires, missiles come in and pass on the right as the AC dodges, then two more pass on the left and turn round">
+</p>
+
+*Dodging missiles (day one): a quick boost as they come in. The first ones pass on the right, the next two on the left, and
+none of them hit.*
+
+<p align="center">
+  <img src="assets/fight-cannons.gif" width="600" alt="From the AC's head: the enemy AC lands close by and both shoulder cannons fire blue beams, but it jets away and shoots back">
+</p>
+
+*The enemy moves (day one): it lands close by, gets away from both shoulder cannons, and shoots back.*
+
+<p align="center">
+  <img src="assets/reload-in-the-fight.gif" width="600" alt="The left hand takes a glowing magazine from the hip and pushes it into the rifle, then pulls back the glowing part on top while shots come in, and the rifle fires again">
+</p>
+
+*Reloading by hand in the middle of the fight (day one): take a magazine at your hip, push it in, pull back the part that
+glows and let it snap home. Then fire.*
+
+<p align="center">
+  <img src="assets/reload-perfect.gif" width="600" alt="A glowing magazine at the hip is taken by the left hand and slammed into the rifle, the part on top glows, is pulled back and snaps home as the enemy shoots">
+</p>
+
+*A perfect reload (day one): slam the magazine in and finish quickly, and you get five extra rounds.*
+
+<p align="center">
+  <img src="assets/reload-close-up.gif" width="600" alt="Close to the rifle: the magazine goes in, the long part on top lights up orange, and the left hand pulls it back and lets it go">
+</p>
+
+*The last step, without an enemy (day one): the magazine goes in, the part on top glows, and your hand pulls it back.*
+
 <p align="center">
   <img src="assets/dive-slash.gif" width="600" alt="Diving from high above the arena with the sword raised, then a slash across the training AC as the AC reaches it">
 </p>
@@ -148,6 +189,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- 📼 **New clips: a fight with an AC that fights back, and reloading by hand.** Six clips above, from the build being tested
+  now. The dodge on B, taking a magazine with the grip alone and pulling back the part on top of the rifle are in that
+  build and not in this repository yet. (#?)
 - **Credit where it is due:** the reload sounds coming with the alpha are made from real recordings in the Sonniss GDC 2026
   bundle, and the README now names Sonniss and the five sound makers behind them.
 - ✅ **The HUD on a curved panel of its own:** it is off the picture and wraps round you, sharp and easy to read, and the
