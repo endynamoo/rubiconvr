@@ -5,6 +5,7 @@
 //   rubiconvr_reload.txt   next to the game's exe, read again every 250 ms; without it nothing here runs
 // It needs the arms (rubiconvr_vrik.txt `arms on`): the magazine is in the AC's hand.
 
+#include "reload/HipRack.h"
 #include "reload/PartTypes.h"
 #include "reload/ReloadTypes.h"
 #include "xr/StereoPose.h"
@@ -59,6 +60,9 @@ bool LatestParts(PartsWanted* out);
 
 // The newest Flow, any thread, lock-free. False when none was made for a quarter of a second (off, a menu, no arms).
 bool LatestFlow(Flow* out);
+
+// The magazines at the hips, for the picture (HipRack.h); as LatestFlow, and of the same step.
+bool LatestRacks(Racks* out);
 
 // Once, at the mod's start.
 void Start();

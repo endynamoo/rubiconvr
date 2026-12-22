@@ -55,6 +55,11 @@ struct Stamped {
 };
 stereo::SeqBox<Stamped> g_flowBox;  // one writer: the arms' thread
 stereo::SeqBox<PartsWanted> g_partsBox;  // the same
+struct StampedRacks {
+    Racks racks;
+    uint64_t tickMs = 0;
+};
+stereo::SeqBox<StampedRacks> g_racksBox;  // the same
 
 using AmmoPart = bool (*)(Arm, Ammo*);
 using WellPart = bool (*)(Arm, const Carrier&, Place*);
@@ -104,6 +109,8 @@ Second g_second;
 ReloadFlow g_flow;
 BodyFrame g_body;
 HipPlace g_hipPlace[kArms];
+RackLights g_racks;             // the magazines at the hips
+float g_quickFar[kArms] = {};   // s thumb and grip are held for a quick reload with the gun too far off; -1: the log has it
 SimWeapon g_sim[kArms];
 KeptWalk g_walk;
 PatternPlayer g_felt[kArms];
@@ -151,6 +158,71 @@ Pose3 Fist(V3 grip, const vrik::HandGoal& g) {
     return PoseOf(p);
 }
 
+// Where the magazines at the hips hang, in the AC's own space: put there as the hands are (body/VrikFrame.h), from the eye
+// this frame is drawn from, or they would swim against them. False: not known (no fresh camera write at the AC's eyes).
+bool RacksInAc(const Config& c, float scale, Place rack[kArms]) {
+    constexpr double kEyeFresh = 0.25;  // s
+    camwrite::DrawnEye eye;
+    LARGE_INTEGER now, perSecond;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&perSecond);
+    if (!g_body.Have() || !camwrite::LastDrawnEye(&eye) ||
+        static_cast<double>(now.QuadPart - eye.qpc) > kEyeFresh * static_cast<double>(perSecond.QuadPart))
+        return false;
+    const float turnC = std::cos(eye.yaw), turnS = std::sin(eye.yaw);
+    const auto inAc = [&](V3 cm) {
+        const V3 from = camwrite::InStartFrame(eye.ref, stereo::Sub(g_body.Out(cm), eye.head.p)) * scale;
+        return vrik::EyeInModel(eye.at, eye.centre + camwrite::YawVec(from, turnC, turnS));
+    };
+    for (int i = 0; i < kArms; ++i) {
+        const RackPose at = RackAt(c.rack, HipDown(c), c.hipBack, i);
+        Place p;
+        p.pos = inAc(at.mouth);
+        p.z = inAc(at.mouth + at.into * 10.0f) - p.pos;
+        p.y = inAc(at.mouth + at.along * 10.0f) - p.pos;
+        rack[i] = At(p.pos, TurnOf(p));
+    }
+    return true;
+}
+
+// The lights of both for this step, and out to the picture.
+void ShowRacks(const Input& in, const Output& out, const Config& c, const Place rack[kArms], bool known, float dt, uint64_t ms) {
+    StampedRacks s;
+    s.tickMs = ms;
+    s.racks.onGun = out.onGun;
+    if (in.mode == Mode::Away) g_racks.Reset();
+    if (out.tookAt >= 0) g_racks.Taken(out.tookAt);
+    float reached[kArms] = {};
+    for (int i = 0; i < kArms; ++i) {
+        const V3 grip = RackAt(c.rack, HipDown(c), c.hipBack, i).Grip();
+        for (int k = 0; k < kArms; ++k) {
+            const bool carries = out.flow.stage != Stage::Idle && out.flow.stage != Stage::Parts && static_cast<int>(out.flow.hand) == k;
+            if (in.hand[k].tracked && !in.hand[k].behind && !carries) reached[i] = std::max(reached[i], RackNearness(vrik::Len(in.hand[k].body - grip)));
+            // A gun that wants one, by its own well.
+            if (c.quick > 0 && out.wants[k] && out.quickCm[k] >= 0 && out.quickSide[k] == i)
+                reached[i] = std::max(reached[i], RackNearness(out.quickCm[k] - c.quickReach + kRackNear));
+        }
+    }
+    g_racks.Step(out.wants, reached, c.rack.show, in.mode == Mode::Play ? dt : 0.0f, &s.racks);
+    for (int i = 0; i < kArms; ++i) {
+        s.racks.side[i].at = rack[i];
+        if (!known) s.racks.side[i].solid = 0;
+    }
+    g_racksBox.Write(s);
+}
+
+// Said once a try: the hand did its part, the gun is not where the magazine is.
+void TellQuickFar(const Output& out, const Config& c, float dt) {
+    for (int i = 0; i < kArms; ++i) {
+        if (!out.quickFar[i]) g_quickFar[i] = 0;
+        else if (g_quickFar[i] >= 0 && (g_quickFar[i] += dt) > 0.6f && out.quickCm[i] < c.quickReach + 40) {
+            g_quickFar[i] = -1;
+            Log("reload: thumb and grip are held for the quick reload, but the %s gun's magazine well is %.0f cm from the magazine at the %s hip "
+                "(within %g takes it: `quick_reach`)", Side(static_cast<Arm>(i)), out.quickCm[i], out.quickSide[i] ? "right" : "left", c.quickReach);
+        }
+    }
+}
+
 // The event's sound and what each hand feels of it (ReloadFeel.h).
 void Perform(const Flow& f, const Ammo& a, bool tap, const Config& c, double now) {
     const Sensed s = SensedOf(f, a, tap);
@@ -170,8 +242,13 @@ void Tell(const Output& out, const Ammo& a, const Config& c, double now) {
     switch (f.event) {
         case Event::Grabbed:
             if (f.own) {
-                Log("reload: QUICK: the %s arm's weapon itself is at a hip (%.0f cm) with grip and thumb held: loading it (%d of %d in it, %d in "
-                    "reserve)", weapon, hip, a.inMagazine, a.magazineSize, a.reserve);
+                const int i = static_cast<int>(f.hand);
+                char how[96] = "a hand at a hip is enough: `quick_way hold`";
+                if (c.quickPush && out.quickCm[i] >= 0)
+                    std::snprintf(how, sizeof(how), "its well %.0f cm from the magazine at the %s hip", out.quickCm[i], out.quickSide[i] ? "right" : "left");
+                Log("reload: QUICK: the %s arm's weapon itself is at a hip (%.0f cm) with grip and thumb held, %s: loading it (%d of %d in it, %d in "
+                    "reserve)", weapon, hip, how, a.inMagazine, a.magazineSize, a.reserve);
+                g_magnetAt = now;
                 break;
             }
             Log("reload: the %s hand took a magazine %.0f cm from a hip (%s) for the %s arm's weapon: %d of %d in it, %d in reserve",
@@ -191,12 +268,20 @@ void Tell(const Output& out, const Ammo& a, const Config& c, double now) {
             g_magnetAt = now;
             Log("reload: the magnet has the %s hand's magazine, %.0f cm from the %s well's line", hand, std::max(out.wellCm, 0.0f), weapon);
             break;
-        case Event::MagnetOff: Log("reload: carried away from the %s well: the magnet let go", weapon); break;
+        case Event::MagnetOff:
+            if (f.own) {
+                Log("reload: the quick reload was let go %.2f s in, before it was home: the magazine is back at the hip", now - g_magnetAt);
+                break;
+            }
+            Log("reload: carried away from the %s well: the magnet let go", weapon);
+            break;
         case Event::Seated:
             if (f.partsLeft > 0 && !f.own) {
                 Log("reload: SEATED in the %s arm's weapon%s, %.2f s after the magnet took it (%.0f cm/s along the well's line, %.0f in all). NOT loaded "
                     "yet: %d part(s) of it to be shut by hand", weapon, f.perfect ? ", slammed in" : "", now - g_magnetAt, out.pushCm, out.moveCm, f.partsLeft);
-            } else if (f.own) Log("reload: SEATED in the %s arm's weapon: the quick reload, no bonus", weapon);
+            } else if (f.own)
+                Log("reload: SEATED in the %s arm's weapon: the quick reload, no bonus; %.2f s from the hip, %s (%.0f cm of push, %g sends it in)",
+                    weapon, now - g_magnetAt, !c.quickPush ? "by itself" : out.quickIn ? "PUSHED in" : "it went in by itself", out.quickPushed, c.quickWay);
             else if (f.perfect)
                 Log("reload: SEATED in the %s arm's weapon, PERFECT: slammed in at %.0f cm/s along the well's line (%.0f in all), %.2f s after "
                     "the magnet took it: %d round(s) over its %d%s", weapon, out.pushCm, out.moveCm, now - g_magnetAt, f.bonus, a.magazineSize,
@@ -393,7 +478,15 @@ void Step(double nowSec, const vrik::SolveReport& r) {
             g_planOf[i] = in.ammo[i].weapon;
             SayPlan(arm, g_plans[i], in.scale / 100, c);
         }
-        if (carried && !carry::Ready(held, i)) in.ammo[i].ok = false;  // in its holster (carry/): it takes no magazine
+        const bool ready = !carried || carry::Ready(held, i);
+        in.hand[i].full = ready && real[i].ok;
+        if (!ready) in.ammo[i].ok = false;  // in its holster (carry/): it takes no magazine
+    }
+    Place rack[kArms];
+    const bool racked = placed && RacksInAc(c, in.scale, rack);
+    for (int i = 0; i < kArms && racked; ++i) {
+        const Pose3 p = OutOf(carrier, PoseOf(rack[i]));
+        in.rack[i] = At(p.pos, p.turn);
     }
 
     const Output out = g_flow.Step(in, c);
@@ -401,6 +494,8 @@ void Step(double nowSec, const vrik::SolveReport& r) {
     PartsWanted wanted = out.parts;
     wanted.tickMs = ms;
     g_partsBox.Write(wanted);
+    ShowRacks(in, out, c, rack, racked, dt, ms);
+    TellQuickFar(out, c, dt);
     g_forGrips = g_flow.Grips(c);
     if (in.mode == Mode::Away) g_forGrips.on = false;
     g_words = c;
@@ -627,6 +722,13 @@ bool LatestParts(PartsWanted* out) {
     PartsWanted w;
     if (!g_on.load(std::memory_order_acquire) || !g_partsBox.Read(&w) || GetTickCount64() - w.tickMs > kFlowMs) return false;
     *out = w;
+    return true;
+}
+
+bool LatestRacks(Racks* out) {
+    StampedRacks s;
+    if (!g_on.load(std::memory_order_acquire) || !g_racksBox.Read(&s) || GetTickCount64() - s.tickMs > kFlowMs) return false;
+    *out = s.racks;
     return true;
 }
 

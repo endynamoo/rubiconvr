@@ -22,8 +22,12 @@ iterate". Not tried yet (🧪): the flick, and the weapon's own parts. Code: `sr
 still in a gun, with a single round left or all but one, no hand gets another for it: the thumb at the hip feels one short
 buzz, and the log says why. (To throw out a part-used one on purpose: "The flick", below.) Then one of two ways:
 
-**Quick: the gun to a hip.** Bring the empty gun itself to a hip, either one, and hold grip and thumbrest together. It is
-loaded in 0.3 s, whatever the hand does meanwhile. No extra rounds.
+**What to reach for glows.** While a gun needs a magazine, one hangs at each hip with an orange outline, slowly pulsing;
+steady and brighter when a hand, or the gun itself, is near it: "The magazines at the hips", below.
+
+**Quick: the gun onto a hip's magazine.** Hold grip and thumbrest, and bring the empty gun down onto the glowing magazine, at
+either hip. Close to it the magazine jumps up under the gun; push the gun down onto it and it is in, or wait 0.3 s and it goes
+in by itself. Only then are the rounds there. Let go before that and it is back at the hip. No extra rounds.
 
 **By hand: a magazine to the gun.**
 
@@ -67,6 +71,15 @@ waits 0.3 s for its thumb before it fires. `carry/CarryFlow.h` decides that, als
 each side. Nodding and glancing do not move them; turning round does. Within 45 cm takes, and at most 30 cm ahead of the
 body (run64: with 26 and 10 the hands never got there); hands that aim are further forward. Standing or sitting makes no
 difference.
+
+**The quick reload is a movement** (`src/reload/QuickReload.h`). The owner of run71: "Quick reload at the hip" is to be iterated. That
+version asked for a hand somewhere at a hip and then for 0.3 s: it was done from 39, 21 and 49 cm, and nothing was seen to
+come from anywhere. Now the gun's own magazine well has to come within 25 cm of the magazine that hangs there (`quick_reach`),
+with grip and thumb held, closed in any order and as long before as one likes. The magazine is at the gun after 0.18 s, 8 cm
+under the well and in line with it. 5 cm of the hand's own way down (`quick_push`), or the way it came down with, sends it in, over
+0.1 s: some 0.28 s in all. Held still it takes 0.58. A push of the arm that has the gun is the slam's little sister, and slower and
+worth less than it. `quick_way hold` is the version before. While the gun is near a magazine it wants, that grip does not fire the
+shoulder weapon.
 
 **The magnet works in the well's own frame**, so neither the AC's speed (85 m/s is 0.7 m a frame) nor the weapon's arm
 moving shows in the magazine's way. What it draws the AC's hand to is a place, eased over 0.16 s and given back over 0.2 s
@@ -120,9 +133,10 @@ Genkō's bow, scabbard and finishers (branch `test/next`, `src/game`), whose own
 | in at 30 cm/s and more | the short sword's magnet |
 | back in 0.2 s | the hand leaving the bow string |
 
-Guesses: how much faster it gets near the well (4 times), the line's length (15 cm), where the magazine sits in the hand (8 cm
-over the grip, 3 ahead), the hips' 20 cm to the side; the slam's 120 cm/s (over everything measured in run65, but no slam was
-asked for then); the quick reload's 0.3 s; the bonus's 15 %; everything about the flick.
+Guesses: how much faster it gets near the well (4 times), the line's length (15 cm), where the magazine sits in the hand (its mouth
+10 cm over the palm, so that the fist is round its handle), the hips' 20 cm to the side; the slam's 120 cm/s (over everything measured in run65, but no slam was
+asked for then); the quick reload's 0.3 s, its 25 and its 5 cm; the bonus's 15 %; everything about the flick; where the magazines
+hang at the hips, and the 5 cm a held one is beside the gun in that hand.
 
 ### Trying it without the game's magazines: `sim`
 
@@ -152,12 +166,17 @@ ammunition and never see the made-up one.)
 | `touch`, `lift`, `grace`, `early` | 0.05, 0.17, 0.25, 1 | the thumb: down this long, off this long before a new touch, off this long and still holding, this long before the hip |
 | `pair` | 0.3 | thumb and grip count as together when this far apart |
 | `after` | 0.5 | this long after a hand had a magazine its grip still moves no weapon |
-| `quick` | 0.3 | the gun at a hip, thumb and grip: loaded in this time; `off` |
+| `quick` | 0.3 | the quick reload: its magazine waits this long under the gun for the push, then goes in by itself; `off` |
+| `quick_way push/hold` | push | the gun comes down onto the hip's magazine; or: a hand at a hip is enough, loaded in `quick` seconds |
+| `quick_reach` | 25 | the gun's well this near the hip's magazine takes it |
+| `quick_push` | 5 | this much further down sends it in |
+| `rack need/always/off` | need | the magazines at the hips: while a gun needs one; plain ones the rest of the time as well; never |
+| `rack_at OUT LIFT AHEAD` | 22 18 30 | their mouths: sideways from the body's middle, over the hip, ahead of it |
 | `slam` | 120 | cm a second toward the well for a perfect reload; `off` |
 | `slam_wait` | 0.25 | the magnet holds back at most this long for a hand still on its way |
 | `bonus` | 0.15 | a perfect one's extra rounds, as a share of the magazine; `off`. In the game not with `perfect off`, below |
 | `eject flick` / `eject off` | off | the flick; `eject flick 80`: degrees |
-| `hold UP AHEAD` | 8 3 | the magazine in the hand, from the grip |
+| `hold UP AHEAD [INWARD]` | 10 0 5 | the held magazine's mouth from the palm; INWARD: beside the gun, while that hand has one |
 | `reach` | 35 | the magnet, from the well's line |
 | `span` | 15 | that line's length |
 | `leave` | 8 | past the reach by this it lets go |
@@ -224,7 +243,11 @@ its reload.
 ### The picture
 
 - **The shapes** are plain and our own: a box (24 rounds and more), a short box (up to 8), a drum (80 and more), one
-  large shell (weapons with a single shot). About a metre long, as a mech's fingers want it.
+  large shell (weapons with a single shot). A box is a T from the side: a wide head that goes into the gun, 1.3 m long as the
+  rifle's own, and under it the handle the fist closes round. Bare metal at every corner, rounds behind a window and at the
+  mouth, and one orange band that shines a little by itself. (The first ones, half a metre wide and dark, were hard to see:
+  "How the magazine looks", the owner after run71.)
+- **In the hand** it is in the PALM (`HandIn::palm`, where that hand holds its gun), not at the wrist, 0.64 m behind it, as in run71.
 - **Into the finished image, before it goes to the headset**, each eye with its own camera and the frame it was drawn from
   (`render/NsReplay.cpp`): the left eye's before the frame's lists run again for the right, the right eye's after. Only
   with native stereo. With the VR UI's split on, the HUD is not in these images; without it, a magazine covers the HUD.
@@ -239,9 +262,26 @@ its reload.
   tumble, and fade after 1.5 to 2.1 s. The game throws one of its own out of an emptied weapon: should there be two,
   `mesh noold` leaves the game's. Sparks for a third of a second when one seats.
 
-**What it costs.** Nothing without the file. With it, some arithmetic once a frame, and only while there is something to
+### The magazines at the hips
+
+The owner, after run71: "Having an orange highlight at the magazine clip on either hip would help too". `src/reload/HipRack.h`.
+
+- **Where.** At either hip of the player's body as the hands' part has it (headset alone, not a controller), put into the AC the
+  way the hands are. The mouth 22 cm to the side, 18 over the hip joint and 30 ahead of it. At the joint itself nobody would
+  see it: the game's picture ends 42 degrees under its middle, and run71's pilot looked 46 to 59 degrees down for each take. There it
+  comes into the picture at some 40 degrees down, and it is never in it while looking ahead (`magazine_selftest`).
+- **Whose.** At each hip the one for the OTHER hand's gun, if that needs one; else the one for the gun that does. The hand that takes
+  it has that very magazine: it goes from the hip into the hand in 0.12 s, and is gone from the hip.
+- **The orange.** A line of 3 cm (AC) round it, a soft glow of more than a metre, and its turned edges. It pulses every 1.7 s; from 38 cm to
+  20 cm of a hand it gets steady and bright, for a gun that is brought to it a little further. A line, because orange is also a boosting AC's
+  own light, and that light has no edges.
+- **Behind the AC's own body** it stays, at just under half: its hips are where the AC's thighs and chest plates are.
+- **`rack need`** is the default: an orange magazine that comes when a gun runs dry says so by coming. `rack always` leaves plain ones there.
+
+**What it costs.** Nothing without the file, and nothing for the hips' magazines while they are out of the picture. With it, some arithmetic once a frame, and only while there is something to
 draw one short list an eye: a depth buffer cleared, about a thousand triangles for each magazine, at most 36 pixel
-patches copied. The GPU's time is **not measured yet**: `mesh cost` puts it in the log. The limit is 0.2 ms for both eyes.
+patches copied. In `magazine_draw_selftest --gpu`, without the game, on the PC of 2026-12-22, 2560x1440: 0.020 ms an eye for one in
+the hand, 0.028 with both hips glowing. In the game it is **not measured yet**: `mesh cost` puts it in the log. The limit is 0.2 ms for both eyes.
 The Present thread never waits: with nothing ready, nothing is drawn.
 
 ### The words
@@ -263,7 +303,7 @@ In `rubiconvr_reload.txt`, read again every 250 ms.
 | `well R U F [TILT [ROLL [SIZE]]]` | every weapon's well: metres right, up, forward; degrees; the magazine's size |
 | `well left ...`, `well right ...`, `well id N ...` | one arm's; one weapon's, by the id the log gives |
 | `well bones` | the weapon models' bones into the log, once an AC (read only) |
-| `well bone` | the well at the weapon's own magazine bone, where one is named so |
+| `well bone` | the well where the weapon's learned plan has its magazine (RELOAD-PARTS.md); without a plan at its magazine bone, where one is named so |
 
 ### Not known
 
@@ -544,7 +584,7 @@ from step 3 on `arms on` in `rubiconvr_vrik.txt` and native stereo's `eyes`.
 1. **The ammunition is read right** (AC test, a minute, writes nothing): "The live test", part 1. Only the empty
    `rubiconvr_reload_probe.txt`.
 2. **The hold** (half a minute): part 2, `hold test 4`. This is the first run that writes.
-3. **The drawing** (ten seconds): `mesh test 4` and `mesh cost`. A dark magazine with an ochre band turns 4 metres ahead (half
+3. **The drawing** (ten seconds): `mesh test 4` and `mesh cost`. A dark magazine with an orange band turns 4 metres ahead (half
    a metre for the player), the same in both eyes, whole, sharp and at one depth when each eye is closed in turn. The log:
    `the magazines can be drawn`, then every 5 s `eyes drawn`, `hidden by the scene's depth`, the GPU's time.
 4. **The wells** (a minute): `mesh show` and `well bones` instead. One magazine hangs from each gun and one stands beside
@@ -556,8 +596,8 @@ from step 3 on `arms on` in `rubiconvr_vrik.txt` and native stereo's `eyes`.
 6. **The ways to reload, with made-up magazines** (`sim`, and `eject flick` as a second line; two minutes). The log's
    `reload:` lines name each.
    1. Fire a few rounds, not all. Other hand to the hip, thumb down, no grip: a short buzz and no magazine.
-   2. Empty the gun. Bring THAT gun to the left hip, then grip and thumb: it is loaded. Empty it again, the same at the right hip.
-      The log: `QUICK`.
+   2. Empty the gun. Look down: an orange magazine at each hip. Hold grip and thumb, bring THAT gun down onto the left one: it jumps
+      to the gun and goes in with the push. Empty it again, the same at the right hip, and once without pushing. The log: `QUICK`, `PUSHED in`.
    3. Empty it. Other hand to a hip, thumb and grip together as you did in run65, and push the magazine in slowly: a
       thump, no bonus. No weapon goes into a holster and no missile leaves.
    4. Again, but slam it in from below: a harder sound that rings, a longer blow in the hands. The log: `PERFECT`, `35 of 30`, and

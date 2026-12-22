@@ -44,6 +44,7 @@ V3 N(const MagVertex& v) { return {v.n[0], v.n[1], v.n[2]}; }
 
 void Shapes() {
     for (int s = 0; s < kShapes; ++s) {
+        if (static_cast<Shape>(s) == Shape::Halo) continue;  // a flat square
         const Mesh m = MakeMesh(static_cast<Shape>(s));
         const std::string name = ShapeText(static_cast<Shape>(s));
         Check(!m.v.empty() && m.v.size() % 3 == 0, (name + ": has triangles").c_str());
@@ -95,13 +96,20 @@ void Shapes() {
         std::printf("      %s: %d triangles, x %.2f..%.2f, y %.2f..%.2f, z %.2f..%.2f m\n", name.c_str(), m.Triangles(), m.low.x, m.high.x,
                     m.low.y, m.high.y, m.low.z, m.high.z);
         if (static_cast<Shape>(s) == Shape::Spark) continue;
+        // Its outline: the same, a little larger on every side.
+        const Mesh o = MakeMesh(static_cast<Shape>(s), 0.05f);
+        Check(o.v.size() == m.v.size() && Near(o.high - m.high, V3{0.05f, 0.05f, 0.05f}, 0.012f) && Near(m.low - o.low, V3{0.05f, 0.05f, 0.05f}, 0.012f),
+              (name + ": its outline is 5 cm larger all round").c_str());
         const V3 size = m.high - m.low;
         Check(m.high.z >= 0 && m.high.z < 0.12f && size.z > 0.6f && size.z < 1.5f && m.low.z < -0.55f,
               (name + ": hangs from its mouth, the length of a mech's magazine").c_str());
-        Check(size.x < 0.65f && size.y < 1.1f && m.Triangles() < 1500, (name + ": no wider than it should be, and cheap").c_str());
+        Check(size.x < 0.70f && size.y < 1.4f && m.Triangles() < 1500, (name + ": no wider than it should be, and cheap").c_str());
     }
     const Mesh box = MakeMesh(Shape::Box);
-    Check(box.high.y - box.low.y > (box.high.x - box.low.x) * 1.4f, "box: longer along the barrel (y) than across");
+    Check(box.high.y - box.low.y > (box.high.x - box.low.x) * 2.5f, "box: longer along the barrel (y) than across");
+    int lit = 0;
+    for (const MagVertex& v : box.v) lit += v.metal > 1.5f && v.c[0] > v.c[1] * 2.5f && v.c[1] > v.c[2] * 5;
+    Check(lit > 100, "box: orange marks that shine by themselves");
 
     Ammo a;
     a.ok = true;
@@ -351,8 +359,137 @@ void OwnGun() {
     b.flow.magazine.pos = well.pos - well.z * 0.4f;
     b.weapon[0].t = b.weapon[0].t + V3{0, 0.5f, 0};
     s.Step(b, c);
-    const int n = s.Items(110, c, Xf{}, 0, it, kMostItems, &seen);
+    const int n = s.Items(110, c, Sight{}, 0, it, kMostItems, &seen);
     Check(n == 1 && Near(it[0].at.pos, well.pos - well.z * 0.4f + V3{0, 0.5f, 0}, 0.01f), "the quick reload: up into the gun that is at the hip");
+    // `well bone`: the learned plan's well, for the weapon it was learned from.
+    {
+        PictureConfig bone;
+        bone.useBone = true;
+        Scene t;
+        Ammo a;
+        a.ok = true;
+        a.weapon = 77;
+        t.SetAmmo(Arm::Right, a);
+        Well w;
+        w.right = 0.3f;
+        w.up = 0.1f;
+        w.forward = 2;
+        w.roll = 90;
+        t.SetPlan(Arm::Right, 77, w);
+        t.Step(BodyAt(120, {0, 0, 0}), c);
+        const Place plain = t.WellNow(Arm::Right);
+        t.Step(BodyAt(121, {0, 0, 0}), bone);
+        const Place by = t.WellNow(Arm::Right), want = WellPlace(t.GunNow(Arm::Right), w);
+        Check(Near(by.pos, want.pos) && Near(by.z, want.z) && Len(plain.pos - by.pos) > 0.2f && t.FromBone(Arm::Right) && !t.FromBone(Arm::Left),
+              "`well bone`: the well its plan has learned; without the word the numbers");
+        a.weapon = 78;
+        t.SetAmmo(Arm::Right, a);
+        t.Step(BodyAt(122, {0, 0, 0}), bone);
+        Check(Near(t.WellNow(Arm::Right).pos, plain.pos) && !t.FromBone(Arm::Right), "... and never another weapon's");
+    }
+    // Just off the hip it is the body's still, and a gun that moves does not take it along.
+    b.haveRacks = true;
+    b.racks.onGun = 0;
+    b.frame = 111;
+    b.weapon[0].t = b.weapon[0].t + V3{0, 0.5f, 0};
+    s.WellOf(Arm::Left, rv::body::FromQs({{10, 0, 0}, Quat{}, {1, 1, 1}}), &well);
+    b.flow.magazine = well;
+    b.weapon[0].t = b.weapon[0].t + V3{0.3f, 0, 0};
+    s.Step(b, c);
+    Check(s.Items(111, c, Sight{}, 0, it, kMostItems, &seen) == 1 && Near(it[0].at.pos, well.pos, 0.01f), "... but not while it still comes from the hip");
+}
+
+// The magazines at the hips: in sight for eyes that look down for them, and only then; their light.
+void Hips() {
+    const RackWords words;
+    constexpr float kDown = 175 * (0.936f - 0.530f) - 14.7f - 5.0f, kBack = 5, kScale = 0.0819f;  // ReloadConfig.h's hips
+    Scene s;
+    PictureConfig c;
+    BodyIn b = BodyAt(300, {10, 0, 0});
+    b.haveRacks = true;
+    for (int i = 0; i < 2; ++i) {
+        const RackPose at = RackAt(words, kDown, kBack, i);
+        Check(Near(Len(at.into), 1) && Near(Len(at.along), 1) && Near(Dot(at.into, at.along), 0) && at.into.y > 0.8f && at.into.z > 0.3f &&
+                  at.into.x * at.mouth.x < 0 && (i ? at.mouth.x > 0 : at.mouth.x < 0),
+              "at its own hip, the mouth up, a little ahead and toward the eyes");
+        Place p;
+        p.ok = true;
+        p.pos = at.mouth * kScale;
+        p.z = at.into;
+        p.y = at.along;
+        b.racks.side[i].at = Straight(p);
+        b.racks.side[i].weapon = i ? Arm::Left : Arm::Right;
+        b.racks.side[i].solid = 1;
+        b.racks.side[i].glow = 0.6f;
+    }
+    s.Step(b, c);
+    DrawItem it[kMostItems];
+    Scene::Seen seen;
+    const Xf ac = rv::body::FromQs({b.pos, b.turn, V3{1, 1, 1}});
+    // The game's picture: 0.898 up and down from its middle, 1.597 to the sides (run71).
+    auto look = [&](float down, float aside) {
+        const Quat q = rv::vrik::QMul(Turned({0, 1, 0}, aside), Turned({1, 0, 0}, down));
+        const Xf turn = rv::body::FromQs({{}, q, V3{1, 1, 1}});
+        Xf eye = turn;
+        eye.t = rv::body::ApplyDir(turn, V3{0, 14.7f, 10.5f} * kScale);  // over the neck, before it
+        Sight sight;
+        sight.camera = rv::body::Compose(eye, ac);
+        sight.tanH = 1.597f;
+        sight.tanV = 0.898f;
+        sight.eyes = 0.5f;
+        return s.Items(300, c, sight, 0, it, kMostItems, &seen);
+    };
+    bool ahead = true;
+    for (float down = -40; down <= 5; down += 5)
+        for (float aside = -60; aside <= 60; aside += 20) ahead = ahead && look(down, aside) == 0;
+    Check(ahead, "never in the picture while looking ahead or up: nothing is drawn, nothing is paid for");
+    Check(look(45, 0) == 6 && seen.racks == 2 && seen.things == 2, "both in the picture for eyes 45 degrees down");
+    bool layers = true;
+    for (int i = 0; i < 6; ++i)
+        layers = layers && it[i].layer == (i % 3 == 0 ? Layer::Glow : i % 3 == 1 ? Layer::Itself : Layer::Outline) && it[i].hidden > 0.3f && Near(it[i].glow, 0.6f) &&
+                 it[i].light == kLightShown && Right(it[i].at);
+    Check(layers, "each: the glow, the magazine, then its outline; faintly there behind the AC's own body");
+    Check(look(50, 0) == 6, "... and further down");
+    b.racks.side[0].solid = 0;
+    b.racks.side[1].glow = 0;
+    b.frame = 301;
+    s.Step(b, c);
+    const Xf up = rv::body::FromQs({V3{0, 1.2f, 0}, Turned({1, 0, 0}, 60), V3{1, 1, 1}});
+    Sight sight;
+    sight.camera = rv::body::Compose(up, ac);
+    Check(s.Items(301, c, sight, 0, it, kMostItems, &seen) == 1 && it[0].layer == Layer::Itself, "one taken, the other not glowing: a plain one");
+
+    RackLights lights;
+    Racks out;
+    const bool none[2] = {}, right[2] = {false, true}, both[2] = {true, true};
+    const float far_[2] = {}, near_[2] = {1, 0};
+    for (int k = 0; k < 90; ++k) lights.Step(none, far_, RackShow::Need, 1 / 90.0f, &out);
+    Check(out.side[0].solid == 0 && out.side[1].solid == 0, "nothing needed: no magazine at the hips");
+    float low = 1, high = 0;
+    for (int k = 0; k < 400; ++k) {
+        lights.Step(right, far_, RackShow::Need, 1 / 90.0f, &out);
+        if (k < 60) continue;
+        low = std::min(low, out.side[0].glow);
+        high = std::max(high, out.side[0].glow);
+    }
+    Check(out.side[0].solid == 1 && out.side[1].solid == 1 && out.side[0].weapon == Arm::Right && out.side[1].weapon == Arm::Right,
+          "the right gun needs one: one for it at either hip");
+    Check(Near(low, kRackLow, 0.03f) && Near(high, kRackHigh, 0.03f), "... pulsing");
+    for (int k = 0; k < 40; ++k) lights.Step(right, near_, RackShow::Need, 1 / 90.0f, &out);
+    low = out.side[0].glow;
+    lights.Step(right, near_, RackShow::Need, 0.8f, &out);
+    Check(low > 0.99f && out.side[0].glow > 0.99f && out.side[1].glow < 0.8f, "a hand there: steady, and brighter than the other");
+    lights.Taken(0);
+    lights.Step(none, far_, RackShow::Need, 1 / 90.0f, &out);
+    Check(out.side[0].solid == 0 && out.side[1].solid > 0.9f, "taken: gone from that hip at once, the other fades");
+    for (int k = 0; k < 90; ++k) lights.Step(none, far_, RackShow::Need, 1 / 90.0f, &out);
+    Check(out.side[1].solid == 0, "... and is gone");
+    for (int k = 0; k < 90; ++k) lights.Step(both, far_, RackShow::Need, 1 / 90.0f, &out);
+    Check(out.side[0].weapon == Arm::Right && out.side[1].weapon == Arm::Left, "both guns need one: at each hip the one for the other hand's gun");
+    for (int k = 0; k < 90; ++k) lights.Step(none, far_, RackShow::Always, 1 / 90.0f, &out);
+    Check(out.side[0].solid == 1 && out.side[0].glow == 0, "`rack always`: there, but not glowing");
+    lights.Step(both, far_, RackShow::Off, 1 / 90.0f, &out);
+    Check(out.side[0].solid == 0 && out.side[1].solid == 0, "`rack off`: never");
 }
 
 void Frames() {
@@ -368,24 +505,24 @@ void Frames() {
     const Xf ac = rv::body::FromQs({{500, 0, 0}, Turned({0, 1, 0}, 90), {1, 1, 1}});
     Check(s.WellOf(Arm::Right, ac, &well) && Right(well) && well.pos.x > 490 && Near(well.z.y, std::cos(8 * 0.0174533f), 0.01f) && !*s.NoWell(Arm::Right),
           "the well for the hands: with the AC's place they give, going up into the gun");
-    Check(s.Items(109, c, cam, 0, it, kMostItems, &seen) == 0 && seen.body, "nothing in the hand: nothing drawn");
+    Check(s.Items(109, c, Sight{cam}, 0, it, kMostItems, &seen) == 0 && seen.body, "nothing in the hand: nothing drawn");
     PictureConfig show = c;
     show.show = true;
     s.Step(BodyAt(110, {77, 0, 0}, 90), show);
-    int n = s.Items(110, show, cam, 0, it, kMostItems, &seen);
+    int n = s.Items(110, show, Sight{cam}, 0, it, kMostItems, &seen);
     bool ok = n == 4;
     for (int i = 0; i < n; ++i) ok = ok && Right(it[i].at) && std::fabs(it[i].at.pos.x - 77) < 8 && it[i].at.pos.y > 4 && it[i].at.pos.y < 9;
     Check(ok, "`mesh show`: one in each well and one beside each hand, on the AC of that frame");
-    n = s.Items(105, show, cam, 0, it, kMostItems, &seen);
+    n = s.Items(105, show, Sight{cam}, 0, it, kMostItems, &seen);
     Check(n == 4 && std::fabs(it[0].at.pos.x - 73.5f) < 8 && seen.late == 0, "an image from five frames ago: that frame's AC");
-    s.Items(112, show, cam, 0, it, kMostItems, &seen);
-    Check(seen.body && seen.late == 2 && s.Items(140, show, cam, 0, it, kMostItems, &seen) == 0 && !seen.body,
+    s.Items(112, show, Sight{cam}, 0, it, kMostItems, &seen);
+    Check(seen.body && seen.late == 2 && s.Items(140, show, Sight{cam}, 0, it, kMostItems, &seen) == 0 && !seen.body,
           "a frame missed: one just before it; none for long: nothing");
     PictureConfig off = show;
     off.off = true;
     PictureConfig test;
     test.test = 4;
-    Check(s.Items(110, off, cam, 0, it, kMostItems, &seen) == 0 && s.Items(5, test, cam, 1, it, kMostItems, &seen) == 1 &&
+    Check(s.Items(110, off, Sight{cam}, 0, it, kMostItems, &seen) == 0 && s.Items(5, test, Sight{cam}, 1, it, kMostItems, &seen) == 1 &&
               Near(it[0].at.pos.z, 4, 0.01f) && Right(it[0].at),
           "`mesh off`: none; `mesh test`: one ahead of the camera, without any body");
 
@@ -399,7 +536,7 @@ void Frames() {
     b.flow.magazine.z = {0, 1, 0};
     b.flow.magazine.y = {0, 0, 1};
     s.Step(b, c);
-    n = s.Items(120, c, cam, 0, it, kMostItems, &seen);
+    n = s.Items(120, c, Sight{cam}, 0, it, kMostItems, &seen);
     Check(n == 1 && Near(it[0].at.pos, {12, 5, -3}, 0.01f) && Right(it[0].at) && Near(it[0].at.z, {0, 1, 0}), "in the hand: where the hands say");
 
     // Seating, with the gun moved since the hands asked: the magazine goes with the gun.
@@ -412,13 +549,13 @@ void Frames() {
     b.flow.magazine.pos = well.pos - well.z * 0.4f;
     b.weapon[1].t = b.weapon[1].t + V3{0, 0.5f, 0};
     s.Step(b, c);
-    n = s.Items(121, c, cam, 0, it, kMostItems, &seen);
+    n = s.Items(121, c, Sight{cam}, 0, it, kMostItems, &seen);
     Check(n == 1 && Near(it[0].at.pos, well.pos - well.z * 0.4f + V3{0, 0.5f, 0}, 0.01f), "on the well's line: it moves with the gun, not a frame behind");
     // The hands' own made-up well (`sim`): nobody asked us, so it stays where they have it.
     b.frame = 122;
     b.at = 1.22;
     s.Step(b, c);
-    n = s.Items(122, c, cam, 0, it, kMostItems, &seen);
+    n = s.Items(122, c, Sight{cam}, 0, it, kMostItems, &seen);
     Check(n == 1 && Near(it[0].at.pos, b.flow.magazine.pos, 0.01f), "with `sim`: drawn where the hands' own well has it");
 
     // Seated: gone from the hand, sparks at the well.
@@ -438,13 +575,13 @@ void Frames() {
     b.frame = 124;
     b.at = 1.24;
     s.Step(b, c);
-    n = s.Items(124, c, cam, 0, it, kMostItems, &seen);
+    n = s.Items(124, c, Sight{cam}, 0, it, kMostItems, &seen);
     ok = n == kSparks && seen.things == 0;
     for (int i = 0; i < n; ++i) ok = ok && it[i].shape == Shape::Spark && it[i].shines > 0 && Right(it[i].at) && Len(it[i].at.pos - well.pos) < 1.5f;
     Check(ok && s.WeaponNow(Arm::Right) == 42, "seated: the magazine is the gun's own again, with sparks");
     PictureConfig quiet;
     quiet.sparks = false;
-    Check(s.Items(124, quiet, cam, 0, it, kMostItems, &seen) == 0, "`mesh nosparks`");
+    Check(s.Items(124, quiet, Sight{cam}, 0, it, kMostItems, &seen) == 0, "`mesh nosparks`");
 
     // The old one out, and one let go: both fall, in the world, by the image's own time.
     e.event = Event::OldOut;
@@ -457,28 +594,28 @@ void Frames() {
     s.Happened(e, ammo, 2.0999);  // a moment before its frame was solved, as in the game
     s.Step(BodyAt(210, {10, 0, 0}), c);
     s.Step(BodyAt(212, {10, 0, 0}), c);
-    n = s.Items(212, c, cam, 0, it, kMostItems, &seen);
+    n = s.Items(212, c, Sight{cam}, 0, it, kMostItems, &seen);
     Check(n == 2 && it[0].shape == Shape::Drum && s.Fell() == 2 && Near(it[0].solid, 1), "the old one falls out, the dropped one from the hand");
     const float y212 = it[1].at.pos.y;
-    n = s.Items(210, c, cam, 0, it, kMostItems, &seen);
+    n = s.Items(210, c, Sight{cam}, 0, it, kMostItems, &seen);
     // `pos` is its mouth, which swings about its middle as it tumbles: near where it was let go, either way.
     Check(n == 2 && Near(it[1].at.pos, {0, 9, 0}, 0.005f) && std::fabs(y212 - 9) > 0.001f && std::fabs(y212 - 9) < 0.08f,
           "an earlier image shows it where it was then: no steps, no jumps");
     s.Step(BodyAt(430, {10, 0, 0}), c);
-    Check(s.Items(430, c, cam, 0, it, kMostItems, &seen) == 0, "... and they are gone after two seconds");
+    Check(s.Items(430, c, Sight{cam}, 0, it, kMostItems, &seen) == 0, "... and they are gone after two seconds");
     PictureConfig noold;
     noold.old = false;
     e.event = Event::OldOut;
     s.Happened(e, ammo, 4.31);
     s.Step(BodyAt(431, {10, 0, 0}), noold);
-    Check(s.Items(431, noold, cam, 0, it, kMostItems, &seen) == 0, "`mesh noold`: only the game's own falls");
+    Check(s.Items(431, noold, Sight{cam}, 0, it, kMostItems, &seen) == 0, "`mesh noold`: only the game's own falls");
 
     // The AC's place missed for a frame: events wait for it.
     s.Happened(e, ammo, 4.32);
     BodyIn lost = BodyAt(432, {});
     lost.placed = false;
     s.Step(lost, c);
-    Check(s.Items(432, c, cam, 0, it, 0, &seen) == 0 && !s.WellOf(Arm::Left, here, &well) && s.Fell() == 2, "no place: no well, nothing drawn");
+    Check(s.Items(432, c, Sight{cam}, 0, it, 0, &seen) == 0 && !s.WellOf(Arm::Left, here, &well) && s.Fell() == 2, "no place: no well, nothing drawn");
     s.Step(BodyAt(433, {10, 0, 0}), c);
     Check(s.Fell() == 3, "... and what happened then is not lost");
 
@@ -497,7 +634,7 @@ void Frames() {
     for (int i = 0; i < 9; ++i) s.Happened(e, ammo, 4.45);
     s.Happened([] { Flow x; x.event = Event::Seated; return x; }(), ammo, 4.45);
     s.Step(BodyAt(445, {}), all);
-    Check(s.Items(445, all, cam, 0, it, 6, &seen) == 6, "never more than there is room for");
+    Check(s.Items(445, all, Sight{cam}, 0, it, 6, &seen) == 6, "never more than there is room for");
 }
 
 // ---- The weapons' own bones ---------------------------------------------------------------------------------------------------
@@ -576,6 +713,7 @@ int main() {
     Eyes();
     Depths();
     OwnGun();
+    Hips();
     Frames();
     Bones();
     std::printf(bridgetest::g_failures ? "%d FAILED\n" : "all passed\n", bridgetest::g_failures);
