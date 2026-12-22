@@ -128,6 +128,7 @@ struct Run {
     bool ours = true;       // our thread runs
     bool gameTime = false;
     bool seat[2] = {}, start[2] = {};
+    int bonus = 0;          // of each seated one
     std::string news;       // the last word of either arm
     int writes = 0;
     std::function<void()> between;  // between our read and our write
@@ -149,6 +150,7 @@ struct Run {
             in.size = r.magazine;
             in.seated = seat[a];
             in.start = start[a];
+            in.bonus = in.seated ? bonus : 0;
             in.gameTime = gameTime;
             seat[a] = start[a] = false;
             const HoldOut o = hold[a].Tick(in);
@@ -157,16 +159,25 @@ struct Run {
                 if (between) between();
                 between = nullptr;
                 ++writes;
-                Apply(mod, a, s.current, o);
+                hold[a].Applied(o, Apply(mod, a, s.current, o));
             }
         }
     }
+    std::string all;        // every word, one after the other
+    std::function<void()> frame;    // after each of the game's
     void For(double seconds) {
         const uint64_t end = now + static_cast<uint64_t>(seconds * 1000);
         while (now < end) {
             now += 4;
+            const std::string was = news;
+            news.clear();
             if (ours) Ours();
-            if (now % 8 == 0) w.GameFrame(0.008f);
+            if (news.empty()) news = was;
+            else all += news + "; ";
+            if (now % 8 == 0) {
+                w.GameFrame(0.008f);
+                if (frame) frame();
+            }
         }
     }
 };
@@ -186,9 +197,12 @@ void Words() {
     p = ParseConfig("hold right\nhold test 3 early");
     Check(!p.config.hold[0] && p.config.hold[1] && p.config.testSec == 3 && p.config.testEarly, "words: hold right, a test with early");
     Check(!ParseConfig("hold test 3").config.Holds(), "words: hold test alone holds nothing");
+    p = ParseConfig("hold on\nperfect on\nhold test 2 perfect early");
+    Check(p.config.perfect && p.config.testPerfect && p.config.testEarly && p.errors.empty() && !ParseConfig("hold on").config.perfect && !ParseConfig("perfect on\nperfect off").config.perfect,
+          "words: perfect on; without the word no extra rounds are written");
     Check(!ParseConfig("hold on\nhold off").config.Holds() && !ParseConfig("off\nhold on\n").config.Holds(), "words: hold off, and off wherever it stands");
     for (const char* bad : {"hold", "hold maybe", "hold on now", "hold test", "hold test 0", "hold test x", "hold test 3 late", "hold test nan", "time",
-                            "time 3"}) {
+                            "time 3", "perfect 5", "perfect on on"}) {
         p = ParseConfig(bad);
         Check(!p.errors.empty() && !p.config.Holds() && p.config.testSec == 0, (std::string("words: refused: ") + bad).c_str());
     }
@@ -549,17 +563,124 @@ void Early() {
     }
 }
 
+// ---- The extra rounds of a perfect reload --------------------------------------------------------------------------
+
+void Perfect() {
+    auto seat = [](Run& r, int bonus, int reserve, auto put) {
+        r.w.Fire(kR, 10);
+        r.w.space.Put<int>(World::UnitAt(kR) + at::kReserve, reserve);
+        r.bonus = bonus;
+        r.For(1);
+        r.seat[kR] = true;
+        put(r);
+        r.For(1);
+    };
+    auto plain = [](Run&) {};
+    {
+        Run r;
+        seat(r, 3, 100, plain);
+        Check(r.w.Rounds(kR) == 13 && r.w.Reserve(kR) == 87, "perfect: 13 of 10, all out of the reserve");
+        Check(r.all.find("loaded; perfect: extra rounds out of the reserve; the extra rounds STAYED; ") != std::string::npos, "... said once, and that they stayed");
+        const int writes = r.writes;
+        r.For(3);
+        Check(r.w.Rounds(kR) == 13 && r.w.Reserve(kR) == 87 && r.writes == writes && !r.w.Active(kR), "... once, and the game begins no reload over it");
+        r.w.Fire(kR, 13);
+        r.bonus = 0;
+        r.For(1);
+        r.seat[kR] = true;
+        r.For(1);
+        Check(r.w.Rounds(kR) == 10 && r.w.Reserve(kR) == 77, "the next one, seated as usual: 10");
+    }
+    {
+        Run r;
+        seat(r, 0, 100, plain);
+        Check(r.w.Rounds(kR) == 10 && r.w.Reserve(kR) == 90, "no bonus, no write");
+        Run few;
+        seat(few, 3, 12, plain);
+        Check(few.w.Rounds(kR) == 12 && few.w.Reserve(kR) == 0, "12 left in all: the last two, not three");
+        Run none;
+        seat(none, 3, 10, plain);
+        Check(none.w.Rounds(kR) == 10 && none.w.Reserve(kR) == 0 && none.all.find("no extra rounds: nothing left in reserve") != std::string::npos, "10 left in all: none from nothing");
+        Run endless;
+        seat(endless, 3, -1, plain);
+        Check(endless.w.Rounds(kR) == 13 && endless.w.Reserve(kR) == -1, "a reserve without end stays that");
+    }
+    {
+        // A shot between our read and our write: the pair has changed, nothing is written, the next tick has another go.
+        Run r;
+        seat(r, 3, 100, [](Run& q) {
+            q.For(0.012);  // loaded
+            while (q.w.Rounds(kR) == 0) q.For(0.004);
+            q.between = [&q] { q.w.Fire(kR); };
+            q.For(0.004);
+        });
+        Check(r.w.Rounds(kR) == 12 && r.w.Reserve(kR) == 87, "a shot in the same moment: it stays fired, and the three come all the same");
+    }
+    {
+        // A game that does not keep them.
+        Run r;
+        r.w.Fire(kR, 10);
+        r.bonus = 3;
+        r.For(1);
+        r.frame = [&r] {
+            if (r.w.Rounds(kR) > 10) r.w.space.Put<int>(World::UnitAt(kR) + at::kRounds, 10);
+        };
+        r.seat[kR] = true;
+        r.For(1);
+        Check(r.w.Rounds(kR) == 10 && r.all.find("the game CUT the magazine back to its size") != std::string::npos, "a game that cuts it back: noticed");
+        const int reserve = r.w.Reserve(kR);
+        r.frame = nullptr;
+        r.w.Fire(kR, 10);
+        r.For(1);
+        r.seat[kR] = true;
+        r.For(1);
+        Check(r.w.Rounds(kR) == 10 && r.w.Reserve(kR) == reserve - 10, "... and no more are given after it");
+    }
+    {
+        // Fired off at once: no cut.
+        Run r;
+        r.w.Fire(kR, 10);
+        r.bonus = 3;
+        r.For(1);
+        r.seat[kR] = true;
+        r.frame = [&r] {
+            if (!r.w.Active(kR) && r.w.Rounds(kR) > 8) r.w.Fire(kR);
+        };
+        r.For(1);
+        Check(r.w.Rounds(kR) == 8 && r.w.Reserve(kR) == 87 && r.all.find("CUT") == std::string::npos, "fired off at once, a round a frame: that is no cut");
+    }
+    {
+        // The bridge: only within bounds, never more rounds in all, only over what was read, only the arms.
+        World w;
+        const ammo::WeaponModule mod = ammo::WeaponModule::Find(w.m, w.t, kPlayer);
+        Check(!mod.MoveRounds(kR, 0, 10, 100, 13, 98) && !mod.MoveRounds(kR, 0, 10, 100, 13, 100) && !mod.MoveRounds(kR, 0, 10, 100, 111, -1) &&
+                  !mod.MoveRounds(kR, 0, 10, -1, 13, 5) && !mod.MoveRounds(kR, 0, -1, 100, 13, 86),
+              "the bridge: no round from nothing, no reserve under nothing");
+        Check(!mod.MoveRounds(kLS, 0, 10, 100, 13, 97) && !mod.MoveRounds(kR, at::kUnits, 10, 100, 13, 97) && !mod.MoveRounds(-1, 0, 10, 100, 13, 97), "... only an arm's own unit");
+        Check(!mod.MoveRounds(kR, 0, 9, 100, 12, 97) && !mod.MoveRounds(kR, 0, 10, 99, 13, 96), "... only over the pair that was read");
+        Check(w.Rounds(kR) == 10 && w.Reserve(kR) == 100 && w.Rounds(kLS) == 10, "... and after all of that nothing has moved");
+        Check(mod.MoveRounds(kR, 0, 10, 100, 13, 97) && w.Rounds(kR) == 13 && w.Reserve(kR) == 97 && w.Aside(kR) == 0, "... the right one goes in, both at once");
+    }
+}
+
 // ---- The hands' words --------------------------------------------------------------------------------------------------
 
 void Hands() {
     Flow f;
     f.event = Event::Seated;
     Check(AskOf(f).seated && !AskOf(f).start, "hands: seated");
+    Check(AskOf(f).bonus == 0, "hands: ... no extra rounds");
+    f.perfect = true;
+    f.bonus = 5;
+    Check(AskOf(f).seated && AskOf(f).bonus == 5, "hands: a perfect one brings them along");
     f.event = Event::OldOut;
-    f.stage = Stage::Seating;
-    Check(AskOf(f).start && !AskOf(f).seated, "hands: the old one out with a new one in the hand: started early");
-    f.stage = Stage::Idle;
-    Check(!AskOf(f).start, "hands: the old one out with an empty hand (the game's own): nothing");
+    f.thrown = true;
+    Check(AskOf(f).start && !AskOf(f).seated && AskOf(f).bonus == 0, "hands: a magazine thrown out: started early");
+    for (Stage s : {Stage::Idle, Stage::InHand, Stage::Seating}) {
+        f.thrown = false;
+        f.stage = s;
+        Check(!AskOf(f).start, "hands: the game's own old one out, whatever the hands do: nothing");
+    }
     f.stage = Stage::InHand;
     f.event = Event::DryFire;
     Check(!AskOf(f).start && !AskOf(f).seated, "hands: any other event: nothing");
@@ -633,6 +754,7 @@ int main() {
     Holding();
     LettingGo();
     Early();
+    Perfect();
     Hands();
     Probe();
     std::printf("%d failure(s)\n", bridgetest::g_failures);

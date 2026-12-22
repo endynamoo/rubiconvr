@@ -40,12 +40,13 @@ inline const char* Name(Event e) {
         case Event::Seated: return "seated";
         case Event::Dropped: return "dropped";
         case Event::DryFire: return "dry_fire";
+        case Event::Perfect: return "perfect";
         default: return "none";
     }
 }
 inline const char* Name(Weight w) { return w == Weight::Light ? "light" : w == Weight::Heavy ? "heavy" : "medium"; }
 
-// The loudest sample: seating is the reward, so it is the loudest.
+// The loudest sample: seating is the reward, so it is the loudest but for the perfect one.
 inline float PeakOf(Event e) {
     switch (e) {
         case Event::Grabbed: return 0.60f;
@@ -56,6 +57,7 @@ inline float PeakOf(Event e) {
         case Event::Seated: return 0.85f;
         case Event::Dropped: return 0.62f;
         case Event::DryFire: return 0.48f;
+        case Event::Perfect: return 0.90f;
         default: return 0.0f;
     }
 }
@@ -71,6 +73,7 @@ inline float SecondsOf(Event e) {
         case Event::Seated: return 1.05f;
         case Event::Dropped: return 1.10f;
         case Event::DryFire: return 0.26f;
+        case Event::Perfect: return 1.19f;
         default: return 0.0f;
     }
 }
@@ -157,6 +160,21 @@ inline std::vector<float> Render(Event e, Weight w, int take) {
             c.Thump(0.47, 78, 42, 0.07, 0.40 * deep);
             c.Strike(0.59, kCasing, 143, 0.12, 1200, 0.22);
             wet = 0.9, room = 0.7;
+            break;
+        case Event::Perfect:
+            // One blow where a seating has a thump and then clicks: deeper, everything at once, the bolt right behind it
+            // (at 0.118, not 0.265), and then what no seating has: the gun rings, two clear tones a fifth apart.
+            c.Thump(0.002, 170, 42, 0.34, 1.60 * deep);
+            c.Strike(0.002, kBlock, 118, 0.27, 3200, 1.40);
+            c.Strike(0.006, kCasing, 240, 0.16, 5200, 0.80);
+            c.Strike(0.010, kLatch, 1450, 0.040, 11000, 0.52);
+            c.Strike(0.118, kBlock, 450, 0.11, 9000, 1.05);
+            c.Strike(0.120, kLatch, 2250, 0.06, 11000, 0.34);
+            c.Thump(0.118, 190, 74, 0.070, 1.00 * deep);
+            c.Strike(0.200, kLatch, 660, 0.42, 2600, 0.70);
+            c.Strike(0.204, kLatch, 990, 0.38, 3000, 0.58);
+            c.Vent(0.22, 0.70, 3000, 0.16);
+            wet = 0.65, room = 0.7;
             break;
         case Event::DryFire:
             c.Strike(0.0, kBlock, 560, 0.030, 6500, 0.85);

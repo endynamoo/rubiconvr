@@ -87,6 +87,13 @@ public:
         if (*seen == was) std::memcpy(at, &now32, 4);
         return true;
     }
+    bool RawSwap64(uintptr_t a, uint64_t was, uint64_t now64, uint64_t* seen) override {
+        uint8_t* at = nullptr;
+        if (!Copy(a, 8, &at)) return false;
+        std::memcpy(seen, at, 8);
+        if (*seen == was) std::memcpy(at, &now64, 8);
+        return true;
+    }
     uint64_t NowMs() override { return now; }
 };
 

@@ -6,6 +6,12 @@
 // little under the total until the magazine is seated, then puts it past the total: the game loads the magazine
 // itself. Nothing is ever taken away from the game, so letting go is only to stop writing: the count runs on, and the
 // weapon is loaded at most kMargin later.
+//
+// A perfect reload's extra rounds come after that load (`perfect on`): rounds and reserve in one step, 30 and 570 to 35
+// and 565. The game's own load (+0x90BD60) adds rounds without looking at the magazine's size, its supply (+0x907750)
+// takes none away over it, and its only other question is "fewer than the size?" (+0x900800): so read, 35 of 30 stands
+// [static]. Whether anything else cuts it, and what the HUD shows, only the game can say: it is watched for half a
+// second, and after a cut no more are given.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -32,8 +38,6 @@ inline const char* FeedName(Feed f) {
     }
     return "?";
 }
-inline bool ByHand(Feed f) { return f == Feed::Magazine || f == Feed::Single; }
-
 // `s` is ok(); a row that could not be read, or a weapon the game has not updated yet: Unknown (never held).
 inline Feed FeedOf(const ammo::Slot& s, const ammo::Row& r) {
     if (!s.ok) return Feed::Unknown;
@@ -77,6 +81,7 @@ inline constexpr float kPast = 0.1f;            // s past the total: loaded in t
 inline constexpr uint64_t kSeatWaitMs = 3000;   // a magazine seated before the game began its reload waits this long
 inline constexpr uint64_t kFinishMs = 2000;     // the game has not loaded it by then: this reload is the game's
 inline constexpr uint64_t kEjectMs = 1500;      // no reload after our eject: the rounds go back
+inline constexpr uint64_t kBonusMs = 500;       // the extra rounds are in by then, or not at all; and watched this long
 
 inline float MarginOf(float total) { return std::min(kMargin, total * 0.5f); }
 // A reload whose numbers can be true. The total is 0 or old in its first frame.
@@ -111,15 +116,18 @@ struct HoldIn {
     Feed feed = Feed::Unknown;
     int size = 0;
     bool seated = false;        // asked since the last tick
+    int bonus = 0;              // ... with this many rounds over the magazine's size
     bool start = false;
     bool gameTime = false;
 };
 
 struct HoldOut {
-    enum class Do : uint8_t { Nothing, Elapsed, Eject, PutBack, ClearAside };
+    enum class Do : uint8_t { Nothing, Elapsed, Eject, PutBack, ClearAside, Move };
     Do act = Do::Nothing;
     float elapsed = 0;
-    int rounds = 0;             // Eject: how many go aside; PutBack: how many come back
+    int rounds = 0;             // Eject: how many go aside; PutBack: how many come back; Move: in the magazine then
+    int reserve = 0;            // Move: ... and in the reserve; and what both were
+    int wasRounds = 0, wasReserve = 0;
     const char* news = "";      // something worth a log line
     const char* why = "";       // with the news: the reason
 };
@@ -136,20 +144,23 @@ public:
         HoldOut out;
         using Do = HoldOut::Do;
         if (!in.read || in.module != module_ || in.unitIndex != unit_ || in.unit.weapon != weapon_) {
-            const bool held = phase_ != Phase::Free;
+            const bool held = phase_ != Phase::Free, cuts = cuts_;
             *this = ArmHold{};
+            cuts_ = cuts;
             if (in.read) module_ = in.module, unit_ = in.unitIndex, weapon_ = in.unit.weapon;
             if (held) out.news = "let go", out.why = in.read ? "another weapon" : "the weapon could not be read";
             if (!in.read) return out;
         }
         const ammo::Unit& u = in.unit;
-        if (in.seated) seatAt_ = in.now, seatAsked_ = true;
+        if (in.seated) seatAt_ = in.now, seatAsked_ = true, bonus_ = cuts_ ? 0 : in.bonus;
         if (in.start) startAt_ = in.now, startAsked_ = true;
         const char* letGo = *in.letGo ? in.letGo : !ByHand(in.feed) ? "no magazine to reload by hand" : "";
         if (*letGo) {
             if (phase_ != Phase::Free) out.news = "let go", out.why = letGo;
             phase_ = Phase::Free;
             seatAsked_ = startAsked_ = false;
+            give_ = 0;
+            watch_ = false;
             return out;
         }
         if (seatAsked_ && in.now - seatAt_ > kSeatWaitMs) {
@@ -162,7 +173,8 @@ public:
         }
 
         if (u.active) {
-            ejected_ = startAsked_ = false;
+            ejected_ = startAsked_ = watch_ = false;
+            give_ = 0;
             if (u.rounds != 0) {  // loaded meanwhile (a supply): the game's reload tops it up
                 if (phase_ != Phase::Free) out.news = "let go", out.why = "it has rounds again";
                 phase_ = Phase::Free;
@@ -205,6 +217,12 @@ public:
 
         // No reload runs.
         if (phase_ != Phase::Free) out.news = u.rounds > 0 ? "loaded" : "the reload ended with nothing loaded";
+        if (phase_ == Phase::Finishing) {
+            give_ = u.rounds > 0 ? bonus_ : 0;
+            giveAt_ = in.now;
+            told_ = watch_ = false;
+            bonus_ = 0;
+        }
         phase_ = Phase::Free;
         gaveUp_ = false;
         if (wrote_) {
@@ -217,6 +235,7 @@ public:
                 return out;
             }
         }
+        if (!*out.news && Extra(in, &out)) return out;
         if (ejected_) {
             if (u.rounds > 0) {  // the game wrote its own count over ours (it was firing): the copy goes
                 ejected_ = false;
@@ -254,7 +273,57 @@ public:
         return out;
     }
 
+    // What became of it (Apply's answer). Only a Move can fail in good order: the game fired in that very moment.
+    void Applied(const HoldOut& o, bool ok) {
+        if (o.act != HoldOut::Do::Move || !ok) return;
+        if (give_ > 0) {
+            give_ = 0;
+            watch_ = true;
+            giveAt_ = 0;
+        }
+        saw_ = o.rounds;
+    }
+
 private:
+    // The rounds over the magazine's size, and whether they stay. True: that is this tick's.
+    bool Extra(const HoldIn& in, HoldOut* out) {
+        const ammo::Unit& u = in.unit;
+        if (give_ > 0) {
+            const int n = u.reserve < 0 ? give_ : std::min(give_, u.reserve);
+            const bool late = in.now - giveAt_ > kBonusMs;
+            if (n <= 0 || u.rounds <= 0 || u.rounds > in.size || late) {
+                give_ = 0;
+                out->news = "no extra rounds";
+                out->why = n <= 0 ? "nothing left in reserve" : late ? "the bridge refused them" : "the magazine changed first";
+                return true;
+            }
+            out->act = HoldOut::Do::Move;
+            out->wasRounds = u.rounds;
+            out->wasReserve = u.reserve;
+            out->rounds = u.rounds + n;
+            out->reserve = u.reserve < 0 ? u.reserve : u.reserve - n;
+            if (!told_) out->news = "perfect: extra rounds out of the reserve";
+            told_ = true;
+            return true;
+        }
+        if (!watch_) return false;
+        if (giveAt_ == 0) giveAt_ = in.now;
+        const int gone = saw_ - u.rounds;
+        const bool cut = saw_ > in.size && u.rounds == in.size && gone >= 2 && u.burstLeft <= 0;  // a shot takes one
+        saw_ = u.rounds;
+        if (cut) {
+            watch_ = false;
+            cuts_ = true;
+            out->news = "the game CUT the magazine back to its size";
+            out->why = "those few rounds are gone, and no more will be given";
+            return true;
+        }
+        if (in.now - giveAt_ < kBonusMs) return false;
+        watch_ = false;
+        out->news = "the extra rounds STAYED";
+        return true;
+    }
+
     uint64_t module_ = 0;
     int unit_ = 0, weapon_ = 0;
     Phase phase_ = Phase::Free;
@@ -266,6 +335,11 @@ private:
     bool ejected_ = false;  // our eject, the game's reload not begun yet
     uint64_t ejectedAt_ = 0;
     int aside_ = 0;
+    // The extra rounds: asked with the seat; still to be given; given, and watched.
+    int bonus_ = 0, give_ = 0, saw_ = 0;
+    uint64_t giveAt_ = 0;
+    bool told_ = false, watch_ = false;
+    bool cuts_ = false;     // the game does not keep them: none any more, whatever the weapon
 };
 
 // Carries out what ArmHold decided. False: refused by the bridge (nothing, or half of an eject: the next tick sees it).
@@ -277,23 +351,29 @@ inline bool Apply(const ammo::WeaponModule& w, int slot, int unit, const HoldOut
         case HoldOut::Do::Eject: return w.SetAside(slot, unit, o.rounds) && w.SetRounds(slot, unit, 0);
         case HoldOut::Do::PutBack: return w.SetRounds(slot, unit, o.rounds) && w.SetAside(slot, unit, 0);
         case HoldOut::Do::ClearAside: return w.SetAside(slot, unit, 0);
+        case HoldOut::Do::Move: return w.MoveRounds(slot, unit, o.wasRounds, o.wasReserve, o.rounds, o.reserve);
     }
     return false;
 }
 
 // ---- What the hands said ----------------------------------------------------------------------------------------
 
-// An event of the hands' as an ask of its weapon: Seated; OldOut with a magazine in a hand (the player brings one to a
-// weapon that still has rounds; the game's own, at an empty magazine, asks nothing).
+// An event of the hands' as an ask of its weapon: Seated, with the rounds of a perfect one; OldOut thrown out on purpose, with
+// rounds in it (the game's own, at an empty magazine, asks nothing).
 struct Ask {
     bool seated = false, start = false;
+    int bonus = 0;
 };
 inline Ask AskOf(const reload::Flow& f) {
-    return {f.event == reload::Event::Seated, f.event == reload::Event::OldOut && f.stage != reload::Stage::Idle};
+    Ask a;
+    a.seated = f.event == reload::Event::Seated;
+    a.start = f.event == reload::Event::OldOut && f.thrown;
+    a.bonus = a.seated && f.perfect ? std::max(f.bonus, 0) : 0;
+    return a;
 }
 
-// An arm is the game's when the hand that would bring its magazine has not been tracked, or its magazine well not
-// been found, for this long.
+// An arm is the game's when no hand that could load it has been tracked (the other one brings a magazine, its own the
+// weapon to a hip), or its magazine well not been found, for this long.
 inline constexpr uint64_t kGoneMs = 2000;
 
 // `hold test N [early]`: plays the hands for one arm.
