@@ -246,11 +246,12 @@ inline Sensed SensedOf(const Flow& f, const Ammo& a, bool tap = false) {
     return s;
 }
 
-// `parts`: the word `parts_haptics`.
+// `parts`: the word `parts_haptics`. In a quick reload both are one hand: the weapon's pattern takes the place of the
+// magazine's, but one that is empty (let go, dropped) must not stop what the magazine's has just begun.
 inline void StartFeel(const Sensed& s, const Flow& f, float parts, double nowSec, PatternPlayer (&hand)[kArms]) {
     const float share = OfParts(f.event) ? parts : 1.0f;
     hand[static_cast<int>(f.hand)].Start(s.feel.magazine, s.weight, nowSec, s.ends, share);
-    hand[static_cast<int>(f.eventWeapon)].Start(s.feel.weapon, s.weight, nowSec, s.ends, share);
+    hand[static_cast<int>(f.eventWeapon)].Start(s.feel.weapon, s.weight, nowSec, s.ends && f.hand != f.eventWeapon, share);
 }
 
 // ---- A part of the weapon under the hand ---------------------------------------------------------------------------
