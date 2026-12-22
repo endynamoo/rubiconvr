@@ -102,6 +102,8 @@ inline constexpr float kMostGap = 0.12f;    // of the reload without a sample: a
 inline constexpr float kTurnDeg = 25;       // from here on a swing is a Turn; under it a fold, pushed like a slide
 inline constexpr float kFarthest = 5;       // m from the weapon bone: nothing of a gun is further out
 inline constexpr int kFewest = 10;          // samples within the reload
+inline constexpr int kFewShots = 3;         // seen, before they say how far a part may go
+inline constexpr float kSlideOff = 0.25f;   // m from the barrel's line: nearer it is the barrel that recoils
 
 inline V3 UpOf(Arm a) { return a == Arm::Left ? V3{0, -1, 0} : V3{0, 1, 0}; }
 inline V3 RightOf(Arm a) { return Cross(UpOf(a), V3{1, 0, 0}); }  // as WellMath.h GunOf has it
@@ -412,6 +414,13 @@ struct Work {
         if (goes && (Len(kicked) < 0.5f * Len(by) || Dot(by, kicked) < 0.9f * Len(by) * Len(kicked))) return false;
         if (turns && (turned < 0.5f * turn || Dot(axis, about) < 0.9f)) return false;
         return goes || turns;
+    }
+    // How far most shots throw bone b straight back along the barrel, metres; 0: they do not.
+    float BackInAShot(size_t b) const {
+        Xf shot;
+        if (t.shots < kFewShots || !(t.kicks >> b & 1) || t.kick.size() != bones || !Straightened(t.kick[b], &shot)) return 0;
+        const V3 by = shot.t - way[b].home.t;
+        return Len(by) >= kPart && -by.x >= 0.95f * Len(by) && TurnOf(MoveOf(way[b].home, shot), nullptr) < 9 ? -by.x : 0.0f;
     }
     // Whether the reload FINDS it out, and standing there: the last shot has left it open, and the reload is what shuts it.
     bool FoundOpen(size_t b, const Out& use) const {
@@ -889,6 +898,7 @@ inline std::string FindParts(const Work& w, Feed feed, const std::vector<uint8_t
                 left(b, "hardly moves and is left out");
             } else if (w.AsAShot(b, s.open) && !w.FoundOpen(b, *use)) {
                 left(b, "goes there with every shot too, and the reload did not find it open: the game's, left out");
+                r->plan.itsOwn |= 1ull << b;
             } else if (PushedAway(s, w.t.arm)) {
                 return BoneText(w.t, b) + " would have to be pressed away from the gun, " + Num(s.travel) + " m " + WayText(s.along, w.t.arm);
             } else if (Len(s.touch) > kFarthest) {
@@ -921,11 +931,41 @@ inline std::string FindParts(const Work& w, Feed feed, const std::vector<uint8_t
     }
     std::stable_sort(found.begin(), found.end(), [](const PartStep& a, const PartStep& b) { return a.shutAt < b.shutAt; });
     if (!magazine) r->plan.closesAt = 1;
-    for (const PartStep& s : found) {
+    for (PartStep& s : found) {
+        s.back = w.BackInAShot(static_cast<size_t>(s.bone));
         r->plan.part[r->plan.parts++] = s;
         r->plan.closesAt = std::min(r->plan.closesAt, s.closesAt);
     }
     return "";
+}
+
+// The slide of a gun whose reload opens nothing: what its shots throw straight back, on top or at a side of the barrel. Of
+// several the one furthest out: there a hand finds it.
+inline void FindSlide(const Work& w, const std::vector<uint8_t>& taken, PlanMade* r) {
+    const V3 up = UpOf(w.t.arm);
+    float most = 0;
+    WeaponPlan& p = r->plan;
+    for (size_t b = 0; b < w.bones; ++b) {
+        const Way& y = w.way[b];
+        const float back = w.BackInAShot(b);
+        const V3 out = V3{0, y.home.t.y, y.home.t.z} - up * 0.2f;  // from the barrel's line, some 0.2 over the bone
+        if (taken[b] || y.homeHidden || y.leaves || back < 0.15f || Len(y.home.t) > kFarthest || VentName(w.t.names[b])) continue;
+        if (Len(out) < kSlideOff || Dot(out, up) < -0.5f * Len(out) || Len(out) <= most) continue;
+        most = Len(out);
+        p.slideBone = static_cast<int>(b);
+        p.slideAt = y.home;
+        p.slideBack = back;
+    }
+    if (p.slideBone < 0) return;
+    const size_t s = static_cast<size_t>(p.slideBone);
+    auto under = [&](size_t child, size_t b) {
+        for (int k = w.t.parents[child]; k >= 0; k = w.t.parents[static_cast<size_t>(k)])
+            if (k == static_cast<int>(b)) return true;
+        return false;
+    };
+    for (size_t b = 0; b < w.bones; ++b)  // its other half
+        if (b != s && !taken[b] && !w.way[b].homeHidden && std::fabs(w.BackInAShot(b) - p.slideBack) < 0.03f && !under(b, s) && !under(s, b)) p.slideWith |= 1ull << b;
+    r->notes.push_back("its reload opens nothing; " + BoneText(w.t, s) + ", which every shot throws " + Num(p.slideBack) + " m back, is its slide");
 }
 
 }  // namespace planning
@@ -971,6 +1011,7 @@ inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int
     }
     if (r.why.empty() && r.plan.magazineBone < 0) r.notes.push_back("the magazine was not seen to move: its well stays the file's, or the guess");
     if (!track.measured) r.notes.push_back("its places are the model's own: how it stands in the hand was not measured yet");
+    if (r.why.empty() && !r.plan.parts) planning::FindSlide(w, taken, &r);
     r.plan.ok = r.why.empty();
     r.wantsFree = r.wantsFree && !r.plan.ok;
     return r;
@@ -986,6 +1027,7 @@ inline WeaponPlan InFrame(WeaponPlan p, const body::Xf& from, const body::Xf& to
     p.magazineIn = body::Compose(p.magazineIn, way);
     p.well = body::Apply(way, p.well);
     p.into = body::ApplyDir(way, p.into);
+    p.slideAt = body::Compose(p.slideAt, way);
     for (int i = 0; i < p.parts; ++i) {
         PartStep& s = p.part[i];
         s.shut = body::Compose(s.shut, way);
@@ -1035,7 +1077,8 @@ inline std::string PlanText(const WeaponPlan& p, Arm arm) {
     std::string s = std::string(arm == Arm::Left ? "L" : "R") + " arm " + std::to_string(p.weapon) + ": ";
     s += p.magazineBone < 0 ? std::string("a magazine nobody saw move") : std::string("magazine out ") + PlaceText(p.well, arm);
     for (int i = 0; i < p.parts; ++i) s += ", then " + StepText(p.part[i], arm);
-    if (!p.parts) s += ", and it is loaded";
+    if (!p.parts && p.slideBone >= 0) s += std::string(", then the slide ") + PlaceText(p.slideAt.t, arm);
+    else if (!p.parts) s += ", and it is loaded";
     return s;
 }
 

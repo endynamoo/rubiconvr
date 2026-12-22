@@ -174,6 +174,16 @@ void TestPosed() {
     busy.local[Cover] = At(0.3f, 0.9f, 0);
     busy.local[Magazine] = At(1.6f, -2, 0.5f, vrik::AxisAngle({1, 0, 0}, 1));
     busy.model = ModelOf(busy.local);
+    WeaponPlan still = plan;  // the rack is another part: the cover is nobody's, and the game's reload must not open it
+    still.part[0].bone = Bolt;
+    still.part[0].with = 0;
+    still.part[0].shut = body::FromQs(gun.home[Bolt]);
+    still.part[0].open = still.part[0].shut;
+    still.part[0].open.t = still.part[0].open.t + V3{-0.3f, 0, 0};
+    still.still = 1ull << Cover;
+    a = Posed(still, Hold(0.5f), gun, busy, 1);
+    Check(a.ok && Near(a.pose.model[Cover], vrik::Mul(busy.model[Body], HomeLocal()[Cover])) && a.pose.model[Bolt].t.x < vrik::Mul(busy.model[Body], HomeLocal()[Bolt]).t.x - 0.1f,
+          "posed: a part nobody works is held at home while the rack is drawn");
     a = Posed(plan, Hold(0.5f), gun, busy, 1);
     const Qs half = Between(gun.home[Cover], CoverOpen(), 0.5f);
     Check(a.ok && Near(a.pose.model[Cover], vrik::Mul(busy.model[Body], vrik::LocalFromModel(gun.home[Body], half))),

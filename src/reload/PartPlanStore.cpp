@@ -89,7 +89,7 @@ Shelf& TheShelf() {
 void Publish() {
     for (int i = 0; i < kArms; ++i) {
         const Arm arm = static_cast<Arm>(i);
-        g_shown[i].Write(g_slide ? AsSlide(TheShelf().Shown(arm)) : TheShelf().Shown(arm));
+        g_shown[i].Write(g_slide ? AsSlide(TheShelf().Shown(arm), arm) : TheShelf().Shown(arm));
         g_free[i].store(TheShelf().Free(arm), std::memory_order_release);
     }
 }

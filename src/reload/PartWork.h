@@ -14,7 +14,7 @@
 // hand pushes it and no further. It is not stuck to the hand: let go before `kStays` it springs up again, past that it
 // stays where it is, and in its last quarter it goes home by itself and locks. Beside the way there is room (`parts_zone`,
 // a palm; more where the plan is not sure of the place), for nobody feels where a gun of the AC's ends.
-//   Pull   grabbed with the grip, taken out, let go: it springs home. Not all the way out: it springs home too, and waits
+//   Pull   the rack (docs/RACK.md): taken with the grip, drawn back to its stop, let go: it snaps home. Below
 //   Turn   as a press, along the arc the touched place goes
 //   tap    a way too short to feel: shut as the hand arrives
 //
@@ -24,6 +24,11 @@
 // part goes its own way by that share. Such a push begins at the open part's face; a hand that goes mostly sideways is on its
 // way elsewhere, and one that slides over a part never leaves it lower than the palm is. A palm that comes down fast (`kSlap`)
 // needs only half the way. A part that only slides along the barrel has no such measure.
+//
+// THE RACK. A hand with its grip closed anywhere in the zone has it; from there its own movement counts, not its place. The
+// part starts slowly, runs, and stops at its end, and the drawn hand is on it all that way. Let go from three quarters on, or
+// slipped off past the end, it runs on to its stop if it was not there, snaps home and bounces once: loaded as it lands. The
+// drawn hand stays where it let go. Not that far: it goes home, and can be taken again.
 //
 // NOTHING BLOCKS. A part nobody comes to for `parts_wait` shuts by itself, and all behind it, and three times that long
 // after it began whatever a hand does with it. The quick reload shuts them all. Then the weapon is loaded.
@@ -53,9 +58,7 @@ inline constexpr float kStays = 0.5f;        // pushed this far of its way it do
 inline constexpr float kSnaps = 0.75f;       // ... and from here it goes home by itself
 inline constexpr float kSpring = 0.1f;       // s to spring open
 inline constexpr float kLock = 0.1f;         // s for the whole way home (the last quarter: a quarter of it)
-inline constexpr float kHomeward = 0.06f;    // s for a pulled part to spring home
-inline constexpr float kAllOut = 0.85f;      // a pulled part this far out is out
-inline constexpr float kAlongIt = 12.0f;    // cm before and behind its place in which a pulled part is still under the hand: a slide is long
+inline constexpr float kAlongIt = 12.0f;     // cm before and behind its place in which a pulled part is still under the hand: a slide is long
 inline constexpr float kClosed = 0.65f;      // this share of the zone: a hand that comes with its grip closed has it too
 inline constexpr float kSettled = 0.15f;     // ... but not the one that has just put the magazine in, for this many s
 inline constexpr float kTapWay = 1.2f;       // cm: a shorter way is a tap, whatever the plan says
@@ -80,6 +83,19 @@ inline constexpr float kAstray = 3.0f;       // cm a push may go sideways, and
 inline constexpr float kSlant = 2.0f;        // ... this much for each cm of it that goes in
 inline constexpr float kSlap = 80.0f;        // cm/s, straight in: met faster than this it is struck, and `kStays` of the way shuts it
 inline constexpr float kLean = 0.1f;         // s for the drawn hand to go from the one measure's place to the other's
+// The rack (docs/RACK.md has the reasons).
+inline constexpr float kRackHand = 5.0f;     // cm of the hand's to its stop, at least, however short the part's own way is
+inline constexpr float kLatch = 0.35f;       // how fast the part goes against the hand as it gives,
+inline constexpr float kFirm = 0.7f;         // ... and as it comes to its stop
+inline constexpr float kRackSide = 1.0f / 3; // of what the hand goes sideways, this much counts, as long as it goes back more
+inline constexpr float kRacked = 0.75f;      // of the hand's way: let go from here on it counts
+inline constexpr float kFollows = 0.03f;     // s: with what the hand would still have gone in this time
+inline constexpr float kSlips = 12.0f;       // cm past the stop, or out of the zone: it slips out of the hand
+inline constexpr float kRunOn = 0.04f;       // s at most, on to the stop
+inline constexpr float kSnapHome = 0.07f;    // s from wherever it is
+inline constexpr float kBounce = 0.06f;      // of its way, once,
+inline constexpr float kBounceTime = 0.05f;  // ... in this many s
+inline constexpr float kItself = 0.09f;      // s back, when it goes by itself
 
 // ---- A part's way ------------------------------------------------------------------------------------------------------
 
@@ -196,6 +212,33 @@ private:
     float radius_ = 1, turn_ = 0;  // cm, radians
 };
 
+// The part's share of its way for the hand's share of its own: slow as the latch gives, then it runs, firm at the stop.
+inline float RackCurve(float h) {
+    h = std::clamp(h, 0.0f, 1.0f);
+    const float h2 = h * h, h3 = h2 * h;
+    return kLatch * (h3 - 2 * h2 + h) + (3 * h2 - 2 * h3) + kFirm * (h3 - h2);
+}
+// The hand's share where the part has this one.
+inline float RackHand(float share) {
+    if (share <= 0) return 0;
+    float lo = 0, hi = 1;
+    for (int i = 0; i < 16; ++i) {
+        const float mid = 0.5f * (lo + hi);
+        (RackCurve(mid) < share ? lo : hi) = mid;
+    }
+    return 0.5f * (lo + hi);
+}
+// A quarter of a swing from `from`: at rest first, fastest as it lands.
+inline float SnapAt(float from, float t) { return t >= kSnapHome - 1e-5f ? 0.0f : from * std::cos(0.5f * vrik::kPi * std::max(t, 0.0f) / kSnapHome); }
+inline float BounceAt(float t) { return t <= 0 || t >= kBounceTime ? 0.0f : kBounce * std::sin(vrik::kPi * t / kBounceTime); }
+// The whole of it, for one that goes by itself.
+inline constexpr float kItselfAll = kItself + kSnapHome + kBounceTime;
+inline float ItselfAt(float t) {
+    if (t < kItself) return 0.5f - 0.5f * std::cos(vrik::kPi * std::max(t, 0.0f) / kItself);
+    t -= kItself;
+    return t < kSnapHome ? SnapAt(1, t) : BounceAt(t - kSnapHome);
+}
+
 // ---- One arm's weapon -----------------------------------------------------------------------------------------------------
 
 // The other arm's hand, for one step.
@@ -256,6 +299,8 @@ public:
         Next();
     }
     int Bonus() const { return bonus_; }
+    // No rack is still on its way home, or bouncing there.
+    bool Still() const { return std::all_of(std::begin(after_), std::end(after_), [](float t) { return t < 0; }); }
     // How the newest part was shut: s of its way, s since it was its turn, times it was begun before.
     struct Last {
         float stroke = 0, since = 0;
@@ -278,6 +323,8 @@ public:
     // `since`: s since the magazine flew out.
     template <class Say>
     void Step(const PartHandIn& in, float since, float dt, const Config& c, Say&& say) {
+        After(dt);
+        ours_ = false;
         if (phase_ == Phase::Theirs || phase_ == Phase::Done) return;
         for (int k = std::max(at_, 0); k < plan_.parts; ++k) {
             if (way_[k].kind == PartKind::Pull) continue;  // at home until it is taken out
@@ -295,20 +342,30 @@ public:
         if (!touch_) wait_ += dt;
         sinceSaid_ += dt;
         const int was = at_;
-        if (way_[at_].kind == PartKind::Pull && !way_[at_].tap) PullStep(in, dt, c, say);
+        if (Racks()) PullStep(in, dt, c, say);
         else PressStep(in, dt, c, say);
         if (at_ != was || !Working()) return;
-        if (!snaps_ && (wait_ >= c.partsWait || since_ >= 3 * c.partsWait)) ShutAll(c, say);
+        if (snaps_ || run_ != Run::Hand || (wait_ < c.partsWait && since_ < 3 * c.partsWait)) return;
+        if (Racks() && !touch_) {  // nobody comes: it racks itself, to be seen, and is loaded as it lands
+            itself_ = true;
+            run_ = Run::On;
+            speed_ = 1 / kItself;
+        } else {
+            ShutAll(c, say);
+        }
     }
 
     // Where the AC's hand is drawn to, cm in the weapon's frame, and how much of the way (0: it is the player's).
     float Draw(V3* to) const {
         if (!Working() || !have_) return 0;
         const Way& w = way_[at_];
-        if (w.kind == PartKind::Pull || w.tap) {
-            const float share = w.kind == PartKind::Pull ? open_[at_] : 1.0f - open_[at_];
-            *to = w.At(share);
-            if (w.kind == PartKind::Pull) *to = *to + w.along * (touch_ ? slid_ : w.Beside(hand_, share));  // where on its length it has it
+        if (Racks()) {  // on it from the grab to the release; the snap is the part's own
+            *to = w.At(open_[at_]) + w.along * (touch_ ? slid_ : w.Beside(hand_, open_[at_]));  // where on its length it has it
+            if (run_ != Run::Hand || let_ > 0) return 0;
+            return touch_ ? 1.0f : cm_ < w.catches ? kOverIt * (1.0f - std::max(cm_ - kPalm, 0.0f) / w.catches) : 0.0f;
+        }
+        if (w.tap) {
+            *to = w.At(1.0f - open_[at_]);
             if (touch_ || snaps_) return 1;
             return cm_ < w.catches ? kOverIt * (1.0f - std::max(cm_ - kPalm, 0.0f) / w.catches) : 0.0f;
         }
@@ -353,6 +410,7 @@ private:
         open_[k] = std::min(1.0f, open_[k] + dt / kSpring * (1.6f - open_[k]));
         rose_[k] = rose_[k] || open_[k] >= 1.0f;
     }
+    bool Racks() const { return Working() && way_[at_].kind == PartKind::Pull && !way_[at_].tap; }
     // Left past the middle, it stays; on its first way up it does not.
     bool Rests() const { return Working() && rose_[at_] && open_[at_] <= 1.0f - kStays; }
 
@@ -360,14 +418,17 @@ private:
         since_ = wait_ = 0;
         sinceSaid_ = kFar;
         touch_ = snaps_ = pulled_ = begun_ = straight_ = leads_ = slap_ = false;
-        stroke_ = far_ = lost_ = lean_ = 0;
+        stroke_ = far_ = lost_ = lean_ = let_ = 0;
+        run_ = Run::Hand;
+        itself_ = false;
         tries_ = 0;
         low_ = lowIn_ = kFar;
     }
 
     template <class Say>
     void Shut(bool byHand, const Config& c, Say&& say) {
-        const float most = way_[at_].kind == PartKind::Pull ? 2 * kStroke : kStroke;
+        const bool rack = Racks(), landed = byHand || run_ == Run::Snap;
+        const float most = rack ? 2 * kStroke : kStroke;
         struck_ = struck_ && byHand && tries_ == 0 && stroke_ <= most && since_ <= c.perfectParts;
         last_ = {stroke_, since_, tries_, leads_, slap_};
         const int k = at_;
@@ -380,6 +441,7 @@ private:
             phase_ = Phase::Done;
             for (float& o : open_) o = 0;
         }
+        if (rack) after_[k] = landed ? kItself + kSnapHome : 0.0f;  // only the bounce is left; or all of it, to be seen
         Next();
         say(Event::PartShut, k, byHand, perfect, left);
     }
@@ -503,37 +565,78 @@ private:
         if (open_[at_] <= 0) Shut(true, c, say);
     }
 
+    // The racks that are done with: the bounce, or the whole of it when nobody did it.
+    void After(float dt) {
+        for (int k = 0; k < plan_.parts; ++k) {
+            if (after_[k] < 0) continue;
+            after_[k] += dt;
+            open_[k] = ItselfAt(after_[k]);
+            if (after_[k] >= kItselfAll) after_[k] = -1, open_[k] = 0;
+        }
+    }
+
     template <class Say>
     void PullStep(const PartHandIn& in, float dt, const Config& c, Say&& say) {
         const Way& w = way_[at_];
+        float& open = open_[at_];
         V3 was;
         bool had = false;
-        const bool here = Hand(in, dt, &was, &had);
-        if (here) {
-            cm_ = w.Near(hand_, open_[at_]);
-            const Spot s = w.Of(hand_);
-            if (!touch_ && in.grip && (grip_ ? cm_ <= w.catches * kClosed && since_ >= kSettled : cm_ <= w.catches)) {
-                offset_ = s.x - open_[at_] * w.length;
-                slid_ = w.Beside(hand_, open_[at_]);
-                Touch(say);
-            }
-            if (touch_) {
-                open_[at_] = std::clamp((s.x - offset_) / w.length, 0.0f, 1.0f);
-                if (open_[at_] >= kAllOut && !pulled_) {
-                    pulled_ = true;
-                    say(Event::PartUp, at_, true, false, plan_.parts - at_);
-                }
-                if (!in.grip || s.off > w.catches + 2 * kBeside) touch_ = false;  // `tries_` counts at home
-            }
-            grip_ = in.grip;
+        const bool held = touch_, here = Hand(in, dt, &was, &had);
+        if (here) cm_ = w.Near(hand_, open);
+        let_ = std::max(0.0f, let_ - dt);
+        const float reach = std::max(w.length, kRackHand);
+        const bool takes = in.grip && (grip_ ? cm_ <= w.catches * kClosed && since_ >= kSettled : cm_ <= w.catches);
+        if (here) grip_ = in.grip;
+        if (run_ == Run::Hand && here && !held && takes) {
+            met_ = hand_;
+            offset_ = RackHand(open);
+            slid_ = w.Beside(hand_, open);
+            went_ = offset_;
+            speed_ = 0;
+            pulled_ = false;
+            Touch(say);
         }
-        if (open_[at_] > kGoneBegun) stroke_ += dt;
-        if (touch_) return;  // at home it says what became of it
-        const bool wasOut = open_[at_] > 0;
-        open_[at_] = std::max(0.0f, open_[at_] - dt / kHomeward);
-        if (open_[at_] > 0 || !wasOut) return;
-        if (pulled_) return Shut(true, c, say);
-        ++tries_;  // home again, not taken all the way
+        if (touch_) {
+            const V3 gone = hand_ - met_;
+            const float back = vrik::Dot(gone, w.along), side = vrik::Len(gone - w.along * back);
+            const float share = offset_ + (back + kRackSide * std::min(side, std::max(back, 0.0f))) / reach;
+            if (here && dt > 0) {
+                speed_ += (std::clamp((share - went_) / dt, -60.0f, 60.0f) - speed_) * std::min(1.0f, dt / 0.015f);
+                went_ = share;
+            }
+            open = RackCurve(went_);
+            if (went_ >= 1 && !pulled_) {
+                pulled_ = true;
+                say(Event::PartUp, at_, true, false, plan_.parts - at_);
+            }
+            if (!in.grip || side > w.catches + 2 * kBeside || (went_ - 1) * reach > kSlips) touch_ = false;
+            else if (pulled_ && went_ <= 0) return Shut(true, c, say);  // led home by the hand
+        }
+        if (open > kGoneBegun) stroke_ += dt;
+        if (touch_) return;
+        if (held || (run_ == Run::Hand && open > 0)) {  // let go, slipped, or lost (LoseHand)
+            let_ = c.back;
+            from_ = open;
+            t_ = 0;
+            run_ = pulled_ || went_ + std::max(speed_, 0.0f) * kFollows < kRacked ? Run::Snap : Run::On;
+        }
+        if (run_ == Run::On) {
+            open = std::min(1.0f, open + dt * (itself_ ? speed_ : std::max(speed_, 1.0f / kRunOn)));
+            if (open < 1) return;
+            pulled_ = true;
+            from_ = 1;
+            run_ = Run::Snap;
+            t_ = 0;
+            if (!itself_) say(Event::PartUp, at_, true, false, plan_.parts - at_);
+            return;
+        }
+        if (run_ != Run::Snap) return;
+        t_ += dt;
+        open = SnapAt(from_, t_);
+        if (open > 0) return;
+        if (pulled_) return Shut(!itself_, c, say);
+        run_ = Run::Hand;  // home again, not taken far enough
+        tries_ += from_ > kGoneBegun;
         stroke_ = 0;
     }
 
@@ -548,7 +651,15 @@ private:
     float sinceSaid_ = kFar;
     bool touch_ = false;   // the hand has it
     bool snaps_ = false;   // going home by itself
-    bool pulled_ = false;  // a Pull: it was all the way out
+    // The rack: in the hand or at home; on to its stop; home by itself.
+    enum class Run : uint8_t { Hand, On, Snap } run_ = Run::Hand;
+    bool pulled_ = false;        // it was at its stop
+    bool itself_ = false;        // nobody came: it goes without a hand
+    float went_ = 0, speed_ = 0; // the hand's share of its way, and that a second
+    float from_ = 0, t_ = 0;     // home from here, for so long
+    float let_ = 0;              // s the drawn hand is not drawn to it again
+    static_assert(kMostParts == 3);
+    float after_[kMostParts] = {-1, -1, -1};  // s into its motion by itself, one that is done with; -1: at rest
     float offset_ = 0;     // cm: the hand's place on the way over the part's own when they met
     float low_ = kFar;     // the least far along a hand inside the zone has been
     // ... and the same straight into the gun.
