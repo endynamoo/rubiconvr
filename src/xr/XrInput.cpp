@@ -18,8 +18,11 @@
 #include "common/Log.h"
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
+#include "input/PlayButtons.h"
+#include "render/CamWrite.h"
 #include "render/FramePace.h"
 #include "roomscale/RoomScaleInput.h"
+#include "xr/GameEyeSource.h"
 #include "xr/HandTrackLive.h"
 #include "xr/XrBindings.h"
 #include "xr/XrStereo.h"
@@ -37,6 +40,7 @@ XrPath g_profiles[2] = {XR_NULL_PATH, XR_NULL_PATH};
 bool g_ready = false;
 bool g_wasFocused = false;
 uint16_t g_previousButtons = 0;
+padmap::PlayButtons g_playButtons;
 uint64_t g_profileCheckAt = 0;
 int g_changesLogged = 0;
 padmap::XPad g_lastLogged;
@@ -298,6 +302,7 @@ void Sync(XrSession session) {
     GivePulses(session, focused);
     if (!focused) {
         g_previousButtons = 0;
+        g_playButtons.Reset();
         HandTouch none;
         none.tickMs = GetTickCount64();
         g_touchBox.Write(none);
@@ -346,7 +351,9 @@ void Sync(XrSession session) {
                            : (pad.buttons & holsterhold::kGripButton[hand]) != 0 ? kGripPressed
                                                                                  : kGripOpen;
     g_touchBox.Write(touch);
-    Publish(pad, true);
+    padmap::XPad mine = pad;
+    mine.buttons = g_playButtons.Step(pad.buttons, camwrite::AcEyesOn() && !stereo::gameeyes::SceneStill());  // B dodges in play
+    Publish(mine, true);
 
     // The first button and trigger changes, for the first test's log (then quiet).
     constexpr int kLogChanges = 40;

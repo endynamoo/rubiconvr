@@ -55,6 +55,9 @@ inline constexpr float kSpring = 0.1f;       // s to spring open
 inline constexpr float kLock = 0.1f;         // s for the whole way home (the last quarter: a quarter of it)
 inline constexpr float kHomeward = 0.06f;    // s for a pulled part to spring home
 inline constexpr float kAllOut = 0.85f;      // a pulled part this far out is out
+inline constexpr float kAlongIt = 12.0f;    // cm before and behind its place in which a pulled part is still under the hand: a slide is long
+inline constexpr float kClosed = 0.65f;      // this share of the zone: a hand that comes with its grip closed has it too
+inline constexpr float kSettled = 0.15f;     // ... but not the one that has just put the magazine in, for this many s
 inline constexpr float kTapWay = 1.2f;       // cm: a shorter way is a tap, whatever the plan says
 inline constexpr float kTapNear = 0.6f;      // a tap: this share of the zone round the place
 inline constexpr float kCame = 3.0f;         // cm nearer than it was: a hand that arrives
@@ -123,6 +126,13 @@ public:
         const float a = turn_ * share;
         return pivot_ + e0_ * (radius_ * std::cos(a)) + e1_ * (radius_ * std::sin(a));
     }
+    // How far a hand is from the part where it is now. One to pull may be taken anywhere on its length.
+    float Near(V3 p, float share) const {
+        const V3 d = p - At(share);
+        return vrik::Len(kind == PartKind::Pull ? d - along * Beside(p, share) : d);
+    }
+    // ... and how far along it, of what counts as on it.
+    float Beside(V3 p, float share) const { return std::clamp(vrik::Dot(p - At(share), along), -kAlongIt, kAlongIt); }
     Spot Of(V3 p) const {
         Spot s;
         if (kind != PartKind::Turn) {
@@ -216,10 +226,10 @@ public:
     // The part's way, cm of the player's.
     float WayCm(int part) const { return part >= 0 && part < plan_.parts ? way_[part].length : 0.0f; }
     bool Taps(int part) const { return part >= 0 && part < plan_.parts && way_[part].tap; }
-    // The grip of the hand near a part that is to be pulled is the part's, not the shoulder weapon's.
-    bool WantsGrip() const {
-        return Working() && way_[at_].kind == PartKind::Pull && !way_[at_].tap && (touch_ || (have_ && cm_ <= way_[at_].catches * 1.5f));
-    }
+    // The grip of the hand near the part is the part's, not the shoulder weapon's ("so when somebody's holding grip they don't
+    // accidentally use their shoulder weapon instead of grabbing the object"): `grip_room` past the zone when it is the part's turn,
+    // the zone alone while the magazine is still to come.
+    bool WantsGrip() const { return (Working() && touch_) || ours_; }
     // How long the game's own reload is, for the clock.
     float Seconds() const { return std::isfinite(plan_.seconds) ? std::clamp(plan_.seconds, 0.0f, kMostSeconds) : 0.0f; }
 
@@ -261,7 +271,7 @@ public:
         while (Working()) Shut(false, c, say);
     }
     void LoseHand() {
-        have_ = touch_ = false;
+        have_ = touch_ = ours_ = false;
         low_ = lowIn_ = kFar;
     }
 
@@ -277,6 +287,9 @@ public:
             }
             if (up_[k] && !(k == at_ && (touch_ || snaps_ || Rests()))) Rise(k, dt);
         }
+        const Way& now = way_[std::max(at_, 0)];
+        ours_ = plan_.parts > 0 && in.seen && vrik::Finite(in.at) &&
+                now.Near(in.at, now.kind == PartKind::Pull ? open_[std::max(at_, 0)] : 1.0f - open_[std::max(at_, 0)]) <= now.catches + (Working() ? c.gripRoom : 0.0f);
         if (!Working()) return;
         since_ += dt;
         if (!touch_) wait_ += dt;
@@ -293,8 +306,9 @@ public:
         if (!Working() || !have_) return 0;
         const Way& w = way_[at_];
         if (w.kind == PartKind::Pull || w.tap) {
-            const V3 place = w.At(w.kind == PartKind::Pull ? open_[at_] : 1.0f - open_[at_]);
-            *to = place;
+            const float share = w.kind == PartKind::Pull ? open_[at_] : 1.0f - open_[at_];
+            *to = w.At(share);
+            if (w.kind == PartKind::Pull) *to = *to + w.along * (touch_ ? slid_ : w.Beside(hand_, share));  // where on its length it has it
             if (touch_ || snaps_) return 1;
             return cm_ < w.catches ? kOverIt * (1.0f - std::max(cm_ - kPalm, 0.0f) / w.catches) : 0.0f;
         }
@@ -496,10 +510,11 @@ private:
         bool had = false;
         const bool here = Hand(in, dt, &was, &had);
         if (here) {
-            cm_ = vrik::Len(hand_ - w.At(open_[at_]));
+            cm_ = w.Near(hand_, open_[at_]);
             const Spot s = w.Of(hand_);
-            if (!touch_ && in.grip && !grip_ && cm_ <= w.catches) {
+            if (!touch_ && in.grip && (grip_ ? cm_ <= w.catches * kClosed && since_ >= kSettled : cm_ <= w.catches)) {
                 offset_ = s.x - open_[at_] * w.length;
+                slid_ = w.Beside(hand_, open_[at_]);
                 Touch(say);
             }
             if (touch_) {
@@ -548,6 +563,8 @@ private:
     int tries_ = 0;        // times it was begun and let go, or let up again
     bool begun_ = false;   // a press: well on its way since the hand is on it
     bool grip_ = true;
+    float slid_ = 0;       // a pull: where on the part's length the hand has it, cm along its way
+    bool ours_ = false;    // a grip where the hand is now is the part's
     // The hand.
     bool have_ = false;
     V3 hand_;

@@ -71,6 +71,7 @@ inline Event HeardAs(const Flow& f) {
             if (quick && !f.byHand) return Event::None;
             return more ? Event::Halfway : f.perfect ? Event::PerfectEnd : Event::PartShut;
         case Event::DryFire: return f.part >= 0 ? Event::StillOpen : Event::DryFire;
+        case Event::PartUp: return f.byHand ? Event::Grabbed : Event::PartUp;  // a slide all the way back: catches of metal, for now
         default: return f.event;
     }
 }

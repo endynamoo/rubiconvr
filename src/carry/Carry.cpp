@@ -167,7 +167,7 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
                                                                   : Grip::Open;
         g_trigger[i] = controls && touch.trigger[i] > (g_trigger[i] ? padmap::kReleaseAt : padmap::kPressAt);
         h.trigger = g_trigger[i];
-        h.rest = controls && touch.rest[i];
+        h.rest = controls && (reload.gripOnly ? touch.grip[i] == xrinput::kGripPressed : touch.rest[i]);  // `take grip`
     }
 
     g_cfg.hips = words;

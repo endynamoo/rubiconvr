@@ -430,7 +430,8 @@ void Step(double nowSec, const vrik::SolveReport& r) {
         h.pair = pairs[i] != g_pairs[i];
         g_pairs[i] = pairs[i];
         h.behind = behind[i];
-        h.rest = controls && touch.rest[i];
+        h.lying = controls && touch.rest[i];
+        h.rest = c.gripOnly ? controls && touch.grip[i] == xrinput::kGripPressed : h.lying;
         g_trigger[i] = controls && touch.trigger[i] > (g_trigger[i] ? padmap::kReleaseAt : padmap::kPressAt);
         h.trigger = g_trigger[i];
         h.grip = controls && touch.grip[i] == xrinput::kGripPressed;

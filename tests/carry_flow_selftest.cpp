@@ -986,14 +986,17 @@ struct Both : Pilot {
     uint32_t rseq = 0, paired[2] = {};
     rh::Output ro;
     bool ask = true;  // reload/Reload.cpp: a weapon that is not in its hand is not read
+    bool ours[2] = {};  // ... and the grips it keeps
     // `left`, `right`: rounds of 30.
     explicit Both(int left = 30, int right = 0) {
         rc.on = true;
+        rc.gripOnly = false;  // `take thumb`, unless a test says otherwise (GripAlone)
         Set(0, left);
         Set(1, right);
         each = [this](Input& in) {
             in.reload = reload.Grips(rc);
             c.hips = rc;
+            for (int i = 0; i < 2 && rc.gripOnly; ++i) in.hand[i].rest = in.hand[i].grip == Grip::Pressed;
             if (in.mode == Mode::Away) in.reload.on = false;
         };
         then = [this](const Input& in) {
@@ -1005,6 +1008,7 @@ struct Both : Pilot {
                 r.hand[i].body = in.hand[i].body;
                 r.hand[i].behind = out.behind[i];
                 r.hand[i].rest = in.hand[i].rest;
+                r.hand[i].grip = rc.gripOnly && in.hand[i].grip == Grip::Pressed;
                 r.hand[i].trigger = in.hand[i].trigger;
                 r.hand[i].pair = out.pairs[i] != paired[i];
                 paired[i] = out.pairs[i];
@@ -1015,6 +1019,8 @@ struct Both : Pilot {
                 if (ask && !Ready(out.carry, i)) r.ammo[i].ok = false;
             }
             ro = reload.Step(r, rc);
+            for (int i = 0; i < 2 && rc.gripOnly; ++i) ours[i] = in.mode == Mode::Play && (ro.partGrip[i] || (ours[i] && r.hand[i].grip));
+            if (rc.gripOnly) th::PublishGrips(ours[0], ours[1], g_clock);
             if (ro.flow.eventSeq != rseq) {
                 rseq = ro.flow.eventSeq;
                 if (ro.flow.event != rl::Event::None) said.push_back(ro.flow);
@@ -1071,6 +1077,67 @@ struct Both : Pilot {
         Run(150);
     }
 };
+
+// `take grip`: the grip alone, each millisecond of what the game reads.
+void GripAlone() {
+    for (int i = 0; i < 2; ++i) {
+        const int gun = 1 - i;
+        const V3 hip{i ? 23.0f : -23.0f, -45, 6};
+        for (int holsters = 0; holsters < 2; ++holsters) {
+            const auto begin = [&](Both* p) {
+                p->rc.gripOnly = true;
+                if (!holsters) p->NoHolsters();
+                p->Run(300);
+                p->shoulder[0] = p->shoulder[1] = 0;
+            };
+            {
+                Both p(i ? 0 : 30, i ? 30 : 0);  // the other arm's gun is empty
+                begin(&p);
+                p.Move(i, hip, 300);
+                p.Run(200);
+                p.grip[i] = 1;
+                p.Run(400);
+                Check(p.Took() == 1 && p.Carries() && p.shoulder[i] == 0, "a gun empty, a grip at the hip: a magazine at once, and never a missile");
+                p.Move(i, p.Ahead(i) + V3{i ? 12.0f : -12.0f, 10, 0}, 300);
+                p.Run(300);
+                Check(p.shoulder[i] == 0 && p.Quiet(i), "... nor while it is carried, however long");
+                p.grip[i] = 0;
+                p.Run(300);
+                Check(!p.Carries() && p.shoulder[i] == 0, "let go: gone");
+                p.grip[i] = 1;
+                p.Run(300);
+                Check(p.shoulder[i] > 200 && p.Took() == 1, "away from the hip the next grip is the shoulder weapon's, at once");
+            }
+            {
+                Both p(30, 30);
+                begin(&p);
+                p.Move(i, hip, 300);
+                p.grip[i] = 1;
+                p.Run(300);
+                Check(p.Took() == 0 && p.shoulder[i] > 250, "both guns full: at the hip as well, without a wait");
+            }
+            {
+                Both p(i ? 30 : 0, i ? 0 : 30);  // this arm's own gun is empty
+                begin(&p);
+                p.Move(i, hip, 300);
+                p.grip[i] = 1;
+                p.Run(300);
+                Check(p.Took() == 0 && p.shoulder[i] > 250, "only this arm's own gun is empty, and not over a magazine: the shoulder weapon's too");
+            }
+            {
+                Both p(i ? 0 : 30, i ? 30 : 0);
+                begin(&p);
+                p.grip[i] = 1;  // fired ahead of the body, and held while the hand comes down
+                p.Run(500);
+                const int fired = p.shoulder[i];
+                p.Move(i, hip, 300);
+                p.Run(300);
+                Check(fired > 400 && p.Took() == 1 && p.Carries(), "a grip held all the way down to the hip takes one as it arrives");
+                (void)gun;
+            }
+        }
+    }
+}
 
 void ThumbAndGrip() {
     // The three moments of run65, 2026-12-22, in which a magazine was taken and the sword went into its holster as well.
@@ -1537,6 +1604,7 @@ int main() {
     LettingGo();
     TurnedBack();
     ThumbAndGrip();
+    GripAlone();
     AnyReload();
     Postures();
     AnyPlay();

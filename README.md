@@ -211,6 +211,13 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
   from the game. Both controllers vibrate. `rubiconvr_reload.txt`; `sim` in it tries the gesture with made-up magazines
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **B dodges:** in play B is the quick boost, a burst the way your left stick points, and X switches the boost on and off. In menus B still
+  goes back (#?).
+- 🧪 **Manual reloads: rack it:** the part on top of the rifle stays on the gun. With the magazine in it glows: grip it, pull it back, let go, and it
+  snaps home, loaded. Taking hold is forgiving, and a grip near it is never your shoulder weapon's. `slide off` in `rubiconvr_reload.txt` brings
+  the raised cover back (#?).
+- 🧪 **Manual reloads: the grip does it all:** no thumb rest any more. A grip takes a magazine at your hip when a gun is empty, loads the gun you hold over
+  one, and pulls the rack; everywhere else it fires your shoulder weapon. `take thumb` for the old way (#?).
 - 🧪 **Manual reloads: real metal (untested in the headset):** recorded clicks and clunks, layered from real things made of steel, beside the game's own
   sounds: click, click, click on an empty gun, a magazine taken from the hip, drawn in, home, slammed home, the gun's part
   pressed shut, a weapon stowed and drawn. Each knock is felt where it is heard. They come with the download and are not in this

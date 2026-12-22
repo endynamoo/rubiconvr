@@ -363,8 +363,11 @@ private:
     // ---- The reload's part ---------------------------------------------------------------------------------------
 
     // A weapon's magazine is out and the hand is at a hip: thumb and grip are for the next one. Not while it fires missiles there.
-    bool Wanted(const HandNow& h, const Config& c) const {
-        return reload_.on && (reload_.out[0] || reload_.out[1]) && h.AtHip() && h.speed <= c.slow && h.sinceShoulder >= c.guard;
+    // With the grip alone (`take grip`) only for the other arm's gun: this arm's own is brought onto the magazine, and
+    // reload/ReloadFlow.h keeps that grip itself.
+    bool Wanted(int i, const HandNow& h, const Config& c) const {
+        const bool out = reload_.gripOnly ? reload_.out[1 - i] : reload_.out[0] || reload_.out[1];
+        return reload_.on && out && h.AtHip() && h.speed <= c.slow && h.sinceShoulder >= c.guard;
     }
     // This hand has a magazine: at a hip and behind the shoulder its grip does nothing, elsewhere only one that closes right after
     // the magazine was taken, as part of holding it. A hand that just had one moves no weapon.
@@ -432,7 +435,7 @@ private:
         const bool firing = Firing(i, h, deal, c);
         if (grip == Grip::Open) {
             h.owner = Owner::Nobody;
-            h.armed = (deal != Deal::None && !firing && (h.behind || Around(h, c))) || Wanted(h, c) || Holds(i, h);
+            h.armed = (deal != Deal::None && !firing && (h.behind || Around(h, c))) || Wanted(i, h, c) || Holds(i, h);
             if (h.tell && h.armed && h.sinceNear >= kNearAgain) {
                 h.tell = false;
                 if (c.hint && (deal == Deal::Draw || deal == Deal::Stow)) {
@@ -453,7 +456,7 @@ private:
                 h.owner = Owner::Magazine;
                 return;
             }
-            if (Wanted(h, c)) {
+            if (Wanted(i, h, c)) {
                 if (h.Thumb()) {
                     Pair(i);
                 } else {

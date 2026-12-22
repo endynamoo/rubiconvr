@@ -17,6 +17,7 @@
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadFeel.h"
 #include "reload/AmmoConfig.h"
+#include "reload/PartSlide.h"
 #include "reload/ReloadFlow.h"
 #include "reload/ReloadSim.h"
 #include "xr/HandTouch.h"
@@ -53,6 +54,7 @@ struct Play {
     inline static int bothLit = 0;  // steps, of all tests: one gun's magazine and its part to press glow together
     float aim[2] = {};   // degrees each fist turns to the side: the barrel swings
     bool pair[2] = {};   // the holsters' word for the next step
+    bool lying[2] = {};  // `take grip`: a thumb that lies on its rest all the same
     bool ejects = true;  // somebody takes a thrown magazine out ...
     float takes = 0;     // ... this many seconds later; under 0: never
     float untilOut[2] = {-1, -1};
@@ -86,6 +88,7 @@ struct Play {
 
     Play() {
         c.on = true;
+        c.gripOnly = false;  // `take thumb`, unless a test says otherwise (GripAlone)
         hand[0] = Front(0);
         hand[1] = Front(1);
         for (int i = 0; i < 2; ++i) Fill(i, 0, 150);
@@ -158,7 +161,8 @@ struct Play {
             in.hand[i].pair = pair[i];
             pair[i] = false;
             in.hand[i].tracked = tracked[i];
-            in.hand[i].rest = rest[i];
+            in.hand[i].rest = c.gripOnly ? grip[i] : rest[i];
+            in.hand[i].lying = c.gripOnly ? lying[i] : rest[i];
             in.hand[i].trigger = trigger[i];
             if (tracked[i]) {
                 in.hand[i].body = hand[i];
@@ -288,11 +292,11 @@ void Words() {
     Check(wrong == 7 && p.config.quick == 0.3f && p.config.slam == 120 && p.config.bonus == 0.15f && p.config.flick == 0 && p.config.pair == 0.3f,
           "... and each wrong value is refused");
     p = ParseConfig("");
-    Check(p.config.parts && p.config.partsZone == 11 && p.config.partsWait == 4 && p.config.perfectParts == 1.2f && Has(p.notes, "parts are shut by hand (11 cm") &&
+    Check(p.config.parts && p.config.partsZone == 14 && p.config.gripRoom == 10 && p.config.slide && p.config.partsWait == 4 && p.config.perfectParts == 1.2f && Has(p.notes, "a cover is a slide: pulled back and let go, 14 cm") &&
               Has(p.notes, "within 1.2 s"),
           "the weapon's own parts are worked by hand without a word");
-    p = ParseConfig("parts off\nparts_zone 14\nparts_wait 6\nperfect_parts off\nparts_haptics 0.5");
-    Check(!p.config.parts && p.config.partsZone == 14 && p.config.partsWait == 6 && p.config.perfectParts == 0 && p.config.partsHaptics == 0.5f && p.errors.empty() &&
+    p = ParseConfig("parts off\nparts_zone 12\ngrip_room 4\nslide off\nparts_wait 6\nperfect_parts off\nparts_haptics 0.5");
+    Check(!p.config.parts && p.config.partsZone == 12 && p.config.gripRoom == 4 && !p.config.slide && p.config.partsWait == 6 && p.config.perfectParts == 0 && p.config.partsHaptics == 0.5f && p.errors.empty() &&
               p.others.empty() && Has(p.notes, "parts off"),
           "... and each of its words");
     p = ParseConfig("parts on\nperfect_parts 2\nparts test now\nparts hide inside\nparts write off\nparts trace");
@@ -302,7 +306,7 @@ void Words() {
     Check(ParseConfig("").config.learn && !p.config.learn && p.errors.empty() && p.others.empty() && Has(p.notes, "learn off"),
           "`learn off`: no reload ever runs by itself, not even to learn from");
     p = ParseConfig("parts_zone 90\nparts_wait 0\nperfect_parts soon");
-    Check(Has(p.errors, "line 1: ") && Has(p.errors, "line 2: ") && Has(p.errors, "line 3: ") && p.config.partsZone == 11 && p.config.partsWait == 4 &&
+    Check(Has(p.errors, "line 1: ") && Has(p.errors, "line 2: ") && Has(p.errors, "line 3: ") && p.config.partsZone == 14 && p.config.partsWait == 4 &&
               p.config.perfectParts == 1.2f,
           "... wrong values are refused: a part always shuts by itself in the end");
     p = ParseConfig("reach lots\nzone neck\nmagazine 4\nlock 9\nwithhold maybe\n");
@@ -1949,7 +1953,7 @@ void PartsByHand() {
         p.Run(0.1f);
         Check(past && p.loads[1] == 1, "from the side and down: under the shut cover as it gets there, nothing; a little past its face, it is taken along");
         int hit[3] = {};
-        const float aside[3] = {9, 13, 13};
+        const float aside[3] = {9, 16, 16};
         for (int k = 0; k < 3; ++k) {
             Play q;
             Ready(&q, 1, Cover(1, 0.4f, k != 2));
@@ -1960,7 +1964,7 @@ void PartsByHand() {
             hit[k] = q.loads[1];
         }
         Check(hit[0] == 1, "9 cm beside it: a palm's width, shut");
-        Check(hit[1] == 0 && hit[2] == 1, "13 cm beside it: past it, unless the plan is not sure of the place");
+        Check(hit[1] == 0 && hit[2] == 1, "16 cm beside it: past it, unless the plan is not sure of the place");
     }
     {
         // Any speed, any frame rate: a strike that goes through the whole way between two frames.
@@ -2309,6 +2313,195 @@ void PartsPerfect() {
     Check(again.loads[1] == 1 && !again.Last().perfect, "begun, let go and struck again: not in one go");
 }
 
+// The rifle's cover as a slide (PartSlide.h): at home all the time; gripped, pulled back, let go.
+void Slide() {
+    for (int i = 0; i < 2; ++i) {
+        const int h = 1 - i;
+        const float side = h ? 1.0f : -1.0f;
+        WeaponPlan cover = Cover(i);
+        PartStep& c = cover.part[0];  // the rifle's own numbers
+        const float up = i ? 1.0f : -1.0f;
+        c.shut.t = {0.05f, 0.55f * up, 0};
+        c.open.t = c.touch = {0.52f, 0.79f * up, 0};
+        c.along = {-0.885f, -0.466f * up, 0};
+        c.travel = 0.525f;
+        const WeaponPlan w = AsSlide(cover);
+        const PartStep& s = w.part[0];
+        Check(s.kind == PartKind::Pull && Near(s.travel, 0.45f) && Near(s.open.t.x, -0.40f) && Near(s.open.t.y, 0.55f * up) && Near(s.touch.x, -0.40f) &&
+                  Near(s.touch.y, 0.55f * up) && s.along.x == -1,
+              "a cover the game lifts is a slide: straight back along the barrel from where it lies");
+        const auto on = [&](const Play& p, float share, V3 beside = {}) { return InGun(p, i, {0.05f - 0.45f * share, 0.55f * up, 0}) + beside; };
+        const auto ready = [&](Play* p) {
+            Give(p, i, w);
+            Empty(p, i);
+            p->Run(1.2f);
+        };
+        {
+            Play p;
+            ready(&p);
+            Check(p.Count(Event::PartUp) == 0 && p.out.parts.hold[i] && p.out.parts.magazineOut[i] && p.out.parts.open[i][0] == 0, "empty: it does not spring up, it is held where it lies");
+            p.Move(h, on(p, 0, {side * 10, 6, 0}), 0.3f);
+            p.Run(0.05f);
+            Check(p.out.partGrip[h] && !p.out.partGrip[i], "a hand at it before the magazine is in: its grip is the gun's already");
+            p.Move(h, on(p, 0, {side * 45, 0, 0}), 0.3f);
+            Check(!p.out.partGrip[h], "... and away from it the shoulder weapon's");
+            SeatIn(&p, i);
+            Check(p.out.partAt[i] == 0 && p.loads[i] == 0, "the magazine in: its turn, not loaded yet");
+            p.Move(h, on(p, 0, {side * 9, 8, -7}), 0.4f);  // beside it, above it, and further along
+            p.grip[h] = true;
+            p.Step();
+            Check(p.Count(Event::PartTouched) == 1 && p.out.partTouched[i] && p.out.partGrip[h], "gripped anywhere near: it is in the hand");
+            p.Move(h, on(p, 1.1f, {side * 9, 6, -7}), 0.15f);
+            Check(p.out.parts.open[i][0] == 1 && p.Last().event == Event::PartUp && p.Last().byHand && p.loads[i] == 0, "pulled back, not quite straight: all the way, told");
+            p.grip[h] = false;
+            p.Run(0.1f);
+            Check(p.out.parts.open[i][0] == 0 && p.Last().event == Event::PartShut && p.Last().byHand && p.loads[i] == 1, "let go: it snaps home, loaded");
+            p.Run(0.3f);
+            Check(!p.out.partGrip[h] && p.out.partAt[i] < 0, "... and the grip is the shoulder weapon's again");
+        }
+        {
+            Play p;
+            ready(&p);
+            p.grip[h] = true;  // held all along, the magazine's hand too
+            SeatIn(&p, i);
+            p.Run(0.3f);
+            Check(p.Count(Event::PartTouched) == 0, "the hand that put the magazine in, its grip still closed: nothing taken yet");
+            p.Move(h, on(p, 0, {side * 3, 4, 0}), 0.3f);
+            p.Move(h, on(p, 1.2f, {side * 3, 4, 0}), 0.2f);
+            p.grip[h] = false;
+            p.Run(0.1f);
+            Check(p.loads[i] == 1 && p.Last().byHand, "... a grip that was closed all the time takes it as well");
+        }
+        {
+            Play p;
+            ready(&p);
+            SeatIn(&p, i);
+            p.Move(h, on(p, 0), 0.3f);
+            p.Run(0.5f);
+            Check(p.Count(Event::PartTouched) == 0 && p.out.parts.open[i][0] == 0, "an open hand on it does nothing");
+            p.grip[h] = true;
+            p.Step();
+            p.Move(h, on(p, 0.5f), 0.2f);
+            p.grip[h] = false;
+            p.Run(0.2f);
+            Check(p.loads[i] == 0 && p.out.parts.open[i][0] == 0, "let go half way: home again, not loaded");
+        }
+    }
+    WeaponPlan two = Cover(1);
+    two.parts = 2;
+    two.part[1] = two.part[0];
+    Check(AsSlide(two).part[0].kind == PartKind::Press, "a weapon with two covers stays as the game has it");
+    WeaponPlan turn = Cover(1);
+    turn.part[0].kind = PartKind::Turn;
+    Check(AsSlide(turn).part[0].kind == PartKind::Turn && !AsSlide(WeaponPlan{}).ok, "a lever too, and no plan is none");
+}
+
+// `take grip`: no thumb anywhere. The grip takes a magazine where one is wanted, brings the gun onto one, and is the shoulder
+// weapon's everywhere else.
+void GripAlone() {
+    ConfigParse words = ParseConfig("");
+    Check(words.config.gripOnly && Has(words.notes, "the grip alone takes them"), "without a word the grip alone takes them");
+    words = ParseConfig("take thumb");
+    Check(!words.config.gripOnly && words.errors.empty() && words.others.empty() && Has(words.notes, "thumb and grip within"), "`take thumb`: as before");
+    Check(Has(ParseConfig("take hand").errors, "line 1: "), "... and nothing else");
+    const auto start = [](Play* p) {
+        p->c.gripOnly = true;
+        p->racks = true;
+        p->Run(0.5f);
+    };
+    for (int h = 0; h < 2; ++h) {
+        const int gun = 1 - h;
+        {
+            Play p;
+            start(&p);
+            p.Full(0);
+            p.Full(1);
+            int misses = 0;
+            p.each = [&] { misses += p.out.miss != Miss::None; };
+            for (const V3 at : {Play::Front(h), p.Hip(h) + V3{3, 6, 4}}) {
+                p.Move(h, at, 0.4f);
+                p.grip[h] = true;
+                p.Step();
+                const bool ours = p.out.partGrip[h];
+                p.Run(1.5f);
+                p.grip[h] = false;
+                p.Run(0.3f);
+                Check(!ours && !p.out.partGrip[h] && p.events.empty() && misses == 0, "both guns full: a grip is the shoulder weapon's, at a hip too, and no buzz about it");
+            }
+        }
+        {
+            Play p;
+            start(&p);
+            Empty(&p, gun);
+            p.Move(h, p.Hip(h) + V3{3, 6, 4}, 0.4f);
+            p.Run(0.5f);
+            Check(p.events.empty() || p.Count(Event::Grabbed) == 0, "empty: an open hand at the hip takes nothing");
+            p.grip[h] = true;
+            p.Run(0.1f);
+            Check(p.Last().event == Event::Grabbed && p.out.partGrip[h] && p.out.flow.stage == Stage::InHand, "... the grip alone takes a magazine, and it is not the shoulder weapon's");
+            p.Move(h, p.AtWell(h) + V3{0, -14, 0}, 0.5f);
+            TillSeated(&p);
+            Check(p.loads[gun] == 1, "brought to the gun, the grip never opened: seated");
+        }
+        {
+            Play p;
+            start(&p);
+            Empty(&p, gun);
+            p.Move(h, p.Hip(h) + V3{3, 6, 4}, 0.4f);
+            p.grip[h] = true;
+            p.Run(0.2f);
+            p.grip[h] = false;
+            p.Run(0.15f);
+            Check(p.Last().event == Event::Dropped && p.out.flow.stage == Stage::Idle, "the grip opened on the way: dropped");
+            p.grip[h] = true;
+            p.Run(0.1f);
+            Check(p.Last().event == Event::Grabbed, "... and closed again: the next one");
+        }
+        {
+            Play p;
+            start(&p);
+            Empty(&p, gun);
+            p.grip[h] = true;  // closed on the way, a moment too soon
+            p.Move(h, p.Hip(h) + V3{3, 6, 4}, 0.3f);
+            p.Run(0.2f);
+            Check(p.Count(Event::Grabbed) == 1 && p.out.partGrip[h], "closed on the way there: taken all the same");
+        }
+        {
+            Play p;
+            start(&p);
+            Empty(&p, gun);
+            p.Run(1);
+            p.Move(gun, p.Over(gun, 45), 0.4f);
+            const bool away = !p.out.partGrip[gun];
+            p.Move(gun, p.Over(gun, 18), 0.2f);
+            const bool before = p.out.partGrip[gun] && p.Count(Event::Grabbed) == 0;
+            p.grip[gun] = true;
+            p.Run(0.1f);
+            const bool hangs = p.out.flow.stage == Stage::Seating && p.out.flow.own;
+            p.Run(1);
+            Check(away && before && hangs && p.loads[gun] == 1, "the gun itself over the magazine at its hip: the grip alone loads it, and was kept from the game before it closed");
+        }
+    }
+    {
+        Play p;
+        start(&p);
+        p.c.flick = kFlick;
+        p.Full(0);
+        p.Fill(1, 12, 150);
+        const auto flick = [&] {
+            p.Run(1);
+            for (int k = 0; k <= 8; ++k) p.tilt[1] = 10.0f * k, p.Step();
+            for (int k = 8; k >= 0; --k) p.tilt[1] = 10.0f * k, p.Step();
+            p.Run(0.5f);
+        };
+        flick();
+        const bool none = p.Count(Event::OldOut) == 0;
+        p.lying[1] = true;
+        flick();
+        Check(none && p.Count(Event::OldOut) == 1, "a flick throws the old one out only while the thumb lies on its rest, as before; no grip");
+    }
+}
+
 void PartsKinds() {
     {
         // A bolt on the gun's side: 0.35 m back, and home again.
@@ -2328,10 +2521,8 @@ void PartsKinds() {
         SeatIn(&p, 1);
         const auto bolt = [&](float share) { return InGun(p, 1, s.touch + V3{0.35f * (1 - share), 0, 0}); };
         p.grip[0] = true;  // squeezed on the way: the shoulder weapon's
-        p.Move(0, bolt(0) + V3{-20, 0, 0}, 0.3f);
-        p.Move(0, bolt(0), 0.3f);
-        p.Move(0, bolt(1), 0.3f);
-        Check(p.Count(Event::PartTouched) == 0 && p.out.parts.open[1][0] == 0, "... a hand that comes with its grip closed has not taken it");
+        p.Move(0, bolt(0) + V3{-45, 0, 0}, 0.3f);
+        Check(!p.out.partGrip[0] && p.Count(Event::PartTouched) == 0, "... a grip closed far from it is the shoulder weapon's");
         p.grip[0] = false;
         p.Move(0, bolt(0), 0.3f);
         const bool wants = p.out.partGrip[0] && !p.out.partGrip[1];
@@ -2890,6 +3081,8 @@ int main() {
     PartsByHand();
     PartsStraight();
     PartsPerfect();
+    Slide();
+    GripAlone();
     PartsKinds();
     PartsTrouble();
     PartsDrawn();

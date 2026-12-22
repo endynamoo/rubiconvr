@@ -81,6 +81,9 @@ inline constexpr float kSettle = 1.0f;       // s after Seated for the game's co
 inline constexpr float kDropShown = 0.25f;   // s Flow::magazine stays where it was let go
 inline constexpr float kLongStep = 0.1f;     // s: a longer step counts as this
 inline constexpr float kBreak = 0.5f;        // s: a gap in which anything may have happened: a thumb that is down now is resting
+inline constexpr float kGripGrace = 0.08f;   // s a grip may read open and still hold the magazine: a finger is surer than a thumb
+inline constexpr float kGripLift = 0.06f;    // s it was open before it closes anew
+inline constexpr float kGripEarly = 0.35f;   // s before the hip a grip may have closed for the magazine there
 inline constexpr float kPairKeep = 0.3f;     // s a thumb and grip wait for the hand of the last magazine to come back
 inline constexpr float kQuickFrom = 25.0f;   // cm: the quick reload's magazine comes to its well from here (`quick_way hold`)
 inline constexpr float kFromRack = 0.12f;    // s for a magazine from its place at the hip into the hand
@@ -119,7 +122,8 @@ enum class Mode : uint8_t {
 
 struct HandIn {
     bool tracked = false;
-    bool rest = false;     // the thumbrest is touched
+    bool rest = false;     // the thumbrest is touched; with `take grip` (Config::gripOnly): the grip is closed
+    bool lying = false;    // the thumb lies on its rest, whatever takes the magazines: only a gun held so throws one out
     bool trigger = false;  // pulled
     bool grip = false;     // squeezed: takes hold of a part that is to be pulled
     bool pair = false;     // this step: thumb and grip closed at a hip, and the grip is the reload's (carry/CarryFlow.h)
@@ -150,6 +154,7 @@ struct Input {
 struct ForGrips {
     bool on = false;
     float pair = 0, after = 0;               // the words
+    bool gripOnly = false;
     bool out[kArms] = {};                    // this arm's magazine is out, and the reserve has another; or a part is open
     bool part[kArms] = {};                   // it is in, with rounds gone
     float held[kArms] = {1e9f, 1e9f};        // s since this hand had a magazine; 0: it has one
@@ -304,7 +309,7 @@ public:
     }
     void Step(bool touched, const Config& c, float dt) {
         if (touched) {
-            if (off_ >= c.lift) {
+            if (off_ >= (c.gripOnly ? std::min(c.lift, kGripLift) : c.lift)) {
                 fresh_ = true;
                 age_ = 0;
             } else {
@@ -315,7 +320,7 @@ public:
         } else {
             off_ += dt;
             age_ += dt;
-            if (off_ >= c.grace) down_ = fresh_ = false;
+            if (off_ >= (c.gripOnly ? std::min(c.grace, kGripGrace) : c.grace)) down_ = fresh_ = false;
         }
         touched_ = touched;
     }
@@ -542,6 +547,7 @@ public:
         ForGrips g;
         g.on = c.on;
         g.pair = c.pair;
+        g.gripOnly = c.gripOnly;
         g.after = c.after;
         for (int i = 0; i < kArms; ++i) {
             g.out[i] = out_[i] || work_[i].Working();
@@ -630,7 +636,7 @@ private:
         out->roll[i] = roll_[i].Step(seen, seen ? vrik::QMul(vrik::QConj(in.turn), TurnOf(h.world)) : Quat{}, raw_);
         if (c.flick <= 0 || out->roll[i] < c.flick || sinceFlick_[i] < kFlickAgain) return;
         const bool carries = stage_ != Stage::Idle && I(hand_) == i;  // that movement is the other weapon's magazine's
-        if (sinceTrigger_[i] < kFlickQuiet || !thumb_[i].Down() || carries || out->hipCm[i] < kFlickHip) return;
+        if (sinceTrigger_[i] < kFlickQuiet || !(c.gripOnly ? h.lying : thumb_[i].Down()) || carries || out->hipCm[i] < kFlickHip) return;
         if (!part_[i] || !in.ammo[i].ok || last_[i].reserve <= 0 || oldOut_[i]) return;
         sinceFlick_[i] = 0;
         if (!in.ejects[i]) {
@@ -690,8 +696,9 @@ private:
         const RackPose at = RackAt(c.rack, HipDown(c), c.hipBack, out->quickSide[i]);
         quick_[i].Watch(h.tracked, -vrik::Dot(h.body, at.into), stage_ == Stage::Seating && own_ && I(hand_) == i, dt);
         // Near it that squeeze is no shoulder weapon's.
-        const bool mine = c.quickPush && c.quick > 0 && out_[i] && thumb_[i].Down() && out->quickCm[i] >= 0;
-        if (mine && out->quickCm[i] <= c.quickReach + kQuickGrip) out->partGrip[i] = true;
+        const bool overOne = out->quickCm[i] >= 0 && out->quickCm[i] <= c.quickReach + kQuickGrip;
+        const bool mine = c.quickPush && c.quick > 0 && out_[i] && (c.gripOnly ? overOne : thumb_[i].Down() && out->quickCm[i] >= 0);
+        if (mine && overOne) out->partGrip[i] = true;  // with the grip alone before it closes, or the game would have it for a moment
         out->quickFar[i] = mine && h.grip && stage_ == Stage::Idle && out->quickCm[i] > c.quickReach;
     }
     // A magazine leaves this hip.
@@ -736,7 +743,14 @@ private:
             // Inside the zone itself, not in its rim (`zone_keep`): that reaches to where the guns are held.
             const bool here = c.anywhere || (zone_[i].In() && in.hand[i].tracked && out->hipCm[i] <= c.zone && in.hand[i].body.z <= c.front);
             int how = kNot;
-            if (own[i] && !work_[i].Working() && c.quickPush && out->quickCm[i] >= 0 && Held(in, i)) {
+            if (c.gripOnly && miss != Miss::None) {  // nothing to take: that grip is the shoulder weapon's, and nobody's mistake
+                if (t.Age() >= c.touch) t.Use();
+                touched_[i] = false;
+                pair_[i] = 0;
+                continue;
+            }
+            if (own[i] && !work_[i].Working() && c.quickPush && out->quickCm[i] >= 0 && Held(in, i) &&
+                (!c.gripOnly || out->quickCm[i] <= c.quickReach + kQuickGrip)) {
                 // Both together are for this hand's own gun, wherever it still is.
                 t.Use();
                 touched_[i] = false;
@@ -756,9 +770,9 @@ private:
                     touched_[i] = false;
                     if (miss == Miss::None) how = kTouched;
                     else Missed(own[i] ? Miss::OwnOut : miss, hand, out);
-                } else if (t.Age() > c.early) {
+                } else if (t.Age() > (c.gripOnly ? std::min(c.early, kGripEarly) : c.early)) {
                     t.Use();
-                    Missed(Miss::NotAtHip, hand, out);
+                    if (!c.gripOnly) Missed(Miss::NotAtHip, hand, out);
                 }
             } else {
                 touched_[i] = false;
@@ -1145,6 +1159,7 @@ private:
         f.stage = stage_;
         f.hand = hand_;
         f.own = own_;
+        if (c.gripOnly && stage_ != Stage::Idle) out->partGrip[I(hand_)] = true;  // it holds the magazine, or the gun over one
         out->arrived = arrived_;
         out->paired = paired_;
         out->pushCm = push_;

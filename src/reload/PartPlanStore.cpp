@@ -10,6 +10,8 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
+#include "reload/PartSlide.h"
+#include "reload/ReloadConfig.h"
 
 namespace rv::reload::plans {
 namespace {
@@ -23,6 +25,7 @@ std::atomic<bool> g_on{false};  // the reload's file is there
 std::wstring g_dir;
 Others g_others;
 std::mutex g_mx;                // the shelf: our thread and the watch's, both slow ones
+bool g_slide = true;            // under it: a cover to press is handed out as a slide to pull (PartSlide.h)
 padsnapshot::SeqSnapshot<WeaponPlan> g_shown[kArms];
 std::atomic<uint32_t> g_free[kArms]{};
 
@@ -86,7 +89,7 @@ Shelf& TheShelf() {
 void Publish() {
     for (int i = 0; i < kArms; ++i) {
         const Arm arm = static_cast<Arm>(i);
-        g_shown[i].Write(TheShelf().Shown(arm));
+        g_shown[i].Write(g_slide ? AsSlide(TheShelf().Shown(arm)) : TheShelf().Shown(arm));
         g_free[i].store(TheShelf().Free(arm), std::memory_order_release);
     }
 }
@@ -100,6 +103,7 @@ DWORD WINAPI Thread(void*) {
         g_on.store(on, std::memory_order_release);
         if (on) {
             std::lock_guard<std::mutex> lock(g_mx);
+            g_slide = hands::ParseConfig(words).config.slide;
             TheShelf().Look(words);
             Publish();
         }

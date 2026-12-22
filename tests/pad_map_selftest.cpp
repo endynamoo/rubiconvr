@@ -9,6 +9,7 @@
 
 #include "input/PadMap.h"
 #include "input/PadSnapshot.h"
+#include "input/PlayButtons.h"
 
 using namespace rv::padmap;
 
@@ -21,6 +22,18 @@ void Check(bool ok, const char* what) {
 }  // namespace
 
 int main() {
+    // In play B dodges (the game's quick boost, X) and X is the boost's switch; in a menu both are themselves.
+    {
+        PlayButtons b;
+        Check(b.Step(kB, true) == kX && b.Step(kB, true) == kX && b.Step(0, true) == 0, "in play B is the quick boost, as long as it is down");
+        Check(b.Step(kX | kA, true) == (kB | kA) && b.Step(0, true) == 0, "... X the boost, and the others are themselves");
+        Check(b.Step(kB, false) == kB && b.Step(kX | kB, false) == (kX | kB) && b.Step(0, false) == 0, "in a menu B goes back");
+        Check(b.Step(kB, false) == kB && b.Step(kB, true) == kB && b.Step(0, true) == 0 && b.Step(kB, true) == kX,
+              "the B that closes the menu is no dodge; the next one is");
+        Check(b.Step(kB, false) == kX && b.Step(kB | kX, true) == (kX | kB), "a dodge stays one until it is let go; both at once: both");
+        b.Reset();
+        Check(b.Step(kB, false) == kB, "controls lost: all over again");
+    }
     // Sticks: the deadzone, full deflection, direction kept, no overflow.
     {
         VrControls c;

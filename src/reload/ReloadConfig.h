@@ -30,7 +30,11 @@ struct Config {
     float zone = 45;                 // this near the hip takes
     float front = 30;                // no further ahead of the body than this
     float keep = 6;                  // past both by this the hand has left
-    // The thumb, seconds.
+    // What takes a magazine, and what brings the gun down onto one. The owner, 2026-12-22: "Seems to also just work with grip so
+    // let's remove the thumbrest from the equation and just use clever gating". So the grip alone does it all, wherever there is
+    // something to take, and is the shoulder weapon's everywhere else. `take thumb`: the thumbrest, as before.
+    bool gripOnly = true;
+    // The thumb (`take grip`: the grip in its place), seconds.
     float touch = 0.05f;             // a new touch counts after this
     float early = 1.0f;              // a touch this fresh still counts when the hand gets to the hip
     float lift = 0.17f;              // the thumb was off at least this long before a new touch
@@ -68,7 +72,9 @@ struct Config {
     // The weapon's own parts, for a weapon with a plan (docs/RELOAD-PARTS.md).
     bool parts = true;               // off: every weapon is loaded with its magazine
     bool learn = true;               // off: no reload ever runs by itself so that a weapon's parts can be learned from it
-    float partsZone = 11;            // cm beside a part's way in which a hand is on it; more where the plan is not sure
+    float partsZone = 14;            // cm beside a part's way in which a hand is on it; more where the plan is not sure
+    float gripRoom = 10;             // cm past that in which the hand's grip is the part's, not its shoulder weapon's
+    bool slide = true;               // a cover the game lifts off the gun stays on it and is pulled back instead (PartSlide.h)
     float partsWait = 4;             // s until a part nobody comes to shuts by itself
     float perfectParts = 1.2f;       // s after the slam in which a part has to be struck shut for the bonus; 0: the slam alone
     float partsHaptics = 1;          // 0..2: the parts' vibrations, on top of `haptics`
@@ -138,14 +144,14 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"back", &c.back, 0, 3},             {"turn", &c.turn, 0, 180},        {"haptics", &c.haptics, 0, 2},    {"sim_rate", &c.simRate, 0.1f, 100},
         {"pair", &c.pair, 0, 1},             {"after", &c.after, 0, 3},        {"slam_wait", &c.slamWait, 0, 2},
         {"quick_reach", &c.quickReach, 5, 80}, {"quick_push", &c.quickWay, 1, 30},
-        {"parts_zone", &c.partsZone, 3, 40}, {"parts_wait", &c.partsWait, 1, 60}, {"parts_haptics", &c.partsHaptics, 0, 2},
+        {"parts_zone", &c.partsZone, 3, 40}, {"grip_room", &c.gripRoom, 0, 40}, {"parts_wait", &c.partsWait, 1, 60}, {"parts_haptics", &c.partsHaptics, 0, 2},
     };
     struct Switch {
         const char* word;
         bool* to;
     };
     const Switch switches[] = {{"arm", &c.arm}, {"withhold", &c.withhold}, {"keep_walk", &c.keepWalk},
-                               {"hint", &c.hint}, {"log", &c.log}, {"sim", &c.sim}, {"learn", &c.learn}};
+                               {"hint", &c.hint}, {"log", &c.log}, {"sim", &c.sim}, {"learn", &c.learn}, {"slide", &c.slide}};
     for (size_t start = 0; start <= text.size();) {
         size_t end = text.find('\n', start);
         if (end == std::string_view::npos) end = text.size();
@@ -179,6 +185,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         if (known) continue;
         if ((key == "on" || key == "off") && w.size() == 1) c.on = key == "on";
         else if (key == "reload" && (arg == "on" || arg == "off")) c.on = arg == "on";
+        else if (key == "take" && (arg == "grip" || arg == "thumb")) c.gripOnly = arg == "grip";
+        else if (key == "take") add(&r.errors, at + "take takes grip or thumb");
         else if (key == "zone" && (arg == "hip" || arg == "any")) c.anywhere = arg == "any";
         else if (key == "zone") add(&r.errors, at + "zone takes hip or any");
         else if (key == "arrive" && (arg == "on" || arg == "off")) c.arrive = arg == "on";
@@ -244,7 +252,9 @@ inline ConfigParse ParseConfig(std::string_view text) {
                       "after %g s", c.quickReach, c.quickWay, c.quick);
     if (c.slam > 0) std::snprintf(slam, sizeof(slam), "slammed in at %g cm/s or more: %.0f %% more rounds", c.slam, c.bonus * 100);
     if (c.flick > 0) std::snprintf(eject, sizeof(eject), "an empty one, or a gun rolled %g deg in a flick", c.flick);
-    std::snprintf(more, sizeof(more), "; thumb and grip within %g s are one press, %s; %s; thrown out: %s", c.pair, quick, slam, eject);
+    char taken[64] = "the grip alone takes them";
+    if (!c.gripOnly) std::snprintf(taken, sizeof(taken), "thumb and grip within %g s are one press", c.pair);
+    std::snprintf(more, sizeof(more), "; %s, %s; %s; thrown out: %s", taken, quick, slam, eject);
     std::snprintf(s, sizeof(s),
                   "on; magazines %s (%s), within %g cm, at most %g ahead, height %g (hips %.0f under the neck, %g out, %g back), seen there %s "
                   "(%g out, %g above, %g ahead of the hip); in the hand %g up %g ahead %g inward of the palm; magnet %g cm round %g cm of the well's line, let go %g past it, any turn to %g deg, on in "
@@ -262,8 +272,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
     else {
         char struck[96] = "the slam alone brings the bonus";
         if (c.perfectParts > 0) std::snprintf(struck, sizeof(struck), "the bonus needs them struck shut within %g s as well", c.perfectParts);
-        std::snprintf(s, sizeof(s), "; a weapon with a plan is loaded when its parts are shut by hand (%g cm beside them, by themselves after %g s, %s, haptics %g)",
-                      c.partsZone, c.partsWait, struck, c.partsHaptics);
+        std::snprintf(s, sizeof(s), "; a weapon with a plan is loaded when its parts are shut by hand (%s, %g cm beside them, a grip is theirs %g further, by themselves after %g s, %s, haptics %g)",
+                      c.slide ? "a cover is a slide: pulled back and let go" : "a cover is pressed shut", c.partsZone, c.gripRoom, c.partsWait, struck, c.partsHaptics);
         r.notes += s;
     }
     if (c.sim) {
