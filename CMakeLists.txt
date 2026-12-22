@@ -292,6 +292,9 @@ rv_selftest(stereo_config_selftest)
 # frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
 target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp src/render/RootSignatures.cpp)
+# `depth probe` in rubiconvr_upscale.txt: what the game does with the scene's depth target (read-only; nstereo/DepthTrace.h).
+target_sources(rubiconvr PRIVATE src/render/DepthProbe.cpp)
+rv_selftest(depth_trace_selftest)
 rv_selftest(nstereo_selftest)
 # Which constants the right eye's lists really read (src/nstereo/BoundPlaces.h: a table's constant buffers from its
 # root signature, the skipped places' book) and the ring reused under the scan, played through; no GPU.
