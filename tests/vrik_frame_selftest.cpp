@@ -174,6 +174,93 @@ GamePose Whole(const BodyRig& rig, const std::vector<Qs>& local, double at) {
     g.model = Composed(local, rig.parents);
     return g;
 }
+// The point of the posed arm that stands for the player's hand.
+V3 SeenPoint(const BodyRig& rig, int side, const Config&, const std::vector<Qs>& m) { return m[rig.arm[side].hand].t; }
+
+// An AC that boosts, turns, leans, crouches and swings its chest, and the camera at its eyes as the camera write makes it
+// (acEyes::EyeBase: the REST pose's head on the AC's matrix, eye_up, eye_forward, then the head's own movement). How far
+// off, in degrees and seen from that camera, the posed hand bone is from the player's real hand.
+struct Outside {
+    float worst = 0, mean = 0;
+    float goal = 0;        // the same for the goal the arm was solved for, in reach or not
+    float worstM = 0;      // and in AC metres
+    float most = 0;        // the longest arm, times the game's
+    double at = 0;
+};
+Player SmoothHands(float t) {
+    Player p;
+    p.head.p = {0.10f * std::sin(t * 1.3f), 1.7f + 0.05f * std::sin(t * 2.1f), 0.08f * std::sin(t * 0.9f)};
+    p.head.q = QMul(XrYaw(30 * std::sin(t * 0.7f)), AxisAngle({1, 0, 0}, 0.4f * std::sin(t * 1.7f)));
+    for (int s = 0; s < 2; ++s) {
+        const float x = s == 0 ? -1.0f : 1.0f;
+        p.grip[s].p = {p.head.p.x + x * (0.2f + 0.08f * std::sin(t * 1.9f + s)), p.head.p.y - 0.3f + 0.08f * std::sin(t * 2.3f + s),
+                       p.head.p.z - 0.33f + 0.05f * std::sin(t * 1.1f)};
+        p.grip[s].q = QMul(XrYaw(20 * std::sin(t * 1.7f + s)), GripTurn({0, 0, -1}, {0, 1, 0}));
+    }
+    return p;
+}
+template <class Hands>
+Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hands&& hands, float seconds = 20) {
+    constexpr int kHz = 90;
+    Config c = base;
+    c.eyeCamera = camera;
+    BodySolver solver;
+    std::vector<Qs> m;
+    SolveReport r;
+    Outside o;
+    int n = 0;
+    float scale = 0;
+    const int root = rig.parents[rig.spine];
+    V3 place{100, 50, -30};
+    for (int i = 0; i < static_cast<int>(seconds * kHz); ++i) {
+        const float t = i / static_cast<float>(kHz);
+        // The AC in the world: 300 m/s, turning up to 200 deg/s, leaning up to 20 deg.
+        place = place + V3{300.0f * std::sin(t * 0.8f), 40.0f * std::sin(t * 3.0f), 300.0f * std::cos(t * 0.8f)} * (1.0f / kHz);
+        const float bodyYaw = 1.3f * std::sin(t * 2.6f);
+        const Quat turn = QNorm(QMul(AxisAngle({0, 1, 0}, bodyYaw), QMul(AxisAngle({1, 0, 0}, 0.35f * std::sin(t * 2.2f)), AxisAngle({0, 0, 1}, 0.25f * std::sin(t * 3.1f)))));
+        const rv::body::Xf at = rv::body::FromQs({place, turn, V3{1, 1, 1}});
+        const float viewYaw = kPi + 0.5f * std::sin(t * 0.5f);  // the AC's back is its +Z
+        // Its animation: the body drops up to 3 m in a quarter of a second, the chest swings and nods.
+        std::vector<Qs> local = rig.restLocal;
+        const float drop = 1.5f - 1.5f * std::cos(std::min(std::fmod(t, 2.0f), 0.5f) * 4 * kPi);
+        local[root].t.y -= drop;
+        local[rig.spine].q = QNorm(QMul(local[rig.spine].q, QMul(AxisAngle({0, 1, 0}, 0.3f * std::sin(t * 7)), AxisAngle({1, 0, 0}, 0.25f * std::sin(t * 9)))));
+        const GamePose pose = Whole(rig, local, t);
+        const Player p = hands(t);
+        SolveInput in = In(p, &pose, t, 0);
+        const V3 back = rv::body::ApplyDir(at, {0, 0, 1});
+        const float yaw = std::atan2(back.x, back.z);
+        in.yawRad = WrapPi(viewYaw - yaw);
+        in.lean = QNorm(QMul(QConj(turn), AxisAngle({0, 1, 0}, yaw)));
+        in.eyeForward = 1.0f;
+        // The camera.
+        MapSettings view;
+        view.yawRad = viewYaw;
+        const V3 moved = BaseToModel(rv::camwrite::InStartFrame(p.ref, rv::stereo::Sub(p.head.p, p.ref.p)), view);
+        const V3 eye = rv::body::Apply(at, rig.restModel[rig.head].t) + V3{0, 0.35f, 0} + BaseToModel({0, 0, 1.0f}, view) + moved;
+        in.haveEye = true;
+        in.eye = EyeInModel(at, eye);
+        if (!solver.Step(rig, c, in, &m, &r) || t < 1) continue;
+        for (int s = 0; s < 2; ++s) {
+            scale = r.arm[s].scale;
+            const V3 real = BaseToModel(rv::camwrite::InStartFrame(p.ref, rv::stereo::Sub(p.grip[s].p, p.head.p)), view) * scale;
+            const V3 drawn = rv::body::Apply(at, SeenPoint(rig, s, c, m)) - eye;
+            const float deg = Deg(std::atan2(Len(Cross(real, drawn)), Dot(real, drawn)));
+            o.mean += deg;
+            const V3 aim = rv::body::Apply(at, r.arm[s].goal.grip) - eye;
+            o.goal = std::max(o.goal, Deg(std::atan2(Len(Cross(real, aim)), Dot(real, aim))));
+            ++n;
+            o.worstM = std::max(o.worstM, Len(real - drawn));
+            o.most = std::max(o.most, r.arm[s].longer);
+            if (deg > o.worst) {
+                o.worst = deg;
+                o.at = t;
+            }
+        }
+    }
+    o.mean /= static_cast<float>(std::max(n, 1));
+    return o;
+}
 }  // namespace
 
 int main() {
@@ -639,6 +726,14 @@ int main() {
         const float whole = 4.914f, soft = kSoftShare * whole;
         CheckUnder(SoftReach(whole * 3, whole, soft), whole + 1e-4, "a reach never passes the arm's length, metres");
         Check(SoftReach(3, whole, soft) == 3 && SoftReach(whole - soft, whole, soft) == whole - soft, "... and is untouched until close to it");
+    }
+
+    // ---- One eye: the hand is seen where the player's is, whatever the AC does ----
+    {
+        const Outside o = SeenFromTheEye(rig, defaults, true, SmoothHands), was = SeenFromTheEye(rig, defaults, false, SmoothHands);
+        std::printf("      (the Head bone's guess in the same boosts, landings and leans: the goal up to %.1f deg off)\n", was.goal);
+        CheckUnder(o.goal, 0.2, "300 m/s, the body turning, leaning and dropping 3 m: the goal off the player's own direction, deg");
+        Check(was.goal > 10, "... which the Head bone's guess missed by far (run70: 1.3 m too low at the median, 4.3 at most)");
     }
 
     // ---- Coming in, going out: by time ----
