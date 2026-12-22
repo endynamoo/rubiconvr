@@ -299,7 +299,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
   a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
   it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
-- 🧪 **The arms written into the picture itself, against the flicker (untested in the headset):** about 1 frame in 15
+- 🧪 **The arms written into the picture itself, against the flicker (never came on in its first headset try, mended since, untested):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
   the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
