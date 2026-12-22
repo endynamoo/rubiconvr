@@ -61,7 +61,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right
   eye's command lists bind (each table's size from its root signature), and the log counts what the game changes
   under them: both counts in `native: cost:` should read 0; `unbound` in `rubiconvr_native.txt` brings the old way
-  back to compare ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8u).
+  back to compare ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8u) (#?).
 - 🧪 **The head's true transform (untested in the headset):** the camera sat 6 m above the AC's head and on its
   vertical axis, because the bone was placed on a point 6 m over the model's origin and without the AC's
   rotation (the pose itself was read correctly). The head file's new `source` word puts it on the character's

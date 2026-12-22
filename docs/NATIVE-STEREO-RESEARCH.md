@@ -1265,7 +1265,7 @@ frame's camera in one constant buffer, in the left eye or in both, for one frame
    needs its own copies (below).
 4. An object or pass without depth in the right eye that had it before: `unbound` brings it back, and the `unbound:`
    line's address says where its constants are (a structured buffer in a table is the first suspect: only CBVs are
-   resolved there).
+   resolved there; looking up every texture and buffer slot of 1470 tables would cost the Present thread 2 to 3 ms).
 
 **The right eye's own copies (not built).** Copy each constant buffer that needs a patch into a ring of ours, patch
 the copy, and let the mirrors bind the copies. No write into the game's memory, nothing to put back.
