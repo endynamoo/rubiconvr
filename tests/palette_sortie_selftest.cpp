@@ -257,11 +257,21 @@ struct Sortie {
         const float step = std::min(600.0f * 0.008f, std::abs(twist - twisted));
         if (twist >= 0) twisted += twist > twisted ? step : -step;
         vrik::TurnSubtree(&answered, r.parents, r.Find("Spine"), Turn({0, 1, 0}, twist < 0 ? swing(0.5, 10, 60) : twisted), true);
+        vrik::TurnSubtree(&answered, r.parents, r.Find("Spine"), Turn({1, 0, 0}, swing(0.6, 5, 5)), true);  // the chest leans after the hands
         for (int side = 0; side < 2; ++side) {
             const std::string p = side ? "R_" : "L_";
             vrik::TurnSubtree(&answered, r.parents, r.Find((p + "UpperArm").c_str()), Turn({1, 0, 0}, swing(0.9 + side * 0.2, -40, 25)), true);
             vrik::TurnSubtree(&answered, r.parents, r.Find((p + "ForeArm").c_str()), Turn({0, 1, 0}, swing(1.1, side ? 35.0f : -35.0f, 20)), true);
             vrik::TurnSubtree(&answered, r.parents, r.Find((p + "Wrist").c_str()), Turn({0, 0, 1}, swing(1.4, 45, 20)), true);
+            // Free reach (body/VrikFrame.h): the shoulder joint comes along by up to 0.45 m, and the arm grows, forearm and wrist.
+            auto shift = [&](const char* bone, V3 by) {
+                const int b = r.Find((p + bone).c_str());
+                if (b < 0) return;
+                for (int under : vrik::Subtree(r.parents, b)) answered[under].t = answered[under].t + by;
+            };
+            shift("ArmJoint", V3{0.1f, 0.25f, -0.36f} * (0.5f + swing(0.7, 0, 0.5f)));
+            shift("ForeArm", V3{0.05f, -0.1f, -0.3f} * (0.5f + swing(0.8, 0, 0.5f)));
+            shift("Wrist", V3{0, -0.05f, -0.3f} * (0.5f + swing(0.8, 0, 0.5f)));
         }
         std::lock_guard lock(g_answerMutex);
         g_answer.frame = kick + 1;
@@ -476,6 +486,21 @@ struct Sortie {
             const int hand = r.Find((std::string(side) + "Hand").c_str());
             for (int b : vrik::Subtree(r.parents, hand)) carried[b] = vrik::Mul(solved[hand], vrik::LocalFromModel(now.model[hand], now.model[b]));
         }
+        // The bones between the chest and the arm never move against each other in the game's own animation, so nothing it draws tells an
+        // entry of the collar's from one of the shoulder joint's. The answer moves that joint alone (free reach): the collar's go with
+        // it or stay, and both are taken for right.
+        std::vector<Qs> alone = solved, along = solved;
+        std::vector<uint8_t> collar(static_cast<size_t>(r.N()), 0);
+        for (const char* side : {"L_", "R_"}) {
+            const int joint = r.Find((std::string(side) + "ArmJoint").c_str()), link = r.Find((std::string(side) + "ClavicleLink").c_str());
+            const int arm = r.Find((std::string(side) + "UpperArm").c_str());
+            if (joint < 0 || link < 0 || arm < 0) continue;
+            for (int b = r.parents[arm], guard = 0; b >= 0 && guard < 12; b = b == link ? -1 : r.parents[b], ++guard) {
+                collar[b] = 1;
+                along[b] = vrik::Mul(solved[joint], vrik::LocalFromModel(now.model[joint], now.model[b]));
+                alone[b] = vrik::Mul(solved[link], vrik::LocalFromModel(now.model[link], now.model[b]));
+            }
+        }
         for (const Drawn& d : objects) {  // seen or not (its shader has the bones), it is never at a third place
             float f[12];
             std::memcpy(f, Bytes(d.va), sizeof(f));
@@ -483,7 +508,7 @@ struct Sortie {
             const bool same = Close(got, ObjectOf(*d.mesh, now.model), 1e-8f, 1e-4f), right = Close(got, ObjectOf(*d.mesh, solved), F2OfDeg(6.0f), 0.25f);
             ++(same ? objectsLeft : right ? objectsOurs : objectsWrong);
         }
-        int ours = 0, game = 0, wrong = 0, headGame = 0;
+        int ours = 0, game = 0, wrong = 0, headGame = 0, headOurs = 0;
         for (const auto& pass : drawn)
             for (const Drawn& d : pass) {
                 const Mesh& m = *d.mesh;
@@ -499,6 +524,7 @@ struct Sortie {
                     // The vertices a bone moves lie within a metre or two of it: 6 degrees and 25 cm are not seen for a frame.
                     const Xf want = Entry(m, i, solved);
                     if (Close(got, Entry(m, i, carried), F2OfDeg(6.0f), 0.25f)) continue;
+                    if (collar[m.part.bones[i]] && (Close(got, Entry(m, i, along), F2OfDeg(6.0f), 0.25f) || Close(got, Entry(m, i, alone), F2OfDeg(6.0f), 0.25f))) continue;
                     const float off = Apart(got, want) + std::sqrt(AxesF2(got, want));
                     tally.worst = std::max(tally.worst, same ? 0.0f : off);
                     if (!Close(got, want, F2OfDeg(6.0f), 0.25f)) {
@@ -534,7 +560,7 @@ struct Sortie {
                     }
                 }
                 else if (std::strcmp(m.name, "head") == 0 && same && !headJoined) ++headGame;
-                else ++(same ? game : right ? ours : wrong), headJoined |= std::strcmp(m.name, "head") == 0 && !same, headEver |= headJoined;
+                else ++(same ? game : right ? ours : wrong), headOurs += std::strcmp(m.name, "head") == 0;
             }
         ++tally.frames;
         if (ours && game)
@@ -544,6 +570,8 @@ struct Sortie {
         // the player's shoulders: counted by itself. Once it was written it has to stay, as the rest.
         const int kind = wrong ? 0 : ours && !game ? 1 : game && !ours ? 2 : 0;
         headAlone += headGame && ours;
+        headJoined |= headOurs && !headGame;  // all its draws (one pass's palette may be found before another's)
+        headEver |= headJoined;
         if (kind == 2) headJoined = false;
         if (kind == 1) {
             if (lastWhole >= 0 && frame - lastWhole > 1 && frame - lastWhole <= 11) {

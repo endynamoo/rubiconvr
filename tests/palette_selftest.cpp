@@ -654,6 +654,23 @@ void TestCarry(const Rig& r) {
     Check(first < l.count && !CarryFingers(&not_, *p.pose, v, on.data(), r.N(), [&](int i) { return arm[i]; }, {}, g.finger, g.palm) &&
               not_.Counted(How::Sure) == l.count,
           "an arm's bone that lies elsewhere: not carried, nothing changed");
+    // An entry with a finger's name that lies on the wrist: found out. One that is only bent: not asked.
+    std::vector<std::pair<int, int>> to;
+    NotOfTheHand(l, *p.pose, v, g.finger, g.palm, [&](int i) { return e[i]; }, &to);
+    Check(to.empty(), "a bent finger is no other bone");
+    Learned named = l;
+    int wristEntry = -1;
+    for (int i = 0; i < l.count; ++i)
+        if (!g.finger[l.bone[i]]) wristEntry = i;
+    if (wristEntry >= 0) {
+        const int wrist = l.bone[wristEntry], wrong = l.bone[entryOf];
+        named.ib[wristEntry] = Mul(Mul(l.ib[wristEntry], l.at[wrist]), Inverse(l.at[wrong]));
+        named.bone[wristEntry] = static_cast<int16_t>(wrong);
+        named.set[wristEntry].Add(wrong);
+        named.set[wristEntry].Add(wrist);
+        NotOfTheHand(named, bent, v, g.finger, g.palm, [&](int i) { return e[i]; }, &to);
+        Check(to.size() == 1 && to[0].first == wristEntry && to[0].second == wrist, "an entry of the wrist's with a finger's name: found out");
+    }
     Learned none = l;
     none.how[entryOf] = How::None;
     none.bone[entryOf] = -1;

@@ -273,6 +273,21 @@ the same numbers, 60 of 900 a little off: it stands 30 frames of every 110, and 
 frame that is not certain is no longer given back whole: at most the parts in the lists that are not certain stay the game's. The
 self-test counts it as a flash when the player's arms go to the game's, all or some, and come back within ten frames, and wants none.
 
+**Which of several builds at once broke** (12-22, 16:12: 17 compilers beside six copies of the sortie):
+
+- A bone that every snapshot at hand shows in one place was taken for a still one. The skeleton's `Root` leans when the AC sets off, and
+  a starved thread has only snapshots of it standing: the first frames were nobody's. A bone seen moving 24 times is never still again.
+- A finger learned at a wrong moment was drawn with that bend for as long as no exact snapshot came. The fingers are now written by the
+  entry of their own hand, both as the frame has them: neither their names nor their bends have to be known. (Not where the answer bends
+  the fingers itself: `fingers on` in `rubiconvr_vrik.txt`.)
+- Of two guns of one make that lie in the arm's reach in one frame, the one nearer to where a pose has it is the player's.
+- The body does not wait long for the head's palette any more (240 whole frames, was 900): in run67 it was never found. Until it is,
+  the head stays the game's on the player's shoulders. In the first person that is its shadow. It joins when it is known.
+
+**The line to read after a run:** `palette: FRAMES:`, each second: the frames with the player's arms, the game's, some of both, and
+the flashes, each with how long before the line it was, how many frames it had and why. It counts what the palettes known say; a part
+that was never found is not in it (`THE AC'S PALETTES` in the `learn` line says how many there are).
+
 **Still open:**
 
 - **A new AC while locked on, with our threads late.** Its arms stay the game's (0 to 9 frames of about 1940 are the player's, none

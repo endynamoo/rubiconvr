@@ -1306,6 +1306,26 @@ inline void Rename(Learned* l, const std::vector<std::pair<int, int>>& to, const
     Relate(l, parents);
 }
 
+// Entries that have a finger's name and lie on another bone, one that is none, by the pose the palette was made from. (What a
+// finger's own entry does within the hand matters to nobody: it is written by the hand's, as the frame has both.)
+template <class EntryOf>
+inline void NotOfTheHand(const Learned& l, const Pose& p, const Xf& v, const std::vector<uint8_t>& finger, const int (&palm)[2], EntryOf entry,
+                         std::vector<std::pair<int, int>>* to) {
+    const int n = std::min(p.n, static_cast<int>(finger.size()));
+    for (int i = 0; i < l.count; ++i) {
+        const int b = l.bone[i];
+        if (b < 0 || b >= n || !finger[b] || b == palm[finger[b] - 1] || (l.how[i] != How::Sure && l.how[i] != How::Rest)) continue;
+        const Xf e = entry(i);
+        if (Close(e, Predict(l.ib[i], p.model[b], v), F2OfDeg(3.0f), 0.10f)) continue;
+        const Xf rest = Mul(l.ib[i], l.at[b]);
+        for (int o = 0; o < n; ++o) {
+            if (finger[o] || !l.set[i].Has(o) || !Close(e, Predict(Mul(rest, Inverse(l.at[o])), p.model[o], v), F2OfDeg(3.0f), 0.10f)) continue;
+            to->push_back({i, o});
+            break;
+        }
+    }
+}
+
 // Fingers that lie on none of the bones they could be: a hand that was closed from the start and named by a guess, or one that
 // bent after the snapshot was taken (run67: the arms' palette was thrown away for one). They go along with an entry of the same
 // hand that does lie right, and keep the bend the game gives them. `to`: entries that have found their bone (Rename) and are
@@ -1498,6 +1518,7 @@ struct Moves {
     uint8_t on[kBones] = {};
     Xf to[kBones];
     Xf d[kBones];
+    uint8_t curled = 0;  // the left hand's fingers (1), the right's (2) are bent by the answer: else they go with the hand as drawn
 };
 // From the pose an arm solve started from and the pose it made (both in model space).
 inline void MakeMoves(const Qs* source, const Qs* solved, int n, Moves* out) {

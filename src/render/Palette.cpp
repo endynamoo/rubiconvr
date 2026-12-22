@@ -284,6 +284,7 @@ struct Known {
     bool head = false;
     bool ready = false;  // hardly an entry whose bone is not known
     uint8_t hands = 0;   // has bones of the left hand (1), the right (2)
+    int16_t palm[2] = {-1, -1};  // the first entry on each Hand bone: the fingers beside it are written by that one
     // One matrix or two: where a model as a whole stands, one more of the draw's constants (run67: at the shoulder's and the left
     // hand's weapon, beside the bones their shaders read). Any rigid thing fits it. Written like the others when it is the
     // player's, but no reason to hold the body back.
@@ -381,6 +382,7 @@ struct Arms {
     int n = 0;
     uint8_t moved[vrik::kMostBones] = {};
     Qs solved[vrik::kMostBones];
+    uint8_t curled = 0;  // Moves::curled
     carry::Carried carried;  // the stowed weapons' own
 };
 SRWLOCK g_shotLock = SRWLOCK_INIT;
@@ -485,6 +487,13 @@ void KeepAnswer(const vrik::Solution& s) {
         a->moved[b] = s.moved[b] & vrik::kMovedModel;
         a->solved[b] = s.solved[b];
     }
+    if (const std::shared_ptr<const Skel> skel = SkelNow(); skel && skel->n == a->n)
+        for (int b = 0; b < a->n; ++b) {
+            const int side = skel->groups.finger[b] - 1, palm = side < 0 ? -1 : skel->groups.palm[side];
+            if (palm < 0 || b == palm || !a->moved[b] || (a->curled >> side & 1) || !body::PlausibleQs(s.game[b]) || !body::PlausibleQs(s.game[palm])) continue;
+            const Xf was = Mul(body::FromQs(s.game[b]), Inverse(body::FromQs(s.game[palm]))), is = Mul(body::FromQs(s.solved[b]), Inverse(body::FromQs(s.solved[palm])));
+            if (!Close(was, is, F2OfDeg(1.0f), 0.02f)) a->curled |= static_cast<uint8_t>(1 << side);
+        }
     carry::CarriedBones(s, &a->carried);
     carry::LeaveInHand(s, a->solved, a->moved);
     Exclusive lock(&g_shotLock);
@@ -1268,6 +1277,7 @@ const Moves* ArmsFor(int k) {
     f.weapon = weapon;
     if (weapon) carry::CarriedMoves(*shot.pose, g_frameArms->carried, weapon, g_frameArms->n, f.moves.get());
     else MovesTo(*shot.pose, g_frameArms->solved, g_frameArms->moved, g_frameArms->n, f.moves.get());
+    f.moves->curled = weapon ? 0 : g_frameArms->curled;
     return f.moves->ok ? f.moves.get() : nullptr;
 }
 
@@ -1287,6 +1297,7 @@ struct Stand {
     Fit fit;              // snapshot k's
     float offWay = 0;
     bool sure = false;    // another's for certain: the arms' own palette has that bone elsewhere
+    float cost = 0;       // of one that is the player's: how far it is from where a pose has it (from 1000 on: only in the arm's reach)
 };
 bool TurnedAlike(const Xf& v, const Learned& l) {
     for (int k = 0; k < g_latchedN; ++k) {
@@ -1391,9 +1402,12 @@ Stand WhereIs(const Learned& l, const Xf* test, bool fresh = false) {
             if (m > kRoughMetres * (2 + old) || deg > kRoughDeg * (2 + old) || m + deg * 0.1f >= least) continue;
             least = m + deg * 0.1f, at = k;
         }
+        s.cost = least;
         if (at < 0) {
-            if (s.fit.alien || !InReach(l, *g_latched[s.k].pose, g_frameRoot, test) || !Nearest(l, test, s.k)) return s;
+            float off_ = 0;
+            if (s.fit.alien || !InReach(l, *g_latched[s.k].pose, g_frameRoot, test, &off_) || !Nearest(l, test, s.k)) return s;
             at = s.k;
+            s.cost = 1000 + off_;
         }
         s.k = best >= 0 && l.nBones >= 3 ? best : at;
         s.fit = fits[s.k];
@@ -1575,6 +1589,32 @@ struct LeftOut {
 LeftOut g_leftOut;  // g_writeLock; the last one, for the log
 
 // Whether one was, in the frame g_frameAt.
+// A part without a root of its own is drawn once by the player in a frame, however many passes and copies: of two that lie apart the
+// one nearer to where a pose has it. (In the first frame another mech with the same gun stood 9 m away its gun was in the arm's reach
+// too, and nothing had said yet where that mech was.)
+struct OwnPart {
+    uint32_t at = 0;
+    float cost = 0;
+    Xf e;
+};
+OwnPart g_ownParts[kMostPalettes];
+bool Same(const Xf& a, const Xf& b) { return Close(a, b, F2OfDeg(3.0f), 0.15f); }
+
+void NoteOwn(const ListState* const* lists, unsigned n) {
+    if (!g_latchedN || !g_frameRooted) return;
+    for (unsigned i = 0; i < n; ++i)
+        for (const Ref& r : lists[i]->refs) {
+            const Known* known = g_palettes[r.palette].load(std::memory_order_acquire);
+            if (!known || !known->arms || !known->ready || known->l.nTests < 1 || known->hands == 3) continue;
+            if (known->l.rooted && StandsStill(known->l.bone[known->l.tests[0]])) continue;
+            Xf test[4];
+            if (!ReadTests(r, known->l, test)) continue;
+            const Stand s = WhereIs(known->l, test);
+            OwnPart& own = g_ownParts[r.palette];
+            if (s.whose == Whose::Ours && (own.at != g_frameAt || s.cost < own.cost)) own = {g_frameAt, s.cost, test[0]};
+        }
+}
+
 bool PartLeftOut() {
     return std::any_of(std::begin(g_parts), std::end(g_parts), [](const PartSeen& x) { return x.at == g_frameAt && x.unclear && !x.placed; });
 }
@@ -1873,6 +1913,18 @@ void Describe(Known* k, const Skel& skel, const Pose& p) {
         for (int b : k->l.bone) k->hands |= b >= 0 && b < static_cast<int>(skel.groups.hand.size()) ? skel.groups.hand[b] : 0;
     k->ready = k->l.Counted(How::None) * 8 <= k->l.count;
     k->minor = k->l.count <= 2;
+    for (int side = 0; side < 2; ++side) {
+        k->palm[side] = -1;
+        for (int i = k->l.count - 1; i >= 0; --i)
+            if (k->l.bone[i] >= 0 && k->l.bone[i] == skel.groups.palm[side] && (k->l.how[i] == How::Sure || k->l.how[i] == How::Rest)) k->palm[side] = static_cast<int16_t>(i);
+    }
+}
+// The Hand's entry that a finger's is written by: both as this frame has them, so neither the finger's name nor its bend has to
+// be known. -1: no finger, no such entry, or the answer bends that hand's fingers itself.
+int ByHand(const Known& k, const Skel& skel, const Moves& m, int bone) {
+    if (bone < 0 || bone >= static_cast<int>(skel.groups.finger.size()) || !skel.groups.finger[bone]) return -1;
+    const int side = skel.groups.finger[bone] - 1;
+    return bone == skel.groups.palm[side] || (m.curled >> side & 1) ? -1 : k.palm[side];
 }
 
 // `known` may become another: entries renamed.
@@ -1902,6 +1954,11 @@ Proof Prove(uint16_t palette, const Known** known, int k, const Fit& fit, const 
     ++a.tries;
     static std::vector<std::pair<int, int>> to;
     to.clear();
+    static uint8_t ask[kBones];  // moves->on without the fingers that are written by their hand's entry
+    std::copy(std::begin(moves->on), std::end(moves->on), ask);
+    const std::shared_ptr<const Skel> bones = SkelNow();
+    for (int b = 0; bones && b < kBones; ++b)
+        if (ask[b] && ByHand(**known, *bones, *moves, b) >= 0) ask[b] = 0;
     auto rename = [&](const Pose& p) {
         const std::shared_ptr<const Skel> skel = SkelNow();
         if (!skel) return;
@@ -1914,7 +1971,7 @@ Proof Prove(uint16_t palette, const Known** known, int k, const Fit& fit, const 
     };
     if (!hands) {
         static const std::vector<uint8_t> every(kBones, 1);
-        Lies x = LiesOn(l, *g_frameWhole, g_frameMade ? &g_frameMeasured : nullptr, v, moves->on, moves->n, at, &to);
+        Lies x = LiesOn(l, *g_frameWhole, g_frameMade ? &g_frameMeasured : nullptr, v, ask, moves->n, at, &to);
         // What moves of it is carried with an entry beside it: then those say it.
         if (!x.seen) to.clear(), x = LiesOn(l, *g_frameWhole, g_frameMade ? &g_frameMeasured : nullptr, v, every.data(), kBones, at, &to);
         if (x.off && x.tied == x.off) {
@@ -1933,16 +1990,23 @@ Proof Prove(uint16_t palette, const Known** known, int k, const Fit& fit, const 
     int first = 0, off = 0, found = 0;
     const bool exact = l.nBones >= 3 && (fit.Exact() || (fit.ok && g_framePose && g_framePose == g_latched[k].pose));
     if (exact) g_handsPose = g_latched[k].pose;
-    if (exact) found = WrongBones(l, p, v, moves->on, moves->n, at, &first, &off);
+    if (exact) found = WrongBones(l, p, v, ask, moves->n, at, &first, &off);
+    if (exact && !off && bones) {
+        NotOfTheHand(l, p, v, bones->groups.finger, bones->groups.palm, at, &to);
+        if (!to.empty()) {
+            rename(p);
+            return now();
+        }
+    }
     if (off) {
-        const Lies x = LiesOn(l, p, nullptr, v, moves->on, moves->n, at, &to);
+        const Lies x = LiesOn(l, p, nullptr, v, ask, moves->n, at, &to);
         if (x.tied == x.off) {
             rename(p);
             return now();  // (its pose from the next frame on)
         }
         if (const std::shared_ptr<const Skel> skel = SkelNow()) {
             Learned with = l;
-            if (CarryFingers(&with, p, v, moves->on, moves->n, at, to, skel->groups.finger, skel->groups.palm)) {
+            if (CarryFingers(&with, p, v, ask, moves->n, at, to, skel->groups.finger, skel->groups.palm)) {
                 auto* made = new Known(**known);
                 made->l = std::move(with);
                 Rename(&made->l, to, skel->refInv.data(), skel->parents);
@@ -2083,7 +2147,7 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
         Add(kFault);
         return;
     }
-    if (writing && wantArms && !known->minor) g_partsSeen.set(static_cast<size_t>(ref.palette));
+    if (writing && wantArms && !known->minor && !known->tail) g_partsSeen.set(static_cast<size_t>(ref.palette));
     Written* before = g_ledger.Find(va);
     if (writing && ((before && before->present == present) || Tried(va))) {
         Add(kAlready);  // written for an earlier list of this frame: every list of it sees the same bones
@@ -2139,6 +2203,10 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
     Stand stand = WhereIs(l, test);
     if (stand.whose == Whose::Ours && l.rooted && !StillFit(l, *g_latched[stand.k].pose, stand.v, [&](int i) { return Unpack(entry(i), l.layout); }, StandsStill))
         stand.whose = Whose::Else;  // another part's: that begins with the root as well
+    if (const OwnPart& own = g_ownParts[ref.palette]; stand.whose == Whose::Ours && own.at == g_frameAt && own.cost < stand.cost && !Same(own.e, test[0])) {
+        Add(kOther);  // (nor put back: the last frame's, as that frame drew them)
+        return;
+    }
     Note(ref.palette, stand, stand.whose == Whose::Ours);
     if (stand.whose == Whose::Before && g_whole.on) return;  // the last frame's bones, for the motion: as that frame drew them
     if (stand.whose != Whose::Ours) {
@@ -2232,19 +2300,20 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
         // Every entry goes to its bone, also where more than one fits it so far (NameBones says which is the likeliest). Its bind,
         // the player's bone and the AC's place are all there is to it: nothing of any snapshot, which may be of another moment,
         // with the game's arms (and their lengths) elsewhere.
+        const std::shared_ptr<const Skel> skel = known->palm[0] >= 0 || known->palm[1] >= 0 ? SkelNow() : nullptr;
         for (int i = 0; i < l.count; ++i) {
             const int b = now.bone[i];
             if (b < 0 || b >= moves->n || !moves->on[b]) continue;
             const Xf was = Unpack(entry(i), l.layout);  // read in any case: the ledger keeps the game's bytes
-            const int with = now.how[i] == How::Loose ? now.anchor[i] : -1;
-            if (now.how[i] == How::Loose && !RigidAxes(was)) continue;  // (an entry nothing uses)
+            const int with = now.how[i] == How::Loose ? now.anchor[i] : skel ? ByHand(*known, *skel, *moves, b) : -1;
+            if ((now.how[i] == How::Loose || with >= 0) && !RigidAxes(was)) continue;  // (an entry nothing uses)
             if (with < 0) {
                 out.push_back({i, PlaceEntry(now.ib[i], moves->to[b], v)});
                 continue;
             }
             // One with a movement of its own on that bone keeps it: the bone as drawn is in the palette itself.
             const Xf drawn = Mul(Inverse(now.ib[with]), Unpack(entry(with), l.layout));
-            out.push_back({i, Mul(Mul(was, Inverse(drawn)), Mul(moves->to[b], v))});
+            out.push_back({i, Mul(Mul(was, Inverse(drawn)), Mul(moves->to[now.bone[with]], v))});
         }
     }
     for (const auto& o : out) fault |= !Writable(o.second);
@@ -3973,6 +4042,7 @@ void OnEcl(unsigned n, ID3D12CommandList* const* lists) {
         if (writing) {
             Latch(present);
             PlanFrame(first, k);
+            NoteOwn(first, k);
         }
         for (unsigned i = 0; i < k; ++i)
             for (const Ref& r : first[i]->refs) WriteOne(r, present, writing);
