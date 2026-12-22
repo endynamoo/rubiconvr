@@ -9,6 +9,7 @@
 #include <openxr/openxr.h>
 
 #include "input/PadSnapshot.h"
+#include "xr/HandPose.h"
 
 namespace rv::xrinput {
 
@@ -25,5 +26,14 @@ void Destroy();
 
 // The newest pad, from any thread (lock-free). False before the first sync.
 bool NewestPad(padsnapshot::Published& out);
+
+// --- The hands' poses (the VRIK body, body/Vrik.h) ---
+// Each headset frame after Sync, on the XR thread: both grip poses located in `base` (LOCAL, the space the
+// head's poses are in) for `time` and published. Nothing while nobody asked (WantHands).
+void LocateHands(XrSpace base, XrTime time);
+// From any thread: whether LocateHands should run (off at the start).
+void WantHands(bool want);
+// The newest hands, from any thread (lock-free). False before the first one.
+bool NewestHands(stereo::HandsSnapshot* out);
 
 }  // namespace rv::xrinput

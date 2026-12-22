@@ -39,6 +39,7 @@
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/PresentHook.h"
+#include "body/Vrik.h"  // --- VRIK ---
 #include "roomscale/RoomScaleLive.h"  // --- Room scale ---
 #include "xr/AerTag.h"
 #include "xr/EyeFrustum.h"
@@ -837,6 +838,7 @@ void ApplyLocked(Source src) {
             }
             if (!faceKicked) {  // --- Face-look: the rig's update for this frame has run ---
                 facelook::Kick(g_presentSeq.load(std::memory_order_relaxed));
+                vrik::Kick(g_presentSeq.load(std::memory_order_relaxed));  // --- VRIK: its `camera` hook point ---
                 faceKicked = true;
             }
             // --- AC eyes: the gate, from one camera only (cam1, the game's; another when it is not live):
@@ -1607,6 +1609,7 @@ void OnExecuteCommandLists(ID3D12CommandQueue* queue) {
     if (!g_enabled.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed)) return;
     if (IsGxThread()) {
         if (g_gxSeen.exchange(true, std::memory_order_relaxed)) return;
+        vrik::OnRenderFirstList();  // --- VRIK: its `render` hook point (off: returns at once) ---
         const int64_t now = Qpc();
         if (g_timing.load(std::memory_order_relaxed) & kTimingGx) Apply(kFromGx);
         NoteMarker(true, now, HeldOurs());

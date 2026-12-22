@@ -219,6 +219,8 @@ player through the follow camera's target. No-go on 3 → identify the bones by 
 matcher).
 
 ### V2: the first write
+Built with V4's arms as `rubiconvr_vrik.txt` (`probe`, `test raise`, `arms on`): see [VRIK-V1-BUILD.md](VRIK-V1-BUILD.md).
+
 One test: the right forearm turned 30° about its hinge, written into the draw pose after
 `ChrIns_UpdateDraw_End` at the shared M2 foothold (or, before that foothold exists, from our thread at
 Present as a known-racy check). Log the written value and the value at the next draw step.

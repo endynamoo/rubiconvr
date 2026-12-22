@@ -56,6 +56,13 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day two**
+- 🧪 **The VRIK body, first build:** behind `rubiconvr_vrik.txt` (off without it, switched live): `probe`
+  logs the AC's arm bones (it has hands with five three-joint fingers) and when the game writes its pose;
+  `test raise` lifts the right arm by a fixed angle and counts, at three points of the frame, whether what
+  the mod wrote is still there; `arms on` makes both arms follow the motion controllers (two-bone IK, the
+  hands' grip poses from OpenXR, scaled to the AC's arm). Only while the head camera sits at the AC's eyes;
+  whether the write shows on screen is the first thing to test
+  ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md)) (#?).
 - 🧪 **Body lock and auto-rotate:** behind `rubiconvr_body_lock.txt` (`on`), the right stick still sets where
   the AC's front points, your head looks around freely, and once you look more than 15° away from the AC's
   front the AC turns itself toward where you look and stops within 3°, without your view turning with it.
