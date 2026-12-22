@@ -27,6 +27,7 @@ constexpr uint64_t kSayWhyMs = 5000;
 std::atomic<bool> g_started{false};
 Sources g_sources;  // set before the thread runs
 std::wstring g_dir;
+bridge::Memory g_mem;  // our thread's own: its loop would stand in the arms' way at the shared one's lock
 
 stereo::SeqBox<HeldPose> g_held[kArms];     // one writer: our thread
 std::atomic<uint64_t> g_liveAt[kArms]{};    // the last time something of ours was in
@@ -284,7 +285,7 @@ bool LookAt(int arm, bool play, uint64_t player, uint64_t skeletonVt, const Part
     if (s.planFor == s.gun.weapon && s.gun.weapon) in.plan = &s.plan;
 
     const bool was = s.parts.Live();
-    const bool busy = s.parts.Step(bridge::Mem(), in);
+    const bool busy = s.parts.Step(g_mem, in);
     if (s.parts.Live() || was) g_liveAt[arm].store(ms, std::memory_order_release);
     if (was && s.gapFrom > 0) s.gap = std::max(s.gap, now - s.gapFrom);
     s.gapFrom = s.parts.Live() ? now : 0;
@@ -353,7 +354,7 @@ DWORD WINAPI Thread(void*) {
             continue;
         }
         const bridge::AddressTable& t = bridge::Table();
-        const bridge::Player player = bridge::Player::Find(bridge::Mem(), t);
+        const bridge::Player player = bridge::Player::Find(g_mem, t);
         const bool play = on && player.Valid() && camwrite::AcEyesOn() && !exiting::Quiet();
         PartsWanted wanted;
         const bool said = play && g_sources.wanted && g_sources.wanted(&wanted);
@@ -385,6 +386,7 @@ void Start(const Sources& sources) {
     }
     g_sources = sources;
     g_dir = ExeDir();
+    g_mem.Reset(&bridge::ProcessSpace(), bridge::Mem().Image());
     if (HANDLE t = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(t);
     Log("parts: hold: watching for %ls (parts test: a trial without hands; parts off)", kFile);
 }
