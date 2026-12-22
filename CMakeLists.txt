@@ -331,11 +331,13 @@ rv_selftest(field_scan_selftest)
 # M3, the VRIK body, first build (docs/VRIK-V1-BUILD.md): the AC's arms follow the controllers by writing the
 # arm's bones into the AC's own pose, behind rubiconvr_vrik.txt (probe | test raise | arms on), with the counts
 # that say whether a write holds and at which hook point. Pure parts: the arm maths (body/VrikMath.h:
-# hkQsTransform, two-bone IK, the player's space to the AC's) and the switch file, the write plan and the
-# held/reverted ledger (body/VrikPlan.h).
+# hkQsTransform, two-bone IK, the player's space to the AC's), the switch file, the write plan and the
+# held/reverted ledger (body/VrikPlan.h), and the frame's one solve: the game's pose taken whole, the chest and
+# the arms, the answer put back (body/VrikFrame.h; its self-test replays run51's spinning arms).
 target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
 rv_selftest(vrik_math_selftest)
 rv_selftest(vrik_plan_selftest)
+rv_selftest(vrik_frame_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

@@ -8,14 +8,16 @@
 //   probe                    log the arm chains and the pose's two arrays once a second (read-only)
 //   test raise               write one fixed, plain-to-see pose each frame: `bone` turned `deg` about `axis`
 //   arms on                  the real thing: both arms follow the controllers by two-bone IK
-//   at camera|present|render|pose   where in the frame the write lands (HookText)
+//   at camera|present|render|pose|none   where in the frame the write lands (HookText); none: solved and
+//                            published (vrik::LatestSolution), written nowhere
 //   space local|model|both   which of the pose's arrays is written
 //   bone R_UpperArm, axis x|y|z, deg 60, subtree on|off      (test raise)
 //   left on|off, right on|off, weight 0..1, smooth <seconds>
 //   scale auto|<n>, human_arm <metres>, origin head|shoulder
 //   yaw view|mech, yaw_offset <deg>, flip_x on|off
-//   wrist on|off, elbow <out> <down> <back>, hinge auto|x|y|z|-x|-y|-z
-//   limit <elbow min deg> <elbow max deg> <shoulder cone deg>
+//   torso on|off, torso_limit <deg>, torso_smooth <seconds>, torso_slack <deg>    the chest under the head
+//   wrist on|off, wrist_offset <pitch> <yaw> <roll>, elbow <out> <down> <back>, hinge auto|x|y|z|-x|-y|-z
+//   limit <elbow min deg> <elbow max deg> <shoulder cone deg>, joint_speed <deg per second> (0: no limit)
 //   fingers on|off, finger_deg <deg>, finger_flip on|off
 
 #include <cstdint>
@@ -58,6 +60,7 @@ inline const char* SpaceWord(Space s) { return s == Space::Local ? "local" : s =
 struct Config {
     bool probe = false, test = false, arms = false;
     Hook at = Hook::Camera;
+    bool write = true;  // `at none`: solve and publish, write nothing
     Space space = Space::Both;
     // test raise
     std::string bone = "R_UpperArm";
@@ -77,8 +80,14 @@ struct Config {
     bool flipX = false;
     bool wrist = true;
     float elbowOut = 0.5f, elbowDown = 0.8f, elbowBack = 0.35f;
-    int hinge = 0;  // 0 auto (the plane the arm is bent in), +-1 x, +-2 y, +-3 z of the upper arm's own frame
+    int hinge = 0;  // 0 auto (the skeleton's: +y of the upper arm [live, run51]), +-1 x, +-2 y, +-3 z of its frame
     ArmLimits limits;
+    bool torso = true;            // the chest turns under the head
+    float torsoLimitDeg = 100;    // from the body's front (180: all the way round)
+    float torsoSmooth = 0.15f;    // seconds
+    float torsoSlackDeg = 20;     // the head turns this far before the chest follows at once
+    float wristOffset[3] = {};    // pitch, yaw, roll of the hand on the grip, degrees (the left hand mirrored)
+    float jointSpeed = 900;       // a bone's fastest turn as the player sees it, deg/s (0: no limit)
     bool fingers = false;
     float fingerDeg = 60.0f;
     bool fingerFlip = false;
@@ -166,7 +175,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
                     found = true;
                 }
             }
-            if (!found) error("at takes camera, present, render or pose");
+            c.write = arg != "none";
+            if (!found && c.write) error("at takes camera, present, render, pose or none");
         } else if (key == "space" && (arg == "local" || arg == "model" || arg == "both") && w.size() == 2)
             c.space = arg == "local" ? Space::Local : arg == "model" ? Space::Model : Space::Both;
         else if (key == "space") error("space takes local, model or both");
@@ -222,6 +232,19 @@ inline ConfigParse ParseConfig(std::string_view text) {
             } else {
                 error("limit takes the elbow's least and most angle (1..179, least first) and the shoulder cone (10..180)");
             }
+        } else if (key == "torso") onOff(&c.torso);
+        else if (key == "torso_limit") ranged(&c.torsoLimitDeg, 0.0f, 180.0f);
+        else if (key == "torso_smooth") ranged(&c.torsoSmooth, 0.0f, 2.0f);
+        else if (key == "torso_slack") ranged(&c.torsoSlackDeg, 0.0f, 90.0f);
+        else if (key == "joint_speed") ranged(&c.jointSpeed, 0.0f, 10000.0f);
+        else if (key == "wrist_offset") {
+            float o[3];
+            if (w.size() == 4 && detail::Number(w[1], &o[0]) && detail::Number(w[2], &o[1]) && detail::Number(w[3], &o[2]) &&
+                std::fabs(o[0]) <= 180 && std::fabs(o[1]) <= 180 && std::fabs(o[2]) <= 180) {
+                for (int i = 0; i < 3; ++i) c.wristOffset[i] = o[i];
+            } else {
+                error("wrist_offset takes three angles (pitch, yaw, roll), each -180 to 180");
+            }
         } else if (key == "fingers") onOff(&c.fingers);
         else if (key == "finger_deg") ranged(&c.fingerDeg, 0.0f, 120.0f);
         else if (key == "finger_flip") onOff(&c.fingerFlip);
@@ -231,27 +254,33 @@ inline ConfigParse ParseConfig(std::string_view text) {
         c.test = false;
         r.errors += (r.errors.empty() ? "" : "; ") + std::string("test raise and arms on together: arms on is used");
     }
-    char s[512];
+    char s[768];
     if (!c.Any()) {
         r.notes = "off (none of: probe, test raise, arms on)";
     } else if (c.test) {
         std::snprintf(s, sizeof(s), "%stest raise: %s turned %g deg about the model's %c%s, written at %s into %s",
                       c.probe ? "probe + " : "", c.bone.c_str(), c.deg, 'x' + c.axis, c.subtree ? " with every bone below it" : " alone",
-                      HookText(c.at), SpaceWord(c.space));
+                      c.write ? HookText(c.at) : "none (not written)", SpaceWord(c.space));
         r.notes = s;
     } else if (c.arms) {
-        char scale[32];
+        char scale[32], torso[96];
         std::snprintf(scale, sizeof(scale), "%g", c.scale);
+        std::snprintf(torso, sizeof(torso), "on (limit %g deg, smooth %g s, slack %g deg)", c.torsoLimitDeg, c.torsoSmooth,
+                      c.torsoSlackDeg);
         std::snprintf(s, sizeof(s),
-                      "%sarms on (%s%s%s), written at %s into %s; scale %s (human arm %g m), origin %s, yaw %s %+g deg%s, wrist "
-                      "%s, elbow out %g down %g back %g, hinge %d, limits elbow %g..%g shoulder %g deg, weight %g, smooth %g s, "
-                      "fingers %s",
+                      "%sarms on (%s%s%s), written at %s into %s; torso %s; scale %s (human arm %g m), origin %s, yaw %s %+g deg%s, "
+                      "wrist %s, offset %g %g %g deg, elbow out %g down %g back %g, hinge %d, limits elbow %g..%g shoulder %g deg, "
+                      "joint speed %g deg/s, weight %g, smooth %g s, fingers %s",
                       c.probe ? "probe + " : "", c.left ? "left" : "", c.left && c.right ? " and " : "", c.right ? "right" : "",
-                      HookText(c.at), SpaceWord(c.space), c.autoScale ? "auto" : scale, c.humanArm,
+                      c.write ? HookText(c.at) : "none (only published)", SpaceWord(c.space), c.torso ? torso : "off",
+                      c.autoScale ? "auto" : scale, c.humanArm,
                       c.fromShoulder ? "shoulder" : "head", c.yawFromView ? "view" : "mech", c.yawOffsetDeg, c.flipX ? ", x flipped" : "",
-                      c.wrist ? "on" : "off", c.elbowOut, c.elbowDown, c.elbowBack, c.hinge, c.limits.elbowMinDeg,
-                      c.limits.elbowMaxDeg, c.limits.shoulderDeg, c.weight, c.smooth, c.fingers ? "on" : "off");
+                      c.wrist ? "on" : "off", c.wristOffset[0], c.wristOffset[1], c.wristOffset[2], c.elbowOut, c.elbowDown,
+                      c.elbowBack, c.hinge, c.limits.elbowMinDeg, c.limits.elbowMaxDeg, c.limits.shoulderDeg, c.jointSpeed, c.weight,
+                      c.smooth, c.fingers ? "on" : "off");
         r.notes = s;
+        if (c.yawFromView && std::fabs(c.yawOffsetDeg) > 90 && std::fabs(c.yawOffsetDeg) < 270)
+            r.notes += "; NOTE: that yaw_offset puts the hands behind the AC (0 is right: the body's yaw is its back's)";
     } else {
         r.notes = "probe only (read-only)";
     }
@@ -280,6 +309,8 @@ struct BoneWrite {
     int bone = -1;
     Qs value;
 };
+
+inline constexpr const char* kSamePose = "the new pose is the game's";
 
 struct Plan {
     bool ok = false;
@@ -341,7 +372,7 @@ inline Plan PlanWrites(const std::vector<Qs>& baseModel, const std::vector<Qs>* 
         }
     }
     if (p.writes.empty()) {
-        p.why = "the new pose is the game's";
+        p.why = kSamePose;
         return p;
     }
     p.ok = true;
@@ -373,6 +404,15 @@ inline PoseSync CheckSync(const std::vector<Qs>& local, const std::vector<Qs>& m
     return s;
 }
 
+// A transform the game finished: finite, a quaternion of length 1 (to half a percent), a sane scale. The game
+// blends its animations in these same arrays: between its first sample and its last step every number is a
+// weighted sum (run51 10:12:36: quaternions of length 0.022 at scale 0.022).
+inline bool WholeQs(const Qs& x) {
+    if (!body::PlausibleQs(x)) return false;
+    const float n = std::sqrt(x.q.x * x.q.x + x.q.y * x.q.y + x.q.z * x.q.z + x.q.w * x.q.w);
+    return std::fabs(n - 1.0f) < 0.005f;
+}
+
 // ---- Did it hold? ---------------------------------------------------------------------------------------------
 
 // What we last wrote into the pose, bone by bone, and what the game had there: the answer to "is the pose
@@ -388,6 +428,7 @@ struct Kept {
     int bone = -1;
     uint8_t ours[kQs] = {};
     uint8_t game[kQs] = {};  // the bytes ours replaced: the base for the next pose while ours holds, and the restore
+    bool sane = false;       // ... and they are a whole transform (not one the game was still blending)
     bool live = false;       // ours was there at the last look
     uint32_t stamp = 0;      // the write (Ledger::Batch's count for its array) that last set it
 };
@@ -402,18 +443,30 @@ public:
     // bytes when ours was still there (what we replaced then is still the game's newest).
     void Wrote(Array a, int bone, const uint8_t* ours, const uint8_t* current) {
         Kept* k = Find(a, bone);
+        // The game's bytes may be half way through its own blend (run51: every value times 0.022): such a value
+        // never takes the place of a whole one, neither as the next pose's base nor for the restore.
+        const bool sane = WholeQs(body::LoadQs(current));
         if (!k) {
             kept_.push_back({});
             k = &kept_.back();
             k->array = a;
             k->bone = bone;
+            std::vector<int>& at = at_[static_cast<int>(a)];
+            if (bone >= 0 && static_cast<size_t>(bone) >= at.size()) at.resize(static_cast<size_t>(bone) + 1, -1);
+            if (bone >= 0) at[bone] = static_cast<int>(kept_.size()) - 1;
             std::memcpy(k->game, current, kQs);
-        } else if (!(k->live && std::memcmp(k->ours, current, kQs) == 0)) {
+            k->sane = sane;
+        } else if (!(k->live && std::memcmp(k->ours, current, kQs) == 0) && (sane || !k->sane)) {
             std::memcpy(k->game, current, kQs);
+            k->sane = sane;
         }
         std::memcpy(k->ours, ours, kQs);
         k->live = true;
         k->stamp = stamp_[static_cast<int>(a)] + 1;
+    }
+    // A bone whose bytes already are the ones to write: part of this write without being written.
+    void Same(Array a, int bone) {
+        if (Kept* k = Find(a, bone)) k->stamp = stamp_[static_cast<int>(a)] + 1;
     }
     // Once per write of an array (all its bones), after its Wrote calls: the hook points count this write
     // afresh. `stale` (when given) gets every bone of the array that still holds an EARLIER write of ours and
@@ -452,9 +505,15 @@ public:
     // The game's own value of a bone we wrote and that still holds ours (the base the next pose starts
     // from, so a held write is not turned again on top of itself); null when the array's bytes are the game's.
     const uint8_t* GameBytes(Array a, int bone) const {
-        for (const Kept& k : kept_)
-            if (k.array == a && k.bone == bone && k.live) return k.game;
-        return nullptr;
+        const Kept* k = Live(a, bone);
+        return k ? k->game : nullptr;
+    }
+    // What is kept of a bone that still holds ours; null when the array's bytes are the game's.
+    const Kept* Live(Array a, int bone) const {
+        const std::vector<int>& at = at_[static_cast<int>(a)];
+        if (bone < 0 || static_cast<size_t>(bone) >= at.size() || at[bone] < 0) return nullptr;
+        const Kept& k = kept_[static_cast<size_t>(at[bone])];
+        return k.live ? &k : nullptr;
     }
     const std::vector<Kept>& All() const { return kept_; }
     bool AnyLive(Array a) const {
@@ -463,7 +522,11 @@ public:
         return false;
     }
     bool AnyLive() const { return AnyLive(Array::Local) || AnyLive(Array::Model); }
-    void Clear() { kept_.clear(); }
+    void Clear() {
+        kept_.clear();
+        at_[0].clear();
+        at_[1].clear();
+    }
     const HookCount& Count(Array a, Hook h) const { return count_[static_cast<int>(a)][static_cast<int>(h)]; }
     uint32_t Writes(Array a) const { return writes_[static_cast<int>(a)]; }
     // A new second: the counts start again (what is kept stays).
@@ -475,11 +538,11 @@ public:
 
 private:
     Kept* Find(Array a, int bone) {
-        for (Kept& k : kept_)
-            if (k.array == a && k.bone == bone) return &k;
-        return nullptr;
+        const std::vector<int>& at = at_[static_cast<int>(a)];
+        return bone >= 0 && static_cast<size_t>(bone) < at.size() && at[bone] >= 0 ? &kept_[static_cast<size_t>(at[bone])] : nullptr;
     }
     std::vector<Kept> kept_;
+    std::vector<int> at_[kArrays];  // by bone: its place in kept_, -1 none
     uint32_t stamp_[kArrays] = {};
     bool seen_[kArrays][kHooks] = {};
     HookCount count_[kArrays][kHooks];

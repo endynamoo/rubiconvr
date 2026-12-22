@@ -10,7 +10,10 @@ Tags as in the other docs: **[live]** seen in a run's log (which run), **[static
 VRIK-BODIES, **[Genkō]** from Genkō (MIT, same author), **[guess]** to confirm live. Nothing here was read
 from the running game for this page; nothing in the exe is hooked or changed by the code.
 
-**Status: built, self-tested, NOT yet run in the game.** Every claim about what shows on screen is open.
+**Status: run live on 2026-12-22 (run51).** `at pose` shows on screen, `at camera` does not. The arms "spin
+like crazy" (the owner): the causes and the second build are in [section 12](#12-the-second-build-one-answer-per-frame-2026-12-22),
+which **replaces** the writer's flow (5, 6), the defaults (7) and step 4 of the recipe (8) where they differ.
+The second build is self-tested, NOT yet run in the game.
 
 ---
 
@@ -244,8 +247,8 @@ test, and the AC moved a little so the eyes' gate is on. All lines are in `rubic
    - `vrik: probe | the AC eyes' gate on | visits: camera N, present N, render N ...` (N about the frame
      rate; a gate `OFF` or zero visits stops here: the head camera is not at the AC's eyes);
    - `vrik: probe: skeleton '...', N bones, the pose at +0x58 +0x120 +0xA0 +0x78 ...`, the two chains with
-     rest lengths, the finger bones, and `the rest pose's shoulders ... its front is (0,0,1), 0 deg from +Z`
-     (anything else: note the angle for `yaw_offset`);
+     rest lengths, the finger bones, and `the rest pose's shoulders ... the model looks along (0,0,-1)`
+     (`yaw_offset` stays 0 whatever it says, section 12.1);
    - `vrik: probe: the pose's object ...: local array +0x68 -> ..., model array +0x78 -> ...; the pointer
      before them (+0x60) IS the skeleton; after them (+0x88) an array: ... count N ...; then two bytes a, b`.
      **Decides:** `IS` + a flags array of the bone count = an `hkaPose`. `NOT a second array` = there is no
@@ -274,7 +277,7 @@ test, and the AC moved a little so the eyes' gate is on. All lines are in `rubic
    view a, model b deg, used c deg`.
    - `NO hand pose`: the controllers are not tracked (the log has `xr input: the left hand's grip pose is
      tracked` once when they are);
-   - hands mirrored left-right or behind you: `yaw_offset 180`, then `flip_x`;
+   - hands crossed left-right and behind the AC: `yaw_offset` is not 0 (section 12.1: 0 is right);
    - hands too far or too near: `scale <n>` or `human_arm`; resting hands should hang, not reach: try
      `origin shoulder`;
    - the hand's turn wrong by a fixed angle: note it (a calibration offset is the next step), meanwhile
@@ -323,14 +326,126 @@ In order:
 |---|---|
 | `src/body/VrikMath.h` | pure: hkQsTransform compose/invert, the arm by name, two-bone IK, limits, rigid pieces, the space mapping, smoothing (`vrik_math_selftest`) |
 | `src/body/VrikPlan.h` | pure: the switch file, the bone writes of a new pose, the ledger and the clock (`vrik_plan_selftest`) |
+| `src/body/VrikFrame.h` | pure: the game's pose taken whole, the frame's one solve (chest and arms), the answer into the arrays (`vrik_frame_selftest`, with run51's replay) |
+| `src/body/VrikSolution.h` | pure: the published answer (`vrik::LatestSolution`) |
 | `src/body/Vrik.h`, `Vrik.cpp` | the module: threads, visits, bridge reads and writes, the log |
 | `src/body/AcLayout.h`, `AcEyes.cpp` | the AC eyes' layout (skeleton, pose path) handed to the VRIK body |
 | `src/xr/HandPose.h`, `XrInput.*`, `XrBindings.h`, `XrScreen.cpp` | the hands' grip poses |
 | `src/render/CamWrite.cpp`, `PresentHook.cpp`, `src/loader/AsiMain.cpp` | the three hook points' calls and the start |
 | `src/bridge/Status.h` | the `body write` feature |
 
-Sources: our own run logs (run27, run32, run33/35, run41) and docs ([VRIK-BODIES.md](VRIK-BODIES.md),
+## 12. The second build: one answer per frame (2026-12-22)
+
+### 12.1 What made the arms spin (run51, 10:17:57 to 10:21:28, 217 seconds with the arms on)
+
+| Cause | Evidence |
+|---|---|
+| **The fade restarted about every frame.** A look at the pose while the game wrote it failed the sanity check; the failure put everything back and set both fades to 0 | 153 of 217 seconds at fade 0.00 with 82 full put-backs a second; 49 partly in with 64; only 15 at 1.00, with 4. Those 15 are the seconds the game itself ran slowly (41 camera visits a second against 235), not the ones the AC stood still in: it stood from 10:18:33 to 10:19:09 at fade 0 |
+| **The game blends in these arrays.** Between its first sample and its last step every number is a weighted sum | 10:12:36: quaternions of length 0.022 at scale 0.022 in both arrays. At the camera write the two arrays are one pose in 49115 of 49163 looks; at `pose` in 54 % |
+| **A fade began with a jump.** The weight moved the hand's goal only; the elbow was on the hint's side from the first hundredth | the self-test: 20 degrees of the upper arm at a weight of 0.004. Together with the restarts: the elbows were thrown back and forth at fade 0 |
+| **`yaw_offset 180` put the hands behind the AC**, crossed: the left hand's goal at x -1.3, the AC's left shoulder at +2.3. The model looks along -Z and the physics body's rotation carries it as it is, so that rotation's +Z is the AC's **back** | physics yaw minus chase camera yaw is 180 degrees (within 30) in four of five seconds of the run, and the picture shows the AC from behind then. The probe's line "yaw_offset takes that" was wrong |
+| **The body stands turned away.** An AC turns its body only when it moves or fires | its front was 20 to 40 degrees off the view in most seconds, over 100 in 39 of them |
+| **Bones that are not the arms' were written.** Rounding in `QAngle` (acos near 1) made still bones look moved, and old values of the spine, the head and the legs went back in | 76 to 122 model bones a write where the arms have 54; 57 for `test raise`'s 27 |
+
+### 12.2 The flow now
+
+1. **At the camera write, once per game frame** (`Vrik.cpp` `SolveFrame`): the arrays are read, and `TakePose` makes
+   the game's own pose of them, or says the look is torn. Bones that hold ours give the game's value from the
+   ledger; a value the ledger caught half-blended is never used or put back. A torn look skips only itself: the
+   last whole pose serves for up to 250 ms.
+2. **One solve** (`BodySolver::Step`): the chest, then both arms from the turned shoulders. The arm is built from
+   its rest pose on this frame's shoulder, so the answer does not depend on how the game holds it.
+3. **Published** (`MakeSolution`, `vrik::LatestSolution`): every bone in model space, its place in its parent, the
+   pose it came from, the frame's number and which bones moved. `at none` stops here: for a writer into the draw data.
+4. **Written** (`ApplySolution`) at the chosen hook point. `at pose` puts the same bytes back each time the game
+   overwrites them; nothing is solved there. What it puts back during a frame's animation is the last frame's answer.
+
+**Failures never reset anything.** Hands, view or pose lost for up to 250 ms: nothing changes. Longer: out over
+250 ms, by the clock, by turning each joint back to the game's. Only the gate (a menu, a scene, the garage) and
+the file's words stop it at once.
+
+**Smooth where the player is.** The chest's turn, the goals and the speed limit live in the view's frame, so the
+game turning the body under the player is no motion of the arms.
+
+### 12.3 The chest
+
+- It turns at **`Spine`**, with everything above it: `Spine < BD_Root < Root_Rot_XYZ < Root`. The legs hang from
+  `Pelvis < Root` beside it, so the pelvis must not be turned: it would turn the legs and not the chest.
+- Its yaw is the player's: the head's, with 20 degrees of slack for a glance (then it follows at once; inside the
+  slack it comes under the head over 1.5 s). The head's yaw is read from its right side, so looking straight down
+  at the chest is not a turn. The chest's lean stays the game's.
+- Past `torso_limit` (100 degrees from the body's front) it stops and the arms reach for the rest; the hands stay
+  where the player has them, as far as the arm goes. Behind, it stays on its side until 30 degrees past straight
+  behind, then comes round the front at 240 deg/s. `torso_limit 180` lets it turn all the way round.
+- **With body lock:** the lock compares the head with the game's **heading** (the follow camera's yaw, which the
+  stick turns), not with the body, and turns that heading past 15 degrees. A standing AC's body does not follow
+  its heading, so the chest fills the gap; as soon as the AC moves or fires the game turns the body to the heading
+  and the chest's turn goes back toward 0. The two cannot feed each other: the chest is only written into the
+  pose, which neither the heading nor the lock's view base is read from.
+
+### 12.4 The arms
+
+- **Hinge:** the upper arm's own +Y, on both sides, in every pose of run51 (`hinge auto` now means this, checked
+  against the rest pose).
+- **Elbow:** the hint's direction for an arm held down and ahead, carried to every other reach by the shortest
+  turn (`ElbowField`): one bad direction left, up and behind the shoulder, instead of two in the middle of the
+  workspace. From frame to frame it is carried along with the reach and turns about it by at most 360 deg/s.
+- **Straight arm:** the last 7 % of the reach is eased (`SoftReach`); the hand stops up to a few centimetres short
+  and the elbow does not snap.
+- **Hand:** one fixed turn from the grip's axes to the hand bone's, from the skeleton's own finger joints (fingers
+  along the grip's -Y, little finger to index along its -Z). `wrist_offset` turns the hand on the grip, mirrored left.
+- **Origin:** the `Head` bone, evened out over half a second (the head camera does not bob with the walk), plus the
+  head file's `eye_forward`.
+- **Speed limit:** `joint_speed` (900 deg/s) holds back any posed bone, as the player sees it. In the replay it
+  never acts; a number other than 0 in the log's `held back` is worth a look.
+
+### 12.5 New and changed words
+
+| Word | Default | |
+|---|---|---|
+| `at ... \| none` | `camera` | `none`: solved and published, written nowhere. **Only `pose` has shown on screen** |
+| `torso on\|off` | on | the chest under the head |
+| `torso_limit <deg>` | 100 | 0..180 from the body's front |
+| `torso_smooth <s>` | 0.15 | |
+| `torso_slack <deg>` | 20 | how far a glance may go |
+| `joint_speed <deg/s>` | 900 | 0: no limit |
+| `wrist_offset <pitch> <yaw> <roll>` | 0 0 0 | degrees |
+| `hinge auto` | auto | now the skeleton's (+y), not the plane the arm is bent in |
+| `yaw_offset` | 0 | leave it: 180 puts the hands behind the AC (the log says so) |
+
+Numbers changed live leave the arms where they are; another hook point, array or test pose starts afresh.
+
+### 12.6 The lines to read, once a second
+
+`vrik: body: 118 solve(s) for 118 game frame(s); torn looks skipped 0; answers kept 0 | fade L 1.00 R 1.00 chest
+1.00 | torso +28.4 deg (asked +28.4; the AC's front is -28.6 deg from the view) | SPIN: the most one bone turned
+between two frames 2.1 deg (R_Hand, 250 deg/s); held back by joint_speed 0`
+
+- **SPIN** is the number for "the arms spin": a few degrees with moving hands, near 0 with still ones.
+- Solves equal game frames. Fades stay at 1.00 while both hands are tracked, whatever `torn looks skipped` says.
+
+### 12.7 The live recipe
+
+1. File: `arms on`, `at pose`. **No `yaw_offset` line** (run51's file had 180). Head camera and body lock as they are.
+2. Stand still, hands out in front: the AC's hands are there, left on the left. Read the `body:` line.
+3. Turn with the stick while standing: hands and chest stay with you. Past 100 degrees the chest stops, the hands do not.
+4. Walk, boost, fire: fades stay 1.00, SPIN stays small.
+5. Cross the hands, reach out straight, reach up: no pop at the elbow.
+6. A hand turned by a fixed angle: `wrist_offset`. A flicker between the game's arm and yours is the race of `at
+   pose` (section 4), not the solve: the draw data's writer is the cure.
+
+### 12.8 Known and open
+
+- A write at `pose` is last frame's answer on this frame's body: one frame late when the game moves the body.
+- The chest's turn uses the physics body's yaw only, not a tilt of the whole body, if the game ever gives it one.
+- Weapons, back units and hit places that hang from the upper body turn with it on screen; what the game itself
+  aims and fires from is not changed.
+- The forearm's twist helpers stay as the game has them, so a far-turned hand twists at the wrist alone.
+
+Sources: our own run logs (run27, run32, run33/35, run41, run51) and docs ([VRIK-BODIES.md](VRIK-BODIES.md),
 [AC-EYES.md](AC-EYES.md), [BODY-LOCK.md](BODY-LOCK.md)); the OpenXR specification for the grip pose's axes
 ([standard pose identifiers](https://registry.khronos.org/OpenXR/specs/1.0/html/xrspec.html#semantic-path-standard-pose-identifiers));
 Genkō (MIT, same author): `src/game/NativeArms.h` (rigid pieces, `ElbowDirection`, `TargetFromGrip`),
+`src/game/NativeSpine.h` (the chest that follows the gaze past a free angle, `TwistGoal`, `GazeHeading`), `src/game/NativePosture.h` (the chest
+made square against the animation's own turn, `SquareChest`),
 `src/game/FingerPose.h` (not ported yet). No other project's code was read.

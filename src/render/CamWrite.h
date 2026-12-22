@@ -85,6 +85,9 @@ bool LastFacingYaw(float* out);
 // The head camera sits at the AC's eyes, in play: the AC eyes' gate is on (an anchor in a sortie, not the
 // garage's FOV, the game camera near the AC).
 bool AcEyesOn();
+// How far ahead of the AC's head bone the head camera sits, along the view's base, AC metres (the head file's
+// eye_forward; 0 without `anchor ac`): the VRIK body puts the hands' origin there too.
+float AcEyeForward();
 // --- end Face-look ---
 
 }  // namespace rv::camwrite
