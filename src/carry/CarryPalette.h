@@ -42,7 +42,7 @@ inline void CarriedBones(const vrik::Solution& s, Carried* out) {
 }
 
 // For every other palette: a stowed weapon's bone stays in the real hand. An entry of the hand can carry its name (they
-// have only ever moved as one), and would be drawn from the hand to the hip.
+// have only ever moved as one), and would be drawn from the hand to the back.
 inline void LeaveInHand(const vrik::Solution& s, body::Qs* solved, uint8_t* moved) {
     for (int side = 0; side < 2; ++side) {
         const int hand = s.handBone[side], weapon = s.weaponBone[side];

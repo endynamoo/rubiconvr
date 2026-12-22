@@ -109,8 +109,8 @@ ArmOffsets g_offsets;           // the arms as long as the game has them, whatev
 GamePose g_pose, g_look;         // the newest whole pose of the game's; the look being judged
 std::vector<Qs> g_posed;
 carry::PoseConfig g_carryCfg;      // the picture's words in rubiconvr_holsters.txt
-carry::HipRig g_hips;
-carry::CarryPoser g_carry;         // the weapons at the hips and on their way (docs/HOLSTERS.md)
+carry::BackRig g_back;
+carry::CarryPoser g_carry;         // the weapons on the back and on their way (docs/HOLSTERS.md)
 double g_carryPlay = -1e9;         // when the head camera was last at the AC's eyes
 Solution g_answer;               // what is kept and written; bones 0: nothing
 stereo::SeqBox<Solution> g_published;
@@ -258,7 +258,7 @@ void RefreshLayout() {
     ForgetSolve();
     const body::Skeleton& k = g_layout.skeleton;
     g_rig = MakeBodyRig(k.bones, k.parents, k.reference);
-    g_hips = carry::MakeHipRig(k.bones, k.parents, g_rig);
+    g_back = carry::MakeBackRig(k.bones, k.parents, g_rig);
     carry::FindCarriers(k.bones, &g_carryCfg);
     g_watch.clear();
     g_sentinels.clear();
@@ -588,12 +588,12 @@ void SolveFrame(uint64_t frame) {
         g_stats.slowed += static_cast<uint32_t>(r.slowed);
         if (!posed) g_stats.why = r.why;
         // The weapons that are not in their hands, also while the arms are the game's (a controller lost), but only in play:
-        // in the garage, a scene or a menu they are the game's too, and back at the hip at once afterwards.
+        // in the garage, a scene or a menu they are the game's too, and back in their holsters at once afterwards.
         if (camwrite::AcEyesOn()) g_carryPlay = now;
         if (now - g_carryPlay > kHoldSeconds) g_carry.Reset();
         else if (g_carry.Busy() && now - g_pose.at <= kHoldSeconds) {
             if (!posed) g_posed = g_pose.model;
-            posed |= g_carry.Apply(g_hips, g_rig, g_carryCfg, g_cfg, g_pose.model, &g_posed);
+            posed |= g_carry.Apply(g_back, g_rig, g_carryCfg, g_cfg, g_pose.model, &g_posed);
         }
     }
     ++g_stats.solves;
@@ -615,7 +615,7 @@ void SolveFrame(uint64_t frame) {
         return;
     }
     g_answer.layout = g_layoutGen;
-    g_carry.Put(g_hips, g_rig, &g_answer);
+    g_carry.Put(g_back, g_rig, &g_answer);
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
     g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
     g_answer.placed = !g_cfg.test && g_aimFrame.place;
@@ -1058,7 +1058,7 @@ void Second() {
             lines.push_back(Fmt("vrik: put back: %u bone(s) got the game's values again; %u had already been rewritten by the game or "
                                 "were out of reach",
                                 st.restored, st.restoredGone));
-        if (cfg.arms && g_carryCfg.there) lines.push_back(g_carry.Text(g_hips));
+        if (cfg.arms && g_carryCfg.there) lines.push_back(g_carry.Text(g_back));
         if (cfg.arms) {
             std::string s = "vrik: arms:";
             for (int side = 0; side < 2; ++side) {

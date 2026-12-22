@@ -24,7 +24,7 @@ struct Turn {
     bool playing = true;   // the AC is in play: no menu, no pause, no scene
     bool output = false;   // there is an output to be heard on
     const Where* where = nullptr;
-    const Hips* hips = nullptr;
+    const Shoulders* shoulders = nullptr;
     Hands* hands = nullptr;
 };
 

@@ -1,5 +1,5 @@
 // Holsters, the picture (src/carry/CarryPose.h, CarryPalette.h, CarryPoseConfig.h; docs/HOLSTERS.md): the stowed place
-// against the pelvis while the AC turns, walks and boosts, the way in and out without a jump, two weapons at once, and
+// on the chest while the AC turns, walks and boosts, the way over the shoulder without a jump, two weapons at once, and
 // nothing else of the skeleton moved; then the same through the pose's arrays and through the draw data. Run:
 //   build\bin\carry_pose_selftest.exe
 #include <cmath>
@@ -138,7 +138,7 @@ Quat GripTurn(V3 fingers, V3 thumb) {
 struct World {
     AcRig ac = MakeAc();
     BodyRig rig = MakeBodyRig(ac.names, ac.parents, ac.rest);
-    HipRig hips = MakeHipRig(ac.names, ac.parents, rig);
+    BackRig back = MakeBackRig(ac.names, ac.parents, rig);
     Config vrik = ParseConfig("arms on\nat pose\n").config;
     PoseConfig cfg = ParsePoseConfig("").config;
     BodySolver solver;
@@ -149,7 +149,7 @@ struct World {
     double t = 0;
     float yaw = kPi;  // the view in the model
     bool hands = true, moving = true;
-    float legs = 0, spread = 0, twist = 0, lean = 0;  // the game's legs and pelvis, radians
+    float legs = 0, spread = 0, twist = 0, lean = 0, shrug = 0;  // the game's legs, pelvis and clavicles, radians
     bool ok = false;
 
     int Bone(const char* n) const { return FindBone(ac.names, n); }
@@ -160,6 +160,8 @@ struct World {
         turn("Pelvis_Rot_XYZ", QMul(AxisAngle({0, 1, 0}, twist), AxisAngle({1, 0, 0}, lean)));
         turn("L_Thigh", QMul(AxisAngle({1, 0, 0}, legs), AxisAngle({0, 0, 1}, spread)));
         turn("R_Thigh", QMul(AxisAngle({1, 0, 0}, -legs), AxisAngle({0, 0, 1}, -spread)));
+        turn("L_Clavicle", AxisAngle({0, 0, 1}, shrug));
+        turn("R_Clavicle", AxisAngle({0, 0, 1}, -shrug));
         for (int s = 0; s < 2; ++s)
             for (int f = 1; f < 5; ++f)
                 for (int j = 0; j < 3; ++j) l[rig.arm[s].finger[f][j]].q = QMul(l[rig.arm[s].finger[f][j]].q, AxisAngle({0, 1, 0}, 60 * kRad));
@@ -195,12 +197,12 @@ struct World {
         ok = solver.Step(rig, vrik, in, &posed, &rep);
         if (poser.Busy()) {
             if (!ok) posed = pose.model;
-            ok |= poser.Apply(hips, rig, cfg, vrik, pose.model, &posed);
+            ok |= poser.Apply(back, rig, cfg, vrik, pose.model, &posed);
         }
     }
     uint64_t Ms() const { return 1000 + static_cast<uint64_t>(t * 1000); }
-    // A weapon's bone in the pelvis' own frame.
-    Qs AtPelvis(int w) const { return LocalFromModel(posed[hips.pelvis], posed[rig.arm[w].weapon]); }
+    // A weapon's bone in the chest's own frame.
+    Qs AtChest(int w) const { return LocalFromModel(posed[back.chest], posed[rig.arm[w].weapon]); }
 };
 
 Carry Said(const World& w, Place left, Place right, float way = 1.0f) {
@@ -220,129 +222,128 @@ float Apart(V3 a0, V3 a1, V3 b0, V3 b1) {
         for (int k = 0; k <= 40; ++k) least = std::min(least, Len(Lerp(a0, a1, i / 40.0f) - Lerp(b0, b1, k / 40.0f)));
     return least;
 }
+// A gun as long as the longest, about its grip: its body lies on the upper side (run62, the muzzle at 1.30, 1.40 in the bone).
+struct Gun {
+    V3 stock, muzzle;
+};
+Gun GunOf(const World& w, int side) {
+    const Qs bone = w.posed[w.rig.arm[side].weapon];
+    const V3 middle = bone.t + Top(w, side, bone) * 0.7f, along = Barrel(w, side, bone);
+    return {middle - along * 1.0f, middle + along * 3.0f};
+}
 }  // namespace
 
 int main() {
     // ---- The skeleton ----
     {
         World w;
-        Check(w.hips.ok && w.hips.pelvis == w.Bone("Pelvis_Rot_XYZ") && w.hips.legs[0] == 1 && w.hips.legs[1] == 1 &&
-                  w.hips.thigh[0][0] == w.Bone("L_Thigh") && w.hips.knee[1] == w.Bone("R_Calf"),
-              "two legs: the hips hang from the lowest bone both thighs do, each side has its thigh and knee");
-        Check(w.hips.below[w.Bone("L_Wrist")] == 1 && w.hips.below[w.Bone("L_HandTwist")] == 1 && w.hips.below[w.Bone("L_Hand")] == 2 &&
-                  w.hips.below[w.Bone("R_Weapon_00")] == 4 && w.hips.below[w.Bone("L_ForeArm")] == 0 && w.hips.below[w.Bone("L_Thigh")] == 0,
+        Check(w.back.ok && w.back.chest == w.Bone("Spine1") && Len(w.back.shoulder[0] - V3{2.31f, 1.32f, 0.2f}) < 0.01f && Len(w.back.shoulder[1] - V3{-2.31f, 1.32f, 0.2f}) < 0.01f,
+              "the back: the chest, and where both shoulders are on it");
+        Check(w.back.below[w.Bone("L_Wrist")] == 1 && w.back.below[w.Bone("L_HandTwist")] == 1 && w.back.below[w.Bone("L_Hand")] == 2 &&
+                  w.back.below[w.Bone("R_Weapon_00")] == 4 && w.back.below[w.Bone("L_ForeArm")] == 0 && w.back.below[w.Bone("L_Thigh")] == 0,
               "the bones below each elbow, those with the hand apart from those with the wrist");
-        const AcRig four = MakeAc(Legs::Four), tank = MakeAc(Legs::Tank);
-        const HipRig h4 = MakeHipRig(four.names, four.parents, MakeBodyRig(four.names, four.parents, four.rest));
-        const HipRig ht = MakeHipRig(tank.names, tank.parents, MakeBodyRig(tank.names, tank.parents, tank.rest));
-        Check(h4.ok && h4.legs[0] == 2 && h4.knee[0] < 0 && ht.ok && ht.legs[0] == 0 && ht.pelvis == FindBone(tank.names, "Pelvis_Rot_XYZ"),
-              "four legs and a tank have hips too");
-        const HipPlace p4 = AtHip(h4, four.model, 0, w.cfg), pt = AtHip(ht, tank.model, 1, w.cfg);
-        Check(std::fabs(p4.at.t.z - 0.7f) < 0.05f && p4.at.t.x > 1.9f && pt.at.t.x < -2.0f, "... between the two legs of a side, and beside the tank's body");
-        const AcRig two = MakeAc();
-        std::vector<std::string> lame = two.names;
-        lame[FindBone(lame, "R_Thigh")] = "R_Upper";
-        const HipRig hl = MakeHipRig(lame, two.parents, MakeBodyRig(lame, two.parents, two.rest));
-        Check(hl.ok && hl.legs[0] == 0 && hl.knee[0] < 0 && hl.pelvis == FindBone(lame, "Pelvis_Rot_XYZ"), "a thigh on one side alone is not trusted: the pelvis with a width, as for a tank");
-        std::vector<std::string> none = tank.names;
+        bool same = true;
+        for (const Legs legs : {Legs::Four, Legs::Tank}) {
+            const AcRig ac = MakeAc(legs);
+            const BackRig b = MakeBackRig(ac.names, ac.parents, MakeBodyRig(ac.names, ac.parents, ac.rest));
+            for (int side = 0; b.ok && side < 2; ++side) same = same && Len(AtBack(b, ac.model, side, w.cfg).at.t - AtBack(w.back, w.ac.model, side, w.cfg).at.t) < 1e-4f;
+            same = same && b.ok;
+        }
+        Check(same, "four legs and a tank carry them at the same place: the legs do not matter");
+        std::vector<std::string> none = w.ac.names;
         for (std::string& n : none)
-            if (n.find("Pelvis") == 0) n = "Waist" + n.substr(6);
-        Check(!MakeHipRig(none, tank.parents, MakeBodyRig(none, tank.parents, tank.rest)).ok, "no pelvis by a name known: no hips, and it says so");
+            if (n.find("L_") == 0) n = "X_" + n.substr(2);
+        Check(!MakeBackRig(none, w.ac.parents, MakeBodyRig(none, w.ac.parents, w.ac.rest)).ok, "a skeleton without two arms: no back to hang a weapon on, and it says so");
     }
 
     // ---- The place ----
     {
         World w;
-        const Carry both = Said(w, Place::Holster, Place::Holster);
-        Carry c = both;
-        for (int i = 0; i < 120; ++i) c.tickMs = w.Ms(), w.Frame(&c);
+        Carry c = Said(w, Place::Holster, Place::Holster);
+        double head = 1e9, arm = 1e9, chest = 1e9, high = -1e9;
+        for (int i = 0; i < 400; ++i) {
+            c.tickMs = w.Ms(), w.Frame(&c);
+            if (i < 30) continue;
+            for (int s = 0; s < 2; ++s) {
+                const Gun g = GunOf(w, s);
+                const ArmBones& a = w.rig.arm[s];
+                head = std::min(head, static_cast<double>(Apart(g.stock, g.muzzle, w.posed[w.Bone("Neck")].t, w.posed[w.Bone("Head")].t + V3{0, 0.5f, 0})));
+                arm = std::min(arm, static_cast<double>(std::min(Apart(g.stock, g.muzzle, w.posed[a.upper].t, w.posed[a.fore].t), Apart(g.stock, g.muzzle, w.posed[a.fore].t, w.posed[a.wrist].t))));
+                chest = std::min(chest, static_cast<double>(Apart(g.stock, g.muzzle, w.posed[w.Bone("Spine")].t, w.posed[w.Bone("Neck")].t)));
+                high = std::max(high, static_cast<double>(std::max(g.stock.y, g.muzzle.y) - w.posed[a.upper].t.y));
+            }
+        }
         for (int s = 0; s < 2; ++s) {
             const Qs gun = w.posed[w.rig.arm[s].weapon];
-            const V3 b = Barrel(w, s, gun), top = Top(w, s, gun), thigh = w.posed[w.hips.thigh[s][0]].t;
+            const V3 b = Barrel(w, s, gun), top = Top(w, s, gun), joint = w.ac.model[w.rig.arm[s].upper].t;
             const float out = s == 0 ? 1.0f : -1.0f;  // the model's left is +X, its front -Z
             std::printf("      %s: the grip (%.2f,%.2f,%.2f), the barrel (%.2f,%.2f,%.2f), its upper side (%.2f,%.2f,%.2f)\n", s ? "right" : "left", gun.t.x,
                         gun.t.y, gun.t.z, b.x, b.y, b.z, top.x, top.y, top.z);
-            Check((gun.t.x - thigh.x) * out > 1.0f && b.y < -0.95f && b.z > 0.05f && b.z < 0.4f && top.z < -0.9f,
-                  "outside the thigh, the barrel down and slightly back, its upper side ahead");
+            Check(gun.t.x * out > 1.2f && gun.t.x * out < 2.3f && gun.t.y < joint.y - 0.8f && gun.t.z > joint.z + 1.8f && b.y < -0.95f && b.z > 0.05f && b.z < 0.4f && top.x * out > 0.9f,
+                  "behind the shoulder and below it, the barrel down and slightly back, its upper side outward");
         }
-        const Qs l = w.posed[w.rig.arm[0].weapon], r = w.posed[w.rig.arm[1].weapon];
-        const V3 bl = Barrel(w, 0, l), br = Barrel(w, 1, r);
-        Check(Len(V3{-l.t.x, l.t.y, l.t.z} - r.t) < 0.01f && Len(V3{-bl.x, bl.y, bl.z} - br) < 0.01f, "the two sides are mirrored");
+        std::printf("      the gun's middle line: %.2f m from the head and neck, %.2f from its arm, %.2f from the spine, at most %.2f above the shoulder\n", head, arm, chest, high);
+        Check(head > 2 && arm > 1.2 && chest > 1.8, "it keeps clear of the head, the back and the arm on that side, the hands moving in front");
+        Check(high < 0.3, "... and lies under the shoulder weapon, which is a metre above the shoulder (run68)");
+        World still;
+        still.moving = false;
+        for (int i = 0; i < 60; ++i) c.tickMs = still.Ms(), still.Frame(&c);
+        const Qs l = still.posed[still.rig.arm[0].weapon], r = still.posed[still.rig.arm[1].weapon];
+        const V3 bl = Barrel(still, 0, l), br = Barrel(still, 1, r);
+        Check(Len(V3{-l.t.x, l.t.y, l.t.z} - r.t) < 0.02f && Len(V3{-bl.x, bl.y, bl.z} - br) < 0.02f, "the two sides are mirrored");
         PoseConfig turned = w.cfg;
         turned.hang[0][1] = turned.hang[1][1] = 30, turned.hang[0][2] = turned.hang[1][2] = 40;
         for (int s = 0; s < 2; ++s) {
-            const HipPlace p = AtHip(w.hips, w.ac.model, s, turned);
+            const BackPlace p = AtBack(w.back, w.ac.model, s, turned);
             const V3 b = Rot(p.at.q, {1, 0, 0}), top = Rot(p.at.q, {0, 1, 0});
-            Check(b.y < -0.95f && Dot(b, p.outward) < -0.05f && Dot(top, p.outward) > 0.8f, "yaw and roll turn it outward, on both sides alike");
+            Check(b.y < -0.95f && Dot(b, p.outward) < -0.05f && Dot(top, p.outward) > 0.6f, "yaw and roll turn it outward, on both sides alike");
         }
-        // Another barrel axis in rubiconvr_vrik.txt, and a weapon at the other hip.
+        // Another barrel axis in rubiconvr_vrik.txt, and a weapon behind the other shoulder.
         World o;
         o.vrik.barrel = -3, o.vrik.barrelUp = 1;
         Carry cross;
         cross.weapon[1] = {Place::Holster, 0, 1.0f};
         for (int i = 0; i < 60; ++i) cross.tickMs = o.Ms(), o.Frame(&cross);
         const Qs g = o.posed[o.rig.arm[1].weapon];
-        Check(Barrel(o, 1, g).y < -0.95f && g.t.x > 1.9f && Len(LocalFromModel(o.posed[o.rig.arm[0].hand], o.posed[o.rig.arm[0].weapon]).t) < 0.7f,
-              "the right gun at the LEFT hip hangs the same way, and the left weapon stays in its hand");
+        Check(Barrel(o, 1, g).y < -0.95f && g.t.x > 1.2f && g.t.z > 2 && Len(LocalFromModel(o.posed[o.rig.arm[0].hand], o.posed[o.rig.arm[0].weapon]).t) < 0.7f,
+              "the right gun behind the LEFT shoulder hangs the same way, and the left weapon stays in its hand");
     }
 
-    // ---- At the pelvis while the AC turns, walks and boosts ----
+    // ---- On the chest while the AC turns, walks and boosts ----
     {
         World w;
         Carry c = Said(w, Place::Holster, Place::Holster);
         for (int i = 0; i < 60; ++i) c.tickMs = w.Ms(), w.Frame(&c);
-        const Qs first[2] = {w.AtPelvis(0), w.AtPelvis(1)};
-        double drift = 0, turned = 0, worldDrift = 0;
+        const Qs first[2] = {w.AtChest(0), w.AtChest(1)};
+        double drift = 0, turned = 0, worldDrift = 0, torso = 0;
         V3 ac{120, 5, -300};
         for (int i = 0; i < 900; ++i) {
             const float k = i / 90.0f;
             w.twist = 1.6f * std::sin(k * 1.3f);  // the legs turn right round under the chest ...
-            w.lean = 0.5f * std::sin(k * 2.1f);   // ... and the body leans into its boosts
+            w.lean = 0.5f * std::sin(k * 2.1f);   // ... the body leans into its boosts ...
+            w.legs = 0.7f * std::sin(k * 5);      // ... the legs run ...
+            w.shrug = 0.4f * std::sin(k * 3);     // ... and the clavicles go along with the arms
             w.yaw = kPi + 2.5f * std::sin(k * 0.8f);
             c.tickMs = w.Ms();
             w.Frame(&c);
+            torso = std::max(torso, static_cast<double>(QAngle(w.posed[w.back.chest].q, w.ac.model[w.back.chest].q) / kRad));
             ac = ac + V3{0.6f, 0.2f, 2.1f};  // 200 m/s
             const Quat facing = AxisAngle({0, 1, 0}, k * 2.0f);
             for (int s = 0; s < 2; ++s) {
-                const QsDiff d = Diff(w.AtPelvis(s), first[s]);
+                const QsDiff d = Diff(w.AtChest(s), first[s]);
                 drift = std::max(drift, static_cast<double>(d.metres));
                 turned = std::max(turned, static_cast<double>(d.radians / kRad));
                 Qs place;
                 place.t = ac, place.q = facing;
-                const Qs gun = Mul(place, w.posed[w.rig.arm[s].weapon]), hip = Mul(place, w.posed[w.hips.pelvis]);
-                worldDrift = std::max(worldDrift, static_cast<double>(std::fabs(Len(gun.t - hip.t) - Len(first[s].t))));
+                const Qs gun = Mul(place, w.posed[w.rig.arm[s].weapon]), chest = Mul(place, w.posed[w.back.chest]);
+                worldDrift = std::max(worldDrift, static_cast<double>(std::fabs(Len(gun.t - chest.t) - Len(first[s].t))));
             }
         }
-        CheckUnder(drift * 1000, 2, "turning, leaning, boosting at 200 m/s for 10 s: the grip's most drift from the pelvis, mm");
+        std::printf("      the chest turned up to %.0f deg from its rest\n", torso);
+        CheckUnder(drift * 1000, 2, "turning, leaning, running, boosting at 200 m/s for 10 s: the grip's most drift from the chest, mm");
         CheckUnder(turned, 0.2, "... and its most turn against it, deg");
         CheckUnder(worldDrift * 1000, 3, "... the same in the world, mm");
-    }
-    {
-        // Walking, the legs swinging and spreading: the weapon keeps clear of them and is pushed evenly.
-        World w;
-        Carry c = Said(w, Place::Holster, Place::Holster);
-        double step = 0, least = 1e9, most = 0;
-        Qs before[2];
-        for (int i = 0; i < 900; ++i) {
-            const float k = i / 90.0f;
-            w.legs = 0.7f * std::sin(k * 5);
-            w.spread = 0.25f + 0.25f * std::sin(k * 3);
-            c.tickMs = w.Ms();
-            w.Frame(&c);
-            for (int s = 0; s < 2; ++s) {
-                const Qs gun = w.posed[w.rig.arm[s].weapon];
-                if (i > 60) {
-                    step = std::max(step, static_cast<double>(Len(gun.t - before[s].t)));
-                    const V3 middle = gun.t + Top(w, s, gun) * 0.7f;  // the gun's body lies on that side of its grip
-                    least = std::min(least, static_cast<double>(Apart(middle, middle + Barrel(w, s, gun) * 3.0f, w.posed[w.hips.thigh[s][0]].t, w.posed[w.hips.knee[s]].t)));
-                    most = std::max(most, static_cast<double>(w.poser.Pushed(s)));
-                }
-                before[s] = gun;
-            }
-        }
-        std::printf("      walking with the legs spreading: pushed out up to %.2f m, never nearer to the thigh's middle than %.2f m\n", most, least);
-        Check(least > 0.85 && most > 0.3 && most <= kMostSpread + 1e-3f, "the weapon keeps clear of a leg that swings and spreads");
-        CheckUnder(step, 0.06, "... and moves at most so many metres in one frame doing it");
+        Check(torso > 15, "... while the chest itself does turn with the pilot's");
     }
 
     // ---- The way ----
@@ -355,7 +356,7 @@ int main() {
         double metres = 0, deg = 0, perSecond = 0;
         const char* at = "";
         const char* now = "";
-        int hips = 0, inHands = 0;
+        int stowed = 0, inHands = 0;
         auto go = [&](const char* name, int frames, float dt, auto&& say) {
             now = name;
             for (int i = 0; i < frames; ++i) {
@@ -370,7 +371,7 @@ int main() {
                     deg = std::max(deg, static_cast<double>(d.radians / kRad));
                     perSecond = std::max(perSecond, static_cast<double>(d.metres / dt));
                     before[s] = gun;
-                    hips += w.poser.Away(s) >= 1;
+                    stowed += w.poser.Away(s) >= 1;
                     inHands += w.poser.InHand(s);
                 }
             }
@@ -378,14 +379,14 @@ int main() {
         const float f = 1 / 90.0f;
         auto way = [&](int i, float seconds) { return std::min(i * f / seconds, 1.0f); };
         go("both stowed in 0.25 s", 45, f, [&](int i, Carry* x) { x->weapon[0] = {Place::Holster, 0, way(i, 0.25f)}, x->weapon[1] = {Place::Holster, 1, way(i, 0.25f)}; return true; });
-        Check(w.poser.Away(0) == 1 && w.poser.Away(1) == 1, "stowed: both are at their hips");
+        Check(w.poser.Away(0) == 1 && w.poser.Away(1) == 1, "stowed: both are on the back");
         go("both drawn in 0.25 s", 45, f, [&](int i, Carry* x) { x->weapon[0].way = x->weapon[1].way = way(i, 0.25f); return true; });
         Check(w.poser.InHand(0) && w.poser.InHand(1) && !w.poser.Busy(), "drawn: both are in their hands");
         go("a change of mind half way", 60, f, [&](int i, Carry* x) {
             for (int s = 0; s < 2; ++s) x->weapon[s] = {i < 12 || i > 24 ? Place::Holster : Place::Hand, static_cast<uint8_t>(s), way(i < 12 ? i : i > 24 ? i - 25 : i - 12, 0.25f)};
             return true;
         });
-        Check(w.poser.Away(0) == 1, "... and it ends at the hip");
+        Check(w.poser.Away(0) == 1, "... and it ends on the back");
         // Turned back on its way, as carry/CarryFlow.h says it: 1 - way, from the same place.
         go("turned back at a third of the way", 60, f, [&](int i, Carry* x) {
             const float third = 0.33f;
@@ -394,8 +395,8 @@ int main() {
                                                     : Weapon{Place::Holster, static_cast<uint8_t>(s), std::min(1 - third + (i - third * 0.2f / f) * f / 0.2f, 1.0f)};
             return true;
         });
-        Check(w.poser.Away(0) == 1, "... and it is back at the hip");
-        go("to the other hip", 120, f, [&](int, Carry* x) { x->weapon[0] = {Place::Holster, 1, 1.0f}, x->weapon[1] = {Place::Holster, 1, 1.0f}; return true; });
+        Check(w.poser.Away(0) == 1, "... and it is on the back again");
+        go("to the other shoulder", 120, f, [&](int, Carry* x) { x->weapon[0] = {Place::Holster, 1, 1.0f}, x->weapon[1] = {Place::Holster, 1, 1.0f}; return true; });
         go("the Carry gone", 60, f, [&](int, Carry*) { return false; });
         Check(w.poser.InHand(0) && w.poser.InHand(1), "nobody says where the weapons are: in the hands");
         go("a Carry that says it is there at once", 30, f, [&](int, Carry* x) { x->weapon[0] = {Place::Holster, 0, 1.0f}; return true; });
@@ -408,11 +409,11 @@ int main() {
         w.hands = false;
         w.cfg.show[1] = true;
         go("the controllers lost", 120, f, [&](int, Carry*) { return false; });
-        Check(w.ok && w.poser.Away(1) == 1, "the controllers lost: the arms are the game's, the stowed weapon stays at the hip");
+        Check(w.ok && w.poser.Away(1) == 1, "the controllers lost: the arms are the game's, the stowed weapon stays on the back");
         std::printf("      the most: %.3f m in one frame (%s), %.1f deg, %.1f m/s\n", metres, at, deg, perSecond);
-        CheckUnder(metres, 0.60, "over all of that, the most a weapon moves between two frames at 90 Hz, m");
+        CheckUnder(metres, 1.10, "over all of that, the most a weapon moves between two frames at 90 Hz, m");
         CheckUnder(deg, 26.5, "... and turns, deg (16 its own, 10 the arm's)");
-        Check(hips > 100 && inHands > 100, "... and it was at the hips and in the hands in between");
+        Check(stowed > 100 && inHands > 100, "... and it was on the back and in the hands in between");
     }
     {
         // A plain stow and draw with still hands: the numbers of the way alone.
@@ -421,9 +422,9 @@ int main() {
         Carry c = Said(w, Place::Hand, Place::Hand);
         for (int i = 0; i < 90; ++i) c.tickMs = w.Ms(), w.Frame(&c);
         for (const Place to : {Place::Holster, Place::Hand}) {
-            double metres = 0, deg = 0, inside = 1e9;
+            double metres = 0, deg = 0, head = 1e9, chest = 1e9, over = -1e9;
             Qs before = w.posed[w.rig.arm[1].weapon];
-            const V3 from = before.t;
+            const V3 from = before.t, shoulder = AtBack(w.back, w.posed, 1, w.cfg).shoulder;
             for (int i = 0; i < 40; ++i) {
                 c = Said(w, Place::Hand, to, std::min(i / 90.0f / 0.25f, 1.0f));
                 c.weapon[0].way = 1;
@@ -432,14 +433,44 @@ int main() {
                 const QsDiff d = Diff(gun, before);
                 metres = std::max(metres, static_cast<double>(d.metres));
                 deg = std::max(deg, static_cast<double>(d.radians / kRad));
-                inside = std::min(inside, static_cast<double>(-gun.t.x));  // the right is -X
+                const V3 middle = Lerp(before.t, gun.t, 0.5f);
+                head = std::min(head, static_cast<double>(Apart(before.t, gun.t, w.posed[w.Bone("Neck")].t, w.posed[w.Bone("Head")].t + V3{0, 0.5f, 0})));
+                chest = std::min(chest, static_cast<double>(Apart(before.t, gun.t, w.posed[w.Bone("Spine")].t, w.posed[w.Bone("Neck")].t)));
+                if (std::fabs(middle.z - shoulder.z) < 0.6f) over = std::max(over, static_cast<double>(middle.y - shoulder.y));
                 before = gun;
             }
-            std::printf("      %s in 0.25 s over %.2f m: %.3f m and %.1f deg in one frame at most\n", to == Place::Holster ? "stowed" : "drawn", Len(before.t - from),
-                        metres, deg);
-            CheckUnder(metres, 0.10 * Len(before.t - from) + 0.05, "still hands, a 0.25 s way: the most metres in one frame");
+            std::printf("      %s in 0.25 s over %.2f m, from a hand ahead: %.3f m and %.1f deg in one frame at most, %.2f m over the shoulder, %.2f from the head, %.2f from the spine\n",
+                        to == Place::Holster ? "stowed" : "drawn", Len(before.t - from), metres, deg, over, head, chest);
+            CheckUnder(metres, 0.16 * Len(before.t - from) + 0.05, "still hands, a 0.25 s way: the most metres in one frame");
             CheckUnder(deg, 16.1, "... and degrees");
-            Check(inside > 1.0, "... and it never goes through the body");
+            Check(over > 0.7 && head > 1.2 && chest > 1.5, "... and it goes over the shoulder, never through the body or the head");
+        }
+        {
+            // As a stow really is: the hand beside the neck, a bit above and behind the shoulder's line. Straight, and short.
+            const BackPlace at = AtBack(w.back, w.ac.model, 1, w.cfg);
+            for (const float ahead : {-1.0f, -0.05f, 0.0f, 0.05f, 0.3f}) {
+                Qs hand;
+                hand.t = at.shoulder + at.up * 1.5f + at.fwd * ahead - at.outward * 0.9f;
+                double off = 0, step = 0;
+                V3 last = hand.t;
+                for (int i = 1; i <= 100; ++i) {
+                    const Qs x = OnTheWay(hand, at.at, i / 100.0f, at, w.cfg.arc);
+                    off = std::max(off, static_cast<double>(Len(x.t - Lerp(hand.t, at.at.t, i / 100.0f))));
+                    step = std::max(step, static_cast<double>(Len(x.t - last)) * 100 / Len(at.at.t - hand.t));
+                    last = x.t;
+                }
+                Check(off < 0.35 && step < 1.6, "from a hand beside the neck the way is all but straight, wherever the shoulder's line is");
+            }
+            // The same hand a centimetre further ahead or back: no other way.
+            double jump = 0;
+            for (int k = 0; k < 400; ++k)
+                for (int i = 0; i <= 20; ++i) {
+                    Qs a, b;
+                    a.t = at.shoulder + at.up * -1.0f + at.fwd * (-1.0f + 0.01f * k) - at.outward * 0.4f;
+                    b.t = a.t + at.fwd * 0.01f;
+                    jump = std::max(jump, static_cast<double>(Len(OnTheWay(a, at.at, i / 20.0f, at, w.cfg.arc).t - OnTheWay(b, at.at, i / 20.0f, at, w.cfg.arc).t)));
+                }
+            CheckUnder(jump * 100, 8, "a hand that moves a centimetre on the way: the weapon moves at most so many");
         }
         // A hitch: a third of a second without a frame, then on.
         c = Said(w, Place::Hand, Place::Holster, 0.2f);
@@ -456,18 +487,18 @@ int main() {
         Check(w.poser.Away(1) < 1 && w.poser.Away(1) > 0.9f, "a Carry over half a second old is not believed; the weapon starts back, it does not jump");
         c.tickMs = w.Ms();
         for (int i = 0; i < 12; ++i) c.tickMs = w.Ms(), w.Frame(&c);
-        Check(w.poser.Away(1) == 1, "... and is back at the hip as soon as a new one says so");
-        // Begun again in the middle of a draw from the left hip: it comes from there.
+        Check(w.poser.Away(1) == 1, "... and is on the back again as soon as a new one says so");
+        // Begun again in the middle of a draw from behind the left shoulder: it comes from there.
         w.poser.Reset();
         c = Said(w, Place::Hand, Place::Hand, 0.1f);
         c.weapon[0].way = 1;
         c.weapon[1].from = 0;
         w.Frame(&c);
-        Check(w.posed[w.rig.arm[1].weapon].t.x > 1.5f, "a draw already under way comes from the hip it says, here the other one");
+        Check(w.posed[w.rig.arm[1].weapon].t.x > 0.8f, "a draw already under way comes from the side it says, here the other one");
         w.poser.Reset();
         c = Said(w, Place::Hand, Place::Holster);
         w.Frame(&c);
-        Check(w.poser.Away(1) == 1 && w.poser.InHand(0), "after a menu it is at the hip at once: nothing flies");
+        Check(w.poser.Away(1) == 1 && w.poser.InHand(0), "after a menu it is on the back at once: nothing flies");
     }
 
     // ---- Nothing else moves; the empty hand ----
@@ -546,7 +577,7 @@ int main() {
                 planned = false;
                 continue;
             }
-            w.poser.Put(w.hips, w.rig, &answer);
+            w.poser.Put(w.back, w.rig, &answer);
             std::vector<Kept> stale;
             ApplySolution(answer, Space::Both, bytes, &ledger, &stale, [](Array, int, const uint8_t*, int) { return true; });
             for (const Kept& k : stale)  // as body/Vrik.cpp puts them back
@@ -604,9 +635,9 @@ int main() {
                 SolveInput in = w.In();
                 in.empty[1] = w.poser.Empty(1);
                 w.solver.Step(w.rig, w.vrik, in, &w.posed, &w.rep);
-                if (w.poser.Busy()) w.poser.Apply(w.hips, w.rig, w.cfg, w.vrik, w.pose.model, &w.posed);
+                if (w.poser.Busy()) w.poser.Apply(w.back, w.rig, w.cfg, w.vrik, w.pose.model, &w.posed);
                 if (!MakeSolution(w.rig, w.pose, w.posed, static_cast<uint64_t>(i), 0, &answer, &why)) continue;
-                w.poser.Put(w.hips, w.rig, &answer);
+                w.poser.Put(w.back, w.rig, &answer);
                 std::vector<Kept> stale;
                 ApplySolution(answer, Space::Both, bytes, &ledger, &stale, [](Array, int, const uint8_t*, int) { return true; });
             }
@@ -623,7 +654,7 @@ int main() {
         Solution answer;
         const char* why = "";
         Check(MakeSolution(w.rig, w.pose, w.posed, 1, 0, &answer, &why), "an answer with both weapons away");
-        w.poser.Put(w.hips, w.rig, &answer);
+        w.poser.Put(w.back, w.rig, &answer);
         auto carried = std::make_unique<Carried>();
         CarriedBones(answer, carried.get());
         rv::palette::Pose drawn;
@@ -655,16 +686,16 @@ int main() {
         const Learned gun = part(rHand, 7.93f);
         const V3 inHand = rv::body::Apply(PlaceEntry(gun.ib[0], drawn.model[rHand], v), point), there = rv::body::Apply(PlaceEntry(gun.ib[0], moves->to[rHand], v), point);
         const V3 a = Rot(QConj(w.pose.model[rGun].q), inHand - w.pose.model[rGun].t), b = Rot(QConj(w.posed[rGun].q), there - w.posed[rGun].t);
-        Check(moves->ok && moves->on[rHand] && !moves->on[lWrist] && Len(a - b) < 2e-3f, "the gun drawn by the Hand's entry lies on the weapon bone at the hip, as it lay in the hand");
+        Check(moves->ok && moves->on[rHand] && !moves->on[lWrist] && Len(a - b) < 2e-3f, "the gun drawn by the Hand's entry lies on the weapon bone on the back, as it lay in the hand");
         const V3 byGun = rv::body::Apply(Mul(rv::body::FromQs(LocalFromModel(w.pose.model[rGun], w.pose.model[rHand])), moves->to[rGun]), {}), byHand = moves->to[rHand].t;
         Check(Len(byGun - byHand) < 2e-3f, "... and by the weapon bone's entry at the same place");
         // The sword: its wrist hangs where the place says, its +X (along the forearm) down; the twist helper alike.
         CarriedMoves(drawn, *carried, 1, w.rig.n, moves.get());
-        const HipPlace hip = AtHip(w.hips, w.pose.model, 0, w.cfg);
+        const BackPlace there0 = AtBack(w.back, w.posed, 0, w.cfg);
         const V3 along = moves->to[lWrist].r0;
         std::printf("      the sword's wrist at (%.2f,%.2f,%.2f), along (%.2f,%.2f,%.2f)\n", moves->to[lWrist].t.x, moves->to[lWrist].t.y, moves->to[lWrist].t.z, along.x, along.y, along.z);
-        Check(moves->on[lWrist] && Len(moves->to[lWrist].t - hip.at.t) < 1e-3f && along.y < -0.95f && Len(moves->to[lTwist].t - moves->to[lWrist].t) < 1e-3f,
-              "the sword, which hangs on the wrist, is at the left hip too, pointing down");
+        Check(moves->on[lWrist] && Len(moves->to[lWrist].t - there0.at.t) < 1e-3f && along.y < -0.95f && Len(moves->to[lTwist].t - moves->to[lWrist].t) < 1e-3f,
+              "the sword, which hangs on the wrist, is behind the left shoulder too, pointing down");
         // The arm keeps its own: in the answer's bones the wrist and the hand are the player's.
         Check(Len(answer.solved[lWrist].t - w.rep.arm[0].solved.wrist) < 0.05f && Len(answer.solved[lWrist].t - moves->to[lWrist].t) > 1.5f, "... while the arm's own wrist stays where the hand is");
         // An entry of the hand that carries the weapon bone's name stays on the hand.
@@ -676,7 +707,7 @@ int main() {
         for (int b = 0; b < answer.bones; ++b)
             if (b != rGun && b != w.Bone("L_Weapon_00")) others = others && std::memcmp(&solved[b], &answer.solved[b], sizeof(Qs)) == 0;
         Check(Len(inReal.t - inGame.t) < 1e-3f && moved[rGun] == moved[rHand] && others && Len(solved[rGun].t - answer.solved[rGun].t) > 2,
-              "for the arms' own palettes the weapon bone stays in the real hand: nothing is drawn from the hand to the hip");
+              "for the arms' own palettes the weapon bone stays in the real hand: nothing is drawn from the hand to the back");
         Solution plain = answer;
         plain.away[0] = plain.away[1] = 0;
         CarriedBones(plain, carried.get());
@@ -689,30 +720,30 @@ int main() {
         auto at = [&](const char* name) {
             w.cfg.carrier[0] = name;
             FindCarriers(w.ac.names, &w.cfg);
-            return CarryPoser::Carrier(w.hips, w.rig, w.cfg, 0);
+            return CarryPoser::Carrier(w.back, w.rig, w.cfg, 0);
         };
         Check(at("L_HandTwist") == w.Bone("L_HandTwist") && at("L_Wrist") < 0 && at("L_Hand") < 0 && at("R_HandTwist") < 0 && at("Head") < 0 && at("Nothing") < 0,
               "carrier takes a helper below that elbow, never a bone the hand hangs from");
         at("L_HandTwist");
         w.cfg.show[0] = true;
         for (int i = 0; i < 60; ++i) w.Frame(nullptr);
-        const HipPlace hip = AtHip(w.hips, w.pose.model, 0, w.cfg);
-        Check(Len(w.posed[w.Bone("L_HandTwist")].t - hip.at.t) < 1e-3f && Len(w.posed[w.Bone("L_Wrist")].t - hip.at.t) > 1.5f, "... and it goes to the hip alone");
+        const BackPlace at0 = AtBack(w.back, w.posed, 0, w.cfg);
+        Check(Len(w.posed[w.Bone("L_HandTwist")].t - at0.at.t) < 1e-3f && Len(w.posed[w.Bone("L_Wrist")].t - at0.at.t) > 1.5f, "... and it goes to the back alone");
     }
 
     // ---- The words ----
     {
-        PoseConfigParse p = ParsePoseConfig("# holsters\non\nreach 30\nshow both\nhip 18 20 5\nplace 1 0.5 -0.25\nplace left 2 0 0\nhang right 95 -10 5\nspread 0.5\narc 1\nopen 0.75\ncarrier left L_HandTwist\n");
-        Check(p.errors.empty() && p.others == "on reach hip" && p.config.there && p.config.show[0] && p.config.show[1] && p.config.place[0][0] == 2 &&
-                  p.config.place[1][0] == 1 && p.config.place[1][2] == -0.25f && p.config.hang[0][0] == 100 && p.config.hang[1][1] == -10 && p.config.spread == 0.5f &&
-                  p.config.arc == 1 && p.config.open == 0.75f && p.config.carrier[0] == "L_HandTwist",
+        PoseConfigParse p = ParsePoseConfig("# holsters\non\nreach 30\nshow both\nshoulder 18 -10 5\nplace 1 0.5 -0.25\nplace left 2 0 0\nhang right 95 -10 5\narc 2\nopen 0.75\ncarrier left L_HandTwist\n");
+        Check(p.errors.empty() && p.others == "on reach shoulder" && p.config.there && p.config.show[0] && p.config.show[1] && p.config.place[0][0] == 2 &&
+                  p.config.place[1][0] == 1 && p.config.place[1][2] == -0.25f && p.config.hang[0][0] == 100 && p.config.hang[1][1] == -10 &&
+                  p.config.arc == 2 && p.config.open == 0.75f && p.config.carrier[0] == "L_HandTwist",
               "every word, one side and both; the hands' words are left alone and named");
-        p = ParsePoseConfig("place 1 2\nplace up 1 2 3\nhang 200 0 0\nshow all\nopen 2\narc -1\ncarrier L_HandTwist\nspread x\n");
+        p = ParsePoseConfig("place 1 2\nplace up 1 2 3\nhang 200 0 0\nshow all\nopen 2\narc -1\ncarrier L_HandTwist\nspread 1\n");
         const PoseConfig d;
         bool all = true;
         for (int i = 1; i <= 8; ++i) all = all && p.errors.find("line " + std::to_string(i) + ":") != std::string::npos;
         Check(all && p.config.place[0][0] == d.place[0][0] && p.config.hang[0][0] == d.hang[0][0] && p.config.open == d.open && p.config.arc == d.arc && !p.config.show[0],
-              "words that make no sense change nothing and are named by line");
+              "words that make no sense, or are no longer needed, change nothing and are named by line");
         Check(!PoseConfig{}.there && ParsePoseConfig("\xEF\xBB\xBFshow left\n").config.show[0], "no file: off; a file saved with a mark at its start is read");
         World w;
         w.cfg = PoseConfig{};

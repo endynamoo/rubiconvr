@@ -42,7 +42,7 @@ inline Ears EarsAcross(float across, float gain = 1.0f, bool late = true) {
 // No poses: the hand's side.
 inline Ears SideEars(int side) { return EarsAcross(side == 0 ? -1.0f : 1.0f, 1.0f, false); }
 
-// 1 where a hand or a hip mostly is (0.6 m); the blade past the ear up to 1.6.
+// 1 where a hand mostly is (0.6 m); the blade past the ear up to 1.6.
 inline float NearGain(float metres) { return std::clamp(0.7f / (std::max(metres, 0.0f) + 0.1f), 0.5f, 1.6f); }
 
 // `at`: in the head's own space (x right, y up, z back), metres.
@@ -63,9 +63,10 @@ struct Where {
     int64_t timeNs = 0;
 };
 
-// Where the hips are, from the headset alone: under the head, turned as the body is, which follows a glance only when
-// it lasts (35 degrees loose, 3 s: reload/ReloadFlow.h's BodyFrame has the same rule for the hands).
-class Hips {
+// What is behind the shoulders, from the headset alone: turned as the body is, which follows a glance only when it lasts
+// (35 degrees loose, 3 s: reload/ReloadFlow.h's BodyFrame has the same rule for the hands). A little further off than a hand
+// reaches there: right at it, a clamp is a third of a metre from the ear, and twice as loud as the same one in the hand.
+class Shoulders {
 public:
     void Reset() { have_ = false; }
     void Step(const Pose& head, float dt) {
@@ -83,8 +84,8 @@ public:
     }
     bool Have() const { return have_; }
     Vec3 At(int side) const {
-        const float out = side == 0 ? -0.20f : 0.20f, back = 0.05f, s = std::sin(yaw_), c = std::cos(yaw_);
-        return {head_.x + out * c - back * s, head_.y - 0.68f, head_.z + out * s + back * c};
+        const float out = side == 0 ? -0.28f : 0.28f, back = 0.35f, s = std::sin(yaw_), c = std::cos(yaw_);
+        return {head_.x + out * c - back * s, head_.y - 0.22f, head_.z + out * s + back * c};
     }
 
 private:
