@@ -206,7 +206,7 @@ inline Aim Choose(const AimIn& in, const Foe* foes, int n, const Config& c) {
 
 // ---- The push ------------------------------------------------------------------------------------------------------------
 
-enum class End : uint8_t { None, Done, Close, Past, Stuck, Late, Gone, Shut, Taken };
+enum class End : uint8_t { None, Done, Close, Past, Stuck, Late, Gone, Shut, Taken, Next };
 inline const char* EndText(End e) {
     switch (e) {
         case End::None: return "still going";
@@ -218,6 +218,7 @@ inline const char* EndText(End e) {
         case End::Gone: return "the AC or the enemy is gone";
         case End::Shut: return "the sword is off, or not in play";
         case End::Taken: return "the game moves the AC this way itself now";
+        case End::Next: return "the next swing goes on from here";
     }
     return "?";
 }

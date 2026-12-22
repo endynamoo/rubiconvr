@@ -174,7 +174,11 @@ public:
         using namespace layout;
         const float none[4] = {};
         uint8_t waits = 1;
-        return Owned() && Get(kMoveAddAsk, &waits) && !waits && SetBytes(kMoveAddNext, none, sizeof(none)) && Set(kMoveAddAsk, uint8_t{1});
+        if (!Owned() || !Get(kMoveAddAsk, &waits) || waits || !SetBytes(kMoveAddNext, none, sizeof(none)) || !Set(kMoveAddAsk, uint8_t{1})) return false;
+        std::memcpy(last_, none, sizeof(none));  // it is ours as well, for an Ask that comes before the game took it
+        asked_ = true;
+        channel_ = Channel::Add;
+        return true;
     }
 
 private:

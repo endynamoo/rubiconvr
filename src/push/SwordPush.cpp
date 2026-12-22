@@ -173,6 +173,8 @@ class Pusher {
 public:
     void Tick(bridge::Memory& m, const bridge::AddressTable& t, double now, World& w, bool open, const blade::Blade* b) {
         const bool out = open && b && b->there && b->on && g_cfg.on;
+        // Its last swing spent, the sword goes in by itself (blade/Sword.h): that swing's push goes on.
+        const bool spent = open && b && b->why == blade::Off::Used && g_cfg.on;
         const bool fresh = w.Next(now);
         SwingIn in;
         in.on = out;
@@ -180,14 +182,16 @@ public:
         if (b) in.arm = b->arm, in.swings = b->swings, in.tipSpeed = b->tipSpeed;
         float strength = 0;
         const SwingDo act = trigger_.Step(in, g_cfg, &strength);
-        if (r_.push.Runs() && !out) Finish(End::Shut, now, w);
-        if (act == SwingDo::Start) Begin(m, t, now, w, *b, strength);
-        else if (act == SwingDo::Raise && r_.push.Runs()) r_.push.Raise(g_cfg, strength, r_.aim.room);
-        if (r_.push.Runs()) {
+        if (r_.push.Runs() && !out && !spent) Finish(End::Shut, now, w);
+        if (r_.push.Runs() && !r_.sim && !w.proof.Proven()) Finish(End::Gone, now, w);  // another AC, or not its velocity after all
+        if (act == SwingDo::Raise && r_.push.Runs()) r_.push.Raise(g_cfg, strength, r_.aim.room);
+        if (act == SwingDo::Start) {
+            Begin(m, t, now, w, *b, strength);  // with its first step
+        } else if (r_.push.Runs()) {
             if (fresh) Go(m, t, now, w);
             else if (now - w.frameAt > kStillFor) Finish(End::Late, now, w);
         }
-        Boost(m, t, now, w, out);
+        Boost(m, t, now, w, out || spent);
     }
     bool Busy() const { return r_.push.Runs() || boostUntil_ > 0 || costAt_ > 0; }
     void Drop(double now, World& w) {
@@ -199,7 +203,7 @@ public:
 
 private:
     void Begin(bridge::Memory& m, const bridge::AddressTable& t, double now, World& w, const blade::Blade& b, float strength) {
-        if (r_.push.Runs()) Finish(End::Done, now, w);
+        if (r_.push.Runs()) Finish(End::Next, now, w);
         auto no = [&](const char* why) {
             if (g_cfg.log) Log("push: swing %u at %.0f m/s: no push: %s", b.swings, trigger_.Peak(), why);
         };
@@ -339,7 +343,7 @@ private:
 
     void Finish(End e, double now, World& w) {
         r_.push.Stop();
-        if (!r_.sim && r_.given) {
+        if (!r_.sim && r_.given && e != End::Next) {
             // What still waits is taken back, and the last one is not said twice (the game keeps it for one frame more).
             w.mover.Withdraw();
             if (r_.way == Way::Velocity && e != End::Taken) w.mover.Rest();

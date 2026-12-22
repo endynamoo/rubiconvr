@@ -300,8 +300,8 @@ void TestPad() {
     stickframe::Turn(&x, &y, 50);
     Check(Near(std::remainder(std::atan2(x, y) * 57.29578f + 30 - 200, 360.0f), 0, 0.01f), "pad: through the stick's own turn it still points there");
     XPad old;
-    pad::Apply(&old, 1000 + pad::kMaxAgeMs + 1);
-    Check(padmap::IsNeutral(old), "pad: a writer that stopped lets go");
+    pad::Apply(&old, 1100);
+    Check(padmap::IsNeutral(old), "pad: a writer that stopped lets go within a tenth of a second");
     pad::Publish(false, 0, 1020);
     XPad b;
     pad::Buttons(&b, 1021);
@@ -403,7 +403,9 @@ void TestObjects() {
     Check(m.Ask(Channel::Add, {0, 0, 90}) == AskNo::None && m.Ask(Channel::Add, {0, 0, 80}) == AskNo::NotTaken, "add: asked; the next waits for the game");
     g.Step();
     Check(Near(g.at.z - from.z, 120 * kDt, 0.01f) && Near(g.own, {0, 0, 30}, 0.05f), "add: on top of the AC's own, for this frame");
-    Check(m.Rest(), "add: and rest");
+    Check(m.Read(&f) && Near(f.own, {0, 0, 30}, 0.05f) && Near(f.real, {0, 0, 120}, 0.05f) && Near(f.added, {0, 0, 90}),
+          "add: its own, what it travelled and what was added are told apart");
+    Check(m.Rest() && m.Ask(Channel::Add, {0, 0, 50}) == AskNo::NotTaken, "add: and rest; a new push waits for it, and does not take it for the game's");
     from = g.at;
     g.Step();
     g.Step();
