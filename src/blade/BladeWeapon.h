@@ -7,7 +7,7 @@
 //     is 0x11, the shoulder weapons 0x15]; 0x0C and 0x1A the game takes together as one kind of thing, no gun and no blade
 //     [static, +0x93A0D0], the shields [guess];
 //   its id: the exe holds a list of melee weapons, 20000100 and 20010000, 20020000 ... to 20060000, 20080000 and 20090000
-//     [static, +0x9A2D70 to +0x9A2DB3], the pulse blade among them. So 2000 to 2009 in front is melee, each number a kind.
+//     [static, +0x9A2D01 to +0x9A2DBD], the pulse blade among them. So 2000 to 2009 in front is melee, each number a kind.
 //
 // Not every melee weapon is one to swing: a lance and a pile bunker are thrust, by a dash of the game's own. Which number is
 // which the exe does not say; only the pulse blade (2001) has been in the hand. So only that one is a sword from the start,

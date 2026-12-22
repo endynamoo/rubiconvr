@@ -677,6 +677,12 @@ void TestObjects() {
     Check(m.Step(&n) && n == 103 && m.Read(&f) && f.step == 103 && Near(f.real, {0, 0, 30}, 0.05f) && Near(f.own, {0, 0, 30}, 0.05f) &&
               Near(f.at, g.at) && f.airTime == 0.5f && f.dt == kDt,
           "objects: a frame");
+    Check(f.set == 0, "objects: ... which the game left to its own sum");
+    g.space.Put<uint8_t>(Game::kMove + 0x3DD, 1);
+    g.space.Put<int32_t>(Game::kMove + 0x3E8, 2);
+    Check(m.Read(&f) && f.set == 3, "objects: ... and one in which it sets the velocity itself, and how");
+    g.space.Put<uint8_t>(Game::kMove + 0x3DD, 0);
+    g.space.Put<int32_t>(Game::kMove + 0x3E8, 0);
 
     // One ask moves the AC for its frame, and once more unless the next one says none; its own speed stays.
     V3 from = g.at;

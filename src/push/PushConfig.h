@@ -48,7 +48,7 @@ struct Config {
     Pair magnetGround{50, 70};   // metres to its hull, for a light and a hard swing
     Pair magnetAir{70, 90};
     Pair magnetSpeed{120, 220};  // m/s at the start of the way
-    float minSpeed = 40;         // the sword's tip, m/s: the slowest swing that pushes (it counts one from 45)
+    float minSpeed = 40;         // the sword's tip, m/s: the slowest swing that pushes (it counts one from 55)
     float fullSpeed = 130;       // ... and one that gets the most
     float cooldown = 0.35f;      // seconds from one push to the next
     float cone = 35;             // degrees from the reticle to an enemy's hull: further off it is not meant

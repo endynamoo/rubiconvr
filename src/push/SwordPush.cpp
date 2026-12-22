@@ -237,7 +237,8 @@ struct Running {
     uint32_t swing = 0;
     float strength = 0;
     float peak = 0;          // m/s the AC went that way
-    int frames = 0, given = 0, waited = 0;
+    int frames = 0, given = 0, waited = 0, set = 0;  // set: the game set the velocity itself in that many
+    uint8_t setHow = 0;
     double from = 0, looked = 0;
 };
 
@@ -382,7 +383,7 @@ private:
     }
     void Again(double now, bool ran) {
         r_.from = r_.looked = now;
-        if (!ran) r_.frames = r_.given = r_.waited = 0, r_.peak = 0;
+        if (!ran) r_.frames = r_.given = r_.waited = r_.set = 0, r_.setHow = 0, r_.peak = 0;
     }
 
     // The AC as the last frame left it, for a way to somebody.
@@ -428,6 +429,8 @@ private:
         }
         if (r_.aim.at != At::Ahead && !Reaim(m, w)) return Finish(End::Gone, now, w);
         ++r_.frames;
+        r_.set += f.set != 0;
+        r_.setHow |= f.set;
         r_.peak = std::max(r_.peak, Dot(f.real, r_.aim.way));
         PushIn in;
         in.now = now;
@@ -462,9 +465,9 @@ private:
         if (e != End::Close && e != End::Next)
             if (Meetings::One* o = meet_.Find(r_.swing)) o->until = now;
         if (g_cfg.log)
-            Log("push: swing %u: %s: %.1f of %.1f m given in %.2f s and %d frames (%d asked, %d waited); the AC went %.1f m that way, at most %.0f m/s; "
+            Log("push: swing %u: %s: %.1f of %.1f m given in %.2f s and %d frames (%d asked, %d waited, the game set the velocity itself in %d (%u)); the AC went %.1f m that way, at most %.0f m/s; "
                 "%.1f m to the enemy's hull%s",
-                r_.swing, EndText(e), r_.push.Given(), r_.push.Distance(), now - r_.from, r_.frames, r_.given, r_.waited, r_.push.Gone(), r_.peak,
+                r_.swing, EndText(e), r_.push.Given(), r_.push.Distance(), now - r_.from, r_.frames, r_.given, r_.waited, r_.set, r_.setHow, r_.push.Gone(), r_.peak,
                 r_.aim.at == At::Ahead ? -1.0f : r_.aim.gap, r_.sim ? " (SIM)" : "");
     }
 
