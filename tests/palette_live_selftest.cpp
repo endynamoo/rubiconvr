@@ -180,10 +180,12 @@ struct Game {
     }
     bool stowed = false;
     // The drawn pose with the answer's arm in it: that arm exactly where it was solved, whatever the game's animation did.
-    std::vector<Qs> Answered() const {
+    // `gun`: for the gun's own part. Stowed, that one alone hangs at the hip: in the arms' part its bone stays in the hand
+    // (carry::LeaveInHand), or the hand would be drawn out to it.
+    std::vector<Qs> Answered(bool gun = false) const {
         std::vector<Qs> m = now.model;
         for (int b : vrik::Subtree(r.parents, r.Find("L_UpperArm"))) m[b] = (late ? answeredBefore : answered)[b];
-        if (stowed) m[r.Find("R_Weapon_00")] = (late ? answeredBefore : answered)[r.Find("R_Weapon_00")];
+        if (stowed && gun) m[r.Find("R_Weapon_00")] = (late ? answeredBefore : answered)[r.Find("R_Weapon_00")];
         return m;
     }
 
@@ -513,7 +515,7 @@ int main(int argc, char** argv) {
     game.stowed = true;
     game.Run(10);
     right = close = wrong = untouched = others = 0, worst = 0;
-    game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(), {"arms", "left arm", "gun"}); };
+    game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(std::strcmp(d.name, "gun") == 0), {"arms", "left arm", "gun"}); };
     game.Run(200);
     std::printf("      the right gun stowed: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, close, wrong, worst,
                 untouched, others);
