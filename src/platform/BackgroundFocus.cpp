@@ -22,8 +22,11 @@
 
 #include <safetyhook.hpp>
 
+#include "common/Exiting.h"
 #include "common/Log.h"
+#include "platform/CleanExit.h"
 #include "platform/FocusRules.h"
+#include "render/CamWrite.h"
 #include "render/HookTarget.h"
 #include "render/PresentHook.h"
 #include "xr/XrScreen.h"
@@ -141,6 +144,13 @@ bool OursWindow(HWND w) {
 
 LRESULT CALLBACK FocusProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) {
     const WNDPROC next = g_next.load(std::memory_order_acquire);
+    // The mod's exit (docs/EXIT.md), before the game hears of it: nothing of the game's is written from here on.
+    if (msg == WM_CLOSE || msg == WM_DESTROY) {
+        g_acting.store(false, std::memory_order_relaxed);
+        if (msg == WM_CLOSE) cleanexit::OnClose();
+        else cleanexit::OnWindowGone();
+        camwrite::Settle();
+    }
     if (msg == WM_ACTIVATEAPP || msg == WM_ACTIVATE || msg == WM_KILLFOCUS || msg == WM_NCACTIVATE) {
         bool losing = false;
         bool otherIsOurs = false;
@@ -368,6 +378,7 @@ struct Snap {
 };
 
 DWORD WINAPI Watcher(LPVOID) {
+    const exiting::ThreadScope scope("focus");
     bool subclassed = false;
     HWND refused = nullptr;  // a window Subclass refused (or a gone one), not tried again
     bool replacedLogged = false;
@@ -380,7 +391,7 @@ DWORD WINAPI Watcher(LPVOID) {
     uint64_t nextSecond = 0;
     uint64_t baselineAt = 0;  // 10 s after the subclass: what the game polls while it has the focus
     Snap rest, tabStart, second, baseline;  // rest: the newest look with the game in front
-    for (;;) {
+    while (!exiting::Leaving()) {
         Sleep(50);
         const uint64_t now = GetTickCount64();
         FindOverlay();
@@ -425,7 +436,9 @@ DWORD WINAPI Watcher(LPVOID) {
         const bool desktopFront = g_desktopFront.load(std::memory_order_relaxed);
 
         const int xrState = xrscreen::SessionState();
-        const focus::Why why = focus::Decide(true, xrState, subclassed, presenthook::MadeWindowed());
+        // Closing: the game is told the truth again (its keys, its cursor, its focus).
+        const focus::Why why = exiting::Quiet() ? focus::Why::Closing
+                                                : focus::Decide(true, xrState, subclassed, presenthook::MadeWindowed());
         // In the headset the game never waits behind the desktop's background work (run53, 2026-12-22: with the
         // desktop in front Windows drops the front window's boost, and compilers at normal priority took the
         // game from 120 to 5 frames a second for 10 s). Above normal while the headset shows it, normal again
@@ -515,6 +528,7 @@ DWORD WINAPI Watcher(LPVOID) {
         }
         if (!desktopFront) rest.Take();
     }
+    return 0;
 }
 
 }  // namespace

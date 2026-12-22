@@ -188,6 +188,21 @@ int main() {
     Memory none;
     Check(!none.Read(heap, &v) && !none.Write<uint64_t>(heap, 1), "no backend: nothing");
 
+    // ---- The game is closing (common/Exiting.h): nothing read, nothing written, and said why.
+    {
+        uint64_t before = 0, after = 0;
+        Check(m.Write<uint64_t>(heap + 0x700, 7) && m.Read(heap + 0x700, &before) && before == 7, "closing: written before it");
+        rv::exiting::OnClose(1000);
+        WriteVerdict why = WriteVerdict::Ok;
+        Check(!m.Write<uint64_t>(heap + 0x700, 8, &why) && why == WriteVerdict::Closing, "closing: a write is refused");
+        Check(std::strcmp(VerdictText(why), "the game is closing") == 0, "closing: and says why");
+        Check(!m.Read(heap + 0x700, &after) && !m.HasVtable(heap + 0x100, 0x1437D4200ull), "closing: nothing is found either");
+        rv::exiting::OnPresent(11500);
+        rv::exiting::Tick(11600);  // the game went on presenting: it refused the close
+        Check(m.Read(heap + 0x700, &after) && after == 7, "closing refused: read again, and the value is the one before");
+        Check(m.Write<uint64_t>(heap + 0x700, 8, &why) && why == WriteVerdict::Ok, "closing refused: written again");
+    }
+
     std::printf("%s\n", bridgetest::g_failures ? "FAILED" : "all passed");
     return bridgetest::g_failures ? 1 : 0;
 }

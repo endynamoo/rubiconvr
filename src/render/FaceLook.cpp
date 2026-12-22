@@ -21,6 +21,7 @@
 #include "bridge/Objects.h"
 #include "camwrite/CamMath.h"
 #include "camwrite/FaceLook.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "probe/FieldScan.h"
 #include "render/CamWrite.h"
@@ -501,13 +502,14 @@ void LogSecond() {
 }
 
 DWORD WINAPI Thread(void*) {
+    const exiting::ThreadScope scope("face look");
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     g_qpcPerSec = static_cast<double>(f.QuadPart);
     Log("face: the face-look thread runs (%ls re-read every 250 ms)", kFile);
     uint64_t lastFile = 0, lastSecond = GetTickCount64();
     CheckFile();
-    for (;;) {
+    while (!exiting::Leaving()) {
         const bool woken = WaitForSingleObject(g_kick, 33) == WAIT_OBJECT_0;
         const uint64_t now = GetTickCount64();
         if (now - lastFile >= 250) {
@@ -528,6 +530,7 @@ DWORD WINAPI Thread(void*) {
             if (g_cfg.Any()) LogSecond();
         }
     }
+    return 0;
 }
 
 }  // namespace

@@ -39,6 +39,7 @@
 #include "body/VrikPlan.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
 #include "render/CamWrite.h"
@@ -912,7 +913,8 @@ void Second() {
 // ---- The switch file, the threads ------------------------------------------------------------------------------------
 
 DWORD WINAPI PoseThread(void*) {
-    for (;;) {
+    const exiting::ThreadScope scope("vrik pose");
+    while (!exiting::Leaving()) {
         if (g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Pose)) {
             Sleep(50);
             continue;
@@ -925,6 +927,7 @@ DWORD WINAPI PoseThread(void*) {
         Visit(Hook::Pose);
         SwitchToThread();
     }
+    return 0;
 }
 
 void PollFile() {
@@ -971,9 +974,10 @@ void PollFile() {
 }
 
 DWORD WINAPI Thread(void*) {
+    const exiting::ThreadScope scope("vrik");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     uint64_t lastPoll = 0, lastSecond = 0;
-    for (;;) {
+    while (!exiting::Leaving()) {
         WaitForSingleObject(g_kick, g_any.load(std::memory_order_relaxed) ? 50 : 250);
         const uint64_t now = GetTickCount64();
         if (g_kicked.exchange(false, std::memory_order_acq_rel)) {
@@ -993,6 +997,7 @@ DWORD WINAPI Thread(void*) {
             Second();
         }
     }
+    return 0;
 }
 
 }  // namespace

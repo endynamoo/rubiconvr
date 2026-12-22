@@ -32,6 +32,7 @@
 #include "camwrite/CamTiming.h"
 #include "camwrite/FaceLook.h"
 #include "camwrite/StereoConfig.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "launcher/GraphicsConfig.h"
 #include "probe/CameraScan.h"
@@ -382,6 +383,7 @@ std::atomic<int> g_status{kStatusOk};
 std::atomic<uint64_t> g_statusDetail{0};
 std::atomic<bool> g_noHead{false};
 std::atomic<uint64_t> g_writeFaults{0};
+std::atomic<uint64_t> g_writeFreed{0};  // not done: the camera was no longer one (MayWrite)
 std::atomic<uint64_t> g_lastFault{0};
 
 // What we wrote, for the lock-free checks at ExecuteCommandLists.
@@ -546,7 +548,20 @@ bool ReadFov(uint64_t cam, FovGroup* out) {
     return true;
 }
 
+// Right before every write: the game is not closing, and the object is still a camera. Resolve checked it at the
+// pass's start, up to tens of microseconds ago (the compose is in between); a camera freed since then is a block of
+// the game's heap, its first 8 bytes the heap's own links, and a matrix written at +0x10 damages that heap (the
+// game's crash in its own free-block tree while closing, run52, 2026-12-22, could be this: not proven).
+bool MayWrite(uint64_t cam) {
+    if (exiting::Quiet()) return false;
+    uint64_t vt = 0;
+    if (TryRead(&vt, cam, 8) && vt == kPerspVtable) return true;
+    g_writeFreed.fetch_add(1, std::memory_order_relaxed);
+    return false;
+}
+
 bool WriteMatrix(uint64_t cam, const CamMatrix& m) {
+    if (!MayWrite(cam)) return false;
     if (!TryWrite(cam + kCameraMatrixOffset, m.f, sizeof(m.f))) {
         g_writeFaults.fetch_add(1, std::memory_order_relaxed);
         g_lastFault.store(cam, std::memory_order_relaxed);
@@ -556,6 +571,7 @@ bool WriteMatrix(uint64_t cam, const CamMatrix& m) {
 }
 
 bool WriteFov(uint64_t cam, const FovGroup& g, uint32_t mask) {
+    if (!MayWrite(cam)) return false;
     for (size_t i = 0; i < kLensCount; ++i) {
         if (!(mask & (1u << i))) continue;
         if (!TryWrite(cam + kLensFields[i], &g.v[i], 4)) {
@@ -577,6 +593,7 @@ bool ReadNear(uint64_t cam, NearGroup* out) {
 }
 
 bool WriteNear(uint64_t cam, const NearGroup& g) {
+    if (!MayWrite(cam)) return false;
     for (size_t i = 0; i < bridge::Camera::kNearCopies; ++i) {
         if (!TryWrite(cam + bridge::layout::kNear[i], &g.v[i], 4)) {
             g_writeFaults.fetch_add(1, std::memory_order_relaxed);
@@ -923,7 +940,7 @@ void TraceEye(camtrace::Record* r, const StereoPass& sp) {
 // after it, for the eye of that frame), never between: a frame's camera never changes after it was set.
 void ApplyLocked(Source src) {
     const Settings& s = g_settings;
-    if (!s.test && !s.head && !s.stereo) return;
+    if ((!s.test && !s.head && !s.stereo) || exiting::Quiet()) return;
     Resolved r;
     if (!Resolve(&r)) return;
     UpdateHead(s);
@@ -1559,15 +1576,16 @@ HANDLE g_watcherThread = nullptr;
 std::atomic<uint64_t> g_polls{0};  // the watcher's passes since it started (one writer)
 
 DWORD WINAPI Keeper(void*) {
+    const exiting::ThreadScope scope("camera keeper");
     uint64_t lastFiles = 0, lastSecond = GetTickCount64(), cpuAt = ThreadCpu100ns(g_watcherThread);
     uint64_t pollsAt = g_polls.load(std::memory_order_relaxed);
     int lastStatus = kStatusOk;
     bool lastNoHead = false;
-    uint64_t lastFaults = 0;
+    uint64_t lastFaults = 0, lastFreed = 0;
     int lastAcState = 0;  // AC eyes
     uint64_t lastAcLog = 0;
     uint32_t lastHeadRecentres = 0;  // Room scale
-    for (;;) {
+    while (!exiting::Leaving()) {
         Sleep(5);
         const uint64_t tick = GetTickCount64();
         if (tick - lastFiles >= 250) {
@@ -1625,6 +1643,12 @@ DWORD WINAPI Keeper(void*) {
                 static_cast<unsigned long long>(g_lastFault.load(std::memory_order_relaxed)));
             lastFaults = faults;
         }
+        const uint64_t freed = g_writeFreed.load(std::memory_order_relaxed);
+        if (freed != lastFreed) {
+            Log("cam: %llu write(s) not done: the camera was freed between the look at it and the write",
+                static_cast<unsigned long long>(freed - lastFreed));
+            lastFreed = freed;
+        }
         if (!g_active.load(std::memory_order_acquire)) {
             lastSecond = tick;
             cpuAt = ThreadCpu100ns(g_watcherThread);
@@ -1641,9 +1665,11 @@ DWORD WINAPI Keeper(void*) {
             pollsAt = polls;
         }
     }
+    return 0;
 }
 
 DWORD WINAPI Watcher(void*) {
+    const exiting::ThreadScope scope("camera");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);  // run39: preempted, it let the game's camera through
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
                                           TIMER_ALL_ACCESS);
@@ -1651,8 +1677,8 @@ DWORD WINAPI Watcher(void*) {
         "are on a thread of their own)",
         timer ? "a high-resolution" : "no high-resolution");
     uint64_t polls = 0;
-    for (;;) {
-        if (!g_active.load(std::memory_order_acquire)) {
+    while (!exiting::Leaving()) {
+        if (!g_active.load(std::memory_order_acquire) || exiting::Quiet()) {  // the game is closing: no more looks
             Sleep(50);
             continue;
         }
@@ -1684,11 +1710,22 @@ DWORD WINAPI Watcher(void*) {
             if ((polls & 1023) == 0 && mayYield) SwitchToThread();
         }
     }
+    return 0;
 }
 
 }  // namespace
 
 bool Enabled() { return g_enabled.load(std::memory_order_relaxed); }
+
+void Settle() {
+    for (int i = 0; i < 20; ++i) {
+        if (TryAcquireSRWLockExclusive(&g_camLock)) {
+            ReleaseSRWLockExclusive(&g_camLock);
+            return;
+        }
+        Sleep(1);
+    }
+}
 
 void Start(bool vrScreen) {
     g_dir = ExeDir();

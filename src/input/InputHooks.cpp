@@ -19,6 +19,7 @@
 
 #include <safetyhook.hpp>
 
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/InputRoute.h"
 #include "input/PadMap.h"
@@ -879,11 +880,12 @@ void LogProbe(const Snapshot& now, const Snapshot& before) {
 }
 
 void ThreadMain() {
+    const exiting::ThreadScope scope("input");
     const bool hookRoutes = g_inject || g_probe;
     Snapshot second = Take(), tenSeconds = second;
     uint64_t secondAt = GetTickCount64(), tenAt = secondAt;
     int pass = 0;
-    while (g_running.load(std::memory_order_relaxed)) {
+    while (g_running.load(std::memory_order_relaxed) && !exiting::Leaving()) {
         if (hookRoutes) {
             TryHookXInput();
             TryHookSteam();

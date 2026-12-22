@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "roomscale/RoomScale.h"
 #include "xr/StereoPose.h"
@@ -86,6 +87,7 @@ void LogSecond(const Second& s) {
 }
 
 void Thread() {
+    const exiting::ThreadScope scope("room scale");
     if (GetFileAttributesW((ExeDir() + kRetiredFile).c_str()) != INVALID_FILE_ATTRIBUTES) {
         Log("room: %ls is no longer read: room scale is `roomscale on` in rubiconvr_cam_head.txt, its words "
             "`roomscale_<word>` there (docs/ROOM-SCALE.md 5)",
@@ -93,7 +95,7 @@ void Thread() {
     }
     uint32_t lastSeconds = 0;
     int quiet = 0;  // quarter seconds on without a camera call
-    for (;;) {
+    while (!exiting::Leaving()) {
         Sleep(250);
         const bool on = g_on.load(std::memory_order_acquire);
         const uint32_t seconds = g_second.Writes();

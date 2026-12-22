@@ -73,6 +73,7 @@ add_library(rubiconvr SHARED
     src/loader/AsiMain.cpp
     src/loader/Mod.rc
     src/common/Log.cpp
+    src/platform/CleanExit.cpp
     src/platform/StartupWatch.cpp
     src/render/FrameCopy.cpp
     src/render/PresentHook.cpp
@@ -108,6 +109,8 @@ target_compile_options(rubiconvr PRIVATE
 )
 
 target_link_libraries(rubiconvr PRIVATE version d3d12 dxgi)
+# In front of the C runtime's entry: at the process's end our static objects are not destroyed (src/loader/AsiMain.cpp).
+target_link_options(rubiconvr PRIVATE "/ENTRY:RubiconDllEntry")
 
 # --- OpenXR ---------------------------------------------------------------------------------
 # The OpenXR loader (Apache-2.0), built static into the mod: as Genkō's CMakeLists.txt at 088f0ed6b
@@ -185,6 +188,11 @@ rv_selftest(screen_math_selftest)
 rv_selftest(frame_ring_selftest)
 # M1: the hook guard, nothing hooked in the game's exe (src/render/HookTarget.h).
 rv_selftest(hook_target_selftest)
+# The mod's exit (docs/EXIT.md): the phases, the threads' register and the bounded wait (src/common/Exiting.h); how the
+# XR thread leaves a session (src/xr/XrExit.h); and the ExitProcess hook itself, in processes of its own.
+rv_selftest(exiting_selftest)
+rv_selftest(xr_exit_selftest)
+rv_selftest(exit_hook_selftest SAFETYHOOK SOURCES src/platform/CleanExit.cpp src/common/Log.cpp)
 # --- XR stereo -------------------------------------------------------------------------------
 # Native stereo's headset side: the eye math and reversed-Z off-axis projection (src/xr/StereoMath.h),
 # pairing eye images by frame id (src/xr/StereoKeying.h), the lock-free pose snapshot for the game's

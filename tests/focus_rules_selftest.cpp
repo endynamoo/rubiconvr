@@ -51,7 +51,7 @@ int main() {
     Check(Decide(true, 0, true, true) == Why::NotShowing, "no session: not acting");
     Check(Decide(true, 5, false, true) == Why::NoWindow, "no window yet: not acting");
     Check(Decide(true, 5, true, false) == Why::FullScreen, "exclusive full screen: not acting");
-    Check(WhyText(Why::Acting)[0] && WhyText(Why::FullScreen)[0], "every reason has words");
+    Check(WhyText(Why::Acting)[0] && WhyText(Why::FullScreen)[0] && WhyText(Why::Closing)[0] != '?', "every reason has words");
 
     // ---- Messages: the game losing the focus to another process is hidden while acting.
     Check(HideMessage(true, kWmActivateApp, 0, false), "WM_ACTIVATEAPP FALSE: hidden");

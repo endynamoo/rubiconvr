@@ -82,7 +82,7 @@ inline bool Showing(int xrState) { return xrState == kXrVisible || xrState == kX
 inline bool HoldMouse(bool acting, bool desktopFront, bool mouseAllowed) { return acting && (desktopFront || !mouseAllowed); }
 
 // Why the mod does or does not keep the game focused right now.
-enum class Why : int { Acting, SwitchOff, NotShowing, NoWindow, FullScreen };
+enum class Why : int { Acting, SwitchOff, NotShowing, NoWindow, FullScreen, Closing };
 
 // `haveWindow`: the game's window is known and subclassed. `windowed`: its swap chain was made
 // windowed (the launcher writes ScreenMode WINDOW). In exclusive full screen DXGI itself leaves full
@@ -102,6 +102,7 @@ inline const char* WhyText(Why w) {
         case Why::NotShowing: return "the headset session is not showing the game";
         case Why::NoWindow: return "the game's window is not known yet";
         case Why::FullScreen: return "the game's swap chain is exclusive full screen";
+        case Why::Closing: return "the game is closing";
     }
     return "?";
 }

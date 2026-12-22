@@ -62,6 +62,13 @@ inline bool AllowedFocusModule(const char* name) {
     return SameName(name, "user32.dll");
 }
 
+// The modules the EXIT hook may touch (platform/CleanExit.cpp, docs/EXIT.md): Windows' own kernel32.dll and
+// kernelbase.dll (ExitProcess). Never the game's exe, whatever this says.
+inline bool AllowedExitModule(const char* name) {
+    if (!name) return false;
+    return SameName(name, "kernel32.dll") || SameName(name, "kernelbase.dll");
+}
+
 // Whether two module names are the same, without case.
 inline bool SameModule(const char* name, const char* want) {
     if (!name || !want) return false;

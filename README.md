@@ -56,6 +56,13 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day two**
+- 🧪 **The headset runtime's crash when the game closes (untested in the headset; run against a stand-in runtime):**
+  our session was still alive when the game's process ended, and Virtual Desktop's runtime crashed destroying it.
+  The mod now stops first: from the window's close on nothing of the game's is written, held or replayed; at
+  ExitProcess (hooked in Windows' kernel32.dll) the session is ended and our threads leave, in 3 s at most. The
+  rarer crash in the game's own heap is not explained; one way we could have caused it is closed. The recordings
+  were silent because the game is muted in Windows' volume mixer; `record_run.ps1` now shows the recorder's warning
+  ([docs/EXIT.md](docs/EXIT.md)).
 - 🧪 **The head's true transform (untested in the headset):** the camera sat 6 m above the AC's head and on its
   vertical axis, because the bone was placed on a point 6 m over the model's origin and without the AC's
   rotation (the pose itself was read correctly). The head file's new `source` word puts it on the character's

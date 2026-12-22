@@ -35,7 +35,9 @@
 #include "body/Havok.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
+#include "platform/CleanExit.h"
 #include "xr/StereoPose.h"
 
 namespace rv::acplace {
@@ -860,10 +862,11 @@ void TruthLook(State& s) {
 }
 
 DWORD WINAPI Thread(void*) {
+    const exiting::ThreadScope scope("physics probe");
     State s;
     uint64_t lastSecond = 0, lastWorldTry = 0, lastCompact = 0;
     bool saidOff = false, wasOn = false;
-    for (;;) {
+    while (!exiting::Leaving()) {
         Sleep(kLookMs);
         // The switch: off, nothing of the game's is read and nothing published; on again, a fresh start.
         if (!g_on.load(std::memory_order_acquire)) {
@@ -895,7 +898,7 @@ DWORD WINAPI Thread(void*) {
                         "player read (rubiconvr_bridge_status.txt)");
                 saidOff = true;
             }
-            Sleep(5000);
+            cleanexit::Pause(5000);
             continue;
         }
         const uint64_t now = GetTickCount64();
@@ -971,6 +974,7 @@ DWORD WINAPI Thread(void*) {
         PublishChoice(s);
         if (second) LogSecond(s, chaseAllowed);
     }
+    return 0;
 }
 
 }  // namespace

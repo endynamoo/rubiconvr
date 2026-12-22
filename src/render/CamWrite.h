@@ -38,6 +38,9 @@ inline constexpr const wchar_t* kHeadFile = L"rubiconvr_cam_head.txt";
 // mode this installs it, for the frame timing).
 void Start(bool vrScreen);
 bool Enabled();
+// Once the mod is closing (common/Exiting.h): returns when no camera write is still under way (a write takes
+// microseconds; 20 ms at most). From the game's window procedure, before the game hears of the close.
+void Settle();
 
 // From the Present hook when the game's swap chain is made (its present queue).
 void OnSwapchain(ID3D12CommandQueue* queue);

@@ -32,6 +32,7 @@
 #include <safetyhook.hpp>
 
 #include "bridge/Bridge.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "probe/BurstClock.h"
 #include "probe/CameraScan.h"
@@ -1979,7 +1980,7 @@ void ViewConstSearch(uint32_t id) {
     bool timedOut = false;
     int64_t built = Qpc();
     for (const VcBuffer& b : buffers) {
-        if (Ms(Qpc() - t0) > kBudgetMs) {
+        if (Ms(Qpc() - t0) > kBudgetMs || exiting::Quiet()) {
             timedOut = true;
             break;
         }
@@ -2115,10 +2116,11 @@ void VcStart() {
 }
 
 DWORD WINAPI ProbeThread(void*) {
+    const exiting::ThreadScope scope("D3D12 probe");
     uint64_t lastFile = 0, lastCam = 0, lastSummary = GetTickCount64();
     bool deleteFailedLogged = false;
     bool vcPending = false;
-    for (;;) {
+    while (!exiting::Leaving()) {
         WaitForSingleObject(g_flushEvent, 50);
         if (g_busy.load(std::memory_order_acquire)) {
             Flush();
@@ -2154,6 +2156,7 @@ DWORD WINAPI ProbeThread(void*) {
             lastSummary = now;
         }
     }
+    return 0;
 }
 
 }  // namespace
