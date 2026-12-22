@@ -272,6 +272,9 @@ void TestPartsFeel() {
         StartFeel(SensedOf(after, Ammo{}), after, 1, 10.01, p);
         Check(SideOf(own) == Arm::Left && HeardAs(own) == Event::Seated && HeardAs(after) == Event::None && p[0].Busy(10.02),
               "the quick reload: one sound and one feel, and the parts that follow by themselves do not cut it off");
+        Flow other = after;
+        other.eventWeapon = Other(other.hand);
+        Check(HeardAs(other) == Event::PartShut, "... the other gun's part, shut by itself meanwhile, is heard");
         Flow alone = Said(Event::PartShut);
         alone.byHand = false;
         const Sensed s = SensedOf(alone, Ammo{});
