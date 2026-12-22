@@ -1283,3 +1283,15 @@ the copy, and let the mirrors bind the copies. No write into the game's memory, 
   2 ms of the scan.
 - *The verdict:* worth building only if case 3 above shows up. Otherwise it is a large, risky change (a wrong twin
   descriptor is a GPU fault) for about half a millisecond.
+
+### 8v. Run58: 8u confirmed; the guard's "game's camera" was left-over views (2026-12-22)
+
+**Run58** (8u merged; 41 seconds of play, 4347 frames): writes skipped 10 in all, in 4 frames (run57: hundreds a
+second), all ten through a descriptor written more than a frame ago: a table's left-over descriptors still reach a
+freed page now and then. The guard's "the game's" fell from 19 a second to 3.6, and those 149 frames were good ones
+too: not one had nothing to patch, and the matches per frame rise, not fall, with their share. The evidence, the
+corrected verdict and what the next run should read: [CAMERA-GUARD.md](CAMERA-GUARD.md).
+
+Also settled there: the left eye is not drawn again from the mirrors (D3D12 removes the device when a list is
+submitted while its last run is still on the GPU), and what would correct a frame of another camera without a second
+replay, if the next run shows that enough of them are real.

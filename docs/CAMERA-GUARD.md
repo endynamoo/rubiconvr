@@ -1,8 +1,73 @@
 # The camera guard
 
-2026-12-22. Status: built, self-tested, **not yet seen in the headset**.
+2026-12-22. Status: built and self-tested; run in the headset in runs 56 to 58, where most of what it withheld were
+**good frames** (next section). The corrected verdict is built and self-tested, **not yet seen in the headset**.
 
-## The problem
+## What runs 53 to 58 showed: the guard withheld good frames
+
+Runs 56 and 57 (moving, the wide scan): 11 and 19 frames a second "drawn with the game's camera", up to 33 in a
+second. Run58 (only what the lists bind, NATIVE-STEREO-RESEARCH 8u): 3.6 a second over the 41 seconds of play. The
+write was not losing a race that often. Three things made the verdict wrong:
+
+1. **"The game's value" was mostly ours.** The game writes its three slots as a chain, within about 0.1 ms: slot 3
+   from its chase camera, slot 1 as a copy of slot 3, slot 0 as a copy of slot 1. We overwrite each a microsecond
+   after it changes, so what it copies onward is OUR value. Run53's trace (`cam_trace_1.csv`, 1429 Presents): slot
+   3's value was the chase camera 871 times of 871 (27 m away in the median); slot 1's was bit for bit what we had
+   just put in slot 3 852 times; slot 0's what we had put in slot 1 1404 times. In 14 of 1427 slot 0 did get
+   something else: the only path by which the chase camera itself can reach the picture. In none of runs 55 to 58 did
+   a "game's" frame match slot 3 alone, the one slot whose value is always the game's.
+2. **The wide scan read the next frame's memory.** Pages of an earlier frame, already free, held older cameras (8u).
+   Without them the count fell from 19 a second to 3.6.
+3. **Only whole views were compared.** A frame holds 5 to 50 of those, and 145 to 320 matrices and positions in all.
+   Six left-over views outvoted five good ones.
+
+**Was the picture wrong in those frames? As far as the logs can say, no.** Run58's 149 "game's" frames (of 4347):
+
+- A frame drawn whole from a camera that is none of our last six has nothing for the right eye to patch. Frames with
+  nothing patched: 23, exactly the 23 "unknown" ones of the last second. Among the 149: none.
+- Had those frames held nothing of our cameras, the average number of matches per frame would drop in the seconds with
+  many of them. It rises: positions a frame by +5.1 +- 1.0 times their share (a drop would be -1), three-row views +4.3 +- 0.7,
+  camera worlds +1.7 +- 0.8. The verdict came up where MORE constants were bound, not where ours were missing.
+- 21 of 21 last-frame samples at speed have the camera positions at this frame's value.
+
+So the guard dropped good frames, and each one repeats the pair before it: at 85 m/s the world stands still for a
+frame and then jumps 1.4 m. That is a flicker of its own (how much of what the owner saw was this one, only a run
+with the corrected verdict can say).
+
+**Real ones exist, but few.** One sample of run56 (10:56:52) and one of run51 were wholly of the camera of the frame
+before (0 view-projections of this frame's, 32 of the other; 1.0 m behind): 2 in about 200 samples at speed, so about
+1 % of frames, 0.1 to 3.5 % with so few samples. The old verdict could call such a frame "ours" (it took any of our
+last cameras for this frame's). The new one names it.
+
+### What changed
+
+- A value the game writes that is bit for bit one of ours is its copy of ours, not the game's (`AddCandidate`).
+- Every camera value knows the frame it was written in: this frame's, ours of a newer or an older frame, the game's
+  own (`guard::WhenOf`; the three slots of one frame are one; within 2 cm and 0.05 degrees is the same place).
+- The verdict counts everything: matrices of every kind and positions. Only when another camera's whole views
+  outnumber this frame's is that camera counted in full too (`CountCamera`, on the worker, a few frames a second); an
+  ordinary frame pays nothing.
+- When only the wider look (8u's fallback) found a camera, there is no verdict: that memory may be another frame's.
+
+A frame withheld is now one whose constants are mostly another camera's. Nothing is redrawn.
+
+### Why no frame is redrawn
+
+Drawing the left eye again from the mirrored lists means submitting each mirror twice in one Present. D3D12 forbids
+it while the first run is on the GPU: "The runtime will drop the call and remove the device if the command queue
+fence indicates that a previous execution of any of the command lists has not yet completed"
+([ExecuteCommandLists](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists)).
+It would take a second mirror of every list in every frame (1.4 ms of the recording threads' time each), or the
+Present waiting for the GPU. If the next run shows more than about one real frame a second, the way without either is
+to correct the constants BEFORE the GPU draws them: when the game submits a frame's lists its constants are written,
+and the camera the image will be tagged with is known already (the record of two Presents back), so a frame of
+another camera can have its values moved to ours in place, with no second replay. Its cost is a look at each
+submission on the game's own thread, which is why it waits for the numbers.
+
+Writing into the rig or the chase camera (so that the game's own next value would equal ours) is dropped: the chase
+camera's value is hardly ever what is drawn, and the lock-on and the aim read the same rig.
+
+## The problem, as first seen
 
 The head camera overwrites the game's camera object (CSCamera's perspective cameras) from our watcher thread,
 right after the game writes its own value (`src/render/CamWrite.cpp`). The renderer reads that object on its
@@ -48,18 +113,17 @@ Not known from the logs: which of the three slots the renderer reads (see "Which
 Native stereo (`eyes`) already reads every frame's constants at Present to make the right eye
 (`src/nstereo/EyeScan.h`). The same pass now also answers: was this frame drawn with our camera?
 
-- **Ours:** the scan's exact matcher took view matrices for a camera we wrote (this frame's or one of the last
-  few), or a view sits within 5 mm and 0.1 degrees of one.
-- **The game's:** more view matrices sit at a value the GAME wrote into a camera slot (the watcher keeps each
-  value it saw: `CameraCandidates`, source 1 to 4, and the frame's own in the write log) than at ours. Or the
-  place is ours but the only main projections are the game's lens (its FOV as the watcher read it), none ours.
-- **Unknown:** neither (menus, loading, a paused scene, a scene's own camera). These go through as before.
+- **This frame's:** most of the camera matrices and positions in the constants are of the camera we wrote in the
+  frame the image is tagged with (exact, or a view within 5 mm and 0.1 degrees).
+- **An older / a newer one of ours:** most are of a camera we wrote in another frame.
+- **The game's:** most are of a value the game itself wrote (never its copies of ours). Or the place is ours but the
+  only main projections are the game's lens (its FOV as the watcher read it), none ours.
+- **Unknown:** none (menus, loading, a paused scene, a scene's own camera). These go through as before.
 
-Views are counted like for like (V in rows with the last row 0 0 0 1, the shape the scan finds by structure, some
-dozens a frame) and the larger count wins. The game's values are only compared, never patched: the right eye's
-plan is the same with and without them (self-tested).
+The other cameras are only compared, never patched: the right eye's plan is the same with and without them
+(self-tested, bit for bit).
 
-### 2. What is done with a frame of the game's camera
+### 2. What is done with a frame of another camera
 
 Its two eye images are never handed to the headset (`stereo::gameeyes::Withhold`, `GameEyeSource.cpp`
 `NewestPair`): the pair before it stays up and the runtime reprojects it for that frame. The flat screen's copy of
@@ -71,8 +135,8 @@ the right eye's image (and the flat copy) is queued on the GPU's queue behind th
 frame can be finished, so none can be picked, before the frame is marked.
 
 Never more than 3 in a row (`guard::kMostInARow`): a longer run is not a lost race but a state, and the frames go
-through again (counted), so the picture cannot freeze. And never more than an allowance over time (8 at once, one
-more every 15 frames: about 8 a second), so a verdict that is wrong every other frame cannot take the picture
+through again (counted), so the picture cannot freeze. And never more than an allowance over time (30 at once, one
+more every 3 frames: about 40 a second), so a verdict that is wrong every other frame cannot take the picture
 apart either.
 
 ### 3. The race itself, made shorter (`CamWrite.cpp`)
@@ -92,9 +156,9 @@ Not done, on purpose: the slots are already written one by one, each in the pass
 
 ## Which slot the renderer reads
 
-Not known. The new once-a-second line answers it live: bare camera positions in the constants are matched to
-1e-6, so when our three slots hold values centimetres apart (moving fast), the line says which slot's value the
-frame used; and for a frame of the game's camera, which slot's game value it was.
+Slot 0, mostly: bare camera positions in the constants are matched to 1e-6, so when our three slots hold values
+millimetres apart (moving fast), the once-a-second line says which slot's value the frame used. Run58, 11:09:05:
+slot 0 5790 times, slot 3 659 times, the rest slots that held the same value.
 
 ## Limits
 
@@ -109,17 +173,27 @@ frame used; and for a frame of the game's camera, which slot's game value it was
 `rubiconvr_native.txt` (next to the game, read every 250 ms): the guard is on by default.
 
 - `guard off`: every frame goes through; the verdicts are still counted.
-- `guard log`: each frame found drawn with the game's camera is logged, with its distance from ours.
+- `guard log`: each frame found drawn from another camera is logged, with its counts and its distance from ours; and
+  each frame the whole views alone would have misjudged.
 
 Read in `rubiconvr.log`:
 
 ```
-native: guard: N frames a second drawn with the game's camera were kept from the headset; frames by verdict: ours A, the game's B (...), unknown C, not scanned D; ...
+native: guard: N frames a second were kept from the headset; frames by the camera they were drawn from: this frame's A, an older one of ours B (one frame old ...), a newer one of ours C, the game's own D (...), unknown E, not scanned F; ...
+native: guard: good frames with some values of another camera in them ...; frames the whole views alone would have called another camera's, though ours by everything counted: X of Y counted; ...
 native: guard: which camera slot the renderer reads: bare camera positions matched our value of slot(s) ...
 cam: ... ours 0.00X ms after it (max ...)        <- the gap; 0.006 before this change
 cam: ... watcher N polls, CPU P% of a core
 ```
 
-Expected in play: `ours` close to the frame count, `the game's` about 0.1 a second or fewer, all of them kept.
-If `the game's` is 0 over minutes while a flash is still seen, the bad frame's camera is one the watcher never
-saw (look at `unknown`, and at `an UNMATCHED view pos` in `native: last frame:`).
+Expected in play at speed: `this frame's` close to the frame count; X about what `the game's` was in run58 (3 to 4 a
+second); B + C + D about one a second or fewer, all of them kept.
+
+- B + C + D above one a second: those frames are really drawn from another camera. The first line says which; correct
+  them at the submission (above). B: the renderer read before the game's write. C: the image is tagged a frame too old
+  (`lag`). D: the chase camera came down the chain.
+- X near 0 and B + C + D near 3: the evidence above was read wrongly, and the frames were bad after all.
+- Everything near 0 while a flicker is still seen: it is not the camera of whole frames. Look at `good frames with some
+  values of another camera`: `only through an older one` are left-over descriptors (harmless); many `through a
+  descriptor of this frame` mean something in the scene is really drawn from another frame's camera.
+- `unknown` in play: the camera is one the watcher never saw (`an UNMATCHED view pos` in `native: last frame:`).
