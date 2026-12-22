@@ -50,16 +50,21 @@ Lines, each beginning with `sounds: `:
 
 ## What the recordings say
 
-Runs 67 to 71, lined up on the moment the magazine ran empty (rifle 10020100). [audio]
+Rifle 10020100, times from the moment the game's reload begins (its count starts; it is 1.50 s long). Run 72 is the measure: our synthesized
+set was off in all of it, so what is heard is the game. It has one reload that was held and then let go, and one that ran free. [audio]
 
-- In all of them there are tones at about +0.05 and +0.37 s.
-- The six automatic reloads of runs 67 to 70 have a textured stretch from about +1.0 to +1.5 s, probably the reload's own clunks. [guess]
-- Run 71's held reloads have a burst that none of the six has. It could be timed in 7 of the 9 and comes 0.32 to 0.35 s after the game's own
-  reload began (a spread of 26 ms; from the last round it is 80 ms), and no event of our synthesized set is in the log there. So it is most
-  likely the game's, on the reload's own clock. [guess] Two things speak for care: our set was on in every one of these runs, and why the
-  automatic reloads do not have it is not explained (their logs do not say when the game's reload began).
-- At least one held reload (16:22:51.9) is quiet where the automatic ones have their stretch, so the hold may keep the later clunks from
-  coming. [guess]
-- Whether the game has a click of its own for a trigger on nothing: not looked at yet.
+| | the free reload | the held one |
+|---|---|---|
+| the first sound (the magazine out) | +0.31 s | +0.31 s: **heard while we hold** |
+| the later ones | from about +1.25 s, to +1.7 | not at +1.25; they begin at about +4.25 s, 0.4 s after it was let go with its count at 0.76 |
 
-Run 72 has a part without our set and without the hold, which tells the game's sounds from ours.
+- So the game's reload has at least these two groups of sounds, and the first is the burst run 71's held reloads have too (0.32 to 0.35 s, seven of
+  them).
+- The later group seems to wait for the reload's count: let go at 0.76, it comes when the count is near 1.2, as in the free one. That is what
+  letting the game's own reload make the sounds needs. **One reload only**, and there is other noise around it: to be seen again with the watch.
+- Loading by jumping the count to its end may therefore skip the later group. [guess]
+- The tones about 0.05 and 0.37 s after the last round in the older runs are not in run 72: they are most likely our own set's. [guess]
+- Whether the game has a click of its own for a trigger on nothing is **not known**: in run 72 the one pull was withheld from the game.
+
+An earlier version of this page compared run 71 with "automatic reloads" of runs 67 to 70. That was wrong: those runs had `sim` on, whose magazines are
+made up, so their last round was not the game's.
