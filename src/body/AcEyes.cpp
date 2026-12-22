@@ -25,6 +25,7 @@
 #include "body/BodyFind.h"
 #include "body/BodyPlace.h"
 #include "body/BodyTurn.h"
+#include "body/CamRig.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "common/Log.h"
@@ -723,6 +724,17 @@ DWORD WINAPI AnchorThread(void*) {
         ReleaseSRWLockShared(&g_boneLock);
         Snap s;
         s.tick = GetTickCount64();
+        // The AC's facing from its physics module's rotation (CamRig.h's chain; run33, 2026-12-22: within
+        // ~10 deg of its travel, steady 0.95, no fixed offset over 216 looks, same as Havok's body; the
+        // module's +Z points backwards, so forward = -Z). It wins over the turn search, whose run33 pick
+        // (an angle at +0x5D0) never moved: the owner's "45 degrees off". Only when the rig's character is
+        // the player (not a scene's). Unreadable: no body facing (the game camera's yaw, as before).
+        acplace::RigRead rig;
+        const auto& at = bridge::Table();
+        const bool rigOk = acplace::ReadRig(bridge::Mem(), at.Get(bridge::Addr::WorldChrMan),
+                                            at.Get(bridge::Addr::WorldChrManVtable), at.Get(bridge::Addr::PlayerInsVtable), 0,
+                                            &rig) == acplace::RigFail::None &&
+                           rig.chrIsPlayer && rig.place.hasRot;
         AcquireSRWLockShared(&g_lock);
         if (!g_layout.ok) {
             s.why = ReadFailText(ReadFail::NoLayout);
@@ -742,12 +754,13 @@ DWORD WINAPI AnchorThread(void*) {
                     s.anchor.fromPose = a.fromPose;
                     s.anchor.boneIndex = i;
                     strncpy_s(s.anchor.boneName, g_layout.skeleton.bones[i].c_str(), _TRUNCATE);
-                    if (g_layout.hasTurn) {  // the same order as ReadPlace: the turn search wins
-                        s.anchor.facingFrom = TurnText(g_layout.turn.kind);
-                        s.anchor.facingOff = g_layout.turn.off;
-                    } else if (g_layout.rot != RotKind::None) {
-                        s.anchor.facingFrom = RotText(g_layout.rot);
-                        s.anchor.facingOff = g_layout.rotOff;
+                    if (rigOk) {
+                        s.anchor.hasBodyFwd = true;
+                        s.anchor.bodyFwd = V3{-rig.place.fwd.x, 0, -rig.place.fwd.z};
+                        s.anchor.facingFrom = "the physics module's rotation, -Z";
+                        s.anchor.facingOff = acplace::rig::kPhysRot;
+                    } else {
+                        s.anchor.hasBodyFwd = false;  // never the turn search's pick (run33: a still angle)
                     }
                 } else {
                     s.why = ReadFailText(r);
