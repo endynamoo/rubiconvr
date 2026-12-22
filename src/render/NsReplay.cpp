@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "camwrite/StereoConfig.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "nstereo/CamGuard.h"
 #include "nstereo/EyeDiff.h"
@@ -36,6 +37,8 @@
 #include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
 #include "nstereo/BoundPlaces.h"
+#include "nstereo/SignalHold.h"
+#include "nstereo/StallWatch.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
 #include "render/ListMirror.h"
@@ -191,14 +194,16 @@ struct Held {
     ID3D12Fence* fence;
     UINT64 value;
 };
-std::mutex g_holdMutex;
-std::vector<Held> g_held;
-int64_t g_heldSince = 0;
+using HoldBusy = nstereo::SignalHold<Held>::Busy;
+nstereo::StallWatch g_stall;       // the game waits for one of them (run58: 100 ms at a time)
+nstereo::SignalHold<Held> g_held;  // never calls Direct3D with its lock held (SignalHold.h: run60's hang)
 
 // What the game does with each fence (never freed: the game makes few).
 struct FenceRec {
     std::atomic<bool> gpuWaited{false}, cpuWatched{false};  // ever (the log)
     std::atomic<uint64_t> lastWaitMs{0}, lastCpuMs{0};      // GetTickCount64 when last seen (the policy)
+    std::atomic<int> heldNow{0};                            // its signals held at this moment
+    std::atomic<uint32_t> lastPollThread{0};                // who read it last while one was held
     std::atomic<uint64_t> sigPresent{0}, sigOther{0}, waits{0}, polls{0}, events{0}, held{0}, passed{0}, unsafe{0};
     std::atomic<void*> waitQueue{nullptr}, signalQueue{nullptr};
     uint64_t logged[8] = {};  // the counters at the last log (the worker's)
@@ -226,19 +231,25 @@ nstereo::FenceUse UseOf(const FenceRec* r) {
                               r->lastCpuMs.load(std::memory_order_acquire));
 }
 
-// Issues every held signal, in order. g_holdMutex held. True when one of them is on a fence the CPU watches
-// (released before the replay: the frame is unsafe).
-bool FlushHeldLocked() {
+// Issues every held signal, in order; how many. `early`: before the frame's replay, so one on a fence the CPU
+// watches makes the frame unsafe (said before the signal goes, so the Present cannot miss it). The fences and queues
+// are the game's: each is referenced while held, so a teardown that frees one first leaves us a live object.
+size_t FlushHeld(HoldBusy busy, bool early) {
     PFN_Signal call = g_signal.load(std::memory_order_acquire);
-    if (!call) return false;
-    bool watched = false;
-    for (const Held& h : g_held) {
-        call(h.queue, h.fence, h.value);
-        watched |= UseOf(FenceOf(h.fence)).cpuWatched;
-    }
-    g_held.clear();
-    g_heldSince = 0;
-    return watched;
+    if (!call) return 0;
+    return g_held.Release(busy, [&](const std::vector<Held>& out) {
+        if (early) {
+            bool watched = false;
+            for (const Held& h : out) watched |= UseOf(FenceOf(h.fence)).cpuWatched;
+            if (watched) g_frameUnsafe.store(true, std::memory_order_release);
+        }
+        for (const Held& h : out) {
+            call(h.queue, h.fence, h.value);
+            FenceOf(h.fence)->heldNow.fetch_sub(1, std::memory_order_acq_rel);
+            h.fence->Release();
+            h.queue->Release();
+        }
+    });
 }
 
 // ---- Stats (per second) --------------------------------------------------------------------------------------
@@ -281,11 +292,17 @@ struct Stats {
         uint64_t kept = 0;                       // kept from the headset
         uint64_t passedOff = 0, passedRun = 0;   // let through: `guard off`; too many (in a row, or over time)
         uint64_t byLens = 0;                     // of the game's: our place, the game's lens
-        uint64_t mixed = 0, gameLensOnly = 0;    // ours with some of the game's views; unknown with only its lens
-        double distSum = 0, distMax = 0;         // the game's view from ours, metres
+        uint64_t gameLensOnly = 0;               // unknown with only the game's lens
+        uint64_t recounted = 0;                  // another camera's values counted (its whole views outnumbered ours)
+        uint64_t byViews = 0;                    // ... and the frame was ours all the same (until run58: withheld)
+        double distSum = 0, distMax = 0;         // a frame of another camera: how far that is from ours, metres
         uint64_t distCount = 0;
+        uint64_t back[3] = {};                   // frames of an older camera of ours: one frame old, two, more
+        // Good frames with some values of another camera in them: the views, by whose they are (guard::When), and how
+        // the lists reach them: through a descriptor written in this frame, or only through an older one (a table
+        // holds left-over descriptors its shaders do not read; their memory may be another frame's).
+        uint64_t mixed = 0, strays[nstereo::guard::kWhens] = {}, strayFresh = 0, strayOld = 0, strayByAddress = 0;
         uint64_t posBySlots[16] = {};            // bare positions matched, by our slots holding that value
-        uint64_t gameBySlots[16] = {};           // frames of the game's camera, by the slots that held that value
     } guard;
 };
 std::mutex g_statsMutex;
@@ -381,12 +398,16 @@ struct Job {
     uint32_t snapSeq = 0;
     size_t listsRun = 0, listsShadow = 0, listsSkipped = 0;
     int64_t madeQpc = 0;  // when the Present made it (the cost line's total)
-    // The camera guard: the frame this image was drawn from (the tag's: the key both eyes' images carry), the
-    // values the game wrote into its camera slots lately (and the slots each was seen in), each of `cams`' slots,
-    // and the two lenses as a projection's vertical scale (0: not known).
+    // The camera guard: the frame this image was drawn from (the tag's: the key both eyes' images carry); the
+    // camera values of other frames and the game's own (compared only: what each is, and how many frames before
+    // this one's it was written); what each of `cams` is, and its slots; and the two lenses as a projection's
+    // vertical scale (0: not known).
     uint64_t frame = 0;
     std::vector<nstereo::guard::Cam> gameCams;
-    std::vector<uint8_t> gameSlots;
+    std::vector<nstereo::EyeCamera> gameEyes;  // the same, whole (CountCamera)
+    std::vector<nstereo::guard::When> gameWhen;
+    std::vector<int> gameBack;
+    std::vector<nstereo::guard::When> camWhen;
     std::vector<uint8_t> slotMasks;
     float oursP11 = 0, gameP11 = 0;
 };
@@ -507,6 +528,15 @@ void ReadRegions(const std::vector<Range>& ranges, Scratch* s) {
     s->rangeOf.resize(kept);
 }
 
+// The camera guard's part of the scan's parameters: compared only, never patched.
+void GuardParams(const Job& job, nstereo::ScanParams* p) {
+    p->gameCams = job.gameCams.data();
+    p->gameCamCount = job.gameCams.size();
+    p->gameWhen = job.gameWhen.data();
+    p->camWhen = job.camWhen.size() == job.cams.size() ? job.camWhen.data() : nullptr;
+    p->slotMasks = job.slotMasks.size() == job.cams.size() ? job.slotMasks.data() : nullptr;
+}
+
 struct VerifyResult {
     bool ran = false, differs = false;
     int at = -1;
@@ -537,9 +567,7 @@ void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs
     p.vpFrom = g_vpFrom.load(std::memory_order_relaxed);
     p.vpMode = g_vpMode.load(std::memory_order_relaxed);
     p.dumpWanted = g_dumpWanted.load();
-    p.gameCams = job.gameCams.data();  // the camera guard: compared only, never patched
-    p.gameCamCount = job.gameCams.size();
-    p.slotMasks = job.slotMasks.size() == job.cams.size() ? job.slotMasks.data() : nullptr;
+    GuardParams(job, &p);
     const bool fast = !g_slowScan.load(std::memory_order_relaxed);
     const bool check = g_verifyFast.load(std::memory_order_relaxed) && (verifyCount++ % 16) == 0;
     size_t total = 0;
@@ -719,41 +747,70 @@ struct GuardNote {
     nstereo::guard::Result result;
     nstereo::guard::Evidence evidence;
     bool keep = false;       // kept from the headset
-    bool passedOff = false;  // the game's, let through: `guard off`
-    bool passedRun = false;  // the game's, let through: more than kMostInARow in a row, or the allowance used up
+    bool passedOff = false;  // another camera's, let through: `guard off`
+    bool passedRun = false;  // another camera's, let through: more than kMostInARow in a row, or the allowance used up
+    bool recounted = false;  // another camera's whole views outnumbered ours: all its values were counted
     int inARow = 0;
-    float dist = -1, angle = -1;  // the game's view found, from our camera (metres, degrees)
-    uint8_t gameSlots = 0;
+    float dist = -1, angle = -1;  // the other camera found, from ours (metres, degrees)
+    int back = 0;                 // frames before this one's it was written
 };
 
 // The frame's verdict from its plan (nstereo/CamGuard.h), and whether its images are kept from the headset.
-GuardNote JudgeFrame(const Job& job, const nstereo::ScanPlan& plan) {
+GuardNote JudgeFrame(const Job& job, const Scratch& s, const nstereo::ScanPlan& plan) {
     namespace guard = nstereo::guard;
     static guard::Run run;
+    static nstereo::ScanPlan count;  // CountCamera's work memory
     GuardNote n;
     n.judged = true;
-    const Diag& d = plan.diag;
-    n.evidence = nstereo::GuardEvidence(plan, job.oursP11, job.gameP11);
+    nstereo::ScanParams p;
+    GuardParams(job, &p);
+    n.evidence = nstereo::GuardEvidence(plan, job.oursP11, job.gameP11, &p);
+    const size_t best = nstereo::CountOther(p, job.gameEyes.data(), plan, s.regions.data(), s.regions.size(), &count,
+                                            &n.evidence, &n.recounted);
     n.result = guard::Judge(n.evidence);
-    const bool games = n.result.verdict == guard::Verdict::Games;
-    if (games && d.guardGameViews) {
-        n.dist = guard::Distance(d.gameViewPos, job.ours + 12);
-        n.angle = guard::AngleDeg(d.gameViewFwd, job.ours + 8);
+    // What the lists do not bind (the wider look, when nothing bound held a camera) may be the next frame's: no verdict.
+    if (s.fellBack && guard::Elsewhere(n.result.verdict)) n.result = guard::Result{};
+    const bool elsewhere = guard::Elsewhere(n.result.verdict);
+    if (elsewhere && n.result.why != guard::Why::GameLens) {
+        // Where that camera is: the one counted, or (all its values matched exactly, none left over) the newest such.
+        const guard::When when = n.result.verdict == guard::Verdict::Games   ? guard::When::Games
+                                 : n.result.verdict == guard::Verdict::Older ? guard::When::Older
+                                                                             : guard::When::Newer;
+        size_t at = best;
+        if (at >= job.gameWhen.size() || job.gameWhen[at] != when)
+            for (at = 0; at < job.gameWhen.size() && job.gameWhen[at] != when;) ++at;
+        if (at < job.gameWhen.size()) {
+            n.dist = guard::Distance(job.gameCams[at].pos, job.ours + 12);
+            n.angle = guard::AngleDeg(job.gameCams[at].fwd, job.ours + 8);
+            n.back = job.gameBack[at];
+        }
     }
-    // The game rebuilds its camera from ours, so a lost race at rest is a frame a millimetre off: nothing to see, let
-    // it through. On the move it is 0.3 to 5 m off (run56: 20 to 30 frames a second): the owner's "ping pong".
-    const bool same = games && d.guardGameViews && n.dist < 0.02f && n.angle < 0.05f;
-    const bool within = run.Withhold(same ? guard::Verdict::Ours : n.result.verdict);
+    const bool within = run.Withhold(n.result.verdict);
     n.inARow = run.inARow;
-    if (games) {
+    if (elsewhere) {
         if (!g_guardOn.load(std::memory_order_relaxed)) n.passedOff = true;
         else if (!within) n.passedRun = true;
         else n.keep = true;
-        if (d.guardGameViews) {
-            if (d.gameViewCam < job.gameSlots.size()) n.gameSlots = job.gameSlots[d.gameViewCam];
-        }
     }
     return n;
+}
+
+// How the lists of a good frame reach the views of another camera in it (the log's; once the queue has gone on).
+void NoteStrays(const Job& job, const Diag& d, Stats::Guard* out) {
+    const size_t others = std::min<size_t>(job.gameWhen.size(), Diag::kMostGameCams);
+    for (size_t i = 0; i < others; ++i) out->strays[static_cast<int>(job.gameWhen[i])] += d.viewsAt[i];
+    for (uint32_t i = 0; i < d.guardGameViews && i < Diag::kMostStrays; ++i) {
+        bool table = false, fresh = false;
+        for (const TableCbvRange& c : job.tableCbvs) {
+            if (d.strayVa[i] < c.va || d.strayVa[i] >= c.va + c.size) continue;
+            table = true;
+            if (c.age == 0) {
+                fresh = true;
+                break;
+            }
+        }
+        ++(fresh ? out->strayFresh : (table ? out->strayOld : out->strayByAddress));
+    }
 }
 
 void RunJob(const Job& job, HANDLE event) {
@@ -773,7 +830,8 @@ void RunJob(const Job& job, HANDLE event) {
     Diag diag;
     VerifyResult verify;
     const bool paused = GetTickCount64() < g_patchPausedUntil.load();
-    const bool wanted = !paused && g_noPatch.load(std::memory_order_relaxed) != ~0u;
+    // Not while the game closes: a job already queued then only signals its fences, so the GPU's queue moves on.
+    const bool wanted = !paused && !exiting::Quiet() && g_noPatch.load(std::memory_order_relaxed) != ~0u;
     // The scan runs NOW, while the GPU still draws the left eye from these constants: it only reads. What it
     // finds is written once the left eye's lists are done (waitA), so the queue waits for a few hundred small
     // writes, not for the scan (run44: 29 ms of scan with the queue held, 21 pairs a second).
@@ -783,7 +841,7 @@ void RunJob(const Job& job, HANDLE event) {
     // for the headset, before the frame is marked here.
     GuardNote guardNote;
     if (wanted) {
-        guardNote = JudgeFrame(job, plan);
+        guardNote = JudgeFrame(job, scratch, plan);
         if (guardNote.keep) {
             stereo::gameeyes::Withhold(job.frame);
             framecopy::Withhold(job.frame);
@@ -793,7 +851,7 @@ void RunJob(const Job& job, HANDLE event) {
         static bool stillSaid = false;
         const nstereo::guard::Evidence& ev = guardNote.evidence;
         bool held = false;
-        if (still.Frame(ev.oursViews || ev.gameViews || ev.oursOther, job.listsRun, &held) && !guardNote.keep)
+        if (still.Frame(ev.oursViews || ev.gameViews || ev.oursOther || ev.newer || ev.older, job.listsRun, &held) && !guardNote.keep)
             stereo::gameeyes::Withhold(job.frame);
         if (held) stereo::gameeyes::NoteSceneStill();
         if (held != stillSaid) {
@@ -864,6 +922,8 @@ void RunJob(const Job& job, HANDLE event) {
     }
     // The queue runs the right eye's lists now: the notes for the log.
     if (patchRan) NoteSkipped(job, plan.recs, skipped, scratch.readQpc, writeQpc);
+    Stats::Guard strays;
+    if (guardNote.judged && guardNote.result.mixed) NoteStrays(job, plan.diag, &strays);
     if (patchRan && !scratch.fellBack && !job.wide.empty() && ++lookCount % kLookEvery == 0) LookUnbound(job, job.waitC, &look);
     WaitFence(job.waitC, event, &waited2);  // the right eye's lists are done
     {
@@ -897,17 +957,19 @@ void RunJob(const Job& job, HANDLE event) {
             verify.at, verify.recsMain, g_slowScan.load() ? "without the prefilter" : "with the prefilter", verify.recsOther,
             g_slowScan.load() ? "with it" : "without it", nstereo::PatchKindName(static_cast<uint8_t>(verify.firstKind)),
             static_cast<unsigned long long>(verify.firstAt));
-    if (guardNote.judged && guardNote.result.verdict == nstereo::guard::Verdict::Games &&
+    if (guardNote.judged && (nstereo::guard::Elsewhere(guardNote.result.verdict) || guardNote.recounted) &&
         g_guardLog.load(std::memory_order_relaxed)) {
         const nstereo::guard::Evidence& e = guardNote.evidence;
-        Log("native: guard: frame %llu was drawn with the game's camera (%s): views at the game's camera %u, at ours "
-            "%u (other matrices and positions of ours %u); the game's view is %.3f m and %.2f deg from ours (-1: no "
-            "view of it); main projections with our lens %u, with the game's %u; %d in a row: %s",
-            static_cast<unsigned long long>(job.frame),
-            guardNote.result.why == nstereo::guard::Why::GameLens ? "our place, the game's lens" : "its views",
-            e.gameViews, e.oursViews, e.oursOther, guardNote.dist, guardNote.angle, e.oursLens, e.gameLens,
-            guardNote.inARow,
-            guardNote.keep ? "kept from the headset (the pair before it stays up)"
+        Log("native: guard: frame %llu was drawn with %s%s: values at this frame's camera %u (%u of them whole views), "
+            "at an older one of ours %u, at a newer one %u, at the game's own %u; the other camera is %d frames older, "
+            "%.3f m and %.2f deg from ours (-1: none); main projections with our lens %u, with the game's %u; %d in a "
+            "row: %s",
+            static_cast<unsigned long long>(job.frame), nstereo::guard::VerdictName(guardNote.result.verdict),
+            guardNote.result.why == nstereo::guard::Why::GameLens ? " (our place, the game's lens)" : "",
+            e.oursViews + e.oursOther, e.oursViews, e.older, e.newer, e.gameViews, guardNote.back, guardNote.dist,
+            guardNote.angle, e.oursLens, e.gameLens, guardNote.inARow,
+            !nstereo::guard::Elsewhere(guardNote.result.verdict) ? "shown (the whole views alone said another camera)"
+            : guardNote.keep ? "kept from the headset (the pair before it stays up)"
                            : (guardNote.passedOff ? "let through (guard off)"
                                                   : "let through (too many in a row, or over the allowance)"));
     }
@@ -924,11 +986,18 @@ void RunJob(const Job& job, HANDLE event) {
             if (guardNote.result.why == nstereo::guard::Why::GameLens) ++g.byLens;
             if (guardNote.result.mixed) ++g.mixed;
             if (guardNote.result.gameLensOnly) ++g.gameLensOnly;
+            if (guardNote.recounted) ++g.recounted;
+            if (guardNote.recounted && guardNote.result.verdict == nstereo::guard::Verdict::Ours) ++g.byViews;
+            if (guardNote.result.verdict == nstereo::guard::Verdict::Older)
+                ++g.back[guardNote.back <= 1 ? 0 : (guardNote.back == 2 ? 1 : 2)];
+            for (int i = 0; i < nstereo::guard::kWhens; ++i) g.strays[i] += strays.strays[i];
+            g.strayFresh += strays.strayFresh;
+            g.strayOld += strays.strayOld;
+            g.strayByAddress += strays.strayByAddress;
             if (guardNote.dist >= 0) {
                 g.distSum += guardNote.dist;
                 g.distMax = std::max(g.distMax, static_cast<double>(guardNote.dist));
                 ++g.distCount;
-                ++g.gameBySlots[guardNote.gameSlots & 15];
             }
             for (int i = 0; i < 16; ++i) g.posBySlots[i] += plan.diag.posBySlots[i];
         }
@@ -1029,7 +1098,7 @@ void Search() {
         const size_t bi = order[oi];
         const uint64_t limit = std::min<uint64_t>(sizes[bi], 64ull << 20);
         for (uint64_t off = 0; off < limit && hits < 8; off += 1u << 20) {
-            if (Ms(Qpc() - t0) > 1500) {
+            if (Ms(Qpc() - t0) > 1500 || exiting::Quiet()) {
                 outOfTime = true;
                 break;
             }
@@ -1185,7 +1254,7 @@ void Discover() {
     size_t found = 0, looked = 0;
     const int64_t t0 = Qpc();
     for (const Range& r : ranges) {
-        if (Ms(Qpc() - t0) > 200) break;
+        if (Ms(Qpc() - t0) > 200 || exiting::Quiet()) break;
         ++looked;
         uint8_t* cpu = nullptr;
         size_t avail = 0;
@@ -1229,15 +1298,20 @@ void LogSecond() {
         skips += (skips.empty() ? "" : ", ") + std::to_string(s.skips[i]) + " " +
                  nstereo::ReplaySkipName(static_cast<ReplaySkip>(i));
     }
+    static uint64_t stallsWas = 0, wrongWas = 0;
     Log("native: per second: %llu frames, replayed %llu (%llu with the right eye's constants); skipped: %s; %.1f lists "
-        "and %.1f restoring transitions a replay; game signals held %llu (released late %llu, by a queue's wait %llu; "
-        "%llu on queue-waited AND CPU-watched fences: unsafe)",
+        "and %.1f restoring transitions a replay; game signals held %llu (released late %llu, by a queue's wait %llu, "
+        "as the game waited for one %llu times, for nothing %llu times: quiet %.1f ms in good frames, limit %.1f; %llu on queue-waited AND CPU-watched fences: unsafe)",
         static_cast<unsigned long long>(s.frames), static_cast<unsigned long long>(s.ran),
         static_cast<unsigned long long>(s.eyes), skips.empty() ? "none" : skips.c_str(),
         s.ran ? static_cast<double>(s.lists) / static_cast<double>(s.ran) : 0.0,
         s.ran ? static_cast<double>(s.restores) / static_cast<double>(s.ran) : 0.0,
         static_cast<unsigned long long>(s.held), static_cast<unsigned long long>(s.heldFlushedLate),
-        static_cast<unsigned long long>(s.heldFlushedByWait), static_cast<unsigned long long>(s.notHoldable));
+        static_cast<unsigned long long>(s.heldFlushedByWait), static_cast<unsigned long long>(g_stall.Stalls() - stallsWas),
+        static_cast<unsigned long long>(g_stall.Wrong() - wrongWas), g_stall.LearnedMs(), g_stall.LimitMs(),
+        static_cast<unsigned long long>(s.notHoldable));
+    stallsWas = g_stall.Stalls();
+    wrongWas = g_stall.Wrong();
     {
         static listmirror::Stats last;
         const listmirror::Stats m = listmirror::GetStats();
@@ -1518,25 +1592,28 @@ void LogSecond() {
             }
             return t.empty() ? std::string("none") : t;
         };
-        const uint64_t games = g.verdict[static_cast<int>(guard::Verdict::Games)];
-        Log("native: guard: %llu frames a second drawn with the game's camera were kept from the headset; frames by "
-            "verdict: ours %llu, the game's %llu (%llu by its lens at our place), unknown %llu, not scanned %llu; the "
-            "game's let through: %llu (guard off), %llu (more than %d in a row, or over the allowance); ours with some "
-            "views of the game's %llu; unknown with only the game's lens %llu; the game's camera from ours %.2f m avg, "
-            "%.2f max; guard %s",
-            static_cast<unsigned long long>(g.kept),
-            static_cast<unsigned long long>(g.verdict[static_cast<int>(guard::Verdict::Ours)]),
-            static_cast<unsigned long long>(games), static_cast<unsigned long long>(g.byLens),
-            static_cast<unsigned long long>(g.verdict[static_cast<int>(guard::Verdict::Unknown)]),
-            static_cast<unsigned long long>(g.notScanned), static_cast<unsigned long long>(g.passedOff),
-            static_cast<unsigned long long>(g.passedRun), guard::kMostInARow, static_cast<unsigned long long>(g.mixed),
-            static_cast<unsigned long long>(g.gameLensOnly),
+        auto v = [&](guard::Verdict x) { return static_cast<unsigned long long>(g.verdict[static_cast<int>(x)]); };
+        auto u = [](uint64_t x) { return static_cast<unsigned long long>(x); };
+        Log("native: guard: %llu frames a second were kept from the headset; frames by the camera they were drawn from: "
+            "this frame's %llu, an older one of ours %llu (one frame old %llu, two %llu, more %llu), a newer one of ours "
+            "%llu, the game's own %llu (%llu by its lens at our place), unknown %llu, not scanned %llu; let through "
+            "though of another camera: %llu (guard off), %llu (more than %d in a row, or over the allowance); that camera "
+            "from this frame's %.2f m avg, %.2f max; guard %s",
+            u(g.kept), v(guard::Verdict::Ours), v(guard::Verdict::Older), u(g.back[0]), u(g.back[1]), u(g.back[2]),
+            v(guard::Verdict::Newer), v(guard::Verdict::Games), u(g.byLens), v(guard::Verdict::Unknown), u(g.notScanned),
+            u(g.passedOff), u(g.passedRun), guard::kMostInARow,
             g.distCount ? g.distSum / static_cast<double>(g.distCount) : 0.0, g.distMax,
             g_guardOn.load(std::memory_order_relaxed) ? "on" : "OFF (rubiconvr_native.txt: guard off)");
-        Log("native: guard: which camera slot the renderer reads: bare camera positions matched our value of slot(s) "
-            "%s; frames of the game's camera matched its value of slot(s) %s (slots written with the same value "
-            "count together)",
-            slots(g.posBySlots).c_str(), slots(g.gameBySlots).c_str());
+        Log("native: guard: good frames with some values of another camera in them %llu (whole views at an older one of "
+            "ours %llu, a newer one %llu, the game's own %llu; bound through a descriptor of this frame %llu, only through "
+            "an older one %llu, by address %llu); frames the whole views alone would have called another camera's, though "
+            "ours by everything counted: %llu of %llu counted; unknown with only the game's lens %llu",
+            u(g.mixed), u(g.strays[static_cast<int>(guard::When::Older)]), u(g.strays[static_cast<int>(guard::When::Newer)]),
+            u(g.strays[static_cast<int>(guard::When::Games)]), u(g.strayFresh), u(g.strayOld), u(g.strayByAddress),
+            u(g.byViews), u(g.recounted), u(g.gameLensOnly));
+        Log("native: guard: which camera slot the renderer reads: bare camera positions matched our value of slot(s) %s "
+            "(slots written with the same value count together)",
+            slots(g.posBySlots).c_str());
     }
 }
 
@@ -1587,7 +1664,8 @@ void ReadSwitch(bool first) {
     g_guardOn.store(!there || p.config.guard, std::memory_order_release);
     g_guardLog.store(there && p.config.guardLog, std::memory_order_release);
     if (eyes)
-        Log("native: guard %s: a frame whose constants show the game's own camera (not the one we wrote) is %s%s",
+        Log("native: guard %s: a frame drawn from another camera than the one it is shown with (the game's own, or ours of "
+            "another frame) is %s%s",
             p.config.guard ? "on" : "OFF", p.config.guard ? "kept from the headset" : "counted only",
             p.config.guardLog ? "; each one is logged (guard log)" : "");
     if (there && (p.config.slowScan || p.config.verifyFast))
@@ -1685,17 +1763,41 @@ void CheckDevice() {
     LogFlush();
 }
 
+// The game waited for a held signal: which fence it read, from which thread (the first few, then one a second).
+void LogStall(size_t n, double quiet, double limit) {
+    static uint64_t last = 0, count = 0;
+    const uint64_t now = GetTickCount64();
+    if (!n || (++count > 12 && now - last < 1000)) return;
+    last = now;
+    void* fence = nullptr;
+    uint32_t thread = 0;
+    uint64_t newest = 0;
+    AcquireSRWLockShared(&g_fenceLock);
+    for (const auto& [f, r] : g_fences) {
+        const uint64_t t = r->lastCpuMs.load(std::memory_order_relaxed);
+        if (!r->lastPollThread.load(std::memory_order_relaxed) || t < newest) continue;
+        newest = t;
+        fence = f;
+        thread = r->lastPollThread.load(std::memory_order_relaxed);
+    }
+    ReleaseSRWLockShared(&g_fenceLock);
+    Log("native: the game waits for a held signal (%llu so far): quiet for %.1f ms (limit %.1f, good frames %.1f), thread %u reads "
+        "fence %p: %zu released early", static_cast<unsigned long long>(count), quiet, limit, g_stall.LearnedMs(), thread, fence, n);
+}
+
 DWORD WINAPI Worker(void*) {
+    const exiting::ThreadScope scope("native stereo");
+    g_stall.SetRate(g_qpcPerMs);
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     // Twice a frame the GPU's queue waits for this thread to wake (the writes, then putting them back).
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0, lastFences = GetTickCount64();
-    for (;;) {
+    while (!exiting::Leaving() || g_jobsQueued.load(std::memory_order_acquire) > 0) {
         Job job;
         bool have = false;
         {
             std::unique_lock lock(g_jobMutex);
-            g_jobCv.wait_for(lock, std::chrono::milliseconds(5), [] { return !g_jobs.empty(); });
+            g_jobCv.wait_for(lock, std::chrono::milliseconds(g_held.Since() ? 1 : 5), [] { return !g_jobs.empty(); });
             if (!g_jobs.empty()) {
                 job = std::move(g_jobs.front());
                 g_jobs.pop_front();
@@ -1706,14 +1808,16 @@ DWORD WINAPI Worker(void*) {
             RunJob(job, event);
             g_jobsQueued.fetch_sub(1, std::memory_order_acq_rel);
         }
-        {
-            std::lock_guard lock(g_holdMutex);
-            if (!g_held.empty() && Ms(Qpc() - g_heldSince) > kHoldMostMs) {
-                const size_t n = g_held.size();
-                if (FlushHeldLocked()) g_frameUnsafe.store(true, std::memory_order_release);
-                std::lock_guard s(g_statsMutex);
-                g_stats.heldFlushedLate += n;
-            }
+        if (g_held.Since() && g_stall.Stalled(Qpc())) {
+            const double quiet = g_stall.QuietMs(Qpc()), limit = g_stall.LimitMs();
+            const size_t n = FlushHeld(HoldBusy::Leave, true);
+            if (n) g_stall.Released(Qpc());
+            LogStall(n, quiet, limit);
+        }
+        if (const int64_t since = g_held.Since(); since && (Ms(Qpc() - since) > kHoldMostMs || exiting::Quiet())) {
+            const size_t n = FlushHeld(HoldBusy::Leave, true);
+            std::lock_guard s(g_statsMutex);
+            g_stats.heldFlushedLate += n;
         }
         const uint64_t now = GetTickCount64();
         if (now - lastFile >= 250) {
@@ -1724,7 +1828,8 @@ DWORD WINAPI Worker(void*) {
         // next frame's job, and with it the GPU's queue, for as long: a hitch every 2 s whenever a frame took over
         // 5 ms.)
         static std::atomic<bool> discovering{false};
-        if (g_eyesOn.load(std::memory_order_relaxed) && now - lastDiscover >= 2000 && !discovering.exchange(true)) {
+        if (g_eyesOn.load(std::memory_order_relaxed) && !exiting::Quiet() && now - lastDiscover >= 2000 &&
+            !discovering.exchange(true)) {
             lastDiscover = now;
             HANDLE t = CreateThread(
                 nullptr, 0,
@@ -1741,7 +1846,7 @@ DWORD WINAPI Worker(void*) {
         // The search runs on a thread of its own: the patch worker must never keep the queue waiting.
         static uint64_t lastSearch = 0;
         static std::atomic<bool> searching{false};
-        if (g_eyesOn.load(std::memory_order_relaxed) && now - lastSearch >= 5000 && !searching.load() &&
+        if (g_eyesOn.load(std::memory_order_relaxed) && !exiting::Quiet() && now - lastSearch >= 5000 && !searching.load() &&
             g_searchWanted.exchange(false)) {
             lastSearch = now;
             searching.store(true);
@@ -1767,6 +1872,7 @@ DWORD WINAPI Worker(void*) {
             lastFences = now;
         }
     }
+    return 0;
 }
 
 // ---- `snap`: one frame's left and right images to PNG files (the bisect kit) -----------------------------------
@@ -2056,8 +2162,10 @@ void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists) {
                                                                         : 3;
         g_queueLists[slot].fetch_add(n, std::memory_order_relaxed);
     }
-    if (!g_replayOn.load(std::memory_order_relaxed) || !lists || queue != PresentQueue() || presenthook::InPresent())
+    if (!g_replayOn.load(std::memory_order_relaxed) || !lists || queue != PresentQueue() || presenthook::InPresent() ||
+        exiting::Quiet())
         return;
+    g_stall.Work(Qpc());
     std::lock_guard lock(g_frameMutex);
     for (UINT i = 0; i < n; ++i) {
         if (!lists[i]) continue;
@@ -2099,29 +2207,33 @@ bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value) {
         case nstereo::FencePolicy::Hold:
             break;
     }
-    std::lock_guard lock(g_holdMutex);
-    if (g_held.empty()) g_heldSince = Qpc();
-    g_held.push_back({queue, fence, value});
+    if (exiting::Quiet()) {  // the game is closing: nothing is held, and what was goes first (the values only grow)
+        FlushHeld(HoldBusy::Wait, true);
+        return false;
+    }
+    queue->AddRef();
+    fence->AddRef();
+    const int64_t now = Qpc();
+    r->heldNow.fetch_add(1, std::memory_order_acq_rel);
+    g_held.Keep({queue, fence, value}, now);
+    g_stall.Work(now);
     r->held.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard s(g_statsMutex);
     ++g_stats.held;
     return true;
 }
 
-void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence) {
+void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence, bool inSubmit) {
     if (!Armed() || !fence || fence == g_fence.Get()) return;
     FenceRec* r = FenceOf(fence);
     r->waits.fetch_add(1, std::memory_order_relaxed);
     r->waitQueue.store(queue, std::memory_order_relaxed);
     if (!r->gpuWaited.load(std::memory_order_relaxed)) r->gpuWaited.store(true, std::memory_order_release);
     r->lastWaitMs.store(GetTickCount64(), std::memory_order_release);
-    std::lock_guard lock(g_holdMutex);
-    // A queue is about to wait on this fence: what is held on it goes now (never a wait on a held signal).
-    bool any = false;
-    for (const Held& h : g_held) any |= h.fence == fence;
-    if (any) {
-        const size_t n = g_held.size();
-        if (FlushHeldLocked()) g_frameUnsafe.store(true, std::memory_order_release);
+    // A queue is about to wait on this fence: what is held on it goes now (never a wait on a held signal, and one the
+    // worker is issuing goes first). From inside a submit, Direct3D holds its queue's lock: a few ms at most.
+    if (g_held.Has([&](const Held& h) { return h.fence == fence; })) {
+        const size_t n = FlushHeld(inSubmit ? HoldBusy::WaitBriefly : HoldBusy::Wait, true);
         std::lock_guard s(g_statsMutex);
         g_stats.heldFlushedByWait += n;
     }
@@ -2139,6 +2251,10 @@ void OnFencePoll(ID3D12Fence* fence, bool event) {
     const uint64_t now = GetTickCount64();
     if (r->lastCpuMs.load(std::memory_order_relaxed) != now) r->lastCpuMs.store(now, std::memory_order_release);
     (event ? r->events : r->polls).fetch_add(1, std::memory_order_relaxed);
+    if (r->heldNow.load(std::memory_order_acquire) > 0) {
+        r->lastPollThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+        g_stall.Poll(Qpc());
+    }
 }
 
 void OnReset(void* list) {
@@ -2280,7 +2396,7 @@ uint64_t GuardFrame() { return g_guardFrameNow; }
 bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     g_guardFrameNow = 0;
     if (!Armed()) return false;
-    const bool replay = g_replayOn.load(std::memory_order_acquire);
+    const bool replay = g_replayOn.load(std::memory_order_acquire) && !exiting::Quiet();
     const bool eyes = g_eyesOn.load(std::memory_order_acquire);
     // Close the frame.
     std::vector<void*> lists;  // the frame's mirrors, in submission order
@@ -2303,6 +2419,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     }
     const bool unsafe = g_frameUnsafe.exchange(false, std::memory_order_acq_rel);
     const int64_t nowQpc = Qpc();
+    g_stall.Work(nowQpc);
+    g_stall.Frame();
     const double frameMs = g_lastPresentQpc ? Ms(nowQpc - g_lastPresentQpc) : 0.0;
     g_lastPresentQpc = nowQpc;
     const ReplaySkip safety = g_safety.Judge(frameMs, unsafe, eyes ? 150.0 : nstereo::kLoadingFrameMs);
@@ -2330,8 +2448,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     bool queued = false;
     auto finish = [&] {
         if (!queued) listmirror::Drop(lists.data(), lists.size());
-        std::lock_guard lock(g_holdMutex);
-        FlushHeldLocked();  // the game's held signals go after the replay
+        FlushHeld(HoldBusy::Wait, false);  // the game's held signals go after the replay
     };
     ReplaySkip skip = ReplaySkip::None;
     if (!replay) skip = ReplaySkip::Off;
@@ -2508,6 +2625,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         // first, distinct (render/CamWrite.h CameraCandidates; run18: the AC test's constants matched none of ours).
         camwrite::CameraCandidate cands[camwrite::kCandidates];
         const size_t nc = camwrite::CameraCandidates(cands, camwrite::kCandidates);
+        std::vector<size_t> camFrom;  // each of job.cams' candidate
         for (size_t i = 0; i < nc && job.cams.size() < 6; ++i) {
             // The game's own slots only while they matched in the last 2 s (run20/21: never): fewer cameras,
             // a faster patch (run21: 12 cameras, 8-12 ms a frame).
@@ -2525,24 +2643,22 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             job.cams.push_back(nstereo::MakeEyeCamera(cands[i].world));
             job.sources.push_back(cands[i].source);
             job.slotMasks.push_back(cands[i].source == 0 ? cands[i].slots : uint8_t{0});
+            camFrom.push_back(i);
         }
-        // The camera guard: the values the game itself wrote into its camera slots lately, this frame's own first
-        // (the tag's), then the newest (the image may be a frame older or newer than the tag says). Compared
-        // with the views that match none of ours; never patched.
-        auto addGame = [&](const float* world, uint8_t slots) {
-            const nstereo::guard::Cam c = nstereo::guard::CamOfWorld(world);
-            for (size_t k = 0; k < job.gameCams.size(); ++k) {
-                if (std::memcmp(&job.gameCams[k], &c, sizeof(c)) != 0) continue;
-                job.gameSlots[k] |= slots;
-                return;
-            }
-            if (job.gameCams.size() >= 8) return;
-            job.gameCams.push_back(c);
-            job.gameSlots.push_back(slots);
+        // The camera guard: every camera value lately written that is not this frame's: ours of other frames, and the
+        // game's own (never its copies of ours: render/CamWrite.cpp AddCandidate). Compared only, never patched.
+        const nstereo::guard::Cam leftCam = nstereo::guard::CamOfWorld(left.world);
+        auto whenOf = [&](const camwrite::CameraCandidate& c) {
+            return nstereo::guard::WhenOf(nstereo::guard::CamOfWorld(c.world), c.source == 0, c.frame, leftCam, left.recordOf);
         };
-        if (left.haveGame) addGame(left.gameWorld, 0);
-        for (size_t i = 0; i < nc; ++i)
-            if (cands[i].source != 0) addGame(cands[i].world, cands[i].slots);
+        for (size_t i = 0; i < nc && job.gameCams.size() < nstereo::ScanDiag::kMostGameCams; ++i) {
+            const nstereo::guard::When when = whenOf(cands[i]);
+            if (when == nstereo::guard::When::This) continue;
+            job.gameCams.push_back(nstereo::guard::CamOfWorld(cands[i].world));
+            job.gameEyes.push_back(nstereo::MakeEyeCamera(cands[i].world));
+            job.gameWhen.push_back(when);
+            job.gameBack.push_back(static_cast<int>(static_cast<int64_t>(left.recordOf) - static_cast<int64_t>(cands[i].frame)));
+        }
         job.frame = left.frame;
         g_guardFrameNow = left.frame;
         job.oursP11 = left.view.fov.angleUp > 0.01f && left.view.fov.angleUp < 1.55f ? 1.0f / std::tan(left.view.fov.angleUp) : 0.0f;
@@ -2556,6 +2672,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             job.sources.push_back(0);
             job.slotMasks.push_back(0);
         }
+        for (const size_t i : camFrom) job.camWhen.push_back(whenOf(cands[i]));
+        job.camWhen.resize(job.cams.size(), nstereo::guard::When::This);  // the one added is the frame's own
         job.wide = std::move(cbvs);
         for (Range& r : job.wide) r.kinds |= nstereo::kFromCbv;
         for (Range r : Learned()) {

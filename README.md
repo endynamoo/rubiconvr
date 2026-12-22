@@ -18,7 +18,7 @@ first headset session; in the headset it plays on the big M1 screen, 2560 x 1440
 
 ### Seen in the headset
 
-The tests below were watched in the headset on day one. Each GIF is the flat game window, recorded on the
+The tests below were watched in the headset on day zero. Each GIF is the flat game window, recorded on the
 PC; in the headset this is the floating screen. The pilot name is blurred.
 
 <p align="center">
@@ -55,13 +55,43 @@ view is still being fixed, so only the left is shown. The flat game window, reco
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
-**2026-12-22, day two**
+**2026-12-22, day one**
+- Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
+- 🧪 **No more tenth-of-a-second freezes in heavy scenes (untested in the headset):** the game sometimes waits for a
+  signal the mod keeps back for the right eye, and only a 100 ms limit let it go; two of those also switched the headset
+  to the flat screen for a moment. The wait is now noticed within a few milliseconds
+  ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8w) (#?).
+- 🧪 **Locked on an enemy: the view stays in your AC, and you walk where you look (untested in the headset):** with a
+  target the game keeps the enemy's place where the mod read the AC's, so the camera stood at the enemy while your AC
+  walked away; it now always follows the AC's body. Pushing the left stick goes where you look, whatever the mech
+  faces. Under Target Assist the mech stays on the enemy, the right stick turns your view without breaking the lock,
+  and a flick of it still reaches the game. In the pause menu nothing is pushed any more, and the view is where you
+  left it when you resume ([docs/LOCK-ON.md](docs/LOCK-ON.md)) (#?).
+- 🧪 **The camera guard no longer throws away good frames (untested in the headset):** it held back frames "drawn with
+  the game's camera", but nearly all of them were ours: the game copies our camera from slot to slot, and a few
+  left-over views outvoted the 145 other values of a frame. Each one held back made the world stand still for a frame.
+  It now knows which frame every camera value belongs to, counts everything, and names what it finds: this frame's
+  camera, ours of an older or newer frame, or the game's own ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)) (#?).
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right
   eye's command lists bind (each table's size from its root signature), and the log counts what the game changes
   under them: both counts in `native: cost:` should read 0; `unbound` in `rubiconvr_native.txt` brings the old way
   back to compare ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8u) (#?).
+- 🧪 **The VR UI no longer freezes the picture (untested in the headset):** with `rubiconvr_vr_ui.txt` on, the game's
+  picture stood still while the game ran on, because the scene's own image gets the same clear as the HUD's at the
+  title and was taken for it. The HUD's image is now found by what it does over many frames, the scene's
+  final write is never redirected, and if the scene still stops reaching the screen the split switches itself off
+  and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
+  ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
+**2026-12-22, day two**
+- 🧪 **The headset runtime's crash when the game closes (untested in the headset; run against a stand-in runtime):**
+  our session was still alive when the game's process ended, and Virtual Desktop's runtime crashed destroying it.
+  The mod now stops first: from the window's close on nothing of the game's is written, held or replayed; at
+  ExitProcess (hooked in Windows' kernel32.dll) the session is ended and our threads leave, in 3 s at most. The
+  rarer crash in the game's own heap is not explained; one way we could have caused it is closed. The recordings
+  were silent because the game is muted in Windows' volume mixer; `record_run.ps1` now shows the recorder's warning
+  ([docs/EXIT.md](docs/EXIT.md)).
 - 🧪 **The head's true transform (untested in the headset):** the camera sat 6 m above the AC's head and on its
   vertical axis, because the bone was placed on a point 6 m over the model's origin and without the AC's
   rotation (the pose itself was read correctly). The head file's new `source` word puts it on the character's
@@ -150,7 +180,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 
-**2026-12-21, day one**
+**2026-12-21, day zero**
 - 🧪 **The VR UI in native stereo:** the HUD comes off both eyes' pictures, not just the left: the mod now
   takes the HUD out inside the same drawing it copies for the right eye, so both eyes get the scene alone and
   the HUD is drawn once, on its own flat quad. Only while the eyes show the game; menus and the garage keep

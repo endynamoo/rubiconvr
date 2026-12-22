@@ -91,11 +91,15 @@ using PFN_SetRts = void(STDMETHODCALLTYPE*)(L*, UINT, const D3D12_CPU_DESCRIPTOR
                                             const D3D12_CPU_DESCRIPTOR_HANDLE*);
 using PFN_ClearRtv = void(STDMETHODCALLTYPE*)(L*, D3D12_CPU_DESCRIPTOR_HANDLE, const FLOAT[4], UINT,
                                               const D3D12_RECT*);
+using PFN_Draw = void(STDMETHODCALLTYPE*)(L*, UINT, UINT, UINT, UINT);
+using PFN_DrawIndexed = void(STDMETHODCALLTYPE*)(L*, UINT, UINT, UINT, INT, UINT);
 
 Hook<PFN_CreateDevice> g_hCreateDevice;
 Hook<PFN_CreateRtv> g_hCreateRtv;
 Hook<PFN_SetRts> g_hSetRts;
 Hook<PFN_ClearRtv> g_hClearRtv;
+Hook<PFN_Draw> g_hDraw;
+Hook<PFN_DrawIndexed> g_hDrawIndexed;
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_deviceHooked{false};
 std::atomic<bool> g_viaMirror{false};
@@ -110,7 +114,7 @@ void STDMETHODCALLTYPE HkCreateRtv(ID3D12Device* self, ID3D12Resource* res, cons
 void STDMETHODCALLTYPE HkSetRts(L* self, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* rts, BOOL single,
                                 const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) {
     D3D12_CPU_DESCRIPTOR_HANDLE ours{};
-    if (uisplit::RedirectTargets(n, rts, dsv, &ours)) {
+    if (uisplit::RedirectTargets(self, n, rts, single != FALSE, dsv, &ours)) {
         Orig(g_hSetRts)(self, 1, &ours, single, dsv);
         return;
     }
@@ -123,19 +127,35 @@ void STDMETHODCALLTYPE HkClearRtv(L* self, D3D12_CPU_DESCRIPTOR_HANDLE h, const 
     uisplit::OnClearRtv(self, h, color, rects);
 }
 
+void STDMETHODCALLTYPE HkDraw(L* self, UINT vertices, UINT instances, UINT firstVertex, UINT firstInstance) {
+    uisplit::OnDraw(self);
+    Orig(g_hDraw)(self, vertices, instances, firstVertex, firstInstance);
+}
+
+void STDMETHODCALLTYPE HkDrawIndexed(L* self, UINT indices, UINT instances, UINT firstIndex, INT baseVertex,
+                                     UINT firstInstance) {
+    uisplit::OnDraw(self);
+    Orig(g_hDrawIndexed)(self, indices, instances, firstIndex, baseVertex, firstInstance);
+}
+
 // ---- Native stereo: the same entry points from the list mirror's detours (render/ListMirror.h SetTargetHooks) ----
 // The mirror's file speaks D3D12's C interface and keeps D3D12 types out of its header: the descriptors come as
 // integers and the list as the game's ID3D12GraphicsCommandList*. The mirror calls these before it records the bind
 // (and after the clear), so the game's list and its mirror get the same targets.
 
-bool MirrorRedirect(unsigned n, uint64_t rtv0, uint64_t dsv, uint64_t* out) {
-    const D3D12_CPU_DESCRIPTOR_HANDLE rt{static_cast<SIZE_T>(rtv0)};
+bool MirrorRedirect(void* gameList, unsigned n, const uint64_t* rtvs, bool range, uint64_t dsv, uint64_t* out) {
+    static_assert(sizeof(D3D12_CPU_DESCRIPTOR_HANDLE) == sizeof(uint64_t), "a descriptor handle is one integer");
     const D3D12_CPU_DESCRIPTOR_HANDLE ds{static_cast<SIZE_T>(dsv)};
     D3D12_CPU_DESCRIPTOR_HANDLE ours{};
-    if (!uisplit::RedirectTargets(n, rtv0 ? &rt : nullptr, dsv ? &ds : nullptr, &ours) || !ours.ptr) return false;
+    if (!uisplit::RedirectTargets(gameList, n, reinterpret_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(rtvs), range,
+                                  dsv ? &ds : nullptr, &ours) ||
+        !ours.ptr)
+        return false;
     *out = static_cast<uint64_t>(ours.ptr);
     return true;
 }
+
+void MirrorDrawn(void* gameList) { uisplit::OnDraw(gameList); }
 
 void MirrorCleared(void* gameList, uint64_t rtv, const float* color, unsigned rects) {
     uisplit::OnClearRtv(static_cast<ID3D12GraphicsCommandList*>(gameList), {static_cast<SIZE_T>(rtv)}, color, rects);
@@ -166,6 +186,11 @@ void InstallDeviceHooks(ID3D12Device* device, const char* when) {
     Install(g_hSetRts, lvt[s.listOMSetRenderTargets], reinterpret_cast<void*>(&HkSetRts), "List::OMSetRenderTargets");
     Install(g_hClearRtv, lvt[s.listClearRenderTargetView], reinterpret_cast<void*>(&HkClearRtv),
             "List::ClearRenderTargetView");
+    // Which candidate is drawn into (ui/UiJudge.h): the scene's image at the title is cleared as the UI's is, and
+    // nothing draws into it.
+    Install(g_hDraw, lvt[s.listDrawInstanced], reinterpret_cast<void*>(&HkDraw), "List::DrawInstanced");
+    Install(g_hDrawIndexed, lvt[s.listDrawIndexedInstanced], reinterpret_cast<void*>(&HkDrawIndexed),
+            "List::DrawIndexedInstanced");
     list->Close();
     list->Release();
     alloc->Release();
@@ -191,7 +216,7 @@ void Start() {
     if (g_plan.viaMirror) {
         // Native stereo: the mirror's detours are the outermost on the two list methods; ours would sit over them
         // and the mirror would record the game's own target. The descriptors come from the probe's detour.
-        listmirror::SetTargetHooks(&MirrorRedirect, &MirrorCleared);
+        listmirror::SetTargetHooks(&MirrorRedirect, &MirrorCleared, &MirrorDrawn);
         g_viaMirror.store(true);
         g_started.store(true);
         Log("ui: native stereo is on: the UI split runs inside the list mirror's OMSetRenderTargets and "

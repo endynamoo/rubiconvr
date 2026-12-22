@@ -73,6 +73,7 @@ add_library(rubiconvr SHARED
     src/loader/AsiMain.cpp
     src/loader/Mod.rc
     src/common/Log.cpp
+    src/platform/CleanExit.cpp
     src/platform/StartupWatch.cpp
     src/render/FrameCopy.cpp
     src/render/PresentHook.cpp
@@ -108,6 +109,8 @@ target_compile_options(rubiconvr PRIVATE
 )
 
 target_link_libraries(rubiconvr PRIVATE version d3d12 dxgi)
+# In front of the C runtime's entry: at the process's end our static objects are not destroyed (src/loader/AsiMain.cpp).
+target_link_options(rubiconvr PRIVATE "/ENTRY:RubiconDllEntry")
 
 # --- OpenXR ---------------------------------------------------------------------------------
 # The OpenXR loader (Apache-2.0), built static into the mod: as Genkō's CMakeLists.txt at 088f0ed6b
@@ -185,6 +188,11 @@ rv_selftest(screen_math_selftest)
 rv_selftest(frame_ring_selftest)
 # M1: the hook guard, nothing hooked in the game's exe (src/render/HookTarget.h).
 rv_selftest(hook_target_selftest)
+# The mod's exit (docs/EXIT.md): the phases, the threads' register and the bounded wait (src/common/Exiting.h); how the
+# XR thread leaves a session (src/xr/XrExit.h); and the ExitProcess hook itself, in processes of its own.
+rv_selftest(exiting_selftest)
+rv_selftest(xr_exit_selftest)
+rv_selftest(exit_hook_selftest SAFETYHOOK SOURCES src/platform/CleanExit.cpp src/common/Log.cpp)
 # --- XR stereo -------------------------------------------------------------------------------
 # Native stereo's headset side: the eye math and reversed-Z off-axis projection (src/xr/StereoMath.h),
 # pairing eye images by frame id (src/xr/StereoKeying.h), the lock-free pose snapshot for the game's
@@ -296,6 +304,10 @@ rv_selftest(ns_scan_selftest)
 # The camera guard (src/nstereo/CamGuard.h, docs/CAMERA-GUARD.md): was the frame drawn with our camera or the
 # game's own; the verdict from the scan's counts, the tolerances, the lens.
 rv_selftest(cam_guard_selftest)
+# The game's held fence signals (src/nstereo/SignalHold.h): in order, and no lock held across Direct3D (run60's hang).
+rv_selftest(signal_hold_selftest)
+# The game waiting on the CPU for a held signal (src/nstereo/StallWatch.h): told in a few ms, learned from good frames.
+rv_selftest(stall_watch_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 # --- AC eyes ---------------------------------------------------------------------------------
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found
@@ -335,6 +347,10 @@ rv_selftest(face_look_selftest)
 # the head with the right stick, through the input hooks, behind rubiconvr_body_lock.txt. Pure parts: the
 # switch file and the controller (body/BodyLock.h), the stick handed to the hooks (input/TurnInject.h).
 rv_selftest(body_lock_selftest)
+# Lock-on (docs/LOCK-ON.md): the AC's place while PlayerIns +0x5F0 is the target's point, who turns the mech, the
+# pause, the view and the sticks under Target Assist. Pure parts: body/LockOn.h, body/BodyLock.h's lock state, and the
+# left stick in the player's frame (input/StickFrame.h).
+rv_selftest(lock_on_selftest)
 rv_selftest(field_scan_selftest)
 # M3, the VRIK body, first build (docs/VRIK-V1-BUILD.md): the AC's arms follow the controllers by writing the
 # arm's bones into the AC's own pose, behind rubiconvr_vrik.txt (probe | test raise | arms on), with the counts
@@ -424,16 +440,20 @@ rv_selftest(room_camera_selftest)
 # docs/VR-UI.md: the game's HUD off the eye images and onto ONE flat quad of its own. The UI split
 # (ui/UiSplit.cpp: the UI target's binds redirected into a texture of ours, copied out at Present; hooks
 # in D3D12Core.dll only, ui/UiHooks.cpp) and the headset's UI layer (xr/XrUi.cpp). Armed only by
-# rubiconvr_vr_ui.txt next to the game. Pure parts: the pass classifier and the switch's words
-# (ui/UiPass.h), the quad's size and the colour maths (ui/UiMath.h); the converter's shader (ui/UiConvert.cpp)
-# on the GPU.
+# rubiconvr_vr_ui.txt next to the game. Pure parts: the UI clear and the switch's words (ui/UiPass.h), which
+# target is the UI's (ui/UiJudge.h), the safety net (ui/SceneWatch.h), the quad's size and the colour maths
+# (ui/UiMath.h); the converter's shader (ui/UiConvert.cpp) on the GPU.
 target_sources(rubiconvr PRIVATE
     src/ui/UiSplit.cpp
     src/ui/UiHooks.cpp
     src/ui/UiConvert.cpp
+    src/ui/UiLook.cpp
     src/xr/XrUi.cpp
 )
 rv_selftest(ui_pass_selftest)
+# Which render target is the UI's (ui/UiJudge.h), on recorded frames, and the safety net (ui/SceneWatch.h).
+rv_selftest(ui_judge_selftest)
+rv_selftest(scene_watch_selftest)
 rv_selftest(ui_math_selftest)
 # The curved HUD's cylinder (ui/HudCurve.h) and its switch words.
 rv_selftest(hud_curve_selftest)

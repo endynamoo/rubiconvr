@@ -15,6 +15,8 @@
 #include <cstring>
 #include <mutex>
 
+#include "common/Exiting.h"
+
 namespace rv::bridge {
 
 // ---- The exe's image: its sections, from its PE headers ------------------------------------------
@@ -174,7 +176,8 @@ enum class WriteVerdict : uint8_t {
     Executable,         // any executable page, in any module
     ImageCode,          // the exe's code sections
     ImageReadOnly,      // the exe's .rdata, .pdata, headers ...
-    ImageDataNotOptedIn // the exe's writable data, not opted in for this address
+    ImageDataNotOptedIn,// the exe's writable data, not opted in for this address
+    Closing             // the game is closing (common/Exiting.h): its objects are being freed
 };
 
 inline const char* VerdictText(WriteVerdict v) {
@@ -187,6 +190,7 @@ inline const char* VerdictText(WriteVerdict v) {
         case WriteVerdict::ImageCode: return "the exe's code";
         case WriteVerdict::ImageReadOnly: return "the exe's read-only data";
         case WriteVerdict::ImageDataNotOptedIn: return "the exe's data, not opted in";
+        case WriteVerdict::Closing: return "the game is closing";
     }
     return "?";
 }
@@ -255,8 +259,10 @@ public:
         return true;
     }
 
+    // Neither reads nor writes once the game is closing: a feature that cannot find its objects stands still, and
+    // one that found them before writes nothing into what may be freed by now.
     bool ReadBytes(uintptr_t a, void* dst, size_t n) {
-        if (!space_ || !a || !n || a + n < a) return false;
+        if (!space_ || !a || !n || a + n < a || exiting::Quiet()) return false;
         Region r;
         if (!RegionFor(a, n, &r) || !r.readable) {
             reads_failed_.fetch_add(1, std::memory_order_relaxed);
@@ -275,6 +281,7 @@ public:
     }
 
     WriteVerdict CheckWrite(uintptr_t a, size_t n) {
+        if (exiting::Quiet()) return WriteVerdict::Closing;
         const WriteVerdict img = ImageVerdict(image_, a, n, OptedIn(a, n));
         if (img != WriteVerdict::Ok) return img;
         if (!space_) return WriteVerdict::NotMapped;

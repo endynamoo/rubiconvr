@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
@@ -39,6 +40,7 @@
 #include "ui/UiSplit.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
+#include "xr/XrExit.h"
 #include "xr/XrStereo.h"
 #include "xr/XrInput.h"
 #include "xr/XrUi.h"
@@ -175,7 +177,7 @@ bool WaitXr(uint64_t value, DWORD ms) {
 bool WaitForGame() {
     const uint64_t start = GetTickCount64();
     bool said = false;
-    while (g_running.load(std::memory_order_relaxed)) {
+    while (g_running.load(std::memory_order_relaxed) && !exiting::Leaving()) {
         if (presenthook::Queue() && presenthook::Device()) return true;
         if (!said && GetTickCount64() - start > 30000) {
             said = true;
@@ -699,6 +701,7 @@ bool PumpEvents(bool& running) {
             g_sessionState.store(s, std::memory_order_relaxed);
             switch (changed->state) {
                 case XR_SESSION_STATE_READY: {
+                    if (exiting::Leaving()) break;  // the game is closing: not begun again
                     XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
                     begin.primaryViewConfigurationType = g_viewConfig;
                     if (Check(xrBeginSession(g_session, &begin), "xrBeginSession")) {
@@ -786,8 +789,27 @@ void UpdateScreenPanel(XrTime displayTime) {
     }
 }
 
+// A headset frame with nothing in it: the frame loop goes on until the runtime lets the session end.
+void EmptyFrame() {
+    SetStage(ring::Stage::WaitFrame);
+    XrFrameState frameState{XR_TYPE_FRAME_STATE};
+    XrFrameWaitInfo waitInfo{XR_TYPE_FRAME_WAIT_INFO};
+    XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
+    if (XR_SUCCEEDED(xrWaitFrame(g_session, &waitInfo, &frameState)) && XR_SUCCEEDED(xrBeginFrame(g_session, &beginInfo))) {
+        SetStage(ring::Stage::EndFrame);
+        XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
+        endInfo.displayTime = frameState.predictedDisplayTime;
+        endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        xrEndFrame(g_session, &endInfo);
+    } else {
+        Sleep(5);
+    }
+    SetStage(ring::Stage::Idle);
+}
+
 // One session, from its start to its end. Returns when it ends or the mod stops.
 void RunSession() {
+    xrexit::Plan leave;  // how a running session is left when the game closes (xr/XrExit.h)
     bool running = false;
     bool firstShown = false;
     double loggedHz = 0.0;
@@ -804,6 +826,19 @@ void RunSession() {
     while (g_running.load(std::memory_order_relaxed)) {
         SetStage(ring::Stage::Events);
         if (!PumpEvents(running)) break;
+        const xrexit::Step step = leave.Next(exiting::Leaving(), running, GetTickCount64());
+        if (step == xrexit::Step::Destroy) break;
+        if (step == xrexit::Step::Request) {
+            framecopy::SetWanted(false);
+            pace::HeadsetStopped();
+            Log("xr: the game is closing: the headset's session is asked to end");
+            if (!Check(xrRequestExitSession(g_session), "xrRequestExitSession")) leave.Refused();
+            continue;
+        }
+        if (step == xrexit::Step::Empty) {
+            EmptyFrame();
+            continue;
+        }
         if (!running) {
             SetStage(ring::Stage::Idle);
             pace::HeadsetStopped();  // the game is not held while no headset frames come
@@ -939,9 +974,12 @@ void RunSession() {
 }
 
 void ThreadMain() {
+    // The game's exit waits for this one longest (platform/CleanExit.cpp): a session still alive when the process
+    // ends is destroyed by the headset runtime's own DLL exit, after its library is gone: the crash at every close.
+    const exiting::ThreadScope scope("xr", exiting::Kind::Headset);
     g_fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     uint32_t attempt = 0;
-    while (g_running.load(std::memory_order_relaxed)) {
+    while (g_running.load(std::memory_order_relaxed) && !exiting::Leaving()) {
         if (TryCreateSession()) {
             attempt = 0;
             RunSession();
@@ -954,16 +992,18 @@ void ThreadMain() {
             }
         }
         DestroySession();
-        for (int i = 0; i < 50 && g_running.load(std::memory_order_relaxed); ++i) Sleep(100);
+        for (int i = 0; i < 50 && g_running.load(std::memory_order_relaxed) && !exiting::Leaving(); ++i) Sleep(100);
     }
+    if (exiting::Leaving()) Log("xr: the headset's session and instance are gone: the XR thread ends");
 }
 
 // A stage of the XR loop that runs too long is logged once, and its end (the owner's earlier AC6
 // project: "no present for 3172 ms - stuck in stage 'xrEndFrame'" before a crash). Read only.
 void WatchdogMain() {
+    const exiting::ThreadScope scope("xr watchdog");
     int reported = -1;
     uint64_t reportedSince = 0;
-    while (g_running.load(std::memory_order_relaxed)) {
+    while (g_running.load(std::memory_order_relaxed) && !exiting::Leaving()) {
         Sleep(250);
         const auto stage = static_cast<ring::Stage>(g_stage.load(std::memory_order_acquire));
         const uint64_t since = g_stageSince.load(std::memory_order_relaxed);

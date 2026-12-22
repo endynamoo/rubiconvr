@@ -8,7 +8,11 @@ lazily** (the owner, 2026-12-16: the parts on curved quads were retired); **menu
 Tags: **[probe]** the native-stereo probe's log `D:/RubiconVR-recordings/run6/rubiconvr_ns_probe.log` (a session of
 the title, the garage and a mission; 6 bursts of 3 frames); **[Genkō]** Genkō's docs at `origin/test/beta` (`VR-UI-SINGLE-QUAD.md`,
 `VR-UI-WINDOW.md`, `FLOATING-UI.md`, `UI-AUDIT.md`, `HUD-PERIPHERAL-CUES.md`, `GAME-MENU.md`); **[test]** a self-test;
-**[guess]** not checked yet.
+**[guess]** not checked yet; **[live]** the per-second lines and recordings of runs 53 to 55 (2026-12-22,
+`D:/RubiconVR-recordings/run53` to `run55`).
+
+**2026-12-22: the split froze the picture in runs 53 to 55.** It took the scene's own image for the UI's. What
+happened, the new rule and the safety net: sections 1b, 2b and 2c. The new rule is untested in the headset.
 
 ## 0. The short answer
 
@@ -18,7 +22,8 @@ the title, the garage and a mission; 6 bursts of 3 frames); **[Genkō]** Genkō'
   Genkō's game drew its UI straight onto the scene, which is why Genkō needed "after minus before" and heuristics.
 - **The split is a redirect** (option a): every bind of that UI target goes to a texture of ours; the game's own UI
   target stays cleared, so its composite is the scene alone (the eye images are UI-free), and the UI is in our
-  texture, exact. At Present our texture is copied for the headset, which draws it onto **one flat quad layer**
+  texture, exact. **Which target is the UI's is decided by evidence over many frames** (section 2b): three targets
+  get the very same clear. At Present our texture is copied for the headset, which draws it onto **one flat quad layer**
   above the eyes: 60 deg wide, 1.4 m away, its image at the eyes' own pixel density, with the panels' lazy follow.
 - Off by default: `rubiconvr_vr_ui.txt` next to the game (`watch`: find and log only; `on`: split).
 
@@ -37,8 +42,8 @@ The end of a frame with the scene (run6 burst 3, frame 0) [probe]:
 | Back buffer | `rt=[RGBA8 2560x1440] ds=- draws=1 tab=5 bar=1` | to the swap chain |
 
 The title (burst 1) is the same with no scene: one extra (0, 0, 0, 1) clear with the depth cleared too, then the
-UI's lists, the composite and the back buffer. Every other burst has exactly one such RGBA8 clear a frame, and 18
-to 33 RGBA8 + D32S8 passes from the UI thread per 3 frames [probe].
+UI's lists, the composite and the back buffer. (An earlier version of this page said every other burst has exactly
+one such clear a frame. Wrong: with a scene the G-buffer's second target gets it too, section 1b.)
 
 **Why U is its own target, not S:** the clear comes after S is drawn; if U were S, the clear would wipe the scene.
 And the clear's alpha of 1 with black means "nothing drawn, the scene shows through": U's alpha is the scene's
@@ -48,13 +53,51 @@ says otherwise]. The probe does not record ids or blend states, so `watch` confi
 
 **How a pass is recognised** (`src/ui/UiPass.h`, ui_pass_selftest on the lines above) [test]:
 - **The UI clear:** a full clear (no rectangles) of an RGBA8-family target at the output size to exactly
-  (0, 0, 0, 1). The bloom's (0, 0, 0, 1) clears are RGBA16F 1280x720; the mask's clear is (1, 1, 1, 1).
-- **The UI target** is learned by its resource (sticky, at most 4: the game may double-buffer it).
-- **A UI pass**, live: one render target and it is a learned UI target (by resource, so lists recorded on several
-  threads in any order classify the same). From the probe's log (no ids): after the frame's last UI clear, one
+  (0, 0, 0, 1). It only makes a target a **candidate**. The bloom's (0, 0, 0, 1) clears are RGBA16F 1280x720; the
+  mask's clear is (1, 1, 1, 1).
+- **The UI target**, live: the one candidate the evidence of the last frames points to (`src/ui/UiJudge.h`,
+  section 2b), by resource, so lists recorded on several threads in any order classify the same.
+- **A UI pass**, live: one render target, the UI target, with a depth-stencil bound. From the probe's log (no ids): after the frame's last UI clear, one
   target of its format and size with a depth-stencil and draws, until the first output-size pass with no depth.
 - Not used: the viewport (every full-size pass has the full viewport), the blend state (not recorded), draw order
-  alone (the UI lists are recorded on another thread than the clear).
+  alone (the UI lists are recorded on another thread than the clear), "camera constants" (the UI's own constant
+  buffers hold matrices too, and the tone map's draw binds none).
+
+## 1b. Every full-size RGBA8 target of a frame (2026-12-22)
+
+From the bursts of runs 6, 10, 13 and 18 (about 18 frames) [probe] and the per-second lines of runs 53 to 55
+[live]. In queue order; the letters are used in `tests/ui_judge_selftest.cpp`, which holds the rows verbatim. The log
+has no resource ids: that rows with one letter are one resource is read from their order and purpose.
+
+A frame in play (run6 burst 4, frame 1; the garage is the same with a few passes more or less):
+
+| | Target | Clear | Bound | Draws | Recorded by | Read by |
+|---|---|---|---|---|---|---|
+| **X** | the G-buffer's second target | **(0, 0, 0, 1), every frame with a scene** | one of 5 targets, D32S8 | the scene (5 to 7 passes) | the workers (4 to 7 threads) | the lighting |
+| **S**, at rest | the scene's final image | none in play | alone, D32S8: what every scene list has bound before its own targets | **0** (some compute) | about 12 workers | - |
+| **M** | a mask | (1, 1, 1, 1) | alone, D32S8 | 2, then 1 | a worker | the lighting |
+| **D** | a full-screen pass (11 tables) | none | alone, **no depth** | 1 | a worker | the post-processing |
+| **S**, written | the tone map (`p54`, 1 table, no constant buffer) | none | alone, **no depth** | **1** | a worker | the composite |
+| **U** | **the UI target** | **(0, 0, 0, 1), once** | alone, D32S8, always | 1 to 9 passes, up to some 130 draws, with constant buffers | the clear: the main render thread; the draws: the UI's recorder, one thread | the composite |
+| **C** | the composite (3 tables: S, U) | none | alone, no depth | 1 | the main render thread | the last pass |
+| **B** | the back buffer | none | alone, no depth | 1 | the main render thread | the display |
+
+- **A menu over a stopped game** (run6 burst 2; the pause menu in runs 53 to 55): only U (clear, 6 passes), C and B.
+- **The title** (burst 1): **S is cleared to (0, 0, 0, 1)** with the depth, with nothing drawn into it (there is no
+  scene, so the composite reads black), then U as always (4 passes), C and B.
+- One more full-screen draw now and then is 3840x2160 with no depth (a picture being scaled): not the output's size.
+
+So **three** targets get the UI's clear: U always, X with a scene, S without one. What separates U from the other
+two, in every recorded frame:
+
+| | U | S | X |
+|---|---|---|---|
+| Bound with no depth-stencil | never | once a frame in play (the tone map) | never |
+| Bound with other targets | never | never | always |
+| Cleared to (0, 0, 0, 1) | once in every frame, scene or not | only without a scene | only with one |
+| Drawn into with a depth-stencil | every frame | never | (with others) |
+| Recording threads | 2 (3 in the frame where the recorder moves) | about 12 | 4 to 7 |
+| Binds a frame [live] | 21 in the pause menu; about as many in play (only the sum with S is known: 104) | about 80 | 5 to 7 |
 
 ## 2. The split
 
@@ -66,16 +109,87 @@ says otherwise]. The probe does not record ids or blend states, so `watch` confi
 
 **The redirect, step by step** (`src/ui/UiSplit.cpp`; hooks `src/ui/UiHooks.cpp`):
 1. `Device::CreateRenderTargetView`: which resource (and view format, size) each RTV descriptor names.
-2. `List::ClearRenderTargetView` (after the game's own): a UI clear learns the target and makes our texture
-   (`RENDER_TARGET`, kept there); while splitting, the same clear is issued on our texture, through the list.
-3. `List::OMSetRenderTargets` (before the game's): one target that is a learned UI target -> our texture's RTV.
-   The game's depth-stencil stays bound (its masks work as before).
+2. `List::ClearRenderTargetView` (after the game's own): a UI clear is evidence (section 2b); of the UI target
+   itself it makes our texture (`RENDER_TARGET`, kept there), and while splitting the same clear is issued on our
+   texture, through the list.
+3. `List::OMSetRenderTargets` (before the game's): every bind is evidence. One target, with a depth-stencil, that is
+   the UI target -> our texture's RTV. The game's depth-stencil stays bound (its masks work as before). The draws
+   (`DrawInstanced`, `DrawIndexedInstanced`, `ExecuteIndirect`) are only counted.
 4. Present (before the game's): our texture is copied into a free slot of a 4-slot ring on the present queue (the
    queue the UI lists ran on), with `render/FrameRing.h`'s rules (the game never waits; the XR thread takes the
    newest). The game's U is never touched, so its composite gives the scene alone: the monitor and the eyes have
    no HUD while the split runs.
 5. The split runs only while the headset draws the UI layer (refreshed every headset frame, lapses after 0.5 s):
    with the headset off or paused the monitor gets its HUD back. It starts and stops between frames.
+
+## 2b. Which target is the UI's: the rule (`src/ui/UiJudge.h`, ui_judge_selftest)
+
+A UI clear makes a target a candidate (at most 8 are kept). Every clear, bind and draw of a candidate is counted in
+windows of 10 Presents (lists are recorded ahead and on many threads, so no rule needs an order, and a frame's
+overlap is one part in ten).
+
+| | Rule | Limit | Seen: U | S, X |
+|---|---|---|---|---|
+| For | the UI's clear, once a frame | 7 to 13 a window | 10 | S 0 in play, X 10 |
+| For | drawn into, alone, with a depth-stencil | 5 or more a window | 150 at the title, about 1300 in play | 0 |
+| **Against** | bound as one of several targets | 1 is enough | 0 | X about 60 |
+| **Against** | bound with no depth-stencil | 1 is enough | 0 | S 10 |
+| **Against** | cleared to another colour | 1 is enough | 0 | - |
+| Against | cleared more often | over 15 a window | 10 | - |
+| Against | many recording threads | over 5 in a window | 2 or 3 | S about 12 |
+| Against | bound very often | over 64 a frame | about 21 | S about 80 |
+
+- **Learned** after 30 frames of "for" with nothing against, and only while exactly **one** candidate is so. Two:
+  neither is taken.
+- **Let go** at once, inside the very call that shows something against it; it must then be clean for 600 frames.
+  Also let go after 20 frames without its clear.
+- **When unsure, nothing is redirected:** the HUD stays in the game's image, as without the mod.
+
+**Why it cannot take a scene target.** Two locks, each enough alone:
+1. *A bind with no depth-stencil, or with several targets, is never redirected*, whatever was learned: `Bind` says no
+   before it looks at what is known. The game writes S with no depth and X with four others, so the scene's writes
+   cannot reach our texture, not even in the first frame of a wrong guess.
+2. *S and X cannot be learned.* X is refused at its first bind. S at the title has the clear but no draws, so it is
+   never clean; in play its first tone map refuses it.
+
+The self-test plays the recorded frames through it: the title, then play, as in run 55 (S is never redirected in 600
+frames), and every way the scene's five targets could share memory with each other (3125 ways: no scene bind
+redirected, U known in all). What is left: a frame of AC6 that nobody recorded, in which U itself is written with no
+depth. Then the HUD goes back into the game's image, and the log says why.
+
+## 2c. The failure of runs 53 to 55, and the safety net
+
+**What was redirected** [live]. The old rule learned a target for good from ONE UI clear. The log's per-second
+lines, divided by the presents:
+
+| | UI clears a frame | binds of the learned targets a frame | of these with no depth-stencil |
+|---|---|---|---|
+| Title (2 learned in the same millisecond) | 2.00 (S, U) | 15 to 16 | 0.00 |
+| Garage, play | 2.00 (X, U) | about 104 | **1.00** |
+| Pause menu | 1.00 (U) | 21 | 0.00 |
+
+The composite and the back buffer are written with no depth in the title and the pause menu too, and count 0.00
+there, so neither was learned. The one bind with no depth that comes only with a scene is the tone map's, `p54`: the
+write of S. It went to our texture. S kept the picture from before the split, the composite went on reading S, and
+the back buffer showed the same picture while the game ran (run55.mp4, 0 to 8 s: nothing changes but the recording's
+own key frames, about one a second, and their refinement). The other 83 binds are the scene lists' resting binds. That S is what the title
+taught it is inferred (those logs have no ids); the new `watch` lines name each target.
+
+**The safety net** (`src/ui/SceneWatch.h`, `src/ui/UiLook.cpp`, scene_watch_selftest). While the split runs, every
+eighth Present reads nine small patches of the back buffer (64 x 4 each) back from the GPU, without waiting. The
+split goes off **for the session** when the patches stay the same while the game draws its scene (binds of three
+targets or more with a depth) and the camera the mod wrote moves:
+
+| | The same | For | The camera |
+|---|---|---|---|
+| Exact | to the last bit | 1.5 s (6 s if all one colour) | turned 2 deg or moved 0.25 |
+| Tolerant (a dither or grain over a frozen picture) | each patch's mean within 0.5 of 255, with 8 of contrast between the patches | 4 s | turned 10 deg or moved 2 |
+
+The log then says `ui: *** THE SPLIT IS OFF FOR THIS SESSION: the game's scene stopped reaching the back buffer.
+***` and the figures. From the next frame nothing is redirected, and the HUD is in the game's image again. Run 55
+as recorded trips it after 1.53 s. It only watches when the mod writes the camera (native stereo): without that there
+is nothing to compare the picture with. The pause menu keeps a still picture on purpose and draws no scene, so
+it does not count.
 
 ## 3. The layer
 
@@ -167,32 +281,67 @@ view of the cylinder; height = radius x angle / aspectRatio; centralAngle in [0,
 
 `rubiconvr_vr_ui.txt` next to `armoredcore6.exe` (words, any order): `watch` (the default for an empty file) / `on`
 / `off`; `coverage` / `transmittance`; `size 55`; `distance 1.6` (the flat quad); `curve on|off` (or `flat`),
-`radius 1.4`, `angle 60`, `scale 1.0`, `tilt 8` (section 3b; the layout words are read live). Needs the VR screen (not `rubiconvr_flat.txt`).
+`radius 1.4`, `angle 60`, `scale 1.0`, `tilt 8` (section 3b; the layout words are read live); `dump` (live). Needs the VR screen (not `rubiconvr_flat.txt`).
 With native stereo (`rubiconvr_native.txt`) the split runs inside the list mirror's detours; with the probe alone
 (`rubiconvr_ns_probe.txt`) its own list hooks go over the probe's (section 5).
 
+**`dump`** (live): every time the file is saved with this word in it, the next frame is written next to the game, on a
+thread of its own: `rubiconvr_back.png` (the back buffer: the scene without its HUD while the split runs),
+`rubiconvr_hud.png` (our HUD texture's colours) and `rubiconvr_hud_alpha.png` (its alpha as grey: white is nothing
+drawn). The log says how much of the HUD texture is drawn into: a HUD is a few percent, a scene all of it. A `dump`
+that is already in the file when the game starts waits for the next save. Without the split only the back buffer is
+written.
+
 Log lines (`rubiconvr.log`):
 - `ui: rubiconvr_vr_ui.txt is next to the game: the VR UI is watch|on (alpha read as ...)`
-- `ui: ... hooked at ... (D3D12Core.dll)` (3 methods and D3D12CreateDevice; with the probe alone, the 2 list methods)
+- `ui: ... hooked at ... (D3D12Core.dll)` (5 methods and D3D12CreateDevice; with the probe alone, the 4 list methods)
 - with native stereo instead: `ui: native stereo is on: the UI split runs inside the list mirror's OMSetRenderTargets
   and ClearRenderTargetView detours, ...` and, at the swap chain, `ui: the list mirror's OMSetRenderTargets and
   ClearRenderTargetView detours are in: the UI split rides on them` (or `... are NOT hooked: the UI split cannot
   run ...`)
 - `ui: the game's output is 2560x1440: the UI target is looked for at that size`
-- `ui: the UI target is resource ...: format 28 (view 28) 2560x1440, cleared to 0,0,0,1 (1 learned)`
-- every 5 s: `ui: per second: 60.0 presents, 60.0 UI clears, N binds of the UI target (N with a depth-stencil),
-  R redirected to ours, C UI images copied, ...; 1 UI target(s) learned; splitting|watching only`
+- `ui: the UI target is resource <id>: 2560x1440, cleared once a frame, drawn into with a depth-stencil, and nothing
+  the scene's targets do, for 30 frames`
+- `ui: resource <id> (cleared as the UI target is) is the scene's: <why>`: a candidate refused (S, X)
+- `ui: resource <id> is NOT taken for the UI target any more: <why>; ...` and `ui: two targets look like the UI's:
+  neither is taken`
+- every 5 s: `ui: per second: 72.0 presents, 72.0 clears of the UI target, N binds of it, R redirected to ours, C UI
+  images copied, 0.0 skipped; splitting|watching only|no UI target known|OFF for the session ...`, then one line a
+  candidate: `ui: target <id> IS THE UI: a frame: 1.00 clears, 21.0 binds (0.00 with no depth, 0.00 with other
+  targets), 130.0 draws; 2 recording thread(s); clean for 30 of 30 frames`, or `... is not taken (<why>): ...`
+- `ui: *** THE SPLIT IS OFF FOR THIS SESSION: ... ***` (section 2c); `ui: dump: ...`
 - `xr ui: the HUD quad 1.62 x 0.91 m at 1.4 m (60.0 x 36.0 deg, corners 33.5 deg out); its image 1400x788 ...`
 - `xr ui: the game's UI is on its own quad in the headset`, `xr ui: the HUD is placed 1.4 m in front of the head`
 
-**The live test** (two runs, started from the launcher):
-1. `watch`: title, garage, a mission for a minute. Expect 1 UI target learned, one UI clear a frame, 1 to 4 binds a
-   frame, every bind with a depth-stencil; the game looks exactly as without the file.
-2. `on`: M1's screen shows the game **without** its HUD (also on the monitor), and the HUD floats on its own quad
-   about 1.4 m away, in front of the screen, sharp, with see-through edges. Turn 90 deg: both glide back. Check:
-   (a) HUD colours and text edges as in the flat game; if the HUD shows as a dark sheet over everything or vanishes,
-   the alpha guess is inverted: add `coverage`; (b) the menus and the garage (on the HUD quad in this test);
-   (c) no flicker of the HUD on the screen (a missed bind); (d) frame rate unchanged.
+**The live test** (started from the launcher; `watch`, `on` and `off` need a restart).
+
+1. **`watch` first.** The title, the garage, a mission for a minute with the head turning, the pause menu, back. The
+   game must look as without the file. Then the log. Before `on`, in at least five 5-second blocks in a row in play
+   **and** in the pause menu:
+
+   | Line | Must be |
+   |---|---|
+   | `IS THE UI` | exactly one line a block, the same id throughout |
+   | its clears a frame | 0.9 to 1.1 |
+   | its binds a frame | 21 in the pause menu; 12 to 45 in play (an estimate) |
+   | **with no depth** | **0.00** |
+   | **with other targets** | **0.00** |
+   | its draws a frame | more than 1 |
+   | recording threads | 2 or 3 |
+   | clean | `30 of 30` (`600 of 600` if it had been let go) |
+   | in play, the scene's targets | listed as `is not taken`: one with about 80 binds and **1.00 with no depth**, one with 1.00 clears and 5 to 7 binds, all of them with other targets |
+   | the per-second line | `0.0 redirected to ours`, `watching only` |
+   | after `the UI target is resource` | no `NOT taken for the UI target any more`, no `two targets look like the UI's` |
+
+   Any other number: do not go on; send the log.
+2. **`on`.** The numbers above still hold, and `redirected to ours` = `binds of it` (21 to 45 times the presents; about
+   104 times them is the old failure). Watch the **monitor** while turning the head: the picture must move, with no
+   HUD in it. No `THE SPLIT IS OFF FOR THIS SESSION`.
+3. **`on dump`**, saved while in play: `rubiconvr_hud.png` holds the HUD only, `rubiconvr_back.png` the scene of that
+   moment without a HUD.
+4. In the headset: the HUD on its own panel, sharp, with see-through edges. If it is a dark sheet over everything or
+   missing, the alpha guess is inverted: add `coverage`. No flicker of the HUD in the eyes (a missed bind); the
+   frame rate as before.
 
 ## 5. With native stereo (`feat/int-vrui`, merged onto `feat/eye-render`)
 
@@ -202,14 +351,14 @@ under the mirror's, the mirror would record the game's own UI target and the rig
 into the game's U, so the right eye's image would have it baked in. So, by `ui::PlanHooks` (ui/UiPass.h,
 ui_pass_selftest):
 
-| Switches | Who calls `OnCreateRtv` | Who calls `RedirectTargets` / `OnClearRtv` |
+| Switches | Who calls `OnCreateRtv` | Who calls `RedirectTargets` / `OnClearRtv` / `OnDraw` |
 |---|---|---|
 | `rubiconvr_native.txt` (it arms the probe; the mirror is hooked over the probe's list hooks) | the probe's `HkCreateRtv` | **the mirror's detours** (`listmirror::SetTargetHooks`, registered by `uihooks::Start`) |
 | `rubiconvr_ns_probe.txt` alone | the probe's `HkCreateRtv` | ui/UiHooks' own list hooks, installed after the probe's (outermost) |
 | neither | ui/UiHooks | ui/UiHooks |
 
 1. **The bind** (`render/ListMirror.cpp`, `Fwd<...>::SetTargets`): at every `OMSetRenderTargets` the mirror's detour
-   asks the split FIRST (`TargetRedirect`: the count, the first target's and the depth target's descriptors); when it
+   asks the split FIRST (`TargetRedirect`: the list, all the targets' and the depth target's descriptors); when it
    redirects, the one handle of ours replaces the game's in the arguments, and only then does the common forward
    run: the bind observer (native stereo's pass counts) sees ours, the game's list gets ours, the mirror records
    ours. One decision per bind, one count in the per-second line.
@@ -228,13 +377,15 @@ ui_pass_selftest):
    (the split's clear) and redraws it before the next copy. Our texture stays in `RENDER_TARGET` throughout (the
    copy's own barriers put it back), and the game never names it in a barrier, so the replay's restoring
    transitions leave it alone. The cost is the UI's few draws (1 to 4 small lists) once more on the GPU. Skipping
-   the UI lists (`uisplit::IsUiResource` on their binds) would save that, but leaving whole lists out of the replay
+   the UI lists would save that, but leaving whole lists out of the replay
    changes which transitions it restores (the UI lists bind the scene's D32S8 too) and needs live evidence first;
    it stays an optimisation for later.
 5. **When it splits** (`ui::SplitWanted`, xr/XrScreen.cpp): with the stereo layer set up (`xrstereo::Active`), only
    while it is live (`xrstereo::Live`: eye pairs come, whether or not that headset frame renders, so a frame the
    runtime skips never flips the split); menus, the garage and loads (no pairs: the theater screen) keep the HUD in
-   the game's image. Without the stereo layer (M1's screen), always, as on main.
+   the game's image. Without the stereo layer (M1's screen), always, as on main. In the pause menu the last eye pair
+   stays up only while the split is really running (`uisplit::Splitting`, xr/XrStereo.cpp); if the UI target is not
+   known or the safety net has tripped, the theater screen shows the menu.
 6. **Order at start** (src/loader/AsiMain.cpp): `nsreplay::Start`, `uisplit::Configure` (so the probe's
    `HkCreateRtv` feeds the split from the game's first descriptor), `nsprobe::Start`, then `uihooks::Start` (the plan
    needs the probe's state). With the probe alone, ui/UiHooks' D3D12CreateDevice detour is installed after the
@@ -246,10 +397,8 @@ ui_pass_selftest):
 
 **The live test with native stereo** (started from the launcher, `rubiconvr_native.txt` with `eyes`, the head file
 as for the stereo tests): `rubiconvr_vr_ui.txt` = `on`. In the log: the two `ui: native stereo is on ...` / `ui: the
-list mirror's ... detours are in` lines; in a mission, `ui: the split is ON: ...` and every 5 s `ui: per second:
-~fps presents, ~fps UI clears, 1-4x binds of the UI target (all with a depth-stencil), the same redirected to ours,
-~fps UI images copied, 0 skipped; 1 UI target(s) learned; splitting (the eyes get no UI)`; in a menu or the garage,
-`ui: the split is off: ...`. In the headset: no HUD in EITHER eye (close one eye, then the other), the HUD once on
+list mirror's ... detours are in` lines; in a mission, `ui: the split is ON: ...` and the numbers of section 4's step 2,
+with `splitting (the eyes get no UI)`; in a menu or the garage, `ui: the split is off: ...`. In the headset: no HUD in EITHER eye (close one eye, then the other), the HUD once on
 its quad at 1.4 m, sharp, not doubled; the monitor shows no HUD while splitting; the native-stereo per-second
 lines unchanged from a run without the file (no new skips).
 
@@ -273,18 +422,24 @@ them), so a setting made in the panel is the same as one made by hand.
 ## 7. Not known yet, and the risks
 
 - The alpha convention and the composite's formula [guess, section 1]: `watch` then `on`; `coverage` if inverted.
-- Whether the UI target is single or double-buffered: the log's "N learned". With two, the copy at Present takes
-  the one cleared last; if the game records frame N+1 before Present N this could lag a frame [guess].
-- Binds through descriptors copied with `CopyDescriptors*` (not hooked here) would be missed; the per-second
-  line's "binds of the UI target" against "UI clears" shows it.
+- Whether S is what the title taught the old rule [inferred, section 2c]: `watch` shows it by id.
+- A double-buffered UI target would show as two candidates with half a clear a frame each, and neither would be
+  taken (the HUD stays in the game's image). Runs 53 to 55 speak against it: 1.00 clears a frame in the pause menu.
+- Frames nobody recorded (cutscenes, a mission's briefing, the results screen, the assembly's 3D view): if U does
+  there what only the scene's targets do elsewhere, it is let go and the log says why. The rule then needs that frame.
+- RTVs copied with `CopyDescriptorsSimple` are followed when the probe is armed (native stereo arms it); those copied
+  with `CopyDescriptors` (ranges) are not. A bind through one is not seen as a candidate's, so it is not redirected.
+- The safety net needs the camera the mod writes: with M1's flat screen alone nothing watches the picture.
 - The cockpit-like world-space markers (lock-on boxes) are part of the UI target, so they are on the flat quad at
   1.4 m, not at the target's depth. Fine for a first build; per-element placement is option (c), later.
 - The HUD on the monitor disappears while the split runs (the game's U is empty). Intended in VR.
 
 ## Files and tests
 
-- `src/ui/UiPass.h`: the switch's words, the UI clear, the learned targets, the classifier, the probe-line parser;
-  who calls the split (`PlanHooks`) and when it runs (`SplitWanted`).
+- `src/ui/UiPass.h`: the switch's words, the UI clear, the shape of a UI pass, the probe-line parser; who calls the
+  split (`PlanHooks`) and when it runs (`SplitWanted`).
+- `src/ui/UiJudge.h`: which target is the UI's (section 2b); `src/ui/SceneWatch.h`: the safety net (2c);
+  `src/ui/UiLook.h/.cpp`: the back buffer's patches and the `dump`.
 - `src/ui/UiMath.h`: the quad's size from the headset, the colour fit.
 - `src/ui/HudCurve.h`: the curved HUD's cylinder (angle, height, tilt, corners, image size) and the layers' poses
   (hud_curve_selftest, with the layout words).
@@ -294,6 +449,8 @@ them), so a setting made in the panel is the same as one made by hand.
 - Wired in: `src/loader/AsiMain.cpp` (Configure, hooks), `src/render/PresentHook.cpp` (OnPresent before the
   replay, Drain, late hooks), `src/xr/XrScreen.cpp` (Begin, End, Frame with `SplitWanted`, Recentred; two layers),
   `src/render/ListMirror.cpp` (`SetTargetHooks`: the redirect before the mirror records), `src/render/NsProbe.cpp`
-  (`HkCreateRtv` calls `OnCreateRtv`), `src/xr/XrStereo.cpp` (`Active`, `Live`).
-- `ui_pass_selftest` (the run6 lines, `PlanHooks`, `SplitWanted`), `ui_math_selftest` (sizing, colour fit), `ui_convert_selftest` (the shader on
+  (`HkCreateRtv` calls `OnCreateRtv`, `HkCopyDescriptors` calls `OnCopyRtvs`), `src/xr/XrStereo.cpp` (`Active`,
+  `Live`, and `Splitting` for the pause menu).
+- `ui_judge_selftest` (recorded frames of the title, a menu and play; run 55's failure), `scene_watch_selftest`,
+  `ui_pass_selftest` (the run6 lines, `PlanHooks`, `SplitWanted`), `ui_math_selftest` (sizing, colour fit), `ui_convert_selftest` (the shader on
   the GPU against the maths; SKIP without a GPU).

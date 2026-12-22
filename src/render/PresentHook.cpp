@@ -20,6 +20,7 @@
 
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "body/Vrik.h"
 #include "render/CamWrite.h"
@@ -155,6 +156,7 @@ template <typename T> T WaitForTrampoline(const std::atomic<T>& slot) {
 // calls are the same frame, and a TEST present shows nothing.
 void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) return;
+    exiting::OnPresent(GetTickCount64());  // a game still presenting is not closing (common/Exiting.h)
     framecopy::NotePresent();
     nsprobe::OnPresent();  // M2 P1: the native-stereo probe's burst clock (off: returns at once)
     camwrite::OnPresent();  // M2 P2: the camera write's frame clock and its Present write (off: returns)
@@ -184,7 +186,11 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         // stereo's replay is queued, so the copy holds the game's own UI pass. The replay's UI lists then draw the
         // same UI into our texture again, after the copy: nothing reads that before the game's next frame clears
         // it, so it is harmless (and the eyes' images never get the UI: both lists were redirected).
-        if (ui) uisplit::OnPresent(buffer, queue);
+        // The camera the mod wrote for this image, if it did: the split's safety net compares it with the picture.
+        if (ui) {
+            const stereo::aer::Tag tag = native ? camwrite::TagCurrentPresent() : stereo::aer::Tag{};
+            uisplit::OnPresent(buffer, queue, tag.native ? tag.world : nullptr);
+        }
         // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
         // then holds the right eye's picture) and copies that.
         const bool nativeEyes = native && nsreplay::OnPresent(buffer, queue);

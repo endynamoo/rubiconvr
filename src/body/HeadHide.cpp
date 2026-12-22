@@ -23,6 +23,7 @@
 #include "bridge/Bridge.h"
 #include "body/DrawHide.h"
 #include "bridge/Objects.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "render/CamWrite.h"
 
@@ -608,6 +609,7 @@ void HideOff() {
 }
 
 DWORD WINAPI Thread(LPVOID) {
+    const exiting::ThreadScope scope("head hide");
     const bool reads = bridge::Has(bridge::Feature::PlayerRead);
     const bool writes = reads && bridge::Table().knownBuild;
     Log("headhide: ready (player reads %s, writes %s); switches %ls (probe), %ls (hide)", reads ? "on" : "OFF",
@@ -615,7 +617,7 @@ DWORD WINAPI Thread(LPVOID) {
     if (!reads) return 0;
     uint64_t lastFiles = 0, lastCompact = 0;
     bool probeFile = false, hideFile = false;
-    for (;;) {
+    while (!exiting::Leaving()) {
         const uint64_t now = GetTickCount64();
         if (now - lastFiles >= kFileCheckMs) {
             lastFiles = now;
@@ -632,6 +634,7 @@ DWORD WINAPI Thread(LPVOID) {
         if (hideFile) HideTick(now);
         Sleep(hideFile ? kHideTickMs : kFileCheckMs);
     }
+    return 0;
 }
 
 }  // namespace

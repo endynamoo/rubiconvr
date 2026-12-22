@@ -4,23 +4,19 @@
 // what the D3D12 hooks see. Pure (no Windows, D3D or OpenXR code): tests/ui_pass_selftest.cpp, on pass lines
 // recorded by the native-stereo probe (D:/RubiconVR-recordings/run6/rubiconvr_ns_probe.log).
 //
-// What the probe shows (docs/VR-UI.md 1): after the last post-process pass (one full-screen draw into an RGBA8
-// image at the output size, no depth), ONE RGBA8 render target at the output size (2560x1440) is cleared to
-// (0, 0, 0, 1), once a frame, and then 1 to 4 command lists recorded on the game's UI thread draw into it with
-// a D32S8 depth-stencil bound (the masks of the menus' panels); then a full-screen pass with no depth reads it
-// (and the scene) and writes the composite, and a last one the back buffer. The UI has a render target of its
-// own (the UI target): an over-the-scene layer whose alpha is the scene's TRANSMITTANCE (cleared to 1, every
-// "over" draw multiplies it by 1 - a) [inferred from the clear; `watch` logs it live]. So the split is a
-// redirect: the UI target's binds go to a texture of ours, the game's own UI target stays cleared, and its
-// composite gives the scene alone (the eye images are UI-free).
+// What the probe shows (docs/VR-UI.md 1, 1b): ONE RGBA8 render target at the output size (2560x1440), the UI target,
+// is cleared to (0, 0, 0, 1) once a frame, and then command lists recorded on the game's UI thread draw into it
+// with a D32S8 depth-stencil bound (the masks of the menus' panels); then a full-screen pass with no depth reads it
+// (and the scene's final image) and writes the composite, and a last one the back buffer. It is an over-the-scene
+// layer whose alpha is the scene's TRANSMITTANCE (cleared to 1, every "over" draw multiplies it by 1 - a) [inferred
+// from the clear]. So the split is a redirect: the UI target's binds go to a texture of ours, the game's own UI
+// target stays cleared, and its composite gives the scene alone (the eye images are UI-free).
 //
 // Rules (and why):
-// - A UI clear: a full clear (no rects) of an RGBA8-family target at the output size to exactly (0, 0, 0, 1).
-//   Exactly one such clear a frame in play (run6 bursts 2-6); the title adds one more, with no depth bound.
-//   Other (0, 0, 0, 1) clears are a different size (RGBA16F 1280x720: the bloom).
-// - The UI target is learned by its resource (sticky: a few ids at most, the game may double-buffer it); a
-//   UI pass is one render target that is a learned UI target. By id it needs no draw order, so lists recorded
-//   on several threads in any order are classified the same.
+// - A UI clear: a full clear (no rects) of an RGBA8-family target at the output size to exactly (0, 0, 0, 1). It
+//   only makes a target a CANDIDATE: the G-buffer's second target gets the same clear every frame, and so does the
+//   scene's final image at the title (runs 53 to 55: that one was taken for the UI's and the picture froze). Which
+//   candidate is the UI target is ui/UiJudge.h's, by evidence over many frames.
 // - From a recorded frame with no ids (the probe log): after the frame's last UI clear, every pass with one
 //   render target of the cleared target's format and size, a depth-stencil bound and draws, up to the first
 //   pass that writes that size with no depth after them (the composite).
@@ -59,13 +55,14 @@ struct Config {
     float scale = 0.0f;      // `scale <x>`, 0.5 to 2: the whole HUD's size, curved or flat
     bool tiltSet = false;    // `tilt <deg>`, -30 to 30 (down is positive): asked
     float tiltDeg = 0.0f;
+    bool dump = false;       // `dump`: each save of the file with this word writes the HUD and the back buffer to PNG
 };
 
 // The file's words, any case, any order: `watch` (find and log the UI passes, change nothing: the default for
 // an empty file), `on` (split: the HUD on its own quad), `off`; `coverage` / `transmittance`; `size <deg>`,
 // `distance <m>` (the flat quad); `curve on|off` (or `flat`), `radius <m>`, `angle <deg>`, `scale <x>`,
-// `tilt <deg>` (the curved HUD, ui/HudCurve.h). Unknown words and values out of range are ignored. The `on` /
-// `off` after `curve` belong to it (they never switch the split).
+// `tilt <deg>` (the curved HUD, ui/HudCurve.h); `dump` (docs/VR-UI.md 4). Unknown words and values out of range are
+// ignored. The `on` / `off` after `curve` belong to it (they never switch the split).
 inline Config ParseConfig(const std::string& text, bool fileThere) {
     Config c;
     if (!fileThere) return c;
@@ -90,6 +87,7 @@ inline Config ParseConfig(const std::string& text, bool fileThere) {
         else if (x == "off") c.mode = Mode::Off;
         else if (x == "coverage") c.alpha = AlphaMode::Coverage;
         else if (x == "transmittance") c.alpha = AlphaMode::Transmittance;
+        else if (x == "dump") c.dump = true;
         else if (x == "size" && next) {
             const float v = static_cast<float>(std::atof(next));
             if (v >= 20.0f && v <= 90.0f) c.widthDeg = v;
@@ -150,7 +148,7 @@ inline const char* ModeName(Mode m) {
 //   target (both eyes' images are UI-free); the descriptors come from the probe's CreateRenderTargetView detour;
 // - the probe alone (rubiconvr_ns_probe.txt): ui/UiHooks' own list hooks, installed after the probe's (so they
 //   are the outermost); the descriptors from the probe's detour;
-// - neither: ui/UiHooks hooks all three methods.
+// - neither: ui/UiHooks hooks all of them.
 struct HookPlan {
     bool viaMirror = false;  // the list mirror's detours call the split (listmirror::SetTargetHooks)
     bool ownLists = false;   // ui/UiHooks hooks OMSetRenderTargets and ClearRenderTargetView itself
@@ -182,48 +180,11 @@ inline bool IsRgba8Family(int format) {
     return format == 27 || format == 28 || format == 29 || format == 87 || format == 90 || format == 91;
 }
 
-// A UI clear (above). `rects`: the clear's rectangle count (0: the whole target).
+// A UI clear (above): the target is a candidate, no more. `rects`: the clear's rectangle count (0: the whole target).
 inline bool IsUiClear(const nsprobe::Target& t, const float color[4], uint32_t rects, uint32_t outW, uint32_t outH) {
     if (!t.known || rects != 0 || !outW || !outH) return false;
     if (!IsRgba8Family(t.format) || t.width != outW || t.height != outH) return false;
     return color[0] == 0.0f && color[1] == 0.0f && color[2] == 0.0f && color[3] == 1.0f;
-}
-
-// The learned UI targets, by resource id (sticky; the oldest is dropped past kMost).
-struct UiTargets {
-    static constexpr int kMost = 4;
-    uint64_t ids[kMost] = {};
-    int count = 0;
-    int next = 0;
-
-    bool Has(uint64_t id) const {
-        if (!id) return false;
-        for (int i = 0; i < count; ++i)
-            if (ids[i] == id) return true;
-        return false;
-    }
-    // True when `id` is new.
-    bool Learn(uint64_t id) {
-        if (!id || Has(id)) return false;
-        if (count < kMost) {
-            ids[count++] = id;
-        } else {
-            ids[next] = id;
-            next = (next + 1) % kMost;
-        }
-        return true;
-    }
-    void Clear() { *this = UiTargets{}; }
-};
-
-// A UI pass, live (by id): its one render target is a learned UI target.
-inline bool IsUiPass(const nsprobe::Pass& p, const UiTargets& targets) {
-    return p.rtCount == 1 && p.rt[0].known && targets.Has(p.rt[0].id);
-}
-
-// A bind to redirect: exactly one render target and it is a UI target. Multi-target binds are never the UI's.
-inline bool RedirectBind(uint32_t rtCount, uint64_t rt0, const UiTargets& targets) {
-    return rtCount == 1 && targets.Has(rt0);
 }
 
 // The shape of a UI pass without ids: one target of the UI target's format and size, a depth-stencil, draws.

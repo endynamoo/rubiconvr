@@ -24,6 +24,7 @@
 #include "body/BodyFind.h"
 #include "body/HeadHide.h"
 #include "bridge/Bridge.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "render/ListMirror.h"
 #include "xr/StereoPose.h"
@@ -312,6 +313,7 @@ void PollFile(uint64_t now) {
 }
 
 DWORD WINAPI Thread(LPVOID) {
+    const exiting::ThreadScope scope("head transform");
     Tracker tr;
     Extra ex;
     PartFind part;
@@ -320,7 +322,7 @@ DWORD WINAPI Thread(LPVOID) {
     uint64_t player = 0;
     std::vector<Sample> samples;
     samples.reserve(kMostSamples);
-    for (;;) {
+    while (!exiting::Leaving()) {
         WaitForSingleObject(g_wake, 20);
         const uint64_t now = GetTickCount64();
         PollFile(now);
@@ -398,6 +400,7 @@ DWORD WINAPI Thread(LPVOID) {
             tr.EndSecond();
         }
     }
+    return 0;
 }
 
 }  // namespace

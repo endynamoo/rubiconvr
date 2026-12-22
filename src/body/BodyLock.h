@@ -7,13 +7,18 @@
 // - The mech's front M is the game's own heading (the follow camera's m_camRot.y, flipped: the verified
 //   live facing). The right stick turns it, as before.
 // - The view keeps its own yaw base B (face-look's design, camwrite/FaceLook.h): the view = B + the head's
-//   yaw. B follows the game's turns (the stick, lock-on) but NOT the turns the auto-turn causes, so the
-//   head's direction in the world stays what the head physically does.
+//   yaw. B follows the turns the player's stick makes, NOT the auto-turn's and not the game's own (lock-on,
+//   docs/LOCK-ON.md), so the head's direction in the world stays what the head physically does.
 // - When the head is more than `threshold` degrees off the mech's front, the mech turns toward the head
 //   until it is within `release` degrees (hysteresis). The turn is a right-stick X value handed to the
 //   input hooks (input/TurnInject.h): the game turns the AC itself, nothing is written into its memory
 //   (face-look's writes to m_camRot were put back by the game whenever the AC moved, 2026-12-22).
 // - While the player's own stick is off centre the player wins: nothing is injected, B follows the turn.
+// - Under the game's lock-on (Target Assist) M is the game's: nothing is injected, the player's stick turns B
+//   itself and is withheld from the game but for a flick (docs/LOCK-ON.md 3.3).
+// - The left stick is turned by (view yaw - M), so walking goes where the player looks (LOCK-ON.md 3.4).
+// - While the game stands still (its pause menu) nothing is injected or measured and B stays; after that and
+//   after a lock the auto-turn starts gently (LOCK-ON.md 3.5).
 //
 // The shape is carried over from Genkō: Fallen Tsushima (endynamoo/tsushimavr, MIT, same author),
 // src/game/NativeTurn.h BodyHeading at commit 6608e3f73: a start angle and a smaller done angle (kStart
@@ -35,8 +40,13 @@
 //   minstick 0.25         the least stick injected while turning (the game's own dead zone; 0..maxstick)
 //   rate auto|<deg/s>     what a full stick turns: measured live (auto, 120 until known) or given (10..1000)
 //   sign auto|1|-1        the stick's direction against the yaw: measured live (auto, +1 until known)
-//   follow all|stick      the view's base follows every game turn outside an auto-turn (all, the default:
-//                         lock-on turns the view as before) or only the player's stick (stick)
+//   follow stick|all      the view's base follows only the player's stick (stick, the default) or every game turn
+//                         outside an auto-turn and a lock (all)
+//   lock on|off           the lock state under Target Assist (default on)
+//   turnrate 120          under lock: what the player's full stick turns the view, degrees per second (5..360)
+//   flick on|off          under lock: a flick of the right stick is passed on to the game (default on)
+//   gentle 1              seconds the auto-turn takes to its full stick after a lock or a pause (0..5)
+//   move head|body        the left stick walks along the view (default) or along the mech's front
 
 #include <cmath>
 #include <cstdint>
@@ -60,6 +70,12 @@ inline constexpr float kMeasureMemory = 3.0f;  // seconds the measurement rememb
 inline constexpr float kMinSlope = 10.0f;      // deg/s per full stick below which the stick is not turning it
 inline constexpr float kAssumedRate = 120.0f;  // deg/s per full stick until measured
 inline constexpr float kMaxDt = 0.25f;         // a longer gap is not a step
+inline constexpr float kTurnRamp = 0.2f;       // seconds the view takes to its full turn under lock
+inline constexpr float kMoveFade = 0.15f;      // seconds the left stick's turning fades in over
+inline constexpr float kSettle = 0.25f;        // seconds after a lock or a pause before the auto-turn starts
+inline constexpr float kStallTime = 0.6f;      // seconds of injected stick ...
+inline constexpr float kStallTurn = 1.0f;      // ... that turned M less than this: it is not turning it (a menu)
+inline constexpr float kStallWait = 4.0f;      // seconds until it is tried again (or something moves)
 
 // To (-180, 180]. Not finite: 0.
 inline float Wrap(float deg) {
@@ -84,7 +100,12 @@ struct Config {
     float minStick = 0.25f;
     float rate = 0;         // 0: auto
     int sign = 0;           // 0: auto
-    bool followAll = true;
+    bool followAll = false;
+    bool lock = true;
+    float turnRate = 120.0f;
+    bool flick = true;
+    float gentle = 1.0f;
+    bool moveHead = true;
 };
 
 struct ConfigParse {
@@ -166,6 +187,14 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "sign") error("sign takes auto, 1 or -1");
         else if (key == "follow" && w.size() == 2 && (w[1] == "all" || w[1] == "stick")) c.followAll = w[1] == "all";
         else if (key == "follow") error("follow takes all or stick");
+        else if (key == "lock" && w.size() == 2 && (w[1] == "on" || w[1] == "off")) c.lock = w[1] == "on";
+        else if (key == "lock") error("lock takes on or off");
+        else if (key == "turnrate") ranged(&c.turnRate, 5.0f, 360.0f);
+        else if (key == "flick" && w.size() == 2 && (w[1] == "on" || w[1] == "off")) c.flick = w[1] == "on";
+        else if (key == "flick") error("flick takes on or off");
+        else if (key == "gentle") ranged(&c.gentle, 0.0f, 5.0f);
+        else if (key == "move" && w.size() == 2 && (w[1] == "head" || w[1] == "body")) c.moveHead = w[1] == "head";
+        else if (key == "move") error("move takes head or body");
         else error("'" + key + "' is not a setting");
     }
     if (c.release >= c.threshold) {
@@ -173,47 +202,102 @@ inline ConfigParse ParseConfig(std::string_view text) {
         r.errors += (r.errors.empty() ? "" : "; ") + std::string("release must be under threshold: half of it is used");
     }
     if (c.minStick > c.maxStick) c.minStick = c.maxStick;
-    char s[256];
+    char s[384];
     std::snprintf(s, sizeof(s),
                   "%s, threshold %g, release %g deg, speed %g deg/s, gain %g, maxstick %g, minstick %g, rate %s, sign %s, "
-                  "follow %s",
+                  "follow %s, lock %s, turnrate %g deg/s, flick %s, gentle %g s, move %s",
                   c.on ? "on" : "off", c.threshold, c.release, c.speed, c.gain, c.maxStick, c.minStick,
                   c.rate > 0 ? detail::Short(c.rate).c_str() : "auto", c.sign == 0 ? "auto" : (c.sign > 0 ? "+1" : "-1"),
-                  c.followAll ? "all" : "stick");
+                  c.followAll ? "all" : "stick", c.lock ? "on" : "off", c.turnRate, c.flick ? "on" : "off", c.gentle,
+                  c.moveHead ? "head" : "body");
     r.notes = s;
     return r;
 }
 
+// ---- The flick -----------------------------------------------------------------------------------------------
+
+// A flick of the right stick under lock: from rest to over kOut and back under kBack within kTime. It is known only
+// as it ends, so it is replayed: a full stick that way for kPulse.
+class Flick {
+public:
+    static constexpr float kRest = 0.2f, kOut = 0.85f, kBack = 0.3f;
+    static constexpr float kTime = 0.25f, kPulse = 0.12f;
+
+    // The stick X the game gets now: 0, or the flick's.
+    float Tick(float stick, float dt) {
+        const float a = std::fabs(stick);
+        if (pulse_ > 0) pulse_ -= dt;
+        if (a <= kRest && !out_) {
+            time_ = 0;
+        } else {
+            time_ += dt;
+            if (a >= kOut && time_ <= kTime) {
+                out_ = true;
+                sign_ = stick > 0 ? 1.0f : -1.0f;
+            }
+            if (out_ && a <= kBack) {
+                if (time_ <= kTime) pulse_ = kPulse;
+                out_ = false;
+                time_ = a <= kRest ? 0 : kTime * 2;  // not at rest: no new flick from here
+            } else if (out_ && time_ > kTime) {
+                out_ = false;  // held: a turn
+            }
+        }
+        return pulse_ > 0 ? sign_ : 0;
+    }
+
+private:
+    bool out_ = false;
+    float time_ = 0, pulse_ = 0, sign_ = 0;
+};
+
 // ---- The controller ----------------------------------------------------------------------------------------
 
-enum class State : uint8_t { Waiting, Idle, Turning };
+enum class State : uint8_t { Waiting, Idle, Turning, Locked, Still };
 inline const char* StateText(State s) {
     switch (s) {
         case State::Idle: return "idle";
         case State::Turning: return "turning";
+        case State::Locked: return "locked";
+        case State::Still: return "still";
         default: return "waiting";
     }
 }
 
+// Who turned M, for the log.
+enum class By : uint8_t { Player, Auto, Game, Still, Count };
+
 struct Inputs {
     bool active = false;    // the gate: the head camera at the AC's eyes in play, the rig in Follow, the yaw read
     float mech = 0;         // M: the mech's front, the game's heading
+    bool haveFrame = false; // `frame` is given (else it is `mech`)
+    float frame = 0;        // the yaw the game's left stick moves along: m_camRot.y as read (M without the facing
+                            // file's offset and flip)
     bool haveHead = false;
     float head = 0;         // the head's yaw from the reference (the room's forward)
     float stick = 0;        // the player's own right stick X, -1..1
     float dt = 0;           // seconds since the last tick
+    bool locked = false;    // the game turns M to its target (Target Assist)
+    bool turning = false;   // M turns by itself: the auto-turn waits
+    bool still = false;     // the game stands still (its pause menu)
+    bool moving = true;     // the AC moved since the last tick
+    bool align = false;     // the assault boost's button: it flies along M, so M comes to the head now
 };
 
 struct Outputs {
     bool view = false;  // the view turns from viewYaw (else from the mech's front, as without the lock)
     float viewYaw = 0;  // B
     float inject = 0;   // the right stick X to add, -1..1
+    bool hold = false;  // the player's right stick is withheld from the game ...
+    float pass = 0;     // ... which gets this for X
+    float move = 0;     // degrees the left stick is turned by (input/StickFrame.h)
 };
 
 // A second's numbers, for the log.
 struct Second {
     float turned = 0;  // degrees M turned
     float time = 0;    // seconds measured
+    float by[static_cast<int>(By::Count)] = {};  // degrees M turned, by whom
     float Rate() const { return time > 0 ? turned / time : 0; }
 };
 
@@ -246,13 +330,17 @@ public:
         const float stick = std::isfinite(in.stick) ? Clamp(in.stick, -1.0f, 1.0f) : 0;
         const bool player = std::fabs(stick) > kPlayerStick;
         const bool jump = std::fabs(turned) > kJump;
+        const bool still = in.still;
+        const bool locked = c.lock && in.locked && !still;
 
-        // What a stick turns, measured: the stick in effect since the last tick against M's rate.
+        // What a stick turns, measured: the stick in effect since the last tick against M's rate. Not while the
+        // game stands still or turns M itself: that says nothing about the stick.
+        const bool measure = !still && !in.locked && !in.turning && state_ != State::Still && state_ != State::Locked;
         if (dt > 0 && !jump) {
             second_.turned += turned;
             second_.time += dt;
             const float eff = player ? stick : inject_;
-            if (std::fabs(eff) >= kMeasureStick) {
+            if (measure && std::fabs(eff) >= kMeasureStick) {
                 const float keep = std::exp(-dt / kMeasureMemory);
                 sxr_ = sxr_ * keep + eff * (turned / dt) * dt;
                 sxx_ = sxx_ * keep + eff * eff * dt;
@@ -263,39 +351,95 @@ public:
             }
         }
 
-        // The view's base: with the game's turns, never with ours.
+        // The view's base: with the player's turns, never with ours; with the game's only as asked (`follow all`).
         if (tail_ > 0) tail_ -= dt;
         if (coast_ > 0) coast_ -= dt;
-        if (player) tail_ = kPlayerTail;
-        const bool theirs = player || tail_ > 0;
-        if (jump || theirs || (c.followAll && state_ == State::Idle && coast_ <= 0)) base_ = Wrap(base_ + turned);
+        if (player && !locked) tail_ = kPlayerTail;
+        const bool theirs = !locked && (player || tail_ > 0);
+        const By who = theirs                                      ? By::Player
+                       : still                                     ? By::Still
+                       : state_ == State::Turning || coast_ > 0    ? By::Auto
+                                                                   : By::Game;
+        second_.by[static_cast<int>(who)] += turned;
+        if (locked) {
+            // The player turns the view itself: the game's stick does not turn its camera under Target Assist.
+            const float want = player ? (stick > 0 ? 1.0f : -1.0f) * (std::fabs(stick) - kPlayerStick) / (1.0f - kPlayerStick) *
+                                            c.turnRate * static_cast<float>(Sign(c))
+                                      : 0.0f;
+            const float step = c.turnRate / kTurnRamp * dt;
+            turnVel_ = want == 0.0f || want * turnVel_ < 0 ? 0.0f : turnVel_;
+            turnVel_ = Clamp(want, turnVel_ - step, turnVel_ + step);
+            base_ = Wrap(base_ + turnVel_ * dt);
+        } else {
+            turnVel_ = 0;
+            const bool resumed = still || state_ == State::Still || state_ == State::Locked || sinceQuiet_ < kPlayerTail;
+            if (theirs || (jump && !resumed) || (c.followAll && state_ == State::Idle && coast_ <= 0 && !resumed))
+                base_ = Wrap(base_ + turned);
+        }
 
         haveHead_ = in.haveHead && std::isfinite(in.head);
         if (haveHead_) head_ = Wrap(in.head);
         off_ = Wrap(base_ + head_ - mech);
 
-        if (!haveHead_ || player) {
+        // The auto-turn waits while the game stands still, holds M on its target, or turns M by itself; then it
+        // starts gently.
+        const bool quiet = still || locked || in.turning;
+        sinceQuiet_ = quiet ? 0 : sinceQuiet_ + dt;
+        if (still || locked) {
+            state_ = still ? State::Still : State::Locked;
+            coast_ = 0;
+        } else if (state_ == State::Still || state_ == State::Locked) {
+            state_ = State::Idle;
+        }
+        if (stalled_ > 0) stalled_ = in.moving || std::fabs(turned) > 0.05f || player ? 0 : stalled_ - dt;
+        if (quiet || !haveHead_ || player) {
             if (state_ == State::Turning) {
                 state_ = State::Idle;
                 coast_ = player ? 0 : kCoast;
             }
         } else if (state_ == State::Idle) {
-            if (std::fabs(off_) > c.threshold && tail_ <= 0) state_ = State::Turning;
+            const float from = in.align ? c.release : c.threshold;
+            if (std::fabs(off_) > from && tail_ <= 0 && stalled_ <= 0 && sinceQuiet_ >= kSettle) {
+                state_ = State::Turning;
+                pushTime_ = pushTurn_ = 0;
+            }
         } else if (std::fabs(off_) < c.release) {
             state_ = State::Idle;
             coast_ = kCoast;
+        } else if (std::fabs(inject_) >= kMeasureStick) {
+            // The stick turns nothing: a menu nobody told us of. It lets go until something moves.
+            pushTime_ += dt;
+            pushTurn_ += std::fabs(turned);
+            if (in.moving || pushTurn_ >= kStallTurn) pushTime_ = pushTurn_ = 0;
+            else if (pushTime_ >= kStallTime) {
+                state_ = State::Idle;
+                stalled_ = kStallWait;
+            }
         }
 
         inject_ = 0;
         if (state_ == State::Turning) {
             const float want = Clamp(c.gain * std::fabs(off_), 0.0f, c.speed);  // deg/s
-            const float mag = Clamp(want / FullRate(c), c.minStick, c.maxStick);
+            const float ramp = c.gentle > 0 ? Clamp((sinceQuiet_ - kSettle) / c.gentle, 0.0f, 1.0f) : 1.0f;
+            const float most = c.minStick + (c.maxStick - c.minStick) * ramp;
+            const float mag = Clamp(want / FullRate(c), c.minStick, most);
             inject_ = (off_ > 0 ? 1.0f : -1.0f) * static_cast<float>(Sign(c)) * mag;
         }
+
+        // The left stick: from along the view to along M (as the game has it).
+        moveShare_ = !c.moveHead || still ? 0 : Clamp(moveShare_ + dt / kMoveFade, 0.0f, 1.0f);
+        const float frame = in.haveFrame && std::isfinite(in.frame) ? Wrap(in.frame) : mech;
+
         Outputs o;
         o.view = true;
         o.viewYaw = base_;
         o.inject = inject_;
+        o.hold = locked;
+        const float flick = flick_.Tick(locked ? stick : 0.0f, dt);
+        o.pass = locked && c.flick ? flick : 0;
+        o.move = moveShare_ * Wrap(base_ + head_ - frame);
+        move_ = o.move;
+        pass_ = o.pass;
         return o;
     }
 
@@ -304,6 +448,9 @@ public:
     float off() const { return off_; }      // the head against the mech's front (+: toward a larger yaw)
     float head() const { return head_; }
     float inject() const { return inject_; }
+    float move() const { return move_; }
+    float pass() const { return pass_; }
+    bool stalled() const { return stalled_ > 0; }
     bool haveHead() const { return haveHead_; }
     bool measured() const { return known_ && std::fabs(slope_) >= kMinSlope; }
     float slope() const { return slope_; }  // deg/s per full stick, signed (0 until known)
@@ -329,6 +476,11 @@ private:
     float tail_ = 0, coast_ = 0;
     bool known_ = false;
     float slope_ = 0, sxr_ = 0, sxx_ = 0;
+    float turnVel_ = 0;           // deg/s the view turns under lock
+    float sinceQuiet_ = 1000.0f;  // seconds since the auto-turn last had to wait
+    float stalled_ = 0, pushTime_ = 0, pushTurn_ = 0;
+    float moveShare_ = 0, move_ = 0, pass_ = 0;
+    Flick flick_;
     Second second_;
 };
 
