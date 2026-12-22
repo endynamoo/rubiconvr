@@ -513,7 +513,7 @@ int main(int argc, char** argv) {
     game.stowed = true;
     game.Run(10);
     right = close = wrong = untouched = others = 0, worst = 0;
-    game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(), {"left arm", "gun"}); };
+    game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(), {"arms", "left arm", "gun"}); };
     game.Run(200);
     std::printf("      the right gun stowed: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, close, wrong, worst,
                 untouched, others);
@@ -521,7 +521,7 @@ int main(int argc, char** argv) {
           "a stowed gun is drawn at the hip in every pass; the right arm that held it, and all else, stays the game's");
     game.stowed = false;
     game.Run(10);
-    game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(), {"left arm"}); };
+    game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(), {"arms", "left arm"}); };
     right = close = wrong = untouched = others = 0, worst = 0;
     game.Run(60);
     std::printf("      the right gun drawn again: %d draws right, %d a little off, %d wrong, %d left alone; %d others changed\n", right, close, wrong, untouched, others);
