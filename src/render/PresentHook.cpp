@@ -24,6 +24,7 @@
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/NsReplay.h"
+#include "render/RenderSize.h"
 #include "render/VTable.h"
 #include "xr/GameEyeSource.h"
 
@@ -147,6 +148,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     framecopy::NotePresent();
     nsprobe::OnPresent();  // M2 P1: the native-stereo probe's burst clock (off: returns at once)
     camwrite::OnPresent();  // M2 P2: the camera write's frame clock and its Present write (off: returns)
+    rendersize::OnPresent();  // the render size's 30 s summary (off: returns)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");
     const bool screen = framecopy::Wanted();
@@ -198,11 +200,29 @@ void BeforeResize(UINT width, UINT height) {
         drained ? "" : " (the mod's last copy had not finished after 500 ms)");
 }
 
+// The buffers' size now (for the render size's log).
+void MadeSize(IDXGISwapChain* swapchain, UINT* width, UINT* height) {
+    DXGI_SWAP_CHAIN_DESC made{};
+    *width = *height = 0;
+    if (swapchain && SUCCEEDED(swapchain->GetDesc(&made))) {
+        *width = made.BufferDesc.Width;
+        *height = made.BufferDesc.Height;
+    }
+}
+
 HRESULT STDMETHODCALLTYPE HookResizeBuffers(IDXGISwapChain* self, UINT count, UINT width, UINT height,
                                             DXGI_FORMAT format, UINT flags) {
     const auto call = WaitForTrampoline(g_resize);
     BeforeResize(width, height);
-    return call(self, count, width, height, format, flags);
+    UINT w = width, h = height;
+    rendersize::SwapchainOverride(&w, &h);  // only with "swapchain" in rubiconvr_render_size.txt
+    const HRESULT hr = call(self, count, w, h, format, flags);
+    if (rendersize::Enabled()) {
+        UINT mw = 0, mh = 0;
+        MadeSize(self, &mw, &mh);
+        rendersize::NoteSwapchain("ResizeBuffers", width, height, w, h, mw, mh);
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HookResizeBuffers1(IDXGISwapChain3* self, UINT count, UINT width, UINT height,
@@ -210,7 +230,15 @@ HRESULT STDMETHODCALLTYPE HookResizeBuffers1(IDXGISwapChain3* self, UINT count, 
                                              IUnknown* const* queues) {
     const auto call = WaitForTrampoline(g_resize1);
     BeforeResize(width, height);
-    return call(self, count, width, height, format, flags, nodeMasks, queues);
+    UINT w = width, h = height;
+    rendersize::SwapchainOverride(&w, &h);
+    const HRESULT hr = call(self, count, w, h, format, flags, nodeMasks, queues);
+    if (rendersize::Enabled()) {
+        UINT mw = 0, mh = 0;
+        MadeSize(self, &mw, &mh);
+        rendersize::NoteSwapchain("ResizeBuffers1", width, height, w, h, mw, mh);
+    }
+    return hr;
 }
 
 template <typename Fn>
@@ -282,7 +310,21 @@ void RememberPresentQueue(IUnknown* deviceOrQueue) {
 
 HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc,
                                               IDXGISwapChain** out) {
-    const HRESULT hr = g_createSwapChain(self, device, desc, out);
+    // The render size (render/RenderSize.h): with "swapchain" in its switch, the buffers at its size;
+    // the game's own description is left as it gave it.
+    DXGI_SWAP_CHAIN_DESC local{};
+    DXGI_SWAP_CHAIN_DESC* use = desc;
+    if (desc) {
+        local = *desc;
+        if (rendersize::SwapchainOverride(&local.BufferDesc.Width, &local.BufferDesc.Height)) use = &local;
+    }
+    const HRESULT hr = g_createSwapChain(self, device, use, out);
+    if (SUCCEEDED(hr) && out && *out && desc && rendersize::Enabled()) {
+        UINT mw = 0, mh = 0;
+        MadeSize(*out, &mw, &mh);
+        rendersize::NoteSwapchain("CreateSwapChain", desc->BufferDesc.Width, desc->BufferDesc.Height,
+                                  use->BufferDesc.Width, use->BufferDesc.Height, mw, mh);
+    }
     if (SUCCEEDED(hr) && out && *out) {
         if (desc) {
             Log("swapchain: CreateSwapChain %ux%u format=%d buffers=%u effect=%d windowed=%d",

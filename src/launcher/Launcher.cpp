@@ -51,6 +51,7 @@
 #include "common/LogFormat.h"
 #include "launcher/GameResolution.h"
 #include "camwrite/StereoConfig.h"
+#include "render/RenderSizeMath.h"
 #include "launcher/GraphicsConfig.h"
 #include "launcher/Ini.h"
 #include "launcher/LaunchRules.h"
@@ -491,13 +492,39 @@ Headset ProbeHeadset(DWORD seconds) {
     return *result;
 }
 
-// The mode the game renders in today: M1's flat screen. M2 (native stereo) switches to PerEye.
-constexpr res::RenderMode kRenderMode = res::RenderMode::FlatScreen;
+// The mode the game renders in: M1's flat screen (16:9 at the eye's width, within the monitor's
+// size), unless rubiconvr_render_size.txt is next to the game: then the mod lifts the monitor cap
+// (docs/RENDER-SIZE.md) and its "aspect" picks the size (16:9 at the eye's height by default).
+res::RenderMode g_renderMode = res::RenderMode::FlatScreen;
+bool g_renderSizeOn = false;
+rendersize::Config g_renderSize;
+
+// Reads the render size switch next to the game (once per start).
+void ReadRenderSizeSwitch(const std::wstring& gameDir) {
+    const std::wstring path = gameDir + rendersize::kSwitchFile;
+    g_renderSizeOn = Exists(path);
+    g_renderSize = {};
+    g_renderMode = res::RenderMode::FlatScreen;
+    if (!g_renderSizeOn) {
+        Log("render size: off (no %s next to the game): the game stays within the monitor's size",
+            Utf8(rendersize::kSwitchFile).c_str());
+        return;
+    }
+    const rendersize::ParseResult parsed = rendersize::Parse(ReadText(path));
+    for (const std::string& e : parsed.errors) Log("render size: %s (ignored)", e.c_str());
+    g_renderSize = parsed.config;
+    g_renderMode = g_renderSize.aspect == rendersize::Aspect::Eye     ? res::RenderMode::PerEye
+                   : g_renderSize.aspect == rendersize::Aspect::Width ? res::RenderMode::FlatScreen
+                                                                      : res::RenderMode::FullHeight;
+    std::string notes;
+    for (const std::string& n : parsed.notes) notes += (notes.empty() ? "" : ", ") + n;
+    Log("render size: ON (%s): %s", Utf8(path).c_str(), notes.empty() ? "defaults (aspect 16:9 at the eye's height)" : notes.c_str());
+}
 
 std::wstring HeadsetLine(const Headset& h, int percent) {
     if (!h.found) return h.why + L" The game's resolution stays as it is.";
     return L"Headset: " + Wide(h.system) + L" (" + Wide(h.runtime) + L"), " +
-           res::ResolutionLine(h.eyeWidth, h.eyeHeight, percent, kRenderMode);
+           res::ResolutionLine(h.eyeWidth, h.eyeHeight, percent, g_renderMode);
 }
 
 // --- The game's GraphicsConfig.xml ----------------------------------------------------------
@@ -543,7 +570,12 @@ std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
     }
     const int monitorWidth = GetSystemMetrics(SM_CXSCREEN), monitorHeight = GetSystemMetrics(SM_CYSCREEN);
     std::wstring note;
-    if (size.width > monitorWidth || size.height > monitorHeight) {
+    if (g_renderSizeOn && (size.width > monitorWidth || size.height > monitorHeight)) {
+        note = L" Larger than your monitor (" + std::to_wstring(monitorWidth) + L" x " + std::to_wstring(monitorHeight) +
+               L"): the mod tells the game the monitor takes it (render size switch).";
+        Log("graphics: %dx%d is larger than the main monitor (%dx%d); the render size switch lifts the game's cap",
+            size.width, size.height, monitorWidth, monitorHeight);
+    } else if (size.width > monitorWidth || size.height > monitorHeight) {
         note = L" Larger than your monitor (" + std::to_wstring(monitorWidth) + L" x " + std::to_wstring(monitorHeight) +
                L"): the game may shrink its window.";
         Log("graphics: %dx%d is larger than the main monitor (%dx%d); the game may shrink its window", size.width,
@@ -813,15 +845,24 @@ Outcome StartInVr(bool dryRun, const Status& status) {
         return out;
     }
 
+    ReadRenderSizeSwitch(game.dir);
     status(L"Asking the headset for its resolution...");
     const Headset headset = ProbeHeadset(20);
     const int percent = g_scale;
     status(HeadsetLine(headset, percent));
     res::Size gameSize;
-    if (headset.found) {
-        gameSize = res::ChooseGameResolution(headset.eyeWidth, headset.eyeHeight, percent, kRenderMode);
+    if (g_renderSizeOn && g_renderSize.size.Valid()) {
+        gameSize = g_renderSize.size;
+        Log("start: the game's resolution %dx%d (the render size switch's size)", gameSize.width, gameSize.height);
+        status(L"Render size: " + std::to_wstring(gameSize.width) + L" x " + std::to_wstring(gameSize.height) +
+               L" (from " + rendersize::kSwitchFile + L")");
+    } else if (headset.found) {
+        gameSize = g_renderSizeOn ? rendersize::LauncherSize(g_renderSize, headset.eyeWidth, headset.eyeHeight, percent)
+                                  : res::ChooseGameResolution(headset.eyeWidth, headset.eyeHeight, percent, g_renderMode);
         Log("start: scale %d%%, the game's resolution %dx%d (%s)", percent, gameSize.width, gameSize.height,
-            kRenderMode == res::RenderMode::FlatScreen ? "16:9, flat screen" : "per eye");
+            g_renderMode == res::RenderMode::FlatScreen   ? "16:9, flat screen"
+            : g_renderMode == res::RenderMode::FullHeight ? "16:9 at the eye's height, render size switch"
+                                                          : "per eye, render size switch");
     } else {
         Log("start: no headset size (%s): the game's settings stay", Utf8(headset.why).c_str());
     }
@@ -873,7 +914,12 @@ Outcome StartInVr(bool dryRun, const Status& status) {
     Log("start: game process %lu created suspended, SteamAppId/SteamGameId 1888160", pi.dwProcessId);
 
     status(L"Loading Rubicon Eyes into the game...");
+    // The mod sets this once its early hooks are in (the render size's monitor answers); the game
+    // stays suspended until then, at most kReadyWaitMs.
+    constexpr DWORD kReadyWaitMs = 5000;
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, rendersize::ReadyEventName(pi.dwProcessId).c_str());
     if (!InjectMod(pi, dll, why)) {
+        if (ready) CloseHandle(ready);
         TerminateProcess(pi.hProcess, 1);
         WaitForSingleObject(pi.hProcess, 10000);
         CloseHandle(pi.hThread);
@@ -885,6 +931,13 @@ Outcome StartInVr(bool dryRun, const Status& status) {
         return out;
     }
 
+    if (ready) {
+        const ULONGLONG waitStart = GetTickCount64();
+        const DWORD waited = WaitForSingleObject(ready, kReadyWaitMs);
+        Log("start: the mod's early hooks %s after %llu ms", waited == WAIT_OBJECT_0 ? "are in" : "did NOT report",
+            static_cast<unsigned long long>(GetTickCount64() - waitStart));
+        CloseHandle(ready);
+    }
     const DWORD count = ResumeThread(pi.hThread);
     Log("start: the game resumed (suspend count was %lu)", count);
     status(L"The game is starting with Rubicon Eyes...");

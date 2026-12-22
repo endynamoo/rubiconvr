@@ -129,6 +129,16 @@ KnownDLL status read from this PC's registry
   open question for motion controls (section "What this means").
 - Keyboard/mouse are polled (`GetAsyncKeyState`, `GetKeyboardState`; no `WM_INPUT`) [static, old notes].
 
+### The monitor's size: what the game can ask [static]
+
+For the resolution cap (docs/RENDER-SIZE.md): the only imports that know the monitor are dxgi's
+factories (then `IDXGIOutput::GetDesc` / `GetDisplayModeList` through COM) and user32's
+`GetSystemMetrics`, `GetDesktopWindow` + `GetWindowRect`. No `EnumDisplaySettings(Ex)`,
+`MonitorFromWindow`, `GetMonitorInfo` or `EnumDisplayMonitors`, as imports or as strings. AGS
+(`amd_ags_x64.dll`, game folder) also knows each display's size on AMD cards. Found with `pefile` on the
+import directory and a string dump with section addresses (2026-12-21). [live] the game saved 2560 x 1440
+(this monitor) over the launcher's 2688 x 1512 and made its swap chain at 2560 x 1440.
+
 ## 4. Strings
 
 330 935 ASCII and 37 181 UTF-16 strings of 5+ characters [static]. Selected hits (counts are ASCII / UTF-16):

@@ -42,6 +42,14 @@ angle and a 15° turn. Our values reach the game's camera.*
 *The FOV write: the same camera at the game's field of view, then at ours (1.2 rad), much wider. The switch
 itself happened behind the system menu, so this is a cut from just before to just after.*
 
+<p align="center">
+  <img src="assets/native-stereo-left-eye.gif" width="560" alt="The left eye's view in the training arena, wide and moving with the player's head as they look around">
+</p>
+
+*Native stereo, first light: the left eye's render, with the player's head driving the game's camera at a
+wide headset field of view, in AC test. Both eyes are now drawn from the same game frame; the right eye's
+view is still being fixed, so only the left is shown. The flat game window, recorded on the PC.*
+
 ## Changelog
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
@@ -69,6 +77,18 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   lean and look around from there at real scale; in the garage and anywhere the camera isn't following
   the AC, the game's camera is left alone. A near-plane setting keeps the AC's own head out of the view
   until it can be hidden, and a body probe logs the skeleton (the ACs have five-fingered hands) (#?).
+- 🧪 **Sharper than the monitor:** the game capped its resolution to the monitor's (2560 x 1440), so each eye
+  had half the headset's rows. With `rubiconvr_render_size.txt` beside the game, the mod tells the game the
+  monitor also takes the headset's size (from Windows' own display DLLs, never the game's code) and the
+  launcher sets 16:9 at the eye's full height (5120 x 2880 on a Quest 3 at Ultra; heavy until FSR is wired
+  in). Off by default (#?).
+- 🧪 **Native stereo, first light:** the game's whole frame is now drawn a second time for the right eye in
+  the same game frame (stable through loads, the garage and missions); the left eye is right and follows
+  your head, the right eye's view is being fixed. GIF of the left eye added (#33).
+- 🧪 **FSR per eye, the upscaler:** two AMD FSR contexts, one per eye, at the headset's full eye size from a
+  smaller render, through AMD's own signed FidelityFX DLL beside the mod (swappable, never built in). Offline on
+  an RX 9070 XT, AMD's driver gave both eyes FSR 4; wiring it into each eye's render comes with native
+  stereo (#32).
 - ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
   data only, never the game's code; every address is checked by its signature at start, and a feature whose
   address moved after a game update switches off cleanly instead of crashing (#31).

@@ -76,6 +76,7 @@ add_library(rubiconvr SHARED
     src/platform/StartupWatch.cpp
     src/render/FrameCopy.cpp
     src/render/PresentHook.cpp
+    src/render/RenderSize.cpp
     src/xr/XrScreen.cpp
     # --- XR stereo: native stereo's headset side (src/xr/XrStereo.h) ---
     src/xr/XrStereo.cpp
@@ -289,6 +290,27 @@ rv_selftest(body_place_selftest)
 rv_selftest(body_turn_selftest)
 rv_selftest(ac_eyes_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
+# --- FSR per eye ------------------------------------------------------------------------------
+# DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
+# amd_fidelityfx_dx12.dll loaded from beside the mod (never compiled in or linked: swappable). Only the
+# SDK's MIT API headers are in the repo (third_party/fidelityfx). Not wired into the frame yet: that waits
+# for native stereo's per-eye renders.
+target_sources(rubiconvr PRIVATE
+    src/upscale/FfxLoader.cpp
+    src/upscale/EyeUpscaler.cpp
+)
+target_include_directories(rubiconvr PRIVATE third_party/fidelityfx/include)
+target_link_libraries(rubiconvr PRIVATE wintrust crypt32)
+# The presets and render sizes, the jitter sequence and its projection offset, near/far, vectors, flags,
+# each eye's reset and frame-time rules, the FSR 4 provider pick (upscale/UpscaleMath.h).
+rv_selftest(upscale_math_selftest)
+# Offline: a D3D12 device, the DLL (SKIP without one), two contexts at a Quest 3 eye, dispatches on
+# synthetic inputs, the output's colour per eye.
+rv_selftest(fsr_dispatch_selftest SOURCES src/upscale/FfxLoader.cpp src/upscale/EyeUpscaler.cpp src/common/Log.cpp)
+target_include_directories(fsr_dispatch_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(fsr_dispatch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
+# --- end FSR per eye --------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
@@ -316,3 +338,6 @@ set_target_properties(rubiconvr_launcher PROPERTIES
 # Steam's library files, the start rules, the environment block, the save backups' names, the
 # game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)
+# The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
+# GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
+rv_selftest(render_size_selftest)
