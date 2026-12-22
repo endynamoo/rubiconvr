@@ -39,6 +39,7 @@ struct Published {
 padsnapshot::SeqSnapshot<Published> g_ammo[reload::kArms];
 std::atomic<uint64_t> g_askedAt{0};              // the last Latest()
 std::atomic<Well> g_well{nullptr};
+std::atomic<Listener> g_also{nullptr};
 std::atomic<uint64_t> g_wellAt[reload::kArms]{};  // the last time each arm's well was found
 std::atomic<uint32_t> g_seated[reload::kArms]{};  // asks so far, by weapon
 std::atomic<uint32_t> g_start[reload::kArms]{};
@@ -298,7 +299,8 @@ DWORD WINAPI Thread(void*) {
 
 // ---- What the hands call, on the arms' thread: no lock, no waiting ------------------------------------------------
 
-void OnEvent(const reload::Flow& flow, const reload::Ammo*) {
+void OnEvent(const reload::Flow& flow, const reload::Ammo* ammo) {
+    if (const Listener also = g_also.load(std::memory_order_acquire)) also(flow, ammo);
     const Ask a = AskOf(flow);
     const int weapon = static_cast<int>(flow.eventWeapon);
     if (a.start) g_start[weapon].fetch_add(1, std::memory_order_acq_rel);
@@ -315,15 +317,14 @@ bool FindWell(reload::Arm arm, const reload::Carrier& ac, reload::Place* out) {
 
 }  // namespace
 
-void Start(Well well) {
+void Start(Well well, Listener also) {
     if (g_started.exchange(true)) return;
     g_well.store(well, std::memory_order_release);
+    g_also.store(also, std::memory_order_release);
     reload::Parts parts;
     parts.well = well ? &FindWell : nullptr;
-    if (bridge::Has(bridge::Feature::AmmoRead)) {
-        parts.ammo = &Latest;
-        parts.event = &OnEvent;
-    }
+    parts.event = &OnEvent;
+    if (bridge::Has(bridge::Feature::AmmoRead)) parts.ammo = &Latest;
     reload::Use(parts);
     if (!parts.ammo) {
         Log("reload: the bridge's ammo read is OFF (rubiconvr_bridge_status.txt says why): the reloads are the game's this run");

@@ -284,9 +284,10 @@ slots, once a second and at every change.
 
 ### For the other parts
 
-`weaponammo::Start(well)` in `AsiMain.cpp` hands everything on (`reload::Use`): the ammunition, the events (Seated,
-OldOut) and `well`, where a magazine well is. **It is called with nullptr until feat/reload-mesh gives it one**, and until
-then only `hold test` holds anything.
+`weaponammo::Start(well, also)` in `AsiMain.cpp` hands everything on (`reload::Use`, called there and nowhere else): the
+ammunition, the events (Seated, OldOut; every event goes on to `also`) and `well`, where a magazine well is. **Both are
+nullptr until feat/reload-mesh is merged** (`&reload::view::WellOf`, `&reload::view::OnEvent`), and until then only
+`hold test` holds anything.
 
 A reserve of 0 is given as 0. One without end reads 9999, also where the game gives ammunition for free (`+0x904D90`: it
 then keeps the number it had, and reloads even at 0). While a reload is held, `reloading` is true and `left` stays at the

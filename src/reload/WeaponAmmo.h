@@ -18,11 +18,12 @@ namespace rv::weaponammo {
 
 // Where an arm's magazine well is (reload::Parts::well).
 using Well = bool (*)(reload::Arm arm, const reload::Carrier& ac, reload::Place* out);
+using Listener = void (*)(const reload::Flow& flow, const reload::Ammo* ammo);
 
 // Once, at the mod's start, after the bridge: the thread, and the hands' other parts (reload::Use): the ammunition, the
 // events (Seated ends a held reload, OldOut with a magazine in the hand starts one early) and `well`. Without a well a
-// magazine can never be put in, so nothing is held but by `hold test`.
-void Start(Well well);
+// magazine can never be put in, so nothing is held but by `hold test`. `also`: who else hears every event (the picture).
+void Start(Well well, Listener also);
 
 // Any thread, no lock: the arm's weapon as last read (4 ms old or so). False: not read in the last quarter second, or
 // nobody asked before (asking starts the reading).

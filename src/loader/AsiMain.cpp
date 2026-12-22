@@ -151,9 +151,9 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::shots::Start();
     // Manual reloads, the game's side (reload/WeaponAmmo.h, docs/RELOAD.md): the arm weapons' reload waits for the
     // player's magazine; only while rubiconvr_reload.txt says `hold on` (re-read live). Data through the bridge only.
-    // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its argument: where a magazine well
-    // is (feat/reload-mesh); without one nothing is held but by `hold test`.
-    rv::weaponammo::Start(nullptr);
+    // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are feat/reload-mesh's:
+    // where a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
+    rv::weaponammo::Start(nullptr, nullptr);
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);
