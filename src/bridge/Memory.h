@@ -125,6 +125,9 @@ public:
     // Copies under an exception guard: false when the copy faulted.
     virtual bool RawRead(uintptr_t address, void* dst, size_t n) = 0;
     virtual bool RawWrite(uintptr_t address, const void* src, size_t n) = 0;
+    // A 4-aligned word set to `now` only while it still holds `was`, in one step (no thread of the game gets in
+    // between); `seen`: what it held. False when it faulted, or the backend cannot.
+    virtual bool RawSwap32(uintptr_t, uint32_t /*was*/, uint32_t /*now*/, uint32_t* /*seen*/) { return false; }
     virtual uint64_t NowMs() = 0;
 };
 
@@ -304,6 +307,19 @@ public:
     template <class T>
     bool Write(uintptr_t a, const T& value, WriteVerdict* why = nullptr) {
         return WriteBytes(a, &value, sizeof(T), why);
+    }
+
+    // The same policy for a word the game changes too: `now` only over `was`, in one step. True when it was looked at;
+    // written if *seen == was.
+    bool Swap32(uintptr_t a, uint32_t was, uint32_t now, uint32_t* seen, WriteVerdict* why = nullptr) {
+        WriteVerdict v = (a & 3) ? WriteVerdict::NotWritable : CheckWrite(a, 4);
+        if (v == WriteVerdict::Ok && !space_->RawSwap32(a, was, now, seen)) {
+            Forget(a);
+            v = WriteVerdict::NotMapped;
+        }
+        if (why) *why = v;
+        if (v != WriteVerdict::Ok) writes_refused_.fetch_add(1, std::memory_order_relaxed);
+        return v == WriteVerdict::Ok;
     }
 
     ChainResult Walk(const Chain& c) {

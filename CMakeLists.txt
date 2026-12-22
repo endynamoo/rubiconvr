@@ -398,6 +398,12 @@ rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
 # (AmmoProbe.h), the slots (bridge/AmmoObjects.h).
 target_sources(rubiconvr PRIVATE src/reload/WeaponAmmo.cpp)
 rv_selftest(weapon_ammo_selftest SOURCES src/bridge/Addresses.cpp)
+# --- The blade's energy (docs/BLADE.md "The energy"): what the energy blade takes from the AC's own energy, one payment a
+# game frame (blade/EnergyDrain.h, bridge/EnergyObjects.h), and the read-only probe behind rubiconvr_energy_probe.txt
+# (blade/EnergyProbe.h). The self-test plays the game's own energy rules.
+target_sources(rubiconvr PRIVATE src/blade/BladeEnergy.cpp)
+rv_selftest(blade_energy_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end The blade's energy ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

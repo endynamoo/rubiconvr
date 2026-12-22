@@ -29,6 +29,8 @@ enum class Feature : uint8_t {
     AimWrite,      // writing the arm weapons' shot matrix (hand aim)
     AmmoRead,      // the player's weapon slots: magazines and the game's reload (RELOAD.md)
     AmmoWrite,     // holding an arm weapon's reload open (manual reloads)
+    EnergyRead,    // the player's energy module: the EN gauge's numbers (BLADE.md)
+    EnergyWrite,   // spending it: the frame's cost (the energy blade)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -66,6 +68,10 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::WeaponModuleVtable}, 4},
     {Feature::AmmoWrite, "ammo write", true,
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::WeaponModuleVtable}, 4},
+    {Feature::EnergyRead, "energy read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::EnergyModuleVtable}, 4},
+    {Feature::EnergyWrite, "energy write", true,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::EnergyModuleVtable}, 4},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

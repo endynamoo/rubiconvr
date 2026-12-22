@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "aim/ShotAim.h"
+#include "blade/BladeEnergy.h"
 #include "body/AcEyes.h"
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
@@ -157,6 +158,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are the picture's: where
     // a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
     rv::weaponammo::Start(&rv::reload::view::WellOf, &rv::reload::view::OnEvent);
+    // The energy blade's cost (docs/BLADE.md): taken where the blade is stepped (blade/BladeEnergy.h TakeEnergy); this
+    // starts its log lines and the read-only probe behind rubiconvr_energy_probe.txt.
+    rv::blade::StartEnergy();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

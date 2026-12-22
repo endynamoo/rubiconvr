@@ -80,6 +80,13 @@ public:
         std::memcpy(at, src, n);
         return true;
     }
+    bool RawSwap32(uintptr_t a, uint32_t was, uint32_t now32, uint32_t* seen) override {
+        uint8_t* at = nullptr;
+        if (!Copy(a, 4, &at)) return false;
+        std::memcpy(seen, at, 4);
+        if (*seen == was) std::memcpy(at, &now32, 4);
+        return true;
+    }
     uint64_t NowMs() override { return now; }
 };
 
