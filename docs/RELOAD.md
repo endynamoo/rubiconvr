@@ -289,7 +289,7 @@ modes) at `+0x40`, 0x110 bytes each; how many at `+0x260`, the current one at `+
 
 | In the unit | What |
 |---|---|
-| `+0x14`, `+0x18` | the weapon's id; its parameter row (shared by everyone who carries it: **never written**) |
+| `+0x14`, `+0x18` | the weapon's id; its parameter row (shared by everyone who carries it: **never written**; it need not start on 8 bytes, run63) |
 | `+0x58` | rounds in the magazine (-1: without end) |
 | `+0x5C` | the reserve (-1: without end) |
 | `+0x60` | rounds put aside by a reload that began before the magazine was empty |
