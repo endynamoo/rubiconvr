@@ -1,10 +1,10 @@
 #pragma once
 // The holsters' sounds, made by arithmetic (sound/Synth.h): no recording, nothing of the game's. A weapon as long as a
-// bus going onto a hip as high as a house: a servo, a magnet, a clunk that rings out in the frame.
+// bus going onto the back of a machine as high as a house: a servo, a magnet, a clunk that rings out in the frame.
 //
 //   Near      a hand came to a holster: one soft tick of its servo
-//   Pull      the magnet takes the weapon to the hip (0.2 s): a servo running up over the magnet's hum, cut by Seat
-//   Seat      it is in: the clamp snaps, the weight lands, the hip rings, the servo locks it
+//   Pull      the magnet takes the weapon to the back (0.2 s): a servo running up over the magnet's hum, cut by Seat
+//   Seat      it is in: the clamp snaps, the weight lands, the frame rings, the servo locks it
 //   Release   the clamps let go, steel slides, a servo rises with the weight
 //   Arrive    the weapon is in the hand: a short hard lock
 //   Refused   nothing to draw, or the holster is taken: a dull double knock

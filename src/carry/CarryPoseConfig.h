@@ -2,15 +2,14 @@
 
 // The picture's words in rubiconvr_holsters.txt (docs/HOLSTERS.md), next to the game's exe, re-read live: where a stowed
 // weapon hangs, and `show`. The hands' words in the same file are read by their own parser (carry/CarryConfig.h): each
-// leaves the other's alone (IsPoseWord says which are these). `hip` is the hands' word: the PILOT's hip, in centimetres;
-// `place` is the AC's, in metres. Pure: carry_pose_selftest.
+// leaves the other's alone (IsPoseWord says which are these). `shoulder` is the hands' word: where the PILOT reaches, in
+// centimetres; `place` is the AC's, in metres. Pure: carry_pose_selftest.
 //
 //   show left|right|both|off            draw that arm's weapon stowed, whatever the hands do (to look at the place)
-//   place [left|right] <out> <up> <ahead>   metres from the thigh's joint, in the pelvis' own directions
+//   place [left|right] <out> <up> <ahead>   metres from the shoulder's joint, in the chest's own directions
 //   hang [left|right] <pitch> <yaw> <roll>  degrees: the barrel (or blade) down from straight ahead (90: straight down, more:
 //                                       leaning back), turned outward about the vertical, its upper side turned outward
-//   spread <0..1>                       how much of the leg's own spread at the knee pushes the weapon further out
-//   arc <metres>                        how far outward the way to the hand and back bows
+//   arc <metres>                        how far over the shoulder the way passes, from a hand ahead of it
 //   open <0..1>                         the empty hand's fingers: 0 as the game holds them, 1 as the skeleton's rest pose has them
 //   carrier left|right <bone>|off       a second bone below the elbow that goes along in the POSE (docs/HOLSTERS.md: the sword)
 
@@ -30,10 +29,12 @@ inline constexpr const wchar_t* kPoseFile = L"rubiconvr_holsters.txt";
 struct PoseConfig {
     bool there = false;  // the file is; without it both weapons are in their hands
     bool show[kWeapons] = {};
-    float place[kSides][3] = {{1.1f, 0.2f, -0.7f}, {1.1f, 0.2f, -0.7f}};  // out, up, ahead, metres [guess]
-    float hang[kSides][3] = {{100, 0, 0}, {100, 0, 0}};                 // pitch, yaw, roll, degrees [guess]
-    float spread = 1.0f;
-    float arc = 0.6f;
+    // The rest pose has the shoulder weapons from 10.3 m up, the head at 9.6, the shoulder's joint at 9.2 and an elbow that goes
+    // up to 0.7 behind it (run68): so below the first, beside the second and behind the third. How deep the back is, is a guess.
+    float place[kSides][3] = {{-0.6f, -1.2f, -2.2f}, {-0.6f, -1.2f, -2.2f}};  // out, up, ahead, metres [guess]
+    // The gun's body is on the upper side of its grip: outward, so it lies flat along the back.
+    float hang[kSides][3] = {{100, 0, 90}, {100, 0, 90}};                     // pitch, yaw, roll, degrees [guess]
+    float arc = 1.0f;
     float open = 0.5f;
     std::string carrier[kWeapons];
     int carrierBone[kWeapons] = {-1, -1};  // its number in the skeleton (FindCarriers)
@@ -46,7 +47,7 @@ struct PoseConfigParse {
 };
 
 inline bool IsPoseWord(std::string_view w) {
-    return w == "show" || w == "place" || w == "hang" || w == "spread" || w == "arc" || w == "open" || w == "carrier";
+    return w == "show" || w == "place" || w == "hang" || w == "arc" || w == "open" || w == "carrier";
 }
 
 // The file's text; `there` is set (the caller found the file).
@@ -67,6 +68,10 @@ inline PoseConfigParse ParsePoseConfig(std::string_view text) {
         if (w.empty()) continue;
         const std::string& key = w[0];
         const std::string arg = w.size() > 1 ? w[1] : "";
+        if (key == "spread") {  // from when they were at the hips
+            error("spread is not needed any more: the weapons hang on the back, no leg is in their way");
+            continue;
+        }
         if (!IsPoseWord(key)) {
             r.others += (r.others.empty() ? "" : " ") + key;
             continue;
@@ -102,15 +107,15 @@ inline PoseConfigParse ParsePoseConfig(std::string_view text) {
                 error(key + " takes a number from 0 to " + (key == "arc" ? "4" : "1"));
                 continue;
             }
-            (key == "arc" ? c.arc : key == "open" ? c.open : c.spread) = v;
+            (key == "arc" ? c.arc : c.open) = v;
         }
     }
     char s[512];
     std::snprintf(s, sizeof(s),
-                  "the hips (out, up, ahead): L %g %g %g R %g %g %g m; hanging (pitch, yaw, roll): L %g %g %g R %g %g %g deg; spread %g, arc %g m, "
+                  "behind the shoulders (out, up, ahead): L %g %g %g R %g %g %g m; hanging (pitch, yaw, roll): L %g %g %g R %g %g %g deg; arc %g m, "
                   "the empty hand %g open; carrier L %s R %s; show %s",
                   c.place[0][0], c.place[0][1], c.place[0][2], c.place[1][0], c.place[1][1], c.place[1][2], c.hang[0][0], c.hang[0][1], c.hang[0][2], c.hang[1][0],
-                  c.hang[1][1], c.hang[1][2], c.spread, c.arc, c.open, c.carrier[0].empty() ? "-" : c.carrier[0].c_str(),
+                  c.hang[1][1], c.hang[1][2], c.arc, c.open, c.carrier[0].empty() ? "-" : c.carrier[0].c_str(),
                   c.carrier[1].empty() ? "-" : c.carrier[1].c_str(),
                   c.show[0] && c.show[1] ? "BOTH" : c.show[0] ? "LEFT" : c.show[1] ? "RIGHT" : "off");
     r.notes = s;

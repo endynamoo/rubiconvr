@@ -37,6 +37,7 @@
 #include "body/AcLayout.h"
 #include "body/CamRig.h"
 #include "body/VrikFrame.h"
+#include "body/ArmTrace.h"
 #include "body/VrikMath.h"
 #include "body/VrikPlan.h"
 #include "bridge/Bridge.h"
@@ -51,6 +52,7 @@
 #include "reload/MagazineView.h"
 #include "reload/Reload.h"
 #include "render/CamWrite.h"
+#include "render/FramePace.h"
 #include "xr/HandPose.h"
 #include "xr/StereoPose.h"
 #include "xr/XrInput.h"
@@ -109,8 +111,8 @@ ArmOffsets g_offsets;           // the arms as long as the game has them, whatev
 GamePose g_pose, g_look;         // the newest whole pose of the game's; the look being judged
 std::vector<Qs> g_posed;
 carry::PoseConfig g_carryCfg;      // the picture's words in rubiconvr_holsters.txt
-carry::HipRig g_hips;
-carry::CarryPoser g_carry;         // the weapons at the hips and on their way (docs/HOLSTERS.md)
+carry::BackRig g_back;
+carry::CarryPoser g_carry;         // the weapons on the back and on their way (docs/HOLSTERS.md)
 double g_carryPlay = -1e9;         // when the head camera was last at the AC's eyes
 Solution g_answer;               // what is kept and written; bones 0: nothing
 stereo::SeqBox<Solution> g_published;
@@ -173,6 +175,14 @@ struct Stats {
     float viewYawDeg = 0, bodyYawDeg = 0, usedYawDeg = 0;
 };
 Stats g_stats;
+
+// How fresh the hands are at the solve (xr/HandLead.h), over a few seconds.
+struct HandAges {
+    uint32_t solves = 0, sameFrame = 0;
+    double oldMs = 0, oldMostMs = 0, toMs = 0, apartCm = 0, apartMostCm = 0;
+    uint64_t at = 0;
+};
+HandAges g_handAges;
 
 // ---- Small things -------------------------------------------------------------------------------------------
 
@@ -258,7 +268,7 @@ void RefreshLayout() {
     ForgetSolve();
     const body::Skeleton& k = g_layout.skeleton;
     g_rig = MakeBodyRig(k.bones, k.parents, k.reference);
-    g_hips = carry::MakeHipRig(k.bones, k.parents, g_rig);
+    g_back = carry::MakeBackRig(k.bones, k.parents, g_rig);
     carry::FindCarriers(k.bones, &g_carryCfg);
     g_watch.clear();
     g_sentinels.clear();
@@ -404,6 +414,22 @@ bool TestPose(std::vector<Qs>* pose) {
 
 inline constexpr double kEyeFresh = 0.1;  // seconds: an older camera write is not this frame's
 
+// The hands of the headset frame whose head pose (`headTime`) the camera has, not a newer one's, and beside that head: they are
+// for the moment the picture lights up, the camera's head for a whole headset frame near it (xr/HandLead.h).
+void HandsBesideCamera(int64_t headTime, const stereo::Pose& head, stereo::HandsSnapshot* hands) {
+    HandAges& a = g_handAges;
+    ++a.solves;
+    a.sameFrame += xrinput::HandsOfHead(headTime, hands) ? 1 : 0;
+    const double apart = static_cast<double>(stereo::BesideHead(hands, head.p)) * 100;
+    const int64_t nowNs = pace::NowNs();
+    const double old = static_cast<double>(nowNs - hands->locatedNs) * 1e-6;
+    a.oldMs += old;
+    a.oldMostMs = std::max(a.oldMostMs, old);
+    a.toMs += static_cast<double>(hands->displayTime - nowNs) * 1e-6;
+    a.apartCm += apart;
+    a.apartMostCm = std::max(a.apartMostCm, apart);
+}
+
 // `arms on`: the player's side of the solve, as it is now.
 SolveInput Inputs(uint64_t frame, double nowSec) {
     SolveInput in;
@@ -446,7 +472,11 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     g_aimFrame.place = false;
     const uint64_t now = GetTickCount64();
     stereo::HandsSnapshot hands;
+    // An answer written `at pose` is drawn a frame late, as far as run70's picture shows (docs/HAND-LEAD.md); the palettes'
+    // writer puts each on its own frame.
+    xrinput::ArmsDrawnLate(g_cfg.at == Hook::Pose && !g_held.load(std::memory_order_relaxed) ? 1 : 0);
     g_aimFrame.haveHands = xrinput::NewestHands(&hands) && now - hands.tickMs < 250;
+    if (g_aimFrame.haveHands && hands.led && in.haveHead) HandsBesideCamera(seen ? eye.displayTime : head.displayTime, in.head, &hands);
     if (g_aimFrame.haveHands) {
         g_aimFrame.hands = hands;
         for (int side = 0; side < 2; ++side) {
@@ -508,6 +538,8 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
 void PublishRays(uint64_t frame, uint64_t tickMs) {
     carry::Carry held;
     const bool carried = carry::Latest(&held);
+    blade::Blade blade;
+    const bool haveBlade = blade::Latest(&blade);
     for (int side = 0; side < 2; ++side) {
         const ArmReport& a = g_stats.body.arm[side];
         const bool points = a.posed && a.fade >= 0.99f && Finite(a.muzzle) && Finite(a.barrel) &&
@@ -520,7 +552,8 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
         view.headFrame = g_aimFrame.headFrame;
         view.ref = g_aimFrame.ref;
         if (points) {
-            const V3 o = g_aimFrame.pos + Rot(g_aimFrame.rot, a.muzzle), d = UnitOr(Rot(g_aimFrame.rot, a.barrel), V3{0, 0, 1});
+            const V3 d = UnitOr(Rot(g_aimFrame.rot, a.barrel), V3{0, 0, 1});
+            const V3 o = aim::ShotStart(g_aimFrame.pos + Rot(g_aimFrame.rot, a.muzzle), d, g_cfg.muzzle[0], g_cfg.shotStart);
             const float from[3] = {o.x, o.y, o.z}, along[3] = {d.x, d.y, d.z};
             for (int i = 0; i < 3; ++i) {
                 world.origin[i] = from[i];
@@ -530,6 +563,7 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
             view.valid = 1;
             view.origin = a.viewMuzzle;
             view.dir = a.viewBarrel;
+            view.blade = haveBlade && blade.there && blade.arm == side;
         }
         aim::Publish(side, world, view);
     }
@@ -614,12 +648,12 @@ void SolveFrame(uint64_t frame) {
         g_stats.slowed += static_cast<uint32_t>(r.slowed);
         if (!posed) g_stats.why = r.why;
         // The weapons that are not in their hands, also while the arms are the game's (a controller lost), but only in play:
-        // in the garage, a scene or a menu they are the game's too, and back at the hip at once afterwards.
+        // in the garage, a scene or a menu they are the game's too, and back in their holsters at once afterwards.
         if (camwrite::AcEyesOn()) g_carryPlay = now;
         if (now - g_carryPlay > kHoldSeconds) g_carry.Reset();
         else if (g_carry.Busy() && now - g_pose.at <= kHoldSeconds) {
             if (!posed) g_posed = g_pose.model;
-            posed |= g_carry.Apply(g_hips, g_rig, g_carryCfg, g_cfg, g_pose.model, &g_posed);
+            posed |= g_carry.Apply(g_back, g_rig, g_carryCfg, g_cfg, g_pose.model, &g_posed);
         }
     }
     ++g_stats.solves;
@@ -641,7 +675,7 @@ void SolveFrame(uint64_t frame) {
         return;
     }
     g_answer.layout = g_layoutGen;
-    g_carry.Put(g_hips, g_rig, &g_answer);
+    g_carry.Put(g_back, g_rig, &g_answer);
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
     g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
     g_answer.placed = !g_cfg.test && g_aimFrame.place;
@@ -657,6 +691,86 @@ void SolveFrame(uint64_t frame) {
                                          {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
     blade::draw::AfterSolve(g_answer, blocks);
     slash::AfterSolve(g_answer);  // where its cut is (docs/SWORD-SLASH.md)
+}
+
+// The arm's trace (body/ArmTrace.h, docs/ARM-TRUTH.md): this frame as solved, beside the camera as it was really written.
+void TraceArms(uint64_t frame) {
+    static uint64_t last = ~0ull;
+    if (!armtrace::On() || frame == last) return;
+    camwrite::DrawnEye eye;
+    if (!camwrite::LastDrawnEye(&eye) || static_cast<double>(Qpc() - eye.qpc) > kEyeFresh * g_qpcPerSec) return;
+    last = frame;
+    armtrace::Row r;
+    r.frame = frame;
+    r.tickMs = GetTickCount64();
+    r.qpc = Qpc();
+    r.headNs = eye.displayTime;
+    r.ref = eye.ref;
+    r.head = eye.head;
+    r.eyeWorld = eye.centre;
+    r.acPos = eye.at.t;
+    r.acTurn = TurnOf(eye.at);
+    r.viewYaw = eye.yaw;
+    const SolveReport& b = g_stats.body;
+    r.eyeCamera = b.eyeCamera ? 1u : 0u;
+    r.origin = b.eye;
+    r.bone = b.eyeBone;
+    camwrite::CameraCandidate c[camwrite::kCandidates];
+    const size_t n = camwrite::CameraCandidates(c, camwrite::kCandidates);
+    for (size_t i = 0; i < n; ++i) {
+        if (c[i].source != 0) continue;
+        r.haveWritten = 1;  // the newest of ours
+        r.writtenFwd = {c[i].world[8], c[i].world[9], c[i].world[10]};
+        r.written = {c[i].world[12], c[i].world[13], c[i].world[14]};
+        break;
+    }
+    const stereo::HandsSnapshot& hands = g_aimFrame.hands;
+    r.handsNs = hands.displayTime;
+    r.handsTickMs = hands.tickMs;
+    padsnapshot::Published pad;
+    const bool pulled = xrinput::NewestPad(pad);
+    for (int side = 0; side < 2; ++side) {
+        const ArmReport& a = b.arm[side];
+        armtrace::Arm& t = r.arm[side];
+        if (g_aimFrame.haveHands && hands.valid[side]) t.flags |= armtrace::kHand;
+        if (hands.tracked[side]) t.flags |= armtrace::kTracked;
+        if (a.posed) t.flags |= armtrace::kPosed;
+        if (a.aimed) t.flags |= armtrace::kAimed;
+        if (a.limited) t.flags |= armtrace::kLimited;
+        if (g_carry.Empty(side)) t.flags |= armtrace::kEmpty;
+        t.raw = hands.raw[side];
+        t.used = hands.grip[side].p;
+        t.aim = hands.aim[side].q;
+        t.goal = a.palm;  // (the point on the player's hand, here and below: with `hand palm` not the bone)
+        const ArmBones& bones = g_rig.arm[side];
+        if (a.posed && g_posed.size() == static_cast<size_t>(g_rig.n)) {
+            t.shoulder = g_posed[bones.upper].t;
+            t.hand = g_posed[bones.hand].t + Rot(g_posed[bones.hand].q, a.palmInHand);
+        }
+        t.muzzle = a.muzzle;
+        t.barrel = a.barrel;
+        t.longer = a.longer;
+        t.offDeg = a.offDeg;
+        t.fade = a.fade;
+        if (pulled) t.trigger = (side == 0 ? pad.pad.leftTrigger : pad.pad.rightTrigger) / 255.0f;
+    }
+    armtrace::Solved(r);
+}
+
+// ... and what the arms' hand bones hold now (g_bytes, as just read), at Present and as the render thread starts.
+void TraceLook(Hook hook) {
+    if (!armtrace::On() || (hook != Hook::Present && hook != Hook::Render) || !g_rig.Usable()) return;
+    const std::vector<uint8_t>& now = g_bytes[static_cast<int>(Array::Model)];
+    bool ours[2] = {};
+    V3 hand[2];
+    for (int side = 0; side < 2; ++side) {
+        const int bone = g_rig.arm[side].hand;
+        if (static_cast<size_t>(bone + 1) * kQs > now.size()) return;
+        const Qs found = body::LoadQs(now.data() + bone * kQs);
+        hand[side] = found.t + Rot(found.q, g_stats.body.arm[side].palmInHand);
+        ours[side] = g_answer.bones > bone && (g_answer.moved[bone] & kMovedModel) && Len(found.t - g_answer.solved[bone].t) < 0.001f;
+    }
+    armtrace::Looked(hook == Hook::Render, Qpc(), ours, hand);
 }
 
 Space SpaceNow(const Buffers& b) { return b.local && g_localTrusted ? g_cfg.space : Space::Model; }
@@ -802,7 +916,11 @@ void VisitLocked(Hook hook, uint64_t frame) {
         Stop();
         return;
     }
-    if (hook == Hook::Camera) SolveFrame(frame);
+    TraceLook(hook);
+    if (hook == Hook::Camera) {
+        SolveFrame(frame);
+        TraceArms(frame);
+    }
     if (!mayWrite) {
         if (g_held.load(std::memory_order_relaxed)) g_stats.why = "";
         else if (g_cfg.write) g_stats.why = "the bridge's body write is off (not the known build)";
@@ -965,6 +1083,11 @@ void ProbeLayout(std::vector<std::string>* lines) {
                          "the AC's %s and yaw_offset stays 0",
                          l.x, l.y, l.z, r.x, r.y, r.z, g_rig.front.x, g_rig.front.y, g_rig.front.z, g_rig.frontYaw / kRad,
                          g_rig.front.z < 0 ? "back" : "front"));
+    for (int side = 0; side < 2; ++side) {
+        const V3 p = g_rig.palm[side];
+        lines->push_back(Fmt("vrik: probe: %s: the gun's grip in the hand bone's frame (`hand palm`), from the rest pose: (%.3f,%.3f,%.3f); it should be "
+                             "%s_Weapon_00's l.t in the lines below", side == 0 ? "L" : "R", p.x, p.y, p.z, side == 0 ? "L" : "R"));
+    }
     lines->push_back(Fmt("vrik: probe: the chest turns at %s#%d with %d bones (the legs are not among them); the shoulders ride %s#%d",
                          BoneName(g_rig.spine).c_str(), g_rig.spine, static_cast<int>(g_rig.torsoTree.size()),
                          BoneName(g_rig.chest).c_str(), g_rig.chest));
@@ -1084,7 +1207,7 @@ void Second() {
             lines.push_back(Fmt("vrik: put back: %u bone(s) got the game's values again; %u had already been rewritten by the game or "
                                 "were out of reach",
                                 st.restored, st.restoredGone));
-        if (cfg.arms && g_carryCfg.there) lines.push_back(g_carry.Text(g_hips));
+        if (cfg.arms && g_carryCfg.there) lines.push_back(g_carry.Text(g_back));
         if (cfg.arms) {
             std::string s = "vrik: arms:";
             for (int side = 0; side < 2; ++side) {
@@ -1096,12 +1219,13 @@ void Second() {
                     s += Fmt(" %s %s, fade %.2f%s%s |", name, a.hand ? "hand tracked" : "NO hand pose", a.fade,
                              a.solved.why[0] ? ", not solved: " : "", a.solved.why);
                 } else {
-                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) miss %.2f m, arm x%.2f, elbow %.0f deg%s%s%s, scale %.2f, fade %.2f%s |", name, a.goal.grip.x,
-                             a.goal.grip.y, a.goal.grip.z, a.miss, a.longer, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
+                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) miss %.2f m, shoulder gives %+.2f m, arm x%.2f, elbow %.0f deg%s%s%s, scale %.2f, fade %.2f%s |", name, a.goal.grip.x,
+                             a.goal.grip.y, a.goal.grip.z, a.miss, a.give, a.longer, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
                              a.solved.coned ? ", shoulder cone" : "", a.hand ? "" : ", NO hand pose now", a.scale, a.fade,
                              a.solved.ok ? "" : ", kept from the last solve");
                 }
             }
+            s += Fmt(" the chest leans %.1f deg after them |", st.body.leanDeg);
             s += Fmt(" yaw: view %.1f, the body's +Z (its back) %.1f deg%s, the view in the model %+.1f deg%s%s", st.viewYawDeg,
                      st.bodyYawDeg, st.haveYaw ? "" : " (NOT both read)", st.usedYawDeg, st.body.why[0] ? " | " : "", st.body.why);
             lines.push_back(s);
@@ -1113,6 +1237,16 @@ void Second() {
                                     st.body.eye.z, Len(d), d.y, std::atan2(Len(d), 4.0f) / kRad));
             }
             if (st.body.arm[0].posed || st.body.arm[1].posed) lines.push_back(AimText(st.body));
+            if (HandAges& h = g_handAges; h.solves && GetTickCount64() - h.at >= 5000) {
+                const double n = h.solves;
+                if (h.at)
+                    lines.push_back(Fmt("vrik: hands: located %.1f ms before the solve (%.1f at most), for the moment %.1f ms after it (if the headset's clock "
+                                        "is the performance counter); of the camera's own headset frame in %u of %u solves; the head of the hands' moment "
+                                        "%.2f cm (%.2f at most) from the camera's, taken along",
+                                        h.oldMs / n, h.oldMostMs, h.toMs / n, h.sameFrame, h.solves, h.apartCm / n, h.apartMostCm));
+                h = HandAges{};
+                h.at = GetTickCount64();
+            }
         }
         if (cfg.probe && !gate) {
             lines.push_back(Fmt("vrik: probe: waiting for the AC eyes' gate (%s)", st.why));
@@ -1277,6 +1411,7 @@ void Start() {
     g_qpcPerSec = static_cast<double>(f.QuadPart);
     g_kick = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!g_kick) return;
+    armtrace::Start();
     if (HANDLE t = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(t);
     Log("vrik: watching for %ls (probe | test raise | arms on; off without it)", kFile);
 }
@@ -1299,13 +1434,13 @@ void HoldWrites(bool held) { g_held.store(held, std::memory_order_relaxed); }
 // from the other points are for the probe and the test.
 void OnPresent() {
     if (!g_any.load(std::memory_order_relaxed)) return;
-    if (!g_lookAll.load(std::memory_order_relaxed) && g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Present)) return;
+    if (!g_lookAll.load(std::memory_order_relaxed) && !armtrace::On() && g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Present)) return;
     Visit(Hook::Present);
 }
 
 void OnRenderFirstList() {
     if (!g_any.load(std::memory_order_relaxed)) return;
-    if (!g_lookAll.load(std::memory_order_relaxed) && g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Render)) return;
+    if (!g_lookAll.load(std::memory_order_relaxed) && !armtrace::On() && g_at.load(std::memory_order_relaxed) != static_cast<int>(Hook::Render)) return;
     Visit(Hook::Render);
 }
 

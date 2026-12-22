@@ -24,6 +24,7 @@
 #include "input/PadMap.h"
 #include "input/TriggerHold.h"
 #include "platform/CleanExit.h"
+#include "reload/HipPlace.h"
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadFeel.h"
 #include "reload/ReloadFlow.h"
@@ -90,6 +91,7 @@ Second g_second;
 
 ReloadFlow g_flow;
 BodyFrame g_body;
+HipPlace g_hipPlace[kArms];
 SimWeapon g_sim[kArms];
 KeptWalk g_walk;
 PatternPlayer g_felt[kArms];
@@ -99,7 +101,7 @@ bool g_trigger[kArms] = {};
 double g_magnetAt = 0, g_missAt = -1e9;
 double g_noEjectAt = -1e9;
 uint32_t g_seq = 0;
-uint32_t g_pairs[kArms] = {};  // carry::Pairs, as last seen
+uint32_t g_pairs[kArms] = {};  // carry::ForReload, as last seen
 ForGrips g_forGrips;           // ... and what they get back
 Config g_words;
 uint64_t g_forGripsMs = 0;
@@ -227,6 +229,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
     if (g_forget.exchange(false, std::memory_order_acq_rel)) {
         g_flow.Reset();
         g_body.Reset();
+        for (HipPlace& p : g_hipPlace) p.Reset();
     }
     if (gen != g_usedGen) {
         g_usedGen = gen;
@@ -267,18 +270,20 @@ void Step(double nowSec, const vrik::SolveReport& r) {
         if (a.scale > 0.1f) in.scale = a.scale;
 
     uint32_t pairs[kArms];
-    carry::Pairs(pairs);  // counted a moment ago, in this same camera write
+    bool behind[kArms];
+    carry::ForReload(pairs, behind);  // from a moment ago, in this same camera write
     for (int i = 0; i < kArms; ++i) {
         const vrik::ArmReport& a = r.arm[i];
         HandIn& h = in.hand[i];
         h.pair = pairs[i] != g_pairs[i];
         g_pairs[i] = pairs[i];
+        h.behind = behind[i];
         h.rest = controls && touch.rest[i];
         g_trigger[i] = controls && touch.trigger[i] > (g_trigger[i] ? padmap::kReleaseAt : padmap::kPressAt);
         h.trigger = g_trigger[i];
         h.tracked = havePoses && poses.valid[i] && a.posed && g_body.Have() && placed;
         if (!h.tracked) continue;
-        h.body = g_body.In(poses.grip[i].p);
+        h.body = g_hipPlace[i].Step(g_body.In(poses.grip[i].p), poses.tracked[i] != 0, dt);
         const Pose3 world = OutOf(carrier, Fist(Reachable(a, g_goal[i].grip), g_goal[i]));
         h.world = At(world.pos, world.turn);
     }

@@ -451,3 +451,20 @@ Genkō (MIT, same author): `src/game/NativeArms.h` (rigid pieces, `ElbowDirectio
 `src/game/NativeSpine.h` (the chest that follows the gaze past a free angle, `TwistGoal`, `GazeHeading`), `src/game/NativePosture.h` (the chest
 made square against the animation's own turn, `SquareChest`),
 `src/game/FingerPose.h` (not ported yet). No other project's code was read.
+
+## 13. The hand on the player's hand (2026-12-22, after run70)
+
+**One eye (`eye camera`).** The hands are measured from the eye the camera was written from (`camwrite::DrawnEye`: place, the AC's
+matrix, yaw and head pose of one write). Before (`eye bone`) it was the animated Head bone, evened out over 0.5 s, without `eye_up`:
+run70 has that 0.9 m below the camera standing and about 2 m boosting [measured from the logs].
+
+**The body gives way (`reach free`).** As a hand goes out: the shoulder joint comes along (`shoulder_give`, 0.45 m), the chest leans
+(`chest_lean`, 10 deg), the arm grows for the rest. A hand at the shoulder pushes the joint back. The arms have no `joint_speed`, no
+shoulder cone and, unless the file has the word, no `wrist_limit`: each took the hand or the gun off the player's. `reach eased`: as before.
+
+**The palm (`hand palm`).** The gun's grip (the weapon bone, 0.64 m from the hand bone) goes to the player's hand, and the gun turns about
+it. `hand wrist`: the hand bone, as before.
+
+`vrik_frame_selftest <rubiconvr_hand_trace.csv>` plays a run's own hands against a moving AC. It assumes that the frame is drawn with
+the answer and the matrix of its own camera write. Open: whether `at pose` draws last frame's answer (the test prints what that
+costs), and arm snaps of up to 45 deg a frame when the body drops 3 m in a quarter of a second with the hand at the shoulder.

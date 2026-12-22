@@ -1,67 +1,46 @@
-# Holsters at the hips
+# Holsters behind the shoulders
 
-The owner, 2026-12-22: "figuring out holsters for left and right hip to stow weapons and grab them". The parts and what
-they tell each other: `src/carry/CarryTypes.h`.
+Reach back over your own shoulder and squeeze the grip: the weapon in that hand is stowed on your AC's back. The same again
+draws it. The parts and what they tell each other: `src/carry/CarryTypes.h`.
+
+They were at the hips until run68, 2026-12-22. The owner: "if I want to shoot my shoulder weapons, I have to hit grip, and if I'm
+relaxing my arms, that's exactly where the hip holsters are". So the holsters went behind the shoulders, where nobody rests a
+hand. The magazines and the quick reload stayed at the hips ([RELOAD.md](RELOAD.md)).
 
 ## The hands
 
-Status: written 2026-12-22, **untested in the headset** (🧪). Code: `src/carry/CarryFlow.h` (what happens when),
-`CarryConfig.h` (the words), `Carry.cpp` (the live part), `src/input/HolsterHold.h` (what the game does not get).
-Self-test: `carry_flow_selftest`.
+Status: the reach was tried in run69 with the hip holsters moved up by hand, and was good, also "relaxed arms and the grip fire the
+shoulder weapons". What was built from that run is **untested in the headset** (🧪). Code: `src/carry/CarryFlow.h` (what happens
+when), `CarryConfig.h` (the words), `Carry.cpp` (the live part), `src/input/HolsterHold.h` (what the game does not get). Self-test:
+`carry_flow_selftest`.
 
 ### What the pilot does
 
-1. Bring an open hand to a hip, either one. A tick says: the grip is the holster's now.
-2. Squeeze the grip within a second and a half. The weapon leaves the hand and flies the last bit into the holster, a fifth of a second.
+1. Reach back beside your neck with an open hand, the left one over the left shoulder, the right one over the right. A tick says:
+   the grip is the holster's now.
+2. Squeeze, whenever you like. The weapon flies the last bit to the AC's back, a fifth of a second.
 3. The hand is empty. Its trigger does nothing, its aim dot is gone, and it can do other things.
-4. Bring it back to that hip and squeeze again: the weapon flies into the hand and fires as before.
+4. The same again, and the weapon is in the hand and fires as before.
 
-Each weapon belongs to its own arm's hand: the left hand draws the left arm's weapon, from whichever hip it hung it on.
-A holster holds one weapon. A full one, or a hip where this hand has nothing to draw, refuses with an event of its own.
+With your arms down, or held out, a grip is always the shoulder weapon's.
 
-### Where a hip is
+### Where it is
 
-The place is the magazines' (`docs/RELOAD.md` "The hands"), from the headset alone: half a metre under the neck, 20 cm to
-each side. The zone is wider: within 45 cm, at most 30 cm ahead of the neck, and left again 12 cm past either. A hand is at
-its own hip until it is 10 cm past the body's middle.
+From the headset alone, measured from the neck: 17 cm to the side, 14 cm above, 4 cm behind. A hand is there within 24 cm of that,
+no more than 10 cm ahead of the neck, and nearer to it than to its hip. It has left 4 cm past that. A hand is behind its own shoulder
+until it is 10 cm past the body's middle.
 
-The width is from the first evening in the headset (run64, `reload:` lines). With the magazines' 26 cm the hands never got
-in: trying, the nearest was 24 to 39 cm. But in the same log both hands were within 45 cm of a hip most of the time, just
-holding the guns:
+Run69 recorded both hands in every frame of the headset, 380 s of them:
 
-| The hand | From the hip | Ahead of the neck | In the zone |
-|---|---|---|---|
-| on the hip | 3 cm | | yes |
-| at the thigh, where a pistol hangs | 19 cm | 2 | yes |
-| the arm hanging straight down | 25 cm | 5 | yes |
-| the arm down and a little ahead | 32 cm | 12 | yes |
-| elbows bent, guns at the waist | 33 cm | 28 | yes |
-| run64, the right gun held at rest (worked out from the arms' lines, some 6 cm unsure) | 37 cm | 29 | just |
-| run64, the left gun held at rest (the same) | 40 cm | 34 | no |
-| on a seated pilot's knees | 48 cm | 42 | no |
-| both arms held out to aim | 57 cm | 45 | no |
+| The hand | From the neck: out, up, ahead | There |
+|---|---|---|
+| six reaches, where the hand stopped | 12 to 18, 10 to 19, -10 to 5 | yes, 7 to 18 cm deep |
+| at rest, elbows bent, the nearest it came | 20, -11, 9 | no, by 4 cm |
+| arms hanging (run68) | 20 to 30, -62 to -45, -6 to 15 | no |
+| aiming (run68) | 0 to 30, -25 to 0, 25 to 45 | no |
 
-So a place alone cannot tell a hand that wants the holster from one that holds a gun. The movement can.
-
-### Coming to a hip
-
-The holsters look at a hand that has **come**, with its grip open: from outside the zone, or 8 cm (`nearer`) closer to the
-hip than it was, inside it. The tick says so. It holds for 1.5 s (`stay`), and each 8 cm more begins it again. It ends early
-when the hand goes 8 cm further off than it got. A hand whose squeeze at the hip has just opened has come, too, so what was
-stowed can be drawn at once. An empty hand right at the hip (26 cm, where no gun is held at rest) may wait there as long as it
-likes.
-
-A hand that is only there, or came with its grip closed, is the shoulder weapon's. Lift it by a hand's width and put it back,
-and it has come.
-
-What is left: a gun that is lowered from aiming to the waist comes to the hip as well, and a shoulder shot from that hand within
-the next second and a half stows it. In the self-test's made-up fight that was 22 of 60 shots fired within 1.3 s of lowering a gun,
-and none later. If it happens in the headset: `stay 0.8`, or `zone_front 25`.
-
-Learning the hips was looked at and left out. The head's height over the floor says nothing about a seated pilot's hips, and OpenXR's
-LOCAL space, the one in use, does not have the floor. Where the hands rest is where the guns are held, 30 cm ahead of the hips:
-holsters moved there would take every shoulder shot. The log now gives the hand's place with each tick, squeeze and draw, and that is
-what to learn from.
+Nothing else in that run was inside. A wider zone is worse: 30 cm would have held the resting hand for two and a half seconds, and its
+grip would have stowed the gun instead of firing.
 
 ### Whose grip is it
 
@@ -71,14 +50,14 @@ it is squeezed, from the tick on. A press then reaches only us:
 
 | The hand at that moment | The grip is |
 |---|---|
-| has come to the hip | the holster's until it opens, wherever the hand goes |
-| at the hip for longer, or came with the grip closed | the shoulder weapon's |
-| fired its weapon or its shoulder's within 0.3 s (`guard`) | the shoulder weapon's: that is a fight at the hip, not stowing |
+| behind its shoulder, for however long | the holster's until it opens, wherever the hand goes |
+| came there with the grip closed | the shoulder weapon's until it opens |
+| fired its weapon or its shoulder's within 0.3 s (`guard`) | the shoulder weapon's |
 | swinging past at more than 4.5 m/s (`slow`) | the shoulder weapon's |
-| anywhere else, or already squeezed when it came | the shoulder weapon's until it opens |
+| anywhere else | the shoulder weapon's, at once |
 
-With `early 0.2` a grip may also close up to 0.2 s before the hand arrives, within 8 cm of the zone (`band`); a press there by a
-hand that is not coming then reaches the shoulder weapon one game frame late. It is off: only an open hand comes to a hip.
+An empty hand draws whatever its trigger did. With `early 0.2` a grip may also close up to 0.2 s before the hand arrives, within 8 cm
+of the zone (`band`). It is off. If the log often says `it closed before the hand got there`, try it.
 
 A press that was not taken beforehand never moves a weapon, so no press does both. The self-test runs the headset at 72 to
 125 Hz against 22 to 90 game frames a second and has the game read the pad every millisecond.
@@ -88,35 +67,34 @@ The grips are taken from the VR pad on its way to the game (`HolsterHold.h`), as
 one is enough. A real gamepad is never held back. The values are 400 ms old at most: when our thread stops, everything is
 the pilot's again. In a menu, every grip and trigger is the menu's.
 
-### A magazine at the same hip
+### The magazines at the hips
 
-Run65: each time the pilot took a magazine their sword went into its holster as well, three times out of three. The rule was
-"the thumb takes magazines, the grip moves weapons, neither looks at the other", but a thing is held with both: the grip came
-0.24 s before the thumb, with it, and 0.03 s after it. Since then one place (`CarryFlow.h` "WITH THE RELOADS") says whose a squeeze
-at a hip is, and it is one thing's only, until the grip opens:
+At a hip the holsters have no say. One thing keeps a grip from the shoulder weapon there: a magazine that is **out**, for it is taken
+with thumb and grip, and in run65 the grip came 0.24 s before the thumb, with it, and 0.03 s after it. A squeeze is one thing's only:
 
 | At a hip | The squeeze |
 |---|---|
-| thumb and grip, a weapon's magazine is out | takes a magazine, or loads this hand's own empty weapon. No weapon moves |
-| the grip alone, a magazine is out | waits 0.3 s (`pair` in `rubiconvr_reload.txt`) for the thumb, then stows or draws |
-| thumb and grip, none out but one part-used | refused with the buzz: there is nothing to take yet, and no weapon moves |
-| the grip alone, one part-used | waits 0.12 s, then stows; a thumb within 0.3 s still turns the weapon back |
-| thumb or not, every magazine full | stows or draws at once |
-| a hand with a magazine, or half a second after (`after`) | moves nothing |
+| no magazine is out | fires the shoulder weapon at once, thumb or no thumb |
+| thumb and grip, a weapon's magazine is out | takes a magazine, or loads this hand's own empty weapon |
+| the grip alone, a magazine is out | waits 0.3 s (`pair` in `rubiconvr_reload.txt`) for the thumb, then fires the shoulder weapon. A short tap is handed on afterwards; a second tap ends the wait |
+| a hand with a magazine | fires nothing |
 
-Away from the hips a grip fires the shoulder weapon, also with a magazine in that hand; only one that closes within half a
-second of taking it is still part of holding it. A hand that hangs by the hip and did not just come there fires at once, unless
-its thumb is down right at the hip (26 cm) while a magazine is out. All of this runs without `rubiconvr_holsters.txt` too: then
-nothing is ever stowed, but the squeeze that takes a magazine still fires no missile. (With no magazine out, a grip that closes
-before its thumb does fire one there: nothing says yet that it is for a magazine.)
+Away from the hips a hand with a magazine fires its shoulder weapon as always; only a grip that closes within half a second (`after`)
+of taking the magazine is still part of holding it. Behind the shoulder the thumb means nothing, no magazine is taken there, and a hand
+that has one, or had one half a second ago, moves no weapon.
 
-A weapon that is not in its hand takes no magazine. One that was on its way to it is let go after half a second, and nothing is
-lost.
+All of this runs without `rubiconvr_holsters.txt` too; then nothing is ever stowed. A weapon that is not in its hand takes no
+magazine. One that was on its way to it is let go after half a second, and nothing is lost.
 
 ### Lost hands and everything else that goes away
 
-- **The headset loses the hand**, which it does at the hips: the hand is where it was, and a squeeze within a second still
-  counts there. Later the grip is the shoulder's.
+- **The headset does not see the hand behind the shoulder.** OpenXR says so with its *tracked* bit, and the mod then holds the hand
+  still ([HAND-TRACKING.md](HAND-TRACKING.md)), so it would stop short of the holster. The holsters look at the place the runtime
+  guesses instead, for half a second. A hand also counts as there when it was last seen going there and would have been 5 cm inside
+  within a quarter of a second. It stays there until it is seen elsewhere, or for 3 s (`lost`). At a hip a lost hand stays where it was
+  held. The price: a hand lost while it rises fast toward the shoulder, and then lowered unseen, still has the holster's grip for up to
+  3 s, so a squeeze then stows instead of firing.
+  With Virtual Desktop the bit never went in run69, so there none of this is needed, and none of it has been tried in a headset.
 - **The controller goes away** (asleep, off, out of range): its grip reads open, but nothing ends and nothing begins. When it
   comes back with the grip held, that is not a new squeeze.
 - **Nothing but a squeeze moves a weapon.**
@@ -134,49 +112,47 @@ in its hand and has arrived.
   slot to the game (`aim/ShotAim.cpp` asks by itself too, also for `test`).
 - `Weapon::way` runs evenly from 0 to 1. A weapon can be turned back on its way: `way` then becomes 1 - `way`. A picture that
   eases it the same from both ends (a smooth step) shows no jump. `from` says where it comes from, which a draw needs: with
-  `sides either` that can be the other hip.
+  `sides either` that can be the other shoulder.
 - `Stowed` and `Drawn` come when it arrives. The start is `way` leaving 1.
 - The energy blade (`blade/Blade.h`, `Parts::inHand`): a stowed sword cannot be lit, and a lit one goes out as it leaves the hand.
-- One event a write; `events` counts them. `eventWeapon` is the weapon, `eventSide` the hip, `eventHand` the hand that feels it.
+- The reload asks `carry::ForReload`: which squeezes are its own, and which hand is behind a shoulder, so at no hip.
+- One event a write; `events` counts them. `eventWeapon` is the weapon, `eventSide` the shoulder, `eventHand` the hand that feels it.
 
 ### The words
 
-`rubiconvr_holsters.txt` next to the game's exe, read again every 250 ms. Without it nothing here runs. `arms on` in
-`rubiconvr_vrik.txt` is needed. Lengths are the pilot's centimetres, times are seconds.
+`rubiconvr_holsters.txt` next to the game's exe, read again every 250 ms. A file with `on` in it is all it takes; without the file
+nothing here runs. `arms on` in `rubiconvr_vrik.txt` is needed. Lengths are the pilot's centimetres, times are seconds.
 
 | Word | Without it | What it does |
 |---|---|---|
-| `sim` | off | to try the hands without the picture: each tick is logged, too |
-| `sides either` / `sides own` | either | either hip for either hand, or each hand its own |
-| `zone_size` | 45 | this near a hip |
-| `zone_front` | 30 | no further ahead of the neck than this |
-| `zone_keep` | 12 | past either by this the hand has left |
-| `stay` | 1.5 | a grip stows this long after the hand came |
-| `nearer` | 8 | this much closer to the hip and the hand has come again; as much further off and it has gone |
-| `across` | 10 | this far past the body's middle a hand is at the other hip |
-| `height` | 175 | the pilot's height, for the hips |
-| `hip OUT DOWN BACK` | 20 0 5 | the hips from the neck instead; DOWN 0 is from the height |
+| `shoulder OUT UP BACK` | 17 14 4 | where to reach, from the neck |
+| `zone_size` | 24 | this near it |
+| `zone_front` | 10 | no further ahead of the neck than this |
+| `zone_keep` | 4 | past either by this the hand has left |
+| `sides own` / `sides either` | own | each hand its own shoulder, or either one |
+| `across` | 10 | this far past the body's middle a hand is behind the other shoulder |
+| `lost` | 3 | a hand the headset lost there still counts as there for this long |
 | `early` | 0 | a squeeze just outside waits this long for the hand; 0 is off |
 | `band` | 8 | how far outside that may be |
 | `way` | 0.2 | the weapon's flight; 0 is at once |
 | `guard` | 0.3 | no stowing this soon after the trigger |
 | `slow` | 450 | nor by a hand faster than this, cm a second |
 | `withhold on/off` | on | a stowed weapon's trigger is kept from the game |
-| `hint on/off` | on | the tick at the hip |
+| `hint on/off` | on | the tick |
 | `log on/off` | on | the line a second, while something goes on |
+| `sim` | off | to try the hands without the picture: each tick is logged, too |
 | `off` | | the whole feature |
 
-The sounds and the vibrations have words of their own in the same file (below); each part names the other's in the log.
-
-`height` and `hip` are also words of `rubiconvr_reload.txt`, with the same defaults: change them in both. So are the `zone_`
-words, whose defaults there are the magazines' own.
+The sounds and the vibrations have words of their own in the same file (below); each part names the other's in the log. `hip`, `height`,
+`stay` and `nearer` were words of the hip holsters: the log says they are not used. **An old file's `zone_` words still count**, and
+those numbers were for the hips: take them out.
 
 ### Where the numbers come from
 
-Genkō's scabbard, back slot and quiver (`src/game`), whose owner tuned them in the headset: 0.16 s to turn a sword into the
-hand and 0.2 s to leave a bow string (`way`), 0.3 s after a parry before the katana may be sheathed (`guard`; 1.5 s was
-"hard to get in a fight"), 450 cm/s for the back slot (`slow`; 300 refused real ones). The zone is from run64. Guesses: `stay`,
-`nearer`, `across`, `band`, the second a lost hand still counts, the 3 s of a scene.
+The place and the zone: run69, above. Genkō's scabbard, back slot and quiver (`src/game`), whose owner tuned them in the headset:
+0.16 s to turn a sword into the hand and 0.2 s to leave a bow string (`way`), 0.3 s after a parry before the katana may be sheathed
+(`guard`; 1.5 s was "hard to get in a fight"), 450 cm/s for the back slot (`slow`; 300 refused real ones). Guesses: `lost`, `across`,
+`band`, the half and the quarter of a second of a hand out of sight, the 3 s of a scene.
 
 ## Sound and feel
 
@@ -188,46 +164,49 @@ Self-test: `carry_sound_selftest`.
 | When | What it is | In the hand |
 |---|---|---|
 | Near | one soft tick of a servo, at most twice a second | a tick |
-| a weapon starts for a hip | the magnet: a servo running up over a hum, cut short by the clunk | |
-| Stowed | the clamp snaps, the weight lands, the hip rings out for more than a second, the servo locks it | a hard thump, then its ring |
+| a weapon starts for the back | the magnet: a servo running up over a hum, cut short by the clunk | |
+| Stowed | the clamp snaps, the weight lands, the frame rings out for more than a second, the servo locks it | a hard thump, then its ring |
 | a weapon starts for a hand | the clamps let go, steel slides, a servo rises | |
 | Drawn | it locks into the hand (without a way before it: the whole sound of the draw) | a kick |
 | Refused | a dull double knock | two knocks |
 
 The clunk comes with the weapon: Stowed and Drawn are told as `way` reaches 1. A weapon that turns back on its way ends the
-magnet and is heard leaving, without a clunk. Each sound is at its hip or hand as the head turns; the hips are taken from
-the headset (0.68 m under the eyes, 20 cm to each side, turned as the body is).
+magnet and is heard leaving, without a clunk. Each sound is behind its shoulder or at its hand as the head turns. Behind the shoulder
+is 28 cm to the side, 35 behind and 22 under the eyes, turned as the body is: a little further off than the hand reaches, for a clamp
+right at the ear would be twice as loud.
 
 A Carry older than 0.25 s, a menu, a pause: nothing is played, and nothing of it afterwards.
 
 The words, in `rubiconvr_holsters.txt`, read once a second; without the file there is no sound of the holsters: `sound on` or
 `off`, `volume 0..2` (1), `volume_near`, `volume_stow`, `volume_draw`, `volume_refused` (0..2, 1 each), `haptics 0..2` (1).
 
-The live test: bring a hand to a hip (the tick), stow (the magnet, then the clunk as the weapon arrives, not before), turn the
-head while it rings (it stays at the hip), draw, and try a full holster (the double knock). The log: `holster sound: on ...`,
+The live test: reach over a shoulder (the tick), stow (the magnet, then the clunk as the weapon arrives, not before), turn the
+head while it rings (it stays behind that shoulder), and draw. The log: `holster sound: on ...`,
 `holster sound: its 18 sounds are made`, `holster sound: the first one plays`.
 
 ## The picture
 
-Status: written 2026-12-22, **untested in the headset** (🧪); in run65 the hands' part worked and the weapon stayed visible in
-the hand: this is that part. Code: `src/carry/CarryPose.h` (the place at the hip, the way, the
+Status: written 2026-12-22, **untested in the headset** (🧪). Code: `src/carry/CarryPose.h` (the place on the back, the way, the
 bones), `CarryPalette.h` (the same in the draw data), `CarryPoseConfig.h` (the words); small insertions in `body/Vrik.cpp` and
 `render/Palette.cpp`. Self-test: `carry_pose_selftest`.
 
-A stowed weapon hangs outside the AC's thigh, barrel or blade down and slightly back. On its way (`Weapon::way`) it flies
-a small bow outward and turns the shorter way round. The empty hand's fingers open half, and it lies as you hold the
-grip: there is nothing in it to aim. The other hand goes on aiming.
+A stowed weapon hangs on the AC's back behind that shoulder, barrel or blade down and slightly back, its upper side outward so that it
+lies flat. You do not see it unless you look over your shoulder. The empty hand's fingers open half, and it lies as you hold the grip:
+there is nothing in it to aim. The other hand goes on aiming.
 
-### Where a hip is
+On its way (`Weapon::way`) the weapon turns the shorter way round. From a hand beside the neck the way is short and all but straight. From
+one held ahead (`show`, a controller lost) a straight way would go through the chest, so it passes a metre over the shoulder.
 
-The frame is the lowest bone both thighs hang from (`Pelvis_Rot_XYZ` on two legs [live, run32]), measured against its own rest
-pose, and the joint of that side's thigh. On four legs it is the middle of the side's two thighs. A tank has no thighs that
-we know of [guess]: then it is a share of the shoulders' width beside the pelvis.
+### Where it hangs
 
-- **It goes with the pelvis, never with your head.** The AC's legs can face well away from your view (up to 100°), so the
-  AC's hip is not always where your own hip is. You reach for your own (the hands' part); the weapon flies the rest.
-- A knee that spreads pushes the weapon out with it (`spread`), up to 1.2 m, so a thigh does not swing through it.
-- The sizes are guesses. The log's line a second gives the grip's place and the leg's push; `place` and `hang` correct them.
+From the shoulder's joint as the rest pose has it, fastened to the chest (`Spine1`, the bone both arms hang from).
+
+- **It goes with the AC's chest**, which turns with your own body. Not with your head, not with the legs, and not with the clavicle, which
+  moves with a reaching arm. So every kind of legs is the same.
+- The rest pose [live, run68, metres from the feet]: the shoulder's joint at 9.2, the head at 9.6, the shoulder weapons' muzzles from 10.3 up.
+  The weapon's grip is at 8.0 and 2.2 behind the joint: below the shoulder weapon, beside the head, behind the elbow.
+- How deep the AC's back is, and where a shoulder weapon is fastened to it, is not known: `place` and `hang` are **guesses**. The log's line
+  a second gives the grip's place. A weapon that sinks into the back needs a smaller AHEAD (-2.6), one that floats a larger one (-1.8).
 
 ### Which bones a weapon hangs on
 
@@ -239,9 +218,9 @@ we know of [guess]: then it is a share of the shoulders' width beside the pelvis
 So moving the weapon bone alone moves a gun at best, and never this sword. The two ways to draw them:
 
 - **In the draw data** (`BONE-PALETTE.md`): a weapon's own palette is told from the arms' (it is modelled about an origin metres
-  from the rest pose, and all its bones are below one elbow). It gets a hand and a wrist of its own, at the hip; the arm's
+  from the rest pose, and all its bones are below one elbow). It gets a hand and a wrist of its own, on the back; the arm's
   palettes keep the player's. This covers both weapons, whichever bone each was named by.
-- **In the pose** (`at pose`): the weapon bone goes to the hip in the model array alone. The game often writes only a bone's
+- **In the pose** (`at pose`): the weapon bone goes to the back in the model array alone. The game often writes only a bone's
   turn into the local array and keeps the place it finds (run64 [live]): a place of ours there would leave the gun beside
   its hand for good. What we write into the model array is still there at the camera, the present and the render (run65
   [live]: held 249, 40 and 41 times in a second, never reverted), so the bone holds as well as the arms do.
@@ -256,7 +235,7 @@ weapon is away that is ignored.
 
 - **Bullets** leave from the muzzle's point of the game's own pose, or of ours when we write it [static, `SHOT-AIM.md`].
   With the draw data only the picture moves: a shot fired from a stowed gun would leave from the arm. With `at pose` it
-  would leave from the hip, downward or turned toward the lock. The hands' part keeps a stowed weapon's trigger from the
+  would leave from the back, downward or turned toward the lock. The hands' part keeps a stowed weapon's trigger from the
   game and gives it no ray, so neither happens while it runs. With `show` alone nothing is kept back: do not fire.
 - **The lock and melee** do not ask where the weapon is drawn [guess]. A stowed sword's trigger is withheld as a gun's is.
 - **Glow, muzzle flash and trails** hang on the weapon part's own points, worked out by the game. With the draw data
@@ -266,15 +245,14 @@ weapon is away that is ignored.
 ### The words
 
 In `rubiconvr_holsters.txt`, next to the hands' words; read again every 250 ms. Lengths are the AC's **metres**. The hands'
-`hip` is your own hip in centimetres; the AC's is `place`. `arms on` in `rubiconvr_vrik.txt` is needed.
+`shoulder` is where you reach, in centimetres; where the AC carries it is `place`. `arms on` in `rubiconvr_vrik.txt` is needed.
 
 | Word | Without it | What it does |
 |---|---|---|
-| `show left`, `right`, `both`, `off` | off | that arm's weapon hangs at its hip, whatever the hands do: to judge the place |
-| `place [left or right] OUT UP AHEAD` | 1.1 0.2 -0.7 | the grip from the thigh's joint |
-| `hang [left or right] PITCH YAW ROLL` | 100 0 0 | the barrel down from straight ahead (90 is straight down, more leans back), turned outward, its upper side turned outward |
-| `spread` | 1 | how much of the knee's spread pushes the weapon out, 0 to 1 |
-| `arc` | 0.6 | the way's bow outward, metres |
+| `show left`, `right`, `both`, `off` | off | that arm's weapon hangs on the back, whatever the hands do: to judge the place |
+| `place [left or right] OUT UP AHEAD` | -0.6 -1.2 -2.2 | the grip from the shoulder's joint |
+| `hang [left or right] PITCH YAW ROLL` | 100 0 90 | the barrel down from straight ahead (90 is straight down, more leans back), turned outward, its upper side turned outward |
+| `arc` | 1 | how far over the shoulder the way passes from a hand ahead of it, metres |
 | `open` | 0.5 | the empty hand: 0 as the game closes it, 1 the skeleton's rest pose |
 | `carrier left` or `right BONE`, `off` | off | a second bone that goes along, with `at pose` |
 
@@ -284,5 +262,5 @@ The hands' `off` does not end `show`: that is a word of its own. Without the fil
 
 No file, no Carry, or one that stopped: the weapons fly back to their hands. A menu, the garage, a scene or a loading: they
 are the game's at once, and afterwards they are where they belong without a flight. A controller that is lost: the arm goes
-back to the game, the stowed weapon stays at the hip. A thread of ours that comes late: a missed third of a second goes
+back to the game, the stowed weapon stays on the back. A thread of ours that comes late: a missed third of a second goes
 on from where the weapon was shown.

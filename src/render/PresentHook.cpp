@@ -195,7 +195,9 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         // The camera the mod wrote for this image, if it did: the split's safety net compares it with the picture.
         if (ui) {
             const stereo::aer::Tag tag = native ? camwrite::TagCurrentPresent() : stereo::aer::Tag{};
-            uisplit::OnPresent(buffer, queue, tag.native ? tag.world : nullptr);
+            const stereo::Fov& f = tag.view.fov;
+            const uisplit::Camera camera{tag.world, ui::TangentsOf(f.angleLeft, f.angleRight, f.angleUp, f.angleDown)};
+            uisplit::OnPresent(buffer, queue, tag.native ? &camera : nullptr);
         }
         // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
         // then holds the right eye's picture) and copies that.

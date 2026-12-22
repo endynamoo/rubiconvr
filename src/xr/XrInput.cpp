@@ -18,6 +18,7 @@
 #include "common/Log.h"
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
+#include "render/FramePace.h"
 #include "roomscale/RoomScaleInput.h"
 #include "xr/HandTrackLive.h"
 #include "xr/XrBindings.h"
@@ -47,6 +48,10 @@ XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 XrSpace g_aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 std::atomic<bool> g_wantHands{false};
 stereo::SeqBox<stereo::HandsSnapshot> g_handsBox;  // one writer: the XR thread
+constexpr uint32_t kHandsKept = 4;
+stereo::SeqBox<stereo::HandsSnapshot> g_handsLast[kHandsKept];  // the last few, for HandsOfHead
+stereo::ShownAge g_shownAge;  // the XR thread's
+std::atomic<int> g_armsLate{0};  // frames (ArmsDrawnLate)
 bool g_handsLogged[2] = {false, false};
 
 // Reloads by hand: the thumbs and triggers out, the vibrations in (one waiting per hand, xr/HandTouch.h PackPulse).
@@ -358,30 +363,74 @@ void Sync(XrSession session) {
     }
 }
 
-void LocateHands(XrSpace base, XrTime time) {
+// What the lead was, every few seconds.
+struct LeadLog {
+    uint64_t at = 0;
+    uint32_t frames = 0, hands = 0;
+    double leadMs = 0, lateMs = 0, brakeMs = 0, brakeMostMs = 0, us = 0, usMost = 0;
+
+    void Tell(uint64_t nowMs, const stereo::HandTrackConfig& words, int aheadFrames, double periodMs) {
+        if (!at) at = nowMs;
+        if (nowMs - at < 5000 || !frames) return;
+        const double n = frames, h = hands ? hands : 1;
+        char how[160];
+        if (words.lead == stereo::LeadKind::Auto && g_shownAge.Known())
+            std::snprintf(how, sizeof(how), "auto: the pictures light up %.2f headset frames of %.2f ms after their head pose, give or take %.2f",
+                          static_cast<double>(g_shownAge.Frames()), periodMs, static_cast<double>(g_shownAge.Spread()));
+        else
+            std::snprintf(how, sizeof(how), "%s", words.lead == stereo::LeadKind::Off     ? "off: the head pose's"
+                                                  : words.lead == stereo::LeadKind::Fixed ? "the file's"
+                                                                                          : "auto, not measured yet: the head pose's");
+        Log("hands: taken %.1f ms past the headset's frame (%s; %.1f ms of it: the arms are drawn later than their camera); the camera's head %d frame(s) past it; a braking hand got %.2f ms less (%.1f at most); "
+            "located in %.0f us (%.0f at most)",
+            leadMs / n, how, lateMs / n, aheadFrames, brakeMs / h, brakeMostMs, us / n, usMost);
+        *this = {};
+        at = nowMs;
+    }
+};
+
+void LocateHands(XrSpace base, XrSpace view, XrTime display, XrDuration period, int aheadFrames) {
+    // Counted also while nobody asks: the first arm finds the lead measured. The last headset frame's pair.
+    if (xrstereo::NewPairThisFrame()) g_shownAge.Note(xrstereo::NewPairPoseAge());
     if (!g_ready || !g_wantHands.load(std::memory_order_relaxed)) return;
+    static stereo::HandTrack track[2];
+    static stereo::LeadBrake brake[2];
+    static LeadLog told;
+    static int64_t before = 0, beforeNs = 0;
+    static uint64_t toldAt[2] = {};
+    static bool sureLogged[2] = {};
+    static uint32_t count = 0;
+    handtrack::Start();
+    const stereo::HandTrackConfig words = handtrack::Words();
+    const bool led = words.lead != stereo::LeadKind::Off;
+    const int64_t late = words.lateMs < 0 ? g_armsLate.load(std::memory_order_relaxed) * period : static_cast<int64_t>(static_cast<double>(words.lateMs) * 1e6);
+    const int64_t lead = stereo::LeadNs(words.lead, words.leadMs, g_shownAge, aheadFrames, period, late);
+    const XrTime time = display + lead;
     stereo::HandsSnapshot snap;
     snap.displayTime = time;
     snap.tickMs = GetTickCount64();
-    // A controller no camera sees is held where it was (xr/HandTrack.h).
-    static stereo::HandTrack hold[2];
-    static int64_t before = 0;
-    static uint64_t toldAt[2] = {};
-    static bool sureLogged[2] = {};
-    handtrack::Start();
-    const stereo::HandTrackConfig words = handtrack::Words();
+    snap.locatedNs = pace::NowNs();
+    snap.headTime = display + aheadFrames * period;  // what LocateAndPublish (xr/XrStereo.cpp) gives this frame's head
+    snap.led = led ? 1u : 0u;
     const float dt = before ? static_cast<float>(static_cast<double>(time - before) * 1e-9) : 0.0f;
     before = time;
-    stereo::HeadSnapshot head;
-    const bool haveHead = xrstereo::ReadPose(&head) && head.valid;
+    // Headset frames since the last look, by the clock: the runtime moves its display time by 20 ms at once now and then,
+    // and the poses do not move with it.
+    const int64_t steps = beforeNs && period > 0 ? (snap.locatedNs - beforeNs + period / 2) / period : 0;
+    const int frames = steps > 100 ? 0 : std::max(static_cast<int>(steps), beforeNs ? 1 : 0);
+    beforeNs = snap.locatedNs;
+    const float periodSec = static_cast<float>(static_cast<double>(period) * 1e-9);
+    snap.headValid = LocatePose(view, base, time, &snap.head) ? 1u : 0u;
     handtrack::Row row;
     row.tickMs = snap.tickMs;
     row.timeNs = time;
-    row.head = head.head;
+    row.displayNs = display;
+    row.head = snap.head;
     for (int hand = 0; hand < 2; ++hand) {
         XrSpaceLocationFlags flags = 0;
         if (!LocatePose(g_handSpace[hand], base, time, &snap.grip[hand], &flags)) {
-            hold[hand].Step(false, false, {}, dt, words, nullptr, nullptr);
+            track[hand].Step(false, false, {}, dt, words, nullptr, nullptr);
+            brake[hand].Reset();
             continue;
         }
         snap.valid[hand] = 1;
@@ -392,19 +441,42 @@ void LocateHands(XrSpace base, XrTime time) {
         row.flags[hand] = static_cast<uint32_t>(flags);
         row.raw[hand] = snap.grip[hand];
         row.aim[hand] = snap.aim[hand];
+        stereo::Pose now;  // where it is in the headset's own frame: what the lead is taken from
+        if (!led || !LocatePose(g_handSpace[hand], base, display, &now)) {
+            now = snap.grip[hand];
+            brake[hand].Reset();
+        } else {
+            const stereo::LeadShare share = brake[hand].Step(now, frames, periodSec);
+            if (words.brake) {
+                const stereo::Pose then = snap.grip[hand];
+                snap.grip[hand] = stereo::Led(now, then, share);
+                if (snap.aimValid[hand]) snap.aim[hand] = stereo::WithGrip(then, snap.grip[hand], snap.aim[hand]);
+                const double less = (1.0 - static_cast<double>(share.place)) * static_cast<double>(lead) * 1e-6;
+                told.brakeMs += less;
+                told.brakeMostMs = std::max(told.brakeMostMs, less);
+                ++told.hands;
+            }
+        }
+        row.now[hand] = now;
         // Without the head there is nothing to hold it by.
-        const stereo::HandTrack::Lost lost =
-            hold[hand].Step(true, seen || !haveHead, head.head.p, dt, words, &snap.grip[hand], snap.aimValid[hand] ? &snap.aim[hand] : nullptr);
+        const stereo::HandTrack::Lost lost = track[hand].Step(true, seen || (words.hold && !snap.headValid), snap.head.p, dt, words, &snap.grip[hand],
+                                                              snap.aimValid[hand] ? &snap.aim[hand] : nullptr);
         row.used[hand] = snap.grip[hand].p;
-        if (hold[hand].Sure() && !sureLogged[hand]) {
+        row.usedAim[hand] = snap.aim[hand].q;
+        if (track[hand].Sure() && !sureLogged[hand]) {
             sureLogged[hand] = true;
             Log("hands: the runtime says when the %s controller is seen", hand == 0 ? "left" : "right");
         }
         if (lost.told && snap.tickMs - toldAt[hand] > 500) {
             toldAt[hand] = snap.tickMs;
-            Log("hands: the %s controller was out of the cameras' sight for %.2f s: held; the headset's guess had gone up to %.0f cm from there, the hand came "
-                "back %.0f cm from it",
-                hand == 0 ? "left" : "right", lost.seconds, lost.guessCm, lost.realCm);
+            if (lost.held)
+                Log("hands: the %s controller was out of the cameras' sight for %.2f s: held; the headset's guess had gone up to %.0f cm from there, the "
+                    "hand came back %.0f cm from it",
+                    hand == 0 ? "left" : "right", lost.seconds, lost.guessCm, lost.realCm);
+            else
+                Log("hands: the %s controller was out of the cameras' sight for %.2f s: it went on as the headset guessed it and came back %.0f cm from "
+                    "there, eased",
+                    hand == 0 ? "left" : "right", lost.seconds, lost.jumpCm);
         }
         if (!g_handsLogged[hand]) {
             g_handsLogged[hand] = true;
@@ -419,13 +491,33 @@ void LocateHands(XrSpace base, XrTime time) {
                 snap.aimValid[hand] ? "too" : "is NOT", std::acos(std::clamp(c, -1.0f, 1.0f)) * 57.29578f);
         }
     }
+    g_handsLast[count++ % kHandsKept].Write(snap);
     g_handsBox.Write(snap);
     handtrack::Trace(row);
+    const double us = static_cast<double>(pace::NowNs() - snap.locatedNs) * 1e-3;
+    ++told.frames;
+    told.leadMs += static_cast<double>(lead) * 1e-6;
+    told.lateMs += words.lead == stereo::LeadKind::Auto ? static_cast<double>(late) * 1e-6 : 0.0;
+    told.us += us;
+    told.usMost = std::max(told.usMost, us);
+    told.Tell(snap.tickMs, words, aheadFrames, static_cast<double>(period) * 1e-6);
 }
 
 void WantHands(bool want) { g_wantHands.store(want, std::memory_order_relaxed); }
 
 bool NewestHands(stereo::HandsSnapshot* out) { return g_handsBox.Read(out); }
+
+void ArmsDrawnLate(int frames) { g_armsLate.store(frames, std::memory_order_relaxed); }
+
+bool HandsOfHead(int64_t headTime, stereo::HandsSnapshot* out) {
+    stereo::HandsSnapshot s;
+    for (const auto& box : g_handsLast) {
+        if (!box.Read(&s) || s.headTime != headTime) continue;
+        *out = s;
+        return true;
+    }
+    return false;
+}
 
 bool NewestTouch(HandTouch* out) { return g_touchBox.Read(out); }
 

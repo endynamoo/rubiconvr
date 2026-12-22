@@ -108,7 +108,7 @@ uint8_t ToByte(float v) {
 // Draws a `sw` x `sh` UI image of RGBA8 texels (row-major) into a `dw` x `dh` RGBA8_SRGB target; returns its
 // texels as stored (encoded light, alpha).
 std::vector<uint8_t> Convert(Gpu& g, Converter& c, const std::vector<uint8_t>& texels, uint32_t sw, uint32_t sh,
-                             uint32_t dw, uint32_t dh, AlphaMode mode) {
+                             uint32_t dw, uint32_t dh, AlphaMode mode, Part part = Part::Whole, const Mask& mask = Mask{}) {
     ID3D12Device* d = g.device;
     ID3D12Resource* src = Texture(d, sw, sh, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D12_RESOURCE_FLAG_NONE,
                                   D3D12_RESOURCE_STATE_COPY_DEST);
@@ -141,7 +141,7 @@ std::vector<uint8_t> Convert(Gpu& g, Converter& c, const std::vector<uint8_t>& t
     d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rtvHeap));
     const D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvHeap->GetCPUDescriptorHandleForHeapStart();
     d->CreateRenderTargetView(dst, nullptr, rtv);
-    c.Record(g.list, src, SampledFormat(DXGI_FORMAT_R8G8B8A8_TYPELESS, 28), rtv, dw, dh, mode, 0);
+    c.Record(g.list, src, SampledFormat(DXGI_FORMAT_R8G8B8A8_TYPELESS, 28), rtv, dw, dh, mode, 0, part, mask);
 
     b.Transition.pResource = dst;
     b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -180,6 +180,60 @@ int MaxDiff(const uint8_t* a, const uint8_t* b) {
         if (d > m) m = d;
     }
     return m;
+}
+
+// What the draws cost on this GPU at the headset's sizes (printed, no judgement).
+void PrintCost(Gpu& g, Converter& c) {
+    ID3D12Device* d = g.device;
+    constexpr uint32_t w = 2560, h = 1440, pw = 1272, ph = 716;
+    ID3D12Resource* src = Texture(d, w, h, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    ID3D12Resource* head = Texture(d, w, h, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource* panel = Texture(d, pw, ph, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource* down = Buffer(d, 256, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12DescriptorHeap* rtvs = nullptr;
+    D3D12_DESCRIPTOR_HEAP_DESC hd{};
+    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    hd.NumDescriptors = 2;
+    d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rtvs));
+    ID3D12QueryHeap* times = nullptr;
+    D3D12_QUERY_HEAP_DESC qh{};
+    qh.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    qh.Count = 3;
+    d->CreateQueryHeap(&qh, IID_PPV_ARGS(&times));
+    UINT64 hz = 0;
+    if (src && head && panel && down && rtvs && times && SUCCEEDED(g.queue->GetTimestampFrequency(&hz)) && hz) {
+        D3D12_CPU_DESCRIPTOR_HANDLE toPanel = rtvs->GetCPUDescriptorHandleForHeapStart(), toHead = toPanel;
+        toHead.ptr += d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+        d->CreateRenderTargetView(panel, nullptr, toPanel);
+        d->CreateRenderTargetView(head, nullptr, toHead);
+        const Mask m = MakeMask(ReticleConfig{}, w, h, {});
+        const PxRect only = HeadBounds(m, w, h);
+        const DXGI_FORMAT f = SampledFormat(DXGI_FORMAT_R8G8B8A8_TYPELESS, 28);
+        std::vector<double> a, b;
+        for (int i = 0; i < 60; ++i) {
+            g.list->EndQuery(times, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+            c.Record(g.list, src, f, toPanel, pw, ph, AlphaMode::Transmittance, 0, Part::Panel, m);
+            g.list->EndQuery(times, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+            c.Record(g.list, src, f, toHead, w, h, AlphaMode::Transmittance, 0, Part::Head, m, &only);
+            g.list->EndQuery(times, D3D12_QUERY_TYPE_TIMESTAMP, 2);
+            g.list->ResolveQueryData(times, D3D12_QUERY_TYPE_TIMESTAMP, 0, 3, down, 0);
+            g.Run();
+            UINT64* t = nullptr;
+            down->Map(0, nullptr, reinterpret_cast<void**>(&t));
+            a.push_back(static_cast<double>(t[1] - t[0]) * 1000.0 / static_cast<double>(hz));
+            b.push_back(static_cast<double>(t[2] - t[1]) * 1000.0 / static_cast<double>(hz));
+            down->Unmap(0, nullptr);
+        }
+        std::sort(a.begin(), a.end());
+        std::sort(b.begin(), b.end());
+        std::printf("      GPU ms, median of 60: the panel %.4f, the reticle's layer %.4f (%d x %d px); worst %.4f, %.4f\n", a[30], b[30], only.w, only.h, a.back(), b.back());
+    }
+    Release(times);
+    Release(rtvs);
+    Release(down);
+    Release(panel);
+    Release(head);
+    Release(src);
 }
 
 }  // namespace
@@ -257,6 +311,40 @@ int main() {
         for (int i = 0; i < 4 && got.size() == 16; ++i) worst = (std::max)(worst, MaxDiff(got.data() + 4 * i, want));
         Check(got.size() == 16 && worst <= 2, "halved: each output texel is the 2x2 block's average (premultiplied)");
     }
+
+    // The reticle's own layer (ui/ReticleSplit.h): the head's part and the panel's are HeadShare's of the whole, texel by texel,
+    // and add up to it. In linear light, as the headset blends them.
+    {
+        constexpr uint32_t w = 64, h = 36;
+        std::vector<uint8_t> img(4 * w * h);
+        for (uint32_t i = 0; i < w * h; ++i) {
+            const uint8_t t[4] = {static_cast<uint8_t>(40 + i * 7 % 90), static_cast<uint8_t>(60 + i * 13 % 70), static_cast<uint8_t>(30 + i * 5 % 100), 90};
+            std::memcpy(&img[4 * i], t, 4);
+        }
+        Mask m = MakeMask(ReticleConfig{}, w, h, {true, 0.45f, 0.8f});
+        m.soft = 0.06f;  // a few of this small image's texels wide
+        const std::vector<uint8_t> whole = Convert(g, c, img, w, h, w, h, AlphaMode::Transmittance);
+        const std::vector<uint8_t> head = Convert(g, c, img, w, h, w, h, AlphaMode::Transmittance, Part::Head, m);
+        const std::vector<uint8_t> panel = Convert(g, c, img, w, h, w, h, AlphaMode::Transmittance, Part::Panel, m);
+        const bool there = whole.size() == img.size() && head.size() == img.size() && panel.size() == img.size();
+        float share = 0, sum = 0;
+        int edge = 0, all = 0, none = 0;
+        const auto light = [](const std::vector<uint8_t>& v, size_t i) {
+            const float x = static_cast<float>(v[i]) / 255.0f;
+            return i % 4 == 3 ? x : SrgbToLinear(x);
+        };
+        for (size_t i = 0; there && i < img.size(); ++i) {
+            const uint32_t x = static_cast<uint32_t>(i / 4) % w, y = static_cast<uint32_t>(i / 4) / w;
+            const float s = HeadShare(m, (static_cast<float>(x) + 0.5f) / w, (static_cast<float>(y) + 0.5f) / h);
+            share = (std::max)(share, std::fabs(light(head, i) - s * light(whole, i)));
+            sum = (std::max)(sum, std::fabs(light(head, i) + light(panel, i) - light(whole, i)));
+            (s <= 0 ? none : s >= 1 ? all : edge) += i % 4 == 0;
+        }
+        std::printf("      %d texels on the head's layer, %d on the panel, %d on the edge; worst: share %.4f, sum %.4f\n", all, none, edge, share, sum);
+        Check(there && edge > 100 && all > 100 && none > 100 && share < 0.008f, "the head's part is HeadShare of the whole");
+        Check(there && sum < 0.010f, "the two parts add up to the whole");
+    }
+    PrintCost(g, c);
 
     Release(g.list);
     Release(g.alloc);

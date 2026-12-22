@@ -163,7 +163,7 @@ struct Game {
         for (int b : vrik::Subtree(r.parents, upper)) g_answer.moved[b] = rv::vrik::kMovedModel | (b == upper ? rv::vrik::kMovedLocal : 0);
         std::copy(from.model.begin(), from.model.end(), g_answer.game);
         std::copy(answered.begin(), answered.end(), g_answer.solved);
-        // The right gun stowed (carry/CarryPose.h): it hangs at the hip, whatever the arm does.
+        // The right gun stowed (carry/CarryPose.h): it hangs on the back, whatever the arm does.
         const int hand = r.Find("R_Hand"), wrist = r.Find("R_Wrist"), gun = r.Find("R_Weapon_00");
         g_answer.away[1] = stowed ? 1 : 0;
         std::fill(std::begin(g_answer.below), std::end(g_answer.below), uint8_t{0});
@@ -180,7 +180,7 @@ struct Game {
     }
     bool stowed = false;
     // The drawn pose with the answer's arm in it: that arm exactly where it was solved, whatever the game's animation did.
-    // `gun`: for the gun's own part. Stowed, that one alone hangs at the hip: in the arms' part its bone stays in the hand
+    // `gun`: for the gun's own part. Stowed, that one alone hangs on the back: in the arms' part its bone stays in the hand
     // (carry::LeaveInHand), or the hand would be drawn out to it.
     std::vector<Qs> Answered(bool gun = false) const {
         std::vector<Qs> m = now.model;
@@ -518,7 +518,7 @@ int main(int argc, char** argv) {
           "... with the draws a frame behind the camera: the answer of the frame that is drawn, not the newest");
     game.late = false;
     game.Run(5);
-    // The right gun stowed: its palette alone goes to the hip, though the answer leaves the right arm to the game.
+    // The right gun stowed: its palette alone goes to the back, though the answer leaves the right arm to the game.
     game.Run(200);  // the arms are shown again after the late draws (Palette.cpp's rule of whole frames)
     game.stowed = true;
     game.Run(10);
@@ -528,7 +528,7 @@ int main(int argc, char** argv) {
     std::printf("      the right gun stowed: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, close, wrong, worst,
                 untouched, others);
     Check(right > 1000 && wrong == 0 && close * 50 < right && untouched == 0 && others == 0,
-          "a stowed gun is drawn at the hip in every pass; the right arm that held it, and all else, stays the game's");
+          "a stowed gun is drawn on the back in every pass; the right arm that held it, and all else, stays the game's");
     game.stowed = false;
     game.Run(10);
     game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(), {"arms", "left arm"}); };

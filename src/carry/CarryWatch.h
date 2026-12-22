@@ -5,7 +5,7 @@
 // The clunk belongs to the weapon's arrival: a weapon that starts on its way (its place changed, `way` under 1) is heard
 // leaving, and Stowed or Drawn, which come as `way` reaches 1, are heard at once. An event that is early all the same
 // waits for the weapon (0.7 s at most). Without any way, a draw is one whole sound.
-//   Near      Near, at most twice a second for a hip
+//   Near      Near, at most twice a second for a holster
 //   Stowed    [Pull] Seat
 //   Drawn     Release [Arrive]
 //   Refused   Refused
@@ -25,7 +25,7 @@ uint8_t EventHand(const C& c) {
     else return c.eventSide & 1;
 }
 template <class W>
-uint8_t LeftHip(const W& w) {  // a weapon on its way to a hand: the hip it leaves
+uint8_t Leaves(const W& w) {  // a weapon on its way to a hand: the holster it leaves
     if constexpr (requires { w.from; }) return w.from & 1;
     else return w.side & 1;
 }
@@ -34,7 +34,7 @@ struct Heard {
     struct One {
         synth::Cue cue = synth::Cue::Count;
         uint8_t side = 0;
-        bool hip = true;     // at the hip, else at the hand
+        bool holster = true;  // behind the shoulder, else at the hand
         uint8_t weapon = 0;
     };
     static constexpr int kMost = 6;
@@ -44,8 +44,8 @@ struct Heard {
     Event event = Event::None;
     uint8_t hand = 0;        // ... this hand
     bool endPull = false;    // the magnet's sound ends: arrived, or turned back
-    void Say(synth::Cue c, uint8_t side, bool hip, uint8_t weapon) {
-        if (count < kMost) one[count++] = {c, side, hip, weapon};
+    void Say(synth::Cue c, uint8_t side, bool holster, uint8_t weapon) {
+        if (count < kMost) one[count++] = {c, side, holster, weapon};
     }
     int Count(synth::Cue c) const {
         int n = 0;
@@ -78,7 +78,7 @@ public:
                     m.heardAt = now;
                     m.pulls = w.place == Place::Holster;
                     if (m.pulls) h.Say(synth::Cue::Pull, w.side & 1, true, i);
-                    else h.Say(synth::Cue::Release, LeftHip(w), true, i);
+                    else h.Say(synth::Cue::Release, Leaves(w), true, i);
                 }
             }
         }

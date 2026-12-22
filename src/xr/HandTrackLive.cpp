@@ -39,6 +39,10 @@ void WriteRow(FILE* f, const Row& r) {
     for (int i = 0; i < 2; ++i)
         std::fprintf(f, ",%u,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f", r.flags[i], r.raw[i].p.x, r.raw[i].p.y, r.raw[i].p.z, r.aim[i].q.x,
                      r.aim[i].q.y, r.aim[i].q.z, r.aim[i].q.w, r.used[i].x, r.used[i].y, r.used[i].z);
+    std::fprintf(f, ",%lld", static_cast<long long>(r.displayNs));
+    for (int i = 0; i < 2; ++i)
+        std::fprintf(f, ",%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f", r.now[i].p.x, r.now[i].p.y, r.now[i].p.z, r.usedAim[i].x, r.usedAim[i].y, r.usedAim[i].z,
+                     r.usedAim[i].w);
     std::fputc('\n', f);
 }
 
@@ -64,8 +68,15 @@ DWORD WINAPI Run(void*) {
                 const stereo::HandTrackConfig c = stereo::ParseHandTrack(text, &errors);
                 g_words.Write(c);
                 g_trace.store(c.trace, std::memory_order_release);
-                Log("hands: a controller out of the cameras' sight: %s (after %.2f s, back in %.2f s); trace %s%s%s (%ls%s)",
-                    c.hold ? "held where it was" : "as the headset guesses it", c.grace, c.back, c.trace ? "on" : "off", errors.empty() ? "" : "; IGNORED: ",
+                char lead[64], late[24] = "auto";
+                if (c.lateMs >= 0) std::snprintf(late, sizeof(late), "%.1f ms", c.lateMs);
+                if (c.lead == stereo::LeadKind::Fixed) std::snprintf(lead, sizeof(lead), "%.1f ms past the headset's frame", c.leadMs);
+                else
+                    std::snprintf(lead, sizeof(lead), "%s", c.lead == stereo::LeadKind::Auto ? "auto, for the moment the picture lights up" : "OFF, as before");
+                Log("hands: lead %s, late arms %s, less for a braking hand %s; a controller out of the cameras' sight: %s (hold after %.2f s, back in %.2f s); trace %s%s%s "
+                    "(%ls%s)",
+                    lead, late, c.brake ? "on" : "off", c.hold ? "held where it was" : "as the headset guesses it", c.grace, c.back, c.trace ? "on" : "off",
+                    errors.empty() ? "" : "; IGNORED: ",
                     errors.c_str(), stereo::kHandsFile, has ? "" : " is not there: the defaults");
             }
         }
@@ -82,6 +93,8 @@ DWORD WINAPI Run(void*) {
                 std::fputs("tick_ms,time_ns,hx,hy,hz,hqx,hqy,hqz,hqw", csv);
                 for (const char* s : {"l", "r"})
                     std::fprintf(csv, ",%sflags,%sx,%sy,%sz,%saqx,%saqy,%saqz,%saqw,%sux,%suy,%suz", s, s, s, s, s, s, s, s, s, s, s);
+                std::fputs(",display_ns", csv);
+                for (const char* s : {"l", "r"}) std::fprintf(csv, ",%snx,%sny,%snz,%svqx,%svqy,%svqz,%svqw", s, s, s, s, s, s, s);
                 std::fputc('\n', csv);
             } else {
                 full = true;

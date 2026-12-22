@@ -13,6 +13,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -25,6 +26,7 @@
 #include "ui/UiSplit.h"
 #include "xr/PanelFollow.h"
 #include "xr/StereoPose.h"
+#include "xr/XrReticle.h"
 
 namespace rv::xrui {
 namespace {
@@ -76,6 +78,17 @@ XrTime g_panelTime = 0;
 XrCompositionLayerQuad g_layer{XR_TYPE_COMPOSITION_LAYER_QUAD};
 XrCompositionLayerCylinderKHR g_cylLayer{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
 bool g_loggedLayer = false;
+
+// The reticle's own layer (ui/ReticleSplit.h): the last image drawn has the reticle cut out of the panel and on that layer.
+ui::HeadGate g_gate;
+bool g_cut = false;
+bool g_cutShown = false;     // this frame
+bool g_cutLogged = false;    // what the log said last
+bool g_restOnHead = false;   // the reticle at rest is in the part that was cut out
+ui::HeadView g_headView;
+uint32_t g_headPx = 0;       // the width of its image
+stereo::Quat g_head;         // where the head points as this frame is shown (LOCAL)
+uint64_t g_cutLoggedMs = 0;
 stereo::SeqBox<ui::HudPlace> g_place;  // for HudPlaceNow; the XR thread writes it
 constexpr uint64_t kPlaceMaxAgeMs = 250;
 
@@ -89,6 +102,9 @@ void PublishPlace(const ui::LayerPose& pose) {
     h.angleDeg = g_layout.cyl.angleDeg;
     h.widthM = g_layout.quad.widthM;
     h.heightM = g_layout.curved ? g_layout.cyl.heightM : g_layout.quad.heightM;
+    h.headLocked = g_cut && g_restOnHead ? 1u : 0u;
+    h.head = {g_head.x, g_head.y, g_head.z, g_head.w};
+    h.reticle = g_headView;
     h.tickMs = GetTickCount64();
     g_place.Write(h);
 }
@@ -285,10 +301,53 @@ bool EnsureSwapchain(uint32_t uiW, uint32_t uiH, const screen::HalfView& view, u
     return true;
 }
 
-// The newest UI image into the swapchain. False: none new, or it could not be drawn.
-bool DrawNewest(const screen::HalfView& view, uint32_t eyeW, float tanL, float tanR) {
+// The reticle's part of an image, on its way to its own layer.
+struct HeadPart {
+    ui::Mask mask;
+    ui::HeadView at;
+    ui::PxRect rect;
+    uint32_t w = 0, h = 0;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+};
+
+// False: it stays on the panel.
+bool BeginHead(const uisplit::Image& image, float pixelsPerTangent, HeadPart* p) {
+    const ui::ReticleConfig& c = g_live.reticle;
+    p->mask = ui::MakeMask(c, image.width, image.height, image.lock);
+    p->at = {image.view, c.scale};
+    const uint32_t want = ui::HeadPixels(p->at, image.width, pixelsPerTangent);
+    // A lens that changes a little does not make the swapchain anew.
+    if (!g_headPx || g_headPx > image.width || want > g_headPx + g_headPx / 8 || want < g_headPx - g_headPx / 8) g_headPx = want;
+    p->w = g_headPx;
+    p->h = static_cast<uint32_t>(static_cast<float>(p->w) * static_cast<float>(image.height) / static_cast<float>(image.width) + 0.5f);
+    p->rect = ui::HeadBounds(p->mask, p->w, p->h);
+    return p->rect.w > 0 && p->rect.h > 0 && xrreticle::Acquire(p->w, p->h, g_format, &p->rtv);
+}
+
+void LogCut(bool cut, const HeadPart& p, const uisplit::Image& image) {
+    const uint64_t now = GetTickCount64();
+    if (cut == g_cutLogged || now - g_cutLoggedMs < 1000) return;
+    g_cutLogged = cut;
+    g_cutLoggedMs = now;
+    if (!cut) {
+        Log("xr ui: the reticle is on the panel again (%s)", image.scene ? "not in play" : "the game draws no scene: a menu");
+        return;
+    }
+    const ui::ReticleConfig& c = g_live.reticle;
+    Log("xr ui: the reticle is on its own layer, locked to the head: the picture's %.3f x %.3f tangents x %.2f at %.0f m, seen %+.1f "
+        "deg over straight ahead; region %.3f %.3f %.3f %.3f, messages %.3f %.3f %.3f %.3f to the panel, follow %s; %dx%d of %ux%u px",
+        static_cast<double>(image.view.r - image.view.l), static_cast<double>(image.view.t - image.view.b), static_cast<double>(c.scale),
+        static_cast<double>(c.distanceM), static_cast<double>(std::atan(p.at.Y(ui::kReticleRestV)) / ui::kDeg),
+        static_cast<double>(c.region.l), static_cast<double>(c.region.t), static_cast<double>(c.region.r), static_cast<double>(c.region.b),
+        static_cast<double>(c.messages.l), static_cast<double>(c.messages.t), static_cast<double>(c.messages.r),
+        static_cast<double>(c.messages.b), c.follow ? "on" : "off", p.rect.w, p.rect.h, p.w, p.h);
+}
+
+// The newest UI image into the swapchain, and the reticle's part into its own. False: none new, or it could not be drawn.
+bool DrawNewest(const screen::HalfView& view, uint32_t eyeW, float tanL, float tanR, bool play) {
     uisplit::Image image;
     if (!uisplit::TakeNewest(g_shownSeq, &image)) return false;
+    const bool wantCut = g_gate.Image(play && g_live.reticle.head && image.view.Known(), image.scene);
     const int li = g_next;
     bool ok = WaitXr(g_listFence[li], 1000) && EnsureSwapchain(image.width, image.height, view, eyeW, tanL, tanR);
     uint32_t index = 0;
@@ -319,8 +378,13 @@ bool DrawNewest(const screen::HalfView& view, uint32_t eyeW, float tanL, float t
     // Swapchain images come and go in RENDER_TARGET (XR_KHR_D3D12_enable): drawn into as they are.
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
     rtv.ptr += static_cast<SIZE_T>(index) * g_rtvInc;
-    g_convert.Record(list, image.texture, ui::SampledFormat(image.texture->GetDesc().Format, image.format), rtv,
-                     g_layout.pxW, g_layout.pxH, uisplit::Settings().alpha, li);
+    const DXGI_FORMAT sampled = ui::SampledFormat(image.texture->GetDesc().Format, image.format);
+    const ui::AlphaMode alpha = uisplit::Settings().alpha;
+    HeadPart part;
+    const bool cut = wantCut && BeginHead(image, ui::EyePixelsPerTangent(eyeW, tanL, tanR), &part);
+    g_convert.Record(list, image.texture, sampled, rtv, g_layout.pxW, g_layout.pxH, alpha, li,
+                     cut ? ui::Part::Panel : ui::Part::Whole, part.mask);
+    if (cut) g_convert.Record(list, image.texture, sampled, part.rtv, part.w, part.h, alpha, li, ui::Part::Head, part.mask, &part.rect);
     std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
     list->ResourceBarrier(1, &b);
     const HRESULT hr = list->Close();
@@ -339,7 +403,12 @@ bool DrawNewest(const screen::HalfView& view, uint32_t eyeW, float tanL, float t
     uisplit::DoneReading(image.slot, *g_info.fenceValue);
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     Check(xrReleaseSwapchainImage(g_swapchain, &release), "xrReleaseSwapchainImage");
+    if (cut) xrreticle::Release(SUCCEEDED(hr), part.rect, part.at, g_live.reticle.distanceM);
     if (FAILED(hr)) return false;
+    LogCut(cut, part, image);
+    g_cut = cut;
+    g_headView = part.at;
+    g_restOnHead = cut && ui::HeadShare(part.mask, ui::kReticleRestU, ui::kReticleRestV) > 0.5f;
     g_shownSeq = image.sequence;
     if (!g_haveImage) Log("xr ui: the game's UI is on its own quad in the headset");
     g_haveImage = true;
@@ -354,6 +423,7 @@ void UpdatePanel(XrTime displayTime) {
         return;
     }
     const XrPosef& h = head.pose;
+    g_head = {h.orientation.x, h.orientation.y, h.orientation.z, h.orientation.w};
     const panel::Head at = panel::HeadFromPose(h.position.x, h.position.y, h.position.z, h.orientation.x,
                                                h.orientation.y, h.orientation.z, h.orientation.w);
     const float dt = (g_panelTime && displayTime > g_panelTime)
@@ -384,7 +454,7 @@ void ReloadLive(uint64_t nowMs) {
     g_cfgTime = d.ftLastWriteTime;
     std::string text;
     if (FILE* f = _wfopen(path.c_str(), L"rb")) {
-        char buf[512];
+        char buf[2048];
         const size_t n = fread(buf, 1, sizeof(buf), f);
         text.assign(buf, n);
         fclose(f);
@@ -392,8 +462,14 @@ void ReloadLive(uint64_t nowMs) {
     const ui::Config c = ui::ParseConfig(text, true);
     if (c.curve == g_live.curve && c.radiusM == g_live.radiusM && c.angleDeg == g_live.angleDeg &&
         c.scale == g_live.scale && c.tiltSet == g_live.tiltSet && c.tiltDeg == g_live.tiltDeg &&
-        c.widthDeg == g_live.widthDeg && c.distanceM == g_live.distanceM) {
+        c.widthDeg == g_live.widthDeg && c.distanceM == g_live.distanceM && c.reticle == g_live.reticle) {
         return;
+    }
+    if (!(c.reticle == g_live.reticle)) {
+        g_live.reticle = c.reticle;
+        g_cutLogged = false;  // said again, with the new words
+        g_cutLoggedMs = 0;
+        Log("xr ui: the reticle goes on %s", c.reticle.head ? "its own layer in play" : "the panel (`reticle panel`)");
     }
     g_live.curve = c.curve;
     g_live.radiusM = c.radiusM;
@@ -427,6 +503,10 @@ void Begin(const SessionInfo& info) {
     g_live = uisplit::Settings();
     g_layoutDirty = false;
     g_loggedLayer = false;
+    g_gate = {};
+    g_cut = g_cutShown = g_cutLogged = false;
+    g_headPx = 0;
+    xrreticle::Begin(info);
     g_cfgCheckMs = GetTickCount64();
     {
         WIN32_FILE_ATTRIBUTE_DATA d{};
@@ -437,12 +517,14 @@ void Begin(const SessionInfo& info) {
     const char* shape = !g_live.curve ? "a flat quad (`curve off`)"
                         : info.cylinder ? "a cylinder round the head (XR_KHR_composition_layer_cylinder)"
                                         : "a flat quad (the runtime has no cylinder layer)";
-    Log("xr ui: the VR UI is on: the game's HUD goes on %s (%s alpha); its layout words are read live", shape,
-        uisplit::Settings().alpha == ui::AlphaMode::Transmittance ? "transmittance" : "coverage");
+    Log("xr ui: the VR UI is on: the game's HUD goes on %s (%s alpha), the reticle on %s; the layout words are read live", shape,
+        uisplit::Settings().alpha == ui::AlphaMode::Transmittance ? "transmittance" : "coverage",
+        g_live.reticle.head ? "a layer of its own in play, locked to the head" : "the same (`reticle panel`)");
 }
 
 const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const screen::HalfView& view, uint32_t eyeW,
-                                          float tanL, float tanR, bool split) {
+                                          float tanL, float tanR, bool split, bool play) {
+    g_cutShown = false;
     if (!g_on) return nullptr;
     if (!split) {
         uisplit::SetWanted(false);  // the game's image keeps its UI (the theater screen)
@@ -454,10 +536,11 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const scree
     if (g_broken) return nullptr;
     const uint64_t now = GetTickCount64();
     ReloadLive(now);
-    if (DrawNewest(view, eyeW, tanL, tanR)) g_lastNewMs = now;
+    if (DrawNewest(view, eyeW, tanL, tanR, play)) g_lastNewMs = now;
     if (!g_haveImage || g_swapchain == XR_NULL_HANDLE) return nullptr;
     UpdatePanel(frame.predictedDisplayTime);
     if (!frame.shouldRender || now - g_lastNewMs > kStaleMs || !g_panel.Placed()) return nullptr;
+    g_cutShown = g_cut;  // both or none: the panel's image has a hole where the reticle was
     const panel::PanelFollow& f = g_panel.follow;
     const XrSwapchainSubImage sub{
         g_swapchain, {{0, 0}, {static_cast<int32_t>(g_layout.pxW), static_cast<int32_t>(g_layout.pxH)}}, 0};
@@ -497,10 +580,14 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const scree
     return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_layer);
 }
 
+const XrCompositionLayerBaseHeader* ReticleLayer() { return g_cutShown ? xrreticle::Layer() : nullptr; }
+
 void End() {
     uisplit::SetWanted(false);
     if (!g_on) return;
     if (g_info.fenceValue) WaitXr(*g_info.fenceValue, 1000);
+    xrreticle::End();
+    g_cut = g_cutShown = false;
     DestroySwapchain();
     for (int i = 0; i < kLists; ++i) {
         g_lists[i].Reset();

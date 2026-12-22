@@ -12,6 +12,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "bridge/AimObjects.h"
+#include "bridge/Bridge.h"
+#include "bridge/Objects.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "render/FrameRing.h"
@@ -34,6 +37,8 @@ constexpr uint64_t kWantedLapseMs = 500;
 std::atomic<bool> g_splitting{false};  // on, wanted, and the UI target known: decided at each Present
 std::atomic<bool> g_tripped{false};    // the safety net switched the split off (until the game is started again)
 std::atomic<bool> g_dumpWanted{false};
+SRWLOCK g_dumpLock = SRWLOCK_INIT;
+ui::ReticleConfig g_dumpReticle;  // the file's words when `dump` was asked for
 std::atomic<uint32_t> g_outW{0}, g_outH{0};
 
 // ---- Descriptors: which resource each RTV names --------------------------------------------------------
@@ -275,7 +280,7 @@ bool PrepareSlot(SlotGpu& g, ID3D12Device* device, const D3D12_RESOURCE_DESC& so
 }
 
 // Our texture (RENDER_TARGET) into a free slot on the present queue; never waits.
-void Submit(const Shadow& sh, ID3D12CommandQueue* queue) {
+void Submit(const Shadow& sh, ID3D12CommandQueue* queue, const Image& facts) {
     ComPtr<ID3D12Device> device;
     if (!sh.ours || FAILED(sh.ours->GetDevice(IID_PPV_ARGS(&device)))) return;
     Ring& r = R();
@@ -336,6 +341,7 @@ void Submit(const Shadow& sh, ID3D12CommandQueue* queue) {
     }
     slot.written = ++r.lastValue;
     queue->Signal(r.fence.Get(), slot.written);
+    g.image = facts;
     g.image.slot = pick;
     g.image.texture = g.texture.Get();
     g.image.width = static_cast<uint32_t>(source.Width);
@@ -343,6 +349,42 @@ void Submit(const Shadow& sh, ID3D12CommandQueue* queue) {
     g.image.format = sh.viewFormat;
     g.image.sequence = slot.written;
     g_copies.fetch_add(1, std::memory_order_relaxed);
+}
+
+// ---- What the reticle's own layer needs to know of an image (ui/ReticleSplit.h) ---------------------------
+
+// Where the locked enemy is in this image: the game's reticle sits on it. PlayerIns +0x5F0 is the target's point while there
+// is one (body/LockOn.h). A lock lost a moment ago still counts: the game's reticle is on its way back.
+ui::LockMark MarkNow(const Camera* camera) {
+    static ui::LockMark last;
+    static uint64_t lastMs = 0;
+    const uint64_t now = GetTickCount64();
+    if (camera && camera->world && bridge::Started()) {
+        const bridge::Player player = bridge::Player::Find(bridge::Mem(), bridge::Table());
+        uint64_t target = 0;
+        bool side = false;
+        float at[3];
+        ui::LockMark mark;
+        if (player.Address() && (bridge::LockTarget(bridge::Mem(), player.Address(), 0, &target, &side) ||
+                                 bridge::LockTarget(bridge::Mem(), player.Address(), 1, &target, &side)) &&
+            player.Position(at) && ui::ProjectMark(camera->world, camera->view, at, &mark)) {
+            last = mark;
+            lastMs = now;
+        }
+    }
+    return last.on && now - lastMs < 150 ? last : ui::LockMark{};
+}
+
+uint64_t g_imageSceneBinds = 0;  // the Present thread's
+
+Image FactsNow(const Camera* camera) {
+    Image i;
+    const uint64_t scene = g_sceneBinds.load(std::memory_order_relaxed);
+    i.scene = scene != g_imageSceneBinds;
+    g_imageSceneBinds = scene;
+    if (camera) i.view = camera->view;
+    i.lock = MarkNow(camera);
+    return i;
 }
 
 // ---- The safety net and the dump ------------------------------------------------------------------------
@@ -377,21 +419,26 @@ void Watch(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, bool split, co
     uilook::Sample(backbuffer, queue, now);
 }
 
-void DumpNow(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, bool split) {
+void DumpNow(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, bool split, const ui::LockMark& lock) {
     ComPtr<ID3D12Resource> ours;
+    AcquireSRWLockShared(&g_dumpLock);
+    const ui::ReticleConfig reticle = g_dumpReticle;
+    ReleaseSRWLockShared(&g_dumpLock);
     if (split) {
         AcquireSRWLockShared(&g_targetLock);
         ours = g_shadow.ours;
         ReleaseSRWLockShared(&g_targetLock);
     }
     if (!ours) Log("ui: dump: the split is not running, so there is no HUD texture: the back buffer only");
-    uilook::Dump(backbuffer, ours.Get(), queue, g_configPath.substr(0, g_configPath.find_last_of(L"\\/") + 1));
+    ui::Mask mask;
+    if (ours) mask = ui::MakeMask(reticle, static_cast<uint32_t>(ours->GetDesc().Width), ours->GetDesc().Height, lock);
+    uilook::Dump(backbuffer, ours.Get(), reticle.head ? &mask : nullptr, queue, g_configPath.substr(0, g_configPath.find_last_of(L"\\/") + 1));
 }
 
 std::string ReadConfigFile() {
     std::string text;
     if (FILE* f = _wfopen(g_configPath.c_str(), L"rb")) {
-        char buf[512];
+        char buf[2048];
         const size_t n = fread(buf, 1, sizeof(buf), f);
         text.assign(buf, n);
         fclose(f);
@@ -411,7 +458,11 @@ DWORD WINAPI FileThread(void*) {
         if (!GetFileAttributesExW(g_configPath.c_str(), GetFileExInfoStandard, &d)) continue;
         if (CompareFileTime(&d.ftLastWriteTime, &last) == 0) continue;
         last = d.ftLastWriteTime;
-        if (!ui::ParseConfig(ReadConfigFile(), true).dump) continue;
+        const ui::Config c = ui::ParseConfig(ReadConfigFile(), true);
+        if (!c.dump) continue;
+        AcquireSRWLockExclusive(&g_dumpLock);
+        g_dumpReticle = c.reticle;
+        ReleaseSRWLockExclusive(&g_dumpLock);
         Log("ui: `dump` in %ls: the next frame's HUD texture and back buffer go to PNG files next to the game", ui::kVrUiFile);
         g_dumpWanted.store(true, std::memory_order_release);
     }
@@ -605,7 +656,7 @@ void OnDraw(const void* list) {
     if (t_drawing.slot >= 0 && t_drawing.list == list) g_judge.Draw(t_drawing.slot);
 }
 
-void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const float* cameraWorld) {
+void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const Camera* camera) {
     if (!Enabled()) return;
     const uint64_t present = g_presents.fetch_add(1, std::memory_order_relaxed) + 1;
     if (backbuffer) {
@@ -628,15 +679,17 @@ void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const floa
         Log("ui: the split is %s", split ? "ON: the UI is drawn into our texture, the eyes get the scene alone"
                                          : "off: the game's UI is in its own image again");
     }
+    const Image facts = split ? FactsNow(camera) : Image{};
     if (split && queue && present - g_oursClearedAt.load(std::memory_order_acquire) + 1 <= kUiAgeFrames) {
         Shadow copy;
         AcquireSRWLockShared(&g_targetLock);
         copy = g_shadow;
         ReleaseSRWLockShared(&g_targetLock);
-        if (copy.ours) Submit(copy, queue);
+        if (copy.ours) Submit(copy, queue, facts);
     }
-    if (backbuffer && queue && g_dumpWanted.exchange(false, std::memory_order_acq_rel)) DumpNow(backbuffer, queue, split);
-    Watch(backbuffer, queue, split, cameraWorld);
+    if (backbuffer && queue && g_dumpWanted.exchange(false, std::memory_order_acq_rel))
+        DumpNow(backbuffer, queue, split, facts.lock);
+    Watch(backbuffer, queue, split, camera ? camera->world : nullptr);
     LogRates();
 }
 
