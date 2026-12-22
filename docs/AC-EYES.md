@@ -99,6 +99,27 @@ camera cut nothing was left (`still looking` with an empty list for 200 looks). 
 and watches deeper objects. The player was at `+0xA5A0` after all: the first read caught the pointer
 being set during the load, and the scan found it at the same offset (now logged as such).
 
+runs 21-22 (22d8e1f): in the garage a point carried by the garage camera's move (`+0x28 +0x248 +0x2C8
++0x10 +0x130`, 21 m ahead, 5.6 m down) qualified, and in the load into the AC test a point 18 m straight
+below the camera (`+0x1A0 +0x10 +0xD0 +0x150 +0x4E0`) after 8 looks. The gate was decided per camera
+(cams 0, 1, 3) and flipped between them every few ms (153 `AC eyes ON` lines): the owner saw the camera
+"thrown everywhere". Now:
+
+- **Never in the garage:** while the game camera has the garage's FOV (0.48869 rad [live, run6]) the
+  search does not look and the gate stays shut.
+- **Never during a load:** nothing is looked at in the first 8 s after a new player object, and a camera
+  jump over 25 m between looks (a cut) forgets everything seen before it.
+- **Where a chase camera has the AC:** on average 5-40 m ahead, within 8 m up or down, 10 m aside; over
+  12 looks (3 s).
+- **Havok's characters first:** the walk reaches the world's signal slots naming `hknpCharacterProxy`
+  (six steps in); the proxies and character rigid bodies one step past them are added and watched, and
+  one that qualifies wins over any other candidate (the probe logs each as `proxy:`).
+- **The gate:** decided once per game frame from cam1's game value (the one the game wrote, before
+  ours) and the game's FOV, with hysteresis (on after 1 s of passing, off after 0.5 s of failing); its
+  log lines at most twice a second.
+- **The rest pose:** never the pilot's rigs (`c0000`, `c0001`).
+- **No turn found:** the head's height above the AC only, facing the game camera's yaw (the default).
+
 Next if this still finds nothing: a direct source, the AC's physics body in the Havok world
 (PHYSICAL-WORLD.md: `[+0x4E210F8]` CSHavokMan, `+0x78` the world; `hknpCharacterProxy` and
 `hknpCharacterRigidBody` have RTTI) or the chase camera's own target point.

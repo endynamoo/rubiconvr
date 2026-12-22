@@ -4,7 +4,8 @@
 // a copy of the camera, a point behind the camera, an enemy flying off, a swinging weapon, and run19's
 // failure (a point that moves 0.37 x as far as the AC). The AC's position is chosen, with its turn;
 // nothing before it has moved far enough, nor in the garage (a still camera, a splat, a jittering
-// value), nor while the camera orbits a standing AC. Run:
+// value), nor while the camera orbits a standing AC, nor during a load (a point carried below the
+// camera, a camera cut); a Havok character wins when it qualifies. Run:
 //   build\bin\body_place_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -124,13 +125,43 @@ int main() {
     PlaceSearch sCut;
     fill(0);
     sCut.AddObject(7, 2, o0.data(), o0.size());
-    for (int k = 0; k <= 14; ++k) {
+    for (int k = 0; k <= 20; ++k) {
         fill(k);
         CamPose cam = At(k).cam;
         if (k == 6) cam.pos = cam.pos + V3{0, 0, 50};
         sCut.Sample(cam, {o0.data()});
+        if (k == 10) Check(!sCut.Best(&c), "a camera cut (a 50 m jump) forgets the looks before it: not yet");
     }
-    Check(sCut.Best(&c) && c.off == 0x70, "one far look (a camera cut): the AC is still found");
+    Check(sCut.Cuts() == 2 && sCut.Best(&c) && c.off == 0x70, "after the cut, 14 more looks: the AC is found");
+
+    // run22's load: a point 18 m straight below the camera, perfectly steady, carried 30 m: not where a
+    // chase camera has the AC.
+    std::vector<uint8_t> ld(0x20);
+    PlaceSearch sLoad;
+    auto fillL = [&](int k) { PutV(ld, 0, At(k).cam.pos + V3{0, -18, 1}); };
+    fillL(0);
+    sLoad.AddObject(4, 4, ld.data(), ld.size());
+    for (int k = 0; k <= 16; ++k) {
+        fillL(k);
+        sLoad.Sample(At(k).cam, {ld.data()});
+    }
+    Check(!sLoad.Best(&c), "a point 18 m below the camera, steady and carried along (run22's load): refused");
+
+    // A Havok character (preferred) wins over a steadier plain candidate.
+    std::vector<uint8_t> pa(0x20), pb(0x20);
+    PlaceSearch sPref;
+    auto fillP = [&](int k) {
+        PutV(pa, 0, At(k).ac);                                        // plain, exactly on the AC
+        PutV(pb, 0, At(k).ac + V3{0, 1.2f + 0.5f * std::sin(k * 1.0f), 0});  // the proxy's capsule centre, bobbing
+    };
+    fillP(0);
+    sPref.AddObject(1, 1, pa.data(), pa.size());
+    sPref.AddObject(9, 7, pb.data(), pb.size(), true);
+    for (int k = 0; k <= 14; ++k) {
+        fillP(k);
+        sPref.Sample(At(k).cam, {pa.data(), pb.data()});
+    }
+    Check(sPref.Best(&c) && c.obj == 1 && c.qualified == 2, "a Havok character that qualifies wins over a steadier plain one");
 
     // A row matrix ending at the position wins over a quaternion.
     std::vector<uint8_t> o2(0x100);

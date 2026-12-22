@@ -389,6 +389,36 @@ int main() {
     SetPose(&LW, w, s, *pwc);
     Check(ReadAnchor(m, LW, 3, &a) == ReadFail::None && Near(a.bone, Apply(place, modelPose[3].t)), "anchor: a world pose, as stored");
 
+    // Havok's characters: a signal slot naming one (RTTI ".?AU?$MemberSlot@VhknpCharacterProxy@@...")
+    // one step from the player, the proxy one step past it, beyond the walk's depth.
+    auto rtti = [&](uint64_t vt, uint32_t colRva, uint32_t tdRva, const char* name) {
+        const uint64_t colA = B + colRva, tdA = B + tdRva;
+        space.Put<uint64_t>(vt - 8, colA);
+        space.Put<uint32_t>(colA, 1);
+        space.Put<uint32_t>(colA + 12, tdRva);
+        for (size_t i = 0; i <= std::strlen(name); ++i) space.Put<char>(tdA + 0x10 + i, name[i]);
+    };
+    const uint64_t slotVt = B + 0x3900300, proxyVt = B + 0x3900400;
+    rtti(slotVt, 0x3A00100, 0x4E10100, ".?AU?$MemberSlot@VhknpCharacterProxy@@P81@EAAXPEAVhknpWorld@@@Z@?$hkSignal1@PEAVhknpWorld@@@@");
+    rtti(proxyVt, 0x3A00200, 0x4E10200, ".?AVhknpCharacterProxy@@");
+    const uint64_t slot = h.Alloc(0x40), proxy = h.Alloc(0x100);
+    space.Put<uint64_t>(slot, slotVt);
+    space.Put<uint64_t>(slot + 0x10, proxy);
+    space.Put<uint64_t>(proxy, proxyVt);
+    space.Put<uint64_t>(player + 0x600, slot);
+    WalkLimits shallow;
+    shallow.maxDepth = 1;
+    WalkResult ws = Walk(m, player, shallow, {playerVt, wcmVt}, leaf);
+    auto cls = [&](uint64_t vt) { return RttiName(m, vt); };
+    Check(RttiName(m, proxyVt) == "hknpCharacterProxy" && HavokCharacterClass("hknpCharacterRigidBody") &&
+              !HavokCharacterClass("hknpWorld"),
+          "Havok characters by RTTI: the proxy and the character rigid body");
+    const std::vector<int> chars = AddHavokCharacters(m, &ws, cls);
+    Check(chars.size() == 1 && ws.nodes[chars[0]].addr == proxy && ws.nodes[chars[0]].depth == 2 &&
+              PathText(PathTo(ws, chars[0])) == "+0x600 +0x10",
+          "the proxy added one step past its slot, with its path");
+    Check(AddHavokCharacters(m, &ws, cls).size() == 1, "found again: already walked, not added twice");
+
     // Text helpers.
     std::string text;
     const uint64_t longStr = h.Alloc(256);

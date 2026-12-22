@@ -12,8 +12,11 @@
 //   qualifies when, over 8 or more looks: its position in the camera's frame (right, up, forward) stays
 //   within 2 m, or a fifth of its distance, of its mean (the spread); it got 15 m or more away from
 //   where it was first seen (the AC really moved: the garage's AC never does, and a value that only
-//   jitters never gets far); it is in front of the camera in 70 % of the looks; it is not the camera
-//   (1.5 m or more away on average); and it was within 30 m of the camera in 75 % of the looks;
+//   jitters never gets far); it is in front of the camera in 70 % of the looks and, on average, where a
+//   chase camera has the AC (5-40 m ahead, within 8 m up or down, 10 m aside); it is not the camera (1.5 m
+//   or more away on average); it was within 30 m of the camera in 75 % of the looks; over 12 looks (3 s);
+//   a camera cut (a jump over 25 m between looks: a load) forgets everything seen before it;
+// - a Havok character (hknpCharacterProxy / hknpCharacterRigidBody, found by RTTI) wins when it qualifies;
 // - never a splat (x = y = z, not zero: a scalar stored in all lanes, run17's garage choice);
 // - ranked by the smallest spread; among those within 0.5 m of it, the lowest in the camera's frame
 //   (the AC's root is at its feet, where the rest pose starts), then the nearer the player.
@@ -37,7 +40,10 @@ inline constexpr uint32_t kPlaceScan = 0x800;   // bytes of each object watched
 inline constexpr float kFollowRange = 30.0f;    // the chase camera stays within this of the AC
 inline constexpr float kMinExtent = 15.0f;      // metres the AC must get from where it was first seen
 inline constexpr float kMinSpread = 2.0f;       // the camera-frame spread allowed (or a fifth of the distance)
-inline constexpr int kMinSamples = 8;
+inline constexpr int kMinSamples = 12;          // looks (3 s at four a second: run22 chose after 8, in a load)
+inline constexpr float kCutJump = 25.0f;        // the camera jumping this far between looks: a cut or a load
+// Where the AC can sit in the chase camera's frame (run22's load chose a point 18 m straight below it).
+inline constexpr float kChaseMinForward = 5.0f, kChaseMaxForward = 40.0f, kChaseMaxUp = 8.0f, kChaseMaxRight = 10.0f;
 
 // A scalar stored in all three lanes (x = y = z, not all zero): not a position.
 inline bool Splat(V3 v) {
@@ -91,15 +97,17 @@ public:
         size_t size = 0;
         std::vector<uint8_t> first, last;  // the first and the newest bytes
         bool dead = false;                 // a read failed: its candidates are gone
+        bool preferred = false;            // a Havok character (proxy or rigid body): wins when it qualifies
     };
 
     void Reset() { *this = PlaceSearch{}; }
 
     // An object to watch, with its bytes now.
-    void AddObject(int node, uint8_t depth, const uint8_t* bytes, size_t size) {
+    void AddObject(int node, uint8_t depth, const uint8_t* bytes, size_t size, bool preferred = false) {
         Object o;
         o.node = node;
         o.depth = depth;
+        o.preferred = preferred;
         o.size = size < kPlaceScan ? size : kPlaceScan;
         o.first.assign(bytes, bytes + o.size);
         o.last = o.first;
@@ -122,6 +130,21 @@ public:
     // One look: the camera (its pose at the time of the reads) and each object's bytes now (null: could
     // not be read).
     void Sample(const camwrite::CamPose& cam, const std::vector<const uint8_t*>& bytes) {
+        // A camera cut (a load, a scene, a respawn): everything seen so far is forgotten.
+        if (haveCam_ && camwrite::Len(cam.pos - lastCam_) > kCutJump) {
+            for (Slot& s : slots_) {
+                const bool dead = s.dead;
+                const int obj = s.obj;
+                const uint32_t off = s.off;
+                s = Slot{};
+                s.obj = obj;
+                s.off = off;
+                s.dead = dead;
+            }
+            ++cuts_;
+        }
+        lastCam_ = cam.pos;
+        haveCam_ = true;
         for (size_t i = 0; i < objects_.size() && i < bytes.size(); ++i) {
             if (!bytes[i]) objects_[i].dead = true;
             else if (!objects_[i].dead) objects_[i].last.assign(bytes[i], bytes[i] + objects_[i].size);
@@ -166,6 +189,7 @@ public:
     }
 
     int Samples() const { return samples_; }
+    int Cuts() const { return cuts_; }
 
     // The best qualified candidate (false: none yet).
     bool Best(PlaceChoice* out) const {
@@ -183,6 +207,7 @@ public:
         const float limit = Spread(*best) + 0.5f;
         for (const Slot& s : slots_) {
             if (&s == best || !Qualified(s) || Spread(s) > limit) continue;
+            if (objects_[s.obj].preferred != objects_[best->obj].preferred) continue;
             const double ys = s.sum[1] / s.inRange, yb = best->sum[1] / best->inRange;
             if (ys < yb - 0.05) best = &s;
         }
@@ -260,11 +285,18 @@ private:
         if (s.inRange * 4 < s.n * 3) return false;              // within range in 75 % of the looks
         if (s.sumDist / s.inRange < 1.5) return false;          // the camera itself, or a copy of it
         if (s.front * 10 < s.inRange * 7) return false;         // in front of the camera
+        // Where a chase camera has the AC: ahead, not far above or below, not far aside.
+        const double right = s.sum[0] / s.inRange, up = s.sum[1] / s.inRange, fwd = s.sum[2] / s.inRange;
+        if (fwd < kChaseMinForward || fwd > kChaseMaxForward || std::fabs(up) > kChaseMaxUp ||
+            std::fabs(right) > kChaseMaxRight)
+            return false;
         const float allowed = std::max(kMinSpread, 0.2f * static_cast<float>(s.sumDist / s.inRange));
         return Spread(s) <= allowed;
     }
 
     bool Better(const Slot& a, const Slot& b) const {
+        const bool pa = objects_[a.obj].preferred, pb = objects_[b.obj].preferred;
+        if (pa != pb) return pa;
         const float sa = Spread(a), sb = Spread(b);
         if (std::fabs(sa - sb) > 0.1f) return sa < sb;
         const Object &oa = objects_[a.obj], &ob = objects_[b.obj];
@@ -307,6 +339,9 @@ private:
 
     std::vector<Object> objects_;
     std::vector<Slot> slots_;
+    V3 lastCam_;
+    bool haveCam_ = false;
+    int cuts_ = 0;
     int samples_ = 0;
 };
 

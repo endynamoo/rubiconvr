@@ -20,7 +20,9 @@
 // second, the bones next to the camera into rubiconvr_body_probe.log (VRIK-BODIES.md 6, V1 steps 1-4b
 // and 6). The pure parts here: acEyes_selftest.
 
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 
 #include "camwrite/CamMath.h"
 
@@ -56,6 +58,44 @@ inline bool InPlay(const CamPose& game, const Anchor& a) {
     const V3 toAc = a.acPos - game.pos;
     return camwrite::Len(toAc) < kInPlayRange && camwrite::Dot(toAc, game.fwd) > 0;
 }
+
+// The garage's camera: its vertical FOV is 0.48869 rad (28 deg) [live, NATIVE-STEREO-RESEARCH 6, run6];
+// missions use 0.7854 and the title 0.75049. While the game camera has the garage's FOV the AC is never
+// searched for and the head camera never takes over (run17/22d8e1f: a false anchor in the garage).
+inline constexpr float kGarageFovY = 0.48869f;
+inline bool GarageFov(float fovY) { return std::fabs(fovY - kGarageFovY) < 0.002f; }
+
+// The skeletons named c0000 and c0001 are the base character's rigs (the pilot), not the AC's: never
+// the eyes' rest pose (22d8e1f chose c0001).
+inline bool BaseCharacterRig(const char* name) {
+    return name && (std::strcmp(name, "c0000") == 0 || std::strcmp(name, "c0001") == 0);
+}
+
+// On only after `onMs` of passing, off only after `offMs` of failing (22d8e1f's gate flipped every
+// 0.3 s, 92 times a minute, in the garage).
+struct Hysteresis {
+    uint64_t onMs = 1000, offMs = 500;
+    bool on = false;
+    bool havePending = false;
+    uint64_t pendingSince = 0;
+
+    bool Update(bool pass, uint64_t nowMs) {
+        if (pass == on) {
+            havePending = false;
+            return on;
+        }
+        if (!havePending) {
+            havePending = true;
+            pendingSince = nowMs;
+        }
+        if (nowMs - pendingSince >= (pass ? onMs : offMs)) {
+            on = pass;
+            havePending = false;
+        }
+        return on;
+    }
+    void Reset() { *this = Hysteresis{onMs, offMs}; }
+};
 
 // `v` on the floor, unit length; false when it points (almost) straight up or down.
 inline bool Flat(V3 v, V3* out) {

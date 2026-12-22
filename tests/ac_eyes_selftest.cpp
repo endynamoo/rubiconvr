@@ -1,7 +1,8 @@
 // M3, the AC's eyes: the eye anchor (src/body/AcEyes.h) and the head on top of it (camwrite/CamMath.h
 // HeadCamera): the eye in front of and above the anchor bone along the facing, the facing from the
 // game camera's yaw or the AC body's, the head's room-scale movement and rotation from there, nothing
-// smoothed; the in-play gate (the camera follows the AC). Run:
+// smoothed; the in-play gate (the camera follows the AC), its hysteresis, the garage's FOV and the
+// pilot's rigs. Run:
 //   build\bin\ac_eyes_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -117,6 +118,27 @@ int main() {
     Check(InPlay(chase, at) == false, "29.9 m off but behind the camera (the camera looks +Z, the AC at -Z): not in play");
     chase = GameCam(at.acPos + V3{0, 0, -29.9f}, 0, 0);
     Check(InPlay(chase, at), "in play: just inside 30 m, the AC in front");
+
+    // The gate's hysteresis (22d8e1f flipped every 0.3 s in the garage): on after 1 s of passing, off
+    // after 0.5 s of failing; a flicker of the input changes nothing.
+    Hysteresis h;
+    bool flips = false, out = false;
+    for (uint64_t t = 0; t < 3000; t += 100) {
+        const bool o = h.Update((t / 300) % 2 == 0, t);  // passing and failing every 0.3 s
+        flips |= o != out;
+        out = o;
+    }
+    Check(!flips && !out, "input flipping every 0.3 s: stays off");
+    h.Reset();
+    Check(!h.Update(true, 0) && !h.Update(true, 900) && h.Update(true, 1000), "on after 1 s of passing");
+    Check(h.Update(false, 1100) && h.Update(false, 1500) && !h.Update(false, 1600), "off after 0.5 s of failing");
+    Check(!h.Update(true, 1700) && !h.Update(false, 1800) && !h.Update(true, 1900) && !h.Update(true, 2800) &&
+              h.Update(true, 2900),
+          "a failing look restarts the wait");
+    Check(GarageFov(0.48869f) && !GarageFov(0.7854f) && !GarageFov(0.75049f), "the garage's FOV: 0.48869, not a mission's or the title's");
+    Check(BaseCharacterRig("c0001") && BaseCharacterRig("c0000") && !BaseCharacterRig("c0300") && !BaseCharacterRig("Master") &&
+              !BaseCharacterRig(nullptr),
+          "c0000 and c0001 are the pilot's rigs, not the AC's");
 
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

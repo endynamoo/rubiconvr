@@ -287,6 +287,43 @@ inline std::vector<int> PlaceObjects(const WalkResult& w, size_t most = 3000) {
     return out;
 }
 
+// Havok's character objects (RTTI hknpCharacterProxy, hknpCharacterRigidBody): the AC's body in the
+// physics world, a direct source of its position. The walk reaches the world's signal slots that hold
+// them (MemberSlot<hknpCharacterProxy>, run19, six steps in) but not the characters themselves: they
+// are added here, one step past any node whose class names a Havok character. `className` gives a
+// vtable's RTTI name. Returns the added (or already walked) character nodes.
+inline bool HavokCharacterClass(const std::string& c) { return c == "hknpCharacterProxy" || c == "hknpCharacterRigidBody"; }
+
+inline std::vector<int> AddHavokCharacters(Memory& m, WalkResult* w, const std::function<std::string(uint64_t)>& className,
+                                           size_t most = 64) {
+    std::vector<int> out;
+    std::unordered_set<uint64_t> have;
+    for (const WalkNode& n : w->nodes) have.insert(n.addr);
+    const size_t walked = w->nodes.size();
+    for (size_t i = 0; i < walked && out.size() < most; ++i) {
+        const WalkNode n = w->nodes[i];
+        if (!n.vtable || n.stopped) continue;
+        const std::string c = className(n.vtable);
+        if (HavokCharacterClass(c)) {
+            out.push_back(static_cast<int>(i));
+            continue;
+        }
+        if (c.find("hknpCharacter") == std::string::npos) continue;  // a slot or signal naming one
+        uint64_t q[8] = {};
+        if (!m.ReadBytes(static_cast<uintptr_t>(n.addr), q, sizeof(q))) continue;
+        for (int k = 1; k < 8 && out.size() < most; ++k) {
+            uint64_t vt = 0;
+            if (!PlausiblePointer(q[k]) || have.count(q[k]) || !m.Read(static_cast<uintptr_t>(q[k]), &vt) ||
+                !IsVtable(m.Image(), vt) || !HavokCharacterClass(className(vt)))
+                continue;
+            have.insert(q[k]);
+            w->nodes.push_back({q[k], vt, static_cast<int>(i), static_cast<uint32_t>(k * 8), static_cast<uint8_t>(n.depth + 1)});
+            out.push_back(static_cast<int>(w->nodes.size() - 1));
+        }
+    }
+    return out;
+}
+
 // ---- 5. The pose --------------------------------------------------------------------------------------------
 
 struct PoseCandidate {
