@@ -296,6 +296,17 @@ int main() {
         Check(!gfx::ElementValue(L"<a x=\"1\">2</a>", L"a").has_value(), "an element with attributes: not ours");
         Check(gfx::Encode(gfx::Decode(original)) == original && gfx::Encode(gfx::Decode(withBom)) == withBom,
               "decode + encode gives the same bytes");
+
+        // M2 P3's gamesetting lines (TAA and motion blur off for alternate-eye rendering).
+        gfx::ValuesEdit v = gfx::SetValues(original, {{L"Antialiasing", L"OFF"}, {L"NoSuchThing", L"1"}});
+        Check(v.ok && v.changed && v.set.size() == 1 && v.set[0] == L"Antialiasing HIGH -> OFF" &&
+                  v.missing.size() == 1 && v.missing[0] == L"NoSuchThing",
+              "gamesetting: one element set (named old -> new), a missing one listed");
+        Check(v.bytes == Utf16Bytes(Replaced(kGraphics, L"<Antialiasing>HIGH<", L"<Antialiasing>OFF<"), false),
+              "gamesetting: only that value changed, byte for byte");
+        v = gfx::SetValues(original, {{L"Antialiasing", L"HIGH"}});
+        Check(v.ok && !v.changed && v.set.empty() && v.bytes == original, "gamesetting: the same value changes nothing");
+        Check(!gfx::SetValues("hello", {{L"Antialiasing", L"OFF"}}).ok, "gamesetting: not the game's file, refused");
     }
 
     std::printf("launcher_selftest: %d failure(s)\n", g_failures);

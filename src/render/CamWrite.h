@@ -7,7 +7,9 @@
 //   camera's frame, yaw in degrees, a FOV in radians) and when to write it (camwrite/CamConfig.h);
 // - rubiconvr_cam_head.txt: the head-tracked camera (the game camera's position plus the head's
 //   movement since head mode began, its yaw times the head's rotation), from xrstereo::ReadPose.
-// If neither file is there when the game starts, nothing is installed and every entry point returns
+// - rubiconvr_stereo.txt (M2 P3): the per-eye camera for alternate-eye rendering (below); it takes
+//   precedence over the two test files.
+// If no file is there when the game starts, nothing is installed and every entry point returns
 // at once. If one is, the module is armed for the session: the files are re-read every 250 ms (edit
 // them live; deleting both stops the writes and puts the game's values back; editing the head file
 // re-centres the head).
@@ -22,6 +24,8 @@
 // many frames had our camera in place when the render thread began (camwrite/CamTiming.h).
 
 #include <d3d12.h>
+
+#include "xr/AerTag.h"
 
 namespace rv::camwrite {
 
@@ -39,5 +43,13 @@ void OnSwapchain(ID3D12CommandQueue* queue);
 void OnPresent();
 // From an ExecuteCommandLists hook (ours, or the probe's), before the call.
 void OnExecuteCommandLists(ID3D12CommandQueue* queue);
+
+// M2 P3 (rubiconvr_stereo.txt, camwrite/StereoConfig.h): alternate-eye rendering. The watcher writes
+// each game frame's cameras for one eye (left, right, left, ...): the game camera, then the head and
+// that eye's offset from the headset's poses, with a symmetric FOV covering both eyes' views
+// (xr/EyeFrustum.h), and notes in a write log which eye and view each frame got (xr/AerTag.h).
+// From the Present hook, right after OnPresent: the tag of the image being presented now (the record of
+// the frame `lag` Presents back). Not stereo: a tag with no eye.
+stereo::aer::Tag TagCurrentPresent();
 
 }  // namespace rv::camwrite

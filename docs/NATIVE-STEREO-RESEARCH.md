@@ -321,3 +321,253 @@ on the game thread before GXRenderThread runs [guess]; "held at the render threa
 headset decides: a steady shifted view = the write is read; flicker between two views = some frames take
 the game's value; no change = the drawn camera is elsewhere (a copy made before our write, or another
 object) → next: find the copy (a data search for the matrix after CameraStep) or write the CB side.
+
+## 7. P3: the first real stereo image, alternate-eye rendering (2026-12-21)
+
+P2 proved that the write lands: the watcher wrote cams 0, 1 and 3 right after the game's own write (about 7 ms
+after Present), and our camera held on 120 of 120 frames. Offsets, yaw, FOV and the head all showed on screen
+with no flicker [live, run8]. P3 uses that same write to draw the eyes in turn. It is a **prototype of the
+headset path** (capture, keying, FOV, layer), the labelled developer mode that DESIGN 5b allows. It is not
+the goal: the goal is same-frame stereo (section 8), which reuses everything here except the alternation.
+Switch: `rubiconvr_stereo.txt` next to the game (camwrite/StereoConfig.h). Without that file nothing
+changes.
+
+### 7a. Tagging and pairing (xr/AerTag.h, render/CamWrite.cpp, xr/GameEyeSource.cpp)
+
+- **Frame k** is the stretch between Present k and Present k+1 (our Present hook counts them). When the
+  watcher sees the game write its camera in frame k, it writes ALL live cameras for one eye: the other eye
+  from the last frame it wrote (the left eye first). The eye never changes within a frame. A camera is never
+  rewritten between game writes. The lens fields are kept at the frame's values whenever the game touches
+  them.
+- The eye's camera is the game camera's yaw frame plus the eye's pose in LOCAL, taken relative to the head
+  pose at the start. That pose holds the head's movement, that eye's own offset from the head (±29.9 mm on
+  run8's Quest 3) and the eye's rotation. The game's own pitch is dropped, as in P2's head mode.
+- Each write goes into a **write log**: the frame, the eye, the eye's pose in LOCAL, the FOV the image covers,
+  and the headset frame the pose came from. That record is the tag. The watcher knows what it wrote, and
+  nothing is inferred from parity.
+- **Lag**: the image presented at Present j was drawn from the camera of frame j − lag. The default is **2**.
+  The reasoning: the game thread writes the camera in frame k (+7 ms), and the draw step builds display lists
+  after that write. GXRenderThread makes D3D12 work in frame k+1: its first submit comes +0.5 ms after
+  Present in the garage and +6.5 ms in missions [live, run8]. Both are before the next camera write, so it
+  is drawing the previous camera. It then presents at Present k+2. This is inferred from the timing and
+  still needs verifying. `lag N` overrides it, and `check on` proves it (7e).
+- At each Present the tag is looked up:
+  - **ok**: the frame has its own record.
+  - **carried**: the frame had no game write, so the camera keeps the newest earlier record, up to 3 frames
+    back.
+  - **mismatch**: two eyes were written in one frame, a write failed, or no pose was there. The image goes to
+    no eye.
+  Each outcome is counted every second.
+- **Copy and pairing:**
+  - The image is copied on the game's present queue into that eye's ring: 4 slots per eye, following M1's
+    ring rules. The game never waits. If no slot is free, the image is skipped and counted.
+  - The XR thread pairs the newest finished image of each eye. The two come from different game frames.
+  - **Each eye is submitted with its own image's pose and FOV**, so the compositor reprojects each image from
+    where it was drawn.
+  - With no new pair for 300 ms (menus and loading, where the camera is not written), the layer is dropped and
+    M1's flat screen shows. Both transitions are logged.
+
+### 7b. FOV and aspect (xr/EyeFrustum.h)
+
+The game camera takes one vertical FOV and an aspect, so it always draws a symmetric frustum. Run8's eyes
+are asymmetric: the left eye sees 54° out, 40° in, 44° up and 55° down, and the right eye is the mirror.
+
+The decision is **one symmetric frustum that covers both eyes**, using the largest tangent on each axis:
+- That is ±54° × ±55°: **FOV fields 1.920 rad (110°)** and **aspect fields 0.964**.
+- Both are written with the matrix every frame and are the same for both eyes. The lens never alternates,
+  so nothing that depends on it jumps between frames.
+- For each eye, the projection layer gets the frustum the image actually covers (`fov` = ±54° × ±55°), not
+  the eye's own FOV. The compositor maps each pixel where it belongs, so nothing is stretched. The outer
+  parts of the image fall outside the eye's view.
+
+Nobody knows yet whether the game builds its projection from the aspect fields (P2 tested FOV only).
+- `aspect on` (the default) assumes it does.
+- If the game ignores them, the image covers 110° vertically at the window's 16:9, which is ±68.5° across,
+  while the layer says ±54°. Everything then looks squeezed sideways by about 1.8× in both eyes.
+- In that case set `aspect off`: the aspect fields are left alone, and the layer is told ±68.5°. The
+  vertical FOV is the same either way, because the vertical need is the larger one.
+
+**What each eye gets** (eye_frustum_selftest, with run8's numbers):
+
+| | Across | Up and down |
+|---|---|---|
+| Game image (capped at the monitor) | 2560 px | 1440 px |
+| Game pixels per degree at the centre, `aspect on` | 16.2 px/deg | 8.8 px/deg (the pixels are tall: 16:9 image, 0.96:1 frustum) |
+| Headset's own density | ≈21 px/deg | ≈21 px/deg |
+| Share of the headset's density | about 77 % | about 42 % |
+
+- The eye's own view holds about **2060 × 1207** game pixels, which is 67 % of the image. The headset's eye
+  image is 2688 × 2880.
+- Each eye gets 60 new images per second.
+- With `aspect off` the pixels are square at 8.8 px/deg, and the eye's view holds about 1117 × 1207.
+
+The fix for resolution is per-eye targets: each eye is rendered into the mod's own off-screen texture at
+the headset's size. Section 8 gives each eye its own targets anyway. FSR per eye (DESIGN 5d) can then
+upscale from the game's own motion vectors and depth.
+
+Also from 7b: the HUD is in the back buffer, drawn at the same pixel in both eyes. It therefore sits at
+infinity and conflicts with anything nearer. The fix is to capture the scene before the UI pass and put
+the HUD on its own flat quad (DESIGN).
+
+### 7c. Shared state: TAA, motion vectors, motion blur
+
+Every frame the camera jumps by the IPD (60 mm) between the eyes. Anything that blends a frame with the
+last one is now blending in the other eye's image.
+
+- **TAA**: `TempAA.ppo` with two history copies `TempAA Copy Buff[0]/[1]` [static]. The projection jitter was
+  not found in readable constant buffers (the probe logged "projection NOT FOUND") [live, run6].
+- **Motion vectors** [live, run6 burst 4, a mission]: the classic velocity buffer, built twice per frame:
+  - An `RG16F` 2560 × 1440 target is filled by one full-screen draw without depth: the camera's motion,
+    worked out from depth and the previous view-projection.
+  - The moving objects are then drawn over it with depth (30 and 24 instanced draws).
+
+  With alternating eyes, the camera-motion part says the whole scene moved 60 mm every frame. TAA then
+  reprojects the other eye's history by that amount, so near objects ghost or double and distant ones blur.
+- **Motion blur** reads the same vectors, so it smears every frame by the IPD.
+- Also temporal [static]: the `…Reproj` shadow-volume passes, the volumetric fog upscaling, and likely SSAO.
+
+**The test switch** is the game's own settings file:
+- `gamesetting Antialiasing OFF` and `gamesetting MotionBlur OFF` lines in `rubiconvr_stereo.txt` are written
+  into `%APPDATA%\ArmoredCore6\GraphicsConfig.xml` by the launcher before the start, after a backup.
+- To undo: `--restore-graphics` puts the first backup back. Or write the old values back the same way: the
+  owner's file has `HIGH` for both.
+- The mod logs the file's values when stereo turns on, and warns if TAA or motion blur is on.
+- [To verify] that `OFF` is the value the game writes for "off"; its ray-tracing setting uses `DISABLE`
+  instead. If the game resets an unknown value, set it once in the game's menu and copy the value it writes.
+
+**The fix**: per-eye history (8c, step 4). Same-frame stereo needs it as well, so this work is not lost.
+Turning TAA and motion blur off is the floor.
+
+### 7d. Pacing
+
+- **The rates:**
+  - The game runs at its cap of 120 presents/s, so each eye gets 60 new images per second.
+  - The headset at 90 Hz always submits the newest pair. Usually one image is one game frame newer than the
+    other ("skew" 1).
+  - The headset's own rate is never touched: the game's thread never waits on it, and it never waits on the
+    game.
+- **The once-a-second log** ("xr eyes: per second") counts:
+  - presents;
+  - images per eye;
+  - presents that went to no eye, by reason (no write, too early);
+  - **mismatches** (two eyes in a frame, or the game's own camera);
+  - the same eye twice in a row;
+  - no free slot;
+  - new pairs and their skew;
+  - each image's age from its Present to the headset frame that first shows it.
+- **Expected values:** about 60 + 60 images, 0 mismatches, 0 same-eye repeats, about 90 new pairs, skew 1,
+  and an age of about 5-10 ms (half a headset frame plus the copy).
+- **The camera's own line** ("cam: stereo") counts the frames written per eye and the lens written.
+- **Latency** from the pose to the photons is about 30 ms in all: about 7 ms to the write, plus 2 Presents
+  (the lag), plus the age above. The compositor's reprojection from each image's own pose covers head
+  rotation over that time.
+
+### 7e. The first headset test
+
+`Game\rubiconvr_stereo.txt`:
+
+```
+lag 2
+check on
+gamesetting Antialiasing OFF
+gamesetting MotionBlur OFF
+```
+
+Start from the launcher and go to the garage or a mission. Close one eye at a time.
+
+| What you see | What it means / what to do |
+|---|---|
+| The RIGHT eye's picture is smaller (it is drawn wider) and the left eye's is normal | The lag is right. Set `check off` (the file is re-read live): the world should show depth, steady, with no doubling, and should stay in place as you turn your head |
+| The LEFT eye's picture is smaller | The lag is one off: set `lag 1` or `lag 3`, live |
+| Both eyes flicker between sizes | The lag is not constant. The log's mismatch counts, "same eye twice" counts and per-frame write times say why |
+| Everything looks squeezed sideways (thin and tall) | The game ignores the aspect fields: set `aspect off` |
+| Depth is inside out (near things look far) | The eyes are swapped (report it) |
+| Ghosting or smearing on edges as you move your head | TAA or motion blur is still on (see the log line "the game's settings") |
+| The flat screen shows in menus and loading | Expected (no camera there) |
+
+## 8. Same-frame native stereo: the build plan (after P3)
+
+The owner's target (DESIGN 5b, again on 2026-12-21: "two images rendered at the same time in each eye"):
+every game tick renders BOTH eyes, from the same game moment, each eye into its own image. Arxan rules out
+any change to the exe's code. Everything below is data written into game memory, plus hooks in the D3D12
+runtime (D3D12Core.dll / dxgi.dll), which is where the M1, P1 and P2 hooks already live.
+
+### 8a. The route: replay the frame's scene work for the second eye (way C), in our D3D12 hooks
+
+The game builds each frame's GPU work once (GXRenderThread's command lists). D3D12 allows a closed command
+list to be executed again, as long as its allocator is not reset before the GPU has finished with it. So:
+
+1. **The camera write (kept from P2/P3):** the game camera is set to the head's centre, with the covering
+   frustum of 7b. Culling, shadow fitting and LOD are then done once, for a view that contains both eyes.
+2. **Left eye:** the frame's scene lists run as the game submits them. Just before they run, our
+   ExecuteCommandLists hook puts the **left eye's view constants** into the frame's view constant buffer
+   (8b). After them, the finished scene (the pre-UI target) is copied into the left eye's texture.
+3. **Right eye:** our hook executes **the same scene lists again** on the same queue. Between the two runs a
+   GPU copy writes the **right eye's view constants** into that buffer, and the per-eye history is swapped
+   (8c, step 4). The finished scene is copied into the right eye's texture.
+4. The rest of the frame (UI, present) runs once, on the right eye's scene. The back buffer, and therefore
+   the monitor, shows the right eye; the headset gets both textures with the SAME frame id
+   (StereoKeying.h's PairBook, which was built for exactly this case).
+
+Everything is recorded by the game once and submitted twice. No game code is called, and only heap data
+and our own GPU work change. Way B (a second draw step via a foothold in the exe) and way A (cam2 as a
+second scene view) stay as fall-backs; section 3 has the details.
+
+### 8b. What it needs from the probe (P1 extended)
+
+| Need | How to find it | Status |
+|---|---|---|
+| **The view constants**: the view, projection, view-projection and previous-frame matrices the scene passes read | Write a **marker camera** from the watcher (P2's offset path with a distinctive position, e.g. x + 0.123456 m), then scan every UPLOAD-heap buffer the game maps for its inverse (the view matrix) and its view-projection. To get those buffers, hook `ID3D12Resource::Map` in D3D12Core.dll to keep each upload resource's CPU pointer and GPU address. Also check root constants (`SetGraphicsRoot32BitConstants`, already hooked by the probe) and copies from upload into default-heap buffers (`CopyBufferRegion` on the frame's lists) | Not found yet: run6's scan of root CBVs said "projection NOT FOUND". Next probe step |
+| How the scene passes reach those constants (root CBV, descriptor table, or a copy into a default buffer) | The CBV's GPU address in the pass records (root CBV, or `CreateConstantBufferView` for tables), matched against 8b row 1 | The probe already logs root CBVs and tables per pass |
+| **The scene part**: which lists hold the shadow maps, the G-buffer, lighting, TAA and post, and where the UI starts | The probe's pass records already show the targets: G-buffer (RGB10A2, RGBA8, RGBA8_SRGB, RG8, RGBA16F + D32S8), velocity (RG16F, 8c), the R11G11B10F lighting/post chain, and the UI on the RGBA8 back-buffer-sized target | Seen in run6; needs a per-list classification: shadow-only lists, scene lists, UI lists |
+| **The pre-UI target** (the eye image) | The last R11G11B10F/RGBA8 2560 × 1440 pass before the first UI draw | Seen; to classify |
+| **The temporal resources**: TAA history (`TempAA Copy Buff[0]/[1]`), the velocity target, and the reprojected shadow-volume and fog textures | Resources read in frame N+1 that frame N wrote (the probe sees writes as RTVs and UAVs, and reads as tables) | To add to the probe |
+| One-shot resources that cannot be replayed (counters reset in the list, queries, `ExecuteIndirect` argument buffers filled earlier in the same list) | ExecuteIndirect and Resolve/Query calls per list (ExecuteIndirect is already hooked) | To add |
+
+**How the second eye gets its own targets.** The scene lists write fixed resources, and their recorded
+descriptors cannot be changed after recording. So the targets are not swapped. Instead the results are
+**copied out** after each eye's run, into the mod's own per-eye textures (GameEyeSource's rings, as in
+P3). At the window's size this is the same 2560 × 1440 limit as AER. Headset-size eyes come from FSR per
+eye (DESIGN 5d) using the game's own motion vectors and depth, which the replay also produces per eye.
+Rendering natively at the headset's size would mean making the game's targets the headset's size: the
+game's resolution setting (the launcher's per-eye mode) or larger resources at creation time
+(`CreateCommittedResource` is already hooked). That is a later step.
+
+### 8c. The first experiments, each with a go / no-go
+
+| Step | What | Go | No-go → next |
+|---|---|---|---|
+| 1. View constants | The marker-camera probe (8b, row 1) in the garage and in a mission | The view matrix of our marker found at a stable buffer and offset every frame, and the scene passes read that address | Not in upload memory → look for copies into default buffers and root constants; still not found → way B |
+| 2. Replay, same camera | Execute the classified scene lists a second time, unchanged, straight after the first run; copy the pre-UI target after each run. Log both copies' checksums of a few pixels, the frame time, and any device removal, for 10 minutes in missions, the garage and menus | No device removal, the two copies the same (apart from temporal effects), and the frame time logged (expected: GPU scene time roughly doubled) | A list that resets state or one-shot resources (8b, last row) → leave those lists out of the replay; a device removal → log and turn it off for the run (no silent fall-back) |
+| 3. Replay, right eye | Step 2 plus the right eye's view constants (a GPU copy into a default-heap CB, or a CPU write into a CB ring slot that only the replay reads) | Correct stereo in the headset: the left and right images from the same frame id; the owner fuses them, no doubling from 2 m to 30 m | Doubling at the edges → culling (the covering frustum is already in place); a wrong depth scale → projection/IPD units |
+| 4. Per-eye history | Swap the TAA history, velocity and reprojection textures per eye: copy them out and in around each eye's run (start simple, alias later) | TAA back on with no ghosting | Leave TAA off until then (7c) |
+
+### 8d. Risks
+
+- **Arxan:** none of this touches the exe's code. It is D3D12 runtime hooks (already used since M1/P1),
+  heap data writes into the camera (P2) and our own GPU copies. The remaining risk is that something the
+  game checks reads the camera values we write. That has not happened in P2's run8 (120/120 frames held, no
+  crash), but a 30-minute run is still owed.
+- **Replay correctness:** command lists that are not idempotent: counters, queries, transient resources
+  aliased within the frame, barriers that assume a state the first run already changed. Step 2 is there to
+  find these.
+- **The view constants may be baked** into several buffers (per pass, per instance stream), or rebuilt on
+  the GPU from a single source. Patch the source if there is one, else every copy (8b).
+- **CPU-written buffers:** if a CB ring slot is rewritten by the CPU for the next frame before the replay
+  runs, the replay reads the next frame's constants. Our replay is submitted right after the original, before
+  the game's next fence, but this must be checked per buffer (Genkō's B11 lesson).
+- **The cost:** the scene's GPU work is doubled (the UI and present are not). At the game's 120 cap that may
+  not fit. The headset's rate is never lowered: the game's own rate, the render size and FSR carry the cost.
+
+### 8e. What the P3 prototype hands over unchanged
+
+- The covering frustum and per-eye FOV math (xr/EyeFrustum.h). It is the culling frustum in 8a step 1, and
+  the per-eye projection comes from StereoMath.h's `ProjectionReversedZ`.
+- Each eye's pose in LOCAL (PrepareStereo in CamWrite.cpp). Its matrices become the patched view constants.
+- The per-eye texture rings, their fences, the copy at the queue, the projection layer with each image's own
+  view, the stale fall-back to the flat screen, and the pacing log (GameEyeSource.cpp, XrStereo.cpp).
+- The switch file and the launcher's game settings (StereoConfig.h, GraphicsConfig.h), and the TAA findings
+  and the history plan (7c).
+- What goes: the alternation and the lag-based tagging (AerTag.h). Both eyes now carry the same frame id, and
+  the pair is made by `PairBook` (StereoKeying.h) instead of `aer::NewestPair`. The write log stays as the
+  record of which camera each frame used.

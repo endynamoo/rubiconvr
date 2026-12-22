@@ -237,6 +237,18 @@ rv_selftest(cam_config_selftest)
 rv_selftest(cam_timing_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
+# --- Eye render -------------------------------------------------------------------------------
+# M2 step P3, the first real stereo image (docs/NATIVE-STEREO-RESEARCH.md section 7): armed only by
+# rubiconvr_stereo.txt next to the game. Alternate-eye rendering through the camera write; each
+# Present's image copied for the eye it was drawn for (src/xr/GameEyeSource.cpp). Pure parts: the
+# tagging and pairing (src/xr/AerTag.h), the covering frustum (src/xr/EyeFrustum.h), the switch file
+# (src/camwrite/StereoConfig.h).
+target_sources(rubiconvr PRIVATE src/xr/GameEyeSource.cpp)
+rv_selftest(aer_tag_selftest)
+rv_selftest(eye_frustum_selftest)
+rv_selftest(stereo_config_selftest)
+# --- end Eye render ---------------------------------------------------------------------------
+
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
 # backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic

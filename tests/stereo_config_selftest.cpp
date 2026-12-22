@@ -1,0 +1,55 @@
+// M2 P3: rubiconvr_stereo.txt, parsed (src/camwrite/StereoConfig.h). Run: build\bin\stereo_config_selftest.exe
+#include <cstdio>
+
+#include "camwrite/StereoConfig.h"
+
+using namespace rv::camwrite;
+
+namespace {
+int g_failures = 0;
+void Check(bool ok, const char* what) {
+    std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) ++g_failures;
+}
+}  // namespace
+
+int main() {
+    {
+        const StereoParse p = ParseStereoConfig("");
+        const StereoConfig& c = p.config;
+        Check(p.errors.empty() && c.lag == 2 && !c.check && c.aspect && c.scale == 1 && c.position && c.ipd == 1 &&
+                  c.fovScale == 1 && c.marginDeg == 0 && c.windowMs == 0 && c.gameSettings.empty(),
+              "an empty file: all defaults (lag 2, aspect on, check off)");
+    }
+    {
+        const StereoParse p = ParseStereoConfig(
+            "# the first stereo test\r\nlag 1\r\ncheck\r\naspect off\r\nscale 2.5\r\nposition off\r\nipd 0\r\n"
+            "fovscale 1.1\r\nmargin 3\r\nwindow 4\r\ngamesetting Antialiasing OFF   # TAA\r\n"
+            "GAMESETTING MotionBlur OFF\r\n");
+        const StereoConfig& c = p.config;
+        Check(p.errors.empty(), "every setting understood (CRLF, comments, any case for the word)");
+        Check(c.lag == 1 && c.check && !c.aspect && c.scale == 2.5f && !c.position && c.ipd == 0 &&
+                  c.fovScale == 1.1f && c.marginDeg == 3 && c.windowMs == 4,
+              "the values");
+        Check(c.gameSettings.size() == 2 && c.gameSettings[0].first == "Antialiasing" &&
+                  c.gameSettings[0].second == "OFF" && c.gameSettings[1].first == "MotionBlur",
+              "two game settings for the launcher, in order");
+        Check(p.notes.size() == 11, "a note for each");
+    }
+    {
+        const StereoParse p = ParseStereoConfig("check off\naspect on\n");
+        Check(p.errors.empty() && !p.config.check && p.config.aspect, "on/off words");
+    }
+    {
+        const StereoParse p = ParseStereoConfig(
+            "lag 5\nlag 1.5\nlag\ncheck maybe\nfovscale 3\nmargin -1\nipd x\ngamesetting <x> 1\n"
+            "gamesetting Antialiasing OFF EXTRA\ngamesetting A a<b\nwhat 1\n");
+        Check(p.errors.size() == 11, "11 bad lines, each reported");
+        Check(p.config.lag == 2 && !p.config.check && p.config.fovScale == 1 && p.config.gameSettings.empty(),
+              "bad lines change nothing");
+        Check(!p.errors.empty() && p.errors[0].rfind("line 1:", 0) == 0, "errors name their line");
+    }
+    Check(std::wstring(kStereoFile) == L"rubiconvr_stereo.txt", "the switch file's name");
+    std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");
+    return g_failures ? 1 : 0;
+}

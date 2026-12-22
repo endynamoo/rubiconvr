@@ -24,6 +24,7 @@
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/VTable.h"
+#include "xr/GameEyeSource.h"
 
 namespace rv::presenthook {
 namespace {
@@ -147,7 +148,9 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     camwrite::OnPresent();  // M2 P2: the camera write's frame clock and its Present write (off: returns)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");
-    if (!framecopy::Wanted()) return;
+    const bool screen = framecopy::Wanted();
+    const bool eyes = stereo::gameeyes::Wanted();  // M2 P3: alternate-eye rendering (off: false)
+    if (!screen && !eyes) return;
     ID3D12CommandQueue* queue = g_queue.load(std::memory_order_acquire);
     if (!queue) return;
     // Flip-model swap chains rotate their buffers: the current index is the one being presented.
@@ -157,7 +160,9 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     swapchain3->Release();
     ID3D12Resource* buffer = nullptr;
     if (SUCCEEDED(self->GetBuffer(index, IID_PPV_ARGS(&buffer))) && buffer) {
-        framecopy::Submit(buffer, queue);
+        if (screen) framecopy::Submit(buffer, queue);
+        // The eye this image was drawn for, from the camera write's own record (xr/AerTag.h).
+        if (eyes) stereo::gameeyes::Submit(buffer, queue, camwrite::TagCurrentPresent());
         buffer->Release();
     }
 }
@@ -183,7 +188,7 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
 // earlier AC6 project drained its queues here). The XR queue only reads the mod's own slot
 // textures, never the game's buffers, so it needs no wait. A resize is rare (a settings change).
 void BeforeResize(UINT width, UINT height) {
-    const bool drained = framecopy::Drain(500);
+    const bool drained = framecopy::Drain(500) && stereo::gameeyes::Drain(500);
     Log("present: the game resizes its swap chain to %ux%u%s", width, height,
         drained ? "" : " (the mod's last copy had not finished after 500 ms)");
 }

@@ -23,12 +23,16 @@
 #include "camwrite/CamConfig.h"
 #include "camwrite/CamMath.h"
 #include "camwrite/CamTiming.h"
+#include "camwrite/StereoConfig.h"
 #include "common/Log.h"
+#include "launcher/GraphicsConfig.h"
 #include "probe/CameraScan.h"
 #include "probe/D3D12Slots.h"
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/PresentHook.h"
+#include "xr/AerTag.h"
+#include "xr/EyeFrustum.h"
 #include "xr/StereoPose.h"
 #include "xr/XrStereo.h"
 
@@ -108,10 +112,12 @@ bool TryWrite(uintptr_t dst, const void* src, size_t n) {
 // ---- Settings ------------------------------------------------------------------------------------------
 
 struct Settings {
-    bool test = false;  // rubiconvr_cam_test.txt is there and edits something
-    bool head = false;  // rubiconvr_cam_head.txt is there
-    CamConfig cfg;      // the test file's (timing/cams/window: the test file's if both are there)
-    CamConfig headCfg;  // the head file's scale/position
+    bool test = false;    // rubiconvr_cam_test.txt is there and edits something
+    bool head = false;    // rubiconvr_cam_head.txt is there
+    bool stereo = false;  // rubiconvr_stereo.txt is there (M2 P3; the two test files are then ignored)
+    CamConfig cfg;        // the test file's (timing/cams/window: the test file's if both are there)
+    CamConfig headCfg;    // the head file's scale/position
+    StereoConfig st;      // the stereo file's
 };
 
 SRWLOCK g_camLock = SRWLOCK_INIT;
@@ -121,8 +127,18 @@ std::atomic<uint32_t> g_timing{kTimingThread};
 
 // ---- The cameras' state (g_camLock) ---------------------------------------------------------------------
 
+// The lens fields written with the matrix: the five FOV copies (bits 0..4, CamConfig.h kFovFields) and,
+// for stereo, the five aspect copies (bits 5..9: the block at +0x74, run6's probe log: 1.7778).
+constexpr uint32_t kLensFields[] = {0x54, 0x58, 0x5C, 0x6C, 0x70, 0x78, 0x7C, 0x80, 0x90, 0x94};
+constexpr size_t kLensCount = sizeof(kLensFields) / sizeof(kLensFields[0]);
+constexpr uint32_t kLensAll = (1u << kLensCount) - 1;
+constexpr uint32_t kFovBits = (1u << kFovFieldCount) - 1;
+constexpr uint32_t kAspectBits = kLensAll & ~kFovBits;
+constexpr size_t kAspectIndex = kFovFieldCount;  // the first aspect copy
+static_assert(kFovFieldCount == 5, "the lens bits assume five FOV copies");
+
 struct FovGroup {
-    float v[kFovFieldCount] = {};
+    float v[kLensCount] = {};
 };
 
 bool SameFov(const FovGroup& a, const FovGroup& b) { return std::memcmp(a.v, b.v, sizeof(a.v)) == 0; }
@@ -133,6 +149,10 @@ struct CamState {
     CamMatrix seen, base, written;
     bool fovSeenOk = false, fovBaseOk = false, fovWrittenOk = false;
     FovGroup fovSeen, fovBase, fovWritten;
+    // Stereo: the lens this camera holds for the frame of its last matrix write (kept on the passes
+    // between game writes, so a lens rewrite by the game is undone with the same frame's values).
+    FovGroup lensWant;
+    uint32_t lensMask = 0;
 };
 
 CamState g_cams[kCameraCount];
@@ -146,6 +166,21 @@ stereo::Pose g_ref;
 HeadDelta g_head;
 bool g_haveHead = false;
 uint64_t g_headFrame = 0;
+stereo::HeadSnapshot g_snap;  // the newest pose snapshot (stereo uses both eyes)
+bool g_haveSnap = false;
+
+// ---- Stereo (M2 P3): the frame clock, the write log, the frustum --------------------------------------
+
+std::atomic<uint64_t> g_presentSeq{0};  // real Presents since start (frame k = after Present k)
+std::atomic<bool> g_stereoOn{false};
+std::atomic<int> g_lag{2};
+SRWLOCK g_logLock = SRWLOCK_INIT;      // the write log: exclusive to note (watcher), shared to tag (Present)
+stereo::aer::WriteLog<64> g_log;
+float g_gameAspect = 16.0f / 9.0f;     // the game's own aspect field (g_camLock), for `aspect off`
+stereo::RenderFrustum g_frustum;       // the last one written (g_camLock), for the log
+uint64_t g_lastNotedFrame = 0;         // g_camLock
+uint64_t g_eyeFrames[2] = {}, g_keptFrames = 0;  // g_camLock, per second
+uint64_t g_stereoNoPose = 0;           // g_camLock, per second: game writes left because no pose yet
 
 WritePacer g_pacer;  // g_camLock
 
@@ -322,8 +357,8 @@ bool ReadStable(uint64_t cam, CamMatrix* io) {
 }
 
 bool ReadFov(uint64_t cam, FovGroup* out) {
-    for (size_t i = 0; i < kFovFieldCount; ++i)
-        if (!TryRead(&out->v[i], cam + kFovFields[i], 4)) return false;
+    for (size_t i = 0; i < kLensCount; ++i)
+        if (!TryRead(&out->v[i], cam + kLensFields[i], 4)) return false;
     return true;
 }
 
@@ -337,9 +372,9 @@ bool WriteMatrix(uint64_t cam, const CamMatrix& m) {
 }
 
 bool WriteFov(uint64_t cam, const FovGroup& g, uint32_t mask) {
-    for (size_t i = 0; i < kFovFieldCount; ++i) {
+    for (size_t i = 0; i < kLensCount; ++i) {
         if (!(mask & (1u << i))) continue;
-        if (!TryWrite(cam + kFovFields[i], &g.v[i], 4)) {
+        if (!TryWrite(cam + kLensFields[i], &g.v[i], 4)) {
             g_writeFaults.fetch_add(1, std::memory_order_relaxed);
             g_lastFault.store(cam, std::memory_order_relaxed);
             return false;
@@ -374,7 +409,8 @@ void Publish() {
 
 void UpdateHead(const Settings& s) {
     g_haveHead = false;
-    if (!s.head) return;
+    g_haveSnap = false;
+    if (!s.head && !s.stereo) return;
     stereo::HeadSnapshot snap;
     if (!xrstereo::ReadPose(&snap) || !snap.valid) {
         g_noHead.store(true, std::memory_order_relaxed);
@@ -387,19 +423,80 @@ void UpdateHead(const Settings& s) {
     g_head = HeadFromXr(g_ref, snap.head);
     g_headFrame = snap.frameId;
     g_haveHead = true;
+    g_snap = snap;
+    g_haveSnap = true;
     g_noHead.store(false, std::memory_order_relaxed);
 }
 
+// ---- Stereo (M2 P3): one eye per game frame --------------------------------------------------------------
+
+struct StereoPass {
+    uint64_t frame = 0;     // the Present count now: this frame
+    int eye = stereo::aer::kLeft;
+    stereo::Pose pose;      // the eye's effective pose in LOCAL (what the camera is drawn from)
+    stereo::EyeView view;   // that pose and the FOV the image covers: what the layer submits
+    uint64_t headFrame = 0;
+    FovGroup lens;          // the lens fields for this eye
+    uint32_t lensMask = 0;
+};
+
+// This pass's eye (the frame's own if already written, else the other of the last frame's), its pose
+// and lens. False: no pose yet (the game's camera is left as it is).
+bool PrepareStereo(const Settings& s, StereoPass* sp) {
+    sp->frame = g_presentSeq.load(std::memory_order_acquire);
+    if (!g_haveSnap || !g_haveRef) return false;
+    const stereo::HeadSnapshot& snap = g_snap;
+    stereo::RenderFrustum f = stereo::Covering(snap.eye[0].fov, snap.eye[1].fov, s.st.marginDeg);
+    if (!f.Valid()) return false;
+    if (s.st.fovScale != 1.0f) {
+        f.tanH *= s.st.fovScale;
+        f.tanV *= s.st.fovScale;
+        f.fovY = 2.0f * std::atan(f.tanV);
+    }
+    g_frustum = f;
+    sp->eye = g_log.EyeFor(sp->frame);
+    // The eye's place: the head's movement since the start (unless `position off`) plus the eye's own
+    // offset from the head (times `ipd`), all times `scale`, from the start's position.
+    const stereo::Pose& eye = snap.eye[sp->eye].pose;
+    const stereo::Vec3 offset = stereo::Scale(stereo::Sub(eye.p, snap.head.p), s.st.ipd);
+    const stereo::Vec3 moved = s.st.position ? stereo::Sub(snap.head.p, g_ref.p) : stereo::Vec3{};
+    sp->pose.q = eye.q;
+    sp->pose.p = stereo::Add(g_ref.p, stereo::Scale(stereo::Add(moved, offset), s.st.scale));
+    sp->view.pose = sp->pose;
+    sp->view.fov = stereo::ImageFov(f, s.st.aspect, g_gameAspect);
+    sp->headFrame = snap.frameId;
+    const float fovY = s.st.check && sp->eye == stereo::aer::kRight ? stereo::CheckFovY(f) : f.fovY;
+    for (size_t i = 0; i < kFovFieldCount; ++i) sp->lens.v[i] = fovY;
+    for (size_t i = kAspectIndex; i < kLensCount; ++i) sp->lens.v[i] = f.aspect;
+    sp->lensMask = kFovBits | (s.st.aspect ? kAspectBits : 0u);
+    return true;
+}
+
+// The game camera turned and moved to the eye: its yaw frame, then the eye's pose relative to the start.
+CamMatrix ComposeEye(const CamMatrix& base, const stereo::Pose& eye) {
+    return ToMatrix(HeadCamera(FromMatrix(base), HeadFromXr(g_ref, eye), 1.0f), base);
+}
+
 // One pass over the cameras: notice the game's writes and, when `src` is a write point of the timing,
-// write ours. Under g_camLock.
+// write ours. Under g_camLock. Stereo writes a camera only in the pass that saw the game's own write (right
+// after it, for the eye of that frame), never between: a frame's camera never changes after it was set.
 void ApplyLocked(Source src) {
     const Settings& s = g_settings;
-    if (!s.test && !s.head) return;
+    if (!s.test && !s.head && !s.stereo) return;
     Resolved r;
     if (!Resolve(&r)) return;
     UpdateHead(s);
     const bool write = (s.cfg.timing & kSourceTiming[src]) != 0;
-    const uint32_t fovMask = s.test && s.cfg.hasFov ? s.cfg.fovMask : 0;
+    const uint32_t testFovMask = s.test && s.cfg.hasFov ? s.cfg.fovMask : 0;
+    // Stereo: this frame's eye, pose and lens, worked out once, in the first pass that needs them (the
+    // watcher polls about a million times a second; only a pass that saw a game write needs them).
+    StereoPass sp;
+    int stereoState = -1;  // -1 not worked out, 0 no pose, 1 ready
+    auto stereoReady = [&] {
+        if (stereoState < 0) stereoState = PrepareStereo(s, &sp) ? 1 : 0;
+        return stereoState == 1;
+    };
+    bool wroteEye = false, keptGame = false;
     bool published = false;
     for (size_t c = 0; c < kCameraCount; ++c) {
         CamState& st = g_cams[c];
@@ -425,22 +522,58 @@ void ApplyLocked(Source src) {
             NoteGameWrite(seenAt);
             g_pacer.OnGameWrite(Ms(seenAt));
         }
-        if (!write || !st.haveBase) continue;
-        if (!(s.cfg.camMask ? IsRigid(st.base) : IsLiveCamera(st.base))) continue;
-        const CamMatrix target = Compose(st.base, s);
-        if (!SameBits(target, cur)) {
-            if (!WriteMatrix(st.ptr, target)) continue;
-            const int64_t done = Qpc();
-            NoteOurWrite(done, src, seenAt ? Ms(done - seenAt) * 1000.0 : -1.0);
+        if (write && st.haveBase && (s.cfg.camMask ? IsRigid(st.base) : IsLiveCamera(st.base))) {
+            bool doWrite = true;
+            CamMatrix target;
+            if (s.stereo) {
+                if (!seenAt) {
+                    doWrite = false;  // the frame's camera is already set (or the game's, noted then)
+                } else if (!stereoReady()) {
+                    doWrite = false;  // no pose yet: this frame draws the game's own camera
+                    keptGame = true;
+                    ++g_stereoNoPose;
+                } else {
+                    target = ComposeEye(st.base, sp.pose);
+                }
+            } else {
+                target = Compose(st.base, s);
+            }
+            if (doWrite) {
+                bool landed = true;
+                if (!SameBits(target, cur)) {
+                    if (WriteMatrix(st.ptr, target)) {
+                        const int64_t done = Qpc();
+                        NoteOurWrite(done, src, seenAt ? Ms(done - seenAt) * 1000.0 : -1.0);
+                    } else {
+                        landed = false;
+                        keptGame = keptGame || s.stereo;
+                    }
+                }
+                if (landed) {
+                    if (!st.haveWritten || !SameBits(st.written, target)) published = true;
+                    st.written = target;
+                    st.haveWritten = true;
+                    st.seen = target;
+                    st.haveSeen = true;
+                    if (s.stereo) {
+                        wroteEye = true;
+                        st.lensWant = sp.lens;
+                        st.lensMask = sp.lensMask;
+                    }
+                }
+            }
         }
-        if (!st.haveWritten || !SameBits(st.written, target)) published = true;
-        st.written = target;
-        st.haveWritten = true;
-        st.seen = target;
-        st.haveSeen = true;
 
-        // The FOV fields, the same way: the game's value is the base; ours replaces the masked fields.
-        if (!fovMask && !st.fovWrittenOk) continue;
+        // The lens fields, the same way: the game's value is the base; ours replaces the masked fields.
+        uint32_t lensMask = testFovMask;
+        FovGroup lensValues;
+        if (s.stereo) {
+            lensMask = st.lensMask;
+            lensValues = st.lensWant;
+        } else {
+            for (size_t i = 0; i < kFovFieldCount; ++i) lensValues.v[i] = s.cfg.fov;
+        }
+        if (!lensMask && !st.fovWrittenOk) continue;
         FovGroup fov;
         if (!ReadFov(st.ptr, &fov)) continue;
         if (!(st.fovWrittenOk && SameFov(fov, st.fovWritten)) && !(st.fovSeenOk && SameFov(fov, st.fovSeen))) {
@@ -448,18 +581,35 @@ void ApplyLocked(Source src) {
             st.fovBaseOk = true;
             st.fovSeen = fov;
             st.fovSeenOk = true;
+            const float aspect = fov.v[kAspectIndex];
+            if (aspect > 0.5f && aspect < 4.0f) g_gameAspect = aspect;
         }
         if (!st.fovBaseOk) continue;
         FovGroup want = st.fovBase;
-        for (size_t i = 0; i < kFovFieldCount; ++i)
-            if (fovMask & (1u << i)) want.v[i] = s.cfg.fov;
-        if (!SameFov(want, fov) && !WriteFov(st.ptr, want, (1u << kFovFieldCount) - 1)) continue;
+        for (size_t i = 0; i < kLensCount; ++i)
+            if (lensMask & (1u << i)) want.v[i] = lensValues.v[i];
+        if (!SameFov(want, fov) && !WriteFov(st.ptr, want, kLensAll)) {
+            keptGame = keptGame || (s.stereo && seenAt);
+            continue;
+        }
         st.fovWritten = want;
-        st.fovWrittenOk = fovMask != 0;
+        st.fovWrittenOk = lensMask != 0;
         st.fovSeen = want;
         st.fovSeenOk = true;
     }
     if (published) Publish();
+    if (s.stereo && (wroteEye || keptGame)) {
+        stereoReady();  // sp.frame is set either way
+        AcquireSRWLockExclusive(&g_logLock);
+        if (wroteEye) g_log.Note(sp.frame, sp.eye, sp.view, sp.headFrame);
+        if (keptGame) g_log.NoteGameKept(sp.frame);
+        ReleaseSRWLockExclusive(&g_logLock);
+        if (sp.frame != g_lastNotedFrame) {
+            g_lastNotedFrame = sp.frame;
+            if (keptGame) ++g_keptFrames;
+            else ++g_eyeFrames[sp.eye == stereo::aer::kRight ? 1 : 0];
+        }
+    }
 }
 
 // The game's values back where ours still are (the write turned off), then the state is forgotten.
@@ -474,7 +624,7 @@ void RestoreLocked() {
                 WriteMatrix(st.ptr, st.base);
             FovGroup fov;
             if (st.fovWrittenOk && st.fovBaseOk && ReadFov(st.ptr, &fov) && SameFov(fov, st.fovWritten))
-                WriteFov(st.ptr, st.fovBase, (1u << kFovFieldCount) - 1);
+                WriteFov(st.ptr, st.fovBase, kLensAll);
         }
         st = CamState{};
     }
@@ -600,23 +750,79 @@ std::string Joined(const std::vector<std::string>& v) {
     return s.empty() ? "defaults" : s;
 }
 
-// Re-reads both files; on a change, the settings are swapped under the lock (and the game's values put
+// The game's own settings that matter to alternate-eye rendering, logged when stereo turns on: TAA and
+// motion blur see the camera jump between the eyes every frame (docs/NATIVE-STEREO-RESEARCH.md 7c).
+void LogGameGraphics() {
+    wchar_t dir[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"APPDATA", dir, MAX_PATH)) return;
+    const std::wstring path = std::wstring(dir) + L"\\ArmoredCore6\\GraphicsConfig.xml";
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+        Log("cam: stereo: the game's GraphicsConfig.xml is not readable: its anti-aliasing is unknown");
+        return;
+    }
+    std::string bytes(65536, '\0');
+    DWORD got = 0;
+    const BOOL ok = ReadFile(f, bytes.data(), static_cast<DWORD>(bytes.size()), &got, nullptr);
+    CloseHandle(f);
+    if (!ok) return;
+    bytes.resize(got);
+    const gfx::XmlText x = gfx::Decode(bytes);
+    auto value = [&](const wchar_t* name) {
+        const auto v = gfx::ElementValue(x.text, name);
+        return v ? *v : std::wstring(L"?");
+    };
+    const std::wstring aa = value(L"Antialiasing"), blur = value(L"MotionBlur");
+    Log("cam: stereo: the game's settings: Antialiasing %ls, MotionBlur %ls, DepthOfField %ls, SSAO %ls, "
+        "VolumetricEffectQuality %ls%s",
+        aa.c_str(), blur.c_str(), value(L"DepthOfField").c_str(), value(L"SSAO").c_str(),
+        value(L"VolumetricEffectQuality").c_str(),
+        (aa == L"OFF" && blur == L"OFF")
+            ? ""
+            : ": the game's TAA and motion blur blend each frame with the last, which was the OTHER eye: expect "
+              "ghosting or smearing until they are off (rubiconvr_stereo.txt: gamesetting Antialiasing OFF, "
+              "gamesetting MotionBlur OFF, applied by the launcher)");
+}
+
+// Re-reads the files; on a change, the settings are swapped under the lock (and the game's values put
 // back when the write turns off).
 void CheckFiles(bool first) {
-    static bool hadTest = false, hadHead = false;
-    static std::string lastTest, lastHead;
-    std::string test, head;
+    static bool hadTest = false, hadHead = false, hadStereo = false;
+    static std::string lastTest, lastHead, lastStereo;
+    std::string test, head, stereoText;
     const bool hasTest = ReadText(kTestFile, &test);
     const bool hasHead = ReadText(kHeadFile, &head);
-    if (!first && hasTest == hadTest && hasHead == hadHead && test == lastTest && head == lastHead) return;
-    const bool headChanged = hasHead != hadHead || head != lastHead;
+    const bool hasStereo = ReadText(kStereoFile, &stereoText);
+    if (!first && hasTest == hadTest && hasHead == hadHead && hasStereo == hadStereo && test == lastTest &&
+        head == lastHead && stereoText == lastStereo)
+        return;
+    const bool headChanged = hasHead != hadHead || head != lastHead || hasStereo != hadStereo;
+    const bool stereoTurnedOn = hasStereo && !hadStereo;
     hadTest = hasTest;
     hadHead = hasHead;
+    hadStereo = hasStereo;
     lastTest = test;
     lastHead = head;
+    lastStereo = stereoText;
 
     Settings next;
-    if (hasTest) {
+    if (hasStereo) {
+        const StereoParse p = ParseStereoConfig(stereoText);
+        next.stereo = true;
+        next.st = p.config;
+        next.cfg = CamConfig{};
+        next.cfg.timing = kTimingThread;  // right after the game's own write, always
+        next.cfg.windowMs = p.config.windowMs;
+        Log("cam: %ls: STEREO (alternate-eye rendering): %s%s%s", kStereoFile, Joined(p.notes).c_str(),
+            p.errors.empty() ? "" : "; IGNORED: ", p.errors.empty() ? "" : Joined(p.errors).c_str());
+        Log("cam: stereo: each game frame's cameras are written for one eye, left then right, right after the game "
+            "writes them; the image at Present N is the eye written lag=%d Presents earlier%s%s",
+            p.config.lag, p.config.check ? "; CHECK: the right eye is drawn wider (it should look smaller in the RIGHT "
+                                           "eye; in the left one, the lag is one off)" : "",
+            (hasTest || hasHead) ? "; the camera test files are ignored" : "");
+        if (stereoTurnedOn) LogGameGraphics();
+    } else if (hasTest) {
         const ParseResult p = ParseCamConfig(test, false);
         next.cfg = p.config;
         next.test = p.config.Any();
@@ -624,7 +830,7 @@ void CheckFiles(bool first) {
             p.errors.empty() ? "" : Joined(p.errors).c_str());
         if (!next.test) Log("cam: %ls edits nothing (no offset, yaw or fov): no test write", kTestFile);
     }
-    if (hasHead) {
+    if (hasHead && !hasStereo) {
         const ParseResult p = ParseCamConfig(head, true);
         next.headCfg = p.config;
         next.head = true;
@@ -632,15 +838,27 @@ void CheckFiles(bool first) {
         Log("cam: %ls: the head-tracked camera ON (%s%s%s); the head is re-centred on its next pose", kHeadFile,
             Joined(p.notes).c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.empty() ? "" : Joined(p.errors).c_str());
     }
-    const bool active = next.test || next.head;
+    const bool active = next.test || next.head || next.stereo;
     {
         CamLock lock;
-        const bool wasActive = g_settings.test || g_settings.head;
+        const bool wasActive = g_settings.test || g_settings.head || g_settings.stereo;
         if (!active && wasActive) RestoreLocked();
+        if (!next.stereo && g_settings.stereo) {
+            // Stereo off: the cameras' lens back to the game's (the head mode may stay), the log forgotten.
+            RestoreLocked();
+        }
         g_settings = next;
         if (headChanged) g_haveRef = false;
         g_pacer = WritePacer{};
+        g_lastNotedFrame = 0;
     }
+    if (!next.stereo || headChanged) {
+        AcquireSRWLockExclusive(&g_logLock);
+        g_log.Clear();
+        ReleaseSRWLockExclusive(&g_logLock);
+    }
+    g_lag.store(next.st.lag, std::memory_order_relaxed);
+    g_stereoOn.store(next.stereo, std::memory_order_release);
     g_timing.store(next.cfg.timing, std::memory_order_relaxed);
     g_active.store(active, std::memory_order_release);
     {
@@ -655,7 +873,7 @@ void CheckFiles(bool first) {
             (t & kTimingGx) ? " gx" : "", next.cfg.camMask ? "as listed" : "every live one (rigid, not identity)",
             next.cfg.windowMs > 0 ? "spins near each expected game write" : "spins all the time (one core)");
     } else if (!first) {
-        Log("cam: write OFF (no edit in either file): the game's values are back where ours were");
+        Log("cam: write OFF (no edit in any file): the game's values are back where ours were");
     }
 }
 
@@ -730,6 +948,26 @@ void LogSecond(double seconds, double cpuPercent, uint64_t polls) {
     if (haveHead) {
         Log("cam: head from its start: pos=(%.3f,%.3f,%.3f) m, rotation q=(%.3f,%.3f,%.3f,%.3f) (game axes)",
             head.pos.x, head.pos.y, head.pos.z, head.q.x, head.q.y, head.q.z, head.q.w);
+    }
+    if (g_stereoOn.load(std::memory_order_relaxed)) {
+        uint64_t left = 0, right = 0, kept = 0, noPose = 0;
+        stereo::RenderFrustum f;
+        float gameAspect = 0;
+        {
+            CamLock lock;
+            left = g_eyeFrames[0];
+            right = g_eyeFrames[1];
+            kept = g_keptFrames;
+            noPose = g_stereoNoPose;
+            g_eyeFrames[0] = g_eyeFrames[1] = g_keptFrames = g_stereoNoPose = 0;
+            f = g_frustum;
+            gameAspect = g_gameAspect;
+        }
+        Log("cam: stereo: frames written left %llu, right %llu; the game's camera kept in %llu (no pose %llu); lens "
+            "fovY %.4f rad (%.1f deg) aspect %.4f (the game's own %.4f); lag %d",
+            static_cast<unsigned long long>(left), static_cast<unsigned long long>(right),
+            static_cast<unsigned long long>(kept), static_cast<unsigned long long>(noPose), f.fovY,
+            f.fovY / stereo::kRad, f.aspect, gameAspect, g_lag.load(std::memory_order_relaxed));
     }
 }
 
@@ -818,7 +1056,8 @@ void Start(bool vrScreen) {
     g_dir = ExeDir();
     const bool test = GetFileAttributesW((g_dir + kTestFile).c_str()) != INVALID_FILE_ATTRIBUTES;
     const bool head = GetFileAttributesW((g_dir + kHeadFile).c_str()) != INVALID_FILE_ATTRIBUTES;
-    if (!test && !head) return;
+    const bool stereoFile = GetFileAttributesW((g_dir + kStereoFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (!test && !head && !stereoFile) return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     g_qpcPerMs = static_cast<double>(f.QuadPart) / 1000.0;
@@ -829,16 +1068,18 @@ void Start(bool vrScreen) {
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(g_imageBase + dos->e_lfanew);
     g_imageSize = nt->OptionalHeader.SizeOfImage;
     if (g_imageBase != 0x140000000ull || kCameraSlot + 8 > g_imageBase + g_imageSize) {
-        Log("cam: %ls/%ls is there, but the exe is not the image the camera's addresses are for (0x%llX, size 0x%llX): "
-            "the camera write stays OFF",
-            kTestFile, kHeadFile, static_cast<unsigned long long>(g_imageBase), static_cast<unsigned long long>(g_imageSize));
+        Log("cam: %ls/%ls/%ls is there, but the exe is not the image the camera's addresses are for (0x%llX, size "
+            "0x%llX): the camera write stays OFF",
+            kTestFile, kHeadFile, kStereoFile, static_cast<unsigned long long>(g_imageBase),
+            static_cast<unsigned long long>(g_imageSize));
         return;
     }
     if (HMODULE k = GetModuleHandleW(L"kernelbase.dll"))
         g_getThreadDescription = reinterpret_cast<PFN_GetThreadDescription>(GetProcAddress(k, "GetThreadDescription"));
-    Log("cam: the camera write is ARMED (%ls %s, %ls %s; re-read every 250 ms): data writes into the camera objects "
-        "only, nothing in the exe's code",
-        kTestFile, test ? "there" : "absent", kHeadFile, head ? "there" : "absent");
+    Log("cam: the camera write is ARMED (%ls %s, %ls %s, %ls %s; re-read every 250 ms): data writes into the camera "
+        "objects only, nothing in the exe's code",
+        kTestFile, test ? "there" : "absent", kHeadFile, head ? "there" : "absent", kStereoFile,
+        stereoFile ? "there" : "absent");
     g_enabled.store(true, std::memory_order_release);
     CheckFiles(true);
     if (!vrScreen) {
@@ -856,12 +1097,23 @@ void OnSwapchain(ID3D12CommandQueue* queue) {
 
 void OnPresent() {
     if (!g_enabled.load(std::memory_order_relaxed)) return;
+    g_presentSeq.fetch_add(1, std::memory_order_acq_rel);  // frame k begins: the watcher's writes now belong to it
     const int64_t now = Qpc();
     CloseFrame(now);
     g_gxSeen.store(false, std::memory_order_relaxed);
     g_mainSeen.store(false, std::memory_order_relaxed);
     if (!g_active.load(std::memory_order_acquire)) return;
     if (g_timing.load(std::memory_order_relaxed) & kTimingPresent) Apply(kFromPresent);
+}
+
+stereo::aer::Tag TagCurrentPresent() {
+    stereo::aer::Tag tag;
+    if (!g_enabled.load(std::memory_order_relaxed) || !g_stereoOn.load(std::memory_order_acquire)) return tag;
+    const uint64_t seq = g_presentSeq.load(std::memory_order_acquire);
+    AcquireSRWLockShared(&g_logLock);
+    tag = stereo::aer::TagPresent(g_log, seq, g_lag.load(std::memory_order_relaxed));
+    ReleaseSRWLockShared(&g_logLock);
+    return tag;
 }
 
 void OnExecuteCommandLists(ID3D12CommandQueue* queue) {

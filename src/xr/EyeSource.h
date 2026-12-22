@@ -4,9 +4,10 @@
 // asks a source, every headset frame: "the left and right images for frame N, rendered with views
 // (pose + FOV) V_L and V_R, at W x H". The source answers with the newest complete pair it has;
 // each image carries the frame id and the view it was ACTUALLY rendered with, which is what the
-// layer submits (StereoKeying.h). Today's source is the test pattern (StereoTestSource.h, the
-// switch rubiconvr_stereo_test.txt); the game's second camera (M2, NATIVE-STEREO-RESEARCH.md P5)
-// will be another implementation: Request hands the views to the game's camera (StereoPose.h is the
+// layer submits (StereoKeying.h). Sources: the test pattern (StereoTestSource.h, the switch
+// rubiconvr_stereo_test.txt) and, since M2 P3, the game's own images by alternate-eye rendering
+// (GameEyeSource.h, rubiconvr_stereo.txt: its pairs join two game frames, one per eye). The game's
+// second camera (M2, NATIVE-STEREO-RESEARCH.md P5) will be another implementation: Request hands the views to the game's camera (StereoPose.h is the
 // same data, readable from any thread) and NewestPair returns the game's two renders, copied out
 // at its Present as render/FrameCopy does for M1.
 //
@@ -61,6 +62,9 @@ public:
     virtual void Release() = 0;
     // The player recentred the headset (LOCAL moved): anything placed in front of them goes there again.
     virtual void Recentre() {}
+    // A source fed by the game (M2 P3, GameEyeSource.h): with no new pair for this long, the layer is
+    // dropped and M1's flat screen shows (menus and loading, where the camera is not written); 0: never.
+    virtual uint32_t StaleAfterMs() const { return 0; }
 };
 
 }  // namespace rv::stereo

@@ -19,7 +19,9 @@
 #include <string>
 #include <utility>
 
+#include "camwrite/StereoConfig.h"
 #include "common/Log.h"
+#include "xr/GameEyeSource.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
 #include "xr/StereoKeying.h"
@@ -36,6 +38,7 @@ constexpr int kLists = 3;
 constexpr uint64_t kStatsMs = 5000;
 
 bool g_testOn = false;
+bool g_gameOn = false;  // rubiconvr_stereo.txt: the game's own images (M2 P3, alternate-eye rendering)
 bool g_fixed = false;  // rubiconvr_screen_fixed.txt: the test wall stays where it is placed
 stereo::SeqBox<stereo::HeadSnapshot> g_pose;
 
@@ -55,6 +58,7 @@ struct EyeChain {
 EyeChain g_chains[2];
 int64_t g_chainFormat = 0;      // the swapchains' (runtime) format
 int64_t g_chainGameFormat = 0;  // the image format they were made for
+uint32_t g_chainW = 0, g_chainH = 0;  // their size: the eye size (test pattern) or the game image's (P3)
 bool g_chainRefused = false;
 
 ComPtr<ID3D12CommandAllocator> g_allocators[kLists];
@@ -68,6 +72,8 @@ XrCompositionLayerProjectionView g_projViews[2] = {{XR_TYPE_COMPOSITION_LAYER_PR
                                                    {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
 XrCompositionLayerProjection g_layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
 bool g_firstShown = false;
+uint64_t g_lastPairMs = 0;  // when the source last gave a new pair (the stale check)
+bool g_stale = false;       // the source went quiet: M1's flat screen shows (logged on each change)
 
 uint64_t g_statsAt = 0, g_pairs = 0, g_layers = 0, g_maxAge = 0, g_untracked = 0;
 
@@ -112,16 +118,22 @@ void DestroyChains() {
         c.images.clear();
     }
     g_chainFormat = 0;
+    g_chainW = g_chainH = 0;
     g_shown = {};
 }
 
-// Two swapchains at the per-eye size, in the game image's family (sRGB first: ScreenMath ChooseFormat).
-bool EnsureChains(int64_t gameFormat) {
-    if (g_chains[0].chain != XR_NULL_HANDLE && g_chainGameFormat == gameFormat) return true;
-    if (g_chainRefused && g_chainGameFormat == gameFormat) return false;
+// Two swapchains of `w` x `h` (the per-eye size for the test pattern, the game image's for the game's
+// images), in the image's family (sRGB first: ScreenMath ChooseFormat).
+bool EnsureChains(int64_t gameFormat, uint32_t w, uint32_t h) {
+    if (g_chains[0].chain != XR_NULL_HANDLE && g_chainGameFormat == gameFormat && g_chainW == w && g_chainH == h)
+        return true;
+    if (g_chainRefused && g_chainGameFormat == gameFormat && g_chainW == w && g_chainH == h) return false;
+    if (!w || !h) return false;
     WaitFence(*g_info.fenceValue, 1000);
     DestroyChains();
     g_chainGameFormat = gameFormat;
+    g_chainW = w;
+    g_chainH = h;
     g_chainRefused = true;
     const screen::FormatPick pick = screen::ChooseFormat(gameFormat, g_info.formats->data(),
                                                          static_cast<uint32_t>(g_info.formats->size()));
@@ -135,8 +147,8 @@ bool EnsureChains(int64_t gameFormat) {
         info.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
         info.format = pick.format;
         info.sampleCount = 1;
-        info.width = g_size.width;
-        info.height = g_size.height;
+        info.width = w;
+        info.height = h;
         info.faceCount = 1;
         info.arraySize = 1;
         info.mipCount = 1;
@@ -158,9 +170,11 @@ bool EnsureChains(int64_t gameFormat) {
         }
     }
     g_chainFormat = pick.format;
+    g_chainW = w;
+    g_chainH = h;
     g_chainRefused = false;
-    Log("xr stereo: two eye swapchains %ux%u format %lld (the image's %lld), %zu images each%s", g_size.width,
-        g_size.height, static_cast<long long>(pick.format), static_cast<long long>(gameFormat),
+    Log("xr stereo: two eye swapchains %ux%u format %lld (the image's %lld), %zu images each%s", w, h,
+        static_cast<long long>(pick.format), static_cast<long long>(gameFormat),
         g_chains[0].images.size(), pick.washedOut ? "; read as linear, may look washed out" : "");
     return true;
 }
@@ -281,7 +295,7 @@ void RecordCopy(ID3D12GraphicsCommandList* list, const stereo::EyeImage pair[2],
         D3D12_TEXTURE_COPY_LOCATION from{};
         from.pResource = pair[e].texture;
         from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        const UINT w = (std::min)(pair[e].width, g_size.width), h = (std::min)(pair[e].height, g_size.height);
+        const UINT w = (std::min)(pair[e].width, g_chainW), h = (std::min)(pair[e].height, g_chainH);
         D3D12_BOX box{0, 0, 0, w, h, 1};
         list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
     }
@@ -293,8 +307,15 @@ void RecordCopy(ID3D12GraphicsCommandList* list, const stereo::EyeImage pair[2],
 
 void Configure(const std::wstring& exeDir) {
     g_testOn = GetFileAttributesW((exeDir + kStereoTestFile).c_str()) != INVALID_FILE_ATTRIBUTES;
-    if (g_testOn)
+    g_gameOn = GetFileAttributesW((exeDir + camwrite::kStereoFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (g_gameOn) {
+        Log("xr stereo: %ls: the GAME in stereo (alternate-eye rendering, a developer path: frame N the left eye, "
+            "N+1 the right) on a projection layer; M1's screen shows whenever no new eye images come (menus, loading)%s",
+            camwrite::kStereoFile, g_testOn ? "; the test pattern file is ignored" : "");
+        g_testOn = false;
+    } else if (g_testOn) {
         Log("xr stereo: %ls: the stereo test pattern on a projection layer replaces the VR screen", kStereoTestFile);
+    }
     g_fixed = GetFileAttributesW((exeDir + panel::kScreenFixedFile).c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
@@ -303,6 +324,7 @@ void Recentred() {
 }
 
 bool TestOn() { return g_testOn; }
+bool GameOn() { return g_gameOn; }
 
 bool ReadPose(stereo::HeadSnapshot* out) { return g_pose.Read(out); }
 
@@ -312,20 +334,28 @@ void Begin(const SessionInfo& info) {
     g_poseLogged = false;
     g_active = false;
     g_firstShown = false;
+    g_stale = false;
+    g_lastPairMs = 0;
     g_shown = {};
     g_chainGameFormat = 0;
     g_chainRefused = false;
     g_scale = ReadScale();
     g_size = stereo::PerEyeSize(info.recommendedW, info.recommendedH, g_scale);
     if (!g_event) g_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_testOn) return;
+    if (!g_testOn && !g_gameOn) return;
     if (info.viewConfig != XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO || !g_size.width) {
         Log("xr stereo: the runtime has no stereo view configuration (or no eye size): the stereo layer is off, "
             "M1's screen shows instead");
         return;
     }
     if (!info.device || !info.queue || !info.fence || !info.fenceValue || !info.formats || !MakeLists()) return;
-    g_source = stereo::MakeTestPatternSource(g_fixed);
+    if (g_gameOn) {
+        g_source = stereo::gameeyes::MakeSource();
+        stereo::gameeyes::SetReadFence(info.fence);
+        stereo::gameeyes::SetWanted(true);
+    } else {
+        g_source = stereo::MakeTestPatternSource(g_fixed);
+    }
     g_active = true;
     g_statsAt = GetTickCount64();
     g_pairs = g_layers = g_maxAge = g_untracked = 0;
@@ -341,7 +371,8 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
     if (!g_active) return nullptr;
     if (!tracked) ++g_untracked;
 
-    if (frame.shouldRender && EnsureChains(gameFormat ? gameFormat : screen::kRgba8Unorm)) {
+    const int64_t testFormat = gameFormat ? gameFormat : screen::kRgba8Unorm;
+    if (frame.shouldRender && (g_gameOn || EnsureChains(testFormat, g_size.width, g_size.height))) {
         const int li = g_nextList;
         if (WaitFence(g_listFence[li], 1000)) {
             g_nextList = (g_nextList + 1) % kLists;
@@ -356,12 +387,20 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
                 req.eye[1] = views[1];
                 req.width = g_size.width;
                 req.height = g_size.height;
-                req.format = gameFormat ? gameFormat : screen::kRgba8Unorm;
+                req.format = testFormat;
                 g_source->Request(req, {g_info.device, list});
             }
             stereo::EyeImage pair[2];
             uint32_t index[2] = {};
-            const bool newPair = g_source->NewestPair(g_shown.frameId, pair) && AcquireBoth(index);
+            bool newPair = g_source->NewestPair(g_shown.frameId, pair);
+            if (newPair) {
+                // The game's images: the swapchains at the image's own size (each eye's FOV says what it covers).
+                const bool chains = EnsureChains(pair[0].format, pair[0].width, pair[0].height);
+                if (!chains || !AcquireBoth(index)) {
+                    g_source->DoneReading(pair, 0);  // not read: the slots are free again
+                    newPair = false;
+                }
+            }
             if (newPair) RecordCopy(list, pair, index);
             const HRESULT hr = list->Close();
             if (SUCCEEDED(hr)) {
@@ -384,6 +423,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
                         g_shown.eye[e].slot = pair[e].slot;
                     }
                     ++g_pairs;
+                    g_lastPairMs = GetTickCount64();
                 } else {
                     Log("xr stereo: the copy's list did not close (0x%08X)", static_cast<unsigned>(hr));
                 }
@@ -393,9 +433,22 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
 
     const uint64_t now = GetTickCount64();
     const uint64_t age = stereo::PairAge(g_frameId, g_shown.frameId);
-    if (g_shown.frameId && age > g_maxAge) g_maxAge = age;
+    if (!g_gameOn && g_shown.frameId && age > g_maxAge) g_maxAge = age;  // the game's pairs log their own age
     const XrCompositionLayerBaseHeader* out = nullptr;
-    if (frame.shouldRender && g_shown.frameId && g_chains[0].chain != XR_NULL_HANDLE) {
+    // A game-fed source that went quiet (no new pair for StaleAfterMs: a menu, a load): no layer, so M1's
+    // flat screen shows; said in the log each time it changes, never silently.
+    const uint32_t staleMs = g_source ? g_source->StaleAfterMs() : 0;
+    const bool stale = staleMs && g_shown.frameId && now - g_lastPairMs > staleMs;
+    if (stale != g_stale) {
+        g_stale = stale;
+        if (stale) {
+            Log("xr stereo: no new eye images for %u ms (a menu or loading?): the flat screen shows until they come back",
+                staleMs);
+        } else {
+            Log("xr stereo: eye images again: the stereo layer is back");
+        }
+    }
+    if (frame.shouldRender && g_shown.frameId && !stale && g_chains[0].chain != XR_NULL_HANDLE) {
         for (int e = 0; e < 2; ++e) {
             // The view this eye's image was rendered with, not this frame's (StereoKeying.h).
             const EyeView v = stereo::ViewToSubmit(g_shown, e, views[e]);
@@ -404,7 +457,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
             pv.pose = ToXr(v.pose);
             pv.fov = ToXr(v.fov);
             pv.subImage.swapchain = g_chains[e].chain;
-            pv.subImage.imageRect = {{0, 0}, {static_cast<int32_t>(g_size.width), static_cast<int32_t>(g_size.height)}};
+            pv.subImage.imageRect = {{0, 0}, {static_cast<int32_t>(g_chainW), static_cast<int32_t>(g_chainH)}};
             pv.subImage.imageArrayIndex = 0;
         }
         g_layer = {XR_TYPE_COMPOSITION_LAYER_PROJECTION};
@@ -436,6 +489,10 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
 
 void End() {
     if (g_info.fenceValue) WaitFence(*g_info.fenceValue, 1000);
+    if (g_gameOn) {
+        stereo::gameeyes::SetWanted(false);
+        stereo::gameeyes::SetReadFence(nullptr);
+    }
     DestroyChains();
     if (g_source) {
         g_source->Release();

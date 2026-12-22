@@ -1,0 +1,201 @@
+#pragma once
+
+// M2 step P3: the stereo switch file, rubiconvr_stereo.txt next to the game's exe, parsed. Its presence
+// turns the first real stereo image on (alternate-eye rendering, xr/AerTag.h; the game's camera written
+// per eye by render/CamWrite.cpp; the images shown on the projection layer by xr/XrStereo.cpp). Pure:
+// tests/stereo_config_selftest.cpp. One setting per line, '#' starts a comment, any order; an empty
+// file is all defaults:
+//   lag 2            Presents between a frame's camera write and the Present that shows it (0..4)
+//   check on         the right eye is drawn with a wider FOV but shown as the normal one: it looks
+//                    smaller in the RIGHT eye if the lag is right, in the LEFT if it is one off
+//   aspect on        write the aspect fields too (on: the image covers the eyes' own width; off: the
+//                    game keeps its window's 16:9 and the layer is told so)
+//   scale 1          the head's movement in metres times this, in game units
+//   position on      whether the head's movement moves the camera (off: rotation and eyes only)
+//   ipd 1            the eyes' separation times this (0 = both eyes at the head's centre: flat 3D)
+//   fovscale 1       the written FOV's tangent times this (0.5..2), for tuning; the layer follows
+//   margin 0         degrees added on every side of the covering frustum (0..10)
+//   window 0         the watcher: as rubiconvr_cam_test.txt's (0 spins; N sleeps until N ms before)
+//   gamesetting Antialiasing OFF
+//                    for the LAUNCHER: written into the game's GraphicsConfig.xml before the start
+//                    (backed up first); the mod ignores it. Any element of that file, one per line.
+
+#include <cctype>
+#include <cstdlib>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace rv::camwrite {
+
+inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
+
+struct StereoConfig {
+    int lag = 2;
+    bool check = false;
+    bool aspect = true;
+    float scale = 1.0f;
+    bool position = true;
+    float ipd = 1.0f;
+    float fovScale = 1.0f;
+    float marginDeg = 0.0f;
+    float windowMs = 0.0f;
+    std::vector<std::pair<std::string, std::string>> gameSettings;  // the launcher's
+};
+
+struct StereoParse {
+    StereoConfig config;
+    std::vector<std::string> errors;  // "line 3: ..."
+    std::vector<std::string> notes;   // what was understood
+};
+
+namespace stereodetail {
+
+inline std::vector<std::string> Words(std::string_view line) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;
+        size_t j = i;
+        while (j < line.size() && !std::isspace(static_cast<unsigned char>(line[j]))) ++j;
+        if (j > i) out.emplace_back(line.substr(i, j - i));
+        i = j;
+    }
+    return out;
+}
+
+inline std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+inline bool Number(const std::string& s, float lo, float hi, float* out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    const double v = std::strtod(s.c_str(), &end);
+    if (!end || *end != '\0' || !(v == v) || v < lo || v > hi) return false;
+    *out = static_cast<float>(v);
+    return true;
+}
+
+inline bool OnOff(const std::vector<std::string>& w, bool* out) {
+    if (w.size() == 1) {
+        *out = true;  // a bare word means on
+        return true;
+    }
+    if (w.size() != 2) return false;
+    const std::string v = Lower(w[1]);
+    if (v == "on") *out = true;
+    else if (v == "off") *out = false;
+    else return false;
+    return true;
+}
+
+// An element name of GraphicsConfig.xml: letters, digits and '-' only (no markup can be injected).
+inline bool ElementName(const std::string& s) {
+    if (s.empty() || s.size() > 64) return false;
+    for (char c : s) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-') return false;
+    }
+    return true;
+}
+
+inline bool ElementValue(const std::string& s) {
+    if (s.empty() || s.size() > 32) return false;
+    for (char c : s) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '.') return false;
+    }
+    return true;
+}
+
+}  // namespace stereodetail
+
+inline StereoParse ParseStereoConfig(std::string_view text) {
+    using namespace stereodetail;
+    StereoParse r;
+    StereoConfig& c = r.config;
+    int lineNo = 0;
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) end = text.size();
+        std::string_view line = text.substr(start, end - start);
+        start = end + 1;
+        ++lineNo;
+        const size_t hash = line.find('#');
+        if (hash != std::string_view::npos) line = line.substr(0, hash);
+        const std::vector<std::string> w = Words(line);
+        auto error = [&](const std::string& what) { r.errors.push_back("line " + std::to_string(lineNo) + ": " + what); };
+        if (!w.empty()) {
+            const std::string key = Lower(w[0]);
+            float v = 0;
+            if (key == "lag") {
+                if (w.size() == 2 && Number(w[1], 0, 4, &v) && v == static_cast<float>(static_cast<int>(v))) {
+                    c.lag = static_cast<int>(v);
+                    r.notes.push_back("lag " + w[1]);
+                } else {
+                    error("lag takes a whole number of Presents, 0..4");
+                }
+            } else if (key == "check") {
+                if (OnOff(w, &c.check)) r.notes.push_back(std::string("check ") + (c.check ? "on" : "off"));
+                else error("check takes on or off");
+            } else if (key == "aspect") {
+                if (OnOff(w, &c.aspect)) r.notes.push_back(std::string("aspect ") + (c.aspect ? "on" : "off"));
+                else error("aspect takes on or off");
+            } else if (key == "position") {
+                if (OnOff(w, &c.position)) r.notes.push_back(std::string("position ") + (c.position ? "on" : "off"));
+                else error("position takes on or off");
+            } else if (key == "scale") {
+                if (w.size() == 2 && Number(w[1], 0, 100, &v)) {
+                    c.scale = v;
+                    r.notes.push_back("scale " + w[1]);
+                } else {
+                    error("scale needs one number, 0..100");
+                }
+            } else if (key == "ipd") {
+                if (w.size() == 2 && Number(w[1], 0, 10, &v)) {
+                    c.ipd = v;
+                    r.notes.push_back("ipd x" + w[1]);
+                } else {
+                    error("ipd needs one number, 0..10 (times the headset's own)");
+                }
+            } else if (key == "fovscale") {
+                if (w.size() == 2 && Number(w[1], 0.5f, 2.0f, &v)) {
+                    c.fovScale = v;
+                    r.notes.push_back("fovscale " + w[1]);
+                } else {
+                    error("fovscale needs one number, 0.5..2");
+                }
+            } else if (key == "margin") {
+                if (w.size() == 2 && Number(w[1], 0, 10, &v)) {
+                    c.marginDeg = v;
+                    r.notes.push_back("margin " + w[1] + " deg");
+                } else {
+                    error("margin needs degrees, 0..10");
+                }
+            } else if (key == "window") {
+                if (w.size() == 2 && Number(w[1], 0, 50, &v)) {
+                    c.windowMs = v;
+                    r.notes.push_back("window " + w[1] + " ms");
+                } else {
+                    error("window needs milliseconds, 0..50");
+                }
+            } else if (key == "gamesetting") {
+                if (w.size() == 3 && ElementName(w[1]) && ElementValue(w[2])) {
+                    c.gameSettings.emplace_back(w[1], w[2]);
+                    r.notes.push_back("gamesetting " + w[1] + " " + w[2] + " (the launcher's)");
+                } else {
+                    error("gamesetting takes an element name and a value (letters, digits; e.g. gamesetting "
+                          "Antialiasing OFF)");
+                }
+            } else {
+                error("unknown setting '" + w[0] + "'");
+            }
+        }
+        if (end == text.size()) break;
+    }
+    return r;
+}
+
+}  // namespace rv::camwrite

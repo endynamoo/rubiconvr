@@ -4,9 +4,11 @@
 // xr/XrScreen.cpp's frame loop:
 // - every headset frame: both eyes located (xrLocateViews, LOCAL, the frame's predicted display time)
 //   and the head (VIEW in LOCAL), published lock-free for the game's camera (ReadPose; StereoPose.h);
-// - with rubiconvr_stereo_test.txt next to the game (and, later, the game's second camera): an eye
-//   source (EyeSource.h) gives a pair of eye images keyed by frame id (StereoKeying.h); they are
-//   copied into two per-eye swapchains (the headset's recommended size x launcher.ini "scale") and
+// - with rubiconvr_stereo_test.txt next to the game (the test pattern) or rubiconvr_stereo.txt (M2 P3:
+//   the game itself, alternate-eye rendering, xr/GameEyeSource.h): an eye source (EyeSource.h) gives a
+//   pair of eye images, each with the view it was drawn with; they are copied into two per-eye
+//   swapchains (the test pattern: the headset's recommended size x launcher.ini "scale"; the game: its
+//   image's own size, the layer's FOV saying what the image covers) and
 //   shown as ONE projection layer, each eye with the pose and off-axis FOV its image was rendered
 //   with. That layer replaces M1's quad (still one layer a frame: docs/XR-ENDFRAME-STALL.md).
 // Without the switch nothing changes for M1: the poses are published, nothing else is made.
@@ -28,9 +30,11 @@ namespace rv::xrstereo {
 // Next to the game's exe: the stereo test pattern on a projection layer instead of M1's screen.
 inline constexpr const wchar_t* kStereoTestFile = L"rubiconvr_stereo_test.txt";
 
-// At Start: reads the switch (logged).
+// At Start: reads the switches (logged).
 void Configure(const std::wstring& exeDir);
 bool TestOn();
+// rubiconvr_stereo.txt (M2 P3): the game's own images, one eye per game frame (xr/GameEyeSource.h).
+bool GameOn();
 
 struct SessionInfo {
     XrSession session = XR_NULL_HANDLE;
