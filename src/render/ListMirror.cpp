@@ -109,6 +109,8 @@ constexpr size_t kSlotDrawInstanced = SlotOf(offsetof(VT, DrawInstanced));
 constexpr size_t kSlotIndirect = SlotOf(offsetof(VT, ExecuteIndirect));
 constexpr size_t kSlotSetIb = SlotOf(offsetof(VT, IASetIndexBuffer));
 constexpr size_t kSlotGfxRootSig = SlotOf(offsetof(VT, SetGraphicsRootSignature));
+constexpr size_t kSlotCmpRootSig = SlotOf(offsetof(VT, SetComputeRootSignature));
+constexpr size_t kSlotBundle = SlotOf(offsetof(VT, ExecuteBundle));
 
 void Report(List* mirror, int kind, uint64_t va, uint64_t size) {
     if (BindObserver fn = g_observer.load(std::memory_order_acquire)) fn(mirror, kind, va, size);
@@ -169,7 +171,14 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             if (src) Report(m, kCopySource, ID3D12Resource_GetGPUVirtualAddress(src) + std::get<3>(args), std::get<4>(args));
         } else if constexpr (Slot == kSlotGfxTable || Slot == kSlotCmpTable) {
             const auto args = std::forward_as_tuple(a...);
-            Report(m, kTable, std::get<1>(args).ptr, 0);
+            Report(m, kTable, std::get<1>(args).ptr,
+                   std::get<0>(args) | (Slot == kSlotCmpTable ? kComputeBind : uint64_t{0}));
+        } else if constexpr (Slot == kSlotGfxRootSig || Slot == kSlotCmpRootSig) {
+            const auto args = std::forward_as_tuple(a...);
+            Report(m, kRootSignature, reinterpret_cast<uint64_t>(std::get<0>(args)),
+                   Slot == kSlotCmpRootSig ? kComputeBind : uint64_t{0});
+        } else if constexpr (Slot == kSlotIndirect || Slot == kSlotBundle) {
+            Report(m, kIndirect, 0, 0);
         } else if constexpr (Slot == kSlotGfx32 || Slot == kSlotCmp32) {
             Report(m, kRoot32, 0, 0);
         } else if constexpr (Slot == kSlotImmediate) {

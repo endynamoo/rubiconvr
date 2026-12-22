@@ -71,6 +71,9 @@ int main() {
         Check(k.errors.empty() && k.config.zeroShift && k.config.noPause && k.config.listTable && k.config.skipFirst == 12 &&
                   k.config.skipLast == 20,
               "run41's kit: zeroshift, nopause, lists, skiplists A B");
+        Check(ParseStereoConfig("eyes\nunbound\n").config.unbound && !ParseStereoConfig("eyes\nunbound off\n").config.unbound &&
+                  !ParseStereoConfig("eyes\n").config.unbound && !ParseStereoConfig("unbound maybe\n").errors.empty(),
+              "unbound: the places nothing of the right eye binds (off by default)");
         const StereoParse scan = ParseStereoConfig("eyes\nverifyfast\nslowscan\n");
         Check(scan.errors.empty() && scan.config.verifyFast && scan.config.slowScan && !k.config.verifyFast &&
                   !k.config.slowScan,

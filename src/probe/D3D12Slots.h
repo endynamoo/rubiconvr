@@ -49,6 +49,8 @@ struct RvD3D12Slots {
     // Native stereo: descriptor tables resolved to constant buffers
     unsigned deviceCreateDescriptorHeap;
     unsigned deviceCopyDescriptors;
+    // Native stereo: which descriptors of a table are constant buffers (render/RootSignatures.h)
+    unsigned deviceCreateRootSignature;
 };
 
 extern const struct RvD3D12Slots rv_d3d12_slots;

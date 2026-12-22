@@ -50,6 +50,7 @@ int main() {
     Check(s.fenceSetEventOnCompletion, 9, "ID3D12Fence::SetEventOnCompletion");
     Check(s.deviceCreateDescriptorHeap, 14, "ID3D12Device::CreateDescriptorHeap");
     Check(s.deviceCopyDescriptors, 23, "ID3D12Device::CopyDescriptors");
+    Check(s.deviceCreateRootSignature, 16, "ID3D12Device::CreateRootSignature");
     std::printf("ns_slots_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }
