@@ -95,8 +95,9 @@ struct Sortie {
     float twist = -1, twisted = 0;  // the player's chest turned this far from the legs, within a third of a second (torso_limit 180); -1: a swing
     bool between = false;        // the frame is drawn half way between the last two poses, and places
     bool blind = false;          // the pose is never seen whole
+    bool behind = false;         // the frame shows the pose, the place and the answer of the one before
     Posed newest, now, enemy;
-    std::vector<Qs> answered;
+    std::vector<Qs> answered, answeredBefore;
     Tally tally;
     int lastKind = 0;            // 1 all ours, 2 all the game's
     int enemyTouched = 0, othersTouched = 0;
@@ -231,6 +232,7 @@ struct Sortie {
 
     // The player's chest, arms and wrists on the last whole pose (the frame's own is still being blended).
     void Solve(const Posed& from) {
+        answeredBefore = answered;
         answered = from.model;
         const double t = clock;
         auto swing = [&](double rate, float mid, float by) { return mid + by * static_cast<float>(std::sin(t * rate)); };
@@ -340,6 +342,7 @@ struct Sortie {
         const Posed old = newest;
         newest = AcPose(r, joints, life, at, yaw, 9);
         now = between ? AcPose(r, (joints + jointsBefore) * 0.5, life, (at + before) * 0.5f, yaw - turn * static_cast<float>(dt) * 0.5f, 9) : newest;
+        if (behind && old.pose) now = old;
         enemy = AcPose(r, clock + 3, 1, at + V3{enemyAway, 0, 3}, 200 - yaw, 9);
         WriteGame(r, newest, yaw);
         WriteHalf(r, newest);  // at the camera write the pose is not finished
@@ -394,7 +397,7 @@ struct Sortie {
     void Judge(const std::vector<Drawn> (&drawn)[3]) {
         std::vector<Qs> solved = now.model;
         for (int b = 0; b < r.N(); ++b)
-            if (upper[b]) solved[b] = answered[b];
+            if (upper[b]) solved[b] = (behind && !answeredBefore.empty() ? answeredBefore : answered)[b];
         int ours = 0, game = 0, wrong = 0;
         for (const auto& pass : drawn)
             for (const Drawn& d : pass) {
@@ -594,6 +597,22 @@ int main(int argc, char** argv) {
     SayTally("a sword attack", sword);
     if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
     Check(sword.ours == sword.frames, "a sword attack, the game's arm through 260 deg twice a second: the player's in every frame");
+
+    // The game begins to draw a frame behind its camera writes, and stops again, four times a second at boost speed.
+    const Tally lag = s.tally;
+    s.firstWrong.clear();
+    s.locked = false;
+    for (int k = 0; k < 8; ++k) {
+        s.behind = k % 2 == 0;
+        s.Run(0.25, k < 4 ? 229.0f : 60.0f, k < 4 ? 40.0f : -150.0f);
+    }
+    s.behind = false;
+    s.locked = true;
+    const Tally lagged = s.Since(lag);
+    SayTally("drawn a frame behind, on and off", lagged);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(lagged.wrong == 0 && lagged.mixed == 0, "drawn a frame behind its camera writes, on and off at 229 m/s: never a wrong place, never some of each");
+    Check(lagged.ours * 20 >= lagged.frames * 19, "... and the player's in all but a frame at each change");
 
     // The chest and all it carries the other way round than the legs, there and back at once: the stick pulled back.
     const Tally facing = s.tally;

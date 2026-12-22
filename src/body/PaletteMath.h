@@ -1189,13 +1189,14 @@ struct MarkFit {
     int at = -1, last = -1;
     bool between = false;
 };
-inline MarkFit MarkOf(const Mark* marks, int n, Space space, const Xf& found, const Xf& v) {
+inline MarkFit MarkOf(const Mark* marks, int n, Space space, const Xf& found, const Xf& v, float tie = 0.012f) {
     MarkFit f;
     if (space == Space::Model || space == Space::CamTurned || space == Space::CamWorld || space == Space::Count) return f;
     const Xf turn = TurnOf(space, found);
     Xf at[kMarks];
     n = std::min(n, kMarks);
-    // The nearest one, and those that are as near (the AC stood). A walk moves it by less than the slack from one to the next.
+    // The nearest one, and those that are as near, by `tie` metres or ten times the degrees: the AC stood or crept, and which of
+    // them it is cannot be told from `v`. A walk moves it by less than the slack, but by more than that, from one to the next.
     float off[kMarks], best = 1e30f;
     for (int k = 0; k < n; ++k) {
         at[k] = Mul(turn, marks[k].world);
@@ -1203,7 +1204,7 @@ inline MarkFit MarkOf(const Mark* marks, int n, Space space, const Xf& found, co
         best = std::min(best, off[k]);
     }
     for (int k = 0; k < n && best < 1e30f; ++k) {
-        if (off[k] <= best + 0.004f) f.at = f.at < 0 ? k : f.at, f.last = k;
+        if (off[k] <= best + tie) f.at = f.at < 0 ? k : f.at, f.last = k;
         else if (f.at >= 0) break;
     }
     if (f.at >= 0) return f;
