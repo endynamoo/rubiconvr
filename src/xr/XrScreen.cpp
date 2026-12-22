@@ -100,6 +100,7 @@ ComPtr<ID3D12DescriptorHeap> g_rtvHeap;
 ComPtr<ID3D12Resource> g_readback;     // 256 bytes, one RGBA8 texel at offset 0
 uint64_t g_probeValue = 0;             // the XR fence value of the pending read-back (0: none)
 uint64_t g_nextProbeMs = 0;
+int g_probesLeft = 10;                 // the first 20 s of a session (start-up); always with the test file
 
 screen::HalfView g_view;      // both eyes' half-views, once located
 float g_eyeTanL = 0.0f, g_eyeTanR = 0.0f;
@@ -538,7 +539,8 @@ bool CopyNewest() {
     }
     const uint64_t nowMs = GetTickCount64();
     bool probeQueued = false;
-    if (!g_probeValue && nowMs >= g_nextProbeMs && g_device) {
+    if (!g_probeValue && nowMs >= g_nextProbeMs && g_device && (g_probesLeft > 0 || g_testSolid)) {
+        --g_probesLeft;
         g_nextProbeMs = nowMs + 2000;
         if (!g_readback) {
             D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
