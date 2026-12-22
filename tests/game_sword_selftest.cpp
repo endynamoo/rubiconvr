@@ -153,6 +153,7 @@ struct Pilot {
         in.blade = IsBlade(weapon[0], 0, c);
         in.inHand = inHand;
         in.end = end;
+        in.last = rule.Used() >= c.sword.swings;
         in.controls = tracked;
         in.trigger = trigger;
         in.tracked = tracked;
@@ -299,6 +300,52 @@ void OneSwing() {
     Check(!p.b.on && p.b.why == Off::Used && p.cools == 1 && p.g.Hot(), "... and it is used up: away, and overheated");
 }
 
+// One swing for each time the sword is out, so a wind-up that counts must not cost the attack: the sword waits for the cut,
+// however the arm hangs in between, and the cut is the same swing.
+void TheCutIsWaitedFor() {
+    for (const float gap : {0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f}) {
+        Drawn p("swings 1\n");
+        p.Sweep(50, 0.24f, -1);
+        const bool counted = p.b.swings == 1 && p.b.swingTop < 75;
+        if (gap > 0) p.Run(gap);
+        const bool there = p.b.on;
+        p.peak = 0;
+        p.Sweep(100, 0.30f, 1);
+        const float cut = p.peak;
+        const bool stays = p.b.on;
+        p.Run(0.4f);
+        p.Sweep(60, 0.3f, -1);  // and the arm comes back
+        p.Run(1.0f);
+        char s[120];
+        std::snprintf(s, sizeof(s), "one swing: a wind-up at 62 m/s, %.1f s of nothing, the cut: one swing, and it cuts", gap);
+        Check(counted && there && stays && p.b.swings == 1 && p.b.swingTop > 85 && cut > 0.5f && p.pays == 1 && p.cools == 1 && !p.b.on, s);
+    }
+    {
+        Drawn p("swings 1\n");  // the controller jumps between the two: no swing of its own, and the cut still comes
+        p.Sweep(50, 0.24f, -1);
+        p.Run(0.05f);
+        const V3 was = p.hand;
+        p.hand = p.hand + V3{0.9f, 0.4f, 0};
+        p.Run(0.03f);
+        p.hand = was;
+        p.Run(0.2f);
+        const bool there = p.b.on && p.b.swings == 1 && p.b.swingTop < 75;
+        p.Sweep(100, 0.30f, 1);
+        Check(there && p.b.swings == 1 && p.b.swingTop > 85 && p.pays == 1, "one swing: the controller jumps after the wind-up: the cut is waited for all the same");
+        p.Run(1.0f);
+        Check(!p.b.on && p.b.why == Off::Used, "... and then it is used up");
+    }
+    Drawn p("swings 1\n");
+    p.Swing(1);
+    p.Run(0.3f);
+    p.Pull();
+    Check(!p.b.on && p.b.why == Off::Toggle && p.g.Hot(), "one swing: the trigger puts it away at once, and it cools as after any");
+    Drawn q("swings 1\n");
+    q.Swing(1);
+    for (int i = 0; i < 12; ++i) q.Swing(i % 2 ? 1.0f : -1.0f);
+    Check(q.b.swings == 1 && q.pays == 1 && !q.b.on, "one swing: an arm that never stops has one all the same, for two seconds at most");
+}
+
 void TwoSwings() {
     Drawn p;
     p.Swing(1);
@@ -317,7 +364,7 @@ void TwoSwings() {
     p.Run(3.0f);
     p.Pull();
     Check(!p.b.on, "nor four seconds after");
-    p.Run(1.2f);
+    p.Run(1.6f);
     Check(!p.g.Hot(), "the game cools it by itself, in some five seconds");
     p.Pull();
     p.Run(0.3f);
@@ -329,7 +376,7 @@ void TwoSwings() {
 void CoolingTime() {
     Drawn p("swings 1\n");
     p.Swing(1);
-    p.Run(0.3f);
+    p.Run(0.7f);
     float hot = 0;
     while (p.g.Hot() && hot < 10) {
         p.Step(1.0f / p.hz);
@@ -457,10 +504,10 @@ void OddSteps() {
     Check(!o.pay && !o.end && r.Used() == 2, "the last one cuts on while it goes");
     for (int i = 0; i < 40; ++i) o = r.Step({0.01f, true, true, 10, 3}, c);
     Check(!o.end, "for 0.4 s");
-    for (int i = 0; i < 75; ++i) o = r.Step({0.01f, true, true, 10, 3}, c);
+    for (int i = 0; i < 150; ++i) o = r.Step({0.01f, true, true, 10, 3}, c);
     Check(!o.end, "and longer: a wind-up and its cut are one");
-    for (int i = 0; i < 10; ++i) o = r.Step({0.01f, true, true, 10, 3}, c);
-    Check(o.end, "but not for ever: over after 1.2 s");
+    for (int i = 0; i < 20; ++i) o = r.Step({0.01f, true, true, 10, 3}, c);
+    Check(o.end, "but not for ever: over after two seconds");
     o = r.Step({0.01f, true, true, 11, 3}, c);
     Check(o.end && !o.pay && r.Used() == 2, "a third swing pays nothing and is none");
     o = r.Step({0.01f, false, false, 11, 3}, c);
@@ -486,7 +533,7 @@ void TheHeat() {
     Drawn p("swings 1\n");
     p.clobber = true;
     p.Swing(1);
-    p.Run(0.5f);
+    p.Run(0.9f);
     Check(p.g.Hot() && p.cools == 2, "the game wrote over it in the same moment: written again, and it holds");
 
     Drawn a("swings 1\n");
@@ -570,6 +617,7 @@ int main() {
     File();
     FreeToggle();
     OneSwing();
+    TheCutIsWaitedFor();
     TwoSwings();
     CoolingTime();
     OnlyOneSwing();

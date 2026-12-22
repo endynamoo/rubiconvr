@@ -148,6 +148,19 @@ inline Unit DecodeUnit(const uint8_t* p) {
 
 // The player's CSChrWeaponModule: its vtable and its owner are checked at Find, the vtable again on every call, the
 // slot's own marks on every read.
+inline Row ReadRowAt(Memory& m, uint64_t row) {
+    Row r;
+    uint8_t b[at::kRowBytes];
+    if (!PlausibleRow(row) || !m.ReadBytes(static_cast<uintptr_t>(row), b, sizeof(b))) return r;
+    r.type = b[at::kRowType];
+    r.reloadKind = b[at::kRowReloadKind];
+    r.magazine = detail::From<int>(b, at::kRowMagazine);
+    r.reload = detail::From<float>(b, at::kRowReload);
+    r.cooling = detail::From<float>(b, at::kRowCooling);
+    r.ok = r.magazine >= -1 && r.magazine <= kMostRounds && std::isfinite(r.reload) && std::isfinite(r.cooling);
+    return r;
+}
+
 class WeaponModule : public ObjectView {
 public:
     using ObjectView::ObjectView;
@@ -202,18 +215,7 @@ public:
         return s;
     }
 
-    Row ReadRow(uint64_t row) const {
-        Row r;
-        uint8_t b[at::kRowBytes];
-        if (!m_ || !PlausibleRow(row) || !m_->ReadBytes(static_cast<uintptr_t>(row), b, sizeof(b))) return r;
-        r.type = b[at::kRowType];
-        r.reloadKind = b[at::kRowReloadKind];
-        r.magazine = detail::From<int>(b, at::kRowMagazine);
-        r.reload = detail::From<float>(b, at::kRowReload);
-        r.cooling = detail::From<float>(b, at::kRowCooling);
-        r.ok = r.magazine >= -1 && r.magazine <= kMostRounds && std::isfinite(r.reload) && std::isfinite(r.cooling);
-        return r;
-    }
+    Row ReadRow(uint64_t row) const { return m_ ? ReadRowAt(*m_, row) : Row{}; }
 
     // The writes, each only in an arm's slot and within its range.
     bool SetElapsed(int slot, int unit, float seconds) const {

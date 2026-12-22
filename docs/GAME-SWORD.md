@@ -24,7 +24,7 @@ swing back; the two rows marked (2) are for that.
 | Used up | | the sword goes and the weapon overheats: 1.5 s, then the game cools it, 5 s in all. A pull only clicks |
 
 - **A swing** is the player's arm, not the AC's: the tip at 55 m/s or more over 6 m. Hands at rest reached 28 m/s in run65. Drawing back and the cut
-  after it are one swing. What
+  after it are one swing: the sword waits 0.6 s for the cut before it goes (`swing_wait`), also when the controller is lost for a moment. What
   is not counted as a swing cuts nothing and makes no sound, so a sword held out does no damage for free.
 - **A miss is paid as well** (`pay swing`). With `pay hit` only swings that hit count.
 - **A pause** does not use up the 3 seconds. Death, a menu, the garage or a loading screen end it without anything written.
@@ -90,10 +90,27 @@ and write again, four times at most. Which code of the game sets the heat was no
 | `cool_wait <seconds>` | 1.5 | before it cools |
 | `attack ours\|game` | ours | see above |
 | `mount forearm\|hand` | forearm | along the forearm, or along the barrel as the parked beam |
+| `kind <2000..2009> swing\|game` | 2001 swing | this kind of melee weapon is swung, or keeps the game's own attack; one line for each |
 
 All words of [BLADE.md](BLADE.md) work too, over these: `colour 3CDCA0`, `shape flame`, `length 8`, `width 1.1`, `root 1.2 0.5 -0.6` (from the
-wrist: ahead, up, right), `swing_from 45`, `swing_sweep 2`, `hits kill`, `damage 1` (1000 AP for a full swing, a choice and not the
+wrist: ahead, up, right), `swing_from 55`, `swing_sweep 6`, `swing_rest 0.25`, `swing_wait 0.6`, `hits kill`, `damage 1` (1000 AP for a full swing, a choice and not the
 game's number), `burn 0`, `again 0.2`, `drain 0`, `ignite 0`, `slash_hold off`.
+
+## Which weapon is a sword
+
+Not every left arm holds one; many fly with a gun in each hand. The exe tells melee weapons apart by their number: it holds a list of
+20000100, 20010000, 20020000, 20030000, 20040000, 20050000, 20060000, 20080000 and 20090000 (`+0x9A2D01` to `+0x9A2DBD`) [static]. So a number from 2000
+to 2009 in front is a melee weapon, and each number is a kind. The type byte `0x17` is one too; `0x0C` and `0x1A`, probably the shields [guess], are not.
+
+| Kind | What it is | A swing? |
+|---|---|---|
+| 2001 | the pulse blade (20010000) [live] | yes |
+| 2000, 2002 to 2006, 2008, 2009 | melee weapons [static]; which is which the exe does not say | not known, so no |
+
+A lance or a pile bunker is thrust, not swung. So for now **every melee weapon but the pulse blade keeps its trigger and the game's own attack**. The word
+`weapons` in `rubiconvr_sword_push.txt` writes every one of them with its name into the log; `kind 2005 swing` then makes one a sword, live.
+
+Both arms count. With a sword in each hand the pulled trigger says which one comes out, and while it is out the other trigger does nothing.
 
 ## The log
 

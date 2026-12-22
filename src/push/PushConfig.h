@@ -33,6 +33,7 @@ struct Config {
     bool on = false;
     bool sim = false;    // says what it would do; moves nothing
     bool log = true;     // a line for each swing (off: only what goes wrong)
+    bool weapons = false;  // read-only, once: every weapon of the game with its type and its name, into the log
     bool probe = false;  // read-only: which numbers of the game's are the AC's velocity and "on the ground"
     Way way = Way::Velocity;
     Pair ground{4, 8};           // how far a swing pushes on the ground
@@ -47,14 +48,14 @@ struct Config {
     Pair magnetGround{50, 70};   // metres to its hull, for a light and a hard swing
     Pair magnetAir{70, 90};
     Pair magnetSpeed{120, 220};  // m/s at the start of the way
-    float minSpeed = 40;         // the sword's tip, m/s: the slowest swing that pushes (it counts one from 45)
+    float minSpeed = 40;         // the sword's tip, m/s: the slowest swing that pushes (it counts one from 55)
     float fullSpeed = 130;       // ... and one that gets the most
     float cooldown = 0.35f;      // seconds from one push to the next
     float cone = 35;             // degrees from the reticle to an enemy's hull: further off it is not meant
     float free = 0.5f;           // with nobody to push at, this much of the distance, straight ahead; 0: none
     float most = 220;            // m/s: never more than this is added
     float quickRoom = 40;        // `way boost`: a quick boost needs this much room before the enemy
-    bool Any() const { return on || probe; }
+    bool Any() const { return on || probe || weapons; }
 };
 
 struct ConfigParse {
@@ -94,7 +95,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         const char* word;
         bool* to;
     };
-    const Switch switches[] = {{"sim", &c.sim}, {"log", &c.log}, {"probe", &c.probe}, {"magnet", &c.magnet}, {"meet", &c.meet}};
+    const Switch switches[] = {{"sim", &c.sim}, {"log", &c.log}, {"probe", &c.probe}, {"weapons", &c.weapons}, {"magnet", &c.magnet}, {"meet", &c.meet}};
     auto number = [](const std::string& s, float* out) {
         char* end = nullptr;
         const float v = std::strtof(s.c_str(), &end);

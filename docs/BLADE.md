@@ -95,8 +95,8 @@ right after the arms are solved (`body/Vrik.cpp`), so it needs `arms on` in `rub
 
 The two arm slots are read as the reloads by hand read them (`bridge/AmmoObjects.h`). The game's own type byte (the row's
 `+0xE6`) tells a blade: the pulse blade on the test AC's left arm is `0x17` [live, run64: 1 round of 1, and it cools]; the
-rifle is `0x11`, the shoulder weapons `0x15`. A weapon with no magazine, no cooling and rounds without end (-1) counts too
-[guess], in case other melee weapons have other numbers. Each weapon is logged with its type, and if a blade is not
+rifle is `0x11`, the shoulder weapons `0x15`. So does its number, by the exe's own list of melee weapons
+([GAME-SWORD.md](GAME-SWORD.md), "Which weapon is a sword"). Each weapon is logged with its type, and if a blade is not
 recognised, `type N` takes its number live, or `any` takes whatever is in the arm. The rifle in the other hand is not touched.
 
 Read-only: nothing of the game's is written by this part.
@@ -168,6 +168,7 @@ arm: no swing for 0.3 s, while the AC's arm goes there. The same after a recentr
 | `slash_hold 0.4` | seconds; `off`: a hold never reaches the game |
 | `press 0.55`, `release 0.35` | the trigger's marks |
 | `swing_from 30`, `swing_end 14`, `swing_full 120`, `swing_sweep 3` | m/s, m/s, m/s, metres |
+| `swing_rest 0`, `swing_most 0.9`, `swing_wait 0` | seconds: a stroke so soon after a swing is part of it; so long at most; after the sword's last one |
 | `hand_most 15`, `lost 1.5` | the player's hand, m/s; seconds without the controller |
 | `log off` | without the line a second |
 
