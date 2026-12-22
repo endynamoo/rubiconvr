@@ -10,6 +10,7 @@
 #include "body/DrawHide.h"
 #include "body/HeadHide.h"
 #include "body/PlaceProbes.h"
+#include "body/Vrik.h"
 #include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -120,6 +121,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // looks; only with rubiconvr_face_look.txt next to the game's exe (render/FaceLook.h, docs/FACE-LOOK.md).
     // Data through the bridge only; after the camera write, whose head reference and gate it reads.
     rv::facelook::Start();
+    // M3, the VRIK body: the AC's arms follow the controllers; only while rubiconvr_vrik.txt next to the game's
+    // exe says so (body/Vrik.h, docs/VRIK-V1-BUILD.md; re-read live). Data through the bridge only.
+    rv::vrik::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

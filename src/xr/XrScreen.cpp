@@ -821,6 +821,8 @@ void RunSession() {
         longestWaitUs = (std::max)(longestWaitUs, nowUs() - t0);
         // The VR controls, once a headset frame (xr/XrInput.h): published for the input hooks.
         xrinput::Sync(g_session);
+        // The hands' grip poses for the VRIK body (only while it asks: xrinput::WantHands).
+        xrinput::LocateHands(g_space, frameState.predictedDisplayTime);
         if (frameState.predictedDisplayPeriod > 0) {
             const double hz = 1e9 / static_cast<double>(frameState.predictedDisplayPeriod);
             if (hz - loggedHz > 0.5 || loggedHz - hz > 0.5) {

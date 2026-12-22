@@ -20,6 +20,7 @@
 
 #include "body/DrawHide.h"
 #include "common/Log.h"
+#include "body/Vrik.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
 #include "render/HookTarget.h"
@@ -155,6 +156,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     framecopy::NotePresent();
     nsprobe::OnPresent();  // M2 P1: the native-stereo probe's burst clock (off: returns at once)
     camwrite::OnPresent();  // M2 P2: the camera write's frame clock and its Present write (off: returns)
+    vrik::OnPresent();  // M3, the VRIK body's `present` hook point (off: returns at once)
     rendersize::OnPresent();  // the render size's 30 s summary (off: returns)
     drawhide::OnPresent();    // the head's draws: the next frame's looks (one store)
     static std::atomic<bool> firstLogged{false};

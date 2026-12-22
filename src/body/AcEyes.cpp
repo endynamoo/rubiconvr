@@ -10,6 +10,7 @@
 // - the camera watcher only reads g_snap (Latest): no game memory and no lock on its path.
 // The probe's file is written only by the finder.
 #include "body/AcEyes.h"
+#include "body/AcLayout.h"
 
 #include <windows.h>
 #include <share.h>
@@ -232,9 +233,12 @@ struct Finder {
     uint64_t lastPoseTry = 0;
 };
 
+std::atomic<uint32_t> g_layoutGen{0};  // --- VRIK (body/AcLayout.h): counts every published layout ---
+
 void Publish(const Layout& L) {
     AcquireSRWLockExclusive(&g_lock);
     g_layout = L;
+    g_layoutGen.fetch_add(1, std::memory_order_release);
     ReleaseSRWLockExclusive(&g_lock);
     g_failStreak.store(0, std::memory_order_relaxed);
     g_rediscover.store(false, std::memory_order_relaxed);
@@ -1177,6 +1181,18 @@ bool Latest(Anchor* out, const char* bone, const char** why) {
     *out = s.anchor;
     return true;
 }
+
+// --- VRIK (body/AcLayout.h) ---
+uint32_t LayoutGeneration() { return g_layoutGen.load(std::memory_order_acquire); }
+
+uint32_t CopyLayout(body::Layout* out) {
+    AcquireSRWLockShared(&g_lock);
+    *out = g_layout;
+    const uint32_t gen = g_layoutGen.load(std::memory_order_acquire);
+    ReleaseSRWLockShared(&g_lock);
+    return gen;
+}
+// --- end VRIK ---
 
 bool Peek(Anchor* out, const char** why) {
     static const char* kUnused = nullptr;
