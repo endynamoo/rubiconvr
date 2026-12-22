@@ -11,7 +11,8 @@
 //   back to the AC's head by itself (`backMs`), after a scene, a retry or an area change alike.
 // - One odd look never throws the player out (`cutMs`), and a camera the game moves never keeps them in for longer.
 // - No sign is trusted for ever. The chase camera's word counts once it was seen to be right, and loses its vote when
-//   it flaps; a scene, movie or load sign that the drawn camera contradicts is overruled (`doubtMs`).
+//   it flaps. While it is drawn in play, the game's own word for a scene, a movie or a load waits; and one that holds the
+//   view back although it is drawn again is overruled (`doubtMs`).
 //
 // Pure: director_selftest plays every state after every other, with signs missing, late and wrong.
 #include <cstddef>
@@ -162,9 +163,14 @@ public:
         const bool plain = s.player && s.placed && s.garage != Tri::Yes && !quiet && s.frameMs <= t.stallMs && !s.away;
         if (plain && s.chase == Tri::Yes && !proven_ && (provenFor_ += dt) >= Times::kProvenMs) proven_ = true;
         const bool chaseSays = plain && proven_ && !chaseOff_ && s.chase == Tri::Yes;
-        const bool scene = Believed(0, s.scene, chaseSays, dt, "the scene sign lost its vote: the chase camera is drawn");
-        const bool movie = Believed(1, s.movie, chaseSays, dt, "the movie sign lost its vote: the chase camera is drawn");
-        const bool load = Believed(2, s.load, chaseSays, dt, "the load sign lost its vote: the chase camera is drawn");
+        // The chase camera drawn in play: no other word throws the player out of it (a scene's comes with its fade-out,
+        // and the game may call something a scene that leaves the camera and the AC alone). It counts once that camera has
+        // been gone for `cutMs`: one odd look with a word left over from the last scene is not a scene.
+        if (chaseSays) chaseAt_ = clock_;
+        const bool inPlay = state_ == State::Play && chaseAt_ && clock_ - chaseAt_ < t.cutMs;
+        const bool scene = !inPlay && Believed(0, s.scene, chaseSays, dt, "the scene sign lost its vote: the chase camera is drawn");
+        const bool movie = !inPlay && Believed(1, s.movie, chaseSays, dt, "the movie sign lost its vote: the chase camera is drawn");
+        const bool load = !inPlay && Believed(2, s.load, chaseSays, dt, "the load sign lost its vote: the chase camera is drawn");
 
         const Want w = Look(s, quiet, scene, movie, load);
         if (w.state == State::Play) {
@@ -304,7 +310,7 @@ private:
     const char* why_ = "the start";
     uint64_t clock_ = 1000, lastMs_ = 0;  // the time looked at, in steps of kStepMs at most
     uint64_t since_ = 0, sinceClock_ = 0, nextAt_ = 0;
-    uint64_t playAt_ = 0, seenPlayAt_ = 0, quietAt_ = 0;
+    uint64_t playAt_ = 0, seenPlayAt_ = 0, quietAt_ = 0, chaseAt_ = 0;
     bool playing_ = false, quiet_ = false, byButton_ = false, wreckOver_ = false, byChase_ = false, camera_ = false;
     uint64_t player_ = 0, firstShort_ = 0, provenFor_ = 0;
     bool proven_ = false, chaseOff_ = false;

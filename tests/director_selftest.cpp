@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "bridge/LifeObjects.h"
+#include "bridge/SceneObjects.h"
 #include "bridge_fake.h"
 #include "director/Director.h"
 #include "director/DirectorConfig.h"
@@ -247,7 +248,36 @@ void WrongSigns() {
             r.One(s);
             if (!r.a.Uses(Part::Camera)) out += 5;
         }
-        Check(out > 900 && out <= 1300 && r.a.state == State::Play, std::string("a sign stuck at yes costs a second, not the mission: ") + (which == 0 ? "scene" : which == 1 ? "movie" : "load"));
+        const std::string name = which == 0 ? "scene" : which == 1 ? "movie" : "load";
+        Check(out == 0 && r.a.state == State::Play, "the chase camera drawn in play: the game's word for a " + name + " alone does not throw the player out");
+        // The same word, and one odd look at the camera.
+        {
+            Signs s = Look(True::Play, r.can, 5);
+            (which == 0 ? s.scene : which == 1 ? s.movie : s.load) = Tri::Yes;
+            s.chase = Tri::No;
+            r.One(s);
+            Check(r.a.Uses(Part::Camera), "... nor with one odd look at the camera: " + name);
+        }
+        // The camera goes with it.
+        uint64_t gone = 0;
+        while (r.a.Uses(Part::Camera) && gone < 1000) {
+            Signs s = Look(True::SceneNear, r.can, 5);
+            s.scene = s.movie = s.load = Tri::No;
+            (which == 0 ? s.scene : which == 1 ? s.movie : s.load) = Tri::Yes;
+            r.One(s);
+            gone += 5;
+        }
+        Check(gone <= 100 && r.a.state == (which == 0 ? State::Scene : which == 1 ? State::Movie : State::Loading), "... and when the camera goes too, it is over at once: " + name);
+        // It says yes since a real scene and never takes it back.
+        r.For(True::SceneNear, 2000);
+        out = 0;
+        for (int i = 0; i < 4000; ++i) {
+            Signs s = Look(True::Play, r.can, 5);
+            (which == 0 ? s.scene : which == 1 ? s.movie : s.load) = Tri::Yes;
+            r.One(s);
+            if (!r.a.Uses(Part::Camera)) out += 5;
+        }
+        Check(out > 900 && out <= 1300 && r.a.state == State::Play, "... stuck at yes after a scene it costs a second, not the mission: " + name);
         out = 0;
         for (int i = 0; i < 12000; ++i) {  // and one that comes and goes for a minute
             Signs s = Look(True::Play, r.can, 5);
@@ -255,7 +285,7 @@ void WrongSigns() {
             r.One(s);
             if (!r.a.Uses(Part::Camera)) out += 5;
         }
-        Check(out <= 2600, "... and one that comes and goes loses its vote for good");
+        Check(out == 0, "... and one that comes and goes in play costs nothing");
     }
     {  // the chase camera's word flaps: 300 ms no, 700 ms yes
         Run r;
@@ -506,6 +536,47 @@ void Alive() {
     Check(!ReadLife(m, chr).ok, "no most: not an AC's data");
 }
 
+void TheGamesWord() {
+    using namespace rv::bridge;
+    bridgetest::FakeSpace space;
+    const ImageLayout image = bridgetest::Ac6Layout();
+    Memory m(&space, image);
+    AddressTable t;
+    const uint64_t B = image.base, remo = 0x30000000, man = 0x30010000, movies = 0x30020000, main = 0x30030000;
+    const auto put = [&](Addr a, uint32_t rva) { t.at[static_cast<int>(a)].state = AddrState::Ok, t.at[static_cast<int>(a)].rva = rva; };
+    put(Addr::CSRemo, rva1900::kCSRemo);
+    put(Addr::CSRemoVtable, rva1900::kCSRemoVtable);
+    put(Addr::CSRemoManVtable, rva1900::kCSRemoManVtable);
+    put(Addr::CSMovie, rva1900::kCSMovie);
+    put(Addr::CSMovieVtable, rva1900::kCSMovieVtable);
+    put(Addr::CSMovieInsVtable, rva1900::kCSMovieInsVtable);
+    t.base = B;
+    space.Add(B + (rva1900::kCSRemo & ~0xFFFu), 0x1000, true, true, false);
+    space.Add(B + (rva1900::kCSMovie & ~0xFFFu), 0x1000, true, true, false);
+    for (uint64_t at : {remo, man, movies, main}) space.Add(at, 0x1000, true, true, false);
+    SceneWord w = ReadScenes(m, t);
+    Check(w.scene == -1 && w.movie == -1, "the managers are not there yet: no word");
+    space.Put<uint64_t>(B + rva1900::kCSRemo, remo);
+    space.Put<uint64_t>(remo, B + rva1900::kCSRemoVtable);
+    space.Put<uint64_t>(remo + 8, man);
+    space.Put<uint32_t>(man + 0x150, 1);
+    Check(ReadScenes(m, t).scene == -1, "the scene manager holds something else: no word");
+    space.Put<uint64_t>(man, B + rva1900::kCSRemoManVtable);
+    Check(ReadScenes(m, t).scene == 1, "a scene plays");
+    space.Put<uint32_t>(man + 0x150, 0x80002);
+    w = ReadScenes(m, t);
+    Check(w.scene == 0 && w.flags == 0x80002, "its other bits are not that one");
+    space.Put<uint64_t>(B + rva1900::kCSMovie, movies);
+    space.Put<uint64_t>(movies, B + rva1900::kCSMovieVtable);
+    Check(ReadScenes(m, t).movie == 0, "no full-screen movie: no");
+    space.Put<uint64_t>(movies + 0xF0, main);
+    space.Put<uint64_t>(main, B + rva1900::kCSMovieInsVtable);
+    space.Put<uint8_t>(main + 0x168, 1);
+    Check(ReadScenes(m, t).movie == 1, "a movie plays");
+    space.Put<uint8_t>(main + 0x168, 0x7F);
+    Check(ReadScenes(m, t).movie == -1, "neither yes nor no: no word");
+}
+
 void TheWords() {
     ConfigParse p = ParseConfig("");
     Check(p.config.on && !p.config.watch && p.errors.empty() && p.config.times.backMs == 150, "an empty file: on, as built");
@@ -525,6 +596,7 @@ int main() {
     TheWords();
     TheChaseCamera();
     Alive();
+    TheGamesWord();
     TheTable();
     TheWayBack();
     LettingGo();

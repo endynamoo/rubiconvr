@@ -14,6 +14,7 @@
 #include "bridge/Bridge.h"
 #include "bridge/LifeObjects.h"
 #include "bridge/Objects.h"
+#include "bridge/SceneObjects.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "director/DirectorConfig.h"
@@ -112,6 +113,7 @@ struct Seen {  // for the log
     acEyes::Anchor anchor;
     bool haveAnchor = false;
     bridge::Life life;
+    bridge::SceneWord word;
     CamSeen cam;
     bool haveCam = false;
 };
@@ -156,6 +158,10 @@ Signs Read(uint64_t now, Seen* seen) {
     if (!s.player || s.garage == Tri::Yes) arm.Reset();
     else s.moved = arm.Update(seen->anchor.acPos);
 
+    seen->word = bridge::ReadScenes(m, t);
+    s.scene = seen->word.scene < 0 ? Tri::Unknown : Of(seen->word.scene == 1);
+    s.movie = seen->word.movie < 0 ? Tri::Unknown : Of(seen->word.movie == 1);
+
     seen->life = s.playerId ? bridge::ReadLife(m, s.playerId) : bridge::Life{};
     const int down = lives.Look(s.playerId, seen->life);
     s.dead = down < 0 ? Tri::Unknown : Of(down == 1);
@@ -176,12 +182,13 @@ void Say(const Answer& a, const Signs& s, const Seen& seen) {
     }
     const V3 ac = seen.haveAnchor ? seen.anchor.acPos : V3{};
     Log("director%s: %s -> %s after %.1f s (%s) | on: %s; held: %s | AC %s (%.0f, %.0f, %.0f)%s%s, AP %d of %d%s; chase camera %s (%.2f m, %.1f deg "
-        "off), mode %d, lens %.4f; the camera written %u ms ago, a frame %u ms ago%s%s%s",
+        "off), mode %d, lens %.4f; scene %s (0x%X), movie %s; the camera written %u ms ago, a frame %u ms ago%s%s%s",
         g_cfg.watch ? " (watching)" : "", StateName(a.was), StateName(a.state), static_cast<double>(a.lastedMs) / 1000.0, a.why,
         on.empty() ? "nothing" : on.c_str(), held.empty() ? "nothing" : held.c_str(), s.player ? "at" : "NOT read, last at", static_cast<double>(ac.x),
         static_cast<double>(ac.y), static_cast<double>(ac.z), s.placed ? "" : " not in its place", seen.anchor.live.physics ? "" : " (no physics module)",
         seen.life.ap, seen.life.most, s.dead == Tri::Unknown ? " (not known)" : seen.life.dying ? ", DYING" : "", TriName(seen.cam.chase),
-        static_cast<double>(seen.cam.offM), static_cast<double>(seen.cam.offDeg), seen.cam.mode, static_cast<double>(seen.cam.fovY), s.cameraMs, s.frameMs,
+        static_cast<double>(seen.cam.offM), static_cast<double>(seen.cam.offDeg), seen.cam.mode, static_cast<double>(seen.cam.fovY), TriName(s.scene), seen.word.flags,
+        TriName(s.movie), s.cameraMs, s.frameMs,
         s.still ? ", no scene drawn" : "", s.menuPressed ? ", Menu pressed" : "",
         g_cfg.watch ? (camwrite::HeadAtEyes() ? "; today's gate: ON" : "; today's gate: off") : "");
 }
@@ -192,6 +199,8 @@ DWORD WINAPI Thread(void*) {
     Director d;
     uint64_t lastPoll = 0, lastPlay = 0;
     float mostM = 0, mostDeg = 0;
+    Tri wordScene = Tri::Unknown, wordMovie = Tri::Unknown;
+    uint64_t wordAt = 0;
     while (!exiting::Leaving()) {
         const uint64_t now = GetTickCount64();
         if (!lastPoll || now - lastPoll >= 250) {
@@ -215,6 +224,12 @@ DWORD WINAPI Thread(void*) {
         g_on.store(g_cfg.on, std::memory_order_release);
         if (a.changed) Say(a, s, seen);
         if (a.note) Log("director: %s", a.note);
+        // The game's own word as it changes, also when nothing follows from it: how it lies against what is drawn.
+        if ((s.scene != wordScene || s.movie != wordMovie) && (!wordAt || now - wordAt >= 200)) {
+            wordScene = s.scene, wordMovie = s.movie, wordAt = now;
+            Log("director: the game says: scene %s (0x%X), movie %s; %s, chase camera %s, a frame %u ms ago%s", TriName(s.scene), seen.word.flags,
+                TriName(s.movie), StateName(a.state), TriName(seen.cam.chase), s.frameMs, s.still ? ", no scene drawn" : "");
+        }
         if (a.state == State::Play && !a.changed) {
             if (seen.haveCam && s.cameraMs < 100) {
                 mostM = std::max(mostM, seen.cam.offM);

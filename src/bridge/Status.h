@@ -36,6 +36,7 @@ enum class Feature : uint8_t {
     MoveRead,      // the player's physics and movement modules: its velocity (SWORD-PUSH.md)
     MoveWrite,     // a velocity for one frame, by the game's own two ways (the sword's push)
     EffectRead,    // the game's effects alive: ids, states, what they hang on (SWORD-EFFECT.md)
+    MovieRead,     // whether a full-screen movie plays (the director, DIRECTOR.md)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -57,7 +58,7 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
     {Feature::BodyRead, "body read", false,
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::HkaSkeletonVtable}, 4},
     {Feature::MenuRead, "menu read", false, {Addr::CSMenuMan}, 1},
-    {Feature::CutsceneRead, "cutscene read", false, {Addr::CSRemo, Addr::CSRemoManSteps}, 2},
+    {Feature::CutsceneRead, "cutscene read", false, {Addr::CSRemo, Addr::CSRemoManSteps, Addr::CSRemoVtable, Addr::CSRemoManVtable}, 4},
     {Feature::LookRead, "player camera read", false,
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::ChrCamVtable, Addr::FollowCam2Vtable}, 4},
     {Feature::LookWrite, "player camera write", true,
@@ -86,6 +87,7 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
     {Feature::MoveWrite, "movement write", true,
      {Addr::WorldChrMan, Addr::PlayerInsVtable, Addr::PhysicsModuleVtable, Addr::MoveModuleVtable}, 4},
     {Feature::EffectRead, "effect read", false, {Addr::SfxManager, Addr::SfxSingleVtable, Addr::SfxTraceVtable, Addr::LocMatrixVtable}, 4},
+    {Feature::MovieRead, "movie read", false, {Addr::CSMovie, Addr::CSMovieVtable, Addr::CSMovieInsVtable}, 3},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

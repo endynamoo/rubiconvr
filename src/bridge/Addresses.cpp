@@ -27,7 +27,7 @@ const AddressDef kDefs[kAddrCount] = {
      {"48 8D 05 ?? ?? ?? ?? 49 89 06 49 8B 45 08", kRip7, 0xB62041}, "VRIK-BODIES.md 2.3"},
     {Addr::CSMenuMan, "CSMenuMan [guess]", AddrKind::Global, rva1900::kCSMenuMan,
      {"48 8B 05 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? C3 48 39 42", kRip7, 0xCD5BD0}, "CUTSCENES.md 3"},
-    {Addr::CSRemo, "CSRemo [guess]", AddrKind::Global, rva1900::kCSRemo,
+    {Addr::CSRemo, "CSRemo", AddrKind::Global, rva1900::kCSRemo,
      {"48 8B 0D ?? ?? ?? ?? 48 85 C9 74 1A 41 BF", kRip7, 0x6FC674}, "CUTSCENES.md 2"},
     {Addr::CSRemoManSteps, "CSRemoMan steps", AddrKind::Table, rva1900::kCSRemoManSteps,
      {"4C 8D 05 ?? ?? ?? ?? 48 8B D0 48 8B CB E8 ?? ?? ?? ?? 90 48 8D 4D", kRip7, 0x11EEFD1}, "CUTSCENES.md 2"},
@@ -67,6 +67,16 @@ const AddressDef kDefs[kAddrCount] = {
     {Addr::LocChrMatrixVtable, "effect location, character's matrix vtable", AddrKind::Vtable, rva1900::kLocChrMatrixVtable,
      {"48 8D 05 ?? ?? ?? ?? 48 89 06 0F 28 05 ?? ?? ?? ?? 0F 28 0D ?? ?? ?? ?? 0F 28 15 ?? ?? ?? ?? 0F 28 1D ?? ?? ?? ?? 0F 11 86 E0", kRip7,
       0x9283A5}, "SWORD-EFFECT.md"},
+    {Addr::CSRemoVtable, "CSRemo vtable", AddrKind::Vtable, rva1900::kCSRemoVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B 71 08 33 ED 48 85 F6 74 2B 48", kRip7, 0x11DCBFD}, "CUTSCENES.md 2.2"},
+    {Addr::CSRemoManVtable, "CSRemoMan vtable", AddrKind::Vtable, rva1900::kCSRemoManVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 03 48 8D BB A8", kRip7, 0x11EEFED}, "CUTSCENES.md 2.2 (its constructor)"},
+    {Addr::CSMovie, "CSMovie", AddrKind::Global, rva1900::kCSMovie,
+     {"48 8B 0D ?? ?? ?? ?? 83 7B 04 00 8B", kRip7, 0xA776D6}, "CUTSCENES.md 3.2"},
+    {Addr::CSMovieVtable, "CSMovie vtable", AddrKind::Vtable, rva1900::kCSMovieVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 8D 79 48 BD 04", kRip7, 0x16EDE31}, "CUTSCENES.md 3.2"},
+    {Addr::CSMovieInsVtable, "CSMovieIns vtable", AddrKind::Vtable, rva1900::kCSMovieInsVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 07 33 ED 48 89 AF A8", kRip7, 0x16F1542}, "CUTSCENES.md 3.2 (its constructor)"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.
