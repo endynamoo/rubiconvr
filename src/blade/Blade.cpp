@@ -208,7 +208,7 @@ void SwordRule(const Input& in, const Output& out, const ArmsNow& a, const Confi
     sword::RuleIn r;
     r.dt = dt;
     r.on = out.blade.on;
-    r.stroke = out.blade.swing > 0;
+    r.stroke = out.blade.swing > 0 || out.swinging;
     r.swings = out.blade.swings;
     r.hits = g_hitsAll;
     const int before = g_sword.Used();
@@ -371,7 +371,11 @@ void Step(const ArmsNow& a) {
         }
         in.line = LineOf(p, c);
         in.placed = true;
+        in.fresh = a.pose->frame == a.frame;
         in.own = arm.posed && arm.fade >= 0.99f;
+        // The swing is the hand's: from this frame's solve, also when the arm kept its last answer.
+        const Solved s{arm.solved.elbow, arm.solved.grip, arm.barrel, arm.muzzle, arm.viewMuzzle};
+        in.tip = arm.posed && arm.solved.ok && HandTip(s, c.sword.on && c.sword.forearm, a.lean, a.yawRad, a.flipX, c, &in.line.viewTip);
     }
 
     in.end = g_swordEnd && c.sword.on;

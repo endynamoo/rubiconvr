@@ -35,8 +35,9 @@ inline constexpr char kPreset[] =
     "slash_hold off\n"   // no pull reaches the game: its attack starts at a swing or not at all
     "drain 0\n"
     "ignite 0\n"
-    "swing_from 45\n"    // a swing is paid for: hands at rest reached 28 (run65)
-    "swing_sweep 2\n"
+    "swing_from 55\n"    // a swing is paid for: hands at rest reached 28 (run65); with 45 and 2 m half strokes counted (run66)
+    "swing_sweep 6\n"
+    "swing_rest 0.25\n"  // the way back is no second swing (BladeFlow.h, run66)
     "hits kill\n"
     "damage 1\n"
     "burn 0\n"           // held in an enemy without a swing it does nothing
@@ -51,7 +52,7 @@ inline constexpr int kPresetLines = CountLines(kPreset);
 // How long an overheated weapon waits before it cools [live, run64 and run65: 1.50 s at each of six attacks]. How fast it
 // then cools is the weapon's own (282 a second for the pulse blade).
 inline constexpr float kHeatWait = 1.5f;
-inline constexpr float kStrokeMost = 0.6f;  // s: the last swing cuts to its end, and no longer than this
+inline constexpr float kStrokeMost = 1.2f;  // s: the last swing cuts to its end (with `swing_rest`), and no longer than this
 
 struct Config {
     bool on = false;
@@ -183,7 +184,7 @@ inline std::string Notes(const Config& c) {
 struct RuleIn {
     float dt = 0;          // seconds of play since the last step: a pause is none, a hitch counts as a tenth at most
     bool on = false;       // the sword is out
-    bool stroke = false;   // a swing is still going on (Blade::swing over 0)
+    bool stroke = false;   // a swing is still going on (Blade::swing over 0, or Output::swinging)
     uint32_t swings = 0;   // Blade::swings
     uint32_t hits = 0;     // Blade::hits
 };

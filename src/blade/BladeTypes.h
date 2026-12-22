@@ -40,6 +40,8 @@ struct Blade {
     float tipSpeed = 0;      // m/s against the AC's body: its own travel taken out
     float swing = 0;         // 0 at rest .. 1 a full swing: the damage, the sound and the trail follow it
     uint32_t swings = 0;     // counts each swing
+    float swingTop = 0;      // m/s: the fastest the tip has been in the swing that `swings` counts, so far
+    double swungAt = -1;     // when that one was counted (seconds of QueryPerformanceCounter): for whoever looks late
     uint32_t hits = 0;       // counts each hit (the hits' part)
     float energyShare = -1;  // 0..1 of the AC's energy left; -1: not read
     uint8_t arm = 0;         // the arm slot it is in (kArms)
