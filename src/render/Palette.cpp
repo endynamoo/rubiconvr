@@ -689,6 +689,7 @@ struct FromPose {                          // ... as the change from each pose i
 };
 FromPose g_frameMoves[3];
 int g_frameMovesN = 0;
+uint32_t g_doubtAt[kMostPalettes] = {};    // the Present at which a palette's bones were last found not told apart
 Xf g_foundTurn;                             // Space::Found's
 uint32_t g_lastBoth = 0, g_headSince = 0;  // Presents: a head palette used by a shadow and a view pass; the first seen
 
@@ -826,7 +827,7 @@ const Moves* ArmsFor(int k) {
     }
     if (!g_frameArms) return nullptr;
     for (int i = 0; i < g_frameMovesN; ++i)
-        if (g_frameMoves[i].pose == shot.pose) return g_frameMoves[i].moves.get();
+        if (g_frameMoves[i].pose == shot.pose) return g_frameMoves[i].moves->ok ? g_frameMoves[i].moves.get() : nullptr;
     FromPose& f = g_frameMoves[g_frameMovesN < static_cast<int>(std::size(g_frameMoves)) ? g_frameMovesN++ : g_frameMovesN - 1];
     if (!f.moves) f.moves = std::make_unique<Moves>();
     f.pose = shot.pose;
@@ -971,9 +972,14 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
     } else {
         // An entry that could be either of two bones the pose moves differently (the movement has not told them
         // apart yet), or that nothing is known of, would tear the mesh: the whole palette stays the game's until then.
-        bool doubt = false;
-        for (int i = 0; i < l.count && !doubt; ++i)
-            doubt = l.bone[i] < 0 || l.bone[i] >= moves->n || (l.set[i].Count() > 1 && !SameMove(l.set[i], l.bone[i], *moves));
+        // The limits are wide and the doubt lasts half a second at least: a finger some degrees off is not seen, a
+        // palette that changes its mind from frame to frame is a flicker.
+        uint32_t& doubted = g_doubtAt[ref.palette];
+        bool doubt = doubted != 0 && present - doubted < 60;
+        for (int i = 0; i < l.count && !doubt; ++i) {
+            doubt = l.bone[i] < 0 || l.bone[i] >= moves->n || (l.set[i].Count() > 1 && !SameMove(l.set[i], l.bone[i], *moves, 15.0f, 0.3f));
+            if (doubt) doubted = present;
+        }
         if (doubt) {
             Add(kDoubt);
             if (ours) PutBack(cpu, l.stride, *before);

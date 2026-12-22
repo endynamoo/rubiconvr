@@ -969,11 +969,11 @@ inline void MovesTo(const Pose& drawn, const Qs* solved, const uint8_t* moved, i
 }
 
 // Whether every bone that fits the entry moves alike this frame (then it does not matter which one it is).
-inline bool SameMove(const BoneSet& set, int bone, const Moves& m) {
+inline bool SameMove(const BoneSet& set, int bone, const Moves& m, float deg = 0.5f, float metres = 0.01f) {
     for (int b = 0; b < m.n; ++b) {
         if (b == bone || !set.Has(b)) continue;
         if (m.on[b] != m.on[bone]) return false;
-        if (m.on[b] && !Close(m.d[b], m.d[bone], F2OfDeg(0.5f), 0.01f)) return false;
+        if (m.on[b] && !Close(m.d[b], m.d[bone], F2OfDeg(deg), metres)) return false;
     }
     return true;
 }
