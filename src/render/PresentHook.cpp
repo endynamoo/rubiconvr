@@ -184,7 +184,11 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         // stereo's replay is queued, so the copy holds the game's own UI pass. The replay's UI lists then draw the
         // same UI into our texture again, after the copy: nothing reads that before the game's next frame clears
         // it, so it is harmless (and the eyes' images never get the UI: both lists were redirected).
-        if (ui) uisplit::OnPresent(buffer, queue);
+        // The camera the mod wrote for this image, if it did: the split's safety net compares it with the picture.
+        if (ui) {
+            const stereo::aer::Tag tag = native ? camwrite::TagCurrentPresent() : stereo::aer::Tag{};
+            uisplit::OnPresent(buffer, queue, tag.native ? tag.world : nullptr);
+        }
         // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
         // then holds the right eye's picture) and copies that.
         const bool nativeEyes = native && nsreplay::OnPresent(buffer, queue);

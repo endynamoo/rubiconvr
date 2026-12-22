@@ -14,6 +14,9 @@
 
 #include "common/Log.h"
 #include "render/FrameRing.h"
+#include "ui/SceneWatch.h"
+#include "ui/UiJudge.h"
+#include "ui/UiLook.h"
 
 namespace rv::uisplit {
 namespace {
@@ -27,7 +30,9 @@ std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_wanted{false};
 std::atomic<uint64_t> g_wantedAtMs{0};  // the XR thread's last SetWanted(true)
 constexpr uint64_t kWantedLapseMs = 500;
-std::atomic<bool> g_splitting{false};  // on, and wanted: decided at each Present
+std::atomic<bool> g_splitting{false};  // on, wanted, and the UI target known: decided at each Present
+std::atomic<bool> g_tripped{false};    // the safety net switched the split off (until the game is started again)
+std::atomic<bool> g_dumpWanted{false};
 std::atomic<uint32_t> g_outW{0}, g_outH{0};
 
 // ---- Descriptors: which resource each RTV names --------------------------------------------------------
@@ -55,47 +60,64 @@ bool FindView(uint64_t handle, View* out) {
     return found;
 }
 
-// ---- The learned UI targets and our textures -----------------------------------------------------------
+std::atomic<UINT> g_rtvStep{0};  // the device's RTV descriptor size (0: no RTV seen yet)
+constexpr UINT kMaxTargets = 8;  // D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT
 
+// The resources `n` RTVs name, as ids (0: not known).
+void ResourcesOf(UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* handles, bool range, uint64_t* ids) {
+    const UINT step = g_rtvStep.load(std::memory_order_relaxed);
+    AcquireSRWLockShared(&g_viewLock);
+    const auto& m = Views();
+    for (UINT i = 0; i < n; ++i) {
+        const uint64_t h = range ? handles[0].ptr + static_cast<uint64_t>(i) * step : handles[i].ptr;
+        const auto it = m.find(h);
+        ids[i] = it != m.end() ? reinterpret_cast<uint64_t>(it->second.resource) : 0;
+    }
+    ReleaseSRWLockShared(&g_viewLock);
+}
+
+// ---- The UI target and our texture ----------------------------------------------------------------------
+
+ui::UiJudge g_judge;  // which target is the game's UI target (evidence; docs/VR-UI.md 2b)
+
+// Our texture. One: the UI target is one, and when the game makes it again at the same size ours serves on.
 struct Shadow {
-    ID3D12Resource* game = nullptr;  // the game's UI target (not referenced)
-    ComPtr<ID3D12Resource> ours;     // always in RENDER_TARGET between our copies
+    ComPtr<ID3D12Resource> ours;  // always in RENDER_TARGET between our copies
     D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
     int viewFormat = 0;
     uint32_t width = 0, height = 0;
 };
 
 SRWLOCK g_targetLock = SRWLOCK_INIT;
-ui::UiTargets g_targets;                 // the game's UI targets, by resource
-Shadow g_shadows[ui::UiTargets::kMost];  // in the same order as g_targets.ids
+Shadow g_shadow;
 std::vector<ComPtr<ID3D12Resource>>* g_graveyard = new std::vector<ComPtr<ID3D12Resource>>;  // never freed
 ComPtr<ID3D12DescriptorHeap> g_rtvHeap;  // ours: one RTV a shadow (8, reused round)
 UINT g_rtvInc = 0;
 UINT g_nextRtv = 0;
-std::atomic<int> g_lastCleared{-1};      // the shadow cleared last (this frame's UI)
+// For the binds, without the lock: our RTV, and the UI target our texture fits (0: none yet).
+std::atomic<uint64_t> g_oursRtv{0};
+std::atomic<uint64_t> g_oursFor{0};
+std::atomic<uint64_t> g_oursClearedAt{0};  // the Present count at our texture's last clear (this frame's UI)
+constexpr uint64_t kUiAgeFrames = 10;      // no clear for this many Presents: nothing new in it to copy
 
-int ShadowIndex(const void* game) {
-    for (int i = 0; i < g_targets.count; ++i)
-        if (g_targets.ids[i] == reinterpret_cast<uint64_t>(game)) return i;
-    return -1;
-}
+std::atomic<uint64_t> g_sceneBinds{0};  // binds of three targets or more with a depth: the game draws its scene
 
-bool IsOurs(const void* resource) {
-    for (const Shadow& s : g_shadows)
-        if (s.ours && s.ours.Get() == resource) return true;
-    return false;
-}
+// What the draws of the list this thread records go to: a candidate of g_judge (-1: none).
+struct Drawing {
+    const void* list = nullptr;
+    int slot = -1;
+};
+thread_local Drawing t_drawing;
 
-std::atomic<uint64_t> g_uiClears{0}, g_redirects{0}, g_uiBinds{0}, g_uiBindsDs{0}, g_copies{0}, g_skipped{0},
-    g_presents{0};
+std::atomic<uint64_t> g_uiClears{0}, g_redirects{0}, g_uiBinds{0}, g_copies{0}, g_skipped{0}, g_presents{0};
 
 void LogFailure(const char* what, HRESULT hr) {
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 8) Log("ui: %s failed (0x%08X)", what, static_cast<unsigned>(hr));
 }
 
-// Our texture for a newly learned UI target: the same size and format, a render target, in RENDER_TARGET.
-// Under the exclusive lock.
+// Our texture for the UI target: the same size and format, a render target, in RENDER_TARGET. Under the exclusive
+// lock.
 bool MakeShadow(Shadow& s, const View& v) {
     ComPtr<ID3D12Device> device;
     if (FAILED(v.resource->GetDevice(IID_PPV_ARGS(&device)))) return false;
@@ -138,11 +160,37 @@ bool MakeShadow(Shadow& s, const View& v) {
     rv.Format = static_cast<DXGI_FORMAT>(v.viewFormat);
     rv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
     device->CreateRenderTargetView(s.ours.Get(), &rv, s.rtv);  // through the hook: ours is never learned
-    s.game = v.resource;
     s.viewFormat = v.viewFormat;
     s.width = v.width;
     s.height = v.height;
     return true;
+}
+
+// Our texture, fit for the learned UI target `v` (being cleared now, so it is alive). Its RTV; ptr 0: none.
+D3D12_CPU_DESCRIPTOR_HANDLE EnsureShadow(const View& v) {
+    const uint64_t id = reinterpret_cast<uint64_t>(v.resource);
+    if (g_oursFor.load(std::memory_order_acquire) == id)
+        return {static_cast<SIZE_T>(g_oursRtv.load(std::memory_order_acquire))};
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+    AcquireSRWLockExclusive(&g_targetLock);
+    const bool fits = g_shadow.ours && g_shadow.width == v.width && g_shadow.height == v.height &&
+                      g_shadow.viewFormat == v.viewFormat;
+    if (!fits) {
+        g_oursFor.store(0, std::memory_order_release);
+        if (g_shadow.ours) g_graveyard->push_back(g_shadow.ours);  // a game list may still bind it
+        g_shadow = Shadow{};
+        if (MakeShadow(g_shadow, v)) {
+            Log("ui: our UI texture %p (%ux%u) stands in for it while the split runs",
+                static_cast<void*>(g_shadow.ours.Get()), v.width, v.height);
+        }
+    }
+    if (g_shadow.ours) {
+        rtv = g_shadow.rtv;
+        g_oursRtv.store(rtv.ptr, std::memory_order_release);
+        g_oursFor.store(id, std::memory_order_release);
+    }
+    ReleaseSRWLockExclusive(&g_targetLock);
+    return rtv;
 }
 
 // ---- The ring of UI images for the XR thread (FrameCopy.cpp's, for our texture) ------------------------
@@ -296,10 +344,105 @@ void Submit(const Shadow& sh, ID3D12CommandQueue* queue) {
     g_copies.fetch_add(1, std::memory_order_relaxed);
 }
 
+// ---- The safety net and the dump ------------------------------------------------------------------------
+
+constexpr uint64_t kLookEvery = 8;  // Presents between two looks at the back buffer (15 a second at 120)
+ui::SceneWatch g_watch;             // the Present thread's
+uint64_t g_lookSceneBinds = 0;
+
+void Watch(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, bool split, const float* camera) {
+    ui::Look seen;
+    while (uilook::TakeSample(&seen)) {
+        if (!g_watch.Feed(seen) || g_tripped.exchange(true)) continue;
+        Log("ui: *** THE SPLIT IS OFF FOR THIS SESSION: the game's scene stopped reaching the back buffer. ***");
+        Log("ui: the same picture for %.1f s (%d looks) while the game drew its scene and the camera turned %.1f deg and "
+            "moved %.2f: a scene target must have been taken for the UI's (%016llx). The game's image is left alone from "
+            "now on; the HUD stays in it. Send this log.",
+            static_cast<double>(g_watch.SameMs()) / 1000.0, g_watch.Looks(), static_cast<double>(g_watch.TurnDeg()),
+            static_cast<double>(g_watch.Moved()), static_cast<unsigned long long>(g_judge.Ui()));
+    }
+    if (!split || !backbuffer || !queue || g_presents.load(std::memory_order_relaxed) % kLookEvery) return;
+    ui::Look now;
+    now.ms = GetTickCount64();
+    now.split = true;
+    const uint64_t scene = g_sceneBinds.load(std::memory_order_relaxed);
+    now.scene = scene != g_lookSceneBinds;
+    g_lookSceneBinds = scene;
+    now.camera = camera != nullptr;
+    for (int i = 0; camera && i < 3; ++i) {
+        now.forward[i] = camera[8 + i];
+        now.pos[i] = camera[12 + i];
+    }
+    uilook::Sample(backbuffer, queue, now);
+}
+
+void DumpNow(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, bool split) {
+    ComPtr<ID3D12Resource> ours;
+    if (split) {
+        AcquireSRWLockShared(&g_targetLock);
+        ours = g_shadow.ours;
+        ReleaseSRWLockShared(&g_targetLock);
+    }
+    if (!ours) Log("ui: dump: the split is not running, so there is no HUD texture: the back buffer only");
+    uilook::Dump(backbuffer, ours.Get(), queue, g_configPath.substr(0, g_configPath.find_last_of(L"\\/") + 1));
+}
+
+std::string ReadConfigFile() {
+    std::string text;
+    if (FILE* f = _wfopen(g_configPath.c_str(), L"rb")) {
+        char buf[512];
+        const size_t n = fread(buf, 1, sizeof(buf), f);
+        text.assign(buf, n);
+        fclose(f);
+    }
+    return text;
+}
+
+// `dump`, live: each save of the file that has the word asks for one (the layout's words are the XR thread's, xr/
+// XrUi.cpp; the split's own need a restart).
+DWORD WINAPI FileThread(void*) {
+    WIN32_FILE_ATTRIBUTE_DATA d{};
+    FILETIME last{};
+    if (GetFileAttributesExW(g_configPath.c_str(), GetFileExInfoStandard, &d)) last = d.ftLastWriteTime;
+    for (;;) {
+        Sleep(500);
+        if (!GetFileAttributesExW(g_configPath.c_str(), GetFileExInfoStandard, &d)) continue;
+        if (CompareFileTime(&d.ftLastWriteTime, &last) == 0) continue;
+        last = d.ftLastWriteTime;
+        if (!ui::ParseConfig(ReadConfigFile(), true).dump) continue;
+        Log("ui: `dump` in %ls: the next frame's HUD texture and back buffer go to PNG files next to the game", ui::kVrUiFile);
+        g_dumpWanted.store(true, std::memory_order_release);
+    }
+}
+
 // ---- The log ----------------------------------------------------------------------------------------
 
 uint64_t g_statsAtMs = 0;
 Stats g_statsBefore;
+
+void LogEvents() {
+    ui::UiJudge::Event e;
+    while (g_judge.Take(&e)) {
+        const auto id = static_cast<unsigned long long>(e.id);
+        switch (e.kind) {
+            case ui::UiJudge::Event::kLearned:
+                Log("ui: the UI target is resource %016llx: %ux%u, cleared once a frame, drawn into with a depth-stencil, "
+                    "and nothing the scene's targets do, for %d frames",
+                    id, g_outW.load(), g_outH.load(), ui::UiJudge::kLearnFrames);
+                break;
+            case ui::UiJudge::Event::kLost:
+                Log("ui: resource %016llx is NOT taken for the UI target any more: %s; the HUD stays in the game's image "
+                    "until one is found", id, ui::FaultText(e.why).c_str());
+                break;
+            case ui::UiJudge::Event::kRefused:
+                Log("ui: resource %016llx (cleared as the UI target is) is the scene's: %s", id, ui::FaultText(e.why).c_str());
+                break;
+            case ui::UiJudge::Event::kTwo:
+                Log("ui: two targets look like the UI's: neither is taken");
+                break;
+        }
+    }
+}
 
 void LogRates() {
     const uint64_t now = GetTickCount64();
@@ -311,19 +454,34 @@ void LogRates() {
     if (!ring::Due(now, g_statsAtMs, 5000)) return;
     const Stats s = GetStats();
     const uint64_t ms = now - g_statsAtMs;
-    int learned = 0;
-    AcquireSRWLockShared(&g_targetLock);
-    learned = g_targets.count;
-    ReleaseSRWLockShared(&g_targetLock);
-    Log("ui: per second: %.1f presents, %.1f UI clears, %.1f binds of the UI target (%.1f with a depth-stencil), "
-        "%.1f redirected to ours, %.1f UI images copied, %.1f skipped; %d UI target(s) learned; %s",
+    const char* state = g_config.mode != ui::Mode::On ? "watching only"
+                        : g_tripped.load()            ? "OFF for the session (the scene had stopped)"
+                        : g_splitting.load()          ? "splitting (the eyes get no UI)"
+                        : g_judge.Ui()                ? "waiting for the headset's session"
+                                                      : "no UI target known";
+    Log("ui: per second: %.1f presents, %.1f clears of the UI target, %.1f binds of it, %.1f redirected to ours, %.1f UI "
+        "images copied, %.1f skipped; %s",
         ring::PerSecond(s.presents - g_statsBefore.presents, ms), ring::PerSecond(s.uiClears - g_statsBefore.uiClears, ms),
-        ring::PerSecond(s.uiBinds - g_statsBefore.uiBinds, ms), ring::PerSecond(s.uiBindsDs - g_statsBefore.uiBindsDs, ms),
-        ring::PerSecond(s.redirects - g_statsBefore.redirects, ms), ring::PerSecond(s.copies - g_statsBefore.copies, ms),
-        ring::PerSecond(s.skipped - g_statsBefore.skipped, ms), learned,
-        g_splitting.load() ? "splitting (the eyes get no UI)" : (g_config.mode == ui::Mode::On ? "waiting for the headset's session" : "watching only"));
+        ring::PerSecond(s.uiBinds - g_statsBefore.uiBinds, ms), ring::PerSecond(s.redirects - g_statsBefore.redirects, ms),
+        ring::PerSecond(s.copies - g_statsBefore.copies, ms), ring::PerSecond(s.skipped - g_statsBefore.skipped, ms), state);
     g_statsBefore = s;
     g_statsAtMs = now;
+    // Every target that gets the UI's clear, and what it did in a frame: the evidence itself.
+    ui::UiJudge::Count counts[ui::UiJudge::kMost];
+    uint64_t frames = 0;
+    const int n = g_judge.Counts(counts, ui::UiJudge::kMost, &frames);
+    if (!frames) return;
+    const double f = static_cast<double>(frames);
+    for (int i = 0; i < n; ++i) {
+        const ui::UiJudge::Count& c = counts[i];
+        if (!c.clears && !c.binds && !c.many) continue;  // not used now
+        const std::string why = c.ui ? std::string() : c.against ? ui::FaultText(c.against) : std::string("not yet sure");
+        Log("ui: target %016llx %s%s%s: a frame: %.2f clears, %.1f binds (%.2f with no depth, %.2f with other targets), "
+            "%.1f draws; %u recording thread(s); clean for %d of %d frames",
+            static_cast<unsigned long long>(c.id), c.ui ? "IS THE UI" : "is not taken (", why.c_str(), c.ui ? "" : ")",
+            static_cast<double>(c.clears) / f, static_cast<double>(c.binds + c.many) / f, static_cast<double>(c.noDepth) / f,
+            static_cast<double>(c.many) / f, static_cast<double>(c.draws) / f, c.threads, c.clean, c.need);
+    }
 }
 
 }  // namespace
@@ -332,21 +490,14 @@ void Configure(const std::wstring& exeDir) {
     const std::wstring path = exeDir + ui::kVrUiFile;
     g_configPath = path;
     const bool there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-    std::string text;
-    if (there) {
-        if (FILE* f = _wfopen(path.c_str(), L"rb")) {
-            char buf[512];
-            const size_t n = fread(buf, 1, sizeof(buf), f);
-            text.assign(buf, n);
-            fclose(f);
-        }
-    }
-    g_config = ui::ParseConfig(text, there);
+    g_config = ui::ParseConfig(there ? ReadConfigFile() : std::string(), there);
     g_enabled.store(g_config.mode != ui::Mode::Off, std::memory_order_release);
     if (!there) return;
     Log("ui: %ls is next to the game: the VR UI is %s (alpha read as %s%s%s)", ui::kVrUiFile,
         ui::ModeName(g_config.mode), g_config.alpha == ui::AlphaMode::Transmittance ? "transmittance" : "coverage",
         g_config.widthDeg > 0.0f ? ", a size asked" : "", g_config.distanceM > 0.0f ? ", a distance asked" : "");
+    if (!Enabled()) return;
+    if (HANDLE t = CreateThread(nullptr, 0, FileThread, nullptr, 0, nullptr)) CloseHandle(t);
 }
 
 const ui::Config& Settings() { return g_config; }
@@ -356,11 +507,20 @@ void SetWanted(bool on) {
     if (on) g_wantedAtMs.store(GetTickCount64(), std::memory_order_relaxed);
     g_wanted.store(on, std::memory_order_release);
 }
+bool Splitting() {
+    const uint64_t id = g_judge.Ui();
+    return id && g_splitting.load(std::memory_order_acquire) && g_oursFor.load(std::memory_order_acquire) == id;
+}
 
 void OnCreateRtv(ID3D12Resource* resource, const D3D12_RENDER_TARGET_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE h) {
     if (!Enabled() || !h.ptr) return;
     View v;
     if (resource) {
+        if (!g_rtvStep.load(std::memory_order_relaxed)) {
+            ComPtr<ID3D12Device> device;
+            if (SUCCEEDED(resource->GetDevice(IID_PPV_ARGS(&device))))
+                g_rtvStep.store(device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV));
+        }
         const D3D12_RESOURCE_DESC rd = resource->GetDesc();
         UINT mip = 0;
         if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D) mip = desc->Texture2D.MipSlice;
@@ -380,8 +540,26 @@ void OnCreateRtv(ID3D12Resource* resource, const D3D12_RENDER_TARGET_VIEW_DESC* 
     ReleaseSRWLockExclusive(&g_viewLock);
 }
 
+void OnCopyRtvs(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src, UINT increment) {
+    if (!Enabled() || !increment) return;
+    AcquireSRWLockExclusive(&g_viewLock);
+    auto& m = Views();
+    for (UINT i = 0; i < n; ++i) {
+        const uint64_t at = static_cast<uint64_t>(i) * increment;
+        const auto it = m.find(src.ptr + at);
+        if (it != m.end()) {
+            const View v = it->second;
+            m[dst.ptr + at] = v;
+        } else {
+            m.erase(dst.ptr + at);
+        }
+    }
+    ReleaseSRWLockExclusive(&g_viewLock);
+}
+
 void OnClearRtv(ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE h, const FLOAT color[4], UINT rects) {
-    if (!Enabled() || !color) return;
+    if (!Enabled() || !color || rects || !h.ptr) return;
+    if (h.ptr == g_oursRtv.load(std::memory_order_acquire)) return;  // our own clear, passing through the hook
     View v;
     if (!FindView(h.ptr, &v)) return;
     nsprobe::Target t;
@@ -390,111 +568,72 @@ void OnClearRtv(ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE h, 
     t.width = v.width;
     t.height = v.height;
     t.id = reinterpret_cast<uint64_t>(v.resource);
-    if (!ui::IsUiClear(t, color, rects, g_outW.load(std::memory_order_relaxed), g_outH.load(std::memory_order_relaxed)))
-        return;
-    const bool wantShadow = g_config.mode == ui::Mode::On;
-    auto fits = [&v](const Shadow& s) { return s.ours && s.width == v.width && s.height == v.height; };
-    int index = -1;
-    D3D12_CPU_DESCRIPTOR_HANDLE ours{};
-    bool settled = false;  // learned, and its texture as it should be
-    AcquireSRWLockShared(&g_targetLock);
-    const bool ourOwn = IsOurs(v.resource);
-    if (!ourOwn) {
-        index = ShadowIndex(v.resource);
-        if (index >= 0) {
-            const Shadow& sh = g_shadows[index];
-            settled = wantShadow ? fits(sh) : !sh.ours;
-            if (fits(sh)) ours = sh.rtv;
-        }
-    }
-    ReleaseSRWLockShared(&g_targetLock);
-    if (ourOwn) return;  // our own clear, passing through the hook
+    const bool uiClear =
+        ui::IsUiClear(t, color, rects, g_outW.load(std::memory_order_relaxed), g_outH.load(std::memory_order_relaxed));
+    if (!g_judge.Clear(t.id, uiClear)) return;  // not the learned UI target
     g_uiClears.fetch_add(1, std::memory_order_relaxed);
-    if (!settled) {
-        AcquireSRWLockExclusive(&g_targetLock);
-        index = ShadowIndex(v.resource);
-        if (index < 0) {
-            const int slot = g_targets.count < ui::UiTargets::kMost ? g_targets.count : g_targets.next;
-            if (g_shadows[slot].ours) g_graveyard->push_back(g_shadows[slot].ours);  // a game list may still bind it
-            g_shadows[slot] = Shadow{};
-            g_targets.Learn(reinterpret_cast<uint64_t>(v.resource));
-            index = ShadowIndex(v.resource);
-            Log("ui: the UI target is resource %p: format %d (view %d) %ux%u, cleared to 0,0,0,1 (%d learned)",
-                static_cast<void*>(v.resource), v.resourceFormat, v.viewFormat, v.width, v.height, g_targets.count);
-        } else if (g_shadows[index].ours && !fits(g_shadows[index])) {
-            g_graveyard->push_back(g_shadows[index].ours);  // the game's target changed size
-            g_shadows[index] = Shadow{};
-        }
-        if (index >= 0 && wantShadow && !g_shadows[index].ours && MakeShadow(g_shadows[index], v)) {
-            Log("ui: our UI texture %p (%ux%u) stands in for it while the split runs",
-                static_cast<void*>(g_shadows[index].ours.Get()), v.width, v.height);
-        }
-        if (index >= 0 && fits(g_shadows[index])) ours = g_shadows[index].rtv;
-        ReleaseSRWLockExclusive(&g_targetLock);
-    }
-    if (index < 0 || !ours.ptr) return;
-    g_lastCleared.store(index, std::memory_order_release);
-    if (g_splitting.load(std::memory_order_acquire) && list) {
-        // Ours gets the same clear (through the list: a native-stereo mirror records it too).
-        list->ClearRenderTargetView(ours, color, 0, nullptr);
-    }
+    if (g_config.mode != ui::Mode::On || g_tripped.load(std::memory_order_relaxed)) return;
+    const D3D12_CPU_DESCRIPTOR_HANDLE ours = EnsureShadow(v);
+    if (!ours.ptr || !list || !g_splitting.load(std::memory_order_acquire)) return;
+    // Ours gets the same clear (through the list: a native-stereo mirror records it too).
+    g_oursClearedAt.store(g_presents.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    list->ClearRenderTargetView(ours, color, 0, nullptr);
 }
 
-bool RedirectTargets(UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* handles, const D3D12_CPU_DESCRIPTOR_HANDLE* dsv,
-                     D3D12_CPU_DESCRIPTOR_HANDLE* out) {
-    if (!Enabled() || n != 1 || !handles || !handles[0].ptr) return false;
-    View v;
-    if (!FindView(handles[0].ptr, &v)) return false;
-    bool redirect = false;
-    AcquireSRWLockShared(&g_targetLock);
-    if (ui::RedirectBind(n, reinterpret_cast<uint64_t>(v.resource), g_targets)) {
-        g_uiBinds.fetch_add(1, std::memory_order_relaxed);
-        if (dsv) g_uiBindsDs.fetch_add(1, std::memory_order_relaxed);
-        const int i = ShadowIndex(v.resource);
-        if (i >= 0 && g_shadows[i].ours && g_splitting.load(std::memory_order_acquire) && out) {
-            *out = g_shadows[i].rtv;
-            redirect = true;
-        }
-    }
-    ReleaseSRWLockShared(&g_targetLock);
-    if (redirect) g_redirects.fetch_add(1, std::memory_order_relaxed);
-    return redirect;
+bool RedirectTargets(const void* list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* handles, bool range,
+                     const D3D12_CPU_DESCRIPTOR_HANDLE* dsv, D3D12_CPU_DESCRIPTOR_HANDLE* out) {
+    if (!Enabled()) return false;
+    t_drawing = Drawing{list, -1};
+    if (!n || n > kMaxTargets || !handles || !handles[0].ptr) return false;
+    const bool depth = dsv && dsv->ptr;
+    if (n >= 3 && depth) g_sceneBinds.fetch_add(1, std::memory_order_relaxed);
+    uint64_t ids[kMaxTargets] = {};
+    ResourcesOf(n, handles, range, ids);
+    // The evidence and the answer: never true for several targets or without a depth-stencil (ui/UiJudge.h).
+    if (!g_judge.Bind(ids, n, depth, GetCurrentThreadId(), &t_drawing.slot)) return false;
+    g_uiBinds.fetch_add(1, std::memory_order_relaxed);
+    if (!out || !g_splitting.load(std::memory_order_acquire) || g_oursFor.load(std::memory_order_acquire) != ids[0]) return false;
+    out->ptr = static_cast<SIZE_T>(g_oursRtv.load(std::memory_order_acquire));
+    g_redirects.fetch_add(1, std::memory_order_relaxed);
+    return out->ptr != 0;
 }
 
-bool IsUiResource(const void* resource) {
-    AcquireSRWLockShared(&g_targetLock);
-    const bool has = g_targets.Has(reinterpret_cast<uint64_t>(resource));
-    ReleaseSRWLockShared(&g_targetLock);
-    return has;
+void OnDraw(const void* list) {
+    if (t_drawing.slot >= 0 && t_drawing.list == list) g_judge.Draw(t_drawing.slot);
 }
 
-void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
+void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const float* cameraWorld) {
     if (!Enabled()) return;
-    g_presents.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t present = g_presents.fetch_add(1, std::memory_order_relaxed) + 1;
     if (backbuffer) {
         const D3D12_RESOURCE_DESC d = backbuffer->GetDesc();
         const uint32_t w = g_outW.exchange(static_cast<uint32_t>(d.Width));
         const uint32_t h = g_outH.exchange(d.Height);
         if (w != d.Width || h != d.Height) {
+            g_judge.Reset();
             Log("ui: the game's output is %llux%u: the UI target is looked for at that size",
                 static_cast<unsigned long long>(d.Width), d.Height);
         }
     }
+    g_judge.EndFrame();
+    LogEvents();
     // The split starts and stops between frames.
-    const bool split = g_config.mode == ui::Mode::On && g_wanted.load(std::memory_order_acquire) &&
+    const bool split = g_config.mode == ui::Mode::On && !g_tripped.load(std::memory_order_acquire) && g_judge.Ui() &&
+                       g_wanted.load(std::memory_order_acquire) &&
                        GetTickCount64() - g_wantedAtMs.load(std::memory_order_relaxed) < kWantedLapseMs;
     if (g_splitting.exchange(split) != split) {
         Log("ui: the split is %s", split ? "ON: the UI is drawn into our texture, the eyes get the scene alone"
                                          : "off: the game's UI is in its own image again");
     }
-    if (split && queue) {
-        const int i = g_lastCleared.load(std::memory_order_acquire);
+    if (split && queue && present - g_oursClearedAt.load(std::memory_order_acquire) + 1 <= kUiAgeFrames) {
         Shadow copy;
         AcquireSRWLockShared(&g_targetLock);
-        if (i >= 0 && i < g_targets.count) copy = g_shadows[i];
+        copy = g_shadow;
         ReleaseSRWLockShared(&g_targetLock);
         if (copy.ours) Submit(copy, queue);
     }
+    if (backbuffer && queue && g_dumpWanted.exchange(false, std::memory_order_acq_rel)) DumpNow(backbuffer, queue, split);
+    Watch(backbuffer, queue, split, cameraWorld);
     LogRates();
 }
 
@@ -507,16 +646,17 @@ bool Drain(unsigned ms) {
         fence = r.fence;
         value = r.lastValue;
     }
-    // The UI target is learned again at the new size (the old textures go to the graveyard when replaced).
+    // The UI target is learned again at the new size (the old texture goes to the graveyard when replaced).
     g_outW.store(0);
     g_outH.store(0);
-    if (!fence || fence->GetCompletedValue() >= value) return true;
+    const bool looks = uilook::Drain(ms);
+    if (!fence || fence->GetCompletedValue() >= value) return looks;
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!event) return false;
     fence->SetEventOnCompletion(value, event);
     WaitForSingleObject(event, ms);
     CloseHandle(event);
-    return fence->GetCompletedValue() >= value;
+    return looks && fence->GetCompletedValue() >= value;
 }
 
 bool TakeNewest(uint64_t shown, Image* out) {
@@ -550,7 +690,6 @@ Stats GetStats() {
     s.uiClears = g_uiClears.load(std::memory_order_relaxed);
     s.redirects = g_redirects.load(std::memory_order_relaxed);
     s.uiBinds = g_uiBinds.load(std::memory_order_relaxed);
-    s.uiBindsDs = g_uiBindsDs.load(std::memory_order_relaxed);
     s.copies = g_copies.load(std::memory_order_relaxed);
     s.skipped = g_skipped.load(std::memory_order_relaxed);
     s.presents = g_presents.load(std::memory_order_relaxed);
