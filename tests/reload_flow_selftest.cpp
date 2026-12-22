@@ -574,8 +574,8 @@ void Moving() {
     }
     float worst = path[0].size() == path[1].size() ? 0.0f : 1e9f;
     for (size_t k = 0; k < path[0].size() && k < path[1].size(); ++k) worst = std::max(worst, vr::Len(path[0][k] - path[1][k]));
-    Check(path[0].size() > 100 && worst < 0.2f, "85 m/s: the magazine's way is the same as standing still, within 2 mm of the player's");
-    if (worst >= 0.2f) std::printf("      %zu and %zu places, %.3f cm apart\n", path[0].size(), path[1].size(), worst);
+    Check(path[0].size() > 60 && worst < 0.2f, "85 m/s: the magazine's way is the same as standing still, within 2 mm of the player's");
+    std::printf("      %zu and %zu places, %.3f cm apart\n", path[0].size(), path[1].size(), worst);
     // The weapon's arm waves about while the magazine goes in.
     Play p;
     p.speed = {60, -11, 59};

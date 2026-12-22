@@ -432,14 +432,16 @@ void Frames() {
     e.event = Event::Dropped;
     e.magazine.ok = true;
     e.magazine.pos = {0, 9, 0};
-    s.Happened(e, ammo, 2.1);
+    s.Happened(e, ammo, 2.0999);  // a moment before its frame was solved, as in the game
     s.Step(BodyAt(210, {10, 0, 0}), c);
     s.Step(BodyAt(212, {10, 0, 0}), c);
     n = s.Items(212, c, cam, 0, it, kMostItems, &seen);
     Check(n == 2 && it[0].shape == Shape::Drum && s.Fell() == 2 && Near(it[0].solid, 1), "the old one falls out, the dropped one from the hand");
     const float y212 = it[1].at.pos.y;
     n = s.Items(210, c, cam, 0, it, kMostItems, &seen);
-    Check(n == 2 && it[1].at.pos.y >= y212 && Near(it[1].at.pos, {0, 9, 0}, 0.02f), "an earlier image shows it higher: no steps, no jumps");
+    // `pos` is its mouth, which swings about its middle as it tumbles: near where it was let go, either way.
+    Check(n == 2 && Near(it[1].at.pos, {0, 9, 0}, 0.005f) && std::fabs(y212 - 9) > 0.001f && std::fabs(y212 - 9) < 0.08f,
+          "an earlier image shows it where it was then: no steps, no jumps");
     s.Step(BodyAt(430, {10, 0, 0}), c);
     Check(s.Items(430, c, cam, 0, it, kMostItems, &seen) == 0, "... and they are gone after two seconds");
     PictureConfig noold;

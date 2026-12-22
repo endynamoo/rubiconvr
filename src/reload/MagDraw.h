@@ -97,7 +97,7 @@ private:
     uint32_t width_ = 0, height_ = 0;
     ComPtr<ID3D12Device> device_;
     ComPtr<ID3D12RootSignature> root_;
-    ComPtr<ID3D12PipelineState> pso_;
+    ComPtr<ID3D12PipelineState> pso_, depthOnly_;
     ComPtr<ID3D12Resource> depth_, constants_, vertices_;
     ComPtr<ID3D12DescriptorHeap> rtvs_, dsv_, srvs_;
     ComPtr<ID3D12QueryHeap> times_;

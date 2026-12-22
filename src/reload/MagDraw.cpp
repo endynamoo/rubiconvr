@@ -204,6 +204,7 @@ void Painter::Release() {
     constants_.Reset();
     depth_.Reset();
     pso_.Reset();
+    depthOnly_.Reset();
     root_.Reset();
     device_.Reset();
     constantsMapped_ = nullptr;
@@ -281,7 +282,7 @@ bool Painter::MakeAll(ID3D12Device* device, const char** what) {
     pd.RasterizerState.DepthClipEnable = TRUE;
     pd.DepthStencilState.DepthEnable = TRUE;
     pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-    pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER;
+    pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
     pd.InputLayout = {layout, static_cast<UINT>(std::size(layout))};
     pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     pd.NumRenderTargets = 1;
@@ -289,6 +290,11 @@ bool Painter::MakeAll(ID3D12Device* device, const char** what) {
     pd.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     pd.SampleDesc.Count = 1;
     if (!ok("the pipeline", device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(pso_.GetAddressOf())))) return false;
+    // Only its depth: a magazine seen through is drawn twice, or its pieces would show through each other.
+    pd.PS = {};
+    blend.BlendEnable = FALSE;
+    blend.RenderTargetWriteMask = 0;
+    if (!ok("the depth pipeline", device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(depthOnly_.GetAddressOf())))) return false;
 
     // Our own depth, for the magazine's pieces among themselves.
     D3D12_HEAP_PROPERTIES hp{};
@@ -491,6 +497,11 @@ void Painter::Record(Slot& s, int index, const EyeImage& to, const DrawItem* ite
         const UINT64 at = base + static_cast<UINT64>(i) * kConstantBytes;
         std::memcpy(constantsMapped_ + at, &k, sizeof(k));
         list->SetGraphicsRootConstantBufferView(0, constants_->GetGPUVirtualAddress() + at);
+        if (it.shines <= 0 && (it.solid < 1 || to.hidden > 0)) {
+            list->SetPipelineState(depthOnly_.Get());
+            list->DrawInstanced(count_[shape], 1, first_[shape], 0);
+            list->SetPipelineState(pso_.Get());
+        }
         list->DrawInstanced(count_[shape], 1, first_[shape], 0);
     }
 

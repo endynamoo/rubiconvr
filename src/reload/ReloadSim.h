@@ -20,7 +20,7 @@ public:
         a_.weapon = weapon;
         a_.inMagazine = a_.magazineSize = c.simRounds;
         a_.reserve = c.simReserve;
-        part_ = 0;
+        part_ = 1;
     }
     void Step(bool trigger, float dt, const Config& c) {
         if (!trigger || a_.inMagazine <= 0) {
@@ -37,6 +37,7 @@ public:
         const int all = a_.inMagazine + a_.reserve;
         a_.inMagazine = std::min(all, a_.magazineSize);
         a_.reserve = all - a_.inMagazine;
+        part_ = 1;
     }
     const Ammo& Now() const { return a_; }
 
