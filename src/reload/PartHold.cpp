@@ -254,7 +254,7 @@ bool LookAt(int arm, bool play, uint64_t player, uint64_t skeletonVt, const Part
 
     ArmParts::In in;
     in.now = now;
-    in.target = TargetOf(s.gun, skeletonVt);
+    in.target = TargetOf(s.gun, skeletonVt, &watch::StillThere);
     in.rig = s.gun.rig;
     in.player = player;
     in.may = play && s.gun.ok;

@@ -508,14 +508,20 @@ struct Target {
     uint64_t player = 0, poser = 0, poserVt = 0, pose = 0, skeleton = 0, skeletonVt = 0, local = 0, model = 0;
     int bones = 0;
     uint32_t weapon = 0, generation = 0;
+    // The watch's own check, the whole way from the player to these bones (watch::StillThere). A weapon that was taken off
+    // may be freed and still look whole: only that way says whose it is.
+    bool (*whole)(const watch::Watched& w) = nullptr;
+    watch::Watched seen;
     bool SamePlace(const Target& o) const {
         return pose == o.pose && skeleton == o.skeleton && local == o.local && model == o.model && bones == o.bones && poser == o.poser &&
                weapon == o.weapon;
     }
 };
-inline Target TargetOf(const watch::Watched& w, uint64_t skeletonVt) {
+inline Target TargetOf(const watch::Watched& w, uint64_t skeletonVt, bool (*whole)(const watch::Watched&)) {
     Target t;
     if (!w.ok) return t;
+    t.whole = whole;
+    t.seen = w;
     t.player = w.player;
     t.poser = w.poser;
     t.poserVt = w.poserVt;
@@ -548,6 +554,8 @@ inline bool StillThere(Memory& m, const Target& t, const char** why) {
     if (t.local &&
         (!m.Read(static_cast<uintptr_t>(t.pose + watch::kPoseLocal), &local) || local.data != t.local || local.size != t.bones))
         return false;
+    *why = "the player no longer has this weapon";
+    if (t.whole && !t.whole(t.seen)) return false;
     *why = "";
     return true;
 }
@@ -582,7 +590,7 @@ public:
     bool Step(Memory& m, const In& in) {
         why = "";
         if (!in.target.SamePlace(target_)) {
-            // Another weapon, or another AC: the old one's bones, if it is still there, are its own again.
+            // Another weapon, or another AC: the old one's bones are its own again, if it is still the player's.
             if (keep_.Live() && in.player && in.player == target_.player) Release(m);
             Take(in);
         }

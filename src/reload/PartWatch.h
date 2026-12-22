@@ -71,4 +71,7 @@ void Start(const Others& others);
 // Any thread. False: not found, or not looked at in the last quarter second. Asking starts the watch.
 bool Latest(Arm arm, Watched* out);
 
+// Any thread, right before a write: the whole way from the player to these very bones once more, about twenty guarded reads.
+bool StillThere(const Watched& w);
+
 }  // namespace rv::reload::watch

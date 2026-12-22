@@ -258,6 +258,7 @@ struct Game {
     ArmParts arm;
     std::vector<Qs> local = HomeLocal();  // what its animation has
     double t = 100;
+    static inline uint32_t s_worn = 0;  // the weapon that hangs off the player
 
     Game() {
         space.Add(kHeap, 0x10000, true, true, false);
@@ -272,7 +273,21 @@ struct Game {
         space.Put(kSkeleton, kSkeletonVt);
         space.Put(kPoseAt + watch::kPoseLocal, body::HkArray{kLocalAt, kBones, kBones});
         space.Put(kPoseAt + watch::kPoseModel, body::HkArray{kModelAt, kBones, kBones});
-        in.target = {kPlayer, kPoser, kPoserVt, kPoseAt, kSkeleton, kSkeletonVt, kLocalAt, kModelAt, kBones, 10020100, 1};
+        watch::Watched w;
+        w.ok = true;
+        w.weapon = 10020100;
+        w.player = kPlayer;
+        w.poser = kPoser;
+        w.poserVt = kPoserVt;
+        w.pose = kPoseAt;
+        w.skeleton = kSkeleton;
+        w.local = kLocalAt;
+        w.posed = kModelAt;
+        w.bones = kBones;
+        w.generation = 1;
+        w.rig = &rig;
+        s_worn = w.weapon;
+        in.target = TargetOf(w, kSkeletonVt, [](const watch::Watched& x) { return x.weapon == s_worn; });
         in.rig = &rig;
         in.plan = &plan;
         in.may = true;
@@ -472,10 +487,19 @@ void TestLetGo() {
     {
         Game g;
         const bool was = held(g);
-        g.in.target.weapon = 77;  // the same model object, another weapon
+        g.in.target.weapon = g.in.target.seen.weapon = 77;  // another is on its way in, the old one still the player's
         g.in.want = {};
         g.Step();
         Check(was && !g.arm.Live() && g.IsHome(), "let go: another weapon in the arm: the old one's bones are its own again");
+    }
+    {
+        Game g;
+        const bool was = held(g);
+        g.in.target.weapon = g.in.target.seen.weapon = Game::s_worn = 77;  // the old one is off: it may be freed, and look whole
+        g.in.want = {};
+        const std::vector<uint8_t> before = g.space.regions[0].bytes;
+        for (int i = 0; i < 50; ++i) g.Step();
+        Check(was && !g.arm.Live() && before == g.space.regions[0].bytes, "let go: the old weapon off the player: not one byte is written into it");
     }
     {
         Game g;
