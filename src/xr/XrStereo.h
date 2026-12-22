@@ -62,6 +62,11 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
 // frame renders. The VR UI splits the HUD off only while it is live (ui/UiPass.h SplitWanted).
 bool Active();
 bool Live();
+// The XR thread, after Frame: whether this headset frame put a new pair in the swapchains, and how many headset
+// frames ago the pose that pair was drawn with was published (-1: not known). For the frame pacing's line and
+// its pose time (render/FramePace.h).
+bool NewPairThisFrame();
+int64_t NewPairPoseAge();
 // Before the session goes: waits for the XR queue, destroys the swapchains, releases the source.
 void End();
 // The player recentred (XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING): the test wall goes in front again.

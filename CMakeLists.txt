@@ -259,6 +259,12 @@ rv_selftest(cam_config_selftest)
 rv_selftest(cam_timing_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
+# --- Frame pacing: one game frame for each headset frame, in phase with it (rubiconvr_pace.txt;
+# src/pace/PaceMath.h the rule, src/render/FramePace.cpp the hold in our Present hook) ---
+target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
+rv_selftest(pace_selftest)
+# --- end Frame pacing -------------------------------------------------------------------------
+
 # --- Eye render -------------------------------------------------------------------------------
 # M2 step P3, the first real stereo image (docs/NATIVE-STEREO-RESEARCH.md section 7): armed only by
 # rubiconvr_stereo.txt next to the game. Alternate-eye rendering through the camera write; each
