@@ -231,6 +231,13 @@ acEyes::Anchor g_ac;
 bool g_acUsedBody = false;
 std::atomic<int> g_acState{0};
 std::atomic<const char*> g_acWhy{""};
+// A missed read is held, not dropped (run31, 2026-12-22, the owner: "still a little bit of flicker"): the
+// anchor's sequence lock gives up when its writer is preempted mid-write, and the newest read can pass
+// 100 ms when that thread starves; each such frame used to hand the camera back to the game's chase camera
+// for a frame. The last good anchor holds for up to kAcHoldMs; only a longer loss lets the game's camera in.
+constexpr uint64_t kAcHoldMs = 250;
+uint64_t g_acLastGood = 0;
+std::atomic<uint64_t> g_acHeld{0}, g_acLost{0};  // per second: frames held, losses past the hold
 
 void UpdateAcEyes(const Settings& s) {
     if (!s.head || !s.headCfg.anchorAc) {
@@ -239,11 +246,20 @@ void UpdateAcEyes(const Settings& s) {
         return;
     }
     const char* why = "";
-    g_haveAc = acEyes::Latest(&g_ac, s.headCfg.bone.c_str(), &why);
-    if (!g_haveAc) {
-        g_acState.store(2, std::memory_order_relaxed);
-        g_acWhy.store(why, std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    if (acEyes::Latest(&g_ac, s.headCfg.bone.c_str(), &why)) {  // writes g_ac only when it succeeds
+        g_haveAc = true;
+        g_acLastGood = now;
+        return;
     }
+    if (g_haveAc && now - g_acLastGood <= kAcHoldMs) {
+        g_acHeld.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (g_haveAc) g_acLost.fetch_add(1, std::memory_order_relaxed);
+    g_haveAc = false;
+    g_acState.store(2, std::memory_order_relaxed);
+    g_acWhy.store(why, std::memory_order_relaxed);
 }
 
 // Whether the head camera may take this camera: always without `anchor ac`; with it, only with an
@@ -1180,12 +1196,15 @@ void LogSecond(double seconds, double cpuPercent, uint64_t polls) {
     if (acOn && haveAc && cam >= 0) {
         const CamPose o = FromMatrix(st.written), g = FromMatrix(st.base);
         Log("cam: AC eyes: '%s' (%s pose) at (%.2f,%.2f,%.2f), the AC at (%.2f,%.2f,%.2f); ours %.2f m from the bone, %.2f m "
-            "from the game camera; facing %s%s; near game %.3f ours %s%.3f; the game's FOV %.5f",
+            "from the game camera; facing %s%s; near game %.3f ours %s%.3f; the game's FOV %.5f; missed reads held %llu, "
+            "lost %llu",
             ac.boneName, ac.fromPose ? "moving" : "rest", ac.bone.x, ac.bone.y, ac.bone.z, ac.acPos.x, ac.acPos.y, ac.acPos.z,
             Len(o.pos - ac.bone), Len(o.pos - g.pos),
             acBody ? "the body" : "the camera", ac.hasBodyFwd ? "" : " (the body's yaw not known)",
             st.nearBaseOk ? st.nearBase.v[0] : -1.0f, st.nearWrittenOk ? "" : "the game's ",
-            st.nearWrittenOk ? st.nearWritten.v[0] : (st.nearBaseOk ? st.nearBase.v[0] : -1.0f), acFov);
+            st.nearWrittenOk ? st.nearWritten.v[0] : (st.nearBaseOk ? st.nearBase.v[0] : -1.0f), acFov,
+            static_cast<unsigned long long>(g_acHeld.exchange(0, std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_acLost.exchange(0, std::memory_order_relaxed)));
     }
     // --- end AC eyes ---
     if (haveHead) {
