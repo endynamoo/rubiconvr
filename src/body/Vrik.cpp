@@ -513,6 +513,9 @@ void SolveFrame(uint64_t frame) {
     g_answer.layout = g_layoutGen;
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
     g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
+    g_answer.placed = !g_cfg.test && g_aimFrame.place;
+    g_answer.acPos = g_aimFrame.pos;
+    g_answer.acTurn = g_aimFrame.rot;
     g_published.Write(g_answer);
     if (!g_cfg.test) PublishRays(frame, g_answer.tickMs);
 }

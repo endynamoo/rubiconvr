@@ -46,8 +46,9 @@ void OnPresent();
 // Native stereo (render/NsReplay.cpp): a GPU virtual address in a CPU-visible buffer the game made -> the
 // probe's own mapping of it (readable and writable) and the bytes left in that buffer. False: not one.
 bool UploadCpu(uint64_t va, uint8_t** cpu, size_t* avail);
-// A render-target or depth descriptor's resource size (the probe's view map). False: not known.
-bool TargetSize(uint64_t handle, uint32_t* width, uint32_t* height);
+// A render-target or depth descriptor's resource size (the probe's view map), and which resource (its address). False:
+// not known.
+bool TargetSize(uint64_t handle, uint32_t* width, uint32_t* height, uint64_t* resource = nullptr);
 // Every CPU-visible buffer the game made: (GPU virtual address, size), up to `max`.
 size_t UploadList(uint64_t* vas, uint64_t* sizes, size_t max);
 
