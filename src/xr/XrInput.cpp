@@ -42,6 +42,7 @@ bool g_wasFocused = false;
 uint16_t g_previousButtons = 0;
 padmap::PlayButtons g_playButtons;
 uint64_t g_profileCheckAt = 0;
+std::atomic<buttonart::Family> g_family{buttonart::Family::Touch};  // CurrentFamily
 int g_changesLogged = 0;
 padmap::XPad g_lastLogged;
 
@@ -214,8 +215,12 @@ void CheckProfiles(XrSession session) {
         if (XR_FAILED(xrGetCurrentInteractionProfile(session, g_hands[hand], &state))) continue;
         if (state.interactionProfile != g_profiles[hand]) {
             g_profiles[hand] = state.interactionProfile;
-            Log("xr input: the %s hand is bound as %s", hand == 0 ? "left" : "right",
-                PathText(state.interactionProfile).c_str());
+            const std::string name = PathText(state.interactionProfile);
+            Log("xr input: the %s hand is bound as %s", hand == 0 ? "left" : "right", name.c_str());
+            // No profile: that controller sleeps or was put down, and its pictures stay.
+            if (state.interactionProfile == XR_NULL_PATH) continue;
+            const buttonart::Family family = buttonart::FamilyOf(name.c_str());
+            if (g_family.exchange(family, std::memory_order_relaxed) != family) Log("xr input: the buttons are drawn as %s", buttonart::FamilyName(family));
         }
     }
 }
@@ -548,5 +553,7 @@ void Destroy() {
 }
 
 bool NewestPad(padsnapshot::Published& out) { return g_pad.Read(out); }
+
+buttonart::Family CurrentFamily() { return g_family.load(std::memory_order_relaxed); }
 
 }  // namespace rv::xrinput
