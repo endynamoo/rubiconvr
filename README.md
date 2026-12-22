@@ -56,6 +56,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Energy blade, the picture (untested in the headset):** a white-hot beam with a coloured glow out of the AC's
+  weapon, a trail when you swing it and a flash when it comes on, in both eyes, each with the blade of its own frame.
+  `colour`, `core`, `glow`, `width`, `trail` and more in `rubiconvr_blade.txt`; `test` shows one without a weapon
+  ([docs/BLADE.md](docs/BLADE.md)) (#?).
 - 🧪 **Manual reloads: the hands (untested in the headset):** a thumb on the thumbrest at either hip takes a magazine, even
   while that hand holds and fires a gun; near the other arm's weapon a magnet turns it onto the magazine well's line, draws
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept

@@ -179,6 +179,13 @@ bool Pass::MakeAll(ID3D12Device* device, const char** what) {
     D3D12_ROOT_SIGNATURE_DESC rd{};
     rd.NumParameters = 2;
     rd.pParameters = params;
+    D3D12_STATIC_SAMPLER_DESC nearest{};
+    nearest.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+    nearest.AddressU = nearest.AddressV = nearest.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    nearest.MaxLOD = D3D12_FLOAT32_MAX;
+    nearest.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    rd.NumStaticSamplers = 1;
+    rd.pStaticSamplers = &nearest;
     rd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     ComPtr<ID3DBlob> blob, errors;
     if (!ok("the root signature", D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, blob.GetAddressOf(), errors.GetAddressOf())) ||
@@ -203,7 +210,7 @@ bool Pass::MakeAll(ID3D12Device* device, const char** what) {
     blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
     pd.SampleMask = 0xFFFFFFFFu;
     pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-    pd.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;  // the box's faces point inward: its far sides, also from inside it
+    pd.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;  // the stick's faces point inward: its far sides, also from inside it
     pd.RasterizerState.DepthClipEnable = TRUE;
     pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     pd.NumRenderTargets = 1;
@@ -379,7 +386,7 @@ void Pass::Record(Slot& s, int index, const EyePicture& to, const BeamShot* shot
             list->DrawIndexedInstanced(static_cast<UINT>((columns - 1) * kTrailAcross * 6), 1, 0, 0, 0);
         }
         list->SetPipelineState(beam_.Get());
-        list->DrawInstanced(36, 1, 0, 0);
+        list->DrawInstanced(kBeamVertices, 1, 0, 0);
     }
 
     n = 0;

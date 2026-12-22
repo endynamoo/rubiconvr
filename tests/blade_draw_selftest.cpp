@@ -945,7 +945,7 @@ void Drawing(const std::string& folder) {
     Check(Errors(g.device.Get()) == 0, debug ? "the debug layer reports no error" : "no debug layer: nothing reported");
 }
 
-// The time on the PC's own card: a swing across the view, the worst of its look, at the eyes' sizes.
+// The time on the PC's own card, at the eyes' sizes: as it is held, and the most it can fill of the view.
 void Cost() {
     const UINT sizes[][2] = {{2082, 1440}, {2560, 1440}, {2944, 3216}};
     for (const auto& z : sizes) {
@@ -974,11 +974,17 @@ void Cost() {
             p.timed = true;
             pass.Release();
             pass.Make(g.device.Get(), kFormat, g.w, g.h);
-            for (int i = 0; i < 400; ++i) {
-                pass.Draw(g.queue.Get(), p, s.arm, s.look, nullptr, 0);
-                pass.WaitIdle(1000);
+            // Without a pause between them, or the card slows its clock down: in a game it never rests.
+            for (int i = 0; i < 6000;) {
+                if (!pass.Room(1)) {
+                    YieldProcessor();
+                    continue;
+                }
                 pass.GpuMs();
+                pass.Draw(g.queue.Get(), p, s.arm, s.look, nullptr, 0);
+                ++i;
             }
+            pass.WaitIdle(5000);
             return pass.GpuMs();
         };
         const Shot still = One({-2, -3, 6}, {0.5f, 2, 13.5f});
@@ -987,9 +993,10 @@ void Cost() {
             const float k = 0.7f - 0.15f * static_cast<float>(i);
             swing.arm[0].trail[static_cast<size_t>(swing.arm[0].points++)] = {{-1, -2, 5}, {-1 + 9 * std::sin(k), 2 + std::cos(k), 5 + 6 * std::cos(k)}, static_cast<float>(i) / 100, 0, 100, 1};
         }
+        const double one = time(still), slash = time(swing);
         swing.arm[1] = swing.arm[0];
-        const double one = time(still), two = time(swing), close = time(One({-0.6f, -1.2f, 1}, {1.5f, 1.8f, 9}));
-        std::printf("%ls, %ux%u an eye: GPU ms for both eyes: held ahead %.3f, two blades swinging with trails %.3f, across the face %.3f\n", d.Description, g.w, g.h, 2 * one, 2 * two, 2 * close);
+        const double two = time(swing), close = time(One({-0.6f, -1.2f, 1}, {1.5f, 1.8f, 9}));
+        std::printf("%ls, %ux%u an eye: GPU ms for both eyes: held ahead %.3f, one swinging with its trail %.3f, two %.3f, across the face %.3f\n", d.Description, g.w, g.h, 2 * one, 2 * slash, 2 * two, 2 * close);
     }
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 // The energy blade's shaders (HLSL, compiled at run time by the system's d3dcompiler_47.dll, as reload/MagShaders.h):
-// the beam, worked out for each pixel inside a box around it (blade/BladeMesh.h has the formula), and the trail's ribbon.
+// the beam, worked out for each pixel inside a stick around it (blade/BladeMesh.h has the formula), and the trail's ribbon.
 //
 // The light is added up in linear light and laid over the picture as 1 - (1 - picture) * (1 - ours): with
 // ours = 1 - exp(-light) that is the same as adding both lights before the tone curve, so nothing is ever darker than it
@@ -24,12 +24,7 @@ cbuffer Beam : register(b0) {
     float4 block[8];
 };
 Texture2D<float> sceneDepth : register(t0);
-
-float SceneMetres(int2 p) {
-    float d = sceneDepth.Load(int3(clamp(p, int2(0, 0), int2(pixel.zw)), 0));
-    float k = d - depth.x;
-    return k > 1e-7 ? depth.y / k : 1e7;
-}
+SamplerState nearest : register(s0);  // held at the edges
 
 // How much of something z metres away is in front of the game's picture: 0 hidden, 1 clear. x: something thin and sharp,
 // y: a cloud of light `thick` metres deep, of which a surface in its middle hides half.
@@ -37,11 +32,13 @@ float2 Keep(float2 at, float z, float thick) {
     if (depth.z < 0.5) return float2(1.0, 1.0);
     float2 q = at * pixel.xy - 0.5;
     float2 f = frac(q);
-    int2 p = int2(floor(q));
-    float4 s = float4(SceneMetres(p), SceneMetres(p + int2(1, 0)), SceneMetres(p + int2(0, 1)), SceneMetres(p + int2(1, 1)));
+    // The four around the pixel in one read, in the order (0,1) (1,1) (1,0) (0,0); then their distances.
+    float4 d = sceneDepth.Gather(nearest, (floor(q) + 1.0) / (pixel.zw + 1.0)) - depth.x;
+    float4 s = depth.y / max(d, 1e-7);
+    float4 share = float4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
     float4 a = saturate((s - z) / (0.06 + 0.004 * z) + 0.6);
     float4 b = saturate((s - z) / thick + 0.5);
-    return float2(lerp(lerp(a.x, a.y, f.x), lerp(a.z, a.w, f.x), f.y), lerp(lerp(b.x, b.y, f.x), lerp(b.z, b.w, f.x), f.y));
+    return float2(dot(a, share), dot(b, share));
 }
 
 // The same against the AC's own arms, for a picture without a depth: `r` the pixel's ray, `u` how far along it ours is.
@@ -59,11 +56,10 @@ float Clear(float3 r, float u, float soft) {
     return keep;
 }
 
-float Hash(float n) { return frac(sin(n * 12.9898) * 43758.5453); }
-float Runs(float x) {
-    float i = floor(x), f = frac(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return lerp(Hash(i), Hash(i + 1.0), f) * 2.0 - 1.0;
+// What runs along the beam: waves of lengths that never meet again, -1..1.
+float Runs(float along, float time) {
+    float3 w = sin(float3(along * 2.1 - time * 29.0, along * 5.3 - time * 61.0 + 1.7, along * 0.83 - time * 13.0 + 4.0));
+    return dot(w, float3(0.40, 0.30, 0.30));
 }
 
 float4 Finish(float3 light, float2 at) {
@@ -79,14 +75,29 @@ float4 Finish(float3 light, float2 at) {
 
 // ---- The beam -------------------------------------------------------------------------------------------------------
 
+// A stick with eight sides around it, its faces turned inward: its far sides are drawn, each pixel once, also from inside.
 float4 BeamVS(uint id : SV_VertexID) : SV_Position {
-    static const uint kSides[36] = {0, 1, 2, 2, 1, 3, 4, 6, 5, 5, 6, 7, 0, 4, 1, 1, 4, 5, 2, 3, 6, 6, 3, 7, 0, 2, 4, 4, 2, 6, 1, 5, 3, 3, 5, 7};
-    uint c = kSides[id];
+    static const uint kSide[6] = {0, 1, 2, 2, 1, 3};
     float most = max(reach.x, times.y > 0.0 ? reach.y : 0.0);
+    uint side = id / 12, n = id % 12;
+    float2 at;    // the corner of the eight
+    float far;    // 0 the root's end, 1 the tip's
+    if (n < 6) {  // a side
+        uint c = kSide[n];
+        sincos(float(side + (c >> 1)) * 0.78539816, at.y, at.x);
+        far = float(c & 1);
+    } else {      // a piece of either end, from its middle
+        uint c = (n - 6) % 3;
+        far = n < 9 ? 0.0 : 1.0;
+        uint turn = c == 0 ? 0 : (n < 9) == (c == 1) ? 0 : 1;
+        sincos(float(side + turn) * 0.78539816, at.y, at.x);
+        if (c == 0) at = 0.0;
+    }
+    at *= most * 1.0823922;  // the sides, not the corners, touch the round one
     float3 u = along.xyz;
     float3 v = normalize(abs(u.y) < 0.9 ? cross(u, float3(0, 1, 0)) : cross(u, float3(1, 0, 0)));
     float3 w = cross(u, v);
-    float3 p = root.xyz + u * ((c & 1) ? along.w + most : -most) + v * ((c & 2) ? most : -most) + w * ((c & 4) ? most : -most);
+    float3 p = root.xyz + u * lerp(-most, along.w + most, far) + v * at.x + w * at.y;
     // No depth buffer: always inside the near and far planes, cut only where it is behind the eye.
     return float4(p.x * lens.x, p.y * lens.y, 0.5 * p.z, p.z);
 }
@@ -102,10 +113,11 @@ float4 BeamPS(float4 pos : SV_Position) : SV_Target {
     if (h >= most) discard;
     float3 at = root.xyz + along.xyz * s;
     float whole = s + reach.z, left = max(reach.w - whole, 0.0);
-    float runs = 1.0 + core.w * (0.7 * Runs(whole * 1.6 - times.x * 21.0) + 0.5 * Runs(whole * 4.3 - times.x * 37.0));
+    float runs = 1.0 + core.w * Runs(whole, times.x);
 
     // The core: as wide as the weapon makes it, drawn out to a point, never thinner than a pixel.
-    float size = root.w * (1.0 + 0.45 * exp(-whole / (root.w * 3.0))) * sqrt(saturate(left / (root.w * 6.0 + 0.001)));
+    float flare = root.w * 2.0 / (root.w * 2.0 + whole);
+    float size = root.w * (1.0 + 0.45 * flare * flare) * sqrt(saturate(left / (root.w * 6.0 + 0.001)));
     float px = 0.7 * at.z * lens.z / lens.x;
     float wide = sqrt(size * size + px * px);
     float x = h / (wide * 0.78);  // seen white to about its radius: it fades out over the last of it

@@ -30,6 +30,7 @@ inline constexpr int kMostBlocks = 4;    // the AC's arms, for a picture without
 inline constexpr int kTrailFrames = 12;  // the newest blade and up to 11 before it
 inline constexpr float kTrailLife = 0.12f;  // seconds
 inline constexpr float kNear = 0.10f;    // the beam is cut off this far ahead of the eye, metres
+inline constexpr int kBeamVertices = 96;  // the eight-sided stick around it
 inline constexpr float kFlashReach = 3.2f;  // how far the ignition's flash is seen from the root, metres
 
 // Where the blade was, some frames ago, already in the world of the frame that is drawn.
