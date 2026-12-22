@@ -15,10 +15,11 @@ namespace rv::xrbindings {
 
 // Per-hand actions are read per hand (subaction path); the face buttons and menu once.
 // HandPose (the VRIK body, body/Vrik.h): each hand's grip pose, located each headset frame.
-enum class Act : int { Stick, Trigger, Grip, StickClick, ThumbRest, A, B, X, Y, Menu, HandPose, Count };
+// Haptic (reload/Reload.h): each hand's vibration, an output.
+enum class Act : int { Stick, Trigger, Grip, StickClick, ThumbRest, A, B, X, Y, Menu, HandPose, Haptic, Count };
 inline constexpr int kActCount = static_cast<int>(Act::Count);
 
-enum class Kind { Bool, Float, Vector2, Pose };
+enum class Kind { Bool, Float, Vector2, Pose, Vibration };
 
 struct ActInfo {
     const char* name;       // the OpenXR action name (lower case, no spaces)
@@ -39,6 +40,7 @@ inline constexpr ActInfo kActs[kActCount] = {
     {"button_y", "Y", Kind::Bool, false},
     {"menu", "Menu", Kind::Bool, false},
     {"hand_pose", "Hand Pose", Kind::Pose, true},
+    {"haptic", "Vibration", Kind::Vibration, true},
 };
 
 struct Binding {
@@ -71,10 +73,12 @@ inline constexpr Binding kTouch[] = {
     {Act::Menu, "/user/hand/left/input/menu/click"},  // the right one is the system button
     {Act::HandPose, "/user/hand/left/input/grip/pose"},
     {Act::HandPose, "/user/hand/right/input/grip/pose"},
+    {Act::Haptic, "/user/hand/left/output/haptic"},
+    {Act::Haptic, "/user/hand/right/output/haptic"},
 };
 
 // Index: the left hand's A/B are X/Y; the menu is a firm press on the left trackpad (its system
-// buttons belong to SteamVR).
+// buttons belong to SteamVR). It has no thumbrest: a touch of the trackpad is one (not tried on an Index).
 inline constexpr Binding kIndex[] = {
     {Act::Stick, "/user/hand/left/input/thumbstick"},
     {Act::Stick, "/user/hand/right/input/thumbstick"},
@@ -91,6 +95,10 @@ inline constexpr Binding kIndex[] = {
     {Act::Menu, "/user/hand/left/input/trackpad/force"},
     {Act::HandPose, "/user/hand/left/input/grip/pose"},
     {Act::HandPose, "/user/hand/right/input/grip/pose"},
+    {Act::ThumbRest, "/user/hand/left/input/trackpad/touch"},
+    {Act::ThumbRest, "/user/hand/right/input/trackpad/touch"},
+    {Act::Haptic, "/user/hand/left/output/haptic"},
+    {Act::Haptic, "/user/hand/right/output/haptic"},
 };
 
 // The simple controller: select fires the arm weapon of its hand, menu opens the menu.
@@ -100,6 +108,8 @@ inline constexpr Binding kSimple[] = {
     {Act::Menu, "/user/hand/left/input/menu/click"},
     {Act::HandPose, "/user/hand/left/input/grip/pose"},
     {Act::HandPose, "/user/hand/right/input/grip/pose"},
+    {Act::Haptic, "/user/hand/left/output/haptic"},
+    {Act::Haptic, "/user/hand/right/output/haptic"},
 };
 
 inline constexpr Profile kProfiles[] = {
@@ -119,8 +129,8 @@ inline bool StartsWith(const char* text, const char* prefix) {
 
 // 0 for a left-hand path, 1 for a right-hand one, -1 otherwise.
 inline int HandOf(const char* path) {
-    if (StartsWith(path, "/user/hand/left/input/")) return 0;
-    if (StartsWith(path, "/user/hand/right/input/")) return 1;
+    if (StartsWith(path, "/user/hand/left/input/") || StartsWith(path, "/user/hand/left/output/")) return 0;
+    if (StartsWith(path, "/user/hand/right/input/") || StartsWith(path, "/user/hand/right/output/")) return 1;
     return -1;
 }
 

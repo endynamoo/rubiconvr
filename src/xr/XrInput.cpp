@@ -2,7 +2,7 @@
 // as subaction paths, one suggestion per profile, a refused profile logged and skipped, attach once
 // after xrCreateSession, xrSyncActions each frame) are adapted from Genkō: Fallen Tsushima
 // (endynamoo/tsushimavr, MIT, same author), src/xr/HeadTracking.cpp CreateActions and the frame
-// loop's sync, at commit 088f0ed6b. Genkō's poses, haptics and intent layer are left out.
+// loop's sync, at commit 088f0ed6b; the vibration (GivePulses) is its Vibrate. Genkō's intent layer is left out.
 #include "xr/XrInput.h"
 
 #include <windows.h>
@@ -41,6 +41,10 @@ XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 std::atomic<bool> g_wantHands{false};
 stereo::SeqBox<stereo::HandsSnapshot> g_handsBox;  // one writer: the XR thread
 bool g_handsLogged[2] = {false, false};
+
+// Reloads by hand: the thumbs and triggers out, the vibrations in (one waiting per hand, xr/HandTouch.h PackPulse).
+stereo::SeqBox<HandTouch> g_touchBox;  // one writer: the XR thread
+std::atomic<uint64_t> g_pulse[2] = {};
 padmap::XPad g_lastPublished;
 uint32_t g_changes = 0;
 
@@ -129,6 +133,28 @@ void Publish(const padmap::XPad& pad, bool focused) {
     g_pad.Write(p);
 }
 
+// The vibrations asked for since the last headset frame.
+void GivePulses(XrSession session, bool focused) {
+    for (int hand = 0; hand < 2; ++hand) {
+        float strength = 0, ms = 0, hz = 0;
+        if (!UnpackPulse(g_pulse[hand].exchange(0, std::memory_order_acq_rel), &strength, &ms, &hz) || !focused) continue;
+        XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};
+        info.action = g_actions[static_cast<int>(xb::Act::Haptic)];
+        info.subactionPath = g_hands[hand];
+        XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION};
+        v.amplitude = strength;
+        v.duration = static_cast<XrDuration>(ms) * 1000000;
+        v.frequency = hz > 0 ? hz : XR_FREQUENCY_UNSPECIFIED;
+        const XrResult r = xrApplyHapticFeedback(session, &info, reinterpret_cast<const XrHapticBaseHeader*>(&v));
+        static bool logged[2] = {};
+        if (!logged[hand]) {
+            logged[hand] = true;
+            Log("xr input: the %s hand's first vibration: %s (%d)", hand == 0 ? "left" : "right",
+                XR_SUCCEEDED(r) ? "given" : "refused", static_cast<int>(r));
+        }
+    }
+}
+
 // The profile each hand is bound to, logged when it changes (checked once a second).
 void CheckProfiles(XrSession session) {
     const uint64_t now = GetTickCount64();
@@ -165,6 +191,7 @@ bool Create(XrInstance instance, XrSession session) {
         info.actionType = a.kind == xb::Kind::Bool    ? XR_ACTION_TYPE_BOOLEAN_INPUT
                           : a.kind == xb::Kind::Float ? XR_ACTION_TYPE_FLOAT_INPUT
                           : a.kind == xb::Kind::Pose  ? XR_ACTION_TYPE_POSE_INPUT
+                          : a.kind == xb::Kind::Vibration ? XR_ACTION_TYPE_VIBRATION_OUTPUT
                                                       : XR_ACTION_TYPE_VECTOR2F_INPUT;
         std::snprintf(info.actionName, XR_MAX_ACTION_NAME_SIZE, "%s", a.name);
         std::snprintf(info.localizedActionName, XR_MAX_LOCALIZED_ACTION_NAME_SIZE, "%s", a.localized);
@@ -228,8 +255,12 @@ void Sync(XrSession session) {
         Log("xr input: the controls are %s", focused ? "ours (focused)" : "not ours (session not focused)");
     }
     CheckProfiles(session);
+    GivePulses(session, focused);
     if (!focused) {
         g_previousButtons = 0;
+        HandTouch none;
+        none.tickMs = GetTickCount64();
+        g_touchBox.Write(none);
         Publish(padmap::XPad{}, false);
         return;
     }
@@ -257,6 +288,17 @@ void Sync(XrSession session) {
     c.x = GetBool(xb::Act::X, session, XR_NULL_PATH);
     c.y = GetBool(xb::Act::Y, session, XR_NULL_PATH);
     c.menu = GetBool(xb::Act::Menu, session, XR_NULL_PATH);
+
+    HandTouch touch;
+    touch.tickMs = GetTickCount64();
+    touch.focused = 1;
+    touch.rest[0] = c.leftRest;
+    touch.rest[1] = c.rightRest;
+    touch.trigger[0] = c.leftTrigger;
+    touch.trigger[1] = c.rightTrigger;
+    touch.stickX = left.x;
+    touch.stickY = left.y;
+    g_touchBox.Write(touch);
 
     const padmap::XPad pad = padmap::Map(c, g_previousButtons);
     g_previousButtons = pad.buttons;
@@ -302,6 +344,12 @@ void LocateHands(XrSpace base, XrTime time) {
 void WantHands(bool want) { g_wantHands.store(want, std::memory_order_relaxed); }
 
 bool NewestHands(stereo::HandsSnapshot* out) { return g_handsBox.Read(out); }
+
+bool NewestTouch(HandTouch* out) { return g_touchBox.Read(out); }
+
+void Vibrate(int hand, float strength, float ms, float hz) {
+    if (hand == 0 || hand == 1) g_pulse[hand].store(PackPulse(strength, ms, hz), std::memory_order_release);
+}
 
 void Destroy() {
     g_ready = false;

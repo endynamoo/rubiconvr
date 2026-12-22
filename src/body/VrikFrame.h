@@ -260,6 +260,7 @@ struct SolveInput {
     bool hand[2] = {};
     stereo::Pose grip[2];
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
+    void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
 };
 
 struct ArmReport {
@@ -477,6 +478,7 @@ private:
         r.goal.grip = (c.fromShoulder ? shoulder : origin_) + BaseToModel(v.grip, map);
         r.goal.fingers = BaseToModel(v.fingers, map);
         r.goal.thumb = BaseToModel(v.thumb, map);
+        if (in.pullGoal) in.pullGoal(side, &r.goal);
 
         ArmGoal g;
         const V3 to = r.goal.grip - shoulder;

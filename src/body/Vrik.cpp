@@ -42,6 +42,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
+#include "reload/Reload.h"
 #include "render/CamWrite.h"
 #include "xr/HandPose.h"
 #include "xr/StereoPose.h"
@@ -395,6 +396,7 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
         in.curl[0] = pad.pad.leftTrigger / 255.0f;
         in.curl[1] = pad.pad.rightTrigger / 255.0f;
     }
+    in.pullGoal = reload::hands::PullGoal;
     return in;
 }
 
@@ -432,6 +434,7 @@ void SolveFrame(uint64_t frame) {
     } else {
         SolveReport& r = g_stats.body;
         posed = g_solver.Step(g_rig, g_cfg, Inputs(frame, now), &g_posed, &r);
+        reload::hands::AfterArms(now, r);
         if (r.spinDeg > g_stats.spinDeg) {
             g_stats.spinDeg = r.spinDeg;
             g_stats.spinRate = r.spinRate;

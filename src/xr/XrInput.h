@@ -10,6 +10,7 @@
 
 #include "input/PadSnapshot.h"
 #include "xr/HandPose.h"
+#include "xr/HandTouch.h"
 
 namespace rv::xrinput {
 
@@ -35,5 +36,12 @@ void LocateHands(XrSpace base, XrTime time);
 void WantHands(bool want);
 // The newest hands, from any thread (lock-free). False before the first one.
 bool NewestHands(stereo::HandsSnapshot* out);
+
+// --- Reloads by hand (reload/Reload.h) ---
+// The thumbrests, triggers and left stick as last synced, from any thread (lock-free). False before the first sync.
+bool NewestTouch(HandTouch* out);
+// One vibration in a hand (0 left, 1 right), from any thread: given at the next headset frame. A newer one takes the
+// place of one still running or waiting. `hz` 0: the runtime's own choice.
+void Vibrate(int hand, float strength, float ms, float hz = 0);
 
 }  // namespace rv::xrinput
