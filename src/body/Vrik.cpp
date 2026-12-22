@@ -686,7 +686,7 @@ void TraceArms(uint64_t frame) {
     const size_t n = camwrite::CameraCandidates(c, camwrite::kCandidates);
     for (size_t i = 0; i < n; ++i) {
         if (c[i].source != 0) continue;
-        r.haveWritten = c[i].frame == eye.frame ? 1u : 0u;
+        r.haveWritten = 1;  // the newest of ours
         r.writtenFwd = {c[i].world[8], c[i].world[9], c[i].world[10]};
         r.written = {c[i].world[12], c[i].world[13], c[i].world[14]};
         break;

@@ -96,7 +96,7 @@ struct Row {
     uint32_t eyeCamera = 0;           // the arm's origin is the camera's eye
     V3 origin, bone;                  // that origin, and what the Head bone makes of it (model space, without the head's movement)
     V3 eyeWorld;                      // between the eyes, as the camera's maker noted it
-    uint32_t haveWritten = 0;         // the camera matrix written into the game this frame was found:
+    uint32_t haveWritten = 0;         // the newest camera matrix written into the game was found:
     V3 written, writtenFwd;           // ... its place (one eye's) and forward
     V3 acPos;
     Quat acTurn;
