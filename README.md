@@ -50,6 +50,13 @@ itself happened behind the system menu, so this is a cut from just before to jus
 wide headset field of view, in AC test. Both eyes are now drawn from the same game frame; the right eye's
 view is still being fixed, so only the left is shown. The flat game window, recorded on the PC.*
 
+<p align="center">
+  <img src="assets/shoulder-cannons.gif" width="560" alt="From the AC's head: both shoulder cannons swing up beside the view, charge, and fire together at the training AC, which is staggered">
+</p>
+
+*Shoulder cannons against the training AC: the grips charge and fire them, and they hit what you look at. The flat
+game window, recorded on the PC.*
+
 ## Changelog
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
@@ -86,8 +93,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   made; and once a second the counts and the worst three. Off without the word. The `pace:` line also says which skipped
   pairs were kept back by the camera guard and which never had a right eye
   ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
-- 🧪 **Shoulder weapons fire with the grips, where you see the reticle (untested in the headset):** the reticle moves with
-  your head and the mech follows later, so a shoulder shot could leave well beside it. `shoulder reticle` in
+- ✅ **Shoulder weapons fire with the grips and hit where you look:** tried with both cannons, and with a lock on the
+  training AC. The reticle moves with your head and the mech follows later, so a shoulder shot could leave well beside
+  it; now it leaves along your view, even 37° off the mech's own aim. `shoulder reticle` in
   `rubiconvr_aim.txt` sends the shot along your line of sight through the reticle, with the HUD in the picture or on
   its own panel. With a target locked the game aims as before, missiles that launch upward stay the game's, and so does
   each shoulder's first shot, which shows where its muzzle is. The grips are settled: left and right fire that shoulder's
