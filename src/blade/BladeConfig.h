@@ -156,8 +156,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
             else if (three && n > 0.01f && n < 1000) for (int i = 0; i < 3; ++i) c.axis[i] = v[i] / n;
             else add(&r.errors, at + "axis takes barrel, back, up, down, left, right, or three numbers: ahead, up, right");
         } else if (key == "root") {
-            const bool near = std::fabs(v[0]) <= 20 && std::fabs(v[1]) <= 20 && std::fabs(v[2]) <= 20;
-            if ((num || three) && near) std::copy(v, v + 3, c.root);
+            const bool close = std::fabs(v[0]) <= 20 && std::fabs(v[1]) <= 20 && std::fabs(v[2]) <= 20;
+            if ((num || three) && close) std::copy(v, v + 3, c.root);
             else add(&r.errors, at + "root takes metres from the weapon bone: ahead, or ahead, up and right, each -20 to 20");
         } else add(&r.others, key);
     }

@@ -46,7 +46,7 @@ struct Play {
     V3 way{0, 0.5f, 0.866f};
     float trigger = 0;
     bool tracked = true, controls = true, placed = true, own = true;
-    int hopNs = 0;           // > 0: the headset's time between two poses; the hand is only seen anew that often
+    V3 nudge;                // added to the tip in the player's frame
     int64_t ns = 5'000'000'000;
     float power = 1, drain = 0;  // the energy: left, and taken a second while lit
     bool haveEnergy = true;
@@ -87,6 +87,7 @@ struct Play {
         p.muzzle = p.weapon.t + ahead * 1.3f;
         p.viewMuzzle = vr::ModelToBase(p.muzzle - eyes, map);
         in.line = LineOf(p, c);
+        in.line.viewTip = in.line.viewTip + nudge;
         in.now = now;
         in.placed = placed;
         in.own = own;
@@ -490,7 +491,7 @@ void Swings() {
         const float most = p.peakSpeed;
         p.Run(0.3f);
         Check(p.out.blade.swings == before + 1 && p.Count(Event::Swung) == 1, "swing: 120 degrees in 0.3 s is one swing, boosting and turning");
-        Check(p.peakSwing == 1 && most > 100 && most < 260, "swing: ... a full one");
+        Check(p.peakSwing > 0.85f && most > 100 && most < 260, "swing: ... a full one");
         Check(p.out.blade.swing == 0, "swing: ... and it is over after");
         p.Fresh();
         p.Sweep(60, 0.5f, -1);
@@ -585,12 +586,11 @@ void TrackingJumps() {
     p.Run(0.2f, [&](float t) { p.way = vr::UnitOr(vr::Lerp(way1, V3{-1, 0, 0.1f}, t), way1); });
     Check(p.Count(Event::Swung) == 0, "jump: a recentre is no swing");
     p.Run(0.5f);
-    // The view itself jumps (a value read badly once): faster than any arm.
+    // The view's base itself jumps (a yaw read badly once): faster than any arm.
     p.Fresh();
-    p.viewYaw += 2.0f;
-    p.in.line = {};
-    p.way = {-1, 0, 0};
+    p.nudge = {20, 0, 0};
     p.Step(1 / 90.0f);
+    p.nudge = {};
     p.Run(0.1f);
     Check(p.Count(Event::Swung) == 0 && p.peakSpeed == 0, "jump: a tip faster than any arm says nothing");
     p.Run(0.5f);

@@ -33,7 +33,7 @@ Read-only: nothing of the game's is written by this part.
   80 ms at least. Refused (false) while the trigger is not the blade's.
 
 A pull counts only when all of it was seen: up, down and up again, in play, with the controller tracked. A menu, a lost
-controller, half a second without a frame, another weapon or a holster in between makes it nobody's, and the trigger must
+controller, half a second without a frame, a gun in that arm or a holster in between makes it nobody's, and the trigger must
 come up first. A controller that falls asleep with its trigger down reads 0: that is no release either.
 
 The trigger is taken off the VR pad on its way to the game (`BladeInput.h`, called in `InputHooks.cpp`), for both routes;
@@ -47,7 +47,7 @@ a real pad's trigger still slashes. What is withheld expires after 150 ms, so it
 | `NoEnergy` | the energy part says no; a pull without energy does not light it | 0.2 s |
 | `Stowed` | its weapon is not in the hand (`Parts::inHand`) | 0.2 s, on the way to the hip |
 | `NotInPlay` | menu, garage, loading, scene, death: at once. The controller or the headset gone for 1.5 s | |
-| `NoBlade` | another weapon in the arm, or it cannot be read for 0.25 s | at once |
+| `NoBlade` | the arm's weapon is no blade any more, or it cannot be read for 0.25 s | at once |
 
 A pause leaves it as it was and costs nothing. It never lights by itself: not when the energy comes back, not when the
 weapon is drawn again.

@@ -391,7 +391,7 @@ rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
 # --- Energy blade, the hand (docs/BLADE.md): the melee weapon's trigger as a switch, the blade's line and its swing,
 # behind rubiconvr_blade.txt. Pure parts: blade/BladeConfig.h, BladeWeapon.h, BladeFlow.h and BladeInput.h.
 target_sources(rubiconvr PRIVATE src/blade/Blade.cpp)
-rv_selftest(blade_flow_selftest)
+rv_selftest(blade_flow_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end Energy blade, the hand ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
