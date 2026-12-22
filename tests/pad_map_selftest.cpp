@@ -86,7 +86,7 @@ int main() {
         }
         VrControls rest;
         rest.leftRest = rest.rightRest = true;
-        Check(IsNeutral(Map(rest, 0)), "thumb rests do nothing yet (kept for the shoulder plan)");
+        Check(IsNeutral(Map(rest, 0)), "thumb rests press nothing (they take magazines)");
         Check(IsNeutral(Map(VrControls{}, 0)), "nothing held: a neutral pad");
     }
     // Grips: hysteresis.
@@ -97,8 +97,36 @@ int main() {
         Check((Map(c, kRightShoulder).buttons & kRightShoulder) != 0, "... but holds a press already made");
         c.rightGrip = 0.30f;
         Check(!(Map(c, kRightShoulder).buttons & kRightShoulder), "released below 0.35");
+        // A charged shot: one long squeeze that sags and trembles, with the other hand and the triggers at work.
+        const float squeeze[] = {0.1f, 0.4f, 0.6f, 1.0f, 0.8f, 0.5f, 0.38f, 0.52f, 0.36f, 0.9f, 0.3f, 0.45f, 0.1f};
+        uint16_t was = 0;
+        int presses = 0, held = 0;
+        bool alone = true;
+        for (float v : squeeze) {
+            VrControls h;
+            h.leftGrip = v;
+            h.rightTrigger = 1.0f;
+            const XPad p = Map(h, was);
+            const bool down = (p.buttons & kLeftShoulder) != 0;
+            presses += down && !(was & kLeftShoulder);
+            held += down;
+            alone &= !(p.buttons & ~kLeftShoulder) && !p.leftTrigger && p.rightTrigger == 255;
+            was = p.buttons;
+        }
+        Check(presses == 1 && held == 8, "a grip held through a sagging squeeze: one press, held to the end");
+        Check(alone, "a grip presses its shoulder and nothing else");
+        c = VrControls{};
+        c.leftGrip = c.rightGrip = 1.0f;
+        Check(Map(c, 0).buttons == (kLeftShoulder | kRightShoulder), "both grips: both shoulders");
+        bool only = true;
+        for (const Row& r : kDefaultLayout) {
+            const bool grip = r.source == Source::LeftGrip || r.source == Source::RightGrip;
+            only &= grip == (r.target == Target::Button && (r.button == kLeftShoulder || r.button == kRightShoulder)) &&
+                    r.source != Source::LeftThumbRest && r.source != Source::RightThumbRest;
+        }
+        Check(only, "the layout: the shoulders are the grips' alone, and no thumb rest is in it");
     }
-    // A custom layout row (the thumb-rest plan is a row, not code).
+    // A custom layout row (a change of plan is a row, not code).
     {
         const Row layout[] = {{Source::RightThumbRest, Target::Button, kRightShoulder}};
         VrControls c;

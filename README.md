@@ -56,6 +56,12 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Shoulder weapons fire with the grips, where you see the reticle (untested in the headset):** the reticle moves with
+  your head and the mech follows later, so a shoulder shot could leave well beside it. `shoulder reticle` in
+  `rubiconvr_aim.txt` sends the shot along your line of sight through the reticle, with the HUD in the picture or on
+  its own panel. With a target locked the game aims as before, missiles that launch upward stay the game's, and so does
+  each shoulder's first shot, which shows where its muzzle is. The grips are settled: left and right fire that shoulder's
+  weapon, hold for a charged one, and do nothing else in play ([docs/SHOULDER-AIM.md](docs/SHOULDER-AIM.md)) (#?).
 - 🧪 **Where the shots go, the game's side of the hand aim (untested in the headset):** each weapon slot's shots can be
   sent along a line of ours through the shot matrix the game keeps for that slot, with no pull toward the lock; the
   arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot
