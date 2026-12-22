@@ -590,6 +590,7 @@ target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
 # --- Reload parts: the plan --------------------------------------------------------------------
 # A weapon's plan from one watched reload (docs/RELOAD-PARTS.md; src/reload/PartPlan.h, pure), learned once and kept on
 # the player's own PC (PartPlanStore.h, .cpp).
+target_sources(rubiconvr PRIVATE src/reload/PartPlanStore.cpp)
 rv_selftest(part_plan_selftest)
 # --- end Reload parts: the plan ----------------------------------------------------------------
 # --- Blade picture ----------------------------------------------------------------------------

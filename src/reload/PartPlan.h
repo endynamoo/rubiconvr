@@ -57,7 +57,7 @@ struct PlanMade {
     WeaponPlan plan;                   // plan.ok only when nothing about it is in doubt
     std::string why;                   // no plan: the reason, plain words
     std::vector<std::string> notes;    // what was left out, and what is only a guess
-    bool wantsFree = false;            // it was held and its animation waits for the count: it takes one reload that is NOT held
+    bool wantsFree = false;            // no plan, and it was held (its animation may wait for the count): it takes one that is NOT held
     enum class Clock : uint8_t { Unknown, Own, Count } clock = Clock::Unknown;  // what drives the animation (only a held one tells)
     float magazineOut = 0, magazineBack = 0;  // shares of the reload
 };
@@ -215,6 +215,7 @@ struct Work {
         local = raw;
         ok.assign(bones, std::vector<uint8_t>(n, 0));
         hidden = ok;
+        way.assign(bones, Way{});
         for (size_t k = 0; k < n; ++k) {
             const TrackSample& s = t.sample[k];
             for (size_t b = 0; b < bones; ++b) {
@@ -231,13 +232,14 @@ struct Work {
         }
     }
 
-    // A pose read half way through its being written stands alone between two that agree: it is dropped.
+    // A pose read half way through its being written stands alone between two that agree: it is dropped. Then who spins.
     void DropTorn() {
         for (size_t b = 0; b < bones; ++b)
             for (size_t k = 1; k + 1 < n; ++k)
                 if (ok[b][k - 1] && ok[b][k] && ok[b][k + 1] && Apart(local[b][k - 1], local[b][k + 1]) < 0.05f &&
                     Apart(local[b][k - 1], local[b][k]) > 0.3f && Apart(local[b][k], local[b][k + 1]) > 0.3f)
                     ok[b][k] = 0;
+        for (size_t b = 0; b < bones; ++b) way[b].spins = Spins(b);
     }
 
     // Round and round on the spot: a barrel cluster, a fan.
@@ -285,10 +287,9 @@ struct Work {
     }
 
     // The gun as it is with everything shut: the first rest after the reload in which every bone is where it was before, or
-    // where the skeleton has it. "" or why there is none.
-    std::string FindHome() {
-        way.assign(bones, Way{});
-        for (size_t b = 0; b < bones; ++b) way[b].spins = Spins(b);
+    // where the skeleton has it. `held`: the count still stands, for a magazine nobody has brought yet, but the animation has
+    // run on without it. "" or why there is none.
+    std::string FindHome(bool held) {
         bool counted = false;
         for (const TrackSample& s : t.sample) counted = counted || s.count >= 0;
         std::vector<Xf> rest(bones);
@@ -315,6 +316,9 @@ struct Work {
             run = run || t.sample[over].count >= 0;
             if (counted ? run && t.sample[over].count < 0 : At(over) >= 1.0f) break;
         }
+        const bool stillHeld = over == n && held;
+        if (stillHeld)
+            for (over = 0; over < n && At(over) < 1.0f;) ++over;
         if (over == n || At(n - 1) < 1.0f) return "the track breaks off at " + Num(At(n - 1)) + " of the reload";
         size_t at = n, end = n, fewest = bones + 1;
         for (size_t i = over; i < n && fewest > 0; ++i) {
@@ -326,10 +330,10 @@ struct Work {
                 while (k < j && !ok[b][k]) ++k;
                 odds += ok[b][k] && odd(b, local[b][k]);
             }
-            if (odds < fewest) fewest = odds, at = i, end = j;
+            if (odds < fewest && !(stillHeld && odds)) fewest = odds, at = i, end = j;
         }
         // It fires the moment it is loaded: then the rest just before that, if everything is home by then and stays there.
-        for (size_t i = over; i-- > 0 && at == n && At(i) > 0.8f;) {
+        for (size_t i = over; i-- > 0 && at == n && !stillHeld && At(i) > 0.8f;) {
             size_t j = 0;
             if (!StillFrom(i, &j) || j > over) continue;
             bool whole = true;
@@ -505,7 +509,7 @@ struct Work {
     // Held (`hold on`): the count stands while the clock runs. What the parts do meanwhile tells which of the two moves them.
     PlanMade::Clock ClockOf() const {
         size_t from = 0, a = 0, e = 0;
-        for (size_t k = 1; k <= last; ++k) {
+        for (size_t k = 1; k < n; ++k) {
             const float c = t.sample[k].count, was = t.sample[from].count;
             if (c < 0 || was < 0 || std::fabs(c - was) > 0.04f) from = k;
             else if (At(k) - At(from) > std::max(0.15f, At(e) - At(a))) a = from, e = k;
@@ -821,15 +825,15 @@ inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int
     planning::Work w(track);
     w.Relate();
     w.DropTorn();
-    r.why = w.FindHome();
-    if (r.why.empty()) r.why = planning::WhyNotWhole(w);
-    if (!r.why.empty()) return r;
     r.clock = w.ClockOf();
+    r.wantsFree = r.clock != PlanMade::Clock::Unknown;  // until there is a plan
     if (r.clock == PlanMade::Clock::Count) {
-        r.wantsFree = true;
         r.why = "the reload was held and nothing moved meanwhile: its parts wait for the count, so one reload has to run free";
         return r;
     }
+    r.why = w.FindHome(r.clock == PlanMade::Clock::Own);
+    if (r.why.empty()) r.why = planning::WhyNotWhole(w);
+    if (!r.why.empty()) return r;
     w.FindWays();
     w.FindStandIns();
     std::vector<uint8_t> taken(w.bones, 0);
@@ -841,6 +845,7 @@ inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int
     else if (r.plan.magazineBone < 0 && !r.plan.parts) r.why = "nothing leaves the gun and nothing opens: no part of it was seen to move";
     else if (r.plan.magazineBone < 0) r.notes.push_back("the magazine was not seen to move: its well stays the file's, or the guess");
     r.plan.ok = r.why.empty();
+    r.wantsFree = r.wantsFree && !r.plan.ok;
     return r;
 }
 
