@@ -36,8 +36,9 @@ inline bool SameName(const char* name, const char* want) {
 }
 
 // A system DLL the hooks may touch (any case): dxgi.dll (M1: Present, ResizeBuffers), and for the
-// native-stereo probe (M2 P1, render/NsProbe.cpp) the D3D12 runtime: d3d12.dll and D3D12Core.dll,
-// where the system's runtime keeps its device, queue and command-list methods. Never the game's exe.
+// native-stereo probe (M2 P1, render/NsProbe.cpp) and the camera write's frame timing (M2 P2,
+// render/CamWrite.cpp: ExecuteCommandLists) the D3D12 runtime: d3d12.dll and D3D12Core.dll, where the
+// system's runtime keeps its device, queue and command-list methods. Never the game's exe.
 inline bool AllowedModule(const char* name) {
     if (!name) return false;
     return SameName(name, "dxgi.dll") || SameName(name, "d3d12.dll") || SameName(name, "d3d12core.dll");

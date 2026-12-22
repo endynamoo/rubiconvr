@@ -37,6 +37,7 @@
 #include "probe/D3D12Slots.h"
 #include "probe/MatrixScan.h"
 #include "probe/PassSummary.h"
+#include "render/CamWrite.h"
 #include "render/HookTarget.h"
 #include "render/PresentHook.h"
 #include "xr/XrScreen.h"
@@ -792,6 +793,7 @@ HRESULT STDMETHODCALLTYPE HkPlaced2(ID3D12Device10* self, ID3D12Heap* heap, UINT
 
 void STDMETHODCALLTYPE HkEcl(ID3D12CommandQueue* self, UINT n, ID3D12CommandList* const* lists) {
     const auto call = Orig(g_hEcl);
+    camwrite::OnExecuteCommandLists(self);  // M2 P2's frame timing (off: returns at once)
     g_eclCalls.fetch_add(1, std::memory_order_relaxed);
     g_listsSubmitted.fetch_add(n, std::memory_order_relaxed);
     const DWORD tid = GetCurrentThreadId();

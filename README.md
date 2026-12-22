@@ -22,6 +22,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **The first camera write:** behind two test files, the mod moves the game's own camera (an offset, a
+  turn, the FOV, or the headset's head pose) by writing its data, with a per-second log of when the game
+  writes its camera and whether ours was in place when the render thread began.
 - ✅ **The game's camera found, live:** a read-only probe of the GPU's passes and the camera data showed the
   game camera (position, facing, FOV, 16:9 aspect) updating every frame in the title, the garage and
   missions, ready for a per-eye camera; the render thread does about 90 % of the GPU work (#25).

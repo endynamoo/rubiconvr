@@ -274,3 +274,50 @@ Each step ends with a go/no-go in the log; the coordinator runs the live tests.
 Sources: [EldenRingFpsUnlockAndMore](https://github.com/uberhalit/EldenRingFpsUnlockAndMore)
 (FOV changed in memory), [ac6-freecam](https://github.com/vswarte/ac6-freecam) and the Nexus camera/FP
 mods via [RESEARCH-AC6.md](RESEARCH-AC6.md) sections 3-4; Genkō `docs/NATIVE-STEREO.md` Part B (B1-B13).
+
+## 6. P2: the first camera write (2026-12-21)
+
+### The camera, from the probe's live log [live]
+
+From run6 (`rubiconvr_ns_probe.log`, title, garage and two missions; our own logs):
+
+| Field | What the log shows | Reading |
+|---|---|---|
+| `[0x144E09E80]` → CSCamera, vtable `0x1437D4200` | the same object all session | as the static reading |
+| cam0, cam1, cam3 (+0x08, +0x10, +0x20) | bit-identical matrices every frame, moving in the garage and missions | the game camera and its copies; which one the draw step reads is what P2 tests |
+| cam2 (+0x18) | identity, lens 0.75049, near 1, far 5e5 | unused in play |
+| +0x10..+0x4F | rows: right (-0.490, 0, -0.872), up (-0.094, 0.994, 0.053), forward (0.867, 0.108, -0.487), position (-17.48, 3.31, 12.52), w column 0,0,0,1 | **row-vector world matrix, rows right / up / forward / position; right × up = forward with +Y up: DirectX's left-handed frame; units look like metres** |
+| +0x54 +0x58 +0x5C +0x6C +0x70 | 0.48869 garage (28°), 0.7854 missions (45°), 0.75049 title (43°) | **vertical FOV in radians** (16:9 at 45° vertical is 74° horizontal); five copies in the interpolator block at +0x50 (current / target / start ... [guess]) |
+| +0x78 +0x7C +0x80 +0x90 +0x94 | 1.7778 | aspect, the block at +0x74 |
+| +0x9C +0xA0 +0xA4 +0xB4 +0xB8 | 0.1 (1 in the title) | near plane, the block at +0x98 |
+| +0xC0 +0xC4 +0xD8 +0xDC | 10000 (5e5 in the title) | far plane, the block at +0xBC |
+
+The pattern in each 0x24-byte block (the constructor's six interpolators): values at +4, +8, +0xC, +0x1C,
++0x20. Which copy the renderer reads is not known: P2's FOV test writes all five by default and can write
+any subset (`fovfields`).
+
+### What P2 does (render/CamWrite.h, src/camwrite/)
+
+Data writes only, into the perspective cameras (heap objects), each checked by its vtable before every
+write; the pointer chain re-read every pass; nothing in the exe's code. Two switch files next to the exe,
+both absent by default:
+
+- `rubiconvr_cam_test.txt`: `offset x y z` (metres along the camera's right/up/forward), `yaw deg` (about
+  world up, positive right), `fov rad`, `fovfields`, `cams`, `timing`, `window` (camwrite/CamConfig.h).
+- `rubiconvr_cam_head.txt`: the head-tracked camera: game position + the head's movement since head mode
+  began (in the game camera's yaw frame, `scale`), orientation = the game camera's yaw × the head's
+  rotation; the game's pitch and roll are dropped, its FOV kept.
+
+Timing points, all ours: `thread` (a watcher thread at highest priority polls the matrices and writes
+right after it sees the game's write; `window N` makes it sleep between expected writes), `present` (our
+Present hook), `main` (the game thread's first ExecuteCommandLists on the present queue in a frame: our
+hook runs on the game's own thread there), `gx` (GXRenderThread's first ExecuteCommandLists, expected too
+late). Every second the log says when the game wrote (ms after Present), how long ours took after it, when
+the game thread and the render thread began their GPU work, and in how many frames our matrix was still in
+place when the render thread began (camwrite/CamTiming.h: in time / overwritten / late / no write).
+
+What it cannot tell by itself: whether the frame was DRAWN from our value. The draw step reads the camera
+on the game thread before GXRenderThread runs [guess]; "held at the render thread's start" is a proxy. The
+headset decides: a steady shifted view = the write is read; flicker between two views = some frames take
+the game's value; no change = the drawn camera is elsewhere (a copy made before our write, or another
+object) → next: find the copy (a data search for the matrix after CameraStep) or write the CB side.
