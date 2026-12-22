@@ -2,7 +2,9 @@
 // reload/MagDraw.h; both have self-tests. This file only carries values between the three threads.
 //
 // Locks: g_lock guards the scene, for a few microseconds of arithmetic on either side; never held across a Direct3D
-// call, a log line or a read of the game. The painter has no lock: while g_ready is set it is the Present thread's, and
+// call, a log line or a read of the game. Our own thread runs at the lowest priority, and Windows could take the processor
+// from it while the Present thread waits for the lock: it holds a lock only through SlowLocked, which lifts it meanwhile.
+// The painter has no lock: while g_ready is set it is the Present thread's, and
 // only that thread clears it; while it is clear the painter is our thread's.
 #include "reload/MagazineView.h"
 
@@ -59,6 +61,23 @@ struct Locked {
     ~Locked() { ReleaseSRWLockExclusive(&g_lock); }
     Locked(const Locked&) = delete;
     Locked& operator=(const Locked&) = delete;
+};
+// Our own slow thread's way to hold either lock.
+class SlowLocked {
+public:
+    explicit SlowLocked(SRWLOCK* lock) : lock_(lock) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        AcquireSRWLockExclusive(lock_);
+    }
+    ~SlowLocked() {
+        ReleaseSRWLockExclusive(lock_);
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    }
+    SlowLocked(const SlowLocked&) = delete;
+    SlowLocked& operator=(const SlowLocked&) = delete;
+
+private:
+    SRWLOCK* lock_;
 };
 // Under g_lock. The scene and the painter are never destroyed: the game's threads may outlive this DLL's end.
 Scene& TheScene() {
@@ -235,9 +254,10 @@ void PollFile() {
     g_text = text;
     const PictureParse p = ParsePicture(text);
     const PictureConfig& c = p.config;
+    std::shared_ptr<const PictureConfig> next = std::make_shared<PictureConfig>(c);
     {
-        const Locked lock;
-        g_config = std::make_shared<PictureConfig>(c);
+        const SlowLocked lock(&g_lock);
+        g_config.swap(next);  // the old one is freed after the lock
     }
     if ((c.listBones && !g_listBones) || (c.useBone && !g_useBone)) g_surveyed = 0;
     g_listBones = has && c.listBones;
@@ -264,16 +284,16 @@ void PollFile() {
 // What Present asked for: the shaders, buffers and lists.
 void Build() {
     Wanted w;
-    AcquireSRWLockExclusive(&g_wantedLock);
-    std::swap(w, TheWanted());
-    ReleaseSRWLockExclusive(&g_wantedLock);
+    {
+        const SlowLocked lock(&g_wantedLock);
+        std::swap(w, TheWanted());
+    }
     Painter& painter = ThePainter();
     static bool gaveUp = false;
     if (!w.device || gaveUp) return;  // g_asked stays set: nobody asks again
     if (!painter.WaitIdle(2000)) {
-        AcquireSRWLockExclusive(&g_wantedLock);
+        const SlowLocked lock(&g_wantedLock);
         if (!TheWanted().device) std::swap(w, TheWanted());
-        ReleaseSRWLockExclusive(&g_wantedLock);
         return;  // tried again at the next turn
     }
     const double t0 = Now();
@@ -296,7 +316,7 @@ void Survey() {
     if (!player.ok() || player.player == g_surveyed) return;
     {
         // The arms first: the AC stands in the world and its guns are there.
-        const Locked lock;
+        const SlowLocked lock(&g_lock);
         if (!TheScene().GunNow(Arm::Left).ok && !TheScene().GunNow(Arm::Right).ok) return;
     }
     g_surveyed = player.player;
@@ -319,12 +339,12 @@ void Survey() {
             continue;
         }
         const Arm arm = r.side ? Arm::Right : Arm::Left;
-        const Locked lock;
+        const SlowLocked lock(&g_lock);
         TheScene().SetBone(arm, true, r.rest[static_cast<size_t>(r.magazine)].t);
     }
     for (int i = 0; i < kArms; ++i) {
         if (with[i]) continue;
-        const Locked lock;
+        const SlowLocked lock(&g_lock);
         TheScene().SetBone(static_cast<Arm>(i), false, {});
     }
 }
@@ -344,7 +364,7 @@ void TellWells() {
         Feed feed = Feed::Unknown;
         Well w;
         {
-            const Locked lock;
+            const SlowLocked lock(&g_lock);
             const Scene& scene = TheScene();
             s.weapon = scene.WeaponNow(a);
             feed = scene.FeedNow(a);
@@ -373,7 +393,7 @@ void Report(double seconds) {
     if (!solves && !images) return;
     char guns[2][160] = {};
     {
-        const Locked lock;
+        const SlowLocked lock(&g_lock);
         const Scene& s = TheScene();
         for (int i = 0; i < kArms; ++i) {
             const Arm a = static_cast<Arm>(i);
