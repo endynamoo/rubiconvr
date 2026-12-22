@@ -457,8 +457,15 @@ int main() {
         c.tickMs = w.Ms();
         for (int i = 0; i < 12; ++i) c.tickMs = w.Ms(), w.Frame(&c);
         Check(w.poser.Away(1) == 1, "... and is back at the hip as soon as a new one says so");
+        // Begun again in the middle of a draw from the left hip: it comes from there.
         w.poser.Reset();
-        c.tickMs = w.Ms();
+        c = Said(w, Place::Hand, Place::Hand, 0.1f);
+        c.weapon[0].way = 1;
+        c.weapon[1].from = 0;
+        w.Frame(&c);
+        Check(w.posed[w.rig.arm[1].weapon].t.x > 1.5f, "a draw already under way comes from the hip it says, here the other one");
+        w.poser.Reset();
+        c = Said(w, Place::Hand, Place::Holster);
         w.Frame(&c);
         Check(w.poser.Away(1) == 1 && w.poser.InHand(0), "after a menu it is at the hip at once: nothing flies");
     }

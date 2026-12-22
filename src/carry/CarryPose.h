@@ -202,6 +202,7 @@ public:
             const int hip = want.side < kSides ? want.side : w;
             s.stowing = want.place == Place::Holster;
             if (s.stowing && (first || s.a <= 0)) s.hip = hip;
+            if (!s.stowing && first) s.hip = want.from < kSides ? want.from : w;  // on its way out of that hip
             float goal = s.stowing ? 1.0f : 0.0f;
             if (s.stowing && s.hip != hip) {  // from one hip to the other: by the hand
                 goal = 0;
