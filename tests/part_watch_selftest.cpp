@@ -589,6 +589,10 @@ void TestLines() {
     Check(w.trace && !w.off, "`parts trace`, with a comment, in any case");
     w = ParseWords("parts off\nparts trace\n");
     Check(w.trace && w.off, "`parts off` leaves the trace");
+    w = ParseWords("parts trace\nparts write off\nparts test off\n");
+    Check(w.trace && !w.off, "`parts write off` and `parts test off` are another piece's words");
+    Check(ParseWords("parts off\nparts write on\nparts test on\n").off && !ParseWords("parts off\nparts on\n").off, "... and so are their `on`");
+    Check(!ParseWords("parts trace\nparts trace off\n").trace, "`parts trace off`");
     Check(ParseWords("off\n").off && !ParseWords("# parts trace\nparts\n").trace && !ParseWords("").off, "the file's own `off`; a comment is none");
 
     Game g;
