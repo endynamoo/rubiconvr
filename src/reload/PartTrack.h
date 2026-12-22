@@ -239,6 +239,7 @@ private:
         cut_.began = f.count.elapsed < 0.25f * f.count.total;
         cut_.roundsBefore = std::max(0, f.count.rounds) + std::max(0, f.count.aside);
         cut_.roundsAfter = f.count.rounds;
+        toWeapon_ = body::Xf{};   // no description of the weapon: the model's own space, never the last weapon's
         PartTrack& t = cut_.track;
         t.arm = arm_;
         t.weapon = f.count.weapon;
@@ -253,6 +254,9 @@ private:
             t.rest.reserve(f.rig->rest.size());
             for (const body::Xf& x : f.rig->rest) t.rest.push_back(body::Compose(x, toWeapon_));
         }
+        t.toWeapon = toWeapon_;
+        t.measured = cut_.measured;
+        t.left = f.count.ok ? cut_.roundsBefore : -1;
         t0_ = f.t - f.count.elapsed;
         restSince_ = f.t;
         lastBones_ = f.bones;
