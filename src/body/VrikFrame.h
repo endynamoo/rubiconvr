@@ -241,6 +241,70 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
     return true;
 }
 
+// The arms' own offsets (the forearm in the upper arm, the wrist in the forearm), kept from before arm_length and
+// arm_stretch moved them. The game often writes only a bone's turn and leaves its place: ours stays behind, byte
+// different from what we wrote, so the ledger takes it for the game's and the arm would be made longer again on top
+// of itself (run64: 1.1, 1.21 and 1.33 times, changing from frame to frame). They are lengths of the equipped parts
+// and do not change in play (run63: 2.594 to 2.596 m in 744 looks).
+class ArmOffsets {
+public:
+    static constexpr float kSameM = 0.0005f;
+    static constexpr int kLooks = 5;          // a new length is believed after this many equal looks in a row
+    static constexpr double kGone = 1.0;      // seconds after the last longer arm until every length is the game's again
+
+    void Reset() { *this = ArmOffsets{}; }
+
+    // `pose`: this frame's, just taken; its arms get their own offsets back. True when one had ours in it.
+    bool Hold(const BodyRig& rig, const Config& c, double now, GamePose* pose) {
+        if (!rig.Usable() || !pose->ok) return false;
+        const bool ask = c.armLength != 1.0f || c.armStretch > 0;
+        if (ask) {
+            asked_ = true;
+            last_ = now;
+        } else if (asked_ && now - last_ > kGone) {
+            asked_ = false;
+        }
+        bool any = false;
+        for (int side = 0; side < 2; ++side) {
+            const int bone[2] = {rig.arm[side].fore, rig.arm[side].wrist};
+            bool mine = false;
+            for (int k = 0; k < 2; ++k) {
+                Own& o = own_[side][k];
+                V3& t = pose->local[static_cast<size_t>(bone[k])].t;
+                if (o.looks && Len(t - o.seen) < kSameM) ++o.looks;
+                else o.looks = 1;
+                o.seen = t;
+                // Ours is never shorter than the game's while arm_length is 1 or more, so a shorter one is the game's.
+                const bool ownNow = !asked_ || (c.armLength >= 1.0f && Len(t) < Len(o.t));
+                if (!o.have || (o.looks >= kLooks && ownNow)) {
+                    o.t = t;
+                    o.have = true;
+                }
+                if (!asked_ || Len(t - o.t) < kSameM) continue;
+                t = o.t;
+                mine = true;
+            }
+            if (!mine) continue;
+            any = true;
+            for (int i : rig.armTree[side]) {
+                const int p = rig.parents[i];
+                if (p >= 0) pose->model[i] = Mul(pose->model[p], pose->local[i]);
+            }
+        }
+        return any;
+    }
+
+private:
+    struct Own {
+        V3 t, seen;
+        int looks = 0;
+        bool have = false;
+    };
+    Own own_[2][2];
+    bool asked_ = false;
+    double last_ = 0;
+};
+
 // ---- The solve ----------------------------------------------------------------------------------------------------------
 
 inline constexpr float kTiltSeconds = 0.1f;             // the chest's own lean, from the game, evened out over this
@@ -272,6 +336,7 @@ struct SolveInput {
     bool empty[2] = {};              // no weapon in that hand (carry/CarryPose.h): it lies as the grip is held
     Quat lean;                       // the physics body's whole rotation undone after its yaw (identity: it stands upright)
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
+    void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
 };
 
 struct ArmReport {
@@ -280,6 +345,7 @@ struct ArmReport {
     ArmSolved solved;
     float scale = 0, fade = 0;
     float longer = 1;    // the arm against the game's (arm_length, arm_stretch)
+    float whole = 0;     // the farthest it reaches with both, shoulder to grip, metres
     float miss = 0;      // the posed hand bone to the goal, metres
     // The gun, as posed.
     bool aimed = false;  // the barrel follows the controller's aim ray
@@ -528,6 +594,7 @@ private:
         r.goal.grip = (c.fromShoulder ? shoulder : origin_) + Rot(in.lean, BaseToModel(v.grip, map));
         r.goal.fingers = Rot(in.lean, BaseToModel(v.fingers, map));
         r.goal.thumb = Rot(in.lean, BaseToModel(v.thumb, map));
+        if (in.pullGoal) in.pullGoal(side, &r.goal);
 
         // The barrel along the controller's ray: the weapon bone's rotation from it, the hand's from that.
         const Qs held = WeaponInHand(rig, a, game);
@@ -540,7 +607,7 @@ private:
         ArmGoal g;
         const V3 to = r.goal.grip - shoulder;
         const float ownLen = (l1 + l2) * c.armLength + l3;     // the arm as long as it is meant to be ...
-        const float whole = ownLen * (1.0f + c.armStretch);    // ... and stretched as far as it may
+        const float whole = r.whole = ownLen * (1.0f + c.armStretch);  // ... and stretched as far as it may
         const V3 reach = UnitOr(to, ax.fwd);
         const float dist = SoftReach(Len(to), whole, kSoftShare * whole);
         g.grip = shoulder + reach * dist;

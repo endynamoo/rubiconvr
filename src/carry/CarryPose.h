@@ -266,6 +266,7 @@ public:
             gun.q = s.gunTurn = TurnToward(s.gunTurn, gun.q, kTurnSpeed * dt_);
             wrist.q = s.wristTurn = TurnToward(s.wristTurn, wrist.q, kTurnSpeed * dt_);
             s.gun = gun;
+            s.extra = -1;
             s.handThere = Mul(gun, Inverse(held));
             s.wristThere = wrist;
             s.shown = any = true;
@@ -277,7 +278,7 @@ public:
                 to.s = m[b].s;
                 m[b] = to;
             }
-            const int extra = Carrier(h, rig, c, w);
+            const int extra = s.extra = Carrier(h, rig, c, w);
             if (extra >= 0) {
                 Qs to = Mul(wrist, LocalFromModel(wrist0, m[extra]));
                 to.s = m[extra].s;
@@ -299,6 +300,9 @@ public:
     }
 
     // Into the published answer, for whoever draws the weapons by the bones they hang on (carry/CarryPalette.h).
+    // A weapon's place goes into the model array alone, never into the local one: the game often writes only a bone's turn
+    // there and leaves its place (run64 [live], body/VrikFrame.h ArmOffsets), so the weapon would hang beside its hand for
+    // good once we let go. The model array the game composes anew each frame. Nothing hangs from these bones.
     void Put(const HipRig& h, const vrik::BodyRig& rig, vrik::Solution* out) const {
         std::memset(out->below, 0, sizeof(out->below));
         for (int w = 0; w < kWeapons; ++w) {
@@ -308,6 +312,8 @@ public:
             out->awayWrist[w] = s_[w].wristThere;
             out->handBone[w] = rig.arm[w].hand;
             out->wristBone[w] = rig.arm[w].wrist;
+            for (int b : h.weaponTree[w]) out->moved[b] &= static_cast<uint8_t>(~vrik::kMovedLocal);
+            if (s_[w].extra >= 0) out->moved[s_[w].extra] &= static_cast<uint8_t>(~vrik::kMovedLocal);
         }
         if (!out->away[0] && !out->away[1]) return;
         for (size_t b = 0; b < h.below.size() && b < static_cast<size_t>(vrik::kMostBones); ++b) out->below[b] = h.below[b];
@@ -353,6 +359,7 @@ private:
         Quat gunTurn, wristTurn;
         bool shown = false;  // the rest is this frame's
         Qs gun, handThere, wristThere;
+        int extra = -1;     // the carrier moved along
         float pushed = 0;
     };
 

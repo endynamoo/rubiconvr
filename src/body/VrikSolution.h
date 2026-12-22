@@ -26,6 +26,11 @@ struct Solution {
     uint32_t layout = 0;      // acEyes::LayoutGeneration of the skeleton the bone numbers belong to
     int32_t bones = 0;        // the skeleton's bone count; 0: nothing is posed now (the game's pose stands)
     float fade[2] = {};       // how far each arm is the player's (0 left, 1 right; 0..1), already in `solved`
+    // The AC's own matrix as the solve read it (the physics module's): world = acPos + acTurn * model. `placed` false:
+    // not read this once, or a test pose.
+    bool placed = false;
+    camwrite::V3 acPos;
+    stereo::Quat acTurn;
     uint8_t moved[kMostBones] = {};  // kMovedModel | kMovedLocal, by bone number
     body::Qs game[kMostBones];       // the game's own pose, model space
     body::Qs solved[kMostBones];     // with the arms and the chest posed, model space (a bone not moved: the game's)

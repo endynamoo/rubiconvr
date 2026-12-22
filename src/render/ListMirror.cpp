@@ -39,6 +39,7 @@ std::atomic<uint64_t> g_hooked{0}, g_made{0}, g_recordings{0}, g_noFree{0};
 constexpr uint32_t kSampleEvery = 61;
 std::atomic<uint64_t> g_calls{0}, g_extraTicks{0};
 thread_local uint32_t t_sample = 0;
+thread_local int t_ownLists = 0;  // OwnLists alive on this thread
 inline int64_t Ticks() {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
@@ -299,9 +300,9 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         } else if constexpr (Slot == kSlotPipeline) {
             fn(self, kPalPipeline, reinterpret_cast<uint64_t>(std::get<0>(args)), 0, 0);
         } else if constexpr (Slot == kSlotGfxRootSig) {
-            fn(self, kPalGfxRootSig, 0, 0, 0);
+            fn(self, kPalGfxRootSig, reinterpret_cast<uint64_t>(std::get<0>(args)), 0, 0);
         } else if constexpr (Slot == kSlotCmpRootSig) {
-            fn(self, kPalCmpRootSig, 0, 0, 0);
+            fn(self, kPalCmpRootSig, reinterpret_cast<uint64_t>(std::get<0>(args)), 0, 0);
         } else if constexpr (Slot == kSlotSetIb) {
             const D3D12_INDEX_BUFFER_VIEW* view = std::get<0>(args);
             fn(self, kPalIndexBuffer, view ? view->BufferLocation : 0, 0, 0);
@@ -340,6 +341,7 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
     }
 
     static R STDMETHODCALLTYPE Hk(List* self, A... a) {
+        if (t_ownLists > 0) return Orig()(self, a...);
         if constexpr (Slot == kSlotSetRts) {
             SetTargets(self, a...);
         } else if constexpr (Slot == kSlotClearRtv) {
@@ -478,6 +480,7 @@ Mirror* TakeFreeLocked(List* like) {
 HRESULT STDMETHODCALLTYPE HkReset(List* self, ID3D12CommandAllocator* alloc, ID3D12PipelineState* pso) {
     const PFN_Reset reset = Wait(g_reset);
     const HRESULT hr = reset(self, alloc, pso);
+    if (t_ownLists > 0) return hr;
     if (const PaletteEvent fn = g_paletteEvent.load(std::memory_order_relaxed)) {
         fn(self, kPalReset, 0, 0, 0);
         fn(self, kPalPipeline, reinterpret_cast<uint64_t>(pso), 0, 0);
@@ -513,6 +516,7 @@ HRESULT STDMETHODCALLTYPE HkReset(List* self, ID3D12CommandAllocator* alloc, ID3
 HRESULT STDMETHODCALLTYPE HkClose(List* self) {
     const PFN_Close close = Wait(g_close);
     const HRESULT hr = close(self);
+    if (t_ownLists > 0) return hr;
     GameList* g = (self == t_lastList) ? t_lastGame : Find(self, false);
     if (!g) return hr;
     Mirror* m = g->current.load(std::memory_order_acquire);
@@ -550,6 +554,9 @@ bool Allowed(void* target, const char* what) {
 }
 
 }  // namespace
+
+OwnLists::OwnLists() { ++t_ownLists; }
+OwnLists::~OwnLists() { --t_ownLists; }
 
 bool Install(void* devicePtr) {
     if (g_installed.exchange(true)) return true;

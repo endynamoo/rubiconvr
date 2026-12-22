@@ -21,6 +21,7 @@
 
 #include "camwrite/StereoConfig.h"
 #include "common/Log.h"
+#include "flicker/FlickerMeter.h"
 #include "render/FramePace.h"
 #include "upscale/StereoUpscale.h"
 #include "ui/UiSplit.h"
@@ -155,6 +156,7 @@ bool EnsureChains(int64_t gameFormat, uint32_t w, uint32_t h) {
     for (int e = 0; e < 2; ++e) {
         XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
         info.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+        if (flicker::Asked()) info.usageFlags |= XR_SWAPCHAIN_USAGE_SAMPLED_BIT;  // the flicker meter reads them
         info.format = pick.format;
         info.sampleCount = 1;
         info.width = w;
@@ -345,6 +347,23 @@ void RecordCopy(ID3D12GraphicsCommandList* list, const stereo::EyeImage pair[2],
     list->ResourceBarrier(4, b);
 }
 
+// The flicker meter's look at the pair just put into the swapchains (flicker/FlickerMeter.h; nothing without its file).
+void MeasureFlicker(ID3D12GraphicsCommandList* list, int li, const stereo::EyeImage pair[2], const upscale::EyePlan plans[2],
+                    bool upscaled, const uint32_t index[2]) {
+    if (!flicker::meter::Busy()) return;
+    flicker::EyeSource src[2];
+    flicker::PairInfo info;
+    info.gameFrame = pair[0].gameFrame;
+    info.headFrame = g_frameId;
+    for (int e = 0; e < 2; ++e) {
+        src[e] = {g_chains[e].images[index[e]].texture, D3D12_RESOURCE_STATE_RENDER_TARGET, g_chainFormat, g_chainW, g_chainH,
+                  0, 0, g_chainW, g_chainH};
+        const upscale::Tan4 t = upscale::TanOf(upscaled ? plans[e].fov : pair[e].view.fov);
+        info.view[e] = {static_cast<float>(t.l), static_cast<float>(t.r), static_cast<float>(t.u), static_cast<float>(t.d)};
+    }
+    flicker::meter::Record(list, li, src, info);
+}
+
 }  // namespace
 
 // Native stereo's switch is there (read at start: the layer's source is chosen once; `replay` and `eyes` change
@@ -374,6 +393,7 @@ void Configure(const std::wstring& exeDir) {
     // Each eye's image upscaled to the headset's per-eye size on its way in (rubiconvr_upscale.txt; the game's
     // images only, not the test pattern).
     if (g_gameOn) upscale::eyes::Configure(exeDir);
+    if (g_gameOn) flicker::meter::Configure(exeDir);
 }
 
 void Recentred() {
@@ -419,6 +439,7 @@ void Begin(const SessionInfo& info) {
         stereo::gameeyes::SetReadFence(info.fence);
         stereo::gameeyes::SetWanted(true);
         upscale::eyes::Begin(info.device, info.queue, info.fence, info.fenceValue);
+        flicker::meter::Begin(info.device, info.queue, info.fence);
     } else {
         g_source = stereo::MakeTestPatternSource(g_fixed);
     }
@@ -490,6 +511,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
             } else if (newPair) {
                 RecordCopy(list, pair, index);
             }
+            if (newPair && g_gameOn) MeasureFlicker(list, li, pair, plans, upscaled, index);
             const HRESULT hr = list->Close();
             if (SUCCEEDED(hr)) {
                 ID3D12CommandList* lists[] = {list};
@@ -497,6 +519,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
             }
             g_info.queue->Signal(g_info.fence, ++*g_info.fenceValue);
             g_listFence[li] = *g_info.fenceValue;
+            flicker::meter::Queued(g_listFence[li], SUCCEEDED(hr));
             if (newPair) {
                 g_source->DoneReading(pair, *g_info.fenceValue);
                 for (int e = 0; e < 2; ++e) {
@@ -611,6 +634,7 @@ void End() {
         stereo::gameeyes::SetWanted(false);
         stereo::gameeyes::SetReadFence(nullptr);
         upscale::eyes::End();
+        flicker::meter::End();
     }
     DestroyChains();
     if (g_source) {

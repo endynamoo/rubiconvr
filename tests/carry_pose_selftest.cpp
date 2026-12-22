@@ -517,7 +517,7 @@ int main() {
         GamePose last;
         const char* why = "";
         std::vector<uint8_t> bytes[kArrays];
-        bool planned = true, one = true, taken = true;
+        bool planned = true, one = true, taken = true, kept = true;
         float farthest = 0;
         for (int i = 0; i < 200; ++i) {
             w.legs = 0.5f * std::sin(i * 0.05f);
@@ -546,17 +546,65 @@ int main() {
                 if (k.sane) std::memcpy(bytes[static_cast<int>(k.array)].data() + static_cast<size_t>(k.bone) * kQs, k.game, kQs);
             std::vector<Qs> l(static_cast<size_t>(w.rig.n)), m(static_cast<size_t>(w.rig.n));
             for (int b = 0; b < w.rig.n; ++b) l[b] = rv::body::LoadQs(bytes[0].data() + b * kQs), m[b] = rv::body::LoadQs(bytes[1].data() + b * kQs);
+            // One pose but for the weapons: their places are in the model array alone.
+            for (int s = 0; s < 2; ++s) {
+                const int gun = w.rig.arm[s].weapon;
+                one = one && Diff(m[gun], w.posed[gun]).metres < 1e-3f;
+                kept = kept && std::memcmp(&l[gun].t, &w.pose.local[gun].t, sizeof(V3)) == 0;
+                farthest = std::max(farthest, Len(LocalFromModel(m[w.rig.arm[s].hand], m[gun]).t));
+                m[gun] = Mul(m[w.rig.arm[s].hand], l[gun]);
+            }
             const PoseSync sync = CheckSync(l, m, w.ac.parents);
             if (one && !(sync.worstM < 0.002f)) std::printf("      frame %d: the arrays differ by %.4f m at %s\n", i, sync.worstM, sync.worstBone >= 0 ? w.ac.names[sync.worstBone].c_str() : "?");
             one = one && sync.worstM < 0.002f;
-            for (int s = 0; s < 2; ++s) {
-                one = one && Diff(m[w.rig.arm[s].weapon], w.posed[w.rig.arm[s].weapon]).metres < 1e-3f;
-                farthest = std::max(farthest, Len(l[w.rig.arm[s].weapon].t));
-            }
         }
         std::printf("      a weapon bone up to %.2f m from its hand\n", farthest);
-        Check(planned && one && farthest > 2, "the plan's rules let a weapon bone sit metres from its hand, and both arrays are one pose");
+        Check(planned && one && farthest > 2, "the plan's rules let a weapon bone sit metres from its hand; else both arrays are one pose");
+        Check(kept, "... and its place in the local array stays the game's: nothing is left behind there for the game to keep");
         Check(taken, "... and the game's own pose is read back whole while ours is in the arrays, its guns in their hands");
+    }
+
+    {
+        // A game that writes only the bones' turns into its local array and leaves the places as it finds them (run64), then
+        // composes the model array from it. Stowed, drawn, and let go in the middle of a way: the gun is in its hand again.
+        for (const bool letGo : {false, true}) {
+            World w;
+            Ledger ledger;
+            Solution answer;
+            const char* why = "";
+            w.Game();
+            std::vector<uint8_t> bytes[kArrays];
+            bytes[0] = Bytes(w.pose.local);
+            double off = 0;
+            for (int i = 0; i < 160; ++i) {
+                Carry c = Said(w, Place::Hand, i > 20 && i < 80 ? Place::Holster : Place::Hand);
+                w.t += 1 / 90.0;
+                w.legs = 0.5f * std::sin(i * 0.05f);
+                w.Game();
+                std::vector<Qs> l(static_cast<size_t>(w.rig.n));
+                for (int b = 0; b < w.rig.n; ++b) {
+                    l[b] = rv::body::LoadQs(bytes[0].data() + b * kQs);
+                    l[b].q = w.pose.local[b].q;
+                }
+                bytes[0] = Bytes(l);
+                bytes[1] = Bytes(Composed(l, w.ac.parents));
+                const std::vector<Qs> games = Composed(l, w.ac.parents);
+                for (int a = 0; a < kArrays; ++a) ledger.Look(static_cast<Array>(a), Hook::Camera, bytes[a].data(), static_cast<size_t>(w.rig.n));
+                if (i > 130 || (letGo && i > 85)) off = std::max(off, static_cast<double>(Diff(LocalFromModel(games[w.rig.arm[1].hand], games[w.rig.arm[1].weapon]), w.rig.restLocal[w.rig.arm[1].weapon]).metres));
+                if (letGo && i >= 85) continue;  // half way back into the hand: nothing of ours from here on
+                w.pose.local = l, w.pose.model = games;
+                w.poser.Update(w.cfg, &c, w.Ms(), w.t);
+                SolveInput in = w.In();
+                in.empty[1] = w.poser.Empty(1);
+                w.solver.Step(w.rig, w.vrik, in, &w.posed, &w.rep);
+                if (w.poser.Busy()) w.poser.Apply(w.hips, w.rig, w.cfg, w.vrik, w.pose.model, &w.posed);
+                if (!MakeSolution(w.rig, w.pose, w.posed, static_cast<uint64_t>(i), 0, &answer, &why)) continue;
+                w.poser.Put(w.hips, w.rig, &answer);
+                std::vector<Kept> stale;
+                ApplySolution(answer, Space::Both, bytes, &ledger, &stale, [](Array, int, const uint8_t*, int) { return true; });
+            }
+            CheckUnder(off * 1000, 0.1, letGo ? "a game that leaves our places, let go half way: the gun off its place in the hand, mm" : "a game that leaves our places, stowed and drawn: the gun off its place in the hand, mm");
+        }
     }
 
     // ---- In the draw data ----
