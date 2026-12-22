@@ -6,7 +6,7 @@ motion controls to fly and fight with your hands.
 
 **Status: the game loads in VR.** M1 works: the launcher starts the game offline with the mod loaded, and
 the game plays on a big screen in front of you in the headset, at the headset's own rate (tested on a Quest 3
-over Virtual Desktop, 2026-12-21). On the day-two test build it plays in true native stereo from the AC's head,
+over Virtual Desktop, 2026-12-21). On the day-one test build it plays in true native stereo from the AC's head,
 and the AC's arms follow your controllers; that code lands here next. Nothing to download yet. The plan is in
 [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -19,7 +19,7 @@ first headset session; in the headset it plays on the big M1 screen, 2560 x 1440
 
 ### Seen in the headset
 
-The tests below were watched in the headset on day one. Each GIF is the flat game window, recorded on the
+The tests below were watched in the headset on day zero. Each GIF is the flat game window, recorded on the
 PC; in the headset this is the floating screen. The pilot name is blurred.
 
 <p align="center">
@@ -64,7 +64,7 @@ apply that patch only to the passes that draw geometry, so both eyes get full de
   <img src="assets/smooth-locomotion.gif" width="640" alt="The view from the AC's head in AC test: the player looks to one side and the AC turns to follow, while the view stays steady">
 </p>
 
-*Smooth locomotion (day two): you walk where you face, and when you look more than 15° to the side the AC
+*Smooth locomotion (day one): you walk where you face, and when you look more than 15° to the side the AC
 turns to follow while your view stays steady. In AC test, one eye's view; the flat game window, recorded on
 the PC.*
 
@@ -72,21 +72,21 @@ the PC.*
   <img src="assets/weapon-firing.gif" width="640" alt="Firing from the AC's head in AC test: the right arm's gun flashes, then both shoulder cannons swing forward beside the view and fire a blue beam">
 </p>
 
-*Firing from the cockpit (day two): the arm gun, then both shoulder cannons folding forward past your head and
+*Firing from the cockpit (day one): the arm gun, then both shoulder cannons folding forward past your head and
 firing. In AC test, one eye's view; the flat game window, recorded on the PC.*
 
 <p align="center">
   <img src="assets/arms-follow-hands.gif" width="560" alt="Both of the AC's arms and the guns in its hands lift, turn and lower as the player moves the motion controllers">
 </p>
 
-*Your arms are the AC's arms (day two): both arms, hands and guns follow the motion controllers. The arms still
+*Your arms are the AC's arms (day one): both arms, hands and guns follow the motion controllers. The arms still
 drop out for single frames; that is being fixed.*
 
 <p align="center">
   <img src="assets/arms-firing.gif" width="560" alt="The right gun fires while held up by the player's own hand, then a shoulder cannon fires a blue beam over both raised guns">
 </p>
 
-*Firing with your own arms raised (day two). The shots still go to the game's reticle; aiming each gun with its own
+*Firing with your own arms raised (day one). The shots still go to the game's reticle; aiming each gun with its own
 hand is being built, and the shoulder weapons will keep the reticle.*
 
 ## Changelog
@@ -94,9 +94,9 @@ hand is being built, and the shoulder weapons will keep the reticle.*
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
-**2026-12-22, day two**
+**2026-12-22, day one**
 
-The ✅ lines were seen in the headset on the day-two test build; their code lands in pull requests still to come.
+The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
 - 📼 **Weapons from the AC's head:** clips of the arm guns and the shoulder cannons firing, seen from inside.
 - ✅ **Native stereo, both eyes lit right:** the right eye's dark walls and streaks are gone. The mod had mistaken
   other data for a camera value and written over it. Finding the camera values takes about 1 ms a frame, down
@@ -119,7 +119,7 @@ The ✅ lines were seen in the headset on the day-two test build; their code lan
   finished very fast and counted it as failed, and one test failed when its threads started late. Both
   fixed, at the cause. (#35)
 
-**2026-12-21, day one**
+**2026-12-21, day zero**
 - 🧪 **Native stereo: the right eye's lighting fixed (in a test mode).** The right eye had unlit walls and
   streaks; a live bisect traced it to one camera patch, and with that held back both eyes' lighting matches
   in the headset. Next: full depth with correct lighting, the head camera merged in (#34).
