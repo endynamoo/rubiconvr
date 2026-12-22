@@ -1,7 +1,7 @@
 #pragma once
 
 // The dummy points of the AC's own models (docs/SHOT-AIM.md 3b): named places the game hangs things on, a gun's muzzle among
-// them. Read only, and only by the shot probe: which number is a weapon's muzzle is not known, so nothing aims by them yet.
+// them. Read only, and only by the shot probe: nothing aims by them yet.
 // Pure over the bridge's memory: shot_aim_selftest. Offsets [static], armoredcore6.exe 1.9.0.0.
 //
 // The way there is the game's own (PlayerIns' vtable +0x578 -> +0x10DE570 -> +0x11063F0 -> +0x10FA730): the assembled model
@@ -136,13 +136,15 @@ inline std::vector<ModelPiece> ReadModelPoints(Memory& m, const AddressTable& t,
     return all;
 }
 
-// The point a gun's muzzle would be, if its model lies in the hand as its bone does (+X the barrel) [guess]: of those that look
-// along the barrel within 10 degrees and lie no more than 1.5 m off it, the furthest ahead. Null: none, no gun.
+// A gun's muzzle: its model looks along -Z, and rifle 10020100's points 200 and 300 lie 3.58 m that way, where the drawn muzzle is
+// [live, run71]. Of the points 1 to 9 m ahead (a set of marks at 10, 20, 30 and 40 m is no gun) and no more than 1.5 m off the
+// line, the furthest; of two in one place the first. Null: none. A blade's (300) is found as well: what is in the hand must be known beside it.
 inline const ModelPoint* LikelyMuzzle(const ModelPiece& p) {
     const ModelPoint* best = nullptr;
     for (const ModelPoint& q : p.points) {
-        if (!(q.along[0] > 0.985f) || !(q.at[0] > 0.5f) || !(std::hypot(q.at[1], q.at[2]) < 1.5f)) continue;
-        if (!best || q.at[0] > best->at[0] + 0.01f) best = &q;
+        const float ahead = -q.at[2];
+        if (!(ahead > 1.0f && ahead < 9.0f) || !(std::hypot(q.at[0], q.at[1]) < 1.5f)) continue;
+        if (!best || ahead > -best->at[2] + 0.01f) best = &q;
     }
     return best;
 }

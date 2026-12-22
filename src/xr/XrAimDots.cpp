@@ -100,10 +100,11 @@ void Reload(uint64_t nowMs) {
         p = aim::ParseDots(std::string_view(buf, n));
     }
     g_config = p.config;
-    Log("aim dots: %ls %s: %s, a dot %s, %.2f deg across, %.0f m along each barrel, a line of %.0f m from the muzzle, fading from "
-        "%.0f to %.0f deg off the look, on blades %s, colours %06X (left, a ring) and %06X (right, a dot)%s%s",
+    Log("aim dots: %ls %s: %s, a dot %s, %.2f deg across, %.0f m along each barrel, a line of %.0f m from the muzzle at %.0f %%, drawn %s after its solve, "
+        "fading from %.0f to %.0f deg off the look, on blades %s, colours %06X (left, a ring) and %06X (right, a dot)%s%s",
         aim::kDotsFile, has ? "read" : "is gone", g_config.on ? "on" : "off", g_config.dot ? "on" : "off",
         static_cast<double>(g_config.sizeDeg), static_cast<double>(g_config.distanceM), static_cast<double>(g_config.lineM),
+        static_cast<double>(g_config.bright) * 100, g_config.late < 0 ? "as late as the arm" : g_config.late == 0 ? "0 frames" : g_config.late == 1 ? "1 frame" : "2 frames",
         static_cast<double>(g_config.fadeFromDeg), static_cast<double>(g_config.fadeToDeg), g_config.blades ? "too" : "not",
         g_config.colour[0], g_config.colour[1], p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
 }
@@ -242,10 +243,10 @@ int Frame(bool show, uint64_t shownHeadFrame, uint64_t shownGameFrame, const XrC
     int count = 0;
     for (int hand = 0; hand < 2; ++hand) {
         aim::ViewRay ray;
-        if (!aim::ViewRayFor(hand, shownHeadFrame, shownGameFrame, &ray) || (ray.blade && !g_config.blades)) continue;
-        const int level = aim::LevelFor(aim::Raised(ray, head.head, g_config));
-        if (level < 0) continue;  // the gun hangs down, or points far off to the side
-        auto add = [&](int cell, const stereo::Pose& pose, float w, float h) {
+        if (!aim::ViewRayFor(hand, shownHeadFrame, shownGameFrame, &ray, g_config.late) || (ray.blade && !g_config.blades)) continue;
+        const float raised = aim::Raised(ray, head.head, g_config);  // 0: the gun hangs down, or points far off to the side
+        const int lineLevel = aim::LevelFor(raised * g_config.bright), dotLevel = aim::LevelFor(raised);
+        auto add = [&](int cell, int level, const stereo::Pose& pose, float w, float h) {
             XrCompositionLayerQuad& q = g_layers[count];
             q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
             q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;  // premultiplied
@@ -257,16 +258,16 @@ int Frame(bool show, uint64_t shownHeadFrame, uint64_t shownGameFrame, const XrC
             q.size = {w, h};
             out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
         };
-        if (g_config.lineM > 0) {
+        if (g_config.lineM > 0 && lineLevel >= 0) {
             const aim::LinePlace l = aim::PlaceLine(ray, head.head, g_config.lineM, camwrite::EyeScale());
-            if (l.lengthM > 0 && std::isfinite(l.widthM)) add(2 + hand, l.pose, l.widthM, l.lengthM);
+            if (l.lengthM > 0 && std::isfinite(l.widthM)) add(2 + hand, lineLevel, l.pose, l.widthM, l.lengthM);
         }
-        if (!g_config.dot) continue;
+        if (!g_config.dot || dotLevel < 0) continue;
         float metres = g_config.distanceM;
         const bool hit = aim::HitDistance(hand, &metres);
         const aim::DotPlace d = aim::PlaceDot(ray, head.head, metres, camwrite::EyeScale(), g_config.sizeDeg);
         if (!(d.sizeM > 0) || !std::isfinite(d.sizeM)) continue;
-        add(hand, d.pose, d.sizeM, d.sizeM);
+        add(hand, dotLevel, d.pose, d.sizeM, d.sizeM);
         if (!g_logged[hand]) {
             g_logged[hand] = true;
             Log("aim dots: the %s gun's mark shows at (%.1f, %.1f, %.1f) in LOCAL, %.1f m from the head (%s %.0f m along the "

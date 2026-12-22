@@ -283,7 +283,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **The guns point where you point (untested in the headset):** each arm weapon's barrel now runs along its
   controller's aim ray instead of lying as the grip is held; the aim is steadied (2.5 ms late at 100 degrees a second),
   the wrist stays inside its limit and the elbow goes behind the gun. The ray from each muzzle is published for the
-  shots to follow, and `on` in `rubiconvr_aim_dots.txt` shows a small mark where each gun points. The shoulder weapons
+  shots to follow, and `on` in `rubiconvr_aim_dots.txt` shows a short faint line out of each gun. The shoulder weapons
   keep the game's reticle ([docs/HAND-RAY.md](docs/HAND-RAY.md)) (#?).
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then

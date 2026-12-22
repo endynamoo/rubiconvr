@@ -540,6 +540,8 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
     const bool carried = carry::Latest(&held);
     blade::Blade blade;
     const bool haveBlade = blade::Latest(&blade);
+    aim::SetBarrelAxis(g_cfg.barrel);
+    const uint32_t late = g_cfg.at == Hook::Pose && !g_held.load(std::memory_order_relaxed) ? 1 : 0;  // as ArmsDrawnLate above
     for (int side = 0; side < 2; ++side) {
         const ArmReport& a = g_stats.body.arm[side];
         const bool points = a.posed && a.fade >= 0.99f && Finite(a.muzzle) && Finite(a.barrel) &&
@@ -551,6 +553,7 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
         view.frame = frame;
         view.headFrame = g_aimFrame.headFrame;
         view.ref = g_aimFrame.ref;
+        view.late = late;
         if (points) {
             const V3 d = UnitOr(Rot(g_aimFrame.rot, a.barrel), V3{0, 0, 1});
             const V3 o = aim::ShotStart(g_aimFrame.pos + Rot(g_aimFrame.rot, a.muzzle), d, g_cfg.muzzle[0], g_cfg.shotStart);
