@@ -2236,6 +2236,11 @@ bool TargetSize(uint64_t handle, uint32_t* width, uint32_t* height) {
     return true;
 }
 
+uint64_t TargetId(uint64_t handle) {
+    const Target t = TargetOf(static_cast<SIZE_T>(handle));
+    return t.known ? t.id : 0;
+}
+
 size_t UploadList(uint64_t* vas, uint64_t* sizes, size_t max) {
     size_t n = 0;
     AcquireSRWLockShared(&g_uploadLock);

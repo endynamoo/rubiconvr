@@ -41,6 +41,7 @@
 #include "nstereo/SignalHold.h"
 #include "nstereo/StallWatch.h"
 #include "render/CamWrite.h"
+#include "render/DepthProbe.h"
 #include "render/FrameCopy.h"
 #include "render/ListMirror.h"
 #include "render/NsProbe.h"
@@ -1204,6 +1205,7 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
         ++(shadow ? info->shadowPasses : info->otherPasses);
         if (scene) ++info->scenePasses;
         ReleaseSRWLockExclusive(&info->lock);
+        if (scene) depthprobe::OnTargets(mirror, size, static_cast<uint32_t>(va));
         return;
     }
     if (kind == listmirror::kRootSignature) {
@@ -2349,6 +2351,7 @@ void OnReset(void* list) {
     info->shadowPasses = info->otherPasses = info->scenePasses = 0;
     info->root[0] = info->root[1] = nullptr;
     ReleaseSRWLockExclusive(&info->lock);
+    depthprobe::OnReset(list);
 }
 
 void OnBarrier(void* list, UINT n, const D3D12_RESOURCE_BARRIER* b) {
@@ -2644,6 +2647,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         ReleaseSRWLockShared(&info->lock);
     }
     const std::vector<Transition> back = nstereo::RestoreTransitions(all);
+    if (eyesNow) depthprobe::OnFrame(replayLists, all, lists.size() - replayLists.size());
     // The tables' CBVs, through the heaps: the descriptors their root signature says are constant buffers.
     if (eyesNow && !tableUses.empty() && g_descInc) {
         std::sort(tableUses.begin(), tableUses.end(), [](const TableUse& a, const TableUse& b) {
