@@ -11,6 +11,8 @@
 #include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/StartupWatch.h"
+#include "render/CamWrite.h"
+#include "render/NsProbe.h"
 #include "xr/XrScreen.h"
 
 namespace {
@@ -51,9 +53,15 @@ DWORD WINAPI MainThread(LPVOID) {
     // loader lock and the hooks' freezes. Read only; before any hook. The XR thread calls MarkShown
     // at the game's first image in the headset (with the VR screen off, the watch gives up later).
     rv::startupwatch::Start();
+    // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
+    // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
+    rv::nsprobe::Start();
     // M1: the game's image on a flat screen in the headset, unless rubiconvr_flat.txt is next to
     // the game's exe. Before the game makes its swap chain (the launcher loads us suspended).
     const bool vrScreen = rv::xrscreen::Start();
+    // M2 P2: the camera write, only with rubiconvr_cam_test.txt or rubiconvr_cam_head.txt next to the
+    // game's exe (render/CamWrite.h). Data writes into the camera objects; nothing in the exe's code.
+    rv::camwrite::Start(vrScreen);
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

@@ -210,6 +210,33 @@ rv_selftest(pad_map_selftest)
 rv_selftest(input_route_selftest)
 # --- end VR controls --------------------------------------------------------------------------
 
+# --- NS probe ---------------------------------------------------------------------------------
+# M2 step P1, the native-stereo probe (src/render/NsProbe.h, docs/NATIVE-STEREO-RESEARCH.md): armed
+# only by rubiconvr_ns_probe.txt next to the game. D3D12 hooks in the system runtime, camera reads as
+# data. Its pure logic lives in src/probe/ with one self-test each.
+target_sources(rubiconvr PRIVATE
+    src/render/NsProbe.cpp
+    src/probe/D3D12Slots.c
+)
+# The probe's matrix classification, pass summaries, burst clock, camera scan and D3D12 slots.
+rv_selftest(ns_matrix_selftest)
+rv_selftest(ns_pass_selftest)
+rv_selftest(ns_burst_selftest)
+rv_selftest(ns_camera_selftest)
+rv_selftest(ns_slots_selftest SOURCES src/probe/D3D12Slots.c)
+# --- end NS probe -----------------------------------------------------------------------------
+
+# --- Camera write -----------------------------------------------------------------------------
+# M2 step P2, the first camera write (src/render/CamWrite.h, docs/NATIVE-STEREO-RESEARCH.md section 6):
+# armed only by rubiconvr_cam_test.txt or rubiconvr_cam_head.txt next to the game. Data writes into the
+# camera objects; ExecuteCommandLists hooked in the D3D12 runtime for the frame's timing. Pure parts in
+# src/camwrite/: the matrix edits and the head camera, the switch files, the timing classifier.
+target_sources(rubiconvr PRIVATE src/render/CamWrite.cpp)
+rv_selftest(cam_math_selftest)
+rv_selftest(cam_config_selftest)
+rv_selftest(cam_timing_selftest)
+# --- end Camera write -------------------------------------------------------------------------
+
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
 # backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic
