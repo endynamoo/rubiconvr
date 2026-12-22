@@ -76,6 +76,7 @@ address).
 | CSRemo vtable, CSRemoMan vtable | `+0x3A38FE0`, `+0x3A3E818` | vtable | CUTSCENES 2.2 |
 | `CSMovie` | `+0x4F2ECF8` | global | CUTSCENES 3.2 |
 | CSMovie vtable, CSMovieIns vtable | `+0x3B4A188`, `+0x3B4B438` | vtable | CUTSCENES 3.2 |
+| CSChrAsmModelIns, CSPartsModelIns, animation poser, animated pose vtables | `+0x39F8B10`, `+0x39FBC40`, `+0x3A79088`, `+0x3A7BA58` | vtable | RELOAD-PARTS, the watch |
 | CSSfx manager | `+0x4E29820` | global | SWORD-EFFECT |
 | CSFD4SingleSfxIns vtable | `+0x3B10358` | vtable | SWORD-EFFECT |
 | CSFD4TraceSfxIns vtable | `+0x3B106D8` | vtable | SWORD-EFFECT |
@@ -126,6 +127,7 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `MenuRead` | CSMenuMan | no |
 | `CutsceneRead` | CSRemo, its vtable, CSRemoMan steps and vtable | no |
 | `MovieRead` | CSMovie, its vtable, CSMovieIns vtable | no |
+| `PartsRead` | those four (with `AmmoRead` and `BodyRead`) | no |
 | `LookRead` | WorldChrMan, its vtable, ChrCam vtable, ChrFollowCam2 vtable | no |
 | `LookWrite` | the same | yes (known build only): face-look's floats in the follow camera |
 | `BodyWrite` | as `BodyRead` | yes (known build only): the arm bones in the AC's pose arrays (the VRIK body, [VRIK-V1-BUILD.md](VRIK-V1-BUILD.md)) |

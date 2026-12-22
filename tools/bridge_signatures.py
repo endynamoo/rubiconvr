@@ -2,7 +2,7 @@
 # armoredcore6.exe's plain first .text (never the packer's second code section): for each address the
 # bridge uses (src/bridge/Addresses.cpp), every RIP-relative load (a global) or lea (a vtable or table)
 # that names it, the operand and other relocatable bytes (other RIP-relative operands, call/jmp targets,
-# absolute image addresses) wildcarded, and the shortest pattern from 10 to 48 bytes that matches once.
+# absolute image addresses) wildcarded, and the shortest pattern from 10 to 60 bytes that matches once.
 # Prints each pattern and its place, to paste into Addresses.cpp with the new RVA.
 #
 # Run it from outside the game folder, with Python -I; it only reads the exe, nothing is written:
@@ -49,6 +49,10 @@ TARGETS = {
     "CSMovie": (0x4F2ECF8, "load"),
     "CSMovieVtable": (0x3B4A188, "lea"),
     "CSMovieInsVtable": (0x3B4B438, "lea"),
+    "AsmModelVtable": (0x39F8B10, "lea"),
+    "PartModelVtable": (0x39FBC40, "lea"),
+    "PoserVtable": (0x3A79088, "lea"),
+    "AnimPoseVtable": (0x3A7BA58, "lea"),
 }
 
 path = sys.argv[1]
@@ -150,7 +154,7 @@ for name, (rva, kind) in TARGETS.items():
     print(f"\n{name} rva 0x{rva:X}: {len(ps)} raw, {len(sites)} {kind} sites")
     best = None
     for st in sites[:400]:
-        for length in range(10, 49, 2):
+        for length in range(10, 61, 2):
             pat = wild_mask(st, length)
             fixed = sum(b is not None for b in pat)
             if fixed < 8:

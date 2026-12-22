@@ -33,6 +33,7 @@
 #include "platform/StartupWatch.h"
 #include "push/SwordPush.h"
 #include "reload/MagazineView.h"
+#include "reload/PartWatch.h"
 #include "reload/Reload.h"
 #include "reload/ReloadSound.h"
 #include "reload/WeaponAmmo.h"
@@ -198,6 +199,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are the picture's: where
     // a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
     rv::weaponammo::Start(&rv::reload::view::WellOf, &rv::reload::view::OnEvent);
+    // The arm weapons' own bones (reload/PartWatch.h, docs/RELOAD-PARTS.md): read only, while rubiconvr_reload.txt is there;
+    // `parts trace` in it writes every reload down.
+    rv::reload::watch::Start({});
     // The energy blade's cost (docs/BLADE.md): taken where the blade is stepped (blade/BladeEnergy.h TakeEnergy); this
     // starts its log lines and the read-only probe behind rubiconvr_energy_probe.txt.
     rv::blade::StartEnergy();
