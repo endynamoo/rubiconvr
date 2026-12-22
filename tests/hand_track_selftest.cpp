@@ -1,5 +1,6 @@
-// A controller out of the cameras' sight (src/xr/HandTrack.h): held, not slid away, and back without a jump. The slide is
-// run68's, 15:20:36: about 40 cm in 1.2 s, then back in one frame.
+// A controller out of the cameras' sight (src/xr/HandTrack.h): followed as the headset guesses it and back without a jump; with
+// `hold on` held, not slid away. The slide is run68's, 15:20:36: about 40 cm in 1.2 s, then back in one frame. The other one is
+// run70's, 15:46:06: the headset, just put on, gave the left hand's old place for 1.13 s, then its real one 57 cm away.
 //   build\bin\hand_track_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -55,8 +56,53 @@ struct Rig {
 }  // namespace
 
 int main() {
+    {  // One to one: a hand that moves out of sight is never made to stand still.
+        Rig r;
+        r.Seen(1);
+        float worst = 0;
+        for (int i = 0; i < 120; ++i) {  // 67 cm in a second, the guess right all the way
+            r.real.x += 0.0056f;
+            r.Step(false);
+            worst = std::max(worst, Cm(r.out, r.real));
+        }
+        r.jump = 0;
+        r.Seen(0.1f);
+        Check(worst < 1e-3f && r.jump < 0.6f && Cm(r.out, r.real) < 0.1f, "moving out of sight: where the headset has it, all the way and back into sight");
+        Check(r.told.jumpCm < 1, "... with no jump to speak of");
+    }
+    {  // Run70's: the headset gives the old place for 1.13 s, then the real one, 57 cm away; the hand is on the move by then.
+        Rig r;
+        r.Seen(1);
+        for (int i = 0; i < 136; ++i) r.Step(false);
+        r.real = Add(r.real, {0.2f, 0.22f, 0.48f});
+        r.jump = 0;
+        for (int i = 0; i < 24; ++i) {
+            r.real.y += 0.005f;
+            r.Step(true);
+        }
+        Check(r.jump < 11 && Cm(r.out, r.real) < 1.2f, "run70's wake-up: 57 cm eased within 0.2 s, on top of the hand's own way");
+        Check(r.told.told && r.told.jumpCm > 50, "... and told");
+    }
+    {  // Run68's slide, followed: off with the guess, back without a jump.
+        Rig r;
+        r.Seen(1);
+        r.Blind(1.2f, 41);
+        Check(Cm(r.out, Add(r.real, r.slide)) < 1e-3f, "run68's slide: as the headset guesses it");
+        r.jump = 0;
+        r.Seen(0.3f);
+        std::printf("      seen again: the most it moved in a frame %.1f cm (the guess was 41 cm off)\n", r.jump);
+        Check(r.jump < 7 && Cm(r.out, r.real) < 0.2f, "... seen again: eased to its place");
+        Check(r.told.told && !r.told.held && r.told.jumpCm > 38 && r.told.seconds > 1.1f, "... and told");
+        const Vec3 before = r.out;
+        for (int i = 0; i < 12; ++i) {
+            r.real.y += 0.01f;
+            r.Step(true);
+        }
+        Check(std::fabs(r.out.y - before.y - 0.12f) < 2e-3f, "... and one to one again");
+    }
     {
         Rig r;
+        r.c.hold = true;
         r.Seen(1);
         Check(Cm(r.out, r.real) < 1e-3f, "seen: where the runtime has it");
         r.jump = 0;
@@ -69,15 +115,9 @@ int main() {
         Check(r.jump < 1.5f && Cm(r.out, r.real) < 0.2f, "seen again: back at its place, without a jump");
         Check(r.told.told && r.told.seconds > 1.1f && r.told.guessCm > 30 && r.told.realCm < 6, "... and told, with how far the guess had gone");
     }
-    {
-        Rig r;
-        r.c.hold = false;
-        r.Seen(1);
-        r.Blind(1.2f, 41);
-        Check(Cm(r.out, r.real) > 40, "hold off: as the headset guesses it (what run68 showed)");
-    }
     {  // A swing: the hand goes 60 cm in 0.1 s out of the picture and comes back into it.
         Rig r;
+        r.c.hold = true;
         r.Seen(1);
         float worst = 0;
         for (int i = 1; i <= 12; ++i) {
@@ -90,6 +130,7 @@ int main() {
     }
     {  // It really moved while it was held.
         Rig r;
+        r.c.hold = true;
         r.Seen(1);
         r.Blind(0.5f, 10);
         r.real = Add(r.real, {0.3f, 0, 0});
@@ -102,6 +143,7 @@ int main() {
     }
     {  // The player walks and leans meanwhile.
         Rig r;
+        r.c.hold = true;
         r.Seen(1);
         r.Blind(0.3f, 5);
         const Vec3 off = Sub(r.out, r.head);
@@ -111,6 +153,7 @@ int main() {
     }
     {  // A runtime that never says so.
         Rig r;
+        r.c.hold = true;
         for (int i = 0; i < 600; ++i) {
             r.real.x += 0.001f;
             r.Step(false);
@@ -119,6 +162,7 @@ int main() {
     }
     {  // Gone and there again.
         Rig r;
+        r.c.hold = true;
         r.Seen(1);
         r.Blind(0.5f, 20);
         r.Step(false, false);
@@ -128,9 +172,16 @@ int main() {
     }
     {
         std::string bad;
-        const HandTrackConfig d = ParseHandTrack("", &bad), c = ParseHandTrack("\xEF\xBB\xBF# hands\r\nhold off\r\ntrace\r\ngrace 0.3 # longer\r\nback 0\r\nfoo\r\ngrace -1\r\n", &bad);
-        Check(d.hold && !d.trace, "words: none: held, no trace");
-        Check(!c.hold && c.trace && std::fabs(c.grace - 0.3f) < 1e-6f && c.back == 0 && bad == "foo; grace", "words: all of them, and what is not one");
+        const HandTrackConfig d = ParseHandTrack("", &bad),
+                              c = ParseHandTrack("\xEF\xBB\xBF# hands\r\nhold on\r\ntrace\r\ngrace 0.3 # longer\r\nback 0\r\nfoo\r\ngrace -1\r\n", &bad);
+        Check(!d.hold && !d.trace && d.lead == LeadKind::Auto && d.brake, "words: none: not held, the lead measured, no trace");
+        Check(c.hold && c.trace && std::fabs(c.grace - 0.3f) < 1e-6f && c.back == 0 && bad == "foo; grace", "words: all of them, and what is not one");
+        bad.clear();
+        const HandTrackConfig off = ParseHandTrack("lead off\nbrake off", &bad), ms = ParseHandTrack("lead 33.5\n", &bad),
+                              back = ParseHandTrack("lead 20\nlead auto", &bad);
+        Check(off.lead == LeadKind::Off && !off.brake && ms.lead == LeadKind::Fixed && std::fabs(ms.leadMs - 33.5f) < 1e-4f && back.lead == LeadKind::Auto && bad.empty(),
+              "words: lead off, a number, auto");
+        Check(ParseHandTrack("lead 61\nlead\nlead -5", &bad).lead == LeadKind::Auto && bad == "lead; lead; lead", "words: no lead past 60 ms");
     }
     std::printf("hand_track_selftest: %d failure(s)\n", g_failures);
     return g_failures ? 1 : 0;

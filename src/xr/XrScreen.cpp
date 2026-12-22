@@ -872,10 +872,10 @@ void RunSession() {
         longestWaitUs = (std::max)(longestWaitUs, nowUs() - t0);
         // The VR controls, once a headset frame (xr/XrInput.h): published for the input hooks.
         xrinput::Sync(g_session);
-        // The hands' grip and aim poses for the VRIK body (only while it asks: xrinput::WantHands), for the headset frame
-        // that will show the image the game draws from them: the head's own time (xrstereo's LocateAndPublish).
+        // The hands' grip and aim poses for the VRIK body (only while it asks: xrinput::WantHands), for the moment the
+        // image the game draws from them lights up (xr/HandLead.h).
         const int handsAhead = frameState.predictedDisplayPeriod > 0 ? pace::PoseAheadFrames() : 0;
-        xrinput::LocateHands(g_space, frameState.predictedDisplayTime + handsAhead * frameState.predictedDisplayPeriod);
+        xrinput::LocateHands(g_space, g_viewSpace, frameState.predictedDisplayTime, frameState.predictedDisplayPeriod, handsAhead);
         if (frameState.predictedDisplayPeriod > 0) {
             const double hz = 1e9 / static_cast<double>(frameState.predictedDisplayPeriod);
             if (hz - loggedHz > 0.5 || loggedHz - hz > 0.5) {

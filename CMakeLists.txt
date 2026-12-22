@@ -224,8 +224,10 @@ target_sources(rubiconvr PRIVATE
 )
 target_link_libraries(rubiconvr PRIVATE dxguid)
 rv_selftest(pad_map_selftest)
-# A controller the headset does not see is held where it was (xr/HandTrack.h).
+# A controller the headset does not see, and the hands' words (xr/HandTrack.h).
 rv_selftest(hand_track_selftest)
+# The hands for the moment their picture lights up (xr/HandLead.h).
+rv_selftest(hand_lead_selftest)
 rv_selftest(input_route_selftest)
 # --- end VR controls --------------------------------------------------------------------------
 

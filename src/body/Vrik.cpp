@@ -52,6 +52,7 @@
 #include "reload/MagazineView.h"
 #include "reload/Reload.h"
 #include "render/CamWrite.h"
+#include "render/FramePace.h"
 #include "xr/HandPose.h"
 #include "xr/StereoPose.h"
 #include "xr/XrInput.h"
@@ -174,6 +175,14 @@ struct Stats {
     float viewYawDeg = 0, bodyYawDeg = 0, usedYawDeg = 0;
 };
 Stats g_stats;
+
+// How fresh the hands are at the solve (xr/HandLead.h), over a few seconds.
+struct HandAges {
+    uint32_t solves = 0, sameFrame = 0;
+    double oldMs = 0, oldMostMs = 0, toMs = 0, apartCm = 0, apartMostCm = 0;
+    uint64_t at = 0;
+};
+HandAges g_handAges;
 
 // ---- Small things -------------------------------------------------------------------------------------------
 
@@ -405,6 +414,22 @@ bool TestPose(std::vector<Qs>* pose) {
 
 inline constexpr double kEyeFresh = 0.1;  // seconds: an older camera write is not this frame's
 
+// The hands of the headset frame whose head pose (`headTime`) the camera has, not a newer one's, and beside that head: they are
+// for the moment the picture lights up, the camera's head for a whole headset frame near it (xr/HandLead.h).
+void HandsBesideCamera(int64_t headTime, const stereo::Pose& head, stereo::HandsSnapshot* hands) {
+    HandAges& a = g_handAges;
+    ++a.solves;
+    a.sameFrame += xrinput::HandsOfHead(headTime, hands) ? 1 : 0;
+    const double apart = static_cast<double>(stereo::BesideHead(hands, head.p)) * 100;
+    const int64_t nowNs = pace::NowNs();
+    const double old = static_cast<double>(nowNs - hands->locatedNs) * 1e-6;
+    a.oldMs += old;
+    a.oldMostMs = std::max(a.oldMostMs, old);
+    a.toMs += static_cast<double>(hands->displayTime - nowNs) * 1e-6;
+    a.apartCm += apart;
+    a.apartMostCm = std::max(a.apartMostCm, apart);
+}
+
 // `arms on`: the player's side of the solve, as it is now.
 SolveInput Inputs(uint64_t frame, double nowSec) {
     SolveInput in;
@@ -448,6 +473,7 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     const uint64_t now = GetTickCount64();
     stereo::HandsSnapshot hands;
     g_aimFrame.haveHands = xrinput::NewestHands(&hands) && now - hands.tickMs < 250;
+    if (g_aimFrame.haveHands && hands.led && in.haveHead) HandsBesideCamera(seen ? eye.displayTime : head.displayTime, in.head, &hands);
     if (g_aimFrame.haveHands) {
         g_aimFrame.hands = hands;
         for (int side = 0; side < 2; ++side) {
@@ -1197,6 +1223,16 @@ void Second() {
                                     st.body.eye.z, Len(d), d.y, std::atan2(Len(d), 4.0f) / kRad));
             }
             if (st.body.arm[0].posed || st.body.arm[1].posed) lines.push_back(AimText(st.body));
+            if (HandAges& h = g_handAges; h.solves && GetTickCount64() - h.at >= 5000) {
+                const double n = h.solves;
+                if (h.at)
+                    lines.push_back(Fmt("vrik: hands: located %.1f ms before the solve (%.1f at most), for the moment %.1f ms after it (if the headset's clock "
+                                        "is the performance counter); of the camera's own headset frame in %u of %u solves; the head of the hands' moment "
+                                        "%.2f cm (%.2f at most) from the camera's, taken along",
+                                        h.oldMs / n, h.oldMostMs, h.toMs / n, h.sameFrame, h.solves, h.apartCm / n, h.apartMostCm));
+                h = HandAges{};
+                h.at = GetTickCount64();
+            }
         }
         if (cfg.probe && !gate) {
             lines.push_back(Fmt("vrik: probe: waiting for the AC eyes' gate (%s)", st.why));
