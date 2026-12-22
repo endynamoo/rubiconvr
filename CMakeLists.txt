@@ -256,6 +256,28 @@ rv_selftest(cam_config_selftest)
 rv_selftest(cam_timing_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
+# --- FSR per eye ------------------------------------------------------------------------------
+# DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
+# amd_fidelityfx_dx12.dll loaded from beside the mod (never compiled in or linked: swappable). Only the
+# SDK's MIT API headers are in the repo (third_party/fidelityfx). Not wired into the frame yet: that waits
+# for native stereo's per-eye renders.
+target_sources(rubiconvr PRIVATE
+    src/upscale/FfxLoader.cpp
+    src/upscale/EyeUpscaler.cpp
+)
+target_include_directories(rubiconvr PRIVATE third_party/fidelityfx/include)
+target_link_libraries(rubiconvr PRIVATE wintrust crypt32)
+# The presets and render sizes, the jitter sequence and its projection offset, near/far, vectors, flags,
+# each eye's reset and frame-time rules, the FSR 4 provider pick (upscale/UpscaleMath.h).
+rv_selftest(upscale_math_selftest)
+# Offline: a D3D12 device, the DLL (SKIP without one), two contexts at a Quest 3 eye, dispatches on
+# synthetic inputs, the output's colour per eye.
+rv_selftest(fsr_dispatch_selftest SOURCES src/upscale/FfxLoader.cpp src/upscale/EyeUpscaler.cpp src/common/Log.cpp)
+target_include_directories(fsr_dispatch_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(fsr_dispatch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
+# --- end FSR per eye --------------------------------------------------------------------------
+
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
 # backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic

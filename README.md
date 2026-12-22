@@ -48,6 +48,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **FSR per eye, the upscaler:** two AMD FSR contexts, one per eye, at the headset's full eye size from a
+  smaller render, through AMD's own signed FidelityFX DLL beside the mod (swappable, never built in). Offline on
+  an RX 9070 XT, AMD's driver gave both eyes FSR 4; wiring it into each eye's render comes with native
+  stereo (#?).
 - ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
   data only, never the game's code; every address is checked by its signature at start, and a feature whose
   address moved after a game update switches off cleanly instead of crashing (#31).
