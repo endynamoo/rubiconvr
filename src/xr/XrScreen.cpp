@@ -33,6 +33,7 @@
 #include "render/FrameCopy.h"
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
+#include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
 #include "xr/XrStereo.h"
 #include "xr/XrInput.h"
@@ -68,8 +69,13 @@ XrSystemId g_system = XR_NULL_SYSTEM_ID;
 XrSession g_session = XR_NULL_HANDLE;
 XrSpace g_space = XR_NULL_HANDLE;
 XrSpace g_viewSpace = XR_NULL_HANDLE;  // the head (VIEW), to place the screen in front of it
-screen::Placement g_place;             // where the screen hangs in LOCAL; placed at the first image
-bool g_needPlace = true;               // and again after a recentre (reference space change)
+// Where the screen hangs in LOCAL (xr/PanelFollow.h): placed in front of the head at the first image and
+// on recentre (a snap); then a lazy follow: turned more than 30 deg away for 0.5 s, it glides round in
+// front. rubiconvr_screen_fixed.txt next to the game: placed only (the follow is off).
+panel::FloatingPanel g_screenPanel;
+bool g_screenFixed = false;
+XrTime g_panelTime = 0;                // the display time of the follow's last update (0: none yet)
+panel::LogGate g_glideLog;
 XrViewConfigurationType g_viewConfig = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 uint32_t g_eyeWidth = 0, g_eyeHeight = 0;
 std::vector<int64_t> g_formats;
@@ -326,12 +332,13 @@ bool TryCreateSession() {
     if (!Check(xrCreateReferenceSpace(g_session, &spaceInfo, &g_space), "xrCreateReferenceSpace")) return false;
     // LOCAL's origin faces wherever the headset looked when the session began (behind the owner on the
     // first launch, who started the game facing the desk): the screen is placed in front of the head
-    // instead, when the first image shows and after each recentre (screen::PlaceInFront).
+    // instead, when the first image shows and after each recentre, then follows lazily (xr/PanelFollow.h).
     XrReferenceSpaceCreateInfo viewInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
     viewInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     viewInfo.poseInReferenceSpace = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
     if (!Check(xrCreateReferenceSpace(g_session, &viewInfo, &g_viewSpace), "xrCreateReferenceSpace (view)")) return false;
-    g_needPlace = true;
+    g_screenPanel.follow.Reset();
+    g_panelTime = 0;
 
     uint32_t formats = 0;
     if (!Check(xrEnumerateSwapchainFormats(g_session, 0, &formats, nullptr), "xrEnumerateSwapchainFormats")) return false;
@@ -675,9 +682,11 @@ bool PumpEvents(bool& running) {
                     break;
             }
         } else if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
-            // The player recentred (e.g. holding the Quest's menu button): put the screen in front again.
+            // The player recentred (e.g. holding the Quest's menu button): put the screen (and the stereo
+            // test wall) in front again, at once.
             Log("xr: the headset was recentred: the screen will be placed in front of the head again");
-            g_needPlace = true;
+            g_screenPanel.follow.Recentre();
+            xrstereo::Recentred();
         } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             Log("xr: the runtime is going away (instance loss pending)");
             running = false;
@@ -686,6 +695,50 @@ bool PumpEvents(bool& running) {
         event = {XR_TYPE_EVENT_DATA_BUFFER};
     }
     return alive;
+}
+
+// The screen's place this headset frame (xr/PanelFollow.h): the head (VIEW in LOCAL) at the frame's
+// display time drives the follow. Logs the placement and each glide's start and end (rate-limited).
+void UpdateScreenPanel(XrTime displayTime) {
+    if (g_viewSpace == XR_NULL_HANDLE) return;
+    XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
+    if (XR_FAILED(xrLocateSpace(g_viewSpace, g_space, displayTime, &head)) ||
+        !(head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) ||
+        !(head.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+        return;
+    }
+    const XrPosef& h = head.pose;
+    const panel::Head at = panel::HeadFromPose(h.position.x, h.position.y, h.position.z, h.orientation.x,
+                                               h.orientation.y, h.orientation.z, h.orientation.w);
+    const float dt = (g_panelTime && displayTime > g_panelTime)
+                         ? static_cast<float>(static_cast<double>(displayTime - g_panelTime) * 1e-9)
+                         : 0.0f;
+    g_panelTime = displayTime;
+    panel::PanelFollow& f = g_screenPanel.follow;
+    f.distanceM = g_quad.distanceM;
+    f.pinned = g_screenFixed;
+    g_screenPanel.widthM = g_quad.widthM;
+    g_screenPanel.heightM = g_quad.heightM;
+    const panel::Event e = g_screenPanel.Update(at, dt);
+    if (e == panel::Event::Placed) {
+        const panel::PanelPose p = g_screenPanel.Pose();
+        Log("xr: the screen is placed %.1f m in front of the head (at %.2f %.2f %.2f, yaw %.0f deg)%s",
+            static_cast<double>(f.distanceM), static_cast<double>(p.px), static_cast<double>(p.py),
+            static_cast<double>(p.pz), static_cast<double>(f.yaw / panel::kDeg),
+            g_screenFixed ? "; it stays there (rubiconvr_screen_fixed.txt)" : "");
+    } else if (e == panel::Event::GlideStart || e == panel::Event::GlideEnd) {
+        if (g_glideLog.Allow(static_cast<double>(GetTickCount64()) * 1e-3)) {
+            const int held = g_glideLog.TakeHeld();
+            if (e == panel::Event::GlideStart) {
+                Log("xr: the head turned %.0f deg away from the screen: it glides round in front (%d line(s) held)",
+                    static_cast<double>(f.glideFromDeg), held);
+            } else {
+                Log("xr: the screen is in front again: %.0f deg in %.2f s, %.1f deg off (glide %d; %d line(s) held)",
+                    static_cast<double>(f.glideFromDeg), static_cast<double>(f.glideS),
+                    static_cast<double>(f.glideEndDeg), f.glidesDone, held);
+            }
+        }
+    }
 }
 
 // One session, from its start to its end. Returns when it ends or the mod stops.
@@ -748,25 +801,7 @@ void RunSession() {
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* layers[1] = {};
         uint32_t layerCount = 0;
-        if (g_needPlace && g_haveImage && g_viewSpace != XR_NULL_HANDLE) {
-            XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
-            if (XR_SUCCEEDED(xrLocateSpace(g_viewSpace, g_space, frameState.predictedDisplayTime, &head)) &&
-                (head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
-                (head.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
-                const XrPosef& h = head.pose;
-                const screen::Placement place =
-                    screen::PlaceInFront(h.position.x, h.position.y, h.position.z, h.orientation.x, h.orientation.y,
-                                         h.orientation.z, h.orientation.w, g_quad.distanceM);
-                if (place.ok) {
-                    g_place = place;
-                    g_needPlace = false;
-                    Log("xr: the screen is placed %.1f m in front of the head (at %.2f %.2f %.2f, yaw %.0f deg)",
-                        static_cast<double>(g_quad.distanceM), static_cast<double>(place.px),
-                        static_cast<double>(place.py), static_cast<double>(place.pz),
-                        static_cast<double>(2.0f * std::atan2(place.qy, place.qw) / screen::kDeg));
-                }
-            }
-        }
+        if (g_haveImage) UpdateScreenPanel(frameState.predictedDisplayTime);
         if (frameState.shouldRender && stereoLayer) {
             layers[0] = stereoLayer;
             layerCount = 1;
@@ -777,9 +812,12 @@ void RunSession() {
             quad.subImage.swapchain = g_swapchain;
             quad.subImage.imageRect = {{0, 0}, {static_cast<int32_t>(g_swapW), static_cast<int32_t>(g_swapH)}};
             quad.subImage.imageArrayIndex = 0;
-            quad.pose = g_place.ok
-                            ? XrPosef{{g_place.qx, g_place.qy, g_place.qz, g_place.qw}, {g_place.px, g_place.py, g_place.pz}}
-                            : XrPosef{{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -g_quad.distanceM}};
+            if (g_screenPanel.Placed()) {
+                const panel::PanelPose p = g_screenPanel.Pose();
+                quad.pose = XrPosef{{p.qx, p.qy, p.qz, p.qw}, {p.px, p.py, p.pz}};
+            } else {
+                quad.pose = XrPosef{{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -g_quad.distanceM}};
+            }
             quad.size = {g_quad.widthM, g_quad.heightM};
             layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
             layerCount = 1;
@@ -887,6 +925,13 @@ bool Start() {
     if (g_running.load()) return true;
     g_exeDir = ExeDir();
     xrstereo::Configure(g_exeDir);
+    g_screenFixed = GetFileAttributesW((g_exeDir + panel::kScreenFixedFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (g_screenFixed) {
+        Log("xr: %ls is next to the game: the screen stays where it is placed (no follow)", panel::kScreenFixedFile);
+    } else {
+        Log("xr: the screen follows lazily: turned more than 30 deg away for 0.5 s, it glides round in front (%ls "
+            "next to the game keeps it fixed)", panel::kScreenFixedFile);
+    }
     g_testSolid = GetFileAttributesW((g_exeDir + L"rubiconvr_screen_test.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
     if (g_testSolid) Log("xr: diagnostics: rubiconvr_screen_test.txt: the screen is painted solid magenta, not the game's image");
     if (GetFileAttributesW((g_exeDir + kFlatFile).c_str()) != INVALID_FILE_ATTRIBUTES) {

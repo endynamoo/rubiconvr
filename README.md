@@ -22,6 +22,12 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- ✅ **The game's camera, driven by us:** a data-only write (no patch to the game) moves, turns and widens
+  the game's own camera, landing in time on 100 % of frames with no flicker; your head can drive it. This
+  is the base for rendering each eye (#27).
+- ✅ **Screens follow you:** turn away from the screen and after half a second it glides smoothly round in
+  front of you, keeping its distance; recentring snaps it; one shared piece of code for every floating
+  panel, menus and cutscene screens next (#26).
 - 🧪 **The first camera write:** behind two test files, the mod moves the game's own camera (an offset, a
   turn, the FOV, or the headset's head pose) by writing its data, with a per-second log of when the game
   writes its camera and whether ours was in place when the render thread began.
