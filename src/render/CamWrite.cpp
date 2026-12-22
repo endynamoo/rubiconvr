@@ -832,7 +832,10 @@ void ApplyLocked(Source src) {
             if (s.stereo && s.st.eyes) AddCandidate(cur, static_cast<uint8_t>(1 + c));
             g_pacer.OnGameWrite(Ms(seenAt));
             if (!acKicked && s.head && s.headCfg.anchorAc) {  // --- AC eyes: read the frame's anchor ---
-                acEyes::Kick();
+                // The frame's own anchor before the camera is written (stereo writes it once a frame).
+                static std::atomic<uint64_t> lateAnchors{0};
+                if (!acEyes::KickAndWait(1000)) lateAnchors.fetch_add(1, std::memory_order_relaxed);
+                UpdateAcEyes(s);
                 acKicked = true;
             }
             if (!faceKicked) {  // --- Face-look: the rig's update for this frame has run ---

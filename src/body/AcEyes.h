@@ -166,6 +166,7 @@ void Start();
 // The game wrote its camera: read the anchor now (on our anchor thread). Never blocks. The first call
 // starts the finder and the anchor thread.
 void Kick();
+bool KickAndWait(uint32_t micros);
 
 // The newest anchor (`bone`: a bone's name; null or "" for Head, else Neck; a change applies from the
 // next read). No game memory read, no lock: a copy. False until the AC is found, when the newest read

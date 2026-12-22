@@ -63,10 +63,12 @@ char g_bone[32] = {};
 struct Snap {
     uint64_t tick = 0;  // GetTickCount64 of the read
     uint32_t valid = 0;
+    uint32_t kick = 0;  // the newest Kick() this read came after (KickAndWait)
     const char* why = "";
     Anchor anchor;
 };
 stereo::SeqBox<Snap> g_snap;
+std::atomic<uint32_t> g_kickSeq{0};
 
 std::wstring ExeDir() {
     wchar_t path[MAX_PATH]{};
@@ -948,6 +950,7 @@ DWORD WINAPI AnchorThread(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     for (;;) {
         WaitForSingleObject(g_kick, 50);
+        const uint32_t kickSeen = g_kickSeq.load(std::memory_order_acquire);
         char bone[32];
         AcquireSRWLockShared(&g_boneLock);
         std::memcpy(bone, g_bone, sizeof(bone));
@@ -1056,6 +1059,7 @@ DWORD WINAPI AnchorThread(void*) {
         }
         const bool hadLayout = g_layout.ok;
         ReleaseSRWLockShared(&g_lock);
+        s.kick = kickSeen;
         g_snap.Write(s);
         // About a second of failed reads with a layout: the finder looks again.
         if (s.valid || !hadLayout) {
@@ -1093,7 +1097,27 @@ void Start() {
 
 void Kick() {
     StartThreads();
+    g_kickSeq.fetch_add(1, std::memory_order_release);
     if (g_kick) SetEvent(g_kick);
+}
+
+// Kick, then wait (spinning, at most `micros`) for the anchor read made after it: the frame's own anchor
+// (run46, 2026-12-22, the owner: "camera location being ping ponged slightly back and forth": stereo writes
+// the camera once a frame, sometimes with the last frame's anchor, a frame of the AC's travel behind).
+bool KickAndWait(uint32_t micros) {
+    Kick();
+    const uint32_t want = g_kickSeq.load(std::memory_order_acquire);
+    LARGE_INTEGER f, t0, t;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t0);
+    const int64_t until = t0.QuadPart + f.QuadPart * micros / 1000000;
+    for (;;) {
+        Snap s;
+        if (g_snap.Read(&s) && static_cast<int32_t>(s.kick - want) >= 0) return true;
+        QueryPerformanceCounter(&t);
+        if (t.QuadPart >= until) return false;
+        YieldProcessor();
+    }
 }
 
 bool Latest(Anchor* out, const char* bone, const char** why) {
