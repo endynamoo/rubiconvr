@@ -540,10 +540,8 @@ void Finish(Pending& p, uint64_t now) {
             if (!s.matrixSet) {
                 g_muzzles[side].push_back(local);
                 if (g_muzzles[side].size() > 9) g_muzzles[side].pop_front();
-                KnownMuzzle(side, &known);
             }
-            const int axis = BarrelAxis(known);
-            if (axis >= 0) s.barrel = AngleDeg(dir, AxisInWorld(*bone, axis));
+            s.barrel = AngleDeg(dir, AxisInWorld(*bone, aim::BarrelAxisOf(side)));
         }
         if (!arm && p.look.havePlace) {
             const stereo::Quat q = p.look.acRot;
@@ -581,10 +579,8 @@ void Finish(Pending& p, uint64_t now) {
                                 static_cast<unsigned long long>(p.lock));
     if (s.haveLimits) std::snprintf(limits, sizeof(limits), "may turn %d/%d deg", s.limitYaw, s.limitPitch);
     if (arm && s.haveDir && p.look.haveBone[side]) {
-        V3 k = local;
-        KnownMuzzle(side, &k);
-        std::snprintf(known, sizeof(known), "; muzzle in the weapon bone (%.2f, %.2f, %.2f) barrel %s", local.x, local.y, local.z,
-                      AxisText(BarrelAxis(k)));
+        std::snprintf(known, sizeof(known), "; it started at (%.2f, %.2f, %.2f) in the weapon bone, barrel %s", local.x, local.y, local.z,
+                      AxisText(aim::BarrelAxisOf(side)));
     }
     if (!arm && s.haveDir && p.look.havePlace) {
         ReticleAim r;
@@ -863,13 +859,13 @@ void LogModelPoints(Memory& m, const bridge::AddressTable& t, uint64_t player, u
     told = true;
     const std::vector<bridge::ModelPiece> all = bridge::ReadModelPoints(m, t, player);
     Log("aim: probe: points of the AC's models: %zu piece(s) read%s", all.size(),
-        all.empty() ? ": the way there is not as read from the exe" : " (part/piece, then number at ahead, up, right in the model's first bone)");
+        all.empty() ? ": the way there is not as read from the exe" : " (part/piece, then number at x, y, z in the model's first bone, * its Z along the barrel; a gun's barrel is -Z)");
     for (const bridge::ModelPiece& p : all) {
         std::string s;
         for (size_t i = 0; i < p.points.size() && i < 16; ++i) {
             const bridge::ModelPoint& q = p.points[i];
             char one[96];
-            std::snprintf(one, sizeof(one), "%s%d (%.2f, %.2f, %.2f)%s", i ? ", " : "", q.id, q.at[0], q.at[1], q.at[2], q.along[0] > 0.985f ? " +X" : "");
+            std::snprintf(one, sizeof(one), "%s%d (%.2f, %.2f, %.2f)%s", i ? ", " : "", q.id, q.at[0], q.at[1], q.at[2], q.along[2] < -0.985f ? "*" : "");
             s += one;
         }
         char likely[96] = "none";

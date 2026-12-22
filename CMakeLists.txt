@@ -405,7 +405,7 @@ rv_selftest(carry_pose_selftest)
 # (aim/AimSlots.h, bridge/AimObjects.h) and the probe's judging (aim/AimProbe.h). The hands' rays come from
 # aim/HandRay.cpp, below.
 target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp)
-rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp)
+rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp src/aim/HandRay.cpp)
 # The shoulders' aim at the reticle (docs/SHOULDER-AIM.md), in the same thread.
 rv_selftest(reticle_ray_selftest)
 # --- Hand rays (docs/HAND-RAY.md): each gun's barrel along its controller's aim ray, the ray published for the shots

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "aim/AimMath.h"
 #include "aim/AimProbe.h"
 #include "aim/AimSlots.h"
+#include "aim/HandRay.h"
 #include "bridge/AimObjects.h"
 #include "bridge/ShoulderWeapon.h"
 #include "bridge/Status.h"
@@ -112,10 +114,17 @@ void MathTests() {
     const V3 local{0.2f, -0.1f, 3.0f};
     Check(Near(ToBone(w, body::Apply(w, local)), local), "bone: a world point back in the bone's frame");
     Check(Near(w.t, {102, 5, 50}), "bone: carried by the AC's turn and place");
-    Check(BarrelAxis({0.2f, -0.1f, 3.0f}) == 4 && BarrelAxis({-4, 0.5f, 0}) == 1 && BarrelAxis({0.1f, 0, 0}) == -1 &&
-              BarrelAxis({1, 1, 1}) == -1,
-          "barrel: the bone's axis toward the muzzle; none when it is too near or aslant");
-    Check(Near(AxisInWorld(w, 4), V3{0, 0, -1}), "barrel: that axis in the world");
+    Check(Near(AxisInWorld(w, 3), V3{0, 0, -1}) && Near(AxisInWorld(w, -3), V3{0, 0, 1}) && Near(AxisInWorld(w, 1), w.r0) && Near(AxisInWorld(w, -2), w.r1 * -1.0f),
+          "barrel: the bone's axis in the world");
+    Check(aim::BarrelAxisOf(1) == 1 && aim::BarrelAxisOf(0) == 1 && !std::strcmp(AxisText(1), "+X"), "barrel: +X until the VRIK body says another");
+    aim::SetBarrelAxis(-2);
+    Check(aim::BarrelAxisOf(1) == -2 && aim::BarrelAxisOf(0) == 2 && !std::strcmp(AxisText(-2), "-Y") && !std::strcmp(AxisText(2), "+Y") && !std::strcmp(AxisText(-3), "-Z") &&
+              !std::strcmp(AxisText(0), "?") && !std::strcmp(AxisText(9), "?"),
+          "barrel: as the VRIK body has it, the left hand's Y turned round");
+    aim::SetBarrelAxis(0);
+    aim::SetBarrelAxis(7);
+    Check(aim::BarrelAxisOf(1) == -2, "barrel: no axis is not taken");
+    aim::SetBarrelAxis(1);
     Check(Near(PitchDeg(Raised({0.3f, -0.9f, 0.4f}, 30)), 30) && Near(YawDeg(Raised({0.3f, -0.9f, 0.4f}, 30)), YawDeg({0.3f, 0, 0.4f}), 0.01f),
           "test ray: the view's heading, raised");
 
@@ -588,14 +597,14 @@ void ModelPointTests() {
     w.space.Put<uint64_t>(kSet + 0x10, kIds);
     const int32_t ids[6] = {100, 0, 231, 2, -1, 3};
     for (int i = 0; i < 6; ++i) w.space.Put<int32_t>(kIds + i * 4ull, ids[i]);
-    // The root turned a quarter about Y and 500 m away; the second bone 2 m ahead of it (the root's own X), turned as it is.
-    const float root[12] = {0, 0, 1, 500, 0, 1, 0, 20, -1, 0, 0, -300}, second[12] = {0, 0, 1, 500, 0, 1, 0, 20, -1, 0, 0, -302};
+    // The root turned a quarter about Y and 500 m away; the second bone 2 m ahead of it (the root's own -Z), turned as it is.
+    const float root[12] = {0, 0, 1, 500, 0, 1, 0, 20, -1, 0, 0, -300}, second[12] = {0, 0, 1, 498, 0, 1, 0, 20, -1, 0, 0, -300};
     for (int i = 0; i < 12; ++i) {
         w.space.Put<float>(kMats + i * 4ull, root[i]);
         w.space.Put<float>(kMats + 0x30 + i * 4ull, second[i]);
     }
-    // Axes X, Y, Z, then the place. The muzzle: 1.6 m ahead and 0.37 up in the second bone, its Z along the bone's X.
-    const float ahead[16] = {0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1.6f, 0.37f, 0, 1};
+    // Axes X, Y, Z, then the place. The muzzle: 1.6 m ahead and 0.37 up in the second bone, its Z along the bone's -Z.
+    const float ahead[16] = {-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0.37f, -1.6f, 1};
     const float grip[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.2f, -0.1f, 0.3f, 1};
     for (int k = 0; k < 3; ++k) {
         w.space.Put<int32_t>(kRecs + k * 0x50ull + 4, k == 2 ? 1 : 0);
@@ -606,9 +615,20 @@ void ModelPointTests() {
               all[0].points[1].id == 100 && all[0].points[2].id == 231,
           "model points: found by the game's own way, each with its number");
     const ModelPoint* muzzle = all.empty() ? nullptr : LikelyMuzzle(all[0]);
-    Check(muzzle && muzzle->id == 231 && Near(muzzle->at[0], 3.6f, 0.001f) && Near(muzzle->at[1], 0.37f, 0.001f) && Near(muzzle->at[2], 0, 0.001f) &&
-              Near(muzzle->along[0], 1, 0.001f),
+    Check(muzzle && muzzle->id == 231 && Near(muzzle->at[2], -3.6f, 0.001f) && Near(muzzle->at[1], 0.37f, 0.001f) && Near(muzzle->at[0], 0, 0.001f) &&
+              Near(muzzle->along[2], -1, 0.001f),
           "... in the frame of the model's first bone, through the point's own bone; the furthest along the barrel is the likely muzzle");
+    auto piece = [](std::initializer_list<ModelPoint> points) {
+        ModelPiece p;
+        p.points = points;
+        return p;
+    };
+    // As run71's log has them.
+    const ModelPiece rifle = piece({{10, 0, {0, 0.81f, -0.32f}}, {100, 0, {-0.11f, 0.56f, -0.01f}}, {200, 0, {0, 0.5f, -3.58f}}, {300, 0, {0, 0.5f, -3.58f}}, {800, 0, {0, -0.35f, -1.47f}}});
+    const ModelPiece shoulder = piece({{200, 0, {0.83f, 4.69f, -2.47f}}, {300, 0, {0.83f, 4.69f, -2.47f}}, {800, 0, {0.83f, 1.42f, 0.12f}}});
+    const ModelPiece marks = piece({{1, 0, {0, 0, -10}}, {2, 0, {0, 0, -20}}, {4, 0, {0, 0, -40}}, {10, 0, {0, 0, 0}}});
+    Check(LikelyMuzzle(rifle) && LikelyMuzzle(rifle)->id == 200 && !LikelyMuzzle(shoulder) && !LikelyMuzzle(marks),
+          "... run71's rifle: point 200, 3.58 m ahead; none on a shoulder, none among the marks at 10 to 40 m");
     auto broken = [&](uint64_t a, auto bad, auto good) {
         w.space.Put(a, bad);
         const bool none = ReadModelPoints(w.m, w.t, World::kPlayer).empty();

@@ -24,6 +24,7 @@ struct Hit {
     uint64_t tickMs = 0;
 };
 stereo::SeqBox<Hit> g_hit[2];
+std::atomic<int> g_barrel{1};
 
 bool Fresh(uint64_t tickMs) {
     const uint64_t now = GetTickCount64();
@@ -42,6 +43,15 @@ bool LatestRay(int hand, HandRay* out) {
     return true;
 }
 
+void SetBarrelAxis(int rightAxis) {
+    if (rightAxis && rightAxis >= -3 && rightAxis <= 3) g_barrel.store(rightAxis, std::memory_order_relaxed);
+}
+
+int BarrelAxisOf(int hand) {
+    const int a = g_barrel.load(std::memory_order_relaxed);
+    return hand == 0 && (a == 2 || a == -2) ? -a : a;
+}
+
 void Publish(int hand, const HandRay& world, const ViewRay& view) {
     if (hand < 0 || hand > 1) return;
     g_world[hand].Write(world);
@@ -57,7 +67,7 @@ void Unpublish() {
     }
 }
 
-bool ViewRayFor(int hand, uint64_t headFrame, uint64_t gameFrame, ViewRay* out) {
+bool ViewRayFor(int hand, uint64_t headFrame, uint64_t gameFrame, ViewRay* out, int late) {
     if (hand < 0 || hand > 1) return false;
     ViewRay newest, best, own;
     for (const auto& box : g_view[hand]) {
@@ -65,7 +75,7 @@ bool ViewRayFor(int hand, uint64_t headFrame, uint64_t gameFrame, ViewRay* out) 
         if (!box.Read(&r) || !r.tickMs) continue;
         if (!newest.tickMs || r.frame > newest.frame) newest = r;
         if (r.headFrame <= headFrame && (!best.tickMs || r.frame > best.frame)) best = r;
-        if (r.frame <= gameFrame && (!own.tickMs || r.frame > own.frame)) own = r;
+        if (r.frame + (late < 0 ? r.late : static_cast<uint32_t>(late)) <= gameFrame && (!own.tickMs || r.frame > own.frame)) own = r;
     }
     // A hand that was just lost hides at once; its last frames are not shown again.
     if (!newest.valid || !Fresh(newest.tickMs)) return false;

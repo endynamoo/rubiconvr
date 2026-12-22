@@ -1,15 +1,18 @@
 #pragma once
 
-// The aim dots (docs/HAND-RAY.md 4): for each gun a short faint line out of its muzzle and a small mark far along it,
+// The aim dots (docs/HAND-RAY.md 4): for each gun a short faint line out of its muzzle and, asked for, a small mark far along it,
 // drawn by the headset's own compositor (xr/XrAimDots.h). Here: the switch file's words, where the two go in the
 // player's space, how they fade, and their picture. Pure (no Windows, D3D or OpenXR code): hand_ray_selftest.
 //
 // rubiconvr_aim_dots.txt, next to the game's exe, re-read once a second. No file, or no `on`: nothing.
 //   on | off
-//   dot on | off             the mark
+//   dot on | off             the mark (off: the gun is aimed, not a dot)
 //   size 0.35                degrees across, whatever the distance
 //   distance 130             metres along the ray, while nobody knows where it meets the world (aim/HandRayStore.h)
-//   line 14 | off            the line, from the muzzle to this many metres past it, fainter all the way
+//   line 8 | off             the line, from the muzzle to this many metres past it, fainter all the way
+//   bright 60                the line's strength, percent (in steps of 20)
+//   late auto | 0 | 1 | 2    how many game frames after its solve an arm is drawn: the line waits for the gun, never leads it
+//   run71                    as it was then: the mark on, a line of 14 m at full strength, nothing waited for
 //   fade 35 60 | off         degrees between the ray and the way the head looks: full up to the first, gone from the second
 //   blades on | off          an arm with an energy blade shows them too
 //   plain                    as it was before: a dot of 0.5 degrees at 60 m, no line, no fading, on blades too
@@ -32,10 +35,12 @@ inline constexpr const wchar_t* kDotsFile = L"rubiconvr_aim_dots.txt";
 
 struct DotConfig {
     bool on = false;
-    bool dot = true;
+    bool dot = false;
     float sizeDeg = 0.35f;
     float distanceM = 130.0f;
-    float lineM = 14.0f;       // 0: no line
+    float lineM = 8.0f;        // 0: no line
+    float bright = 0.6f;       // the line's
+    int late = -1;             // game frames; -1: as the ray says (ViewRay::late)
     float fadeFromDeg = 35, fadeToDeg = 60;  // the second 0: no fading
     bool blades = false;
     uint32_t colour[2] = {0x7FE3FF, 0xFFC27A};  // sRGB: a pale blue, a pale orange
@@ -91,6 +96,20 @@ inline DotParse ParseDots(std::string_view text) {
             c.sizeDeg = 0.5f;
             c.distanceM = 60;
             c.lineM = c.fadeFromDeg = c.fadeToDeg = 0;
+            c.late = 0;
+        } else if (w[0] == "run71" && w.size() == 1) {
+            c.dot = true;
+            c.lineM = 14;
+            c.bright = 1;
+            c.late = 0;
+        } else if (w[0] == "bright") {
+            float percent = 0;
+            if (w.size() == 2 && number(w[1], 1.0f, 100.0f, &percent)) c.bright = percent / 100;
+            else error("bright takes a percentage, 1 to 100");
+        } else if (w[0] == "late") {
+            if (w.size() == 2 && w[1] == "auto") c.late = -1;
+            else if (w.size() == 2 && (w[1] == "0" || w[1] == "1" || w[1] == "2")) c.late = w[1][0] - '0';
+            else error("late takes auto, 0, 1 or 2 game frames");
         } else if ((w[0] == "dot" || w[0] == "blades") && w.size() == 2 && (w[1] == "on" || w[1] == "off")) {
             (w[0] == "dot" ? c.dot : c.blades) = w[1] == "on";
         } else if (w[0] == "line") {
@@ -119,7 +138,7 @@ inline DotParse ParseDots(std::string_view text) {
                 error("colour takes one or two colours as RRGGBB");
             }
         } else {
-            error("not a word of this file (on, off, dot, size, distance, line, fade, blades, plain, colour)");
+            error("not a word of this file (on, off, dot, size, distance, line, bright, late, fade, blades, plain, run71, colour)");
         }
     }
     return r;
