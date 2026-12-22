@@ -37,6 +37,7 @@
 #include "nstereo/ReplayPlan.h"
 #include "nstereo/BoundPlaces.h"
 #include "nstereo/SignalHold.h"
+#include "nstereo/StallWatch.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
 #include "render/ListMirror.h"
@@ -193,12 +194,15 @@ struct Held {
     UINT64 value;
 };
 using HoldBusy = nstereo::SignalHold<Held>::Busy;
+nstereo::StallWatch g_stall;       // the game waits for one of them (run58: 100 ms at a time)
 nstereo::SignalHold<Held> g_held;  // never calls Direct3D with its lock held (SignalHold.h: run60's hang)
 
 // What the game does with each fence (never freed: the game makes few).
 struct FenceRec {
     std::atomic<bool> gpuWaited{false}, cpuWatched{false};  // ever (the log)
     std::atomic<uint64_t> lastWaitMs{0}, lastCpuMs{0};      // GetTickCount64 when last seen (the policy)
+    std::atomic<int> heldNow{0};                            // its signals held at this moment
+    std::atomic<uint32_t> lastPollThread{0};                // who read it last while one was held
     std::atomic<uint64_t> sigPresent{0}, sigOther{0}, waits{0}, polls{0}, events{0}, held{0}, passed{0}, unsafe{0};
     std::atomic<void*> waitQueue{nullptr}, signalQueue{nullptr};
     uint64_t logged[8] = {};  // the counters at the last log (the worker's)
@@ -237,7 +241,10 @@ size_t FlushHeld(HoldBusy busy, bool early) {
             for (const Held& h : out) watched |= UseOf(FenceOf(h.fence)).cpuWatched;
             if (watched) g_frameUnsafe.store(true, std::memory_order_release);
         }
-        for (const Held& h : out) call(h.queue, h.fence, h.value);
+        for (const Held& h : out) {
+            call(h.queue, h.fence, h.value);
+            FenceOf(h.fence)->heldNow.fetch_sub(1, std::memory_order_acq_rel);
+        }
     });
 }
 
@@ -1286,15 +1293,20 @@ void LogSecond() {
         skips += (skips.empty() ? "" : ", ") + std::to_string(s.skips[i]) + " " +
                  nstereo::ReplaySkipName(static_cast<ReplaySkip>(i));
     }
+    static uint64_t stallsWas = 0, wrongWas = 0;
     Log("native: per second: %llu frames, replayed %llu (%llu with the right eye's constants); skipped: %s; %.1f lists "
-        "and %.1f restoring transitions a replay; game signals held %llu (released late %llu, by a queue's wait %llu; "
-        "%llu on queue-waited AND CPU-watched fences: unsafe)",
+        "and %.1f restoring transitions a replay; game signals held %llu (released late %llu, by a queue's wait %llu, "
+        "as the game waited for one %llu times, for nothing %llu times: quiet %.1f ms in good frames, limit %.1f; %llu on queue-waited AND CPU-watched fences: unsafe)",
         static_cast<unsigned long long>(s.frames), static_cast<unsigned long long>(s.ran),
         static_cast<unsigned long long>(s.eyes), skips.empty() ? "none" : skips.c_str(),
         s.ran ? static_cast<double>(s.lists) / static_cast<double>(s.ran) : 0.0,
         s.ran ? static_cast<double>(s.restores) / static_cast<double>(s.ran) : 0.0,
         static_cast<unsigned long long>(s.held), static_cast<unsigned long long>(s.heldFlushedLate),
-        static_cast<unsigned long long>(s.heldFlushedByWait), static_cast<unsigned long long>(s.notHoldable));
+        static_cast<unsigned long long>(s.heldFlushedByWait), static_cast<unsigned long long>(g_stall.Stalls() - stallsWas),
+        static_cast<unsigned long long>(g_stall.Wrong() - wrongWas), g_stall.LearnedMs(), g_stall.LimitMs(),
+        static_cast<unsigned long long>(s.notHoldable));
+    stallsWas = g_stall.Stalls();
+    wrongWas = g_stall.Wrong();
     {
         static listmirror::Stats last;
         const listmirror::Stats m = listmirror::GetStats();
@@ -1746,7 +1758,30 @@ void CheckDevice() {
     LogFlush();
 }
 
+// The game waited for a held signal: which fence it read, from which thread (the first few, then one a second).
+void LogStall(size_t n, double quiet, double limit) {
+    static uint64_t last = 0, count = 0;
+    const uint64_t now = GetTickCount64();
+    if (!n || (++count > 12 && now - last < 1000)) return;
+    last = now;
+    void* fence = nullptr;
+    uint32_t thread = 0;
+    uint64_t newest = 0;
+    AcquireSRWLockShared(&g_fenceLock);
+    for (const auto& [f, r] : g_fences) {
+        const uint64_t t = r->lastCpuMs.load(std::memory_order_relaxed);
+        if (!r->lastPollThread.load(std::memory_order_relaxed) || t < newest) continue;
+        newest = t;
+        fence = f;
+        thread = r->lastPollThread.load(std::memory_order_relaxed);
+    }
+    ReleaseSRWLockShared(&g_fenceLock);
+    Log("native: the game waits for a held signal (%llu so far): quiet for %.1f ms (limit %.1f, good frames %.1f), thread %u reads "
+        "fence %p: %zu released early", static_cast<unsigned long long>(count), quiet, limit, g_stall.LearnedMs(), thread, fence, n);
+}
+
 DWORD WINAPI Worker(void*) {
+    g_stall.SetRate(g_qpcPerMs);
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     // Twice a frame the GPU's queue waits for this thread to wake (the writes, then putting them back).
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -1756,7 +1791,7 @@ DWORD WINAPI Worker(void*) {
         bool have = false;
         {
             std::unique_lock lock(g_jobMutex);
-            g_jobCv.wait_for(lock, std::chrono::milliseconds(5), [] { return !g_jobs.empty(); });
+            g_jobCv.wait_for(lock, std::chrono::milliseconds(g_held.Since() ? 1 : 5), [] { return !g_jobs.empty(); });
             if (!g_jobs.empty()) {
                 job = std::move(g_jobs.front());
                 g_jobs.pop_front();
@@ -1766,6 +1801,12 @@ DWORD WINAPI Worker(void*) {
         if (have) {
             RunJob(job, event);
             g_jobsQueued.fetch_sub(1, std::memory_order_acq_rel);
+        }
+        if (g_held.Since() && g_stall.Stalled(Qpc())) {
+            const double quiet = g_stall.QuietMs(Qpc()), limit = g_stall.LimitMs();
+            const size_t n = FlushHeld(HoldBusy::Leave, true);
+            if (n) g_stall.Released(Qpc());
+            LogStall(n, quiet, limit);
         }
         if (const int64_t since = g_held.Since(); since && Ms(Qpc() - since) > kHoldMostMs) {
             const size_t n = FlushHeld(HoldBusy::Leave, true);
@@ -2115,6 +2156,7 @@ void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists) {
     }
     if (!g_replayOn.load(std::memory_order_relaxed) || !lists || queue != PresentQueue() || presenthook::InPresent())
         return;
+    g_stall.Work(Qpc());
     std::lock_guard lock(g_frameMutex);
     for (UINT i = 0; i < n; ++i) {
         if (!lists[i]) continue;
@@ -2156,7 +2198,10 @@ bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value) {
         case nstereo::FencePolicy::Hold:
             break;
     }
-    g_held.Keep({queue, fence, value}, Qpc());
+    const int64_t now = Qpc();
+    r->heldNow.fetch_add(1, std::memory_order_acq_rel);
+    g_held.Keep({queue, fence, value}, now);
+    g_stall.Work(now);
     r->held.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard s(g_statsMutex);
     ++g_stats.held;
@@ -2191,6 +2236,10 @@ void OnFencePoll(ID3D12Fence* fence, bool event) {
     const uint64_t now = GetTickCount64();
     if (r->lastCpuMs.load(std::memory_order_relaxed) != now) r->lastCpuMs.store(now, std::memory_order_release);
     (event ? r->events : r->polls).fetch_add(1, std::memory_order_relaxed);
+    if (r->heldNow.load(std::memory_order_acquire) > 0) {
+        r->lastPollThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+        g_stall.Poll(Qpc());
+    }
 }
 
 void OnReset(void* list) {
@@ -2355,6 +2404,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     }
     const bool unsafe = g_frameUnsafe.exchange(false, std::memory_order_acq_rel);
     const int64_t nowQpc = Qpc();
+    g_stall.Work(nowQpc);
+    g_stall.Frame();
     const double frameMs = g_lastPresentQpc ? Ms(nowQpc - g_lastPresentQpc) : 0.0;
     g_lastPresentQpc = nowQpc;
     const ReplaySkip safety = g_safety.Judge(frameMs, unsafe, eyes ? 150.0 : nstereo::kLoadingFrameMs);

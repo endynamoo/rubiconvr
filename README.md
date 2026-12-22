@@ -57,6 +57,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
 - Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
+- 🧪 **No more tenth-of-a-second freezes in heavy scenes (untested in the headset):** the game sometimes waits for a
+  signal the mod keeps back for the right eye, and only a 100 ms limit let it go; two of those also switched the headset
+  to the flat screen for a moment. The wait is now noticed within a few milliseconds
+  ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8w) (#?).
 - 🧪 **Locked on an enemy: the view stays in your AC, and you walk where you look (untested in the headset):** with a
   target the game keeps the enemy's place where the mod read the AC's, so the camera stood at the enemy while your AC
   walked away; it now always follows the AC's body. Pushing the left stick goes where you look, whatever the mech

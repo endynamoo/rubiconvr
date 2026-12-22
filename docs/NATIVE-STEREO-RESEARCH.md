@@ -1311,3 +1311,14 @@ A deadlock, in the code since the signals are held; it needs a late release (ove
 Now `src/nstereo/SignalHold.h` keeps the signals: one thread issues at a time and never with the lock held. A game wait on
 a signal that is on its way out waits for it; one from inside a submit waits 5 ms at most. `signal_hold_selftest` runs the
 three threads against a fake queue's lock.
+
+**The stalls behind it.** The late releases were not chance: in 113 of run58's 391 seconds (39 of 396 in run59, 19 of 246
+in run60) the longest frame was about 107 ms, the 100 ms limit plus a frame. The game reads the busy fence 42.5 times a
+frame in good frames and about 240 times more in each of these: it waits, within the frame, for work whose signal we
+hold. Two in a row pass the 150 ms rule for loads: 120 frames without the right eye, the flat screen in the headset.
+
+`src/nstereo/StallWatch.h` tells it: signals held, nothing submitted for longer than good frames are quiet (learned,
+times 1.5 plus 1 ms, 3 to 25 ms), and a held fence still being read. Then the signals go early and that one frame has no
+right eye. The per-second line counts them ("as the game waited for one N times, for nothing N times"); each of the first
+is logged with the fence and the thread. If a heavy scene shows them every frame, the wait is part of the game's frame
+there (an upload ring that is full?) and needs its own answer.

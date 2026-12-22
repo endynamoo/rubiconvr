@@ -298,6 +298,8 @@ rv_selftest(ns_scan_selftest)
 rv_selftest(cam_guard_selftest)
 # The game's held fence signals (src/nstereo/SignalHold.h): in order, and no lock held across Direct3D (run60's hang).
 rv_selftest(signal_hold_selftest)
+# The game waiting on the CPU for a held signal (src/nstereo/StallWatch.h): told in a few ms, learned from good frames.
+rv_selftest(stall_watch_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 # --- AC eyes ---------------------------------------------------------------------------------
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found
