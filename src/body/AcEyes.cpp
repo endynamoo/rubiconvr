@@ -871,7 +871,11 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, uint64_t chrCam, flo
                    mode != bridge::layout::kChrCamModeFollow) {
             why = "the camera rig is not in Follow (mode 0)";
         } else if (!xrinput::NewestPad(pad) || !padsnapshot::Live(pad, now, 250)) {
-            why = "the VR controls are not live (no focus): the stick could not reach the game";
+            // The VR controls not live (a hitch, no focus): no auto-turn, but the view keeps its base (run44,
+            // 2026-12-22: at 21 frames a second the pad went stale, the lock re-engaged and the view jumped: the
+            // owner's "camera gets pushed after an interval").
+            in.active = true;
+            in.stick = 0;
         } else {
             in.active = true;
             in.stick = pad.pad.rx / 32767.0f;
