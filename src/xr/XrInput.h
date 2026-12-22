@@ -29,13 +29,18 @@ void Destroy();
 bool NewestPad(padsnapshot::Published& out);
 
 // --- The hands' poses (the VRIK body, body/Vrik.h) ---
-// Each headset frame after Sync, on the XR thread: both grip and both aim poses located in `base` (LOCAL, the space
-// the head's poses are in) for `time` and published. Nothing while nobody asked (WantHands).
-void LocateHands(XrSpace base, XrTime time);
+// Each headset frame after Sync, on the XR thread: both grip and both aim poses, and the head (`view`), located in `base`
+// (LOCAL, the space the head's poses are in) for the moment the picture made from them lights up (xr/HandLead.h), and
+// published. `display`, `period`: xrWaitFrame's; `aheadFrames`: how far past it the camera's head pose is predicted
+// (pace::PoseAheadFrames). Nothing while nobody asked (WantHands).
+void LocateHands(XrSpace base, XrSpace view, XrTime display, XrDuration period, int aheadFrames);
 // From any thread: whether LocateHands should run (off at the start).
 void WantHands(bool want);
 // The newest hands, from any thread (lock-free). False before the first one.
 bool NewestHands(stereo::HandsSnapshot* out);
+// The hands of the same headset frame as the head snapshot with this displayTime, from any thread (lock-free). False (and
+// `out` left alone) when they are not among the last few.
+bool HandsOfHead(int64_t headTime, stereo::HandsSnapshot* out);
 
 // --- Reloads by hand (reload/Reload.h) ---
 // The thumbrests, triggers and left stick as last synced, from any thread (lock-free). False before the first sync.
