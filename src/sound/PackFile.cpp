@@ -71,7 +71,7 @@ const Pack& Recorded() {
     const std::wstring folder = OwnFolder();
     const std::string wrong = folder.empty() ? "the mod's own folder is not known" : ReadPackFile(folder + kPackFile, &pack);
     if (!wrong.empty()) {
-        Log("sound: %ls next to rubiconvr.asi: %s. The recorded sounds are SILENT (an empty gun, a magazine taken, drawn in, home, a part shut, a weapon "
+        Log("sound: %ls next to rubiconvr.asi: %s. The recorded sounds are SILENT (an empty gun, a magazine taken, drawn in, home, a part shut, the rack, a weapon "
             "stowed and drawn); all else goes on", kPackFile, wrong.c_str());
         return pack;
     }

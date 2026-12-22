@@ -172,6 +172,9 @@ sentence open, so the ear knows whether to shoot.
 | the hand meets the part | next to nothing | a tick |
 | it is pushed | | a pull that grows with the way it has gone; a hand that rests feels a third of it |
 | the last part locks | cover, latch, bolt | a double blow in both hands |
+| the rack is pulled | | six ticks, each harder; held still, nothing |
+| ... all the way back | its last teeth and a stop | a hard tick in the hand that has it, a softer one in the gun's |
+| ... let go, it is home | a spring, a double clack of steel, a rattle: only the slam is louder | two hard kicks in both hands |
 | ... after a slam | harder and brighter, with a ring that climbs an octave | the same, more than twice as much of it |
 | the trigger, no magazine | one dry click | one short, sharp pulse |
 | the trigger, a part still up | the same click, and the loose part rattling | three taps, and a tap in the hand that has to shut it |

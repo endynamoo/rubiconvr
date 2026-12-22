@@ -117,6 +117,7 @@ SimWeapon g_sim[kArms];
 KeptWalk g_walk;
 PatternPlayer g_felt[kArms];
 PartPull g_press[kArms];        // by hand: what it works
+PartTeeth g_teeth[kArms];       // ... and when that is a rack
 PartReminder g_remind[kArms];   // by weapon
 WeaponPlan g_plans[kArms];      // this step's
 uint32_t g_planOf[kArms] = {};  // the weapon whose plan was named in the log
@@ -230,8 +231,8 @@ void TellQuickFar(const Output& out, const Config& c, float dt) {
 }
 
 // The event's sound and what each hand feels of it (ReloadFeel.h).
-void Perform(const Flow& f, const Ammo& a, bool tap, const Config& c, double now) {
-    const Sensed s = SensedOf(f, a, tap, reloadsound::Recorded());
+void Perform(const Flow& f, const Ammo& a, bool tap, bool rack, const Config& c, double now) {
+    const Sensed s = SensedOf(f, a, tap, reloadsound::Recorded(), rack);
     reloadsound::Play(s);
     StartFeel(s, f, c.partsHaptics, now, g_felt);
 }
@@ -532,7 +533,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
             Output told = out;
             if (OfParts(f.event) && f.byHand) told.flow.hand = Other(f.eventWeapon);
             Tell(told, a, c, nowSec);
-            Perform(told.flow, a, out.eventTap, c, nowSec);
+            Perform(told.flow, a, out.eventTap, out.eventPulls, c, nowSec);
             if (const EventPart part = g_event.load(std::memory_order_acquire)) part(f, real);
             if (c.sim && Loads(f)) g_sim[static_cast<int>(f.eventWeapon)].Seated(f.bonus);
             if (c.sim && f.thrown) g_sim[static_cast<int>(f.eventWeapon)].Eject();
@@ -543,7 +544,11 @@ void Step(double nowSec, const vrik::SolveReport& r) {
         Pulse p, pull;
         const int gun = 1 - i;  // the part this hand works is the other arm's
         const bool plays = in.mode == Mode::Play;
-        const bool pulls = g_press[i].Next(plays && out.partTouched[gun], out.partGone[gun], WeightOfPart(in.ammo[gun], out.partTap[gun]), nowSec, &pull);
+        const bool works = plays && out.partTouched[gun], slide = out.partPulls[gun];
+        const Weight heavy = WeightOfPart(in.ammo[gun], out.partTap[gun]);
+        const float open = slide && out.partAt[gun] >= 0 ? out.parts.open[gun][out.partAt[gun]] : 0.0f;
+        bool pulls = g_press[i].Next(works && !slide, out.partGone[gun], heavy, nowSec, &pull);
+        pulls = g_teeth[i].Next(works && slide, open, heavy, &pull) || pulls;
         if (g_remind[i].Due(plays && out.partWaits[i], nowSec) && c.hint) g_felt[i].Start(Waits(), Weight::Medium, nowSec, false, c.partsHaptics);
         if (g_felt[i].Next(nowSec, &p)) Buzz(i, p.strength, p.ms, p.hz, c);
         else if (pulls && !g_felt[i].Busy(nowSec)) {

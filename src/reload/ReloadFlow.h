@@ -206,10 +206,12 @@ struct Output {
     float partCm[kArms] = {-1, -1};       // ... or this far from it; -1: no part to be worked, or not known
     float partGone[kArms] = {};           // how much of its way that part has: 0 as it was found, 1 where it locks
     bool partTap[kArms] = {};             // ... which is too short to feel
+    bool partPulls[kArms] = {};           // ... or a rack: pulled back and let go
     bool partWaits[kArms] = {};           // a part of this weapon is open, its magazine in, and no hand is on it
     int partAt[kArms] = {-1, -1};         // the part whose turn it is, its magazine in; -1: none (PartGlow.h)
     bool partGrip[kArms] = {};            // this HAND's grip is a part's, not its shoulder weapon's
     bool eventTap = false;                // Flow::part of this step's event is one too short to feel
+    bool eventPulls = false;              // ... or a rack
     PartWork::Last lastShut[kArms];       // how the newest part of each weapon was shut
 };
 
@@ -1146,6 +1148,7 @@ private:
             out->partCm[i] = k.HandCm();
             out->partGone[i] = k.Gone();
             out->partTap[i] = k.Taps(k.At());
+            out->partPulls[i] = k.Pulls(k.At());
             out->partWaits[i] = k.Working() && !k.Touched() && !away_[i];
             out->partAt[i] = away_[i] ? -1 : k.At();
             out->partGrip[1 - i] |= k.WantsGrip();
@@ -1206,6 +1209,7 @@ private:
             ++seq_;
             f.part = event_.part;
             out->eventTap = work_[I(event_.weapon)].Taps(event_.part);
+            out->eventPulls = work_[I(event_.weapon)].Pulls(event_.part);
         }
         f.eventSeq = seq_;
         f.event = event_.event;

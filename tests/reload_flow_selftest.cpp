@@ -67,6 +67,7 @@ struct Play {
     int loads[2] = {};           // events that loaded each weapon
     PartWork::Last shut[2];      // how the newest part of each was shut: told with that event only
     float pulls = 0;             // the most the drawn hand moved in a step, cm
+    bool ofPull = false;         // the newest event was of a part that is pulled
     V3 lastDrawn[2];
     bool hadDrawn = false;
     V3 ac{-512, 40, 1300}, speed;
@@ -185,6 +186,7 @@ struct Play {
                 events.push_back(f.event);
                 if (f.event == Event::PartShut) shut[static_cast<int>(f.eventWeapon)] = out.lastShut[static_cast<int>(f.eventWeapon)];
                 weapons.push_back(f.eventWeapon);
+                ofPull = out.eventPulls;
                 flows.push_back(f);
                 if (Loads(f)) {
                     ++loads[static_cast<int>(f.eventWeapon)];
@@ -1875,7 +1877,7 @@ void PartsByHand() {
             }
             Check(honest && part < 0.82f * way, "pressed slowly: it goes with the hand, no further and no less, and snaps shut in its last quarter");
             Check(p.Count(Event::PartTouched) == 1 && p.Last().event == Event::PartShut && p.Last().byHand && p.Last().partsLeft == 0 && Loads(p.Last()) &&
-                      !p.Last().perfect && p.Last().bonus == 0 && p.loads[i] == 1 && p.ammo[i].inMagazine == 30 && p.ammo[i].reserve == 120,
+                      !p.Last().perfect && p.Last().bonus == 0 && p.loads[i] == 1 && p.ammo[i].inMagazine == 30 && p.ammo[i].reserve == 120 && !p.ofPull,
                   "... and with that click it is loaded: 30 of 150");
             p.Run(0.5f);
             Check(p.out.flow.stage == Stage::Idle && p.out.flow.pull == 0 && !p.out.parts.hold[i] && !p.out.flow.withhold[i] && p.pulls < 8,
@@ -2346,16 +2348,16 @@ void Slide() {
             p.Move(h, on(p, 0, {side * 45, 0, 0}), 0.3f);
             Check(!p.out.partGrip[h], "... and away from it the shoulder weapon's");
             SeatIn(&p, i);
-            Check(p.out.partAt[i] == 0 && p.loads[i] == 0, "the magazine in: its turn, not loaded yet");
+            Check(p.out.partAt[i] == 0 && p.loads[i] == 0 && p.out.partPulls[i] && !p.out.partPulls[h], "the magazine in: its turn, not loaded yet");
             p.Move(h, on(p, 0, {side * 9, 8, -7}), 0.4f);  // beside it, above it, and further along
             p.grip[h] = true;
             p.Step();
             Check(p.Count(Event::PartTouched) == 1 && p.out.partTouched[i] && p.out.partGrip[h], "gripped anywhere near: it is in the hand");
             p.Move(h, on(p, 1.1f, {side * 9, 6, -7}), 0.15f);
-            Check(p.out.parts.open[i][0] == 1 && p.Last().event == Event::PartUp && p.Last().byHand && p.loads[i] == 0, "pulled back, not quite straight: all the way, told");
+            Check(p.out.parts.open[i][0] == 1 && p.Last().event == Event::PartUp && p.Last().byHand && p.loads[i] == 0 && p.ofPull, "pulled back, not quite straight: all the way, told");
             p.grip[h] = false;
             p.Run(0.1f);
-            Check(p.out.parts.open[i][0] == 0 && p.Last().event == Event::PartShut && p.Last().byHand && p.loads[i] == 1, "let go: it snaps home, loaded");
+            Check(p.out.parts.open[i][0] == 0 && p.Last().event == Event::PartShut && p.Last().byHand && p.loads[i] == 1 && p.ofPull && !p.out.partPulls[i], "let go: it snaps home, loaded");
             p.Run(0.3f);
             Check(!p.out.partGrip[h] && p.out.partAt[i] < 0, "... and the grip is the shoulder weapon's again");
         }

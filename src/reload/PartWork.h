@@ -226,6 +226,8 @@ public:
     // The part's way, cm of the player's.
     float WayCm(int part) const { return part >= 0 && part < plan_.parts ? way_[part].length : 0.0f; }
     bool Taps(int part) const { return part >= 0 && part < plan_.parts && way_[part].tap; }
+    // A rack: gripped, pulled back and let go.
+    bool Pulls(int part) const { return part >= 0 && part < plan_.parts && way_[part].kind == PartKind::Pull && !way_[part].tap; }
     // The grip of the hand near the part is the part's, not the shoulder weapon's ("so when somebody's holding grip they don't
     // accidentally use their shoulder weapon instead of grabbing the object"): `grip_room` past the zone when it is the part's turn,
     // the zone alone while the magazine is still to come.
