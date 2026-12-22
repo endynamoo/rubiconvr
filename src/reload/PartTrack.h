@@ -32,15 +32,14 @@ inline Words ParseWords(const std::string& text) {
     while (std::getline(in, line)) {
         if (line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
         std::istringstream words(Lower(line.substr(0, line.find('#'))));
-        std::string first, one;
-        if (!(words >> first)) continue;
+        std::string first, second, third;
+        words >> first >> second >> third;
         if (first == "off") w.off = true;
         if (first != "parts") continue;
-        while (words >> one) {
-            if (one == "trace") w.trace = true;
-            else if (one == "off") w.off = true;
-            else if (one == "on") w.off = false;
-        }
+        // Only the word right after `parts` is ours: `parts write off` and `parts test off` are PartHold's.
+        if (second == "trace") w.trace = third != "off";
+        else if (second == "off") w.off = true;
+        else if (second == "on") w.off = false;
     }
     return w;
 }
