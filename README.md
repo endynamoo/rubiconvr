@@ -86,8 +86,15 @@ drop out for single frames; that is being fixed.*
   <img src="assets/arms-firing.gif" width="560" alt="The right gun fires while held up by the player's own hand, then a shoulder cannon fires a blue beam over both raised guns">
 </p>
 
-*Firing with your own arms raised (day one). The shots still go to the game's reticle; aiming each gun with its own
-hand is being built, and the shoulder weapons will keep the reticle.*
+*Firing with your own arms raised (day one), when the shots still went to the game's reticle. Since then the right gun
+shoots where your hand points it.*
+
+<p align="center">
+  <img src="assets/shoulder-cannons.gif" width="560" alt="From the AC's head: both shoulder cannons swing up beside the view, charge, and fire together at the training AC, which is staggered">
+</p>
+
+*Both shoulder cannons against the training AC (day one): the grips charge and fire them, the hit staggers it. In AC
+test, one eye's view; the flat game window, recorded on the PC.*
 
 <p align="center">
   <img src="assets/shoulder-cannons.gif" width="560" alt="From the AC's head: both shoulder cannons swing up beside the view, charge, and fire together at the training AC, which is staggered">
@@ -335,13 +342,33 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- ✅ **Reload by hand:** an empty gun throws out its magazine. Rest your thumb on the thumbrest at either hip to take a
+  new one, bring it to the gun, and a magnet seats it. For now it runs beside the game's own reload, which
+  still fills the gun by itself. Being built: a quick reload with the gun brought to your hip, and a few extra rounds
+  when you slam the magazine in yourself. (#40)
+- ✅ **The AC's own sword follows your hand:** the green blade comes out along your real forearm. Still open: the game's
+  attack animation plays on the arm at the same time. Being built: the trigger only brings the sword out, and your own
+  two swings are the attack. (#40)
+- 🧪 **Holsters at your hips:** bring an open hand to a hip, feel a tick, squeeze, and the weapon is stowed; the same again
+  draws it. It answers in the headset, but the stowed weapon still shows in your hand, and taking a magazine could stow
+  the sword by accident, so it is switched off until both are fixed. (#40)
+- 🧪 **Longer arms that stretch a little:** the AC's arms are 10 % longer and give a little more when you reach out. The
+  first version changed length from frame to frame; it now measures a steady length. (#40)
+- ✅ **Shoulder weapons fire with the grips and hit where you look:** the reticle moves with your head and the mech
+  follows later, so a shoulder shot used to leave well beside it. Now it leaves along your view, even 37° off the
+  mech's own aim. With a target locked the game's own lock aims them. Clip of both cannons against the training AC. (#39)
+- ✅ **The right gun shoots where you point it:** its shots follow your hand instead of being pulled to the reticle,
+  typically 0.1° off the controller's line over 150 shots. A gun in the left hand is still to be tried. Still open: the
+  hands and guns can look mangled for single frames, most of all in a fight with a target locked. (#39)
+- ✅ **No more flicker in a turbo boost:** in about one frame in ten the camera was put where the AC had been a frame
+  earlier. It now stays exactly on the AC, measured at up to 172 m/s. (#39)
 - 📼 **Weapons from the AC's head:** clips of the arm guns and the shoulder cannons firing, seen from inside.
 - ✅ **Native stereo, both eyes lit right:** the right eye's dark walls and streaks are gone. The mod had mistaken
   other data for a camera value and written over it. Finding the camera values takes about 1 ms a frame, down
   from 29.
 - ✅ **The camera sits at the AC's real head, and stays there:** it was on a copy of the AC's position that fell up
   to 8 m behind in a boost. Measured along the ground against the head as the game draws it, it now stays within
-  about 15 cm at every speed. A slight flicker at the fastest boost is still being worked on.
+  about 15 cm at every speed.
 - ✅ **Your arms are the AC's arms:** the AC's arms, hands and guns follow the motion controllers, and its chest
   turns under your head. The first try spun wildly and then lagged: the game was being read while it was still
   mixing its animation, so up to 80 of 105 updates a second were thrown away. Such a read is now recognised, and
