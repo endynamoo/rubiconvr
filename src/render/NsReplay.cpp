@@ -27,6 +27,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "blade/BladeDraw.h"
 #include "camwrite/StereoConfig.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
@@ -1220,7 +1221,7 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
                                                g_screenH.load(std::memory_order_relaxed));
             const uint32_t sw = g_screenW.load(std::memory_order_relaxed), sh = g_screenH.load(std::memory_order_relaxed);
             scene = w == sw && h == sh;
-            if (reload::view::Wants() && reload::PictureShaped(w, h, sw, sh)) depth = nsprobe::TargetId(size);
+            if ((reload::view::Wants() || blade::draw::Wants()) && reload::PictureShaped(w, h, sw, sh)) depth = nsprobe::TargetId(size);
         }
         ListInfo* info = InfoOf(mirror, true);
         if (!info) return;
@@ -2776,9 +2777,9 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
                 leftTag.other.fov = leftTag.view.fov;
             }
         }
-        // The reload's magazines, into each finished eye before it is copied out. The depth target is touched only when
-        // this frame's own lists drew with it and say what state they left it in: then it is alive.
-        if (reload::view::Wants()) {
+        // The reload's magazines and the energy blade, into each finished eye before it is copied out. The depth target is
+        // touched only when this frame's own lists drew with it and say what state they left it in: then it is alive.
+        if (reload::view::Wants() || blade::draw::Wants()) {
             magazine.image = backbuffer;
             magazine.queue = queue;
             magazine.tag = &leftTag;
@@ -2790,6 +2791,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             const uint64_t depth = SceneDepth(lists);
             if (depth && StateAfter(lists, depth, &magazine.depthState)) magazine.depth = reinterpret_cast<ID3D12Resource*>(depth);
             reload::view::DrawEye(magazine);
+            blade::draw::DrawEye(magazine);
         }
         {
             const int64_t t0 = Qpc();
@@ -2908,6 +2910,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             magazine.shift = shift;
             if (magazine.depth) StateAfter(replayLists, reinterpret_cast<uint64_t>(magazine.depth), &magazine.depthState);
             reload::view::DrawEye(magazine);
+            blade::draw::DrawEye(magazine);
         }
         {
             const int64_t t0 = Qpc();

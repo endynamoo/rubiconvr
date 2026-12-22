@@ -34,6 +34,9 @@ TARGETS = {
     "WeaponModuleVtable": (0x3829510, "lea"),
     "BulletManager": (0x4E09A00, "load"),
     "BulletInsVtable": (0x37C2DE8, "lea"),
+    "EnergyModuleVtable": (0x3816F48, "lea"),
+    "ChrDataVtable": (0x38067B8, "lea"),
+    "TeamTable": (0x4CB31C0, "lea"),
 }
 
 path = sys.argv[1]

@@ -7,14 +7,20 @@
 #include <vector>
 
 #include "aim/ShotAim.h"
+#include "blade/BladeEnergy.h"
+#include "blade/Blade.h"
+#include "blade/BladeHits.h"
+#include "blade/BladeSound.h"
 #include "body/AcEyes.h"
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
 #include "body/HeadHide.h"
 #include "body/PlaceProbes.h"
 #include "body/Vrik.h"
+#include "blade/BladeDraw.h"
 #include "bridge/Bridge.h"
 #include "carry/Carry.h"
+#include "carry/CarrySound.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
 #include "input/InputHooks.h"
@@ -34,6 +40,7 @@
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
 #include "roomscale/RoomScaleLive.h"
+#include "sound/Player.h"
 #include "ui/UiHooks.h"
 #include "ui/UiSplit.h"
 #include "xr/XrScreen.h"
@@ -152,6 +159,24 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::carry::Start();
     // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
     rv::reload::view::Start(&rv::weaponammo::Latest);
+    // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
+    // rubiconvr_blade.txt is next to the game's exe (re-read live). It runs right after the arms above, spends the AC's
+    // energy, and hands each blade to the hits and the picture.
+    {
+        rv::blade::Parts parts;
+        parts.energy = &rv::blade::TakeEnergy;
+        parts.cost = &rv::blade::SetEnergyCost;
+        parts.hits = [](const rv::blade::Blade& b) { return rv::blade::hits::Give(b.arm, b); };
+        parts.event = &rv::bladesound::Tell;
+        parts.inHand = [](int arm) {  // a stowed sword is not lit, and goes out on its way to the hip
+            rv::carry::Carry c;
+            return !rv::carry::Latest(&c) || rv::carry::Ready(c, arm);
+        };
+        rv::blade::Use(parts);
+        rv::blade::Start();
+        // In both eyes (blade/BladeDraw.h); the word `test` in the same file draws one without a melee weapon.
+        rv::blade::draw::Start(&rv::blade::Latest);
+    }
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.
@@ -161,6 +186,12 @@ DWORD WINAPI MainThread(LPVOID) {
     // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are the picture's: where
     // a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
     rv::weaponammo::Start(&rv::reload::view::WellOf, &rv::reload::view::OnEvent);
+    // The energy blade's cost (docs/BLADE.md): taken where the blade is stepped (blade/BladeEnergy.h TakeEnergy); this
+    // starts its log lines and the read-only probe behind rubiconvr_energy_probe.txt.
+    rv::blade::StartEnergy();
+    // The energy blade's hits (docs/BLADE.md): what the swung blade goes through, and the AP it takes; only while
+    // rubiconvr_blade.txt next to the game's exe says so (blade/BladeHits.h; re-read live). Data through the bridge only.
+    rv::blade::hits::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);
@@ -180,6 +211,11 @@ DWORD WINAPI MainThread(LPVOID) {
     // Manual reloads' sounds (reload/ReloadSound.h, docs/RELOAD.md): only while rubiconvr_reload.txt is next to the
     // game's exe. A thread of ours and Windows' sound output; nothing of the game's.
     rv::reloadsound::Start();
+    // The holsters' and the energy blade's (carry/CarrySound.h, blade/BladeSound.h), in the same stream: only while
+    // rubiconvr_holsters.txt or rubiconvr_blade.txt is there. First what the player asks of the headset.
+    rv::sound::ConnectHeadset();
+    rv::carrysound::Start();
+    rv::bladesound::Start();
     // Background focus: while the headset shows the game, clicking the desktop does not pause it
     // (platform/BackgroundFocus.h; user32 hooks and a subclass of the game's window, in-process).
     // rubiconvr_focus.txt `off` turns it off; on without the file.

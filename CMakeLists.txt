@@ -398,6 +398,23 @@ rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
 # (AmmoProbe.h), the slots (bridge/AmmoObjects.h).
 target_sources(rubiconvr PRIVATE src/reload/WeaponAmmo.cpp)
 rv_selftest(weapon_ammo_selftest SOURCES src/bridge/Addresses.cpp)
+# --- The blade's energy (docs/BLADE.md "The energy"): what the energy blade takes from the AC's own energy, one payment a
+# game frame (blade/EnergyDrain.h, bridge/EnergyObjects.h), and the read-only probe behind rubiconvr_energy_probe.txt
+# (blade/EnergyProbe.h). The self-test plays the game's own energy rules.
+target_sources(rubiconvr PRIVATE src/blade/BladeEnergy.cpp)
+rv_selftest(blade_energy_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end The blade's energy ---
+# --- Energy blade, the hand (docs/BLADE.md): the melee weapon's trigger as a switch, the blade's line and its swing,
+# behind rubiconvr_blade.txt. Pure parts: blade/BladeConfig.h, BladeWeapon.h, BladeFlow.h and BladeInput.h.
+target_sources(rubiconvr PRIVATE src/blade/Blade.cpp)
+rv_selftest(blade_flow_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end Energy blade, the hand ---
+# --- The blade's hits (docs/BLADE.md "The hits"): the swept beam against the enemies near and the AP it takes, behind
+# rubiconvr_blade.txt (hits log | on | kill, enemies). Pure parts: blade/BladeSweep.h, HitsConfig.h, HitEngine.h, and the
+# bridge's bridge/TargetObjects.h and TargetWrite.h.
+target_sources(rubiconvr PRIVATE src/blade/BladeHits.cpp)
+rv_selftest(blade_sweep_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end the blade's hits ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
@@ -499,8 +516,11 @@ rv_selftest(head_xf_selftest)
 # (ReloadSynth.h), the ring, the takes and the mixer (ReloadSoundLogic.h), the vibration patterns (ReloadFeel.h).
 # reload_sound_selftest --write-wavs <folder> writes docs/reload-sounds; it plays nothing.
 target_sources(rubiconvr PRIVATE src/reload/ReloadSound.cpp)
+# The one player every part's sounds go through (src/sound/Player.h): the thread, the output, the limiter; what it asks
+# of the headset is src/sound/Headset.cpp.
+target_sources(rubiconvr PRIVATE src/sound/Player.cpp src/sound/Headset.cpp)
 target_link_libraries(rubiconvr PRIVATE avrt ole32)
-rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/common/Log.cpp)
+rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/sound/Player.cpp src/common/Log.cpp)
 target_compile_definitions(reload_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
 # The hands: a magazine from the hip with the thumbrest, the magnet at the other arm's weapon, the withheld trigger.
@@ -512,6 +532,18 @@ rv_selftest(reload_flow_selftest)
 target_sources(rubiconvr PRIVATE src/carry/Carry.cpp)
 rv_selftest(carry_flow_selftest)
 # --- end Reload sound -------------------------------------------------------------------------
+# --- Holster and blade sound --------------------------------------------------------------------
+# docs/HOLSTERS.md, docs/BLADE.md "Sound and feel": two more sources of the player, behind rubiconvr_holsters.txt and
+# rubiconvr_blade.txt. Pure parts: carry/CarrySynth.h, CarryWatch.h, CarrySource.h, blade/BladeSynth.h, BladeVoice.h,
+# BladeWatch.h, BladeSource.h, sound/*.h. carry_sound_selftest --preview <folder> writes a page to listen to.
+target_sources(rubiconvr PRIVATE src/carry/CarrySound.cpp src/blade/BladeSound.cpp)
+rv_selftest(carry_sound_selftest)
+# The player's thread itself, with a source that plays silence.
+rv_selftest(sound_player_selftest SOURCES src/sound/Player.cpp src/common/Log.cpp)
+target_compile_definitions(sound_player_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(sound_player_selftest PRIVATE avrt ole32)
+target_compile_definitions(carry_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+# --- end Holster and blade sound ----------------------------------------------------------------
 # --- Reload picture ---------------------------------------------------------------------------
 # Manual reloads (docs/RELOAD.md "The magazine and its well"): each arm weapon's magazine well for the hands, and our own
 # magazines drawn into both finished eye images (src/reload/MagazineView.h), behind rubiconvr_reload.txt's `mesh` and
@@ -524,6 +556,16 @@ rv_selftest(magazine_draw_selftest SOURCES src/reload/MagDraw.cpp src/common/Log
 target_compile_definitions(magazine_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
 # --- end Reload picture -----------------------------------------------------------------------
+# --- Blade picture ----------------------------------------------------------------------------
+# The energy blade in both finished eye images (docs/BLADE.md "The picture"): the beam, its glow and its trail, behind
+# rubiconvr_blade.txt (src/blade/BladeDraw.h). Pure parts: the words (BladeDrawConfig.h), the beam and the ribbon for an
+# eye (BladeMesh.h), which blade belongs into which picture (BladeStory.h). blade_draw_selftest also draws on WARP;
+# --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/blade/BladePass.cpp src/blade/BladeDraw.cpp)
+rv_selftest(blade_draw_selftest SOURCES src/blade/BladePass.cpp src/common/Log.cpp)
+target_compile_definitions(blade_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(blade_draw_selftest PRIVATE d3d12 dxgi)
+# --- end Blade picture ------------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,

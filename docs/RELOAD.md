@@ -211,8 +211,8 @@ In `rubiconvr_reload.txt`, read again every 250 ms.
 ## Sound and feel
 
 Status: built 2026-12-22, **untested in the headset** (🧪), and nobody has listened to it in the game yet. Code:
-`src/reload/ReloadSynth.h` (the sounds), `ReloadSoundLogic.h` (the settings word, the ring, the mixer),
-`ReloadSound.cpp` (the thread and Windows' output), `ReloadFeel.h` (the vibrations, how heavy a magazine is).
+`src/reload/ReloadSynth.h` (the sounds), `ReloadSoundLogic.h` (the settings word, the ring, its voices),
+`ReloadSound.cpp` (its part of the player), `src/sound/` (the thread, the output, the mixer, the parts of every sound), `ReloadFeel.h` (the vibrations, how heavy a magazine is).
 Self-test: `reload_sound_selftest`. To listen without the game: open `docs/reload-sounds/index.html`.
 
 ### The sounds
@@ -245,20 +245,20 @@ reloadsound::Play(flow.event, HeardAt(flow.event, flow.hand), ammo[static_cast<i
 `HeardAt` puts OldOut and Seated at the weapon and the rest at the hand with the magazine. For a DryFire pass the
 weapon's own arm and its own ammunition. MagnetOff, Seated and Dropped end a MagnetOn that still hums.
 
-**The player.** `Play` writes one 64-bit slot of a 16-slot ring and wakes our thread: no lock, no wait, no
-allocation; a full ring drops its oldest. That thread makes the sounds (one at a time, at the lowest priority, with
-rests), mixes up to eight at once, bent under full scale, and feeds WASAPI in shared mode with 20 ms of buffer.
-Between reloads the output is stopped. A sound asked for more than 0.3 s ago is left out.
+**The player.** `Play` writes one 64-bit slot of a 16-slot ring and wakes the mod's sound thread: no lock, no wait, no
+allocation; a full ring drops its oldest. The thread, its one output and the limiter are shared with the holsters and the
+blade: `src/sound/Player.h`, described in docs/BLADE.md "The one stream". At most eight reload sounds play at once, bent
+under full scale, each at its hand as the head turns. A sound asked for more than 0.3 s ago is left out.
 
 **Switch**: `rubiconvr_reload.txt` next to the game's exe; without it nothing here runs. `sound 0..1` is the volume
 (0.6 when the file does not say), `sound off` is 0. Read once a second, live.
 
 **When it is silent**, the log says why, one line each time it changes:
 
-- `reload sound: MUTED`: the game is muted in Windows' volume mixer. Our sounds play in the game's process, in its
+- `sound: MUTED`: the game is muted in Windows' volume mixer. Our sounds play in the game's process, in its
   own line of the mixer, so they are muted with it. The mod only reads this and never changes it.
-- `reload sound: quiet`: no output, or it went away. Tried again every 5 s; a changed default output is picked up at
-  the next reload.
+- `sound: quiet`: no output, or it went away. Tried again every 5 s; a changed default output is picked up at the next
+  sound, within a second while one plays.
 
 ### The vibrations
 

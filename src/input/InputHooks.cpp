@@ -19,6 +19,7 @@
 
 #include <safetyhook.hpp>
 
+#include "blade/BladeInput.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/HolsterHold.h"
@@ -159,6 +160,9 @@ void InPlayersFrame(float* x, float* y) {
 // The VR pad for the game: under lock-on its right stick is withheld (it turns the view).
 bool VrPadForGame(XPad& out, uint32_t* changes = nullptr) {
     if (!VrPad(out, changes)) return false;
+    // The energy blade: a melee weapon's trigger is its switch, not the game's slash (blade/BladeInput.h).
+    blade::input::Apply(&out, static_cast<uint32_t>(GetTickCount64()));
+    if (changes) *changes += blade::input::Changes();
     stickframe::HoldRight(&out, static_cast<uint32_t>(GetTickCount64()));
     triggerhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // reloads by hand: an empty weapon's trigger
     holsterhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // holsters: a grip at a hip, a stowed weapon's trigger

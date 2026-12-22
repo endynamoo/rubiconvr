@@ -118,6 +118,7 @@ in its hand and has arrived.
   eases it the same from both ends (a smooth step) shows no jump. `from` says where it comes from, which a draw needs: with
   `sides either` that can be the other hip.
 - `Stowed` and `Drawn` come when it arrives. The start is `way` leaving 1.
+- The energy blade (`blade/Blade.h`, `Parts::inHand`): a stowed sword cannot be lit, and a lit one goes out as it leaves the hand.
 - One event a write; `events` counts them. `eventWeapon` is the weapon, `eventSide` the hip, `eventHand` the hand that feels it.
 
 ### The words
@@ -127,7 +128,7 @@ in its hand and has arrived.
 
 | Word | Without it | What it does |
 |---|---|---|
-| `sim` | off | to try the hands without the picture and the sound: this part vibrates, and logs each tick |
+| `sim` | off | to try the hands without the picture: each tick is logged, too |
 | `sides either` / `sides own` | either | either hip for either hand, or each hand its own |
 | `zone_size` | 45 | this near a hip |
 | `zone_front` | 30 | no further ahead of the neck than this |
@@ -144,9 +145,10 @@ in its hand and has arrived.
 | `slow` | 450 | nor by a hand faster than this, cm a second |
 | `withhold on/off` | on | a stowed weapon's trigger is kept from the game |
 | `hint on/off` | on | the tick at the hip |
-| `haptics` | 1 | `sim`'s own vibrations, 0 to 2 |
 | `log on/off` | on | the line a second, while something goes on |
 | `off` | | the whole feature |
+
+The sounds and the vibrations have words of their own in the same file (below); each part names the other's in the log.
 
 `height` and `hip` are also words of `rubiconvr_reload.txt`, with the same defaults: change them in both. So are the `zone_`
 words, whose defaults there are the magazines' own.
@@ -157,3 +159,32 @@ Genkō's scabbard, back slot and quiver (`src/game`), whose owner tuned them in 
 hand and 0.2 s to leave a bow string (`way`), 0.3 s after a parry before the katana may be sheathed (`guard`; 1.5 s was
 "hard to get in a fight"), 450 cm/s for the back slot (`slow`; 300 refused real ones). The zone is from run64. Guesses: `stay`,
 `nearer`, `across`, `band`, the second a lost hand still counts, the 3 s of a scene.
+
+## Sound and feel
+
+Status: built 2026-12-22, self-tests pass, **untested in the headset** (🧪), and nobody has listened to it in the game yet.
+Code: `src/carry/CarrySynth.h` (the sounds), `CarryWatch.h` (what happened), `CarryFeel.h` (vibrations), `CarrySource.h` and
+`CarrySound.cpp`. The player, the output, the volume mixer's mute and the preview page: docs/BLADE.md "Sound and feel".
+Self-test: `carry_sound_selftest`.
+
+| When | What it is | In the hand |
+|---|---|---|
+| Near | one soft tick of a servo, at most twice a second | a tick |
+| a weapon starts for a hip | the magnet: a servo running up over a hum, cut short by the clunk | |
+| Stowed | the clamp snaps, the weight lands, the hip rings out for more than a second, the servo locks it | a hard thump, then its ring |
+| a weapon starts for a hand | the clamps let go, steel slides, a servo rises | |
+| Drawn | it locks into the hand (without a way before it: the whole sound of the draw) | a kick |
+| Refused | a dull double knock | two knocks |
+
+The clunk comes with the weapon: Stowed and Drawn are told as `way` reaches 1. A weapon that turns back on its way ends the
+magnet and is heard leaving, without a clunk. Each sound is at its hip or hand as the head turns; the hips are taken from
+the headset (0.68 m under the eyes, 20 cm to each side, turned as the body is).
+
+A Carry older than 0.25 s, a menu, a pause: nothing is played, and nothing of it afterwards.
+
+The words, in `rubiconvr_holsters.txt`, read once a second; without the file there is no sound of the holsters: `sound on` or
+`off`, `volume 0..2` (1), `volume_near`, `volume_stow`, `volume_draw`, `volume_refused` (0..2, 1 each), `haptics 0..2` (1).
+
+The live test: bring a hand to a hip (the tick), stow (the magnet, then the clunk as the weapon arrives, not before), turn the
+head while it rings (it stays at the hip), draw, and try a full holster (the double knock). The log: `holster sound: on ...`,
+`holster sound: its 18 sounds are made`, `holster sound: the first one plays`.

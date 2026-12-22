@@ -26,6 +26,8 @@ enum class Off : uint8_t { None, Toggle, NoEnergy, Stowed, NotInPlay, NoBlade };
 
 // One blade, whole, once per camera write.
 struct Blade {
+    uint64_t frame = 0;      // the game frame it is of: the present count at the camera write (vrik::Solution::frame), so that
+                             // the picture is drawn with the blade of its own frame. 0: not said
     uint64_t tickMs = 0;
     bool there = false;      // the slot holds a melee weapon that can be a blade
     bool on = false;
@@ -39,6 +41,7 @@ struct Blade {
     uint32_t swings = 0;     // counts each swing
     uint32_t hits = 0;       // counts each hit (the hits' part)
     float energyShare = -1;  // 0..1 of the AC's energy left; -1: not read
+    uint8_t arm = 0;         // the arm slot it is in (kArms)
 };
 
 // What it costs and does. First values, overpowered on purpose (the owner): tuned in the headset later.

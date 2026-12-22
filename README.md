@@ -106,6 +106,18 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   grip, and that hand's weapon goes there; the same again draws it. That grip never fires the shoulder weapon; one squeezed
   without a tick always does. A stowed weapon's trigger and aim dot are off. Nothing drops when the headset loses a hand.
   `rubiconvr_holsters.txt`; `sim` in it tries the gesture before the weapons move ([docs/HOLSTERS.md](docs/HOLSTERS.md)) (#?).
+- 🧪 **An energy blade in your hand, the hand's part (untested in the headset):** with `rubiconvr_blade.txt` a melee
+  weapon's trigger becomes a switch: pull it to light the blade, pull again to put it out, hold it for the game's own
+  slash. The blade follows your hand and knows how hard you swing it, whatever the AC does under you
+- 🧪 **Energy blade, the picture (untested in the headset):** a white-hot beam with a coloured glow out of the AC's
+  weapon, a trail when you swing it and a flash when it comes on, in both eyes, each with the blade of its own frame.
+  `colour`, `core`, `glow`, `width`, `trail` and more in `rubiconvr_blade.txt`; `test` shows one without a weapon
+  ([docs/BLADE.md](docs/BLADE.md)) (#?).
+- 🧪 **The sound and feel of the holsters and the energy blade (untested in the headset):** a servo, a magnet and a clunk that
+  rings out in the hip; an electric crack and a roar, a deep hum that rises and tears with your swing and bends past your
+  head, a hissing cut. All computed by the mod, no recordings, each heard at its hand or hip as you turn, and both hands
+  feel it. Under 15 % energy the hum stutters. `sound`, `volume` and `haptics` in `rubiconvr_holsters.txt` and
+  `rubiconvr_blade.txt` ([docs/BLADE.md](docs/BLADE.md), [docs/HOLSTERS.md](docs/HOLSTERS.md)) (#?).
 - 🧪 **Manual reloads: the hands (untested in the headset):** a thumb on the thumbrest at either hip takes a magazine, even
   while that hand holds and fires a gun; near the other arm's weapon a magnet turns it onto the magazine well's line, draws
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
@@ -125,6 +137,14 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   its way into the gun and falling out of it, hidden by what is in front and lit by what is around it. Its shape follows
   the weapon: a box, a drum or one large shell. Where each gun's magazine well is starts as a guess and is tuned live:
   `mesh show` and `well` in `rubiconvr_reload.txt` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **The energy blade burns the AC's own energy (untested in the headset):** while it is lit it takes 6 % of the EN gauge a
+  second, and 3 % once as it lights, the same way a boost does, so the recharge delay and the empty generator stay the
+  game's; at zero it goes out. `rubiconvr_energy_probe.txt` only watches, to hold the numbers against the gauge
+  ([docs/BLADE.md](docs/BLADE.md)) (#?).
+- 🧪 **The energy blade cuts (untested in the headset):** swing the lit blade through an enemy and it loses AP: more the
+  harder and the deeper you cut, once per swing, and a blade held still in an enemy burns a little. It never touches your own AC
+  or your allies. `rubiconvr_blade.txt`: `hits log` only says what you would have hit (the default), `hits on` leaves an
+  enemy its last point, `hits kill` finishes it ([docs/BLADE.md](docs/BLADE.md)) (#?).
 - ✅ **The gun shoots where you point it (seen with the right one; a gun in the left hand is still to try):** both barrels follow their controllers, and the shots leave along the barrel
   instead of being pulled to the reticle (the right gun, 150 shots: typically 0.1° off the controller's line, wherever the
   reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#?).

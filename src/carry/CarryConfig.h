@@ -17,7 +17,7 @@ inline constexpr const wchar_t* kFile = L"rubiconvr_holsters.txt";
 
 struct Config {
     bool on = false;
-    bool sim = false;             // tried without the picture and the sound: this part vibrates, and says more
+    bool sim = false;             // tried without the picture: this part says more in the log
     // Where the hips are (`height`, `hip`): the magazines' own (reload/ReloadConfig.h). How near is there (`zone_*`) is
     // wider here: in run64 the pilot's hands stopped 24 to 39 cm from the hips and never got into the magazines' 26.
     reload::hands::Config place = Wide();
@@ -36,7 +36,6 @@ struct Config {
     float slow = 450;             // cm/s: a hand faster than this swings past
     bool withhold = true;         // the trigger of a weapon that is not in the hand does not reach the game
     bool hint = true;             // Near
-    float haptics = 1;            // `sim`'s own vibrations, 0..2
     bool log = true;
 
     static reload::hands::Config Wide() {
@@ -71,7 +70,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"height", &c.place.height, 100, 230}, {"zone_size", &c.place.zone, 5, 100}, {"zone_front", &c.place.front, -50, 100},
         {"zone_keep", &c.place.keep, 0, 50},   {"band", &c.band, 0, 50},             {"early", &c.early, 0, 1},
         {"way", &c.way, 0, 2},                 {"guard", &c.guard, 0, 3},            {"slow", &c.slow, 20, 2000},
-        {"haptics", &c.haptics, 0, 2},         {"across", &c.across, 0, 50},         {"stay", &c.stay, 0.2f, 1000},
+        {"across", &c.across, 0, 50},         {"stay", &c.stay, 0.2f, 1000},
         {"nearer", &c.nearer, 2, 100},
     };
     struct Switch {
@@ -137,7 +136,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
                   c.place.zone, c.cross ? "either" : "the hand's own", c.place.front, c.place.keep, c.place.height,
                   reload::hands::HipDown(c.place), c.place.hipOut, c.place.hipBack, c.across, soon, c.stay, c.nearer, c.way, c.guard,
                   c.slow, c.withhold ? "withheld" : "passed on",
-                  c.hint ? "on" : "off", c.sim ? "; SIM: no picture or sound needed, this part vibrates" : "");
+                  c.hint ? "on" : "off", c.sim ? "; SIM: no picture needed, every tick is logged" : "");
     r.notes = s;
     return r;
 }

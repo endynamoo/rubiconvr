@@ -93,20 +93,6 @@ void Tell(const Input& in, const Output& out) {
     }
 }
 
-// `sim`: what the sound's part would let the hand feel, plainly.
-void Feel(const Carry& c) {
-    struct Buzz {
-        float strength, ms;
-    };
-    const Buzz b = c.event == Event::Near      ? Buzz{0.35f, 25}  // Genkō's "near" (src/xr/HeadTracking.cpp)
-                   : c.event == Event::Stowed  ? Buzz{0.9f, 70}
-                   : c.event == Event::Drawn   ? Buzz{0.7f, 45}
-                   : c.event == Event::Refused ? Buzz{0.3f, 140}
-                                               : Buzz{0, 0};
-    if (b.strength > 0 && g_cfg.haptics > 0 && !exiting::Leaving())
-        xrinput::Vibrate(c.eventHand, std::min(1.0f, b.strength * g_cfg.haptics), b.ms);
-}
-
 void Count(const Input& in, const Output& out) {
     AcquireSRWLockExclusive(&g_lock);
     Second& s = g_second;
@@ -168,7 +154,6 @@ void Step(double nowSec) {
     if (out.carry.events != g_events) {
         g_events = out.carry.events;
         Tell(in, out);
-        if (g_cfg.sim) Feel(out.carry);
     }
     const int i = out.whyHand;
     if (out.why != Why::None && nowSec - g_whyAt[i] > 0.5 && out.carry.reachCm[i] < g_cfg.place.zone + kTold) {
