@@ -18,7 +18,7 @@ first headset session; in the headset it plays on the big M1 screen, 2560 x 1440
 
 ### Seen in the headset
 
-The tests below were watched in the headset on day one. Each GIF is the flat game window, recorded on the
+The tests below were watched in the headset on day zero. Each GIF is the flat game window, recorded on the
 PC; in the headset this is the floating screen. The pilot name is blurred.
 
 <p align="center">
@@ -55,7 +55,7 @@ view is still being fixed, so only the left is shown. The flat game window, reco
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
-**2026-12-22, day two**
+**2026-12-22, day one**
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right
@@ -156,7 +156,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 
-**2026-12-21, day one**
+**2026-12-21, day zero**
 - 🧪 **The VR UI in native stereo:** the HUD comes off both eyes' pictures, not just the left: the mod now
   takes the HUD out inside the same drawing it copies for the right eye, so both eyes get the scene alone and
   the HUD is drawn once, on its own flat quad. Only while the eyes show the game; menus and the garage keep
