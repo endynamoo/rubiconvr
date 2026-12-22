@@ -22,6 +22,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 📐 **Hands in the plan:** if the AC's hands have fingers, they get Genkō's finger and hand contact (fingers
+  bend round what they touch and stop at surfaces); the body probe checks for finger bones first (#30).
 - ✅ **Screens follow you:** turn away from the screen and after half a second it glides smoothly round in
   front of you, keeping its distance; recentring snaps it; one shared piece of code for every floating
   panel, menus and cutscene screens next (#26).
