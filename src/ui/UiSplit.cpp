@@ -22,6 +22,7 @@ using Microsoft::WRL::ComPtr;
 namespace ring = rv::framering;
 
 ui::Config g_config;
+std::wstring g_configPath;
 std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_wanted{false};
 std::atomic<uint64_t> g_wantedAtMs{0};  // the XR thread's last SetWanted(true)
@@ -329,6 +330,7 @@ void LogRates() {
 
 void Configure(const std::wstring& exeDir) {
     const std::wstring path = exeDir + ui::kVrUiFile;
+    g_configPath = path;
     const bool there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
     std::string text;
     if (there) {
@@ -348,6 +350,7 @@ void Configure(const std::wstring& exeDir) {
 }
 
 const ui::Config& Settings() { return g_config; }
+const std::wstring& ConfigPath() { return g_configPath; }
 bool Enabled() { return g_enabled.load(std::memory_order_acquire); }
 void SetWanted(bool on) {
     if (on) g_wantedAtMs.store(GetTickCount64(), std::memory_order_relaxed);

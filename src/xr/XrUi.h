@@ -1,9 +1,12 @@
 #pragma once
 
-// The VR UI's headset side (docs/VR-UI.md 3): the game's UI, split off the eye images by ui/UiSplit.h, on ONE flat
-// quad layer above the eyes (or above M1's screen): sized from the headset (ui/UiMath.h SizeHud: 60 deg wide, its
-// corners within 35 deg, 1.4 m away, its image at the eyes' own pixel density), placed by a FloatingPanel with
-// the lazy follow (xr/PanelFollow.h), premultiplied alpha (XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT).
+// The VR UI's headset side (docs/VR-UI.md 3): the game's UI, split off the eye images by ui/UiSplit.h, on ONE
+// layer above the eyes (or above M1's screen): a cylinder round the head when the runtime offers
+// XR_KHR_composition_layer_cylinder (ui/HudCurve.h SizeCylinder: a 60 deg arc at 1.4 m, tilted 8 deg down, its
+// image at the eyes' own pixel density; docs/VR-UI.md 3b), else (or with `curve off`) one flat quad (ui/UiMath.h
+// SizeHud: 60 deg wide, its corners within 35 deg, 1.4 m away); placed by a FloatingPanel with the lazy follow
+// (xr/PanelFollow.h), premultiplied alpha (XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT). The layout words
+// of rubiconvr_vr_ui.txt (`curve`, `radius`, `angle`, `scale`, `tilt`, `size`, `distance`) are re-read live.
 // Each new UI image is drawn into the layer's swapchain by one full-screen triangle that filters it down to the
 // swapchain's size and turns the game's display-coded, transmittance-alpha texels into linear premultiplied ones
 // (UiMath.h ToLayer).
@@ -33,6 +36,7 @@ struct SessionInfo {
     ID3D12Fence* fence = nullptr;         // the XR queue's fence, shared with XrScreen
     uint64_t* fenceValue = nullptr;       // its last signalled value (XR thread only)
     bool pinned = false;                  // rubiconvr_screen_fixed.txt: placed, never follows
+    bool cylinder = false;                // XR_KHR_composition_layer_cylinder is enabled: the curved HUD can be
 };
 
 // After the session is made (the XR thread). The split then runs while Frame says so, each headset frame.

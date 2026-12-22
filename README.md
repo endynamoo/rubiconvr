@@ -55,6 +55,12 @@ view is still being fixed, so only the left is shown. The flat game window, reco
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
+**2026-12-22, day two**
+- 🧪 **The VR UI, curved:** the HUD wraps round you on one curved layer, 1.4 m away and 60 degrees across, so
+  every gauge is the same distance away and faces you; tilted 8 degrees down to where your eyes rest. Falls
+  back to the flat quad on runtimes without curved layers. Size, distance, angle and tilt change live from
+  `rubiconvr_vr_ui.txt`; untested in the headset (#?).
+
 **2026-12-21, day one**
 - 🧪 **The VR UI in native stereo:** the HUD comes off both eyes' pictures, not just the left: the mod now
   takes the HUD out inside the same drawing it copies for the right eye, so both eyes get the scene alone and

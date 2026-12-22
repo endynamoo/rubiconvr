@@ -13,10 +13,13 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <utility>
 
 #include "common/Log.h"
+#include "ui/HudCurve.h"
 #include "ui/UiConvert.h"
 #include "ui/UiMath.h"
 #include "ui/UiSplit.h"
@@ -46,7 +49,22 @@ bool g_broken = false;  // the pipeline could not be made: logged once, the UI l
 XrSwapchain g_swapchain = XR_NULL_HANDLE;
 std::vector<XrSwapchainImageD3D12KHR> g_images;
 uint32_t g_uiW = 0, g_uiH = 0;  // the UI image the swapchain was sized for
-ui::HudQuad g_quad;
+int64_t g_format = 0;           // the swapchain's format
+
+// The layout: the curved HUD (a cylinder) or the flat quad, from the switch's layout words (re-read live).
+struct Layout {
+    bool curved = false;
+    ui::HudQuad quad;
+    ui::HudCylinder cyl;
+    float tiltDeg = 0.0f;
+    float distanceM = 0.0f;  // the follow's: the radius, or the quad's distance
+    uint32_t pxW = 0, pxH = 0;
+};
+Layout g_layout;
+ui::Config g_live;              // the switch's layout words as last read (the split's words stay uisplit's)
+bool g_layoutDirty = false;     // the words changed: laid out again with the next UI image
+FILETIME g_cfgTime{};
+uint64_t g_cfgCheckMs = 0;
 bool g_sizedWithView = false;
 bool g_haveImage = false;
 uint64_t g_shownSeq = 0;
@@ -55,6 +73,8 @@ uint64_t g_lastNewMs = 0;
 panel::FloatingPanel g_panel;
 XrTime g_panelTime = 0;
 XrCompositionLayerQuad g_layer{XR_TYPE_COMPOSITION_LAYER_QUAD};
+XrCompositionLayerCylinderKHR g_cylLayer{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+bool g_loggedLayer = false;
 
 bool Check(XrResult r, const char* what) {
     if (XR_SUCCEEDED(r)) return true;
@@ -116,17 +136,85 @@ void DestroySwapchain() {
     g_uiW = g_uiH = 0;
 }
 
-// The swapchain at the HUD's size; made again when the UI's size changes or the headset's view becomes known.
+// The layout for a UI image: the cylinder when the runtime has the layer and `curve` is on (the default), else the
+// flat quad. Both take `scale` and `tilt`.
+Layout MakeLayout(uint32_t uiW, uint32_t uiH, const screen::HalfView& view, uint32_t eyeW, float tanL, float tanR) {
+    const ui::Config& c = g_live;
+    Layout l;
+    l.curved = g_info.cylinder && c.curve;
+    const float scale = c.scale > 0.0f ? c.scale : 1.0f;
+    if (l.curved) {
+        ui::CurveSettings s;
+        if (c.radiusM > 0.0f) s.radiusM = c.radiusM;
+        if (c.angleDeg > 0.0f) s.angleDeg = c.angleDeg;
+        if (c.tiltSet) s.tiltDeg = c.tiltDeg;
+        s.scale = scale;
+        l.cyl = ui::SizeCylinder(uiW, uiH, view, eyeW, tanL, tanR, s);
+        l.tiltDeg = l.cyl.tiltDeg;
+        l.distanceM = l.cyl.radiusM;
+        l.pxW = l.cyl.pxW;
+        l.pxH = l.cyl.pxH;
+    } else {
+        ui::HudSettings s;
+        s.widthDeg = (c.widthDeg > 0.0f ? c.widthDeg : s.widthDeg) * scale;  // then held to 35 deg corners
+        if (c.distanceM > 0.0f) s.distanceM = c.distanceM;
+        l.quad = ui::SizeHud(uiW, uiH, view, eyeW, tanL, tanR, s);
+        l.tiltDeg = c.tiltSet ? c.tiltDeg : ui::CurveSettings{}.tiltDeg;
+        l.distanceM = l.quad.distanceM;
+        l.pxW = l.quad.pxW;
+        l.pxH = l.quad.pxH;
+    }
+    return l;
+}
+
+void LogLayout(uint32_t uiW, uint32_t uiH, float ppt, bool viewKnown, bool kept) {
+    const char* later = viewKnown ? "" : " (the headset's view not known yet: sized again once it is)";
+    const char* swap = kept ? ", the same swapchain" : "";
+    if (g_layout.curved) {
+        const ui::HudCylinder& c = g_layout.cyl;
+        Log("xr ui: the HUD on a cylinder round the head: %.1f deg of arc at %.2f m (%.2f m of arc x %.2f m, %.1f deg "
+            "tall), tilted %.1f deg down (top row %+.1f deg, bottom %+.1f deg, corners %.1f deg out)%s%s%s; its image "
+            "%ux%u (format %lld) from the game's %ux%u UI, at the eyes' %.0f px a tangent%s%s",
+            static_cast<double>(c.angleDeg), static_cast<double>(c.radiusM), static_cast<double>(c.arcM),
+            static_cast<double>(c.heightM), static_cast<double>(c.heightDeg), static_cast<double>(c.tiltDeg),
+            static_cast<double>(c.topDeg), static_cast<double>(c.bottomDeg), static_cast<double>(c.cornerDeg),
+            c.asked ? ", the angle asked" : (c.densityLimited ? ", 1:1 with the eyes' pixels" : ""),
+            c.fovLimited ? ", narrowed to the headset's view" : "", c.sourceLimited ? ", the UI's own width" : "",
+            g_layout.pxW, g_layout.pxH, static_cast<long long>(g_format), uiW, uiH, static_cast<double>(ppt), later,
+            swap);
+        return;
+    }
+    const ui::HudQuad& q = g_layout.quad;
+    Log("xr ui: the HUD quad %.2f x %.2f m at %.1f m (%.1f x %.1f deg, corners %.1f deg out%s%s), tilted %.1f deg "
+        "down%s; its image %ux%u (format %lld) from the game's %ux%u UI, at the eyes' %.0f px a tangent%s%s",
+        static_cast<double>(q.widthM), static_cast<double>(q.heightM), static_cast<double>(q.distanceM),
+        static_cast<double>(q.widthDeg), static_cast<double>(q.heightDeg), static_cast<double>(q.cornerDeg),
+        q.cornerLimited ? ", held to 35 deg corners" : "", q.fovLimited ? ", narrowed to the headset's view" : "",
+        static_cast<double>(g_layout.tiltDeg),
+        g_info.cylinder ? " (`curve off`)" : " (the runtime has no cylinder layer)", g_layout.pxW, g_layout.pxH,
+        static_cast<long long>(g_format), uiW, uiH, static_cast<double>(ppt), later, swap);
+}
+
+// The swapchain at the HUD's size; made again when the UI's size changes or the headset's view becomes known, or
+// the layout words change its size (else only the layout changes).
 bool EnsureSwapchain(uint32_t uiW, uint32_t uiH, const screen::HalfView& view, uint32_t eyeW, float tanL, float tanR) {
     const bool viewKnown = view.tanH > 0.0f && eyeW > 0;
-    if (g_swapchain != XR_NULL_HANDLE && g_uiW == uiW && g_uiH == uiH && (g_sizedWithView || !viewKnown)) return true;
-    DestroySwapchain();
-    ui::HudSettings s;
-    const ui::Config& c = uisplit::Settings();
-    if (c.widthDeg > 0.0f) s.widthDeg = c.widthDeg;
-    if (c.distanceM > 0.0f) s.distanceM = c.distanceM;
-    g_quad = ui::SizeHud(uiW, uiH, view, eyeW, tanL, tanR, s);
+    if (g_swapchain != XR_NULL_HANDLE && g_uiW == uiW && g_uiH == uiH && (g_sizedWithView || !viewKnown) &&
+        !g_layoutDirty) {
+        return true;
+    }
+    const Layout next = MakeLayout(uiW, uiH, view, eyeW, tanL, tanR);
+    g_layoutDirty = false;
     g_sizedWithView = viewKnown;
+    const float ppt = ui::EyePixelsPerTangent(eyeW, tanL, tanR);
+    if (g_swapchain != XR_NULL_HANDLE && g_uiW == uiW && g_uiH == uiH && next.pxW == g_layout.pxW &&
+        next.pxH == g_layout.pxH) {
+        g_layout = next;  // the same image size: only the layer's place and shape change
+        LogLayout(uiW, uiH, ppt, viewKnown, true);
+        return true;
+    }
+    DestroySwapchain();
+    g_layout = next;
     const int64_t format = PickFormat();
     if (!format) {
         Log("xr ui: the runtime offers no RGBA8/BGRA8 swapchain format: the UI layer is off");
@@ -138,8 +226,8 @@ bool EnsureSwapchain(uint32_t uiW, uint32_t uiH, const screen::HalfView& view, u
     info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
     info.format = format;
     info.sampleCount = 1;
-    info.width = g_quad.pxW;
-    info.height = g_quad.pxH;
+    info.width = g_layout.pxW;
+    info.height = g_layout.pxH;
     info.faceCount = 1;
     info.arraySize = 1;
     info.mipCount = 1;
@@ -175,15 +263,8 @@ bool EnsureSwapchain(uint32_t uiW, uint32_t uiH, const screen::HalfView& view, u
     }
     g_uiW = uiW;
     g_uiH = uiH;
-    const float ppt = ui::EyePixelsPerTangent(eyeW, tanL, tanR);
-    Log("xr ui: the HUD quad %.2f x %.2f m at %.1f m (%.1f x %.1f deg, corners %.1f deg out%s%s); its image %ux%u "
-        "(format %lld) from the game's %ux%u UI, at the eyes' %.0f px a tangent%s",
-        static_cast<double>(g_quad.widthM), static_cast<double>(g_quad.heightM), static_cast<double>(g_quad.distanceM),
-        static_cast<double>(g_quad.widthDeg), static_cast<double>(g_quad.heightDeg),
-        static_cast<double>(g_quad.cornerDeg), g_quad.cornerLimited ? ", held to 35 deg corners" : "",
-        g_quad.fovLimited ? ", narrowed to the headset's view" : "", g_quad.pxW, g_quad.pxH,
-        static_cast<long long>(format), uiW, uiH, static_cast<double>(ppt),
-        viewKnown ? "" : " (the headset's view not known yet: sized again once it is)");
+    g_format = format;
+    LogLayout(uiW, uiH, ppt, viewKnown, false);
     return true;
 }
 
@@ -222,7 +303,7 @@ bool DrawNewest(const screen::HalfView& view, uint32_t eyeW, float tanL, float t
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
     rtv.ptr += static_cast<SIZE_T>(index) * g_rtvInc;
     g_convert.Record(list, image.texture, ui::SampledFormat(image.texture->GetDesc().Format, image.format), rtv,
-                     g_quad.pxW, g_quad.pxH, uisplit::Settings().alpha, li);
+                     g_layout.pxW, g_layout.pxH, uisplit::Settings().alpha, li);
     std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
     list->ResourceBarrier(1, &b);
     const HRESULT hr = list->Close();
@@ -262,15 +343,55 @@ void UpdatePanel(XrTime displayTime) {
                          ? static_cast<float>(static_cast<double>(displayTime - g_panelTime) * 1e-9)
                          : 0.0f;
     g_panelTime = displayTime;
-    g_panel.follow.distanceM = g_quad.distanceM;
-    g_panel.follow.dropM = 0.0f;  // its middle on the horizon (Genkō VR-UI-SINGLE-QUAD 4.4)
+    g_panel.follow.distanceM = g_layout.distanceM;
+    g_panel.follow.dropM = 0.0f;  // the turning point at the eyes' height; the tilt lowers the HUD (ui/HudCurve.h)
     g_panel.follow.pinned = g_info.pinned;
-    g_panel.widthM = g_quad.widthM;
-    g_panel.heightM = g_quad.heightM;
+    g_panel.widthM = g_layout.curved ? g_layout.cyl.arcM : g_layout.quad.widthM;
+    g_panel.heightM = g_layout.curved ? g_layout.cyl.heightM : g_layout.quad.heightM;
     if (g_panel.Update(at, dt) == panel::Event::Placed) {
-        Log("xr ui: the HUD is placed %.1f m in front of the head, its middle at the eyes' height%s",
-            static_cast<double>(g_quad.distanceM), g_info.pinned ? " (it stays there)" : " (it follows as the screen does)");
+        Log("xr ui: the HUD is placed %.1f m in front of the head, its middle %.1f deg below the eyes' height%s",
+            static_cast<double>(g_layout.distanceM), static_cast<double>(g_layout.tiltDeg),
+            g_info.pinned ? " (it stays there)" : " (it follows as the screen does)");
     }
+}
+
+// The switch's layout words, live (once a second, only when the file changed): the next UI image is laid out
+// again with them. The split's own words (on / off / watch, coverage) are read once at start.
+void ReloadLive(uint64_t nowMs) {
+    if (nowMs - g_cfgCheckMs < 1000) return;
+    g_cfgCheckMs = nowMs;
+    const std::wstring& path = uisplit::ConfigPath();
+    WIN32_FILE_ATTRIBUTE_DATA d{};
+    if (path.empty() || !GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &d)) return;
+    if (CompareFileTime(&d.ftLastWriteTime, &g_cfgTime) == 0) return;
+    g_cfgTime = d.ftLastWriteTime;
+    std::string text;
+    if (FILE* f = _wfopen(path.c_str(), L"rb")) {
+        char buf[512];
+        const size_t n = fread(buf, 1, sizeof(buf), f);
+        text.assign(buf, n);
+        fclose(f);
+    }
+    const ui::Config c = ui::ParseConfig(text, true);
+    if (c.curve == g_live.curve && c.radiusM == g_live.radiusM && c.angleDeg == g_live.angleDeg &&
+        c.scale == g_live.scale && c.tiltSet == g_live.tiltSet && c.tiltDeg == g_live.tiltDeg &&
+        c.widthDeg == g_live.widthDeg && c.distanceM == g_live.distanceM) {
+        return;
+    }
+    g_live.curve = c.curve;
+    g_live.radiusM = c.radiusM;
+    g_live.angleDeg = c.angleDeg;
+    g_live.scale = c.scale;
+    g_live.tiltSet = c.tiltSet;
+    g_live.tiltDeg = c.tiltDeg;
+    g_live.widthDeg = c.widthDeg;
+    g_live.distanceM = c.distanceM;
+    g_layoutDirty = true;
+    Log("xr ui: %ls changed: curve %s, radius %.2f, angle %.1f, scale %.2f, tilt %s%.1f, size %.1f, distance %.2f "
+        "(0: the default); the HUD is laid out again",
+        ui::kVrUiFile, c.curve ? "on" : "off", static_cast<double>(c.radiusM), static_cast<double>(c.angleDeg),
+        static_cast<double>(c.scale), c.tiltSet ? "" : "(default) ", static_cast<double>(c.tiltDeg),
+        static_cast<double>(c.widthDeg), static_cast<double>(c.distanceM));
 }
 
 }  // namespace
@@ -286,8 +407,20 @@ void Begin(const SessionInfo& info) {
     g_shownSeq = 0;
     g_lastNewMs = 0;
     g_sizedWithView = false;
+    g_live = uisplit::Settings();
+    g_layoutDirty = false;
+    g_loggedLayer = false;
+    g_cfgCheckMs = GetTickCount64();
+    {
+        WIN32_FILE_ATTRIBUTE_DATA d{};
+        const std::wstring& path = uisplit::ConfigPath();
+        if (!path.empty() && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &d)) g_cfgTime = d.ftLastWriteTime;
+    }
     uisplit::SetReadFence(info.fence);
-    Log("xr ui: the VR UI is on: the game's HUD goes on its own flat quad (%s alpha)",
+    const char* shape = !g_live.curve ? "a flat quad (`curve off`)"
+                        : info.cylinder ? "a cylinder round the head (XR_KHR_composition_layer_cylinder)"
+                                        : "a flat quad (the runtime has no cylinder layer)";
+    Log("xr ui: the VR UI is on: the game's HUD goes on %s (%s alpha); its layout words are read live", shape,
         uisplit::Settings().alpha == ui::AlphaMode::Transmittance ? "transmittance" : "coverage");
 }
 
@@ -303,20 +436,45 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const scree
     uisplit::SetWanted(!g_broken);  // never take the UI off the image when it cannot be shown here
     if (g_broken) return nullptr;
     const uint64_t now = GetTickCount64();
+    ReloadLive(now);
     if (DrawNewest(view, eyeW, tanL, tanR)) g_lastNewMs = now;
     if (!g_haveImage || g_swapchain == XR_NULL_HANDLE) return nullptr;
     UpdatePanel(frame.predictedDisplayTime);
     if (!frame.shouldRender || now - g_lastNewMs > kStaleMs || !g_panel.Placed()) return nullptr;
-    const panel::PanelPose p = g_panel.Pose();
+    const panel::PanelFollow& f = g_panel.follow;
+    const XrSwapchainSubImage sub{
+        g_swapchain, {{0, 0}, {static_cast<int32_t>(g_layout.pxW), static_cast<int32_t>(g_layout.pxH)}}, 0};
+    if (g_layout.curved) {
+        // XR_KHR_composition_layer_cylinder: the pose is the cylinder's centre (the head's turning point), its axis
+        // the pose's +Y, the visible section centred on its -Z (ui/HudCurve.h CylinderPose).
+        const ui::LayerPose p = ui::CylinderPose(f.ox, f.oy, f.oz, f.yaw, g_layout.tiltDeg);
+        g_cylLayer = XrCompositionLayerCylinderKHR{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+        g_cylLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;  // premultiplied
+        g_cylLayer.space = g_info.local;
+        g_cylLayer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        g_cylLayer.subImage = sub;
+        g_cylLayer.pose = XrPosef{{p.q.x, p.q.y, p.q.z, p.q.w}, {p.px, p.py, p.pz}};
+        g_cylLayer.radius = g_layout.cyl.radiusM;
+        g_cylLayer.centralAngle = g_layout.cyl.angleDeg * ui::curve::kDeg;
+        g_cylLayer.aspectRatio = g_layout.cyl.aspectRatio;
+        if (!g_loggedLayer) {
+            g_loggedLayer = true;
+            Log("xr ui: the HUD is a cylinder layer: centre (%.2f, %.2f, %.2f), radius %.2f m, central angle %.3f rad, "
+                "aspect %.3f; if it shows behind you or inside out, the runtime reads the pose another way",
+                static_cast<double>(p.px), static_cast<double>(p.py), static_cast<double>(p.pz),
+                static_cast<double>(g_cylLayer.radius), static_cast<double>(g_cylLayer.centralAngle),
+                static_cast<double>(g_cylLayer.aspectRatio));
+        }
+        return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_cylLayer);
+    }
+    const ui::LayerPose p = ui::QuadPose(f.ox, f.oy, f.oz, f.yaw, g_layout.tiltDeg, g_layout.distanceM);
     g_layer = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     g_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;  // premultiplied (no UNPREMULTIPLIED bit)
     g_layer.space = g_info.local;
     g_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-    g_layer.subImage.swapchain = g_swapchain;
-    g_layer.subImage.imageRect = {{0, 0}, {static_cast<int32_t>(g_quad.pxW), static_cast<int32_t>(g_quad.pxH)}};
-    g_layer.subImage.imageArrayIndex = 0;
-    g_layer.pose = XrPosef{{p.qx, p.qy, p.qz, p.qw}, {p.px, p.py, p.pz}};
-    g_layer.size = {g_quad.widthM, g_quad.heightM};
+    g_layer.subImage = sub;
+    g_layer.pose = XrPosef{{p.q.x, p.q.y, p.q.z, p.q.w}, {p.px, p.py, p.pz}};
+    g_layer.size = {g_layout.quad.widthM, g_layout.quad.heightM};
     return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_layer);
 }
 

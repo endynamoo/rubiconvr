@@ -327,6 +327,8 @@ target_sources(rubiconvr PRIVATE
 )
 rv_selftest(ui_pass_selftest)
 rv_selftest(ui_math_selftest)
+# The curved HUD's cylinder (ui/HudCurve.h) and its switch words.
+rv_selftest(hud_curve_selftest)
 # The converter's shader on a D3D12 device against ui/UiMath.h ToLayer (SKIP without a GPU).
 rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
 target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)

@@ -110,10 +110,64 @@ come, the theater screen shows the game's image whole (UI baked in) and the spli
 (M1 only), `on` splits on the flat screen too: that is the test of the layer (the screen without its HUD, the HUD on
 its own quad in front of it).
 
+## 3b. The curved HUD (2026-12-22, `feat/vrui-curve`)
+
+The owner, 2026-12-22: "Can we get an agent to work on the UI and curve it out so it's comfortable to look at."
+
+On a flat quad the HUD's edges are further away than its middle and seen at a slant: AC6 keeps its weapons and
+ammo in the bottom corners, so the gauges looked at most are the smallest and furthest. On a **cylinder round the
+head** every column is the same distance away and faces the eye: looking across the HUD is turning the eyes only,
+at one focus distance, and a degree of HUD has the same pixels at the edge as in the middle. It is still **one
+layer** a frame (AGENTS.md's rule is against several part-quads, which Genkō retired; one cylinder is one layer).
+
+**How:** `XR_KHR_composition_layer_cylinder` (Khronos OpenXR 1.0, KHR extension, revision 4). At instance
+creation (`xr/XrScreen.cpp` TryCreateSession) the runtime's extension list is searched; the extension is enabled
+only when it is offered **and** `rubiconvr_vr_ui.txt` says `on` (without the file nothing changes). The log says
+which: `xr: the runtime offers XR_KHR_composition_layer_cylinder: enabled for the VR UI's curved HUD` or
+`xr: the runtime does not offer ...: the VR UI's HUD stays a flat quad`. Without it (or with `curve off`) the flat
+quad of section 3, unchanged except for the tilt.
+
+The layer (`xr/XrUi.cpp`, maths in `ui/HudCurve.h`, hud_curve_selftest) [test]:
+
+| | Default (Quest 3) | Rule and source |
+|---|---|---|
+| Centre | the follow's turning point: the head's place when placed (eased with walking and height) | the head inside the cylinder: every column at the radius |
+| Radius | **1.4 m** (`radius <m>`, 0.5 to 10) | the flat quad's distance (Genkō); Microsoft *Comfort*: hologram zone 1.25 to 5 m, immersive headsets focus at 1.25 to 2.5 m [1] |
+| Central angle | **60 deg** = the smaller of 60 deg and the game's UI at 1:1 with the eyes' pixels (`angle <deg>`, 20 to 180) | edges at +-30 deg: the comfortable horizontal turn (Chu, Samsung SDC 2014, as summarised by Alger 2015: 30 deg comfortable, 55 deg most [2][3]); Genkō's tested 60 deg; 1:1 is 121 deg for a 2560 UI on a Quest 3 (never magnified, so on a small UI or a sharp headset it decides) |
+| Height | radius x angle / aspect = 0.82 m, 32.8 deg seen from the head | the spec's own formula; aspect = the UI image's (16:9) |
+| Tilt | **8 deg down** about the head (`tilt <deg>`, -30 to 30; down positive) | Microsoft *Comfort*, gaze direction: avoid gaze more than 10 deg above the horizon; resting gaze 10 to 20 deg below; optimal region 0 to 35 deg below [1]. Top row +8.4 deg, middle -8, bottom row -24.4 deg; the pitch is about the head, so the HUD still faces the eye |
+| Corners | 38.4 deg from straight ahead on the horizon (the bottom corners, with the tilt) | the edges' +-30 deg is what the eyes turn; the corners are under 40 |
+| Size | `scale <x>` (0.5 to 2) multiplies the angle (or the flat quad's width) | then held to the headset's view less 5 deg, as the flat quad |
+| Its image | **1272 x 716**: angle (rad) x the eyes' 1213 px a tangent in the middle, to 8; never more than the game's 2560 | a cylinder has the same pixels a degree across its width: 21.2 px/deg everywhere, the eyes' density in the middle |
+| Pose | centre at the turning point, yaw then pitch; the spec's convention: the cylinder's axis is the pose's +Y, the visible section centred on the pose's -Z [4] [guess until the headset: the log line `xr ui: the HUD is a cylinder layer: centre ...` says what was sent] | |
+| Follow | unchanged: the FloatingPanel's (30 deg / 0.5 s, critically damped glide) | Microsoft *Comfort*, heads-up displays: body-locked with a rotation threshold, never 1:1 with the head [1] |
+| Blend, filter, colours | as the flat quad (section 3) | |
+
+**Live words.** The layout words (`curve`, `flat`, `radius`, `angle`, `scale`, `tilt`, `size`, `distance`) are
+re-read from `rubiconvr_vr_ui.txt` once a second while the HUD shows (only when the file's time changed); the next
+UI image is laid out with them (`xr ui: rubiconvr_vr_ui.txt changed: ...`), the swapchain made again only when its
+size changes. `curve on|off` switches between the cylinder and the flat quad live (when the runtime has the
+cylinder). The split's own words (`on`/`off`/`watch`, `coverage`) still need a restart.
+
+**Known:** the game's reticle is part of the HUD, so with the tilt it sits 8 deg below the eye images' middle (as
+the lazy yaw follow already moves it sideways); `tilt 0` puts the HUD's middle back on the horizon. The scale
+cannot make the flat quad wider than its 35 deg corner limit (62.8 deg at 16:9).
+
+Sources: [1] Microsoft Learn, *Comfort* (Mixed Reality design), sections "Gaze direction", "Holographic frame
+considerations", "Heads-up displays", "Best practices": https://learn.microsoft.com/windows/mixed-reality/design/comfort
+. [2] Alex Chu (Samsung), *VR Design: Transitioning from a 2D to a 3D Design Paradigm*, Samsung Developer
+Conference 2014 (liveblog: https://roadtovr.com/?p=162791). [3] Mike Alger, *VR Interface Design Pre-Visualisation
+Methods* (2015), the comfort zones built on Chu's figures, summarised at
+https://www.dummies.com/article/technology/programming-web-design/general-programming-web-design/virtual-reality-design-principles-starting-up-user-attention-and-comfort-zones-256440/
+. [4] Khronos, OpenXR 1.0, `XrCompositionLayerCylinderKHR`:
+https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrCompositionLayerCylinderKHR.html (pose = the centre of the
+view of the cylinder; height = radius x angle / aspectRatio; centralAngle in [0, 2 pi)).
+
 ## 4. The switch, the log and the live test
 
 `rubiconvr_vr_ui.txt` next to `armoredcore6.exe` (words, any order): `watch` (the default for an empty file) / `on`
-/ `off`; `coverage` / `transmittance`; `size 55`; `distance 1.6`. Needs the VR screen (not `rubiconvr_flat.txt`).
+/ `off`; `coverage` / `transmittance`; `size 55`; `distance 1.6` (the flat quad); `curve on|off` (or `flat`),
+`radius 1.4`, `angle 60`, `scale 1.0`, `tilt 8` (section 3b; the layout words are read live). Needs the VR screen (not `rubiconvr_flat.txt`).
 With native stereo (`rubiconvr_native.txt`) the split runs inside the list mirror's detours; with the probe alone
 (`rubiconvr_ns_probe.txt`) its own list hooks go over the probe's (section 5).
 
@@ -232,6 +286,8 @@ them), so a setting made in the panel is the same as one made by hand.
 - `src/ui/UiPass.h`: the switch's words, the UI clear, the learned targets, the classifier, the probe-line parser;
   who calls the split (`PlanHooks`) and when it runs (`SplitWanted`).
 - `src/ui/UiMath.h`: the quad's size from the headset, the colour fit.
+- `src/ui/HudCurve.h`: the curved HUD's cylinder (angle, height, tilt, corners, image size) and the layers' poses
+  (hud_curve_selftest, with the layout words).
 - `src/ui/UiSplit.h/.cpp`: the redirect and the ring; `src/ui/UiHooks.h/.cpp`: its own D3D12 hooks, or (native
   stereo) the adapters the list mirror calls.
 - `src/ui/UiConvert.h/.cpp`: the shader (filter + colour fit); `src/xr/XrUi.h/.cpp`: the swapchain, follow, layer.

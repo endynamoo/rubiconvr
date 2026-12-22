@@ -28,6 +28,8 @@ namespace rv::uisplit {
 // From the loader's thread: reads the switch (logged). The hooks are ui/UiHooks.cpp's.
 void Configure(const std::wstring& exeDir);
 const ui::Config& Settings();
+// The switch file's full path (empty before Configure): the XR thread re-reads its layout words live (xr/XrUi.cpp).
+const std::wstring& ConfigPath();
 bool Enabled();  // watch or on
 
 // The XR thread, every headset frame: whether the UI layer can show the UI. The split runs only while it is

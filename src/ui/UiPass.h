@@ -52,11 +52,20 @@ struct Config {
     AlphaMode alpha = AlphaMode::Transmittance;
     float widthDeg = 0.0f;   // 0: the default (UiMath.h HudSettings)
     float distanceM = 0.0f;  // 0: the default
+    // The curved HUD (ui/HudCurve.h, docs/VR-UI.md 3b). 0 / unset: the default.
+    bool curve = true;       // `curve on` (the default) / `curve off` or `flat`: the flat quad
+    float radiusM = 0.0f;    // `radius <m>`, 0.5 to 10
+    float angleDeg = 0.0f;   // `angle <deg>`, 20 to 180: the cylinder's central angle (0: sized by HudCurve.h)
+    float scale = 0.0f;      // `scale <x>`, 0.5 to 2: the whole HUD's size, curved or flat
+    bool tiltSet = false;    // `tilt <deg>`, -30 to 30 (down is positive): asked
+    float tiltDeg = 0.0f;
 };
 
 // The file's words, any case, any order: `watch` (find and log the UI passes, change nothing: the default for
 // an empty file), `on` (split: the HUD on its own quad), `off`; `coverage` / `transmittance`; `size <deg>`,
-// `distance <m>`. Unknown words are ignored.
+// `distance <m>` (the flat quad); `curve on|off` (or `flat`), `radius <m>`, `angle <deg>`, `scale <x>`,
+// `tilt <deg>` (the curved HUD, ui/HudCurve.h). Unknown words and values out of range are ignored. The `on` /
+// `off` after `curve` belong to it (they never switch the split).
 inline Config ParseConfig(const std::string& text, bool fileThere) {
     Config c;
     if (!fileThere) return c;
@@ -88,6 +97,33 @@ inline Config ParseConfig(const std::string& text, bool fileThere) {
         } else if (x == "distance" && next) {
             const float v = static_cast<float>(std::atof(next));
             if (v >= 0.5f && v <= 5.0f) c.distanceM = v;
+            ++i;
+        } else if (x == "curve" || x == "curved") {
+            c.curve = true;
+            if (next && (std::strcmp(next, "on") == 0 || std::strcmp(next, "off") == 0)) {
+                c.curve = std::strcmp(next, "on") == 0;
+                ++i;
+            }
+        } else if (x == "flat") {
+            c.curve = false;
+        } else if (x == "radius" && next) {
+            const float v = static_cast<float>(std::atof(next));
+            if (v >= 0.5f && v <= 10.0f) c.radiusM = v;
+            ++i;
+        } else if (x == "angle" && next) {
+            const float v = static_cast<float>(std::atof(next));
+            if (v >= 20.0f && v <= 180.0f) c.angleDeg = v;
+            ++i;
+        } else if (x == "scale" && next) {
+            const float v = static_cast<float>(std::atof(next));
+            if (v >= 0.5f && v <= 2.0f) c.scale = v;
+            ++i;
+        } else if (x == "tilt" && next) {
+            const float v = static_cast<float>(std::atof(next));
+            if (v >= -30.0f && v <= 30.0f && (v != 0.0f || next[0] == '0' || next[0] == '-' || next[0] == '+')) {
+                c.tiltDeg = v;
+                c.tiltSet = true;
+            }
             ++i;
         }
     }
