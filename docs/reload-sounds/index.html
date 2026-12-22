@@ -23,10 +23,18 @@ the same one twice running.</p>
   <button data-reload="light">light (machine gun)</button>
   <button data-reload="medium">medium (rifle)</button>
   <button data-reload="heavy">heavy (bazooka)</button></p>
+<p>With a part of the gun to shut (docs/RELOAD-PARTS.md):
+  <button data-parts="light">light</button>
+  <button data-parts="medium">medium</button>
+  <button data-parts="heavy">heavy</button>
+  slammed in and struck shut:
+  <button data-parts="light" data-perfect>light</button>
+  <button data-parts="medium" data-perfect>medium</button>
+  <button data-parts="heavy" data-perfect>heavy</button></p>
 <table id="sounds"></table>
 <script>
 const sounds = [
-  ["dry_fire", "Dry fire", "the trigger with nothing in the magazine: one dry clack"],
+  ["dry_fire", "Dry fire", "the trigger with nothing in the magazine: the hammer, and its way back"],
   ["old_out", "Old one out", "the bolt thrown back, a vent, the magazine sliding out and knocking on its way"],
   ["grabbed", "Grabbed", "two latches, the weight coming off its rack, the arm's hydraulics taking it"],
   ["magnet_on", "Magnet on", "a hum rising, faster and faster, that locks with a clank"],
@@ -35,6 +43,13 @@ const sounds = [
   ["perfect", "Perfect", "slammed in: the blow, harder and lower, the bolt right behind it, and steel that rings on"],
   ["dropped", "Dropped", "let go; then the ground, and two bounces"],
   ["nothing_left", "Nothing left", "no magazine to grab: two dull clicks"],
+  ["part_up", "Part up", "a part of the empty gun springs open: a catch, gas, the stop"],
+  ["halfway", "Halfway", "the magazine is in and a part is still up: a seating without its bolt"],
+  ["halfway_slam", "Halfway, slammed", "... slammed in: the blow without its ring"],
+  ["still_open", "Still open", "the trigger with the part still up: a clack, and two hollow knocks"],
+  ["part_touched", "Part touched", "the hand meets the part: a tick, hardly to be heard"],
+  ["part_shut", "Part shut", "the end: the cover, a latch, the bolt slamming, a short ring"],
+  ["perfect_end", "Perfect end", "... after a slam: harder, closer, and the ring climbs an octave"],
 ];
 const play = (name, weight, take) => new Audio(`${name}_${weight}_${take}.wav`).play();
 const button = (text, act) => {
@@ -50,6 +65,15 @@ for (const [name, title, what] of sounds) {
   const cell = row.insertCell();
   for (const take of [1, 2, 3]) cell.append(button(take, () => play(name, "medium", take)));
   cell.append(button("light", () => play(name, "light", 1)), button("heavy", () => play(name, "heavy", 1)));
+}
+for (const b of document.querySelectorAll("[data-parts]")) {
+  const weight = b.dataset.parts, perfect = "perfect" in b.dataset;
+  b.onclick = () => {
+    const steps = [["dry_fire", 0], ["old_out", 450], ["part_up", 1050], ["grabbed", 2100], ["magnet_on", 2900],
+                   [perfect ? "halfway_slam" : "halfway", perfect ? 3300 : 3600], ["part_touched", perfect ? 3850 : 4500],
+                   [perfect ? "perfect_end" : "part_shut", perfect ? 4000 : 5000]];
+    for (const [name, at] of steps) setTimeout(() => play(name, weight, 1), at);
+  };
 }
 for (const b of document.querySelectorAll("[data-reload]")) {
   const weight = b.dataset.reload;

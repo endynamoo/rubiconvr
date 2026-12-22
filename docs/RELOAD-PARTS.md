@@ -1,0 +1,150 @@
+# A weapon's own parts, worked by hand
+
+The owner, 2026-12-22: "We can make the reload slam the magazine in and press the expanded part on the top back down for this
+gun and then make a system that automatically builds it based off that concept." And: "Reloading also can't be automatic if
+we want to push these reloading changes."
+
+Status, 2026-12-22: built, its self-tests pass, **nothing of it has run in the game yet** (🧪). Marked below: *seen* in a
+picture or a log of the game, *read* in the exe, or a *guess*. What came before it, the magazine itself, is
+[RELOAD.md](RELOAD.md).
+
+## What the player does
+
+Take the rifle of the first arm (10020100). When it runs empty, the game throws its magazine out and a cover on top of the gun
+springs up; then the game puts in a new magazine, shuts the cover, and it fires, all by itself in 1.5 s *(seen, run68)*. Here
+the last two are the player's:
+
+1. **It runs empty.** The magazine flies out, the cover springs up with a hiss and a clack, felt in the gun's hand. From now on
+   the trigger only clicks. The game does not reload it.
+2. **A magazine goes in**, as in RELOAD.md: from a hip, to the gun, the magnet takes it. It goes in with a thump, but without
+   the bolt: the gun does not sound loaded, because it is not.
+3. **The cover is pushed down** with the same hand, which is right there. It goes as far as the hand pushes it, pulling harder
+   the further it is; past three quarters it goes home by itself and locks: two blows in both hands, a bolt, a short ring.
+   Now the gun is loaded.
+
+**Perfect**: the magazine slammed in and the cover struck shut right after it. It ends with a harder double blow and a ring that
+climbs, and the extra rounds come with it.
+
+**Quick**: the empty gun brought to a hip with grip and thumbrest, as before: magazine, cover and all in one go, no extra rounds.
+
+**Forgotten.** With the magazine in and the cover up, the trigger answers with a clack and two hollow knocks, and the gun's hand
+feels two ticks every few seconds. After 4 s without a hand on it the cover shuts by itself. No gun is ever left that cannot be
+loaded.
+
+Another weapon has another part, or none. A bolt is grabbed with the grip, pulled out and let go; a drum or a lever is swung
+shut; a part whose way is too short to feel shuts as the hand touches it. A weapon nobody has learned yet is loaded by its
+magazine alone, as before.
+
+## How it fits together
+
+| Piece | What it does | Code, `src/reload/` |
+|---|---|---|
+| The watch | reads where the weapon's bones are, all through a reload of the game's own | `PartWatch.*` |
+| The plan | makes of that: which bone is the magazine, which parts to work, how, in which order | `PartPlan.h`, `PartPlanStore.*` |
+| The hold | keeps a part where the player has it | `PartHold.*` |
+| The hands | the player's movement, and when the weapon is loaded | `PartWork.h`, `ReloadFlow.h`, `Reload.cpp` |
+| Sound and feel | what is heard and felt | `ReloadFeel.h`, `ReloadSynth.h`, `ReloadSound*` |
+
+What they hand each other is `PartTypes.h`: a `WeaponPlan` (what a weapon has) and `PartsWanted` (where the player has it now).
+
+## The watch
+
+> GAP (WATCH): what is watched and when, what the player has to do for it, words, log lines, what is not known.
+
+Each weapon model has a skeleton of its own: 18 bones in one, 7 and 4 in others *(seen)*. The watch only reads. That a weapon's
+pose lies where the AC's own does is taken from the class of the object and checked at every find: a *guess* until a run's log
+says it was found.
+
+## The plan
+
+Nobody writes a table by hand. The mod watches **one reload of the game's own**, and works the plan out from how the bones moved:
+
+- the **magazine** is what leaves the gun and comes back, or vanishes from it;
+- a **part** is what stands open while the magazine is out and is shut after it is in (to press or to swing), or what goes out
+  and comes home after it (to pull);
+- the order is the order in which the game shuts them.
+
+So the first reload of a weapon never seen before is the game's, and from the next one on it is the player's. In the log a plan
+is one sentence, such as "R arm 10020100: magazine out under the barrel, then press the part on top down 0.42 m" (a made-up
+example: no weapon has been learned yet). When anything about it is in doubt there is no plan, and the log says why. An energy
+weapon cools by itself and has none.
+
+**No game data is in this repository**: what is learned of a weapon is learned on the player's own PC, and stays there.
+
+> GAP (PLAN): where the plans are kept, how to throw one away, words, log lines, what is not known.
+
+## The hold
+
+The game goes on animating the weapon, so each frame the held parts are written over its pose: the cover up until it is pushed,
+then along the hand; the gun's own magazine out of sight until one is in. Letting go puts the game's own places back in a tenth
+of a second, and then nothing is written any more. That the picture is made from this pose has been seen for the AC's arms, not
+yet for a weapon: `parts test` is there to show it.
+
+> GAP (HOLD): what is checked before a write, log lines, what is not known.
+
+## The hands
+
+A part is met from its front, or from the side by a hand already moving along it: a hand that comes up from under the gun, where
+it just left the magazine, goes past and moves nothing. Pushed less than half its way and let go, it springs up again; past half
+it stays; in its last quarter it goes home by itself. Beside its way there is room for a palm (`parts_zone`), because nobody
+feels where the AC's gun ends. The AC's arm is some eight times the player's, so a cover's 0.4 m is 5 cm of the hand's.
+
+A hand at a part is not busy: with both guns empty, the other one's magazine can go its way meanwhile. All these numbers are
+*guesses*, to be tuned in the headset.
+
+> GAP (HANDS): anything the lines above leave out, log lines, what is not known.
+
+## Sound and feel
+
+All made by arithmetic in the mod, nothing of the game's; the list with seconds and levels is in
+[RELOAD.md](RELOAD.md#sound-and-feel). To listen: `docs/reload-sounds/index.html`, "With a part of the gun to shut".
+**Nobody has heard them in the headset yet**: they were judged by their waveforms, spectra and levels.
+
+The rule they follow: **only what loads the gun has the bolt and the ring.** Everything before it is weaker and leaves the
+sentence open, so the ear knows whether to shoot.
+
+| Moment | Heard | Felt |
+|---|---|---|
+| the part springs up | a catch, gas, a metal stop | the gun's hand |
+| the magazine is in, a part still up | a thump and two clicks; slammed: a blow | both hands, less than a finished reload |
+| the hand meets the part | next to nothing | a tick |
+| it is pushed | | a pull that grows with the way it has gone; a hand that rests feels a third of it |
+| the last part locks | cover, latch, bolt, a short ring | a double blow in both hands |
+| ... after a slam | harder and deeper, the ring climbs an octave | the same, twice as much of it |
+| the trigger, no magazine | a dry clack: 4 dB louder than it was | a knock and its way back |
+| the trigger, a part still up | a clack and two hollow knocks | three knocks, and a tap in the hand that has to shut it |
+| nobody comes to the part | | two ticks in the gun's hand after 1.2 s, then every 2.5 s |
+
+**The dry click** matters more than it did: with the game's own reload held back it is the only sign that a gun is empty. It
+comes once a pull, not while the trigger is held *(seen: 66 of them in the logs of run64 to run69, the two closest 0.26 s apart)*.
+In run68's recording the old one measured some 3 dB under the loudest hundredth of the fight; the new one is 4 dB louder.
+
+## The words
+
+In `rubiconvr_reload.txt`, next to the game's exe, read again while the game runs. The numbers are the player's centimetres and
+seconds.
+
+| Word | Default | |
+|---|---|---|
+| `parts on`, `parts off` | on | off: every weapon is loaded with its magazine, and its parts are the game's |
+| `parts_zone N` | 11 | how far beside a part's way a hand is still on it (3 to 40) |
+| `parts_wait N` | 4 | a part nobody comes to shuts by itself after this (1 to 60) |
+| `perfect_parts N` | 1.2 | within this after the slam the parts have to be struck shut for the extra rounds (0.3 to 5); `off`: the slam alone brings them |
+| `parts_haptics N` | 1 | how strong the parts are felt, on top of `haptics` (0 to 2; 0: not at all) |
+| `sound N`, `haptics N`, `hint off` | 0.6, 1, on | the whole reload's volume, its vibration, and its reminders |
+| `parts test`, `parts test now` | off | a trial without hands: the part of the right gun that the game lifts most is held up for 3 s |
+| `parts test bone N UP` | | ... or bone N of its skeleton, UP metres up (0.02 to 3) |
+| `parts hide scale`, `parts hide inside` | scale | how the gun's own magazine is put out of sight |
+| `parts write off` | on | everything worked out, nothing written into the weapon |
+
+It needs what RELOAD.md's magazines need: `hold on`, or the game reloads by itself.
+
+> GAP (WATCH, PLAN): their words.
+
+## Not known
+
+- Whether a weapon's bones can be read and written where the arms' are, and whether the picture follows. The next run says.
+- Which clock drives the weapon's reload animation: the reload's count, which `hold on` keeps, or its own.
+- What the weapon's bones are called: no log has a name yet.
+- How the parts of any weapon but the first rifle look: that one is known from one enlarged picture.
+- How all of it sounds and feels: every sound, every strength and every distance here is a first guess.
