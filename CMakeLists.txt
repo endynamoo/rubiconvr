@@ -357,6 +357,11 @@ target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 target_sources(rubiconvr PRIVATE src/body/HeadHide.cpp)
 # Names, parts, the walk, the block's shape and ranking, the switch file, the writes over fake memory.
 rv_selftest(head_hide_selftest)
+# The same at the draw level (src/body/DrawHide.h, docs/HEAD-HIDE.md 9): the head's draws left out in the list
+# mirror's detours. Pure parts: the words, a world matrix in a draw's constants (both conventions), the places
+# ignored as the camera's, a key's verdict and the lock-free table, the passes, the head's steadiness.
+target_sources(rubiconvr PRIVATE src/render/DrawHide.cpp)
+rv_selftest(draw_hide_selftest)
 # --- end Head hide --------------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless

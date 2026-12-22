@@ -54,4 +54,11 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue);
 // ResizeBuffers: waits for our work on the queue (at most `ms`).
 bool Drain(unsigned ms);
 
+// For the head's draws (render/DrawHide.cpp), from the threads that record the game's lists:
+// the back buffer's size (the main view's), 0 before the first Present seen here;
+void ScreenSize(uint32_t* width, uint32_t* height);
+// and the CBV in descriptor `index` of the table at GPU handle `table` (through the heaps and the slots recorded
+// above). False: not a known heap, or no CBV was made or copied there.
+bool TableCbv(uint64_t table, unsigned index, uint64_t* va, uint32_t* size);
+
 }  // namespace rv::nsreplay

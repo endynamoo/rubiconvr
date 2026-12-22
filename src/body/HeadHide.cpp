@@ -21,8 +21,10 @@
 #include <vector>
 
 #include "bridge/Bridge.h"
+#include "body/DrawHide.h"
 #include "bridge/Objects.h"
 #include "common/Log.h"
+#include "render/CamWrite.h"
 
 namespace rv::headhide {
 namespace {
@@ -156,6 +158,9 @@ struct ProbeState {
     uint64_t lastWalk = 0, lastDiff = 0;
     int walks = 0;
     std::vector<uint64_t> dumped;  // objects already hex-dumped
+    std::vector<uint64_t> pointersOf;  // head entities whose pointers are listed already
+    std::vector<SetMark> lastSets;     // the last walk's sets (with a player)
+    bool lastGate = false;
     struct Watch {
         uint64_t addr = 0;
         uint64_t vtable = 0;
@@ -279,6 +284,41 @@ void LogSets(const Sets& s) {
             P("    %-7s %-14s 0x%llX vt +0x%llX slot %d: %s%s%s\n", PartText(e.part), e.model.c_str(),
               static_cast<unsigned long long>(e.addr), static_cast<unsigned long long>(Rva(e.vtable)), e.via,
               EntityValuesText(v).c_str(), problem.empty() ? "" : " | LAYOUT: ", problem.c_str());
+        }
+    }
+    // Against the last walk: which set's objects change from one sortie to the next (the garage has no player,
+    // so its AC is none of these), with the AC eyes' gate then and now.
+    const bool gate = camwrite::AcEyesOn();
+    const std::vector<SetMark> marks = MarksOf(s.sets);
+    P("  vs the last walk (AC eyes' gate %s then, %s now): %s\n", g_probe.lastSets.empty() ? "-" : g_probe.lastGate ? "ON" : "off",
+      gate ? "ON" : "off", SetsChange(g_probe.lastSets, marks).c_str());
+    g_probe.lastSets = marks;
+    g_probe.lastGate = gate;
+    // The head's pointers, once per head object: its per-part draw parameters would be behind one of them.
+    if (!s.sets.empty() && IsPlayerSet(s.sets[0])) {
+        for (const Entity& e : s.sets[0].ents) {
+            if (e.part != Part::Head) continue;
+            bool done = false;
+            for (uint64_t d : g_probe.pointersOf) done |= d == e.addr;
+            if (done || g_probe.pointersOf.size() > 8) continue;
+            g_probe.pointersOf.push_back(e.addr);
+            const std::vector<EntityPointer> ptrs = EntityPointers(bridge::Mem(), e.addr);
+            P("  the head %s 0x%llX: %d pointers in its first 0x%X bytes (target, class, name, where the draw-parameter "
+              "block's shape fits, its first 0x40 bytes):\n",
+              e.model.c_str(), static_cast<unsigned long long>(e.addr), static_cast<int>(ptrs.size()), kOwnerSpan);
+            for (const EntityPointer& p : ptrs) {
+                std::string fits;
+                for (size_t k = 0; k < p.ctxAt.size() && k < 6; ++k) {
+                    char t[16];
+                    std::snprintf(t, sizeof(t), " +0x%X", p.ctxAt[k]);
+                    fits += t;
+                }
+                char vt[32] = "no class";
+                if (p.vtable) std::snprintf(vt, sizeof(vt), "vt +0x%llX", static_cast<unsigned long long>(Rva(p.vtable)));
+                P("    +0x%03X -> 0x%llX %s '%s' block shape:%s\n", p.off, static_cast<unsigned long long>(p.target), vt,
+                  p.name.c_str(), fits.empty() ? " none" : fits.c_str());
+                HexDump(p.first, sizeof(p.first));
+            }
         }
     }
     // One dump of each set's first entity of a kind not seen yet (the head, and any part not in the player's
@@ -534,7 +574,8 @@ void HideTick(uint64_t now) {
         for (const WriteOp& op : g_hide.ops) stale |= !bridge::Mem().HasVtable(op.object, op.vtable);
         if (changed) {
             g_hide.text = text;
-            g_hide.config = ParseHideConfig(text);
+            // The draw-level words (body/DrawHide.h: learn, draws, radius, shadows, key) are the draw hide's.
+            g_hide.config = ParseHideConfig(drawhide::ParseConfig(text).rest);
             if (!g_hide.config.error.empty()) Log("headhide: %ls: %s", kHideFile, g_hide.config.error.c_str());
             g_hide.saidNoTarget = false;
         }

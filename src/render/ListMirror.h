@@ -53,6 +53,22 @@ void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared);
 // Whether OMSetRenderTargets and ClearRenderTargetView are both hooked here (the VR UI's split needs both).
 bool TargetHooksInstalled();
 
+// The head's draws (body/DrawHide.h, docs/HEAD-HIDE.md 9): told what every list binds for its draws, and asked
+// before each DrawIndexedInstanced. True from kEvDrawIndexed: the draw is NOT forwarded, to the game's list or to
+// its mirror, so neither eye draws it. Called for every list, mirrored or not, on the thread that records it
+// (the game's): it must be cheap. nullptr: none (the default).
+enum DrawEventKind : int {
+    kEvTargets = 0,     // a = the number of render targets, b = the first one's CPU descriptor, c = the depth target's
+    kEvRootSignature,   // the graphics root signature changed: the root arguments are gone
+    kEvIndexBuffer,     // a = the index buffer's GPU address (0: none), b = its size in bytes
+    kEvRootCbv,         // a = the root index, b = the buffer's GPU address (graphics only)
+    kEvRootTable,       // a = the root index, b = the table's GPU descriptor handle (graphics only)
+    kEvDrawIndexed,     // a = the index count, b = the first index, c = the instance count
+    kEvDrawOther,       // DrawInstanced or ExecuteIndirect (counted only)
+};
+using DrawEvent = bool (*)(void* gameList, int kind, uint64_t a, uint64_t b, uint64_t c);
+void SetDrawEvent(DrawEvent fn);
+
 struct Stats {
     uint64_t hooked = 0;      // methods hooked
     uint64_t mirrors = 0;     // mirror lists made

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "body/AcEyes.h"
+#include "body/DrawHide.h"
 #include "body/HeadHide.h"
 #include "body/PlaceProbes.h"
 #include "bridge/Bridge.h"
@@ -125,6 +126,10 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3: the AC's head out of the view. The probe (rubiconvr_head_probe.txt, read-only) and the first
     // toggle (rubiconvr_head_hide.txt): data through the bridge, nothing in the exe (body/HeadHide.h).
     rv::headhide::Start();
+    // The same, at the draw level (body/DrawHide.h, docs/HEAD-HIDE.md 9): the head's draws left out in the list
+    // mirror's detours (D3D12Core.dll), in the view's passes only. Off without its words in rubiconvr_head_hide.txt
+    // (learn, draws on) and while the AC eyes' gate is off; needs native stereo's hooks.
+    rv::drawhide::Start();
     // M3: room scale's log thread (roomscale/RoomScaleLive.h); room scale itself is off unless the head file
     // says `roomscale on`: the head's place inside the AC, and the AC walking after the player (left stick).
     rv::roomscale::Start();
