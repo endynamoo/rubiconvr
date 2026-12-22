@@ -64,6 +64,7 @@ Memory g_memory;
 }  // namespace
 
 Memory& Mem() { return g_memory; }
+Space& ProcessSpace() { return g_space; }
 
 // Bridge.cpp sets the process's memory once it has the exe's layout.
 void SetProcessImage(const ImageLayout& image) { g_memory.Reset(&g_space, image); }

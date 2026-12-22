@@ -579,6 +579,10 @@ target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
 # eye (BladeMesh.h), which blade belongs into which picture (BladeStory.h). blade_draw_selftest also draws on WARP;
 # --png <folder> writes pictures, --gpu times it on this PC's own card.
 target_sources(rubiconvr PRIVATE src/blade/BladePass.cpp src/blade/BladeDraw.cpp)
+# The game's own sword effect (docs/SWORD-EFFECT.md): behind rubiconvr_sword_effect.txt. The words, how a pipeline's draws and an
+# object's numbers are judged, and the pipeline streams' walk.
+target_sources(rubiconvr PRIVATE src/effect/SwordEffect.cpp src/effect/PipelineBook.cpp)
+rv_selftest(sword_effect_selftest SOURCES src/effect/PipelineBook.cpp src/bridge/Addresses.cpp)
 rv_selftest(blade_draw_selftest SOURCES src/blade/BladePass.cpp src/common/Log.cpp)
 target_compile_definitions(blade_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(blade_draw_selftest PRIVATE d3d12 dxgi)

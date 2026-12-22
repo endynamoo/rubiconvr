@@ -10,6 +10,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "effect/PipelineBook.h"
 #include "probe/D3D12Slots.h"
 #include "render/FramePace.h"
 #include "render/HookTarget.h"
@@ -54,18 +55,81 @@ struct Timed {
 
 HRESULT STDMETHODCALLTYPE HkGraphics(ID3D12Device* self, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc, REFIID riid, void** out) {
     const auto call = g_graphics.Original();
-    const Timed timed;
-    return call(self, desc, riid, out);
+    HRESULT hr;
+    {
+        const Timed timed;
+        hr = call(self, desc, riid, out);
+    }
+    if (SUCCEEDED(hr) && out) effect::book::Made(desc, *out);  // the sword's effect (off: one load)
+    return hr;
 }
 HRESULT STDMETHODCALLTYPE HkCompute(ID3D12Device* self, const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, REFIID riid, void** out) {
     const auto call = g_compute.Original();
-    const Timed timed;
-    return call(self, desc, riid, out);
+    HRESULT hr;
+    {
+        const Timed timed;
+        hr = call(self, desc, riid, out);
+    }
+    if (SUCCEEDED(hr) && out) effect::book::Made(desc, *out);
+    return hr;
 }
 HRESULT STDMETHODCALLTYPE HkStream(ID3D12Device2* self, const D3D12_PIPELINE_STATE_STREAM_DESC* desc, REFIID riid, void** out) {
     const auto call = g_stream.Original();
-    const Timed timed;
-    return call(self, desc, riid, out);
+    HRESULT hr;
+    {
+        const Timed timed;
+        hr = call(self, desc, riid, out);
+    }
+    if (SUCCEEDED(hr) && out) effect::book::Made(desc, *out);
+    return hr;
+}
+
+// Pipelines out of a library the game kept on disk (ID3D12PipelineLibrary): only for the sword's effect, which has to know them
+// too. The library's own methods are hooked when the game makes its first one.
+using PFN_Library = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device1*, const void*, SIZE_T, REFIID, void**);
+using PFN_LoadGraphics = HRESULT(STDMETHODCALLTYPE*)(ID3D12PipelineLibrary*, LPCWSTR, const D3D12_GRAPHICS_PIPELINE_STATE_DESC*, REFIID, void**);
+using PFN_LoadCompute = HRESULT(STDMETHODCALLTYPE*)(ID3D12PipelineLibrary*, LPCWSTR, const D3D12_COMPUTE_PIPELINE_STATE_DESC*, REFIID, void**);
+using PFN_LoadStream = HRESULT(STDMETHODCALLTYPE*)(ID3D12PipelineLibrary1*, LPCWSTR, const D3D12_PIPELINE_STATE_STREAM_DESC*, REFIID, void**);
+Hook<PFN_Library> g_library;
+Hook<PFN_LoadGraphics> g_loadGraphics;
+Hook<PFN_LoadCompute> g_loadCompute;
+Hook<PFN_LoadStream> g_loadStream;
+
+template <typename Fn> bool Put(Hook<Fn>& h, void* target, Fn detour, const char* what);
+
+HRESULT STDMETHODCALLTYPE HkLoadGraphics(ID3D12PipelineLibrary* self, LPCWSTR name, const D3D12_GRAPHICS_PIPELINE_STATE_DESC* desc, REFIID riid, void** out) {
+    const HRESULT hr = g_loadGraphics.Original()(self, name, desc, riid, out);
+    if (SUCCEEDED(hr) && out) effect::book::Made(desc, *out);
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE HkLoadCompute(ID3D12PipelineLibrary* self, LPCWSTR name, const D3D12_COMPUTE_PIPELINE_STATE_DESC* desc, REFIID riid, void** out) {
+    const HRESULT hr = g_loadCompute.Original()(self, name, desc, riid, out);
+    if (SUCCEEDED(hr) && out) effect::book::Made(desc, *out);
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE HkLoadStream(ID3D12PipelineLibrary1* self, LPCWSTR name, const D3D12_PIPELINE_STATE_STREAM_DESC* desc, REFIID riid, void** out) {
+    const HRESULT hr = g_loadStream.Original()(self, name, desc, riid, out);
+    if (SUCCEEDED(hr) && out) effect::book::Made(desc, *out);
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE HkLibrary(ID3D12Device1* self, const void* blob, SIZE_T bytes, REFIID riid, void** out) {
+    const HRESULT hr = g_library.Original()(self, blob, bytes, riid, out);
+    static std::atomic<bool> once{false};
+    if (FAILED(hr) || !out || !*out || once.exchange(true)) return hr;
+    ID3D12PipelineLibrary* l = nullptr;
+    if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&l))) && l) {
+        void** vt = *reinterpret_cast<void***>(l);
+        Put(g_loadGraphics, vt[rv_d3d12_slots.libraryLoadGraphicsPipeline], &HkLoadGraphics, "PipelineLibrary::LoadGraphicsPipeline");
+        Put(g_loadCompute, vt[rv_d3d12_slots.libraryLoadComputePipeline], &HkLoadCompute, "PipelineLibrary::LoadComputePipeline");
+        l->Release();
+    }
+    ID3D12PipelineLibrary1* l1 = nullptr;
+    if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&l1))) && l1) {
+        Put(g_loadStream, (*reinterpret_cast<void***>(l1))[rv_d3d12_slots.library1LoadPipeline], &HkLoadStream, "PipelineLibrary1::LoadPipeline");
+        l1->Release();
+    }
+    Log("effect: the game keeps its pipelines in a library of %zu KB: what it loads from it is seen too", static_cast<size_t>(bytes) / 1024);
+    return hr;
 }
 
 std::wstring ExeDir() {
@@ -105,7 +169,9 @@ template <typename Fn> bool Put(Hook<Fn>& h, void* target, Fn detour, const char
 
 void Install(ID3D12Device* device) {
     static std::atomic<bool> once{false};
-    if (!device || once.exchange(true) || !pace::LongFramesWanted(ExeDir())) return;
+    if (!device || once.exchange(true)) return;
+    const bool counted = pace::LongFramesWanted(ExeDir()), wanted = effect::book::Wanted();
+    if (!counted && !wanted) return;
     void** vt = *reinterpret_cast<void***>(device);
     const auto& s = rv_d3d12_slots;
     void* const graphics = vt[s.deviceCreateGraphicsPipelineState];
@@ -118,6 +184,16 @@ void Install(ID3D12Device* device) {
         if (stream != graphics && stream != compute && Put(g_stream, stream, &HkStream, "Device2::CreatePipelineState")) ++n;
         d2->Release();
     }
+    if (wanted) {
+        ID3D12Device1* d1 = nullptr;
+        bool library = false;
+        if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&d1))) && d1) {
+            library = Put(g_library, (*reinterpret_cast<void***>(d1))[s.device1CreatePipelineLibrary], &HkLibrary, "Device1::CreatePipelineLibrary");
+            d1->Release();
+        }
+        Log("effect: the game's pipelines are noted as they are made (%d of 3 ways, a library %s)", n, library ? "too" : "NOT");
+    }
+    if (!counted) return;
     if (n) longframe::ShadersCounted();
     Log("long: `long` is in rubiconvr_pace.txt: %d of 3 ways to make a pipeline are counted", n);
 }

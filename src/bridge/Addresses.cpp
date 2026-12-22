@@ -56,6 +56,17 @@ const AddressDef kDefs[kAddrCount] = {
      {"48 8D 05 ?? ?? ?? ?? 48 89 07 48 8D 4F 10 48 8B D3 E8", kRip7, 0x8C5024}, "SWORD-PUSH.md (its constructor)"},
     {Addr::MoveModuleVtable, "movement module vtable", AddrKind::Vtable, rva1900::kMoveModuleVtable,
      {"48 8D 05 ?? ?? ?? ?? 48 89 06 48 8D 4E 10 33 D2", kRip7, 0x837039}, "SWORD-PUSH.md (its constructor)"},
+    {Addr::SfxManager, "CSSfx manager", AddrKind::Global, rva1900::kSfxManager,
+     {"48 8B 0D ?? ?? ?? ?? 44 89 64 24 28 44 89", kRip7, 0x3CC940}, "SWORD-EFFECT.md"},
+    {Addr::SfxSingleVtable, "CSFD4SingleSfxIns vtable", AddrKind::Vtable, rva1900::kSfxSingleVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 8D B1 90 00 00 00 C6", kRip7, 0x9E58D7}, "SWORD-EFFECT.md"},
+    {Addr::SfxTraceVtable, "CSFD4TraceSfxIns vtable", AddrKind::Vtable, rva1900::kSfxTraceVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 07 89 9F 70 03 00 00 48 C7", kRip7, 0x161EF09}, "SWORD-EFFECT.md"},
+    {Addr::LocMatrixVtable, "effect location, matrix vtable", AddrKind::Vtable, rva1900::kLocMatrixVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 83 C4 38 E9 ?? ?? ?? ?? 48 8B 5C 24 30", kRip7, 0x12E3FC2}, "SWORD-EFFECT.md"},
+    {Addr::LocChrMatrixVtable, "effect location, character's matrix vtable", AddrKind::Vtable, rva1900::kLocChrMatrixVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 06 0F 28 05 ?? ?? ?? ?? 0F 28 0D ?? ?? ?? ?? 0F 28 15 ?? ?? ?? ?? 0F 28 1D ?? ?? ?? ?? 0F 11 86 E0", kRip7,
+      0x9283A5}, "SWORD-EFFECT.md"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.
