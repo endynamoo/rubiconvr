@@ -53,7 +53,7 @@ inline bool IsBlade(const ArmWeapon& w, int arm, const Config& c) {
 }
 
 // Which arm's weapon is the blade: the one it is in, while it is one; else the first that is. With one in each hand it is the
-// one in the hand rather than at the hip, and while none is out, the one whose trigger is pulled.
+// one in the hand rather than in its holster, and while none is out, the one whose trigger is pulled.
 struct Pick {
     int arm = 0;
     bool pulled = false;  // another arm than before, by its trigger: that pull is a pull

@@ -224,8 +224,10 @@ target_sources(rubiconvr PRIVATE
 )
 target_link_libraries(rubiconvr PRIVATE dxguid)
 rv_selftest(pad_map_selftest)
-# A controller the headset does not see is held where it was (xr/HandTrack.h).
+# A controller the headset does not see, and the hands' words (xr/HandTrack.h).
 rv_selftest(hand_track_selftest)
+# The hands for the moment their picture lights up (xr/HandLead.h).
+rv_selftest(hand_lead_selftest)
 rv_selftest(input_route_selftest)
 # --- end VR controls --------------------------------------------------------------------------
 
@@ -388,8 +390,10 @@ rv_selftest(field_scan_selftest)
 # hkQsTransform, two-bone IK, the player's space to the AC's), the switch file, the write plan and the
 # held/reverted ledger (body/VrikPlan.h), and the frame's one solve: the game's pose taken whole, the chest and
 # the arms, the answer put back (body/VrikFrame.h; its self-test replays run51's spinning arms).
-target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
+target_sources(rubiconvr PRIVATE src/body/Vrik.cpp src/body/ArmTrace.cpp)
 rv_selftest(vrik_math_selftest)
+# The arm's trace (docs/ARM-TRUTH.md): its angles and its word (src/body/ArmTrace.h).
+rv_selftest(arm_trace_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
 # Holsters, the picture (docs/HOLSTERS.md): a stowed weapon at the AC's hip, its way to the hand and the empty hand, behind
@@ -561,6 +565,7 @@ rv_selftest(carry_flow_selftest)
 # Pure: director/Director.h (the states and the table) and DirectorConfig.h.
 target_sources(rubiconvr PRIVATE src/director/Director.cpp)
 rv_selftest(director_selftest)
+rv_selftest(director_replay_selftest)
 # --- end The director -------------------------------------------------------------------------
 # --- Holster and blade sound --------------------------------------------------------------------
 # docs/HOLSTERS.md, docs/BLADE.md "Sound and feel": two more sources of the player, behind rubiconvr_holsters.txt and
@@ -633,6 +638,7 @@ target_sources(rubiconvr PRIVATE
     src/ui/UiHooks.cpp
     src/ui/UiConvert.cpp
     src/ui/UiLook.cpp
+    src/xr/XrReticle.cpp
     src/xr/XrUi.cpp
 )
 rv_selftest(ui_pass_selftest)
@@ -642,6 +648,8 @@ rv_selftest(scene_watch_selftest)
 rv_selftest(ui_math_selftest)
 # The curved HUD's cylinder (ui/HudCurve.h) and its switch words.
 rv_selftest(hud_curve_selftest)
+# The reticle's own layer (ui/ReticleSplit.h): which pixel goes on which layer, where it stands, when.
+rv_selftest(reticle_split_selftest)
 # The converter's shader on a D3D12 device against ui/UiMath.h ToLayer (SKIP without a GPU).
 rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
 target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)

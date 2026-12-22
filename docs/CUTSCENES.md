@@ -19,7 +19,7 @@ Arxan and EAC are not analysed; only noted where they make a choice risky.
 ## Found since (2026-12-22): the two signs, and no hook
 
 [static] unless marked; both read by `bridge/SceneObjects.h` for the director ([DIRECTOR.md](DIRECTOR.md)), logged at each
-change, **not seen live yet**. They replace the plans below for a Bink hook (that DLL ships with the game: it stays
+change. **Both seen live in the AC test's intro (run 68): on with the scene and the movie, off as control came.** In a mission: not yet. They replace the plans below for a Bink hook (that DLL ships with the game: it stays
 untouched) and for reading step pointers.
 
 **2.2 A real-time scene.** `+0x4E17A80` is `CSRemo` (vtable `+0x3A38FE0`); at `+0x08` it holds the `CSRemoMan` (vtable

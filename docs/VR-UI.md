@@ -277,11 +277,65 @@ https://www.dummies.com/article/technology/programming-web-design/general-progra
 https://registry.khronos.org/OpenXR/specs/1.0/man/html/XrCompositionLayerCylinderKHR.html (pose = the centre of the
 view of the cylinder; height = radius x angle / aspectRatio; centralAngle in [0, 2 pi)).
 
+## 3c. The reticle on its own layer, locked to the head (2026-12-22, `feat/reticle-layer`)
+
+The owner: "the reticle needs to be on a separate layer and constantly locked to your head ... in real time because we're
+aiming with that." In play the one UI image is shown on two layers:
+
+| Layer | Holds | Where |
+|---|---|---|
+| the reticle's (`src/xr/XrReticle.cpp`) | the reticle, its arcs (ammunition, heat, reload), the lock marks with distance, the enemy's gauges | a quad in the headset's VIEW space: the runtime keeps it before the eyes itself, no head pose of ours in it |
+| the panel (3b) | AP, expansion, repair, energy, ammunition lower right, compass, side scales, the radio's lines | as before |
+
+**Which pixel goes where** (`src/ui/ReticleSplit.h`, the same formula in `UiConvert.cpp`'s shader): a share `w` for the
+reticle's layer, `1 - w` for the panel. `w` is 1 in `reticle_region`, less the band `reticle_messages`, and round the
+locked enemy; the edges fade over 16 pixels of 1440. By regions, not by draw calls: the UI's 130 or so draws come in a few
+lists and nothing we read tells them apart.
+
+**Under lock the game moves the reticle onto the enemy**, anywhere in the image [video, run64, run68]. So a circle of 0.205
+image heights goes with it: `UiSplit.cpp` puts the target's point (PlayerIns +0x5F0) through the image's own camera.
+
+**Size and place.** As large as the game drew it (the picture's tangents, 1.597 x 0.898), so a lock mark lies on its enemy; 60 m
+away, as the aim dots: from there on the two eyes see it less than a pixel apart from the far scene. The reticle's cross is
+2.2 deg above straight ahead, 26 deg across its circle (8.6 deg on the panel).
+
+**When.** In play only: the eyes show the game, no pause known, and three images in a row with the scene drawn. A menu over the game
+stops the scene in its own image: after two of those, all of the HUD is on the panel. Both layers come from the same image, so
+nothing is there twice or missing.
+
+**The words** (read live):
+
+| Word | |
+|---|---|
+| `reticle head` / `reticle panel` | its own layer (the default) / all on the panel, as before |
+| `reticle_scale 1.0` | 0.2 to 2, about the cross: the aim stays; lock marks lie on their enemies only at 1 |
+| `reticle_region 0.06 0 0.94 0.775` | left top right bottom, fractions of the image |
+| `reticle_messages 0.2 0 0.8 0.21` / `off` | the band that stays on the panel |
+| `reticle_follow on` / `off` | the circle round a locked enemy |
+| `reticle_distance 60` | metres |
+
+`dump` also writes `rubiconvr_hud_head.png`, the part on the reticle's layer. Log: `xr ui: the reticle is on its own layer,
+locked to the head: ...`, `xr ui: the reticle is on the panel again (...)`.
+
+**Cost** [measured, `ui_convert_selftest` on the PC's GPU]: one draw of 2272 x 1126 px, 0.020 ms (the panel's: 0.008). What Virtual
+Desktop pays for one more layer is not measured.
+
+**Limits.**
+- The reticle is with the head, the enemy with the picture: while the head turns, a lock mark leaves its enemy by the picture's
+  delay (after the headset's own correction) and comes back when the head is still.
+- The region's edge cuts: a mark of another enemy that crosses it is on the panel beyond it, smaller and elsewhere. A locked
+  enemy's circle takes the piece of an instrument it covers along.
+- At true size the reticle's arcs reach down to 11.8 deg below straight ahead: they touch the panel's energy bar (10.9 to
+  11.9 deg below, `tilt 0`), and cross it when the head looks down. The radio's line (11 to 13 deg up) is inside the circle's
+  top. `reticle_scale 0.85` or `tilt 8` parts the bar and the arcs.
+- Seen in no recording: a mission's longer lines, a boss's bar. `reticle_messages` is a guess for them.
+
 ## 4. The switch, the log and the live test
 
 `rubiconvr_vr_ui.txt` next to `armoredcore6.exe` (words, any order): `watch` (the default for an empty file) / `on`
 / `off`; `coverage` / `transmittance`; `size 55`; `distance 1.6` (the flat quad); `curve on|off` (or `flat`),
-`radius 1.4`, `angle 60`, `scale 1.0`, `tilt 8` (section 3b; the layout words are read live); `dump` (live). Needs the VR screen (not `rubiconvr_flat.txt`).
+`radius 1.4`, `angle 60`, `scale 1.0`, `tilt 8` (section 3b; the layout words are read live); `reticle head|panel` and the
+`reticle_...` words (section 3c, live); `dump` (live). Needs the VR screen (not `rubiconvr_flat.txt`).
 With native stereo (`rubiconvr_native.txt`) the split runs inside the list mirror's detours; with the probe alone
 (`rubiconvr_ns_probe.txt`) its own list hooks go over the probe's (section 5).
 

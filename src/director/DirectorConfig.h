@@ -42,7 +42,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         float lo, hi;
     };
     const Ms times[] = {{"cut", &c.times.cutMs, 0, 1000},     {"back", &c.times.backMs, 0, 5000},   {"old", &c.times.backOldMs, 0, 20000},
-                        {"quiet", &c.times.quietMs, 100, 2000}, {"pause", &c.times.pauseMs, 0, 60000}, {"wreck", &c.times.wreckMs, 0, 60000},
+                        {"quiet", &c.times.quietMs, 100, 2000}, {"away", &c.times.awayMs, 0, 60000},   {"wreck", &c.times.wreckMs, 0, 60000},
                         {"doubt", &c.times.doubtMs, 100, 60000}};
     const auto bad = [&](const std::string& what) { r.errors += (r.errors.empty() ? "" : "; ") + what; };
     for (size_t start = 0; start <= text.size();) {
@@ -86,9 +86,9 @@ inline ConfigParse ParseConfig(std::string_view text) {
     char s[400];
     std::snprintf(s, sizeof(s),
                   "%s; the view let go %u ms after play's signs end and taken %u ms after they are back; %s; the head stays %u ms on "
-                  "the wreck; a stop without Menu is a pause for %u ms",
+                  "the wreck; a stop is held",
                   c.watch ? "WATCH: it says what it would do and changes nothing" : "on", c.times.cutMs, c.times.backMs,
-                  c.chase ? "the chase camera has a vote" : "the chase camera has NO vote (the old rule: 3 m moved)", c.times.wreckMs, c.times.pauseMs);
+                  c.chase ? "the chase camera has a vote" : "the chase camera has NO vote (the old rule: 3 m moved)", c.times.wreckMs);
     r.notes = s;
     return r;
 }

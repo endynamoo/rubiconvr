@@ -57,10 +57,10 @@ A hand that hangs at the hip never takes one, and neither does a hand in front o
 for up to 150 ms in a steady rest (measured in Genkō), so a held magazine survives 250 ms. An empty hand that comes to
 the hip while the weapon wants a magazine feels one tick: here it is.
 
-**One squeeze, one thing.** The grip at a hip also stows and draws, and elsewhere fires the shoulder weapon. In run65 all three
-magazines the pilot took put the sword away as well, because a thing is held with thumb and grip: the grip came 0.24 s before
-the thumb, with it, and 0.03 s after it. `carry/CarryFlow.h` now decides for both, also when `rubiconvr_holsters.txt` is not
-there. Its rule is in HOLSTERS.md "A magazine at the same hip"; the three moments are a test.
+**One squeeze, one thing.** A grip fires the shoulder weapon, and behind the shoulder it stows and draws. A thing is held with thumb
+and grip, and in run65 the grip came 0.24 s before the thumb, with it, and 0.03 s after it. So while a magazine is out, a grip at a hip
+waits 0.3 s for its thumb before it fires. `carry/CarryFlow.h` decides that, also when `rubiconvr_holsters.txt` is not there: HOLSTERS.md
+"The magazines at the hips"; the three moments are a test. Behind the shoulder no magazine is taken.
 
 **The hips** follow from the headset alone: under the neck, half a metre down for a player of 175 cm (`height`), 20 cm to
 each side. Nodding and glancing do not move them; turning round does. Within 45 cm takes, and at most 30 cm ahead of the
@@ -205,8 +205,11 @@ is at this place", which `MagScene.h` already works out for our own.
 ### The well
 
 A place in the WEAPON's frame: metres right, up and forward of the weapon bone, whose axes come from HAND-RAY.md (the
-right gun's seen live, the left one's mirrored by a guess). **The default, 0.90 up and 0.80 forward with the foot leaning
-8 degrees ahead, is a guess** from where the muzzle seemed to be in one picture (1.3 ahead, 1.4 up). The table of single
+right gun's seen live, the left one's mirrored by a guess). **The default, 0.20 down and 1.80 forward with the foot leaning
+8 degrees ahead, is the rifle 10020100's**, measured on 2026-12-22 with a grid laid over the drawn gun in two of run70's
+pictures: its magazine is the box under the barrel, ahead of the grip, about 1 to 2.6 forward and down to 1.1 below the bone.
+(The guess before it, 0.90 up and 0.80 forward, lay on top of the gun; it came from a muzzle that was wrong too.) For any
+other weapon it is a guess. The table of single
 weapons' numbers (`BuiltInWells`) is empty: they are to be found live with `well id`, then moved there. The log says once
 for each weapon which numbers it got, and names a weapon that has no well, with why: the game's side then never holds
 its reload.
@@ -512,7 +515,7 @@ from step 3 on `arms on` in `rubiconvr_vrik.txt` and native stereo's `eyes`.
    fist that holds the gun. The magazine is drawn all the way, although the well is the hands' made-up one.
 6. **The ways to reload, with made-up magazines** (`sim`, and `eject flick` as a second line; two minutes). The log's
    `reload:` lines name each.
-   1. Fire a few rounds, not all. Other hand to the hip, thumb down: a short buzz and no magazine.
+   1. Fire a few rounds, not all. Other hand to the hip, thumb down, no grip: a short buzz and no magazine.
    2. Empty the gun. Bring THAT gun to the left hip, then grip and thumb: it is loaded. Empty it again, the same at the right hip.
       The log: `QUICK`.
    3. Empty it. Other hand to a hip, thumb and grip together as you did in run65, and push the magazine in slowly: a
@@ -521,6 +524,7 @@ from step 3 on `arms on` in `rubiconvr_vrik.txt` and native stereo's `eyes`.
       the speeds. Five of each, slow and slammed: the speeds say whether 120 is right.
    5. Fire a few rounds, then roll the gun sharply to the side with the thumb on its rest: the magazine falls out. Then aim
       about quickly for ten seconds, and fire: it must not fall out.
-   6. The holsters: `on` in `rubiconvr_holsters.txt`, both guns full: grip alone at a hip stows and draws, thumb or no thumb.
+   6. The holsters: `on` in `rubiconvr_holsters.txt`, both guns full: a grip at a hip fires the shoulder weapon, thumb or no thumb;
+      behind the shoulder it stows and draws.
 7. **All of it**: `hold on` alone. Empty a gun: it stays empty until a magazine from the hip is in. The shoulders reload by
    themselves. Then `perfect on`, after part 3 of "The live test" has shown what the game makes of 35 of 30.

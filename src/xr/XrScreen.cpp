@@ -872,10 +872,10 @@ void RunSession() {
         longestWaitUs = (std::max)(longestWaitUs, nowUs() - t0);
         // The VR controls, once a headset frame (xr/XrInput.h): published for the input hooks.
         xrinput::Sync(g_session);
-        // The hands' grip and aim poses for the VRIK body (only while it asks: xrinput::WantHands), for the headset frame
-        // that will show the image the game draws from them: the head's own time (xrstereo's LocateAndPublish).
+        // The hands' grip and aim poses for the VRIK body (only while it asks: xrinput::WantHands), for the moment the
+        // image the game draws from them lights up (xr/HandLead.h).
         const int handsAhead = frameState.predictedDisplayPeriod > 0 ? pace::PoseAheadFrames() : 0;
-        xrinput::LocateHands(g_space, frameState.predictedDisplayTime + handsAhead * frameState.predictedDisplayPeriod);
+        xrinput::LocateHands(g_space, g_viewSpace, frameState.predictedDisplayTime, frameState.predictedDisplayPeriod, handsAhead);
         if (frameState.predictedDisplayPeriod > 0) {
             const double hz = 1e9 / static_cast<double>(frameState.predictedDisplayPeriod);
             if (hz - loggedHz > 0.5 || loggedHz - hz > 0.5) {
@@ -903,13 +903,16 @@ void RunSession() {
         // always split (the test). With the stereo layer: split only while it shows the eyes' images, so menus, the
         // garage and loads keep their HUD on the theater screen (ui/UiPass.h SplitWanted).
         const bool uiSplit = ui::SplitWanted(xrstereo::Active(), xrstereo::Live());
+        // In play (not its pause menu, not a scene) the reticle has a layer of its own, and the aim dots show.
+        const bool play = frameState.shouldRender && stereoLayer && xrstereo::Live() && camwrite::AcEyesOn() &&
+                          !stereo::gameeyes::SceneStill();
         const XrCompositionLayerBaseHeader* uiLayer =
-            xrui::Frame(frameState, g_view, g_eyeWidth, g_eyeTanL, g_eyeTanR, uiSplit);
+            xrui::Frame(frameState, g_view, g_eyeWidth, g_eyeTanL, g_eyeTanR, uiSplit, play);
 
         // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame); with the VR
         // UI, its quad above it.
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        const XrCompositionLayerBaseHeader* layers[2 + xraimdots::kMostLayers] = {};
+        const XrCompositionLayerBaseHeader* layers[3 + xraimdots::kMostLayers] = {};
         uint32_t layerCount = 0;
         {
             // The director gave the view to the game: the theater screen comes up where the player looks now.
@@ -954,12 +957,13 @@ void RunSession() {
         // The aim dots, over the eyes and under the HUD: only while the eyes show the game in play (not its pause menu).
         {
             const XrCompositionLayerBaseHeader* dots[xraimdots::kMostLayers] = {};
-            const bool play = frameState.shouldRender && stereoLayer && xrstereo::Live() && camwrite::AcEyesOn() &&
-                              !stereo::gameeyes::SceneStill();
-            const int n = xraimdots::Frame(play, xrstereo::ShownHeadFrame(), dots);
+            const int n = xraimdots::Frame(play, xrstereo::ShownHeadFrame(), xrstereo::ShownGameFrame(), dots);
             for (int i = 0; i < n; ++i) layers[layerCount++] = dots[i];
         }
-        if (frameState.shouldRender && uiLayer) layers[layerCount++] = uiLayer;
+        if (frameState.shouldRender && uiLayer) {
+            if (const XrCompositionLayerBaseHeader* reticle = xrui::ReticleLayer()) layers[layerCount++] = reticle;
+            layers[layerCount++] = uiLayer;
+        }
         SetStage(ring::Stage::EndFrame);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;

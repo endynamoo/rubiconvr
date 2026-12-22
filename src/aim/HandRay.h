@@ -1,7 +1,7 @@
 #pragma once
 
 // Where each hand's gun points, for the hand aim (docs/HAND-AIM.md): one ray per hand in the game's world
-// space (metres, the game's axes), its origin at the gun's muzzle, `dir` of unit length, `tickMs` the
+// space (metres, the game's axes), its origin on the barrel's line where a shot starts (BarrelAim.h ShotStart), `dir` of unit length, `tickMs` the
 // GetTickCount64 it was made at. Any thread, never blocks. False (and `valid` false) while there is none.
 
 #include <cstdint>

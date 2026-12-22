@@ -13,6 +13,9 @@
 // - No sign is trusted for ever. The chase camera's word counts once it was seen to be right, and loses its vote when
 //   it flaps. While it is drawn in play, the game's own word for a scene, a movie or a load waits; and one that holds the
 //   view back although it is drawn again is overruled (`doubtMs`).
+// - Another camera alone is no scene as long as the game says there is none (both words proven live, run68): a wrong
+//   SCENE in play is worse than a late one. Without the game's word it is.
+// - A stop is held, whatever stopped it: the pair stays, nothing is thrown away. Only a word, a load or an end moves on.
 //
 // Pure: director_selftest plays every state after every other, with signs missing, late and wrong.
 #include <cstddef>
@@ -96,7 +99,8 @@ struct Signs {
     bool placed = false;      // the AC stands somewhere: a sortie being loaded has it at 0, 0, 0 [live, runs 61-65]
     bool moved = false;       // it moved 3 m by itself (the old rule; only used without the chase camera's word)
     uint32_t frameMs = 0;     // since the game's last frame
-    uint32_t cameraMs = 0;    // since the game last wrote its camera
+    uint32_t cameraMs = 0;    // since the game last wrote its chase camera (CameraWord.h SilentMs: 0 where it cannot be seen)
+    uint32_t drawnMs = 0;     // since the drawn camera was last a new value: `chase` is as old as that
     bool still = false;       // its frames have no scene in them (nstereo/CamGuard.h StillScene)
     bool menuPressed = false; // the Menu button went down in the last second and a half
     bool away = false;        // the game's camera is over 100 m from the AC
@@ -109,18 +113,20 @@ struct Signs {
 struct Times {
     uint32_t cutMs = 60;        // play's signs gone this long: the view is let go (4 frames at 60 a second)
     uint32_t backMs = 150;      // play's signs back this long: the view is taken
-    uint32_t backOldMs = 1000;  // ... without the chase camera's word, by the old rule (3 m moved, camera near)
+    uint32_t backOldMs = 1000;  // ... without the chase camera's word: the game says the scene is over, or the AC moved 3 m
     uint32_t backOddMs = 8000;  // ... against its word, while it never was right yet
-    uint32_t quietMs = 300;     // frames without a camera write for this long: the game shows something else
-    uint32_t pauseMs = 500;     // ... and nobody pressed Menu: this much longer, then it is no pause
+    uint32_t awayMs = 500;      // the camera over 100 m away in play though the game says no scene: this long
+    uint32_t quietMs = 150;     // frames without the chase camera written for this long: the game stands still
     uint32_t wreckMs = 1500;    // the head stays on the wreck
-    uint32_t doubtMs = 1000;    // a scene, movie or load sign against the drawn camera: overruled
+    uint32_t doubtMs = 2000;    // a scene, movie or load sign against the drawn camera: overruled
     uint32_t stallMs = 100;     // no frame for this long: nothing new is known, nothing changes
     uint32_t flapMs = 20000;    // three short "scenes" (each under kShortMs) by the chase camera's word alone within this
     static constexpr uint32_t kShortMs = 2000;
     static constexpr uint32_t kStepMs = 20;  // one Step counts for at most this: a gap in our looks proves nothing
     static constexpr uint32_t kProvenMs = 200;
     static constexpr uint32_t kOddMs = 20;
+    static constexpr uint32_t kFreshMs = 200;    // an older camera says nothing against a word: a movie over a world that stands still
+    static constexpr uint32_t kStuckMs = 10000;  // overruled and still at it this much later: a strike against it
 };
 
 struct Answer {
@@ -150,6 +156,7 @@ public:
             player_ = s.playerId;
             chaseOff_ = false;
             shorts_ = 0;
+            for (Doubt& d : doubt_) d.strikes = 0;
         }
         const bool quiet = s.frameMs <= t.stallMs && (s.still || s.cameraMs > t.quietMs);
         if (!quiet) quiet_ = false;
@@ -162,15 +169,15 @@ public:
         }
         const bool plain = s.player && s.placed && s.garage != Tri::Yes && !quiet && s.frameMs <= t.stallMs && !s.away;
         if (plain && s.chase == Tri::Yes && !proven_ && (provenFor_ += dt) >= Times::kProvenMs) proven_ = true;
-        const bool chaseSays = plain && proven_ && !chaseOff_ && s.chase == Tri::Yes;
+        const bool chaseSays = plain && proven_ && !chaseOff_ && s.chase == Tri::Yes && s.drawnMs <= Times::kFreshMs;
         // The chase camera drawn in play: no other word throws the player out of it (a scene's comes with its fade-out,
         // and the game may call something a scene that leaves the camera and the AC alone). It counts once that camera has
         // been gone for `cutMs`: one odd look with a word left over from the last scene is not a scene.
         if (chaseSays) chaseAt_ = clock_;
         const bool inPlay = state_ == State::Play && chaseAt_ && clock_ - chaseAt_ < t.cutMs;
-        const bool scene = !inPlay && Believed(0, s.scene, chaseSays, dt, "the scene sign lost its vote: the chase camera is drawn");
-        const bool movie = !inPlay && Believed(1, s.movie, chaseSays, dt, "the movie sign lost its vote: the chase camera is drawn");
-        const bool load = !inPlay && Believed(2, s.load, chaseSays, dt, "the load sign lost its vote: the chase camera is drawn");
+        const bool scene = Believed(0, s.scene, inPlay, chaseSays, dt, "the scene sign is overruled: the chase camera is drawn");
+        const bool movie = Believed(1, s.movie, inPlay, chaseSays, dt, "the movie sign is overruled: the chase camera is drawn");
+        const bool load = Believed(2, s.load, inPlay, chaseSays, dt, "the load sign is overruled: the chase camera is drawn");
 
         const Want w = Look(s, quiet, scene, movie, load);
         if (w.state == State::Play) {
@@ -222,6 +229,7 @@ private:
         bool sure = false;   // no doubt about it: at once
         bool chase = false;  // the chase camera's word alone
         uint32_t back = 0;   // into Play: how long its signs must have stood
+        uint32_t cut = 0;    // out of Play: not before this, if longer than `cutMs`
     };
 
     // The table, but for the wreck.
@@ -244,16 +252,20 @@ private:
         const bool before = state_ == State::Loading || state_ == State::Briefing || state_ == State::Leaving;
         if (quiet) {
             if (before) return {State::Loading, "no camera, no scene drawn"};
-            if (state_ == State::Play || state_ == State::Menu) {
-                if (byButton_) return {State::Menu, "the pause menu"};
-                if (clock_ - quietAt_ < t.pauseMs) return {State::Menu, "no scene drawn: a pause?"};
-            }
-            return {State::Movie, "no scene drawn, and nobody pressed Menu: a movie or a screen of the game's"};
+            if (state_ == State::Play || state_ == State::Menu)
+                return {State::Menu, byButton_ ? "the pause menu" : "the game stands still, and nobody pressed Menu"};
+            return {state_, why_};
         }
-        if (s.away) return {before ? State::Loading : State::Scene, "the camera is over 100 m from the AC"};
+        const bool none = s.scene == Tri::No && s.movie != Tri::Yes;  // the game's own word, not only the lack of one
+        const bool ours = state_ == State::Play || state_ == State::Menu;
+        if (s.away) return {before ? State::Loading : State::Scene, "the camera is over 100 m from the AC", false, false, 0, ours && none ? t.awayMs : 0};
         // Only its own word counts, and only once it was right.
         const Tri chase = chaseOff_ ? Tri::Unknown : s.chase;
         if (chase == Tri::Yes) return {State::Play, "the chase camera is drawn", false, false, t.backMs};
+        if (none) {
+            if (ours) return {State::Play, "another camera, but the game says there is no scene", false, false, 0};
+            if (!before || s.moved) return {State::Play, "the game says there is no scene", false, false, t.backOldMs};
+        }
         if (chase == Tri::No && proven_) return {before ? State::Loading : State::Scene, "the game moves the camera itself", false, true};
         if (state_ == State::Play || state_ == State::Menu) return {State::Play, "no word from the chase camera", false, false, 0};
         if (s.moved) return {State::Play, "the AC moved and the camera is near (the old rule)", false, false, chase == Tri::No ? t.backOddMs : t.backOldMs};
@@ -266,8 +278,9 @@ private:
             if (state_ == State::Menu) return true;  // nothing was let go: the game goes on, and so do we
             return clock_ - playAt_ >= w.back;
         }
-        if (state_ == State::Play) return clock_ - seenPlayAt_ >= t.cutMs;
-        return next_ == w.state && clock_ - nextAt_ >= t.cutMs;
+        const uint32_t cut = w.cut > t.cutMs ? w.cut : t.cutMs;
+        if (state_ == State::Play) return clock_ - seenPlayAt_ >= cut;
+        return next_ == w.state && clock_ - nextAt_ >= cut;
     }
 
     // Does this change show that a sign is not to be trusted? A scene only the chase camera's word made, over within
@@ -283,25 +296,23 @@ private:
         note_ = "the chase camera's word flaps: it has no vote for the rest of this sortie";
     }
 
-    bool Believed(int i, Tri sign, bool chaseSays, uint64_t dt, const char* text) {
+    bool Believed(int i, Tri sign, bool inPlay, bool chaseSays, uint64_t dt, const char* text) {
         Doubt& d = doubt_[i];
         if (sign != Tri::Yes) {
-            d.against = 0;
-            d.over = false;
+            d = {0, 0, false, d.strikes};
             return false;
         }
-        if (d.strikes >= 3) return false;
-        if (d.over) return false;
+        if (d.over && d.overFor < Times::kStuckMs && (d.overFor += dt) >= Times::kStuckMs) ++d.strikes;
+        if (inPlay || d.over || d.strikes >= 3) return false;
         d.against = chaseSays ? d.against + dt : 0;
         if (d.against < t.doubtMs) return true;
         d.over = true;
-        ++d.strikes;
         note_ = text;
         return false;
     }
 
     struct Doubt {
-        uint64_t against = 0;
+        uint64_t against = 0, overFor = 0;
         bool over = false;
         int strikes = 0;
     };

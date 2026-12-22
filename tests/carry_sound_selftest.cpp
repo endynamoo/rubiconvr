@@ -158,14 +158,17 @@ void TestPlace() {
     head.q = {0, std::sin(kPi / 4), 0, std::cos(kPi / 4)};
     const Vec3 in = sound::IntoHead(head, {0.1f, 1.6f, -0.4f});
     Check(in.x > 0.59f && std::fabs(in.z) < 0.01f, "place: the head turns left, what was ahead is right");
-    sound::Hips hips;
+    sound::Shoulders shoulders;
     sound::Pose level;
     level.p = {0, 1.6f, 0};
-    hips.Step(level, 0.01f);
-    Check(hips.At(0).x < -0.15f && hips.At(1).x > 0.15f && hips.At(0).y < 1.0f, "place: the hips, left and right, under the head");
+    shoulders.Step(level, 0.01f);
+    const Vec3 l = shoulders.At(0), r = shoulders.At(1);
+    Check(l.x < -0.15f && r.x > 0.15f && l.z > 0.2f && r.z > 0.2f && l.y > 1.2f && l.y < 1.6f, "place: behind the shoulders, left and right, a little under the eyes");
+    Check(sound::HearAt(sound::IntoHead(level, l)).gain[0] < 1.3f && sound::HearAt(sound::IntoHead(level, l)).gain[0] > 1.5f * sound::HearAt(sound::IntoHead(level, l)).gain[1],
+          "... in that side's ear, and not much louder than in the hand");
     level.q = {0, std::sin(0.25f), 0, std::cos(0.25f)};
-    for (int i = 0; i < 20; ++i) hips.Step(level, 0.01f);
-    Check(hips.At(0).x < -0.15f && std::fabs(hips.At(0).z) < 0.1f, "place: a glance does not turn them");
+    for (int i = 0; i < 20; ++i) shoulders.Step(level, 0.01f);
+    Check(rv::stereo::Length(rv::stereo::Sub(shoulders.At(0), l)) < 0.05f, "place: a glance does not turn them");
     const sound::Beam b = sound::HearBeam({-0.3f, -0.3f, -0.4f}, {-0.3f, 0.5f, -0.9f});
     Check(b.metres > 0.4f && b.metres < 0.9f && b.at.x < 0, "place: a beam is heard where it is nearest");
     Check(sound::Bend(4) > 1.05f && sound::Bend(-4) < 0.95f && sound::Bend(1000) <= 1.1251f, "place: nearer bends up, away down, an eighth at most");
@@ -213,7 +216,7 @@ Sounds& Made() {
 
 // ---- The scene: the player's thread as Player.cpp runs it, 10 ms a turn -------------------------------------------------------
 
-// An event of this weapon's own arm at its own hip.
+// An event of this weapon's own arm behind its own shoulder.
 template <class C>
 void By(C* c, carry::Event e, uint8_t weapon) {
     c->event = e;
@@ -239,7 +242,7 @@ struct Scene {
     bool playing = true, killed = false;
     blade::ride::Now ride;
     sound::Where where;
-    sound::Hips hips;
+    sound::Shoulders shoulders;
     sound::Hands hands;
     sound::Limiter limiter;
     uint64_t now = 100000;
@@ -266,9 +269,9 @@ struct Scene {
         t.dt = 0.01f;
         t.playing = playing;
         t.output = true;
-        hips.Step(where.headPose, t.dt);
+        shoulders.Step(where.headPose, t.dt);
         t.where = &where;
-        t.hips = &hips;
+        t.shoulders = &shoulders;
         t.hands = &hands;
         busy = holsters.Step(t, haveCarry ? &c : nullptr, holsterWords);
         busy += sword.Step(t, haveBlade ? &b : nullptr, refused, swordWords, ride, killed);
@@ -603,7 +606,7 @@ void TestCarry() {
     // As the hands publish it: the place changes, the weapon flies 0.2 s, the event as it arrives.
     c.weapon[0] = {Place::Holster, 0, 0.0f};
     carry::Heard h = step();
-    Check(h.count == 1 && h.Count(Cue::Pull) == 1 && !h.felt, "holsters: on its way to the hip, the magnet is heard");
+    Check(h.count == 1 && h.Count(Cue::Pull) == 1 && !h.felt, "holsters: on its way to the back, the magnet is heard");
     int more = 0;
     for (int i = 1; i < 20; ++i) {
         c.weapon[0].way = 0.05f * static_cast<float>(i);
@@ -622,7 +625,7 @@ void TestCarry() {
     c.weapon[0].way = 1;
     tell(Event::Drawn, 0);
     h = step();
-    Check(more == 0 && h.count == 1 && h.Count(Cue::Arrive) == 1 && !h.one[0].hip && h.felt, "holsters: it locks into the hand");
+    Check(more == 0 && h.count == 1 && h.Count(Cue::Arrive) == 1 && !h.one[0].holster && h.felt, "holsters: it locks into the hand");
     // Without a way at all.
     c.weapon[1] = {Place::Holster, 1, 1.0f};
     tell(Event::Stowed, 1);
@@ -647,7 +650,7 @@ void TestCarry() {
     c.weapon[0] = {Place::Hand, 0, 0.5f};
     h = step();
     Check(h.endPull && h.Count(Cue::Release) == 1 && h.Count(Cue::Seat) == 0, "holsters: turned back, the magnet stops, no clunk");
-    // A hand at the edge of a hip's reach.
+    // A hand at the edge of a holster's reach.
     int near = 0;
     for (int i = 0; i < 100; ++i) {
         if (i % 5 == 0) tell(Event::Near, 1);
@@ -1019,8 +1022,8 @@ void Preview(const std::string& folder) {
         each("blade_", blade::synth::Name(cue), blade::synth::Name(cue), bladeWhat[c], takes);
     }
     rows += "<h2>The holsters' sounds, one by one (three takes each)</h2>\n";
-    const char* carryWhat[] = {"A hand comes near: a soft servo tick.", "The magnet takes the weapon to the hip (cut short when it arrives).",
-                               "It is in: clamp, clunk, the hip rings, the servo locks it.", "Drawn: the clamps let go, steel slides, a servo rises.",
+    const char* carryWhat[] = {"A hand comes near: a soft servo tick.", "The magnet takes the weapon to the back (cut short when it arrives).",
+                               "It is in: clamp, clunk, the frame rings, the servo locks it.", "Drawn: the clamps let go, steel slides, a servo rises.",
                                "The weapon locks into the hand.", "Refused: a dull double knock."};
     for (int c = 0; c < carry::synth::kCues; ++c) {
         const auto cue = static_cast<carry::synth::Cue>(c);

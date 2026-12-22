@@ -1072,6 +1072,31 @@ void TraceEye(camtrace::Record* r, const StereoPass& sp) {
 }
 // --- end Cam trace ---
 
+// After a pass's writes: what the game itself wrote into each camera, and ours in slot 3 (director/CameraWord.h). Slot 1 alone
+// says nothing while the head camera is ours: the game copies it from slot 3, a moment after our write.
+void TellDirector(const Resolved& r, const int64_t (&gameSeen)[kCameraCount]) {
+    static_assert(kCameraCount == 4);
+    const CamState& chase = g_cams[director::kChaseSlot];
+    const bool ours = r.ok[director::kChaseSlot] && chase.haveWritten;
+    if (!gameSeen[1] && !gameSeen[2] && !gameSeen[3]) {
+        director::NoteOurs(ours);
+        return;
+    }
+    director::Cameras c;
+    for (size_t i = 0; i < kCameraCount; ++i) {
+        c.slot[i].have = r.ok[i] && g_cams[i].haveBase;
+        c.slot[i].seen = gameSeen[i] != 0;
+        c.slot[i].game = g_cams[i].base;
+    }
+    c.ours = ours;
+    c.written = chase.written;
+    // The lens the same way: a copy of ours is not the game's.
+    float fov = g_acGameFov;
+    for (const CamState& st : g_cams)
+        if (st.fovWrittenOk && fov == st.fovWritten.v[0]) fov = chase.fovBaseOk ? chase.fovBase.v[0] : fov;
+    director::NoteCameras(c, fov);
+}
+
 // One pass over the cameras: notice the game's writes and, when `src` is a write point of the timing,
 // write ours. Under g_camLock. Stereo writes a camera only in the pass that saw the game's own write (right
 // after it, for the eye of that frame), never between: a frame's camera never changes after it was set.
@@ -1108,8 +1133,6 @@ void ApplyLocked(Source src) {
     int64_t gameSeen[kCameraCount] = {}, ourDone[kCameraCount] = {};
     UpdateAcEyes(s);        // AC eyes: the newest published anchor (a copy, no game memory)
     TakeDirector(s);        // The director's gate, when it decides
-    bool gameWrote = false;  // The director: what the game wrote into the camera the gate looks at
-    CamMatrix gameWrites;
     WatchPlace(s);          // The camera's path, `path csv` only
     for (size_t c = 0; c < kCameraCount; ++c) {
         CamState& st = g_cams[c];
@@ -1143,8 +1166,6 @@ void ApplyLocked(Source src) {
             if (!acGated && s.head && s.headCfg.anchorAc && (c == 1 || !r.ok[1])) {
                 DecideAcGate(s, st);
                 acGated = true;
-                gameWrote = true;
-                gameWrites = st.base;
             }
         }
         // --- AC eyes: not in play: the game's camera stays the game's (its near plane and lens too) ---
@@ -1292,7 +1313,7 @@ void ApplyLocked(Source src) {
             else ++g_eyeFrames[sp.eye == stereo::aer::kRight ? 1 : 0];
         }
     }
-    if (gameWrote && director::Listening()) director::NoteCamera(gameWrites, g_acGameFov);  // after the writes: a few reads
+    if (director::Listening() && s.head && s.headCfg.anchorAc) TellDirector(r, gameSeen);  // after the writes: a few reads
     if (anyGame) {
         PublishEye();  // --- VRIK: before its Kick ---
         // --- AC eyes: read the next frame's anchor. No wait (runs 47-48: waiting up to 1 ms for a fresh read
