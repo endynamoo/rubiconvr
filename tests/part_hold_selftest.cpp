@@ -536,6 +536,30 @@ void TestLetGo() {
     }
 }
 
+// The watch measures how the gun stands in the hand some seconds after it found it: the same bones, another rig.
+void TestLateFrame() {
+    Game g;
+    g.Rest();
+    const Xf hand = body::FromQs(At(0.3f, -0.2f, 0.1f, vrik::AxisAngle({0.3f, 1, 0}, 1.1f)));
+    watch::Rig better = g.rig;
+    better.toWeapon = hand;
+    better.measured = true;
+    g.in.rig = &better;
+    ++g.in.target.generation;
+    g.plan.part[0].shut = body::Compose(g.plan.part[0].shut, hand);
+    g.plan.part[0].open = body::Compose(g.plan.part[0].open, hand);
+    g.plan.magazineIn = body::Compose(g.plan.magazineIn, hand);
+    g.Step();
+    Check(g.arm.Knows(&better) && !g.arm.Knows(&g.rig) && g.arm.RestSeen(), "late frame: taken with the same bones, and how it rests is not forgotten");
+    g.in.want = Hold(1, true);
+    for (int i = 0; i < 200; ++i) g.Step();
+    Check(g.Shows(Cover, CoverOpen()) && Near(g.Bone(kModelAt, Magazine).t, TheGun().home[Magazine].t), "late frame: a plan in the hand's frame stands where it should");
+    watch::Rig third = g.rig;  // not while something is held
+    g.in.rig = &third;
+    g.Step();
+    Check(g.arm.Knows(&better) && g.Shows(Cover, CoverOpen()), "late frame: never changed in the middle of a hold");
+}
+
 // A gun whose local array is nobody's: only the model array is written, and the parts still ride with their parent.
 void TestModelOnly() {
     Game g;
@@ -637,6 +661,7 @@ int main() {
     TestMadeFromOurs();
     TestTorn();
     TestLetGo();
+    TestLateFrame();
     TestModelOnly();
     TestTrial();
     std::printf("%s: %d failure(s)\n", bridgetest::g_failures ? "FAILED" : "PASSED", bridgetest::g_failures);

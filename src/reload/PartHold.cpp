@@ -138,7 +138,8 @@ void WatchReload(ArmState& s, bool empty) {
     // To the end of the gun's own movement, and never while the parts are ours.
     const bool moves = runs || (t.reloads && GetTickCount64() < s.reloadAt + 500);
     if (moves && !t.reloads) t.watching.Reset();
-    if (moves && s.parts.RestSeen() && !s.parts.Live() && !s.parts.Holds())
+    // Which way is up is known once the gun's place in the hand is measured.
+    if (moves && s.gun.rig->measured && s.parts.Knows(s.gun.rig) && s.parts.RestSeen() && !s.parts.Live() && !s.parts.Holds())
         t.watching.See(s.parts.TheGun(), s.parts.Now().model, InModel(s.parts.TheGun(), {0, 1, 0}), InModel(s.parts.TheGun(), {1, 0, 0}));
     if (t.reloads && !moves && t.bone < 0) {
         if (t.watching.bone >= 0) {
@@ -153,7 +154,9 @@ void WatchReload(ArmState& s, bool empty) {
                 t.fell < 0 ? "none" : BoneName(s.gun, t.fell));
         } else {
             Log("parts: test: no bone of this gun was seen to go up in that reload%s: write `parts test bone N UP`",
-                s.parts.RestSeen() ? "" : " (how it stands at rest was not seen: leave it loaded and still for three seconds first)");
+                !s.gun.rig->measured ? " (its place in the hand is not measured yet: once more in a few seconds)"
+                : s.parts.RestSeen() ? ""
+                                     : " (how it stands at rest was not seen: leave it loaded and still for three seconds first)");
         }
     }
     t.reloads = moves;
@@ -162,7 +165,7 @@ void WatchReload(ArmState& s, bool empty) {
 // What the trial holds now; false: nothing.
 bool TrialWant(ArmState& s, double now, bool play, Want* want) {
     TrialState& t = g_trial;
-    if (!g_cfg.test || !play || !s.gun.ok) {
+    if (!g_cfg.test || !play || !s.gun.ok || !s.gun.rig) {
         t.trial.Reset();
         return false;
     }
@@ -177,7 +180,7 @@ bool TrialWant(ArmState& s, double now, bool play, Want* want) {
     const int bones = static_cast<int>(gun.home.size()), bone = told ? g_cfg.testBone : t.bone;
     int hide = told ? g_cfg.testHide : t.fell;
     const bool can = bone < bones && hide < bones && (bone >= 0 || hide >= 0);
-    const bool start = can && (g_cfg.testNow || t.due || (empty && !t.wasEmpty));
+    const bool start = can && s.parts.Knows(s.gun.rig) && (g_cfg.testNow || t.due || (empty && !t.wasEmpty));
     t.wasEmpty = empty;
     const bool ran = t.trial.Runs();
     const float share = t.trial.Step(now, start);
@@ -206,7 +209,8 @@ bool TrialWant(ArmState& s, double now, bool play, Want* want) {
                           Trial::kDown);
         if (plan.magazineBone >= 0)
             std::snprintf(away, sizeof(away), "bone %d '%s' is OUT OF SIGHT for %.0f s", hide, BoneName(s.gun, hide), Trial::kUp);
-        Log("parts: test: LOOK AT THE RIGHT GUN (%s): %s%s%s", ModelName(s.gun), up, *up && *away ? "; " : "", away);
+        Log("parts: test: LOOK AT THE RIGHT GUN (%s): %s%s%s%s", ModelName(s.gun), up, *up && *away ? "; " : "", away,
+            s.gun.rig->measured ? "" : " (how it stands in the hand is not measured yet: 'up' may be another way)");
     } else if (ran && !t.trial.Runs()) {
         Log("parts: test: over; the gun is the game's again");
     }

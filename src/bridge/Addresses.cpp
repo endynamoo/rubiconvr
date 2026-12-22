@@ -77,6 +77,15 @@ const AddressDef kDefs[kAddrCount] = {
      {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 8D 79 48 BD 04", kRip7, 0x16EDE31}, "CUTSCENES.md 3.2"},
     {Addr::CSMovieInsVtable, "CSMovieIns vtable", AddrKind::Vtable, rva1900::kCSMovieInsVtable,
      {"48 8D 05 ?? ?? ?? ?? 48 89 07 33 ED 48 89 AF A8", kRip7, 0x16F1542}, "CUTSCENES.md 3.2 (its constructor)"},
+    {Addr::AsmModelVtable, "CSChrAsmModelIns vtable", AddrKind::Vtable, rva1900::kAsmModelVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 45 33 E4 4C 89 A1", kRip7, 0x10DD43F}, "RELOAD-PARTS.md, the watch (its destructor)"},
+    {Addr::PartModelVtable, "CSPartsModelIns vtable", AddrKind::Vtable, rva1900::kPartModelVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 07 E9 ?? ?? ?? ?? 40 53 48 83 EC 20 51", kRip7, 0xA00754}, "RELOAD-PARTS.md, the watch"},
+    {Addr::PoserVtable, "animation poser vtable", AddrKind::Vtable, rva1900::kPoserVtable,
+     {"48 8D 05 ?? ?? ?? ?? 49 89 07 45 33 C0 49 8B D7 49 8D 4F 78 E8 ?? ?? ?? ?? 90 45 33 C0 49 8B D7 49 8D 8F 98 00 00 00 E8 "
+      "?? ?? ?? ?? 90 49 89 B7 B8 00 00 00 49 8D", kRip7, 0x12E4EF8}, "RELOAD-PARTS.md, the watch (its constructor)"},
+    {Addr::AnimPoseVtable, "animated pose vtable", AddrKind::Vtable, rva1900::kAnimPoseVtable,
+     {"48 8D 05 ?? ?? ?? ?? 49 89 06 49 8D 7E 78", kRip7, 0x12F6B0C}, "RELOAD-PARTS.md, the watch (its constructor)"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.

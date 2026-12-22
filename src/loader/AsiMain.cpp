@@ -201,7 +201,8 @@ DWORD WINAPI MainThread(LPVOID) {
     // a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
     rv::weaponammo::Start(&rv::reload::view::WellOf, &rv::reload::view::OnEvent);
     // A weapon's own moving parts (docs/RELOAD-PARTS.md), the same file's `parts` words: the watch finds each arm weapon's
-    // pose (reload/PartWatch.h), the hold keeps the parts in it where the player has them (reload/PartHold.h).
+    // pose (reload/PartWatch.h; `parts trace` writes every reload down), the hold keeps the parts in it where the player has
+    // them (reload/PartHold.h).
     {
         rv::reload::watch::Others others;
         others.writing = &rv::reload::parthold::Writing;

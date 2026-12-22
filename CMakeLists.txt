@@ -415,6 +415,10 @@ rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
 # (AmmoProbe.h), the slots (bridge/AmmoObjects.h).
 target_sources(rubiconvr PRIVATE src/reload/WeaponAmmo.cpp)
 rv_selftest(weapon_ammo_selftest SOURCES src/bridge/Addresses.cpp)
+# The arm weapons' own bones through every reload (docs/RELOAD-PARTS.md "The watch"), read only, and `parts trace`. Pure
+# parts: the way to them (reload/PartFind.h), one reload out of the stream and the trace's lines (PartTrack.h).
+target_sources(rubiconvr PRIVATE src/reload/PartWatch.cpp)
+rv_selftest(part_watch_selftest SOURCES src/bridge/Addresses.cpp)
 # --- The blade's energy (docs/BLADE.md "The energy"): what the energy blade takes from the AC's own energy, one payment a
 # game frame (blade/EnergyDrain.h, bridge/EnergyObjects.h), and the read-only probe behind rubiconvr_energy_probe.txt
 # (blade/EnergyProbe.h). The self-test plays the game's own energy rules.

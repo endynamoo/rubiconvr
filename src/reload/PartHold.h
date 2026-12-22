@@ -609,9 +609,15 @@ public:
             // Another weapon, or another AC: the old one's bones are its own again, if it is still the player's.
             if (keep_.Live() && in.player && in.player == target_.player) Release(m);
             Take(in);
+        } else if (in.rig && in.rig != rig_ && !holds_) {
+            // The same bones known better: how the gun stands in the hand is measured some seconds after it was found.
+            if (in.rig->parents != gun_.parents) Take(in);
+            rig_ = in.rig;
+            gun_.toWeapon = in.rig->toWeapon;
         }
         target_.player = in.target.player;
         target_.generation = in.target.generation;
+        target_.seen = in.target.seen;
         if (!target_.pose || !in.rig || gun_.parents.size() != static_cast<size_t>(target_.bones)) return No("the weapon's pose is not found");
         if (!in.may || !in.player || in.player != target_.player) {
             if (keep_.Live() && in.player && in.player == target_.player) Release(m);
@@ -656,6 +662,7 @@ public:
     const Answer& Held() const { return answer_; }
     const Pose& Game() const { return game_; }        // the game's own, as the answer was made from it
     const Gun& TheGun() const { return gun_; }
+    bool Knows(const watch::Rig* rig) const { return rig && rig == rig_; }  // TheGun is made of this one
     bool RestSeen() const { return restSeen_; }       // home is the gun as it stood in play, not only its skeleton's rest
     bool Both() const { return both_; }               // both arrays are written
     bool Live() const { return keep_.Live(); }        // something of ours is in the game's arrays
@@ -683,7 +690,9 @@ private:
         both_ = holds_ = restSeen_ = false;
         still_.clear();
         target_ = in.target;
+        rig_ = nullptr;
         if (!in.rig || !target_.pose) return;
+        rig_ = in.rig;
         gun_.parents = in.rig->parents;
         gun_.toWeapon = in.rig->toWeapon;
         gun_.home = ToQs(in.rig->rest);
@@ -739,6 +748,7 @@ private:
     }
 
     Target target_;
+    const watch::Rig* rig_ = nullptr;
     Gun gun_;
     Keeper keep_;
     Grip grip_;
