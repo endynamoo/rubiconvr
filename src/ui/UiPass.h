@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "probe/PassSummary.h"
+#include "ui/ReticleSplit.h"
 
 namespace rv::ui {
 
@@ -55,14 +56,33 @@ struct Config {
     float scale = 0.0f;      // `scale <x>`, 0.5 to 2: the whole HUD's size, curved or flat
     bool tiltSet = false;    // `tilt <deg>`, -30 to 30 (down is positive): asked
     float tiltDeg = 0.0f;
+    ReticleConfig reticle;   // `reticle head|panel` and `reticle_...` (ui/ReticleSplit.h, docs/VR-UI.md 3c)
     bool dump = false;       // `dump`: each save of the file with this word writes the HUD and the back buffer to PNG
 };
 
 // The file's words, any case, any order: `watch` (find and log the UI passes, change nothing: the default for
 // an empty file), `on` (split: the HUD on its own quad), `off`; `coverage` / `transmittance`; `size <deg>`,
 // `distance <m>` (the flat quad); `curve on|off` (or `flat`), `radius <m>`, `angle <deg>`, `scale <x>`,
-// `tilt <deg>` (the curved HUD, ui/HudCurve.h); `dump` (docs/VR-UI.md 4). Unknown words and values out of range are
-// ignored. The `on` / `off` after `curve` belong to it (they never switch the split).
+// `tilt <deg>` (the curved HUD, ui/HudCurve.h); `reticle head|panel`, `reticle_scale <x>`, `reticle_distance <m>`,
+// `reticle_region <l> <t> <r> <b>`, `reticle_messages <l> <t> <r> <b>` or `off` (fractions of the image), `reticle_follow
+// on|off` (the reticle's own layer, ui/ReticleSplit.h); `dump` (docs/VR-UI.md 4). Unknown words and values out of range are
+// ignored. The `on` / `off` after `curve` and the `reticle` words belong to them (they never switch the split).
+namespace detail {
+// Four fractions, left top right bottom, from words[at]. False (and `out` as it was): not a rectangle.
+inline bool ParseRect(const std::vector<std::string>& words, size_t at, Rect* out) {
+    float v[4];
+    for (size_t k = 0; k < 4; ++k) {
+        if (at + k >= words.size()) return false;
+        char* end = nullptr;
+        v[k] = std::strtof(words[at + k].c_str(), &end);
+        if (end == words[at + k].c_str() || *end || !(v[k] >= 0.0f && v[k] <= 1.0f)) return false;
+    }
+    if (v[0] >= v[2] || v[1] >= v[3]) return false;
+    *out = {v[0], v[1], v[2], v[3]};
+    return true;
+}
+}  // namespace detail
+
 inline Config ParseConfig(const std::string& text, bool fileThere) {
     Config c;
     if (!fileThere) return c;
@@ -122,6 +142,31 @@ inline Config ParseConfig(const std::string& text, bool fileThere) {
                 c.tiltDeg = v;
                 c.tiltSet = true;
             }
+            ++i;
+        } else if (x == "reticle" && next) {
+            if (std::strcmp(next, "head") == 0 || std::strcmp(next, "panel") == 0) {
+                c.reticle.head = std::strcmp(next, "head") == 0;
+                ++i;
+            }
+        } else if (x == "reticle_scale" && next) {
+            const float v = static_cast<float>(std::atof(next));
+            if (v >= 0.2f && v <= 2.0f) c.reticle.scale = v;
+            ++i;
+        } else if (x == "reticle_distance" && next) {
+            const float v = static_cast<float>(std::atof(next));
+            if (v >= 1.0f && v <= 1000.0f) c.reticle.distanceM = v;
+            ++i;
+        } else if (x == "reticle_region") {
+            if (detail::ParseRect(words, i + 1, &c.reticle.region)) i += 4;
+        } else if (x == "reticle_messages") {
+            if (next && std::strcmp(next, "off") == 0) {
+                c.reticle.messages = Rect{};
+                ++i;
+            } else if (detail::ParseRect(words, i + 1, &c.reticle.messages)) {
+                i += 4;
+            }
+        } else if (x == "reticle_follow" && next && (std::strcmp(next, "on") == 0 || std::strcmp(next, "off") == 0)) {
+            c.reticle.follow = std::strcmp(next, "on") == 0;
             ++i;
         }
     }

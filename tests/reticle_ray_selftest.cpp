@@ -138,6 +138,37 @@ void PanelTests() {
     Check(!PanelRay(m.eyes, {at.x, at.y, at.z - 1.4f}, h, 0.5f, 0.5f, &r), "panel: the head in it, no ray");
 }
 
+// The reticle on the head's own layer (ui/ReticleSplit.h).
+void HeadTests() {
+    ui::HudPlace h = Cylinder({0.2f, 1.7f, -0.1f}, 0, 0);
+    h.headLocked = 1;
+    h.reticle = {ui::TangentsOf(-std::atan(1.597f), std::atan(1.597f), std::atan(0.898f), -std::atan(0.898f)), 1.0f};
+    const auto look = [&](const stereo::Quat& q) { h.head = {q.x, q.y, q.z, q.w}; };
+    // The headset shows the frame with the head where the picture was drawn from: the layer lies on the picture.
+    bool same = true;
+    for (float yaw : {0.0f, -10.0f, 40.0f, 130.0f})
+        for (float pitch : {-35.0f, 0.0f, 25.0f})
+            for (float u : {0.1f, kReticleU, 0.8f}) {
+                const Player p = Stand({0.2f, 1.7f, -0.1f}, yaw, pitch, 30);
+                look(p.head.q);
+                SightRay a, b;
+                same &= PictureRay(p.eyes, u, kReticleV, &a) && PanelRay(p.eyes, p.head.p, h, u, kReticleV, &b) && AngleDeg(a.dir, b.dir) < 0.05f && Near(Len(a.origin - b.origin), 0);
+            }
+    Check(same, "head: the head as drawn: the picture's own ray, across the image");
+    // The head has turned on since the picture: the reticle, and the shot, are where the head points now.
+    const Player drawn = Stand({0, 1.6f, 0}, 0, 0, 30), now = Stand({0, 1.6f, 0}, -6, 0, 30);
+    look(now.head.q);
+    SightRay r, fresh;
+    Check(PanelRay(drawn.eyes, now.head.p, h, kReticleU, kReticleV, &r) && PictureRay(now.eyes, kReticleU, kReticleV, &fresh) &&
+              AngleDeg(r.dir, fresh.dir) < 0.05f && Near(YawDeg(r.dir), 36, 0.05f),
+          "head: the head turned 6 deg since the picture was drawn: the ray is with the head, not with the picture");
+    h.reticle.scale = 0.5f;
+    SightRay small;
+    Check(PanelRay(drawn.eyes, now.head.p, h, kReticleU, kReticleV, &small) && AngleDeg(r.dir, small.dir) < 0.01f, "head: reticle_scale does not move the aim");
+    h.shown = 0;
+    Check(!PanelRay(drawn.eyes, now.head.p, h, kReticleU, kReticleV, &r), "head: not shown, no ray");
+}
+
 // How far a shot from `muzzle` to `point` passes the line of sight, `at` metres along it.
 float Miss(const SightRay& r, V3 muzzle, V3 point, float at) {
     const V3 d = point - muzzle;
@@ -183,6 +214,7 @@ void AimTests() {
 int main() {
     PictureTests();
     PanelTests();
+    HeadTests();
     AimTests();
     std::printf("%s: %d failure(s)\n", g_failures ? "FAILED" : "passed", g_failures);
     return g_failures ? 1 : 0;

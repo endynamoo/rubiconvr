@@ -14,7 +14,8 @@ It is part of the game's HUD, at one fixed place of the image: its middle at **0
 same place, and both images are drawn with parallel axes, so it is seen far away, **along one direction fixed to the head:
 straight ahead and 2.2 deg up** (with the 83.9 deg tall lens of runs 51 to 60).
 
-With the HUD on its own layer (`rubiconvr_vr_ui.txt` `on`) the reticle is a mark on that panel, 1.4 m away and about 7 deg
+With the HUD on its own layer (`rubiconvr_vr_ui.txt` `on`) the reticle is on a second one, locked to the head
+(`docs/VR-UI.md` 3c): 2.2 deg above where the head points, always. With `reticle panel` it is a mark on the HUD's panel, 1.4 m away and about 7 deg
 below the eyes' height. The panel follows late (from 30 deg), so there it can be up to 30 deg beside where the head points.
 
 ## 2. Where a shoulder weapon shoots [static]
@@ -73,8 +74,9 @@ matrix turns out not to work for slots 2 and 3.
 `shoulder reticle`, for each shoulder by itself:
 
 1. **The line of sight** (`src/aim/ReticleRay.h`): from the middle between the eyes through the reticle, in the game's world. The
-   camera that drew the image on the screen now gives it (the write log's tag). With the HUD on its layer, it goes through
-   the reticle's place on that panel (`src/ui/HudPlace.h`, published by `xr/XrUi.cpp`).
+   camera that drew the image on the screen now gives it (the write log's tag). With the reticle locked to the
+   head, it goes along the head as the headset shows it now (not as the picture was drawn), turned by the reticle's place in the
+   image; with `reticle panel`, through its place on that panel (`src/ui/HudPlace.h`, published by `xr/XrUi.cpp`).
 2. **The point**: 150 m along it. Nobody measures yet what the line hits. The weapon sits beside the eyes, so its shot crosses
    the line there; at any other distance D it passes beside it by (its offset) x |1 - D/150|: never more than the offset
    itself up to 300 m. A measured distance only has to be handed to `AimAtReticle`.
@@ -131,7 +133,7 @@ they aim (section 2).
   muzzle becomes known turns to the reticle half way.
 - The muzzle is learned with the torso as it stood. If the AC twists at the waist, the shot starts that much aside.
 - With our matrix the game does not check that the muzzle is behind a wall.
-- With the HUD on its panel, the shots follow the reticle on the panel. Which camera the game locks with, the head's or its own, is
+- With `reticle panel`, the shots follow the reticle on the panel. Which camera the game locks with, the head's or its own, is
   not known; run56's one lock fits both. If it is the head's, the panel's reticle is not where it locks.
 - An arm weapon carried in a shoulder bay: not known which slot it fires from.
 

@@ -168,6 +168,9 @@ int main() {
         Check(ParseConfig("on", true).alpha == AlphaMode::Transmittance, "the alpha is transmittance by default");
         Check(!ParseConfig("on", true).dump && ParseConfig("on tilt 0 Dump", true).dump && ParseConfig("dump", true).mode == Mode::Watch,
               "dump: asked for by its word, beside any other; it changes no mode");
+        const Config reticle = ParseConfig("on reticle_follow off reticle_messages off reticle panel", true);
+        Check(reticle.mode == Mode::On && !reticle.reticle.head && !reticle.reticle.follow, "the reticle's words and their off change no mode");
+        Check(ParseConfig("off reticle_follow on reticle head", true).mode == Mode::Off, "nor their on");
     }
 
     // ---- Who calls the split (docs/VR-UI.md 5) ----

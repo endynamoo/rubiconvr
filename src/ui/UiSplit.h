@@ -25,9 +25,16 @@
 #include <cstdint>
 #include <string>
 
+#include "ui/ReticleSplit.h"
 #include "ui/UiPass.h"
 
 namespace rv::uisplit {
+
+// The camera the mod wrote for an image: its place (rows right, up, forward, position) and what the image covers.
+struct Camera {
+    const float* world = nullptr;
+    ui::Tangents view;
+};
 
 // From the loader's thread: reads the switch (logged). The hooks are ui/UiHooks.cpp's.
 void Configure(const std::wstring& exeDir);
@@ -63,8 +70,8 @@ void OnDraw(const void* list);
 // ---- From the Present hook (render/PresentHook.cpp), before the game's Present ----
 // The frame's end for the evidence; the output's size; while splitting, copies our texture into a free slot on
 // `queue` (the present queue, where the UI lists ran) and looks at the back buffer (the safety net). Never waits.
-// `cameraWorld`: the camera the mod wrote for this image (rows right, up, forward, position), nullptr: none.
-void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const float* cameraWorld);
+// `camera`: the one the mod wrote for this image, nullptr: none.
+void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const Camera* camera);
 // ResizeBuffers: waits (at most `ms`) for our copies on the game's queue; the UI target is learned again.
 bool Drain(unsigned ms);
 
@@ -75,6 +82,10 @@ struct Image {
     uint32_t width = 0, height = 0;
     int64_t format = 0;  // DXGI_FORMAT of the UI target's view
     uint64_t sequence = 0;
+    // For the reticle's own layer (ui/ReticleSplit.h).
+    bool scene = false;      // the game drew its scene for this image (a menu over the game stops it)
+    ui::Tangents view;       // what the picture under it covers; not Known(): no camera of ours
+    ui::LockMark lock;       // where the locked enemy, and the reticle with it, is in it
 };
 bool TakeNewest(uint64_t shown, Image* out);
 void DoneReading(int slot, uint64_t xrFenceValue);
