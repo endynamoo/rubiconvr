@@ -48,6 +48,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
+  data only, never the game's code; every address is checked by its signature at start, and a feature whose
+  address moved after a game update switches off cleanly instead of crashing (#31).
 - 📼 GIFs of the day's verified tests (#30).
 - 📐 **A physical world for the hands:** research and design for hands and forearms that rest on walls,
   rocks, other ACs and the ground instead of going through: the game's own Havok physics world asked from

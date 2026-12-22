@@ -6,6 +6,10 @@
 // from the base constructor). Their other fields (FOV, aspect, near, far) are not known yet: this
 // file lists the floats that could be one of them, for the probe log to narrow down live. Pure (no
 // Windows or game code): ns_camera_selftest.
+//
+// The addresses and the layout now live in the game bridge (bridge/Addresses.h, bridge/Objects.h);
+// the names below stay for camwrite until it moves onto the bridge (docs/GAME-BRIDGE.md, phase 2).
+// The NS probe reads the cameras through the bridge.
 
 #include <cmath>
 #include <cstddef>
@@ -15,19 +19,22 @@
 #include <string>
 #include <vector>
 
+#include "bridge/Addresses.h"
+#include "bridge/Objects.h"
 #include "probe/MatrixScan.h"
 
 namespace rv::nsprobe {
 
-// Our static reading of armoredcore6.exe 1.9.0.0 (image base 0x140000000, no ASLR).
-inline constexpr uint64_t kCameraSlot = 0x144E09E80ull;       // CSCamera* (.data)
-inline constexpr uint64_t kCSCameraVtable = 0x1437D4200ull;   // CSCamera
-inline constexpr uint64_t kPerspVtable = 0x1438D7050ull;      // the perspective camera
-inline constexpr size_t kCSCameraSize = 0x40;
-inline constexpr size_t kPerspSize = 0x130;
-inline constexpr size_t kCameraCount = 4;
-inline constexpr size_t kCameraPtrOffset[kCameraCount] = {0x08, 0x10, 0x18, 0x20};
-inline constexpr size_t kCameraMatrixOffset = 0x10;  // 4x4 floats, to +0x50
+// 1.9.0.0's, from the bridge's registry (image base 0x140000000, no ASLR). New code asks the bridge
+// (bridge::Address), which checks them at start.
+inline constexpr uint64_t kCameraSlot = bridge::kImageBase + bridge::rva1900::kCSCamera;  // CSCamera* (.data)
+inline constexpr uint64_t kCSCameraVtable = bridge::kImageBase + bridge::rva1900::kCSCameraVtable;
+inline constexpr uint64_t kPerspVtable = bridge::kImageBase + bridge::rva1900::kPerspCameraVtable;
+inline constexpr size_t kCSCameraSize = bridge::layout::kCSCameraSize;
+inline constexpr size_t kPerspSize = bridge::layout::kPerspSize;
+inline constexpr size_t kCameraCount = bridge::layout::kCameraCount;
+inline constexpr const size_t (&kCameraPtrOffset)[kCameraCount] = bridge::layout::kCameraPtrOffset;
+inline constexpr size_t kCameraMatrixOffset = bridge::layout::kWorldMatrix;  // 4x4 floats, to +0x50
 
 // What a float could be, as bits.
 enum FloatKind : uint8_t {
