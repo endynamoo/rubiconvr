@@ -13,20 +13,20 @@ namespace {
 struct Said {
     Button button;
     const char* name;
-    const char* play;  // what it does in play; "": not used there
+    const char* play;  // what the game does with it in play (docs/BUTTONS.md); "": nothing we know of
     const char* menu;
 };
 constexpr Said kSaid[] = {
     {Button::A, "A", "Jump, rise", "OK"},
     {Button::B, "B", "Boost on or off", "Back"},
-    {Button::X, "X", "Quick boost: the dodge", "as the menu says"},
-    {Button::Y, "Y", "Access; shift control", "as the menu says"},
-    {Button::LB, "LB", "Left shoulder weapon", "Tab to the left"},
-    {Button::RB, "RB", "Right shoulder weapon", "Tab to the right"},
-    {Button::LT, "LT", "Left arm weapon", "as the menu says"},
-    {Button::RT, "RT", "Right arm weapon", "as the menu says"},
-    {Button::L3, "L3", "Assault boost", "as the menu says"},
-    {Button::R3, "R3", "Target assist", "as the menu says"},
+    {Button::X, "X", "Quick boost: the dodge", ""},
+    {Button::Y, "Y", "Access, shift control", ""},
+    {Button::LB, "LB", "Left shoulder weapon", ""},
+    {Button::RB, "RB", "Right shoulder weapon", ""},
+    {Button::LT, "LT", "Left arm weapon", ""},
+    {Button::RT, "RT", "Right arm weapon", ""},
+    {Button::L3, "L3", "Assault boost", ""},
+    {Button::R3, "R3", "Target assist", ""},
     {Button::LStick, "Left stick", "Move", "Choose"},
     {Button::LUp, "Left stick up", "Move", "Choose"},
     {Button::LDown, "Left stick down", "Move", "Choose"},
@@ -34,22 +34,22 @@ constexpr Said kSaid[] = {
     {Button::LRight, "Left stick right", "Move", "Choose"},
     {Button::LUpDown, "Left stick up, down", "Move", "Choose"},
     {Button::LLeftRight, "Left stick left, right", "Move", "Choose"},
-    {Button::RStick, "Right stick", "Turn, look", "Turn the AC"},
-    {Button::RUp, "Right stick up", "Look", "Scroll"},
-    {Button::RDown, "Right stick down", "Look", "Scroll"},
-    {Button::RLeft, "Right stick left", "Turn", ""},
-    {Button::RRight, "Right stick right", "Turn", ""},
-    {Button::RUpDown, "Right stick up, down", "Look", "Scroll"},
-    {Button::RLeftRight, "Right stick left, right", "Turn", ""},
+    {Button::RStick, "Right stick", "Turn, look", ""},
+    {Button::RUp, "Right stick up", "Turn, look", ""},
+    {Button::RDown, "Right stick down", "Turn, look", ""},
+    {Button::RLeft, "Right stick left", "Turn, look", ""},
+    {Button::RRight, "Right stick right", "Turn, look", ""},
+    {Button::RUpDown, "Right stick up, down", "Turn, look", ""},
+    {Button::RLeftRight, "Right stick left, right", "Turn, look", ""},
     {Button::DPad, "D-pad", "", "Choose"},
     {Button::DUp, "D-pad up", "Repair kit", "Choose"},
     {Button::DDown, "D-pad down", "Scan", "Choose"},
-    {Button::DLeft, "D-pad left", "Drop a weapon (with a trigger or shoulder button)", "Choose"},
-    {Button::DRight, "D-pad right", "", "Choose"},
+    {Button::DLeft, "D-pad left", "Drop a weapon", "Choose"},
+    {Button::DRight, "D-pad right", "Option", "Choose"},
     {Button::DUpDown, "D-pad up, down", "", "Choose"},
     {Button::DLeftRight, "D-pad left, right", "", "Choose"},
     {Button::Menu, "Menu", "Menu", "Menu"},
-    {Button::View, "View", "", "as the menu says"},
+    {Button::View, "View", "", ""},
 };
 constexpr int kSizes[] = {24, 32, 48, 96};
 
