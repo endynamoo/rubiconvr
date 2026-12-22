@@ -184,6 +184,14 @@ int main() {
         book.SawWait(7);
         Check(!book.Holdable(7) && book.Waited() == 1, "once a queue waits on it: never held");
         Check(std::string(ReplaySkipName(ReplaySkip::NoMirror)).find("mirror") != std::string::npos, "skip names");
+        FrameSafety safety;
+        Check(safety.Judge(8.3, false) == ReplaySkip::None, "a normal frame is replayed");
+        Check(safety.Judge(8.3, true) == ReplaySkip::Unsafe, "a frame with a signal the game could see early is not");
+        Check(safety.Judge(120.0, false) == ReplaySkip::Loading, "a slow frame (a load) is not");
+        int skipped = 1;
+        while (safety.Judge(8.3, false) == ReplaySkip::Loading) ++skipped;
+        Check(skipped == kLoadingCooldown, "nor the next frames until the cool-down ends");
+        Check(safety.Judge(8.3, false) == ReplaySkip::None, "then replays again");
     }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

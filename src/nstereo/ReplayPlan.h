@@ -11,7 +11,13 @@
 //   CBVs set on its lists, the places learned earlier), sorted and merged for one pass of reads.
 // - Fences: the game's own signals on CPU-only fences (no queue ever waits on them on the GPU) are held
 //   until the replay is queued, so the game cannot reset the allocators of lists the replay still runs.
-//   A fence some queue waits on is never held (a wait on a held signal could deadlock the queue).
+//   A fence some queue waits on is never held (a wait on a held signal could deadlock the queue); a frame with
+//   such a signal, or a held one released early, is NOT replayed: the game may already have freed what its
+//   lists used (run13: the garage's load freed its upload buffers under the replay; the GPU hung).
+// - Loads: a frame more than kLoadingFrameMs after the last, and the next kLoadingCooldown frames, are not
+//   replayed.
+
+
 
 #include <algorithm>
 #include <cstdint>
@@ -100,6 +106,9 @@ enum class ReplaySkip : int {
     TooMany,       // more lists than we keep for one frame
     Off,           // the word is off
     Busy,          // the previous frame's patch is still running
+    Unsafe,        // a signal the game could see before the replay (a fence a queue waits on, or released early)
+    Loading,       // slow frames (a load): the loading threads' uploads are not replayed
+    DeviceRemoved, // the GPU device was removed: off for the run
     kCount,
 };
 
@@ -111,9 +120,29 @@ inline const char* ReplaySkipName(ReplaySkip s) {
         case ReplaySkip::TooMany: return "too many lists";
         case ReplaySkip::Off: return "off";
         case ReplaySkip::Busy: return "the last patch still running";
+        case ReplaySkip::Unsafe: return "a signal the game could see before the replay";
+        case ReplaySkip::Loading: return "loading (slow frames)";
+        case ReplaySkip::DeviceRemoved: return "the GPU device removed";
         case ReplaySkip::kCount: break;
     }
     return "?";
 }
+
+inline constexpr double kLoadingFrameMs = 40.0;
+inline constexpr int kLoadingCooldown = 120;
+
+// Whether a frame may be replayed, from what happened since the last Present.
+struct FrameSafety {
+    int cooldown = 0;  // frames left after a slow one
+    // `frameMs`: since the last Present; `unsafe`: a signal the game could see early in this frame.
+    ReplaySkip Judge(double frameMs, bool unsafe) {
+        if (frameMs > kLoadingFrameMs) cooldown = kLoadingCooldown;
+        if (cooldown > 0) {
+            --cooldown;
+            return ReplaySkip::Loading;
+        }
+        return unsafe ? ReplaySkip::Unsafe : ReplaySkip::None;
+    }
+};
 
 }  // namespace rv::nstereo

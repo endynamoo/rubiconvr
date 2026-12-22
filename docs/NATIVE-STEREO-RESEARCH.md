@@ -729,3 +729,30 @@ released at each Present and none late.
 - Mirrors are reused only once our fence has passed. At most 4096 mirrors exist.
 - If any method cannot be hooked, mirroring stays off and every frame is logged as "a list without a
   mirror".
+
+### 8i. Run13: the title replays, the garage's load crashed (2026-12-21)
+
+**What ran:** mirror recording, `replay`.
+- In the title: 77 methods hooked, 120 of 120 frames replayed (23 lists each), 120 fps, the picture
+  unchanged (the owner: "title looked good").
+- Entering the garage: presents fell to 51, then 0.7 a second, while the LoadProcess threads submitted.
+  The XR queue's copy stalled for 1.25 s, again and again (a GPU hang). Then an access violation in the
+  game's own code, on `GXWorker:7`: a read at null+0x2c at `armoredcore6.exe+0x28F3210` (the minidump,
+  read with our own parser: no debugger was installed).
+
+**Why:** during the load, 104 signals a second went to fences some queue waits on. We never hold those
+(holding them could deadlock that queue), so the game saw its loading uploads finish before our replay ran.
+It then freed and reused their buffers while the replay still read them: a GPU fault, a hang, and the
+game's own code met a null it does not expect.
+
+**Fix:**
+- A frame is replayed only if every signal the game made during it was held until the replay. A signal on a
+  fence a queue waits on, or a held one released early (a queue's wait, or the 100 ms guard), makes the
+  frame `unsafe`, and it is skipped.
+- A frame more than 40 ms after the last one (a load), and the next 120 frames, are skipped as `loading`.
+- Once a second the worker checks the device. If it was removed, the replay is off for the run, and the
+  log names the reason (hung, removed, reset).
+
+The rules are pure (`FrameSafety` in `nstereo/ReplayPlan.h`, tested). If the garage's steady frames turn
+out to signal waited-on fences every frame, the skip count will say so, and the next step is tracking
+which resources those signals free.

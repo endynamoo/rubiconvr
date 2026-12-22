@@ -102,6 +102,10 @@ std::vector<void*> g_frameLists;  // the frame's MIRRORS (render/ListMirror.h), 
 std::vector<Range> g_frameCbvs;
 bool g_frameNoMirror = false;
 bool g_frameTooMany = false;
+std::atomic<bool> g_frameUnsafe{false};  // a signal the game could see before this frame's replay
+nstereo::FrameSafety g_safety;           // the Present thread's
+int64_t g_lastPresentQpc = 0;
+std::atomic<bool> g_removed{false};      // the device was removed: off for the run
 
 std::mutex g_cbvMutex;
 std::unordered_map<uint64_t, uint32_t> g_allCbvs;  // every CBV seen (the discovery scan)
@@ -525,6 +529,22 @@ void ReadSwitch(bool first) {
     if (!p.errors.empty()) Log("native: %ls: ignored: %s", camwrite::kNativeFile, p.errors.front().c_str());
 }
 
+// Once a second: a removed device (a GPU hang or fault) turns the replay off for the run, said once.
+void CheckDevice() {
+    if (g_removed.load(std::memory_order_acquire) || !g_fence) return;
+    ComPtr<ID3D12Device> device;
+    if (FAILED(g_fence->GetDevice(IID_PPV_ARGS(&device))) || !device) return;
+    const HRESULT why = device->GetDeviceRemovedReason();
+    if (why == S_OK) return;
+    g_removed.store(true, std::memory_order_release);
+    Log("native: the GPU DEVICE WAS REMOVED (0x%08X%s): the replay is OFF for the rest of the run", static_cast<unsigned>(why),
+        why == static_cast<HRESULT>(0x887A0006) ? ", DXGI_ERROR_DEVICE_HUNG"
+        : why == static_cast<HRESULT>(0x887A0005) ? ", DXGI_ERROR_DEVICE_REMOVED (a page fault?)"
+        : why == static_cast<HRESULT>(0x887A0007) ? ", DXGI_ERROR_DEVICE_RESET"
+                                                  : "");
+    LogFlush();
+}
+
 DWORD WINAPI Worker(void*) {
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0;
@@ -549,6 +569,7 @@ DWORD WINAPI Worker(void*) {
             if (!g_held.empty() && Ms(Qpc() - g_heldSince) > kHoldMostMs) {
                 const size_t n = g_held.size();
                 FlushHeldLocked();
+                g_frameUnsafe.store(true, std::memory_order_release);
                 std::lock_guard s(g_statsMutex);
                 g_stats.heldFlushedLate += n;
             }
@@ -565,6 +586,7 @@ DWORD WINAPI Worker(void*) {
         if (now - lastSecond >= 1000) {
             lastSecond = now;
             LogSecond();
+            CheckDevice();
         }
     }
 }
@@ -637,6 +659,7 @@ bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value) {
         return false;
     std::lock_guard lock(g_holdMutex);
     if (!g_book.Holdable(reinterpret_cast<uint64_t>(fence))) {
+        g_frameUnsafe.store(true, std::memory_order_release);  // the game may see it before the replay
         std::lock_guard s(g_statsMutex);
         ++g_stats.notHoldable;
         return false;
@@ -658,6 +681,7 @@ void OnWait(ID3D12CommandQueue*, ID3D12Fence* fence) {
     if (any) {
         const size_t n = g_held.size();
         FlushHeldLocked();
+        g_frameUnsafe.store(true, std::memory_order_release);
         std::lock_guard s(g_statsMutex);
         g_stats.heldFlushedByWait += n;
     }
@@ -724,6 +748,11 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         g_frameNoMirror = g_frameTooMany = false;
         ++g_frameNo;
     }
+    const bool unsafe = g_frameUnsafe.exchange(false, std::memory_order_acq_rel);
+    const int64_t nowQpc = Qpc();
+    const double frameMs = g_lastPresentQpc ? Ms(nowQpc - g_lastPresentQpc) : 0.0;
+    g_lastPresentQpc = nowQpc;
+    const ReplaySkip safety = g_safety.Judge(frameMs, unsafe);
     {
         std::lock_guard lock(g_statsMutex);
         ++g_stats.frames;
@@ -736,6 +765,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     };
     ReplaySkip skip = ReplaySkip::None;
     if (!replay) skip = ReplaySkip::Off;
+    else if (g_removed.load(std::memory_order_acquire)) skip = ReplaySkip::DeviceRemoved;
+    else if (safety != ReplaySkip::None) skip = safety;
     else if (lists.empty()) skip = ReplaySkip::NoLists;
     else if (noMirror) skip = ReplaySkip::NoMirror;
     else if (tooMany) skip = ReplaySkip::TooMany;
