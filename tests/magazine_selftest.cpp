@@ -44,7 +44,7 @@ V3 N(const MagVertex& v) { return {v.n[0], v.n[1], v.n[2]}; }
 
 void Shapes() {
     for (int s = 0; s < kShapes; ++s) {
-        if (static_cast<Shape>(s) == Shape::Halo) continue;  // a flat square
+        if (static_cast<Shape>(s) == Shape::Halo || static_cast<Shape>(s) == Shape::Plate) continue;  // a flat square; a plain box
         const Mesh m = MakeMesh(static_cast<Shape>(s));
         const std::string name = ShapeText(static_cast<Shape>(s));
         Check(!m.v.empty() && m.v.size() % 3 == 0, (name + ": has triangles").c_str());
@@ -492,6 +492,152 @@ void Hips() {
     Check(out.side[0].solid == 0 && out.side[1].solid == 0, "`rack off`: never");
 }
 
+// The rifle 10020100 as run72's log and csv have it: its cover is bone 6, which goes 0.46 m ahead and 0.25 up as it opens. In
+// run71's picture the open cover lies from 0.6 behind the grip to 2.3 ahead of it, 0.9 to 1.17 over it.
+Xf InGun(V3 at) { return rv::body::FromQs({at, Turned({0, 1, 0}, 90), V3{1, 1, 1}}); }
+PartNow Cover(float open, Arm arm = Arm::Right) {
+    const float up = arm == Arm::Left ? -1.0f : 1.0f;
+    PartNow p;
+    p.ok = true;
+    p.step.bone = 6;
+    p.step.kind = PartKind::Press;
+    p.step.shut = InGun({0.052f, 0.549f * up, 0});
+    p.step.open = InGun({0.517f, 0.794f * up, 0});
+    p.step.touch = p.step.open.t;
+    p.step.travel = 0.526f;
+    p.reach = 1.479f;
+    p.bone = InGun(p.step.shut.t + (p.step.open.t - p.step.shut.t) * open);
+    return p;
+}
+
+void Parts() {
+    PictureConfig c;
+    auto spans = [&](const PartNow& p, Arm arm, V3* low, V3* high) {
+        const PartBox box = c.BoxOf(10020100, p.step, p.reach);
+        const Place at = PlateAt(p, arm, box);
+        const V3 s = PlateSize(box) * 0.5f;
+        *low = *high = at.pos;
+        for (int k = 0; k < 8; ++k) {
+            const V3 q = at.pos + at.x * (k & 1 ? s.x : -s.x) + at.y * (k & 2 ? s.y : -s.y) + at.z * (k & 4 ? s.z : -s.z);
+            *low = {std::min(low->x, q.x), std::min(low->y, q.y), std::min(low->z, q.z)};
+            *high = {std::max(high->x, q.x), std::max(high->y, q.y), std::max(high->z, q.z)};
+        }
+        return at;
+    };
+    V3 low, high;
+    Place at = spans(Cover(1), Arm::Right, &low, &high);
+    std::printf("      the rifle's open cover: %.2f to %.2f ahead of the grip, %.2f to %.2f over it, %.2f to %.2f across\n", low.x, high.x, low.y, high.y, low.z, high.z);
+    Check(Right(at) && Near(low.x, -0.6f, 0.06f) && Near(high.x, 2.32f, 0.06f) && Near(low.y, 0.9f, 0.05f) && Near(high.y, 1.17f, 0.05f) && Near(high.z, 0.17f, 0.02f),
+          "round the rifle's open cover, where run71's picture has it");
+    const V3 was = at.pos;
+    at = PlateAt(Cover(0.5f), Arm::Right, kPartBoxes[0].box);
+    Check(Near(at.pos, was + V3{-0.2325f, -0.1225f, 0}), "half pressed: half its way with it");
+    PartNow kicked = Cover(1);
+    kicked.bone.t = kicked.bone.t + V3{-0.27f, 0, 0};
+    Check(Near(PlateAt(kicked, Arm::Right, kPartBoxes[0].box).pos, was + V3{-0.27f, 0, 0}), "... and with the bone wherever the game puts it");
+    at = spans(Cover(1, Arm::Left), Arm::Left, &low, &high);
+    Check(Right(at) && Near(high.y, -0.9f, 0.05f) && Near(low.y, -1.17f, 0.05f), "a left arm's gun, whose up is down: on the same side of it");
+    const PartBox other = c.BoxOf(77, Cover(1).step, 1.479f);
+    Check(Near(other.length, 2.94f, 0.05f) && Near(other.ahead, 0.34f, 0.01f), "another weapon's: twice the reach of its bones, which is the rifle's by measure");
+    PartStep bolt = Cover(1).step;
+    bolt.bone = 5;
+    bolt.shut = InGun({0.22f, 0.56f, -0.02f});
+    bolt.open = InGun({-0.23f, 0.56f, -0.02f});
+    bolt.touch = bolt.open.t;
+    const PartBox slides = c.BoxOf(10020100, bolt, 1.479f);
+    bolt.kind = PartKind::Pull;
+    Check(slides.length < 0.7f && c.BoxOf(10020100, bolt, 1.479f).length < 0.7f, "the rifle's bolt, pressed or pulled: a small plate where the hand meets it, not the cover's");
+    // A lid that swings: the plate turns with it.
+    PartNow lid = Cover(0);
+    lid.step.open = rv::body::FromQs({lid.step.shut.t, rv::vrik::QMul(Turned({0, 0, 1}, 40), Turned({0, 1, 0}, 90)), V3{1, 1, 1}});
+    lid.step.touch = lid.step.open.t + rv::vrik::Rot(Turned({0, 0, 1}, 40), V3{0.6f, 0, 0});
+    lid.bone = lid.step.open;
+    at = PlateAt(lid, Arm::Right, GuessBox(lid.step, 1.0f));
+    Check(Right(at) && Near(at.y, V3{std::cos(0.698f), std::sin(0.698f), 0}, 0.01f), "a lid on its hinge: along it, at its angle");
+    PartNow far = Cover(1);
+    far.bone.t = {30, 0, 0};
+    PartNow none = Cover(1);
+    none.ok = false;
+    Check(!PlateAt(far, Arm::Right, kPartBoxes[0].box).ok && !PlateAt(none, Arm::Right, kPartBoxes[0].box).ok, "a bone that is nowhere near, or not known: nothing");
+
+    // Through the scene: glow, hole, outline, with the gun and the AC of this very frame.
+    Scene s;
+    BodyIn b = BodyAt(300, {10, 0, 0});
+    b.haveRacks = b.haveWeapon[1] = true;
+    b.weapon[1] = rv::body::FromQs({V3{0.5f, 0.2f, 1.0f}, Turned({0, 1, 0}, -90), V3{1, 1, 1}});  // the barrel ahead
+    b.part[1] = Cover(1);
+    b.racks.part[1].at = 0;
+    b.racks.part[1].weapon = 10020100;
+    b.racks.part[1].solid = 1;
+    b.racks.part[1].glow = 0.8f;
+    s.Step(b, c);
+    const Xf ac = rv::body::FromQs({b.pos, b.turn, V3{1, 1, 1}});
+    DrawItem it[kMostItems];
+    Scene::Seen seen;
+    Sight sight;
+    Xf eye = rv::body::FromQs({V3{0, 1.2f, -1.0f}, Quat{}, V3{1, 1, 1}});
+    sight.camera = rv::body::Compose(eye, ac);
+    sight.tanH = 1.597f;
+    sight.tanV = 0.898f;
+    int n = s.Items(300, c, sight, 0, it, kMostItems, &seen);
+    Check(n == 3 && seen.parts == 1 && seen.things == 0 && seen.racks == 0 && it[0].layer == Layer::Hole && it[1].layer == Layer::Glow && it[2].layer == Layer::Outline,
+          "in the picture: a hole where the game has its part, then a glow and an outline round it");
+    bool good = n == 3;
+    for (int k = 0; k < n; ++k) good = good && Right(it[k].at) && Near(it[k].glow, 0.8f) && it[k].hidden > 0.3f;
+    const V3 want = rv::body::Apply(ac, rv::body::Apply(b.weapon[1], was));
+    Check(good && Near(it[0].at.pos, want, 0.01f) && Near(it[2].scale - it[0].scale, V3{2 * kPartLine, 2 * kPartLine, 2 * kPartLine}) && Near(it[0].scale.y, 2.94f),
+          "... on the gun where the arms have it now, the outline as wide on every side");
+    b.frame = 301;
+    b.weapon[1].t = b.weapon[1].t + V3{0.3f, 0.1f, 0};
+    s.Step(b, c);
+    n = s.Items(301, c, sight, 0, it, kMostItems, &seen);
+    Check(n == 3 && Near(it[0].at.pos, want + rv::body::ApplyDir(ac, V3{0.3f, 0.1f, 0}), 0.01f), "... frame by frame");
+    c.partGlow = false;
+    b.frame = 302;
+    s.Step(b, c);
+    Check(s.Items(302, c, sight, 0, it, kMostItems, &seen) == 0, "`part_glow off`: nothing");
+    c.partGlow = true;
+    b.part[1].ok = false;
+    b.frame = 303;
+    s.Step(b, c);
+    Check(s.Items(303, c, sight, 0, it, kMostItems, &seen) == 0, "its bone not read, or no plan: nothing, and no wrong hint");
+    b.part[1] = Cover(1);
+    b.racks.part[1] = PartLight{};
+    b.frame = 304;
+    s.Step(b, c);
+    Check(s.Items(304, c, sight, 0, it, kMostItems, &seen) == 0, "shut: gone");
+
+    // The light.
+    PartLights lights;
+    PartLight out[2];
+    const uint32_t weapon[2] = {0, 10020100};
+    const bool no[2] = {}, on[2] = {false, true};
+    const float away[2] = {-1, 40}, close[2] = {-1, 9};
+    int turn[2] = {-1, -1};
+    lights.Step(turn, weapon, away, no, 0, 1 / 90.0f, out);
+    Check(out[0].at < 0 && out[1].at < 0 && out[1].solid == 0, "no part's turn: none glows");
+    turn[1] = 0;
+    for (int k = 0; k < 14; ++k) lights.Step(turn, weapon, away, no, 0, 1 / 90.0f, out);
+    Check(out[1].solid == 1 && out[1].at == 0 && out[1].weapon == 10020100 && Near(out[1].glow, kPartLow) && out[0].at < 0 && kPartLow >= kRackHigh - 0.03f,
+          "its turn: there within 0.15 s, at its dullest as bright as a magazine that waits");
+    for (int k = 0; k < 20; ++k) lights.Step(turn, weapon, close, no, 0, 1 / 90.0f, out);
+    const float nearly = out[1].glow;
+    for (int k = 0; k < 20; ++k) lights.Step(turn, weapon, close, on, 0, 1 / 90.0f, out);
+    Check(nearly > 0.95f && out[1].glow == 1, "the palm near: brighter; on it: as bright as it gets");
+    turn[1] = 1;
+    lights.Step(turn, weapon, away, no, 0, 1 / 90.0f, out);
+    Check(out[1].at == 1 && out[1].solid < 0.2f && out[1].glow < 0.8f, "the next part begins anew");
+    turn[1] = -1;
+    lights.Step(turn, weapon, away, no, 0, 1 / 90.0f, out);
+    Check(out[1].solid == 0 && out[1].at < 0, "the last one shut: gone at once");
+
+    const PictureParse p = ParsePicture("part_box 1 0.5 0.4\npart_box id 10020100 2 0.3 0.2 0.1 -0.1\npart_glow off\n");
+    const PartBox mine = p.config.BoxOf(10020100, bolt, 1), all = p.config.BoxOf(5, bolt, 1);
+    Check(p.errors.empty() && !p.config.partGlow && Near(mine.length, 2) && Near(mine.out, -0.1f) && Near(all.length, 1) && Near(all.wide, 0.5f), "the words: every weapon's plate, one weapon's, off");
+    const PictureParse bad = ParsePicture("part_box 1 2\npart_box id 0 1 1 1\npart_box 1 1 0\npart_glow maybe\npart_box\n");
+    Check(bad.errors.size() == 5 && bad.config.partGlow && bad.config.partBox.length == 0, "... and what is not one is told and changes nothing");
+}
+
 void Frames() {
     PictureConfig c;
     Scene s;
@@ -714,6 +860,7 @@ int main() {
     Depths();
     OwnGun();
     Hips();
+    Parts();
     Frames();
     Bones();
     std::printf(bridgetest::g_failures ? "%d FAILED\n" : "all passed\n", bridgetest::g_failures);

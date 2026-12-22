@@ -274,6 +274,16 @@ int Items(Gpu& g, FILE* list, const std::string& to, float tanH, float tanV, flo
         d.scale = V3{size, size, size};
         d.solid = solid;
         d.glow = glow;
+        if (d.shape == Shape::Plate) {  // the rifle's part, as the scene draws it
+            Xf eye;
+            eye.r0 = {1, 0, 0};
+            eye.r1 = {0, 1, 0};
+            eye.r2 = {0, 0, 1};
+            DrawItem part[kPlateItems];
+            const int n = PlateItems(d.at, PlateSize(kPartBoxes[0].box), solid, glow, eye, part);
+            items.insert(items.end(), part, part + n);
+            continue;
+        }
         items.push_back(d);
     }
     Painter painter;
@@ -309,7 +319,12 @@ int Cost() {
     const float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     const DepthLens lens = LensFrom(-0.00001f, 0.1f);
     Paint(g, 0.3f, 0.3f, lens);
-    std::vector<DrawItem> hand = {ItemAt(Shape::Box, {0.4f, 0, 3})}, hips;
+    std::vector<DrawItem> hand = {ItemAt(Shape::Box, {0.4f, 0, 3})}, hips, part(kPlateItems);
+    Xf eye;
+    eye.r0 = {1, 0, 0};
+    eye.r1 = {0, 1, 0};
+    eye.r2 = {0, 0, 1};
+    PlateItems(Straight(Place{true, {0.5f, -0.3f, 2.2f}, {}, {-0.2f, 0.1f, 1}, {0, 1, 0}}), PlateSize(kPartBoxes[0].box), 1, 0.8f, eye, part.data());
     for (const float x : {-1.8f, 1.8f}) {
         for (const Layer l : {Layer::Glow, Layer::Itself, Layer::Outline}) {
             DrawItem d = ItemAt(l == Layer::Glow ? Shape::Halo : Shape::Box, {x, 0, 3.4f}, 0.5f, kLightShown);
@@ -324,7 +339,7 @@ int Cost() {
         }
     }
     Light lights[kMostLights];
-    for (const auto* items : {&hand, &hips}) {
+    for (const auto* items : {&hand, &hips, &part}) {
         double us = 0, ms = 0;
         const int n = 400;
         for (int i = 0; i < n; ++i) {
@@ -347,7 +362,7 @@ int Cost() {
             painter.TakePatches(&p);
             ms = painter.GpuMs();
         }
-        std::printf("%s: %.0f us of the CPU an eye, GPU %.3f ms an eye (%ux%u)\n", items == &hand ? "one in the hand" : "both hips glowing", us / n, ms, kW, kH);
+        std::printf("%s: %.0f us of the CPU an eye, GPU %.3f ms an eye (%ux%u)\n", items == &hand ? "one in the hand" : items == &hips ? "both hips glowing" : "a part to press", us / n, ms, kW, kH);
     }
     return 0;
 }
@@ -485,6 +500,36 @@ int main(int argc, char** argv) {
                 dim.bright, dim.n, full.bright, full.n, under.bright, under.n);
     Check(full.most > 200 && full.n > plain.n * 2 && full.bright > dim.bright && dim.bright * dim.n > 1.5 * plain.bright * plain.n, "at a hip: glows in the dark, round it too");
     Check(under.n > plain.n && under.most > 60 && under.most < full.most * 0.8, "... and is still found behind the AC's own body, fainter");
+
+    // A weapon's own part: an outline and a glow round it, and the game's picture of it left as it is.
+    {
+        const Place at{true, cam + V3{0, 0.2f, 4.0f}, {0, 0, -1}, {1, 0, 0}, {0, -1, 0}};
+        const V3 size{0.34f, 2.0f, 0.27f};
+        Xf eye;
+        eye.r0 = {1, 0, 0};
+        eye.r1 = {0, 1, 0};
+        eye.r2 = {0, 0, 1};
+        eye.t = cam;
+        std::vector<DrawItem> part(kPlateItems);
+        const int n = PlateItems(Straight(at), size, 1, 1, eye, part.data());
+        Paint(g, 0.2f, 0.2f, lens);
+        const std::vector<uint8_t> was = Read(g);
+        painter.Draw(g.queue.Get(), picture(false, true), part.data(), n, lights, kMostLights);
+        painter.WaitIdle(30000);
+        const std::vector<uint8_t> now = Read(g);
+        // How much redder the pixel is that shows this place, metres from the plate's middle at its own distance.
+        auto redder = [&](float x, float y) {
+            const V3 p = at.pos - cam + V3{x, y, 0};
+            const int px = static_cast<int>((p.x * kP00 / p.z * 0.5f + 0.5f) * kW), py = static_cast<int>((0.5f - p.y * kP11 / p.z * 0.5f) * kH);
+            const size_t k = (static_cast<size_t>(py) * kW + px) * 4;
+            return static_cast<int>(now[k]) - was[k];
+        };
+        const float top = 0.135f * 4.0f / (4.0f - 0.17f);  // its near face looks larger
+        const int inside = std::abs(redder(0, 0)) + std::abs(redder(-0.8f, 0.05f)) + std::abs(redder(0.8f, -0.05f)), line = redder(0, top + kPartLine * 0.4f),
+                  beside = redder(0, 0.25f), end = redder(1.2f, 0), off = redder(0, 0.7f);
+        std::printf("      a part to press: %d of 255 redder inside, %d its outline, %d beside it, %d past its end, %d further off\n", inside, line, beside, end, off);
+        Check(n == kPlateItems && inside == 0 && line > 150 && beside > 15 && end > 5 && beside < line && off == 0, "a part to press: outlined, glowing round it, nothing over it");
+    }
 
     // The GPU behind: nobody waits.
     ComPtr<ID3D12Fence> gate;

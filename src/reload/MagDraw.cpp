@@ -145,6 +145,7 @@ ItemConstants ConstantsOf(const DrawItem& it, const EyeImage& to, const Light& l
     k.pixel[3] = depth.h - 1;
     k.glow[0] = static_cast<float>(it.layer);
     k.glow[1] = it.glow;
+    k.glow[2] = it.stretch;
     return k;
 }
 
@@ -521,8 +522,8 @@ void Painter::Record(Slot& s, int index, const EyeImage& to, const DrawItem* ite
         const UINT64 at = base + static_cast<UINT64>(i) * kConstantBytes;
         std::memcpy(constantsMapped_ + at, &k, sizeof(k));
         list->SetGraphicsRootConstantBufferView(0, constants_->GetGPUVirtualAddress() + at);
-        if (it.layer == Layer::Glow) {
-            draw(glow_.Get(), shape);
+        if (it.layer == Layer::Glow || it.layer == Layer::Hole) {
+            draw(it.layer == Layer::Glow ? glow_.Get() : depthOnly_.Get(), shape);
             continue;
         }
         if (it.shines <= 0 && !outline && (it.solid < 1 || std::max(to.hidden, it.hidden) > 0)) draw(depthOnly_.Get(), shape);

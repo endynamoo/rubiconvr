@@ -148,6 +148,9 @@ to a hip with grip and thumb shuts what is still open. Put away with a part open
 weapon in that arm, the AC shot down, the game loading it by itself: forgotten. A menu: everything stands still. `parts off` or
 `hold off` while one is open: loaded at once.
 
+**Which one**: with the magazine in, the part whose turn it is has an orange outline and a glow until it is shut
+([RELOAD.md](RELOAD.md#the-part-to-press)).
+
 In the log: `has a PLAN` with each part's kind and way in centimetres, a line for a part that springs up, is touched, is shut (by
 hand or by itself, in how many seconds, and what a perfect one missed), and in the line a second how far it is open and how far
 the hand is from it.

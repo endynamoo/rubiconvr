@@ -44,8 +44,15 @@ struct RackSide {
     float solid = 0;          // 0: none
     float glow = 0;           // 0: plain, 1: as bright as it gets
 };
+// The part of a weapon whose turn it is to be pressed (PartGlow.h). Never while that weapon still wants a magazine.
+struct PartLight {
+    int at = -1;              // which of its plan's; -1: none
+    uint32_t weapon = 0;
+    float solid = 0, glow = 0;
+};
 struct Racks {
     RackSide side[kArms];     // 0: the left hip's
+    PartLight part[kArms];    // by the arm that has the weapon
     float onGun = 1;          // how far the magazine on its way belongs to the gun (Flow::own: it starts at the hip)
 };
 
@@ -83,8 +90,7 @@ public:
     // `need`: the arm's weapon wants a magazine that nobody has yet. `reached`: how near a hand, or a gun for its own, is.
     void Step(const bool need[kArms], const float reached[kArms], RackShow show, float dt, Racks* out) {
         time_ = std::fmod(time_ + dt, kRackPulse);
-        const float wave = 0.5f - 0.5f * std::cos(6.2831853f * time_ / kRackPulse);
-        const float pulse = kRackLow + (kRackHigh - kRackLow) * wave;
+        const float pulse = kRackLow + (kRackHigh - kRackLow) * Wave();
         for (int i = 0; i < kArms; ++i) {
             // A hand loads the other arm's weapon, so that one's hangs at its own hip; both are for the only one in need.
             const int other = 1 - i;
@@ -101,6 +107,9 @@ public:
             s.glow = glow_[i];
         }
     }
+
+    // The pulse now, 0 to 1.
+    float Wave() const { return 0.5f - 0.5f * std::cos(6.2831853f * time_ / kRackPulse); }
 
 private:
     static float Toward(float v, float to, float step) { return v < to ? std::min(to, v + step) : std::max(to, v - step); }

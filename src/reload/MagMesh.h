@@ -26,7 +26,7 @@ struct MagVertex {
 };
 static_assert(sizeof(MagVertex) == 40);
 
-enum class Shape : uint8_t { Box, Short, Drum, Shell, Spark, Halo, Count };
+enum class Shape : uint8_t { Box, Short, Drum, Shell, Spark, Halo, Plate, Count };
 inline constexpr int kShapes = static_cast<int>(Shape::Count);
 inline const char* ShapeText(Shape s) {
     switch (s) {
@@ -36,6 +36,7 @@ inline const char* ShapeText(Shape s) {
         case Shape::Shell: return "shell";
         case Shape::Spark: return "spark";
         case Shape::Halo: return "halo";
+        case Shape::Plate: return "plate";
         default: return "?";
     }
 }
@@ -270,6 +271,11 @@ inline Mesh MakeMesh(Shape s, float grow = 0) {
         case Shape::Drum: DrumMagazine(&m); break;
         case Shape::Shell: ShellRound(&m); break;
         case Shape::Spark: Loft(&m, Along::Z, Rect(0.5f, 0.5f), {-0.5f, 1.0f, {}}, {0.5f, 0.4f, {}}, {1.0f, 0.55f, 0.18f, 0}); break;
+        // A metre each way, for a size of its own along each axis; its outline is a larger one, never a grown one.
+        case Shape::Plate:
+            m.grow = 0;
+            Loft(&m, Along::Z, Rect(0.5f, 0.5f), {-0.5f, 1.0f, {}}, {0.5f, 1.0f, {}}, kOrange);
+            break;
         // A flat square to look at: the shader makes a soft round glow of it.
         case Shape::Halo:
             for (const P2 p : {P2{-1, -1}, P2{-1, 1}, P2{1, 1}, P2{-1, -1}, P2{1, 1}, P2{1, -1}})

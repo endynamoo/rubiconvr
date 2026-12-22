@@ -278,10 +278,26 @@ The owner, after run71: "Having an orange highlight at the magazine clip on eith
 - **Behind the AC's own body** it stays, at just under half: its hips are where the AC's thighs and chest plates are.
 - **`rack need`** is the default: an orange magazine that comes when a gun runs dry says so by coming. `rack always` leaves plain ones there.
 
+### The part to press
+
+The owner: "The part that needs to be pressed to reload should also be highlighted like that when it's empty", then: "After the
+mag goes in". `src/reload/PartGlow.h`. *Not seen in the headset yet.*
+
+- **The order.** Gun empty: the hips' magazines glow. Magazine in: they are gone, and the weapon's own part glows, bright at once
+  and brighter from 30 cm to 8 cm of the palm. Shut, by hand or by itself: nothing. Of several parts the one whose turn it is. Never a gun's
+  magazines and its part together (`reload_flow_selftest` counts it over all its reloads); the other gun has its own.
+- **What.** A line of 3 cm and a soft glow round a plate that is fitted to the part, and nothing over the part itself: that is the game's.
+- **Where.** On the part's bone as it is this frame: the pose our hold keeps in the gun (RELOAD-PARTS.md), else the game's own. So
+  it goes down under the hand, and back with a shot. There is no clock in it.
+- **How large.** The rifle 10020100's cover was measured, by run71's picture and the gun's pose then, to some 5 cm. Another weapon's
+  cover: the same plate, twice as long as that gun's bones reach along the barrel. A bolt, a lever: 0.55 m where the hand meets it. Both
+  *guesses*: `part_box` sets them, and the log gives the size it took.
+- **No plan, a refused one, or a bone that cannot be read**: nothing glows, and the log says why.
+
 **What it costs.** Nothing without the file, and nothing for the hips' magazines while they are out of the picture. With it, some arithmetic once a frame, and only while there is something to
 draw one short list an eye: a depth buffer cleared, about a thousand triangles for each magazine, at most 36 pixel
 patches copied. In `magazine_draw_selftest --gpu`, without the game, on the PC of 2026-12-22, 2560x1440: 0.020 ms an eye for one in
-the hand, 0.028 with both hips glowing. In the game it is **not measured yet**: `mesh cost` puts it in the log. The limit is 0.2 ms for both eyes.
+the hand, 0.028 with both hips glowing, 0.012 for a part to press. In the game it is **not measured yet**: `mesh cost` puts it in the log. The limit is 0.2 ms for both eyes.
 The Present thread never waits: with nothing ready, nothing is drawn.
 
 ### The words
@@ -300,6 +316,9 @@ In `rubiconvr_reload.txt`, read again every 250 ms.
 | `mesh lag N` | the AC of N frames later (-3 to 3): if it swims against the gun at boost speed, the N that stops it |
 | `mesh cost` | the GPU's time in the log |
 | `mesh off`, `off` | nothing is drawn |
+| `part_glow off` | no glow on the weapon's own part; the magazines' stays |
+| `part_box LENGTH WIDE THICK [AHEAD OUT]` | every weapon's plate there, metres of the AC's: its size, then its middle from where the hand meets the shut part: ahead, and out of the gun. The rifle's is `2.94 0.34 0.27 0.34 0.235` |
+| `part_box id N ...` | the same for one weapon, by the id the log gives |
 | `well R U F [TILT [ROLL [SIZE]]]` | every weapon's well: metres right, up, forward; degrees; the magazine's size |
 | `well left ...`, `well right ...`, `well id N ...` | one arm's; one weapon's, by the id the log gives |
 | `well bones` | the weapon models' bones into the log, once an AC (read only) |
