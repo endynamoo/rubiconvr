@@ -89,7 +89,6 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   final write is never redirected, and if the scene still stops reaching the screen the split switches itself off
   and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
   ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
-**2026-12-22, day two**
 - 🧪 **The arms written into the picture itself, against the flicker (untested in the headset):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
