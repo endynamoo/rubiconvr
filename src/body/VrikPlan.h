@@ -13,6 +13,8 @@
 //   space local|model|both   which of the pose's arrays is written
 //   bone R_UpperArm, axis x|y|z, deg 60, subtree on|off      (test raise)
 //   left on|off, right on|off, weight 0..1, smooth <seconds>
+//   eye camera|bone          the hands are measured from the camera's own eye of the frame (bone: from the animated Head
+//                            bone, evened out, as until run70)
 //   scale auto|<n>, human_arm <metres>, origin head|shoulder
 //   arm_length <0.8..1.5>    the AC's upper arm and forearm this many times as long
 //   arm_stretch <0..0.5>     how much longer still they may grow toward a hand out of reach (0.1: a tenth)
@@ -85,6 +87,7 @@ struct Config {
     float humanArm = 0.60f;  // the player's shoulder to grip, metres
     float armLength = 1.0f;   // the AC's arm against the game's
     float armStretch = 0.0f;  // and what it may add to that when the hand is out of reach
+    bool eyeCamera = true;    // the hands' origin: the camera's own eye, else the Head bone's guess at it
     bool fromShoulder = false;
     bool yawFromView = true;  // the view's base yaw less the model's; else the model's front is the view's base
     float yawOffsetDeg = 0;
@@ -231,6 +234,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         } else if (key == "human_arm") ranged(&c.humanArm, 0.2f, 1.5f);
         else if (key == "arm_length") ranged(&c.armLength, 0.8f, 1.5f);
         else if (key == "arm_stretch") ranged(&c.armStretch, 0.0f, 0.5f);
+        else if (key == "eye" && w.size() == 2 && (arg == "camera" || arg == "bone")) c.eyeCamera = arg == "camera";
+        else if (key == "eye") error("eye takes camera or bone");
         else if (key == "origin" && w.size() == 2 && (arg == "head" || arg == "shoulder")) c.fromShoulder = arg == "shoulder";
         else if (key == "origin") error("origin takes head or shoulder");
         else if (key == "yaw" && w.size() == 2 && (arg == "view" || arg == "mech")) c.yawFromView = arg == "view";
@@ -342,13 +347,13 @@ inline ConfigParse ParseConfig(std::string_view text) {
         std::snprintf(torso, sizeof(torso), "on (limit %g deg, smooth %g s, slack %g deg)", c.torsoLimitDeg, c.torsoSmooth,
                       c.torsoSlackDeg);
         std::snprintf(s, sizeof(s),
-                      "%sarms on (%s%s%s), written at %s into %s; torso %s; scale %s (human arm %g m, the AC's x%g, stretching %g), origin %s, yaw %s %+g deg%s, "
+                      "%sarms on (%s%s%s), written at %s into %s; torso %s; scale %s (human arm %g m, the AC's x%g, stretching %g), origin %s (the eye: %s), yaw %s %+g deg%s, "
                       "wrist %s, offset %g %g %g deg, elbow out %g down %g back %g, hinge %d, limits elbow %g..%g shoulder %g deg, "
                       "joint speed %g deg/s, weight %g, smooth %g s, fingers %s",
                       c.probe ? "probe + " : "", c.left ? "left" : "", c.left && c.right ? " and " : "", c.right ? "right" : "",
                       c.write ? HookText(c.at) : "none (only published)", SpaceWord(c.space), c.torso ? torso : "off",
                       c.autoScale ? "auto" : scale, c.humanArm, c.armLength, c.armStretch,
-                      c.fromShoulder ? "shoulder" : "head", c.yawFromView ? "view" : "mech", c.yawOffsetDeg, c.flipX ? ", x flipped" : "",
+                      c.fromShoulder ? "shoulder" : "head", c.eyeCamera ? "the camera's" : "the Head bone's", c.yawFromView ? "view" : "mech", c.yawOffsetDeg, c.flipX ? ", x flipped" : "",
                       c.wrist ? "on" : "off", c.wristOffset[0], c.wristOffset[1], c.wristOffset[2], c.elbowOut, c.elbowDown,
                       c.elbowBack, c.hinge, c.limits.elbowMinDeg, c.limits.elbowMaxDeg, c.limits.shoulderDeg, c.jointSpeed, c.weight,
                       c.smooth, c.fingers ? "on" : "off");

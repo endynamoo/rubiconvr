@@ -328,7 +328,9 @@ struct SolveInput {
     float yawRad = 0;                // the view's base in model space: its yaw minus the physics body's
     float eyeForward = 0;            // the head camera ahead of the Head bone, along the view's base, AC metres
     bool haveHead = false;
-    stereo::Pose ref, head;          // OpenXR LOCAL: the view base's reference, the headset now
+    stereo::Pose ref, head;          // OpenXR LOCAL: the view base's reference, the headset now (with `haveEye`: the camera's)
+    bool haveEye = false;            // the camera's own eye of this frame (camwrite::DrawnEye, EyeInModel):
+    V3 eye;                          // ... between the two eyes, in the model, with that head's movement in it
     bool hand[2] = {};
     stereo::Pose grip[2];
     bool aiming[2] = {};             // `aim` is there (the controller's aim pose: -Z ahead, +Y up)
@@ -338,6 +340,12 @@ struct SolveInput {
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
     void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
 };
+
+// A place in the world in the model of an AC that stands at `at`: the camera's eye as the arms need it. Both are of the
+// same camera write, so 300 m/s and a turning or leaning body are out of it.
+inline V3 EyeInModel(const body::Xf& at, V3 world) { return body::ToLocalDir(at, world - at.t); }
+// The rotation of a rigid matrix.
+inline Quat TurnOf(const body::Xf& at) { return FromAxes(at.r0, at.r1, at.r2); }
 
 struct ArmReport {
     bool on = false, hand = false, posed = false;
@@ -363,6 +371,8 @@ struct SolveReport {
     float spinRate = 0;  // the same per second
     int spinBone = -1;
     int slowed = 0;      // bones the joint speed limit held back
+    bool eyeCamera = false;  // the hands are measured from the camera's own eye
+    V3 eye, eyeBone;         // the origin in use, and what `eye bone` makes of it: model space, before the head's movement
     const char* why = "";
 };
 
@@ -445,14 +455,30 @@ public:
             ax.up = {0, 1, 0};
             ax.right = Cross(ax.up, ax.fwd);
         }
-        // The eyes in the model: where the head camera sits (over the unturned body, without its bob).
+        // The origin of the hands: where the head camera's base sits in the model. `eye camera`: that place itself. `eye bone`
+        // (until run70): a guess at it, the animated Head bone evened out over half a second, without eye_up; the animation
+        // drops that bone by 1 to 4 m in a boost or a landing and the camera stays, so the hands sank below the player's.
         const V3 eye = in.pose->model[rig.head].t;
         eye_ = haveEye_ ? Lerp(eye_, eye, 1.0f - std::exp(-dt / kEyeSeconds)) : eye;
         haveEye_ = true;
         MapSettings ahead;
         ahead.yawRad = yaw_;
         // Not a camera set back to look at the AC from outside (run51's eye_forward -10).
-        origin_ = eye_ + Rot(in.lean, BaseToModel({0, 0, std::fabs(in.eyeForward) <= kMostEyeForward ? in.eyeForward : 0.0f}, ahead));
+        const bool atEyes = std::fabs(in.eyeForward) <= kMostEyeForward;
+        const V3 byBone = eye_ + Rot(in.lean, BaseToModel({0, 0, atEyes ? in.eyeForward : 0.0f}, ahead));
+        if (!c.eyeCamera || !atEyes) {
+            fromCamera_ = false;
+        } else if (in.haveEye && Finite(in.eye)) {
+            // MapHand adds the head's movement itself (moveScale 1): taken off here, so the hand is exact from the drawn eye
+            // also where the camera moves by another rule (room scale, `scale`).
+            const V3 moved = camwrite::InStartFrame(in.ref, stereo::Sub(in.head.p, in.ref.p)) * MapSettings{}.moveScale;
+            origin_ = in.eye - Rot(in.lean, BaseToModel(moved, ahead));
+            fromCamera_ = true;
+        }
+        if (!fromCamera_) origin_ = byBone;  // (a frame without the camera's eye keeps the last one: the model carries it)
+        rep->eyeCamera = fromCamera_;
+        rep->eye = origin_;
+        rep->eyeBone = byBone;
 
         bool any = tf > 0;
         for (int side = 0; side < 2; ++side)
@@ -699,6 +725,7 @@ private:
     float yaw_ = 0, headYaw_ = 0;
     stereo::Pose ref_, head_;
     V3 eye_, origin_;
+    bool fromCamera_ = false;  // origin_ is the camera's own eye
     Quat tilt_;
     TimedFade torsoFade_;
     TorsoFollow torso_;
