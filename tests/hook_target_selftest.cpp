@@ -57,6 +57,13 @@ int main() {
           "render size: nothing else");
     Check(!AllowedModule("user32.dll"), "the render list does not take user32");
 
+    // The background focus hooks: user32.dll only.
+    Check(AllowedFocusModule("user32.dll") && AllowedFocusModule("USER32.DLL"), "focus: user32, any case");
+    Check(!AllowedFocusModule("armoredcore6.exe") && !AllowedFocusModule("dxgi.dll") &&
+              !AllowedFocusModule("win32u.dll") && !AllowedFocusModule("gameoverlayrenderer64.dll") &&
+              !AllowedFocusModule("user32.dll.bak") && !AllowedFocusModule(nullptr),
+          "focus: nothing else");
+
     std::printf("hook_target_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

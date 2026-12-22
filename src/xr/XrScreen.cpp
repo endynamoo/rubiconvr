@@ -68,6 +68,9 @@ void SetStage(ring::Stage s) {
 XrInstance g_instance = XR_NULL_HANDLE;
 XrSystemId g_system = XR_NULL_SYSTEM_ID;
 XrSession g_session = XR_NULL_HANDLE;
+// The session's newest state (XrSessionState; 0 before a session or after it is gone), for the
+// background focus (platform/BackgroundFocus.h).
+std::atomic<int> g_sessionState{0};
 XrSpace g_space = XR_NULL_HANDLE;
 XrSpace g_viewSpace = XR_NULL_HANDLE;  // the head (VIEW), to place the screen in front of it
 // Where the screen hangs in LOCAL (xr/PanelFollow.h): placed in front of the head at the first image and
@@ -396,6 +399,7 @@ void DestroySession() {
     g_space = XR_NULL_HANDLE;
     if (g_session != XR_NULL_HANDLE) xrDestroySession(g_session);
     g_session = XR_NULL_HANDLE;
+    g_sessionState.store(0, std::memory_order_relaxed);
     if (g_instance != XR_NULL_HANDLE) xrDestroyInstance(g_instance);
     g_instance = XR_NULL_HANDLE;
     g_system = XR_NULL_SYSTEM_ID;
@@ -657,6 +661,7 @@ bool PumpEvents(bool& running) {
                                                   "focused", "stopping", "loss pending", "exiting"};
             const int s = static_cast<int>(changed->state);
             Log("xr: the session is now %s", s >= 0 && s <= 8 ? kStates[s] : "?");
+            g_sessionState.store(s, std::memory_order_relaxed);
             switch (changed->state) {
                 case XR_SESSION_STATE_READY: {
                     XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
@@ -924,6 +929,8 @@ std::wstring ExeDir() {
 }
 
 }  // namespace
+
+int SessionState() { return g_sessionState.load(std::memory_order_relaxed); }
 
 bool Start() {
     if (g_running.load()) return true;

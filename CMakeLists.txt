@@ -382,3 +382,8 @@ rv_selftest(launcher_selftest)
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)
+# Background focus (src/platform/BackgroundFocus.cpp, docs/BACKGROUND-FOCUS.md): the game kept focused
+# while the headset shows it; the switch, the messages hidden and the calls answered are pure
+# (src/platform/FocusRules.h).
+target_sources(rubiconvr PRIVATE src/platform/BackgroundFocus.cpp)
+rv_selftest(focus_rules_selftest)

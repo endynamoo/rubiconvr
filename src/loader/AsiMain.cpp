@@ -14,6 +14,7 @@
 #include "common/LogFormat.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
+#include "platform/BackgroundFocus.h"
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
 #include "render/FaceLook.h"
@@ -109,6 +110,10 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3: room scale's log thread (roomscale/RoomScaleLive.h); room scale itself is off unless the head file
     // says `roomscale on`: the head's place inside the AC, and the AC walking after the player (left stick).
     rv::roomscale::Start();
+    // Background focus: while the headset shows the game, clicking the desktop does not pause it
+    // (platform/BackgroundFocus.h; user32 hooks and a subclass of the game's window, in-process).
+    // rubiconvr_focus.txt `off` turns it off; on without the file.
+    rv::bgfocus::Start(vrScreen);
     return 0;
 }
 

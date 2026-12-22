@@ -67,6 +67,10 @@ std::atomic<PFN_ResizeBuffers1> g_resize1{nullptr};
 std::atomic<bool> g_swapchainHooked{false};
 std::atomic<ID3D12CommandQueue*> g_queue{nullptr};
 std::atomic<ID3D12Device*> g_device{nullptr};
+// The window the game's swap chain presents to, and whether it was made windowed (the background
+// focus, platform/BackgroundFocus.h).
+std::atomic<HWND> g_window{nullptr};
+std::atomic<bool> g_windowed{true};
 thread_local int t_presentDepth = 0;
 
 // ---- The Arxan guard (HookTarget.h) ------------------------------------------------------------
@@ -330,6 +334,8 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* devi
             Log("swapchain: CreateSwapChain %ux%u format=%d buffers=%u effect=%d windowed=%d",
                 desc->BufferDesc.Width, desc->BufferDesc.Height, static_cast<int>(desc->BufferDesc.Format),
                 desc->BufferCount, static_cast<int>(desc->SwapEffect), desc->Windowed);
+            g_windowed.store(desc->Windowed != FALSE, std::memory_order_relaxed);
+            g_window.store(desc->OutputWindow, std::memory_order_release);
         }
         RememberPresentQueue(device);
         InstallSwapchainHooks(*out);
@@ -350,6 +356,8 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChainForHwnd(IDXGIFactory2* self, IUnkno
     const HRESULT hr = g_createSwapChainForHwnd(self, device, hwnd, desc, fullscreen, restrictTo, out);
     if (SUCCEEDED(hr) && out && *out) {
         LogSwapchain("CreateSwapChainForHwnd", desc);
+        g_windowed.store(!fullscreen || fullscreen->Windowed != FALSE, std::memory_order_relaxed);
+        g_window.store(hwnd, std::memory_order_release);
         RememberPresentQueue(device);
         InstallSwapchainHooks(*out);
     }
@@ -437,6 +445,8 @@ static bool InstallOnce() {
 ID3D12CommandQueue* Queue() { return g_queue.load(std::memory_order_acquire); }
 ID3D12Device* Device() { return g_device.load(std::memory_order_acquire); }
 bool SwapchainSeen() { return g_swapchainHooked.load(std::memory_order_acquire); }
+HWND Window() { return g_window.load(std::memory_order_acquire); }
+bool MadeWindowed() { return g_windowed.load(std::memory_order_relaxed); }
 
 bool InPresent() { return t_presentDepth > 0; }
 

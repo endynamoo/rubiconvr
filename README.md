@@ -72,6 +72,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   move together; recentring the headset puts you back at the AC's eyes, facing its front. The lean is 1:1 with
   the eyes' own scale by default (`roomscale_scale auto`), so the world keeps its size; off by default
   (docs/ROOM-SCALE.md) (#?).
+- 🧪 **Tab out without pausing:** while the headset shows the game, clicking the desktop (to type, say) no
+  longer tells the game it lost the focus, so it keeps running; keys typed and the mouse moved on the
+  desktop never reach it. Windows' own messages and answers are adjusted in the mod's process only (never
+  the game's code); `off` in `rubiconvr_focus.txt` gives the game the truth (docs/BACKGROUND-FOCUS.md) (#?).
 
 **2026-12-21, day one**
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same

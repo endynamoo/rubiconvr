@@ -21,4 +21,8 @@ inline constexpr const wchar_t* kFlatFile = L"rubiconvr_flat.txt";
 bool Start();
 void Stop();
 
+// The headset session's newest state as an XrSessionState number (4 visible, 5 focused; 0 with no
+// session), for the background focus (platform/BackgroundFocus.h). Any thread.
+int SessionState();
+
 }  // namespace rv::xrscreen
