@@ -15,7 +15,8 @@ namespace rv::presenthook {
 
 // Patches the DXGI factory's swap-chain creation (vtable slots 10, 15, 24, in dxgi.dll). Present
 // and ResizeBuffers are hooked inline (in dxgi.dll) when the game makes its swap chain. Must run
-// before the game makes it: the launcher loads the mod into the game started suspended.
+// before the game makes it: the launcher loads the mod into the game started suspended. Installs once;
+// later calls return the first one's result.
 bool Install();
 
 // The game's present queue (always DIRECT) and its device, once the swap chain is made; null

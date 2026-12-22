@@ -1,0 +1,43 @@
+#pragma once
+
+// M2 step P2, the first camera WRITE (docs/NATIVE-STEREO-RESEARCH.md section 6): moves the game's
+// rendered view by writing the camera objects' data, without touching the exe's code. Behind two switch
+// files next to the game's exe, both off by default:
+// - rubiconvr_cam_test.txt: a fixed edit added to the game camera every frame (offset in metres in the
+//   camera's frame, yaw in degrees, a FOV in radians) and when to write it (camwrite/CamConfig.h);
+// - rubiconvr_cam_head.txt: the head-tracked camera (the game camera's position plus the head's
+//   movement since head mode began, its yaw times the head's rotation), from xrstereo::ReadPose.
+// If neither file is there when the game starts, nothing is installed and every entry point returns
+// at once. If one is, the module is armed for the session: the files are re-read every 250 ms (edit
+// them live; deleting both stops the writes and puts the game's values back; editing the head file
+// re-centres the head).
+//
+// Writes: only the CSCamera's perspective cameras (heap objects; [0x144E09E80] -> +0x08..+0x20), each
+// checked by its vtable before every write; never inside the game's image. Hooks: ExecuteCommandLists
+// in D3D12Core.dll (its own, or the probe's when rubiconvr_ns_probe.txt is on) and the Present hook
+// (render/PresentHook.cpp), as HookTarget.h allows. The watcher is our own thread.
+//
+// The log (rubiconvr.log, "cam:" lines): once a second when the write is on, when the game writes its
+// camera, when ours lands, when the game thread and GXRenderThread start the frame's GPU work, and how
+// many frames had our camera in place when the render thread began (camwrite/CamTiming.h).
+
+#include <d3d12.h>
+
+namespace rv::camwrite {
+
+inline constexpr const wchar_t* kTestFile = L"rubiconvr_cam_test.txt";
+inline constexpr const wchar_t* kHeadFile = L"rubiconvr_cam_head.txt";
+
+// From the loader's thread after xrscreen::Start (`vrScreen`: the Present hook is installed; in flat
+// mode this installs it, for the frame timing).
+void Start(bool vrScreen);
+bool Enabled();
+
+// From the Present hook when the game's swap chain is made (its present queue).
+void OnSwapchain(ID3D12CommandQueue* queue);
+// From the Present hook, at each real Present (depth 1, not a test).
+void OnPresent();
+// From an ExecuteCommandLists hook (ours, or the probe's), before the call.
+void OnExecuteCommandLists(ID3D12CommandQueue* queue);
+
+}  // namespace rv::camwrite

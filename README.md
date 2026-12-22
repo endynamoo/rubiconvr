@@ -22,8 +22,11 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- ✅ **The game's camera, driven by us:** a data-only write (no patch to the game) moves, turns and widens
+  the game's own camera, landing in time on 100 % of frames with no flicker; your head can drive it. This
+  is the base for rendering each eye (#27).
 - 📐 **Hands in the plan:** if the AC's hands have fingers, they get Genkō's finger and hand contact (fingers
-  bend round what they touch and stop at surfaces); the body probe checks for finger bones first (#30).
+  bend round what they touch and stop at surfaces); the body probe checks for finger bones first (#28).
 - ✅ **Screens follow you:** turn away from the screen and after half a second it glides smoothly round in
   front of you, keeping its distance; recentring snaps it; one shared piece of code for every floating
   panel, menus and cutscene screens next (#26).
