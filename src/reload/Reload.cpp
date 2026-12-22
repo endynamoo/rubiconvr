@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <string>
 
+#include "blade/BladeInput.h"
 #include "body/CamRig.h"
 #include "body/VrikFrame.h"
 #include "bridge/Bridge.h"
@@ -252,7 +253,9 @@ void Step(double nowSec, const vrik::SolveReport& r) {
     for (int i = 0; i < kArms; ++i) {
         const Arm arm = static_cast<Arm>(i);
         if (c.sim) {
-            if (in.mode == Mode::Play) g_sim[i].Step(g_trigger[i], dt, c);
+            // The energy blade's trigger fires nothing: no made-up magazine runs empty under it, or it would go dead.
+            const bool blade = blade::input::Withheld(i, static_cast<uint32_t>(GetTickCount64()));
+            if (in.mode == Mode::Play) g_sim[i].Step(g_trigger[i] && !blade, dt, c);
             in.ammo[i] = g_sim[i].Now();
             if (in.hand[i].tracked) {
                 // Under the fist, going up into it, as a pistol's is.

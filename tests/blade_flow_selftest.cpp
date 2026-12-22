@@ -734,6 +734,11 @@ void WhichWeapon() {
     w.Equip(1, 700, 2, 9, 0, -1, 120);
     reader.Read(w.m, w.t, kPlayer, arm);
     Check(arm[1].read && !arm[1].melee && arm[1].id == 700, "weapon: one that cools is an energy weapon; the row is read again when the weapon changes");
+    // The player's own sword, as run64 logged it: it cools, and has one round of one.
+    w.Equip(0, 20010000, 3, 0x17, 1, 1, 282);
+    w.Equip(1, 10020100, 4, 0x11, 30, 30, 0);
+    reader.Read(w.m, w.t, kPlayer, arm);
+    Check(arm[0].melee && IsBlade(arm[0], 0, c) && !arm[1].melee, "weapon: run64's sword is a melee weapon by its type, the rifle beside it is not");
     w.space.Put<int>(World::SlotAt(0) + at::kUnitCount, 0);
     reader.Read(w.m, w.t, kPlayer, arm);
     c.any = true;

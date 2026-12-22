@@ -2,10 +2,11 @@
 // Is the weapon in an arm a melee weapon? Read from the game's own slot (bridge/AmmoObjects.h, as the reloads by hand
 // read it), once per camera write; its parameter row only when the weapon changes. Read-only.
 //
-// The rule is feat/reload-game's Feed::Melee: no magazine, nothing that cools, rounds without end (-1). [static]: the
-// fields; that every melee weapon looks so, and no other does, is a [guess] until a log shows some. The game has a type
-// byte in the row (+0xE6) that it compares itself in some 90 places [static]; which number a blade has is not known, so
-// each weapon's is logged and `type N` in rubiconvr_blade.txt takes one more kind.
+// By the type byte in its row (+0xE6), which the game compares itself in some 90 places [static]: the pulse blade on the
+// player's left arm is 0x17 [live, run64: weapon 20010000, 1 round of 1, cooling 282; the rifle beside it is 0x11, the
+// shoulder weapons 0x15]. Other melee weapons may have other numbers, so what has no magazine, nothing that cools and
+// rounds without end (-1) counts too [guess], each weapon's type is logged, and `type N` in rubiconvr_blade.txt takes one
+// more kind.
 // Pure over the bridge's memory: blade_flow_selftest.
 
 #include <cstdint>
@@ -14,6 +15,8 @@
 #include "bridge/AmmoObjects.h"
 
 namespace rv::blade {
+
+inline constexpr int kMeleeType = 0x17;
 
 struct ArmWeapon {
     bool read = false;     // this look; false: nothing below says anything
@@ -64,7 +67,7 @@ private:
         w.size = k.row.magazine;
         w.rounds = s.unit.rounds;
         w.cooling = k.row.cooling;
-        w.melee = w.size <= 0 && !(w.cooling > 0) && w.rounds < 0;
+        w.melee = w.type == kMeleeType || (w.size <= 0 && !(w.cooling > 0) && w.rounds < 0);
         return w;
     }
     struct Kept {

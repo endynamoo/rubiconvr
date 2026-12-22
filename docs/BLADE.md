@@ -89,11 +89,11 @@ right after the arms are solved (`body/Vrik.cpp`), so it needs `arms on` in `rub
 
 ### Which weapon
 
-The two arm slots are read as the reloads by hand read them (`bridge/AmmoObjects.h`). A weapon with no magazine, no cooling
-and rounds without end (-1) is a melee weapon. [static]: the fields. [guess]: that every melee weapon looks like this and
-nothing else does. The game's own type byte (the row's `+0xE6`) is compared with constants all over the exe [static], but
-which number is a blade is not known. So each weapon is logged with its type, and if a blade is not recognised, `type N`
-takes its number live, or `any` takes whatever is in the arm. The rifle in the other hand is not touched.
+The two arm slots are read as the reloads by hand read them (`bridge/AmmoObjects.h`). The game's own type byte (the row's
+`+0xE6`) tells a blade: the pulse blade on the test AC's left arm is `0x17` [live, run64: 1 round of 1, and it cools]; the
+rifle is `0x11`, the shoulder weapons `0x15`. A weapon with no magazine, no cooling and rounds without end (-1) counts too
+[guess], in case other melee weapons have other numbers. Each weapon is logged with its type, and if a blade is not
+recognised, `type N` takes its number live, or `any` takes whatever is in the arm. The rifle in the other hand is not touched.
 
 Read-only: nothing of the game's is written by this part.
 
