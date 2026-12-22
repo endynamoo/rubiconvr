@@ -56,6 +56,11 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Where the shots go, the game's side of the hand aim (untested in the headset):** each weapon slot's shots can be
+  sent along a line of ours through the shot matrix the game keeps for that slot, with no pull toward the lock; the
+  arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot
+  followed (the barrel, the reticle, the lock), `aim slots` writes, and `test 30` proves it without hands
+  ([docs/SHOT-AIM.md](docs/SHOT-AIM.md)) (#?).
 - Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
 - 🧪 **No more tenth-of-a-second freezes in heavy scenes (untested in the headset):** the game sometimes waits for a
   signal the mod keeps back for the right eye, and only a 100 ms limit let it go; two of those also switched the headset

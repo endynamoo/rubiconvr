@@ -30,6 +30,10 @@ TARGETS = {
     "hkaSkeletonVtable": (0x3DD5F00, "lea"),
     "ChrCamVtable": (0x37C7470, "lea"),
     "FollowCam2Vtable": (0x37D0320, "lea"),
+    "ShootModuleVtable": (0x3826040, "lea"),
+    "WeaponModuleVtable": (0x3829510, "lea"),
+    "BulletManager": (0x4E09A00, "load"),
+    "BulletInsVtable": (0x37C2DE8, "lea"),
 }
 
 path = sys.argv[1]
