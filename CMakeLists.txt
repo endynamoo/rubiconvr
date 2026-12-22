@@ -384,6 +384,11 @@ rv_selftest(head_hide_selftest)
 # ignored as the camera's, a key's verdict and the lock-free table, the passes, the head's steadiness.
 target_sources(rubiconvr PRIVATE src/render/DrawHide.cpp)
 rv_selftest(draw_hide_selftest)
+# The head's true transform (src/body/HeadXf.h, docs/HEAD-TRANSFORM.md): the head file's `source rest|pose|draw`,
+# the moving pose read in sync on the character's own matrix, the drawn head from the draws' constants, and the
+# probe behind rubiconvr_head_xf.txt. Pure parts: the sources, hkaPose's stale bones, the scan, the tracker.
+target_sources(rubiconvr PRIVATE src/body/HeadXf.cpp)
+rv_selftest(head_xf_selftest)
 # --- end Head hide --------------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless

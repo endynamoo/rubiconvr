@@ -19,6 +19,7 @@
 #include <safetyhook.hpp>
 
 #include "body/DrawHide.h"
+#include "body/HeadXf.h"
 #include "common/Log.h"
 #include "body/Vrik.h"
 #include "render/CamWrite.h"
@@ -160,6 +161,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     vrik::OnPresent();  // M3, the VRIK body's `present` hook point (off: returns at once)
     rendersize::OnPresent();  // the render size's 30 s summary (off: returns)
     drawhide::OnPresent();    // the head's draws: the next frame's looks (one store)
+    headxf::OnPresent();      // the head's transform from the draws (off: one load)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");
     const bool screen = framecopy::Wanted();

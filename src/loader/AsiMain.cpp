@@ -8,6 +8,7 @@
 
 #include "body/AcEyes.h"
 #include "body/DrawHide.h"
+#include "body/HeadXf.h"
 #include "body/HeadHide.h"
 #include "body/PlaceProbes.h"
 #include "body/Vrik.h"
@@ -134,6 +135,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // mirror's detours (D3D12Core.dll), in the view's passes only. Off without its words in rubiconvr_head_hide.txt
     // (learn, draws on) and while the AC eyes' gate is off; needs native stereo's hooks.
     rv::drawhide::Start();
+    // The head's true transform (body/HeadXf.h, docs/HEAD-TRANSFORM.md): the tracker behind the head file's
+    // `source draw` and the read-only probe behind rubiconvr_head_xf.txt. Idle without either.
+    rv::headxf::Start();
     // M3: room scale's log thread (roomscale/RoomScaleLive.h); room scale itself is off unless the head file
     // says `roomscale on`: the head's place inside the AC, and the AC walking after the player (left stick).
     rv::roomscale::Start();

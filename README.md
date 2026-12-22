@@ -56,6 +56,13 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day two**
+- 🧪 **The head's true transform (untested in the headset):** the camera sat 6 m above the AC's head and on its
+  vertical axis, because the bone was placed on a point 6 m over the model's origin and without the AC's
+  rotation (the pose itself was read correctly). The head file's new `source` word puts it on the character's
+  own matrix: `body` (the rest head: steady), `pose` (the animated head, with its orientation) or `draw` (the
+  head as it was drawn); `rest`, the default, is as before. `rubiconvr_head_xf.txt` logs every candidate side
+  by side once a second, with the matrices the frame is drawn with
+  ([docs/HEAD-TRANSFORM.md](docs/HEAD-TRANSFORM.md)).
 - 🧪 **One game frame for each headset frame (untested in the headset):** the game ran 120 frames a second
   against the headset's 72, so each headset frame showed the world one or two game steps on in turn, and the
   camera "ping-ponged" whenever the AC moved. The mod now holds the game's Present (in dxgi.dll, never the
