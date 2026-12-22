@@ -185,7 +185,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
         // then holds the right eye's picture) and copies that.
         const bool nativeEyes = native && nsreplay::OnPresent(buffer, queue);
-        if (screen) framecopy::Submit(buffer, queue);
+        if (screen) framecopy::Submit(buffer, queue, nativeEyes ? nsreplay::GuardFrame() : 0);
         // The eye this image was drawn for, from the camera write's own record (xr/AerTag.h).
         if (eyes && !nativeEyes) stereo::gameeyes::Submit(buffer, queue, camwrite::TagCurrentPresent());
         buffer->Release();

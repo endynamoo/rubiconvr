@@ -89,6 +89,12 @@ int main() {
     p.OnGameWrite(500.0);
     Check(p.periodMs > 8.3 && p.periodMs < 8.4 && p.lastMs == 500.0, "a long gap (a load) keeps the period");
 
+    // The spinning watcher hands its core away only where a game write is least likely.
+    Check(MayYield(-1.0), "no game write seen yet: the watcher may yield");
+    Check(!MayYield(0.0) && !MayYield(0.4) && !MayYield(0.99), "within 1 ms of a game write (the other slots follow): no yield");
+    Check(MayYield(1.0) && MayYield(2.0) && MayYield(3.0), "1 to 3 ms after the frame's write: yield");
+    Check(!MayYield(3.1) && !MayYield(8.3) && !MayYield(50.0), "later (the next frame's write may come): no yield");
+    Check(MayYield(100.0) && MayYield(5000.0), "no game write for 100 ms (a menu): yield");
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

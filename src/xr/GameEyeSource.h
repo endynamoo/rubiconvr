@@ -33,6 +33,10 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Ta
 // Native stereo (render/NsReplay.h): both eyes' images come from the same Present; a pair is only ever made of
 // two images of the same game frame (off: the newest of each eye, alternate-eye rendering).
 void SetSameFramePairs(bool on);
+// The camera guard (nstereo/CamGuard.h, from native stereo's worker before the frame's right eye can finish): game
+// frame `frame` was drawn with the game's own camera, not ours: its pair is never shown (the pair before it stays
+// up, and the runtime reprojects it for that frame).
+void Withhold(uint64_t frame);
 // ResizeBuffers: waits (at most `ms`) for the copies queued on the game's queue.
 bool Drain(unsigned ms);
 
