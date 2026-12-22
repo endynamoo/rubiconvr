@@ -34,8 +34,17 @@ patches in `safetyhook.cpp` (each marked "TsushimaVR patch"); see `externals/saf
 |---|---|---|---|
 | `amd_fidelityfx_dx12.dll` 1.0.1.41314 | AMD's FidelityFX SDK v1.1.4, `PrebuiltSignedDLL/`, unchanged | MIT | Advanced Micro Devices |
 
-Its SHA-256 is pinned in `tools/check_release_files.ps1`. The licence texts of everything on this page are in the
+Its SHA-256 is pinned in `tools/check_release_files.ps1`. The licence texts of everything above are in the
 release's `licences` folder.
+
+## Sound recordings
+
+The reload sounds planned for the alpha are layered from recordings in the
+[Sonniss GDC 2026 Game Audio Bundle](https://sonniss.com/gameaudiogdc/), by 344 Audio, Sonic Bat, SoundBits,
+InMotionAudio and Epic Stock Media, under the
+[GDC Game Audio bundle licence](https://sonniss.com/gdc-bundle-license/). They will be packed inside the release
+zip. The recordings are not in this repository and are not covered by its MIT licence: neither the originals nor
+the edited sounds may be passed on as sound files, or used to train or develop AI.
 
 ## Carried over from Genkō: Fallen Tsushima
 

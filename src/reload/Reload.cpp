@@ -315,8 +315,8 @@ void Tell(const Output& out, const Ammo& a, const Config& c, double now) {
             const PartWork::Last& l = out.lastShut[static_cast<int>(f.eventWeapon)];
             char how[160];
             if (f.byHand)
-                std::snprintf(how, sizeof(how), "by the %s hand, its way in %.2f s, %.2f s after its turn came%s", hand, l.stroke, l.since,
-                              l.tries ? ", not in one go" : "");
+                std::snprintf(how, sizeof(how), "by the %s hand, %s%s, its way in %.2f s, %.2f s after its turn came%s", hand, l.straight ? "straight in" : "along its way",
+                              l.slap ? " with a slap" : "", l.stroke, l.since, l.tries ? ", not in one go" : "");
             else std::snprintf(how, sizeof(how), "by itself (the quick reload, nobody came for %g s, or the weapon was put away)", c.partsWait);
             if (f.partsLeft > 0) Log("reload: part %d of the %s arm's weapon is SHUT %s; %d to go", f.part + 1, weapon, how, f.partsLeft);
             else if (f.perfect)
@@ -334,11 +334,13 @@ void SayPlan(Arm arm, const WeaponPlan& p, float metresACm, const Config& c) {
     std::string s;
     for (int k = 0; k < std::min(p.parts, kMostParts); ++k) {
         const PartStep& t = p.part[k];
-        const Way way(t, metresACm, c.partsZone);
+        const Way way(t, metresACm, c.partsZone, arm == Arm::Left ? -1.0f : 1.0f);
+        char in[48] = "";
+        if (way.into) std::snprintf(in, sizeof(in), " or %.1f cm straight into the gun", way.inward);
         const char* kind = way.kind == PartKind::Pull ? "pull it out" : way.kind == PartKind::Turn ? "push it round" : "press it";
-        char one[200];
-        std::snprintf(one, sizeof(one), "%s%d: bone %d, %s%s, %.1f cm of the hand's, met %.2f %.2f %.2f m from the weapon bone, up at %.0f %%",
-                      s.empty() ? "" : "; ", k + 1, t.bone, kind, way.tap ? " (a tap)" : "", way.length, t.touch.x, t.touch.y, t.touch.z, t.openAt * 100);
+        char one[240];
+        std::snprintf(one, sizeof(one), "%s%d: bone %d, %s%s, %.1f cm of the hand's%s, met %.2f %.2f %.2f m from the weapon bone, up at %.0f %%",
+                      s.empty() ? "" : "; ", k + 1, t.bone, kind, way.tap ? " (a tap)" : "", way.length, in, t.touch.x, t.touch.y, t.touch.z, t.openAt * 100);
         s += one;
     }
     Log("reload: the %s arm's weapon %u has a PLAN, %d part(s) for the hand after the magazine: %s", Side(arm), p.weapon, p.parts, s.c_str());
