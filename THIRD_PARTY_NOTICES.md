@@ -39,10 +39,10 @@ release's `licences` folder.
 
 ## Sound recordings
 
-The reload sounds planned for the alpha are layered from recordings in the
+The recorded sounds of the reload and the holsters (`rubiconvr_sounds.pak`, docs/RELOAD.md) are layered from recordings in the
 [Sonniss GDC 2026 Game Audio Bundle](https://sonniss.com/gameaudiogdc/), by 344 Audio, Sonic Bat, SoundBits,
 InMotionAudio and Epic Stock Media, under the
-[GDC Game Audio bundle licence](https://sonniss.com/gdc-bundle-license/). They will be packed inside the release
+[GDC Game Audio bundle licence](https://sonniss.com/gdc-bundle-license/). They are packed inside the release
 zip. The recordings are not in this repository and are not covered by its MIT licence: neither the originals nor
 the edited sounds may be passed on as sound files, or used to train or develop AI.
 
