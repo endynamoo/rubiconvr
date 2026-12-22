@@ -2,15 +2,26 @@
 // (src/reload/PartFind.h): found, pinned, lost, found again, two arms with one model, another weapon, another sortie; a bone
 // out of date, hidden or unreadable; one reload cut out of the stream, and the trace's lines (PartTrack.h). Run:
 //   build\bin\part_watch_selftest.exe
+// A real run's file through the same code, and the plan that comes of it (nothing of it is kept here):
+//   part_watch_selftest.exe replay rubiconvr_reload_parts.csv [the seven numbers of a plan's `stands`] [size N] [plans FILE]
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS  // sscanf
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
 #include "bridge_fake.h"
 #include "reload/PartFind.h"
+#include "reload/PartPlanStore.h"
 #include "reload/PartTrack.h"
 
 using bridgetest::Check;
@@ -659,15 +670,345 @@ void TestLines() {
     Check(csv.find("1,Body,1.00000,2.00000,3.00000,0.00000,0.00000,0.29552,0.95534,2.0000,2.0000,2.0000,") != std::string::npos, "a turned bone's quaternion and scale");
 }
 
+// A gun whose every shot throws its bolt back, its cover back and its magazine's carrier up; the reload drops the magazine,
+// throws the cover up and forward, pulls the bolt too, and shuts it all again. Made up, but of the kind run72 has shown.
+struct Kicker {
+    Rig rig;
+    Stance stance;
+    Cutter cutter{Arm::Right};
+    std::vector<Cut> cuts;
+    double t = 50, shot = -9, begun = -9;
+    int rounds = 20;
+    float total = 1.5f;
+    bool locks = false;         // the last shot leaves the bolt back, and the reload shuts it
+    bool coverStays = false, loading = false;
+    float spin = 0;             // degrees a second: bone 7
+
+    explicit Kicker(bool radar = false) {
+        const Bone bones[] = {{"g", -1, {0, 0, 0}},           {"g_00", 0, {0, 0, 0}},          {"g_01", 1, {1.5f, 0, 0}},    {"g_02", 2, {0, -0.35f, 0}},
+                              {"g_03", 3, {0, 0.05f, 0}},     {"g_04", 1, {0.25f, 0.6f, 0}},   {"g_05", 1, {0.1f, 0.6f, 0}}, {"g_06", 1, {0.5f, 0.9f, 0}}};
+        rig.model = "g";
+        for (const Bone& b : bones) {
+            if (!radar && rig.names.size() == 7) break;
+            rig.names.push_back(b.name);
+            rig.parents.push_back(static_cast<int16_t>(b.parent));
+            bd::Xf x;
+            x.t = b.at + (b.parent >= 0 ? rig.rest[static_cast<size_t>(b.parent)].t : V3{});
+            rig.rest.push_back(x);
+        }
+        if (radar) spin = 200;
+    }
+    static float Ramp(double s, double a, double b) { return static_cast<float>(std::clamp((s - a) / (b - a), 0.0, 1.0)); }
+    static float Trip(double s, double a, double b, double c, double d) { return Ramp(s, a, b) - Ramp(s, c, d); }
+    void Step() {
+        t += 1.0 / 100;
+        const double s = t - begun, k = t - shot;
+        const bool active = s < total && begun > 0;
+        if (loading && s >= total) rounds = 20, loading = false;
+        Frame f;
+        f.t = t;
+        f.rig = &rig;
+        f.generation = 1;
+        f.count.ok = true;
+        f.count.weapon = 7;
+        f.count.rounds = rounds;
+        f.count.active = active;
+        f.count.elapsed = active ? static_cast<float>(s) : 0;
+        f.count.total = active ? total : 0;
+        f.bones.model = rig.rest;
+        const float kick = Trip(k, 0, 0.03, 0.1, 0.2), in = Trip(s, 1.36, 1.42, 1.6, 1.7);
+        auto move = [&](size_t b, V3 by) { f.bones.model[b].t = f.bones.model[b].t + by; };
+        const float mag = -0.25f * Trip(s, 0, 0.1, 1.36, 1.42), carrier = 0.2f * std::max(kick, in);
+        move(2, {0, carrier, 0});
+        move(3, {0, carrier + mag, 0});
+        move(4, {0, carrier + mag, 0});
+        const bool empty = locks && rounds == 0 && k > 0.03;
+        const float bolt = locks ? (empty ? 1.0f : begun > 0 && s < 1.9 ? 1 - Ramp(s, 1.55, 1.7) : kick) : std::max(kick, Trip(s, 0.53, 0.57, 1.7, 1.85));
+        move(5, {-0.4f * bolt, 0, 0});
+        const float shut = coverStays ? 0 : 1.0f;
+        move(6, {0.45f * (Ramp(s, 0.43, 0.53) - shut * Ramp(s, 1.36, 1.39)) * (begun > 0) - 0.25f * kick - 0.2f * Trip(s, 0.3, 0.34, 0.43, 0.46),
+                 0.3f * (Ramp(s, 0.3, 0.34) - shut * Ramp(s, 1.46, 1.6)) * (begun > 0), 0});
+        if (rig.names.size() == 8) {
+            const float a = static_cast<float>(std::fmod(t * spin, 360.0)) * 0.017453292f;
+            f.bones.model[7].r0 = {std::cos(a), 0, std::sin(a)};
+            f.bones.model[7].r2 = {-std::sin(a), 0, std::cos(a)};
+        }
+        stance.Tick(f);
+        Cut c;
+        if (cutter.Tick(f, &c)) {
+            stance.Fill(&c.track);
+            cuts.push_back(std::move(c));
+        }
+    }
+    void Wait(double seconds) {
+        for (int i = static_cast<int>(seconds * 100 + 0.5); i > 0; --i) Step();
+    }
+    void Empty() {
+        while (rounds > 0) {
+            --rounds;
+            shot = t + 1.0 / 100;
+            Wait(0.1);
+        }
+    }
+    // `after`: s from the last shot on.
+    PlanMade Reload(double after) {
+        Empty();
+        Wait(after - 0.1 > 0 ? after - 0.1 : 0);
+        begun = t + 1.0 / 100;
+        loading = true;
+        const size_t had = cuts.size();
+        Wait(spin ? 4 : 2.4);  // one that never stands still is cut off at 2.5 times the reload's length
+        if (cuts.size() != had + 1) return {};
+        PartTrack& x = cuts.back().track;
+        x.measured = true;
+        return MakePlan(x, 7, Feed::Magazine, 20);
+    }
+};
+
+bool Notes(const PlanMade& m, const char* what) {
+    return std::any_of(m.notes.begin(), m.notes.end(), [&](const std::string& n) { return n.find(what) != std::string::npos; });
+}
+void Say(const PlanMade& m) {
+    std::printf("      %s\n", m.plan.ok ? PlanText(m.plan, Arm::Right).c_str() : m.why.c_str());
+    for (const std::string& n : m.notes) std::printf("        (%s)\n", n.c_str());
+}
+
+void TestStance() {
+    auto cover = [](const PlanMade& m, int at = 0) {
+        const PartStep& s = m.plan.part[at];
+        return m.plan.ok && m.plan.magazineBone == 3 && s.bone == 6 && s.kind == PartKind::Press && Near(s.shut.t, {0.1f, 0.6f, 0}, 1e-3f) &&
+               Near(s.open.t, {0.55f, 0.9f, 0}, 0.02f);
+    };
+    {
+        Kicker g;
+        g.Wait(3);
+        const PlanMade m = g.Reload(0.13);
+        Say(m);
+        const PartTrack& t = g.cuts.at(0).track;
+        Check(t.stand.size() == 7 && Near(t.stand[5].t, {0.25f, 0.6f, 0}, 1e-4f) && Near(t.stand[3].t, {1.5f, -0.35f, 0}, 1e-4f) && t.stood[5] > 2,
+              "the rest is where the gun stood before, not where the last shot's kick had it");
+        Check(t.shots == 20 && t.kicks == (1ull << 2 | 1ull << 5 | 1ull << 6) && Near(t.kick[5].t, {-0.15f, 0.6f, 0}, 0.01f) && Near(t.kick[3].t, t.stand[3].t, 1e-4f),
+              "what its shots move, each from its parent");
+        Check(cover(m) && m.plan.parts == 1, "a kick just before the reload: the cover is the only part, shut where it is shut");
+        Check(Notes(m, "bone 5 g_04 goes there with every shot too") && Notes(m, "bone 2 g_01 goes there with every shot too"), "... the bolt and the carrier are the game's");
+        Check(Near(m.plan.well, {1.5f, -0.35f, 0}, 0.01f) && m.plan.into.y > 0.99f, "... and the magazine that only drops 0.25 m is found, its way in is up");
+        Check(std::fabs(m.plan.closesAt - 1.36f / 1.5f) < 0.015f && std::fabs(m.plan.part[0].closesAt - 1.36f / 1.5f) < 0.015f &&
+                  std::fabs(m.plan.part[0].startsAt - 0.3f / 1.5f) < 0.015f && m.plan.part[0].shutAt == 1,
+              "... with the moments it all begins to close");
+        const std::vector<Mover> all = Movers(t);
+        const auto bolt = std::find_if(all.begin(), all.end(), [](const Mover& x) { return x.bone == 5; });
+        if (bolt != all.end()) std::printf("      %s\n", MoverLine(t, *bolt).c_str());
+        Check(bolt != all.end() && bolt->back > 1.8f && std::fabs(bolt->kick - 0.4f) < 0.01f &&
+                  MoverLine(t, *bolt).find("a shot moves it 0.4") != std::string::npos,
+              "the log tells the ways from the rest, and which a shot takes too");
+        const std::string lines = CsvStand(t, 1);
+        Check(lines.find("# R reload 1: bone 5 stands at (0.250, 0.600, 0.000)") != std::string::npos && lines.find("take it to (-0.1") != std::string::npos,
+              "the file has the rest beside the frames");
+    }
+    {
+        // Found in the middle of a fight: it fires at once, and reloads.
+        Kicker g;
+        const PlanMade m = g.Reload(0.15);
+        Say(m);
+        Check(!m.plan.ok && g.cuts.at(0).track.stand.empty() && m.why.find("not known yet how the gun stands") != std::string::npos, "never seen at rest: nothing is learned");
+        Check(CsvStand(g.cuts.at(0).track, 1).find("not known yet") != std::string::npos, "... and the file says so");
+        g.Wait(2);
+        Check(cover(g.Reload(0.13)), "... the next reload is");
+        g.Wait(0.1);
+        Check(cover(g.Reload(0.13)) && g.cuts.at(2).track.shots > 20, "carried on over the run: no pause before this one");
+    }
+    {
+        // Its bolt stays back on an empty magazine, and stands so for longer than it ever stood shut.
+        Kicker g;
+        g.locks = true;
+        g.Wait(3);
+        const PlanMade m = g.Reload(20);
+        Say(m);
+        Check(Near(g.cuts.at(0).track.stand[5].t, {0.25f, 0.6f, 0}, 1e-4f), "an empty gun with its bolt open: its rest is the shut one still");
+        Check(m.plan.ok && m.plan.parts == 2 && m.plan.part[0].bone != m.plan.part[1].bone && !Notes(m, "bone 5"), "the last shot leaves the bolt open, the reload shuts it: a part");
+        const PartStep& bolt = m.plan.part[m.plan.part[0].bone == 5 ? 0 : 1];
+        Check(bolt.bone == 5 && bolt.along.x > 0.99f && std::fabs(bolt.travel - 0.4f) < 0.01f, "... pressed forward 0.4 m");
+        Kicker quick;
+        quick.locks = true;
+        quick.Wait(3);
+        Check(quick.Reload(0.13).plan.parts == 2, "... also with the reload right behind the last shot");
+    }
+    {
+        Kicker g;
+        g.coverStays = true;
+        g.Wait(3);
+        const PlanMade m = g.Reload(0.3);
+        Say(m);
+        Check(!m.plan.ok && !m.plan.parts && m.why.find("bone 6 g_05 did not come back") != std::string::npos, "a cover that does not come back: no plan, and why");
+    }
+    {
+        Kicker g(true);
+        g.Wait(3);
+        const PlanMade m = g.Reload(0.3);
+        Say(m);
+        Check(cover(m) && m.plan.parts == 1 && g.cuts.at(0).track.stood[7] == 0 && Notes(m, "bone 7"), "a bone that never stands still: left out, the rest is learned");
+        int elsewhere = 0;
+        Check(g.stance.Bones(&elsewhere) == 7 && !elsewhere, "seven of its eight bones stand, all where the skeleton has them");
+    }
+}
+
+// ---- A real run's file --------------------------------------------------------------------------------------------------------------
+
+struct Tape {
+    struct Gun {
+        Rig rig;
+        std::vector<Frame> frames;
+    };
+    std::map<char, Gun> arm;
+};
+
+bool ReadTape(const char* path, Tape* out) {
+    std::ifstream in(path);
+    if (!in) return false;
+    std::string line;
+    char arm = 0;
+    double last = -1;
+    char lastArm = 0;
+    while (std::getline(in, line)) {
+        char who = 0, name[128] = "";
+        unsigned id = 0;
+        int b = 0, p = 0;
+        V3 at;
+        if (std::sscanf(line.c_str(), "# %c %u %127[^:]: %d bones", &who, &id, name, &b) == 4 && (who == 'L' || who == 'R')) {
+            arm = who;
+            out->arm[arm].rig = Rig{};
+            out->arm[arm].rig.model = name;
+        } else if (arm && std::sscanf(line.c_str(), "# %d %127s under %d %*s at rest (%f, %f, %f)", &b, name, &p, &at.x, &at.y, &at.z) == 6) {
+            Rig& r = out->arm[arm].rig;
+            if (b != static_cast<int>(r.names.size())) continue;
+            r.names.push_back(name);
+            r.parents.push_back(static_cast<int16_t>(p));
+            bd::Xf x;
+            x.t = at;
+            r.rest.push_back(x);
+        }
+        if (line.empty() || line[0] == '#' || line[0] == 't') continue;
+        std::vector<std::string> w;
+        std::istringstream cells(line);
+        for (std::string s; std::getline(cells, s, ',');) w.push_back(s);
+        if (w.size() != 26) continue;
+        auto num = [&](size_t i) { return std::strtod(w[i].c_str(), nullptr); };
+        auto real = [&](size_t i) { return static_cast<float>(num(i)); };
+        std::vector<Frame>& frames = out->arm[w[1][0]].frames;
+        if (num(0) != last || w[1][0] != lastArm) {
+            Frame f;
+            f.t = last = num(0);
+            lastArm = w[1][0];
+            f.generation = 1;
+            f.count.ok = true;
+            f.count.weapon = static_cast<uint32_t>(num(3));
+            f.count.rounds = static_cast<int>(num(4));
+            f.count.active = num(6) != 0;
+            f.count.elapsed = real(7);
+            f.count.total = real(8);
+            f.count.waits = num(9) != 0;
+            f.count.ours = num(10) != 0;
+            f.still = (static_cast<int>(num(25)) & kCsvStill) != 0;
+            frames.push_back(f);
+        }
+        bd::Xf x = bd::FromQs({{real(15), real(16), real(17)}, {real(18), real(19), real(20), real(21)}, {1, 1, 1}});
+        x.r0 = x.r0 * real(22);
+        x.r1 = x.r1 * real(23);
+        x.r2 = x.r2 * real(24);
+        Frame& f = frames.back();
+        const uint64_t bit = 1ull << f.bones.model.size();
+        if (static_cast<int>(num(25)) & kCsvUnread) f.bones.unread |= bit;
+        if (static_cast<int>(num(25)) & kCsvHidden) f.bones.hidden |= bit;
+        f.bones.model.push_back(x);
+    }
+    return true;
+}
+
+int Replay(int argc, char** argv) {
+    Tape tape;
+    if (argc < 3 || !ReadTape(argv[2], &tape)) return std::printf("no such file\n"), 1;
+    bd::Xf toWeapon;
+    bool measured = false;
+    int size = 30;
+    const char* plans = nullptr;
+    for (int i = 3; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "size") && i + 1 < argc) size = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "plans") && i + 1 < argc) plans = argv[++i];
+        else if (i + 6 < argc) {
+            float v[7];
+            for (int k = 0; k < 7; ++k) v[k] = static_cast<float>(std::atof(argv[i + k]));
+            toWeapon = bd::FromQs({{v[0], v[1], v[2]}, {v[3], v[4], v[5], v[6]}, {1, 1, 1}});
+            measured = true;
+            i += 6;
+        }
+    }
+    std::vector<plans::Card> cards;
+    for (auto& [who, gun] : tape.arm) {
+        if (gun.frames.empty()) continue;
+        gun.rig.toWeapon = toWeapon;
+        gun.rig.measured = measured;
+        for (Frame& f : gun.frames) f.rig = &gun.rig;
+        const Arm arm = who == 'L' ? Arm::Left : Arm::Right;
+        // The file has little but reloads: the gun's standing about before them is not in it. A frame in which it stands, loaded.
+        const auto stands = std::find_if(gun.frames.begin(), gun.frames.end(), [](const Frame& f) { return f.still && f.count.rounds > 0 && !f.count.active; });
+        for (int idle = 0; idle < 2; ++idle) {
+            if (idle && stands == gun.frames.end()) continue;
+            std::printf("\n%c arm, %s, %s\n", who, gun.rig.model.c_str(),
+                        idle ? ("with two seconds of the gun as it stands at t_s " + std::to_string(stands->t) + " put before it all").c_str() : "the file as it is");
+            Stance stance;
+            Cutter cutter(arm);
+            if (idle)
+                for (int i = 0; i < 200; ++i) {
+                    Frame f = *stands;
+                    f.t = gun.frames[0].t - 3 + 0.01 * i;
+                    stance.Tick(f);
+                }
+            auto done = [&](Cut& c) {
+                stance.Fill(&c.track);
+                std::printf("  reload %d: %d frames, %.2f s; %s; %d shots seen; rest %s\n", c.number, static_cast<int>(c.track.sample.size()), c.track.seconds, c.how,
+                            c.track.shots, c.track.stand.empty() ? "NOT KNOWN" : "known");
+                for (const Mover& m : Movers(c.track)) std::printf("    %s\n", MoverLine(c.track, m).c_str());
+                const PlanMade m = MakePlan(c.track, c.track.weapon, Feed::Magazine, size);
+                std::printf("    -> %s\n", m.plan.ok ? PlanText(m.plan, arm).c_str() : ("no plan: " + m.why).c_str());
+                for (const std::string& n : m.notes) std::printf("       (%s)\n", n.c_str());
+                if (!m.plan.ok) return;
+                plans::Card card;
+                card.arm = arm;
+                card.model = c.track.model;
+                card.bones = static_cast<int>(c.track.names.size());
+                card.mark = plans::MarkOf(c.track.names, c.track.parents);
+                card.size = size;
+                card.plan = m.plan;
+                card.toWeapon = c.track.toWeapon;
+                if (m.plan.magazineBone >= 0) card.magazineName = c.track.names[static_cast<size_t>(m.plan.magazineBone)];
+                for (int i = 0; i < m.plan.parts; ++i) card.partName[i] = c.track.names[static_cast<size_t>(m.plan.part[i].bone)];
+                const std::string bad = plans::WhyNotSound(card);
+                std::printf("%s%s", plans::CardText(card).c_str(), bad.empty() ? "" : ("NOT SOUND: " + bad + "\n").c_str());
+                if (bad.empty()) cards.push_back(card);
+            };
+            Cut c;
+            for (const Frame& f : gun.frames) {
+                stance.Tick(f);
+                if (cutter.Tick(f, &c)) done(c);
+            }
+            if (cutter.Lost(gun.frames.back().t + 1, "the file ends", &c)) done(c);
+        }
+    }
+    if (plans && !cards.empty()) std::ofstream(plans, std::ios::binary) << plans::BookText({cards.back()});
+    return 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "replay")) return Replay(argc, argv);
     TestFind();
     TestSearch();
     TestBones();
     TestSettle();
     TestTrack();
     TestTrackEnds();
+    TestStance();
     TestLines();
     if (bridgetest::g_failures) std::printf("\n%d FAILED\n", bridgetest::g_failures);
     else std::printf("\nall ok\n");

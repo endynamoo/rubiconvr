@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -53,6 +54,7 @@ struct Item {
     int reload = 0;
     bool hand = false;          // the cut goes to Others::track too
     bool isFrame = false;
+    bool trace = false;         // how the cut's gun stands goes into the file
 };
 std::mutex g_lock;
 std::vector<Item> g_waiting;
@@ -78,6 +80,9 @@ void SayCut(const Cut& c) {
         t.sample.empty() ? 0.0f : t.sample.back().at, t.seconds, c.roundsBefore, c.roundsAfter, c.how, c.FromEmpty() ? "" : "; it began with rounds left",
         c.began ? "" : "; its beginning was missed", t.ours ? "; WE moved its bones in it" : "",
         c.measured ? "" : "; places in the model's OWN space: how it stands in the hand is not measured");
+    if (t.stand.empty())
+        Log("parts: %s: reload %d: the gun was not seen loaded and left alone for a second yet: its bones' ways are told from just before the reload, a shot's kick may be in them",
+            ArmName(t.arm), c.number);
     Log("parts: %s: reload %d: %s", ArmName(t.arm), c.number, ClockLine(c.clock).c_str());
     const std::vector<Mover> movers = Movers(t);
     if (movers.empty()) Log("parts: %s: reload %d: NO bone moved by itself", ArmName(t.arm), c.number);
@@ -125,6 +130,7 @@ DWORD WINAPI Writer(void*) {
         for (const Item& i : work) {
             if (i.cut) {
                 SayCut(*i.cut);
+                if (i.trace) text += CsvStand(i.cut->track, i.cut->number);
                 if (i.hand && g_others.track) g_others.track(i.cut->track);
             } else if (i.isFrame) {
                 CsvFrame(i.frame, i.arm, i.reload, &text);
@@ -177,6 +183,9 @@ struct ArmWatch {
     AnimNow anim;
     std::set<int> animsShown;    // whose data is in the log
     double csvTo = -1;           // the newest frame in the file
+    std::map<std::string, Stance> stances;   // by the model: kept over the whole run
+    Stance* stance = nullptr;                // the newest frame's
+    std::set<std::string> stands;            // whose rest is in the log
     std::set<std::pair<std::string, NoMeasure>> notMeasured;   // model and reason: once each in the log
 };
 
@@ -392,8 +401,20 @@ void GiveFrame(ArmWatch& a, const Frame& f) {
     Give(std::move(i));
 }
 
+// Once for a weapon: from here on its reloads can be learned from.
+void SayStands(ArmWatch& a, const Rig& r) {
+    if (!a.stance->Known() || !a.stands.insert(r.model).second) return;
+    int elsewhere = 0;
+    const int n = a.stance->Bones(&elsewhere);
+    Log("parts: %s: %s: it is known how it stands at rest: %d of its %d bones stand still, %d of them not where the skeleton has them", ArmName(a.arm),
+        r.model.c_str(), n, static_cast<int>(r.names.size()), elsewhere);
+}
+
 void GiveCut(ArmWatch& a, Cut&& c) {
+    // The track's own weapon: the one in the hand may be another by now.
+    if (const auto it = a.stances.find(c.track.model); it != a.stances.end()) it->second.Fill(&c.track);
     Item i;
+    i.trace = g_words.trace;
     i.arm = a.arm;
     i.hand = !g_words.off;
     i.cut = std::make_unique<Cut>(std::move(c));
@@ -419,6 +440,7 @@ void LookAt(ArmWatch& a, const bridge::ammo::WeaponModule& module, uint64_t play
         a.settle.Reset();
         a.haveLast = false;
         a.measure = Measure{};
+        a.stance = &a.stances[w.rig->model];
     }
     TryMeasure(a, w, now);
     double at = t;
@@ -437,6 +459,10 @@ void LookAt(ArmWatch& a, const bridge::ammo::WeaponModule& module, uint64_t play
     a.last = f.bones;
     a.haveLast = true;
     SayAnims(a, f);
+    if (a.stance) {
+        a.stance->Tick(f);
+        SayStands(a, *w.rig);
+    }
     const bool done = a.cutter.Tick(f, &cut);
     if (a.cutter.Began()) {
         Log("parts: %s: a reload begins: weapon %u, rounds %d (aside %d), %.2f of %.2f s", ArmName(a.arm), c.weapon, c.rounds, c.aside, c.elapsed, c.total);

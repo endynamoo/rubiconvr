@@ -116,6 +116,7 @@ inline std::string WhyNotSound(const Card& c) {
     if (p.magazineBone < -1 || p.magazineBone >= c.bones) return "its magazine's bone";
     if (p.magazineBone < 0 && !p.parts) return "neither a magazine nor a part";
     if (p.parts < 0 || p.parts > kMostParts) return "too many parts";
+    if (!(p.closesAt >= 0 && p.closesAt <= 1)) return "its closes_at";
     if (!place(p.magazineIn.t) || !place(p.well) || !unit(p.into)) return "the magazine's places";
     const uint64_t all = c.bones >= 64 ? ~0ull : (1ull << c.bones) - 1;
     uint64_t used = p.magazineBone >= 0 ? 1ull << p.magazineBone : 0;
@@ -133,7 +134,8 @@ inline std::string WhyNotSound(const Card& c) {
         if (!unit(s.along) || !unit(s.axis)) return which + "its along or axis";
         if (!(s.travel >= 0.01f && s.travel <= 10)) return which + "its travel";
         if (!(s.turnDeg >= 0 && s.turnDeg <= 180) || (s.kind == PartKind::Turn && s.turnDeg < 1)) return which + "its turn";
-        if (!(s.openAt >= 0 && s.openAt <= s.shutAt && s.shutAt <= 1)) return which + "open_at or shut_at";
+        if (!(s.startsAt >= 0 && s.startsAt <= s.openAt && s.openAt <= s.closesAt && s.closesAt <= s.shutAt && s.shutAt <= 1))
+            return which + "starts_at, open_at, closes_at or shut_at";
         if (!(s.touchSure >= 0 && s.touchSure <= 1)) return which + "touch_sure";
     }
     return "";
@@ -182,7 +184,7 @@ inline std::string CardText(const Card& c) {
     s += "weapon " + std::to_string(p.weapon) + "\narm " + (c.arm == Arm::Left ? "left" : "right") + "\n";
     if (!Word(c.model).empty()) s += "model " + Word(c.model) + "\n";
     s += "skeleton " + std::to_string(c.bones) + " " + mark + "\nsize " + std::to_string(c.size) + "\nseconds" + Numbers({p.seconds}) + "\n";
-    s += "stands" + Text(c.toWeapon) + "\n";
+    s += "stands" + Text(c.toWeapon) + "\ncloses_at" + Numbers({p.closesAt}) + "\n";
     auto name = [](const std::string& n) { return Word(n).empty() ? std::string() : " " + Word(n); };
     if (p.magazineBone >= 0) {
         s += "magazine " + std::to_string(p.magazineBone) + name(c.magazineName) + "\n";
@@ -195,7 +197,8 @@ inline std::string CardText(const Card& c) {
         if (t.with) s += "  with" + Bones(t.with) + "\n";
         s += "  shut" + Text(t.shut) + "\n  open" + Text(t.open) + "\n  along" + Text(t.along) + "\n  travel" + Numbers({t.travel}) + "\n";
         if (t.turnDeg > 0) s += "  axis" + Text(t.axis) + "\n  turn" + Numbers({t.turnDeg}) + "\n";
-        s += "  touch" + Text(t.touch) + "\n  touch_sure" + Numbers({t.touchSure}) + "\n  open_at" + Numbers({t.openAt}) + "\n  shut_at" + Numbers({t.shutAt}) + "\n";
+        s += "  touch" + Text(t.touch) + "\n  touch_sure" + Numbers({t.touchSure}) + "\n  starts_at" + Numbers({t.startsAt}) + "\n  open_at" + Numbers({t.openAt}) +
+             "\n  closes_at" + Numbers({t.closesAt}) + "\n  shut_at" + Numbers({t.shutAt}) + "\n";
         if (t.tap) s += "  tap\n";
     }
     return s + "end\n";
@@ -206,8 +209,9 @@ inline std::string BookText(const std::vector<Card>& cards) {
         "# How your weapons are reloaded by hand. Rubicon Eyes learned this on this PC from the game's own reload.\n"
         "# Every number may be corrected here; it counts within a second. Places and ways are metres in the weapon bone's frame:\n"
         "# x along the barrel, y up (down for the left arm's guns), z across; the four numbers after a place are its turn (a\n"
-        "# quaternion). open_at and shut_at are shares of the game's reload. A weapon whose lines do not add up is left out and\n"
-        "# learned again. `stands` is how the weapon's model stood in that frame when it was learned: measured, best left as it is.\n"
+        "# quaternion). starts_at, open_at, closes_at and shut_at are shares of the game's reload: a part begins to open, is open,\n"
+        "# begins to shut, is shut; closes_at before the parts is the first of it all. A weapon whose lines do not add up is left\n"
+        "# out and learned again. `stands` is how the weapon's model stood in that frame when it was learned: measured, best left as it is.\n"
         "# To learn a weapon again, delete its lines (weapon to end); for all of them delete this file, or write `parts learn` into\n"
         "# rubiconvr_reload.txt for a moment.\n";
     for (const Card& c : cards) s += "\n" + CardText(c);
@@ -232,8 +236,8 @@ inline BookParse ParseBook(const std::string& text) {
             if (bad.empty() && had.find(std::string(" ") + w + " ") == std::string::npos) bad = std::string("a `") + w + "` line is missing before line " + std::to_string(no);
     };
     auto close = [&] {
-        if (part) missing({"bone", "shut", "open", "along", "travel", "touch", "open_at", "shut_at"});
-        else missing({"arm", "skeleton", "size", "seconds", "stands"});
+        if (part) missing({"bone", "shut", "open", "along", "travel", "touch", "starts_at", "open_at", "closes_at", "shut_at"});
+        else missing({"arm", "skeleton", "size", "seconds", "stands", "closes_at"});  // run72's had none, and its last shot's kick in it: again
         if (!part && c.plan.magazineBone >= 0) missing({"magazine_in", "well", "into"});
         had = " ";
     };
@@ -348,6 +352,7 @@ inline BookParse ParseBook(const std::string& text) {
                 c.size = static_cast<int>(std::clamp(f, 0.0f, 1e6f));
             } else if (k == "seconds") one(&p.seconds);
             else if (k == "stands") pose(&c.toWeapon);
+            else if (k == "closes_at") one(&p.closesAt);
             else if (k == "magazine") bone(&p.magazineBone, &c.magazineName);
             else if (k == "magazine_with") bones(&p.magazineWith);
             else if (k == "magazine_in") pose(&p.magazineIn);
@@ -365,7 +370,9 @@ inline BookParse ParseBook(const std::string& text) {
             else if (k == "turn") one(&part->turnDeg);
             else if (k == "touch") place(&part->touch);
             else if (k == "touch_sure") one(&part->touchSure);
+            else if (k == "starts_at") one(&part->startsAt);
             else if (k == "open_at") one(&part->openAt);
+            else if (k == "closes_at") one(&part->closesAt);
             else if (k == "shut_at") one(&part->shutAt);
             else if (k == "tap" && w.size() == 1) part->tap = true;
             else if (bad.empty()) bad = "line " + std::to_string(no) + ": `" + k + "` is no word of a part's";
