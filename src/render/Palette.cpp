@@ -264,6 +264,7 @@ struct Known {
     bool arms = false, head = false;
 };
 std::atomic<const Known*> g_palettes[kMostPalettes];  // replaced ones are kept (few, and a list may still name them)
+std::atomic<uint32_t> g_metAt[kMostPalettes];         // the Present at which the writer last met it as the AC's
 
 struct Bind {
     uint8_t kind = kNone;  // kCbv, kSrv: a root argument; kTable: a descriptor in a table
@@ -304,7 +305,7 @@ std::atomic<int> g_gpuHomeN{0};
 enum Tally : int {
     kDrawsSeen, kKeysFull,
     kRefs, kDrawsLeftOut,
-    kWritten, kEntries, kAlready, kStale, kNoPose, kNoArms, kDoubt, kNotUpload, kLate, kSharedHead, kRestored, kFault, kRough,
+    kWritten, kEntries, kAlready, kStale, kNoPose, kNoArms, kDoubt, kNotUpload, kLate, kSharedHead, kRestored, kFault, kRough, kOther,
     kPose0, kPose1, kPose2, kPose3,
     kArmFrames, kLeftFrames, kSameFrame, kNewest, kAgeUs, kAges,
     kHeadView, kHeadShadow, kHeadBoth,
@@ -334,6 +335,7 @@ struct Shot {
     std::shared_ptr<const Pose> pose;
     std::shared_ptr<const Moves> test;  // `arms test`: the fixed pose made of it
     uint64_t kick = 0;                  // the camera write it first came after (the frame it is drawn in)
+    uint64_t seen = 0;                  // ... and the last one it was still there after (another one: the AC may be still)
 };
 // The VRIK body's answer for one frame.
 struct Arms {
@@ -389,6 +391,7 @@ struct Snapper {
     std::vector<Qs> qs, solved;
     uint64_t count = 0;
     std::shared_ptr<const Pose> last;
+    uint64_t lastKick = 0;
     // Where the AC stood lately, for its speed: the pose and the place change at different moments of a frame, so two
     // snapshots a tenth of a millisecond apart say nothing about it.
     struct Stood {
@@ -488,6 +491,12 @@ struct Snapper {
         const Xf world = body::FromQs(w);
         const int64_t now = Qpc();
         const bool repeat = sameBytes && Close(world, last->world, 1e-10f, 1e-6f);
+        if (repeat && kick != lastKick) {
+            lastKick = kick;
+            Exclusive lock(&g_shotLock);
+            if (g_shotCount) g_shots[(g_shotCount - 1) % kHistory].seen = kick;
+            g_shotStamp.fetch_add(1, std::memory_order_release);
+        }
         if (repeat && Ms(now - last->qpc) < 4.0) return Got::Same;
         auto p = std::make_shared<Pose>();
         p->n = n;
@@ -517,8 +526,9 @@ struct Snapper {
             x.pose = last;
             x.test = test;
         } else {
-            g_shots[g_shotCount % kHistory] = Shot{last, test, kick};
+            g_shots[g_shotCount % kHistory] = Shot{last, test, kick, kick};
             ++g_shotCount;
+            lastKick = kick;
         }
         g_shotStamp.fetch_add(1, std::memory_order_release);
         return Got::New;
@@ -772,9 +782,11 @@ int ChoosePose(const Learned& l, const Fit* fits) {
     if (l.nTests >= 3) {
         if (!g_framePose && fits[best].Exact()) {
             g_framePose = g_latched[best].pose;
-            g_frameSure = g_latched[best].kick <= g_frameKick && g_frameKick - g_latched[best].kick < 4;
-            for (int k = 0; k < g_latchedN; ++k) g_frameSure &= k == best || !fits[k].Exact();
-            if (g_frameSure) g_lag = g_frameKick - g_latched[best].kick;
+            const Shot& x = g_latched[best];
+            g_frameSure = x.seen == x.kick && x.kick <= g_frameKick && g_frameKick - x.kick < 4;
+            for (int k = 0; k < g_latchedN; ++k)  // the drawn one fits to the floats' last digits
+                g_frameSure &= k == best || !fits[k].ok || fits[k].Score() > std::max(0.004f, 4 * fits[best].Score());
+            if (g_frameSure) g_lag = g_frameKick - x.kick;
         }
         return best;
     }
@@ -898,12 +910,16 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
     for (int k = 0; k < g_latchedN; ++k) fits[k] = FitSpace(l, test, *g_latched[k].pose, g_foundTurn);
     const int k = ChoosePose(l, fits);
     if (k < 0) {
-        Add(kNoPose);
-        if (wantArms) g_frameLeft = true;
+        // Another AC with the same part (the same mesh, so the same draw) stands elsewhere: it keeps its arms.
+        bool here = !g_latchedN;
+        for (int i = 0; i < g_latchedN; ++i) here |= fits[i].offV <= kFitPlace;
+        Add(here ? kNoPose : kOther);
+        if (wantArms && here) g_frameLeft = true;
         if (ours) PutBack(cpu, l.stride, *before);
         return;
     }
     Add(static_cast<Tally>(kPose0 + std::min(k, 3)));
+    g_metAt[ref.palette].store(present, std::memory_order_relaxed);
     Xf v = fits[k].v;
     if (!fits[k].ok) {
         // No snapshot is the drawn frame's: where the AC is comes from the entry nearest its root.
@@ -1595,8 +1611,12 @@ struct Finder {
             else if (same && w.palette >= 0) same = !Slow(*poses[0]) || (agrees = Agrees(*KnownOf(w), e)) != Agree::No;
             else if (same && !(place == w.examplePlace)) return;  // evidence only from the place it was met at
             if (!same) {
-                // Something else is there: a neighbour in the ring read past this buffer's end, or a new mesh.
-                if (++at->second.bad >= 3) DropPlace(place);
+                // Something else is there: a neighbour in the ring read past this buffer's end, a new mesh, or another
+                // AC with the same part (then the writer goes on meeting ours).
+                if (++at->second.bad < 3) return;
+                at->second.bad = 0;
+                if (w.palette < 0 || g_present.load(std::memory_order_relaxed) - g_metAt[w.palette].load(std::memory_order_relaxed) > 300)
+                    DropPlace(place);
                 return;
             }
             at->second.bad = 0;
@@ -1948,11 +1968,11 @@ void LogSecond(Finder& f, const Config& cfg, bool gate, const char* why, Seconds
     if (!cfg.arms && !cfg.hide) return;
     const double ticks = static_cast<double>(g_submitTicks.exchange(0, std::memory_order_relaxed));
     const double most = static_cast<double>(g_submitMost.exchange(0, std::memory_order_relaxed));
-    Log("palette: write: %s%s%s: palettes written +%llu (%llu entries), met again in the same frame +%llu; NOT written: no snapshot fits +%llu, no "
+    Log("palette: write: %s%s%s: palettes written +%llu (%llu entries), met again in the same frame +%llu; NOT written: another AC's +%llu, no snapshot fits +%llu, no "
         "arms solved +%llu, bones not told apart yet +%llu, not in upload memory +%llu, its copy already submitted +%llu, unreadable or not sane +%llu; put back +%llu entries; the "
         "game had NOT rebuilt +%llu; %.2f ms this second on the submitting threads (one submit at most %.3f ms)",
         cfg.arms ? (cfg.test ? "arms (the test pose)" : "arms (the VRIK body's)") : "", cfg.arms && cfg.hide ? " + " : "",
-        cfg.hide ? (cfg.hideDraws ? "head (its draws left out)" : "head (its entries)") : "", s[kWritten], s[kEntries], s[kAlready], s[kNoPose], s[kNoArms],
+        cfg.hide ? (cfg.hideDraws ? "head (its draws left out)" : "head (its entries)") : "", s[kWritten], s[kEntries], s[kAlready], s[kOther], s[kNoPose], s[kNoArms],
         s[kDoubt], s[kNotUpload], s[kLate], s[kFault], s[kRestored], s[kStale], ticks / g_qpcPerMs, most / g_qpcPerMs);
     Log("palette: write: made from the newest snapshot +%llu, the one before +%llu, two before +%llu, older +%llu, of them only roughly +%llu; through copies "
         "+%llu",

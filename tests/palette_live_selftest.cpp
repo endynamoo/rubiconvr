@@ -67,6 +67,8 @@ std::atomic<bool> g_gate{false};
 // Memory the bridge may read: one block, everything of the game's in it.
 constexpr size_t kArena = 1u << 20;
 alignas(4096) uint8_t g_arena[kArena];
+std::atomic<uintptr_t> g_poseAt{0};   // the pose's array, and how often it was read
+std::atomic<uint32_t> g_poseReads{0};
 class ArenaSpace final : public rv::bridge::Space {
 public:
     bool Query(uintptr_t a, rv::bridge::Region* out) override {
@@ -77,6 +79,7 @@ public:
     }
     bool RawRead(uintptr_t a, void* dst, size_t n) override {
         std::memcpy(dst, reinterpret_cast<const void*>(a), n);
+        if (a == g_poseAt.load(std::memory_order_relaxed)) g_poseReads.fetch_add(1);
         return true;
     }
     bool RawWrite(uintptr_t, const void*, size_t) override { return false; }  // the module never writes the game's memory
@@ -208,6 +211,7 @@ void BuildWorld(const Rig& r) {
     namespace rig = rv::acplace::rig;
     using rv::bridge::Addr;
     g_mem.Reset(&g_space, rv::bridge::ImageLayout{});
+    g_poseAt = At(kModel);
     g_table.base = At(0);
     auto address = [&](Addr a, uint32_t rva) {
         auto& x = g_table.at[static_cast<int>(a)];
@@ -425,6 +429,15 @@ struct Game {
         }
     }
 
+    // The module's thread has had a look since: a busy machine may not have let it run. (Not while it reads nothing.)
+    void Seen() {
+        const uint32_t from = g_poseReads.load();
+        if (from == lastReads) return;
+        lastReads = from;
+        for (int i = 0; i < 100 && g_poseReads.load() - from < 4; ++i) Sleep(1);
+    }
+    uint32_t lastReads = 0;
+
     void Solve(const Posed& from) {
         answeredBefore = answered;
         answered = from.model;
@@ -485,6 +498,7 @@ struct Game {
             if (!frozen && !blind && k == 0) {
                 Sleep(1);
                 WriteGame(r, newest, yaw);
+                Seen();
             }
             Sleep(3 / kicks);
         }
@@ -670,6 +684,15 @@ int main(int argc, char** argv) {
         Pose posed = *game.now.pose;
         for (int i = 0; i < r.N(); ++i) posed.model[i] = rv::body::FromQs(solved[i]);
         const Score s = Compare(e, Entries(d.part, posed, Space::WorldTurned), game0);
+        if (g_verbose && (s.close || s.wrong)) {
+            const std::vector<Xf> want = Entries(d.part, posed, Space::WorldTurned);
+            for (size_t i = 0; i < e.size(); ++i)
+                if (!Close(e[i], want[i], F2OfDeg(1.0f), 0.03f)) {
+                    std::printf("    ! frame %d%s, %s, entry %zu (%s): %.2f deg, %.3f m off\n", game.frame, game.still ? " (still)" : "", d.name, i,
+                                r.names[d.part.bones[i]].c_str(), DegOfF2(AxesF2(e[i], want[i])), Apart(e[i], want[i]));
+                    break;
+                }
+        }
         right += s.right;
         close += s.close;
         wrong += s.wrong;

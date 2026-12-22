@@ -45,16 +45,19 @@ void SetBindObserver(BindObserver fn);
 
 // The VR UI's split (ui/UiSplit.h, docs/VR-UI.md 5) runs INSIDE these detours, before the mirror records, so the
 // game's list and its mirror get the same commands and the replay never draws the HUD into an eye's image.
-// - `redirect`: at every OMSetRenderTargets, before the game's call and the mirror's: `n` targets, the first
-//   one's CPU descriptor (`rtv0`, 0: none) and the depth target's (`dsv`, 0: none). True: bind the ONE target
-//   `*out` instead, in the game's list and its mirror alike (the bind observer is told that one too).
+// - `redirect`: at every OMSetRenderTargets, before the game's call and the mirror's: the game's list, `n` targets'
+//   CPU descriptors (`rtvs`; with `range` only the first is there: one range from it) and the depth target's (`dsv`,
+//   0: none). True: bind the ONE target `*out` instead, in the game's list and its mirror alike (the bind observer
+//   is told that one too).
 // - `cleared`: after every ClearRenderTargetView (the game's and the mirror's), with the game's list (an
 //   ID3D12GraphicsCommandList*); a clear it issues through that list comes back through these detours, so the
 //   mirror records it too.
+// - `drawn`: at every DrawInstanced, DrawIndexedInstanced and ExecuteIndirect of the game's list.
 // Called for every list, mirrored or not (and while mirroring is off). nullptr: none (the default).
-using TargetRedirect = bool (*)(unsigned n, uint64_t rtv0, uint64_t dsv, uint64_t* out);
+using TargetRedirect = bool (*)(void* gameList, unsigned n, const uint64_t* rtvs, bool range, uint64_t dsv, uint64_t* out);
 using ClearObserver = void (*)(void* gameList, uint64_t rtv, const float* color, unsigned rects);
-void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared);
+using DrawObserver = void (*)(void* gameList);
+void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared, DrawObserver drawn);
 // Whether OMSetRenderTargets and ClearRenderTargetView are both hooked here (the VR UI's split needs both).
 bool TargetHooksInstalled();
 

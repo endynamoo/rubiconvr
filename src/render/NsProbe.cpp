@@ -854,6 +854,7 @@ void STDMETHODCALLTYPE HkCopyDescriptors(ID3D12Device* self, UINT n, D3D12_CPU_D
     if (type != D3D12_DESCRIPTOR_HEAP_TYPE_RTV && type != D3D12_DESCRIPTOR_HEAP_TYPE_DSV) return;
     const UINT inc = type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV ? g_rtvInc : g_dsvInc;
     if (!inc) return;
+    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV) uisplit::OnCopyRtvs(n, dst, src, inc);  // the VR UI's map of the RTVs
     AcquireSRWLockExclusive(&g_viewLock);
     for (UINT i = 0; i < n; ++i) {
         const auto it = g_views.find(src.ptr + static_cast<SIZE_T>(i) * inc);

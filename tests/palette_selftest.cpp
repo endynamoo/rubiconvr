@@ -379,6 +379,81 @@ void TestRewrite(const Rig& r) {
     Check(!none.ok, "a broken solve gives no moves");
 }
 
+// The VRIK body's answer, solved from another frame's pose, in a palette drawn from this one's.
+void TestAnswer(const Rig& r) {
+    const std::vector<Posed> walk = Walk(r, 30, 100, {-232, 6, -64}, true);
+    std::vector<int> all;
+    for (int i = 0; i < r.N(); ++i) all.push_back(i);
+    const PartOf body = OwnBind(r, all, 5);
+    const Followed f = Follow(r, walk, [&](size_t i) { return Entries(body, *walk[i].pose, Space::WorldTurned); });
+    if (f.verdict != Track::Verdict::Ac) return Check(false, "the answer's palette is learned");
+    const Learned& l = f.learned;
+    const int upper = r.Find("L_UpperArm");
+    std::vector<Qs> solved = walk[17].model;
+    vrik::TurnSubtree(&solved, r.parents, upper, Turn({1, 0, 0}, -50), true);
+    std::vector<uint8_t> moved(static_cast<size_t>(r.N()), 0);
+    for (int b : vrik::Subtree(r.parents, upper)) moved[b] = 1;
+
+    const Posed& at = walk[20];
+    const std::vector<Xf> e = Entries(body, *at.pose, Space::WorldTurned);
+    const Xf v = SpaceXf(Space::WorldTurned, *at.pose, Xf{});
+    Moves m;
+    MovesTo(*at.pose, solved.data(), moved.data(), r.N(), &m);
+    bool on = m.ok, placed = true, turned = true;
+    for (int i = 0; i < l.count; ++i) {
+        const int b = l.bone[i];
+        on &= (m.on[b] != 0) == (moved[b] != 0);
+        if (!m.on[b]) continue;
+        const Xf want = Predict(body.ib[i], rv::body::FromQs(solved[i]), v);
+        placed &= Close(PlaceEntry(l.ib[i], m.to[b], v), want, F2OfDeg(1.0f), 0.05f);
+        turned &= Close(MoveEntry(e[i], v, m.d[b]), want, 1e-4f, 0.02f);
+    }
+    Check(on, "an answer moves the bones it says, no other");
+    Check(placed, "an arm goes where the answer has it, whatever pose that was solved from (placed)");
+    Check(turned, "... and by the change from the drawn frame's own pose, the same");
+
+    // No snapshot is the drawn frame's: the nearest one serves, by the entry nearest the root.
+    Xf test[4];
+    for (int k = 0; k < l.nTests; ++k) test[k] = e[l.tests[k]];
+    Pose off = *at.pose;
+    for (int b = 0; b < r.N(); ++b) {  // every bone some degrees and a hand's breadth away
+        const Xf shake = Rigid(Turn({0, 1, 0}, b % 2 ? 4.0f : -4.0f), {0.05f, b % 3 ? 0.1f : -0.1f, 0});
+        off.model[b] = Mul(shake, off.model[b]);
+    }
+    Fit fits[2] = {FitSpace(l, test, off, Xf{}), Fit{}};
+    Check(!fits[0].ok && fits[0].rough && PickPose(fits, 2) == 0, "a pose a frame or two off is taken when none fits (no flicker)");
+    fits[1] = FitSpace(l, test, *at.pose, Xf{});
+    Check(fits[1].Exact() && PickPose(fits, 2) == 1, "... and never when one fits");
+    const Posed strange = MakePose(r, 5000, 40, {-215, 6, -64}, 10);
+    fits[0] = FitSpace(l, test, *strange.pose, Xf{});
+    Check(!fits[0].ok && !fits[0].rough, "another AC with the same part is not taken for it");
+    const int anchor = AnchorEntry(l, r.parents);
+    Check(anchor >= 0 && r.parents[l.bone[anchor]] < 1, "the entry nearest the root says where the AC is");
+}
+
+// The game blends its animations in the pose's own array (run58).
+void TestWhole(const Rig& r) {
+    const std::vector<uint8_t> line = LineToRoot(r.names, r.parents);
+    Check(line[r.Find("R_Hand")] && line[r.Find("R_ForeArm")] && line[r.Find("L_Clavicle")] && line[r.Find("Head")] && line[r.Find("Pelvis")] &&
+              !line[r.Find("R_Finger0")] && !line[r.Find("R_Thigh")],
+          "the hands and the head down to the root");
+    std::vector<Qs> pose = MakePose(r, 9, 20, {}, 0).model;
+    Check(WholePose(pose.data(), r.N(), line), "a finished pose");
+    std::vector<Qs> half = pose;
+    for (Qs& x : half) x.t = x.t * 2.4f, x.s = x.s * 2.4f;
+    Check(!WholePose(half.data(), r.N(), line), "every place and scale a sum: half-blended");
+    half = pose;
+    half[r.Find("L_ForeArm")].s = V3{1.5f, 1.5f, 1.5f};
+    Check(!WholePose(half.data(), r.N(), line), "one bone of an arm's line half-blended: not whole");
+    half = pose;
+    half[r.Find("R_Finger42")].s = V3{0, 0, 0};
+    half[r.Find("Head_Antenna")].s = V3{3, 3, 3};
+    Check(WholePose(half.data(), r.N(), line), "a scaled finger or two are nothing");
+    for (int i = 0; i < r.N(); ++i)
+        if (!line[i]) half[i].s = V3{3, 3, 3};
+    Check(!WholePose(half.data(), r.N(), line), "... but not every bone beside the line");
+}
+
 void TestParts(const Rig& r) {
     const BoneGroups g = GroupBones(r.names, r.parents);
     Check(g.arm[r.Find("L_UpArmTwist")] == 1 && g.arm[r.Find("R_Finger42")] == 2 && !g.arm[r.Find("L_ArmJoint")] &&
@@ -450,6 +525,12 @@ void TestConfig() {
     Check(p.config.arms && !p.config.test && p.config.hideDraws, "arms from the VRIK body; hide head draws");
     p = ParseConfig("arms off hide head shadows sweep list");
     Check(!p.config.arms && p.config.hideShadows && p.config.sweep && p.config.list, "arms off, hide head shadows, sweep, list");
+    Check(!p.config.HoldsPose(), "arms off: the VRIK body writes the pose as its file says");
+    p = ParseConfig("arms");
+    Check(p.config.HoldsPose() && ParseConfig("learn").config.HoldsPose() && !ParseConfig("hide head").config.HoldsPose(),
+          "arms, learn: the VRIK body's own write is held back");
+    p = ParseConfig("arms on\npose");
+    Check(p.config.arms && !p.config.test && p.config.pose && !p.config.HoldsPose() && p.errors.empty(), "`pose`: it is not");
     p = ParseConfig("hide arms\nbones");
     Check(!p.config.hide && p.errors.find("'bones'") != std::string::npos, "what is not a word is said");
 }
@@ -465,6 +546,8 @@ int main() {
     TestStatic(r);
     TestMoving(r);
     TestRewrite(r);
+    TestAnswer(r);
+    TestWhole(r);
     TestParts(r);
     TestNear(r);
     TestLedger();
