@@ -86,7 +86,7 @@ for every seated magazine.
 degrees, as if to shake the magazine out, and a part-used one falls out; its rounds go back to the reserve with the reload.
 Why this one: it needs no new button, both hands stay on their guns, and aiming never does it, since a barrel that swings round
 does not roll. It does nothing at a hip, within 0.3 s of a shot, with a full magazine, with nothing in reserve, or while that
-hand has a magazine. In the game it needs `hold on` for that arm, since the game's side has to take the rounds out.
+hand has a magazine. In the game it needs that arm held (`hold`, below), since the game's side has to take the rounds out.
 
 **When something is missing.** The hand not tracked: the magazine is kept 2 s, and with the magnet on it goes in. The well
 or the ammunition not read: a quarter and half a second. A menu: everything stands still, and every trigger is the menu's.
@@ -97,7 +97,12 @@ Out of play: forgotten.
 ends it. It is off: a mech that walks on by itself is a surprise, and the moment without it is about a second.
 
 **The dry trigger.** While a weapon that is reloaded by hand is empty, its VR trigger does not reach the game, so the game
-does not start its own reload with it. A real gamepad's trigger still does.
+does not start its own reload with it. A real gamepad's trigger still does. With the magazine in and a part of the weapon still
+open it is the same, with a sound of its own.
+
+**A weapon's own parts.** A cover to press down, a bolt to pull, a lever to swing, after the magazine and before the weapon is
+loaded: [RELOAD-PARTS.md](RELOAD-PARTS.md). A weapon the mod has not learned yet, or `parts off`: the magazine alone loads it,
+as described here.
 
 ### Where the numbers come from
 
@@ -149,7 +154,7 @@ ammunition and never see the made-up one.)
 | `quick` | 0.3 | the gun at a hip, thumb and grip: loaded in this time; `off` |
 | `slam` | 120 | cm a second toward the well for a perfect reload; `off` |
 | `slam_wait` | 0.25 | the magnet holds back at most this long for a hand still on its way |
-| `bonus` | 0.15 | a perfect one's extra rounds, as a share of the magazine; `off`. In the game only with `perfect on`, below |
+| `bonus` | 0.15 | a perfect one's extra rounds, as a share of the magazine; `off`. In the game not with `perfect off`, below |
 | `eject flick` / `eject off` | off | the flick; `eject flick 80`: degrees |
 | `hold UP AHEAD` | 8 3 | the magazine in the hand, from the grip |
 | `reach` | 35 | the magnet, from the well's line |
@@ -165,6 +170,7 @@ ammunition and never see the made-up one.)
 | `keep_walk on/off` | off | the walk goes on while the left hand has a magazine |
 | `hint on/off` | on | the tick at the hip |
 | `haptics` | 1 | the vibrations' strength, 0 to 2 |
+| `parts on/off`, `parts_zone`, `parts_wait`, `perfect_parts`, `parts_haptics` | on, 11, 4, 1.2, 1 | the weapon's own parts: [RELOAD-PARTS.md](RELOAD-PARTS.md#the-words) |
 | `log on/off` | on | the line a second |
 | `off` | | the whole feature |
 
@@ -408,22 +414,22 @@ and Single are ever held.
 
 ### What the hold does
 
-Only with `hold on`, only in the two arm slots, and only these three fields: the seconds so far, the rounds, the
-rounds aside; with `perfect on` also the reserve.
+Whenever `rubiconvr_reload.txt` is there and nothing in it says otherwise (`hold off`, `sim`), only in the two arm slots, and
+only these three fields: the seconds so far, the rounds, the rounds aside; without `perfect off` also the reserve.
 
 - **Held.** While an arm's reload runs with 0 rounds, its count is kept 1 s under its end (half the reload, when that is
   shorter). The game goes on believing it reloads. The empty magazine flies out as always.
-- **Seated.** The count is put past the end: the game loads the magazine itself in its next frame. `time game`: the
+- **Seated**, and the weapon's own parts shut, if it has any. The count is put past the end: the game loads the magazine itself in its next frame. `time game`: the
   count is only let go, and the last second runs.
 - **Thrown out** (the hands' flick, or `hold test N early`): the game's own two writes. Not with nothing in
   reserve (the game would never begin, and the rounds would be stuck), a full magazine, rounds aside already, or while
   a burst leaves. The rounds left in the old magazine are not lost: they come back with the new one.
 
-- **Perfect**, only with `perfect on`: once the game has loaded the magazine, the extra rounds move from the reserve into it,
+- **Perfect**, unless `perfect off`: once the game has loaded the magazine, the extra rounds move from the reserve into it,
   both numbers in one step and only over the very two that were read, so a shot in between is never undone and there are never
   more rounds in all. A reserve of 2 gives 2. Then the count is watched for half a second: `the extra rounds STAYED`, or `the
-  game CUT the magazine back to its size`, after which that arm gets no more until the game is started again. Without the
-  word nothing is written, and the log says how many it would have been.
+  game CUT the magazine back to its size`, after which that arm gets no more until the game is started again. With `perfect off`
+  nothing is written, and the log says how many it would have been.
 
 **The trigger has no part in it.** The game reloads an empty weapon by itself, in the next frame, without a pull: only the
 counts and the animation's byte are asked. So withholding the dry trigger does not keep a weapon empty; the held count does.
@@ -437,7 +443,9 @@ at most 1 s later. That happens when:
 - `hold off`, `off`, `sim`, or no file;
 - the head camera is not at the AC's eyes in play (menu, scene, garage, loading), or the game is paused or closing;
 - the AC, its module or the weapon is another, a check fails, or our thread dies;
-- a supply has put rounds in, or the game has not taken a seated magazine within 2 s.
+- a supply has put rounds in, or the game has not taken a seated magazine within 2 s;
+- the weapon's parts can only be learned from a reload that runs by itself (`reload::RunsFree`, at most two of them per weapon
+  and start; no magazine is asked for meanwhile).
 
 Rounds put aside for a reload the game does not begin are put back after 1.5 s. A write that lands just after the game
 ended the reload is taken back, or the next one would be over at once.
@@ -451,13 +459,13 @@ to its slot, every number's range, the known build, and the bridge's own rules.
 
 | Words | |
 |---|---|
-| `hold on` | an arm weapon's reload waits for the player's magazine. **Off without it** |
-| `hold left`, `hold right`, `hold off` | one arm; none |
+| `hold on` | an arm weapon's reload waits for the player's magazine. **On without a word**: the file alone is enough, and no arm weapon reloads by itself |
+| `hold left`, `hold right`, `hold off` | one arm; none: the game reloads by itself, and the player's magazine is only a shortcut |
 | `time now`, `time game` | seated: ready at once (default), or after what the game's reload has left |
-| `hold test N` | with `hold on`, no hands needed: each magazine counts as seated N seconds after the reload began (1 to 60) |
+| `hold test N` | no hands needed: each magazine counts as seated N seconds after the reload began (1 to 60) |
 | `hold test N early` | the same, and a reload begins 1.5 s after the last shot out of a part-used magazine |
-| `hold test N perfect` | the same, and each one counts as slammed in: with `perfect on` its extra rounds come too. `hold test N early perfect` is both |
-| `perfect on`, `perfect off` | a perfect reload's extra rounds are written into the game. **Off without it** |
+| `hold test N perfect` | the same, and each one counts as slammed in: its extra rounds come too. `hold test N early perfect` is both |
+| `perfect on`, `perfect off` | a perfect reload's extra rounds are written into the game. **On without a word** |
 | `sim` | the hands play with made-up magazines: the game's own are left alone |
 | `off` | nothing |
 
@@ -467,7 +475,8 @@ slots, once a second and at every change.
 ### For the other parts
 
 `weaponammo::Start(well, also)` in `AsiMain.cpp` hands everything on (`reload::Use`, called there and nowhere else): the
-ammunition, the events (Seated, OldOut; every event goes on to `also`) and `well`, where a magazine well is. Both are the
+ammunition, the events (OldOut, and what loads: `Loads()` in `ReloadTypes.h`, a Seated or the last PartShut; every event goes on
+to `also`) and `well`, where a magazine well is. Both are the
 picture's (`reload::view::WellOf`, `reload::view::OnEvent`).
 
 A reserve of 0 is given as 0. One without end reads 9999, also where the game gives ammunition for free (`+0x904D90`: it
@@ -476,7 +485,7 @@ then keeps the number it had, and reloads even at 0). While a reload is held, `r
 
 ### The live test
 
-**1. The fields (AC test, about a minute; read-only).** An empty `rubiconvr_reload_probe.txt`; no `hold` word. With a
+**1. The fields (AC test, about a minute; read-only).** An empty `rubiconvr_reload_probe.txt`; no `rubiconvr_reload.txt`, or `hold off` in it. With a
 rifle or a handgun on each arm and anything on the shoulders:
 one shot, then two more; empty the magazine; let it reload; fire three, then press the game's own reload; fire each
 shoulder. The log must show:
@@ -492,18 +501,18 @@ shoulder. The log must show:
 If a number is wrong, the `raw` lines (at the first sight, at empty, at a reload's start and end) hold every byte needed
 to find the right one. `NOT READ: ...` or `weapon module is NOT found`: the route is wrong; nothing is written then either.
 
-**2. The hold, without hands (30 s).** `hold on` and `hold test 4`, two lines. Empty the right arm: the magazine flies
+**2. The hold, without hands (30 s).** `hold test 4`. Empty the right arm: the magazine flies
 out, the gun stays empty for 4 s, then is full at once. The log: `reload: R arm: held`, once a second `R arm WAITS for a
-magazine`, `seated`, `loaded`. A shoulder reloads as always. Then take `hold test 4` out, leaving `hold on`, with
+magazine`, `seated`, `loaded`. A shoulder reloads as always. Then take `hold test 4` out, leaving the file, with
 the arms off: the gun must reload by itself as always (nobody can bring it a magazine). Then `hold test 4 early`: fire three, wait
 1.5 s: `started early`.
 
-**3. The extra rounds, without hands (30 s).** `hold on`, `perfect on`, `hold test 3 perfect`. Empty the right arm's rifle
+**3. The extra rounds, without hands (30 s).** `hold test 3 perfect`. Empty the right arm's rifle
 once. The log: `loaded`, `perfect: extra rounds out of the reserve`, then `the extra rounds STAYED` or `the game CUT ...`. Look at
 the HUD: what does it say for 35 of 30, and does its gauge stay whole? Fire: it should count 35, 34, 33, and the next
 reload should come at 0 as always.
 
-**4. With the hands**: `hold on` alone, after the wells are looked at (the next section has the whole order).
+**4. With the hands**: the file alone, empty or with `on`, after the wells are looked at (the next section has the whole order).
 
 ### Not known
 
@@ -523,7 +532,7 @@ from step 3 on `arms on` in `rubiconvr_vrik.txt` and native stereo's `eyes`.
 
 1. **The ammunition is read right** (AC test, a minute, writes nothing): "The live test", part 1. Only the empty
    `rubiconvr_reload_probe.txt`.
-2. **The hold** (half a minute): part 2, `hold on` and `hold test 4`. This is the first run that writes.
+2. **The hold** (half a minute): part 2, `hold test 4`. This is the first run that writes.
 3. **The drawing** (ten seconds): `mesh test 4` and `mesh cost`. A dark magazine with an ochre band turns 4 metres ahead (half
    a metre for the player), the same in both eyes, whole, sharp and at one depth when each eye is closed in turn. The log:
    `the magazines can be drawn`, then every 5 s `eyes drawn`, `hidden by the scene's depth`, the GPU's time.
@@ -546,5 +555,7 @@ from step 3 on `arms on` in `rubiconvr_vrik.txt` and native stereo's `eyes`.
       about quickly for ten seconds, and fire: it must not fall out.
    6. The holsters: `on` in `rubiconvr_holsters.txt`, both guns full: a grip at a hip fires the shoulder weapon, thumb or no thumb;
       behind the shoulder it stows and draws.
-7. **All of it**: `hold on` alone. Empty a gun: it stays empty until a magazine from the hip is in. The shoulders reload by
-   themselves. Then `perfect on`, after part 3 of "The live test" has shown what the game makes of 35 of 30.
+7. **All of it**: `on` alone. Empty a gun: it stays empty until a magazine from the hip is in. The shoulders reload by
+   themselves. Slam it in: 35 of 30. If part 3 of "The live test" has shown that the game does not like that: `perfect off`.
+8. **The weapon's own parts**: the same file, once the log has said `has a PLAN` for the weapon in the arm.
+   [RELOAD-PARTS.md](RELOAD-PARTS.md).

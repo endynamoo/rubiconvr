@@ -92,7 +92,29 @@ feels where the AC's gun ends. The AC's arm is some eight times the player's, so
 A hand at a part is not busy: with both guns empty, the other one's magazine can go its way meanwhile. All these numbers are
 *guesses*, to be tuned in the headset.
 
-> GAP (HANDS): anything the lines above leave out, log lines, what is not known.
+What meets a part is the palm of the AC's hand as it is drawn, not the controller and not the wrist. Any hand but the one that
+holds the gun will do: open or closed, with its own gun in it, firing or not. While it is near, the AC's hand is drawn most of
+the way over the part, and lies on it while it pushes; how far it is pushed is the player's own movement alone.
+
+- **A press**: the numbers above. From below or across it nothing moves; at any speed, also straight through in one frame, it shuts.
+- **A pull**: the hand at the bolt, *then* the grip: it is taken. That squeeze does not fire the shoulder weapon, and one that
+  was closed before it got there does not count. Out to its end and let go: it springs home. Let go before: home too, and it waits.
+- **A turn**: as a press, along the arc.
+- **A tap**, for a way too short to feel: shut as the hand arrives.
+- **Several parts** go in the plan's order, one at a time; only the last one loads.
+
+**Perfect** is all or nothing: the magazine slammed in, then every part shut in one quick go, without a second try, within 1.2 s.
+The magazine's own click tells of the slam at once; the rounds come with the last part. A slam and a slow press: loaded, no extra
+rounds. `perfect_parts off`: the slam alone earns them.
+
+**It never blocks.** 4 s without a hand on the part, or 12 s whatever a hand does with it, and it shuts by itself, loaded. The gun
+to a hip with grip and thumb shuts what is still open. Put away with a part open: shut and loaded as it is drawn again. Another
+weapon in that arm, the AC shot down, the game loading it by itself: forgotten. A menu: everything stands still. `parts off` or
+`hold off` while one is open: loaded at once.
+
+In the log: `has a PLAN` with each part's kind and way in centimetres, a line for a part that springs up, is touched, is shut (by
+hand or by itself, in how many seconds, and what a perfect one missed), and in the line a second how far it is open and how far
+the hand is from it.
 
 ## Sound and feel
 
@@ -137,7 +159,8 @@ seconds.
 | `parts hide scale`, `parts hide inside` | scale | how the gun's own magazine is put out of sight |
 | `parts write off` | on | everything worked out, nothing written into the weapon |
 
-It needs what RELOAD.md's magazines need: `hold on`, or the game reloads by itself.
+The file with `on` in it is enough: `hold on` and `perfect on` are in force without being written, so no arm weapon reloads by
+itself. With `hold off` the game reloads by itself again and its parts are its own.
 
 > GAP (WATCH, PLAN): their words.
 
@@ -147,4 +170,6 @@ It needs what RELOAD.md's magazines need: `hold on`, or the game reloads by itse
 - Which clock drives the weapon's reload animation: the reload's count, which `hold on` keeps, or its own.
 - What the weapon's bones are called: no log has a name yet.
 - How the parts of any weapon but the first rifle look: that one is known from one enlarged picture.
+- How sure a plan is of the place where a hand meets a part. Unsure of it, the room beside the way is up to 1.4 times as wide.
+- Whether the magazines work in the game with hands at all: `hold on` has not run there yet, only `sim`.
 - How all of it sounds and feels: every sound, every strength and every distance here is a first guess.
