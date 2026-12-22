@@ -59,12 +59,24 @@ window): before (left), its lighting was broken, with dark walls and vertical st
 and lit like the left eye. A live bisect found the one camera patch that broke the lighting passes. Next:
 apply that patch only to the passes that draw geometry, so both eyes get full depth with correct lighting.*
 
+<p align="center">
+  <img src="assets/smooth-locomotion.gif" width="640" alt="The view from the AC's head in AC test: the player looks to one side and the AC turns to follow, while the view stays steady">
+</p>
+
+*Smooth locomotion (day two): you walk where you face, and when you look more than 15° to the side the AC
+turns to follow while your view stays steady. In AC test, one eye's view; the flat game window, recorded on
+the PC.*
+
 ## Changelog
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
-**2026-12-22**
+**2026-12-22, day two**
+- 🧪 **Smooth locomotion:** you walk where you face; when you look more than 15° to the side, the AC turns
+  to follow your look, through the game's own stick input, and your view stays steady. Seen working in
+  the headset on a test build; this pull request is the clip and this note, and the code lands with the
+  integrated build in a pull request still to come.
 - **The builds on GitHub no longer fail at random:** the test runner lost the exit code of a test that
   finished very fast and counted it as failed, and one test failed when its threads started late. Both
   fixed, at the cause. (#35)
