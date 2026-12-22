@@ -22,6 +22,11 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **The game bridge:** one module for everything the mod reads or writes in the game, and it never
+  touches the game's code: at start it checks the game's version and finds every address by its signature,
+  and if a game update moves something, the features that need it switch off with one clear line (and a
+  status file the launcher can show) instead of crashing. The camera probe reads through it now; the camera
+  write moves onto it next (#?).
 - ✅ **The game's camera, driven by us:** a data-only write (no patch to the game) moves, turns and widens
   the game's own camera, landing in time on 100 % of frames with no flicker; your head can drive it. This
   is the base for rendering each eye (#27).

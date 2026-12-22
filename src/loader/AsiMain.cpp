@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
 #include "input/InputHooks.h"
@@ -53,6 +54,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // loader lock and the hooks' freezes. Read only; before any hook. The XR thread calls MarkShown
     // at the game's first image in the headset (with the VR screen off, the watch gives up later).
     rv::startupwatch::Start();
+    // The game bridge: the exe's build and every address the features use, checked once; features
+    // that need something missing stay off (bridge/Bridge.h, docs/GAME-BRIDGE.md). Data reads only.
+    rv::bridge::Start();
     // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
     rv::nsprobe::Start();

@@ -1,0 +1,399 @@
+#pragma once
+
+// The game bridge's first layer (docs/GAME-BRIDGE.md): every read and write of the game's memory. A
+// read is checked against the page's protection (VirtualQuery, cached) and copied under __try; a
+// write is refused anywhere in the exe's image (its code, its read-only data, and its .data unless that
+// address was opted in), on any executable page, and on any page that is not already writable: the
+// bridge never changes a page's protection. Pointer chains are walked one checked step at a time.
+//
+// Pure (no Windows code): the backend that touches real memory is a Space (WinSpace in Memory.cpp; the
+// self-test has a fake one). bridge_memory_selftest.
+
+#include <cstddef>
+#include <cstdint>
+#include <atomic>
+#include <cstring>
+#include <mutex>
+
+namespace rv::bridge {
+
+// ---- The exe's image: its sections, from its PE headers ------------------------------------------
+
+enum SectionFlags : uint32_t {
+    kSecCode = 1,   // executable
+    kSecRead = 2,
+    kSecWrite = 4,
+};
+
+struct Section {
+    char name[9] = {};
+    uint32_t rva = 0;
+    uint32_t size = 0;   // the virtual size
+    uint32_t flags = 0;  // SectionFlags
+};
+
+inline constexpr int kMostSections = 24;
+
+struct ImageLayout {
+    uintptr_t base = 0;
+    size_t size = 0;  // SizeOfImage
+    uint32_t timestamp = 0;
+    Section sections[kMostSections];
+    int count = 0;
+
+    bool Inside(uintptr_t a) const { return base && a >= base && a - base < size; }
+    // The section holding `a`, or null (the headers, a gap, or outside).
+    const Section* At(uintptr_t a) const {
+        if (!Inside(a)) return nullptr;
+        const uint64_t rva = a - base;
+        for (int i = 0; i < count; ++i) {
+            if (rva >= sections[i].rva && rva - sections[i].rva < sections[i].size) return &sections[i];
+        }
+        return nullptr;
+    }
+    // The first executable section named ".text": the plain code. A packer's later code section with
+    // the same name (in this game, Arxan's second .text) is never scanned.
+    const Section* PlainText() const {
+        for (int i = 0; i < count; ++i) {
+            if ((sections[i].flags & kSecCode) && std::strcmp(sections[i].name, ".text") == 0) return &sections[i];
+        }
+        return nullptr;
+    }
+    const Section* Named(const char* name) const {
+        for (int i = 0; i < count; ++i) {
+            if (std::strcmp(sections[i].name, name) == 0) return &sections[i];
+        }
+        return nullptr;
+    }
+};
+
+namespace pe {
+inline uint16_t U16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+inline uint32_t U32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24); }
+}  // namespace pe
+
+// Reads the layout from the image's first `n` bytes (its headers, as mapped). False when they are not a
+// PE32+ image's headers.
+inline bool ParseImage(const uint8_t* h, size_t n, uintptr_t base, ImageLayout* out) {
+    *out = ImageLayout{};
+    if (!h || n < 0x40 || h[0] != 'M' || h[1] != 'Z') return false;
+    const uint32_t nt = pe::U32(h + 0x3C);
+    if (nt > n || n - nt < 24 + 0x70 || pe::U32(h + nt) != 0x00004550u) return false;  // "PE\0\0"
+    const uint8_t* file = h + nt + 4;
+    const uint16_t sections = pe::U16(file + 2);
+    const uint16_t optSize = pe::U16(file + 16);
+    const uint8_t* opt = file + 20;
+    if (pe::U16(opt) != 0x20B) return false;  // PE32+
+    out->base = base;
+    out->timestamp = pe::U32(file + 4);
+    out->size = pe::U32(opt + 56);  // SizeOfImage
+    const size_t table = nt + 4 + 20 + optSize;
+    for (uint16_t i = 0; i < sections && out->count < kMostSections; ++i) {
+        const size_t at = table + i * 40u;
+        if (at + 40 > n) return false;
+        const uint8_t* s = h + at;
+        Section& sec = out->sections[out->count++];
+        std::memcpy(sec.name, s, 8);
+        sec.size = pe::U32(s + 8);
+        sec.rva = pe::U32(s + 12);
+        const uint32_t c = pe::U32(s + 36);
+        sec.flags = ((c & 0x20000000u) ? kSecCode : 0) | ((c & 0x40000000u) ? kSecRead : 0) |
+                    ((c & 0x80000000u) ? kSecWrite : 0);
+    }
+    return out->count > 0;
+}
+
+// ---- The backend ----------------------------------------------------------------------------------------
+
+// What VirtualQuery says about the region holding an address, in our own terms.
+struct Region {
+    uintptr_t base = 0;
+    size_t size = 0;
+    bool committed = false;
+    bool readable = false;
+    bool writable = false;  // writable without a protection change (copy-on-write counts: an image's data)
+    bool executable = false;
+    bool Contains(uintptr_t a, size_t n) const { return a >= base && n <= size && a - base <= size - n; }
+};
+
+class Space {
+public:
+    virtual ~Space() = default;
+    virtual bool Query(uintptr_t address, Region* out) = 0;
+    // Copies under an exception guard: false when the copy faulted.
+    virtual bool RawRead(uintptr_t address, void* dst, size_t n) = 0;
+    virtual bool RawWrite(uintptr_t address, const void* src, size_t n) = 0;
+    virtual uint64_t NowMs() = 0;
+};
+
+// ---- The region cache: VirtualQuery once per region, again after kLifeMs or a fault ---------------------
+
+class RegionCache {
+public:
+    static constexpr int kEntries = 64;
+    static constexpr uint64_t kLifeMs = 250;
+
+    bool Find(uintptr_t a, size_t n, uint64_t now, Region* out) const {
+        for (const auto& e : e_) {
+            if (e.used && now - e.stamp < kLifeMs && e.region.Contains(a, n)) {
+                *out = e.region;
+                return true;
+            }
+        }
+        return false;
+    }
+    void Put(const Region& r, uint64_t now) {
+        Entry& e = e_[next_++ % kEntries];
+        e.region = r;
+        e.stamp = now;
+        e.used = true;
+    }
+    void Forget(uintptr_t a) {
+        for (auto& e : e_) {
+            if (e.used && e.region.Contains(a, 1)) e.used = false;
+        }
+    }
+
+private:
+    struct Entry {
+        Region region;
+        uint64_t stamp = 0;
+        bool used = false;
+    };
+    Entry e_[kEntries];
+    unsigned next_ = 0;
+};
+
+// ---- The write policy -----------------------------------------------------------------------------------
+
+enum class WriteVerdict : uint8_t {
+    Ok,
+    Null,               // no address, or a wrap past the top
+    NotMapped,          // no committed region holds it
+    NotWritable,        // read-only, guard or copy-on-write: the bridge never changes protection
+    Executable,         // any executable page, in any module
+    ImageCode,          // the exe's code sections
+    ImageReadOnly,      // the exe's .rdata, .pdata, headers ...
+    ImageDataNotOptedIn // the exe's writable data, not opted in for this address
+};
+
+inline const char* VerdictText(WriteVerdict v) {
+    switch (v) {
+        case WriteVerdict::Ok: return "ok";
+        case WriteVerdict::Null: return "null";
+        case WriteVerdict::NotMapped: return "not mapped";
+        case WriteVerdict::NotWritable: return "not writable";
+        case WriteVerdict::Executable: return "executable page";
+        case WriteVerdict::ImageCode: return "the exe's code";
+        case WriteVerdict::ImageReadOnly: return "the exe's read-only data";
+        case WriteVerdict::ImageDataNotOptedIn: return "the exe's data, not opted in";
+    }
+    return "?";
+}
+
+// The image part of the policy (no page query): any byte of [a, a+n) inside the image decides.
+inline WriteVerdict ImageVerdict(const ImageLayout& img, uintptr_t a, size_t n, bool optedIn) {
+    if (!a || a + n < a) return WriteVerdict::Null;
+    const uintptr_t lo = img.base, hi = img.base + img.size;
+    if (!img.base || a + n <= lo || a >= hi) return WriteVerdict::Ok;  // wholly outside the image
+    // Inside (or across its edge): every byte must be in a writable, non-code section, and opted in.
+    // The headers, a gap between sections, or a range running out of the image count as read-only.
+    for (uintptr_t p = a; p < a + n;) {
+        const Section* s = img.At(p);
+        if (!s) return WriteVerdict::ImageReadOnly;
+        if (s->flags & kSecCode) return WriteVerdict::ImageCode;
+        if (!(s->flags & kSecWrite)) return WriteVerdict::ImageReadOnly;
+        p = img.base + s->rva + s->size;
+    }
+    return optedIn ? WriteVerdict::Ok : WriteVerdict::ImageDataNotOptedIn;
+}
+
+// ---- Pointer chains ---------------------------------------------------------------------------------------
+
+// A user-mode heap or image pointer: above the first 64 KB, below the top of user space, 8-aligned.
+inline bool PlausiblePointer(uint64_t p) { return p >= 0x10000ull && p < 0x00007FFFFFFF0000ull && (p & 7) == 0; }
+
+inline constexpr int kMostSteps = 8;
+
+// [start] -> +off[0] -> ... : read the pointer at `start`, then at (pointer + off[i]) for each step.
+struct Chain {
+    uintptr_t start = 0;
+    uint32_t off[kMostSteps] = {};
+    int steps = 0;
+};
+
+enum class ChainFail : uint8_t { None, Unreadable, Null, NotAPointer };
+
+struct ChainResult {
+    uint64_t value = 0;   // the last pointer read (valid when fail == None)
+    int failedStep = -1;  // 0: the start; i + 1: off[i]
+    ChainFail fail = ChainFail::None;
+    bool ok() const { return fail == ChainFail::None; }
+};
+
+// ---- Memory --------------------------------------------------------------------------------------------------
+
+class Memory {
+public:
+    Memory() = default;
+    Memory(Space* space, const ImageLayout& image) { Reset(space, image); }
+    void Reset(Space* space, const ImageLayout& image) {
+        std::lock_guard lock(mutex_);
+        space_ = space;
+        image_ = image;
+        cache_ = RegionCache{};
+        optIns_ = 0;
+    }
+    const ImageLayout& Image() const { return image_; }
+
+    // Lets writes into the exe's writable data at [a, a+n) through (a global the game keeps a pointer in,
+    // when a feature must change that pointer). Code and read-only data can never be opted in.
+    bool AllowImageData(uintptr_t a, size_t n) {
+        std::lock_guard lock(mutex_);
+        if (optIns_ >= kMostOptIns || ImageVerdict(image_, a, n, true) != WriteVerdict::Ok) return false;
+        optIn_[optIns_++] = {a, n};
+        return true;
+    }
+
+    bool ReadBytes(uintptr_t a, void* dst, size_t n) {
+        if (!space_ || !a || !n || a + n < a) return false;
+        Region r;
+        if (!RegionFor(a, n, &r) || !r.readable) {
+            reads_failed_.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        if (!space_->RawRead(a, dst, n)) {
+            Forget(a);
+            reads_failed_.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        return true;
+    }
+    template <class T>
+    bool Read(uintptr_t a, T* out) {
+        return ReadBytes(a, out, sizeof(T));
+    }
+
+    WriteVerdict CheckWrite(uintptr_t a, size_t n) {
+        const WriteVerdict img = ImageVerdict(image_, a, n, OptedIn(a, n));
+        if (img != WriteVerdict::Ok) return img;
+        if (!space_) return WriteVerdict::NotMapped;
+        Region r;
+        if (!RegionFor(a, n, &r)) return WriteVerdict::NotMapped;
+        if (r.executable) return WriteVerdict::Executable;
+        if (!r.writable) return WriteVerdict::NotWritable;
+        return WriteVerdict::Ok;
+    }
+    bool WriteBytes(uintptr_t a, const void* src, size_t n, WriteVerdict* why = nullptr) {
+        WriteVerdict v = CheckWrite(a, n);
+        if (v == WriteVerdict::Ok && !space_->RawWrite(a, src, n)) {
+            Forget(a);
+            v = WriteVerdict::NotMapped;
+        }
+        if (why) *why = v;
+        if (v != WriteVerdict::Ok) writes_refused_.fetch_add(1, std::memory_order_relaxed);
+        return v == WriteVerdict::Ok;
+    }
+    template <class T>
+    bool Write(uintptr_t a, const T& value, WriteVerdict* why = nullptr) {
+        return WriteBytes(a, &value, sizeof(T), why);
+    }
+
+    ChainResult Walk(const Chain& c) {
+        ChainResult r;
+        uint64_t p = 0;
+        if (!Read(c.start, &p)) return Fail(r, 0, ChainFail::Unreadable);
+        if (!p) return Fail(r, 0, ChainFail::Null);
+        if (!PlausiblePointer(p)) return Fail(r, 0, ChainFail::NotAPointer);
+        for (int i = 0; i < c.steps && i < kMostSteps; ++i) {
+            uint64_t next = 0;
+            if (!Read(static_cast<uintptr_t>(p + c.off[i]), &next)) return Fail(r, i + 1, ChainFail::Unreadable);
+            if (!next) return Fail(r, i + 1, ChainFail::Null);
+            if (!PlausiblePointer(next)) return Fail(r, i + 1, ChainFail::NotAPointer);
+            p = next;
+        }
+        r.value = p;
+        return r;
+    }
+
+    // The object's first 8 bytes equal `vtable` (an object check before any typed access).
+    bool HasVtable(uint64_t object, uint64_t vtable) {
+        uint64_t v = 0;
+        return vtable && PlausiblePointer(object) && Read(static_cast<uintptr_t>(object), &v) && v == vtable;
+    }
+
+    uint64_t ReadsFailed() const { return reads_failed_.load(std::memory_order_relaxed); }
+    uint64_t WritesRefused() const { return writes_refused_.load(std::memory_order_relaxed); }
+
+private:
+    static constexpr int kMostOptIns = 16;
+    struct Range {
+        uintptr_t a = 0;
+        size_t n = 0;
+    };
+
+    static ChainResult Fail(ChainResult r, int step, ChainFail why) {
+        r.failedStep = step;
+        r.fail = why;
+        return r;
+    }
+    bool OptedIn(uintptr_t a, size_t n) {
+        std::lock_guard lock(mutex_);
+        for (int i = 0; i < optIns_; ++i) {
+            if (a >= optIn_[i].a && n <= optIn_[i].n && a - optIn_[i].a <= optIn_[i].n - n) return true;
+        }
+        return false;
+    }
+    bool RegionFor(uintptr_t a, size_t n, Region* r) {
+        const uint64_t now = space_->NowMs();
+        {
+            std::lock_guard lock(mutex_);
+            if (cache_.Find(a, n, now, r)) return true;
+        }
+        // A range across two regions is queried region by region; all must agree to be readable/writable.
+        Region whole;
+        uintptr_t p = a;
+        bool first = true;
+        while (p < a + n) {
+            Region q;
+            if (!space_->Query(p, &q) || !q.committed || !q.Contains(p, 1)) return false;
+            {
+                std::lock_guard lock(mutex_);
+                cache_.Put(q, now);
+            }
+            if (first) {
+                whole = q;
+                first = false;
+            } else {
+                whole.readable &= q.readable;
+                whole.writable &= q.writable;
+                whole.executable |= q.executable;
+            }
+            p = q.base + q.size;
+            if (p <= q.base) break;  // the top of the address space
+        }
+        whole.base = a;
+        whole.size = n;
+        *r = whole;
+        return true;
+    }
+    void Forget(uintptr_t a) {
+        std::lock_guard lock(mutex_);
+        cache_.Forget(a);
+    }
+
+    std::mutex mutex_;  // the cache and the opt-ins
+    Space* space_ = nullptr;
+    ImageLayout image_;
+    RegionCache cache_;
+    Range optIn_[kMostOptIns];
+    int optIns_ = 0;
+    std::atomic<uint64_t> reads_failed_{0};  // for the log
+    std::atomic<uint64_t> writes_refused_{0};
+};
+
+// The process's bridge memory (Memory.cpp): the real backend and the game exe's layout, set by
+// bridge::Start (Bridge.h).
+Memory& Mem();
+
+}  // namespace rv::bridge

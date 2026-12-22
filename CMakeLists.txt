@@ -226,6 +226,25 @@ rv_selftest(ns_camera_selftest)
 rv_selftest(ns_slots_selftest SOURCES src/probe/D3D12Slots.c)
 # --- end NS probe -----------------------------------------------------------------------------
 
+# --- Game bridge ------------------------------------------------------------------------------
+# Everything that touches armoredcore6.exe goes through src/bridge/ (docs/GAME-BRIDGE.md): guarded
+# reads and writes (never into the exe's code or read-only data), one registry of addresses with
+# signatures checked at start, typed object views, per-feature availability and a status file.
+target_sources(rubiconvr PRIVATE
+    src/bridge/Memory.cpp
+    src/bridge/Addresses.cpp
+    src/bridge/Bridge.cpp
+)
+# The image's sections, the write policy, the region cache, pointer chains (bridge/Memory.h).
+rv_selftest(bridge_memory_selftest)
+# The pattern parser, the scan and the RIP-relative resolve (bridge/Signature.h).
+rv_selftest(bridge_signature_selftest)
+# The version gate, OK/MOVED/MISSING, the real registry's shape, features and the status file.
+rv_selftest(bridge_addresses_selftest SOURCES src/bridge/Addresses.cpp)
+# The camera and player views over fake memory, every access checked by its vtable (bridge/Objects.h).
+rv_selftest(bridge_objects_selftest)
+# --- end Game bridge --------------------------------------------------------------------------
+
 # --- Camera write -----------------------------------------------------------------------------
 # M2 step P2, the first camera write (src/render/CamWrite.h, docs/NATIVE-STEREO-RESEARCH.md section 6):
 # armed only by rubiconvr_cam_test.txt or rubiconvr_cam_head.txt next to the game. Data writes into the
