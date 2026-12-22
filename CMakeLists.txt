@@ -389,6 +389,11 @@ rv_selftest(draw_hide_selftest)
 # rubiconvr_palette.txt. Pure parts: the entries' layouts and spaces, the two proofs, the rewrite (body/PaletteMath.h).
 target_sources(rubiconvr PRIVATE src/render/Palette.cpp)
 rv_selftest(palette_selftest)
+# The running module itself (src/render/Palette.cpp) against a made-up game: an AC that walks, its palettes in an
+# upload ring, its lists recorded and submitted; the hooks, the bridge and the camera are stand-ins (no GPU, no game).
+rv_selftest(palette_live_selftest SOURCES src/render/Palette.cpp)
+target_compile_definitions(palette_live_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(palette_live_selftest PRIVATE winmm)
 # --- end Head hide --------------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless

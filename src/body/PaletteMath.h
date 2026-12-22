@@ -462,8 +462,8 @@ inline int RecoverSpace(const std::vector<Xf>& e, const Pose& p, const Xf* refIn
 
 // ---- Moving: which bone each entry follows, whatever its bind ------------------------------------------------------
 
-inline constexpr float kFollowDeg = 1.5f;
-inline constexpr float kFollowMetres = 0.10f;
+inline constexpr float kFollowDeg = 1.0f;
+inline constexpr float kFollowMetres = 0.08f;
 inline constexpr int kFirstEntries = 12;  // entries watched while the space is not known
 
 // What one entry follows.
@@ -544,9 +544,11 @@ public:
                     if (error_.empty() && f[b] >= 4 && f[b] * 2 > obs_) continue;
                     float err = 1e30f;
                     bool ok = false;
-                    for (int k = 0; k < nPoses && !ok; ++k) {
+                    // With the space known, the best pose's error is kept: the right bone's is nearly nothing, a
+                    // neighbour's that moves almost alike is not.
+                    for (int k = 0; k < nPoses && (!ok || !error_.empty()); ++k) {
                         const Xf want = Mul(a, g[static_cast<size_t>(k) * n + b]);
-                        ok = Close(now, want, f2, kFollowMetres);
+                        ok |= Close(now, want, f2, kFollowMetres);
                         if (!error_.empty()) err = std::min(err, std::sqrt(AxesF2(now, want)) + Apart(now, want));
                     }
                     if (!ok && fails_[s][cell] < 60000) ++fails_[s][cell];
@@ -559,7 +561,8 @@ public:
     }
 
     // What entry `pick` index i follows in `space`: the bones with the fewest misses, at most a quarter of the
-    // looks. At least four of the looks must be ones where that bone had moved.
+    // looks, and (the space known) an average error like the least one's. At least four of the looks must be ones
+    // where that bone had moved.
     EntryBone Follows(Space space, int i) const {
         EntryBone r;
         const int s = static_cast<int>(space), n = pose0_->n;
@@ -569,9 +572,12 @@ public:
         for (int b = 0; b < n; ++b)
             if (moved_[s][b] >= kNeedMoved) least = std::min(least, static_cast<int>(f[b]));
         if (least < (1 << 30) && least * 4 <= obs_) {
+            float near_ = 1e30f;
+            for (int b = 0; b < n; ++b)
+                if (moved_[s][b] >= kNeedMoved && f[b] <= least + 2) near_ = std::min(near_, Error(i, b));
             for (int b = 0; b < n; ++b) {
-                if (moved_[s][b] < kNeedMoved || f[b] > least + 2) continue;
-                if (r.bone < 0 || f[b] < f[r.bone]) r.bone = b;
+                if (moved_[s][b] < kNeedMoved || f[b] > least + 2 || Error(i, b) > near_ * 1.5f + 0.004f) continue;
+                if (r.bone < 0 || Error(i, b) < Error(i, r.bone) || (error_.empty() && f[b] < f[r.bone])) r.bone = b;
                 r.set.Add(b);
             }
             r.fails = f[r.bone];
@@ -675,21 +681,29 @@ struct Learned {
     int tests[4] = {-1, -1, -1, -1};    // the entries FitSpace reads
     int nTests = 0;
     int Counted(How h) const { return static_cast<int>(std::count(how.begin(), how.end(), h)); }
-    int Tied() const {
+    int Tied() const {  // entries that more than one bone fits
         int n = 0;
         for (const BoneSet& s : set) n += s.Count() > 1 ? 1 : 0;
         return n;
     }
+    int Doubt() const {  // how many bones too many fit, over all entries
+        int n = 0;
+        for (const BoneSet& s : set) n += std::max(0, s.Count() - 1);
+        return n;
+    }
 };
 
-// Up to four entries that say where the AC is: exact ones, on different bones as far apart in the run as can be.
+// Up to four entries that say where the AC is: exact ones on different bones, those only one bone fits first, as
+// far apart in the run as can be.
 inline void PickTests(Learned* l) {
     std::vector<int> good;
-    for (int i = 0; i < l->count; ++i) {
-        if (l->how[i] != How::Sure && l->how[i] != How::Rest) continue;
-        bool fresh = true;
-        for (int k : good) fresh &= l->bone[k] != l->bone[i];
-        if (fresh) good.push_back(i);
+    for (int most = 1; most <= kBones && good.size() < 4; most = most == 1 ? 3 : kBones + (most == kBones)) {
+        for (int i = 0; i < l->count; ++i) {
+            if ((l->how[i] != How::Sure && l->how[i] != How::Rest) || l->set[i].Count() > most) continue;
+            bool fresh = true;
+            for (int k : good) fresh &= l->bone[k] != l->bone[i];
+            if (fresh) good.push_back(i);
+        }
     }
     l->nTests = 0;
     const int n = static_cast<int>(good.size()), k = std::min(n, 4);
@@ -820,6 +834,24 @@ inline Fit FitSpace(const Learned& l, const Xf* test, const Pose& p, const Xf& f
     f.offV = Apart(f.v, want);
     f.ok = f.metres <= kFitMetres && f.deg <= kFitDeg && f.offV <= kFitPlace && AxesF2(f.v, want) <= F2OfDeg(20.0f);
     return f;
+}
+
+// Whether a run IS this palette (another draw of the same part, or a copy of its own): every entry that follows a bone
+// is where the pose puts it, nine of ten at least.
+inline bool SamePalette(const Learned& l, const std::vector<Xf>& e, const Pose& p, const Xf& found) {
+    if (static_cast<int>(e.size()) != l.count || l.nTests < 1) return false;
+    Xf test[4];
+    for (int k = 0; k < l.nTests; ++k) test[k] = e[l.tests[k]];
+    const Fit f = FitSpace(l, test, p, found);
+    if (!f.ok) return false;
+    int all = 0, good = 0;
+    for (int i = 0; i < l.count; ++i) {
+        const int b = l.bone[i];
+        if (b < 0 || b >= p.n || l.how[i] == How::Loose) continue;
+        ++all;
+        good += Close(e[i], Predict(l.ib[i], p.model[b], f.v), F2OfDeg(1.5f), 0.10f) ? 1 : 0;
+    }
+    return all > 0 && good * 10 >= all * 9;
 }
 
 // Which of the poses (newest first) the palette was made from: the best fit; a newer pose wins when it fits as well
