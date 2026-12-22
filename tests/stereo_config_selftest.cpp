@@ -71,6 +71,10 @@ int main() {
         Check(k.errors.empty() && k.config.zeroShift && k.config.noPause && k.config.listTable && k.config.skipFirst == 12 &&
                   k.config.skipLast == 20,
               "run41's kit: zeroshift, nopause, lists, skiplists A B");
+        const StereoParse scan = ParseStereoConfig("eyes\nverifyfast\nslowscan\n");
+        Check(scan.errors.empty() && scan.config.verifyFast && scan.config.slowScan && !k.config.verifyFast &&
+                  !k.config.slowScan,
+              "the scan's words: verifyfast, slowscan (off by default)");
         const StereoParse one = ParseStereoConfig("skiplists 7\n");
         Check(one.errors.empty() && one.config.skipFirst == 7 && one.config.skipLast == 7, "skiplists N: that one list");
         const StereoConfig none = ParseStereoConfig("eyes\n").config;

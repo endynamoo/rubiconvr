@@ -34,6 +34,16 @@ constexpr size_t kMaxMirrors = 4096;
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_installed{false};
 std::atomic<uint64_t> g_hooked{0}, g_made{0}, g_recordings{0}, g_noFree{0};
+// The cost of mirroring (Stats::calls, extraTicks): every kSampleEvery-th mirrored call on a thread is timed and
+// stands for the others (a prime, so it does not keep step with a draw's own run of calls).
+constexpr uint32_t kSampleEvery = 61;
+std::atomic<uint64_t> g_calls{0}, g_extraTicks{0};
+thread_local uint32_t t_sample = 0;
+inline int64_t Ticks() {
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
 
 struct GameList;
 
@@ -168,10 +178,35 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         }
     }
 
+    static void Sampled(int64_t ticks) {
+        g_calls.fetch_add(kSampleEvery, std::memory_order_relaxed);
+        g_extraTicks.fetch_add(static_cast<uint64_t>(ticks > 0 ? ticks : 0) * kSampleEvery, std::memory_order_relaxed);
+    }
+
     // The game's call, then its mirror's: the same method, the same arguments.
     static R Forward(List* self, A... a) {
         const F o = Orig();
         List* m = MirrorFor(self);
+        if (m && ++t_sample >= kSampleEvery) {
+            // This one is timed: what the mirror adds (the observer and the second recording).
+            t_sample = 0;
+            const int64_t t0 = Ticks();
+            Observe(m, a...);
+            const int64_t t1 = Ticks();
+            if constexpr (std::is_void_v<R>) {
+                o(self, a...);
+                const int64_t t2 = Ticks();
+                o(m, a...);
+                Sampled((t1 - t0) + (Ticks() - t2));
+                return;
+            } else {
+                R r = o(self, a...);
+                const int64_t t2 = Ticks();
+                o(m, a...);
+                Sampled((t1 - t0) + (Ticks() - t2));
+                return r;
+            }
+        }
         if (m) Observe(m, a...);
         if constexpr (std::is_void_v<R>) {
             o(self, a...);
@@ -555,6 +590,8 @@ Stats GetStats() {
     s.mirrors = g_made.load();
     s.recordings = g_recordings.load();
     s.noFree = g_noFree.load();
+    s.calls = g_calls.load(std::memory_order_relaxed);
+    s.extraTicks = g_extraTicks.load(std::memory_order_relaxed);
     return s;
 }
 

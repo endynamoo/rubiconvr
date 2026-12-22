@@ -31,6 +31,7 @@
 #include "common/Log.h"
 #include "nstereo/EyeDiff.h"
 #include "nstereo/EyePatch.h"
+#include "nstereo/EyeScan.h"
 #include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
 #include "render/CamWrite.h"
@@ -215,6 +216,16 @@ struct Stats {
     uint64_t bySource[5] = {};  // matrices matched to our camera, the game's slot 0..3
     uint64_t byKind[nstereo::kRangeKinds] = {};  // matrices matched, by where their range came from
     uint64_t binds[7] = {};     // the frame's bindings seen (ListMirror::BindKind)
+    // Where the right eye's time goes (the per-second `native: cost:` line), sums over the second's frames.
+    struct Cost {
+        uint64_t jobs = 0, bytes = 0, candidates = 0, stale = 0;
+        double readMs = 0, matchMs = 0, applyMs = 0, restoreMs = 0, waitLeftMs = 0, waitRightMs = 0;
+        double totalMs = 0, totalMsMax = 0;  // from the Present that made the job to the constants being back
+        uint64_t presents = 0;               // Presents that replayed with the right eye's constants
+        double prepareMs = 0, xrCopyMs = 0, listsMs = 0, presentMs = 0;  // the Present thread's own part
+        uint64_t verified = 0, verifyDiffers = 0;
+        double verifyMainMs = 0, verifyOtherMs = 0;
+    } cost;
 };
 std::mutex g_statsMutex;
 Stats g_stats;
@@ -286,12 +297,7 @@ bool TryEqual(const uint8_t* at, const void* want, size_t n) {
 
 // ---- The patch jobs (worker thread) --------------------------------------------------------------------------
 
-struct Saved {
-    uint8_t* at = nullptr;
-    uint8_t original[64];
-    uint8_t patched[64];
-    uint32_t size = 0;
-};
+using Saved = nstereo::PatchRec;  // one write: its place, what it replaces and the new bytes
 
 struct Job {
     uint64_t waitA = 0, signalB = 0, waitC = 0, signalD = 0;
@@ -305,6 +311,7 @@ struct Job {
     bool snap = false;  // this frame's two images are written out: its patch counts go into the note
     uint32_t snapSeq = 0;
     size_t listsRun = 0, listsShadow = 0, listsSkipped = 0;
+    int64_t madeQpc = 0;  // when the Present made it (the cost line's total)
 };
 
 // What the snapped frame's right eye was made with (written by the worker before the frame's last signal, read
@@ -359,53 +366,8 @@ bool WaitFence(uint64_t value, HANDLE event, double* waitedMs) {
     return g_fence->GetCompletedValue() >= value;
 }
 
-struct Vp {
-    float invOld[16], invNew[16];
-};
-
-// What one frame's constants said (the log's question: which camera and which lens were drawn).
-struct Diag {
-    uint64_t bySource[5] = {};     // matrices matched to: ours, the game's slot 0..3
-    uint64_t byKind[nstereo::kRangeKinds] = {};  // by where the range came from
-    struct Lens {
-        float p00, p11;
-        uint32_t n;
-    } lens[8];
-    int lensCount = 0;
-    bool haveView = false;
-    float viewPos[3] = {}, viewFwd[3] = {};  // the first view matrix found that matched no camera
-    bool haveMatchedView = false;
-    float matchedPos[3] = {}, matchedFwd[3] = {};
-    float txBefore = 0, txAfter = 0;  // the first view patched: its translation x before and after
-    bool havePatch = false;
-    // Every 10 s: the 512 bytes around the first view-projection matched (as the game wrote them).
-    uint64_t offByWord = 0;  // matched but not patched (`nopatch`, `noprevvp`, `vpfrom`)
-    uint64_t vpCurrent = 0, vpPrev = 0;  // view-projections matched: of this frame's camera, of an earlier one
-    struct VpRange {
-        uint64_t va;
-        uint32_t kinds, n;
-    } vpRange[8];
-    int vpRangeCount = 0;
-    struct PosRange {
-        uint64_t va;
-        uint32_t kinds, off, n;
-        float around[12];  // the 16 bytes before the first position patched, the position's 16, the 16 after
-    } posRange[8];
-    int posRangeCount = 0;
-    // Rows of this frame's camera left OUTSIDE every matrix matched: a view's or view-projection's last row
-    // (F | tz) or a view's first (R | tx) in a layout the matcher does not know. Each is a copy the right eye
-    // reads with the left eye's value.
-    uint64_t orphans = 0;
-    uint64_t orphanVa = 0;
-    char orphanRow = 0;
-    float orphan[16] = {};  // the three rows before it and the row itself
-    int overCap = 0;        // a kind over its per-frame cap: the frame was refused (restored before the replay)
-    uint64_t insane = 0;    // patched values that were not finite or sane: not written
-    bool haveDump = false;
-    uint64_t dumpVa = 0;
-    uint32_t dumpLen = 0;
-    uint8_t dump[512];
-};
+// What one frame's constants said (nstereo/EyeScan.h).
+using Diag = nstereo::ScanDiag;
 std::atomic<bool> g_dumpWanted{false};
 
 std::mutex g_diagMutex;
@@ -414,231 +376,113 @@ float g_ours[16] = {};
 std::atomic<uint32_t> g_measuredP00{0}, g_measuredP11{0};  // float bits: the main lens drawn (0: none yet)
 std::atomic<uint64_t> g_measuredAt{0};
 
-void NoteLens(Diag* d, float p00, float p11) {
-    for (int i = 0; i < d->lensCount; ++i) {
-        if (std::fabs(d->lens[i].p00 - p00) < 1e-4f && std::fabs(d->lens[i].p11 - p11) < 1e-4f) {
-            ++d->lens[i].n;
-            return;
-        }
-    }
-    if (d->lensCount < 8) d->lens[d->lensCount++] = {p00, p11, 1};
-}
+// ---- The scan (nstereo/EyeScan.h): the frame's constants read into our memory, then a plan of writes ----------
 
-// One region: every camera matrix rewritten for the right eye (saved for the restore).
-void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std::vector<Saved>* saved,
-              uint64_t counts[nstereo::kPatchKinds], std::vector<Vp>* vps, bool* any, Diag* diag, uint32_t kinds,
-              uint64_t regionVa) {
-    for (size_t off = 0; off + 64 <= len; off += 16) {
-        float m[16];
-        std::memcpy(m, base + off, 64);
-        nstereo::PatchKind kind = nstereo::kNone;
-        bool tr = false;
-        const nstereo::EyeCamera* cam = nullptr;
-        size_t which = 0;
-        for (size_t ci = 0; ci < job.cams.size(); ++ci) {
-            kind = nstereo::Classify(m, job.cams[ci], &tr);
-            if (kind != nstereo::kNone) {
-                cam = &job.cams[ci];
-                which = ci;
-                break;
-            }
-        }
-        if (kind == nstereo::kNone) {
-            float p00, p11, pos[3], fwd[3];
-            if (nstereo::MainProjection(m, &p00, &p11)) {
-                NoteLens(diag, p00, p11);
-            } else if (!diag->haveView && nstereo::ViewLike(m, pos, fwd)) {
-                diag->haveView = true;
-                std::memcpy(diag->viewPos, pos, sizeof(pos));
-                std::memcpy(diag->viewFwd, fwd, sizeof(fwd));
-            }
-            // A row of this frame's camera that no matched matrix holds (matched ones are stepped over whole).
-            if (job.current >= 0) {
-                const nstereo::EyeCamera& cc = job.cams[static_cast<size_t>(job.current)];
-                const bool fRow = nstereo::Close3(m, cc.f, 1e-4f) && nstereo::Close(m[3], cc.t[2], 1e-4f);
-                const bool rRow = !fRow && nstereo::Close3(m, cc.r, 1e-4f) && nstereo::Close(m[3], cc.t[0], 1e-4f);
-                if (fRow || rRow) {
-                    if (!diag->orphans++) {
-                        diag->orphanVa = regionVa + off;
-                        diag->orphanRow = fRow ? 'F' : 'R';
-                        const size_t from = off >= 48 ? off - 48 : 0;
-                        std::memcpy(diag->orphan, base + from, std::min<size_t>(64, len - from));
-                    }
-                }
-            }
-        }
-        if (kind != nstereo::kNone && kind == nstereo::kViewProj && !diag->haveDump && g_dumpWanted.load()) {
-            const size_t from = off >= 192 ? off - 192 : 0;
-            const size_t n = std::min<size_t>(512, len - from) & ~size_t{15};
-            std::memcpy(diag->dump, base + from, n);
-            diag->dumpLen = static_cast<uint32_t>(n);
-            diag->dumpVa = reinterpret_cast<uint64_t>(cpu + from);
-            diag->haveDump = true;
-        }
-        if (kind == nstereo::kViewProj) {
-            // Current frame's camera (the job's first) or a previous one (motion vectors, reprojection)?
-            const bool previous = static_cast<int>(which) != job.current;
-            (previous ? diag->vpPrev : diag->vpCurrent)++;
-            const uint32_t from = g_vpFrom.load(std::memory_order_relaxed);
-            const int vpMode = g_vpMode.load(std::memory_order_relaxed);
-            if ((previous && g_noPrevVp.load(std::memory_order_relaxed)) || (from && !(kinds & from)) || vpMode == 2 ||
-                (vpMode == 1 && !(kinds & nstereo::kFromScene))) {
-                ++diag->offByWord;
-                off += 48;
-                continue;
-            }
-            bool known = false;
-            for (int i = 0; i < diag->vpRangeCount; ++i)
-                if (diag->vpRange[i].va == regionVa) {
-                    ++diag->vpRange[i].n;
-                    known = true;
-                }
-            if (!known && diag->vpRangeCount < 8) diag->vpRange[diag->vpRangeCount++] = {regionVa, kinds, 1};
-        }
-        if (kind != nstereo::kNone && (g_noPatch.load(std::memory_order_relaxed) & (1u << kind))) {
-            ++diag->offByWord;  // `nopatch` this kind: left as the left eye's
-            off += 48;
-            continue;
-        }
-        if (kind != nstereo::kNone) {
-            ++diag->bySource[std::min<size_t>(job.sources[which], 4)];
-            for (int k = 0; k < nstereo::kRangeKinds; ++k)
-                if (kinds & (1u << k)) ++diag->byKind[k];
-            if ((kind == nstereo::kView || kind == nstereo::kView3) && !diag->havePatch) {
-                diag->havePatch = true;
-                diag->txBefore = tr ? m[12] : m[3];
-                float pos[3], fwd[3];
-                if (!tr && nstereo::ViewLike(m, pos, fwd)) {
-                    diag->haveMatchedView = true;
-                    std::memcpy(diag->matchedPos, pos, sizeof(pos));
-                    std::memcpy(diag->matchedFwd, fwd, sizeof(fwd));
-                }
-            }
-            Saved s;
-            s.at = cpu + off;
-            s.size = 64;
-            std::memcpy(s.original, m, 64);
-            nstereo::Patch(m, kind, tr, *cam, job.shift);
-            if ((kind == nstereo::kView || kind == nstereo::kView3) && diag->havePatch && diag->txAfter == 0)
-                diag->txAfter = tr ? m[12] : m[3];
-            std::memcpy(s.patched, m, 64);
-            if (counts[kind] >= nstereo::kMostPerFrame[kind]) {
-                diag->overCap = static_cast<int>(kind);  // far too many: the frame is refused (RunJob)
-                return;
-            }
-            if (!nstereo::Sane(m, 16)) {
-                ++diag->insane;
-                off += 48;
-                continue;
-            }
-            if (TryWrite(s.at, s.patched, 64)) {
-                saved->push_back(s);
-                ++counts[kind];
-                *any = true;
-                // (With a distance of 0 nothing may change: a freshly computed inverse differs in its last bits.)
-                if (kind == nstereo::kViewProj && vps->size() < 16 && job.shift != 0) {
-                    Vp v;
-                    float old16[16];
-                    std::memcpy(old16, s.original, 64);
-                    if (nstereo::Invert(old16, v.invOld) && nstereo::Invert(m, v.invNew)) vps->push_back(v);
-                }
-            }
-            off += 48;  // past this matrix
-            continue;
-        }
-        if (!job.patchPos || (g_noPatch.load(std::memory_order_relaxed) & (1u << nstereo::kPosition))) continue;
-        for (const nstereo::EyeCamera& c : job.cams) {
-            if (!nstereo::Close3(m, c.p, 1e-6f)) continue;
-            Saved s;
-            s.at = cpu + off;
-            s.size = 16;
-            std::memcpy(s.original, m, 16);
-            float p[4];
-            std::memcpy(p, m, 16);
-            for (int i = 0; i < 3; ++i) p[i] += job.shift * c.r[i];
-            std::memcpy(s.patched, p, 16);
-            if (counts[nstereo::kPosition] >= nstereo::kMostPerFrame[nstereo::kPosition]) {
-                diag->overCap = nstereo::kPosition;
-                return;
-            }
-            if (!nstereo::Sane(p, 4)) {
-                ++diag->insane;
-                break;
-            }
-            if (TryWrite(s.at, s.patched, 16)) {
-                saved->push_back(s);
-                ++counts[nstereo::kPosition];
-                *any = true;
-                // Which ranges hold them (run24: 3721 a second; light or probe positions equal to the camera's?).
-                bool known = false;
-                for (int i = 0; i < diag->posRangeCount; ++i)
-                    if (diag->posRange[i].va == regionVa) {
-                        ++diag->posRange[i].n;
-                        known = true;
-                    }
-                if (!known && diag->posRangeCount < 8) {
-                    Diag::PosRange& pr = diag->posRange[diag->posRangeCount++];
-                    pr.va = regionVa;
-                    pr.kinds = kinds;
-                    pr.off = static_cast<uint32_t>(off);
-                    pr.n = 1;
-                    const size_t from = off >= 16 ? off - 16 : off;
-                    std::memcpy(pr.around, base + from, std::min<size_t>(48, len - from));
-                }
-            }
-            break;
-        }
-    }
-}
+std::atomic<bool> g_slowScan{false};    // `slowscan`: the scan without the prefilter (the reference; 30 ms a frame)
+std::atomic<bool> g_verifyFast{false};  // `verifyfast`: every 16th frame both scans run and their plans are compared
 
-void PatchRegions(const Job& job, std::vector<Saved>* saved, uint64_t counts[nstereo::kPatchKinds], uint64_t* bytes,
-                  Diag* diag) {
-    static thread_local std::vector<__m128i> buf;
-    std::vector<Vp> vps;
-    std::vector<std::pair<uint8_t*, size_t>> scanned;
-    for (const Range& r : job.regions) {
+// The worker's own memory (RunJob runs on one thread).
+struct Scratch {
+    std::vector<__m128i> mem, copy;
+    std::vector<nstereo::ScanRegion> regions;
+    std::vector<size_t> rangeOf;  // each region's index in the job's ranges
+};
+
+// The job's ranges, read once into `s->mem` (upload memory is write-combined: one streaming read, then every look
+// is at our copy). Ranges that cannot be read are left out.
+void ReadRegions(const Job& job, Scratch* s) {
+    s->regions.clear();
+    s->rangeOf.clear();
+    size_t total = 0;
+    for (size_t i = 0; i < job.regions.size(); ++i) {
+        const Range& r = job.regions[i];
         uint8_t* cpu = nullptr;
         size_t avail = 0;
         if (!nsprobe::UploadCpu(r.va, &cpu, &avail) || !cpu) continue;
         const size_t len = static_cast<size_t>(std::min<uint64_t>(r.size, avail)) & ~size_t{15};
         if (len < 64) continue;
-        buf.resize(len / 16);
-        if (!StreamRead(buf.data(), cpu, len)) continue;
-        *bytes += len;
-        bool any = false;
-        PatchOne(job, cpu, len, reinterpret_cast<const uint8_t*>(buf.data()), saved, counts, &vps, &any, diag, r.kinds,
-                 r.va);
-        if (diag->overCap) return;  // refused: RunJob restores what was written
-        if (any) Learn(r);
-        scanned.push_back({cpu, len});
+        nstereo::ScanRegion region;
+        region.len = len;
+        region.cpu = reinterpret_cast<uint64_t>(cpu);
+        region.va = r.va;
+        region.kinds = r.kinds;
+        s->regions.push_back(region);
+        s->rangeOf.push_back(i);
+        total += len;
     }
-    if (vps.empty()) return;
-    // The inverses of the view-projections found, wherever they are in the same regions.
-    for (const auto& [cpu, len] : scanned) {
-        buf.resize(len / 16);
-        if (!StreamRead(buf.data(), cpu, len)) continue;
-        const auto* base = reinterpret_cast<const uint8_t*>(buf.data());
-        for (size_t off = 0; off + 64 <= len; off += 16) {
-            float m[16];
-            std::memcpy(m, base + off, 64);
-            for (const Vp& v : vps) {
-                if (!nstereo::SameMatrix(m, v.invOld)) continue;
-                Saved s;
-                s.at = cpu + off;
-                s.size = 64;
-                std::memcpy(s.original, m, 64);
-                std::memcpy(s.patched, v.invNew, 64);
-                if (counts[nstereo::kInvViewProj] >= nstereo::kMostPerFrame[nstereo::kInvViewProj]) {
-                    diag->overCap = nstereo::kInvViewProj;
-                    return;
-                }
-                if (!nstereo::Sane(v.invNew, 16)) break;
-                if (TryWrite(s.at, s.patched, 64)) {
-                    saved->push_back(s);
-                    ++counts[nstereo::kInvViewProj];
-                }
-                off += 48;
-                break;
+    if (s->mem.size() < total / 16) s->mem.resize(total / 16);
+    size_t at = 0, kept = 0;
+    for (size_t i = 0; i < s->regions.size(); ++i) {
+        nstereo::ScanRegion region = s->regions[i];
+        region.data = reinterpret_cast<uint8_t*>(s->mem.data()) + at;
+        if (!StreamRead(region.data, reinterpret_cast<const uint8_t*>(region.cpu), region.len)) continue;
+        at += region.len;
+        s->rangeOf[kept] = s->rangeOf[i];
+        s->regions[kept++] = region;
+    }
+    s->regions.resize(kept);
+    s->rangeOf.resize(kept);
+}
+
+struct VerifyResult {
+    bool ran = false, differs = false;
+    int at = -1;
+    size_t recsMain = 0, recsOther = 0;
+    uint64_t firstAt = 0;
+    int firstKind = 0;
+    double otherMs = 0;
+};
+
+// The frame's plan (nothing is written to the game's memory here). With `verifyfast`, now and then the other
+// scan runs over a copy of the same bytes and the two plans are compared.
+void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs, double* matchMs, VerifyResult* verify) {
+    static nstereo::ScanPlan other;
+    static uint32_t verifyCount = 0;
+    const int64_t t0 = Qpc();
+    ReadRegions(job, s);
+    const int64_t t1 = Qpc();
+    *readMs = Ms(t1 - t0);
+    nstereo::ScanParams p;
+    p.cams = job.cams.data();
+    p.sources = job.sources.data();
+    p.camCount = job.cams.size();
+    p.current = job.current;
+    p.shift = job.shift;
+    p.patchPos = job.patchPos;
+    p.noPatch = g_noPatch.load(std::memory_order_relaxed);
+    p.noPrevVp = g_noPrevVp.load(std::memory_order_relaxed);
+    p.vpFrom = g_vpFrom.load(std::memory_order_relaxed);
+    p.vpMode = g_vpMode.load(std::memory_order_relaxed);
+    p.dumpWanted = g_dumpWanted.load();
+    const bool fast = !g_slowScan.load(std::memory_order_relaxed);
+    const bool check = g_verifyFast.load(std::memory_order_relaxed) && (verifyCount++ % 16) == 0;
+    size_t total = 0;
+    for (const nstereo::ScanRegion& r : s->regions) total += r.len;
+    if (check) {  // the bytes as read, before the plan's own writes into our copy
+        if (s->copy.size() < total / 16) s->copy.resize(total / 16);
+        std::memcpy(s->copy.data(), s->mem.data(), total);
+    }
+    const int64_t t2 = Qpc();
+    nstereo::PlanFrame(p, s->regions.data(), s->regions.size(), fast, plan);
+    *matchMs = Ms(Qpc() - t2);
+    if (check) {
+        std::vector<nstereo::ScanRegion> again = s->regions;
+        const uint8_t* mem = reinterpret_cast<const uint8_t*>(s->mem.data());
+        for (nstereo::ScanRegion& r : again) r.data = reinterpret_cast<uint8_t*>(s->copy.data()) + (r.data - mem);
+        const int64_t t3 = Qpc();
+        nstereo::PlanFrame(p, again.data(), again.size(), !fast, &other);
+        verify->otherMs = Ms(Qpc() - t3);
+        verify->ran = true;
+        verify->at = nstereo::PlanDiff(*plan, other);
+        verify->differs = verify->at >= 0;
+        verify->recsMain = plan->recs.size();
+        verify->recsOther = other.recs.size();
+        if (verify->differs) {
+            const size_t i = static_cast<size_t>(verify->at);
+            const Saved* rec = i < plan->recs.size() ? &plan->recs[i] : (i < other.recs.size() ? &other.recs[i] : nullptr);
+            if (rec) {
+                verify->firstAt = rec->at;
+                verify->firstKind = rec->kind;
             }
         }
     }
@@ -649,30 +493,49 @@ std::vector<Range> g_lastRegions;  // the last job's ranges (the search says whe
 
 void RestoreRegions(const std::vector<Saved>& saved) {
     for (auto it = saved.rbegin(); it != saved.rend(); ++it)
-        if (TryEqual(it->at, it->patched, it->size)) TryWrite(it->at, it->original, it->size);
+        if (TryEqual(reinterpret_cast<const uint8_t*>(it->at), it->patched, it->size))
+            TryWrite(reinterpret_cast<uint8_t*>(it->at), it->original, it->size);
 }
 
 void RunJob(const Job& job, HANDLE event) {
-    double waited = 0, waited2 = 0, patchMs = 0;
+    static Scratch scratch;
+    static nstereo::ScanPlan plan;
+    double waited = 0, waited2 = 0, readMs = 0, matchMs = 0, applyMs = 0, restoreMs = 0;
     std::vector<Saved> saved;
     uint64_t counts[nstereo::kPatchKinds] = {};
-    uint64_t bytes = 0;
+    uint64_t bytes = 0, candidates = 0, stale = 0;
     Diag diag;
+    VerifyResult verify;
     const bool paused = GetTickCount64() < g_patchPausedUntil.load();
+    const bool wanted = !paused && g_noPatch.load(std::memory_order_relaxed) != ~0u;
+    // The scan runs NOW, while the GPU still draws the left eye from these constants: it only reads. What it
+    // finds is written once the left eye's lists are done (waitA), so the queue waits for a few hundred small
+    // writes, not for the scan (run44: 29 ms of scan with the queue held, 21 pairs a second).
+    if (wanted) PlanJob(job, &scratch, &plan, &readMs, &matchMs, &verify);
     bool patchRan = false;
-    if (WaitFence(job.waitA, event, &waited) && !paused && g_noPatch.load(std::memory_order_relaxed) != ~0u) {
+    if (WaitFence(job.waitA, event, &waited) && wanted) {
         patchRan = true;
         const int64_t t0 = Qpc();
-        PatchRegions(job, &saved, counts, &bytes, &diag);
-        patchMs = Ms(Qpc() - t0);
-        if (diag.overCap) {
-            // Far more than a frame needs: the matcher is wrong for this frame. Everything goes back before the
-            // replay runs; the right eye shows the left's view this frame.
-            RestoreRegions(saved);
-            saved.clear();
-            for (uint64_t& c : counts) c = 0;
+        bytes = plan.bytes;
+        candidates = plan.candidates;
+        diag = plan.diag;
+        saved.reserve(plan.recs.size());
+        for (const Saved& rec : plan.recs) {
+            uint8_t* at = reinterpret_cast<uint8_t*>(rec.at);
+            // Only where the game's bytes are still the ones the plan was made from (the scan read them a few
+            // milliseconds ago; a place the game has written since is the next frame's: left alone).
+            if (TryEqual(at, rec.original, rec.size) && TryWrite(at, rec.patched, rec.size)) {
+                saved.push_back(rec);
+                ++counts[rec.kind];
+            } else {
+                ++stale;
+            }
         }
+        for (size_t i = 0; i < scratch.regions.size(); ++i)
+            if (scratch.regions[i].any) Learn(job.regions[scratch.rangeOf[i]]);
+        applyMs = Ms(Qpc() - t0);
     }
+    g_fence->Signal(job.signalB);  // always: the queue never stays waiting (and first: the right eye's lists start now)
     {
         // The lens drawn: the most common main projection of the frame (the layer is told it, render/NsReplay.h).
         int best = -1;
@@ -700,13 +563,16 @@ void RunJob(const Job& job, HANDLE event) {
         if (diag.haveDump) g_dumpWanted.store(false);
         std::memcpy(g_ours, job.ours, sizeof(g_ours));
     }
-    g_fence->Signal(job.signalB);  // always: the queue never stays waiting
     {
         std::lock_guard lock(g_lastRegionsMutex);
         g_lastRegions = job.regions;
     }
     WaitFence(job.waitC, event, &waited2);  // the right eye's lists are done
-    RestoreRegions(saved);
+    {
+        const int64_t t0 = Qpc();
+        RestoreRegions(saved);
+        restoreMs = Ms(Qpc() - t0);
+    }
     if (job.snap) {
         std::lock_guard lock(g_snapInfoMutex);
         g_snapInfo = SnapInfo{};
@@ -724,8 +590,33 @@ void RunJob(const Job& job, HANDLE event) {
         g_snapInfo.listsSkipped = job.listsSkipped;
     }
     g_fence->Signal(job.signalD);
+    const double totalMs = job.madeQpc ? Ms(Qpc() - job.madeQpc) : 0.0;
+    if (verify.ran && verify.differs)
+        Log("native: verifyfast: THE TWO SCANS DIFFER: the first difference at record %d (%zu records %s, %zu %s), a %s at "
+            "0x%llX",
+            verify.at, verify.recsMain, g_slowScan.load() ? "without the prefilter" : "with the prefilter", verify.recsOther,
+            g_slowScan.load() ? "with it" : "without it", nstereo::PatchKindName(static_cast<uint8_t>(verify.firstKind)),
+            static_cast<unsigned long long>(verify.firstAt));
     std::lock_guard lock(g_statsMutex);
     ++g_stats.patchJobs;
+    g_stats.cost.jobs += 1;
+    g_stats.cost.readMs += readMs;
+    g_stats.cost.matchMs += matchMs;
+    g_stats.cost.applyMs += applyMs;
+    g_stats.cost.restoreMs += restoreMs;
+    g_stats.cost.waitLeftMs += waited;
+    g_stats.cost.waitRightMs += waited2;
+    g_stats.cost.totalMs += totalMs;
+    g_stats.cost.totalMsMax = std::max(g_stats.cost.totalMsMax, totalMs);
+    g_stats.cost.bytes += bytes;
+    g_stats.cost.candidates += candidates;
+    g_stats.cost.stale += stale;
+    if (verify.ran) {
+        ++g_stats.cost.verified;
+        if (verify.differs) ++g_stats.cost.verifyDiffers;
+        g_stats.cost.verifyOtherMs += verify.otherMs;
+        g_stats.cost.verifyMainMs += matchMs;
+    }
     uint64_t total = 0;
     for (int k = 0; k < nstereo::kPatchKinds; ++k) {
         g_stats.patched[k] += counts[k];
@@ -743,6 +634,7 @@ void RunJob(const Job& job, HANDLE event) {
     for (int i = 0; i < nstereo::kRangeKinds; ++i) g_stats.byKind[i] += diag.byKind[i];
     if (!total) g_searchWanted.store(true, std::memory_order_release);  // where IS the camera? (Search)
     g_stats.regionBytes += bytes;
+    const double patchMs = readMs + matchMs + applyMs;  // the scan and its writes
     g_stats.patchMsSum += patchMs;
     g_stats.patchMsMax = std::max(g_stats.patchMsMax, patchMs);
     g_stats.gpuWaitMsMax = std::max(g_stats.gpuWaitMsMax, std::max(waited, waited2));
@@ -1164,6 +1056,40 @@ void LogSecond() {
             static_cast<unsigned long long>(s.framesNoPatch), static_cast<double>(s.regionBytes) / 1024.0 / jobs,
             s.patchMsSum / jobs, s.patchMsMax, s.gpuWaitMsMax, static_cast<unsigned long long>(s.noNativeTag));
     }
+    // Where the right eye's time goes, a frame (docs/NATIVE-STEREO-RESEARCH.md 8t). The scan runs while the GPU
+    // draws the left eye; the queue is held only for `patch` and `restore`. `wait`: the worker waiting for the GPU
+    // (the left eye's lists after the scan, then the right eye's). `total`: from the Present to the constants
+    // being back for the game's next lists.
+    if (s.cost.jobs) {
+        static listmirror::Stats lastMirror;
+        const listmirror::Stats m = listmirror::GetStats();
+        const double mirrorMs = Ms(static_cast<int64_t>(m.extraTicks - lastMirror.extraTicks));
+        const uint64_t mirrorCalls = m.calls - lastMirror.calls;
+        lastMirror = m;
+        const Stats::Cost& c = s.cost;
+        const double jobs = static_cast<double>(c.jobs), presents = c.presents ? static_cast<double>(c.presents) : 1.0;
+        const double frames = static_cast<double>(s.frames);
+        Log("native: cost: scan %.2f ms (%llu bytes, %llu candidates; read %.2f + match %.2f, %s), patch %.3f, restore "
+            "%.3f, replay submit %.2f (prepare %.2f, the two eye copies %.2f, the lists %.2f), wait %.2f (the left "
+            "eye's GPU %.2f, the right eye's %.2f); total %.2f ms/frame (max %.1f); recording the mirrors %.2f ms/frame "
+            "(%llu calls); %llu writes skipped (the game had changed the place)",
+            (c.readMs + c.matchMs) / jobs, static_cast<unsigned long long>(c.bytes / c.jobs),
+            static_cast<unsigned long long>(c.candidates / c.jobs), c.readMs / jobs, c.matchMs / jobs,
+            g_slowScan.load() ? "WITHOUT the prefilter (slowscan)" : "with the prefilter", c.applyMs / jobs,
+            c.restoreMs / jobs, c.presentMs / presents, c.prepareMs / presents, c.xrCopyMs / presents,
+            c.listsMs / presents, (c.waitLeftMs + c.waitRightMs) / jobs, c.waitLeftMs / jobs, c.waitRightMs / jobs,
+            c.totalMs / jobs, c.totalMsMax, frames > 0 ? mirrorMs / frames : 0.0,
+            static_cast<unsigned long long>(frames > 0 ? mirrorCalls / s.frames : 0),
+            static_cast<unsigned long long>(c.stale));
+        if (c.verified)
+            Log("native: verifyfast: %llu frames scanned both ways this second: %s; %s %.2f ms, %s %.2f ms a frame",
+                static_cast<unsigned long long>(c.verified),
+                c.verifyDiffers ? "THE PLANS DIFFER (see the line above)" : "the plans are the same, bit for bit",
+                g_slowScan.load() ? "without the prefilter" : "with the prefilter",
+                c.verifyMainMs / static_cast<double>(c.verified),
+                g_slowScan.load() ? "with the prefilter" : "without the prefilter",
+                c.verifyOtherMs / static_cast<double>(c.verified));
+    }
 }
 
 // ---- The switch --------------------------------------------------------------------------------------------
@@ -1204,6 +1130,12 @@ void ReadSwitch(bool first) {
     g_vpFrom.store(there ? p.config.vpFrom : 0u, std::memory_order_release);
     g_zeroShift.store(there && p.config.zeroShift, std::memory_order_release);
     g_noPause.store(there && p.config.noPause, std::memory_order_release);
+    g_slowScan.store(there && p.config.slowScan, std::memory_order_release);
+    g_verifyFast.store(there && p.config.verifyFast, std::memory_order_release);
+    if (there && (p.config.slowScan || p.config.verifyFast))
+        Log("native: scan: slowscan %s (the scan without the prefilter, as before: about 30 ms a frame); verifyfast %s "
+            "(every 16th frame both scans run and their plans are compared: a hitch on those frames)",
+            p.config.slowScan ? "ON" : "off", p.config.verifyFast ? "ON" : "off");
     g_skipFirst.store(there ? p.config.skipFirst : -1, std::memory_order_release);
     g_skipLast.store(there ? p.config.skipLast : -1, std::memory_order_release);
     if (there && p.config.noPause) g_patchPausedUntil.store(0, std::memory_order_release);
@@ -1297,6 +1229,8 @@ void CheckDevice() {
 
 DWORD WINAPI Worker(void*) {
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    // Twice a frame the GPU's queue waits for this thread to wake (the writes, then putting them back).
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0, lastFences = GetTickCount64();
     for (;;) {
         Job job;
@@ -1328,9 +1262,23 @@ DWORD WINAPI Worker(void*) {
             lastFile = now;
             ReadSwitch(false);
         }
-        if (g_eyesOn.load(std::memory_order_relaxed) && !have && g_jobsQueued.load() == 0 && now - lastDiscover >= 2000) {
+        // Discovery reads for up to 200 ms: on a thread of its own, like the search. (On this thread it held the
+        // next frame's job, and with it the GPU's queue, for as long: a hitch every 2 s whenever a frame took over
+        // 5 ms.)
+        static std::atomic<bool> discovering{false};
+        if (g_eyesOn.load(std::memory_order_relaxed) && now - lastDiscover >= 2000 && !discovering.exchange(true)) {
             lastDiscover = now;
-            Discover();
+            HANDLE t = CreateThread(
+                nullptr, 0,
+                [](void*) -> DWORD {
+                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                    Discover();
+                    discovering.store(false);
+                    return 0;
+                },
+                nullptr, 0, nullptr);
+            if (t) CloseHandle(t);
+            else discovering.store(false);
         }
         // The search runs on a thread of its own: the patch worker must never keep the queue waiting.
         static uint64_t lastSearch = 0;
@@ -1993,6 +1941,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         }
         ReleaseSRWLockShared(&g_slotLock);
     }
+    const int64_t preparedQpc = Qpc();  // the frame's lists, ranges and tables gathered
+    double xrCopyMs = 0;
     ID3D12GraphicsCommandList* ours = g_list[li].Get();
     g_nextList = (g_nextList + 1) % kRing;
     g_alloc[li]->Reset();
@@ -2022,12 +1972,17 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
                 leftTag.other.fov = leftTag.view.fov;
             }
         }
-        stereo::gameeyes::Submit(backbuffer, queue, leftTag);  // the left eye's image, before the replay
+        {
+            const int64_t t0 = Qpc();
+            stereo::gameeyes::Submit(backbuffer, queue, leftTag);  // the left eye's image, before the replay
+            xrCopyMs += Ms(Qpc() - t0);
+        }
         if (!g_snapBusy.load() && g_snapWanted.exchange(false)) {
             snapping = SnapCopy(0, backbuffer, queue);
             if (snapping) g_snapBusy.store(true);
         }
         Job job;
+        job.madeQpc = nowQpc;
         std::memcpy(job.ours, left.world, sizeof(job.ours));
         // Every camera the renderer may have drawn from: ours and the game's own slot values, the newest
         // first, distinct (render/CamWrite.h CameraCandidates; run18: the AC test's constants matched none of ours).
@@ -2084,14 +2039,20 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     submit.reserve(lists.size() + 1);
     submit.push_back(ours);
     for (void* l : replayLists) submit.push_back(static_cast<ID3D12CommandList*>(l));
+    const int64_t listsQpc = Qpc();
     queue->ExecuteCommandLists(static_cast<UINT>(submit.size()), submit.data());
+    const double listsMs = Ms(Qpc() - listsQpc);
     if (eyesNow) {
         queue->Signal(g_fence.Get(), ++v);  // waitC: the right eye's lists are done
         queue->Wait(g_fence.Get(), ++v);    // signalD: the constants are back before anything of the game's runs
         stereo::aer::Tag right = leftTag;
         right.eye = stereo::aer::kRight;
         right.view = leftTag.other;
-        stereo::gameeyes::Submit(backbuffer, queue, right);  // the right eye's image
+        {
+            const int64_t t0 = Qpc();
+            stereo::gameeyes::Submit(backbuffer, queue, right);  // the right eye's image
+            xrCopyMs += Ms(Qpc() - t0);
+        }
         if (snapping && !SnapCopy(1, backbuffer, queue)) {
             snapping = false;
             g_snapBusy.store(false);  // never left busy: the next `snap` must work
@@ -2111,6 +2072,13 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         g_stats.lists += replayLists.size();
         g_stats.shadowSkipped += shadowSkipped;
         g_stats.restores += back.size();
+        if (eyesNow) {
+            ++g_stats.cost.presents;
+            g_stats.cost.prepareMs += Ms(preparedQpc - nowQpc);
+            g_stats.cost.xrCopyMs += xrCopyMs;
+            g_stats.cost.listsMs += listsMs;
+            g_stats.cost.presentMs += Ms(Qpc() - nowQpc);
+        }
     }
     static bool firstLogged = false;
     if (!firstLogged) {
