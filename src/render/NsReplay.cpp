@@ -78,6 +78,7 @@ struct ListInfo {
     SRWLOCK lock = SRWLOCK_INIT;
     std::vector<Transition> transitions;
     std::vector<uint64_t> roots;
+    std::vector<Range> binds;  // what the list binds by address (render/ListMirror.h's observer), kinds set
     std::atomic<uint64_t> frame{0};  // the frame it was last submitted in (0: not yet)
 };
 SRWLOCK g_listsLock = SRWLOCK_INIT;
@@ -179,6 +180,8 @@ struct Stats {
     double patchMsSum = 0, patchMsMax = 0, gpuWaitMsMax = 0;
     uint64_t noNativeTag = 0;
     uint64_t bySource[5] = {};  // matrices matched to our camera, the game's slot 0..3
+    uint64_t byKind[nstereo::kRangeKinds] = {};  // matrices matched, by where their range came from
+    uint64_t binds[7] = {};     // the frame's bindings seen (ListMirror::BindKind)
 };
 std::mutex g_statsMutex;
 Stats g_stats;
@@ -272,6 +275,9 @@ std::condition_variable g_jobCv;
 std::deque<Job> g_jobs;
 std::atomic<int> g_jobsQueued{0};
 
+std::atomic<bool> g_searchWanted{false};
+std::atomic<uint64_t> g_binds[7] = {};  // bindings seen (ListMirror::BindKind), counted by OnBind
+
 std::mutex g_learnMutex;
 std::vector<Range> g_learned;  // regions where camera matrices were found
 
@@ -306,6 +312,7 @@ struct Vp {
 // What one frame's constants said (the log's question: which camera and which lens were drawn).
 struct Diag {
     uint64_t bySource[5] = {};     // matrices matched to: ours, the game's slot 0..3
+    uint64_t byKind[nstereo::kRangeKinds] = {};  // by where the range came from
     struct Lens {
         float p00, p11;
         uint32_t n;
@@ -337,7 +344,7 @@ void NoteLens(Diag* d, float p00, float p11) {
 
 // One region: every camera matrix rewritten for the right eye (saved for the restore).
 void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std::vector<Saved>* saved,
-              uint64_t counts[nstereo::kPatchKinds], std::vector<Vp>* vps, bool* any, Diag* diag) {
+              uint64_t counts[nstereo::kPatchKinds], std::vector<Vp>* vps, bool* any, Diag* diag, uint32_t kinds) {
     for (size_t off = 0; off + 64 <= len; off += 16) {
         float m[16];
         std::memcpy(m, base + off, 64);
@@ -365,6 +372,8 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
         }
         if (kind != nstereo::kNone) {
             ++diag->bySource[std::min<size_t>(job.sources[which], 4)];
+            for (int k = 0; k < nstereo::kRangeKinds; ++k)
+                if (kinds & (1u << k)) ++diag->byKind[k];
             if (kind == nstereo::kView && !diag->havePatch) {
                 diag->havePatch = true;
                 diag->txBefore = tr ? m[12] : m[3];
@@ -432,7 +441,7 @@ void PatchRegions(const Job& job, std::vector<Saved>* saved, uint64_t counts[nst
         if (!StreamRead(buf.data(), cpu, len)) continue;
         *bytes += len;
         bool any = false;
-        PatchOne(job, cpu, len, reinterpret_cast<const uint8_t*>(buf.data()), saved, counts, &vps, &any, diag);
+        PatchOne(job, cpu, len, reinterpret_cast<const uint8_t*>(buf.data()), saved, counts, &vps, &any, diag, r.kinds);
         if (any) Learn(r);
         scanned.push_back({cpu, len});
     }
@@ -462,6 +471,9 @@ void PatchRegions(const Job& job, std::vector<Saved>* saved, uint64_t counts[nst
         }
     }
 }
+
+std::mutex g_lastRegionsMutex;
+std::vector<Range> g_lastRegions;  // the last job's ranges (the search says whether a hit was in them)
 
 void RestoreRegions(const std::vector<Saved>& saved) {
     for (auto it = saved.rbegin(); it != saved.rend(); ++it)
@@ -497,6 +509,10 @@ void RunJob(const Job& job, HANDLE event) {
         std::memcpy(g_ours, job.ours, sizeof(g_ours));
     }
     g_fence->Signal(job.signalB);  // always: the queue never stays waiting
+    {
+        std::lock_guard lock(g_lastRegionsMutex);
+        g_lastRegions = job.regions;
+    }
     WaitFence(job.waitC, event, &waited2);  // the right eye's lists are done
     RestoreRegions(saved);
     g_fence->Signal(job.signalD);
@@ -509,10 +525,117 @@ void RunJob(const Job& job, HANDLE event) {
     }
     if (!total) ++g_stats.framesNoPatch;
     for (int i = 0; i < 5; ++i) g_stats.bySource[i] += diag.bySource[i];
+    for (int i = 0; i < nstereo::kRangeKinds; ++i) g_stats.byKind[i] += diag.byKind[i];
+    if (!total) g_searchWanted.store(true, std::memory_order_release);  // where IS the camera? (Search)
     g_stats.regionBytes += bytes;
     g_stats.patchMsSum += patchMs;
     g_stats.patchMsMax = std::max(g_stats.patchMsMax, patchMs);
     g_stats.gpuWaitMsMax = std::max(g_stats.gpuWaitMsMax, std::max(waited, waited2));
+}
+
+// When a frame patched NOTHING (at most every 5 s, the worker idle): every CPU-visible buffer the game made,
+// read for the cameras the renderer may have used, smallest first, 1.5 s at most. Says where each hit is and
+// whether it was in the ranges the last frame read (and from which binding), and learns 64 KB around it.
+void Search() {
+    camwrite::CameraCandidate cands[camwrite::kCandidates];
+    const size_t nc = camwrite::CameraCandidates(cands, camwrite::kCandidates);
+    std::vector<nstereo::EyeCamera> cams;
+    std::vector<uint8_t> sources;
+    for (size_t i = 0; i < nc && cams.size() < 12; ++i) {
+        bool dup = false;
+        for (const nstereo::EyeCamera& c : cams)
+            dup |= std::memcmp(c.p, cands[i].world + 12, 12) == 0 && std::memcmp(c.f, cands[i].world + 8, 12) == 0;
+        if (dup) continue;
+        cams.push_back(nstereo::MakeEyeCamera(cands[i].world));
+        sources.push_back(cands[i].source);
+    }
+    if (cams.empty()) return;
+    static uint64_t vas[16384], sizes[16384];
+    const size_t n = nsprobe::UploadList(vas, sizes, 16384);
+    std::vector<size_t> order(n);
+    for (size_t i = 0; i < n; ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [](size_t a, size_t b) { return sizes[a] < sizes[b]; });
+    std::vector<Range> read;
+    {
+        std::lock_guard lock(g_lastRegionsMutex);
+        read = g_lastRegions;
+    }
+    std::vector<__m128i> buf((1u << 20) / 16);
+    const int64_t t0 = Qpc();
+    uint64_t bytes = 0;
+    int hits = 0;
+    bool outOfTime = false;
+    for (size_t oi = 0; oi < n && hits < 8 && !outOfTime; ++oi) {
+        const size_t bi = order[oi];
+        const uint64_t limit = std::min<uint64_t>(sizes[bi], 64ull << 20);
+        for (uint64_t off = 0; off < limit && hits < 8; off += 1u << 20) {
+            if (Ms(Qpc() - t0) > 1500) {
+                outOfTime = true;
+                break;
+            }
+            uint8_t* cpu = nullptr;
+            size_t avail = 0;
+            if (!nsprobe::UploadCpu(vas[bi] + off, &cpu, &avail) || !cpu) break;
+            const size_t len = static_cast<size_t>(std::min<uint64_t>({1u << 20, limit - off, avail})) & ~size_t{15};
+            if (len < 64 || !StreamRead(buf.data(), cpu, len)) break;
+            bytes += len;
+            const auto* base = reinterpret_cast<const uint8_t*>(buf.data());
+            for (size_t o = 0; o + 64 <= len && hits < 8; o += 16) {
+                float m[16];
+                std::memcpy(m, base + o, 64);
+                bool tr = false;
+                for (size_t ci = 0; ci < cams.size(); ++ci) {
+                    const nstereo::PatchKind kind = nstereo::Classify(m, cams[ci], &tr);
+                    if (kind == nstereo::kNone) continue;
+                    const uint64_t va = vas[bi] + off + o;
+                    uint32_t kinds = 0;
+                    bool inRead = false;
+                    for (const Range& r : read)
+                        if (va >= r.va && va < r.va + r.size) {
+                            inRead = true;
+                            kinds |= r.kinds;
+                        }
+                    std::string from;
+                    for (int k = 0; k < nstereo::kRangeKinds; ++k)
+                        if (kinds & (1u << k)) from += std::string(from.empty() ? "" : "+") + nstereo::RangeKindName(k);
+                    Log("native: search: a %s of %s at va 0x%llX (buffer 0x%llX, %llu bytes, +0x%llX): %s", 
+                        nstereo::PatchKindName(kind), sources[ci] == 0 ? "OUR camera" : "the game's own camera",
+                        static_cast<unsigned long long>(va), static_cast<unsigned long long>(vas[bi]),
+                        static_cast<unsigned long long>(sizes[bi]), static_cast<unsigned long long>(va - vas[bi]),
+                        inRead ? ("in the ranges the frame read (" + from + ")").c_str()
+                               : "NOT in any range the frame read: learned for the next frames");
+                    const uint64_t page = (va & ~0xFFFFull);
+                    Learn({page, std::min<uint64_t>(0x10000, vas[bi] + sizes[bi] - page), nstereo::kFromLearned});
+                    ++hits;
+                    o += 48;
+                    break;
+                }
+            }
+        }
+    }
+    Log("native: search: %d camera matrices found in %.0f MB of %zu CPU-visible buffers in %.0f ms%s", hits,
+        static_cast<double>(bytes) / 1048576.0, n, Ms(Qpc() - t0), outOfTime ? " (the 1.5 s budget ran out)" : "");
+}
+
+void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
+    if (kind >= 0 && kind < 7) g_binds[kind].fetch_add(1, std::memory_order_relaxed);
+    if (!g_eyesOn.load(std::memory_order_relaxed) || !va) return;
+    uint32_t bit = 0;
+    uint64_t bytes = 4096;
+    switch (kind) {
+        case listmirror::kRootCbv: bit = nstereo::kFromRootCbv; break;
+        case listmirror::kRootSrv: bit = nstereo::kFromRootSrv; break;
+        case listmirror::kCopySource:
+            bit = nstereo::kFromCopySrc;
+            bytes = std::min<uint64_t>(size, 64u << 10);
+            break;
+        default: return;  // UAVs are the GPU's own writes; tables and root constants are counted only
+    }
+    ListInfo* info = InfoOf(mirror, true);
+    if (!info) return;
+    AcquireSRWLockExclusive(&info->lock);
+    if (info->binds.size() < 8192) info->binds.push_back({va, bytes, bit});
+    ReleaseSRWLockExclusive(&info->lock);
 }
 
 // Every 2 s while `eyes` is on and the worker is idle: the CBVs ever made, read for the newest camera, so a
@@ -603,10 +726,27 @@ void LogSecond() {
             std::memcpy(ours, g_ours, sizeof(ours));
         }
         Log("native: per second: the constants' matrices matched OUR camera %llu times, the game's own slot 0/1/2/3 "
-            "%llu/%llu/%llu/%llu times (the renderer draws from the one that matches)",
+            "%llu/%llu/%llu/%llu times (the renderer draws from the one that matches); found in CBVs %llu, root CBVs "
+            "%llu, root SRVs %llu, root UAVs %llu, copy sources %llu, learned places %llu",
             static_cast<unsigned long long>(s.bySource[0]), static_cast<unsigned long long>(s.bySource[1]),
             static_cast<unsigned long long>(s.bySource[2]), static_cast<unsigned long long>(s.bySource[3]),
-            static_cast<unsigned long long>(s.bySource[4]));
+            static_cast<unsigned long long>(s.bySource[4]), static_cast<unsigned long long>(s.byKind[0]),
+            static_cast<unsigned long long>(s.byKind[1]), static_cast<unsigned long long>(s.byKind[2]),
+            static_cast<unsigned long long>(s.byKind[3]), static_cast<unsigned long long>(s.byKind[4]),
+            static_cast<unsigned long long>(s.byKind[5]));
+        static uint64_t lastBinds[7] = {};
+        uint64_t b[7];
+        for (int i = 0; i < 7; ++i) {
+            const uint64_t now = g_binds[i].load(std::memory_order_relaxed);
+            b[i] = now - lastBinds[i];
+            lastBinds[i] = now;
+        }
+        Log("native: per second: the game's lists bound by address: %llu root CBVs, %llu root SRVs, %llu root UAVs, "
+            "%llu buffer copies, %llu descriptor tables, %llu root-constant sets, %llu immediate buffer writes",
+            static_cast<unsigned long long>(b[0]), static_cast<unsigned long long>(b[1]),
+            static_cast<unsigned long long>(b[2]), static_cast<unsigned long long>(b[3]),
+            static_cast<unsigned long long>(b[4]), static_cast<unsigned long long>(b[5]),
+            static_cast<unsigned long long>(b[6]));
         std::string lens;
         for (int i = 0; i < d.lensCount; ++i) {
             char t[160];
@@ -769,6 +909,25 @@ DWORD WINAPI Worker(void*) {
             lastDiscover = now;
             Discover();
         }
+        // The search runs on a thread of its own: the patch worker must never keep the queue waiting.
+        static uint64_t lastSearch = 0;
+        static std::atomic<bool> searching{false};
+        if (g_eyesOn.load(std::memory_order_relaxed) && now - lastSearch >= 5000 && !searching.load() &&
+            g_searchWanted.exchange(false)) {
+            lastSearch = now;
+            searching.store(true);
+            HANDLE t = CreateThread(
+                nullptr, 0,
+                [](void*) -> DWORD {
+                    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                    Search();
+                    searching.store(false);
+                    return 0;
+                },
+                nullptr, 0, nullptr);
+            if (t) CloseHandle(t);
+            else searching.store(false);
+        }
         if (now - lastSecond >= 1000) {
             lastSecond = now;
             LogSecond();
@@ -818,7 +977,10 @@ void Start() {
 
 bool Armed() { return g_armed.load(std::memory_order_acquire); }
 
-void OnMirrorInstalled() { listmirror::SetOn(g_replayOn.load(std::memory_order_acquire)); }
+void OnMirrorInstalled() {
+    listmirror::SetBindObserver(&OnBind);
+    listmirror::SetOn(g_replayOn.load(std::memory_order_acquire));
+}
 
 void SetSignalFn(void* original) { g_signal.store(reinterpret_cast<PFN_Signal>(original), std::memory_order_release); }
 
@@ -916,6 +1078,7 @@ void OnReset(void* list) {
     AcquireSRWLockExclusive(&info->lock);
     info->transitions.clear();
     info->roots.clear();
+    info->binds.clear();
     ReleaseSRWLockExclusive(&info->lock);
 }
 
@@ -1012,13 +1175,16 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     // Every resource back to the state the frame's lists begin with.
     std::vector<Transition> all;
     std::vector<Range> regions = std::move(cbvs);
+    for (Range& r : regions) r.kinds |= nstereo::kFromCbv;
     for (void* l : lists) {
         ListInfo* info = InfoOf(l, false);
         if (!info) continue;
         AcquireSRWLockShared(&info->lock);
         all.insert(all.end(), info->transitions.begin(), info->transitions.end());
-        if (eyesNow)
-            for (uint64_t va : info->roots) regions.push_back({va, kRootCbvBytes});
+        if (eyesNow) {
+            for (uint64_t va : info->roots) regions.push_back({va, kRootCbvBytes, nstereo::kFromRootCbv});
+            for (const Range& b : info->binds) regions.push_back(b);
+        }
         ReleaseSRWLockShared(&info->lock);
     }
     const std::vector<Transition> back = nstereo::RestoreTransitions(all);
@@ -1064,7 +1230,10 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             job.cams.push_back(nstereo::MakeEyeCamera(cands[i].world));
             job.sources.push_back(cands[i].source);
         }
-        for (const Range& r : Learned()) regions.push_back(r);
+        for (Range r : Learned()) {
+            r.kinds |= nstereo::kFromLearned;
+            regions.push_back(r);
+        }
         job.regions = nstereo::MergeRanges(std::move(regions), 64u << 10);
         job.shift = left.shift;
         job.patchPos = g_patchPos.load(std::memory_order_relaxed);

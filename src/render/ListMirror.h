@@ -30,6 +30,11 @@ void Release(void* const* mirrors, size_t n, void* fence, uint64_t value);
 // Taken but not replayed (the frame was skipped).
 void Drop(void* const* mirrors, size_t n);
 
+// What the game's lists bind by address, reported for each MIRROR list (the replay reads those places).
+enum BindKind : int { kRootCbv = 0, kRootSrv, kRootUav, kCopySource, kTable, kRoot32, kImmediate };
+using BindObserver = void (*)(void* mirrorList, int kind, uint64_t va, uint64_t size);
+void SetBindObserver(BindObserver fn);
+
 struct Stats {
     uint64_t hooked = 0;      // methods hooked
     uint64_t mirrors = 0;     // mirror lists made

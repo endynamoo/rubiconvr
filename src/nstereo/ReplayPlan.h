@@ -57,9 +57,26 @@ inline std::vector<Transition> RestoreTransitions(const std::vector<Transition>&
     return out;
 }
 
+// Where a range came from (a bit each; merged ranges keep all of them).
+enum RangeKind : uint32_t {
+    kFromCbv = 1,        // a CBV made this frame (CreateConstantBufferView)
+    kFromRootCbv = 2,    // a root CBV bound on the frame's lists
+    kFromRootSrv = 4,    // a root SRV (a buffer read by address)
+    kFromRootUav = 8,    // a root UAV
+    kFromCopySrc = 16,   // the source of a CopyBufferRegion (constants staged, then copied to the GPU's memory)
+    kFromLearned = 32,   // a place a camera matrix was found before
+    kRangeKinds = 6,
+};
+
+inline const char* RangeKindName(int bit) {
+    static const char* const kNames[kRangeKinds] = {"CBV", "root CBV", "root SRV", "root UAV", "copy source", "learned"};
+    return bit >= 0 && bit < kRangeKinds ? kNames[bit] : "?";
+}
+
 struct Range {
     uint64_t va = 0;
     uint64_t size = 0;
+    uint32_t kinds = 0;
 };
 
 // Sorted, overlapping and touching ranges merged, each at most `maxSize` (longer ones cut).
@@ -72,6 +89,7 @@ inline std::vector<Range> MergeRanges(std::vector<Range> in, uint64_t maxSize = 
         if (!out.empty() && r.va <= out.back().va + out.back().size) {
             const uint64_t end = std::max(out.back().va + out.back().size, r.va + r.size);
             out.back().size = end - out.back().va;
+            out.back().kinds |= r.kinds;
         } else {
             out.push_back(r);
         }

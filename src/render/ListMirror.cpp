@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstring>
 #include <mutex>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -70,6 +71,26 @@ GameList* Find(void* list, bool create) {
     return g;
 }
 
+std::atomic<BindObserver> g_observer{nullptr};
+
+constexpr size_t SlotOf(size_t offset) { return offset / sizeof(void*); }
+constexpr size_t kSlotGfxCbv = SlotOf(offsetof(VT, SetGraphicsRootConstantBufferView));
+constexpr size_t kSlotCmpCbv = SlotOf(offsetof(VT, SetComputeRootConstantBufferView));
+constexpr size_t kSlotGfxSrv = SlotOf(offsetof(VT, SetGraphicsRootShaderResourceView));
+constexpr size_t kSlotCmpSrv = SlotOf(offsetof(VT, SetComputeRootShaderResourceView));
+constexpr size_t kSlotGfxUav = SlotOf(offsetof(VT, SetGraphicsRootUnorderedAccessView));
+constexpr size_t kSlotCmpUav = SlotOf(offsetof(VT, SetComputeRootUnorderedAccessView));
+constexpr size_t kSlotCopyBuffer = SlotOf(offsetof(VT, CopyBufferRegion));
+constexpr size_t kSlotGfxTable = SlotOf(offsetof(VT, SetGraphicsRootDescriptorTable));
+constexpr size_t kSlotCmpTable = SlotOf(offsetof(VT, SetComputeRootDescriptorTable));
+constexpr size_t kSlotGfx32 = SlotOf(offsetof(VT, SetGraphicsRoot32BitConstants));
+constexpr size_t kSlotCmp32 = SlotOf(offsetof(VT, SetComputeRoot32BitConstants));
+constexpr size_t kSlotImmediate = SlotOf(offsetof(VT, WriteBufferImmediate));
+
+void Report(List* mirror, int kind, uint64_t va, uint64_t size) {
+    if (BindObserver fn = g_observer.load(std::memory_order_acquire)) fn(mirror, kind, va, size);
+}
+
 thread_local void* t_lastList = nullptr;
 thread_local GameList* t_lastGame = nullptr;
 
@@ -109,9 +130,34 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         return o;
     }
 
+    // What the call binds by address, for the mirror (the replay's regions).
+    static void Observe(List* m, A... a) {
+        if constexpr (Slot == kSlotGfxCbv || Slot == kSlotCmpCbv || Slot == kSlotGfxSrv || Slot == kSlotCmpSrv ||
+                      Slot == kSlotGfxUav || Slot == kSlotCmpUav) {
+            const auto args = std::forward_as_tuple(a...);
+            const int kind = (Slot == kSlotGfxCbv || Slot == kSlotCmpCbv)   ? kRootCbv
+                             : (Slot == kSlotGfxSrv || Slot == kSlotCmpSrv) ? kRootSrv
+                                                                            : kRootUav;
+            Report(m, kind, static_cast<uint64_t>(std::get<1>(args)), 0);
+        } else if constexpr (Slot == kSlotCopyBuffer) {
+            // (dst, dstOffset, src, srcOffset, bytes): the source, by its GPU address.
+            const auto args = std::forward_as_tuple(a...);
+            ID3D12Resource* src = std::get<2>(args);
+            if (src) Report(m, kCopySource, ID3D12Resource_GetGPUVirtualAddress(src) + std::get<3>(args), std::get<4>(args));
+        } else if constexpr (Slot == kSlotGfxTable || Slot == kSlotCmpTable) {
+            const auto args = std::forward_as_tuple(a...);
+            Report(m, kTable, std::get<1>(args).ptr, 0);
+        } else if constexpr (Slot == kSlotGfx32 || Slot == kSlotCmp32) {
+            Report(m, kRoot32, 0, 0);
+        } else if constexpr (Slot == kSlotImmediate) {
+            Report(m, kImmediate, 0, 0);
+        }
+    }
+
     static R STDMETHODCALLTYPE Hk(List* self, A... a) {
         const F o = Orig();
         List* m = MirrorFor(self);
+        if (m) Observe(m, a...);
         if constexpr (std::is_void_v<R>) {
             o(self, a...);
             if (m) o(m, a...);
@@ -399,6 +445,8 @@ bool Install(void* devicePtr) {
 }
 
 bool Installed() { return g_installed.load(std::memory_order_acquire) && g_hooked.load() > 0; }
+
+void SetBindObserver(BindObserver fn) { g_observer.store(fn, std::memory_order_release); }
 
 void SetOn(bool on) { g_on.store(on && Installed(), std::memory_order_release); }
 

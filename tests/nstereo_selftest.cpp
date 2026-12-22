@@ -187,6 +187,8 @@ int main() {
                   merged[1].size == 0x180,
               "ranges sorted, touching and overlapping merged, empty ones dropped");
         Check(TotalBytes(merged) == 0xA80, "their bytes");
+        const std::vector<Range> kinds = MergeRanges({{0x1000, 0x100, kFromRootSrv}, {0x1080, 0x100, kFromCopySrc}});
+        Check(kinds.size() == 1 && kinds[0].kinds == (kFromRootSrv | kFromCopySrc), "a merged range keeps every origin");
         Check(MergeRanges({{0x1000, 5u << 20}}, 1u << 20)[0].size == (1u << 20), "a huge range cut");
     }
     {

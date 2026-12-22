@@ -834,3 +834,38 @@ direction and view seems to be disconnected."
 - **The honest lens.** The layer is told the frustum actually drawn: the most common main projection of the
   last second, ±atan(1/P00) × ±atan(1/P11). If the game ignored our aspect and drew 16:9, each eye shows
   that 16:9 frustum unstretched.
+
+### 8m. Run20: the steady frame's constants are elsewhere; read what the lists bind (2026-12-21)
+
+**Run20** (`2b90a92`, the AC test, `eyes`). The owner: "The left eye looks better but the right eye has
+artifacts, it looks like maps are incorrect somewhere."
+- During the transition (about 55 fps) the matrices matched OUR camera about 3800 times a second, and none
+  of the game's slots. So the renderer does draw from our camera, which is why the left eye follows the
+  head.
+- In the steady AC test (120 fps) nothing matched. 187 KB of constants were read a frame, against 533 KB
+  during the transition. The steady frame's view constants are in none of the ranges we read: neither the
+  CBVs made that frame nor the root CBVs. The right eye was the left's image at the right eye's pose.
+- The lens drawn was ±68.5° × ±55° at aspect 1.778: the game keeps its 16:9 aspect. The layer is now told
+  that frustum (8l).
+
+**Built:** the mirror's detours (`render/ListMirror.cpp`) now report what each list binds by address:
+- root CBVs, root SRVs and root UAVs (by GPU address);
+- `CopyBufferRegion` sources: constants staged in upload memory and copied into GPU-only memory are patched
+  at their source, and the copy runs again in the replay;
+- descriptor tables, root-constant sets and immediate buffer writes (counted only).
+
+The right eye's patch reads root CBVs, root SRVs and copy sources, next to the frame's CBVs and the learned
+places. The per-second log says where its matches were found (CBV, root CBV, root SRV, root UAV, copy
+source, learned) and how many of each binding the frame made.
+
+**The search.** When a frame patches nothing (at most every 5 s), a thread of its own reads every
+CPU-visible buffer, smallest first, for 1.5 s at most. It looks for any camera the renderer may have used.
+For each hit it logs:
+- its address, its buffer and the kind of matrix;
+- whether the frame's ranges included it, and through which binding.
+
+It then learns the 64 KB around the hit, so the following frames patch there. That answers where the steady
+frame's view lives, even if it is bound by a way not yet recorded (descriptor tables made earlier, root
+constants, immediate writes).
+
+Per-eye TAA history is not built yet; the next run turns TAA and motion blur off (`gamesetting`).
