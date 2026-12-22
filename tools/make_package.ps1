@@ -18,6 +18,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $Build) { $Build = Join-Path $root 'build' }
 if (-not $Out) { $Out = Join-Path $root 'build\package' }
+# Whole paths: the names in the package are cut from them.
+$Build = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Build)
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 $files = Join-Path $Out 'files'
 $utf8 = New-Object Text.UTF8Encoding $false
 
