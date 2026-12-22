@@ -24,6 +24,8 @@
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/VTable.h"
+#include "ui/UiHooks.h"
+#include "ui/UiSplit.h"
 
 namespace rv::presenthook {
 namespace {
@@ -147,7 +149,9 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     camwrite::OnPresent();  // M2 P2: the camera write's frame clock and its Present write (off: returns)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");
-    if (!framecopy::Wanted()) return;
+    // The VR UI's split (ui/UiSplit.h; off without rubiconvr_vr_ui.txt) needs the output's size and the queue
+    // even while the screen's copies are off.
+    if (!framecopy::Wanted() && !uisplit::Enabled()) return;
     ID3D12CommandQueue* queue = g_queue.load(std::memory_order_acquire);
     if (!queue) return;
     // Flip-model swap chains rotate their buffers: the current index is the one being presented.
@@ -157,7 +161,8 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     swapchain3->Release();
     ID3D12Resource* buffer = nullptr;
     if (SUCCEEDED(self->GetBuffer(index, IID_PPV_ARGS(&buffer))) && buffer) {
-        framecopy::Submit(buffer, queue);
+        uisplit::OnPresent(buffer, queue);  // the UI image for its own quad (before the screen's copy)
+        framecopy::Submit(buffer, queue);   // returns at once when not wanted
         buffer->Release();
     }
 }
@@ -184,6 +189,7 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
 // textures, never the game's buffers, so it needs no wait. A resize is rare (a settings change).
 void BeforeResize(UINT width, UINT height) {
     const bool drained = framecopy::Drain(500);
+    uisplit::Drain(500);
     Log("present: the game resizes its swap chain to %ux%u%s", width, height,
         drained ? "" : " (the mod's last copy had not finished after 500 ms)");
 }
@@ -268,6 +274,7 @@ void RememberPresentQueue(IUnknown* deviceOrQueue) {
             : "");
     nsprobe::OnSwapchain(device, queue);  // M2 P1 (off: returns at once)
     camwrite::OnSwapchain(queue);         // M2 P2 (off: returns at once)
+    uihooks::OnSwapchain(device);         // the VR UI split, late if D3D12CreateDevice was missed (off: returns)
 }
 
 HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc,

@@ -278,6 +278,27 @@ target_compile_definitions(fsr_dispatch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOM
 target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
 # --- end FSR per eye --------------------------------------------------------------------------
 
+# --- VR UI --------------------------------------------------------------------------------------
+# docs/VR-UI.md: the game's HUD off the eye images and onto ONE flat quad of its own. The UI split
+# (ui/UiSplit.cpp: the UI target's binds redirected into a texture of ours, copied out at Present; hooks
+# in D3D12Core.dll only, ui/UiHooks.cpp) and the headset's UI layer (xr/XrUi.cpp). Armed only by
+# rubiconvr_vr_ui.txt next to the game. Pure parts: the pass classifier and the switch's words
+# (ui/UiPass.h), the quad's size and the colour maths (ui/UiMath.h); the converter's shader (ui/UiConvert.cpp)
+# on the GPU.
+target_sources(rubiconvr PRIVATE
+    src/ui/UiSplit.cpp
+    src/ui/UiHooks.cpp
+    src/ui/UiConvert.cpp
+    src/xr/XrUi.cpp
+)
+rv_selftest(ui_pass_selftest)
+rv_selftest(ui_math_selftest)
+# The converter's shader on a D3D12 device against ui/UiMath.h ToLayer (SKIP without a GPU).
+rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
+target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(ui_convert_selftest PRIVATE d3d12 dxgi)
+# --- end VR UI ------------------------------------------------------------------------------------
+
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
 # backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic

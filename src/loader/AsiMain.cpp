@@ -14,6 +14,8 @@
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
 #include "render/NsProbe.h"
+#include "ui/UiHooks.h"
+#include "ui/UiSplit.h"
 #include "xr/XrScreen.h"
 
 namespace {
@@ -45,6 +47,16 @@ void LogHost() {
     rv::Log("loader: host %s, file version %s, process %lu", narrow, version.c_str(), GetCurrentProcessId());
 }
 
+// The game's folder, with a trailing backslash (the switch files are next to its exe).
+std::wstring ExeDir() {
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring dir = path;
+    const size_t slash = dir.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) dir.resize(slash + 1);
+    return dir;
+}
+
 DWORD WINAPI MainThread(LPVOID) {
     rv::LogInit();
     rv::Log("loader: rubiconvr.asi attached, version %s, commit %s", RUBICONVR_VERSION,
@@ -60,6 +72,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
     rv::nsprobe::Start();
+    // The VR UI (docs/VR-UI.md): rubiconvr_vr_ui.txt; its D3D12 hooks before the game makes its device.
+    rv::uisplit::Configure(ExeDir());
+    rv::uihooks::Start();
     // M1: the game's image on a flat screen in the headset, unless rubiconvr_flat.txt is next to
     // the game's exe. Before the game makes its swap chain (the launcher loads us suspended).
     const bool vrScreen = rv::xrscreen::Start();
