@@ -1291,7 +1291,7 @@ uint64_t ThreadCpu100ns() {
 }
 
 DWORD WINAPI Watcher(void*) {
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);  // run39: preempted, it let the game's camera through
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
                                           TIMER_ALL_ACCESS);
     Log("cam: the watcher thread runs (priority highest; %s timer for its sleeps)", timer ? "a high-resolution" : "no high-resolution");
@@ -1380,8 +1380,12 @@ DWORD WINAPI Watcher(void*) {
         } else if (sleepMs >= 1.0) {
             Sleep(1);
         } else {
+            // Spin; hand the core away only once in 4096 polls (run39, 2026-12-22, the owner: "like the camera
+            // is going back to default and then our mod rehooks it"): with native stereo's load, a SwitchToThread
+            // every poll gave the core away for whole time slices (polls fell from ~900k to ~200k a second),
+            // and the render thread could take the game's camera before ours replaced it.
             for (int i = 0; i < 32; ++i) YieldProcessor();
-            SwitchToThread();
+            if ((polls & 4095) == 0) SwitchToThread();
         }
     }
 }
