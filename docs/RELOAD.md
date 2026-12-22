@@ -445,7 +445,7 @@ at most 1 s later. That happens when:
 - the AC, its module or the weapon is another, a check fails, or our thread dies;
 - a supply has put rounds in, or the game has not taken a seated magazine within 2 s;
 - the weapon's parts can only be learned from a reload that runs by itself (`reload::RunsFree`, at most two of them per weapon
-  and start; no magazine is asked for meanwhile).
+  and start; no magazine is asked for meanwhile, the log says so, and `learn off` forbids it).
 
 Rounds put aside for a reload the game does not begin are put back after 1.5 s. A write that lands just after the game
 ended the reload is taken back, or the next one would be over at once.

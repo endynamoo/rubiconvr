@@ -60,6 +60,7 @@ struct Config {
     float flick = 0;
     // The weapon's own parts, for a weapon with a plan (docs/RELOAD-PARTS.md).
     bool parts = true;               // off: every weapon is loaded with its magazine
+    bool learn = true;               // off: no reload ever runs by itself so that a weapon's parts can be learned from it
     float partsZone = 11;            // cm beside a part's way in which a hand is on it; more where the plan is not sure
     float partsWait = 4;             // s until a part nobody comes to shuts by itself
     float perfectParts = 1.2f;       // s after the slam in which a part has to be struck shut for the bonus; 0: the slam alone
@@ -136,7 +137,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         bool* to;
     };
     const Switch switches[] = {{"arm", &c.arm}, {"withhold", &c.withhold}, {"keep_walk", &c.keepWalk},
-                               {"hint", &c.hint}, {"log", &c.log}, {"sim", &c.sim}};
+                               {"hint", &c.hint}, {"log", &c.log}, {"sim", &c.sim}, {"learn", &c.learn}};
     for (size_t start = 0; start <= text.size();) {
         size_t end = text.find('\n', start);
         if (end == std::string_view::npos) end = text.size();
@@ -231,6 +232,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
                   c.sim ? "; SIM: made-up magazines and wells" : "");
     r.notes = std::string(s) + more;
     if (!c.parts) r.notes += "; the weapon's own parts are the game's (parts off)";
+    else if (!c.learn) r.notes += "; no reload runs by itself, also not to learn a weapon's parts (learn off)";
     else {
         char struck[96] = "the slam alone brings the bonus";
         if (c.perfectParts > 0) std::snprintf(struck, sizeof(struck), "the bonus needs them struck shut within %g s as well", c.perfectParts);

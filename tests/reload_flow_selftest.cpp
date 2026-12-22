@@ -271,6 +271,9 @@ void Words() {
     p = ParseConfig("parts on\nperfect_parts 2\nparts test now\nparts hide inside\nparts write off\nparts trace");
     Check(p.config.parts && p.config.perfectParts == 2 && p.errors.empty() && p.others == "parts test; parts hide; parts write; parts trace",
           "`parts` with another word is the hold's or the watch's");
+    p = ParseConfig("learn off");
+    Check(ParseConfig("").config.learn && !p.config.learn && p.errors.empty() && p.others.empty() && Has(p.notes, "learn off"),
+          "`learn off`: no reload ever runs by itself, not even to learn from");
     p = ParseConfig("parts_zone 90\nparts_wait 0\nperfect_parts soon");
     Check(Has(p.errors, "line 1: ") && Has(p.errors, "line 2: ") && Has(p.errors, "line 3: ") && p.config.partsZone == 11 && p.config.partsWait == 4 &&
               p.config.perfectParts == 1.2f,

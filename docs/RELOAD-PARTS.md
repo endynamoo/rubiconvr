@@ -177,6 +177,7 @@ seconds.
 | Word | Default | |
 |---|---|---|
 | `parts on`, `parts off` | on | off: every weapon is loaded with its magazine, and its parts are the game's |
+| `learn off` | on | off: no reload ever runs by itself. A weapon whose parts are not known yet and can be learned in no other way is then loaded by its magazine alone |
 | `parts_zone N` | 11 | how far beside a part's way a hand is still on it (3 to 40) |
 | `parts_wait N` | 4 | a part nobody comes to shuts by itself after this (1 to 60) |
 | `perfect_parts N` | 1.2 | within this after the slam the parts have to be struck shut for the extra rounds (0.3 to 5); `off`: the slam alone brings them |

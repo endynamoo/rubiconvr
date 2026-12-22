@@ -50,7 +50,7 @@ struct PartSources {
 void Use(const PartSources& parts);
 
 // ... as asked by whoever holds the game's reload: then it is not held, and no magazine is asked of the hands. Any thread.
-// Never with `parts off`.
+// Never with `parts off` or `learn off`.
 bool RunsFree(Arm arm, uint32_t weapon);
 
 // What the hands want of the parts, any thread, lock-free: made once per camera write while a weapon has a plan. False when

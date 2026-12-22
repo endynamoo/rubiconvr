@@ -74,7 +74,7 @@ std::atomic<EjectPart> g_ejects{nullptr};
 std::atomic<GunPart> g_gun{nullptr};
 std::atomic<PlanPart> g_plan{nullptr};
 std::atomic<FreePart> g_free{nullptr};
-std::atomic<bool> g_partsOn{false};  // the word, for RunsFree
+std::atomic<bool> g_learns{false};   // the words, for RunsFree
 
 // The settings, and what the line a second says: ours and the arms' thread's, held for a copy only.
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -111,6 +111,7 @@ PartPull g_press[kArms];        // by hand: what it works
 PartReminder g_remind[kArms];   // by weapon
 WeaponPlan g_plans[kArms];      // this step's
 uint32_t g_planOf[kArms] = {};  // the weapon whose plan was named in the log
+bool g_runs[kArms] = {};        // its reload runs by itself, and the log has said so
 bool g_gripOurs[kArms] = {};    // a part had this hand's squeeze: till it opens
 uint32_t g_usedGen = 0;
 double g_last = -1;
@@ -376,7 +377,12 @@ void Step(double nowSec, const vrik::SolveReport& r) {
         } else {
             in.ammo[i] = real[i];
             // Learned from this reload: it is the game's, and the hands have nothing to do with it.
-            if (real[i].ok && real[i].inMagazine == 0 && RunsFree(arm, real[i].weapon)) in.ammo[i].ok = false;
+            const bool runs = real[i].ok && real[i].inMagazine == 0 && RunsFree(arm, real[i].weapon);
+            if (runs) in.ammo[i].ok = false;
+            if (runs && !g_runs[i])
+                Log("reload: the %s arm's weapon %u reloads BY ITSELF this once, to learn its parts from it (at most twice for a new weapon; `learn "
+                    "off` forbids it)", Side(arm), real[i].weapon);
+            if (runs || (real[i].ok && real[i].inMagazine > 0)) g_runs[i] = runs;
             if (!placed || !wellPart || !wellPart(arm, ac, &in.well[i])) in.well[i].ok = false;
         }
         const GunPart gunPart = g_gun.load(std::memory_order_acquire);
@@ -510,7 +516,7 @@ void PollFile() {
     g_cfg = p.config;
     ++g_cfgGen;
     ReleaseSRWLockExclusive(&g_lock);
-    g_partsOn.store(p.config.on && p.config.parts, std::memory_order_release);
+    g_learns.store(p.config.on && p.config.parts && p.config.learn, std::memory_order_release);
     g_on.store(p.config.on, std::memory_order_release);
     g_waitingLogged = false;
     if (!p.config.on) g_forget.store(true, std::memory_order_release);
@@ -614,7 +620,7 @@ void Use(const PartSources& parts) {
 
 bool RunsFree(Arm arm, uint32_t weapon) {
     const FreePart part = g_free.load(std::memory_order_acquire);
-    return part && g_partsOn.load(std::memory_order_acquire) && part(arm, weapon);
+    return part && g_learns.load(std::memory_order_acquire) && part(arm, weapon);
 }
 
 bool LatestParts(PartsWanted* out) {
