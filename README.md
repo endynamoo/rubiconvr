@@ -102,6 +102,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **An energy blade in your hand, the hand's part (untested in the headset):** with `rubiconvr_blade.txt` a melee
+  weapon's trigger becomes a switch: pull it to light the blade, pull again to put it out, hold it for the game's own
+  slash. The blade follows your hand and knows how hard you swing it, whatever the AC does under you
+  ([docs/BLADE.md](docs/BLADE.md)) (#?).
 - 🧪 **Manual reloads: the hands (untested in the headset):** a thumb on the thumbrest at either hip takes a magazine, even
   while that hand holds and fires a gun; near the other arm's weapon a magnet turns it onto the magazine well's line, draws
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept

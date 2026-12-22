@@ -404,6 +404,11 @@ rv_selftest(weapon_ammo_selftest SOURCES src/bridge/Addresses.cpp)
 target_sources(rubiconvr PRIVATE src/blade/BladeEnergy.cpp)
 rv_selftest(blade_energy_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end The blade's energy ---
+# --- Energy blade, the hand (docs/BLADE.md): the melee weapon's trigger as a switch, the blade's line and its swing,
+# behind rubiconvr_blade.txt. Pure parts: blade/BladeConfig.h, BladeWeapon.h, BladeFlow.h and BladeInput.h.
+target_sources(rubiconvr PRIVATE src/blade/Blade.cpp)
+rv_selftest(blade_flow_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end Energy blade, the hand ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

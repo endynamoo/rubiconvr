@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "aim/HandRayStore.h"
+#include "blade/Blade.h"
 #include "body/AcLayout.h"
 #include "body/CamRig.h"
 #include "body/VrikFrame.h"
@@ -108,6 +109,11 @@ struct AimFrame {
     Quat lean;               // undoes the body's rotation less its yaw (kept when a read fails)
     uint64_t headFrame = 0;
     stereo::Pose ref;
+    // The energy blade's (blade/Blade.h).
+    uint64_t player = 0;
+    uint32_t refGen = 0;
+    bool haveHands = false;
+    stereo::HandsSnapshot hands;
 };
 AimFrame g_aimFrame;
 
@@ -387,11 +393,14 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
         in.haveHead = true;
         g_aimFrame.headFrame = head.frameId;
         g_aimFrame.ref = in.ref;
+        g_aimFrame.refGen = refGen;
     }
     g_aimFrame.place = false;
     const uint64_t now = GetTickCount64();
     stereo::HandsSnapshot hands;
-    if (xrinput::NewestHands(&hands) && now - hands.tickMs < 250) {
+    g_aimFrame.haveHands = xrinput::NewestHands(&hands) && now - hands.tickMs < 250;
+    if (g_aimFrame.haveHands) {
+        g_aimFrame.hands = hands;
         for (int side = 0; side < 2; ++side) {
             in.hand[side] = hands.valid[side] != 0;
             in.grip[side] = hands.grip[side];
@@ -410,6 +419,7 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
                        rig.chrIsPlayer && rig.place.hasRot;
     const bool haveView = camwrite::LastFacingYaw(&viewYaw);
     g_stats.haveYaw = rigOk && haveView;
+    g_aimFrame.player = rigOk ? rig.player : 0;
     g_stats.viewYawDeg = viewYaw / kRad;
     g_stats.bodyYawDeg = rig.place.yawDeg;
     in.haveView = !g_cfg.yawFromView || g_stats.haveYaw;
@@ -463,6 +473,33 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
     }
 }
 
+// The energy blade in the AC's hand (blade/Blade.h): the arms as just solved. `posed`: g_answer is this frame's.
+void TellBlade(uint64_t frame, double now, bool posed) {
+    if (!blade::Wanted()) return;
+    blade::ArmsNow a;
+    a.now = now;
+    a.frame = frame;
+    a.report = &g_stats.body;
+    a.pose = posed ? &g_answer : nullptr;
+    for (int side = 0; side < 2; ++side) {
+        const Quat barrel = aim::BarrelInBone(g_cfg.barrel, g_cfg.barrelUp, side);
+        a.weaponBone[side] = g_rig.arm[side].weapon;
+        a.handBone[side] = g_rig.arm[side].hand;
+        a.barrel[side] = Rot(barrel, {1, 0, 0});
+        a.up[side] = Rot(barrel, {0, 1, 0});
+    }
+    a.player = g_aimFrame.player;
+    a.placed = g_aimFrame.place && (g_stats.haveYaw || !g_cfg.yawFromView);
+    a.pos = g_aimFrame.pos;
+    a.turn = g_aimFrame.rot;
+    if (g_cfg.yawFromView) a.lean = g_aimFrame.lean;
+    a.yawRad = g_stats.usedYawDeg * kRad;
+    a.flipX = g_cfg.flipX;
+    a.refGen = g_aimFrame.refGen;
+    a.hands = g_aimFrame.haveHands ? &g_aimFrame.hands : nullptr;
+    blade::AfterArms(a);
+}
+
 // Once per game frame, at the camera write (again for the same frame only after a torn look): the arrays as just
 // read (g_bytes) make the game's pose, the pose and the player make the answer. A torn look skips only itself:
 // the last whole pose serves, up to a quarter of a second old.
@@ -510,6 +547,7 @@ void SolveFrame(uint64_t frame) {
     ++g_stats.solves;
     if (!posed) {
         Unpublish();
+        if (!g_cfg.test) TellBlade(frame, now, false);
         return;
     }
     const char* why = "";
@@ -526,7 +564,9 @@ void SolveFrame(uint64_t frame) {
     g_answer.acTurn = g_aimFrame.rot;
     g_published.Write(g_answer);
     reload::view::AfterSolve(g_answer, g_rig.arm[0].weapon, g_rig.arm[1].weapon);
-    if (!g_cfg.test) PublishRays(frame, g_answer.tickMs);
+    if (g_cfg.test) return;
+    PublishRays(frame, g_answer.tickMs);
+    TellBlade(frame, now, true);
 }
 
 inline constexpr uint64_t kAnswerMs = 500;  // an answer older than this is nobody's: no camera write came since
