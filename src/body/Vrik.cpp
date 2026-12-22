@@ -965,6 +965,11 @@ void ProbeLayout(std::vector<std::string>* lines) {
                          "the AC's %s and yaw_offset stays 0",
                          l.x, l.y, l.z, r.x, r.y, r.z, g_rig.front.x, g_rig.front.y, g_rig.front.z, g_rig.frontYaw / kRad,
                          g_rig.front.z < 0 ? "back" : "front"));
+    for (int side = 0; side < 2; ++side) {
+        const V3 p = g_rig.palm[side];
+        lines->push_back(Fmt("vrik: probe: %s: the gun's grip in the hand bone's frame (`hand palm`), from the rest pose: (%.3f,%.3f,%.3f); it should be "
+                             "%s_Weapon_00's l.t in the lines below", side == 0 ? "L" : "R", p.x, p.y, p.z, side == 0 ? "L" : "R"));
+    }
     lines->push_back(Fmt("vrik: probe: the chest turns at %s#%d with %d bones (the legs are not among them); the shoulders ride %s#%d",
                          BoneName(g_rig.spine).c_str(), g_rig.spine, static_cast<int>(g_rig.torsoTree.size()),
                          BoneName(g_rig.chest).c_str(), g_rig.chest));
@@ -1096,12 +1101,13 @@ void Second() {
                     s += Fmt(" %s %s, fade %.2f%s%s |", name, a.hand ? "hand tracked" : "NO hand pose", a.fade,
                              a.solved.why[0] ? ", not solved: " : "", a.solved.why);
                 } else {
-                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) miss %.2f m, arm x%.2f, elbow %.0f deg%s%s%s, scale %.2f, fade %.2f%s |", name, a.goal.grip.x,
-                             a.goal.grip.y, a.goal.grip.z, a.miss, a.longer, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
+                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) miss %.2f m, shoulder gives %+.2f m, arm x%.2f, elbow %.0f deg%s%s%s, scale %.2f, fade %.2f%s |", name, a.goal.grip.x,
+                             a.goal.grip.y, a.goal.grip.z, a.miss, a.give, a.longer, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
                              a.solved.coned ? ", shoulder cone" : "", a.hand ? "" : ", NO hand pose now", a.scale, a.fade,
                              a.solved.ok ? "" : ", kept from the last solve");
                 }
             }
+            s += Fmt(" the chest leans %.1f deg after them |", st.body.leanDeg);
             s += Fmt(" yaw: view %.1f, the body's +Z (its back) %.1f deg%s, the view in the model %+.1f deg%s%s", st.viewYawDeg,
                      st.bodyYawDeg, st.haveYaw ? "" : " (NOT both read)", st.usedYawDeg, st.body.why[0] ? " | " : "", st.body.why);
             lines.push_back(s);

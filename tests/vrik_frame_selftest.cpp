@@ -3,9 +3,11 @@
 // hands and arms spin like crazy"): a game that blends in the same arrays, torn looks at random moments, a body
 // that faces away from the view, hands crossing and arms going straight; it runs the first build's way through
 // the same replay too, to show that the replay is hard enough. Run:
-//   build\bin\vrik_frame_selftest.exe
+//   build\bin\vrik_frame_selftest.exe [rubiconvr_hand_trace.csv]     (a run's recorded hands against the same moving AC)
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <string>
@@ -18,6 +20,7 @@ using rv::stereo::Pose;
 
 namespace {
 int g_failures = 0;
+bool g_flips = false;  // a second argument: every snap of a bone is printed
 void Check(bool ok, const char* what) {
     std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_failures;
@@ -175,7 +178,10 @@ GamePose Whole(const BodyRig& rig, const std::vector<Qs>& local, double at) {
     return g;
 }
 // The point of the posed arm that stands for the player's hand.
-V3 SeenPoint(const BodyRig& rig, int side, const Config&, const std::vector<Qs>& m) { return m[rig.arm[side].hand].t; }
+V3 SeenPoint(const BodyRig& rig, int side, const Config& c, const std::vector<Qs>& m) {
+    const Qs& hand = m[rig.arm[side].hand];
+    return c.handPalm ? hand.t + Rot(hand.q, rig.palm[side]) : hand.t;
+}
 
 // An AC that boosts, turns, leans, crouches and swings its chest, and the camera at its eyes as the camera write makes it
 // (acEyes::EyeBase: the REST pose's head on the AC's matrix, eye_up, eye_forward, then the head's own movement). How far
@@ -186,7 +192,22 @@ struct Outside {
     float worstM = 0;      // and in AC metres
     float most = 0;        // the longest arm, times the game's
     double at = 0;
+    float barrel = 0;      // the barrel off the controller's ray, deg (the filter off)
+    float muchLonger = 0;  // the share of hands whose arm grew by more than a tenth
+    float off1 = 0, off10 = 0;  // ... and that were more than 1 cm and 10 cm off
+    float give = 0, lean = 0;   // the farthest the shoulder went, and the chest, deg
+    float bone = 0;        // the most one bone turned in a frame, deg
+    int samples = 0;       // hands compared
+    int limited = 0;       // ... with the wrist's limit holding the gun off the controller's ray,
+    float limitedBy = 0;   // ... by this much at most, deg
+    int flips[4] = {};     // frames in which upper arm, forearm, wrist, hand turned over 20 deg more than the player's hand did
+    float flip[4] = {};    // ... and the most of it, deg
+    double flipAt[4] = {};
+    float input = 0;       // the most the player's own hand turned in a frame, deg
+    float lateMean = 0, late = 0;  // the hand off, deg, when last frame's answer is drawn on this frame's body (`at pose`)
+    int tooFar = 0;        // hands no arm reaches (past 0.75 m from the player's shoulder: a controller put down)
 };
+enum class Body { Violent, Standing, Boosting };
 Player SmoothHands(float t) {
     Player p;
     p.head.p = {0.10f * std::sin(t * 1.3f), 1.7f + 0.05f * std::sin(t * 2.1f), 0.08f * std::sin(t * 0.9f)};
@@ -199,8 +220,47 @@ Player SmoothHands(float t) {
     }
     return p;
 }
+// A run's own hands (rubiconvr_hand_trace.csv: every headset frame, the head, each hand's place and aim), by time.
+struct Recorded {
+    std::vector<float> t;
+    std::vector<Player> p;
+    bool Load(const char* path) {
+        FILE* f = nullptr;
+        if (fopen_s(&f, path, "r") != 0 || !f) return false;
+        char line[1024];
+        double first = 0;
+        while (std::fgets(line, sizeof(line), f)) {
+            double v[31];
+            int n = 0;
+            for (char* at = line; n < 31; ++n) {
+                char* end = nullptr;
+                v[n] = std::strtod(at, &end);
+                if (end == at) break;
+                at = *end == ',' ? end + 1 : end;
+            }
+            if (n < 31 || static_cast<int>(v[9]) != 15 || static_cast<int>(v[20]) != 15) continue;
+            if (t.empty()) first = v[1];
+            Player x;
+            auto pose = [&](int from) { return Pose{{static_cast<float>(v[from + 3]), static_cast<float>(v[from + 4]), static_cast<float>(v[from + 5]), static_cast<float>(v[from + 6])},
+                                                    {static_cast<float>(v[from]), static_cast<float>(v[from + 1]), static_cast<float>(v[from + 2])}}; };
+            x.head = pose(2);
+            x.grip[0] = pose(10);
+            x.grip[1] = pose(21);
+            x.ref.p = p.empty() ? x.head.p : p[0].ref.p;
+            x.ref.q = p.empty() ? rv::camwrite::XrYawOnly(x.head.q) : p[0].ref.q;
+            t.push_back(static_cast<float>((v[1] - first) / 1e9));
+            p.push_back(x);
+        }
+        std::fclose(f);
+        return p.size() > 100;
+    }
+    Player operator()(float at) const {
+        const size_t i = static_cast<size_t>(std::lower_bound(t.begin(), t.end(), at) - t.begin());
+        return p[std::min(i, p.size() - 1)];
+    }
+};
 template <class Hands>
-Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hands&& hands, float seconds = 20) {
+Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hands&& hands, float seconds = 20, Body body = Body::Violent) {
     constexpr int kHz = 90;
     Config c = base;
     c.eyeCamera = camera;
@@ -210,6 +270,9 @@ Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hand
     Outside o;
     int n = 0;
     float scale = 0;
+    std::vector<Qs> before;
+    Quat turnWas[2][4], handWas[2];
+    bool haveWas = false;
     const int root = rig.parents[rig.spine];
     V3 place{100, 50, -30};
     for (int i = 0; i < static_cast<int>(seconds * kHz); ++i) {
@@ -217,17 +280,22 @@ Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hand
         // The AC in the world: 300 m/s, turning up to 200 deg/s, leaning up to 20 deg.
         place = place + V3{300.0f * std::sin(t * 0.8f), 40.0f * std::sin(t * 3.0f), 300.0f * std::cos(t * 0.8f)} * (1.0f / kHz);
         const float bodyYaw = 1.3f * std::sin(t * 2.6f);
-        const Quat turn = QNorm(QMul(AxisAngle({0, 1, 0}, bodyYaw), QMul(AxisAngle({1, 0, 0}, 0.35f * std::sin(t * 2.2f)), AxisAngle({0, 0, 1}, 0.25f * std::sin(t * 3.1f)))));
+        const Quat turn = body != Body::Violent ? AxisAngle({0, 1, 0}, bodyYaw * 0.3f) : QNorm(QMul(AxisAngle({0, 1, 0}, bodyYaw), QMul(AxisAngle({1, 0, 0}, 0.35f * std::sin(t * 2.2f)), AxisAngle({0, 0, 1}, 0.25f * std::sin(t * 3.1f)))));
         const rv::body::Xf at = rv::body::FromQs({place, turn, V3{1, 1, 1}});
-        const float viewYaw = kPi + 0.5f * std::sin(t * 0.5f);  // the AC's back is its +Z
+        const float viewYaw = 0.5f * std::sin(t * 0.5f);  // the AC's back is its +Z
         // Its animation: the body drops up to 3 m in a quarter of a second, the chest swings and nods.
         std::vector<Qs> local = rig.restLocal;
-        const float drop = 1.5f - 1.5f * std::cos(std::min(std::fmod(t, 2.0f), 0.5f) * 4 * kPi);
+        const float drop = body == Body::Standing ? 0.28f : body == Body::Boosting ? 1.7f : 1.5f - 1.5f * std::cos(std::min(std::fmod(t, 2.0f), 0.5f) * 4 * kPi);
         local[root].t.y -= drop;
-        local[rig.spine].q = QNorm(QMul(local[rig.spine].q, QMul(AxisAngle({0, 1, 0}, 0.3f * std::sin(t * 7)), AxisAngle({1, 0, 0}, 0.25f * std::sin(t * 9)))));
+        if (body == Body::Violent)
+            local[rig.spine].q = QNorm(QMul(local[rig.spine].q, QMul(AxisAngle({0, 1, 0}, 0.3f * std::sin(t * 7)), AxisAngle({1, 0, 0}, 0.25f * std::sin(t * 9)))));
         const GamePose pose = Whole(rig, local, t);
         const Player p = hands(t);
         SolveInput in = In(p, &pose, t, 0);
+        for (int s = 0; s < 2; ++s) {
+            in.aiming[s] = true;
+            in.aim[s] = p.grip[s];
+        }
         const V3 back = rv::body::ApplyDir(at, {0, 0, 1});
         const float yaw = std::atan2(back.x, back.z);
         in.yawRad = WrapPi(viewYaw - yaw);
@@ -240,17 +308,61 @@ Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hand
         const V3 eye = rv::body::Apply(at, rig.restModel[rig.head].t) + V3{0, 0.35f, 0} + BaseToModel({0, 0, 1.0f}, view) + moved;
         in.haveEye = true;
         in.eye = EyeInModel(at, eye);
+        before = m;
         if (!solver.Step(rig, c, in, &m, &r) || t < 1) continue;
         for (int s = 0; s < 2; ++s) {
+            const int b[4] = {rig.arm[s].upper, rig.arm[s].fore, rig.arm[s].wrist, rig.arm[s].hand};
+            const float given = Deg(QAngle(handWas[s], p.grip[s].q));
+            if (haveWas) o.input = std::max(o.input, given);
+            for (int k = 0; k < 4; ++k) {
+                const Quat now = InView(in.yawRad, m[b[k]].q);
+                const float over = Deg(QAngle(turnWas[s][k], now)) - given;
+                if (haveWas && over > 20) {
+                    ++o.flips[k];
+                    if (g_flips)
+                        std::printf("         FLIP t %.2f side %d part %d over %.0f | shoulder to hand %.2f m, elbow %.0f deg, arm x%.2f, give %.2f, bend %.0f%s, drop %.2f\n", t, s, k, over,
+                                    Len(r.arm[s].solved.grip - r.arm[s].solved.shoulder), r.arm[s].solved.elbowDeg, r.arm[s].longer, r.arm[s].give, r.arm[s].bendDeg,
+                                    r.arm[s].limited ? " LIMITED" : "", drop);
+                }
+                if (haveWas && over > o.flip[k]) {
+                    o.flip[k] = over;
+                    o.flipAt[k] = t;
+                }
+                turnWas[s][k] = now;
+            }
+            handWas[s] = p.grip[s].q;
+        }
+        haveWas = true;
+        o.bone = std::max(o.bone, r.spinDeg);
+        o.lean = std::max(o.lean, r.leanDeg);
+        for (int s = 0; s < 2; ++s) {
             scale = r.arm[s].scale;
+            const V3 fromHead = rv::camwrite::InStartFrame(Pose{rv::camwrite::XrYawOnly(p.head.q), {}}, rv::stereo::Sub(p.grip[s].p, p.head.p));
+            if (Len(fromHead - V3{s == 0 ? -0.18f : 0.18f, -0.22f, -0.08f}) > 0.75f) {
+                ++o.tooFar;
+                continue;
+            }
             const V3 real = BaseToModel(rv::camwrite::InStartFrame(p.ref, rv::stereo::Sub(p.grip[s].p, p.head.p)), view) * scale;
             const V3 drawn = rv::body::Apply(at, SeenPoint(rig, s, c, m)) - eye;
             const float deg = Deg(std::atan2(Len(Cross(real, drawn)), Dot(real, drawn)));
             o.mean += deg;
-            const V3 aim = rv::body::Apply(at, r.arm[s].goal.grip) - eye;
+            const V3 old = rv::body::Apply(at, SeenPoint(rig, s, c, before)) - eye;
+            const float lag = Deg(std::atan2(Len(Cross(real, old)), Dot(real, old)));
+            o.lateMean += lag;
+            o.late = std::max(o.late, lag);
+            const V3 aim = rv::body::Apply(at, r.arm[s].palm) - eye;
             o.goal = std::max(o.goal, Deg(std::atan2(Len(Cross(real, aim)), Dot(real, aim))));
             ++n;
-            o.worstM = std::max(o.worstM, Len(real - drawn));
+            const float off = Len(real - drawn);
+            o.worstM = std::max(o.worstM, off);
+            o.off1 += off > 0.01f;
+            o.off10 += off > 0.1f;
+            o.muchLonger += r.arm[s].longer > c.armLength * 1.1f;
+            o.give = std::max(o.give, std::fabs(r.arm[s].give));
+            if (r.arm[s].limited) {
+                ++o.limited;
+                o.limitedBy = std::max(o.limitedBy, r.arm[s].offDeg);
+            } else o.barrel = std::max(o.barrel, r.arm[s].offDeg);
             o.most = std::max(o.most, r.arm[s].longer);
             if (deg > o.worst) {
                 o.worst = deg;
@@ -258,12 +370,15 @@ Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hand
             }
         }
     }
-    o.mean /= static_cast<float>(std::max(n, 1));
+    o.samples = n;
+    for (float* x : {&o.lateMean, &o.mean, &o.off1, &o.off10, &o.muchLonger}) *x /= static_cast<float>(std::max(n, 1));
     return o;
 }
+V3 in_eye(const BodyRig& rig) { return rig.restModel[rig.head].t + V3{0, 0.35f, -1.0f}; }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    g_flips = argc > 2;
     const AcRig ac = MakeAc();
     const BodyRig rig = MakeBodyRig(ac.names, ac.parents, ac.rest);
     const Config defaults = ParseConfig("arms on\nat pose\n").config;
@@ -389,6 +504,8 @@ int main() {
             for (int k = 0; k < 2; ++k) out.grip[k].p.z -= 0.25f;
             auto settle = [&](float length, float stretch, const Player& who, std::vector<Qs>* pose) {
                 Config c = defaults;
+                c.freeReach = false;
+                c.handPalm = false;
                 c.armLength = length;
                 c.armStretch = stretch;
                 BodySolver solver;
@@ -421,6 +538,7 @@ int main() {
             const int fore = rig.arm[1].fore, wrist = rig.arm[1].wrist, up = rig.arm[1].upper;
             auto play = [&](bool hold, float length, float stretch, float* most, float* least) {
                 Config c = defaults;
+                c.freeReach = false;
                 c.armLength = length;
                 c.armStretch = stretch;
                 BodySolver solver;
@@ -458,9 +576,42 @@ int main() {
             Check(was > 1.2f, "... made the arm longer on top of itself before");
             Check(std::fabs(most - 1.1f) < 2e-3f && std::fabs(least - 1.1f) < 2e-3f, "... and leave it exactly a tenth longer now");
             Check(play(true, 1.0f, 0.12f, &most, &least) && least > 0.999f && most < 1.1201f, "... and stretched no further than asked");
+            // `reach free`: the shoulder joint's place is moved too, any way, and left in the pose the same.
+            {
+                Config c = defaults;
+                BodySolver solver;
+                ArmOffsets offsets;
+                SolveReport rep;
+                std::vector<Qs> pose, memLocal = ac.rest, memModel = ac.model;
+                GamePose last, now;
+                const int joint = rig.jointTree[1].front();
+                Player far1;
+                far1.grip[1].p = {0.45f, 1.75f, -0.5f};
+                float worst = 0, give = 0;
+                bool taken = true;
+                for (int i = 0; i < 240; ++i) {
+                    taken = taken && TakePose(rig, Bytes(memModel), Bytes(memLocal), none, i ? &last : nullptr, &now);
+                    now.at = i / 120.0;
+                    offsets.Hold(rig, c, now.at, &now);
+                    last = now;
+                    if (!solver.Step(rig, c, In(far1, &last, last.at, kPi), &pose, &rep)) continue;
+                    if (i < 90) continue;
+                    give = rep.arm[1].give;
+                    worst = std::max({worst, rep.arm[1].miss, std::fabs(Len(last.local[joint].t - ac.rest[joint].t))});
+                    memLocal = ac.rest;
+                    if (i % 3)
+                        for (int side = 0; side < 2; ++side)
+                            for (int b2 : {rig.jointTree[side].front(), rig.arm[side].fore, rig.arm[side].wrist})
+                                memLocal[b2].t = LocalFromModel(pose[rig.parents[b2]], pose[b2]).t;
+                    memModel = Composed(memLocal, ac.parents);
+                }
+                Check(taken && give > 0.1f, "a far hand moves the shoulder joint along");
+                CheckUnder(worst, 0.002, "... and our place left in the pose does not add to itself, metres");
+            }
             // Another part: a longer arm of the game's own is believed once nothing of ours is in the pose any more.
             ArmOffsets offsets;
             Config c = defaults;
+            c.freeReach = false;
             GamePose own;
             Check(TakePose(rig, model, local, none, nullptr, &own), "(the game's pose)");
             const GamePose shortArm = own;
@@ -732,6 +883,88 @@ int main() {
     {
         const Outside o = SeenFromTheEye(rig, defaults, true, SmoothHands), was = SeenFromTheEye(rig, defaults, false, SmoothHands);
         std::printf("      (the Head bone's guess in the same boosts, landings and leans: the goal up to %.1f deg off)\n", was.goal);
+        Config lagless = defaults;
+        lagless.steadyHz = 0;
+        lagless.armLength = 1.1f;
+        auto tell = [](const char* what, const Outside& x) {
+            std::printf("      %s: the hand off the player's by up to %.2f deg, %.3f m; over 1 cm in %.1f %% and over 10 cm in %.1f %%; the arm up to x%.2f (a tenth "
+                        "longer or more in %.1f %%), the shoulder %.2f m, the chest %.1f deg; barrel off by %.2f deg; one bone's most turn %.1f deg; %d too far\n",
+                        what, x.worst, x.worstM, 100 * x.off1, 100 * x.off10, x.most, 100 * x.muchLonger, x.give, x.lean, x.barrel, x.bone, x.tooFar);
+            std::printf("         the wrist's limit held the gun off the ray in %d hands, by up to %.0f deg\n", x.limited, x.limitedBy);
+            std::printf("         %d hands compared; the player's own hand turned %.1f deg in a frame at most; turns over 20 deg beyond that: upper %d (%.0f at %.2f s), fore %d "
+                        "(%.0f at %.2f s), wrist %d (%.0f at %.2f s), hand %d (%.0f at %.2f s); drawn a frame late: %.2f deg off on average, %.1f at most\n",
+                        x.samples, x.input, x.flips[0], x.flip[0], x.flipAt[0], x.flips[1], x.flip[1], x.flipAt[1], x.flips[2], x.flip[2], x.flipAt[2], x.flips[3],
+                        x.flip[3], x.flipAt[3], x.lateMean, x.late);
+        };
+        const Outside hand = SeenFromTheEye(rig, lagless, true, SmoothHands);
+        tell("reach free", hand);
+        CheckUnder(hand.worst, 0.2, "the HAND itself, off the player's own direction as seen from the eye, deg");
+        CheckUnder(hand.worstM, 0.01, "... and off his place, metres");
+        CheckUnder(hand.barrel, 0.1, "... and the barrel off the controller's ray, deg");
+        {
+            // Everywhere a person's hand can be, one place after the other, the body still: near, far, high, low, behind.
+            BodySolver solver;
+            GamePose now = Whole(rig, ac.rest, 0);
+            std::vector<Qs> m;
+            SolveReport r;
+            float worst = 0, most = 0, spin = 0;
+            V3 where{};
+            int places = 0, frame = 0;
+            for (float x = -0.35f; x <= 0.75f; x += 0.05f) {
+                for (float y = -0.75f; y <= 0.4f; y += 0.05f) {
+                    for (float z = -0.7f; z <= 0.25f; z += 0.05f) {
+                        const float d = Len(V3{x - 0.18f, y + 0.22f, z - 0.08f});
+                        if (d > 0.7f || d < 0.08f || Len(V3{x, y, z}) < 0.12f) continue;
+                        Player p;
+                        p.grip[1].p = {x, 1.7f + y, z};
+                        p.grip[0].p = {-x, 1.7f + y, z};
+                        for (int k = 0; k < (places ? 1 : 60); ++k) {
+                            now.at = ++frame / 90.0;
+                            SolveInput in = In(p, &now, now.at, kPi);
+                            in.haveEye = true;
+                            in.eye = rig.restModel[rig.head].t + V3{0, 0.35f, -1.0f};
+                            in.eyeForward = 1;
+                            for (int s = 0; s < 2; ++s) {
+                                in.aiming[s] = true;
+                                in.aim[s] = Pose{Quat{}, p.grip[s].p};
+                            }
+                            solver.Step(rig, lagless, in, &m, &r);
+                        }
+                        ++places;
+                        for (int s = 0; s < 2; ++s) {
+                            most = std::max(most, r.arm[s].longer);
+                            spin = std::max(spin, r.spinDeg);
+                            const float off = Len(SeenPoint(rig, s, lagless, m) - (in_eye(rig) + V3{p.grip[s].p.x * -r.arm[s].scale, y * r.arm[s].scale, z * r.arm[s].scale}));
+                            if (off > worst) {
+                                worst = off;
+                                where = {x, y, z};
+                            }
+                        }
+                    }
+                }
+            }
+            std::printf("      %d places from 8 to 70 cm round the shoulder: the arm up to x%.2f; the worst at (%.2f,%.2f,%.2f) from the head\n", places, most, where.x, where.y, where.z);
+            CheckUnder(worst, 0.01, "the hand is on every one of them, metres off");
+        }
+        if (argc > 1) {
+            Recorded rec;
+            Check(rec.Load(argv[1]), "a run's recorded hands are read");
+            if (!rec.p.empty()) {
+                const float all = rec.t.back();
+                Config eased = lagless;
+                eased.freeReach = false;
+                eased.armStretch = 0.12f;
+                for (Body body : {Body::Standing, Body::Boosting, Body::Violent}) {
+                    const char* name = body == Body::Standing ? "standing" : body == Body::Boosting ? "boosting" : "violent";
+                    std::printf("      -- %s, %.0f s of recorded hands\n", name, all);
+                    tell("reach eased", SeenFromTheEye(rig, eased, true, rec, all, body));
+                    const Outside x = SeenFromTheEye(rig, lagless, true, rec, all, body);
+                    tell("reach free ", x);
+                    CheckUnder(x.worst, 0.2, "recorded hands: the hand off the player's direction, deg");
+                    CheckUnder(x.worstM, 0.01, "... and off his place, metres");
+                }
+            }
+        }
         CheckUnder(o.goal, 0.2, "300 m/s, the body turning, leaning and dropping 3 m: the goal off the player's own direction, deg");
         Check(was.goal > 10, "... which the Head bone's guess missed by far (run70: 1.3 m too low at the median, 4.3 at most)");
     }
@@ -999,6 +1232,16 @@ int main() {
                   p.errors.find("line 4") != std::string::npos && p.errors.find("line 5") != std::string::npos,
               "words that make no sense change nothing and are named");
         Check(p.notes.find("fingers off") != std::string::npos && p.notes.find("NOTE") == std::string::npos, "the note is whole (nothing cut off)");
+        p = ParseConfig("arms on\n");
+        Check(p.config.eyeCamera && p.config.freeReach && p.config.handPalm && !p.config.wristLimitSet, "arms on alone: the camera's eye, a free reach, the grip in the palm");
+        p = ParseConfig("arms on\neye bone\nreach eased\nhand wrist\nshoulder_give 0.2\nchest_lean 0\nwrist_limit 90\n");
+        Check(!p.config.eyeCamera && !p.config.freeReach && !p.config.handPalm && p.config.shoulderGive == 0.2f && p.config.chestLeanDeg == 0 &&
+                  p.config.wristLimitSet && p.config.wristLimitDeg == 90 && p.errors.empty(),
+              "... and each the old way by one word");
+        p = ParseConfig("arms on\neye nose\nreach far\nhand foot\nshoulder_give 3\nchest_lean 90\nwrist_limit 300\n");
+        Check(p.config.eyeCamera && p.config.freeReach && p.config.handPalm && p.config.shoulderGive == 0.45f && p.config.chestLeanDeg == 10 && !p.config.wristLimitSet &&
+                  p.errors.find("line 2") != std::string::npos && p.errors.find("line 7") != std::string::npos,
+              "words that make no sense change none of them");
         p = ParseConfig("arms on\nyaw_offset 180\n");
         Check(p.notes.find("behind the AC") != std::string::npos, "run51's yaw_offset 180 is called out");
     }
