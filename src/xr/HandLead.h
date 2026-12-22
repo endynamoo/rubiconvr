@@ -49,12 +49,13 @@ private:
 };
 
 // ns past the headset's current frame (its predicted display time) to ask the hands for. `aheadFrames`: the head pose's own.
-inline int64_t LeadNs(LeadKind kind, float fixedMs, const ShownAge& age, int aheadFrames, int64_t periodNs) {
+// `lateNs`: how much later than its camera's picture the arm solved with it is drawn (`auto` only).
+inline int64_t LeadNs(LeadKind kind, float fixedMs, const ShownAge& age, int aheadFrames, int64_t periodNs, int64_t lateNs = 0) {
     const int64_t head = aheadFrames * periodNs;
     if (kind == LeadKind::Off) return head;
     const double ns = kind == LeadKind::Fixed ? static_cast<double>(fixedMs) * 1e6
-                      : age.Known()           ? static_cast<double>(age.Frames()) * static_cast<double>(periodNs)
-                                              : static_cast<double>(head);
+                      : (age.Known() ? static_cast<double>(age.Frames()) * static_cast<double>(periodNs) : static_cast<double>(head)) +
+                            static_cast<double>(lateNs);
     return static_cast<int64_t>(std::clamp(ns, 0.0, static_cast<double>(kLeadMostMs) * 1e6));
 }
 

@@ -36,6 +36,7 @@ inline float BesideHead(HandsSnapshot* s, Vec3 cameraHead) {
     for (int hand = 0; hand < 2; ++hand) {
         s->grip[hand].p = Add(s->grip[hand].p, d);
         s->aim[hand].p = Add(s->aim[hand].p, d);
+        s->raw[hand] = Add(s->raw[hand], d);
     }
     return Length(d);
 }
