@@ -76,8 +76,9 @@ XrCompositionLayerProjectionView g_projViews[2] = {{XR_TYPE_COMPOSITION_LAYER_PR
                                                    {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
 XrCompositionLayerProjection g_layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
 bool g_firstShown = false;
-uint64_t g_lastPairMs = 0;  // when the source last gave a new pair (the stale check)
-bool g_stale = false;       // the source went quiet: M1's flat screen shows (logged on each change)
+stereo::PairHold g_hold;    // the last pair stays up, or M1's flat screen shows (xr/PairHold.h)
+stereo::PairCounts g_held;  // this second's headset frames (the log)
+uint64_t g_heldAt = 0;
 bool g_live = false;        // the layer has a pair to show (not stale), whether or not this frame renders
 bool g_newPair = false;     // this headset frame put a new pair in the swapchains
 int64_t g_newPairAge = -1;  // ... drawn with the pose published this many headset frames ago (-1: not known)
@@ -395,9 +396,10 @@ void Begin(const SessionInfo& info) {
     g_poseLogged = false;
     g_active = false;
     g_firstShown = false;
-    g_stale = false;
     g_live = false;
-    g_lastPairMs = 0;
+    g_hold = {};
+    g_held = {};
+    g_heldAt = 0;
     g_shown = {};
     g_shownHeadFrame = 0;
     g_chainGameFormat = 0;
@@ -511,7 +513,6 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
                         g_shown.eye[e].slot = pair[e].slot;
                     }
                     ++g_pairs;
-                    g_lastPairMs = GetTickCount64();
                     g_newPair = true;
                     g_shownHeadFrame = pair[0].headFrame;
                     if (pair[0].headFrame && pair[0].headFrame <= g_frameId)
@@ -527,25 +528,44 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
     const uint64_t age = stereo::PairAge(g_frameId, g_shown.frameId);
     if (!g_gameOn && g_shown.frameId && age > g_maxAge) g_maxAge = age;  // the game's pairs log their own age
     const XrCompositionLayerBaseHeader* out = nullptr;
-    // A game-fed source that went quiet (no new pair for StaleAfterMs: a menu, a load): no layer, so M1's
-    // flat screen shows; said in the log each time it changes, never silently.
-    const uint32_t staleMs = g_source ? g_source->StaleAfterMs() : 0;
+    // A game-fed source that went quiet: in play the last pair stays up for a while (a slow stretch), else no layer, so
+    // M1's flat screen shows (xr/PairHold.h); said in the log each time it changes, never silently.
     // The game paused (it draws no scene) with its HUD on a panel of its own: the last pair stays, the menu is on the
     // panel. With the HUD still in the picture the flat screen shows it, as in any menu.
     // `Splitting`: the menu really goes to the panel now (not only asked for: the UI target may not be known, or the
     // split's safety net has switched it off).
-    const bool still = g_gameOn && stereo::gameeyes::SceneStill() && uisplit::Splitting();
-    const bool stale = staleMs && g_shown.frameId && now - g_lastPairMs > staleMs && !still;
-    if (stale != g_stale) {
-        g_stale = stale;
-        if (stale) {
-            Log("xr stereo: no new eye images for %u ms (a menu or loading?): the flat screen shows until they come back",
-                staleMs);
+    stereo::PairHold::In in;
+    in.nowMs = now;
+    in.newPair = g_newPair;
+    in.havePair = g_shown.frameId != 0;
+    in.paused = g_gameOn && stereo::gameeyes::SceneStill();
+    in.panel = in.paused && uisplit::Splitting();
+    in.everCamera = g_gameOn && stereo::gameeyes::CameraLostMs(&in.cameraLostMs);
+    in.staleMs = g_source ? g_source->StaleAfterMs() : 0;
+    in.playMs = stereo::gameeyes::PlayHoldMs();
+    const stereo::PairHold::Flat flat = g_hold.Frame(in);
+    if (g_hold.Changed() && in.staleMs) {
+        if (flat != stereo::PairHold::Flat::No) {
+            Log("xr stereo: no new eye images for %llu ms (%s): the flat screen shows until they come back",
+                static_cast<unsigned long long>(g_hold.AgeMs()), stereo::PairHold::Name(flat));
         } else {
             Log("xr stereo: eye images again: the stereo layer is back");
         }
     }
-    g_live = g_shown.frameId && !stale && g_chains[0].chain != XR_NULL_HANDLE;
+    g_held.Add(flat, g_newPair, g_hold.AgeMs());
+    if (now - g_heldAt >= 1000) {
+        static bool lastFlat = false;  // a menu or a load: said once, not every second
+        const bool allFlat = g_held.flat == g_held.frames;
+        if (g_heldAt && in.staleMs && !(allFlat && lastFlat))
+            Log("xr stereo: pairs: %u headset frames: %u with a new pair, %u kept the last one (the oldest %llu ms), %u on "
+                "the flat screen%s%s",
+                g_held.frames, g_held.fresh, g_held.kept, static_cast<unsigned long long>(g_held.oldestMs), g_held.flat,
+                g_held.flat ? ": " : "", g_held.flat ? stereo::PairHold::Name(g_held.Mostly()) : "");
+        lastFlat = allFlat;
+        g_held = {};
+        g_heldAt = now;
+    }
+    g_live = g_shown.frameId && flat == stereo::PairHold::Flat::No && g_chains[0].chain != XR_NULL_HANDLE;
     if (frame.shouldRender && g_live) {
         for (int e = 0; e < 2; ++e) {
             // The view this eye's image was rendered with, not this frame's (StereoKeying.h).

@@ -19,6 +19,7 @@
 
 #include "xr/AerTag.h"
 #include "xr/EyeSource.h"
+#include "xr/PairHold.h"
 
 namespace rv::stereo::gameeyes {
 
@@ -41,6 +42,13 @@ void Withhold(uint64_t frame);
 // noted within the last quarter second.
 void NoteSceneStill();
 bool SceneStill();
+// The Present thread, each Present with native stereo: whether the frame was drawn from our camera (in play), drawn or
+// not for the right eye. CameraLostMs(): since the first frame without; 0: the newest frame has it. False: never had.
+void NoteCamera(bool ours);
+bool CameraLostMs(uint64_t* ms);
+// How long the last pair stays up in play without a new one (xr/PairHold.h; `pairhold` in rubiconvr_native.txt).
+void SetPlayHoldMs(uint32_t ms);
+uint32_t PlayHoldMs();
 // ResizeBuffers: waits (at most `ms`) for the copies queued on the game's queue.
 bool Drain(unsigned ms);
 

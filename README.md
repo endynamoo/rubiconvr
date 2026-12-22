@@ -94,12 +94,16 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   final write is never redirected, and if the scene still stops reaching the screen the split switches itself off
   and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
   ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
-**2026-12-22, day two**
 - 🧪 **No finished picture is passed over any more (untested in the headset):** at 120 fps in a 120 Hz headset the
   game's frames ended just before or just after the headset took one, so up to 28 times a second one pair of eyes was
   shown twice and the next one never: a double step, seen as flicker while boosting. With `buffer` in
   `rubiconvr_pace.txt` the pairs are shown in order, one may wait for the next headset frame, and a late game is never
   held; the `pace:` log line counts what is left ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+- 🧪 **Slow stretches keep both eyes (untested in the headset):** when a fight got slow, the mod took it for a loading
+  screen and dropped to the flat screen for seconds, and it sometimes held the game up for a tenth of a second itself.
+  Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
+  a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
+  it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
 - 🧪 **The arms written into the picture itself, against the flicker (untested in the headset):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before

@@ -157,6 +157,7 @@ enum class ReplaySkip : int {
     Unsafe,        // a signal the game could see before the replay (a fence a queue waits on, or released early)
     Loading,       // slow frames (a load): the loading threads' uploads are not replayed
     DeviceRemoved, // the GPU device was removed: off for the run
+    NoCamera,      // our camera is not in the frame (a menu, a loading screen): there is no right eye to draw
     kCount,
 };
 
@@ -169,8 +170,9 @@ inline const char* ReplaySkipName(ReplaySkip s) {
         case ReplaySkip::Off: return "off";
         case ReplaySkip::Busy: return "the last patch still running";
         case ReplaySkip::Unsafe: return "a signal the game could see before the replay";
-        case ReplaySkip::Loading: return "loading (slow frames)";
+        case ReplaySkip::Loading: return "loading";
         case ReplaySkip::DeviceRemoved: return "the GPU device removed";
+        case ReplaySkip::NoCamera: return "without our camera (a menu, a load)";
         case ReplaySkip::kCount: break;
     }
     return "?";
@@ -217,6 +219,7 @@ inline const char* FencePolicyName(FencePolicy p) {
     return "?";
 }
 
+// With `eyes`, LoadWatch.h decides instead (`loadrule old`: this one, at 150 ms).
 inline constexpr double kLoadingFrameMs = 40.0;
 inline constexpr int kLoadingCooldown = 120;
 

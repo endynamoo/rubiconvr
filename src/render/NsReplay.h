@@ -41,6 +41,9 @@ bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value);
 void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence, bool inSubmit);
 // The CPU reads a fence's progress (GetCompletedValue) or asks for an event (SetEventOnCompletion).
 void OnFencePoll(ID3D12Fence* fence, bool event);
+// What GetCompletedValue answered: a game that reads on for a signal we hold gets it here (nstereo/StallWatch.h), on
+// its own thread, except from inside a submit or the Present (then the worker lets it go).
+void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit);
 void OnReset(void* list);
 void OnBarrier(void* list, UINT n, const D3D12_RESOURCE_BARRIER* barriers);
 void OnRootCbv(void* list, D3D12_GPU_VIRTUAL_ADDRESS va);
