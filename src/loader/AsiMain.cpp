@@ -8,6 +8,7 @@
 
 #include "body/AcEyes.h"
 #include "body/CamRig.h"
+#include "body/HavokPlace.h"
 #include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -79,6 +80,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // The AC's place as the chase camera reads it, only with rubiconvr_place_camrig.txt next to the
     // game's exe (body/CamRig.h; read-only).
     rv::acplace::CamRig::Start();
+    // The AC's place from the physics world, only with rubiconvr_place_havok.txt (body/HavokPlace.h;
+    // read-only, a probe: the camera does not use it yet).
+    rv::acplace::Havok::Start();
     // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
     // Native stereo (rubiconvr_native.txt): read first, it arms the probe's D3D12 hooks too.

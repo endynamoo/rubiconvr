@@ -293,6 +293,11 @@ rv_selftest(ac_eyes_selftest)
 # rubiconvr_place_camrig.txt, read-only).
 target_sources(rubiconvr PRIVATE src/body/CamRig.cpp)
 rv_selftest(cam_rig_selftest)
+# The AC's place from Havok's world (src/body/HavokPlace.h, docs/PLACE-HAVOK.md): read-only, only with
+# rubiconvr_place_havok.txt. Pure parts: the body, motion and proxy views, the chase classifier and the
+# turn candidates (body/HavokWorld.h).
+target_sources(rubiconvr PRIVATE src/body/HavokPlace.cpp)
+rv_selftest(havok_place_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
