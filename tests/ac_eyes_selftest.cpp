@@ -151,6 +151,18 @@ int main() {
               !BaseCharacterRig(nullptr),
           "c0000 and c0001 are the pilot's rigs, not the AC's");
 
+    // The move arm (run30: a garage screen with FOV 0.73837 let the head take the garage's camera).
+    MoveArm arm;
+    bool garageArmed = false;
+    for (int i = 0; i < 600; ++i) garageArmed |= arm.Update({0.12f, 4.76f, 1.15f + 0.001f * (i % 3)});  // the garage's AC, still
+    Check(!garageArmed, "the garage's AC never moves: never armed");
+    Check(!arm.Update({500, 40, -300}) && !arm.Update({500.5f, 40, -300}), "a load's jump (over 20 m in one step) restarts, never arms");
+    Check(!arm.Update({502, 40, -300}) && arm.Update({503.1f, 40, -300}), "armed after 3 m of real moving (a boost)");
+    Check(arm.Update({503.1f, 40, -300}), "stays armed while standing");
+    Check(!arm.Update({900, 40, -300}), "a teleport disarms until it moves again");
+    arm.Reset();
+    Check(!arm.armed && !arm.Update({503.1f, 40, -300}), "Reset (no anchor, the garage's FOV) disarms");
+
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }
