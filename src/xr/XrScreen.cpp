@@ -956,7 +956,7 @@ void RunSession() {
             const XrCompositionLayerBaseHeader* dots[xraimdots::kMostLayers] = {};
             const bool play = frameState.shouldRender && stereoLayer && xrstereo::Live() && camwrite::AcEyesOn() &&
                               !stereo::gameeyes::SceneStill();
-            const int n = xraimdots::Frame(play, xrstereo::ShownHeadFrame(), dots);
+            const int n = xraimdots::Frame(play, xrstereo::ShownHeadFrame(), xrstereo::ShownGameFrame(), dots);
             for (int i = 0; i < n; ++i) layers[layerCount++] = dots[i];
         }
         if (frameState.shouldRender && uiLayer) layers[layerCount++] = uiLayer;

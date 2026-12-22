@@ -57,18 +57,19 @@ void Unpublish() {
     }
 }
 
-bool ViewRayFor(int hand, uint64_t headFrame, ViewRay* out) {
+bool ViewRayFor(int hand, uint64_t headFrame, uint64_t gameFrame, ViewRay* out) {
     if (hand < 0 || hand > 1) return false;
-    ViewRay newest, best;
+    ViewRay newest, best, own;
     for (const auto& box : g_view[hand]) {
         ViewRay r;
         if (!box.Read(&r) || !r.tickMs) continue;
         if (!newest.tickMs || r.frame > newest.frame) newest = r;
         if (r.headFrame <= headFrame && (!best.tickMs || r.frame > best.frame)) best = r;
+        if (r.frame <= gameFrame && (!own.tickMs || r.frame > own.frame)) own = r;
     }
     // A hand that was just lost hides at once; its last frames are not shown again.
     if (!newest.valid || !Fresh(newest.tickMs)) return false;
-    *out = headFrame && best.tickMs ? best : newest;
+    *out = gameFrame && own.tickMs ? own : headFrame && best.tickMs ? best : newest;
     return out->valid != 0;
 }
 

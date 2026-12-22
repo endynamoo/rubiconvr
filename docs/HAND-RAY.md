@@ -17,6 +17,12 @@ The shoulder weapons and the game's reticle are not touched.
 - **Left gun: +X, with -Y up** [guess: the left arm's bones are the right one's mirrored in Y]. It held no gun that
   fired in run51. If it lies upside down in the headset: `aim_offset left 0 0 180`.
 - With the game's own aiming the barrel follows the forearm within 0 to 11 degrees [live, run51].
+- **The drawn right barrel lies on the ray** [live, run70]: the vanishing point of the drawn gun's straight edges against
+  the ray's, in the video, gun held still at 17 moments: 0.1 to 1.4 degrees apart, 0.7 in the middle, which is what the method
+  can tell. The left arm held a pulse blade in runs 68 to 70: its barrel is still a guess.
+- **The muzzle of rifle 10020100 is 3.6 m ahead and 0.37 m up** [live: six shots the game aimed itself in runs 63 to 65;
+  in run70's video that point lies on the drawn muzzle and in its flash]. Until run70 the ray began 1.3 m ahead and 1.4 m
+  up: in the air a metre over the gun, so the shots flew beside the barrel toward the mark.
 
 ## 2. From the controller to the bones
 
@@ -41,49 +47,66 @@ No aim pose from the runtime, or `aim off`: the hand lies as the grip is held.
 |---|---|---|
 | `aim on\|off` | on | needs `arms on` and `wrist on` |
 | `aim_offset [left\|right] <pitch> <yaw> <roll>` | 0 0 0 | degrees: up, to the right, clockwise. The same signs for both hands |
-| `aim_steady off \| <Hz> <Hz per deg/s>` | 4 0.6 | the One-Euro filter |
+| `aim_steady off \| <Hz> <Hz per deg/s>` | 10 2 | the One-Euro filter (4 0.6 until run70) |
 | `wrist_limit <deg>` | 125 | the barrel's most angle from the forearm; 180: none |
 | `elbow_aim <0..1>` | 1 | 0: the elbow as before |
 | `barrel <axis> <axis>` | x y | along the barrel, and its upper side, in the right weapon bone (the left: Y turned round) |
-| `muzzle <ahead> <up> <right>` | 1.3 1.4 0 | metres from the weapon bone, where the ray starts [guess, from run51's picture; differs per weapon] |
+| `muzzle <ahead> <up> <right>` | 3.6 0.37 0 | metres from the weapon bone: the barrel's end, where the line and the mark start. Both hands (up is up in both) [live for rifle 10020100, a guess for the others] |
+| `shot_start <ahead>` | 1.3 | metres from the weapon bone: where on the barrel's line the bullet starts, never past the muzzle |
+
+`muzzle 1.3 1.4 0` is run70's. **Why the bullet starts inside the gun:** the game pulls its own shots back to the shooter's side
+of a wall the barrel is poked through (a ray from the body to the muzzle, `+0x735050` and `+0x14ABC50` [static]); a shot that
+takes our matrix skips that. From 1.3 m ahead a wall or an enemy between the hand and the muzzle is hit. It is not seen: the
+bullet covers 4 to 6 m in its first frame. A hand that is itself through the wall still shoots from behind it.
 
 `wrist_offset` acts only while the hand follows the grip.
 
-What the steadying costs [test, at 90 Hz]:
+What the steadying costs [test, at 90 Hz; at rest: the formula]:
 
-| The hand turns at | behind | late |
+| The hand turns at | `4 0.6`: behind, late | `10 2`: behind, late |
 |---|---|---|
-| 5 deg/s | 0.11 deg | 22.7 ms |
-| 30 deg/s | 0.22 deg | 7.2 ms |
-| 100 deg/s | 0.25 deg | 2.5 ms |
-| 300 deg/s | 0.26 deg | 0.9 ms |
+| 0 | 39.8 ms | 15.9 ms |
+| 5 deg/s | 0.11 deg, 22.7 ms | 0.04 deg, 8.0 ms |
+| 30 deg/s | 0.22 deg, 7.2 ms | 0.07 deg, 2.3 ms |
+| 100 deg/s | 0.25 deg, 2.5 ms | 0.08 deg, 0.8 ms |
 
-A flick of 90 degrees in 0.3 s from rest is at most 0.91 degrees behind on the way. A tremor of 0.134 degrees (rms)
-comes out as 0.060. If the aim feels sticky, `aim_steady off` says in one second whether the filter is the reason.
+What it buys is little. The owner's hand held still (153 one-second pieces of runs 69 and 70, from `rubiconvr_hand_trace.csv`)
+moves by 0.2 to 0.35 degrees rms, nearly all of it slower than 4 Hz: the hand's own sway, which only a late gun could hide.
+Over 8 Hz, the tremor, it is 0.03 to 0.06 degrees. On that trace `4 0.6` left 84 of 100 parts of the movement, `10 2` 94.
 
-## 4. The marks: `rubiconvr_aim_dots.txt`
+## 4. The line and the mark: `rubiconvr_aim_dots.txt`
+
+The gun is what one aims with: a short faint line grows out of the muzzle, and a small mark lies far along it. The mark
+follows from the barrel, and with the gun down there is neither [a choice, not tried in the headset].
 
 Next to the game's exe, re-read once a second. No file, or no `on`: nothing is made.
 
 | Word | Default | |
 |---|---|---|
 | `on` / `off` | off | |
-| `size <deg>` | 0.5 | across, at any distance |
-| `distance <m>` | 60 | along the barrel, while nobody knows the hit |
+| `line <m>\|off` | 14 | from the muzzle to this far past it, fainter all the way |
+| `dot on\|off` | on | the mark |
+| `size <deg>` | 0.35 | the mark across, at any distance |
+| `distance <m>` | 130 | along the barrel, while nobody knows the hit |
+| `fade <deg> <deg>\|off` | 35 60 | the angle between the barrel and the way the head looks: full up to the first, gone from the second |
+| `blades on\|off` | off | also for an arm that holds an energy blade |
+| `plain` | | as until run70: a mark of 0.5 degrees at 60 m, no line, no fading, on blades too |
 | `colour RRGGBB [RRGGBB]` | 7FE3FF FFC27A | the left's ring, the right's dot |
 
-Each mark is a quad layer of the headset's compositor between the eyes and the HUD, placed where the game draws that
-point of the world for each eye, from the ray of the frame that is on show. It hides with an untracked hand, in menus,
+Each is a quad layer of the headset's compositor between the eyes and the HUD, placed where the game draws that part of
+the world for each eye, from the ray solved in the very game frame that is on show (`ViewRayFor`): the drawn gun and the
+mark are of one hand sample. (Until run70 by the head pose's number alone, which two game frames can share.) The line is
+drawn over the picture: something nearer than it does not hide it. It hides with an untracked hand, in menus,
 scenes and the pause.
 
-**The distance is a guess, and it matters.** The muzzle is about 4 m from the AC's eyes, so with the mark at 60 m a
-target at 200 m is hit about 2.7 degrees beside it, one at 20 m about 7.6. The scene's depth buffer would settle it, but
+**The distance is a guess, and it matters.** The muzzle is about 4 m from the AC's eyes, so with the mark at 130 m a
+target at 200 m is hit about 0.6 degrees beside it, one at 60 m about 2.1 (at 60 m: 2.7 degrees for the one at 200). The scene's depth buffer would settle it, but
 native stereo has no cheap way to read it on the CPU. Whoever knows the hit calls `aim::SetHitDistance(hand, metres)`
 (`aim/HandRayStore.h`, from one thread) and the mark goes there for the next quarter of a second.
 
 ## 5. The ray
 
-`aim::LatestRay(hand, &ray)`: any thread, never blocks. World space, metres; the origin is the muzzle and the direction
+`aim::LatestRay(hand, &ray)`: any thread, never blocks. World space, metres; the origin is the shot's start (`shot_start`) and the direction
 the barrel **as posed**, so a gun held short by the wrist limit shoots where it is seen to point. False while the hand is
 not tracked, while the arm fades, in menus, or when the ray is over 250 ms old.
 
@@ -95,7 +118,7 @@ not tracked, while the arm fades, in menus, or when the ray is over 250 ms old.
 3. Point both controllers straight ahead. Upside-down left gun: `aim_offset left 0 0 180`.
 4. **Tuning in ten seconds:** look at something far, point as feels natural, and move the gun onto it with `aim_offset
    right <up> <right> 0`, then the left.
-5. A mark beside where shots land: `distance` first, then `muzzle`.
+5. A mark beside where shots land: `distance`. A line that does not come out of the barrel: `muzzle`.
 
 ## 7. Open
 
