@@ -220,6 +220,7 @@ public:
             const SlotGpu& g = s.gpu[e][pick[e]];
             slot.reading = true;
             out[e].frameId = p.id;
+            out[e].gameFrame = g.tag.frame;
             out[e].view = g.tag.view;
             out[e].texture = g.texture.Get();
             out[e].width = g.width;

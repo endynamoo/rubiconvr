@@ -127,6 +127,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
   `rubiconvr_palette.txt` before the start, then move both arms for a while so it can tell which bone is which
   ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
+- 🧪 **A flicker meter for both eyes (untested in the headset):** put `on` or `snap` in `rubiconvr_flicker.txt` and every
+  pair of eye images is looked at as it goes to the headset. The log then says each second how many flickered, where,
+  in which eye and with which known cause, and how many with none; `snap` keeps pictures of the worst ones
+  ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)) (#?).
 - 🧪 **The headset runtime's crash when the game closes (untested in the headset; run against a stand-in runtime):**
   our session was still alive when the game's process ended, and Virtual Desktop's runtime crashed destroying it.
   The mod now stops first: from the window's close on nothing of the game's is written, held or replayed; at

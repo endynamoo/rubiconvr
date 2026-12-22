@@ -429,6 +429,26 @@ rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/upscal
 target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 # --- end FSR per eye --------------------------------------------------------------------------
+# --- Flicker meter ------------------------------------------------------------------------------
+# Every pair of eye images looked at as it goes to the headset, both eyes at the full rate, and what the mod knows about
+# the frames that flickered (docs/FLICKER-METER.md), behind rubiconvr_flicker.txt.
+target_sources(rubiconvr PRIVATE
+    src/flicker/FlickerGpu.cpp
+    src/flicker/FlickerMeter.cpp
+)
+# What counts as flicker, on made-up pictures; the switch file; the notes about each frame (flicker/FlickerMath.h).
+rv_selftest(flicker_selftest)
+# The shrinking and the way back on WARP, and the whole meter with a made-up headset thread.
+rv_selftest(flicker_gpu_selftest SOURCES src/flicker/FlickerGpu.cpp src/flicker/FlickerMeter.cpp)
+target_compile_definitions(flicker_gpu_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(flicker_gpu_selftest PRIVATE d3d12 dxgi)
+# The same judgement on a recording's frames from a pipe (tools/flicker_offline.cpp); built only when asked for.
+add_executable(flicker_offline EXCLUDE_FROM_ALL tools/flicker_offline.cpp)
+target_include_directories(flicker_offline PRIVATE src)
+target_compile_definitions(flicker_offline PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(flicker_offline PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(flicker_offline PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}")
+# --- end Flicker meter --------------------------------------------------------------------------
 # --- Head hide ------------------------------------------------------------------------------
 # M3, the AC's own head out of the VR view (src/body/HeadHide.h, docs/HEAD-HIDE.md): a read-only probe of
 # the player's part models (rubiconvr_head_probe.txt) and a first toggle of the head's draw parameters
