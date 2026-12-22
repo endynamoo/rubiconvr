@@ -135,6 +135,10 @@ private:
     uint64_t owner_ = 0;
 };
 
+// A row of the game's parameter tables. They lie packed in their file, so a row need not start on 8 bytes as an object
+// does (run63: PlausiblePointer turned away the left arm's row and both shoulders' launch rows).
+inline bool PlausibleRow(uint64_t p) { return PlausiblePointer(p & ~7ull); }
+
 // The weapon in `slot`: [player +0x320] +0x138, the module's vtable and owner checked, then the slot's object
 // (kWeaponSlotSize bytes, inside the module) and its parameter row. False when the slot is empty or unreadable.
 struct WeaponSlot {
@@ -148,7 +152,7 @@ inline bool FindWeaponSlot(Memory& m, const AddressTable& t, uint64_t player, in
         !m.Read(static_cast<uintptr_t>(mod + layout::kModuleOwner), &owner) || owner != player)
         return false;
     const uint64_t at = mod + layout::kWeaponSlot + static_cast<uint64_t>(slot) * layout::kWeaponSlotSize;
-    if (!m.Read(static_cast<uintptr_t>(at + layout::kSlotRow), &row) || !PlausiblePointer(row)) return false;
+    if (!m.Read(static_cast<uintptr_t>(at + layout::kSlotRow), &row) || !PlausibleRow(row)) return false;
     *out = {mod, at, row};
     return true;
 }

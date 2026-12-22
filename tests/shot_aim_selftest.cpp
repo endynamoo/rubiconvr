@@ -252,31 +252,53 @@ void ObjectTests() {
           "features: an unknown build may look, never write");
 }
 
+// The shoulder slots laid out as bridge/AmmoObjects.h (feat/reload-game) reads them: units at +0x40, 0x110 bytes each, their
+// row at +0x18, how many at +0x260 and which at +0x264; the launch row is the game's +0x158E770's, at the unit's +0x48.
 void ShoulderTests() {
     World w;
     const ShootModule s = ShootModule::Find(w.m, w.t, World::kPlayer);
-    const uint64_t weapon = World::kWeapon + 0x10 + 2 * 0x480ull, launch = World::kRow + 0x900;
+    const uint64_t slot = World::kWeapon + 0x10 + 2 * 0x480ull, unit = slot + 0x40, launch = World::kRow + 0x904;  // on 4 bytes, not 8
+    const uint64_t row = World::kRow + 0x80C;
     w.space.Put<int32_t>(World::kShoot + 0xBC0 + 8, -1);
+    w.space.Put<uint64_t>(slot + 0x18, row);
+    w.space.Put<int32_t>(slot + 0x260, 2);
+    for (int i = 0; i < 2; ++i) {
+        w.space.Put<uint64_t>(unit + i * 0x110ull, slot + 0x30);
+        w.space.Put<uint8_t>(unit + i * 0x110ull + 8, 1);
+        w.space.Put<uint64_t>(unit + i * 0x110ull + 0x18, row);
+    }
     ShoulderWeapon k;
-    Check(!ReadShoulderWeapon(w.m, w.t, s, 2, &k), "shoulder: a weapon whose mode is not in use is none");
-    w.space.Put<uint8_t>(weapon + 0x48, 1);
-    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == kLaunchBarrelTurned && k.row == World::kRow + 0x800, "shoulder: no launch row: along the barrel");
-    w.space.Put<uint64_t>(weapon + 0x48 + 0x40, launch);
+    int yaw = 0, pitch = 0;
+    Check(TurnLimits(w.m, w.t, World::kPlayer, 2, &yaw, &pitch), "row: one that does not start on 8 bytes is a row (run63)");
+    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == kLaunchBarrelTurned && k.row == row && !k.assumed && k.used == 1 && k.mode == 0,
+          "shoulder: no launch row: along the barrel, as the game has it");
+    w.space.Put<uint64_t>(unit + 0x48, launch);
     int32_t got[4] = {};
+    bool read = true;
     for (uint8_t kind = 0; kind < 4; ++kind) {
         w.space.Put<uint8_t>(launch + 0x11, kind);
-        if (ReadShoulderWeapon(w.m, w.t, s, 2, &k)) got[kind] = k.launch;
+        read &= ReadShoulderWeapon(w.m, w.t, s, 2, &k) && !k.assumed && k.kind == kind && k.launchRow == launch;
+        got[kind] = k.launch;
     }
-    Check(got[0] == 2 && got[1] == 3 && got[2] == 4 && got[3] == 2, "shoulder: its launch row: 1 straight up, 2 the bare barrel, else the barrel");
-    w.space.Put<int32_t>(weapon + 0x264, 1);
-    Check(!ReadShoulderWeapon(w.m, w.t, s, 2, &k), "shoulder: its other mode, not in use");
-    w.space.Put<uint8_t>(weapon + 0x48 + 0x110, 1);
-    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == 2, "shoulder: its other mode's own launch");
+    Check(read && got[0] == 2 && got[1] == 3 && got[2] == 4 && got[3] == 2, "shoulder: its launch row: 1 straight up, 2 the bare barrel, else the barrel");
+    w.space.Put<uint8_t>(launch + 0x11, 1);
+    w.space.Put<int32_t>(slot + 0x264, 1);
+    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == 2 && k.mode == 1, "shoulder: its other mode's own launch");
+    w.space.Put<int32_t>(slot + 0x264, 0);
+    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == 3 && !k.assumed, "shoulder: straight up is read, never assumed away");
+
+    // Not readable: along the barrel, and said.
+    for (uint64_t bad : {~0ull, 1ull, 0x7000000000ull}) {
+        w.space.Put<uint64_t>(unit + 0x48, bad);
+        read &= ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == 2 && k.assumed && *k.why && k.launchRow == bad && k.kind == -1;
+    }
+    Check(read, "shoulder: a launch row that is no address: the barrel, assumed");
+    w.space.Put<int32_t>(slot + 0x264, 2);
+    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == 2 && k.assumed && k.mode == 2 && !std::strcmp(k.why, "the mode"), "shoulder: no such mode: the barrel, assumed");
     w.space.Put<int32_t>(World::kShoot + 0xBC0 + 8, 3);
-    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == 3, "shoulder: what an action asks for comes first");
-    w.space.Put<int32_t>(weapon + 0x264, 2);
-    Check(!ReadShoulderWeapon(w.m, w.t, s, 2, &k) && !ReadShoulderWeapon(w.m, w.t, s, 3, &k) && !ReadShoulderWeapon(w.m, w.t, ShootModule{}, 2, &k),
-          "shoulder: no third mode, no empty slot, no module");
+    Check(ReadShoulderWeapon(w.m, w.t, s, 2, &k) && k.launch == 3 && !k.assumed && !*k.why, "shoulder: what an action asks for comes first, whatever else is not read");
+    Check(!ReadShoulderWeapon(w.m, w.t, s, 3, &k) && !k.row && *k.why && !ReadShoulderWeapon(w.m, w.t, ShootModule{}, 2, &k) && !k.row,
+          "shoulder: an empty slot or no module: no weapon, and said");
 }
 
 void WriterTests() {
