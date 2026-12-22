@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "aim/ShotAim.h"
+#include "blade/Blade.h"
 #include "body/AcEyes.h"
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
@@ -139,6 +140,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3, the VRIK body: the AC's arms follow the controllers; only while rubiconvr_vrik.txt next to the game's
     // exe says so (body/Vrik.h, docs/VRIK-V1-BUILD.md; re-read live). Data through the bridge only.
     rv::vrik::Start();
+    // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
+    // rubiconvr_blade.txt is next to the game's exe (re-read live). It runs right after the arms above.
+    rv::blade::Start();
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.

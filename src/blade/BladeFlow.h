@@ -1,0 +1,496 @@
+#pragma once
+// The energy blade in the hand (docs/BLADE.md): one step per camera write, from the weapon, the trigger, the controller
+// and the arm as posed to one Blade (BladeTypes.h). Pure (no Windows or game code): blade_flow_selftest.
+//
+// THE SWITCH (TriggerPull). Off: a pull lights it at once, when it goes down. On: a pull puts it out when it is let go,
+// so a pull that turns into a hold (the game's own slash) leaves it lit. A pull counts only when all of it was seen:
+// the trigger up for a moment, down, and up again, in play, with the controller tracked. A menu, a scene, a lost
+// controller, a long gap or another weapon in between makes it nobody's, and the trigger must come up again first. So
+// neither the release after a menu, nor a controller that falls asleep (its trigger then reads 0), nor a trigger that
+// wobbles switches anything.
+//
+// THE LINE. Root and tip are in the game's world, from the weapon bone as posed this frame; `before` is the last step's.
+// At 229 m/s and 45 frames that is 5 m of the AC's own travel, and the swept quad has all of it: what the blade went
+// through is what it cut. Over a long gap or after a jump of the AC nothing was swept (dt 0).
+//
+// THE SWING. The tip's speed is taken in the player's own frame (the view's yaw base, from the AC's eyes), full length
+// whether or not the blade is out yet: the AC's travel, its turns, the stick's and the blade's own growing are not in
+// it. One stroke is from `swing_from` until the tip slows under `swing_end` or turns back; it counts once, after
+// `swing_sweep` metres.
+//
+// WHERE THE SPEEDS COME FROM. Genkō (endynamoo/tsushimavr, MIT, same owner, src/game/Swing.h, HeavySwing.h), whose owner
+// felt them: a stroke starts at 3 m/s of the tip and ends under 1.2; cuts that landed met at 24 m/s in the middle and 40
+// at the fastest tenth; a cut sweeps 0.85 m. The AC's arm is 8.19 times the player's, and its 9 m blade is 1.1 m to the
+// player where that sword is 0.7: about ten times. So 30 and 14. The top is lower than ten times: the arms turn at most
+// 900 degrees a second (rubiconvr_vrik.txt joint_speed), which is some 160 m/s at the tip, so a full swing is 120. The
+// sweep is much shorter (3 m, not 8): overpowered on purpose.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <iterator>
+
+#include "blade/BladeConfig.h"
+#include "blade/BladeTypes.h"
+#include "body/VrikMath.h"
+
+namespace rv::blade {
+
+using camwrite::V3;
+using stereo::Quat;
+
+inline constexpr double kSameStep = 0.0005;  // s: the same frame again (a torn look is solved twice)
+inline constexpr double kGap = 0.5;          // s: anything may have happened in between
+inline constexpr float kLongStep = 0.1f;     // s: past this nothing was swept, and it counts as this
+inline constexpr float kUpFor = 0.05f;       // s: the trigger up this long is up
+inline constexpr float kFlicker = 0.1f;      // s: a controller gone this short changes nothing for the pull
+inline constexpr float kWeaponHold = 0.25f;  // s: the weapon may be unread
+inline constexpr float kSettle = 0.3f;       // s after a jump of the tracking: the arm is still on its way there
+inline constexpr float kMostTurn = 45.0f;    // rad/s: no wrist turns faster
+inline constexpr float kMostTravel = 500.0f; // m/s: the AC boosts at 229, its hand and wrist add some 200
+inline constexpr float kTravelSpare = 3.0f;  // m
+inline constexpr float kArmScale = 8.19f;    // the AC's arm against the player's (the arms' log)
+inline constexpr float kNearHand = 3.0f;     // m: the blade's root from the wrist, at most about this
+inline constexpr float kSpeedTime = 0.015f;  // s: evens the tip's velocity
+inline constexpr float kWayTime = 0.05f;     // s: the stroke's own direction follows the tip's
+inline constexpr float kFallTime = 0.15f;    // s from a full swing to rest
+
+inline P3 ToP3(V3 v) { return {v.x, v.y, v.z}; }
+inline V3 ToV3(P3 p) { return {p.x, p.y, p.z}; }
+
+// ---- The line -----------------------------------------------------------------------------------------------------
+
+// The arm as posed this frame, and the AC it hangs on.
+struct Posed {
+    body::Qs weapon;         // the weapon bone, model space
+    V3 barrel{1, 0, 0}, up{0, 1, 0};  // the barrel and its upper side in the weapon bone's own frame, unit
+    V3 pos;                  // the AC's matrix: world = pos + turn * model
+    Quat turn;
+    Quat lean;               // the AC's rotation less its yaw, undone (body/VrikFrame.h SolveInput::lean)
+    float yawRad = 0;        // the view's base in the model's space
+    bool flipX = false;
+    V3 muzzle, viewMuzzle;   // one place in both: model space, and the view's from the eyes
+};
+
+struct Line {
+    V3 root, along;   // world; `along` unit
+    V3 viewTip;       // the full blade's tip in the view's frame, from the eyes
+};
+
+inline Line LineOf(const Posed& a, const Config& c) {
+    using namespace vrik;
+    const V3 ahead = Rot(a.weapon.q, a.barrel), up = Rot(a.weapon.q, a.up), right = Cross(up, ahead);  // aim::MuzzleAt's rule
+    auto of = [&](const float v[3]) { return ahead * v[0] + up * v[1] + right * v[2]; };
+    const V3 root = a.weapon.t + of(c.root), along = UnitOr(of(c.axis), ahead);
+    Line l;
+    l.root = a.pos + Rot(a.turn, root);
+    l.along = Rot(a.turn, along);
+    MapSettings map;
+    map.yawRad = a.yawRad;
+    map.flipX = a.flipX;
+    l.viewTip = a.viewMuzzle + ModelToBase(Rot(QConj(a.lean), root + along * c.tuning.length - a.muzzle), map);
+    return l;
+}
+
+// ---- The trigger --------------------------------------------------------------------------------------------------
+
+class TriggerPull {
+public:
+    enum class State : uint8_t { Locked, Up, Down, Slash };
+    enum class Did : uint8_t { Nothing, Pulled, LetGo, Held };  // LetGo: a short pull is over
+
+    // `seen`: the trigger was read and the controller is tracked, now.
+    Did Step(float value, bool seen, float dt, const Config& c) {
+        if (!seen) {
+            unseen_ += dt;
+            up_ = 0;  // a controller that falls asleep reads 0: that is no release
+            if (unseen_ > kFlicker) Lock();
+            return Did::Nothing;
+        }
+        unseen_ = 0;
+        const bool up = !(value >= c.release);
+        up_ = up ? up_ + dt : 0;
+        const bool let = up_ >= kUpFor;
+        switch (state) {
+            case State::Locked:
+                if (let) state = State::Up;
+                return Did::Nothing;
+            case State::Up:
+                if (!(value >= c.press)) return Did::Nothing;
+                state = State::Down;
+                down_ = 0;
+                return Did::Pulled;
+            case State::Down:
+                if (let) {
+                    state = State::Up;
+                    return Did::LetGo;
+                }
+                if (!up) down_ += dt;
+                if (c.slashHold < 0 || up || down_ < c.slashHold) return Did::Nothing;
+                state = State::Slash;
+                return Did::Held;
+            case State::Slash:
+                if (up) Lock();
+                return Did::Nothing;
+        }
+        return Did::Nothing;
+    }
+    // Whatever goes on with it is nobody's: it must come up first.
+    void Lock() {
+        state = State::Locked;
+        up_ = down_ = 0;
+    }
+    State state = State::Locked;
+
+private:
+    float up_ = 0, down_ = 0, unseen_ = 0;
+};
+
+// ---- The tracking ---------------------------------------------------------------------------------------------------
+
+// The controller's own pose in the room: a move no arm can make is the tracking finding it again, and the swing waits
+// until the AC's arm has caught up. Its time is the pose's own, so the game's uneven frames are not in the speed.
+class HandSense {
+public:
+    void Reset() {
+        const uint32_t n = jumps;
+        *this = HandSense{};
+        jumps = n;
+    }
+    // Seconds between this pose and the one before; 0: no new one.
+    float Step(int64_t poseNs, V3 at, Quat turn, bool recentred, float dt, const Config& c) {
+        settle_ = std::max(0.0f, settle_ - dt);
+        if (recentred) settle_ = kSettle;
+        if (poseNs == lastNs_ && have_) return 0;
+        const float s = have_ ? static_cast<float>(static_cast<double>(poseNs - lastNs_) * 1e-9) : 0.0f;
+        if (have_ && !(s > 0)) settle_ = kSettle;  // time went back: another session's
+        if (have_ && s > 0 && (Len(at - at_) > c.handMost * s || vrik::QAngle(turn_, turn) > kMostTurn * s)) {
+            settle_ = kSettle;
+            ++jumps;
+        }
+        have_ = true;
+        lastNs_ = poseNs;
+        at_ = at;
+        turn_ = turn;
+        return s > 0 ? s : 0;
+    }
+    void Settle() {
+        settle_ = kSettle;
+        ++jumps;
+    }
+    bool Settled() const { return !(settle_ > 0); }
+    uint32_t jumps = 0;
+
+private:
+    bool have_ = false;
+    int64_t lastNs_ = 0;
+    V3 at_;
+    Quat turn_;
+    float settle_ = 0;
+};
+
+// ---- The swing ---------------------------------------------------------------------------------------------------------
+
+class Swing {
+public:
+    void Reset() {
+        const uint32_t n = count;
+        *this = Swing{};
+        count = n;
+    }
+    // `tip` in the player's frame. `poseDt`: seconds since the pose it was solved from last changed (0: the same one, so
+    // the tip did not move and says nothing about its speed). True: a stroke counted now.
+    // `most`: m/s, no arm moves the tip faster; `wild` says that it did, and nothing is kept.
+    bool Step(V3 tip, float poseDt, float dt, float most, const Config& c) {
+        bool counted = false;
+        wild = false;
+        if (have_ && poseDt > 0) {
+            const V3 v = (tip - last_) * (1.0f / poseDt);
+            if (!(Len(v) <= most)) {
+                Reset();
+                wild = true;
+                return false;
+            }
+            v_ = moving_ ? vrik::Lerp(v_, v, 1.0f - std::exp(-poseDt / kSpeedTime)) : v;
+            moving_ = true;
+            speed = Len(v_);
+            if (in_ && (speed <= c.swingEnd || Dot(v_, way_) < 0)) in_ = false;
+            if (!in_ && speed >= c.swingFrom) {
+                in_ = true;
+                told_ = false;
+                from_ = last_;
+                way_ = v_;
+                swept_ = 0;
+            }
+            if (in_) {
+                way_ = vrik::Lerp(way_, v_, 1.0f - std::exp(-poseDt / kWayTime));
+                swept_ = std::max(swept_, Len(tip - from_));
+                if (!told_ && swept_ >= c.swingSweep) {
+                    told_ = counted = true;
+                    ++count;
+                }
+            }
+        }
+        if (!have_ || poseDt > 0) last_ = tip;
+        have_ = true;
+        const float want = in_ ? std::clamp((speed - c.swingEnd) / (c.swingFull - c.swingEnd), 0.0f, 1.0f) : 0.0f;
+        level = std::max(want, level - dt / kFallTime);
+        return counted;
+    }
+    float speed = 0, level = 0;
+    uint32_t count = 0;
+    bool wild = false;
+
+private:
+    bool have_ = false, moving_ = false, in_ = false, told_ = false;
+    V3 last_, v_, way_, from_;
+    float swept_ = 0;
+};
+
+// ---- One step -----------------------------------------------------------------------------------------------------------
+
+enum class Mode : uint8_t {
+    Away,    // no AC of ours in play: the blade is out, at once
+    Paused,  // the game stands still, or another program has the controls: it stays as it is, the trigger is the game's
+    Play,
+};
+
+enum class Event : uint8_t {
+    None,
+    Lit,      // it comes out
+    WentOut,  // Blade::why
+    NoPower,  // a pull, and the energy does not carry it
+    Swung,    // Blade::swings went up
+    Hit,      // Blade::hits went up
+};
+inline const char* EventText(Event e) {
+    switch (e) {
+        case Event::Lit: return "lit";
+        case Event::WentOut: return "out";
+        case Event::NoPower: return "no energy to light it";
+        case Event::Swung: return "swung";
+        case Event::Hit: return "hit";
+        default: return "nothing";
+    }
+}
+inline const char* OffText(Off o) {
+    switch (o) {
+        case Off::Toggle: return "switched off";
+        case Off::NoEnergy: return "no energy left";
+        case Off::Stowed: return "its weapon is in the holster";
+        case Off::NotInPlay: return "not in play, or its controller is gone";
+        case Off::NoBlade: return "the arm holds no blade";
+        default: return "never lit";
+    }
+}
+
+struct Input {
+    Mode mode = Mode::Away;
+    double now = 0;           // seconds
+    int arm = 0;
+    // The weapon.
+    bool weaponRead = false;  // this look; else the last one stands for kWeaponHold
+    bool blade = false;       // it can be one (IsBlade)
+    bool inHand = true;       // carry::Ready
+    // The trigger and the controller.
+    bool controls = false;    // the triggers are ours and fresh
+    float trigger = 0;        // 0..1, as the player pulls it
+    bool tracked = false;
+    int64_t poseNs = 0;       // the pose's own time
+    V3 hand;                  // the player's metres, in the room
+    Quat handTurn;
+    bool recentred = false;   // the head's reference is another since the last step
+    // The arm.
+    bool placed = false;      // `line` is this frame's
+    bool own = false;         // ... and all the player's (no fade): its motion is the player's
+    Line line;
+};
+
+struct Output {
+    Blade blade;
+    bool withhold = false;    // the trigger is not the game's
+    Event event[4] = {};
+    int events = 0;
+};
+
+class BladeFlow {
+public:
+    void Reset() { *this = BladeFlow{}; }
+
+    // `energy(dt, on, &share)`: at most once a step, only in play. True: the energy carries it. A blade that is to be lit
+    // is asked for with on = true first: false, and it does not light.
+    template <class Energy>
+    Output Step(const Input& in, const Config& c, Energy&& energy) {
+        const double gone = have_ ? in.now - last_ : 0.0;
+        if (have_ && gone < kSameStep && gone > -kGap && in.mode == mode_) {
+            Output same = out_;
+            same.events = 0;
+            return same;
+        }
+        const bool gap = have_ && (gone > kGap || gone < 0);
+        const float dt = std::clamp(static_cast<float>(gone), 0.0f, kLongStep);
+        have_ = true;
+        last_ = in.now;
+        mode_ = in.mode;
+        out_ = Output{};
+        if (gap || in.arm != b_.arm) Break();
+        if (in.arm != b_.arm) {
+            Put(Off::NoBlade, true);
+            there_ = false;
+            b_.arm = static_cast<uint8_t>(in.arm);
+        }
+        b_.dt = 0;
+        b_.rootBefore = b_.root;
+        b_.tipBefore = b_.tip;
+        if (in.mode != Mode::Play) {
+            Break();
+            if (in.mode == Mode::Away) {
+                Put(Off::NotInPlay, true);
+                there_ = false;
+                b_.energyShare = -1;
+            } else if (in.controls && in.tracked) {
+                seenAt_ = in.now;
+            } else if (in.now - seenAt_ > c.lost) {
+                Put(Off::NotInPlay, true);  // the headset is off, or another program has the controls: the game may run on
+            }
+            return Done(in, c, dt, false);
+        }
+
+        // Its weapon, and where that is.
+        if (in.weaponRead) {
+            there_ = in.blade;
+            weaponAt_ = in.now;
+        } else if (!(in.now - weaponAt_ <= kWeaponHold)) {
+            there_ = false;
+        }
+        const bool seen = in.controls && in.tracked;
+        if (seen) {
+            seenAt_ = in.now;
+            haveSeen_ = true;
+        }
+        if (!there_) Put(Off::NoBlade, true);
+        else if (!in.inHand) Put(Off::Stowed, false);
+        else if (!haveSeen_ || in.now - seenAt_ > c.lost) Put(Off::NotInPlay, false);
+        const bool mine = there_ && in.inHand;
+
+        // The switch.
+        bool light = false;
+        if (mine) {
+            switch (pull_.Step(in.trigger, seen, dt, c)) {
+                case TriggerPull::Did::Pulled:
+                    light = litByPull_ = !b_.on;
+                    break;
+                case TriggerPull::Did::LetGo:
+                    if (!litByPull_ && !c.always) Put(Off::Toggle, false);
+                    break;
+                default: break;
+            }
+            if (c.always && haveSeen_ && in.now - seenAt_ <= c.lost && !b_.on) light = true;
+        } else {
+            pull_.Lock();
+        }
+
+        // What it costs.
+        float share = -1;
+        const bool carried = energy(dt, b_.on || light, &share);
+        b_.energyShare = std::isfinite(share) ? share : -1;
+        if (light && carried) {
+            b_.on = true;
+            b_.why = Off::None;
+            Tell(Event::Lit);
+        } else if (light) {
+            b_.why = Off::NoEnergy;
+            Tell(Event::NoPower);
+        } else if (b_.on && !carried) {
+            Put(Off::NoEnergy, false);
+        }
+        return Done(in, c, dt, mine);
+    }
+
+    const TriggerPull& Pull() const { return pull_; }
+    uint32_t Jumps() const { return hand_.jumps; }
+
+private:
+    void Tell(Event e) {
+        if (out_.events < static_cast<int>(std::size(out_.event))) out_.event[out_.events++] = e;
+    }
+    // Out. `now`: without going in first (nothing is there to go into).
+    void Put(Off why, bool now) {
+        if (now) b_.lit = 0;
+        if (!b_.on) return;
+        b_.on = false;
+        b_.why = why;
+        Tell(Event::WentOut);
+    }
+    // Nothing goes on from before: no pull, no stroke, nothing swept.
+    void Break() {
+        pull_.Lock();
+        swing_.Reset();
+        hand_.Reset();
+        haveLine_ = false;
+    }
+
+    Output Done(const Input& in, const Config& c, float dt, bool mine) {
+        const float litBefore = b_.lit;
+        if (in.mode == Mode::Play) {
+            const float t = b_.on ? c.outTime : c.inTime, by = t > 1e-3f ? dt / t : 1.0f;
+            b_.lit = std::clamp(b_.lit + (b_.on ? by : -by), 0.0f, 1.0f);
+        }
+        b_.there = there_;
+
+        // The line, and what it swept.
+        if (in.placed && in.mode == Mode::Play && there_ && vrik::Finite(in.line.root) && vrik::Finite(in.line.along)) {
+            const V3 root = in.line.root, tip = root + in.line.along * (c.tuning.length * b_.lit);
+            const float since = static_cast<float>(in.now - lineAt_);
+            const float most = kMostTravel * since + kTravelSpare;
+            const bool swept = haveLine_ && since <= kLongStep && litBefore > 0 && Len(root - ToV3(b_.root)) <= most &&
+                               Len(tip - ToV3(b_.tip)) <= most + c.tuning.length * std::fabs(b_.lit - litBefore);
+            b_.root = ToP3(root);
+            b_.tip = ToP3(tip);
+            if (swept) {
+                b_.dt = since;
+            } else {
+                b_.rootBefore = b_.root;
+                b_.tipBefore = b_.tip;
+            }
+            haveLine_ = true;
+            lineAt_ = in.now;
+        }
+
+        // The swing: only of a blade that is lit, by an arm that is the player's.
+        const float poseDt = in.tracked && in.mode == Mode::Play ? hand_.Step(in.poseNs, in.hand, in.handTurn, in.recentred, dt, c) : 0.0f;
+        if (!b_.on || !in.tracked || !in.placed || !in.own || !hand_.Settled() || !vrik::Finite(in.line.viewTip)) {
+            // One frame without a line, or a controller that flickers, does not end a stroke.
+            unswung_ += dt;
+            if (!b_.on || !hand_.Settled() || (in.placed && !in.own) || unswung_ > kFlicker) swing_.Reset();
+        } else {
+            // Frames in between had no line: the pose has moved for all of them.
+            const float since = poseDt > 0 ? poseDt + owed_ : 0.0f;
+            owed_ = 0;
+            unswung_ = 0;
+            const float most = kMostTurn * (c.tuning.length + kNearHand) + c.handMost * kArmScale;
+            if (swing_.Step(in.line.viewTip, since, dt, most, c)) Tell(Event::Swung);
+            if (swing_.wild) hand_.Settle();
+        }
+        if (unswung_ > 0) owed_ += poseDt;
+        b_.tipSpeed = swing_.speed;
+        b_.swing = swing_.level;
+        b_.swings = swing_.count;
+
+        out_.blade = b_;
+        out_.withhold = mine && pull_.state != TriggerPull::State::Slash;
+        return out_;
+    }
+
+    Blade b_;
+    Output out_;
+    Mode mode_ = Mode::Away;
+    bool have_ = false, there_ = false, haveSeen_ = false, haveLine_ = false, litByPull_ = false;
+    double last_ = 0, weaponAt_ = -1e9, seenAt_ = 0, lineAt_ = 0;
+    float unswung_ = 0, owed_ = 0;
+    TriggerPull pull_;
+    HandSense hand_;
+    Swing swing_;
+};
+
+}  // namespace rv::blade
