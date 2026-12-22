@@ -36,6 +36,7 @@
 #include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
 #include "nstereo/BoundPlaces.h"
+#include "nstereo/SignalHold.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
 #include "render/ListMirror.h"
@@ -191,9 +192,8 @@ struct Held {
     ID3D12Fence* fence;
     UINT64 value;
 };
-std::mutex g_holdMutex;
-std::vector<Held> g_held;
-int64_t g_heldSince = 0;
+using HoldBusy = nstereo::SignalHold<Held>::Busy;
+nstereo::SignalHold<Held> g_held;  // never calls Direct3D with its lock held (SignalHold.h: run60's hang)
 
 // What the game does with each fence (never freed: the game makes few).
 struct FenceRec {
@@ -226,19 +226,19 @@ nstereo::FenceUse UseOf(const FenceRec* r) {
                               r->lastCpuMs.load(std::memory_order_acquire));
 }
 
-// Issues every held signal, in order. g_holdMutex held. True when one of them is on a fence the CPU watches
-// (released before the replay: the frame is unsafe).
-bool FlushHeldLocked() {
+// Issues every held signal, in order; how many. `early`: before the frame's replay, so one on a fence the CPU
+// watches makes the frame unsafe (said before the signal goes, so the Present cannot miss it).
+size_t FlushHeld(HoldBusy busy, bool early) {
     PFN_Signal call = g_signal.load(std::memory_order_acquire);
-    if (!call) return false;
-    bool watched = false;
-    for (const Held& h : g_held) {
-        call(h.queue, h.fence, h.value);
-        watched |= UseOf(FenceOf(h.fence)).cpuWatched;
-    }
-    g_held.clear();
-    g_heldSince = 0;
-    return watched;
+    if (!call) return 0;
+    return g_held.Release(busy, [&](const std::vector<Held>& out) {
+        if (early) {
+            bool watched = false;
+            for (const Held& h : out) watched |= UseOf(FenceOf(h.fence)).cpuWatched;
+            if (watched) g_frameUnsafe.store(true, std::memory_order_release);
+        }
+        for (const Held& h : out) call(h.queue, h.fence, h.value);
+    });
 }
 
 // ---- Stats (per second) --------------------------------------------------------------------------------------
@@ -1706,14 +1706,10 @@ DWORD WINAPI Worker(void*) {
             RunJob(job, event);
             g_jobsQueued.fetch_sub(1, std::memory_order_acq_rel);
         }
-        {
-            std::lock_guard lock(g_holdMutex);
-            if (!g_held.empty() && Ms(Qpc() - g_heldSince) > kHoldMostMs) {
-                const size_t n = g_held.size();
-                if (FlushHeldLocked()) g_frameUnsafe.store(true, std::memory_order_release);
-                std::lock_guard s(g_statsMutex);
-                g_stats.heldFlushedLate += n;
-            }
+        if (const int64_t since = g_held.Since(); since && Ms(Qpc() - since) > kHoldMostMs) {
+            const size_t n = FlushHeld(HoldBusy::Leave, true);
+            std::lock_guard s(g_statsMutex);
+            g_stats.heldFlushedLate += n;
         }
         const uint64_t now = GetTickCount64();
         if (now - lastFile >= 250) {
@@ -2099,29 +2095,24 @@ bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value) {
         case nstereo::FencePolicy::Hold:
             break;
     }
-    std::lock_guard lock(g_holdMutex);
-    if (g_held.empty()) g_heldSince = Qpc();
-    g_held.push_back({queue, fence, value});
+    g_held.Keep({queue, fence, value}, Qpc());
     r->held.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard s(g_statsMutex);
     ++g_stats.held;
     return true;
 }
 
-void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence) {
+void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence, bool inSubmit) {
     if (!Armed() || !fence || fence == g_fence.Get()) return;
     FenceRec* r = FenceOf(fence);
     r->waits.fetch_add(1, std::memory_order_relaxed);
     r->waitQueue.store(queue, std::memory_order_relaxed);
     if (!r->gpuWaited.load(std::memory_order_relaxed)) r->gpuWaited.store(true, std::memory_order_release);
     r->lastWaitMs.store(GetTickCount64(), std::memory_order_release);
-    std::lock_guard lock(g_holdMutex);
-    // A queue is about to wait on this fence: what is held on it goes now (never a wait on a held signal).
-    bool any = false;
-    for (const Held& h : g_held) any |= h.fence == fence;
-    if (any) {
-        const size_t n = g_held.size();
-        if (FlushHeldLocked()) g_frameUnsafe.store(true, std::memory_order_release);
+    // A queue is about to wait on this fence: what is held on it goes now (never a wait on a held signal, and one the
+    // worker is issuing goes first). From inside a submit, Direct3D holds its queue's lock: a few ms at most.
+    if (g_held.Has([&](const Held& h) { return h.fence == fence; })) {
+        const size_t n = FlushHeld(inSubmit ? HoldBusy::WaitBriefly : HoldBusy::Wait, true);
         std::lock_guard s(g_statsMutex);
         g_stats.heldFlushedByWait += n;
     }
@@ -2330,8 +2321,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     bool queued = false;
     auto finish = [&] {
         if (!queued) listmirror::Drop(lists.data(), lists.size());
-        std::lock_guard lock(g_holdMutex);
-        FlushHeldLocked();  // the game's held signals go after the replay
+        FlushHeld(HoldBusy::Wait, false);  // the game's held signals go after the replay
     };
     ReplaySkip skip = ReplaySkip::None;
     if (!replay) skip = ReplaySkip::Off;

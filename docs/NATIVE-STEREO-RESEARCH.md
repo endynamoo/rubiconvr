@@ -1283,3 +1283,19 @@ the copy, and let the mirrors bind the copies. No write into the game's memory, 
   2 ms of the scan.
 - *The verdict:* worth building only if case 3 above shows up. Otherwise it is a large, risky change (a wrong twin
   descriptor is a GPU fault) for about half a millisecond.
+
+### 8v. Run60: the hang (2026-12-22)
+
+The game stopped presenting at 11:26:45, still running. The stacks of the hung process:
+
+- our worker, in `FlushHeldLocked`: held `g_holdMutex` (it was releasing the game's late signals) and waited in Direct3D
+  for the queue's own lock;
+- the game's render thread, in `ExecuteCommandLists`: Direct3D held the queue's lock and called `Wait` for the swap
+  chain, our `HkWait` -> `OnWait` waited for `g_holdMutex`.
+
+A deadlock, in the code since the signals are held; it needs a late release (over 100 ms) to meet a submit, and the last
+12 s ran at 40-70 fps with 45 late releases a second. The HUD split had no part in it.
+
+Now `src/nstereo/SignalHold.h` keeps the signals: one thread issues at a time and never with the lock held. A game wait on
+a signal that is on its way out waits for it; one from inside a submit waits 5 ms at most. `signal_hold_selftest` runs the
+three threads against a fake queue's lock.

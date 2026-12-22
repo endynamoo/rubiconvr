@@ -895,6 +895,8 @@ HRESULT STDMETHODCALLTYPE HkPlaced2(ID3D12Device10* self, ID3D12Heap* heap, UINT
 
 // ---- Queue detours ------------------------------------------------------------------------------------------
 
+thread_local int t_inSubmit = 0;  // this thread is inside the runtime's ExecuteCommandLists
+
 void STDMETHODCALLTYPE HkEcl(ID3D12CommandQueue* self, UINT n, ID3D12CommandList* const* lists) {
     const auto call = Orig(g_hEcl);
     camwrite::OnExecuteCommandLists(self);  // M2 P2's frame timing (off: returns at once)
@@ -933,7 +935,9 @@ void STDMETHODCALLTYPE HkEcl(ID3D12CommandQueue* self, UINT n, ID3D12CommandList
             AddEvent(std::move(e));
         }
     }
+    ++t_inSubmit;  // Direct3D may wait for the swap chain in here: HkWait, with the queue's lock held
     call(self, n, lists);
+    --t_inSubmit;
 }
 
 void FenceEvent(Event::Kind kind, ID3D12CommandQueue* self, ID3D12Fence* fence, UINT64 value) {
@@ -963,7 +967,7 @@ HRESULT STDMETHODCALLTYPE HkSignal(ID3D12CommandQueue* self, ID3D12Fence* fence,
 HRESULT STDMETHODCALLTYPE HkWait(ID3D12CommandQueue* self, ID3D12Fence* fence, UINT64 value) {
     const auto call = Orig(g_hWait);
     FenceEvent(Event::kWait, self, fence, value);
-    nsreplay::OnWait(self, fence);
+    nsreplay::OnWait(self, fence, t_inSubmit > 0);
     return call(self, fence, value);
 }
 

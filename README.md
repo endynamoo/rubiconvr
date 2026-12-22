@@ -56,6 +56,7 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right
