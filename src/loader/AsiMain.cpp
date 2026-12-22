@@ -16,6 +16,7 @@
 #include "body/HeadHide.h"
 #include "body/PlaceProbes.h"
 #include "body/Vrik.h"
+#include "blade/BladeDraw.h"
 #include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -152,8 +153,18 @@ DWORD WINAPI MainThread(LPVOID) {
     // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
     rv::reload::view::Start(&rv::weaponammo::Latest);
     // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
-    // rubiconvr_blade.txt is next to the game's exe (re-read live). It runs right after the arms above.
-    rv::blade::Start();
+    // rubiconvr_blade.txt is next to the game's exe (re-read live). It runs right after the arms above, spends the AC's
+    // energy, and hands each blade to the hits and the picture.
+    {
+        rv::blade::Parts parts;
+        parts.energy = &rv::blade::TakeEnergy;
+        parts.cost = &rv::blade::SetEnergyCost;
+        parts.hits = [](const rv::blade::Blade& b) { return rv::blade::hits::Give(b.arm, b); };
+        rv::blade::Use(parts);
+        rv::blade::Start();
+        // In both eyes (blade/BladeDraw.h); the word `test` in the same file draws one without a melee weapon.
+        rv::blade::draw::Start(&rv::blade::Latest);
+    }
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.

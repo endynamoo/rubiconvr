@@ -41,6 +41,7 @@
 #include "body/VrikPlan.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
+#include "blade/BladeDraw.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
@@ -567,6 +568,10 @@ void SolveFrame(uint64_t frame) {
     if (g_cfg.test) return;
     PublishRays(frame, g_answer.tickMs);
     TellBlade(frame, now, true);
+    // The blade's picture: this frame's Blade, just made, on this frame's AC.
+    const int blocks[blade::kArms][3] = {{g_rig.arm[0].upper, g_rig.arm[0].fore, g_rig.arm[0].wrist},
+                                         {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
+    blade::draw::AfterSolve(g_answer, blocks);
 }
 
 inline constexpr uint64_t kAnswerMs = 500;  // an answer older than this is nobody's: no camera write came since

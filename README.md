@@ -105,6 +105,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **An energy blade in your hand, the hand's part (untested in the headset):** with `rubiconvr_blade.txt` a melee
   weapon's trigger becomes a switch: pull it to light the blade, pull again to put it out, hold it for the game's own
   slash. The blade follows your hand and knows how hard you swing it, whatever the AC does under you
+- 🧪 **Energy blade, the picture (untested in the headset):** a white-hot beam with a coloured glow out of the AC's
+  weapon, a trail when you swing it and a flash when it comes on, in both eyes, each with the blade of its own frame.
+  `colour`, `core`, `glow`, `width`, `trail` and more in `rubiconvr_blade.txt`; `test` shows one without a weapon
   ([docs/BLADE.md](docs/BLADE.md)) (#?).
 - 🧪 **Manual reloads: the hands (untested in the headset):** a thumb on the thumbrest at either hip takes a magazine, even
   while that hand holds and fires a gun; near the other arm's weapon a magnet turns it onto the magazine well's line, draws
