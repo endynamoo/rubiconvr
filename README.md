@@ -104,6 +104,18 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- ✅ **Reload by hand:** an empty gun throws out its magazine. Rest your thumb on the thumbrest at either hip to take a
+  new one, bring it to the gun, and a magnet seats it. For now it runs beside the game's own reload, which
+  still fills the gun by itself. Being built: a quick reload with the gun brought to your hip, and a few extra rounds
+  when you slam the magazine in yourself. (#40)
+- ✅ **The AC's own sword follows your hand:** the green blade comes out along your real forearm. Still open: the game's
+  attack animation plays on the arm at the same time. Being built: the trigger only brings the sword out, and your own
+  two swings are the attack. (#40)
+- 🧪 **Holsters at your hips:** bring an open hand to a hip, feel a tick, squeeze, and the weapon is stowed; the same again
+  draws it. It answers in the headset, but the stowed weapon still shows in your hand, and taking a magazine could stow
+  the sword by accident, so it is switched off until both are fixed. (#40)
+- 🧪 **Longer arms that stretch a little:** the AC's arms are 10 % longer and give a little more when you reach out. The
+  first version changed length from frame to frame; it now measures a steady length. (#40)
 - ✅ **Shoulder weapons fire with the grips and hit where you look:** the reticle moves with your head and the mech
   follows later, so a shoulder shot used to leave well beside it. Now it leaves along your view, even 37° off the
   mech's own aim. With a target locked the game's own lock aims them. Clip of both cannons against the training AC. (#39)
