@@ -1041,7 +1041,8 @@ DWORD WINAPI AnchorThread(void*) {
                 s.why = "the AC's skeleton has no bone of that name";
             } else {
                 AnchorRead a;
-                const ReadFail r = ReadAnchor(bridge::Mem(), g_layout, i, &a);
+                // The rest pose: steady. The animated head rises and falls ~0.3 m with the walk (run48).
+                const ReadFail r = ReadAnchor(bridge::Mem(), g_layout, i, &a, false);
                 if (r == ReadFail::None) {
                     s.valid = 1;
                     s.anchor.bone = a.bone;

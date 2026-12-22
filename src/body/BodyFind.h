@@ -599,8 +599,6 @@ inline ReadFail ReadPlace(Memory& m, const Layout& L, Placement* out) {
     return ReadFail::None;
 }
 
-inline constexpr bool kAnchorFromMovingPose = false;
-
 struct AnchorRead {
     V3 bone;             // the anchor bone in the world
     V3 acPos;            // the AC's placement
@@ -610,7 +608,8 @@ struct AnchorRead {
 };
 
 // Bone `bone` in the world now: the moving pose's, else the rest pose's, through the placement.
-inline ReadFail ReadAnchor(Memory& m, const Layout& L, int bone, AnchorRead* out) {
+// `movingPose` false: always the rest pose (the camera: steady, no walk bob).
+inline ReadFail ReadAnchor(Memory& m, const Layout& L, int bone, AnchorRead* out, bool movingPose = true) {
     const int n = L.skeleton.Count();
     if (!L.ok || bone < 0 || bone >= n) return ReadFail::NoLayout;
     if (!m.HasVtable(L.player, L.playerVt)) return ReadFail::Player;
@@ -621,9 +620,7 @@ inline ReadFail ReadAnchor(Memory& m, const Layout& L, int bone, AnchorRead* out
     out->hasRot = place.hasRot;
     out->bodyFwd = place.hasRot ? ApplyDir(place.rot, V3{0, 0, 1}) : V3{0, 0, 1};
     out->fromPose = false;
-    // The rest pose by default (run48, 2026-12-22): the moving pose's bones all sat straight above the AC's
-    // origin and their height rose and fell 0.3 m with the walk cycle: the owner's camera "ping pong".
-    if (L.hasPose && kAnchorFromMovingPose) {
+    if (L.hasPose && movingPose) {
         uint64_t owner = 0, arr[2] = {};
         if (!FollowPath(m, L.player, L.poseOwner, &owner)) return ReadFail::PoseOwner;
         if (!m.ReadBytes(static_cast<uintptr_t>(owner + L.arrayOff), arr, sizeof(arr)) || !PlausiblePointer(arr[0]))
