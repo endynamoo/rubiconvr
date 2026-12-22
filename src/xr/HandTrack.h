@@ -28,6 +28,7 @@ inline constexpr const wchar_t* kHandsFile = L"rubiconvr_hands.txt";
 struct HandTrackConfig {
     LeadKind lead = LeadKind::Auto;  // the moment the hands are taken for (xr/HandLead.h)
     float leadMs = 0;                // `lead <ms>`
+    float lateMs = -1;               // `late <ms>`; -1: auto, a frame while the arms are written `at pose`
     bool brake = true;               // a braking hand gets less of it
     bool hold = false;
     bool trace = false;   // both hands, every headset frame, into rubiconvr_hand_trace.csv
@@ -35,7 +36,7 @@ struct HandTrackConfig {
     float back = 0.15f;   // s
 };
 
-// `lead auto|<ms>|off`, `brake on|off`, `hold on|off`, `trace`, `grace <s>`, `back <s>`, a word a line, # begins a remark.
+// `lead auto|<ms>|off`, `late auto|<ms>|off`, `brake on|off`, `hold on|off`, `trace`, `grace <s>`, `back <s>`, a word a line, # begins a remark.
 inline HandTrackConfig ParseHandTrack(std::string_view text, std::string* errors = nullptr) {
     HandTrackConfig c;
     size_t at = 0;
@@ -62,6 +63,8 @@ inline HandTrackConfig ParseHandTrack(std::string_view text, std::string* errors
         if (k == "lead" && a == "auto") c.lead = LeadKind::Auto;
         else if (k == "lead" && a == "off") c.lead = LeadKind::Off;
         else if (k == "lead" && any && v <= kLeadMostMs) c.lead = LeadKind::Fixed, c.leadMs = v;
+        else if (k == "late" && (a == "auto" || a == "off")) c.lateMs = a == "off" ? 0.0f : -1.0f;
+        else if (k == "late" && any && v <= 30) c.lateMs = v;
         else if (k == "brake" && (n == 1 || a == "on" || a == "off")) c.brake = a != "off";
         else if (k == "hold" && (n == 1 || a == "on" || a == "off")) c.hold = a != "off";
         else if (k == "trace" && (n == 1 || a == "on" || a == "off")) c.trace = a != "off";

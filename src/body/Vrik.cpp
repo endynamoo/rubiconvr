@@ -472,6 +472,9 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     g_aimFrame.place = false;
     const uint64_t now = GetTickCount64();
     stereo::HandsSnapshot hands;
+    // An answer written `at pose` is drawn a frame late, as far as run70's picture shows (docs/HAND-LEAD.md); the palettes'
+    // writer puts each on its own frame.
+    xrinput::ArmsDrawnLate(g_cfg.at == Hook::Pose && !g_held.load(std::memory_order_relaxed) ? 1 : 0);
     g_aimFrame.haveHands = xrinput::NewestHands(&hands) && now - hands.tickMs < 250;
     if (g_aimFrame.haveHands && hands.led && in.haveHead) HandsBesideCamera(seen ? eye.displayTime : head.displayTime, in.head, &hands);
     if (g_aimFrame.haveHands) {
@@ -738,11 +741,11 @@ void TraceArms(uint64_t frame) {
         t.raw = hands.raw[side];
         t.used = hands.grip[side].p;
         t.aim = hands.aim[side].q;
-        t.goal = a.goal.grip;
+        t.goal = a.palm;  // (the point on the player's hand, here and below: with `hand palm` not the bone)
         const ArmBones& bones = g_rig.arm[side];
         if (a.posed && g_posed.size() == static_cast<size_t>(g_rig.n)) {
             t.shoulder = g_posed[bones.upper].t;
-            t.hand = g_posed[bones.hand].t;
+            t.hand = g_posed[bones.hand].t + Rot(g_posed[bones.hand].q, a.palmInHand);
         }
         t.muzzle = a.muzzle;
         t.barrel = a.barrel;
@@ -763,8 +766,9 @@ void TraceLook(Hook hook) {
     for (int side = 0; side < 2; ++side) {
         const int bone = g_rig.arm[side].hand;
         if (static_cast<size_t>(bone + 1) * kQs > now.size()) return;
-        hand[side] = body::LoadQs(now.data() + bone * kQs).t;
-        ours[side] = g_answer.bones > bone && (g_answer.moved[bone] & kMovedModel) && Len(hand[side] - g_answer.solved[bone].t) < 0.001f;
+        const Qs found = body::LoadQs(now.data() + bone * kQs);
+        hand[side] = found.t + Rot(found.q, g_stats.body.arm[side].palmInHand);
+        ours[side] = g_answer.bones > bone && (g_answer.moved[bone] & kMovedModel) && Len(found.t - g_answer.solved[bone].t) < 0.001f;
     }
     armtrace::Looked(hook == Hook::Render, Qpc(), ours, hand);
 }
@@ -1079,6 +1083,11 @@ void ProbeLayout(std::vector<std::string>* lines) {
                          "the AC's %s and yaw_offset stays 0",
                          l.x, l.y, l.z, r.x, r.y, r.z, g_rig.front.x, g_rig.front.y, g_rig.front.z, g_rig.frontYaw / kRad,
                          g_rig.front.z < 0 ? "back" : "front"));
+    for (int side = 0; side < 2; ++side) {
+        const V3 p = g_rig.palm[side];
+        lines->push_back(Fmt("vrik: probe: %s: the gun's grip in the hand bone's frame (`hand palm`), from the rest pose: (%.3f,%.3f,%.3f); it should be "
+                             "%s_Weapon_00's l.t in the lines below", side == 0 ? "L" : "R", p.x, p.y, p.z, side == 0 ? "L" : "R"));
+    }
     lines->push_back(Fmt("vrik: probe: the chest turns at %s#%d with %d bones (the legs are not among them); the shoulders ride %s#%d",
                          BoneName(g_rig.spine).c_str(), g_rig.spine, static_cast<int>(g_rig.torsoTree.size()),
                          BoneName(g_rig.chest).c_str(), g_rig.chest));
@@ -1210,12 +1219,13 @@ void Second() {
                     s += Fmt(" %s %s, fade %.2f%s%s |", name, a.hand ? "hand tracked" : "NO hand pose", a.fade,
                              a.solved.why[0] ? ", not solved: " : "", a.solved.why);
                 } else {
-                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) miss %.2f m, arm x%.2f, elbow %.0f deg%s%s%s, scale %.2f, fade %.2f%s |", name, a.goal.grip.x,
-                             a.goal.grip.y, a.goal.grip.z, a.miss, a.longer, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
+                    s += Fmt(" %s goal (%.2f,%.2f,%.2f) miss %.2f m, shoulder gives %+.2f m, arm x%.2f, elbow %.0f deg%s%s%s, scale %.2f, fade %.2f%s |", name, a.goal.grip.x,
+                             a.goal.grip.y, a.goal.grip.z, a.miss, a.give, a.longer, a.solved.elbowDeg, a.solved.clamped ? ", out of range" : "",
                              a.solved.coned ? ", shoulder cone" : "", a.hand ? "" : ", NO hand pose now", a.scale, a.fade,
                              a.solved.ok ? "" : ", kept from the last solve");
                 }
             }
+            s += Fmt(" the chest leans %.1f deg after them |", st.body.leanDeg);
             s += Fmt(" yaw: view %.1f, the body's +Z (its back) %.1f deg%s, the view in the model %+.1f deg%s%s", st.viewYawDeg,
                      st.bodyYawDeg, st.haveYaw ? "" : " (NOT both read)", st.usedYawDeg, st.body.why[0] ? " | " : "", st.body.why);
             lines.push_back(s);

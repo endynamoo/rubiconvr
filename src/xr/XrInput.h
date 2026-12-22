@@ -41,6 +41,8 @@ bool NewestHands(stereo::HandsSnapshot* out);
 // The hands of the same headset frame as the head snapshot with this displayTime, from any thread (lock-free). False (and
 // `out` left alone) when they are not among the last few.
 bool HandsOfHead(int64_t headTime, stereo::HandsSnapshot* out);
+// From the solve: the arms made from these hands are drawn this many frames after their camera's picture (`late auto`).
+void ArmsDrawnLate(int frames);
 
 // --- Reloads by hand (reload/Reload.h) ---
 // The thumbrests, triggers and left stick as last synced, from any thread (lock-free). False before the first sync.

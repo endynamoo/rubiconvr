@@ -84,8 +84,13 @@ int main() {
         Check(lead > 28'000'000 && lead < 31'000'000, "auto: that many frames in ns");
         Check(LeadNs(LeadKind::Off, 0, a, 2, kPeriod) == 2 * kPeriod, "off: the head pose's whole frames");
         Check(LeadNs(LeadKind::Fixed, 40, a, 2, kPeriod) == 40'000'000, "a number: that many ms");
+        const int64_t later = LeadNs(LeadKind::Auto, 0, a, 3, kPeriod, kPeriod);
+        Check(later == lead + kPeriod, "an arm drawn a frame after its camera: a frame more");
+        Check(LeadNs(LeadKind::Off, 0, a, 2, kPeriod, kPeriod) == 2 * kPeriod && LeadNs(LeadKind::Fixed, 40, a, 2, kPeriod, kPeriod) == 40'000'000,
+              "... but not with `lead off` or a number: those are exact");
         for (int i = 0; i < 400; ++i) a.Note(8);
         Check(LeadNs(LeadKind::Auto, 0, a, 3, kPeriod) == 60'000'000, "never more than 60 ms");
+        Check(LeadNs(LeadKind::Auto, 0, a, 3, kPeriod, kPeriod) == 60'000'000, "... with the late arm in it");
         ShownAge slow;
         for (int i = 0; i < 100; ++i) slow.Note(4);
         Check(LeadNs(LeadKind::Auto, 0, slow, 0, kPeriod) == 4 * kPeriod, "the head's pose not ahead (the pacing lost its lock): the hands still are");
@@ -132,11 +137,13 @@ int main() {
         HandsSnapshot s;
         s.grip[1].p = {0.3f, 1.2f, -0.5f};
         s.aim[1].p = {0.3f, 1.22f, -0.55f};
+        s.raw[1] = s.grip[1].p;
         s.head.p = {0.02f, 1.6f, 0};
         Check(BesideHead(&s, {0, 1.6f, 0}) == 0.0f && s.grip[1].p.x == 0.3f, "no head of their moment: left alone");
         s.headValid = 1;
         const Vec3 off = Sub(s.grip[1].p, s.head.p);
         const float moved = BesideHead(&s, {0, 1.6f, 0});
+        Check(Cm(s.raw[1], s.grip[1].p) < 1e-4f, "... the runtime's own place too (the arm trace compares them)");
         Check(std::fabs(moved - 0.02f) < 1e-5f && Cm(Sub(s.grip[1].p, {0, 1.6f, 0}), off) < 1e-3f && Cm(Sub(s.aim[1].p, s.grip[1].p), {0, 0.02f, -0.05f}) < 1e-3f,
               "the hand keeps its place from the head: walking does not make it swim");
     }
