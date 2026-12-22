@@ -6,6 +6,7 @@
 // The thread and the output are the mod's one player, sound/Player.h, shared with the holsters and the blade.
 #include <cstddef>
 
+#include "reload/ReloadFeel.h"
 #include "reload/ReloadTypes.h"
 
 namespace rv::reloadsound {
@@ -14,8 +15,9 @@ namespace rv::reloadsound {
 void Start();
 
 // Any thread, the camera's write included: never a wait, no lock, no allocation. `side`: the arm it is heard at
-// (reload/ReloadFeel.h HeardAt; a dry fire's own arm). `weapon`: how heavy it sounds (WeightOf).
-void Play(reload::Event event, reload::Arm side, const reload::Ammo& weapon);
+// and `weight` as reload/ReloadFeel.h SensedOf has them.
+void Play(reload::Event event, reload::Arm side, reload::Weight weight);
+inline void Play(reload::Event event, reload::Arm side, const reload::Ammo& weapon) { Play(event, side, reload::WeightOf(weapon)); }
 
 // For the self-test's --open-output: the output opened, one buffer of silence written and closed, never started.
 // What happened into `text`; false when it could not be opened.

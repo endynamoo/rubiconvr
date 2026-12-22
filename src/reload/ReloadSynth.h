@@ -10,7 +10,15 @@
 //   MagnetOff    the hum falling away
 //   Seated       the thump at once, two hard clicks, the bolt slamming home
 //   Dropped      let go; then the ground, and two bounces
-//   DryFire      one dry clack
+//   DryFire      the hammer on nothing, and its way back
+// The weapon's own parts (docs/RELOAD-PARTS.md). Only what ENDS a reload has the bolt and the ring:
+//   PartUp       a catch, gas let out, the cover thrown against its stop
+//   PartTouched  a tick
+//   PartShut     the cover home, a heavy latch, the bolt slamming, a short ring
+//   PerfectEnd   ... after a slam: harder, closer, and the ring climbs an octave
+//   Halfway      a seating's thump and clicks without its bolt
+//   HalfwaySlam  a slam's blow without its bolt and ring
+//   StillOpen    a dry clack, and the open cover knocking twice, hollow
 //
 // The parts (Canvas, the struck steel, the weights, the room) are sound/Synth.h, shared with the holsters and the blade.
 //
@@ -41,12 +49,20 @@ inline const char* Name(Event e) {
         case Event::Dropped: return "dropped";
         case Event::DryFire: return "dry_fire";
         case Event::Perfect: return "perfect";
+        case Event::PartUp: return "part_up";
+        case Event::PartTouched: return "part_touched";
+        case Event::PartShut: return "part_shut";
+        case Event::Halfway: return "halfway";
+        case Event::HalfwaySlam: return "halfway_slam";
+        case Event::PerfectEnd: return "perfect_end";
+        case Event::StillOpen: return "still_open";
         default: return "none";
     }
 }
 inline const char* Name(Weight w) { return w == Weight::Light ? "light" : w == Weight::Heavy ? "heavy" : "medium"; }
 
-// The loudest sample: seating is the reward, so it is the loudest but for the perfect one.
+// The loudest sample: what ends a reload is the reward, so it is the loudest: Seated, or PartShut with a part to shut, and
+// the perfect ones over both.
 inline float PeakOf(Event e) {
     switch (e) {
         case Event::Grabbed: return 0.60f;
@@ -56,8 +72,15 @@ inline float PeakOf(Event e) {
         case Event::MagnetOff: return 0.36f;
         case Event::Seated: return 0.85f;
         case Event::Dropped: return 0.62f;
-        case Event::DryFire: return 0.48f;
+        case Event::DryFire: return 0.74f;
         case Event::Perfect: return 0.90f;
+        case Event::PartUp: return 0.62f;
+        case Event::PartTouched: return 0.30f;
+        case Event::PartShut: return 0.88f;
+        case Event::Halfway: return 0.55f;
+        case Event::HalfwaySlam: return 0.78f;
+        case Event::PerfectEnd: return 0.90f;
+        case Event::StillOpen: return 0.64f;
         default: return 0.0f;
     }
 }
@@ -74,7 +97,29 @@ inline float SecondsOf(Event e) {
         case Event::Dropped: return 1.10f;
         case Event::DryFire: return 0.26f;
         case Event::Perfect: return 1.19f;
+        case Event::PartUp: return 0.56f;
+        case Event::PartTouched: return 0.18f;
+        case Event::PartShut: return 1.08f;
+        case Event::Halfway: return 0.50f;
+        case Event::HalfwaySlam: return 0.66f;
+        case Event::PerfectEnd: return 1.19f;
+        case Event::StillOpen: return 0.40f;
         default: return 0.0f;
+    }
+}
+
+// Which noise an event is made of: its own number for good, so that a new event does not change the sound of an old one.
+inline uint32_t SeedOf(Event e) {
+    switch (e) {
+        case Event::Perfect: return 9;
+        case Event::PartUp: return 10;
+        case Event::PartTouched: return 11;
+        case Event::PartShut: return 12;
+        case Event::Halfway: return 13;
+        case Event::HalfwaySlam: return 14;
+        case Event::PerfectEnd: return 15;
+        case Event::StillOpen: return 16;
+        default: return static_cast<uint32_t>(e);  // 1 to 8
     }
 }
 
@@ -86,7 +131,7 @@ inline constexpr double kLockAt = 0.34;
 inline std::vector<float> Render(Event e, Weight w, int take) {
     const double pitch = w == Weight::Light ? 1.20 : w == Weight::Heavy ? 0.78 : 1.0;
     const double deep = w == Weight::Light ? 0.70 : w == Weight::Heavy ? 1.35 : 1.0;  // the low end's share
-    const uint32_t seed = 1u + static_cast<uint32_t>(e) * 64u + static_cast<uint32_t>(w) * 16u + static_cast<uint32_t>(take);
+    const uint32_t seed = 1u + SeedOf(e) * 64u + static_cast<uint32_t>(w) * 16u + static_cast<uint32_t>(take);
     Canvas c(SecondsOf(e), pitch, Stretch(w), seed);
     double wet = 0.5, room = 0.45;
     switch (e) {
@@ -179,9 +224,78 @@ inline std::vector<float> Render(Event e, Weight w, int take) {
         case Event::DryFire:
             c.Strike(0.0, kBlock, 560, 0.030, 6500, 0.85);
             c.Thump(0.0, 170, 95, 0.020, 0.50 * deep);
-            c.Strike(0.001, kLatch, 2350, 0.025, 9000, 0.22);
-            c.Strike(0.017, kLatch, 1400, 0.025, 6000, 0.20);
+            c.Strike(0.001, kLatch, 2350, 0.025, 9000, 0.34);
+            c.Strike(0.062, kBlock, 760, 0.022, 7000, 0.38);
+            c.Strike(0.063, kLatch, 1900, 0.022, 8000, 0.22);
             wet = 0.15, room = 0.2;
+            break;
+        case Event::PartUp:
+            c.Strike(0.0, kLatch, 1150, 0.028, 7000, 0.36);
+            c.Vent(0.004, 0.42, 3300 * pitch, 0.62);
+            c.Slide(0.010, 0.104, 620, 1500, 0.22);
+            c.Strike(0.110, kBlock, 320, 0.070, 5000, 0.90);
+            c.Thump(0.110, 128, 64, 0.050, 0.60 * deep);
+            c.Strike(0.113, kCasing, 520, 0.055, 3500, 0.26);
+            c.Strike(0.168, kCasing, 490, 0.035, 2500, 0.13);
+            wet = 0.35, room = 0.35;
+            break;
+        case Event::PartTouched:
+            c.Strike(0.0, kLatch, 1750, 0.011, 5000, 0.30);
+            c.Strike(0.001, kBlock, 520, 0.010, 2200, 0.24);
+            wet = 0.10, room = 0.2;
+            break;
+        case Event::PartShut:
+            // Two blows, the first short, so that the second stands alone: the cover, and the bolt behind it.
+            c.Thump(0.002, 165, 70, 0.030, 0.85 * deep);
+            c.Strike(0.002, kBlock, 235, 0.034, 5000, 0.95);
+            c.Strike(0.004, kCasing, 430, 0.030, 4200, 0.40);
+            c.Strike(0.046, kLatch, 1060, 0.040, 9000, 0.50);
+            c.Slide(0.056, 0.098, 900, 2100, 0.40);
+            c.Strike(0.100, kBlock, 330, 0.120, 9000, 1.55);
+            c.Thump(0.100, 190, 58, 0.105, 1.50 * deep);
+            c.Strike(0.102, kLatch, 1950, 0.050, 11000, 0.40);
+            c.Strike(0.108, kLatch, 740, 0.20, 2600, 0.56);
+            c.Vent(0.17, 0.52, 2500 * pitch, 0.13);
+            wet = 0.55, room = 0.55;
+            break;
+        case Event::Halfway:
+            c.Thump(0.002, 130, 54, 0.10, 0.95 * deep);
+            c.Strike(0.002, kBlock, 150, 0.11, 2200, 0.95);
+            c.Strike(0.004, kCasing, 262, 0.07, 3000, 0.60);
+            c.Strike(0.086, kLatch, 1180, 0.045, 9000, 0.50);
+            c.Strike(0.100, kLatch, 1720, 0.040, 9000, 0.32);
+            wet = 0.40, room = 0.40;
+            break;
+        case Event::HalfwaySlam:
+            c.Thump(0.002, 185, 62, 0.13, 1.15 * deep);
+            c.Strike(0.002, kBlock, 150, 0.14, 4200, 1.45);
+            c.Strike(0.006, kCasing, 275, 0.10, 5200, 0.95);
+            c.Strike(0.010, kLatch, 1450, 0.040, 11000, 0.55);
+            c.Strike(0.118, kLatch, 1180, 0.045, 9000, 0.50);
+            wet = 0.42, room = 0.42;
+            break;
+        case Event::PerfectEnd:
+            // PartShut's two blows, deeper and nearer each other, then the slam's own ring (660 and 990) and, over it, the
+            // octave: what Perfect leaves open, this one closes.
+            c.Thump(0.002, 180, 60, 0.032, 1.10 * deep);
+            c.Strike(0.002, kBlock, 200, 0.036, 6000, 1.10);
+            c.Strike(0.004, kCasing, 380, 0.034, 5200, 0.50);
+            c.Strike(0.036, kLatch, 1060, 0.040, 10000, 0.55);
+            c.Strike(0.084, kBlock, 300, 0.150, 11000, 1.75);
+            c.Thump(0.084, 200, 50, 0.200, 1.95 * deep);
+            c.Strike(0.086, kLatch, 2150, 0.060, 12000, 0.50);
+            c.Strike(0.150, kLatch, 660, 0.44, 2600, 0.98);
+            c.Strike(0.200, kLatch, 990, 0.42, 3000, 0.86);
+            c.Strike(0.262, kLatch, 1320, 0.46, 3600, 0.92);
+            c.Vent(0.24, 0.74, 3000 * pitch, 0.16);
+            wet = 0.62, room = 0.72;
+            break;
+        case Event::StillOpen:
+            c.Strike(0.0, kBlock, 500, 0.028, 5500, 0.75);
+            c.Thump(0.0, 160, 92, 0.020, 0.42 * deep);
+            c.Strike(0.070, kCasing, 640, 0.050, 4200, 0.62);
+            c.Strike(0.150, kCasing, 820, 0.055, 4600, 0.74);
+            wet = 0.25, room = 0.28;
             break;
         default: return {};
     }
