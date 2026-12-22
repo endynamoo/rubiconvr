@@ -56,7 +56,7 @@ inline constexpr float kStrokeMost = 1.2f;  // s: the last swing cuts to its end
 
 struct Config {
     bool on = false;
-    int swings = 2;           // for one payment
+    int swings = 1;           // for one payment (the owner, after run66: "count should just be one for now"; it was 2)
     float wait = 3.0f;        // s after a swing for the next one
     bool payAtHit = false;    // `pay hit`: a swing through the air is free
     float price = 279.0f;     // energy units, once: what the game's attack took each time [live, run65: 278.9]

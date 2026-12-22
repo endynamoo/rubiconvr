@@ -252,7 +252,9 @@ public:
         V3 at;                 // there, in the world
     };
     struct Out {
-        uint32_t number = 0;    // of the newest stroke, from 1
+        uint32_t number = 0;    // of the newest swing, from 1
+        uint32_t stroke = 0;    // ... and of its strokes: the blade may go another way within one swing (BladeConfig.h `swing_rest`)
+        float first = 0;        // m/s: the fastest of that swing's strokes before this one; 0: this is its first
         bool cutting = false;   // it goes on
         bool touched = false;   // it met something in this frame
         bool ended = false;     // it ended with this frame
@@ -277,10 +279,12 @@ public:
         const bool jump = before_ > 0 && !(Len(tip - tip_[before_ - 1]) <= kFastest * std::max(b.dt, 0.0f) + 0.5f);
         const bool late = seen_ && (b.dt > 0.12f || b.tickMs > tick_ + 150 || b.arm != arm_ || jump);
         const bool counted = seen_ && blade && !late && b.swings != swings_;
+        const bool goesOn = seen_ && blade && !late && !counted && !cutting_ && number_ && b.swing > 0 && !swinging_;
         seen_ = true;
         tick_ = b.tickMs;
         arm_ = b.arm;
         swings_ = b.swings;
+        swinging_ = b.swing > 0;
         if (!blade || late) before_ = 0;
         if (cutting_ && counted) {
             o.before = true;
@@ -291,12 +295,14 @@ public:
             cutting_ = false;
             o.ended = true;
         }
-        if (counted) {
+        if (counted || goesOn) {
             cutting_ = true;
             contact_ = false;
+            first_ = counted ? 0.0f : std::max(first_, peak_);
             time_ = peak_ = 0;
             kept_ = {};
-            ++number_;
+            number_ += counted ? 1 : 0;
+            ++strokes_;
             stroke_.Begin();
             for (int i = 0; i < before_; ++i) stroke_.Add(root_[i], tip_[i]);
         }
@@ -313,6 +319,8 @@ public:
         }
         if (blade) Keep(root, tip);
         o.number = number_;
+        o.stroke = strokes_;
+        o.first = first_;
         o.cutting = cutting_;
         o.past = stroke_.Past();
         o.peak = peak_;
@@ -339,10 +347,10 @@ private:
     V3 root_[kBefore], tip_[kBefore];  // the last frames, each in the seat's space of its own time
     int before_ = 0;
     Cut kept_;
-    bool seen_ = false, cutting_ = false, contact_ = false;
+    bool seen_ = false, cutting_ = false, contact_ = false, swinging_ = false;
     V3 at_;
-    float time_ = 0, peak_ = 0;
-    uint32_t number_ = 0, swings_ = 0;
+    float time_ = 0, peak_ = 0, first_ = 0;
+    uint32_t number_ = 0, strokes_ = 0, swings_ = 0;
     uint64_t tick_ = 0;
     uint8_t arm_ = 0;
 };

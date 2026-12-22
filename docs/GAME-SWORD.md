@@ -78,7 +78,7 @@ and write again, four times at most. Which code of the game sets the heat was no
 
 | Word | Default | |
 |---|---|---|
-| `swings <1..20>` | 2 | for one payment |
+| `swings <1..20>` | 1 | for one payment (2 until run66) |
 | `wait <seconds>` | 3 | for the next swing, then it is used up |
 | `pay swing\|hit` | swing | what counts and is paid |
 | `price <energy>` | 279 | once |

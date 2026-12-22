@@ -136,7 +136,7 @@ struct Pilot {
     Blade b;
     ArmWeapon weapon[kArms];
 
-    explicit Pilot(const std::string& words = "") { c = ParseConfig(Text(words)).config; }
+    explicit Pilot(const std::string& words = "") { c = ParseConfig(Text("swings 2\n" + words)).config; }  // two, unless the words say
 
     void Step(float dt) {
         now += dt;
@@ -259,8 +259,8 @@ void File() {
     const Config& c = p.config;
     Check(p.errors.empty() && p.others.empty(), "the preset has no errors in the hand's words");
     Check(c.slashHold < 0 && c.tuning.drainShare == 0 && c.tuning.igniteShare == 0, "no pull reaches the game, and being out costs nothing");
-    Check(c.sword.swings == 2 && Near(c.sword.price, 279) && Near(c.sword.wait, 3) && !c.sword.payAtHit && c.sword.cool && !c.sword.gameAttack && c.sword.forearm,
-          "two swings for 279, three seconds between them, paid at the swing");
+    Check(c.sword.swings == 1 && Near(c.sword.price, 279) && Near(c.sword.wait, 3) && !c.sword.payAtHit && c.sword.cool && !c.sword.gameAttack && c.sword.forearm,
+          "one swing for 279, paid at the swing");
     const DrawParse d = ParseDraw(bare);
     Check(d.errors.empty() && d.config.flame && d.config.rgb == 0x3CDCA0, "the preset has no errors in the picture's words: a green flame");
     const hits::ConfigParse h = hits::ParseConfig(bare);
@@ -289,6 +289,14 @@ void FreeToggle() {
     Check(p.pays == 0 && p.cools == 0 && !p.g.Hot() && p.g.energy == 3140, "and that was free: no energy, no heat");
     p.Pull();
     Check(p.b.on, "out again at once");
+}
+
+void OneSwing() {
+    Drawn p("swings 1\n");
+    p.Swing(1);
+    Check(p.b.swings == 1 && p.pays == 1 && Near(p.g.energy, 2861, 0.5f), "one for each time it is out: the swing pays 279");
+    p.Run(0.7f);
+    Check(!p.b.on && p.b.why == Off::Used && p.cools == 1 && p.g.Hot(), "... and it is used up: away, and overheated");
 }
 
 void TwoSwings() {
@@ -435,7 +443,8 @@ void OneCutIsOneSwing() {
 
 // The rule alone, with what the flow would rarely do.
 void OddSteps() {
-    const sw::Config c;
+    sw::Config c;
+    c.swings = 2;
     sw::Rule r;
     r.Step({0.01f, false, false, 7, 3}, c);
     sw::RuleOut o = r.Step({0.01f, true, true, 8, 3}, c);
@@ -560,6 +569,7 @@ void Mount() {
 int main() {
     File();
     FreeToggle();
+    OneSwing();
     TwoSwings();
     CoolingTime();
     OnlyOneSwing();
