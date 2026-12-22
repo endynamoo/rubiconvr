@@ -27,6 +27,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "effect/EffectMath.h"
+#include "effect/KeepAlive.h"
 #include "effect/PipelineBook.h"
 #include "render/ListMirror.h"
 #include "render/NsProbe.h"
@@ -42,6 +43,8 @@ std::atomic<bool> g_armed{false};    // the file was there as the game started: 
 std::atomic<bool> g_wanted{false};
 std::atomic<bool> g_probing{false};  // OnEvent notes the draws
 std::atomic<uint32_t> g_frame{1};
+std::atomic<uint32_t> g_since{0};     // the frame the draws' counting began (again)
+std::atomic<uint32_t> g_warmUntil{0};  // until then every pipeline is new: none is noted
 HANDLE g_wake = nullptr;
 std::wstring g_dir;
 double g_qpcPerSec = 1;
@@ -157,7 +160,7 @@ void Drew(List* l, const Bound& b, uint8_t what, uint64_t count, uint64_t first,
         return;
     }
     const uint32_t frame = g_frame.load(std::memory_order_relaxed);
-    const bool rare = p->Draw(frame);
+    const bool rare = p->Draw(frame, g_since.load(std::memory_order_relaxed)) && frame > g_warmUntil.load(std::memory_order_relaxed);
     const bool drawn = what != 'c';
     const uint64_t before = drawn && l->drewInto == b.rt ? l->drew : 0;
     if (drawn) {
@@ -352,10 +355,17 @@ struct Piece {
     uint32_t at, bytes;
 };
 constexpr uint32_t kInsBytes = 0xC0, kLibBytes = 0x100, kNodeBytes = 0x180, kLocBytes = 0x100;
-constexpr uint32_t kSampleBytes = kInsBytes + kLibBytes + kNodeBytes + kLocBytes;
-constexpr Piece kPieces[] = {{"effect", 0, kInsBytes}, {"library", kInsBytes, kLibBytes}, {"node", kInsBytes + kLibBytes, kNodeBytes},
-                             {"location", kInsBytes + kLibBytes + kNodeBytes, kLocBytes}};
-constexpr uint32_t kLibNode = 0x70, kNodeMatrix = 0x70;  // the library's own object: its first node, and a node's 3x4 matrix
+constexpr uint32_t kNodesAt = kInsBytes + kLibBytes, kLocAt = kNodesAt + 4 * kNodeBytes;
+constexpr uint32_t kSampleBytes = kLocAt + kLocBytes;
+constexpr int kPieceCount = kParts + 1;  // a Part each, then the location it asks
+constexpr Piece kPieces[kPieceCount] = {{"effect", 0, kInsBytes},
+                                        {"library", kInsBytes, kLibBytes},
+                                        {"node", kNodesAt, kNodeBytes},
+                                        {"child", kNodesAt + kNodeBytes, kNodeBytes},
+                                        {"second", kNodesAt + 2 * kNodeBytes, kNodeBytes},
+                                        {"third", kNodesAt + 3 * kNodeBytes, kNodeBytes},
+                                        {"location", kLocAt, kLocBytes}};
+constexpr uint32_t kLibNode = keep::kLibraryNode, kNodeMatrix = 0x70;  // a node's 3x4 matrix [static]
 
 struct Track {
     bool used = false;
@@ -366,6 +376,7 @@ struct Track {
     double born = 0, seen = 0;
     bool gone = false;
     int n = 0, libGone = -1;
+    bool held = false;  // way A had it: its life was not its own
     float nearest = 1e9f;
     int arm = 0;
     float t[kSamples] = {};
@@ -378,14 +389,14 @@ struct Alive {
     double born = 0, seen = 0;
 };
 std::unordered_map<uint64_t, Alive> g_alive;
-bool g_first = true;
+bool g_first = true, g_listWhole = false;
 int g_bornUntracked = 0, g_listBroken = 0, g_listLooks = 0, g_mostAlive = 0;
 
 void Sample(Track& k, uint64_t address, double now, const ArmsAt* arms) {
     auto& m = Mine();
-    const bool keep = k.n < kSamples;
+    const bool room = k.n < kSamples;
     uint32_t scratch[kSampleBytes / 4];
-    uint32_t* v = keep ? k.v[k.n] : scratch;
+    uint32_t* v = room ? k.v[k.n] : scratch;
     auto* b = reinterpret_cast<uint8_t*>(v);
     std::memset(b, 0, kSampleBytes);
     if (!m.ReadBytes(static_cast<uintptr_t>(address), b, kInsBytes)) return;
@@ -412,8 +423,10 @@ void Sample(Track& k, uint64_t address, double now, const ArmsAt* arms) {
     } else if (k.libGone < 0 && k.n > 1) {
         k.libGone = k.n;
     }
-    if (k.first.steps > 0) m.ReadBytes(static_cast<uintptr_t>(k.first.step[0].location), b + kPieces[3].at, kLocBytes);
-    if (keep) k.t[k.n++] = static_cast<float>(now - k.born);
+    for (int i = 3; node && i < kParts; ++i)
+        if (const uint64_t at = keep::PlaceOf(m, static_cast<Part>(i), address, lib)) m.ReadBytes(static_cast<uintptr_t>(at), b + kPieces[i].at, kNodeBytes);
+    if (k.first.steps > 0) m.ReadBytes(static_cast<uintptr_t>(k.first.step[0].location), b + kLocAt, kLocBytes);
+    if (room) k.t[k.n++] = static_cast<float>(now - k.born);
 }
 
 void LookAtEffects(double now, uint64_t player, const ArmsAt* arms) {
@@ -445,7 +458,7 @@ void LookAtEffects(double now, uint64_t player, const ArmsAt* arms) {
                 int slot = -1;
                 for (int i = 0; i < static_cast<int>(g_tracks.size()) && slot < 0; ++i) {
                     const Track& k = *g_tracks[i];
-                    if (!k.used || (k.gone && now - k.seen > 4)) slot = i;
+                    if (!k.used || (k.gone && now - k.seen > 8)) slot = i;
                 }
                 if (slot < 0 && g_tracks.size() < kTracks) {
                     g_tracks.push_back(std::make_unique<Track>());
@@ -464,6 +477,7 @@ void LookAtEffects(double now, uint64_t player, const ArmsAt* arms) {
                     k.gone = false;
                     k.n = 0;
                     k.libGone = -1;
+                    k.held = false;
                     k.nearest = 1e9f;
                     a.track = slot;
                 }
@@ -487,6 +501,108 @@ void LookAtEffects(double now, uint64_t player, const ArmsAt* arms) {
         }
         g_first = false;
     }
+    g_listWhole = whole;
+}
+
+// ---- Way A: held (effect/KeepAlive.h) ----------------------------------------------------------------------------------
+
+constexpr float kAtTheWrist = 3;  // m: how near an effect's own place comes that is the sword's
+constexpr int kHolders = 6;
+std::unordered_map<int, keep::Lesson> g_lessons;  // by id; as long as the game runs
+struct Held {
+    keep::Holder holder;
+    double from = 0;
+    int missed = 0;
+};
+Held g_held[kHolders];
+std::atomic<bool> g_shows{false};
+
+void LetAllGo(const char* why) {
+    for (Held& h : g_held)
+        if (h.holder.Holding()) {
+            h.holder.LetGo();
+            Log("effect: %d let go: %s", h.holder.Who().id, why);
+        }
+    g_shows.store(false, std::memory_order_release);
+}
+bool AnyHeld() {
+    for (const Held& h : g_held)
+        if (h.holder.Holding()) return true;
+    return false;
+}
+
+// The lives of this attack's effects at the wrist, once they are over: which of their numbers were clocks.
+void Learn(double cut) {
+    for (const auto& k : g_tracks) {
+        if (!k->used || !k->gone || k->held || k->n < 6 || !k->hangs || k->nearest > kAtTheWrist || k->first.kind != sfx::Class::Single) continue;
+        if (k->born < cut - kAttackFrom || k->born > cut + 0.3 || k->seen - k->born > 2.5) continue;
+        Keep seen[32];
+        int n = 0;
+        uint32_t column[kSamples];
+        for (int p = 0; p < kParts && n < 32; ++p)
+            for (uint32_t off = 0; off < kPieces[p].bytes && n < 32; off += 4) {
+                for (int i = 0; i < k->n; ++i) column[i] = k->v[i][(kPieces[p].at + off) / 4];
+                const FieldLife l = FieldOver(column, k->t, k->n);
+                if (l.what == Field::Clock || l.what == Field::Countdown) seen[n++] = Keep{static_cast<Part>(p), off, false, 0};
+            }
+        keep::Lesson& lesson = g_lessons[k->first.id];
+        lesson.Life(seen, n);
+        char what[200] = "";
+        for (int i = 0, c = 0; i < lesson.n && c < 180; ++i) c += std::snprintf(what + c, sizeof(what) - c, " %s+0x%X", PartText(lesson.keep[i].part), lesson.keep[i].off);
+        Log("effect: %d lived %.2f s at the %s wrist, its life number %d here; its clocks in every one:%s", k->first.id, k->seen - k->born, k->arm ? "right" : "left", lesson.lives,
+            what[0] ? what : " none found");
+    }
+}
+
+// Once a frame, right after the list was walked. Holds the attack's effects at the wrist at the age the words say, as long as the sword is out.
+void HoldThem(double now, uint64_t player, const Words& w) {
+    auto& m = Mine();
+    const auto& t = bridge::Table();
+    const sfx::Player who = sfx::ReadPlayer(m, player);
+    blade::Blade sword;
+    const bool known = blade::Latest(&sword), out = known && sword.there;
+    auto wanted = [&](double from) { return w.on && w.way == Way::Memory && (known ? out : now - from < w.hold); };
+    auto listed = [&](uint64_t address) {
+        const auto it = g_alive.find(address);
+        return it != g_alive.end() && it->second.seen == now;
+    };
+    for (Held& h : g_held) {
+        if (!h.holder.Holding()) continue;
+        const char* why = nullptr;
+        if (!wanted(h.from)) {
+            h.holder.LetGo();
+            why = "the sword is not out any more, or its time is over";
+        } else if (!listed(h.holder.Who().address) && !g_listWhole && ++h.missed < 3) {
+            continue;  // the walk broke off before it: nothing is written, and nothing decided
+        } else {
+            const keep::Doubt d = h.holder.Step(m, t, who, listed(h.holder.Who().address));
+            if (d != keep::Doubt::None) why = keep::DoubtText(d);
+            else h.missed = 0;
+        }
+        if (why) Log("effect: %d let go after %.2f s: %s; %d numbers held, %d writes, the game told it to end %d times", h.holder.Who().id, now - h.from, why, h.holder.Count(),
+                     h.holder.Writes(), h.holder.Stops());
+    }
+    if (w.on && w.way == Way::Memory && (!known || out)) {
+        for (auto& [address, a] : g_alive) {
+            if (a.seen != now || a.track < 0) continue;
+            Track& k = *g_tracks[a.track];
+            const double age = now - k.born;
+            if (k.held || !k.hangs || k.first.kind != sfx::Class::Single || k.nearest > kAtTheWrist || age < w.at || age > w.at + 0.5) continue;
+            const auto lesson = g_lessons.find(k.first.id);
+            const bool named = std::find(w.id, w.id + w.ids, k.first.id) != w.id + w.ids;
+            if (w.ids ? !named : lesson == g_lessons.end()) continue;
+            const Keep* what = w.keeps ? w.keep : lesson != g_lessons.end() ? lesson->second.keep : nullptr;
+            const int n = w.keeps ? w.keeps : lesson != g_lessons.end() ? lesson->second.n : 0;
+            k.held = true;  // tried once
+            Held* free = std::find_if(g_held, g_held + kHolders, [](const Held& h) { return !h.holder.Holding(); });
+            if (free == g_held + kHolders) continue;
+            free->from = now;
+            free->missed = 0;
+            const bool took = n > 0 && free->holder.Take(m, t, who, address, what, n, true);
+            Log("effect: %d is %s at %.2f s of its life: %d of %d numbers", k.first.id, took ? "HELD" : "NOT held", age, free->holder.Count(), n);
+        }
+    }
+    g_shows.store(AnyHeld(), std::memory_order_release);
 }
 
 // The effects the game starts and forgets: only the library's instance is known of them.
@@ -744,6 +860,7 @@ void Main() {
     double wordsAt = -1, cutAt = 0;
     uint32_t cutFrame = 0;
     int cutArm = 0, cutWeapon = 0;
+    bool still = false;  // the draws' counts stand still until they are written
     AttackWatch watch[2];
     blade::WeaponReader reader;
     double fpsAt = 0;
@@ -753,6 +870,16 @@ void Main() {
     uint32_t last = 0;
     double busy = 0, busiest = 0;
     int looks = 0;
+    float cutFps = 90;
+    auto count = [](bool on) {
+        if (on == g_probing.load(std::memory_order_relaxed)) return;
+        const uint32_t frame = g_frame.load(std::memory_order_acquire);
+        if (on) {
+            if (!g_since.load(std::memory_order_relaxed)) g_warmUntil.store(frame + 200, std::memory_order_relaxed);
+            g_since.store(frame, std::memory_order_relaxed);
+        }
+        g_probing.store(on, std::memory_order_release);
+    };
     while (!exiting::Leaving()) {
         WaitForSingleObject(g_wake, 250);
         if (exiting::Quiet()) continue;  // the game is closing (or refused to: then it goes on)
@@ -768,6 +895,17 @@ void Main() {
             if (w.probe != g_words.probe || there != had)
                 Log("effect: %s", w.probe && armed ? "the probe is ON, read-only: attack with the game's own sword, I write what came with it about 1.5 s after each cut"
                                   : there && armed ? "the probe is off" : "off");
+            const bool memoryNow = armed && w.on && w.way == Way::Memory, memoryWas = g_words.on && g_words.way == Way::Memory;
+            if (memoryNow != memoryWas || (w.on && !g_words.on)) {
+                if (!memoryNow && memoryWas) LetAllGo("the words changed");
+                if (memoryNow) {
+                    Log("effect: ON, way memory: the first attack is for learning, the next ones' effects at the wrist are held at %.2f s of their life, %d ids and %d numbers from the file",
+                        w.at, w.ids, w.keeps);
+                    if (!bridge::Has(bridge::Feature::EffectRead)) Log("effect: ... but the game's effects cannot be read here: nothing will be held, our own sword stays");
+                } else if (w.on && armed) {
+                    Log("effect: on, but the way `draws` is not built yet: our own sword stays (`way memory` is there)");
+                }
+            }
             if (!w.unknown.empty() && w.unknown != g_words.unknown) Log("effect: the word '%s' in %ls is not known", w.unknown.c_str(), kFile);
             if (w.probe && !g_words.probe) g_reports = 0;
             had = there;
@@ -778,10 +916,11 @@ void Main() {
                 // 25 MB, only with the word: made here, before any thread looks for it.
                 g_store = static_cast<Store*>(VirtualAlloc(nullptr, sizeof(Store), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
             }
-            g_probing.store(on && w.probe && g_store && g_reports < kMostReports, std::memory_order_release);
+            count(on && w.probe && g_store && g_reports < kMostReports && !still);
         }
         const uint32_t frame = g_frame.load(std::memory_order_acquire);
-        if (!g_probing.load(std::memory_order_relaxed) || frame == last) continue;
+        const bool memory = g_words.on && g_words.way == Way::Memory;
+        if (!g_wanted.load(std::memory_order_relaxed) || frame == last || !(memory || (g_words.probe && g_reports < kMostReports))) continue;
         last = frame;
         if (now - fpsAt > 0.5) {
             if (fpsAt > 0 && frame > fpsFrame) fps = std::clamp(static_cast<float>((frame - fpsFrame) / (now - fpsAt)), 20.0f, kMostFps);
@@ -797,6 +936,7 @@ void Main() {
             g_loose.clear();
             g_looseGone.clear();
             for (auto& k : g_tracks) k->gone = true;
+            LetAllGo("the AC is not in play");
             continue;
         }
         ArmsAt arms;
@@ -804,8 +944,9 @@ void Main() {
         if (bridge::Has(bridge::Feature::EffectRead)) {
             LookAtLoose(now, g_first, haveArms ? &arms : nullptr);
             LookAtEffects(now, player.Address(), haveArms ? &arms : nullptr);
+            HoldThem(now, player.Address(), g_words);
         }
-        LookAtDraws(frame - 1, 24);
+        if (g_probing.load(std::memory_order_relaxed)) LookAtDraws(frame - 1, 24);
         blade::ArmWeapon weapon[blade::kArms];
         reader.Read(Mine(), bridge::Table(), player.Address(), weapon);
         for (int s = 0; s < 2; ++s) {
@@ -813,6 +954,7 @@ void Main() {
             if (!cut || cutFrame) continue;
             cutFrame = frame;
             cutAt = now;
+            cutFps = fps;
             cutArm = s;
             cutWeapon = weapon[s].id;
         }
@@ -820,21 +962,30 @@ void Main() {
         busy += spent;
         busiest = std::max(busiest, spent);
         ++looks;
-        if (cutFrame && now - cutAt > kWriteAfter) {
-            g_probing.store(false, std::memory_order_release);  // the counts stand still while they are read
-            Sleep(20);
+        if (cutFrame && !still && now - cutAt > kWriteAfter) {
+            still = true;
+            g_probing.store(false, std::memory_order_release);  // the counts stand still until they are written
+            continue;
+        }
+        if (still && (!AnyHeld() || now - cutAt > 8)) {  // writing takes long: not while something is held
+            Learn(cutAt);
+            still = false;
+            if (!g_words.probe || !g_store) {
+                cutFrame = 0;
+                continue;
+            }
             const int number = ++g_reports;
             Log("effect: attack %d: the %s arm's weapon %d cut, %.1f s ago; the forearms are %s; our look takes %.2f ms a frame, %.2f at most", number, cutArm ? "right" : "left",
                 cutWeapon, now - cutAt, haveArms ? "known" : "NOT known (`arms on` in rubiconvr_vrik.txt)", looks ? busy / looks * 1000 : 0.0, busiest * 1000);
             ReportEffects(number, cutAt);
             ReportLoose(cutAt);
-            ReportDraws(number, cutFrame, fps);
+            ReportDraws(number, cutFrame, cutFps);
             if (number == kMostReports) Log("effect: %d attacks are written: the probe rests until its word is taken out and put in again", kMostReports);
             cutFrame = 0;
             busy = busiest = 0;
             looks = 0;
             g_near.clear();
-            g_probing.store(g_reports < kMostReports, std::memory_order_release);
+            count(g_reports < kMostReports);
         }
     }
 }
@@ -842,6 +993,7 @@ void Main() {
 }  // namespace
 
 bool Wanted() { return g_wanted.load(std::memory_order_relaxed); }
+bool Shows() { return g_shows.load(std::memory_order_acquire); }
 
 void Start() {
     wchar_t path[MAX_PATH]{};

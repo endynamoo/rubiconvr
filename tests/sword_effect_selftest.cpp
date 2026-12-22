@@ -15,6 +15,7 @@
 #include "bridge/SfxObjects.h"
 #include "bridge_fake.h"
 #include "effect/EffectMath.h"
+#include "effect/KeepAlive.h"
 #include "effect/PipelineBook.h"
 
 using namespace rv::effect;
@@ -40,6 +41,12 @@ void TestWords() {
     w = ParseWords("on\nprobe\noff\n");
     Check(!w.on && !w.probe, "words: off after the others is off");
     w = ParseWords("prob\nmove x y\n");
+    const Words k = ParseWords("on\nway memory\nkeep library+0x34\nkeep child+90 1.5\nid 620000 7\nat 0.3\nhold 5\nkeep node+0x35\n");
+    Check(k.keeps == 2 && k.keep[0].part == Part::Library && k.keep[0].off == 0x34 && !k.keep[0].given && k.keep[1].part == Part::Child && k.keep[1].off == 0x90 && k.keep[1].given &&
+              k.keep[1].value == 1.5f && k.ids == 2 && k.id[1] == 7 && k.at == 0.3f && k.hold == 5 && k.unknown == "keep node+0x35",
+          "words: what is to be kept, and a place that is none is named");
+    for (const char* bad : {"keep", "keep library", "keep library+", "keep lib+0x10", "keep library+0x100", "keep library+0x10 x"})
+        Check(ParseWords(bad).keeps == 0 && !ParseWords(bad).unknown.empty(), bad);
     Check(w.unknown == "prob" && w.move[0] == 0, "words: what is not known is named, what is no number changes nothing");
 }
 
@@ -65,6 +72,7 @@ void TestPresence() {
     const Around m = Look(*busier, cut, 120);
     Check(!m.only && m.more && m.most == 12 && std::fabs(m.before - 3) < 0.01f, "around: one that draws more in the attack");
     Check(!Look(*earlier, cut, 120).only, "around: one that drew before the attack is not only the attack's");
+    Check(!usual->Draw(cut + 2000, cut + 2000), "presence: a pause in the counting makes no usual pipeline rare");
     // The counts are a ring: a frame of the same place three seconds before is not this one.
     Check(blade->In(cut - 30) == 2 && blade->In(cut - 30 + kFrames) == 0, "presence: an old frame's count is not taken for a new one's");
 }
@@ -300,6 +308,98 @@ void TestList() {
     Check(sfx::ForEach(empty.m, empty.t, [](uint64_t, uint64_t) {}, &count) && count == 0, "list: an empty one is whole");
 }
 
+// ---- Way A: held --------------------------------------------------------------------------------------------------------
+
+// Game's effect 0 with a library instance: a root node, a child, one beside it, one below it.
+struct Living : Game {
+    static constexpr uint64_t kLib = kHeap + 0x40000, kRootNode = kHeap + 0x41000, kChild = kHeap + 0x42000, kSecond = kHeap + 0x43000, kThird = kHeap + 0x44000;
+    Living() : Game(3) {
+        space.Put<uint64_t>(Ins(0) + at::kLibrary, kLib);
+        space.Put<uint64_t>(kLib + keep::kLibraryNode, kRootNode);
+        space.Put<uint64_t>(kRootNode + keep::kNodeChild, kChild);
+        space.Put<uint64_t>(kChild + keep::kNodeParent, kRootNode);
+        space.Put<uint64_t>(kChild + keep::kNodeNext, kSecond);
+        space.Put<uint64_t>(kSecond + keep::kNodeParent, kRootNode);
+        space.Put<uint64_t>(kChild + keep::kNodeChild, kThird);
+        space.Put<uint64_t>(kThird + keep::kNodeParent, kChild);
+        space.Put<float>(kLib + 0x34, 0.25f);
+        space.Put<float>(kThird + 0x90, 0.5f);
+    }
+    template <class T> T Get(uint64_t a) {
+        T v{};
+        m.Read(static_cast<uintptr_t>(a), &v);
+        return v;
+    }
+    sfx::Player Who() { return sfx::ReadPlayer(m, kPlayer); }
+};
+
+void TestHold() {
+    const Keep what[2] = {{Part::Library, 0x34}, {Part::Third, 0x90}};
+    {
+        Living g;
+        keep::Holder h;
+        Check(h.Take(g.m, g.t, g.Who(), Game::Ins(0), what, 2, true) && h.Count() == 2, "hold: taken, both numbers found, one three nodes down");
+        for (int i = 1; i <= 50; ++i) {  // the game's clocks go on, ours go back
+            g.space.Put<float>(Living::kLib + 0x34, 0.25f + i * 0.01f);
+            g.space.Put<float>(Living::kThird + 0x90, 0.5f + i * 0.01f);
+            if (h.Step(g.m, g.t, g.Who(), true) != keep::Doubt::None) break;
+        }
+        Check(g.Get<float>(Living::kLib + 0x34) == 0.25f && g.Get<float>(Living::kThird + 0x90) == 0.5f && h.Writes() == 100, "hold: it does not age");
+        g.space.Put<uint32_t>(Game::Ins(0) + at::kFlags, 0x7D);
+        Check(h.Step(g.m, g.t, g.Who(), true) == keep::Doubt::None && g.Get<uint32_t>(Game::Ins(0) + at::kFlags) == 0x7C && h.Stops() == 1, "hold: told to end, taken back, the other flags as they were");
+    }
+    // Every doubt lets go, and writes nothing.
+    struct Case {
+        const char* name;
+        keep::Doubt want;
+        void (*change)(Living&);
+        bool listed;
+    };
+    const Case cases[] = {
+        {"hold: not in the list any more", keep::Doubt::NotListed, [](Living&) {}, false},
+        {"hold: the library let it go", keep::Doubt::LibraryGone, [](Living& g) { g.space.Put<uint64_t>(Game::Ins(0) + at::kLibrary, 0); }, true},
+        {"hold: another instance in its handle", keep::Doubt::Another, [](Living& g) { g.space.Put<uint64_t>(Game::Ins(0) + at::kLibrary, Living::kLib + 0x800); }, true},
+        {"hold: another effect at its place", keep::Doubt::Another, [](Living& g) { g.space.Put<int>(Game::Ins(0) + at::kId, 5); }, true},
+        {"hold: the game ends it", keep::Doubt::Ending, [](Living& g) { g.space.Put<int>(Game::Ins(0) + at::kState, 2); }, true},
+        {"hold: killed", keep::Doubt::Ending, [](Living& g) { g.space.Put<uint32_t>(Game::Ins(0) + at::kFlags, 0x7E); }, true},
+        {"hold: freed, its class gone", keep::Doubt::Gone, [](Living& g) { g.space.Put<uint64_t>(Game::Ins(0), 0xDDDDDDDDDDDDDDDDull); }, true},
+        {"hold: it hangs on something else", keep::Doubt::NotThePlayers, [](Living& g) { g.space.Put<uint64_t>(Game::Place(0) + at::kParent + 8, 0); }, true},
+        {"hold: a node that does not name its parent", keep::Doubt::Refused, [](Living& g) { g.space.Put<uint64_t>(Living::kChild + keep::kNodeParent, 0); }, true},
+    };
+    for (const Case& c : cases) {
+        Living g;
+        keep::Holder h;
+        h.Take(g.m, g.t, g.Who(), Game::Ins(0), what + 1, 1, true);
+        g.space.Put<float>(Living::kThird + 0x90, 9.0f);
+        c.change(g);
+        const keep::Doubt d = h.Step(g.m, g.t, g.Who(), c.listed);
+        Check(d == c.want && !h.Holding() && g.Get<float>(Living::kThird + 0x90) == 9.0f && h.Writes() == 0, c.name);
+    }
+    // What may never be written.
+    Living g;
+    keep::Holder h;
+    const Keep bad[4] = {{Part::Library, 0x70}, {Part::Library, 0x74}, {Part::Effect, 0x78}, {Part::Effect, 0x08}};
+    Check(!h.Take(g.m, g.t, g.Who(), Game::Ins(0), bad, 4, true), "hold: no pointer, no half of one, no count");
+    Check(!h.Take(g.m, g.t, g.Who(), Game::Ins(1), what, 2, true), "hold: not one that is not the player's");
+    g.space.Add(0x3F800000, 0x1000, true, true, false);
+    g.space.Put<float>(Living::kLib + 0x38, 1.0f);  // 0x3F800000: and there is something at that address
+    const Keep low{Part::Library, 0x38};
+    Check(!h.Take(g.m, g.t, g.Who(), Game::Ins(0), &low, 1, true), "hold: what may be a low address is left alone");
+    const Keep given{Part::Library, 0x34, true, 0.125f};
+    Check(h.Take(g.m, g.t, g.Who(), Game::Ins(0), &given, 1, true) && h.Step(g.m, g.t, g.Who(), true) == keep::Doubt::None && g.Get<float>(Living::kLib + 0x34) == 0.125f, "hold: the file's own number");
+}
+
+void TestLesson() {
+    keep::Lesson l;
+    const Keep first[3] = {{Part::Library, 0x34}, {Part::Node, 0x90}, {Part::Child, 0x10}}, second[2] = {{Part::Child, 0x10}, {Part::Library, 0x34}};
+    l.Life(first, 3);
+    Check(l.n == 3 && l.lives == 1, "lesson: the first life's clocks");
+    l.Life(second, 2);
+    Check(l.n == 2 && l.keep[0].part == Part::Library && l.keep[1].part == Part::Child, "lesson: only what was one in both");
+    l.Life(nullptr, 0);
+    Check(l.n == 0 && l.lives == 3, "lesson: a life without any leaves none");
+}
+
 }  // namespace
 
 int main() {
@@ -311,6 +411,8 @@ int main() {
     TestAttack();
     TestStream();
     TestList();
+    TestHold();
+    TestLesson();
     std::printf("%d failure(s)\n", bridgetest::g_failures);
     return bridgetest::g_failures ? 1 : 0;
 }
