@@ -15,8 +15,8 @@ calls the position *valid* all that time; only its *tracked* bit goes.
 - Run68, 2026-12-22, 15:20:36: the gun slid some 40° of the view to the left and down within 1.2 s, then was back in one frame. That
   a lost controller was the cause is **likely, not proven**: run68 did not record the bit.
 - Run69, the whole run, and run70, all its play: the bit was **never** gone. The hold had nothing to do there.
-- Run70, 15:46:06 to 15:46:07.33, the one long time without it (the other: 0.18 s): the headset had just been put on again (head and
-  hands had stood still, to the last digit, for 14 to 19 s before). For 1.13 s the runtime gave the left hand the very same place
+- Run70, 15:46:06 to 15:46:07.33, the one long time without it (the other: 0.18 s): the headset had just come back to life (head and
+  hands had stood still, to the last digit, since 15:45:11, but for a few single changes). For 1.13 s the runtime gave the left hand the very same place
   **and turn**, then the real ones: 57 cm away, turned far round. The freeze was the runtime's. Our hold only carried the hand
   up to 11 cm along with the head meanwhile, which made the jump 67 cm. No word here can show a movement the headset does not report.
 
@@ -34,5 +34,5 @@ calls the position *valid* all that time; only its *tracked* bit goes.
 
 The log says how long a controller was gone and how far it came back from where the headset had guessed it (`hands: ...`).
 
-Status: 🧪 `hold off` was played in run70 from 15:48:26; the easing has not been tried in the headset yet. `hand_track_selftest` has
+Status: 🧪 not tried in the headset yet. (`hold off` was set in run70 at 15:48:26, but both controllers lay still from then on.) `hand_track_selftest` has
 run68's slide and run70's wake-up in it.

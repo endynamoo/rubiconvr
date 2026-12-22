@@ -39,7 +39,8 @@ in the `pace:` line). By this calculation the hand's age when it lit up was, sec
   Not rounded, never more than 60 ms, and it does not wait for the pacing to lock. The runtime predicts: `xrLocateSpace` takes a
   time in the future and answers with the runtime's
   [most up-to-date prediction](https://registry.khronos.org/OpenXR/specs/1.0/man/html/xrLocateSpace.html). That Virtual Desktop
-  does so was seen in the traces: where the time asked for jumped by 33 ms, moving hands jumped by 34.
+  does so shows in the traces, where the number of frames ahead changed while a hand or the head moved (49 samples, noisy): each ms
+  more asked for moved the pose on by 0.86 ms of its way (correlation 0.88).
 - **Less while braking**: the lead shrinks with the hand's speed against 25 ms before, place and turn each for itself.
 - **Grip and aim get one lead**: the aim is moved as the grip was.
 - **Head and hand of one moment**: the head is located in the same call for the same time. The solve takes the hands of the headset
