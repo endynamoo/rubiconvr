@@ -289,6 +289,10 @@ rv_selftest(body_place_selftest)
 # Which way the AC faces, found beside its position by watching it move (body/BodyTurn.h).
 rv_selftest(body_turn_selftest)
 rv_selftest(ac_eyes_selftest)
+# The AC's place as the chase camera reads it (body/CamRig.h, docs/AC-PLACE-CAMRIG.md; the probe behind
+# rubiconvr_place_camrig.txt, read-only).
+target_sources(rubiconvr PRIVATE src/body/CamRig.cpp)
+rv_selftest(cam_rig_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
