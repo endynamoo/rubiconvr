@@ -140,7 +140,7 @@ target_include_directories(rubiconvr PRIVATE ${openxr_SOURCE_DIR}/include)
 target_link_libraries(rubiconvr PRIVATE openxr_loader)
 # The loader with the mod's static C runtime (below).
 set_property(TARGET openxr_loader PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-rv_trusted_library(openxr_loader)
+rv_trusted_library(openxr_loader "${openxr_SOURCE_DIR}")
 # --- end OpenXR -----------------------------------------------------------------------------
 
 # The static C runtime: the mod must load on a PC without the Visual C++ runtime (it would fail

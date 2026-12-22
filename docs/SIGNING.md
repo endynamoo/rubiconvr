@@ -87,6 +87,7 @@ From our own code. `tools/check_release_files.ps1` keeps the list: a new sensiti
 | Hooks: `VirtualProtect`, suspending threads, reading their state, writable and executable memory | mod (safetyhook) | Memory could be made executable only after writing. But trampolines share pages with ones in use, so a page would stop being executable under running threads. Not worth a crash. |
 | `NtGetNextThread`, an undocumented Windows call | mod (safetyhook) | A documented one exists (a thread snapshot), but is slower and misses new threads: our start-up hang. Stays. |
 | Answers window focus, cursor and key-state calls in `user32.dll` for the game | mod | Stays: so the game keeps running while you type elsewhere. It keeps no record of keys. |
+| Imports `IsDebuggerPresent` | both | Microsoft's C runtime, for its crash handler; our code never asks. Goes with every program built this way. |
 | New, rare, unsigned | both | Signing, and time. |
 
 Not there: downloads, network, registry writes, services, autostart, PowerShell or cmd, self-deletion, hidden windows, packing, system-wide keyboard hooks.
@@ -97,6 +98,14 @@ Not there: downloads, network, registry writes, services, autostart, PowerShell 
 `cmake/TrustedFiles.cmake` says what each switch is for. Left out, and why: the hardware shadow stack in the mod (safetyhook's
 mid-function stubs return to addresses they place themselves; the launcher has it), `SetDefaultDllDirectories` and `SetDllDirectory`
 (they would change how the game or the headset's runtime find their own DLLs).
+
+Tested 2026-12-22, without the game:
+- The real `rubiconvr.asi` in a guarded process (`guarded_host_selftest`): 56 hooks in, none failed, 90 frames, an orderly end;
+  and a wrong call is really stopped there. Not covered: Steam Input's hooks and the headset's runtime, which that test hasn't got.
+- In the game itself Control Flow Guard sleeps: the program decides for its process, and `armoredcore6.exe` was built without it. So it
+  can't get in our hooks' way there, and doesn't protect there either. In the launcher it works.
+- The launcher with every guard, `--dry-run`, read a headset through Virtual Desktop's runtime. Other runtimes: not tried.
+- The same commit built in two folders gives the same two files, byte for byte (same compiler, version and commit given).
 
 ## When a scanner flags a release
 

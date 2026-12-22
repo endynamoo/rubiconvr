@@ -14,6 +14,7 @@ you can check that your download is that build.
 
 **What it writes on your PC:** its own folder `%LOCALAPPDATA%\RubiconVR` (backups, settings, the launcher's log), the
 game's graphics settings, and the mod's own `rubiconvr` text files and logs beside the game's program. The game's own files are never changed.
+The logs name folders on your PC, so your Windows user name can be in them: look before you post one.
 
 **To remove it:** press "Restore my graphics settings" in the launcher, then delete the folder you unzipped, the
 `rubiconvr*` files beside the game's program and, if you don't want the backups, `%LOCALAPPDATA%\RubiconVR`.
