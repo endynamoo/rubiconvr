@@ -4,9 +4,95 @@ The owner, 2026-12-22: "There's already a nice little impact slash effects that 
 rotation, the direction, and the angle of our sword attack. And we can have that, correct the position of that impact slice, rotate
 it properly, or change the rotation of it over the dev."
 
-**Status: half done.** The first part below, about the game's own effects, is written for feat/sword-effect, which works on catching
-them. The slash of our own is being built on this branch. Nothing here has been tried in the running game. **[live]**: seen in the
-recording of run65. **[static]**: read in the exe on disk, 1.9.0.0, its plain first `.text` only. **[guess]**: neither.
+**Status: built and self-tested. Nothing of it has been seen in the running game yet.** With the sword's default (`attack ours`,
+[GAME-SWORD.md](GAME-SWORD.md)) the game's own attack never starts, so its slash effect is not there to turn. What you see is a
+slash of our own that is made to look like it. Where it is and how it looks are two parts, so the game's own effect can take the
+picture's place once feat/sword-effect has caught it. **[live]**: seen in the recording of run65. **[static]**: read in the exe on
+disk, 1.9.0.0, its plain first `.text` only. **[guess]**: neither.
+
+## What you see
+
+Swing the sword. A bright white line with a mint-green glow and sparks appears along your cut: level for a level swing, upright for one
+from above, at any angle between. When you hit something it is at the place you touched, with a flash. In the air it is where the
+blade passed straight ahead of you. It hangs in the world, thins out and is gone after 0.9 seconds.
+
+# How it works
+
+## The cut
+
+All of it is worked out in the seat's space: metres from the AC's own place, along the cockpit's right, up and ahead. In the world a
+boosting AC goes 2 m a frame, and its way and its turning would count as the swing's.
+
+- **The plane** comes from every frame of the swing. Between two frames the blade sweeps a thin strip; the strips' normals are added
+  up, each as long as the tip's step was wide. A hand that jerks out of the plane and back adds nothing.
+- **When a swing begins** is the sword's own rule (`Blade::swings`). It is known some frames late, so the 8 frames before belong to it.
+- **Drawing the arm back counts as a swing of its own** when it is fast enough [live, run66: 59 m/s, and the cut 0.09 s after it]. That is
+  the sword's rule; it then leaves a slash too, and the cut's slash is free of it.
+- **A swing that turns:** when the tip's last 3 m go about 52 degrees or more off the plane so far, or back, the cut begins anew.
+- **The line** lies in the plane, across the blade as it was at the touch, or where the blade pointed most straight ahead.
+- **A stab** sweeps no plane. It gets the angle of the game's own slash, short, at the blade's point.
+
+## Its life
+
+| | |
+|---|---|
+| Born | at the touch, or as the blade passes straight ahead, or at the swing's end if it never does. A touch after that: the same swing's slash, anew, there |
+| First 0.1 s | its angle still settles with the swing's plane |
+| First 0.15 s (`follow`) | it goes with the cockpit, by the game frame of the picture it is drawn in |
+| Then | it stays where it is in the world, until 0.9 s (`last`). At 200 m/s you fly past it at once |
+| At most | three at a time, the newest |
+| Missing frames, a jump of the tracking, the other hand | the swing ends there: nothing joins the two sides |
+
+**It lets go** in the same frame when the AC is not in play or not there (death, a menu, the garage, loading, a scene), when the file goes or
+says off, and when the AC is suddenly somewhere else. After a third of a second without a frame of the arms nothing is shown. With the
+sword gone (used up, put away) the slash that hangs there stays for its time, as the game's does.
+
+## The picture
+
+Drawn like the blade ([BLADE.md](BLADE.md)): into both finished eyes, or neither, hidden by what stands before it where the scene's depth is
+known (else it is drawn over everything). 257 pieces, all worked out from the slash's number and age, so both eyes see the same sparks. The times are the game's own:
+a sheet for 0.13 s, the line, 26 threads, up to 110 sparks and 70 balls, two bolts of lightning until 0.3 s. It was held beside the
+recording's frames by eye, on a made-up hall of about the same light; not in the game and not in the headset.
+
+It costs the GPU at most 0.24 ms for both eyes at 2944x3216, two at once 0.51 ms, after 0.3 s a quarter of that (RX 9070 XT, without
+the game).
+
+## The words
+
+`rubiconvr_sword_slash.txt` next to the game's exe, read again every 250 ms. An empty file is enough. No file: off.
+
+| Word | Default | |
+|---|---|---|
+| `on`, `off` | on | |
+| `turn <clockwise> <far side up> <to the right>` | 0 0 0 | degrees on top of the cut's own angle, as you see it |
+| `move <right> <up> <ahead>` | 0 0 0 | metres on top of its place |
+| `size <0.1..5>` | 1 | times everything |
+| `length <metres>` | 30 | from end to end |
+| `width <0.1..10>` | 1 | times the thickness |
+| `last <seconds>` | 0.9 | until it is gone |
+| `follow <seconds>` | 0.15 | how long it goes with the cockpit |
+| `light <0..5>`, `sparks <0..1>`, `colour <RRGGBB>` | 1, 1, 3CDCA0 | |
+| `hold on\|off` | off | always at the angle of the game's own, only the place follows the cut |
+| `test on\|off` | off | one ahead of the seat every 1.5 s, without a swing: for `turn`, `move` and the look |
+| `picture on\|off` | on | off: only the place is worked out, for another picture |
+| `log on\|off` | on | a line for each slash |
+
+`turn`, `move` and `size` also move a slash that hangs there already. There is no `probe`: that is feat/sword-effect's.
+
+The log: `sword slash 4: a cut that touched something, -0.8 7.9 7.2 m right, up, ahead of the AC's place; its line falls 34 degrees to the
+right; the tip went 14.2 m at up to 121 m/s, 98 % of it in one plane, 17 frames`.
+
+## In the code
+
+`src/slash/SlashPlane.h` (the cut), `SlashStory.h` (where, how long, the words on it), `SlashConfig.h`, `SlashLook.h`, `SlashShaders.h`,
+`SlashPass.cpp` (Direct3D), `SwordSlash.cpp` (live). Self-test: `sword_slash_selftest`, `--png <folder>` writes pictures of its life, `--gpu` times it.
+The test was broken on purpose in 20 ways, and each was noticed (four only after the test was made better).
+
+**For the game's own effect in place of our picture:** `slash::PlacesNow(frame, out)` gives the slashes of a game frame, any thread, a few
+microseconds. A `Place` is the middle, three axes (the line the way the tip went, the cut's normal, away along the blade), half the
+length, the age, touched or not, and a number that goes up with each new one. `CarryTo(game, place)` gives the transform that takes the
+game's slash there, as a matrix of the game's kind; `GameSlash(seat)` says where the game's own stands [its angle live, its middle a guess
+from the picture]. `picture off` takes ours away.
 
 # What is known of the game's effects
 
@@ -91,8 +177,21 @@ branch again. So cherry-pick 2fbf804 rather than merge it. The signatures, each 
 
 The notifier's vtable has no signature that is found only once.
 
-# For the game's own effect in place of our picture
+## Turning the game's own slash: not built
 
-Where the slash is and how it looks are two parts. The place is given for a game frame and a moment: the middle, the line, the cut's normal and the way ahead in the
-world, half the length, the age. A second function gives the transform that takes the game's own slash to that place. A caught effect
-needs only these two. Their names follow here when they are built (`src/slash/SlashStory.h`).
+No safe way is shown yet. The one kind of effect that could be turned by a write keeps a plain matrix, and whether the slash is one is
+not known; its look speaks against it. The four questions above decide it. Until then nothing of the game's is written here.
+
+# To test in the headset
+
+1. `rubiconvr_vrik.txt` with `arms on`, an empty `rubiconvr_sword.txt`, an empty `rubiconvr_sword_slash.txt`, a pulse blade on the left arm. Start the
+   training.
+2. Write `test on` into the last file. Every second and a half a slash appears ahead of you. Close one eye, then the other: both see
+   it. Compare it with the game's (`off` in `rubiconvr_sword.txt`, left trigger). Tune `width`, `light`, `length`. Then take `test on` out.
+3. Pull the trigger, swing level through the air. The line lies level, ahead of you.
+4. Swing from above, then slanted both ways. The line follows each. If it is always off by the same angle, put that into `turn`.
+5. Hit an enemy. The line goes through the place you touched. If it lies beside it, `move`.
+6. Swing twice, quickly. Two lines cross; the second stays when the sword goes.
+7. Swing while you boost and turn. The angle is still your arm's. If the line is gone too soon, `follow 0.5`.
+8. Open the menu right after a swing: the line is gone at once.
+9. Stab. A short line at the point, at the game's angle.

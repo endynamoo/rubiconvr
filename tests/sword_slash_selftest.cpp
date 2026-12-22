@@ -273,6 +273,50 @@ void Cuts() {
         Check(!k.Add({nan, 0, 0}, {0, 0, 8}) && !k.Add({1, 2, 3}, {1, 2, 3}) && !k.Any() && k.Now().kind == Kind::None, "a place that is none is not taken");
     }
     {
+        // In the middle of a swing that still goes on: frames missing, or the hand found 9 m away. It ends there, with what was
+        // cut until then, and nothing of the other place is in it.
+        for (const bool jump : {false, true}) {
+            Swings w;
+            Swings::In in;
+            Arc a;
+            a.falls = 0;
+            int ended = 0;
+            Cut kept;
+            for (int i = 0; i < 24; ++i) {
+                const bool there = i < 14;
+                const V3 d = a.Blade(static_cast<float>(i) / 22), off = there ? V3{} : V3{0, -9, 0};
+                const V3 root = a.shoulder + d * a.root + off, tip = a.shoulder + d * a.tip + off;
+                blade::Blade& b = in.b;
+                b.there = b.on = true;
+                b.lit = 1;
+                b.dt = i == 14 && !jump ? 0.3f : 0.011f;
+                b.tickMs = 1000 + static_cast<uint64_t>(i) * 11 + (i >= 14 && !jump ? 300 : 0);
+                b.root = {root.x, root.y, root.z};
+                b.tip = {tip.x, tip.y, tip.z};
+                b.swings = i >= 5;
+                b.swing = i >= 5 ? 0.8f : 0.0f;
+                const Swings::Out o = w.Step(in);
+                if (o.ended && i == 14) {
+                    ++ended;
+                    kept = o.cut;
+                }
+            }
+            Check(ended == 1 && kept.kind == Kind::Cut && Line(kept.axes.normal, a.Normal()) < 1 && kept.centre.y > 6,
+                  jump ? "the tracking finds the hand elsewhere in a swing: it ends there" : "frames missing in a swing: it ends there");
+        }
+    }
+    {
+        // From straight ahead to the side: known for a swing only some frames later, when the blade points away already.
+        Sim s;
+        Arc a;
+        a.a0 = 0;
+        a.a1 = 95;
+        s.Swing(a);
+        const double off = s.born.size() == 1 ? Degrees(s.born[0].cut.axes.away, {0, 0, 1}) : 999;
+        std::printf("      from straight ahead to the side: the slash %.1f degrees off ahead\n", off);
+        Check(off < 5, "the frames before a swing counts belong to it");
+    }
+    {
         // The other hand's blade: its first frame is not a swing from the one to the other.
         Swings w;
         Swings::In in;
@@ -638,16 +682,21 @@ void Picture(const std::string& folder) {
     {
         // Thinner, then dimmer, then gone.
         double wide[4], light[5];
+        int middle[5];
         const float ages[] = {0.03f, 0.12f, 0.35f, 0.7f, 0.89f};
         for (int i = 0; i < 5; ++i) {
             const Place p = cut(30, ages[i]);
             const std::vector<uint8_t> s = Draw(g, pass, black, eyes[0], {p}, bare);
             if (i < 4) wide[i] = FitLine(g, s, eyes[0], p, -5, 0).wide;
             light[i] = Light(s);
+            const rig::Px c = rig::Where(g, eyes[0], p.centre);
+            middle[i] = rig::Red(g, s, c.x, c.y);
         }
         std::printf("      %.0f px wide after 0.03 s, %.1f after 0.12, %.1f after 0.35; the picture's light %.2f %.2f %.2f %.2f %.3f\n", wide[0], wide[1], wide[2], light[0], light[1], light[2], light[3], light[4]);
         Check(wide[0] > 25 && wide[0] > 2 * wide[1] && wide[1] > wide[2] && wide[2] > 1 && light[0] > light[1] && light[1] > light[2] && light[2] > light[3] && light[3] > light[4] && light[4] < 0.05,
               "a broad sheet, then a line, then a hairline that goes out");
+        std::printf("      its middle's red %d %d %d %d %d\n", middle[0], middle[1], middle[2], middle[3], middle[4]);
+        Check(middle[0] > 240 && middle[1] > 240 && middle[2] > 150 && middle[3] < 0.7 * middle[2] && middle[3] > 25, "its middle is white at first and dims while it hangs");
         Place gone = cut(30, 0.9f);
         Check(Draw(g, pass, black, eyes[0], {gone}) == black.rgba && Draw(g, pass, black, eyes[0], {}) == black.rgba, "after its time, or with none: the picture is as it was");
         Place slow = cut(30, 1.0f);
