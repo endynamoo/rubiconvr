@@ -808,6 +808,9 @@ struct Learned {
     bool moving = false;        // proven while the AC moved
     float bindMetres = 0, bindDeg = 0;  // the median distance of its binds from the rest pose's
     int tests[4] = {-1, -1, -1, -1};    // the entries FitSpace reads; the first is the one nearest the root
+    // Of three bones at most, none of them the skeleton's root: what a hand holds or what hangs on an arm or on the chest. It goes where
+    // that bone goes, with every movement of its own (a gun's slide).
+    bool held = false;
     int nTests = 0;
     int nBones = 0;  // the different bones among them: three or more tell one pose from another
     // The first test entry is on the skeleton's root itself (a bone that never moves in the model, or its child).
@@ -959,32 +962,70 @@ inline void NoteBind(Learned* l, const Xf* refInv) {
 // - where that does not decide (the hand's twist helper lies where the wrist does), or the part has an origin of its
 //   own (a weapon), a bone on the way from the root to a hand or the head (`line`) before a helper beside it, and of
 //   several of those the one furthest from the root (the chest, not a link of the spine; the hand, not its root).
+// - and before that one that keeps, with the entries beside it, the skeleton's order: a part has them in that. (Both shoulders stand
+//   still against the chest most of the time: left and right are the same till then.)
 // `named`: the bind alone says it, by a clear margin, so nothing is left to wait for.
 template <class Bind>
 void NameBones(Learned* l, int bones, const Xf* refInv, const std::vector<uint8_t>& line, Bind&& bind) {
     l->named.assign(static_cast<size_t>(l->count), 0);
     const bool rest = l->RestLike();
     auto onLine = [&](int b) { return static_cast<size_t>(b) < line.size() && line[b]; };
+    struct Could {
+        std::vector<std::pair<float, int>> off;  // the bones it may be on: how far from the rest pose's, in metres and tenths of a radian
+        float tie = 0;                           // those up to here are as good as the best
+        int from = -1, till = -1;                // the first and the last of them that keep the skeleton's order
+    };
+    auto find = [](const Could& x, auto&& better) {
+        int r = -1;
+        for (const auto& [far_, b] : x.off)
+            if (far_ <= x.tie && better(b, r)) r = b;
+        return r;
+    };
+    std::vector<Could> could(static_cast<size_t>(l->count));
     for (int i = 0; i < l->count; ++i) {
         if (l->bone[i] < 0 || (l->how[i] != How::Sure && l->how[i] != How::Rest)) continue;
+        Could& x = could[i];
         if (l->set[i].Count() < 2) {
             l->named[i] = 1;
+            x.off.push_back({0.0f, l->bone[i]});
             continue;
         }
-        std::vector<std::pair<float, int>> off;  // how far from the rest pose's, in metres and tenths of a radian
         for (int b = 0; b < bones; ++b) {
             if (!l->set[i].Has(b)) continue;
             const Xf ib = bind(i, b);
-            off.push_back({std::sqrt(AxesF2(ib, refInv[b])) * 10.0f + Apart(ib, refInv[b]), b});
+            x.off.push_back({std::sqrt(AxesF2(ib, refInv[b])) * 10.0f + Apart(ib, refInv[b]), b});
         }
-        std::sort(off.begin(), off.end());
-        const float tie = rest ? off[0].first + 0.05f : 1e30f;
-        int bone = off[0].second;
-        for (const auto& [far_, b] : off)
-            if (far_ <= tie && onLine(b) && (!onLine(bone) || b > bone)) bone = b;
-        size_t near_ = 0;
-        while (near_ < off.size() && off[near_].first <= tie) ++near_;
-        l->named[i] = rest && near_ == 1 && off[0].first < l->bindMetres + 0.5f;
+        std::sort(x.off.begin(), x.off.end());
+        x.tie = rest ? x.off[0].first + 0.05f : 1e30f;
+    }
+    // Forwards the first bone each can have that is not before the last entry's, backwards the last one. Where there is none the order
+    // ends (a part need not keep it all through), and begins anew.
+    int last = -1;
+    for (Could& x : could) {
+        if (x.off.empty()) continue;
+        x.from = find(x, [&](int b, int r) { return b >= last && (r < 0 || b < r); });
+        if (x.from < 0) x.from = find(x, [](int b, int r) { return r < 0 || b < r; });
+        last = x.from;
+    }
+    last = bones;
+    for (size_t i = could.size(); i-- > 0;) {
+        Could& x = could[i];
+        if (x.off.empty()) continue;
+        x.till = find(x, [&](int b, int r) { return b <= last && b > r; });
+        if (x.till < 0) x.till = find(x, [](int b, int r) { return b > r; });
+        last = x.till;
+    }
+    for (int i = 0; i < l->count; ++i) {
+        const Could& x = could[i];
+        if (x.off.size() < 2) continue;
+        const bool order = x.from <= x.till;
+        int bone = -1;
+        for (const auto& [far_, b] : x.off) {
+            if (far_ > x.tie || (order && (b < x.from || b > x.till))) continue;
+            if (bone < 0 || (onLine(b) && (!onLine(bone) || b > bone))) bone = b;
+        }
+        const bool alone = x.off[1].first > x.tie;
+        l->named[i] = rest && alone && x.off[0].first < l->bindMetres + 0.5f;
         l->bone[i] = static_cast<int16_t>(bone);
         l->ib[i] = bind(i, bone);
     }
@@ -1360,6 +1401,72 @@ inline bool CarryFingers(Learned* l, const Pose& p, const Xf& v, const uint8_t* 
         if (static_cast<size_t>(i) < l->named.size()) l->named[i] = 0;
     }
     return !off.empty();
+}
+
+// Which bones the pose is right about in the drawn frame: each has an entry that lies on it, or on one it carries (two steps down at
+// most). `but`: not by this one.
+struct SeenBones {
+    std::vector<int> right;  // entries
+    const Learned* l = nullptr;
+    const std::vector<int16_t>* parents = nullptr;
+    bool At(int bone, int but) const {
+        for (int j : right) {
+            if (j == but) continue;
+            int b = l->bone[j];
+            for (int up = 0; up <= 2 && b >= 0 && b < static_cast<int>(parents->size()); ++up, b = (*parents)[b])
+                if (b == bone) return true;
+        }
+        return false;
+    }
+};
+
+// Entries with another bone's name, for certain: the pose is right about that bone in this very frame, as another entry says (or
+// `measured`, from another palette: all of its bones; `sure` without it: all there are), and this one does not lie on it, but on one
+// that had moved alike in every look before. (That it lies there is what says that the pose is right about that one. A hand that was
+// closed from the start has all its fingers named as the hand, and they part from it together.) (A whole hand that lies elsewhere is a pose that is not the drawn one's, and says nothing
+// of the names. run72: one of 106 had the name of a bone of the collar that moved as its own did until a shot, and both arms were taken
+// off for it.) The old name stays among those it may have. One that lies on none of them keeps its name: it is drawn where the player
+// has that bone in any case, and one frame is no reason. How many were changed.
+template <class EntryOf>
+inline int ReHome(Learned* l, const Pose& p, const BoneSet* measured, const Xf& v, const uint8_t* on, int n, bool sure, EntryOf entry,
+                  const Xf* refInv, const std::vector<int16_t>& parents) {
+    const float f2 = F2OfDeg(3.0f);
+    n = std::min({n, p.n, static_cast<int>(parents.size())});
+    SeenBones seen;
+    seen.l = l;
+    seen.parents = &parents;
+    std::vector<int> off;
+    for (int i = 0; i < l->count; ++i) {
+        const int b = l->bone[i];
+        if (b < 0 || b >= n || (l->how[i] != How::Sure && l->how[i] != How::Rest) || (measured && !measured->Has(b))) continue;
+        if (Close(entry(i), Predict(l->ib[i], p.model[b], v), f2, 0.10f)) seen.right.push_back(i);
+        else if (on[b]) off.push_back(i);
+    }
+    auto certain = [&](int bone, int but) { return measured ? measured->Has(bone) : sure || seen.At(bone, but); };
+    std::vector<std::pair<int, int>> to, old;
+    for (int i : off) {
+        const int b = l->bone[i];
+        if (!certain(b, i)) continue;
+        const Xf e = entry(i), rest = Mul(l->ib[i], l->at[b]);
+        int best = -1, bestGap = 0;
+        float least = 1e30f;
+        for (int o = 0; o < n; ++o) {
+            if (o == b || !l->set[i].Has(o) || (measured && !measured->Has(o))) continue;
+            const Xf want = Predict(Mul(rest, Inverse(l->at[o])), p.model[o], v);
+            if (!Close(e, want, f2, 0.10f)) continue;
+            const float cost = Apart(e, want) + 0.1f * DegOfF2(AxesF2(e, want));
+            // Of those that lie there as well, the one nearest in the skeleton to the entry before it: they come in its order.
+            const int before = i < 1 ? -1 : !to.empty() && to.back().first == i - 1 ? to.back().second : l->bone[i - 1];
+            const int gap = before < 0 ? 0 : o > before ? o - before : 2 * (before - o) + 1;
+            if (best >= 0 && (cost > least + 0.02f || (cost > least - 0.02f && gap >= bestGap))) continue;
+            best = o, bestGap = gap, least = std::min(least, cost);
+        }
+        if (best >= 0) to.push_back({i, best}), old.push_back({i, b});
+    }
+    if (to.empty()) return 0;
+    Rename(l, to, refInv, parents);
+    for (const auto& [i, b] : old) l->set[i].Add(b);
+    return static_cast<int>(to.size());
 }
 
 // Entries that followed nothing, however often they were looked at: carried with an entry beside them that does.
@@ -1785,8 +1892,8 @@ struct Config {
     bool learn = false, arms = false, test = false;
     bool hide = false, hideShadows = false, hideDraws = false;
     bool sweep = false, list = false;
-    bool pose = false;
-    bool HoldsPose() const { return (arms || learn) && !pose; }
+    bool hold = false;
+    bool HoldsPose() const { return arms && hold; }
     bool Writes() const { return arms || (hide && !hideDraws); }
     bool Any() const { return learn || arms || hide || sweep; }
 };
@@ -1818,7 +1925,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         if (w[i] == "learn") c.learn = true;
         else if (w[i] == "sweep") c.sweep = true;
         else if (w[i] == "list") c.list = true;
-        else if (w[i] == "pose") c.pose = true;
+        else if (w[i] == "hold") c.hold = true;
+        else if (w[i] == "pose") {}  // what it did is so without it now
         else if (w[i] == "arms") {
             c.arms = next != "off";
             c.test = next == "test";

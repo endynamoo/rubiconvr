@@ -330,6 +330,7 @@ int main(int argc, char** argv) {
     const Rig r = MakeRig();
     BuildWorld(r);
     rv::palette::SetPoseHold(&Hold);
+    rv::palette::SetDrawnHere(&DrawnHere);
 
     rv::palette::Start();
     Check(!rv::palette::Armed() && !g_event, "without the file: nothing armed, no detour told anything");
@@ -473,7 +474,7 @@ int main(int argc, char** argv) {
     // ---- off: what is ours is put back -------------------------------------------------------------------------------------------------
     Words("");
     for (int i = 0; i < 90; ++i) game.Frame();
-    Check(g_held.load() == 0, "off: the VRIK body's own write is let go");
+    Check(g_held.load() != 1 && g_drawnHere.load() != 1, "off: the arms are not drawn from here, the VRIK body's own write goes on");
     right = close = wrong = untouched = others = 0, worst = 0;
     for (int i = 0; i < 20; ++i) game.Frame();
     Check(right == 0 && wrong == 0 && untouched > 100, "off: the game's own bytes are back, though it built nothing");
@@ -485,7 +486,7 @@ int main(int argc, char** argv) {
     right = close = wrong = untouched = others = 0, worst = 0;
     game.Run(60);
     Check(right == 0 && wrong == 0 && Logged("`arms` has no source") > 0, "arms with no solve connected: said, and nothing written");
-    Check(g_held.load() == 1, "... and the VRIK body's own write into the pose is held back");
+    Check(g_held.load() != 1 && g_drawnHere.load() != 1, "... and the VRIK body's own write into the pose goes on");
     rv::palette::SetArmSource(&LatestAnswer);
     game.Run(200);
     Check(right == 0 && wrong == 0 && Logged("the VRIK body gives no arms") > 0, "arms with a VRIK body that gives none (no controller): said, and nothing written");
@@ -550,9 +551,10 @@ int main(int argc, char** argv) {
                 close, wrong, worst, untouched, others);
     Check(right + close > 300 && wrong == 0 && untouched == 0 && others == 0,
           "fast moves with poses never seen whole: never back to the game's arm for a frame (no flicker)");
-    Words("arms pose");
+    Check(g_held.load() != 1 && g_drawnHere.load() == 1, "the arms are drawn from here, and the VRIK body writes the pose as well");
+    Words("arms hold");
     game.Run(60);
-    Check(g_held.load() == 0, "`pose`: the VRIK body may write the pose as well");
+    Check(g_held.load() == 1, "`hold`: it does not");
     g_haveAnswer = false;
 
     // ---- the head --------------------------------------------------------------------------------------------------------------------------------

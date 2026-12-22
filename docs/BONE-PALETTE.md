@@ -102,16 +102,16 @@ lists being submitted; the bytes go in at its `TryWrite(at(o.first), ...)`.
   the arms since, does not matter. A bone with an entry that is surely its own is vouched for; a wrist that has always moved
   with its hand is taken by its entry's name, as a guess that is better than the forearm's.
 - **What is written is bind x the player's bone x the AC's place as drawn**, for every entry. Nothing of a snapshot goes in.
-- **Nothing is shown before it was checked** (`Prove`): each palette must lie on that pose three times. One that lies wrong in
-  three frames in a row takes all arms back to the game's at once and is learned again.
-- **All or nothing** (`Judge`). The palettes with a bone of the chest or anything it carries (arms, head, what the hands hold)
-  go together. They come on after 45 frames in a row in which every one could be written, and after 45 looks with an exact
-  pose while the AC moves by more than 3 m or turns by more than 20 degrees a second. They go off when frame after frame has
-  one that fails (about 60). Never within 3 seconds of the last change, but for a wrong bone.
-- **A weapon or the head that is only where another mech's could be as well**: the frame is left to the game, all of it, when
-  nothing of it is written yet; else it is counted (`A PART LEFT OUT`).
-- **A palette with the legs' bones is never written.** If one is about to be, the arms go off and stay off until a new AC, or
-  until `arms` is taken out of the file and put in again; the log says `STOPPED`.
+- **Nothing is written before it was proven** (`Prove`): each palette must have been learned from frames whose very pose was known
+  (not from a snapshot of about that time), and then lie on the drawn pose three times.
+- **They come on together** (`Judge`): the palettes with a bone of the chest or anything it carries (arms, head, what the hands
+  hold), after 45 frames in a row in which every one could be written, and 45 looks with an exact pose while the AC moves by more
+  than 3 m or turns by more than 20 degrees a second. Until then, and in every frame the palettes do not write, the arms are the
+  VRIK body's own write into the pose.
+- **They stay on.** No frame and no entry takes them off again: section 9 has every doubt with its answer. Two things do: a new AC,
+  and the legs' stop.
+- **A palette with the legs' bones is never written.** If one is about to be, the palettes are off until a new AC, or until `arms`
+  is taken out of the file and put in again; the log says `STOPPED`. The arms are then those of the VRIK body's own write.
 - **Where a draw's bones are bound** comes from its root signature: how long the table is and which of it are constant
   buffers. The place is kept for the mesh **and** the signature, because the shader decides it.
 - What the game had there is kept (`Ledger`). If it does not build a palette again (a pause), the next write starts
@@ -120,10 +120,11 @@ lists being submitted; the bytes go in at its `TryWrite(at(o.first), ...)`.
 - **Another AC with the same part** has the same mesh and so the same draw. Its palette does not fit the player's
   pose or place and is left alone (counted as `another AC's`).
 
-**One writer.** While the file says `learn` or `arms`, the VRIK body's own write into the pose is held back
-(`vrik::HoldWrites`), whatever `at` says in `rubiconvr_vrik.txt`. It still solves and publishes. The palettes the
-game builds are then of its own pose alone, which is what they are matched against. The word `pose` lets it write
-as well.
+**Two writers, all the time.** The VRIK body writes its arms into the pose (`at pose`) as if the palettes were not there, and the
+palettes are written on top. *The pose decides what the game draws at all, the palettes decide how.* In run72 the pose write was
+held back while the palettes wrote: the game then left out of the picture what its own pose had out of view, the gun and the wrist's
+sword, for up to 0.7 s at a time, with the player's hand empty (section 9). The pose the palettes are matched against is whichever
+of the two the game drew with; one frame in about 16 is its own. The word `hold` holds the pose write back again, to compare.
 
 **Safety.** Hooks only in D3D12Core.dll; nothing in the exe. Writes only into buffers the game made for the GPU,
 guarded, and only values that are finite. Only while the head camera sits at the AC's eyes (`camwrite::AcEyesOn`).
@@ -138,7 +139,8 @@ are then live.
 | `learn` | read-only: find the palettes and log them |
 | `arms` | write the VRIK body's arms into them (needs `arms on` in `rubiconvr_vrik.txt`; learns as well) |
 | `arms test` | the right arm raised 60 degrees instead: no controllers or VRIK needed |
-| `pose` | leave the VRIK body's own write into the pose on as well (two writers) |
+| `hold` | hold the VRIK body's own write into the pose back while the palettes write, as in run72: only to compare |
+| `pose` | nothing any more (it let that write go on; now it always does) |
 | `hide head` | the head part onto the neck, in the view only, if the shadows have a palette of their own |
 | `hide head draws` / `shadows` | leave its draws out of the view instead / hide it in the shadows too |
 | `sweep` | read all upload memory once, whatever binds it |
@@ -150,10 +152,11 @@ are then live.
    `rubiconvr_palette.txt` with `arms`. Start the game. The log must say
    `palette: ... the AC's bone palettes are ARMED`.
 2. In a mission, stand still for 3 seconds. Then walk and turn, aim, fire **both** arms and melee, with a short stop now and
-   then. Until every part was seen to follow the AC the arms are the **game's**: 5 to 10 seconds in the made-up sortie.
-3. The arms, the chest and the guns change over to the player's by themselves, all in the same frame (the line `ARMS: the
+   then. Until every part was seen to follow the AC the arms are those of the pose write, with its odd single frame: about 5
+   seconds in the made-up sortie.
+3. The arms, the chest and the guns change over to the palettes by themselves, all in the same frame (the line `ARMS: the
    player's body is ON`). Hold them still for 10 seconds, then move them, boost, fire.
-4. Compare: empty the palette file and the VRIK body's `at pose` is back at once.
+4. Compare: empty the palette file and only the VRIK body's `at pose` is left, at once.
 
 ### The lines that decide
 
@@ -162,7 +165,9 @@ are then live.
 | `FOUND #n, an arm: ... in upload memory at ...` and `#n is PROVEN` | found; the line names the draw, the slot, the layout and the space |
 | `THE AC'S PALETTES: 8 (4 with arm bones ...)` | how many; both arms and both hand weapons are wanted |
 | `ARMS: frames drawn with the player's arms +N` | N is the game's frame rate: every frame is written |
-| `ARMS: the game's own arms are shown, all of them: <why>` | not changed over yet, and what it waits for |
+| `ARMS: the palettes do not draw the arms, ...: <why>` | not changed over yet, and what it waits for |
+| `HELD: ... the left arm +N not drawn by the game, +M drawn there and not taken for the player's` | for each arm, the frames with the player's arms and without what that hand held a moment before. N: the game itself left it out (it had taken the pose back). M: it was drawn there and not written: a gun away from its hand. M should be 0 |
+| `KEPT ON: N entries ... were given the one they lie on; the AC's place carried on in M submits` | doubts that ended in the game's arms before run72's mend |
 | `... kept the game's bones among the player's +0 (a FLICKER when not 0)` | the number for the flicker |
 | `changed over N times` | 1 in a sortie is right |
 | `frames left to the game because the AC's place in them was not certain +N` | 0 is right. As many as there are frames: the arms cannot come on |
@@ -195,22 +200,24 @@ copy into GPU memory.
 
 **Not covered, or not known**
 
-- **Motion vectors** [open]. If the game reads the last frame's palette from the last frame's buffer, that holds our
-  arms already and is right. If it builds a copy of the old pose, the arms' own movement is missing from the
-  vectors: FSR/DLSS and motion blur could smear a fast arm.
+- **Motion vectors** [offline]. The frame before's bones, read by the view for them, are told apart by the place: where the game
+  reads that frame's own buffer they stay as they were drawn, where it builds them again they get that frame's arms and place. In
+  run72 they were written like this frame's, and a gun was smeared while the AC moved.
 - **Draws not learned yet**: another level of detail, or a pass whose draw of the arm nobody has looked at. The arm
   is the game's there until one look at it (every draw gets one within seconds, and a known part is recognised at once).
 - `ExecuteIndirect` draws: not read (none were seen in missions, run10 [live]).
 - Skinning stored as quaternions.
-- **What the game thinks**: this changes the picture only. Bullets, melee and lock-on start from the game's own pose.
-  If some of them followed the arms with `at pose`, they stop doing so while that write is held back.
+- **What the game thinks**: this changes the picture only. Bullets, melee and lock-on go by the pose, as with `at pose` alone.
+- **A frame the game draws with its own pose and leaves the gun out of**: nothing can be written into what is not drawn. `HELD:`
+  counts them, for each arm.
 - **Whether the head's palette is shared with the shadows** [open]: the log says `SHARED` and then leaves it alone.
 
 ## 7. Cost
 
-[offline, the made-up game at 120 fps with 14 draws of the AC] 1 to 3 ms a second on the submitting threads (one
-submit 0.05 ms). The snapshot thread wakes about 3000 times a second for a few microseconds; the VRIK body's `at
-pose` thread, which kept a core busy, sleeps meanwhile. The real game's numbers are in the `write:` line.
+[live, run72] about 1 ms a frame on the submitting threads (at most 1.03 ms). [offline, the made-up game at 110 fps] 0.6 ms a frame
+there, and 0.9 ms a second in Present (at most 3.4 ms in one call, with six copies of the test at once). The snapshot thread wakes
+about 3000 times a second for a few microseconds, and the VRIK body's `at pose` thread runs beside it. The `write:` line has the
+numbers of a run.
 
 ## 8. run62: why the arms were found and not written
 
@@ -290,8 +297,9 @@ that was never found is not in it (`THE AC'S PALETTES` in the `learn` line says 
 
 **Still open:**
 
-- **A new AC while locked on, with our threads late.** Its arms stay the game's (0 to 9 frames of about 1940 are the player's, none
-  is wrong): too few looks have an exact pose. With the threads in time it is learned (200 frames in the live self-test).
+- **A new AC while our threads are late.** With looks 5 to 40 ms late none of the snapshots is the drawn frame's, and nothing is proven:
+  the arms are the pose write's until the threads are in time, and the palettes come on 2 to 8 seconds after that (the made-up game).
+  Nothing learned that way is shown.
 
 **What the made-up game cannot say** [open]: how the skeleton's `Root` moves under its `Master` in the game (the logs of run62 and
 run63 tell the two apart, so one of them moves; the self-test bobs and leans `Root`), and in which order the game submits the
@@ -304,6 +312,44 @@ none was "roughly". The misses were as many at a standstill.
 **Not known from that log** [open]: whether an arm's palette fails to fit at 100 to 229 m/s. It would be written
 either way now; the palette's own line says how far off it was.
 
-**Is what was learned kept for the next start?** No. With 4. gone, learning needs one still look and then five looks while
-the AC moves. A stored table would save those seconds only, and it would have to be checked by the same looks
-before anything is written: a new weapon or part is a new table.
+**Is what was learned kept for the next start?** No. It would save the first seconds only, in which the pose write has the arms
+anyway, and it would have to be checked by the same looks before anything is written.
+
+## 9. run72: the player's body is in control the whole time
+
+run72 was the first run in which the palettes wrote. It showed the game's arms for seconds, a hand without its gun and a gun without
+its hand, and the wrist's sword never on the player's arm **[live]**. What its log says, and the rule since: *once they are on, the
+palettes never end in the game's arms for a doubt.* Offline only: not seen in the headset yet.
+
+**Why the gun was not there** (read from the log, the leaving out itself was not seen): in those seconds the gun's draws are missing,
+about 44 a second and not 450, and the sword's are none. The game leaves out what its own arm has out of view, and the pose it asked
+was its own, because the VRIK body's write was held back. So that write is never held any more.
+
+| doubt | was | is |
+|---|---|---|
+| an entry does not lie on its bone (a collar's with a neighbour's name, until the first shot) | both arms off, learned again | it gets the bone it lies on, one of those that had moved alike, in that very frame; one that lies on none keeps its name: it is drawn at the player's bone anyway |
+| a palette lies wrong frame after frame | off after 3 | it goes on being written; learned again only after 240 |
+| many frames in which something fails | off after about 60 | stays on |
+| the AC's place in a frame is not certain | the frame, or the lists that asked, left to the game | the place that is expected by the camera writes, or the way of the entry itself; corrected later in the frame when a palette says it |
+| no solved arms for a frame | the game's | the last ones, for up to 5 s |
+| a new AC in the middle of a frame | the rest of that frame the game's | the frame ends as it began, then learning starts; the pose write has the arms |
+| a part found while they are on (or a mesh of a known part with no bones yet) | the game's until known | looked at again within 12 frames; until then the pose write's |
+| a gun that slides at a shot, 5 cm against the hand | another mech's, so the game's | the player's: what is held is told by where the arm's palette has the bone that carries it (0.6 m, 60 degrees) |
+| the frame before's bones | written as this frame's | that frame's arms (section 6) |
+| the legs' bones in a palette about to be written | off | off, and the pose write has the arms |
+
+**What a hand holds goes with the hand.** A palette with three bones at most, all of the upper body, is a held part. It is written
+by the arms' own bones: each entry keeps its place against the bone that carries it as the game drew both, the recoil and all.
+Once it is proven no movement of its own makes it another's.
+
+**Learning with a second writer in the pose.** Snapshots show now the player's arms, now the game's. So a palette is learned in two
+steps: roughly, from the snapshots of about that time, until the arms' palette is known well enough to say which snapshot *is* the
+drawn frame's; then again from those frames alone. Only what came from the second step is proven and written. Where bones moved alike
+all the time (the left and the right shoulder, the fingers of a closed hand) no look tells them apart. Then the order of the entries
+does, which is the skeleton's **[live: run72's list of the arms' entries]**, and the first frame in which they part corrects the
+name. (In that list one entry was out of order: #11 had the right collar's name between two bones of the left arm. It is the one the
+arms were taken off for.) If the arms are not known after some
+8 seconds of movement, all of it is thrown away and learned from the beginning.
+
+**What it does not do:** the odd frames in which the game draws with its own pose and leaves the gun out (see `HELD:`); two guns of
+one make, left and right, are told apart by the place only.

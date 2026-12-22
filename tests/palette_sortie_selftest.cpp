@@ -27,6 +27,9 @@ double Seconds() {
 
 // How far the left hand's fingers are open. It is closed around what it holds from the start, and opens later (run67).
 float g_opened = 0;
+// A shot's recoil, 1 at the shot: the collar, the upper arm, the forearm and the hand (run72: the first shots of the sortie moved a
+// bone of the collar that had moved with the chest until then).
+float g_recoil = 0;
 
 // Its joints at a moment. `life`: how much they swing (standing: a little).
 Posed AcPose(const Rig& r, double t, float life, V3 at, float yaw, uint64_t seed) {
@@ -48,8 +51,15 @@ Posed AcPose(const Rig& r, double t, float life, V3 at, float yaw, uint64_t seed
         if (part == "Wrist" || part == "HandTwist") deg = 14, axis = {1, 0, 0};  // a roll, and its helper has the same
         if (name.starts_with("R_Finger") && name[8] != '0') deg = 8;             // the left fingers and the right thumb never move
         const bool roll = part == "Wrist" || part == "HandTwist";
+        const float kick = part == "UpperArm" ? 9.0f : part == "ForeArm" ? 5.0f : part == "Hand" ? 7.0f : 0.0f;
+        if (kick > 0 && g_recoil > 0) local[i].q = vrik::QNorm(vrik::QMul(local[i].q, Turn({0, 0, 1}, kick * g_recoil)));
         const float swing = deg * life * static_cast<float>(std::sin(t * (roll ? 1.3 : speed) + (roll ? (name[0] == 'L' ? 1.0 : 2.0) : phase)));
         local[i].q = vrik::QNorm(vrik::QMul(local[i].q, Turn(axis, swing)));
+        // The collar's next bone stays with the chest while the link before it swings, but for a shot.
+        if (part == "ClavicleLink")
+            for (int k = i + 1; k < r.N(); ++k)
+                if (r.names[k] == std::string("Offset_") + name[0] + "_Clavicle")
+                    local[k].q = vrik::QNorm(vrik::QMul(Turn(axis, -swing), Turn({0.3f, 0.9f, 0.3f}, 11 * g_recoil)));
     }
     return PosedFrom(r, local, at, yaw);
 }
@@ -83,6 +93,8 @@ struct Tally {
     int ours = 0, game = 0, mixed = 0, wrong = 0;  // by frame
     int changes = 0;                               // from all the game's to all ours, or back
     int flashes = 0;                               // the player's, then some or all the game's for ten frames at most, then the player's
+    int posed = 0;                                 // the player's by the VRIK body's own write into the pose (nothing written here)
+    int odd = 0;                                   // ... that the game had taken back when it drew (run71: about one in sixteen)
     float worst = 0;
 };
 
@@ -99,6 +111,27 @@ struct Sortie {
     float speed = 0, turn = 0;   // metres and degrees a second
     float enemyAway = 40;
     bool late = false;    // the module's threads are, and nobody waits for them
+    bool fire = false;    // a shot every 0.3 s, whatever else goes on
+    // The VRIK body's own write puts the player's arms into the pose as well (`posed`), in all frames but some, in which the game had
+    // taken them back when it drew (`odd`): one in `oddEvery`. In those the game leaves the gun and the blade out of the view, which
+    // its own arms have out of sight (`culls`).
+    bool posed = false, odd = false, culls = true, written = false;
+    int oddEvery = 16;
+    int absent[2] = {}, theirs = 0;
+    float slide = 0;
+    double writtenAt = -1;
+    // The frame before, for the draws that read its bones too (the motion vectors).
+    std::unordered_map<std::string, std::vector<Xf>> gameLast, drawnLast, gameNow, drawnNow;
+    std::unordered_map<std::string, uint64_t> homeLast, homeNow;
+    struct Past {
+        const Mesh* mesh;
+        uint64_t va;
+        bool kept;
+    };
+    std::vector<Past> past;
+    int pastSeen[2] = {}, pastWrong[2] = {};
+    bool pastGood = false;
+    std::string firstPast;
     bool swing = false;   // a sword attack: the left arm and the chest through a big arc, written four times a frame (run65)
     bool locked = false;  // the game aims both arms, several times a frame
     float twist = -1, twisted = 0;  // the player's chest turned this far from the legs, within a third of a second (torso_limit 180); -1: a swing
@@ -111,7 +144,7 @@ struct Sortie {
     int lastKind = 0;            // 1 all ours, 2 all the game's
     int enemyTouched = 0, othersTouched = 0;
     double firstOurs = -1;
-    std::string firstWrong, firstTouched, firstOther;
+    std::string firstWrong, wrongEntries, firstTouched, firstOther;
     std::unordered_map<std::string, int> left, leftNow;  // in frames with some of both: the meshes the game's bones were left in, by draws
 
     PartOf Mix(const std::vector<std::pair<const char*, int>>& list, V3 off, uint64_t own) const {
@@ -165,6 +198,9 @@ struct Sortie {
                                                        head = {{"Neck", 1}, {"Head", 4}};
         const V3 away{0.35f, 0.25f, 0.1f};
         meshes.push_back({"arms", Mix(arms, away, 0), 6144, -1, 0x255480000, {{41256, 0}, {18, 751416}, {5400, 41256}}});
+        // One entry of it lies where another bone of the collar does in the rest pose, and moves as that does but for a shot.
+        for (size_t i = 0; i < meshes.back().part.bones.size(); ++i)
+            if (meshes.back().part.bones[i] == r.Find("Offset_L_Clavicle")) meshes.back().part.ib[i] = Mul(Rigid({}, away), r.refInv[r.Find("Offset_R_Clavicle")]);
         meshes.push_back({"core", Mix(core, {}, 0), 6144, -1, 0x255360000, {{26646, 0}, {9000, 26646}}});
         meshes.push_back({"legs", Mix(legs, {}, 0), 3072, -1, 0x2558B0000, {{74082, 0}, {54, 752112}}});
         meshes.push_back({"gun", Mix(gun, {}, 77), 512, -1, 0x2556A0000, {{15990, 0}, {3000, 15990}, {600, 18990}}, true});
@@ -183,8 +219,8 @@ struct Sortie {
             t.Range(true, cbvs, 0);
             t.Range(false, textures, rv::nstereo::kToTheEnd);
         };
-        table(kSigView, 4, 6);
-        table(kSigGun, 5, 5);
+        table(kSigView, 5, 6);
+        table(kSigGun, 6, 5);
         table(kSigShadow, 2, 2);
         table(kSigScreen, 1, 3);
     }
@@ -210,6 +246,9 @@ struct Sortie {
     // An entry of the mesh with the bones where `model` has them.
     Xf Entry(const Mesh& m, size_t i, const std::vector<Qs>& model) const {
         const int b = m.part.bones[i];
+        // A gun's slide has a movement of its own on the hand, at each shot (run72: 4.8 cm, entries 2 to 4).
+        if (m.gun && !m.enemy && i >= 2 && i <= 4 && slide > 0)
+            return Mul(Mul(Mul(m.part.ib[i], Rigid({}, V3{0, 0.02f, -0.12f} * slide)), rv::body::FromQs(model[b])), RootOf(m));
         return b < 0 ? RootOf(m) : Predict(m.part.ib[i], rv::body::FromQs(model[b]), RootOf(m));
     }
 
@@ -321,7 +360,20 @@ struct Sortie {
         return va;
     }
 
+    // The player's own is left out for a while, as what is out of the picture is, and another mech has the same (run72: the log then
+    // counted "some of both", for a part that was not drawn).
+    const char* leftOut = nullptr;
     void DrawMesh(int list, const Mesh& m, bool shadow, std::vector<Drawn>* drawn) {
+        if (leftOut && !m.enemy && std::strcmp(m.name, leftOut) == 0) {
+            Mesh theirs = m;
+            theirs.enemy = true;
+            theirs.name = "another mech's blade";
+            static std::vector<std::unique_ptr<Mesh>> kept;
+            if (kept.empty()) kept.push_back(std::make_unique<Mesh>(theirs));
+            return DrawMesh(list, *kept[0], shadow, drawn);
+        }
+        if (culled && !shadow && m.attach && !m.enemy) return;
+        const std::string whole = m.name;
         for (const auto& [count, first] : m.draws) {
             const uint64_t built = Take(m.bufferBytes), bones = built;
             for (size_t i = 0; i < m.part.bones.size(); ++i) {
@@ -349,6 +401,27 @@ struct Sortie {
                 PutAt(two + 0x30, ObjectOf(m, m.enemy ? enemy.model : now.model));
                 cb.push_back(material);
                 cb.push_back({two, 256});
+                // The bones of the frame before: where that frame had them, or built once more from the game's own copy.
+                uint64_t old = bones;
+                const bool arm = whole == "arms" || (m.attach && !m.enemy);
+                if (arm && !homeNow.count(whole)) {
+                    homeNow[whole] = bones;
+                    for (size_t i = 0; i < m.part.bones.size(); ++i) gameNow[whole].push_back(Entry(m, i, now.model));
+                    if (gameLast.count(whole)) {
+                        const bool kept = frame / 50 % 2 == 0;
+                        if (kept) old = homeLast[whole];
+                        else {
+                            old = Take(m.bufferBytes);
+                            for (size_t i = 0; i < m.part.bones.size(); ++i) {
+                                Xf e = gameLast[whole][i];
+                                if (static_cast<int>(i) == m.gap) e.r0 = e.r1 = e.r2 = V3{};
+                                PutAt(old + i * 0x30, e);
+                            }
+                        }
+                        past.push_back({&m, old, kept});
+                    }
+                }
+                cb.push_back({old, m.bufferBytes});
             }
             Say(list, rv::listmirror::kPalIndexBuffer, m.ib);
             Bind(list, shadow ? kSigShadow : m.gun ? kSigGun : kSigView, cb, shadow ? 2 : m.gun ? 5 : 6);
@@ -381,8 +454,10 @@ struct Sortie {
     };
     std::vector<Copied> copies;
     std::vector<Drawn> objects;  // the weapons' own places, as drawn
-    bool homes = true;
+    bool homes = true, everHeld = false;
+    void (*midFrame)() = nullptr;  // once, between two passes of the next frame
     int extra = 0, viewAt = 0;
+    bool culled = false, another = false;
     static const uint8_t* Bytes(uint64_t va) { return va >= kGpuVa ? g_gpu + (va - kGpuVa) : g_upload + (va - kUploadVa); }
     void DrawScenery(int list, int k, bool shadow) {
         const uint64_t object = Take(256);
@@ -405,6 +480,7 @@ struct Sortie {
         const double jointsBefore = joints;
         Move(dt);
         const Posed old = newest;
+        g_recoil = fire ? static_cast<float>(std::exp(-std::fmod(clock, 0.3) / 0.06)) : swing ? static_cast<float>(std::abs(std::sin(clock * 6))) : 0.0f;
         // The left hand opens after five seconds; the bend is drawn a quarter of a second before the pose we read has it.
         const float ahead = 35 * std::clamp(static_cast<float>(clock - 5.0) / 0.4f, 0.0f, 1.0f);
         g_opened = 35 * std::clamp(static_cast<float>(clock - 5.25) / 0.4f, 0.0f, 1.0f);
@@ -440,11 +516,37 @@ struct Sortie {
             WriteGame(r, newest, yaw);
             if (!late) Seen();
         }
+        // The VRIK body writes the arms into the pose itself all the time (body/Vrik.cpp `at pose`): the game takes them back several
+        // times a frame, and draws its own in the odd one.
+        odd = frame % oddEvery == oddEvery / 2;
+        posed = !odd && g_held.load() != 1;
+        everHeld |= g_held.load() == 1;
+        if (posed) {
+            Posed ours = now;
+            ours.pose = std::make_shared<Pose>(*now.pose);
+            const std::vector<Qs>& in = behind && !answeredBefore.empty() ? answeredBefore : answered;
+            for (int b = 0; b < r.N(); ++b)
+                if (upper[b]) ours.model[b] = in[b], ours.pose->model[b] = rv::body::FromQs(in[b]);
+            if (!behind && !between) WriteGame(r, ours, yaw);
+            else {  // (what is in memory is the newest frame's)
+                Posed late_ = newest;
+                late_.pose = std::make_shared<Pose>(*newest.pose);
+                for (int b = 0; b < r.N(); ++b)
+                    if (upper[b]) late_.model[b] = answered[b], late_.pose->model[b] = rv::body::FromQs(answered[b]);
+                WriteGame(r, late_, yaw);
+            }
+            now = ours;
+        }
+        slide = g_recoil;
         Sleep(2);
 
         std::vector<Drawn> drawn[3];
         copies.clear();
         objects.clear();
+        past.clear();
+        std::swap(gameLast, gameNow), std::swap(drawnLast, drawnNow), std::swap(homeLast, homeNow);
+        gameNow.clear(), drawnNow.clear(), homeNow.clear();
+        culled = culls && odd;
         Say(3, kPalReset);
         for (int list = 0; list < 3; ++list) {  // two shadow cascades, the view
             const bool shadow = list < 2;
@@ -469,8 +571,14 @@ struct Sortie {
             rv::palette::OnEcl(1, &l);
             for (const Copied& c2 : copies)
                 if (list == 3) std::memcpy(g_gpu + (c2.dst - kGpuVa), g_upload + (c2.src - kUploadVa), c2.bytes);
+            if (list == 3 && midFrame) {  // the copies are with the GPU (one of the gun's palettes), the passes are not
+                std::exchange(midFrame, nullptr)();
+                another = true;
+                Sleep(60);
+            }
         }
         Judge(drawn);
+        if (std::exchange(another, false)) written = false, writtenAt = -1;
         rv::palette::OnPresent();
         Sleep(2);
     }
@@ -530,10 +638,17 @@ struct Sortie {
                     if (!Close(got, want, F2OfDeg(6.0f), 0.25f)) {
                         right = false;
                         if (!same && firstWrong.empty()) {
-                            char s[200];
-                            std::snprintf(s, sizeof(s), "frame %d, %s, entry %zu %s: %.2f deg, %.3f m off at %.0f m/s", frame, m.name, i,
-                                          r.names[m.part.bones[i]].c_str(), DegOfF2(AxesF2(got, want)), Apart(got, want), speed);
+                            char s[300];
+                            std::snprintf(s, sizeof(s), "frame %d, %s, entry %zu %s: %.2f deg, %.3f m off at %.0f m/s (%.2f deg, %.3f m from the game's%s)", frame, m.name, i,
+                                          r.names[m.part.bones[i]].c_str(), DegOfF2(AxesF2(got, want)), Apart(got, want), speed, DegOfF2(AxesF2(got, was)), Apart(got, was),
+                                          g_held.load() == 1 ? "" : ", the pose not held");
                             firstWrong = s;
+                            wrongEntries.clear();
+                        }
+                        if (!same && wrongEntries.size() < 1200 && firstWrong.find("frame " + std::to_string(frame) + ",") == 0) {
+                            char s[120];
+                            std::snprintf(s, sizeof(s), " %s %zu %s %.1f/%.2f;", m.name, i, r.names[m.part.bones[i]].c_str(), DegOfF2(AxesF2(got, want)), Apart(got, want));
+                            wrongEntries += s;
                         }
                     }
                 }
@@ -542,7 +657,7 @@ struct Sortie {
                     std::snprintf(s, sizeof(s), "frame %d, %.1f s, %s, the player at %.0f m/s, %.0f deg/s, the other mech %.0f m away", frame, clock, m.name, speed, turn, enemyAway);
                     firstTouched = s;
                 }
-                if (!m.enemy && moved && same) ++leftNow[m.name];
+                if (!m.enemy && moved && same && !posed) ++leftNow[m.name];
                 if (m.enemy) enemyTouched += same ? 0 : 1;
                 else if (!moved) {
                     othersTouched += same ? 0 : 1;
@@ -559,8 +674,8 @@ struct Sortie {
                         }
                     }
                 }
-                else if (std::strcmp(m.name, "head") == 0 && same && !headJoined) ++headGame;
-                else ++(same ? game : right ? ours : wrong), headOurs += std::strcmp(m.name, "head") == 0;
+                else if (std::strcmp(m.name, "head") == 0 && same && !headJoined && !posed) ++headGame;
+                else ++(same ? (posed && right ? ours : game) : right ? ours : wrong), headOurs += std::strcmp(m.name, "head") == 0;
             }
         ++tally.frames;
         if (ours && game)
@@ -569,6 +684,47 @@ struct Sortie {
         // The head's own palette is not waited for long (run67: never found in the game). Till it is known the head stays the game's on
         // the player's shoulders: counted by itself. Once it was written it has to stay, as the rest.
         const int kind = wrong ? 0 : ours && !game ? 1 : game && !ours ? 2 : 0;
+        if (odd && kind == 1 && !written) written = true, writtenAt = clock;  // (in the others nobody can tell who wrote them)
+        if (!written) ++tally.posed;
+        if (odd && kind == 2 && !written) {  // not learned yet: the odd frame of the VRIK body's own write
+            ++tally.odd;
+            lastWhole = lastWhole >= 0 ? frame : lastWhole;
+            return;
+        }
+        if (written && culled) ++absent[0], ++absent[1];
+        if (written && !culled && leftOut) ++theirs;
+        // The frame before's bones, as that frame drew them. (Standing, one frame's lie where the next one's do.)
+        for (const auto& [name, va] : homeNow) {
+            const Mesh* m = nullptr;
+            for (const Mesh& x : meshes)
+                if (name == x.name) m = &x;
+            for (size_t i = 0; m && i < m->part.bones.size(); ++i) {
+                float f[12];
+                std::memcpy(f, Bytes(va) + i * 0x30, sizeof(f));
+                drawnNow[name].push_back(Unpack(f, Layout::Cols3));
+            }
+        }
+        if (kind == 1 && written && pastGood && speed > 5 && !behind && !between)
+            for (const Past& x : past) {
+                if (!drawnLast.count(x.mesh->name)) continue;
+                bool good = true;
+                for (size_t i = 0; i < x.mesh->part.bones.size() && good; ++i) {
+                    if (static_cast<int>(i) == x.mesh->gap) continue;
+                    float f[12];
+                    std::memcpy(f, Bytes(x.va) + i * 0x30, sizeof(f));
+                    const Xf got = Unpack(f, Layout::Cols3), want = drawnLast[x.mesh->name][i];
+                    if (Close(got, want, F2OfDeg(4.0f), 0.10f)) continue;
+                    good = false;
+                    if (firstPast.empty()) {
+                        char s[200];
+                        std::snprintf(s, sizeof(s), "frame %d, %s, entry %zu, %s: %.2f deg, %.3f m off at %.0f m/s%s", frame, x.mesh->name, i, x.kept ? "kept" : "built again",
+                                      DegOfF2(AxesF2(got, want)), Apart(got, want), speed, odd ? ", odd" : "");
+                        firstPast = s;
+                    }
+                }
+                ++pastSeen[x.kept], pastWrong[x.kept] += !good;
+            }
+        pastGood = kind == 1 && written;
         headAlone += headGame && ours;
         headJoined |= headOurs && !headGame;  // all its draws (one pass's palette may be found before another's)
         headEver |= headJoined;
@@ -613,13 +769,14 @@ struct Sortie {
     }
     Tally Since(const Tally& t) const {
         Tally d = tally;
+        d.posed -= t.posed, d.odd -= t.odd;
         d.frames -= t.frames, d.ours -= t.ours, d.game -= t.game, d.mixed -= t.mixed, d.wrong -= t.wrong, d.changes -= t.changes, d.flashes -= t.flashes;
         return d;
     }
 };
 
 void SayTally(const char* what, const Tally& t) {
-    std::printf("      %s: %d frames: %d all the player's, %d all the game's, %d MIXED, %d with a wrong draw, %d FLASHES; changed over %d times\n", what, t.frames, t.ours, t.game,
+    std::printf("      %s: %d frames: %d all the player's (%d frames before the palettes were known, %d odd ones among them the game took back), %d all the game's, %d MIXED, %d with a wrong draw, %d FLASHES; changed over %d times\n", what, t.frames, t.ours, t.posed, t.odd, t.game,
                 t.mixed, t.wrong, t.flashes, t.changes);
 }
 
@@ -639,6 +796,7 @@ int main(int argc, char** argv) {
     BuildWorld(r);
     Sortie s(r);
     rv::palette::SetPoseHold(&Hold);
+    rv::palette::SetDrawnHere(&DrawnHere);
     rv::palette::SetArmSource(&LatestAnswer);
     Words("arms");
     rv::palette::Start();
@@ -654,6 +812,32 @@ int main(int argc, char** argv) {
     rv::palette::OnHeap(&g_visible, hd, kInc);
     g_gate = true;
 
+    // `-learn`: only the learning with the threads late, to see it many times.
+    // (`-late`: and they stay so for a minute.)
+    const bool stays = argc > 1 && std::strcmp(argv[argc - 1], "-late") == 0;
+    if (stays || (argc > 1 && std::strcmp(argv[argc - 1], "-learn") == 0)) {
+        rv::palette::SetTestDelay(40);
+        s.late = true;
+        for (int i = 0; i < (stays ? 20 : 6); ++i) {
+            s.locked = i % 2 != 0;
+            s.swing = i % 6 == 4;
+            s.Run(3, i % 3 ? 41.0f : 0.1f, i % 3 ? 90.0f : 0.0f);
+        }
+        s.locked = s.swing = false;
+        rv::palette::SetTestDelay(0);
+        s.late = false;
+        for (int i = 0; i < 6 && !s.written; ++i) {
+            s.Run(1, 0.1f, 0);
+            s.Run(4, 35, i % 2 ? -90.0f : 60.0f);
+        }
+        s.Run(3, 41, -90);
+        std::printf("      written into the palettes at %.1f s\n", s.writtenAt);
+        SayTally("learned with the threads late", s.tally);
+        if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n      %s\n", s.firstWrong.c_str(), s.wrongEntries.c_str());
+        for (const auto& [name, n] : s.left) std::printf("      left to the game beside the player's: %s, %d draws\n", name.c_str(), n);
+        std::fflush(stdout);
+        ExitProcess(s.tally.wrong ? 1 : 0);
+    }
     // As run62: a few seconds standing, a dash, a stop, then fighting at 20 to 45 m/s with sharp turns, then boosts.
     s.Run(2.5, 0, 0);
     s.Run(1, 38, 0);
@@ -662,9 +846,11 @@ int main(int argc, char** argv) {
     s.Run(1, 2, 20);
     const Tally learned = s.tally;
     SayTally("the first seconds", learned);
-    Check(s.firstOurs > 0 && s.firstOurs < 9, "the arms are the player's within nine seconds of play");
-    Check(learned.mixed == 0 && learned.wrong == 0, "... and until then ALL the game's: never some of them");
+    Check(s.writtenAt > 0 && s.writtenAt < 9, "the arms are written into the palettes within nine seconds of play");
+    std::printf("      ... after %.1f s\n", s.writtenAt);
+    Check(learned.mixed == 0 && learned.wrong == 0 && learned.game == 0, "... and until then the VRIK body's own write into the pose has them: never the game's, never some of each");
     Check(learned.changes <= 1, "... changed over once");
+    s.oddEvery = 1, s.culls = false;  // from here on the VRIK body's write is there in no frame: the palettes alone
     s.enemyAway = 25;
     s.Run(4, 41, 170);
     s.Run(3, 44, -250);
@@ -677,6 +863,40 @@ int main(int argc, char** argv) {
     SayTally("the fight, 0 to 229 m/s", fight);
     if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
     Check(fight.ours == fight.frames, "0 to 229 m/s, turning at up to 250 deg/s: the arms, the chest and the guns the player's in EVERY frame and pass");
+
+    // Shots, a third of a second apart: standing, walking, in a sudden turn, in an assault boost, and with the sword between them.
+    const Tally peace = s.tally;
+    s.firstWrong.clear();
+    s.fire = true;
+    s.Run(2, 0.1f, 0);
+    s.oddEvery = 3, s.culls = true;  // ... in two of three
+    s.Run(2, 41, 60);
+    s.Run(1, 20, 600);
+    s.Run(1, 20, -600);
+    s.Run(2, 320, 20);
+    s.fire = false, s.swing = true;
+    s.Run(1, 60, 90);
+    s.fire = true, s.swing = false;
+    s.Run(1, 320, -40);
+    s.Run(1, 41, 60);
+    s.oddEvery = 16;  // as in run71
+    s.Run(1, 41, -60);
+    s.fire = false;
+    const Tally shots = s.Since(peace);
+    SayTally("shots, standing to 320 m/s", shots);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(shots.ours == shots.frames, "shots with recoil through the collar and the arm, walking, turning at 600 deg/s, boosting at 320 m/s: the player's in EVERY frame");
+    Check(Logged("forgotten, and learned again") == 0, "... and no palette was forgotten for it");
+
+    // The blade not drawn, and one of another mech's in its place.
+    const Tally all = s.tally;
+    s.leftOut = "blade";
+    s.Run(1.5, 41, 60);
+    s.leftOut = nullptr;
+    s.Run(0.5, 41, 60);
+    const Tally fewer = s.Since(all);
+    SayTally("the blade not drawn, another mech's is", fewer);
+    Check(fewer.ours == fewer.frames, "the blade left out of the picture for a while: the player's in every frame");
 
     const Tally before = s.tally;
     s.between = true;
@@ -794,16 +1014,41 @@ int main(int argc, char** argv) {
     Check(both.wrong == 0 && both.mixed == 0, "drawn a frame behind with the threads late: never a wrong bone, never some of each");
     Check(both.ours == both.frames, "... and the player's in every frame, also where it changes");
 
+    Check(s.tally.posed == learned.posed, "from the first palette on every frame is the palettes' to answer for");
+    std::printf("      the frame before's bones, where that frame had them: %d draws, %d wrong; built again: %d, %d wrong%s%s\n", s.pastSeen[1], s.pastWrong[1], s.pastSeen[0],
+                s.pastWrong[0], s.firstPast.empty() ? "" : "; the first: ", s.firstPast.c_str());
+    Check(s.pastSeen[0] > 500 && s.pastSeen[1] > 500 && !s.pastWrong[0] && !s.pastWrong[1], "the bones of the frame before, for the motion: as that frame drew them");
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2300));
+        const std::string line = LastLogged("palette: HELD:");
+        unsigned long long a[4] = {};
+        const size_t left = line.find("the left arm"), right = line.find("the right arm");
+        auto since = [&](size_t from, unsigned long long* two) {
+            const size_t at = from == std::string::npos ? from : line.find("since the start ", from);
+            return at != std::string::npos && std::sscanf(line.c_str() + at, "since the start %llu, %llu", two, two + 1) == 2;
+        };
+        const bool read = since(left, a) && since(right, a + 2);
+        std::printf("      %s\n      drawn here without the gun and the blade: %d frames; the blade another mech's: %d\n", line.c_str(), s.absent[0], s.theirs);
+        // (With the player's gun out of the picture another mech's of the same kind may stand where it would be: a few frames.)
+        Check(read && std::llabs(static_cast<long long>(a[0] + a[1]) - s.absent[0] - s.theirs) <= 3 && std::llabs(static_cast<long long>(a[2] + a[3]) - s.absent[1]) <= 3 &&
+                  a[1] <= 6 && a[3] <= 6,
+              "the log says for each arm in how many frames what it holds was not drawn, and that it was the player's in all the others");
+    }
+    s.last = 0;
+
     // Everything learned again like that, half of the time locked on: another AC.
     const Tally known = s.tally;
     s.firstWrong.clear();
-    s.firstOurs = -1;
+    s.writtenAt = -1;
     const double from = s.clock;
-    {
-        std::lock_guard lock(g_layoutMutex);
-        g_layout.skeleton.address += 0x100;
-    }
-    ++g_layoutGen;
+    // It comes in the middle of a frame that has the player's arms in its first list: the rest of it would be the game's.
+    s.midFrame = [] {
+        {
+            std::lock_guard lock(g_layoutMutex);
+            g_layout.skeleton.address += 0x100;
+        }
+        ++g_layoutGen;
+    };
     for (int i = 0; i < 6; ++i) {
         s.locked = i % 2 != 0;
         s.swing = i == 4;
@@ -813,9 +1058,24 @@ int main(int argc, char** argv) {
     const Tally again = s.Since(known);
     SayTally("learned again with the threads late", again);
     if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
-    std::printf("      the player's %.1f s after the new AC\n", s.firstOurs < 0 ? -1.0 : s.firstOurs - from);
+    std::printf("      written into the palettes %.1f s after the new AC\n", s.writtenAt < 0 ? -1.0 : s.writtenAt - from);
+    Check(again.game == 0, "... and the VRIK body's own write has the arms meanwhile, from the first frame on");
     Check(again.wrong == 0 && again.mixed == 0, "a new AC learned with the threads late and a lock on: never a wrong bone, never a mix");
     rv::palette::SetTestDelay(0);
+    s.late = s.swing = false;
+    const Tally tired = s.tally;
+    for (int i = 0; i < 6 && !s.written; ++i) {  // (as one plays: a stop now and then)
+        s.Run(1, 0.1f, 0);
+        s.Run(4, 35, i % 2 ? -90.0f : 60.0f);
+    }
+    const bool back = s.written;
+    s.Run(3, 41, -90);
+    const Tally rested = s.Since(tired);
+    SayTally("the new AC, the threads in time again", rested);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(rested.game == 0 && rested.mixed == 0 && rested.wrong == 0, "the new AC, the threads in time again: never the game's, never some of each");
+    std::printf("      written into the palettes %.1f s after the new AC\n", s.writtenAt < 0 ? -1.0 : s.writtenAt - from);
+    Check(back, "... and written into its palettes within half a minute");
 
     std::printf("      flashes in all of it (the player's, the game's for ten frames at most, the player's): %d in %d frames\n", s.tally.flashes, s.tally.frames);
     Check(s.tally.flashes == 0, "no flash of the game's arms between the player's");
@@ -828,11 +1088,15 @@ int main(int argc, char** argv) {
         const bool read = from != std::string::npos &&
                           std::sscanf(line.c_str() + from, "since the start: %llu, %llu, %llu, %llu; flashes %llu", &player, &game, &mixed, &none, &flashes) == 5;
         std::printf("      %s\n", line.c_str());
-        std::printf("      counted here: %d the player's, %d the game's, %d of both, %d flashes\n", s.tally.ours, s.tally.game, s.tally.mixed, s.tally.flashes);
-        Check(read && std::llabs(static_cast<long long>(player) - s.tally.ours) <= 2 && mixed == static_cast<unsigned long long>(s.tally.mixed) &&
+        std::printf("      counted here: %d frames, %d of them before the palettes were known, %d the game's, %d of both, %d flashes\n", s.tally.frames, s.tally.posed, s.tally.game,
+                    s.tally.mixed, s.tally.flashes);
+        // (Written from up to an odd frame, one in sixteen, before it can be told here.)
+        const long long until = s.tally.frames - s.tally.posed;
+        Check(read && static_cast<long long>(player) >= until - 3 && static_cast<long long>(player) <= until + 40 && mixed == static_cast<unsigned long long>(s.tally.mixed) &&
                   flashes == static_cast<unsigned long long>(s.tally.flashes),
               "the log's count of the frames and the flashes is the one that was drawn");
     }
+    Check(!s.everHeld, "the VRIK body's own write into the pose was never held back");
     std::printf("      the weapons' own places: %d the player's, %d the game's, %d neither\n", s.objectsOurs, s.objectsLeft, s.objectsWrong);
     Check(s.objectsWrong == 0, "the one matrix that says where a weapon stands: the player's or the game's, never a third place");
     std::printf("      the head the game's under the player's arms, before its palette was known: %d frames\n", s.headAlone);

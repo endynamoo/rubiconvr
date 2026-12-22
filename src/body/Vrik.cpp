@@ -77,6 +77,7 @@ std::atomic<bool> g_any{false};    // the file asks for something
 std::atomic<int> g_at{-1};         // the write's hook point while the file asks for a write, else -1
 std::atomic<bool> g_lookAll{false};  // every hook point looks (probe, test raise); else only the write's own
 std::atomic<bool> g_held{false};   // HoldWrites: another writer has the answer
+std::atomic<bool> g_drawnElsewhere{false};  // DrawnByPalettes
 std::atomic<bool> g_kicked{false};
 std::atomic<uint64_t> g_kickFrame{0};  // the present count of the newest kick
 std::atomic<uint32_t> g_busy[kHooks];  // visits skipped because the lock was taken
@@ -474,7 +475,7 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     stereo::HandsSnapshot hands;
     // An answer written `at pose` is drawn a frame late, by the code; no picture has shown it yet (docs/HAND-LEAD.md). The palettes'
     // writer puts each on its own frame.
-    xrinput::ArmsDrawnLate(g_cfg.at == Hook::Pose && !g_held.load(std::memory_order_relaxed) ? 1 : 0);
+    xrinput::ArmsDrawnLate(g_cfg.at == Hook::Pose && !g_held.load(std::memory_order_relaxed) && !g_drawnElsewhere.load(std::memory_order_relaxed) ? 1 : 0);
     g_aimFrame.haveHands = xrinput::NewestHands(&hands) && now - hands.tickMs < 250;
     if (g_aimFrame.haveHands && hands.led && in.haveHead) HandsBesideCamera(seen ? eye.displayTime : head.displayTime, in.head, &hands);
     if (g_aimFrame.haveHands) {
@@ -1432,6 +1433,7 @@ bool LatestSolution(Solution* out) {
 
 // What stands in the pose is put back by the next camera visit (VisitLocked, not mayWrite).
 void HoldWrites(bool held) { g_held.store(held, std::memory_order_relaxed); }
+void DrawnByPalettes(bool drawn) { g_drawnElsewhere.store(drawn, std::memory_order_relaxed); }
 
 // With `arms on` alone the game's threads are visited only when they are the write's hook point: the looks
 // from the other points are for the probe and the test.
