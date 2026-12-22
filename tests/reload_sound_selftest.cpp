@@ -117,7 +117,7 @@ void TestParts() {
             if (Energy(up, 0.03 * s, 0.10 * s) < 2 * Energy(Under(up, 1500), 0.03 * s, 0.10 * s)) hiss += who;
             if (Energy(up, 0.110 * s, 0.140 * s) < 3 * Energy(up, 0.075 * s, 0.105 * s)) stop += who;
             for (int e = 1; e < kEvents; ++e) {
-                if (e != static_cast<int>(Event::PartTouched) && Energy(g_all[e][w][t]) < 3 * Energy(touch)) tick += Which(e, w, t) + "; ";
+                if (e != static_cast<int>(Event::PartTouched) && Loudest(g_all[e][w][t]) < 3 * Loudest(touch)) tick += Which(e, w, t) + "; ";
             }
             // The second blow is the harder one: the bolt after the cover.
             if (Energy(shut, 0.100 * s, 0.140 * s) < 1.1 * Energy(shut, 0, 0.040 * s)) blows += who;
@@ -159,7 +159,8 @@ void TestSounds() {
                 const double seconds = static_cast<double>(s.size()) / synth::kRate;
                 if (seconds < 0.15 || seconds > 1.5) length += who;
                 const float want = synth::PeakOf(static_cast<Event>(e));
-                if (std::fabs(Peak(s) - want) > 0.001f || want > 0.9f || want < 0.3f) peak += who;
+                const float least = e == static_cast<int>(Event::PartTouched) ? 0.15f : 0.3f;  // the touch is for the hand
+                if (std::fabs(Peak(s) - want) > 0.001f || want > 0.9f || want < least) peak += who;
                 double sum = 0;
                 for (float v : s) {
                     if (!std::isfinite(v)) {

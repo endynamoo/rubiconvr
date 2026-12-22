@@ -291,7 +291,7 @@ weapon with a part of its own to shut (docs/RELOAD-PARTS.md).
 | Dropped | let go; the ground 0.26 s later, and two bounces | 1.10 | 0.62 |
 | DryFire | the hammer on nothing, its way back at 0.06 s: louder since 2026-12-22 (0.48 before), the only sign that a gun is empty | 0.26 | 0.74 |
 | PartUp | a catch, gas let out, the part against its stop at 0.11 s | 0.56 | 0.62 |
-| PartTouched | a tick, 10 dB under every other | 0.18 | 0.30 |
+| PartTouched | a tick for the hand, hardly heard: the quietest of all, 5 dB or more under the next | 0.18 | 0.20 |
 | Halfway | the magazine is in, or a part shut, and a part is still up: a seating without its bolt | 0.50 | 0.55 |
 | HalfwaySlam | ... slammed in: the blow without its ring | 0.66 | 0.78 |
 | PartShut | the last part locks: the cover, a latch, the bolt at 0.10 s, a short ring | 1.08 | 0.88 |
