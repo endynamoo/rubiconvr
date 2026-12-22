@@ -18,8 +18,8 @@ The shoulder weapons and the game's reticle are not touched.
   fired in run51. If it lies upside down in the headset: `aim_offset left 0 0 180`.
 - With the game's own aiming the barrel follows the forearm within 0 to 11 degrees [live, run51].
 - **The drawn right barrel lies on the ray** [live, run70]: the vanishing point of the drawn gun's straight edges against
-  the ray's, in the video, gun held still at 17 moments: 0.1 to 1.4 degrees apart, 0.7 in the middle, which is what the method
-  can tell. The left arm held a pulse blade in runs 68 to 70: its barrel is still a guess.
+  the ray's, in the video, at 21 moments with the gun nearly still: 0.7 degrees apart in the middle, 20 of them under 1.5, one
+  2.3, which is about what the method can tell. While the gun moves it cannot tell (2 to 4 degrees and more). The left arm held a pulse blade in runs 68 to 70: its barrel is still a guess.
 - **The muzzle of rifle 10020100 is 3.6 m ahead and 0.37 m up** [live: six shots the game aimed itself in runs 63 to 65;
   in run70's video that point lies on the drawn muzzle and in its flash]. Until run70 the ray began 1.3 m ahead and 1.4 m
   up: in the air a metre over the gun, so the shots flew beside the barrel toward the mark.
