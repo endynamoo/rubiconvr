@@ -189,7 +189,7 @@ once the mod is leaving (`docs/EXIT.md`) or while the controls are not ours.
 
 ## The game side
 
-Status: built 2026-12-22, **nothing of it has run in the game yet** (🧪). Code: `src/reload/WeaponAmmo.cpp` (the
+Status: written 2026-12-22, **nothing of it has run in the game yet** (🧪). Code: `src/reload/WeaponAmmo.cpp` (the
 thread, the log), `AmmoConfig.h` (the words), `AmmoHold.h` (the hold), `AmmoProbe.h` (the probe's lines),
 `src/bridge/AmmoObjects.h` (the game's weapon slots). Self-test: `weapon_ammo_selftest`, which plays the hold against
 the game's own reload, rewritten from the exe, on a fake memory.
@@ -279,7 +279,8 @@ to its slot, every number's range, the known build, and the bridge's own rules.
 | `sim` | the hands play with made-up magazines: the game's own are left alone |
 | `off` | nothing |
 
-`hold` with two numbers is the hands' word. `rubiconvr_reload_probe.txt`: while it is there, the read-only probe: all four slots, once a second and at every change.
+`hold` with two numbers is the hands' word. While `rubiconvr_reload_probe.txt` is there, the read-only probe logs all four
+slots, once a second and at every change.
 
 ### For the other parts
 
