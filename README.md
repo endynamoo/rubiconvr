@@ -86,8 +86,15 @@ drop out for single frames; that is being fixed.*
   <img src="assets/arms-firing.gif" width="560" alt="The right gun fires while held up by the player's own hand, then a shoulder cannon fires a blue beam over both raised guns">
 </p>
 
-*Firing with your own arms raised (day one). The shots still go to the game's reticle; aiming each gun with its own
-hand is being built, and the shoulder weapons will keep the reticle.*
+*Firing with your own arms raised (day one), when the shots still went to the game's reticle. Since then the right gun
+shoots where your hand points it.*
+
+<p align="center">
+  <img src="assets/shoulder-cannons.gif" width="560" alt="From the AC's head: both shoulder cannons swing up beside the view, charge, and fire together at the training AC, which is staggered">
+</p>
+
+*Both shoulder cannons against the training AC (day one): the grips charge and fire them, the hit staggers it. In AC
+test, one eye's view; the flat game window, recorded on the PC.*
 
 <p align="center">
   <img src="assets/shoulder-cannons.gif" width="560" alt="From the AC's head: both shoulder cannons swing up beside the view, charge, and fire together at the training AC, which is staggered">
@@ -107,6 +114,17 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   and a perfect reload rings, kicks in both hands and brings a few extra rounds out of the reserve (35 of 30; into the game only
   with `perfect on`, off until it is tried). Thumb and grip at a hip no longer put a weapon away as well. `eject flick`: shake
   a part-used magazine out ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **Momentum behind your sword (untested in the headset):** each swing pushes your AC at the enemy, and a harder swing
+  pushes further: a step on the ground, a big lunge in the air. It goes to the locked enemy, else to the one you look at,
+  and stops just short of it. Walls stop it, and your view does not turn. `rubiconvr_sword_push.txt`; `sim` in it only
+  writes down what it would do ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#?).
+- 🧪 **The green sword in your hand (untested in the headset):** the left trigger brings the pulse blade's sword out along your
+  forearm and puts it away again, both for nothing. Your first real swing pays for the attack, you have two, and they land
+  when the blade touches. Then it goes, and the weapon cools for the game's own five seconds. `rubiconvr_sword.txt`; `pay hit`
+  makes a miss free, `attack game` adds the game's own attack ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
+- 🧪 **Files you can check (untested in the headset):** both of our files say who made them and what they are, the launcher has
+  an icon, both are built with Windows' own guards on, and every build on GitHub is checked for it. Releases will come with
+  hashes and GitHub's proof of where they were built; signing is prepared. For you: [docs/TRUST.md](docs/TRUST.md) (#?).
 - 🧪 **Holsters at the hips: the hands (untested in the headset):** bring an open hand to either hip, feel a tick, squeeze the
   grip, and that hand's weapon goes there; the same again draws it. That grip never fires the shoulder weapon; one squeezed
   without a tick always does. A stowed weapon's trigger and aim dot are off. Nothing drops when the headset loses a hand.
@@ -153,6 +171,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - ✅ **The gun shoots where you point it (seen with the right one; a gun in the left hand is still to try):** both barrels follow their controllers, and the shots leave along the barrel
   instead of being pulled to the reticle (the right gun, 150 shots: typically 0.1° off the controller's line, wherever the
   reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#?).
+- 🧪 **A stowed weapon hangs at the AC's hip (untested in the headset):** it flies the last bit between your hand and the
+  hip, and the empty hand opens. `show both` in `rubiconvr_holsters.txt` hangs both there to look at (#?).
 - 🧪 **Longer arms that stretch a little (untested in the headset):** `arm_length` makes the AC's arms longer, and
   `arm_stretch` lets them grow a bit more when your hand is out of their reach (#?).
 - 🧪 **The log says what made a frame long (untested in the headset):** `long` in `rubiconvr_pace.txt` writes a line for
@@ -327,13 +347,33 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- ✅ **Reload by hand:** an empty gun throws out its magazine. Rest your thumb on the thumbrest at either hip to take a
+  new one, bring it to the gun, and a magnet seats it. For now it runs beside the game's own reload, which
+  still fills the gun by itself. Being built: a quick reload with the gun brought to your hip, and a few extra rounds
+  when you slam the magazine in yourself. (#40)
+- ✅ **The AC's own sword follows your hand:** the green blade comes out along your real forearm. Still open: the game's
+  attack animation plays on the arm at the same time. Being built: the trigger only brings the sword out, and your own
+  two swings are the attack. (#40)
+- 🧪 **Holsters at your hips:** bring an open hand to a hip, feel a tick, squeeze, and the weapon is stowed; the same again
+  draws it. It answers in the headset, but the stowed weapon still shows in your hand, and taking a magazine could stow
+  the sword by accident, so it is switched off until both are fixed. (#40)
+- 🧪 **Longer arms that stretch a little:** the AC's arms are 10 % longer and give a little more when you reach out. The
+  first version changed length from frame to frame; it now measures a steady length. (#40)
+- ✅ **Shoulder weapons fire with the grips and hit where you look:** the reticle moves with your head and the mech
+  follows later, so a shoulder shot used to leave well beside it. Now it leaves along your view, even 37° off the
+  mech's own aim. With a target locked the game's own lock aims them. Clip of both cannons against the training AC. (#39)
+- ✅ **The right gun shoots where you point it:** its shots follow your hand instead of being pulled to the reticle,
+  typically 0.1° off the controller's line over 150 shots. A gun in the left hand is still to be tried. Still open: the
+  hands and guns can look mangled for single frames, most of all in a fight with a target locked. (#39)
+- ✅ **No more flicker in a turbo boost:** in about one frame in ten the camera was put where the AC had been a frame
+  earlier. It now stays exactly on the AC, measured at up to 172 m/s. (#39)
 - 📼 **Weapons from the AC's head:** clips of the arm guns and the shoulder cannons firing, seen from inside.
 - ✅ **Native stereo, both eyes lit right:** the right eye's dark walls and streaks are gone. The mod had mistaken
   other data for a camera value and written over it. Finding the camera values takes about 1 ms a frame, down
   from 29.
 - ✅ **The camera sits at the AC's real head, and stays there:** it was on a copy of the AC's position that fell up
   to 8 m behind in a boost. Measured along the ground against the head as the game draws it, it now stays within
-  about 15 cm at every speed. A slight flicker at the fastest boost is still being worked on.
+  about 15 cm at every speed.
 - ✅ **Your arms are the AC's arms:** the AC's arms, hands and guns follow the motion controllers, and its chest
   turns under your head. The first try spun wildly and then lagged: the game was being read while it was still
   mixing its animation, so up to 80 of 105 updates a second were thrown away. Such a read is now recognised, and
@@ -460,6 +500,8 @@ Rubicon Eyes runs **only when the game is started without Easy Anti-Cheat**, for
 patches, disables or works around the anti-cheat, and it refuses to load when the anti-cheat is running.
 Online play and PvP are never touched. Back up your saves; the launcher will do this for you before the first
 VR start.
+
+Can you trust the files? What they do, what they never do and how to check a download: [docs/TRUST.md](docs/TRUST.md).
 
 ## Built on
 

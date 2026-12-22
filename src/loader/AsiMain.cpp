@@ -28,6 +28,7 @@
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
+#include "push/SwordPush.h"
 #include "reload/MagazineView.h"
 #include "reload/Reload.h"
 #include "reload/ReloadSound.h"
@@ -160,12 +161,13 @@ DWORD WINAPI MainThread(LPVOID) {
     // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
     rv::reload::view::Start(&rv::weaponammo::Latest);
     // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
-    // rubiconvr_blade.txt is next to the game's exe (re-read live). It runs right after the arms above, spends the AC's
+    // rubiconvr_blade.txt is next to the game's exe (re-read live; rubiconvr_sword.txt goes before it: docs/GAME-SWORD.md). It runs right after the arms above, spends the AC's
     // energy, and hands each blade to the hits and the picture.
     {
         rv::blade::Parts parts;
         parts.energy = &rv::blade::TakeEnergy;
         parts.cost = &rv::blade::SetEnergyCost;
+        parts.charge = &rv::blade::ChargeEnergy;  // rubiconvr_sword.txt (docs/GAME-SWORD.md)
         parts.hits = [](const rv::blade::Blade& b) { return rv::blade::hits::Give(b.arm, b); };
         parts.event = &rv::bladesound::Tell;
         parts.inHand = [](int arm) {  // a stowed sword is not lit, and goes out on its way to the hip
@@ -192,6 +194,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // The energy blade's hits (docs/BLADE.md): what the swung blade goes through, and the AP it takes; only while
     // rubiconvr_blade.txt next to the game's exe says so (blade/BladeHits.h; re-read live). Data through the bridge only.
     rv::blade::hits::Start();
+    // The momentum behind a sword swing (push/SwordPush.h, docs/SWORD-PUSH.md): each one moves the AC at the enemy; only while
+    // rubiconvr_sword_push.txt is next to the game's exe (re-read live). Data through the bridge only.
+    rv::swordpush::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

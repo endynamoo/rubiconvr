@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "blade/BladeTypes.h"
+#include "blade/Sword.h"
 
 namespace rv::blade::hits {
 
@@ -76,7 +77,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
     const Ranged numbers[] = {{"slash", &c.slash, 1, 100000}, {"damage", &c.damage, 0, 1000}, {"width", &c.width, 0.01f, 10},
                               {"reach", &c.reach, 0, 20},     {"graze", &c.graze, 0, 1},      {"again", &c.again, 0, 10},
                               {"burn", &c.burn, 0, 10},       {"range", &c.range, 10, 5000}};
-    int lineNo = 0;
+    int lineNo = -sword::LinesBefore(text);
     while (!text.empty()) {
         const size_t end = text.find('\n');
         std::string_view line = text.substr(0, end);

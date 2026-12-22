@@ -10,7 +10,7 @@
 //              moment, then none for a moment, so the next one is a new pull for the game.
 //
 // One writer of the withholding (blade/Blade.cpp, once per camera write); AskSlash from any thread; many readers (the
-// game's input calls). Over stickframe::kMaxAgeMs old it reads as nothing: when the writer stops, the trigger is the
+// game's input calls). Over kHoldMs old it reads as nothing: when the writer stops, the trigger is the
 // player's own. Only the VR pad is held back, never a real one. Its own words, apart from input/TriggerHold.h's (a
 // reload's dry trigger, feat/reload-hands): each has one writer, and both may hold the same trigger.
 //
@@ -29,6 +29,7 @@ namespace rv::blade::input {
 inline constexpr uint32_t kSlashMs = 120;     // how long an asked slash pulls the trigger (some ten of the game's frames)
 inline constexpr uint32_t kSlashGapMs = 80;   // ... and lets it go before the next may be asked
 inline constexpr uint32_t kSlashMostMs = 5000;
+inline constexpr uint32_t kHoldMs = 400;     // a withholding older than this is over (HolsterHold.h has the same): a long frame is no pull
 
 inline stickframe::TimedFloat g_hold[kArms];        // 1 while withheld; NaN: not
 inline std::atomic<uint64_t> g_ask[kArms] = {};     // the newest asked slash: its start and its length, ms; 0: none yet
@@ -47,7 +48,7 @@ inline void Publish(int arm, bool withheld, uint32_t nowMs) {
 // The blade has this arm's trigger now.
 inline bool Withheld(int arm, uint32_t nowMs) {
     float v = 0;
-    return IsArm(arm) && g_hold[arm].Get(nowMs, &v);
+    return IsArm(arm) && g_hold[arm].Get(nowMs, &v, kHoldMs);
 }
 
 // An asked slash is being given.

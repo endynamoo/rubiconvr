@@ -17,9 +17,11 @@
 
 #include "aim/BarrelAim.h"
 #include "blade/BladeConfig.h"
+#include "blade/BladeFile.h"
 #include "blade/BladeFlow.h"
 #include "blade/BladeInput.h"
 #include "blade/BladeWeapon.h"
+#include "blade/Sword.h"
 #include "body/VrikFrame.h"
 #include "bridge/Bridge.h"
 #include "common/Exiting.h"
@@ -57,6 +59,7 @@ std::atomic<decltype(Parts::hits)> g_hits{nullptr};
 std::atomic<decltype(Parts::draw)> g_draw{nullptr};
 std::atomic<decltype(Parts::event)> g_event{nullptr};
 std::atomic<decltype(Parts::inHand)> g_inHand{nullptr};
+std::atomic<decltype(Parts::charge)> g_charge{nullptr};
 
 // The settings, and what the line a second says: held for a copy only.
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -83,6 +86,18 @@ uint32_t g_refGen = 0, g_hitsSeen = 0, g_hitsAll = 0, g_jumpsSaid = 0;
 bool g_haveHits = false;
 double g_litAt = 0;
 
+// The game's sword (blade/Sword.h, docs/GAME-SWORD.md).
+constexpr double kAttackMost = 2.5;     // s: the game's own attack has overheated the weapon by then, or never started
+sword::Rule g_sword;
+bool g_swordEnd = false;                // used up: the flow puts it away in the next step
+bool g_swordOut = false;                // as the last step left it
+sword::Cooler g_cool;                   // the overheating at the end
+bool g_coolSaid = false, g_hot = false;
+double g_hotAt = 0, g_askedAt = -1;
+double g_swordAt = 0;                   // the last step in play
+bool g_swordInPlay = false;
+char g_noLight[96] = "";                // why a pull did not bring it out
+
 // A weapon that changed, once.
 void TellWeapon(int arm, const ArmWeapon& w, const Config& c) {
     if (!w.read) {
@@ -107,13 +122,18 @@ void Tell(Event e, const Blade& b, double now, const Config& c) {
     switch (e) {
         case Event::Lit:
             g_litAt = now;
-            if (b.energyShare < 0) Log("blade: LIT in the %s hand (energy not read%s)", Side(b.arm), c.sim ? ", sim" : "");
+            if (c.sword.on) Log("blade: the sword is OUT along the %s %s: nothing is paid before the first %s", Side(b.arm), c.sword.forearm ? "forearm" : "barrel",
+                                c.sword.payAtHit ? "hit" : "swing");
+            else if (b.energyShare < 0) Log("blade: LIT in the %s hand (energy not read%s)", Side(b.arm), c.sim ? ", sim" : "");
             else Log("blade: LIT in the %s hand, %.0f %% of the energy left", Side(b.arm), b.energyShare * 100);
             break;
         case Event::WentOut:
             Log("blade: OUT after %.1f s: %s (%u swings, %u hits so far)", now - g_litAt, OffText(b.why), b.swings, b.hits);
             break;
-        case Event::NoPower: Log("blade: a pull of the %s trigger, but no energy to light it", Side(b.arm)); break;
+        case Event::NoPower:
+            if (c.sword.on) Log("blade: a pull of the %s trigger, but the sword stays in: %s", Side(b.arm), g_noLight);
+            else Log("blade: a pull of the %s trigger, but no energy to light it", Side(b.arm));
+            break;
         default: break;  // swings and hits: in the line a second
     }
 }
@@ -152,6 +172,107 @@ bool Energy(float dt, bool on, float* share, const Config& c) {
     if (!c.sim && !c.always) return part(dt, on, share);
     part(dt, false, share);  // only what is left
     return true;
+}
+
+// The sword's: being out costs nothing, so energy is only asked for when it is to come out.
+bool SwordEnergy(float dt, bool on, float* share, const Config& c) {
+    const auto part = g_energy.load(std::memory_order_acquire);
+    *share = -1;
+    if (part) part(dt, false, share);  // only what is left
+    if (!on || (g_swordOut && !g_swordEnd)) return true;
+    const ArmWeapon& w = g_weapon[g_arm];
+    if (!c.sim && (g_swordEnd || g_cool.Pending() || w.overheated)) {
+        std::snprintf(g_noLight, sizeof(g_noLight), "its weapon cools for another %.1f s", w.CoolIn());
+        return false;
+    }
+    if (!c.sim && *share == 0) {
+        std::snprintf(g_noLight, sizeof(g_noLight), "no energy is left");
+        return false;
+    }
+    return true;
+}
+
+// After the step and its hits: what the sword's rule makes of them.
+void SwordRule(const Input& in, const Output& out, const ArmsNow& a, const Config& c) {
+    const bool play = in.mode == Mode::Play;
+    const float dt = play && g_swordInPlay ? static_cast<float>(in.now - g_swordAt) : 0.0f;
+    g_swordAt = in.now;
+    g_swordInPlay = play;
+    g_swordOut = out.blade.on;
+    if (!c.sword.on) {
+        g_sword.Forget();
+        g_swordEnd = false;
+        g_cool.Drop();
+        return;
+    }
+    sword::RuleIn r;
+    r.dt = dt;
+    r.on = out.blade.on;
+    r.stroke = out.blade.swing > 0;
+    r.swings = out.blade.swings;
+    r.hits = g_hitsAll;
+    const int before = g_sword.Used();
+    const sword::RuleOut o = g_sword.Step(r, c.sword);
+    g_swordEnd = o.end;
+    if (g_sword.Used() > before) {
+        if (g_sword.Used() == 1) g_cool.Of(g_arm, g_weapon[g_arm].id);
+        char paid[160] = "already paid for";
+        if (o.pay) {
+            const auto charge = g_charge.load(std::memory_order_acquire);
+            const char* why = "this build has no such part";
+            const float took = c.sim ? 0.0f : charge ? charge(c.sword.price, &why) : 0.0f;
+            if (c.sim) std::snprintf(paid, sizeof(paid), "sim: nothing is taken");
+            else if (took > 0) std::snprintf(paid, sizeof(paid), "took %.1f energy", took);
+            else std::snprintf(paid, sizeof(paid), "NO energy taken: %s", why);
+        } else if (o.attack) {
+            const bool asked = input::AskSlash(in.arm, static_cast<uint32_t>(GetTickCount64()));
+            std::snprintf(paid, sizeof(paid), "the game's own attack is %s", asked ? "asked for" : "NOT asked for: the last one is not over");
+            if (asked && g_askedAt < 0) g_askedAt = in.now;
+        } else if (c.sword.price <= 0) {
+            std::snprintf(paid, sizeof(paid), "free");
+        }
+        Log("blade: the sword: swing %d of %d at %.0f m/s: %s", g_sword.Used(), c.sword.swings, out.blade.tipSpeed, paid);
+    }
+    if (o.cool && !c.sim) {
+        g_cool.Ask();
+        g_coolSaid = false;
+    }
+
+    // The heat, as the game's own attack leaves it. The weapons were read in this step: an overheated one is done.
+    const ArmWeapon& hot = g_weapon[g_cool.Arm()];
+    if (g_cool.Step(in.mode == Mode::Away, play && a.player, hot.id, hot.overheated)) {
+        const char* why = "the bridge's ammo write is off";
+        bool ok = false;
+        if (!(hot.cooling > 0)) {
+            why = "this weapon does not heat";
+        } else if (bridge::Has(bridge::Feature::AmmoWrite)) {
+            const auto module = bridge::ammo::WeaponModule::Find(bridge::Mem(), bridge::Table(), a.player);
+            ok = module.Overheat(g_cool.Arm(), hot.unit, c.sword.heatWait);
+            why = "the bridge refused the write";
+        }
+        if (!g_coolSaid) {
+            if (ok) Log("blade: the sword is used up: its weapon is overheated, %.1f s to cool", c.sword.heatWait + bridge::ammo::kFullHeat / hot.cooling);
+            else Log("blade: the sword is used up, but its weapon is NOT overheated: %s", why);
+            g_coolSaid = true;
+        }
+        if (!ok) g_cool.Drop();
+    }
+    // When it was hot, for whoever measures.
+    const ArmWeapon& w = g_weapon[g_arm];
+    if (in.weaponRead && w.overheated != g_hot) {
+        g_hot = w.overheated;
+        if (g_hot) {
+            g_hotAt = in.now;
+            if (g_askedAt >= 0) Log("blade: the sword: the game's own cut came %.2f s after the swing", in.now - g_askedAt);
+            g_askedAt = -1;
+        } else {
+            Log("blade: the sword's weapon is cool again after %.1f s", in.now - g_hotAt);
+        }
+    }
+    if (g_askedAt >= 0 && in.now - g_askedAt > kAttackMost) {
+        g_askedAt = -1;
+        Log("blade: the sword: the game's own attack was asked for, but nothing overheated in %.1f s: it did not start", kAttackMost);
+    }
 }
 
 // Which arm's weapon is the blade: the one it is in, while it is one; else the first that is.
@@ -244,14 +365,21 @@ void Step(const ArmsNow& a) {
         p.flipX = a.flipX;
         p.muzzle = arm.muzzle;
         p.viewMuzzle = arm.viewMuzzle;
+        if (c.sword.on && c.sword.forearm) {
+            const int fore = a.foreBone[g_arm];
+            if (fore >= 0 && fore < a.pose->bones) ForearmMount(a.pose->solved[fore], a.pose->solved[hand], &p);
+        }
         in.line = LineOf(p, c);
         in.placed = true;
         in.own = arm.posed && arm.fade >= 0.99f;
     }
 
-    const Output out = g_flow.Step(in, c, [&](float dt, bool on, float* share) { return Energy(dt, on, share, c); });
+    in.end = g_swordEnd && c.sword.on;
+    const Output out = g_flow.Step(
+        in, c, [&](float dt, bool on, float* share) { return c.sword.on ? SwordEnergy(dt, on, share, c) : Energy(dt, on, share, c); });
     for (int arm = 0; arm < kArms; ++arm) input::Publish(arm, arm == g_arm && out.withhold, tick);
     Hand(out, in.now, c);
+    SwordRule(in, out, a, c);
     Count(in, out);
     g_stepAt.store(ms, std::memory_order_release);
     g_live.store(in.mode != Mode::Away, std::memory_order_release);
@@ -285,6 +413,7 @@ bool StepAway() {
         const uint32_t tick = static_cast<uint32_t>(GetTickCount64());
         for (int arm = 0; arm < kArms; ++arm) input::Publish(arm, false, tick);
         Hand(out, in.now, c);
+        SwordRule(in, out, ArmsNow{}, c);
         g_reader.Reset();
     }
     ReleaseSRWLockExclusive(&g_stepLock);
@@ -300,22 +429,9 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
-
 void PollFile() {
     std::string text;
-    const bool has = ReadText(&text);
+    const bool has = ReadBladeText(g_dir, &text);
     if (has == g_hadFile && text == g_text) return;
     g_hadFile = has;
     g_text = text;
@@ -329,10 +445,10 @@ void PollFile() {
     g_on.store(p.config.on, std::memory_order_release);
     g_waitingLogged = false;
     if (!has) {
-        Log("blade: %ls is gone: off, the trigger does the game's own slash", kFile);
+        Log("blade: neither %ls nor %ls: off, the trigger does the game's own slash", sword::kFile, kBladeFile);
         return;
     }
-    Log("blade: %ls: %s%s%s%s%s", kFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str(),
+    Log("blade: %ls: %s%s%s%s%s", BladeFileName(text), p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str(),
         p.others.empty() ? "" : "; not the hand's words: ", p.others.c_str());
     if (!p.config.on) return;
     std::string none;
@@ -342,6 +458,7 @@ void PollFile() {
     missing(g_energy.load(std::memory_order_acquire), "energy (it costs nothing)");
     missing(g_hits.load(std::memory_order_acquire), "hits (it cuts nothing)");
     missing(g_inHand.load(std::memory_order_acquire), "holsters (its weapon counts as in the hand)");
+    if (p.config.sword.on) missing(g_charge.load(std::memory_order_acquire), "payment for the sword (its attack costs nothing)");
     if (!none.empty()) Log("blade: this build has no %s", none.c_str());
 }
 
@@ -405,6 +522,7 @@ void Use(const Parts& parts) {
     g_draw.store(parts.draw, std::memory_order_release);
     g_event.store(parts.event, std::memory_order_release);
     g_inHand.store(parts.inHand, std::memory_order_release);
+    g_charge.store(parts.charge, std::memory_order_release);
 }
 
 bool Latest(Blade* out) {
@@ -441,7 +559,7 @@ void Start() {
     g_qpcPerSec = static_cast<double>(f.QuadPart);
     g_dir = ExeDir();
     if (HANDLE t = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(t);
-    Log("blade: watching for %ls (the melee weapon's trigger switches an energy blade; off without it)", kFile);
+    Log("blade: watching for %ls (the game's sword in the hand), else %ls (an energy blade of ours); off without them", sword::kFile, kBladeFile);
 }
 
 }  // namespace rv::blade

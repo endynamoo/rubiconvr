@@ -3,6 +3,7 @@
 // into BladeFlow.h once per camera write, right after the arms are solved (body/Vrik.cpp), and its answer out: one
 // Blade for the picture, the hits, the energy and the sound, and the trigger withheld from the game (BladeInput.h).
 //   rubiconvr_blade.txt   next to the game's exe, read again every 250 ms; without it nothing here runs
+//   rubiconvr_sword.txt   before it: the game's own sword by its own rules (blade/Sword.h, docs/GAME-SWORD.md)
 // It needs the arms (rubiconvr_vrik.txt `arms on`): the blade is in the AC's hand.
 
 #include <cstdint>
@@ -41,6 +42,8 @@ struct Parts {
     void (*event)(Event e, const Blade& b) = nullptr;
     // Whether the arm's weapon is in the hand and has arrived (carry::Ready of the newest Carry). Without it: always.
     bool (*inHand)(int arm) = nullptr;
+    // The sword's price, once at its first swing (BladeEnergy.h ChargeEnergy). Without it the sword costs nothing.
+    float (*charge)(float amount, const char** why) = nullptr;
 };
 void Use(const Parts& parts);
 
@@ -62,7 +65,7 @@ struct ArmsNow {
     uint64_t frame = 0;                          // the present count at the camera write
     const vrik::SolveReport* report = nullptr;
     const vrik::Solution* pose = nullptr;        // nullptr: nothing is posed this frame
-    int weaponBone[kArms] = {-1, -1}, handBone[kArms] = {-1, -1};
+    int weaponBone[kArms] = {-1, -1}, handBone[kArms] = {-1, -1}, foreBone[kArms] = {-1, -1};
     camwrite::V3 barrel[kArms], up[kArms];       // in the weapon bone's own frame, unit
     uint64_t player = 0;                         // the PlayerIns, its vtable checked this frame; 0: not read
     bool placed = false;                         // the next four are this frame's

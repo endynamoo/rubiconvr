@@ -63,6 +63,8 @@ enum class Addr : uint8_t {
     EnergyModuleVtable, // a character's CSEnergyModule (BLADE.md, the energy)
     ChrDataVtable,      // a character's CSChrDataModule: its AP (BLADE.md)
     TeamTable,          // which side is which side's enemy, 34 by 34 (.data) (BLADE.md)
+    PhysicsModuleVtable,  // a character's physics module: where it stands, on the ground or not (SWORD-PUSH.md)
+    MoveModuleVtable,   // its movement module: its velocity (SWORD-PUSH.md)
     Count
 };
 inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
@@ -95,6 +97,8 @@ inline constexpr uint32_t kBulletInsVtable = 0x37C2DE8;
 inline constexpr uint32_t kEnergyModuleVtable = 0x3816F48;
 inline constexpr uint32_t kChrDataVtable = 0x38067B8;
 inline constexpr uint32_t kTeamTable = 0x4CB31C0;
+inline constexpr uint32_t kPhysicsModuleVtable = 0x3821ED8;
+inline constexpr uint32_t kMoveModuleVtable = 0x38114F8;
 }  // namespace rva1900
 
 // A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast

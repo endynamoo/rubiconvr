@@ -18,6 +18,9 @@ set(RV_SAFETYHOOK_SOURCES
     externals/safetyhook/safetyhook.cpp
     externals/safetyhook/Zydis.c
 )
+# How the files we ship are built (docs/TRUST.md); /sdl is for our own code, not the vendored.
+include(cmake/TrustedFiles.cmake)
+set_source_files_properties(${RV_SAFETYHOOK_SOURCES} PROPERTIES COMPILE_OPTIONS "/sdl-")
 
 # --- The version --------------------------------------------------------------------------
 # -DRUBICONVR_VERSION=x.y.z sets it; otherwise the newest v<x.y.z> tag from `git describe`, and
@@ -55,6 +58,7 @@ string(REGEX MATCHALL "[0-9]+" RV_VERSION_PARTS "${RV_VERSION}")
 list(APPEND RV_VERSION_PARTS 0 0 0 0)
 list(SUBLIST RV_VERSION_PARTS 0 4 RV_VERSION_PARTS)
 list(JOIN RV_VERSION_PARTS "," RV_RC_VERSION)
+list(JOIN RV_VERSION_PARTS "." RV_MANIFEST_VERSION)
 message(STATUS "RubiconVR ${RV_VERSION} (${RV_COMMIT})")
 
 # A header rather than compile definitions: the commit changes with every commit, and only Mod.rc
@@ -111,6 +115,7 @@ target_compile_options(rubiconvr PRIVATE
 target_link_libraries(rubiconvr PRIVATE version d3d12 dxgi)
 # In front of the C runtime's entry: at the process's end our static objects are not destroyed (src/loader/AsiMain.cpp).
 target_link_options(rubiconvr PRIVATE "/ENTRY:RubiconDllEntry")
+rv_trusted_build(rubiconvr)
 
 # --- OpenXR ---------------------------------------------------------------------------------
 # The OpenXR loader (Apache-2.0), built static into the mod: as Genkō's CMakeLists.txt at 088f0ed6b
@@ -124,7 +129,7 @@ set(BUILD_LOADER ON CACHE BOOL "" FORCE)
 FetchContent_Declare(
     openxr
     GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
-    GIT_TAG release-1.0.34
+    GIT_TAG 288d3a7ebc1ad959f62d51da75baa3d27438c499 # release-1.0.34, by its commit: a tag can be moved
 )
 # OpenXR looks for Python with a module CMake has removed (CMP0148). Python is only needed to
 # regenerate files this release already includes, so the search is skipped.
@@ -135,6 +140,7 @@ target_include_directories(rubiconvr PRIVATE ${openxr_SOURCE_DIR}/include)
 target_link_libraries(rubiconvr PRIVATE openxr_loader)
 # The loader with the mod's static C runtime (below).
 set_property(TARGET openxr_loader PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+rv_trusted_library(openxr_loader "${openxr_SOURCE_DIR}")
 # --- end OpenXR -----------------------------------------------------------------------------
 
 # The static C runtime: the mod must load on a PC without the Visual C++ runtime (it would fail
@@ -167,6 +173,7 @@ function(rv_selftest name)
         target_compile_definitions(${name} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
     endif()
     target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/permissive-;/utf-8;/W3>")
+    rv_trusted_build(${name})  # as the mod is built, so the hook tests run under the same guards
     set_target_properties(${name} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
         RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
@@ -378,6 +385,9 @@ target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
 rv_selftest(vrik_math_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Holsters, the picture (docs/HOLSTERS.md): a stowed weapon at the AC's hip, its way to the hand and the empty hand, behind
+# rubiconvr_holsters.txt. Header only: carry/CarryPose.h (the bones), carry/CarryPalette.h (the same in the draw data).
+rv_selftest(carry_pose_selftest)
 # Hand aim (docs/SHOT-AIM.md): each arm weapon's shots go where that hand's gun points, the shoulders keep the
 # game's reticle and lock, behind rubiconvr_aim.txt (probe | aim slots). Pure parts: the switch file
 # (aim/AimConfig.h), the ray maths (aim/AimMath.h), the writer of the shoot module's slot matrices
@@ -408,6 +418,8 @@ rv_selftest(blade_energy_selftest SOURCES src/bridge/Addresses.cpp)
 # behind rubiconvr_blade.txt. Pure parts: blade/BladeConfig.h, BladeWeapon.h, BladeFlow.h and BladeInput.h.
 target_sources(rubiconvr PRIVATE src/blade/Blade.cpp)
 rv_selftest(blade_flow_selftest SOURCES src/bridge/Addresses.cpp)
+# The game's sword in the hand (docs/GAME-SWORD.md): the same parts by other rules, behind rubiconvr_sword.txt (blade/Sword.h).
+rv_selftest(game_sword_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end Energy blade, the hand ---
 # --- The blade's hits (docs/BLADE.md "The hits"): the swept beam against the enemies near and the AP it takes, behind
 # rubiconvr_blade.txt (hits log | on | kill, enemies). Pure parts: blade/BladeSweep.h, HitsConfig.h, HitEngine.h, and the
@@ -415,6 +427,11 @@ rv_selftest(blade_flow_selftest SOURCES src/bridge/Addresses.cpp)
 target_sources(rubiconvr PRIVATE src/blade/BladeHits.cpp)
 rv_selftest(blade_sweep_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end the blade's hits ---
+# --- The sword's push (docs/SWORD-PUSH.md): each swing moves the AC at the enemy, behind rubiconvr_sword_push.txt. Pure parts:
+# push/PushConfig.h, PushMath.h and PushPad.h, and the bridge's bridge/MoveObjects.h.
+target_sources(rubiconvr PRIVATE src/push/SwordPush.cpp)
+rv_selftest(sword_push_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end the sword's push ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
@@ -613,9 +630,12 @@ target_link_libraries(ui_convert_selftest PRIVATE d3d12 dxgi)
 add_executable(rubiconvr_launcher WIN32
     src/launcher/Launcher.cpp
     src/launcher/Launcher.rc
-    src/launcher/RubiconVR.manifest
+    "${CMAKE_BINARY_DIR}/generated/RubiconVR.manifest"
 )
-target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/generated")
+# The manifest with this build's version in it; the icon (tools/make_icon.py).
+configure_file(src/launcher/RubiconVR.manifest generated/RubiconVR.manifest @ONLY NEWLINE_STYLE LF)
+target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/generated" assets/icon)
+rv_trusted_build(rubiconvr_launcher CET)
 target_compile_definitions(rubiconvr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
@@ -635,6 +655,10 @@ rv_selftest(launcher_selftest)
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)
+# The real rubiconvr.asi in a guarded process (cmake/TrustedFiles.cmake): its hooks under Control Flow Guard, on WARP.
+rv_selftest(guarded_host_selftest)
+target_compile_definitions(guarded_host_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+add_dependencies(guarded_host_selftest rubiconvr)
 # Background focus (src/platform/BackgroundFocus.cpp, docs/BACKGROUND-FOCUS.md): the game kept focused
 # while the headset shows it; the switch, the messages hidden and the calls answered are pure
 # (src/platform/FocusRules.h).

@@ -6,6 +6,8 @@
 #include <winver.h>
 #include "mod_version.h"
 
+1 ICON "rubiconvr.ico"
+
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION RUBICONVR_RC_VERSION
 PRODUCTVERSION RUBICONVR_RC_VERSION
@@ -19,15 +21,15 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "endynamoo"
+            VALUE "CompanyName", "Rubicon Eyes"
             VALUE "FileDescription", "Rubicon Eyes launcher"
             VALUE "FileVersion", RUBICONVR_VERSION
             VALUE "InternalName", "RubiconVR"
-            VALUE "LegalCopyright", "MIT License, endynamoo and contributors"
+            VALUE "LegalCopyright", "Copyright (c) 2026 endynamoo and contributors. MIT License."
             VALUE "OriginalFilename", "RubiconVR.exe"
             VALUE "ProductName", "Rubicon Eyes (RubiconVR)"
             VALUE "ProductVersion", RUBICONVR_VERSION
-            VALUE "Comments", "Open source: https://github.com/endynamoo/rubiconvr"
+            VALUE "Comments", "Open source: https://github.com/endynamoo/rubiconvr (commit " RUBICONVR_COMMIT ")"
         END
     END
     BLOCK "VarFileInfo"

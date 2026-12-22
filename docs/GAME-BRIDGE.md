@@ -129,6 +129,8 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `EnergyWrite` | as `EnergyRead` | yes (known build only): this frame's energy cost and its "spent" byte ([BLADE.md](BLADE.md)); the cost through `Swap32`, a compare-and-swap, because the game's threads add to the same float |
 | `TargetRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrDataModule vtable | no |
 | `TargetWrite` | WorldChrMan, PlayerIns vtable, CSChrDataModule vtable, the table of sides (and `TargetRead`) | yes (known build only): an enemy's AP, and at 0 its last attacker and its "is to die" bit ([BLADE.md](BLADE.md)) |
+| `MoveRead` | WorldChrMan, PlayerIns vtable, the physics and movement modules' vtables | no |
+| `MoveWrite` | the same | yes (known build only): a velocity asked for one frame, by the game's own two channels for it ([SWORD-PUSH.md](SWORD-PUSH.md)) |
 
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a
