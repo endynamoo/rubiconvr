@@ -9,6 +9,7 @@
 #include "body/AcEyes.h"
 #include "body/CamRig.h"
 #include "body/HavokPlace.h"
+#include "body/HeadHide.h"
 #include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -97,6 +98,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);
+    // M3: the AC's head out of the view. The probe (rubiconvr_head_probe.txt, read-only) and the first
+    // toggle (rubiconvr_head_hide.txt): data through the bridge, nothing in the exe (body/HeadHide.h).
+    rv::headhide::Start();
     return 0;
 }
 

@@ -89,6 +89,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   smaller render, through AMD's own signed FidelityFX DLL beside the mod (swappable, never built in). Offline on
   an RX 9070 XT, AMD's driver gave both eyes FSR 4; wiring it into each eye's render comes with native
   stereo (#32).
+- 🧪 **The AC's head out of your view (first step):** research, a probe that finds the AC's own part models
+  in the game (seen working in AC TEST), and switches that try each of their display settings, the first
+  test to hide the head from your view while its shadow stays; not yet seen working (#?).
 - ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
   data only, never the game's code; every address is checked by its signature at start, and a feature whose
   address moved after a game update switches off cleanly instead of crashing (#31).
