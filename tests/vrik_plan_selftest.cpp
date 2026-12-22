@@ -109,6 +109,18 @@ int main() {
         for (const BoneWrite& w : p.writes)
             if (w.array == Array::Local) localIsBone2 = w.bone == 2 && Len(w.value.t - c.local[2].t) == 0;
         Check(localIsBone2, "the local write is bone 2's turn, its offset untouched");
+        // A bone moved in its parent on purpose (arm_length): its local offset is written too, and only its own.
+        {
+            std::vector<Qs> further = c.model;
+            const V3 out = (c.model[2].t - c.model[1].t) * 0.2f;
+            for (size_t i = 0; i < further.size(); ++i)
+                if (IsUnder(c.parents, static_cast<int>(i), 2)) further[i].t = further[i].t + out;
+            const Plan q = PlanWrites(c.model, &c.local, further, c.parents, Space::Both);
+            Check(q.ok && q.localBones == 1, "a bone pushed out along its parent: one local bone");
+            for (const BoneWrite& w : q.writes)
+                if (w.array == Array::Local)
+                    Check(w.bone == 2 && std::fabs(Len(w.value.t) - 1.2f * Len(c.local[2].t)) < 1e-3f, "... at 1.2 times its offset");
+        }
         // Applying the local write and composing gives the new model pose.
         Chain applied = c;
         for (const BoneWrite& w : p.writes)
