@@ -369,44 +369,41 @@ int main() {
         if (c.data == poseModel) pm = &c;
     SetPose(&L, w, s, *pm);
     Check(L.hasPose && PathText(L.poseOwner) == "+0x190 +0x10" && L.arrayOff == 0x60 && L.frame == Frame::Model, "layout: the pose's path");
-    Check(!kAnchorFromMovingPose && ReadAnchor(m, L, 4, &a) == ReadFail::None && !a.fromPose &&
-              Near(a.bone, place.t + ApplyDir(pl.rot, restHead)),
-          "anchor, a pose found but not asked for: the rest pose (the default since run48)");
-    Check(ReadAnchor(m, L, 4, &a, true) == ReadFail::None && a.fromPose && Near(a.bone, place.t + ApplyDir(pl.rot, modelPose[4].t)),
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None && a.fromPose && Near(a.bone, place.t + ApplyDir(pl.rot, modelPose[4].t)),
           "anchor, pose: the head from the model-space pose, placed");
     h.Qs(poseModel + 4 * kQsSize, modelPose[4].t + V3{0, 0.5f, 0}, {});
-    Check(ReadAnchor(m, L, 4, &a, true) == ReadFail::None && Near(a.bone, place.t + ApplyDir(pl.rot, modelPose[4].t + V3{0, 0.5f, 0})),
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None && Near(a.bone, place.t + ApplyDir(pl.rot, modelPose[4].t + V3{0, 0.5f, 0})),
           "anchor: the bone moved, the read follows (nothing cached)");
     // The AC moves: the anchor moves with it.
     space.Put<float>(module + 0x70, place.t.x + 3);
-    Check(ReadAnchor(m, L, 4, &a, true) == ReadFail::None && Near(a.acPos, place.t + V3{3, 0, 0}), "anchor: the AC moved 3 m, so did the eyes");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None && Near(a.acPos, place.t + V3{3, 0, 0}), "anchor: the AC moved 3 m, so did the eyes");
     space.Put<float>(module + 0x70, place.t.x);
     // Failures, each named.
     space.Put<int32_t>(model + 0x68, kN + 1);
-    Check(ReadAnchor(m, L, 4, &a, true) == ReadFail::PoseArray, "read: the buffer's count changed: refused");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::PoseArray, "read: the buffer's count changed: refused");
     space.Put<int32_t>(model + 0x68, kN);
     space.Put<uint64_t>(model, otherVt);
-    Check(ReadAnchor(m, L, 4, &a, true) == ReadFail::PoseOwner, "read: the model's vtable changed: refused");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::PoseOwner, "read: the model's vtable changed: refused");
     space.Put<uint64_t>(model, modelVt);
     space.Put<uint64_t>(module, otherVt);
-    Check(ReadAnchor(m, L, 4, &a, true) == ReadFail::Placement, "read: the placement's object changed: refused");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::Placement, "read: the placement's object changed: refused");
     space.Put<uint64_t>(module, moduleVt);
     space.Put<float>(module + 0x74, NAN);
-    Check(ReadAnchor(m, L, 4, &a, true) == ReadFail::Placement, "read: a NaN position: refused");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::Placement, "read: a NaN position: refused");
     space.Put<float>(module + 0x74, place.t.y);
     space.Put<uint64_t>(player, otherVt);
-    Check(ReadAnchor(m, L, 4, &a, true) == ReadFail::Player, "read: the player changed class: refused");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::Player, "read: the player changed class: refused");
     space.Put<uint64_t>(player, playerVt);
-    Check(ReadAnchor(m, L, 99, &a, true) == ReadFail::NoLayout && ReadAnchor(m, Layout{}, 4, &a) == ReadFail::NoLayout,
+    Check(ReadAnchor(m, L, 99, &a) == ReadFail::NoLayout && ReadAnchor(m, Layout{}, 4, &a) == ReadFail::NoLayout,
           "read: a bone past the end, or no layout: refused");
-    Check(ReadAnchor(m, L, 4, &a, true) == ReadFail::None, "read: everything back: reads again");
+    Check(ReadAnchor(m, L, 4, &a) == ReadFail::None, "read: everything back: reads again");
     // A local pose composes the chain.
     const PoseCandidate* plc = nullptr;
     for (const auto& c : poses)
         if (c.data == poseLocal) plc = &c;
     Layout LL = L;
     SetPose(&LL, w, s, *plc);
-    Check(LL.space == PoseSpace::Local && ReadAnchor(m, LL, 3, &a, true) == ReadFail::None &&
+    Check(LL.space == PoseSpace::Local && ReadAnchor(m, LL, 3, &a) == ReadFail::None &&
               Near(a.bone, place.t + ApplyDir(pl.rot, modelPose[3].t)),
           "anchor: a local pose, composed up the parents and placed");
     // A world pose: as stored.
@@ -415,7 +412,7 @@ int main() {
         if (c.data == poseWorld) pwc = &c;
     Layout LW = L;
     SetPose(&LW, w, s, *pwc);
-    Check(ReadAnchor(m, LW, 3, &a, true) == ReadFail::None && Near(a.bone, Apply(place, modelPose[3].t)), "anchor: a world pose, as stored");
+    Check(ReadAnchor(m, LW, 3, &a) == ReadFail::None && Near(a.bone, Apply(place, modelPose[3].t)), "anchor: a world pose, as stored");
 
     // Havok's characters: a signal slot naming one (RTTI ".?AU?$MemberSlot@VhknpCharacterProxy@@...")
     // one step from the player, the proxy one step past it, beyond the walk's depth.

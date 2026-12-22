@@ -1076,6 +1076,7 @@ DWORD WINAPI AnchorThread(void*) {
                 HeadRead a;
                 const bool wantPose = xfProbe || xfSource == static_cast<int>(headxf::Source::Pose) ||
                                       xfSource == static_cast<int>(headxf::Source::Draw);
+                // The default is the rest pose: steady. The animated head rises and falls ~0.3 m with the walk (run48).
                 const ReadFail r = ReadHead(bridge::Mem(), g_layout, i, rigOk ? &chr : nullptr, wantPose, &a);
                 if (r == ReadFail::None) {
                     headxf::DrawHead drawn;
