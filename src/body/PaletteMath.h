@@ -1188,6 +1188,7 @@ inline constexpr int kMarks = 24;
 struct MarkFit {
     int at = -1, last = -1;
     bool between = false;
+    bool exact = false;  // it lies there to the centimetre: else that write's place may be missing among them
 };
 inline MarkFit MarkOf(const Mark* marks, int n, Space space, const Xf& found, const Xf& v, float tie = 0.012f) {
     MarkFit f;
@@ -1207,6 +1208,7 @@ inline MarkFit MarkOf(const Mark* marks, int n, Space space, const Xf& found, co
         if (off[k] <= best + tie) f.at = f.at < 0 ? k : f.at, f.last = k;
         else if (f.at >= 0) break;
     }
+    f.exact = f.at >= 0 && best <= 0.012f;
     if (f.at >= 0) return f;
     for (int k = 0; k + 1 < n; ++k) {
         const Xf &to = at[k], &from = at[k + 1];
@@ -1302,6 +1304,62 @@ inline void Rename(Learned* l, const std::vector<std::pair<int, int>>& to, const
     NoteBind(l, refInv);
     PickTests(l, parents);
     Relate(l, parents);
+}
+
+// Fingers that lie on none of the bones they could be: a hand that was closed from the start and named by a guess, or one that
+// bent after the snapshot was taken (run67: the arms' palette was thrown away for one). They go along with an entry of the same
+// hand that does lie right, and keep the bend the game gives them. `to`: entries that have found their bone (Rename) and are
+// left to that. False, and nothing changed: one that is no finger is off, or a hand has no entry that lies right.
+template <class EntryOf>
+inline bool CarryFingers(Learned* l, const Pose& p, const Xf& v, const uint8_t* on, int n, EntryOf entry, const std::vector<std::pair<int, int>>& to,
+                         const std::vector<uint8_t>& finger, const int (&palm)[2]) {
+    n = std::min({n, p.n, static_cast<int>(finger.size())});
+    int anchor[2] = {-1, -1};
+    std::vector<int> off;
+    for (int i = 0; i < l->count; ++i) {
+        const int b = l->bone[i];
+        if (b < 0 || b >= n || !on[b] || (l->how[i] != How::Sure && l->how[i] != How::Rest)) continue;
+        if (std::any_of(to.begin(), to.end(), [&](const auto& t) { return t.first == i; })) continue;
+        const int side = finger[b] - 1;
+        if (!Close(entry(i), Predict(l->ib[i], p.model[b], v), F2OfDeg(3.0f), 0.10f)) {
+            if (side < 0) return false;
+            off.push_back(i);
+        } else if (side >= 0 && (anchor[side] < 0 || (b == palm[side] && l->bone[anchor[side]] != b))) {
+            anchor[side] = i;
+        }
+    }
+    for (int i : off)
+        if (anchor[finger[l->bone[i]] - 1] < 0) return false;
+    for (int i : off) {
+        const int with = l->bone[anchor[finger[l->bone[i]] - 1]];
+        l->ib[i] = Mul(entry(i), Inverse(Mul(p.model[with], v)));
+        l->bone[i] = static_cast<int16_t>(with);
+        l->how[i] = How::Loose;
+        l->set[i] = BoneSet{};
+        l->set[i].Add(with);
+        if (static_cast<size_t>(i) < l->named.size()) l->named[i] = 0;
+    }
+    return !off.empty();
+}
+
+// Entries that followed nothing, however often they were looked at: carried with an entry beside them that does.
+inline bool CarryRest(Learned* l, const std::vector<int16_t>& parents) {
+    bool any = false;
+    for (int i = 0; i < l->count; ++i) {
+        if (l->how[i] != How::None) continue;
+        int with = -1;
+        for (int j = 0; j < l->count; ++j)
+            if ((l->how[j] == How::Sure || l->how[j] == How::Rest) && l->bone[j] >= 0 && (with < 0 || std::abs(j - i) < std::abs(with - i))) with = j;
+        if (with < 0) return any;
+        l->bone[i] = l->bone[with];
+        l->ib[i] = l->ib[with];
+        l->set[i] = BoneSet{};
+        l->set[i].Add(l->bone[with]);
+        l->how[i] = How::Loose;
+        any = true;
+    }
+    if (any) PickTests(l, parents), Relate(l, parents);
+    return any;
 }
 
 // The pose a palette of many bones was drawn in, from its own entries, the AC standing at `v`. `p` comes with the nearest
@@ -1587,6 +1645,8 @@ private:
 struct BoneGroups {
     std::vector<uint8_t> arm;   // 1 left, 2 right: under UpperArm
     std::vector<uint8_t> hand;  // 1 left, 2 right: under Wrist (else Hand)
+    std::vector<uint8_t> finger;  // 1 left, 2 right: Hand itself and all under it, which goes where the hand goes
+    int palm[2] = {-1, -1};       // the Hand bones
     std::vector<uint8_t> head;  // 1: Neck and everything under it (else Head)
     std::vector<uint8_t> leg;   // 1: a Thigh, a Calf, a Foot, or under one
     std::vector<uint8_t> upper; // 1: the chest and all it carries
@@ -1610,6 +1670,7 @@ inline BoneGroups GroupBones(const std::vector<std::string>& names, const std::v
     };
     g.arm.assign(n, 0);
     g.hand.assign(n, 0);
+    g.finger.assign(n, 0);
     g.head.assign(n, 0);
     g.leg.assign(n, 0);
     g.neck = find("Neck");
@@ -1624,6 +1685,9 @@ inline BoneGroups GroupBones(const std::vector<std::string>& names, const std::v
             if (Under(parents, i, upper)) g.arm[i] = static_cast<uint8_t>(side + 1);
             if (Under(parents, i, wrist)) g.hand[i] = static_cast<uint8_t>(side + 1);
         }
+        g.palm[side] = find((p + "Hand").c_str());
+        for (int i = 0; i < n; ++i)
+            if (Under(parents, i, g.palm[side])) g.finger[i] = static_cast<uint8_t>(side + 1);
     }
     // The chest and all it carries: the player's body turns it as one (body/VrikFrame.h), so its palettes go together.
     int chest = find("Spine");

@@ -641,6 +641,7 @@ int main(int argc, char** argv) {
     s.between = false;
     const Tally half = s.Since(before);
     SayTally("drawn half way between two poses", half);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
     Check(half.ours == half.frames, "frames drawn between two poses and places: the player's in every one");
 
     const Tally seen = s.tally;
@@ -734,6 +735,20 @@ int main(int argc, char** argv) {
     if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
     Check(late.wrong == 0 && late.mixed == 0, "the module's threads 5 to 40 ms late: never a wrong bone, never some of the player's and some of the game's");
     Check(late.ours == late.frames, "... and the player's in every frame");
+
+    // ... and drawn a frame behind the camera meanwhile, on and off (int-all on a busy PC: the hands' answer of another frame).
+    const Tally busy = s.tally;
+    s.firstWrong.clear();
+    for (int k = 0; k < 6; ++k) {
+        s.behind = k % 2 == 0;
+        s.Run(k % 2 ? 0.5 : 1.0, k < 3 ? 229.0f : 60.0f, k < 3 ? 40.0f : -150.0f);
+    }
+    s.behind = false;
+    const Tally both = s.Since(busy);
+    SayTally("a frame behind on and off, the threads late", both);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(both.wrong == 0 && both.mixed == 0, "drawn a frame behind with the threads late: never a wrong bone, never some of each");
+    Check(both.ours * 20 >= both.frames * 19, "... and the player's in all but a frame at each change");
 
     // Everything learned again like that, half of the time locked on: another AC.
     const Tally known = s.tally;
