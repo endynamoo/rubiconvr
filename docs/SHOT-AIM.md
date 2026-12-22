@@ -15,14 +15,19 @@ A shot is made of three things [static]:
 
 - **Where it starts: the muzzle's dummy point, out of the skeleton pose** (`+0x73D5B0`, PlayerIns' vtable `+0x578`). So
   the arms we pose move the muzzle, and the shots start at the gun we see.
-- **Which way it goes**, worked out at the moment of the shot (`+0x73D5B0` → `+0x749BF0`):
-  - **no lock: the look direction of the game's own camera**, from the muzzle (`+0x749B50`, `+0x749860`): the barrel does
-    not matter;
-  - **locked: the barrel, turned toward the lock's point, by at most a yaw and a pitch limit** (`+0x74A580` →
-    `+0x679500`). The limits are two bytes of degrees in the weapon's parameter row (`+0xA1`, `+0x278`). Inside the
-    limits the shot goes exactly to the target; outside, along the barrel turned by the limit. **This is a
+- **Which way it goes**, worked out at the moment of the shot (`+0x73D5B0` → `+0x749BF0`), by the slot's launch type:
+  `[shoot module +0xBC0 + slot*4]`, or when that is -1 the weapon's own (`+0x158E200`, from byte `+0x11` of its launch
+  row: 1 gives type 3, 2 gives type 4, anything else type 2). (An earlier note here said "no lock: the camera's look";
+  feat/shoulder-aim's reading corrected it.)
+  - **type 2, most weapons, locked: the barrel, turned toward the lock's point, by at most a yaw and a pitch limit**
+    (`+0x74A580` → `+0x679500`). The limits are two bytes of degrees in the weapon's parameter row (`+0xA1`, `+0x278`).
+    Inside the limits the shot goes exactly to the target; outside, along the barrel turned by the limit. **This is a
     "sticky" aim**;
-  - a few weapons use the barrel as it is (their parameter's aim type 1).
+  - **type 2, no lock: the barrel as it is** (`+0x749E37` copies the muzzle's matrix);
+  - type 4: the barrel as it is, locked or not; type 3: straight up; type 0, which no weapon has by itself: with no lock,
+    the look direction of the game's own camera (`+0x749B50`);
+  - before all that, for the player only: with both bits 0xC of PlayerIns `+0x365` the shot goes along a 1000 m line from
+    `+0x2A0` (`+0x74A040`). When the game sets them is not known; the probe logs the byte.
 - **What it homes on: the slot's lock target**, passed separately; the direction does not touch it.
 
 Before any of that, the fire function looks for a **ready-made shot matrix for the weapon slot** and, when there is one,
@@ -31,14 +36,14 @@ takes it as it is (section 2).
 | Rank | Way in | Verdict |
 |---|---|---|
 | 1 | **The slot's ready-made matrix** in the player's shoot module: origin and direction, one per weapon slot | **Built: `aim slots`.** Data only, per slot, no lock correction; homing keeps its target |
-| 2 | **The muzzle out of the pose** (the arms we already write), corrected toward the aim | What happens today: right for the origin, not for the direction (above). Removing the correction (limits of 0) would only help while locked, and the parameter row is shared with every character that carries the weapon: not built |
+| 2 | **The muzzle out of the pose** (the arms we already write), corrected toward the aim | What happens today: with no lock probably right already; locked, the correction pulls it to the target. Removing the correction (limits of 0) would change a parameter row shared with every character that carries the weapon: not built |
 | 3 | **The bullet after it is made** | Fallback, not built: a race with its first frame. The probe logs which of a bullet's fields lie along its flight, so it can be built if rank 1 fails |
 | 4 | **An aim point** in the player's modules | Not built: the point is worked out on the stack at each shot (`+0x750F10`, `+0x6B2BE0` with the lead); I found none kept that the shot reads back. The probe still ranks every vector that follows the camera's ray |
 
 **What the recordings say.** run60, 11:26:17 to 11:26:23 (the AC test, no enemy and no lock in the picture): the tracers
 start at the muzzle where the player holds it, then draw in toward the reticle's height at the far wall instead of
-spreading with the gun. That fits "no lock: the look direction", but the barrel points roughly that way too, so the
-video does not prove it, and the log has no shot directions. Now and then the gun and its flash jump to the game's
+spreading with the gun. The code says "no lock: the barrel" for most weapons; the barrel points roughly that way in the
+picture too, so the video decides nothing, and the log has no shot directions: the probe has to. Now and then the gun and its flash jump to the game's
 own arm for one frame (about 202.4 s into the video), and the log has the game taking the bones back some 470 times a
 second: **a shot that leaves in such a moment starts at the game's muzzle**, a second kind of "sticky" that is ours.
 The probe tells the two apart, shot by shot.
@@ -124,8 +129,9 @@ Arms on (`arms on` in `rubiconvr_vrik.txt`), in the AC test with an enemy, stand
 The lines that decide:
 
 - `aim: shot N R arm: followed ... | off: barrel, hand ray, game camera, view ... | lock, may turn Y/P deg, slot matrix ... |
-  OUR arm / the GAME'S arm ...` and, every 5 s, `aim: so far: R arm: ... followed ...`.
-- Step 1, expected: no lock `followed the game camera's aim (not the barrel)`; locked `followed the barrel, turned onto the
+  OUR arm / the GAME'S arm ...` (with `launch type`, -1: the weapon's own, and `aim flags`) and, every 5 s, `aim: so far: R arm: ... followed ...`.
+- Step 1, expected: no lock `followed the barrel` (`the game camera's aim (not the barrel)` instead: look at `aim flags`,
+  both bits 0xC, and `launch type` 0); locked `followed the barrel, turned onto the
   aim within the weapon's limit (sticky)`. `the GAME'S arm` on some shots: the pose was lost at that moment.
 - Step 2, expected: `slot matrix OURS`, `followed OUR shot matrix (aim slots works)`, and `aim: slots TEST: L arm held, R arm
   held, L shoulder the game's, R shoulder the game's`. If the slots are held and the shots still go elsewhere, rank 1

@@ -99,6 +99,8 @@ struct Pending {
     uint16_t buttons = 0;
     uint64_t lock = 0;
     bool lockSide = false;
+    int32_t launch = -2;          // the slot's launch type; -1: the weapon's own; -2: not read
+    uint8_t aimFlags = 0;
     float written[12] = {};
     bool haveWritten = false;
     bool haveSolved = false;
@@ -396,6 +398,8 @@ void OnShot(Memory& m, const bridge::AddressTable& t, const bridge::ShootModule&
     const int side = slot & 1;
     bridge::ShootEntry e;
     if (module.Entry(slot, &e)) p.shot.matrixSet = e.Valid();
+    if (!module.LaunchType(slot, &p.launch)) p.launch = -2;
+    if (!m.Read(static_cast<uintptr_t>(g_look.player + layout::kPlayerAimFlags), &p.aimFlags)) p.aimFlags = 0;
     p.haveWritten = g_writer.Ours(slot, p.written);
     if (bridge::IsArmSlot(slot)) p.haveRay = LatestRay(side, &p.ray) && p.ray.valid;
     padsnapshot::Published pad;
@@ -510,10 +514,10 @@ void Finish(Pending& p, uint64_t now) {
             p.buttons);
         return;
     }
-    Log("aim: shot %u %s: followed %s | off: barrel %s, hand ray %s, game camera %s, view %s deg | %s, %s, slot matrix %s | %s | yaw %.1f "
+    Log("aim: shot %u %s: followed %s | off: barrel %s, hand ray %s, game camera %s, view %s deg | %s, %s, launch type %d, aim flags 0x%02X, slot matrix %s | %s | yaw %.1f "
         "pitch %.1f (%s%s)%s | %s | pad LT %u RT %u buttons 0x%04X",
         p.number, bridge::SlotText(s.slot), FollowsText(Judge(s)), Degrees(s.barrel).c_str(), Degrees(s.hand).c_str(),
-        Degrees(s.camera).c_str(), Degrees(s.view).c_str(), lock, limits,
+        Degrees(s.camera).c_str(), Degrees(s.view).c_str(), lock, limits, p.launch, p.aimFlags,
         s.matrixOurs ? "OURS" : s.matrixSet ? "set, not ours" : "not set", pose, YawDeg(dir), PitchDeg(dir), from,
         p.haveEmitter && !p.ownerKnown ? ", owner differs" : "", known, flight, p.lt, p.rt, p.buttons);
 }
