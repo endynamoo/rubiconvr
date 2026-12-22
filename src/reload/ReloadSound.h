@@ -1,18 +1,16 @@
 #pragma once
 // The reload's sounds in the headset (docs/RELOAD.md "Sound and feel"): one for each reload::Event, made at the
-// start by reload/ReloadSynth.h and played on Windows' default output, in the game's process.
+// start by reload/ReloadSynth.h and heard at its hand as the head turns.
 //   rubiconvr_reload.txt   next to the game's exe; without it nothing here runs. `sound 0..1` is the volume (0.6)
 //
-// One thread of ours makes the sounds, opens the output and mixes. No output, or one that goes away: quiet, one
-// line in the log, tried again every few seconds. Our sound is part of the game's in Windows' volume mixer: muted
-// there, ours is silent too, and the log says so (nothing here changes the mixer).
+// The thread and the output are the mod's one player, sound/Player.h, shared with the holsters and the blade.
 #include <cstddef>
 
 #include "reload/ReloadTypes.h"
 
 namespace rv::reloadsound {
 
-// Once, at the mod's start: the thread that watches the file.
+// Once, at the mod's start: a source of the player.
 void Start();
 
 // Any thread, the camera's write included: never a wait, no lock, no allocation. `side`: the arm it is heard at

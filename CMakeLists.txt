@@ -464,11 +464,26 @@ rv_selftest(head_xf_selftest)
 # (ReloadSynth.h), the ring, the takes and the mixer (ReloadSoundLogic.h), the vibration patterns (ReloadFeel.h).
 # reload_sound_selftest --write-wavs <folder> writes docs/reload-sounds; it plays nothing.
 target_sources(rubiconvr PRIVATE src/reload/ReloadSound.cpp)
+# The one player every part's sounds go through (src/sound/Player.h): the thread, the output, the limiter; what it asks
+# of the headset is src/sound/Headset.cpp.
+target_sources(rubiconvr PRIVATE src/sound/Player.cpp src/sound/Headset.cpp)
 target_link_libraries(rubiconvr PRIVATE avrt ole32)
-rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/common/Log.cpp)
+rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/sound/Player.cpp src/common/Log.cpp)
 target_compile_definitions(reload_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
 # --- end Reload sound -------------------------------------------------------------------------
+# --- Holster and blade sound --------------------------------------------------------------------
+# docs/HOLSTERS.md, docs/BLADE.md "Sound and feel": two more sources of the player, behind rubiconvr_holsters.txt and
+# rubiconvr_blade.txt. Pure parts: carry/CarrySynth.h, CarryWatch.h, CarrySource.h, blade/BladeSynth.h, BladeVoice.h,
+# BladeWatch.h, BladeSource.h, sound/*.h. carry_sound_selftest --preview <folder> writes a page to listen to.
+target_sources(rubiconvr PRIVATE src/carry/CarrySound.cpp src/blade/BladeSound.cpp)
+rv_selftest(carry_sound_selftest)
+# The player's thread itself, with a source that plays silence.
+rv_selftest(sound_player_selftest SOURCES src/sound/Player.cpp src/common/Log.cpp)
+target_compile_definitions(sound_player_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(sound_player_selftest PRIVATE avrt ole32)
+target_compile_definitions(carry_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+# --- end Holster and blade sound ----------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,
