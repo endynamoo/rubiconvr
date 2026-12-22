@@ -32,12 +32,12 @@ inline bool MagazineName(const std::string& name) {
     const std::string s = Lower(name);
     for (const char* k : {"magazine", "cartridge", "clip", "drum", "shell", "bullet", "ammo"})
         if (s.find(k) != std::string::npos) return true;
-    auto small = [&](size_t i) { return name[i] >= 'a' && name[i] <= 'z'; };
-    auto large = [&](size_t i) { return name[i] >= 'A' && name[i] <= 'Z'; };
+    auto lower = [&](size_t i) { return name[i] >= 'a' && name[i] <= 'z'; };
+    auto upper = [&](size_t i) { return name[i] >= 'A' && name[i] <= 'Z'; };
     for (size_t at = s.find("mag"); at != std::string::npos; at = s.find("mag", at + 1)) {
         const size_t end = at + 3;
-        const bool begins = at == 0 || !(small(at - 1) || large(at - 1)) || (large(at) && small(at - 1));
-        const bool ends = end >= name.size() || !(small(end) || large(end)) || (large(end) && small(end - 1));
+        const bool begins = at == 0 || !(lower(at - 1) || upper(at - 1)) || (upper(at) && lower(at - 1));
+        const bool ends = end >= name.size() || !(lower(end) || upper(end)) || (upper(end) && lower(end - 1));
         if (begins && ends) return true;
     }
     return false;
