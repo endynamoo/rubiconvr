@@ -26,6 +26,7 @@
 #include "bridge/SfxObjects.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "effect/DrawAgain.h"
 #include "effect/EffectMath.h"
 #include "effect/KeepAlive.h"
 #include "effect/PipelineBook.h"
@@ -82,33 +83,24 @@ bool ArmsOf(uint32_t frame, ArmsAt* out) {  // that frame's, or the newest befor
 
 // ---- The draws (the game's recording threads) --------------------------------------------------------------------------
 
-constexpr int kRoots = 12;
 constexpr int kPipelines = 8192;  // a power of two
 constexpr int kLists = 2048;
 constexpr int kRing = 32768;      // the draws of rare pipelines
 
-struct Buffer {
-    uint64_t va = 0;
-    uint32_t size = 0, stride = 0;
-};
-struct Bound {
-    uint64_t pso = 0, rootSig = 0, rt = 0, dsv = 0, ib = 0;
-    uint8_t targets = 0, topology = 0;
-    Buffer vb[2];
-    uint8_t kind[kRoots] = {};  // 'c' a constant buffer, 's' a buffer read, 't' a table, 'u' a buffer written
-    uint64_t root[kRoots] = {};
-};
 struct DrawNote {
     uint32_t frame = 0;
     uint8_t what = 0;           // 'i' indexed, 'd' plain, 'x' indirect, 'm' mesh, 'c' a dispatch
     uint32_t count = 0, first = 0, instances = 0;
     uint64_t before = 0, after = 0;  // the pipelines drawn just before and after it into the same target of the same list
+    uint32_t shared = 0;             // the roots it has in common with the one before it (DrawAgain.h)
+    bool sameSig = false;
     void* list = nullptr;
     Bound b;
 };
 struct List {
     std::atomic<void*> list{nullptr};
     uint64_t drew = 0, drewInto = 0;  // the last draw: its pipeline and target
+    Bound drewWith;                   // ... and all it had bound
     DrawNote* open = nullptr;         // its note, until the next draw says what came after it
     Bound gfx, cmp;
 };
@@ -163,11 +155,14 @@ void Drew(List* l, const Bound& b, uint8_t what, uint64_t count, uint64_t first,
     const bool rare = p->Draw(frame, g_since.load(std::memory_order_relaxed)) && frame > g_warmUntil.load(std::memory_order_relaxed);
     const bool drawn = what != 'c';
     const uint64_t before = drawn && l->drewInto == b.rt ? l->drew : 0;
+    const uint32_t shared = rare && before ? again::SharedRoots(b, l->drewWith) : 0;
+    const bool sameSig = before && l->drewWith.rootSig == b.rootSig;
     if (drawn) {
         if (l->open && l->drewInto == b.rt && l->open->frame == frame) l->open->after = b.pso;
         l->open = nullptr;
         l->drew = b.pso;
         l->drewInto = b.rt;
+        l->drewWith = b;
     }
     if (!rare) return;
     DrawNote& n = g_store->ring[g_ringAt.fetch_add(1, std::memory_order_relaxed) % kRing];
@@ -179,6 +174,8 @@ void Drew(List* l, const Bound& b, uint8_t what, uint64_t count, uint64_t first,
     n.list = l->list.load(std::memory_order_relaxed);
     n.before = before;
     n.after = 0;
+    n.shared = shared;
+    n.sameSig = sameSig;
     n.b = b;
     if (drawn) l->open = &n;
     std::atomic_thread_fence(std::memory_order_release);
@@ -831,7 +828,13 @@ void ReportDraws(int number, uint32_t cut, float fps) {
         char was[128], next[128];
         beside(best->before, was, sizeof(was));
         beside(best->after, next, sizeof(next));
-        if (best->what != 'c') Log("effect:      drawn before it into the same target: %s; after it: %s", was, next);
+        if (best->what != 'c') {
+            char common[80] = "";
+            for (int i = 0, c = 0; i < kRoots && c < 70; ++i)
+                if (best->shared & (1u << i)) c += std::snprintf(common + c, sizeof(common) - c, " %d", i);
+            Log("effect:      drawn before it into the same target: %s; the same root signature: %s; the same at roots:%s; after it: %s", was, best->sameSig ? "yes" : "no",
+                common[0] ? common : " none", next);
+        }
         for (int i = 0; i < g.elements && i < 8; i += 8) {
             char in[300] = "";
             for (int e = 0, c = 0; e < g.elements && e < 8; ++e)
