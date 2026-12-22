@@ -69,14 +69,23 @@ int main() {
         Check(box.Read(&s) && s.frameId == 42 && Consistent(s), "written, read back whole");
     }
     {
+        // Three readers against one writer. Every reader is in its loop before the first write, and the
+        // writer goes on past kMinWrites until the readers have read kMinReads snapshots: the check is about
+        // reads that overlap writes, so it must not depend on when the OS first runs a new thread. Before
+        // (2026-12-22, the self-tests looped on 2 cores): the 300000 writes, about 10 ms, sometimes ended
+        // before any reader had run: 0 reads, a FAIL, and the torn/order checks had tested nothing.
+        constexpr int kReaders = 3;
+        constexpr uint64_t kMinWrites = 300000, kMinReads = 10000, kMaxWrites = 50000000;
         SeqBox<HeadSnapshot> box;
         std::atomic<bool> stop{false};
+        std::atomic<int> running{0};
         std::atomic<uint64_t> reads{0}, torn{0}, backwards{0};
         std::vector<std::thread> readers;
-        for (int t = 0; t < 3; ++t) {
+        for (int t = 0; t < kReaders; ++t) {
             readers.emplace_back([&] {
                 uint64_t last = 0;
                 HeadSnapshot s;
+                running.fetch_add(1);
                 while (!stop.load(std::memory_order_relaxed)) {
                     if (!box.Read(&s)) continue;
                     reads.fetch_add(1, std::memory_order_relaxed);
@@ -86,14 +95,19 @@ int main() {
                 }
             });
         }
-        const uint64_t writes = 300000;
-        for (uint64_t k = 1; k <= writes; ++k) box.Write(Filled(k));
+        while (running.load() < kReaders) std::this_thread::yield();
+        uint64_t writes = 0;
+        while (writes < kMinWrites || (reads.load(std::memory_order_relaxed) < kMinReads && writes < kMaxWrites)) {
+            box.Write(Filled(++writes));
+        }
+        const uint64_t overlapped = reads.load();
         stop.store(true);
         for (auto& t : readers) t.join();
-        std::printf("      %llu writes, %llu reads, %llu torn, %llu backwards\n", static_cast<unsigned long long>(writes),
+        std::printf("      %llu writes, %llu reads while writing (%llu in all), %llu torn, %llu backwards\n",
+                    static_cast<unsigned long long>(writes), static_cast<unsigned long long>(overlapped),
                     static_cast<unsigned long long>(reads.load()), static_cast<unsigned long long>(torn.load()),
                     static_cast<unsigned long long>(backwards.load()));
-        Check(reads.load() > 0, "the readers got snapshots while the writer wrote");
+        Check(overlapped >= kMinReads, "the readers got 10000+ snapshots while the writer wrote");
         Check(torn.load() == 0, "no torn snapshot");
         Check(backwards.load() == 0, "each reader sees the frames in order");
         Check(box.Writes() == writes, "every write counted");

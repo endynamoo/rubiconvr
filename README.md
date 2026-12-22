@@ -77,6 +77,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   to follow your look, through the game's own stick input, and your view stays steady. Seen working in
   the headset on a test build; this pull request is the clip and this note, and the code lands with the
   integrated build in a pull request still to come.
+- **The builds on GitHub no longer fail at random:** the test runner lost the exit code of a test that
+  finished very fast and counted it as failed, and one test failed when its threads started late. Both
+  fixed, at the cause. (#35)
 
 **2026-12-21, day one**
 - 🧪 **Native stereo: the right eye's lighting fixed (in a test mode).** The right eye had unlit walls and
