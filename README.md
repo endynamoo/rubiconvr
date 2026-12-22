@@ -80,6 +80,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   every gauge is the same distance away and faces you; tilted 8 degrees down to where your eyes rest. Falls
   back to the flat quad on runtimes without curved layers. Size, distance, angle and tilt change live from
   `rubiconvr_vr_ui.txt`; untested in the headset (#?).
+- 🧪 **A sharper picture in the headset (upscaling per eye):** each eye now keeps only the part of the game's
+  image it can see, and draws it at the headset's own resolution with AMD's sharp upscaler (FSR 1's EASU and
+  RCAS, our own shaders) instead of letting the headset stretch it. Or, with `fsr`, through AMD's FidelityFX
+  DLL beside the mod (FSR 4 on RX 9000 cards), which you can swap for another. Off unless
+  `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
+  depth and motion, which comes later.
 
 **2026-12-21, day one**
 - 🧪 **The VR UI in native stereo:** the HUD comes off both eyes' pictures, not just the left: the mod now

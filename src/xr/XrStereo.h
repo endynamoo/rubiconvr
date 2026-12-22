@@ -11,6 +11,9 @@
 //   image's own size, the layer's FOV saying what the image covers) and
 //   shown as ONE projection layer, each eye with the pose and off-axis FOV its image was rendered
 //   with. That layer replaces M1's quad (still one layer a frame: docs/XR-ENDFRAME-STALL.md).
+// - with rubiconvr_upscale.txt as well (the game's images only): instead of the copy, each eye keeps its own
+//   view of its image and is upscaled into its swapchain at the headset's pixels per degree, on the XR queue
+//   (upscale/StereoUpscale.h; docs/UPSCALE.md "In the stereo path"); the layer gets the kept part's angles.
 // Without the switch nothing changes for M1: the poses are published, nothing else is made.
 
 #include <openxr/openxr.h>

@@ -209,6 +209,11 @@ inline constexpr uint32_t kFlagDepthInfinite = 1u << 4;
 inline constexpr uint32_t kFlagAutoExposure = 1u << 5;
 inline constexpr uint32_t kFlagDynamicResolution = 1u << 6;
 inline constexpr uint32_t kFlagDebugChecking = 1u << 7;
+inline constexpr uint32_t kFlagNonLinear = 1u << 8;  // FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE (SDK 1.1.4)
+
+// The dispatch flags (FfxApiDispatchFsrUpscaleFlags): the colour is perceptual sRGB or PQ.
+inline constexpr uint32_t kDispatchNonLinearSrgb = 1u << 1;
+inline constexpr uint32_t kDispatchNonLinearPq = 1u << 2;
 
 struct InputShape {
     bool hdr = true;              // AC6's colour before tone mapping (to confirm live)
@@ -218,6 +223,7 @@ struct InputShape {
     bool autoExposure = true;     // no exposure texture from the game yet
     bool dynamicResolution = false;
     bool debugChecking = false;   // AMD's API checks, messages to the log (tests, never shipped on)
+    bool nonLinear = false;       // the colour is perceptual (a finished, tone-mapped image: the stereo path's)
 };
 inline uint32_t CreateFlags(const InputShape& s) {
     uint32_t f = 0;
@@ -228,6 +234,7 @@ inline uint32_t CreateFlags(const InputShape& s) {
     if (s.autoExposure) f |= kFlagAutoExposure;
     if (s.dynamicResolution) f |= kFlagDynamicResolution;
     if (s.debugChecking) f |= kFlagDebugChecking;
+    if (s.nonLinear) f |= kFlagNonLinear;
     return f;
 }
 

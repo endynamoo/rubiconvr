@@ -1,0 +1,657 @@
+// Each eye's image upscaled on its way to the headset (upscale/StereoUpscale.h). Written new for Rubicon Eyes.
+#include "upscale/StereoUpscale.h"
+
+#include <windows.h>
+#include <wrl/client.h>
+
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "common/Log.h"
+#include "upscale/EyeUpscaler.h"
+#include "upscale/FfxLoader.h"
+#include "upscale/SpatialPass.h"
+
+namespace rv::upscale::eyes {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+constexpr int kEyes = 2;
+constexpr uint64_t kLookMs = 1000;   // the switch file's time is looked at once a second
+constexpr uint64_t kStatsMs = 1000;  // the per-second line
+constexpr int kStampsPerList = 4;    // each eye's start and end
+
+// ---- Settings (the mod's thread at start, then the XR thread only) -------------------------------------
+std::wstring g_path;
+bool g_fileAtStart = false;
+FILETIME g_fileTime{};
+bool g_fileThere = false;
+uint64_t g_lastLook = 0;
+EyeOutSettings g_set;
+std::string g_dllAtStart;
+
+// Loaded once, at start, with `fsr` (FfxLoader.h: slow, never on the XR thread). Lives as long as the process.
+FfxLoader& Ffx() {
+    static FfxLoader* f = new FfxLoader;  // deliberately leaked: never freed under the loader lock
+    return *f;
+}
+
+// ---- The session (XR thread) ----------------------------------------------------------------------------
+ID3D12Device* g_device = nullptr;
+ID3D12CommandQueue* g_queue = nullptr;
+ID3D12Fence* g_fence = nullptr;
+uint64_t* g_fenceValue = nullptr;
+HANDLE g_event = nullptr;
+bool g_sessionOk = false;
+SpatialPass g_pass;
+
+ComPtr<ID3D12DescriptorHeap> g_srvHeap;  // shader-visible: [list][eye][image, intermediate]
+ComPtr<ID3D12DescriptorHeap> g_rtvHeap;  // [eye] intermediates, then [list][eye] targets
+UINT g_srvStep = 0, g_rtvStep = 0;
+
+struct EyeGpu {
+    ComPtr<ID3D12Resource> mid;  // EASU's output / FSR's: the out size; rests in PIXEL_SHADER_RESOURCE
+    uint32_t midW = 0, midH = 0;
+    int64_t midFormat = 0;
+    ComPtr<ID3D12Resource> fsrIn, fsrDepth, fsrMv;  // FSR's inputs at the largest kept part; NON_PIXEL_SHADER_RESOURCE
+    uint32_t inW = 0, inH = 0;
+    int64_t inFormat = 0;
+};
+EyeGpu g_eye[kEyes];
+
+std::unique_ptr<EyeUpscaler> g_fsr;
+bool g_fsrBroken = false;    // the contexts were not made for these settings: spatial until the file changes
+bool g_spatialBroken = false;
+
+// What Prepare made ready, used by Record.
+EyeMode g_mode = EyeMode::Off;
+bool g_rcas = false;
+int64_t g_chainFormat = 0;
+int64_t g_imageFormat = 0;
+uint32_t g_outW = 0, g_outH = 0;  // the size the last pair was drawn at (HoldOut)
+
+// GPU timestamps: [list][eye start, eye end].
+ComPtr<ID3D12QueryHeap> g_queries;
+ComPtr<ID3D12Resource> g_readback;
+const uint64_t* g_stamps = nullptr;
+bool g_stampPending[kListSlots] = {};
+double g_ticksPerMs = 0;
+
+// The per-second line.
+uint64_t g_statsAt = 0;
+uint64_t g_pairs = 0;
+double g_gpuSum[kEyes] = {}, g_gpuMax[kEyes] = {};
+uint64_t g_gpuN[kEyes] = {};
+EyePlan g_plan[kEyes];      // the newest pair's
+EyePlan g_planLogged[kEyes];
+stereo::Fov g_headset[kEyes];
+bool g_haveHeadset[kEyes] = {};
+bool g_loggedFormat = false, g_loggedPlan = false;
+
+std::string Narrow(const std::wstring& w) {
+    std::string s;
+    for (wchar_t c : w) s.push_back(c < 128 ? static_cast<char>(c) : '?');
+    return s;
+}
+
+std::wstring Widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
+
+bool ReadText(const std::wstring& path, std::string* out) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return false;
+    char buf[1024];
+    size_t n;
+    out->clear();
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0 && out->size() < 65536) out->append(buf, n);
+    std::fclose(f);
+    return true;
+}
+
+std::string Join(const std::vector<std::string>& v) {
+    std::string s;
+    for (const std::string& x : v) s += (s.empty() ? "" : ", ") + x;
+    return s;
+}
+
+// Reads the file and makes it the settings (an unreadable file keeps the old ones).
+void ReadSettings(const char* why) {
+    std::string text;
+    if (!ReadText(g_path, &text)) {
+        Log("upscale: %s could not be read: the settings stay as they were", Narrow(g_path).c_str());
+        return;
+    }
+    const EyeOutParse r = ParseEyeOut(text);
+    for (const std::string& e : r.errors) Log("upscale: %s: %s (ignored)", why, e.c_str());
+    g_set = r.settings;
+    g_fsrBroken = false;
+    g_spatialBroken = false;
+    g_loggedFormat = g_loggedPlan = false;
+    char out[48];
+    if (g_set.outW) snprintf(out, sizeof(out), "%ux%u", g_set.outW, g_set.outH);
+    else snprintf(out, sizeof(out), "the headset's per-eye size");
+    Log("upscale: %s: %s; sharpness %.2f%s; each eye's view drawn at %s; crop %s, margin %.1f deg%s%s (read: %s)", why,
+        EyeModeName(g_set.mode), static_cast<double>(g_set.sharpness), g_set.sharpness > 0 ? "" : " (no RCAS)", out,
+        g_set.crop ? "on" : "off", static_cast<double>(g_set.marginDeg), g_set.dll.empty() ? "" : "; dll ",
+        g_set.dll.c_str(), r.notes.empty() ? "nothing" : Join(r.notes).c_str());
+}
+
+void LoadFfx() {
+    if (Ffx().Loaded()) return;
+    g_dllAtStart = g_set.dll;
+    const std::wstring file = g_set.dll.empty() ? std::wstring(kFfxDllName) : Widen(g_set.dll);
+    if (!Ffx().Load(OwnModuleDir(), file.c_str())) {
+        Log("upscale: `fsr` without the FidelityFX API DLL (%s): spatial (EASU + RCAS) instead", Ffx().Failure());
+    }
+}
+
+// The mode that runs: `fsr` needs the DLL (loaded at start) and its contexts; else spatial.
+EyeMode Effective() {
+    if (g_set.mode == EyeMode::Fsr && (!Ffx().Loaded() || g_fsrBroken)) return g_spatialBroken ? EyeMode::Off : EyeMode::Spatial;
+    if (g_set.mode == EyeMode::Spatial && g_spatialBroken) return EyeMode::Off;
+    return g_set.mode;
+}
+
+bool WaitIdle() {
+    if (!g_fence || !g_fenceValue) return true;
+    const uint64_t v = *g_fenceValue;
+    if (g_fence->GetCompletedValue() >= v) return true;
+    g_fence->SetEventOnCompletion(v, g_event);
+    WaitForSingleObject(g_event, 2000);
+    return g_fence->GetCompletedValue() >= v;
+}
+
+D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* r, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+    D3D12_RESOURCE_BARRIER b{};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource = r;
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = before;
+    b.Transition.StateAfter = after;
+    return b;
+}
+
+bool MakeTexture(DXGI_FORMAT format, uint32_t w, uint32_t h, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state,
+                 ComPtr<ID3D12Resource>* out, const char* what) {
+    D3D12_RESOURCE_DESC d{};
+    d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    d.Width = w;
+    d.Height = h;
+    d.DepthOrArraySize = 1;
+    d.MipLevels = 1;
+    d.Format = format;
+    d.SampleDesc = {1, 0};
+    d.Flags = flags;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    out->Reset();
+    // Committed resources start zeroed: FSR's depth (0: far, reversed-Z) and vectors (0: no motion) stay so.
+    const HRESULT hr = g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, state, nullptr, IID_PPV_ARGS(out->GetAddressOf()));
+    if (FAILED(hr)) {
+        Log("upscale: the %s texture %ux%u (format %d) was not made (0x%08X)", what, w, h, static_cast<int>(format),
+            static_cast<unsigned>(hr));
+        out->Reset();
+        return false;
+    }
+    return true;
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE SrvCpu(int list, int eye, int which) {
+    D3D12_CPU_DESCRIPTOR_HANDLE h = g_srvHeap->GetCPUDescriptorHandleForHeapStart();
+    h.ptr += static_cast<SIZE_T>((list * kEyes + eye) * 2 + which) * g_srvStep;
+    return h;
+}
+D3D12_GPU_DESCRIPTOR_HANDLE SrvGpu(int list, int eye, int which) {
+    D3D12_GPU_DESCRIPTOR_HANDLE h = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
+    h.ptr += static_cast<UINT64>((list * kEyes + eye) * 2 + which) * g_srvStep;
+    return h;
+}
+D3D12_CPU_DESCRIPTOR_HANDLE RtvMid(int eye) {
+    D3D12_CPU_DESCRIPTOR_HANDLE h = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+    h.ptr += static_cast<SIZE_T>(eye) * g_rtvStep;
+    return h;
+}
+D3D12_CPU_DESCRIPTOR_HANDLE RtvTarget(int list, int eye) {
+    D3D12_CPU_DESCRIPTOR_HANDLE h = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+    h.ptr += static_cast<SIZE_T>(kEyes + list * kEyes + eye) * g_rtvStep;
+    return h;
+}
+
+const char* EyeName(int e) { return e ? "right" : "left"; }
+
+// The same plan for the log: a kept part that moved or grew by a pixel or two (a field of view's last bit) is
+// not logged again; a new output or image size is.
+bool SamePlan(const EyePlan& a, const EyePlan& b) {
+    auto close = [](uint32_t x, uint32_t y) { return (x > y ? x - y : y - x) <= 2; };
+    return a.ok == b.ok && close(a.srcX, b.srcX) && close(a.srcY, b.srcY) && close(a.srcW, b.srcW) && close(a.srcH, b.srcH) &&
+           a.outW == b.outW && a.outH == b.outH && a.imgW == b.imgW && a.imgH == b.imgH;
+}
+
+void LogPlan(const EyePlan p[2]) {
+    for (int e = 0; e < kEyes; ++e) {
+        const double deg = 180.0 / 3.14159265358979;
+        Log("upscale: the %s eye keeps %ux%u of the game's %ux%u at (%u, %u)%s, drawn at %ux%u (x%.2f across, x%.2f "
+            "up-down), covering %.1f/%.1f/%.1f/%.1f deg (left/right/up/down)",
+            EyeName(e), p[e].srcW, p[e].srcH, p[e].imgW, p[e].imgH, p[e].srcX, p[e].srcY,
+            p[e].cropped ? "" : " (the whole image)", p[e].outW, p[e].outH, ScaleX(p[e]), ScaleY(p[e]),
+            p[e].fov.angleLeft * deg, p[e].fov.angleRight * deg, p[e].fov.angleUp * deg, p[e].fov.angleDown * deg);
+    }
+}
+
+void StatsLine(uint64_t now) {
+    const double s = static_cast<double>(now - g_statsAt) / 1000.0;
+    if (g_pairs && s > 0) {
+        char mode[160];
+        if (g_mode == EyeMode::Fsr && g_fsr) {
+            const EyeStats a = g_fsr->Stats(0), b = g_fsr->Stats(1);
+            snprintf(mode, sizeof(mode), "fsr (FidelityFX %s / %s, single-frame: %llu dispatches, %llu failed)",
+                     g_fsr->Provider(0)[0] ? g_fsr->Provider(0) : "?", g_fsr->Provider(1)[0] ? g_fsr->Provider(1) : "?",
+                     static_cast<unsigned long long>(a.dispatches + b.dispatches),
+                     static_cast<unsigned long long>(a.failed + b.failed));
+        } else if (g_rcas) {
+            snprintf(mode, sizeof(mode), "spatial (EASU + RCAS, sharpness %.2f)", static_cast<double>(g_set.sharpness));
+        } else {
+            snprintf(mode, sizeof(mode), "spatial (EASU, no sharpening)");
+        }
+        auto avg = [](int e) { return g_gpuN[e] ? g_gpuSum[e] / static_cast<double>(g_gpuN[e]) : 0.0; };
+        Log("upscale: per second: %s; %.1f pairs; in %ux%u of %ux%u -> out %ux%u per eye (x%.2f); GPU ms per eye: "
+            "left %.3f avg %.3f max, right %.3f avg %.3f max (%llu/%llu timed)",
+            mode, static_cast<double>(g_pairs) / s, g_plan[0].srcW, g_plan[0].srcH, g_plan[0].imgW, g_plan[0].imgH,
+            g_plan[0].outW, g_plan[0].outH, ScaleX(g_plan[0]), avg(0), g_gpuMax[0], avg(1), g_gpuMax[1],
+            static_cast<unsigned long long>(g_gpuN[0]), static_cast<unsigned long long>(g_gpuN[1]));
+    }
+    g_statsAt = now;
+    g_pairs = 0;
+    for (int e = 0; e < kEyes; ++e) {
+        g_gpuSum[e] = g_gpuMax[e] = 0;
+        g_gpuN[e] = 0;
+    }
+}
+
+void ReleaseSession() {
+    g_fsr.reset();
+    for (EyeGpu& e : g_eye) e = EyeGpu{};
+    g_pass.Release();
+    if (g_readback && g_stamps) g_readback->Unmap(0, nullptr);
+    g_stamps = nullptr;
+    g_readback.Reset();
+    g_queries.Reset();
+    g_srvHeap.Reset();
+    g_rtvHeap.Reset();
+    for (bool& p : g_stampPending) p = false;
+    g_sessionOk = false;
+    g_mode = EyeMode::Off;
+    g_outW = g_outH = 0;
+}
+
+}  // namespace
+
+void Configure(const std::wstring& exeDir) {
+    g_path = exeDir + kUpscaleFile;
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    g_fileAtStart = GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &a) != 0;
+    if (!g_fileAtStart) {
+        Log("upscale: %ls is not next to the game: each eye's image goes to the headset as it is (no upscaling)",
+            kUpscaleFile);
+        return;
+    }
+    g_fileThere = true;
+    g_fileTime = a.ftLastWriteTime;
+    ReadSettings("rubiconvr_upscale.txt");
+    SpatialPass::Compile();
+    if (g_set.mode == EyeMode::Fsr) LoadFfx();
+}
+
+void Begin(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Fence* fence, uint64_t* fenceValue) {
+    ReleaseSession();
+    if (!g_fileAtStart || !device || !queue || !fence || !fenceValue) return;
+    g_device = device;
+    g_queue = queue;
+    g_fence = fence;
+    g_fenceValue = fenceValue;
+    if (!g_event) g_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_statsAt = GetTickCount64();
+    if (!SpatialPass::Compiled()) {
+        Log("upscale: off for this session: the spatial shaders did not compile");
+        return;
+    }
+    HRESULT hr = S_OK;
+    D3D12_DESCRIPTOR_HEAP_DESC srv{};
+    srv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    srv.NumDescriptors = kListSlots * kEyes * 2;
+    srv.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    D3D12_DESCRIPTOR_HEAP_DESC rtv{};
+    rtv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    rtv.NumDescriptors = kEyes + kListSlots * kEyes;
+    D3D12_QUERY_HEAP_DESC q{};
+    q.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    q.Count = kListSlots * kStampsPerList;
+    D3D12_RESOURCE_DESC rb{};
+    rb.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rb.Width = sizeof(uint64_t) * kListSlots * kStampsPerList;
+    rb.Height = 1;
+    rb.DepthOrArraySize = 1;
+    rb.MipLevels = 1;
+    rb.SampleDesc = {1, 0};
+    rb.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    void* mapped = nullptr;
+    UINT64 freq = 0;
+    if (FAILED(hr = device->CreateDescriptorHeap(&srv, IID_PPV_ARGS(&g_srvHeap))) ||
+        FAILED(hr = device->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(&g_rtvHeap))) ||
+        FAILED(hr = device->CreateQueryHeap(&q, IID_PPV_ARGS(&g_queries))) ||
+        FAILED(hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rb, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                    nullptr, IID_PPV_ARGS(&g_readback))) ||
+        FAILED(hr = g_readback->Map(0, nullptr, &mapped)) || !g_pass.Init(device)) {
+        Log("upscale: off for this session: its GPU objects were not made (0x%08X)", static_cast<unsigned>(hr));
+        ReleaseSession();
+        return;
+    }
+    g_stamps = static_cast<const uint64_t*>(mapped);
+    g_ticksPerMs = SUCCEEDED(queue->GetTimestampFrequency(&freq)) && freq ? static_cast<double>(freq) / 1000.0 : 0.0;
+    g_srvStep = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    g_rtvStep = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    g_sessionOk = true;
+    Log("upscale: ready on the headset's queue (%s now; rubiconvr_upscale.txt is read again when it changes)%s",
+        EyeModeName(g_set.mode), g_ticksPerMs > 0 ? "" : "; no GPU timestamps on this queue");
+}
+
+void End() {
+    WaitIdle();
+    ReleaseSession();
+    g_device = nullptr;
+    g_queue = nullptr;
+    g_fence = nullptr;
+    g_fenceValue = nullptr;
+}
+
+void Poll() {
+    if (!g_fileAtStart) return;
+    const uint64_t now = GetTickCount64();
+    if (now - g_lastLook >= kLookMs) {
+        g_lastLook = now;
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        const bool there = GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &a) != 0;
+        if (!there && g_fileThere) {
+            g_fileThere = false;
+            g_set.mode = EyeMode::Off;
+            Log("upscale: rubiconvr_upscale.txt was removed: off (each eye's image as it is)");
+        } else if (there && (!g_fileThere || CompareFileTime(&a.ftLastWriteTime, &g_fileTime) != 0)) {
+            g_fileThere = true;
+            g_fileTime = a.ftLastWriteTime;
+            ReadSettings("rubiconvr_upscale.txt changed");
+            if (g_set.mode == EyeMode::Fsr && !Ffx().Loaded()) {
+                Log("upscale: `fsr` needs the FidelityFX API DLL, loaded only at start (with `fsr` in the file then): "
+                    "spatial instead until the game is started again");
+            } else if (g_set.mode == EyeMode::Fsr && g_set.dll != g_dllAtStart) {
+                Log("upscale: `dll` changes at the next start; the DLL loaded at start stays");
+            }
+        }
+    }
+    if (now - g_statsAt >= kStatsMs) StatsLine(now);
+}
+
+bool On() { return g_sessionOk && g_fileThere && Effective() != EyeMode::Off; }
+
+bool Plan(const stereo::EyeImage pair[2], const stereo::Fov headset[2], uint32_t eyeW, uint32_t eyeH, EyePlan out[2]) {
+    if (!On()) return false;
+    if (pair[0].format != pair[1].format || !UpscalableImage(pair[0].format)) {
+        if (!g_loggedFormat) {
+            g_loggedFormat = true;
+            Log("upscale: the eye images are in format %lld/%lld, not one the passes read as stored: shown as they are",
+                static_cast<long long>(pair[0].format), static_cast<long long>(pair[1].format));
+        }
+        return false;
+    }
+    for (int e = 0; e < kEyes; ++e) {
+        // A frame without tracking keeps the eye's last view (the headset's field of view does not change).
+        if (ValidFov(headset[e])) {
+            g_headset[e] = headset[e];
+            g_haveHeadset[e] = true;
+        }
+        if (!g_haveHeadset[e]) return false;
+        out[e] = PlanEye(pair[e].width, pair[e].height, pair[e].view.fov, g_headset[e], eyeW, eyeH, g_set);
+    }
+    if (!UnifyOut(out)) {
+        if (!g_loggedPlan) {
+            g_loggedPlan = true;
+            Log("upscale: no plan for images %ux%u (their field of view or the headset's is not usable): shown as they are",
+                pair[0].width, pair[0].height);
+        }
+        return false;
+    }
+    HoldOut(g_outW, g_outH, out);
+    return true;
+}
+
+bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
+    if (!On()) return false;
+    EyeMode mode = Effective();
+    const uint32_t outW = plans[0].outW, outH = plans[0].outH;
+    const DXGI_FORMAT chain = static_cast<DXGI_FORMAT>(chainFormat);
+    const int64_t midFormat = IntermediateFormat(imageFormat);
+    const DXGI_FORMAT mid = static_cast<DXGI_FORMAT>(midFormat);
+    const bool rcas = RcasSharp(g_set.sharpness) > 0.0f;
+
+    auto ensureMid = [&]() {
+        bool ok = true;
+        for (int e = 0; e < kEyes && ok; ++e) {
+            EyeGpu& g = g_eye[e];
+            if (g.mid && g.midW == outW && g.midH == outH && g.midFormat == midFormat) continue;
+            WaitIdle();
+            ok = MakeTexture(mid, outW, outH, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &g.mid, "intermediate");
+            g.midW = ok ? outW : 0;
+            g.midH = ok ? outH : 0;
+            g.midFormat = ok ? midFormat : 0;
+            if (ok) g_device->CreateRenderTargetView(g.mid.Get(), nullptr, RtvMid(e));
+        }
+        return ok;
+    };
+
+    if (mode == EyeMode::Fsr) {
+        // FSR's inputs at the larger kept part of the two eyes, the contexts at the out size.
+        Size render{plans[0].srcW > plans[1].srcW ? plans[0].srcW : plans[1].srcW,
+                    plans[0].srcH > plans[1].srcH ? plans[0].srcH : plans[1].srcH};
+        // COPY after FSR; EASU straight in for an eye whose dispatch FSR refuses.
+        bool ok = ensureMid() && g_pass.Ready(SpatialKind::Copy, chain) && g_pass.Ready(SpatialKind::Easu, chain);
+        for (int e = 0; e < kEyes && ok; ++e) {
+            EyeGpu& g = g_eye[e];
+            if (g.fsrIn && g.inW == render.w && g.inH == render.h && g.inFormat == imageFormat) continue;
+            WaitIdle();
+            const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            ok = MakeTexture(static_cast<DXGI_FORMAT>(imageFormat), render.w, render.h, D3D12_RESOURCE_FLAG_NONE, read,
+                             &g.fsrIn, "FSR colour") &&
+                 MakeTexture(DXGI_FORMAT_R32_FLOAT, render.w, render.h, D3D12_RESOURCE_FLAG_NONE, read, &g.fsrDepth,
+                             "FSR depth") &&
+                 MakeTexture(DXGI_FORMAT_R16G16_FLOAT, render.w, render.h, D3D12_RESOURCE_FLAG_NONE, read, &g.fsrMv,
+                             "FSR vectors");
+            g.inW = ok ? render.w : 0;
+            g.inH = ok ? render.h : 0;
+            g.inFormat = ok ? imageFormat : 0;
+        }
+        if (ok) {
+            EyeUpscalerConfig c;
+            c.eye = {outW, outH};
+            c.maxRender = render;
+            c.shape = FinishedFrameShape(imageFormat == kFmtRgba16Float);  // the game's finished frame
+            c.preferFsr4 = true;
+            if (!g_fsr || !g_fsr->Ready() || !(g_fsr->Config().eye == c.eye) || !(g_fsr->Config().maxRender == render) ||
+                CreateFlags(g_fsr->Config().shape) != CreateFlags(c.shape)) {
+                WaitIdle();
+                if (!g_fsr) g_fsr = std::make_unique<EyeUpscaler>(Ffx());
+                ok = g_fsr->Ready() ? g_fsr->Resize(c) : g_fsr->Create(g_device, c);
+            }
+        }
+        if (!ok) {
+            g_fsrBroken = true;
+            Log("upscale: `fsr` could not be set up for %ux%u from %ux%u: spatial (EASU + RCAS) instead until the file "
+                "changes", outW, outH, plans[0].srcW, plans[0].srcH);
+            mode = EyeMode::Spatial;
+        }
+    }
+    if (mode == EyeMode::Spatial) {
+        bool ok = rcas ? (ensureMid() && g_pass.Ready(SpatialKind::Easu, mid) && g_pass.Ready(SpatialKind::Rcas, chain))
+                       : g_pass.Ready(SpatialKind::Easu, chain);
+        if (!ok) {
+            g_spatialBroken = true;
+            Log("upscale: the spatial passes could not be set up (swapchain format %lld): off until the file changes",
+                static_cast<long long>(chainFormat));
+            return false;
+        }
+    }
+    g_mode = mode;
+    g_rcas = rcas;
+    g_chainFormat = chainFormat;
+    g_imageFormat = imageFormat;
+    g_outW = outW;
+    g_outH = outH;
+    bool changed = false;
+    for (int e = 0; e < kEyes; ++e) changed |= !SamePlan(plans[e], g_planLogged[e]);
+    if (changed) {
+        LogPlan(plans);
+        g_planLogged[0] = plans[0];
+        g_planLogged[1] = plans[1];
+    }
+    return true;
+}
+
+void SwapchainRefused(uint32_t w, uint32_t h) {
+    if (g_fsrBroken && g_spatialBroken) return;
+    g_fsrBroken = g_spatialBroken = true;
+    Log("upscale: the runtime made no %ux%u eye swapchains: off (each eye's image as it is) until "
+        "rubiconvr_upscale.txt changes (a smaller `out`, `crop on` or a smaller `margin`)", w, h);
+}
+
+void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeImage pair[2], const EyePlan plans[2],
+            ID3D12Resource* const target[2]) {
+    if (!list || listIndex < 0 || listIndex >= kListSlots) return;
+    const int li = listIndex;
+    const bool srgb = SrgbTarget(g_chainFormat);
+    const DXGI_FORMAT chain = static_cast<DXGI_FORMAT>(g_chainFormat);
+    const DXGI_FORMAT mid = static_cast<DXGI_FORMAT>(IntermediateFormat(g_imageFormat));
+    ID3D12DescriptorHeap* heaps[] = {g_srvHeap.Get()};
+    for (int e = 0; e < kEyes; ++e) {
+        g_plan[e] = plans[e];
+        list->EndQuery(g_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(li * kStampsPerList + e * 2));
+        ID3D12Resource* image = pair[e].texture;
+        const uint32_t w = plans[e].outW, h = plans[e].outH;
+        D3D12_RENDER_TARGET_VIEW_DESC rtv{};
+        rtv.Format = chain;
+        rtv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+        g_device->CreateRenderTargetView(target[e], &rtv, RtvTarget(li, e));
+        list->SetDescriptorHeaps(1, heaps);
+        if (g_mode == EyeMode::Fsr) {
+            EyeGpu& g = g_eye[e];
+            D3D12_RESOURCE_BARRIER in[2] = {
+                Transition(image, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                Transition(g.fsrIn.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)};
+            list->ResourceBarrier(2, in);
+            D3D12_TEXTURE_COPY_LOCATION to{};
+            to.pResource = g.fsrIn.Get();
+            to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            D3D12_TEXTURE_COPY_LOCATION from{};
+            from.pResource = image;
+            from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            const D3D12_BOX box{plans[e].srcX, plans[e].srcY, 0, plans[e].srcX + plans[e].srcW, plans[e].srcY + plans[e].srcH, 1};
+            list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+            D3D12_RESOURCE_BARRIER ready[3] = {
+                Transition(image, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON),
+                Transition(g.fsrIn.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                Transition(g.mid.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)};
+            list->ResourceBarrier(3, ready);
+            EyeInputs x;
+            x.list = list;
+            x.color = g.fsrIn.Get();
+            x.depth = g.fsrDepth.Get();
+            x.motionVectors = g.fsrMv.Get();
+            x.output = g.mid.Get();
+            x.render = {plans[e].srcW, plans[e].srcH};
+            x.jitter = {};
+            x.mvScale = {};
+            x.nearM = 0.1f;
+            x.farM = 0.0f;
+            x.fovYRad = plans[e].fov.angleUp - plans[e].fov.angleDown;
+            x.sharpen = g_rcas;
+            x.sharpness = g_set.sharpness;
+            x.dispatchFlags = FinishedFrameDispatchFlags(g_imageFormat == kFmtRgba16Float);
+            // No depth or motion vectors for the eye images: every frame starts a fresh history.
+            x.frame.gameReset = true;
+            x.frame.nowMs = GetTickCount64();
+            const uint32_t code = g_fsr->Dispatch(e, x);
+            D3D12_RESOURCE_BARRIER done = Transition(g.mid.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            list->ResourceBarrier(1, &done);
+            list->SetDescriptorHeaps(1, heaps);  // FSR binds its own
+            if (code == 0) {
+                g_device->CreateShaderResourceView(g.mid.Get(), nullptr, SrvCpu(li, e, 1));
+                g_pass.Draw(list, SpatialKind::Copy, chain, SrvGpu(li, e, 1), RtvTarget(li, e), w, h,
+                            MakeConstants(plans[e], 0.0f, srgb));
+            } else {
+                // Refused: this eye by EASU (never a black eye), and spatial from the next pair (logged once).
+                g_device->CreateShaderResourceView(image, nullptr, SrvCpu(li, e, 0));
+                D3D12_RESOURCE_BARRIER read =
+                    Transition(image, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                list->ResourceBarrier(1, &read);
+                g_pass.Draw(list, SpatialKind::Easu, chain, SrvGpu(li, e, 0), RtvTarget(li, e), w, h,
+                            MakeConstants(plans[e], 0.0f, srgb));
+                std::swap(read.Transition.StateBefore, read.Transition.StateAfter);
+                list->ResourceBarrier(1, &read);
+                if (!g_fsrBroken) {
+                    g_fsrBroken = true;
+                    Log("upscale: FSR refused the %s eye's dispatch (code %u): EASU for it, spatial from the next pair "
+                        "until the file changes", EyeName(e), code);
+                }
+            }
+        } else {
+            g_device->CreateShaderResourceView(image, nullptr, SrvCpu(li, e, 0));
+            D3D12_RESOURCE_BARRIER read = Transition(image, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            list->ResourceBarrier(1, &read);
+            if (g_rcas) {
+                EyeGpu& g = g_eye[e];
+                D3D12_RESOURCE_BARRIER toRt =
+                    Transition(g.mid.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                list->ResourceBarrier(1, &toRt);
+                g_pass.Draw(list, SpatialKind::Easu, mid, SrvGpu(li, e, 0), RtvMid(e), w, h,
+                            MakeConstants(plans[e], g_set.sharpness, false));
+                std::swap(toRt.Transition.StateBefore, toRt.Transition.StateAfter);
+                list->ResourceBarrier(1, &toRt);
+                g_device->CreateShaderResourceView(g.mid.Get(), nullptr, SrvCpu(li, e, 1));
+                g_pass.Draw(list, SpatialKind::Rcas, chain, SrvGpu(li, e, 1), RtvTarget(li, e), w, h,
+                            MakeConstants(plans[e], g_set.sharpness, srgb));
+            } else {
+                g_pass.Draw(list, SpatialKind::Easu, chain, SrvGpu(li, e, 0), RtvTarget(li, e), w, h,
+                            MakeConstants(plans[e], 0.0f, srgb));
+            }
+            std::swap(read.Transition.StateBefore, read.Transition.StateAfter);
+            list->ResourceBarrier(1, &read);
+        }
+        list->EndQuery(g_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(li * kStampsPerList + e * 2 + 1));
+    }
+    list->ResolveQueryData(g_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(li * kStampsPerList),
+                           kStampsPerList, g_readback.Get(), sizeof(uint64_t) * li * kStampsPerList);
+    g_stampPending[li] = true;
+    ++g_pairs;
+}
+
+void ListDone(int listIndex) {
+    if (listIndex < 0 || listIndex >= kListSlots || !g_stampPending[listIndex]) return;
+    g_stampPending[listIndex] = false;
+    if (!g_stamps || g_ticksPerMs <= 0) return;
+    const uint64_t* t = g_stamps + listIndex * kStampsPerList;
+    for (int e = 0; e < kEyes; ++e) {
+        const uint64_t a = t[e * 2], b = t[e * 2 + 1];
+        if (b < a) continue;
+        const double ms = static_cast<double>(b - a) / g_ticksPerMs;
+        if (ms > 1000.0) continue;  // not a real pair of stamps
+        g_gpuSum[e] += ms;
+        if (ms > g_gpuMax[e]) g_gpuMax[e] = ms;
+        ++g_gpuN[e];
+    }
+}
+
+}  // namespace rv::upscale::eyes
