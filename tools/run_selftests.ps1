@@ -2,7 +2,12 @@
 # and to the console. Exits 1 when any test fails or does not finish within -TimeoutSeconds.
 # Each program is waited for by its own handle (WaitForExit), never Start-Process -Wait: that waits
 # for every leftover child process too and polls about once a second (Genko's CI, 2026-12-21:
-# 57 to 22 minutes). Usage: tools\run_selftests.ps1 [-Bin build\bin] [-TimeoutSeconds 300]
+# 57 to 22 minutes). Nor Start-Process -PassThru: in Windows PowerShell 5.1 it hands back a Process
+# found again by its id, without the handle CreateProcess returned, so a test that had already ended
+# when the script asked for its handle had no exit code ($null) and counted as failed: "FAIL x (exit , 0 s)"
+# (2026-12-22: 1 start in 1500 of a 5 ms test on 2 cores; the likely cause of CI's Self-tests failures
+# on docs-only branches). Process.Start keeps that handle, so the exit code is always there.
+# Usage: tools\run_selftests.ps1 [-Bin build\bin] [-TimeoutSeconds 300]
 param(
     [string]$Bin = '',
     [int]$TimeoutSeconds = 300
@@ -12,6 +17,15 @@ $root = Split-Path -Parent $PSScriptRoot
 if (-not $Bin) { $Bin = Join-Path $root 'build\bin' }
 $logs = Join-Path $root 'build\selftests'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+$utf8 = New-Object System.Text.UTF8Encoding $false  # the tests print UTF-8 (/utf-8); the logs keep it, no BOM
+
+# A test's pipe read to the end, or '' if it stays open (a leftover child of the test holding it).
+function Get-PipeText($task) {
+    try {
+        if ($task.Wait(10000)) { return $task.Result }
+    } catch {}
+    return ''
+}
 
 $tests = @(Get-ChildItem -Path $Bin -Filter '*_selftest.exe' -File | Sort-Object Name)
 if ($tests.Count -eq 0) {
@@ -23,18 +37,30 @@ foreach ($test in $tests) {
     $name = $test.BaseName
     $out = Join-Path $logs "$name.log"
     $err = Join-Path $logs "$name.log.err"
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $test.FullName
+    $start.WorkingDirectory = $root
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = $utf8
+    $start.StandardErrorEncoding = $utf8
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    $p = Start-Process -FilePath $test.FullName -WorkingDirectory $root -NoNewWindow -PassThru `
-        -RedirectStandardOutput $out -RedirectStandardError $err
-    $null = $p.Handle  # keeps the process handle, so ExitCode is readable after it exits
+    $p = [Diagnostics.Process]::Start($start)
+    # Both pipes are read while the test runs: a full pipe would stall it.
+    $stdout = $p.StandardOutput.ReadToEndAsync()
+    $stderr = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
         try { $p.Kill() } catch {}
+        $null = $p.WaitForExit(10000)
         $code = 'timeout'
     } else {
-        $p.WaitForExit()
         $code = $p.ExitCode
     }
     $watch.Stop()
+    [IO.File]::WriteAllText($out, (Get-PipeText $stdout), $utf8)
+    [IO.File]::WriteAllText($err, (Get-PipeText $stderr), $utf8)
+    $p.Dispose()
     Get-Content $out, $err -ErrorAction SilentlyContinue | ForEach-Object { Write-Output "  $_" }
     $seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
     if ($code -ne 0) {

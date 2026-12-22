@@ -102,10 +102,14 @@ float4 CalmPS(float4 pos : SV_Position) : SV_Target {
     float a = w12.x * w0.y, b = w0.x * w12.y, d = w12.x * w12.y, e = w3.x * w12.y, f = w12.x * w3.y;
     float3 h = Last(float2(s12.x, s0.y)) * a + Last(float2(s0.x, s12.y)) * b + Last(s12) * d +
                Last(float2(s3.x, s12.y)) * e + Last(float2(s12.x, s3.y)) * f;
-    h = clamp(h / (a + b + d + e + f), lo, hi);
-
+    float3 raw = h / (a + b + d + e + f);
+    h = clamp(raw, lo, hi);
+    // What the clamp has to move far is of something else (a thing that moved by itself): dropped.
+    float3 far3 = abs(raw - h) / (hi - lo + 1.0 / 16.0);
+    float miss = max(far3.x, max(far3.y, far3.z));
+    float keep = trust * (1.0 - saturate((miss - 0.125) * 4.0));
     float had = last.Load(int3(int2(at), 0)).a;
-    float share = min(had / (had + 1.0), steady) * trust;
+    float share = min(had / (had + 1.0), steady) * keep;
     return float4(c + (h - c) * share, min(had * trust + 1.0, 64.0));
 }
 )HLSL";

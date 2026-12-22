@@ -8,7 +8,7 @@ you can check that your download is that build.
 | File | What it does |
 |---|---|
 | `RubiconVR.exe` | The launcher. It finds the game through Steam, backs up your saves, sets the game's resolution to your headset's (your settings are backed up first), starts the game and loads the mod into it. |
-| `rubiconvr.asi` | The mod, a Windows DLL. Inside the game it draws the headset's picture and reads the controllers. |
+| `rubiconvr.asi` | The mod, a Windows DLL. Inside the game it draws the headset's picture, reads the controllers and plays a few sounds of its own. |
 | `amd_fidelityfx_dx12.dll` | AMD's own upscaler (FSR), unchanged, with AMD's signature. |
 | The rest | Licences, this page and `FILES.txt`, the list of every file with its hash. |
 

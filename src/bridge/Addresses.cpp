@@ -46,6 +46,12 @@ const AddressDef kDefs[kAddrCount] = {
     {Addr::BulletInsVtable, "CSBulletIns vtable", AddrKind::Vtable, rva1900::kBulletInsVtable,
      {"48 8D 05 ?? ?? ?? ?? 48 89 01 0F 28 05 ?? ?? ?? ?? 0F 11 41 10 0F 28 0D ?? ?? ?? ?? 0F 11 49 20 0F 28", kRip7,
       0x685EAF}, "SHOT-AIM.md 3 (its constructor)"},
+    {Addr::EnergyModuleVtable, "CSEnergyModule vtable", AddrKind::Vtable, rva1900::kEnergyModuleVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 07 66 C7 47 10 00 00 48 8D 57 18", kRip7, 0x889CF4}, "BLADE.md, the energy (its constructor)"},
+    {Addr::ChrDataVtable, "CSChrDataModule vtable", AddrKind::Vtable, rva1900::kChrDataVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 03 48 8D 4B 10 E8 ?? ?? ?? ?? 90 33 ED 48 89 6B 70", kRip7, 0x829183}, "BLADE.md (its constructor)"},
+    {Addr::TeamTable, "table of sides", AddrKind::Table, rva1900::kTeamTable,
+     {"48 8D 05 ?? ?? ?? ?? 48 8B 0C C8 48 8B 01 44 0F B6 C3 48 8D 54 24 50 FF 10 0F B6 C0 EB 09", kRip7, 0x9931D7}, "BLADE.md"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.

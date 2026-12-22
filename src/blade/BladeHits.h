@@ -1,0 +1,39 @@
+#pragma once
+
+// The energy blade's hits (docs/BLADE.md "The hits"): a swing of the lit blade through an enemy takes its AP. Behind
+// rubiconvr_blade.txt next to the game's exe (blade/HitsConfig.h lists our words), re-read live; no file: nothing but the
+// look for it.
+//   hits log   says what it would have hit and for how much; writes nothing (the file without a word of ours, too)
+//   hits on    takes the AP and leaves the last point
+//   hits kill  and kills
+//   enemies    read-only: every near enemy's AP once a second and at each change
+//
+// One thread of ours, woken by each blade the hand gives. Every access goes through the game bridge. Nothing is held
+// between two hits, so there is nothing to put back when it goes off.
+
+#include <cstdint>
+
+#include "blade/BladeTypes.h"
+
+namespace rv::blade::hits {
+
+// From the loader's thread after bridge::Start and camwrite::Start.
+void Start();
+
+// The hand's (blade/Blade.cpp): the blade in that arm, once per camera write, lit or not. One thread at a time; never
+// waits. Returns how many hits both arms have made so far (the ones of the blades given before this one).
+uint32_t Give(int arm, const Blade& b);
+
+// The newest hit, for the sound, the picture and the controller's buzz. `count` goes up by one with each new cut (not with
+// a deepening one or a burn): Blade::hits.
+struct Seen {
+    uint64_t tickMs = 0;
+    uint32_t count = 0;
+    float share = 0;      // 0..1 of a full hit
+    P3 at;                // on the beam, in the world
+    bool killed = false;
+    bool taken = false;   // AP was taken; false: `hits log`, or it was refused
+};
+bool Latest(int arm, Seen* out);
+
+}  // namespace rv::blade::hits

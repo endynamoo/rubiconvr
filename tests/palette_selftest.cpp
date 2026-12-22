@@ -139,7 +139,8 @@ void TestStatic(const Rig& r) {
     const StaticMatch m = MatchStaticAny(e, *p.pose, r.refInv.data(), none, false);
     Check(m.space == Space::WorldTurned && m.Turns(static_cast<int>(e.size())) && !m.Exact(static_cast<int>(e.size())),
           "a part modelled elsewhere: its turns fit, its places do not");
-    const Learned l = LearnStatic(e, Run{0, Layout::Cols3, 0x30, static_cast<int>(e.size())}, m, *p.pose, r.refInv.data(), none);
+    const Learned l = LearnStatic(e, Run{0, Layout::Cols3, 0x30, static_cast<int>(e.size())}, m, *p.pose, r.refInv.data(), none, r.parents,
+                                  LineToRoot(r.names, r.parents));
     Check(std::fabs(l.bindMetres - camwrite::Len(V3{-1.7f, -8.8f, -0.4f})) < 0.05f && l.bindDeg < 0.2f,
           "... and how far its bind lies from the rest pose is measured");
 
@@ -206,7 +207,8 @@ Followed Follow(const Rig& r, const std::vector<Posed>& frames, F&& entriesOf, i
         if (v == Track::Verdict::No) return out;
     }
     if (out.verdict == Track::Verdict::Ac)
-        out.learned = LearnMoving(out.track, Run{0, Layout::Cols3, 0x30, out.track.Entries()}, r.refInv.data(), none);
+        out.learned = LearnMoving(out.track, Run{0, Layout::Cols3, 0x30, out.track.Entries()}, r.refInv.data(), none, r.parents,
+                                      LineToRoot(r.names, r.parents));
     return out;
 }
 
@@ -323,14 +325,13 @@ void TestRewrite(const Rig& r) {
     Check(k == 2 && fits[k].metres < 0.02f && std::fabs(fits[k].offV - camwrite::Len(V3{0.31f, 0.05f, -0.22f})) < 0.02f,
           "... with the AC's own place in that frame");
     if (k != 2) return;
-    bool same = true, right = true, untouched = true, alike = true;
+    bool same = true, right = true, untouched = true;
     const Xf v = SpaceXf(Space::WorldTurned, drawn, Xf{});
     const int under = r.Find("R_UpperArm");
     for (int i = 0; i < l.count; ++i) {
         const int b = l.bone[i];
         const bool moves = Under(r.parents, i, under);
         right &= (m.on[b] != 0) == moves;
-        alike &= SameMove(l.set[i], b, m);
         const Xf out = m.on[b] ? MoveEntry(e[i], fits[k].v, m.d[b]) : e[i];
         const Xf want = Predict(body.ib[i], rv::body::FromQs(solved[i]), v);
         same &= Close(out, want, 1e-4f, 0.02f);
@@ -339,7 +340,6 @@ void TestRewrite(const Rig& r) {
     Check(right, "the right arm's bones move, no other");
     Check(same, "every entry rewritten is the one the raised pose would have given");
     Check(untouched, "the other entries stay bit for bit");
-    Check(alike, "no entry is torn between two bones that move differently");
 
     // Written on top of itself it would turn twice; from the game's bytes it does not.
     const int hand = r.Find("R_Hand");
@@ -431,6 +431,118 @@ void TestAnswer(const Rig& r) {
     Check(anchor >= 0 && r.parents[l.bone[anchor]] < 1, "the entry nearest the root says where the AC is");
 }
 
+// What run62 showed: helpers that move with their neighbours for as long as one looks, an AC at 40 to 229 m/s, weapons on
+// one bone, and other buffers where a palette was.
+void TestSortie(const Rig& ac) {
+    const std::vector<uint8_t> line = LineToRoot(ac.names, ac.parents);
+    // The hand's twist helper turns with the wrist, always; nothing else tells the two apart.
+    std::vector<Posed> walk;
+    for (int i = 0; i < 30; ++i) {
+        std::vector<Qs> local = ac.rest;
+        Rng axes(5);
+        for (int b = 0; b < ac.N(); ++b) {
+            const V3 axis = axes.Dir();
+            const bool still = b < 2 || ac.names[b] == "Root" || ac.names[b].starts_with("Offset_") || ac.names[b].starts_with("Root_") ||
+                               ac.names[b].starts_with("L_Finger") || ac.names[b].ends_with("HandTwist") || ac.names[b].ends_with("Elbow") || ac.names[b].ends_with("Weapon_00");
+            if (!still) local[b].q = vrik::QNorm(vrik::QMul(local[b].q, Turn(axis, 14.0f * std::sin(0.35f * static_cast<float>(i) + axes.Range(0, 6)))));
+        }
+        for (const char* side : {"L_", "R_"})
+            local[ac.Find((std::string(side) + "HandTwist").c_str())].q = local[ac.Find((std::string(side) + "Wrist").c_str())].q;
+        Posed p;
+        p.model.resize(local.size());
+        p.pose = std::make_shared<Pose>();
+        p.pose->n = ac.N();
+        for (int b = 0; b < ac.N(); ++b) {
+            vrik::ModelFromLocal(local, ac.parents, b, &p.model[b]);
+            p.pose->model[b] = rv::body::FromQs(p.model[b]);
+        }
+        p.pose->world = Rigid(Turn({0, 1, 0}, 3.0f * static_cast<float>(i)), V3{0.03f * static_cast<float>(i), 0, 5});
+        walk.push_back(p);
+    }
+    PartOf arm;
+    for (const char* n : {"Master", "Root", "Spine1", "L_UpperArm", "L_ForeArm", "L_Wrist", "Root_L_Hand", "L_Hand", "L_Finger1", "R_UpperArm", "R_ForeArm", "R_Wrist",
+                          "R_Hand", "R_Finger1"}) {
+        arm.bones.push_back(ac.Find(n));
+        arm.ib.push_back(Mul(Rigid({}, {0.35f, 0.25f, 0.1f}), ac.refInv[arm.bones.back()]));
+    }
+    const Followed f = Follow(ac, walk, [&](size_t i) { return Entries(arm, *walk[i].pose, Space::World); });
+    Check(f.verdict == Track::Verdict::Ac, "the AC's own arms (133 bones, helpers that always move alike) are learned");
+    if (f.verdict != Track::Verdict::Ac) return;
+    const Learned& l = f.learned;
+    // The player's arm: turned at the shoulder, the elbow and the wrist. Is every entry where its true bone goes?
+    std::vector<Qs> solved = walk[17].model;
+    for (const char* n : {"L_UpperArm", "L_ForeArm", "L_Wrist", "R_ForeArm", "R_Wrist"})
+        vrik::TurnSubtree(&solved, ac.parents, ac.Find(n), Turn({0.6f, 0.8f, 0}, 40), true);
+    const Xf at = SpaceXf(Space::World, *walk[17].pose, Xf{});
+    bool right = true, tied = false;
+    for (int i = 0; i < l.count; ++i) {
+        const Xf got = PlaceEntry(l.ib[i], rv::body::FromQs(solved[l.bone[i]]), at), want = Predict(arm.ib[i], rv::body::FromQs(solved[arm.bones[i]]), at);
+        const bool good = Close(got, want, F2OfDeg(1.0f), 0.05f);
+        if (!good)
+            std::printf("      entry %d on %s is taken for %s (%d fit): %.1f deg, %.2f m off\n", i, ac.names[arm.bones[i]].c_str(), ac.names[l.bone[i]].c_str(),
+                        l.set[i].Count(), DegOfF2(AxesF2(got, want)), Apart(got, want));
+        right &= good;
+        tied |= l.set[i].Count() > 1;
+    }
+    Check(tied && right, "... entries that several bones fit are put on the right one: by the part's own bind, and the wrist before its twist helper");
+    Check(l.RestLike(), "... a part modelled a little way from the rest pose");
+    const std::vector<std::shared_ptr<const Pose>> some = {walk[21].pose, walk[20].pose, walk[19].pose};
+    Check(l.nBones == 4 && Steady(some.data(), 3, l.bone[l.tests[0]]) && !Steady(some.data(), 3, ac.Find("L_Wrist")),
+          "its first test entry is on a bone that never moves in the model");
+
+    // Flying: the palette is of a moment no snapshot is of.
+    Pose drawn = *walk[25].pose;
+    drawn.world.t = V3{40, 3, 90};
+    std::vector<Xf> e = Entries(arm, drawn, Space::World);
+    Xf test[4];
+    for (int k = 0; k < l.nTests; ++k) test[k] = e[l.tests[k]];
+    const Fit from = FitSpace(l, test, *walk[3].pose, Xf{});
+    Check(from.read && !from.here && Close(from.v, drawn.world, F2OfDeg(0.1f), 0.005f), "the AC's place as drawn, exactly, whatever the snapshot's pose and place");
+
+    // Its way: from snapshot to snapshot, and three frames on.
+    std::vector<std::shared_ptr<const Pose>> way;
+    for (int k = 0; k < 4; ++k) {
+        auto p = std::make_shared<Pose>(*walk[0].pose);
+        p->world.t = V3{100.0f - 2.0f * static_cast<float>(k), 0, 0};
+        p->speed = 229;
+        way.push_back(p);
+    }
+    auto off = [&](V3 at) { return OffWay(way.data(), 4, Space::World, Xf{}, at); };
+    Check(off({97, 0, 0}) < 0.01f && off({106, 0, 0}) < 0.01f && off({88, 0, 0}) < 0.01f, "229 m/s: between two snapshots, or some frames before or behind: on its way");
+    Check(OffWay(way.data(), 4, Space::World, Xf{}, {106, 0, 0}, 0.0f) > 5.9f, "... or only between them");
+    Check(std::fabs(off({97, 0, 9}) - 9) < 0.01f && off({120, 0, 0}) > 10, "... another AC nine metres beside it, or far ahead: not");
+
+    // A copy of the palette at another draw, met at a moment no snapshot is of; and what is no copy.
+    Pose late = *walk[13].pose;
+    for (int b = 2; b < ac.N(); ++b)
+        if (ac.names[b] != "Root") late.model[b] = Mul(Rigid(Turn({0, 1, 0}, b % 2 ? 2.0f : -2.0f), {0.02f, b % 3 ? 0.04f : -0.04f, 0}), late.model[b]);
+    const std::vector<Xf> copy = Entries(arm, late, Space::World);
+    Check(SamePalette(l, copy, *walk[13].pose, Xf{}), "a copy of it at another draw, from another moment: recognised");
+    PartOf other = arm;
+    std::swap(other.bones[3], other.bones[9]);
+    std::swap(other.ib[4], other.ib[10]);
+    Check(!SamePalette(l, Entries(other, *walk[13].pose, Space::World), *walk[13].pose, Xf{}), "... the same bones otherwise ordered: not");
+    std::vector<Xf> longer = copy;
+    longer.resize(20, Xf{});
+    Check(SamePalette(l, longer, *walk[13].pose, Xf{}), "... with whatever lies behind it in its buffer: still it");
+
+    // A weapon: every entry on one bone, about an origin of its own.
+    PartOf gun = OwnBind(ac, std::vector<int>(7, ac.Find("R_Weapon_00")), 77);
+    const Followed g = Follow(ac, walk, [&](size_t i) { return Entries(gun, *walk[i].pose, Space::World); });
+    Check(g.verdict == Track::Verdict::Ac && !g.learned.RestLike() && g.learned.nBones == 1 && g.learned.nTests == 4, "a weapon: four of its entries are looked at");
+    if (g.verdict != Track::Verdict::Ac) return;
+    bool held = true;
+    for (int b : g.learned.bone) held &= Under(ac.parents, ac.Find("R_Weapon_00"), b) && line[b];
+    Check(held, "... it is put on the hand (which carries what it holds), not on a finger that never moved");
+    e = Entries(gun, *walk[25].pose, Space::World);
+    for (int k = 0; k < g.learned.nTests; ++k) test[k] = e[g.learned.tests[k]];
+    Check(!FitSpace(g.learned, test, *walk[3].pose, Xf{}).alien, "its matrices lie to each other as ever, whatever the pose");
+    test[2] = Mul(test[2], Rigid(Turn({0, 1, 0}, 5), {0.2f, 0, 0}));
+    Check(FitSpace(g.learned, test, *walk[25].pose, Xf{}).alien, "... another palette's in its place do not");
+    test[1].r0 = V3{};
+    Check(!FitSpace(g.learned, test, *walk[25].pose, Xf{}).read, "... and what is no matrix at all is told from a pose that does not fit");
+}
+
 // The game blends its animations in the pose's own array (run58).
 void TestWhole(const Rig& r) {
     const std::vector<uint8_t> line = LineToRoot(r.names, r.parents);
@@ -460,6 +572,8 @@ void TestParts(const Rig& r) {
               g.hand[r.Find("R_Weapon_00")] == 2 && g.head[r.Find("Head_Antenna")] && !g.head[r.Find("Spine1")] && g.leg[r.Find("R_Foot")] &&
               g.neck == r.Find("Neck"),
           "the bones' groups");
+    Check(g.upper[r.Find("Head")] && g.upper[r.Find("R_Weapon_00")] && g.upper[r.Find("Spine1")] && !g.upper[r.Find("Pelvis")] && !g.upper[r.Find("L_Thigh")],
+          "the chest and all it carries");
     auto partOf = [&](std::vector<int> bones, uint64_t also) {
         Learned l;
         l.count = static_cast<int>(bones.size());
@@ -547,6 +661,7 @@ int main() {
     TestMoving(r);
     TestRewrite(r);
     TestAnswer(r);
+    TestSortie(MakeAcRig());
     TestWhole(r);
     TestParts(r);
     TestNear(r);

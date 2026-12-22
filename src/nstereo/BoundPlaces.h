@@ -39,6 +39,7 @@ struct CbvSpan {
 
 struct TableLayout {
     std::vector<CbvSpan> cbvs;
+    uint32_t size = 0;  // its descriptors, of every kind (kToTheEnd: unbounded)
 };
 
 // By root parameter index; a parameter that is not a table, or a table without constant buffers, has no spans.
@@ -57,6 +58,7 @@ public:
     void Range(bool constantBuffers, uint32_t count, uint32_t offset) {
         const uint32_t first = offset == kToTheEnd ? next_ : offset;
         next_ = count == kToTheEnd || first > kToTheEnd - count ? kToTheEnd : first + count;
+        out_->size = std::max(out_->size, next_);
         if (!constantBuffers || !count || first == kToTheEnd) return;
         const uint32_t n = std::min(count, kMostTableCbvs);
         if (!out_->cbvs.empty() && out_->cbvs.back().first + out_->cbvs.back().count == first)
