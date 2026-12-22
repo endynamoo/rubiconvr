@@ -88,8 +88,8 @@ The ✅ lines were seen in the headset on the day-two test build; their code lan
   other data for a camera value and written over it. Finding the camera values takes about 1 ms a frame, down
   from 29.
 - ✅ **The camera sits at the AC's real head, and stays there:** it was on a copy of the AC's position that fell up
-  to 8 m behind in a boost. Measured against the head as the game draws it, it now follows to within about 15 cm. A
-  slight flicker at the fastest boost is still being worked on.
+  to 8 m behind in a boost. Measured along the ground against the head as the game draws it, it now stays within
+  about 15 cm at every speed. A slight flicker at the fastest boost is still being worked on.
 - 🧪 **Your arms are the AC's arms (first look):** the AC's arms, guns included, follow the motion controllers. They
   still flicker and trail your hands a little.
 - 🧪 **A sharper picture:** each eye is upscaled on its own, to the headset's own resolution.
