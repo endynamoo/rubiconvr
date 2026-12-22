@@ -26,7 +26,8 @@
 //   wrist_limit <deg>        the barrel's most angle from the forearm (180: none)
 //   elbow_aim <0..1>         how far the elbow goes behind the gun to spare the wrist
 //   barrel <axis> <axis>     the barrel and its upper side in the right weapon bone's frame (the left: Y turned round)
-//   muzzle <ahead> <up> <right>              metres from the weapon bone, where the ray starts
+//   muzzle <ahead> <up> <right>              metres from the weapon bone: the barrel's end
+//   shot_start <ahead>       metres from the weapon bone: where on the barrel's line the bullet starts (never past the muzzle)
 //   wrist on|off, wrist_offset <pitch> <yaw> <roll> (with aim off), elbow <out> <down> <back>, hinge auto|x|y|z|-x|-y|-z
 //   limit <elbow min deg> <elbow max deg> <shoulder cone deg>, joint_speed <deg per second> (0: no limit)
 //   fingers on|off, finger_deg <deg>, finger_flip on|off
@@ -103,12 +104,15 @@ struct Config {
     float wristOffset[3] = {};    // pitch, yaw, roll of the hand on the grip, degrees (the left hand mirrored)
     bool aim = true;              // the barrel along the controller's aim ray (needs wrist on)
     float aimOffset[2][3] = {};   // by hand: pitch up, yaw right, roll clockwise, degrees
-    float steadyHz = 4.0f;        // the aim's One-Euro filter: the cutoff at rest (0: off) ...
-    float steadyBeta = 0.6f;      // ... and what each degree per second adds to it
+    float steadyHz = 10.0f;       // the aim's One-Euro filter: the cutoff at rest (0: off) ...
+    float steadyBeta = 2.0f;      // ... and what each degree per second adds to it (docs/HAND-RAY.md 3: why so little)
     float wristLimitDeg = 125.0f;  // the barrel's most angle from the forearm
     float elbowAim = 1.0f;        // the elbow behind the gun when the wrist would bend far
     int barrel = 1, barrelUp = 2;  // +x and +y of the right weapon bone [live, run51]
-    float muzzle[3] = {1.3f, 1.4f, 0.0f};  // ahead, up, right of the weapon bone, metres [guess, from run51's picture]
+    // Ahead, up, right of the weapon bone, metres: rifle 10020100's own [the game's six shots of runs 63 to 65, and the
+    // drawn muzzle in run70's picture]. Another weapon's end lies elsewhere on (nearly) the same line [guess].
+    float muzzle[3] = {3.6f, 0.37f, 0.0f};
+    float shotStart = 1.3f;  // where the bullet starts on that line: inside the gun (aim/BarrelAim.h ShotStart)
     float jointSpeed = 900;       // a bone's fastest turn as the player sees it, deg/s (0: no limit)
     bool fingers = false;
     float fingerDeg = 60.0f;
@@ -324,7 +328,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
             } else {
                 error("muzzle takes three distances in metres (ahead, up, right), each -20 to 20");
             }
-        } else if (key == "fingers") onOff(&c.fingers);
+        } else if (key == "shot_start") ranged(&c.shotStart, -5.0f, 20.0f);
+        else if (key == "fingers") onOff(&c.fingers);
         else if (key == "finger_deg") ranged(&c.fingerDeg, 0.0f, 120.0f);
         else if (key == "finger_flip") onOff(&c.fingerFlip);
         else error("'" + key + "' is not a setting");
@@ -363,10 +368,10 @@ inline ConfigParse ParseConfig(std::string_view text) {
             std::snprintf(steady, sizeof(steady), "%g Hz + %g per deg/s", c.steadyHz, c.steadyBeta);
             std::snprintf(s, sizeof(s),
                           "; AIM: each barrel (%s of its weapon bone, up %s; the left mirrored) along its controller's ray, offset "
-                          "(up, right, roll) L %g %g %g R %g %g %g deg, steady %s, wrist limit %g deg, elbow behind the gun %g, muzzle %g ahead %g up %g right m",
+                          "(up, right, roll) L %g %g %g R %g %g %g deg, steady %s, wrist limit %g deg, elbow behind the gun %g, muzzle %g ahead %g up %g right m, the shot starts %g ahead",
                           AxisText(c.barrel).c_str(), AxisText(c.barrelUp).c_str(), c.aimOffset[0][0], c.aimOffset[0][1],
                           c.aimOffset[0][2], c.aimOffset[1][0], c.aimOffset[1][1], c.aimOffset[1][2], c.steadyHz > 0 ? steady : "off",
-                          c.wristLimitDeg, c.elbowAim, c.muzzle[0], c.muzzle[1], c.muzzle[2]);
+                          c.wristLimitDeg, c.elbowAim, c.muzzle[0], c.muzzle[1], c.muzzle[2], c.shotStart);
             r.notes += s;
         } else {
             r.notes += "; aim off: the hands lie as the grips are held";

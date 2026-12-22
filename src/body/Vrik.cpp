@@ -535,6 +535,8 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
 void PublishRays(uint64_t frame, uint64_t tickMs) {
     carry::Carry held;
     const bool carried = carry::Latest(&held);
+    blade::Blade blade;
+    const bool haveBlade = blade::Latest(&blade);
     for (int side = 0; side < 2; ++side) {
         const ArmReport& a = g_stats.body.arm[side];
         const bool points = a.posed && a.fade >= 0.99f && Finite(a.muzzle) && Finite(a.barrel) &&
@@ -547,7 +549,8 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
         view.headFrame = g_aimFrame.headFrame;
         view.ref = g_aimFrame.ref;
         if (points) {
-            const V3 o = g_aimFrame.pos + Rot(g_aimFrame.rot, a.muzzle), d = UnitOr(Rot(g_aimFrame.rot, a.barrel), V3{0, 0, 1});
+            const V3 d = UnitOr(Rot(g_aimFrame.rot, a.barrel), V3{0, 0, 1});
+            const V3 o = aim::ShotStart(g_aimFrame.pos + Rot(g_aimFrame.rot, a.muzzle), d, g_cfg.muzzle[0], g_cfg.shotStart);
             const float from[3] = {o.x, o.y, o.z}, along[3] = {d.x, d.y, d.z};
             for (int i = 0; i < 3; ++i) {
                 world.origin[i] = from[i];
@@ -557,6 +560,7 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
             view.valid = 1;
             view.origin = a.viewMuzzle;
             view.dir = a.viewBarrel;
+            view.blade = haveBlade && blade.there && blade.arm == side;
         }
         aim::Publish(side, world, view);
     }
