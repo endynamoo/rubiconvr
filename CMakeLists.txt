@@ -18,6 +18,9 @@ set(RV_SAFETYHOOK_SOURCES
     externals/safetyhook/safetyhook.cpp
     externals/safetyhook/Zydis.c
 )
+# How the files we ship are built (docs/TRUST.md); /sdl is for our own code, not the vendored.
+include(cmake/TrustedFiles.cmake)
+set_source_files_properties(${RV_SAFETYHOOK_SOURCES} PROPERTIES COMPILE_OPTIONS "/sdl-")
 
 # --- The version --------------------------------------------------------------------------
 # -DRUBICONVR_VERSION=x.y.z sets it; otherwise the newest v<x.y.z> tag from `git describe`, and
@@ -55,6 +58,7 @@ string(REGEX MATCHALL "[0-9]+" RV_VERSION_PARTS "${RV_VERSION}")
 list(APPEND RV_VERSION_PARTS 0 0 0 0)
 list(SUBLIST RV_VERSION_PARTS 0 4 RV_VERSION_PARTS)
 list(JOIN RV_VERSION_PARTS "," RV_RC_VERSION)
+list(JOIN RV_VERSION_PARTS "." RV_MANIFEST_VERSION)
 message(STATUS "RubiconVR ${RV_VERSION} (${RV_COMMIT})")
 
 # A header rather than compile definitions: the commit changes with every commit, and only Mod.rc
@@ -111,6 +115,7 @@ target_compile_options(rubiconvr PRIVATE
 target_link_libraries(rubiconvr PRIVATE version d3d12 dxgi)
 # In front of the C runtime's entry: at the process's end our static objects are not destroyed (src/loader/AsiMain.cpp).
 target_link_options(rubiconvr PRIVATE "/ENTRY:RubiconDllEntry")
+rv_trusted_build(rubiconvr)
 
 # --- OpenXR ---------------------------------------------------------------------------------
 # The OpenXR loader (Apache-2.0), built static into the mod: as Genkō's CMakeLists.txt at 088f0ed6b
@@ -124,7 +129,7 @@ set(BUILD_LOADER ON CACHE BOOL "" FORCE)
 FetchContent_Declare(
     openxr
     GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
-    GIT_TAG release-1.0.34
+    GIT_TAG 288d3a7ebc1ad959f62d51da75baa3d27438c499 # release-1.0.34, by its commit: a tag can be moved
 )
 # OpenXR looks for Python with a module CMake has removed (CMP0148). Python is only needed to
 # regenerate files this release already includes, so the search is skipped.
@@ -135,6 +140,7 @@ target_include_directories(rubiconvr PRIVATE ${openxr_SOURCE_DIR}/include)
 target_link_libraries(rubiconvr PRIVATE openxr_loader)
 # The loader with the mod's static C runtime (below).
 set_property(TARGET openxr_loader PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+rv_trusted_library(openxr_loader)
 # --- end OpenXR -----------------------------------------------------------------------------
 
 # The static C runtime: the mod must load on a PC without the Visual C++ runtime (it would fail
@@ -167,6 +173,7 @@ function(rv_selftest name)
         target_compile_definitions(${name} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
     endif()
     target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/permissive-;/utf-8;/W3>")
+    rv_trusted_build(${name})  # as the mod is built, so the hook tests run under the same guards
     set_target_properties(${name} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
         RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
@@ -529,9 +536,12 @@ target_link_libraries(ui_convert_selftest PRIVATE d3d12 dxgi)
 add_executable(rubiconvr_launcher WIN32
     src/launcher/Launcher.cpp
     src/launcher/Launcher.rc
-    src/launcher/RubiconVR.manifest
+    "${CMAKE_BINARY_DIR}/generated/RubiconVR.manifest"
 )
-target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/generated")
+# The manifest with this build's version in it; the icon (tools/make_icon.py).
+configure_file(src/launcher/RubiconVR.manifest generated/RubiconVR.manifest @ONLY NEWLINE_STYLE LF)
+target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/generated" assets/icon)
+rv_trusted_build(rubiconvr_launcher CET)
 target_compile_definitions(rubiconvr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
@@ -551,6 +561,10 @@ rv_selftest(launcher_selftest)
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)
+# The real rubiconvr.asi in a guarded process (cmake/TrustedFiles.cmake): its hooks under Control Flow Guard, on WARP.
+rv_selftest(guarded_host_selftest)
+target_compile_definitions(guarded_host_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+add_dependencies(guarded_host_selftest rubiconvr)
 # Background focus (src/platform/BackgroundFocus.cpp, docs/BACKGROUND-FOCUS.md): the game kept focused
 # while the headset shows it; the switch, the messages hidden and the calls answered are pure
 # (src/platform/FocusRules.h).

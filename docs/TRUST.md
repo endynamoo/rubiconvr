@@ -1,0 +1,56 @@
+# Can I trust these files?
+
+Rubicon Eyes is open source. Everything we ship is built by GitHub from the public code, never on someone's PC, and
+you can check that your download is that build.
+
+## What the files are
+
+| File | What it does |
+|---|---|
+| `RubiconVR.exe` | The launcher. It finds the game through Steam, backs up your saves, sets the game's resolution to your headset's (your settings are backed up first), starts the game and loads the mod into it. |
+| `rubiconvr.asi` | The mod, a Windows DLL. Inside the game it draws the headset's picture and reads the controllers. |
+| `amd_fidelityfx_dx12.dll` | AMD's own upscaler (FSR), unchanged, with AMD's signature. |
+| The rest | Licences, this page and `FILES.txt`, the list of every file with its hash. |
+
+**What it writes on your PC:** its own folder `%LOCALAPPDATA%\RubiconVR` (backups, settings, the launcher's log), the
+game's graphics settings, and the mod's own `rubiconvr` text files and logs beside the game's program. The game's own files are never changed.
+
+**To remove it:** press "Restore my graphics settings" in the launcher, then delete the folder you unzipped, the
+`rubiconvr*` files beside the game's program and, if you don't want the backups, `%LOCALAPPDATA%\RubiconVR`.
+
+## What they never do
+
+- **Touch the anti-cheat.** The launcher starts the game's own program directly, which plays offline. If Easy Anti-Cheat is
+  running, it refuses to start. Online play is never touched.
+- **Send anything anywhere.** Neither of our files contains any network code. No accounts, no statistics, no update check.
+- **Run as administrator,** start with Windows, or stay behind after you close them.
+- **Hide.** No packing, no scrambled code or text. The launcher and the mod say what they do in their logs.
+
+## Check your download
+
+1. **From the right place:** only from [the releases page](https://github.com/endynamoo/rubiconvr/releases). A copy from anywhere
+   else is not ours to vouch for.
+2. **The hash.** In PowerShell, in the download's folder:
+   `Get-FileHash RubiconVR-v*.zip` must give the same value as `SHA256SUMS.txt` on the releases page.
+3. **The proof that GitHub built it** (needs the [GitHub CLI](https://cli.github.com)):
+   `gh attestation verify RubiconVR-v0.1.0.zip --repo endynamoo/rubiconvr` (with your file's name). It names the exact code it was built from.
+   It works on `RubiconVR.exe` and `rubiconvr.asi` too.
+
+## Windows or a scanner complains
+
+**"Windows protected your PC"** means Windows has not seen the file often enough yet, or does not know its publisher. It
+says that about every new program. `FILES.txt` says whether your download is signed. Check the hash first;
+if it matches, you can choose *More info*, then *Run anyway*. If it doesn't match, delete the file.
+
+**Smart App Control** (some Windows 11 PCs) can block unsigned programs completely. Then this download can't run there
+until it is signed or better known. We don't advise switching it off.
+
+**A virus scanner names a threat.** The launcher starts a program and loads a DLL into it. Every mod
+that loads this way does that, and so does some malware, so a scanner that guesses by likeness can be wrong. It can also be
+right about a file that isn't ours. So:
+
+1. Check the hash. If it doesn't match, delete the file.
+2. If it matches, don't switch the scanner off. Leave the file blocked and
+   [tell us](https://github.com/endynamoo/rubiconvr/issues): the scanner's name, the threat's name and the file's hash.
+   We'll report it to the scanner's maker.
+3. Don't want to wait? The code is public: [build it yourself](https://github.com/endynamoo/rubiconvr#building).

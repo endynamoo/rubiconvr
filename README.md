@@ -56,6 +56,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Files you can check (untested in the headset):** both of our files say who made them and what they are, the launcher has
+  an icon, both are built with Windows' own guards on, and every build on GitHub is checked for it. Releases will come with
+  hashes and GitHub's proof of where they were built; signing is prepared. For you: [docs/TRUST.md](docs/TRUST.md) (#?).
 - ✅ **The gun shoots where you point it (seen with the right one; a gun in the left hand is still to try):** both barrels follow their controllers, and the shots leave along the barrel
   instead of being pulled to the reticle (the right gun, 150 shots: typically 0.1° off the controller's line, wherever the
   reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#?).
@@ -340,6 +343,8 @@ Rubicon Eyes runs **only when the game is started without Easy Anti-Cheat**, for
 patches, disables or works around the anti-cheat, and it refuses to load when the anti-cheat is running.
 Online play and PvP are never touched. Back up your saves; the launcher will do this for you before the first
 VR start.
+
+Can you trust the files? What they do, what they never do and how to check a download: [docs/TRUST.md](docs/TRUST.md).
 
 ## Built on
 

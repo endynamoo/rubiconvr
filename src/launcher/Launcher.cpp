@@ -87,9 +87,13 @@ std::wstring WithSlash(std::wstring dir) {
 }
 
 std::wstring ExeDir() {
-    wchar_t path[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring dir = path;
+    std::wstring dir(MAX_PATH, L'\0');  // longer when the folder is (the manifest says longPathAware)
+    DWORD n = GetModuleFileNameW(nullptr, dir.data(), static_cast<DWORD>(dir.size()));
+    while (n >= dir.size() && dir.size() < 32768) {
+        dir.resize(dir.size() * 2);
+        n = GetModuleFileNameW(nullptr, dir.data(), static_cast<DWORD>(dir.size()));
+    }
+    dir.resize(n);
     dir.resize(dir.find_last_of(L"\\/") + 1);
     return dir;
 }
@@ -1061,6 +1065,7 @@ int RunWindow(HINSTANCE instance) {
     wc.lpfnWndProc = WindowProc;
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));  // Launcher.rc
     wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
     wc.lpszClassName = L"RubiconVRLauncher";
     RegisterClassW(&wc);
