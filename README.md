@@ -415,6 +415,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- **Credit where it is due:** the reload sounds coming with the alpha are made from real recordings in the Sonniss GDC 2026
+  bundle, and the README now names Sonniss and the five sound makers behind them.
 - ✅ **The HUD on a curved panel of its own:** it is off the picture and wraps round you, sharp and easy to read, and the
   picture no longer freezes with it. Being built: the reticle and the gauges round it on a layer that is locked to your
   head. (#43)
@@ -610,6 +612,21 @@ Can you trust the files? What they do, what they never do and how to check a dow
 What we learned making [Genkō: Fallen Tsushima](https://github.com/endynamoo/tsushimavr), a VR total
 conversion for another PC game: its OpenXR and DirectX 12 plumbing, launcher, CI and self-tests carry over
 (MIT, credited in each file they come from).
+
+## Sound credits
+
+The reload sounds coming with the alpha are layered from real recordings in the
+[Sonniss GDC 2026 Game Audio Bundle](https://sonniss.com/gameaudiogdc/), which Sonniss gives away to game makers
+every year. Thank you to Sonniss, and to the people whose recordings you will hear:
+
+- **344 Audio:** climbing gear, an antique typewriter, antique luggage and small metals, historical weapons
+- **Sonic Bat:** a vintage radio
+- **SoundBits:** motorcycles and a Mustang
+- **InMotionAudio:** the doors and switches of a hotel
+- **Epic Stock Media:** locks, mechanisms and game materials
+
+The recordings belong to their makers and are not in this repository: their licence lets them ship inside the
+finished mod, not as sound files on their own. If you want them, get the bundle from Sonniss.
 
 ## Building
 
