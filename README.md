@@ -48,9 +48,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
-- 🧪 **The AC's head out of your view (first step):** research and a probe that finds the AC's part models
-  and their draw settings, and a first switch that fades the head out of the view while its shadow stays;
-  untested in the game (#?).
+- 🧪 **The AC's head out of your view (first step):** research, a probe that finds the AC's own part models
+  in the game (seen working in AC TEST), and switches that try each of their display settings, the first
+  test to hide the head from your view while its shadow stays; not yet seen working (#?).
 - ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
   data only, never the game's code; every address is checked by its signature at start, and a feature whose
   address moved after a game update switches off cleanly instead of crashing (#31).

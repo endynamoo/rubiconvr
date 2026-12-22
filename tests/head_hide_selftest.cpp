@@ -195,81 +195,185 @@ int main() {
         Check(!LooksLikeCtx(b), "shape: a NaN alpha is not");
     }
 
+    // ---- run14: a block place that every part reaches through one shared pointer is not per model ----
+    {
+        std::vector<PartPlaces> shared(2);
+        shared[0].part = Part::Head;
+        shared[1].part = Part::Core;
+        shared[0].kind = shared[1].kind = "CSModelDispEntity";
+        shared[0].places.push_back({0x80, 0, 128, heap + 0x9000});
+        shared[1].places.push_back({0x80, 0, 128, heap + 0x9000});  // the same address: one object for both
+        shared[0].places.push_back({-1, 0x40, 64, heap + 0x100});
+        shared[1].places.push_back({-1, 0x40, 64, heap + 0x200});
+        const std::vector<RankedPlace> r = RankPlaces(shared);
+        Check(r.size() == 2 && !r[0].shared && r[0].place.hop == -1 && r[1].shared,
+              "rank: a place reached through one shared object ranks last, marked shared");
+    }
+
+    // ---- The part entities, shaped like run14: player+0x50 -> a block -> X; X+0x18 -> an array of entities
+    //      (slot 0 empty, then head, core, arms, legs, a weapon); player+0x58 -> Y; Y+0x18 -> c0001's entity ----
+    bridgetest::FakeSpace es;
+    es.Add(heap, 0x80000, true, true, false);
+    rv::bridge::Memory em(&es, img);
+    const uint64_t kVtEntity = B + 0x3A73A78, kVtExp = B + 0x3A7C240, kVtX = B + 0x3940000;
+    const uint64_t p2 = heap + 0x1000, blk = heap + 0x2000, X = heap + 0x3000, arr = heap + 0x4000, Y = heap + 0x5000;
+    es.Put<uint64_t>(p2, kVtPlayer);
+    es.Put<uint64_t>(p2 + 0x50, blk);
+    es.Put<uint64_t>(blk, X);
+    es.Put<uint64_t>(X, kVtX);
+    es.Put<uint64_t>(X + 0x18, arr);
+    es.Put<uint64_t>(p2 + 0x58, Y);
+    es.Put<uint64_t>(Y, kVtX + 0x100);
+    const char* models[6] = {"HD_M_4010", "BD_M_1010", "AM_M_1400", "LG_M_1400", "WP_R_1820", "c0001"};
+    uint64_t ents[6];
+    for (int i = 0; i < 6; ++i) {
+        const uint64_t e = heap + 0x10000 + i * 0x2000, exp = e + 0x1000;
+        ents[i] = e;
+        es.Put<uint64_t>(e, kVtEntity);
+        es.Put<uint64_t>(e + disp::kExporter, exp);
+        es.Put<uint64_t>(exp, kVtExp);
+        const std::string name = std::string("CSModelDispEntity(") + models[i] + ").m_aabbExporter";
+        PutName(es, exp + 0x48, name.c_str(), exp + 0x400);
+        for (int k = 0; k < disp::kStates; ++k) es.Put<int8_t>(e + disp::kState + k, -1);
+        es.Put<uint64_t>(e + disp::kCatMask, ~0ull);
+        es.Put<uint64_t>(e + disp::kCatMask + 8, 0x80000000FFFFFFFFull);
+        for (int k = 0; k < 4; ++k) es.Put<float>(e + disp::kColor + k * 4, 1.0f);
+        es.Put<uint32_t>(e + disp::kFlags, 0x0F);
+        es.Put<float>(e + disp::kFade, 1.0f);
+        for (int k = 0; k < 4; ++k) es.Put<uint64_t>(e + disp::kGroupMask + k * 8, ~0ull);
+        if (i < 5) es.Put<uint64_t>(arr + 8 + i * 8, e);
+    }
+    es.Put<uint64_t>(Y + 0x18, ents[5]);
+    // A look-alike whose exporter is named something else: not an entity.
+    const uint64_t fake = heap + 0x30000, fakeExp = fake + 0x1000;
+    es.Put<uint64_t>(fake, kVtEntity);
+    es.Put<uint64_t>(fake + disp::kExporter, fakeExp);
+    es.Put<uint64_t>(fakeExp, kVtExp);
+    PutName(es, fakeExp + 0x48, "CSModelIns(HD_M_4010).m_locatePose", fakeExp + 0x400);
+    es.Put<uint64_t>(arr + 0x40, fake);
+
+    Entity ent;
+    Check(ReadEntity(em, ents[0], &ent) && ent.part == Part::Head && ent.model == "HD_M_4010" && ent.vtable == kVtEntity,
+          "entity: known by its exporter's name, the model and part read from it");
+    Check(!ReadEntity(em, fake, &ent) && !ReadEntity(em, X, &ent), "entity: another name, or no exporter, is not one");
+    Check(ModelOfName("CSModelDispEntity(BD_M_1010).m_aabbExporter") == "BD_M_1010" && ModelOfName("x").empty(),
+          "entity: the model between the brackets");
+
+    WalkStats es0;
+    const std::vector<EntitySet> sets = FindEntitySets(em, p2, WalkSkip{}, &es0);
+    Check(sets.size() == 2 && IsPlayerSet(sets[0]) && sets[0].ents.size() == 5 && sets[0].frameParts == 4 &&
+              sets[0].array && sets[0].holder == X && sets[0].off == 0x18,
+          "entity sets: the player's AC is the array at X+0x18 with all four frame parts");
+    Check(sets.size() == 2 && !IsPlayerSet(sets[1]) && sets[1].ents.size() == 1 && sets[1].ents[0].model == "c0001" &&
+              !sets[1].array,
+          "entity sets: c0001's lone entity is a set of its own, not the player's");
+    Check(!sets.empty() && sets[0].ents[0].via == 8 && sets[0].ents[0].part == Part::Head, "entity sets: the head's slot");
+
+    uint8_t eb[kMostRawOffset] = {};
+    em.ReadBytes(static_cast<uintptr_t>(ents[0]), eb, sizeof(eb));
+    EntityValues ev = ReadEntityValues(eb);
+    Check(EntityLayoutProblem(ev).empty() && ev.state[0] == -1 && ev.color[3] == 1.0f && ev.fade == 1.0f &&
+              (ev.flags & 1) && ev.groups[3] == ~0ull && ev.cat[1] == 0x80000000FFFFFFFFull,
+          "entity values: read as laid out, the layout check passes");
+    {
+        EntityValues bad = ev;
+        bad.state[2] = 7;
+        Check(!EntityLayoutProblem(bad).empty(), "layout check: a state of 7 fails");
+        bad = ev;
+        bad.cat[0] = heap + 0x100;
+        Check(!EntityLayoutProblem(bad).empty(), "layout check: a pointer in the category mask fails");
+        bad = ev;
+        bad.fade = std::nanf("");
+        Check(!EntityLayoutProblem(bad).empty(), "layout check: a NaN fade fails");
+        bad = ev;
+        bad.color[3] = 2.0f;
+        Check(!EntityLayoutProblem(bad).empty(), "layout check: a colour alpha over 1 fails");
+    }
+
     // ---- The switch files ----
     HideConfig c = ParseHideConfig("");
-    Check(c.mode == HideMode::Fade && !c.allParts && c.alpha == 0.0f && !c.placeGiven && c.error.empty(),
-          "hide file: empty is fade, the head, alpha 0");
-    c = ParseHideConfig("MASK all\r\n");
-    Check(c.mode == HideMode::Mask && c.allParts && c.error.empty(), "hide file: mask, all parts");
-    c = ParseHideConfig("fade alpha 0.25 place - 80");
-    Check(c.alpha == 0.25f && c.placeGiven && c.place.hop == -1 && c.place.at == 0x80, "hide file: alpha and place");
-    c = ParseHideConfig("place 30 10");
-    Check(c.placeGiven && c.place.hop == 0x30 && c.place.at == 0x10, "hide file: a place one pointer away");
-    c = ParseHideConfig("raw 1a0 u8 1");
-    Check(c.mode == HideMode::Raw && c.rawOff == 0x1A0 && c.rawSize == 1 && c.rawBits == 1 && c.error.empty(),
-          "hide file: raw u8");
-    c = ParseHideConfig("raw 1a4 f32 0.5");
-    float f = 0;
-    std::memcpy(&f, &c.rawBits, 4);
-    Check(c.rawSize == 4 && f == 0.5f && c.error.empty(), "hide file: raw f32");
-    Check(!ParseHideConfig("raw 1a1 u32 5").error.empty(), "hide file: a misaligned raw field is refused");
-    Check(!ParseHideConfig("raw 400 u8 1").error.empty(), "hide file: a raw offset past 0x3FF is refused");
-    Check(!ParseHideConfig("alpha 2").error.empty() && !ParseHideConfig("hide").error.empty(),
-          "hide file: a bad alpha or an unknown word is reported");
+    Check(c.fields.empty() && !c.allParts && c.error.empty(), "hide file: empty asks for nothing");
+    c = ParseHideConfig("ALL coloralpha 0\r\n");
+    Check(c.allParts && c.fields.size() == 1 && c.fields[0].off == disp::kColorAlpha && c.fields[0].size == 4 &&
+              c.fields[0].value == 0 && c.error.empty(),
+          "hide file: all, colour alpha 0");
+    c = ParseHideConfig("state 0 2");
+    Check(c.fields.size() == 1 && c.fields[0].off == disp::kState && c.fields[0].value == 2, "hide file: one state");
+    c = ParseHideConfig("state all -1");
+    Check(c.fields.size() == 4 && c.fields[3].off == disp::kState + 3 && c.fields[3].value == 0xFF,
+          "hide file: every state, -1 as a byte");
+    c = ParseHideConfig("drawn 0 fade 0.5 translucent 1");
+    float fv = 0;
+    std::memcpy(&fv, &c.fields[1].value, 4);
+    Check(c.fields.size() == 3 && c.fields[0].mask == 1 && c.fields[0].value == 0 && fv == 0.5f &&
+              c.fields[2].off == disp::kTranslucent && c.error.empty(),
+          "hide file: drawn owns bit 0 only; fade; translucent");
+    c = ParseHideConfig("catmask ffffffff 80000000");
+    Check(c.fields.size() == 2 && c.fields[0].value == 0xFFFFFFFFull && c.fields[1].value == 0x80000000ull &&
+              c.fields[0].dirty == disp::kDirtyCat,
+          "hide file: the category mask, with its own dirty flag");
+    c = ParseHideConfig("groups 0");
+    Check(c.fields.size() == 4 && c.fields[0].off == disp::kGroupMask && c.fields[0].value == 0, "hide file: groups off");
+    c = ParseHideConfig("raw 1a0 u8 1 raw 1a4 f32 0.5");
+    Check(c.fields.size() == 2 && c.fields[0].off == 0x1A0 && c.fields[0].size == 1 && c.fields[1].size == 4 &&
+              c.error.empty(),
+          "hide file: raw u8 and f32");
+    Check(!ParseHideConfig("raw 1a1 u32 5").error.empty() && !ParseHideConfig("raw 400 u8 1").error.empty(),
+          "hide file: a misaligned or too far raw field is refused");
+    Check(!ParseHideConfig("state 4 2").error.empty() && !ParseHideConfig("state 0 9").error.empty() &&
+              !ParseHideConfig("fade 2").error.empty() && !ParseHideConfig("hide").error.empty() &&
+              !ParseHideConfig("state 0").error.empty(),
+          "hide file: bad index, value, range, unknown or incomplete words are reported");
     std::string err;
-    WalkLimits lim = ParseProbeConfig("depth 8 nodes 50000 span 400", &err);
-    Check(err.empty() && lim.maxDepth == 8 && lim.maxNodes == 50000 && lim.span == 0x400, "probe file: limits");
-    lim = ParseProbeConfig("depth 99", &err);
-    Check(!err.empty() && lim.maxDepth == WalkLimits{}.maxDepth, "probe file: a bad depth is refused");
+    ProbeConfig pc = ParseProbeConfig("deep depth 8 nodes 50000 span 400", &err);
+    Check(err.empty() && pc.deep && pc.lim.maxDepth == 8 && pc.lim.maxNodes == 50000 && pc.lim.span == 0x400,
+          "probe file: deep and its limits");
+    pc = ParseProbeConfig("", &err);
+    Check(err.empty() && !pc.deep, "probe file: empty is the entities only");
+    pc = ParseProbeConfig("depth 99", &err);
+    Check(!err.empty() && pc.lim.maxDepth == WalkLimits{}.maxDepth, "probe file: a bad depth is refused");
 
     // ---- The writes ----
     {
-        uint8_t b[ctx::kSize] = {};
-        const uint64_t blk = owners[0] + 0x80;
-        m.ReadBytes(static_cast<uintptr_t>(blk), b, sizeof(b));
-        std::vector<WriteOp> ops = OpsForBlock(ParseHideConfig("fade"), owners[0], kVtOwner, blk, b);
-        Check(ops.size() == 3, "fade: three fields");
+        const uint64_t e = ents[0];
+        std::vector<WriteOp> ops = OpsForEntity(ParseHideConfig("coloralpha 0 drawn 0 state 1 2"), e, kVtEntity, eb, sizeof(eb));
+        Check(ops.size() == 3 && ops[0].dirty == e + disp::kDirty, "ops: three fields, each with the dirty flag");
         HoldStats hs;
         bool ok = true;
-        for (const WriteOp& op : ops) ok &= Enforce(m, op, true, &hs);
-        uint8_t now[ctx::kSize] = {};
-        m.ReadBytes(static_cast<uintptr_t>(blk), now, sizeof(now));
-        CtxValues v = ReadCtx(now);
-        Check(ok && v.ditherFade == 1 && v.shadowDitherFade == 0 && v.alpha == 0.0f && hs.writes == 2 && hs.reverted == 0,
-              "fade: written (fade on, shadow fade off, alpha 0); the field already ours is left");
-        space.Put<float>(blk + ctx::kDitherFadeAlpha, 0.7f);  // the game puts its value back
-        for (const WriteOp& op : ops) Enforce(m, op, false, &hs);
-        Check(hs.reverted == 1 && hs.writes == 3, "fade: a revert is counted and written again");
-        space.Put<uint64_t>(owners[0], kVtOther);  // the object freed and reused
-        Check(!Enforce(m, ops[0], false, &hs) && hs.refused == 1, "fade: refused once the owner changed class");
-        Check(!Restore(m, ops[0]), "restore: not into an object of another class");
-        space.Put<uint64_t>(owners[0], kVtOwner);
-        for (const WriteOp& op : ops) Restore(m, op);
-        m.ReadBytes(static_cast<uintptr_t>(blk), now, sizeof(now));
-        v = ReadCtx(now);
-        Check(v.ditherFade == 0 && v.shadowDitherFade == 0 && v.alpha == 1.0f, "restore: the game's values back");
-
-        std::vector<WriteOp> mask = OpsForBlock(ParseHideConfig("mask"), owners[0], kVtOwner, blk, now);
-        for (const WriteOp& op : mask) Enforce(m, op, true, &hs);
-        m.ReadBytes(static_cast<uintptr_t>(blk), now, sizeof(now));
-        Check(mask.size() == 2 && ReadCtx(now).maskLo == 0 && ReadCtx(now).maskHi == 0, "mask: both halves cleared");
-        for (const WriteOp& op : mask) Restore(m, op);
-        m.ReadBytes(static_cast<uintptr_t>(blk), now, sizeof(now));
-        Check(ReadCtx(now).maskLo == ~0ull, "mask: restored");
-
-        uint8_t own[kOwnerSpan] = {};
-        m.ReadBytes(static_cast<uintptr_t>(owners[0]), own, sizeof(own));
-        const WriteOp raw = RawOp(ParseHideConfig("raw 84 u32 7"), owners[0], kVtOwner, own);
-        Check(raw.address == owners[0] + 0x84 && raw.size == 4 && raw.ours == 7, "raw: the field on the owner");
+        for (const WriteOp& op : ops) ok &= Enforce(em, op, true, &hs);
+        uint8_t now[disp::kSize] = {};
+        em.ReadBytes(static_cast<uintptr_t>(e), now, sizeof(now));
+        EntityValues v = ReadEntityValues(now);
+        Check(ok && v.color[3] == 0.0f && v.flags == 0x0E && v.state[1] == 2 && v.state[0] == -1 && v.dirty == 1 &&
+                  hs.writes == 3,
+              "enforce: alpha 0, only bit 0 of the flags cleared, state[1] 2, the dirty flag raised");
+        es.Put<uint8_t>(e + disp::kDirty, 0);  // the game consumed it
+        es.Put<float>(e + disp::kColorAlpha, 1.0f);  // and put its alpha back
+        es.Put<uint32_t>(e + disp::kFlags, 0x0E | 0x10);  // and changed a bit that is not ours
+        for (const WriteOp& op : ops) Enforce(em, op, false, &hs);
+        em.ReadBytes(static_cast<uintptr_t>(e), now, sizeof(now));
+        v = ReadEntityValues(now);
+        Check(hs.reverted == 1 && v.color[3] == 0.0f && v.flags == 0x1E && v.dirty == 1,
+              "enforce: a revert is counted and written again; the game's other bits kept");
+        for (const WriteOp& op : ops) Restore(em, op);
+        em.ReadBytes(static_cast<uintptr_t>(e), now, sizeof(now));
+        v = ReadEntityValues(now);
+        Check(v.color[3] == 1.0f && v.flags == 0x1F && v.state[1] == -1 && v.dirty == 1,
+              "restore: the game's values (and only our bits) back, dirty raised");
+        es.Put<uint64_t>(e, kVtOther);
+        Check(!Enforce(em, ops[0], false, &hs) && hs.refused == 1 && !Restore(em, ops[0]),
+              "enforce/restore: refused once the object changed class");
+        es.Put<uint64_t>(e, kVtEntity);
 
         WriteOp code;
-        code.object = owners[0];
-        code.vtable = kVtOwner;
+        code.object = e;
+        code.vtable = kVtEntity;
         code.address = B + 0x1000;  // the exe's code: the bridge refuses
         code.size = 1;
         code.ours = 0xCC;
+        code.mask = 0xFF;
         HoldStats cs;
-        Check(!Enforce(m, code, true, &cs) && cs.refused == 1, "writes: the exe's code is refused by the bridge");
+        Check(!Enforce(em, code, true, &cs) && cs.refused == 1, "writes: the exe's code is refused by the bridge");
     }
 
     {

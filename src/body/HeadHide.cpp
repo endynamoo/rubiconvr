@@ -1,10 +1,11 @@
-// M3, the AC's own head out of the VR view: the probe and the first toggle (body/HeadHide.h,
-// docs/HEAD-HIDE.md). One thread of our own; every game access goes through the game bridge (data only,
-// never the exe's code). Nothing runs without a switch file next to the game:
-//   rubiconvr_head_probe.txt  read-only: walks the player's objects, logs the part models, the draw-
-//                             parameter blocks it finds and their changes -> rubiconvr_head_probe.log
-//   rubiconvr_head_hide.txt   writes the head's block (HeadHide.h ParseHideConfig); removing the file
-//                             puts the game's values back
+// M3, the AC's own head out of the VR view: the probe and the toggle (body/HeadHide.h, docs/HEAD-HIDE.md).
+// One thread of our own; every game access goes through the game bridge (data only, never the exe's code).
+// Nothing runs without a switch file next to the game:
+//   rubiconvr_head_probe.txt  read-only: the player's part entities (CSModelDispEntity) and their fields, every
+//                             10 s, and their changes every second; "deep" adds run14's full walk
+//                             -> rubiconvr_head_probe.log
+//   rubiconvr_head_hide.txt   writes fields of the head's entity (or every part's with "all"), validated
+//                             first (HeadHide.h ParseHideConfig); removing the file puts the game's values back
 #include "body/HeadHide.h"
 
 #include <windows.h>
@@ -29,12 +30,16 @@ std::atomic<bool> g_started{false};
 FILE* g_probeLog = nullptr;
 
 constexpr DWORD kFileCheckMs = 250;
-constexpr uint64_t kProbeWalkMs = 10000;   // a full walk every 10 s while the probe is on
-constexpr uint64_t kProbeDiffMs = 1000;    // the head's objects compared every second
+constexpr uint64_t kProbeWalkMs = 10000;   // the entities found again (and the deep walk) every 10 s
+constexpr uint64_t kProbeDiffMs = 1000;    // their changes every second
 constexpr uint64_t kHideCheckMs = 500;     // the hide's file, player and objects checked twice a second
-constexpr uint64_t kHideRebuildMs = 5000;  // a walk for a missing target at most every 5 s
+constexpr uint64_t kHideRebuildMs = 5000;  // a search for a missing target at most every 5 s
 constexpr uint64_t kHideReportMs = 10000;
+constexpr uint64_t kHideReadBackMs = 1000; // the validation's read-back, a second after the first write
 constexpr DWORD kHideTickMs = 2;
+constexpr size_t kMostWatches = 32;
+constexpr uint32_t kDiffFrom = 0x100;      // the entity's fields compared (the transforms after +0x2C0 move)
+constexpr uint32_t kDiffTo = 0x2A0;
 
 bool FileThere(const wchar_t* name) {
     return GetFileAttributesW((g_dir + name).c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -75,7 +80,42 @@ void HexDump(const uint8_t* b, size_t n) {
     }
 }
 
-// ---- One look at the player's objects ----------------------------------------------------------------------
+uint64_t PlayerAddress() {
+    const bridge::Player p = bridge::Player::Find(bridge::Mem(), bridge::Table());
+    return p.Valid() ? p.Address() : 0;
+}
+
+WalkSkip OtherCharacters() {
+    WalkSkip skip;
+    skip.vtables[skip.count++] = bridge::Address(bridge::Addr::WorldChrManVtable);
+    skip.vtables[skip.count++] = bridge::Address(bridge::Addr::PlayerInsVtable);
+    return skip;
+}
+
+// ---- The part entities -------------------------------------------------------------------------------------
+
+struct Sets {
+    uint64_t player = 0;
+    std::vector<EntitySet> sets;
+    WalkStats stats;
+    uint64_t ms = 0;
+};
+
+Sets TakeSets() {
+    Sets s;
+    const uint64_t t0 = GetTickCount64();
+    s.player = PlayerAddress();
+    if (!s.player) return s;
+    s.sets = FindEntitySets(bridge::Mem(), s.player, OtherCharacters(), &s.stats);
+    s.ms = GetTickCount64() - t0;
+    return s;
+}
+
+bool ReadEntityBytes(uint64_t addr, uint8_t* b, size_t n) {
+    return bridge::Mem().ReadBytes(static_cast<uintptr_t>(addr), b, n);
+}
+
+// ---- The deep walk (run14's): every named object and the draw-parameter block's places ------------------------
 
 struct Look {
     uint64_t player = 0;
@@ -87,20 +127,12 @@ struct Look {
     uint64_t ms = 0;
 };
 
-uint64_t PlayerAddress() {
-    const bridge::Player p = bridge::Player::Find(bridge::Mem(), bridge::Table());
-    return p.Valid() ? p.Address() : 0;
-}
-
 Look TakeLook(const WalkLimits& lim) {
     Look look;
     const uint64_t t0 = GetTickCount64();
     look.player = PlayerAddress();
     if (!look.player) return look;
-    WalkSkip skip;
-    skip.vtables[skip.count++] = bridge::Address(bridge::Addr::WorldChrManVtable);
-    skip.vtables[skip.count++] = bridge::Address(bridge::Addr::PlayerInsVtable);
-    look.nodes = Walk(bridge::Mem(), look.player, lim, skip, &look.stats);
+    look.nodes = Walk(bridge::Mem(), look.player, lim, OtherCharacters(), &look.stats);
     look.anchors = FindAnchors(look.nodes);
     for (const Anchor& a : look.anchors) {
         if (a.owner < 0) continue;
@@ -121,12 +153,10 @@ struct ProbeState {
     bool on = false;
     uint64_t lastWalk = 0, lastDiff = 0;
     int walks = 0;
-    std::vector<uint64_t> dumped;  // owners already hex-dumped
-    // The head's watched objects (owner + the best block), their last bytes.
+    std::vector<uint64_t> dumped;  // objects already hex-dumped
     struct Watch {
         uint64_t addr = 0;
         uint64_t vtable = 0;
-        size_t size = 0;
         std::vector<uint8_t> last;
         std::string label;
     };
@@ -141,16 +171,15 @@ bool OpenProbeLog() {
         return false;
     }
     P("Rubicon Eyes head probe (M3, docs/HEAD-HIDE.md). Read-only: the player's objects through the game bridge.\n"
-      "Names are the engine's debug names (+0x48). Part models: HD_M_ head, BD_M_ core, AM_M_ arms, LG_M_ legs.\n"
-      "Block = the draw-parameter shape (DitherFade +0x47, ShadowDitherFade +0x48, CameraDitherFadeID +0x58,\n"
-      "DispMask +0x60/+0x68, DitherFadeAlpha +0xEC).\n\n");
+      "Part entities: CSModelDispEntity objects (exporter +0x210 named CSModelDispEntity(<model>)). Fields:\n"
+      "translucent +0x141, state[4] +0x142, cat +0x160 (hi lo), colour +0x170, dirty +0x208/+0x209, flags +0x230,\n"
+      "fade +0x234, groups +0x250 (last..first qword). HD_M_ head, BD_M_ core, AM_M_ arms, LG_M_ legs.\n\n");
     std::fflush(g_probeLog);
     return true;
 }
 
 void LogLook(const Look& look, const WalkLimits& lim) {
-    ++g_probe.walks;
-    P("== walk %d at %llu ms: player 0x%llX, %d objects (%d plain blocks passed), %d named, %s, %llu ms; limits "
+    P("== deep walk %d at %llu ms: player 0x%llX, %d objects (%d plain blocks passed), %d named, %s, %llu ms; limits "
       "depth %d nodes %d span 0x%X root 0x%X\n",
       g_probe.walks, static_cast<unsigned long long>(GetTickCount64()), static_cast<unsigned long long>(look.player),
       look.stats.nodes, look.stats.blocks, look.stats.named, look.stats.capped ? "CAPPED (raise nodes)" : "complete",
@@ -191,7 +220,8 @@ void LogLook(const Look& look, const WalkLimits& lim) {
     P("  ranked places (head included; trusted at %d+ parts):\n", kTrustParts);
     for (size_t r = 0; r < look.ranked.size() && r < 12; ++r) {
         const RankedPlace& rp = look.ranked[r];
-        P("    #%zu %s in %s: %d parts\n", r + 1, PlaceText(rp.place).c_str(), rp.kind.c_str(), rp.parts);
+        P("    #%zu %s in %s: %d parts%s\n", r + 1, PlaceText(rp.place).c_str(), rp.kind.c_str(), rp.parts,
+          rp.shared ? " (SHARED: one object for several parts, not per model)" : "");
     }
     // The block's values per part at the best place, and a hex dump of each head owner (once each).
     if (!look.ranked.empty()) {
@@ -225,49 +255,83 @@ void LogLook(const Look& look, const WalkLimits& lim) {
     std::fflush(g_probeLog);
 }
 
-// The head's objects to compare every second: each head owner, and the best block.
-void SetWatches(const Look& look) {
-    g_probe.watches.clear();
-    for (const Anchor& a : look.anchors) {
-        if (a.part != Part::Head || a.owner < 0) continue;
-        ProbeState::Watch w;
-        w.addr = look.nodes[a.owner].addr;
-        w.vtable = look.nodes[a.owner].vtable;
-        w.size = kOwnerSpan;
-        w.label = "head " + a.kind;
-        g_probe.watches.push_back(w);
-        if (!look.ranked.empty() && look.ranked[0].kind == a.kind) {
-            const uint64_t blk = PlaceAddress(bridge::Mem(), w.addr, look.ranked[0].place);
-            if (blk) {
-                ProbeState::Watch b;
-                b.addr = blk;
-                b.size = ctx::kSize;
-                b.label = "head block " + PlaceText(look.ranked[0].place);
-                g_probe.watches.push_back(b);
+
+void LogSets(const Sets& s) {
+    P("== entities %d at %llu ms: player 0x%llX, %d objects looked at, %d sets, %llu ms\n", g_probe.walks,
+      static_cast<unsigned long long>(GetTickCount64()), static_cast<unsigned long long>(s.player), s.stats.nodes,
+      static_cast<int>(s.sets.size()), static_cast<unsigned long long>(s.ms));
+    for (size_t k = 0; k < s.sets.size(); ++k) {
+        const EntitySet& set = s.sets[k];
+        P("  set %zu%s: %s 0x%llX +0x%X, %d entities, frame parts %d/4, %s\n", k,
+          (k == 0 && IsPlayerSet(set)) ? " (THE PLAYER'S AC)" : "", set.array ? "array at" : "object",
+          static_cast<unsigned long long>(set.holder), set.off, static_cast<int>(set.ents.size()), set.frameParts,
+          set.oneVtable ? "one class" : "MIXED classes");
+        for (const Entity& e : set.ents) {
+            uint8_t b[disp::kSize] = {};
+            if (!ReadEntityBytes(e.addr, b, sizeof(b))) {
+                P("    %-7s %-14s 0x%llX: unreadable\n", PartText(e.part), e.model.c_str(), static_cast<unsigned long long>(e.addr));
+                continue;
             }
+            const EntityValues v = ReadEntityValues(b);
+            const std::string problem = EntityLayoutProblem(v);
+            P("    %-7s %-14s 0x%llX vt +0x%llX slot %d: %s%s%s\n", PartText(e.part), e.model.c_str(),
+              static_cast<unsigned long long>(e.addr), static_cast<unsigned long long>(Rva(e.vtable)), e.via,
+              EntityValuesText(v).c_str(), problem.empty() ? "" : " | LAYOUT: ", problem.c_str());
+        }
+    }
+    // One dump of each set's first entity of a kind not seen yet (the head, and any part not in the player's
+    // set, e.g. the hidden base model c0001), to compare their fields.
+    for (const EntitySet& set : s.sets) {
+        for (const Entity& e : set.ents) {
+            if (e.part != Part::Head && IsPlayerSet(set)) continue;
+            bool done = false;
+            for (uint64_t d : g_probe.dumped) done |= d == e.addr;
+            if (done || g_probe.dumped.size() > 24) continue;
+            g_probe.dumped.push_back(e.addr);
+            uint8_t b[disp::kSize] = {};
+            if (!ReadEntityBytes(e.addr, b, sizeof(b))) continue;
+            P("  dump %s %s 0x%llX (0x%X bytes):\n", PartText(e.part), e.model.c_str(), static_cast<unsigned long long>(e.addr),
+              disp::kSize);
+            HexDump(b, sizeof(b));
+        }
+    }
+    std::fflush(g_probeLog);
+}
+
+// Every entity of the first sets, compared each second (the fields only, not the transforms).
+void SetWatches(const Sets& s) {
+    g_probe.watches.clear();
+    for (const EntitySet& set : s.sets) {
+        for (const Entity& e : set.ents) {
+            if (g_probe.watches.size() >= kMostWatches) return;
+            ProbeState::Watch w;
+            w.addr = e.addr;
+            w.vtable = e.vtable;
+            w.label = std::string(PartText(e.part)) + " " + e.model;
+            g_probe.watches.push_back(w);
         }
     }
 }
 
 void DiffWatches() {
     for (auto& w : g_probe.watches) {
-        if (w.vtable && !bridge::Mem().HasVtable(w.addr, w.vtable)) continue;
-        std::vector<uint8_t> now(w.size);
-        if (!bridge::Mem().ReadBytes(static_cast<uintptr_t>(w.addr), now.data(), now.size())) continue;
+        if (!bridge::Mem().HasVtable(w.addr, w.vtable)) continue;
+        std::vector<uint8_t> now(kDiffTo);
+        if (!ReadEntityBytes(w.addr, now.data(), now.size())) continue;
         if (!w.last.empty()) {
-            const std::vector<Change> ch = Diff(w.last.data(), now.data(), w.size, 24);
-            if (!ch.empty()) {
-                std::string text;
-                for (const Change& c : ch) {
-                    char t[96];
-                    float f = 0;
-                    std::memcpy(&f, &c.now, 4);
-                    std::snprintf(t, sizeof(t), " +%X:%08X>%08X(%.4g)", c.off, c.was, c.now, f);
-                    text += t;
-                }
+            const std::vector<Change> ch = Diff(w.last.data(), now.data(), kDiffTo, 24, kDiffFrom);
+            std::string text;
+            for (const Change& c : ch) {
+                if (c.off == 0x2A4 || c.off == 0x2A8) continue;  // frame stamps
+                char t[96];
+                float f = 0;
+                std::memcpy(&f, &c.now, 4);
+                std::snprintf(t, sizeof(t), " +%X:%08X>%08X(%.4g)", c.off, c.was, c.now, f);
+                text += t;
+            }
+            if (!text.empty())
                 P("  diff %llu ms %s 0x%llX:%s\n", static_cast<unsigned long long>(GetTickCount64()), w.label.c_str(),
                   static_cast<unsigned long long>(w.addr), text.c_str());
-            }
         }
         w.last.swap(now);
     }
@@ -283,21 +347,27 @@ void ProbeTick(uint64_t now) {
     }
     if (!g_probe.lastWalk || now - g_probe.lastWalk >= kProbeWalkMs) {
         g_probe.lastWalk = now;
+        ++g_probe.walks;
         std::string err;
-        const WalkLimits lim = ParseProbeConfig(FileText(kProbeFile), &err);
+        const ProbeConfig cfg = ParseProbeConfig(FileText(kProbeFile), &err);
         if (!err.empty()) P("  (%ls: %s; using the rest)\n", kProbeFile, err.c_str());
-        const Look look = TakeLook(lim);
-        if (!look.player) {
+        const Sets s = TakeSets();
+        if (!s.player) {
             P("== no player (WorldChrMan +0xA5A0 is not a PlayerIns): the garage has none? Try AC TEST or a mission\n");
             std::fflush(g_probeLog);
             g_probe.watches.clear();
             return;
         }
-        LogLook(look, lim);
-        SetWatches(look);
-        Log("headhide: probe walk %d: %d objects, %d named, %d part anchors, %d ranked places, %llu ms", g_probe.walks,
-            look.stats.nodes, look.stats.named, static_cast<int>(look.anchors.size()),
-            static_cast<int>(look.ranked.size()), static_cast<unsigned long long>(look.ms));
+        LogSets(s);
+        SetWatches(s);
+        const bool player = !s.sets.empty() && IsPlayerSet(s.sets[0]);
+        Log("headhide: probe %d: %d entity sets, the player's AC %s (%d entities), %llu ms", g_probe.walks,
+            static_cast<int>(s.sets.size()), player ? "found" : "NOT found", player ? static_cast<int>(s.sets[0].ents.size()) : 0,
+            static_cast<unsigned long long>(s.ms));
+        if (cfg.deep) {
+            const Look look = TakeLook(cfg.lim);
+            LogLook(look, cfg.lim);
+        }
     }
     if (now - g_probe.lastDiff >= kProbeDiffMs) {
         g_probe.lastDiff = now;
@@ -322,9 +392,11 @@ struct HideState {
     HideConfig config;
     uint64_t player = 0;
     std::vector<WriteOp> ops;
+    std::vector<uint64_t> targets;  // the entities written, for the read-back
     bool first = true;
     HoldStats hold;
-    uint64_t lastCheck = 0, lastBuild = 0, lastReport = 0;
+    uint64_t lastCheck = 0, lastBuild = 0, lastReport = 0, builtAt = 0;
+    bool readBack = false;
     bool saidNoTarget = false;
 } g_hide;
 
@@ -336,81 +408,84 @@ void RestoreAll(const char* why) {
             static_cast<int>(g_hide.ops.size()), static_cast<unsigned long long>(g_hide.hold.writes),
             static_cast<unsigned long long>(g_hide.hold.reverted), static_cast<unsigned long long>(g_hide.hold.refused));
     g_hide.ops.clear();
+    g_hide.targets.clear();
     g_hide.hold = HoldStats{};
     g_hide.first = true;
 }
 
-// Finds the head's block (or the owner, for raw) and makes the ops from its current bytes.
+void Wait(const char* why) {
+    if (!g_hide.saidNoTarget) Log("headhide: hide waits: %s", why);
+    g_hide.saidNoTarget = true;
+}
+
+// Finds the player's AC, validates its entities' layout, and makes the ops from their current bytes.
 void BuildOps() {
-    const Look look = TakeLook(WalkLimits{});
-    g_hide.player = look.player;
-    if (!look.player) {
-        if (!g_hide.saidNoTarget) Log("headhide: hide waits: no player (the garage has none? AC TEST or a mission)");
-        g_hide.saidNoTarget = true;
+    const HideConfig& c = g_hide.config;
+    if (c.fields.empty()) {
+        Wait("the file asks for no field (docs/HEAD-HIDE.md 5: e.g. 'all coloralpha 0')");
         return;
     }
-    const HideConfig& c = g_hide.config;
-    CtxPlace place;
-    std::string kind;
-    if (c.mode != HideMode::Raw) {
-        if (c.placeGiven) {
-            place = c.place;
-            // The owner kind: the one the most anchors have for the head (the ranked list's, else the first).
-            kind = !look.ranked.empty() ? look.ranked[0].kind : "";
-            for (const Anchor& a : look.anchors)
-                if (kind.empty() && a.part == Part::Head) kind = a.kind;
-        } else if (!look.ranked.empty() && look.ranked[0].parts >= kTrustParts) {
-            place = look.ranked[0].place;
-            kind = look.ranked[0].kind;
-        } else {
-            if (!g_hide.saidNoTarget)
-                Log("headhide: hide waits: no trusted block place (best %s in %d parts; %d anchors). Run the probe, "
-                    "then give 'place <hop|-> <at>'",
-                    look.ranked.empty() ? "none" : PlaceText(look.ranked[0].place).c_str(),
-                    look.ranked.empty() ? 0 : look.ranked[0].parts, static_cast<int>(look.anchors.size()));
-            g_hide.saidNoTarget = true;
-            return;
-        }
-    } else {
-        for (const Anchor& a : look.anchors)
-            if (kind.empty() && a.part == Part::Head) kind = a.kind;
+    const Sets s = TakeSets();
+    g_hide.player = s.player;
+    if (!s.player) {
+        Wait("no player (the garage has none? AC TEST or a mission)");
+        return;
     }
+    if (s.sets.empty() || !IsPlayerSet(s.sets[0])) {
+        Wait("the player's AC was not found (no set with a head and 3 of 4 frame parts of one class)");
+        return;
+    }
+    const EntitySet& set = s.sets[0];
     std::vector<WriteOp> ops;
-    for (const Anchor& a : look.anchors) {
-        if (a.owner < 0 || a.kind != kind) continue;
-        if (!c.allParts && a.part != Part::Head) continue;
-        const Node& owner = look.nodes[a.owner];
-        if (c.mode == HideMode::Raw) {
-            std::vector<uint8_t> b(kOwnerSpan);
-            if (!bridge::Mem().ReadBytes(static_cast<uintptr_t>(owner.addr), b.data(), b.size())) continue;
-            ops.push_back(RawOp(c, owner.addr, owner.vtable, b.data()));
+    std::vector<uint64_t> targets;
+    for (const Entity& e : set.ents) {
+        if (!c.allParts && e.part != Part::Head) continue;
+        std::vector<uint8_t> b(kMostRawOffset);
+        if (!ReadEntityBytes(e.addr, b.data(), b.size())) {
+            Log("headhide: %s %s 0x%llX: unreadable, skipped", PartText(e.part), e.model.c_str(),
+                static_cast<unsigned long long>(e.addr));
             continue;
         }
-        const uint64_t blk = PlaceAddress(bridge::Mem(), owner.addr, place);
-        uint8_t b[ctx::kSize] = {};
-        if (!blk || !bridge::Mem().ReadBytes(static_cast<uintptr_t>(blk), b, sizeof(b)) || !LooksLikeCtx(b)) {
-            Log("headhide: %s owner 0x%llX: no block at %s", PartText(a.part), static_cast<unsigned long long>(owner.addr),
-                PlaceText(place).c_str());
+        const EntityValues v = ReadEntityValues(b.data());
+        const std::string problem = EntityLayoutProblem(v);
+        if (!problem.empty()) {
+            Log("headhide: %s %s 0x%llX REFUSED, layout check failed (%s): %s", PartText(e.part), e.model.c_str(),
+                static_cast<unsigned long long>(e.addr), problem.c_str(), EntityValuesText(v).c_str());
             continue;
         }
-        for (WriteOp& op : OpsForBlock(c, owner.addr, owner.vtable, blk, b)) ops.push_back(op);
-        const CtxValues v = ReadCtx(b);
-        Log("headhide: %s %s 0x%llX block 0x%llX (%s): was fade %u shadowFade %u alpha %.3f mask %016llX %016llX",
-            PartText(a.part), kind.c_str(), static_cast<unsigned long long>(owner.addr),
-            static_cast<unsigned long long>(blk), PlaceText(place).c_str(), v.ditherFade, v.shadowDitherFade, v.alpha,
-            static_cast<unsigned long long>(v.maskHi), static_cast<unsigned long long>(v.maskLo));
+        Log("headhide: %s %s 0x%llX was: %s", PartText(e.part), e.model.c_str(), static_cast<unsigned long long>(e.addr),
+            EntityValuesText(v).c_str());
+        for (WriteOp& op : OpsForEntity(c, e.addr, e.vtable, b.data(), b.size())) ops.push_back(std::move(op));
+        targets.push_back(e.addr);
     }
     if (ops.empty()) {
-        if (!g_hide.saidNoTarget) Log("headhide: hide waits: no %s object for the head found", kind.c_str());
-        g_hide.saidNoTarget = true;
+        Wait("no entity passed the checks");
         return;
     }
     g_hide.saidNoTarget = false;
-    g_hide.ops = ops;
+    g_hide.ops = std::move(ops);
+    g_hide.targets = std::move(targets);
     g_hide.first = true;
-    const char* mode = c.mode == HideMode::Fade ? "fade" : c.mode == HideMode::Mask ? "mask" : "raw";
-    Log("headhide: HIDE ON, mode %s%s, %d fields (alpha %.2f); remove %ls to put them back", mode,
-        c.allParts ? " (all parts)" : " (head)", static_cast<int>(ops.size()), c.alpha, kHideFile);
+    g_hide.readBack = false;
+    g_hide.builtAt = GetTickCount64();
+    std::string fields;
+    for (const FieldEdit& f : c.fields) fields += (fields.empty() ? "" : ", ") + f.what;
+    Log("headhide: validated: the player's AC is the set at 0x%llX +0x%X (%d entities, %d/4 frame parts, one class "
+        "vt +0x%llX, exporters named CSModelDispEntity(<model>)); every target passed the layout check",
+        static_cast<unsigned long long>(set.holder), set.off, static_cast<int>(set.ents.size()), set.frameParts,
+        static_cast<unsigned long long>(Rva(set.ents[0].vtable)));
+    Log("headhide: HIDE ON: %d fields on %d entit%s (%s): %s; remove %ls to put them back",
+        static_cast<int>(g_hide.ops.size()), static_cast<int>(g_hide.targets.size()),
+        g_hide.targets.size() == 1 ? "y" : "ies", c.allParts ? "all parts" : "the head", fields.c_str(), kHideFile);
+}
+
+// A second after the first write: what the fields hold now (the game may undo or follow them).
+void ReadBack() {
+    for (uint64_t t : g_hide.targets) {
+        uint8_t b[disp::kSize] = {};
+        if (!ReadEntityBytes(t, b, sizeof(b))) continue;
+        Log("headhide: read-back 0x%llX: %s", static_cast<unsigned long long>(t), EntityValuesText(ReadEntityValues(b)).c_str());
+    }
 }
 
 void HideTick(uint64_t now) {
@@ -433,7 +508,7 @@ void HideTick(uint64_t now) {
             g_hide.saidNoTarget = false;
         }
         if (changed || stale) RestoreAll(changed ? "new settings" : "the target changed");
-        // A walk: at once after a change, else at most every 5 s while there is no target.
+        // A search: at once after a change, else at most every 5 s while there is no target.
         if (changed || stale || (g_hide.ops.empty() && now - g_hide.lastBuild >= kHideRebuildMs)) {
             g_hide.lastBuild = now;
             BuildOps();
@@ -441,6 +516,10 @@ void HideTick(uint64_t now) {
     }
     for (const WriteOp& op : g_hide.ops) Enforce(bridge::Mem(), op, g_hide.first, &g_hide.hold);
     g_hide.first = false;
+    if (!g_hide.ops.empty() && !g_hide.readBack && now - g_hide.builtAt >= kHideReadBackMs) {
+        g_hide.readBack = true;
+        ReadBack();
+    }
     if (!g_hide.ops.empty() && now - g_hide.lastReport >= kHideReportMs) {
         g_hide.lastReport = now;
         Log("headhide: holding %d fields: writes %llu, reverted by the game %llu, refused %llu",
