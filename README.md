@@ -56,6 +56,12 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22**
+- 🧪 **Body lock and auto-rotate:** behind `rubiconvr_body_lock.txt` (`on`), the right stick still sets where
+  the AC's front points, your head looks around freely, and once you look more than 15° away from the AC's
+  front the AC turns itself toward where you look and stops within 3°, without your view turning with it.
+  The turn is a right-stick value handed to the game through the mod's input layer, so the game turns the AC
+  itself and nothing is written into it; every number is tuned live in the file. With no
+  `rubiconvr_facing.txt`, the facing verified in the headset is now the default (#?).
 - 🧪 **Which way the AC faces, three ways at once:** the two read-only probes of the AC's place (the chase
   camera's own chain and the physics world) and the head hide are now in the stereo build, each switched on
   and off live by its file next to the game, without a restart; once a second the log lines up the AC's
