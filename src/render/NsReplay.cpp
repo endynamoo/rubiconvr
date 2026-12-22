@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "camwrite/StereoConfig.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "nstereo/CamGuard.h"
 #include "nstereo/EyeDiff.h"
@@ -231,7 +232,8 @@ nstereo::FenceUse UseOf(const FenceRec* r) {
 }
 
 // Issues every held signal, in order; how many. `early`: before the frame's replay, so one on a fence the CPU
-// watches makes the frame unsafe (said before the signal goes, so the Present cannot miss it).
+// watches makes the frame unsafe (said before the signal goes, so the Present cannot miss it). The fences and queues
+// are the game's: each is referenced while held, so a teardown that frees one first leaves us a live object.
 size_t FlushHeld(HoldBusy busy, bool early) {
     PFN_Signal call = g_signal.load(std::memory_order_acquire);
     if (!call) return 0;
@@ -244,6 +246,8 @@ size_t FlushHeld(HoldBusy busy, bool early) {
         for (const Held& h : out) {
             call(h.queue, h.fence, h.value);
             FenceOf(h.fence)->heldNow.fetch_sub(1, std::memory_order_acq_rel);
+            h.fence->Release();
+            h.queue->Release();
         }
     });
 }
@@ -826,7 +830,8 @@ void RunJob(const Job& job, HANDLE event) {
     Diag diag;
     VerifyResult verify;
     const bool paused = GetTickCount64() < g_patchPausedUntil.load();
-    const bool wanted = !paused && g_noPatch.load(std::memory_order_relaxed) != ~0u;
+    // Not while the game closes: a job already queued then only signals its fences, so the GPU's queue moves on.
+    const bool wanted = !paused && !exiting::Quiet() && g_noPatch.load(std::memory_order_relaxed) != ~0u;
     // The scan runs NOW, while the GPU still draws the left eye from these constants: it only reads. What it
     // finds is written once the left eye's lists are done (waitA), so the queue waits for a few hundred small
     // writes, not for the scan (run44: 29 ms of scan with the queue held, 21 pairs a second).
@@ -1093,7 +1098,7 @@ void Search() {
         const size_t bi = order[oi];
         const uint64_t limit = std::min<uint64_t>(sizes[bi], 64ull << 20);
         for (uint64_t off = 0; off < limit && hits < 8; off += 1u << 20) {
-            if (Ms(Qpc() - t0) > 1500) {
+            if (Ms(Qpc() - t0) > 1500 || exiting::Quiet()) {
                 outOfTime = true;
                 break;
             }
@@ -1249,7 +1254,7 @@ void Discover() {
     size_t found = 0, looked = 0;
     const int64_t t0 = Qpc();
     for (const Range& r : ranges) {
-        if (Ms(Qpc() - t0) > 200) break;
+        if (Ms(Qpc() - t0) > 200 || exiting::Quiet()) break;
         ++looked;
         uint8_t* cpu = nullptr;
         size_t avail = 0;
@@ -1781,12 +1786,13 @@ void LogStall(size_t n, double quiet, double limit) {
 }
 
 DWORD WINAPI Worker(void*) {
+    const exiting::ThreadScope scope("native stereo");
     g_stall.SetRate(g_qpcPerMs);
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     // Twice a frame the GPU's queue waits for this thread to wake (the writes, then putting them back).
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0, lastFences = GetTickCount64();
-    for (;;) {
+    while (!exiting::Leaving() || g_jobsQueued.load(std::memory_order_acquire) > 0) {
         Job job;
         bool have = false;
         {
@@ -1808,7 +1814,7 @@ DWORD WINAPI Worker(void*) {
             if (n) g_stall.Released(Qpc());
             LogStall(n, quiet, limit);
         }
-        if (const int64_t since = g_held.Since(); since && Ms(Qpc() - since) > kHoldMostMs) {
+        if (const int64_t since = g_held.Since(); since && (Ms(Qpc() - since) > kHoldMostMs || exiting::Quiet())) {
             const size_t n = FlushHeld(HoldBusy::Leave, true);
             std::lock_guard s(g_statsMutex);
             g_stats.heldFlushedLate += n;
@@ -1822,7 +1828,8 @@ DWORD WINAPI Worker(void*) {
         // next frame's job, and with it the GPU's queue, for as long: a hitch every 2 s whenever a frame took over
         // 5 ms.)
         static std::atomic<bool> discovering{false};
-        if (g_eyesOn.load(std::memory_order_relaxed) && now - lastDiscover >= 2000 && !discovering.exchange(true)) {
+        if (g_eyesOn.load(std::memory_order_relaxed) && !exiting::Quiet() && now - lastDiscover >= 2000 &&
+            !discovering.exchange(true)) {
             lastDiscover = now;
             HANDLE t = CreateThread(
                 nullptr, 0,
@@ -1839,7 +1846,7 @@ DWORD WINAPI Worker(void*) {
         // The search runs on a thread of its own: the patch worker must never keep the queue waiting.
         static uint64_t lastSearch = 0;
         static std::atomic<bool> searching{false};
-        if (g_eyesOn.load(std::memory_order_relaxed) && now - lastSearch >= 5000 && !searching.load() &&
+        if (g_eyesOn.load(std::memory_order_relaxed) && !exiting::Quiet() && now - lastSearch >= 5000 && !searching.load() &&
             g_searchWanted.exchange(false)) {
             lastSearch = now;
             searching.store(true);
@@ -1865,6 +1872,7 @@ DWORD WINAPI Worker(void*) {
             lastFences = now;
         }
     }
+    return 0;
 }
 
 // ---- `snap`: one frame's left and right images to PNG files (the bisect kit) -----------------------------------
@@ -2154,7 +2162,8 @@ void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists) {
                                                                         : 3;
         g_queueLists[slot].fetch_add(n, std::memory_order_relaxed);
     }
-    if (!g_replayOn.load(std::memory_order_relaxed) || !lists || queue != PresentQueue() || presenthook::InPresent())
+    if (!g_replayOn.load(std::memory_order_relaxed) || !lists || queue != PresentQueue() || presenthook::InPresent() ||
+        exiting::Quiet())
         return;
     g_stall.Work(Qpc());
     std::lock_guard lock(g_frameMutex);
@@ -2198,6 +2207,12 @@ bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value) {
         case nstereo::FencePolicy::Hold:
             break;
     }
+    if (exiting::Quiet()) {  // the game is closing: nothing is held, and what was goes first (the values only grow)
+        FlushHeld(HoldBusy::Wait, true);
+        return false;
+    }
+    queue->AddRef();
+    fence->AddRef();
     const int64_t now = Qpc();
     r->heldNow.fetch_add(1, std::memory_order_acq_rel);
     g_held.Keep({queue, fence, value}, now);
@@ -2381,7 +2396,7 @@ uint64_t GuardFrame() { return g_guardFrameNow; }
 bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     g_guardFrameNow = 0;
     if (!Armed()) return false;
-    const bool replay = g_replayOn.load(std::memory_order_acquire);
+    const bool replay = g_replayOn.load(std::memory_order_acquire) && !exiting::Quiet();
     const bool eyes = g_eyesOn.load(std::memory_order_acquire);
     // Close the frame.
     std::vector<void*> lists;  // the frame's mirrors, in submission order

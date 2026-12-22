@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdio>
 
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "pace/PaceMath.h"
 #include "xr/StereoPose.h"
@@ -126,11 +127,12 @@ void ReadSettings(bool first) {
 }
 
 DWORD WINAPI PaceThread(void*) {
+    const exiting::ThreadScope scope("pace");
     SetThreadDescription(GetCurrentThread(), L"RubiconVR pace");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     uint64_t readAt = GetTickCount64();
     uint64_t last = 0;
-    for (;;) {
+    while (!exiting::Leaving()) {
         WaitForSingleObject(g_doneEvent, 100);
         if (ID3D12Fence* fence = g_fence.load(std::memory_order_acquire)) {
             const uint64_t done = fence->GetCompletedValue();
@@ -146,6 +148,7 @@ DWORD WINAPI PaceThread(void*) {
             ReadSettings(false);
         }
     }
+    return 0;
 }
 
 // The fence for `queue` (its device's). False: none (logged once).
@@ -298,7 +301,7 @@ void HeadsetFrame(const HeadsetFrameInfo& f) {
 // ---- The presenting thread ------------------------------------------------------------------------
 
 void FrameQueued(ID3D12CommandQueue* queue) {
-    if (!g_started.load(std::memory_order_acquire) || !queue) return;
+    if (!g_started.load(std::memory_order_acquire) || !queue || exiting::Quiet()) return;
     if (g_presentBusy.test_and_set(std::memory_order_acquire)) return;
     PresentSide& p = g_p;
     p.queuedThisFrame = false;
@@ -322,7 +325,7 @@ void FrameQueued(ID3D12CommandQueue* queue) {
 }
 
 void HoldAfterPresent() {
-    if (!g_started.load(std::memory_order_acquire)) return;
+    if (!g_started.load(std::memory_order_acquire) || exiting::Quiet()) return;  // closing: never held
     if (g_presentBusy.test_and_set(std::memory_order_acquire)) return;
     PresentSide& p = g_p;
     // The newest finished frame: from its release to its end on the GPU.

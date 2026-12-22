@@ -35,7 +35,9 @@
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "camwrite/FaceLook.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
+#include "platform/CleanExit.h"
 #include "input/PadSnapshot.h"
 #include "input/StickFrame.h"
 #include "input/TurnInject.h"
@@ -691,10 +693,11 @@ void LogMenuFlips() {
 }
 
 DWORD WINAPI FinderThread(void*) {
+    const exiting::ThreadScope scope("AC finder");
     Finder f;
     bool saidOff = false;
     uint64_t lastSecond = 0;
-    for (;;) {
+    while (!exiting::Leaving()) {
         if (!bridge::Started()) {
             Sleep(250);
             continue;
@@ -705,7 +708,7 @@ DWORD WINAPI FinderThread(void*) {
                 PLog("find: the bridge's body read is OFF: nothing to do");
                 saidOff = true;
             }
-            Sleep(5000);
+            cleanexit::Pause(5000);
             continue;
         }
         const uint64_t now = GetTickCount64();
@@ -721,7 +724,7 @@ DWORD WINAPI FinderThread(void*) {
                 f.player = 0;
             }
             Fail(f, std::string("no player: ") + pf.why);
-            Sleep(1000);
+            cleanexit::Pause(1000);
             continue;
         }
         const bool newPlayer = pf.player != f.player;
@@ -755,6 +758,7 @@ DWORD WINAPI FinderThread(void*) {
         }
         Sleep(250);
     }
+    return 0;
 }
 
 // ---- Live facing (rubiconvr_facing.txt; tuned live with the owner in the headset, 2026-12-22) ------------
@@ -1097,8 +1101,9 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, const LockReads& lr,
 // ---- The anchor thread -----------------------------------------------------------------------------------
 
 DWORD WINAPI AnchorThread(void*) {
+    const exiting::ThreadScope scope("AC eyes");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-    for (;;) {
+    while (!exiting::Leaving()) {
         WaitForSingleObject(g_kick, 50);
         const uint32_t kickSeen = g_kickSeq.load(std::memory_order_acquire);
         char bone[32];
@@ -1436,6 +1441,7 @@ DWORD WINAPI AnchorThread(void*) {
             g_failStreak.store(0, std::memory_order_relaxed);
         }
     }
+    return 0;
 }
 
 void StartThreads() {

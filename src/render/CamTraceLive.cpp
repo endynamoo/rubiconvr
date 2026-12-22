@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "common/Exiting.h"
 #include "common/Log.h"
 
 namespace rv::camtrace {
@@ -107,6 +108,7 @@ void Dump(double qpcPerSec, double thresholdM) {
 }
 
 DWORD WINAPI Thread(void*) {
+    const exiting::ThreadScope scope("camera trace");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
@@ -116,7 +118,7 @@ DWORD WINAPI Thread(void*) {
     FILETIME lastWrite{};
     Record* buffer = nullptr;
     double thresholdM = 0.001;
-    for (;;) {
+    while (!exiting::Leaving()) {
         if (g_ring.state() == Ring::kRecording) {
             if (!g_ring.Expired(Qpc())) {
                 Sleep(50);
@@ -173,6 +175,7 @@ DWORD WINAPI Thread(void*) {
         Log("cam trace: %ls: RECORDING every camera write for %.0f s (%s%s%s); then %ls and the statistics here", kFile,
             p.config.seconds, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str(), kCsvFile);
     }
+    return 0;
 }
 
 }  // namespace

@@ -23,6 +23,7 @@
 
 #include "body/AcEyes.h"
 #include "body/HeadXf.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
 #include "render/CamWrite.h"
 #include "render/ListMirror.h"
@@ -423,6 +424,7 @@ void LogLearn(std::vector<uint32_t>* seenBefore) {
 }
 
 DWORD WINAPI Thread(LPVOID) {
+    const exiting::ThreadScope scope("draw hide");
     std::string text = "\x01";
     Config cfg;
     uint64_t lastFile = 0, lastLog = 0, gateOffSince = 0, lastTick = 0;
@@ -431,7 +433,7 @@ DWORD WINAPI Thread(LPVOID) {
     const char* why = "";
     std::vector<uint32_t> seenBefore(KeyTable::kSize, 0);
     uint64_t last[10] = {};
-    for (;;) {
+    while (!exiting::Leaving()) {
         Sleep(kTickMs);
         const uint64_t now = GetTickCount64();
         if (now - lastFile >= kFileMs) {
@@ -545,6 +547,7 @@ DWORD WINAPI Thread(LPVOID) {
             }
         }
     }
+    return 0;
 }
 
 }  // namespace

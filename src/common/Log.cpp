@@ -132,7 +132,8 @@ void LogInit() {
 }
 
 void LogClose() {
-    std::lock_guard lock(g_mutex);
+    std::unique_lock lock(g_mutex, std::try_to_lock);
+    if (!lock) return;  // held by a thread that was stopped while writing: never waited for
     DrainLocked();
     if (g_file) {
         std::fclose(g_file);
