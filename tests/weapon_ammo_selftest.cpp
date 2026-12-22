@@ -679,6 +679,18 @@ void Hands() {
     f.perfect = true;
     f.bonus = 5;
     Check(AskOf(f).seated && AskOf(f).bonus == 5, "hands: a perfect one brings them along");
+    f.partsLeft = 1;
+    f.bonus = 0;
+    Check(!AskOf(f).seated && AskOf(f).bonus == 0, "hands: the magazine in, a part of the weapon still open: not loaded");
+    f.event = Event::PartTouched;
+    Check(!AskOf(f).seated, "hands: ... nor as a hand touches it");
+    f.event = Event::PartShut;
+    Check(!AskOf(f).seated, "hands: ... nor with one of two shut");
+    f.partsLeft = 0;
+    f.bonus = 5;
+    Check(AskOf(f).seated && AskOf(f).bonus == 5 && !AskOf(f).start, "hands: ... with the last one it is, and that brings the rounds");
+    f.event = Event::PartUp;
+    Check(!AskOf(f).seated, "hands: a part that springs up loads nothing");
     f.event = Event::OldOut;
     f.thrown = true;
     Check(AskOf(f).start && !AskOf(f).seated && AskOf(f).bonus == 0, "hands: a magazine thrown out: started early");

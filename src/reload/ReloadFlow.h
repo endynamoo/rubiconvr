@@ -122,6 +122,7 @@ struct HandIn {
     V3 body;               // the player's hand from the neck: x right, y up, z ahead of the body, cm (BodyFrame)
     Place world;           // the AC's hand where the player has it, before any pull: z up out of the fist (the thumb's
                            // side), y the way the fingers point
+    V3 palm;               // its palm in that place's own frame, metres: what meets a part (`world` is the hand bone's)
 };
 
 struct Input {
@@ -908,7 +909,11 @@ private:
         mayNot_[i] = may ? 0.0f : mayNot_[i] + dt;
         const bool other = a.ok && (a.weapon != w.Weapon() || !ByHand(a.feed));
         const HandIn& h = in.hand[1 - i];
-        partEnds_[i].Step(h.tracked && h.world.ok, h.world, in.gun[i].ok, in.gun[i]);
+        const bool seen = h.tracked && h.world.ok;
+        Place palm = h.world;
+        if (seen) palmAt_[i] = h.palm;
+        if (seen) palm.pos = palm.pos + vrik::Rot(TurnOf(h.world), h.palm);
+        partEnds_[i].Step(seen, palm, in.gun[i].ok, in.gun[i]);
         if (gap) w.LoseHand();
         switch (w.phase()) {
             case Phase::Done:
@@ -1001,7 +1006,7 @@ private:
         const Arm hand = Other(static_cast<Arm>(partOf_));
         const bool well = f->pull > 0 && f->pullTo.ok;
         if (k <= 0 || !p.both || ((well || stage_ != Stage::Idle) && f->hand != hand)) return;
-        const V3 to = p.b.pos + vrik::Rot(p.b.turn, partTo_);
+        const V3 to = p.b.pos + vrik::Rot(p.b.turn, partTo_) - vrik::Rot(p.a.turn, palmAt_[partOf_]);  // the bone, for the palm there
         const float was = well ? f->pull : 0.0f, all = 1.0f - (1.0f - was) * (1.0f - k);
         const V3 pos = well ? vrik::Lerp(f->pullTo.pos, to, k / all) : to;
         const Quat turn = well ? vrik::Nlerp(TurnOf(f->pullTo), p.a.turn, k / all) : p.a.turn;
@@ -1124,7 +1129,8 @@ private:
     float sinceOut_[kArms] = {1e9f, 1e9f};  // s since this magazine flew out
     float mayNot_[kArms] = {};  // s the game's side has not been able to hold it
     bool away_[kArms] = {};     // a part was open as the weapon was put away
-    PairOf partEnds_[kArms];    // a: the other arm's hand; b: this arm's gun
+    PairOf partEnds_[kArms];    // a: the other arm's palm; b: this arm's gun
+    V3 palmAt_[kArms];          // that palm from its hand bone, in the hand's frame
     int partOf_ = 1;            // whose part a hand is drawn to
     float partPull_ = 0;        // before the smooth step
     V3 partTo_;                 // the hand's place then, metres in the weapon's frame

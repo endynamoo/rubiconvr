@@ -44,8 +44,14 @@ struct PartSources {
     bool (*gun)(Arm arm, const Carrier& ac, Place* out) = nullptr;
     // The plan of the weapon `weapon` in this arm. False: none yet.
     bool (*plan)(Arm arm, uint32_t weapon, WeaponPlan* out) = nullptr;
+    // Whether this weapon's next reload is to run by itself, because its parts can be learned from no other. Any thread.
+    bool (*free)(Arm arm, uint32_t weapon) = nullptr;
 };
 void Use(const PartSources& parts);
+
+// ... as asked by whoever holds the game's reload: then it is not held, and no magazine is asked of the hands. Any thread.
+// Never with `parts off`.
+bool RunsFree(Arm arm, uint32_t weapon);
 
 // What the hands want of the parts, any thread, lock-free: made once per camera write while a weapon has a plan. False when
 // none was made for a quarter of a second (`parts off`, no plan, no arms, a menu that stops the camera).

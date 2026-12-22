@@ -37,7 +37,7 @@ namespace rv::reload::hands {
 
 using stereo::Quat;
 
-inline constexpr float kPalm = 3.0f;         // cm from the hand's middle to what it pushes with
+inline constexpr float kPalm = 3.0f;         // cm from the drawn hand's palm (body/VrikFrame.h `hand palm`) to what it pushes with
 inline constexpr float kBeside = 4.0f;       // cm past the zone before a hand on the part has left it
 inline constexpr float kDeep = 4.0f;         // cm: a hand this far past the part's face may still take it along, from the side
 inline constexpr float kMeant = 0.8f;        // cm along the way that show it is on its way
@@ -295,7 +295,7 @@ private:
     void Next() {
         since_ = wait_ = 0;
         sinceSaid_ = kFar;
-        touch_ = snaps_ = pulled_ = false;
+        touch_ = snaps_ = pulled_ = begun_ = false;
         stroke_ = far_ = lost_ = 0;
         tries_ = 0;
         low_ = kFar;
@@ -329,8 +329,8 @@ private:
         say(Event::PartTouched, at_, true, false, plan_.parts - at_);
     }
     void LetGo() {
-        if (touch_ && Gone() > kGoneBegun) ++tries_;
-        touch_ = false;
+        if (begun_) ++tries_;
+        touch_ = begun_ = false;
         low_ = kFar;
     }
 
@@ -397,6 +397,8 @@ private:
                 else if (depth < kStays) depth = std::max({pushed, 0.0f, depth - dt / kSpring});
                 open_[at_] = 1.0f - depth;
                 stroke_ = depth > kGoneBegun ? stroke_ + dt : 0.0f;
+                if (begun_ && depth < 0.5f * kGoneBegun) ++tries_, begun_ = false;  // up again, the hand still on it
+                begun_ = begun_ || depth > kGoneBegun;
                 if (depth >= kSnaps) snaps_ = true;
                 else if (s.off > w.catches + kBeside || x - offset_ < depth * w.length - kLoose) LetGo();
             }
@@ -455,7 +457,8 @@ private:
     float low_ = kFar;     // the least far along a hand inside the zone has been
     float far_ = 0;        // a tap: the farthest the hand has been
     float stroke_ = 0;     // s it takes
-    int tries_ = 0;        // times it was begun and let go
+    int tries_ = 0;        // times it was begun and let go, or let up again
+    bool begun_ = false;   // a press: well on its way since the hand is on it
     bool grip_ = true;
     // The hand.
     bool have_ = false;

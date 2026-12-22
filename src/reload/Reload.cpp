@@ -62,6 +62,7 @@ using EventPart = void (*)(const Flow&, const Ammo*);
 using EjectPart = bool (*)(Arm);
 using GunPart = bool (*)(Arm, const Carrier&, Place*);
 using PlanPart = bool (*)(Arm, uint32_t, WeaponPlan*);
+using FreePart = bool (*)(Arm, uint32_t);
 
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_on{false};
@@ -72,6 +73,8 @@ std::atomic<EventPart> g_event{nullptr};
 std::atomic<EjectPart> g_ejects{nullptr};
 std::atomic<GunPart> g_gun{nullptr};
 std::atomic<PlanPart> g_plan{nullptr};
+std::atomic<FreePart> g_free{nullptr};
+std::atomic<bool> g_partsOn{false};  // the word, for RunsFree
 
 // The settings, and what the line a second says: ours and the arms' thread's, held for a copy only.
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -340,8 +343,13 @@ void Step(double nowSec, const vrik::SolveReport& r) {
         h.tracked = havePoses && poses.valid[i] && a.posed && g_body.Have() && placed;
         if (!h.tracked) continue;
         h.body = g_hipPlace[i].Step(g_body.In(poses.grip[i].p), poses.tracked[i] != 0, dt);
-        const Pose3 world = OutOf(carrier, Fist(Reachable(a, g_goal[i].grip), g_goal[i]));
+        const Pose3 fist = Fist(Reachable(a, g_goal[i].grip), g_goal[i]);
+        const Pose3 world = OutOf(carrier, fist);
         h.world = At(world.pos, world.turn);
+        // A part is met by the palm as it is drawn: from the bone to it as the arm was just posed. The bone's own place is the
+        // goal's before any pull, or a hand drawn onto a part would be taken for one that pushes it.
+        const V3 palm = a.palm - a.goal.grip;
+        if (vrik::Len(palm) < vrik::kMostPalm) h.palm = vrik::Rot(vrik::QConj(fist.turn), palm);
     }
 
     // The weapons and their wells.
@@ -367,6 +375,8 @@ void Step(double nowSec, const vrik::SolveReport& r) {
             }
         } else {
             in.ammo[i] = real[i];
+            // Learned from this reload: it is the game's, and the hands have nothing to do with it.
+            if (real[i].ok && real[i].inMagazine == 0 && RunsFree(arm, real[i].weapon)) in.ammo[i].ok = false;
             if (!placed || !wellPart || !wellPart(arm, ac, &in.well[i])) in.well[i].ok = false;
         }
         const GunPart gunPart = g_gun.load(std::memory_order_acquire);
@@ -500,6 +510,7 @@ void PollFile() {
     g_cfg = p.config;
     ++g_cfgGen;
     ReleaseSRWLockExclusive(&g_lock);
+    g_partsOn.store(p.config.on && p.config.parts, std::memory_order_release);
     g_on.store(p.config.on, std::memory_order_release);
     g_waitingLogged = false;
     if (!p.config.on) g_forget.store(true, std::memory_order_release);
@@ -598,6 +609,12 @@ void Use(const Parts& parts) {
 void Use(const PartSources& parts) {
     g_gun.store(parts.gun, std::memory_order_release);
     g_plan.store(parts.plan, std::memory_order_release);
+    g_free.store(parts.free, std::memory_order_release);
+}
+
+bool RunsFree(Arm arm, uint32_t weapon) {
+    const FreePart part = g_free.load(std::memory_order_acquire);
+    return part && g_partsOn.load(std::memory_order_acquire) && part(arm, weapon);
 }
 
 bool LatestParts(PartsWanted* out) {

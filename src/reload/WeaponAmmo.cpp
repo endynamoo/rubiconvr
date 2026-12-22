@@ -147,12 +147,14 @@ void Publish(int arm, const reload::Ammo& a, uint64_t now) {
     g_ammo[arm].Write(p);
 }
 
-const char* WhyLetGo(int arm, uint64_t now) {
+const char* WhyLetGo(int arm, uint64_t now, const ammo::Slot& slot) {
     if (!g_cfg.hold[arm]) return "hold is off for this arm";
     if (!bridge::Has(bridge::Feature::AmmoWrite)) return "the bridge's ammo write is off";
     if (exiting::Quiet()) return "the game is closing";
     if (!camwrite::AcEyesOn()) return "not in play (menu, scene, garage or loading)";
     if (stereo::gameeyes::SceneStill()) return "the game is paused";
+    if (slot.ok && !slot.empty && reload::RunsFree(static_cast<reload::Arm>(arm), static_cast<uint32_t>(slot.unit.weapon)))
+        return "its parts are learned from this reload, which must run by itself";
     if (g_cfg.testSec > 0) return "";
     reload::Flow flow;
     if (!reload::LatestFlow(&flow)) return "no word from the hands (no arms, or they stopped)";
@@ -166,7 +168,7 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
     const Look& l = g_look[arm];
     HoldIn in;
     in.now = now;
-    in.letGo = WhyLetGo(arm, now);
+    in.letGo = WhyLetGo(arm, now, l.slot);
     in.read = w.Address() && l.slot.ok && !l.slot.empty;
     in.module = w.Address();
     in.gameTime = g_cfg.gameTime;
