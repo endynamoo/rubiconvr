@@ -12,8 +12,9 @@ we'll make it so that when you do that, you get a few extra rounds. It's like a 
 ## What the player does
 
 Status: the first version ran in the headset 2026-12-22 with made-up magazines (run64, run65: taking one and putting it in
-works). **What came after run65 is untested in the headset** (🧪): the magazine that has to be out first, the quick reload,
-the perfect one, the flick, thumb and grip together. Code: `src/reload/ReloadFlow.h` (what happens when), `ReloadConfig.h`
+works). **run71, the same day: with the game's own magazines.** The gun stayed empty until it was loaded; slams of 172 and 141
+cm/s gave 35 of 30 rounds, and they stayed; 64, 73 and 110 cm/s gave 30. The owner: "Reloading works okay but we need to
+iterate". Not tried yet (🧪): the flick, and the weapon's own parts. Code: `src/reload/ReloadFlow.h` (what happens when), `ReloadConfig.h`
 (the words), `ReloadSim.h` (the stand-ins), `Reload.cpp` (the live part), `src/carry/CarryFlow.h` (whose squeeze it is),
 `src/input/TriggerHold.h` (the withheld trigger). Self-tests: `reload_flow_selftest`, `carry_flow_selftest`.
 

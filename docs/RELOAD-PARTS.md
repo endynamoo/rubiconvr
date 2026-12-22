@@ -212,5 +212,4 @@ itself. With `hold off` the game reloads by itself again and its parts are its o
 - What the weapon's bones are called: no log has a name yet.
 - How the parts of any weapon but the first rifle look: that one is known from one enlarged picture.
 - How sure a plan is of the place where a hand meets a part. Unsure of it, the room beside the way is up to 1.4 times as wide.
-- Whether the magazines work in the game with hands at all: `hold on` has not run there yet, only `sim`.
 - How all of it sounds and feels: every sound, every strength and every distance here is a first guess.
