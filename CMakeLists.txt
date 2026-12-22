@@ -326,6 +326,9 @@ target_link_libraries(bound_places_selftest PRIVATE d3d12)
 # The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
 # a benchmark on 1.2 MB.
 rv_selftest(ns_scan_selftest)
+# Its writes and their undoing (src/nstereo/PatchApply.h): the same as one by one, and what both cost in
+# write-combined memory.
+rv_selftest(ns_apply_selftest)
 # The camera guard (src/nstereo/CamGuard.h, docs/CAMERA-GUARD.md): was the frame drawn with our camera or the
 # game's own; the verdict from the scan's counts, the tolerances, the lens.
 rv_selftest(cam_guard_selftest)

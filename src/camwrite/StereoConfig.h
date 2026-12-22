@@ -43,6 +43,8 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 //   loadrule old     any frame over 150 ms is a load: 120 frames without the right eye (new: LoadWatch.h)
 //   stallwatch off   the game waiting for a held signal is only seen after 100 ms (on: StallWatch.h)
 //   pairhold 2000    in play, the last pair stays up this many ms without a new one; off: 300 ms, as in a menu
+// Our own part of the frame made short (docs/NATIVE-STEREO-SPEED.md), each on by default; off: as it was, to compare:
+//   fastpatch off    the right eye's values written and put back one place at a time
 inline constexpr const wchar_t* kNativeFile = L"rubiconvr_native.txt";
 
 struct StereoConfig {
@@ -86,6 +88,8 @@ struct StereoConfig {
     // bytes and their plans are compared (logged; they must be the same, bit for bit).
     bool slowScan = false;
     bool verifyFast = false;
+    // `fastpatch`: the writes for the right eye, and their undoing, with streaming reads (nstereo/PatchApply.h).
+    bool fastPatch = true;
     // The camera guard (nstereo/CamGuard.h, docs/CAMERA-GUARD.md), on by default: a frame the constants show was
     // drawn with the game's own camera is kept from the headset. `guard off` lets every frame through (the
     // verdicts are still counted); `guard log` also logs each such frame.
@@ -277,6 +281,9 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "verifyfast") {
                 c.verifyFast = true;
                 r.notes.push_back("verifyfast");
+            } else if (key == "fastpatch") {
+                if (OnOff(w, &c.fastPatch)) r.notes.push_back(std::string("fastpatch ") + (c.fastPatch ? "on" : "off"));
+                else error("fastpatch takes on or off");
             } else if (key == "guard") {
                 if (w.size() == 2 && (w[1] == "on" || w[1] == "off" || w[1] == "log")) {
                     if (w[1] == "log") c.guardLog = true;

@@ -38,6 +38,7 @@
 #include "nstereo/EyePatch.h"
 #include "nstereo/EyeScan.h"
 #include "nstereo/LoadWatch.h"
+#include "nstereo/PatchApply.h"
 #include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
 #include "nstereo/BoundPlaces.h"
@@ -499,6 +500,7 @@ std::atomic<uint64_t> g_measuredAt{0};
 
 std::atomic<bool> g_slowScan{false};    // `slowscan`: the scan without the prefilter (the reference; 30 ms a frame)
 std::atomic<bool> g_verifyFast{false};  // `verifyfast`: every 16th frame both scans run and their plans are compared
+std::atomic<bool> g_fastPatch{true};    // `fastpatch off`: the writes one by one, as before (nstereo/PatchApply.h)
 
 // The worker's own memory (RunJob runs on one thread).
 struct Scratch {
@@ -640,19 +642,6 @@ void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs
 
 std::mutex g_lastRegionsMutex;
 std::vector<Range> g_lastRegions;  // the last job's ranges (the search says whether a hit was in them)
-
-// Everything put back, where our value is still there. Returns the places where it was not (the game wrote them
-// while the right eye's lists ran: those lists may have read the next frame's value).
-uint64_t RestoreRegions(const std::vector<Saved>& saved) {
-    uint64_t lost = 0;
-    for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
-        if (TryEqual(reinterpret_cast<const uint8_t*>(it->at), it->patched, it->size))
-            TryWrite(reinterpret_cast<uint8_t*>(it->at), it->original, it->size);
-        else
-            ++lost;
-    }
-    return lost;
-}
 
 // ---- The skipped places, and the places nothing of the right eye binds (nstereo/BoundPlaces.h, the log's) -------
 
@@ -838,13 +827,15 @@ void RunJob(const Job& job, HANDLE event) {
     static Scratch scratch;
     static nstereo::ScanPlan plan;
     double waited = 0, waited2 = 0, readMs = 0, matchMs = 0, applyMs = 0, restoreMs = 0;
-    std::vector<Saved> saved;
+    static nstereo::Applied applied;
+    const std::vector<uint32_t>&saved = applied.written, &skipped = applied.skipped;  // records of the plan
+    const bool fastPatch = g_fastPatch.load(std::memory_order_relaxed);
     uint64_t counts[nstereo::kPatchKinds] = {};
     uint64_t bytes = 0, candidates = 0, stale = 0, overwritten = 0;
-    static std::vector<uint32_t> skipped;  // the records skipped
     static UnboundLook look;
     static uint32_t lookCount = 0;
-    skipped.clear();
+    applied.written.clear();
+    applied.skipped.clear();
     scratch.ranges = nullptr;  // it pointed into the last job
     look.ran = false;
     int64_t writeQpc = 0;
@@ -891,21 +882,13 @@ void RunJob(const Job& job, HANDLE event) {
         bytes = plan.bytes;
         candidates = plan.candidates;
         diag = plan.diag;
-        saved.reserve(plan.recs.size());
         writeQpc = t0;
-        for (const Saved& rec : plan.recs) {
-            uint8_t* at = reinterpret_cast<uint8_t*>(rec.at);
-            // Only where the game's bytes are still the ones the plan was made from (the scan read them a few
-            // milliseconds ago; a place the game has written since is the next frame's: left alone). What the
-            // frame's lists bind is not the game's to write before the replay is done, so none should be (8u).
-            if (TryEqual(at, rec.original, rec.size) && TryWrite(at, rec.patched, rec.size)) {
-                saved.push_back(rec);
-                ++counts[rec.kind];
-            } else {
-                ++stale;
-                skipped.push_back(static_cast<uint32_t>(&rec - plan.recs.data()));
-            }
-        }
+        // Only where the game's bytes are still the ones the plan was made from (the scan read them a few
+        // milliseconds ago; a place the game has written since is the next frame's: left alone). What the
+        // frame's lists bind is not the game's to write before the replay is done, so none should be (8u).
+        nstereo::ApplyPlan(plan.recs, fastPatch, &applied);
+        for (const uint32_t i : saved) ++counts[plan.recs[i].kind];
+        stale = skipped.size();
         for (size_t i = 0; i < scratch.regions.size(); ++i)
             if (scratch.regions[i].any) Learn((*scratch.ranges)[scratch.rangeOf[i]]);
         applyMs = Ms(Qpc() - t0);
@@ -965,7 +948,7 @@ void RunJob(const Job& job, HANDLE event) {
     }
     {
         const int64_t t0 = Qpc();
-        overwritten = RestoreRegions(saved);
+        overwritten = nstereo::RestorePlan(plan.recs, saved, fastPatch);  // where our value is still there
         restoreMs = Ms(Qpc() - t0);
     }
     if (flicker::Asked()) {  // before signalD, so before the frame's images can be picked for the headset
@@ -1733,6 +1716,10 @@ void ReadSwitch(bool first) {
         Log("native: scan: slowscan %s (the scan without the prefilter, as before: about 30 ms a frame); verifyfast %s "
             "(every 16th frame both scans run and their plans are compared: a hitch on those frames)",
             p.config.slowScan ? "ON" : "off", p.config.verifyFast ? "ON" : "off");
+    g_fastPatch.store(!there || p.config.fastPatch, std::memory_order_release);
+    if (eyes)
+        Log("native: speed: fastpatch %s (the writes for the right eye and their undoing, eight places at a time)",
+            p.config.fastPatch ? "on" : "OFF");
     g_skipFirst.store(there ? p.config.skipFirst : -1, std::memory_order_release);
     g_skipLast.store(there ? p.config.skipLast : -1, std::memory_order_release);
     if (there && p.config.noPause) g_patchPausedUntil.store(0, std::memory_order_release);

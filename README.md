@@ -326,6 +326,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
   a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
   it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
+- 🧪 **Less of each frame spent on the second eye (not built or tested yet):** boosting fell from 120 to 105-118 fps
+  partly because the graphics card waits while the mod writes the right eye's values into the frame and takes them out
+  again. Both are now done eight places at a time with faster reads; `fastpatch off` in `rubiconvr_native.txt` is the
+  old way ([docs/NATIVE-STEREO-SPEED.md](docs/NATIVE-STEREO-SPEED.md)) (#?).
 - 🧪 **The arms written into the picture itself, against the flicker (its first run showed the game's arms for seconds and a hand without its gun; mended since, untested):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
