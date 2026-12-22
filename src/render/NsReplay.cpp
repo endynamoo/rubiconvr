@@ -693,6 +693,7 @@ void RunJob(const Job& job, HANDLE event) {
     static UnboundLook look;
     static uint32_t lookCount = 0;
     skipped.clear();
+    scratch.ranges = nullptr;  // it pointed into the last job
     look.ran = false;
     int64_t writeQpc = 0;
     Diag diag;
