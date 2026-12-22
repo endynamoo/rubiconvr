@@ -1,7 +1,9 @@
 # The game's own sounds in a reload
 
 The manual reload should be heard with the game's own sounds, played by the game (the owner, 2026-12-22: "let's just reuse what
-the game already has instead of making new sounds"). This page has what is known so far. **[static]**: read in the exe's plain code or its
+the game already has instead of making new sounds"). Beside them the mod plays the recorded set the owner then chose, at the moment of each movement
+(docs/RELOAD.md "The recorded sounds"); whether a part's own clunk and the game's closing sounds after it are too much together is to be heard
+in the headset. This page has what is known so far. **[static]**: read in the exe's plain code or its
 export table. **[live]**: seen in the running game. **[audio]**: from a recording of the game's audio. **[guess]**: neither.
 
 Nothing of the game's is in this repository: no sound, no bank, no piece of a recording.
@@ -64,9 +66,10 @@ By the game's own reload, which runs anyway while we hold it. Nothing of the gam
 
 | `rubiconvr_reload.txt` | |
 |---|---|
-| `sound game` | the default: the mod's made set is silent. The vibrations stay |
-| `sound made`, `sound 0..1` | the made set, at 0.6 or that volume |
-| `sound off` | as `sound game`: the game's own sounds are not ours to switch off |
+| `sound on`, `sound 0..1` | the default: the mod's recorded sounds beside the game's own (RELOAD.md "The recorded sounds") |
+| `sound off`, `sound game` | the game's alone: they are not ours to switch off. The vibrations stay |
+| `sound_part off` | only the closing of a part is left to the game's sounds |
+| `sound made` | the set the mod computes, at 0.6 |
 | `time plan` | the default: see above. A weapon without a plan is ready at once |
 | `time 0.35`, `time now`, `time game` | whatever a plan says |
 

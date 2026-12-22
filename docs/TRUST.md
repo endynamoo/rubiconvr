@@ -1,7 +1,7 @@
 # Can I trust these files?
 
-Rubicon Eyes is open source. Everything we ship is built by GitHub from the public code, never on someone's PC, and
-you can check that your download is that build.
+Rubicon Eyes is open source. Both our programs are built by GitHub from the public code, never on someone's PC, and
+you can check that yours are that build. One file is not: the recorded sounds, which hold no program.
 
 ## What the files are
 
@@ -9,6 +9,7 @@ you can check that your download is that build.
 |---|---|
 | `RubiconVR.exe` | The launcher. It finds the game through Steam, backs up your saves, sets the game's resolution to your headset's (your settings are backed up first), starts the game and loads the mod into it. |
 | `rubiconvr.asi` | The mod, a Windows DLL. Inside the game it draws the headset's picture, reads the controllers and plays a few sounds of its own. |
+| `rubiconvr_sounds.pak` | Recorded sounds for the reload and the holsters, and nothing else: no program is in it. Made and added by the maintainer, because their licence keeps them out of the public code. The mod checks every number in it before it uses it. Delete it and those moments are silent. |
 | `amd_fidelityfx_dx12.dll` | AMD's own upscaler (FSR), unchanged, with AMD's signature. |
 | The rest | Licences, this page and `FILES.txt`, the list of every file with its hash. |
 
@@ -34,8 +35,8 @@ The logs name folders on your PC, so your Windows user name can be in them: look
 2. **The hash.** In PowerShell, in the download's folder:
    `Get-FileHash RubiconVR-v*.zip` must give the same value as `SHA256SUMS.txt` on the releases page.
 3. **The proof that GitHub built it** (needs the [GitHub CLI](https://cli.github.com)):
-   `gh attestation verify RubiconVR-v0.1.0.zip --repo endynamoo/rubiconvr` (with your file's name). It names the exact code it was built from.
-   It works on `RubiconVR.exe` and `rubiconvr.asi` too.
+   `gh attestation verify RubiconVR.exe --repo endynamoo/rubiconvr`, and the same for `rubiconvr.asi`. It names the exact code they were built from.
+   It is for these two, not for the zip: the sounds are added to it afterwards. `FILES.txt` has each file's hash.
 
 ## Windows or a scanner complains
 

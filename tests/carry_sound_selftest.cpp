@@ -234,6 +234,7 @@ struct Scene {
     carry::CarryVoices holsters = Made().carry;
     blade::BladeVoices sword = Made().blade;
     carry::SoundConfig holsterWords;
+    const sound::Pack* pack = nullptr;  // the holsters' recorded sounds
     blade::SoundConfig swordWords;
     carry::Carry c;
     blade::Blade b;
@@ -273,7 +274,7 @@ struct Scene {
         t.where = &where;
         t.shoulders = &shoulders;
         t.hands = &hands;
-        busy = holsters.Step(t, haveCarry ? &c : nullptr, holsterWords);
+        busy = holsters.Step(t, haveCarry ? &c : nullptr, holsterWords, pack);
         busy += sword.Step(t, haveBlade ? &b : nullptr, refused, swordWords, ride, killed);
         if (!playing) hands.Stop();
         for (int hand = 0; hand < 2; ++hand) {
@@ -881,6 +882,78 @@ void TestWords() {
     Check(!s.busy && Rms(s.out, s.out.size() - 9600) < 1e-3 && !s.given.empty(), "words: sound off: silent, still felt");
 }
 
+// The recorded sounds in place of the made ones: a weapon stowed and drawn, each one sound and one pattern.
+void TestRecorded() {
+    sound::Pack pack;
+    for (const auto clip : {sound::Clip::Stow, sound::Clip::Draw}) {
+        Pcm& p = pack.pcm[static_cast<int>(clip)][0];
+        p.resize(static_cast<size_t>(rv::sound::synth::kRate) * 3 / 10);
+        const double hz = clip == sound::Clip::Stow ? 500 : 2000;
+        for (size_t i = 0; i < p.size(); ++i) p[i] = 0.3f * static_cast<float>(std::sin(6.283185307 * hz * static_cast<double>(i) / rv::sound::synth::kRate));
+        pack.takes[static_cast<int>(clip)] = 1;
+    }
+    auto fly = [](Scene* s, carry::Place to, uint8_t side, bool event) {
+        carry::Weapon& w = s->c.weapon[1];
+        w.from = w.side;
+        w.place = to;
+        w.side = side;
+        for (int i = 0; i < 20; ++i) {
+            w.way = static_cast<float>(i) / 20;
+            s->Turn();
+        }
+        w.way = 1;
+        if (event) By(&s->c, to == carry::Place::Holster ? carry::Event::Stowed : carry::Event::Drawn, 1);
+        s->Turn();
+    };
+    for (const bool there : {true, false}) {
+        Scene s;
+        const sound::Pack none;
+        s.pack = there ? &pack : &none;
+        s.Run(0.2f);
+        const size_t before = s.out.size();
+        fly(&s, carry::Place::Holster, 1, true);
+        const size_t home = s.out.size() - 2 * 480;
+        const size_t felt = s.given.size();
+        s.Run(0.6f);
+        const std::string who = there ? "recorded: " : "no pack: ";
+        Check(Rms(s.out, before, home) < 1e-5, (who + "on its way to the holster a weapon is silent").c_str());
+        Check((Rms(s.out, home, home + 2 * 9600) > 0.02) == there, (who + (there ? "in it, the clamp" : "silent in it too")).c_str());
+        Check(felt == 1 && s.given.size() == 6 && s.given[0].hand == 1 && s.given[2].strength == 1.0f && s.given[2].ms - s.given[0].ms >= 90 && s.given[2].ms - s.given[0].ms <= 110,
+              (who + "the hand feels the clamp's blows, the hard one a tenth of a second in").c_str());
+        s.given.clear();
+        const size_t draw = s.out.size();
+        const uint64_t began = s.now;
+        fly(&s, carry::Place::Hand, 1, true);
+        s.Run(0.6f);
+        Check((Rms(s.out, draw, draw + 2 * 4800) > 0.02) == there, (who + (there ? "drawn, it is heard as it leaves" : "silent as it is drawn")).c_str());
+        Check(s.given.size() == 4 && s.given[0].ms - began <= 20 && s.given[0].hand == 1, (who + "and felt then, once").c_str());
+        Check(Rms(s.out, s.out.size() - 2 * 4800) < 1e-5 && !s.busy, (who + "then it is still").c_str());
+    }
+    // Without any way there is nothing to be heard leaving: the draw is one step.
+    Scene s;
+    s.pack = &pack;
+    s.c.weapon[1] = {carry::Place::Holster, 1, 1.0f};
+    s.Run(0.2f);
+    s.c.weapon[1] = {carry::Place::Hand, 1, 1.0f};
+    By(&s.c, carry::Event::Drawn, 1);
+    const size_t at = s.out.size();
+    s.Run(0.5f);
+    Check(Rms(s.out, at, at + 2 * 4800) > 0.02 && s.given.size() == 4, "recorded: a draw without a way: heard and felt once");
+    // The hand near a holster is still the made tick.
+    s.out.clear();
+    s.given.clear();
+    By(&s.c, carry::Event::Near, 1);
+    s.Run(0.3f);
+    Check(Rms(s.out) > 1e-4 && s.given.size() == 1, "recorded: a hand near a holster ticks as before");
+    std::string errors;
+    carry::SoundConfig c = carry::ParseSound("sound made", &errors);
+    Check(c.sound && c.made && errors.empty(), "words: the holsters' made set");
+    c = carry::ParseSound("sound made\nsound on", &errors);
+    Check(c.sound && !c.made && !carry::ParseSound("", &errors).made, "... the recorded one is the default");
+    blade::ParseSound("sound made", &errors);
+    Check(!errors.empty(), "... the blade has only one set");
+}
+
 void TestCost() {
     Scene s;
     s.Light();
@@ -1066,6 +1139,7 @@ int main(int argc, char** argv) {
     TestTogether();
     TestFeel();
     TestWords();
+    TestRecorded();
     TestCost();
     if (argc == 3 && std::strcmp(argv[1], "--preview") == 0) Preview(argv[2]);
     std::printf("carry_sound_selftest: %d failure(s)\n", g_failures);

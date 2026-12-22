@@ -161,6 +161,11 @@ Code: `src/carry/CarrySynth.h` (the sounds), `CarryWatch.h` (what happened), `Ca
 `CarrySound.cpp`. The player, the output, the volume mixer's mute and the preview page: docs/BLADE.md "Sound and feel".
 Self-test: `carry_sound_selftest`.
 
+**Stowed and drawn are recorded sounds**, out of `rubiconvr_sounds.pak` ([RELOAD.md](RELOAD.md#the-recorded-sounds)): a latch, then the clamp's blow at
+94 ms and its rattle, as the weapon arrives behind the shoulder; a catch and steel sliding as it leaves, heard **and felt** at once and not when it
+reaches the hand 0.2 s later. The weapon's way is silent then. Without the pack those two are silent and only felt. The rest of this table is made by the
+mod, and with `sound made` all of it is:
+
 | When | What it is | In the hand |
 |---|---|---|
 | Near | one soft tick of a servo, at most twice a second | a tick |
@@ -177,8 +182,8 @@ right at the ear would be twice as loud.
 
 A Carry older than 0.25 s, a menu, a pause: nothing is played, and nothing of it afterwards.
 
-The words, in `rubiconvr_holsters.txt`, read once a second; without the file there is no sound of the holsters: `sound on` or
-`off`, `volume 0..2` (1), `volume_near`, `volume_stow`, `volume_draw`, `volume_refused` (0..2, 1 each), `haptics 0..2` (1).
+The words, in `rubiconvr_holsters.txt`, read once a second; without the file there is no sound of the holsters: `sound on`,
+`off` or `made`, `volume 0..2` (1), `volume_near`, `volume_stow`, `volume_draw`, `volume_refused` (0..2, 1 each), `haptics 0..2` (1).
 
 The live test: reach over a shoulder (the tick), stow (the magnet, then the clunk as the weapon arrives, not before), turn the
 head while it rings (it stays behind that shoulder), and draw. The log: `holster sound: on ...`,

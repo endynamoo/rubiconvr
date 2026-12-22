@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include "reload/ReloadConfig.h"
 #include "reload/ReloadFeel.h"
 #include "reload/ReloadSound.h"
 #include "reload/ReloadSoundLogic.h"
@@ -610,34 +611,50 @@ void TestFeel() {
 }
 
 void TestWord() {
-    Check(ParseSoundWord("").volume == 0 && !ParseSoundWord("").seen, "no word: the made set is silent");
-    Check(ParseSoundWord("sound game").volume == 0 && ParseSoundWord("sound game").seen && ParseSoundWord("sound made").volume == kSoundVolume, "game: silent; made: it plays");
-    Check(ParseSoundWord("sound made\nsounds watch").volume == kSoundVolume && ParseSoundWord("sounds watch").error.empty(), "`sounds` is the watch's word");
-    SoundWord w = ParseSoundWord("\xEF\xBB\xBF# the reload\r\nreload on\r\nSound 0.25 # quieter\r\nmagnet 0.4\r\n");
-    Check(w.seen && w.volume == 0.25f && w.error.empty(), "`sound 0.25` among the others' words");
-    Check(ParseSoundWord("sound off").volume == 0 && ParseSoundWord("sound 0").volume == 0, "off and 0: no sound");
-    Check(ParseSoundWord("sound off\nsound on").volume == kSoundVolume, "on: the made set; the last line counts");
+    const float kDefault = rv::sound::kPackVolume;
+    SoundWord w = ParseSoundWord("");
+    Check(!w.made && w.volume == kDefault && w.part && !w.seen && w.error.empty(), "no word: the recorded set");
+    w = ParseSoundWord("sound on");
+    Check(!w.made && w.volume == kDefault && w.seen, "on: the recorded set");
+    w = ParseSoundWord("sound made\nsounds watch");
+    Check(w.made && w.volume == kSoundVolume && w.error.empty() && !ParseSoundWord("sounds watch").seen, "made: the other one; `sounds` is the watch's word");
+    w = ParseSoundWord("\xEF\xBB\xBF# the reload\r\nreload on\r\nSound 0.25 # quieter\r\nmagnet 0.4\r\n");
+    Check(w.seen && !w.made && w.volume == 0.25f && w.error.empty(), "`sound 0.25` among the others' words: the recorded set, so loud");
+    Check(ParseSoundWord("sound off").volume == 0 && ParseSoundWord("sound 0").volume == 0 && ParseSoundWord("sound game").volume == 0, "off, 0 and game: neither set");
+    w = ParseSoundWord("sound made\nsound off\nsound on");
+    Check(!w.made && w.volume == kDefault, "the last line counts");
+    w = ParseSoundWord("sound 0.7\nsound_part off");
+    Check(w.volume == 0.7f && !w.part && w.error.empty() && ParseSoundWord("sound_part off\nsound_part on").part, "`sound_part off`: only the part's");
+    w = ParseSoundWord("sound_part 0");
+    Check(w.part && !w.seen && w.error.rfind("line 1: sound_part", 0) == 0, "`sound_part` takes on or off");
     for (const char* bad : {"sound", "sound 2", "sound -1", "sound loud", "sound nan", "sound 0.5 0.6"}) {
         const SoundWord b = ParseSoundWord(bad);
-        Check(b.volume == 0 && !b.seen && b.error.rfind("line 1:", 0) == 0, bad);
+        Check(!b.made && b.volume == kDefault && !b.seen && b.error.rfind("line 1:", 0) == 0, bad);
     }
+    const auto c = hands::ParseConfig("on\nsound on\nsound_part off\n");
+    Check(c.errors.empty() && c.others.empty(), "the reload leaves both words to the sounds");
 }
+
 
 void TestRing() {
     AskRing r;
     Ask a;
     Check(!r.Take(&a), "ring: empty");
-    r.Post({Event::DryFire, Arm::Right, Weight::Heavy, 0xABCDEFu});
-    Check(r.Take(&a) && a.event == Event::DryFire && a.side == Arm::Right && a.weight == Weight::Heavy && a.ms == 0xABCDEFu, "ring: what went in comes out");
+    r.Post({Event::DryFire, Arm::Right, Weight::Heavy, 0x2BCDEFu});
+    Check(r.Take(&a) && a.event == Event::DryFire && a.side == Arm::Right && a.weight == Weight::Heavy && a.ms == 0x2BCDEFu && !a.part, "ring: what went in comes out");
     Check(!r.Take(&a), "ring: once");
     bool every = true;
     for (int e = 1; e < kEvents; ++e) {
-        for (int s = 0; s < 2 * kWeights; ++s) {
-            r.Post({static_cast<Event>(e), static_cast<Arm>(s & 1), static_cast<Weight>(s / 2), 0xFFFFFFu});
-            every = every && r.Take(&a) && static_cast<int>(a.event) == e && static_cast<int>(a.side) == (s & 1) && static_cast<int>(a.weight) == s / 2 && a.ms == 0xFFFFFFu;
+        for (int s = 0; s < 4 * kWeights; ++s) {
+            const bool part = s >= 2 * kWeights;
+            const int w = s / 2 % kWeights;
+            const uint32_t ms = part ? 0 : kAskMs;  // no bit of one is another's
+            r.Post({static_cast<Event>(e), static_cast<Arm>(s & 1), static_cast<Weight>(w), ms, part});
+            const bool got = r.Take(&a);
+            every = every && got && static_cast<int>(a.event) == e && static_cast<int>(a.side) == (s & 1) && static_cast<int>(a.weight) == w && a.ms == ms && a.part == part;
         }
     }
-    Check(every, "ring: every event, side and weight");
+    Check(every, "ring: every event, side and weight, by a part or not");
     for (uint32_t i = 0; i < 100; ++i) r.Post({Event::Grabbed, Arm::Left, Weight::Light, i});
     int n = 0;
     bool order = true;
@@ -645,7 +662,7 @@ void TestRing() {
     Check(n == 16 && order && r.Lost() == 84, "ring: full, the newest 16 are kept, in order, the rest counted");
     Check(AgeOf({Event::None, Arm::Left, Weight::Light, 1000}, 1250) == 250, "age: 250 ms");
     Check(AgeOf({Event::None, Arm::Left, Weight::Light, 1001}, 1000) == 0, "age: a stamp a little ahead is now");
-    Check(AgeOf({Event::None, Arm::Left, Weight::Light, 0xFFFFF0u}, 0x1000010ull) == 32, "age: over the clock's wrap");
+    Check(AgeOf({Event::None, Arm::Left, Weight::Light, 0x7FFFF0u}, 0x800010ull) == 32, "age: over the clock's wrap");
 
     // Four writers against one reader: nothing torn, nothing twice, nothing missing uncounted.
     AskRing busy;
@@ -778,6 +795,83 @@ void TestMixer() {
     }
 }
 
+// The recorded set: which sound, and the vibrations at its blows. The times are what tools/make_sound_pack.py printed for the set the owner
+// chose (2026-12-22): the sounds themselves cannot be here.
+void TestRecorded() {
+    using rv::sound::Clip;
+    struct Struck {
+        Clip clip;
+        float ms;  // the whole sound
+        std::vector<float> at;
+    };
+    const Struck kStruck[] = {{Clip::Empty, 100, {0, 24}}, {Clip::Take, 200, {0, 38, 78, 116}}, {Clip::Magnet, 375, {0, 18, 30, 56, 176, 276}},
+                              {Clip::Home, 370, {0, 58, 106, 208}}, {Clip::Slam, 480, {0, 114, 168, 252, 284}}, {Clip::Shut, 350, {0, 90, 150}}};
+    std::string wrong, late, order;
+    int clips = 0;
+    for (int e = 1; e < kEvents; ++e) {
+        for (const bool part : {false, true}) {
+            const Event event = static_cast<Event>(e);
+            const Clip clip = ClipOf(event, part);
+            const Feel f = RecordedFeelOf(event, part);
+            const std::string who = std::string(synth::Name(event)) + "; ";
+            if (!f.magazine.count && !f.weapon.count) wrong += who + "not felt; ";
+            for (const Pattern& p : {f.magazine, f.weapon}) {
+                float end = 0;
+                for (int i = 0; i < p.count; ++i) {
+                    const Pulse one = p.pulses[i];
+                    if (one.atMs < end || one.ms < 10 || one.ms > 300 || !(one.strength > 0) || one.strength > 1) order += who;
+                    end = one.atMs + one.ms;
+                }
+            }
+            if (clip == rv::sound::kNoClip) continue;
+            ++clips;
+            for (const Struck& s : kStruck) {
+                if (s.clip != clip) continue;
+                for (const Pattern& p : {f.magazine, f.weapon}) {
+                    if (p.count && !p.fixed) wrong += who + "stretched; ";
+                    for (int i = 0; i < p.count; ++i) {
+                        const Pulse one = p.pulses[i];
+                        // What is meant to be a knock is where one is heard; the soft ones between are the ring and the pull.
+                        bool struck = one.strength < 0.5f && one.atMs < s.ms;
+                        for (const float at : s.at) struck = struck || std::fabs(one.atMs - at) <= 6;
+                        if (!struck) late += who;
+                    }
+                }
+            }
+        }
+    }
+    CheckAll(wrong, "recorded: every event is felt, and a heavy weapon does not stretch it");
+    CheckAll(order, "recorded: no two pulses of a hand overlap, each 10 to 300 ms, its strength in 0..1");
+    CheckAll(late, "recorded: each knock is felt where it is heard");
+    Check(clips == 20, "recorded: ten events have a sound");
+    Check(ClipOf(Event::DryFire, false) == Clip::Empty && ClipOf(Event::StillOpen, false) == Clip::Empty && ClipOf(Event::Seated, false) == Clip::Home &&
+              ClipOf(Event::Perfect, false) == Clip::Slam && ClipOf(Event::HalfwaySlam, false) == Clip::Slam && ClipOf(Event::PartUp, true) == rv::sound::kNoClip,
+          "recorded: an empty gun clicks, home is home and a slam is a slam; the cover springing up is the game's");
+    Check(ClipOf(Event::Halfway, false) == Clip::Home && ClipOf(Event::Halfway, true) == Clip::Shut, "recorded: the magazine in and a part shut are two sounds, also with more to do");
+    // One part of two is shut: what the flow says is heard as a part, and felt as one.
+    Flow f = Said(Event::PartShut, 1);
+    const Sensed next = SensedOf(f, Ammo{}, false, true), in = SensedOf(Said(Event::Seated, 1), Ammo{}, false, true);
+    Check(next.part && next.heard == Event::Halfway && !in.part && in.heard == Event::Halfway && next.feel.weapon.pulses != in.feel.weapon.pulses, "... by hand as well");
+    Ammo heavy;
+    heavy.magazineSize = 3;
+    PatternPlayer q[kArms];
+    const Flow shut = Said(Event::PartShut);
+    StartFeel(SensedOf(shut, heavy, false, true), shut, 1, 10.0, q);
+    Pulse one;
+    const bool first = q[1].Next(10.0, &one), soon = q[1].Next(10.080, &one), second = q[1].Next(10.0905, &one);
+    Check(first && !soon && second && one.ms == 58, "recorded: a heavy weapon's part locks 90 ms after it is touched, as every one does");
+    Check(std::fabs(EndOf(RecordedFeelOf(Event::PartShut, true).weapon, Weight::Heavy) - 220) < 0.01f && EndOf(Pattern{}, Weight::Heavy) == 0, "... and its hand is held until the last has ended");
+    // An event with no sound of its own still ends the magnet's.
+    Pcm tone(synth::kRate);
+    for (size_t i = 0; i < tone.size(); ++i) tone[i] = 0.5f * static_cast<float>(std::sin(synth::kTwoPi * 100.0 * static_cast<double>(i) / synth::kRate));
+    Mixer m;
+    m.Play(tone, Event::MagnetOn, Arm::Left, 1.0f);
+    Run(&m, 10);
+    m.Play(Pcm{}, Event::MagnetOff, Arm::Left, 1.0f);
+    Run(&m, 6);
+    Check(!m.Busy(), "recorded: let go in silence, the magnet's sound ends");
+}
+
 int WriteWavs(const std::string& folder) {
     int written = 0;
     for (int e = 1; e < kEvents; ++e) {
@@ -810,11 +904,13 @@ int main(int argc, char** argv) {
     TestSounds();
     TestFeel();
     TestWord();
+    TestRecorded();
     TestRing();
     TestTakes();
     TestMixer();
     // Before Start: an ask goes nowhere, and does not wait.
-    rv::reloadsound::Play(Event::Seated, Arm::Left, Ammo{});
+    rv::reloadsound::Play(SensedOf(Said(Event::Seated), Ammo{}, false, true));
+    Check(rv::reloadsound::Recorded(), "the vibrations go with the recorded set before any file is read");
     if (argc == 3 && std::strcmp(argv[1], "--write-wavs") == 0) std::printf("%d files written\n", WriteWavs(argv[2]));
     if (argc == 2 && std::strcmp(argv[1], "--open-output") == 0) {
         char text[128];

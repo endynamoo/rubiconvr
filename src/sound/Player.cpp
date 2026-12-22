@@ -215,6 +215,7 @@ void PollSettings(uint64_t now) {
         if ((p.on && !on) || (p.audible && !audible)) p.source->Silence();
         p.on = on;
         p.audible = audible;
+        if (on && p.source->Lacks()) p.ready = false;
         if (!first) return;
     }
 }

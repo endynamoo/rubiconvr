@@ -45,7 +45,7 @@ Sources: [SignPath's terms](https://signpath.org/terms) ·
 Claude makes no accounts, fills in no forms and never sees a key.
 
 1. GitHub: turn on two-factor login. Make the repository public if it isn't (the provenance needs it).
-2. Run "Release (draft)" with the first tag, test it in the headset, publish it. It is unsigned and says so.
+2. Run "Release (draft)" with the first tag, add the recorded sounds ([RELEASING.md](RELEASING.md)), test it in the headset, publish it. It is unsigned and says so.
 3. Put the "Code signing policy" below into the README.
 4. Apply at [signpath.org/apply](https://signpath.org/apply). About the mod, in plain words: *"A VR mod for a single-player
    game the player owns. The launcher starts the game's own program offline and loads our DLL into it; the DLL hooks Direct3D and

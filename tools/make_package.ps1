@@ -1,6 +1,6 @@
 # Puts together what players download. Two steps, so that signing fits between them (.github/workflows/release.yml):
 #
-#   tools\make_package.ps1 -Stage             our two files, the texts and the licences into build\package\files
+#   tools\make_package.ps1 -Stage             our two files, the recorded sounds if they are there, the texts and the licences into build\package\files
 #   (sign build\package\files; or not)
 #   tools\make_package.ps1 -Zip               FILES.txt (what is in it, each file's SHA-256 and signature), then
 #                                             build\package\RubiconVR-v<version>.zip and SHA256SUMS.txt beside it
@@ -29,6 +29,9 @@ if ($Stage) {
     $licences = Join-Path $files 'licences'
     New-Item -ItemType Directory -Force $licences | Out-Null
     Copy-Item (Join-Path $Build 'bin\RubiconVR.exe'), (Join-Path $Build 'bin\rubiconvr.asi') $files
+    # The recorded sounds, where they have been made (never on GitHub: docs/RELEASING.md).
+    $sounds = Join-Path $Build 'bin\rubiconvr_sounds.pak'
+    if (Test-Path $sounds) { Copy-Item $sounds $files } else { Write-Output 'NOTE: no rubiconvr_sounds.pak: this package is without the recorded sounds (docs/RELEASING.md)' }
     Copy-Item (Join-Path $root 'LICENSE') (Join-Path $files 'LICENSE.txt')
     Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md'), (Join-Path $root 'docs\TRUST.md') $files
     # The licence of everything built into our files, and AMD's.

@@ -34,6 +34,13 @@ scan*.txt
 *.glb
 *.gltf
 
+# The recorded sounds come from a library whose licence keeps them out of here: they go out in a release (docs/RELOAD.md). The ones the mod
+# makes itself are ours.
+*.pak
+*.wav
+*.flac
+!docs/reload-sounds/*.wav
+
 # Local tools and notes
 _refs/
 .claude/

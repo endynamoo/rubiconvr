@@ -231,7 +231,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "sim_rounds" && num && v >= 1 && v <= 10000) c.simRounds = static_cast<int>(v);
         else if (key == "sim_reserve" && num && v >= 0 && v <= 100000) c.simReserve = static_cast<int>(v);
         else if (key == "sim_rounds" || key == "sim_reserve") add(&r.errors, at + key + " takes a number of rounds");
-        else if (key != "sound" && key != "sounds") add(&r.others, key);
+        else if (key != "sound" && key != "sound_part" && key != "sounds") add(&r.others, key);
     }
     if (!c.on) {
         r.notes = "off";

@@ -1,6 +1,6 @@
 #pragma once
 // The sound words of a settings file shared with other parts (rubiconvr_holsters.txt, rubiconvr_blade.txt): `sound
-// on|off`, and numbers. Whatever else is in the file is the others' to judge. Pure: carry_sound_selftest.
+// on|off` (where there is a recorded set: `made` for the other one), and numbers. Whatever else is in the file is the others' to judge. Pure: carry_sound_selftest.
 #include <algorithm>
 #include <cstdlib>
 #include <string>
@@ -14,8 +14,9 @@ struct Word {
     float most;  // 0..most
 };
 
-// The numbers as the file says, the rest as they were; false in `on` for `sound off`. What it could not read, or "".
-inline std::string ReadWords(std::string_view text, bool* on, const Word* words, int count) {
+// The numbers as the file says, the rest as they were; false in `on` for `sound off`. `made`: this part has two sets. What it could
+// not read, or "".
+inline std::string ReadWords(std::string_view text, bool* on, const Word* words, int count, bool* made = nullptr) {
     std::string errors;
     if (text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
     int lineNo = 0;
@@ -42,9 +43,12 @@ inline std::string ReadWords(std::string_view text, bool* on, const Word* words,
         if (n == 0) continue;
         auto wrong = [&](const std::string& what) { errors += (errors.empty() ? "line " : "; line ") + std::to_string(lineNo) + ": " + what; };
         if (w[0] == "sound") {
-            if (n == 2 && w[1] == "on") *on = true;
+            if (n == 2 && (w[1] == "on" || (made && w[1] == "made"))) {
+                *on = true;
+                if (made) *made = w[1] == "made";
+            }
             else if (n == 2 && w[1] == "off") *on = false;
-            else wrong("sound takes on or off (how loud: volume)");
+            else wrong(made ? "sound takes on, off or made (how loud: volume)" : "sound takes on or off (how loud: volume)");
             continue;
         }
         for (int i = 0; i < count; ++i) {
