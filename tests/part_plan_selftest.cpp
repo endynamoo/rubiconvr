@@ -945,6 +945,25 @@ void TheShelf() {
     Check(d.log.empty() && !never.Shown(Arm::Right).ok, "an energy weapon is not learned");
 }
 
+void TheWell() {
+    // The numbers the picture takes give back the place and the way in, in either hand, however the weapon is held.
+    Xf bone = Turned(planning::UnitOr({0.2f, 0.9f, -0.4f}, {}), 77);
+    bone.t = {10, 20, 30};
+    int good = 0, all = 0;
+    for (Arm arm : {Arm::Right, Arm::Left})
+        for (V3 into : {V3{0, 1, 0}, V3{0, -1, 0}, V3{1, 0, 0}, V3{0, 0, 1}, V3{0, 0, -1}, V3{0.3f, 0.8f, 0.2f}, V3{-0.5f, -0.6f, 0.4f}}) {
+            WeaponPlan p;
+            p.well = {1.8f, -0.35f, 0.1f};
+            p.into = planning::UnitOr(into, {});
+            const Place w = WellPlace(GunOf(bone, arm), WellOfPlan(p, arm));
+            ++all;
+            good += w.ok && Near(w.pos, rv::body::Apply(bone, p.well), 1e-3f) && Near(w.z, rv::body::ApplyDir(bone, p.into), 1e-3f);
+        }
+    Check(good == all, "the plan's well in the picture's own numbers: the same place, the same way in");
+    const Well w = WellOfPlan(Made(Rifle()).plan, Arm::Right);
+    Check(Near(w.forward, 1.8f, 0.01f) && Near(w.up, -0.35f, 0.01f) && Near(w.right, 0, 0.01f) && Near(w.tilt, 0, 1) && Near(w.roll, 0, 1), "... the rifle's: 0.35 down, 1.80 ahead, straight up");
+}
+
 }  // namespace
 
 int main() {
@@ -956,6 +975,7 @@ int main() {
     BadReads();
     Held();
     Geometry();
+    TheWell();
     TheBook();
     TheShelf();
     std::printf("%d failure(s)\n", bridgetest::g_failures);

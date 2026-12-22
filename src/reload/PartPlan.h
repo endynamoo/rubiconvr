@@ -17,6 +17,7 @@
 #include "body/BodyPose.h"
 #include "reload/PartTypes.h"
 #include "reload/WeaponBones.h"
+#include "reload/WellMath.h"
 
 namespace rv::reload {
 
@@ -850,6 +851,18 @@ inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int
 }
 
 inline WeaponPlan BuildPlan(const PartTrack& track, uint32_t weapon, Feed feed, int size) { return MakePlan(track, weapon, feed, size).plan; }
+
+// The plan's well in the numbers of WellMath.h (`well id N ...`), for the picture and the hands. Only with a magazine bone. Its
+// place is the bone's, seated: how far that is from the magazine's mouth, no bone can tell.
+inline Well WellOfPlan(const WeaponPlan& p, Arm arm) {
+    const Gun g = GunOf(body::Xf{}, arm);
+    Well w = NumbersOf(g, p.well);
+    const float right = camwrite::Dot(p.into, g.right), up = camwrite::Dot(p.into, g.up), ahead = camwrite::Dot(p.into, g.forward);
+    const float upright = std::sqrt(up * up + ahead * ahead);
+    w.tilt = upright > 0.02f ? std::atan2(-ahead, up) / planning::kRad : 0;  // straight in from a side: no foot to lean
+    w.roll = std::atan2(right, upright) / planning::kRad;
+    return w;
+}
 
 // ---- In plain words ---------------------------------------------------------------------------------------------------
 
