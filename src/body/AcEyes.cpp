@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -712,6 +713,83 @@ DWORD WINAPI FinderThread(void*) {
     }
 }
 
+// ---- Live facing (rubiconvr_facing.txt; tuned live with the owner in the headset, 2026-12-22) ------------
+// Which yaw the view's forward takes and an offset in degrees, re-read four times a second:
+//   source physics|chrcam|camrot|camera   (physics: the physics module's +Z; chrcam: ChrCam's own camera
+//                                          (+0x10), the heading the right stick sets; camrot: its follow
+//                                          camera's m_camRot.y (+0x130 +0x1E4); camera: the game camera's)
+//   offset <deg>                          (added, + turns the view right... as the game's yaw goes)
+//   flip                                  (the source + 180)
+// One `facing live:` line a second with every source's yaw, so the right one can be read off.
+enum class FaceSrc : uint8_t { Physics, ChrCam, CamRot, Camera };
+struct FaceTune {
+    FaceSrc src = FaceSrc::Physics;
+    float offsetDeg = 0;
+    bool flip = false;
+};
+FaceTune g_tune;  // the anchor thread only
+const char* FaceSrcText(FaceSrc s) {
+    switch (s) {
+        case FaceSrc::Physics: return "physics";
+        case FaceSrc::ChrCam: return "chrcam";
+        case FaceSrc::CamRot: return "camrot";
+        case FaceSrc::Camera: return "camera";
+    }
+    return "?";
+}
+
+void PollFaceTune() {
+    static uint64_t lastCheck = 0;
+    static FILETIME lastWrite{};
+    static bool had = false;
+    const uint64_t now = GetTickCount64();
+    if (now - lastCheck < 250) return;
+    lastCheck = now;
+    const std::wstring path = ExeDir() + L"rubiconvr_facing.txt";
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    const bool there = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) != 0;
+    if (!there) {
+        if (had) {
+            g_tune = FaceTune{};
+            Log("facing live: rubiconvr_facing.txt is gone: source physics, offset 0");
+        }
+        had = false;
+        return;
+    }
+    if (had && CompareFileTime(&fa.ftLastWriteTime, &lastWrite) == 0) return;
+    had = true;
+    lastWrite = fa.ftLastWriteTime;
+    FaceTune t;
+    if (FILE* f = _wfopen(path.c_str(), L"r")) {
+        char line[128];
+        while (std::fgets(line, sizeof(line), f)) {
+            char w[32] = {}, v[32] = {};
+            const int n = std::sscanf(line, "%31s %31s", w, v);
+            if (n < 1 || w[0] == '#') continue;
+            if (!std::strcmp(w, "source") && n == 2) {
+                if (!std::strcmp(v, "physics")) t.src = FaceSrc::Physics;
+                else if (!std::strcmp(v, "chrcam")) t.src = FaceSrc::ChrCam;
+                else if (!std::strcmp(v, "camrot")) t.src = FaceSrc::CamRot;
+                else if (!std::strcmp(v, "camera")) t.src = FaceSrc::Camera;
+            } else if (!std::strcmp(w, "offset") && n == 2) {
+                const float d = static_cast<float>(std::atof(v));
+                if (std::isfinite(d) && std::fabs(d) <= 360.0f) t.offsetDeg = d;
+            } else if (!std::strcmp(w, "flip")) {
+                t.flip = true;
+            }
+        }
+        std::fclose(f);
+    }
+    g_tune = t;
+    Log("facing live: source %s, offset %+.1f deg%s", FaceSrcText(t.src), t.offsetDeg, t.flip ? ", flipped" : "");
+}
+
+V3 YawToFwd(float deg) {
+    const float r = deg * 0.017453292f;
+    return V3{std::sin(r), 0, std::cos(r)};
+}
+float FwdYaw(V3 f) { return std::atan2(f.x, f.z) * 57.29578f; }
+
 // ---- The anchor thread -----------------------------------------------------------------------------------
 
 DWORD WINAPI AnchorThread(void*) {
@@ -732,9 +810,54 @@ DWORD WINAPI AnchorThread(void*) {
         acplace::RigRead rig;
         const auto& at = bridge::Table();
         const bool rigOk = acplace::ReadRig(bridge::Mem(), at.Get(bridge::Addr::WorldChrMan),
-                                            at.Get(bridge::Addr::WorldChrManVtable), at.Get(bridge::Addr::PlayerInsVtable), 0,
-                                            &rig) == acplace::RigFail::None &&
+                                            at.Get(bridge::Addr::WorldChrManVtable), at.Get(bridge::Addr::PlayerInsVtable),
+                                            at.Get(bridge::Addr::ChrCamVtable), &rig) == acplace::RigFail::None &&
                            rig.chrIsPlayer && rig.place.hasRot;
+        // The live facing's other sources: ChrCam's own camera (+0x10) and its follow camera's m_camRot.y.
+        PollFaceTune();
+        bool chrCamOk = false, camRotOk = false;
+        float physYaw = 0, chrCamYaw = 0, camRotYaw = 0;
+        if (rigOk) physYaw = FwdYaw(rig.place.fwd);
+        if (rig.chrCam) {
+            camwrite::CamMatrix cm;
+            if (bridge::Mem().ReadBytes(static_cast<uintptr_t>(rig.chrCam + acplace::rig::kChrCamMatrix), cm.f, sizeof(cm.f)) &&
+                camwrite::IsLiveCamera(cm)) {
+                const V3 f = camwrite::FromMatrix(cm).fwd;
+                if (std::fabs(f.x) + std::fabs(f.z) > 1e-3f) {
+                    chrCamOk = true;
+                    chrCamYaw = FwdYaw(f);
+                }
+            }
+            uint64_t follow = 0;
+            float rad = 0;
+            if (bridge::Mem().Read(static_cast<uintptr_t>(rig.chrCam + acplace::rig::kChrCamFollow), &follow) &&
+                bridge::Mem().HasVtable(follow, at.Get(bridge::Addr::FollowCam2Vtable)) &&
+                bridge::Mem().Read(static_cast<uintptr_t>(follow + bridge::layout::kFollowCamYaw), &rad) && std::isfinite(rad) &&
+                std::fabs(rad) < 10.0f) {
+                camRotOk = true;
+                camRotYaw = rad * 57.29578f;
+            }
+        }
+        {
+            static uint64_t lastLine = 0;
+            if (s.tick - lastLine >= 1000) {
+                lastLine = s.tick;
+                Log("facing live: physics %s, chrcam %s, camrot %s | using %s %+.1f%s",
+                    rigOk ? std::to_string(static_cast<int>(physYaw)).c_str() : "-",
+                    chrCamOk ? std::to_string(static_cast<int>(chrCamYaw)).c_str() : "-",
+                    camRotOk ? std::to_string(static_cast<int>(camRotYaw)).c_str() : "-", FaceSrcText(g_tune.src),
+                    g_tune.offsetDeg, g_tune.flip ? " flipped" : "");
+            }
+        }
+        bool tunedOk = false;
+        float tunedYaw = 0;
+        switch (g_tune.src) {
+            case FaceSrc::Physics: tunedOk = rigOk; tunedYaw = physYaw; break;
+            case FaceSrc::ChrCam: tunedOk = chrCamOk; tunedYaw = chrCamYaw; break;
+            case FaceSrc::CamRot: tunedOk = camRotOk; tunedYaw = camRotYaw; break;
+            case FaceSrc::Camera: tunedOk = false; break;
+        }
+        tunedYaw += g_tune.offsetDeg + (g_tune.flip ? 180.0f : 0.0f);
         AcquireSRWLockShared(&g_lock);
         if (!g_layout.ok) {
             s.why = ReadFailText(ReadFail::NoLayout);
@@ -754,11 +877,15 @@ DWORD WINAPI AnchorThread(void*) {
                     s.anchor.fromPose = a.fromPose;
                     s.anchor.boneIndex = i;
                     strncpy_s(s.anchor.boneName, g_layout.skeleton.bones[i].c_str(), _TRUNCATE);
-                    if (rigOk) {
+                    if (tunedOk) {
                         s.anchor.hasBodyFwd = true;
-                        s.anchor.bodyFwd = V3{rig.place.fwd.x, 0, rig.place.fwd.z};
-                        s.anchor.facingFrom = "the physics module's rotation, +Z";
-                        s.anchor.facingOff = acplace::rig::kPhysRot;
+                        s.anchor.bodyFwd = YawToFwd(tunedYaw);
+                        s.anchor.facingFrom = g_tune.src == FaceSrc::Physics  ? "the physics module's rotation, +Z"
+                                              : g_tune.src == FaceSrc::ChrCam ? "ChrCam's own camera"
+                                                                              : "the follow camera's m_camRot.y";
+                        s.anchor.facingOff = g_tune.src == FaceSrc::Physics  ? acplace::rig::kPhysRot
+                                             : g_tune.src == FaceSrc::ChrCam ? acplace::rig::kChrCamMatrix
+                                                                             : bridge::layout::kFollowCamYaw;
                     } else {
                         s.anchor.hasBodyFwd = false;  // never the turn search's pick (run33: a still angle)
                     }
