@@ -54,7 +54,7 @@ One per camera slot per game write the watcher saw, and one per new value of our
 | 48 | `uint8 cam, source, lockState, acState; int8 eye; pad[3]` | slot 0..3; 0 watcher / 1 Present / 2 main / 3 GX; body lock 0 waiting / 1 idle / 2 turning; the AC eyes' state; the eye (-1 not stereo) |
 | 56 | `float game[6]` | the game's camera: position, forward |
 | 80 | `float ours[6]` | what we wrote: position, forward |
-| 104 | `float bone[3], acPos[3]` | the anchor as used (after the shift onto the rig) |
+| 104 | `float bone[3], acPos[3]` | the anchor as used (after the shift onto the rig and the step ahead) |
 | 128 | `float rawBone[3], rawAc[3]` | the bone and PlayerIns +0x5F0 as read |
 | 152 | `float rig[3], rigOff[3]` | ChrFollowCam2 +0x160 as read; the averaged offset to +0x5F0 in use |
 | 176 | `float headPos[3], headQ[4]` | the head from its start (metres; x, y, z, w) |
@@ -62,10 +62,10 @@ One per camera slot per game write the watcher saw, and one per new value of our
 | 208 | `float lockBase, mechYaw, inject, lockHead` | body lock: the view's base, the mech's front (degrees), the auto-turn's stick, the head's yaw |
 | 224 | `float room[3]` | room scale's head centre |
 | 236 | `float shift` | native stereo: the right eye's distance |
-| 240 | `float bodyFwd[3], gameFov` | the AC's forward; the game's vertical FOV |
+| 240 | `float step[3], gameFov` | the step ahead added to the anchor (the AC's velocity x the read's age, 3027ef0); the game's vertical FOV |
 
 Flags: 1 game write, 2 ours written, 4 an anchor, 8 bone from the moving pose, 0x10 kicked, 0x20 the
-kick timed out, 0x40 the anchor was a held one (the newest read failed), 0x80 the rig was read, 0x100 the
+kick was waited for and timed out (never set since 3027ef0 took the wait out), 0x40 the anchor was a held one (the newest read failed), 0x80 the rig was read, 0x100 the
 gate on, 0x200 a head pose, 0x400 room scale, 0x800 stereo, 0x1000 native stereo, 0x2000 the view turned
 from the body lock's base, 0x4000 the eyes faced the body's yaw.
 
@@ -80,7 +80,7 @@ game_x,game_y,game_z,game_fx,game_fy,game_fz,ours_x,ours_y,ours_z,ours_fx,ours_f
 bone_x,bone_y,bone_z,ac_x,ac_y,ac_z,raw_bone_x,raw_bone_y,raw_bone_z,raw_ac_x,raw_ac_y,raw_ac_z,
 rig_x,rig_y,rig_z,rig_off_x,rig_off_y,rig_off_z,anchor_seq,anchor_kick,anchor_age_us,
 head_x,head_y,head_z,head_qx,head_qy,head_qz,head_qw,head_yaw_deg,head_frame,base_yaw_deg,
-body_fx,body_fy,body_fz,lock_state,lock_base_deg,mech_yaw_deg,lock_inject,lock_head_deg,
+step_x,step_y,step_z,lock_state,lock_base_deg,mech_yaw_deg,lock_inject,lock_head_deg,
 room_x,room_y,room_z,eye,eye_shift,game_fov
 ```
 
@@ -101,8 +101,8 @@ with alternate-eye stereo the left eye's frames only):
 
 The log has one line per series (frames, step min/avg/max, kink max/rms, reversals and per second, the
 box it stayed within) and a summary naming the input with the most reversals. The series: camera (ours),
-game camera, anchor bone, acPos, bone as read, PlayerIns+0x5F0, rig follow+0x160, rig offset, head, room
-offset; the differences camera - acPos, camera - bone, camera - rig, camera - game camera, bone - acPos,
+game camera, anchor bone, acPos, bone as read, PlayerIns+0x5F0, rig follow+0x160, rig offset, step ahead,
+acPos before the step, head, room offset; the differences camera - acPos, camera - bone, camera - rig, camera - game camera, bone - acPos,
 +0x5F0 - rig, game camera - acPos; the yaws of the camera, the game camera, the head, the view's base,
 the mech and the body lock's base.
 
@@ -122,7 +122,7 @@ the mech and the body lock's base.
   reversals, its alternation, its size at that wave, and its correlation with the camera's (kinks at
   -1/0/+1 frames; the leftovers).
 - **A verdict**: PING-PONG (every frame or now and then, and which inputs it comes in with, read along
-  the chain +0x5F0 → acPos → bone → camera), BOB, DISCONNECT, a shaking yaw, the head's own movement
+  the chain +0x5F0 → shift onto the rig → step ahead → acPos → bone → camera), BOB, DISCONNECT, a shaking yaw, the head's own movement
   (expected), uneven pacing only, or SMOOTH.
 
 Limits: the trace sees the camera's values, not the picture. It does not record where the AC's mesh was

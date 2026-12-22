@@ -27,7 +27,7 @@ def path(t):
 
 
 def trace(frames=720, lag_alternation=False, bob=0.0, camera_alternation=0.0, drift=0.0, jitter=0.0, rig=True,
-          yaw_alternation=0.0, head_wave=0.0):
+          yaw_alternation=0.0, head_wave=0.0, step_alternation=0.0):
     """Rows as the mod writes them. cam1 is ours (the game's value, then ours on the bone + the head);
     cam0 is a camera the game writes and we leave alone."""
     rows = []
@@ -39,6 +39,13 @@ def trace(frames=720, lag_alternation=False, bob=0.0, camera_alternation=0.0, dr
         raw_ac = path(tw + (1.0 / FPS if lag_alternation and i % 2 else 0.0))
         rig_pos = place
         ac = raw_ac
+        step = (0.0, 0.0, 0.0)
+        if step_alternation:
+            # The read is a frame old and stepped ahead by the velocity, a little too far or too short in turn.
+            raw_ac = path(tw - 1.0 / FPS)
+            k = 1.0 + (step_alternation if i % 2 else -step_alternation)
+            step = tuple((place[n] - raw_ac[n]) * k for n in range(3))
+            ac = tuple(raw_ac[n] + step[n] for n in range(3))
         bone_up = 8.0 + bob * math.sin(2 * math.pi * 2.0 * t)
         raw_bone = (raw_ac[0], raw_ac[1] + bone_up, raw_ac[2])
         bone = (ac[0], ac[1] + bone_up, ac[2])
@@ -56,6 +63,7 @@ def trace(frames=720, lag_alternation=False, bob=0.0, camera_alternation=0.0, dr
                    bone_x=bone[0], bone_y=bone[1], bone_z=bone[2], ac_x=ac[0], ac_y=ac[1], ac_z=ac[2],
                    raw_bone_x=raw_bone[0], raw_bone_y=raw_bone[1], raw_bone_z=raw_bone[2],
                    raw_ac_x=raw_ac[0], raw_ac_y=raw_ac[1], raw_ac_z=raw_ac[2],
+                   step_x=step[0], step_y=step[1], step_z=step[2],
                    anchor_seq=i + 1, anchor_kick=i + 1, anchor_age_us=40,
                    head_x=head[0], head_y=head[1], head_z=head[2], head_qw=1.0, head_frame=i, eye=0,
                    eye_shift=0.064, game_fov=0.7854)
@@ -206,6 +214,20 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(r["carriers"], [])
         self.assertAlmostEqual(r["alternation"], 0.004, delta=0.0003)
         self.assertIn("No recorded input", r["verdict"])
+
+    def test_step_ahead_that_alternates(self):
+        r = report.analyze(trace(step_alternation=0.05))  # 5 % of a frame's travel: about 2 cm at 30 m/s
+        self.assertIn("pingpong", r["findings"])
+        self.assertAlmostEqual(r["alternation"], 0.05 * 30.0 / FPS, delta=0.004)
+        self.assertIn("step ahead", r["carriers"])
+        self.assertIn("acPos - rig", r["carriers"])
+        self.assertNotIn("+0x5F0 - rig", r["carriers"])
+        self.assertEqual(r["stats"]["acPos before the step"]["reversals"], 0)
+        self.assertIn("The step ahead", r["verdict"])
+
+    def test_step_ahead_that_is_right(self):
+        r = report.analyze(trace(step_alternation=1e-9))
+        self.assertEqual(r["findings"], ["smooth"])
 
     def test_drift(self):
         r = report.analyze(trace(drift=0.03))  # 3 cm a second upwards: 30 cm over the window

@@ -10,6 +10,7 @@
 // - the camera watcher only reads g_snap (Latest): no game memory and no lock on its path.
 // The probe's file is written only by the finder.
 #include "body/AcEyes.h"
+#include "body/AcLayout.h"
 
 #include <windows.h>
 #include <share.h>
@@ -69,6 +70,7 @@ struct Snap {
 };
 stereo::SeqBox<Snap> g_snap;
 std::atomic<uint32_t> g_kickSeq{0};
+V3 g_lastVel;  // the anchor thread only
 
 std::wstring ExeDir() {
     wchar_t path[MAX_PATH]{};
@@ -232,9 +234,12 @@ struct Finder {
     uint64_t lastPoseTry = 0;
 };
 
+std::atomic<uint32_t> g_layoutGen{0};  // --- VRIK (body/AcLayout.h): counts every published layout ---
+
 void Publish(const Layout& L) {
     AcquireSRWLockExclusive(&g_lock);
     g_layout = L;
+    g_layoutGen.fetch_add(1, std::memory_order_release);
     ReleaseSRWLockExclusive(&g_lock);
     g_failStreak.store(0, std::memory_order_relaxed);
     g_rediscover.store(false, std::memory_order_relaxed);
@@ -1093,6 +1098,40 @@ DWORD WINAPI AnchorThread(void*) {
         const bool hadLayout = g_layout.ok;
         ReleaseSRWLockShared(&g_lock);
         s.kick = kickSeen;
+        // The AC's velocity from two reads, for the camera write's one-frame step ahead (run45-48's analysis:
+        // the anchor is a frame old when the next camera is written; the camera trailed the AC by v x frame).
+        {
+            static bool have = false;
+            static V3 lastPos;
+            static int64_t lastQ = 0;
+            LARGE_INTEGER q, f;
+            QueryPerformanceCounter(&q);
+            QueryPerformanceFrequency(&f);
+            if (s.valid) {
+                const double dt = have ? static_cast<double>(q.QuadPart - lastQ) / static_cast<double>(f.QuadPart) : 0.0;
+                const V3 d = s.anchor.acPos - lastPos;
+                const float dist = camwrite::Len(d);
+                if (have && dt > 0.002 && dt < 0.1 && dist < 20.0f) {
+                    if (dist > 1e-5f) {  // a read between two camera updates sees the same latched place: keep the last
+                        s.anchor.vel = d * static_cast<float>(1.0 / dt);
+                        lastPos = s.anchor.acPos;
+                        lastQ = q.QuadPart;
+                        g_lastVel = s.anchor.vel;
+                    } else {
+                        s.anchor.vel = dt < 0.05 ? g_lastVel : V3{};
+                        if (dt >= 0.05) g_lastVel = V3{};
+                    }
+                } else {
+                    lastPos = s.anchor.acPos;
+                    lastQ = q.QuadPart;
+                    g_lastVel = V3{};
+                    have = true;
+                }
+                s.anchor.qpc = q.QuadPart;
+            } else {
+                have = false;
+            }
+        }
         {  // --- Cam trace: when and what this read was (camtrace/CamTrace.h) ---
             static uint32_t reads = 0;
             LARGE_INTEGER q;
@@ -1195,6 +1234,18 @@ bool Latest(Anchor* out, const char* bone, const char** why) {
     *out = s.anchor;
     return true;
 }
+
+// --- VRIK (body/AcLayout.h) ---
+uint32_t LayoutGeneration() { return g_layoutGen.load(std::memory_order_acquire); }
+
+uint32_t CopyLayout(body::Layout* out) {
+    AcquireSRWLockShared(&g_lock);
+    *out = g_layout;
+    const uint32_t gen = g_layoutGen.load(std::memory_order_acquire);
+    ReleaseSRWLockShared(&g_lock);
+    return gen;
+}
+// --- end VRIK ---
 
 bool Peek(Anchor* out, const char** why) {
     static const char* kUnused = nullptr;

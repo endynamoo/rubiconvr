@@ -98,7 +98,7 @@ enum Flag : uint32_t {
     kHaveAnchor = 1u << 2,   // an anchor was held (bone, acPos, the raw sources)
     kFromPose = 1u << 3,     // the bone from the moving pose (else the rest pose)
     kKicked = 1u << 4,       // this pass asked the anchor thread for the frame's read (KickAndWait)
-    kKickTimeout = 1u << 5,  // ... and it did not come in time: the anchor is an older read
+    kKickTimeout = 1u << 5,  // ... waited for it and it did not come in time (no wait since 3027ef0: never set)
     kAnchorHeld = 1u << 6,   // the newest anchor read failed: the last good one was held
     kRigOk = 1u << 7,        // follow +0x160 was read with the anchor (`rig`, `rigOff`)
     kGateOn = 1u << 8,       // the in-play gate is on (the head camera may take the camera)
@@ -129,8 +129,8 @@ struct Record {
     uint8_t pad[3] = {};      //  53
     float game[6] = {};       //  56 the game's camera: position, forward
     float ours[6] = {};       //  80 what we wrote: position, forward
-    float bone[3] = {};       // 104 the anchor bone as used (after the rig's shift)
-    float acPos[3] = {};      // 116 the AC's place as used (after the rig's shift)
+    float bone[3] = {};       // 104 the anchor bone as used (after the rig's shift and the step ahead)
+    float acPos[3] = {};      // 116 the AC's place as used (after the rig's shift and the step ahead)
     float rawBone[3] = {};    // 128 the bone as read (before the shift)
     float rawAc[3] = {};      // 140 PlayerIns +0x5F0 as read
     float rig[3] = {};        // 152 ChrFollowCam2 +0x160 as read
@@ -144,7 +144,7 @@ struct Record {
     float lockHead = 0;       // 220 the head's yaw as the lock saw it, degrees
     float room[3] = {};       // 224 room scale's head centre
     float shift = 0;          // 236 native stereo: the right eye's distance
-    float bodyFwd[3] = {};    // 240 the AC's forward
+    float step[3] = {};       // 240 the step ahead added to the anchor (its velocity x the read's age)
     float gameFov = 0;        // 252 the game's vertical FOV, radians
 };
 static_assert(sizeof(Record) == 256, "the trace's record is 256 bytes");
@@ -236,7 +236,7 @@ inline constexpr const char* kCsvHeader =
     "bone_x,bone_y,bone_z,ac_x,ac_y,ac_z,raw_bone_x,raw_bone_y,raw_bone_z,raw_ac_x,raw_ac_y,raw_ac_z,"
     "rig_x,rig_y,rig_z,rig_off_x,rig_off_y,rig_off_z,anchor_seq,anchor_kick,anchor_age_us,"
     "head_x,head_y,head_z,head_qx,head_qy,head_qz,head_qw,head_yaw_deg,head_frame,base_yaw_deg,"
-    "body_fx,body_fy,body_fz,lock_state,lock_base_deg,mech_yaw_deg,lock_inject,lock_head_deg,"
+    "step_x,step_y,step_z,lock_state,lock_base_deg,mech_yaw_deg,lock_inject,lock_head_deg,"
     "room_x,room_y,room_z,eye,eye_shift,game_fov";
 
 inline constexpr double kRadToDeg = 57.29577951308232;
@@ -261,7 +261,7 @@ inline int CsvRow(char* out, size_t size, const Record& r, int64_t startQpc, dou
         "%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,"
         "%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%u,%u,%lld,"
         "%.5f,%.5f,%.5f,%.6f,%.6f,%.6f,%.6f,%.4f,%u,%.4f,"
-        "%.6f,%.6f,%.6f,%u,%.4f,%.4f,%.4f,%.4f,"
+        "%.5f,%.5f,%.5f,%u,%.4f,%.4f,%.4f,%.4f,"
         "%.5f,%.5f,%.5f,%d,%.5f,%.5f",
         r.seq, t, static_cast<unsigned long long>(r.present), static_cast<unsigned>(r.cam),
         static_cast<unsigned>(r.source), r.flags, bit(kGameWrite), bit(kWrote), bit(kHaveAnchor), bit(kFromPose),
@@ -274,7 +274,7 @@ inline int CsvRow(char* out, size_t size, const Record& r, int64_t startQpc, dou
         r.rig[0], r.rig[1], r.rig[2], r.rigOff[0], r.rigOff[1], r.rigOff[2], r.anchorSeq, r.anchorKick, age,
         r.headPos[0], r.headPos[1], r.headPos[2], r.headQ[0], r.headQ[1], r.headQ[2], r.headQ[3], QuatYawDeg(r.headQ),
         r.headFrame, static_cast<double>(r.baseYaw) * kRadToDeg,
-        r.bodyFwd[0], r.bodyFwd[1], r.bodyFwd[2], static_cast<unsigned>(r.lockState), r.lockBase, r.mechYaw, r.inject,
+        r.step[0], r.step[1], r.step[2], static_cast<unsigned>(r.lockState), r.lockBase, r.mechYaw, r.inject,
         r.lockHead,
         r.room[0], r.room[1], r.room[2], static_cast<int>(r.eye), r.shift, r.gameFov);
 }
@@ -443,7 +443,7 @@ inline Summary Summarize(const std::vector<Record>& records, double qpcPerSec, d
     if (f.empty()) return out;
     out.seconds = qpcPerSec > 0 ? static_cast<double>(f.back()->qpc - f.front()->qpc) / qpcPerSec : 0;
 
-    std::vector<P3> ours, game, bone, ac, rawBone, rawAc, rig, rigOff, head, room;
+    std::vector<P3> ours, game, bone, ac, rawBone, rawAc, rig, rigOff, head, room, step, acUnstepped;
     std::vector<P3> oursAc, oursBone, oursGame, oursRig, boneAc, rawAcRig, gameAc;
     std::vector<double> headYaw, baseYaw, mechYaw, lockBase, oursYaw, gameYaw;
     double ageSum = 0;
@@ -473,6 +473,8 @@ inline Summary Summarize(const std::vector<Record>& records, double qpcPerSec, d
             ac.push_back(F3(r->acPos));
             rawBone.push_back(F3(r->rawBone));
             rawAc.push_back(F3(r->rawAc));
+            step.push_back(F3(r->step));
+            acUnstepped.push_back(F3(r->acPos) - F3(r->step));
             boneAc.push_back(F3(r->bone) - F3(r->acPos));
             gameAc.push_back(F3(r->game) - F3(r->acPos));
             if (r->flags & kRigOk) {
@@ -522,6 +524,8 @@ inline Summary Summarize(const std::vector<Record>& records, double qpcPerSec, d
     add("PlayerIns+0x5F0", rawAc, true);
     add("rig follow+0x160", rig, true);
     add("rig offset", rigOff, true);
+    add("step ahead", step, true);
+    add("acPos before the step", acUnstepped, true);
     add("head", head, true);
     add("room offset", room, true);
     add("camera - acPos", oursAc, false);

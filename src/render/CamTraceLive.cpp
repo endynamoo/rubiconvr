@@ -125,7 +125,7 @@ DWORD WINAPI Thread(void*) {
             g_ring.Close();
             Dump(qpcPerSec, thresholdM);
             g_ring.Release();
-            VirtualFree(buffer, 0, MEM_RELEASE);
+            if (buffer) VirtualFree(buffer, 0, MEM_RELEASE);
             buffer = nullptr;
             // The file as it is now is the one that was recorded: only a later save arms again.
             WIN32_FILE_ATTRIBUTE_DATA now{};
@@ -166,7 +166,7 @@ DWORD WINAPI Thread(void*) {
         const int64_t start = Qpc();
         const int64_t end = start + static_cast<int64_t>(static_cast<double>(p.config.seconds) * qpcPerSec);
         if (!g_ring.Arm(buffer, kCapacity, start, end)) {
-            VirtualFree(buffer, 0, MEM_RELEASE);
+            if (buffer) VirtualFree(buffer, 0, MEM_RELEASE);
             buffer = nullptr;
             continue;
         }

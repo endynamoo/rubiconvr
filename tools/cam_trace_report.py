@@ -24,7 +24,7 @@ COLUMNS = (
     "bone_x,bone_y,bone_z,ac_x,ac_y,ac_z,raw_bone_x,raw_bone_y,raw_bone_z,raw_ac_x,raw_ac_y,raw_ac_z,"
     "rig_x,rig_y,rig_z,rig_off_x,rig_off_y,rig_off_z,anchor_seq,anchor_kick,anchor_age_us,"
     "head_x,head_y,head_z,head_qx,head_qy,head_qz,head_qw,head_yaw_deg,head_frame,base_yaw_deg,"
-    "body_fx,body_fy,body_fz,lock_state,lock_base_deg,mech_yaw_deg,lock_inject,lock_head_deg,"
+    "step_x,step_y,step_z,lock_state,lock_base_deg,mech_yaw_deg,lock_inject,lock_head_deg,"
     "room_x,room_y,room_z,eye,eye_shift,game_fov"
 ).split(",")
 
@@ -332,6 +332,8 @@ def analyze(rows, cam=None, reversal_mm=1.0, smooth_seconds=1.5):
         S["acPos"] = [v3(r, "ac") for r in f]
         S["bone as read"] = [v3(r, "raw_bone") for r in f]
         S["PlayerIns+0x5F0"] = [v3(r, "raw_ac") for r in f]
+        S["step ahead"] = [v3(r, "step") for r in f]
+        S["acPos before the step"] = [sub(a, b) for a, b in zip(S["acPos"], S["step ahead"])]
         S["bone - +0x5F0 as read"] = [sub(a, b) for a, b in zip(S["bone as read"], S["PlayerIns+0x5F0"])]
         S["bone - acPos"] = [sub(a, b) for a, b in zip(S["anchor bone"], S["acPos"])]
         S["camera - acPos"] = [sub(a, b) for a, b in zip(S["camera (ours)"], S["acPos"])]
@@ -462,8 +464,8 @@ def analyze(rows, cam=None, reversal_mm=1.0, smooth_seconds=1.5):
     say("  %s: the largest wave is %.1f Hz, +-%.1f mm" % (cam_name, peak[0], peak[1] * 1000))
     say("  %-24s %8s %8s %10s %12s %10s %5s %9s" %
         ("input", "rev", "rev/s", "alt. mm", "at %.1f Hz" % peak[0], "kink corr", "lag", "fit corr"))
-    inputs = ["+0x5F0 - " + ref, "acPos - " + ref, "anchor bone - " + ref, "bone - +0x5F0 as read", "rig offset", "head",
-              "room offset"] + (["game camera - rig"] if rig else [])
+    inputs = ["+0x5F0 - " + ref, "acPos - " + ref, "anchor bone - " + ref, "bone - +0x5F0 as read", "rig offset",
+              "step ahead", "head", "room offset"] + (["game camera - rig"] if rig else [])
     cam_kinks = kinks(S[cam_name])
     table = {}
     for name in inputs:
@@ -579,11 +581,14 @@ def analyze(rows, cam=None, reversal_mm=1.0, smooth_seconds=1.5):
 
 
 def _chain(carriers, ref):
-    """Which end of the chain +0x5F0 -> acPos -> bone -> camera the reversal enters at."""
+    """Which end of the chain +0x5F0 -> (rig shift, step ahead) -> acPos -> bone -> camera the reversal enters at."""
     c = set(carriers)
     raw, ac, bone = "+0x5F0 - " + ref, "acPos - " + ref, "anchor bone - " + ref
     if "head" in c or "room offset" in c:
         return "The head's own pose (or room scale's offset) alternates: the pose's timing, not the AC's place."
+    if "step ahead" in c:
+        return ("The step ahead (the AC's velocity x the anchor read's age) is what reverses: the velocity or the "
+                "age differs on alternate frames%s." % ("" if raw in c else "; +0x5F0 as read does not reverse"))
     if "game camera - rig" in c and raw in c:
         return ("The game's camera and +0x5F0 both reverse against the rig's place: the rig's +0x160 is the odd one "
                 "out (read a frame off), not the AC.")

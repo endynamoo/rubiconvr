@@ -23,6 +23,7 @@ enum class Feature : uint8_t {
     CutsceneRead,  // whether a real-time scene runs (the theater screen)
     LookRead,      // the player's camera rig, ChrCam and its follow camera (the face-look probe)
     LookWrite,     // writing the follow camera's orientation (face-look, FACE-LOOK.md)
+    BodyWrite,     // writing the AC's pose arrays (the VRIK body, VRIK-V1-BUILD.md)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -49,6 +50,8 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::ChrCamVtable, Addr::FollowCam2Vtable}, 4},
     {Feature::LookWrite, "player camera write", true,
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::ChrCamVtable, Addr::FollowCam2Vtable}, 4},
+    {Feature::BodyWrite, "body write", true,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::HkaSkeletonVtable}, 4},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

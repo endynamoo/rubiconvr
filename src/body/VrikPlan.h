@@ -1,0 +1,527 @@
+#pragma once
+
+// M3, the VRIK body (docs/VRIK-V1-BUILD.md): the switch file's words, the list of bone writes a new pose
+// makes, and the book-keeping that answers the open question: does a value we wrote into the game's pose
+// hold, and when does the game write it? Pure (no Windows or game code): vrik_plan_selftest.
+//
+// rubiconvr_vrik.txt, next to the game's exe, re-read live. No file, or none of the three words: nothing.
+//   probe                    log the arm chains and the pose's two arrays once a second (read-only)
+//   test raise               write one fixed, plain-to-see pose each frame: `bone` turned `deg` about `axis`
+//   arms on                  the real thing: both arms follow the controllers by two-bone IK
+//   at camera|present|render|pose   where in the frame the write lands (HookText)
+//   space local|model|both   which of the pose's arrays is written
+//   bone R_UpperArm, axis x|y|z, deg 60, subtree on|off      (test raise)
+//   left on|off, right on|off, weight 0..1, smooth <seconds>
+//   scale auto|<n>, human_arm <metres>, origin head|shoulder
+//   yaw view|mech, yaw_offset <deg>, flip_x on|off
+//   wrist on|off, elbow <out> <down> <back>, hinge auto|x|y|z|-x|-y|-z
+//   limit <elbow min deg> <elbow max deg> <shoulder cone deg>
+//   fingers on|off, finger_deg <deg>, finger_flip on|off
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "body/VrikMath.h"
+
+namespace rv::vrik {
+
+inline constexpr const wchar_t* kFile = L"rubiconvr_vrik.txt";
+
+// Where a visit (a look at the pose, and the write when this is the chosen one) happens.
+enum class Hook : uint8_t {
+    Camera,   // our thread, woken when the camera watcher sees the game write its camera (after CameraStep)
+    Present,  // inside the game's Present, on the thread that calls it (dxgi.dll's hook)
+    Render,   // GXRenderThread's first ExecuteCommandLists of the frame (D3D12Core.dll's hook)
+    Pose,     // our own thread, polling: the moment the pose's bytes stop being ours (the game wrote it)
+    Count
+};
+inline constexpr int kHooks = static_cast<int>(Hook::Count);
+inline const char* HookText(Hook h) {
+    switch (h) {
+        case Hook::Camera: return "camera";
+        case Hook::Present: return "present";
+        case Hook::Render: return "render";
+        case Hook::Pose: return "pose";
+        case Hook::Count: break;
+    }
+    return "?";
+}
+
+enum class Space : uint8_t { Local, Model, Both };
+inline const char* SpaceWord(Space s) { return s == Space::Local ? "local" : s == Space::Model ? "model" : "both"; }
+
+struct Config {
+    bool probe = false, test = false, arms = false;
+    Hook at = Hook::Camera;
+    Space space = Space::Both;
+    // test raise
+    std::string bone = "R_UpperArm";
+    int axis = 2;  // 0 x, 1 y, 2 z (model space)
+    float deg = 60.0f;
+    bool subtree = true;
+    // arms
+    bool left = true, right = true;
+    float weight = 1.0f;
+    float smooth = 0.0f;
+    bool autoScale = true;
+    float scale = 6.0f;
+    float humanArm = 0.60f;  // the player's shoulder to grip, metres
+    bool fromShoulder = false;
+    bool yawFromView = true;  // the view's base yaw less the model's; else the model's front is the view's base
+    float yawOffsetDeg = 0;
+    bool flipX = false;
+    bool wrist = true;
+    float elbowOut = 0.5f, elbowDown = 0.8f, elbowBack = 0.35f;
+    int hinge = 0;  // 0 auto (the plane the arm is bent in), +-1 x, +-2 y, +-3 z of the upper arm's own frame
+    ArmLimits limits;
+    bool fingers = false;
+    float fingerDeg = 60.0f;
+    bool fingerFlip = false;
+
+    bool Writes() const { return test || arms; }
+    bool Any() const { return probe || test || arms; }
+};
+
+struct ConfigParse {
+    Config config;
+    std::string notes;   // what is in force
+    std::string errors;  // lines that were not understood ("" when none)
+};
+
+namespace detail {
+inline std::vector<std::string> Words(std::string_view line) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '=' || line[i] == ','))
+            ++i;
+        size_t j = i;
+        while (j < line.size() && !(line[j] == ' ' || line[j] == '\t' || line[j] == '\r' || line[j] == '=' || line[j] == ','))
+            ++j;
+        if (j > i) out.emplace_back(line.substr(i, j - i));
+        i = j;
+    }
+    return out;
+}
+inline bool Number(const std::string& s, float* out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    const float v = std::strtof(s.c_str(), &end);
+    if (end == s.c_str() || *end != '\0' || !std::isfinite(v)) return false;
+    *out = v;
+    return true;
+}
+}  // namespace detail
+
+inline ConfigParse ParseConfig(std::string_view text) {
+    ConfigParse r;
+    Config& c = r.config;
+    int lineNo = 0;
+    size_t start = 0;
+    auto error = [&](const std::string& what) {
+        r.errors += (r.errors.empty() ? "" : "; ") + ("line " + std::to_string(lineNo) + ": " + what);
+    };
+    while (start <= text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) end = text.size();
+        std::string_view line = text.substr(start, end - start);
+        start = end + 1;
+        ++lineNo;
+        const size_t hash = line.find('#');
+        if (hash != std::string_view::npos) line = line.substr(0, hash);
+        const std::vector<std::string> w = detail::Words(line);
+        if (w.empty()) continue;
+        const std::string& key = w[0];
+        const std::string arg = w.size() >= 2 ? w[1] : "";
+        float v = 0;
+        const bool num = w.size() == 2 && detail::Number(arg, &v);
+        auto ranged = [&](float* out, float lo, float hi) {
+            if (!num || v < lo || v > hi) {
+                char s[96];
+                std::snprintf(s, sizeof(s), "%s takes a number from %g to %g", key.c_str(), lo, hi);
+                error(s);
+                return;
+            }
+            *out = v;
+        };
+        auto onOff = [&](bool* out) {
+            if (w.size() == 1 || arg == "on") *out = true;
+            else if (arg == "off") *out = false;
+            else error(key + " takes on or off");
+        };
+        if (key == "probe") onOff(&c.probe);
+        else if (key == "test" && (arg == "raise" || arg == "off") && w.size() == 2) c.test = arg == "raise";
+        else if (key == "test") error("test takes raise or off");
+        else if (key == "arms") onOff(&c.arms);
+        else if (key == "at" && w.size() == 2) {
+            bool found = false;
+            for (int h = 0; h < kHooks; ++h) {
+                if (arg == HookText(static_cast<Hook>(h))) {
+                    c.at = static_cast<Hook>(h);
+                    found = true;
+                }
+            }
+            if (!found) error("at takes camera, present, render or pose");
+        } else if (key == "space" && (arg == "local" || arg == "model" || arg == "both") && w.size() == 2)
+            c.space = arg == "local" ? Space::Local : arg == "model" ? Space::Model : Space::Both;
+        else if (key == "space") error("space takes local, model or both");
+        else if (key == "bone" && w.size() == 2 && arg.size() < 32) c.bone = arg;
+        else if (key == "bone") error("bone takes one bone's name");
+        else if (key == "axis" && w.size() == 2 && arg.size() == 1 && arg[0] >= 'x' && arg[0] <= 'z') c.axis = arg[0] - 'x';
+        else if (key == "axis") error("axis takes x, y or z");
+        else if (key == "deg") ranged(&c.deg, -180.0f, 180.0f);
+        else if (key == "subtree") onOff(&c.subtree);
+        else if (key == "left") onOff(&c.left);
+        else if (key == "right") onOff(&c.right);
+        else if (key == "weight") ranged(&c.weight, 0.0f, 1.0f);
+        else if (key == "smooth") ranged(&c.smooth, 0.0f, 1.0f);
+        else if (key == "scale" && w.size() == 2 && arg == "auto") c.autoScale = true;
+        else if (key == "scale") {
+            const float before = c.scale;
+            ranged(&c.scale, 0.1f, 100.0f);
+            if (num && c.scale == v) c.autoScale = false;
+            else c.scale = before;
+        } else if (key == "human_arm") ranged(&c.humanArm, 0.2f, 1.5f);
+        else if (key == "origin" && w.size() == 2 && (arg == "head" || arg == "shoulder")) c.fromShoulder = arg == "shoulder";
+        else if (key == "origin") error("origin takes head or shoulder");
+        else if (key == "yaw" && w.size() == 2 && (arg == "view" || arg == "mech")) c.yawFromView = arg == "view";
+        else if (key == "yaw") error("yaw takes view or mech");
+        else if (key == "yaw_offset") ranged(&c.yawOffsetDeg, -360.0f, 360.0f);
+        else if (key == "flip_x") onOff(&c.flipX);
+        else if (key == "wrist") onOff(&c.wrist);
+        else if (key == "elbow") {
+            float e[3];
+            if (w.size() == 4 && detail::Number(w[1], &e[0]) && detail::Number(w[2], &e[1]) && detail::Number(w[3], &e[2]) &&
+                std::fabs(e[0]) <= 10 && std::fabs(e[1]) <= 10 && std::fabs(e[2]) <= 10 &&
+                std::fabs(e[0]) + std::fabs(e[1]) + std::fabs(e[2]) > 1e-3f) {
+                c.elbowOut = e[0];
+                c.elbowDown = e[1];
+                c.elbowBack = e[2];
+            } else {
+                error("elbow takes three numbers (out, down, back), not all zero");
+            }
+        } else if (key == "hinge" && w.size() == 2) {
+            const bool neg = arg.size() == 2 && arg[0] == '-';
+            const char a = arg.empty() ? '?' : arg.back();
+            if (arg == "auto") c.hinge = 0;
+            else if ((arg.size() == 1 || neg) && a >= 'x' && a <= 'z') c.hinge = (a - 'x' + 1) * (neg ? -1 : 1);
+            else error("hinge takes auto, x, y, z, -x, -y or -z");
+        } else if (key == "hinge") error("hinge takes auto, x, y, z, -x, -y or -z");
+        else if (key == "limit") {
+            float l[3];
+            if (w.size() == 4 && detail::Number(w[1], &l[0]) && detail::Number(w[2], &l[1]) && detail::Number(w[3], &l[2]) &&
+                l[0] >= 1 && l[0] < l[1] && l[1] <= 179 && l[2] >= 10 && l[2] <= 180) {
+                c.limits.elbowMinDeg = l[0];
+                c.limits.elbowMaxDeg = l[1];
+                c.limits.shoulderDeg = l[2];
+            } else {
+                error("limit takes the elbow's least and most angle (1..179, least first) and the shoulder cone (10..180)");
+            }
+        } else if (key == "fingers") onOff(&c.fingers);
+        else if (key == "finger_deg") ranged(&c.fingerDeg, 0.0f, 120.0f);
+        else if (key == "finger_flip") onOff(&c.fingerFlip);
+        else error("'" + key + "' is not a setting");
+    }
+    if (c.test && c.arms) {
+        c.test = false;
+        r.errors += (r.errors.empty() ? "" : "; ") + std::string("test raise and arms on together: arms on is used");
+    }
+    char s[512];
+    if (!c.Any()) {
+        r.notes = "off (none of: probe, test raise, arms on)";
+    } else if (c.test) {
+        std::snprintf(s, sizeof(s), "%stest raise: %s turned %g deg about the model's %c%s, written at %s into %s",
+                      c.probe ? "probe + " : "", c.bone.c_str(), c.deg, 'x' + c.axis, c.subtree ? " with every bone below it" : " alone",
+                      HookText(c.at), SpaceWord(c.space));
+        r.notes = s;
+    } else if (c.arms) {
+        char scale[32];
+        std::snprintf(scale, sizeof(scale), "%g", c.scale);
+        std::snprintf(s, sizeof(s),
+                      "%sarms on (%s%s%s), written at %s into %s; scale %s (human arm %g m), origin %s, yaw %s %+g deg%s, wrist "
+                      "%s, elbow out %g down %g back %g, hinge %d, limits elbow %g..%g shoulder %g deg, weight %g, smooth %g s, "
+                      "fingers %s",
+                      c.probe ? "probe + " : "", c.left ? "left" : "", c.left && c.right ? " and " : "", c.right ? "right" : "",
+                      HookText(c.at), SpaceWord(c.space), c.autoScale ? "auto" : scale, c.humanArm,
+                      c.fromShoulder ? "shoulder" : "head", c.yawFromView ? "view" : "mech", c.yawOffsetDeg, c.flipX ? ", x flipped" : "",
+                      c.wrist ? "on" : "off", c.elbowOut, c.elbowDown, c.elbowBack, c.hinge, c.limits.elbowMinDeg,
+                      c.limits.elbowMaxDeg, c.limits.shoulderDeg, c.weight, c.smooth, c.fingers ? "on" : "off");
+        r.notes = s;
+    } else {
+        r.notes = "probe only (read-only)";
+    }
+    return r;
+}
+
+// The hinge setting as a unit axis of the upper arm's own frame; false for auto.
+inline bool HingeAxis(int hinge, V3* out) {
+    if (hinge == 0 || hinge < -3 || hinge > 3) return false;
+    const float s = hinge < 0 ? -1.0f : 1.0f;
+    const int a = (hinge < 0 ? -hinge : hinge) - 1;
+    *out = {a == 0 ? s : 0.0f, a == 1 ? s : 0.0f, a == 2 ? s : 0.0f};
+    return true;
+}
+
+// ---- The writes a new pose makes --------------------------------------------------------------------------
+
+inline constexpr size_t kQs = body::kQsSize;  // 0x30
+
+enum class Array : uint8_t { Local, Model };
+inline constexpr int kArrays = 2;
+inline const char* ArrayText(Array a) { return a == Array::Local ? "local" : "model"; }
+
+struct BoneWrite {
+    Array array = Array::Model;
+    int bone = -1;
+    Qs value;
+};
+
+struct Plan {
+    bool ok = false;
+    const char* why = "";  // when not ok (a constant)
+    std::vector<BoneWrite> writes;
+    int localBones = 0, modelBones = 0;
+};
+
+// The bone writes that turn the game's pose (`baseModel`, and `baseLocal` when the local array is there)
+// into `newModel`: for the model array, every bone that moved; for the local array, every moved bone whose
+// place in its parent changed (a rigid piece's inner bones keep theirs). Refused, with nothing to write,
+// when a moved bone or its parent is not at scale 1, or a value is not finite and sane.
+inline Plan PlanWrites(const std::vector<Qs>& baseModel, const std::vector<Qs>* baseLocal, const std::vector<Qs>& newModel,
+                       const std::vector<int16_t>& parents, Space space) {
+    Plan p;
+    const size_t n = std::min({baseModel.size(), newModel.size(), parents.size()});
+    if (baseLocal && baseLocal->size() < n) {
+        p.why = "the local array is shorter than the model's";
+        return p;
+    }
+    const bool wantLocal = space != Space::Model, wantModel = space != Space::Local;
+    if (wantLocal && !baseLocal) {
+        p.why = "no local array to write";
+        return p;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        const QsDiff d = Diff(baseModel[i], newModel[i]);
+        if (d.metres < 1e-6f && d.radians < 1e-5f) continue;
+        const int par = parents[i];
+        if (!Writable(newModel[i])) {
+            p.why = "a new bone value is not finite or not sane";
+            p.writes.clear();
+            return p;
+        }
+        if (!UnitScale(baseModel[i]) || (par >= 0 && static_cast<size_t>(par) < n && !UnitScale(baseModel[par]))) {
+            p.why = "a bone of the arm (or its parent) is not at scale 1";
+            p.writes.clear();
+            return p;
+        }
+        if (wantModel) {
+            p.writes.push_back({Array::Model, static_cast<int>(i), newModel[i]});
+            ++p.modelBones;
+        }
+        if (wantLocal) {
+            Qs local = newModel[i];
+            if (par >= 0 && static_cast<size_t>(par) < n) local = LocalFromModel(newModel[par], newModel[i]);
+            const QsDiff ld = Diff((*baseLocal)[i], local);
+            if (ld.metres < 1e-4f && ld.radians < 1e-4f) continue;  // carried by its parent: its own place is the same
+            // Only the turn is new: the bone keeps the offset and scale the game gave it.
+            local.t = (*baseLocal)[i].t;
+            local.s = (*baseLocal)[i].s;
+            if (!Writable(local)) {
+                p.why = "a new local value is not finite or not sane";
+                p.writes.clear();
+                return p;
+            }
+            p.writes.push_back({Array::Local, static_cast<int>(i), local});
+            ++p.localBones;
+        }
+    }
+    if (p.writes.empty()) {
+        p.why = "the new pose is the game's";
+        return p;
+    }
+    p.ok = true;
+    return p;
+}
+
+// How well a local array and a model array are one pose: for every bone with a parent, the model value
+// against its parent's model value composed with its local one.
+struct PoseSync {
+    int checked = 0, agree = 0;  // within 2 mm and 0.2 degrees
+    float worstM = 0, worstDeg = 0;
+    int worstBone = -1;
+};
+inline PoseSync CheckSync(const std::vector<Qs>& local, const std::vector<Qs>& model, const std::vector<int16_t>& parents) {
+    PoseSync s;
+    const size_t n = std::min({local.size(), model.size(), parents.size()});
+    for (size_t i = 0; i < n; ++i) {
+        const int par = parents[i];
+        const Qs want = par >= 0 && static_cast<size_t>(par) < n ? Mul(model[par], local[i]) : local[i];
+        const QsDiff d = Diff(want, model[i]);
+        ++s.checked;
+        if (d.metres < 0.002f && d.radians < 0.2f * kRad) ++s.agree;
+        if (d.metres > s.worstM || (s.worstBone < 0)) {
+            s.worstM = d.metres;
+            s.worstBone = static_cast<int>(i);
+        }
+        s.worstDeg = std::max(s.worstDeg, d.radians / kRad);
+    }
+    return s;
+}
+
+// ---- Did it hold? ---------------------------------------------------------------------------------------------
+
+// What we last wrote into the pose, bone by bone, and what the game had there: the answer to "is the pose
+// array the final one, and where must the write land" in numbers. At every visit (a hook point), each
+// written bone's bytes are compared with ours:
+//   held      still ours: nothing has written that bone since
+//   reverted  not ours: the game (its animation, or a copy from the other array) wrote it again
+// counted per array and per hook point, once per write (the first visit to each hook point after it), so
+// "written at camera 120, held at render 120, at present 120, at the next camera 0" reads as: the write
+// stays through the frame's drawing and the next frame's animation replaces it.
+struct Kept {
+    Array array = Array::Model;
+    int bone = -1;
+    uint8_t ours[kQs] = {};
+    uint8_t game[kQs] = {};  // the bytes ours replaced: the base for the next pose while ours holds, and the restore
+    bool live = false;       // ours was there at the last look
+    uint32_t stamp = 0;      // the write (Ledger::Batch's count for its array) that last set it
+};
+
+struct HookCount {
+    uint32_t held = 0, reverted = 0, partly = 0;
+};
+
+class Ledger {
+public:
+    // A write of `ours` over `game` (the bone's bytes just before). A bone already kept keeps its `game`
+    // bytes when ours was still there (what we replaced then is still the game's newest).
+    void Wrote(Array a, int bone, const uint8_t* ours, const uint8_t* current) {
+        Kept* k = Find(a, bone);
+        if (!k) {
+            kept_.push_back({});
+            k = &kept_.back();
+            k->array = a;
+            k->bone = bone;
+            std::memcpy(k->game, current, kQs);
+        } else if (!(k->live && std::memcmp(k->ours, current, kQs) == 0)) {
+            std::memcpy(k->game, current, kQs);
+        }
+        std::memcpy(k->ours, ours, kQs);
+        k->live = true;
+        k->stamp = stamp_[static_cast<int>(a)] + 1;
+    }
+    // Once per write of an array (all its bones), after its Wrote calls: the hook points count this write
+    // afresh. `stale` (when given) gets every bone of the array that still holds an EARLIER write of ours and
+    // was not written this time (the new pose leaves it to the game): the caller puts the game's bytes back;
+    // they are no longer kept as live.
+    void Batch(Array a, std::vector<Kept>* stale = nullptr) {
+        for (auto& s : seen_[static_cast<int>(a)]) s = false;
+        ++writes_[static_cast<int>(a)];
+        const uint32_t stamp = ++stamp_[static_cast<int>(a)];
+        for (Kept& k : kept_) {
+            if (k.array != a || !k.live || k.stamp == stamp) continue;
+            if (stale) stale->push_back(k);
+            k.live = false;
+        }
+    }
+    // A look at one array (`bytes`: all its bones) from `hook`. Counts once per write per hook point, and
+    // marks the bones that are no longer ours. Returns the bones still ours.
+    int Look(Array a, Hook hook, const uint8_t* bytes, size_t bones) {
+        int held = 0, total = 0;
+        for (Kept& k : kept_) {
+            if (k.array != a || !k.live) continue;
+            ++total;
+            if (static_cast<size_t>(k.bone) < bones && std::memcmp(bytes + k.bone * kQs, k.ours, kQs) == 0) ++held;
+            else k.live = false;
+        }
+        bool& seen = seen_[static_cast<int>(a)][static_cast<int>(hook)];
+        if (total && !seen) {
+            seen = true;
+            HookCount& c = count_[static_cast<int>(a)][static_cast<int>(hook)];
+            if (held == total) ++c.held;
+            else if (held == 0) ++c.reverted;
+            else ++c.partly;
+        }
+        return held;
+    }
+    // The game's own value of a bone we wrote and that still holds ours (the base the next pose starts
+    // from, so a held write is not turned again on top of itself); null when the array's bytes are the game's.
+    const uint8_t* GameBytes(Array a, int bone) const {
+        for (const Kept& k : kept_)
+            if (k.array == a && k.bone == bone && k.live) return k.game;
+        return nullptr;
+    }
+    const std::vector<Kept>& All() const { return kept_; }
+    bool AnyLive(Array a) const {
+        for (const Kept& k : kept_)
+            if (k.array == a && k.live) return true;
+        return false;
+    }
+    bool AnyLive() const { return AnyLive(Array::Local) || AnyLive(Array::Model); }
+    void Clear() { kept_.clear(); }
+    const HookCount& Count(Array a, Hook h) const { return count_[static_cast<int>(a)][static_cast<int>(h)]; }
+    uint32_t Writes(Array a) const { return writes_[static_cast<int>(a)]; }
+    // A new second: the counts start again (what is kept stays).
+    void EndSecond() {
+        for (auto& a : count_)
+            for (auto& c : a) c = HookCount{};
+        writes_[0] = writes_[1] = 0;
+    }
+
+private:
+    Kept* Find(Array a, int bone) {
+        for (Kept& k : kept_)
+            if (k.array == a && k.bone == bone) return &k;
+        return nullptr;
+    }
+    std::vector<Kept> kept_;
+    uint32_t stamp_[kArrays] = {};
+    bool seen_[kArrays][kHooks] = {};
+    HookCount count_[kArrays][kHooks];
+    uint32_t writes_[kArrays] = {};
+};
+
+// When the game writes the pose, in terms of our hook points: at each visit the watched bones' bytes are
+// hashed; a hash that differs from the one left at the last visit (after our own write there, if any) is a
+// write by the game between that hook point and this one.
+inline uint64_t HashBytes(const uint8_t* p, size_t n, uint64_t h = 1469598103934665603ull) {
+    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 1099511628211ull;
+    return h;
+}
+
+class PoseClock {
+public:
+    // `hash`: the array's watched bytes as found at this visit. True when they changed since the last visit.
+    bool Visit(Array a, Hook hook, uint64_t hash) {
+        State& s = s_[static_cast<int>(a)];
+        const bool changed = s.have && hash != s.last;
+        if (changed) ++count_[static_cast<int>(a)][static_cast<int>(s.hook)][static_cast<int>(hook)];
+        s.have = true;
+        s.last = hash;
+        s.hook = hook;
+        return changed;
+    }
+    // After our own write at the same visit: the bytes as we left them.
+    void Left(Array a, uint64_t hash) { s_[static_cast<int>(a)].last = hash; }
+    uint32_t Changed(Array a, Hook from, Hook to) const {
+        return count_[static_cast<int>(a)][static_cast<int>(from)][static_cast<int>(to)];
+    }
+    void EndSecond() { std::memset(count_, 0, sizeof(count_)); }
+    void Reset() { *this = PoseClock{}; }
+
+private:
+    struct State {
+        bool have = false;
+        uint64_t last = 0;
+        Hook hook = Hook::Camera;
+    };
+    State s_[kArrays];
+    uint32_t count_[kArrays][kHooks][kHooks] = {};
+};
+
+}  // namespace rv::vrik

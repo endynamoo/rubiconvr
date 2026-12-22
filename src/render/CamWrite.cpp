@@ -40,6 +40,7 @@
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
 #include "render/PresentHook.h"
+#include "body/Vrik.h"  // --- VRIK ---
 #include "roomscale/RoomScaleLive.h"  // --- Room scale ---
 #include "xr/AerTag.h"
 #include "xr/EyeFrustum.h"
@@ -281,6 +282,7 @@ constexpr uint64_t kAcHoldMs = 250;
 uint64_t g_acLastGood = 0;
 std::atomic<uint64_t> g_acHeld{0}, g_acLost{0};  // per second: frames held, losses past the hold
 bool g_trAcHeld = false;  // Cam trace: the anchor in use is a held one (g_camLock)
+V3 g_trStep;              // Cam trace: the step ahead added to the anchor in use (g_camLock)
 
 void UpdateAcEyes(const Settings& s) {
     if (!s.head || !s.headCfg.anchorAc) {
@@ -293,7 +295,21 @@ void UpdateAcEyes(const Settings& s) {
     if (acEyes::Latest(&g_ac, s.headCfg.bone.c_str(), &why)) {  // writes g_ac only when it succeeds
         g_haveAc = true;
         g_acLastGood = now;
+        // Stepped ahead to now by the AC's velocity (at most 50 ms): the read is from the last frame's camera.
         g_trAcHeld = false;  // Cam trace
+        g_trStep = V3{};
+        if (g_ac.qpc) {
+            LARGE_INTEGER q, f;
+            QueryPerformanceCounter(&q);
+            QueryPerformanceFrequency(&f);
+            const double age = static_cast<double>(q.QuadPart - g_ac.qpc) / static_cast<double>(f.QuadPart);
+            if (age > 0 && age < 0.05) {
+                const V3 step = g_ac.vel * static_cast<float>(age);
+                g_ac.acPos = g_ac.acPos + step;
+                g_ac.bone = g_ac.bone + step;
+                g_trStep = step;  // Cam trace
+            }
+        }
         return;
     }
     if (g_haveAc && now - g_acLastGood <= kAcHoldMs) {
@@ -680,7 +696,7 @@ void TraceNote(size_t c, uint32_t src, int64_t seenAt, const CamMatrix& game, co
         Put3(r->rawAc, a.tr.rawAc);
         Put3(r->rig, a.tr.rig);
         Put3(r->rigOff, a.tr.rigOff);
-        if (a.hasBodyFwd) Put3(r->bodyFwd, a.bodyFwd);
+        Put3(r->step, g_trStep);
         r->anchorQpc = a.tr.qpc;
         r->anchorSeq = a.tr.seq;
         r->anchorKick = a.tr.kick;
@@ -949,20 +965,16 @@ void ApplyLocked(Source src) {
             if (s.stereo && s.st.eyes) AddCandidate(cur, static_cast<uint8_t>(1 + c));
             g_pacer.OnGameWrite(Ms(seenAt));
             if (!acKicked && s.head && s.headCfg.anchorAc) {  // --- AC eyes: read the frame's anchor ---
-                // The frame's own anchor before the camera is written (stereo writes it once a frame).
-                static std::atomic<uint64_t> lateAnchors{0};
-                const bool inTime = acEyes::KickAndWait(1000);
-                if (!inTime) lateAnchors.fetch_add(1, std::memory_order_relaxed);
-                if (camtrace::On()) {  // --- Cam trace ---
-                    trPass.kicked = true;
-                    trPass.timedOut = !inTime;
-                    trPass.waitUs = static_cast<uint32_t>(Ms(Qpc() - seenAt) * 1000.0);
-                }
-                UpdateAcEyes(s);
+                // No wait here (runs 47-48: waiting up to 1 ms for a fresh read left the game's own third-person
+                // camera in place, and whole frames were drawn from it, 4 a second). The anchor is stepped ahead
+                // by the AC's velocity instead (UpdateAcEyes).
+                acEyes::Kick();
+                if (camtrace::On()) trPass.kicked = true;  // --- Cam trace ---
                 acKicked = true;
             }
             if (!faceKicked) {  // --- Face-look: the rig's update for this frame has run ---
                 facelook::Kick(g_presentSeq.load(std::memory_order_relaxed));
+                vrik::Kick(g_presentSeq.load(std::memory_order_relaxed));  // --- VRIK: its `camera` hook point ---
                 faceKicked = true;
             }
             // --- AC eyes: the gate, from one camera only (cam1, the game's; another when it is not live):
@@ -1743,6 +1755,7 @@ void OnExecuteCommandLists(ID3D12CommandQueue* queue) {
     if (!g_enabled.load(std::memory_order_relaxed) || !g_active.load(std::memory_order_relaxed)) return;
     if (IsGxThread()) {
         if (g_gxSeen.exchange(true, std::memory_order_relaxed)) return;
+        vrik::OnRenderFirstList();  // --- VRIK: its `render` hook point (off: returns at once) ---
         const int64_t now = Qpc();
         if (g_timing.load(std::memory_order_relaxed) & kTimingGx) Apply(kFromGx);
         NoteMarker(true, now, HeldOurs());

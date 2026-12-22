@@ -111,6 +111,7 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `CutsceneRead` | CSRemo, CSRemoMan steps | no |
 | `LookRead` | WorldChrMan, its vtable, ChrCam vtable, ChrFollowCam2 vtable | no |
 | `LookWrite` | the same | yes (known build only): face-look's floats in the follow camera |
+| `BodyWrite` | as `BodyRead` | yes (known build only): the arm bones in the AC's pose arrays (the VRIK body, [VRIK-V1-BUILD.md](VRIK-V1-BUILD.md)) |
 
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a
