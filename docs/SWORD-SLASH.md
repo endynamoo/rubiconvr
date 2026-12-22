@@ -26,8 +26,8 @@ boosting AC goes 2 m a frame, and its way and its turning would count as the swi
 - **The plane** comes from every frame of the swing. Between two frames the blade sweeps a thin strip; the strips' normals are added
   up, each as long as the tip's step was wide. A hand that jerks out of the plane and back adds nothing.
 - **When a swing begins** is the sword's own rule (`Blade::swings`). It is known some frames late, so the 8 frames before belong to it.
-- **Drawing the arm back counts as a swing of its own** when it is fast enough [live, run66: 59 m/s, and the cut 0.09 s after it]. That is
-  the sword's rule; it then leaves a slash too, and the cut's slash is free of it.
+- **Two swings close together:** in run66 one counted at 59 m/s and the next, at 136 m/s, 0.09 s later [live]. The first was probably the
+  arm being drawn back [guess]. What counts is the sword's rule; each leaves a slash, and the second one's is free of the first.
 - **A swing that turns:** when the tip's last 3 m go about 52 degrees or more off the plane so far, or back, the cut begins anew.
 - **The line** lies in the plane, across the blade as it was at the touch, or where the blade pointed most straight ahead.
 - **A stab** sweeps no plane. It gets the angle of the game's own slash, short, at the blade's point.
@@ -43,8 +43,8 @@ boosting AC goes 2 m a frame, and its way and its turning would count as the swi
 | At most | three at a time, the newest |
 | Missing frames, a jump of the tracking, the other hand | the swing ends there: nothing joins the two sides |
 
-**It lets go** in the same frame when the AC is not in play or not there (death, a menu, the garage, loading, a scene), when the file goes or
-says off, and when the AC is suddenly somewhere else. After a third of a second without a frame of the arms nothing is shown. With the
+**It lets go** in the same frame when the AC is not in play or not there (death, a menu, the garage, loading, a scene) and when
+the AC is suddenly somewhere else; within a quarter of a second when the file goes or says off. After a third of a second without a frame of the arms nothing is shown. With the
 sword gone (used up, put away) the slash that hangs there stays for its time, as the game's does.
 
 ## The picture

@@ -199,7 +199,7 @@ void Cuts() {
         Check(c.kind == Kind::Cut && Degrees(c.axes.line, over.Way() * -1) < 15 && c.whole > 0.95f, "there and back: the way of the last one");
     }
     {
-        // As the owner swings [live, run66]: the arm is drawn back fast enough to count, and 0.09 s later the cut counts.
+        // Two swings counted 0.09 s apart, as in run66 [live]; here the first is the arm being drawn back.
         Sim s;
         Arc back, cut;
         back.falls = 180 + 20;  // up to the left
