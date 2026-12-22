@@ -123,7 +123,8 @@ int64_t g_heldSince = 0;
 
 // What the game does with each fence (never freed: the game makes few).
 struct FenceRec {
-    std::atomic<bool> gpuWaited{false}, cpuWatched{false};
+    std::atomic<bool> gpuWaited{false}, cpuWatched{false};  // ever (the log)
+    std::atomic<uint64_t> lastWaitMs{0}, lastCpuMs{0};      // GetTickCount64 when last seen (the policy)
     std::atomic<uint64_t> sigPresent{0}, sigOther{0}, waits{0}, polls{0}, events{0}, held{0}, passed{0}, unsafe{0};
     std::atomic<void*> waitQueue{nullptr}, signalQueue{nullptr};
     uint64_t logged[8] = {};  // the counters at the last log (the worker's)
@@ -145,8 +146,10 @@ FenceRec* FenceOf(void* fence) {
     return r;
 }
 
+// The fence's use over the last kFenceRecentMs.
 nstereo::FenceUse UseOf(const FenceRec* r) {
-    return {r->gpuWaited.load(std::memory_order_acquire), r->cpuWatched.load(std::memory_order_acquire)};
+    return nstereo::RecentUse(GetTickCount64(), r->lastWaitMs.load(std::memory_order_acquire),
+                              r->lastCpuMs.load(std::memory_order_acquire));
 }
 
 // Issues every held signal, in order. g_holdMutex held. True when one of them is on a fence the CPU watches
@@ -157,7 +160,7 @@ bool FlushHeldLocked() {
     bool watched = false;
     for (const Held& h : g_held) {
         call(h.queue, h.fence, h.value);
-        watched |= FenceOf(h.fence)->cpuWatched.load(std::memory_order_relaxed);
+        watched |= UseOf(FenceOf(h.fence)).cpuWatched;
     }
     g_held.clear();
     g_heldSince = 0;
@@ -767,6 +770,7 @@ void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence) {
     r->waits.fetch_add(1, std::memory_order_relaxed);
     r->waitQueue.store(queue, std::memory_order_relaxed);
     if (!r->gpuWaited.load(std::memory_order_relaxed)) r->gpuWaited.store(true, std::memory_order_release);
+    r->lastWaitMs.store(GetTickCount64(), std::memory_order_release);
     std::lock_guard lock(g_holdMutex);
     // A queue is about to wait on this fence: what is held on it goes now (never a wait on a held signal).
     bool any = false;
@@ -787,6 +791,9 @@ void OnFencePoll(ID3D12Fence* fence, bool event) {
     lastFence = fence;
     lastRec = r;
     if (!r->cpuWatched.load(std::memory_order_relaxed)) r->cpuWatched.store(true, std::memory_order_release);
+    // GetTickCount64 is a memory read; stored only when it moved (the hot fences are read ~1200 times a second).
+    const uint64_t now = GetTickCount64();
+    if (r->lastCpuMs.load(std::memory_order_relaxed) != now) r->lastCpuMs.store(now, std::memory_order_release);
     (event ? r->events : r->polls).fetch_add(1, std::memory_order_relaxed);
 }
 

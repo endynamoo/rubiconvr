@@ -188,6 +188,11 @@ int main() {
               "a fence no queue waits on is held, watched by the CPU or not");
         Check(PolicyFor({true, false}) == FencePolicy::Pass, "a fence only queues wait on passes (GPU sync frees nothing)");
         Check(PolicyFor({true, true}) == FencePolicy::Unsafe, "waited and CPU-watched: unsafe");
+        Check(PolicyFor(RecentUse(10000, 9000, 9990)) == FencePolicy::Unsafe, "waited 1 s ago, read now: unsafe");
+        Check(PolicyFor(RecentUse(10000, 5000, 9990)) == FencePolicy::Hold,
+              "waited 5 s ago (the load), read now: held again (run15's AC test)");
+        Check(PolicyFor(RecentUse(10000, 0, 0)) == FencePolicy::Hold, "never seen: held");
+        Check(PolicyFor(RecentUse(10000, 9500, 1000)) == FencePolicy::Pass, "waited now, read long ago: passed");
         FrameSafety safety;
         Check(safety.Judge(8.3, false) == ReplaySkip::None, "a normal frame is replayed");
         Check(safety.Judge(8.3, true) == ReplaySkip::Unsafe, "a frame with a signal the game could see early is not");

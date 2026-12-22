@@ -143,6 +143,18 @@ enum class FencePolicy {
     Unsafe,  // both: it cannot be held (a queue would deadlock) and the CPU may recycle early: the frame is skipped
 };
 
+// A fence's use counts for kFenceRecentMs after it was last seen (run15: a fence waited on once, during the
+// load, stayed "waited" for good and made every AC-test frame unsafe; it had 0 waits a second there).
+inline constexpr uint64_t kFenceRecentMs = 2000;
+
+// The use from the last time each was seen (ms ticks; 0: never).
+inline FenceUse RecentUse(uint64_t nowMs, uint64_t lastWaitMs, uint64_t lastCpuMs) {
+    FenceUse u;
+    u.gpuWaited = lastWaitMs && nowMs - lastWaitMs < kFenceRecentMs;
+    u.cpuWatched = lastCpuMs && nowMs - lastCpuMs < kFenceRecentMs;
+    return u;
+}
+
 inline FencePolicy PolicyFor(const FenceUse& u) {
     if (!u.gpuWaited) return FencePolicy::Hold;
     return u.cpuWatched ? FencePolicy::Unsafe : FencePolicy::Pass;

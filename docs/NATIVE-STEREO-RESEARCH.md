@@ -788,3 +788,22 @@ The load skip and the device-removed stop stay.
 If a per-frame fence comes out UNSAFE (waited by a queue and read by the CPU), the next step is the
 coordinator's first option: hold that fence's signals together with the waits queued behind them,
 provided the replay does not depend on the waiting queue's work.
+
+### 8k. Run15: step 2 holds; the AC test's one fence (2026-12-21)
+
+**Run15** (`7f2abf2`, `replay`):
+- No crash through the title, the garage's load, the garage and the AC test; 18 209 of 26 065 frames
+  replayed, at 118-121 a second from the garage on. The picture was unchanged (the owner: "I'm in AC test
+  all good").
+- In the AC test every frame was skipped as unsafe, because of one fence: about 960 signals a second on
+  the present queue, read by the CPU 1200 times a second, 0 GPU waits a second. It had been waited on
+  during the load, and "ever waited" kept it unsafe for good.
+
+**Fix:** a fence's use counts only for the last 2 s (`RecentUse`, tested). That fence is held again once the
+load's waits are 2 s old.
+
+**Not built (the coordinator's second option):** delaying another queue's Wait behind our held signal. That
+would mean holding everything that queue submits after the Wait, and the game may reset those lists as soon
+as it has submitted them (run11), so they would need mirrors of their own type (compute, copy). Frames with
+a fence both waited on and CPU-read in the last 2 s stay skipped. The 10 s fence lines show how often that
+happens.
