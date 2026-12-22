@@ -1035,6 +1035,9 @@ bool LatestSolution(Solution* out) {
     return g_published.Read(out) && out->bones > 0 && GetTickCount64() - out->tickMs <= kAnswerMs;
 }
 
+// What stands in the pose is put back by the next camera visit (VisitLocked, not mayWrite).
+void HoldWrites(bool held) { g_held.store(held, std::memory_order_relaxed); }
+
 // With `arms on` alone the game's threads are visited only when they are the write's hook point: the looks
 // from the other points are for the probe and the test.
 void OnPresent() {
