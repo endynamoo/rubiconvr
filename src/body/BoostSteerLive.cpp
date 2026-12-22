@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <string>
 
+#include "blade/BladeRide.h"
 #include "body/BoostSteer.h"
 #include "bridge/Bridge.h"
 #include "bridge/MoveObjects.h"
@@ -197,6 +198,7 @@ void Tick(const Reads& r) {
     b.dt = r.still ? 0 : dt;
     const bool boost = g_watch.Tick(b);
     in.boost = boost;
+    blade::ride::Boost(boost && !r.still, static_cast<uint32_t>(r.now));  // both hands feel it
     const float stick = g_ctl.Tick(g_cfg, in);
     pitchinject::Publish(stick, static_cast<uint32_t>(r.now));
 

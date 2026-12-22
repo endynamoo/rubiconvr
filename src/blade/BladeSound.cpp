@@ -8,6 +8,7 @@
 #if __has_include("blade/Blade.h")  // the hand's part (feat/blade-hand)
 #include "blade/Blade.h"
 #include "blade/BladeFlow.h"
+#include "blade/BladeHits.h"
 #define RV_BLADE_HAND 1
 #else
 #define RV_BLADE_HAND 0
@@ -61,9 +62,9 @@ public:
         if (!has) {
             Log("blade sound: off (%ls is gone)", kFile);
         } else if (!had || was.sound != cfg_.sound || was.volume != cfg_.volume || was.hum != cfg_.hum || was.swing != cfg_.swing ||
-                   was.hit != cfg_.hit || was.power != cfg_.power || was.haptics != cfg_.haptics) {
-            Log("blade sound: %s, volume %.2f (hum %.2f, swing %.2f, hit %.2f, power %.2f), haptics %.2f%s", cfg_.sound ? "on" : "off",
-                cfg_.volume, cfg_.hum, cfg_.swing, cfg_.hit, cfg_.power, cfg_.haptics,
+                   was.hit != cfg_.hit || was.power != cfg_.power || was.haptics != cfg_.haptics || was.hapticsBoost != cfg_.hapticsBoost) {
+            Log("blade sound: %s, volume %.2f (hum %.2f, swing %.2f, hit %.2f, power %.2f), haptics %.2f, in the assault boost %.2f%s", cfg_.sound ? "on" : "off",
+                cfg_.volume, cfg_.hum, cfg_.swing, cfg_.hit, cfg_.power, cfg_.haptics, cfg_.hapticsBoost,
                 RV_BLADE_HAND ? "" : "; this build has no blade to listen to");
         }
     }
@@ -77,7 +78,12 @@ public:
     bool Step(const sound::Turn& t) override {
         Blade b;
         const bool have = Newest(&b);
-        const bool busy = voices_.Step(t, have ? &b : nullptr, g_refused.load(std::memory_order_acquire), cfg_);
+        bool killed = false;
+#if RV_BLADE_HAND
+        hits::Seen seen;
+        killed = have && hits::Latest(b.arm & 1, &seen) && seen.killed && t.now - seen.tickMs < 500;
+#endif
+        const bool busy = voices_.Step(t, have ? &b : nullptr, g_refused.load(std::memory_order_acquire), cfg_, ride::Latest(static_cast<uint32_t>(t.now)), killed);
         if (busy && !said_) {
             said_ = true;
             Log("blade sound: the first one plays (the %s hand)", ArmOf(b) == 0 ? "left" : "right");

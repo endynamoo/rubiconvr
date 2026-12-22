@@ -236,7 +236,8 @@ struct Scene {
     blade::Blade b;
     bool haveCarry = true, haveBlade = true, stamp = true;
     uint32_t refused = 0;
-    bool playing = true;
+    bool playing = true, killed = false;
+    blade::ride::Now ride;
     sound::Where where;
     sound::Hips hips;
     sound::Hands hands;
@@ -270,7 +271,7 @@ struct Scene {
         t.hips = &hips;
         t.hands = &hands;
         busy = holsters.Step(t, haveCarry ? &c : nullptr, holsterWords);
-        busy += sword.Step(t, haveBlade ? &b : nullptr, refused, swordWords);
+        busy += sword.Step(t, haveBlade ? &b : nullptr, refused, swordWords, ride, killed);
         if (!playing) hands.Stop();
         for (int hand = 0; hand < 2; ++hand) {
             sound::Pulse p;
@@ -742,14 +743,86 @@ void TestFeel() {
     Check(!s.given.empty() && left && steady && rest > 0.03f && rest < 0.09f, "feel: a lit blade hums in its hand, lightly, without gaps");
     s.given.clear();
     s.Stroke(0, 1, 1, false);
-    float swung = 0;
-    for (const Given& g : s.given) swung = std::max(swung, g.strength);
+    float swung = 0, kick = 0;
+    for (const Given& g : s.given) (g.forMs == 45 ? kick : swung) = std::max(g.forMs == 45 ? kick : swung, g.strength);
     Check(swung > 4 * rest && swung < 0.6f, "feel: it grows with the swing");
+    Check(kick > 0.6f, "feel: a swing that counts kicks");
     s.given.clear();
     s.Stroke(0, -1, 1, true);
     float hit = 0;
     for (const Given& g : s.given) hit = std::max(hit, g.strength);
     Check(hit > 0.95f, "feel: a hit kicks");
+    float other = 0;
+    for (const Given& g : s.given)
+        if (g.hand == 1) other = std::max(other, g.strength);
+    Check(other > 0.5f && other < hit, "feel: ... and the other hand gets its share");
+    // Carried to the enemy: both hands, and more the nearer it comes. Then nothing is left of it.
+    auto most = [&](int hand) {
+        float m = 0;
+        for (const Given& g : s.given)
+            if (g.hand == hand) m = std::max(m, g.strength);
+        return m;
+    };
+    s.Run(1);
+    s.given.clear();
+    s.ride.pull = 0.1f;
+    s.Run(0.15f);
+    const float early = most(1);
+    s.given.clear();
+    s.ride.pull = 1.0f;
+    s.Run(0.15f);
+    Check(early > 0.3f && most(1) > early + 0.3f && most(0) > early + 0.3f, "feel: the pull grows in both hands");
+    s.ride.pull = -1;
+    s.Run(0.2f);
+    s.given.clear();
+    s.Run(0.5f);
+    Check(most(1) == 0, "feel: there: the other hand is still");
+    // The assault boost: a kick, then a low rumble in both; none in a menu, none with its word at 0.
+    s.ride.boost = true;
+    s.Run(0.05f);
+    Check(most(0) > 0.7f && most(1) > 0.7f, "feel: the assault boost kicks both hands");
+    s.Run(0.5f);
+    s.given.clear();
+    s.Run(1);
+    Check(most(1) > 0.08f && most(1) < 0.2f, "feel: ... and rumbles low");
+    s.playing = false;
+    s.given.clear();
+    s.Run(0.5f);
+    Check(s.given.empty(), "feel: a menu: nothing");
+    s.ride.boost = false;
+    s.playing = true;
+    s.Run(0.5f);
+    s.swordWords.hapticsBoost = 0;
+    s.ride.boost = true;
+    s.given.clear();
+    s.Run(0.5f);
+    Check(most(1) == 0, "feel: haptics_boost 0: no rumble");
+    s.ride.boost = false;
+    s.swordWords.hapticsBoost = 1;
+    // A kill rolls on for longer than a hit.
+    auto lasts = [&](bool kill) {
+        s.Run(1);
+        s.given.clear();
+        s.killed = kill;
+        const uint64_t from = s.now;
+        ++s.b.hits;
+        s.Run(1.2f);
+        s.killed = false;
+        uint64_t end = from;
+        for (const Given& g : s.given)
+            if (g.hand == 0 && g.forMs != sound::Hands::kHumMs) end = std::max(end, g.ms + static_cast<uint64_t>(g.forMs));
+        return end - from;
+    };
+    const uint64_t cut = lasts(false), kill = lasts(true);
+    Check(cut > 400 && kill > cut + 300, "feel: a kill rolls on");
+    // What the parts say to each other, and that it is over by itself.
+    blade::ride::Pull(0.5f, 1000);
+    blade::ride::Boost(true, 1000);
+    const blade::ride::Now a = blade::ride::Latest(1050), gone = blade::ride::Latest(1200);
+    Check(std::fabs(a.pull - 0.5f) < 0.002f && a.boost && gone.pull < 0 && !gone.boost, "feel: the pull and the boost are told, and forgotten");
+    blade::ride::Boost(false, 1210);
+    blade::ride::Pull(NAN, 0xFFFFFFF0u);
+    Check(blade::ride::Latest(0x10).pull == 0 && !blade::ride::Latest(1211).boost, "... over the clock's edge as well");
     // The other hand, at once.
     s.given.clear();
     s.Go(1, carry::Place::Holster, carry::Event::Stowed);

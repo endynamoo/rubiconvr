@@ -425,7 +425,8 @@ In `rubiconvr_blade.txt`, read once a second; without the file there is no sound
 | `sound on` / `off` | on with the file; off leaves the vibrations |
 | `volume 0..2` | all of it (1) |
 | `volume_hum`, `volume_swing`, `volume_hit`, `volume_power` | 0..2 each (1); power: lighting, going out, the click |
-| `haptics 0..2` | the vibrations (1) |
+| `haptics 0..2` | the vibrations (1): a kick as a swing counts, a rumble in both hands that grows while it carries you, two thumps at a hit, longer at a kill |
+| `haptics_boost 0..2` | the low rumble of the assault boost (1; 0: none). It needs `rubiconvr_boost_steer.txt`, which sees the boost |
 
 ### The one stream
 

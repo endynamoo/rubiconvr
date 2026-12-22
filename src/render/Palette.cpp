@@ -913,6 +913,8 @@ int g_marksN = 0;
 Xf g_others[8];                           // other mechs with the same parts in this frame, by their arms' and chests' palettes
 int g_othersN = 0;
 bool g_frameLeave = false;                // the frame is not certain: all of it stays the game's
+bool g_frameOlder = false;                // a part in it stood where the AC was a frame ago or more
+std::vector<Ref> g_unchecked;             // its palettes that came before the arms' own, so before its pose was known (Prove)
 std::atomic<int> g_wrongBones[kMostPalettes];  // frames in a row in which an entry of it did not lie where its bone was; kUnlearn: learn it again
 constexpr int kWrongFrames = 3, kUnlearn = 1 << 20;
 std::atomic<int> g_proofs[kMostPalettes];      // frames in which all of it lay where the drawn pose has its bones
@@ -984,6 +986,8 @@ void Latch(uint32_t present) {
         g_rootSeq = g_rootFrame = 0;
         g_othersN = 0;
         g_frameLeave = false;
+        g_frameOlder = false;
+        g_unchecked.clear();
         g_frameArms = nullptr;
         g_framePose = nullptr;
         g_frameWhole = nullptr;
@@ -1014,7 +1018,8 @@ int ChoosePose(const Learned& l, const Fit* fits) {
             g_frameSure = x.seen == x.kick && x.kick <= g_frameKick && g_frameKick - x.kick < 4;
             for (int k = 0; k < g_latchedN; ++k)  // the drawn one fits to the floats' last digits
                 g_frameSure &= k == best || !fits[k].ok || fits[k].Score() > std::max(0.004f, 4 * fits[best].Score());
-            if (g_frameSure && !g_rootSeq) g_lag = g_frameKick - x.kick;
+            // (The camera writes say it better: of an AC that stands an old snapshot fits as well as the drawn one, which may not be there.)
+            if (g_frameSure && !g_rootSeq && g_marksN < 4) g_lag = g_frameKick - x.kick;
         }
         return best;
     }
@@ -1204,6 +1209,7 @@ Stand WhereIs(const Learned& l, const Xf* test, bool fresh = false) {
 struct RootPick {
     bool any = false;
     int mark = -1;        // the camera write it is of, in g_marks (-1: the writes' places do not say)
+    bool alone = false;   // ... no other is as near: it says how far behind its camera the game draws
     float score = 1e30f;  // without one: how little it is the AC's
     bool doubt = false;   // ... and another place is hardly less so
     Xf v;
@@ -1257,12 +1263,12 @@ void FindRoot(const Ref& ref, RootPick* pick) {
         for (int k = 0; k < g_latchedN; ++k)
             if (const Fit f = FitSpace(l, at, *g_latched[k].pose, g_foundTurn, SlackOf(*g_latched[k].pose)); f.Exact() && (k0 < 0 || f.Score() < fit.Score())) k0 = k, fit = f;
         if (k0 < 0) return;
-        const MarkFit m = MarkOf(g_marks, g_marksN, l.space, g_foundTurn, fit.v);
+        const MarkFit m = MarkOf(g_marks, g_marksN, l.space, g_foundTurn, fit.v, 0.05f);  // (by a snapshot: not as exact)
         if (m.at < 0 || m.between) return;
         int mark = m.at;
         for (int k = m.at; k <= m.last; ++k)
             if (g_marks[k].frame + g_lag == g_frameKick) mark = k;
-        if (pick->mark < 0 || mark < pick->mark) pick->mark = mark, pick->v = fit.v, pick->any = true;
+        if (pick->mark < 0 || mark < pick->mark) pick->mark = mark, pick->v = fit.v, pick->any = true, pick->alone = m.at == m.last;
         return;
     }
     Xf test[4];
@@ -1274,7 +1280,7 @@ void FindRoot(const Ref& ref, RootPick* pick) {
         int mark = f.at;
         for (int k = f.at; k <= f.last; ++k)
             if (g_marks[k].frame + g_lag == g_frameKick) mark = k;
-        if (pick->mark < 0 || mark < pick->mark) pick->mark = mark, pick->v = s.v, pick->any = true;
+        if (pick->mark < 0 || mark < pick->mark) pick->mark = mark, pick->v = s.v, pick->any = true, pick->alone = f.at == f.last && !f.between;
         return;
     }
     if (g_marksN >= 4 && g_othersN < static_cast<int>(std::size(g_others))) {
@@ -1293,7 +1299,7 @@ void FindRoot(const Ref& ref, RootPick* pick) {
     pick->any = true;
 }
 
-void FindPose(const Ref& ref);
+void FindPose(const Ref& ref, bool arms = true);
 
 constexpr int kProofs = 3;  // (Prove)
 
@@ -1366,13 +1372,15 @@ void PlanFrame(const ListState* const* lists, unsigned n) {
         g_frameRoot = v;
         g_rootSeq = m.seq;
         g_rootFrame = m.frame;
-        if (g_frameKick >= m.frame && g_frameKick - m.frame < 4) g_lag = g_frameKick - m.frame;
+        // (Only from an AC that moves: where one stands it was at several writes, and any of them would do.)
+        if (pick.alone && g_frameKick >= m.frame && g_frameKick - m.frame < 4) g_lag = g_frameKick - m.frame;
     };
     if (pick.mark >= 0) {
         g_unmarked = 0;
         // Of a write that was drawn before: what an earlier frame left in the ring. (The same again only when there is no newer.)
         const uint64_t seq = g_marks[pick.mark].seq;
         if ((seq > g_lastRootSeq || (seq == g_lastRootSeq && newest == seq)) && seq > g_rootSeq) root(pick.v, g_marks[pick.mark]);
+        else if (!g_rootSeq) g_frameOlder = true;
     } else {
         if (pick.unmarked && !g_frameRooted) g_unmarked = std::min(g_unmarked + 1, kUnmarkedFrames);
         if (pick.any && !g_frameRooted && !pick.doubt) {
@@ -1384,12 +1392,17 @@ void PlanFrame(const ListState* const* lists, unsigned n) {
         for (unsigned i = 0; i < n && !g_frameWhole; ++i)
             for (const Ref& r : lists[i]->refs)
                 if (!g_frameWhole) FindPose(r);
+        if (g_frameWhole && !g_unchecked.empty()) {
+            for (const Ref& r : g_unchecked) FindPose(r, false);
+            g_unchecked.clear();
+        }
         if (g_whole.on && !left) SeeParts(lists, n);
         return;
     }
     if (left || (!pick.loose && !pick.doubt)) return;
-    // A weapon or the head alone. When one camera write came since the last frame, it is that one's.
-    if (!pick.doubt && g_lastRootSeq && pick.space != Space::Count && g_marksN >= 2 && newest > g_lastRootSeq && g_marks[1].seq <= g_lastRootSeq) {
+    // A weapon or the head alone. When one camera write came since the last frame, it is that one's. (Not when a part of this frame
+    // stood at an older one: then the game may have begun to draw a frame behind its camera, and the newest would be wrong.)
+    if (!pick.doubt && !g_frameOlder && g_lastRootSeq && pick.space != Space::Count && g_marksN >= 2 && newest > g_lastRootSeq && g_marks[1].seq <= g_lastRootSeq) {
         root(Mul(TurnOf(pick.space, g_foundTurn), g_marks[0].world), g_marks[0]);
         if (g_whole.on) SeeParts(lists, n);
         return;
@@ -1554,10 +1567,11 @@ Proof Prove(uint16_t palette, const Known** known, int k, const Fit& fit, const 
     return now();
 }
 
-// The drawn pose, from the arms' palette with both hands: before the weapons and the head are asked where they are.
-void FindPose(const Ref& ref) {
+// The drawn pose, from the arms' palette with both hands: before the weapons and the head are asked where they are. Or one of
+// those held against it (`arms` false), whose list came before the arms' and so had nothing to be held against.
+void FindPose(const Ref& ref, bool arms) {
     const Known* known = g_palettes[ref.palette].load(std::memory_order_acquire);
-    if (!known || known->hands != 3 || !known->ready || !known->arms || !g_latchedN || !g_arms.load(std::memory_order_relaxed)) return;
+    if (!known || (known->hands == 3) != arms || !known->ready || !known->arms || !g_latchedN || !g_arms.load(std::memory_order_relaxed)) return;
     if (g_asked[ref.palette].at == g_frameAt && g_asked[ref.palette].tries) return;
     Xf test[4];
     if (!ReadTests(ref, known->l, test)) return;
@@ -1706,6 +1720,7 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
             moves = nullptr;
         } else if (const Proof proof = known->ready ? Prove(ref.palette, &known, k, fit, v, moves, entry) : Proof::Open; proof != Proof::Right) {
             g_frame.arms |= known->hands == 3;
+            if (proof == Proof::Open && known->ready && !g_frameWhole && g_unchecked.size() < 64) g_unchecked.push_back(ref);
             cannot(kWaits, proof == Proof::Wrong ? "an entry of a palette does not lie where its bone is: it is learned again"
                            : known->ready        ? "a palette is not checked against the arms' pose yet"
                                                  : "a palette's bones are not all known yet");
