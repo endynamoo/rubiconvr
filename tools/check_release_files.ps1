@@ -53,7 +53,7 @@ $ours = [ordered]@{
     }
     'rubiconvr.asi' = @{
         Dll = $true; Icon = $false; Cet = $false
-        Imports = 'version', 'd3d12', 'dxgi', 'wintrust', 'crypt32', 'advapi32', 'kernel32', 'user32', 'ntdll', 'winmm', 'ole32'
+        Imports = 'version', 'd3d12', 'dxgi', 'wintrust', 'crypt32', 'advapi32', 'kernel32', 'user32', 'ntdll', 'winmm', 'ole32', 'avrt'
         Calls = @{
             VirtualProtect            = 'hooks in Windows'' and Steam''s DLLs (never the game''s exe)'
             VirtualAlloc              = 'the hooks'' trampolines'
