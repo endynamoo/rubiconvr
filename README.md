@@ -72,6 +72,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   into that row (a texel size: the streaks; the inverse projection: the dark lighting). The match now checks the
   matrix really is a projection times the view; `snap` writes a note with what made each picture and compares
   the two eyes in numbers, and `zeroshift`, `nopause`, `lists` and `skiplists` join the live bisect words (#?).
+- 🧪 **Native stereo's frame rate, the 29 ms scan made about 1 ms (untested in the headset):** the right eye was
+  right at 21 pairs a second because finding the camera's matrices in 1.1 MB of constants took 29 ms a frame
+  with the GPU waiting. The scan now runs while the GPU draws the left eye and only looks closely where a quick
+  check says a camera value could be (same result, bit for bit: `verifyfast` compares live); a 200 ms look that
+  held every other second's frame moved to its own thread; a `native: cost:` log line says where each frame's
+  time goes (#?).
 - 🧪 **Which way the AC faces, three ways at once:** the two read-only probes of the AC's place (the chase
   camera's own chain and the physics world) and the head hide are now in the stereo build, each switched on
   and off live by its file next to the game, without a restart; once a second the log lines up the AC's

@@ -274,6 +274,9 @@ rv_selftest(stereo_config_selftest)
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
 target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp)
 rv_selftest(nstereo_selftest)
+# The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
+# a benchmark on 1.2 MB.
+rv_selftest(ns_scan_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 # --- AC eyes ---------------------------------------------------------------------------------
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found

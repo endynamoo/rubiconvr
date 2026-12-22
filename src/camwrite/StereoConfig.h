@@ -36,7 +36,7 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 //   eyes             step 3: the game draws the left eye, the replay the right (implies replay)
 //   patchpos off     do not move bare camera positions in the constants (only the matrices)
 // and the live bisect kit (docs/NATIVE-STEREO-RESEARCH.md 8p, 8q, 8s): nopatch, noprevvp, vpfrom, vp,
-// noskipshadow, snap, zeroshift, nopause, lists, skiplists.
+// noskipshadow, snap, zeroshift, nopause, lists, skiplists; and the scan's (8t): slowscan, verifyfast.
 inline constexpr const wchar_t* kNativeFile = L"rubiconvr_native.txt";
 
 struct StereoConfig {
@@ -72,6 +72,11 @@ struct StereoConfig {
     bool noPause = false;
     int skipFirst = -1, skipLast = -1;
     bool listTable = false;
+    // The scan for the right eye's constants (nstereo/EyeScan.h). `slowscan`: without the prefilter, as it was
+    // before (the reference; about 30 ms a frame). `verifyfast`: every 16th frame both scans run over the same
+    // bytes and their plans are compared (logged; they must be the same, bit for bit).
+    bool slowScan = false;
+    bool verifyFast = false;
     // Which view-projections the right eye patches: 0 all, 1 only those bound by lists that draw the scene
     // (a pass with the screen-sized depth target), 2 none.
     int vpMode = 0;
@@ -247,6 +252,12 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "nopause") {
                 c.noPause = true;
                 r.notes.push_back("nopause");
+            } else if (key == "slowscan") {
+                c.slowScan = true;
+                r.notes.push_back("slowscan");
+            } else if (key == "verifyfast") {
+                c.verifyFast = true;
+                r.notes.push_back("verifyfast");
             } else if (key == "lists") {
                 c.listTable = true;
                 r.notes.push_back("lists");

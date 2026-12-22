@@ -1105,3 +1105,87 @@ ranges that matched last frame, the rest every so often) is the next step for th
      neighbourhood.
    - Not identical: state or feedback. `lists`, then halve with `skiplists A B` until the brightness returns;
      the list that matters is named by its passes in the `lists` table.
+
+### 8t. Run44: the right eye is right, at 21 pairs a second; the scan made cheap (2026-12-22)
+
+**Run44** (`52abab8`, the AC test, 3840x2160, `eyes`, `nopause`). The snap's note: the right eye at 100 % of the
+left's brightness, streak ratio 1.00, the right camera 0.0603 m along the left's right axis. The owner: flicker
+and judder. The log:
+- `native: per second: 21..24 frames`, `xr eyes: 21.0 new pairs`, image age 91 to 108 ms.
+- `right eye: 22 frames patched ... 1045 to 1277 KB of constants read a frame; patch 26 to 34 ms avg, 41 max;
+  the worker waited for the GPU at most 9 to 13 ms`. A frame is about 45 ms; the patch is 29 of them.
+- About 280 patches a frame in about 70 000 16-byte steps.
+
+**Where the 29 ms went** (`ns_scan_selftest`'s benchmark: 1.2 MB made like the dumps, 4 cameras; the same loops
+as the game ran, 28.6 to 34.7 ms on the build machine, so the benchmark stands for the live cost):
+- Each step ran `Classify` for each camera (about ten shapes each), and nearly every step is nothing.
+- When a view-projection was found, a second loop compared every step with up to 16 inverses (`SameMatrix`,
+  which worked out its tolerance again for each of them).
+- All of it ran AFTER the left eye's lists were done, with the GPU's queue waiting on our fence: the GPU stood
+  still for the whole scan. The upload memory itself was already read once, with streaming loads (the second
+  loop read it a second time).
+
+**Built** (`nstereo/EyeScan.h`, `render/NsReplay.cpp`, `ns_scan_selftest`):
+- **A plan, then the writes.** The scan no longer writes as it goes: it makes a plan (each place, the bytes
+  expected there, the new bytes). It runs right at Present, WHILE the GPU draws the left eye. When the left
+  eye's lists are done, the plan is written (a few hundred 16- or 64-byte writes) and the queue goes on. The
+  queue waits for the writes, not the scan.
+  - A write happens only if the place still holds the bytes the plan was made from. A place the game has
+    written since (the next frame's constants in a neighbouring slot) is left alone and counted.
+  - Putting back is unchanged: in reverse, only where our value is still there.
+- **A prefilter before any matrix maths** (SSE2, four rows at a time). For each 16-byte row a few bits are set,
+  each NECESSARY for one of the exact tests, with a wider tolerance: the row starts like a camera's right or
+  forward axis or its position; its last value is the forward's; it is (0, 0, w, small) (an inverse
+  view-projection's or a projection's last row) or (0, 0, 0, 1); and the transposed forms' rows. A step gets
+  the exact tests only when its four rows' bits allow one. On the benchmark 6 % of the steps do.
+- **The inverses' second pass** looks only where the largest value of one of the inverses sits (within
+  `SameMatrix`'s own tolerance), found the same way, and reads our copy with the plan's writes in it instead of
+  the upload memory a second time.
+- **The exact tests are untouched** (`Classify`, `SameMatrix`, `Patch`). The scan's loop body is one piece of
+  code, run with the prefilter or without it (the reference: the scan as it was). The self-test compares the two
+  plans bit for bit: run44-like constants in ranges of 4 KB, 64 KB and 1.2 MB, every word of the bisect kit, a
+  camera along the axes at the origin (zeros and identities then look like camera rows), a refused frame,
+  matrices in a range's last rows, and 300 buffers made of the cameras' own numbers with matrices dropped in.
+- **The benchmark** (1.2 MB, 4 cameras, 1242 patches, more than four times run44's): 28.6 ms without the
+  prefilter, 1.15 ms with it (the row flags 0.33 ms, the step masks 0.14 ms, the rest the exact tests and the
+  records). With 6 cameras: 32.7 ms and 1.2 ms.
+- **Discovery off the patch thread.** Every 2 s the worker read every CBV range ever made for up to 200 ms,
+  whenever no job had come for 5 ms; a job that came meanwhile waited, and the queue with it. It runs on a
+  thread of its own now (as the search does). The worker runs above normal priority: the queue waits for it to
+  wake twice a frame.
+- **The cost line**, once a second:
+  `native: cost: scan X ms (N bytes, M candidates; read + match), patch Y, restore Z, replay submit W (prepare,
+  the two eye copies, the lists), wait V (the left eye's GPU, the right eye's); total T ms/frame (max); recording
+  the mirrors R ms/frame (calls); S writes skipped`.
+  - `scan` overlaps the left eye's GPU time; the queue is held only for `patch` and `restore`.
+  - `wait`: the worker waiting on our fence: for the left eye's lists (what was left of them after the scan),
+    then for the right eye's lists. The second is the right eye's GPU time.
+  - `total`: from the Present to the constants being back, when the game's next lists can run.
+  - `replay submit`: the Present thread's own time in our detour.
+  - `recording the mirrors`: what the second recording and the bind observer add on the game's recording
+    threads, estimated from every 61st call.
+- **`verifyfast`**: every 16th frame both scans run over the same bytes; `native: verifyfast:` says each second
+  whether the plans were the same and what each took (those frames hitch by the slow scan's 30 ms). **`slowscan`**
+  runs the scan without the prefilter (still as a plan), to compare frame rates.
+
+**Not built, and why:**
+- **Remembering last frame's places** (a full scan only every N frames). The mission's constants are a
+  per-frame ring (8g: a block's place moves on within 250 ms), so last frame's places are not this frame's,
+  and a frame that misses one matrix shows it as a wrong picture in one eye. With the scan at about 1 ms and
+  off the queue's path there is nothing left to win by skipping it.
+- **A shadow copy of the game's writes.** The game writes through its own mapped pointer; seeing those writes
+  would need a hook in the exe (never) or page guards on 512 MB (slow). One streaming read a frame is what
+  remains (the cost line's `read`).
+- **Passes that do not need the right eye** (beyond the shadow-only lists). It needs the live `lists` table;
+  the cost line's `the right eye's` wait is the size of that prize.
+
+**What to expect.** Run44's frame was about 45 ms with 29 ms of scan. Without it the frame is the game's own
+work plus the right eye's GPU time: about 16 ms in that spot (60 pairs a second) if nothing else was hidden
+behind the scan. Whether it reaches 90 is the GPU's two eyes at 4K; the cost line says which part is left.
+
+**The live check:** `eyes`, `nopause`; read `native: cost:` and the `native: per second:` frames.
+1. `scan` about 1 ms and `total` near `wait`: the scan is no longer the cost. The pairs a second are then set by
+   `wait` (the GPU) and the game.
+2. Add `verifyfast` for a few seconds: "the plans are the same, bit for bit". Then take it out.
+3. `writes skipped` above a few a second: the game rewrites places between the Present and the left eye's end;
+   look at which ranges (the next step would be to scan those after the wait).
