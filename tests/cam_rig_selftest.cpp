@@ -192,7 +192,7 @@ int main() {
 
     // ---- Freshness and yaw maths.
     {
-        Place pl;
+        RigPlace pl;
         Check(!Fresh(pl, 1000), "fresh: never read");
         pl.tick = 1000;
         Check(Fresh(pl, 1100) && !Fresh(pl, 1101), "fresh: 100 ms");

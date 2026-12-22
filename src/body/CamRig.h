@@ -15,6 +15,7 @@
 #include <cstring>
 #include <vector>
 
+#include "body/PlaceMath.h"
 #include "bridge/Memory.h"
 #include "camwrite/CamMath.h"
 
@@ -81,16 +82,7 @@ inline uint32_t U32At(const uint8_t* p) {
 }
 inline bool Finite(V3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
-// The yaw of a direction on the floor (degrees, 0 = +Z, positive toward +X).
-inline float YawOf(V3 d) { return std::atan2(d.x, d.z) * 57.29578f; }
-// The signed difference a - b in degrees, wrapped to -180..180.
-inline float YawDiff(float a, float b) { return std::fmod(a - b + 540.0f, 360.0f) - 180.0f; }
-
-// +Z rotated by the unit quaternion (x, y, z, w): the third row of its row-vector rotation matrix.
-inline V3 QuatForward(const float q[4]) {
-    const float x = q[0], y = q[1], z = q[2], w = q[3];
-    return {2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)};
-}
+// YawOf, YawDiff, QuatForward: body/PlaceMath.h.
 
 struct PhysPlace {
     V3 pos;               // where the camera sees the AC (the height offset added when its state says so)
@@ -378,9 +370,7 @@ inline bool SameCamera(const CamPose& a, const CamPose& b, float posEps = 0.05f,
            camwrite::Dot(a.up, b.up) >= dotMin;
 }
 
-// PlayerIns +0x5F0: the AC's world position the motion search found live (run27, steady at (0, -5.5,
-// 26.2) in the chase camera's frame); logged against the physics module's.
-inline constexpr uint32_t kPlayerPos = 0x5F0;
+// PlayerIns +0x5F0 (kPlayerPos, body/PlaceMath.h): logged against the physics module's.
 
 // Where an object holds `value` (8-byte aligned): the followed-character field.
 inline std::vector<uint32_t> FindQword(const uint8_t* obj, size_t n, uint64_t value) {
@@ -395,7 +385,8 @@ inline std::vector<uint32_t> FindQword(const uint8_t* obj, size_t n, uint64_t va
 
 // ---- The published place (CamRig.cpp) ---------------------------------------------------------------------------
 
-struct Place {
+// RigPlace, not Place: body/HavokWorld.h has its own (HavokPlace), and both are built into one DLL.
+struct RigPlace {
     V3 pos;                  // the AC's position, as the chase camera reads it (world, metres)
     bool hasYaw = false;
     float yawDeg = 0;        // its facing on the floor (0 = +Z, positive toward +X)
@@ -404,22 +395,28 @@ struct Place {
     bool chaseCamDrawn = false;  // the game camera is ChrCam's result now (SameCamera; not the garage,
                                  // a menu's camera or a cutscene), from the newest look (4 a second)
     int chrCamMode = -1;     // ChrCam +0x15C
+    // From the newest look (4 a second), for the facing comparison (PlaceProbes.cpp):
+    bool hasStick = false;
+    float stickYawDeg = 0;   // ChrCam's own camera (+0x10): the chase camera the right stick orbits
+    bool hasView = false;
+    float viewYawDeg = 0;    // the game camera as drawn (cam 1, else 0, 3: the camera write's when it owns it)
     uint64_t tick = 0;       // GetTickCount64 of the read
 };
 
 // The newest place is fresh for this long.
 inline constexpr uint64_t kFreshMs = 100;
-inline bool Fresh(const Place& p, uint64_t nowMs) { return p.tick && nowMs >= p.tick && nowMs - p.tick <= kFreshMs; }
+inline bool Fresh(const RigPlace& p, uint64_t nowMs) { return p.tick && nowMs >= p.tick && nowMs - p.tick <= kFreshMs; }
 
 struct CamRig {
-    // From the loader's thread after bridge::Start: starts the probe's thread when
-    // rubiconvr_place_camrig.txt is next to the game's exe.
-    static void Start();
+    // From the place probes' switch thread (body/PlaceProbes.h) when rubiconvr_place_camrig.txt appears
+    // next to the game's exe (true) or goes (false). The first `true` opens the log and starts the probe's
+    // thread; while off, that thread reads nothing of the game's and publishes nothing.
+    static void Switch(bool on);
     // The newest place: a copy, no game memory, no lock. False before the first read, when the newest
-    // read failed, or when it is older than 100 ms. `yawDeg` may be null; it is left alone when the
-    // facing is not known.
+    // read failed, when it is older than 100 ms, or while the probe is off. `yawDeg` may be null; it is
+    // left alone when the facing is not known.
     static bool Latest(V3* pos, float* yawDeg);
-    static bool Latest(Place* out);
+    static bool Latest(RigPlace* out);
 };
 
 inline constexpr const wchar_t* kSwitchFile = L"rubiconvr_place_camrig.txt";

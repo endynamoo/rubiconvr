@@ -6,6 +6,8 @@
 //                             -> rubiconvr_head_probe.log
 //   rubiconvr_head_hide.txt   writes fields of the head's entity (or every part's with "all"), validated
 //                             first (HeadHide.h ParseHideConfig); removing the file puts the game's values back
+// Both are checked every 250 ms (switched live). While either is there, one compact `headhide: 1s:` line a
+// second in rubiconvr.log.
 #include "body/HeadHide.h"
 
 #include <windows.h>
@@ -398,6 +400,7 @@ struct HideState {
     uint64_t lastCheck = 0, lastBuild = 0, lastReport = 0, builtAt = 0;
     bool readBack = false;
     bool saidNoTarget = false;
+    const char* waitWhy = "";   // the newest Wait() reason, for the per-second line
 } g_hide;
 
 void RestoreAll(const char* why) {
@@ -416,6 +419,34 @@ void RestoreAll(const char* why) {
 void Wait(const char* why) {
     if (!g_hide.saidNoTarget) Log("headhide: hide waits: %s", why);
     g_hide.saidNoTarget = true;
+    g_hide.waitWhy = why;
+}
+
+// Each second while a switch file is there: one compact line in rubiconvr.log (the probe's detail is in its
+// own log; the hide's events in this one as before).
+void LogCompact(bool probeFile, bool hideFile) {
+    static HoldStats last;
+    char probe[96], hide[224];
+    if (probeFile && g_probe.on)
+        std::snprintf(probe, sizeof(probe), "probe ON (%d entities watched, %d sweeps)", static_cast<int>(g_probe.watches.size()),
+                      g_probe.walks);
+    else
+        std::snprintf(probe, sizeof(probe), "probe %s", probeFile ? "starting" : "off");
+    const HoldStats& h = g_hide.hold;
+    const auto delta = [](uint64_t now, uint64_t before) { return static_cast<unsigned long long>(now >= before ? now - before : now); };
+    if (!hideFile) {
+        std::snprintf(hide, sizeof(hide), "hide off");
+    } else if (g_hide.ops.empty()) {
+        std::snprintf(hide, sizeof(hide), "hide WAITING (%s)", g_hide.waitWhy[0] ? g_hide.waitWhy : "no target yet");
+    } else {
+        std::snprintf(hide, sizeof(hide), "hide ON: %d fields on %d entit%s (%s): writes +%llu, reverted by the game +%llu, "
+                      "refused +%llu",
+                      static_cast<int>(g_hide.ops.size()), static_cast<int>(g_hide.targets.size()),
+                      g_hide.targets.size() == 1 ? "y" : "ies", g_hide.config.allParts ? "all parts" : "the head",
+                      delta(h.writes, last.writes), delta(h.reverted, last.reverted), delta(h.refused, last.refused));
+    }
+    last = h;
+    Log("headhide: 1s: %s; %s", probe, hide);
 }
 
 // Finds the player's AC, validates its entities' layout, and makes the ops from their current bytes.
@@ -541,7 +572,7 @@ DWORD WINAPI Thread(LPVOID) {
     Log("headhide: ready (player reads %s, writes %s); switches %ls (probe), %ls (hide)", reads ? "on" : "OFF",
         writes ? "on" : "OFF (needs the known build)", kProbeFile, kHideFile);
     if (!reads) return 0;
-    uint64_t lastFiles = 0;
+    uint64_t lastFiles = 0, lastCompact = 0;
     bool probeFile = false, hideFile = false;
     for (;;) {
         const uint64_t now = GetTickCount64();
@@ -551,6 +582,10 @@ DWORD WINAPI Thread(LPVOID) {
             hideFile = writes && FileThere(kHideFile);
             if (!probeFile) ProbeOff();
             if (!hideFile) HideOff();
+        }
+        if ((probeFile || hideFile) && now - lastCompact >= 1000) {
+            lastCompact = now;
+            LogCompact(probeFile, hideFile);
         }
         if (probeFile) ProbeTick(now);
         if (hideFile) HideTick(now);

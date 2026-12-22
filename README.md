@@ -55,6 +55,13 @@ view is still being fixed, so only the left is shown. The flat game window, reco
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
+**2026-12-22**
+- 🧪 **Which way the AC faces, three ways at once:** the two read-only probes of the AC's place (the chase
+  camera's own chain and the physics world) and the head hide are now in the stereo build, each switched on
+  and off live by its file next to the game, without a restart; once a second the log lines up the AC's
+  facing by each probe and by the AC eyes against the way the AC travels, so one test run shows which is
+  right (#?).
+
 **2026-12-21, day one**
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
   frame's drawing again for your right eye, with the camera moved by the distance between your eyes. Both

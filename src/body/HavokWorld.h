@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "body/PlaceMath.h"
 #include "camwrite/CamMath.h"
 
 namespace rv::acplace {
@@ -99,8 +100,7 @@ inline bool IdentityRotation(const HkXf& x, float eps = 1e-4f) {
     return std::fabs(x.x.x - 1) < eps && std::fabs(x.y.y - 1) < eps && std::fabs(x.z.z - 1) < eps;
 }
 
-// Degrees about +Y of a direction on the floor (0: +Z, 90: +X), as BodyPose.h's YawDeg.
-inline float YawOf(V3 d) { return std::atan2(d.x, d.z) * 57.29578f; }
+// YawOf (degrees about +Y of a direction on the floor, 0: +Z, 90: +X): body/PlaceMath.h.
 
 // The yaw of the local +Z axis (the body's forward), and whether there is one: a rotation that is the
 // identity (a character proxy's upright capsule) or a +Z pointing straight up or down has no yaw.
@@ -277,20 +277,15 @@ inline constexpr float kCutJump = 25.0f;
 
 // ---- The ground truth: PlayerIns +0x5F0 (live, run27) --------------------------------------------------
 
-// The AC-eyes motion search found the AC's world position at PlayerIns +0x5F0 in run27 (steady at (0, -5.5,
-// 26.2) in the chase camera's frame, 0.3 m wander). The player's Havok body is the one whose translation
-// is within kTruthMatch of it; its rotation is the AC's facing.
-inline constexpr uint32_t kPlayerPos = 0x5F0;
+// The AC-eyes motion search found the AC's world position at PlayerIns +0x5F0 in run27 (kPlayerPos,
+// body/PlaceMath.h). The player's Havok body is the one whose translation is within kTruthMatch of it;
+// its rotation is the AC's facing.
 inline constexpr float kTruthMatch = 3.0f;
 
 // Around kPlayerPos, the PlayerIns's own turn, if it keeps one: the bytes [kTurnScanFrom, kTurnScanTo).
 inline constexpr uint32_t kTurnScanFrom = 0x500, kTurnScanTo = 0x700;
 
-// The +Z axis turned by the unit quaternion (x, y, z, w).
-inline V3 QuatForward(const float q[4]) {
-    const float x = q[0], y = q[1], z = q[2], w = q[3];
-    return {2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)};
-}
+// QuatForward (the +Z axis turned by the unit quaternion (x, y, z, w)): body/PlaceMath.h.
 
 enum class TurnKind : uint8_t { Quat, Rows };
 struct TurnCandidate {
@@ -341,7 +336,8 @@ inline const char* HowText(How h) {
     return "?";
 }
 
-struct Place {
+// HavokPlace, not Place: body/CamRig.h has its own (RigPlace), and both are built into one DLL.
+struct HavokPlace {
     uint64_t tick = 0;      // GetTickCount64 of the read
     How how = How::None;
     int body = -1;          // the body's index in the world's array (-1: a proxy without a body)

@@ -48,6 +48,10 @@ struct Anchor {
     bool fromPose = false;   // the bone from the moving pose (else from the rest pose)
     int boneIndex = -1;
     char boneName[32] = {};
+    // Where bodyFwd comes from, for the probes' facing comparison: a constant (BodyTurn.h's TurnText for
+    // the turn search, BodyPlace.h's RotText for the placement's own rotation), "" when the turn is not known.
+    const char* facingFrom = "";
+    uint32_t facingOff = 0;
 };
 
 // In play: the game camera within 100 m of the AC (a scene's camera far away is not). No facing test:
@@ -140,5 +144,11 @@ void Kick();
 // next read). No game memory read, no lock: a copy. False until the AC is found, when the newest read
 // failed, or when it is older than 100 ms (`why`: one short phrase, a constant).
 bool Latest(Anchor* out, const char* bone, const char** why);
+
+// For the place probes' facing comparison (body/PlaceProbes.cpp), from any thread: the newest anchor as
+// it was published. No game memory, no lock; unlike Latest it never starts the AC eyes' threads and never
+// changes the bone asked for (the camera watcher owns that). False when the AC eyes are not running,
+// nothing valid was published, or it is over 1 s old (`why`, when given: one short phrase, a constant).
+bool Peek(Anchor* out, const char** why = nullptr);
 
 }  // namespace rv::acEyes

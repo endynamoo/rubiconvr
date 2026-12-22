@@ -134,6 +134,11 @@ them ("reverted" in the log every 10 s). Removing the file puts the game's value
 
 An empty file writes nothing (it says so).
 
+Both files are checked every 250 ms, so the probe and the hide switch on and off live. While either is there,
+one compact line a second goes into rubiconvr.log: `headhide: 1s: probe ON (N entities watched, N looks);
+hide ON: N fields on 1 entity (the head): writes +N, reverted by the game +N, refused +N` (or `hide WAITING
+(why)`). Integrated with the place probes on feat/int-probes (2026-12-22); the write route is unchanged.
+
 ## 7. The next live test (AC TEST, flat screen)
 
 1. `rubiconvr_head_probe.txt` (empty) next to the game, AC TEST, stand 20 s. The log must show

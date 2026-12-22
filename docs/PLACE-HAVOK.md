@@ -67,3 +67,7 @@ the AC test, boost straight 30 m, turn, boost again.
 
 Before shipping: CSHavokMan, the wrapper's and hknpWorld's vtables become signatures in the bridge's
 registry (now gated on the known build).
+
+Integrated (feat/int-probes): the file is checked twice a second, so the probe switches on and off live; its
+yaw is compared with the camera rig's and the AC eyes' in one `facing:` line a second in rubiconvr.log
+(AC-PLACE-CAMRIG.md section 4).

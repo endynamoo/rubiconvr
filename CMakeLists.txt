@@ -298,6 +298,11 @@ rv_selftest(cam_rig_selftest)
 # turn candidates (body/HavokWorld.h).
 target_sources(rubiconvr PRIVATE src/body/HavokPlace.cpp)
 rv_selftest(havok_place_selftest)
+# The two place probes switched live (their files checked twice a second) and the `facing:` line that
+# compares their yaws with the AC eyes' (src/body/PlaceProbes.h). Pure parts: yaws, quaternions, the
+# heading of travel and the facing score (body/PlaceMath.h).
+target_sources(rubiconvr PRIVATE src/body/PlaceProbes.cpp)
+rv_selftest(place_math_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

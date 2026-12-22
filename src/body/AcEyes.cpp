@@ -742,6 +742,13 @@ DWORD WINAPI AnchorThread(void*) {
                     s.anchor.fromPose = a.fromPose;
                     s.anchor.boneIndex = i;
                     strncpy_s(s.anchor.boneName, g_layout.skeleton.bones[i].c_str(), _TRUNCATE);
+                    if (g_layout.hasTurn) {  // the same order as ReadPlace: the turn search wins
+                        s.anchor.facingFrom = TurnText(g_layout.turn.kind);
+                        s.anchor.facingOff = g_layout.turn.off;
+                    } else if (g_layout.rot != RotKind::None) {
+                        s.anchor.facingFrom = RotText(g_layout.rot);
+                        s.anchor.facingOff = g_layout.rotOff;
+                    }
                 } else {
                     s.why = ReadFailText(r);
                 }
@@ -813,6 +820,26 @@ bool Latest(Anchor* out, const char* bone, const char** why) {
     }
     if (GetTickCount64() - s.tick > 100) {
         *why = "the anchor thread's newest read is over 100 ms old";
+        return false;
+    }
+    *out = s.anchor;
+    return true;
+}
+
+bool Peek(Anchor* out, const char** why) {
+    static const char* kUnused = nullptr;
+    if (!why) why = &kUnused;
+    Snap s;
+    if (!g_snap.Read(&s)) {
+        *why = "not running (no `anchor ac`, no body probe)";
+        return false;
+    }
+    if (!s.valid) {
+        *why = s.why;
+        return false;
+    }
+    if (GetTickCount64() - s.tick > 1000) {
+        *why = "its newest read is over 1 s old";
         return false;
     }
     *out = s.anchor;

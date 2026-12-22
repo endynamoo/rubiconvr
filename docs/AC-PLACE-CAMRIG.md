@@ -123,3 +123,39 @@ straight about 30 m, then orbit the camera with the right stick.
 | `DIFFERENT` on the player line | the camera reads another character than the PlayerIns: the log names it |
 | the AC far from the camera, or wrong frame | the physics position is in another frame than the camera: the `followers` lines give the rig's own copy |
 | yaw lines that follow the camera's yaw while boosting forward | the quaternion is the AC's facing |
+
+## 4. Integrated with the Havok probe and the head hide (feat/int-probes, 2026-12-22)
+
+In the integrated build (native stereo, AC eyes, render size) the two place probes and the head hide are
+all built in, each **off until its file is next to the game's exe, and switched live**: a thread of ours
+(`body/PlaceProbes.cpp`) checks `rubiconvr_place_camrig.txt` and `rubiconvr_place_havok.txt` twice a
+second (the head hide's own thread checks its two files every 250 ms, as before). Removing a file stops that
+probe's reads at once; putting it back starts it afresh (same session, no rebuild, no restart). The two
+probes' types are now `RigPlace` and `HavokPlace` (they were both `Place` in one namespace: a redefinition
+in one file, and two layouts behind one name across the DLL); the shared maths is `body/PlaceMath.h`.
+
+Threads: each probe has its own (the rig every 8 ms, Havok four times a second, the head hide every 2 ms
+while it holds fields); none reads the game on the camera watcher's or the render thread's path. The
+watcher still reads only the AC eyes' published anchor; the probes share only the bridge's region cache
+with the AC eyes' anchor thread (one short lock per read).
+
+**The `facing:` line** (rubiconvr.log, once a second while either place probe is on), from published
+copies only (no game memory):
+
+```
+facing: camrig yaw=Y havok yaw=Y aceyes=Y (a quaternion at +0x5A0) stick-cam yaw=Y view yaw=Y | heading H at S m/s | vs heading: camrig E deg over N looks (offset O, steady C, P% within 20); havok ...; best camrig
+```
+
+- `camrig`: the physics module's quaternion (+0x50); `havok`: the +Z of the Havok body at PlayerIns
+  +0x5F0; `aceyes`: the facing the head camera uses (its turn search's field), `camera` while it has
+  none (the view then takes the game camera's yaw), `none (why)` without an anchor (no `anchor ac`, the
+  garage, a load); `stick-cam`: ChrCam's own camera (+0x10), which the right stick orbits; `view`: the
+  camera as drawn (ours while the camera write owns it). `off` = that probe's file is not there,
+  `no-read`/`no-body` = on but nothing fresh.
+- The heading is the AC's travel over the last second (camera rig's position, else Havok's, else the AC
+  eyes'), counted at 5 m/s or more. Each yaw is scored against it four times a second: the mean error, the
+  fixed `offset` (a source right up to an axis turn shows e.g. 90 or 180 with `steady` near 1), and the
+  share within 20 deg. `best` names the lowest mean error under 30 deg after 12 looks.
+
+Each probe also logs one compact line a second in rubiconvr.log: `rig: 1s:`, `havok place: 1s:`,
+`headhide: 1s:`.

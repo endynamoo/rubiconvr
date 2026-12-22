@@ -5,11 +5,13 @@
 // One thread: the rig's chain every 8 ms, published through a sequence lock (CamRig::Latest: a copy, no
 // game memory, no lock); four times a second the game camera, the chase check, whether the drawn camera
 // is ChrCam's, and the rig's own copies; each second a few lines in rubiconvr_place_camrig.log (this
-// thread only).
+// thread only) and one compact `rig: 1s:` line in rubiconvr.log. Switched live (CamRig::Switch, from
+// body/PlaceProbes.cpp's thread): while its file is away the thread reads nothing and publishes nothing.
 #include "body/CamRig.h"
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <string>
@@ -23,7 +25,8 @@ namespace rv::acplace {
 namespace {
 
 FILE* g_log = nullptr;
-stereo::SeqBox<Place> g_place;
+stereo::SeqBox<RigPlace> g_place;
+std::atomic<bool> g_on{false};  // the switch file is there (CamRig::Switch)
 
 std::wstring ExeDir() {
     wchar_t path[MAX_PATH]{};
@@ -219,10 +222,24 @@ std::string PlayerQuats(uint64_t player) {
     return out.empty() ? " none" : out;
 }
 
+// Each second, the compact line in rubiconvr.log (the details are in the probe's own log).
+void LogCompact(const State& s, const RigRead& r, V3 ins) {
+    const PhysPlace& p = r.place;
+    char yaw[16];
+    if (p.hasRot) std::snprintf(yaw, sizeof(yaw), "%.1f", p.yawDeg);
+    else std::snprintf(yaw, sizeof(yaw), "UNKNOWN");
+    const ChaseCheck::Stats c = s.chase.Get();
+    Log("rig: 1s: AC (%.1f, %.1f, %.1f) yaw %s, %.2f m from PlayerIns +0x5F0, %.1f m/s; the camera reads %s; ChrCam mode %d %s; "
+        "chase %s",
+        p.pos.x, p.pos.y, p.pos.z, yaw, camwrite::Len(ins - p.pos), camwrite::Len(p.vel), r.chrIsPlayer ? "the player" : "ANOTHER object",
+        s.mode, s.drawn ? "DRAWN" : "not drawn", c.consistent ? "CONSISTENT" : !c.moved ? "(not moved 15 m)" : "NOT consistent");
+}
+
 // Each second.
 void LogSecond(State& s, const RigRead& r) {
     const PhysPlace& p = r.place;
     const V3 ins = ReadV3(r.player + kPlayerPos);
+    LogCompact(s, r, ins);
     PLog("rig: player 0x%llX, the camera reads 0x%llX (%s%s), physics 0x%llX vt +0x%X: AC at (%.2f, %.2f, %.2f)%s, raw y %.2f; "
          "PlayerIns +0x5F0 (%.2f, %.2f, %.2f), %.3f m apart",
          U(r.player), U(r.chr), r.chrIsPlayer ? "SAME" : "DIFFERENT", r.chrIsPlayerClass ? ", a PlayerIns" : ", not a PlayerIns",
@@ -285,9 +302,26 @@ void LogSecond(State& s, const RigRead& r) {
 
 DWORD WINAPI RigThread(void*) {
     State s;
-    uint64_t lastLook = 0, lastSecond = 0, lastFollowers = 0;
-    bool saidOff = false;
+    uint64_t lastLook = 0, lastSecond = 0, lastFollowers = 0, lastFailSecond = 0;
+    bool saidOff = false, wasOn = false;
     for (;;) {
+        // The switch: off, nothing of the game's is read and nothing published; on again, a fresh start.
+        if (!g_on.load(std::memory_order_acquire)) {
+            if (wasOn) {
+                g_place.Write(RigPlace{});  // tick 0: not fresh
+                PLog("rig: ---- switched OFF (%ls removed): nothing read ----", kSwitchFile);
+                Log("rig: switched OFF (%ls removed): the camera-rig probe reads nothing", kSwitchFile);
+                wasOn = false;
+            }
+            Sleep(250);
+            continue;
+        }
+        if (!wasOn) {
+            s = State{};
+            lastLook = lastSecond = lastFollowers = lastFailSecond = 0;
+            wasOn = true;
+            PLog("rig: ---- switched ON (%ls there) ----", kSwitchFile);
+        }
         if (!bridge::Started()) {
             Sleep(250);
             continue;
@@ -305,13 +339,17 @@ DWORD WINAPI RigThread(void*) {
         const RigFail f = ReadRig(bridge::Mem(), t.Get(bridge::Addr::WorldChrMan), t.Get(bridge::Addr::WorldChrManVtable),
                                   t.Get(bridge::Addr::PlayerInsVtable), t.Get(bridge::Addr::ChrCamVtable), &r);
         const uint64_t now = GetTickCount64();
-        Place pl;
+        RigPlace pl;
         if (f != RigFail::None) {
             g_place.Write(pl);  // tick 0: not fresh
             if (f != s.lastFail || !s.saidFail) {
                 PLog("rig: %s", RigFailText(f));
                 Log("rig: %s", RigFailText(f));
                 s.saidFail = true;
+                lastFailSecond = now;
+            } else if (now - lastFailSecond >= 1000) {
+                lastFailSecond = now;
+                Log("rig: 1s: %s", RigFailText(f));
             }
             s.lastFail = f;
             if (s.player) {
@@ -349,6 +387,10 @@ DWORD WINAPI RigThread(void*) {
         pl.chase = s.chase10s;
         pl.chaseCamDrawn = s.drawn;
         pl.chrCamMode = s.mode;
+        pl.hasStick = s.chrCamOk && (std::fabs(s.chrCamPose.fwd.x) + std::fabs(s.chrCamPose.fwd.z) > 1e-3f);
+        pl.stickYawDeg = pl.hasStick ? YawOf(s.chrCamPose.fwd) : 0.0f;
+        pl.hasView = s.haveCam && (std::fabs(s.cam.fwd.x) + std::fabs(s.cam.fwd.z) > 1e-3f);
+        pl.viewYawDeg = pl.hasView ? YawOf(s.cam.fwd) : 0.0f;
         g_place.Write(pl);
         if (now - lastSecond >= 1000) {
             lastSecond = now;
@@ -365,27 +407,31 @@ DWORD WINAPI RigThread(void*) {
 
 }  // namespace
 
-void CamRig::Start() {
+// The switch thread only (one caller): the first `on` opens the log and starts our thread.
+void CamRig::Switch(bool on) {
     static bool started = false;
-    if (started) return;
-    const std::wstring dir = ExeDir();
-    if (GetFileAttributesW((dir + kSwitchFile).c_str()) == INVALID_FILE_ATTRIBUTES) return;
-    started = true;
-    g_log = _wfopen((dir + kLogFile).c_str(), L"w");
-    Log("rig: %ls is there: the camera-rig probe runs (read-only, %ls %s)", kSwitchFile, kLogFile, g_log ? "open" : "NOT OPEN");
-    PLog("Rubicon Eyes camera-rig probe (docs/AC-PLACE-CAMRIG.md): the AC's place as the chase camera reads it. Read-only.");
-    if (HANDLE th = CreateThread(nullptr, 0, RigThread, nullptr, 0, nullptr)) CloseHandle(th);
+    if (on && !started) {
+        started = true;
+        g_log = _wfopen((ExeDir() + kLogFile).c_str(), L"w");
+        Log("rig: %ls is there: the camera-rig probe runs (read-only, %ls %s)", kSwitchFile, kLogFile, g_log ? "open" : "NOT OPEN");
+        PLog("Rubicon Eyes camera-rig probe (docs/AC-PLACE-CAMRIG.md): the AC's place as the chase camera reads it. Read-only.");
+        g_on.store(true, std::memory_order_release);
+        if (HANDLE th = CreateThread(nullptr, 0, RigThread, nullptr, 0, nullptr)) CloseHandle(th);
+        return;
+    }
+    if (on && !g_on.load(std::memory_order_relaxed)) Log("rig: %ls is back: the camera-rig probe runs again", kSwitchFile);
+    g_on.store(on, std::memory_order_release);
 }
 
-bool CamRig::Latest(Place* out) {
-    Place p;
-    if (!g_place.Read(&p) || !Fresh(p, GetTickCount64())) return false;
+bool CamRig::Latest(RigPlace* out) {
+    RigPlace p;
+    if (!g_on.load(std::memory_order_acquire) || !g_place.Read(&p) || !Fresh(p, GetTickCount64())) return false;
     *out = p;
     return true;
 }
 
 bool CamRig::Latest(V3* pos, float* yawDeg) {
-    Place p;
+    RigPlace p;
     if (!Latest(&p)) return false;
     *pos = p.pos;
     if (yawDeg && p.hasYaw) *yawDeg = p.yawDeg;

@@ -12,7 +12,10 @@
 //   (or whose userData points back at the player) is the player's own;
 // - each look: the watched bodies' transforms with the camera read before and after; the chase-offset
 //   classifier (HavokWorld.h) per body;
-// - the choice (owner first, then chase), published through a sequence lock for Havok::Latest.
+// - the choice (owner first, then chase), published through a sequence lock for Havok::Latest;
+// - each second, one compact `havok place: 1s:` line in rubiconvr.log.
+// Switched live (Havok::Switch, from body/PlaceProbes.cpp's thread): while the file is away the thread
+// reads nothing of the game's and publishes nothing; back, it starts afresh.
 #include "body/HavokPlace.h"
 
 #include <windows.h>
@@ -43,7 +46,8 @@ using bridge::PlausiblePointer;
 
 FILE* g_log = nullptr;
 std::once_flag g_once;
-stereo::SeqBox<Place> g_place;
+std::atomic<bool> g_on{false};      // the switch file is there (Havok::Switch)
+stereo::SeqBox<HavokPlace> g_place;
 std::atomic<uint64_t> g_world{0};   // the hknpWorld our thread uses (for ReadNow)
 
 constexpr float kWatchRange = 60.0f;   // moving bodies this near the camera are watched
@@ -611,7 +615,7 @@ void Choose(State& s, bool chaseAllowed) {
 }
 
 void PublishChoice(const State& s) {
-    Place p;
+    HavokPlace p;
     p.tick = GetTickCount64();
     if (s.pickFresh) {
         p.how = How::Truth;
@@ -693,7 +697,7 @@ void LogSecond(const State& s, bool chaseAllowed) {
              ch.body >= 0 ? "a body in use" : "names no body in use", static_cast<unsigned long long>(ch.proxy.userData),
              ObjectText(ch.proxy.userData).c_str(), camwrite::Len(p - cam.pos));
     }
-    Place p;
+    HavokPlace p;
     if (g_place.Read(&p) && p.how != How::None) {
         const V3 l = CameraLocal(cam, p.pos);
         PLog("player: %s body #%d at (%.2f, %.2f, %.2f), yaw %.1f deg%s, v %.1f m/s; %.1f m from the camera, in its frame "
@@ -702,6 +706,33 @@ void LogSecond(const State& s, bool chaseAllowed) {
              p.hasYaw ? "" : " (none: the rotation is the identity)", camwrite::Len(p.vel), camwrite::Len(p.pos - cam.pos), l.x,
              l.y, l.z, YawOf(cam.fwd));
     }
+}
+
+const char* HowShort(How h) {
+    return h == How::Truth ? "TRUTH (+0x5F0)" : h == How::Owner ? "OWNER" : h == How::Chase ? "CHASE" : "none";
+}
+
+// Each second, the compact line in rubiconvr.log (the details are in the probe's own log).
+void LogCompact(const State& s) {
+    if (!s.wf.world || !s.haveCensus) {
+        Log("havok place: 1s: %s", s.lastWhy.empty() ? "looking for the world" : s.lastWhy.c_str());
+        return;
+    }
+    const Census& c = s.census;
+    HavokPlace p;
+    if (!g_place.Read(&p) || p.how == How::None || GetTickCount64() - p.tick > 1500) {
+        Log("havok place: 1s: no player body (PlayerIns +0x5F0 %s); %d bodies in use, %d moving, %zu watched; census %llu ms",
+            s.haveTruth ? "read, no body within 3 m" : "unreadable", c.inUse, c.moving, s.watched.size(),
+            static_cast<unsigned long long>(c.ms));
+        return;
+    }
+    char yaw[16];
+    if (p.hasYaw) std::snprintf(yaw, sizeof(yaw), "%.1f", p.yawDeg);
+    else std::snprintf(yaw, sizeof(yaw), "none");
+    Log("havok place: 1s: %s body #%d (%.1f, %.1f, %.1f) yaw %s, %.1f m/s; %d bodies in use, %d moving, %zu watched; census "
+        "%llu ms",
+        HowShort(p.how), p.body, p.pos.x, p.pos.y, p.pos.z, yaw, camwrite::Len(p.vel), c.inUse, c.moving, s.watched.size(),
+        static_cast<unsigned long long>(c.ms));
 }
 
 // The characters' views: proxies parsed (a character rigid body's layout is not reflected: its body id
@@ -830,10 +861,32 @@ void TruthLook(State& s) {
 
 DWORD WINAPI Thread(void*) {
     State s;
-    uint64_t lastSecond = 0, lastWorldTry = 0;
-    bool saidOff = false;
+    uint64_t lastSecond = 0, lastWorldTry = 0, lastCompact = 0;
+    bool saidOff = false, wasOn = false;
     for (;;) {
         Sleep(kLookMs);
+        // The switch: off, nothing of the game's is read and nothing published; on again, a fresh start.
+        if (!g_on.load(std::memory_order_acquire)) {
+            if (wasOn) {
+                g_place.Write(HavokPlace{});  // how None: Latest says no
+                g_world.store(0, std::memory_order_relaxed);
+                PLog("world: ---- switched OFF (%ls removed): nothing read ----", kHavokProbeFile);
+                Log("havok place: switched OFF (%ls removed): the probe reads nothing", kHavokProbeFile);
+                wasOn = false;
+            }
+            continue;
+        }
+        if (!wasOn) {
+            s = State{};
+            lastSecond = lastWorldTry = lastCompact = 0;
+            saidOff = false;
+            wasOn = true;
+            PLog("world: ---- switched ON (%ls there) ----", kHavokProbeFile);
+        }
+        if (GetTickCount64() - lastCompact >= 1000) {  // the state the last looks left
+            lastCompact = GetTickCount64();
+            LogCompact(s);
+        }
         if (!bridge::Started()) continue;
         Memory& m = bridge::Mem();
         if (!bridge::Table().knownBuild || !bridge::Has(bridge::Feature::CameraRead) || !bridge::Has(bridge::Feature::PlayerRead)) {
@@ -867,7 +920,7 @@ DWORD WINAPI Thread(void*) {
             g_world.store(f.world, std::memory_order_relaxed);
             if (!f.world) {
                 Note(s, f.why);
-                g_place.Write(Place{now});
+                g_place.Write(HavokPlace{now});
                 continue;
             }
         }
@@ -922,10 +975,18 @@ DWORD WINAPI Thread(void*) {
 
 }  // namespace
 
-void Havok::Start() {
-    const std::wstring dir = ExeDir();
-    if (GetFileAttributesW((dir + kHavokProbeFile).c_str()) == INVALID_FILE_ATTRIBUTES) return;
-    std::call_once(g_once, [&] {
+// The switch thread only (one caller): the first `on` opens the log and starts our thread.
+void Havok::Switch(bool on) {
+    static bool started = false;
+    if (!on) {
+        g_on.store(false, std::memory_order_release);
+        return;
+    }
+    if (started && !g_on.load(std::memory_order_relaxed)) Log("havok place: %ls is back: the probe runs again", kHavokProbeFile);
+    started = true;
+    g_on.store(true, std::memory_order_release);
+    std::call_once(g_once, [] {
+        const std::wstring dir = ExeDir();
         g_log = _wfopen((dir + kHavokProbeLog).c_str(), L"w");
         Log("havok place: %ls is there: the AC's place from the physics world (read-only, %ls %s)", kHavokProbeFile,
             kHavokProbeLog, g_log ? "open" : "COULD NOT BE OPENED");
@@ -936,24 +997,25 @@ void Havok::Start() {
     });
 }
 
-bool Havok::Latest(Place* out) {
-    Place p;
-    if (!g_place.Read(&p) || p.how == How::None || GetTickCount64() - p.tick > 300) return false;
+bool Havok::Latest(HavokPlace* out) {
+    HavokPlace p;
+    if (!g_on.load(std::memory_order_acquire) || !g_place.Read(&p) || p.how == How::None || GetTickCount64() - p.tick > 300)
+        return false;
     *out = p;
     return true;
 }
 
 bool Havok::Latest(V3* pos, float* yawDeg) {
-    Place p;
+    HavokPlace p;
     if (!Latest(&p)) return false;
     *pos = p.pos;
     *yawDeg = p.hasYaw ? p.yawDeg : std::nanf("");
     return true;
 }
 
-bool Havok::ReadNow(Place* out) {
-    Place p;
-    if (!g_place.Read(&p) || p.how == How::None) return false;
+bool Havok::ReadNow(HavokPlace* out) {
+    HavokPlace p;
+    if (!g_on.load(std::memory_order_acquire) || !g_place.Read(&p) || p.how == How::None) return false;
     Memory& m = bridge::Mem();
     const uint64_t world = p.world ? p.world : g_world.load(std::memory_order_relaxed);
     HkXf xf;

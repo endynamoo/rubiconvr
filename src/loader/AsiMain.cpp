@@ -7,9 +7,8 @@
 #include <vector>
 
 #include "body/AcEyes.h"
-#include "body/CamRig.h"
-#include "body/HavokPlace.h"
 #include "body/HeadHide.h"
+#include "body/PlaceProbes.h"
 #include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -78,12 +77,12 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3, the AC's eyes: the body probe, only with rubiconvr_body_probe.txt next to the game's exe
     // (body/AcEyes.h; read-only). Without it, the finder starts when the head file asks for `anchor ac`.
     rv::acEyes::Start();
-    // The AC's place as the chase camera reads it, only with rubiconvr_place_camrig.txt next to the
-    // game's exe (body/CamRig.h; read-only).
-    rv::acplace::CamRig::Start();
-    // The AC's place from the physics world, only with rubiconvr_place_havok.txt (body/HavokPlace.h;
-    // read-only, a probe: the camera does not use it yet).
-    rv::acplace::Havok::Start();
+    // The AC's place probes, each only while its file is next to the game's exe, switched live (checked
+    // twice a second): rubiconvr_place_camrig.txt, as the chase camera reads it (body/CamRig.h), and
+    // rubiconvr_place_havok.txt, from the physics world (body/HavokPlace.h). Read-only; the camera does not
+    // use them yet. While one is on, a `facing:` line a second compares their yaws with the AC eyes'
+    // (body/PlaceProbes.h).
+    rv::acplace::StartProbes();
     // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
     // Native stereo (rubiconvr_native.txt): read first, it arms the probe's D3D12 hooks too.
