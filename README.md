@@ -42,12 +42,23 @@ angle and a 15° turn. Our values reach the game's camera.*
 *The FOV write: the same camera at the game's field of view, then at ours (1.2 rad), much wider. The switch
 itself happened behind the system menu, so this is a cut from just before to just after.*
 
+<p align="center">
+  <img src="assets/native-stereo-left-eye.gif" width="560" alt="The left eye's view in the training arena, wide and moving with the player's head as they look around">
+</p>
+
+*Native stereo, first light: the left eye's render, with the player's head driving the game's camera at a
+wide headset field of view, in AC test. Both eyes are now drawn from the same game frame; the right eye's
+view is still being fixed, so only the left is shown. The flat game window, recorded on the PC.*
+
 ## Changelog
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **Native stereo, first light:** the game's whole frame is now drawn a second time for the right eye in
+  the same game frame (stable through loads, the garage and missions); the left eye is right and follows
+  your head, the right eye's view is being fixed. GIF of the left eye added (#33).
 - 🧪 **FSR per eye, the upscaler:** two AMD FSR contexts, one per eye, at the headset's full eye size from a
   smaller render, through AMD's own signed FidelityFX DLL beside the mod (swappable, never built in). Offline on
   an RX 9070 XT, AMD's driver gave both eyes FSR 4; wiring it into each eye's render comes with native
