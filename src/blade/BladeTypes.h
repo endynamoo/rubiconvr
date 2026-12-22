@@ -1,0 +1,53 @@
+#pragma once
+
+// The energy blade (docs/BLADE.md): what the parts of the feature tell each other. The owner, 2026-12-22: "the sword we
+// will make a toggle that cost energy over time, super awesome and overpowered, we'll tune it a little later". Plain
+// data, no Windows or game code.
+//
+//   the hand    (blade/Blade.cpp)       the toggle, the swing, and a Blade published once per camera write
+//   the energy  (blade/BladeEnergy.cpp) takes the cost from the AC's energy, and says how much is left
+//   the hits    (blade/BladeHits.cpp)   turns a swing into the game's own damage
+//   the picture (blade/BladeDraw.cpp)   the beam, its glow and its trail, in both eyes
+//   the sound   (blade/BladeSound.cpp)  ignition, hum, swing, hit, off
+//
+// Without rubiconvr_blade.txt nothing here runs, and the trigger does the game's own slash.
+
+#include <cstdint>
+
+namespace rv::blade {
+
+inline constexpr int kArms = 2;  // the arm slot that holds the blade: 0 left, 1 right
+
+struct P3 {
+    float x = 0, y = 0, z = 0;  // world metres, the game's axes
+};
+
+enum class Off : uint8_t { None, Toggle, NoEnergy, Stowed, NotInPlay, NoBlade };
+
+// One blade, whole, once per camera write.
+struct Blade {
+    uint64_t tickMs = 0;
+    bool there = false;      // the slot holds a melee weapon that can be a blade
+    bool on = false;
+    float lit = 0;           // 0..1: how far it has come out (ignition and going out)
+    Off why = Off::None;     // why it last went off
+    P3 root, tip;            // where the beam is this frame
+    P3 rootBefore, tipBefore;  // ... and was the frame before: the swept quad is what it cut
+    float dt = 0;            // seconds between the two
+    float tipSpeed = 0;      // m/s against the AC's body: its own travel taken out
+    float swing = 0;         // 0 at rest .. 1 a full swing: the damage, the sound and the trail follow it
+    uint32_t swings = 0;     // counts each swing
+    uint32_t hits = 0;       // counts each hit (the hits' part)
+    float energyShare = -1;  // 0..1 of the AC's energy left; -1: not read
+};
+
+// What it costs and does. First values, overpowered on purpose (the owner): tuned in the headset later.
+struct Tuning {
+    float drainShare = 0.06f;   // of the whole energy a second while it is on: about 16 s from full
+    float igniteShare = 0.03f;  // once, at each switching on
+    float length = 9.0f;        // metres, out of the weapon
+    float width = 0.35f;
+    float damage = 4.0f;        // times the weapon's own slash
+};
+
+}  // namespace rv::blade
