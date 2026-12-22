@@ -43,6 +43,9 @@ flicker: 1s: the whole picture's brightness jumped for one frame 0 times (at mos
 - **left / right eye only**: the right eye is the mod's own replay; what flickers there alone is the replay's.
 - A **cause** is named only when the mod's note is as odd as the frame: there in this one and in neither neighbour, or the
   other way round. A note every frame has says nothing.
+- The arms: **the arm write** is only known when the bone palettes write them (`rubiconvr_palette.txt`). With the VRIK
+  body's `at pose` alone the mod does not know in which frame the game's own arm pose won the race. Such a frame is found
+  all the same: both eyes, where the arms are, no known cause.
 - A repeated pair or a skipped game frame beside a flickering one is said, but is no cause by itself: it makes the motion
   uneven (the pacing's business), it does not put a wrong picture up.
 - **LEFT AND RIGHT DIFFER for good**: tiles that for most of the last second had colours the other eye does not have
@@ -88,3 +91,10 @@ it carries an earlier one's, counts with the cameras.
 
 `flicker_selftest` (made-up pictures), `flicker_gpu_selftest` (the GPU's part and the whole meter on WARP), and
 `flicker_offline`, the same judgement on a recording's frames from a pipe (`tools/flicker_offline.cpp`).
+
+On run61's recording (one eye, no camera known), against the first script, which compared 16 x 11 tiles without looking at
+the neighbourhood: standing nearly still 11 frames of 137 flicker (the script: 22), among them all 8 the script gave 15
+tiles or more; the arms jumping to the game's pose for a frame is what they show. The two larger ones only the script
+counted are the floor's grid moving a little, no arm. Boosting, 9 to 20 s: 189 of 572 (263), 28 to 42 s: 213 of 697 (239),
+again with every one the script gave 10 tiles or more. Without the camera a boost still counts sparks and passing lights:
+88 frames of each are only brighter. In the mod the camera is known.

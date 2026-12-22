@@ -304,8 +304,7 @@ int main() {
         PairInfo info;
         info.gameFrame = frame;
         info.headFrame = static_cast<uint64_t>(7000 + i);
-        info.view[0] = {-1.376f, 0.839f, 0.966f, -1.428f};
-        info.view[1] = {-0.839f, 1.376f, 0.966f, -1.428f};
+        info.view[0] = info.view[1] = {-1.1f, 1.1f, 0.966f, -1.428f};  // both eyes are filled alike, so they look the same way
         meter::Record(g.list[li].Get(), li, src, info);
         const uint64_t v = g.Submit(li);
         meter::Queued(v, true);
@@ -316,6 +315,7 @@ int main() {
     Check(Logged("FLICKER in 1: left eye only 0, right eye only 1, both 0; NO KNOWN CAUSE 1"), "the log's second: one flicker, the right eye only, no known cause");
     Check(Logged("game frame 1200: right eye only"), "`list`: that frame by its number");
     Check(Logged("the meter's own cost a pair"), "its own cost is in the log");
+    Check(Logged("the two eyes agree") && !Logged("LEFT AND RIGHT DIFFER"), "eyes filled alike: they agree");
     int pictures = 0;
     bool png = false;
     std::error_code ec;
