@@ -13,6 +13,7 @@
 #include "body/HeadHide.h"
 #include "body/PlaceProbes.h"
 #include "body/Vrik.h"
+#include "blade/BladeDraw.h"
 #include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -148,6 +149,9 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::reload::Start();
     // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
     rv::reload::view::Start(&rv::weaponammo::Latest);
+    // The energy blade in both eyes (blade/BladeDraw.h, docs/BLADE.md): only while rubiconvr_blade.txt is next to the game's
+    // exe (re-read live). Its argument is the hand's newest Blade (blade/Blade.h Latest); null: only its word `test` draws.
+    rv::blade::draw::Start(nullptr);
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.

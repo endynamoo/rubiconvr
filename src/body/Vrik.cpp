@@ -40,6 +40,7 @@
 #include "body/VrikPlan.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
+#include "blade/BladeDraw.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
@@ -522,6 +523,10 @@ void SolveFrame(uint64_t frame) {
     g_answer.acTurn = g_aimFrame.rot;
     g_published.Write(g_answer);
     reload::view::AfterSolve(g_answer, g_rig.arm[0].weapon, g_rig.arm[1].weapon);
+    // The blade's picture: this frame's Blade on this frame's AC. After the hand has made it (blade/Blade.h AfterArms).
+    const int blocks[blade::kArms][3] = {{g_rig.arm[0].upper, g_rig.arm[0].fore, g_rig.arm[0].wrist},
+                                         {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
+    blade::draw::AfterSolve(g_answer, blocks);
     if (!g_cfg.test) PublishRays(frame, g_answer.tickMs);
 }
 
