@@ -20,6 +20,7 @@ inline constexpr const wchar_t* kSwitchFile = L"rubiconvr_focus.txt";
 
 struct Config {
     bool on = true;
+    bool mouse = false;  // `mouse`: the desktop mouse may steer the game while its window is in front
 };
 
 struct ParseResult {
@@ -58,6 +59,8 @@ inline ParseResult Parse(std::string_view text) {
             if (word == "on" || word == "off") {
                 r.config.on = word == "on";
                 r.sawWord = true;
+            } else if (word == "mouse") {
+                r.config.mouse = true;
             } else {
                 r.errors.push_back("line " + std::to_string(lineNo) + ": unknown word '" + word + "' (on or off)");
             }
@@ -72,6 +75,11 @@ inline ParseResult Parse(std::string_view text) {
 inline constexpr int kXrVisible = 4;
 inline constexpr int kXrFocused = 5;
 inline bool Showing(int xrState) { return xrState == kXrVisible || xrState == kXrFocused; }
+
+// Whether the game sees its own held cursor instead of the desktop's: always while the mod acts in the headset
+// (the player's hand on the mouse is on its way to the desktop: run53, 2026-12-22, the game's camera spun up to
+// four turns at each tab in or out), except with the word `mouse` while the game's window is in front.
+inline bool HoldMouse(bool acting, bool desktopFront, bool mouseAllowed) { return acting && (desktopFront || !mouseAllowed); }
 
 // Why the mod does or does not keep the game focused right now.
 enum class Why : int { Acting, SwitchOff, NotShowing, NoWindow, FullScreen };
