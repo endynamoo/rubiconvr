@@ -1026,3 +1026,82 @@ candidates:
   - the scene's colour and depth target sizes (the largest colour target drawn with depth);
   - each eye's pixels per degree against the headset's;
   - each eye's rendered frustum tangents beside the headset's left and right eyes.
+
+### 8s. Run41: the dark, streaked right eye was a false view-projection match (2026-12-22)
+
+**Run41** (`096a7a4`, the AC test, 3840x2160, `fit width`, TAA and motion blur off). The owner: the right eye
+"dark again with streaks". Evidence: `D:\RubiconVR-recordings\run41\evidence` (the log, one snap pair, two
+comparison sheets).
+
+**What the comparisons really were** (the log's times against the code):
+- A snap was taken only when the word `snap` first appeared. Changing another word while `snap` stayed in the
+  file took no new pair: the four rows of `m_cmp.jpg` (09:03:18 to 09:03:43) are one pair, pixel for pixel.
+- "PATCHING PAUSED for 30 s" started at 09:00:12.4, right after the first snap of `t_cmp.jpg` (the snap's own slow
+  frames set it off). Its `vp scene` and `nopatch viewproj` rows (09:00:16, 09:00:20) were taken while nothing was
+  patched (the per-second line: "71 frames with NOTHING patched"). They show the unpatched replay, not those words.
+- So run41 tested two things only: the patched right eye is dark and streaked; the unpatched replay of the same
+  lists is clean and equal to the left eye while standing still (so no state or feedback fault shows there).
+- The right eye's view is NOT turned or moved by more than the eye distance: in the full-size pair the ceiling
+  lights sit in the same places. The darkness made false edges.
+
+**The cause** (the log's 512-byte dumps of the main view block, 09:03:14 and 09:01:53):
+
+```
++0x030:  1.00000  1.00000   0.00104   0.00185     (1, 1, 1/960, 1/540): a quarter-size target's texel
++0x040: -0.91768 -0.00039  -0.39732 -30.79650     the view, as THREE rows: R | tx
++0x050: -0.05833  0.98930   0.13373  16.23738                              U | ty
++0x060:  0.39301  0.14590  -0.90789 -220.15332                             F | tz
++0x070:  3840     2160      0.00026   0.00046     the screen's size
+```
+
+and, in the other layout, the inverse projection's last row `(0, 0, 1, 0.0001)` right before the view.
+- The matcher took a 4x4 as a view-projection K V when its last row was (F, tz) and its first row was not zero.
+  The window one row early, `[other data; R|tx; U|ty; F|tz]`, passes that test.
+- The patch for a K V takes s x dot(row's xyz, R) off every row's last value. For the view's own rows that is
+  right (so the picture's geometry was right). For the row before it, it is a write into a neighbour:
+  - the texel height 1/540 became 0.00185 - 0.06 x (R.x + R.y), about 30 times too big or negative: every
+    lookup in that target clamps to its top or bottom row, which draws full-height vertical streaks;
+  - the inverse projection's last row became (0, 0, 1, 0.0001 - 0.06 x R.z): the depth turned back into a
+    distance is wrong by a few percent at 1 m and several times at 30 m, so lighting, fog and shadows are
+    looked up in the wrong place "beyond a few metres".
+  Both change as the head turns (R), as seen.
+- It is a view-projection match, which is why `nopatch viewproj` cleaned run28's picture, and why `vp scene` and
+  `noprevvp` could not.
+- The inverse view-projection was never matched in run41 (0 in every second): the AC test's projection has a
+  finite far plane (near 1, far 10000: depth row (0, 0, -0.0001, 1.0001)), and the structural test asked for
+  an infinite one.
+
+**Built:**
+- **`PerspectiveTimesView` (tested with run41's numbers).** A 4x4 is a view-projection only if K = M V^-1 is
+  shaped like a projection: clip x from view x and z, clip y from view y and z, depth from z alone. The false
+  window has K10 = 1 and K11 = 0 and is now nothing; the scan moves on one row and patches the three-row view
+  by itself, touching only its x-translation.
+- **The inverse view-projection with a finite far plane** (row 3 = (0, 0, 1/B, -A/B), column 3 = F + P x -A/B).
+- **`snap`** takes a new pair on every change of the file that has the word in it, and writes
+  `rubiconvr_eye_snap.txt` beside the images (and the same lines to the log): the settings, whether the right
+  eye was patched, PAUSED or refused, that frame's patch counts by kind, the left camera and the right one, and
+  the two images compared in numbers: identical or not, the right eye's brightness as a share of the left's, and
+  a streak ratio (run41's pair: 64 % and 4.1; `nstereo/EyeDiff.h`, tested).
+- **`zeroshift`**: the right eye is patched with an eye distance of 0. Its picture must then be IDENTICAL to the
+  left's; if not, the fault is state or feedback in the replay, not a matrix.
+- **`nopause`**: no slow-frame pause while comparing. A new switch file also gives a second without the
+  slow-frame count, and the log says once a second while a pause is on.
+- **`lists`** logs the frame's lists (passes, bindings) once; **`skiplists A B`** leaves lists A..B out of the
+  right eye's replay.
+- **The log** counts camera rows left outside every matched matrix (an unknown layout), with the first one's
+  neighbourhood.
+
+**Not built, seen in the log:** the patch reads 1.2 MB of constants and takes 13 to 25 ms a frame (36 fps
+patched against 71 paused at 4K). That cost, not the game, is what sets off the pause. A cheaper scan (only the
+ranges that matched last frame, the rest every so often) is the next step for the frame rate.
+
+**The live check** (after this build): `eyes`, `nopause`, `snap` in `rubiconvr_native.txt`; then read
+`rubiconvr_eye_snap.txt`:
+1. "patched", brightness 90 to 110 %, streak ratio under 2: fixed. Look in the headset for depth.
+2. Still dark or streaked: add `zeroshift` (a new snap is taken by the change).
+   - "IDENTICAL": the replay is sound and a patch is still wrong. Take `zeroshift` out and add `nopatch` kinds
+     one at a time (`viewproj`, `invvp`, `world`, `pos`, `view3`, `world3`, `view`); the kind whose absence
+     brings the brightness back is the one, and the log's "rows left UNPATCHED" line and the dump show its
+     neighbourhood.
+   - Not identical: state or feedback. `lists`, then halve with `skiplists A B` until the brightness returns;
+     the list that matters is named by its passes in the `lists` table.

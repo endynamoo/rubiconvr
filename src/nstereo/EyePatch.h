@@ -14,7 +14,10 @@
 //     M' = M - s K[:,0] e3^T,  and K[i][0] = dot(M row i's xyz, R)  (V's rotation is orthonormal),
 // i.e. each row's w loses s * dot(its xyz, R). Recognised by:
 //   - V: rows 0 and 2's xyz are R and F, row 3 is (0, 0, 0, 1);
-//   - K V with a perspective K: row 3 = V's row 2 = (F, -F.P) (a projection copies view z into w);
+//   - K V with a perspective K: row 3 = V's row 2 = (F, -F.P) (a projection copies view z into w), AND
+//     K = M V^-1 shaped like a projection (PerspectiveTimesView): clip x from view x and z, clip y from view
+//     y and z, depth from z alone. Run41: without that, a row of other data followed by a three-row view
+//     ([x; R|tx; U|ty; F|tz]) passed for a view-projection, and the patch wrote into the row before the view;
 //   - the camera's world (V's inverse): rows (R.x U.x F.x P.x), ..., or its transpose (CSCamera's own
 //     layout, rows R, U, F, P): P becomes P + s R;
 //   - each of those also stored transposed (HLSL column-major packing);
@@ -99,14 +102,18 @@ inline void ShiftKV(float m[16], const EyeCamera& c, float s) {
     }
 }
 
-// The inverse view-projection, by its structure (column-vector form): with a reversed-Z infinite-far
-// projection (near n; run10/run21: near 0.1, infinite far), VP^-1 = V^-1 P^-1 has row 3 = (0, 0, 1/n, 0),
-// column 0 along R, column 1 along U, and column 2 = P / n. The jitter only enters column 3, so this holds
-// for the jittered and the unjittered inverse alike. `t`: stored transposed.
+// The inverse view-projection, by its structure (column-vector form). With a reversed-Z projection whose depth
+// row is (0, 0, A, B) (infinite far: A = 0, B = near, run10/run21; run41's AC test: near 1, far 10000, so
+// A = n/(n-f) = -1e-4 and B = 1.0001), VP^-1 = V^-1 P^-1 has row 3 = (0, 0, 1/B, -A/B), column 0 along R,
+// column 1 along U, column 2 = P / B, and column 3 = F (less the jitter's small R and U parts) + P * (-A/B).
+// The jitter only enters column 3, so this holds for the jittered and the unjittered inverse alike. `t`: stored
+// transposed.
 inline bool InvViewProjOf(const float m[16], const EyeCamera& c, bool t) {
     auto at = [&](int r, int col) { return t ? m[col * 4 + r] : m[r * 4 + col]; };
-    const float w = at(3, 2);
-    if (!(w > 1e-4f) || at(3, 0) != 0 || at(3, 1) != 0 || at(3, 3) != 0) return false;
+    const float w = at(3, 2), w3 = at(3, 3);
+    if (!(w > 1e-4f) || at(3, 0) != 0 || at(3, 1) != 0) return false;
+    // Row 3's last: -A/B. As a share of 1/B it is n/(f-n): 0 (infinite far) up to 0.5 (a far plane 3x the near).
+    if (!(w3 >= 0) || w3 > 0.5f * w) return false;
     // Column 2 / w = P.
     for (int i = 0; i < 3; ++i)
         if (!Close(at(i, 2) / w, c.p[i], 1e-4f)) return false;
@@ -118,8 +125,9 @@ inline bool InvViewProjOf(const float m[16], const EyeCamera& c, bool t) {
         return std::fabs((x * axis[0] + y * axis[1] + z * axis[2]) / len - 1.0f) < 1e-4f;
     };
     if (!(along(0, c.r) && along(1, c.u))) return false;
-    // Column 3 = F minus the jitter's small R and U parts (run23: the shape alone over-matched): its F part is 1.
-    const float c3[3] = {at(0, 3), at(1, 3), at(2, 3)};
+    // Column 3 less P's share = F minus the jitter's small R and U parts (run23: the shape alone over-matched):
+    // its F part is 1.
+    const float c3[3] = {at(0, 3) - w3 * c.p[0], at(1, 3) - w3 * c.p[1], at(2, 3) - w3 * c.p[2]};
     const float fpart = c3[0] * c.f[0] + c3[1] * c.f[1] + c3[2] * c.f[2];
     if (std::fabs(fpart - 1.0f) > 1e-3f) return false;
     if (std::sqrt(c3[0] * c3[0] + c3[1] * c3[1] + c3[2] * c3[2]) > 1.01f) return false;
@@ -149,21 +157,42 @@ inline void ShiftWorldK(float m[16], const EyeCamera& c, float s, bool t) {
     }
 }
 
+// Whether M (column-vector form, rows as stored, its row 3 already known to be (F, tz)) is K V with K shaped
+// like a projection: K = M V^-1, K[i][0] = dot(row i's xyz, R), K[i][1] = dot(row i's xyz, U). A projection (the
+// main one, jittered or lens-shifted, or a texture-space one with scales and 0.5 offsets) takes clip x from view
+// x and z, clip y from view y and z and depth from z: K00 and K11 are not zero, K01, K10, K20 and K21 are.
+// Run41's false match, [other data; R|tx; U|ty; F|tz], has K10 = 1 and K11 = 0.
+inline bool PerspectiveTimesView(const float m[16], const EyeCamera& c) {
+    auto k = [&](int row, const float* axis) {
+        return m[row * 4] * axis[0] + m[row * 4 + 1] * axis[1] + m[row * 4 + 2] * axis[2];
+    };
+    const float k00 = k(0, c.r), k01 = k(0, c.u), k10 = k(1, c.r), k11 = k(1, c.u), k20 = k(2, c.r), k21 = k(2, c.u);
+    const float scale = std::fabs(k00) + std::fabs(k11);
+    if (!(std::fabs(k00) > 1e-3f && std::fabs(k11) > 1e-3f && scale < 1e4f)) return false;
+    const float tol = 1e-3f * scale;
+    return std::fabs(k01) <= tol && std::fabs(k10) <= tol && std::fabs(k20) <= tol && std::fabs(k21) <= tol;
+}
+
 // Which camera-built matrix `m` is (the 16 floats as stored), for camera `c`. `transposed`: stored the other
 // way. Tolerances: axes 1e-4, positions and translations 1e-4 relative.
 inline PatchKind Classify(const float m[16], const EyeCamera& c, bool* transposed) {
     constexpr float kTol = 1e-4f;
     const float w4[4] = {c.f[0], c.f[1], c.f[2], c.t[2]};
     // K V, rows: row 3 = (F, tz).
-    if (Close3(m + 12, c.f, kTol) && Close(m[15], c.t[2], kTol) && !(m[0] == 0 && m[1] == 0 && m[2] == 0)) {
+    if (Close3(m + 12, c.f, kTol) && Close(m[15], c.t[2], kTol) && PerspectiveTimesView(m, c)) {
         *transposed = false;
         // V itself has row 3 = (0,0,0,1): not this branch.
         return kViewProj;
     }
     // K V, transposed: column 3 = (F, tz).
-    if (Close3s(m + 3, 4, c.f, kTol) && Close(m[15], w4[3], kTol) && !(m[0] == 0 && m[4] == 0 && m[8] == 0)) {
-        *transposed = true;
-        return kViewProj;
+    if (Close3s(m + 3, 4, c.f, kTol) && Close(m[15], w4[3], kTol)) {
+        float rows[16];
+        std::memcpy(rows, m, sizeof(rows));
+        Transpose(rows);
+        if (PerspectiveTimesView(rows, c)) {
+            *transposed = true;
+            return kViewProj;
+        }
     }
     const bool lastRow0001 = m[12] == 0 && m[13] == 0 && m[14] == 0 && m[15] == 1;
     const bool lastCol0001 = m[3] == 0 && m[7] == 0 && m[11] == 0 && m[15] == 1;
