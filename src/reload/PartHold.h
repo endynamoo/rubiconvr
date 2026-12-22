@@ -298,6 +298,8 @@ inline Answer Posed(const WeaponPlan& plan, const Want& w, const Gun& g, const P
         for (int b = 0; b < n; ++b)
             if ((s.with >> b & 1) && b != s.bone) put(b, vrik::Mul(way, g.home[b]), k);
     }
+    for (int b = 0; b < n; ++b)  // the game's reload opens them, ours does not
+        if ((plan.still >> b & 1) && !(a.moved[b] & kMovedLocal)) put(b, g.home[b], k);
     if (plan.magazineBone >= n) return fail("the plan's magazine is a bone this gun has not");
     if (plan.magazineBone >= 0) {
         for (int b = 0; b < n; ++b) {

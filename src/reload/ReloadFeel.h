@@ -384,7 +384,7 @@ private:
 class PartTeeth {
 public:
     static constexpr int kTeeth = 6;
-    static constexpr float kTooth = 0.14f;  // of the way: the last is just before it is all the way back (PartWork.h kAllOut)
+    static constexpr float kTooth = 0.14f;  // of the part's own way, so they come slowly as the latch gives; after the last there is the stop
     static constexpr float kPlay = 0.04f;   // a hand that trembles on a tooth does not rattle
     static constexpr float kLeast = 0.28f, kMost = 0.55f, kHomeward = 0.6f;
     static constexpr float kMs = 12;

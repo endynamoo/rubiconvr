@@ -2327,12 +2327,13 @@ void Slide() {
         c.open.t = c.touch = {0.52f, 0.79f * up, 0};
         c.along = {-0.885f, -0.466f * up, 0};
         c.travel = 0.525f;
-        const WeaponPlan w = AsSlide(cover);
+        c.back = 0.27f;
+        const WeaponPlan w = AsSlide(cover, static_cast<Arm>(i));
         const PartStep& s = w.part[0];
-        Check(s.kind == PartKind::Pull && Near(s.travel, 0.45f) && Near(s.open.t.x, -0.40f) && Near(s.open.t.y, 0.55f * up) && Near(s.touch.x, -0.40f) &&
+        Check(s.kind == PartKind::Pull && Near(s.travel, 0.27f) && Near(s.open.t.x, -0.22f) && Near(s.open.t.y, 0.55f * up) && Near(s.touch.x, -0.22f) &&
                   Near(s.touch.y, 0.55f * up) && s.along.x == -1,
               "a cover the game lifts is a slide: straight back along the barrel from where it lies");
-        const auto on = [&](const Play& p, float share, V3 beside = {}) { return InGun(p, i, {0.05f - 0.45f * share, 0.55f * up, 0}) + beside; };
+        const auto on = [&](const Play& p, float share, V3 beside = {}) { return InGun(p, i, {0.05f - share * kRackHand / kMetre, 0.55f * up, 0}) + beside; };
         const auto ready = [&](Play* p) {
             Give(p, i, w);
             Empty(p, i);
@@ -2353,13 +2354,22 @@ void Slide() {
             p.grip[h] = true;
             p.Step();
             Check(p.Count(Event::PartTouched) == 1 && p.out.partTouched[i] && p.out.partGrip[h], "gripped anywhere near: it is in the hand");
+            PartTeeth teeth;
+            int ticks = 0;
+            p.each = [&] {
+                Pulse tick;
+                ticks += teeth.Next(p.out.partTouched[i] && p.out.partPulls[i], p.out.parts.open[i][0], Weight::Medium, &tick);
+            };
             p.Move(h, on(p, 1.1f, {side * 9, 6, -7}), 0.15f);
+            p.each = nullptr;
+            Check(ticks == PartTeeth::kTeeth, "drawn back quickly: each of its teeth is felt");
             Check(p.out.parts.open[i][0] == 1 && p.Last().event == Event::PartUp && p.Last().byHand && p.loads[i] == 0 && p.ofPull, "pulled back, not quite straight: all the way, told");
             p.grip[h] = false;
             p.Run(0.1f);
-            Check(p.out.parts.open[i][0] == 0 && p.Last().event == Event::PartShut && p.Last().byHand && p.loads[i] == 1 && p.ofPull && !p.out.partPulls[i], "let go: it snaps home, loaded");
+            Check(p.out.parts.open[i][0] <= kBounce && p.Last().event == Event::PartShut && p.Last().byHand && p.loads[i] == 1 && p.ofPull && !p.out.partPulls[i], "let go: it snaps home, loaded");
+            Check(!p.out.partGrip[h] && p.out.partAt[i] < 0, "... and the grip is the shoulder weapon's again, at once");
             p.Run(0.3f);
-            Check(!p.out.partGrip[h] && p.out.partAt[i] < 0, "... and the grip is the shoulder weapon's again");
+            Check(p.out.parts.open[i][0] == 0 && !p.out.partGrip[h], "... and still");
         }
         {
             Play p;
@@ -2389,13 +2399,24 @@ void Slide() {
             Check(p.loads[i] == 0 && p.out.parts.open[i][0] == 0, "let go half way: home again, not loaded");
         }
     }
-    WeaponPlan two = Cover(1);
-    two.parts = 2;
-    two.part[1] = two.part[0];
-    Check(AsSlide(two).part[0].kind == PartKind::Press, "a weapon with two covers stays as the game has it");
-    WeaponPlan turn = Cover(1);
-    turn.part[0].kind = PartKind::Turn;
-    Check(AsSlide(turn).part[0].kind == PartKind::Turn && !AsSlide(WeaponPlan{}).ok, "a lever too, and no plan is none");
+    // Its clock far from over: the shoulder weapon is not kept waiting for it.
+    WeaponPlan slow = AsSlide(Cover(1), Arm::Right);
+    slow.seconds = 8;
+    Play p;
+    Give(&p, 1, slow);
+    Empty(&p, 1);
+    p.Run(1.2f);
+    SeatIn(&p, 1);
+    const V3 at = InGun(p, 1, slow.part[0].shut.t);
+    p.Move(0, at, 0.3f);
+    p.grip[0] = true;
+    p.Step();
+    p.Move(0, at + (InGun(p, 1, slow.part[0].open.t) - at) * 3, 0.2f);
+    p.grip[0] = false;
+    p.Run(0.12f);
+    const bool loaded = p.loads[1] == 1 && !p.out.partGrip[0];
+    p.Move(0, Play::Front(0), 0.2f);
+    Check(loaded && !p.out.partGrip[0] && p.out.parts.hold[1], "loaded long before the game's own reload would be: its parts are still held, and the hand's grip is the shoulder weapon's");
 }
 
 // `take grip`: no thumb anywhere. The grip takes a magazine where one is wanted, brings the gun onto one, and is the shoulder
@@ -2504,9 +2525,253 @@ void GripAlone() {
     }
 }
 
+// ---- The rack (docs/RACK.md) ----
+
+// Something on top of the gun that is drawn 0.27 m straight back. Made up.
+WeaponPlan Racked(int i) {
+    const float up = i ? 1.0f : -1.0f;
+    WeaponPlan w = Cover(i, 0.27f);
+    PartStep& s = w.part[0];
+    s.kind = PartKind::Pull;
+    s.along = {-1, 0, 0};
+    s.shut.t = {0.3f, 0.55f * up, 0};
+    s.open.t = s.shut.t + s.along * s.travel;
+    s.touch = s.open.t;
+    return w;
+}
+// The hand so many cm behind the rack's place at home, along the barrel; above it, and across.
+V3 Behind(const Play& p, int i, float back, float above = 0, float across = 0) {
+    const PartStep& s = p.plan[i].part[0];
+    return InGun(p, i, s.shut.t + V3{-back, (i ? 1.0f : -1.0f) * above, across} * (1 / kMetre));
+}
+// Its magazine is in, the free hand open by the rack.
+Play AtRack(int i, V3 at = {}) {
+    Play p;
+    p.c.partsWait = 30;
+    Ready(&p, i, Racked(i));
+    p.Move(1 - i, Behind(p, i, at.x, at.y, at.z + 26), 0.3f);
+    p.Move(1 - i, Behind(p, i, at.x, at.y, at.z), 0.3f);
+    p.events.clear();
+    return p;
+}
+bool Loaded(const Play& p, int i) {
+    return p.loads[i] == 1 && p.Last().byHand && p.events.size() >= 3 && p.Said({Event::PartTouched, Event::PartUp, Event::PartShut});
+}
+
+void PartsRack() {
+    {
+        bool up = true, back = true;
+        float lag = 0;
+        for (float h = 0; h < 1; h += 0.01f) {
+            up = up && RackCurve(h + 0.01f) > RackCurve(h);
+            lag = std::max(lag, h - RackCurve(h));
+            back = back && Near(RackHand(RackCurve(h)), h, 0.001f);
+        }
+        Check(up && back && RackCurve(0) == 0 && RackCurve(1) == 1 && RackCurve(0.1f) < 0.07f && lag < 0.1f, "the pull: slow as the latch gives, never backwards, a stop at the end");
+        Check(SnapAt(1, 0) == 1 && SnapAt(1, 0.035f) > 0.7f && SnapAt(1, kSnapHome) == 0 && Near(SnapAt(0.5f, 0.035f), 0.5f * SnapAt(1, 0.035f)),
+              "home: slowly at first, fastest as it lands, as long from half the way");
+        Check(ItselfAt(kItself) == 1 && Near(ItselfAt(kItself + kSnapHome), 0) && Near(ItselfAt(kItself + kSnapHome + 0.5f * kBounceTime), kBounce) && Near(ItselfAt(kItselfAll), 0),
+              "by itself: back, home, one bounce");
+    }
+    for (int i = 0; i < 2; ++i) {
+        Play p = AtRack(i);
+        const int h = 1 - i;
+        Check(p.out.parts.hold[i] && p.out.parts.open[i][0] == 0 && p.out.partGrip[h], "the magazine is in: the rack is at home, and the grip by it is the rack's");
+        p.grip[h] = true;
+        p.Step();
+        Check(p.Last().event == Event::PartTouched && p.out.parts.open[i][0] == 0, "taken: it has not moved");
+        bool with = true;
+        int stopped = 0;
+        for (float cm = 0; cm < 8; cm += 20 * kStep) {
+            p.hand[h] = Behind(p, i, cm);
+            p.Step();
+            with = with && std::fabs(p.out.parts.open[i][0] - RackCurve(cm / kRackHand)) < 1e-3f;
+            stopped += p.out.parts.open[i][0] == 1;
+        }
+        Check(with && stopped > 10 && p.Last().event == Event::PartUp && p.Last().byHand && p.loads[i] == 0, "drawn back slowly: it goes with the hand in the same step, and stops at its stop");
+        // Let go: home in 70 ms, one bounce; the drawn hand stays.
+        const V3 hand = Into(PoseOf(p.Gun(i)), PoseOf(p.out.flow.pullTo)).pos * kMetre;
+        const bool on = p.out.flow.pull > 0.999f && vr::Len(hand - (p.plan[i].part[0].shut.t + V3{-0.27f, 0, 0}) * kMetre) < 0.05f;
+        p.grip[h] = false;
+        const float t0 = p.now;
+        float home = -1, was = 1, bounce = 0, moved = 0;
+        bool falls = true;
+        while (p.now < t0 + 0.3f) {
+            p.Step();
+            const float open = p.out.parts.open[i][0];
+            if (home < 0) falls = falls && open <= was;
+            if (home < 0 && p.loads[i]) home = p.now - t0;
+            else if (home >= 0) bounce = std::max(bounce, open);
+            if (p.out.flow.pull > 0 && p.now < t0 + 0.09f)
+                moved = std::max(moved, vr::Len(Into(PoseOf(p.Gun(i)), PoseOf(p.out.flow.pullTo)).pos * kMetre - hand));
+            was = open;
+        }
+        Check(falls && home > 0.06f && home < 0.09f && Loaded(p, i), "let go: home in 70 ms, loaded as it lands");
+        Check(bounce > 0.03f && bounce <= kBounce && p.out.parts.open[i][0] == 0, "... one small bounce, and still");
+        Check(on && moved < 0.05f && p.pulls < 8, "the drawn hand was on it to the stop, and does not go home with it");
+        if (!on || moved >= 0.05f || p.pulls >= 8) std::printf("      moved %.2f cm, a step %.1f\n", moved, p.pulls);
+    }
+    {
+        // However: any speed and frame rate, from anywhere in the zone, off the line, let go late, early or never.
+        int all = 0, hit = 0;
+        const V3 from[] = {{0, 0, 0}, {-7, 0, 0}, {6, 6, 0}, {0, 5, 8}, {4, -8, -4}};
+        const V3 way[] = {{1, 0, 0}, {0.9f, 0.43f, 0}, {0.8f, 0, 0.6f}, {0.72f, -0.5f, -0.48f}};
+        for (float fps : {36.0f, 72.0f, 90.0f, 120.0f})
+            for (float speed : {15.0f, 60.0f, 200.0f, 600.0f})
+                for (const V3& f : from)
+                    for (const V3& d : way)
+                        for (float till : {4.4f, 6.0f, 11.0f, 30.0f}) {
+                            Play p = AtRack(1, f);
+                            p.grip[0] = true;
+                            p.Step(1 / fps);
+                            for (float cm = 0; cm < till; cm += speed / fps) {
+                                const V3 at = f + d * std::min(cm, till);
+                                p.hand[0] = Behind(p, 1, at.x, at.y, at.z);
+                                p.Step(1 / fps);
+                            }
+                            const V3 at = f + d * till;
+                            p.hand[0] = Behind(p, 1, at.x, at.y, at.z);
+                            p.grip[0] = till > 20;
+                            for (float t = 0; t < 0.4f; t += 1 / fps) p.Step(1 / fps);
+                            const bool good = Loaded(p, 1);
+                            ++all;
+                            hit += good;
+                            if (!good && all - hit < 6)
+                                std::printf("      %g fps, %g cm/s, from %g %g %g, along %g %g %g, %g cm\n", fps, speed, f.x, f.y, f.z, d.x, d.y, d.z, till);
+                        }
+        Check(hit == all, "one pull, 15 to 600 cm/s, 36 to 120 frames a second, from anywhere, up to 45 degrees off, let go early, late or never: racked, every time");
+        if (hit != all) std::printf("      %d of %d\n", hit, all);
+    }
+    {
+        Play p = AtRack(1);
+        p.grip[0] = true;
+        p.Move(0, Behind(p, 1, 2.5f), 0.4f);
+        p.Run(0.1f);
+        p.grip[0] = false;
+        p.Run(0.12f);
+        Check(p.loads[1] == 0 && p.out.parts.open[1][0] == 0 && p.Count(Event::PartUp) == 0, "let go half way, at leisure: home, not loaded");
+        p.grip[0] = true;
+        p.Step();
+        p.Move(0, Behind(p, 1, 9), 0.15f);
+        p.grip[0] = false;
+        p.Run(0.15f);
+        Check(p.loads[1] == 1, "... taken again where the hand is now, and racked");
+        Play q = AtRack(1);
+        q.grip[0] = true;
+        q.Step();
+        for (float cm = 0; cm < 3.1f; cm += 100 * kStep) {
+            q.hand[0] = Behind(q, 1, cm);
+            q.Step();
+        }
+        q.hand[0] = Behind(q, 1, 3.3f);  // it opens as it goes
+        q.grip[0] = false;
+        float most = 0;
+        for (int k = 0; k < 24; ++k) q.Step(), most = std::max(most, q.out.parts.open[1][0]);
+        Check(Loaded(q, 1) && most > 0.99f, "let go at two thirds at a metre a second: it would have got there; it runs on to its stop and home");
+    }
+    {
+        // Led home by a hand that never lets go.
+        Play p = AtRack(1);
+        p.grip[0] = true;
+        p.Move(0, Behind(p, 1, 6), 0.2f);
+        p.Move(0, Behind(p, 1, -1), 0.3f);
+        Check(Loaded(p, 1), "led home by the hand: loaded too");
+        p.Run(0.5f);
+        Check(!p.out.parts.hold[1] || p.out.parts.open[1][0] == 0, "... and still");
+        // The gun pushed away from a hand that holds the rack.
+        Play q = AtRack(1);
+        q.grip[0] = true;
+        q.Step();
+        const V3 still = q.hand[0], gun = q.hand[1], ahead = Behind(q, 1, -7) - Behind(q, 1, 0);
+        q.Move(1, gun + ahead, 0.15f);
+        q.grip[0] = false;
+        q.Run(0.15f);
+        Check(vr::Len(q.hand[0] - still) < 0.01f && Loaded(q, 1), "the gun pushed forward, the hand still: racked");
+    }
+    {
+        // The grip closed on the way: taken as the hand is well on it, wherever on its length, and one pull does it.
+        for (float before : {0.1f, 0.6f, 2.0f}) {
+            Play p = AtRack(1, {0, 0, 40});
+            p.grip[0] = true;
+            p.Run(before);
+            p.Move(0, Behind(p, 1, -9, 3, 2), 0.2f);
+            const bool has = p.Count(Event::PartTouched) == 1 && p.out.parts.open[1][0] == 0;
+            p.Move(0, Behind(p, 1, -1, 3, 2), 0.15f);
+            p.grip[0] = false;
+            p.Run(0.2f);
+            Check(has && Loaded(p, 1), "a grip closed on the way takes it too, and it is racked");
+        }
+        // Tracking lost on the way.
+        for (float cm : {2.0f, 4.5f}) {
+            Play p = AtRack(1);
+            p.grip[0] = true;
+            p.Move(0, Behind(p, 1, cm), 0.2f);
+            p.tracked[0] = false;
+            p.Run(0.5f);
+            Check(p.loads[1] == (cm > 4 ? 1 : 0) && p.out.parts.open[1][0] == 0, cm > 4 ? "the hand lost past three quarters: racked" : "... lost before that: home again");
+        }
+    }
+    {
+        // A gap in the picture with the rack half out: no part stays standing there.
+        for (float cm : {2.0f, 6.0f}) {
+            Play p = AtRack(1);
+            p.grip[0] = true;
+            p.Move(0, Behind(p, 1, cm), 0.2f);
+            p.Run(0.1f);
+            const float before = p.out.parts.open[1][0];
+            p.grip[0] = false;
+            p.Step(0.8f);
+            p.Run(0.2f);
+            Check(before > 0.2f && p.out.parts.open[1][0] == 0 && p.loads[1] == (cm > 5 ? 1 : 0), "a gap with the rack in the hand: home after it, loaded if it had been at its stop");
+        }
+        // Nobody comes: it does it by itself, to be seen.
+        Play p = AtRack(1);
+        p.c.partsWait = 1;
+        p.Move(0, Behind(p, 1, 0, 0, 40), 0.1f);
+        float most = 0, begun = -1, last = 0;
+        for (int k = 0; k < 400 && p.loads[1] == 0; ++k) {
+            last = p.out.parts.open[1][0];
+            p.Step();
+            most = std::max(most, p.out.parts.open[1][0]);
+            if (begun < 0 && most > 0) begun = p.now;
+        }
+        const float took = p.now - begun;
+        Check(p.loads[1] == 1 && !p.Last().byHand && p.Count(Event::PartUp) == 0 && most == 1 && last > 0.02f && took > 0.13f && took < 0.19f,
+              "nobody comes: the rack goes back and home by itself, loaded as it lands");
+        p.Run(0.1f);
+        Check(p.out.parts.open[1][0] == 0, "... and still");
+        // The quick reload has no hand for it: loaded at once, and it is seen to go all the same.
+        Play g;
+        Give(&g, 1, Racked(1));
+        g.racks = true;
+        Empty(&g, 1);
+        g.Run(1.2f);
+        g.c.gripOnly = true;
+        g.Move(1, g.Over(1, 18), 0.4f);
+        g.grip[1] = true;
+        most = 0;
+        for (int k = 0; k < 300; ++k) g.Step(), most = std::max(most, g.out.parts.open[1][0]);
+        Check(g.loads[1] == 1 && most > 0.97f && g.out.parts.open[1][0] == 0, "the quick reload: loaded, and the rack goes back and home by itself");
+        // Slammed in, one quick pull: perfect.
+        Play q;
+        Give(&q, 1, Racked(1));
+        Empty(&q, 1);
+        q.Run(0.8f);
+        q.Grab(0, 0);
+        Slam(&q);
+        q.Move(0, Behind(q, 1, 0, 0, 24), 0.25f);
+        q.Move(0, Behind(q, 1, 0), 0.15f);
+        q.grip[0] = true;
+        q.Move(0, Behind(q, 1, 8), 0.15f);
+        q.grip[0] = false;
+        q.Run(0.15f);
+        Check(q.loads[1] == 1 && q.Last().perfect && q.ammo[1].inMagazine == 35, "slammed in and racked in one go: perfect, 35 of 30");
+    }
+}
+
 void PartsKinds() {
     {
-        // A bolt on the gun's side: 0.35 m back, and home again.
+        // A bolt on the gun's side: 0.35 m back, 5 cm of the hand's, and home again.
         WeaponPlan w = Cover(1);
         PartStep& s = w.part[0];
         s.kind = PartKind::Pull;
@@ -2521,7 +2786,7 @@ void PartsKinds() {
         p.Run(1.5f);
         Check(p.Count(Event::PartUp) == 0 && p.out.parts.hold[1] && p.out.parts.open[1][0] == 0, "a bolt: it stays home until it is taken");
         SeatIn(&p, 1);
-        const auto bolt = [&](float share) { return InGun(p, 1, s.touch + V3{0.35f * (1 - share), 0, 0}); };
+        const auto bolt = [&](float share) { return InGun(p, 1, s.touch + V3{0.35f - share * kRackHand / kMetre, 0, 0}); };
         p.grip[0] = true;  // squeezed on the way: the shoulder weapon's
         p.Move(0, bolt(0) + V3{-45, 0, 0}, 0.3f);
         Check(!p.out.partGrip[0] && p.Count(Event::PartTouched) == 0, "... a grip closed far from it is the shoulder weapon's");
@@ -2535,7 +2800,7 @@ void PartsKinds() {
         const float half = p.out.parts.open[1][0];
         p.grip[0] = false;
         p.Run(0.2f);
-        Check(Near(half, 0.5f, 0.02f) && p.out.parts.open[1][0] == 0 && p.loads[1] == 0, "let go half way out: home again, not loaded");
+        Check(Near(half, RackCurve(0.5f), 0.02f) && p.out.parts.open[1][0] == 0 && p.loads[1] == 0, "let go half way out: home again, not loaded");
         p.Move(0, bolt(0), 0.2f);
         p.grip[0] = true;
         p.Step();
@@ -2544,9 +2809,9 @@ void PartsKinds() {
               "all the way out: told, and it goes no further than that");
         p.grip[0] = false;
         p.Run(0.1f);
-        Check(p.Last().event == Event::PartShut && p.Last().byHand && p.loads[1] == 1 && p.out.parts.open[1][0] == 0, "let go: it springs home, loaded");
+        Check(p.Last().event == Event::PartShut && p.Last().byHand && p.loads[1] == 1 && p.out.parts.open[1][0] < 0.07f, "let go: it springs home, loaded");
         p.Run(0.3f);
-        Check(!p.out.partGrip[0] && p.pulls < 8, "and the grip is the shoulder weapon's again");
+        Check(!p.out.partGrip[0] && p.pulls < 8 && p.out.parts.open[1][0] == 0, "and the grip is the shoulder weapon's again");
     }
     {
         // A lever over the gun: it stands up and is pushed 70 degrees forward and down about a hinge at (0.6, 0.4).
@@ -3084,6 +3349,7 @@ int main() {
     PartsStraight();
     PartsPerfect();
     Slide();
+    PartsRack();
     GripAlone();
     PartsKinds();
     PartsTrouble();

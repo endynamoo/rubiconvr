@@ -360,8 +360,8 @@ goes on:
 | `shut` | 2 | a part of the gun is shut, each of them | 0, **90**, 150 | -28.5 |
 | `stow` | 2 | a weapon is in its holster ([HOLSTERS.md](HOLSTERS.md)) | 0, 42, **94**, 160, 202 | -30 |
 | `draw` | 2 | ... leaves it | 0, 66, 98, 118 | -31 |
-| `rackback` | 2 | the rack is pulled all the way back ([RELOAD-PARTS.md](RELOAD-PARTS.md)) | 0, 12, **40**, 106, 142 | -30 |
-| `rackhome` | 2 | ... let go, it slams home: a spring for 28 ms, then a double clack | **28**, **82**, 136, 178, a rattle to 300 | -27.5 |
+| `rackback` | 2 | the rack is at its stop ([RACK.md](RACK.md)) | 0, 12, **40**, 106, 142 | -30 |
+| `rackhome` | 2 | ... it has snapped home, by itself too: a spring for 28 ms, then a double clack, its landing and its bounce | **28**, **82**, 136, 178, a rattle to 300 | -27.5 |
 
 No take plays twice running, and each is up to 2 % faster or slower. All weapons have the same ones: a heavy one is felt harder, not heard deeper. The
 other events of a reload are silent and only felt: the old magazine and the cover springing open have the game's own sounds
@@ -473,7 +473,7 @@ table above; `make_sound_pack.py` prints them), and as long for a heavy weapon a
 
 **While a part is pushed** (`PartPull`): a pull from 0.10 to 0.62 that grows with how far the part has gone, as vibrations of
 80 ms given every 30, so there is no hole; a part held still for a quarter of a second keeps a third of it.
-**While the rack is pulled** (`PartTeeth`): a tick of 12 ms at each of six teeth, 0.33 to 0.55, the last just before it is all the way back; softer on a hand that
+**While the rack is pulled** (`PartTeeth`): a tick of 12 ms at each of six teeth along the part's own way, 0.33 to 0.55, none after the last but the stop; softer on a hand that
 takes it home again, nothing while it is held still. Then a hard tick at the end of the pull, and let go, two kicks at full strength in both hands.
 **While a part waits** (`PartReminder`, with `hint on`): two ticks in the gun's hand after 1.2 s, then every 2.5 s.
 

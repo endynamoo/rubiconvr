@@ -22,6 +22,7 @@
 #include "bridge_fake.h"
 #include "reload/PartPlan.h"
 #include "reload/PartPlanStore.h"
+#include "reload/PartSlide.h"
 
 using bridgetest::Check;
 using namespace rv::reload;
@@ -754,6 +755,112 @@ void Shots() {
     Check(Near(m.plan.closesAt, 0.79f / 1.5f, 0.03f) && Near(Made(Bolt()).plan.closesAt, 0.6f / 1.5f, 0.03f), "the first that closes is the magazine");
 }
 
+// Which part is the rack (reload/PartSlide.h), by what was learned of the weapon alone.
+void TheRack() {
+    auto shot = [](Gun g, std::vector<std::pair<int, V3>> kicks, int shots = 30) {
+        PartTrack t = Watch(g);
+        t.kick = t.stand;
+        for (const auto& [b, by] : kicks) t.kick[static_cast<size_t>(b)].t = t.kick[static_cast<size_t>(b)].t + by, t.kicks |= 1ull << b;
+        t.shots = shots;
+        return MakePlan(t, kGun, Feed::Magazine, 24).plan;
+    };
+    auto rack = [](const WeaponPlan& p) { return p.parts > 0 && p.part[p.parts - 1].kind == PartKind::Pull ? p.part[p.parts - 1] : PartStep{}; };
+    const V3 back{-1, 0, 0};
+    for (Arm arm : {Arm::Right, Arm::Left}) {
+        const float up = arm == Arm::Left ? -1.0f : 1.0f;
+        auto of = [&](Gun g) { return arm == Arm::Left ? Mirrored(g) : g; };
+        // The rifle: every shot throws its cover 0.27 m back.
+        WeaponPlan p = shot(of(Rifle()), {{3, back * 0.27f}});
+        PartStep s = rack(AsSlide(p, arm));
+        Check(p.part[0].kind == PartKind::Press && Near(p.part[0].back, 0.27f, 0.01f) && s.bone == 3 && Near(s.travel, 0.27f, 0.01f) && Near(s.along, back, 1e-4f) &&
+                  Near(s.open.t, p.part[0].shut.t + back * 0.27f, 0.01f) && Near(s.touch, s.open.t, 0.02f),
+              "a cover on top that springs up: the rack, straight back as far as its shots throw it");
+        p = BuildPlan(Watch(of(Rifle())), kGun, Feed::Magazine, 24);
+        Check(p.part[0].back == 0 && Near(rack(AsSlide(p, arm)).travel, kSlideGuess, 1e-4f), "... no shot seen, as in a plan from before: 0.3 m");
+        Check(Near(rack(AsSlide(shot(of(Rifle()), {{3, back * 1.2f}}), arm)).travel, kSlideMost, 1e-4f), "... never further than 0.45 m");
+        Check(shot(of(Rifle()), {{3, V3{-0.2f, 0.2f * up, 0}}}).part[0].back == 0 && shot(of(Rifle()), {{3, back * 0.27f}}, 2).part[0].back == 0,
+              "... a shot that throws it another way, or only two of them, say nothing");
+        // A pistol: its slide stands back on the last shot.
+        s = rack(AsSlide(shot(of(Handgun()), {{3, back * 0.45f}}), arm));
+        Check(s.bone == 3 && Near(s.travel, 0.45f, 0.01f) && Near(s.shut.t.x, 0.8f, 0.01f), "a slide the last shot leaves open: at home, and racked");
+        // A bolt that the game itself pulls stays as it is; with a cover on top as well, the cover stays at home.
+        p = BuildPlan(Watch(of(Bolt())), kGun, Feed::Magazine, 24);
+        s = rack(AsSlide(p, arm));
+        Check(s.bone == 3 && Near(s.travel, p.part[0].travel, 1e-4f) && Near(s.touch, p.part[0].touch, 1e-4f), "a bolt the game draws back: just so");
+        const Gun two = With(Bolt(), {"Lid", 1, {1.4f, 0.75f, 0}, Slide({0, 0.42f, 0}, 0.3f, 0.4f, 1.2f, 1.35f)});
+        p = BuildPlan(Watch(of(two)), kGun, Feed::Magazine, 24);
+        WeaponPlan q = AsSlide(p, arm);
+        Check(p.parts == 2 && q.parts == 1 && q.part[0].bone == 3 && q.still == 1ull << 4, "... and a cover beside it: the bolt is the rack, the cover is held at home");
+        // A bolt the reload cycles as a shot does is no part, but must not run beside a rack that stays at home.
+        const Gun cycles = With(Rifle(), {"Bolt", 1, {0.8f, 0.5f, 0}, Slide({-0.45f, 0, 0}, 0.5f, 0.9f, 1.1f, 1.3f)});
+        p = shot(of(cycles), {{3, back * 0.27f}, {7, back * 0.45f}});
+        q = AsSlide(p, arm);
+        Check(p.parts == 1 && p.itsOwn == 1ull << 7 && !p.still && q.parts == 1 && q.part[0].bone == 3 && q.still == 1ull << 7, "a bolt that cycles by itself: held at home while the cover is the rack");
+        // Two covers: the one further out. One under the barrel is no rack.
+        const Gun lids = With(Rifle(), {"High", 1, {0.9f, 1.1f, 0}, Slide({0, 0.4f, 0}, 0.3f, 0.4f, 1.3f, 1.45f)});  // not together: they would be one
+        q = AsSlide(BuildPlan(Watch(of(lids)), kGun, Feed::Magazine, 24), arm);
+        Check(q.parts == 1 && q.part[0].bone == 7 && q.still == 1ull << 3, "two covers on top: the higher one");
+        const Gun hatch = With(Plain(0.9f), {"Hatch", 1, {0.9f, -0.5f, 0}, Slide({0, -0.4f, 0}, 0.2f, 0.3f, 1.1f, 1.3f)});
+        p = BuildPlan(Watch(of(hatch)), kGun, Feed::Magazine, 24);
+        q = AsSlide(p, arm);
+        Check(p.parts == 1 && q.parts == 1 && q.part[0].kind == PartKind::Press && !q.still, "only a hatch under the barrel: pressed shut, as the game has it");
+        // What turns stands open for the magazine, and is shut before the rack.
+        p = BuildPlan(Watch(of(Drum())), kGun, Feed::Magazine, 24);
+        q = AsSlide(p, arm);
+        Check(p.parts == 1 && q.parts == 1 && q.part[0].kind == PartKind::Turn, "a drum that swings out: swung shut, and loaded");
+        const Gun both = With(Drum(), {"Lid", 1, {1.4f, 0.75f, 0}, Slide({0, 0.42f, 0}, 0.3f, 0.4f, 1.2f, 1.35f)});
+        p = BuildPlan(Watch(of(both)), kGun, Feed::Magazine, 24);
+        q = AsSlide(p, arm);
+        Check(p.parts == 2 && q.parts == 2 && q.part[0].kind == PartKind::Turn && q.part[1].kind == PartKind::Pull && q.part[1].bone == 4,
+              "... with a cover on top: first the drum, then the rack");
+        // Nothing opens. Its shots show a slide, a barrel, or neither.
+        const Gun shoots = With(With(Plain(0.9f), {"Barrel", 1, {1.8f, 0.25f, 0}, nullptr}), {"Slide", 1, {0.8f, 0.6f, 0}, nullptr});
+        p = shot(of(shoots), {{3, back * 0.5f}, {4, back * 0.35f}});
+        q = AsSlide(p, arm);
+        Check(p.ok && p.parts == 0 && p.slideBone == 4 && Near(p.slideBack, 0.35f, 0.01f) && q.parts == 1 && q.part[0].bone == 4 && Near(q.part[0].travel, 0.35f, 0.01f),
+              "nothing opens in its reload, and its shots throw a slide back: the rack; not the barrel, which recoils too");
+        p = shot(of(shoots), {{3, back * 0.5f}});
+        Check(p.ok && p.slideBone < 0 && AsSlide(p, arm).parts == 0, "... only the barrel recoils: none, its magazine loads it");
+        p = BuildPlan(Watch(of(Plain())), kGun, Feed::Magazine, 24);
+        Check(p.ok && AsSlide(p, arm).parts == 0, "... nothing does: the magazine loads it");
+    }
+    Check(!AsSlide(WeaponPlan{}, Arm::Right).ok && !AsSlide(WeaponPlan{}, Arm::Right).parts, "no plan is none");
+    // Whatever was learned: at most one rack, the last; every way finite and no longer than the game's own or 0.45 m; nobody lost.
+    std::mt19937 rng(11);
+    auto r = [&](float a, float b) { return a + (b - a) * static_cast<float>(rng() % 1000) / 999.0f; };
+    int good = 0;
+    for (int n = 0; n < 3000; ++n) {
+        WeaponPlan p;
+        p.ok = true;
+        p.weapon = kGun;
+        p.parts = static_cast<int>(rng() % 4);
+        uint64_t bones = 0;
+        for (int i = 0; i < p.parts; ++i) {
+            PartStep& s = p.part[i];
+            s.bone = 3 + i;
+            s.kind = static_cast<PartKind>(1 + rng() % 3);
+            s.shut.t = {r(-0.5f, 3), r(-1, 1), r(-1, 1)};
+            s.along = planning::UnitOr(V3{r(-1, 1), r(-1, 1), r(-1, 1)}, back);
+            s.travel = r(0.05f, 1.5f);
+            s.open.t = s.shut.t + s.along * s.travel;
+            s.touch = s.open.t + V3{0, r(-0.3f, 0.3f), 0};
+            s.back = rng() % 2 ? r(0.05f, 1.5f) : 0;
+            bones |= 1ull << s.bone;
+        }
+        const WeaponPlan q = AsSlide(p, n % 2 ? Arm::Left : Arm::Right);
+        bool ok = (q.parts > 0) == (p.parts > 0) && q.parts <= p.parts;
+        uint64_t has = q.still;
+        for (int i = 0; i < q.parts; ++i) {
+            const PartStep& s = q.part[i];
+            const PartStep& was = p.part[s.bone - 3];
+            has |= 1ull << s.bone;
+            ok = ok && (s.kind == PartKind::Turn || i == q.parts - 1 || !q.still) && s.travel <= std::max(was.travel, kSlideMost) && Near(Len(s.open.t - s.shut.t), s.travel, 1e-3f);
+        }
+        good += ok && has == bones;
+    }
+    Check(good == 3000, "3000 plans of any kind: one rack, the last, no longer than it may be, and every part is worked or held");
+}
+
 void Geometry() {
     V3 axis, hinge;
     float deg = 0, slide = 0;
@@ -804,9 +911,9 @@ bool Same(const plans::Card& a, const plans::Card& b) {
         same = a.partName[i] == b.partName[i] && s.bone == t.bone && s.kind == t.kind && s.with == t.with && s.tap == t.tap && Same(s.shut, t.shut) &&
                Same(s.open, t.open) && Near(s.along, t.along, 1e-3f) && Near(s.travel, t.travel, 1e-3f) && Near(s.touch, t.touch, 1e-3f) &&
                Near(s.touchSure, t.touchSure, 1e-3f) && Near(s.openAt, t.openAt, 1e-3f) && Near(s.shutAt, t.shutAt, 1e-3f) && Near(s.turnDeg, t.turnDeg, 1e-2f) &&
-               (s.turnDeg == 0 || Near(s.axis, t.axis, 1e-3f));
+               (s.turnDeg == 0 || Near(s.axis, t.axis, 1e-3f)) && Near(s.back, t.back, 1e-3f);
     }
-    return same;
+    return same && p.itsOwn == q.itsOwn && p.slideBone == q.slideBone && p.slideWith == q.slideWith && a.slideName == b.slideName && Same(p.slideAt, q.slideAt) && Near(p.slideBack, q.slideBack, 1e-3f);
 }
 std::string Swapped(std::string s, const std::string& a, const std::string& b) {
     const size_t at = s.find(a);
@@ -831,6 +938,27 @@ void TheBook() {
         good += c.plan.ok && p.errors.empty() && p.cards.size() == 1 && Same(p.cards[0], c);
     }
     Check(good == all, "eight kinds of plans, written and read back");
+    {
+        plans::Card c = CardOf(Rifle()), d = CardOf(Plain());
+        c.plan.part[0].back = 0.27f;
+        d.plan.slideBone = 1;
+        d.plan.slideAt = At({0.8f, 0.6f, 0});
+        d.plan.slideBack = 0.35f;
+        d.plan.slideWith = 1;
+        c.plan.itsOwn = 1ull << 5 | 1ull << 6;
+        d.slideName = "Body";
+        d.plan.weapon = 7;
+        const std::string both = plans::BookText({c, d});
+        plans::BookParse p = plans::ParseBook(both);
+        Check(p.errors.empty() && p.cards.size() == 2 && Same(p.cards[0], c) && Same(p.cards[1], d), "how far the shots throw a part, and a slide: written and read back");
+        int left = 0;
+        for (const auto& [a, b] : std::vector<std::pair<const char*, const char*>>{{"slide_back 0.35\n", ""}, {"slide_back 0.35", "slide_back 9"}, {"slide 1 Body", "slide 2"},
+                 {"slide_with 0", "slide_with 1"}, {"slide_at 0.8", "slide_at 80"}, {"  back 0.27", "  back -1"}, {"its_own 5 6", "its_own 3 6"}}) {
+            p = plans::ParseBook(Swapped(both, a, b));
+            left += p.cards.size() == 1 && p.errors.size() == 1;
+        }
+        Check(left == 7, "... and what does not add up is left out");
+    }
     const plans::Card rifle = CardOf(Rifle());
     const std::string text = plans::BookText({rifle, CardOf(Mirrored(Rifle()))});
     std::printf("%s", plans::CardText(rifle).c_str());
@@ -1121,6 +1249,7 @@ int main() {
     BadReads();
     Held();
     Shots();
+    TheRack();
     Geometry();
     TheWell();
     TheBook();
