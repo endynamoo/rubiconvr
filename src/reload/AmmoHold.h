@@ -283,42 +283,18 @@ inline bool Apply(const ammo::WeaponModule& w, int slot, int unit, const HoldOut
 
 // ---- What the hands said ----------------------------------------------------------------------------------------
 
-// The flow's events as asks for the weapon they are about: Seated; OldOut with a magazine in a hand (the player
-// brings one to a weapon that still has rounds). One thread's.
-class FlowReader {
-public:
-    struct Ask {
-        bool seated = false, start = false;
-        Arm weapon = Arm::Left;
-    };
-    Ask Take(const reload::Flow& f) {
-        Ask a;
-        a.weapon = f.eventWeapon;
-        const uint32_t n = seen_ ? f.eventSeq - seq_ : 0;  // the first flow's event may be old
-        // Two events in one frame show only the newer: a magazine that was going in and is gone was seated.
-        const bool hidden = n > 1 && stage_ == reload::Stage::Seating && f.stage == reload::Stage::Idle &&
-                            f.event != reload::Event::Dropped && f.event != reload::Event::MagnetOff;
-        if (n) {
-            a.seated = f.event == reload::Event::Seated || hidden;
-            a.start = f.event == reload::Event::OldOut && f.stage != reload::Stage::Idle;
-        }
-        if (hidden && f.event != reload::Event::Seated) a.weapon = weapon_;
-        seen_ = true;
-        seq_ = f.eventSeq;
-        stage_ = f.stage;
-        weapon_ = reload::Other(f.hand);
-        return a;
-    }
-
-private:
-    bool seen_ = false;
-    uint32_t seq_ = 0;
-    reload::Stage stage_ = reload::Stage::Idle;
-    Arm weapon_ = Arm::Left;
+// An event of the hands' as an ask of its weapon: Seated; OldOut with a magazine in a hand (the player brings one to a
+// weapon that still has rounds; the game's own, at an empty magazine, asks nothing).
+struct Ask {
+    bool seated = false, start = false;
 };
+inline Ask AskOf(const reload::Flow& f) {
+    return {f.event == reload::Event::Seated, f.event == reload::Event::OldOut && f.stage != reload::Stage::Idle};
+}
 
-inline constexpr uint64_t kFlowStaleMs = 300;       // OnFlow not called for this long: the hands are gone
-inline constexpr uint64_t kSourceStaleMs = 60;      // a source says so itself after a quarter second (Use)
+// An arm is the game's when the hand that would bring its magazine has not been tracked, or its magazine well not
+// been found, for this long.
+inline constexpr uint64_t kGoneMs = 2000;
 
 // `hold test N [early]`: plays the hands for one arm.
 class HoldTest {

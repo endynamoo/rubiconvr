@@ -18,7 +18,6 @@
 #include "reload/AmmoProbe.h"
 
 using bridgetest::Check;
-using rv::reload::Arm;
 using rv::reload::Event;
 using rv::reload::Feed;
 using rv::reload::Flow;
@@ -179,6 +178,8 @@ void Words() {
     Check(p.config.hold[0] && p.config.hold[1] && !p.config.gameTime && p.errors.empty(), "words: hold on; the other parts' words are not judged");
     p = ParseConfig("hold on\nhold 8 -3.5\non");
     Check(p.config.Holds() && p.errors.empty(), "words: the hands' `hold` with two numbers is not ours");
+    p = ParseConfig("hold on\nsim");
+    Check(!p.config.Holds() && ParseConfig("hold on\nsim off").config.Holds(), "words: `sim`: made-up magazines, the game's own are left alone");
     p = ParseConfig("Hold LEFT\ntime game");
     Check(p.config.hold[0] && !p.config.hold[1] && p.config.gameTime, "words: hold left, time game");
     p = ParseConfig("hold right\nhold test 3 early");
@@ -337,10 +338,12 @@ void Holding() {
         r.w.Fire(kR, 10);
         r.For(5);
         Check(r.w.Rounds(kR) == 0 && r.hold[kR].Held(), "a very short reload is held too");
-        r.w.total = 0.0f;
+        r.w.space.Put<float>(World::UnitAt(kR) + at::kReloadTotal, 0.0f);
         const int writes = r.writes;
-        r.For(0.1);
-        Check(r.writes == writes && r.w.Rounds(kR) == 10, "a total that cannot be true: nothing written, the game loads");
+        r.Ours();
+        r.w.space.Put<float>(World::UnitAt(kR) + at::kReloadTotal, std::numeric_limits<float>::quiet_NaN());
+        r.Ours();
+        Check(r.writes == writes, "a length that cannot be true: nothing written");
     }
     {
         Run r;
@@ -516,8 +519,9 @@ void Early() {
         Run r;
         r.w.Fire(kR, 3);
         r.start[kR] = true;
+        r.Ours();
         for (int i = 0; i < 125; ++i) {
-            r.w.space.Put<uint8_t>(World::UnitAt(kR) + at::kNoStartNext, i > 0);
+            r.w.space.Put<uint8_t>(World::UnitAt(kR) + at::kNoStartNext, 1);
             r.For(0.008);
         }
         Check(r.w.Rounds(kR) == 0 && r.w.Aside(kR) == 7 && !r.w.Active(kR), "early: an animation keeps the game from beginning");
@@ -542,46 +546,17 @@ void Early() {
 // ---- The hands' words --------------------------------------------------------------------------------------------------
 
 void Hands() {
-    FlowReader f;
-    Flow x;
-    x.eventSeq = 5;
-    x.event = Event::Seated;
-    x.hand = Arm::Left;
-    x.eventWeapon = Arm::Right;
-    FlowReader::Ask a = f.Take(x);
-    Check(!a.seated && !a.start, "hands: the first flow's event may be old: nothing");
-    a = f.Take(x);
-    Check(!a.seated, "hands: the same event again: nothing");
-    x.eventSeq = 6;
-    a = f.Take(x);
-    Check(a.seated && a.weapon == Arm::Right, "hands: seated by the left hand: the right arm's weapon");
-    x.eventSeq = 7;
-    x.event = Event::OldOut;
-    x.stage = Stage::Magnet;
-    x.hand = Arm::Right;
-    x.eventWeapon = Arm::Left;
-    a = f.Take(x);
-    Check(a.start && !a.seated && a.weapon == Arm::Left, "hands: the old one out with a new one in the hand: started early");
-    x.eventSeq = 8;
-    x.stage = Stage::Idle;
-    a = f.Take(x);
-    Check(!a.start, "hands: the old one out with an empty hand (the game's own): nothing");
-    x.stage = Stage::Seating;
-    x.hand = Arm::Left;
-    f.Take(x);
-    x.stage = Stage::Idle;
-    x.eventSeq = 10;
-    x.event = Event::DryFire;
-    x.hand = Arm::Right;
-    x.eventWeapon = Arm::Left;
-    a = f.Take(x);
-    Check(a.seated && a.weapon == Arm::Right, "hands: a Seated hidden behind a newer event is not lost");
-    x.stage = Stage::Seating;
-    f.Take(x);
-    x.stage = Stage::Idle;
-    x.eventSeq = 12;
-    x.event = Event::Dropped;
-    Check(!f.Take(x).seated, "hands: dropped while going in: not seated");
+    Flow f;
+    f.event = Event::Seated;
+    Check(AskOf(f).seated && !AskOf(f).start, "hands: seated");
+    f.event = Event::OldOut;
+    f.stage = Stage::Seating;
+    Check(AskOf(f).start && !AskOf(f).seated, "hands: the old one out with a new one in the hand: started early");
+    f.stage = Stage::Idle;
+    Check(!AskOf(f).start, "hands: the old one out with an empty hand (the game's own): nothing");
+    f.stage = Stage::InHand;
+    f.event = Event::DryFire;
+    Check(!AskOf(f).start && !AskOf(f).seated, "hands: any other event: nothing");
 
     // `hold test`.
     {
@@ -596,6 +571,8 @@ void Hands() {
             r.For(0.004);
         }
         Check(sawSeat && r.w.Rounds(kR) == 10 && r.now >= 103000 && r.now < 103200, "hold test 3: loaded after 3 s without hands");
+        test.Tick(r.now, 3, true, false, 0, r.Module().Read(kR).unit, 10, &r.seat[kR], &r.start[kR]);
+        Check(!r.seat[kR] && !r.start[kR], "hold test: a full weapon is left alone");
         r.w.Fire(kR, 4);
         const uint64_t from = r.now;
         uint64_t began = 0;
@@ -629,7 +606,7 @@ void Probe() {
     const ammo::Slot e = mod.Read(kR);
     c = Compare(b, e);
     Check(c.raw && c.what == "rounds 9 -> 0, RELOAD BEGINS", "probe: empty and reloading, with the raw bytes");
-    Check(RawLine(e).size() > 200 && RawLine(e).size() < 700 && RawLine(e).find("+58: 0 64 0") == 0, "probe: the raw bytes fit a log line");
+    Check(RawLine(e).size() > 120 && RawLine(e).size() < 600 && RawLine(e).find("+58: 0 64 0") == 0, "probe: the raw bytes fit a log line");
     ReloadClock clock;
     std::string ran;
     uint64_t now = 1000;

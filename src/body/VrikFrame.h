@@ -264,6 +264,7 @@ struct SolveInput {
     stereo::Pose aim[2];
     Quat lean;                       // the physics body's whole rotation undone after its yaw (identity: it stands upright)
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
+    void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
 };
 
 struct ArmReport {
@@ -515,6 +516,7 @@ private:
         r.goal.grip = (c.fromShoulder ? shoulder : origin_) + Rot(in.lean, BaseToModel(v.grip, map));
         r.goal.fingers = Rot(in.lean, BaseToModel(v.fingers, map));
         r.goal.thumb = Rot(in.lean, BaseToModel(v.thumb, map));
+        if (in.pullGoal) in.pullGoal(side, &r.goal);
 
         // The barrel along the controller's ray: the weapon bone's rotation from it, the hand's from that.
         const Qs held = WeaponInHand(rig, a, game);

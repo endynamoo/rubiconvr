@@ -1,0 +1,47 @@
+#pragma once
+// Manual reloads, the live part of the hands (docs/RELOAD.md "The hands"): the controllers and both weapons into
+// ReloadFlow.h once per camera write, right after the arms are solved (body/Vrik.cpp), and its answer out: the Flow for
+// the picture, the sound and the game side, the vibrations, the withheld trigger, the hand's pull to the well.
+//   rubiconvr_reload.txt   next to the game's exe, read again every 250 ms; without it nothing here runs
+// It needs the arms (rubiconvr_vrik.txt `arms on`): the magazine is in the AC's hand.
+
+#include "reload/ReloadTypes.h"
+#include "xr/StereoPose.h"
+
+namespace rv::vrik {
+struct HandGoal;
+struct SolveReport;
+}  // namespace rv::vrik
+
+namespace rv::reload {
+
+// The AC's model in the world as the arms were placed this frame: world = pos + turn * model.
+struct Carrier {
+    V3 pos;
+    stereo::Quat turn;
+};
+
+// The other parts, each set once at the start (before the first sortie; nullptr: not there). All are called on the
+// arms' thread, once per camera write: no waiting, no logging per call.
+struct Parts {
+    bool (*ammo)(Arm arm, Ammo* out) = nullptr;
+    // From `ac`, not from a place read at another moment: at 85 m/s a frame is 0.7 m.
+    bool (*well)(Arm arm, const Carrier& ac, Place* out) = nullptr;
+    // Every event once (Flow holds only the newest), with both weapons as they were.
+    void (*event)(const Flow& flow, const Ammo ammo[kArms]) = nullptr;
+};
+void Use(const Parts& parts);
+
+// The newest Flow, any thread, lock-free. False when none was made for a quarter of a second (off, a menu, no arms).
+bool LatestFlow(Flow* out);
+
+// Once, at the mod's start.
+void Start();
+
+namespace hands {
+// The arms' two calls (body/Vrik.cpp, VrikFrame.h), on their thread under their lock.
+void PullGoal(int side, vrik::HandGoal* goal);              // the hand's goal, before the arm is solved for it
+void AfterArms(double nowSec, const vrik::SolveReport& r);  // both arms solved
+}  // namespace hands
+
+}  // namespace rv::reload

@@ -20,6 +20,7 @@
 #include "reload/AmmoProbe.h"
 #include "render/CamWrite.h"
 #include "xr/GameEyeSource.h"
+#include "xr/XrInput.h"
 
 namespace rv::weaponammo {
 namespace {
@@ -37,12 +38,11 @@ struct Published {
 };
 padsnapshot::SeqSnapshot<Published> g_ammo[reload::kArms];
 std::atomic<uint64_t> g_askedAt{0};              // the last Latest()
-std::atomic<uint64_t> g_flowAt{0};               // the last OnFlow()
+std::atomic<Well> g_well{nullptr};
+std::atomic<uint64_t> g_wellAt[reload::kArms]{};  // the last time each arm's well was found
 std::atomic<uint32_t> g_seated[reload::kArms]{};  // asks so far, by weapon
 std::atomic<uint32_t> g_start[reload::kArms]{};
 std::atomic<bool> g_waits[reload::kArms]{};
-FlowReader g_reader;                             // the flow's thread only (ours, with a source)
-std::atomic<bool (*)(reload::Flow*)> g_source{nullptr};
 
 // ---- The thread's own state -------------------------------------------------------------------------------------
 
@@ -54,6 +54,7 @@ ArmHold g_hold[reload::kArms];
 HoldTest g_test[reload::kArms];
 uint32_t g_seatedDone[reload::kArms] = {}, g_startDone[reload::kArms] = {};
 uint32_t g_wrote = 0, g_refused = 0;  // since the last hold line
+uint64_t g_handAt[reload::kArms] = {};  // the last time each hand was tracked
 
 struct Look {
     ammo::Slot slot;
@@ -145,8 +146,11 @@ const char* WhyLetGo(int arm, uint64_t now) {
     if (!camwrite::AcEyesOn()) return "not in play (menu, scene, garage or loading)";
     if (stereo::gameeyes::SceneStill()) return "the game is paused";
     if (g_cfg.testSec > 0) return "";
-    const uint64_t at = g_flowAt.load(std::memory_order_acquire);
-    if (!at || now > at + (g_source.load(std::memory_order_relaxed) ? kSourceStaleMs : kFlowStaleMs)) return "no word from the hands for 0.3 s";
+    reload::Flow flow;
+    if (!reload::LatestFlow(&flow)) return "no word from the hands (no arms, or they stopped)";
+    if (now > g_handAt[static_cast<int>(reload::Other(static_cast<Arm>(arm)))] + kGoneMs) return "the other hand is not tracked";
+    if (!g_well.load(std::memory_order_acquire)) return "this build knows no magazine wells";
+    if (now > g_wellAt[arm].load(std::memory_order_acquire) + kGoneMs) return "its magazine well is not found";
     return "";
 }
 
@@ -226,10 +230,7 @@ void LogSecond(bool module, uint64_t now) {
         if (g_hold[a].Held()) std::snprintf(who[a], sizeof(who[a]), "WAITS for a magazine, %.1f s", g_hold[a].HeldMs(now) / 1000.0);
         else std::snprintf(who[a], sizeof(who[a]), "free");
     }
-    const uint64_t flow = g_flowAt.load(std::memory_order_acquire);
-    char hands[48] = "nothing yet";
-    if (flow) std::snprintf(hands, sizeof(hands), "%llu ms ago", static_cast<unsigned long long>(now > flow ? now - flow : 0));
-    Log("reload: hold: L arm %s, R arm %s | wrote %u, refused %u | the hands' last word: %s", who[0], who[1], g_wrote, g_refused, hands);
+    Log("reload: hold: L arm %s, R arm %s | wrote %u, refused %u", who[0], who[1], g_wrote, g_refused);
     g_wrote = g_refused = 0;
 }
 
@@ -254,17 +255,18 @@ DWORD WINAPI Thread(void*) {
             Sleep(250);
             continue;
         }
-        const auto source = g_source.load(std::memory_order_acquire);
         if (!wasOn) {  // what was asked while nothing listened is old
-            if (source) g_reader = FlowReader{};
             for (int a = 0; a < reload::kArms; ++a) {
                 g_seatedDone[a] = g_seated[a].load(std::memory_order_acquire);
                 g_startDone[a] = g_start[a].load(std::memory_order_acquire);
             }
         }
         wasOn = on;
-        reload::Flow flow;
-        if (source && source(&flow)) OnFlow(flow);
+        stereo::HandsSnapshot hands;
+        if (xrinput::NewestHands(&hands) && now < hands.tickMs + 250) {
+            for (int h = 0; h < reload::kArms; ++h)
+                if (hands.valid[h]) g_handAt[h] = now;
+        }
         Memory& m = bridge::Mem();
         const bridge::AddressTable& t = bridge::Table();
         const bridge::Player player = bridge::Player::Find(m, t);
@@ -294,11 +296,36 @@ DWORD WINAPI Thread(void*) {
     return 0;
 }
 
+// ---- What the hands call, on the arms' thread: no lock, no waiting ------------------------------------------------
+
+void OnEvent(const reload::Flow& flow, const reload::Ammo*) {
+    const Ask a = AskOf(flow);
+    const int weapon = static_cast<int>(flow.eventWeapon);
+    if (a.start) g_start[weapon].fetch_add(1, std::memory_order_acq_rel);
+    if (a.seated) g_seated[weapon].fetch_add(1, std::memory_order_acq_rel);
+}
+
+// The well as its own part gives it, watched: a weapon whose well is not found is never held.
+bool FindWell(reload::Arm arm, const reload::Carrier& ac, reload::Place* out) {
+    const Well well = g_well.load(std::memory_order_acquire);
+    if (!well || !well(arm, ac, out)) return false;
+    if (out->ok) g_wellAt[static_cast<int>(arm)].store(GetTickCount64(), std::memory_order_release);
+    return true;
+}
+
 }  // namespace
 
-void Start() {
+void Start(Well well) {
     if (g_started.exchange(true)) return;
-    if (!bridge::Has(bridge::Feature::AmmoRead)) {
+    g_well.store(well, std::memory_order_release);
+    reload::Parts parts;
+    parts.well = well ? &FindWell : nullptr;
+    if (bridge::Has(bridge::Feature::AmmoRead)) {
+        parts.ammo = &Latest;
+        parts.event = &OnEvent;
+    }
+    reload::Use(parts);
+    if (!parts.ammo) {
         Log("reload: the bridge's ammo read is OFF (rubiconvr_bridge_status.txt says why): the reloads are the game's this run");
         return;
     }
@@ -314,16 +341,6 @@ bool Latest(reload::Arm arm, reload::Ammo* out) {
     if (!g_ammo[static_cast<int>(arm)].Read(p) || !p.ammo.ok || now > p.tickMs + 250) return false;
     *out = p.ammo;
     return true;
-}
-
-void Use(bool (*latestFlow)(reload::Flow*)) { g_source.store(latestFlow, std::memory_order_release); }
-
-void OnFlow(const reload::Flow& flow) {
-    const FlowReader::Ask a = g_reader.Take(flow);
-    const int weapon = static_cast<int>(a.weapon);
-    if (a.start) g_start[weapon].fetch_add(1, std::memory_order_acq_rel);
-    if (a.seated) g_seated[weapon].fetch_add(1, std::memory_order_acq_rel);
-    g_flowAt.store(GetTickCount64(), std::memory_order_release);
 }
 
 bool Waits(reload::Arm arm) { return g_waits[static_cast<int>(arm)].load(std::memory_order_acquire); }

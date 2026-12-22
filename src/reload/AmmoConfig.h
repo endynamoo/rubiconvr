@@ -27,7 +27,8 @@ struct Config {
     bool gameTime = false;
     float testSec = 0;       // 0: the hands' flow decides
     bool testEarly = false;
-    bool Holds() const { return hold[0] || hold[1]; }
+    bool sim = false;        // the hands' word: they play with made-up magazines, so the game's own are left alone
+    bool Holds() const { return !sim && (hold[0] || hold[1]); }
 };
 
 struct ConfigParse {
@@ -61,6 +62,8 @@ inline ConfigParse ParseConfig(const std::string& text) {
         const std::string arg = w.size() >= 2 ? w[1] : "";
         if ((w[0] == "off" || w[0] == "on") && w.size() == 1) {
             off = w[0] == "off";
+        } else if (w[0] == "sim") {
+            c.sim = arg != "off";
         } else if (w[0] == "hold" && arg == "test") {
             char* end = nullptr;
             const float v = w.size() >= 3 ? std::strtof(w[2].c_str(), &end) : 0;
@@ -85,7 +88,7 @@ inline ConfigParse ParseConfig(const std::string& text) {
     }
     if (off) c = Config{};
     if (!c.Holds()) {
-        r.notes = "the game reloads by itself (hold off)";
+        r.notes = c.sim ? "the game reloads by itself (sim)" : "the game reloads by itself (hold off)";
         return r;
     }
     r.notes = std::string("hold ") + (c.hold[0] && c.hold[1] ? "both arms" : c.hold[0] ? "the left arm" : "the right arm") +
