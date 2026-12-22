@@ -24,6 +24,20 @@ void Start();
 // waits. Returns how many hits both arms have made so far (the ones of the blades given before this one).
 uint32_t Give(int arm, const Blade& b);
 
+// The sword's push (push/SwordPush.cpp): a swing has carried the AC to an enemy, and lands there now, unless the blade's own
+// sweep has hit that enemy in that swing already. One thread at a time; never waits. False: the hits are off, or too many at
+// once. What came of it is in the log ("on arrival").
+struct Arrival {
+    int arm = 0;
+    uint32_t swing = 0;   // Blade::swings
+    float level = 0;      // the best Blade::swing it has had
+    uint64_t handle = 0;  // the enemy's
+    P3 at;                // on its hull, toward the AC
+    float way = 0, seconds = 0;  // how far the AC came for it, and how long that took
+    uint64_t tickMs = 0;
+};
+bool Land(const Arrival& a);
+
 // The newest hit, for the sound, the picture and the controller's buzz. `count` goes up by one with each new cut (not with
 // a deepening one or a burn): Blade::hits.
 struct Seen {

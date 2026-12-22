@@ -128,6 +128,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   and a perfect reload rings, kicks in both hands and brings a few extra rounds out of the reserve (35 of 30; into the game only
   with `perfect on`, off until it is tried). Thumb and grip at a hip no longer put a weapon away as well. `eject flick`: shake
   a part-used magazine out ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **Your head steers the assault boost up and down (untested in the headset):** look up to climb, down to dive, level to
+  fly level. It moves the game's own camera with the right stick; push that stick yourself and you win. Afterwards the
+  camera goes back to level. Off without `rubiconvr_boost_steer.txt`; `gain`, `dead` and `invert` in it set the feel
+  ([docs/BOOST-STEER.md](docs/BOOST-STEER.md)) (#?).
 - 🧪 **Momentum behind your sword (untested in the headset):** each swing pushes your AC at the enemy, and a harder swing
   pushes further: a step on the ground, a big lunge in the air. It goes to the locked enemy, else to the one you look at,
   and stops just short of it. Walls stop it, and your view does not turn. `rubiconvr_sword_push.txt`; `sim` in it only
@@ -135,6 +139,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **A slash along your real cut (untested in the headset):** each swing of the sword leaves a bright line with sparks at the angle
   you cut, where you touched the enemy or where the blade passed. It is ours and made to look like the game's.
   `rubiconvr_sword_slash.txt`; `turn` and `move` tune it while you play ([docs/SWORD-SLASH.md](docs/SWORD-SLASH.md)) (#?).
+- 🧪 **The game's own green sword, first look (untested in the headset):** `probe` in `rubiconvr_sword_effect.txt` writes down what a real
+  attack brings with it, its effects and its draws, so that the real blade can be held out in place of our copy. A first try at
+  keeping it from fading is in, off by default ([docs/SWORD-EFFECT.md](docs/SWORD-EFFECT.md)) (#?).
+- 🧪 **One swing for each draw (untested in the headset):** the sword now comes out for one real swing, then it cools down. Drawing
+  your arm back first is part of that swing, not a second one. `swings 2` in `rubiconvr_sword.txt` brings the second back (#?).
 - 🧪 **The green sword in your hand (untested in the headset):** the left trigger brings the pulse blade's sword out along your
   forearm and puts it away again, both for nothing. Your first real swing pays for the attack, you have two, and they land
   when the blade touches. Then it goes, and the weapon cools for the game's own five seconds. `rubiconvr_sword.txt`; `pay hit`

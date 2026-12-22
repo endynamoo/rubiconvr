@@ -304,6 +304,16 @@ inline TargetNo ReadTarget(Memory& m, const AddressTable& t, uint64_t chr, Targe
     return TargetNo::None;
 }
 
+// Is it still the same one, alive? Four small reads, for whoever has it from ReadTarget and looks many times a second.
+inline bool StillUp(Memory& m, const Target& g) {
+    using namespace layout;
+    uint64_t handle = 0, owner = 0;
+    int32_t ap = 0;
+    uint8_t dying = 1;
+    return g.chr && g.data && detail::At(m, g.chr, kChrHandle, &handle) && handle == g.handle && detail::At(m, g.data, kModuleChr, &owner) &&
+           owner == g.chr && detail::At(m, g.data, kDataAp, &ap) && ap > 0 && detail::At(m, g.chr, kChrDying, &dying) && !(dying & 1);
+}
+
 // Every character in the world, by the game's own sets. How many were put in `out`; -1 when the sets are not found.
 struct RosterCount {
     int sets = 0, places = 0;

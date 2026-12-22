@@ -374,6 +374,10 @@ rv_selftest(body_lock_selftest)
 # pause, the view and the sticks under Target Assist. Pure parts: body/LockOn.h, body/BodyLock.h's lock state, and the
 # left stick in the player's frame (input/StickFrame.h).
 rv_selftest(lock_on_selftest)
+# The assault boost steered with the head, up and down (docs/BOOST-STEER.md), behind rubiconvr_boost_steer.txt. Pure parts:
+# body/BoostSteer.h (the words, is it an assault boost, the loop) and input/PitchInject.h (the stick handed to the hooks).
+target_sources(rubiconvr PRIVATE src/body/BoostSteerLive.cpp)
+rv_selftest(boost_steer_selftest)
 rv_selftest(field_scan_selftest)
 # M3, the VRIK body, first build (docs/VRIK-V1-BUILD.md): the AC's arms follow the controllers by writing the
 # arm's bones into the AC's own pose, behind rubiconvr_vrik.txt (probe | test raise | arms on), with the counts

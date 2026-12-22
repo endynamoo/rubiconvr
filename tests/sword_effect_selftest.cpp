@@ -1,6 +1,7 @@
 // The game's own sword effect (src/effect, docs/SWORD-EFFECT.md): the words, which pipelines stand out around an attack, what
 // a number of an object is, where a buffer names a place, when the game cuts, a pipeline stream's walk; and the game's list of effects, on
 // a fake memory laid out as 1.9.0.0 has it. Run: build\bin\sword_effect_selftest.exe
+#define NOMINMAX
 #include <windows.h>
 #include <d3d12.h>
 
@@ -14,11 +15,14 @@
 
 #include "bridge/SfxObjects.h"
 #include "bridge_fake.h"
+#include "effect/DrawAgain.h"
 #include "effect/EffectMath.h"
 #include "effect/KeepAlive.h"
 #include "effect/PipelineBook.h"
 
 using namespace rv::effect;
+namespace vrik = rv::vrik;
+namespace camwrite = rv::camwrite;
 using bridgetest::Check;
 namespace br = rv::bridge;
 namespace sfx = rv::bridge::sfx;
@@ -400,6 +404,67 @@ void TestLesson() {
     Check(l.n == 0 && l.lives == 3, "lesson: a life without any leaves none");
 }
 
+// ---- Way B: drawn again -------------------------------------------------------------------------------------------------
+
+void TestRebind() {
+    Bound caught, beside;
+    caught.pso = 0x100, caught.rootSig = beside.rootSig = 0x900, beside.pso = 0x200;
+    caught.kind[0] = beside.kind[0] = 'c', caught.root[0] = beside.root[0] = 0x5000;  // the camera
+    caught.kind[1] = beside.kind[1] = 'c', caught.root[1] = 0x6000, beside.root[1] = 0x6100;  // its own numbers
+    caught.kind[2] = beside.kind[2] = 't', caught.root[2] = beside.root[2] = 0x7000;  // the frame's textures
+    caught.kind[3] = 't', caught.root[3] = 0x8000;                                      // its own
+    const uint32_t shared = again::SharedRoots(caught, beside);
+    Check(shared == 0b101, "again: what the draw before it had as well is the frame's");
+    Bound now = beside, out;
+    now.root[0] = 0x5A00, now.root[1] = 0x6A00, now.root[2] = 0x7A00, now.rt = 77;
+    Check(again::Rebind(caught, shared, 0x200, now, &out) && out.pso == 0x100 && out.root[0] == 0x5A00 && out.root[1] == 0x6000 && out.root[2] == 0x7A00 && out.root[3] == 0x8000 && out.rt == 77,
+          "again: this frame's camera and target, its own numbers and textures");
+    Check(!again::Rebind(caught, shared, 0x201, now, &out), "again: another neighbour, no draw");
+    Check(!again::Rebind(caught, 0, 0x200, now, &out), "again: nothing in common, no draw");
+    now.rootSig = 0x901;
+    Check(!again::Rebind(caught, shared, 0x200, now, &out), "again: another signature, no draw");
+    Bound other = beside;
+    other.rootSig = 0x901;
+    Check(again::SharedRoots(caught, other) == 0, "again: the same addresses under another signature are nothing in common");
+}
+
+void TestCarry() {
+    // Caught 3 km out with the forearm turned; 40 frames later at 200 m/s, turned otherwise.
+    const auto turned = [](float x, float y, float z) { return vrik::QMul(vrik::AxisAngle({0, 1, 0}, y), vrik::QMul(vrik::AxisAngle({1, 0, 0}, x), vrik::AxisAngle({0, 0, 1}, z))); };
+    const again::Fore then{turned(0.3f, 1.2f, -0.4f), {3100.0f, 80.0f, -2900.0f}}, now{turned(-0.8f, 2.9f, 0.7f), {3166.7f, 84.0f, -2895.0f}};
+    const float none[3] = {};
+    const V3 own{0.4f, -0.1f, 5.0f};  // the blade's tip, from the wrist, along the forearm's axes
+    const V3 was = then.at + vrik::Rot(then.q, own);
+    const auto close = [](V3 a, V3 b, float within) { return camwrite::Len(a - b) < within; };
+    again::Shift s = again::Carry(then, now, none, none, 1);
+    Check(close(s.Point(was), now.at + vrik::Rot(now.q, own), 0.0015f) && close(s.Point(then.at), now.at, 0.0001f), "carry: the blade stands on the forearm as it did, to a millimetre and a half 4 km out");
+    s = again::Carry(then, now, none, none, 2);
+    Check(close(s.Point(was), now.at + vrik::Rot(now.q, own * 2.0f), 0.02f) && close(s.Point(then.at), now.at, 0.02f), "carry: twice the size, from the wrist");
+    const float move[3] = {0, 0, 1.5f}, turn[3] = {90, 0, 0};
+    s = again::Carry(then, now, move, turn, 1);
+    Check(close(s.Point(was), now.at + vrik::Rot(now.q, V3{0.4f, -5.0f, -0.1f + 1.5f}), 0.01f), "carry: turned and moved along the forearm's own axes");
+    // The same through vertices and through a matrix.
+    s = again::Carry(then, now, none, none, 1);
+    struct Vertex {
+        float place[3];
+        uint32_t colour;
+        float normal[3];
+    } v[3];
+    for (Vertex& x : v) x = {{was.x, was.y, was.z}, 0xAABBCCDD, {0, 1, 0}};
+    Check(again::MoveVertices(reinterpret_cast<uint8_t*>(v), sizeof(v), sizeof(Vertex), 0, s, false) && again::MoveVertices(reinterpret_cast<uint8_t*>(v), sizeof(v), sizeof(Vertex), 16, s, true),
+          "carry: vertices");
+    Check(close({v[2].place[0], v[2].place[1], v[2].place[2]}, s.Point(was), 1e-3f) && v[2].colour == 0xAABBCCDD && close({v[2].normal[0], v[2].normal[1], v[2].normal[2]}, s.Way({0, 1, 0}), 1e-5f),
+          "carry: places moved, directions turned, the rest left");
+    Check(!again::MoveVertices(reinterpret_cast<uint8_t*>(v), sizeof(v), sizeof(Vertex), 20, s, false), "carry: a place that does not fit its vertex");
+    float m[12] = {1, 0, 0, was.x, 0, 1, 0, was.y, 0, 0, 1, was.z};
+    again::MoveMatrix(m, s);
+    const V3 p{0.5f, 0.25f, -1}, through{m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3], m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7], m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]};
+    Check(close(through, s.Point(was + p), 0.01f), "carry: a matrix");
+    std::string order;
+    for (int i = 0; i < 9; ++i) order += static_cast<char>('0' + again::LoopAt(i / 60.0 + 1e-4, 4, 60));
+    Check(order == "012321012" && again::LoopAt(5, 1, 60) == 0 && again::LoopAt(-1, 4, 60) == 0, "loop: up and down again");
+}
+
 }  // namespace
 
 int main() {
@@ -413,6 +478,8 @@ int main() {
     TestList();
     TestHold();
     TestLesson();
+    TestRebind();
+    TestCarry();
     std::printf("%d failure(s)\n", bridgetest::g_failures);
     return bridgetest::g_failures ? 1 : 0;
 }

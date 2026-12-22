@@ -40,13 +40,19 @@ struct Config {
     Pair groundTime{0.15f, 0.25f};
     Pair airTime{0.25f, 0.40f};
     float reach = 90;            // an enemy further off is none to push at
-    float stopShort = 7;         // from the AC's middle to the enemy's hull
+    float stopShort = 5.5f;      // from the AC's middle to the enemy's hull
+    // The magnet: an enemy so near is reached by every swing, and the swing lands there.
+    bool magnet = true;
+    bool meet = true;            // ... it lands as the AC arrives, wherever the blade is
+    Pair magnetGround{50, 70};   // metres to its hull, for a light and a hard swing
+    Pair magnetAir{70, 90};
+    Pair magnetSpeed{120, 220};  // m/s at the start of the way
     float minSpeed = 40;         // the sword's tip, m/s: the slowest swing that pushes (it counts one from 45)
     float fullSpeed = 130;       // ... and one that gets the most
     float cooldown = 0.35f;      // seconds from one push to the next
-    float cone = 35;             // degrees off the view: how near to it an enemy must be when none is locked
+    float cone = 35;             // degrees from the reticle to an enemy's hull: further off it is not meant
     float free = 0.5f;           // with nobody to push at, this much of the distance, straight ahead; 0: none
-    float most = 160;            // m/s: the push is never faster
+    float most = 220;            // m/s: never more than this is added
     float quickRoom = 40;        // `way boost`: a quick boost needs this much room before the enemy
     bool Any() const { return on || probe; }
 };
@@ -80,12 +86,15 @@ inline ConfigParse ParseConfig(std::string_view text) {
     const Paired pairs[] = {{"ground", &c.ground, 0, 60},
                             {"air", &c.air, 0, 150},
                             {"ground_time", &c.groundTime, 0.05f, 1.5f},
-                            {"air_time", &c.airTime, 0.05f, 1.5f}};
+                            {"air_time", &c.airTime, 0.05f, 1.5f},
+                            {"magnet_ground", &c.magnetGround, 0, 200},
+                            {"magnet_air", &c.magnetAir, 0, 200},
+                            {"magnet_speed", &c.magnetSpeed, 20, 300}};
     struct Switch {
         const char* word;
         bool* to;
     };
-    const Switch switches[] = {{"sim", &c.sim}, {"log", &c.log}, {"probe", &c.probe}};
+    const Switch switches[] = {{"sim", &c.sim}, {"log", &c.log}, {"probe", &c.probe}, {"magnet", &c.magnet}, {"meet", &c.meet}};
     auto number = [](const std::string& s, float* out) {
         char* end = nullptr;
         const float v = std::strtof(s.c_str(), &end);
@@ -151,14 +160,18 @@ inline ConfigParse ParseConfig(std::string_view text) {
         c.fullSpeed = c.minSpeed + 1;
         r.errors += (r.errors.empty() ? "" : "; ") + std::string("full_speed is over min_speed: ") + std::to_string(static_cast<int>(c.fullSpeed));
     }
-    char s[900];
+    char s[1200], pull[300] = "NO magnet";
+    if (c.magnet && c.way == Way::Velocity)
+        std::snprintf(pull, sizeof(pull), "the MAGNET: an enemy within %g to %g m on the ground, %g to %g in the air, is reached, from %g to %g m/s%s",
+                      c.magnetGround.least, c.magnetGround.most, c.magnetAir.least, c.magnetAir.most, c.magnetSpeed.least, c.magnetSpeed.most,
+                      c.meet ? ", and the swing lands there" : ", but only the blade's own sweep hits");
     std::snprintf(s, sizeof(s),
-                  "%s%s; way %s; a swing from %g m/s of the tip to %g pushes %g to %g m in %g to %g s on the ground, %g to %g m in %g to %g s in the "
-                  "air, at most %g m/s; at the locked enemy, else the nearest within %g deg of the view, both within %g m; stops %g m from it; with "
+                  "%s%s; way %s; a swing from %g m/s of the tip to %g; at the enemy within %g deg of the reticle, or the locked one; %s; else (within %g m) it "
+                  "pushes %g to %g m in %g to %g s on the ground, %g to %g m in %g to %g s in the air; at most %g m/s; stops %g m from it; with "
                   "nobody there %g of it straight ahead; again after %g s%s%s",
-                  c.on ? "on" : "off", c.sim ? ", SIM: nothing is moved" : "", WayText(c.way), c.minSpeed, c.fullSpeed, c.ground.least, c.ground.most,
-                  c.groundTime.least, c.groundTime.most, c.air.least, c.air.most, c.airTime.least, c.airTime.most, c.most, c.cone, c.reach,
-                  c.stopShort, c.free, c.cooldown, c.probe ? "; PROBE: read-only" : "", c.log ? "" : "; no line for each swing");
+                  c.on ? "on" : "off", c.sim ? ", SIM: nothing is moved" : "", WayText(c.way), c.minSpeed, c.fullSpeed, c.cone, pull, c.reach, c.ground.least,
+                  c.ground.most, c.groundTime.least, c.groundTime.most, c.air.least, c.air.most, c.airTime.least, c.airTime.most, c.most, c.stopShort, c.free,
+                  c.cooldown, c.probe ? "; PROBE: read-only" : "", c.log ? "" : "; no line for each swing");
     r.notes = c.on ? s : c.probe ? "off, but for the PROBE: read-only" : "off";
     return r;
 }

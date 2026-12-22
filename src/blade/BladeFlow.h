@@ -16,7 +16,10 @@
 // THE SWING. The tip's speed is taken in the player's own frame (the view's yaw base, from the AC's eyes), full length
 // whether or not the blade is out yet: the AC's travel, its turns, the stick's and the blade's own growing are not in
 // it. One stroke is from `swing_from` until the tip slows under `swing_end` or turns back; it counts once, after
-// `swing_sweep` metres.
+// `swing_sweep` metres. A cut is seldom one stroke: before it the arm winds up, after it the arm comes back. In run66 that
+// second stroke was counted 0.09 to 0.32 s after the first, and used up the sword's second swing; two cuts that were meant
+// lay 0.66 s apart or more. So with `swing_rest` a stroke that starts sooner than that after the last one's end is part of
+// the same swing: it cuts, and it may make that swing stronger (`top`), but it is not another.
 //
 // WHERE THE SPEEDS COME FROM. Genkō (endynamoo/tsushimavr, MIT, same owner, src/game/Swing.h, HeavySwing.h), whose owner
 // felt them: a stroke starts at 3 m/s of the tip and ends under 1.2; cuts that landed met at 24 m/s in the middle and 40
@@ -49,6 +52,7 @@ inline constexpr float kSettle = 0.3f;       // s after a jump of the tracking: 
 inline constexpr float kMostTurn = 45.0f;    // rad/s: no wrist turns faster
 inline constexpr float kMostTravel = 500.0f; // m/s: the AC boosts at 229, its hand and wrist add some 200
 inline constexpr float kTravelSpare = 3.0f;  // m
+inline constexpr float kMostStood = 0.1f;    // s: an arm that stood still for longer sweeps nothing as it catches up
 inline constexpr float kArmScale = 8.19f;    // the AC's arm against the player's (the arms' log)
 inline constexpr float kNearHand = 3.0f;     // m: the blade's root from the wrist, at most about this
 inline constexpr float kSpeedTime = 0.015f;  // s: evens the tip's velocity
@@ -90,6 +94,27 @@ inline Line LineOf(const Posed& a, const Config& c) {
     map.flipX = a.flipX;
     l.viewTip = a.viewMuzzle + ModelToBase(Rot(QConj(a.lean), root + along * c.tuning.length - a.muzzle), map);
     return l;
+}
+
+// The full blade's tip as the player's hand has it now, in the view's frame: by the newest solve (the elbow, the hand bone,
+// the barrel, one place in both frames), whether or not that pose went into the game. In run66 up to 58 of 110 frames a
+// second kept the arm's last answer; a swing measured on the posed bones broke off there, and the arm that caught up looked
+// like another. A swing is the player's: it is measured on this in every frame, so there is nothing to catch up with. The
+// blade's `root` is left out (half a metre that turns with it). False: nothing to measure on.
+struct Solved {
+    V3 elbow, hand, barrel;  // model space; `barrel` unit
+    V3 muzzle, viewMuzzle;
+};
+inline bool HandTip(const Solved& s, bool forearm, Quat lean, float yawRad, bool flipX, const Config& c, V3* viewTip) {
+    using namespace vrik;
+    const V3 way = forearm ? s.hand - s.elbow : s.barrel;
+    if (!Finite(way) || !Finite(s.hand) || !Finite(s.muzzle) || !Finite(s.viewMuzzle) || !(Len(way) > 0.2f)) return false;
+    MapSettings map;
+    map.yawRad = yawRad;
+    map.flipX = flipX;
+    const V3 tip = s.hand + way * (c.tuning.length / Len(way));
+    *viewTip = s.viewMuzzle + ModelToBase(Rot(QConj(lean), tip - s.muzzle), map);
+    return true;
 }
 
 // `mount forearm`: the game's own sword runs on from the forearm (the run65 recording), beside the fist. A frame at the
@@ -209,8 +234,10 @@ class Swing {
 public:
     void Reset() {
         const uint32_t n = count;
+        const float t = top;
         *this = Swing{};
         count = n;
+        top = t;
     }
     // `tip` in the player's frame. `poseDt`: seconds since the pose it was solved from last changed (0: the same one, so
     // the tip did not move and says nothing about its speed). True: a stroke counted now.
@@ -218,6 +245,8 @@ public:
     bool Step(V3 tip, float poseDt, float dt, float most, const Config& c) {
         bool counted = false;
         wild = false;
+        since_ += dt;
+        rest_ = std::max(0.0f, rest_ - dt);
         if (have_ && poseDt > 0) {
             const V3 v = (tip - last_) * (1.0f / poseDt);
             if (!(Len(v) <= most)) {
@@ -228,10 +257,15 @@ public:
             v_ = moving_ ? vrik::Lerp(v_, v, 1.0f - std::exp(-poseDt / kSpeedTime)) : v;
             moving_ = true;
             speed = Len(v_);
-            if (in_ && (speed <= c.swingEnd || Dot(v_, way_) < 0)) in_ = false;
+            if (in_ && (speed <= c.swingEnd || Dot(v_, way_) < 0)) {
+                in_ = false;
+                if (told_) rest_ = c.swingRest;
+            }
             if (!in_ && speed >= c.swingFrom) {
                 in_ = true;
                 told_ = false;
+                same_ = rest_ > 0 && since_ < c.swingMost;
+                fastest_ = 0;
                 from_ = last_;
                 way_ = v_;
                 swept_ = 0;
@@ -239,10 +273,17 @@ public:
             if (in_) {
                 way_ = vrik::Lerp(way_, v_, 1.0f - std::exp(-poseDt / kWayTime));
                 swept_ = std::max(swept_, Len(tip - from_));
+                fastest_ = std::max(fastest_, speed);
                 if (!told_ && swept_ >= c.swingSweep) {
-                    told_ = counted = true;
-                    ++count;
+                    told_ = true;
+                    if (!same_) {
+                        counted = true;
+                        ++count;
+                        since_ = 0;
+                        top = 0;
+                    }
                 }
+                if (told_) top = std::max(top, fastest_);
             }
         }
         if (!have_ || poseDt > 0) last_ = tip;
@@ -254,13 +295,17 @@ public:
     float speed = 0, level = 0;
     // The stroke that `level` is of has been counted.
     bool Counted() const { return told_; }
+    // The last swing is not over: its stroke, or what may still belong to it.
+    bool Open() const { return (in_ && (told_ || same_)) || rest_ > 0; }
+    float top = 0;  // m/s: the fastest of the swing counted last
     uint32_t count = 0;
     bool wild = false;
 
 private:
-    bool have_ = false, moving_ = false, in_ = false, told_ = false;
+    bool have_ = false, moving_ = false, in_ = false, told_ = false, same_ = false;
     V3 last_, v_, way_, from_;
-    float swept_ = 0;
+    float swept_ = 0, fastest_ = 0;
+    float since_ = 1e9f, rest_ = 0;  // s since the last was counted; s in which a stroke is still part of it
 };
 
 // ---- One step -----------------------------------------------------------------------------------------------------------
@@ -321,13 +366,16 @@ struct Input {
     bool recentred = false;   // the head's reference is another since the last step
     // The arm.
     bool placed = false;      // `line` is this frame's
-    bool own = false;         // ... and all the player's (no fade): its motion is the player's
+    bool fresh = true;        // ... and so is the arm in it; else the arm stands as it last was, on an AC that goes on
+    bool tip = true;          // `line.viewTip` is the player's hand of this frame (HandTip)
+    bool own = false;         // the arm is all the player's (no fade): its motion is the player's
     Line line;
 };
 
 struct Output {
     Blade blade;
     bool withhold = false;    // the trigger is not the game's
+    bool swinging = false;    // the last counted swing is not over (Swing::Open)
     Event event[4] = {};
     int events = 0;
 };
@@ -462,7 +510,9 @@ private:
         if (in.placed && in.mode == Mode::Play && there_ && vrik::Finite(in.line.root) && vrik::Finite(in.line.along)) {
             const V3 root = in.line.root, tip = root + in.line.along * (c.tuning.length * b_.lit);
             const float since = static_cast<float>(in.now - lineAt_);
-            const float most = kMostTravel * since + kTravelSpare;
+            // An arm that stood still for some frames comes after its hand at once: that way is swept too.
+            const float stood = std::min(static_cast<float>(in.now - armAt_), kMostStood);
+            const float most = kMostTravel * std::max(since, stood) + kTravelSpare;
             const bool swept = haveLine_ && since <= kLongStep && litBefore > 0 && Len(root - ToV3(b_.root)) <= most &&
                                Len(tip - ToV3(b_.tip)) <= most + c.tuning.length * std::fabs(b_.lit - litBefore);
             b_.root = ToP3(root);
@@ -475,6 +525,7 @@ private:
             }
             haveLine_ = true;
             lineAt_ = in.now;
+            if (in.fresh) armAt_ = in.now;
             b_.frame = in.frame;
         }
         // Without a line this once the blade stays the last frame's, and says so. One that is not to be seen is this one's.
@@ -482,7 +533,7 @@ private:
 
         // The swing: only of a blade that is lit, by an arm that is the player's.
         const float poseDt = in.tracked && in.mode == Mode::Play ? hand_.Step(in.poseNs, in.hand, in.handTurn, in.recentred, dt, c) : 0.0f;
-        if (!b_.on || !in.tracked || !in.placed || !in.own || !hand_.Settled() || !vrik::Finite(in.line.viewTip)) {
+        if (!b_.on || !in.tracked || !in.placed || !in.tip || !in.own || !hand_.Settled() || !vrik::Finite(in.line.viewTip)) {
             // One frame without a line, or a controller that flickers, does not end a stroke.
             unswung_ += dt;
             if (!b_.on || !hand_.Settled() || (in.placed && !in.own) || unswung_ > kFlicker) swing_.Reset();
@@ -492,7 +543,10 @@ private:
             owed_ = 0;
             unswung_ = 0;
             const float most = kMostTurn * (c.tuning.length + kNearHand) + c.handMost * kArmScale;
-            if (swing_.Step(in.line.viewTip, since, dt, most, c)) Tell(Event::Swung);
+            if (swing_.Step(in.line.viewTip, since, dt, most, c)) {
+                b_.swungAt = in.now;
+                Tell(Event::Swung);
+            }
             if (swing_.wild) hand_.Settle();
         }
         if (unswung_ > 0) owed_ += poseDt;
@@ -500,6 +554,8 @@ private:
         // The sword is paid by the counted swing: one that is not (yet) counted neither cuts nor sounds.
         b_.swing = c.sword.on && !swing_.Counted() ? 0.0f : swing_.level;
         b_.swings = swing_.count;
+        if (b_.on) b_.swingTop = swing_.top;  // the last one's stays when the blade goes in
+        out_.swinging = b_.on && swing_.Open();
 
         out_.blade = b_;
         out_.withhold = mine && pull_.state != TriggerPull::State::Slash;
@@ -510,7 +566,7 @@ private:
     Output out_;
     Mode mode_ = Mode::Away;
     bool have_ = false, there_ = false, haveSeen_ = false, haveLine_ = false, litByPull_ = false;
-    double last_ = 0, weaponAt_ = -1e9, seenAt_ = 0, lineAt_ = 0;
+    double last_ = 0, weaponAt_ = -1e9, seenAt_ = 0, lineAt_ = 0, armAt_ = 0;
     float unswung_ = 0, owed_ = 0;
     TriggerPull pull_;
     HandSense hand_;

@@ -25,7 +25,10 @@ struct HitEvent {
     float swing = 0;
     bridge::HurtDone done;
     bool written = false;  // false: what it would have been
+    uint32_t number = 0;   // the swing's (Blade::swings)
+    bool landed = false;   // not by the sweep: the swing carried the AC here (Land)
 };
+enum class LandDone : uint8_t { Hit, Swept, NotKnown, NoMore };
 
 // What the look for enemies found, for the log.
 struct Census {
@@ -134,20 +137,39 @@ public:
             e.pay = p;
             e.contact = c;
             e.swing = b.swing;
-            const bool kill = cfg.mode == Mode::Kill;
-            if (cfg.Writes()) {
-                e.done = bridge::Hurt(m, t, n.g.chr, n.g.handle, p.ap, kill);
-                e.written = e.done.no == bridge::HurtNo::None;
-                n.g.dead = e.done.killed || e.done.no == bridge::HurtNo::Dead || e.done.no == bridge::HurtNo::Gone;
-            } else {
-                Target g;
-                if (!haveMine_) e.done.no = bridge::HurtNo::NoPlayer;
-                else if (bridge::ReadTarget(m, t, n.g.chr, &g) != bridge::TargetNo::None || g.handle != n.g.handle) e.done.no = bridge::HurtNo::Gone;
-                else e.done = bridge::WouldHurt(bridge::Teams(m, t), mine_, g, p.ap, true);
-            }
+            e.number = b.swings;
+            Take(m, t, cfg, n, &e);
             out[count++] = e;
         }
         return count;
+    }
+
+    // The swing `number` of that arm has carried the AC to the enemy `handle` (push/SwordPush.cpp): it lands there, once.
+    // Swept: the blade itself had hit it in that swing. `level`: the swing's best (Blade::swing); `at`: on its hull.
+    LandDone Land(bridge::Memory& m, const bridge::AddressTable& t, const Config& cfg, int arm, uint32_t number, float level, uint64_t handle,
+                  P3 at, uint64_t nowMs, HitEvent* e) {
+        if (arm < 0 || arm >= kArms || !handle || !number) return LandDone::NotKnown;
+        Near* n = nullptr;
+        for (Near& o : near_)
+            if (o.g.handle == handle && !o.g.dead) n = &o;
+        if (!n) return LandDone::NotKnown;
+        HitRules rules;
+        rules.full = cfg.Full();
+        rules.least = cfg.graze;
+        *e = HitEvent{};
+        if (!book_[arm].Land(rules, number, level, handle, nowMs, &e->pay)) return LandDone::Swept;
+        if (e->pay.kind == HitKind::None) return LandDone::NoMore;
+        e->arm = arm;
+        e->handle = handle;
+        e->classRva = n->g.classRva;
+        e->contact.hit = true;
+        e->contact.depth = 1;
+        e->contact.at = at;
+        e->swing = level;
+        e->number = number;
+        e->landed = true;
+        Take(m, t, cfg, *n, e);
+        return LandDone::Hit;
     }
 
     // Everything forgotten: a menu, a scene, another sortie.
@@ -171,6 +193,20 @@ public:
     const bridge::Target* Mine() const { return haveMine_ ? &mine_ : nullptr; }
 
 private:
+    // The AP: taken, or only named.
+    void Take(bridge::Memory& m, const bridge::AddressTable& t, const Config& cfg, Near& n, HitEvent* e) {
+        if (cfg.Writes()) {
+            e->done = bridge::Hurt(m, t, n.g.chr, n.g.handle, e->pay.ap, cfg.mode == Mode::Kill);
+            e->written = e->done.no == bridge::HurtNo::None;
+            n.g.dead = e->done.killed || e->done.no == bridge::HurtNo::Dead || e->done.no == bridge::HurtNo::Gone;
+        } else {
+            Target g;
+            if (!haveMine_) e->done.no = bridge::HurtNo::NoPlayer;
+            else if (bridge::ReadTarget(m, t, n.g.chr, &g) != bridge::TargetNo::None || g.handle != n.g.handle) e->done.no = bridge::HurtNo::Gone;
+            else e->done = bridge::WouldHurt(bridge::Teams(m, t), mine_, g, e->pay.ap, true);
+        }
+    }
+
     using Target = bridge::Target;
     static P3 Place(const Target& g) { return {g.pos[0], g.pos[1], g.pos[2]}; }
 

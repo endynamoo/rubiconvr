@@ -125,23 +125,26 @@ public:
         if (o.before && born_ != o.number - 1 && o.last.kind != Kind::None) Born(o.last, o.number - 1, false, in.at, c, &t);
         for (One& s : all_) {
             if (!s.on) continue;
-            if (s.swing == o.number && s.swing && o.cutting && o.cut.kind == Kind::Cut && in.at - s.born < kSettles) s.raw = Nearer(s.raw, o.cut.axes, 0.4f);
+            if (s.stroke == o.stroke && s.swing && o.cutting && o.cut.kind == Kind::Cut && in.at - s.born < kSettles) s.raw = Nearer(s.raw, o.cut.axes, 0.4f);
             if (!s.left && in.at - s.born >= static_cast<double>(c.follow)) {
                 s.left = true;
                 s.seat = seat_;
             }
         }
         const bool some = o.cut.kind != Kind::None;
-        if (some && (o.cutting || o.ended)) {
+        // Another stroke of the same swing: drawn back, then cut, and the cut is what the swing was for; or cut, and the arm
+        // comes back. The faster one is the swing; one that has hit stays where it hit.
+        const bool lesser = o.first > 0 && (touched_ == o.number || o.peak < kFaster * o.first);
+        if (some && (o.cutting || o.ended) && (!lesser || (o.touched && touched_ != o.number))) {
             const bool middle = o.past || o.speed < kDying * o.peak || o.ended;
-            if (born_ != o.number) {
-                if (o.touched || middle) Born(o.cut, o.number, o.touched, in.at, c, &t);
+            if (born_ != o.number || (stroke_ != o.stroke && !lesser)) {
+                if (o.touched || middle) Born(o.cut, o.number, o.touched, in.at, c, &t, o.stroke);
             } else if (o.touched && touched_ != o.number) {
-                Born(o.cut, o.number, true, in.at, c, &t);
+                Born(o.cut, o.number, true, in.at, c, &t, o.stroke);
                 t.again = true;
             }
         }
-        if (o.ended && !some) t.nothing = true;
+        if (o.ended && !some && born_ != o.number) t.nothing = true;
         if (c.test && in.at - tested_ >= 1.5) {
             tested_ = in.at;
             Cut cut;
@@ -187,17 +190,18 @@ public:
     void Reset() {
         Drop();
         swings_.Reset();
-        born_ = touched_ = 0;
+        born_ = touched_ = stroke_ = 0;
         last_ = 0;
         tested_ = -10;
     }
 
 private:
     static constexpr int kSeats = 16;
+    static constexpr float kFaster = 1.15f;  // so much faster is a later stroke of a swing the one that counts
     struct One {
         bool on = false, left = false, touched = false;
         double born = 0;
-        uint32_t number = 0, swing = 0;
+        uint32_t number = 0, swing = 0, stroke = 0;
         Axes raw;         // in the seat's space, before the words
         V3 centre;
         float share = 1;  // of the length
@@ -213,7 +217,7 @@ private:
         return MakeAxes(a.line + (b.line - a.line) * k, a.away + (b.away - a.away) * k, &o) ? o : a;
     }
 
-    void Born(const Cut& cut, uint32_t swing, bool touched, double at, const Config& c, Told* t) {
+    void Born(const Cut& cut, uint32_t swing, bool touched, double at, const Config& c, Told* t, uint32_t stroke = 0) {
         // In its own place again, else in a free one, else in the oldest.
         One* to = nullptr;
         for (One& s : all_)
@@ -231,11 +235,12 @@ private:
         s.born = at;
         s.number = ++count_;
         s.swing = swing;
+        s.stroke = stroke;
         s.raw = cut.axes;
         s.centre = cut.centre;
         s.share = cut.kind == Kind::Stab ? 0.22f : 0.7f + 0.3f * std::clamp(cut.across / 10.0f, 0.0f, 1.0f);
         *to = s;
-        if (swing) born_ = swing;
+        if (swing) born_ = swing, stroke_ = stroke;
         if (swing && touched) touched_ = swing;
         t->born = true;
         t->number = s.number;
@@ -249,7 +254,7 @@ private:
     Kept seats_[kSeats];
     Seat seat_;
     double last_ = 0, tested_ = -10;
-    uint32_t born_ = 0, touched_ = 0, count_ = 0;
+    uint32_t born_ = 0, touched_ = 0, stroke_ = 0, count_ = 0;
 };
 
 // For the log: how far the line falls to the right for the pilot, degrees, -90..90 (either way along it is the same line).

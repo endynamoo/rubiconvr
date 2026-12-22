@@ -269,7 +269,9 @@ public:
                 p.kind = HitKind::Deeper;
                 p.share = std::max(share, l.paid);
             } else if (!l.cut || nowMs - l.at >= r.againMs) {
+                const uint32_t was = l.cut ? l.swing : 0;
                 l = Line{id, nowMs, nowMs, b.swings, true, 0, 0, 0};
+                l.before = was;
                 p.kind = HitKind::Cut;
                 p.share = share;
             } else {
@@ -292,6 +294,40 @@ public:
         }
         return p;
     }
+    // A swing that carried the AC to the body lands as it gets there (push/SwordPush.cpp), wherever the blade is by then: a
+    // cut through the middle at that swing's best (`level`, Blade::swing). False: the blade's own sweep had it in that swing
+    // already. The same swing again, stronger by now, pays the difference; and a sweep of it after this does, too. So a
+    // swing never takes more than one full hit from a body, however it hits.
+    bool Land(const HitRules& r, uint32_t swing, float level, uint64_t id, uint64_t nowMs, HitPay* p) {
+        *p = HitPay{};
+        Line& l = Of(id, nowMs);
+        l.seen = nowMs;
+        const float share = CutShare(r, level, 1);
+        const float full = std::max(r.full, 0.0f);
+        if (l.cut && l.swing != swing && static_cast<int32_t>(l.swing - swing) > 0) {
+            // A later swing has cut it since: that one's line stays.
+            if (l.before == swing) return false;
+            l.before = swing;
+            p->kind = HitKind::Cut;
+            p->share = share;
+            p->ap = static_cast<int>(std::lround(share * full));
+            return true;
+        }
+        const bool more = l.cut && l.swing == swing;
+        if (more && !l.landed) return false;
+        if (!more) {
+            const uint32_t was = l.cut ? l.swing : 0;
+            l = Line{id, nowMs, nowMs, swing, true, 0, 0, 0};
+            l.before = was;
+            l.landed = true;
+        }
+        p->share = l.paid = std::max(share, l.paid);
+        const int whole = static_cast<int>(std::lround(p->share * full));
+        p->ap = std::max(whole - l.took, 0);
+        l.took = std::max(whole, l.took);
+        p->kind = !p->ap ? HitKind::None : more ? HitKind::Deeper : HitKind::Cut;
+        return true;
+    }
     void Reset() {
         for (Line& l : lines_) l = Line{};
     }
@@ -304,6 +340,8 @@ private:
         float paid = 0;
         int took = 0;
         float burnt = 0;
+        uint32_t before = 0;   // the swing that cut it before this one
+        bool landed = false;   // this one's cut was Land's
     };
     // The body's line, or the one longest unused.
     Line& Of(uint64_t id, uint64_t nowMs) {

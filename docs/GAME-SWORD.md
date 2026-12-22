@@ -11,16 +11,20 @@ blade (weapon 20010000).
 
 ## How it plays
 
+**One swing for each draw** since run66 (the owner, 2026-12-22: "count should just be one for now"). `swings 2` brings the second
+swing back; the two rows marked (2) are for that.
+
 | | What you do | What happens |
 |---|---|---|
 | Away | pull the left trigger | the sword comes out along the forearm. Nothing is paid, nothing heats, the game sees no trigger |
 | Ready | pull again | it goes away, still for nothing. It may stay out as long as you like |
 | Ready | swing for real | the attack is paid once: 279 energy. The swing cuts what it touches, when it touches it |
-| Paid | swing again within 3 s | the second swing, already paid for |
-| Paid | no second swing for 3 s, the trigger, or the holster | it ends as used up |
+| Paid (2) | swing again within 3 s | the second swing, already paid for |
+| Paid (2) | no second swing for 3 s, the trigger, or the holster | it ends as used up |
 | Used up | | the sword goes and the weapon overheats: 1.5 s, then the game cools it, 5 s in all. A pull only clicks |
 
-- **A swing** is the player's arm, not the AC's: the tip at 45 m/s or more over 2 m. Hands at rest reached 28 m/s in run65. What
+- **A swing** is the player's arm, not the AC's: the tip at 55 m/s or more over 6 m. Hands at rest reached 28 m/s in run65. Drawing back and the cut
+  after it are one swing. What
   is not counted as a swing cuts nothing and makes no sound, so a sword held out does no damage for free.
 - **A miss is paid as well** (`pay swing`). With `pay hit` only swings that hit count.
 - **A pause** does not use up the 3 seconds. Death, a menu, the garage or a loading screen end it without anything written.
@@ -78,7 +82,7 @@ and write again, four times at most. Which code of the game sets the heat was no
 
 | Word | Default | |
 |---|---|---|
-| `swings <1..20>` | 2 | for one payment |
+| `swings <1..20>` | 1 | for one payment (2 until run66) |
 | `wait <seconds>` | 3 | for the next swing, then it is used up |
 | `pay swing\|hit` | swing | what counts and is paid |
 | `price <energy>` | 279 | once |
