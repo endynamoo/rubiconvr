@@ -129,6 +129,8 @@ struct Image {
 };
 struct DumpJob {
     Image back, hud;
+    bool head = false;  // the head layer's part as well, by `mask`
+    ui::Mask mask;
     ComPtr<ID3D12Fence> fence;
     uint64_t value = 0;
     std::wstring dir;
@@ -215,6 +217,22 @@ DWORD WINAPI DumpThread(void* p) {
                                             return static_cast<const uint8_t*>(row.data());
                                         }),
                      i.w, i.h);
+        if (job->head) {
+            WriteFileAll(job->dir + L"rubiconvr_hud_head.png",
+                         nstereo::EncodePng(i.w, i.h,
+                                            [&](uint32_t y) {
+                                                const uint8_t* s = data + y * pitch;
+                                                const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(i.h);
+                                                for (uint32_t x = 0; x < i.w; ++x) {
+                                                    const float w = ui::HeadShare(job->mask, (static_cast<float>(x) + 0.5f) / static_cast<float>(i.w), v);
+                                                    for (uint32_t c = 0; c < 4; ++c)
+                                                        row[static_cast<size_t>(x) * 4 + c] = static_cast<uint8_t>(static_cast<float>(s[x * 4 + c]) * w + 0.5f);
+                                                }
+                                                return static_cast<const uint8_t*>(row.data());
+                                            },
+                                            Bgra(i.format)),
+                         i.w, i.h);
+        }
         const double all = static_cast<double>(i.w) * static_cast<double>(i.h);
         Log("ui: dump: the HUD's texture: %.1f%% of it drawn into (not 0,0,0,1), %.1f%% with alpha 0. A HUD is a few "
             "percent drawn; a scene is all of it",
@@ -296,11 +314,13 @@ bool TakeSample(ui::Look* out) {
     return true;
 }
 
-bool Dump(ID3D12Resource* backbuffer, ID3D12Resource* hud, ID3D12CommandQueue* queue, const std::wstring& dir) {
+bool Dump(ID3D12Resource* backbuffer, ID3D12Resource* hud, const ui::Mask* mask, ID3D12CommandQueue* queue, const std::wstring& dir) {
     if (!backbuffer || !queue || g_dumping.exchange(true, std::memory_order_acq_rel)) return false;
     ComPtr<ID3D12Device> device;
     auto* job = new DumpJob;
     job->dir = dir;
+    job->head = mask != nullptr;
+    if (mask) job->mask = *mask;
     bool ok = SUCCEEDED(backbuffer->GetDevice(IID_PPV_ARGS(&device))) && EnsureFence(device.Get());
     ok = ok && g_dumpRec.Open(device.Get());
     if (ok) {

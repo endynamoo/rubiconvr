@@ -11,6 +11,9 @@
 // swapchain's size and turns the game's display-coded, transmittance-alpha texels into linear premultiplied ones
 // (UiMath.h ToLayer).
 //
+// In play the reticle, its arcs and the lock marks are cut out of that layer and shown on one of their own, locked to the head
+// (ui/ReticleSplit.h, xr/XrReticle.h; `reticle head|panel`, docs/VR-UI.md 3c).
+//
 // Only with `on` in rubiconvr_vr_ui.txt. Without it (or with `watch`) Frame returns nullptr and nothing is made.
 
 #include <openxr/openxr.h>
@@ -46,9 +49,12 @@ void Begin(const SessionInfo& info);
 // submit above the others (nullptr: none this frame). `view`, `eyeW`, `tanL`, `tanR`: the headset's view and the
 // left eye's recommended width and tangents (0 until located). `split`: whether the UI should come off the game's
 // image now. M1 passes true (the test: the screen without its HUD, the HUD on its quad); with native stereo, true
-// only while the eyes show the game (play), so menus and the garage stay whole on the theater screen.
+// only while the eyes show the game (play), so menus and the garage stay whole on the theater screen. `play`: the game is
+// played, not paused: only then is the reticle on its own layer.
 const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const screen::HalfView& view, uint32_t eyeW,
-                                          float tanL, float tanR, bool split);
+                                          float tanL, float tanR, bool split, bool play);
+// After Frame: the reticle's layer, to submit under the one Frame returned (nullptr: it is on that one).
+const XrCompositionLayerBaseHeader* ReticleLayer();
 // Before the session goes: the split stops, the XR queue is waited for, the swapchain destroyed.
 void End();
 // The player recentred: the HUD goes in front again at once.
