@@ -30,6 +30,9 @@ inline constexpr uint32_t kNear[] = {0x9C, 0xA0, 0xA4, 0xB4, 0xB8};
 inline constexpr uint32_t kFar[] = {0xC0, 0xC4, 0xD8, 0xDC};
 // WorldChrMan's most-read field: [guess] the player (VRIK-BODIES.md 2.3), checked by PlayerIns' vtable.
 inline constexpr uint32_t kWorldChrManPlayer = 0xA5A0;
+// PlayerIns: where the AC stands in the world, three floats (metres) [live, run27: found by watching it
+// move with the chase camera, docs/AC-EYES.md 1b; y 6.0 on the AC test's floor].
+inline constexpr uint32_t kPlayerPosition = 0x5F0;
 }  // namespace layout
 
 // An object of a known class: its address and the vtable it must still have.
@@ -142,6 +145,19 @@ public:
         const ChainResult r = m.Walk(c);
         if (!r.ok()) return {};
         return Player(&m, r.value, vt);
+    }
+    // Where the AC stands: finite, under 100 km from the origin, not one value in all three lanes.
+    bool Position(float out[3]) const {
+        float v[3];
+        if (!GetBytes(layout::kPlayerPosition, v, sizeof(v))) return false;
+        for (float f : v)
+            if (!(f == f) || f > 1e5f || f < -1e5f) return false;
+        const bool splat = v[0] == v[1] && v[1] == v[2] && v[0] != 0.0f;
+        if (splat) return false;
+        out[0] = v[0];
+        out[1] = v[1];
+        out[2] = v[2];
+        return true;
     }
 };
 

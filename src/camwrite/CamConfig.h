@@ -21,7 +21,8 @@
 //   bone NAME             the AC's bone the eyes hang on (default Head, else Neck; case as in the log)
 //   eye_forward 0.8       metres in front of that bone, along the facing (on the floor)
 //   eye_up 0.6            metres above it
-//   facing camera|body    the yaw the head turns from: the game camera's (default) or the AC body's
+//   facing auto|camera|body  the yaw the head turns from: the AC's when known, else the camera's (auto,
+//                         the default), or always the game camera's, or always the AC's
 //   near 0.5              the near plane in metres, written into the camera (default: the game's)
 //   --- end AC eyes ---
 // An empty file is all defaults.
@@ -70,6 +71,7 @@ struct CamConfig {
     float eyeForward = 0.8f;
     float eyeUp = 0.6f;
     bool bodyFacing = false;
+    bool facingAuto = true;  // the body's yaw when known, else the camera's
     float nearPlane = 0;  // 0: the game's
     // --- end AC eyes ---
 
@@ -278,11 +280,12 @@ inline ParseResult ParseCamConfig(std::string_view text, bool head) {
             }
         } else if (head && key == "facing") {
             const std::string v = w.size() == 2 ? Lower(w[1]) : "";
-            if (v == "camera" || v == "body") {
+            if (v == "camera" || v == "body" || v == "auto") {
                 c.bodyFacing = v == "body";
+                c.facingAuto = v == "auto";
                 r.notes.push_back("facing " + v);
             } else {
-                error("facing takes camera or body");
+                error("facing takes auto, camera or body");
             }
         } else if (head && key == "near") {
             float v;

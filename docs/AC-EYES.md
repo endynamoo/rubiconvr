@@ -132,6 +132,34 @@ skeleton`. Now three walks, each with its own budget, and the step that ran out 
    walk of its own into Havok's objects (20000, four steps) and one step past the signal slots naming a
    character; their paths are the world's path from the player plus the character's from the world.
 
+run27 (7e83fc5): **the AC was found**: its position is **PlayerIns +0x5F0** (three floats; y 6.0 on the
+AC test's floor), chosen after 36 looks, 26 m ahead of and 5.5 m below the chase camera, wandering
+0.3 m. The view sat at the AC's head with good head control. But the gate's facing test flipped
+whenever the AC turned and the chase camera swung ("ping ponged", 22 flips), and no facing was found
+beside the position (no rigid matrix ending there, no yaw quaternion that turned). Also: no Havok
+character reached (2 physics worlds walked, 0 characters); the skeleton walk ended after 9814 objects
+at the first AC skeleton, `c0200` (182 bones); the only pose buffers were rest copies (still).
+
+Now:
+
+- **The known place first:** `bridge::Player::Position` reads PlayerIns +0x5F0 (finite, under 100 km,
+  not a splat). Valid: the AC is placed at once, no boost; the movement search runs only when it is not.
+- **The gate:** an anchor, not the garage's FOV, the game camera within 100 m of the AC (a scene's
+  camera far off is not play); no facing test; hysteresis as before. Off for the garage, a new player
+  object, an anchor that fails, or a far camera. A pause menu is still not detected (no flag found).
+- **The facing (1c, `body/BodyTurn.h`):** every way of storing it is tried within 0x100 bytes of the
+  position: a unit quaternion (each axis, either sign), a 3x3 basis (each row or column, either sign),
+  an angle (sin/cos, either order and sign). While the AC moves, its heading (each 3 m) is the truth;
+  the way that follows it within 30 deg on average over 8 looks, having turned 45 deg or more, wins.
+- **Facing auto (the default):** once the AC's facing is known, the view turns from it, not from the
+  game camera's yaw: run27 suggests the chase camera picks up our head's turn (the owner: "good camera
+  control with the headset"), so the camera's yaw is not a steady base. `facing camera` and `facing
+  body` force one.
+- **c0200:** one of the loaded character rigs (the garage lists c0000, c0001, c0100, c0200, c0300-c0302);
+  the skeleton walk stops at the first AC-shaped one, so it is not known to be the player's rig. The
+  eyes use its rest head (9.61 m up) until a moving pose is found; `eye_up` corrects the height. The live
+  pose is still not found: the candidates were rest copies.
+
 Next if this still finds nothing: a direct source, the AC's physics body in the Havok world
 (PHYSICAL-WORLD.md: `[+0x4E210F8]` CSHavokMan, `+0x78` the world; `hknpCharacterProxy` and
 `hknpCharacterRigidBody` have RTTI) or the chase camera's own target point.

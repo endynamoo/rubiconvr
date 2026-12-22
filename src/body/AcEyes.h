@@ -7,8 +7,9 @@
 // watcher only reads the newest published anchor (Latest(): no game memory on its path, run12's
 // flicker) and builds the camera the head moves from:
 //   eye      = the anchor bone + eye_up (world up) + eye_forward (along the facing, on the floor)
-//   facing   = the game camera's yaw (default: where the game aims, the AC turns to it), or the AC
-//              body's own yaw (`facing body`, when its placement was found)
+//   facing   = the AC's own yaw when it is known (default `facing auto`; run27: the game's chase camera
+//              picks up our head's turn, so its yaw is not a steady base), else the game camera's yaw;
+//              `facing camera` / `facing body` force one
 //   then the head on top, as before: position + the head's room-scale movement in the facing's frame
 //   (times `scale`, default 1: real metres, so leaning matches what the body feels), orientation =
 //   the facing's yaw x the head's rotation.
@@ -35,6 +36,7 @@ struct EyeOptions {
     float forward = 0.8f;     // metres in front of the anchor bone, along the facing
     float up = 0.6f;          // metres above it
     bool bodyFacing = false;  // the AC body's yaw instead of the game camera's
+    bool autoFacing = true;   // the body's yaw when it is known, else the camera's (the default)
 };
 
 // The anchor, as Latest() read it.
@@ -48,16 +50,11 @@ struct Anchor {
     char boneName[32] = {};
 };
 
-// In play: the game camera is a chase camera on the AC: within 30 m of it and looking toward it (the AC
-// in front of the camera). The garage's camera stands 35 m away [run12]. The real guard is upstream:
-// the AC's placement is only ever found by moving with the camera (BodyPlace.h), which the garage never
-// does, and a new player object (garage, sortie) starts the search again. A menu over play keeps the
-// chase camera (AC-EYES.md 3b).
-inline constexpr float kInPlayRange = 30.0f;
-inline bool InPlay(const CamPose& game, const Anchor& a) {
-    const V3 toAc = a.acPos - game.pos;
-    return camwrite::Len(toAc) < kInPlayRange && camwrite::Dot(toAc, game.fwd) > 0;
-}
+// In play: the game camera within 100 m of the AC (a scene's camera far away is not). No facing test:
+// run27's gate flipped whenever the AC turned and the chase camera swung (the owner: "ping ponged").
+// The other guards: the garage's FOV, the anchor (a player object in a sortie), the hysteresis.
+inline constexpr float kInPlayRange = 100.0f;
+inline bool InPlay(const CamPose& game, const Anchor& a) { return camwrite::Len(a.acPos - game.pos) < kInPlayRange; }
 
 // The garage's camera: its vertical FOV is 0.48869 rad (28 deg) [live, NATIVE-STEREO-RESEARCH 6, run6];
 // missions use 0.7854 and the title 0.75049. While the game camera has the garage's FOV the AC is never
@@ -111,7 +108,7 @@ inline bool Flat(V3 v, V3* out) {
 inline CamPose EyeBase(const CamPose& game, const Anchor& a, const EyeOptions& o, bool* usedBody = nullptr) {
     V3 f{0, 0, 1};
     bool body = false;
-    if (o.bodyFacing && a.hasBodyFwd && Flat(a.bodyFwd, &f)) {
+    if ((o.bodyFacing || o.autoFacing) && a.hasBodyFwd && Flat(a.bodyFwd, &f)) {
         body = true;
     } else if (!Flat(game.fwd, &f) && !Flat(game.up, &f)) {
         // The game camera looking straight down has its up on the floor, pointing where it faced (the

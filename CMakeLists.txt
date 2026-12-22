@@ -267,6 +267,8 @@ rv_selftest(body_pose_selftest)
 rv_selftest(body_find_selftest)
 # Where the AC is, found by watching it move with the chase camera (body/BodyPlace.h).
 rv_selftest(body_place_selftest)
+# Which way the AC faces, found beside its position by watching it move (body/BodyTurn.h).
+rv_selftest(body_turn_selftest)
 rv_selftest(ac_eyes_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 

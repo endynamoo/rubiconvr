@@ -108,16 +108,27 @@ int main() {
     const CamPose e1 = EyeBase(game, a, defaults), e2 = EyeBase(game, b, defaults);
     Check(Near(e2.pos - e1.pos, {3, 0, 0}), "the bone moves 3 m: the eye moves 3 m in the same frame (no lag)");
 
-    // In play: the game camera follows the AC; the garage's stands 35 m off [run12].
+    // In play: the game camera within 100 m of the AC, whichever way it faces (run27: the facing test
+    // flipped the gate whenever the AC turned).
     Anchor at;
     at.acPos = {0, 0, -16};
     CamPose chase = GameCam({0, 6, -26}, 0, 15);
-    CamPose garage = GameCam({-17.476f, 3.308f, 12.525f}, 120, 6);
-    Check(InPlay(chase, at) && !InPlay(garage, at), "in play: the chase camera 10 m off yes, the garage's 35 m off no");
+    Check(InPlay(chase, at), "in play: the chase camera 10 m off");
     chase.pos = at.acPos + V3{0, 0, 29.9f};
-    Check(InPlay(chase, at) == false, "29.9 m off but behind the camera (the camera looks +Z, the AC at -Z): not in play");
-    chase = GameCam(at.acPos + V3{0, 0, -29.9f}, 0, 0);
-    Check(InPlay(chase, at), "in play: just inside 30 m, the AC in front");
+    Check(InPlay(chase, at), "the camera facing away from the AC (it swung round): still in play");
+    chase.pos = at.acPos + V3{0, 0, 150};
+    Check(!InPlay(chase, at), "a scene's camera 150 m away: not in play");
+
+    // Facing auto (the default): the AC's yaw when known, else the camera's; `facing camera` always the camera's.
+    Anchor turned = a;
+    turned.hasBodyFwd = true;
+    turned.bodyFwd = {0, 0, -1};
+    e = EyeBase(game, turned, defaults, &usedBody);
+    Check(defaults.autoFacing && usedBody && Near(e.fwd, {0, 0, -1}), "facing auto: the AC's yaw when it is known");
+    EyeOptions camOnly = defaults;
+    camOnly.autoFacing = false;
+    e = EyeBase(game, turned, camOnly, &usedBody);
+    Check(!usedBody && Near(e.fwd, {1, 0, 0}), "facing camera: the camera's yaw even when the AC's is known");
 
     // The gate's hysteresis (22d8e1f flipped every 0.3 s in the garage): on after 1 s of passing, off
     // after 0.5 s of failing; a flicker of the input changes nothing.

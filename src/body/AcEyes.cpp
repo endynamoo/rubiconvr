@@ -24,6 +24,7 @@
 
 #include "body/BodyFind.h"
 #include "body/BodyPlace.h"
+#include "body/BodyTurn.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "common/Log.h"
@@ -212,6 +213,9 @@ struct Finder {
     uint64_t searchStart = 0, lastProgress = 0;
     bool placed = false;
     bool saidGarage = false;
+    TurnSearch turn;                // the AC's facing next to its position (BodyTurn.h)
+    bool turnFound = false;
+    uint64_t lastTurnLog = 0;
     int poseTries = 0;
     uint64_t lastPoseTry = 0;
 };
@@ -299,6 +303,54 @@ size_t WatchHavokCharacters(Finder& f, std::vector<uint8_t>* buf) {
     return added;
 }
 
+// The facing search, around the position in its object (0x100 either side).
+void StartTurn(Finder& f, const Layout& L) {
+    const uint32_t lo = L.posOff > 0x100 ? L.posOff - 0x100 : 0;
+    f.turn.Start(lo, L.posOff + 0x100);
+    f.turnFound = false;
+    f.lastTurnLog = GetTickCount64();
+    PLog("turn: watching %zu ways of storing the AC's facing around +0x%X: boost in a few directions", f.turn.Candidates(),
+         L.posOff);
+}
+
+// One look for the facing search; publishes the facing when found.
+void SampleTurn(Finder& f) {
+    Memory& m = bridge::Mem();
+    Layout L = Current();
+    if (!L.ok || L.hasTurn) return;
+    uint64_t owner = 0;
+    if (!FollowPath(m, L.player, L.placeOwner, &owner)) return;
+    const size_t size = L.posOff + 0x100 + 48;
+    std::vector<uint8_t> bytes(size);
+    if (!m.ReadBytes(static_cast<uintptr_t>(owner), bytes.data(), size)) return;
+    float p[3];
+    std::memcpy(p, bytes.data() + L.posOff, 12);
+    f.turn.Sample(bytes.data(), size, V3{p[0], p[1], p[2]});
+    TurnChoice t;
+    const uint64_t now = GetTickCount64();
+    if (!f.turn.Best(&t)) {
+        if (g_probe && now - f.lastTurnLog >= 10000) {
+            f.lastTurnLog = now;
+            PLog("turn: %d heading looks, still looking", f.turn.Looks());
+            for (const TurnChoice& c : f.turn.Top(5))
+                PLog("turn:   %s at +0x%X (axis %u%s%s%s): %.1f deg off the heading on average, turned %.0f deg, %d looks%s",
+                     TurnText(c.src.kind), c.src.off, static_cast<unsigned>(c.src.axis), c.src.negate ? ", negated" : "",
+                     c.src.swap ? ", cos/sin" : "", c.src.negX ? ", x negated" : "", c.meanErrDeg, c.turnedDeg, c.samples,
+                     c.qualified ? ", QUALIFIES" : "");
+        }
+        return;
+    }
+    L.hasTurn = true;
+    L.turn = t.src;
+    Publish(L);
+    f.turnFound = true;
+    Log("body: the AC's facing found: %s at +0x%X (axis %u%s%s%s), %.1f deg off its heading on average over %d looks, turned "
+        "%.0f deg; %d way(s) qualified: the view turns with the AC (facing auto)",
+        TurnText(t.src.kind), t.src.off, static_cast<unsigned>(t.src.axis), t.src.negate ? ", negated" : "",
+        t.src.swap ? ", cos/sin" : "", t.src.negX ? ", x negated" : "", t.meanErrDeg, t.samples, t.turnedDeg, t.qualified);
+    PLog("find: CHOSEN facing %s at +0x%X", TurnText(t.src.kind), t.src.off);
+}
+
 // The walks, the skeletons, then the placement search's objects. `detail`: the probe's walk, bones and
 // arms (once per player object). Which step ran out is logged once per player object.
 void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
@@ -358,10 +410,39 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
     }
     if (detail) LogBones(f.skels[f.acSkels[0]].skeleton);
 
+    // 1b. The known place: PlayerIns +0x5F0 [live, run27]. Valid: the AC is placed now, no boost needed.
+    f.turnFound = false;
+    float pos[3];
+    const bridge::Player player(&m, pf.player, playerVt);
+    if (player.Position(pos)) {
+        Layout L;
+        L.ok = true;
+        L.known = true;
+        L.player = pf.player;
+        L.playerVt = playerVt;
+        L.skeleton = RestSkeleton(f.skels, f.acSkels);
+        L.restModel = RestModel(L.skeleton);
+        L.posOff = bridge::layout::kPlayerPosition;  // placeOwner: the player itself
+        Publish(L);
+        f.placed = true;
+        f.lastWhy.clear();
+        StartTurn(f, L);
+        Log("body: the AC's position from PlayerIns +0x%X (a known place): (%.2f, %.2f, %.2f); eyes from skeleton '%s' (%d "
+            "bones); its facing is found once it boosts a little",
+            bridge::layout::kPlayerPosition, pos[0], pos[1], pos[2], L.skeleton.name.c_str(), L.skeleton.Count());
+        PLog("find: step 1b, the known place PlayerIns +0x%X: (%.2f, %.2f, %.2f): the placement search is skipped",
+             bridge::layout::kPlayerPosition, pos[0], pos[1], pos[2]);
+    } else {
+        PLog("find: step 1b, the known place PlayerIns +0x%X is not a plausible position: searching by movement",
+             bridge::layout::kPlayerPosition);
+    }
+
     // 2. The player's objects, for the placement search and the poses (a budget of their own).
     f.walk = Walk(m, pf.player, WalkLimits{}, {playerVt, wcmVt}, leaf, KnownFirst());
     if (detail) LogWalk(f.walk);
     PLog("find: step 2, the player's objects: %zu walked%s", f.walk.nodes.size(), f.walk.full ? " (at its object limit)" : "");
+
+    if (f.placed) return;  // the known place holds: no placement search
 
     // 3. Havok's characters through the physics world (preferred), then the player's objects.
     std::vector<uint8_t> buf;
@@ -436,6 +517,8 @@ void SamplePlacement(Finder& f, const PlayerFind& pf) {
     Publish(L);
     f.placed = true;
     f.lastWhy.clear();
+    if (L.rot == RotKind::None) StartTurn(f, L);
+    else f.turnFound = true;
     LogPlaceTop(f, "candidate");
     const int head = AnchorBone(L.skeleton, "");
     Log("body: the AC found: its position at %s%s +0x%X (got %.0f m from where it started while staying at (%.1f, %.1f, "
@@ -614,13 +697,15 @@ DWORD WINAPI FinderThread(void*) {
             f.player = pf.player;
             StartSearch(f, pf, g_probe && !f.detailed);
             f.detailed = true;
-        } else if (!f.acSkels.empty() && !f.placed && now - f.playerSince >= static_cast<uint64_t>(kSettleMs)) {
-            SamplePlacement(f, pf);
-        } else if (f.placed && f.poseTries < 6 && now - f.lastPoseTry >= 5000) {
-            f.lastPoseTry = now;
-            TryPose(f, g_probe && f.poseTries == 0);
-            ++f.poseTries;
-            if (f.poseTries == 1 && g_probe) LogDummyPoints(f.walk);
+        } else {
+            if (!f.acSkels.empty() && !f.placed && now - f.playerSince >= static_cast<uint64_t>(kSettleMs)) SamplePlacement(f, pf);
+            if (f.placed && !f.turnFound) SampleTurn(f);
+            if (f.placed && f.poseTries < 6 && now - f.lastPoseTry >= 5000) {
+                f.lastPoseTry = now;
+                TryPose(f, g_probe && f.poseTries == 0);
+                ++f.poseTries;
+                if (f.poseTries == 1 && g_probe) LogDummyPoints(f.walk);
+            }
         }
         Sleep(250);
     }

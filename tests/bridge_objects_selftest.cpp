@@ -122,6 +122,15 @@ int main() {
     space.Put<uint64_t>(player, B + rva1900::kPlayerInsVtable);
     Player p = Player::Find(m, t);
     Check(p.Valid() && p.Address() == player, "player: found through WorldChrMan");
+    float pos[3] = {};
+    space.Put<float>(player + layout::kPlayerPosition, -166.6f);
+    space.Put<float>(player + layout::kPlayerPosition + 4, 6.0f);
+    space.Put<float>(player + layout::kPlayerPosition + 8, 240.4f);
+    Check(p.Position(pos) && pos[0] == -166.6f && pos[1] == 6.0f && pos[2] == 240.4f, "player: its position at +0x5F0");
+    for (int i = 0; i < 3; ++i) space.Put<float>(player + layout::kPlayerPosition + i * 4, 0.74f);
+    Check(!p.Position(pos), "player: a splat (x = y = z) is not a position");
+    space.Put<float>(player + layout::kPlayerPosition, 1e9f);
+    Check(!p.Position(pos), "player: a position 1e9 m out is not one");
     space.Put<uint64_t>(player, B + rva1900::kWorldChrManVtable);
     Check(!Player::Find(m, t).Valid(), "player: another class at +0xA5A0, not the player");
     space.Put<uint64_t>(wcm, 0x1400);

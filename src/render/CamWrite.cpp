@@ -190,8 +190,8 @@ void UpdateAcEyes(const Settings& s) {
 // Whether the head camera may take this camera: always without `anchor ac`; with it, only with an
 // anchor and the game camera following the AC (in play).
 // The gate, decided once per game write from the GAME's camera (the value it wrote, before ours) and its
-// FOV: an anchor, the camera following the AC, not the garage's FOV; with hysteresis (on after 1 s of
-// passing, off after 0.5 s of failing).
+// FOV: an anchor (a sortie's player), not the garage's FOV, the camera within 100 m of the AC (no facing
+// test: run27); with hysteresis (on after 1 s of passing, off after 0.5 s of failing).
 acEyes::Hysteresis g_acGate;
 bool g_acGateOn = false;
 float g_acGameFov = 0;
@@ -463,7 +463,7 @@ CamMatrix Compose(const CamMatrix& base, const Settings& s) {
     CamPose p = FromMatrix(base);
     // --- AC eyes: the head moves from the AC's eyes instead of the game camera ---
     if (s.head && s.headCfg.anchorAc && g_haveAc)
-        p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing}, &g_acUsedBody);
+        p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto}, &g_acUsedBody);
     // --- end AC eyes ---
     if (s.head && g_haveHead) {
         HeadDelta h = g_head;
@@ -946,8 +946,8 @@ DWORD WINAPI Watcher(void*) {
                 Log("cam: AC eyes: the game camera has the garage's FOV (%.5f): the game's camera is left alone",
                     acEyes::kGarageFovY);
             else if (acState == 3)
-                Log("cam: AC eyes: the game camera is not following the AC (over %.0f m away or not facing it: the garage "
-                    "or a menu): the game's camera is left alone",
+                Log("cam: AC eyes: the game camera is over %.0f m from the AC (a scene's camera?): the game's camera is "
+                    "left alone",
                     acEyes::kInPlayRange);
             else if (lastAcState)
                 Log("cam: AC eyes off (anchor camera)");

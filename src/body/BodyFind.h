@@ -32,6 +32,7 @@
 
 #include "body/BodyPlace.h"
 #include "body/BodyPose.h"
+#include "body/BodyTurn.h"
 #include "body/Havok.h"
 #include "bridge/Addresses.h"
 #include "bridge/Memory.h"
@@ -532,6 +533,9 @@ struct Layout {
     uint32_t posOff = 0;
     RotKind rot = RotKind::None;
     uint32_t rotOff = 0;
+    bool hasTurn = false;     // the facing found by the turn search (BodyTurn.h): wins over `rot`
+    TurnSource turn;
+    bool known = false;       // the placement from a known place (PlayerIns +0x5F0), not the search
     // The pose, when a moving one was found.
     bool hasPose = false;
     NodePath poseOwner;
@@ -574,15 +578,25 @@ inline const char* ReadFailText(ReadFail f) {
 inline ReadFail ReadPlace(Memory& m, const Layout& L, Placement* out) {
     uint64_t owner = 0;
     if (!FollowPath(m, L.player, L.placeOwner, &owner)) return ReadFail::Placement;
-    const uint32_t lo = L.rot != RotKind::None && L.rotOff < L.posOff ? L.rotOff : L.posOff;
-    const uint32_t hi = std::max(L.posOff + 12u, L.rot == RotKind::Matrix ? L.rotOff + 64u : L.rot == RotKind::Quat ? L.rotOff + 16u : 0u);
+    uint32_t lo = L.rot != RotKind::None && L.rotOff < L.posOff ? L.rotOff : L.posOff;
+    uint32_t hi = std::max(L.posOff + 12u, L.rot == RotKind::Matrix ? L.rotOff + 64u : L.rot == RotKind::Quat ? L.rotOff + 16u : 0u);
+    if (L.hasTurn) {
+        lo = std::min(lo, L.turn.off);
+        hi = std::max(hi, L.turn.off + static_cast<uint32_t>(TurnBytes(L.turn.kind)));
+    }
     uint8_t bytes[kPlaceScan + 64];
     if (hi - lo > sizeof(bytes) || !m.ReadBytes(static_cast<uintptr_t>(owner + lo), bytes, hi - lo)) return ReadFail::Placement;
     // The bytes as if read from the object's start (offsets kept).
     std::vector<uint8_t> obj(hi);
     std::memcpy(obj.data() + lo, bytes, hi - lo);
-    return ReadPlacementBytes(obj.data(), obj.size(), L.posOff, L.rot, L.rotOff, out) ? ReadFail::None
-                                                                                       : ReadFail::Placement;
+    if (!ReadPlacementBytes(obj.data(), obj.size(), L.posOff, L.hasTurn ? RotKind::None : L.rot, L.rotOff, out))
+        return ReadFail::Placement;
+    V3 fwd;
+    if (L.hasTurn && TurnForward(obj.data(), obj.size(), L.turn, &fwd)) {
+        out->hasRot = true;
+        out->rot = YawRows(fwd);
+    }
+    return ReadFail::None;
 }
 
 struct AnchorRead {
