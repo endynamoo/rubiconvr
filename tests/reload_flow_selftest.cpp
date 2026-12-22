@@ -16,6 +16,7 @@
 #include "input/TriggerHold.h"
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadFeel.h"
+#include "reload/AmmoConfig.h"
 #include "reload/ReloadFlow.h"
 #include "reload/ReloadSim.h"
 #include "xr/HandTouch.h"
@@ -2603,6 +2604,8 @@ void Anything() {
 }  // namespace
 
 int main() {
+    // The game's count may still run after the last thing the hand does: the parts must not spring open meanwhile.
+    Check(rv::weaponammo::kMostRun <= rv::reload::hands::kSettle - 0.15f, "the count's last seconds are over before the hands let go of the parts");
     Words();
     Resting();
     Taking();

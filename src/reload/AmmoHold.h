@@ -18,6 +18,7 @@
 #include <cstdint>
 
 #include "bridge/AmmoObjects.h"
+#include "reload/AmmoConfig.h"
 #include "reload/ReloadTypes.h"
 
 namespace rv::weaponammo {
@@ -83,6 +84,14 @@ inline constexpr uint64_t kSeatWaitMs = 3000;   // a magazine seated before the 
 inline constexpr uint64_t kFinishMs = 2000;     // the game has not loaded it by then: this reload is the game's
 inline constexpr uint64_t kEjectMs = 1500;      // no reload after our eject: the rounds go back
 inline constexpr uint64_t kBonusMs = 500;       // the extra rounds are in by then, or not at all; and watched this long
+
+// `time plan`: the seconds of the count that still run once the weapon is loaded by hand. From a little before the first of it closes: its
+// sounds begin before anything moves (run 72, one rifle: about 0.15 to 0.2 s before). 0 (at once): nothing is known to close.
+inline constexpr float kLead = 0.25f;
+inline float LastSecOf(float closesAt, float total) {
+    if (!(closesAt > 0 && closesAt < 1) || !(total > 0) || !std::isfinite(total)) return 0;
+    return std::min(total * (1 - closesAt) + kLead, kMostRun);
+}
 
 inline float MarginOf(float total) { return std::min(kMargin, total * 0.5f); }
 // A reload whose numbers can be true. The total is 0 or old in its first frame.

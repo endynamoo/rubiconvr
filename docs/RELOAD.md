@@ -490,8 +490,9 @@ only these three fields: the seconds so far, the rounds, the rounds aside; witho
 
 - **Held.** While an arm's reload runs with 0 rounds, its count is kept 1 s under its end (half the reload, when that is
   shorter). The game goes on believing it reloads. The empty magazine flies out as always.
-- **Seated**, and the weapon's own parts shut, if it has any. The count is put past the end: the game loads the magazine itself in its next frame. `time game`: the
-  count is only let go, and the last second runs. `time N`: it is put N seconds under the end, and those run.
+- **Seated**, and the weapon's own parts shut, if it has any. With a plan the count is put a quarter of a second before the first of the weapon closes
+  (`closes_at`), and the game runs the rest, at most 0.8 s, with its own sounds. Without one, or with `time now`, it is put past the end: the game loads
+  the magazine itself in its next frame. `time game`: the count is only let go, and what is left runs, up to a second. `time N`: its last N seconds run.
 - **Thrown out** (the hands' flick, or `hold test N early`): the game's own two writes. Not with nothing in
   reserve (the game would never begin, and the rounds would be stuck), a full magazine, rounds aside already, or while
   a burst leaves. The rounds left in the old magazine are not lost: they come back with the new one.
@@ -532,8 +533,9 @@ to its slot, every number's range, the known build, and the bridge's own rules.
 |---|---|
 | `hold on` | an arm weapon's reload waits for the player's magazine. **On without a word**: the file alone is enough, and no arm weapon reloads by itself |
 | `hold left`, `hold right`, `hold off` | one arm; none: the game reloads by itself, and the player's magazine is only a shortcut |
-| `time now`, `time game` | seated: ready at once (default), or after what the game's reload has left |
-| `time N` | ... or after its last N seconds (0.05 to 1), with the game's own sounds in them: [GAME-SOUNDS.md](GAME-SOUNDS.md) |
+| `time plan` | loaded by hand: ready after the last piece of the game's reload, where the weapon closes, with the game's own sounds: [GAME-SOUNDS.md](GAME-SOUNDS.md). **On without a word**; a weapon without a plan is ready at once |
+| `time now`, `time game` | ready at once; after all that the game's reload has left |
+| `time N` | after its last N seconds (0.05 to 0.8), whatever a plan says |
 | `hold test N` | no hands needed: each magazine counts as seated N seconds after the reload began (1 to 60) |
 | `hold test N early` | the same, and a reload begins 1.5 s after the last shot out of a part-used magazine |
 | `hold test N perfect` | the same, and each one counts as slammed in: its extra rounds come too. `hold test N early perfect` is both |

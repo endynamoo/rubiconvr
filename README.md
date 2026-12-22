@@ -218,7 +218,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   Vibration patterns go with the reload either way. `sound game`, `made`, `off` or `0..1` in `rubiconvr_reload.txt`; listen
   without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Manual reloads, the game's side (first try in the headset 2026-12-22):** with `rubiconvr_reload.txt` there an arm weapon
-  that has thrown out its magazine stays empty until yours is in, then is ready at once; the shoulder weapons reload as
+  that has thrown out its magazine stays empty until yours is in, then is ready at once, or, for a weapon whose plan is learned, after the last
+  piece of the game's own reload with its own sounds (`time plan`, not tried in the headset yet); the shoulder weapons reload as
   always. In a menu, a cutscene, or with the other hand lost for two seconds, the game finishes the reload by itself.
   `rubiconvr_reload_probe.txt` logs what the mod reads of all four weapons, and writes nothing
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).

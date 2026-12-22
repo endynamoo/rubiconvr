@@ -200,6 +200,8 @@ void Words() {
     Check(!p.config.Holds() && ParseConfig("hold on\nsim off").config.Holds(), "words: `sim`: made-up magazines, the game's own are left alone");
     p = ParseConfig("Hold LEFT\ntime game");
     Check(p.config.hold[0] && !p.config.hold[1] && p.config.gameTime, "words: hold left, time game");
+    Check(ParseConfig("").config.byPlan && !Config{}.byPlan && ParseConfig("time now\ntime plan").config.byPlan, "words: without a `time` the plan says when; so does `time plan`");
+    for (const char* text : {"time now", "time game", "time 0.3"}) Check(!ParseConfig(text).config.byPlan, (std::string("words: whatever the plan says: ") + text).c_str());
     p = ParseConfig("time 0.3");
     Check(p.config.lastSec == 0.3f && !p.config.gameTime && p.errors.empty() && p.notes.find("the last 300 ms") != std::string::npos, "words: time 0.3");
     Check(ParseConfig("time 0.3\ntime now").config.lastSec == 0 && ParseConfig("time 0.3\ntime game").config.lastSec == 0 && !ParseConfig("time game\ntime 0.3").config.gameTime,
@@ -213,9 +215,9 @@ void Words() {
           "words: perfect on, as without the word; perfect off: no extra rounds are written");
     Check(!ParseConfig("hold on\nhold off").config.Holds() && !ParseConfig("off\nhold on\n").config.Holds(), "words: hold off, and off wherever it stands");
     for (const char* bad : {"hold", "hold maybe", "hold on now", "hold test", "hold test 0", "hold test x", "hold test 3 late", "hold test nan", "time",
-                            "time 3", "time 0", "time nan", "time 0.3 s", "perfect 5", "perfect on on"}) {
+                            "time 3", "time 1", "time 0", "time plan 1", "time nan", "time 0.3 s", "perfect 5", "perfect on on"}) {
         p = ParseConfig(bad);
-        Check(!p.errors.empty() && p.config.hold[0] && p.config.hold[1] && p.config.perfect && !p.config.gameTime && p.config.lastSec == 0 && p.config.testSec == 0,
+        Check(!p.errors.empty() && p.config.hold[0] && p.config.hold[1] && p.config.perfect && !p.config.gameTime && p.config.lastSec == 0 && p.config.byPlan && p.config.testSec == 0,
               (std::string("words: refused, everything as without it: ") + bad).c_str());
     }
 }
@@ -386,6 +388,24 @@ void Holding() {
         r.w.Fire(kR, 10);
         r.For(3);
         Check(r.w.Rounds(kR) == 0 && r.hold[kR].Held(), "time N: the next one waits for the hand again");
+    }
+    {
+        // By the plan: a little before the first of it closes.
+        const float rifle = LastSecOf(0.933f, 1.5f);
+        Check(std::fabs(rifle - 0.35f) < 0.002f, "time plan: the rifle of run 72: its last 0.35 s, ahead of the first sound at 1.2 of 1.5");
+        Check(LastSecOf(0, 1.5f) == 0 && LastSecOf(1, 1.5f) == 0 && LastSecOf(-1, 1.5f) == 0 && LastSecOf(0.9f, 0) == 0 &&
+                  LastSecOf(std::numeric_limits<float>::quiet_NaN(), 1.5f) == 0 && LastSecOf(0.9f, std::numeric_limits<float>::infinity()) == 0,
+              "time plan: nothing known to close, or no length: at once");
+        Check(LastSecOf(0.3f, 6) == kMostRun, "time plan: never longer than the hands keep its parts shut");
+        Run r;
+        r.lastSec = LastSecOf(0.933f, r.w.total);
+        r.w.Fire(kR, 10);
+        r.For(4);
+        r.seat[kR] = true;
+        r.For(0.1);
+        Check(r.w.Rounds(kR) == 0 && r.w.Elapsed(kR) < 0.933f * r.w.total, "time plan: it runs from before that place");
+        r.For(0.6);
+        Check(r.w.Rounds(kR) == 10, "time plan: and is loaded");
     }
     {
         Run r;  // less is left than asked for: nothing is taken back

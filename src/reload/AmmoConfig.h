@@ -14,8 +14,10 @@
 //                         where the arm is held): 35 of 30
 //   perfect off           they are not: a perfect reload only sounds and feels like one
 //   sim                   made-up magazines for the hands: the game's own weapons reload by themselves
-//   time now | game       a seated magazine is ready at once (default), or after what the game's reload has left
-//   time N                ... or after the last N seconds of it (0.05..1), with the game's own sounds in them (GAME-SOUNDS.md)
+//   time plan             a weapon loaded by hand is ready after the last piece of the game's own reload, where it closes, with the
+//                         game's own sounds in it (GAME-SOUNDS.md): from where the weapon's plan says. Without a plan at once (the default)
+//   time now | game       ... at once; or after all that the game's reload has left
+//   time N                ... or after its last N seconds (0.05..0.8), whatever a plan says
 //   off                   everything of the reload
 // The probe has its own file, rubiconvr_reload_probe.txt: there, it is on.
 #include <cstdlib>
@@ -30,10 +32,15 @@ namespace rv::weaponammo {
 inline constexpr const wchar_t* kFile = L"rubiconvr_reload.txt";
 inline constexpr const wchar_t* kProbeFile = L"rubiconvr_reload_probe.txt";
 
+// The most of the game's reload that runs once the weapon is loaded by hand. The hands keep its parts shut for a second (reload::hands::kSettle)
+// or until its rounds are there: longer, and they would spring open again.
+inline constexpr float kMostRun = 0.8f;
+
 struct Config {
     bool hold[reload::kArms] = {};
     bool gameTime = false;
     float lastSec = 0;       // `time N`
+    bool byPlan = false;     // `time plan`
     float testSec = 0;       // 0: the hands' flow decides
     bool testEarly = false;
     bool testPerfect = false;
@@ -51,7 +58,7 @@ struct ConfigParse {
 inline ConfigParse ParseConfig(const std::string& text) {
     ConfigParse r;
     Config& c = r.config;
-    c.hold[0] = c.hold[1] = c.perfect = true;  // the file is there; without one Config itself holds nothing
+    c.hold[0] = c.hold[1] = c.perfect = c.byPlan = true;  // the file is there; without one Config itself holds nothing
     bool off = false;
     std::istringstream in(text);
     std::string line;
@@ -105,9 +112,12 @@ inline ConfigParse ParseConfig(const std::string& text) {
         } else if (w[0] == "time") {
             char* end = nullptr;
             const float v = std::strtof(arg.c_str(), &end);
-            if (w.size() == 2 && (arg == "now" || arg == "game")) c.gameTime = arg == "game", c.lastSec = 0;
-            else if (w.size() == 2 && !*end && v >= 0.05f && v <= 1) c.gameTime = false, c.lastSec = v;
-            else error("time takes now, game, or seconds from 0.05 to 1");
+            const bool word = arg == "plan" || arg == "now" || arg == "game";
+            if (w.size() == 2 && (word || (!*end && v >= 0.05f && v <= kMostRun))) {
+                c.byPlan = arg == "plan";
+                c.gameTime = arg == "game";
+                c.lastSec = word ? 0 : v;
+            } else error("time takes plan, now, game, or seconds from 0.05 to 0.8");
         }
     }
     if (off) c = Config{};
@@ -116,7 +126,8 @@ inline ConfigParse ParseConfig(const std::string& text) {
         return r;
     }
     r.notes = std::string("hold ") + (c.hold[0] && c.hold[1] ? "both arms" : c.hold[0] ? "the left arm" : "the right arm") +
-              (c.gameTime ? ", then the game's time" : c.lastSec > 0 ? ", then the last " + std::to_string(static_cast<int>(c.lastSec * 1000 + 0.5f)) + " ms of the game's" : std::string(", then ready at once")) +
+              (c.gameTime ? ", then the game's time" : c.lastSec > 0 ? ", then the last " + std::to_string(static_cast<int>(c.lastSec * 1000 + 0.5f)) + " ms of the game's"
+               : c.byPlan ? ", then the last of the game's own from where its plan says it closes (no plan: ready at once)" : std::string(", then ready at once")) +
               (c.perfect ? "; a perfect reload's extra rounds are WRITTEN (perfect on)" : "; a perfect reload brings no extra rounds (perfect off)");
     if (c.testSec > 0)
         r.notes += ", TEST: seated by itself after " + std::to_string(static_cast<int>(c.testSec + 0.5f)) + " s" +

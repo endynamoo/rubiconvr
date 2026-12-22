@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "bridge/AmmoObjects.h"
@@ -19,6 +20,7 @@
 #include "reload/AmmoConfig.h"
 #include "reload/AmmoHold.h"
 #include "reload/AmmoProbe.h"
+#include "reload/PartPlanStore.h"
 #include "render/CamWrite.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrInput.h"
@@ -184,6 +186,9 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
         in.unit = l.slot.unit;
         in.feed = FeedOf(l.slot, l.row);
         in.size = l.row.magazine;
+        reload::WeaponPlan plan;
+        if (g_cfg.byPlan && reload::plans::Plan(static_cast<reload::Arm>(arm), static_cast<uint32_t>(in.unit.weapon), &plan))
+            in.lastSec = LastSecOf(plan.closesAt, in.unit.total);
         if (g_cfg.testSec > 0)
             g_test[arm].Tick(now, g_cfg.testSec, g_cfg.testEarly, g_hold[arm].Held(), g_hold[arm].HeldMs(now), in.unit, in.size, &in.seated, &in.start);
         if (g_cfg.testSec > 0 && g_cfg.testPerfect && in.seated) in.bonus = reload::BonusRounds(ToAmmo(l.slot, l.row), kTestBonus);
@@ -206,6 +211,9 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
         Log("reload: %s: %s%s%s | waited %.2f s | rounds %d of %d, reserve %d, aside %d, reload %s %.2f of %.2f s", ammo::SlotName(arm), out.news,
             *out.why ? ": " : "", out.why, held / 1000.0, in.unit.rounds, in.size, in.unit.reserve, in.unit.aside,
             in.unit.active ? "runs" : "over", in.unit.elapsed, in.unit.total);
+        if (!std::strcmp(out.news, "seated") && in.lastSec > 0)
+            Log("reload: %s: its last %.2f s run now, with the game's own sounds (%s)", ammo::SlotName(arm), in.lastSec,
+                g_cfg.byPlan ? "from its plan" : "the file's `time`");
     }
 }
 
