@@ -194,10 +194,18 @@ DWORD WINAPI MainThread(LPVOID) {
     // Data through the bridge only.
     rv::shots::Start();
     // Manual reloads, the game's side (reload/WeaponAmmo.h, docs/RELOAD.md): the arm weapons' reload waits for the
-    // player's magazine; only while rubiconvr_reload.txt says `hold on` (re-read live). Data through the bridge only.
+    // player's magazine; only while rubiconvr_reload.txt is there without `hold off` or `sim` (re-read live). Data through the
+    // bridge only.
     // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are the picture's: where
     // a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
     rv::weaponammo::Start(&rv::reload::view::WellOf, &rv::reload::view::OnEvent);
+    // The weapon's own parts, shut by the player's hand (docs/RELOAD-PARTS.md): where each gun is, and its plan. Without a plan
+    // a weapon is loaded with its magazine.
+    {
+        rv::reload::PartSources parts;
+        parts.gun = &rv::reload::view::GunOf;
+        rv::reload::Use(parts);
+    }
     // The energy blade's cost (docs/BLADE.md): taken where the blade is stepped (blade/BladeEnergy.h TakeEnergy); this
     // starts its log lines and the read-only probe behind rubiconvr_energy_probe.txt.
     rv::blade::StartEnergy();

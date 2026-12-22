@@ -191,6 +191,7 @@ bool VrPadForGame(XPad& out, uint32_t* changes = nullptr) {
 // Its buttons alone, for the calls that ask for one: a grip that is a holster's is not the shoulder weapon's.
 bool VrButtonsForGame(XPad& out) {
     if (!VrPad(out)) return false;
+    triggerhold::Buttons(&out, static_cast<uint32_t>(GetTickCount64()));  // a weapon's part in the hand (docs/RELOAD-PARTS.md)
     holsterhold::Buttons(&out, static_cast<uint32_t>(GetTickCount64()));
     swordpush::pad::Buttons(&out, static_cast<uint32_t>(GetTickCount64()));
     return true;

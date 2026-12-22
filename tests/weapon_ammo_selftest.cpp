@@ -185,7 +185,11 @@ struct Run {
 // ---- The words -----------------------------------------------------------------------------------------------------
 
 void Words() {
-    Check(!ParseConfig("").config.Holds(), "words: an empty file holds nothing");
+    Check(!Config{}.Holds() && !Config{}.perfect, "words: no file: the game reloads by itself");
+    for (const char* text : {"", "on", "sound 0.4\nmesh cost\n"}) {
+        const Config c = ParseConfig(text).config;
+        Check(c.hold[0] && c.hold[1] && c.perfect && !c.gameTime && c.testSec == 0, "words: the file alone: both arms wait for the player, and a perfect one brings its rounds");
+    }
     ConfigParse p = ParseConfig("\xEF\xBB\xBFhold on\r\nsound 0.4\nmagnet 0.2 # theirs\n");
     Check(p.config.hold[0] && p.config.hold[1] && !p.config.gameTime && p.errors.empty(), "words: hold on; the other parts' words are not judged");
     p = ParseConfig("hold on\nhold 8 -3.5\non");
@@ -196,15 +200,17 @@ void Words() {
     Check(p.config.hold[0] && !p.config.hold[1] && p.config.gameTime, "words: hold left, time game");
     p = ParseConfig("hold right\nhold test 3 early");
     Check(!p.config.hold[0] && p.config.hold[1] && p.config.testSec == 3 && p.config.testEarly, "words: hold right, a test with early");
-    Check(!ParseConfig("hold test 3").config.Holds(), "words: hold test alone holds nothing");
+    Check(!ParseConfig("hold off\nhold test 3").config.Holds() && !ParseConfig("sim").config.Holds() && !ParseConfig("on\nhold off").config.Holds(),
+          "words: hold off and sim still leave the reloads to the game");
     p = ParseConfig("hold on\nperfect on\nhold test 2 perfect early");
-    Check(p.config.perfect && p.config.testPerfect && p.config.testEarly && p.errors.empty() && !ParseConfig("hold on").config.perfect && !ParseConfig("perfect on\nperfect off").config.perfect,
-          "words: perfect on; without the word no extra rounds are written");
+    Check(p.config.perfect && p.config.testPerfect && p.config.testEarly && p.errors.empty() && ParseConfig("hold on").config.perfect && !ParseConfig("perfect on\nperfect off").config.perfect,
+          "words: perfect on, as without the word; perfect off: no extra rounds are written");
     Check(!ParseConfig("hold on\nhold off").config.Holds() && !ParseConfig("off\nhold on\n").config.Holds(), "words: hold off, and off wherever it stands");
     for (const char* bad : {"hold", "hold maybe", "hold on now", "hold test", "hold test 0", "hold test x", "hold test 3 late", "hold test nan", "time",
                             "time 3", "perfect 5", "perfect on on"}) {
         p = ParseConfig(bad);
-        Check(!p.errors.empty() && !p.config.Holds() && p.config.testSec == 0, (std::string("words: refused: ") + bad).c_str());
+        Check(!p.errors.empty() && p.config.hold[0] && p.config.hold[1] && p.config.perfect && !p.config.gameTime && p.config.testSec == 0,
+              (std::string("words: refused, everything as without it: ") + bad).c_str());
     }
 }
 

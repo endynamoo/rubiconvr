@@ -186,7 +186,7 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
         if (g_cfg.testSec > 0 && g_cfg.testPerfect && in.seated) in.bonus = reload::BonusRounds(ToAmmo(l.slot, l.row), kTestBonus);
     }
     if (in.bonus > 0 && !g_cfg.perfect) {
-        Log("reload: %s: a perfect reload would bring %d rounds more, but `perfect on` is not in the file", ammo::SlotName(arm), in.bonus);
+        Log("reload: %s: a perfect reload would bring %d rounds more, but the file says `perfect off`", ammo::SlotName(arm), in.bonus);
         in.bonus = 0;
     }
     g_mayThrow[arm].store(!*in.letGo && in.read, std::memory_order_release);
@@ -352,7 +352,7 @@ void Start(Well well, Listener also) {
     }
     g_dir = ExeDir();
     if (HANDLE th = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(th);
-    Log("reload: the game's side watches for %ls (hold on; off without it) and %ls (read-only)", kFile, kProbeFile);
+    Log("reload: the game's side watches for %ls (it holds the arms' reloads unless that says hold off or sim) and %ls (read-only)", kFile, kProbeFile);
 }
 
 bool Latest(reload::Arm arm, reload::Ammo* out) {

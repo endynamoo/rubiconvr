@@ -186,6 +186,8 @@ struct Output {
     bool partTap[kArms] = {};             // ... which is too short to feel
     bool partWaits[kArms] = {};           // a part of this weapon is open, its magazine in, and no hand is on it
     bool partGrip[kArms] = {};            // this HAND's grip is a part's, not its shoulder weapon's
+    bool eventTap = false;                // Flow::part of this step's event is one too short to feel
+    PartWork::Last lastShut[kArms];       // how the newest part of each weapon was shut
 };
 
 // ---- Places ------------------------------------------------------------------------------------------------------
@@ -830,6 +832,22 @@ private:
         stage_ = Stage::Seating;
     }
 
+    // PartWork's events, as weapon `w`'s. The one that shuts the last part loads it.
+    auto PartSay(int w) {
+        return [this, w](Event e, int part, bool byHand, bool perfect, int left) {
+            Said s{e, static_cast<Arm>(w)};
+            s.part = part;
+            s.byHand = byHand;
+            s.left = left;
+            s.perfect = perfect;
+            if (e == Event::PartShut && left == 0) {
+                s.bonus = perfect ? work_[w].Bonus() : 0;
+                settle_[w] = kSettle;
+            }
+            Say(s);
+        };
+    }
+
     void Seat(const Input& in, const Config& c, float dt) {
         Ends(in, dt);
         seating_ += dt;
@@ -871,22 +889,6 @@ private:
     }
 
     // ---- The weapon's own parts ------------------------------------------------------------------------------------------
-
-    // PartWork's events, as weapon `w`'s. The one that shuts the last part loads it.
-    auto PartSay(int w) {
-        return [this, w](Event e, int part, bool byHand, bool perfect, int left) {
-            Said s{e, static_cast<Arm>(w)};
-            s.part = part;
-            s.byHand = byHand;
-            s.left = left;
-            s.perfect = perfect;
-            if (e == Event::PartShut && left == 0) {
-                s.bonus = perfect ? work_[w].Bonus() : 0;
-                settle_[w] = kSettle;
-            }
-            Say(s);
-        };
-    }
 
     // The gun itself at a hip, thumb and grip: whatever is still open on it goes shut, even while the other hand is not done.
     void QuickParts(int i, const Config& c) {
@@ -1035,6 +1037,7 @@ private:
             out->partTap[i] = k.Taps(k.At());
             out->partWaits[i] = k.Working() && !k.Touched() && !away_[i];
             out->partGrip[1 - i] = k.WantsGrip();
+            out->lastShut[i] = k.last();
         }
     }
 
@@ -1080,6 +1083,7 @@ private:
             --queued_;
             ++seq_;
             f.part = event_.part;
+            out->eventTap = work_[I(event_.weapon)].Taps(event_.part);
         }
         f.eventSeq = seq_;
         f.event = event_.event;

@@ -35,6 +35,8 @@
 
 namespace rv::reload::hands {
 
+using stereo::Quat;
+
 inline constexpr float kPalm = 3.0f;         // cm from the hand's middle to what it pushes with
 inline constexpr float kBeside = 4.0f;       // cm past the zone before a hand on the part has left it
 inline constexpr float kDeep = 4.0f;         // cm: a hand this far past the part's face may still take it along, from the side
@@ -214,6 +216,12 @@ public:
         Next();
     }
     int Bonus() const { return bonus_; }
+    // How the newest part was shut: s of its way, s since it was its turn, times it was begun before.
+    struct Last {
+        float stroke = 0, since = 0;
+        int tries = 0;
+    };
+    const Last& last() const { return last_; }
 
     // Everything home at once, by itself: the quick reload, a weapon put away, the word taken back. The weapon is loaded.
     template <class Say>
@@ -297,6 +305,7 @@ private:
     void Shut(bool byHand, const Config& c, Say&& say) {
         const float most = way_[at_].kind == PartKind::Pull ? 2 * kStroke : kStroke;
         struck_ = struck_ && byHand && tries_ == 0 && stroke_ <= most && since_ <= c.perfectParts;
+        last_ = {stroke_, since_, tries_};
         const int k = at_;
         open_[k] = 0;
         ++at_;
@@ -455,6 +464,7 @@ private:
     // Perfect.
     bool slam_ = false, struck_ = true;
     int bonus_ = 0;
+    Last last_;
 };
 
 }  // namespace rv::reload::hands
