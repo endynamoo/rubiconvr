@@ -2,8 +2,13 @@
 // write policy (nothing into the exe's code or read-only data, its .data only by opt-in, no executable
 // or read-only page anywhere), guarded reads, the region cache and pointer-chain walks. Run:
 //   build\bin\bridge_memory_selftest.exe
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "bridge/Memory.h"
@@ -152,6 +157,82 @@ int main() {
     Check(c.Find(0x1800, 8, 10, &got) && !c.Find(0x1FFC, 8, 10, &got), "cache: a range must fit the region");
     c.Forget(0x1004);
     Check(!c.Find(0x1800, 8, 10, &got), "cache: forgotten");
+
+    // ---- An old region is looked at where it is touched, and never asked for as a whole again (the 20 ms frames of 2026-12-22).
+    space.knowsPages = true;
+    const uintptr_t big = 0x2C000000000ull;
+    space.Add(big, RegionCache::kBig, true, true, false);
+    m.Read(big + 0x100, &f);
+    space.queries = space.pages = 0;
+    for (int i = 0; i < 1000; ++i) {
+        space.now += 40;
+        m.Read(big + 0x3000 + 0x1000 * (i % 7), &f);
+    }
+    Check(space.queries == 0 && space.pages > 100 && space.pages < 200, "old: 40 s of reads: not one question for the whole region, one page four times a second");
+    space.now += RegionCache::kLifeMs;
+    space.pages = 0;
+    m.Read(big + 0x4FFE, &f);
+    Check(space.queries == 0 && space.pages == 2, "old: a read over a page's end looks at both");
+    space.now += RegionCache::kLifeMs;
+    space.pagedOut = true;
+    Check(m.Read(big + 0x5000, &f) && space.queries == 0, "old: a page that is not in memory is fetched, then looked at");
+    // Many small ones come and go: the big one stays known.
+    for (int i = 0; i < 200; ++i) space.Add(0x2D000000000ull + 0x10000ull * i, 0x1000, true, true, false);
+    for (int i = 0; i < 200; ++i) m.Read(0x2D000000000ull + 0x10000ull * i, &f);
+    space.queries = 0;
+    m.Read(big + 0x9000, &f);
+    Check(space.queries == 0, "200 small regions later: the big one is still known");
+    // What changed is found out, before a byte is written.
+    space.now += RegionCache::kLifeMs;
+    space.Find(big)->writable = false;
+    Check(!m.Write<uint32_t>(big + 0x100, 1, &why) && why == WriteVerdict::NotWritable && space.queries == 1, "old: no longer writable: asked again, and refused");
+    space.regions.erase(std::find_if(space.regions.begin(), space.regions.end(), [&](const auto& x) { return x.base == big; }));
+    space.now += RegionCache::kLifeMs;
+    Check(!m.Read(big + 0x100, &f), "old: freed: refused");
+    space.knowsPages = false;
+
+    // ---- The real thing: Windows' own answers for one page and for the whole region agree, and a big region is known from its start.
+    {
+        rv::bridge::Space& win = rv::bridge::ProcessSpace();
+        constexpr size_t kLot = size_t{64} << 20;
+        auto* lot = static_cast<uint8_t*>(VirtualAlloc(nullptr, kLot, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        Region whole, page;
+        const auto at = reinterpret_cast<uintptr_t>(lot);
+        Check(lot && win.Query(at + kLot / 2, &whole) && whole.base == at && whole.size == kLot && whole.writable, "Windows: asked in the middle, a big region is told from its start");
+        Check(!win.QueryPage(at + 0x5000, &page), "Windows: a page never touched is not in memory: cannot be told in a moment");
+        lot[0x5000] = 1;
+        Check(win.QueryPage(at + 0x5123, &page) && page.base == at + 0x5000 && page.committed && page.readable && page.writable && !page.executable, "... touched: readable and writable");
+        DWORD was = 0;
+        VirtualProtect(lot + 0x5000, 0x1000, PAGE_READONLY, &was);
+        Check(win.QueryPage(at + 0x5123, &page) && page.readable && !page.writable, "... made read-only: told at once");
+        VirtualProtect(lot + 0x5000, 0x1000, PAGE_READWRITE | PAGE_GUARD, &was);
+        Check(!win.QueryPage(at + 0x5123, &page) || !page.readable, "... a guard page is never readable");
+        VirtualFree(lot, 0, MEM_RELEASE);
+        Check(!win.QueryPage(at + 0x5123, &page), "... freed: nothing");
+        static const int kConstant = 7;
+        volatile int touch = kConstant;
+        (void)touch;
+        Region code;
+        const auto fn = reinterpret_cast<uintptr_t>(&ParseImage);
+        Check(win.Query(fn, &code) && win.QueryPage(fn, &page) && page.executable && code.executable && page.writable == code.writable, "... code: executable, both say so");
+        // Memory over it: the same bytes, from many threads at once, through an age.
+        Memory real(&win, img);
+        auto* heapAt = static_cast<uint8_t*>(VirtualAlloc(nullptr, kLot, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        std::memset(heapAt, 0x5A, kLot);
+        std::atomic<int> wrong{0};
+        std::vector<std::thread> many;
+        for (int t = 0; t < 8; ++t)
+            many.emplace_back([&, t] {
+                const uint64_t end = GetTickCount64() + 700;
+                for (size_t i = 0; GetTickCount64() < end; ++i) {
+                    uint32_t x = 0;
+                    if (!real.Read(reinterpret_cast<uintptr_t>(heapAt) + (i * 4096 + 64 * t) % (kLot - 8), &x) || x != 0x5A5A5A5Au) ++wrong;
+                }
+            });
+        for (auto& t : many) t.join();
+        Check(wrong == 0, "... eight threads read it for 0.7 s, over its age: every byte right");
+        VirtualFree(heapAt, 0, MEM_RELEASE);
+    }
 
     // ---- Pointer chains: [slot] -> +0x08 -> +0x10, then the field.
     Chain ch;

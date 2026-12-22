@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include <psapi.h>
+
 namespace rv::bridge {
 namespace {
 
@@ -40,11 +42,28 @@ public:
     bool Query(uintptr_t address, Region* out) override {
         MEMORY_BASIC_INFORMATION mbi{};
         if (!VirtualQuery(reinterpret_cast<const void*>(address), &mbi, sizeof(mbi))) return false;
+        // The answer begins at the address asked for. Of a big one the whole is wanted, or each lower address asks for it again.
+        if (mbi.State == MEM_COMMIT && mbi.RegionSize >= RegionCache::kBig && mbi.AllocationBase < mbi.BaseAddress) {
+            MEMORY_BASIC_INFORMATION all{};
+            if (VirtualQuery(mbi.AllocationBase, &all, sizeof(all)) && all.State == mbi.State && all.Protect == mbi.Protect &&
+                static_cast<uint8_t*>(all.BaseAddress) + all.RegionSize > reinterpret_cast<uint8_t*>(address))
+                mbi = all;
+        }
+        *out = Told(reinterpret_cast<uintptr_t>(mbi.BaseAddress), mbi.RegionSize, mbi.State == MEM_COMMIT, mbi.Protect);
+        return true;
+    }
+    bool QueryPage(uintptr_t address, Region* out) override {
+        PSAPI_WORKING_SET_EX_INFORMATION page{};
+        page.VirtualAddress = reinterpret_cast<void*>(address);
+        if (!K32QueryWorkingSetEx(GetCurrentProcess(), &page, sizeof(page)) || !page.VirtualAttributes.Valid) return false;
+        *out = Told(address & ~uintptr_t{0xFFF}, 0x1000, true, static_cast<DWORD>(page.VirtualAttributes.Win32Protection));
+        return true;
+    }
+    static Region Told(uintptr_t base, size_t size, bool committed, DWORD p) {
         Region r;
-        r.base = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
-        r.size = mbi.RegionSize;
-        r.committed = mbi.State == MEM_COMMIT;
-        const DWORD p = mbi.Protect;
+        r.base = base;
+        r.size = size;
+        r.committed = committed;
         const bool blocked = (p & (PAGE_GUARD | PAGE_NOACCESS)) != 0 || !r.committed;
         const DWORD b = p & 0xFF;
         r.readable = !blocked && (b & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
@@ -52,8 +71,7 @@ public:
         r.writable = !blocked && (b & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE |
                                        PAGE_EXECUTE_WRITECOPY)) != 0;
         r.executable = (b & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
-        *out = r;
-        return true;
+        return r;
     }
     bool RawRead(uintptr_t address, void* dst, size_t n) override {
         return CopyGuarded(dst, reinterpret_cast<const void*>(address), n);

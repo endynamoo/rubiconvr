@@ -93,8 +93,10 @@ size_t g_imageSize = 0;
 
 bool InsideGameExe(uintptr_t a) { return hooktarget::InsideImage(a, g_imageBase, g_imageSize); }
 
-// Committed and readable (and writable when `write`) over [p, p + n).
+// Committed and writable over [a, a + n), and not the exe's. By the bridge, which knows the region already: a VirtualQuery of our
+// own for each camera, twice a second, walked 2 GB of the game's memory every time (5 to 8 ms, bridge/Memory.h).
 bool Accessible(uintptr_t a, size_t n, bool write) {
+    if (bridge::Mem().Image().base) return bridge::Mem().CheckWrite(a, n) == bridge::WriteVerdict::Ok;
     const uintptr_t end = a + n;
     if (!a || end < a) return false;
     while (a < end) {

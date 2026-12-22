@@ -259,7 +259,7 @@ target_sources(rubiconvr PRIVATE
     src/bridge/Bridge.cpp
 )
 # The image's sections, the write policy, the region cache, pointer chains (bridge/Memory.h).
-rv_selftest(bridge_memory_selftest)
+rv_selftest(bridge_memory_selftest SOURCES src/bridge/Memory.cpp)
 # The pattern parser, the scan and the RIP-relative resolve (bridge/Signature.h).
 rv_selftest(bridge_signature_selftest)
 # The version gate, OK/MOVED/MISSING, the real registry's shape, features and the status file.

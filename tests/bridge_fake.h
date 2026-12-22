@@ -30,6 +30,9 @@ public:
     uint64_t now = 1000;
     int queries = 0;
     bool faultNext = false;  // the next raw copy faults (a page freed after the query)
+    int pages = 0;             // QueryPage's calls
+    bool knowsPages = false;   // else it cannot tell, as a backend without it
+    bool pagedOut = false;     // ... until a byte is read
 
     FakeRegion& Add(uintptr_t base, size_t size, bool r, bool w, bool x) {
         regions.push_back({base, std::vector<uint8_t>(size), r, w, x});
@@ -58,7 +61,15 @@ public:
         out->executable = r->executable;
         return true;
     }
+    bool QueryPage(uintptr_t a, rv::bridge::Region* out) override {
+        ++pages;
+        FakeRegion* r = Find(a);
+        if (!knowsPages || pagedOut || !r) return false;
+        *out = {a & ~uintptr_t{0xFFF}, 0x1000, true, r->readable, r->writable, r->executable};
+        return true;
+    }
     bool Copy(uintptr_t a, size_t n, uint8_t** at) {
+        pagedOut = false;
         if (faultNext) {
             faultNext = false;
             return false;

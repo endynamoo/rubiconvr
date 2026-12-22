@@ -122,6 +122,9 @@ class Space {
 public:
     virtual ~Space() = default;
     virtual bool Query(uintptr_t address, Region* out) = 0;
+    // The one page that holds `address`, in a moment: its flags in `out` (base and size too). False: cannot be told so (the
+    // page is not in memory now, or the backend cannot).
+    virtual bool QueryPage(uintptr_t, Region* /*out*/) { return false; }
     // Copies under an exception guard: false when the copy faulted.
     virtual bool RawRead(uintptr_t address, void* dst, size_t n) = 0;
     virtual bool RawWrite(uintptr_t address, const void* src, size_t n) = 0;
@@ -133,27 +136,61 @@ public:
     virtual uint64_t NowMs() = 0;
 };
 
-// ---- The region cache: VirtualQuery once per region, again after kLifeMs or a fault ---------------------
+// ---- The region cache: VirtualQuery once per region, again after a fault ----------------------------------
+//
+// VirtualQuery finds a region's END by walking its pages, and holds the lock of the process's memory meanwhile. The game keeps
+// its objects in two regions of 2.3 and 1.9 GB: 5 to 8 ms for each question [measured on the running game, 2026-12-22]. Until
+// that day every region was asked for again after a quarter of a second, by each of our threads that came by, all at once: a
+// frame of 20 ms three times a second in every run, in which the game had its own arms back. So a region that is known and
+// old is looked at only where it is touched (QueryPage: one page, about a microsecond), and is good for another while.
 
 class RegionCache {
 public:
     static constexpr int kEntries = 64;
     static constexpr uint64_t kLifeMs = 250;
+    static constexpr size_t kBig = size_t{16} << 20;  // one that is slow to ask for
 
-    bool Find(uintptr_t a, size_t n, uint64_t now, Region* out) const {
+    enum class Hit : uint8_t { None, Old, Fresh };
+    Hit Look(uintptr_t a, size_t n, uint64_t now, Region* out) const {
+        Hit hit = Hit::None;
         for (const auto& e : e_) {
-            if (e.used && now - e.stamp < kLifeMs && e.region.Contains(a, n)) {
-                *out = e.region;
-                return true;
+            if (!e.used || !e.region.Contains(a, n)) continue;
+            *out = e.region;
+            if (now - e.stamp < kLifeMs) return Hit::Fresh;
+            hit = Hit::Old;
+        }
+        return hit;
+    }
+    bool Find(uintptr_t a, size_t n, uint64_t now, Region* out) const { return Look(a, n, now, out) == Hit::Fresh; }
+    // Still as it was: good for another kLifeMs.
+    void Renew(const Region& r, uint64_t now) {
+        for (auto& e : e_)
+            if (e.used && e.region.base == r.base && e.region.size == r.size) e.stamp = now;
+    }
+    // In the place of what it covers, else of nothing, else of the one asked for longest ago. The big ones stay as long as there
+    // is a small one to go.
+    void Put(const Region& r, uint64_t now) {
+        Entry* to = nullptr;
+        for (auto& e : e_) {
+            if (e.used && e.region.base >= r.base && e.region.size <= r.size && e.region.base - r.base <= r.size - e.region.size) {
+                if (to) e.used = false;
+                else to = &e;
             }
         }
-        return false;
-    }
-    void Put(const Region& r, uint64_t now) {
-        Entry& e = e_[next_++ % kEntries];
-        e.region = r;
-        e.stamp = now;
-        e.used = true;
+        for (auto& e : e_) {
+            if (to) break;
+            if (!e.used) to = &e;
+        }
+        if (!to) {
+            to = &e_[0];
+            for (auto& e : e_) {
+                const bool big = e.region.size >= kBig, was = to->region.size >= kBig;
+                if (big != was ? was : e.stamp < to->stamp) to = &e;
+            }
+        }
+        to->region = r;
+        to->stamp = now;
+        to->used = true;
     }
     void Forget(uintptr_t a) {
         for (auto& e : e_) {
@@ -168,7 +205,6 @@ private:
         bool used = false;
     };
     Entry e_[kEntries];
-    unsigned next_ = 0;
 };
 
 // ---- The write policy -----------------------------------------------------------------------------------
@@ -381,10 +417,15 @@ private:
     }
     bool RegionFor(uintptr_t a, size_t n, Region* r) {
         const uint64_t now = space_->NowMs();
-        {
+        auto look = [&](Region* out) {
             std::lock_guard lock(mutex_);
-            if (cache_.Find(a, n, now, r)) return true;
-        }
+            return cache_.Look(a, n, now, out);
+        };
+        const RegionCache::Hit hit = look(r);
+        if (hit == RegionCache::Hit::Fresh || (hit == RegionCache::Hit::Old && StillSo(a, n, *r, now))) return true;
+        // One thread asks for what nobody knows; the others wait for its answer instead of asking the same.
+        std::lock_guard asking(asking_);
+        if (look(r) == RegionCache::Hit::Fresh) return true;
         // A range across two regions is queried region by region; all must agree to be readable/writable.
         Region whole;
         uintptr_t p = a;
@@ -412,12 +453,28 @@ private:
         *r = whole;
         return true;
     }
+    // An old region, looked at only where it is touched now: the first page and the last. One that is not in memory at the moment is
+    // fetched by reading a byte of it (guarded), which the caller is about to do anyway.
+    bool StillSo(uintptr_t a, size_t n, const Region& r, uint64_t now) {
+        const uintptr_t at[2] = {a, a + n - 1};
+        Region page;
+        for (int i = 0; i < 2; ++i) {
+            if (i && page.Contains(at[1], 1)) break;
+            uint8_t byte = 0;
+            if (!space_->QueryPage(at[i], &page) && (!r.readable || !space_->RawRead(at[i], &byte, 1) || !space_->QueryPage(at[i], &page))) return false;
+            if (!page.committed || page.readable != r.readable || page.writable != r.writable || page.executable != r.executable) return false;
+        }
+        std::lock_guard lock(mutex_);
+        cache_.Renew(r, now);
+        return true;
+    }
     void Forget(uintptr_t a) {
         std::lock_guard lock(mutex_);
         cache_.Forget(a);
     }
 
-    std::mutex mutex_;  // the cache and the opt-ins
+    std::mutex mutex_;   // the cache and the opt-ins; never held while Windows is asked
+    std::mutex asking_;  // held while a region is asked for
     Space* space_ = nullptr;
     ImageLayout image_;
     RegionCache cache_;
