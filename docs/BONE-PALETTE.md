@@ -231,17 +231,28 @@ What the log of the first live run shows **[live]**, and what is done about it.
    its links always move as one in the game, and the VRIK body moves only one of them. What was written were 7 entries:
    the gun in the right hand. *Now: the bind or the bone line decides, and nothing waits.*
 
-**The state of the mend (2026-12-22, 14:35).** Untested in the headset. Offline, with six copies of
-`palette_sortie_selftest` at once: no frame with a bone in the wrong place and none with some of the player's and some of the
-game's, in any part of it: 0 to 229 m/s, drawn between two poses, poses never seen whole, locked on, a sword attack, the chest
-turned 180 degrees from the legs and back, our threads 5 to 40 ms late. The legs and another mech with the same arms were never
-touched. `palette_live_selftest`: nothing wrong was drawn, 4 checks fail:
+**The state of the mend (2026-12-22, 14:50, commit b19aaba).** Offline only; nothing here says how it looks in the headset. Six
+copies of `palette_sortie_selftest` at once, 0 failures: no frame with a bone in the wrong place and none with some of the player's
+and some of the game's, in any part of it: 0 to 229 m/s, drawn between two poses, poses never seen whole, locked on, a sword
+attack, drawn a frame behind the camera on and off, the chest turned 180 degrees from the legs and back, our threads 5 to 40 ms
+late. The legs and another mech with the same arms were never touched. `palette_live_selftest`: 0 failures in 41 checks.
 
-- **Draws a frame behind the camera** (two checks): the arms are up to 19 cm off, the hand answer of one frame too new.
-- **A new AC** (two checks): learned again, but the arms do not come on within 3000 frames. The sortie has the same with a lock
-  and late threads: they stay the game's, all of them.
+**Drawn a frame behind the camera writes.** The place of the AC is a camera write's, and the game may draw with an older one than
+the newest. Two things made that wrong, by up to 3 m at 229 m/s in the self-test (every frame drawn behind, 4 copies of 4):
 
-Learning takes 4 to 5 seconds of moving there; one earlier build took up to 15 in some copies.
+- A frame in which a part stands at an older write no longer takes the newest one for the place: it stays the game's, all of it,
+  and the next frame is placed by what was seen in it. So a change from one to the other costs one frame of the game's arms.
+- How many writes behind it draws is learned from the camera writes alone, and only while no other write is as near. Of an AC that
+  stands, an old snapshot fits as well as the drawn one, and gave the hands of another frame.
+
+Whether the game ever changes between the two is not known [open]. If it does, `the AC's place in them was not certain` counts up.
+
+**Still open:**
+
+- **A late start.** The arms come on after 4 to 5 seconds of moving, but in 2 of 28 copies not within nine. The learner then waits
+  for a run of matrices that an older frame had left behind a draw's own; it was seen once and is gone.
+- **A new AC while locked on, with our threads late.** Its arms stay the game's (0 to 9 frames of about 1940 are the player's, none
+  is wrong): too few looks have an exact pose. With the threads in time it is learned (200 frames in the live self-test).
 
 **What the made-up game cannot say** [open]: how the skeleton's `Root` moves under its `Master` in the game (the logs of run62 and
 run63 tell the two apart, so one of them moves; the self-test bobs and leans `Root`), and in which order the game submits the
