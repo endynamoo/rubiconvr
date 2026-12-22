@@ -16,6 +16,32 @@ yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 *The title screen running with Rubicon Eyes, the first evening of the project: captured on the PC during the
 first headset session; in the headset it plays on the big M1 screen, 2560 x 1440 at 90 Hz.*
 
+### Seen in the headset
+
+The tests below were watched in the headset on day one. Each GIF is the flat game window, recorded on the
+PC; in the headset this is the floating screen. The pilot name is blurred.
+
+<p align="center">
+  <img src="assets/camera-write-toggle.gif" width="640" alt="The garage view jumping between the game's own camera angle and a 15 degree turn every two seconds">
+</p>
+
+*The camera write: every 2 s our write switches on and off, and the garage view jumps between the game's own
+angle and a 15° turn. Our values reach the game's camera.*
+
+<p align="center">
+  <img src="assets/head-camera.gif" width="640" alt="The garage view turning and tilting as the player moves their head in the headset">
+</p>
+
+*Your head drives the game's camera: the garage view turns and tilts as the head moves in the headset
+(3 s; the rest of that test was behind the game's system menu).*
+
+<p align="center">
+  <img src="assets/fov-zoom.gif" width="640" alt="The garage view at the game's field of view, then much wider with our field of view of 1.2 radians">
+</p>
+
+*The FOV write: the same camera at the game's field of view, then at ours (1.2 rad), much wider. The switch
+itself happened behind the system menu, so this is a cut from just before to just after.*
+
 ## Changelog
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
@@ -38,15 +64,27 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   headset shows each eye from where it was drawn. Per-second pacing and mismatch counts in the log, a
   check mode to prove the eyes are not swapped, and a switch for the game's anti-aliasing and motion blur
   while the eyes alternate (#28).
+- 🧪 **The AC's eyes:** the head camera can sit in your AC's head (`anchor ac`): the mod finds your AC
+  by watching it move with the camera (read-only), puts the view just in front of its head and lets you
+  lean and look around from there at real scale; in the garage and anywhere the camera isn't following
+  the AC, the game's camera is left alone. A near-plane setting keeps the AC's own head out of the view
+  until it can be hidden, and a body probe logs the skeleton (the ACs have five-fingered hands) (#?).
+- ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
+  data only, never the game's code; every address is checked by its signature at start, and a feature whose
+  address moved after a game update switches off cleanly instead of crashing (#31).
+- 📼 GIFs of the day's verified tests (#30).
+- 📐 **A physical world for the hands:** research and design for hands and forearms that rest on walls,
+  rocks, other ACs and the ground instead of going through: the game's own Havok physics world asked from
+  the game thread, the depth buffer and the ground under the feet as the fallback, Genkō's hand contact
+  scaled to the AC's hand, and one collision layer for hands, weapons and melee (#29).
 - ✅ **The game's camera, driven by us:** a data-only write (no patch to the game) moves, turns and widens
   the game's own camera, landing in time on 100 % of frames with no flicker; your head can drive it. This
   is the base for rendering each eye (#27).
+- 📐 **Hands in the plan:** if the AC's hands have fingers, they get Genkō's finger and hand contact (fingers
+  bend round what they touch and stop at surfaces); the body probe checks for finger bones first (#28).
 - ✅ **Screens follow you:** turn away from the screen and after half a second it glides smoothly round in
   front of you, keeping its distance; recentring snaps it; one shared piece of code for every floating
   panel, menus and cutscene screens next (#26).
-- 🧪 **The first camera write:** behind two test files, the mod moves the game's own camera (an offset, a
-  turn, the FOV, or the headset's head pose) by writing its data, with a per-second log of when the game
-  writes its camera and whether ours was in place when the render thread began.
 - ✅ **The game's camera found, live:** a read-only probe of the GPU's passes and the camera data showed the
   game camera (position, facing, FOV, 16:9 aspect) updating every frame in the title, the garage and
   missions, ready for a per-eye camera; the render thread does about 90 % of the GPU work (#25).

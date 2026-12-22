@@ -1,0 +1,108 @@
+#pragma once
+
+// What the game bridge can offer this run (docs/GAME-BRIDGE.md): each feature needs a set of addresses,
+// and a feature that writes also needs the known build (its objects' field offsets are only checked for
+// 1.9.0.0). Features ask bridge::Has(Feature::...) and stay off when it says no: one log line at start
+// says why, and rubiconvr_bridge_status.txt next to the game says the same for the launcher. Pure:
+// bridge_status_selftest (Has itself is in Bridge.cpp).
+
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+#include "bridge/Addresses.h"
+
+namespace rv::bridge {
+
+enum class Feature : uint8_t {
+    CameraRead,    // the game camera's matrix and lens (the NS probe)
+    CameraWrite,   // writing them (camwrite, the per-eye render)
+    PlayerRead,    // the player's PlayerIns (the VRIK probe)
+    BodyRead,      // its skeleton (VRIK)
+    MenuRead,      // which menu is up (the theater screen)
+    CutsceneRead,  // whether a real-time scene runs (the theater screen)
+    Count
+};
+inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
+
+inline constexpr const wchar_t* kStatusFile = L"rubiconvr_bridge_status.txt";
+
+struct FeatureDef {
+    Feature id;
+    const char* name;
+    bool writes;
+    Addr needs[4];
+    int count;
+};
+
+inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
+    {Feature::CameraRead, "camera read", false, {Addr::CSCamera, Addr::CSCameraVtable, Addr::PerspCameraVtable}, 3},
+    {Feature::CameraWrite, "camera write", true, {Addr::CSCamera, Addr::CSCameraVtable, Addr::PerspCameraVtable}, 3},
+    {Feature::PlayerRead, "player read", false, {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable}, 3},
+    {Feature::BodyRead, "body read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::HkaSkeletonVtable}, 4},
+    {Feature::MenuRead, "menu read", false, {Addr::CSMenuMan}, 1},
+    {Feature::CutsceneRead, "cutscene read", false, {Addr::CSRemo, Addr::CSRemoManSteps}, 2},
+};
+
+inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }
+
+// Why a feature is off ("" when it is on).
+inline std::string WhyOff(const FeatureDef& f, const AddressTable& t, const AddressDef* defs) {
+    std::string why;
+    for (int i = 0; i < f.count; ++i) {
+        if (!t.Has(f.needs[i])) {
+            if (!why.empty()) why += ", ";
+            why += defs[static_cast<int>(f.needs[i])].name;
+            why += " missing";
+        }
+    }
+    if (why.empty() && f.writes && !t.knownBuild) why = "writes need the known build (field offsets unchecked)";
+    return why;
+}
+
+// The features on, as Bit()s.
+inline uint32_t Available(const AddressTable& t, const AddressDef* defs) {
+    uint32_t mask = 0;
+    for (const auto& f : kFeatureDefs) {
+        if (WhyOff(f, t, defs).empty()) mask |= Bit(f.id);
+    }
+    return mask;
+}
+
+// "bridge: CSCamera OK at +0x4E09E80 (signature at its place)"
+inline std::string AddressLine(const AddressDef& d, const Resolved& r) {
+    char line[192];
+    if (r.state == AddrState::Missing)
+        std::snprintf(line, sizeof(line), "%s MISSING (%s; 1.9.0.0 had +0x%X)", d.name, r.why, d.rva);
+    else if (r.state == AddrState::Moved)
+        std::snprintf(line, sizeof(line), "%s MOVED to +0x%X (%s; 1.9.0.0 had +0x%X)", d.name, r.rva, r.why, d.rva);
+    else
+        std::snprintf(line, sizeof(line), "%s OK at +0x%X (%s)", d.name, r.rva, r.why);
+    return line;
+}
+
+// The status file's text: the build, then every feature (on/off and why), then every address.
+inline std::string StatusText(const AddressTable& t, const AddressDef* defs, const char* versionText,
+                              const char* modVersion) {
+    std::string s = "Rubicon Eyes game bridge\n";
+    char line[256];
+    std::snprintf(line, sizeof(line), "mod %s\ngame %s: %s\n", modVersion, versionText,
+                  t.knownBuild ? "the known build (1.9.0.0)" : "NOT the known build: signatures decide, writes off");
+    s += line;
+    const uint32_t mask = Available(t, defs);
+    s += "\n[features]\n";
+    for (const auto& f : kFeatureDefs) {
+        const bool on = (mask & Bit(f.id)) != 0;
+        s += f.name;
+        s += on ? ": on\n" : ": OFF (" + WhyOff(f, t, defs) + ")\n";
+    }
+    s += "\n[addresses]\n";
+    for (int i = 0; i < kAddrCount; ++i) s += AddressLine(defs[i], t.at[i]) + "\n";
+    return s;
+}
+
+// Whether the feature is on this run (Bridge.cpp; false until bridge::Start has run).
+bool Has(Feature f);
+
+}  // namespace rv::bridge

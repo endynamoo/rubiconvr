@@ -189,6 +189,8 @@ overlay) before making it pretty.
 Each step has a switch file, a log line per check, and a go/no-go. The coordinator runs the live tests.
 
 ### V1: read-only probe (`vrik_probe.txt`)
+Built as `rubiconvr_body_probe.txt` with the eye anchor (steps 1-4b and 6): see [AC-EYES.md](AC-EYES.md).
+
 At our Present hook (no exe code touched), once a second in a mission, and in a 3-frame burst on a key:
 1. **Player:** `wcm = [0x144E0F598]`; `p = [wcm+0xA5A0]`; log both and `[p]` (vtable); go if it is
    `0x1438A9858`. If not, scan `wcm+0x0..0xAF00` for a pointer whose vtable is that and log the offset.
@@ -202,6 +204,9 @@ At our Present hook (no exe code touched), once a second in a mission, and in a 
    `ArmJoint`s and the next two bones down each arm (elbow, hand [guess]), from the draw pose and from the
    located pose, next to camera 1's position (`[0x144E09E80]`, NATIVE-STEREO 2); the measured chain
    lengths; whether the two poses differ (who wrote last).
+4b. **Hands and fingers:** below each arm chain's hand bone, log every child bone with its name, parent
+   and rest length, so we know whether the AC's manipulators have finger joints (how many, how many
+   segments each, and which way each joint closes). A weapon held in the hand shows where the grip is.
 5. **Behavior variables:** whether the player's behavior holds `IsEnableRightHandIK`/`RightHandIKTargetPos`
    (search the behavior's variable-name list for the exe's strings) and their values.
 6. **Head:** the `Helmet` slot's model and its dummy points from `m_mdlDmypolyPose` (`+0x650`), with ids,
@@ -232,6 +237,26 @@ flicker (the timing: needs the foothold or the other buffer).
 
 Logic in pure headers with self-tests (the IK, the bone-name matcher, the chain-length check); the probe off
 once its research is done.
+
+## 6b. Hands and fingers: Genkō's hand contact, if the AC has fingers (the owner, 2026-12-21)
+
+The owner: "I don't know if the mechs have actual hands and fingers, but if they do, we need to implement
+the same finger and hand collisions that we did for Genko for this mod." V1's step 4b answers whether
+they do. If the AC's hands carry finger joints, port Genkō's hand contact, our own MIT code (Genkō
+`test/beta`, see `C:\Apps\tsushimavr`):
+- `src/game/FingerPose.h`: each finger bends round what it touches, joint by joint, within the joint's
+  limits; it gets ready from 20 cm away, stops at contact (a finger's thickness from the surface), and
+  bends back past straight when the hand presses on something, as a real hand does; checked at 5
+  points along each finger (`finger_pose_selftest`).
+- `src/game/HandDepth.h`: the held weapon and the fingers drawn in the right depth order (a grip inside
+  the fist, not over the fingers).
+- The surfaces come from the same rays the body uses (ground, walls, other ACs). Scaled to an AC (metres,
+  not centimetres): kTip, kRadius and kReady go up by the AC's hand size, measured from the bone list.
+- Held weapons: the fingers close round the weapon's grip (the hold pose), and open when it's let go
+  (M4's holsters).
+
+If the hands have no finger joints (one rigid manipulator), the hand still gets contact: it stops at
+surfaces instead of going through them (the same rays), and the weapon stays on it.
 
 ## 7. Open questions and risks
 

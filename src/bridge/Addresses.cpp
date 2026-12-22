@@ -1,0 +1,106 @@
+// The game bridge's registry and resolver (bridge/Addresses.h). Pure: no Windows code, so the
+// self-test links it too.
+//
+// Each signature was made by tools/bridge_signatures.py on 1.9.0.0 (a read-only scan of the plain first
+// .text: every RIP-relative load or lea of the address, the operand and other relocatable bytes
+// wildcarded, the shortest pattern that matches once), and is checked here at start.
+#include "bridge/Addresses.h"
+
+namespace rv::bridge {
+namespace {
+
+constexpr RipOperand kRip7 = {3, 7};  // REX + opcode + ModRM, disp32, nothing after
+
+const AddressDef kDefs[kAddrCount] = {
+    {Addr::CSCamera, "CSCamera", AddrKind::Global, rva1900::kCSCamera,
+     {"48 8B 0D ?? ?? ?? ?? 48 8D 97 E0 00", kRip7, 0x4DF206}, "NATIVE-STEREO-RESEARCH.md 2"},
+    {Addr::CSCameraVtable, "CSCamera vtable", AddrKind::Vtable, rva1900::kCSCameraVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 33 FF 48 89 79 08 48 89 79 10 48 89 79 18 48 89 79 20 83 61", kRip7, 0x6EF087},
+     "NATIVE-STEREO-RESEARCH.md 2 (its constructor)"},
+    {Addr::PerspCameraVtable, "perspective camera vtable", AddrKind::Vtable, rva1900::kPerspCameraVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 0F 10 42 50", kRip7, 0xC31C5B}, "NATIVE-STEREO-RESEARCH.md 2"},
+    {Addr::WorldChrMan, "WorldChrMan", AddrKind::Global, rva1900::kWorldChrMan,
+     {"48 8B 05 ?? ?? ?? ?? 4C 8B B8 A0 A5", kRip7, 0x3CCB5D}, "VRIK-BODIES.md 2.3"},
+    {Addr::WorldChrManVtable, "WorldChrMan vtable", AddrKind::Vtable, rva1900::kWorldChrManVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 81 C1 C8", kRip7, 0x97B1DA}, "VRIK-BODIES.md 2.3"},
+    {Addr::PlayerInsVtable, "PlayerIns vtable", AddrKind::Vtable, rva1900::kPlayerInsVtable,
+     {"48 8D 05 ?? ?? ?? ?? 49 89 06 49 8B 45 08", kRip7, 0xB62041}, "VRIK-BODIES.md 2.3"},
+    {Addr::CSMenuMan, "CSMenuMan [guess]", AddrKind::Global, rva1900::kCSMenuMan,
+     {"48 8B 05 ?? ?? ?? ?? 48 85 C0 0F 84 ?? ?? ?? ?? C3 48 39 42", kRip7, 0xCD5BD0}, "CUTSCENES.md 3"},
+    {Addr::CSRemo, "CSRemo [guess]", AddrKind::Global, rva1900::kCSRemo,
+     {"48 8B 0D ?? ?? ?? ?? 48 85 C9 74 1A 41 BF", kRip7, 0x6FC674}, "CUTSCENES.md 2"},
+    {Addr::CSRemoManSteps, "CSRemoMan steps", AddrKind::Table, rva1900::kCSRemoManSteps,
+     {"4C 8D 05 ?? ?? ?? ?? 48 8B D0 48 8B CB E8 ?? ?? ?? ?? 90 48 8D 4D", kRip7, 0x11EEFD1}, "CUTSCENES.md 2"},
+    {Addr::HkaSkeletonVtable, "hkaSkeleton vtable", AddrKind::Vtable, rva1900::kHkaSkeletonVtable,
+     {"48 8D 05 ?? ?? ?? ?? 4C 89 64 24 58 48 89 01 48", kRip7, 0x1FF135D}, "VRIK-BODIES.md 2.2"},
+};
+
+// Whether the RVA lies in a section of the right kind for what it is.
+bool RightSection(const ImageLayout& image, AddrKind kind, uint32_t rva) {
+    const Section* s = image.At(image.base + rva);
+    if (!s || (s->flags & kSecCode)) return false;
+    if (kind == AddrKind::Vtable) return !(s->flags & kSecWrite);
+    return (s->flags & kSecWrite) != 0;
+}
+
+Resolved Missing(const char* why) {
+    Resolved r;
+    r.why = why;
+    return r;
+}
+
+Resolved ResolveOne(const ImageLayout& image, const Section* text, const uint8_t* code, bool known,
+                    const AddressDef& d) {
+    Resolved r;
+    if (!d.sig.pattern) {
+        if (!known) return Missing("no signature, and this is not the build it was read from");
+        r.state = AddrState::Ok;
+        r.rva = d.rva;
+        r.why = "the known build, no signature";
+    } else {
+        Pattern pat;
+        if (!ParsePattern(d.sig.pattern, &pat)) return Missing("its signature does not parse");
+        if (!text || !code) return Missing("the plain code section could not be read");
+        uint32_t target = 0;
+        // The fast check: the known build, the pattern at its place.
+        const uint32_t at = d.sig.siteRva - text->rva;
+        if (known && d.sig.siteRva >= text->rva && MatchAt(code, text->size, at, pat) &&
+            ResolveRip(code + at, text->size - at, d.sig.siteRva, d.sig.op, &target) && target == d.rva) {
+            r.state = AddrState::Ok;
+            r.rva = target;
+            r.why = "signature at its place";
+        } else {
+            const ScanResult s = Scan(code, text->size, pat, 2);
+            if (s.hits == 0) return Missing("signature not found");
+            if (s.hits > 1) return Missing("signature found more than once");
+            const uint32_t siteRva = text->rva + static_cast<uint32_t>(s.first);
+            if (!ResolveRip(code + s.first, text->size - s.first, siteRva, d.sig.op, &target))
+                return Missing("signature's operand out of range");
+            r.rva = target;
+            r.state = target == d.rva ? AddrState::Ok : AddrState::Moved;
+            r.why = target == d.rva ? "signature found, same address" : "signature found at a new address";
+        }
+    }
+    if (!RightSection(image, d.kind, r.rva)) return Missing("lands in the wrong section");
+    return r;
+}
+
+}  // namespace
+
+const AddressDef* Defs() { return kDefs; }
+
+AddressTable Resolve(const ImageLayout& image, const uint8_t* text, const BuildId& build, const AddressDef* defs,
+                     int count) {
+    AddressTable t;
+    t.base = image.base;
+    t.knownBuild = IsKnownBuild(build);
+    const Section* plain = image.PlainText();
+    for (int i = 0; i < count && i < kAddrCount; ++i) {
+        const int slot = static_cast<int>(defs[i].id);
+        if (slot < 0 || slot >= kAddrCount) continue;
+        t.at[slot] = ResolveOne(image, plain, text, t.knownBuild, defs[i]);
+    }
+    return t;
+}
+
+}  // namespace rv::bridge

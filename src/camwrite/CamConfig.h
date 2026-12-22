@@ -16,6 +16,15 @@
 // rubiconvr_cam_head.txt: the head-tracked camera; the same words (timing, cams, window) plus
 //   scale 1               the head's movement in metres times this, in game units
 //   position on|off       whether the head's movement moves the camera (default on)
+//   --- AC eyes (M3, docs/AC-EYES.md) ---
+//   anchor camera|ac      where the head camera sits: the game camera (default) or the AC's eyes
+//   bone NAME             the AC's bone the eyes hang on (default Head, else Neck; case as in the log)
+//   eye_forward 0.8       metres in front of that bone, along the facing (on the floor)
+//   eye_up 0.6            metres above it
+//   facing auto|camera|body  the yaw the head turns from: the AC's when known, else the camera's (auto,
+//                         the default), or always the game camera's, or always the AC's
+//   near 0.5              the near plane in metres, written into the camera (default: the game's)
+//   --- end AC eyes ---
 // An empty file is all defaults.
 
 #include <cctype>
@@ -56,6 +65,15 @@ struct CamConfig {
     // The head file.
     float scale = 1.0f;
     bool position = true;
+    // --- AC eyes (the head file) ---
+    bool anchorAc = false;
+    std::string bone;  // "" = the default
+    float eyeForward = 0.8f;
+    float eyeUp = 0.6f;
+    bool bodyFacing = false;
+    bool facingAuto = true;  // the body's yaw when known, else the camera's
+    float nearPlane = 0;  // 0: the game's
+    // --- end AC eyes ---
 
     bool Any() const { return hasOffset || hasYaw || hasFov; }
 };
@@ -237,6 +255,46 @@ inline ParseResult ParseCamConfig(std::string_view text, bool head) {
             } else {
                 error("position takes on or off");
             }
+        } else if (head && key == "anchor") {  // --- AC eyes: anchor, bone, eye_forward, eye_up, facing, near ---
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "camera" || v == "ac") {
+                c.anchorAc = v == "ac";
+                r.notes.push_back("anchor " + v);
+            } else {
+                error("anchor takes camera or ac");
+            }
+        } else if (head && key == "bone") {
+            if (w.size() == 2 && w[1].size() < 32) {
+                c.bone = w[1];
+                r.notes.push_back("bone " + w[1]);
+            } else {
+                error("bone takes one bone name (as the body probe's log spells it)");
+            }
+        } else if (head && (key == "eye_forward" || key == "eye_up")) {
+            float v;
+            if (w.size() == 2 && Number(w[1], &v) && v >= -10 && v <= 10) {
+                (key == "eye_up" ? c.eyeUp : c.eyeForward) = v;
+                r.notes.push_back(key + " " + w[1] + " m");
+            } else {
+                error(key + " needs metres, -10..10");
+            }
+        } else if (head && key == "facing") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "camera" || v == "body" || v == "auto") {
+                c.bodyFacing = v == "body";
+                c.facingAuto = v == "auto";
+                r.notes.push_back("facing " + v);
+            } else {
+                error("facing takes auto, camera or body");
+            }
+        } else if (head && key == "near") {
+            float v;
+            if (w.size() == 2 && Number(w[1], &v) && v >= 0.01f && v <= 20) {
+                c.nearPlane = v;
+                r.notes.push_back("near " + w[1] + " m");
+            } else {
+                error("near needs metres, 0.01..20");
+            }  // --- end AC eyes ---
         } else {
             error("unknown setting '" + w[0] + "'");
         }

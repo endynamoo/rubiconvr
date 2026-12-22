@@ -31,6 +31,7 @@
 
 #include <safetyhook.hpp>
 
+#include "bridge/Bridge.h"
 #include "common/Log.h"
 #include "probe/BurstClock.h"
 #include "probe/CameraScan.h"
@@ -73,39 +74,18 @@ bool FileThere(const wchar_t* name) {
     return GetFileAttributesW((g_dir + name).c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-// ---- Guarded reads (the game's memory and upload buffers that may be gone) ------------------------
+// ---- Guarded reads: through the game bridge (bridge/Memory.h: VirtualQuery-checked, under __try) -------
 
-bool Readable(const void* p, size_t n) {
-    auto a = reinterpret_cast<uintptr_t>(p);
-    const uintptr_t end = a + n;
-    if (!a || end < a) return false;
-    while (a < end) {
-        MEMORY_BASIC_INFORMATION mbi{};
-        if (!VirtualQuery(reinterpret_cast<const void*>(a), &mbi, sizeof(mbi))) return false;
-        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) return false;
-        const DWORD base = mbi.Protect & 0xFF;
-        if (!(base & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
-                      PAGE_EXECUTE_WRITECOPY)))
-            return false;
-        a = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-    }
-    return true;
-}
-
-// No C++ objects in here: __try needs a frame without unwinding.
 bool GuardedCopy(void* dst, const void* src, size_t n) {
-    if (!Readable(src, n)) return false;
-    __try {
-        std::memcpy(dst, src, n);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-    return true;
+    return bridge::Mem().ReadBytes(reinterpret_cast<uintptr_t>(src), dst, n);
 }
 
-bool ReadU64(uint64_t address, uint64_t* out) {
-    return GuardedCopy(out, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)), sizeof(*out));
-}
+bool ReadU64(uint64_t address, uint64_t* out) { return bridge::Mem().Read(static_cast<uintptr_t>(address), out); }
+
+// The camera addresses this run, from the bridge's registry (0 when missing; the feature is then off).
+uint64_t CameraSlot() { return bridge::Address(bridge::Addr::CSCamera); }
+uint64_t CSCameraVt() { return bridge::Address(bridge::Addr::CSCameraVtable); }
+uint64_t PerspVt() { return bridge::Address(bridge::Addr::PerspCameraVtable); }
 
 // ---- The guard: system runtime only, never the game's exe (HookTarget.h) ---------------------------
 
@@ -526,7 +506,7 @@ void ReadCameras(CamSnap* s) {
     *s = CamSnap{};
     s->qpc = Qpc();
     if (!g_cameraReadable) return;
-    s->valid = ReadU64(kCameraSlot, &s->cs);
+    s->valid = ReadU64(CameraSlot(), &s->cs);
     if (!s->valid || !s->cs) return;
     s->csOk = GuardedCopy(s->csBytes, reinterpret_cast<const void*>(s->cs), kCSCameraSize);
     if (!s->csOk) return;
@@ -1462,11 +1442,11 @@ std::string BestForwardMatch(const Vec3& fwd) {
 void WriteCameras(int f) {
     const CamSnap& s = g_camFrames[f];
     if (!g_cameraReadable) {
-        P("frame %d cameras: not read (the exe is not the 1.9.0.0 image at 0x140000000)\n", f);
+        P("frame %d cameras: not read (the bridge's camera read is off: rubiconvr_bridge_status.txt)\n", f);
         return;
     }
     if (!s.valid) {
-        P("frame %d cameras: the slot 0x%llX was not readable\n", f, static_cast<unsigned long long>(kCameraSlot));
+        P("frame %d cameras: the slot 0x%llX was not readable\n", f, static_cast<unsigned long long>(CameraSlot()));
         return;
     }
     if (!s.cs) {
@@ -1476,7 +1456,7 @@ void WriteCameras(int f) {
     const uint64_t vt = s.csOk ? VtableOf(s.csBytes) : 0;
     P("frame %d cameras (read at its opening Present): CSCamera=0x%llX vtable=0x%llX%s\n", f,
       static_cast<unsigned long long>(s.cs), static_cast<unsigned long long>(vt),
-      vt == kCSCameraVtable ? " (CSCamera: as the static reading)" : " (NOT the expected vtable)");
+      vt == CSCameraVt() ? " (CSCamera: as the static reading)" : " (NOT the expected vtable)");
     for (size_t c = 0; c < kCameraCount; ++c) {
         const auto& cam = s.cam[c];
         if (!cam.ok) {
@@ -1486,7 +1466,7 @@ void WriteCameras(int f) {
         const uint64_t cvt = VtableOf(cam.bytes);
         const Mat4 m = CameraMatrix(cam.bytes);
         P("  cam%zu 0x%llX vtable=0x%llX%s %s%s\n", c, static_cast<unsigned long long>(cam.ptr),
-          static_cast<unsigned long long>(cvt), cvt == kPerspVtable ? " (perspective)" : "", CompactPose(m).c_str(),
+          static_cast<unsigned long long>(cvt), cvt == PerspVt() ? " (perspective)" : "", CompactPose(m).c_str(),
           ClassifyRigid(m).ok ? " rigid" : (IsIdentity(m) ? " identity" : " NOT rigid"));
         P("    +0x10 %s\n", M4(m).c_str());
         std::string floats;
@@ -1852,13 +1832,13 @@ void CameraSecond() {
     CamSnap s;
     ReadCameras(&s);
     if (!s.valid) {
-        if (lastCs != ~1ull) Log("ns: camera: the slot 0x%llX is not readable", static_cast<unsigned long long>(kCameraSlot));
+        if (lastCs != ~1ull) Log("ns: camera: the slot 0x%llX is not readable", static_cast<unsigned long long>(CameraSlot()));
         lastCs = ~1ull;
         return;
     }
     if (s.cs != lastCs) {
         if (!s.cs) {
-            Log("ns: camera: the CSCamera pointer at 0x%llX is null", static_cast<unsigned long long>(kCameraSlot));
+            Log("ns: camera: the CSCamera pointer at 0x%llX is null", static_cast<unsigned long long>(CameraSlot()));
         } else {
             uint64_t vts[kCameraCount]{};
             for (size_t c = 0; c < kCameraCount; ++c) vts[c] = s.cam[c].ok ? VtableOf(s.cam[c].bytes) : 0;
@@ -1866,12 +1846,12 @@ void CameraSecond() {
             Log("ns: camera: CSCamera 0x%llX (vtable 0x%llX%s); cameras 0x%llX 0x%llX 0x%llX 0x%llX (vtables 0x%llX "
                 "0x%llX 0x%llX 0x%llX; perspective 0x%llX)",
                 static_cast<unsigned long long>(s.cs), static_cast<unsigned long long>(vt),
-                vt == kCSCameraVtable ? ", as expected" : ", NOT the expected",
+                vt == CSCameraVt() ? ", as expected" : ", NOT the expected",
                 static_cast<unsigned long long>(s.cam[0].ptr), static_cast<unsigned long long>(s.cam[1].ptr),
                 static_cast<unsigned long long>(s.cam[2].ptr), static_cast<unsigned long long>(s.cam[3].ptr),
                 static_cast<unsigned long long>(vts[0]), static_cast<unsigned long long>(vts[1]),
                 static_cast<unsigned long long>(vts[2]), static_cast<unsigned long long>(vts[3]),
-                static_cast<unsigned long long>(kPerspVtable));
+                static_cast<unsigned long long>(PerspVt()));
         }
         lastCs = s.cs;
         last = CamSnap{};
@@ -2206,14 +2186,10 @@ void Start() {
         "camera reads as data, nothing in the exe). Bursts of %d frames at %llu s and on %ls -> %ls",
         kSwitchFile, kBurstFrames, static_cast<unsigned long long>(kAutoBurstMs / 1000), kBurstFile, kProbeLogFile);
 
-    // The camera reads need the 1.9.0.0 image at its fixed base (no ASLR).
-    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-    g_cameraReadable = base == 0x140000000ull && kCameraSlot + 8 <= base + nt->OptionalHeader.SizeOfImage;
-    Log("ns: camera reads %s (image 0x%llX, size 0x%lX, slot 0x%llX)", g_cameraReadable ? "on" : "OFF",
-        static_cast<unsigned long long>(base), static_cast<unsigned long>(nt->OptionalHeader.SizeOfImage),
-        static_cast<unsigned long long>(kCameraSlot));
+    // The camera reads: on when the bridge found the CSCamera chain's addresses (bridge/Status.h).
+    g_cameraReadable = bridge::Has(bridge::Feature::CameraRead);
+    Log("ns: camera reads %s (through the game bridge, slot 0x%llX)", g_cameraReadable ? "on" : "OFF",
+        static_cast<unsigned long long>(CameraSlot()));
 
     HMODULE d3d12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     void* create = d3d12 ? reinterpret_cast<void*>(GetProcAddress(d3d12, "D3D12CreateDevice")) : nullptr;

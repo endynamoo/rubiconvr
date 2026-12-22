@@ -1,0 +1,136 @@
+#pragma once
+
+// The game bridge's second layer (docs/GAME-BRIDGE.md): one registry of every address the mod uses in
+// armoredcore6.exe, each with its RVA in 1.9.0.0, a byte signature where we have one, and the section it
+// must land in. At start the resolver checks the build and each address: OK (where it was read), MOVED
+// (found by its signature somewhere else, an unknown build) or MISSING (not found, or found more than
+// once, or in the wrong section). Features ask for addresses here, never write them as numbers.
+//
+// The RVAs come from our own read of the exe (docs/RE-NOTES.md, NATIVE-STEREO-RESEARCH.md 2,
+// VRIK-BODIES.md 2.3, CUTSCENES.md 2-3); the signatures from tools/bridge_signatures.py, a read-only scan
+// of the plain first .text. Pure: bridge_addresses_selftest.
+
+#include <cstddef>
+#include <cstdint>
+
+#include "bridge/Memory.h"
+#include "bridge/Signature.h"
+
+namespace rv::bridge {
+
+// ---- The build the addresses were read from ------------------------------------------------------------
+
+inline constexpr uint64_t kImageBase = 0x140000000ull;  // no ASLR, no relocations (RE-NOTES 1)
+
+struct BuildId {
+    uint32_t timestamp = 0;   // the PE header's TimeDateStamp
+    uint32_t imageSize = 0;   // SizeOfImage
+    uint32_t versionMS = 0;   // the file version, VS_FIXEDFILEINFO's two halves
+    uint32_t versionLS = 0;
+};
+
+// armoredcore6.exe 1.9.0.0 (RE-NOTES 1): 2025-05-12 18:39:27 UTC, image 0x6C2FC00.
+inline constexpr BuildId kKnownBuild = {0x6822405Fu, 0x6C2FC00u, 0x00010009u, 0x00000000u};
+// Its SHA-256, for the launcher's check of the file (the mod checks the cheaper three above).
+inline constexpr const char* kKnownSha256 = "e003771e5548bca91882c1d7dfe2df3de97cee05c2c989d0c0e34b036ea610d6";
+inline constexpr const char* kKnownVersionText = "1.9.0.0";
+
+// The version gate: all of the timestamp, the image size and the file version.
+inline bool IsKnownBuild(const BuildId& b) {
+    return b.timestamp == kKnownBuild.timestamp && b.imageSize == kKnownBuild.imageSize &&
+           b.versionMS == kKnownBuild.versionMS && b.versionLS == kKnownBuild.versionLS;
+}
+
+// ---- The registry ------------------------------------------------------------------------------------------
+
+enum class Addr : uint8_t {
+    CSCamera,           // the CSCamera singleton's pointer (.data)
+    CSCameraVtable,
+    PerspCameraVtable,  // the four cameras CSCamera holds
+    WorldChrMan,        // the WorldChrMan singleton's pointer (.data)
+    WorldChrManVtable,
+    PlayerInsVtable,
+    CSMenuMan,          // [guess] CSMenuMan's instance pointer (.data)
+    CSRemo,             // [guess] the cutscene manager's instance pointer (.data)
+    CSRemoManSteps,     // CSRemoMan's step table (.data)
+    HkaSkeletonVtable,  // Havok's hkaSkeleton (RTTI)
+    Count
+};
+inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
+
+// What an address is, and so the section it must land in.
+enum class AddrKind : uint8_t {
+    Global,  // a pointer the game keeps in its writable data
+    Table,   // a table in its writable data
+    Vtable,  // a vtable in its read-only data
+};
+
+// 1.9.0.0's RVAs, also for the old probe headers' constants (probe/CameraScan.h).
+namespace rva1900 {
+inline constexpr uint32_t kCSCamera = 0x4E09E80;
+inline constexpr uint32_t kCSCameraVtable = 0x37D4200;
+inline constexpr uint32_t kPerspCameraVtable = 0x38D7050;
+inline constexpr uint32_t kWorldChrMan = 0x4E0F598;
+inline constexpr uint32_t kWorldChrManVtable = 0x383DAE8;
+inline constexpr uint32_t kPlayerInsVtable = 0x38A9858;
+inline constexpr uint32_t kCSMenuMan = 0x4E155E0;
+inline constexpr uint32_t kCSRemo = 0x4E17A80;
+inline constexpr uint32_t kCSRemoManSteps = 0x4E17FD0;
+inline constexpr uint32_t kHkaSkeletonVtable = 0x3DD5F00;
+}  // namespace rva1900
+
+// A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast
+// check: on the known build one compare at that place, no scan).
+struct SigDef {
+    const char* pattern = nullptr;  // null: no signature
+    RipOperand op;
+    uint32_t siteRva = 0;
+};
+
+struct AddressDef {
+    Addr id;
+    const char* name;
+    AddrKind kind;
+    uint32_t rva;             // in 1.9.0.0
+    SigDef sig;
+    const char* source;       // the doc it was read in
+};
+
+// The registry (Addresses.cpp), in Addr order.
+const AddressDef* Defs();
+
+// ---- Resolving ------------------------------------------------------------------------------------------------
+
+enum class AddrState : uint8_t { Missing, Ok, Moved };
+
+inline const char* StateText(AddrState s) {
+    switch (s) {
+        case AddrState::Ok: return "OK";
+        case AddrState::Moved: return "MOVED";
+        case AddrState::Missing: return "MISSING";
+    }
+    return "?";
+}
+
+struct Resolved {
+    AddrState state = AddrState::Missing;
+    uint32_t rva = 0;       // where it is (0 when missing)
+    const char* why = "";   // one short phrase for the log
+};
+
+struct AddressTable {
+    bool knownBuild = false;
+    uintptr_t base = 0;
+    Resolved at[kAddrCount];
+
+    bool Has(Addr a) const { return at[static_cast<int>(a)].state != AddrState::Missing; }
+    // The absolute address, 0 when missing.
+    uintptr_t Get(Addr a) const { return Has(a) ? base + at[static_cast<int>(a)].rva : 0; }
+};
+
+// Resolves `count` definitions (defs[i].id == i) against the image: `text` is the plain .text as mapped
+// (image.PlainText()'s bytes), null when it could not be read.
+AddressTable Resolve(const ImageLayout& image, const uint8_t* text, const BuildId& build, const AddressDef* defs,
+                     int count);
+
+}  // namespace rv::bridge

@@ -1,0 +1,822 @@
+// M3, the AC's eyes (body/AcEyes.h, docs/AC-EYES.md): the finder thread (the player, the walk, the
+// skeletons, the placement search, the pose; body/BodyFind.h, BodyPlace.h), the anchor thread (one read
+// per game frame, published for the camera write), and the body probe's log.
+// Read-only: every access through the bridge's guarded memory (bridge/Memory.h); nothing is written.
+//
+// Threads and locks:
+// - the finder (our thread) builds a Layout alone and swaps it in under g_lock (exclusive, a moment);
+// - the anchor thread wakes on Kick() (the camera watcher saw the game's write) or every 50 ms, follows
+//   the Layout under g_lock (shared) and publishes into g_snap (a sequence lock: no waiting);
+// - the camera watcher only reads g_snap (Latest): no game memory and no lock on its path.
+// The probe's file is written only by the finder.
+#include "body/AcEyes.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "body/BodyFind.h"
+#include "body/BodyPlace.h"
+#include "body/BodyTurn.h"
+#include "bridge/Bridge.h"
+#include "bridge/Objects.h"
+#include "common/Log.h"
+#include "probe/MatrixScan.h"
+#include "xr/StereoPose.h"
+
+namespace rv::acEyes {
+namespace {
+
+using namespace rv::body;
+
+SRWLOCK g_lock = SRWLOCK_INIT;
+Layout g_layout;  // g_lock
+std::atomic<int> g_failStreak{0};
+std::atomic<bool> g_rediscover{false};
+std::once_flag g_once;
+bool g_probe = false;  // set before the threads start
+FILE* g_probeLog = nullptr;
+HANDLE g_kick = nullptr;
+
+// The bone the camera write asks for (its watcher sets it; the anchor thread reads it).
+SRWLOCK g_boneLock = SRWLOCK_INIT;
+char g_bone[32] = {};
+
+// The newest anchor, for the watcher.
+struct Snap {
+    uint64_t tick = 0;  // GetTickCount64 of the read
+    uint32_t valid = 0;
+    const char* why = "";
+    Anchor anchor;
+};
+stereo::SeqBox<Snap> g_snap;
+
+std::wstring ExeDir() {
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring dir = path;
+    const size_t slash = dir.find_last_of(L"\\/");
+    dir.resize(slash == std::wstring::npos ? 0 : slash + 1);
+    return dir;
+}
+
+// The probe's log: the finder's thread only. The format is checked like Log's (tools/check_formats.ps1).
+void PLog(_Printf_format_string_ const char* fmt, ...) {
+    if (!g_probeLog) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    std::fprintf(g_probeLog, "%02u:%02u:%02u.%03u ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    va_list a;
+    va_start(a, fmt);
+    std::vfprintf(g_probeLog, fmt, a);
+    va_end(a);
+    std::fputc('\n', g_probeLog);
+    std::fflush(g_probeLog);
+}
+
+uint32_t Rva(uint64_t a) {
+    const auto& img = bridge::Mem().Image();
+    return img.Inside(static_cast<uintptr_t>(a)) ? static_cast<uint32_t>(a - img.base) : 0;
+}
+
+// The game camera (cams 1, 0, 3), only when it is a live one (rigid, not the identity: run12 read zeros
+// while the garage loaded); `fovY` its vertical FOV (0 when unreadable).
+bool GameCamera(camwrite::CamPose* out, float* fovY = nullptr) {
+    if (!bridge::Has(bridge::Feature::CameraRead)) return false;
+    const bridge::CameraManager mgr = bridge::CameraManager::Find(bridge::Mem(), bridge::Table());
+    for (size_t i : {size_t{1}, size_t{0}, size_t{3}}) {
+        camwrite::CamMatrix m;
+        const bridge::Camera cam = mgr.At(i);
+        if (cam.World(m.f) && camwrite::IsLiveCamera(m)) {
+            *out = camwrite::FromMatrix(m);
+            if (fovY && !cam.FovY(fovY)) *fovY = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The AC skeleton whose rest pose places the eyes until a moving pose is found: the first that is not
+// the base character's rig (c0000, c0001: the pilot), else the first.
+const Skeleton& RestSkeleton(const std::vector<FoundSkeleton>& skels, const std::vector<int>& ac) {
+    for (int i : ac)
+        if (!BaseCharacterRig(skels[i].skeleton.name.c_str())) return skels[i].skeleton;
+    return skels[ac[0]].skeleton;
+}
+
+std::unordered_map<uint64_t, std::string> g_classes;  // the finder's thread
+
+const std::string& ClassOf(uint64_t vt) {
+    auto it = g_classes.find(vt);
+    if (it != g_classes.end()) return it->second;
+    return g_classes[vt] = RttiName(bridge::Mem(), vt);
+}
+
+// Havok's resources (RTTI "hk..."): the walk goes into them, not out of them, except the animated
+// skeleton (an instance). The game's own classes have no RTTI [live, run12].
+bool HavokLeaf(uint64_t vt, uint64_t skeletonVt) {
+    if (vt == skeletonVt) return true;
+    const std::string& c = ClassOf(vt);
+    return c.compare(0, 2, "hk") == 0 && c != "hkaAnimatedSkeleton";
+}
+
+// ---- The probe's once-per-player logs ------------------------------------------------------------------
+
+void LogWalk(const WalkResult& w) {
+    int lines = 0, vt = 0;
+    for (size_t i = 0; i < w.nodes.size(); ++i) {
+        const WalkNode& n = w.nodes[i];
+        if (!n.vtable) continue;
+        ++vt;
+        const std::string& cls = ClassOf(n.vtable);
+        if (n.depth > 2 && cls.empty()) continue;
+        if (++lines > 800) continue;
+        const std::string name = DebugName(bridge::Mem(), n.addr);
+        PLog("walk: d%u %s -> 0x%llX vt +0x%X %s%s%s", static_cast<unsigned>(n.depth), PathText(PathTo(w, static_cast<int>(i))).c_str(),
+             static_cast<unsigned long long>(n.addr), Rva(n.vtable), cls.empty() ? "(no RTTI)" : cls.c_str(),
+             name.empty() ? "" : " name=", name.c_str());
+    }
+    PLog("walk: %zu objects (%d with a vtable, %d logged)%s", w.nodes.size(), vt, lines > 800 ? 800 : lines,
+         w.full ? "; STOPPED at the object limit" : "");
+}
+
+void LogBones(const Skeleton& s) {
+    PLog("bones: %d in skeleton '%s' (arrays at +0x%X; reference pose %s)", s.Count(), s.name.c_str(), s.arraysAt,
+         s.reference.empty() ? "unreadable" : "read");
+    std::string line;
+    for (int i = 0; i < s.Count(); ++i) {
+        char part[96];
+        std::snprintf(part, sizeof(part), "%s%d %s<%d", line.empty() ? "" : " | ", i, s.bones[i].c_str(), s.parents[i]);
+        line += part;
+        if ((i + 1) % 8 == 0 || i + 1 == s.Count()) {
+            PLog("bones: %s", line.c_str());
+            line.clear();
+        }
+    }
+}
+
+// VRIK-BODIES.md 6, step 6: objects whose debug name says they are a model (the game's classes have no
+// RTTI): their +0x650 (m_mdlDmypolyPose) and +0x640 (m_drawPose) targets' rigid matrices.
+void LogDummyPoints(const WalkResult& w) {
+    int items = 0, looked = 0;
+    std::vector<uint8_t> buf;
+    for (size_t i = 0; i < w.nodes.size() && items < 12 && looked < 4000; ++i) {
+        const WalkNode& n = w.nodes[i];
+        if (!n.vtable || n.stopped) continue;
+        ++looked;
+        const std::string name = DebugName(bridge::Mem(), n.addr);
+        if (name.find("Model") == std::string::npos) continue;
+        ++items;
+        PLog("dummy: '%s' at %s (0x%llX)", name.c_str(), PathText(PathTo(w, static_cast<int>(i))).c_str(),
+             static_cast<unsigned long long>(n.addr));
+        for (uint32_t field : {0x650u, 0x640u}) {
+            uint64_t p = 0;
+            if (!bridge::Mem().Read(static_cast<uintptr_t>(n.addr + field), &p) || !PlausiblePointer(p)) continue;
+            const size_t got = ReadNode(bridge::Mem(), p, 0x400, &buf);
+            int rigid = 0;
+            for (const auto& h : nsprobe::ScanBlob(buf.data(), got, 32)) {
+                if (h.kind != nsprobe::MatKind::Rigid || ++rigid > 8) continue;
+                const nsprobe::Vec3 t = nsprobe::Row3(h.rigid.rows, 3);
+                PLog("dummy:   +0x%X -> 0x%llX +0x%X: rigid at (%.3f, %.3f, %.3f)", field, static_cast<unsigned long long>(p),
+                     h.offset, t.x, t.y, t.z);
+            }
+        }
+    }
+    if (!items) PLog("dummy: no object named '...Model...' among the first %d walked objects with a vtable", looked);
+}
+
+// ---- Finding ----------------------------------------------------------------------------------------------
+
+// No looking in the first seconds after a new player object: the load's camera moves (run22 chose a
+// point 18 m below the camera during the load into the AC test).
+constexpr int kSettleMs = 8000;
+
+struct Finder {
+    uint64_t player = 0;
+    uint64_t playerSince = 0;
+    bool detailed = false;          // the probe's detail logged for this player
+    std::string lastWhy;
+    WalkResult skelWalk;            // 1: the skeletons (its own budget, the known paths first)
+    WalkResult walk;                // 2: the player's objects (the placement search, the poses)
+    std::vector<FoundSkeleton> skels;  // from skelWalk
+    std::vector<int> acSkels;       // indexes of the AC skeletons (Neck + Pelvis)
+    std::vector<NodePath> placePaths;  // the watched objects: their paths from the player
+    std::vector<uint64_t> placeAddrs;  // ... and addresses
+    PlaceSearch search;
+    uint64_t searchStart = 0, lastProgress = 0;
+    bool placed = false;
+    bool saidGarage = false;
+    TurnSearch turn;                // the AC's facing next to its position (BodyTurn.h)
+    bool turnFound = false;
+    uint64_t lastTurnLog = 0;
+    int poseTries = 0;
+    uint64_t lastPoseTry = 0;
+};
+
+void Publish(const Layout& L) {
+    AcquireSRWLockExclusive(&g_lock);
+    g_layout = L;
+    ReleaseSRWLockExclusive(&g_lock);
+    g_failStreak.store(0, std::memory_order_relaxed);
+    g_rediscover.store(false, std::memory_order_relaxed);
+}
+
+Layout Current() {
+    AcquireSRWLockShared(&g_lock);
+    Layout L = g_layout;
+    ReleaseSRWLockShared(&g_lock);
+    return L;
+}
+
+// One line in both logs, only when it differs from the last one.
+void Fail(Finder& f, const std::string& why) {
+    if (why != f.lastWhy) {
+        Log("body: %s", why.c_str());
+        PLog("find: %s", why.c_str());
+        f.lastWhy = why;
+    }
+}
+
+// The walks' budgets. run24: one 20000-object walk spent itself before the AC's rig (six steps in, under
+// +0x10/+0x28), so the skeletons get their own walk, known paths first, ending once an AC skeleton is in.
+WalkLimits SkeletonWalkLimits() {
+    WalkLimits l;
+    l.maxNodes = 80000;
+    l.maxDepth = 7;
+    return l;
+}
+WalkLimits HavokWalkLimits() {
+    WalkLimits l;
+    l.maxNodes = 20000;
+    l.maxDepth = 4;
+    l.plainDepth = 3;
+    l.rootScan = 0x800;
+    return l;
+}
+
+void AddWatched(Finder& f, const NodePath& path, uint64_t addr, uint8_t depth, bool preferred, std::vector<uint8_t>* buf) {
+    const size_t got = ReadNode(bridge::Mem(), addr, kPlaceScan, buf);
+    if (!got) return;
+    f.search.AddObject(static_cast<int>(f.placePaths.size()), depth, buf->data(), got, preferred);
+    f.placePaths.push_back(path);
+    f.placeAddrs.push_back(addr);
+}
+
+// Havok's characters, found from the physics world (hknpWorld, by RTTI, wherever the player's walk met
+// it): a walk of its own into Havok's objects, and one step past the signal slots naming a character.
+// Paths are the world's path from the player, then the character's from the world.
+size_t WatchHavokCharacters(Finder& f, std::vector<uint8_t>* buf) {
+    Memory& m = bridge::Mem();
+    const auto& t = bridge::Table();
+    std::vector<uint64_t> worlds;
+    size_t added = 0, walked = 0;
+    bool full = false;
+    for (size_t i = 0; i < f.walk.nodes.size() && worlds.size() < 2; ++i) {
+        const WalkNode& n = f.walk.nodes[i];
+        if (!n.vtable || n.stopped || ClassOf(n.vtable) != "hknpWorld") continue;
+        if (std::find(worlds.begin(), worlds.end(), n.addr) != worlds.end()) continue;
+        worlds.push_back(n.addr);
+        const NodePath worldPath = PathTo(f.walk, static_cast<int>(i));
+        WalkResult hw = Walk(m, n.addr, HavokWalkLimits(),
+                             {t.Get(bridge::Addr::PlayerInsVtable), t.Get(bridge::Addr::WorldChrManVtable)}, nullptr);
+        walked += hw.nodes.size();
+        full |= hw.full;
+        for (int c : AddHavokCharacters(m, &hw, [](uint64_t vt) { return ClassOf(vt); })) {
+            NodePath p;
+            if (!ConcatPath(worldPath, PathTo(hw, c), &p)) continue;
+            const WalkNode& cn = hw.nodes[c];
+            PLog("proxy: %s at %s (0x%llX)", ClassOf(cn.vtable).c_str(), PathText(p).c_str(), static_cast<unsigned long long>(cn.addr));
+            AddWatched(f, p, cn.addr, static_cast<uint8_t>(p.steps), true, buf);
+            ++added;
+        }
+    }
+    PLog("proxy: %zu Havok character(s) from %zu physics world(s) (%zu objects walked inside%s)", added, worlds.size(), walked,
+         full ? ", STOPPED at that walk's limit" : "");
+    if (worlds.empty()) PLog("proxy: no hknpWorld met in the player's walk: no Havok characters this time");
+    return added;
+}
+
+// The facing search, around the position in its object (0x100 either side).
+void StartTurn(Finder& f, const Layout& L) {
+    const uint32_t lo = L.posOff > 0x100 ? L.posOff - 0x100 : 0;
+    f.turn.Start(lo, L.posOff + 0x100);
+    f.turnFound = false;
+    f.lastTurnLog = GetTickCount64();
+    PLog("turn: watching %zu ways of storing the AC's facing around +0x%X: boost in a few directions", f.turn.Candidates(),
+         L.posOff);
+}
+
+// One look for the facing search; publishes the facing when found.
+void SampleTurn(Finder& f) {
+    Memory& m = bridge::Mem();
+    Layout L = Current();
+    if (!L.ok || L.hasTurn) return;
+    uint64_t owner = 0;
+    if (!FollowPath(m, L.player, L.placeOwner, &owner)) return;
+    const size_t size = L.posOff + 0x100 + 48;
+    std::vector<uint8_t> bytes(size);
+    if (!m.ReadBytes(static_cast<uintptr_t>(owner), bytes.data(), size)) return;
+    float p[3];
+    std::memcpy(p, bytes.data() + L.posOff, 12);
+    f.turn.Sample(bytes.data(), size, V3{p[0], p[1], p[2]});
+    TurnChoice t;
+    const uint64_t now = GetTickCount64();
+    if (!f.turn.Best(&t)) {
+        if (g_probe && now - f.lastTurnLog >= 10000) {
+            f.lastTurnLog = now;
+            PLog("turn: %d heading looks, still looking", f.turn.Looks());
+            for (const TurnChoice& c : f.turn.Top(5))
+                PLog("turn:   %s at +0x%X (axis %u%s%s%s): %.1f deg off the heading on average, turned %.0f deg, %d looks%s",
+                     TurnText(c.src.kind), c.src.off, static_cast<unsigned>(c.src.axis), c.src.negate ? ", negated" : "",
+                     c.src.swap ? ", cos/sin" : "", c.src.negX ? ", x negated" : "", c.meanErrDeg, c.turnedDeg, c.samples,
+                     c.qualified ? ", QUALIFIES" : "");
+        }
+        return;
+    }
+    L.hasTurn = true;
+    L.turn = t.src;
+    Publish(L);
+    f.turnFound = true;
+    Log("body: the AC's facing found: %s at +0x%X (axis %u%s%s%s), %.1f deg off its heading on average over %d looks, turned "
+        "%.0f deg; %d way(s) qualified: the view turns with the AC (facing auto)",
+        TurnText(t.src.kind), t.src.off, static_cast<unsigned>(t.src.axis), t.src.negate ? ", negated" : "",
+        t.src.swap ? ", cos/sin" : "", t.src.negX ? ", x negated" : "", t.meanErrDeg, t.samples, t.turnedDeg, t.qualified);
+    PLog("find: CHOSEN facing %s at +0x%X", TurnText(t.src.kind), t.src.off);
+}
+
+// The walks, the skeletons, then the placement search's objects. `detail`: the probe's walk, bones and
+// arms (once per player object). Which step ran out is logged once per player object.
+void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
+    Memory& m = bridge::Mem();
+    const auto& t = bridge::Table();
+    const uint64_t playerVt = t.Get(bridge::Addr::PlayerInsVtable);
+    const uint64_t wcmVt = t.Get(bridge::Addr::WorldChrManVtable);
+    const uint64_t skelVt = t.Get(bridge::Addr::HkaSkeletonVtable);
+    const uint64_t t0 = GetTickCount64();
+    f.searchStart = f.lastProgress = t0;
+    f.placed = false;
+    f.poseTries = 0;
+    f.search.Reset();
+    f.placePaths.clear();
+    f.placeAddrs.clear();
+    PLog("find: player 0x%llX (WorldChrMan 0x%llX +0x%X%s)", static_cast<unsigned long long>(pf.player),
+         static_cast<unsigned long long>(pf.wcm), pf.offset, pf.byScan ? ", FOUND BY SCAN, not at +0xA5A0" : "");
+    const auto leaf = [skelVt](uint64_t vt) { return HavokLeaf(vt, skelVt); };
+
+    // 1. The skeletons.
+    const auto enough = [&m, skelVt](uint64_t addr, uint64_t vt) {
+        if (vt != skelVt) return false;
+        Skeleton k;
+        std::string why;
+        return ParseSkeleton(m, addr, &k, &why) && k.IsAcBody();
+    };
+    f.skelWalk = Walk(m, pf.player, SkeletonWalkLimits(), {playerVt, wcmVt}, leaf, KnownFirst(), enough);
+    PLog("find: step 1, skeletons: %zu objects walked (known paths +0x10 +0x28 +0x320 first)%s", f.skelWalk.nodes.size(),
+         f.skelWalk.satisfied ? ", ended at the first AC skeleton"
+                              : f.skelWalk.full ? ", RAN OUT at its object limit without an AC skeleton" : ", all walked");
+    int failed = 0;
+    std::string why;
+    f.skels = FindSkeletons(m, f.skelWalk, skelVt, &failed, &why);
+    f.acSkels.clear();
+    for (size_t i = 0; i < f.skels.size(); ++i) {
+        const Skeleton& k = f.skels[i].skeleton;
+        const bool ac = k.IsAcBody();
+        if (ac) f.acSkels.push_back(static_cast<int>(i));
+        if (!detail) continue;
+        const int head = AnchorBone(k, "");
+        const std::vector<Xf> rest = RestModel(k);
+        PLog("skeleton: at %s (0x%llX): '%s', %d bones%s; rest '%s' at (%.2f, %.2f, %.2f)",
+             PathText(PathTo(f.skelWalk, f.skels[i].node)).c_str(), static_cast<unsigned long long>(k.address),
+             k.name.c_str(), k.Count(), ac ? ", an AC skeleton (Neck + Pelvis)" : "", head >= 0 ? k.bones[head].c_str() : "-",
+             head >= 0 && head < static_cast<int>(rest.size()) ? rest[head].t.x : 0.0f,
+             head >= 0 && head < static_cast<int>(rest.size()) ? rest[head].t.y : 0.0f,
+             head >= 0 && head < static_cast<int>(rest.size()) ? rest[head].t.z : 0.0f);
+    }
+    if (f.acSkels.empty()) {
+        char line[256];
+        std::snprintf(line, sizeof(line),
+                      "no AC skeleton (Neck + Pelvis) among %zu walked objects%s: %zu parsed, %d not%s%s%s",
+                      f.skelWalk.nodes.size(), f.skelWalk.full ? " (the skeleton walk RAN OUT)" : "", f.skels.size(), failed,
+                      failed ? " (" : "", failed ? why.c_str() : "", failed ? ")" : "");
+        Fail(f, line);
+        return;
+    }
+    if (detail) LogBones(f.skels[f.acSkels[0]].skeleton);
+
+    // 1b. The known place: PlayerIns +0x5F0 [live, run27]. Valid: the AC is placed now, no boost needed.
+    f.turnFound = false;
+    float pos[3];
+    const bridge::Player player(&m, pf.player, playerVt);
+    if (player.Position(pos)) {
+        Layout L;
+        L.ok = true;
+        L.known = true;
+        L.player = pf.player;
+        L.playerVt = playerVt;
+        L.skeleton = RestSkeleton(f.skels, f.acSkels);
+        L.restModel = RestModel(L.skeleton);
+        L.posOff = bridge::layout::kPlayerPosition;  // placeOwner: the player itself
+        Publish(L);
+        f.placed = true;
+        f.lastWhy.clear();
+        StartTurn(f, L);
+        Log("body: the AC's position from PlayerIns +0x%X (a known place): (%.2f, %.2f, %.2f); eyes from skeleton '%s' (%d "
+            "bones); its facing is found once it boosts a little",
+            bridge::layout::kPlayerPosition, pos[0], pos[1], pos[2], L.skeleton.name.c_str(), L.skeleton.Count());
+        PLog("find: step 1b, the known place PlayerIns +0x%X: (%.2f, %.2f, %.2f): the placement search is skipped",
+             bridge::layout::kPlayerPosition, pos[0], pos[1], pos[2]);
+    } else {
+        PLog("find: step 1b, the known place PlayerIns +0x%X is not a plausible position: searching by movement",
+             bridge::layout::kPlayerPosition);
+    }
+
+    // 2. The player's objects, for the placement search and the poses (a budget of their own).
+    f.walk = Walk(m, pf.player, WalkLimits{}, {playerVt, wcmVt}, leaf, KnownFirst());
+    if (detail) LogWalk(f.walk);
+    PLog("find: step 2, the player's objects: %zu walked%s", f.walk.nodes.size(), f.walk.full ? " (at its object limit)" : "");
+
+    if (f.placed) return;  // the known place holds: no placement search
+
+    // 3. Havok's characters through the physics world (preferred), then the player's objects.
+    std::vector<uint8_t> buf;
+    const size_t chars = WatchHavokCharacters(f, &buf);
+    for (int node : PlaceObjects(f.walk))
+        AddWatched(f, PathTo(f.walk, node), f.walk.nodes[node].addr, f.walk.nodes[node].depth, false, &buf);
+    f.searchStart = f.lastProgress = GetTickCount64();
+    PLog("find: step 3, watching %zu objects (%zu Havok characters; %zu positions) for the AC's placement, from %d s after "
+         "the player appeared: boost 20 m or more for 3 s (steps 1-3 in %llu ms)",
+         f.search.Objects(), chars, f.search.Slots(), kSettleMs / 1000, static_cast<unsigned long long>(GetTickCount64() - t0));
+    Log("body: %zu AC skeleton(s) found; the AC's position is found once it moves (boost about 20 m)", f.acSkels.size());
+}
+
+void LogPlaceTop(const Finder& f, const char* what) {
+    for (const PlaceChoice& c : f.search.Top(8)) {
+        PLog("place: %s %s%s +0x%X: got %.1f m from where it started; in the camera's frame at (%.1f, %.1f, %.1f) "
+             "(right, up, forward), wandering %.2f m; %.1f m from the camera on average; %d looks%s",
+             what, f.search.ObjectAt(c.obj).preferred ? "(Havok character) " : "", PathText(f.placePaths[c.obj]).c_str(),
+             c.off, c.extent, c.camLocal.x, c.camLocal.y, c.camLocal.z, c.spread, c.meanDist, c.samples,
+             c.qualified ? ", QUALIFIES" : "");
+    }
+}
+
+// One look for the placement search; publishes the layout when it has a choice. The camera is read
+// just before and just after the objects; its pose is their midpoint (a look where it jumped is dropped).
+void SamplePlacement(Finder& f, const PlayerFind& pf) {
+    camwrite::CamPose before, after;
+    float fov = 0;
+    if (!GameCamera(&before, &fov)) return;
+    // The garage's camera: never look for the AC there (run17, 22d8e1f: its camera moves, the AC not).
+    if (GarageFov(fov)) {
+        if (!f.saidGarage) PLog("place: the game camera has the garage's FOV (%.5f): not looking for the AC here", fov);
+        f.saidGarage = true;
+        return;
+    }
+    f.saidGarage = false;
+    Memory& m = bridge::Mem();
+    std::vector<std::vector<uint8_t>> bytes(f.placeAddrs.size());
+    std::vector<const uint8_t*> ptrs(f.placeAddrs.size(), nullptr);
+    for (size_t i = 0; i < f.placeAddrs.size(); ++i) {
+        const auto& o = f.search.ObjectAt(static_cast<int>(i));
+        if (o.dead) continue;
+        bytes[i].resize(o.size);
+        if (m.ReadBytes(static_cast<uintptr_t>(f.placeAddrs[i]), bytes[i].data(), o.size)) ptrs[i] = bytes[i].data();
+    }
+    if (!GameCamera(&after) || camwrite::Len(after.pos - before.pos) > 3.0f) return;
+    camwrite::CamPose cam = after;
+    cam.pos = (before.pos + after.pos) * 0.5f;
+    f.search.Sample(cam, ptrs);
+    const uint64_t now = GetTickCount64();
+    PlaceChoice c;
+    if (!f.search.Best(&c)) {
+        if (now - f.lastProgress >= 10000) {
+            f.lastProgress = now;
+            PLog("place: %d looks (%d camera cuts), still looking (no position has got 15 m from its start while staying "
+                 "where a chase camera has the AC)",
+                 f.search.Samples(), f.search.Cuts());
+            LogPlaceTop(f, "candidate");
+        }
+        return;
+    }
+    Layout L;
+    L.ok = true;
+    L.player = pf.player;
+    L.playerVt = bridge::Table().Get(bridge::Addr::PlayerInsVtable);
+    L.skeleton = RestSkeleton(f.skels, f.acSkels);
+    L.restModel = RestModel(L.skeleton);
+    L.placeOwner = f.placePaths[c.obj];
+    L.posOff = c.off;
+    L.rot = c.rot;
+    L.rotOff = c.rotOff;
+    Publish(L);
+    f.placed = true;
+    f.lastWhy.clear();
+    if (L.rot == RotKind::None) StartTurn(f, L);
+    else f.turnFound = true;
+    LogPlaceTop(f, "candidate");
+    const int head = AnchorBone(L.skeleton, "");
+    Log("body: the AC found: its position at %s%s +0x%X (got %.0f m from where it started while staying at (%.1f, %.1f, "
+        "%.1f) in the camera's frame, wandering %.2f m, over %d looks; %d of %zu positions qualified); its turn: %s; eyes "
+        "from skeleton '%s' (%d bones), rest '%s' %.2f m up",
+        f.search.ObjectAt(c.obj).preferred ? "(a Havok character) " : "", PathText(L.placeOwner).c_str(), L.posOff, c.extent,
+        c.camLocal.x, c.camLocal.y, c.camLocal.z, c.spread, c.samples, c.qualified, f.search.Slots(), RotText(L.rot),
+        L.skeleton.name.c_str(), L.skeleton.Count(), head >= 0 ? L.skeleton.bones[head].c_str() : "-",
+        head >= 0 ? L.restModel[head].t.y : 0.0f);
+    PLog("find: CHOSEN placement %s +0x%X, turn %s at +0x%X", PathText(L.placeOwner).c_str(), L.posOff, RotText(L.rot), L.rotOff);
+}
+
+// The moving pose: tried every 5 s, six times, once the placement is known; in both walks.
+void TryPose(Finder& f, bool detail) {
+    Memory& m = bridge::Mem();
+    Layout L = Current();
+    if (!L.ok || L.hasPose) return;
+    Placement place;
+    if (ReadPlace(m, L, &place) != ReadFail::None) return;
+    std::vector<const Skeleton*> skels;
+    for (int i : f.acSkels)
+        if (!BaseCharacterRig(f.skels[i].skeleton.name.c_str())) skels.push_back(&f.skels[i].skeleton);
+    if (skels.empty()) return;
+    const WalkLimits limits;
+    const uint64_t skelVt = bridge::Table().Get(bridge::Addr::HkaSkeletonVtable);
+    const WalkResult* walks[2] = {&f.skelWalk, &f.walk};
+    std::vector<PoseCandidate> poses;
+    for (int w = 0; w < 2; ++w) {
+        for (PoseCandidate c : FindPoses(m, *walks[w], limits, skels, skelVt, place.pos)) {
+            c.walkId = w;
+            poses.push_back(c);
+        }
+    }
+    std::vector<std::vector<Xf>> first(poses.size());
+    for (size_t i = 0; i < poses.size(); ++i)
+        ReadBones(m, poses[i].data, skels[poses[i].skel]->Count(), poses[i].rep, &first[i]);
+    Sleep(300);
+    for (size_t i = 0; i < poses.size(); ++i) {
+        std::vector<Xf> again;
+        poses[i].moved = ReadBones(m, poses[i].data, skels[poses[i].skel]->Count(), poses[i].rep, &again) &&
+                         PoseMoved(first[i], again);
+    }
+    std::stable_sort(poses.begin(), poses.end(), [](const PoseCandidate& a, const PoseCandidate& b) { return BetterPose(a, b); });
+    PLog("pose: try %d: %zu candidate buffer(s), the AC at (%.2f, %.2f, %.2f)", f.poseTries, poses.size(), place.pos.x,
+         place.pos.y, place.pos.z);
+    for (const auto& c : poses) {
+        if (!detail) break;
+        PLog("pose: at %s +0x%X -> 0x%llX: skeleton %d bones, %s, %s (%d/%d at rest length, %d/%d at rest offset), %s, pelvis "
+             "(%.2f, %.2f, %.2f)%s",
+             PathText(PathTo(*walks[c.walkId], c.node)).c_str(), c.off, static_cast<unsigned long long>(c.data),
+             skels[c.skel]->Count(), RepText(c.rep), SpaceText(c.fit.space), c.fit.hierOk, c.fit.checked, c.fit.localOk,
+             c.fit.checked, FrameText(c.frame), c.pelvis.x, c.pelvis.y, c.pelvis.z, c.moved ? ", MOVING" : ", still");
+    }
+    if (poses.empty() || !poses[0].Usable()) return;
+    const PoseCandidate& best = poses[0];
+    SetPose(&L, *walks[best.walkId], *skels[best.skel], best);
+    Publish(L);
+    Log("body: the AC's moving pose found: %s +0x%X (%s, %s, %s), skeleton '%s' %d bones: the eyes follow its animation",
+        PathText(L.poseOwner).c_str(), L.arrayOff, RepText(L.rep), SpaceText(L.space), FrameText(L.frame),
+        L.skeleton.name.c_str(), L.skeleton.Count());
+    PLog("find: CHOSEN pose %s +0x%X", PathText(L.poseOwner).c_str(), L.arrayOff);
+}
+
+// Each second in the probe: the bones in the world next to the camera, the AC's position and yaw.
+void LogSecond() {
+    static const char* kBones[] = {"Pelvis", "Spine1", "Neck", "Head", "L_ArmJoint", "R_ArmJoint", "L_Hand", "R_Hand"};
+    const Layout L = Current();
+    if (!L.ok) return;
+    camwrite::CamPose cam;
+    const bool haveCam = GameCamera(&cam);
+    std::string line;
+    AnchorRead a;
+    for (const char* name : kBones) {
+        const int i = L.skeleton.Find(name);
+        if (i < 0) continue;
+        const ReadFail r = ReadAnchor(bridge::Mem(), L, i, &a);
+        char part[96];
+        if (r == ReadFail::None)
+            std::snprintf(part, sizeof(part), " %s=(%.2f,%.2f,%.2f)", name, a.bone.x, a.bone.y, a.bone.z);
+        else
+            std::snprintf(part, sizeof(part), " %s=FAILED(%s)", name, ReadFailText(r));
+        line += part;
+    }
+    PLog("bones (%s):%s | AC at (%.2f,%.2f,%.2f) | camera (%.2f,%.2f,%.2f)%s, %.2f m from the AC", L.hasPose ? "moving pose" : "rest pose",
+         line.c_str(), a.acPos.x, a.acPos.y, a.acPos.z, cam.pos.x, cam.pos.y, cam.pos.z, haveCam ? "" : " (no live camera)",
+         haveCam ? camwrite::Len(cam.pos - a.acPos) : -1.0f);
+    if (a.hasRot && haveCam)
+        PLog("yaw: the AC %.1f deg, the camera %.1f deg, difference %.1f deg", YawDeg(a.bodyFwd), YawDeg(cam.fwd),
+             YawDiffDeg(YawDeg(a.bodyFwd), YawDeg(cam.fwd)));
+}
+
+// The menu flag hunt (AC-EYES.md 3b): CSMenuMan's first 0x800 bytes each second; a 4-byte word that was
+// steady for 3 looks and then changed is logged (counters and timers change every look and are not).
+void LogMenuFlips() {
+    static std::vector<uint32_t> last;
+    static std::vector<int> steady;
+    if (!bridge::Has(bridge::Feature::MenuRead)) return;
+    uint64_t obj = 0;
+    if (!bridge::Mem().Read(bridge::Address(bridge::Addr::CSMenuMan), &obj) || !PlausiblePointer(obj)) return;
+    std::vector<uint32_t> now(0x800 / 4);
+    if (!bridge::Mem().ReadBytes(static_cast<uintptr_t>(obj), now.data(), 0x800)) return;
+    if (last.size() != now.size()) {
+        last = now;
+        steady.assign(now.size(), 0);
+        PLog("menu: watching CSMenuMan 0x%llX's first 0x800 bytes for flags that flip", static_cast<unsigned long long>(obj));
+        return;
+    }
+    std::string line;
+    int n = 0;
+    for (size_t i = 0; i < now.size(); ++i) {
+        if (now[i] == last[i]) {
+            ++steady[i];
+            continue;
+        }
+        if (steady[i] >= 3 && n < 16) {
+            char part[48];
+            std::snprintf(part, sizeof(part), " +0x%zX %X->%X", i * 4, last[i], now[i]);
+            line += part;
+            ++n;
+        }
+        steady[i] = 0;
+    }
+    last = now;
+    if (n) PLog("menu: flips:%s", line.c_str());
+}
+
+DWORD WINAPI FinderThread(void*) {
+    Finder f;
+    bool saidOff = false;
+    uint64_t lastSecond = 0;
+    for (;;) {
+        if (!bridge::Started()) {
+            Sleep(250);
+            continue;
+        }
+        if (!bridge::Has(bridge::Feature::BodyRead)) {
+            if (!saidOff) {
+                Log("body: the bridge's body read is OFF (rubiconvr_bridge_status.txt says why): no AC eyes, no body probe");
+                PLog("find: the bridge's body read is OFF: nothing to do");
+                saidOff = true;
+            }
+            Sleep(5000);
+            continue;
+        }
+        const uint64_t now = GetTickCount64();
+        if (g_probe && now - lastSecond >= 1000) {
+            lastSecond = now;
+            LogSecond();
+            LogMenuFlips();
+        }
+        const PlayerFind pf = FindPlayer(bridge::Mem(), bridge::Table());
+        if (!pf.ok()) {
+            if (f.player) {
+                Publish(Layout{});
+                f.player = 0;
+            }
+            Fail(f, std::string("no player: ") + pf.why);
+            Sleep(1000);
+            continue;
+        }
+        const bool newPlayer = pf.player != f.player;
+        const bool again = g_rediscover.exchange(false, std::memory_order_relaxed);
+        const bool stale = !f.placed && now - f.searchStart >= 120000;  // two minutes without a choice: walk again
+        if (newPlayer || again || stale) {
+            Publish(Layout{});
+            if (newPlayer) {
+                PLog("find: ---- a new player object (a new sortie, the garage, a load) ----");
+                f.detailed = false;
+                f.playerSince = now;
+            }
+            if (again) PLog("find: the frame reads kept failing: finding again");
+            if (stale) {
+                LogPlaceTop(f, "unqualified");
+                PLog("find: no placement in two minutes: walking again");
+            }
+            f.player = pf.player;
+            StartSearch(f, pf, g_probe && !f.detailed);
+            f.detailed = true;
+        } else {
+            if (!f.acSkels.empty() && !f.placed && now - f.playerSince >= static_cast<uint64_t>(kSettleMs)) SamplePlacement(f, pf);
+            if (f.placed && !f.turnFound) SampleTurn(f);
+            if (f.placed && f.poseTries < 6 && now - f.lastPoseTry >= 5000) {
+                f.lastPoseTry = now;
+                TryPose(f, g_probe && f.poseTries == 0);
+                ++f.poseTries;
+                if (f.poseTries == 1 && g_probe) LogDummyPoints(f.walk);
+            }
+        }
+        Sleep(250);
+    }
+}
+
+// ---- The anchor thread -----------------------------------------------------------------------------------
+
+DWORD WINAPI AnchorThread(void*) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    for (;;) {
+        WaitForSingleObject(g_kick, 50);
+        char bone[32];
+        AcquireSRWLockShared(&g_boneLock);
+        std::memcpy(bone, g_bone, sizeof(bone));
+        ReleaseSRWLockShared(&g_boneLock);
+        Snap s;
+        s.tick = GetTickCount64();
+        AcquireSRWLockShared(&g_lock);
+        if (!g_layout.ok) {
+            s.why = ReadFailText(ReadFail::NoLayout);
+        } else {
+            const int i = bone[0] ? g_layout.skeleton.Find(bone) : AnchorBone(g_layout.skeleton, "");
+            if (i < 0) {
+                s.why = "the AC's skeleton has no bone of that name";
+            } else {
+                AnchorRead a;
+                const ReadFail r = ReadAnchor(bridge::Mem(), g_layout, i, &a);
+                if (r == ReadFail::None) {
+                    s.valid = 1;
+                    s.anchor.bone = a.bone;
+                    s.anchor.acPos = a.acPos;
+                    s.anchor.hasBodyFwd = a.hasRot;
+                    s.anchor.bodyFwd = a.bodyFwd;
+                    s.anchor.fromPose = a.fromPose;
+                    s.anchor.boneIndex = i;
+                    strncpy_s(s.anchor.boneName, g_layout.skeleton.bones[i].c_str(), _TRUNCATE);
+                } else {
+                    s.why = ReadFailText(r);
+                }
+            }
+        }
+        const bool hadLayout = g_layout.ok;
+        ReleaseSRWLockShared(&g_lock);
+        g_snap.Write(s);
+        // About a second of failed reads with a layout: the finder looks again.
+        if (s.valid || !hadLayout) {
+            g_failStreak.store(0, std::memory_order_relaxed);
+        } else if (g_failStreak.fetch_add(1, std::memory_order_relaxed) > 90) {
+            g_rediscover.store(true, std::memory_order_relaxed);
+            g_failStreak.store(0, std::memory_order_relaxed);
+        }
+    }
+}
+
+void StartThreads() {
+    std::call_once(g_once, [] {
+        g_kick = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (HANDLE t = CreateThread(nullptr, 0, FinderThread, nullptr, 0, nullptr)) CloseHandle(t);
+        if (g_kick) {
+            if (HANDLE t = CreateThread(nullptr, 0, AnchorThread, nullptr, 0, nullptr)) CloseHandle(t);
+        }
+        Log("body: the AC finder and anchor threads run (read-only; the probe's log %s)", g_probe ? "ON" : "off");
+    });
+}
+
+}  // namespace
+
+void Start() {
+    const std::wstring dir = ExeDir();
+    if (GetFileAttributesW((dir + kProbeFile).c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    g_probeLog = _wfopen((dir + kProbeLog).c_str(), L"w");
+    g_probe = g_probeLog != nullptr;
+    Log("body: %ls is there: the body probe %s (read-only, %ls)", kProbeFile, g_probe ? "ON" : "could not open its log",
+        kProbeLog);
+    PLog("Rubicon Eyes body probe (docs/VRIK-BODIES.md 6, V1; docs/AC-EYES.md). Read-only.");
+    StartThreads();
+}
+
+void Kick() {
+    StartThreads();
+    if (g_kick) SetEvent(g_kick);
+}
+
+bool Latest(Anchor* out, const char* bone, const char** why) {
+    static const char* kUnused = nullptr;
+    if (!why) why = &kUnused;
+    StartThreads();
+    // The bone asked for, handed to the anchor thread when it changes (the watcher is the only caller).
+    static char asked[32] = {};
+    const char* want = bone ? bone : "";
+    if (std::strncmp(asked, want, sizeof(asked) - 1) != 0) {
+        strncpy_s(asked, want, _TRUNCATE);
+        AcquireSRWLockExclusive(&g_boneLock);
+        std::memcpy(g_bone, asked, sizeof(g_bone));
+        ReleaseSRWLockExclusive(&g_boneLock);
+    }
+    Snap s;
+    if (!g_snap.Read(&s)) {
+        *why = ReadFailText(ReadFail::NoLayout);
+        return false;
+    }
+    if (!s.valid) {
+        *why = s.why;
+        return false;
+    }
+    if (GetTickCount64() - s.tick > 100) {
+        *why = "the anchor thread's newest read is over 100 ms old";
+        return false;
+    }
+    *out = s.anchor;
+    return true;
+}
+
+}  // namespace rv::acEyes

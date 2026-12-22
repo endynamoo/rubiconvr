@@ -228,6 +228,25 @@ rv_selftest(ns_slots_selftest SOURCES src/probe/D3D12Slots.c)
 rv_selftest(ns_viewconst_selftest)
 # --- end NS probe -----------------------------------------------------------------------------
 
+# --- Game bridge ------------------------------------------------------------------------------
+# Everything that touches armoredcore6.exe goes through src/bridge/ (docs/GAME-BRIDGE.md): guarded
+# reads and writes (never into the exe's code or read-only data), one registry of addresses with
+# signatures checked at start, typed object views, per-feature availability and a status file.
+target_sources(rubiconvr PRIVATE
+    src/bridge/Memory.cpp
+    src/bridge/Addresses.cpp
+    src/bridge/Bridge.cpp
+)
+# The image's sections, the write policy, the region cache, pointer chains (bridge/Memory.h).
+rv_selftest(bridge_memory_selftest)
+# The pattern parser, the scan and the RIP-relative resolve (bridge/Signature.h).
+rv_selftest(bridge_signature_selftest)
+# The version gate, OK/MOVED/MISSING, the real registry's shape, features and the status file.
+rv_selftest(bridge_addresses_selftest SOURCES src/bridge/Addresses.cpp)
+# The camera and player views over fake memory, every access checked by its vtable (bridge/Objects.h).
+rv_selftest(bridge_objects_selftest)
+# --- end Game bridge --------------------------------------------------------------------------
+
 # --- Camera write -----------------------------------------------------------------------------
 # M2 step P2, the first camera write (src/render/CamWrite.h, docs/NATIVE-STEREO-RESEARCH.md section 6):
 # armed only by rubiconvr_cam_test.txt or rubiconvr_cam_head.txt next to the game. Data writes into the
@@ -255,6 +274,21 @@ rv_selftest(stereo_config_selftest)
 target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp)
 rv_selftest(nstereo_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
+# --- AC eyes ---------------------------------------------------------------------------------
+# M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found
+# through the bridge (read-only), the head camera at the AC's head (`anchor ac` in the head file), and
+# the body probe (rubiconvr_body_probe.txt). Pure parts: the bone maths (body/BodyPose.h), the Havok
+# skeleton, RTTI and the walk over fake memory (body/Havok.h, BodyFind.h), the placement search
+# (body/BodyPlace.h), the eye anchor and the in-play gate (AcEyes.h).
+target_sources(rubiconvr PRIVATE src/body/AcEyes.cpp)
+rv_selftest(body_pose_selftest)
+rv_selftest(body_find_selftest)
+# Where the AC is, found by watching it move with the chase camera (body/BodyPlace.h).
+rv_selftest(body_place_selftest)
+# Which way the AC faces, found beside its position by watching it move (body/BodyTurn.h).
+rv_selftest(body_turn_selftest)
+rv_selftest(ac_eyes_selftest)
+# --- end AC eyes -----------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,

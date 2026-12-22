@@ -1,0 +1,144 @@
+#pragma once
+
+// M3, the AC's eyes (docs/AC-EYES.md): the head camera at the AC's head. The camera write
+// (render/CamWrite.cpp, `anchor ac` in rubiconvr_cam_head.txt) calls Kick() when it sees the game write
+// its camera; our anchor thread then reads the AC's anchor bone in the world (body/BodyFind.h: the AC's
+// placement, found by watching it move, and the moving pose or the rest pose) and publishes it; the
+// watcher only reads the newest published anchor (Latest(): no game memory on its path, run12's
+// flicker) and builds the camera the head moves from:
+//   eye      = the anchor bone + eye_up (world up) + eye_forward (along the facing, on the floor)
+//   facing   = the AC's own yaw when it is known (default `facing auto`; run27: the game's chase camera
+//              picks up our head's turn, so its yaw is not a steady base), else the game camera's yaw;
+//              `facing camera` / `facing body` force one
+//   then the head on top, as before: position + the head's room-scale movement in the facing's frame
+//   (times `scale`, default 1: real metres, so leaning matches what the body feels), orientation =
+//   the facing's yaw x the head's rotation.
+// Nothing is smoothed. Only in play: with no anchor (not found yet, the garage, a menu, a read that
+// failed) or the game camera away from the AC (InPlay), the camera write leaves the game's camera
+// alone (the owner, run12: the garage must not be the head's), with one log line each way.
+//
+// The body probe (rubiconvr_body_probe.txt next to the game; read-only) logs the finding and, each
+// second, the bones next to the camera into rubiconvr_body_probe.log (VRIK-BODIES.md 6, V1 steps 1-4b
+// and 6). The pure parts here: acEyes_selftest.
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+#include "camwrite/CamMath.h"
+
+namespace rv::acEyes {
+
+using camwrite::CamPose;
+using camwrite::V3;
+
+struct EyeOptions {
+    float forward = 0.8f;     // metres in front of the anchor bone, along the facing
+    float up = 0.6f;          // metres above it
+    bool bodyFacing = false;  // the AC body's yaw instead of the game camera's
+    bool autoFacing = true;   // the body's yaw when it is known, else the camera's (the default)
+};
+
+// The anchor, as Latest() read it.
+struct Anchor {
+    V3 bone;                 // the anchor bone's world position
+    bool hasBodyFwd = false;
+    V3 bodyFwd;              // the AC's forward (+Z of its placement), when its turn is known
+    V3 acPos;                // the AC's placement (where it stands)
+    bool fromPose = false;   // the bone from the moving pose (else from the rest pose)
+    int boneIndex = -1;
+    char boneName[32] = {};
+};
+
+// In play: the game camera within 100 m of the AC (a scene's camera far away is not). No facing test:
+// run27's gate flipped whenever the AC turned and the chase camera swung (the owner: "ping ponged").
+// The other guards: the garage's FOV, the anchor (a player object in a sortie), the hysteresis.
+inline constexpr float kInPlayRange = 100.0f;
+inline bool InPlay(const CamPose& game, const Anchor& a) { return camwrite::Len(a.acPos - game.pos) < kInPlayRange; }
+
+// The garage's camera: its vertical FOV is 0.48869 rad (28 deg) [live, NATIVE-STEREO-RESEARCH 6, run6];
+// missions use 0.7854 and the title 0.75049. While the game camera has the garage's FOV the AC is never
+// searched for and the head camera never takes over (run17/22d8e1f: a false anchor in the garage).
+inline constexpr float kGarageFovY = 0.48869f;
+inline bool GarageFov(float fovY) { return std::fabs(fovY - kGarageFovY) < 0.002f; }
+
+// The skeletons named c0000 and c0001 are the base character's rigs (the pilot), not the AC's: never
+// the eyes' rest pose (22d8e1f chose c0001).
+inline bool BaseCharacterRig(const char* name) {
+    return name && (std::strcmp(name, "c0000") == 0 || std::strcmp(name, "c0001") == 0);
+}
+
+// On only after `onMs` of passing, off only after `offMs` of failing (22d8e1f's gate flipped every
+// 0.3 s, 92 times a minute, in the garage).
+struct Hysteresis {
+    uint64_t onMs = 1000, offMs = 500;
+    bool on = false;
+    bool havePending = false;
+    uint64_t pendingSince = 0;
+
+    bool Update(bool pass, uint64_t nowMs) {
+        if (pass == on) {
+            havePending = false;
+            return on;
+        }
+        if (!havePending) {
+            havePending = true;
+            pendingSince = nowMs;
+        }
+        if (nowMs - pendingSince >= (pass ? onMs : offMs)) {
+            on = pass;
+            havePending = false;
+        }
+        return on;
+    }
+    void Reset() { *this = Hysteresis{onMs, offMs}; }
+};
+
+// `v` on the floor, unit length; false when it points (almost) straight up or down.
+inline bool Flat(V3 v, V3* out) {
+    V3 f{v.x, 0, v.z};
+    const float l = camwrite::Len(f);
+    if (l < 1e-3f) return false;
+    *out = f * (1.0f / l);
+    return true;
+}
+
+// The camera the head moves from, at the AC's eyes: upright, facing the chosen yaw. `usedBody` says
+// whether the body's yaw was used (asked for and known).
+inline CamPose EyeBase(const CamPose& game, const Anchor& a, const EyeOptions& o, bool* usedBody = nullptr) {
+    V3 f{0, 0, 1};
+    bool body = false;
+    if ((o.bodyFacing || o.autoFacing) && a.hasBodyFwd && Flat(a.bodyFwd, &f)) {
+        body = true;
+    } else if (!Flat(game.fwd, &f) && !Flat(game.up, &f)) {
+        // The game camera looking straight down has its up on the floor, pointing where it faced (the
+        // top of the image); neither on the floor: +Z.
+        f = {0, 0, 1};
+    }
+    if (usedBody) *usedBody = body;
+    CamPose p;
+    p.fwd = f;
+    p.up = {0, 1, 0};
+    p.right = camwrite::Cross(p.up, f);
+    p.pos = a.bone + p.up * o.up + f * o.forward;
+    return p;
+}
+
+// ---- The running module (AcEyes.cpp) ----------------------------------------------------------------
+
+inline constexpr const wchar_t* kProbeFile = L"rubiconvr_body_probe.txt";
+inline constexpr const wchar_t* kProbeLog = L"rubiconvr_body_probe.log";
+
+// From the loader's thread after bridge::Start: starts the finder now when the probe's file is there.
+void Start();
+
+// The game wrote its camera: read the anchor now (on our anchor thread). Never blocks. The first call
+// starts the finder and the anchor thread.
+void Kick();
+
+// The newest anchor (`bone`: a bone's name; null or "" for Head, else Neck; a change applies from the
+// next read). No game memory read, no lock: a copy. False until the AC is found, when the newest read
+// failed, or when it is older than 100 ms (`why`: one short phrase, a constant).
+bool Latest(Anchor* out, const char* bone, const char** why);
+
+}  // namespace rv::acEyes
