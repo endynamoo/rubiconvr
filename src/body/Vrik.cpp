@@ -42,6 +42,7 @@
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "blade/BladeDraw.h"
+#include "slash/SwordSlash.h"
 #include "carry/Carry.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
@@ -629,6 +630,7 @@ void SolveFrame(uint64_t frame) {
     const int blocks[blade::kArms][3] = {{g_rig.arm[0].upper, g_rig.arm[0].fore, g_rig.arm[0].wrist},
                                          {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
     blade::draw::AfterSolve(g_answer, blocks);
+    slash::AfterSolve(g_answer);  // where its cut is (docs/SWORD-SLASH.md)
 }
 
 Space SpaceNow(const Buffers& b) { return b.local && g_localTrusted ? g_cfg.space : Space::Model; }

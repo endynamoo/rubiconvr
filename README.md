@@ -127,6 +127,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   pushes further: a step on the ground, a big lunge in the air. It goes to the locked enemy, else to the one you look at,
   and stops just short of it. Walls stop it, and your view does not turn. `rubiconvr_sword_push.txt`; `sim` in it only
   writes down what it would do ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#?).
+- 🧪 **A slash along your real cut (untested in the headset):** each swing of the sword leaves a bright line with sparks at the angle
+  you cut, where you touched the enemy or where the blade passed. It is ours and made to look like the game's.
+  `rubiconvr_sword_slash.txt`; `turn` and `move` tune it while you play ([docs/SWORD-SLASH.md](docs/SWORD-SLASH.md)) (#?).
 - 🧪 **The green sword in your hand (untested in the headset):** the left trigger brings the pulse blade's sword out along your
   forearm and puts it away again, both for nothing. Your first real swing pays for the attack, you have two, and they land
   when the blade touches. Then it goes, and the weapon cools for the game's own five seconds. `rubiconvr_sword.txt`; `pay hit`
