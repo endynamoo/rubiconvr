@@ -205,6 +205,7 @@ struct Outside {
     double flipAt[4] = {};
     float input = 0;       // the most the player's own hand turned in a frame, deg
     float lateMean = 0, late = 0;  // the hand off, deg, when last frame's answer is drawn on this frame's body (`at pose`)
+    float told = 0;        // the report's own point on the hand against the test's, metres (the arm trace uses it)
     float front = 0;       // the AC's front off the player's view, deg, at most
     int tooFar = 0;        // hands no arm reaches (past 0.75 m from the player's shoulder: a controller put down)
 };
@@ -355,6 +356,8 @@ Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hand
             const V3 aim = rv::body::Apply(at, r.arm[s].palm) - eye;
             o.goal = std::max(o.goal, Deg(std::atan2(Len(Cross(real, aim)), Dot(real, aim))));
             ++n;
+            const Qs& bone = m[rig.arm[s].hand];
+            o.told = std::max(o.told, Len(bone.t + Rot(bone.q, r.arm[s].palmInHand) - SeenPoint(rig, s, c, m)));
             const float off = Len(real - drawn);
             o.worstM = std::max(o.worstM, off);
             o.off1 += off > 0.01f;
@@ -903,6 +906,7 @@ int main(int argc, char** argv) {
         CheckUnder(hand.worst, 0.2, "the HAND itself, off the player's own direction as seen from the eye, deg");
         CheckUnder(hand.worstM, 0.01, "... and off his place, metres");
         CheckUnder(hand.barrel, 0.1, "... and the barrel off the controller's ray, deg");
+        CheckUnder(hand.told, 0.001, "... and the report names the point that is there, for the arm trace, metres");
         CheckUnder(hand.front, 120, "... with the AC facing the player's way (turned by up to 74 + 29 deg), deg");
         {
             // Everywhere a person's hand can be, one place after the other, the body still: near, far, high, low, behind.

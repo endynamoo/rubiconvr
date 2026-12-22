@@ -738,11 +738,11 @@ void TraceArms(uint64_t frame) {
         t.raw = hands.raw[side];
         t.used = hands.grip[side].p;
         t.aim = hands.aim[side].q;
-        t.goal = a.goal.grip;
+        t.goal = a.palm;  // (the point on the player's hand, here and below: with `hand palm` not the bone)
         const ArmBones& bones = g_rig.arm[side];
         if (a.posed && g_posed.size() == static_cast<size_t>(g_rig.n)) {
             t.shoulder = g_posed[bones.upper].t;
-            t.hand = g_posed[bones.hand].t;
+            t.hand = g_posed[bones.hand].t + Rot(g_posed[bones.hand].q, a.palmInHand);
         }
         t.muzzle = a.muzzle;
         t.barrel = a.barrel;
@@ -763,8 +763,9 @@ void TraceLook(Hook hook) {
     for (int side = 0; side < 2; ++side) {
         const int bone = g_rig.arm[side].hand;
         if (static_cast<size_t>(bone + 1) * kQs > now.size()) return;
-        hand[side] = body::LoadQs(now.data() + bone * kQs).t;
-        ours[side] = g_answer.bones > bone && (g_answer.moved[bone] & kMovedModel) && Len(hand[side] - g_answer.solved[bone].t) < 0.001f;
+        const Qs found = body::LoadQs(now.data() + bone * kQs);
+        hand[side] = found.t + Rot(found.q, g_stats.body.arm[side].palmInHand);
+        ours[side] = g_answer.bones > bone && (g_answer.moved[bone] & kMovedModel) && Len(found.t - g_answer.solved[bone].t) < 0.001f;
     }
     armtrace::Looked(hook == Hook::Render, Qpc(), ours, hand);
 }

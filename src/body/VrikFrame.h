@@ -405,6 +405,7 @@ struct ArmReport {
     bool on = false, hand = false, posed = false;
     HandGoal goal;       // model space; `grip`: where the HAND BONE should be
     V3 palm;             // ... and where the player's own hand is, model space (`hand palm`: the gun's grip goes there)
+    V3 palmInHand;       // the point that goes there, in the hand bone's frame (0: the bone itself)
     float give = 0;      // how far the shoulder joint went along (negative: back), metres
     ArmSolved solved;
     float scale = 0, fade = 0;
@@ -786,6 +787,7 @@ private:
         Quat turn;
         const bool haveTurn = c.wrist && HandTurn(rig, side, s, r, &turn);
         const V3 palm = haveTurn && c.handPalm ? rig.palm[side] : V3{};  // the player's hand in the hand bone's frame
+        r.palmInHand = palm;
         g.haveTurn = r.aimed || (free && haveTurn);
         g.turn = turn;
         g.grip = r.goal.grip;
