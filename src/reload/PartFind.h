@@ -23,6 +23,7 @@
 #include <cstring>
 #include <deque>
 #include <initializer_list>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -530,6 +531,9 @@ inline float TurnBetween(const body::Xf& a, const body::Xf& b) {
     return std::acos(std::clamp((trace - 1) * 0.5f, -1.0f, 1.0f)) * 57.29578f;
 }
 
+// Why it is not known yet how a weapon stands in the hand. The first six: one look could not even be read.
+enum class NoMeasure : uint8_t { Body, Pose, Skeleton, Bone, BodyPlace, ModelPlace, Moves, Disagrees, Far };
+
 // Fed with looks some 50 ms apart; twenty at which next to nothing moved (the two are read one after the other: a frame in
 // between is an error of the way made in it) and that agree make the answer. Next to nothing is taken for exactly nothing.
 class Measure {
@@ -546,6 +550,7 @@ public:
         ++looks_;
         last_ = body::RelTo(model, bone);
         if (!still) return false;
+        ++still_;
         if (n_ && (camwrite::Len(last_.t - first_.t) > 0.02f || TurnBetween(last_, first_) > 2)) {
             n_ = 0;
             ++broken_;
@@ -566,13 +571,53 @@ public:
     bool Fits() const { return done_ && camwrite::Len(result_.t) < 3 && body::IsRigid(result_, 0.1f); }
     bool Done() const { return done_; }
     const body::Xf& Result() const { return result_; }
-    const body::Xf& Last() const { return last_; }
-    int Looks() const { return looks_; }
-    int Broken() const { return broken_; }
+    // A look that could not be read, and why.
+    void Failed(NoMeasure why) {
+        ++failed_[static_cast<int>(why)];
+        ++fails_;
+    }
+    int Tries() const { return looks_ + fails_; }
+    // Counts anew what stands in its way; the still looks it has already are kept.
+    void CountAnew() {
+        looks_ = still_ = broken_ = fails_ = 0;
+        std::fill(std::begin(failed_), std::end(failed_), 0);
+    }
+    // What stands in its way most, for one that is not done or does not fit.
+    NoMeasure Why() const {
+        if (done_) return NoMeasure::Far;
+        if (fails_ > looks_) return static_cast<NoMeasure>(std::max_element(std::begin(failed_), std::end(failed_)) - std::begin(failed_));
+        return broken_ ? NoMeasure::Disagrees : NoMeasure::Moves;
+    }
+    std::string WhyText() const {
+        const NoMeasure why = Why();
+        const body::Xf& r = done_ ? result_ : last_;
+        const float turn = TurnBetween(r, body::Xf{});
+        char t[256];
+        switch (why) {
+            case NoMeasure::Body: return "the AC's own model cannot be read";
+            case NoMeasure::Pose: return "the pose of the AC's own bones cannot be read";
+            case NoMeasure::Skeleton: return "the AC's own skeleton cannot be read";
+            case NoMeasure::Bone: return "the AC's weapon bone cannot be read, or has another name";
+            case NoMeasure::BodyPlace: return "where the AC stands cannot be read";
+            case NoMeasure::ModelPlace: return "where the weapon's model stands cannot be read";
+            case NoMeasure::Moves:
+                std::snprintf(t, sizeof(t), "gun and AC were still at only %d of %d looks, it takes %d: hold both still for a second or two", still_, looks_,
+                              kEnough);
+                return t;
+            case NoMeasure::Disagrees:
+                std::snprintf(t, sizeof(t), "still looks do not agree (%d times, %d of %d were still); the last: (%.3f, %.3f, %.3f) m and %.1f deg off its weapon bone",
+                              broken_, still_, looks_, r.t.x, r.t.y, r.t.z, turn);
+                return t;
+            default:
+                std::snprintf(t, sizeof(t), "it stands (%.3f, %.3f, %.3f) m and %.1f deg off its weapon bone: too far to be true", r.t.x, r.t.y, r.t.z, turn);
+                return t;
+        }
+    }
 
 private:
     bool have_ = false, done_ = false;
-    int n_ = 0, broken_ = 0, looks_ = 0;
+    int n_ = 0, broken_ = 0, looks_ = 0, still_ = 0, fails_ = 0;
+    int failed_[static_cast<int>(NoMeasure::Moves)] = {};
     body::Xf lastBone_, lastModel_, first_, last_, result_;
     V3 sum_;
 };

@@ -146,14 +146,22 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Slam it in, then press the gun shut (untested in the headset):** the part that springs up on an empty gun waits for your
+  hand: magazine in, press it down, loaded. Nothing is made by hand for each weapon: the mod watches the game reload a weapon
+  once, twice at most, and works out its magazine, its parts and their way by itself. A part nobody presses shuts after four
+  seconds, and the quick reload at the hip shuts them all. `parts off` leaves them to the game, `learn off` lets no reload run
+  by itself ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
+- 🧪 **No flashes of the game's own arms (untested in the headset):** with `arms` in `rubiconvr_palette.txt` your arms go into
+  the bones each frame is drawn from, so the game cannot take them back for a frame
+  ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
 - 🧪 **One director for the view (in the headset it only watches so far):** you are in the cockpit in stereo while you have control; a scene, a
   movie, a load or the wreck goes to the big screen, and the cockpit is back at once when control is, without walking three
   metres first. Arms, aim, sword and reloads let go with it. Off without `rubiconvr_director.txt`; `watch` in it only
   writes down what it would do ([docs/DIRECTOR.md](docs/DIRECTOR.md), [docs/MISSION-TEST.md](docs/MISSION-TEST.md)) (#?).
-- 🧪 **Reloads by hand, the second round (untested in the headset):** a magazine only once the old one is out, from either hip.
+- 🧪 **Reloads by hand, the second round (first try in the headset 2026-12-22, being tuned):** a magazine only once the old one is out, from either hip.
   Quick: the empty gun itself to a hip, grip and thumbrest together, and it is loaded. By hand: take a magazine and slam it in,
-  and a perfect reload rings, kicks in both hands and brings a few extra rounds out of the reserve (35 of 30; into the game only
-  with `perfect on`, off until it is tried). Thumb and grip at a hip no longer put a weapon away as well. `eject flick`: shake
+  and a perfect reload kicks in both hands and brings a few extra rounds out of the reserve (35 of 30; `perfect off` leaves
+  them out). Seen in the game on 2026-12-22: two slams at 141 and 172 cm/s, and the five rounds stayed. Thumb and grip at a hip no longer put a weapon away as well. `eject flick`: shake
   a part-used magazine out ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Your head steers the assault boost up and down (untested in the headset):** look up to climb, down to dive, level to
   fly level. It moves the game's own camera with the right stick; push that stick yourself and you win. Afterwards the
@@ -203,12 +211,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
   from the game. Both controllers vibrate. `rubiconvr_reload.txt`; `sim` in it tries the gesture with made-up magazines
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
-- 🧪 **Manual reloads: their sounds (untested in the headset):** grabbing a magazine, the old one leaving, the magnet
+- 🧪 **Manual reloads: their sounds (made by the mod; to be replaced by the game's own):** grabbing a magazine, the old one leaving, the magnet
   taking hold and letting go, the magazine seated, dropped, none left, and a dry trigger. All computed by the mod when
   it starts, no recordings: heavy steel, hydraulics and a low end, heavier for a bigger magazine, panned to the hand.
   Vibration patterns go with them. `sound 0..1` in `rubiconvr_reload.txt`; listen
   without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
-- 🧪 **Manual reloads, the game's side (untested in the headset):** with `hold on` in `rubiconvr_reload.txt` an arm weapon
+- 🧪 **Manual reloads, the game's side (first try in the headset 2026-12-22):** with `rubiconvr_reload.txt` there an arm weapon
   that has thrown out its magazine stays empty until yours is in, then is ready at once; the shoulder weapons reload as
   always. In a menu, a cutscene, or with the other hand lost for two seconds, the game finishes the reload by itself.
   `rubiconvr_reload_probe.txt` logs what the mod reads of all four weapons, and writes nothing
@@ -275,7 +283,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **The guns point where you point (untested in the headset):** each arm weapon's barrel now runs along its
   controller's aim ray instead of lying as the grip is held; the aim is steadied (2.5 ms late at 100 degrees a second),
   the wrist stays inside its limit and the elbow goes behind the gun. The ray from each muzzle is published for the
-  shots to follow, and `on` in `rubiconvr_aim_dots.txt` shows a small mark where each gun points. The shoulder weapons
+  shots to follow, and `on` in `rubiconvr_aim_dots.txt` shows a short faint line out of each gun. The shoulder weapons
   keep the game's reticle ([docs/HAND-RAY.md](docs/HAND-RAY.md)) (#?).
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then

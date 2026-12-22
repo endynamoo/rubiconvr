@@ -17,4 +17,9 @@ struct HandRay {
 
 bool LatestRay(int hand /*0 left, 1 right*/, HandRay* out);
 
+// The weapon bone's axis the barrel runs along, as the VRIK body has it (`barrel`): +-1 X, +-2 Y, +-3 Z; the left hand's with
+// its Y turned round. +X until it is told.
+void SetBarrelAxis(int rightAxis);
+int BarrelAxisOf(int hand);
+
 }  // namespace rv::aim

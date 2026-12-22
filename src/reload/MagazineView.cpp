@@ -56,6 +56,7 @@ double Now() {
 }
 
 SRWLOCK g_lock = SRWLOCK_INIT;
+Place g_gun[kArms];  // under g_lock: each arm's weapon bone in the AC's space, as last solved
 struct Locked {
     Locked() { AcquireSRWLockExclusive(&g_lock); }
     ~Locked() { ReleaseSRWLockExclusive(&g_lock); }
@@ -458,6 +459,16 @@ bool WellOf(Arm arm, const Carrier& ac, Place* out) {
     return TheScene().WellOf(arm, at, out);
 }
 
+bool GunOf(Arm arm, const Carrier& ac, Place* out) {
+    *out = Place{};
+    if (!g_on.load(std::memory_order_acquire)) return false;
+    const Xf at = body::FromQs({ac.pos, ac.turn, V3{1, 1, 1}});
+    const Locked lock;
+    const Place& p = g_gun[static_cast<int>(arm)];
+    if (p.ok) *out = Through(p, at);
+    return out->ok;
+}
+
 void OnEvent(const Flow& flow, const Ammo ammo[kArms]) {
     if (!g_on.load(std::memory_order_acquire)) return;
     const double now = Now();
@@ -474,10 +485,16 @@ void AfterSolve(const vrik::Solution& s, int leftWeapon, int rightWeapon) {
     in.pos = s.acPos;
     in.turn = s.acTurn;
     const int bones[kArms] = {leftWeapon, rightWeapon};
+    Place gun[kArms];
     for (int i = 0; i < kArms; ++i) {
         if (bones[i] < 0 || bones[i] >= s.bones) continue;
         in.haveWeapon[i] = true;
         in.weapon[i] = body::FromQs(s.solved[bones[i]]);
+        gun[i].ok = s.placed;
+        gun[i].pos = in.weapon[i].t;
+        gun[i].x = in.weapon[i].r0;
+        gun[i].y = in.weapon[i].r1;
+        gun[i].z = in.weapon[i].r2;
     }
     in.haveFlow = LatestFlow(&in.flow);
     Ammo ammo[kArms];
@@ -487,6 +504,7 @@ void AfterSolve(const vrik::Solution& s, int leftWeapon, int rightWeapon) {
     g_solves.fetch_add(1, std::memory_order_relaxed);
     if (!s.placed) g_unplaced.fetch_add(1, std::memory_order_relaxed);
     const Locked lock;
+    for (int i = 0; i < kArms; ++i) g_gun[i] = gun[i];
     for (int i = 0; i < kArms; ++i) TheScene().SetAmmo(static_cast<Arm>(i), ammo[i]);
     TheScene().Step(in, *g_config);
 }

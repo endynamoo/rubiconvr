@@ -1,7 +1,7 @@
 #pragma once
 // Manual reloads, the game's side (docs/RELOAD.md): what the two ARM weapons have in their magazines, and their reload
 // held open until the player's magazine is in. The shoulder weapons are read by the probe only, never written.
-//   rubiconvr_reload.txt         `hold on` (off without it): reload/AmmoConfig.h has the words
+//   rubiconvr_reload.txt         there: both arms are held, unless it says `hold off` or `sim`: reload/AmmoConfig.h has the words
 //   rubiconvr_reload_probe.txt   there: the read-only probe, all four slots in the log
 //
 // One thread of ours reads and writes, through the bridge only (bridge/AmmoObjects.h), some 250 times a second while a

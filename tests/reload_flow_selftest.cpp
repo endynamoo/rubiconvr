@@ -2,7 +2,8 @@
 // docs/RELOAD.md): every way from one stage to the next for both hands, a resting thumb that never makes a magazine, a
 // hand that fires meanwhile, an AC at 85 m/s, hands and wells that are lost, long steps, a menu in the middle, the
 // magazine that has to be out first, the quick reload, the slam against the slow push and the tracking's jumps, the flick
-// against aiming, and random play that must never get stuck. Run:
+// against aiming, a weapon's own parts shut by the hand after the magazine (src/reload/PartWork.h, with made-up plans), and
+// random play that must never get stuck. Run:
 //   build\bin\reload_flow_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -35,7 +36,7 @@ bool Near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps;
 
 constexpr float kStep = 1.0f / 120.0f;
 const char* Name(Event e) {
-    static const char* n[] = {"None", "Grabbed", "NothingLeft", "OldOut", "MagnetOn", "MagnetOff", "Seated", "Dropped", "DryFire", "Perfect"};
+    static const char* n[] = {"None", "Grabbed", "NothingLeft", "OldOut", "MagnetOn", "MagnetOff", "Seated", "Dropped", "DryFire", "PartUp", "PartTouched", "PartShut", "Perfect", "Halfway", "HalfwaySlam", "PerfectEnd", "StillOpen"};
     return n[static_cast<int>(e)];
 }
 
@@ -55,6 +56,14 @@ struct Play {
     float untilOut[2] = {-1, -1};
     std::vector<Flow> flows;  // with each event
     Ammo ammo[2];
+    // The weapons' own parts: a plan for each, the hands' grips, whether each gun's place is read.
+    WeaponPlan plan[2];
+    bool havePlan[2] = {}, gunSeen[2] = {true, true}, grip[2] = {};
+    V3 palm;                     // the drawn palm from the hand bone, metres in the hand's frame
+    int loads[2] = {};           // events that loaded each weapon
+    float pulls = 0;             // the most the drawn hand moved in a step, cm
+    V3 lastDrawn[2];
+    bool hadDrawn = false;
     V3 ac{-512, 40, 1300}, speed;
     rv::stereo::Quat turn = vr::AxisAngle({0, 1, 0}, 0.7f);
     float scale = 8.19f;
@@ -100,6 +109,17 @@ struct Play {
         const Pose3 w = OutOf({ac, turn}, {cm * (scale / 100), TurnOf(p)});
         return At(w.pos, w.turn);
     }
+    // Each arm's weapon bone: x along the barrel, y up for the right one and down for the left, as the game has them.
+    Place Gun(int i) const {
+        const Place fist = World(hand[i], tilt[i], aim[i]);
+        Place g;
+        g.ok = true;
+        g.pos = fist.pos;
+        g.x = fist.y;
+        g.y = i ? fist.z : fist.z * -1.0f;
+        g.z = vr::Cross(g.x, g.y);
+        return g;
+    }
     void Step(float dt = kStep) {
         ac = ac + speed * (std::isfinite(dt) && dt > 0 ? dt : 0);
         if (std::isfinite(dt)) now += dt;
@@ -126,6 +146,10 @@ struct Play {
                 in.hand[i].world = World(hand[i], tilt[i], aim[i]);
             }
             in.ammo[i] = ammo[i];
+            in.hand[i].grip = grip[i];
+            in.hand[i].palm = palm;
+            if (tracked[i] && gunSeen[i]) in.gun[i] = Gun(i);
+            if (havePlan[i]) in.plan[i] = &plan[i];
             if (well[i]) in.well[i] = World(hand[i] + V3{0, -8, 0}, 0);
         }
         out = flow.Step(in, c);
@@ -137,7 +161,8 @@ struct Play {
                 events.push_back(f.event);
                 weapons.push_back(f.eventWeapon);
                 flows.push_back(f);
-                if (f.event == Event::Seated) {
+                if (Loads(f)) {
+                    ++loads[static_cast<int>(f.eventWeapon)];
                     Ammo& a = ammo[static_cast<int>(f.eventWeapon)];
                     const int all = a.inMagazine + a.reserve;
                     a.inMagazine = std::min(all, a.magazineSize + f.bonus);
@@ -146,6 +171,15 @@ struct Play {
                 if (f.thrown && takes >= 0) untilOut[static_cast<int>(f.eventWeapon)] = takes;
             }
         }
+        // Where each AC's hand is drawn, in the AC's space: never a jump, whoever draws.
+        for (int i = 0; i < 2; ++i) {
+            V3 drawn = hand[i];
+            if (f.pull > 0 && f.pullTo.ok && static_cast<int>(f.hand) == i)
+                drawn = vr::Lerp(hand[i], Into({ac, turn}, PoseOf(f.pullTo)).pos * (100 / scale), f.pull);
+            if (hadDrawn && tracked[i]) pulls = std::max(pulls, vr::Len(drawn - lastDrawn[i]));
+            lastDrawn[i] = drawn;
+        }
+        hadDrawn = true;
         reached = std::max(reached, f.pull);
         busy = f.stage == Stage::Idle ? 0 : busy + kStep;
         held = std::max(held, busy);
@@ -226,6 +260,24 @@ void Words() {
     for (int k = 1; k <= 7; ++k) wrong += Has(p.errors, ("line " + std::to_string(k) + ": ").c_str());
     Check(wrong == 7 && p.config.quick == 0.3f && p.config.slam == 120 && p.config.bonus == 0.15f && p.config.flick == 0 && p.config.pair == 0.3f,
           "... and each wrong value is refused");
+    p = ParseConfig("");
+    Check(p.config.parts && p.config.partsZone == 11 && p.config.partsWait == 4 && p.config.perfectParts == 1.2f && Has(p.notes, "parts are shut by hand (11 cm") &&
+              Has(p.notes, "within 1.2 s"),
+          "the weapon's own parts are worked by hand without a word");
+    p = ParseConfig("parts off\nparts_zone 14\nparts_wait 6\nperfect_parts off\nparts_haptics 0.5");
+    Check(!p.config.parts && p.config.partsZone == 14 && p.config.partsWait == 6 && p.config.perfectParts == 0 && p.config.partsHaptics == 0.5f && p.errors.empty() &&
+              p.others.empty() && Has(p.notes, "parts off"),
+          "... and each of its words");
+    p = ParseConfig("parts on\nperfect_parts 2\nparts test now\nparts hide inside\nparts write off\nparts trace");
+    Check(p.config.parts && p.config.perfectParts == 2 && p.errors.empty() && p.others == "parts test; parts hide; parts write; parts trace",
+          "`parts` with another word is the hold's or the watch's");
+    p = ParseConfig("learn off");
+    Check(ParseConfig("").config.learn && !p.config.learn && p.errors.empty() && p.others.empty() && Has(p.notes, "learn off"),
+          "`learn off`: no reload ever runs by itself, not even to learn from");
+    p = ParseConfig("parts_zone 90\nparts_wait 0\nperfect_parts soon");
+    Check(Has(p.errors, "line 1: ") && Has(p.errors, "line 2: ") && Has(p.errors, "line 3: ") && p.config.partsZone == 11 && p.config.partsWait == 4 &&
+              p.config.perfectParts == 1.2f,
+          "... wrong values are refused: a part always shuts by itself in the end");
     p = ParseConfig("reach lots\nzone neck\nmagazine 4\nlock 9\nwithhold maybe\n");
     Check(Has(p.errors, "line 1: reach takes a number from 2 to 100") && Has(p.errors, "line 2: zone") && Has(p.errors, "line 4: lock") &&
               Has(p.errors, "line 5: withhold takes on or off") && p.others == "magazine" && p.config.reach == 35 && p.config.lock == 0.16f,
@@ -1479,6 +1531,21 @@ void Hooks() {
     th::Apply(&p, 1240);
     Check(p.lx == -9000 && p.ly == 0, "hooks: the player's own stick wins");
     th::PublishWalk(false, 0, 0, 1250);
+    namespace hh = rv::holsterhold;
+    pad = {};
+    pad.buttons = static_cast<uint16_t>(hh::kGripButton[0] | hh::kGripButton[1] | 0x1000);
+    p = pad;
+    th::Apply(&p, 1250);
+    Check(p == pad, "hooks: no part in a hand: both grips are the shoulders'");
+    th::PublishGrips(true, false, 1260);
+    th::Apply(&p, 1270);
+    rv::padmap::XPad b = pad;
+    th::Buttons(&b, 1270);
+    Check(p.buttons == (hh::kGripButton[1] | 0x1000) && b.buttons == p.buttons, "hooks: the left hand has a part: its grip fires no shoulder weapon");
+    p = pad;
+    th::Apply(&p, 1420);
+    Check(p == pad, "hooks: ... and over 150 ms old it does again");
+    th::PublishGrips(false, false, 1430);
 
     float s = 0, ms = 0, hz = 0;
     Check(rv::xrinput::UnpackPulse(rv::xrinput::PackPulse(0.55f, 35, 70), &s, &ms, &hz) && Near(s, 0.55f) && ms == 35 && hz == 70, "a vibration goes through one word");
@@ -1505,6 +1572,767 @@ void Hooks() {
     Check(!play.Next(20.35, &one), "unless it ends it");
 }
 
+// ---- The weapon's own parts (PartWork.h) ------------------------------------------------------------------------------
+
+constexpr float kMetre = 100 / 8.19f;  // a metre of the AC's is so many cm of the player's
+
+// The rifle of run68: a cover on top, ahead of the grip, that stands 0.4 m off the gun. `i`: the arm that holds it.
+WeaponPlan Cover(int i, float travel = 0.4f, bool sure = true) {
+    const float up = i ? 1.0f : -1.0f;  // the left gun's upper side is at -y
+    WeaponPlan w;
+    w.ok = true;
+    w.weapon = 100 + i;
+    w.seconds = 1.5f;
+    w.parts = 1;
+    PartStep& s = w.part[0];
+    s.bone = 3;
+    s.kind = PartKind::Press;
+    s.along = {0, -up, 0};
+    s.travel = travel;
+    s.touch = {0.9f, 0.7f * up, 0};
+    s.shut.t = {0.9f, 0.3f * up, 0};
+    s.open.t = {0.9f, 0.7f * up, 0};
+    s.openAt = 0.4f;
+    s.shutAt = 0.9f;
+    s.touchSure = sure ? 1.0f : 0.0f;
+    return w;
+}
+void Give(Play* p, int i, WeaponPlan w) {
+    p->plan[i] = w;
+    p->havePlan[i] = true;
+}
+// The hand's place from the neck, cm, for a place in gun i's own frame (metres).
+V3 InGun(const Play& p, int i, V3 at) {
+    const Pose3 w = OutOf(PoseOf(p.Gun(i)), {at, {}});
+    return Into({p.ac, p.turn}, w).pos * (100 / p.scale);
+}
+// A hand whose palm is `past` cm behind the face of gun i's part k as it stands open (under 0: before it).
+V3 AtPart(const Play& p, int i, int k, float past) {
+    const PartStep& s = p.plan[i].part[std::min(k, kMostParts - 1)];
+    return InGun(p, i, s.touch + s.along * ((past - kPalm) / kMetre));
+}
+// A plan of any kind, for the random play.
+void AnyPlan(Play* p, int i, int n) {
+    WeaponPlan w = Cover(i, n % 5 == 0 ? 0.05f : 0.2f + 0.1f * (n % 4), n % 2 == 0);
+    w.parts = 1 + n % 3;
+    for (int k = 1; k < w.parts; ++k) w.part[k] = w.part[0];
+    PartStep& last = w.part[w.parts - 1];
+    last.kind = n % 4 == 1 ? PartKind::Pull : n % 4 == 2 ? PartKind::Turn : PartKind::Press;
+    if (n % 4 == 1) last.along = {-1, 0, 0};
+    last.shut.r0 = {0.8f, 0.6f, 0};
+    last.shut.r1 = {-0.6f, 0.8f, 0};
+    Give(p, i, w);
+}
+// Gun i has just run empty; the other gun is full.
+void Empty(Play* p, int i) {
+    p->Full(1 - i);
+    p->Fill(i, 1, 150);
+    p->Run(0.1f);
+    p->ammo[i].inMagazine = 0;
+}
+void TillSeated(Play* p) {
+    const int n = p->Count(Event::Seated);
+    for (int k = 0; k < 300 && p->Count(Event::Seated) == n; ++k) p->Step();
+}
+// ... its magazine is put in, slowly, by the other hand, which stays under the gun.
+void SeatIn(Play* p, int i) {
+    p->Grab(1 - i, 1 - i);
+    p->Move(1 - i, p->AtWell(1 - i) + V3{0, -14, 0}, 0.5f);
+    if (p->events.back() != Event::Seated) TillSeated(p);
+}
+// The hand goes round the gun, to before the part.
+void Over(Play* p, int i, float seconds = 0.4f) {
+    const int h = 1 - i;
+    p->Move(h, AtPart(*p, i, 0, 2) + V3{h ? 26.0f : -26.0f, 0, 0}, seconds * 0.5f);
+    p->Move(h, AtPart(*p, i, 0, -9), seconds * 0.5f);
+}
+// A gun with a cover, its magazine in and the cover up; the hand still under it.
+void Ready(Play* p, int i, const WeaponPlan& w) {
+    Give(p, i, w);
+    Empty(p, i);
+    SeatIn(p, i);
+}
+
+void PartsByHand() {
+    for (int i = 0; i < 2; ++i) {
+        for (int run = 0; run < 3; ++run) {
+            Play p;
+            if (run == 1) p.speed = {60, -11, 59};
+            if (run == 2) p.tilt[i] = 35, p.aim[i] = 25;  // the gun held crooked
+            Give(&p, i, Cover(i));
+            Empty(&p, i);
+            const float at = p.now;
+            float up = -1, held = -1;
+            bool shutBefore = true, out = true;
+            p.each = [&] {
+                const PartsWanted& w = p.out.parts;
+                if (held < 0 && w.hold[i]) held = p.now - at;
+                if (p.Count(Event::PartUp) == 0) shutBefore = shutBefore && w.open[i][0] == 0;
+                else if (up < 0) up = p.now - at;
+                out = out && (!w.hold[i] || (w.magazineOut[i] && w.weapon[i] == 100u + i));
+            };
+            p.Run(1);
+            p.each = nullptr;
+            Check(held >= 0 && held < 0.03f && out && shutBefore && up > 0.58f && up < 0.65f && p.out.parts.open[i][0] == 1 && !p.out.parts.hold[1 - i],
+                  i ? "right gun empty: its cover springs up when the game's own would, and stays up" : "left gun empty: the same");
+            SeatIn(&p, i);
+            Check(p.Said({Event::OldOut, Event::PartUp, Event::Grabbed, Event::MagnetOn, Event::Seated}) && p.Last().partsLeft == 1 && !Loads(p.Last()) &&
+                      p.Last().stage == Stage::Parts && p.Last().hand == static_cast<Arm>(1 - i) && p.loads[i] == 0 && !p.out.parts.magazineOut[i],
+                  "the magazine is in: the weapon is not loaded yet, a part is still open");
+            p.trigger[i] = true;
+            p.Run(0.1f);
+            p.trigger[i] = false;
+            Check(p.out.flow.withhold[i] && p.Last().event == Event::DryFire && p.Last().part == 0, "its trigger clicks: the cover is open");
+            p.rest[1 - i] = false;
+            Over(&p, i);
+            Check(p.Count(Event::PartTouched) == 0 && p.out.parts.open[i][0] == 1, "round the gun, past its side, to over the cover: it has not moved");
+            // Down slowly, the cover under the palm: never further than the hand.
+            const float way = 0.4f * kMetre;
+            bool honest = true;
+            float part = 0;
+            for (float past = -9; past < way && p.loads[i] == 0; past += 8 * kStep) {
+                p.hand[1 - i] = AtPart(p, i, 0, past);
+                p.Step();
+                const float gone = (1 - p.out.parts.open[i][0]) * way;
+                if (gone < 0.74f * way) honest = honest && std::fabs(gone - std::max(past, 0.0f)) < 0.05f;
+                else part = std::max(part, past);
+            }
+            Check(honest && part < 0.82f * way, "pressed slowly: it goes with the hand, no further and no less, and snaps shut in its last quarter");
+            Check(p.Count(Event::PartTouched) == 1 && p.Last().event == Event::PartShut && p.Last().byHand && p.Last().partsLeft == 0 && Loads(p.Last()) &&
+                      !p.Last().perfect && p.Last().bonus == 0 && p.loads[i] == 1 && p.ammo[i].inMagazine == 30 && p.ammo[i].reserve == 120,
+                  "... and with that click it is loaded: 30 of 150");
+            p.Run(0.5f);
+            Check(p.out.flow.stage == Stage::Idle && p.out.flow.pull == 0 && !p.out.parts.hold[i] && !p.out.flow.withhold[i] && p.pulls < 8,
+                  "then the parts are the game's again, the hand the player's, the trigger free");
+            if (p.pulls >= 8) std::printf("      the drawn hand jumped %.1f cm\n", p.pulls);
+        }
+    }
+    {
+        // The hand that is over the gun, whatever it holds or does: "even if it's occupied".
+        Play p;
+        p.trigger[0] = p.grip[0] = true;  // it fires its own gun, and its shoulder weapon
+        Ready(&p, 1, Cover(1));
+        Over(&p, 1);
+        p.Move(0, AtPart(p, 1, 0, 6), 0.5f);
+        Check(p.loads[1] == 1 && p.Last().byHand && !p.out.flow.withhold[0] && !p.out.partGrip[0], "a hand that fires its own gun, thumb and grip down, shuts it as well");
+        // The wrong hand: with two arms that is the gun's own.
+        Play q;
+        Ready(&q, 1, Cover(1));
+        q.Move(0, q.Hip(0), 0.4f);
+        const V3 mid = q.hand[1];
+        q.each = [&] { q.hand[1] = mid + V3{std::sin(q.now * 20) * 12, std::cos(q.now * 17) * 12, 0}; };
+        q.Run(2);
+        q.each = nullptr;
+        Check(q.Count(Event::PartTouched) == 0 && q.loads[1] == 0 && q.out.parts.open[1][0] == 1, "the gun's own hand shaking it about: nothing");
+        // The gun brought up against a hand that stays where it is.
+        q.hand[1] = mid;
+        q.Move(0, AtPart(q, 1, 0, -10), 0.4f);
+        const V3 still = q.hand[0];
+        q.Move(1, mid + V3{0, 16, 0}, 0.4f);
+        Check(q.hand[0].y == still.y && q.loads[1] == 1 && q.Last().byHand, "the gun lifted against a hand that stays: shut");
+    }
+    {
+        // Let go on the way.
+        Play p;
+        Ready(&p, 1, Cover(1));
+        p.c.partsWait = 30;
+        Over(&p, 1);
+        const float way = 0.4f * kMetre;
+        p.Move(0, AtPart(p, 1, 0, way * 0.4f), 0.4f);
+        const float at40 = p.out.parts.open[1][0];
+        p.Move(0, AtPart(p, 1, 0, way * 0.4f) + V3{-30, 0, 0}, 0.15f);  // off to the side
+        p.Run(0.2f);
+        Check(Near(at40, 0.6f, 0.03f) && p.out.parts.open[1][0] == 1 && p.loads[1] == 0, "let go at 40 %: it springs up again");
+        p.Move(0, AtPart(p, 1, 0, -8), 0.3f);
+        p.Move(0, AtPart(p, 1, 0, way * 0.4f), 0.3f);
+        p.Move(0, AtPart(p, 1, 0, -8), 0.3f);
+        Check(p.out.parts.open[1][0] == 1 && p.loads[1] == 0, "raised again with the hand still over it: it follows it up, and does not stick");
+        p.Move(0, AtPart(p, 1, 0, way * 0.6f), 0.3f);
+        p.Move(0, AtPart(p, 1, 0, -8), 0.3f);
+        p.Run(0.3f);
+        Check(Near(p.out.parts.open[1][0], 0.4f, 0.03f) && p.loads[1] == 0, "let go at 60 %: it stays there");
+        p.Move(0, AtPart(p, 1, 0, way * 0.55f), 0.2f);
+        Check(Near(p.out.parts.open[1][0], 0.4f, 0.03f), "... and moves no more until the hand is there again");
+        p.Move(0, AtPart(p, 1, 0, way * 0.8f), 0.2f);
+        p.Run(0.1f);
+        Check(p.loads[1] == 1 && p.Last().byHand, "... and then goes home");
+    }
+    {
+        // From under the gun, where the magazine went in: up past it, waved across it.
+        Play p;
+        Ready(&p, 1, Cover(1));
+        p.c.partsWait = 30;
+        p.Move(0, AtPart(p, 1, 0, 24), 0.3f);
+        p.Move(0, AtPart(p, 1, 0, -14), 0.5f);
+        Check(p.loads[1] == 0 && p.Count(Event::PartTouched) == 0, "a hand that comes up from under the gun goes past the cover: nothing");
+        const V3 side = AtPart(p, 1, 0, 3);
+        p.Move(0, side + V3{-30, 0, 0}, 0.3f);
+        p.Move(0, side + V3{30, 0, 0}, 0.3f);
+        Check(p.loads[1] == 0 && p.out.parts.open[1][0] == 1, "a hand waved across it: nothing");
+        p.Move(0, AtPart(p, 1, 0, 1.5f) + V3{-20, 0, 0}, 0.3f);
+        p.Move(0, AtPart(p, 1, 0, 11), 0.25f);
+        const bool past = p.loads[1] == 0;
+        p.Move(0, AtPart(p, 1, 0, -2) + V3{-20, 0, 0}, 0.3f);
+        p.Move(0, AtPart(p, 1, 0, 8), 0.25f);
+        p.Run(0.1f);
+        Check(past && p.loads[1] == 1, "from the side and down: under the shut cover as it gets there, nothing; a little past its face, it is taken along");
+        int hit[3] = {};
+        const float aside[3] = {9, 13, 13};
+        for (int k = 0; k < 3; ++k) {
+            Play q;
+            Ready(&q, 1, Cover(1, 0.4f, k != 2));
+            Over(&q, 1);
+            q.Move(0, AtPart(q, 1, 0, -9) + V3{aside[k], 0, 0}, 0.2f);
+            q.Move(0, AtPart(q, 1, 0, 7) + V3{aside[k], 0, 0}, 0.3f);
+            q.Run(0.1f);
+            hit[k] = q.loads[1];
+        }
+        Check(hit[0] == 1, "9 cm beside it: a palm's width, shut");
+        Check(hit[1] == 0 && hit[2] == 1, "13 cm beside it: past it, unless the plan is not sure of the place");
+    }
+    {
+        // Any speed, any frame rate: a strike that goes through the whole way between two frames.
+        int hit = 0, all = 0;
+        for (float fps : {30.0f, 45.0f, 72.0f, 90.0f, 120.0f})
+            for (float speed : {25.0f, 60.0f, 150.0f, 400.0f, 800.0f})
+                for (float aside : {0.0f, 6.0f}) {
+                    Play p;
+                    Ready(&p, 1, Cover(1));
+                    Over(&p, 1);
+                    ++all;
+                    for (float past = -9; past < 20; past += speed / fps) {
+                        p.hand[0] = AtPart(p, 1, 0, past) + V3{aside, 0, 0};
+                        p.Step(1 / fps);
+                    }
+                    for (int k = 0; k < 10; ++k) p.Step(1 / fps);
+                    hit += p.loads[1] == 1 && p.Last().byHand;
+                }
+        Check(hit == all, "25 to 800 cm/s, 30 to 120 frames a second: shut, every time");
+        if (hit != all) std::printf("      %d of %d\n", hit, all);
+    }
+}
+
+// The magazine slammed up from 40 cm under the well.
+void Slam(Play* p) {
+    const V3 from = p->AtWell(0) + V3{0, -40, 0};
+    p->Move(0, from, 0.5f);
+    for (float u = 0; u < 1 && p->Count(Event::Seated) == 0; u += kStep) {
+        p->hand[0] = from + V3{0, std::min(40.0f, u * 170), 0};
+        p->Step();
+    }
+}
+// ... or not, then the cover struck or pressed.
+Play Whole(bool slam, float after, float speed, float perfectParts = 1.2f) {
+    Play p;
+    p.c.perfectParts = perfectParts;
+    Give(&p, 1, Cover(1));
+    Empty(&p, 1);
+    p.Run(0.8f);
+    if (slam) {
+        p.Grab(0, 0);
+        Slam(&p);
+    } else {
+        SeatIn(&p, 1);
+    }
+    Over(&p, 1, after);
+    for (float past = -9; past < 8; past += speed * kStep) {
+        p.hand[0] = AtPart(p, 1, 0, past);
+        p.Step();
+    }
+    p.Run(0.2f);
+    return p;
+}
+
+void PartsPerfect() {
+    const Play best = Whole(true, 0.5f, 90);
+    Check(best.loads[1] == 1 && best.Last().perfect && best.Last().byHand && best.Last().bonus == 5 && best.ammo[1].inMagazine == 35 && best.ammo[1].reserve == 115,
+          "slammed in, and the cover struck shut in one go within a second: perfect, 35 of 30");
+    int seatedPerfect = 0, early = 0;
+    for (const Flow& f : best.flows) {
+        seatedPerfect += f.event == Event::Seated && f.perfect && f.partsLeft == 1;
+        early += f.event == Event::Seated && f.bonus > 0;
+    }
+    Check(seatedPerfect == 1 && early == 0, "... the slam is told as it happens, its rounds come with the last part");
+    const Play slow = Whole(true, 0.5f, 9), late = Whole(true, 1.6f, 90), soft = Whole(false, 0.5f, 90);
+    Check(slow.loads[1] == 1 && !slow.Last().perfect && slow.ammo[1].inMagazine == 30, "slammed in, then pressed slowly: loaded, no bonus");
+    Check(late.loads[1] == 1 && !late.Last().perfect && late.ammo[1].inMagazine == 30, "slammed in, struck too late: loaded, no bonus");
+    Check(soft.loads[1] == 1 && !soft.Last().perfect && soft.ammo[1].inMagazine == 30, "seated by the magnet, then struck: loaded, no bonus");
+    const Play only = Whole(true, 1.6f, 9, 0), wide = Whole(true, 1.6f, 90, 3);
+    Check(only.Last().perfect && only.ammo[1].inMagazine == 35, "`perfect_parts off`: the slam alone brings it, with the last part");
+    Check(wide.Last().perfect && wide.ammo[1].inMagazine == 35, "`perfect_parts 3`: that long after the slam");
+    Play again;
+    again.c.perfectParts = 5;
+    Give(&again, 1, Cover(1));
+    Empty(&again, 1);
+    again.Run(0.8f);
+    again.Grab(0, 0);
+    Slam(&again);
+    Over(&again, 1);
+    again.Move(0, AtPart(again, 1, 0, 2), 0.1f);
+    again.Move(0, AtPart(again, 1, 0, -9), 0.1f);
+    again.Move(0, AtPart(again, 1, 0, 8), 0.1f);
+    again.Run(0.1f);
+    Check(again.loads[1] == 1 && !again.Last().perfect, "begun, let go and struck again: not in one go");
+}
+
+void PartsKinds() {
+    {
+        // A bolt on the gun's side: 0.35 m back, and home again.
+        WeaponPlan w = Cover(1);
+        PartStep& s = w.part[0];
+        s.kind = PartKind::Pull;
+        s.along = {-1, 0, 0};
+        s.travel = 0.35f;
+        s.touch = {0.4f, 0.3f, -0.3f};
+        s.openAt = 0.7f;
+        Play p;
+        p.c.partsWait = 30;
+        Give(&p, 1, w);
+        Empty(&p, 1);
+        p.Run(1.5f);
+        Check(p.Count(Event::PartUp) == 0 && p.out.parts.hold[1] && p.out.parts.open[1][0] == 0, "a bolt: it stays home until it is taken");
+        SeatIn(&p, 1);
+        const auto bolt = [&](float share) { return InGun(p, 1, s.touch + V3{0.35f * (1 - share), 0, 0}); };
+        p.grip[0] = true;  // squeezed on the way: the shoulder weapon's
+        p.Move(0, bolt(0) + V3{-20, 0, 0}, 0.3f);
+        p.Move(0, bolt(0), 0.3f);
+        p.Move(0, bolt(1), 0.3f);
+        Check(p.Count(Event::PartTouched) == 0 && p.out.parts.open[1][0] == 0, "... a hand that comes with its grip closed has not taken it");
+        p.grip[0] = false;
+        p.Move(0, bolt(0), 0.3f);
+        const bool wants = p.out.partGrip[0] && !p.out.partGrip[1];
+        p.grip[0] = true;
+        p.Step();
+        Check(wants && p.Last().event == Event::PartTouched && p.out.partGrip[0], "squeezed at it: taken, and that squeeze is not the shoulder weapon's");
+        p.Move(0, bolt(0.5f), 0.2f);
+        const float half = p.out.parts.open[1][0];
+        p.grip[0] = false;
+        p.Run(0.2f);
+        Check(Near(half, 0.5f, 0.02f) && p.out.parts.open[1][0] == 0 && p.loads[1] == 0, "let go half way out: home again, not loaded");
+        p.Move(0, bolt(0), 0.2f);
+        p.grip[0] = true;
+        p.Step();
+        p.Move(0, bolt(1.2f), 0.2f);
+        Check(p.Last().event == Event::PartUp && p.Last().byHand && p.out.parts.open[1][0] == 1 && p.loads[1] == 0 && Near(p.out.partGone[1], 0.5f, 0.01f),
+              "all the way out: told, and it goes no further than that");
+        p.grip[0] = false;
+        p.Run(0.1f);
+        Check(p.Last().event == Event::PartShut && p.Last().byHand && p.loads[1] == 1 && p.out.parts.open[1][0] == 0, "let go: it springs home, loaded");
+        p.Run(0.3f);
+        Check(!p.out.partGrip[0] && p.pulls < 8, "and the grip is the shoulder weapon's again");
+    }
+    {
+        // A lever over the gun: it stands up and is pushed 70 degrees forward and down about a hinge at (0.6, 0.4).
+        WeaponPlan w = Cover(1);
+        PartStep& s = w.part[0];
+        s.kind = PartKind::Turn;
+        const V3 hinge{0.6f, 0.4f, 0};
+        const auto q = vr::AxisAngle({0, 0, 1}, -70 * vr::kRad);
+        s.axis = {0, 0, -1};
+        s.turnDeg = 70;
+        s.touch = hinge + V3{0, 0.9f, 0};
+        s.open.t = hinge;
+        s.shut.r0 = vr::Rot(q, {1, 0, 0});
+        s.shut.r1 = vr::Rot(q, {0, 1, 0});
+        s.shut.t = hinge;
+        const Way way(s, 0.0819f, 11);
+        Check(way.kind == PartKind::Turn && Near(way.length, 0.9f * 70 * vr::kRad * kMetre, 0.05f) && vr::Len(way.At(1) - (hinge + vr::Rot(q, {0, 0.9f, 0})) * kMetre) < 0.02f,
+              "a lever: the hand's way is the arc its end goes, about the point that stands still");
+        PartStep off = s;  // the bone's origin is not on its hinge
+        off.open.t = hinge + V3{0.2f, 0.1f, 0};
+        off.shut.t = hinge + vr::Rot(q, V3{0.2f, 0.1f, 0});
+        Check(vr::Len(Way(off, 0.0819f, 11).At(0.5f) - way.At(0.5f)) < 0.02f, "... wherever its bone sits");
+        for (float upTo : {0.5f, 1.0f}) {
+            Play p;
+            Ready(&p, 1, w);
+            const auto at = [&](float deg) { return InGun(p, 1, hinge + vr::Rot(vr::AxisAngle({0, 0, 1}, -deg * vr::kRad), {0, 0.9f, 0})); };
+            p.Move(0, at(-40) + V3{-25, 0, 0}, 0.4f);
+            p.Move(0, at(-40), 0.3f);
+            for (float deg = -40; deg < 70 * upTo; deg += 1) {
+                p.hand[0] = at(deg);
+                p.Step();
+            }
+            const float gone = 1 - p.out.parts.open[1][0], palm = kPalm / (0.9f * kMetre) / (70 * vr::kRad);
+            if (upTo < 1) {
+                Check(Near(gone, 0.5f + palm, 0.04f) && p.loads[1] == 0, "half round: it goes with the hand");
+            } else {
+                p.Run(0.1f);
+                Check(p.loads[1] == 1 && p.Last().byHand, "all the way round: it locks, loaded");
+            }
+        }
+    }
+    {
+        // A cover with a way too short to feel.
+        for (int kind = 0; kind < 2; ++kind) {
+            WeaponPlan w = Cover(1, kind ? 0.08f : 0.3f);
+            w.part[0].tap = kind == 0;
+            Play p;
+            Ready(&p, 1, w);
+            p.Run(0.5f);
+            const bool waits = p.loads[1] == 0;
+            p.Move(0, AtPart(p, 1, 0, 0) + V3{-25, 0, 0}, 0.4f);
+            const bool still = p.loads[1] == 0;
+            p.Move(0, AtPart(p, 1, 0, 0), 0.3f);
+            p.Run(0.1f);
+            Check(waits && still && p.loads[1] == 1 && p.Last().byHand, kind ? "a way of 1 cm: a tap, whatever the plan says" : "`tap`: shut as the hand arrives");
+        }
+    }
+    {
+        // Three in a row, the last one a bolt: in the plan's order, one at a time.
+        WeaponPlan w = Cover(1);
+        w.parts = 3;
+        w.part[1] = w.part[0];
+        w.part[1].touch = {-0.6f, 0.7f, 0.0f};
+        w.part[1].openAt = 0.6f;
+        w.part[2] = w.part[0];
+        w.part[2].kind = PartKind::Pull;
+        w.part[2].along = {-1, 0, 0};
+        w.part[2].touch = {0.4f, 0.3f, -0.3f};
+        Play p;
+        p.c.partsWait = 30;
+        Give(&p, 1, w);
+        Empty(&p, 1);
+        p.Run(1.2f);
+        Check(p.Count(Event::PartUp) == 2 && p.out.parts.open[1][0] == 1 && p.out.parts.open[1][1] == 1 && p.out.parts.open[1][2] == 0, "two covers and a bolt: both covers up");
+        SeatIn(&p, 1);
+        const bool three = p.Last().partsLeft == 3;
+        p.Move(0, AtPart(p, 1, 1, 6) + V3{-28, 0, 0}, 0.3f);
+        p.Move(0, AtPart(p, 1, 1, -9), 0.3f);
+        p.Move(0, AtPart(p, 1, 1, 6), 0.3f);
+        Check(three && p.out.parts.open[1][1] == 1 && p.Count(Event::PartShut) == 0, "the second first: it waits for its turn");
+        Over(&p, 1);
+        p.Move(0, AtPart(p, 1, 0, 6), 0.3f);
+        p.Run(0.05f);
+        Check(p.Count(Event::PartShut) == 1 && p.Last().partsLeft == 2 && p.loads[1] == 0 && p.out.flow.part == 1, "the first: shut, two to go");
+        p.Move(0, AtPart(p, 1, 1, -9), 0.3f);
+        p.Move(0, AtPart(p, 1, 1, 6), 0.3f);
+        p.Run(0.05f);
+        Check(p.Count(Event::PartShut) == 2 && p.Last().partsLeft == 1 && p.loads[1] == 0, "the second");
+        p.Move(0, InGun(p, 1, {0.8f, 0.3f, -0.3f}), 0.3f);
+        p.grip[0] = true;
+        p.Step();
+        p.Move(0, InGun(p, 1, {0.3f, 0.3f, -0.3f}), 0.3f);
+        p.grip[0] = false;
+        p.Run(0.1f);
+        Check(p.Count(Event::PartShut) == 3 && p.loads[1] == 1 && p.ammo[1].inMagazine == 30, "the bolt: loaded, once");
+    }
+    {
+        // Plans that say nonsense: never a gun that cannot be loaded.
+        const float nan = std::nanf("");
+        std::vector<WeaponPlan> bad(7, Cover(1));
+        bad[0].part[0].touch = {nan, 0, 0};
+        bad[1].part[0].along = {0, 0, 0};
+        bad[2].part[0].travel = nan;
+        bad[3].seconds = nan;
+        bad[4].part[0].kind = PartKind::Turn;  // that does not turn
+        bad[5].part[0].kind = PartKind::None;
+        bad[6].part[0].openAt = 1e9f;
+        int loaded = 0;
+        bool finite = true;
+        for (const WeaponPlan& w : bad) {
+            Play p;
+            Ready(&p, 1, w);
+            p.each = [&] { finite = finite && std::isfinite(p.out.parts.open[1][0]) && std::isfinite(p.out.flow.pullTo.pos.x) && std::isfinite(p.out.flow.pull); };
+            p.Move(0, InGun(p, 1, {0.9f, 1.5f, 0}), 0.3f);
+            p.Run(4.2f);
+            loaded += p.loads[1] == 1;
+        }
+        Check(loaded == static_cast<int>(bad.size()) && finite, "plans full of nonsense: loaded, every one");
+        Play p, q;
+        WeaponPlan other = Cover(1), none = Cover(1);
+        other.weapon = 7;
+        none.parts = 0;
+        Ready(&p, 1, other);
+        Ready(&q, 1, none);
+        Check(p.loads[1] == 1 && q.loads[1] == 1 && Loads(p.Last()) && !p.out.parts.hold[1], "another weapon's plan, or one without parts: loaded with the magazine, as before");
+    }
+}
+
+void PartsTrouble() {
+    {
+        // Nobody comes.
+        Play p;
+        Ready(&p, 1, Cover(1));
+        const float at = p.now;
+        float took = 0;
+        p.Move(0, Play::Front(0), 0.3f);
+        p.each = [&] {
+            if (p.loads[1] == 0) took = p.now - at;
+        };
+        p.Run(5);
+        Check(p.loads[1] == 1 && !p.Last().byHand && !p.Last().perfect && took > 3.9f && took < 4.2f, "nobody comes: after 4 s it shuts by itself, loaded");
+        Play q;
+        Ready(&q, 1, Cover(1));
+        Over(&q, 1);
+        q.Move(0, AtPart(q, 1, 0, 1.5f), 0.3f);  // and rests there
+        q.Run(8);
+        const bool open = q.loads[1] == 0;
+        q.Run(5);
+        Check(open && q.loads[1] == 1, "a hand that rests on it half open: 12 s, then it shuts whatever the hand does");
+        Play r;
+        r.c.partsWait = 1;
+        Ready(&r, 1, Cover(1));
+        r.tracked[0] = r.tracked[1] = false;
+        r.Run(1.2f);
+        Check(r.loads[1] == 1, "both hands lost, `parts_wait 1`: loaded after a second");
+    }
+    {
+        // Both arms empty, both with plans; the right gun's cover is still up while its hand fetches the left one's magazine.
+        Play p;
+        p.c.partsWait = 30;
+        Give(&p, 0, Cover(0));
+        Give(&p, 1, Cover(1));
+        p.Fill(0, 1, 150);
+        p.Fill(1, 1, 150);
+        p.Run(0.1f);
+        p.ammo[0].inMagazine = p.ammo[1].inMagazine = 0;
+        p.Run(1);
+        Check(p.Count(Event::OldOut) == 2 && p.Count(Event::PartUp) == 2 && p.out.parts.hold[0] && p.out.parts.hold[1], "both guns empty: both covers up");
+        SeatIn(&p, 1);
+        p.rest[0] = false;
+        p.Move(0, Play::Front(0), 0.3f);
+        p.Grab(1, 1);
+        Check(p.Last().event == Event::Grabbed && p.Last().eventWeapon == Arm::Left && p.out.flow.stage == Stage::InHand && p.out.flow.hand == Arm::Right,
+              "one cover still open: its hand may fetch the other gun's magazine");
+        p.Move(1, p.AtWell(1) + V3{0, -14, 0}, 0.5f);
+        p.Run(1);
+        Check(p.Count(Event::Seated) == 2 && p.loads[0] == 0 && p.loads[1] == 0 && p.out.partWaits[0] && p.out.partWaits[1], "both magazines in, both covers up: neither is loaded");
+        p.rest[0] = p.rest[1] = false;
+        p.Move(1, Play::Front(1), 0.3f);
+        Over(&p, 1);
+        p.Move(0, AtPart(p, 1, 0, 6), 0.3f);
+        p.Run(0.05f);
+        Check(p.loads[1] == 1 && p.loads[0] == 0, "the right one shut: that one is loaded");
+        p.Move(0, Play::Front(0), 0.3f);
+        Over(&p, 0);
+        p.Move(1, AtPart(p, 0, 0, 6), 0.3f);
+        p.Run(0.05f);
+        Check(p.loads[0] == 1 && p.loads[1] == 1 && p.oneByOne, "then the left one, each once");
+    }
+    {
+        // Another weapon in that arm.
+        Play p;
+        Ready(&p, 1, Cover(1));
+        const size_t n = p.events.size();
+        p.ammo[1].weapon = 55;
+        p.ammo[1].inMagazine = 12;
+        p.Run(5);
+        Check(p.events.size() == n && p.loads[1] == 0 && !p.out.parts.hold[1] && p.out.flow.stage == Stage::Idle, "another weapon there with its cover up: forgotten, and the new one is told nothing");
+        // Put away with the cover open, and drawn again.
+        Play q;
+        Ready(&q, 1, Cover(1));
+        q.ammo[1].ok = false;
+        q.Run(3);
+        const bool quiet = q.loads[1] == 0 && q.out.flow.stage == Stage::Idle && q.out.parts.open[1][0] == 0;
+        q.ammo[1].ok = true;
+        q.Run(0.1f);
+        Check(quiet && q.loads[1] == 1 && !q.Last().byHand, "put away with its cover open: shut and loaded as it is drawn again");
+        Play r;
+        Ready(&r, 1, Cover(1));
+        r.ammo[1].ok = false;
+        r.Run(0.3f);
+        r.ammo[1].ok = true;
+        r.Run(0.1f);
+        Check(r.loads[1] == 0 && r.out.partWaits[1], "its ammunition unread for 0.3 s: the cover is still open");
+        r.ammo[1].inMagazine = 30;  // the game finished its own reload, or a supply
+        r.Run(5);
+        Check(r.loads[1] == 0 && !r.out.parts.hold[1] && r.out.flow.stage == Stage::Idle, "the game loads it itself: the parts are the game's, and it is not told again");
+    }
+    {
+        // A menu in the middle; out of play.
+        Play p;
+        Ready(&p, 1, Cover(1));
+        Over(&p, 1);
+        p.Move(0, AtPart(p, 1, 0, 2), 0.2f);
+        const float open = p.out.parts.open[1][0];
+        p.mode = Mode::Paused;
+        p.hand[0] = AtPart(p, 1, 0, 15);
+        p.Run(20);
+        Check(open < 1 && p.loads[1] == 0 && p.out.parts.hold[1] && p.out.parts.open[1][0] == open && !p.out.flow.withhold[1], "a menu, 20 s: the cover stays as it was, no wait runs");
+        p.mode = Mode::Play;
+        p.Run(0.1f);
+        Check(p.loads[1] == 0, "back, the hand under the gun by now: nothing");
+        Over(&p, 1);
+        p.Move(0, AtPart(p, 1, 0, 6), 0.3f);
+        p.Run(0.05f);
+        Check(p.loads[1] == 1, "and it goes on where it was");
+        Play q;
+        Ready(&q, 1, Cover(1));
+        q.mode = Mode::Away;
+        q.Run(1);
+        Check(!q.out.parts.hold[1] && q.out.flow.stage == Stage::Idle && q.loads[1] == 0, "shot down, or out of play: forgotten");
+        q.mode = Mode::Play;
+        q.rest[0] = false;
+        q.Move(0, Play::Front(0), 0.4f);
+        q.Run(0.5f);
+        SeatIn(&q, 1);
+        q.Run(4.5f);
+        Check(q.loads[1] == 1, "and the weapon can be loaded the next time");
+    }
+    {
+        // Plans that come late, and the words.
+        Play p;
+        Empty(&p, 1);
+        p.Run(2);
+        const bool none = !p.out.parts.hold[1];
+        Give(&p, 1, Cover(1));
+        p.Run(0.15f);
+        Check(none && p.Count(Event::PartUp) == 1 && p.out.parts.open[1][0] == 1, "a plan that comes while the gun is empty: the cover springs up at once");
+        Play q;
+        Empty(&q, 1);
+        SeatIn(&q, 1);
+        Give(&q, 1, Cover(1));
+        q.Run(1);
+        Check(q.loads[1] == 1 && q.Count(Event::PartUp) == 0, "... after the magazine is in: loaded, nothing is opened again");
+        Play r;
+        Ready(&r, 1, Cover(1));
+        r.havePlan[1] = false;
+        Over(&r, 1);
+        r.Move(0, AtPart(r, 1, 0, 6), 0.3f);
+        r.Run(0.05f);
+        Check(r.loads[1] == 1 && r.Last().byHand, "a plan that goes away in the middle: the one it began with is good to the end");
+        Play s;
+        s.c.parts = false;
+        Ready(&s, 1, Cover(1));
+        Check(s.loads[1] == 1 && Loads(s.Last()) && s.Count(Event::PartUp) == 0 && !s.out.parts.hold[1], "`parts off`: the reload as it was");
+        Play t;
+        Ready(&t, 1, Cover(1));
+        t.c.parts = false;
+        t.Run(0.05f);
+        Check(t.loads[1] == 1, "`parts off` with a cover open: loaded at once");
+        Play u;
+        u.ejects = false;  // `hold off`: the game reloads by itself
+        Ready(&u, 1, Cover(1));
+        Check(u.loads[1] == 1 && !u.out.parts.hold[1] && u.Count(Event::PartUp) == 0, "where the game may not be held (`hold off`), its parts are not either");
+    }
+    {
+        // The quick reload: the gun to the hip, everything at once.
+        for (int i = 0; i < 2; ++i) {
+            Play p;
+            Give(&p, i, Cover(i));
+            Empty(&p, i);
+            p.Run(0.8f);
+            p.Move(i, p.Hip(i), 0.4f);
+            p.pair[i] = p.rest[i] = true;
+            const float at = p.now;
+            float took = -1;
+            bool shut = false;
+            p.each = [&] {
+                if (took < 0 && p.loads[i]) took = p.now - at, shut = p.out.parts.open[i][0] == 0;
+            };
+            p.Run(1);
+            Check(p.Said({Event::OldOut, Event::PartUp, Event::Grabbed, Event::Seated, Event::PartShut}) && p.Last().own && !p.Last().byHand && !p.Last().perfect && p.loads[i] == 1 &&
+                      took > 0.28f && took < 0.36f && shut,
+                  "the quick reload: magazine in and cover shut in the same 0.3 s, no bonus");
+        }
+        // The cover still open: the gun to a hip, thumb and grip, is as good.
+        Play q;
+        Ready(&q, 1, Cover(1));
+        q.Move(0, Play::Front(0), 0.3f);
+        q.Move(1, q.Hip(0), 0.4f);
+        const ForGrips g = q.flow.Grips(q.c);
+        q.pair[1] = q.rest[1] = true;
+        q.Run(0.1f);
+        Check(g.out[1] && q.loads[1] == 1 && !q.Last().byHand && q.Count(Event::Grabbed) == 1, "a cover left open: the gun at a hip, grip and thumb, shuts it, and that squeeze stows no weapon");
+        // The other thumb at a hip gets no second magazine for it.
+        Play r;
+        Ready(&r, 1, Cover(1));
+        r.rest[0] = false;
+        r.Move(0, r.Hip(0), 0.4f);
+        Miss why = Miss::None;
+        r.each = [&] { why = r.out.miss != Miss::None ? r.out.miss : why; };
+        r.rest[0] = true;
+        r.Run(0.3f);
+        Check(r.Count(Event::Grabbed) == 1 && why == Miss::PartOpen, "a thumb at the hip with only a cover to shut: no second magazine, and the log says what is missing");
+    }
+    {
+        // Kept shut until the game's own animation would be over: it may lift the cover once more.
+        Play p;
+        Give(&p, 1, Cover(1));
+        Empty(&p, 1);
+        const float at = p.now;
+        p.Move(1, p.Hip(1), 0.2f);
+        p.pair[1] = p.rest[1] = true;
+        float free = -1;
+        bool stays = true;
+        p.each = [&] {
+            if (p.loads[1] && p.out.parts.hold[1]) stays = stays && p.out.parts.open[1][0] == 0;
+            if (free < 0 && p.loads[1] && !p.out.parts.hold[1]) free = p.now - at;
+        };
+        p.Run(2.5f);
+        Check(stays && free > 1.55f && free < 1.7f, "loaded faster than the game's own reload: the cover is kept shut until that would be over, then let go");
+        p.each = nullptr;
+        p.ammo[1].inMagazine = 0;
+        p.Run(0.8f);
+        Check(p.Said({Event::OldOut, Event::Grabbed, Event::Seated, Event::PartShut, Event::OldOut, Event::PartUp}) && p.out.parts.open[1][0] == 1,
+              "loaded before it ever sprang up; empty again: up it comes");
+    }
+}
+
+void PartsDrawn() {
+    // The AC's hand is drawn over the part and lies on it, whatever the player's own hand does behind it.
+    Play p;
+    Ready(&p, 1, Cover(1));
+    p.Run(0.5f);
+    p.pulls = 0;
+    Over(&p, 1);
+    p.Move(0, AtPart(p, 1, 0, -9) + V3{8, 0, 0}, 0.2f);
+    float beside = 0, along = 0;
+    int on = 0;
+    p.each = [&] {
+        const Flow& f = p.out.flow;
+        if (!p.out.partTouched[1] || f.pull < 0.999f) return;
+        const V3 palm = Into(PoseOf(p.Gun(1)), PoseOf(f.pullTo)).pos * kMetre;
+        const V3 part = p.plan[1].part[0].touch * kMetre - V3{0, (1 - p.out.parts.open[1][0]) * 0.4f * kMetre - kPalm, 0};
+        beside = std::max(beside, std::hypot(palm.x - part.x, palm.z - part.z));
+        along = std::max(along, std::fabs(palm.y - part.y));
+        ++on;
+    };
+    p.Move(0, AtPart(p, 1, 0, 3) + V3{8, 0, 0}, 0.6f);
+    Check(on > 10 && along < 0.3f && beside < 3.6f && beside > 2.5f, "pressed 8 cm beside it: the AC's palm lies on the cover, drawn most of the way over it");
+    p.Move(0, AtPart(p, 1, 0, 9) + V3{8, 0, 0}, 0.2f);
+    p.Run(0.3f);
+    p.each = nullptr;
+    Check(p.loads[1] == 1 && p.out.flow.pull == 0 && p.pulls < 5, "and it is given back without a jump");
+    std::printf("      on it for %d steps, %.2f cm off along, %.2f beside; the drawn hand moved %.1f cm a step at most\n", on, along, beside, p.pulls);
+    // The palm is what meets it, 0.64 m out from the hand bone (`hand palm`), however the hand is turned.
+    for (float turned : {0.0f, 50.0f}) {
+        Play r;
+        r.palm = {0.05f, 0.62f, 0.15f};
+        r.tilt[0] = turned;
+        Ready(&r, 1, Cover(1));
+        r.Run(0.3f);
+        const auto out = [&] {  // from the bone to the palm, cm from the neck
+            const Pose3 bone = PoseOf(r.World(r.hand[0], r.tilt[0], r.aim[0]));
+            return Into({r.ac, r.turn}, {bone.pos + vr::Rot(bone.turn, r.palm), {}}).pos * (100 / r.scale) - r.hand[0];
+        }();
+        r.Move(0, AtPart(r, 1, 0, 2) - out + V3{-26, 0, 0}, 0.2f);
+        r.Move(0, AtPart(r, 1, 0, -9) - out, 0.2f);
+        float first = 100, off = 0;
+        for (float past = -9; past < 3; past += 0.1f) {
+            r.hand[0] = AtPart(r, 1, 0, past) - out + V3{4, 0, 0};
+            r.Step();
+            const Flow& f = r.out.flow;
+            if (r.out.partTouched[1] && first > 99) first = past;
+            if (!r.out.partTouched[1] || f.pull < 0.999f) continue;
+            const Pose3 to = PoseOf(f.pullTo);
+            const V3 palm = Into(PoseOf(r.Gun(1)), {to.pos + vr::Rot(to.turn, r.palm), {}}).pos * kMetre;
+            off = std::max(off, std::fabs(palm.y - (r.plan[1].part[0].touch.y * kMetre - (1 - r.out.parts.open[1][0]) * 0.4f * kMetre + kPalm)));
+        }
+        const float open = r.out.parts.open[1][0];
+        Check(std::fabs(first) < 0.2f && Near(open, 1 - 3 / (0.4f * kMetre), 0.04f) && off < 0.3f && r.pulls < 8,
+              turned > 0 ? "... the hand turned as well" : "the drawn palm meets it, not the wrist bone 8 cm behind, and is what is drawn onto it");
+        if (r.pulls >= 8 || off >= 0.3f) std::printf("      first at %.2f, open %.2f, off %.2f, moved %.1f\n", first, open, off, r.pulls);
+    }
+    Play q;
+    q.c.arm = false;
+    Ready(&q, 1, Cover(1));
+    Over(&q, 1);
+    q.Move(0, AtPart(q, 1, 0, 6), 0.3f);
+    q.Run(0.05f);
+    Check(q.loads[1] == 1 && q.reached == 0, "`arm off`: shut, the AC's hand never drawn");
+}
+
 // Anything a player and a bad connection can do, for hours: finite, one event at a time, and never stuck.
 void Anything() {
     std::mt19937 rng(20261222);
@@ -1512,6 +2340,7 @@ void Anything() {
     bool finite = true, inRange = true, dropsOk = true;
     int grabbed = 0, seated = 0, dropped = 0, quick = 0, perfect = 0;
     bool sums = true;
+    int stuck = 0, shut = 0, byHand = 0;
     float held = 0;
     bool oneByOne = true;
     for (int game = 0; game < 60; ++game) {
@@ -1520,17 +2349,25 @@ void Anything() {
         p.c.flick = game % 3 == 0 ? kFlick : 0;
         p.takes = game % 7 == 0 ? -1.0f : 0.05f;
         p.speed = {r(-85, 85), r(-20, 20), r(-85, 85)};
+        // Two games in three with plans: every kind of part, one to three of them.
+        if (game % 3)
+            for (int i = 0; i < 2; ++i) AnyPlan(&p, i, game * 2 + i);
         V3 to[2] = {p.hand[0], p.hand[1]};
         float off = 0;
         for (int k = 0; k < 6000; ++k) {
             for (int i = 0; i < 2; ++i) {
                 if (r(0, 1) < 0.02f) {
                     const float where = r(0, 1);
-                    to[i] = where < 0.4f ? p.Hip(i) + V3{r(-15, 15), r(-15, 15), r(-10, 10)} : (where < 0.7f ? p.AtWell(i) + V3{r(-15, 15), r(-15, 15), r(-15, 15)} : V3{r(-60, 60), r(-60, 40), r(-20, 70)});
+                    if (where > 0.94f) to[i] = AtPart(p, 1 - i, 0, -8);
+                    else if (where > 0.88f) to[i] = AtPart(p, 1 - i, 0, 8);
+                    else to[i] = where < 0.4f ? p.Hip(i) + V3{r(-15, 15), r(-15, 15), r(-10, 10)} : (where < 0.7f ? p.AtWell(i) + V3{r(-15, 15), r(-15, 15), r(-15, 15)} : V3{r(-60, 60), r(-60, 40), r(-20, 70)});
                 }
                 p.hand[i] = vr::Lerp(p.hand[i], to[i], 0.06f);
                 if (r(0, 1) < 0.01f) p.rest[i] = !p.rest[i];
                 if (r(0, 1) < 0.02f) p.trigger[i] = !p.trigger[i];
+                if (r(0, 1) < 0.02f) p.grip[i] = !p.grip[i];
+                if (r(0, 1) < 0.0005f) p.havePlan[i] = !p.havePlan[i];
+                if (r(0, 1) < 0.0003f) p.c.parts = !p.c.parts;
                 if (r(0, 1) < (p.tracked[i] ? 0.002f : 0.05f)) p.tracked[i] = !p.tracked[i];
                 if (r(0, 1) < (p.well[i] ? 0.002f : 0.05f)) p.well[i] = !p.well[i];
                 if (r(0, 1) < (p.ammo[i].ok ? 0.002f : 0.05f)) p.ammo[i].ok = !p.ammo[i].ok;
@@ -1538,6 +2375,7 @@ void Anything() {
                 if (r(0, 1) < 0.01f && vr::Len(p.hand[i] - p.Hip(i)) < 40) p.pair[i] = p.rest[i] = true;
                 if (r(0, 1) < 0.01f) p.tilt[i] = r(-90, 90);
                 if (r(0, 1) < 0.0005f) p.Fill(i, static_cast<int>(r(0, 31)), static_cast<int>(r(0, 200)));
+                for (float o : p.out.parts.open[i]) inRange = inRange && o >= 0 && o <= 1;
             }
             const float m = r(0, 1);
             if (m < 0.0005f) p.mode = Mode::Paused;
@@ -1550,15 +2388,28 @@ void Anything() {
             inRange = inRange && f.pull >= 0 && f.pull <= 1;
             // With the thumb off and the game running nothing stays in a hand.
             const int h = static_cast<int>(f.hand);
-            off = f.stage == Stage::Idle || p.rest[h] || p.mode != Mode::Play ? 0 : off + 0.02f;
+            off = f.stage == Stage::Idle || f.stage == Stage::Parts || p.rest[h] || p.mode != Mode::Play ? 0 : off + 0.02f;
             held = std::max(held, off);
+        }
+        // Everything still for as long as a part may ever take: no weapon with a magazine in it is left unloaded.
+        p.mode = Mode::Play;
+        for (int i = 0; i < 2; ++i) {
+            p.tracked[i] = p.well[i] = p.ammo[i].ok = true;
+            p.rest[i] = p.grip[i] = p.trigger[i] = false;
+        }
+        p.Run(13);
+        stuck += p.out.flow.stage != Stage::Idle || p.out.partWaits[0] || p.out.partWaits[1] || p.out.partTouched[0] || p.out.partTouched[1];
+        for (const Flow& f : p.flows) {
+            shut += f.event == Event::PartShut;
+            byHand += f.event == Event::PartShut && f.byHand;
         }
         grabbed += p.Count(Event::Grabbed);
         seated += p.Count(Event::Seated);
         for (const Flow& f : p.flows) {
             quick += f.event == Event::Seated && f.own;
-            perfect += f.event == Event::Seated && f.perfect;
-            sums = sums && f.bonus >= 0 && f.bonus <= 5 && (f.perfect || f.bonus == 0) && !(f.perfect && f.own);
+            perfect += Loads(f) && f.perfect;
+            sums = sums && f.bonus >= 0 && f.bonus <= 5 && (f.perfect || f.bonus == 0) && !(f.perfect && f.event == Event::Seated && f.own) &&
+                   (Loads(f) || f.bonus == 0);
         }
         for (const Ammo& a : p.ammo) sums = sums && a.inMagazine <= 35 && a.reserve >= 0;
         dropped += p.Count(Event::Dropped);
@@ -1570,6 +2421,9 @@ void Anything() {
     Check(grabbed > 200 && seated > 50 && dropped > 50, "random play takes, seats and drops magazines");
     Check(finite && inRange, "every place is a number, every pull between 0 and 1");
     Check(oneByOne && dropsOk, "one event at a time, and none seated or dropped that was not taken");
+    std::printf("      parts: %d shut, %d of them by a hand\n", shut, byHand);
+    Check(shut > 60 && byHand > 10, "parts were shut, some of them by a hand");
+    Check(stuck == 0, "13 s of quiet after each game: no part is still open, no weapon left unloaded behind one");
     Check(held < 8, "with the thumb off nothing stays in a hand");
     if (held >= 8) std::printf("      held %.1f s\n", held);
 }
@@ -1591,6 +2445,11 @@ int main() {
     Flicks();
     Body();
     Stand();
+    PartsByHand();
+    PartsPerfect();
+    PartsKinds();
+    PartsTrouble();
+    PartsDrawn();
     Hooks();
     Anything();
     std::printf("reload_flow_selftest: %d checks, %d failure(s)\n", g_checks, g_failures);
