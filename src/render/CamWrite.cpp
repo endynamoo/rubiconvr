@@ -254,10 +254,12 @@ void UpdateAcEyes(const Settings& s) {
 acEyes::Hysteresis g_acGate;
 bool g_acGateOn = false;
 float g_acGameFov = 0;
+acEyes::MoveArm g_acArm;  // the AC must have really moved (run30: a garage screen with another FOV)
 
 void DecideAcGate(const Settings& s, const CamState& st) {
     if (!s.head || !s.headCfg.anchorAc) {
         g_acGate.Reset();
+        g_acArm.Reset();
         g_acGateOn = false;
         return;
     }
@@ -265,10 +267,12 @@ void DecideAcGate(const Settings& s, const CamState& st) {
     TryRead(&fov, st.ptr + kFovFields[0], 4);
     if (!(st.fovWrittenOk && fov == st.fovWritten.v[0])) g_acGameFov = fov;  // ours never counts as the game's
     const bool garage = acEyes::GarageFov(g_acGameFov);
-    const bool pass = g_haveAc && !garage && acEyes::InPlay(FromMatrix(st.base), g_ac);
+    if (!g_haveAc || garage) g_acArm.Reset();
+    else g_acArm.Update(g_ac.acPos);
+    const bool pass = g_haveAc && !garage && g_acArm.armed && acEyes::InPlay(FromMatrix(st.base), g_ac);
     g_acGateOn = g_acGate.Update(pass, GetTickCount64());
     if (g_acGateOn) g_acState.store(1, std::memory_order_relaxed);
-    else if (g_haveAc) g_acState.store(garage ? 4 : 3, std::memory_order_relaxed);
+    else if (g_haveAc) g_acState.store(garage ? 4 : !g_acArm.armed ? 5 : 3, std::memory_order_relaxed);
 }
 
 bool AcEyesAllow(const Settings& s) {
@@ -1259,6 +1263,10 @@ DWORD WINAPI Watcher(void*) {
             else if (acState == 4)
                 Log("cam: AC eyes: the game camera has the garage's FOV (%.5f): the game's camera is left alone",
                     acEyes::kGarageFovY);
+            else if (acState == 5)
+                Log("cam: AC eyes: the AC has not moved %.0f m yet (the garage's never does; boost a little): the game's "
+                    "camera is left alone",
+                    acEyes::MoveArm::kArm);
             else if (acState == 3)
                 Log("cam: AC eyes: the game camera is over %.0f m from the AC (a scene's camera?): the game's camera is "
                     "left alone",

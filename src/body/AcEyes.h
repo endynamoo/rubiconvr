@@ -62,6 +62,29 @@ inline bool InPlay(const CamPose& game, const Anchor& a) { return camwrite::Len(
 inline constexpr float kGarageFovY = 0.48869f;
 inline bool GarageFov(float fovY) { return std::fabs(fovY - kGarageFovY) < 0.002f; }
 
+// Armed only once the AC has really moved (run30, 2026-12-22: a garage screen's FOV is 0.73837, not the
+// garage's 0.48869, and the head took the garage's camera; the owner: "my head still has too much control
+// in the garage"). The garage's AC never moves; in a sortie the player boosts. The origin restarts on
+// first sight and on a jump (a load or a teleport moves it over kJump in one step), so a load's jump never
+// arms; Reset() (no anchor, the garage's FOV) disarms. pure: ac_eyes_selftest.
+struct MoveArm {
+    static constexpr float kArm = 3.0f;    // metres from the origin that arm it
+    static constexpr float kJump = 20.0f;  // metres in one step: a load or a teleport, not a move
+    bool armed = false, have = false;
+    V3 origin, last;
+    void Reset() { *this = MoveArm{}; }
+    bool Update(V3 p) {
+        if (!have || camwrite::Len(p - last) > kJump) {
+            origin = p;
+            have = true;
+            armed = false;
+        }
+        last = p;
+        if (!armed && camwrite::Len(p - origin) >= kArm) armed = true;
+        return armed;
+    }
+};
+
 // The skeletons named c0000 and c0001 are the base character's rigs (the pilot), not the AC's: never
 // the eyes' rest pose (22d8e1f chose c0001).
 inline bool BaseCharacterRig(const char* name) {
