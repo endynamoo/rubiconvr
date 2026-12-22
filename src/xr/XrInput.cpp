@@ -51,6 +51,7 @@ stereo::SeqBox<stereo::HandsSnapshot> g_handsBox;  // one writer: the XR thread
 constexpr uint32_t kHandsKept = 4;
 stereo::SeqBox<stereo::HandsSnapshot> g_handsLast[kHandsKept];  // the last few, for HandsOfHead
 stereo::ShownAge g_shownAge;  // the XR thread's
+std::atomic<int> g_armsLate{0};  // frames (ArmsDrawnLate)
 bool g_handsLogged[2] = {false, false};
 
 // Reloads by hand: the thumbs and triggers out, the vibrations in (one waiting per hand, xr/HandTouch.h PackPulse).
@@ -366,7 +367,7 @@ void Sync(XrSession session) {
 struct LeadLog {
     uint64_t at = 0;
     uint32_t frames = 0, hands = 0;
-    double leadMs = 0, brakeMs = 0, brakeMostMs = 0, us = 0, usMost = 0;
+    double leadMs = 0, lateMs = 0, brakeMs = 0, brakeMostMs = 0, us = 0, usMost = 0;
 
     void Tell(uint64_t nowMs, const stereo::HandTrackConfig& words, int aheadFrames, double periodMs) {
         if (!at) at = nowMs;
@@ -380,9 +381,9 @@ struct LeadLog {
             std::snprintf(how, sizeof(how), "%s", words.lead == stereo::LeadKind::Off     ? "off: the head pose's"
                                                   : words.lead == stereo::LeadKind::Fixed ? "the file's"
                                                                                           : "auto, not measured yet: the head pose's");
-        Log("hands: taken %.1f ms past the headset's frame (%s); the camera's head %d frame(s) past it; a braking hand got %.2f ms less (%.1f at most); "
+        Log("hands: taken %.1f ms past the headset's frame (%s; %.1f ms of it: the arms are drawn later than their camera); the camera's head %d frame(s) past it; a braking hand got %.2f ms less (%.1f at most); "
             "located in %.0f us (%.0f at most)",
-            leadMs / n, how, aheadFrames, brakeMs / h, brakeMostMs, us / n, usMost);
+            leadMs / n, how, lateMs / n, aheadFrames, brakeMs / h, brakeMostMs, us / n, usMost);
         *this = {};
         at = nowMs;
     }
@@ -402,7 +403,8 @@ void LocateHands(XrSpace base, XrSpace view, XrTime display, XrDuration period, 
     handtrack::Start();
     const stereo::HandTrackConfig words = handtrack::Words();
     const bool led = words.lead != stereo::LeadKind::Off;
-    const int64_t lead = stereo::LeadNs(words.lead, words.leadMs, g_shownAge, aheadFrames, period);
+    const int64_t late = words.lateMs < 0 ? g_armsLate.load(std::memory_order_relaxed) * period : static_cast<int64_t>(static_cast<double>(words.lateMs) * 1e6);
+    const int64_t lead = stereo::LeadNs(words.lead, words.leadMs, g_shownAge, aheadFrames, period, late);
     const XrTime time = display + lead;
     stereo::HandsSnapshot snap;
     snap.displayTime = time;
@@ -495,6 +497,7 @@ void LocateHands(XrSpace base, XrSpace view, XrTime display, XrDuration period, 
     const double us = static_cast<double>(pace::NowNs() - snap.locatedNs) * 1e-3;
     ++told.frames;
     told.leadMs += static_cast<double>(lead) * 1e-6;
+    told.lateMs += words.lead == stereo::LeadKind::Auto ? static_cast<double>(late) * 1e-6 : 0.0;
     told.us += us;
     told.usMost = std::max(told.usMost, us);
     told.Tell(snap.tickMs, words, aheadFrames, static_cast<double>(period) * 1e-6);
@@ -503,6 +506,8 @@ void LocateHands(XrSpace base, XrSpace view, XrTime display, XrDuration period, 
 void WantHands(bool want) { g_wantHands.store(want, std::memory_order_relaxed); }
 
 bool NewestHands(stereo::HandsSnapshot* out) { return g_handsBox.Read(out); }
+
+void ArmsDrawnLate(int frames) { g_armsLate.store(frames, std::memory_order_relaxed); }
 
 bool HandsOfHead(int64_t headTime, stereo::HandsSnapshot* out) {
     stereo::HandsSnapshot s;

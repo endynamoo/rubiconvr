@@ -472,6 +472,9 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     g_aimFrame.place = false;
     const uint64_t now = GetTickCount64();
     stereo::HandsSnapshot hands;
+    // An answer written `at pose` is drawn a frame late, as far as run70's picture shows (docs/HAND-LEAD.md); the palettes'
+    // writer puts each on its own frame.
+    xrinput::ArmsDrawnLate(g_cfg.at == Hook::Pose && !g_held.load(std::memory_order_relaxed) ? 1 : 0);
     g_aimFrame.haveHands = xrinput::NewestHands(&hands) && now - hands.tickMs < 250;
     if (g_aimFrame.haveHands && hands.led && in.haveHead) HandsBesideCamera(seen ? eye.displayTime : head.displayTime, in.head, &hands);
     if (g_aimFrame.haveHands) {

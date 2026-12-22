@@ -68,13 +68,14 @@ DWORD WINAPI Run(void*) {
                 const stereo::HandTrackConfig c = stereo::ParseHandTrack(text, &errors);
                 g_words.Write(c);
                 g_trace.store(c.trace, std::memory_order_release);
-                char lead[64];
+                char lead[64], late[24] = "auto";
+                if (c.lateMs >= 0) std::snprintf(late, sizeof(late), "%.1f ms", c.lateMs);
                 if (c.lead == stereo::LeadKind::Fixed) std::snprintf(lead, sizeof(lead), "%.1f ms past the headset's frame", c.leadMs);
                 else
                     std::snprintf(lead, sizeof(lead), "%s", c.lead == stereo::LeadKind::Auto ? "auto, for the moment the picture lights up" : "OFF, as before");
-                Log("hands: lead %s, less for a braking hand %s; a controller out of the cameras' sight: %s (hold after %.2f s, back in %.2f s); trace %s%s%s "
+                Log("hands: lead %s, late arms %s, less for a braking hand %s; a controller out of the cameras' sight: %s (hold after %.2f s, back in %.2f s); trace %s%s%s "
                     "(%ls%s)",
-                    lead, c.brake ? "on" : "off", c.hold ? "held where it was" : "as the headset guesses it", c.grace, c.back, c.trace ? "on" : "off",
+                    lead, late, c.brake ? "on" : "off", c.hold ? "held where it was" : "as the headset guesses it", c.grace, c.back, c.trace ? "on" : "off",
                     errors.empty() ? "" : "; IGNORED: ",
                     errors.c_str(), stereo::kHandsFile, has ? "" : " is not there: the defaults");
             }
