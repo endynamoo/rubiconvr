@@ -392,6 +392,12 @@ rv_selftest(reticle_ray_selftest)
 target_sources(rubiconvr PRIVATE src/aim/HandRay.cpp src/xr/XrAimDots.cpp)
 rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
 # --- end Hand rays ---
+# Manual reloads, the game's side (docs/RELOAD.md): the arm weapons' magazines read through the bridge, and their
+# reload held open until the player's magazine is in, behind rubiconvr_reload.txt (hold on) and the read-only
+# rubiconvr_reload_probe.txt. Pure parts: the words (reload/AmmoConfig.h), the hold (AmmoHold.h), the probe's lines
+# (AmmoProbe.h), the slots (bridge/AmmoObjects.h).
+target_sources(rubiconvr PRIVATE src/reload/WeaponAmmo.cpp)
+rv_selftest(weapon_ammo_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
@@ -487,6 +493,33 @@ target_include_directories(palette_sortie_selftest PRIVATE ${openxr_SOURCE_DIR}/
 target_sources(rubiconvr PRIVATE src/body/HeadXf.cpp)
 rv_selftest(head_xf_selftest)
 # --- end Head hide --------------------------------------------------------------------------
+# --- Reload sound -----------------------------------------------------------------------------
+# Manual reloads (docs/RELOAD.md "Sound and feel"): a sound for each reload::Event, made at the start and played
+# through WASAPI while rubiconvr_reload.txt is there (src/reload/ReloadSound.h). Pure parts: the synthesis
+# (ReloadSynth.h), the ring, the takes and the mixer (ReloadSoundLogic.h), the vibration patterns (ReloadFeel.h).
+# reload_sound_selftest --write-wavs <folder> writes docs/reload-sounds; it plays nothing.
+target_sources(rubiconvr PRIVATE src/reload/ReloadSound.cpp)
+target_link_libraries(rubiconvr PRIVATE avrt ole32)
+rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/common/Log.cpp)
+target_compile_definitions(reload_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
+# The hands: a magazine from the hip with the thumbrest, the magnet at the other arm's weapon, the withheld trigger.
+# Pure parts: reload/ReloadConfig.h, ReloadFlow.h, ReloadSim.h and input/TriggerHold.h.
+target_sources(rubiconvr PRIVATE src/reload/Reload.cpp)
+rv_selftest(reload_flow_selftest)
+# --- end Reload sound -------------------------------------------------------------------------
+# --- Reload picture ---------------------------------------------------------------------------
+# Manual reloads (docs/RELOAD.md "The magazine and its well"): each arm weapon's magazine well for the hands, and our own
+# magazines drawn into both finished eye images (src/reload/MagazineView.h), behind rubiconvr_reload.txt's `mesh` and
+# `well` lines. Pure parts: the shapes (MagMesh.h), the wells and words (WellMath.h), falling, sparks, projection and
+# light (MagMotion.h), what a frame shows (MagScene.h), the weapons' bones (WeaponBones.h).
+target_sources(rubiconvr PRIVATE src/reload/MagDraw.cpp src/reload/MagazineView.cpp)
+rv_selftest(magazine_selftest)
+# The drawing on WARP: both eyes, hidden by a scene's depth, the debug layer silent. --png <folder> writes the pictures.
+rv_selftest(magazine_draw_selftest SOURCES src/reload/MagDraw.cpp src/common/Log.cpp)
+target_compile_definitions(magazine_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
+# --- end Reload picture -----------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,

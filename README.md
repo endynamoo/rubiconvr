@@ -56,6 +56,25 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Manual reloads: the hands (untested in the headset):** a thumb on the thumbrest at either hip takes a magazine, even
+  while that hand holds and fires a gun; near the other arm's weapon a magnet turns it onto the magazine well's line, draws
+  the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
+  from the game. Both controllers vibrate. `rubiconvr_reload.txt`; `sim` in it tries the gesture with made-up magazines
+  ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **Manual reloads: their sounds (untested in the headset):** grabbing a magazine, the old one leaving, the magnet
+  taking hold and letting go, the magazine seated, dropped, none left, and a dry trigger. All computed by the mod when
+  it starts, no recordings: heavy steel, hydraulics and a low end, heavier for a bigger magazine, panned to the hand.
+  Vibration patterns go with them. `sound 0..1` in `rubiconvr_reload.txt`; listen
+  without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **Manual reloads, the game's side (untested in the headset):** with `hold on` in `rubiconvr_reload.txt` an arm weapon
+  that has thrown out its magazine stays empty until yours is in, then is ready at once; the shoulder weapons reload as
+  always. In a menu, a cutscene, or with the other hand lost for two seconds, the game finishes the reload by itself.
+  `rubiconvr_reload_probe.txt` logs what the mod reads of all four weapons, and writes nothing
+  ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **Manual reloads: the magazine you see (untested in the headset):** a magazine of our own in both eyes, in the hand, on
+  its way into the gun and falling out of it, hidden by what is in front and lit by what is around it. Its shape follows
+  the weapon: a box, a drum or one large shell. Where each gun's magazine well is starts as a guess and is tuned live:
+  `mesh show` and `well` in `rubiconvr_reload.txt` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - ✅ **The gun shoots where you point it (seen with the right one; a gun in the left hand is still to try):** both barrels follow their controllers, and the shots leave along the barrel
   instead of being pulled to the reticle (the right gun, 150 shots: typically 0.1° off the controller's line, wherever the
   reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#?).

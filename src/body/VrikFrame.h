@@ -271,6 +271,7 @@ struct SolveInput {
     stereo::Pose aim[2];
     Quat lean;                       // the physics body's whole rotation undone after its yaw (identity: it stands upright)
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
+    void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
 };
 
 struct ArmReport {
@@ -279,6 +280,7 @@ struct ArmReport {
     ArmSolved solved;
     float scale = 0, fade = 0;
     float longer = 1;    // the arm against the game's (arm_length, arm_stretch)
+    float whole = 0;     // the farthest it reaches with both, shoulder to grip, metres
     float miss = 0;      // the posed hand bone to the goal, metres
     // The gun, as posed.
     bool aimed = false;  // the barrel follows the controller's aim ray
@@ -527,6 +529,7 @@ private:
         r.goal.grip = (c.fromShoulder ? shoulder : origin_) + Rot(in.lean, BaseToModel(v.grip, map));
         r.goal.fingers = Rot(in.lean, BaseToModel(v.fingers, map));
         r.goal.thumb = Rot(in.lean, BaseToModel(v.thumb, map));
+        if (in.pullGoal) in.pullGoal(side, &r.goal);
 
         // The barrel along the controller's ray: the weapon bone's rotation from it, the hand's from that.
         const Qs held = WeaponInHand(rig, a, game);
@@ -539,7 +542,7 @@ private:
         ArmGoal g;
         const V3 to = r.goal.grip - shoulder;
         const float ownLen = (l1 + l2) * c.armLength + l3;     // the arm as long as it is meant to be ...
-        const float whole = ownLen * (1.0f + c.armStretch);    // ... and stretched as far as it may
+        const float whole = r.whole = ownLen * (1.0f + c.armStretch);  // ... and stretched as far as it may
         const V3 reach = UnitOr(to, ax.fwd);
         const float dist = SoftReach(Len(to), whole, kSoftShare * whole);
         g.grip = shoulder + reach * dist;

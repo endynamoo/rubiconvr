@@ -43,6 +43,8 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
+#include "reload/MagazineView.h"
+#include "reload/Reload.h"
 #include "render/CamWrite.h"
 #include "xr/HandPose.h"
 #include "xr/StereoPose.h"
@@ -425,6 +427,7 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
         in.curl[0] = pad.pad.leftTrigger / 255.0f;
         in.curl[1] = pad.pad.rightTrigger / 255.0f;
     }
+    in.pullGoal = reload::hands::PullGoal;
     return in;
 }
 
@@ -491,6 +494,7 @@ void SolveFrame(uint64_t frame) {
     } else {
         SolveReport& r = g_stats.body;
         posed = g_solver.Step(g_rig, g_cfg, Inputs(frame, now), &g_posed, &r);
+        reload::hands::AfterArms(now, r);
         if (r.spinDeg > g_stats.spinDeg) {
             g_stats.spinDeg = r.spinDeg;
             g_stats.spinRate = r.spinRate;
@@ -513,7 +517,11 @@ void SolveFrame(uint64_t frame) {
     g_answer.layout = g_layoutGen;
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
     g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
+    g_answer.placed = !g_cfg.test && g_aimFrame.place;
+    g_answer.acPos = g_aimFrame.pos;
+    g_answer.acTurn = g_aimFrame.rot;
     g_published.Write(g_answer);
+    reload::view::AfterSolve(g_answer, g_rig.arm[0].weapon, g_rig.arm[1].weapon);
     if (!g_cfg.test) PublishRays(frame, g_answer.tickMs);
 }
 
