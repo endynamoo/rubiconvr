@@ -48,6 +48,11 @@ struct WriteRecord {
     EyeView other;
     float world[16] = {};
     float shift = 0;
+    // The camera guard (nstereo/CamGuard.h): the game's own value that `world` replaced (the same slot's, as the
+    // watcher saw it) and the game's own vertical FOV in radians (0: not known).
+    bool haveGame = false;
+    float gameWorld[16] = {};
+    float gameFovY = 0;
 };
 
 // The last N frames' records, indexed by frame. Not thread-safe: the camera write keeps it under a lock.
@@ -66,13 +71,17 @@ public:
     }
 
     // Native stereo: the same frame's right eye and the camera written for the left (after Note).
-    void NoteNative(uint64_t frame, const EyeView& right, const float world[16], float shift) {
+    void NoteNative(uint64_t frame, const EyeView& right, const float world[16], float shift,
+                    const float* gameWorld = nullptr, float gameFovY = 0) {
         if (frame == 0) return;
         WriteRecord& r = Open(frame);
         r.native = true;
         r.other = right;
         for (int i = 0; i < 16; ++i) r.world[i] = world[i];
         r.shift = shift;
+        r.haveGame = gameWorld != nullptr;
+        for (int i = 0; i < 16; ++i) r.gameWorld[i] = gameWorld ? gameWorld[i] : 0.0f;
+        r.gameFovY = gameFovY;
     }
 
     // A write failed in `frame`: the game's camera is what the frame draws.
@@ -150,6 +159,9 @@ struct Tag {
     EyeView other;
     float world[16] = {};
     float shift = 0;
+    bool haveGame = false;  // the camera guard's part (the game's own camera and FOV for this frame)
+    float gameWorld[16] = {};
+    float gameFovY = 0;
 
     bool Usable() const { return (status == TagStatus::Ok || status == TagStatus::Carried) && eye != kNoEye; }
 };
@@ -183,6 +195,9 @@ Tag TagPresent(const WriteLog<N>& log, uint64_t presentSeq, int lag) {
             t.other = r.other;
             for (int i = 0; i < 16; ++i) t.world[i] = r.world[i];
             t.shift = r.shift;
+            t.haveGame = r.haveGame;
+            for (int i = 0; i < 16; ++i) t.gameWorld[i] = r.gameWorld[i];
+            t.gameFovY = r.gameFovY;
         }
         return t;
     }

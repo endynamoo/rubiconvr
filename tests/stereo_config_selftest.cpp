@@ -75,6 +75,13 @@ int main() {
         Check(scan.errors.empty() && scan.config.verifyFast && scan.config.slowScan && !k.config.verifyFast &&
                   !k.config.slowScan,
               "the scan's words: verifyfast, slowscan (off by default)");
+        const StereoParse g0 = ParseStereoConfig("eyes\n"), g1 = ParseStereoConfig("eyes\nguard off\n"),
+                          g2 = ParseStereoConfig("eyes\nguard log\n"), g3 = ParseStereoConfig("guard off\nguard on\nguard log\n");
+        Check(g0.config.guard && !g0.config.guardLog && g1.errors.empty() && !g1.config.guard && g2.errors.empty() &&
+                  g2.config.guard && g2.config.guardLog && g3.config.guard && g3.config.guardLog,
+              "the camera guard: on by default, `guard off`, `guard log` (it stays on), `guard on`");
+        Check(!ParseStereoConfig("guard\n").errors.empty() && !ParseStereoConfig("guard maybe\n").errors.empty(),
+              "guard: nothing or an unknown word is an error");
         const StereoParse one = ParseStereoConfig("skiplists 7\n");
         Check(one.errors.empty() && one.config.skipFirst == 7 && one.config.skipLast == 7, "skiplists N: that one list");
         const StereoConfig none = ParseStereoConfig("eyes\n").config;

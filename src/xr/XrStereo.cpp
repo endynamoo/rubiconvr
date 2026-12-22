@@ -23,6 +23,7 @@
 #include "common/Log.h"
 #include "render/FramePace.h"
 #include "upscale/StereoUpscale.h"
+#include "ui/UiSplit.h"
 #include "xr/GameEyeSource.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
@@ -524,7 +525,10 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
     // A game-fed source that went quiet (no new pair for StaleAfterMs: a menu, a load): no layer, so M1's
     // flat screen shows; said in the log each time it changes, never silently.
     const uint32_t staleMs = g_source ? g_source->StaleAfterMs() : 0;
-    const bool stale = staleMs && g_shown.frameId && now - g_lastPairMs > staleMs;
+    // The game paused (it draws no scene) with its HUD on a panel of its own: the last pair stays, the menu is on the
+    // panel. With the HUD still in the picture the flat screen shows it, as in any menu.
+    const bool still = g_gameOn && stereo::gameeyes::SceneStill() && uisplit::Enabled() && uisplit::Settings().mode == ui::Mode::On;
+    const bool stale = staleMs && g_shown.frameId && now - g_lastPairMs > staleMs && !still;
     if (stale != g_stale) {
         g_stale = stale;
         if (stale) {

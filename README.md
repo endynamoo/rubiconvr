@@ -71,6 +71,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   A cap at the headset's own rate only: a slower game is never held and the headset's rate is never touched.
   `rubiconvr_pace.txt` (`on|off`, `lead <ms>`, `log`, `ahead on|off`); the `pace:` log line counts pairs shown
   once, repeated and skipped ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+- 🧪 **No more one-frame flashes of the game's own camera (untested):** now and then the game drew a whole frame
+  from its third-person camera before the head camera replaced it. In native stereo the mod now checks each
+  frame's camera at Present and keeps such a frame from the headset (the one before stays up for that frame),
+  and the head camera is written sooner after the game's. `guard off` in `rubiconvr_native.txt` turns it off,
+  `guard log` logs each frame (#?).
 - 🧪 **The AC's own head out of your view, a second way (untested):** the entity fields tried so far did not
   hide the head in play, so the mod can now leave the head's draw calls out in its own D3D12 layer, for both
   eyes, in the passes that draw your view only, so the head's shadow stays. `learn` in

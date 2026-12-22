@@ -288,6 +288,9 @@ rv_selftest(nstereo_selftest)
 # The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
 # a benchmark on 1.2 MB.
 rv_selftest(ns_scan_selftest)
+# The camera guard (src/nstereo/CamGuard.h, docs/CAMERA-GUARD.md): was the frame drawn with our camera or the
+# game's own; the verdict from the scan's counts, the tolerances, the lens.
+rv_selftest(cam_guard_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 # --- AC eyes ---------------------------------------------------------------------------------
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found

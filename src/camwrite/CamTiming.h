@@ -178,4 +178,16 @@ struct WritePacer {
     }
 };
 
+// Whether the spinning watcher may hand its core to another thread now (SwitchToThread: when another thread is
+// ready there, a whole time slice goes, and a game write in it stays the game's camera for that long). `sinceMs`:
+// since this frame's first game write was seen (negative: none seen yet). Yes: 1 to 3 ms after it (the frame's
+// cameras are written, each slot within some tenths of a millisecond of the first; the next frame's are 4 ms or
+// more away at 240 frames a second), and when the game has written none for 100 ms (menus, loading: nothing to
+// lose).
+inline constexpr double kYieldFromMs = 1.0, kYieldToMs = 3.0, kYieldIdleMs = 100.0;
+inline bool MayYield(double sinceMs) {
+    if (sinceMs < 0) return true;
+    return (sinceMs >= kYieldFromMs && sinceMs <= kYieldToMs) || sinceMs >= kYieldIdleMs;
+}
+
 }  // namespace rv::camwrite

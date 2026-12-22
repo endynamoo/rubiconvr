@@ -69,6 +69,7 @@ void RecentreHead(int64_t changeTime);
 struct CameraCandidate {
     float world[16];   // CSCamera world rows R, U, F, P
     uint8_t source;    // 0: ours (the left eye); 1..4: the game's own value of slot 0..3
+    uint8_t slots;     // the slots this very value was written into (ours) or seen in (the game's): bit = slot
 };
 inline constexpr size_t kCandidates = 24;
 size_t CameraCandidates(CameraCandidate* out, size_t max);
