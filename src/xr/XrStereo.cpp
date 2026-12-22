@@ -21,6 +21,7 @@
 
 #include "camwrite/StereoConfig.h"
 #include "common/Log.h"
+#include "director/DirectorLive.h"
 #include "flicker/FlickerMeter.h"
 #include "render/FramePace.h"
 #include "upscale/StereoUpscale.h"
@@ -563,6 +564,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
     in.havePair = g_shown.frameId != 0;
     in.paused = g_gameOn && stereo::gameeyes::SceneStill();
     in.panel = in.paused && uisplit::Splitting();
+    in.theater = g_gameOn && director::Theater();
     in.everCamera = g_gameOn && stereo::gameeyes::CameraLostMs(&in.cameraLostMs);
     in.staleMs = g_source ? g_source->StaleAfterMs() : 0;
     in.playMs = stereo::gameeyes::PlayHoldMs();

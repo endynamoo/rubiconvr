@@ -2570,7 +2570,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     const uint64_t copies = g_copyLists.exchange(0, std::memory_order_relaxed);
     ReplaySkip safety;
     if (newRule) {
-        safety = g_load.Judge({frameMs, unsafe, camera, camwrite::AcEyesOn(), lists.size(), copies, GetTickCount64()});
+        safety = g_load.Judge({frameMs, unsafe, camera, camwrite::HeadAtEyes(), lists.size(), copies, GetTickCount64()});
         static uint64_t saidMs = 0;
         if (g_load.Began() && camera && GetTickCount64() - saidMs >= 1000) {
             saidMs = GetTickCount64();

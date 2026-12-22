@@ -90,8 +90,11 @@ void RequestRecenter();
 // The yaw (radians, the game's convention) the head camera last turned from, face-look's or its own facing.
 bool LastFacingYaw(float* out);
 // The head camera sits at the AC's eyes, in play: the AC eyes' gate is on (an anchor in a sortie, not the
-// garage's FOV, the game camera near the AC).
+// garage's FOV, the game camera near the AC), and the parts that work there may (with the director, docs/DIRECTOR.md:
+// not on the wreck of an AC that is down).
 bool AcEyesOn();
+// The head camera alone sits there: for what hides the AC's head from it, and for native stereo's watch over loads.
+bool HeadAtEyes();
 // How far ahead of the AC's head bone the head camera sits, along the view's base, AC metres (the head file's
 // eye_forward; 0 without `anchor ac`): the VRIK body puts the hands' origin there too.
 float AcEyeForward();

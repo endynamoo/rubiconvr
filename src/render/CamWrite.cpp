@@ -36,6 +36,7 @@
 #include "camwrite/StereoConfig.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "director/DirectorLive.h"  // --- The director ---
 #include "input/StickFrame.h"
 #include "launcher/GraphicsConfig.h"
 #include "probe/CameraScan.h"
@@ -440,6 +441,7 @@ void DecideAcGate(const Settings& s, const CamState& st) {
     float fov = 0;
     TryRead(&fov, st.ptr + kFovFields[0], 4);
     if (!(st.fovWrittenOk && fov == st.fovWritten.v[0])) g_acGameFov = fov;  // ours never counts as the game's
+    if (director::On()) return;  // TakeDirector has the gate
     const bool garage = acEyes::GarageFov(g_acGameFov);
     if (!g_haveAc || garage) g_acArm.Reset();
     else g_acArm.Update(g_ac.acPos);
@@ -456,6 +458,17 @@ void DecideAcGate(const Settings& s, const CamState& st) {
 bool AcEyesAllow(const Settings& s) {
     if (!s.head || !s.headCfg.anchorAc) return true;
     return g_haveAc && g_acGateOn;
+}
+
+// --- The director (docs/DIRECTOR.md): while it decides, its answer is the gate, in every pass: also while the game
+// writes no camera, and without the AC having to move first. ---
+void TakeDirector(const Settings& s) {
+    if (!director::On() || !s.head || !s.headCfg.anchorAc) return;
+    const bool on = g_haveAc && director::Allows(director::Part::Camera);
+    if (on && !g_acGateOn) g_haveRef = false;  // handed back: the AC's front is where the head looks now
+    g_acGateOn = on;
+    if (on) g_acState.store(1, std::memory_order_relaxed);
+    else if (g_haveAc) g_acState.store(6, std::memory_order_relaxed);
 }
 // --- end AC eyes ---
 
@@ -1064,6 +1077,9 @@ void ApplyLocked(Source src) {
     // SetEvent calls) wait until every camera of this pass is written: `gameSeen`, `ourDone`.
     int64_t gameSeen[kCameraCount] = {}, ourDone[kCameraCount] = {};
     UpdateAcEyes(s);        // AC eyes: the newest published anchor (a copy, no game memory)
+    TakeDirector(s);        // The director's gate, when it decides
+    bool gameWrote = false;  // The director: what the game wrote into the camera the gate looks at
+    CamMatrix gameWrites;
     WatchPlace(s);          // The camera's path, `path csv` only
     for (size_t c = 0; c < kCameraCount; ++c) {
         CamState& st = g_cams[c];
@@ -1097,6 +1113,8 @@ void ApplyLocked(Source src) {
             if (!acGated && s.head && s.headCfg.anchorAc && (c == 1 || !r.ok[1])) {
                 DecideAcGate(s, st);
                 acGated = true;
+                gameWrote = true;
+                gameWrites = st.base;
             }
         }
         // --- AC eyes: not in play: the game's camera stays the game's (its near plane and lens too) ---
@@ -1104,6 +1122,11 @@ void ApplyLocked(Source src) {
         if (write && st.haveBase && !acAllow) {
             if (st.nearWrittenOk) ApplyNear(st, 0.0f);
             if (st.haveWritten) published = true;
+            // The director let go without a write of the game's (a movie, a load): its own camera goes back.
+            if (director::On() && st.haveWritten && SameBits(cur, st.written) && WriteMatrix(st.ptr, st.base)) {
+                st.seen = st.base;
+                st.haveSeen = true;
+            }
             st.haveWritten = false;
             st.lensMask = 0;  // the lens code below puts the game's back
             if (s.stereo && seenAt) keptGame = true;  // this frame is the game's camera: no eye images
@@ -1239,6 +1262,7 @@ void ApplyLocked(Source src) {
             else ++g_eyeFrames[sp.eye == stereo::aer::kRight ? 1 : 0];
         }
     }
+    if (gameWrote && director::Listening()) director::NoteCamera(gameWrites, g_acGameFov);  // after the writes: a few reads
     if (anyGame) {
         // --- AC eyes: read the next frame's anchor. No wait (runs 47-48: waiting up to 1 ms for a fresh read
         // left the game's own third-person camera in place, and whole frames were drawn from it, 4 a second).
@@ -1729,6 +1753,8 @@ DWORD WINAPI Keeper(void*) {
                 Log("cam: AC eyes: the game camera is over %.0f m from the AC (a scene's camera?): the game's camera is "
                     "left alone",
                     acEyes::kInPlayRange);
+            else if (acState == 6)
+                Log("cam: AC eyes: the director gave the view to the game (its line says why): the game's camera is left alone");
             else if (lastAcState)
                 Log("cam: AC eyes off (anchor camera)");
             lastAcState = acState;
@@ -1944,10 +1970,13 @@ float AcEyeForward() { return g_acEyeForward.load(std::memory_order_relaxed); }
 
 float EyeScale() { return g_eyeScale.load(std::memory_order_relaxed); }
 
-bool AcEyesOn() {
+bool HeadAtEyes() {
     return g_enabled.load(std::memory_order_relaxed) && g_active.load(std::memory_order_acquire) &&
            g_acState.load(std::memory_order_relaxed) == 1;
 }
+
+// One column of the director's table (director/Director.h): arms, aim, reloads, sword and turning.
+bool AcEyesOn() { return HeadAtEyes() && director::Allows(director::Part::Arms); }
 // --- end Face-look ---
 
 void OnExecuteCommandLists(ID3D12CommandQueue* queue) {

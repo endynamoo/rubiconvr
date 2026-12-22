@@ -366,6 +366,14 @@ int main() {
         at(6000, true), at(6010, true), at(6020, true);
         in.paused = in.panel = true;
         Check(at(60000, false) == PairHold::Flat::No, "the pause menu on its own panel: the pair stays for as long as it takes");
+        // The director gives the view to the game (docs/DIRECTOR.md): at once, in any of these, and back with new pairs only.
+        in.theater = true;
+        Check(at(60010, true) == PairHold::Flat::Theater && h.Changed(), "a scene, a movie, a load: no old pair, not even for a frame");
+        Check(at(60020, true) == PairHold::Flat::Theater && at(60030, true) == PairHold::Flat::Theater, "... nor new ones");
+        in.theater = in.paused = in.panel = false;
+        Check(at(60040, false) != PairHold::Flat::No, "handed back: not the pair from before");
+        Check(at(60050, true) != PairHold::Flat::No && at(60060, true) != PairHold::Flat::No && at(60070, true) == PairHold::Flat::No,
+              "... but the third one drawn after it, 30 ms later");
         in = {};
         in.nowMs = 1;
         in.havePair = in.newPair = true;

@@ -19,6 +19,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/NewestBox.h"
+#include "director/DirectorLive.h"
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
 #include "platform/CleanExit.h"
@@ -264,7 +265,8 @@ DWORD WINAPI Thread(void*) {
         if (g_on.load(std::memory_order_acquire)) {
             const uint64_t now = GetTickCount64();
             // The garage, a loading, a long scene: the arms do not call then, so the flow cannot see it.
-            if (camwrite::AcEyesOn()) lastPlay = now;
+            // The director (docs/DIRECTOR.md): over a scene they stay where they are, however long it is.
+            if (camwrite::AcEyesOn() || director::Keeps(director::Part::Holsters)) lastPlay = now;
             else if (now - lastPlay > static_cast<uint64_t>(kAwayKeep * 1000)) g_forget.store(true, std::memory_order_release);
             if (now - lastSecond >= 1000) {
                 lastSecond = now;

@@ -2505,14 +2505,14 @@ DWORD WINAPI FindThread(LPVOID) {
             saidMirror = true;
         } else if (exiting::Quiet()) {
             why = "the game is closing";
-        } else if (!camwrite::AcEyesOn()) {
+        } else if (!camwrite::HeadAtEyes()) {
             why = "the AC eyes' gate is off (the garage, a menu, a scene, or no `anchor ac`)";
         } else {
             gate = true;
         }
         // Off, or the gate shut: what is still ours in a palette the game goes on using is put back as its lists come by.
         const bool want = gate && cfg.Writes();
-        g_arms.store(gate && cfg.arms, std::memory_order_relaxed);
+        g_arms.store(gate && cfg.arms && camwrite::AcEyesOn(), std::memory_order_relaxed);  // the head stays hidden on the wreck
         g_hide.store(gate && cfg.hide, std::memory_order_relaxed);
         if (writing && !want) g_restoreUntil.store(g_present.load(std::memory_order_relaxed) + kRestoreFrames, std::memory_order_release);
         writing = want;

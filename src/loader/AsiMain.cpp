@@ -23,6 +23,7 @@
 #include "carry/CarrySound.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
+#include "director/DirectorLive.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/BackgroundFocus.h"
@@ -107,6 +108,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // The game bridge: the exe's build and every address the features use, checked once; features
     // that need something missing stay off (bridge/Bridge.h, docs/GAME-BRIDGE.md). Data reads only.
     rv::bridge::Start();
+    // The director (director/Director.h, docs/DIRECTOR.md): which situation the game is in, and the view handed over and
+    // back. Only while rubiconvr_director.txt is next to the game's exe (re-read live); it reads, and writes nothing.
+    rv::director::Start();
     // M3, the AC's eyes: the body probe, only with rubiconvr_body_probe.txt next to the game's exe
     // (body/AcEyes.h; read-only). Without it, the finder starts when the head file asks for `anchor ac`.
     rv::acEyes::Start();

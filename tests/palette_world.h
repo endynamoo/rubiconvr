@@ -130,6 +130,7 @@ uint32_t CopyLayout(body::Layout* out) {
 }  // namespace acEyes
 namespace camwrite {
 bool AcEyesOn() { return g_gate.load(); }
+bool HeadAtEyes() { return g_gate.load(); }
 size_t CameraCandidates(CameraCandidate* out, size_t max) {
     if (!max) return 0;
     *out = CameraCandidate{};

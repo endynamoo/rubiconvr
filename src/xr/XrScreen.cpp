@@ -30,6 +30,7 @@
 
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "director/DirectorLive.h"
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
@@ -910,6 +911,13 @@ void RunSession() {
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* layers[2 + xraimdots::kMostLayers] = {};
         uint32_t layerCount = 0;
+        {
+            // The director gave the view to the game: the theater screen comes up where the player looks now.
+            static uint32_t theaters = 0;
+            const uint32_t n = director::Theaters();
+            if (n != theaters && !g_screenFixed) g_screenPanel.follow.Recentre();
+            theaters = n;
+        }
         if (g_haveImage) UpdateScreenPanel(frameState.predictedDisplayTime);
         if (frameState.shouldRender && stereoLayer) {
             layers[0] = stereoLayer;
