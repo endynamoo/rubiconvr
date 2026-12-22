@@ -33,6 +33,7 @@
 #include "camwrite/FaceLook.h"
 #include "camwrite/StereoConfig.h"
 #include "common/Log.h"
+#include "input/StickFrame.h"
 #include "launcher/GraphicsConfig.h"
 #include "probe/CameraScan.h"
 #include "probe/D3D12Slots.h"
@@ -628,7 +629,10 @@ bool RoomView(const Settings& s, const CamPose& game, const CamPose& eyeBase, V3
     in.ac[1] = ac.y;
     in.ac[2] = ac.z;
     in.frameYaw = roomscale::YawFromForward(eyeBase.fwd.x, eyeBase.fwd.z);
-    in.stickYaw = roomscale::YawFromForward(game.fwd.x, game.fwd.z);
+    // The yaw the left stick walks along: the game camera's, turned as the input hooks turn the stick
+    // (input/StickFrame.h, docs/LOCK-ON.md 3.4), or the follow would be turned twice.
+    in.stickYaw = roomscale::YawFromForward(game.fwd.x, game.fwd.z) +
+                  stickframe::MoveDeg(static_cast<uint32_t>(GetTickCount64())) * 0.017453292f;
     in.eyeScale = s.stereo ? s.st.scale : s.headCfg.scale;
     float v[3];
     if (!roomscale::OnCamera(in, v)) return false;

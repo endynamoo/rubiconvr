@@ -111,6 +111,8 @@ recentre: `xr/XrScreen.cpp` passes `XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PE
 `roomscale::MergeLeftStick(&c.lx, &c.ly);` (marked `--- Room scale ---`). The follow arrives in the raw
 units PadMap's dead zone expects. Known limit: with a real gamepad, a follow on the VR stick overrides the
 real pad's left stick (PadMap's `Merge` takes the VR stick when it is off centre).
+The input hooks then turn the whole left stick to where the player looks (LOCK-ON.md 3.4), so `stickYaw` is the
+game camera's yaw plus that turn; and the follow rests while the game stands still (its pause menu).
 
 **Start** (added): `loader/AsiMain.cpp`, `rv::roomscale::Start()` (the log thread).
 

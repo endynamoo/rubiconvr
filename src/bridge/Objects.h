@@ -31,7 +31,8 @@ inline constexpr uint32_t kFar[] = {0xC0, 0xC4, 0xD8, 0xDC};
 // WorldChrMan's most-read field: [guess] the player (VRIK-BODIES.md 2.3), checked by PlayerIns' vtable.
 inline constexpr uint32_t kWorldChrManPlayer = 0xA5A0;
 // PlayerIns: where the AC stands in the world, three floats (metres) [live, run27: found by watching it
-// move with the chase camera, docs/AC-EYES.md 1b; y 6.0 on the AC test's floor].
+// move with the chase camera, docs/AC-EYES.md 1b; y 6.0 on the AC test's floor]. With a target it is the
+// TARGET's point instead [live, run56: LOCK-ON.md 1.1]: the AC's place is the physics module's (body/LockOn.h).
 inline constexpr uint32_t kPlayerPosition = 0x5F0;
 // --- Face-look (FACE-LOOK.md 2) ---
 // ChrCam, the player's camera rig: [WorldChrMan] + 0xA790 (AC-PLACE-CAMRIG.md 1), 0x1190 bytes, a camera
@@ -49,6 +50,10 @@ inline constexpr size_t kFollowCamSize = 0xAD0;
 inline constexpr uint32_t kFollowCamRot = 0x1E0;        // x: pitch
 inline constexpr uint32_t kFollowCamYaw = 0x1E4;        // y: yaw, atan2(dir.x, dir.z)
 inline constexpr uint32_t kFollowCamPitchPrev = 0x210;  // the pitch its smoothing starts from
+// Lock-on (LOCK-ON.md 1.2, static read, not yet seen live): the target's id (-1: none), and whether the last update
+// turned m_camRot to it (Target Assist). The flag the update itself tests, +0x5A8, is cleared at its end.
+inline constexpr uint32_t kFollowCamTargetId = 0x5A0;
+inline constexpr uint32_t kFollowCamLocked = 0x5AA;
 // --- end Face-look ---
 }  // namespace layout
 

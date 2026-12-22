@@ -123,7 +123,7 @@ struct Record {
     uint32_t flags = 0;       //  44 Flag bits
     uint8_t cam = 0;          //  48 the camera slot (0..3)
     uint8_t source = 0;       //  49 who ran the pass: 0 watcher, 1 Present, 2 main, 3 GX
-    uint8_t lockState = 0;    //  50 body lock: 0 waiting, 1 idle, 2 turning
+    uint8_t lockState = 0;    //  50 body lock: 0 waiting, 1 idle, 2 turning, 3 locked, 4 still
     uint8_t acState = 0;      //  51 the AC eyes' state (CamWrite.cpp g_acState)
     int8_t eye = -1;          //  52 the eye written (0 left, 1 right; -1 not stereo)
     uint8_t pad[3] = {};      //  53

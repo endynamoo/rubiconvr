@@ -13,12 +13,15 @@ end.
   it, as before.
 - **B, the view's yaw base**, is ours: the view is B + the head's yaw (OpenXR LOCAL). This is face-look's
   design (FACE-LOOK.md 3, "the view keeps its own yaw base"). B starts as M when the lock engages (no jump),
-  follows the game's turns (the player's stick, lock-on), and does **not** follow the turns the auto-turn
-  causes. So the head's direction in the world stays what the head physically does.
+  follows the turns the player's stick makes, and does **not** follow the turns the auto-turn or the game
+  itself makes. So the head's direction in the world stays what the head physically does.
 - **The auto-turn:** `off` = B + head − M, the head against the mech's front, wrapped to ±180°. Over
   `threshold` (15°) the mech turns toward the head, the short way, until `off` is under `release` (3°).
 - **The player wins:** while the player's right stick is off centre (0.1), nothing is injected and B
   follows the turn; 0.2 s after the stick is let go still count as the player's turn.
+- **Lock-on, the walk and the pause** are in [LOCK-ON.md](LOCK-ON.md): under Target Assist the mech is the game's
+  and the player's stick turns the view; the left stick always walks along the view; while the game stands still
+  nothing is injected.
 
 ## How the mech is turned: the stick, not memory
 
@@ -44,9 +47,10 @@ right stick X +0.00 -> +0.31 (route steam)`.
 
 Each read of `m_camRot` (the AC eyes' anchor thread, once per game frame):
 
-1. `turned` = M's change since the last tick. B += `turned` when it is the game's turn: the player's stick
-   (or its 0.2 s tail), a jump over 45° in one tick (a reset), or, with `follow all`, any turn while idle
-   and not within 0.25 s after an auto-turn (its coast). With `follow stick` only the first two.
+1. `turned` = M's change since the last tick. B += `turned` when it is the player's stick (or its 0.2 s tail) or
+   a jump over 45° in one tick (a reset; not under a lock or as a pause ends), or, with `follow all`, any turn while
+   idle and not within 0.25 s after an auto-turn (its coast). `follow stick`, only the first two, is the default
+   since 2026-12-22 (run56: M turned 232° by itself as the pause menu closed, and took the view along).
 2. Idle → turning when |off| > `threshold`; turning → idle when |off| < `release`, the player's stick
    moves, or the head pose is lost.
 3. Turning: the rate wanted is `gain` × |off| deg/s, at most `speed`; the stick is that over what a full
@@ -54,7 +58,10 @@ Each read of `m_camRot` (the AC eyes' anchor thread, once per game frame):
 4. **What a stick turns is measured live:** whenever a stick over 0.2 is in effect (the player's or ours),
    the stick is regressed against M's rate (3 s memory). Its sign gives the stick's direction against the
    yaw (`sign auto`), its size the deg/s of a full stick (`rate auto`; 120 assumed until known). A wrong
-   first guess of the sign corrects itself within the first fraction of a second of a turn.
+   first guess of the sign corrects itself within the first fraction of a second of a turn. Not measured while
+   the game stands still or holds M on its target.
+5. A stick over 0.2 that turns M less than 1° in 0.6 s with the AC standing lets go, until something moves or
+   4 s are over (a menu nobody told us of).
 
 Defaults, and Genkō's (endynamoo/tsushimavr `src/game/NativeTurn.h`, `BodyHeading`, same author, MIT):
 
@@ -92,8 +99,10 @@ maxstick 1         # the most stick injected (0.05..1)
 minstick 0.25      # the least stick while turning (0..maxstick)
 rate auto          # what a full stick turns, deg/s: auto (measured) or 10..1000
 sign auto          # the stick against the yaw: auto (measured), 1 or -1
-follow all         # all: lock-on turns the view too (as before); stick: only the player's stick does
+follow stick       # only the player's stick turns the view; all: the game's own turns do too
 ```
+
+`lock`, `turnrate`, `flick`, `gentle` and `move`: [LOCK-ON.md](LOCK-ON.md) 4.
 
 ## The log
 
@@ -102,7 +111,7 @@ follow all         # all: lock-on turns the view too (as before); stick: only th
 - `turn: body lock ON: ...`, `turn: waiting: <why>`, `turn: turning: head off body by +17.2 deg ...`,
   `turn: idle: ... (within the release angle | the player's stick took over | no head pose)`.
 - Once a second while `on`:
-  `turn: head off body by X deg; injecting Y; cam rate Z deg/s; state idle|turning|waiting (mech, view base,
+  `turn: head off body by X deg; injecting Y; cam rate Z deg/s; state idle|turning|locked|still|waiting (mech, view base,
   head; player stick; a full stick turns N deg/s, measured|assumed|given; sign; the game read the turned
   stick K times)`.
 
@@ -122,12 +131,9 @@ follow all         # all: lock-on turns the view too (as before); stick: only th
 
 ## Known limits
 
-- With target assist on, an injected stick may release the game's lock as the player's own stick would;
-  `follow all` keeps the view with lock-on's turns while idle, but a look past the threshold still turns
-  the stick. Untested.
-- The pause menu inside a sortie: nothing in the bridge says yet that a menu is up, so if the AC eyes' gate
-  and Follow mode both hold there, a head over the threshold still moves the right stick's X. Untested.
+- Target Assist and the pause menu: [LOCK-ON.md](LOCK-ON.md). Without native stereo the pause is only guessed from Start
+  and nothing moving.
 - Switching the lock off (or the gate closing) puts the view back on the mech's front: the view jumps by
   the angle between B and M.
 - A real gamepad's stick is seen only by the hooks (it wins there); the controller reads the VR stick, so a
-  real pad's turn moves the view only through `follow all`.
+  real pad's turn moves the view only with `follow all`.

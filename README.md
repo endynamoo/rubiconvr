@@ -57,6 +57,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
 - Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
+- 🧪 **Locked on an enemy: the view stays in your AC, and you walk where you look (untested in the headset):** with a
+  target the game keeps the enemy's place where the mod read the AC's, so the camera stood at the enemy while your AC
+  walked away; it now always follows the AC's body. Pushing the left stick goes where you look, whatever the mech
+  faces. Under Target Assist the mech stays on the enemy, the right stick turns your view without breaking the lock,
+  and a flick of it still reaches the game. In the pause menu nothing is pushed any more, and the view is where you
+  left it when you resume ([docs/LOCK-ON.md](docs/LOCK-ON.md)) (#?).
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right
