@@ -43,6 +43,9 @@ struct RvD3D12Slots {
     unsigned listExecuteIndirect;
     // Native stereo step 1 (the view-constant search): the CBVs the game makes
     unsigned deviceCreateConstantBufferView;
+    // Native stereo: which fences the CPU watches (ID3D12Fence)
+    unsigned fenceGetCompletedValue;
+    unsigned fenceSetEventOnCompletion;
 };
 
 extern const struct RvD3D12Slots rv_d3d12_slots;

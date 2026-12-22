@@ -128,6 +128,35 @@ inline const char* ReplaySkipName(ReplaySkip s) {
     return "?";
 }
 
+// What the game does with a fence (run14: about 990 signals a second on fences another queue waits on, at
+// the title, every frame, in one launch and none in another): a queue's GPU-side Wait is synchronisation
+// and frees nothing; the CPU watching a fence (GetCompletedValue, SetEventOnCompletion) is how the game
+// learns work is done and recycles its memory.
+struct FenceUse {
+    bool gpuWaited = false;   // some queue waits on it
+    bool cpuWatched = false;  // the CPU reads its progress
+};
+
+enum class FencePolicy {
+    Hold,    // no queue waits on it: held until the replay is queued (the CPU cannot learn early)
+    Pass,    // queues wait on it, the CPU never reads it: released at once (GPU sync only, frees nothing)
+    Unsafe,  // both: it cannot be held (a queue would deadlock) and the CPU may recycle early: the frame is skipped
+};
+
+inline FencePolicy PolicyFor(const FenceUse& u) {
+    if (!u.gpuWaited) return FencePolicy::Hold;
+    return u.cpuWatched ? FencePolicy::Unsafe : FencePolicy::Pass;
+}
+
+inline const char* FencePolicyName(FencePolicy p) {
+    switch (p) {
+        case FencePolicy::Hold: return "held until the replay";
+        case FencePolicy::Pass: return "passed (GPU sync only)";
+        case FencePolicy::Unsafe: return "UNSAFE (queue-waited and CPU-watched)";
+    }
+    return "?";
+}
+
 inline constexpr double kLoadingFrameMs = 40.0;
 inline constexpr int kLoadingCooldown = 120;
 

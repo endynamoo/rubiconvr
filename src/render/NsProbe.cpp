@@ -611,6 +611,23 @@ Hook<PFN_CopyDescriptorsSimple> g_hCopyDescriptors;
 using PFN_CreateCbv = void(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_CONSTANT_BUFFER_VIEW_DESC*,
                                                D3D12_CPU_DESCRIPTOR_HANDLE);
 Hook<PFN_CreateCbv> g_hCreateCbv;
+using PFN_FenceValue = UINT64(STDMETHODCALLTYPE*)(ID3D12Fence*);
+using PFN_FenceEvent = HRESULT(STDMETHODCALLTYPE*)(ID3D12Fence*, UINT64, HANDLE);
+Hook<PFN_FenceValue> g_hFenceValue;
+Hook<PFN_FenceEvent> g_hFenceEvent;
+
+// Native stereo: which fences the CPU watches (render/NsReplay.h).
+UINT64 STDMETHODCALLTYPE HkFenceValue(ID3D12Fence* self) {
+    const auto call = Orig(g_hFenceValue);
+    nsreplay::OnFencePoll(self, false);
+    return call(self);
+}
+
+HRESULT STDMETHODCALLTYPE HkFenceEvent(ID3D12Fence* self, UINT64 value, HANDLE event) {
+    const auto call = Orig(g_hFenceEvent);
+    nsreplay::OnFencePoll(self, true);
+    return call(self, value, event);
+}
 Hook<PFN_CreateCommitted> g_hCommitted;
 Hook<PFN_CreatePlaced> g_hPlaced;
 Hook<PFN_CreateCommitted1> g_hCommitted1;
@@ -1247,6 +1264,15 @@ void InstallDeviceHooks(ID3D12Device* device, const char* when) {
     if (nsreplay::Armed()) {
         listmirror::Install(device);
         nsreplay::OnMirrorInstalled();
+        ID3D12Fence* fence = nullptr;
+        if (SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))) && fence) {
+            void** fv = *reinterpret_cast<void***>(fence);
+            Install(g_hFenceValue, fv[s.fenceGetCompletedValue], reinterpret_cast<void*>(&HkFenceValue),
+                    "ID3D12Fence::GetCompletedValue");
+            Install(g_hFenceEvent, fv[s.fenceSetEventOnCompletion], reinterpret_cast<void*>(&HkFenceEvent),
+                    "ID3D12Fence::SetEventOnCompletion");
+            fence->Release();
+        }
     }
 }
 

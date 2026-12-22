@@ -120,15 +120,48 @@ struct Held {
 std::mutex g_holdMutex;
 std::vector<Held> g_held;
 int64_t g_heldSince = 0;
-nstereo::FenceBook g_book;
 
-// Issues every held signal, in order. g_holdMutex held.
-void FlushHeldLocked() {
+// What the game does with each fence (never freed: the game makes few).
+struct FenceRec {
+    std::atomic<bool> gpuWaited{false}, cpuWatched{false};
+    std::atomic<uint64_t> sigPresent{0}, sigOther{0}, waits{0}, polls{0}, events{0}, held{0}, passed{0}, unsafe{0};
+    std::atomic<void*> waitQueue{nullptr}, signalQueue{nullptr};
+    uint64_t logged[8] = {};  // the counters at the last log (the worker's)
+};
+SRWLOCK g_fenceLock = SRWLOCK_INIT;
+std::unordered_map<void*, FenceRec*> g_fences;
+
+FenceRec* FenceOf(void* fence) {
+    AcquireSRWLockShared(&g_fenceLock);
+    auto it = g_fences.find(fence);
+    FenceRec* r = it != g_fences.end() ? it->second : nullptr;
+    ReleaseSRWLockShared(&g_fenceLock);
+    if (r) return r;
+    AcquireSRWLockExclusive(&g_fenceLock);
+    FenceRec*& slot = g_fences[fence];
+    if (!slot) slot = new FenceRec;
+    r = slot;
+    ReleaseSRWLockExclusive(&g_fenceLock);
+    return r;
+}
+
+nstereo::FenceUse UseOf(const FenceRec* r) {
+    return {r->gpuWaited.load(std::memory_order_acquire), r->cpuWatched.load(std::memory_order_acquire)};
+}
+
+// Issues every held signal, in order. g_holdMutex held. True when one of them is on a fence the CPU watches
+// (released before the replay: the frame is unsafe).
+bool FlushHeldLocked() {
     PFN_Signal call = g_signal.load(std::memory_order_acquire);
-    if (!call) return;
-    for (const Held& h : g_held) call(h.queue, h.fence, h.value);
+    if (!call) return false;
+    bool watched = false;
+    for (const Held& h : g_held) {
+        call(h.queue, h.fence, h.value);
+        watched |= FenceOf(h.fence)->cpuWatched.load(std::memory_order_relaxed);
+    }
     g_held.clear();
     g_heldSince = 0;
+    return watched;
 }
 
 // ---- Stats (per second) --------------------------------------------------------------------------------------
@@ -460,7 +493,7 @@ void LogSecond() {
     }
     Log("native: per second: %llu frames, replayed %llu (%llu with the right eye's constants); skipped: %s; %.1f lists "
         "and %.1f restoring transitions a replay; game signals held %llu (released late %llu, by a queue's wait %llu; "
-        "%llu on fences a queue waits on, never held)",
+        "%llu on queue-waited AND CPU-watched fences: unsafe)",
         static_cast<unsigned long long>(s.frames), static_cast<unsigned long long>(s.ran),
         static_cast<unsigned long long>(s.eyes), skips.empty() ? "none" : skips.c_str(),
         s.ran ? static_cast<double>(s.lists) / static_cast<double>(s.ran) : 0.0,
@@ -529,6 +562,45 @@ void ReadSwitch(bool first) {
     if (!p.errors.empty()) Log("native: %ls: ignored: %s", camwrite::kNativeFile, p.errors.front().c_str());
 }
 
+// Every 10 s: each fence the game used since the last log, who signals it, who waits on it, whether the CPU
+// watches it, and what the replay does with its signals.
+void LogFences(double seconds) {
+    struct Row {
+        void* fence;
+        FenceRec* r;
+    };
+    std::vector<Row> rows;
+    AcquireSRWLockShared(&g_fenceLock);
+    for (const auto& [f, r] : g_fences) rows.push_back({f, r});
+    ReleaseSRWLockShared(&g_fenceLock);
+    ID3D12CommandQueue* present = PresentQueue();
+    int shown = 0;
+    for (const Row& row : rows) {
+        FenceRec* r = row.r;
+        const uint64_t now[8] = {r->sigPresent.load(), r->sigOther.load(), r->waits.load(), r->polls.load(),
+                                 r->events.load(), r->held.load(), r->passed.load(), r->unsafe.load()};
+        uint64_t d[8];
+        bool any = false;
+        for (int i = 0; i < 8; ++i) {
+            d[i] = now[i] - r->logged[i];
+            r->logged[i] = now[i];
+            any |= d[i] != 0;
+        }
+        if (!any || shown >= 24) continue;
+        ++shown;
+        void* wq = r->waitQueue.load();
+        void* sq = r->signalQueue.load();
+        Log("native: fence %p: signals %.1f/s on the present queue, %.1f/s on %s; GPU waits %.1f/s (%s); CPU reads "
+            "%.1f/s, events %.1f/s -> %s (held %.1f/s, passed %.1f/s, unsafe %.1f/s)",
+            row.fence, static_cast<double>(d[0]) / seconds, static_cast<double>(d[1]) / seconds,
+            sq && sq != present ? "another queue" : "other queues", static_cast<double>(d[2]) / seconds,
+            !wq ? "none" : (wq == present ? "by the present queue" : "by another queue"),
+            static_cast<double>(d[3]) / seconds, static_cast<double>(d[4]) / seconds,
+            nstereo::FencePolicyName(nstereo::PolicyFor(UseOf(r))), static_cast<double>(d[5]) / seconds,
+            static_cast<double>(d[6]) / seconds, static_cast<double>(d[7]) / seconds);
+    }
+}
+
 // Once a second: a removed device (a GPU hang or fault) turns the replay off for the run, said once.
 void CheckDevice() {
     if (g_removed.load(std::memory_order_acquire) || !g_fence) return;
@@ -547,7 +619,7 @@ void CheckDevice() {
 
 DWORD WINAPI Worker(void*) {
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0;
+    uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0, lastFences = GetTickCount64();
     for (;;) {
         Job job;
         bool have = false;
@@ -568,8 +640,7 @@ DWORD WINAPI Worker(void*) {
             std::lock_guard lock(g_holdMutex);
             if (!g_held.empty() && Ms(Qpc() - g_heldSince) > kHoldMostMs) {
                 const size_t n = g_held.size();
-                FlushHeldLocked();
-                g_frameUnsafe.store(true, std::memory_order_release);
+                if (FlushHeldLocked()) g_frameUnsafe.store(true, std::memory_order_release);
                 std::lock_guard s(g_statsMutex);
                 g_stats.heldFlushedLate += n;
             }
@@ -587,6 +658,10 @@ DWORD WINAPI Worker(void*) {
             lastSecond = now;
             LogSecond();
             CheckDevice();
+        }
+        if (now - lastFences >= 10000) {
+            LogFences(static_cast<double>(now - lastFences) / 1000.0);
+            lastFences = now;
         }
     }
 }
@@ -654,37 +729,65 @@ void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists) {
 }
 
 bool HoldSignal(ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value) {
-    if (!Armed() || !g_replayOn.load(std::memory_order_relaxed) || queue != PresentQueue() ||
-        presenthook::InPresent() || !g_signal.load(std::memory_order_acquire))
-        return false;
-    std::lock_guard lock(g_holdMutex);
-    if (!g_book.Holdable(reinterpret_cast<uint64_t>(fence))) {
-        g_frameUnsafe.store(true, std::memory_order_release);  // the game may see it before the replay
-        std::lock_guard s(g_statsMutex);
-        ++g_stats.notHoldable;
+    if (!Armed() || !fence || presenthook::InPresent() || fence == g_fence.Get()) return false;
+    FenceRec* r = FenceOf(fence);
+    r->signalQueue.store(queue, std::memory_order_relaxed);
+    if (queue != PresentQueue()) {
+        r->sigOther.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
+    r->sigPresent.fetch_add(1, std::memory_order_relaxed);
+    if (!g_replayOn.load(std::memory_order_relaxed) || !g_signal.load(std::memory_order_acquire)) return false;
+    switch (nstereo::PolicyFor(UseOf(r))) {
+        case nstereo::FencePolicy::Pass:  // queues wait on it, the CPU never reads it: GPU sync frees nothing
+            r->passed.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        case nstereo::FencePolicy::Unsafe: {  // cannot be held, and the CPU may recycle early
+            r->unsafe.fetch_add(1, std::memory_order_relaxed);
+            g_frameUnsafe.store(true, std::memory_order_release);
+            std::lock_guard s(g_statsMutex);
+            ++g_stats.notHoldable;
+            return false;
+        }
+        case nstereo::FencePolicy::Hold:
+            break;
+    }
+    std::lock_guard lock(g_holdMutex);
     if (g_held.empty()) g_heldSince = Qpc();
     g_held.push_back({queue, fence, value});
+    r->held.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard s(g_statsMutex);
     ++g_stats.held;
     return true;
 }
 
-void OnWait(ID3D12CommandQueue*, ID3D12Fence* fence) {
-    if (!Armed() || fence == g_fence.Get()) return;
+void OnWait(ID3D12CommandQueue* queue, ID3D12Fence* fence) {
+    if (!Armed() || !fence || fence == g_fence.Get()) return;
+    FenceRec* r = FenceOf(fence);
+    r->waits.fetch_add(1, std::memory_order_relaxed);
+    r->waitQueue.store(queue, std::memory_order_relaxed);
+    if (!r->gpuWaited.load(std::memory_order_relaxed)) r->gpuWaited.store(true, std::memory_order_release);
     std::lock_guard lock(g_holdMutex);
-    g_book.SawWait(reinterpret_cast<uint64_t>(fence));
     // A queue is about to wait on this fence: what is held on it goes now (never a wait on a held signal).
     bool any = false;
     for (const Held& h : g_held) any |= h.fence == fence;
     if (any) {
         const size_t n = g_held.size();
-        FlushHeldLocked();
-        g_frameUnsafe.store(true, std::memory_order_release);
+        if (FlushHeldLocked()) g_frameUnsafe.store(true, std::memory_order_release);
         std::lock_guard s(g_statsMutex);
         g_stats.heldFlushedByWait += n;
     }
+}
+
+void OnFencePoll(ID3D12Fence* fence, bool event) {
+    if (!Armed() || !fence) return;
+    static thread_local void* lastFence = nullptr;
+    static thread_local FenceRec* lastRec = nullptr;
+    FenceRec* r = fence == lastFence ? lastRec : FenceOf(fence);
+    lastFence = fence;
+    lastRec = r;
+    if (!r->cpuWatched.load(std::memory_order_relaxed)) r->cpuWatched.store(true, std::memory_order_release);
+    (event ? r->events : r->polls).fetch_add(1, std::memory_order_relaxed);
 }
 
 void OnReset(void* list) {

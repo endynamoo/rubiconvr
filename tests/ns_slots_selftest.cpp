@@ -46,6 +46,8 @@ int main() {
     Check(s.listBeginEvent, 57, "List::BeginEvent");
     Check(s.listExecuteIndirect, 59, "List::ExecuteIndirect");
     Check(s.deviceCreateConstantBufferView, 17, "ID3D12Device::CreateConstantBufferView");
+    Check(s.fenceGetCompletedValue, 8, "ID3D12Fence::GetCompletedValue");
+    Check(s.fenceSetEventOnCompletion, 9, "ID3D12Fence::SetEventOnCompletion");
     std::printf("ns_slots_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

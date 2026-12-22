@@ -756,3 +756,35 @@ game's own code met a null it does not expect.
 The rules are pure (`FrameSafety` in `nstereo/ReplayPlan.h`, tested). If the garage's steady frames turn
 out to signal waited-on fences every frame, the skip count will say so, and the next step is tracking
 which resources those signals free.
+
+### 8j. Run14: every frame skipped as unsafe; the fences, classified (2026-12-21)
+
+**Run14** (`7d4e59d`, `replay`, at the title) skipped 120 of 120 frames as "a signal the game could see
+before the replay": about 990 signals a second on fences that some queue waits on. Run13's title had none,
+so the game's queue setup differs between launches, or with what it streams. "Any waited-on signal makes
+the frame unsafe" was too broad.
+
+**What frees memory:** a queue's GPU-side Wait is synchronisation and frees nothing. The game recycles
+memory when its CPU learns that work is done: `ID3D12Fence::GetCompletedValue` or `SetEventOnCompletion`.
+Both are now hooked in D3D12Core.dll, so each fence the game's CPU watches is known.
+
+**The policy** (`FencePolicyFor`, `nstereo/ReplayPlan.h`, tested) for the game's signals on the present queue:
+- no queue waits on the fence: **held** until the replay is queued (as before);
+- queues wait on it, the CPU never reads it: **passed at once**, and the frame stays replayable (GPU sync
+  only);
+- queues wait on it AND the CPU reads it: **unsafe**. It cannot be held (a queue would deadlock), and the
+  CPU might recycle early, so the frame is skipped;
+- a held signal released early (a queue's wait, or the 100 ms guard) makes the frame unsafe only if the CPU
+  watches its fence.
+
+The load skip and the device-removed stop stay.
+
+**The log:** every 10 s, one line per fence used in the window:
+- its signals a second, on the present queue and on others;
+- its GPU waits a second (by the present queue or another);
+- its CPU reads and events a second;
+- the policy, and how many signals were held, passed or unsafe.
+
+If a per-frame fence comes out UNSAFE (waited by a queue and read by the CPU), the next step is the
+coordinator's first option: hold that fence's signals together with the waits queued behind them,
+provided the replay does not depend on the waiting queue's work.

@@ -184,6 +184,10 @@ int main() {
         book.SawWait(7);
         Check(!book.Holdable(7) && book.Waited() == 1, "once a queue waits on it: never held");
         Check(std::string(ReplaySkipName(ReplaySkip::NoMirror)).find("mirror") != std::string::npos, "skip names");
+        Check(PolicyFor({false, false}) == FencePolicy::Hold && PolicyFor({false, true}) == FencePolicy::Hold,
+              "a fence no queue waits on is held, watched by the CPU or not");
+        Check(PolicyFor({true, false}) == FencePolicy::Pass, "a fence only queues wait on passes (GPU sync frees nothing)");
+        Check(PolicyFor({true, true}) == FencePolicy::Unsafe, "waited and CPU-watched: unsafe");
         FrameSafety safety;
         Check(safety.Judge(8.3, false) == ReplaySkip::None, "a normal frame is replayed");
         Check(safety.Judge(8.3, true) == ReplaySkip::Unsafe, "a frame with a signal the game could see early is not");
