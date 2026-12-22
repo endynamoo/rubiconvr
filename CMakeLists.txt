@@ -346,6 +346,13 @@ target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
 rv_selftest(vrik_math_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Hand aim (docs/HAND-AIM.md): each arm weapon's shots go where that hand's gun points, the shoulders keep the
+# game's reticle and lock, behind rubiconvr_aim.txt (probe | aim slots). Pure parts: the switch file
+# (aim/AimConfig.h), the ray maths (aim/AimMath.h), the writer of the shoot module's slot matrices
+# (aim/AimSlots.h, bridge/AimObjects.h) and the probe's judging (aim/AimProbe.h). HandRayStub.cpp stands in for
+# the hands' rays: it goes when feat/hand-aim-ray is merged.
+target_sources(rubiconvr PRIVATE src/aim/HandAim.cpp src/aim/HandRayStub.cpp)
+rv_selftest(hand_aim_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

@@ -37,6 +37,15 @@ const AddressDef kDefs[kAddrCount] = {
      {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B 99 68", kRip7, 0x247812}, "AC-PLACE-CAMRIG.md 1"},
     {Addr::FollowCam2Vtable, "ChrFollowCam2 vtable", AddrKind::Vtable, rva1900::kFollowCam2Vtable,
      {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 81 C1 88 08 00", kRip7, 0x6CBBBB}, "FACE-LOOK.md 2.1 (its destructor)"},
+    {Addr::ShootModuleVtable, "CSChrShootModule vtable", AddrKind::Vtable, rva1900::kShootModuleVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 07 33 ED 48 89 6F 10 48 89", kRip7, 0x8EE883}, "HAND-AIM.md 2 (its constructor)"},
+    {Addr::WeaponModuleVtable, "CSChrWeaponModule vtable", AddrKind::Vtable, rva1900::kWeaponModuleVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 07 48 8D 4F 10 48 8D 05 ??", kRip7, 0x8FF8AE}, "HAND-AIM.md 2 (its constructor)"},
+    {Addr::BulletManager, "CSBulletManager", AddrKind::Global, rva1900::kBulletManager,
+     {"4C 8B 35 ?? ?? ?? ?? 4D 8B 76 08 49", kRip7, 0x5250FB}, "HAND-AIM.md 3"},
+    {Addr::BulletInsVtable, "CSBulletIns vtable", AddrKind::Vtable, rva1900::kBulletInsVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 0F 28 05 ?? ?? ?? ?? 0F 11 41 10 0F 28 0D ?? ?? ?? ?? 0F 11 49 20 0F 28", kRip7,
+      0x685EAF}, "HAND-AIM.md 3 (its constructor)"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.
