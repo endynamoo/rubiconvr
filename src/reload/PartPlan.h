@@ -588,7 +588,7 @@ inline std::string WhyNotWhole(const Work& w) {
 inline std::string FindMagazine(Work& w, PlanMade* r, std::vector<uint8_t>* taken) {
     struct Leaver {
         size_t b = 0;
-        float score = 0, out = 0, in = 0, far = 0;
+        float score = 0, out = 0, in = 0, reach = 0;  // (`far` and `near` are macros where windows.h is read first)
         bool comes = false;  // seen on its way in
     };
     std::vector<Leaver> leavers;
@@ -598,7 +598,7 @@ inline std::string FindMagazine(Work& w, PlanMade* r, std::vector<uint8_t>* take
         if (!y.moves || y.homeHidden || y.standsIn >= 0) continue;
         Leaver l;
         l.b = b;
-        l.far = w.Far(b);
+        l.reach = w.Far(b);
         const bool named = MagazineName(w.t.names[b]);
         bool any = false, stays = false;
         for (const Out& o : y.outs) {
@@ -609,12 +609,12 @@ inline std::string FindMagazine(Work& w, PlanMade* r, std::vector<uint8_t>* take
             stays = o.stays;
         }
         if (!any || stays) continue;
-        y.leaves = y.vanishes || ((l.far >= kLeaves || (named && l.far >= 0.25f)) && !w.Hangs(b));
+        y.leaves = y.vanishes || ((l.reach >= kLeaves || (named && l.reach >= 0.25f)) && !w.Hangs(b));
         if (!y.leaves) continue;
         l.comes = w.WayIn(b, l.in, w.SeatAt(b, l.in)).size() >= 2;
         bool relieved = false;
         for (const Way& o : w.way) relieved = relieved || o.standsIn == static_cast<int>(b);
-        l.score = std::min(l.far, 3.0f) / 3 + (l.comes || relieved ? 1.0f : 0) + (named ? 0.75f : 0) + (y.vanishes ? 0.5f : 0);
+        l.score = std::min(l.reach, 3.0f) / 3 + (l.comes || relieved ? 1.0f : 0) + (named ? 0.75f : 0) + (y.vanishes ? 0.5f : 0);
         leavers.push_back(l);
     }
     if (leavers.empty()) return "";
@@ -625,7 +625,7 @@ inline std::string FindMagazine(Work& w, PlanMade* r, std::vector<uint8_t>* take
     for (const Leaver& o : leavers) {
         (*taken)[o.b] = 1;
         if (o.b == best.b) continue;
-        if (std::fabs(o.out - best.out) < 0.15f && std::fabs(o.in - best.in) < 0.15f && o.comes == best.comes && o.far < best.far * 2 && best.far < o.far * 2) {
+        if (std::fabs(o.out - best.out) < 0.15f && std::fabs(o.in - best.in) < 0.15f && o.comes == best.comes && o.reach < best.reach * 2 && best.reach < o.reach * 2) {
             twins |= 1ull << o.b;
             if (o.b < mag.b) mag = o;  // of twins the first bone leads
         } else if (best.score - o.score < 0.25f) {
@@ -680,18 +680,18 @@ inline PartStep StepOf(const Work& w, size_t b, const Out& use, const PlanMade& 
     s.bone = static_cast<int>(b);
     s.shut = y.home;
     // Its open end: where it stands. One that is out for a moment only: its furthest place.
-    std::vector<std::pair<float, size_t>> far;
+    std::vector<std::pair<float, size_t>> away;
     float firstFar = 1e9f, lastFar = -1e9f;
     for (size_t k = use.from; k <= use.to; ++k)
         if (y.ok[k] && y.out[k] >= 0.75f * use.most) {
-            far.push_back({y.out[k], k});
+            away.push_back({y.out[k], k});
             firstFar = std::min(firstFar, w.At(k));
             lastFar = std::max(lastFar, w.At(k));
         }
-    if (far.empty()) return s;
-    std::sort(far.begin(), far.end());
+    if (away.empty()) return s;
+    std::sort(away.begin(), away.end());
     const bool stands = lastFar - firstFar >= 0.1f;
-    const std::pair<float, size_t> open = stands ? far[far.size() / 2] : far.back();
+    const std::pair<float, size_t> open = stands ? away[away.size() / 2] : away.back();
     s.open = y.at[open.second];
     s.openAt = use.begins;
     for (size_t k = use.from, was = w.n; k <= use.to; ++k) {

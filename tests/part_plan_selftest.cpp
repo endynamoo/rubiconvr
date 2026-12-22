@@ -3,6 +3,15 @@
 // and the tracks no plan may come of. The book of learned plans (PartPlanStore.h): written, read back, corrected by hand,
 // thrown away. No number here is the game's but the rifle's times, seen in run68's picture. Run:
 //   build\bin\part_plan_selftest.exe
+// First, as in AsiMain.cpp: its macros (far, near, ...) must not break the headers.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <cmath>
 #include <cstdio>
 #include <functional>
