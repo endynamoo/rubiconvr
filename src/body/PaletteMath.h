@@ -1821,4 +1821,31 @@ inline ConfigParse ParseConfig(std::string_view text) {
     return r;
 }
 
+// What the frames showed of the player's AC, one after the other, and the flashes among them: the player's arms, then the game's
+// (all of them or some) for ten frames at most, then the player's again [live, run69: seen as a flicker].
+struct FrameCount {
+    enum class Kind { None, Player, Game, Mixed };  // None: nothing of the AC was drawn
+    static constexpr uint32_t kFlashMost = 10;
+    uint64_t player = 0, game = 0, mixed = 0, none = 0, flashes = 0;
+    uint32_t length = 0;    // the last flash's frames
+    const char* why = "";   // ... and why its last frame was not the player's
+
+    // `at`: the Present count of the frame. True when a flash ended with it.
+    bool Take(Kind k, uint32_t at, const char* reason = "") {
+        player += k == Kind::Player, game += k == Kind::Game, mixed += k == Kind::Mixed, none += k == Kind::None;
+        if (k == Kind::Game || k == Kind::Mixed) away_ = true, reason_ = reason;
+        if (k != Kind::Player) return false;
+        const uint32_t gap = at - last_ - 1;
+        const bool flash = seen_ && away_ && gap >= 1 && gap <= kFlashMost;
+        if (flash) ++flashes, length = gap, why = reason_;
+        seen_ = true, away_ = false, last_ = at;
+        return flash;
+    }
+
+private:
+    bool seen_ = false, away_ = false;
+    uint32_t last_ = 0;
+    const char* reason_ = "";
+};
+
 }  // namespace rv::palette

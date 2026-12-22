@@ -696,6 +696,24 @@ void TestLedger() {
     Check(l.Size() == 1 && l.Find(0x3000) && !l.Find(0x1000), "and a record is used again");
 }
 
+void TestFrameCount() {
+    using Kind = FrameCount::Kind;
+    FrameCount c;
+    uint32_t at = 100;
+    auto run = [&](const char* frames) {  // P the player's, G the game's, M some of both, - nothing drawn
+        for (const char* f = frames; *f; ++f) c.Take(*f == 'P' ? Kind::Player : *f == 'G' ? Kind::Game : *f == 'M' ? Kind::Mixed : Kind::None, at++, "x");
+        return static_cast<int>(c.flashes);
+    };
+    Check(run("GGGGPPP") == 0, "the count: coming on is no flash");
+    Check(run("GPPP") == 1 && c.length == 1, "... one frame of the game's is");
+    Check(run("MPPMMPP") == 3 && c.length == 2, "... and one or two with some of both");
+    Check(run("GGGGGGGGGGP") == 4 && run("GGGGGGGGGGGP") == 4, "... ten frames are, eleven are the arms off");
+    Check(run("---PPP") == 4 && run("-G-PPP") == 5, "... frames without the AC are none, unless the game's arms are among them");
+    Check(c.player == 18 && c.game == 27 && c.mixed == 3 && c.none == 5, "... and every frame is counted once");
+    at += 3;  // (frames nobody saw)
+    Check(run("P") == 5, "... frames nobody saw are no flash");
+}
+
 void TestConfig() {
     ConfigParse p = ParseConfig("");
     Check(!p.config.Any() && p.errors.empty(), "an empty file: off");
@@ -735,6 +753,7 @@ int main() {
     TestNear(r);
     TestCarry(MakeAcRig());
     TestLedger();
+    TestFrameCount();
     TestConfig();
     std::printf("palette_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;

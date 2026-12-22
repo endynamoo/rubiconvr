@@ -483,7 +483,7 @@ struct Sortie {
             const bool same = Close(got, ObjectOf(*d.mesh, now.model), 1e-8f, 1e-4f), right = Close(got, ObjectOf(*d.mesh, solved), F2OfDeg(6.0f), 0.25f);
             ++(same ? objectsLeft : right ? objectsOurs : objectsWrong);
         }
-        int ours = 0, game = 0, wrong = 0;
+        int ours = 0, game = 0, wrong = 0, headGame = 0;
         for (const auto& pass : drawn)
             for (const Drawn& d : pass) {
                 const Mesh& m = *d.mesh;
@@ -533,13 +533,18 @@ struct Sortie {
                         }
                     }
                 }
-                else ++(same ? game : right ? ours : wrong);
+                else if (std::strcmp(m.name, "head") == 0 && same && !headJoined) ++headGame;
+                else ++(same ? game : right ? ours : wrong), headJoined |= std::strcmp(m.name, "head") == 0 && !same, headEver |= headJoined;
             }
         ++tally.frames;
         if (ours && game)
             for (const auto& [name, n] : leftNow) left[name] += n;
         leftNow.clear();
+        // The head's own palette is not waited for long (run67: never found in the game). Till it is known the head stays the game's on
+        // the player's shoulders: counted by itself. Once it was written it has to stay, as the rest.
         const int kind = wrong ? 0 : ours && !game ? 1 : game && !ours ? 2 : 0;
+        headAlone += headGame && ours;
+        if (kind == 2) headJoined = false;
         if (kind == 1) {
             if (lastWhole >= 0 && frame - lastWhole > 1 && frame - lastWhole <= 11) {
                 ++tally.flashes;
@@ -560,6 +565,8 @@ struct Sortie {
     }
     int objectsOurs = 0, objectsLeft = 0, objectsWrong = 0;
     int lastWhole = -1, flashSaid = 0;
+    bool headJoined = false, headEver = false;
+    int headAlone = 0;  // frames in which the head was the game's and the arms the player's, before it was known
     int mixedSaid = 0, secondOurs = 0, secondGame = 0, secondWrong = 0, secondFrames = 0;
 
     void Run(double seconds, float metres, float degrees) {
@@ -784,8 +791,24 @@ int main(int argc, char** argv) {
 
     std::printf("      flashes in all of it (the player's, the game's for ten frames at most, the player's): %d in %d frames\n", s.tally.flashes, s.tally.frames);
     Check(s.tally.flashes == 0, "no flash of the game's arms between the player's");
+    {
+        // The module's own count, as the log has it, against what was drawn here: the next run in the headset is judged by it.
+        std::this_thread::sleep_for(std::chrono::milliseconds(2300));
+        const std::string line = LastLogged("palette: FRAMES:");
+        unsigned long long player = 0, game = 0, mixed = 0, none = 0, flashes = 0;
+        const size_t from = line.find("since the start: ");
+        const bool read = from != std::string::npos &&
+                          std::sscanf(line.c_str() + from, "since the start: %llu, %llu, %llu, %llu; flashes %llu", &player, &game, &mixed, &none, &flashes) == 5;
+        std::printf("      %s\n", line.c_str());
+        std::printf("      counted here: %d the player's, %d the game's, %d of both, %d flashes\n", s.tally.ours, s.tally.game, s.tally.mixed, s.tally.flashes);
+        Check(read && std::llabs(static_cast<long long>(player) - s.tally.ours) <= 2 && mixed == static_cast<unsigned long long>(s.tally.mixed) &&
+                  flashes == static_cast<unsigned long long>(s.tally.flashes),
+              "the log's count of the frames and the flashes is the one that was drawn");
+    }
     std::printf("      the weapons' own places: %d the player's, %d the game's, %d neither\n", s.objectsOurs, s.objectsLeft, s.objectsWrong);
     Check(s.objectsWrong == 0, "the one matrix that says where a weapon stands: the player's or the game's, never a third place");
+    std::printf("      the head the game's under the player's arms, before its palette was known: %d frames\n", s.headAlone);
+    Check(s.headEver, "the head joins them");
     std::string leftIn;
     for (const auto& [name, n] : s.left) leftIn += name + " " + std::to_string(n) + ", ";
     if (!leftIn.empty()) std::printf("      left to the game beside the player's: %sdraws\n", leftIn.c_str());
