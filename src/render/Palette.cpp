@@ -388,6 +388,7 @@ uint64_t g_shotCount = 0;  // how many were taken; the newest is at (n - 1) % kH
 std::shared_ptr<const Arms> g_solves[kSolvesKept];  // newest first
 std::atomic<uint32_t> g_shotStamp{0};               // raised when any of these changes
 std::shared_ptr<const Skel> g_skel;
+std::atomic<bool> g_newSkel{false};  // another one came: the player's body goes off, before what was learned is forgotten
 HANDLE g_kick = nullptr;
 std::atomic<uint64_t> g_kickFrame{0};
 
@@ -542,6 +543,7 @@ struct Snapper {
         Exclusive lock(&g_shotLock);
         g_skel = s;
         for (Shot& x : g_shots) x = Shot{};
+        g_newSkel.store(true, std::memory_order_release);  // (the arms are off at once: what is known is of the last one)
         for (auto& x : g_solves) x = nullptr;
         g_shotCount = 0;
         g_shotStamp.fetch_add(1, std::memory_order_release);
@@ -1088,6 +1090,13 @@ void Latch(uint32_t present) {
     if (g_frameAt != present) {
         Judge(g_frame, g_frameAt);
         Settle();
+        if (g_newSkel.exchange(false, std::memory_order_acq_rel) && g_whole.on) {
+            g_whole.on = false;
+            g_whole.good = g_whole.bad = 0;
+            g_whole.changed = Qpc();
+            g_whole.why = "a new AC";
+            ++g_whole.changes;
+        }
         if (g_lagHere >= 0 && g_lagHere == g_lagNext) g_lag = static_cast<uint64_t>(g_lagHere);
         if (g_lagHere >= 0) g_lagNext = g_lagHere;
         g_lagHere = -1;
