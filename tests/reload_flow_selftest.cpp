@@ -49,6 +49,7 @@ struct Play {
     V3 hand[2];
     bool rest[2] = {}, trigger[2] = {}, tracked[2] = {true, true}, well[2] = {true, true};
     float tilt[2] = {};  // degrees each fist leans to the side: the gun rolls about its barrel
+    inline static int bothLit = 0;  // steps, of all tests: one gun's magazine and its part to press glow together
     float aim[2] = {};   // degrees each fist turns to the side: the barrel swings
     bool pair[2] = {};   // the holsters' word for the next step
     bool ejects = true;  // somebody takes a thrown magazine out ...
@@ -170,6 +171,7 @@ struct Play {
         }
         out = flow.Step(in, c);
         const Flow& f = out.flow;
+        for (int i = 0; i < 2; ++i) bothLit += out.wants[i] && out.partAt[i] >= 0;
         if (f.eventSeq != seq) {
             Check1(f.eventSeq == seq + 1);
             seq = f.eventSeq;
@@ -2160,7 +2162,9 @@ void PartsKinds() {
         Empty(&p, 1);
         p.Run(1.2f);
         Check(p.Count(Event::PartUp) == 2 && p.out.parts.open[1][0] == 1 && p.out.parts.open[1][1] == 1 && p.out.parts.open[1][2] == 0, "two covers and a bolt: both covers up");
+        const bool notYet = p.out.partAt[1] < 0 && p.out.wants[1];
         SeatIn(&p, 1);
+        Check(notYet && p.out.partAt[1] == 0 && !p.out.wants[1], "to glow: the magazines while the gun is empty, the first part as soon as one is in");
         const bool three = p.Last().partsLeft == 3;
         p.Move(0, AtPart(p, 1, 1, 6) + V3{-28, 0, 0}, 0.3f);
         p.Move(0, AtPart(p, 1, 1, -9), 0.3f);
@@ -2169,7 +2173,7 @@ void PartsKinds() {
         Over(&p, 1);
         p.Move(0, AtPart(p, 1, 0, 6), 0.3f);
         p.Run(0.05f);
-        Check(p.Count(Event::PartShut) == 1 && p.Last().partsLeft == 2 && p.loads[1] == 0 && p.out.flow.part == 1, "the first: shut, two to go");
+        Check(p.Count(Event::PartShut) == 1 && p.Last().partsLeft == 2 && p.loads[1] == 0 && p.out.flow.part == 1 && p.out.partAt[1] == 1, "the first: shut, two to go, the next one glows");
         p.Move(0, AtPart(p, 1, 1, -9), 0.3f);
         p.Move(0, AtPart(p, 1, 1, 6), 0.3f);
         p.Run(0.05f);
@@ -2180,7 +2184,7 @@ void PartsKinds() {
         p.Move(0, InGun(p, 1, {0.3f, 0.3f, -0.3f}), 0.3f);
         p.grip[0] = false;
         p.Run(0.1f);
-        Check(p.Count(Event::PartShut) == 3 && p.loads[1] == 1 && p.ammo[1].inMagazine == 30, "the bolt: loaded, once");
+        Check(p.Count(Event::PartShut) == 3 && p.loads[1] == 1 && p.ammo[1].inMagazine == 30 && p.out.partAt[1] < 0, "the bolt: loaded, once, and nothing glows");
     }
     {
         // Plans that say nonsense: never a gun that cannot be loaded.
@@ -2262,7 +2266,8 @@ void PartsTrouble() {
               "one cover still open: its hand may fetch the other gun's magazine");
         p.Move(1, p.AtWell(1) + V3{0, -14, 0}, 0.5f);
         p.Run(1);
-        Check(p.Count(Event::Seated) == 2 && p.loads[0] == 0 && p.loads[1] == 0 && p.out.partWaits[0] && p.out.partWaits[1], "both magazines in, both covers up: neither is loaded");
+        Check(p.Count(Event::Seated) == 2 && p.loads[0] == 0 && p.loads[1] == 0 && p.out.partWaits[0] && p.out.partWaits[1] && p.out.partAt[0] == 0 && p.out.partAt[1] == 0,
+              "both magazines in, both covers up: neither is loaded");
         p.rest[0] = p.rest[1] = false;
         p.Move(1, Play::Front(1), 0.3f);
         Over(&p, 1);
@@ -2621,6 +2626,7 @@ int main() {
     PartsDrawn();
     Hooks();
     Anything();
+    Check(Play::bothLit == 0, "in all of it no gun's magazines ever glowed together with its part");
     std::printf("reload_flow_selftest: %d checks, %d failure(s)\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

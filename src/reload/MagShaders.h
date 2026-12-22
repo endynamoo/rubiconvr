@@ -19,7 +19,8 @@ struct ItemConstants {
     float from[4];       // toward the light, in the eye's axes; w: over 0, it shines by itself this much
     float depth[4];      // the game's depth a, b (d = a + b / z); z: 1 look at it; w: how solid a hidden pixel stays
     float pixel[4];      // the depth's pixels to one of the picture's; zw: its last pixel
-    float glow[4];       // x: 0 the thing itself, 1 its outline, 2 the soft glow round it (Layer, MagScene.h); y: how bright
+    float glow[4];       // x: 0 the thing itself, 1 its outline, 2 the soft glow round it (Layer, MagScene.h); y: how bright;
+                         // z: a glow round a line and not a point: half the line's length, in glow widths
 };
 static_assert(sizeof(ItemConstants) == 176);
 
@@ -107,7 +108,8 @@ static const float3 kOrange = float3(1.0, 0.34, 0.025);
 float4 PSMain(PsIn i) : SV_Target {
     float solid = light.w;
     if (glow.x > 1.5) {  // the soft glow: round, gone at the square's edge, a little denser in the middle
-        float r = saturate(1.0 - dot(i.local.xy, i.local.xy));
+        float2 q = float2(max(abs(i.local.x) * (1.0 + glow.z) - glow.z, 0.0), i.local.y);
+        float r = saturate(1.0 - dot(q, q));
         solid *= glow.y * r * r * (0.35 + 0.35 * r);
     }
     if (lens.z > 0.5) solid *= lerp(lens.w, 1.0, Keep(i.pos.xy, i.view.z, glow.x > 1.5 ? 0.6 : 0.03));

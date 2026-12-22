@@ -25,6 +25,7 @@
 #include "input/TriggerHold.h"
 #include "platform/CleanExit.h"
 #include "reload/HipPlace.h"
+#include "reload/PartGlow.h"
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadFeel.h"
 #include "reload/ReloadFlow.h"
@@ -110,6 +111,7 @@ ReloadFlow g_flow;
 BodyFrame g_body;
 HipPlace g_hipPlace[kArms];
 RackLights g_racks;             // the magazines at the hips
+PartLights g_partLights;        // ... and what is to be pressed after them
 float g_quickFar[kArms] = {};   // s thumb and grip are held for a quick reload with the gun too far off; -1: the log has it
 SimWeapon g_sim[kArms];
 KeptWalk g_walk;
@@ -190,7 +192,10 @@ void ShowRacks(const Input& in, const Output& out, const Config& c, const Place 
     StampedRacks s;
     s.tickMs = ms;
     s.racks.onGun = out.onGun;
-    if (in.mode == Mode::Away) g_racks.Reset();
+    if (in.mode == Mode::Away) {
+        g_racks.Reset();
+        g_partLights.Reset();
+    }
     if (out.tookAt >= 0) g_racks.Taken(out.tookAt);
     float reached[kArms] = {};
     for (int i = 0; i < kArms; ++i) {
@@ -208,6 +213,7 @@ void ShowRacks(const Input& in, const Output& out, const Config& c, const Place 
         s.racks.side[i].at = rack[i];
         if (!known) s.racks.side[i].solid = 0;
     }
+    g_partLights.Step(out.partAt, out.parts.weapon, out.partCm, out.partTouched, g_racks.Wave(), in.mode == Mode::Play ? dt : 0.0f, s.racks.part);
     g_racksBox.Write(s);
 }
 

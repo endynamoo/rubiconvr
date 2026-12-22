@@ -41,6 +41,7 @@
 
 #include "body/BodyPose.h"
 #include "reload/MagMesh.h"
+#include "reload/PartGlow.h"
 #include "reload/ReloadTypes.h"
 
 namespace rv::reload {
@@ -76,6 +77,10 @@ struct PictureConfig {
     Well arm[kArms];
     std::vector<WellRow> byId;
     bool useBone = false, listBones = false;
+    // The glow on a weapon's own part (PartGlow.h, which has its words).
+    bool partGlow = true;
+    PartBox partBox;  // every weapon's; length 0: by its plan
+    std::vector<PartBoxRow> partById;
 
     bool show = false, off = false, noDepth = false, xray = false, sparks = true, old = true, drop = false, cost = false;
     int lag = 0;     // game frames
@@ -92,6 +97,14 @@ struct PictureConfig {
         }
         const int i = static_cast<int>(a);
         return haveArm[i] ? arm[i] : all;
+    }
+    PartBox BoxOf(uint32_t weapon, const PartStep& s, float reach) const {
+        for (size_t i = partById.size(); i-- > 0;)
+            if (weapon && partById[i].weapon == weapon) return partById[i].box;
+        if (partBox.length > 0) return partBox;
+        for (const PartBoxRow& r : kPartBoxes)
+            if (r.weapon == weapon && (r.bone < 0 || r.bone == s.bone)) return r.box;
+        return GuessBox(s, reach);
     }
     // Where Find took it from, for the log.
     const char* Source(Arm a, uint32_t weapon) const {
@@ -133,6 +146,21 @@ inline bool WellNumbers(const std::vector<std::string>& w, size_t at, Well* out)
     return true;
 }
 
+// Three to five numbers from w[at].
+inline bool BoxNumbers(const std::vector<std::string>& w, size_t at, PartBox* out) {
+    const size_t n = w.size() - std::min(at, w.size());
+    if (n < 3 || n > 5) return false;
+    PartBox r;
+    float* const to[5] = {&r.length, &r.wide, &r.thick, &r.ahead, &r.out};
+    for (size_t i = 0; i < n; ++i)
+        if (!Number(w[at + i], to[i])) return false;
+    for (const float v : {r.length, r.wide, r.thick})
+        if (!(v >= 0.02f && v <= 10)) return false;
+    if (std::fabs(r.ahead) > 10 || std::fabs(r.out) > 10) return false;
+    *out = r;
+    return true;
+}
+
 }  // namespace wellparse
 
 inline PictureParse ParsePicture(const std::string& text) {
@@ -149,10 +177,20 @@ inline PictureParse ParsePicture(const std::string& text) {
         // A UTF-8 mark at the file's start is no part of the first word.
         if (!w.empty() && w[0].size() > 3 && w[0].compare(0, 3, "\xEF\xBB\xBF") == 0) w[0].erase(0, 3);
         if (w.size() == 1 && (w[0] == "off" || w[0] == "on")) c.off = w[0] == "off";  // the whole feature's word
-        if (w.empty() || (w[0] != "well" && w[0] != "mesh")) continue;  // another part's
+        if (w.empty() || (w[0] != "well" && w[0] != "mesh" && w[0] != "part_glow" && w[0] != "part_box")) continue;  // another part's
         const std::string k = w.size() > 1 ? w[1] : "";
         bool ok = true;
-        if (w[0] == "well") {
+        if (w[0] == "part_glow") {
+            ok = w.size() == 2 && (k == "on" || k == "off");
+            if (ok) c.partGlow = k == "on";
+        } else if (w[0] == "part_box") {
+            PartBox v;
+            char* end = nullptr;
+            const unsigned long id = k == "id" && w.size() > 2 ? std::strtoul(w[2].c_str(), &end, 0) : 0;
+            ok = k == "id" ? id && end && !*end && wellparse::BoxNumbers(w, 3, &v) : wellparse::BoxNumbers(w, 1, &v);
+            if (ok && id) c.partById.push_back({static_cast<uint32_t>(id), v});
+            else if (ok) c.partBox = v;
+        } else if (w[0] == "well") {
             Well v;
             if (k == "bone" && w.size() == 2) c.useBone = true;
             else if (k == "bones" && w.size() == 2) c.listBones = true;

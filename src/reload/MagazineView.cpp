@@ -29,7 +29,10 @@
 #include "reload/MagDraw.h"
 #include "reload/MagScene.h"
 #include "reload/PartPlan.h"
+#include "reload/PartFind.h"
+#include "reload/PartHold.h"
 #include "reload/PartPlanStore.h"
+#include "reload/PartWatch.h"
 #include "reload/WeaponBones.h"
 #include "reload/WellMath.h"
 #include "render/ListMirror.h"
@@ -111,7 +114,7 @@ std::atomic<bool> g_asked{false};
 // ---- Counted for the log, five seconds at a time -------------------------------------------------------------------
 
 std::atomic<uint32_t> g_solves{0}, g_unplaced{0}, g_images{0}, g_eyes{0}, g_notReady{0}, g_noSlot{0}, g_noBody{0}, g_late{0},
-    g_withDepth{0}, g_failed{0}, g_racked{0};
+    g_withDepth{0}, g_failed{0}, g_racked{0}, g_parted{0};
 std::atomic<uint64_t> g_drawUs{0};
 std::atomic<const char*> g_depthWhy{""};
 std::atomic<uint32_t> g_depthSize{0};  // w << 16 | h
@@ -208,6 +211,7 @@ bool Prepare(const EyeShot& e, Painter& painter) {
     g_images.fetch_add(1, std::memory_order_relaxed);
     if (fromBody && !seen.body) g_noBody.fetch_add(1, std::memory_order_relaxed);
     if (seen.racks) g_racked.fetch_add(1, std::memory_order_relaxed);
+    if (seen.parts) g_parted.fetch_add(1, std::memory_order_relaxed);
     if (seen.late) g_late.fetch_add(1, std::memory_order_relaxed);
     if (g_picture.count <= 0) return false;
     const D3D12_RESOURCE_DESC d = e.image->GetDesc();
@@ -423,7 +427,7 @@ void Report(double seconds) {
     auto take = [](std::atomic<uint32_t>& a) { return a.exchange(0, std::memory_order_relaxed); };
     const uint32_t solves = take(g_solves), unplaced = take(g_unplaced), images = take(g_images), eyes = take(g_eyes),
                    notReady = take(g_notReady), noSlot = take(g_noSlot), noBody = take(g_noBody), late = take(g_late),
-                   withDepth = take(g_withDepth), failed = take(g_failed), racked = take(g_racked);
+                   withDepth = take(g_withDepth), failed = take(g_failed), racked = take(g_racked), parted = take(g_parted);
     const uint64_t us = g_drawUs.exchange(0, std::memory_order_relaxed);
     if (!solves && !images) return;
     char guns[2][160] = {};
@@ -450,8 +454,9 @@ void Report(double seconds) {
         std::snprintf(depth, sizeof(depth), "NOT hidden by anything: %s", g_depthWhy.load(std::memory_order_relaxed));
     char gpu[64] = "";
     if (const double ms = g_gpuMs.load(std::memory_order_relaxed); ms > 0) std::snprintf(gpu, sizeof(gpu), ", GPU %.3f ms an eye", ms);
-    char racks[48] = "";
+    char racks[96] = "";
     if (racked) std::snprintf(racks, sizeof(racks), " (%u with a magazine at a hip)", racked);
+    if (parted) std::snprintf(racks + std::strlen(racks), 48, " (%u with a part to press)", parted);
     Log("reload: the picture, %.0f s: %u eyes drawn of %u frames%s%s%s; frames without a body %u, with one a frame or more old %u, not "
         "ready %u, GPU behind %u, failed %u; %.0f us of Present's thread an eye%s | %u bodies (%u without the AC's place); L: %s; R: %s",
         seconds, eyes, images, racks, eyes ? ", " : "", eyes ? depth : "", noBody, late, notReady, noSlot, failed,
@@ -478,6 +483,63 @@ DWORD WINAPI Thread(void*) {
         Sleep(250);
     }
     return 0;
+}
+
+// The parts that glow: where each one's bone is in the gun now. While our hold has it (PartHold.h), what the hold keeps in the
+// game's pose: a read of that pose could fall between the game's write and ours, and show it shut for a frame. Else the
+// game's own, read at the moment the arms are solved. Said once each time one begins to glow.
+void FindParts(BodyIn* in) {
+    static int said[kArms] = {-1, -1};
+    static watch::RawPose raw;
+    static parthold::HeldPose held;
+    for (int i = 0; i < kArms; ++i) {
+        const PartLight& l = in->racks.part[i];
+        if (!in->haveRacks || l.at < 0) {
+            said[i] = -1;
+            continue;
+        }
+        const Arm arm = static_cast<Arm>(i);
+        PartNow& now = in->part[i];
+        WeaponPlan p;
+        watch::Watched w;
+        Xf bone;
+        int composed = 0;
+        const char* why = nullptr;
+        if (!plans::Plan(arm, l.weapon, &p) || l.at >= p.parts) why = "its plan is not there any more";
+        else if (!watch::Latest(arm, &w) || w.weapon != l.weapon || !w.rig || !w.rig->measured) why = "the weapon's bones are not read now";
+        else if (const int k = p.part[l.at].bone; parthold::LatestHeld(arm, &held) && held.weapon == l.weapon && k >= 0 && k < held.bones && held.moved[k])
+            bone = body::FromQs(held.posed[k]);
+        else if (!watch::ReadRaw(bridge::Mem(), w, &raw) || !watch::DecodeOne(raw, w.rig->parents, p.part[l.at].bone, &bone, &composed))
+            why = "its bone could not be read";
+        if (!why) {
+            now.step = p.part[l.at];
+            now.bone = body::Compose(bone, w.rig->toWeapon);
+            float low = 0, high = 0;
+            for (const Xf& r : w.rig->rest) {
+                const float x = body::Compose(r, w.rig->toWeapon).t.x;
+                low = std::min(low, x);
+                high = std::max(high, x);
+            }
+            now.reach = high - low;
+            now.ok = true;
+        }
+        if (said[i] == l.at) continue;
+        said[i] = l.at;
+        if (why) {
+            Log("reload: the %s weapon %u's part %d is to be pressed but does NOT glow: %s", i ? "right" : "left", l.weapon, l.at + 1, why);
+            continue;
+        }
+        PartBox box;
+        bool on;
+        {
+            const Locked lock;
+            box = g_config->BoxOf(l.weapon, now.step, now.reach);
+            on = g_config->partGlow;
+        }
+        Log("reload: the %s weapon %u's part %d is to be pressed and %s: a plate of %.2f x %.2f x %.2f m on bone %d, which is %.2f m from shut (`part_box`)",
+            i ? "right" : "left", l.weapon, l.at + 1, on ? "GLOWS" : "does not glow (`part_glow off`)", box.length, box.wide, box.thick, now.step.bone,
+            camwrite::Len(now.bone.t - now.step.shut.t));
+    }
 }
 
 }  // namespace
@@ -535,6 +597,7 @@ void AfterSolve(const vrik::Solution& s, int leftWeapon, int rightWeapon) {
     }
     in.haveFlow = LatestFlow(&in.flow);
     in.haveRacks = LatestRacks(&in.racks);
+    FindParts(&in);
     Ammo ammo[kArms];
     if (g_ammo)
         for (int i = 0; i < kArms; ++i)

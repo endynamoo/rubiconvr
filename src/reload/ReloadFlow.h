@@ -202,6 +202,7 @@ struct Output {
     float partGone[kArms] = {};           // how much of its way that part has: 0 as it was found, 1 where it locks
     bool partTap[kArms] = {};             // ... which is too short to feel
     bool partWaits[kArms] = {};           // a part of this weapon is open, its magazine in, and no hand is on it
+    int partAt[kArms] = {-1, -1};         // the part whose turn it is, its magazine in; -1: none (PartGlow.h)
     bool partGrip[kArms] = {};            // this HAND's grip is a part's, not its shoulder weapon's
     bool eventTap = false;                // Flow::part of this step's event is one too short to feel
     PartWork::Last lastShut[kArms];       // how the newest part of each weapon was shut
@@ -1132,6 +1133,7 @@ private:
             out->partGone[i] = k.Gone();
             out->partTap[i] = k.Taps(k.At());
             out->partWaits[i] = k.Working() && !k.Touched() && !away_[i];
+            out->partAt[i] = away_[i] ? -1 : k.At();
             out->partGrip[1 - i] |= k.WantsGrip();
             out->lastShut[i] = k.last();
         }
@@ -1176,7 +1178,8 @@ private:
         }
         out->quickPushed = quick_[I(hand_)].Pushed();
         out->quickIn = quick_[I(hand_)].PushedIn();
-        for (int i = 0; i < kArms; ++i) out->wants[i] = out_[i] && !(stage_ != Stage::Idle && I(Weapon()) == i);
+        // Its magazine in and a part still open, it counts no rounds yet, but wants no other one (Miss::PartOpen).
+        for (int i = 0; i < kArms; ++i) out->wants[i] = out_[i] && !work_[i].Working() && !(stage_ != Stage::Idle && I(Weapon()) == i);
         shown_ = f.magazine;
         if (stage_ == Stage::Idle && dropShown_ > 0) f.magazine = dropAt_;
         FillParts(c, out);

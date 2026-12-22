@@ -14,6 +14,7 @@
 #include "reload/HipRack.h"
 #include "reload/MagMesh.h"
 #include "reload/MagMotion.h"
+#include "reload/PartGlow.h"
 #include "reload/ReloadTypes.h"
 #include "reload/WellMath.h"
 
@@ -23,7 +24,8 @@ inline constexpr int kMostItems = 32;
 inline constexpr int kMostLights = 6;  // things lit by the picture around them; the others share the first light
 
 // What of a thing is drawn: itself, its outline (the shape a little larger, behind it: after it), or the soft glow round it.
-enum class Layer : uint8_t { Itself, Outline, Glow };
+// Hole: nothing at all, but the outline after it leaves it out. For a thing that the game draws itself.
+enum class Layer : uint8_t { Itself, Outline, Glow, Hole };
 
 struct DrawItem {
     Shape shape = Shape::Box;
@@ -33,6 +35,7 @@ struct DrawItem {
     float solid = 1;      // 0..1
     float shines = 0;     // over 0: a spark, this bright
     float glow = 0;       // 0..1: the orange that says "here"
+    float stretch = 0;    // a glow round a line along x: half its length, in widths of the glow
     float hidden = 0;     // how solid it stays behind the scene, at least
     int light = 0;        // which light
 };
@@ -57,6 +60,36 @@ struct Sight {
     }
 };
 
+// A weapon's own part that glows: a hole where the game draws it, then the glow round its length, then its outline. The hole
+// first, so that neither lies over the game's part. The glow is a sheet through the part, turned to the eye about its length.
+inline constexpr int kPlateItems = 3;
+inline int PlateItems(const Place& at, V3 size, float solid, float glow, const Xf& camera, DrawItem out[kPlateItems]) {
+    Place sheet;
+    sheet.ok = true;
+    sheet.pos = at.pos;
+    sheet.x = at.y;
+    sheet.y = camwrite::Cross(at.pos - camera.t, at.y);
+    if (!at.ok || !Unit(&sheet.y)) return 0;
+    sheet.z = camwrite::Cross(sheet.x, sheet.y);
+    const float half = 0.5f * size.y;
+    for (int k = 0; k < kPlateItems; ++k) {
+        DrawItem& d = out[k];
+        d = DrawItem{};
+        const bool halo = k == 1;
+        d.shape = halo ? Shape::Halo : Shape::Plate;
+        d.layer = halo ? Layer::Glow : k ? Layer::Outline : Layer::Hole;
+        d.at = halo ? sheet : at;
+        const float more = k == 2 ? 2 * kPartLine : 0.0f;
+        d.scale = halo ? V3{half + kPartHalo, kPartHalo, kPartHalo} : size + V3{more, more, more};
+        d.stretch = halo ? half / kPartHalo : 0.0f;
+        d.solid = solid;
+        d.glow = glow;
+        d.hidden = kPartHidden;
+        d.light = kLightShown;
+    }
+    return kPlateItems;
+}
+
 // What the arms' thread knows after it solved a frame.
 struct BodyIn {
     uint64_t frame = 0;      // the present count at the camera write
@@ -70,6 +103,7 @@ struct BodyIn {
     Flow flow;
     bool haveRacks = false;
     Racks racks;
+    PartNow part[kArms];     // of the parts that glow (Racks::part)
 };
 
 class Scene {
@@ -140,6 +174,14 @@ public:
         if (in.placed) {
             if (in.haveFlow) Magazine(in.flow, in.haveRacks ? in.racks.onGun : 1.0f, &b);
             if (in.haveRacks) b.racks = in.racks;
+            for (int i = 0; i < kArms && in.haveRacks && c.partGlow; ++i) {
+                const PartLight& l = in.racks.part[i];
+                if (l.at < 0 || l.solid <= 0 || !in.haveWeapon[i] || !in.part[i].ok) continue;
+                const Arm arm = static_cast<Arm>(i);
+                const PartBox box = c.BoxOf(l.weapon, in.part[i].step, in.part[i].reach);
+                b.plate[i] = Straight(Through(PlateAt(in.part[i], arm, box), in.weapon[i]));
+                b.plateSize[i] = PlateSize(box);
+            }
             for (int k = 0; k < waiting_; ++k) Act(wait_[k].flow, wait_[k].at, b, c);
             if (c.drop && in.at >= nextDrop_) {
                 nextDrop_ = in.at + 2.5;
@@ -158,6 +200,7 @@ public:
         int late = 0;       // ... that many frames before
         int things = 0;     // magazines, not sparks
         int racks = 0;      // of these, at the hips
+        int parts = 0;      // weapons' own parts that glow; no magazines
     };
     // What to draw into the image of game frame `frame`, the solid ones first. `sight`: what that image can show.
     int Items(uint64_t frame, const PictureConfig& c, const Sight& sight, double now, DrawItem* out, int most, Seen* seen) const {
@@ -243,6 +286,15 @@ public:
             seen->things -= n - first - 1;
             ++seen->racks;
         }
+        for (int i = 0; i < kArms; ++i) {
+            const PartLight& l = b->racks.part[i];
+            const Place at = Straight(Through(b->plate[i], b->ac));
+            const V3 size = b->plateSize[i];
+            if (!at.ok || l.solid <= 0 || n + kPlateItems > most || !sight.Sees(at.pos, 0.5f * camwrite::Len(size) + kPartHalo)) continue;
+            const int more = PlateItems(at, size, l.solid, l.glow, camera, out + n);
+            n += more;
+            seen->parts += more > 0;
+        }
         if (c.sparks) {
             for (const Burst& s : bursts_) {
                 if (!s.well.ok) continue;
@@ -294,6 +346,8 @@ private:
         Place magazine;  // the hands', in the AC's space; not ok: none
         Look inHand;
         Racks racks;     // the same space
+        Place plate[kArms];  // round the weapons' parts that glow, the same space; not ok: none
+        V3 plateSize[kArms];
     };
     struct Drop_ {
         Falling what;
