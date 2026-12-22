@@ -7,6 +7,7 @@
 #   ... -Signature Signed -Publisher "SignPath Foundation"         signed, by them, with a time stamp
 #   ... -Signature Unsigned   none of ours signed (a build without a certificate says so)
 #   ... -Private name,name    words that must not be in the files (this machine's user and computer name always)
+#   ... -Repo <folder>        whose files are looked through for sounds that may not be public (this repository)
 #
 # A new DLL or a new sensitive Windows call in our files fails here until it is written down in $ours below, with why.
 param(
@@ -15,12 +16,14 @@ param(
     [string]$Version = '',
     [ValidateSet('Any', 'Signed', 'Unsigned')][string]$Signature = 'Any',
     [string]$Publisher = '',
-    [string[]]$Private = @()
+    [string[]]$Private = @(),
+    [string]$Repo = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $Dir) { $Dir = Join-Path $root 'build\bin' }
 $Dir = (Resolve-Path $Dir).Path
+if (-not $Repo) { $Repo = $root }
 
 # --- What we ship -----------------------------------------------------------------------------
 $product = 'Rubicon Eyes (RubiconVR)'
@@ -78,6 +81,9 @@ $theirs = @{
         Sha256 = '12A5081257EC95B0B53AD51B4A87FB3C03F97FE0BBB59F9496968F8D50EF93A6'
     }
 }
+# The recorded sounds (docs/RELOAD.md), made on the maintainer's PC by tools/make_sound_pack.py, which prints this hash. By the
+# licence of the recordings they may go out in a release, never into the repository. Without the pack the mod is silent there, and nothing else.
+$sounds = @{ Name = 'rubiconvr_sounds.pak'; Sha256 = '7902C272767050C45200D4A150CA4AEF158FD4896A9C1CBC53BAED203E9CEDDE' }
 $texts = 'LICENSE.txt', 'THIRD_PARTY_NOTICES.md', 'TRUST.md', 'FILES.txt', 'licences'
 
 # Calls that scanners weigh. Any of these in our imports must be in a file's Calls above.
@@ -318,8 +324,23 @@ foreach ($name in $theirs.Keys) {
     Write-Check ((Get-FileHash $path -Algorithm SHA256).Hash -eq $theirs[$name].Sha256) $name 'exactly the file its maker published'
     Write-Check ($sig.Status -eq 'Valid' -and $signer -eq $theirs[$name].Signer) $name "signed by its maker: $signer ($($sig.Status))"
 }
+$pack = Join-Path $Dir $sounds.Name
+if (Test-Path $pack) {
+    Write-Check ((Get-FileHash $pack -Algorithm SHA256).Hash -eq $sounds.Sha256) $sounds.Name 'exactly the recorded sounds written down here'
+} else { Write-Note $sounds.Name 'NOT in this folder: the reload and the holsters are without their recorded sounds (docs/RELEASING.md)' }
+
+# The repository: every file git has, or would take. The sounds the mod makes itself are ours to show (iai_*: made by Genko's
+# IaiSynth.h, to compare with).
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $all = @(& git -C $Repo -c core.quotepath=off ls-files --cached --others --exclude-standard)
+    if ($LASTEXITCODE -eq 0 -and $all.Count) {
+        $loud = @($all | Where-Object { $_ -match '\.(pak|wav|w64|bwf|aif|aiff|flac|ogg|opus|mp3|m4a|wma|wem|bnk|fsb)$' -and
+                    $_ -cnotmatch '^docs/reload-sounds/([a-z_]+_(light|medium|heavy)_[1-9]|iai_cut|iai_draw)\.wav$' })
+        Write-Check ($loud.Count -eq 0) 'repository' "no recorded sound and no pack in it$(if ($loud) { ': ' + (($loud | Select-Object -First 5) -join ', ') })"
+    } else { Write-Note 'repository' 'not looked through for sounds: it is no git folder' }
+} else { Write-Note 'repository' 'not looked through for sounds: there is no git here' }
 if ($Package) {
-    $known = @($ours.Keys) + @($theirs.Keys) + $texts
+    $known = @($ours.Keys) + @($theirs.Keys) + $sounds.Name + $texts
     $extra = @(Get-ChildItem $Dir -Force | Where-Object { $known -notcontains $_.Name })
     $extra += @(Get-ChildItem $Dir -Force -Recurse -File | Where-Object { $_.Directory.FullName -ne $Dir -and $_.Extension -ne '.txt' })
     Write-Check ($extra.Count -eq 0) 'package' "nothing else is in it$(if ($extra) { ': ' + ($extra.Name -join ', ') })"

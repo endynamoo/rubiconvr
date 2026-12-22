@@ -89,6 +89,7 @@ struct Pulse {
 struct Pattern {
     const Pulse* pulses = nullptr;
     int count = 0;
+    bool fixed = false;  // a recording's times: the same whatever the weapon weighs
 };
 // `magazine`: the hand with the magazine. `weapon`: the hand of the arm it goes into (or that fired dry).
 struct Feel {
@@ -132,9 +133,36 @@ inline constexpr Pulse kOpen[] = {{0, 12, 1.00f, 0}, {70, 14, 0.60f, 0}, {122, 1
 inline constexpr Pulse kOpenHand[] = {{122, 18, 0.50f, 0}};
 // Nobody shuts it (PartReminder).
 inline constexpr Pulse kWaits[] = {{0, 18, 0.35f, 0}, {110, 18, 0.35f, 0}};
+
+// The same with the recorded sounds (sound/Pack.h): each pulse where the recording has its blow (tools/make_sound_pack.py
+// prints them), whatever the weapon weighs. Drawn into a hand by the magnet, the ticks grow until it catches.
+inline constexpr Pulse kRecTake[] = {{0, 16, 0.80f, 0}, {38, 22, 0.85f, 0}, {78, 14, 0.45f, 0}, {116, 30, 0.70f, 70}};
+inline constexpr Pulse kRecMagnet[] = {{0, 14, 0.40f, 0}, {18, 36, 0.12f, 0}, {56, 60, 0.22f, 0}, {118, 56, 0.34f, 0}, {176, 30, 0.95f, 0}, {276, 24, 0.25f, 0}};
+inline constexpr Pulse kRecMagnetWeapon[] = {{176, 30, 0.60f, 0}};
+inline constexpr Pulse kRecHomeHand[] = {{0, 45, 1.00f, 60}, {58, 20, 0.55f, 0}, {106, 20, 0.50f, 0}, {208, 40, 0.22f, 70}};
+inline constexpr Pulse kRecHomeWeapon[] = {{0, 50, 1.00f, 60}, {58, 24, 0.65f, 0}, {106, 24, 0.60f, 0}, {208, 50, 0.30f, 70}};
+inline constexpr Pulse kRecHalfHand[] = {{0, 45, 0.85f, 60}, {58, 16, 0.45f, 0}};
+inline constexpr Pulse kRecHalfWeapon[] = {{0, 45, 0.80f, 60}, {58, 18, 0.50f, 0}};
+inline constexpr Pulse kRecSlamHand[] = {{0, 85, 1.00f, 50}, {114, 40, 0.90f, 0}, {168, 60, 0.45f, 70}, {252, 100, 0.35f, 70}};
+inline constexpr Pulse kRecSlamWeapon[] = {{0, 90, 1.00f, 50}, {114, 46, 1.00f, 0}, {168, 70, 0.50f, 70}, {252, 110, 0.40f, 70}};
+inline constexpr Pulse kRecHalfSlamHand[] = {{0, 80, 1.00f, 50}, {114, 24, 0.65f, 0}};
+inline constexpr Pulse kRecHalfSlamWeapon[] = {{0, 80, 1.00f, 50}, {114, 28, 0.75f, 0}};
+inline constexpr Pulse kRecShutHand[] = {{0, 26, 0.65f, 0}, {90, 55, 1.00f, 55}, {150, 60, 0.28f, 70}};
+inline constexpr Pulse kRecShutWeapon[] = {{0, 26, 0.60f, 0}, {90, 58, 1.00f, 50}, {150, 70, 0.32f, 70}};
+inline constexpr Pulse kRecEndHand[] = {{0, 50, 1.00f, 60}, {90, 90, 1.00f, 45}, {184, 80, 0.45f, 70}, {268, 90, 0.25f, 65}};
+inline constexpr Pulse kRecEndWeapon[] = {{0, 50, 1.00f, 60}, {90, 100, 1.00f, 45}, {194, 80, 0.48f, 70}, {278, 100, 0.28f, 65}};
+// A part shut with more still up: the main blow, no ring after it.
+inline constexpr Pulse kRecNextHand[] = {{0, 22, 0.50f, 0}, {90, 40, 0.80f, 55}};
+inline constexpr Pulse kRecNextWeapon[] = {{0, 22, 0.45f, 0}, {90, 44, 0.80f, 50}};
+// The click alone, and a tap in the hand that has to shut the part.
+inline constexpr Pulse kRecOpenHand[] = {{0, 18, 0.50f, 0}};
 template <int N>
 constexpr Pattern Of(const Pulse (&p)[N]) {
     return {p, N};
+}
+template <int N>
+constexpr Pattern Rec(const Pulse (&p)[N]) {
+    return {p, N, true};
 }
 }  // namespace feel
 
@@ -160,13 +188,40 @@ inline Feel FeelOf(Event e) {
         default: return {};
     }
 }
+// ... with the recorded sounds. `part`: a part of the weapon did it. An event without a recording is silent, and felt as ever.
+inline Feel RecordedFeelOf(Event e, bool part) {
+    using namespace feel;
+    switch (e) {
+        case Event::Grabbed: return {Rec(kRecTake), {}};
+        case Event::MagnetOn: return {Rec(kRecMagnet), Rec(kRecMagnetWeapon)};
+        case Event::Seated: return {Rec(kRecHomeHand), Rec(kRecHomeWeapon)};
+        case Event::Perfect: return {Rec(kRecSlamHand), Rec(kRecSlamWeapon)};
+        case Event::DryFire: return {{}, Rec(kDry)};
+        case Event::PartShut: return {Rec(kRecShutHand), Rec(kRecShutWeapon)};
+        case Event::PerfectEnd: return {Rec(kRecEndHand), Rec(kRecEndWeapon)};
+        case Event::Halfway:
+            if (part) return {Rec(kRecNextHand), Rec(kRecNextWeapon)};
+            return {Rec(kRecHalfHand), Rec(kRecHalfWeapon)};
+        case Event::HalfwaySlam: return {Rec(kRecHalfSlamHand), Rec(kRecHalfSlamWeapon)};
+        case Event::StillOpen: return {Rec(kRecOpenHand), Rec(kDry)};
+        default: return FeelOf(e);
+    }
+}
 
 // A pulse as this weapon gives it.
-inline Pulse Weighed(Pulse p, Weight w) {
-    p.atMs *= Stretch(w);
-    p.ms *= Stretch(w);
+inline Pulse Weighed(Pulse p, Weight w, bool fixed = false) {
+    if (!fixed) {
+        p.atMs *= Stretch(w);
+        p.ms *= Stretch(w);
+    }
     p.strength = std::min(1.0f, p.strength * Strength(w));
     return p;
+}
+// When a pattern's last pulse has ended (ms after the event); 0: it has none.
+inline float EndOf(const Pattern& p, Weight w) {
+    if (p.count <= 0) return 0;
+    const Pulse last = Weighed(p.pulses[p.count - 1], w, p.fixed);
+    return last.atMs + last.ms;
 }
 
 // The pulses that begin in [fromMs, toMs) after the event, into `out`; how many. A player calls it once a frame
@@ -174,7 +229,7 @@ inline Pulse Weighed(Pulse p, Weight w) {
 inline int Due(const Pattern& p, Weight w, float fromMs, float toMs, Pulse* out, int most) {
     int n = 0;
     for (int i = 0; i < p.count && n < most; ++i) {
-        const Pulse one = Weighed(p.pulses[i], w);
+        const Pulse one = Weighed(p.pulses[i], w, p.fixed);
         if (one.atMs >= fromMs && one.atMs < toMs) out[n++] = one;
     }
     return n;
@@ -204,7 +259,7 @@ public:
         Pulse due[8];
         const int n = Due(p_, weight_, done_, to, due, 8);
         done_ = std::max(done_, to);
-        if (done_ > Weighed(p_.pulses[p_.count - 1], weight_).atMs) Stop();
+        if (done_ > Weighed(p_.pulses[p_.count - 1], weight_, p_.fixed).atMs) Stop();
         if (n > 0) {
             *out = due[n - 1];
             out->strength = std::min(1.0f, out->strength * share_);
@@ -231,15 +286,18 @@ struct Sensed {
     Weight weight = Weight::Medium;
     Feel feel;
     bool ends = false;  // it stops what still ran in either hand
+    bool part = false;  // a part of the weapon did it (OfParts)
 };
 
-// `a`: Flow::eventWeapon's. `tap`: the part Flow::part is one too short to push (PartStep::tap).
-inline Sensed SensedOf(const Flow& f, const Ammo& a, bool tap = false) {
+// `a`: Flow::eventWeapon's. `tap`: the part Flow::part is one too short to push (PartStep::tap). `recorded`: the vibrations go with
+// the recorded sounds, else with the made set.
+inline Sensed SensedOf(const Flow& f, const Ammo& a, bool tap = false, bool recorded = false) {
     Sensed s;
     s.heard = HeardAs(f);
     s.side = SideOf(f);
-    s.weight = OfParts(f.event) ? WeightOfPart(a, tap) : WeightOf(a);
-    s.feel = FeelOf(s.heard);
+    s.part = OfParts(f.event);
+    s.weight = s.part ? WeightOfPart(a, tap) : WeightOf(a);
+    s.feel = recorded ? RecordedFeelOf(s.heard, s.part) : FeelOf(s.heard);
     if (f.event == Event::PartShut && !f.byHand) s.feel.magazine = {};  // it went by itself: no hand is on it
     s.ends = f.event == Event::MagnetOff || f.event == Event::Seated || f.event == Event::Dropped ||
              (f.event == Event::PartShut && s.heard != Event::None);

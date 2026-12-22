@@ -231,8 +231,8 @@ void TellQuickFar(const Output& out, const Config& c, float dt) {
 
 // The event's sound and what each hand feels of it (ReloadFeel.h).
 void Perform(const Flow& f, const Ammo& a, bool tap, const Config& c, double now) {
-    const Sensed s = SensedOf(f, a, tap);
-    reloadsound::Play(s.heard, s.side, s.weight);
+    const Sensed s = SensedOf(f, a, tap, reloadsound::Recorded());
+    reloadsound::Play(s);
     StartFeel(s, f, c.partsHaptics, now, g_felt);
 }
 

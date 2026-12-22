@@ -270,6 +270,6 @@ jobs:
           SIGNED: ${{ needs.package.outputs.signed }}
         run: |
           $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-          $notes = "Built by GitHub Actions from commit $env:GITHUB_SHA ($run). $env:SIGNED How to check the download: TRUST.md in the zip. Draft: the maintainer writes the notes and publishes it."
+          $notes = "Built by GitHub Actions from commit $env:GITHUB_SHA ($run). $env:SIGNED How to check the download: TRUST.md in the zip. Draft: the maintainer adds the recorded sounds (docs/RELEASING.md: this zip is without them), writes the notes and publishes it."
           gh release create "v$env:VERSION" --repo $env:GITHUB_REPOSITORY --draft --target $env:GITHUB_SHA --title "v$env:VERSION" --notes $notes "release\RubiconVR-v$env:VERSION.zip" release\SHA256SUMS.txt
           if ($LASTEXITCODE -ne 0) { throw 'The draft release could not be created.' }

@@ -51,6 +51,23 @@ try {
     Test-Case 'said to be signed' 'signed: NotSigned' { } @('-Signature', 'Signed')
     Test-Case 'a file too many' 'nothing else is in it: helper\.exe' { param($d) Copy-Item "$d\RubiconVR.exe" "$d\helper.exe" } @('-Package')
     Test-Case 'not the DLL AMD made' 'exactly the file its maker published' { param($d) Copy-Item "$d\rubiconvr.asi" "$d\amd_fidelityfx_dx12.dll" }
+    Test-Case 'not the sounds written down' 'exactly the recorded sounds' { param($d) [IO.File]::WriteAllBytes("$d\rubiconvr_sounds.pak", (New-Object byte[] 100)) } @('-Package')
+    Test-Case 'a sound beside the pack' 'nothing else is in it: home\.wav' { param($d) [IO.File]::WriteAllBytes("$d\home.wav", (New-Object byte[] 100)) } @('-Package')
+    # A repository of its own: the sounds the mod makes may be in it; no other, added or lying there, and no pack even where it is ignored.
+    foreach ($c in @(@('its own sounds', '', 'docs/reload-sounds/seated_light_1.wav', $false),
+                     @('a recording added', 'no recorded sound.*C_home\.wav', 'docs/C_home.wav', $true),
+                     @('a recording not added yet', 'no recorded sound.*C_home\.wav', 'tools/C_home.wav', $false),
+                     @('a recording among its own sounds', 'no recorded sound.*C_home\.wav', 'docs/reload-sounds/C_home.wav', $true),
+                     @('a pack added by force', 'no recorded sound.*rubiconvr_sounds\.pak', 'build/bin/rubiconvr_sounds.pak', $true))) {
+        $repo = Join-Path $work ('repo-' + ($c[0] -replace '\W+', '-'))
+        $file = Join-Path $repo $c[2]
+        New-Item -ItemType Directory (Split-Path -Parent $file) | Out-Null
+        [IO.File]::WriteAllText((Join-Path $repo '.gitignore'), "*.pak`n")
+        [IO.File]::WriteAllBytes($file, (New-Object byte[] 100))
+        & git -C $repo init -q
+        if ($c[3]) { & git -C $repo add -f $c[2] }
+        Test-Case "a repository with $($c[0])" $c[1] { } @('-Repo', $repo)
+    }
     Test-Case 'a file missing' 'is there' { param($d) Remove-Item "$d\rubiconvr.asi" }
 } finally {
     if (Test-Path $work) { Remove-Item -Recurse -Force $work }  # made above, by this run

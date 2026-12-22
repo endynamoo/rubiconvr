@@ -49,9 +49,9 @@ public:
         if (!errors.empty()) Log("holster sound: %ls: %s", kFile, errors.c_str());
         if (!has) {
             Log("holster sound: off (%ls is gone)", kFile);
-        } else if (!had || was.sound != cfg_.sound || was.volume != cfg_.volume || was.near_ != cfg_.near_ || was.stow != cfg_.stow ||
+        } else if (!had || was.sound != cfg_.sound || was.made != cfg_.made || was.volume != cfg_.volume || was.near_ != cfg_.near_ || was.stow != cfg_.stow ||
                    was.draw != cfg_.draw || was.refused != cfg_.refused || was.haptics != cfg_.haptics) {
-            Log("holster sound: %s, volume %.2f (near %.2f, stow %.2f, draw %.2f, refused %.2f), haptics %.2f%s", cfg_.sound ? "on" : "off",
+            Log("holster sound: %s, volume %.2f (near %.2f, stow %.2f, draw %.2f, refused %.2f), haptics %.2f%s", !cfg_.sound ? "off" : cfg_.made ? "the set made by the mod" : "the recorded set",
                 cfg_.volume, cfg_.near_, cfg_.stow, cfg_.draw, cfg_.refused, cfg_.haptics,
                 RV_CARRY_HANDS ? "" : "; this build has no holsters to listen to");
         }
@@ -60,13 +60,14 @@ public:
     bool Audible() const override { return On() && cfg_.sound && cfg_.volume > 0; }
     bool MakeOne() override {
         const bool more = voices_.MakeOne();
+        if (!more) sound::Recorded();
         if (!more) Log("holster sound: its %d sounds are made", synth::kCues * synth::kTakes);
         return more;
     }
     bool Step(const sound::Turn& t) override {
         Carry c;
         const bool have = Newest(&c);
-        const bool busy = voices_.Step(t, have ? &c : nullptr, cfg_);
+        const bool busy = voices_.Step(t, have ? &c : nullptr, cfg_, cfg_.made ? nullptr : &sound::Recorded());
         if (busy && !said_) {
             said_ = true;
             Log("holster sound: the first one plays");

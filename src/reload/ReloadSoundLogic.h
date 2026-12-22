@@ -14,23 +14,26 @@
 #include "reload/ReloadFeel.h"
 #include "reload/ReloadSynth.h"
 #include "sound/Mixer.h"
+#include "sound/Pack.h"
 
 namespace rv::reload {
 
 // ---- The word in rubiconvr_reload.txt ----------------------------------------------------------------------
 
-// The reload is heard with the game's own sounds (the owner, 2026-12-22; docs/GAME-SOUNDS.md). The set made here is off unless
-// asked for.
+// The recorded set, out of the pack next to rubiconvr.asi (sound/Pack.h), is what is heard (the owner chose it by ear, 2026-12-22);
+// the game's own sounds go on beside it (docs/GAME-SOUNDS.md). The set made here is kept for `sound made`.
 inline constexpr float kSoundVolume = 0.6f;  // `sound made`
 
 struct SoundWord {
-    float volume = 0;  // the made set's; 0: it is silent
-    bool seen = false;
+    bool made = false;                  // the made set, not the recorded one
+    float volume = sound::kPackVolume;  // the set's; 0: silent
+    bool part = true;                   // `sound_part`: a part shut is heard, of the recorded set
+    bool seen = false;                  // there was a `sound` that could be read
     std::string error;
 };
 
-// `sound game` (the default) or `sound off`: the made set is silent. `sound made`, `sound on` or `sound 0..1`: it plays. '#' starts a comment. The file is shared with the reload's other parts:
-// their words are theirs to judge.
+// `sound on` (the default): the recorded set. `sound 0..1`: that, so loud. `sound made`: the made one. `sound off` or `sound game`: neither.
+// `sound_part on|off`. '#' starts a comment. The file is shared with the reload's other parts: their words are theirs to judge.
 inline SoundWord ParseSoundWord(std::string_view text) {
     SoundWord r;
     if (text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
@@ -51,16 +54,43 @@ inline SoundWord ParseSoundWord(std::string_view text) {
                 if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
             }
         }
-        if (words.empty() || words[0] != "sound") continue;
+        if (words.empty() || (words[0] != "sound" && words[0] != "sound_part")) continue;
         const std::string arg = words.size() == 2 ? words[1] : "";
+        if (words[0] == "sound_part") {
+            if (arg == "on" || arg == "off") r.part = arg == "on";
+            else r.error = "line " + std::to_string(lineNo) + ": sound_part takes on or off";
+            continue;
+        }
         char* rest = nullptr;
         const float v = std::strtof(arg.c_str(), &rest);
-        if (arg == "on" || arg == "made") r.volume = kSoundVolume, r.seen = true;
-        else if (arg == "off" || arg == "game") r.volume = 0, r.seen = true;
-        else if (!arg.empty() && !*rest && v >= 0 && v <= 1) r.volume = v, r.seen = true;
-        else r.error = "line " + std::to_string(lineNo) + ": sound takes game, made, off, or a number from 0 to 1 (the made set's volume)";
+        if (arg == "on") r.made = false, r.volume = sound::kPackVolume, r.seen = true;
+        else if (arg == "made") r.made = true, r.volume = kSoundVolume, r.seen = true;
+        else if (arg == "off" || arg == "game") r.made = false, r.volume = 0, r.seen = true;
+        else if (!arg.empty() && !*rest && v >= 0 && v <= 1) r.made = false, r.volume = v, r.seen = true;
+        else r.error = "line " + std::to_string(lineNo) + ": sound takes on, off, a number from 0 to 1 (how loud), or made";
     }
     return r;
+}
+
+// ---- Which recording ------------------------------------------------------------------------------------------------
+
+// What an event sounds like in the recorded set (reload/ReloadFeel.h HeardAs, and whether a part of the weapon did it). kNoClip: it is
+// silent: the game has its own sound for it, or it needs none.
+inline sound::Clip ClipOf(Event heard, bool part) {
+    using sound::Clip;
+    switch (heard) {
+        case Event::DryFire:
+        case Event::StillOpen: return Clip::Empty;
+        case Event::Grabbed: return Clip::Take;
+        case Event::MagnetOn: return Clip::Magnet;
+        case Event::Halfway: return part ? Clip::Shut : Clip::Home;
+        case Event::Seated: return Clip::Home;
+        case Event::Perfect:
+        case Event::HalfwaySlam: return Clip::Slam;
+        case Event::PartShut:
+        case Event::PerfectEnd: return Clip::Shut;
+        default: return sound::kNoClip;
+    }
 }
 
 // ---- The ring: from the camera-write thread to the player's ----------------------------------------------------
@@ -69,10 +99,11 @@ struct Ask {
     Event event = Event::None;
     Arm side = Arm::Left;
     Weight weight = Weight::Medium;
-    uint32_t ms = 0;  // when, the low 24 bits of GetTickCount64
+    uint32_t ms = 0;    // when, the low 23 bits of GetTickCount64
+    bool part = false;  // a part of the weapon did it
 };
 
-inline constexpr uint32_t kAskMs = 0xFFFFFFu;
+inline constexpr uint32_t kAskMs = 0x7FFFFFu;
 // How long ago (ms); a stamp a little ahead of `now` (another thread's clock read) is now.
 inline uint32_t AgeOf(const Ask& a, uint64_t now) {
     const uint32_t d = (static_cast<uint32_t>(now) - a.ms) & kAskMs;
@@ -88,7 +119,7 @@ public:
 
     void Post(const Ask& a) {
         const uint32_t n = next_.fetch_add(1, std::memory_order_acq_rel);
-        const uint64_t v = static_cast<uint64_t>(n + 1) << 32 | static_cast<uint64_t>(a.ms & kAskMs) << 8 |
+        const uint64_t v = static_cast<uint64_t>(n + 1) << 32 | static_cast<uint64_t>(a.part) << 31 | static_cast<uint64_t>(a.ms & kAskMs) << 8 |
                            static_cast<uint64_t>(a.weight) << 6 | static_cast<uint64_t>(a.side) << 5 |
                            static_cast<uint64_t>(a.event);
         // Never over a newer ask (a writer stopped here while the others went round the ring).
@@ -119,6 +150,7 @@ public:
             out->side = static_cast<Arm>(v >> 5 & 1);
             out->weight = static_cast<Weight>(v >> 6 & 3);
             out->ms = static_cast<uint32_t>(v >> 8) & kAskMs;
+            out->part = (v >> 31 & 1) != 0;
             return true;
         }
     }
@@ -168,8 +200,8 @@ public:
     void Move(Arm side, const sound::Ears& e) { voices_.Move(static_cast<int>(side), e); }
 
     void Play(const std::vector<float>& pcm, Event e, Arm side, float rate) {
+        if (Ends(e, Event::MagnetOn)) voices_.Fade(static_cast<int>(Event::MagnetOn), 0.045f);  // also when it is silent itself
         if (pcm.size() < 2) return;
-        if (Ends(e, Event::MagnetOn)) voices_.Fade(static_cast<int>(Event::MagnetOn), 0.045f);
         voices_.Play(pcm, static_cast<int>(side), static_cast<int>(e), rate);
     }
 

@@ -552,11 +552,16 @@ rv_selftest(head_xf_selftest)
 # (ReloadSynth.h), the ring, the takes and the mixer (ReloadSoundLogic.h), the vibration patterns (ReloadFeel.h).
 # reload_sound_selftest --write-wavs <folder> writes docs/reload-sounds; it plays nothing.
 target_sources(rubiconvr PRIVATE src/reload/ReloadSound.cpp)
+# The recorded sounds (docs/RELOAD.md): rubiconvr_sounds.pak next to rubiconvr.asi, which is NOT in the repository and not made here
+# (tools/make_sound_pack.py). Pure: sound/Pack.h checks every number in it.
+target_sources(rubiconvr PRIVATE src/sound/PackFile.cpp)
+rv_selftest(sound_pack_selftest SOURCES src/sound/PackFile.cpp src/common/Log.cpp)
+target_compile_definitions(sound_pack_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 # The one player every part's sounds go through (src/sound/Player.h): the thread, the output, the limiter; what it asks
 # of the headset is src/sound/Headset.cpp.
 target_sources(rubiconvr PRIVATE src/sound/Player.cpp src/sound/Headset.cpp)
 target_link_libraries(rubiconvr PRIVATE avrt ole32)
-rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/sound/Player.cpp src/common/Log.cpp)
+rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/sound/PackFile.cpp src/sound/Player.cpp src/common/Log.cpp)
 target_compile_definitions(reload_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
 # The hands: a magazine from the hip with the thumbrest, the magnet at the other arm's weapon, the withheld trigger.

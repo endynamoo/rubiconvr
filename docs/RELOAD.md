@@ -335,15 +335,54 @@ In `rubiconvr_reload.txt`, read again every 250 ms.
 
 Status: the first set was heard in the headset in run71. The owner, 2026-12-22: "the sound design needs to be redone to be more
 metal clunks ... It should sound more like a click, like the nail of the hammer of a trigger ... so it goes click, click, click
-instead of boom, boom, boom." **This is the second set, not heard in the headset yet** (🧪); it was judged by its spectra, levels
-and lengths. Code:
-`src/reload/ReloadSynth.h` (the sounds), `ReloadSoundLogic.h` (the settings word, the ring, its voices),
-`ReloadSound.cpp` (its part of the player), `src/sound/` (the thread, the output, the mixer, the parts of every sound), `ReloadFeel.h` (the vibrations, how heavy a magazine is).
-Self-test: `reload_sound_selftest`. To listen without the game: open `docs/reload-sounds/index.html`.
+instead of boom, boom, boom." A second synthesized set did not do either. **What plays now is recorded**: the owner chose it by ear out of
+three sets (version C), outside the game. **Not heard in the headset yet** (🧪). Code:
+`src/sound/Pack.h`, `PackFile.cpp` (the recorded set's file), `src/reload/ReloadSoundLogic.h` (the settings words, which sound, the ring, its voices),
+`ReloadSound.cpp` (its part of the player), `ReloadSynth.h` (the made set), `src/sound/` (the thread, the output, the mixer), `ReloadFeel.h` (the
+vibrations, how heavy a magazine is). Self-tests: `sound_pack_selftest`, `reload_sound_selftest`.
 
-### The sounds
+### The recorded sounds
 
-Each is computed when the mod starts, from the ringing modes of struck steel and what scrapes between the blows: no recording,
+One file, `rubiconvr_sounds.pak`, **next to `rubiconvr.asi`** (the launcher loads that from its own folder, so: next to `RubiconVR.exe`). The mod
+reads it once at its start, 0.6 MB. Without it, or with one that is damaged, these moments are silent, the log says why in one line, and everything else
+goes on:
+
+`sound: rubiconvr_sounds.pak next to rubiconvr.asi: it is not there. The recorded sounds are SILENT (...)`
+
+| In the pack | Takes | When (`ClipOf`) | Blows at, ms | Loudest 10 ms, 300 Hz to 5 kHz |
+|---|---|---|---|---|
+| `empty` | 3 | the trigger of an empty gun, also with a part still up | 0, 24 | -29 dBFS |
+| `take` | 3 | a magazine taken from the hip | 0, 38, 78, 116 | -32 |
+| `magnet` | 2 | it is drawn to the well: ticks, and a clack that has it | 0 to 56, **176**, 276 | -33 |
+| `home` | 3 | it is in | 0, 58, 106, a rattle from 208 | -29 |
+| `slam` | 3 | ... slammed in | 0, 114, 168, a rattle to 380 | -27 |
+| `shut` | 2 | a part of the gun is shut, each of them | 0, **90**, 150 | -28.5 |
+| `stow` | 2 | a weapon is in its holster ([HOLSTERS.md](HOLSTERS.md)) | 0, 42, **94**, 160, 202 | -30 |
+| `draw` | 2 | ... leaves it | 0, 66, 98, 118 | -31 |
+
+No take plays twice running, and each is up to 2 % faster or slower. All weapons have the same ones: a heavy one is felt harder, not heard deeper. The
+other events of a reload are silent and only felt: the old magazine and the cover springing open have the game's own sounds
+([GAME-SOUNDS.md](GAME-SOUNDS.md)).
+
+**How loud.** The last column is what reaches the PC's output, both ears averaged, at the default volume. It was set from the game's own
+mix (run 72): a rifle shot has -30 in that band (-21 over all: its weight is lower down), the game's own cover springing open -34, its closing clunks -41,
+flying with the boosters -49 and never more than -44. So the dry click is 15 dB clear of the boosters, a slam has a shot's edge without its body, and
+over all none comes within 5 dB of a shot. `tools/make_sound_pack.py` sets each take's level to it.
+
+**The file.** `sound/Pack.h` describes it. Anybody can put a file there, so every size, offset, level and checksum is checked before it is
+used, and with one thing wrong none of it is taken. `sound_pack_selftest` tries 29 lies, a cut after every byte and 200,000 files with noise in the header, with
+sounds of its own; `sound_pack_selftest --read <pack>` lists a real one.
+
+**Why it is not here.** The sounds are layered and edited from recordings of the Sonniss GDC bundle ([credits](../THIRD_PARTY_NOTICES.md)). Its licence lets them go out in the mod's release; as files that can be taken out
+of a public repository it does not. So neither the wavs nor the pack may ever be committed: git ignores them, and
+`tools/check_release_files.ps1` fails on either. The maintainer makes the pack (`tools/make_sound_pack.py`) and adds it on release day
+([RELEASING.md](RELEASING.md)). Whoever builds the mod gets one that is silent in these places; `sound made` has a set that needs no file.
+
+### The made set
+
+`sound made`. To listen without the game: open `docs/reload-sounds/index.html`.
+
+Each is computed when it is first asked for, from the ringing modes of struck steel and what scrapes between the blows: no recording,
 nothing of the game's, no file to ship. Three takes for each of three weights, 144 in all, 10.8 MB of memory. The seconds are for
 a medium magazine; a light one takes 0.85 of them, a heavy one 1.25. PartUp and what follows it are for a weapon with a part of its
 own to shut (docs/RELOAD-PARTS.md).
@@ -388,8 +427,8 @@ numbers are in.
 **Playing them**, from any thread, at the frame an event happens (`Flow::eventSeq` changed):
 
 ```cpp
-const Sensed s = SensedOf(flow, ammo[static_cast<int>(flow.eventWeapon)], tap);  // how it is heard, where, how heavy
-reloadsound::Play(s.heard, s.side, s.weight);
+const Sensed s = SensedOf(flow, ammo[static_cast<int>(flow.eventWeapon)], tap, reloadsound::Recorded());  // how it is heard, where, how heavy
+reloadsound::Play(s);
 StartFeel(s, flow, partsHaptics, now, felt);  // felt: a PatternPlayer a hand
 ```
 
@@ -402,9 +441,15 @@ allocation; a full ring drops its oldest. The thread, its one output and the lim
 blade: `src/sound/Player.h`, described in docs/BLADE.md "The one stream". At most eight reload sounds play at once, bent
 under full scale, each at its hand as the head turns. A sound asked for more than 0.3 s ago is left out.
 
-**Switch**: `rubiconvr_reload.txt` next to the game's exe; without it nothing here runs. This made set is **silent
-unless asked for**: the reload is heard with the game's own sounds ([GAME-SOUNDS.md](GAME-SOUNDS.md)). `sound made` plays it at
-0.6, `sound 0..1` at that volume; `sound game` (the default) and `sound off` keep it silent. The vibrations stay either way. Read once a second, live.
+**Switch**: `rubiconvr_reload.txt` next to the game's exe; without it nothing here runs. Read once a second, live; the vibrations stay whatever it says.
+
+| word | |
+|---|---|
+| `sound on` | the default, also without any `sound` word: the recorded set, at 0.5 |
+| `sound 0..1` | the recorded set, so loud: 1 is 6 dB over the default |
+| `sound off`, `sound game` | neither set: only the game's own sounds |
+| `sound made` | the made set, at 0.6, and the vibrations that go with it |
+| `sound_part off` | a part shut is left to the game, whose own closing sounds follow up to 0.35 s after the press; `on` is the default: the hand is answered at once |
 
 **When it is silent**, the log says why, one line each time it changes:
 
@@ -418,7 +463,8 @@ unless asked for**: the reload is heard with the game's own sounds ([GAME-SOUNDS
 `FeelOf(event)` gives a pattern for the hand with the magazine and one for the weapon's hand; Seated has both. The
 times are the sound's, so a knock is felt as it is heard; `Weighed` applies the weight. Pulses in a hand never
 overlap, because a new vibration replaces the one running. The locking of a part is a double blow in both hands, the
-second where the bolt is heard. `parts_haptics` (0 to 2) multiplies what the parts' own events give, on top of `haptics`.
+second where the bolt is heard. With the recorded set the patterns are `RecordedFeelOf`'s: each knock where the recording has its blow (the
+table above; `make_sound_pack.py` prints them), and as long for a heavy weapon as for a light one, since the sound is. `parts_haptics` (0 to 2) multiplies what the parts' own events give, on top of `haptics`.
 
 **While a part is pushed** (`PartPull`): a pull from 0.10 to 0.62 that grows with how far the part has gone, as vibrations of
 80 ms given every 30, so there is no hole; a part held still for a quarter of a second keeps a third of it.

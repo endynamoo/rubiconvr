@@ -38,6 +38,8 @@ public:
     virtual bool Audible() const = 0;
     // Makes one more of its sounds; false: they are all there. Called at the lowest priority, never while it plays.
     virtual bool MakeOne() = 0;
+    // Its settings ask for sounds it has not made: MakeOne is called again, and it has no turns until they are there.
+    virtual bool Lacks() const { return false; }
     // What happened since the last turn. True: it has something to play.
     virtual bool Step(const Turn& t) = 0;
     virtual void Render(float* add, int frames) = 0;

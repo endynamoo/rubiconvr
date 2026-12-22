@@ -203,7 +203,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   ([docs/BLADE.md](docs/BLADE.md)) (#?).
 - 🧪 **The sound and feel of the holsters and the energy blade (untested in the headset):** a servo, a magnet and a clunk that
   rings out in the hip; an electric crack and a roar, a deep hum that rises and tears with your swing and bends past your
-  head, a hissing cut. All computed by the mod, no recordings, each heard at its hand or hip as you turn, and both hands
+  head, a hissing cut. All computed by the mod (a weapon stowed or drawn is a recorded sound since), each heard at its hand or hip as you turn, and both hands
   feel it. Under 15 % energy the hum stutters. `sound`, `volume` and `haptics` in `rubiconvr_holsters.txt` and
   `rubiconvr_blade.txt` ([docs/BLADE.md](docs/BLADE.md), [docs/HOLSTERS.md](docs/HOLSTERS.md)) (#?).
 - 🧪 **Manual reloads: the hands (untested in the headset):** a thumb on the thumbrest at either hip takes a magazine, even
@@ -211,11 +211,16 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
   from the game. Both controllers vibrate. `rubiconvr_reload.txt`; `sim` in it tries the gesture with made-up magazines
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
-- 🧪 **Manual reloads: their sounds:** the game's own are to be heard, and the set made by the mod is silent unless `sound made` asks for it
-  ([docs/GAME-SOUNDS.md](docs/GAME-SOUNDS.md); not tried in the headset yet). The made set: grabbing a magazine, the old one leaving, the magnet
+- 🧪 **Manual reloads: real metal (untested in the headset):** recorded clicks and clunks, layered from real things made of steel, beside the game's own
+  sounds: click, click, click on an empty gun, a magazine taken from the hip, drawn in, home, slammed home, the gun's part
+  pressed shut, a weapon stowed and drawn. Each knock is felt where it is heard. They come with the download and are not in this
+  repository; a mod you build yourself is silent there. `sound on`, `off`, `0..1` or `made`, and `sound_part off` in `rubiconvr_reload.txt`
+  ([docs/RELOAD.md](docs/RELOAD.md#the-recorded-sounds)) (#?).
+- 🧪 **Manual reloads: their first sounds:** the set made by the mod, now silent unless `sound made` asks for it; the game's own go on beside either
+  ([docs/GAME-SOUNDS.md](docs/GAME-SOUNDS.md)). The made set: grabbing a magazine, the old one leaving, the magnet
   taking hold and letting go, the magazine seated, dropped, none left, and a dry trigger. All computed by the mod when
   it starts, no recordings: heavy steel, hydraulics and a low end, heavier for a bigger magazine, panned to the hand.
-  Vibration patterns go with the reload either way. `sound game`, `made`, `off` or `0..1` in `rubiconvr_reload.txt`; listen
+  Vibration patterns go with the reload either way. Listen
   without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Manual reloads, the game's side (first try in the headset 2026-12-22):** with `rubiconvr_reload.txt` there an arm weapon
   that has thrown out its magazine stays empty until yours is in, then is ready at once, or, for a weapon whose plan is learned, after the last

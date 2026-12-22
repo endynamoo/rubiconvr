@@ -36,6 +36,7 @@ struct Heard {
         uint8_t side = 0;
         bool holster = true;  // behind the shoulder, else at the hand
         uint8_t weapon = 0;
+        uint8_t hand = 0;     // the hand that does it, or that the weapon flies to
     };
     static constexpr int kMost = 6;
     One one[kMost];
@@ -44,8 +45,8 @@ struct Heard {
     Event event = Event::None;
     uint8_t hand = 0;        // ... this hand
     bool endPull = false;    // the magnet's sound ends: arrived, or turned back
-    void Say(synth::Cue c, uint8_t side, bool holster, uint8_t weapon) {
-        if (count < kMost) one[count++] = {c, side, holster, weapon};
+    void Say(synth::Cue c, uint8_t side, bool holster, uint8_t weapon, uint8_t hand) {
+        if (count < kMost) one[count++] = {c, side, holster, weapon, hand};
     }
     int Count(synth::Cue c) const {
         int n = 0;
@@ -77,8 +78,8 @@ public:
                 if (w.way < 1.0f) {
                     m.heardAt = now;
                     m.pulls = w.place == Place::Holster;
-                    if (m.pulls) h.Say(synth::Cue::Pull, w.side & 1, true, i);
-                    else h.Say(synth::Cue::Release, Leaves(w), true, i);
+                    if (m.pulls) h.Say(synth::Cue::Pull, w.side & 1, true, i, Leaves(w));
+                    else h.Say(synth::Cue::Release, Leaves(w), true, i, w.side & 1);
                 }
             }
         }
@@ -92,11 +93,11 @@ public:
                 case Event::Near:
                     feel = now - nearAt_[side] >= 500 || !nearAt_[side];
                     if (feel) {
-                        h.Say(synth::Cue::Near, side, true, i);
+                        h.Say(synth::Cue::Near, side, true, i, hand);
                         nearAt_[side] = now;
                     }
                     break;
-                case Event::Refused: h.Say(synth::Cue::Refused, side, true, i); break;
+                case Event::Refused: h.Say(synth::Cue::Refused, side, true, i, hand); break;
                 case Event::Stowed:
                 case Event::Drawn:
                     if (moves) {
@@ -143,9 +144,9 @@ private:
     static void Arrived(Heard* h, Move* m, Event e, uint8_t side, uint8_t hand, uint8_t weapon, bool heard) {
         if (e == Event::Stowed) {
             h->endPull = h->endPull || m->pulls;
-            h->Say(synth::Cue::Seat, side, true, weapon);
+            h->Say(synth::Cue::Seat, side, true, weapon, hand);
         } else {
-            h->Say(heard ? synth::Cue::Arrive : synth::Cue::Release, heard ? hand : side, !heard, weapon);
+            h->Say(heard ? synth::Cue::Arrive : synth::Cue::Release, heard ? hand : side, !heard, weapon, hand);
         }
         *m = Move{};
     }
