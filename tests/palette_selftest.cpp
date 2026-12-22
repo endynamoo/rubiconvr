@@ -608,6 +608,91 @@ void TestNear(const Rig& r) {
     Check(!Slow(q), "boosting: no look");
 }
 
+// Fingers bent after the snapshot was taken, an entry that follows nothing, and a camera write whose place could not be read.
+void TestCarry(const Rig& r) {
+    const Posed p = MakePose(r, 9, 14, {10, 0, 20}, 30);
+    const BoneGroups g = GroupBones(r.names, r.parents);
+    Learned l;
+    for (int side = 0; side < 2; ++side)
+        for (int b = 0; b < r.N(); ++b)
+            if (g.hand[b] == side + 1 || b == r.parents[g.palm[side]]) l.bone.push_back(static_cast<int16_t>(b));
+    l.count = static_cast<int>(l.bone.size());
+    l.space = Space::WorldTurned;
+    l.at.assign(p.pose->model, p.pose->model + p.pose->n);
+    for (int b : l.bone) {
+        l.ib.push_back(r.refInv[b]);
+        l.how.push_back(How::Sure);
+        l.set.push_back(BoneSet{});
+        l.set.back().Add(b);
+    }
+    l.named.assign(l.bone.size(), 1);
+    Relate(&l, r.parents);
+    const Xf v = SpaceXf(l.space, *p.pose, Xf{});
+    Pose bent = *p.pose;
+    int finger = -1, other = -1, entryOf = -1;
+    for (int i = 0; i < l.count; ++i) {
+        const int b = l.bone[i];
+        if (finger < 0 && g.finger[b] == 1 && b != g.palm[0]) finger = b, entryOf = i;
+        if (g.finger[b] == 2 && b != g.palm[1]) other = b;
+    }
+    bent.model[finger] = Mul(Rigid(Turn({0, 0, 1}, 40), {}), bent.model[finger]);
+    auto entry = [&](int i) { return Predict(l.ib[i], bent.model[l.bone[i]], v); };
+    std::vector<Xf> e;
+    for (int i = 0; i < l.count; ++i) e.push_back(entry(i));
+    const std::vector<uint8_t> on(static_cast<size_t>(r.N()), 1);
+    Learned with = l;
+    const bool carried = CarryFingers(&with, *p.pose, v, on.data(), r.N(), [&](int i) { return e[i]; }, {}, g.finger, g.palm);
+    Relate(&with, r.parents);
+    Check(finger >= 0 && other >= 0 && carried && with.how[entryOf] == How::Loose && with.bone[entryOf] == g.palm[0] && with.anchor[entryOf] >= 0 &&
+              l.bone[with.anchor[entryOf]] == g.palm[0] && with.Counted(How::Sure) == l.count - 1,
+          "a finger bent after the snapshot: it goes with its hand, and nothing else changes");
+    int first = 0;
+    while (first < l.count && g.finger[l.bone[first]]) ++first;
+    std::vector<Xf> arm = e;
+    arm[first] = Mul(Rigid(Turn({0, 1, 0}, 40), {}), arm[first]);
+    Learned not_ = l;
+    Check(first < l.count && !CarryFingers(&not_, *p.pose, v, on.data(), r.N(), [&](int i) { return arm[i]; }, {}, g.finger, g.palm) &&
+              not_.Counted(How::Sure) == l.count,
+          "an arm's bone that lies elsewhere: not carried, nothing changed");
+    // An entry with a finger's name that lies on the wrist: found out. One that is only bent: not asked.
+    std::vector<std::pair<int, int>> to;
+    NotOfTheHand(l, *p.pose, v, g.finger, g.palm, [&](int i) { return e[i]; }, &to);
+    Check(to.empty(), "a bent finger is no other bone");
+    Learned named = l;
+    int wristEntry = -1;
+    for (int i = 0; i < l.count; ++i)
+        if (!g.finger[l.bone[i]]) wristEntry = i;
+    if (wristEntry >= 0) {
+        const int wrist = l.bone[wristEntry], wrong = l.bone[entryOf];
+        named.ib[wristEntry] = Mul(Mul(l.ib[wristEntry], l.at[wrist]), Inverse(l.at[wrong]));
+        named.bone[wristEntry] = static_cast<int16_t>(wrong);
+        named.set[wristEntry].Add(wrong);
+        named.set[wristEntry].Add(wrist);
+        NotOfTheHand(named, bent, v, g.finger, g.palm, [&](int i) { return e[i]; }, &to);
+        Check(to.size() == 1 && to[0].first == wristEntry && to[0].second == wrist, "an entry of the wrist's with a finger's name: found out");
+    }
+    Learned none = l;
+    none.how[entryOf] = How::None;
+    none.bone[entryOf] = -1;
+    Check(CarryRest(&none, r.parents) && none.Counted(How::None) == 0 && none.how[entryOf] == How::Loose && none.anchor[entryOf] >= 0 &&
+              std::abs(none.bone[entryOf]) == l.bone[none.anchor[entryOf]],
+          "an entry that follows nothing: carried with one beside it");
+    // Marks 3 m apart, the middle one missing: the place there is between the two, and not taken for one of them.
+    Mark marks[3];
+    for (int k = 0; k < 3; ++k) {
+        marks[k].frame = marks[k].seq = static_cast<uint64_t>(10 - k);
+        marks[k].world = p.pose->world;
+        marks[k].world.t = marks[k].world.t + V3{3.0f * static_cast<float>(-k), 0, 0};
+    }
+    const Xf turn = TurnOf(Space::WorldTurned, Xf{});
+    const MarkFit at = MarkOf(marks, 3, Space::WorldTurned, Xf{}, Mul(turn, marks[1].world));
+    marks[1] = marks[2];
+    Xf middle = marks[0].world;
+    middle.t = middle.t - V3{3, 0, 0};
+    const MarkFit gone = MarkOf(marks, 2, Space::WorldTurned, Xf{}, Mul(turn, middle));
+    Check(at.at == 1 && at.last == 1 && at.exact && !at.between && gone.at == 0 && gone.between && !gone.exact, "a camera write's place: exact, or between two when it is missing");
+}
+
 void TestLedger() {
     Ledger l;
     const float game[12] = {1, 2, 3}, ours[12] = {4, 5, 6};
@@ -626,6 +711,24 @@ void TestLedger() {
     l.Take(0x3000, 21, 1, 16);
     l.Drop(0x1000);
     Check(l.Size() == 1 && l.Find(0x3000) && !l.Find(0x1000), "and a record is used again");
+}
+
+void TestFrameCount() {
+    using Kind = FrameCount::Kind;
+    FrameCount c;
+    uint32_t at = 100;
+    auto run = [&](const char* frames) {  // P the player's, G the game's, M some of both, - nothing drawn
+        for (const char* f = frames; *f; ++f) c.Take(*f == 'P' ? Kind::Player : *f == 'G' ? Kind::Game : *f == 'M' ? Kind::Mixed : Kind::None, at++, "x");
+        return static_cast<int>(c.flashes);
+    };
+    Check(run("GGGGPPP") == 0, "the count: coming on is no flash");
+    Check(run("GPPP") == 1 && c.length == 1, "... one frame of the game's is");
+    Check(run("MPPMMPP") == 3 && c.length == 2, "... and one or two with some of both");
+    Check(run("GGGGGGGGGGP") == 4 && run("GGGGGGGGGGGP") == 4, "... ten frames are, eleven are the arms off");
+    Check(run("---PPP") == 4 && run("-G-PPP") == 5, "... frames without the AC are none, unless the game's arms are among them");
+    Check(c.player == 18 && c.game == 27 && c.mixed == 3 && c.none == 5, "... and every frame is counted once");
+    at += 3;  // (frames nobody saw)
+    Check(run("P") == 5, "... frames nobody saw are no flash");
 }
 
 void TestConfig() {
@@ -665,7 +768,9 @@ int main() {
     TestWhole(r);
     TestParts(r);
     TestNear(r);
+    TestCarry(MakeAcRig());
     TestLedger();
+    TestFrameCount();
     TestConfig();
     std::printf("palette_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
