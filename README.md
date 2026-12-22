@@ -128,6 +128,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   and a perfect reload rings, kicks in both hands and brings a few extra rounds out of the reserve (35 of 30; into the game only
   with `perfect on`, off until it is tried). Thumb and grip at a hip no longer put a weapon away as well. `eject flick`: shake
   a part-used magazine out ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **Your head steers the assault boost up and down (untested in the headset):** look up to climb, down to dive, level to
+  fly level. It moves the game's own camera with the right stick; push that stick yourself and you win. Afterwards the
+  camera goes back to level. Off without `rubiconvr_boost_steer.txt`; `gain`, `dead` and `invert` in it set the feel
+  ([docs/BOOST-STEER.md](docs/BOOST-STEER.md)) (#?).
 - 🧪 **Momentum behind your sword (untested in the headset):** each swing pushes your AC at the enemy, and a harder swing
   pushes further: a step on the ground, a big lunge in the air. It goes to the locked enemy, else to the one you look at,
   and stops just short of it. Walls stop it, and your view does not turn. `rubiconvr_sword_push.txt`; `sim` in it only

@@ -29,6 +29,7 @@
 #include "body/BodyLock.h"
 #include "body/BodyPlace.h"
 #include "body/BodyTurn.h"
+#include "body/BoostSteerLive.h"
 #include "body/CamRig.h"
 #include "body/HeadXf.h"
 #include "body/LivePlace.h"
@@ -865,6 +866,8 @@ struct LockReads {
     V3 phys;                            // the AC's feet
     lockon::PlaceOut place;             // the AC's place and the target's
     uint64_t chrCam = 0;
+    bool camOk = false;                 // the rig's own camera looks ...
+    V3 camFwd;                          // ... this way (body/BoostSteerLive.h)
 };
 lockon::AcPlace g_place;
 lockon::SteerWatch g_steer;
@@ -1159,6 +1162,8 @@ DWORD WINAPI AnchorThread(void*) {
             if (bridge::Mem().ReadBytes(static_cast<uintptr_t>(rig.chrCam + acplace::rig::kChrCamMatrix), cm.f, sizeof(cm.f)) &&
                 camwrite::IsLiveCamera(cm)) {
                 const V3 f = camwrite::FromMatrix(cm).fwd;
+                lr.camOk = true;
+                lr.camFwd = f;
                 if (std::fabs(f.x) + std::fabs(f.z) > 1e-3f) {
                     chrCamOk = true;
                     chrCamYaw = FwdYaw(f);
@@ -1250,6 +1255,18 @@ DWORD WINAPI AnchorThread(void*) {
         // yaw the right stick turns).
         float lockYawDeg = 0;
         const bool lockView = BodyLockTick(s.tick, tunedOk && g_tune.src == FaceSrc::CamRot, tunedYaw, lr, &lockYawDeg);
+        {  // --- The assault boost steered with the head, up and down (body/BoostSteerLive.h, docs/BOOST-STEER.md) ---
+            booststeer::Reads br;
+            br.now = s.tick;
+            br.player = rig.chrIsPlayer ? rig.player : 0;
+            br.chrCam = rig.chrCam;
+            br.camOk = lr.camOk;
+            br.camFwd = lr.camFwd;
+            br.locked = (lr.flagOk && lr.flag) || lockon::Locked(g_steer.by());
+            br.target = lr.place.target;
+            br.still = stereo::gameeyes::SceneStill() || g_bl.state() == bodylock::State::Still;
+            booststeer::Tick(br);
+        }
         AcquireSRWLockShared(&g_lock);
         if (!g_layout.ok) {
             s.why = ReadFailText(ReadFail::NoLayout);
