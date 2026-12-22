@@ -270,6 +270,10 @@ rv_selftest(cam_timing_selftest)
 # (tools/cam_trace_report.py reads the CSV; its own tests: python -I tests/cam_trace_report_test.py).
 target_sources(rubiconvr PRIVATE src/render/CamTraceLive.cpp)
 rv_selftest(cam_trace_selftest)
+# The camera's path (docs/CAMERA-PATH.md): the AC's place taken as the camera is written (src/body/LivePlace.h), and
+# the meter of camera against AC, frame by frame (src/camwrite/AcPath.h; `path csv`: rubiconvr_ac_path.csv).
+target_sources(rubiconvr PRIVATE src/render/AcPathLive.cpp)
+rv_selftest(ac_path_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
 # --- Frame pacing: one game frame for each headset frame, in phase with it (rubiconvr_pace.txt;
