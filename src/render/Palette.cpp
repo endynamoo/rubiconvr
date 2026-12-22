@@ -332,7 +332,7 @@ enum Tally : int {
     kRefs, kDrawsLeftOut,
     kWritten, kEntries, kAlready, kStale, kNoPose, kNoArms, kWaits, kNotUpload, kLate, kSharedHead, kRestored, kFault, kRough, kOther, kElse,
     kPose0, kPose1, kPose2, kPose3, kByRoot,
-    kArmFrames, kLeftFrames, kHeldFrames, kUnsure, kSameFrame, kNewest, kAgeUs, kAges, kKeptAnswer,
+    kArmFrames, kLeftFrames, kHeldFrames, kUnsure, kPartUnsure, kPartLeft, kSameFrame, kNewest, kAgeUs, kAges, kKeptAnswer,
     kHeadView, kHeadShadow, kHeadBoth,
     kSnaps, kSnapLooks, kSnapHalf, kSnapTorn, kSnapFail, kSolves, kSolveNone, kHandMs,
     kLooks, kBuffers, kBytes, kRuns, kNear, kGpuOnly, kViaCopy,
@@ -776,6 +776,7 @@ std::shared_ptr<const Pose> g_framePose;
 // the others' bones from, whatever a lock or a late thread made of the snapshots around it.
 // When no snapshot caught it, it is made of that palette's own entries (PoseOf), and `g_frameMeasured` are the bones it has.
 std::shared_ptr<const Pose> g_frameWhole;
+std::shared_ptr<const Pose> g_handsPose;   // the snapshot the arms' palette shows, when one does
 bool g_frameMade = false;
 BoneSet g_frameMeasured;
 uint64_t g_frameKick = 0;  // the newest camera write at the frame's first palette
@@ -875,6 +876,10 @@ struct Whole {
     const char* why = "no palette of the arms is known yet";
 };
 Whole g_whole;                           // g_writeLock
+// A palette with the legs' bones was about to be written: never, and all of the player's body off until a new AC or `arms`
+// is taken out of the file and put in again. The palette's number and 1.
+std::atomic<int> g_legStop{0};
+constexpr const char* kLegStopText = "STOPPED: a palette with the legs' bones was about to be written";
 struct FrameTally {
     int can = 0, cannot = 0;             // the player's own palettes, that could be written and that could not
     uint8_t hands = 0;                   // Known::hands of the first: without both hands it is not the arms yet
@@ -921,9 +926,11 @@ struct PaletteDiag {
 std::unordered_map<uint16_t, PaletteDiag> g_diags;  // g_writeLock
 
 void Judge(const FrameTally& f, uint32_t present) {
-    if (!g_arms.load(std::memory_order_relaxed)) {
+    if (!g_arms.load(std::memory_order_relaxed)) g_legStop.store(0, std::memory_order_relaxed);
+    if (!g_arms.load(std::memory_order_relaxed) || g_legStop.load(std::memory_order_relaxed)) {
         g_whole.on = false;
         g_whole.good = g_whole.bad = 0;
+        if (g_legStop.load(std::memory_order_relaxed)) g_whole.why = kLegStopText;
         return;
     }
     if (!f.can && !f.cannot) return;  // nothing of the AC was drawn, or nobody asked
@@ -949,12 +956,15 @@ void Judge(const FrameTally& f, uint32_t present) {
     if (!g_whole.on) g_whole.why = f.why;
 }
 
+bool PartLeftOut();
+
 // A new frame, or new snapshots within it. g_writeLock held.
 void Latch(uint32_t present) {
     if (g_frameAt != present) {
         Judge(g_frame, g_frameAt);
         if (g_frameWrote) Add(kArmFrames);
         if (g_frameLeft) Add(kLeftFrames);
+        if (g_frameWrote && PartLeftOut()) Add(kPartLeft);
         if (!g_whole.on && g_frame.can + g_frame.cannot > 0) Add(kHeldFrames);
         g_frame = FrameTally{};
         g_frameTried.clear();
@@ -970,6 +980,7 @@ void Latch(uint32_t present) {
         g_frameArms = nullptr;
         g_framePose = nullptr;
         g_frameWhole = nullptr;
+        g_handsPose = nullptr;
         g_frameMade = false;
         g_frameSure = false;
         g_frameKick = g_kickFrame.load(std::memory_order_acquire);
@@ -1023,7 +1034,11 @@ void FetchAnswer(uint64_t drawn) {
 // The arms for a palette made from the snapshot `k`. g_writeLock held.
 const Moves* ArmsFor(int k) {
     const Shot& shot = g_latched[k];
-    if (g_testPose.load(std::memory_order_relaxed)) return shot.test.get();
+    if (g_testPose.load(std::memory_order_relaxed)) {  // made from a snapshot: the one the arms' palette shows
+        for (int q = 0; g_handsPose && q < g_latchedN; ++q)
+            if (g_latched[q].pose == g_handsPose) return g_latched[q].test.get();
+        return shot.test.get();
+    }
     if (!g_frameChosen) {
         // The answer solved at the camera write this frame is drawn with; when there is none, the newest. A slow or still
         // AC does not tell which write that is: as many back as when it last did.
@@ -1187,6 +1202,8 @@ struct RootPick {
 };
 constexpr int kUnmarkedFrames = 90;
 
+bool StandsStill(int bone) { return Steady(g_latchedPose, g_latchedN, bone); }
+
 // The entries of a palette the fits read, as the game made them. False: another part's, or none. g_writeLock held.
 bool ReadTests(const Ref& ref, const Learned& l, Xf* test) {
     uint8_t* cpu = nullptr;
@@ -1208,7 +1225,7 @@ bool ReadTests(const Ref& ref, const Learned& l, Xf* test) {
     const int b = l.bone[l.tests[0]];
     if (b < 0 || b >= p.n) return false;
     const Xf v = Mul(Inverse(Mul(l.ib[l.tests[0]], p.model[b])), test[0]);
-    return RigidAxes(v) && StillFit(l, p, v, entry) && !fault;
+    return RigidAxes(v) && StillFit(l, p, v, entry, StandsStill) && !fault;
 }
 
 // What one palette says of it. Of several the one of the newest camera write is the drawn frame's: the others are of
@@ -1221,6 +1238,20 @@ void FindRoot(const Ref& ref, RootPick* pick) {
     if (!l.rooted || !Steady(g_latchedPose, g_latchedN, l.bone[l.tests[0]])) {
         pick->loose |= known->arms;
         if (known->arms) pick->space = l.space;
+        // No bone of it stands still in the model. All its bones as a snapshot has them, at the place of a camera write, say it as well.
+        Xf at[4];
+        if (!known->arms || l.nBones < 3 || !ReadTests(ref, l, at)) return;
+        int k0 = -1;
+        Fit fit;
+        for (int k = 0; k < g_latchedN; ++k)
+            if (const Fit f = FitSpace(l, at, *g_latched[k].pose, g_foundTurn, SlackOf(*g_latched[k].pose)); f.Exact() && (k0 < 0 || f.Score() < fit.Score())) k0 = k, fit = f;
+        if (k0 < 0) return;
+        const MarkFit m = MarkOf(g_marks, g_marksN, l.space, g_foundTurn, fit.v);
+        if (m.at < 0 || m.between) return;
+        int mark = m.at;
+        for (int k = m.at; k <= m.last; ++k)
+            if (g_marks[k].frame + g_lag == g_frameKick) mark = k;
+        if (pick->mark < 0 || mark < pick->mark) pick->mark = mark, pick->v = fit.v, pick->any = true;
         return;
     }
     Xf test[4];
@@ -1253,9 +1284,67 @@ void FindRoot(const Ref& ref, RootPick* pick) {
 
 void FindPose(const Ref& ref);
 
+constexpr int kProofs = 3;  // (Prove)
+
+// The parts without a root of their own (a weapon, the head) in this frame: found on the AC, or only where it could be as well
+// another mech's. One that is only the second is left out: the frame is the game's then, or counted when some of it is out.
+struct PartSeen {
+    uint32_t at = 0;
+    bool placed = false, unclear = false;
+    float m = 0, deg = 0;  // from where the arms' own pose has it (-1: that pose is not known)
+};
+PartSeen g_parts[kMostPalettes];  // g_writeLock
+struct LeftOut {
+    int palette = -1;
+    float m = 0, deg = 0;
+};
+LeftOut g_leftOut;  // g_writeLock; the last one, for the log
+
+// Whether one was, in the frame g_frameAt.
+bool PartLeftOut() {
+    return std::any_of(std::begin(g_parts), std::end(g_parts), [](const PartSeen& x) { return x.at == g_frameAt && x.unclear && !x.placed; });
+}
+
+void SeeParts(const ListState* const* lists, unsigned n) {
+    for (unsigned i = 0; i < n; ++i)
+        for (const Ref& r : lists[i]->refs) {
+            const Known* known = g_palettes[r.palette].load(std::memory_order_acquire);
+            if (!known || !known->arms || !known->ready || known->l.nTests < 1 || g_proofs[r.palette].load(std::memory_order_relaxed) < kProofs) continue;
+            const Learned& l = known->l;
+            if (l.rooted && Steady(g_latchedPose, g_latchedN, l.bone[l.tests[0]])) continue;
+            PartSeen& part = g_parts[r.palette];
+            if (part.at != g_frameAt) part = PartSeen{g_frameAt};
+            Xf test[4];
+            if (part.placed || !ReadTests(r, l, test)) continue;
+            const Stand s = WhereIs(l, test);
+            if (s.whose == Whose::Ours) {
+                part.placed = true;
+            } else if (s.whose == Whose::Other && s.k >= 0 && InReach(l, *g_latched[s.k].pose, g_frameRoot, test)) {
+                part.unclear = true;
+                part.m = part.deg = g_frameWhole ? 0.0f : -1.0f;
+                for (int k = 0; g_frameWhole && k < l.nTests; ++k) {
+                    const Xf want = Predict(l.ib[l.tests[k]], g_frameWhole->model[l.bone[l.tests[k]]], g_frameRoot);
+                    part.m = std::max(part.m, Apart(want, test[k]));
+                    part.deg = std::max(part.deg, DegOfF2(AxesF2(want, test[k])));
+                }
+            }
+        }
+    bool out = false;
+    for (int k = 0; k < static_cast<int>(kMostPalettes); ++k)
+        if (g_parts[k].at == g_frameAt && g_parts[k].unclear && !g_parts[k].placed) {
+            out = true;
+            g_leftOut = {k, g_parts[k].m, g_parts[k].deg};
+        }
+    if (!out || g_frameWrote) return;  // (some of the frame is the player's already: Latch counts it)
+    g_frameLeave = true;
+    Add(kPartUnsure);
+}
+
 // What the lists about to be submitted say of the frame, before anything of them is written. g_writeLock held.
 void PlanFrame(const ListState* const* lists, unsigned n) {
-    if (g_frameLeave) return;
+    // A frame that was left to the game stays so, but its later lists still say where it was drawn: the next one goes by that
+    // (a frame that begins with a weapon alone has nothing else to go by).
+    const bool left = g_frameLeave;
     RootPick pick;
     for (unsigned i = 0; i < n; ++i)
         for (const Ref& r : lists[i]->refs) FindRoot(r, &pick);
@@ -1284,12 +1373,16 @@ void PlanFrame(const ListState* const* lists, unsigned n) {
         for (unsigned i = 0; i < n && !g_frameWhole; ++i)
             for (const Ref& r : lists[i]->refs)
                 if (!g_frameWhole) FindPose(r);
+        if (g_whole.on && !left) SeeParts(lists, n);
         return;
     }
-    if (!pick.loose && !pick.doubt) return;
+    if (left || (!pick.loose && !pick.doubt)) return;
     // A weapon or the head alone. When one camera write came since the last frame, it is that one's.
-    if (!pick.doubt && g_lastRootSeq && pick.space != Space::Count && g_marksN >= 2 && newest > g_lastRootSeq && g_marks[1].seq <= g_lastRootSeq)
-        return root(Mul(TurnOf(pick.space, g_foundTurn), g_marks[0].world), g_marks[0]);
+    if (!pick.doubt && g_lastRootSeq && pick.space != Space::Count && g_marksN >= 2 && newest > g_lastRootSeq && g_marks[1].seq <= g_lastRootSeq) {
+        root(Mul(TurnOf(pick.space, g_foundTurn), g_marks[0].world), g_marks[0]);
+        if (g_whole.on) SeeParts(lists, n);
+        return;
+    }
     // Where the AC is drawn is not known: nothing of the frame is written.
     g_frameLeave = true;
     Add(kUnsure);
@@ -1328,7 +1421,6 @@ void Note(uint16_t palette, const Stand& s, bool ours) {
 // bone); then each other one must lie on it as well, some times over, or it is learned again. Wrong: an entry on another
 // bone than its own, or a bind taken from another moment's pose. One frame may be our own mistake (a pose read half); some
 // in a row are not. g_writeLock held.
-constexpr int kProofs = 3;
 constexpr int kUnprovedMost = 1800;  // frames without one proof of the arms (one in which a snapshot nearly was it counts for four)
 enum class Proof : uint8_t { Right, Open, Wrong };
 // What the arms' list, the switches and the log go by, from its entries' bones.
@@ -1373,6 +1465,17 @@ Proof Prove(uint16_t palette, const Known** known, int k, const Fit& fit, const 
     const bool proven = proofs.load(std::memory_order_relaxed) >= kProofs;
     auto now = [&] { return proofs.load(std::memory_order_relaxed) >= kProofs || !g_armsKnown.load(std::memory_order_relaxed) ? Proof::Right : Proof::Open; };
     auto at = [&](int i) { return Unpack(entry(i), l.layout); };
+    if (!hands && std::none_of(l.bone.begin(), l.bone.end(), [&](int b) { return b >= 0 && b < moves->n && moves->on[b]; })) {
+        // Nothing of it is written with this answer (the chest left to the game, one arm alone): it holds nobody up. Whether it
+        // lies right is noted all the same, for the answer that moves more.
+        static const std::vector<uint8_t> all(kBones, 1);
+        if (!a.good && a.tries < 6 && g_frameWhole) {
+            ++a.tries;
+            const Lies x = LiesOn(l, *g_frameWhole, g_frameMade ? &g_frameMeasured : nullptr, v, all.data(), kBones, at);
+            if (x.seen && !x.soft && !x.off) a.good = true, proofs.fetch_add(1, std::memory_order_relaxed);
+        }
+        return Proof::Right;
+    }
     if (a.good || a.tries >= 6 || (!hands && !g_frameWhole)) return now();
     ++a.tries;
     static std::vector<std::pair<int, int>> to;
@@ -1403,6 +1506,7 @@ Proof Prove(uint16_t palette, const Known** known, int k, const Fit& fit, const 
     const Pose& p = *g_latched[k].pose;
     int first = 0, off = 0, found = 0;
     const bool exact = l.nBones >= 3 && fit.Exact();
+    if (exact) g_handsPose = g_latched[k].pose;
     if (exact) found = WrongBones(l, p, v, moves->on, moves->n, at, &first, &off);
     if (off) {
         const Lies x = LiesOn(l, p, nullptr, v, moves->on, moves->n, at, &to);
@@ -1554,7 +1658,7 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
     for (int k = 0; k < l.nTests; ++k) test[k] = Unpack(entry(l.tests[k]), l.layout);
     if (fault) return cannot(kFault, "a palette cannot be read");
     Stand stand = WhereIs(l, test);
-    if (stand.whose == Whose::Ours && l.rooted && !StillFit(l, *g_latched[stand.k].pose, stand.v, [&](int i) { return Unpack(entry(i), l.layout); }))
+    if (stand.whose == Whose::Ours && l.rooted && !StillFit(l, *g_latched[stand.k].pose, stand.v, [&](int i) { return Unpack(entry(i), l.layout); }, StandsStill))
         stand.whose = Whose::Else;  // another part's: that begins with the root as well
     Note(ref.palette, stand, stand.whose == Whose::Ours);
     if (stand.whose == Whose::Before && g_whole.on) return;  // the last frame's bones, for the motion: as that frame drew them
@@ -1606,6 +1710,13 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
             g_frame.arms |= known->hands == 3;
             ++g_diags[ref.palette].could;
             if (!g_whole.on) g_frameTried.push_back(va);
+        }
+        if (moves && g_whole.on && known->part.leg > 2) {  // (in run62 and run63 no part of the player's body had even one)
+            g_legStop.store(ref.palette + 1, std::memory_order_relaxed);
+            g_whole.on = false;
+            g_whole.why = kLegStopText;
+            g_whole.changed = Qpc();
+            ++g_whole.changes;
         }
         if (!g_whole.on) moves = nullptr;  // tried, not written
     }
@@ -2121,6 +2232,7 @@ struct Finder {
         strong = 0;
         g_armsKnown.store(false, std::memory_order_relaxed);
         g_open.store(true, std::memory_order_relaxed);
+        g_legStop.store(0, std::memory_order_relaxed);
         sweep.on = false;
         g_due.Clear();
         g_gpuHomeN.store(0, std::memory_order_release);
@@ -3035,6 +3147,19 @@ void LogSecond(Finder& f, const Config& cfg, bool gate, const char* why, Seconds
             static_cast<double>(g_ageMost.exchange(0, std::memory_order_relaxed)) / 1000.0, static_cast<double>(s[kHandMs]) / solves,
             cfg.pose ? "left ON (`pose`): two writers" : "held back");
     }
+    if (cfg.arms && (s[kPartUnsure] || s[kPartLeft])) {
+        LeftOut last;
+        {
+            Hurry hurry;
+            Exclusive lock(&g_writeLock);
+            last = g_leftOut;
+        }
+        Log("palette: A PART LEFT OUT: frames in which one kept the game's bones among the player's +%llu; frames left to the game for it, all of them "
+            "+%llu; the last was #%d, %.2f m and %.1f deg from where the arms' own pose has it (-1: not known)",
+            s[kPartLeft], s[kPartUnsure], last.palette, last.m, last.deg);
+    }
+    if (const int stop = g_legStop.load(std::memory_order_relaxed))
+        Log("palette: %s: #%d; the arms stay the game's until a new AC, or until `arms` is taken out of the file and put in again", kLegStopText, stop - 1);
     LogPalettes(f);
     if (cfg.arms && !cfg.test && !g_armSource.load(std::memory_order_relaxed))
         Log("palette: write: `arms` has no source: the VRIK body's solve is not connected (SetArmSource); `arms test` moves the right arm without it");

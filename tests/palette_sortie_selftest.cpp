@@ -39,6 +39,7 @@ Posed AcPose(const Rig& r, double t, float life, V3 at, float yaw, uint64_t seed
         if (part == "Foot" || part == "ClavicleLink" || part == "ClavicleEX_A" || part == "UpArmTwist") deg = 6;
         if (name == "Root_Rot_XYZ" || name == "BD_Root" || name == "Spine" || name == "SpineLink" || name == "Neck" || name == "Head") deg = 4;
         if (part == "Hand" || name == "Root_L_Hand" || name == "Root_R_Hand") deg = 5;
+        if (name == "Root") deg = 4 * life, local[i].t.y += 0.3f * life * static_cast<float>(std::sin(t * 3.1));  // the bob and the lean (run62: not `Master`'s)
         if (part == "Wrist" || part == "HandTwist") deg = 14, axis = {1, 0, 0};  // a roll, and its helper has the same
         if (name.starts_with("R_Finger") && name[8] != '0') deg = 8;             // the left fingers and the right thumb never move
         const bool roll = part == "Wrist" || part == "HandTwist";
@@ -91,6 +92,7 @@ struct Sortie {
     bool late = false;    // the module's threads are, and nobody waits for them
     bool swing = false;   // a sword attack: the left arm and the chest through a big arc, written four times a frame (run65)
     bool locked = false;  // the game aims both arms, several times a frame
+    float twist = -1, twisted = 0;  // the player's chest turned this far from the legs, within a third of a second (torso_limit 180); -1: a swing
     bool between = false;        // the frame is drawn half way between the last two poses, and places
     bool blind = false;          // the pose is never seen whole
     Posed newest, now, enemy;
@@ -232,7 +234,9 @@ struct Sortie {
         answered = from.model;
         const double t = clock;
         auto swing = [&](double rate, float mid, float by) { return mid + by * static_cast<float>(std::sin(t * rate)); };
-        vrik::TurnSubtree(&answered, r.parents, r.Find("Spine"), Turn({0, 1, 0}, swing(0.5, 10, 60)), true);
+        const float step = std::min(600.0f * 0.008f, std::abs(twist - twisted));
+        if (twist >= 0) twisted += twist > twisted ? step : -step;
+        vrik::TurnSubtree(&answered, r.parents, r.Find("Spine"), Turn({0, 1, 0}, twist < 0 ? swing(0.5, 10, 60) : twisted), true);
         for (int side = 0; side < 2; ++side) {
             const std::string p = side ? "R_" : "L_";
             vrik::TurnSubtree(&answered, r.parents, r.Find((p + "UpperArm").c_str()), Turn({1, 0, 0}, swing(0.9 + side * 0.2, -40, 25)), true);
@@ -591,6 +595,23 @@ int main(int argc, char** argv) {
     if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
     Check(sword.ours == sword.frames, "a sword attack, the game's arm through 260 deg twice a second: the player's in every frame");
 
+    // The chest and all it carries the other way round than the legs, there and back at once: the stick pulled back.
+    const Tally facing = s.tally;
+    s.firstWrong.clear();
+    for (int k = 0; k < 3; ++k) {
+        s.locked = k == 2;
+        s.twist = 180;
+        s.Run(1, 40, 30);
+        s.twist = k == 1 ? 90.0f : 0.0f;
+        s.Run(1, 90, -60);
+    }
+    s.twist = -1;
+    s.locked = true;
+    const Tally round = s.Since(facing);
+    SayTally("the chest 180 deg from the legs", round);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(round.ours == round.frames, "the chest up to 180 deg from the legs, there and back in a third of a second: the player's in every frame");
+
     // The module's own threads 5 to 40 ms late at every step.
     const Tally quick = s.tally;
     s.firstWrong.clear();
@@ -639,6 +660,7 @@ int main(int argc, char** argv) {
     Check(s.enemyTouched == 0, "another mech with the same arms, down to 9 m away: untouched");
     if (!s.firstOther.empty()) std::printf("      the legs were written %d times, first in %s\n", s.othersTouched, s.firstOther.c_str());
     Check(s.othersTouched == 0, "the legs: untouched");
+    Check(Logged("STOPPED") == 0, "... and never about to be written");
     Check(Logged("a draw of 3 vertices") == 0, "no full-screen triangle is said to use the AC's bones");
     std::printf("      %s\n", LastLogged("palette: ARMS:").c_str());
     std::printf("      %s\n", LastLogged("palette: learn:").c_str());

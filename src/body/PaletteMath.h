@@ -1195,9 +1195,15 @@ inline MarkFit MarkOf(const Mark* marks, int n, Space space, const Xf& found, co
     const Xf turn = TurnOf(space, found);
     Xf at[kMarks];
     n = std::min(n, kMarks);
+    // The nearest one, and those that are as near (the AC stood). A walk moves it by less than the slack from one to the next.
+    float off[kMarks], best = 1e30f;
     for (int k = 0; k < n; ++k) {
         at[k] = Mul(turn, marks[k].world);
-        if (Close(v, at[k], F2OfDeg(0.5f), 0.05f)) f.at = f.at < 0 ? k : f.at, f.last = k;
+        off[k] = Close(v, at[k], F2OfDeg(0.5f), 0.05f) ? Apart(v, at[k]) + 0.1f * DegOfF2(AxesF2(v, at[k])) : 1e30f;
+        best = std::min(best, off[k]);
+    }
+    for (int k = 0; k < n && best < 1e30f; ++k) {
+        if (off[k] <= best + 0.004f) f.at = f.at < 0 ? k : f.at, f.last = k;
         else if (f.at >= 0) break;
     }
     if (f.at >= 0) return f;
@@ -1319,6 +1325,14 @@ inline void PoseOf(const Learned& l, const Xf& v, const std::vector<int16_t>& pa
     }
     for (int b = 0; b < n; ++b)
         if (done[b] == 2) p->model[b] = first[b];
+    // A wrist that has moved as its hand so far has no entry that is surely its own. One that goes by its name is still a
+    // better guess at it than its parent (a swing turns it by more than any snapshot shows): used, not vouched for.
+    for (int i = 0; i < l.count; ++i) {
+        const int b = l.bone[i];
+        if (b < 0 || b >= n || done[b] || (l.how[i] != How::Sure && l.how[i] != How::Rest)) continue;
+        const Xf at = Mul(Mul(Inverse(l.ib[i]), entry(i)), back);
+        if (RigidAxes(at)) p->model[b] = at, done[b] = 1;
+    }
     for (bool more = true; more;) {
         more = false;
         for (int b = 0; b < n; ++b) {
@@ -1334,10 +1348,13 @@ inline void PoseOf(const Learned& l, const Xf& v, const std::vector<int16_t>& pa
     }
 }
 
-// Whether a run is this palette by the entries on the root, the AC standing at `v`.
-template <class EntryOf>
-inline bool StillFit(const Learned& l, const Pose& p, const Xf& v, EntryOf entry) {
+// Whether a run is this palette by the entries on the root, the AC standing at `v`. Only by those on bones that stand still in
+// the model just now (`steady`): the skeleton's `Root` bobs and leans under its `Master`, and a snapshot may be some frames old.
+template <class EntryOf, class SteadyOf>
+inline bool StillFit(const Learned& l, const Pose& p, const Xf& v, EntryOf entry, SteadyOf steady) {
     for (int k = 0; k < l.nStill; ++k)
+        if (!steady(l.bone[l.still[k]])) continue;
+        else
         if (!Close(entry(l.still[k]), Predict(l.ib[l.still[k]], p.model[l.bone[l.still[k]]], v), F2OfDeg(1.0f), 0.05f)) return false;
     return true;
 }
