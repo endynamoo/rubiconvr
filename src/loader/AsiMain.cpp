@@ -146,22 +146,17 @@ DWORD WINAPI MainThread(LPVOID) {
     // Reloads by hand: a magazine from the hip into the other arm's weapon; only while rubiconvr_reload.txt is next to
     // the game's exe (reload/Reload.h, docs/RELOAD.md; re-read live). It runs right after the arms above.
     rv::reload::Start();
-    // The magazines in both eyes and the weapons' wells for the hands (reload/MagazineView.h); the same file. `ammo` is
-    // the game side's part (weaponammo::Latest), when it is in.
-    rv::reload::Parts parts;
-    parts.well = &rv::reload::view::WellOf;
-    parts.event = &rv::reload::view::OnEvent;
-    rv::reload::Use(parts);
-    rv::reload::view::Start(parts.ammo);
+    // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
+    rv::reload::view::Start(&rv::weaponammo::Latest);
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.
     rv::shots::Start();
     // Manual reloads, the game's side (reload/WeaponAmmo.h, docs/RELOAD.md): the arm weapons' reload waits for the
     // player's magazine; only while rubiconvr_reload.txt says `hold on` (re-read live). Data through the bridge only.
-    // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are feat/reload-mesh's:
-    // where a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
-    rv::weaponammo::Start(nullptr, nullptr);
+    // It hands the hands (reload/Reload.h) the ammunition and takes their events. Its arguments are the picture's: where
+    // a magazine well is (without one nothing is held but by `hold test`), and who else hears the events.
+    rv::weaponammo::Start(&rv::reload::view::WellOf, &rv::reload::view::OnEvent);
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

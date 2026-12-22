@@ -124,6 +124,90 @@ with the AC's place as the hands were placed (`Carrier`): made from a place read
 off at full speed. `Flow::eventWeapon` is the weapon an event is about. In the hand a magazine's z is up out of the fist
 and its y the way the fingers point.
 
+## The magazine and its well
+
+Status: written 2026-12-22, **untested in the headset** (🧪). Code: `src/reload/MagazineView.cpp` (the live part),
+`MagScene.h` (what a frame shows), `MagMesh.h` (the shapes), `WellMath.h` (the wells, the words), `MagMotion.h` (falling,
+sparks, both eyes, the light), `MagDraw.cpp` and `MagShaders.h` (the drawing), `WeaponBones.h` (a look at the weapons' own
+bones). Self-tests: `magazine_selftest`, and `magazine_draw_selftest` (the drawing on Windows' software device).
+
+### What the weapon models have
+
+| What | From | How sure |
+|---|---|---|
+| Every weapon model has a Havok skeleton of its own: WP_R/L_4610 18 bones, WP_R/L_1820 7, WP_L/R_8955 4 | the body probe's logs, runs 12 to 27 | seen |
+| One of WP_1820's materials is `P[WP_1820]_Mag`: its magazine is a surface of its own, so probably a draw of its own | the head probe's log, run 14 | seen for that weapon only; what follows from it is a guess |
+| A hand's palette with 7 entries, all rigid with `R_Weapon_00`, 15990 indices | the palette log, run 62 | seen; that it is a 7-bone weapon like WP_1820 is a guess |
+| Which bone is the magazine | nowhere yet | **not known**: no log has a weapon bone's name. `well bones` writes them down |
+| Whether the game moves that bone in a reload | nowhere yet | **not known** |
+
+**Two routes.** The one built is **our own magazine**, made in code and drawn into both finished eye images: it needs
+nothing from the weapon models. The other, moving the weapon's **own** magazine by its entry in the palette
+(`src/render/Palette.h`, BONE-PALETTE.md), is not built: which entry it is is not known. To find out: `well bones` for the
+names, and the palette log through one reload of the game's own. The entry that leaves the weapon and comes back is the
+magazine's. Then the palette's writer needs one more source beside the arms, "entry N of the palette on this arm's weapon
+is at this place", which `MagScene.h` already works out for our own.
+
+### The well
+
+A place in the WEAPON's frame: metres right, up and forward of the weapon bone, whose axes come from HAND-RAY.md (the
+right gun's seen live, the left one's mirrored by a guess). **The default, 0.90 up and 0.80 forward with the foot leaning
+8 degrees ahead, is a guess** from where the muzzle seemed to be in one picture (1.3 ahead, 1.4 up). The table of single
+weapons' numbers (`BuiltInWells`) is empty: they are to be found live with `well id`, then moved there. The log says once
+for each weapon which numbers it got, and names a weapon that has no well, with why: the game's side then never holds
+its reload.
+
+### The picture
+
+- **The shapes** are plain and our own: a box (24 rounds and more), a short box (up to 8), a drum (80 and more), one
+  large shell (weapons with a single shot). About a metre long, as a mech's fingers want it.
+- **Into the finished image, before it goes to the headset**, each eye with its own camera and the frame it was drawn from
+  (`render/NsReplay.cpp`): the left eye's before the frame's lists run again for the right, the right eye's after. Only
+  with native stereo. With the VR UI's split on, the HUD is not in these images; without it, a magazine covers the HUD.
+- **Hidden by what is in front**: the scene's own depth, found as the depth target of the picture's shape that is drawn
+  with three or more colour targets, and used only when the frame's own barriers say what state it is in. If the game
+  puts something else into it before the frame ends, there will be holes or no hiding: `mesh nodepth` tells.
+- **The light** is Genkō's way for its gadgets: the brightness and tint of the picture just around the magazine, a few
+  frames old and eased, and from the brighter side.
+- **What is on the AC moves with the AC of that frame.** On the well's line the magazine also follows the gun as it is
+  now, not as it was when the hands asked.
+- **The old magazine** is pushed out when the hands say so (`OldOut`), one that is let go falls; both keep the AC's speed,
+  tumble, and fade after 1.5 to 2.1 s. The game throws one of its own out of an emptied weapon: should there be two,
+  `mesh noold` leaves the game's. Sparks for a third of a second when one seats.
+
+**What it costs.** Nothing without the file. With it, some arithmetic once a frame, and only while there is something to
+draw one short list an eye: a depth buffer cleared, about a thousand triangles for each magazine, at most 36 pixel
+patches copied. The GPU's time is **not measured yet**: `mesh cost` puts it in the log. The limit is 0.2 ms for both eyes.
+The Present thread never waits: with nothing ready, nothing is drawn.
+
+### The words
+
+In `rubiconvr_reload.txt`, read again every 250 ms.
+
+| Word | What it does |
+|---|---|
+| `mesh show` | a magazine in each well and one beside each hand, all the time |
+| `mesh test 4` | one turning 4 metres ahead of the camera: the drawing alone, no arms needed |
+| `mesh drop` | every 2.5 s each weapon's old one falls out, with sparks |
+| `mesh nodepth`, `mesh xray` | drawn over everything; faint where hidden |
+| `mesh box`, `short`, `drum`, `shell`, `auto` | the shape for every weapon |
+| `mesh size 1.2`, `mesh light 1.5` | larger, brighter |
+| `mesh noold`, `mesh nosparks` | without ours falling out; without sparks |
+| `mesh lag N` | the AC of N frames later (-3 to 3): if it swims against the gun at boost speed, the N that stops it |
+| `mesh cost` | the GPU's time in the log |
+| `mesh off`, `off` | nothing is drawn |
+| `well R U F [TILT [ROLL [SIZE]]]` | every weapon's well: metres right, up, forward; degrees; the magazine's size |
+| `well left ...`, `well right ...`, `well id N ...` | one arm's; one weapon's, by the id the log gives |
+| `well bones` | the weapon models' bones into the log, once an AC (read only) |
+| `well bone` | the well at the weapon's own magazine bone, where one is named so |
+
+### Not known
+
+- Where any weapon's magazine well really is.
+- The weapon bone and its model's origin are taken to be the same place (`well bone` only).
+- Whether the depth still holds the scene at the end of the frame, in the missions as in the AC test.
+- The weapon's own magazine stays visible in the gun while ours comes, unless the game's animation hides it.
+
 ## Sound and feel
 
 Status: built 2026-12-22, **untested in the headset** (🧪), and nobody has listened to it in the game yet. Code:
@@ -285,9 +369,8 @@ slots, once a second and at every change.
 ### For the other parts
 
 `weaponammo::Start(well, also)` in `AsiMain.cpp` hands everything on (`reload::Use`, called there and nowhere else): the
-ammunition, the events (Seated, OldOut; every event goes on to `also`) and `well`, where a magazine well is. **Both are
-nullptr until feat/reload-mesh is merged** (`&reload::view::WellOf`, `&reload::view::OnEvent`), and until then only
-`hold test` holds anything.
+ammunition, the events (Seated, OldOut; every event goes on to `also`) and `well`, where a magazine well is. Both are the
+picture's (`reload::view::WellOf`, `reload::view::OnEvent`).
 
 A reserve of 0 is given as 0. One without end reads 9999, also where the game gives ammunition for free (`+0x904D90`: it
 then keeps the number it had, and reloads even at 0). While a reload is held, `reloading` is true and `left` stays at the
@@ -317,7 +400,7 @@ magazine`, `seated`, `loaded`. A shoulder reloads as always. Then take `hold tes
 the arms off: the gun must reload by itself as always (nobody can bring it a magazine). Then `hold test 4 early`: fire three, wait
 1.5 s: `started early`.
 
-**3. With the hands**, once there are wells: `hold on` alone.
+**3. With the hands**: `hold on` alone, after the wells are looked at (the next section has the whole order).
 
 ### Not known
 
@@ -328,3 +411,23 @@ the arms off: the gun must reload by itself as always (nobody can bring it a mag
 - A weapon with two modes: only the current one's reload is held.
 - Whether some weapons keep their burst count above 0 at rest: an early reload would then never begin (`burst left` in
   the probe's lines says so).
+
+## The first runs, in order
+
+Each step needs the one before it. `rubiconvr_reload.txt` may be changed while the game runs. Steps 1 and 2 need no hands;
+from step 3 on `arms on` in `rubiconvr_vrik.txt` and native stereo's `eyes`.
+
+1. **The ammunition is read right** (AC test, a minute, writes nothing): "The live test", part 1. Only the empty
+   `rubiconvr_reload_probe.txt`.
+2. **The hold** (half a minute): part 2, `hold on` and `hold test 4`. This is the first run that writes.
+3. **The drawing** (ten seconds): `mesh test 4` and `mesh cost`. A dark magazine with an ochre band turns 4 metres ahead (half
+   a metre for the player), the same in both eyes, whole, sharp and at one depth when each eye is closed in turn. The log:
+   `the magazines can be drawn`, then every 5 s `eyes drawn`, `hidden by the scene's depth`, the GPU's time.
+4. **The wells** (a minute): `mesh show` and `well bones` instead. One magazine hangs from each gun and one stands beside
+   each fist. They must stay with the guns while the arms swing and at boost speed, and hide behind the AC's own arms and
+   behind walls. Then move the wells with `well R U F` until the magazine sits in the gun, `well id N` for each weapon.
+   All of it in one eye only, or shaking: say which eye, and try `mesh nodepth`, then `mesh lag 1` and `mesh lag -1`.
+5. **The gesture with made-up magazines**: `sim` alone. Empty a gun, other hand to the hip, thumb down, bring it under the
+   fist that holds the gun. The magazine is drawn all the way, although the well is the hands' made-up one.
+6. **All of it**: `hold on` alone. Empty a gun: it stays empty until a magazine from the hip is in. The shoulders reload by
+   themselves.

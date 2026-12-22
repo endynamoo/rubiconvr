@@ -195,6 +195,14 @@ public:
     const Place& WellNow(Arm a) const { return now_.well[static_cast<int>(a)]; }
     const Look& LookNow(Arm a) const { return now_.look[static_cast<int>(a)]; }
     uint32_t WeaponNow(Arm a) const { return ammo_[static_cast<int>(a)].weapon; }
+    Feed FeedNow(Arm a) const { return ammo_[static_cast<int>(a)].feed; }
+    // Why the hands get no well for this arm's weapon; "" when they do.
+    const char* NoWell(Arm a) const {
+        if (!bodies_.Newest()) return "the arms are not solved (rubiconvr_vrik.txt `arms on`, in a mission)";
+        if (!now_.placed) return "the AC's place is not read";
+        if (!now_.gun[static_cast<int>(a)].ok) return "its bone is not in this AC's skeleton";
+        return now_.well[static_cast<int>(a)].ok ? "" : "its numbers make no place";
+    }
     V3 Velocity() const { return velocity_; }
     uint32_t Fell() const { return fell_; }
 

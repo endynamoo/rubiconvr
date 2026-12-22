@@ -71,6 +71,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   always. In a menu, a cutscene, or with the other hand lost for two seconds, the game finishes the reload by itself.
   `rubiconvr_reload_probe.txt` logs what the mod reads of all four weapons, and writes nothing
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **Manual reloads: the magazine you see (untested in the headset):** a magazine of our own in both eyes, in the hand, on
+  its way into the gun and falling out of it, hidden by what is in front and lit by what is around it. Its shape follows
+  the weapon: a box, a drum or one large shell. Where each gun's magazine well is starts as a guess and is tuned live:
+  `mesh show` and `well` in `rubiconvr_reload.txt` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Where the shots go, the game's side of the hand aim (untested in the headset):** each weapon slot's shots can be
   sent along a line of ours through the shot matrix the game keeps for that slot, with no pull toward the lock; the
   arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot

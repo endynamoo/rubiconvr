@@ -329,6 +329,41 @@ void Survey() {
     }
 }
 
+// Once for each weapon and each change: where its well comes from. One without a well is never held open (the game's side,
+// reload/WeaponAmmo.h): it reloads as in the game.
+void TellWells() {
+    struct Said {
+        uint32_t weapon = 0;
+        const char* why = nullptr;
+        const char* source = nullptr;
+    };
+    static Said said[kArms];
+    for (int i = 0; i < kArms; ++i) {
+        const Arm a = static_cast<Arm>(i);
+        Said s;
+        Feed feed = Feed::Unknown;
+        Well w;
+        {
+            const Locked lock;
+            const Scene& scene = TheScene();
+            s.weapon = scene.WeaponNow(a);
+            feed = scene.FeedNow(a);
+            s.why = scene.NoWell(a);
+            s.source = g_config->Source(a, s.weapon);
+            w = g_config->Find(a, s.weapon);
+        }
+        if (!s.weapon || (feed != Feed::Magazine && feed != Feed::Single)) continue;
+        if (s.weapon == said[i].weapon && s.why == said[i].why && s.source == said[i].source) continue;
+        said[i] = s;
+        const char* side = i ? "right" : "left";
+        if (*s.why)
+            Log("reload: the %s weapon %u has NO magazine well (%s): it reloads as in the game", side, s.weapon, s.why);
+        else
+            Log("reload: the %s weapon %u's magazine well: %.2f right, %.2f up, %.2f forward of its bone (%s)", side, s.weapon, w.right,
+                w.up, w.forward, s.source);
+    }
+}
+
 void Report(double seconds) {
     auto take = [](std::atomic<uint32_t>& a) { return a.exchange(0, std::memory_order_relaxed); };
     const uint32_t solves = take(g_solves), unplaced = take(g_unplaced), images = take(g_images), eyes = take(g_eyes),
@@ -375,6 +410,7 @@ DWORD WINAPI Thread(void*) {
         if (g_on.load(std::memory_order_acquire) && !exiting::Quiet()) {
             if (g_asked.load(std::memory_order_acquire) && !g_ready.load(std::memory_order_acquire)) Build();
             if (g_listBones || g_useBone) Survey();
+            TellWells();
             const double now = Now();
             if (now - lastReport >= 5.0) {
                 Report(now - lastReport);

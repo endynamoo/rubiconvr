@@ -18,7 +18,7 @@
 //   well bones                        lists the weapon models' bones in the log, once (read only)
 //   mesh show                         a magazine in each well and one beside each hand, all the time
 //   mesh test [M]                     one magazine M metres (4) ahead of the camera: the drawing alone, no body needed
-//   mesh off                          nothing is drawn (the wells are still there)
+//   mesh off                          nothing is drawn (the wells are still there); `off`, the whole feature's word, too
 //   mesh auto|box|short|drum|shell    the shape for every weapon (auto: by the weapon's magazine)
 //   mesh size S                       every magazine S times as large (0.2..5)
 //   mesh light L                      ... L times as bright (0.1..5)
@@ -68,6 +68,7 @@ inline const std::vector<WellRow>& BuiltInWells() {
 struct PictureConfig {
     // Later beats earlier in Find: every weapon's, the arm's, the built-in row, the file's row.
     Well all;
+    bool haveAll = false;
     bool haveArm[kArms] = {};
     Well arm[kArms];
     std::vector<WellRow> byId;
@@ -88,6 +89,14 @@ struct PictureConfig {
         }
         const int i = static_cast<int>(a);
         return haveArm[i] ? arm[i] : all;
+    }
+    // Where Find took it from, for the log.
+    const char* Source(Arm a, uint32_t weapon) const {
+        for (const WellRow& r : byId)
+            if (weapon && r.weapon == weapon) return "its own line in the file";
+        for (const WellRow& r : BuiltInWells())
+            if (weapon && r.weapon == weapon) return "its own numbers, seen right before";
+        return haveArm[static_cast<int>(a)] ? "the arm's line in the file" : haveAll ? "the file's line for every weapon" : "the default, A GUESS";
     }
 };
 
@@ -136,6 +145,7 @@ inline PictureParse ParsePicture(const std::string& text) {
         for (std::string s; words >> s;) w.push_back(s);
         // A UTF-8 mark at the file's start is no part of the first word.
         if (!w.empty() && w[0].size() > 3 && w[0].compare(0, 3, "\xEF\xBB\xBF") == 0) w[0].erase(0, 3);
+        if (w.size() == 1 && (w[0] == "off" || w[0] == "on")) c.off = w[0] == "off";  // the whole feature's word
         if (w.empty() || (w[0] != "well" && w[0] != "mesh")) continue;  // another part's
         const std::string k = w.size() > 1 ? w[1] : "";
         bool ok = true;
@@ -157,7 +167,10 @@ inline PictureParse ParsePicture(const std::string& text) {
                 if (ok) c.byId.push_back({static_cast<uint32_t>(id), v});
             } else {
                 ok = wellparse::WellNumbers(w, 1, &v);
-                if (ok) c.all = v;
+                if (ok) {
+                    c.all = v;
+                    c.haveAll = true;
+                }
             }
         } else {
             float v = 0;
