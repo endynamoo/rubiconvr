@@ -25,6 +25,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - ✅ **Screens follow you:** turn away from the screen and after half a second it glides smoothly round in
   front of you, keeping its distance; recentring snaps it; one shared piece of code for every floating
   panel, menus and cutscene screens next (#26).
+- ✅ **The game's camera found, live:** a read-only probe of the GPU's passes and the camera data showed the
+  game camera (position, facing, FOV, 16:9 aspect) updating every frame in the title, the garage and
+  missions, ready for a per-eye camera; the render thread does about 90 % of the GPU work (#25).
 - ✅ **Native stereo, headset side:** each eye gets its own image on a projection layer at the headset's
   full per-eye resolution (2688 × 2880 on a Quest 3 at Virtual Desktop's Ultra), 90 pairs a second, poses
   and FOVs published for the game's camera (#21).
