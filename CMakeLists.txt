@@ -256,6 +256,15 @@ rv_selftest(cam_config_selftest)
 rv_selftest(cam_timing_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
+# --- Head hide ------------------------------------------------------------------------------
+# M3, the AC's own head out of the VR view (src/body/HeadHide.h, docs/HEAD-HIDE.md): a read-only probe of
+# the player's part models (rubiconvr_head_probe.txt) and a first toggle of the head's draw parameters
+# (rubiconvr_head_hide.txt). Data through the game bridge only.
+target_sources(rubiconvr PRIVATE src/body/HeadHide.cpp)
+# Names, parts, the walk, the block's shape and ranking, the switch file, the writes over fake memory.
+rv_selftest(head_hide_selftest)
+# --- end Head hide --------------------------------------------------------------------------
+
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
 # backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic
