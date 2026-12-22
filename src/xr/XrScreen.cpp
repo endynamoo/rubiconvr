@@ -34,6 +34,7 @@
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
 #include "xr/ScreenMath.h"
+#include "xr/XrStereo.h"
 
 namespace rv::xrscreen {
 namespace {
@@ -338,6 +339,21 @@ bool TryCreateSession() {
     std::string list;
     for (int64_t f : g_formats) list += (list.empty() ? "" : " ") + std::to_string(f);
     Log("xr: session made; swapchain formats offered (DXGI): %s", list.c_str());
+    // Native stereo's headset side (xr/XrStereo.h): the poses for the game's camera every frame; the
+    // projection layer with rubiconvr_stereo_test.txt.
+    xrstereo::SessionInfo stereoInfo;
+    stereoInfo.session = g_session;
+    stereoInfo.local = g_space;
+    stereoInfo.view = g_viewSpace;
+    stereoInfo.viewConfig = g_viewConfig;
+    stereoInfo.recommendedW = g_eyeWidth;
+    stereoInfo.recommendedH = g_eyeHeight;
+    stereoInfo.formats = &g_formats;
+    stereoInfo.device = g_device;
+    stereoInfo.queue = g_xrQueue.Get();
+    stereoInfo.fence = g_xrFence.Get();
+    stereoInfo.fenceValue = &g_xrValue;
+    xrstereo::Begin(stereoInfo);
     return true;
 }
 
@@ -357,6 +373,7 @@ void DestroySwapchain() {
 // headset is away).
 void DestroySession() {
     framecopy::SetWanted(false);
+    xrstereo::End();
     DestroySwapchain();
     WaitXr(g_xrValue, 1000);
     framecopy::SetReadFence(nullptr);
@@ -717,6 +734,8 @@ void RunSession() {
         if (CopyNewest()) ++newImages;
         LocateViewsOnce(frameState.predictedDisplayTime);
         SizeQuad();
+        // With the stereo path on (rubiconvr_stereo_test.txt), its projection layer replaces the quad.
+        const XrCompositionLayerBaseHeader* stereoLayer = xrstereo::Frame(frameState, g_swapGameFormat);
 
         // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame).
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -741,7 +760,10 @@ void RunSession() {
                 }
             }
         }
-        if (frameState.shouldRender && g_haveImage && g_quadSized) {
+        if (frameState.shouldRender && stereoLayer) {
+            layers[0] = stereoLayer;
+            layerCount = 1;
+        } else if (frameState.shouldRender && g_haveImage && g_quadSized) {
             quad.layerFlags = 0;  // opaque: the game's alpha is not a mask
             quad.space = g_space;
             quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -857,6 +879,7 @@ std::wstring ExeDir() {
 bool Start() {
     if (g_running.load()) return true;
     g_exeDir = ExeDir();
+    xrstereo::Configure(g_exeDir);
     g_testSolid = GetFileAttributesW((g_exeDir + L"rubiconvr_screen_test.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
     if (g_testSolid) Log("xr: diagnostics: rubiconvr_screen_test.txt: the screen is painted solid magenta, not the game's image");
     if (GetFileAttributesW((g_exeDir + kFlatFile).c_str()) != INVALID_FILE_ATTRIBUTES) {

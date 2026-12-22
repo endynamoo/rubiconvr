@@ -77,6 +77,10 @@ add_library(rubiconvr SHARED
     src/render/FrameCopy.cpp
     src/render/PresentHook.cpp
     src/xr/XrScreen.cpp
+    # --- XR stereo: native stereo's headset side (src/xr/XrStereo.h) ---
+    src/xr/XrStereo.cpp
+    src/xr/StereoTestSource.cpp
+    # --- end XR stereo ---
     ${RV_SAFETYHOOK_SOURCES}
 )
 
@@ -180,6 +184,14 @@ rv_selftest(screen_math_selftest)
 rv_selftest(frame_ring_selftest)
 # M1: the hook guard, nothing hooked in the game's exe (src/render/HookTarget.h).
 rv_selftest(hook_target_selftest)
+# --- XR stereo -------------------------------------------------------------------------------
+# Native stereo's headset side: the eye math and reversed-Z off-axis projection (src/xr/StereoMath.h),
+# pairing eye images by frame id (src/xr/StereoKeying.h), the lock-free pose snapshot for the game's
+# camera (src/xr/StereoPose.h).
+rv_selftest(stereo_math_selftest)
+rv_selftest(stereo_keying_selftest)
+rv_selftest(stereo_pose_selftest)
+# --- end XR stereo ---------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
