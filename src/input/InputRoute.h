@@ -85,20 +85,32 @@ inline constexpr int kSlotGetDigitalActionHandle = 16;
 inline constexpr int kSlotGetDigitalActionData = 17;
 inline constexpr int kSlotGetAnalogActionHandle = 20;
 inline constexpr int kSlotGetAnalogActionData = 21;
+inline constexpr int kSlotGetDigitalActionOrigins = 18;
+inline constexpr int kSlotGetAnalogActionOrigins = 22;
 inline constexpr int kSlotGetInputTypeForHandle = 37;
 
 // The vtable byte offset a flat thunk calls or jumps through, or -1 when its code is not the
-// expected shape: a `mov rax,[rcx]` or `mov rax,[rdx]` first, then `jmp/call [rax+disp]`, before
-// any ret or int3, within `size` bytes.
+// expected shape: a `mov rax,[rcx]`, `mov rax,[rdx]` or `mov r10,[rcx]` first (the 5-argument
+// methods, e.g. GetDigitalActionOrigins: 4C 8B 11, 49 FF A2 90 00 00 00), then `jmp/call
+// [that register+disp]`, before any ret or int3, within `size` bytes.
 inline int VtableOffsetFromThunk(const uint8_t* code, size_t size) {
     if (!code) return -1;
     bool loaded = false;
+    uint8_t loadedRm = 0;  // the low 3 bits of the register holding the vtable (rax 0, r10 2)
     for (size_t i = 0; i + 2 < size; ++i) {
         const uint8_t b = code[i];
         if (!loaded) {
             if (b == 0x48 && code[i + 1] == 0x8B && (code[i + 2] == 0x01 || code[i + 2] == 0x02)) {
                 loaded = true;
+                loadedRm = 0;
                 i += 2;
+                continue;
+            }
+            if (b == 0x4C && code[i + 1] == 0x8B && code[i + 2] == 0x11) {
+                loaded = true;
+                loadedRm = 2;
+                i += 2;
+                continue;
             }
             if (b == 0xC3 || b == 0xCC) return -1;
             continue;
@@ -106,9 +118,9 @@ inline int VtableOffsetFromThunk(const uint8_t* code, size_t size) {
         if (b == 0xC3 || b == 0xCC) return -1;
         if (b != 0xFF) continue;
         const uint8_t modrm = code[i + 1];
-        // FF /2 (call) and FF /4 (jmp), [rax + disp8] (mod 01) or [rax + disp32] (mod 10).
+        // FF /2 (call) and FF /4 (jmp), [reg + disp8] (mod 01) or [reg + disp32] (mod 10).
         const uint8_t reg = (modrm >> 3) & 7, mod = modrm >> 6, rm = modrm & 7;
-        if ((reg != 2 && reg != 4) || rm != 0) continue;
+        if ((reg != 2 && reg != 4) || rm != loadedRm) continue;
         int offset = -1;
         if (mod == 1) {
             offset = code[i + 2];

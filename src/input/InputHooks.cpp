@@ -23,6 +23,7 @@
 #include "input/InputRoute.h"
 #include "input/PadMap.h"
 #include "input/PadSnapshot.h"
+#include "input/SteamVirtual.h"
 #include "render/HookTarget.h"
 #include "xr/XrInput.h"
 
@@ -44,6 +45,9 @@ std::thread g_thread;
 std::wstring g_exeDir;
 bool g_probe = false;
 bool g_inject = false;
+// Answer Steam Input with our own handles where Steam has none (input/SteamVirtual.h): VR controls on
+// and the route not forced to XInput. On from the first call: the game asks for its handles once.
+bool g_virtual = false;
 Force g_force = Force::Auto;
 std::atomic<Route> g_route{Route::None};
 
@@ -124,7 +128,7 @@ enum Count : int {
     kXGetState0, kXGetState1, kXGetState2,  // per DLL: 1_4, 1_3, 9_1_0 (outermost calls)
     kXGetStateEx, kXGetCaps, kXReads,
     kSRunFrame, kSConnected, kSSetHandle, kSActivate, kSDigitalHandle, kSAnalogHandle, kSDigital, kSAnalog,
-    kSInputType, kSReads,
+    kSInputType, kSOrigins, kSReads,
     kDKeyboardState, kDMouseState, kDOtherState, kDKeyboardData, kDMouseData, kDOtherData,
     kServedSteam, kServedXInput,
     kCountCount,
@@ -321,10 +325,11 @@ using PFN_Activate = void (*)(void*, uint64_t, uint64_t);
 using PFN_GetDigital = DigitalData* (*)(void*, DigitalData*, uint64_t, uint64_t);
 using PFN_GetAnalog = AnalogData* (*)(void*, AnalogData*, uint64_t, uint64_t);
 using PFN_GetInputType = int (*)(void*, uint64_t);
+using PFN_GetOrigins = int (*)(void*, uint64_t, uint64_t, uint64_t, int*);
 
 enum SteamMethod : int {
     kRunFrame, kGetConnected, kGetSetHandle, kActivate, kGetDigitalHandle, kGetDigital, kGetAnalogHandle,
-    kGetAnalog, kGetInputType, kSteamMethods,
+    kGetAnalog, kGetInputType, kGetDigitalOrigins, kGetAnalogOrigins, kSteamMethods,
 };
 struct SteamHook {
     const char* flat;  // steam_api64.dll's export
@@ -342,6 +347,8 @@ SteamHook g_s[kSteamMethods] = {
     {"SteamAPI_ISteamInput_GetAnalogActionHandle", inputroute::kSlotGetAnalogActionHandle, {}, {}},
     {"SteamAPI_ISteamInput_GetAnalogActionData", inputroute::kSlotGetAnalogActionData, {}, {}},
     {"SteamAPI_ISteamInput_GetInputTypeForHandle", inputroute::kSlotGetInputTypeForHandle, {}, {}},
+    {"SteamAPI_ISteamInput_GetDigitalActionOrigins", inputroute::kSlotGetDigitalActionOrigins, {}, {}},
+    {"SteamAPI_ISteamInput_GetAnalogActionOrigins", inputroute::kSlotGetAnalogActionOrigins, {}, {}},
 };
 void* g_steamInput = nullptr;              // ISteamInput006
 std::atomic<void*> g_steamSelf{nullptr};    // the same, published when the hooks are in: the detours act only on it
@@ -371,21 +378,25 @@ void NoteGameCall() {
     if (!g_gameUsedSteamInput.load(std::memory_order_relaxed)) g_gameUsedSteamInput.store(true);
 }
 
-void RememberHandle(const char* name, uint64_t handle, bool analog) {
+// A handle the game got for an action name: Steam's (kept, so its data can be merged with the VR
+// pad) or ours. Each manifest name is logged once; other names up to 16 times.
+void RememberHandle(const char* name, uint64_t handle, bool analog, bool ours) {
     const int index = padmap::SteamActionIndex(name);
     if (index < 0 || padmap::IsAnalog(static_cast<SteamAction>(index)) != analog) {
         if (handle && g_otherNamesLogged.fetch_add(1) < 16) {
-            Log("input: steam input: the game asks for %s action '%s' (handle 0x%llX): not in the manifest's list",
-                analog ? "analogue" : "digital", name ? name : "(null)", static_cast<unsigned long long>(handle));
+            Log("input: steam input: the game asks for %s action '%s' (handle 0x%llX, %s): not in the manifest's list",
+                analog ? "analogue" : "digital", name ? name : "(null)", static_cast<unsigned long long>(handle),
+                ours ? "ours, reads at rest" : "Steam's");
         }
         return;
     }
     if (!handle) return;
-    g_actionHandles[index].store(handle, std::memory_order_release);
+    if (!ours) g_actionHandles[index].store(handle, std::memory_order_release);
     const uint32_t bit = 1u << index;
     if (!(g_actionLogged.fetch_or(bit) & bit)) {
-        Log("input: steam input: %s action '%s' is handle 0x%llX", analog ? "analogue" : "digital",
-            padmap::kSteamActionNames[index], static_cast<unsigned long long>(handle));
+        Log("input: steam input: %s action '%s' is handle 0x%llX (%s)", analog ? "analogue" : "digital",
+            padmap::kSteamActionNames[index], static_cast<unsigned long long>(handle),
+            ours ? "ours: Steam had none" : "Steam's");
     }
 }
 
@@ -424,8 +435,9 @@ int SteamGetConnected(void* self, uint64_t* out) {
     Bump(kSConnected);
     Bump(kSReads);
     NoteGameCall();
-    XPad vr;
-    if (n == 0 && out && Injecting(Route::Steam) && VrPad(vr)) {
+    // Reported whenever the VR controls are on (not only while the headset syncs them): a pad that
+    // came and went would make the game drop it.
+    if (n == 0 && out && g_virtual && g_route.load(std::memory_order_relaxed) != Route::XInput) {
         out[0] = kFakeHandle;
         n = 1;
         static std::atomic<bool> logged{false};
@@ -440,14 +452,16 @@ int SteamGetConnected(void* self, uint64_t* out) {
 
 uint64_t SteamGetSetHandle(void* self, const char* name) {
     const auto call = Original<PFN_GetHandle>(kGetSetHandle);
-    const uint64_t handle = call(self, name);
+    uint64_t handle = call(self, name);
     if (IsSteamInput(self)) {
         Bump(kSSetHandle);
         NoteGameCall();
+        const bool ours = !handle && g_virtual && name;
+        if (ours) handle = steamvirtual::SetHandle(name);
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 8) {
-            Log("input: steam input: action set '%s' is handle 0x%llX", name ? name : "(null)",
-                static_cast<unsigned long long>(handle));
+            Log("input: steam input: action set '%s' is handle 0x%llX (%s)", name ? name : "(null)",
+                static_cast<unsigned long long>(handle), ours ? "ours: Steam had none" : "Steam's");
         }
     }
     return handle;
@@ -458,29 +472,34 @@ void SteamActivate(void* self, uint64_t input, uint64_t set) {
     if (IsSteamInput(self)) {
         Bump(kSActivate);
         NoteGameCall();
-        if (input == kFakeHandle) return;  // ours: Steam does not know it
+        // Ours (the controller or the set): Steam does not know them.
+        if (input == kFakeHandle || steamvirtual::IsKind(set, steamvirtual::kSet)) return;
     }
     call(self, input, set);
 }
 
 uint64_t SteamGetDigitalHandle(void* self, const char* name) {
     const auto call = Original<PFN_GetHandle>(kGetDigitalHandle);
-    const uint64_t handle = call(self, name);
+    uint64_t handle = call(self, name);
     if (IsSteamInput(self)) {
         Bump(kSDigitalHandle);
         NoteGameCall();
-        RememberHandle(name, handle, false);
+        const bool ours = !handle && g_virtual && name;
+        if (ours) handle = steamvirtual::ActionHandle(name, false);
+        RememberHandle(name, handle, false, ours);
     }
     return handle;
 }
 
 uint64_t SteamGetAnalogHandle(void* self, const char* name) {
     const auto call = Original<PFN_GetHandle>(kGetAnalogHandle);
-    const uint64_t handle = call(self, name);
+    uint64_t handle = call(self, name);
     if (IsSteamInput(self)) {
         Bump(kSAnalogHandle);
         NoteGameCall();
-        RememberHandle(name, handle, true);
+        const bool ours = !handle && g_virtual && name;
+        if (ours) handle = steamvirtual::ActionHandle(name, true);
+        RememberHandle(name, handle, true, ours);
     }
     return handle;
 }
@@ -491,15 +510,20 @@ DigitalData* SteamGetDigital(void* self, DigitalData* out, uint64_t input, uint6
     Bump(kSDigital);
     Bump(kSReads);
     NoteGameCall();
-    const int index = ActionOf(action, false);
     XPad vr;
-    const bool live = Injecting(Route::Steam) && VrPad(vr);
-    if (input == kFakeHandle) {
-        out->state = live && index >= 0 && padmap::SteamDigital(vr, static_cast<SteamAction>(index));
-        out->active = true;
-        if (out->state) NoteSteamServed(index);
+    if (input == kFakeHandle || steamvirtual::IsVirtualAction(action)) {
+        // Ours: answered entirely from the VR pad (at rest when the headset is not syncing it).
+        const int index = steamvirtual::IsVirtualAction(action) ? steamvirtual::ActionIndex(action, false)
+                                                                : ActionOf(action, false);
+        const bool live = g_inject && g_route.load(std::memory_order_relaxed) != Route::XInput && VrPad(vr);
+        const steamvirtual::Digital a = steamvirtual::DigitalAnswer(index, live, vr);
+        out->state = a.state;
+        out->active = a.active;
+        if (a.state) NoteSteamServed(index);
         return out;
     }
+    const int index = ActionOf(action, false);
+    const bool live = Injecting(Route::Steam) && VrPad(vr);
     call(self, out, input, action);
     if (live && index >= 0 && padmap::SteamDigital(vr, static_cast<SteamAction>(index))) {
         out->state = true;
@@ -515,21 +539,25 @@ AnalogData* SteamGetAnalog(void* self, AnalogData* out, uint64_t input, uint64_t
     Bump(kSAnalog);
     Bump(kSReads);
     NoteGameCall();
-    const int index = ActionOf(action, true);
     XPad vr;
+    if (input == kFakeHandle || steamvirtual::IsVirtualAction(action)) {
+        const int index = steamvirtual::IsVirtualAction(action) ? steamvirtual::ActionIndex(action, true)
+                                                                : ActionOf(action, true);
+        const bool vrLive = g_inject && g_route.load(std::memory_order_relaxed) != Route::XInput && VrPad(vr);
+        const steamvirtual::Analog a = steamvirtual::AnalogAnswer(index, vrLive, vr);
+        out->mode = a.mode;
+        out->x = a.x;
+        out->y = a.y;
+        out->active = a.active;
+        if (a.x != 0.0f || a.y != 0.0f) NoteSteamServed(index);
+        return out;
+    }
+    const int index = ActionOf(action, true);
     const bool live = Injecting(Route::Steam) && VrPad(vr) && index >= 0;
     float x = 0.0f, y = 0.0f;
     if (live) padmap::SteamAnalog(vr, static_cast<SteamAction>(index), x, y);
     const bool trigger = index == static_cast<int>(SteamAction::LeftTrigger) ||
                          index == static_cast<int>(SteamAction::RightTrigger);
-    if (input == kFakeHandle) {
-        out->mode = trigger ? padmap::kSteamModeTrigger : padmap::kSteamModeJoystickMove;
-        out->x = x;
-        out->y = y;
-        out->active = true;
-        if (x != 0.0f || y != 0.0f) NoteSteamServed(index);
-        return out;
-    }
     call(self, out, input, action);
     if (!live || (x == 0.0f && y == 0.0f)) return out;
     if (trigger) {
@@ -553,6 +581,28 @@ int SteamGetInputType(void* self, uint64_t input) {
     return call(self, input);
 }
 
+// The button glyphs' origins: none for our controller or our handles (Steam would be asked about
+// handles it never made); Steam's own pass through.
+int OnOrigins(int m, void* self, uint64_t input, uint64_t set, uint64_t action, int* origins) {
+    const auto call = Original<PFN_GetOrigins>(m);
+    if (IsSteamInput(self)) {
+        Bump(kSOrigins);
+        if (input == kFakeHandle || steamvirtual::IsKind(set, steamvirtual::kSet) ||
+            steamvirtual::IsVirtualAction(action)) {
+            return 0;
+        }
+    }
+    return call(self, input, set, action, origins);
+}
+
+int SteamGetDigitalOrigins(void* self, uint64_t input, uint64_t set, uint64_t action, int* origins) {
+    return OnOrigins(kGetDigitalOrigins, self, input, set, action, origins);
+}
+
+int SteamGetAnalogOrigins(void* self, uint64_t input, uint64_t set, uint64_t action, int* origins) {
+    return OnOrigins(kGetAnalogOrigins, self, input, set, action, origins);
+}
+
 void* SteamDetour(int m) {
     switch (m) {
         case kRunFrame: return reinterpret_cast<void*>(&SteamRunFrame);
@@ -564,6 +614,8 @@ void* SteamDetour(int m) {
         case kGetAnalogHandle: return reinterpret_cast<void*>(&SteamGetAnalogHandle);
         case kGetAnalog: return reinterpret_cast<void*>(&SteamGetAnalog);
         case kGetInputType: return reinterpret_cast<void*>(&SteamGetInputType);
+        case kGetDigitalOrigins: return reinterpret_cast<void*>(&SteamGetDigitalOrigins);
+        case kGetAnalogOrigins: return reinterpret_cast<void*>(&SteamGetAnalogOrigins);
         default: return nullptr;
     }
 }
@@ -643,7 +695,8 @@ void FetchActionHandles() {
         const bool isAnalog = padmap::IsAnalog(static_cast<SteamAction>(i));
         const PFN_GetHandle call = isAnalog ? analog : digital;
         if (!call) continue;
-        RememberHandle(padmap::kSteamActionNames[i], call(g_steamInput, padmap::kSteamActionNames[i]), isAnalog);
+        RememberHandle(padmap::kSteamActionNames[i], call(g_steamInput, padmap::kSteamActionNames[i]), isAnalog,
+                       false);
     }
 }
 
@@ -774,11 +827,11 @@ void LogProbe(const Snapshot& now, const Snapshot& before) {
     if (!any) return;
     Log("input probe: last second: xinput getstate 1_4 %u 1_3 %u 9_1_0 %u, getstateex %u, getcaps %u; steam input "
         "runframe %u, connected %u (returned %d), actionset %u, activate %u, digital handle %u, analog handle %u, "
-        "digital data %u, analog data %u, inputtype %u; dinput keyboard state %u data %u, mouse state %u data %u, "
+        "digital data %u, analog data %u, inputtype %u, origins %u; dinput keyboard state %u data %u, mouse state %u data %u, "
         "other state %u data %u; VR values served steam %u xinput %u; route %s",
         d[kXGetState0], d[kXGetState1], d[kXGetState2], d[kXGetStateEx], d[kXGetCaps], d[kSRunFrame], d[kSConnected],
         g_lastConnected.load(), d[kSSetHandle], d[kSActivate], d[kSDigitalHandle], d[kSAnalogHandle], d[kSDigital],
-        d[kSAnalog], d[kSInputType], d[kDKeyboardState], d[kDKeyboardData], d[kDMouseState], d[kDMouseData],
+        d[kSAnalog], d[kSInputType], d[kSOrigins], d[kDKeyboardState], d[kDKeyboardData], d[kDMouseState], d[kDMouseData],
         d[kDOtherState], d[kDOtherData], d[kServedSteam], d[kServedXInput], inputroute::RouteName(g_route.load()));
 }
 
@@ -849,6 +902,7 @@ void Start(bool vrScreenOn) {
                off = SwitchOn(inputroute::kOffFile);
     g_force = inputroute::ForceFromSwitches(steam, xinput, off);
     g_inject = vrScreenOn && g_force != Force::Off;
+    g_virtual = g_inject && g_force != Force::XInput;
     if (steam && xinput && !off) {
         Log("input: both %ls and %ls are next to the game: auto", inputroute::kSteamFile, inputroute::kXInputFile);
     }

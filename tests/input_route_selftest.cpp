@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "input/InputRoute.h"
+#include "input/SteamVirtual.h"
 #include "xr/XrBindings.h"
 
 using namespace rv::inputroute;
@@ -70,6 +71,15 @@ int main() {
     Check(SlotFromThunk(analogData, sizeof(analogData)) == kSlotGetAnalogActionData,
           "GetAnalogActionData: slot 21 (self in rdx: mov rax,[rdx])");
 
+    const uint8_t digitalOrigins[] = {0x4C, 0x8B, 0x11, 0x49, 0xFF, 0xA2, 0x90, 0x00, 0x00, 0x00, 0xCC};
+    const uint8_t analogOrigins[] = {0x4C, 0x8B, 0x11, 0x49, 0xFF, 0xA2, 0xB0, 0x00, 0x00, 0x00, 0xCC};
+    Check(SlotFromThunk(digitalOrigins, sizeof(digitalOrigins)) == kSlotGetDigitalActionOrigins,
+          "GetDigitalActionOrigins: slot 18 (5 arguments: mov r10,[rcx]; jmp [r10+90h])");
+    Check(SlotFromThunk(analogOrigins, sizeof(analogOrigins)) == kSlotGetAnalogActionOrigins,
+          "GetAnalogActionOrigins: slot 22 (jmp [r10+B0h])");
+    const uint8_t wrongReg[] = {0x4C, 0x8B, 0x11, 0xFF, 0xA0, 0x90, 0x00, 0x00, 0x00, 0xCC};
+    Check(SlotFromThunk(wrongReg, sizeof(wrongReg)) == -1, "r10 loaded but a jump through rax: -1");
+
     const uint8_t accessor[] = {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x0D, 0xC5, 0x04, 0x04, 0x00,
                                 0xE8, 0x60, 0x59, 0x00, 0x00, 0x48, 0x8B, 0x00, 0x48, 0x83, 0xC4, 0x28, 0xC3};
     Check(SlotFromThunk(accessor, sizeof(accessor)) == -1, "not a method thunk (SteamAPI_SteamInput_v006): -1");
@@ -80,6 +90,70 @@ int main() {
     const uint8_t cut[] = {0x48, 0x8B, 0x01, 0x48, 0xFF, 0xA0, 0x80};
     Check(SlotFromThunk(cut, sizeof(cut)) == -1, "a disp32 cut short: -1");
     Check(SlotFromThunk(nullptr, 16) == -1, "no code: -1");
+
+    // The virtual Steam Input controller (src/input/SteamVirtual.h).
+    {
+        namespace sv = rv::steamvirtual;
+        namespace pm = rv::padmap;
+        const uint64_t set = sv::SetHandle("fnr_controls");
+        Check(set != 0 && sv::IsKind(set, sv::kSet) && set == sv::SetHandle("FNR_CONTROLS"),
+              "our action set handle: non-zero, ours, stable");
+        Check(!sv::IsKind(0x5256455945530001ull, sv::kSet) && !sv::IsVirtualAction(0x5256455945530001ull),
+              "the VR controller's handle is never an action or set handle");
+        Check(!sv::IsVirtualAction(0) && !sv::IsVirtualAction(1) && !sv::IsVirtualAction(set),
+              "Steam's handles and our set are not our actions");
+        bool allDistinct = true, allRoundTrip = true, allNonZero = true;
+        uint64_t seen[pm::kSteamActionCount];
+        for (int i = 0; i < pm::kSteamActionCount; ++i) {
+            const bool analog = pm::IsAnalog(static_cast<pm::SteamAction>(i));
+            const uint64_t h = sv::ActionHandle(pm::kSteamActionNames[i], analog);
+            allNonZero = allNonZero && h != 0 && sv::IsVirtualAction(h);
+            allRoundTrip = allRoundTrip && sv::ActionIndex(h, analog) == i && sv::ActionIndex(h, !analog) == -1;
+            for (int j = 0; j < i; ++j) allDistinct = allDistinct && seen[j] != h;
+            seen[i] = h;
+        }
+        Check(allNonZero, "18 action handles, all non-zero and ours");
+        Check(allRoundTrip, "each handle gives back its action, and only as its own kind");
+        Check(allDistinct, "no two actions share a handle");
+        Check(sv::ActionHandle("pad_r_down", false) == sv::ActionHandle("pad_r_down", false),
+              "the same name: the same handle each time");
+        const uint64_t unknown = sv::ActionHandle("menu_confirm", false);
+        Check(unknown != 0 && sv::IsVirtualAction(unknown) && sv::ActionIndex(unknown, false) == -1,
+              "an unknown name: a handle of ours with no action");
+        const uint64_t stickAsDigital = sv::ActionHandle("left_analog_controls", false);
+        Check(sv::ActionIndex(stickAsDigital, false) == -1, "a stick asked for as digital: no action");
+
+        pm::XPad pad;
+        pad.buttons = pm::kA | pm::kStart;
+        pad.lx = -32767;
+        pad.ly = 16384;
+        pad.rightTrigger = 255;
+        const int a = static_cast<int>(pm::SteamAction::A), b = static_cast<int>(pm::SteamAction::B);
+        const int start = static_cast<int>(pm::SteamAction::Start);
+        sv::Digital d = sv::DigitalAnswer(a, true, pad);
+        Check(d.state && d.active, "A held: pad_r_down on, active");
+        d = sv::DigitalAnswer(b, true, pad);
+        Check(!d.state && d.active, "B not held: off, active");
+        d = sv::DigitalAnswer(start, false, pad);
+        Check(!d.state && d.active, "headset not syncing: at rest, still active");
+        d = sv::DigitalAnswer(-1, true, pad);
+        Check(!d.state && !d.active, "an unknown action: inactive");
+        d = sv::DigitalAnswer(0, true, pad);
+        Check(!d.active, "an analogue action asked as digital: inactive");
+
+        sv::Analog an = sv::AnalogAnswer(static_cast<int>(pm::SteamAction::LeftStick), true, pad);
+        Check(an.active && an.mode == pm::kSteamModeJoystickMove && an.x == -1.0f && an.y > 0.49f && an.y < 0.51f,
+              "left stick: joystick_move, -1..1");
+        an = sv::AnalogAnswer(static_cast<int>(pm::SteamAction::RightTrigger), true, pad);
+        Check(an.active && an.mode == pm::kSteamModeTrigger && an.x == 1.0f && an.y == 0.0f,
+              "right trigger: trigger mode, 0..1 in x");
+        an = sv::AnalogAnswer(static_cast<int>(pm::SteamAction::LeftStick), false, pad);
+        Check(an.active && an.x == 0.0f && an.y == 0.0f, "not syncing: a centred stick, active");
+        an = sv::AnalogAnswer(a, true, pad);
+        Check(!an.active, "a button asked as analogue: inactive");
+        an = sv::AnalogAnswer(-1, true, pad);
+        Check(!an.active && an.x == 0.0f, "an unknown action: inactive");
+    }
 
     // The bindings.
     using namespace rv::xrbindings;
