@@ -369,6 +369,8 @@ rv_selftest(vrik_frame_selftest)
 # aim/HandRay.cpp, below.
 target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp)
 rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp)
+# The shoulders' aim at the reticle (docs/SHOULDER-AIM.md), in the same thread.
+rv_selftest(reticle_ray_selftest)
 # --- Hand rays (docs/HAND-RAY.md): each gun's barrel along its controller's aim ray, the ray published for the shots
 # (aim/HandRay.h), and a mark for each hand in the headset (rubiconvr_aim_dots.txt).
 target_sources(rubiconvr PRIVATE src/aim/HandRay.cpp src/xr/XrAimDots.cpp)

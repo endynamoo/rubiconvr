@@ -3,8 +3,12 @@
 // rubiconvr_aim.txt, next to the game's exe, re-read live (docs/SHOT-AIM.md 4). Pure: shot_aim_selftest.
 //   probe                 read-only: one line per shot of the player's, where it went and why
 //   aim slots | aim off   the arm weapons' shots along the hands' rays, through the game's per-slot shot matrix
-//   aim slots <which ...> only these: left-arm right-arm left-shoulder right-shoulder (the shoulders have no aim of
-//                         ours yet but `test`: without one they keep the game's)
+//   aim slots <which ...> only these: left-arm right-arm left-shoulder right-shoulder (a shoulder named here goes to
+//                         the reticle)
+//   shoulder reticle | shoulder game   both shoulder weapons' shots to where the reticle is seen while nothing is
+//                         locked (docs/SHOULDER-AIM.md), whatever `aim` says of the arms; or the game's own aim
+//   shoulder distance N   metres: where those shots cross the line of sight (20..2000, default 150)
+//   shoulder limit N      degrees: the most a shoulder weapon turns off the AC's front (5..90, default 60)
 //   test N                the writer's own proof, no hands needed: those weapons fire N degrees up, ahead of the
 //                         AC, wherever they point (1..80; 0: off)
 // `#` starts a comment. Default: nothing.
@@ -16,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "aim/ReticleRay.h"
+
 namespace rv::shots {
 
 inline constexpr const wchar_t* kFile = L"rubiconvr_aim.txt";
@@ -24,6 +30,8 @@ struct Config {
     bool probe = false;
     bool slot[4] = {};  // which slots we aim, in the game's order (bridge/AimObjects.h)
     float testDeg = 0;
+    ReticleSettings reticle;  // the shoulders'
+    bool Shoulders() const { return slot[2] || slot[3]; }
     bool Slots() const { return slot[0] || slot[1] || slot[2] || slot[3]; }
     bool Any() const { return probe || Slots(); }
 };
@@ -41,7 +49,7 @@ inline ConfigParse ParseConfig(const std::string& text) {
     Config& c = r.config;
     std::istringstream in(text);
     std::string line;
-    int no = 0;
+    int no = 0, shoulders = -1;  // -1: `aim` decides; 0 the game's; 1 the reticle
     auto error = [&](const std::string& what) {
         r.errors += (r.errors.empty() ? "" : "; ") + ("line " + std::to_string(no) + ": " + what);
     };
@@ -61,6 +69,7 @@ inline ConfigParse ParseConfig(const std::string& text) {
             c.probe = true;
         } else if (w[0] == "off" && w.size() == 1) {
             c = Config{};
+            shoulders = -1;
         } else if (w[0] == "aim" && w.size() == 2 && w[1] == "off") {
             for (bool& s : c.slot) s = false;
         } else if (w[0] == "aim" && w.size() >= 2 && w[1] == "slots") {
@@ -82,6 +91,17 @@ inline ConfigParse ParseConfig(const std::string& text) {
             error("aim " + w[1] + " is not built (docs/SHOT-AIM.md 1): aim slots");
         } else if (w[0] == "aim") {
             error("aim takes slots or off");
+        } else if (w[0] == "shoulder" && w.size() == 2 && (w[1] == "reticle" || w[1] == "game")) {
+            shoulders = w[1] == "reticle" ? 1 : 0;
+        } else if (w[0] == "shoulder" && w.size() == 3 && (w[1] == "distance" || w[1] == "limit")) {
+            const bool distance = w[1] == "distance";
+            const float least = distance ? 20.0f : 5.0f, most = distance ? 2000.0f : 90.0f;
+            char* end = nullptr;
+            const float v = std::strtof(w[2].c_str(), &end);
+            if (end == w[2].c_str() || *end || !(v >= least && v <= most)) error(distance ? "shoulder distance takes metres from 20 to 2000" : "shoulder limit takes degrees from 5 to 90");
+            else (distance ? c.reticle.distanceM : c.reticle.limitDeg) = v;
+        } else if (w[0] == "shoulder") {
+            error("shoulder takes reticle, game, distance N or limit N");
         } else if (w[0] == "test") {
             char* end = nullptr;
             const float v = w.size() == 2 ? std::strtof(w[1].c_str(), &end) : -1;
@@ -91,6 +111,7 @@ inline ConfigParse ParseConfig(const std::string& text) {
             error("'" + w[0] + "' is not a setting");
         }
     }
+    if (shoulders >= 0) c.slot[2] = c.slot[3] = shoulders == 1;
     if (c.probe) r.notes = "probe";
     if (c.Slots()) {
         std::string who;
@@ -98,7 +119,8 @@ inline ConfigParse ParseConfig(const std::string& text) {
             if (c.slot[s]) who += std::string(" ") + kSlotWords[s];
         char s[160];
         if (c.testDeg > 0) std::snprintf(s, sizeof(s), "aim slots%s, TEST: %.0f deg up", who.c_str(), c.testDeg);
-        else std::snprintf(s, sizeof(s), "aim slots%s, the arms along the hands' rays", who.c_str());
+        else if (!c.Shoulders()) std::snprintf(s, sizeof(s), "aim slots%s, the arms along the hands' rays", who.c_str());
+        else std::snprintf(s, sizeof(s), "aim slots%s, the shoulders to the reticle (%.0f m, at most %.0f deg)", who.c_str(), c.reticle.distanceM, c.reticle.limitDeg);
         r.notes += (r.notes.empty() ? "" : " + ") + std::string(s);
     }
     if (r.notes.empty()) r.notes = "nothing (off)";
