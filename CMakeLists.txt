@@ -282,6 +282,9 @@ target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
 # The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
 rv_selftest(pace_replay_selftest)
+# Long frames (`long`): which part was late, counts a second (src/pace/LongFrame.h; pipelines made: ShaderWatch).
+target_sources(rubiconvr PRIVATE src/render/LongFrameLive.cpp src/render/ShaderWatch.cpp)
+rv_selftest(long_frame_selftest)
 # --- end Frame pacing -------------------------------------------------------------------------
 
 # --- Eye render -------------------------------------------------------------------------------

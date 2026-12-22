@@ -76,7 +76,7 @@ right 72.0 ... 72.0 new pairs`.
 
 ## Run61 (2026-12-22, 120 Hz): pairs shown twice and never, and `buffer`
 
-Status: written on `feat/flicker-pace`, **not compiled yet, untested in the headset**. Word: `buffer` in `rubiconvr_pace.txt` (off without
+Status: built, and seen in the headset once (run63, 2026-12-22: below). Word: `buffer` in `rubiconvr_pace.txt` (off without
 it; read again every second, so it can be switched while playing). Code: `src/pace/PaceMath.h` (PickPair,
 PlanSteady), `src/render/FramePace.cpp`, `src/xr/GameEyeSource.cpp` (which pair is taken; six slots an eye instead of
 four, about 60 MB more video memory at 2560x1440). Test: `tests/pace_replay_selftest.cpp`.
@@ -188,7 +188,8 @@ Mean game fps, by `total` and by the second's latest camera write (seconds):
 
 The last row has the same fall with next to nothing of ours after the Present. AC6's own limiter runs from one frame's
 start to the next, so the time a long frame takes is never made up; what we can do about it is not to add to it (the old
-hold did: `buffer`). What makes the long frames is not known: the game itself, other programs, or our threads and hooks.
+hold did: `buffer`). What makes the long frames is not known: the game itself, other programs, or our threads and hooks. One suspect is ours: the
+signals native stereo holds (Run63, below).
 
 So at best, at run61's 112.6 fps while boosting:
 
@@ -210,6 +211,71 @@ So at best, at run61's 112.6 fps while boosting:
 Both steps are parked on `feat/native-speed` (the first written, the second a draft; neither ever compiled). What would
 help is finding what makes the long frames: `tests/pace_replay_selftest.cpp`'s boosting game makes 119.8 without them,
 with all of our part.
+
+## Run63 (2026-12-22): `buffer` in the headset, and what still skips
+
+`[the log: turbo_ok.log]` In play from 12:36:50 to 12:37:06 (17 s): 1967 game frames, 115.7 a second; **52 skipped, 3.1 a
+second, of which the pair rule passed over 1**. The `pace:` and the `xr eyes:` line cover the same second, so the rest can be
+split: 20 frames never got a pair (game frames less eye images), 32 pairs were made and not shown (images less new pairs).
+
+- **The 32 are the camera guard's** (`native: guard: N frames a second were kept from the headset`: 29 to 32 in that time,
+  its second begins half a second earlier): drawn from another camera, kept back on purpose. 9 of them, at 12:36:51 and :52,
+  were drawn from a camera 0.00 to 0.01 m from the right one: kept back for nothing the eye would see, if the angle was as
+  near (the line does not say it).
+- **The 20 had no right eye** (`native: per second: ... skipped:`): 19 for `a signal the game could see before the replay`, 3
+  for `a list without a mirror` (its own seconds, half a second off: 22 in all).
+- Each such frame is one pair skipped AND one shown twice. No pacing rule can help: there is nothing to show.
+- 12:37:08, 10 skipped, 9 passed over: the XR thread was away (xrEndFrame 31 ms), those headset frames were lost.
+- 12:36:47 to :49 is not play yet, and **our hold was at 60 fps there**: xrWaitFrame's period was 16.7 ms from 12:36:47.7 to
+  12:36:49.1, after the first long frames, and the hold follows the headset's period (9.7 ms on average). The headset took 60
+  images a second then, so no more could be shown; the game itself ran slower for it.
+
+The line now says it by itself: `...; not our rule's: K pairs kept back (the camera guard), N frames without a right eye`.
+
+**A held signal costs more than a right eye.** Native stereo keeps back the signals the game sends after its lists until the
+right eye is drawn. If the game waits for one, it stands still until StallWatch lets it go: `native: the game waits for a held
+signal`, 22 to 39 between 12:36:50.4 and 12:37:06.3: **17 times in 16 s, 7 to 14 ms each in the ten lines there are** (that time
+also has the 5 to 11 ms the game is quiet in a good frame). In 9 of the 10 seconds with such a line the latest camera write
+came 13 to 24 ms after the Present; in the 7 seconds without one, 11 to 23 ms (not every wait gets a line). Whether the waits
+ARE the long frames this log cannot say: it has no single frames. That is what `long` is for.
+
+## Long frames: `long`
+
+Status: written on `feat/flicker-pace`, **not compiled yet, untested in the headset**. `long` in `rubiconvr_pace.txt`: a log
+line for each game frame over 11 ms (`long 18` for a 72 Hz headset: a third over its period), 8 a second at most, and one for
+each second that had any. Read again every second; only pipelines ("shaders") are counted from the start of the game or not at
+all, because their hooks go in when the game makes its device. Code: `src/pace/LongFrame.h` (the rule),
+`src/render/LongFrameLive.cpp` (the stamps, the lines), `src/render/ShaderWatch.cpp`; test: `tests/long_frame_selftest.cpp`.
+
+    long: a frame of 21.5 ms (usually 8.3), over 40 ms ago: the game's camera write, late by 13.1 ms; at ms: our work done 0.5,
+    Present back 0.6, hold over 0.6, first list 2.0, render thread 5.0, camera 21.1, next Present 21.5; the game waited 12.8 ms
+    for a signal WE hold; ran: the presenting thread 3.1 of 21.5 ms, the render thread 6.0 of 21.4 ms; page faults 212, read
+    4.1 MB, shaders not counted
+
+    long: 1.0 s, 114 frames, 5 over 11.0 ms, together 30 ms too long (3.6 frames); late: our hold 2, the game's camera write 3;
+    with a wait for a signal WE hold 1, for the GPU 0, a shader made 1, many page faults 0, files read 5; the worst: 16.3 ms
+    (our hold), 15.3 ms (our hold), 14.3 ms (the game's camera write); stamping 3.2 us a frame
+
+(Both from the self-test's made-up frames.) How to read it:
+
+- **The part** is where the time went: the moment that came later than usual by more than all before it. `the game's camera
+  write` is the game between the render thread's first list and its camera, `our own work in the Present` the copies and
+  the right eye's lists, `our hold` the pacing.
+- **`waited N ms for a signal WE hold`**: ours, whatever the part. If N is most of what the frame was late, native stereo's
+  held signals make the long frames.
+- **`ran X of Y ms`**: near Y, the thread was computing (or reading a fence in a loop). Far below, it was waiting for something, or had
+  no processor.
+- `(3.6 frames)` is what the second lost: the frames under 120 it explains.
+- Page faults are all kinds (new memory too, not only the disk); a pipeline counts in the frame it was finished in, on
+  whichever thread.
+- The camera and list moments are there only while the mod writes the camera; in menus and loads only the Present's parts are.
+
+`first list` is new. The `cam:` line's `main +0.4 ms` is not the game's: the first list from another thread than the render
+thread is OUR replay's, submitted in the Present, so it says nothing about the main thread. (In the held second above
+the render thread and the camera moved by the 9.7 ms of the hold; `main` stayed at 0.36.)
+
+Off, it is one load at each of its places. On, the presenting thread asks Windows for three counts a frame; the second's line
+says what that took.
 
 ## Open
 

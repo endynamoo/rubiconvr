@@ -56,6 +56,12 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **The log says what made a frame long (not built yet, untested in the headset):** `long` in `rubiconvr_pace.txt` writes a line for
+  each game frame over 11 ms: which part was late (our work, the Present, our hold, the render thread, the game's camera),
+  whether the game was waiting for a signal the mod holds, which threads really ran, page faults, files read and shaders
+  made; and once a second the counts and the worst three. Off without the word. The `pace:` line also says which skipped
+  pairs were kept back by the camera guard and which never had a right eye
+  ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
 - 🧪 **Shoulder weapons fire with the grips, where you see the reticle (untested in the headset):** the reticle moves with
   your head and the mech follows later, so a shoulder shot could leave well beside it. `shoulder reticle` in
   `rubiconvr_aim.txt` sends the shot along your line of sight through the reticle, with the HUD in the picture or on
