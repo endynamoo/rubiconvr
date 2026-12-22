@@ -85,6 +85,7 @@ struct StereoConfig {
     // before (the reference; about 30 ms a frame). `verifyfast`: every 16th frame both scans run over the same
     // bytes and their plans are compared (logged; they must be the same, bit for bit).
     bool slowScan = false;
+    bool scanAlone = false;  // `scanalone`: without its helper threads
     bool verifyFast = false;
     // The camera guard (nstereo/CamGuard.h, docs/CAMERA-GUARD.md), on by default: a frame the constants show was
     // drawn with the game's own camera is kept from the headset. `guard off` lets every frame through (the
@@ -271,6 +272,9 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "nopause") {
                 c.noPause = true;
                 r.notes.push_back("nopause");
+            } else if (key == "scanalone") {
+                c.scanAlone = true;
+                r.notes.push_back("scanalone");
             } else if (key == "slowscan") {
                 c.slowScan = true;
                 r.notes.push_back("slowscan");

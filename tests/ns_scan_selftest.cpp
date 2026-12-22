@@ -2,6 +2,7 @@
 // prefilter must equal the reference's (the scan as it was), bit for bit, on constants made like run44's and on
 // data made to trip the prefilter; and a benchmark of both on 1.2 MB, the size run44 read each frame.
 // Run: build\bin\ns_scan_selftest.exe          (the benchmark's numbers are printed; `bench N` repeats it N times)
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -182,18 +183,20 @@ struct Run {
 };
 
 // One plan over a copy of `src` (PlanFrame writes pass 1's patches into its copy). The copy is not timed.
+// With `p.read` the regions' bytes are fetched by the plan itself, from `src`.
 void PlanOver(const Buf& src, const ScanParams& p, bool fast, Run* run, size_t regionBytes = 0, int repeat = 1) {
     Buf copy(src.len);
     double best = 1e9;
     for (int i = 0; i < repeat; ++i) {
-        std::memcpy(copy.Data(), const_cast<Buf&>(src).Data(), src.len);
+        if (p.read) std::memset(copy.Data(), 0xCD, src.len);
+        else std::memcpy(copy.Data(), const_cast<Buf&>(src).Data(), src.len);
         std::vector<ScanRegion> regions;
         const size_t step = regionBytes ? regionBytes : src.len;
         for (size_t o = 0; o < src.len; o += step) {
             ScanRegion r;
             r.data = copy.Data() + o;
             r.len = std::min(step, src.len - o);
-            r.cpu = 0x200000000ull + o;
+            r.cpu = p.read ? reinterpret_cast<uint64_t>(const_cast<Buf&>(src).Data() + o) : 0x200000000ull + o;
             r.va = 0x7000000000ull + o;
             r.kinds = kFromCbv | (o / step % 2 ? kFromScene : 0u);
             regions.push_back(r);
@@ -321,14 +324,74 @@ int main(int argc, char** argv) {
     {
         // Far too many: both refuse the frame.
         const std::vector<EyeCamera> cams = Cameras(0.7f, 0.1f, 5, 6, 7, 2);
-        Buf b(64 * 1024);
+        Buf b((kMostPerFrame[kView] + 1) * 64);
         float v[16];
         ViewOf(cams[0], v);
         for (size_t o = 0; o + 64 <= b.len; o += 64) b.Put(o, v, 16);
         const ScanParams p = Params(cams, sources);
         Run fast;
         Check(Same(b, p, 0, &fast) && fast.plan.recs.empty() && fast.plan.diag.overCap == kView,
-              "1024 views in one frame: both plans refuse it (no record, the kind named)");
+              "8193 views in one frame: both plans refuse it (no record, the kind named)");
+    }
+    {
+        // The first mission: 700 views, 600 view-projections of one camera and their inverses in a frame. All of it is patched.
+        const std::vector<EyeCamera> cams = Cameras(0.7f, 0.1f, 5, 6, 7, 2);
+        const float k[16] = {0.6263f, 0, 0, 0, 0, 1.1135f, 0, 0, 0, 0, 0, 0.05f, 0, 0, 1, 0};
+        float v[16], vp[16], inv[16];
+        ViewOf(cams[0], v);
+        Mul(k, v, vp);
+        Check(Invert(vp, inv), "(the inverse is there)");
+        Buf b(1900 * 64);
+        size_t o = 0;
+        for (int i = 0; i < 700; ++i, o += 64) b.Put(o, v, 16);
+        for (int i = 0; i < 600; ++i, o += 64) b.Put(o, vp, 16);
+        for (int i = 0; i < 600; ++i, o += 64) b.Put(o, inv, 16);
+        Run fast;
+        Check(Same(b, Params(cams, sources), 0, &fast) && !fast.plan.diag.overCap && fast.plan.counts[kView] == 700 && fast.plan.counts[kViewProj] == 600 &&
+                  fast.plan.counts[kInvViewProj] == 600,
+              "a mission frame, 700 views, 600 view-projections, 600 inverses: every one patched, none refused");
+    }
+    {
+        // Helpers and fetching change nothing of the plan, whatever the ranges and however often.
+        const std::vector<EyeCamera> cams = Cameras(1.977f, -0.146f, -212.4f, 18.6f, 77.3f, 6);
+        Buf b(1200 * 1024);
+        Realistic(&b, cams, 45);
+        ScanParams p = Params(cams, sources), q = p;
+        Run ref;
+        p.read = q.read = [](void* dst, const uint8_t* src, size_t n) { std::memcpy(dst, src, n); return true; };
+        PlanOver(b, p, false, &ref, 100 * 1024);
+        Crew crew(3);
+        q.crew = &crew;
+        bool same = true;
+        for (int i = 0; i < 300 && same; ++i) {
+            Run run;
+            PlanOver(b, q, true, &run, 100 * 1024);
+            same = PlanDiff(ref.plan, run.plan) < 0 && run.plan.recs.size() > 100;
+        }
+        Check(same, "three helpers, the bytes fetched in pieces, 300 times: the reference's plan every time");
+        // A range that cannot be read is left out, the others are not.
+        static const uint8_t* bad = nullptr;
+        bad = b.Data() + 300 * 1024 + 40 * 1024;
+        q.read = [](void* dst, const uint8_t* src, size_t n) {
+            if (bad >= src && bad < src + n) return false;
+            std::memcpy(dst, src, n);
+            return true;
+        };
+        Run holed;
+        PlanOver(b, q, true, &holed, 100 * 1024);
+        bool none = true;
+        for (const PatchRec& r : holed.plan.recs) none &= r.va < 0x7000000000ull + 300 * 1024 || r.va >= 0x7000000000ull + 400 * 1024;
+        Check(none && holed.plan.recs.size() > 100 && holed.plan.recs.size() < ref.plan.recs.size() && holed.plan.bytes == b.len - 100 * 1024,
+              "a range that cannot be read: nothing of it, everything of the others");
+        // The crew itself: each thing once, and never one after Each has returned.
+        bool right = true;
+        for (int i = 0; i < 20000 && right; ++i) {
+            std::atomic<int> hits[7]{};
+            const size_t n = static_cast<size_t>(i % 8);
+            crew.Each(n, [&](size_t k) { hits[k].fetch_add(1); });
+            for (size_t k = 0; k < 7; ++k) right &= hits[k].load() == (k < n ? 1 : 0);
+        }
+        Check(right, "20,000 small jobs: each part done once, before the caller goes on");
     }
     {
         // Short ranges and matrices at a range's very end (the tail of fewer than four rows).
@@ -485,6 +548,19 @@ int main(int argc, char** argv) {
         PlanOver(b, p6, true, &fast6, 64 * 1024, std::max(1, benchRepeat * 4));
         std::printf("bench: 1.2 MB, 6 cameras: the reference %.2f ms, with the prefilter %.3f ms\n", ref6.ms, fast6.ms);
         Check(PlanDiff(ref.plan, fast.plan) < 0 && PlanDiff(ref6.plan, fast6.plan) < 0, "bench: the two plans are the same");
+        {
+            Buf big(2400 * 1024);  // the mission's
+            Realistic(&big, six, 46);
+            Run alone, helped;
+            ScanParams h = p6;
+            Crew crew(3);
+            h.crew = &crew;
+            PlanOver(big, p6, true, &alone, 64 * 1024, std::max(1, benchRepeat * 4));
+            PlanOver(big, h, true, &helped, 64 * 1024, std::max(1, benchRepeat * 4));
+            std::printf("bench: 2.4 MB, 6 cameras, %zu records, %llu candidates: alone %.3f ms (the prefilter %.3f), with 3 helpers %.3f ms (%.3f)\n",
+                        helped.plan.recs.size(), static_cast<unsigned long long>(helped.plan.candidates), alone.ms, alone.plan.siftMs, helped.ms, helped.plan.siftMs);
+            Check(PlanDiff(alone.plan, helped.plan) < 0, "bench: the same plan with helpers");
+        }
         Check(fast.ms * 4 < ref.ms, "bench: the prefilter makes the scan at least 4 times faster");
     }
 
