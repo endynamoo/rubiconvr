@@ -205,8 +205,11 @@ is at this place", which `MagScene.h` already works out for our own.
 ### The well
 
 A place in the WEAPON's frame: metres right, up and forward of the weapon bone, whose axes come from HAND-RAY.md (the
-right gun's seen live, the left one's mirrored by a guess). **The default, 0.90 up and 0.80 forward with the foot leaning
-8 degrees ahead, is a guess** from where the muzzle seemed to be in one picture (1.3 ahead, 1.4 up). The table of single
+right gun's seen live, the left one's mirrored by a guess). **The default, 0.20 down and 1.80 forward with the foot leaning
+8 degrees ahead, is the rifle 10020100's**, measured on 2026-12-22 with a grid laid over the drawn gun in two of run70's
+pictures: its magazine is the box under the barrel, ahead of the grip, about 1 to 2.6 forward and down to 1.1 below the bone.
+(The guess before it, 0.90 up and 0.80 forward, lay on top of the gun; it came from a muzzle that was wrong too.) For any
+other weapon it is a guess. The table of single
 weapons' numbers (`BuiltInWells`) is empty: they are to be found live with `well id`, then moved there. The log says once
 for each weapon which numbers it got, and names a weapon that has no well, with why: the game's side then never holds
 its reload.

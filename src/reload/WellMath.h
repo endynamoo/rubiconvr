@@ -49,7 +49,9 @@ using body::Xf;
 // ---- The words ------------------------------------------------------------------------------------------------
 
 struct Well {
-    float right = 0, up = 0.90f, forward = 0.80f;  // metres from the weapon bone, in the weapon's frame
+    // Metres from the weapon bone, in the weapon's frame. The rifle 10020100, measured in run70's picture: its magazine is
+    // the box under the barrel, ahead of the grip. The first guess (0.90 up, 0.80 forward) lay on top of the gun.
+    float right = 0, up = -0.20f, forward = 1.80f;
     float tilt = 8.0f, roll = 0;                    // degrees
     float size = 1.0f;                              // the magazine's
 };
