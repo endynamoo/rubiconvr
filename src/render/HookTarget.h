@@ -54,6 +54,14 @@ inline bool AllowedDisplayModule(const char* name) {
     return SameName(name, "dxgi.dll") || SameName(name, "user32.dll");
 }
 
+// The module the BACKGROUND FOCUS hooks may touch (platform/BackgroundFocus.cpp,
+// docs/BACKGROUND-FOCUS.md): user32.dll only (GetForegroundWindow, GetActiveWindow, GetFocus,
+// GetAsyncKeyState and the cursor calls), Windows' own DLL. Never the game's exe, whatever this says.
+inline bool AllowedFocusModule(const char* name) {
+    if (!name) return false;
+    return SameName(name, "user32.dll");
+}
+
 // Whether two module names are the same, without case.
 inline bool SameModule(const char* name, const char* want) {
     if (!name || !want) return false;

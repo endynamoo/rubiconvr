@@ -55,6 +55,12 @@ view is still being fixed, so only the left is shown. The flat game window, reco
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
+**2026-12-22, day two**
+- 🧪 **Tab out without pausing:** while the headset shows the game, clicking the desktop (to type, say) no
+  longer tells the game it lost the focus, so it keeps running; keys typed and the mouse moved on the
+  desktop never reach it. Windows' own messages and answers are adjusted in the mod's process only (never
+  the game's code); `off` in `rubiconvr_focus.txt` gives the game the truth (docs/BACKGROUND-FOCUS.md) (#?).
+
 **2026-12-21, day one**
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
   frame's drawing again for your right eye, with the camera moved by the distance between your eyes. Both

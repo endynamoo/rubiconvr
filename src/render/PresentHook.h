@@ -25,6 +25,10 @@ ID3D12CommandQueue* Queue();
 ID3D12Device* Device();
 // Whether a swap chain was seen.
 bool SwapchainSeen();
+// The window the game's swap chain presents to (null before it is made), and whether the swap chain
+// was made windowed (the launcher writes ScreenMode WINDOW; platform/BackgroundFocus.h acts only then).
+HWND Window();
+bool MadeWindowed();
 // Whether this thread is inside our Present detour (the mod's own submissions there are not the game's).
 bool InPresent();
 

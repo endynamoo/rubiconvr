@@ -12,6 +12,7 @@
 #include "common/LogFormat.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
+#include "platform/BackgroundFocus.h"
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
 #include "render/NsProbe.h"
@@ -89,6 +90,10 @@ DWORD WINAPI MainThread(LPVOID) {
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);
+    // Background focus: while the headset shows the game, clicking the desktop does not pause it
+    // (platform/BackgroundFocus.h; user32 hooks and a subclass of the game's window, in-process).
+    // rubiconvr_focus.txt `off` turns it off; on without the file.
+    rv::bgfocus::Start(vrScreen);
     return 0;
 }
 
