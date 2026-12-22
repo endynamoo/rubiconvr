@@ -735,7 +735,7 @@ enum class FaceSrc : uint8_t { Physics, ChrCam, CamRot, Camera };
 struct FaceTune {
     FaceSrc src = FaceSrc::CamRot;
     float offsetDeg = 0;
-    bool flip = true;
+    bool flip = false;
 };
 FaceTune g_tune;  // the anchor thread only
 const char* FaceSrcText(FaceSrc s) {

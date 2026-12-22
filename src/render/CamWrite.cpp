@@ -676,7 +676,11 @@ void UpdateHead(const Settings& s) {
         // The reference's orientation is the room's own forward (OpenXR LOCAL, what the headset's recentre
         // sets), not wherever the head pointed at this moment (run40, 2026-12-22: the owner had turned to the
         // desk; the view sat 45..135 degrees off the heading and every offset was right once).
-        g_ref.q = stereo::Quat{};
+        {  // upright, the head's own yaw at this moment (run42, 2026-12-22: the room's forward was behind the owner;
+            // the reference is retaken when the head camera takes over, on a recentre and on a head-file save)
+            const float n = std::sqrt(snap.head.q.y * snap.head.q.y + snap.head.q.w * snap.head.q.w);
+            g_ref.q = n > 1e-4f ? stereo::Quat{0, snap.head.q.y / n, 0, snap.head.q.w / n} : stereo::Quat{};
+        }
         g_haveRef = true;
         // --- Face-look: the new reference, counted, for its thread ---
         g_refYaw = facelook::RefYaw(g_ref);
