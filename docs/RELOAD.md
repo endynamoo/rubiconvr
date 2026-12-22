@@ -4,11 +4,215 @@ The owner, 2026-12-22: "grab a magazine with the thumbrest of either hand even i
 be magnetic like our animations we did for genko on the bow and finishers", and "Magazines can still auto kick out
 but you have to manually reload them." The parts and what they hand each other: `src/reload/ReloadTypes.h`.
 
+## What the player does
+
+Status: written 2026-12-22, **untested in the headset** (🧪). Code: `src/reload/ReloadFlow.h` (what happens when),
+`ReloadConfig.h` (the words), `ReloadSim.h` (the stand-ins), `Reload.cpp` (the live part), `src/input/TriggerHold.h` (the
+withheld trigger). Self-test: `reload_flow_selftest`.
+
+1. A weapon runs empty. The game throws its magazine out; its trigger now only clicks.
+2. The OTHER hand goes to a hip, either one, and its thumb comes down on the thumbrest. It takes a magazine although it
+   holds a gun: its trigger and grip keep working.
+3. The thumb stays down and the hand brings the magazine to the empty weapon.
+4. Within 20 cm of the well's line the magnet takes it: the magazine turns onto the line, the AC's hand goes along, both
+   hands feel it.
+5. A sixth of a second later it is on the line and goes in by itself, faster the nearer it is, and seats with a thump.
+   The thumb may be off by then, and the hand on its way: a flick at the weapon is enough.
+
+A weapon that still has rounds is reloaded the same way; its old magazine goes out when the new one is on the line, not
+before, so changing one's mind never leaves an open gun. The thumb lifted anywhere else drops the magazine: it falls, and
+nothing is lost. With nothing in reserve the hand stays empty and gets one short, dull buzz. One magazine at a time.
+Shoulder weapons are not part of this.
+
+## The hands
+
+**A thumb rests on the thumbrest most of the time**, so a touch alone says little. A magazine is taken by
+
+- a **new touch** (the thumb was off for 0.17 s or more) at a hip, or made up to a second before the hand gets there; or
+- a hand that **arrives** at a hip with its thumb already down, but only when the weapon it would feed has half its
+  magazine or less, and once per arrival. `arrive off` leaves only the new touch.
+
+A hand that hangs at the hip never takes one, and neither does a hand in front of the body. The sensor itself reads off
+for up to 150 ms in a steady rest (measured in Genkō), so a held magazine survives 250 ms. An empty hand that comes to
+the hip while the weapon wants a magazine feels one tick: here it is.
+
+**The hips** follow from the headset alone: under the neck, half a metre down for a player of 175 cm (`height`), 20 cm to
+each side. Nodding and glancing do not move them; turning round does. Within 26 cm takes, and at most 10 cm ahead of the
+body: hands that aim are further forward. Standing or sitting makes no difference.
+
+**The magnet works in the well's own frame**, so neither the AC's speed (85 m/s is 0.7 m a frame) nor the weapon's arm
+moving shows in the magazine's way. What it draws the AC's hand to is a place, eased over 0.16 s and given back over 0.2 s
+(`Flow::pull`, `pullTo`); the arm is solved for the eased goal (`body/VrikFrame.h`, one call). By default that hand does
+not turn, since it holds a gun and the barrel follows the controller; `turn 40` lets it. All distances are the player's;
+the AC's arm is about 8.19 times as long, and the live scale of the arms is used.
+
+**When something is missing.** The hand not tracked: the magazine is kept 2 s, and with the magnet on it goes in. The well
+or the ammunition not read: a quarter and half a second. A menu: everything stands still, and every trigger is the menu's.
+Out of play: forgotten.
+
+**The left stick.** The left thumb leaves its stick to take a magazine, so the walk stops while the left hand reloads.
+`keep_walk on` lets it go on as it was, for as long as the left hand has the magazine and at most 4 s; pushing the stick
+ends it. It is off: a mech that walks on by itself is a surprise, and the moment without it is about a second.
+
+**The dry trigger.** While a weapon that is reloaded by hand is empty, its VR trigger does not reach the game, so the game
+does not start its own reload with it. A real gamepad's trigger still does.
+
+### Where the numbers come from
+
+Genkō's bow, scabbard and finishers (branch `test/next`, `src/game`), whose owner tuned them in the headset. The header of
+`ReloadFlow.h` has the whole list.
+
+| Number | From |
+|---|---|
+| hip zone 26 cm | the hip quiver's reach, 30 (25 was too small) |
+| a touch up to 1 s early | hands closed 17 cm short of the quiver, 0.2 s early |
+| 250 ms and 0.17 s for the thumb | a steady rest that read off for 150 ms |
+| magnet 20 cm | the bow string's 25 (14 was too small), smaller because a well is a point |
+| lets go 8 cm further out | wiping the blade: takes at 9, lets go at 14 |
+| on the line in 0.16 s | turning a sword onto its scabbard's line |
+| in at 30 cm/s and more | the short sword's magnet |
+| back in 0.2 s | the hand leaving the bow string |
+
+Guesses: how much faster it gets near the well (4 times), the line's length (15 cm), the half magazine of `arrive`, where
+the magazine sits in the hand (8 cm over the grip, 3 ahead), and the hips' 20 cm to the side.
+
+### Trying it without the game's magazines: `sim`
+
+`sim` in the file gives both arms a made-up magazine of 30 rounds and 150 in reserve that empties while the trigger is held,
+and a well under each fist, 8 cm below the grip, going up into it. The game's own weapon fires as usual until the made-up
+magazine is empty; then its trigger is withheld until the new one is in.
+
+### The words
+
+`rubiconvr_reload.txt` next to the game's exe, read again every 250 ms. Without it nothing here runs. `arms on` in
+`rubiconvr_vrik.txt` is needed. Lengths are the player's centimetres, times are seconds.
+
+| Word | Without it | What it does |
+|---|---|---|
+| `sim` | off | the stand-ins above; `sim_rounds 30`, `sim_reserve 150`, `sim_rate 8` a second |
+| `zone hip` / `zone any` | hip | a new touch takes a magazine at a hip, or anywhere |
+| `zone_size` | 26 | this near a hip |
+| `zone_front` | 10 | no further ahead of the neck than this |
+| `zone_keep` | 6 | past both by this the hand has left |
+| `height` | 175 | the player's height, for the hips |
+| `hip OUT DOWN BACK` | 20 0 5 | the hips from the neck instead; DOWN 0 is from the height |
+| `arrive` | 0.5 | a resting thumb that arrives takes one at this share of the magazine or less; `off` |
+| `arrive_time` | 0.12 | and stays there this long |
+| `touch`, `lift`, `grace`, `early` | 0.05, 0.17, 0.25, 1 | the thumb: down this long, off this long before a new touch, off this long and still holding, this long before the hip |
+| `hold UP AHEAD` | 8 3 | the magazine in the hand, from the grip |
+| `reach` | 20 | the magnet, from the well's line |
+| `span` | 15 | that line's length |
+| `leave` | 8 | past the reach by this it lets go |
+| `angle` | 180 | the magazine may lean this many degrees off the line (180: any) |
+| `lock` | 0.16 | onto the line |
+| `pull_in` | 30 | cm a second at the line's far end, four times that at the well |
+| `back` | 0.2 | the hand given back |
+| `arm on/off` | on | the AC's hand goes along |
+| `turn` | 0 | and turns with it by at most this many degrees |
+| `withhold on/off` | on | an empty weapon's trigger is kept from the game |
+| `keep_walk on/off` | off | the walk goes on while the left hand has a magazine |
+| `hint on/off` | on | the tick at the hip |
+| `haptics` | 1 | the vibrations' strength, 0 to 2 |
+| `log on/off` | on | the line a second |
+| `off` | | the whole feature |
+
+### For the other parts
+
+`reload::LatestFlow` gives the newest `Flow` to any thread. `reload::Use(Parts{...})`, once at the start, hands in the
+weapons' ammunition, the wells, and a call for every event (`Flow` itself holds only the newest one). A well is asked for
+with the AC's place as the hands were placed (`Carrier`): made from a place read at another moment it would be up to 0.7 m
+off at full speed. `Flow::eventWeapon` is the weapon an event is about. In the hand a magazine's z is up out of the fist
+and its y the way the fingers point.
+
+## The magazine and its well
+
+Status: written 2026-12-22, **untested in the headset** (🧪). Code: `src/reload/MagazineView.cpp` (the live part),
+`MagScene.h` (what a frame shows), `MagMesh.h` (the shapes), `WellMath.h` (the wells, the words), `MagMotion.h` (falling,
+sparks, both eyes, the light), `MagDraw.cpp` and `MagShaders.h` (the drawing), `WeaponBones.h` (a look at the weapons' own
+bones). Self-tests: `magazine_selftest`, and `magazine_draw_selftest` (the drawing on Windows' software device).
+
+### What the weapon models have
+
+| What | From | How sure |
+|---|---|---|
+| Every weapon model has a Havok skeleton of its own: WP_R/L_4610 18 bones, WP_R/L_1820 7, WP_L/R_8955 4 | the body probe's logs, runs 12 to 27 | seen |
+| One of WP_1820's materials is `P[WP_1820]_Mag`: its magazine is a surface of its own, so probably a draw of its own | the head probe's log, run 14 | seen for that weapon only; what follows from it is a guess |
+| A hand's palette with 7 entries, all rigid with `R_Weapon_00`, 15990 indices | the palette log, run 62 | seen; that it is a 7-bone weapon like WP_1820 is a guess |
+| Which bone is the magazine | nowhere yet | **not known**: no log has a weapon bone's name. `well bones` writes them down |
+| Whether the game moves that bone in a reload | nowhere yet | **not known** |
+
+**Two routes.** The one built is **our own magazine**, made in code and drawn into both finished eye images: it needs
+nothing from the weapon models. The other, moving the weapon's **own** magazine by its entry in the palette
+(`src/render/Palette.h`, BONE-PALETTE.md), is not built: which entry it is is not known. To find out: `well bones` for the
+names, and the palette log through one reload of the game's own. The entry that leaves the weapon and comes back is the
+magazine's. Then the palette's writer needs one more source beside the arms, "entry N of the palette on this arm's weapon
+is at this place", which `MagScene.h` already works out for our own.
+
+### The well
+
+A place in the WEAPON's frame: metres right, up and forward of the weapon bone, whose axes come from HAND-RAY.md (the
+right gun's seen live, the left one's mirrored by a guess). **The default, 0.90 up and 0.80 forward with the foot leaning
+8 degrees ahead, is a guess** from where the muzzle seemed to be in one picture (1.3 ahead, 1.4 up). The table of single
+weapons' numbers (`BuiltInWells`) is empty: they are to be found live with `well id`, then moved there. The log says once
+for each weapon which numbers it got, and names a weapon that has no well, with why: the game's side then never holds
+its reload.
+
+### The picture
+
+- **The shapes** are plain and our own: a box (24 rounds and more), a short box (up to 8), a drum (80 and more), one
+  large shell (weapons with a single shot). About a metre long, as a mech's fingers want it.
+- **Into the finished image, before it goes to the headset**, each eye with its own camera and the frame it was drawn from
+  (`render/NsReplay.cpp`): the left eye's before the frame's lists run again for the right, the right eye's after. Only
+  with native stereo. With the VR UI's split on, the HUD is not in these images; without it, a magazine covers the HUD.
+- **Hidden by what is in front**: the scene's own depth, found as the depth target of the picture's shape that is drawn
+  with three or more colour targets, and used only when the frame's own barriers say what state it is in. If the game
+  puts something else into it before the frame ends, there will be holes or no hiding: `mesh nodepth` tells.
+- **The light** is Genkō's way for its gadgets: the brightness and tint of the picture just around the magazine, a few
+  frames old and eased, and from the brighter side.
+- **What is on the AC moves with the AC of that frame.** On the well's line the magazine also follows the gun as it is
+  now, not as it was when the hands asked.
+- **The old magazine** is pushed out when the hands say so (`OldOut`), one that is let go falls; both keep the AC's speed,
+  tumble, and fade after 1.5 to 2.1 s. The game throws one of its own out of an emptied weapon: should there be two,
+  `mesh noold` leaves the game's. Sparks for a third of a second when one seats.
+
+**What it costs.** Nothing without the file. With it, some arithmetic once a frame, and only while there is something to
+draw one short list an eye: a depth buffer cleared, about a thousand triangles for each magazine, at most 36 pixel
+patches copied. The GPU's time is **not measured yet**: `mesh cost` puts it in the log. The limit is 0.2 ms for both eyes.
+The Present thread never waits: with nothing ready, nothing is drawn.
+
+### The words
+
+In `rubiconvr_reload.txt`, read again every 250 ms.
+
+| Word | What it does |
+|---|---|
+| `mesh show` | a magazine in each well and one beside each hand, all the time |
+| `mesh test 4` | one turning 4 metres ahead of the camera: the drawing alone, no arms needed |
+| `mesh drop` | every 2.5 s each weapon's old one falls out, with sparks |
+| `mesh nodepth`, `mesh xray` | drawn over everything; faint where hidden |
+| `mesh box`, `short`, `drum`, `shell`, `auto` | the shape for every weapon |
+| `mesh size 1.2`, `mesh light 1.5` | larger, brighter |
+| `mesh noold`, `mesh nosparks` | without ours falling out; without sparks |
+| `mesh lag N` | the AC of N frames later (-3 to 3): if it swims against the gun at boost speed, the N that stops it |
+| `mesh cost` | the GPU's time in the log |
+| `mesh off`, `off` | nothing is drawn |
+| `well R U F [TILT [ROLL [SIZE]]]` | every weapon's well: metres right, up, forward; degrees; the magazine's size |
+| `well left ...`, `well right ...`, `well id N ...` | one arm's; one weapon's, by the id the log gives |
+| `well bones` | the weapon models' bones into the log, once an AC (read only) |
+| `well bone` | the well at the weapon's own magazine bone, where one is named so |
+
+### Not known
+
+- Where any weapon's magazine well really is.
+- The weapon bone and its model's origin are taken to be the same place (`well bone` only).
+- Whether the depth still holds the scene at the end of the frame, in the missions as in the AC test.
+- The weapon's own magazine stays visible in the gun while ours comes, unless the game's animation hides it.
+
 ## Sound and feel
 
 Status: built 2026-12-22, **untested in the headset** (🧪), and nobody has listened to it in the game yet. Code:
-`src/reload/ReloadSynth.h` (the sounds), `ReloadSoundLogic.h` (the settings word, the ring, the mixer),
-`ReloadSound.cpp` (the thread and Windows' output), `ReloadFeel.h` (the vibrations, how heavy a magazine is).
+`src/reload/ReloadSynth.h` (the sounds), `ReloadSoundLogic.h` (the settings word, the ring, its voices),
+`ReloadSound.cpp` (its part of the player), `src/sound/` (the thread, the output, the mixer, the parts of every sound), `ReloadFeel.h` (the vibrations, how heavy a magazine is).
 Self-test: `reload_sound_selftest`. To listen without the game: open `docs/reload-sounds/index.html`.
 
 ### The sounds
@@ -41,20 +245,20 @@ reloadsound::Play(flow.event, HeardAt(flow.event, flow.hand), ammo[static_cast<i
 `HeardAt` puts OldOut and Seated at the weapon and the rest at the hand with the magazine. For a DryFire pass the
 weapon's own arm and its own ammunition. MagnetOff, Seated and Dropped end a MagnetOn that still hums.
 
-**The player.** `Play` writes one 64-bit slot of a 16-slot ring and wakes our thread: no lock, no wait, no
-allocation; a full ring drops its oldest. That thread makes the sounds (one at a time, at the lowest priority, with
-rests), mixes up to eight at once, bent under full scale, and feeds WASAPI in shared mode with 20 ms of buffer.
-Between reloads the output is stopped. A sound asked for more than 0.3 s ago is left out.
+**The player.** `Play` writes one 64-bit slot of a 16-slot ring and wakes the mod's sound thread: no lock, no wait, no
+allocation; a full ring drops its oldest. The thread, its one output and the limiter are shared with the holsters and the
+blade: `src/sound/Player.h`, described in docs/BLADE.md "The one stream". At most eight reload sounds play at once, bent
+under full scale, each at its hand as the head turns. A sound asked for more than 0.3 s ago is left out.
 
 **Switch**: `rubiconvr_reload.txt` next to the game's exe; without it nothing here runs. `sound 0..1` is the volume
 (0.6 when the file does not say), `sound off` is 0. Read once a second, live.
 
 **When it is silent**, the log says why, one line each time it changes:
 
-- `reload sound: MUTED`: the game is muted in Windows' volume mixer. Our sounds play in the game's process, in its
+- `sound: MUTED`: the game is muted in Windows' volume mixer. Our sounds play in the game's process, in its
   own line of the mixer, so they are muted with it. The mod only reads this and never changes it.
-- `reload sound: quiet`: no output, or it went away. Tried again every 5 s; a changed default output is picked up at
-  the next reload.
+- `sound: quiet`: no output, or it went away. Tried again every 5 s; a changed default output is picked up at the next
+  sound, within a second while one plays.
 
 ### The vibrations
 
@@ -62,14 +266,168 @@ Between reloads the output is stopped. A sound asked for more than 0.3 s ago is 
 times are the sound's, so a knock is felt as it is heard; `Weighed` applies the weight. Pulses in a hand never
 overlap, because a new vibration replaces the one running.
 
-**What is missing to play them.** `src/xr/XrInput.*` has no vibration at all (Genkō's was left out when it was carried
-over). It needs:
+**Who plays them.** `src/reload/Reload.cpp` runs one `PatternPlayer` a hand, once per camera write, times `haptics`. Each
+pulse goes through `xrinput::Vibrate` (any thread; one waiting per hand, the newest wins) to the XR thread, which gives it in
+`Sync` with `xrApplyHapticFeedback`. The `Haptic` action is bound to both hands' `output/haptic` in each profile. None is given
+once the mod is leaving (`docs/EXIT.md`) or while the controls are not ours.
 
-1. In `src/xr/XrBindings.h`: a `Haptic` action (a new `Kind::Haptic`, per hand), bound to
-   `/user/hand/left/output/haptic` and `/user/hand/right/output/haptic` in each profile.
-2. In `XrInput.cpp`: that kind created as `XR_ACTION_TYPE_VIBRATION_OUTPUT`.
-3. A call any thread may make, handed to the XR thread (OpenXR calls on the session stay there), and
-   `xrApplyHapticFeedback` in `Sync` with an `XrHapticVibration`: `duration` in nanoseconds, `amplitude` the
-   strength, `frequency` the pulse's `hz` (0 is `XR_FREQUENCY_UNSPECIFIED`).
-4. For each hand, the event, its weight and when it began; each headset frame `Due(pattern, weight, last, now, ...)`
-   gives the pulses to start.
+## The game side
+
+Status: written 2026-12-22, **nothing of it has run in the game yet** (🧪). Code: `src/reload/WeaponAmmo.cpp` (the
+thread, the log), `AmmoConfig.h` (the words), `AmmoHold.h` (the hold), `AmmoProbe.h` (the probe's lines),
+`src/bridge/AmmoObjects.h` (the game's weapon slots). Self-test: `weapon_ammo_selftest`, which plays the hold against
+the game's own reload, rewritten from the exe, on a fake memory.
+
+Everything marked **[static]** was read from armoredcore6.exe 1.9.0.0 on disk; the game not run, nothing in the exe
+hooked or changed. `+X` in the text is an RVA. The game's memory is reached through the bridge only (GAME-BRIDGE.md).
+
+### What the game keeps [static]
+
+`[PlayerIns +0x320]` module table, `[+0x138]` CSChrWeaponModule (vtable `+0x3829510`, its character at `+0x08`), slot n
+at `+0x10 + n * 0x480`: 0 left arm, 1 right arm, 2 and 3 the shoulders. A slot has one or two units (a weapon's
+modes) at `+0x40`, 0x110 bytes each; how many at `+0x260`, the current one at `+0x264`.
+
+| In the unit | What |
+|---|---|
+| `+0x14`, `+0x18` | the weapon's id; its parameter row (shared by everyone who carries it: **never written**; it need not start on 8 bytes, run63) |
+| `+0x58` | rounds in the magazine (-1: without end) |
+| `+0x5C` | the reserve (-1: without end) |
+| `+0x60` | rounds put aside by a reload that began before the magazine was empty |
+| `+0xA0` | 0: a magazine; 1: comes back by itself; -1: not updated yet |
+| `+0xA4`, `+0xA8`, `+0xB0`, `+0xB4` | a reload runs (byte); its seconds; the seconds so far; the share |
+| `+0xB8`, `+0xB9` | an animation asks for no reload in the next frame; in this one |
+| `+0xD0`, `+0xD8` | heat (0 to 1000); overheated |
+
+| In the row | What |
+|---|---|
+| `+0x244` | the magazine's size (0 or less: no magazine) |
+| `+0x39C` | the reload, seconds |
+| `+0x58C` | cooling a second: over 0, a weapon that heats |
+
+**The reload** (`+0x907DB0` each frame, `+0x908940`). None running: it begins when the magazine is at 0, the reserve is
+not, and no animation forbids it (`+0x90AEC0`). Running: the seconds are worked out again and the count goes up; past
+them the game loads `size - aside - rounds` from the reserve, adds what was aside, and ends the reload.
+
+**The game's own reload of a part-used magazine** (`+0x9059D0`) is two writes: the rounds go aside, the magazine is 0. The
+rule above does the rest. It is called from a handler table (`+0x7CBA50`), I think by the reload animation's
+event: that part is a guess.
+
+**What a weapon takes** (`Ammo::feed`): a size over 0 and kind 0 is Magazine, or Single when the size is 1; kind 1 is Heat
+(it comes back by itself); no size and a cooling is Heat; no size and rounds of -1 is Melee; else None. Only Magazine
+and Single are ever held.
+
+### What the hold does
+
+Only with `hold on`, only in the two arm slots, and only these three fields: the seconds so far, the rounds, the
+rounds aside.
+
+- **Held.** While an arm's reload runs with 0 rounds, its count is kept 1 s under its end (half the reload, when that is
+  shorter). The game goes on believing it reloads. The empty magazine flies out as always.
+- **Seated.** The count is put past the end: the game loads the magazine itself in its next frame. `time game`: the
+  count is only let go, and the last second runs.
+- **Early.** A magazine brought to a weapon that still has rounds: the game's own two writes. Not with nothing in
+  reserve (the game would never begin, and the rounds would be stuck), a full magazine, rounds aside already, or while
+  a burst leaves. The rounds left in the old magazine are not lost: they come back with the new one.
+
+**The trigger has no part in it.** The game reloads an empty weapon by itself, in the next frame, without a pull: only the
+counts and the animation's byte are asked. So withholding the dry trigger does not keep a weapon empty; the held count does.
+
+**How it lets go.** The game is never told to stop anything, so letting go is to stop writing, and the weapon is loaded
+at most 1 s later. That happens when:
+
+- the hands' flow has stopped (a quarter of a second), the hand that would bring the magazine has not been tracked for
+  2 s, or the weapon's magazine well has not been found for 2 s (or this build has no wells): a magazine that cannot be
+  put in is never waited for;
+- `hold off`, `off`, `sim`, or no file;
+- the head camera is not at the AC's eyes in play (menu, scene, garage, loading), or the game is paused or closing;
+- the AC, its module or the weapon is another, a check fails, or our thread dies;
+- a supply has put rounds in, or the game has not taken a seated magazine within 2 s.
+
+Rounds put aside for a reload the game does not begin are put back after 1.5 s. A write that lands just after the game
+ended the reload is taken back, or the next one would be over at once.
+
+**Checked before every write**: the module's vtable and owner, the slot's owner and number, the weapon's pointer back
+to its slot, every number's range, the known build, and the bridge's own rules.
+
+### The words
+
+`rubiconvr_reload.txt`, next to the game's exe, re-read four times a second. The file is shared with the other parts.
+
+| Words | |
+|---|---|
+| `hold on` | an arm weapon's reload waits for the player's magazine. **Off without it** |
+| `hold left`, `hold right`, `hold off` | one arm; none |
+| `time now`, `time game` | seated: ready at once (default), or after what the game's reload has left |
+| `hold test N` | with `hold on`, no hands needed: each magazine counts as seated N seconds after the reload began (1 to 60) |
+| `hold test N early` | the same, and a reload begins 1.5 s after the last shot out of a part-used magazine |
+| `sim` | the hands play with made-up magazines: the game's own are left alone |
+| `off` | nothing |
+
+`hold` with two numbers is the hands' word. While `rubiconvr_reload_probe.txt` is there, the read-only probe logs all four
+slots, once a second and at every change.
+
+### For the other parts
+
+`weaponammo::Start(well, also)` in `AsiMain.cpp` hands everything on (`reload::Use`, called there and nowhere else): the
+ammunition, the events (Seated, OldOut; every event goes on to `also`) and `well`, where a magazine well is. Both are the
+picture's (`reload::view::WellOf`, `reload::view::OnEvent`).
+
+A reserve of 0 is given as 0. One without end reads 9999, also where the game gives ammunition for free (`+0x904D90`: it
+then keeps the number it had, and reloads even at 0). While a reload is held, `reloading` is true and `left` stays at the
+1 s it still has.
+
+### The live test
+
+**1. The fields (AC test, about a minute; read-only).** An empty `rubiconvr_reload_probe.txt`; no `hold` word. With a
+rifle or a handgun on each arm and anything on the shoulders:
+one shot, then two more; empty the magazine; let it reload; fire three, then press the game's own reload; fire each
+shoulder. The log must show:
+
+- `reload: probe: 1s: R arm: weapon <id>, magazine | rounds N of SIZE, reserve ...`: the numbers on the HUD.
+- `R arm: rounds 12 -> 11` at each shot (left out past 24 lines a second).
+- `R arm: rounds 1 -> 0`, then `RELOAD BEGINS`, then `RELOAD ENDS` with the rounds back and the reserve down by as many.
+- `the reload ran 2.5 s by our clock; its count went from 0.0 to 2.5 of 2.5 s`: **both times the same**. This line proves
+  the field that is written.
+- The game's own reload with rounds left: `rounds 9 -> 0, aside 0 -> 9`, then full again.
+- A blade `melee`, an energy weapon `heat or recharge`, the shoulders as they are.
+
+If a number is wrong, the `raw` lines (at the first sight, at empty, at a reload's start and end) hold every byte needed
+to find the right one. `NOT READ: ...` or `weapon module is NOT found`: the route is wrong; nothing is written then either.
+
+**2. The hold, without hands (30 s).** `hold on` and `hold test 4`, two lines. Empty the right arm: the magazine flies
+out, the gun stays empty for 4 s, then is full at once. The log: `reload: R arm: held`, once a second `R arm WAITS for a
+magazine`, `seated`, `loaded`. A shoulder reloads as always. Then take `hold test 4` out, leaving `hold on`, with
+the arms off: the gun must reload by itself as always (nobody can bring it a magazine). Then `hold test 4 early`: fire three, wait
+1.5 s: `started early`.
+
+**3. With the hands**: `hold on` alone, after the wells are looked at (the next section has the whole order).
+
+### Not known
+
+- What the picture and the HUD do while a reload is held: the gauge should stand still a second before its end, and I
+  expect the arm to be back in its place by then. A guess.
+- Whether a lowered or raised arm animation lasts as long as the reload. If the gun stays down while it is held, say so:
+  `kMargin` in `AmmoHold.h` moves the place where it waits.
+- A weapon with two modes: only the current one's reload is held.
+- Whether some weapons keep their burst count above 0 at rest: an early reload would then never begin (`burst left` in
+  the probe's lines says so).
+
+## The first runs, in order
+
+Each step needs the one before it. `rubiconvr_reload.txt` may be changed while the game runs. Steps 1 and 2 need no hands;
+from step 3 on `arms on` in `rubiconvr_vrik.txt` and native stereo's `eyes`.
+
+1. **The ammunition is read right** (AC test, a minute, writes nothing): "The live test", part 1. Only the empty
+   `rubiconvr_reload_probe.txt`.
+2. **The hold** (half a minute): part 2, `hold on` and `hold test 4`. This is the first run that writes.
+3. **The drawing** (ten seconds): `mesh test 4` and `mesh cost`. A dark magazine with an ochre band turns 4 metres ahead (half
+   a metre for the player), the same in both eyes, whole, sharp and at one depth when each eye is closed in turn. The log:
+   `the magazines can be drawn`, then every 5 s `eyes drawn`, `hidden by the scene's depth`, the GPU's time.
+4. **The wells** (a minute): `mesh show` and `well bones` instead. One magazine hangs from each gun and one stands beside
+   each fist. They must stay with the guns while the arms swing and at boost speed, and hide behind the AC's own arms and
+   behind walls. Then move the wells with `well R U F` until the magazine sits in the gun, `well id N` for each weapon.
+   All of it in one eye only, or shaking: say which eye, and try `mesh nodepth`, then `mesh lag 1` and `mesh lag -1`.
+5. **The gesture with made-up magazines**: `sim` alone. Empty a gun, other hand to the hip, thumb down, bring it under the
+   fist that holds the gun. The magazine is drawn all the way, although the well is the hands' made-up one.
+6. **All of it**: `hold on` alone. Empty a gun: it stays empty until a magazine from the hip is in. The shoulders reload by
+   themselves.

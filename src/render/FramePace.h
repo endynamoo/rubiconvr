@@ -49,6 +49,11 @@ int PoseAheadFrames();
 // passed over: the XR thread, for the line.
 bool Buffering();
 void NotePairs(int waiting, int passed);
+// A pair that is never offered (the camera guard keeps it back, xr/GameEyeSource.h Withhold): any thread, for the line.
+void NoteWithheld();
+
+// `long` stands in rubiconvr_pace.txt in `dir` now (render/ShaderWatch.h, before Start): any thread.
+bool LongFramesWanted(const std::wstring& dir);
 
 // ---- The game's presenting thread (one frame = one outermost, non-TEST Present) ----
 void FrameQueued(ID3D12CommandQueue* queue);

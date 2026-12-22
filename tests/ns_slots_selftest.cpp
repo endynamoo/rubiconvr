@@ -53,6 +53,9 @@ int main() {
     Check(s.deviceCreateShaderResourceView, 18, "ID3D12Device::CreateShaderResourceView");
     Check(s.deviceCreateUnorderedAccessView, 19, "ID3D12Device::CreateUnorderedAccessView");
     Check(s.deviceCreateRootSignature, 16, "ID3D12Device::CreateRootSignature");
+    Check(s.deviceCreateGraphicsPipelineState, 10, "ID3D12Device::CreateGraphicsPipelineState");
+    Check(s.deviceCreateComputePipelineState, 11, "ID3D12Device::CreateComputePipelineState");
+    Check(s.device2CreatePipelineState, 47, "ID3D12Device2::CreatePipelineState");
     std::printf("ns_slots_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

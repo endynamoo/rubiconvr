@@ -1,7 +1,7 @@
 #pragma once
 // Manual reloads: what the hands feel at each event (docs/RELOAD.md "Sound and feel"), and how heavy a weapon's
-// magazine is, for its sound and its feel alike. Data only: who plays it needs a vibration action first
-// (xr/XrInput.h has none yet; docs/RELOAD.md says what is missing). Pure: reload_sound_selftest.
+// magazine is, for its sound and its feel alike. Played by reload/Reload.cpp through xr/XrInput.h Vibrate, one
+// PatternPlayer a hand. Pure: reload_sound_selftest, reload_flow_selftest.
 #include <algorithm>
 #include <cstdint>
 
@@ -105,5 +105,39 @@ inline int Due(const Pattern& p, Weight w, float fromMs, float toMs, Pulse* out,
     }
     return n;
 }
+
+// One hand's running pattern: its pulses one by one, as their time comes. A new pattern takes the place of the old.
+class PatternPlayer {
+public:
+    void Stop() { p_ = {}; }
+    // `ends`: this event stops what was running, even with no pattern of its own for this hand.
+    void Start(const Pattern& p, Weight w, double nowSec, bool ends) {
+        if (p.count <= 0) {
+            if (ends) Stop();
+            return;
+        }
+        p_ = p;
+        weight_ = w;
+        at_ = nowSec;
+        done_ = 0;
+    }
+    // The pulse to start now, if one is due (the newest, when a slow frame holds two).
+    bool Next(double nowSec, Pulse* out) {
+        if (p_.count <= 0) return false;
+        const float to = static_cast<float>((nowSec - at_) * 1000.0) + 0.5f;  // the first at once
+        Pulse due[8];
+        const int n = Due(p_, weight_, done_, to, due, 8);
+        done_ = std::max(done_, to);
+        if (done_ > Weighed(p_.pulses[p_.count - 1], weight_).atMs) Stop();
+        if (n > 0) *out = due[n - 1];
+        return n > 0;
+    }
+
+private:
+    Pattern p_;
+    Weight weight_ = Weight::Medium;
+    double at_ = 0;
+    float done_ = 0;
+};
 
 }  // namespace rv::reload

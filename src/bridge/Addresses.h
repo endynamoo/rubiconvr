@@ -60,6 +60,7 @@ enum class Addr : uint8_t {
     WeaponModuleVtable, // its CSChrWeaponModule (SHOT-AIM.md 2)
     BulletManager,      // the CSBulletManager singleton's pointer (.data) (SHOT-AIM.md 3)
     BulletInsVtable,    // one bullet, CSBulletIns
+    EnergyModuleVtable, // a character's CSEnergyModule (BLADE.md, the energy)
     Count
 };
 inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
@@ -89,6 +90,7 @@ inline constexpr uint32_t kShootModuleVtable = 0x3826040;
 inline constexpr uint32_t kWeaponModuleVtable = 0x3829510;
 inline constexpr uint32_t kBulletManager = 0x4E09A00;
 inline constexpr uint32_t kBulletInsVtable = 0x37C2DE8;
+inline constexpr uint32_t kEnergyModuleVtable = 0x3816F48;
 }  // namespace rva1900
 
 // A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast
