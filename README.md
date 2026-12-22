@@ -123,7 +123,7 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
-- 🧪 **One director for the view (untested in the headset):** you are in the cockpit in stereo while you have control; a scene, a
+- 🧪 **One director for the view (in the headset it only watches so far):** you are in the cockpit in stereo while you have control; a scene, a
   movie, a load or the wreck goes to the big screen, and the cockpit is back at once when control is, without walking three
   metres first. Arms, aim, sword and reloads let go with it. Off without `rubiconvr_director.txt`; `watch` in it only
   writes down what it would do ([docs/DIRECTOR.md](docs/DIRECTOR.md), [docs/MISSION-TEST.md](docs/MISSION-TEST.md)) (#?).

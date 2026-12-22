@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "camwrite/CamMath.h"
+#include "director/CameraWord.h"
 #include "director/Director.h"
 
 namespace rv::director {
@@ -22,8 +23,10 @@ bool Paused();       // everything stays as it is: the pause menu, or what may b
 bool Theater();      // the flat screen, at once: no old pair of the eyes'
 uint32_t Theaters(); // how often it came up: the screen is placed in front of the head each time
 
-// The camera write (render/CamWrite.cpp), after its own writes, once per pass that saw the game write its camera: the
-// value the game wrote, and the game's own field of view. A few guarded reads.
-void NoteCamera(const camwrite::CamMatrix& game, float fovY);
+// The camera write (render/CamWrite.cpp), after its own writes, in each pass that saw the game write a camera: what each slot
+// got from the game, ours in slot 3 (CameraWord.h; the rig's matrix is read here), and the game's own field of view. A few
+// guarded reads.
+void NoteCameras(Cameras c, float fovY);
+void NoteOurs(bool ours);  // slot 3 holds ours, or no longer: every pass, one store when it changes
 
 }  // namespace rv::director

@@ -51,15 +51,15 @@ Use Now(Part p) {
 
 struct CamSeen {
     uint64_t tick = 0;
-    V3 pos;
+    V3 pos;              // the drawn camera's
     float fovY = 0;
     int32_t mode = -1;   // the chase camera's, -1: not read
-    Tri chase = Tri::Unknown;
-    float offM = 0, offDeg = 0;
+    CameraWord word;     // which camera is drawn, and since when the game's world stands still
 };
 stereo::SeqBox<CamSeen> g_cam;         // one writer: the camera write's passes, under its lock
 std::atomic<uint64_t> g_chrCam{0};     // the chase camera's address, checked by our thread a moment ago
-SameCam g_same;                        // the camera write's
+CamSeen g_seen;                        // the camera write's
+bool g_oursThen = false;
 std::atomic<uint32_t> g_sameM{0}, g_sameDeg{0};  // floats: the words
 
 float Bits(uint32_t u) {
@@ -146,14 +146,15 @@ Signs Read(uint64_t now, Seen* seen) {
 
     seen->haveCam = g_cam.Read(&seen->cam) && seen->cam.tick;
     const CamSeen& c = seen->cam;
-    s.cameraMs = seen->haveCam && now > c.tick ? static_cast<uint32_t>(std::min<uint64_t>(now - c.tick, 1u << 30)) : seen->haveCam ? 0 : 1u << 30;
+    s.cameraMs = seen->haveCam ? c.word.SilentMs(now) : 0;
+    s.drawnMs = !seen->haveCam ? 1u << 30 : now > c.tick ? static_cast<uint32_t>(std::min<uint64_t>(now - c.tick, 1u << 30)) : 0;
     const uint64_t frame = exiting::g_presentAt.load(std::memory_order_relaxed);
     s.frameMs = !frame ? 1u << 30 : now > frame ? static_cast<uint32_t>(std::min<uint64_t>(now - frame, 1u << 30)) : 0;
     s.still = stereo::gameeyes::SceneStillNoted();
     if (seen->haveCam) {
         s.garage = Of(acEyes::GarageFov(c.fovY) || c.mode == 7);
-        s.chase = g_cfg.chase ? c.chase : Tri::Unknown;
-        s.away = seen->haveAnchor && camwrite::Len(seen->anchor.acPos - c.pos) >= acEyes::kInPlayRange;
+        s.chase = g_cfg.chase ? c.word.chase : Tri::Unknown;
+        s.away = seen->haveAnchor && c.word.haveDrawn && camwrite::Len(seen->anchor.acPos - c.pos) >= acEyes::kInPlayRange;
     }
     if (!s.player || s.garage == Tri::Yes) arm.Reset();
     else s.moved = arm.Update(seen->anchor.acPos);
@@ -181,13 +182,13 @@ void Say(const Answer& a, const Signs& s, const Seen& seen) {
         if (to) *to += (to->empty() ? "" : ", ") + std::string(PartName(static_cast<Part>(i)));
     }
     const V3 ac = seen.haveAnchor ? seen.anchor.acPos : V3{};
-    Log("director%s: %s -> %s after %.1f s (%s) | on: %s; held: %s | AC %s (%.0f, %.0f, %.0f)%s%s, AP %d of %d%s; chase camera %s (%.2f m, %.1f deg "
-        "off), mode %d, lens %.4f; scene %s (0x%X), movie %s; the camera written %u ms ago, a frame %u ms ago%s%s%s",
+    Log("director%s: %s -> %s after %.1f s (%s) | on: %s; held: %s | AC %s (%.0f, %.0f, %.0f)%s%s, AP %d of %d%s; chase camera %s (%s, %.2f m, %.1f deg "
+        "off), mode %d, lens %.4f; scene %s (0x%X), movie %s; the chase camera not written for %u ms, a frame %u ms ago%s%s%s",
         g_cfg.watch ? " (watching)" : "", StateName(a.was), StateName(a.state), static_cast<double>(a.lastedMs) / 1000.0, a.why,
         on.empty() ? "nothing" : on.c_str(), held.empty() ? "nothing" : held.c_str(), s.player ? "at" : "NOT read, last at", static_cast<double>(ac.x),
         static_cast<double>(ac.y), static_cast<double>(ac.z), s.placed ? "" : " not in its place", seen.anchor.live.physics ? "" : " (no physics module)",
-        seen.life.ap, seen.life.most, s.dead == Tri::Unknown ? " (not known)" : seen.life.dying ? ", DYING" : "", TriName(seen.cam.chase),
-        static_cast<double>(seen.cam.offM), static_cast<double>(seen.cam.offDeg), seen.cam.mode, static_cast<double>(seen.cam.fovY), TriName(s.scene), seen.word.flags,
+        seen.life.ap, seen.life.most, s.dead == Tri::Unknown ? " (not known)" : seen.life.dying ? ", DYING" : "", TriName(seen.cam.word.chase),
+        seen.cam.word.from, static_cast<double>(seen.cam.word.offM), static_cast<double>(seen.cam.word.offDeg), seen.cam.mode, static_cast<double>(seen.cam.fovY), TriName(s.scene), seen.word.flags,
         TriName(s.movie), s.cameraMs, s.frameMs,
         s.still ? ", no scene drawn" : "", s.menuPressed ? ", Menu pressed" : "",
         g_cfg.watch ? (camwrite::HeadAtEyes() ? "; today's gate: ON" : "; today's gate: off") : "");
@@ -228,16 +229,16 @@ DWORD WINAPI Thread(void*) {
         if ((s.scene != wordScene || s.movie != wordMovie) && (!wordAt || now - wordAt >= 200)) {
             wordScene = s.scene, wordMovie = s.movie, wordAt = now;
             Log("director: the game says: scene %s (0x%X), movie %s; %s, chase camera %s, a frame %u ms ago%s", TriName(s.scene), seen.word.flags,
-                TriName(s.movie), StateName(a.state), TriName(seen.cam.chase), s.frameMs, s.still ? ", no scene drawn" : "");
+                TriName(s.movie), StateName(a.state), TriName(seen.cam.word.chase), s.frameMs, s.still ? ", no scene drawn" : "");
         }
         if (a.state == State::Play && !a.changed) {
             if (seen.haveCam && s.cameraMs < 100) {
-                mostM = std::max(mostM, seen.cam.offM);
-                mostDeg = std::max(mostDeg, seen.cam.offDeg);
+                mostM = std::max(mostM, seen.cam.word.offM);
+                mostDeg = std::max(mostDeg, seen.cam.word.offDeg);
             }
             if (g_cfg.log && now - lastPlay >= 30000) {
-                Log("director: in play: the camera the game wrote was at most %.2f m and %.1f deg off its chase camera (%s); AP %d", static_cast<double>(mostM),
-                    static_cast<double>(mostDeg), d.ChaseTrusted() ? "its word counts" : "its word does NOT count", seen.life.ap);
+                Log("director: in play: the camera the game drew was at most %.2f m and %.1f deg off its chase camera (%s; now: %s, %s); AP %d", static_cast<double>(mostM),
+                    static_cast<double>(mostDeg), d.ChaseTrusted() ? "its word counts" : "its word does NOT count", TriName(seen.cam.word.chase), seen.cam.word.from, seen.life.ap);
                 lastPlay = now;
                 mostM = mostDeg = 0;
             }
@@ -280,26 +281,35 @@ bool Paused() {
     return On() && g_state.load(std::memory_order_relaxed) == static_cast<int>(State::Menu) && Now(Part::Camera) != Use::Off;
 }
 
-void NoteCamera(const camwrite::CamMatrix& game, float fovY) {
-    CamSeen c;
-    c.tick = GetTickCount64();
-    const camwrite::CamPose pose = camwrite::FromMatrix(game);
-    c.pos = pose.pos;
-    c.fovY = fovY;
+void NoteCameras(Cameras c, float fovY) {
+    const uint64_t now = GetTickCount64();
     bridge::Memory& m = bridge::Mem();
     const uint64_t rig = g_chrCam.load(std::memory_order_acquire);
-    camwrite::CamMatrix chase;
-    if (rig && m.HasVtable(rig, bridge::Address(bridge::Addr::ChrCamVtable)) &&
-        m.ReadBytes(static_cast<uintptr_t>(rig + bridge::layout::kChrCamMatrix), chase.f, sizeof(chase.f)) && camwrite::IsLiveCamera(chase)) {
-        Config words;
-        words.sameM = Bits(g_sameM.load(std::memory_order_relaxed));
-        words.sameDeg = Bits(g_sameDeg.load(std::memory_order_relaxed));
-        c.chase = g_same.Look(pose, camwrite::FromMatrix(chase), words);
-        c.offM = g_same.offM;
-        c.offDeg = g_same.offDeg;
-        m.Read(static_cast<uintptr_t>(rig + bridge::layout::kChrCamMode), &c.mode);
+    int32_t mode = -1;
+    if (rig && m.HasVtable(rig, bridge::Address(bridge::Addr::ChrCamVtable))) {
+        c.haveRig = m.ReadBytes(static_cast<uintptr_t>(rig + bridge::layout::kChrCamMatrix), c.rig.f, sizeof(c.rig.f));
+        if (!m.Read(static_cast<uintptr_t>(rig + bridge::layout::kChrCamMode), &mode)) mode = -1;
     }
-    g_cam.Write(c);
+    Config words;
+    words.sameM = Bits(g_sameM.load(std::memory_order_relaxed));
+    words.sameDeg = Bits(g_sameDeg.load(std::memory_order_relaxed));
+    g_oursThen = c.ours;
+    if (g_seen.word.Note(c, now, words)) {
+        g_seen.tick = now;
+        g_seen.pos = g_seen.word.drawn.pos;
+        g_seen.fovY = fovY;
+        g_seen.mode = mode;
+    }
+    g_cam.Write(g_seen);
+}
+
+void NoteOurs(bool ours) {
+    if (ours == g_oursThen) return;
+    g_oursThen = ours;
+    Cameras c;
+    c.ours = ours;
+    g_seen.word.Note(c, GetTickCount64(), Config{});  // nothing seen: only since when it is ours
+    g_cam.Write(g_seen);
 }
 
 }  // namespace rv::director

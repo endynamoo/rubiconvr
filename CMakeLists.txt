@@ -561,6 +561,7 @@ rv_selftest(carry_flow_selftest)
 # Pure: director/Director.h (the states and the table) and DirectorConfig.h.
 target_sources(rubiconvr PRIVATE src/director/Director.cpp)
 rv_selftest(director_selftest)
+rv_selftest(director_replay_selftest)
 # --- end The director -------------------------------------------------------------------------
 # --- Holster and blade sound --------------------------------------------------------------------
 # docs/HOLSTERS.md, docs/BLADE.md "Sound and feel": two more sources of the player, behind rubiconvr_holsters.txt and
