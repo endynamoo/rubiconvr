@@ -231,26 +231,50 @@ What the log of the first live run shows **[live]**, and what is done about it.
    its links always move as one in the game, and the VRIK body moves only one of them. What was written were 7 entries:
    the gun in the right hand. *Now: the bind or the bone line decides, and nothing waits.*
 
-**The state of the mend (2026-12-22, 14:50, commit b19aaba).** Offline only; nothing here says how it looks in the headset. Six
-copies of `palette_sortie_selftest` at once, 0 failures: no frame with a bone in the wrong place and none with some of the player's
-and some of the game's, in any part of it: 0 to 229 m/s, drawn between two poses, poses never seen whole, locked on, a sword
-attack, drawn a frame behind the camera on and off, the chest turned 180 degrees from the legs and back, our threads 5 to 40 ms
-late. The legs and another mech with the same arms were never touched. `palette_live_selftest`: 0 failures in 41 checks.
+**run67: the arms never came on (b19aaba), and nothing was drawn wrong.** What held them back, from its log, and what is done
+about it now. Offline only: how it looks in the headset is not known yet.
+
+- **Buffers in the GPU's own memory at the places of the player's palettes.** Two draws a frame, of any of the parts, had something
+  there that could not be written, and one refusal starts the count of whole frames again. Now it is asked whose they are first: what
+  no copy filled for this frame is no palette, and what a copy filled is held against the AC like any other. That those buffers were
+  not the player's is a reading of the log (every palette found in run62, run63 and run67 was in upload memory), not proven [open]. The
+  log counts both: `buffers in the GPU's own memory ... none of them` and `its copy already submitted`. A palette of the player's that
+  is copied is written at the copy's source, from the second time that copy is seen.
+- **The arms' palette was forgotten for one finger** that lay on none of its bones (a closed hand opens). Such a finger now goes along
+  with its hand and keeps the bend the game gives it.
+- **A part whose bones are not all known was waited for for ever.** Now it is learned again after 180 frames, and what follows
+  nothing for the third time is carried with the entry beside it.
+- **One or two matrices** (where a weapon's model stands) do not hold the body back. They are written when they are the player's.
+  Left to the game: nothing is seen where the shader reads the bones; a loose rigid piece would stay at the game's arm [open].
+- **What an older frame left in the ring** behind a shorter palette (`a run ... behind the palette its draw reads`) no longer takes the
+  body off; the third time it is wrong it is let be.
+- **A weapon's list submitted before the arms'**: the place is read ahead, from the arms' palettes as they were recorded.
+- **Another mech's gun** is told by the hand that holds ours: no further from it than it ever is.
+
+`palette_sortie_selftest` is made like run67 since (copies submitted first, constants in the GPU's memory at the same draws, a hand
+that opens, another mech with the same gun): on b19aaba's code the arms never came on in 3 copies of 3.
 
 **Drawn a frame behind the camera writes.** The place of the AC is a camera write's, and the game may draw with an older one than
 the newest. Two things made that wrong, by up to 3 m at 229 m/s in the self-test (every frame drawn behind, 4 copies of 4):
 
-- A frame in which a part stands at an older write no longer takes the newest one for the place: it stays the game's, all of it,
-  and the next frame is placed by what was seen in it. So a change from one to the other costs one frame of the game's arms.
-- How many writes behind it draws is learned from the camera writes alone, and only while no other write is as near. Of an AC that
-  stands, an old snapshot fits as well as the drawn one, and gave the hands of another frame.
+- A frame in which a part stands at an older write no longer takes the newest one for the place. The arms' palettes of the frame are
+  recorded by the time its first list is submitted: they are read ahead and say which write it is, also when it is the last frame's
+  once more. When they do not, a weapon's own bones say it.
+- How many writes behind it draws is learned from the camera writes alone, from two frames in a row, and only while no other write is
+  as near. Of an AC that stands, an old snapshot fits as well as the drawn one, and gave the hands of another frame.
 
 Whether the game ever changes between the two is not known [open]. If it does, `the AC's place in them was not certain` counts up.
 
+Where it changes while the AC stands, pose and place are the same in both frames and nothing drawn tells them apart: the hands are
+the next frame's, a hundredth of a second ahead, until the AC moves. (That was the live self-test's failure that came and went with
+the same numbers, 60 of 900 a little off: it stands 30 frames of every 110, and the change fell into them or not.)
+
+**One frame of the game's arms is a flash** (run69, with the arms written into the pose: seen by the player and in the video). So a
+frame that is not certain is no longer given back whole: at most the parts in the lists that are not certain stay the game's. The
+self-test counts it as a flash when the player's arms go to the game's, all or some, and come back within ten frames, and wants none.
+
 **Still open:**
 
-- **A late start.** The arms come on after 4 to 5 seconds of moving, but in 2 of 28 copies not within nine. The learner then waits
-  for a run of matrices that an older frame had left behind a draw's own; it was seen once and is gone.
 - **A new AC while locked on, with our threads late.** Its arms stay the game's (0 to 9 frames of about 1940 are the player's, none
   is wrong): too few looks have an exact pose. With the threads in time it is learned (200 frames in the live self-test).
 

@@ -500,8 +500,16 @@ int main(int argc, char** argv) {
     std::printf("      %s\n", LastLogged("palette: ARMS:").c_str());
     Check(right > 1000 && wrong == 0 && close * 50 < right && untouched == 0 && others == 0,
           "arms from the VRIK body: the left arm exactly where its answer for the drawn frame has it, in every pass; nothing else moves");
+    // The game begins to draw a frame behind while the AC stands (30 frames of every 110, Run). Pose and place are the same in both
+    // frames then, so nothing drawn says which it is: the hands may be the next frame's until the AC moves, a hundredth of a
+    // second ahead, but never the game's and never elsewhere. Whether this fell into a standing piece was chance before.
+    while (game.frame % 110 != 5) game.Run(1);
+    right = close = wrong = untouched = others = 0, worst = 0;
     game.late = true;
-    game.Run(10);
+    game.Run(60);
+    std::printf("      the draws a frame behind from a moment when the AC stands: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n",
+                right, close, wrong, worst, untouched, others);
+    Check(right > 100 && wrong == 0 && untouched == 0 && others == 0 && close <= 26 * 6, "... and it moves off: at most the next frame's hands till then, never the game's");
     right = close = wrong = untouched = others = 0, worst = 0;
     game.Run(150);
     std::printf("      ... the draws a frame behind: %d draws right, %d a little off, %d wrong (the worst %.3f), %d left alone; %d others changed\n", right, close,
