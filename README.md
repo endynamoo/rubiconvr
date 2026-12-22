@@ -50,12 +50,24 @@ itself happened behind the system menu, so this is a cut from just before to jus
 wide headset field of view, in AC test. Both eyes are now drawn from the same game frame; the right eye's
 view is still being fixed, so only the left is shown. The flat game window, recorded on the PC.*
 
+<p align="center">
+  <img src="assets/ns-right-eye-before-after.jpg" width="800" alt="The right eye's image sent to the headset: before, with dark walls and vertical streaks; after, clean and lit like the left eye">
+</p>
+
+*Native stereo, the right eye as the headset gets it (captured from the mod's eye images, not the flat
+window): before (left), its lighting was broken, with dark walls and vertical streaks; after (right), clean
+and lit like the left eye. A live bisect found the one camera patch that broke the lighting passes. Next:
+apply that patch only to the passes that draw geometry, so both eyes get full depth with correct lighting.*
+
 ## Changelog
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **Native stereo: the right eye's lighting fixed (in a test mode).** The right eye had unlit walls and
+  streaks; a live bisect traced it to one camera patch, and with that held back both eyes' lighting matches
+  in the headset. Next: full depth with correct lighting, the head camera merged in (#34).
 - 🧪 **Native stereo, first light:** the game's whole frame is now drawn a second time for the right eye in
   the same game frame (stable through loads, the garage and missions); the left eye is right and follows
   your head, the right eye's view is being fixed. GIF of the left eye added (#33).
