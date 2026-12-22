@@ -393,6 +393,20 @@ void TestPartsFeel() {
         Flow other = after;
         other.eventWeapon = Other(other.hand);
         Check(HeardAs(other) == Event::PartShut, "... the other gun's part, shut by itself meanwhile, is heard");
+        // Let go before it was home, or lost: felt in that hand, and what ran there before it is over.
+        std::string silent;
+        for (const Event e : {Event::MagnetOff, Event::Dropped}) {
+            Flow gone = own;
+            gone.event = e;
+            gone.partsLeft = 0;
+            PatternPlayer q[kArms];
+            StartFeel(SensedOf(Said(Event::MagnetOn), Ammo{}), Said(Event::MagnetOn), 1, 10.0, q);
+            StartFeel(SensedOf(gone, Ammo{}), gone, 1, 10.01, q);
+            Pulse first;
+            const bool felt = q[0].Next(10.01, &first) && first.strength == FeelOf(e).magazine.pulses[0].strength;
+            if (HeardAs(gone) != e || SideOf(gone) != Arm::Left || !felt) silent += std::string(synth::Name(e)) + "; ";
+        }
+        CheckAll(silent, "the quick reload let go or lost: heard and felt in its one hand");
         Flow alone = Said(Event::PartShut);
         alone.byHand = false;
         const Sensed s = SensedOf(alone, Ammo{});
