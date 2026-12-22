@@ -40,13 +40,13 @@ struct GpuContext {
 
 struct EyeImage {
     uint64_t frameId = 0;
+    uint64_t gameFrame = 0;           // the game's frame it is (its tag's; 0: not known)
     EyeView view;                     // the view it was rendered with (submitted with it)
     ID3D12Resource* texture = nullptr;  // in D3D12_RESOURCE_STATE_COMMON, finished before the XR queue reads it
     uint32_t width = 0, height = 0;
     int64_t format = 0;
     int slot = -1;                    // the source's own index
     uint64_t headFrame = 0;           // the headset frame whose pose it was drawn with (0: not known)
-    uint64_t gameFrame = 0;           // the game's frame it is (its tag's; 0: not known)
 };
 
 class EyeSource {

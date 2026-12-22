@@ -208,6 +208,7 @@ public:
             const SlotGpu& g = s.gpu[e][pick[e]];
             slot.reading = true;
             out[e].frameId = p.id;
+            out[e].gameFrame = g.tag.frame;
             out[e].view = g.tag.view;
             out[e].texture = g.texture.Get();
             out[e].width = g.width;
@@ -215,7 +216,6 @@ public:
             out[e].format = g.format;
             out[e].slot = pick[e];
             out[e].headFrame = g.tag.headFrame;
-            out[e].gameFrame = g.tag.frame;
             if (slot.written > lastShown_[e]) {  // this image's first time in the headset
                 lastShown_[e] = slot.written;
                 if (g_qpcPerMs > 0) pace_.AddAge(static_cast<double>(now - g.captureQpc) / g_qpcPerMs);
