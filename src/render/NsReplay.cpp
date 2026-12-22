@@ -273,6 +273,7 @@ struct Stats {
         double totalMs = 0, totalMsMax = 0;  // from the Present that made the job to the constants being back
         uint64_t overwritten = 0;  // patched places the game wrote while the right eye's lists ran
         uint64_t fellBack = 0;     // frames with no camera in what their lists bind: patched the wider, old way
+        uint64_t scanLast = 0;     // frames whose left eye was done before the scan was: the GPU stood waiting for it
         // Every kLookEvery-th frame: the places with a camera's value that no list of the right eye binds (never
         // written), by whose camera; and how many of them the game had written by the frame's end, and with whose.
         struct Unbound {
@@ -863,6 +864,7 @@ void RunJob(const Job& job, HANDLE event) {
         }
     }
     bool patchRan = false;
+    const bool scanLast = wanted && g_fence->GetCompletedValue() >= job.waitA;
     if (WaitFence(job.waitA, event, &waited) && wanted) {
         patchRan = true;
         const int64_t t0 = Qpc();
@@ -1017,6 +1019,7 @@ void RunJob(const Job& job, HANDLE event) {
     g_stats.cost.stale += stale;
     g_stats.cost.overwritten += overwritten;
     if (patchRan && scratch.fellBack) ++g_stats.cost.fellBack;
+    if (scanLast) ++g_stats.cost.scanLast;
     if (look.ran) {
         Stats::Cost::Unbound& u = g_stats.cost.unbound;
         u.frames += unbound.frames;
@@ -1525,7 +1528,8 @@ void LogSecond() {
             "%.3f, replay submit %.2f (prepare %.2f, the two eye copies %.2f, the lists %.2f), wait %.2f (the left "
             "eye's GPU %.2f, the right eye's %.2f); total %.2f ms/frame (max %.1f); recording the mirrors %.2f ms/frame "
             "(%llu calls); %llu writes skipped (the game had changed the place), %llu overwritten by the game while the "
-            "right eye was drawn; %llu frames patched the old, wider way",
+            "right eye was drawn; %llu frames patched the old, wider way; the GPU waited for the scan in %llu of %llu "
+            "frames",
             (c.readMs + c.matchMs) / jobs, static_cast<unsigned long long>(c.bytes / c.jobs),
             static_cast<unsigned long long>(c.candidates / c.jobs), c.readMs / jobs, c.matchMs / jobs,
             g_slowScan.load() ? "WITHOUT the prefilter (slowscan)" : "with the prefilter", c.applyMs / jobs,
@@ -1534,7 +1538,8 @@ void LogSecond() {
             c.totalMs / jobs, c.totalMsMax, frames > 0 ? mirrorMs / frames : 0.0,
             static_cast<unsigned long long>(frames > 0 ? mirrorCalls / s.frames : 0),
             static_cast<unsigned long long>(c.stale), static_cast<unsigned long long>(c.overwritten),
-            static_cast<unsigned long long>(c.fellBack));
+            static_cast<unsigned long long>(c.fellBack), static_cast<unsigned long long>(c.scanLast),
+            static_cast<unsigned long long>(c.jobs));
         // Which places were skipped (docs/NATIVE-STEREO-RESEARCH.md 8u): none should be.
         const std::string skippedText = g_skipBook.Take();
         if (!skippedText.empty()) Log("native: skipped: %s", skippedText.c_str());

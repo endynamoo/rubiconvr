@@ -276,6 +276,8 @@ rv_selftest(cam_trace_selftest)
 # src/pace/PaceMath.h the rule, src/render/FramePace.cpp the hold in our Present hook) ---
 target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
+# The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
+rv_selftest(pace_replay_selftest)
 # --- end Frame pacing -------------------------------------------------------------------------
 
 # --- Eye render -------------------------------------------------------------------------------

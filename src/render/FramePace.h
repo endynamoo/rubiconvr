@@ -45,6 +45,10 @@ void HeadsetFrame(const HeadsetFrameInfo& frame);
 void HeadsetStopped();
 // Headset frames ahead of the current one the game's camera pose is predicted for (0: the current frame's).
 int PoseAheadFrames();
+// `buffer` (pace/PaceMath.h, the one-pair buffer) is in force: any thread. What a pick of a pair left waiting and
+// passed over: the XR thread, for the line.
+bool Buffering();
+void NotePairs(int waiting, int passed);
 
 // ---- The game's presenting thread (one frame = one outermost, non-TEST Present) ----
 void FrameQueued(ID3D12CommandQueue* queue);
