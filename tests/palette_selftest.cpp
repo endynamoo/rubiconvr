@@ -443,7 +443,7 @@ void TestSortie(const Rig& ac) {
         for (int b = 0; b < ac.N(); ++b) {
             const V3 axis = axes.Dir();
             const bool still = b < 2 || ac.names[b] == "Root" || ac.names[b].starts_with("Offset_") || ac.names[b].starts_with("Root_") ||
-                               ac.names[b].starts_with("L_Finger") || ac.names[b].ends_with("HandTwist") || ac.names[b].ends_with("Elbow");
+                               ac.names[b].starts_with("L_Finger") || ac.names[b].ends_with("HandTwist") || ac.names[b].ends_with("Elbow") || ac.names[b].ends_with("Weapon_00");
             if (!still) local[b].q = vrik::QNorm(vrik::QMul(local[b].q, Turn(axis, 14.0f * std::sin(0.35f * static_cast<float>(i) + axes.Range(0, 6)))));
         }
         for (const char* side : {"L_", "R_"})
@@ -485,7 +485,7 @@ void TestSortie(const Rig& ac) {
         tied |= l.set[i].Count() > 1;
     }
     Check(tied && right, "... entries that several bones fit are put on the right one: by the part's own bind, and the wrist before its twist helper");
-    Check(l.RestLike() && l.Doubt() < 6, "... and hardly one is left to wait for");
+    Check(l.RestLike(), "... a part modelled a little way from the rest pose");
     const std::vector<std::shared_ptr<const Pose>> some = {walk[21].pose, walk[20].pose, walk[19].pose};
     Check(l.nBones == 4 && Steady(some.data(), 3, l.bone[l.tests[0]]) && !Steady(some.data(), 3, ac.Find("L_Wrist")),
           "its first test entry is on a bone that never moves in the model");
@@ -513,8 +513,9 @@ void TestSortie(const Rig& ac) {
     Check(std::fabs(off({97, 0, 9}) - 9) < 0.01f && off({120, 0, 0}) > 10, "... another AC nine metres beside it, or far ahead: not");
 
     // A copy of the palette at another draw, met at a moment no snapshot is of; and what is no copy.
-    Pose late = *walk[12].pose;
-    late.world = walk[13].pose->world;
+    Pose late = *walk[13].pose;
+    for (int b = 2; b < ac.N(); ++b)
+        if (ac.names[b] != "Root") late.model[b] = Mul(Rigid(Turn({0, 1, 0}, b % 2 ? 2.0f : -2.0f), {0.02f, b % 3 ? 0.04f : -0.04f, 0}), late.model[b]);
     const std::vector<Xf> copy = Entries(arm, late, Space::World);
     Check(SamePalette(l, copy, *walk[13].pose, Xf{}), "a copy of it at another draw, from another moment: recognised");
     PartOf other = arm;

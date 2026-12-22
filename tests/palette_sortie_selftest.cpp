@@ -96,7 +96,8 @@ struct Sortie {
     int lastKind = 0;            // 1 all ours, 2 all the game's
     int enemyTouched = 0, othersTouched = 0;
     double firstOurs = -1;
-    std::string firstWrong;
+    std::string firstWrong, firstTouched;
+    std::unordered_map<std::string, int> left, leftNow;  // in frames with some of both: the meshes the game's bones were left in, by draws
 
     PartOf Mix(const std::vector<std::pair<const char*, int>>& list, V3 off, uint64_t own) const {
         // `own` 0: the rest pose's bind (the arms' moved by `off`); else a bind about the part's own origin.
@@ -379,14 +380,25 @@ struct Sortie {
                         }
                     }
                 }
+                if (m.enemy && !same && firstTouched.empty()) {
+                    char s[160];
+                    std::snprintf(s, sizeof(s), "frame %d, %.1f s, the player at %.0f m/s, %.0f deg/s, the other mech %.0f m away", frame, clock, speed, turn, enemyAway);
+                    firstTouched = s;
+                }
+                if (!m.enemy && moved && same) ++leftNow[m.name];
                 if (m.enemy) enemyTouched += same ? 0 : 1;
                 else if (!moved) othersTouched += same ? 0 : 1;
                 else ++(same ? game : right ? ours : wrong);
             }
         ++tally.frames;
+        if (ours && game)
+            for (const auto& [name, n] : leftNow) left[name] += n;
+        leftNow.clear();
         const int kind = wrong ? 0 : ours && !game ? 1 : game && !ours ? 2 : 0;
         tally.ours += kind == 1;
         tally.game += kind == 2;
+        if ((kind == 2 && lastKind == 1) || (!wrong && kind == 0 && ours && ++mixedSaid <= 3))
+            std::printf("      frame %d, %.2f s: %s\n", frame, clock, kind == 2 ? "all the game's again" : "the player's and the game's");
         tally.mixed += !wrong && kind == 0;
         tally.wrong += wrong > 0;
         if (kind && kind != lastKind) tally.changes += lastKind != 0;
@@ -394,7 +406,7 @@ struct Sortie {
         if (kind == 1 && firstOurs < 0) firstOurs = clock;
         secondOurs += ours, secondGame += game, secondWrong += wrong, ++secondFrames;
     }
-    int secondOurs = 0, secondGame = 0, secondWrong = 0, secondFrames = 0;
+    int mixedSaid = 0, secondOurs = 0, secondGame = 0, secondWrong = 0, secondFrames = 0;
 
     void Run(double seconds, float metres, float degrees) {
         speed = metres;
@@ -497,6 +509,10 @@ int main(int argc, char** argv) {
     SayTally("three poses in eight never seen whole", unseen);
     Check(unseen.ours == unseen.frames, "poses never seen whole, at 120 m/s: the player's in every frame");
 
+    std::string leftIn;
+    for (const auto& [name, n] : s.left) leftIn += name + " " + std::to_string(n) + ", ";
+    if (!leftIn.empty()) std::printf("      left to the game beside the player's: %sdraws\n", leftIn.c_str());
+    if (!s.firstTouched.empty()) std::printf("      the other mech's arms were written %d times, first in %s\n", s.enemyTouched, s.firstTouched.c_str());
     Check(s.enemyTouched == 0, "another mech with the same arms, down to 9 m away: untouched");
     Check(s.othersTouched == 0, "the legs: untouched");
     Check(Logged("a draw of 3 vertices") == 0, "no full-screen triangle is said to use the AC's bones");

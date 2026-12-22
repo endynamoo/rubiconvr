@@ -634,12 +634,14 @@ public:
     int Watched() const { return static_cast<int>(pick_.size()); }
     int EntryAt(int i) const { return pick_[i]; }
 
-    // How many of the watched entries follow a bone in a space.
-    int Followers(Space space) const {
+    // How many of the watched entries follow a bone in a space. `idle`: and how many stayed where they were, as bones did.
+    int Followers(Space space, int* idle = nullptr) const {
         int k = 0;
         for (int i = 0; i < Watched(); ++i) {
             const EntryBone r = Follows(space, i);
-            if (r.bone >= 0 && !r.loose && !r.idle) ++k;
+            if (r.bone < 0 || r.loose) continue;
+            if (!r.idle) ++k;
+            else if (idle) ++*idle;
         }
         return k;
     }
@@ -651,10 +653,12 @@ public:
         if (fixed_ != Space::Count) {
             *space = fixed_;
             if (obs_ < need) return Verdict::Watching;
-            const int k = Followers(fixed_);
-            const int n = Watched();
-            if (n >= 3 ? (k >= 3 && k * 10 >= n * 4) : k == n) return Verdict::Ac;
-            return obs_ >= 12 ? Verdict::No : Verdict::Watching;
+            int idle = 0;
+            const int k = Followers(fixed_, &idle), n = Watched();
+            auto enough = [n](int k) { return n >= 3 ? (k >= 3 && k * 10 >= n * 4) : k == n; };
+            if (enough(k)) return Verdict::Ac;
+            // Bones that have not moved yet (the head of an AC that stands) say neither yes nor no.
+            return obs_ >= (enough(k + idle) ? kIdleLooks : 12) ? Verdict::No : Verdict::Watching;
         }
         if (obs_ < need) return Verdict::Watching;
         int best = -1, second = 0, bestK = 0;
@@ -695,6 +699,7 @@ public:
 
 private:
     static constexpr int kNeedMoved = 4;
+    static constexpr int kIdleLooks = 2000;
     std::vector<Xf> e0_;
     std::shared_ptr<const Pose> pose0_, last_;
     Space fixed_ = Space::Count;
