@@ -37,6 +37,7 @@
 #include "xr/ScreenMath.h"
 #include "xr/XrStereo.h"
 #include "xr/XrInput.h"
+#include "xr/XrUi.h"
 
 namespace rv::xrscreen {
 namespace {
@@ -365,6 +366,18 @@ bool TryCreateSession() {
     stereoInfo.fence = g_xrFence.Get();
     stereoInfo.fenceValue = &g_xrValue;
     xrstereo::Begin(stereoInfo);
+    // The VR UI (xr/XrUi.h, docs/VR-UI.md): the game's HUD on its own flat quad, with `on` in rubiconvr_vr_ui.txt.
+    xrui::SessionInfo uiInfo;
+    uiInfo.session = g_session;
+    uiInfo.local = g_space;
+    uiInfo.view = g_viewSpace;
+    uiInfo.formats = &g_formats;
+    uiInfo.device = g_device;
+    uiInfo.queue = g_xrQueue.Get();
+    uiInfo.fence = g_xrFence.Get();
+    uiInfo.fenceValue = &g_xrValue;
+    uiInfo.pinned = g_screenFixed;
+    xrui::Begin(uiInfo);
     return true;
 }
 
@@ -384,6 +397,7 @@ void DestroySwapchain() {
 // headset is away).
 void DestroySession() {
     framecopy::SetWanted(false);
+    xrui::End();
     xrstereo::End();
     DestroySwapchain();
     WaitXr(g_xrValue, 1000);
@@ -687,6 +701,7 @@ bool PumpEvents(bool& running) {
             Log("xr: the headset was recentred: the screen will be placed in front of the head again");
             g_screenPanel.follow.Recentre();
             xrstereo::Recentred();
+            xrui::Recentred();
         } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             Log("xr: the runtime is going away (instance loss pending)");
             running = false;
@@ -797,9 +812,15 @@ void RunSession() {
         // With the stereo path on (rubiconvr_stereo_test.txt), its projection layer replaces the quad.
         const XrCompositionLayerBaseHeader* stereoLayer = xrstereo::Frame(frameState, g_swapGameFormat);
 
-        // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame).
+        // The game's UI on its own quad (xr/XrUi.h; nullptr unless rubiconvr_vr_ui.txt says `on`). M1: always split
+        // (the test). Native stereo's merge: split only while the eyes show the game, not the theater screen.
+        const XrCompositionLayerBaseHeader* uiLayer =
+            xrui::Frame(frameState, g_view, g_eyeWidth, g_eyeTanL, g_eyeTanR, /*split=*/true);
+
+        // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame); with the VR
+        // UI, its quad above it.
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        const XrCompositionLayerBaseHeader* layers[1] = {};
+        const XrCompositionLayerBaseHeader* layers[2] = {};
         uint32_t layerCount = 0;
         if (g_haveImage) UpdateScreenPanel(frameState.predictedDisplayTime);
         if (frameState.shouldRender && stereoLayer) {
@@ -822,6 +843,8 @@ void RunSession() {
             layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
             layerCount = 1;
         }
+        const uint32_t baseLayers = layerCount;
+        if (frameState.shouldRender && uiLayer) layers[layerCount++] = uiLayer;
         SetStage(ring::Stage::EndFrame);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
@@ -837,8 +860,8 @@ void RunSession() {
             if (logged++ < 5) Check(end, "xrEndFrame");
         }
         ++frames;
-        layersShown += layerCount;
-        if (layerCount && !firstShown) {
+        layersShown += baseLayers;
+        if (baseLayers && !firstShown) {
             firstShown = true;
             Log("xr: the game's first image is on the screen in the headset");
             startupwatch::MarkShown();

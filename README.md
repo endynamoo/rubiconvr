@@ -56,6 +56,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 🧪 **The VR UI, first build:** the game's HUD comes off the picture and onto one flat quad of its own, 60
+  degrees wide at 1.4 m, sized from your headset's resolution and following lazily like the screen. The game
+  draws its HUD into a layer of its own; the mod sends that layer to the headset instead, so the eyes get the
+  scene alone. Off by default (`rubiconvr_vr_ui.txt`: `watch`, then `on`); untested in the headset (#?).
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
   frame's drawing again for your right eye, with the camera moved by the distance between your eyes. Both
   eyes come from the same moment, and shadows, culling and animation are shared. Behind a test file, with
