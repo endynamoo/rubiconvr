@@ -62,6 +62,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   The turn is a right-stick value handed to the game through the mod's input layer, so the game turns the AC
   itself and nothing is written into it; every number is tuned live in the file. With no
   `rubiconvr_facing.txt`, the facing verified in the headset is now the default (#?).
+- 🧪 **Native stereo's dark, streaked right eye, the cause found and fixed (untested in the headset):** the
+  right eye's patch mistook a row of other data followed by the three-row view for a view-projection and wrote
+  into that row (a texel size: the streaks; the inverse projection: the dark lighting). The match now checks the
+  matrix really is a projection times the view; `snap` writes a note with what made each picture and compares
+  the two eyes in numbers, and `zeroshift`, `nopause`, `lists` and `skiplists` join the live bisect words (#?).
 - 🧪 **Which way the AC faces, three ways at once:** the two read-only probes of the AC's place (the chase
   camera's own chain and the physics world) and the head hide are now in the stereo build, each switched on
   and off live by its file next to the game, without a restart; once a second the log lines up the AC's

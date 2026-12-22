@@ -21,6 +21,7 @@
 //                    (backed up first); the mod ignores it. Any element of that file, one per line.
 
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 #include <string_view>
@@ -34,6 +35,8 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 //   replay           step 2: every frame's command lists run a second time at Present, unchanged
 //   eyes             step 3: the game draws the left eye, the replay the right (implies replay)
 //   patchpos off     do not move bare camera positions in the constants (only the matrices)
+// and the live bisect kit (docs/NATIVE-STEREO-RESEARCH.md 8p, 8q, 8s): nopatch, noprevvp, vpfrom, vp,
+// noskipshadow, snap, zeroshift, nopause, lists, skiplists.
 inline constexpr const wchar_t* kNativeFile = L"rubiconvr_native.txt";
 
 struct StereoConfig {
@@ -60,6 +63,15 @@ struct StereoConfig {
     // and view-projections patched only in ranges of these origins (bits as nstereo::RangeKind; 0: all).
     bool noPrevVp = false;
     uint32_t vpFrom = 0;
+    // Run41's kit. `zeroshift`: the right eye is patched with an eye distance of 0, so its picture must equal the
+    // left's pixel for pixel (if not: state or feedback, not matrices). `nopause`: the slow-frame back-off never
+    // pauses the patching (a paused patch made run41's comparisons unpatched pictures). `skiplists A B`: the
+    // frame's lists A..B (as `lists` numbers them) are left out of the right eye's replay. `lists`: the frame's
+    // lists logged once, each with its passes and bindings.
+    bool zeroShift = false;
+    bool noPause = false;
+    int skipFirst = -1, skipLast = -1;
+    bool listTable = false;
     // Which view-projections the right eye patches: 0 all, 1 only those bound by lists that draw the scene
     // (a pass with the screen-sized depth target), 2 none.
     int vpMode = 0;
@@ -229,6 +241,25 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "noskipshadow") {
                 c.noSkipShadow = true;
                 r.notes.push_back("noskipshadow");
+            } else if (key == "zeroshift") {
+                c.zeroShift = true;
+                r.notes.push_back("zeroshift");
+            } else if (key == "nopause") {
+                c.noPause = true;
+                r.notes.push_back("nopause");
+            } else if (key == "lists") {
+                c.listTable = true;
+                r.notes.push_back("lists");
+            } else if (key == "skiplists") {
+                float a = 0, b = 0;
+                if ((w.size() == 2 || w.size() == 3) && Number(w[1], 0, 4095, &a) && a == std::floor(a) &&
+                    (w.size() == 2 || (Number(w[2], 0, 4095, &b) && b == std::floor(b) && b >= a))) {
+                    c.skipFirst = static_cast<int>(a);
+                    c.skipLast = w.size() == 3 ? static_cast<int>(b) : c.skipFirst;
+                    r.notes.push_back("skiplists " + std::to_string(c.skipFirst) + ".." + std::to_string(c.skipLast));
+                } else {
+                    error("skiplists takes one list number or a first and a last, 0..4095");
+                }
             } else if (key == "snap") {
                 c.snap = true;
                 r.notes.push_back("snap");

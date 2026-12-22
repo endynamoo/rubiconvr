@@ -67,6 +67,17 @@ int main() {
         const StereoParse f = ParseStereoConfig("noprevvp\nvpfrom table cbv\n");
         Check(f.errors.empty() && f.config.noPrevVp && f.config.vpFrom == ((1u << 6) | 1u), "noprevvp, vpfrom origins");
         Check(!ParseStereoConfig("nopatch lights\n").errors.empty(), "an unknown kind is an error");
+        const StereoParse k = ParseStereoConfig("eyes\nzeroshift\nnopause\nlists\nskiplists 12 20\n");
+        Check(k.errors.empty() && k.config.zeroShift && k.config.noPause && k.config.listTable && k.config.skipFirst == 12 &&
+                  k.config.skipLast == 20,
+              "run41's kit: zeroshift, nopause, lists, skiplists A B");
+        const StereoParse one = ParseStereoConfig("skiplists 7\n");
+        Check(one.errors.empty() && one.config.skipFirst == 7 && one.config.skipLast == 7, "skiplists N: that one list");
+        const StereoConfig none = ParseStereoConfig("eyes\n").config;
+        Check(!none.zeroShift && !none.noPause && !none.listTable && none.skipFirst == -1, "the kit is off by default");
+        Check(!ParseStereoConfig("skiplists 20 12\n").errors.empty() && !ParseStereoConfig("skiplists 1.5\n").errors.empty() &&
+                  !ParseStereoConfig("skiplists\n").errors.empty(),
+              "skiplists: a backwards range, a fraction or nothing is an error");
     }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

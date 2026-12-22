@@ -6,6 +6,9 @@
 #include <cstring>
 #include <string>
 
+#include <vector>
+
+#include "nstereo/EyeDiff.h"
 #include "nstereo/EyePatch.h"
 #include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
@@ -193,6 +196,100 @@ int main() {
         Check(Classify(zero, left, &tr) == kNone, "zeros: none");
     }
 
+    // Run41 (2026-12-22, the AC test): the main view block holds the view as THREE rows (a float3x4) with other
+    // data in the row before it. A 4x4 window one row early is [that row; R|tx; U|ty; F|tz]: its last row is
+    // (F, tz) like a view-projection's, and the old test took it for one. The patch then wrote into the row
+    // before the view: a texel-size vector (the streaks) or the inverse projection's last row (dark lighting
+    // beyond a few metres). The numbers are run41's dumps (09:03:14 and 09:01:53).
+    {
+        // The camera of the 09:03:14 dump, re-orthonormalised.
+        float R[3] = {-0.91768f, -0.00039f, -0.39732f}, F[3] = {0.39301f, 0.14590f, -0.90789f};
+        float l = std::sqrt(R[0] * R[0] + R[1] * R[1] + R[2] * R[2]);
+        for (float& x : R) x /= l;
+        const float d = F[0] * R[0] + F[1] * R[1] + F[2] * R[2];
+        for (int i = 0; i < 3; ++i) F[i] -= d * R[i];
+        l = std::sqrt(F[0] * F[0] + F[1] * F[1] + F[2] * F[2]);
+        for (float& x : F) x /= l;
+        const float U[3] = {F[1] * R[2] - F[2] * R[1], F[2] * R[0] - F[0] * R[2], F[0] * R[1] - F[1] * R[0]};
+        const float w41[16] = {R[0], R[1], R[2], 0, U[0], U[1], U[2], 0, F[0], F[1], F[2], 0,
+                               59.20828f, 16.04414f, -214.28137f, 1};
+        const EyeCamera cam = MakeEyeCamera(w41);
+        float v[16];
+        ViewOf(cam, v);
+        // The block: [1 1 1/960 1/540] (a quarter-size target's texel), the view's three rows, [3840 2160 1/w 1/h].
+        float block[20] = {1.0f, 1.0f, 0.00104f, 0.00185f};
+        std::memcpy(block + 4, v, 12 * sizeof(float));
+        const float screen[4] = {3840.0f, 2160.0f, 0.00026f, 0.00046f};
+        std::memcpy(block + 16, screen, sizeof(screen));
+        bool t = false;
+        Check(Classify(block, cam, &t) != kViewProj,
+              "run41: a row of other data and a three-row view are NOT a view-projection (texel size before the view)");
+        Check(Classify(block, cam, &t) == kNone, "that window is nothing: the scan moves on one row");
+        Check(Classify(block + 4, cam, &t) == kView3, "the next window is the three-row view");
+        float patched[20];
+        std::memcpy(patched, block, sizeof(patched));
+        Patch(patched + 4, kView3, t, cam, s);
+        Check(std::memcmp(patched, block, 4 * sizeof(float)) == 0 && std::memcmp(patched + 16, block + 16, 16) == 0,
+              "patched: the rows around the view are untouched (the texel size stays 1/540)");
+        Check(Near(patched[7], block[7] - s, 1e-5f) && patched[11] == block[11] && patched[15] == block[15],
+              "and the view's x-translation moved by the eye distance only");
+        // The other layout (09:01:53): the inverse projection ends in (0, 0, 1/B, -A/B) right before the view.
+        float block2[16] = {-0.0f, -0.0f, 1.0f, 0.0001f};
+        std::memcpy(block2 + 4, v, 12 * sizeof(float));
+        Check(Classify(block2, cam, &t) == kNone,
+              "run41: the inverse projection's last row and a three-row view are NOT a view-projection");
+        // Transposed the same: a column of other data, then the view's three rows as columns.
+        float tb[16];
+        std::memcpy(tb, block, sizeof(tb));
+        Transpose(tb);
+        Check(Classify(tb, cam, &t) != kViewProj, "nor stored the other way round");
+        // The real ones still match: run41's lens (near 1, far 10000: a FINITE far plane).
+        const float p41[16] = {0.62633f, 0, 0, 0, 0, 1.11348f, 0.00015f, 0, 0, 0, -0.00010001f, 1.00010001f, 0, 0, 1, 0};
+        float wr[16], vr[16], vp[16], vpr[16], inv[16], invr[16];
+        std::memcpy(wr, w41, sizeof(wr));
+        for (int i = 0; i < 3; ++i) wr[12 + i] += s * w41[i];
+        ViewOf(MakeEyeCamera(wr), vr);
+        Mul(p41, v, vp);
+        Mul(p41, vr, vpr);
+        Check(Classify(vp, cam, &t) == kViewProj && !t, "run41's real view-projection is still one");
+        // The inverse with a finite far plane: row 3 = (0, 0, 1/B, -A/B), column 3 = F + P * (-A/B). Built in
+        // doubles (V^-1 P^-1) as the game's own would be exact to a float.
+        auto invOf = [&](const float world[16], float out[16]) {
+            const double p00 = p41[0], p11 = p41[5], jy = p41[6], A = p41[10], B = p41[11];
+            const double pi[16] = {1 / p00, 0, 0, 0, 0, 1 / p11, 0, -jy / p11, 0, 0, 0, 1, 0, 0, 1 / B, -A / B};
+            double vi[16];  // column-vector camera world: columns R, U, F, P
+            for (int i = 0; i < 3; ++i) {
+                vi[i * 4 + 0] = world[i];
+                vi[i * 4 + 1] = world[4 + i];
+                vi[i * 4 + 2] = world[8 + i];
+                vi[i * 4 + 3] = world[12 + i];
+            }
+            vi[12] = vi[13] = vi[14] = 0;
+            vi[15] = 1;
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 4; ++j) {
+                    double a = 0;
+                    for (int k = 0; k < 4; ++k) a += vi[i * 4 + k] * pi[k * 4 + j];
+                    out[i * 4 + j] = static_cast<float>(a);
+                }
+        };
+        invOf(w41, inv);
+        invOf(wr, invr);
+        float one[16];
+        Mul(vp, inv, one);
+        const float eye[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        Check(Same(one, eye, 2e-3f), "the finite-far inverse made here is the view-projection's inverse");
+        Check(Classify(inv, cam, &t) == kInvViewProj && !t, "run41: the inverse view-projection with a FINITE far plane");
+        Patch(inv, kInvViewProj, t, cam, s);
+        Check(SameMatrix(inv, invr, 1e-5f), "patched = the right eye's inverse");
+        invOf(w41, inv);
+        Transpose(inv);
+        Check(Classify(inv, cam, &t) == kInvViewProj && t, "and transposed");
+        invOf(w41, inv);
+        inv[15] = 0.9f;  // a w far from -A/B's range: not a projection's inverse
+        Check(Classify(inv, cam, &t) != kInvViewProj, "a last row that no depth range gives: not ours");
+    }
+
     {
         float p00 = 0, p11 = 0, pos[3], fwd[3];
         Check(MainProjection(p, &p00, &p11) && Near(p00, 2.25606f, 1e-6f) && Near(p11, 4.01078f, 1e-6f),
@@ -276,6 +373,55 @@ int main() {
         Check(png.compare(0, 8, "\x89PNG\r\n\x1a\n") == 0 && png.size() == 8 + 25 + (12 + 2 + 5 + 18 + 4) + 12,
               "a 2x2 PNG: signature, IHDR, one stored IDAT block, IEND");
         Check(Crc32(crcCheck, 4) == 0xAE426082u, "the IEND chunk's CRC is PNG's known value");
+    }
+    {
+        // The snap's numbers: identical, darker, streaked (run41's right eye: columns 4.1x rougher, rows 0.98x).
+        constexpr uint32_t W = 64, H = 48;
+        std::vector<uint8_t> a(W * H * 4), b, c, d;
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                const uint8_t v = static_cast<uint8_t>(40 + 2 * x + y);  // a smooth picture
+                uint8_t* px = &a[(y * W + x) * 4];
+                px[0] = px[1] = px[2] = v;
+                px[3] = 255;
+            }
+        b = a;
+        auto rows = [](const std::vector<uint8_t>& v) { return [&v](uint32_t y) { return v.data() + y * W * 4; }; };
+        const EyeDiff same = CompareEyes(W, H, rows(a), rows(b));
+        Check(same.Identical() && same.pixels == W * H && !same.Streaked() && Near(static_cast<float>(same.Brightness()), 1, 1e-6f),
+              "two equal images: identical, as bright, no streaks");
+        b[7 * 4 + 3] = 0;  // alpha is not looked at
+        Check(CompareEyes(W, H, rows(a), rows(b)).Identical(), "alpha does not count");
+        b[(5 * W + 9) * 4 + 1] = static_cast<uint8_t>(b[(5 * W + 9) * 4 + 1] + 40);
+        const EyeDiff one = CompareEyes(W, H, rows(a), rows(b));
+        Check(!one.Identical() && one.different == 1 && one.wayOff == 1, "one pixel off: not identical, counted");
+        // Parallax: the same picture 3 pixels to the side.
+        c = a;
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 3; x < W; ++x) std::memcpy(&c[(y * W + x) * 4], &a[(y * W + x - 3) * 4], 4);
+        const EyeDiff shifted = CompareEyes(W, H, rows(a), rows(c));
+        Check(!shifted.Identical() && !shifted.Streaked(), "a sideways shift (parallax) is different but not streaked");
+        // Full-height dark columns and a dimmer picture: run41's right eye.
+        d = a;
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                uint8_t* px = &d[(y * W + x) * 4];
+                const int v = (x % 7 == 3 || x % 11 == 5) ? px[0] / 4 : px[0] * 3 / 4;
+                px[0] = px[1] = px[2] = static_cast<uint8_t>(v);
+            }
+        const EyeDiff streaks = CompareEyes(W, H, rows(a), rows(d));
+        Check(streaks.Streaked() && streaks.StreakRatio() > 4.0, "full-height dark columns: streaked");
+        Check(streaks.Brightness() < 0.8 && streaks.Brightness() > 0.5, "and darker: the right eye's share of the left's");
+        // Dimmer only, or banded along the rows: not vertical streaks.
+        std::vector<uint8_t> e = a;
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                uint8_t* px = &e[(y * W + x) * 4];
+                px[0] = px[1] = px[2] = static_cast<uint8_t>(y % 5 == 2 ? px[0] / 4 : px[0] / 2);
+            }
+        Check(!CompareEyes(W, H, rows(a), rows(e)).Streaked(), "dim with horizontal bands: not vertical streaks");
+        Check(CompareEyes(0, 0, rows(a), rows(a)).pixels == 0 && !CompareEyes(0, 0, rows(a), rows(a)).Identical(),
+              "no image: nothing compared, not 'identical'");
     }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

@@ -29,6 +29,7 @@
 
 #include "camwrite/StereoConfig.h"
 #include "common/Log.h"
+#include "nstereo/EyeDiff.h"
 #include "nstereo/EyePatch.h"
 #include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
@@ -64,6 +65,14 @@ std::atomic<uint32_t> g_noPatch{0};
 std::atomic<bool> g_noSkipShadow{false}, g_snapWanted{false}, g_noPrevVp{false};
 std::atomic<int> g_vpMode{0};  // 0 all, 1 only ranges bound by scene lists, 2 none
 std::atomic<uint32_t> g_vpFrom{0};
+// Run41's kit: the right eye patched with a distance of 0 (its picture must equal the left's), no slow-frame
+// pause, lists left out of the right eye's replay (-1: none), the frame's lists logged once.
+std::atomic<bool> g_zeroShift{false}, g_noPause{false}, g_listsWanted{false};
+std::atomic<int> g_skipFirst{-1}, g_skipLast{-1};
+std::atomic<uint64_t> g_quietUntil{0};  // GetTickCount64: slow frames before this do not count (a snap, a new switch)
+std::atomic<uint32_t> g_snapSeq{0};
+std::mutex g_wordsMutex;
+std::string g_words;  // the switch file's settings as parsed (the snap's note)
 std::wstring g_dir;
 double g_qpcPerMs = 1.0;
 
@@ -293,7 +302,24 @@ struct Job {
     int current = -1;              // the index in `cams` of the camera this image was drawn with (ours)
     float shift = 0;
     bool patchPos = true;
+    bool snap = false;  // this frame's two images are written out: its patch counts go into the note
+    uint32_t snapSeq = 0;
+    size_t listsRun = 0, listsShadow = 0, listsSkipped = 0;
 };
+
+// What the snapped frame's right eye was made with (written by the worker before the frame's last signal, read
+// by the snap's thread after it).
+struct SnapInfo {
+    uint32_t seq = 0;
+    bool patchRan = false, paused = false;
+    float shift = 0, left[16] = {};
+    uint64_t counts[nstereo::kPatchKinds] = {};
+    uint64_t offByWord = 0, orphans = 0;
+    int overCap = 0;
+    size_t listsRun = 0, listsShadow = 0, listsSkipped = 0;
+};
+std::mutex g_snapInfoMutex;
+SnapInfo g_snapInfo;
 
 std::mutex g_jobMutex;
 std::condition_variable g_jobCv;
@@ -366,6 +392,13 @@ struct Diag {
         float around[12];  // the 16 bytes before the first position patched, the position's 16, the 16 after
     } posRange[8];
     int posRangeCount = 0;
+    // Rows of this frame's camera left OUTSIDE every matrix matched: a view's or view-projection's last row
+    // (F | tz) or a view's first (R | tx) in a layout the matcher does not know. Each is a copy the right eye
+    // reads with the left eye's value.
+    uint64_t orphans = 0;
+    uint64_t orphanVa = 0;
+    char orphanRow = 0;
+    float orphan[16] = {};  // the three rows before it and the row itself
     int overCap = 0;        // a kind over its per-frame cap: the frame was refused (restored before the replay)
     uint64_t insane = 0;    // patched values that were not finite or sane: not written
     bool haveDump = false;
@@ -419,6 +452,20 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
                 std::memcpy(diag->viewPos, pos, sizeof(pos));
                 std::memcpy(diag->viewFwd, fwd, sizeof(fwd));
             }
+            // A row of this frame's camera that no matched matrix holds (matched ones are stepped over whole).
+            if (job.current >= 0) {
+                const nstereo::EyeCamera& cc = job.cams[static_cast<size_t>(job.current)];
+                const bool fRow = nstereo::Close3(m, cc.f, 1e-4f) && nstereo::Close(m[3], cc.t[2], 1e-4f);
+                const bool rRow = !fRow && nstereo::Close3(m, cc.r, 1e-4f) && nstereo::Close(m[3], cc.t[0], 1e-4f);
+                if (fRow || rRow) {
+                    if (!diag->orphans++) {
+                        diag->orphanVa = regionVa + off;
+                        diag->orphanRow = fRow ? 'F' : 'R';
+                        const size_t from = off >= 48 ? off - 48 : 0;
+                        std::memcpy(diag->orphan, base + from, std::min<size_t>(64, len - from));
+                    }
+                }
+            }
         }
         if (kind != nstereo::kNone && kind == nstereo::kViewProj && !diag->haveDump && g_dumpWanted.load()) {
             const size_t from = off >= 192 ? off - 192 : 0;
@@ -457,7 +504,7 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
             ++diag->bySource[std::min<size_t>(job.sources[which], 4)];
             for (int k = 0; k < nstereo::kRangeKinds; ++k)
                 if (kinds & (1u << k)) ++diag->byKind[k];
-            if (kind == nstereo::kView && !diag->havePatch) {
+            if ((kind == nstereo::kView || kind == nstereo::kView3) && !diag->havePatch) {
                 diag->havePatch = true;
                 diag->txBefore = tr ? m[12] : m[3];
                 float pos[3], fwd[3];
@@ -472,7 +519,8 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
             s.size = 64;
             std::memcpy(s.original, m, 64);
             nstereo::Patch(m, kind, tr, *cam, job.shift);
-            if (kind == nstereo::kView && diag->havePatch && diag->txAfter == 0) diag->txAfter = tr ? m[12] : m[3];
+            if ((kind == nstereo::kView || kind == nstereo::kView3) && diag->havePatch && diag->txAfter == 0)
+                diag->txAfter = tr ? m[12] : m[3];
             std::memcpy(s.patched, m, 64);
             if (counts[kind] >= nstereo::kMostPerFrame[kind]) {
                 diag->overCap = static_cast<int>(kind);  // far too many: the frame is refused (RunJob)
@@ -487,7 +535,8 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
                 saved->push_back(s);
                 ++counts[kind];
                 *any = true;
-                if (kind == nstereo::kViewProj && vps->size() < 16) {
+                // (With a distance of 0 nothing may change: a freshly computed inverse differs in its last bits.)
+                if (kind == nstereo::kViewProj && vps->size() < 16 && job.shift != 0) {
                     Vp v;
                     float old16[16];
                     std::memcpy(old16, s.original, 64);
@@ -609,8 +658,10 @@ void RunJob(const Job& job, HANDLE event) {
     uint64_t counts[nstereo::kPatchKinds] = {};
     uint64_t bytes = 0;
     Diag diag;
-    if (WaitFence(job.waitA, event, &waited) && GetTickCount64() >= g_patchPausedUntil.load() &&
-        g_noPatch.load(std::memory_order_relaxed) != ~0u) {
+    const bool paused = GetTickCount64() < g_patchPausedUntil.load();
+    bool patchRan = false;
+    if (WaitFence(job.waitA, event, &waited) && !paused && g_noPatch.load(std::memory_order_relaxed) != ~0u) {
+        patchRan = true;
         const int64_t t0 = Qpc();
         PatchRegions(job, &saved, counts, &bytes, &diag);
         patchMs = Ms(Qpc() - t0);
@@ -656,6 +707,22 @@ void RunJob(const Job& job, HANDLE event) {
     }
     WaitFence(job.waitC, event, &waited2);  // the right eye's lists are done
     RestoreRegions(saved);
+    if (job.snap) {
+        std::lock_guard lock(g_snapInfoMutex);
+        g_snapInfo = SnapInfo{};
+        g_snapInfo.seq = job.snapSeq;
+        g_snapInfo.patchRan = patchRan;
+        g_snapInfo.paused = paused;
+        g_snapInfo.shift = job.shift;
+        std::memcpy(g_snapInfo.left, job.ours, sizeof(g_snapInfo.left));
+        for (int k = 0; k < nstereo::kPatchKinds; ++k) g_snapInfo.counts[k] = counts[k];
+        g_snapInfo.offByWord = diag.offByWord;
+        g_snapInfo.orphans = diag.orphans;
+        g_snapInfo.overCap = diag.overCap;
+        g_snapInfo.listsRun = job.listsRun;
+        g_snapInfo.listsShadow = job.listsShadow;
+        g_snapInfo.listsSkipped = job.listsSkipped;
+    }
     g_fence->Signal(job.signalD);
     std::lock_guard lock(g_statsMutex);
     ++g_stats.patchJobs;
@@ -976,6 +1043,15 @@ void LogSecond() {
         }
         if (d.offByWord) Log("native: last frame: %llu matrices matched but left unpatched (nopatch/noprevvp/vpfrom)",
                              static_cast<unsigned long long>(d.offByWord));
+        if (d.orphans)
+            Log("native: last frame: %llu rows of this frame's camera left UNPATCHED outside every matrix matched (an "
+                "unknown layout: the right eye reads the left eye's value there); the first, a %s row at 0x%llX, with the "
+                "three rows before it: [%.5f %.5f %.5f %.5f] [%.5f %.5f %.5f %.5f] [%.5f %.5f %.5f %.5f] [%.5f %.5f %.5f "
+                "%.5f]",
+                static_cast<unsigned long long>(d.orphans), d.orphanRow == 'F' ? "forward (F | tz)" : "right (R | tx)",
+                static_cast<unsigned long long>(d.orphanVa), d.orphan[0], d.orphan[1], d.orphan[2], d.orphan[3],
+                d.orphan[4], d.orphan[5], d.orphan[6], d.orphan[7], d.orphan[8], d.orphan[9], d.orphan[10], d.orphan[11],
+                d.orphan[12], d.orphan[13], d.orphan[14], d.orphan[15]);
         {
             std::string ranges;
             for (int i = 0; i < d.vpRangeCount; ++i) {
@@ -1063,6 +1139,14 @@ void LogSecond() {
             d.haveMatchedView ? d.matchedFwd[1] : d.viewFwd[1], d.haveMatchedView ? d.matchedFwd[2] : d.viewFwd[2],
             d.txBefore, d.txAfter, d.havePatch ? "the right eye's view differs from the left's" : "no view patched");
     }
+    {
+        const uint64_t nowMs = GetTickCount64(), until = g_patchPausedUntil.load();
+        if (nowMs < until)
+            Log("native: per second: PATCHING IS PAUSED for another %.0f s (slow frames): the right eye is the left's "
+                "picture at the right eye's pose, with no depth; a snap or a comparison made now says nothing about the "
+                "patch (`nopause` keeps it on)",
+                static_cast<double>(until - nowMs) / 1000.0);
+    }
     if (s.patchJobs || s.noNativeTag) {
         const double jobs = s.patchJobs ? static_cast<double>(s.patchJobs) : 1.0;
         Log("native: per second: right eye: %llu frames patched: %llu view, %llu view-proj, %llu camera world, %llu "
@@ -1118,9 +1202,28 @@ void ReadSwitch(bool first) {
                    p.config.vpMode == 0 ? "everywhere they match" : (p.config.vpMode == 1 ? "only in what the scene's lists bind" : "nowhere"),
                    p.config.fitWidth ? "width" : "cover");
     g_vpFrom.store(there ? p.config.vpFrom : 0u, std::memory_order_release);
-    static bool snapBefore = false;
-    if (there && p.config.snap && !snapBefore) g_snapWanted.store(true, std::memory_order_release);
-    snapBefore = there && p.config.snap;
+    g_zeroShift.store(there && p.config.zeroShift, std::memory_order_release);
+    g_noPause.store(there && p.config.noPause, std::memory_order_release);
+    g_skipFirst.store(there ? p.config.skipFirst : -1, std::memory_order_release);
+    g_skipLast.store(there ? p.config.skipLast : -1, std::memory_order_release);
+    if (there && p.config.noPause) g_patchPausedUntil.store(0, std::memory_order_release);
+    {
+        std::string words;
+        for (const std::string& n : p.notes) words += (words.empty() ? "" : "; ") + n;
+        std::lock_guard lock(g_wordsMutex);
+        g_words = there ? words : "(no file)";
+    }
+    // A new switch is a new comparison: a second without the slow-frame count (a snap's first frame is slow).
+    g_quietUntil.store(GetTickCount64() + 1500, std::memory_order_release);
+    // Every change of the file that has `snap` in it takes a new pair (run41: only the word's first appearance
+    // did, so three "snaps" taken by changing another word were the same old files).
+    if (there && p.config.snap) g_snapWanted.store(true, std::memory_order_release);
+    if (there && p.config.listTable) g_listsWanted.store(true, std::memory_order_release);
+    if (there && (p.config.zeroShift || p.config.noPause || p.config.skipFirst >= 0 || p.config.listTable))
+        Log("native: bisect: zeroshift %s (the right eye patched with an eye distance of 0: its picture must equal the "
+            "left's); nopause %s; skiplists %d..%d (-1: none); lists %s",
+            p.config.zeroShift ? "ON" : "off", p.config.noPause ? "ON" : "off", p.config.skipFirst, p.config.skipLast,
+            p.config.listTable ? "logged for the next frame" : "off");
     if (there && (p.config.noPatch || p.config.noSkipShadow || p.config.snap || p.config.noPrevVp || p.config.vpFrom)) {
         Log("native: bisect: noprevvp %s, vpfrom mask 0x%X", p.config.noPrevVp ? "on" : "off", p.config.vpFrom);
         Log("native: bisect: nopatch mask 0x%X%s%s%s", p.config.noPatch,
@@ -1332,27 +1435,99 @@ bool SnapCopy(int e, ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     return true;
 }
 
-// Once the GPU passed `value`: both images to PNG next to the game (a thread of its own).
-void SnapWrite(uint64_t value) {
+// The snap's note: what the pair was made with and how the two images differ, as text for the log and for
+// rubiconvr_eye_snap.txt next to the images (so a picture is never read without knowing what made it).
+std::string SnapNote(const SnapInfo& info, bool haveInfo, const nstereo::EyeDiff* diff, const std::string& words) {
+    char t[1024];
+    std::string out;
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    std::snprintf(t, sizeof(t), "snap %u at %02u:%02u:%02u.%03u\r\nsettings: %s\r\n", info.seq, now.wHour, now.wMinute,
+                  now.wSecond, now.wMilliseconds, words.c_str());
+    out += t;
+    if (!haveInfo) {
+        out += "right eye: NO RECORD of this frame's patch (the worker did not report it)\r\n";
+    } else {
+        uint64_t total = 0;
+        for (int k = 1; k < nstereo::kPatchKinds; ++k) total += info.counts[k];
+        const char* state = info.paused ? "PATCHING WAS PAUSED (slow frames): the right eye is the LEFT eye's constants, no parallax"
+                            : !info.patchRan ? "NOT PATCHED (nopatch all, or the GPU wait timed out): the left eye's constants"
+                            : info.overCap ? "REFUSED (a kind over its cap): the left eye's constants"
+                            : info.shift == 0 ? "patched with an eye distance of 0 (zeroshift): must equal the left"
+                            : total == 0 ? "NOTHING MATCHED: the left eye's constants"
+                                         : "patched";
+        std::snprintf(t, sizeof(t),
+                      "right eye: %s\r\npatched this frame: %llu view, %llu view-proj, %llu camera world, %llu inverse "
+                      "view-proj, %llu position, %llu view (3 rows), %llu camera world (3 rows); %llu matched but left "
+                      "alone by a word; %llu camera rows outside every matched matrix\r\n",
+                      state, static_cast<unsigned long long>(info.counts[nstereo::kView]),
+                      static_cast<unsigned long long>(info.counts[nstereo::kViewProj]),
+                      static_cast<unsigned long long>(info.counts[nstereo::kWorld]),
+                      static_cast<unsigned long long>(info.counts[nstereo::kInvViewProj]),
+                      static_cast<unsigned long long>(info.counts[nstereo::kPosition]),
+                      static_cast<unsigned long long>(info.counts[nstereo::kView3]),
+                      static_cast<unsigned long long>(info.counts[nstereo::kWorld3]),
+                      static_cast<unsigned long long>(info.offByWord), static_cast<unsigned long long>(info.orphans));
+        out += t;
+        std::snprintf(t, sizeof(t), "lists: %zu replayed for the right eye, %zu shadow-only left out, %zu left out by skiplists\r\n",
+                      info.listsRun, info.listsShadow, info.listsSkipped);
+        out += t;
+        const float* w = info.left;
+        std::snprintf(t, sizeof(t),
+                      "left camera:  pos (%.4f %.4f %.4f) right (%.4f %.4f %.4f) up (%.4f %.4f %.4f) forward (%.4f %.4f "
+                      "%.4f)\r\nright camera: pos (%.4f %.4f %.4f), the same axes: the left moved %.4f m along its right "
+                      "axis and nothing else\r\n",
+                      w[12], w[13], w[14], w[0], w[1], w[2], w[4], w[5], w[6], w[8], w[9], w[10], w[12] + info.shift * w[0],
+                      w[13] + info.shift * w[1], w[14] + info.shift * w[2], info.shift);
+        out += t;
+    }
+    if (diff) {
+        std::snprintf(t, sizeof(t),
+                      "images: %s; %.1f%% of the pixels differ (%.1f%% by a lot); brightness left %.1f, right %.1f (the "
+                      "right is %.0f%% of the left); column roughness left %.3f right %.3f, row roughness left %.3f right "
+                      "%.3f: streak ratio %.2f (%s)\r\n",
+                      diff->Identical() ? "IDENTICAL" : "different",
+                      100.0 * static_cast<double>(diff->different) / static_cast<double>(diff->pixels ? diff->pixels : 1),
+                      100.0 * static_cast<double>(diff->wayOff) / static_cast<double>(diff->pixels ? diff->pixels : 1),
+                      diff->meanLeft, diff->meanRight, 100.0 * diff->Brightness(), diff->columnRoughLeft,
+                      diff->columnRoughRight, diff->rowRoughLeft, diff->rowRoughRight, diff->StreakRatio(),
+                      diff->Streaked() ? "VERTICAL STREAKS in the right eye" : "no streaks");
+        out += t;
+    } else {
+        out += "images: could not be read back\r\n";
+    }
+    return out;
+}
+
+struct SnapJob {
+    uint64_t value;
+    uint32_t seq;
+};
+
+// Once the GPU passed `value`: both images to PNG next to the game, with their note (a thread of its own).
+void SnapWrite(uint64_t value, uint32_t seq) {
+    auto* sj = new SnapJob{value, seq};
     HANDLE t = CreateThread(
         nullptr, 0,
         [](void* p) -> DWORD {
-            const uint64_t v = reinterpret_cast<uint64_t>(p);
+            const SnapJob job = *static_cast<SnapJob*>(p);
+            delete static_cast<SnapJob*>(p);
             HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-            if (g_fence->GetCompletedValue() < v) {
-                g_fence->SetEventOnCompletion(v, ev);
+            if (g_fence->GetCompletedValue() < job.value) {
+                g_fence->SetEventOnCompletion(job.value, ev);
                 WaitForSingleObject(ev, 5000);
             }
             if (ev) CloseHandle(ev);
             const bool bgra = g_snap.format == DXGI_FORMAT_B8G8R8A8_UNORM || g_snap.format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+            uint8_t* data[2] = {};
+            for (int e = 0; e < 2; ++e)
+                if (FAILED(g_snap.rb[e]->Map(0, nullptr, reinterpret_cast<void**>(&data[e])))) data[e] = nullptr;
+            const uint32_t pitch = g_snap.fp.Footprint.RowPitch;
             for (int e = 0; e < 2; ++e) {
-                uint8_t* data = nullptr;
-                if (FAILED(g_snap.rb[e]->Map(0, nullptr, reinterpret_cast<void**>(&data))) || !data) continue;
-                const uint32_t pitch = g_snap.fp.Footprint.RowPitch;
+                if (!data[e]) continue;
+                const uint8_t* d = data[e];
                 const std::string png = nstereo::EncodePng(
-                    g_snap.w, g_snap.h, [&](uint32_t y) { return data + static_cast<size_t>(y) * pitch; }, bgra);
-                const D3D12_RANGE none{0, 0};
-                g_snap.rb[e]->Unmap(0, &none);
+                    g_snap.w, g_snap.h, [&](uint32_t y) { return d + static_cast<size_t>(y) * pitch; }, bgra);
                 const std::wstring path = g_dir + (e == 0 ? L"rubiconvr_eye_L.png" : L"rubiconvr_eye_R.png");
                 HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
                 DWORD wrote = 0;
@@ -1360,15 +1535,59 @@ void SnapWrite(uint64_t value) {
                     WriteFile(f, png.data(), static_cast<DWORD>(png.size()), &wrote, nullptr);
                     CloseHandle(f);
                 }
-                Log("native: snap: %ls written (%ux%u, %lu bytes)", path.c_str(), g_snap.w, g_snap.h,
+                Log("native: snap %u: %ls written (%ux%u, %lu bytes)", job.seq, path.c_str(), g_snap.w, g_snap.h,
                     static_cast<unsigned long>(wrote));
+            }
+            nstereo::EyeDiff diff;
+            const bool both = data[0] && data[1];
+            if (both)
+                diff = nstereo::CompareEyes(
+                    g_snap.w, g_snap.h, [&](uint32_t y) { return data[0] + static_cast<size_t>(y) * pitch; },
+                    [&](uint32_t y) { return data[1] + static_cast<size_t>(y) * pitch; });
+            const D3D12_RANGE none{0, 0};
+            for (int e = 0; e < 2; ++e)
+                if (data[e]) g_snap.rb[e]->Unmap(0, &none);
+            SnapInfo info;
+            {
+                std::lock_guard lock(g_snapInfoMutex);
+                info = g_snapInfo;
+            }
+            const bool haveInfo = info.seq == job.seq;
+            if (!haveInfo) info.seq = job.seq;
+            std::string words;
+            {
+                std::lock_guard lock(g_wordsMutex);
+                words = g_words;
+            }
+            const std::string note = SnapNote(info, haveInfo, both ? &diff : nullptr, words);
+            {
+                const std::wstring path = g_dir + L"rubiconvr_eye_snap.txt";
+                HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                                       FILE_ATTRIBUTE_NORMAL, nullptr);
+                DWORD wrote = 0;
+                if (f != INVALID_HANDLE_VALUE) {
+                    WriteFile(f, note.data(), static_cast<DWORD>(note.size()), &wrote, nullptr);
+                    CloseHandle(f);
+                }
+            }
+            // The same lines in the log, one each.
+            size_t from = 0;
+            while (from < note.size()) {
+                size_t end = note.find("\r\n", from);
+                if (end == std::string::npos) end = note.size();
+                if (end > from) Log("native: snap %u: %s", job.seq, note.substr(from, end - from).c_str());
+                from = end + 2;
             }
             g_snapBusy.store(false);
             return 0;
         },
-        reinterpret_cast<void*>(value), 0, nullptr);
-    if (t) CloseHandle(t);
-    else g_snapBusy.store(false);
+        sj, 0, nullptr);
+    if (t) {
+        CloseHandle(t);
+    } else {
+        delete sj;
+        g_snapBusy.store(false);
+    }
 }
 
 D3D12_RESOURCE_BARRIER ToBarrier(const Transition& t) {
@@ -1631,7 +1850,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     const ReplaySkip safety = g_safety.Judge(frameMs, unsafe, eyes ? 150.0 : nstereo::kLoadingFrameMs);
     // Frames collapsing while the right eye is patched (run23: 13 presents a second, then a GPU hang): patching
     // pauses for 30 s at the third slow frame within 2 s; the replay itself goes on (or skips, as loads do).
-    if (eyes && frameMs > 50.0) {
+    if (eyes && frameMs > 50.0 && !g_noPause.load(std::memory_order_relaxed) &&
+        GetTickCount64() >= g_quietUntil.load(std::memory_order_relaxed)) {
         static uint64_t slow[3] = {};
         static int slowAt = 0;
         const uint64_t now = GetTickCount64();
@@ -1688,17 +1908,41 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     // lists drew (one map for both eyes, Genko NATIVE-STEREO.md B10), and their constants are not patched.
     std::vector<void*> replayLists;
     replayLists.reserve(lists.size());
-    size_t shadowSkipped = 0;
-    for (void* l : lists) {
+    size_t shadowSkipped = 0, wordSkipped = 0;
+    // `skiplists A B` (the bisect kit): the frame's lists A..B, numbered in the order the game submitted them (as
+    // `lists` logs them), are left out of the right eye's replay; what they draw stays the left eye's.
+    const int skipFirst = eyesNow ? g_skipFirst.load(std::memory_order_relaxed) : -1;
+    const int skipLast = g_skipLast.load(std::memory_order_relaxed);
+    const bool table = eyesNow && g_listsWanted.exchange(false, std::memory_order_acq_rel);
+    if (table)
+        Log("native: lists: this frame's %zu lists on the present queue, in the order submitted (skiplists uses these "
+            "numbers):",
+            lists.size());
+    for (size_t index = 0; index < lists.size(); ++index) {
+        void* l = lists[index];
         ListInfo* info = InfoOf(l, false);
         bool shadowOnly = false;
-        if (eyesNow && info && !g_noSkipShadow.load(std::memory_order_relaxed)) {
+        if (eyesNow && info) {
             AcquireSRWLockShared(&info->lock);
             shadowOnly = info->shadowPasses > 0 && info->otherPasses == 0;
+            if (table && index < 160)
+                Log("native: list %zu: passes: %u shadow (depth only, not the screen's shape), %u with the screen-sized "
+                    "depth, %u other; binds %zu root CBVs, %zu buffers by address, %zu descriptor tables; %zu "
+                    "transitions%s",
+                    index, info->shadowPasses, info->scenePasses, info->otherPasses - std::min(info->otherPasses, info->scenePasses),
+                    info->roots.size(), info->binds.size(), info->tables.size(), info->transitions.size(),
+                    shadowOnly ? " -> shadow only: not replayed for the right eye" : "");
             ReleaseSRWLockShared(&info->lock);
+            if (g_noSkipShadow.load(std::memory_order_relaxed)) shadowOnly = false;
+        } else if (table && index < 160) {
+            Log("native: list %zu: no record (nothing bound by address, no passes seen)", index);
         }
         if (shadowOnly) {
             ++shadowSkipped;
+            continue;
+        }
+        if (skipFirst >= 0 && static_cast<int>(index) >= skipFirst && static_cast<int>(index) <= skipLast) {
+            ++wordSkipped;
             continue;
         }
         replayLists.push_back(l);
@@ -1764,6 +2008,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     uint64_t v = g_fenceValue.load(std::memory_order_relaxed);
     stereo::aer::Tag leftTag = left;  // with the lens actually drawn, below
     bool snapping = false;
+    uint32_t snapSeq = 0;
     if (eyesNow) {
         // The layer is told the lens actually drawn (the main projection in the constants), never what we
         // asked for: if the game keeps its 16:9 aspect, each eye shows that frustum and nothing is stretched.
@@ -1814,8 +2059,13 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             regions.push_back(r);
         }
         job.regions = nstereo::MergeRanges(std::move(regions), 64u << 10);
-        job.shift = left.shift;
+        job.shift = g_zeroShift.load(std::memory_order_relaxed) ? 0.0f : left.shift;
         job.patchPos = g_patchPos.load(std::memory_order_relaxed);
+        job.snap = snapping;
+        job.snapSeq = snapSeq = snapping ? g_snapSeq.fetch_add(1, std::memory_order_acq_rel) + 1 : 0;
+        job.listsRun = replayLists.size();
+        job.listsShadow = shadowSkipped;
+        job.listsSkipped = wordSkipped;
         job.waitA = ++v;
         queue->Signal(g_fence.Get(), job.waitA);
         job.signalB = ++v;
@@ -1842,10 +2092,14 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         right.eye = stereo::aer::kRight;
         right.view = leftTag.other;
         stereo::gameeyes::Submit(backbuffer, queue, right);  // the right eye's image
-        if (snapping) snapping = SnapCopy(1, backbuffer, queue);
+        if (snapping && !SnapCopy(1, backbuffer, queue)) {
+            snapping = false;
+            g_snapBusy.store(false);  // never left busy: the next `snap` must work
+            Log("native: snap: the right eye's image could not be copied: no files written");
+        }
     }
     queue->Signal(g_fence.Get(), ++v);
-    if (snapping) SnapWrite(v);
+    if (snapping) SnapWrite(v, snapSeq);
     g_listDone[li] = v;
     g_fenceValue.store(v, std::memory_order_release);
     listmirror::Release(lists.data(), lists.size(), g_fence.Get(), v);  // reusable once the replay is done
