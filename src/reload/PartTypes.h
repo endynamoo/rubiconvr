@@ -42,6 +42,9 @@ struct PartStep {
     float turnDeg = 0;             // ... this much from open to shut
     V3 touch;                      // where a hand meets it while it is open
     float openAt = 0, shutAt = 0;  // when the game's own reload has it open, and shut again: shares of that reload, 0 to 1
+    uint64_t with = 0;             // bit b: bone b is no child of `bone` but moves as one with it (a cover's other half)
+    bool tap = false;              // its way is too short for a hand to feel: the hand's arrival at `touch` shuts it
+    float touchSure = 0;           // 0 to 1: how good `touch` is; without the mesh it is worked out from the bone and its way
 };
 
 inline constexpr int kMostParts = 3;
@@ -56,6 +59,7 @@ struct WeaponPlan {
     int parts = 0;
     PartStep part[kMostParts];     // in the order the player works them, after the magazine
     float seconds = 0;             // the game's own reload it was learned from
+    uint64_t magazineWith = 0;     // bit b: bone b leaves and comes back with the magazine (its twin): one seats both
 };
 
 // What the hands want of the parts now (ReloadFlow writes, PartHold reads). 1: open, 0: shut.
