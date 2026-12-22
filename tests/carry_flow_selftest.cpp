@@ -1055,6 +1055,25 @@ void ThumbAndGrip() {
             kept += b.Count(Event::Stowed) == 0 && b.Held(0);
         }
         Check(kept == 100, "... nor with a part-used one, however long the hand was there");
+        int early = 0, stows = 0;
+        for (int rounds : {0, 12, 30}) {  // `early`: the grip may close a little before the hip
+            for (int at = 200; at < 440; at += 6) {
+                Both b(30, rounds);
+                b.c.early = 0.3f;
+                b.c.band = 15;
+                b.rest[0] = true;
+                b.Move(0, Pilot::Ahead(0) + V3{0, 10, 15}, 200);  // right out of the zone
+                b.Run(1300);
+                const V3 from = b.hand[0], to = b.Hip(0, {2, 5, 3});
+                for (int ms = 0; ms < 1300; ++ms) {
+                    b.hand[0] = vr::Lerp(from, to, rh::SmoothStep(std::min(1.0f, ms / 700.0f)));
+                    b.grip[0] = ms >= at ? 1.0f : 0.0f;
+                    b.Ms();
+                }
+                (rounds < 30 ? early : stows) += b.Count(Event::Stowed);
+            }
+        }
+        Check(early == 0 && stows > 5, "... nor when the grip closes on the way (`early`); with full magazines it does");
     }
     {
         Both b(30, 30);

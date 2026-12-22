@@ -107,7 +107,8 @@ at a hip is, and it is one thing's only, until the grip opens:
 Away from the hips a grip fires the shoulder weapon, also with a magazine in that hand; only one that closes within half a
 second of taking it is still part of holding it. A hand that hangs by the hip and did not just come there fires at once, unless
 its thumb is down right at the hip (26 cm) while a magazine is out. All of this runs without `rubiconvr_holsters.txt` too: then
-nothing is ever stowed, but the squeeze that takes a magazine still fires no missile.
+nothing is ever stowed, but the squeeze that takes a magazine still fires no missile. (With no magazine out, a grip that closes
+before its thumb does fire one there: nothing says yet that it is for a magazine.)
 
 A weapon that is not in its hand takes no magazine. One that was on its way to it is let go after half a second, and nothing is
 lost.

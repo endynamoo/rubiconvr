@@ -1078,6 +1078,25 @@ void Perfect() {
         Check(open && d.Swing({0, 34, 0}, 170), "brought under the gun at 200 cm/s and slammed up from there: the magnet leaves it the time");
     }
     {
+        int skew = 0, wound = 0, all = 0;
+        for (float hz : {72.0f, 90.0f, 120.0f}) {
+            ++all;
+            Push a(hz, 90);  // 160 cm/s of it toward the well, but 400 across
+            skew += a.Go({-50, -18, 0}, {50, 18, 0}, 430);
+            Push b(hz, 90);  // slowly up to where the magnet has it long since, and then the blow
+            b.real = b.p.AtWell(0) + V3{0, -50, 0};
+            b.p.hand[0] = b.real;
+            const V3 start = b.real;
+            for (float u = 0; u < 0.38f && b.p.Count(Event::Seated) == 0; u += 1 / 90.0f) {
+                b.real = start + V3{0, std::min(30.0f, u * 80), 0};
+                b.Step();
+            }
+            wound += b.p.Count(Event::Seated) == 0 && b.Swing({0, 20, 0}, 170);
+        }
+        Check(skew == 0, "swept across at 430 cm/s, 145 of it toward the well: seated, not perfect");
+        Check(wound == all, "raised slowly and then slammed: the magnet waits for a hand that is still coming");
+    }
+    {
         // What the tracking does is no slam: a hand still under the well is suddenly 15 cm nearer; it is lost and found there.
         int jumps = 0, found = 0;
         for (float hz : {30.0f, 45.0f, 72.0f, 90.0f, 120.0f, 125.0f}) {
@@ -1219,11 +1238,21 @@ void Flicks() {
                 turn(r, &r.aim[gun], sign * 100, 0.15f, hz);
                 turn(r, &r.aim[gun], -sign * 60, 0.2f, hz);
                 aimed += !r.events.empty();
-                // The AC spins under a gun that points straight up, which is a roll in the world but not of the hand.
+                Play u;  // swung across to another target, the wrist rolling along
+                ready(u, gun);
+                for (int k = 1; k <= 0.18f * hz + 0.5f; ++k) {
+                    const float share = std::min(1.0f, k / (0.18f * hz));
+                    u.aim[gun] = sign * 95 * share;
+                    u.tilt[gun] = sign * 75 * share;
+                    u.Step(1 / hz);
+                }
+                u.Run(0.5f);
+                aimed += !u.events.empty();
+                // The AC rolls about the gun's own barrel, which is a roll in the world but not of the hand.
                 Play s;
                 ready(s, gun);
                 for (int k = 0; k < hz; ++k) {
-                    s.turn = vr::QMul(vr::AxisAngle({0, 0, 1}, sign * 8.0f / hz), s.turn);
+                    s.turn = vr::QMul(s.turn, vr::AxisAngle({0, 0, 1}, sign * 8.0f / hz));
                     s.Step(1 / hz);
                 }
                 spun += !s.events.empty();
@@ -1239,7 +1268,7 @@ void Flicks() {
     }
     Check(thrown == runs, "a gun rolled 85 degrees in 0.18 s, and back: its part-used magazine is thrown out, once, 45 to 125 Hz");
     Check(slow == 0, "rolled as far in 0.7 s: nothing");
-    Check(aimed == 0, "aimed round by 100 degrees in 0.15 s: nothing");
+    Check(aimed == 0, "aimed round by 100 degrees in 0.15 s, also with the wrist rolling along: nothing");
     Check(spun == 0, "the AC spinning: nothing");
     Check(jumped == 0, "the tracking turning the gun in one step: nothing");
     auto none = [&](const char* what, auto put) {
