@@ -365,10 +365,15 @@ rv_selftest(vrik_frame_selftest)
 # Hand aim (docs/SHOT-AIM.md): each arm weapon's shots go where that hand's gun points, the shoulders keep the
 # game's reticle and lock, behind rubiconvr_aim.txt (probe | aim slots). Pure parts: the switch file
 # (aim/AimConfig.h), the ray maths (aim/AimMath.h), the writer of the shoot module's slot matrices
-# (aim/AimSlots.h, bridge/AimObjects.h) and the probe's judging (aim/AimProbe.h). HandRayStub.cpp stands in for
-# the hands' rays: it goes when feat/hand-aim-ray is merged.
-target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp src/aim/HandRayStub.cpp)
+# (aim/AimSlots.h, bridge/AimObjects.h) and the probe's judging (aim/AimProbe.h). The hands' rays come from
+# aim/HandRay.cpp, below.
+target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp)
 rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp)
+# --- Hand rays (docs/HAND-RAY.md): each gun's barrel along its controller's aim ray, the ray published for the shots
+# (aim/HandRay.h), and a mark for each hand in the headset (rubiconvr_aim_dots.txt).
+target_sources(rubiconvr PRIVATE src/aim/HandRay.cpp src/xr/XrAimDots.cpp)
+rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
+# --- end Hand rays ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

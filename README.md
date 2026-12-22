@@ -77,6 +77,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   left-over views outvoted the 145 other values of a frame. Each one held back made the world stand still for a frame.
   It now knows which frame every camera value belongs to, counts everything, and names what it finds: this frame's
   camera, ours of an older or newer frame, or the game's own ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)) (#?).
+- 🧪 **The guns point where you point (untested in the headset):** each arm weapon's barrel now runs along its
+  controller's aim ray instead of lying as the grip is held; the aim is steadied (2.5 ms late at 100 degrees a second),
+  the wrist stays inside its limit and the elbow goes behind the gun. The ray from each muzzle is published for the
+  shots to follow, and `on` in `rubiconvr_aim_dots.txt` shows a small mark where each gun points. The shoulder weapons
+  keep the game's reticle ([docs/HAND-RAY.md](docs/HAND-RAY.md)) (#?).
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right

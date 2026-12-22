@@ -147,7 +147,7 @@ The lines that decide:
 - It sees a shot up to about 2 ms after it left: at boost speed the muzzle's place is off by up to that much travel, so
   the distances and `OUR arm / the GAME'S arm` are for standing still.
 - `HandRay` is a stub that returns no ray until feat/hand-aim-ray is merged: until then `aim slots` needs `test N`. On that
-  merge: take its `HandRay.h`, delete `HandRayStub.cpp` and its name in CMakeLists.txt.
+  merge: done 2026-12-22.
 
 Code: `src/aim/` (`AimConfig.h`, `AimMath.h`, `AimSlots.h`, `AimProbe.h`, `ShotAim.cpp`), `src/bridge/AimObjects.h`;
 `tests/shot_aim_selftest.cpp`.
