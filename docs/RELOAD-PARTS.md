@@ -57,21 +57,33 @@ says it was found.
 
 ## The plan
 
-Nobody writes a table by hand. The mod watches **one reload of the game's own**, and works the plan out from how the bones moved:
+Nobody writes a table by hand. The mod watches **one reload of the game's own**, and works the plan out from how the bones moved,
+each seen from its parent, so that a bone that only rides along is no part. "Shut" is the gun at rest after the reload.
 
-- the **magazine** is what leaves the gun and comes back, or vanishes from it;
-- a **part** is what stands open while the magazine is out and is shut after it is in (to press or to swing), or what goes out
-  and comes home after it (to pull);
-- the order is the order in which the game shuts them.
+- The **magazine** leaves the gun (0.9 m or more, or it vanishes) and comes back; the last 0.8 m of its way give the well and the
+  way in. A twin goes with it.
+- A part to **press** stands open before the new magazine is in and is shut after it; one that swings 25 degrees or more is to
+  **turn**. A part the game takes out only once the magazine is in is to **pull**. A way under 0.33 m, 4 cm for the player, is a
+  **tap**.
+- They are worked in the order in which the game shuts them, three at most, the biggest and nearest.
+- Left out: what spins or shakes, what is home before the magazine is, vents, and rows of small flaps.
 
-So the first reload of a weapon never seen before is the game's, and from the next one on it is the player's. In the log a plan
-is one sentence, such as "R arm 10020100: magazine out under the barrel, then press the part on top down 0.42 m" (a made-up
-example: no weapon has been learned yet). When anything about it is in doubt there is no plan, and the log says why. An energy
-weapon cools by itself and has none.
+So the first reload of a weapon never seen before is the game's, and from the next one on it is the player's. **In doubt there is
+no plan**: a gap in what was watched, two possible magazines, a gun that ends in another shape. The log says why, and the weapon
+is loaded with its magazine alone. An energy weapon cools by itself and never has one.
 
-**No game data is in this repository**: what is learned of a weapon is learned on the player's own PC, and stays there.
+**Where it is kept**: `rubiconvr_reload_plans.txt`, next to the game's exe, on the player's own PC. **No game data is in this
+repository.** One block a weapon and arm, one word a line; a corrected number counts within a second. A plan is used only when the
+weapon in the hand has the very skeleton, model and magazine size it was learned from; otherwise it is learned again. To throw one
+away, delete its block, or the file, or use `parts learn` below.
 
-> GAP (PLAN): where the plans are kept, how to throw one away, words, log lines, what is not known.
+In the log, after `parts: plan:`: `NEW PLAN, R arm 10020100: magazine out under the barrel, then press the part on top down 0.42 m`
+(a made-up example), then a line for the magazine and one for each part; or `... no plan yet, it is reloaded with its magazine
+alone: <why>`.
+
+**How sure**: tried on made-up guns only (a top cover with run68's times, slide, bolt, drum, break-open, twin magazines). The place
+where a hand meets a part is worked out from the bone and its way, not from the mesh: a good guess for a bone out on the part, a
+poor one for a lid whose bone is its hinge; `parts_zone` is wider there.
 
 ## The hold
 
@@ -152,15 +164,18 @@ seconds.
 | `parts test bone N UP`, `parts test now bone N UP` | | ... bone N (0 to 63), UP metres up (0.02 to 3, or negative): nothing to watch first |
 | `parts hide scale`, `parts hide inside` | scale | the gun's own magazine shrunk, or pushed 0.5 m into the gun at its size |
 | `parts write off` | on | everything worked out, nothing written into the weapon |
+| `parts learn`, `parts learn 10020100` | | forgets every plan, or that weapon's. Once, when the line appears, **and again at each start**: take it out afterwards |
 
 It needs what RELOAD.md's magazines need: `hold on`, or the game reloads by itself.
 
-> GAP (WATCH, PLAN): their words.
+> GAP (WATCH): its words.
 
 ## Not known
 
 - Whether a weapon's bones can be read and written where the arms' are, and whether the picture follows. The next run says.
-- Which clock drives the weapon's reload animation: the reload's count, which `hold on` keeps, or its own.
+- Which clock drives the weapon's reload animation: the reload's count, which `hold on` keeps, or its own. If it is the count, a
+  held reload shows nothing, and the plan lets that weapon's next reload run free to learn from it, twice at most.
+- Whether a magazine is a bone at all, or only a mesh that is switched off.
 - What the weapon's bones are called: no log has a name yet.
 - How the parts of any weapon but the first rifle look: that one is known from one enlarged picture.
 - How all of it sounds and feels: every sound, every strength and every distance here is a first guess.
