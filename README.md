@@ -22,6 +22,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- ✅ **Screens follow you:** turn away from the screen and after half a second it glides smoothly round in
+  front of you, keeping its distance; recentring snaps it; one shared piece of code for every floating
+  panel, menus and cutscene screens next (#26).
 - ✅ **Native stereo, headset side:** each eye gets its own image on a projection layer at the headset's
   full per-eye resolution (2688 × 2880 on a Quest 3 at Virtual Desktop's Ultra), 90 pairs a second, poses
   and FOVs published for the game's camera (#21).
