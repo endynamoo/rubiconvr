@@ -86,6 +86,7 @@ constexpr size_t kSlotCmpTable = SlotOf(offsetof(VT, SetComputeRootDescriptorTab
 constexpr size_t kSlotGfx32 = SlotOf(offsetof(VT, SetGraphicsRoot32BitConstants));
 constexpr size_t kSlotCmp32 = SlotOf(offsetof(VT, SetComputeRoot32BitConstants));
 constexpr size_t kSlotImmediate = SlotOf(offsetof(VT, WriteBufferImmediate));
+constexpr size_t kSlotSetRts = SlotOf(offsetof(VT, OMSetRenderTargets));
 
 void Report(List* mirror, int kind, uint64_t va, uint64_t size) {
     if (BindObserver fn = g_observer.load(std::memory_order_acquire)) fn(mirror, kind, va, size);
@@ -151,6 +152,11 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             Report(m, kRoot32, 0, 0);
         } else if constexpr (Slot == kSlotImmediate) {
             Report(m, kImmediate, 0, 0);
+        } else if constexpr (Slot == kSlotSetRts) {
+            // (count, render targets, one range, depth target)
+            const auto args = std::forward_as_tuple(a...);
+            const D3D12_CPU_DESCRIPTOR_HANDLE* dsv = std::get<3>(args);
+            Report(m, kRenderTargets, std::get<0>(args), dsv ? dsv->ptr : 0);
         }
     }
 

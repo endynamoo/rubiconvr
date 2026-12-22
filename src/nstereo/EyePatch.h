@@ -117,8 +117,27 @@ inline bool InvViewProjOf(const float m[16], const EyeCamera& c, bool t) {
         if (!(len > 1e-6f)) return false;
         return std::fabs((x * axis[0] + y * axis[1] + z * axis[2]) / len - 1.0f) < 1e-4f;
     };
-    return along(0, c.r) && along(1, c.u);
+    if (!(along(0, c.r) && along(1, c.u))) return false;
+    // Column 3 = F minus the jitter's small R and U parts (run23: the shape alone over-matched): its F part is 1.
+    const float c3[3] = {at(0, 3), at(1, 3), at(2, 3)};
+    const float fpart = c3[0] * c.f[0] + c3[1] * c.f[1] + c3[2] * c.f[2];
+    if (std::fabs(fpart - 1.0f) > 1e-3f) return false;
+    if (std::sqrt(c3[0] * c3[0] + c3[1] * c3[1] + c3[2] * c3[2]) > 1.01f) return false;
+    // Columns 0 and 1: 1/P00 and 1/P11 of a sane lens.
+    auto len = [&](int col) { return std::sqrt(at(0, col) * at(0, col) + at(1, col) * at(1, col) + at(2, col) * at(2, col)); };
+    return len(0) > 0.02f && len(0) < 50.0f && len(1) > 0.02f && len(1) < 50.0f;
 }
+
+// Every value of a patched matrix finite and within sane bounds (never write garbage into the GPU's inputs).
+inline bool Sane(const float* m, int n) {
+    for (int i = 0; i < n; ++i)
+        if (!std::isfinite(m[i]) || std::fabs(m[i]) > 1e7f) return false;
+    return true;
+}
+
+// The most of each kind one frame may patch (run22/23's good seconds: about 20-30 inverse view-projections a
+// frame, 100 positions); far above means the matcher is wrong for this frame: nothing of it is patched.
+inline constexpr uint32_t kMostPerFrame[kPatchKinds] = {0, 512, 512, 1024, 256, 2048, 1024, 512};
 
 // M = V^-1 K (the camera world times anything: the inverse view-projection): moving the camera by s R gives
 // T(s R) M: rows 0..2 gain s R_i times row 3.

@@ -31,7 +31,8 @@ void Release(void* const* mirrors, size_t n, void* fence, uint64_t value);
 void Drop(void* const* mirrors, size_t n);
 
 // What the game's lists bind by address, reported for each MIRROR list (the replay reads those places).
-enum BindKind : int { kRootCbv = 0, kRootSrv, kRootUav, kCopySource, kTable, kRoot32, kImmediate };
+enum BindKind : int { kRootCbv = 0, kRootSrv, kRootUav, kCopySource, kTable, kRoot32, kImmediate, kRenderTargets };
+// kRenderTargets: `va` = the number of render targets, `size` = the depth target's CPU descriptor (0: none).
 using BindObserver = void (*)(void* mirrorList, int kind, uint64_t va, uint64_t size);
 void SetBindObserver(BindObserver fn);
 

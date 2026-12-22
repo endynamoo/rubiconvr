@@ -148,6 +148,13 @@ int main() {
         std::memcpy(unj, vpL, sizeof(unj));
         for (int j = 0; j < 4; ++j) unj[j] -= (-0.0002f) * unj[12 + j];  // jitter out of row 0
         Check(Invert(unj, unjInv) && Classify(unjInv, left, &tr) == kInvViewProj, "the unjittered inverse too");
+        float wrong[16];
+        std::memcpy(wrong, inv, sizeof(wrong));
+        wrong[3] += 0.5f;  // column 3 no longer the forward axis
+        Check(Classify(wrong, left, &tr) != kInvViewProj, "the same shape with another column 3: not ours (run23)");
+        const float nan3[3] = {NAN, 1, 2};
+        Check(!Sane(nan3, 3) && Sane(inv, 16), "a patched value must be finite and sane");
+        Check(kMostPerFrame[kInvViewProj] == 256, "the per-frame cap of inverses");
         std::memcpy(m, inv, sizeof(m));
         Transpose(m);
         Check(Classify(m, left, &tr) == kInvViewProj && tr, "and transposed");

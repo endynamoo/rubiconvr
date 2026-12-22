@@ -80,6 +80,9 @@ struct ListInfo {
     std::vector<uint64_t> roots;
     std::vector<Range> binds;  // what the list binds by address (render/ListMirror.h's observer), kinds set
     std::vector<uint64_t> tables;  // the descriptor tables it binds (GPU handles), resolved at Present
+    // Its passes: depth-only at a size other than the screen's (shadow and light maps), or anything else. A list
+    // with shadow passes only is NOT replayed for the right eye: both eyes use one shadow map (Genko B10).
+    uint32_t shadowPasses = 0, otherPasses = 0;
     std::atomic<uint64_t> frame{0};  // the frame it was last submitted in (0: not yet)
 };
 SRWLOCK g_listsLock = SRWLOCK_INIT;
@@ -189,6 +192,9 @@ struct Stats {
     uint64_t patchJobs = 0, patched[nstereo::kPatchKinds] = {}, framesNoPatch = 0, regionBytes = 0;
     double patchMsSum = 0, patchMsMax = 0, gpuWaitMsMax = 0;
     uint64_t noNativeTag = 0;
+    uint64_t refused = 0, insane = 0;  // frames refused (a kind over its cap), values refused (not sane)
+    uint64_t shadowSkipped = 0;        // shadow-only lists left out of the right eye's replay (one shadow map)
+    int refusedKind = 0;
     uint64_t bySource[5] = {};  // matrices matched to our camera, the game's slot 0..3
     uint64_t byKind[nstereo::kRangeKinds] = {};  // matrices matched, by where their range came from
     uint64_t binds[7] = {};     // the frame's bindings seen (ListMirror::BindKind)
@@ -286,6 +292,8 @@ std::deque<Job> g_jobs;
 std::atomic<int> g_jobsQueued{0};
 
 std::atomic<bool> g_searchWanted{false};
+std::atomic<uint64_t> g_patchPausedUntil{0};  // GetTickCount64: no patching before (frames collapsing)
+std::atomic<uint64_t> g_queueLists[4] = {};    // lists submitted: present queue, other direct, compute, copy
 std::atomic<uint64_t> g_gameSlotHitMs{0};  // when a game slot's camera last matched (keeps them in the job)
 std::atomic<uint64_t> g_binds[7] = {};  // bindings seen (ListMirror::BindKind), counted by OnBind
 
@@ -336,6 +344,8 @@ struct Diag {
     float txBefore = 0, txAfter = 0;  // the first view patched: its translation x before and after
     bool havePatch = false;
     // Every 10 s: the 512 bytes around the first view-projection matched (as the game wrote them).
+    int overCap = 0;        // a kind over its per-frame cap: the frame was refused (restored before the replay)
+    uint64_t insane = 0;    // patched values that were not finite or sane: not written
     bool haveDump = false;
     uint64_t dumpVa = 0;
     uint32_t dumpLen = 0;
@@ -416,6 +426,15 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
             nstereo::Patch(m, kind, tr, *cam, job.shift);
             if (kind == nstereo::kView && diag->havePatch && diag->txAfter == 0) diag->txAfter = tr ? m[12] : m[3];
             std::memcpy(s.patched, m, 64);
+            if (counts[kind] >= nstereo::kMostPerFrame[kind]) {
+                diag->overCap = static_cast<int>(kind);  // far too many: the frame is refused (RunJob)
+                return;
+            }
+            if (!nstereo::Sane(m, 16)) {
+                ++diag->insane;
+                off += 48;
+                continue;
+            }
             if (TryWrite(s.at, s.patched, 64)) {
                 saved->push_back(s);
                 ++counts[kind];
@@ -441,6 +460,14 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
             std::memcpy(p, m, 16);
             for (int i = 0; i < 3; ++i) p[i] += job.shift * c.r[i];
             std::memcpy(s.patched, p, 16);
+            if (counts[nstereo::kPosition] >= nstereo::kMostPerFrame[nstereo::kPosition]) {
+                diag->overCap = nstereo::kPosition;
+                return;
+            }
+            if (!nstereo::Sane(p, 4)) {
+                ++diag->insane;
+                break;
+            }
             if (TryWrite(s.at, s.patched, 16)) {
                 saved->push_back(s);
                 ++counts[nstereo::kPosition];
@@ -467,6 +494,7 @@ void PatchRegions(const Job& job, std::vector<Saved>* saved, uint64_t counts[nst
         *bytes += len;
         bool any = false;
         PatchOne(job, cpu, len, reinterpret_cast<const uint8_t*>(buf.data()), saved, counts, &vps, &any, diag, r.kinds);
+        if (diag->overCap) return;  // refused: RunJob restores what was written
         if (any) Learn(r);
         scanned.push_back({cpu, len});
     }
@@ -486,6 +514,11 @@ void PatchRegions(const Job& job, std::vector<Saved>* saved, uint64_t counts[nst
                 s.size = 64;
                 std::memcpy(s.original, m, 64);
                 std::memcpy(s.patched, v.invNew, 64);
+                if (counts[nstereo::kInvViewProj] >= nstereo::kMostPerFrame[nstereo::kInvViewProj]) {
+                    diag->overCap = nstereo::kInvViewProj;
+                    return;
+                }
+                if (!nstereo::Sane(v.invNew, 16)) break;
                 if (TryWrite(s.at, s.patched, 64)) {
                     saved->push_back(s);
                     ++counts[nstereo::kInvViewProj];
@@ -511,10 +544,17 @@ void RunJob(const Job& job, HANDLE event) {
     uint64_t counts[nstereo::kPatchKinds] = {};
     uint64_t bytes = 0;
     Diag diag;
-    if (WaitFence(job.waitA, event, &waited)) {  // the left eye's lists are done with the constants
+    if (WaitFence(job.waitA, event, &waited) && GetTickCount64() >= g_patchPausedUntil.load()) {
         const int64_t t0 = Qpc();
         PatchRegions(job, &saved, counts, &bytes, &diag);
         patchMs = Ms(Qpc() - t0);
+        if (diag.overCap) {
+            // Far more than a frame needs: the matcher is wrong for this frame. Everything goes back before the
+            // replay runs; the right eye shows the left's view this frame.
+            RestoreRegions(saved);
+            saved.clear();
+            for (uint64_t& c : counts) c = 0;
+        }
     }
     {
         // The lens drawn: the most common main projection of the frame (the layer is told it, render/NsReplay.h).
@@ -559,6 +599,11 @@ void RunJob(const Job& job, HANDLE event) {
         total += counts[k];
     }
     if (!total) ++g_stats.framesNoPatch;
+    if (diag.overCap) {
+        ++g_stats.refused;
+        g_stats.refusedKind = diag.overCap;
+    }
+    g_stats.insane += diag.insane;
     for (int i = 0; i < 5; ++i) g_stats.bySource[i] += diag.bySource[i];
     if (diag.bySource[1] + diag.bySource[2] + diag.bySource[3] + diag.bySource[4])
         g_gameSlotHitMs.store(GetTickCount64(), std::memory_order_relaxed);
@@ -654,7 +699,23 @@ void Search() {
         static_cast<double>(bytes) / 1048576.0, n, Ms(Qpc() - t0), outOfTime ? " (the 1.5 s budget ran out)" : "");
 }
 
+std::atomic<uint32_t> g_screenW{0}, g_screenH{0};  // the back buffer's size (the main view's)
+
 void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
+    if (kind == listmirror::kRenderTargets) {
+        if (!g_eyesOn.load(std::memory_order_relaxed)) return;
+        // va: the number of render targets; size: the depth target. Depth-only at another size: a shadow pass.
+        bool shadow = false;
+        uint32_t w = 0, h = 0;
+        if (va == 0 && size && nsprobe::TargetSize(size, &w, &h))
+            shadow = !(w == g_screenW.load(std::memory_order_relaxed) && h == g_screenH.load(std::memory_order_relaxed));
+        ListInfo* info = InfoOf(mirror, true);
+        if (!info) return;
+        AcquireSRWLockExclusive(&info->lock);
+        ++(shadow ? info->shadowPasses : info->otherPasses);
+        ReleaseSRWLockExclusive(&info->lock);
+        return;
+    }
     if (kind >= 0 && kind < 7) g_binds[kind].fetch_add(1, std::memory_order_relaxed);
     if (!g_eyesOn.load(std::memory_order_relaxed) || !va) return;
     uint32_t bit = 0;
@@ -787,6 +848,21 @@ void LogSecond() {
             b[i] = now - lastBinds[i];
             lastBinds[i] = now;
         }
+        static uint64_t lastQueue[4] = {};
+        uint64_t q[4];
+        for (int i = 0; i < 4; ++i) {
+            const uint64_t now = g_queueLists[i].load(std::memory_order_relaxed);
+            q[i] = now - lastQueue[i];
+            lastQueue[i] = now;
+        }
+        Log("native: per second: the game's lists by queue: %llu on the present queue (replayed), %llu on other direct "
+            "queues, %llu on compute queues, %llu on copy queues (those are NOT replayed: their output is shared by both "
+            "eyes); right eye: %llu frames refused (too many %s), %llu values refused (not finite or sane), %llu "
+            "shadow-only lists not replayed (one shadow map for both eyes)",
+            static_cast<unsigned long long>(q[0]), static_cast<unsigned long long>(q[1]),
+            static_cast<unsigned long long>(q[2]), static_cast<unsigned long long>(q[3]),
+            static_cast<unsigned long long>(s.refused), nstereo::PatchKindName(static_cast<uint8_t>(s.refusedKind)),
+            static_cast<unsigned long long>(s.insane), static_cast<unsigned long long>(s.shadowSkipped));
         Log("native: per second: the game's lists bound by address: %llu root CBVs, %llu root SRVs, %llu root UAVs, "
             "%llu buffer copies, %llu descriptor tables, %llu root-constant sets, %llu immediate buffer writes",
             static_cast<unsigned long long>(b[0]), static_cast<unsigned long long>(b[1]),
@@ -1062,8 +1138,22 @@ void OnMirrorInstalled() {
 void SetSignalFn(void* original) { g_signal.store(reinterpret_cast<PFN_Signal>(original), std::memory_order_release); }
 
 void OnEcl(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* lists) {
-    if (!Armed() || !g_replayOn.load(std::memory_order_relaxed) || !lists || queue != PresentQueue() ||
-        presenthook::InPresent())
+    if (!Armed()) return;
+    // Which queues the game's work goes to (run23: 7 compute queues): async compute is never replayed.
+    if (!presenthook::InPresent() && queue) {
+        static thread_local ID3D12CommandQueue* lastQ = nullptr;
+        static thread_local int lastType = 0;
+        if (queue != lastQ) {
+            lastQ = queue;
+            lastType = static_cast<int>(queue->GetDesc().Type);
+        }
+        const int slot = queue == PresentQueue() ? 0
+                         : lastType == D3D12_COMMAND_LIST_TYPE_DIRECT ? 1
+                         : lastType == D3D12_COMMAND_LIST_TYPE_COMPUTE ? 2
+                                                                        : 3;
+        g_queueLists[slot].fetch_add(n, std::memory_order_relaxed);
+    }
+    if (!g_replayOn.load(std::memory_order_relaxed) || !lists || queue != PresentQueue() || presenthook::InPresent())
         return;
     std::lock_guard lock(g_frameMutex);
     for (UINT i = 0; i < n; ++i) {
@@ -1157,6 +1247,7 @@ void OnReset(void* list) {
     info->roots.clear();
     info->binds.clear();
     info->tables.clear();
+    info->shadowPasses = info->otherPasses = 0;
     ReleaseSRWLockExclusive(&info->lock);
 }
 
@@ -1250,11 +1341,32 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         g_frameNoMirror = g_frameTooMany = false;
         ++g_frameNo;
     }
+    if (backbuffer) {
+        const D3D12_RESOURCE_DESC bd = backbuffer->GetDesc();
+        g_screenW.store(static_cast<uint32_t>(bd.Width), std::memory_order_relaxed);
+        g_screenH.store(bd.Height, std::memory_order_relaxed);
+    }
     const bool unsafe = g_frameUnsafe.exchange(false, std::memory_order_acq_rel);
     const int64_t nowQpc = Qpc();
     const double frameMs = g_lastPresentQpc ? Ms(nowQpc - g_lastPresentQpc) : 0.0;
     g_lastPresentQpc = nowQpc;
     const ReplaySkip safety = g_safety.Judge(frameMs, unsafe);
+    // Frames collapsing while the right eye is patched (run23: 13 presents a second, then a GPU hang): patching
+    // pauses for 30 s at the third slow frame within 2 s; the replay itself goes on (or skips, as loads do).
+    if (eyes && frameMs > 50.0) {
+        static uint64_t slow[3] = {};
+        static int slowAt = 0;
+        const uint64_t now = GetTickCount64();
+        slow[slowAt] = now;
+        slowAt = (slowAt + 1) % 3;
+        const uint64_t oldest = slow[slowAt];
+        if (oldest && now - oldest < 2000 && now >= g_patchPausedUntil.load()) {
+            g_patchPausedUntil.store(now + 30000);
+            Log("native: PATCHING PAUSED for 30 s: three frames over 50 ms within 2 s while the right eye was patched "
+                "(the right eye shows the left's view meanwhile)");
+            LogFlush();
+        }
+    }
     {
         std::lock_guard lock(g_statsMutex);
         ++g_stats.frames;
@@ -1294,7 +1406,26 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     std::vector<uint64_t> tableHandles;
     std::vector<Range> regions = std::move(cbvs);
     for (Range& r : regions) r.kinds |= nstereo::kFromCbv;
+    // With `eyes`, the shadow-only lists are left out of the right eye's replay: it reads the maps the left eye's
+    // lists drew (one map for both eyes, Genko NATIVE-STEREO.md B10), and their constants are not patched.
+    std::vector<void*> replayLists;
+    replayLists.reserve(lists.size());
+    size_t shadowSkipped = 0;
     for (void* l : lists) {
+        ListInfo* info = InfoOf(l, false);
+        bool shadowOnly = false;
+        if (eyesNow && info) {
+            AcquireSRWLockShared(&info->lock);
+            shadowOnly = info->shadowPasses > 0 && info->otherPasses == 0;
+            ReleaseSRWLockShared(&info->lock);
+        }
+        if (shadowOnly) {
+            ++shadowSkipped;
+            continue;
+        }
+        replayLists.push_back(l);
+    }
+    for (void* l : replayLists) {
         ListInfo* info = InfoOf(l, false);
         if (!info) continue;
         AcquireSRWLockShared(&info->lock);
@@ -1397,7 +1528,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     std::vector<ID3D12CommandList*> submit;
     submit.reserve(lists.size() + 1);
     submit.push_back(ours);
-    for (void* l : lists) submit.push_back(static_cast<ID3D12CommandList*>(l));
+    for (void* l : replayLists) submit.push_back(static_cast<ID3D12CommandList*>(l));
     queue->ExecuteCommandLists(static_cast<UINT>(submit.size()), submit.data());
     if (eyesNow) {
         queue->Signal(g_fence.Get(), ++v);  // waitC: the right eye's lists are done
@@ -1416,7 +1547,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         std::lock_guard lock(g_statsMutex);
         ++g_stats.ran;
         if (eyesNow) ++g_stats.eyes;
-        g_stats.lists += lists.size();
+        g_stats.lists += replayLists.size();
+        g_stats.shadowSkipped += shadowSkipped;
         g_stats.restores += back.size();
     }
     static bool firstLogged = false;

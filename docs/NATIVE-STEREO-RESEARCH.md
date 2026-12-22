@@ -906,3 +906,40 @@ From the log:
 - **A dump every 10 s:** the 512 bytes around a view-projection of our camera, each 16-byte row with what
   the 4×4 starting there is (our camera's view, view-projection, camera world, inverse view-projection,
   3-row forms, a projection, or a view of another camera). It answers what else the block holds.
+
+### 8o. Run23: a GPU hang from over-matching; one shadow map, like Genkō (2026-12-21)
+
+**Run23** (`b793591`, the AC test, TAA and motion blur off):
+- The good seconds patched about 1000 inverse view-projections a second, with views, view-projections and
+  3-row views besides. The owner still saw "lighting map errors" in the right eye.
+- At 22:01:46 the count jumped to 17 110 inverses in 21 frames: the structural test was over-matching.
+- Presents then fell to 13 a second, then 0. At 22:01:57 the device was removed (`DXGI_ERROR_DEVICE_HUNG`).
+- Then a crash: a fail-fast (`0xC0000409`) in `virtualdesktop-openxr.dll` on the XR thread. It is a
+  consequence of the removed device, not our code.
+- The dump at 22:01:42 shows per-draw constant buffers that hold the camera's view-projection beside
+  translation-only object matrices. So view matrices are spread over many small per-draw buffers.
+- The game makes 7 compute queues.
+
+**The owner:** "I think we fixed maps by just using one map in genko." That is Genkō's B10: the sun's
+cascades are fitted once and both eyes read one shadow map.
+
+**Built:**
+- **One shadow map for both eyes.**
+  - Each list's passes are classified as the mirror records them: depth-only at a size other than the
+    screen's is a shadow or light-map pass; anything else is another pass.
+  - With `eyes`, a list with shadow passes only is left out of the right eye's replay. The right eye reads
+    the maps the left eye's lists drew.
+  - Such a list's constants and transitions are not touched.
+  - Its lists still free their mirrors as before.
+- **A stricter inverse view-projection.** Beside the shape, column 3 must be the forward axis (its forward
+  part 1, length at most 1.01), and columns 0 and 1 must be a sane lens. A self-test makes the same shape
+  with another column 3 fail.
+- **Caps.** At most 512 views, 512 view-projections, 1024 camera worlds, 256 inverses, 2048 positions, 1024
+  3-row views and 512 3-row worlds a frame. Over any of them, the whole frame's patch is put back before
+  the replay runs, and the frame counts as "refused".
+- **Every value written** must be finite and within ±10^7.
+- **Back-off.** Three frames over 50 ms within 2 s while the right eye is patched pause the patching for
+  30 s, logged.
+- **The queues.** The log now counts the lists per second on the present queue (replayed) and on other
+  direct, compute and copy queues. Those are not replayed: both eyes share their output. That says whether
+  lighting work runs on async compute.

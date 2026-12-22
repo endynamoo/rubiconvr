@@ -2167,6 +2167,14 @@ DWORD WINAPI ProbeThread(void*) {
 
 bool Enabled() { return g_enabled.load(std::memory_order_relaxed); }
 
+bool TargetSize(uint64_t handle, uint32_t* width, uint32_t* height) {
+    const Target t = TargetOf(static_cast<SIZE_T>(handle));
+    if (!t.known) return false;
+    *width = t.width;
+    *height = t.height;
+    return true;
+}
+
 size_t UploadList(uint64_t* vas, uint64_t* sizes, size_t max) {
     size_t n = 0;
     AcquireSRWLockShared(&g_uploadLock);
