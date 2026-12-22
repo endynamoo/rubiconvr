@@ -353,6 +353,29 @@ void TestBones() {
         loose.Tick(bone, at);
     }
     Check(!loose.Done(), "an arm that moves is not measured");
+    Check(loose.Why() == NoMeasure::Moves && loose.WhyText().find("still at only 0 of 100 looks") != std::string::npos, "... and it says that it moved");
+    Measure slow;   // a hand that is still for a moment now and then: the moments add up, whatever is said meanwhile
+    for (n = 0; n < 200 && !slow.Done(); ++n) {
+        bone.t.x = n % 5 < 2 ? 9.0f : 9 + 0.05f * static_cast<float>(n % 5);
+        slow.Tick(bone, at);
+        if (n == 50) slow.CountAnew();
+    }
+    Check(slow.Done() && slow.Fits() && n > 90 && Near(slow.Result().t, {1, 0, 0}, 1e-3f), "still for a moment now and then: measured in the end");
+    Measure torn, blind, distant;
+    for (n = 0; n < 100; ++n) {   // still for ten looks, then a hand's width further
+        bone.t.x = 9 + 0.1f * static_cast<float>(n / 10);
+        torn.Tick(bone, at);
+    }
+    Check(!torn.Done() && torn.Why() == NoMeasure::Disagrees && torn.WhyText().find("9 times, 90 of 100") != std::string::npos,
+          "still looks that do not agree: it says so, with the last");
+    for (n = 0; n < 5; ++n) blind.Failed(n < 2 ? NoMeasure::Pose : NoMeasure::Bone);
+    blind.Tick(bone, at);
+    Check(blind.Tries() == 6 && blind.Why() == NoMeasure::Bone && blind.WhyText().find("weapon bone") != std::string::npos,
+          "looks that could not be read: the commonest reason");
+    bone.t.x = 5;
+    for (n = 0; n < 100 && !distant.Tick(bone, at); ++n) {}
+    Check(distant.Done() && !distant.Fits() && distant.Why() == NoMeasure::Far && distant.WhyText().find("(5.000, 0.000, 0.000)") != std::string::npos,
+          "a weapon metres from the hand is not taken, and it says how far");
     right.Measured(off.Result());
     const Watched measured = right.Now();
     Check(measured.generation == r.generation + 1 && measured.rig->measured && !r.rig->measured && Near(measured.rig->toWeapon.t, {1, 0, 0}, 1e-3f),
@@ -406,7 +429,7 @@ struct Game {
     Cutter cutter{Arm::Right};
     Gate gate;
     Bones last;
-    bool have = false;
+    bool have = false, noRig = false;
 
     Game() {
         rig.model = "WP_R_1820";
@@ -436,7 +459,7 @@ struct Game {
     void Step(int rounds, bool active, float elapsed, float total, float share, bool ours = false, int aside = 0) {
         Frame f;
         f.t = t;
-        f.rig = &rig;
+        f.rig = noRig ? nullptr : &rig;
         f.generation = generation;
         f.count.ok = true;
         f.count.weapon = weapon;
@@ -513,6 +536,21 @@ void TestTrack() {
     g.Rest(1, 30);
     Check(g.cuts.size() == 2 && Near(g.cuts[1].track.rest[1].t, {1.1f, 0, 0}) && Near(g.cuts[1].track.sample[0].bone[1].t, {1.1f, 0, 0}),
           "a track is in the weapon bone's frame");
+    Check(!g.cuts[1].track.measured && Near(g.cuts[1].track.toWeapon.t, {1, 0, 0}) && g.cuts[1].track.left == 0, "... it says how the model stood");
+    g.rig.measured = true;
+    g.generation = 9;
+    g.Rest(0.5, 0);
+    g.Reload(2);
+    g.Rest(1, 30);
+    Check(g.cuts.size() == 3 && g.cuts[2].track.measured && g.cuts[2].track.left == 0, "measured, and from empty: the track says both");
+    // A weapon without a description after one with: nothing of the last one's is left in it.
+    g.noRig = true;
+    g.generation = 10;
+    g.Rest(0.5, 0);
+    g.Reload(2);
+    g.Rest(1, 30);
+    Check(g.cuts.size() == 4 && !g.cuts[3].track.measured && Near(g.cuts[3].track.toWeapon.t, {}) && Near(g.cuts[3].track.sample[0].bone[1].t, {0.1f, 0, 0}),
+          "no description: the model's own space, not the last weapon's place");
 }
 
 void TestTrackEnds() {
@@ -521,7 +559,7 @@ void TestTrackEnds() {
         g.Rest(1, 12);
         g.Reload(2, 1, 12);
         g.Rest(1, 30);
-        Check(g.cuts.size() == 1 && !g.cuts[0].FromEmpty() && g.cuts[0].roundsBefore == 12 && g.cuts[0].Loaded(), "a reload with rounds left says so");
+        Check(g.cuts.size() == 1 && !g.cuts[0].FromEmpty() && g.cuts[0].roundsBefore == 12 && g.cuts[0].track.left == 12 && g.cuts[0].Loaded(), "a reload with rounds left says so");
     }
     {
         Game g;

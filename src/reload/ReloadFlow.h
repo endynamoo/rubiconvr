@@ -14,6 +14,9 @@
 //   Seating -> Idle           Seated       Flow::perfect when it was slammed in
 //   Idle -> Seating           Grabbed      the quick reload: the weapon itself at a hip, grip and thumb held: Flow::own
 //   any                       DryFire      the trigger pulled on an empty weapon
+//   Idle -> Parts             PartUp, PartTouched, PartShut: a weapon with a plan is loaded when its own parts are shut as
+//                             well (PartWork.h, one an arm); without one, with Seated. A hand at a part is not busy: the
+//                             other weapon's magazine goes its way meanwhile, and Parts is told while none is on its way
 //
 // THE RESTING THUMB. In play a thumb lies on the rest most of the time, so a touch says little. A magazine is taken by
 //   1. a NEW touch (the thumb was off for `lift`) inside a hip's zone, or made up to `early` before the hand got there;
@@ -51,6 +54,8 @@
 #include <cstdint>
 
 #include "body/VrikMath.h"
+#include "reload/PartTypes.h"
+#include "reload/PartWork.h"
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadTypes.h"
 #include "xr/StereoPose.h"
@@ -90,6 +95,9 @@ inline constexpr float kFlickQuiet = 0.3f;   // s since that gun's trigger
 inline constexpr float kFlickAgain = 0.6f;   // s to the next
 inline constexpr float kFlickHip = 26.0f;    // cm: nearer a hip the gun is on its way to a holster
 inline constexpr float kThrowWait = 3.2f;    // s for the game to take a thrown magazine out (AmmoHold.h kSeatWaitMs)
+// The weapon's parts.
+inline constexpr float kPartsMay = 0.5f;     // s the game's side may not hold this weapon before its parts are the game's again
+inline constexpr float kAfterGame = 0.1f;    // s past the game's own reload its parts are kept shut: it may still lift them
 
 inline float SmoothStep(float t) {
     t = std::clamp(t, 0.0f, 1.0f);
@@ -108,11 +116,13 @@ struct HandIn {
     bool tracked = false;
     bool rest = false;     // the thumbrest is touched
     bool trigger = false;  // pulled
+    bool grip = false;     // squeezed: takes hold of a part that is to be pulled
     bool pair = false;     // this step: thumb and grip closed at a hip, and the grip is the reload's (carry/CarryFlow.h)
     bool behind = false;   // behind a shoulder, where a holster is (carry/CarryFlow.h): then it is at no hip
     V3 body;               // the player's hand from the neck: x right, y up, z ahead of the body, cm (BodyFrame)
     Place world;           // the AC's hand where the player has it, before any pull: z up out of the fist (the thumb's
                            // side), y the way the fingers point
+    V3 palm;               // its palm in that place's own frame, metres: what meets a part (`world` is the hand bone's)
 };
 
 struct Input {
@@ -124,20 +134,23 @@ struct Input {
     Place well[kArms];    // each arm's own weapon's
     bool ejects[kArms] = {};  // somebody takes a thrown magazine out of this weapon (`sim`, or the game's side with `hold on`)
     Quat turn;            // the AC's in the world: its turning is not the hands'
+    // The weapons' own parts. Without either a weapon is loaded by its magazine alone.
+    Place gun[kArms];     // each arm's weapon bone, its own axes: a plan's frame (PartTypes.h)
+    const WeaponPlan* plan[kArms] = {};  // the plan of the weapon in it, for this step; null: none
 };
 
 // What the holsters must know before they take a grip (carry/CarryFlow.h), as of the last step.
 struct ForGrips {
     bool on = false;
     float pair = 0, after = 0;               // the words
-    bool out[kArms] = {};                    // this arm's magazine is out, and the reserve has another
+    bool out[kArms] = {};                    // this arm's magazine is out, and the reserve has another; or a part is open
     bool part[kArms] = {};                   // it is in, with rounds gone
     float held[kArms] = {1e9f, 1e9f};        // s since this hand had a magazine; 0: it has one
     float took[kArms] = {1e9f, 1e9f};        // s since it took one
 };
 
 // Why a new touch took nothing, for the log.
-enum class Miss : uint8_t { None, NotAtHip, NotRead, NoMagazine, Full, StillIn, JustSeated, OwnOut };
+enum class Miss : uint8_t { None, NotAtHip, NotRead, NoMagazine, Full, StillIn, JustSeated, PartOpen, OwnOut };
 inline const char* MissText(Miss m) {
     switch (m) {
         case Miss::NotAtHip: return "not at a hip";
@@ -146,6 +159,7 @@ inline const char* MissText(Miss m) {
         case Miss::Full: return "the other arm's magazine is full";
         case Miss::StillIn: return "the other arm's magazine is still in: it has to be out first (fired empty, or `eject flick`)";
         case Miss::JustSeated: return "one just went in";
+        case Miss::PartOpen: return "the other arm's magazine is in, but a part of that weapon is still open: shut it by hand (docs/RELOAD-PARTS.md)";
         case Miss::OwnOut: return "the other arm needs none, this hand's own weapon does: hold the grip as well";
         default: return "";
     }
@@ -165,6 +179,16 @@ struct Output {
     float hipCm[kArms] = {-1, -1};  // to the nearer hip; -1: not tracked
     float wellCm = -1;          // the magazine in the hand to the well's line; -1: no magazine, or no well
     float lineCm = 0;           // on the line: how far before the well
+    // The weapons' own parts.
+    PartsWanted parts;          // all but `tickMs`
+    bool partTouched[kArms] = {};         // a hand is on this weapon's part
+    float partCm[kArms] = {-1, -1};       // ... or this far from it; -1: no part to be worked, or not known
+    float partGone[kArms] = {};           // how much of its way that part has: 0 as it was found, 1 where it locks
+    bool partTap[kArms] = {};             // ... which is too short to feel
+    bool partWaits[kArms] = {};           // a part of this weapon is open, its magazine in, and no hand is on it
+    bool partGrip[kArms] = {};            // this HAND's grip is a part's, not its shoulder weapon's
+    bool eventTap = false;                // Flow::part of this step's event is one too short to feel
+    PartWork::Last lastShut[kArms];       // how the newest part of each weapon was shut
 };
 
 // ---- Places ------------------------------------------------------------------------------------------------------
@@ -459,6 +483,7 @@ public:
         raw_ = raw;
         Weapons(in, dt, &out);
         for (int i = 0; i < kArms; ++i) Flick(in, i, c, dt, &out);
+        for (int i = 0; i < kArms; ++i) QuickParts(i, c);
         dropShown_ = std::max(0.0f, dropShown_ - dt);
         switch (stage_) {
             case Stage::Idle:
@@ -471,7 +496,10 @@ public:
                 break;
             case Stage::Magnet: Pull(in, c, dt); break;
             case Stage::Seating: Seat(in, c, dt); break;
+            case Stage::Parts: break;  // never `stage_`: told in Fill
         }
+        for (int i = 0; i < kArms; ++i) PartsOf(in, i, c, dt, gap);
+        DrawToPart(c, dt);
         for (int i = 0; i < kArms; ++i) {
             sinceTook_[i] += dt;
             sinceHeld_[i] = stage_ != Stage::Idle && I(hand_) == i ? 0.0f : sinceHeld_[i] + dt;
@@ -487,7 +515,7 @@ public:
         g.pair = c.pair;
         g.after = c.after;
         for (int i = 0; i < kArms; ++i) {
-            g.out[i] = out_[i];
+            g.out[i] = out_[i] || work_[i].Working();
             g.part[i] = part_[i];
             g.held[i] = sinceHeld_[i];
             g.took[i] = sinceTook_[i];
@@ -496,7 +524,7 @@ public:
     }
 
 private:
-    static constexpr int kQueue = 8;
+    static constexpr int kQueue = 16;  // one leaves a step; two weapons' parts all at once are eight
 
     static int I(Arm a) { return static_cast<int>(a); }
     Arm Weapon() const { return own_ ? hand_ : Other(hand_); }
@@ -505,7 +533,8 @@ private:
         Event event = Event::None;
         Arm weapon = Arm::Right;
         bool thrown = false, perfect = false;
-        int bonus = 0;
+        int bonus = 0, part = -1, left = 0;
+        bool byHand = false;
     };
     void Say(Event e, Arm weapon) { Say(Said{e, weapon}); }
     void Say(const Said& s) {
@@ -517,6 +546,7 @@ private:
         for (int i = 0; i < kArms; ++i) {
             const Ammo& a = in.ammo[i];
             settle_[i] = std::max(0.0f, settle_[i] - dt);
+            sinceOut_[i] += dt;
             if (thrown_[i] > 0 && (thrown_[i] -= dt) <= 0 && rounds_[i] > 0) oldOut_[i] = false;  // the game never took it out
             const bool pulled = in.hand[i].trigger && !trigger_[i];
             trigger_[i] = in.hand[i].trigger;
@@ -532,13 +562,18 @@ private:
                 if (a.inMagazine > rounds_[i]) {
                     oldOut_[i] = false;
                     settle_[i] = thrown_[i] = 0;
-                } else if (a.inMagazine == 0 && rounds_[i] > 0 && a.feed == Feed::Magazine && !oldOut_[i]) {
-                    oldOut_[i] = true;
-                    Say(Event::OldOut, static_cast<Arm>(i));
+                } else if (a.inMagazine == 0 && rounds_[i] > 0) {
+                    if (!oldOut_[i]) sinceOut_[i] = 0;  // else it was thrown out, a moment ago
+                    if (work_[i].Is(PartWork::Phase::Done)) work_[i].Forget();
+                    if (a.feed == Feed::Magazine && !oldOut_[i]) {
+                        oldOut_[i] = true;
+                        Say(Event::OldOut, static_cast<Arm>(i));
+                    }
                 }
             } else {
                 oldOut_[i] = false;
                 settle_[i] = thrown_[i] = 0;
+                sinceOut_[i] = 1e9f;
             }
             seen_[i] = true;
             weapon_[i] = a.weapon;
@@ -548,7 +583,12 @@ private:
             out_[i] = dry_[i] && a.reserve > 0 && settle_[i] <= 0;
             part_[i] = ByHand(a.feed) && a.inMagazine > 0 && !IsFull(a);
             out->flow.withhold[i] = dry_[i];
-            if (dry_[i] && pulled) Say(Event::DryFire, static_cast<Arm>(i));
+            // Loaded a moment ago, the game's count not up yet: no click after the sound that says so.
+            if (dry_[i] && pulled && settle_[i] <= 0) {
+                Said s{Event::DryFire, static_cast<Arm>(i)};
+                s.part = work_[i].At();
+                Say(s);
+            }
         }
     }
 
@@ -570,6 +610,7 @@ private:
         }
         oldOut_[i] = true;
         thrown_[i] = kThrowWait;
+        sinceOut_[i] = 0;
         Said s{Event::OldOut, static_cast<Arm>(i)};
         s.thrown = true;
         Say(s);
@@ -581,6 +622,7 @@ private:
         *empty = false;
         if (!a.ok) return Miss::NotRead;
         if (!ByHand(a.feed)) return Miss::NoMagazine;
+        if (work_[w].Working()) return Miss::PartOpen;
         if (IsFull(a)) return Miss::Full;
         if (a.inMagazine > 0) return Miss::StillIn;
         if (settle_[w] > 0) return Miss::JustSeated;
@@ -604,13 +646,13 @@ private:
 
     void Take(const Input& in, const Config& c, Output* out) {
         if (blend_ > 0) return;  // the hand of the last one is still on its way back; a new touch waits
-        bool own[kArms] = {};    // this hand's own weapon wants one, and may have it the quick way
+        bool own[kArms] = {};    // this hand's own weapon wants one, or a part of it shut, and may have it the quick way
         for (int i = 0; i < kArms; ++i) {
             bool empty = false;
-            own[i] = c.quick > 0 && Need(in, i, &empty) == Miss::None && !empty;
+            own[i] = c.quick > 0 && ((Need(in, i, &empty) == Miss::None && !empty) || work_[i].Working());
         }
         for (int i = 0; i < kArms; ++i) {
-            if (pair_[i] <= 0 || !own[i]) continue;
+            if (pair_[i] <= 0 || !own[i] || work_[i].Working()) continue;  // a part: QuickParts
             arrived_ = false;
             paired_ = true;
             Begin(i, true, Stage::Seating);
@@ -791,6 +833,22 @@ private:
         stage_ = Stage::Seating;
     }
 
+    // PartWork's events, as weapon `w`'s. The one that shuts the last part loads it.
+    auto PartSay(int w) {
+        return [this, w](Event e, int part, bool byHand, bool perfect, int left) {
+            Said s{e, static_cast<Arm>(w)};
+            s.part = part;
+            s.byHand = byHand;
+            s.left = left;
+            s.perfect = perfect;
+            if (e == Event::PartShut && left == 0) {
+                s.bonus = perfect ? work_[w].Bonus() : 0;
+                settle_[w] = kSettle;
+            }
+            Say(s);
+        };
+    }
+
     void Seat(const Input& in, const Config& c, float dt) {
         Ends(in, dt);
         seating_ += dt;
@@ -821,7 +879,94 @@ private:
         Said s{Event::Seated, Weapon()};
         s.perfect = !own_ && slam_ > 0;
         s.bonus = s.perfect ? BonusRounds(last_[w], c.bonus) : 0;
+        if (!work_[w].Is(PartWork::Phase::Out)) return Say(s);  // no plan: that loads it
+        // Its parts are still open. The bonus comes with the last of them.
+        s.left = work_[w].Parts();
+        work_[w].MagazineIn(s.perfect, s.bonus);
+        s.bonus = 0;
+        settle_[w] = 0;
         Say(s);
+        if (own_) work_[w].ShutAll(c, PartSay(w));
+    }
+
+    // ---- The weapon's own parts ------------------------------------------------------------------------------------------
+
+    // The gun itself at a hip, thumb and grip: whatever is still open on it goes shut, even while the other hand is not done.
+    void QuickParts(int i, const Config& c) {
+        if (pair_[i] <= 0 || c.quick <= 0 || !work_[i].Working()) return;
+        if (unread_[i] > 0 || weapon_[i] != work_[i].Weapon() || rounds_[i] > 0) return;
+        pair_[i] = 0;
+        touched_[i] = false;
+        thumb_[i].Use();
+        work_[i].ShutAll(c, PartSay(i));
+    }
+
+    void PartsOf(const Input& in, int i, const Config& c, float dt, bool gap) {
+        using Phase = PartWork::Phase;
+        PartWork& w = work_[i];
+        const Ammo& a = in.ammo[i];
+        const bool may = c.parts && in.ejects[i];
+        mayNot_[i] = may ? 0.0f : mayNot_[i] + dt;
+        const bool other = a.ok && (a.weapon != w.Weapon() || !ByHand(a.feed));
+        const HandIn& h = in.hand[1 - i];
+        const bool seen = h.tracked && h.world.ok;
+        Place palm = h.world;
+        if (seen) palmAt_[i] = h.palm;
+        if (seen) palm.pos = palm.pos + vrik::Rot(TurnOf(h.world), h.palm);
+        partEnds_[i].Step(seen, palm, in.gun[i].ok, in.gun[i]);
+        if (gap) w.LoseHand();
+        switch (w.phase()) {
+            case Phase::Done:
+                // Kept shut until it has its rounds and the game's own animation would be over. Never loaded: from the start.
+                if (other || unread_[i] > kAmmoHold || (settle_[i] <= 0 && (a.inMagazine <= 0 || sinceOut_[i] >= w.Seconds() + kAfterGame))) w.Forget();
+                break;
+            case Phase::Work:
+                if (other) {
+                    w.Forget();
+                    break;
+                }
+                if (unread_[i] > kAmmoHold) {  // put away, or not read: it is shut when it is there again
+                    w.LoseHand();
+                    away_[i] = true;
+                }
+                if (!a.ok) return;
+                if (a.inMagazine > 0) return w.Forget();  // the game loaded it itself, or a supply did
+                if (away_[i] || !c.parts) {
+                    away_[i] = false;
+                    return w.ShutAll(c, PartSay(i));
+                }
+                break;
+            case Phase::Out:
+                if (other || !out_[i] || mayNot_[i] > kPartsMay || !c.parts) w.Forget();
+                break;
+            case Phase::Theirs: break;
+        }
+        if (w.Is(Phase::Theirs)) {
+            away_[i] = false;
+            if (!out_[i] || !a.ok || !may || !PartWork::Good(in.plan[i], a.weapon)) return;
+            w.Begin(*in.plan[i], u_, c.partsZone);
+        }
+        PartHandIn hand;
+        const PairOf& p = partEnds_[i];
+        hand.seen = p.haveA && p.haveB;
+        if (hand.seen) hand.at = p.aInB.pos * (1.0f / u_);
+        hand.grip = h.grip;
+        w.Step(hand, sinceOut_[i], dt, c, PartSay(i));
+    }
+
+    // The AC's hand is drawn onto the part it works, eased as onto the well's line. One hand at a time.
+    void DrawToPart(const Config& c, float dt) {
+        V3 to[kArms];
+        float want[kArms] = {};
+        for (int i = 0; i < kArms; ++i) {
+            const bool carries = stage_ != Stage::Idle && I(hand_) == 1 - i;
+            want[i] = carries || away_[i] ? 0.0f : work_[i].Draw(&to[i]);
+        }
+        if (partPull_ <= 0) partOf_ = want[0] > want[1] ? 0 : 1;
+        const float w = want[partOf_];
+        if (w > 0) partTo_ = to[partOf_] * u_;
+        const auto step = [dt](float s) { return s > 0 ? dt / s : 1.0f; };
+        partPull_ = partPull_ < w ? std::min(w, partPull_ + step(c.lock)) : std::max(w, partPull_ - step(c.back));
     }
 
     // The magazine on the well's line, and the AC's hand that holds it there.
@@ -832,6 +977,74 @@ private:
         return {l.pos - vrik::Rot(turn, Hold(c)), turn};
     }
     Place Shown() const { return shown_; }
+
+    // Two places, each remembered in the other's frame: one that is not read for a moment is where it was from the other.
+    struct PairOf {
+        bool haveA = false, haveB = false, both = false;
+        Pose3 a, b, aInB, bInA;
+        void Step(bool seeA, const Place& pa, bool seeB, const Place& pb) {
+            haveA = seeA;
+            haveB = seeB;
+            if (seeA) a = PoseOf(pa);
+            if (seeB) b = PoseOf(pb);
+            if (seeA && seeB) {
+                aInB = Into(b, a);
+                bInA = Into(a, b);
+                both = true;
+            } else if (seeA && both) {
+                b = OutOf(a, bInA);
+            } else if (seeB && both) {
+                a = OutOf(b, aInB);
+            }
+        }
+    };
+
+    // The part's pull into the Flow, on top of what the well's still has of the same hand.
+    void PartPull(const Config& c, Flow* f) const {
+        const float k = c.arm ? SmoothStep(partPull_) : 0.0f;
+        const PairOf& p = partEnds_[partOf_];
+        const Arm hand = Other(static_cast<Arm>(partOf_));
+        const bool well = f->pull > 0 && f->pullTo.ok;
+        if (k <= 0 || !p.both || ((well || stage_ != Stage::Idle) && f->hand != hand)) return;
+        const V3 to = p.b.pos + vrik::Rot(p.b.turn, partTo_) - vrik::Rot(p.a.turn, palmAt_[partOf_]);  // the bone, for the palm there
+        const float was = well ? f->pull : 0.0f, all = 1.0f - (1.0f - was) * (1.0f - k);
+        const V3 pos = well ? vrik::Lerp(f->pullTo.pos, to, k / all) : to;
+        const Quat turn = well ? vrik::Nlerp(TurnOf(f->pullTo), p.a.turn, k / all) : p.a.turn;
+        f->hand = hand;
+        f->pullTo = At(pos, turn);
+        f->pull = all;
+    }
+
+    // What the parts add to the answer.
+    void FillParts(const Config& c, Output* out) const {
+        Flow& f = out->flow;
+        // Told while no magazine is on its way: the weapon whose part a hand is on, or is drawn to.
+        int w = -1;
+        for (int i = 0; i < kArms; ++i)
+            if (work_[i].Working() && !away_[i] && (w < 0 || work_[i].Touched() || (!work_[w].Touched() && partPull_ > 0 && partOf_ == i))) w = i;
+        if (stage_ == Stage::Idle && w >= 0 && !(f.pull > 0 && hand_ != Other(static_cast<Arm>(w)))) {
+            f.stage = Stage::Parts;
+            f.hand = Other(static_cast<Arm>(w));
+            f.own = false;
+            f.part = work_[w].At();
+        }
+        PartPull(c, &f);
+        PartsWanted& p = out->parts;
+        for (int i = 0; i < kArms; ++i) {
+            const PartWork& k = work_[i];
+            p.hold[i] = !k.Is(PartWork::Phase::Theirs);
+            p.weapon[i] = p.hold[i] ? k.Weapon() : 0;
+            p.magazineOut[i] = k.Is(PartWork::Phase::Out);
+            for (int n = 0; n < kMostParts; ++n) p.open[i][n] = away_[i] ? 0.0f : k.Open(n);
+            out->partTouched[i] = k.Touched();
+            out->partCm[i] = k.HandCm();
+            out->partGone[i] = k.Gone();
+            out->partTap[i] = k.Taps(k.At());
+            out->partWaits[i] = k.Working() && !k.Touched() && !away_[i];
+            out->partGrip[1 - i] = k.WantsGrip();
+            out->lastShut[i] = k.last();
+        }
+    }
 
     void Fill(const Input& in, const Config& c, Output* out) {
         Flow& f = out->flow;
@@ -867,12 +1080,15 @@ private:
         }
         shown_ = f.magazine;
         if (stage_ == Stage::Idle && dropShown_ > 0) f.magazine = dropAt_;
+        FillParts(c, out);
         // One event a step, in the order they happened, so a reader that keeps up sees each.
         if (queued_ > 0) {
             event_ = queue_[0];
             for (int i = 1; i < queued_; ++i) queue_[i - 1] = queue_[i];
             --queued_;
             ++seq_;
+            f.part = event_.part;
+            out->eventTap = work_[I(event_.weapon)].Taps(event_.part);
         }
         f.eventSeq = seq_;
         f.event = event_.event;
@@ -880,6 +1096,8 @@ private:
         f.thrown = event_.thrown;
         f.perfect = event_.perfect;
         f.bonus = event_.bonus;
+        f.partsLeft = event_.left;
+        f.byHand = event_.byHand;
     }
 
     Mode was_ = Mode::Away;
@@ -906,6 +1124,16 @@ private:
     RollMeter roll_[kArms];
     float sinceTrigger_[kArms] = {1e9f, 1e9f}, sinceFlick_[kArms] = {1e9f, 1e9f};
     float thrown_[kArms] = {};  // s the game still has to take a thrown magazine out
+    // The weapons' own parts.
+    PartWork work_[kArms];
+    float sinceOut_[kArms] = {1e9f, 1e9f};  // s since this magazine flew out
+    float mayNot_[kArms] = {};  // s the game's side has not been able to hold it
+    bool away_[kArms] = {};     // a part was open as the weapon was put away
+    PairOf partEnds_[kArms];    // a: the other arm's palm; b: this arm's gun
+    V3 palmAt_[kArms];          // that palm from its hand bone, in the hand's frame
+    int partOf_ = 1;            // whose part a hand is drawn to
+    float partPull_ = 0;        // before the smooth step
+    V3 partTo_;                 // the hand's place then, metres in the weapon's frame
 
     // The magazine on its way.
     float held_ = 0, handLost_ = 0, wellLost_ = 0, ammoLost_ = 0;

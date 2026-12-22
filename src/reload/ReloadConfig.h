@@ -58,6 +58,13 @@ struct Config {
     float bonus = 0.15f;             // rounds over the magazine's size, a share of it, from the reserve
     // A part-used magazine thrown out on purpose: the gun rolled sharply about its barrel by this much; 0: no way to.
     float flick = 0;
+    // The weapon's own parts, for a weapon with a plan (docs/RELOAD-PARTS.md).
+    bool parts = true;               // off: every weapon is loaded with its magazine
+    bool learn = true;               // off: no reload ever runs by itself so that a weapon's parts can be learned from it
+    float partsZone = 11;            // cm beside a part's way in which a hand is on it; more where the plan is not sure
+    float partsWait = 4;             // s until a part nobody comes to shuts by itself
+    float perfectParts = 1.2f;       // s after the slam in which a part has to be struck shut for the bonus; 0: the slam alone
+    float partsHaptics = 1;          // 0..2: the parts' vibrations, on top of `haptics`
     // The rest.
     bool withhold = true;            // an empty weapon's trigger does not reach the game
     bool keepWalk = false;           // the walk goes on as it was while the left thumb is off the stick
@@ -123,13 +130,14 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"angle", &c.angle, 0, 180},         {"lock", &c.lock, 0, 2},          {"pull_in", &c.pullIn, 0, 500},
         {"back", &c.back, 0, 3},             {"turn", &c.turn, 0, 180},        {"haptics", &c.haptics, 0, 2},    {"sim_rate", &c.simRate, 0.1f, 100},
         {"pair", &c.pair, 0, 1},             {"after", &c.after, 0, 3},        {"slam_wait", &c.slamWait, 0, 2},
+        {"parts_zone", &c.partsZone, 3, 40}, {"parts_wait", &c.partsWait, 1, 60}, {"parts_haptics", &c.partsHaptics, 0, 2},
     };
     struct Switch {
         const char* word;
         bool* to;
     };
     const Switch switches[] = {{"arm", &c.arm}, {"withhold", &c.withhold}, {"keep_walk", &c.keepWalk},
-                               {"hint", &c.hint}, {"log", &c.log}, {"sim", &c.sim}};
+                               {"hint", &c.hint}, {"log", &c.log}, {"sim", &c.sim}, {"learn", &c.learn}};
     for (size_t start = 0; start <= text.size();) {
         size_t end = text.find('\n', start);
         if (end == std::string_view::npos) end = text.size();
@@ -174,6 +182,11 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "slam" && (arg == "on" || arg == "off")) c.slam = arg == "on" ? Config{}.slam : 0;
         else if (key == "slam" && num && v >= 20 && v <= 1000) c.slam = v;
         else if (key == "slam") add(&r.errors, at + "slam takes on, off, or cm/s from 20 to 1000");
+        else if (key == "parts" && (w.size() == 1 || arg == "on" || arg == "off")) c.parts = arg != "off";
+        else if (key == "parts") add(&r.others, key + " " + w[1]);  // the hold's (PartHold.h)
+        else if (key == "perfect_parts" && (arg == "on" || arg == "off")) c.perfectParts = arg == "on" ? Config{}.perfectParts : 0;
+        else if (key == "perfect_parts" && num && v >= 0.3f && v <= 5) c.perfectParts = v;
+        else if (key == "perfect_parts") add(&r.errors, at + "perfect_parts takes on, off, or seconds from 0.3 to 5");
         else if (key == "bonus" && arg == "off") c.bonus = 0;
         else if (key == "bonus" && num && v >= 0 && v <= 0.5f) c.bonus = v;
         else if (key == "bonus") add(&r.errors, at + "bonus takes off, or a share of the magazine from 0 to 0.5");
@@ -218,6 +231,15 @@ inline ConfigParse ParseConfig(std::string_view text) {
                   c.keepWalk ? "kept while the left hand reloads" : "stops with the thumb", c.haptics,
                   c.sim ? "; SIM: made-up magazines and wells" : "");
     r.notes = std::string(s) + more;
+    if (!c.parts) r.notes += "; the weapon's own parts are the game's (parts off)";
+    else if (!c.learn) r.notes += "; no reload runs by itself, also not to learn a weapon's parts (learn off)";
+    else {
+        char struck[96] = "the slam alone brings the bonus";
+        if (c.perfectParts > 0) std::snprintf(struck, sizeof(struck), "the bonus needs them struck shut within %g s as well", c.perfectParts);
+        std::snprintf(s, sizeof(s), "; a weapon with a plan is loaded when its parts are shut by hand (%g cm beside them, by themselves after %g s, %s, haptics %g)",
+                      c.partsZone, c.partsWait, struck, c.partsHaptics);
+        r.notes += s;
+    }
     if (c.sim) {
         std::snprintf(s, sizeof(s), " (%d rounds, %d in reserve, %g a second)", c.simRounds, c.simReserve, c.simRate);
         r.notes += s;

@@ -2,14 +2,18 @@
 // The game side's words in rubiconvr_reload.txt, next to the game's exe, re-read live (docs/RELOAD.md, the game
 // side). The file is shared with the reload's other parts: their words are theirs to judge (one is a `hold` too, with
 // two numbers). Pure: weapon_ammo_selftest.
-//   hold on               an arm weapon's reload waits for the player's magazine (off by default)
+// The file alone, empty or with `on`, is `hold on` and `perfect on`: the game never reloads an arm's weapon by itself (the
+// owner, 2026-12-22: "Reloading also can't be automatic if we want to push these reloading changes").
+//   hold on               an arm weapon's reload waits for the player's magazine (the default)
 //   hold left | right     only that arm
-//   hold off
+//   hold off              the game reloads by itself, whatever the hands do
 //   hold test N           no hands needed: each magazine is taken as put in N seconds after the reload began (1..60)
 //   hold test N early     and a reload starts 1.5 s after the last shot out of a part-used magazine
 //   hold test N perfect   and each counts as slammed in: with `perfect on`, its extra rounds (both words may follow N)
-//   perfect on            a perfect reload's extra rounds are written into the game, out of the reserve (off by default,
-//                         and only with `hold on`): 35 of 30
+//   perfect on            a perfect reload's extra rounds are written into the game, out of the reserve (the default; only
+//                         where the arm is held): 35 of 30
+//   perfect off           they are not: a perfect reload only sounds and feels like one
+//   sim                   made-up magazines for the hands: the game's own weapons reload by themselves
 //   time now | game       a seated magazine is ready at once (default), or after what the game's reload has left
 //   off                   everything of the reload
 // The probe has its own file, rubiconvr_reload_probe.txt: there, it is on.
@@ -45,6 +49,7 @@ struct ConfigParse {
 inline ConfigParse ParseConfig(const std::string& text) {
     ConfigParse r;
     Config& c = r.config;
+    c.hold[0] = c.hold[1] = c.perfect = true;  // the file is there; without one Config itself holds nothing
     bool off = false;
     std::istringstream in(text);
     std::string line;

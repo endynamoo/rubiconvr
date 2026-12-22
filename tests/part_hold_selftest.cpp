@@ -23,6 +23,8 @@ using vrik::kRad;
 
 namespace {
 
+using parthold::Gun;  // not the picture's (WellMath.h), which the plan's header brings along
+
 bool Near(V3 a, V3 b, float eps = 1e-3f) { return vrik::Len(a - b) < eps; }
 bool Near(const Qs& a, const Qs& b, float eps = 1e-3f) { return Near(a.t, b.t, eps) && Near(a.s, b.s, eps) && vrik::QAngle(a.q, b.q) < eps; }
 Qs At(float x, float y, float z, Quat q = {}) { return Qs{{x, y, z}, q, {1, 1, 1}}; }

@@ -595,6 +595,12 @@ rv_selftest(magazine_draw_selftest SOURCES src/reload/MagDraw.cpp src/common/Log
 target_compile_definitions(magazine_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
 # --- end Reload picture -----------------------------------------------------------------------
+# --- Reload parts: the plan --------------------------------------------------------------------
+# A weapon's plan from one watched reload (docs/RELOAD-PARTS.md; src/reload/PartPlan.h, pure), learned once and kept on
+# the player's own PC (PartPlanStore.h, .cpp).
+target_sources(rubiconvr PRIVATE src/reload/PartPlanStore.cpp)
+rv_selftest(part_plan_selftest)
+# --- end Reload parts: the plan ----------------------------------------------------------------
 # --- Reload parts: the hold -------------------------------------------------------------------
 # A weapon's own moving parts kept where the player has them (docs/RELOAD-PARTS.md "The hold"), behind the `parts` words of
 # rubiconvr_reload.txt. Pure part: reload/PartHold.h.

@@ -24,6 +24,8 @@ namespace rv::reload::view {
 // Once, at the mod's start. `ammo`: the game side's, for the magazine's shape (null: a plain box until an event says more).
 void Start(bool (*ammo)(Arm arm, Ammo* out));
 
+// reload::PartSources::gun: the arm's weapon bone in the world, its own axes, at the same moment as WellOf's.
+bool GunOf(Arm arm, const Carrier& ac, Place* out);
 // reload::Parts::well and ::event, on the arms' thread (handed over by weaponammo::Start).
 bool WellOf(Arm arm, const Carrier& ac, Place* out);
 void OnEvent(const Flow& flow, const Ammo ammo[kArms]);

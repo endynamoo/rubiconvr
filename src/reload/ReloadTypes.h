@@ -96,6 +96,9 @@ struct Flow {
     bool byHand = false;
 };
 
+// The event that loads its weapon: the magazine in, and its last part shut (without a plan it has none).
+inline constexpr bool Loads(const Flow& f) { return (f.event == Event::Seated || f.event == Event::PartShut) && f.partsLeft == 0; }
+
 // The arm whose weapon the magazine is for.
 inline constexpr Arm WeaponOf(const Flow& f) { return f.own ? f.hand : Other(f.hand); }
 

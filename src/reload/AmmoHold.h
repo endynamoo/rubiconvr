@@ -358,15 +358,16 @@ inline bool Apply(const ammo::WeaponModule& w, int slot, int unit, const HoldOut
 
 // ---- What the hands said ----------------------------------------------------------------------------------------
 
-// An event of the hands' as an ask of its weapon: Seated, with the rounds of a perfect one; OldOut thrown out on purpose, with
-// rounds in it (the game's own, at an empty magazine, asks nothing).
+// An event of the hands' as an ask of its weapon: loaded, with the rounds of a perfect reload; OldOut thrown out on purpose,
+// with rounds in it (the game's own, at an empty magazine, asks nothing). A weapon whose own parts are worked by hand is
+// loaded by the last PartShut, any other by Seated: until then the game's count is held.
 struct Ask {
     bool seated = false, start = false;
     int bonus = 0;
 };
 inline Ask AskOf(const reload::Flow& f) {
     Ask a;
-    a.seated = f.event == reload::Event::Seated;
+    a.seated = reload::Loads(f);
     a.start = f.event == reload::Event::OldOut && f.thrown;
     a.bonus = a.seated && f.perfect ? std::max(f.bonus, 0) : 0;
     return a;
