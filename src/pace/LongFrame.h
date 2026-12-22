@@ -144,7 +144,7 @@ template <typename... A> void Append(std::string* to, const char* format, A... a
 // After "long: ": one frame. `agoMs`: how long before the line was written it ended.
 inline std::string FrameText(const Record& r, double agoMs) {
     std::string s;
-    Append(&s, "a frame of %.1f ms (usually %.1f), over %.0f ms ago: ", r.t.at[kEnd], r.usualMs, agoMs);
+    Append(&s, "a frame of %.1f ms (usually %.1f), ended %.0f ms ago: ", r.t.at[kEnd], r.usualMs, agoMs);
     if (r.late.part >= 0) Append(&s, "%s, late by %.1f ms", PartName(r.late.part), r.late.byMs);
     else Append(&s, "no part known to be late");
     Append(&s, "; at ms:");

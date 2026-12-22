@@ -56,7 +56,7 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
-- 🧪 **The log says what made a frame long (not built yet, untested in the headset):** `long` in `rubiconvr_pace.txt` writes a line for
+- 🧪 **The log says what made a frame long (untested in the headset):** `long` in `rubiconvr_pace.txt` writes a line for
   each game frame over 11 ms: which part was late (our work, the Present, our hold, the render thread, the game's camera),
   whether the game was waiting for a signal the mod holds, which threads really ran, page faults, files read and shaders
   made; and once a second the counts and the worst three. Off without the word. The `pace:` line also says which skipped

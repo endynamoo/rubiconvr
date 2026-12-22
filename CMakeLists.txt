@@ -285,6 +285,7 @@ rv_selftest(pace_replay_selftest)
 # Long frames (`long`): which part was late, counts a second (src/pace/LongFrame.h; pipelines made: ShaderWatch).
 target_sources(rubiconvr PRIVATE src/render/LongFrameLive.cpp src/render/ShaderWatch.cpp)
 rv_selftest(long_frame_selftest)
+rv_selftest(long_frame_live_selftest SOURCES src/render/LongFrameLive.cpp)
 # --- end Frame pacing -------------------------------------------------------------------------
 
 # --- Eye render -------------------------------------------------------------------------------

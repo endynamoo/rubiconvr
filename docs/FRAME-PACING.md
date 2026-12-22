@@ -149,7 +149,7 @@ The buffer without the new schedule skips as little but repeats more (3.4 agains
 fewer frames are made. `tests/pace_replay_selftest.cpp` is the same game in C++ with the mod's own functions, through
 the ring's own slot rules, also at 110 fps, 72 and 90 Hz. Its first run (2026-12-22) failed two checks, both of the made-up
 game: 20 phases were too coarse to meet the bad one, and our own part was said to cost game frames, which it does not
-(below). Both are corrected; **the corrected test is not built or run yet**.
+(below). Both are corrected; the corrected test passes (2026-12-22).
 
 What it cannot do: a repeat for each frame the game does not make (at 110 fps ten a second), and the headset frames
 the XR thread itself loses (`longest xrEndFrame` 8 to 29 ms in run61: one or two a second at the worst).
@@ -241,13 +241,14 @@ ARE the long frames this log cannot say: it has no single frames. That is what `
 
 ## Long frames: `long`
 
-Status: written on `feat/flicker-pace`, **not compiled yet, untested in the headset**. `long` in `rubiconvr_pace.txt`: a log
+Status: built, its self-tests pass, **untested in the game**. `long` in `rubiconvr_pace.txt`: a log
 line for each game frame over 11 ms (`long 18` for a 72 Hz headset: a third over its period), 8 a second at most, and one for
 each second that had any. Read again every second; only pipelines ("shaders") are counted from the start of the game or not at
 all, because their hooks go in when the game makes its device. Code: `src/pace/LongFrame.h` (the rule),
-`src/render/LongFrameLive.cpp` (the stamps, the lines), `src/render/ShaderWatch.cpp`; test: `tests/long_frame_selftest.cpp`.
+`src/render/LongFrameLive.cpp` (the stamps, the lines), `src/render/ShaderWatch.cpp`; tests: `tests/long_frame_selftest.cpp`
+(the rule) and `tests/long_frame_live_selftest.cpp` (the stamps and the lines with real threads, without the game).
 
-    long: a frame of 21.5 ms (usually 8.3), over 40 ms ago: the game's camera write, late by 13.1 ms; at ms: our work done 0.5,
+    long: a frame of 21.5 ms (usually 8.3), ended 40 ms ago: the game's camera write, late by 13.1 ms; at ms: our work done 0.5,
     Present back 0.6, hold over 0.6, first list 2.0, render thread 5.0, camera 21.1, next Present 21.5; the game waited 12.8 ms
     for a signal WE hold; ran: the presenting thread 3.1 of 21.5 ms, the render thread 6.0 of 21.4 ms; page faults 212, read
     4.1 MB, shaders not counted
@@ -274,8 +275,8 @@ all, because their hooks go in when the game makes its device. Code: `src/pace/L
 thread is OUR replay's, submitted in the Present, so it says nothing about the main thread. (In the held second above
 the render thread and the camera moved by the 9.7 ms of the hold; `main` stayed at 0.36.)
 
-Off, it is one load at each of its places. On, the presenting thread asks Windows for three counts a frame; the second's line
-says what that took.
+Off, it is one load at each of its places. On, the presenting thread asks Windows for three counts a frame: about 4 us
+in the self-test's small process, not measured in the game; the second's line says what it took.
 
 ## Open
 
