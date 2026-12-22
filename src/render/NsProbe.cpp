@@ -611,6 +611,56 @@ Hook<PFN_CopyDescriptorsSimple> g_hCopyDescriptors;
 using PFN_CreateCbv = void(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_CONSTANT_BUFFER_VIEW_DESC*,
                                                D3D12_CPU_DESCRIPTOR_HANDLE);
 Hook<PFN_CreateCbv> g_hCreateCbv;
+using PFN_CreateHeap = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_DESCRIPTOR_HEAP_DESC*, REFIID, void**);
+using PFN_CopyRanges = void(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*, const UINT*, UINT,
+                                                const D3D12_CPU_DESCRIPTOR_HANDLE*, const UINT*,
+                                                D3D12_DESCRIPTOR_HEAP_TYPE);
+Hook<PFN_CreateHeap> g_hCreateHeap;
+Hook<PFN_CopyRanges> g_hCopyRanges;
+
+// Native stereo: shader-visible heaps, and descriptor copies range by range (render/NsReplay.h).
+HRESULT STDMETHODCALLTYPE HkCreateHeap(ID3D12Device* self, const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID riid,
+                                       void** out) {
+    const HRESULT hr = Orig(g_hCreateHeap)(self, desc, riid, out);
+    if (SUCCEEDED(hr) && out && *out && desc && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV &&
+        (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)) {
+        ID3D12DescriptorHeap* heap = nullptr;
+        if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&heap))) && heap) {
+            nsreplay::OnHeap(heap);
+            heap->Release();
+        }
+    }
+    return hr;
+}
+
+void STDMETHODCALLTYPE HkCopyRanges(ID3D12Device* self, UINT nDst, const D3D12_CPU_DESCRIPTOR_HANDLE* dstStarts,
+                                    const UINT* dstSizes, UINT nSrc, const D3D12_CPU_DESCRIPTOR_HANDLE* srcStarts,
+                                    const UINT* srcSizes, D3D12_DESCRIPTOR_HEAP_TYPE type) {
+    Orig(g_hCopyRanges)(self, nDst, dstStarts, dstSizes, nSrc, srcStarts, srcSizes, type);
+    if (type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV || !dstStarts || !srcStarts) return;
+    // Walk both range lists together, one descriptor at a time, in runs as long as both ranges allow.
+    UINT di = 0, si = 0, dOff = 0, sOff = 0;
+    const UINT inc = self->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    while (di < nDst && si < nSrc) {
+        const UINT dSize = dstSizes ? dstSizes[di] : 1, sSize = srcSizes ? srcSizes[si] : 1;
+        const UINT run = (std::min)(dSize - dOff, sSize - sOff);
+        if (run) {
+            nsreplay::OnCopyDescriptor(run, {dstStarts[di].ptr + static_cast<SIZE_T>(dOff) * inc},
+                                       {srcStarts[si].ptr + static_cast<SIZE_T>(sOff) * inc});
+        }
+        dOff += run;
+        sOff += run;
+        if (dOff >= dSize) {
+            ++di;
+            dOff = 0;
+        }
+        if (sOff >= sSize) {
+            ++si;
+            sOff = 0;
+        }
+    }
+}
+
 using PFN_FenceValue = UINT64(STDMETHODCALLTYPE*)(ID3D12Fence*);
 using PFN_FenceEvent = HRESULT(STDMETHODCALLTYPE*)(ID3D12Fence*, UINT64, HANDLE);
 Hook<PFN_FenceValue> g_hFenceValue;
@@ -746,7 +796,7 @@ std::atomic<uint64_t> g_cbvsSeen{0};
 void STDMETHODCALLTYPE HkCreateCbv(ID3D12Device* self, const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc,
                                    D3D12_CPU_DESCRIPTOR_HANDLE h) {
     Orig(g_hCreateCbv)(self, desc, h);
-    nsreplay::OnCbv(desc);  // native stereo: the frame's constant buffers (off: returns at once)
+    nsreplay::OnCbv(desc, h);  // native stereo: the frame's constant buffers (off: returns at once)
     if (!desc || !g_vcCbvsOn.load(std::memory_order_relaxed)) return;
     g_cbvsSeen.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard lock(g_cbvMutex);
@@ -768,6 +818,7 @@ void STDMETHODCALLTYPE HkCreateDsv(ID3D12Device* self, ID3D12Resource* res, cons
 void STDMETHODCALLTYPE HkCopyDescriptors(ID3D12Device* self, UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst,
                                          D3D12_CPU_DESCRIPTOR_HANDLE src, D3D12_DESCRIPTOR_HEAP_TYPE type) {
     Orig(g_hCopyDescriptors)(self, n, dst, src, type);
+    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) nsreplay::OnCopyDescriptor(n, dst, src);
     if (type != D3D12_DESCRIPTOR_HEAP_TYPE_RTV && type != D3D12_DESCRIPTOR_HEAP_TYPE_DSV) return;
     const UINT inc = type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV ? g_rtvInc : g_dsvInc;
     if (!inc) return;
@@ -1264,6 +1315,10 @@ void InstallDeviceHooks(ID3D12Device* device, const char* when) {
     if (nsreplay::Armed()) {
         listmirror::Install(device);
         nsreplay::OnMirrorInstalled();
+        Install(g_hCreateHeap, vt[s.deviceCreateDescriptorHeap], reinterpret_cast<void*>(&HkCreateHeap),
+                "Device::CreateDescriptorHeap");
+        Install(g_hCopyRanges, vt[s.deviceCopyDescriptors], reinterpret_cast<void*>(&HkCopyRanges),
+                "Device::CopyDescriptors");
         ID3D12Fence* fence = nullptr;
         if (SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))) && fence) {
             void** fv = *reinterpret_cast<void***>(fence);

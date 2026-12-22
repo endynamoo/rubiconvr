@@ -136,6 +136,40 @@ int main() {
         Check(Same(m, wR, 1e-5f), "patched: P + s R");
     }
     {
+        // The inverse view-projection, matched by its structure (jittered or not), patched = the right eye's.
+        float inv[16], invR[16];
+        Check(Invert(vpL, inv) && Invert(vpR, invR), "inverses");
+        float m[16];
+        std::memcpy(m, inv, sizeof(m));
+        Check(Classify(m, left, &tr) == kInvViewProj && !tr, "the inverse view-projection, by its structure");
+        Patch(m, kInvViewProj, tr, left, s);
+        Check(SameMatrix(m, invR, 1e-4f), "patched = the right eye's inverse view-projection");
+        float unj[16], unjInv[16];
+        std::memcpy(unj, vpL, sizeof(unj));
+        for (int j = 0; j < 4; ++j) unj[j] -= (-0.0002f) * unj[12 + j];  // jitter out of row 0
+        Check(Invert(unj, unjInv) && Classify(unjInv, left, &tr) == kInvViewProj, "the unjittered inverse too");
+        std::memcpy(m, inv, sizeof(m));
+        Transpose(m);
+        Check(Classify(m, left, &tr) == kInvViewProj && tr, "and transposed");
+        // Three-row forms with other data after them.
+        float v3[16];
+        std::memcpy(v3, vL, sizeof(v3));
+        v3[12] = 7.0f;
+        v3[13] = -3.0f;
+        v3[15] = 2.0f;
+        Check(Classify(v3, left, &tr) == kView3, "a view as three rows (float3x4) followed by other data");
+        Patch(v3, kView3, tr, left, s);
+        Check(Near(v3[3], vR[3], 1e-5f) && v3[12] == 7.0f && v3[15] == 2.0f, "patched: tx, the other data untouched");
+        float w3[16];
+        std::memcpy(w3, w, sizeof(w3));
+        Transpose(w3);
+        w3[12] = 5.0f;
+        w3[15] = 9.0f;
+        Check(Classify(w3, left, &tr) == kWorld3, "a camera world as three rows");
+        Patch(w3, kWorld3, tr, left, s);
+        Check(Near(w3[3], wR[12], 1e-5f) && Near(w3[11], wR[14], 1e-5f) && w3[15] == 9.0f, "patched: P + s R");
+    }
+    {
         float inv[16], invR[16], back[16], id[16];
         Check(Invert(vpL, inv) && Invert(vpR, invR), "the view-projections invert");
         Mul(inv, vpL, back);
@@ -187,6 +221,10 @@ int main() {
                   merged[1].size == 0x180,
               "ranges sorted, touching and overlapping merged, empty ones dropped");
         Check(TotalBytes(merged) == 0xA80, "their bytes");
+        const std::vector<Heap> heaps = {{0x1000, 0x80000000ull, 100, 32}, {0x9000, 0x90000000ull, 10, 32}};
+        Check(CpuOfGpu(heaps, 0x80000000ull + 5 * 32) == 0x1000 + 5 * 32 && CpuOfGpu(heaps, 0x90000000ull) == 0x9000,
+              "a GPU descriptor handle -> its CPU handle, in the right heap");
+        Check(CpuOfGpu(heaps, 0x80000000ull + 100 * 32) == 0 && CpuOfGpu(heaps, 1) == 0, "outside every heap: none");
         const std::vector<Range> kinds = MergeRanges({{0x1000, 0x100, kFromRootSrv}, {0x1080, 0x100, kFromCopySrc}});
         Check(kinds.size() == 1 && kinds[0].kinds == (kFromRootSrv | kFromCopySrc), "a merged range keeps every origin");
         Check(MergeRanges({{0x1000, 5u << 20}}, 1u << 20)[0].size == (1u << 20), "a huge range cut");

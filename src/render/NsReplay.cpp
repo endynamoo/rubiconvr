@@ -79,6 +79,7 @@ struct ListInfo {
     std::vector<Transition> transitions;
     std::vector<uint64_t> roots;
     std::vector<Range> binds;  // what the list binds by address (render/ListMirror.h's observer), kinds set
+    std::vector<uint64_t> tables;  // the descriptor tables it binds (GPU handles), resolved at Present
     std::atomic<uint64_t> frame{0};  // the frame it was last submitted in (0: not yet)
 };
 SRWLOCK g_listsLock = SRWLOCK_INIT;
@@ -113,6 +114,15 @@ std::atomic<bool> g_removed{false};      // the device was removed: off for the 
 
 std::mutex g_cbvMutex;
 std::unordered_map<uint64_t, uint32_t> g_allCbvs;  // every CBV seen (the discovery scan)
+
+// Descriptor tables: the shader-visible heaps, and which CBV each CPU descriptor slot holds (made there, or
+// copied there from another slot).
+SRWLOCK g_heapLock = SRWLOCK_INIT;
+std::vector<nstereo::Heap> g_heaps;
+SRWLOCK g_slotLock = SRWLOCK_INIT;
+std::unordered_map<uint64_t, Range> g_slots;  // CPU descriptor handle -> its CBV's range
+UINT g_descInc = 0;
+constexpr int kTableSlotsRead = 16;           // descriptors read from each table's start
 
 // ---- Held signals -----------------------------------------------------------------------------------------
 
@@ -276,6 +286,7 @@ std::deque<Job> g_jobs;
 std::atomic<int> g_jobsQueued{0};
 
 std::atomic<bool> g_searchWanted{false};
+std::atomic<uint64_t> g_gameSlotHitMs{0};  // when a game slot's camera last matched (keeps them in the job)
 std::atomic<uint64_t> g_binds[7] = {};  // bindings seen (ListMirror::BindKind), counted by OnBind
 
 std::mutex g_learnMutex;
@@ -324,7 +335,13 @@ struct Diag {
     float matchedPos[3] = {}, matchedFwd[3] = {};
     float txBefore = 0, txAfter = 0;  // the first view patched: its translation x before and after
     bool havePatch = false;
+    // Every 10 s: the 512 bytes around the first view-projection matched (as the game wrote them).
+    bool haveDump = false;
+    uint64_t dumpVa = 0;
+    uint32_t dumpLen = 0;
+    uint8_t dump[512];
 };
+std::atomic<bool> g_dumpWanted{false};
 
 std::mutex g_diagMutex;
 Diag g_lastDiag;
@@ -369,6 +386,14 @@ void PatchOne(const Job& job, uint8_t* cpu, size_t len, const uint8_t* base, std
                 std::memcpy(diag->viewPos, pos, sizeof(pos));
                 std::memcpy(diag->viewFwd, fwd, sizeof(fwd));
             }
+        }
+        if (kind != nstereo::kNone && kind == nstereo::kViewProj && !diag->haveDump && g_dumpWanted.load()) {
+            const size_t from = off >= 192 ? off - 192 : 0;
+            const size_t n = std::min<size_t>(512, len - from) & ~size_t{15};
+            std::memcpy(diag->dump, base + from, n);
+            diag->dumpLen = static_cast<uint32_t>(n);
+            diag->dumpVa = reinterpret_cast<uint64_t>(cpu + from);
+            diag->haveDump = true;
         }
         if (kind != nstereo::kNone) {
             ++diag->bySource[std::min<size_t>(job.sources[which], 4)];
@@ -505,7 +530,17 @@ void RunJob(const Job& job, HANDLE event) {
             g_measuredAt.store(GetTickCount64(), std::memory_order_release);
         }
         std::lock_guard lock(g_diagMutex);
+        const bool keepDump = !diag.haveDump && g_lastDiag.haveDump;  // a dump waits for the log
+        Diag keep;
+        if (keepDump) keep = g_lastDiag;
         g_lastDiag = diag;
+        if (keepDump) {
+            g_lastDiag.haveDump = true;
+            g_lastDiag.dumpVa = keep.dumpVa;
+            g_lastDiag.dumpLen = keep.dumpLen;
+            std::memcpy(g_lastDiag.dump, keep.dump, sizeof(keep.dump));
+        }
+        if (diag.haveDump) g_dumpWanted.store(false);
         std::memcpy(g_ours, job.ours, sizeof(g_ours));
     }
     g_fence->Signal(job.signalB);  // always: the queue never stays waiting
@@ -525,6 +560,8 @@ void RunJob(const Job& job, HANDLE event) {
     }
     if (!total) ++g_stats.framesNoPatch;
     for (int i = 0; i < 5; ++i) g_stats.bySource[i] += diag.bySource[i];
+    if (diag.bySource[1] + diag.bySource[2] + diag.bySource[3] + diag.bySource[4])
+        g_gameSlotHitMs.store(GetTickCount64(), std::memory_order_relaxed);
     for (int i = 0; i < nstereo::kRangeKinds; ++i) g_stats.byKind[i] += diag.byKind[i];
     if (!total) g_searchWanted.store(true, std::memory_order_release);  // where IS the camera? (Search)
     g_stats.regionBytes += bytes;
@@ -629,7 +666,16 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
             bit = nstereo::kFromCopySrc;
             bytes = std::min<uint64_t>(size, 64u << 10);
             break;
-        default: return;  // UAVs are the GPU's own writes; tables and root constants are counted only
+        case listmirror::kTable: {
+            ListInfo* info = InfoOf(mirror, true);
+            if (!info) return;
+            AcquireSRWLockExclusive(&info->lock);
+            if (info->tables.size() < 16384 && (info->tables.empty() || info->tables.back() != va))
+                info->tables.push_back(va);
+            ReleaseSRWLockExclusive(&info->lock);
+            return;
+        }
+        default: return;  // UAVs are the GPU's own writes; root constants and immediate writes are counted only
     }
     ListInfo* info = InfoOf(mirror, true);
     if (!info) return;
@@ -727,13 +773,13 @@ void LogSecond() {
         }
         Log("native: per second: the constants' matrices matched OUR camera %llu times, the game's own slot 0/1/2/3 "
             "%llu/%llu/%llu/%llu times (the renderer draws from the one that matches); found in CBVs %llu, root CBVs "
-            "%llu, root SRVs %llu, root UAVs %llu, copy sources %llu, learned places %llu",
+            "%llu, root SRVs %llu, root UAVs %llu, copy sources %llu, learned places %llu, table CBVs %llu",
             static_cast<unsigned long long>(s.bySource[0]), static_cast<unsigned long long>(s.bySource[1]),
             static_cast<unsigned long long>(s.bySource[2]), static_cast<unsigned long long>(s.bySource[3]),
             static_cast<unsigned long long>(s.bySource[4]), static_cast<unsigned long long>(s.byKind[0]),
             static_cast<unsigned long long>(s.byKind[1]), static_cast<unsigned long long>(s.byKind[2]),
             static_cast<unsigned long long>(s.byKind[3]), static_cast<unsigned long long>(s.byKind[4]),
-            static_cast<unsigned long long>(s.byKind[5]));
+            static_cast<unsigned long long>(s.byKind[5]), static_cast<unsigned long long>(s.byKind[6]));
         static uint64_t lastBinds[7] = {};
         uint64_t b[7];
         for (int i = 0; i < 7; ++i) {
@@ -755,6 +801,34 @@ void LogSecond() {
                           d.lens[i].p00, d.lens[i].p11, h, v, d.lens[i].p11 / d.lens[i].p00, d.lens[i].n);
             lens += t;
         }
+        static uint64_t lastDump = 0;
+        const uint64_t nowMs = GetTickCount64();
+        if (d.haveDump && nowMs - lastDump >= 10000) {
+            lastDump = nowMs;
+            const nstereo::EyeCamera cam = nstereo::MakeEyeCamera(ours);
+            Log("native: dump: 512 bytes around a view-projection of OUR camera (CPU %p), each 4x4 from that row "
+                "classified against our left camera:",
+                reinterpret_cast<void*>(d.dumpVa));
+            for (uint32_t o = 0; o + 16 <= d.dumpLen; o += 16) {
+                float f[4];
+                std::memcpy(f, d.dump + o, 16);
+                const char* what = "";
+                if (o + 64 <= d.dumpLen) {
+                    float m[16], p00, p11, pos[3], fwd[3];
+                    std::memcpy(m, d.dump + o, 64);
+                    bool tr = false;
+                    const nstereo::PatchKind k = nstereo::Classify(m, cam, &tr);
+                    if (k != nstereo::kNone) what = nstereo::PatchKindName(k);
+                    else if (nstereo::MainProjection(m, &p00, &p11)) what = "projection";
+                    else if (nstereo::ViewLike(m, pos, fwd)) what = "a view of ANOTHER camera";
+                }
+                Log("native: dump +0x%03X: %12.5f %12.5f %12.5f %12.5f  %s%s", o, f[0], f[1], f[2], f[3], what[0] ? "<- " : "",
+                    what);
+            }
+            std::lock_guard lock(g_diagMutex);
+            g_lastDiag.haveDump = false;
+        }
+        if (nowMs - lastDump >= 9000) g_dumpWanted.store(true);
         Log("native: last frame: the lens drawn: %s; our camera pos (%.3f %.3f %.3f) fwd (%.3f %.3f %.3f); %s view pos "
             "(%.3f %.3f %.3f) fwd (%.3f %.3f %.3f); right eye: the first view patched x-translation %.4f -> %.4f (%s)",
             lens.empty() ? "none found" : lens.c_str(), ours[12], ours[13], ours[14], ours[8], ours[9], ours[10],
@@ -767,7 +841,8 @@ void LogSecond() {
     if (s.patchJobs || s.noNativeTag) {
         const double jobs = s.patchJobs ? static_cast<double>(s.patchJobs) : 1.0;
         Log("native: per second: right eye: %llu frames patched: %llu view, %llu view-proj, %llu camera world, %llu "
-            "inverse view-proj, %llu position; %llu frames with NOTHING patched; %.0f KB of constants read a frame; "
+            "inverse view-proj, %llu position, %llu view (3 rows), %llu camera world (3 rows); %llu frames with "
+            "NOTHING patched; %.0f KB of constants read a frame; "
             "patch %.2f ms avg, %.2f max; the worker waited for the GPU at most %.1f ms; %llu frames without the left "
             "eye's record",
             static_cast<unsigned long long>(s.patchJobs), static_cast<unsigned long long>(s.patched[nstereo::kView]),
@@ -775,6 +850,8 @@ void LogSecond() {
             static_cast<unsigned long long>(s.patched[nstereo::kWorld]),
             static_cast<unsigned long long>(s.patched[nstereo::kInvViewProj]),
             static_cast<unsigned long long>(s.patched[nstereo::kPosition]),
+            static_cast<unsigned long long>(s.patched[nstereo::kView3]),
+            static_cast<unsigned long long>(s.patched[nstereo::kWorld3]),
             static_cast<unsigned long long>(s.framesNoPatch), static_cast<double>(s.regionBytes) / 1024.0 / jobs,
             s.patchMsSum / jobs, s.patchMsMax, s.gpuWaitMsMax, static_cast<unsigned long long>(s.noNativeTag));
     }
@@ -1079,6 +1156,7 @@ void OnReset(void* list) {
     info->transitions.clear();
     info->roots.clear();
     info->binds.clear();
+    info->tables.clear();
     ReleaseSRWLockExclusive(&info->lock);
 }
 
@@ -1106,8 +1184,47 @@ void OnRootCbv(void* list, D3D12_GPU_VIRTUAL_ADDRESS va) {
     ReleaseSRWLockExclusive(&info->lock);
 }
 
-void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc) {
-    if (!Armed() || !g_eyesOn.load(std::memory_order_relaxed) || !desc || !desc->BufferLocation) return;
+void OnHeap(ID3D12DescriptorHeap* heap) {
+    if (!Armed() || !heap) return;
+    const D3D12_DESCRIPTOR_HEAP_DESC d = heap->GetDesc();
+    ComPtr<ID3D12Device> device;
+    if (FAILED(heap->GetDevice(IID_PPV_ARGS(&device)))) return;
+    nstereo::Heap h;
+    h.cpu = heap->GetCPUDescriptorHandleForHeapStart().ptr;
+    h.gpu = heap->GetGPUDescriptorHandleForHeapStart().ptr;
+    h.count = d.NumDescriptors;
+    h.inc = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    g_descInc = h.inc;
+    AcquireSRWLockExclusive(&g_heapLock);
+    g_heaps.push_back(h);
+    ReleaseSRWLockExclusive(&g_heapLock);
+    Log("native: a shader-visible descriptor heap: %u descriptors (CPU 0x%llX, GPU 0x%llX)", h.count,
+        static_cast<unsigned long long>(h.cpu), static_cast<unsigned long long>(h.gpu));
+}
+
+void OnCopyDescriptor(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src) {
+    if (!Armed() || !g_descInc || n == 0) return;
+    AcquireSRWLockExclusive(&g_slotLock);
+    for (UINT i = 0; i < n; ++i) {
+        const uint64_t from = src.ptr + static_cast<uint64_t>(i) * g_descInc, to = dst.ptr + static_cast<uint64_t>(i) * g_descInc;
+        auto it = g_slots.find(from);
+        if (it != g_slots.end()) {
+            g_slots[to] = it->second;
+        } else {
+            g_slots.erase(to);
+        }
+    }
+    ReleaseSRWLockExclusive(&g_slotLock);
+}
+
+void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot) {
+    if (!Armed() || !desc || !desc->BufferLocation) return;
+    {
+        AcquireSRWLockExclusive(&g_slotLock);
+        if (g_slots.size() < 2000000) g_slots[slot.ptr] = {desc->BufferLocation, desc->SizeInBytes, nstereo::kFromTable};
+        ReleaseSRWLockExclusive(&g_slotLock);
+    }
+    if (!g_eyesOn.load(std::memory_order_relaxed)) return;
     {
         std::lock_guard lock(g_frameMutex);
         if (g_frameCbvs.size() < kMaxFrameCbvs) g_frameCbvs.push_back({desc->BufferLocation, desc->SizeInBytes});
@@ -1174,6 +1291,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
 
     // Every resource back to the state the frame's lists begin with.
     std::vector<Transition> all;
+    std::vector<uint64_t> tableHandles;
     std::vector<Range> regions = std::move(cbvs);
     for (Range& r : regions) r.kinds |= nstereo::kFromCbv;
     for (void* l : lists) {
@@ -1184,10 +1302,30 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         if (eyesNow) {
             for (uint64_t va : info->roots) regions.push_back({va, kRootCbvBytes, nstereo::kFromRootCbv});
             for (const Range& b : info->binds) regions.push_back(b);
+            tableHandles.insert(tableHandles.end(), info->tables.begin(), info->tables.end());
         }
         ReleaseSRWLockShared(&info->lock);
     }
     const std::vector<Transition> back = nstereo::RestoreTransitions(all);
+    // The tables' CBVs, through the heaps (the first kTableSlotsRead descriptors of each table).
+    if (eyesNow && !tableHandles.empty() && g_descInc) {
+        std::sort(tableHandles.begin(), tableHandles.end());
+        tableHandles.erase(std::unique(tableHandles.begin(), tableHandles.end()), tableHandles.end());
+        std::vector<nstereo::Heap> heaps;
+        AcquireSRWLockShared(&g_heapLock);
+        heaps = g_heaps;
+        ReleaseSRWLockShared(&g_heapLock);
+        AcquireSRWLockShared(&g_slotLock);
+        for (uint64_t gpu : tableHandles) {
+            const uint64_t cpu = nstereo::CpuOfGpu(heaps, gpu);
+            if (!cpu) continue;
+            for (int k = 0; k < kTableSlotsRead; ++k) {
+                auto it = g_slots.find(cpu + static_cast<uint64_t>(k) * g_descInc);
+                if (it != g_slots.end()) regions.push_back(it->second);
+            }
+        }
+        ReleaseSRWLockShared(&g_slotLock);
+    }
     ID3D12GraphicsCommandList* ours = g_list[li].Get();
     g_nextList = (g_nextList + 1) % kRing;
     g_alloc[li]->Reset();
@@ -1222,7 +1360,12 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         // first, distinct (render/CamWrite.h CameraCandidates; run18: the AC test's constants matched none of ours).
         camwrite::CameraCandidate cands[camwrite::kCandidates];
         const size_t nc = camwrite::CameraCandidates(cands, camwrite::kCandidates);
-        for (size_t i = 0; i < nc && job.cams.size() < 12; ++i) {
+        for (size_t i = 0; i < nc && job.cams.size() < 6; ++i) {
+            // The game's own slots only while they matched in the last 2 s (run20/21: never): fewer cameras,
+            // a faster patch (run21: 12 cameras, 8-12 ms a frame).
+            if (cands[i].source != 0 &&
+                GetTickCount64() - g_gameSlotHitMs.load(std::memory_order_relaxed) > 2000)
+                continue;
             bool dup = false;
             for (const nstereo::EyeCamera& c : job.cams)
                 dup |= std::memcmp(c.p, cands[i].world + 12, 12) == 0 && std::memcmp(c.f, cands[i].world + 8, 12) == 0;

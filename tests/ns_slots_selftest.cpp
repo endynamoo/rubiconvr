@@ -48,6 +48,8 @@ int main() {
     Check(s.deviceCreateConstantBufferView, 17, "ID3D12Device::CreateConstantBufferView");
     Check(s.fenceGetCompletedValue, 8, "ID3D12Fence::GetCompletedValue");
     Check(s.fenceSetEventOnCompletion, 9, "ID3D12Fence::SetEventOnCompletion");
+    Check(s.deviceCreateDescriptorHeap, 14, "ID3D12Device::CreateDescriptorHeap");
+    Check(s.deviceCopyDescriptors, 23, "ID3D12Device::CopyDescriptors");
     std::printf("ns_slots_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

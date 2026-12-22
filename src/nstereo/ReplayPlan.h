@@ -65,11 +65,13 @@ enum RangeKind : uint32_t {
     kFromRootUav = 8,    // a root UAV
     kFromCopySrc = 16,   // the source of a CopyBufferRegion (constants staged, then copied to the GPU's memory)
     kFromLearned = 32,   // a place a camera matrix was found before
-    kRangeKinds = 6,
+    kFromTable = 64,     // a CBV in a descriptor table the frame's lists bound (resolved through the heaps)
+    kRangeKinds = 7,
 };
 
 inline const char* RangeKindName(int bit) {
-    static const char* const kNames[kRangeKinds] = {"CBV", "root CBV", "root SRV", "root UAV", "copy source", "learned"};
+    static const char* const kNames[kRangeKinds] = {"CBV", "root CBV", "root SRV", "root UAV", "copy source", "learned",
+                                                    "table CBV"};
     return bit >= 0 && bit < kRangeKinds ? kNames[bit] : "?";
 }
 
@@ -78,6 +80,22 @@ struct Range {
     uint64_t size = 0;
     uint32_t kinds = 0;
 };
+
+// ---- Descriptor tables -> constant buffers --------------------------------------------------------------
+
+// A shader-visible descriptor heap: GPU handles in [gpu, gpu + count * inc) are CPU handles from `cpu`.
+struct Heap {
+    uint64_t cpu = 0, gpu = 0;
+    uint32_t count = 0, inc = 0;
+};
+
+// The CPU handle of a GPU descriptor handle, or 0 (not in a known heap).
+inline uint64_t CpuOfGpu(const std::vector<Heap>& heaps, uint64_t gpu) {
+    for (const Heap& h : heaps) {
+        if (h.inc && gpu >= h.gpu && gpu < h.gpu + static_cast<uint64_t>(h.count) * h.inc) return h.cpu + (gpu - h.gpu);
+    }
+    return 0;
+}
 
 // Sorted, overlapping and touching ranges merged, each at most `maxSize` (longer ones cut).
 inline std::vector<Range> MergeRanges(std::vector<Range> in, uint64_t maxSize = 1u << 20) {

@@ -46,6 +46,9 @@ struct RvD3D12Slots {
     // Native stereo: which fences the CPU watches (ID3D12Fence)
     unsigned fenceGetCompletedValue;
     unsigned fenceSetEventOnCompletion;
+    // Native stereo: descriptor tables resolved to constant buffers
+    unsigned deviceCreateDescriptorHeap;
+    unsigned deviceCopyDescriptors;
 };
 
 extern const struct RvD3D12Slots rv_d3d12_slots;

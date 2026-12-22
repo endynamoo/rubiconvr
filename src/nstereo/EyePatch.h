@@ -55,6 +55,8 @@ enum PatchKind : uint8_t {
     kWorld,         // V^-1 (or transposed: CSCamera's layout)
     kInvViewProj,   // the inverse of a view-projection found in the same frame
     kPosition,      // a bare camera position
+    kView3,         // V as three rows (a float3x4: rows R|tx, U|ty, F|tz; the 4th row is other data)
+    kWorld3,        // V^-1 as three rows (rows R.x U.x F.x P.x ...; the 4th row is other data)
     kPatchKinds,
 };
 
@@ -65,6 +67,8 @@ inline const char* PatchKindName(uint8_t k) {
         case kWorld: return "camera world";
         case kInvViewProj: return "inverse view-proj";
         case kPosition: return "position";
+        case kView3: return "view (3 rows)";
+        case kWorld3: return "camera world (3 rows)";
     }
     return "none";
 }
@@ -92,6 +96,37 @@ inline void ShiftKV(float m[16], const EyeCamera& c, float s) {
     for (int i = 0; i < 4; ++i) {
         float* row = m + i * 4;
         row[3] -= s * (row[0] * c.r[0] + row[1] * c.r[1] + row[2] * c.r[2]);
+    }
+}
+
+// The inverse view-projection, by its structure (column-vector form): with a reversed-Z infinite-far
+// projection (near n; run10/run21: near 0.1, infinite far), VP^-1 = V^-1 P^-1 has row 3 = (0, 0, 1/n, 0),
+// column 0 along R, column 1 along U, and column 2 = P / n. The jitter only enters column 3, so this holds
+// for the jittered and the unjittered inverse alike. `t`: stored transposed.
+inline bool InvViewProjOf(const float m[16], const EyeCamera& c, bool t) {
+    auto at = [&](int r, int col) { return t ? m[col * 4 + r] : m[r * 4 + col]; };
+    const float w = at(3, 2);
+    if (!(w > 1e-4f) || at(3, 0) != 0 || at(3, 1) != 0 || at(3, 3) != 0) return false;
+    // Column 2 / w = P.
+    for (int i = 0; i < 3; ++i)
+        if (!Close(at(i, 2) / w, c.p[i], 1e-4f)) return false;
+    // Columns 0 and 1 along R and U.
+    auto along = [&](int col, const float* axis) {
+        const float x = at(0, col), y = at(1, col), z = at(2, col);
+        const float len = std::sqrt(x * x + y * y + z * z);
+        if (!(len > 1e-6f)) return false;
+        return std::fabs((x * axis[0] + y * axis[1] + z * axis[2]) / len - 1.0f) < 1e-4f;
+    };
+    return along(0, c.r) && along(1, c.u);
+}
+
+// M = V^-1 K (the camera world times anything: the inverse view-projection): moving the camera by s R gives
+// T(s R) M: rows 0..2 gain s R_i times row 3.
+inline void ShiftWorldK(float m[16], const EyeCamera& c, float s, bool t) {
+    auto at = [&](int r, int col) -> float& { return t ? m[col * 4 + r] : m[r * 4 + col]; };
+    for (int col = 0; col < 4; ++col) {
+        const float w = at(3, col);
+        for (int i = 0; i < 3; ++i) at(i, col) += s * c.r[i] * w;
     }
 }
 
@@ -134,6 +169,25 @@ inline PatchKind Classify(const float m[16], const EyeCamera& c, bool* transpose
         *transposed = false;
         return kWorld;
     }
+    // The inverse view-projection (either way round), by its structure.
+    if (InvViewProjOf(m, c, false)) {
+        *transposed = false;
+        return kInvViewProj;
+    }
+    if (InvViewProjOf(m, c, true)) {
+        *transposed = true;
+        return kInvViewProj;
+    }
+    // Three-row forms (float3x4), whatever follows them.
+    if (Close3(m, c.r, kTol) && Close3(m + 8, c.f, kTol) && Close(m[3], c.t[0], kTol) && Close(m[7], c.t[1], kTol) &&
+        Close(m[11], c.t[2], kTol)) {
+        *transposed = false;
+        return kView3;
+    }
+    if (Close3s(m, 4, c.r, kTol) && Close3s(m + 2, 4, c.f, kTol) && Close3s(m + 3, 4, c.p, kTol)) {
+        *transposed = false;
+        return kWorld3;
+    }
     return kNone;
 }
 
@@ -149,6 +203,12 @@ inline void Patch(float m[16], PatchKind kind, bool transposed, const EyeCamera&
         } else {
             for (int i = 0; i < 3; ++i) m[i * 4 + 3] += s * c.r[i];
         }
+    } else if (kind == kInvViewProj) {
+        ShiftWorldK(m, c, s, transposed);
+    } else if (kind == kView3) {
+        m[3] -= s;  // rows 1 and 2 hold U and F, both perpendicular to R
+    } else if (kind == kWorld3) {
+        for (int i = 0; i < 3; ++i) m[i * 4 + 3] += s * c.r[i];
     }
 }
 

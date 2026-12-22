@@ -43,7 +43,10 @@ void OnFencePoll(ID3D12Fence* fence, bool event);
 void OnReset(void* list);
 void OnBarrier(void* list, UINT n, const D3D12_RESOURCE_BARRIER* barriers);
 void OnRootCbv(void* list, D3D12_GPU_VIRTUAL_ADDRESS va);
-void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc);
+void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot);
+// Descriptor heaps and copies (the tables' CBVs are resolved through them at Present).
+void OnHeap(ID3D12DescriptorHeap* heap);
+void OnCopyDescriptor(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src);
 
 // From the Present hook, before the game's Present (after camwrite::OnPresent). True when it handled the
 // eye images this frame (`eyes`): the alternating-eye capture must not run.

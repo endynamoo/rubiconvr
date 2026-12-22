@@ -869,3 +869,40 @@ frame's view lives, even if it is bound by a way not yet recorded (descriptor ta
 constants, immediate writes).
 
 Per-eye TAA history is not built yet; the next run turns TAA and motion blur off (`gamesetting`).
+
+### 8n. Run21: what the right eye still misses, tables resolved, a cheaper patch (2026-12-21)
+
+**Run21** (`83b3c00`, TAA and motion blur off). The owner: "the right eye has the maps artifacts but they are
+reduced."
+
+From the log:
+- The bindings: per second about 11 900 root CBVs, 645 buffer copies, 66 600 descriptor tables, no root SRVs
+  and no root constants.
+- The matches: views, view-projections and camera worlds of OUR camera were found and patched. The first
+  patched view's x-translation moved by 0.06, so the right eye's view does differ.
+- Never patched: the INVERSE view-projection, the one the passes that rebuild world positions from depth
+  read (lighting, shadow lookups, SSAO, SSR, decals). That fits "maps incorrect".
+- About 22 frames a second patched nothing.
+- The search found nothing in 1.5 s.
+- The patch took 8-12 ms a frame against 12 candidate cameras, and the game ran at 43-58 fps.
+- An "unmatched view" whose forward has its y negated against ours: a planar-reflection camera, not
+  patched yet.
+
+**Built:**
+- **The inverse view-projection, by its structure.** With the game's reversed-Z, infinite-far projection
+  (near 0.1), VP^-1 has row 3 = (0, 0, 1/n, 0), columns 0 and 1 along R and U, and column 2 = P/n. The
+  jitter is only in column 3, so the jittered and the unjittered inverse both match, either way round. It is
+  patched as T(sR)·M: rows 0-2 gain s·R_i times row 3. Tested against the right eye's own inverse.
+- **Three-row forms** (`float3x4`): a view (rows R|tx, U|ty, F|tz) and a camera world (column 3 = P), with
+  other data in the fourth row.
+- **Descriptor tables resolved:**
+  - shader-visible CBV/SRV/UAV heaps are recorded (`CreateDescriptorHeap`);
+  - each descriptor slot's CBV is recorded (`CreateConstantBufferView`, followed through
+    `CopyDescriptorsSimple` and `CopyDescriptors`);
+  - at Present every table the frame bound is resolved to its first 16 descriptors' CBV ranges. They are
+    logged as "table CBVs".
+- **A cheaper patch:** at most 6 candidate cameras, and the game's own slots only while they matched in the
+  last 2 s (never so far). That is about half the classification work.
+- **A dump every 10 s:** the 512 bytes around a view-projection of our camera, each 16-byte row with what
+  the 4×4 starting there is (our camera's view, view-projection, camera world, inverse view-projection,
+  3-row forms, a projection, or a view of another camera). It answers what else the block holds.
