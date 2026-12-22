@@ -11,6 +11,7 @@
 #include <cstdint>
 
 #include "body/BodyPose.h"
+#include "reload/HipRack.h"
 #include "reload/MagMesh.h"
 #include "reload/MagMotion.h"
 #include "reload/ReloadTypes.h"
@@ -21,17 +22,40 @@ namespace rv::reload {
 inline constexpr int kMostItems = 32;
 inline constexpr int kMostLights = 6;  // things lit by the picture around them; the others share the first light
 
+// What of a thing is drawn: itself, its outline (the shape a little larger, behind it: after it), or the soft glow round it.
+enum class Layer : uint8_t { Itself, Outline, Glow };
+
 struct DrawItem {
     Shape shape = Shape::Box;
+    Layer layer = Layer::Itself;
     Place at;             // in the world
     V3 scale{1, 1, 1};
     float solid = 1;      // 0..1
     float shines = 0;     // over 0: a spark, this bright
+    float glow = 0;       // 0..1: the orange that says "here"
+    float hidden = 0;     // how solid it stays behind the scene, at least
     int light = 0;        // which light
 };
 
 // The lights, by what stands in them: each eases by itself, so a thing keeps its own.
 inline constexpr int kLightHand = 0, kLightWell = 1, kLightFall = 3, kLightShown = 5;  // well: +0 left, +1 right; fall: +0, +1
+
+// The magazines at the hips.
+inline constexpr float kRackHidden = 0.45f;  // how solid behind the AC's own chest and thighs: they stand where hips are
+inline constexpr float kRackHalo = 1.25f;    // metres round it that glow
+
+// What the image can show, from between the eyes: the magazines at the hips are asked for only then, so looking ahead
+// costs nothing.
+struct Sight {
+    Xf camera;             // x right, y up, z ahead
+    float tanH = 1, tanV = 1;
+    float eyes = 0;        // metres: either eye this far to a side
+    bool Sees(V3 at, float radius) const {
+        const V3 d = at - camera.t;
+        const float x = std::fabs(camwrite::Dot(d, camera.r0)) - eyes, y = std::fabs(camwrite::Dot(d, camera.r1)), z = camwrite::Dot(d, camera.r2);
+        return z > -radius && x - z * tanH < radius * std::sqrt(1 + tanH * tanH) && y - z * tanV < radius * std::sqrt(1 + tanV * tanV);
+    }
+};
 
 // What the arms' thread knows after it solved a frame.
 struct BodyIn {
@@ -44,6 +68,8 @@ struct BodyIn {
     Xf weapon[kArms];        // the weapon bones, in the AC's space
     bool haveFlow = false;
     Flow flow;
+    bool haveRacks = false;
+    Racks racks;
 };
 
 class Scene {
@@ -76,6 +102,17 @@ public:
         bone_[static_cast<int>(arm)] = {ok, at};
     }
 
+    // ... and the well of its learned plan (`well bone`), which knows the way in as well; weapon 0: none.
+    void SetPlan(Arm arm, uint32_t weapon, const Well& w) {
+        plan_[static_cast<int>(arm)] = {weapon, w};
+    }
+    // Where this weapon's well comes from with `well bone`, for the log; null: its numbers.
+    const char* FromBone(Arm arm) const {
+        const int i = static_cast<int>(arm);
+        if (plan_[i].weapon && plan_[i].weapon == ammo_[i].weapon) return "its learned plan, `well bone`";
+        return bone_[i].ok ? "its model's magazine bone, `well bone`" : nullptr;
+    }
+
     void Step(const BodyIn& in, const PictureConfig& c) {
         Body b;
         b.at = in.at;
@@ -86,7 +123,11 @@ public:
             if (!in.haveWeapon[i]) continue;
             Well w = c.Find(arm, ammo_[i].weapon);
             b.gun[i] = GunOf(in.weapon[i], arm);
-            if (c.useBone && bone_[i].ok && b.gun[i].ok) {
+            if (c.useBone && plan_[i].weapon && plan_[i].weapon == ammo_[i].weapon) {
+                const float size = w.size;
+                w = plan_[i].well;
+                w.size = size;
+            } else if (c.useBone && bone_[i].ok && b.gun[i].ok) {
                 const Well by = NumbersOf(b.gun[i], body::Apply(in.weapon[i], bone_[i].at));
                 w.right = by.right;
                 w.up = by.up;
@@ -97,7 +138,8 @@ public:
         }
         Speed(in);
         if (in.placed) {
-            if (in.haveFlow) Magazine(in.flow, &b);
+            if (in.haveFlow) Magazine(in.flow, in.haveRacks ? in.racks.onGun : 1.0f, &b);
+            if (in.haveRacks) b.racks = in.racks;
             for (int k = 0; k < waiting_; ++k) Act(wait_[k].flow, wait_[k].at, b, c);
             if (c.drop && in.at >= nextDrop_) {
                 nextDrop_ = in.at + 2.5;
@@ -115,9 +157,11 @@ public:
         bool body = false;  // the frame's AC was known (or one of a few frames before it)
         int late = 0;       // ... that many frames before
         int things = 0;     // magazines, not sparks
+        int racks = 0;      // of these, at the hips
     };
-    // What to draw into the image of game frame `frame`, the solid ones first. `camera`: the left eye's (`mesh test`).
-    int Items(uint64_t frame, const PictureConfig& c, const Xf& camera, double now, DrawItem* out, int most, Seen* seen) const {
+    // What to draw into the image of game frame `frame`, the solid ones first. `sight`: what that image can show.
+    int Items(uint64_t frame, const PictureConfig& c, const Sight& sight, double now, DrawItem* out, int most, Seen* seen) const {
+        const Xf& camera = sight.camera;
         int n = 0;
         *seen = Seen{};
         auto add = [&](const Place& at, const Look& look, int light, float solid) {
@@ -169,6 +213,36 @@ public:
             const float age = static_cast<float>(b->at - falling_[i].at);
             add(FallAt(falling_[i].what, age), falling_[i].what.look, kLightFall + static_cast<int>(i % 2), FallSolid(age));
         }
+        for (int i = 0; i < kArms; ++i) {
+            const RackSide& r = b->racks.side[i];
+            if (r.solid <= 0 || !r.at.ok || n + 3 > most) continue;
+            const Look& look = b->look[static_cast<int>(r.weapon)];
+            const Place at = Straight(Through(r.at, b->ac));
+            const V3 middle = at.pos + at.z * (MiddleOf(look).z * look.size);
+            if (!at.ok || !sight.Sees(middle, kRackHalo * look.size)) continue;
+            const int first = n;
+            if (r.glow > 0) {
+                Place flat;  // facing the eyes
+                flat.ok = true;
+                flat.pos = middle;
+                flat.x = camera.r0;
+                flat.y = camera.r1;
+                flat.z = camera.r2;
+                add(flat, Look{Shape::Halo, kRackHalo * look.size}, kLightShown, r.solid);
+                out[n - 1].layer = Layer::Glow;
+            }
+            add(at, look, kLightShown, r.solid);
+            if (r.glow > 0) {
+                add(at, look, kLightShown, r.solid);
+                out[n - 1].layer = Layer::Outline;
+            }
+            for (int k = first; k < n; ++k) {
+                out[k].glow = r.glow;
+                out[k].hidden = kRackHidden;
+            }
+            seen->things -= n - first - 1;
+            ++seen->racks;
+        }
         if (c.sparks) {
             for (const Burst& s : bursts_) {
                 if (!s.well.ok) continue;
@@ -219,6 +293,7 @@ private:
         Look look[kArms];
         Place magazine;  // the hands', in the AC's space; not ok: none
         Look inHand;
+        Racks racks;     // the same space
     };
     struct Drop_ {
         Falling what;
@@ -263,13 +338,13 @@ private:
     }
 
     // The hands' magazine, from the world into the AC's space. On the well's line it goes with the gun as it is now, not
-    // as it was when the hands asked.
-    void Magazine(const Flow& f, Body* b) const {
+    // as it was when the hands asked. `onGun`: how far the quick reload's has come from the hip to it.
+    void Magazine(const Flow& f, float onGun, Body* b) const {
         if (f.stage == Stage::Idle || !f.magazine.ok) return;
         const int w = static_cast<int>(WeaponOf(f));
         b->magazine = Straight(Back(f.magazine, b->ac));
         b->inHand = b->look[w];
-        const float k = f.stage == Stage::Seating ? 1.0f : f.stage == Stage::Magnet ? std::clamp(f.pull, 0.0f, 1.0f) : 0.0f;
+        const float k = f.stage == Stage::Seating ? (f.own ? std::clamp(onGun, 0.0f, 1.0f) : 1.0f) : f.stage == Stage::Magnet ? std::clamp(f.pull, 0.0f, 1.0f) : 0.0f;
         if (!b->magazine.ok || k <= 0 || !given_[w].ok || !b->well[w].ok) return;
         const Place moved = Through(Back(b->magazine, XfOf(given_[w])), XfOf(b->well[w]));
         Place p = b->magazine;
@@ -336,6 +411,10 @@ private:
         bool ok = false;
         V3 at;
     } bone_[kArms];
+    struct {
+        uint32_t weapon = 0;
+        Well well;
+    } plan_[kArms];
     struct {
         Flow flow;
         double at = 0;

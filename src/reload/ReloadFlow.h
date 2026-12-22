@@ -12,7 +12,9 @@
 //   Magnet -> InHand          MagnetOff    carried off again, the thumb still down
 //   Magnet -> Seating                      on the line: from here it goes in whatever the hand does
 //   Seating -> Idle           Seated       Flow::perfect when it was slammed in
-//   Idle -> Seating           Grabbed      the quick reload: the weapon itself at a hip, grip and thumb held: Flow::own
+//   Idle -> Seating           Grabbed      the quick reload: the weapon itself onto a hip's magazine, grip and thumb held
+//                                          (QuickReload.h): Flow::own
+//   Seating -> Idle           MagnetOff    ... let go before it was in: Flow::own, the magazine is back at the hip
 //   any                       DryFire      the trigger pulled on an empty weapon
 //   Idle -> Parts             PartUp, PartTouched, PartShut: a weapon with a plan is loaded when its own parts are shut as
 //                             well (PartWork.h, one an arm); without one, with Seated. A hand at a part is not busy: the
@@ -56,6 +58,7 @@
 #include "body/VrikMath.h"
 #include "reload/PartTypes.h"
 #include "reload/PartWork.h"
+#include "reload/QuickReload.h"
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadTypes.h"
 #include "xr/StereoPose.h"
@@ -79,7 +82,9 @@ inline constexpr float kDropShown = 0.25f;   // s Flow::magazine stays where it 
 inline constexpr float kLongStep = 0.1f;     // s: a longer step counts as this
 inline constexpr float kBreak = 0.5f;        // s: a gap in which anything may have happened: a thumb that is down now is resting
 inline constexpr float kPairKeep = 0.3f;     // s a thumb and grip wait for the hand of the last magazine to come back
-inline constexpr float kQuickFrom = 25.0f;   // cm: the quick reload's magazine comes to its well from here
+inline constexpr float kQuickFrom = 25.0f;   // cm: the quick reload's magazine comes to its well from here (`quick_way hold`)
+inline constexpr float kFromRack = 0.12f;    // s for a magazine from its place at the hip into the hand
+inline constexpr float kQuickGrip = 12.0f;   // cm outside `quick_reach` in which a grip already is the quick reload's
 // The slam.
 inline constexpr float kSlamOver = 0.05f;    // s a hand's speed is taken over
 inline constexpr float kSlamLeast = 0.03f;   // ... and at least: one tracked place alone is no speed
@@ -123,6 +128,7 @@ struct HandIn {
     Place world;           // the AC's hand where the player has it, before any pull: z up out of the fist (the thumb's
                            // side), y the way the fingers point
     V3 palm;               // its palm in that place's own frame, metres: what meets a part (`world` is the hand bone's)
+    bool full = false;     // a weapon is in it: a magazine is held beside that
 };
 
 struct Input {
@@ -134,6 +140,7 @@ struct Input {
     Place well[kArms];    // each arm's own weapon's
     bool ejects[kArms] = {};  // somebody takes a thrown magazine out of this weapon (`sim`, or the game's side with `hold on`)
     Quat turn;            // the AC's in the world: its turning is not the hands'
+    Place rack[kArms];    // the magazines at the hips (HipRack.h): their mouths, z the way in; not ok: not known
     // The weapons' own parts. Without either a weapon is loaded by its magazine alone.
     Place gun[kArms];     // each arm's weapon bone, its own axes: a plan's frame (PartTypes.h)
     const WeaponPlan* plan[kArms] = {};  // the plan of the weapon in it, for this step; null: none
@@ -179,6 +186,15 @@ struct Output {
     float hipCm[kArms] = {-1, -1};  // to the nearer hip; -1: not tracked
     float wellCm = -1;          // the magazine in the hand to the well's line; -1: no magazine, or no well
     float lineCm = 0;           // on the line: how far before the well
+    // The magazines at the hips, and the quick reload.
+    bool wants[kArms] = {};     // this arm's weapon needs a magazine, and none is on its way to it
+    int tookAt = -1;            // this step: the one at that hip (0: the left) was taken
+    float quickCm[kArms] = {-1, -1};  // each gun's well to the nearer hip's magazine; -1: not known
+    int quickSide[kArms] = {};  // ... that hip
+    bool quickFar[kArms] = {};  // thumb and grip are held for the quick reload, the gun is not there yet
+    float quickPushed = 0;      // cm: the push of the newest one
+    bool quickIn = false;       // ... which sent it in; else it waited
+    float onGun = 1;            // Racks::onGun
     // The weapons' own parts.
     PartsWanted parts;          // all but `tickMs`
     bool partTouched[kArms] = {};         // a hand is on this weapon's part
@@ -254,6 +270,13 @@ public:
         const V3 d = V3{p.x, p.y, p.z} - neck_;
         const float s = std::sin(yaw_), c = std::cos(yaw_);
         return {(d.x * c + d.z * s) * 100, d.y * 100, (d.x * s - d.z * c) * 100};
+    }
+
+    // ... and back: such a place in LOCAL.
+    stereo::Vec3 Out(V3 cm) const {
+        const float s = std::sin(yaw_), c = std::cos(yaw_);
+        const V3 p = neck_ + V3{cm.x * c + cm.z * s, cm.y, cm.x * s - cm.z * c} * 0.01f;
+        return {p.x, p.y, p.z};
     }
 
 private:
@@ -476,6 +499,9 @@ public:
             out.hipCm[i] = cm;
             thumb_[i].Step(h.rest, c, dt);
             zone_[i].Step(h.tracked, cm, h.body.z, c, dt);
+            if (h.tracked) palm_[i] = h.palm;
+            full_[i] = h.full;
+            WatchQuick(in, i, c, dt, &out);
             // The other hand's quick reload runs: this one's turn comes after it.
             if (h.pair) pair_[i] = kPairKeep;
             else if (stage_ == Stage::Idle || !own_) pair_[i] = std::max(0.0f, pair_[i] - dt);
@@ -484,6 +510,8 @@ public:
         Weapons(in, dt, &out);
         for (int i = 0; i < kArms; ++i) Flick(in, i, c, dt, &out);
         for (int i = 0; i < kArms; ++i) QuickParts(i, c);
+        fromRack_ = std::min(kFromRack, fromRack_ + dt);
+        if (in.rack[rackSide_].ok) rackAt_ = in.rack[rackSide_];
         dropShown_ = std::max(0.0f, dropShown_ - dt);
         switch (stage_) {
             case Stage::Idle:
@@ -641,7 +669,36 @@ private:
         meter_.Reset();
         haveWell_ = haveHand_ = both_ = false;
         sinceTook_[hand] = 0;
+        pushing_ = false;
+        fromRack_ = kFromRack;
         Say(Event::Grabbed, Weapon());
+    }
+
+    // How far each gun's well is from the magazine at a hip, and whether its hand asks for that one.
+    void WatchQuick(const Input& in, int i, const Config& c, float dt, Output* out) {
+        const HandIn& h = in.hand[i];
+        const Place& w = in.well[i];
+        for (int s = 0; s < kArms && w.ok; ++s) {
+            if (!in.rack[s].ok) continue;
+            const float cm = ToRack(w.pos, in.rack[s].pos, in.rack[s].z, kRackTall * u_) / u_;
+            if (out->quickCm[i] >= 0 && cm >= out->quickCm[i]) continue;
+            out->quickCm[i] = cm;
+            out->quickSide[i] = s;
+        }
+        // Down onto it: against the way its mouth points.
+        const RackPose at = RackAt(c.rack, HipDown(c), c.hipBack, out->quickSide[i]);
+        quick_[i].Watch(h.tracked, -vrik::Dot(h.body, at.into), stage_ == Stage::Seating && own_ && I(hand_) == i, dt);
+        // Near it that squeeze is no shoulder weapon's.
+        const bool mine = c.quickPush && c.quick > 0 && out_[i] && thumb_[i].Down() && out->quickCm[i] >= 0;
+        if (mine && out->quickCm[i] <= c.quickReach + kQuickGrip) out->partGrip[i] = true;
+        out->quickFar[i] = mine && h.grip && stage_ == Stage::Idle && out->quickCm[i] > c.quickReach;
+    }
+    // A magazine leaves this hip.
+    void FromRack(const Input& in, const Config& c, int side, Output* out) {
+        rackSide_ = side;
+        rackAt_ = in.rack[side];
+        out->tookAt = side;
+        fromRack_ = rackAt_.ok && c.rack.show != RackShow::Off ? 0.0f : kFromRack;
     }
 
     void Take(const Input& in, const Config& c, Output* out) {
@@ -652,11 +709,17 @@ private:
             own[i] = c.quick > 0 && ((Need(in, i, &empty) == Miss::None && !empty) || work_[i].Working());
         }
         for (int i = 0; i < kArms; ++i) {
-            if (pair_[i] <= 0 || !own[i] || work_[i].Working()) continue;  // a part: QuickParts
+            if (!own[i] || work_[i].Working()) continue;  // a part: QuickParts
+            const bool push = c.quickPush && out->quickCm[i] >= 0;  // (a hip's magazine that is not known cannot be met)
+            if (push ? !Held(in, i) || out->quickCm[i] > c.quickReach : pair_[i] <= 0) continue;
             arrived_ = false;
             paired_ = true;
             Begin(i, true, Stage::Seating);
-            line_ = -kQuickFrom;
+            Ends(in, 0);  // from this very step on, or it would be nowhere for one picture
+            FromRack(in, c, push ? out->quickSide[i] : in.hand[i].body.x < 0 ? 0 : 1, out);
+            pushing_ = push;
+            if (push) quick_[i].Begin();
+            line_ = push ? -kQuickUnder : -kQuickFrom;
             return;
         }
         enum How { kNot, kArrived, kTouched, kPaired };
@@ -672,6 +735,13 @@ private:
             // Inside the zone itself, not in its rim (`zone_keep`): that reaches to where the guns are held.
             const bool here = c.anywhere || (zone_[i].In() && in.hand[i].tracked && out->hipCm[i] <= c.zone && in.hand[i].body.z <= c.front);
             int how = kNot;
+            if (own[i] && !work_[i].Working() && c.quickPush && out->quickCm[i] >= 0 && Held(in, i)) {
+                // Both together are for this hand's own gun, wherever it still is.
+                t.Use();
+                touched_[i] = false;
+                pair_[i] = 0;
+                continue;
+            }
             if (pair_[i] > 0) {
                 pair_[i] = 0;
                 t.Use();
@@ -713,7 +783,10 @@ private:
         arrived_ = bestHow == kArrived;
         paired_ = bestHow == kPaired;
         Begin(best, false, Stage::InHand);
+        Ends(in, 0);
+        FromRack(in, c, in.hand[best].body.x < 0 ? 0 : 1, out);
     }
+    bool Held(const Input& in, int i) const { return in.hand[i].grip && thumb_[i].Down(); }
 
     static void Missed(Miss m, Arm hand, Output* out) {
         out->miss = m;
@@ -754,7 +827,13 @@ private:
         return haveHand_ || haveWell_;
     }
 
-    V3 Hold(const Config& c) const { return V3{0, c.holdAhead, c.holdUp} * u_; }
+    // From the hand bone to the mouth of the magazine in it, in the fist's frame: the palm is where that hand holds things. A
+    // hand with a gun in it has the magazine beside the gun, on the side the eyes see.
+    V3 Hold(const Config& c) const {
+        const int i = I(hand_);
+        const float inner = hand_ == Arm::Left ? -1.0f : 1.0f;  // x of a fist points to the left
+        return palm_[i] + V3{full_[i] ? inner * c.holdSide : 0.0f, c.holdAhead, c.holdUp} * u_;
+    }
     // The magazine as the hand holds it, cm in the well's frame.
     V3 InWell(const Config& c) const {
         const Pose3 p = Into(wellAt_, {handAt_.pos + vrik::Rot(handAt_.turn, Hold(c)), handAt_.turn});
@@ -853,7 +932,16 @@ private:
         Ends(in, dt);
         seating_ += dt;
         if (Unwanted(in, dt)) return Drop(Shown());
-        if (own_) {
+        if (own_ && pushing_) {
+            QuickReload& q = quick_[I(hand_)];
+            const QuickReload::Now now = q.Run(Held(in, I(hand_)), c.quickWay, c.quick, dt);
+            line_ = q.Line();
+            if (now == QuickReload::Now::OnItsWay) return;
+            if (now == QuickReload::Now::LetGo) {
+                stage_ = Stage::Idle;
+                return Say(Event::MagnetOff, Weapon());
+            }
+        } else if (own_) {
             const float t = c.quick > 0 ? std::min(1.0f, seating_ / c.quick) : 1.0f;
             line_ = -kQuickFrom * (1.0f - t * t);
             if (t < 1.0f) return;
@@ -977,6 +1065,9 @@ private:
         return {l.pos - vrik::Rot(turn, Hold(c)), turn};
     }
     Place Shown() const { return shown_; }
+    static Place Between(const Place& a, const Place& b, float k) {
+        return At(vrik::Lerp(a.pos, b.pos, k), vrik::Nlerp(TurnOf(a), TurnOf(b), k));
+    }
 
     // Two places, each remembered in the other's frame: one that is not read for a moment is where it was from the other.
     struct PairOf {
@@ -1041,7 +1132,7 @@ private:
             out->partGone[i] = k.Gone();
             out->partTap[i] = k.Taps(k.At());
             out->partWaits[i] = k.Working() && !k.Touched() && !away_[i];
-            out->partGrip[1 - i] = k.WantsGrip();
+            out->partGrip[1 - i] |= k.WantsGrip();
             out->lastShut[i] = k.last();
         }
     }
@@ -1073,11 +1164,19 @@ private:
             } else {
                 f.magazine = At(inHand, handAt_.turn);
             }
+            // It comes from where it hung, not from nowhere.
+            if (!own_ && fromRack_ < kFromRack && rackAt_.ok) f.magazine = Between(rackAt_, f.magazine, SmoothStep(fromRack_ / kFromRack));
         }
         if (own_ && stage_ != Stage::Idle) {
             f.magazine = Place{};
             if (haveWell_) f.magazine = At(OnLine().pos, OnLine().turn);
+            const QuickReload& q = quick_[I(hand_)];
+            if (pushing_) out->onGun = rackAt_.ok ? q.OnGun() : 1.0f;
+            if (out->onGun < 1 && f.magazine.ok) f.magazine = Between(rackAt_, f.magazine, out->onGun);
         }
+        out->quickPushed = quick_[I(hand_)].Pushed();
+        out->quickIn = quick_[I(hand_)].PushedIn();
+        for (int i = 0; i < kArms; ++i) out->wants[i] = out_[i] && !(stage_ != Stage::Idle && I(Weapon()) == i);
         shown_ = f.magazine;
         if (stage_ == Stage::Idle && dropShown_ > 0) f.magazine = dropAt_;
         FillParts(c, out);
@@ -1109,6 +1208,13 @@ private:
     float raw_ = 0;      // s, this step, as it was
     bool arrived_ = false, paired_ = false;
     bool own_ = false;   // the quick reload
+    bool pushing_ = false;       // ... by the gun coming down onto the hip's magazine
+    QuickReload quick_[kArms];
+    int rackSide_ = 1;            // the hip the newest magazine came from
+    Place rackAt_;                // ... its place there, now
+    float fromRack_ = kFromRack;  // s since then
+    V3 palm_[kArms];              // each hand's palm in its fist's frame, as last seen
+    bool full_[kArms] = {};
     float pair_[kArms] = {};      // s a thumb and grip still wait to be served
     bool touched_[kArms] = {};    // the new touch was made, or got to, a hip
     float sinceHeld_[kArms] = {1e9f, 1e9f}, sinceTook_[kArms] = {1e9f, 1e9f};

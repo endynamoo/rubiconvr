@@ -28,6 +28,8 @@
 #include "common/Log.h"
 #include "reload/MagDraw.h"
 #include "reload/MagScene.h"
+#include "reload/PartPlan.h"
+#include "reload/PartPlanStore.h"
 #include "reload/WeaponBones.h"
 #include "reload/WellMath.h"
 #include "render/ListMirror.h"
@@ -109,7 +111,7 @@ std::atomic<bool> g_asked{false};
 // ---- Counted for the log, five seconds at a time -------------------------------------------------------------------
 
 std::atomic<uint32_t> g_solves{0}, g_unplaced{0}, g_images{0}, g_eyes{0}, g_notReady{0}, g_noSlot{0}, g_noBody{0}, g_late{0},
-    g_withDepth{0}, g_failed{0};
+    g_withDepth{0}, g_failed{0}, g_racked{0};
 std::atomic<uint64_t> g_drawUs{0};
 std::atomic<const char*> g_depthWhy{""};
 std::atomic<uint32_t> g_depthSize{0};  // w << 16 | h
@@ -183,13 +185,20 @@ bool Prepare(const EyeShot& e, Painter& painter) {
     camera.r1 = {m[4], m[5], m[6]};
     camera.r2 = {m[8], m[9], m[10]};
     camera.t = {m[12], m[13], m[14]};
+    // The tag's is the left eye's; the right one's is a little beside it.
+    constexpr float kEyesApart = 0.7f;  // metres, at the most
+    Sight sight;
+    sight.camera = camera;
+    sight.tanH = std::tan(e.tag->view.fov.angleRight);
+    sight.tanV = std::tan(e.tag->view.fov.angleUp);
+    sight.eyes = kEyesApart;
     Scene::Seen seen;
     float light = 1;
     bool fromBody = false;
     {
         const Locked lock;
         const PictureConfig& c = *g_config;
-        g_picture.count = TheScene().Items(e.tag->recordOf, c, camera, now, g_picture.items.data(), kMostItems, &seen);
+        g_picture.count = TheScene().Items(e.tag->recordOf, c, sight, now, g_picture.items.data(), kMostItems, &seen);
         g_picture.xray = c.xray;
         g_picture.noDepth = c.noDepth;
         g_picture.timed = c.cost;
@@ -198,6 +207,7 @@ bool Prepare(const EyeShot& e, Painter& painter) {
     }
     g_images.fetch_add(1, std::memory_order_relaxed);
     if (fromBody && !seen.body) g_noBody.fetch_add(1, std::memory_order_relaxed);
+    if (seen.racks) g_racked.fetch_add(1, std::memory_order_relaxed);
     if (seen.late) g_late.fetch_add(1, std::memory_order_relaxed);
     if (g_picture.count <= 0) return false;
     const D3D12_RESOURCE_DESC d = e.image->GetDesc();
@@ -350,6 +360,29 @@ void Survey() {
     }
 }
 
+// `well bone`: the learned plans' wells, for as long as the word is there.
+void PlanWells() {
+    static uint32_t given[kArms] = {};
+    for (int i = 0; i < kArms; ++i) {
+        const Arm a = static_cast<Arm>(i);
+        uint32_t weapon = 0;
+        if (g_useBone) {
+            const SlowLocked lock(&g_lock);
+            weapon = TheScene().WeaponNow(a);
+        }
+        WeaponPlan p;
+        const bool known = weapon && plans::Plan(a, weapon, &p) && p.magazineBone >= 0;
+        if (!known && !given[i]) continue;
+        const Well w = known ? WellOfPlan(p, a) : Well{};
+        if (known && given[i] != weapon)
+            Log("reload: the %s weapon %u's magazine well by its plan: %.2f right, %.2f up, %.2f forward of its bone, foot %.0f deg forward, rolled %.0f "
+                "(`well bone`)", i ? "right" : "left", weapon, w.right, w.up, w.forward, w.tilt, w.roll);
+        given[i] = known ? weapon : 0;
+        const SlowLocked lock(&g_lock);
+        TheScene().SetPlan(a, given[i], w);
+    }
+}
+
 // Once for each weapon and each change: where its well comes from. One without a well is never held open (the game's side,
 // reload/WeaponAmmo.h): it reloads as in the game.
 void TellWells() {
@@ -370,7 +403,8 @@ void TellWells() {
             s.weapon = scene.WeaponNow(a);
             feed = scene.FeedNow(a);
             s.why = scene.NoWell(a);
-            s.source = g_config->Source(a, s.weapon);
+            const char* bone = g_config->useBone ? scene.FromBone(a) : nullptr;
+            s.source = bone ? bone : g_config->Source(a, s.weapon);
             w = g_config->Find(a, s.weapon);
         }
         if (!s.weapon || (feed != Feed::Magazine && feed != Feed::Single)) continue;
@@ -389,7 +423,7 @@ void Report(double seconds) {
     auto take = [](std::atomic<uint32_t>& a) { return a.exchange(0, std::memory_order_relaxed); };
     const uint32_t solves = take(g_solves), unplaced = take(g_unplaced), images = take(g_images), eyes = take(g_eyes),
                    notReady = take(g_notReady), noSlot = take(g_noSlot), noBody = take(g_noBody), late = take(g_late),
-                   withDepth = take(g_withDepth), failed = take(g_failed);
+                   withDepth = take(g_withDepth), failed = take(g_failed), racked = take(g_racked);
     const uint64_t us = g_drawUs.exchange(0, std::memory_order_relaxed);
     if (!solves && !images) return;
     char guns[2][160] = {};
@@ -416,9 +450,11 @@ void Report(double seconds) {
         std::snprintf(depth, sizeof(depth), "NOT hidden by anything: %s", g_depthWhy.load(std::memory_order_relaxed));
     char gpu[64] = "";
     if (const double ms = g_gpuMs.load(std::memory_order_relaxed); ms > 0) std::snprintf(gpu, sizeof(gpu), ", GPU %.3f ms an eye", ms);
-    Log("reload: the picture, %.0f s: %u eyes drawn of %u frames%s%s; frames without a body %u, with one a frame or more old %u, not "
+    char racks[48] = "";
+    if (racked) std::snprintf(racks, sizeof(racks), " (%u with a magazine at a hip)", racked);
+    Log("reload: the picture, %.0f s: %u eyes drawn of %u frames%s%s%s; frames without a body %u, with one a frame or more old %u, not "
         "ready %u, GPU behind %u, failed %u; %.0f us of Present's thread an eye%s | %u bodies (%u without the AC's place); L: %s; R: %s",
-        seconds, eyes, images, eyes ? ", " : "", eyes ? depth : "", noBody, late, notReady, noSlot, failed,
+        seconds, eyes, images, racks, eyes ? ", " : "", eyes ? depth : "", noBody, late, notReady, noSlot, failed,
         eyes ? static_cast<double>(us) / eyes : 0.0, gpu, solves, unplaced, guns[0], guns[1]);
 }
 
@@ -431,6 +467,7 @@ DWORD WINAPI Thread(void*) {
         if (g_on.load(std::memory_order_acquire) && !exiting::Quiet()) {
             if (g_asked.load(std::memory_order_acquire) && !g_ready.load(std::memory_order_acquire)) Build();
             if (g_listBones || g_useBone) Survey();
+            PlanWells();
             TellWells();
             const double now = Now();
             if (now - lastReport >= 5.0) {
@@ -497,6 +534,7 @@ void AfterSolve(const vrik::Solution& s, int leftWeapon, int rightWeapon) {
         gun[i].z = in.weapon[i].r2;
     }
     in.haveFlow = LatestFlow(&in.flow);
+    in.haveRacks = LatestRacks(&in.racks);
     Ammo ammo[kArms];
     if (g_ammo)
         for (int i = 0; i < kArms; ++i)
