@@ -469,11 +469,24 @@ int main() {
         Check(aim::ViewRayFor(1, 107, 7, &back) && back.origin.x == 7 && aim::ViewRayFor(1, 107, 8, &back) && back.origin.x == 8 &&
                   aim::ViewRayFor(1, 107, 9, &back) && back.origin.x == 8 && aim::ViewRayFor(1, 107, 10, &back) && back.origin.x == 10,
               "... by the image's own game frame, the last solve before it when it had none");
+        // Written `at pose`, an arm is drawn a frame after its solve: the line of frame 8 is solve 7's, or it would lead the gun.
+        Check(aim::ViewRayFor(1, 107, 8, &back, 1) && back.origin.x == 7 && aim::ViewRayFor(1, 107, 8, &back, 2) && back.origin.x == 6 &&
+                  aim::ViewRayFor(1, 107, 8, &back, 0) && back.origin.x == 8 && aim::ViewRayFor(1, 107, 11, &back, 1) && back.origin.x == 10,
+              "... `late`: the solve of the frames before");
         Check(aim::ViewRayFor(1, 104, 1, &back) && back.origin.x == 4, "... a game frame older than all that is kept: by the head pose");
         float m = 0;
         Check(!aim::HitDistance(1, &m), "no hit distance until somebody says one");
         aim::SetHitDistance(1, 143);
         Check(aim::HitDistance(1, &m) && m == 143 && !aim::HitDistance(0, &m), "a hit distance, for that hand");
+        v.late = 1;
+        for (uint64_t f = 11; f <= 13; ++f) {
+            v.frame = f;
+            v.origin.x = static_cast<float>(f);
+            aim::Publish(1, w, v);
+        }
+        Check(aim::ViewRayFor(1, 107, 13, &back) && back.origin.x == 12 && aim::ViewRayFor(1, 107, 13, &back, 0) && back.origin.x == 13 &&
+                  aim::ViewRayFor(1, 107, 11, &back) && back.origin.x == 10,
+              "`late auto`: as each ray says of itself, also across the change");
         w.tickMs -= 300;
         aim::Publish(1, w, v);
         Check(!aim::LatestRay(1, &r), "a ray over a quarter of a second old is none");
@@ -674,16 +687,23 @@ int main() {
         Check(!none.config.on && none.config.sizeDeg == aim::DotConfig{}.sizeDeg && none.config.distanceM == aim::DotConfig{}.distanceM && none.config.colour[0] == aim::DotConfig{}.colour[0] &&
                   none.errors.find("line 1") != std::string::npos && none.errors.find("line 2") != std::string::npos && none.errors.find("line 3") != std::string::npos,
               "off without `on`; bad words are said and ignored");
-        const aim::DotConfig words = aim::ParseDots("on\nline 20\nfade 10 20\nblades on\ndot off\n").config;
-        Check(words.on && words.lineM == 20 && words.fadeFromDeg == 10 && words.fadeToDeg == 20 && words.blades && !words.dot &&
+        const aim::DotConfig bare = aim::ParseDots("on\n").config;
+        Check(bare.on && !bare.dot && bare.lineM == 8 && bare.bright == 0.6f && bare.late == -1, "`on` alone: a short faint line that waits for the gun, no dot");
+        const aim::DotConfig words = aim::ParseDots("on\nline 20\nfade 10 20\nblades on\ndot on\nbright 40\nlate 2\n").config;
+        Check(words.on && words.lineM == 20 && words.fadeFromDeg == 10 && words.fadeToDeg == 20 && words.blades && words.dot && words.bright == 0.4f && words.late == 2 &&
+                  !aim::ParseDots("dot on\ndot off\n").config.dot && aim::ParseDots("late 1\nlate auto\n").config.late == -1 &&
                   aim::ParseDots("line off\nfade off\n").config.lineM == 0 && aim::ParseDots("fade off\n").config.fadeToDeg == 0,
               "the line's and the fading's words");
         const aim::DotConfig plain = aim::ParseDots("on\nplain\n").config;
-        Check(plain.on && plain.dot && plain.sizeDeg == 0.5f && plain.distanceM == 60 && plain.lineM == 0 && plain.fadeToDeg == 0 && plain.blades,
+        Check(plain.on && plain.dot && plain.sizeDeg == 0.5f && plain.distanceM == 60 && plain.lineM == 0 && plain.fadeToDeg == 0 && plain.blades && plain.late == 0,
               "`plain`: as it was before");
-        const aim::DotParse wrong = aim::ParseDots("line\nfade 60 35\ndot maybe\n");
+        const aim::DotConfig run71 = aim::ParseDots("on\nrun71\n").config;
+        Check(run71.on && run71.dot && run71.sizeDeg == 0.35f && run71.distanceM == 130 && run71.lineM == 14 && run71.bright == 1 && run71.fadeToDeg == 60 && run71.late == 0 &&
+                  !run71.blades,
+              "`run71`: as it was then");
+        const aim::DotParse wrong = aim::ParseDots("line\nfade 60 35\ndot maybe\nbright 0\nlate 3\n");
         Check(wrong.config == aim::DotConfig{} && wrong.errors.find("line 1") != std::string::npos && wrong.errors.find("line 2") != std::string::npos &&
-                  wrong.errors.find("line 3") != std::string::npos,
+                  wrong.errors.find("line 3") != std::string::npos && wrong.errors.find("line 4") != std::string::npos && wrong.errors.find("line 5") != std::string::npos,
               "... and their bad words are said and ignored");
         {   // The line: from the muzzle along the ray, the same line the dot is on, flat to the head.
             float ends = 0, bent = 0, flat = 0;

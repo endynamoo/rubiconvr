@@ -177,7 +177,7 @@ struct ArmWatch {
     AnimNow anim;
     std::set<int> animsShown;    // whose data is in the log
     double csvTo = -1;           // the newest frame in the file
-    bool measureSaid = false;
+    std::set<std::pair<std::string, NoMeasure>> notMeasured;   // model and reason: once each in the log
 };
 
 Rigs g_rigs;
@@ -329,17 +329,19 @@ void SayAnims(ArmWatch& a, const Frame& f) {
 }
 
 // Where the model stands in the weapon bone's frame: the AC's matrix and its weapon bone against the weapon model's matrix.
-void TryMeasure(ArmWatch& a, const Watched& w, uint64_t now) {
-    if (a.measure.Done() || w.rig->measured || a.cutter.Running() || now - a.measureAt < 50) return;
-    a.measureAt = now;
+bool OneLook(ArmWatch& a, const Watched& w) {
+    auto failed = [&a](NoMeasure why) {
+        a.measure.Failed(why);
+        return false;
+    };
     const uint64_t acModel = detail::Pointer(g_mem, w.player + way::kBody);
-    if (!PlausiblePointer(acModel)) return;
+    if (!PlausiblePointer(acModel)) return failed(NoMeasure::Body);
     Way ac;
-    if (!FollowPoser(g_mem, g_vt, detail::Pointer(g_mem, acModel + way::kBodyPoser), &ac)) return;
+    if (!FollowPoser(g_mem, g_vt, detail::Pointer(g_mem, acModel + way::kBodyPoser), &ac)) return failed(NoMeasure::Pose);
     if (ac.skeleton != g_hands.skeleton) {
         body::Skeleton s;
         std::string why;
-        if (!body::ParseSkeleton(g_mem, ac.skeleton, &s, &why)) return;
+        if (!body::ParseSkeleton(g_mem, ac.skeleton, &s, &why)) return failed(NoMeasure::Skeleton);
         g_hands.skeleton = ac.skeleton;
         g_hands.parents = s.parents;
         g_hands.bone[0] = s.Find("L_Weapon_00");
@@ -347,16 +349,36 @@ void TryMeasure(ArmWatch& a, const Watched& w, uint64_t now) {
     }
     body::Xf place, model, bone;
     int composed = 0;
-    if (!ReadPlace(g_mem, g_vt, acModel, &place) || !ReadRaw(g_mem, ac.local, ac.posed, ac.flags, ac.bones, &g_hands.raw) ||
-        !DecodeOne(g_hands.raw, g_hands.parents, g_hands.bone[static_cast<int>(a.arm)], &bone, &composed) || !ReadPlace(g_mem, g_vt, w.part, &model))
-        return;
-    const bool settled = a.measure.Tick(body::Compose(bone, place), model);
-    if (!settled && !(a.measure.Looks() == 600 && !a.measureSaid)) return;
-    a.measureSaid = true;
-    const body::Xf& r = settled ? a.measure.Result() : a.measure.Last();
-    Log("parts: %s: %s stands (%.3f, %.3f, %.3f) m and %.1f deg off its weapon bone%s", ArmName(a.arm), w.rig->model.c_str(), r.t.x, r.t.y, r.t.z,
-        TurnBetween(r, body::Xf{}), settled ? (a.measure.Fits() ? ": taken" : ": too far, NOT taken") : ": it does NOT stay the same, not taken");
-    if (settled && a.measure.Fits()) a.finder.Measured(r);
+    if (!ReadPlace(g_mem, g_vt, acModel, &place)) return failed(NoMeasure::BodyPlace);
+    if (!ReadRaw(g_mem, ac.local, ac.posed, ac.flags, ac.bones, &g_hands.raw)) return failed(NoMeasure::Pose);
+    if (!DecodeOne(g_hands.raw, g_hands.parents, g_hands.bone[static_cast<int>(a.arm)], &bone, &composed)) return failed(NoMeasure::Bone);
+    if (!ReadPlace(g_mem, g_vt, w.part, &model)) return failed(NoMeasure::ModelPlace);
+    return a.measure.Tick(body::Compose(bone, place), model);
+}
+
+// Each reason once for a weapon; it is tried on all the same.
+void SayNotMeasured(ArmWatch& a, const Watched& w) {
+    if (a.notMeasured.insert({w.rig->model, a.measure.Why()}).second)
+        Log("parts: %s: %s: NOT MEASURED yet how it stands in the hand, so no plan can be made or used: %s", ArmName(a.arm), w.rig->model.c_str(),
+            a.measure.WhyText().c_str());
+}
+
+void TryMeasure(ArmWatch& a, const Watched& w, uint64_t now) {
+    if (w.rig->measured || a.cutter.Running() || now - a.measureAt < 50) return;
+    a.measureAt = now;
+    const bool settled = OneLook(a, w);
+    if (settled && a.measure.Fits()) {
+        const body::Xf r = a.measure.Result();
+        Log("parts: %s: %s stands (%.3f, %.3f, %.3f) m and %.1f deg off its weapon bone: taken", ArmName(a.arm), w.rig->model.c_str(), r.t.x, r.t.y, r.t.z,
+            TurnBetween(r, body::Xf{}));
+        a.finder.Measured(r);
+    } else if (settled || a.measure.Tries() >= 600) {   // half a minute
+        SayNotMeasured(a, w);
+        if (settled)
+            a.measure = Measure{};
+        else
+            a.measure.CountAnew();
+    }
 }
 
 void GiveFrame(ArmWatch& a, const Frame& f) {
@@ -396,10 +418,7 @@ void LookAt(ArmWatch& a, const bridge::ammo::WeaponModule& module, uint64_t play
         a.generation = w.generation;
         a.settle.Reset();
         a.haveLast = false;
-        if (!w.rig->measured) {
-            a.measure = Measure{};
-            a.measureSaid = false;
-        }
+        a.measure = Measure{};
     }
     TryMeasure(a, w, now);
     double at = t;
@@ -421,6 +440,7 @@ void LookAt(ArmWatch& a, const bridge::ammo::WeaponModule& module, uint64_t play
     const bool done = a.cutter.Tick(f, &cut);
     if (a.cutter.Began()) {
         Log("parts: %s: a reload begins: weapon %u, rounds %d (aside %d), %.2f of %.2f s", ArmName(a.arm), c.weapon, c.rounds, c.aside, c.elapsed, c.total);
+        if (!w.rig->measured && a.measure.Tries()) SayNotMeasured(a, w);
         if (g_words.trace)
             for (const Frame& b : a.cutter.Before())
                 if (b.t < f.t) GiveFrame(a, b);

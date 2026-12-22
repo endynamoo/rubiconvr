@@ -81,25 +81,16 @@ inline V3 ToBone(const body::Xf& bone, V3 p) {
     return {along(bone.r0), along(bone.r1), along(bone.r2)};
 }
 
-// The barrel, from the muzzle's place in the weapon bone's frame: the bone's axis nearest to it (0..5: +X -X +Y
-// -Y +Z -Z). -1 when the muzzle is too near the bone, or not clearly along one axis.
-inline int BarrelAxis(V3 muzzle) {
-    const float l = Len(muzzle);
-    if (!(l > 0.3f) || !std::isfinite(l)) return -1;
-    const float a[3] = {muzzle.x, muzzle.y, muzzle.z};
-    int best = 0;
-    for (int i = 1; i < 3; ++i)
-        if (std::fabs(a[i]) > std::fabs(a[best])) best = i;
-    if (std::fabs(a[best]) / l < 0.8f) return -1;
-    return best * 2 + (a[best] < 0 ? 1 : 0);
-}
+// The barrel in the world, from the weapon bone's axis it runs along (+-1 X, +-2 Y, +-3 Z: aim/HandRay.h BarrelAxisOf, the
+// VRIK body's `barrel`). Not told from where a shot starts: ours start inside the gun, over or under the bone itself.
 inline const char* AxisText(int axis) {
-    static const char* const names[6] = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
-    return axis >= 0 && axis < 6 ? names[axis] : "?";
+    static const char* const names[7] = {"-Z", "-Y", "-X", "?", "+X", "+Y", "+Z"};
+    return axis >= -3 && axis <= 3 ? names[axis + 3] : "?";
 }
 inline V3 AxisInWorld(const body::Xf& bone, int axis) {
-    const V3 r = axis / 2 == 0 ? bone.r0 : axis / 2 == 1 ? bone.r1 : bone.r2;
-    return axis & 1 ? r * -1.0f : r;
+    const int i = axis < 0 ? -axis : axis;
+    const V3 r = i == 2 ? bone.r1 : i == 3 ? bone.r2 : bone.r0;
+    return axis < 0 ? r * -1.0f : r;
 }
 
 // `fwd`'s heading, raised `upDeg` above the horizon (the writer's test ray).
