@@ -52,6 +52,8 @@ void Begin(const SessionInfo& info);
 const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gameFormat);
 // Before the session goes: waits for the XR queue, destroys the swapchains, releases the source.
 void End();
+// The player recentred (XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING): the test wall goes in front again.
+void Recentred();
 
 // Any thread: the newest head and eye poses (false: none yet). The game's camera reads this.
 bool ReadPose(stereo::HeadSnapshot* out);

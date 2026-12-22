@@ -20,6 +20,7 @@
 #include <utility>
 
 #include "common/Log.h"
+#include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
 #include "xr/StereoKeying.h"
 #include "xr/StereoMath.h"
@@ -35,6 +36,7 @@ constexpr int kLists = 3;
 constexpr uint64_t kStatsMs = 5000;
 
 bool g_testOn = false;
+bool g_fixed = false;  // rubiconvr_screen_fixed.txt: the test wall stays where it is placed
 stereo::SeqBox<stereo::HeadSnapshot> g_pose;
 
 SessionInfo g_info;
@@ -293,6 +295,11 @@ void Configure(const std::wstring& exeDir) {
     g_testOn = GetFileAttributesW((exeDir + kStereoTestFile).c_str()) != INVALID_FILE_ATTRIBUTES;
     if (g_testOn)
         Log("xr stereo: %ls: the stereo test pattern on a projection layer replaces the VR screen", kStereoTestFile);
+    g_fixed = GetFileAttributesW((exeDir + panel::kScreenFixedFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+void Recentred() {
+    if (g_source) g_source->Recentre();
 }
 
 bool TestOn() { return g_testOn; }
@@ -318,7 +325,7 @@ void Begin(const SessionInfo& info) {
         return;
     }
     if (!info.device || !info.queue || !info.fence || !info.fenceValue || !info.formats || !MakeLists()) return;
-    g_source = stereo::MakeTestPatternSource();
+    g_source = stereo::MakeTestPatternSource(g_fixed);
     g_active = true;
     g_statsAt = GetTickCount64();
     g_pairs = g_layers = g_maxAge = g_untracked = 0;
