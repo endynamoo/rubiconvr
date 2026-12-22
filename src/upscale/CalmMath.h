@@ -299,11 +299,16 @@ Pixel CalmPixel(const CalmConstants& c, int px, int py, Src&& src, Hist&& hist, 
         w += k;
     }
     const float had = count(static_cast<int>(at[0]), static_cast<int>(at[1]));
-    const float share = std::min(had / (had + 1.0f), c.steady) * trust;
+    // A history the clamp has to move far is of something else (a thing that moved by itself): drop it.
+    float old[3], miss = 0.0f;
     for (int k = 0; k < 3; ++k) {
-        const float old = std::min(std::max(h.v[k] / w, lo[k]), hi[k]);
-        out.c.v[k] += (old - out.c.v[k]) * share;
+        const float raw = h.v[k] / w;
+        old[k] = std::min(std::max(raw, lo[k]), hi[k]);
+        miss = std::max(miss, std::fabs(raw - old[k]) / (hi[k] - lo[k] + 1.0f / 16.0f));
     }
+    const float keep = trust * (1.0f - Sat((miss - 0.125f) * 4.0f));
+    const float share = std::min(had / (had + 1.0f), c.steady) * keep;
+    for (int k = 0; k < 3; ++k) out.c.v[k] += (old[k] - out.c.v[k]) * share;
     out.count = std::min(had * trust + 1.0f, kMostCount);
     return out;
 }
