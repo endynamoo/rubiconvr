@@ -59,15 +59,16 @@ inline Arm SideOf(const Flow& f) { return AtWeapon(f.event) ? f.eventWeapon : f.
 
 // How an event is heard and felt. Only the sound that ENDS a reload has the bolt and the ring: with a part of the weapon
 // still up (Flow::partsLeft) neither the magazine nor another part may sound as if the gun were loaded. The quick reload
-// does it all in one go: its Seated is the whole sound, and the parts that shut by themselves a step later add none.
+// does it all in one go: its Seated is the whole sound, and the parts that shut by themselves a step later add none. (Its
+// own weapon's: the other gun's part may shut by itself meanwhile, and that one is heard.)
 inline Event HeardAs(const Flow& f) {
-    const bool more = f.partsLeft > 0;
+    const bool more = f.partsLeft > 0, quick = f.own && f.eventWeapon == f.hand;
     switch (f.event) {
         case Event::Seated:
-            if (more && !f.own) return f.perfect ? Event::HalfwaySlam : Event::Halfway;
+            if (more && !quick) return f.perfect ? Event::HalfwaySlam : Event::Halfway;
             return f.perfect ? Event::Perfect : Event::Seated;
         case Event::PartShut:
-            if (f.own && !f.byHand) return Event::None;
+            if (quick && !f.byHand) return Event::None;
             return more ? Event::Halfway : f.perfect ? Event::PerfectEnd : Event::PartShut;
         case Event::DryFire: return f.part >= 0 ? Event::StillOpen : Event::DryFire;
         default: return f.event;
