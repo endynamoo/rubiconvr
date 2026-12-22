@@ -31,6 +31,7 @@
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "bridge/ShoulderWeapon.h"
+#include "carry/Carry.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
 #include "render/CamWrite.h"
@@ -400,6 +401,9 @@ bool ShoulderAim(int slot, uint64_t now, SlotAim* a, const char** why) {
 
 // Where a slot's shots are to go now. An arm's: the hand's ray. A shoulder's: the reticle.
 bool AimFor(int slot, uint64_t now, SlotAim* a, const char** why) {
+    carry::Carry held;
+    *why = "its weapon is in its holster";
+    if (bridge::IsArmSlot(slot) && carry::Latest(&held) && !carry::Ready(held, slot & 1)) return false;
     if (g_cfg.testDeg > 0) return TestAim(slot, now, a, why);
     if (!bridge::IsArmSlot(slot)) return ShoulderAim(slot, now, a, why);
     HandRay r{};

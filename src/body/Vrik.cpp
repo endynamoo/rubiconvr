@@ -42,6 +42,7 @@
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "blade/BladeDraw.h"
+#include "carry/Carry.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
@@ -448,9 +449,12 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
 // Where each gun points, from the answer just made (aim/HandRay.h): the muzzle and the barrel as posed, through the
 // AC's own matrix into the world, and in the player's space for the aim dots. Only while the arm is all the player's.
 void PublishRays(uint64_t frame, uint64_t tickMs) {
+    carry::Carry held;
+    const bool carried = carry::Latest(&held);
     for (int side = 0; side < 2; ++side) {
         const ArmReport& a = g_stats.body.arm[side];
-        const bool points = a.posed && a.fade >= 0.99f && Finite(a.muzzle) && Finite(a.barrel);
+        const bool points = a.posed && a.fade >= 0.99f && Finite(a.muzzle) && Finite(a.barrel) &&
+                            (!carried || carry::Ready(held, side));  // in its holster it points nowhere: no shot, no dot
         if (points && !g_aimFrame.place) continue;  // the AC's place was not read this once: the last ray stands (0.25 s)
         aim::HandRay world{};
         aim::ViewRay view;
@@ -536,6 +540,7 @@ void SolveFrame(uint64_t frame) {
     } else {
         SolveReport& r = g_stats.body;
         posed = g_solver.Step(g_rig, g_cfg, Inputs(frame, now), &g_posed, &r);
+        carry::AfterArms(now);
         reload::hands::AfterArms(now, r);
         if (r.spinDeg > g_stats.spinDeg) {
             g_stats.spinDeg = r.spinDeg;

@@ -19,6 +19,7 @@
 #include "body/Vrik.h"
 #include "blade/BladeDraw.h"
 #include "bridge/Bridge.h"
+#include "carry/Carry.h"
 #include "carry/CarrySound.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -153,6 +154,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // Reloads by hand: a magazine from the hip into the other arm's weapon; only while rubiconvr_reload.txt is next to
     // the game's exe (reload/Reload.h, docs/RELOAD.md; re-read live). It runs right after the arms above.
     rv::reload::Start();
+    // Holsters at the hips: the grip there stows a weapon and draws it; only while rubiconvr_holsters.txt is next to the
+    // game's exe (carry/Carry.h, docs/HOLSTERS.md; re-read live). It runs right after the arms too.
+    rv::carry::Start();
     // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
     rv::reload::view::Start(&rv::weaponammo::Latest);
     // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
@@ -164,6 +168,10 @@ DWORD WINAPI MainThread(LPVOID) {
         parts.cost = &rv::blade::SetEnergyCost;
         parts.hits = [](const rv::blade::Blade& b) { return rv::blade::hits::Give(b.arm, b); };
         parts.event = &rv::bladesound::Tell;
+        parts.inHand = [](int arm) {  // a stowed sword is not lit, and goes out on its way to the hip
+            rv::carry::Carry c;
+            return !rv::carry::Latest(&c) || rv::carry::Ready(c, arm);
+        };
         rv::blade::Use(parts);
         rv::blade::Start();
         // In both eyes (blade/BladeDraw.h); the word `test` in the same file draws one without a melee weapon.

@@ -102,6 +102,10 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Holsters at the hips: the hands (untested in the headset):** bring an open hand to either hip, feel a tick, squeeze the
+  grip, and that hand's weapon goes there; the same again draws it. That grip never fires the shoulder weapon; one squeezed
+  without a tick always does. A stowed weapon's trigger and aim dot are off. Nothing drops when the headset loses a hand.
+  `rubiconvr_holsters.txt`; `sim` in it tries the gesture before the weapons move ([docs/HOLSTERS.md](docs/HOLSTERS.md)) (#?).
 - 🧪 **An energy blade in your hand, the hand's part (untested in the headset):** with `rubiconvr_blade.txt` a melee
   weapon's trigger becomes a switch: pull it to light the blade, pull again to put it out, hold it for the game's own
   slash. The blade follows your hand and knows how hard you swing it, whatever the AC does under you
