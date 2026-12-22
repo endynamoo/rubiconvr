@@ -136,8 +136,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   fly level. It moves the game's own camera with the right stick; push that stick yourself and you win. Afterwards the
   camera goes back to level. Off without `rubiconvr_boost_steer.txt`; `gain`, `dead` and `invert` in it set the feel
   ([docs/BOOST-STEER.md](docs/BOOST-STEER.md)) (#?).
+- 🧪 **The sword finds its enemy (untested in the headset):** put the reticle on an enemy up to 50 to 90 m away and swing: your AC
+  flies all the way to it, and the swing lands as you arrive, once. The reticle picks the enemy, not the lock. Only the pulse blade is
+  swung for now; every other melee weapon keeps the game's own attack, and guns in both hands stay guns. `magnet off` in
+  `rubiconvr_sword_push.txt` turns it off ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#?).
 - 🧪 **Momentum behind your sword (untested in the headset):** each swing pushes your AC at the enemy, and a harder swing
-  pushes further: a step on the ground, a big lunge in the air. It goes to the locked enemy, else to the one you look at,
+  pushes further: a step on the ground, a big lunge in the air. It goes to the enemy at the reticle
   and stops just short of it. Walls stop it, and your view does not turn. `rubiconvr_sword_push.txt`; `sim` in it only
   writes down what it would do ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#?).
 - 🧪 **A slash along your real cut (untested in the headset):** each swing of the sword leaves a bright line with sparks at the angle
@@ -276,7 +280,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
   the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
-  `rubiconvr_palette.txt` before the start, then move both arms for a while so it can tell which bone is which
+  `rubiconvr_palette.txt` before the start, then walk, turn and aim for some seconds: until it knows every part, all of
+  the AC stays the game's. Take the word out and the game's own arms are back at once
   ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
 - 🧪 **A flicker meter for both eyes (untested in the headset):** put `on` or `snap` in `rubiconvr_flicker.txt` and every
   pair of eye images is looked at as it goes to the headset. The log then says each second how many flickered, where,

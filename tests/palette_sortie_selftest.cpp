@@ -39,6 +39,7 @@ Posed AcPose(const Rig& r, double t, float life, V3 at, float yaw, uint64_t seed
         if (part == "Foot" || part == "ClavicleLink" || part == "ClavicleEX_A" || part == "UpArmTwist") deg = 6;
         if (name == "Root_Rot_XYZ" || name == "BD_Root" || name == "Spine" || name == "SpineLink" || name == "Neck" || name == "Head") deg = 4;
         if (part == "Hand" || name == "Root_L_Hand" || name == "Root_R_Hand") deg = 5;
+        if (name == "Root") deg = 4 * life, local[i].t.y += 0.3f * life * static_cast<float>(std::sin(t * 3.1));  // the bob and the lean (run62: not `Master`'s)
         if (part == "Wrist" || part == "HandTwist") deg = 14, axis = {1, 0, 0};  // a roll, and its helper has the same
         if (name.starts_with("R_Finger") && name[8] != '0') deg = 8;             // the left fingers and the right thumb never move
         const bool roll = part == "Wrist" || part == "HandTwist";
@@ -88,6 +89,10 @@ struct Sortie {
     float yaw = 20, heading = 0;
     float speed = 0, turn = 0;   // metres and degrees a second
     float enemyAway = 40;
+    bool late = false;    // the module's threads are, and nobody waits for them
+    bool swing = false;   // a sword attack: the left arm and the chest through a big arc, written four times a frame (run65)
+    bool locked = false;  // the game aims both arms, several times a frame
+    float twist = -1, twisted = 0;  // the player's chest turned this far from the legs, within a third of a second (torso_limit 180); -1: a swing
     bool between = false;        // the frame is drawn half way between the last two poses, and places
     bool blind = false;          // the pose is never seen whole
     Posed newest, now, enemy;
@@ -96,7 +101,7 @@ struct Sortie {
     int lastKind = 0;            // 1 all ours, 2 all the game's
     int enemyTouched = 0, othersTouched = 0;
     double firstOurs = -1;
-    std::string firstWrong, firstTouched;
+    std::string firstWrong, firstTouched, firstOther;
     std::unordered_map<std::string, int> left, leftNow;  // in frames with some of both: the meshes the game's bones were left in, by draws
 
     PartOf Mix(const std::vector<std::pair<const char*, int>>& list, V3 off, uint64_t own) const {
@@ -199,12 +204,39 @@ struct Sortie {
         at = at + V3{std::sin(heading / kDeg), 0, std::cos(heading / kDeg)} * (speed * static_cast<float>(dt));
     }
 
+    // The frame's pose with the game's own aim: each arm turned at the shoulder and the elbow.
+    Posed Aimed(int step) {
+        Posed p = AcPose(r, joints, 1, at, yaw, 9);
+        for (int side = 0; side < 2; ++side) {
+            const std::string s = side ? "R_" : "L_";
+            const float deg = (side ? 1.0f : -1.0f) * (60.0f + static_cast<float>((frame * 7 + step * 13) % 31)) * (step % 2 ? 1.0f : -1.0f);
+            vrik::TurnSubtree(&p.model, r.parents, r.Find((s + "UpperArm").c_str()), Turn({0.6f, 0.8f, 0}, deg), true);
+            vrik::TurnSubtree(&p.model, r.parents, r.Find((s + "ForeArm").c_str()), Turn({1, 0, 0}, deg * 0.5f), true);
+        }
+        for (int b = 0; b < r.N(); ++b) p.pose->model[b] = rv::body::FromQs(p.model[b]);
+        return p;
+    }
+
+    // The game's sword attack: twice a second the arm goes through 260 degrees and the chest through 70, whatever our hand does.
+    Posed Swung(int step) {
+        Posed p = AcPose(r, joints, 1, at, yaw, 9);
+        const float way = static_cast<float>(std::fmod(clock + step * 0.002, 0.5) * 2.0);
+        vrik::TurnSubtree(&p.model, r.parents, r.Find("Spine"), Turn({0, 1, 0}, -35 + 70 * way), true);
+        vrik::TurnSubtree(&p.model, r.parents, r.Find("L_UpperArm"), Turn({0.3f, 0.95f, 0}, -130 + 260 * way), true);
+        vrik::TurnSubtree(&p.model, r.parents, r.Find("L_ForeArm"), Turn({1, 0, 0}, 40 - 80 * way), true);
+        for (int b = 0; b < r.N(); ++b) p.pose->model[b] = rv::body::FromQs(p.model[b]);
+        return p;
+    }
+    Posed Animated(int step) { return swing ? Swung(step) : Aimed(step); }
+
     // The player's chest, arms and wrists on the last whole pose (the frame's own is still being blended).
     void Solve(const Posed& from) {
         answered = from.model;
         const double t = clock;
         auto swing = [&](double rate, float mid, float by) { return mid + by * static_cast<float>(std::sin(t * rate)); };
-        vrik::TurnSubtree(&answered, r.parents, r.Find("Spine"), Turn({0, 1, 0}, swing(0.5, 10, 60)), true);
+        const float step = std::min(600.0f * 0.008f, std::abs(twist - twisted));
+        if (twist >= 0) twisted += twist > twisted ? step : -step;
+        vrik::TurnSubtree(&answered, r.parents, r.Find("Spine"), Turn({0, 1, 0}, twist < 0 ? swing(0.5, 10, 60) : twisted), true);
         for (int side = 0; side < 2; ++side) {
             const std::string p = side ? "R_" : "L_";
             vrik::TurnSubtree(&answered, r.parents, r.Find((p + "UpperArm").c_str()), Turn({1, 0, 0}, swing(0.9 + side * 0.2, -40, 25)), true);
@@ -313,10 +345,20 @@ struct Sortie {
         WriteHalf(r, newest);  // at the camera write the pose is not finished
         Solve(old.pose ? old : newest);
         rv::palette::Kick(static_cast<uint64_t>(frame));
-        if (!blind) {
+        if (locked || swing) {
+            // A lock: the game writes both arms two to four times a frame, 60 to 90 degrees from the pose before. The one it draws
+            // is the last, and it is there for a moment only (our thread may see it or not).
+            for (int k = 0, n = swing ? 4 : 2 + frame % 3; k < n; ++k) {
+                newest = now = Animated(k);
+                WriteGame(r, newest, yaw);
+                if (k + 1 < n || frame % 4 == 0) Sleep(1);
+            }
+            WriteGame(r, Animated(5), yaw);
+            Sleep(1);
+        } else if (!blind) {
             Sleep(1);
             WriteGame(r, newest, yaw);
-            Seen();
+            if (!late) Seen();
         }
         Sleep(2);
 
@@ -387,7 +429,21 @@ struct Sortie {
                 }
                 if (!m.enemy && moved && same) ++leftNow[m.name];
                 if (m.enemy) enemyTouched += same ? 0 : 1;
-                else if (!moved) othersTouched += same ? 0 : 1;
+                else if (!moved) {
+                    othersTouched += same ? 0 : 1;
+                    if (!same && firstOther.empty()) {
+                        for (size_t i = 0; i < m.part.bones.size() && firstOther.empty(); ++i) {
+                            float f[12];
+                            std::memcpy(f, g_upload + (d.va - kUploadVa) + i * 0x30, sizeof(f));
+                            const Xf got = Unpack(f, Layout::Cols3), was = Entry(m, i, now.model);
+                            if (Close(got, was, 1e-8f, 1e-4f)) continue;
+                            char s[200];
+                            std::snprintf(s, sizeof(s), "frame %d, %.1f s, %s at +0x%llX, entry %zu: %.2f deg, %.3f m off%s", frame, clock, m.name,
+                                          static_cast<unsigned long long>(d.va - kUploadVa), i, DegOfF2(AxesF2(got, was)), Apart(got, was), late ? ", late" : "");
+                            firstOther = s;
+                        }
+                    }
+                }
                 else ++(same ? game : right ? ours : wrong);
             }
         ++tally.frames;
@@ -443,6 +499,7 @@ int main(int argc, char** argv) {
     g_file = path;
     g_file.resize(g_file.find_last_of(L"\\/") + 1);
     g_file += rv::palette::kFile;
+    OneAtATime();
     timeBeginPeriod(1);
 
     const Rig r = MakeAcRig();
@@ -509,12 +566,101 @@ int main(int argc, char** argv) {
     SayTally("three poses in eight never seen whole", unseen);
     Check(unseen.ours == unseen.frames, "poses never seen whole, at 120 m/s: the player's in every frame");
 
+    // Locked on, in a fight.
+    const Tally free_ = s.tally;
+    s.firstWrong.clear();
+    s.locked = true;
+    s.enemyAway = 12;
+    s.Run(2, 0.1f, 0);
+    s.Run(3, 60, 150);
+    s.enemyAway = 9;
+    s.Run(2, 200, 60);
+    const Tally locked = s.Since(free_);
+    SayTally("locked on", locked);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(locked.ours == locked.frames, "locked on, the game's arms written 2 to 4 times a frame, 60 to 90 deg from each other: the player's in every frame");
+
+    // A sword attack: the game's arm swings far from ours, four poses a frame.
+    const Tally calm = s.tally;
+    s.firstWrong.clear();
+    s.locked = false;
+    s.swing = true;
+    s.Run(2, 20, 60);
+    s.Run(1, 150, 30);
+    s.Run(1, 0.1f, 0);
+    s.swing = false;
+    s.locked = true;
+    const Tally sword = s.Since(calm);
+    SayTally("a sword attack", sword);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(sword.ours == sword.frames, "a sword attack, the game's arm through 260 deg twice a second: the player's in every frame");
+
+    // The chest and all it carries the other way round than the legs, there and back at once: the stick pulled back.
+    const Tally facing = s.tally;
+    s.firstWrong.clear();
+    for (int k = 0; k < 3; ++k) {
+        s.locked = k == 2;
+        s.twist = 180;
+        s.Run(1, 40, 30);
+        s.twist = k == 1 ? 90.0f : 0.0f;
+        s.Run(1, 90, -60);
+    }
+    s.twist = -1;
+    s.locked = true;
+    const Tally round = s.Since(facing);
+    SayTally("the chest 180 deg from the legs", round);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(round.ours == round.frames, "the chest up to 180 deg from the legs, there and back in a third of a second: the player's in every frame");
+
+    // The module's own threads 5 to 40 ms late at every step.
+    const Tally quick = s.tally;
+    s.firstWrong.clear();
+    rv::palette::SetTestDelay(40);
+    s.late = true;
+    s.Run(3, 60, 150);
+    s.locked = false;
+    s.Run(2, 0.1f, 0);
+    s.Run(3, 229, 70);
+    s.swing = true;
+    s.Run(2, 44, -250);
+    s.swing = false;
+    const Tally late = s.Since(quick);
+    SayTally("the module's threads 5 to 40 ms late", late);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(late.wrong == 0 && late.mixed == 0, "the module's threads 5 to 40 ms late: never a wrong bone, never some of the player's and some of the game's");
+    Check(late.ours == late.frames, "... and the player's in every frame");
+
+    // Everything learned again like that, half of the time locked on: another AC.
+    const Tally known = s.tally;
+    s.firstWrong.clear();
+    s.firstOurs = -1;
+    const double from = s.clock;
+    {
+        std::lock_guard lock(g_layoutMutex);
+        g_layout.skeleton.address += 0x100;
+    }
+    ++g_layoutGen;
+    for (int i = 0; i < 6; ++i) {
+        s.locked = i % 2 != 0;
+        s.swing = i == 4;
+        s.Run(3, i % 3 ? 41.0f : 0.1f, i % 3 ? 90.0f : 0.0f);
+    }
+    s.locked = false;
+    const Tally again = s.Since(known);
+    SayTally("learned again with the threads late", again);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    std::printf("      the player's %.1f s after the new AC\n", s.firstOurs < 0 ? -1.0 : s.firstOurs - from);
+    Check(again.wrong == 0 && again.mixed == 0, "a new AC learned with the threads late and a lock on: never a wrong bone, never a mix");
+    rv::palette::SetTestDelay(0);
+
     std::string leftIn;
     for (const auto& [name, n] : s.left) leftIn += name + " " + std::to_string(n) + ", ";
     if (!leftIn.empty()) std::printf("      left to the game beside the player's: %sdraws\n", leftIn.c_str());
     if (!s.firstTouched.empty()) std::printf("      the other mech's arms were written %d times, first in %s\n", s.enemyTouched, s.firstTouched.c_str());
     Check(s.enemyTouched == 0, "another mech with the same arms, down to 9 m away: untouched");
+    if (!s.firstOther.empty()) std::printf("      the legs were written %d times, first in %s\n", s.othersTouched, s.firstOther.c_str());
     Check(s.othersTouched == 0, "the legs: untouched");
+    Check(Logged("STOPPED") == 0, "... and never about to be written");
     Check(Logged("a draw of 3 vertices") == 0, "no full-screen triangle is said to use the AC's bones");
     std::printf("      %s\n", LastLogged("palette: ARMS:").c_str());
     std::printf("      %s\n", LastLogged("palette: learn:").c_str());

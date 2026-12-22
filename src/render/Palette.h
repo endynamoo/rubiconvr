@@ -52,4 +52,7 @@ void OnSrv(ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC* desc
 void OnUav(ID3D12Resource* resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot);
 void OnCopyDescriptor(unsigned n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src);
 
+// The self-tests: every step of the module's own threads comes up to `most` milliseconds late (0: off).
+void SetTestDelay(int most);
+
 }  // namespace rv::palette

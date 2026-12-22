@@ -43,6 +43,7 @@ struct Config {
     float swingSweep = 3;                 // metres the tip goes before it counts as a swing
     float swingRest = 0;                  // s after a swing: a stroke that starts sooner is part of it (0: each counts)
     float swingMost = 0.9f;               // s: ... for so long after it was counted, and no longer
+    float swingWait = 0;                  // s after the sword's last swing: it waits for a cut that belongs to it
     float handMost = 15;                  // the PLAYER's hand, m/s: faster is the tracking, not an arm
     bool log = true;                      // the line a second
     sword::Config sword;                  // the game's sword: its own rules over all this (blade/Sword.h)
@@ -100,6 +101,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"swing_from", &c.swingFrom, 1, 1000},      {"swing_end", &c.swingEnd, 0, 1000},
         {"swing_full", &c.swingFull, 1, 2000},      {"swing_sweep", &c.swingSweep, 0, 100},
         {"swing_rest", &c.swingRest, 0, 3},         {"swing_most", &c.swingMost, 0.1f, 5},
+        {"swing_wait", &c.swingWait, 0, 3},
         {"hand_most", &c.handMost, 1, 100},
     };
     struct Switch {

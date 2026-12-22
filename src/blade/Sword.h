@@ -38,6 +38,7 @@ inline constexpr char kPreset[] =
     "swing_from 55\n"    // a swing is paid for: hands at rest reached 28 (run65); with 45 and 2 m half strokes counted (run66)
     "swing_sweep 6\n"
     "swing_rest 0.25\n"  // the way back is no second swing (BladeFlow.h, run66)
+    "swing_wait 0.6\n"   // after the last swing: if it was the wind-up, the cut still comes, and is part of it
     "hits kill\n"
     "damage 1\n"
     "burn 0\n"           // held in an enemy without a swing it does nothing
@@ -52,9 +53,15 @@ inline constexpr int kPresetLines = CountLines(kPreset);
 // How long an overheated weapon waits before it cools [live, run64 and run65: 1.50 s at each of six attacks]. How fast it
 // then cools is the weapon's own (282 a second for the pulse blade).
 inline constexpr float kHeatWait = 1.5f;
-inline constexpr float kStrokeMost = 1.2f;  // s: the last swing cuts to its end (with `swing_rest`), and no longer than this
+inline constexpr float kStrokeMost = 2.0f;  // s: the last swing cuts to its end (with `swing_wait`), and no longer than this
+
+inline constexpr int kKindFirst = 2000, kKindLast = 2009;  // the melee weapons' kinds: an id's first four figures (BladeWeapon.h)
+inline constexpr int kPulseBlade = 2001;
 
 struct Config {
+    // The kinds that are swung; every other melee weapon keeps the game's own attack.
+    uint32_t kinds = 1u << (kPulseBlade - kKindFirst);
+    bool Swings(int kind) const { return kind >= kKindFirst && kind <= kKindLast && (kinds >> (kind - kKindFirst) & 1); }
     bool on = false;
     int swings = 1;           // for one payment (the owner, after run66: "count should just be one for now"; it was 2)
     float wait = 3.0f;        // s after a swing for the next one
@@ -101,7 +108,7 @@ void Lines(std::string_view text, F&& f) {
 
 // The words of this part (the others are the blade's: BladeConfig.h, BladeDrawConfig.h, HitsConfig.h, BladeSynth.h).
 inline bool Owns(const std::string& word) {
-    for (const char* w : {"sword", "swings", "wait", "pay", "price", "cool", "cool_wait", "attack", "mount"})
+    for (const char* w : {"sword", "swings", "wait", "pay", "price", "cool", "cool_wait", "attack", "mount", "kind"})
         if (word == w) return true;
     return false;
 }
@@ -161,6 +168,10 @@ inline Parse ParseWords(std::string_view text) {
         else if (a == "cool_wait") wrong("cool_wait takes 0 to 10 seconds");
         else if (a == "attack" && extra.empty() && (b == "ours" || b == "game")) c.gameAttack = b == "game";
         else if (a == "attack") wrong("attack takes ours or game");
+        else if (a == "kind" && num == false && !b.empty() && *end == 0 && v >= kKindFirst && v <= kKindLast && v == std::floor(v) && (extra == "swing" || extra == "game")) {
+            const uint32_t bit = 1u << (static_cast<int>(v) - kKindFirst);
+            c.kinds = extra == "swing" ? c.kinds | bit : c.kinds & ~bit;
+        } else if (a == "kind") wrong("kind takes a melee weapon's first four figures (2000 to 2009), and swing or game");
         else if (a == "mount" && extra.empty() && (b == "forearm" || b == "hand")) c.forearm = b == "forearm";
         else wrong("mount takes forearm or hand");
     });
@@ -168,15 +179,18 @@ inline Parse ParseWords(std::string_view text) {
 }
 
 inline std::string Notes(const Config& c) {
-    char s[420];
+    char s[520];
     char pays[120];
     if (c.gameAttack) std::snprintf(pays, sizeof(pays), "the game's own attack starts with it and pays for itself");
     else std::snprintf(pays, sizeof(pays), "takes %g energy, once; at the end %s", static_cast<double>(c.price),
                        c.cool ? "the weapon overheats, as after the game's attack" : "nothing heats");
-    std::snprintf(s, sizeof(s), "out and away for nothing; the first %s %s; %d swing%s for it, %g s for the next one; out along the %s",
+    std::snprintf(s, sizeof(s), "out and away for nothing; the first %s %s; %d swing%s for it, %g s for the next one; out along the %s; swung:",
                   c.payAtHit ? "HIT" : "swing", pays, c.swings, c.swings == 1 ? "" : "s", static_cast<double>(c.wait),
                   c.forearm ? "forearm" : "barrel");
-    return s;
+    std::string all = s;
+    for (int k = kKindFirst; k <= kKindLast; ++k)
+        if (c.Swings(k)) all += " " + std::to_string(k) + (k == kPulseBlade ? " (the pulse blade)" : "");
+    return all + (c.kinds ? "" : " none") + ", every other melee weapon keeps the game's own attack";
 }
 
 // ---- The rule -------------------------------------------------------------------------------------------------------------

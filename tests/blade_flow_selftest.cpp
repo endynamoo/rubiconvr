@@ -14,6 +14,7 @@
 #include "blade/BladeFlow.h"
 #include "blade/BladeInput.h"
 #include "blade/BladeWeapon.h"
+#include "bridge/WeaponRows.h"
 #include "bridge_fake.h"
 
 using namespace rv::blade;
@@ -795,15 +796,148 @@ struct World {
     }
 };
 
+// Which weapons are swords (docs/GAME-SWORD.md): made-up rows, in both hands.
+void WhichIsASword() {
+    World w;
+    WeaponReader reader;
+    ArmWeapon arm[kArms];
+    std::string text;
+    auto words = [&](const char* own) {
+        sword::Effective(true, own, false, "", &text);
+        return ParseConfig(text).config;
+    };
+    const Config c = words(""), more = words("kind 2005 swing\nkind 2001 game\n"), mine = ParseConfig("").config;
+    int row = 0;
+    auto hold = [&](int id0, int type0, int id1, int type1) {
+        w.Equip(0, id0, row++ % 6, type0, 1, 1, 282);
+        w.Equip(1, id1, row++ % 6, type1, 30, 30, 0);
+        reader.Read(w.m, w.t, kPlayer, arm);
+    };
+    hold(20010000, 0x17, 10020100, 0x11);
+    Check(IsBlade(arm[0], 0, c) && !IsBlade(arm[1], 1, c), "class: the pulse blade is a sword, the rifle beside it is not");
+    hold(10020100, 0x11, 10030000, 0x11);
+    Check(!IsBlade(arm[0], 0, c) && !IsBlade(arm[1], 1, c), "class: a gun in each hand: no sword anywhere");
+    hold(10050000, 0x16, 20010000, 0x17);
+    Check(!IsBlade(arm[0], 0, c) && IsBlade(arm[1], 1, c), "class: the sword in the right hand: that one");
+    for (int id : {20000100, 20020000, 20030000, 20040000, 20050000, 20060000, 20080000, 20090000}) {
+        hold(id, 0x17, 10020100, 0x11);
+        Check(arm[0].melee && !IsBlade(arm[0], 0, c) && IsBlade(arm[0], 0, mine), "class: another melee weapon keeps the game's attack; only our own blade's file takes it");
+    }
+    hold(20050000, 0x30, 20010100, 0x17);
+    Check(arm[0].melee && IsBlade(arm[0], 0, more) && !IsBlade(arm[1], 1, more), "class: `kind 2005 swing` makes it a sword, `kind 2001 game` takes one back");
+    hold(30010000, 0x0C, 20010000, 0x1A);
+    Check(!arm[0].melee && !arm[1].melee, "class: a shield is no melee weapon");
+    w.Equip(0, 40000000, 1, 0x05, 0, -1, 0);
+    reader.Read(w.m, w.t, kPlayer, arm);
+    Check(!arm[0].melee, "class: something without rounds or heat is no sword for that");
+    for (const char* s : {"kind", "kind 2005", "kind 1999 swing", "kind 2010 swing", "kind 2005 maybe", "kind blade swing", "kind 2005.5 swing"}) {
+        sword::Effective(true, s, false, "", &text);
+        Check(!ParseConfig(text).errors.empty(), s);
+    }
+
+    // Which hand.
+    ArmWeapon two[kArms], guns[kArms];
+    for (ArmWeapon& x : two) x.read = true, x.empty = false, x.id = 20010000, x.type = 0x17, x.melee = true;
+    for (ArmWeapon& x : guns) x.read = true, x.empty = false, x.id = 10020100, x.type = 0x11;
+    ArmWeapon left[kArms] = {two[0], guns[1]}, right[kArms] = {guns[0], two[1]};
+    const bool both[kArms] = {true, true}, onlyRight[kArms] = {false, true};
+    const float none[kArms] = {0, 0}, pullR[kArms] = {0, 1}, pullL[kArms] = {1, 0}, pullBoth[kArms] = {1, 1};
+    Check(PickArm(guns, both, pullR, 0, false, c).arm == 0 && PickArm(left, both, pullR, 1, false, c).arm == 0 && PickArm(right, both, pullL, 0, false, c).arm == 1,
+          "hand: the one with the sword, whatever trigger is pulled");
+    Pick p = PickArm(two, both, pullR, 0, false, c);
+    Check(p.arm == 1 && p.pulled, "hand: two swords: the one whose trigger is pulled");
+    Check(PickArm(two, both, pullR, 0, true, c).arm == 0, "hand: ... but not while the other is out");
+    Check(PickArm(two, both, none, 1, false, c).arm == 1 && PickArm(two, both, pullBoth, 1, false, c).arm == 1, "hand: ... and nothing changes without a pull, or with both");
+    Check(PickArm(two, onlyRight, none, 0, false, c).arm == 1, "hand: ... the one at the hip is not meant");
+
+    // The pull that picks the hand draws its sword.
+    Play q = Ready();
+    q.Run(0.3f);
+    q.in.arm = 1;
+    q.in.pulled = true;
+    q.trigger = 1;
+    q.Step(1 / 90.0f);
+    q.in.pulled = false;
+    q.Run(0.1f);
+    Check(q.On() && q.out.blade.arm == 1, "hand: the pull that picks it draws it");
+    Play r = Ready();
+    r.Run(0.3f);
+    r.in.arm = 1;
+    r.trigger = 1;
+    r.Run(0.1f);
+    Check(!r.On(), "hand: a trigger that was down before the hand changed does not");
+}
+
+// Every weapon of the game's, from made-up tables laid out as the exe reads them.
+void TheList() {
+    namespace rows = br::rows;
+    constexpr uint64_t kParams = kHeap + 0x40000, kFile = kHeap + 0x41000, kInner = kHeap + 0x42000, kData = kHeap + 0x43000, kTexts = kHeap + 0x50000,
+                       kLang = kHeap + 0x51000, kTables = kHeap + 0x52000, kNames = kHeap + 0x53000, kPlaces = kHeap + 0x54000;
+    bridgetest::FakeSpace space;
+    br::Memory m(&space, bridgetest::Ac6Layout());
+    br::AddressTable t;
+    t.knownBuild = true;
+    t.base = br::kImageBase;
+    space.Add(static_cast<uintptr_t>(t.base + 0x4E25000), 0x3000, true, true, false);
+    space.Add(static_cast<uintptr_t>(kHeap + 0x40000), 0x20000, true, true, false);
+    const char* why = "";
+    Check(rows::List(m, t, &why).empty() && *why && rows::NameOf(m, t, 5).empty(), "list: nothing there yet: says so");
+    space.Put<uint64_t>(t.base + rows::kParams, kParams);
+    space.Put<uint32_t>(kParams + 0x80, 1);
+    space.Put<uint64_t>(kParams + 0x88, kFile);
+    space.Put<uint64_t>(kFile + 0x80, kInner);
+    space.Put<uint64_t>(kInner + 0x80, kData);
+    const int ids[] = {10020100, 20010000, 20050000}, types[] = {0x11, 0x17, 0x18};
+    space.Put<uint32_t>(kData - 0x10, 0x4009);  // the pairs from the next 16 bytes on: 0x4010
+    space.Put<uint32_t>(kData - 0x0C, 3);
+    space.Put<uint8_t>(kData + 0x2D, 4);
+    space.Put<uint8_t>(kData + 0x2E, 2);
+    for (int i = 0; i < 3; ++i) {
+        const int at1 = 2 - i;  // the rows lie the other way round
+        space.Put<int32_t>(kData + 0x4010 + i * 8ull, ids[i]);
+        space.Put<int32_t>(kData + 0x4014 + i * 8ull, at1);
+        space.Put<uint64_t>(kData + 0x48 + at1 * 24ull, 0x1000 + i * 0x800ull);
+        space.Put<uint8_t>(kData + 0x1000 + i * 0x800ull + at::kRowType, static_cast<uint8_t>(types[i]));
+        space.Put<int>(kData + 0x1000 + i * 0x800ull + at::kRowMagazine, 7 + i);
+    }
+    const auto all = rows::List(m, t, &why);
+    Check(!*why && all.size() == 3 && all[1].id == 20010000 && all[1].row.type == 0x17 && all[1].row.magazine == 8 && all[2].row.type == 0x18, "list: every row, by its id");
+    space.Put<uint64_t>(t.base + rows::kTexts, kTexts);
+    space.Put<uint32_t>(kTexts + 0x14, 40);
+    space.Put<uint64_t>(kTexts + 8, kLang);
+    space.Put<uint64_t>(kLang, kTables);
+    space.Put<uint64_t>(kTables + 11 * 8, kNames);
+    space.Put<uint32_t>(kNames + 0x0C, 2);
+    space.Put<uint64_t>(kNames + 0x18, kPlaces);
+    const uint32_t groups[2][3] = {{0, 10020099, 10020100}, {2, 20010000, 20010000}};
+    for (int g = 0; g < 2; ++g)
+        for (int k = 0; k < 3; ++k) space.Put<uint32_t>(kNames + 0x28 + g * 16ull + k * 4ull, groups[g][k]);
+    space.Put<uint64_t>(kPlaces + 8, 0x200);
+    space.Put<uint64_t>(kPlaces + 16, 0x300);
+    const char16_t rifle[] = u"RIFLE", blade[] = u"P\u00FCLS\u30D6";
+    for (size_t i = 0; i < std::size(rifle); ++i) space.Put<uint16_t>(kNames + 0x200 + i * 2, rifle[i]);
+    for (size_t i = 0; i < std::size(blade); ++i) space.Put<uint16_t>(kNames + 0x300 + i * 2, blade[i]);
+    Check(rows::NameOf(m, t, 10020100) == "RIFLE" && rows::NameOf(m, t, 20010000) == "P\xC3\xBCLS\xE3\x83\x96", "list: its name, in any language");
+    Check(rows::NameOf(m, t, 10020099).empty() && rows::NameOf(m, t, 20050000).empty() && rows::NameOf(m, t, 1).empty() && rows::NameOf(m, t, 15000000).empty(), "list: one without a name has none");
+    t.knownBuild = false;
+    Check(rows::List(m, t, &why).empty() && *why && rows::NameOf(m, t, 20010000).empty(), "list: not on another build");
+    t.knownBuild = true;
+    space.Put<uint8_t>(kData + 0x2E, 0);
+    Check(rows::List(m, t, &why).empty() && *why, "list: not in another layout");
+    space.Put<uint8_t>(kData + 0x2E, 2);
+    space.Put<int32_t>(kData + 0x4010 + 8, 5);
+    Check(rows::List(m, t, &why).empty() && *why, "list: ids out of order are not believed");
+}
+
 void WhichWeapon() {
     World w;
     WeaponReader reader;
     ArmWeapon arm[kArms];
     Config c;
-    w.Equip(0, 500, 0, 40, 0, -1, 0);
+    w.Equip(0, 500, 0, 0x17, 0, -1, 0);
     w.Equip(1, 600, 1, 7, 30, 30, 0);
     reader.Read(w.m, w.t, kPlayer, arm);
-    Check(arm[0].read && arm[0].melee && IsBlade(arm[0], 0, c), "weapon: no magazine, no cooling, rounds without end: a melee weapon");
+    Check(arm[0].read && arm[0].melee && IsBlade(arm[0], 0, c), "weapon: type 0x17 is a melee weapon, whatever its number");
     Check(arm[1].read && !arm[1].melee && !IsBlade(arm[1], 1, c), "weapon: a rifle is none");
     c.arm = 1;
     Check(!IsBlade(arm[0], 0, c), "weapon: `arm right` leaves the left alone");
@@ -912,6 +1046,8 @@ int main() {
     TrackingJumps();
     OddNumbers();
     WhichWeapon();
+    WhichIsASword();
+    TheList();
     TheGamesTrigger();
     std::printf("%s (%d failures)\n", bridgetest::g_failures ? "FAILED" : "all passed", bridgetest::g_failures);
     return bridgetest::g_failures ? 1 : 0;

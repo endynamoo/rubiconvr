@@ -317,6 +317,20 @@ void Hold(bool on) { g_held.store(on ? 1 : 0); }
 
 
 std::wstring g_file;
+// Windows 11 gives a program nobody sees its coarse timer back, whatever timeBeginPeriod asked for: Sleep(1) is 15 ms then.
+void KeepTimer() {
+    PROCESS_POWER_THROTTLING_STATE s{};
+    s.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    s.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION | PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof(s));
+}
+
+// The words file lies next to the program: of the tests that write it one runs at a time in a folder.
+void OneAtATime() {
+    KeepTimer();
+    const std::wstring name = L"Local\\rubiconvr_palette_selftests_" + std::to_wstring(std::hash<std::wstring>{}(g_file));
+    WaitForSingleObject(CreateMutexW(nullptr, FALSE, name.c_str()), 600000);  // the process's end lets it go
+}
 void Words(const char* text) {
     HANDLE f = CreateFileW(g_file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     DWORD wrote = 0;

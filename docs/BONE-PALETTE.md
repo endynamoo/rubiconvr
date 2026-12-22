@@ -5,9 +5,8 @@ Date: 2026-12-22. Code: `src/body/PaletteMath.h` (pure), `src/render/Palette.h/.
 `palette_live_selftest` (the running module against a made-up game), `palette_sortie_selftest` (the same through a
 sortie as run62's log shows the game). Behind `rubiconvr_palette.txt`; without the file nothing is installed.
 
-**Status: the palettes were found in the game (run62) [live]; the arms were hardly ever written there. Section 8 says
-why. The mend is untested in the headset, and offline it is not proven yet either: the last version built still failed
-`palette_sortie_selftest` (section 8), and what was changed after that has not been compiled or run.** Tags: **[live]** seen in our own
+**Status: the palettes were found in the game (run62) [live]; the arms were hardly ever written there, section 8 says
+why. The mend is untested in the headset. Offline: `palette_sortie_selftest` was clean in 6 of 6 copies run at once, and `palette_live_selftest` shows nothing wrong but still fails 4 checks (section 8).** Tags: **[live]** seen in our own
 run logs, **[offline]** proven by the self-tests, **[open]** to be learned live.
 
 ## 1. Why
@@ -80,7 +79,8 @@ last six snapshots.
   blends its animations in place: at the camera write 8 looks in 10 find summed places and scales **[live, run58]**.
   Only a whole pose is kept (`WholePose`: unit scale on every bone from the hands and head to the root). It also takes
   the VRIK body's answer (`vrik::LatestSolution`).
-- **Finder** (ours, below normal priority). At most 48 draws of a frame and 2 ms per look, read-only. It learns the
+- **Finder** (ours, below normal priority). At most 48 draws of a frame and 2 ms per look, read-only. It works on copies the
+  submitting thread takes of those draws' buffers: the game builds over the ring before a late thread gets to it. It learns the
   palettes, re-reads the switch file and writes the log.
 - **The game's recording threads.** The list detours keep what each list has bound. A draw known to use one of the
   AC's palettes leaves that palette's address on its list.
@@ -95,14 +95,23 @@ lists being submitted; the bytes go in at its `TryWrite(at(o.first), ...)`.
 - The frame's arms are chosen at its first palette and stay for all of them.
 - The answer is the one solved at the camera write **the drawn frame belongs to**, not simply the newest: hand, camera
   and body are then of one moment. While the AC is too still to tell, the last known lag is used.
-- A palette of one or two bones (a weapon in the hand) fits any snapshot; it takes the one its frame's arms showed.
-- **When no snapshot fits**, the palette is written all the same, if the AC in it stands on the player's way (within 3 m
-  of the line through the last snapshots, three frames further at either end) and is turned as the player's is.
-- **All or nothing** (`Judge`). The palettes with a bone of the chest or anything it carries (arms, head, what the hands
-  hold) go together. While they are the game's, each is tried in every frame without writing. After 45 frames in a
-  row in which every one could have been written, the player's body comes on, and it stays on. One palette that fails
-  for a frame does not take the others along. It goes off when frame after frame has one that fails (about 60), and never
-  within 3 seconds of the last change. The VRIK body giving no arms for up to 0.3 s keeps the last ones.
+- **Where the AC is drawn is decided before anything of a frame is written** (`PlanFrame`): by the entries on its root, held
+  against the AC's place at the last 24 camera writes, which the writing thread notes itself. Not certain: the whole frame
+  stays the game's. Such a frame still says where the AC was, and the next one goes by that.
+- **The frame's own pose comes from the arms' palette itself** (`PoseOf`), so a snapshot that came late, or a lock that turned
+  the arms since, does not matter. A bone with an entry that is surely its own is vouched for; a wrist that has always moved
+  with its hand is taken by its entry's name, as a guess that is better than the forearm's.
+- **What is written is bind x the player's bone x the AC's place as drawn**, for every entry. Nothing of a snapshot goes in.
+- **Nothing is shown before it was checked** (`Prove`): each palette must lie on that pose three times. One that lies wrong in
+  three frames in a row takes all arms back to the game's at once and is learned again.
+- **All or nothing** (`Judge`). The palettes with a bone of the chest or anything it carries (arms, head, what the hands hold)
+  go together. They come on after 45 frames in a row in which every one could be written, and after 45 looks with an exact
+  pose while the AC moves by more than 3 m or turns by more than 20 degrees a second. They go off when frame after frame has
+  one that fails (about 60). Never within 3 seconds of the last change, but for a wrong bone.
+- **A weapon or the head that is only where another mech's could be as well**: the frame is left to the game, all of it, when
+  nothing of it is written yet; else it is counted (`A PART LEFT OUT`).
+- **A palette with the legs' bones is never written.** If one is about to be, the arms go off and stay off until a new AC, or
+  until `arms` is taken out of the file and put in again; the log says `STOPPED`.
 - **Where a draw's bones are bound** comes from its root signature: how long the table is and which of it are constant
   buffers. The place is kept for the mesh **and** the signature, because the shader decides it.
 - What the game had there is kept (`Ledger`). If it does not build a palette again (a pause), the next write starts
@@ -140,8 +149,8 @@ are then live.
 1. Before the start: `rubiconvr_native.txt` as it is, `rubiconvr_vrik.txt` with `arms on` (its `at pose` may stay), and
    `rubiconvr_palette.txt` with `arms`. Start the game. The log must say
    `palette: ... the AC's bone palettes are ARMED`.
-2. In a mission, stand still for 3 seconds. Then for about 20 seconds walk, turn, aim, fire **both** arms and melee,
-   without boosting, with a short stop now and then. Until the palettes are known the arms are the **game's**.
+2. In a mission, stand still for 3 seconds. Then walk and turn, aim, fire **both** arms and melee, with a short stop now and
+   then. Until every part was seen to follow the AC the arms are the **game's**: 5 to 10 seconds in the made-up sortie.
 3. The arms, the chest and the guns change over to the player's by themselves, all in the same frame (the line `ARMS: the
    player's body is ON`). Hold them still for 10 seconds, then move them, boost, fire.
 4. Compare: empty the palette file and the VRIK body's `at pose` is back at once.
@@ -156,6 +165,10 @@ are then live.
 | `ARMS: the game's own arms are shown, all of them: <why>` | not changed over yet, and what it waits for |
 | `... kept the game's bones among the player's +0 (a FLICKER when not 0)` | the number for the flicker |
 | `changed over N times` | 1 in a sortie is right |
+| `frames left to the game because the AC's place in them was not certain +N` | 0 is right. As many as there are frames: the arms cannot come on |
+| `A PART LEFT OUT: ... kept the game's bones among the player's +N` | a weapon was the game's while the rest was the player's, for N frames of that second; the line is only there when it happened |
+| `waiting for a part of the AC: ...` | what it has seen follow the AC and does not know yet |
+| `STOPPED: a palette with the legs' bones was about to be written` | switch it off and send the log |
 | `the drawn frame's own +N, another's +M` | M near 0: hand and body are of one moment |
 | `the answer is X ms old (at most Y), and the hands in it were Z ms old then` | the hands' age when the draw that shows them is submitted: X + Z |
 | `#8 (an arm, 12 draws): the player's +N (written +N, could not be +0) ...` | each palette by itself, with the worst fit of the second: speed, how far the AC is from the snapshot and from its way, and each test entry with its bone |
@@ -218,11 +231,22 @@ What the log of the first live run shows **[live]**, and what is done about it.
    its links always move as one in the game, and the VRIK body moves only one of them. What was written were 7 entries:
    the gun in the right hand. *Now: the bind or the bone line decides, and nothing waits.*
 
-**The state of the mend (2026-12-22, 12:50).** The last run of `palette_sortie_selftest` showed all or nothing coming on
-once and staying on, no palette refused at any speed, and three faults: entries on bones that had not moved yet were
-given to a neighbour that had (wrong places for the arms, the legs touched), matrices left behind a palette in its
-buffer counted as its own, and another mech with the same arms 9 m away was written now and then. All three have a
-change in the code that has **not been compiled or tested**.
+**The state of the mend (2026-12-22, 14:35).** Untested in the headset. Offline, with six copies of
+`palette_sortie_selftest` at once: no frame with a bone in the wrong place and none with some of the player's and some of the
+game's, in any part of it: 0 to 229 m/s, drawn between two poses, poses never seen whole, locked on, a sword attack, the chest
+turned 180 degrees from the legs and back, our threads 5 to 40 ms late. The legs and another mech with the same arms were never
+touched. `palette_live_selftest`: nothing wrong was drawn, 4 checks fail:
+
+- **Draws a frame behind the camera** (two checks): the arms are up to 19 cm off, the hand answer of one frame too new.
+- **A new AC** (two checks): learned again, but the arms do not come on within 3000 frames. The sortie has the same with a lock
+  and late threads: they stay the game's, all of them.
+
+Learning takes 4 to 5 seconds of moving there; one earlier build took up to 15 in some copies.
+
+**What the made-up game cannot say** [open]: how the skeleton's `Root` moves under its `Master` in the game (the logs of run62 and
+run63 tell the two apart, so one of them moves; the self-test bobs and leans `Root`), and in which order the game submits the
+lists that draw the AC. If the arms never come on, the count `the AC's place in them was not certain` in the `ARMS:` line says
+whether it is that.
 
 **Not the cause:** the speed, and the age of the pose. Nearly every fit was from the newest snapshot, also at 41 m/s, and
 none was "roughly". The misses were as many at a standstill.

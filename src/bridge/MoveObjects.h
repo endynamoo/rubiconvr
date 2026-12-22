@@ -41,6 +41,9 @@ inline constexpr uint32_t kMoveOwn = 0x1A0;              // its velocity without
 inline constexpr uint32_t kMoveReal = 0x1B0;             // what it really travelled last frame, a second
 inline constexpr uint32_t kMoveFrameTime = 0x248;        // float: that frame's seconds
 inline constexpr uint32_t kMoveState = 0x3ED;            // byte: what kind of movement it is in
+// Three ways in which the step throws its sum away, the asks with it, and sets the velocity itself (+0x84FA6E to +0x84FAC9)
+// [static]: by an action's animation [guess], for so many frames, and a fixed one.
+inline constexpr uint32_t kMoveSetByAct = 0x3DD, kMoveSetFrames = 0x3E8, kMoveSetFixed = 0x470;
 inline constexpr uint32_t kMoveCarryAsk = 0x454, kMoveCarry = 0x460;
 inline constexpr uint32_t kMoveAdded = 0x6B0;            // what Channel::Add gave the last step
 inline constexpr uint32_t kMoveAddNext = 0x6C0, kMoveAddOn = 0x6D0, kMoveAddAsk = 0x6D1;
@@ -60,6 +63,7 @@ struct MoveFrame {
     float airTime = 0;
     bool stands = false, touches = false, noFall = false;
     uint8_t state = 0;
+    uint8_t set = 0;             // the game sets the velocity itself, whatever is asked: 1 by an action, 2 for some frames, 4 fixed
 };
 
 enum class AskNo : uint8_t { None, Gone, NotAFlag, NotTaken, Others, Vector, Refused };
@@ -113,12 +117,14 @@ public:
         MoveFrame f;
         uint32_t after = 0;
         float v[8], a[4], p[3];
-        uint8_t stands = 0, touches = 0, noFall = 0;
+        uint8_t stands = 0, touches = 0, noFall = 0, act = 0, fixed = 0;
+        int32_t frames = 0;
         if (!Owned() || !detail::At(*m_, physics_, kPhysicsStep, &f.step) ||
             !m_->ReadBytes(static_cast<uintptr_t>(physics_ + kPhysicsPos), p, sizeof(p)) || !detail::At(*m_, physics_, kPhysicsAirTime, &f.airTime) ||
             !detail::At(*m_, physics_, kPhysicsStands, &stands) || !detail::At(*m_, physics_, kPhysicsTouches, &touches) ||
             !detail::At(*m_, physics_, kPhysicsNoFall, &noFall) || !GetBytes(kMoveOwn, v, sizeof(v)) || !GetBytes(kMoveAdded, a, sizeof(a)) ||
-            !Get(kMoveFrameTime, &f.dt) || !Get(kMoveState, &f.state) || !detail::At(*m_, physics_, kPhysicsStep, &after) || after != f.step)
+            !Get(kMoveFrameTime, &f.dt) || !Get(kMoveState, &f.state) || !Get(kMoveSetByAct, &act) || !Get(kMoveSetFrames, &frames) ||
+            !Get(kMoveSetFixed, &fixed) || !detail::At(*m_, physics_, kPhysicsStep, &after) || after != f.step)
             return false;
         static_assert(kMoveReal == kMoveOwn + 16);
         f.at = {p[0], p[1], p[2]};
@@ -134,6 +140,7 @@ public:
         f.stands = stands != 0;
         f.touches = touches != 0;
         f.noFall = noFall != 0;
+        f.set = static_cast<uint8_t>((act != 0) | (frames > 0) << 1 | (fixed != 0) << 2);
         *out = f;
         return true;
     }

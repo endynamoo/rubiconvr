@@ -142,6 +142,9 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `MoveWrite` | the same | yes (known build only): a velocity asked for one frame, by the game's own two channels for it ([SWORD-PUSH.md](SWORD-PUSH.md)) |
 | `EffectRead` | CSSfx manager, the two effect vtables, the matrix location's vtable | no by itself; with `on` and `way memory` in rubiconvr_sword_effect.txt an effect's clocks and its stop bit ([SWORD-EFFECT.md](SWORD-EFFECT.md)) |
 
+The word `weapons` in rubiconvr_sword_push.txt reads the game's weapon rows and names once (`bridge/WeaponRows.h`): two fixed places in the known
+build (`+0x4E27300`, `+0x4E256D8`), without signatures, read-only.
+
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a
 probe that logs raw bytes, through `bridge::Mem()` with `bridge::Address(Addr::...)`. A new address goes
