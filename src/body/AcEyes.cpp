@@ -726,7 +726,7 @@ DWORD WINAPI AnchorThread(void*) {
         s.tick = GetTickCount64();
         // The AC's facing from its physics module's rotation (CamRig.h's chain; run33, 2026-12-22: within
         // ~10 deg of its travel, steady 0.95, no fixed offset over 216 looks, same as Havok's body; the
-        // module's +Z points backwards, so forward = -Z). It wins over the turn search, whose run33 pick
+        // module's +Z is forward (run35, the owner: -Z was "about 180 degs apart")). It wins over the turn search, whose run33 pick
         // (an angle at +0x5D0) never moved: the owner's "45 degrees off". Only when the rig's character is
         // the player (not a scene's). Unreadable: no body facing (the game camera's yaw, as before).
         acplace::RigRead rig;
@@ -756,8 +756,8 @@ DWORD WINAPI AnchorThread(void*) {
                     strncpy_s(s.anchor.boneName, g_layout.skeleton.bones[i].c_str(), _TRUNCATE);
                     if (rigOk) {
                         s.anchor.hasBodyFwd = true;
-                        s.anchor.bodyFwd = V3{-rig.place.fwd.x, 0, -rig.place.fwd.z};
-                        s.anchor.facingFrom = "the physics module's rotation, -Z";
+                        s.anchor.bodyFwd = V3{rig.place.fwd.x, 0, rig.place.fwd.z};
+                        s.anchor.facingFrom = "the physics module's rotation, +Z";
                         s.anchor.facingOff = acplace::rig::kPhysRot;
                     } else {
                         s.anchor.hasBodyFwd = false;  // never the turn search's pick (run33: a still angle)
