@@ -613,6 +613,10 @@ void UpdateHead(const Settings& s) {
     if (g_recenter.exchange(false, std::memory_order_acq_rel)) g_haveRef = false;  // --- Face-look: `recenter` ---
     if (!g_haveRef) {
         g_ref = snap.head;
+        // The reference's orientation is the room's own forward (OpenXR LOCAL, what the headset's recentre
+        // sets), not wherever the head pointed at this moment (run40, 2026-12-22: the owner had turned to the
+        // desk; the view sat 45..135 degrees off the heading and every offset was right once).
+        g_ref.q = stereo::Quat{};
         g_haveRef = true;
         // --- Face-look: the new reference, counted, for its thread ---
         g_refYaw = facelook::RefYaw(g_ref);
