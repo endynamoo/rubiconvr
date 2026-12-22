@@ -45,6 +45,7 @@
 #include "carry/Carry.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "effect/SwordEffect.h"
 #include "input/PadSnapshot.h"
 #include "reload/MagazineView.h"
 #include "reload/Reload.h"
@@ -480,7 +481,7 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
 
 // The energy blade in the AC's hand (blade/Blade.h): the arms as just solved. `posed`: g_answer is this frame's.
 void TellBlade(uint64_t frame, double now, bool posed) {
-    if (!blade::Wanted()) return;
+    if (!blade::Wanted() && !effect::Wanted()) return;
     blade::ArmsNow a;
     a.now = now;
     a.frame = frame;
@@ -503,7 +504,8 @@ void TellBlade(uint64_t frame, double now, bool posed) {
     a.flipX = g_cfg.flipX;
     a.refGen = g_aimFrame.refGen;
     a.hands = g_aimFrame.haveHands ? &g_aimFrame.hands : nullptr;
-    blade::AfterArms(a);
+    if (blade::Wanted()) blade::AfterArms(a);
+    effect::AfterArms(a);  // the game's own sword (effect/SwordEffect.h; off: one load)
 }
 
 // Once per game frame, at the camera write (again for the same frame only after a torn look): the arrays as just

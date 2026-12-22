@@ -63,6 +63,11 @@ enum class Addr : uint8_t {
     EnergyModuleVtable, // a character's CSEnergyModule (BLADE.md, the energy)
     ChrDataVtable,      // a character's CSChrDataModule: its AP (BLADE.md)
     TeamTable,          // which side is which side's enemy, 34 by 34 (.data) (BLADE.md)
+    SfxManager,         // the effect manager's pointer (.data): every effect alive (SWORD-EFFECT.md)
+    SfxSingleVtable,    // one effect, CSFD4SingleSfxIns
+    SfxTraceVtable,     // a trail, CSFD4TraceSfxIns
+    LocMatrixVtable,    // what an effect hangs on: a plain matrix, and a character's
+    LocChrMatrixVtable,
     Count
 };
 inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
@@ -95,6 +100,11 @@ inline constexpr uint32_t kBulletInsVtable = 0x37C2DE8;
 inline constexpr uint32_t kEnergyModuleVtable = 0x3816F48;
 inline constexpr uint32_t kChrDataVtable = 0x38067B8;
 inline constexpr uint32_t kTeamTable = 0x4CB31C0;
+inline constexpr uint32_t kSfxManager = 0x4E29820;
+inline constexpr uint32_t kSfxSingleVtable = 0x3B10358;
+inline constexpr uint32_t kSfxTraceVtable = 0x3B106D8;
+inline constexpr uint32_t kLocMatrixVtable = 0x3A78D00;
+inline constexpr uint32_t kLocChrMatrixVtable = 0x382D908;
 }  // namespace rva1900
 
 // A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast

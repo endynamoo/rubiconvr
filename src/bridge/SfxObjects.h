@@ -12,7 +12,7 @@
 // Effects are born and freed all the time, on the game's threads. So every step is checked by what points back: a node's
 // next names it as the one before, the notifier names its SfxIns, a parent's node lies in the parent. What does not hold is
 // not followed. Only one thing can be written: the matrix of a plain location that a playing effect asks, checked again right
-// before the write. A START: never compiled, no self-test, included nowhere; Addr:: names are those of tools/bridge_signatures.py in the same commit.
+// before the write. sword_effect_selftest walks it on a fake memory; WriteMatrix is not called by anything yet.
 
 #include <cstdint>
 #include <cstring>
@@ -25,6 +25,8 @@ namespace rv::bridge::sfx {
 
 namespace at {
 inline constexpr uint32_t kListHead = 0x30, kListCount = 0x38;
+inline constexpr uint32_t kLooseHead[2] = {0x48, 0x60}, kLooseCount[2] = {0x50, 0x68};  // the two lists of ForEachLoose
+inline constexpr uint32_t kLooseLibrary = 0x18;  // in their node: the handle's (at +0x10) library instance
 inline constexpr uint32_t kNodeNext = 0x00, kNodeBefore = 0x08, kNodeSfx = 0x10;
 inline constexpr uint32_t kRefs = 0x08, kState = 0x10, kFlags = 0x14, kOwner = 0x38, kId = 0x70, kNotifier = 0x78, kOwnLocation = 0x80;
 inline constexpr uint32_t kHandle = 0x90, kLibrary = 0x98, kBlock = 0xC0;  // the effect library's part, and the numbers it is given
@@ -117,6 +119,36 @@ bool ForEach(Memory& m, const AddressTable& t, F&& f, int* count = nullptr) {
         node = n[0];
     }
     return true;
+}
+
+// The effects the game starts and forgets: two more lists of the manager, whose nodes hold only the handle itself, no SfxIns. Calls
+// f(list, node, the library's instance; 0 when that has ended). False: a list broke off.
+template <class F>
+bool ForEachLoose(Memory& m, const AddressTable& t, F&& f) {
+    const uintptr_t slot = t.Get(Addr::SfxManager);
+    uint64_t manager = 0;
+    if (!slot || !m.Read(slot, &manager) || !PlausiblePointer(manager)) return false;
+    bool whole = true;
+    for (int l = 0; l < 2; ++l) {
+        uint64_t head = 0, size = 0, node = 0;
+        if (!m.Read(static_cast<uintptr_t>(manager + at::kLooseHead[l]), &head) || !PlausiblePointer(head) ||
+            !m.Read(static_cast<uintptr_t>(manager + at::kLooseCount[l]), &size) || size > kMostSfx || !m.Read(static_cast<uintptr_t>(head), &node)) {
+            whole = false;
+            continue;
+        }
+        uint64_t before = head;
+        for (uint64_t i = 0; node != head; ++i) {
+            uint64_t n[4];
+            if (i > size + 16 || !PlausiblePointer(node) || !m.ReadBytes(static_cast<uintptr_t>(node), n, sizeof(n)) || n[1] != before) {
+                whole = false;
+                break;
+            }
+            f(l, node, PlausiblePointer(n[3]) ? n[3] : 0);
+            before = node;
+            node = n[0];
+        }
+    }
+    return whole;
 }
 
 namespace detail {

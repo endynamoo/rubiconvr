@@ -418,5 +418,8 @@ private:
 // The process's bridge memory (Memory.cpp): the real backend and the game exe's layout, set by
 // bridge::Start (Bridge.h).
 Memory& Mem();
+// The real backend itself, for a feature that looks at much every frame and keeps a Memory of its own over it (the same checks,
+// its own cache of regions): effect/SwordEffect.cpp.
+Space& ProcessSpace();
 
 }  // namespace rv::bridge
