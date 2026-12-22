@@ -1,0 +1,29 @@
+#pragma once
+
+// The VR controllers through OpenXR actions (the owner, 2026-12-21: "Let's get OpenXR working so we
+// just skip over the gamepad emulation"): one action set on the VR screen's session
+// (xr/XrScreen.cpp), its bindings per controller profile (xr/XrBindings.h), synced each headset
+// frame on the XR thread and mapped to one XInput-shaped pad (input/PadMap.h) that the input hooks
+// (input/InputHooks.h) hand to the game. Everything here runs on the XR thread, except NewestPad.
+
+#include <openxr/openxr.h>
+
+#include "input/PadSnapshot.h"
+
+namespace rv::xrinput {
+
+// Right after xrCreateSession (before xrBeginSession; OpenXR allows one attach per session): the
+// action set, the suggested bindings and the attach. False (logged) when the runtime took no
+// profile: the screen goes on without VR controls.
+bool Create(XrInstance instance, XrSession session);
+
+// Each headset frame while the session runs: xrSyncActions, the pad mapped and published.
+void Sync(XrSession session);
+
+// Before the session is destroyed: the actions go and the pad is published as idle.
+void Destroy();
+
+// The newest pad, from any thread (lock-free). False before the first sync.
+bool NewestPad(padsnapshot::Published& out);
+
+}  // namespace rv::xrinput

@@ -34,6 +34,7 @@
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
 #include "xr/ScreenMath.h"
+#include "xr/XrInput.h"
 
 namespace rv::xrscreen {
 namespace {
@@ -338,6 +339,9 @@ bool TryCreateSession() {
     std::string list;
     for (int64_t f : g_formats) list += (list.empty() ? "" : " ") + std::to_string(f);
     Log("xr: session made; swapchain formats offered (DXGI): %s", list.c_str());
+    // The VR controls (xr/XrInput.h): attached once, before xrBeginSession. Without them the
+    // screen still works.
+    xrinput::Create(g_instance, g_session);
     return true;
 }
 
@@ -360,6 +364,7 @@ void DestroySession() {
     DestroySwapchain();
     WaitXr(g_xrValue, 1000);
     framecopy::SetReadFence(nullptr);
+    xrinput::Destroy();
     if (g_viewSpace != XR_NULL_HANDLE) xrDestroySpace(g_viewSpace);
     g_viewSpace = XR_NULL_HANDLE;
     if (g_space != XR_NULL_HANDLE) xrDestroySpace(g_space);
@@ -700,6 +705,8 @@ void RunSession() {
             continue;
         }
         longestWaitUs = (std::max)(longestWaitUs, nowUs() - t0);
+        // The VR controls, once a headset frame (xr/XrInput.h): published for the input hooks.
+        xrinput::Sync(g_session);
         if (frameState.predictedDisplayPeriod > 0) {
             const double hz = 1e9 / static_cast<double>(frameState.predictedDisplayPeriod);
             if (hz - loggedHz > 0.5 || loggedHz - hz > 0.5) {
