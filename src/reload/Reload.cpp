@@ -24,6 +24,7 @@
 #include "input/PadMap.h"
 #include "input/TriggerHold.h"
 #include "platform/CleanExit.h"
+#include "reload/HipPlace.h"
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadFeel.h"
 #include "reload/ReloadFlow.h"
@@ -90,6 +91,7 @@ Second g_second;
 
 ReloadFlow g_flow;
 BodyFrame g_body;
+HipPlace g_hipPlace[kArms];
 SimWeapon g_sim[kArms];
 KeptWalk g_walk;
 PatternPlayer g_felt[kArms];
@@ -227,6 +229,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
     if (g_forget.exchange(false, std::memory_order_acq_rel)) {
         g_flow.Reset();
         g_body.Reset();
+        for (HipPlace& p : g_hipPlace) p.Reset();
     }
     if (gen != g_usedGen) {
         g_usedGen = gen;
@@ -280,7 +283,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
         h.trigger = g_trigger[i];
         h.tracked = havePoses && poses.valid[i] && a.posed && g_body.Have() && placed;
         if (!h.tracked) continue;
-        h.body = g_body.In(poses.grip[i].p);
+        h.body = g_hipPlace[i].Step(g_body.In(poses.grip[i].p), poses.tracked[i] != 0, dt);
         const Pose3 world = OutOf(carrier, Fist(Reachable(a, g_goal[i].grip), g_goal[i]));
         h.world = At(world.pos, world.turn);
     }

@@ -17,6 +17,7 @@
 #include "carry/CarryFlow.h"
 #include "input/HolsterHold.h"
 #include "input/TriggerHold.h"
+#include "reload/HipPlace.h"
 #include "reload/ReloadFlow.h"
 #include "xr/HandTrack.h"
 
@@ -58,6 +59,7 @@ struct Pilot {
     V3 drift[2];                  // ... and the guess slides away, cm/s
     float blind[2] = {};
     rv::stereo::HandTrack track[2];  // as xr/XrInput.cpp has it
+    rh::HipPlace atHip[2];
     // The XR thread's.
     uint16_t before = 0;
     pm::XPad pad;
@@ -110,7 +112,7 @@ struct Pilot {
             rv::stereo::Pose held;
             held.p = {in.hand[i].raw.x / 100, in.hand[i].raw.y / 100, in.hand[i].raw.z / 100};
             track[i].Step(tracked[i], sees[i], {}, in.dt, {}, &held, nullptr);
-            in.hand[i].body = V3{held.p.x, held.p.y, held.p.z} * 100;
+            in.hand[i].body = atHip[i].Step(V3{held.p.x, held.p.y, held.p.z} * 100, sees[i], in.dt);  // as carry/Carry.cpp has it
             in.hand[i].grip = touch[i];
             in.hand[i].trigger = there[i] && trigger[i] > pm::kPressAt;
             in.hand[i].rest = felt[i];
@@ -1312,7 +1314,7 @@ void ThumbAndGrip() {
         m.Run(100);
         m.Press(0, 200);
         Check(quiet && m.shoulder[0] >= 185 && m.Held(0), "a menu meanwhile: that squeeze is nobody's, the next is the menu's");
-        // The headset loses the hand at the hip, for as long as it likes: it is held there (xr/HandTrack.h).
+        // The headset loses the hand at the hip, for as long as it likes: it is held there (reload/HipPlace.h).
         Both h(0, 30);
         h.Move(0, h.Hip(0, {2, 5, 3}), 300);
         h.sees[0] = false;

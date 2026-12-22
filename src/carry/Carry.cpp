@@ -23,6 +23,7 @@
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
 #include "platform/CleanExit.h"
+#include "reload/HipPlace.h"
 #include "reload/Reload.h"
 #include "render/CamWrite.h"
 #include "xr/GameEyeSource.h"
@@ -62,6 +63,7 @@ Second g_second;
 
 CarryFlow g_flow;
 reload::hands::BodyFrame g_body;
+reload::hands::HipPlace g_hipPlace[kSides];
 Config g_cfg;
 uint32_t g_usedGen = 0;
 double g_last = -1;
@@ -135,6 +137,7 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
     if (g_forget.exchange(false, std::memory_order_acq_rel) || (player && g_player && player != g_player)) {
         g_flow.Reset();
         g_body.Reset();
+        for (reload::hands::HipPlace& p : g_hipPlace) p.Reset();
     }
     if (player) g_player = player;
 
@@ -154,8 +157,8 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
         HandIn& h = in.hand[i];
         h.tracked = havePoses && poses.valid[i] && g_body.Have();
         if (h.tracked) {
-            h.body = g_body.In(poses.grip[i].p);
-            h.raw = g_body.In(poses.raw[i]);  // the held place would stop short of a holster (xr/HandTrack.h)
+            h.body = g_hipPlace[i].Step(g_body.In(poses.grip[i].p), poses.tracked[i] != 0, in.dt);
+            h.raw = g_body.In(poses.raw[i]);  // the held place would stop short of a holster
             g_everSeen[i] = g_everSeen[i] || poses.tracked[i];
             h.seen = poses.tracked[i] || !g_everSeen[i];
         }

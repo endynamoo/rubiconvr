@@ -76,7 +76,7 @@ struct HandIn {
     bool tracked = false;  // it has a place at all
     bool seen = true;      // the headset's cameras see the controller
     // From the neck: x right, y up, z ahead of the body, cm (reload::hands::BodyFrame).
-    V3 body;               // held still while it is not seen (xr/HandTrack.h), and eased back after: for the hips
+    V3 body;               // held still while it is not seen (reload/HipPlace.h): for the hips
     V3 raw;                // as the runtime has it, guessed while it is not seen: for the shoulders
     Grip grip = Grip::Gone;
     bool trigger = false;  // pulled
