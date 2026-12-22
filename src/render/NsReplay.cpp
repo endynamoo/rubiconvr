@@ -1202,13 +1202,13 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
         uint32_t w = 0, h = 0;
         bool scene = false;
         uint64_t depth = 0;
-        if (size && nsprobe::TargetSize(size, &w, &h, &depth)) {
+        if (size && nsprobe::TargetSize(size, &w, &h)) {
             if (va == 0)
                 shadow = nstereo::ShadowTarget(w, h, g_screenW.load(std::memory_order_relaxed),
                                                g_screenH.load(std::memory_order_relaxed));
             const uint32_t sw = g_screenW.load(std::memory_order_relaxed), sh = g_screenH.load(std::memory_order_relaxed);
             scene = w == sw && h == sh;
-            if (!reload::view::Wants() || !reload::PictureShaped(w, h, sw, sh)) depth = 0;
+            if (reload::view::Wants() && reload::PictureShaped(w, h, sw, sh)) depth = nsprobe::TargetId(size);
         }
         ListInfo* info = InfoOf(mirror, true);
         if (!info) return;
