@@ -8,8 +8,8 @@ tune it a little later". What the parts tell each other: `src/blade/BladeTypes.h
 While the blade is lit it takes its share of the AC's own energy, the one boosting uses: `drainShare` (6 % of the whole) a
 second and `igniteShare` (3 %) once as it lights. It is read on the game's own gauge. At zero it goes out.
 
-**Status: built from the exe on disk; nothing here has been seen in the running game yet.** Each fact below is [static]
-unless it says otherwise.
+**Status: built, and tested against a stand-in that plays the rules below (`blade_energy_selftest`). Nothing here has been seen
+in the running game yet.** Each fact below is [static], read in the exe on disk, unless it says otherwise.
 
 ### Where the energy is (armoredcore6.exe 1.9.0.0)
 
