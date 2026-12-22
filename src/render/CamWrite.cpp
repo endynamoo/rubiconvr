@@ -316,7 +316,11 @@ void DecideAcGate(const Settings& s, const CamState& st) {
     if (!g_haveAc || garage) g_acArm.Reset();
     else g_acArm.Update(g_ac.acPos);
     const bool pass = g_haveAc && !garage && g_acArm.armed && acEyes::InPlay(FromMatrix(st.base), g_ac);
+    const bool wasOn = g_acGateOn;
     g_acGateOn = g_acGate.Update(pass, GetTickCount64());
+    // The head camera taking over recentres (run38, the owner: in native stereo the AC's front was behind
+    // them: the eye images sit where they were drawn, so the AC's front lands on the reference's yaw).
+    if (g_acGateOn && !wasOn) g_haveRef = false;
     if (g_acGateOn) g_acState.store(1, std::memory_order_relaxed);
     else if (g_haveAc) g_acState.store(garage ? 4 : !g_acArm.armed ? 5 : 3, std::memory_order_relaxed);
 }
@@ -844,8 +848,11 @@ void ApplyLocked(Source src) {
             st.fovBaseOk = true;
             st.fovSeen = fov;
             st.fovSeenOk = true;
+            // Only the game's own aspect (run38, 2026-12-22: the field still held ours, 0.96 from `fit cover`,
+            // when the game rewrote only its FOV; `fit width` then computed cover's 110 degrees).
             const float aspect = fov.v[kAspectIndex];
-            if (aspect > 0.5f && aspect < 4.0f) g_gameAspect = aspect;
+            const bool ours = st.fovWrittenOk && aspect == st.fovWritten.v[kAspectIndex] && (st.lensMask & kAspectBits);
+            if (aspect > 0.5f && aspect < 4.0f && !ours) g_gameAspect = aspect;
         }
         if (!st.fovBaseOk) continue;
         FovGroup want = st.fovBase;
