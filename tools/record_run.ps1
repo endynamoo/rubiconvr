@@ -1,5 +1,6 @@
-# Records a test run: the screen (ffmpeg's desktop duplication, hardware H.264, a fragmented MP4 that
-# stays playable however it stops) and the game's own sound (process loopback: only armoredcore6.exe,
+# Records a test run: the game's own window only (Windows' per-window capture, ffmpeg's gfxcapture:
+# no desktop, other windows, notifications or cursor; hardware H.264, a fragmented MP4 that stays
+# playable however it stops) and the game's own sound (process loopback: only armoredcore6.exe,
 # never the PC's other sound or a microphone). Every run is recorded (the owner, 2026-12-21: "It's better
 # to be recording all the time whenever we have these runs"), so GIFs can be cut from any of them.
 # Recordings live outside the repo, in D:\RubiconVR-recordings\runN\ (check the folder's size now and
@@ -8,6 +9,9 @@
 #   tools\record_run.ps1 start [-Note "what this run tests"]   # before starting the game
 #   tools\record_run.ps1 stop                                   # after the run
 #   tools\record_run.ps1 status
+#
+# Call it with its output going to a file or the console, never into a pipe (`| tail`): the recorders it
+# starts inherit the caller's handles, so a pipe after `start` stays open while they record.
 #
 # The game's sound comes from process_audio.exe (Genko's tools/process_audio, MIT, same author: Windows
 # process loopback). It waits for the game to start and stops when the game exits.
@@ -39,18 +43,29 @@ switch ($Action) {
         $video = Join-Path $dir "run$n.mp4"
         $audio = Join-Path $dir "run${n}_game.wav"
         $log = Join-Path $dir "run${n}_ffmpeg.log"
-        # ddagrab: desktop duplication of the main screen at 60 fps, downloaded to ordinary frames (the
-        # AMD encoder rejects ddagrab's D3D11 frames directly: "SubmitInput() failed with error 18",
-        # 2026-12-21); h264_amf at 12 Mbit/s; fragmented, so stopping ffmpeg at any moment leaves a
-        # playable file.
-        $args = @('-hide_banner', '-loglevel', 'warning', '-f', 'lavfi', '-i', 'ddagrab=0:framerate=60,hwdownload,format=bgra',
+        # The captured frames are downloaded to ordinary ones (the AMD encoder rejects the capture's
+        # D3D11 frames directly: "SubmitInput() failed with error 18", 2026-12-21); h264_amf at
+        # 12 Mbit/s; fragmented, so stopping ffmpeg at any moment leaves a playable file.
+        # The game's window only (the owner, 2026-12-21: "record an app's specific video and audio so
+        # that nothing else comes in"): gfxcapture by the exe's name, without the cursor or border. It
+        # needs the window to exist: wait for it (the launcher starts the game; up to 3 minutes).
+        $deadline = (Get-Date).AddMinutes(3)
+        while (-not (Get-Process armoredcore6 -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })) {
+            if ((Get-Date) -gt $deadline) { Remove-Item -LiteralPath $dir -Recurse -Force; throw 'The game window did not appear within 3 minutes: nothing recorded.' }
+            Start-Sleep -Milliseconds 500
+        }
+        $args = @('-hide_banner', '-loglevel', 'warning', '-f', 'lavfi', '-i',
+                  'gfxcapture=window_exe=(?i)armoredcore6\.exe:capture_cursor=0:max_framerate=60,hwdownload,format=bgra',
                   '-c:v', 'h264_amf', '-b:v', '12M', '-g', '60', '-movflags', '+frag_keyframe+empty_moov', $video)
         # -g 60: a keyframe (and so a fragment on disk) every second: a stop loses at most the last second.
-        $ff = Start-Process -FilePath $Ffmpeg -ArgumentList $args -WindowStyle Hidden -RedirectStandardError $log -PassThru
+        # Both recorders' output goes to files, so they never hold the caller's pipe open.
+        $ff = Start-Process -FilePath $Ffmpeg -ArgumentList $args -WindowStyle Hidden -RedirectStandardError $log `
+            -RedirectStandardOutput (Join-Path $dir "run${n}_ffmpeg.out") -PassThru
         $started = [DateTimeOffset]::Now
         Set-Content -LiteralPath (Join-Path $dir "run${n}_start.txt") -Value ("{0}`n{1:o}`n{2}" -f $started.ToUnixTimeMilliseconds(), $started, $Note) -Encoding utf8
         if (Test-Path -LiteralPath $ProcessAudio) {
-            Start-Process -FilePath $ProcessAudio -ArgumentList @('--process', 'armoredcore6.exe', '--out', $audio) -WindowStyle Hidden | Out-Null
+            Start-Process -FilePath $ProcessAudio -ArgumentList @('--process', 'armoredcore6.exe', '--out', $audio) -WindowStyle Hidden `
+                -RedirectStandardOutput (Join-Path $dir "run${n}_audio.out") -RedirectStandardError (Join-Path $dir "run${n}_audio.err") | Out-Null
         } else {
             Write-Host "process_audio.exe not found ($ProcessAudio): video only." -ForegroundColor Yellow
         }
