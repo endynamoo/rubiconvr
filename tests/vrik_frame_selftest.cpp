@@ -205,6 +205,7 @@ struct Outside {
     double flipAt[4] = {};
     float input = 0;       // the most the player's own hand turned in a frame, deg
     float lateMean = 0, late = 0;  // the hand off, deg, when last frame's answer is drawn on this frame's body (`at pose`)
+    float front = 0;       // the AC's front off the player's view, deg, at most
     int tooFar = 0;        // hands no arm reaches (past 0.75 m from the player's shoulder: a controller put down)
 };
 enum class Body { Violent, Standing, Boosting };
@@ -282,7 +283,7 @@ Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hand
         const float bodyYaw = 1.3f * std::sin(t * 2.6f);
         const Quat turn = body != Body::Violent ? AxisAngle({0, 1, 0}, bodyYaw * 0.3f) : QNorm(QMul(AxisAngle({0, 1, 0}, bodyYaw), QMul(AxisAngle({1, 0, 0}, 0.35f * std::sin(t * 2.2f)), AxisAngle({0, 0, 1}, 0.25f * std::sin(t * 3.1f)))));
         const rv::body::Xf at = rv::body::FromQs({place, turn, V3{1, 1, 1}});
-        const float viewYaw = 0.5f * std::sin(t * 0.5f);  // the AC's back is its +Z
+        const float viewYaw = kPi + 0.5f * std::sin(t * 0.5f);  // the AC's back is its +Z: the player looks the way it faces
         // Its animation: the body drops up to 3 m in a quarter of a second, the chest swings and nods.
         std::vector<Qs> local = rig.restLocal;
         const float drop = body == Body::Standing ? 0.28f : body == Body::Boosting ? 1.7f : 1.5f - 1.5f * std::cos(std::min(std::fmod(t, 2.0f), 0.5f) * 4 * kPi);
@@ -333,6 +334,7 @@ Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hand
             handWas[s] = p.grip[s].q;
         }
         haveWas = true;
+        o.front = std::max(o.front, std::fabs(r.frontDeg));
         o.bone = std::max(o.bone, r.spinDeg);
         o.lean = std::max(o.lean, r.leanDeg);
         for (int s = 0; s < 2; ++s) {
@@ -901,6 +903,7 @@ int main(int argc, char** argv) {
         CheckUnder(hand.worst, 0.2, "the HAND itself, off the player's own direction as seen from the eye, deg");
         CheckUnder(hand.worstM, 0.01, "... and off his place, metres");
         CheckUnder(hand.barrel, 0.1, "... and the barrel off the controller's ray, deg");
+        CheckUnder(hand.front, 120, "... with the AC facing the player's way (turned by up to 74 + 29 deg), deg");
         {
             // Everywhere a person's hand can be, one place after the other, the body still: near, far, high, low, behind.
             BodySolver solver;
@@ -962,6 +965,7 @@ int main(int argc, char** argv) {
                     tell("reach free ", x);
                     CheckUnder(x.worst, 0.2, "recorded hands: the hand off the player's direction, deg");
                     CheckUnder(x.worstM, 0.01, "... and off his place, metres");
+                    CheckUnder(x.front, 120, "... with the AC facing the player's way, deg");
                 }
             }
         }
