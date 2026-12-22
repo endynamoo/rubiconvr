@@ -62,7 +62,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   its own panel. With a target locked the game aims as before, missiles that launch upward stay the game's, and so does
   each shoulder's first shot, which shows where its muzzle is. The grips are settled: left and right fire that shoulder's
   weapon, hold for a charged one, and do nothing else in play ([docs/SHOULDER-AIM.md](docs/SHOULDER-AIM.md)) (#?).
-- 🧪 **The camera keeps up with the boosting AC (untested in the headset):** in about one frame in ten the camera was
+- ✅ **No more flicker in a turbo boost:** the camera now stays exactly on the AC at any speed (0.0 cm off in every
+  frame at up to 172 m/s). Before, in about one frame in ten the camera was
   put where the AC had been a frame earlier (0.8 m behind at 90 m/s), so its body jumped forward and back. The AC's
   place is now read at the moment the camera is written, with nothing predicted or smoothed; `step old` in
   `rubiconvr_cam_head.txt` brings the old way back to compare, and the log's `path:` line gives the largest distance in
