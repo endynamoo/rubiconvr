@@ -35,7 +35,7 @@ public:
     }
 
     static constexpr uint64_t kHumEvery = 30;  // ms: a hum is short vibrations, each before the last one ends
-    static constexpr float kHumMs = 60;
+    static constexpr float kHumMs = 80;
 
     // The vibration to give this hand now, if there is one. Once a turn; forgets the turn's hum.
     bool Next(int hand, uint64_t now, Pulse* out) {

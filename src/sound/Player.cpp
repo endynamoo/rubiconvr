@@ -221,16 +221,13 @@ void PollSettings(uint64_t now) {
 
 // One sound a turn at the lowest priority, with a rest between: the game keeps its cores. False: nothing to make.
 bool MakeOne() {
-    static bool low = false;
     for (Part& p : g_part) {
         if (!p.on || p.ready) continue;
-        if (!low) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
-        low = true;
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
         p.ready = !p.source->MakeOne();
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
         return true;
     }
-    if (low) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
-    low = false;
     return false;
 }
 
