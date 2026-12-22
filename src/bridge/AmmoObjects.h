@@ -9,8 +9,8 @@
 //   weapon's modes), 0x110 bytes each, and which is current
 //   the unit's row (+0x18): the weapon's parameters, shared by everyone who carries it: never written
 //
-// Only three fields can be written, and only in the two ARM slots: the reload's seconds, the rounds in the magazine
-// and the rounds put aside. A namespace of its own: the hand aim's views (AimObjects.h) know the same slots.
+// Only these can be written, and only in the two ARM slots: the reload's seconds, the rounds in the magazine, the
+// rounds put aside, and the three fields of an overheated weapon. A namespace of its own: the hand aim's views (AimObjects.h) know the same slots.
 // Pure: weapon_ammo_selftest.
 
 #include <cmath>
@@ -74,11 +74,13 @@ inline constexpr uint32_t kRowMagazine = 0x244;   // int: the magazine's size (0
 inline constexpr uint32_t kRowReload = 0x39C;     // float, s
 inline constexpr uint32_t kRowReloadKind = 0x4A3; // byte
 inline constexpr uint32_t kRowCooling = 0x58C;    // float, per s: over 0, a weapon that heats
+// While it is overheated the game takes that times [row +0x590] / 100, and it is cool again at [row +0x59C] (+0x908810).
 inline constexpr size_t kRowBytes = 0x590;        // as much of it as is read
 }  // namespace at
 
 inline constexpr int kMostRounds = 10000;       // more than any magazine: a field that says so is not rounds
 inline constexpr float kMostReload = 60.0f;     // s
+inline constexpr float kFullHeat = 1000.0f;     // an overheated weapon's [live, run64 and run65]
 
 struct Unit {
     int weapon = 0;
@@ -221,6 +223,15 @@ public:
     }
     bool SetAside(int slot, int unit, int rounds) const {
         return rounds >= 0 && rounds <= kMostRounds && SetArm(slot, unit, at::kAside, rounds);
+    }
+
+    // What the game's own attack leaves in a weapon that heats: full heat, `wait` seconds until it cools, and the mark
+    // that it is overheated (docs/GAME-SWORD.md). In this order: while the wait runs the game's update (+0x908810) does
+    // nothing else, so a half-made state is never taken for a cool weapon. From then on the game cools it by itself.
+    bool Overheat(int slot, int unit, float wait) const {
+        const uint8_t one = 1;
+        return wait >= 0 && wait <= 10 && SetArm(slot, unit, at::kCoolingDelay, wait) && SetArm(slot, unit, at::kHeat, kFullHeat) &&
+               SetArm(slot, unit, at::kOverheated, one);
     }
 
 private:

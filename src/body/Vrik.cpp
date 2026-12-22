@@ -490,6 +490,7 @@ void TellBlade(uint64_t frame, double now, bool posed) {
         const Quat barrel = aim::BarrelInBone(g_cfg.barrel, g_cfg.barrelUp, side);
         a.weaponBone[side] = g_rig.arm[side].weapon;
         a.handBone[side] = g_rig.arm[side].hand;
+        a.foreBone[side] = g_rig.arm[side].fore;
         a.barrel[side] = Rot(barrel, {1, 0, 0});
         a.up[side] = Rot(barrel, {0, 1, 0});
     }

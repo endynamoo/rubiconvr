@@ -21,6 +21,7 @@ struct DrawConfig {
     float width = Tuning{}.width;  // `width`: the core's, metres
     float flicker = 0.05f;      // `flicker`: how much the light itself wavers, 0..0.5 (both eyes the same)
     bool trail = true;          // `trail on|off`
+    bool flame = false;         // `shape flame`: the game's sword, wide past the root and drawn out to a point; `shape beam`
     enum class Test : uint8_t { No, Still, Swing } test = Test::No;  // `test`, `test swing`
     enum class Hide : uint8_t { Depth, Arms, Nothing } hide = Hide::Depth;  // `behind depth|arms|nothing`
     int lag = 0;                // `lag N`: the AC of N frames later, -3..3 (should it swim against the weapon)
@@ -83,6 +84,9 @@ inline DrawParse ParseDraw(const std::string& text) {
         } else if (k == "trail") {
             ok = w.size() == 2 && (v == "on" || v == "off");
             if (ok) c.trail = v == "on";
+        } else if (k == "shape") {
+            ok = w.size() == 2 && (v == "flame" || v == "beam");
+            if (ok) c.flame = v == "flame";
         } else if (k == "test") {
             ok = w.size() == 1 || (w.size() == 2 && (v == "swing" || v == "off"));
             if (ok) c.test = w.size() == 1 ? DrawConfig::Test::Still : v == "swing" ? DrawConfig::Test::Swing : DrawConfig::Test::No;

@@ -14,6 +14,10 @@ namespace rv::blade {
 // Not read, the bridge's energy write off, or not in play: true, and nothing is taken.
 bool TakeEnergy(float dt, bool on, float* share);
 
+// The sword's price (docs/GAME-SWORD.md): `amount` units of energy, once, the way the game takes its own costs, and never
+// more than is left. Returns what was taken; 0 with *why (a fixed text) when nothing was. Any thread; no wait, no log.
+float ChargeEnergy(float amount, const char** why);
+
 // What it costs from now on (Tuning's drainShare and igniteShare; those are the values without this call).
 void SetEnergyCost(float drainShare, float igniteShare);
 

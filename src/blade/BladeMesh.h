@@ -85,7 +85,7 @@ struct BeamConstants {
     float reach[4];   // where the glow ends; where the flash ends; metres cut off before `root`; the whole length
     float times[4];   // seconds; the flash; how many blocks; 1: the target encodes by itself (an sRGB view)
     float lens[4];    // P00, P11, 2 / width, 2 / height
-    float depth[4];   // the game's depth a, b (d = a + b / z); 1: look at it
+    float depth[4];   // the game's depth a, b (d = a + b / z); 1: look at it; 1: a flame, not a beam
     float pixel[4];   // the depth's pixels to one of the picture's; zw: its last pixel
     float block[2 * kMostBlocks][4];  // a, radius; b, -
 };
@@ -98,6 +98,7 @@ struct Size {
 struct Look {  // the file's words as light
     V3 colour{0.03f, 0.33f, 1.0f};
     float core = 1, glow = 1, width = 0.35f, flicker = 0.05f;
+    bool flame = false;
 };
 inline Look LookOf(const DrawConfig& c) {
     Look l;
@@ -106,6 +107,7 @@ inline Look LookOf(const DrawConfig& c) {
     l.glow = c.glow;
     l.width = c.width;
     l.flicker = c.flicker;
+    l.flame = c.flame;
     return l;
 }
 
@@ -157,7 +159,8 @@ inline bool MakeBeam(const BeamShot& s, const Look& look, const Eye& eye, const 
     Put(k->along, u, to - from);
     Put(k->colour, light, look.width * 0.55f * thick);
     Put(k->core, core, look.flicker);
-    k->reach[0] = std::max(look.width * 5.0f * thick, 0.05f);
+    k->depth[3] = look.flame ? 1.0f : 0.0f;
+    k->reach[0] = std::max(look.width * (look.flame ? 2.8f : 5.0f) * thick, 0.05f);  // a flame is wide enough as it is
     k->reach[1] = kFlashReach;
     k->reach[2] = from;
     k->reach[3] = whole;
