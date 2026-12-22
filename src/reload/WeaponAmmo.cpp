@@ -172,6 +172,7 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
     in.read = w.Address() && l.slot.ok && !l.slot.empty;
     in.module = w.Address();
     in.gameTime = g_cfg.gameTime;
+    in.lastSec = g_cfg.lastSec;
     const uint32_t seated = g_seated[arm].load(std::memory_order_acquire), start = g_start[arm].load(std::memory_order_acquire);
     in.seated = seated != g_seatedDone[arm];
     in.start = start != g_startDone[arm];

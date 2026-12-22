@@ -48,6 +48,26 @@ Lines, each beginning with `sounds: `:
 
 **Not yet run in the game.** The tables' layouts are [static] only.
 
+## How the reload gets them
+
+By the game's own reload, which runs anyway while we hold it. Nothing of the game's is called.
+
+- The magazine out: heard today, held or not (below).
+- The later sounds: they seem to come with the reload's count, and `time now` (ready at once) leaps over the place where they are. `time game` lets
+  all of what is left run after the magazine is seated, `time N` only the last N seconds (0.05 to 1). The gun still stays empty until the hand has loaded
+  it; it is then ready N seconds later instead of at once.
+- For the rifle 10020100 the later sounds begin about 0.25 s before the count's end, so `time 0.35` should begin just ahead of them. [guess]: from one
+  free reload, and whether a count that leaps to there still sets them off is not known. Other weapons will have other times: the watch shows them.
+- A trigger on nothing: if the game has a click for it, `withhold off` is enough to hear it. If it has none, none can be had from the game.
+- Asking the sound engine to play an event (a call into the exe) is **not built**: it is only needed if the above does not do.
+
+| `rubiconvr_reload.txt` | |
+|---|---|
+| `sound game` | the default: the mod's made set is silent. The vibrations stay |
+| `sound made`, `sound 0..1` | the made set, at 0.6 or that volume |
+| `sound off` | as `sound game`: the game's own sounds are not ours to switch off |
+| `time 0.35` | see above; `time now` is the default |
+
 ## What the recordings say
 
 Rifle 10020100, times from the moment the game's reload begins (its count starts; it is 1.50 s long). Run 72 is the measure: our synthesized
@@ -62,6 +82,11 @@ set was off in all of it, so what is heard is the game. It has one reload that w
   them).
 - The later group seems to wait for the reload's count: let go at 0.76, it comes when the count is near 1.2, as in the free one. That is what
   letting the game's own reload make the sounds needs. **One reload only**, and there is other noise around it: to be seen again with the watch.
+- **The weapon's animation follows the count too.** [live, `rubiconvr_reload_parts.csv`, the same two reloads] By the count, in both: bone 6 moves at
+  0.30 to 0.37 and 0.43 to 0.54, bone 5 at 0.53 to 0.57; then all of them stand still until 1.35 (held) and 1.40 (free), and move to the end. While we
+  held the count at about 0.75 for some 3.1 s, nothing moved. The first sound is where bone 6 first moves; the later ones begin about 0.15 s before the bones do.
+- So this rifle's reload has a still stretch, from 0.57 to about 1.2, with neither movement nor (as far as heard) a sound of its own. The count may wait
+  there, and a leap inside it should skip nothing. [guess]
 - Loading by jumping the count to its end may therefore skip the later group. [guess]
 - The tones about 0.05 and 0.37 s after the last round in the older runs are not in run 72: they are most likely our own set's. [guess]
 - Whether the game has a click of its own for a trigger on nothing is **not known**: in run 72 the one pull was withheld from the game.

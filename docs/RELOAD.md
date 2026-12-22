@@ -383,8 +383,9 @@ allocation; a full ring drops its oldest. The thread, its one output and the lim
 blade: `src/sound/Player.h`, described in docs/BLADE.md "The one stream". At most eight reload sounds play at once, bent
 under full scale, each at its hand as the head turns. A sound asked for more than 0.3 s ago is left out.
 
-**Switch**: `rubiconvr_reload.txt` next to the game's exe; without it nothing here runs. `sound 0..1` is the volume
-(0.6 when the file does not say), `sound off` is 0. Read once a second, live.
+**Switch**: `rubiconvr_reload.txt` next to the game's exe; without it nothing here runs. This made set is **silent
+unless asked for**: the reload is heard with the game's own sounds ([GAME-SOUNDS.md](GAME-SOUNDS.md)). `sound made` plays it at
+0.6, `sound 0..1` at that volume; `sound game` (the default) and `sound off` keep it silent. The vibrations stay either way. Read once a second, live.
 
 **When it is silent**, the log says why, one line each time it changes:
 
@@ -471,7 +472,7 @@ only these three fields: the seconds so far, the rounds, the rounds aside; witho
 - **Held.** While an arm's reload runs with 0 rounds, its count is kept 1 s under its end (half the reload, when that is
   shorter). The game goes on believing it reloads. The empty magazine flies out as always.
 - **Seated**, and the weapon's own parts shut, if it has any. The count is put past the end: the game loads the magazine itself in its next frame. `time game`: the
-  count is only let go, and the last second runs.
+  count is only let go, and the last second runs. `time N`: it is put N seconds under the end, and those run.
 - **Thrown out** (the hands' flick, or `hold test N early`): the game's own two writes. Not with nothing in
   reserve (the game would never begin, and the rounds would be stuck), a full magazine, rounds aside already, or while
   a burst leaves. The rounds left in the old magazine are not lost: they come back with the new one.
@@ -513,6 +514,7 @@ to its slot, every number's range, the known build, and the bridge's own rules.
 | `hold on` | an arm weapon's reload waits for the player's magazine. **On without a word**: the file alone is enough, and no arm weapon reloads by itself |
 | `hold left`, `hold right`, `hold off` | one arm; none: the game reloads by itself, and the player's magazine is only a shortcut |
 | `time now`, `time game` | seated: ready at once (default), or after what the game's reload has left |
+| `time N` | ... or after its last N seconds (0.05 to 1), with the game's own sounds in them: [GAME-SOUNDS.md](GAME-SOUNDS.md) |
 | `hold test N` | no hands needed: each magazine counts as seated N seconds after the reload began (1 to 60) |
 | `hold test N early` | the same, and a reload begins 1.5 s after the last shot out of a part-used magazine |
 | `hold test N perfect` | the same, and each one counts as slammed in: its extra rounds come too. `hold test N early perfect` is both |

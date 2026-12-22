@@ -610,14 +610,16 @@ void TestFeel() {
 }
 
 void TestWord() {
-    Check(ParseSoundWord("").volume == kSoundVolume && !ParseSoundWord("").seen, "no word: the default");
+    Check(ParseSoundWord("").volume == 0 && !ParseSoundWord("").seen, "no word: the made set is silent");
+    Check(ParseSoundWord("sound game").volume == 0 && ParseSoundWord("sound game").seen && ParseSoundWord("sound made").volume == kSoundVolume, "game: silent; made: it plays");
+    Check(ParseSoundWord("sound made\nsounds watch").volume == kSoundVolume && ParseSoundWord("sounds watch").error.empty(), "`sounds` is the watch's word");
     SoundWord w = ParseSoundWord("\xEF\xBB\xBF# the reload\r\nreload on\r\nSound 0.25 # quieter\r\nmagnet 0.4\r\n");
     Check(w.seen && w.volume == 0.25f && w.error.empty(), "`sound 0.25` among the others' words");
     Check(ParseSoundWord("sound off").volume == 0 && ParseSoundWord("sound 0").volume == 0, "off and 0: no sound");
-    Check(ParseSoundWord("sound off\nsound on").volume == kSoundVolume, "on: the default; the last line counts");
+    Check(ParseSoundWord("sound off\nsound on").volume == kSoundVolume, "on: the made set; the last line counts");
     for (const char* bad : {"sound", "sound 2", "sound -1", "sound loud", "sound nan", "sound 0.5 0.6"}) {
         const SoundWord b = ParseSoundWord(bad);
-        Check(b.volume == kSoundVolume && !b.seen && b.error.rfind("line 1:", 0) == 0, bad);
+        Check(b.volume == 0 && !b.seen && b.error.rfind("line 1:", 0) == 0, bad);
     }
 }
 

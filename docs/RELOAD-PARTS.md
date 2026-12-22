@@ -192,7 +192,7 @@ seconds.
 | `parts_wait N` | 4 | a part nobody comes to shuts by itself after this (1 to 60) |
 | `perfect_parts N` | 1.2 | within this after the slam the parts have to be struck shut for the extra rounds (0.3 to 5); `off`: the slam alone brings them |
 | `parts_haptics N` | 1 | how strong the parts are felt, on top of `haptics` (0 to 2; 0: not at all) |
-| `sound N`, `haptics N`, `hint off` | 0.6, 1, on | the whole reload's volume, its vibration, and its reminders |
+| `sound N`, `haptics N`, `hint off` | silent, 1, on | the made sounds' volume, its vibration, and its reminders |
 | `parts test`, `parts test now`, `parts test off` | off | a trial without hands, right arm: the game's first whole reload is watched, then the bone it lifted most is held up for 3 s, each time the magazine runs empty (`now`: over and over) |
 | `parts test bone N UP`, `parts test now bone N UP` | | ... bone N (0 to 63), UP metres up (0.02 to 3, or negative): nothing to watch first |
 | `parts hide scale`, `parts hide inside` | scale | the gun's own magazine shrunk, or pushed 0.5 m into the gun at its size |
