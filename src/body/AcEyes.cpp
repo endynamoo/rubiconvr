@@ -1029,10 +1029,10 @@ DWORD WINAPI AnchorThread(void*) {
                 }
             }
         }
-        // The character's matrix sits where the camera rig latched the AC for this frame when that was read
-        // (follow +0x160 is the physics position as the camera's update took it [live, run33: on it to 1 cm]):
-        // the place that belongs to the camera write that kicked this read. Else the physics module's own.
-        if (rigOk && rigPosOk) chr.t = rigPos;
+        // The character's matrix sits at the physics module's own position. Measured against the drawn head's box in
+        // 84 samples (run56, 2026-12-22): 8 to 14 cm at every speed. The camera rig's latched copy (follow +0x160)
+        // trails: 2 m at 5-40 m/s and 8 m above 40 m/s; +0x5F0 is 0.8 m off at speed. Until then the rig's copy
+        // placed the camera: the owner's "the camera disconnects from the head bone".
         if (xfPush) {
             fr.hasRig = rigPosOk;
             fr.rigPos = rigPos;
@@ -1110,27 +1110,19 @@ DWORD WINAPI AnchorThread(void*) {
                     s.anchor.acPos = a.acPos;
                     s.anchor.tr.rawBone = pick.pos;  // --- Cam trace ---
                     s.anchor.tr.rawAc = a.acPos;
-                    // The camera's frame: the rig's latched place plus its slowly followed offset to the AC's
-                    // place (run47, 2026-12-22, the owner: "the camera disconnects from the head bone ... ping
-                    // ponging": +0x5F0 was read a frame of travel early or late against the camera's write).
-                    {
-                        static bool have = false;
-                        static V3 off;
-                        if (rigPosOk) {
-                            const V3 d = a.acPos - rigPos;
-                            if (!have || camwrite::Len(d - off) > 5.0f) off = d;
-                            else off = off + (d - off) * 0.02f;
-                            have = true;
-                            s.anchor.tr.rigOk = true;  // --- Cam trace ---
-                            s.anchor.tr.rig = rigPos;
-                            s.anchor.tr.rigOff = off;
-                            const V3 shift = (rigPos + off) - a.acPos;
-                            s.anchor.acPos = s.anchor.acPos + shift;
-                            // A bone on the character's matrix already sits on the rig's latched place.
+                    // Everything on the physics position (above): +0x5F0 stands 6 m over it and trails at speed. A bone
+                    // on the character's matrix is there already.
+                    if (rigOk) {
+                        const V3 shift = V3{chr.t.x, chr.t.y + 6.0f, chr.t.z} - a.acPos;
+                        if (camwrite::Len(shift) < 10.0f) {
+                            s.anchor.acPos = a.acPos + shift;
                             if (pick.used == headxf::Used::RestToday) s.anchor.bone = s.anchor.bone + shift;
-                        } else {
-                            have = false;
                         }
+                    }
+                    if (rigPosOk) {  // --- Cam trace: the rig's copy, for comparison only ---
+                        s.anchor.tr.rigOk = true;
+                        s.anchor.tr.rig = rigPos;
+                        s.anchor.tr.rigOff = s.anchor.acPos - rigPos;
                     }
                     s.anchor.hasBodyFwd = a.hasRot;
                     s.anchor.bodyFwd = a.bodyFwd;

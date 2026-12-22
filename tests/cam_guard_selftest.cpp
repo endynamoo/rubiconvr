@@ -251,11 +251,11 @@ int main() {
         for (int i = 0; i < 20; ++i) kept += run.Withhold(Verdict::Games) ? 1 : 0;
         Check(kept == kMostInARow && run.inARow == 20, "twenty in a row (a scene's own camera): only the first three are kept back");
         Check(!run.Withhold(Verdict::Unknown) && run.Withhold(Verdict::Games), "after any other frame, the next lost race is kept back again");
-        // A verdict wrong every other frame: the allowance (8 at once, one more every 15 frames) bounds it.
+        // A verdict wrong every other frame: the allowance (30 at once, one more every 3 frames) bounds it.
         Run flap;
         int flapKept = 0;
         for (int i = 0; i < 600; ++i) flapKept += flap.Withhold(i % 2 ? Verdict::Games : Verdict::Ours) ? 1 : 0;
-        Check(flapKept == kBudget + 600 / kRefillFrames, "every other frame the game's for 600 frames: 48 kept back, not 300");
+        Check(flapKept == kBudget + 600 / kRefillFrames, "every other frame the game's for 600 frames: bounded by the allowance");
         // Real lost races (one in 500 frames) never meet the allowance.
         Run rare;
         int rareKept = 0;

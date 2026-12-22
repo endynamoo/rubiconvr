@@ -173,11 +173,11 @@ inline Result Judge(const Evidence& e) {
 // One frame, or a few, are kept from the headset; a longer run is not a lost race but a state (a scene's own
 // camera, a matcher that is wrong here): after kMostInARow in a row the frames go through again (counted), so
 // the picture can never freeze. And never more than an allowance over time: kBudget frames at once, one more
-// every kRefillFrames frames (about 8 a second at 120 frames a second; lost races are a few a second at the very
+// every kRefillFrames frames (about 40 a second at 120 frames a second; lost races are a few a second at the very
 // most), so a verdict that is wrong every other frame cannot take the picture apart either.
 inline constexpr int kMostInARow = 3;
-inline constexpr int kBudget = 8;
-inline constexpr int kRefillFrames = 15;
+inline constexpr int kBudget = 30;
+inline constexpr int kRefillFrames = 3;
 
 struct Run {
     int inARow = 0;

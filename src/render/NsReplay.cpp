@@ -551,15 +551,20 @@ GuardNote JudgeFrame(const Job& job, const nstereo::ScanPlan& plan) {
     n.evidence = nstereo::GuardEvidence(plan, job.oursP11, job.gameP11);
     n.result = guard::Judge(n.evidence);
     const bool games = n.result.verdict == guard::Verdict::Games;
-    const bool within = run.Withhold(n.result.verdict);
+    if (games && d.guardGameViews) {
+        n.dist = guard::Distance(d.gameViewPos, job.ours + 12);
+        n.angle = guard::AngleDeg(d.gameViewFwd, job.ours + 8);
+    }
+    // The game rebuilds its camera from ours, so a lost race at rest is a frame a millimetre off: nothing to see, let
+    // it through. On the move it is 0.3 to 5 m off (run56: 20 to 30 frames a second): the owner's "ping pong".
+    const bool same = games && d.guardGameViews && n.dist < 0.02f && n.angle < 0.05f;
+    const bool within = run.Withhold(same ? guard::Verdict::Ours : n.result.verdict);
     n.inARow = run.inARow;
     if (games) {
         if (!g_guardOn.load(std::memory_order_relaxed)) n.passedOff = true;
         else if (!within) n.passedRun = true;
         else n.keep = true;
         if (d.guardGameViews) {
-            n.dist = guard::Distance(d.gameViewPos, job.ours + 12);
-            n.angle = guard::AngleDeg(d.gameViewFwd, job.ours + 8);
             if (d.gameViewCam < job.gameSlots.size()) n.gameSlots = job.gameSlots[d.gameViewCam];
         }
     }
