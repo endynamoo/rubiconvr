@@ -268,6 +268,11 @@ rv_selftest(body_find_selftest)
 # Where the AC is, found by watching it move with the chase camera (body/BodyPlace.h).
 rv_selftest(body_place_selftest)
 rv_selftest(ac_eyes_selftest)
+# The AC's place from Havok's world (src/body/HavokPlace.h, docs/PLACE-HAVOK.md): read-only, only with
+# rubiconvr_place_havok.txt. Pure parts: the body, motion and proxy views, the chase classifier and the
+# turn candidates (body/HavokWorld.h).
+target_sources(rubiconvr PRIVATE src/body/HavokPlace.cpp)
+rv_selftest(havok_place_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------
