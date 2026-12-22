@@ -86,6 +86,7 @@ GameList* Find(void* list, bool create) {
 std::atomic<BindObserver> g_observer{nullptr};
 std::atomic<TargetRedirect> g_redirect{nullptr};  // the VR UI's split (SetTargetHooks)
 std::atomic<ClearObserver> g_cleared{nullptr};
+std::atomic<DrawObserver> g_drawn{nullptr};
 std::atomic<DrawEvent> g_drawEvent{nullptr};      // the head's draws (SetDrawEvent)
 std::atomic<int> g_targetHooks{0};  // OMSetRenderTargets and ClearRenderTargetView hooked (2: both)
 
@@ -230,9 +231,10 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
                            const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) {
         D3D12_CPU_DESCRIPTOR_HANDLE ours{};
         if (const TargetRedirect redirect = g_redirect.load(std::memory_order_acquire)) {
+            static_assert(sizeof(D3D12_CPU_DESCRIPTOR_HANDLE) == sizeof(uint64_t), "a descriptor handle is one integer");
             uint64_t out = 0;
-            if (redirect(n, n && rtvs ? static_cast<uint64_t>(rtvs[0].ptr) : 0, dsv ? static_cast<uint64_t>(dsv->ptr) : 0,
-                         &out) &&
+            if (redirect(self, rtvs ? n : 0, reinterpret_cast<const uint64_t*>(rtvs), range != FALSE,
+                         dsv ? static_cast<uint64_t>(dsv->ptr) : 0, &out) &&
                 out) {
                 ours.ptr = static_cast<SIZE_T>(out);
                 n = 1;
@@ -283,6 +285,9 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         } else if constexpr (Slot == kSlotClearRtv) {
             ClearTarget(self, a...);
         } else {
+            if constexpr (Slot == kSlotDrawIndexed || Slot == kSlotDrawInstanced || Slot == kSlotIndirect) {
+                if (const DrawObserver drawn = g_drawn.load(std::memory_order_relaxed)) drawn(self);
+            }
             if constexpr (Slot == kSlotDrawIndexed) {
                 if (DrawEvents(self, a...)) return;  // the head's draw: recorded nowhere
             } else if constexpr (Slot == kSlotDrawInstanced || Slot == kSlotIndirect || Slot == kSlotSetIb ||
@@ -574,9 +579,10 @@ bool Installed() { return g_installed.load(std::memory_order_acquire) && g_hooke
 
 void SetBindObserver(BindObserver fn) { g_observer.store(fn, std::memory_order_release); }
 
-void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared) {
+void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared, DrawObserver drawn) {
     g_redirect.store(redirect, std::memory_order_release);
     g_cleared.store(cleared, std::memory_order_release);
+    g_drawn.store(drawn, std::memory_order_release);
 }
 
 void SetDrawEvent(DrawEvent fn) { g_drawEvent.store(fn, std::memory_order_release); }

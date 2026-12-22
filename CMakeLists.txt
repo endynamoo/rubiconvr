@@ -410,16 +410,20 @@ rv_selftest(room_camera_selftest)
 # docs/VR-UI.md: the game's HUD off the eye images and onto ONE flat quad of its own. The UI split
 # (ui/UiSplit.cpp: the UI target's binds redirected into a texture of ours, copied out at Present; hooks
 # in D3D12Core.dll only, ui/UiHooks.cpp) and the headset's UI layer (xr/XrUi.cpp). Armed only by
-# rubiconvr_vr_ui.txt next to the game. Pure parts: the pass classifier and the switch's words
-# (ui/UiPass.h), the quad's size and the colour maths (ui/UiMath.h); the converter's shader (ui/UiConvert.cpp)
-# on the GPU.
+# rubiconvr_vr_ui.txt next to the game. Pure parts: the UI clear and the switch's words (ui/UiPass.h), which
+# target is the UI's (ui/UiJudge.h), the safety net (ui/SceneWatch.h), the quad's size and the colour maths
+# (ui/UiMath.h); the converter's shader (ui/UiConvert.cpp) on the GPU.
 target_sources(rubiconvr PRIVATE
     src/ui/UiSplit.cpp
     src/ui/UiHooks.cpp
     src/ui/UiConvert.cpp
+    src/ui/UiLook.cpp
     src/xr/XrUi.cpp
 )
 rv_selftest(ui_pass_selftest)
+# Which render target is the UI's (ui/UiJudge.h), on recorded frames, and the safety net (ui/SceneWatch.h).
+rv_selftest(ui_judge_selftest)
+rv_selftest(scene_watch_selftest)
 rv_selftest(ui_math_selftest)
 # The curved HUD's cylinder (ui/HudCurve.h) and its switch words.
 rv_selftest(hud_curve_selftest)

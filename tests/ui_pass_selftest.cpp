@@ -112,7 +112,7 @@ int main() {
         const float black1[4] = {0, 0, 0, 1};
         const float white[4] = {1, 1, 1, 1};
         const float black0[4] = {0, 0, 0, 0};
-        Check(IsUiClear(rgba8, black1, 0, 2560, 1440), "RGBA8 at the output size to 0,0,0,1: the UI clear");
+        Check(IsUiClear(rgba8, black1, 0, 2560, 1440), "RGBA8 at the output size to 0,0,0,1: the UI clear (a candidate: ui_judge_selftest)");
         Check(!IsUiClear(rgba8, white, 0, 2560, 1440), "to 1,1,1,1 (a mask): not");
         Check(!IsUiClear(rgba8, black0, 0, 2560, 1440), "to 0,0,0,0: not");
         Check(!IsUiClear(rgba8, black1, 1, 2560, 1440), "a clear of a rectangle: not");
@@ -127,24 +127,6 @@ int main() {
         Check(!IsUiClear(unknown, black1, 0, 2560, 1440), "a target never seen made: not");
         nsprobe::Target hdr{true, 24, 2560, 1440, 0x5000};
         Check(!IsUiClear(hdr, black1, 0, 2560, 1440), "RGB10A2 (the scene's own) : not");
-    }
-
-    // ---- Learned targets, live passes and binds by id ----
-    {
-        UiTargets t;
-        Check(!t.Has(0) && !t.Learn(0), "id 0 is never a target");
-        Check(t.Learn(0xA) && !t.Learn(0xA) && t.Has(0xA), "learned once, sticky");
-        nsprobe::Pass p;
-        ParsePassLine(kMission[4], &p);
-        p.rt[0].id = 0xA;
-        Check(IsUiPass(p, t), "a pass into the learned target: UI");
-        p.rt[0].id = 0xB;
-        Check(!IsUiPass(p, t), "the same shape into another resource: not UI (by id, never by shape when live)");
-        Check(RedirectBind(1, 0xA, t), "one target, the UI's: redirected");
-        Check(!RedirectBind(2, 0xA, t), "two targets: never");
-        Check(!RedirectBind(1, 0xB, t), "another resource: never");
-        for (uint64_t id = 1; id <= 6; ++id) t.Learn(0x100 + id);
-        Check(t.count == UiTargets::kMost && t.Has(0x106) && !t.Has(0xA), "at most 4; the oldest goes");
     }
 
     // ---- The frame's split from recorded passes ----
@@ -184,6 +166,8 @@ int main() {
         Check(bad.widthDeg == 0.0f && bad.distanceM == 0.0f && bad.mode == Mode::On, "out-of-range numbers are ignored");
         Check(ParseConfig("watch\non\noff", true).mode == Mode::Off, "the last mode word wins");
         Check(ParseConfig("on", true).alpha == AlphaMode::Transmittance, "the alpha is transmittance by default");
+        Check(!ParseConfig("on", true).dump && ParseConfig("on tilt 0 Dump", true).dump && ParseConfig("dump", true).mode == Mode::Watch,
+              "dump: asked for by its word, beside any other; it changes no mode");
     }
 
     // ---- Who calls the split (docs/VR-UI.md 5) ----
@@ -196,7 +180,7 @@ int main() {
         Check(!probe.viaMirror && probe.ownLists && !probe.ownDevice,
               "the probe alone: our own list hooks (outermost, over the probe's), the probe's the RTVs");
         const HookPlan none = PlanHooks(false, false);
-        Check(!none.viaMirror && none.ownLists && none.ownDevice, "neither: our own hooks for all three methods");
+        Check(!none.viaMirror && none.ownLists && none.ownDevice, "neither: our own hooks for all the methods");
         const HookPlan odd = PlanHooks(false, true);
         Check(!odd.viaMirror && odd.ownLists && odd.ownDevice,
               "native armed without the probe (no mirror can be hooked): our own hooks, never none");
