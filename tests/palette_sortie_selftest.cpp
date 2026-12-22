@@ -98,7 +98,7 @@ struct Sortie {
     int lastKind = 0;            // 1 all ours, 2 all the game's
     int enemyTouched = 0, othersTouched = 0;
     double firstOurs = -1;
-    std::string firstWrong, firstTouched;
+    std::string firstWrong, firstTouched, firstOther;
     std::unordered_map<std::string, int> left, leftNow;  // in frames with some of both: the meshes the game's bones were left in, by draws
 
     PartOf Mix(const std::vector<std::pair<const char*, int>>& list, V3 off, uint64_t own) const {
@@ -412,7 +412,21 @@ struct Sortie {
                 }
                 if (!m.enemy && moved && same) ++leftNow[m.name];
                 if (m.enemy) enemyTouched += same ? 0 : 1;
-                else if (!moved) othersTouched += same ? 0 : 1;
+                else if (!moved) {
+                    othersTouched += same ? 0 : 1;
+                    if (!same && firstOther.empty()) {
+                        for (size_t i = 0; i < m.part.bones.size() && firstOther.empty(); ++i) {
+                            float f[12];
+                            std::memcpy(f, g_upload + (d.va - kUploadVa) + i * 0x30, sizeof(f));
+                            const Xf got = Unpack(f, Layout::Cols3), was = Entry(m, i, now.model);
+                            if (Close(got, was, 1e-8f, 1e-4f)) continue;
+                            char s[200];
+                            std::snprintf(s, sizeof(s), "frame %d, %.1f s, %s at +0x%llX, entry %zu: %.2f deg, %.3f m off%s", frame, clock, m.name,
+                                          static_cast<unsigned long long>(d.va - kUploadVa), i, DegOfF2(AxesF2(got, was)), Apart(got, was), late ? ", late" : "");
+                            firstOther = s;
+                        }
+                    }
+                }
                 else ++(same ? game : right ? ours : wrong);
             }
         ++tally.frames;
@@ -592,6 +606,7 @@ int main(int argc, char** argv) {
     if (!leftIn.empty()) std::printf("      left to the game beside the player's: %sdraws\n", leftIn.c_str());
     if (!s.firstTouched.empty()) std::printf("      the other mech's arms were written %d times, first in %s\n", s.enemyTouched, s.firstTouched.c_str());
     Check(s.enemyTouched == 0, "another mech with the same arms, down to 9 m away: untouched");
+    if (!s.firstOther.empty()) std::printf("      the legs were written %d times, first in %s\n", s.othersTouched, s.firstOther.c_str());
     Check(s.othersTouched == 0, "the legs: untouched");
     Check(Logged("a draw of 3 vertices") == 0, "no full-screen triangle is said to use the AC's bones");
     std::printf("      %s\n", LastLogged("palette: ARMS:").c_str());

@@ -1905,6 +1905,7 @@ struct Finder {
         SetReach(&k->l, skel->parents, skel->groups.arm, skel->groups.head, *poses[0]);
         k->head = k->part.Head();
         for (int b : k->l.bone) k->arms |= b >= 0 && b < static_cast<int>(skel->groups.upper.size()) && skel->groups.upper[b];
+        if (k->part.leg > 2 && !k->part.arm && !k->part.head) k->arms = false;  // the legs, whatever the chest's bones did alike with theirs
         if (k->l.nBones >= 4)  // the arms themselves: what a hand holds has its bone or two as well
             for (int b : k->l.bone) k->hands |= b >= 0 && b < static_cast<int>(skel->groups.hand.size()) ? skel->groups.hand[b] : 0;
         k->ready = k->l.Counted(How::None) * 8 <= k->l.count;
@@ -2063,9 +2064,9 @@ struct Finder {
 
     // A run nobody knows yet. Returns its index, or -1 (nothing to watch; `due` sooner when it only has to wait).
     int Meet(const Run& run, const std::vector<Xf>& e, uint32_t* due) {
-        const Pose& p = *poses[0];
+        const Pose& p = frameAsked ? *framePose : *poses[0];
         const int n = static_cast<int>(e.size());
-        const bool quiet = Quiet(p);
+        const bool quiet = frameAsked || Quiet(p);  // (its very pose: the AC need not stand still)
         StaticMatch m;
         if (n >= 4 && quiet) m = MatchStaticAny(e, p, skel->refInv.data(), turn, haveTurn);
         if (!m.Exact(n) && !m.Turns(n)) {
@@ -2102,7 +2103,7 @@ struct Finder {
         const int index = NewFound(run);
         if (index < 0) return -1;
         Found& f = *found[index];
-        f.track.Start(e, poses[0], m.Exact(n) ? m.space : space);
+        f.track.Start(e, frameAsked ? framePose : poses[0], m.Exact(n) ? m.space : space);
         if (m.Exact(n)) {
             Settle(m.space);
             pending = index;
@@ -2119,7 +2120,7 @@ struct Finder {
     bool Again(int index, const std::vector<Xf>& e) {
         Found& f = *found[index];
         const Pose& p = *poses[0];
-        if (f.palette < 0) {
+        if (f.palette < 0 && (!frameAsked || framePose)) {
             // A copy of one that is known by now (each draw of a part has its own): its places are that one's.
             if (const int same = KnownAs(f.run, e); same >= 0) {
                 const std::vector<Place> places = f.places;
@@ -2132,12 +2133,11 @@ struct Finder {
             }
         }
         if (f.decided != Space::Count) {
-            if (!Quiet(p)) return true;
-            f.track.Start(e, poses[0], f.decided);
+            if (frameAsked ? !framePose : !Quiet(p)) return true;
+            f.track.Start(e, frameAsked ? framePose : poses[0], f.decided);
             f.decided = Space::Count;
             return true;
         }
-        if (static_cast<int>(e.size()) < f.track.Entries()) f.track.Shorten(static_cast<int>(e.size()));
         // Once the arms are known they say which snapshot the frame is drawn from, or that there is none.
         if (frameAsked ? !framePose : !Slow(p)) return true;
         if (!(frameAsked ? f.track.Look(e, &framePose, 1, turn, haveTurn) : f.track.Look(e, poses, nPoses, turn, haveTurn))) return true;
@@ -2176,7 +2176,7 @@ struct Finder {
         f.doubt = doubt;
         if (had && had->l.moving && had->l.count == l.count) {  // more looks tell apart what fitted alike; they never move an entry elsewhere
             for (int i = 0; i < l.count; ++i)
-                if (had->l.how[i] == How::Sure && l.bone[i] != had->l.bone[i] && (l.bone[i] < 0 || !had->l.set[i].Has(l.bone[i]))) return true;
+                if (had->l.how[i] == How::Sure && l.bone[i] != had->l.bone[i] && (had->l.named[i] || l.bone[i] < 0 || !had->l.set[i].Has(l.bone[i]))) return true;
         }
         Publish(&f, std::move(l));
         return true;
@@ -2205,8 +2205,8 @@ struct Finder {
         for (size_t i = 0; i < found.size(); ++i) {
             const Known* k = found[i] ? KnownOf(*found[i]) : nullptr;
             if (!k || k->l.layout != run.layout || k->l.stride != run.stride || k->l.count > run.count) continue;
-            for (int q = 0; q < nPoses; ++q)
-                if (SamePalette(k->l, e, *poses[q], turn)) return static_cast<int>(i);
+            for (int q = 0; q < (frameAsked ? 1 : nPoses); ++q)
+                if (SamePalette(k->l, e, frameAsked ? *framePose : *poses[q], turn)) return static_cast<int>(i);
         }
         return -1;
     }
@@ -2245,9 +2245,7 @@ struct Finder {
             }
             Agree agrees = Agree::Yes;
             const bool form = run.layout == w.run.layout && run.stride == w.run.stride;
-            if (form && w.palette < 0 && run.count < w.track.Entries() && run.count >= 4)
-                w.track.Shorten(run.count);  // what was behind it is gone: the palette is no longer than this
-            const bool shape = form && run.count >= (w.palette >= 0 ? KnownOf(w)->l.count : w.track.Entries());
+            const bool shape = form && run.count >= (w.palette >= 0 ? KnownOf(w)->l.count : std::min(w.track.Entries(), 4));
             bool same = shape;
             if (same && w.palette >= 0) agrees = Agrees(*KnownOf(w), e), same = agrees != Agree::No || !Slow(*poses[0]);
             else if (same && w.seenJob == job) same = hash == w.lastHash;
@@ -2267,6 +2265,10 @@ struct Finder {
             for (size_t i = 0; i < found.size() && index < 0; ++i)  // each draw may have its own copy
                 if (found[i] && found[i]->seenJob == job && found[i]->lastHash == hash && found[i]->track.Entries() == run.count)
                     index = static_cast<int>(i);
+            if (index < 0 && frameAsked && !framePose) {  // which pose it is made from is not known: in a later frame
+                *due = std::min(*due, 2u);
+                return;
+            }
             if (index < 0) index = KnownAs(run, e);  // another draw of a part already known
             if (index < 0) {
                 index = Meet(run, e, due);

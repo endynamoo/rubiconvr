@@ -545,7 +545,10 @@ public:
     // frame can be one or two behind). Counted only when the AC moved since the last one counted. False: not
     // counted.
     bool Look(const std::vector<Xf>& e, const std::shared_ptr<const Pose>* poses, int nPoses, const Xf& found, bool haveFound) {
-        if (!Started() || e.size() < e0_.size() || nPoses < 1 || poses[0]->n != pose0_->n) return false;
+        // Longer than at first or shorter: the buffer goes on with whatever was there before, or it is being built over. An entry
+        // that is not there is one that follows nothing.
+        const size_t have = e.size();
+        if (!Started() || (have < e0_.size() && e0_.size() < 4) || have < 1 || nPoses < 1 || poses[0]->n != pose0_->n) return false;
         if (!PoseMoved(*last_, *poses[0])) return false;
         const int n = pose0_->n;
         const float f2 = F2OfDeg(kFollowDeg), movedF2 = F2OfDeg(3.0f);
@@ -568,7 +571,7 @@ public:
                 for (size_t i = 0; i < pick_.size(); ++i) {
                     float err = 1.0f;
                     bool fits = false;
-                    for (int b = 0; b < n; ++b) {
+                    for (int b = 0; b < n && static_cast<size_t>(pick_[i]) < have; ++b) {
                         const Xf want = Mul(e0_[pick_[i]], to[b]);
                         if (!Close(e[pick_[i]], want, f2, kFollowMetres)) continue;
                         fits = true;
@@ -580,7 +583,7 @@ public:
                 if (good > explained || (good == explained && sum < least)) which = k, explained = good, least = sum;
             }
             // Fewer than at its best: the arms of another moment (what lies behind the palette is never explained).
-            if (explained * 10 < static_cast<int>(pick_.size()) * 4 || explained * 10 < explained_ * 9) {
+            if (explained < 3 || explained * 4 < static_cast<int>(pick_.size()) || explained * 10 < explained_ * 9) {
                 ++unexplained_;
                 return true;
             }
@@ -613,7 +616,8 @@ public:
             }
             for (size_t i = 0; i < pick_.size(); ++i) {
                 const Xf& a = e0_[pick_[i]];
-                const Xf& now = e[pick_[i]];
+                const bool there = static_cast<size_t>(pick_[i]) < have;
+                const Xf now = there ? e[pick_[i]] : Xf{};
                 // Bones that are out: far more misses than the best one while that one still fits (its average
                 // error is then never asked for), or, while the space is not known, missing most of the time.
                 const uint16_t* f = fails_[s].data() + i * n;
@@ -629,8 +633,8 @@ public:
                     // neighbour's that moves almost alike is not.
                     for (int k = 0; k < nPoses && (!ok || !error_.empty()); ++k) {
                         const Xf want = Mul(a, g[static_cast<size_t>(k) * n + b]);
-                        ok |= Close(now, want, f2, kFollowMetres);
-                        if (!error_.empty()) err = std::min(err, std::sqrt(AxesF2(now, want)) + Apart(now, want));
+                        ok |= there && Close(now, want, f2, kFollowMetres);
+                        if (!error_.empty()) err = std::min(err, there ? std::sqrt(AxesF2(now, want)) + Apart(now, want) : 100.0f);
                     }
                     if (!ok && fails_[s][cell] < 60000) ++fails_[s][cell];
                     if (!error_.empty()) error_[cell] += std::min(err, 100.0f);
@@ -705,7 +709,7 @@ public:
             if (obs_ < need) return Verdict::Watching;
             int idle = 0;
             const int k = Followers(fixed_, &idle), n = Watched();
-            auto enough = [n](int k) { return n >= 3 ? (k >= 3 && k * 10 >= n * 4) : k == n; };
+            auto enough = [n](int k) { return n >= 3 ? (k >= 3 && k * 4 >= n) : k == n; };
             if (enough(k)) return Verdict::Ac;
             // Bones that have not moved yet (the head of an AC that stands) say neither yes nor no.
             return obs_ >= (enough(k + idle) ? kIdleLooks : 12) ? Verdict::No : Verdict::Watching;
