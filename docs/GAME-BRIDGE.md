@@ -61,7 +61,7 @@ address).
 | WorldChrMan vtable | `+0x383DAE8` | vtable | VRIK-BODIES 2.3 |
 | PlayerIns vtable | `+0x38A9858` | vtable | VRIK-BODIES 2.3 |
 | `CSMenuMan` [guess] | `+0x4E155E0` | global | CUTSCENES 3 |
-| `CSRemo` [guess] | `+0x4E17A80` | global | CUTSCENES 2 |
+| `CSRemo` | `+0x4E17A80` | global | CUTSCENES 2.2 |
 | CSRemoMan steps | `+0x4E17FD0` | table | CUTSCENES 2 |
 | hkaSkeleton vtable | `+0x3DD5F00` | vtable | VRIK-BODIES 2.2 |
 | ChrCam vtable | `+0x37C7470` | vtable | AC-PLACE-CAMRIG 1 |
@@ -73,6 +73,9 @@ address).
 | CSEnergyModule vtable | `+0x3816F48` | vtable | BLADE, the energy (its constructor) |
 | CSChrDataModule vtable | `+0x38067B8` | vtable | BLADE, "The hits" (its constructor) |
 | table of sides | `+0x4CB31C0` | table | BLADE, "The hits" |
+| CSRemo vtable, CSRemoMan vtable | `+0x3A38FE0`, `+0x3A3E818` | vtable | CUTSCENES 2.2 |
+| `CSMovie` | `+0x4F2ECF8` | global | CUTSCENES 3.2 |
+| CSMovie vtable, CSMovieIns vtable | `+0x3B4A188`, `+0x3B4B438` | vtable | CUTSCENES 3.2 |
 | CSSfx manager | `+0x4E29820` | global | SWORD-EFFECT |
 | CSFD4SingleSfxIns vtable | `+0x3B10358` | vtable | SWORD-EFFECT |
 | CSFD4TraceSfxIns vtable | `+0x3B106D8` | vtable | SWORD-EFFECT |
@@ -121,7 +124,8 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `PlayerRead` | WorldChrMan, its vtable, PlayerIns vtable | no |
 | `BodyRead` | PlayerRead's + hkaSkeleton vtable | no |
 | `MenuRead` | CSMenuMan | no |
-| `CutsceneRead` | CSRemo, CSRemoMan steps | no |
+| `CutsceneRead` | CSRemo, its vtable, CSRemoMan steps and vtable | no |
+| `MovieRead` | CSMovie, its vtable, CSMovieIns vtable | no |
 | `LookRead` | WorldChrMan, its vtable, ChrCam vtable, ChrFollowCam2 vtable | no |
 | `LookWrite` | the same | yes (known build only): face-look's floats in the follow camera |
 | `BodyWrite` | as `BodyRead` | yes (known build only): the arm bones in the AC's pose arrays (the VRIK body, [VRIK-V1-BUILD.md](VRIK-V1-BUILD.md)) |
