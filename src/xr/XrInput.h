@@ -28,8 +28,8 @@ void Destroy();
 bool NewestPad(padsnapshot::Published& out);
 
 // --- The hands' poses (the VRIK body, body/Vrik.h) ---
-// Each headset frame after Sync, on the XR thread: both grip poses located in `base` (LOCAL, the space the
-// head's poses are in) for `time` and published. Nothing while nobody asked (WantHands).
+// Each headset frame after Sync, on the XR thread: both grip and both aim poses located in `base` (LOCAL, the space
+// the head's poses are in) for `time` and published. Nothing while nobody asked (WantHands).
 void LocateHands(XrSpace base, XrTime time);
 // From any thread: whether LocateHands should run (off at the start).
 void WantHands(bool want);

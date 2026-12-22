@@ -3,11 +3,13 @@
 // hold plays against the game's own reload, written here as the exe has it (+0x907DB0, +0x908940), on a fake memory.
 // Run:
 //   build\bin\weapon_ammo_selftest.exe
-#include <cmath>
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <string>
+#include <tuple>
 
 #include "bridge/AmmoObjects.h"
 #include "bridge_fake.h"
@@ -30,8 +32,6 @@ namespace {
 constexpr uintptr_t kHeap = 0x2A000000000ull;
 constexpr uint64_t kPlayer = kHeap + 0x1000, kTable = kHeap + 0x6000, kModule = kHeap + 0x8000, kRows = kHeap + 0x20000;
 constexpr int kL = 0, kR = 1, kLS = 2;
-
-bool Near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
 
 struct World {
     bridgetest::FakeSpace space;

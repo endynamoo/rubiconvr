@@ -406,6 +406,8 @@ struct ArmGoal {
     V3 grip;                 // where the hand bone should be, model space
     bool haveHand = false;   // the hand's turn from the two directions below (else it goes with the forearm)
     V3 fingers, thumb;       // unit, model space: along the open fingers, and from the little finger to the thumb
+    bool haveTurn = false;   // the hand bone's rotation itself, model space, instead of the two directions
+    Quat turn;
     V3 pole{0, -1, 0};       // where the elbow should point, model space
     bool haveElbow = false;  // the elbow's direction itself (ElbowField, ElbowKeeper), instead of the pole
     V3 elbowDir;             // unit, model space; the part across the reach is used
@@ -475,7 +477,10 @@ inline ArmSolved SolveArm(std::vector<Qs>* model, const std::vector<int16_t>& pa
     Quat handTurn;
     bool ownHand = false;
     V3 fingers0, across0;
-    if (g.haveHand && HandAxes(m, a, &fingers0, &across0)) {
+    if (g.haveTurn && FiniteQ(g.turn)) {
+        handTurn = Nlerp(Quat{}, QMul(QNorm(g.turn), QConj(m[a.hand].q)), weight);
+        ownHand = true;
+    } else if (g.haveHand && HandAxes(m, a, &fingers0, &across0)) {
         V3 f1[3], f0f[3];
         if (MakeFrame(g.fingers, g.thumb, f1) && MakeFrame(fingers0, across0, f0f)) {
             handTurn = Nlerp(Quat{}, PieceTurn(fingers0, across0, g.fingers, g.thumb), weight);
@@ -654,6 +659,12 @@ inline V3 BaseToModel(V3 v, const MapSettings& s) {
     V3 m = camwrite::YawVec(v, std::cos(s.yawRad), std::sin(s.yawRad));
     if (s.flipX) m.x = -m.x;
     return m;
+}
+
+// ... and back.
+inline V3 ModelToBase(V3 v, const MapSettings& s) {
+    if (s.flipX) v.x = -v.x;
+    return camwrite::YawVec(v, std::cos(s.yawRad), -std::sin(s.yawRad));
 }
 
 // One hand's goal. `ref`: the head's reference pose (the pose the view's base yaw belongs to); `head` and

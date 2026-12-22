@@ -42,6 +42,7 @@
 #include "render/FaceLook.h"
 #include "render/HookTarget.h"
 #include "render/NsProbe.h"
+#include "render/Palette.h"
 #include "render/PresentHook.h"
 #include "body/Vrik.h"  // --- VRIK ---
 #include "roomscale/RoomScaleLive.h"  // --- Room scale ---
@@ -212,6 +213,7 @@ std::atomic<bool> g_recenter{false};
 std::atomic<uint32_t> g_facingBits{0};
 std::atomic<bool> g_haveFacing{false};
 std::atomic<float> g_acEyeForward{0};  // --- VRIK: the head file's eye_forward while its anchor is the AC ---
+std::atomic<float> g_eyeScale{1};      // --- Aim dots: the eyes' scale in force ---
 
 // The head turns from face-look's yaw base while it holds one (never from the rig it writes: no loop),
 // else from `p`'s own; the yaw used is published for face-look's engage (no jump in the view).
@@ -1157,6 +1159,7 @@ void ApplyLocked(Source src) {
         if (s.head && s.headCfg.anchorAc) acEyes::Kick();
         facelook::Kick(g_presentSeq.load(std::memory_order_relaxed));  // --- Face-look: the rig's update has run ---
         vrik::Kick(g_presentSeq.load(std::memory_order_relaxed));      // --- VRIK: its `camera` hook point ---
+        palette::Kick(g_presentSeq.load(std::memory_order_relaxed));   // --- Bone palettes: the pose this frame is drawn from ---
     }
 }
 
@@ -1425,6 +1428,7 @@ void CheckFiles(bool first) {
         }
         g_settings = next;
         g_acEyeForward.store(next.head && next.headCfg.anchorAc ? next.headCfg.eyeForward : 0.0f, std::memory_order_relaxed);
+        g_eyeScale.store(next.stereo ? next.st.scale : next.head ? next.headCfg.scale : 1.0f, std::memory_order_relaxed);
         if (headChanged) g_haveRef = false;
         g_pacer = WritePacer{};
         g_lastNotedFrame = 0;
@@ -1847,6 +1851,8 @@ bool LastFacingYaw(float* out) {
 }
 
 float AcEyeForward() { return g_acEyeForward.load(std::memory_order_relaxed); }
+
+float EyeScale() { return g_eyeScale.load(std::memory_order_relaxed); }
 
 bool AcEyesOn() {
     return g_enabled.load(std::memory_order_relaxed) && g_active.load(std::memory_order_acquire) &&

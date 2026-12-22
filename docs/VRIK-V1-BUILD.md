@@ -415,6 +415,8 @@ game turning the body under the player is no motion of the arms.
 
 Numbers changed live leave the arms where they are; another hook point, array or test pose starts afresh.
 
+The gun in the hand follows the controller's aim ray, with its own words: [HAND-RAY.md](HAND-RAY.md).
+
 ### 12.6 The lines to read, once a second
 
 `vrik: body: 118 solve(s) for 118 game frame(s); torn looks skipped 0; answers kept 0 | fade L 1.00 R 1.00 chest

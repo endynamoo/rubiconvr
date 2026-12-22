@@ -43,4 +43,9 @@ void OnRenderFirstList();
 // file says about where it is written (`at none`: nowhere).
 bool LatestSolution(Solution* out);
 
+// True: the answer is solved and published as before, but nothing is written into the pose, whatever `at` says, and
+// what was written is put back: the palettes' writer (render/Palette.h) puts it into the draw data instead, and two
+// writers would fight. Any thread.
+void HoldWrites(bool held);
+
 }  // namespace rv::vrik

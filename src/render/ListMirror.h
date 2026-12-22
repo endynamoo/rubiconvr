@@ -77,6 +77,27 @@ enum DrawEventKind : int {
 using DrawEvent = bool (*)(void* gameList, int kind, uint64_t a, uint64_t b, uint64_t c);
 void SetDrawEvent(DrawEvent fn);
 
+// The AC's bone palettes (render/Palette.h, docs/BONE-PALETTE.md): everything a list binds that a palette can come
+// through, each draw and dispatch before it is recorded, and each buffer copy. Same rules as the head's draws: called
+// for every list on the thread that records it, true from a draw leaves it out of both lists. nullptr: none.
+enum PaletteEventKind : int {
+    kPalReset = 0,      // the list starts again
+    kPalTargets,        // as kEvTargets
+    kPalPipeline,       // a = the pipeline state's pointer (its identity only)
+    kPalGfxRootSig,
+    kPalCmpRootSig,
+    kPalIndexBuffer,    // a = the index buffer's GPU address
+    kPalGfxCbv, kPalGfxSrv, kPalGfxTable,              // a = the root index, b = the GPU address or table handle
+    kPalCmpCbv, kPalCmpSrv, kPalCmpUav, kPalCmpTable,  // the same for compute
+    kPalDrawIndexed,    // a = the index count, b = the first index, c = the instance count
+    kPalDraw,           // a = the vertex count, b = the first vertex, c = the instance count
+    kPalDispatch,       // a, b, c = the groups
+    kPalCopyBuffer,     // a = the destination's GPU address, b = the source's, c = the bytes
+    kPalCopyResource,   // a = the destination's GPU address, b = the source's (0: textures), c = the source (ID3D12Resource*)
+};
+using PaletteEvent = bool (*)(void* gameList, int kind, uint64_t a, uint64_t b, uint64_t c);
+void SetPaletteEvent(PaletteEvent fn);
+
 struct Stats {
     uint64_t hooked = 0;      // methods hooked
     uint64_t mirrors = 0;     // mirror lists made

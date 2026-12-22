@@ -61,6 +61,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   always. If the hands are lost, in a menu or a cutscene, the game finishes the reload by itself within a second.
   `rubiconvr_reload_probe.txt` logs what the mod reads of all four weapons, and writes nothing
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **Where the shots go, the game's side of the hand aim (untested in the headset):** each weapon slot's shots can be
+  sent along a line of ours through the shot matrix the game keeps for that slot, with no pull toward the lock; the
+  arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot
+  followed (the barrel, the reticle, the lock), `aim slots` writes, and `test 30` proves it without hands
+  ([docs/SHOT-AIM.md](docs/SHOT-AIM.md)) (#?).
 - Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
 - 🧪 **No more tenth-of-a-second freezes in heavy scenes (untested in the headset):** the game sometimes waits for a
   signal the mod keeps back for the right eye, and only a 100 ms limit let it go; two of those also switched the headset
@@ -77,6 +82,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   left-over views outvoted the 145 other values of a frame. Each one held back made the world stand still for a frame.
   It now knows which frame every camera value belongs to, counts everything, and names what it finds: this frame's
   camera, ours of an older or newer frame, or the game's own ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)) (#?).
+- 🧪 **The guns point where you point (untested in the headset):** each arm weapon's barrel now runs along its
+  controller's aim ray instead of lying as the grip is held; the aim is steadied (2.5 ms late at 100 degrees a second),
+  the wrist stays inside its limit and the elbow goes behind the gun. The ray from each muzzle is published for the
+  shots to follow, and `on` in `rubiconvr_aim_dots.txt` shows a small mark where each gun points. The shoulder weapons
+  keep the game's reticle ([docs/HAND-RAY.md](docs/HAND-RAY.md)) (#?).
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right
@@ -89,7 +99,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   final write is never redirected, and if the scene still stops reaching the screen the split switches itself off
   and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
   ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
-**2026-12-22, day two**
+- 🧪 **The arms written into the picture itself, against the flicker (untested in the headset):** about 1 frame in 15
+  still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
+  the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
+  the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
+  `rubiconvr_palette.txt` before the start, then move both arms for a while so it can tell which bone is which
+  ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
 - 🧪 **The headset runtime's crash when the game closes (untested in the headset; run against a stand-in runtime):**
   our session was still alive when the game's process ended, and Virtual Desktop's runtime crashed destroying it.
   The mod now stops first: from the window's close on nothing of the game's is written, held or replayed; at
