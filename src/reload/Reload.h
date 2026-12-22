@@ -5,6 +5,7 @@
 //   rubiconvr_reload.txt   next to the game's exe, read again every 250 ms; without it nothing here runs
 // It needs the arms (rubiconvr_vrik.txt `arms on`): the magazine is in the AC's hand.
 
+#include "reload/PartTypes.h"
 #include "reload/ReloadTypes.h"
 #include "xr/StereoPose.h"
 
@@ -34,6 +35,21 @@ struct Parts {
     bool (*ejects)(Arm arm) = nullptr;
 };
 void Use(const Parts& parts);
+
+// The weapon's own parts (docs/RELOAD-PARTS.md), each set once at the start; without one of them every weapon is reloaded
+// as before: loaded when its magazine is in. Called on the arms' thread, once per camera write: no lock, no waiting.
+struct PartSources {
+    // The weapon bone of this arm in the world, as WellOf has the well: its own axes, turned as they are (a left gun's upper
+    // side is -y), which is the frame of every plan.
+    bool (*gun)(Arm arm, const Carrier& ac, Place* out) = nullptr;
+    // The plan of the weapon `weapon` in this arm. False: none yet.
+    bool (*plan)(Arm arm, uint32_t weapon, WeaponPlan* out) = nullptr;
+};
+void Use(const PartSources& parts);
+
+// What the hands want of the parts, any thread, lock-free: made once per camera write while a weapon has a plan. False when
+// none was made for a quarter of a second (`parts off`, no plan, no arms, a menu that stops the camera).
+bool LatestParts(PartsWanted* out);
 
 // The newest Flow, any thread, lock-free. False when none was made for a quarter of a second (off, a menu, no arms).
 bool LatestFlow(Flow* out);

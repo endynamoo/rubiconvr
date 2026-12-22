@@ -52,11 +52,14 @@ struct Stamped {
     uint64_t tickMs = 0;
 };
 stereo::SeqBox<Stamped> g_flowBox;  // one writer: the arms' thread
+stereo::SeqBox<PartsWanted> g_partsBox;  // the same
 
 using AmmoPart = bool (*)(Arm, Ammo*);
 using WellPart = bool (*)(Arm, const Carrier&, Place*);
 using EventPart = void (*)(const Flow&, const Ammo*);
 using EjectPart = bool (*)(Arm);
+using GunPart = bool (*)(Arm, const Carrier&, Place*);
+using PlanPart = bool (*)(Arm, uint32_t, WeaponPlan*);
 
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_on{false};
@@ -65,6 +68,8 @@ std::atomic<AmmoPart> g_ammo{nullptr};
 std::atomic<WellPart> g_well{nullptr};
 std::atomic<EventPart> g_event{nullptr};
 std::atomic<EjectPart> g_ejects{nullptr};
+std::atomic<GunPart> g_gun{nullptr};
+std::atomic<PlanPart> g_plan{nullptr};
 
 // The settings, and what the line a second says: ours and the arms' thread's, held for a copy only.
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -501,6 +506,18 @@ void Use(const Parts& parts) {
     g_well.store(parts.well, std::memory_order_release);
     g_event.store(parts.event, std::memory_order_release);
     g_ejects.store(parts.ejects, std::memory_order_release);
+}
+
+void Use(const PartSources& parts) {
+    g_gun.store(parts.gun, std::memory_order_release);
+    g_plan.store(parts.plan, std::memory_order_release);
+}
+
+bool LatestParts(PartsWanted* out) {
+    PartsWanted w;
+    if (!g_on.load(std::memory_order_acquire) || !g_partsBox.Read(&w) || GetTickCount64() - w.tickMs > kFlowMs) return false;
+    *out = w;
+    return true;
 }
 
 bool LatestFlow(Flow* out) {

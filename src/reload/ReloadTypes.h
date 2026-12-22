@@ -77,9 +77,15 @@ struct Flow {
     // dry while its own hand carries the other's magazine.
     Arm eventWeapon = Arm::Right;
     bool thrown = false;        // OldOut: thrown out on purpose, with rounds in it: the game is still to take it out
-    bool perfect = false;       // Seated: slammed in
-    int part = -1;              // the plan's part the hand works, or `event` is about
+    bool perfect = false;       // Seated: slammed in; the last PartShut: that, and every part struck shut in one quick go
+    int part = -1;              // the plan's part the hand works; in the step of an event, the one that is about (DryFire: the
+                                // part still open when the magazine is in; -1: the weapon is simply empty)
     int bonus = 0;              // ... and the rounds over the magazine's size that brings, out of the reserve
+    // Seated and PartShut: how many of the weapon's parts are still to be shut after it. 0: the weapon is loaded by this
+    // event, and the game is told (weaponammo::AskOf). A weapon without a plan: always 0.
+    int partsLeft = 0;
+    // PartShut: a hand did it, the one across from `eventWeapon`; false: it went by itself (the quick reload, `parts_wait`).
+    bool byHand = false;
 };
 
 // The arm whose weapon the magazine is for.
