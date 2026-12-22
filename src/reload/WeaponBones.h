@@ -9,6 +9,8 @@
 // class that holds the player's own moving pose, and is read the same way (body/BodyFind.h SetKnownPose): its hkaPose at
 // +0xA0, that one's skeleton at +0x60 and model places at +0x78. A hkaSkeleton met on the walk with a weapon's name
 // counts too, without a pose. Pure (no Windows code): magazine_selftest, over the bridge's fake memory.
+// This walk is a survey and misses some (two plain blocks lie on the way to a weapon's pose, and it crosses only one). The
+// way itself, for every frame, is reload/PartFind.h.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>

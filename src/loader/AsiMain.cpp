@@ -33,6 +33,8 @@
 #include "platform/StartupWatch.h"
 #include "push/SwordPush.h"
 #include "reload/MagazineView.h"
+#include "reload/PartPlanStore.h"
+#include "reload/PartWatch.h"
 #include "reload/Reload.h"
 #include "reload/ReloadSound.h"
 #include "reload/WeaponAmmo.h"
@@ -204,7 +206,23 @@ DWORD WINAPI MainThread(LPVOID) {
     {
         rv::reload::PartSources parts;
         parts.gun = &rv::reload::view::GunOf;
+        parts.plan = &rv::reload::plans::Plan;
+        parts.free = &rv::reload::plans::WantsFree;
         rv::reload::Use(parts);
+    }
+    // ... the plans, each learned from one watched reload of the game's own and kept on this PC (reload/PartPlanStore.h) ...
+    rv::reload::plans::Start({&rv::weaponammo::Latest, [](rv::reload::Arm arm, rv::reload::plans::Rigged* out) {
+                                  rv::reload::watch::Watched w;
+                                  if (!rv::reload::watch::Latest(arm, &w) || !w.rig) return false;
+                                  *out = {w.weapon, w.rig->model, w.rig->names, w.rig->parents};
+                                  return true;
+                              }});
+    // ... and the arm weapons' own bones they come from (reload/PartWatch.h): read only, while rubiconvr_reload.txt is there;
+    // `parts trace` in it writes every reload down.
+    {
+        rv::reload::watch::Others others;
+        others.track = &rv::reload::plans::Learn;
+        rv::reload::watch::Start(others);
     }
     // The energy blade's cost (docs/BLADE.md): taken where the blade is stepped (blade/BladeEnergy.h TakeEnergy); this
     // starts its log lines and the read-only probe behind rubiconvr_energy_probe.txt.
