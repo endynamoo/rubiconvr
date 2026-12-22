@@ -74,6 +74,7 @@ XrCompositionLayerProjection g_layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
 bool g_firstShown = false;
 uint64_t g_lastPairMs = 0;  // when the source last gave a new pair (the stale check)
 bool g_stale = false;       // the source went quiet: M1's flat screen shows (logged on each change)
+bool g_live = false;        // the layer has a pair to show (not stale), whether or not this frame renders
 
 uint64_t g_statsAt = 0, g_pairs = 0, g_layers = 0, g_maxAge = 0, g_untracked = 0;
 
@@ -337,6 +338,8 @@ void Recentred() {
 
 bool TestOn() { return g_testOn; }
 bool GameOn() { return g_gameOn; }
+bool Active() { return g_active; }
+bool Live() { return g_active && g_live; }
 
 bool ReadPose(stereo::HeadSnapshot* out) { return g_pose.Read(out); }
 
@@ -347,6 +350,7 @@ void Begin(const SessionInfo& info) {
     g_active = false;
     g_firstShown = false;
     g_stale = false;
+    g_live = false;
     g_lastPairMs = 0;
     g_shown = {};
     g_chainGameFormat = 0;
@@ -460,7 +464,8 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
             Log("xr stereo: eye images again: the stereo layer is back");
         }
     }
-    if (frame.shouldRender && g_shown.frameId && !stale && g_chains[0].chain != XR_NULL_HANDLE) {
+    g_live = g_shown.frameId && !stale && g_chains[0].chain != XR_NULL_HANDLE;
+    if (frame.shouldRender && g_live) {
         for (int e = 0; e < 2; ++e) {
             // The view this eye's image was rendered with, not this frame's (StereoKeying.h).
             const EyeView v = stereo::ViewToSubmit(g_shown, e, views[e]);
@@ -517,6 +522,7 @@ void End() {
     }
     if (g_active) Log("xr stereo: off (the session ends)");
     g_active = false;
+    g_live = false;
     g_info = {};
 }
 

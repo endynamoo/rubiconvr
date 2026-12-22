@@ -26,6 +26,8 @@
 #include "render/NsReplay.h"
 #include "render/RenderSize.h"
 #include "render/VTable.h"
+#include "ui/UiHooks.h"
+#include "ui/UiSplit.h"
 #include "xr/GameEyeSource.h"
 
 namespace rv::presenthook {
@@ -158,7 +160,10 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     const bool screen = framecopy::Wanted();
     const bool eyes = stereo::gameeyes::Wanted();  // M2 P3: alternate-eye rendering (off: false)
     const bool native = nsreplay::Armed();         // native stereo: the frame's lists again, for the right eye
-    if (!screen && !eyes && !native) return;
+    // The VR UI's split (ui/UiSplit.h; off without rubiconvr_vr_ui.txt) needs the output's size and the queue
+    // even while the screen's copies are off.
+    const bool ui = uisplit::Enabled();
+    if (!screen && !eyes && !native && !ui) return;
     ID3D12CommandQueue* queue = g_queue.load(std::memory_order_acquire);
     if (!queue) return;
     // Flip-model swap chains rotate their buffers: the current index is the one being presented.
@@ -168,8 +173,13 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     swapchain3->Release();
     ID3D12Resource* buffer = nullptr;
     if (SUCCEEDED(self->GetBuffer(index, IID_PPV_ARGS(&buffer))) && buffer) {
-        // Native stereo first: it copies the left eye's image, replays the frame for the right eye (the back
-        // buffer then holds the right eye's picture) and copies that.
+        // The VR UI's image first (docs/VR-UI.md 5): our UI texture is copied out on this queue BEFORE native
+        // stereo's replay is queued, so the copy holds the game's own UI pass. The replay's UI lists then draw the
+        // same UI into our texture again, after the copy: nothing reads that before the game's next frame clears
+        // it, so it is harmless (and the eyes' images never get the UI: both lists were redirected).
+        if (ui) uisplit::OnPresent(buffer, queue);
+        // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
+        // then holds the right eye's picture) and copies that.
         const bool nativeEyes = native && nsreplay::OnPresent(buffer, queue);
         if (screen) framecopy::Submit(buffer, queue);
         // The eye this image was drawn for, from the camera write's own record (xr/AerTag.h).
@@ -199,7 +209,10 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
 // earlier AC6 project drained its queues here). The XR queue only reads the mod's own slot
 // textures, never the game's buffers, so it needs no wait. A resize is rare (a settings change).
 void BeforeResize(UINT width, UINT height) {
-    const bool drained = framecopy::Drain(500) && stereo::gameeyes::Drain(500) && nsreplay::Drain(500);
+    // The UI split's drain always runs: it also forgets the output's size (the UI target is learned again).
+    const bool uiDrained = uisplit::Drain(500);
+    const bool drained =
+        framecopy::Drain(500) && stereo::gameeyes::Drain(500) && nsreplay::Drain(500) && uiDrained;
     Log("present: the game resizes its swap chain to %ux%u%s", width, height,
         drained ? "" : " (the mod's last copy had not finished after 500 ms)");
 }
@@ -310,6 +323,7 @@ void RememberPresentQueue(IUnknown* deviceOrQueue) {
             : "");
     nsprobe::OnSwapchain(device, queue);  // M2 P1 (off: returns at once)
     camwrite::OnSwapchain(queue);         // M2 P2 (off: returns at once)
+    uihooks::OnSwapchain(device);         // the VR UI split, late if D3D12CreateDevice was missed (off: returns)
 }
 
 HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc,

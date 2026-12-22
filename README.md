@@ -76,8 +76,20 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   longer tells the game it lost the focus, so it keeps running; keys typed and the mouse moved on the
   desktop never reach it. Windows' own messages and answers are adjusted in the mod's process only (never
   the game's code); `off` in `rubiconvr_focus.txt` gives the game the truth (docs/BACKGROUND-FOCUS.md) (#?).
+- 🧪 **The VR UI, curved:** the HUD wraps round you on one curved layer, 1.4 m away and 60 degrees across, so
+  every gauge is the same distance away and faces you; tilted 8 degrees down to where your eyes rest. Falls
+  back to the flat quad on runtimes without curved layers. Size, distance, angle and tilt change live from
+  `rubiconvr_vr_ui.txt`; untested in the headset (#?).
 
 **2026-12-21, day one**
+- 🧪 **The VR UI in native stereo:** the HUD comes off both eyes' pictures, not just the left: the mod now
+  takes the HUD out inside the same drawing it copies for the right eye, so both eyes get the scene alone and
+  the HUD is drawn once, on its own flat quad. Only while the eyes show the game; menus and the garage keep
+  their HUD on the theater screen. Off by default (`rubiconvr_vr_ui.txt`); untested in the headset (#?).
+- 🧪 **The VR UI, first build:** the game's HUD comes off the picture and onto one flat quad of its own, 60
+  degrees wide at 1.4 m, sized from your headset's resolution and following lazily like the screen. The game
+  draws its HUD into a layer of its own; the mod sends that layer to the headset instead, so the eyes get the
+  scene alone. Off by default (`rubiconvr_vr_ui.txt`: `watch`, then `on`); untested in the headset (#?).
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
   frame's drawing again for your right eye, with the camera moved by the distance between your eyes. Both
   eyes come from the same moment, and shadows, culling and animation are shared. Behind a test file, with

@@ -23,6 +23,8 @@
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
 #include "roomscale/RoomScaleLive.h"
+#include "ui/UiHooks.h"
+#include "ui/UiSplit.h"
 #include "xr/XrScreen.h"
 
 namespace {
@@ -52,6 +54,16 @@ void LogHost() {
         }
     }
     rv::Log("loader: host %s, file version %s, process %lu", narrow, version.c_str(), GetCurrentProcessId());
+}
+
+// The game's folder, with a trailing backslash (the switch files are next to its exe).
+std::wstring ExeDir() {
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring dir = path;
+    const size_t slash = dir.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) dir.resize(slash + 1);
+    return dir;
 }
 
 DWORD WINAPI MainThread(LPVOID) {
@@ -90,7 +102,13 @@ DWORD WINAPI MainThread(LPVOID) {
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
     // Native stereo (rubiconvr_native.txt): read first, it arms the probe's D3D12 hooks too.
     rv::nsreplay::Start();
+    // The VR UI (docs/VR-UI.md): rubiconvr_vr_ui.txt, read before the probe's hooks go in (its CreateRenderTargetView
+    // detour feeds the split from the first descriptor the game makes).
+    rv::uisplit::Configure(ExeDir());
     rv::nsprobe::Start();
+    // The VR UI's hooks after the probe's (ui/UiPass.h PlanHooks): with native stereo the split rides on the list
+    // mirror's detours; otherwise its own, outermost. Before the game makes its device.
+    rv::uihooks::Start();
     // M1: the game's image on a flat screen in the headset, unless rubiconvr_flat.txt is next to
     // the game's exe. Before the game makes its swap chain (the launcher loads us suspended).
     const bool vrScreen = rv::xrscreen::Start();

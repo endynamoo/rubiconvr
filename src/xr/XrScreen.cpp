@@ -34,10 +34,13 @@
 #include "render/FrameCopy.h"
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
+#include "ui/UiPass.h"
+#include "ui/UiSplit.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
 #include "xr/XrStereo.h"
 #include "xr/XrInput.h"
+#include "xr/XrUi.h"
 
 namespace rv::xrscreen {
 namespace {
@@ -78,6 +81,7 @@ XrSpace g_viewSpace = XR_NULL_HANDLE;  // the head (VIEW), to place the screen i
 // front. rubiconvr_screen_fixed.txt next to the game: placed only (the follow is off).
 panel::FloatingPanel g_screenPanel;
 bool g_screenFixed = false;
+bool g_cylinder = false;  // XR_KHR_composition_layer_cylinder enabled (the VR UI's curved HUD)
 XrTime g_panelTime = 0;                // the display time of the follow's last update (0: none yet)
 panel::LogGate g_glideLog;
 XrViewConfigurationType g_viewConfig = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -225,17 +229,33 @@ bool TryCreateSession() {
     xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr);
     std::vector<XrExtensionProperties> extensions(count, {XR_TYPE_EXTENSION_PROPERTIES});
     xrEnumerateInstanceExtensionProperties(nullptr, count, &count, extensions.data());
-    bool d3d12 = false;
+    bool d3d12 = false, cylinder = false;
     for (const XrExtensionProperties& e : extensions) {
         if (std::strcmp(e.extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) d3d12 = true;
+        if (std::strcmp(e.extensionName, XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) cylinder = true;
     }
     if (!d3d12) {
         Log("xr: the runtime does not offer %s (or no runtime is there)", XR_KHR_D3D12_ENABLE_EXTENSION_NAME);
         return false;
     }
-    const char* enabled[] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
+    const char* enabled[2] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME, nullptr};
+    uint32_t enabledCount = 1;
+    // The VR UI's curved HUD (ui/HudCurve.h, docs/VR-UI.md 3b): the cylinder layer, enabled only when the runtime
+    // offers it and rubiconvr_vr_ui.txt says `on` (nothing changes without the file); else the flat quad.
+    g_cylinder = false;
+    if (uisplit::Settings().mode == ui::Mode::On) {
+        if (cylinder) {
+            enabled[enabledCount++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
+            g_cylinder = true;
+            Log("xr: the runtime offers %s: enabled for the VR UI's curved HUD",
+                XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+        } else {
+            Log("xr: the runtime does not offer %s: the VR UI's HUD stays a flat quad",
+                XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+        }
+    }
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
-    createInfo.enabledExtensionCount = 1;
+    createInfo.enabledExtensionCount = enabledCount;
     createInfo.enabledExtensionNames = enabled;
     std::snprintf(createInfo.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Rubicon Eyes");
     createInfo.applicationInfo.applicationVersion = 1;
@@ -369,6 +389,19 @@ bool TryCreateSession() {
     stereoInfo.fence = g_xrFence.Get();
     stereoInfo.fenceValue = &g_xrValue;
     xrstereo::Begin(stereoInfo);
+    // The VR UI (xr/XrUi.h, docs/VR-UI.md): the game's HUD on its own flat quad, with `on` in rubiconvr_vr_ui.txt.
+    xrui::SessionInfo uiInfo;
+    uiInfo.session = g_session;
+    uiInfo.local = g_space;
+    uiInfo.view = g_viewSpace;
+    uiInfo.formats = &g_formats;
+    uiInfo.device = g_device;
+    uiInfo.queue = g_xrQueue.Get();
+    uiInfo.fence = g_xrFence.Get();
+    uiInfo.fenceValue = &g_xrValue;
+    uiInfo.pinned = g_screenFixed;
+    uiInfo.cylinder = g_cylinder;
+    xrui::Begin(uiInfo);
     return true;
 }
 
@@ -388,6 +421,7 @@ void DestroySwapchain() {
 // headset is away).
 void DestroySession() {
     framecopy::SetWanted(false);
+    xrui::End();
     xrstereo::End();
     DestroySwapchain();
     WaitXr(g_xrValue, 1000);
@@ -696,6 +730,7 @@ bool PumpEvents(bool& running) {
             // --- Room scale ---: back at the AC's eyes, facing its front: the camera takes the head's reference
             // again once the poses are in the new space, and the room recentres with it.
             camwrite::RecentreHead(reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event).changeTime);
+            xrui::Recentred();
         } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             Log("xr: the runtime is going away (instance loss pending)");
             running = false;
@@ -806,9 +841,17 @@ void RunSession() {
         // With the stereo path on (rubiconvr_stereo_test.txt), its projection layer replaces the quad.
         const XrCompositionLayerBaseHeader* stereoLayer = xrstereo::Frame(frameState, g_swapGameFormat);
 
-        // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame).
+        // The game's UI on its own quad (xr/XrUi.h; nullptr unless rubiconvr_vr_ui.txt says `on`). M1's screen alone:
+        // always split (the test). With the stereo layer: split only while it shows the eyes' images, so menus, the
+        // garage and loads keep their HUD on the theater screen (ui/UiPass.h SplitWanted).
+        const bool uiSplit = ui::SplitWanted(xrstereo::Active(), xrstereo::Live());
+        const XrCompositionLayerBaseHeader* uiLayer =
+            xrui::Frame(frameState, g_view, g_eyeWidth, g_eyeTanL, g_eyeTanR, uiSplit);
+
+        // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame); with the VR
+        // UI, its quad above it.
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        const XrCompositionLayerBaseHeader* layers[1] = {};
+        const XrCompositionLayerBaseHeader* layers[2] = {};
         uint32_t layerCount = 0;
         if (g_haveImage) UpdateScreenPanel(frameState.predictedDisplayTime);
         if (frameState.shouldRender && stereoLayer) {
@@ -831,6 +874,8 @@ void RunSession() {
             layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
             layerCount = 1;
         }
+        const uint32_t baseLayers = layerCount;
+        if (frameState.shouldRender && uiLayer) layers[layerCount++] = uiLayer;
         SetStage(ring::Stage::EndFrame);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
@@ -846,8 +891,8 @@ void RunSession() {
             if (logged++ < 5) Check(end, "xrEndFrame");
         }
         ++frames;
-        layersShown += layerCount;
-        if (layerCount && !firstShown) {
+        layersShown += baseLayers;
+        if (baseLayers && !firstShown) {
             firstShown = true;
             Log("xr: the game's first image is on the screen in the headset");
             startupwatch::MarkShown();

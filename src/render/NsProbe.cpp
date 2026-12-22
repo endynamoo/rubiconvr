@@ -44,6 +44,7 @@
 #include "render/ListMirror.h"
 #include "render/NsReplay.h"
 #include "render/PresentHook.h"
+#include "ui/UiSplit.h"
 #include "xr/XrScreen.h"
 
 namespace rv::nsprobe {
@@ -787,6 +788,9 @@ void STDMETHODCALLTYPE HkCreateRtv(ID3D12Device* self, ID3D12Resource* res, cons
                                    D3D12_CPU_DESCRIPTOR_HANDLE h) {
     Orig(g_hCreateRtv)(self, res, desc, h);
     SetView(h.ptr, res, desc ? static_cast<int>(desc->Format) : 0, MipOfRtv(desc));
+    // The VR UI's split (ui/UiSplit.h; off without rubiconvr_vr_ui.txt): with the probe on, this is its only
+    // CreateRenderTargetView detour (ui/UiPass.h PlanHooks), so it learns which resource each descriptor names.
+    uisplit::OnCreateRtv(res, desc, h);
 }
 
 void STDMETHODCALLTYPE HkCreateDsv(ID3D12Device* self, ID3D12Resource* res, const D3D12_DEPTH_STENCIL_VIEW_DESC* desc,
