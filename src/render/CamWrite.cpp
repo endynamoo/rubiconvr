@@ -912,8 +912,8 @@ DWORD WINAPI Watcher(void*) {
                 Log("cam: AC eyes: no anchor (%s): the game's camera is left alone",
                     g_acWhy.load(std::memory_order_relaxed));
             else if (acState == 3)
-                Log("cam: AC eyes: the game camera is over %.0f m from the AC (the garage or a menu): the game's camera is "
-                    "left alone",
+                Log("cam: AC eyes: the game camera is not following the AC (over %.0f m away or not facing it: the garage "
+                    "or a menu): the game's camera is left alone",
                     acEyes::kInPlayRange);
             else if (lastAcState)
                 Log("cam: AC eyes off (anchor camera)");

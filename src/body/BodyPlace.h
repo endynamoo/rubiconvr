@@ -9,13 +9,18 @@
 //   it (their first 0x400 bytes), read together a few times a second;
 // - kept when, over the samples: it stays within 30 m of the game camera, it is not the camera (over
 //   1.5 m from it on average), it is mostly in front of the camera (the chase camera looks at the AC),
-//   and it travels 15 m or more (the AC boosted); world fixtures never move, other things drift away;
+//   and it travels 15 m or more WITH the camera: the camera itself moved 15 m in those looks and the
+//   candidate's moves follow the camera's (on average within a third of the camera's move, at least
+//   0.75 m). World fixtures never move; other things drift away; and nothing qualifies while the camera
+//   stands still or orbits a standing AC (the garage);
+// - never a splat (x = y = z, not zero: a scalar stored four times, run17's garage choice);
 // - ranked by how closely its moves follow the camera's (the chase camera follows the AC), then the
 //   nearer the player and the smaller the offset.
 // Its turn, when there is one: a rigid row matrix ending at the position, else a unit yaw-only
 // quaternion within 0x80 bytes of it that turned between the first and the last sample.
 // Pure (no Windows or game code): body_place_selftest.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +35,12 @@ inline constexpr uint32_t kPlaceScan = 0x400;   // bytes of each object watched
 inline constexpr float kFollowRange = 30.0f;    // the chase camera stays within this of the AC
 inline constexpr float kMinTravel = 15.0f;      // metres the AC must move before a choice
 inline constexpr int kMinSamples = 8;
+inline constexpr int kMinCoMoves = 4;           // looks in which the camera moved (over 0.5 m)
+
+// A scalar stored in all three lanes (x = y = z, not all zero): not a position.
+inline bool Splat(V3 v) {
+    return std::fabs(v.x - v.y) < 1e-4f && std::fabs(v.y - v.z) < 1e-4f && std::fabs(v.x) > 1e-3f;
+}
 
 // How the AC's turn is stored next to its position.
 enum class RotKind : uint8_t { None, Matrix, Quat };
@@ -50,7 +61,9 @@ struct PlaceChoice {
     uint32_t rotOff = 0;   // the matrix's first row, or the quaternion
     float travel = 0;      // metres it moved while watched
     float meanDist = 0;    // its mean distance from the camera
-    float residual = 0;    // mean |its move - the camera's move| per sample pair, metres
+    float residual = 0;    // mean |its move - the camera's move| per look the camera moved in, metres
+    float camTravel = 0;   // metres the camera moved in those looks
+    int coMoves = 0;       // looks the camera moved in (no residual without them)
     int samples = 0;
     int qualified = 0;     // how many candidates qualified
 };
@@ -130,10 +143,15 @@ public:
                 s.dead = true;
                 continue;
             }
+            if (Splat(v)) {
+                s.dead = true;
+                continue;
+            }
             if (s.n > 0) {
                 s.travel += camwrite::Len(v - s.lastV);
                 if (camMoved) {
                     s.residual += camwrite::Len((v - s.lastV) - camMove);
+                    s.camTravel += camwrite::Len(camMove);
                     ++s.residualN;
                 }
             }
@@ -165,6 +183,8 @@ public:
         c.travel = best->travel;
         c.meanDist = static_cast<float>(best->sumDist / best->n);
         c.residual = best->residualN ? static_cast<float>(best->residual / best->residualN) : 0.0f;
+        c.camTravel = static_cast<float>(best->camTravel);
+        c.coMoves = best->residualN;
         c.samples = best->n;
         c.qualified = qualified;
         FindRotation(objects_[best->obj], best->off, &c);
@@ -189,6 +209,8 @@ public:
             c.travel = s.travel;
             c.meanDist = static_cast<float>(s.sumDist / s.n);
             c.residual = s.residualN ? static_cast<float>(s.residual / s.residualN) : 0.0f;
+            c.camTravel = static_cast<float>(s.camTravel);
+            c.coMoves = s.residualN;
             c.samples = s.n;
             c.qualified = Qualified(s) ? 1 : 0;
             out.push_back(c);
@@ -205,6 +227,7 @@ private:
         float travel = 0;
         double sumDist = 0;
         double residual = 0;
+        double camTravel = 0;
         int residualN = 0;
         int front = 0;
         int n = 0;
@@ -222,6 +245,10 @@ private:
 
     bool Qualified(const Slot& s) const {
         if (s.dead || s.n < kMinSamples || s.travel < kMinTravel) return false;
+        // It moved with the camera: the camera travelled too, and the moves agree.
+        if (s.residualN < kMinCoMoves || s.camTravel < kMinTravel) return false;
+        const double meanCamMove = s.camTravel / s.residualN;
+        if (s.residual / s.residualN > std::max(0.75, meanCamMove / 3.0)) return false;
         if (s.sumDist / s.n < 1.5) return false;  // the camera itself, or a copy of it
         return s.front * 10 >= s.n * 7;
     }
@@ -289,6 +316,7 @@ inline bool ReadPlacementBytes(const uint8_t* obj, size_t size, uint32_t posOff,
     float f[3];
     std::memcpy(f, obj + posOff, 12);
     if (!std::isfinite(f[0]) || !std::isfinite(f[1]) || !std::isfinite(f[2])) return false;
+    if (Splat({f[0], f[1], f[2]})) return false;
     Placement p;
     p.pos = {f[0], f[1], f[2]};
     if (rot == RotKind::Matrix && rotOff + 64 <= size) {

@@ -114,7 +114,9 @@ int main() {
     CamPose garage = GameCam({-17.476f, 3.308f, 12.525f}, 120, 6);
     Check(InPlay(chase, at) && !InPlay(garage, at), "in play: the chase camera 10 m off yes, the garage's 35 m off no");
     chase.pos = at.acPos + V3{0, 0, 29.9f};
-    Check(InPlay(chase, at), "in play: just inside 30 m");
+    Check(InPlay(chase, at) == false, "29.9 m off but behind the camera (the camera looks +Z, the AC at -Z): not in play");
+    chase = GameCam(at.acPos + V3{0, 0, -29.9f}, 0, 0);
+    Check(InPlay(chase, at), "in play: just inside 30 m, the AC in front");
 
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

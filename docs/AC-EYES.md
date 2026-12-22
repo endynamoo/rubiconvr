@@ -33,6 +33,21 @@ Logs: `D:\RubiconVR-recordings\run12\rubiconvr_body_probe.log`, `rubiconvr_sessi
 | The camera write fell to 86-92 % in time (ours up to 26-46 ms late, 7-14 frames a second with no write) once `anchor ac` read the pose on the watcher's thread | game-memory reads on the camera's critical path | the watcher reads only a published copy (2b) |
 | In the garage the head drove the game's camera (`anchor camera` fall-back), 35 m from the AC | no gate | outside play the game's camera is left alone (3b) |
 
+### run17 (2026-12-21, d23f026, the garage only)
+
+- **Flicker fixed:** in time 120/120 (100 %), ours 0.002 ms after the game's write (2b holds).
+- **The garage was still taken:** the chosen "AC position" was `+0x320 +0x20 +0x40`, a splat (x = y = z,
+  0.07..0.99: a scalar stored in all lanes) that wandered 15 m while the garage camera stood still, 22 m
+  from it, so it passed the 30 m gate. "0.00 m off the camera's moves" meant *no data* (the camera never
+  moved), not a perfect follow. The other candidates (`+0x3C0 +0xD0 +0xA0`, `+0x320 +0x148 +0x80`, ...)
+  were the same kind.
+- Fixed: a candidate must now move **with** the camera (1b), splats are never positions, and in play
+  also needs the AC in front of the camera (3b).
+- In the garage the skeletons are named after their rigs (`c0000`, `c0001` 130 bones; `c0300`-`c0302`
+  136; `c0100` 210; `c0200` 182) and weapons have their own (`WP_L_0211` 53 bones, `WP_A_9900` 5).
+- CSMenuMan words that flipped when the garage came up: `+0x1E8 0->1`, `+0x390 0->1` (then a block of
+  -1s). Candidates for a garage or menu flag; the next run's AC test and pause menu tell.
+
 ## 1. Finding the AC (read-only, through the bridge)
 
 VRIK-BODIES.md 6, V1. Every read goes through `bridge::Mem()` (guarded, page-checked); nothing is
@@ -55,9 +70,12 @@ The game's classes are unnamed, so the AC's world position is found by what it d
 chase camera. Candidates: every 16-byte-aligned float triple in the player and every object up to two
 steps from it (their first 0x400 bytes: the ~60 modules included), read four times a second. A candidate
 qualifies when, over 8 or more looks: it stays within 30 m of the game camera, is not the camera (1.5 m
-or more away on average), is in front of the camera in 70 % of the looks, and has travelled 15 m. World
-fixtures never travel; enemies and debris drift out of range; things on the AC (weapons, parts) qualify
-too and lose on how closely their moves follow the camera's. Ties go to the nearer object and the
+or more away on average), is in front of the camera in 70 % of the looks, has travelled 15 m, **and moved
+with the camera**: the camera itself moved (over 0.5 m) in at least 4 of those looks and 15 m in all, and
+the candidate's moves were within a third of the camera's (at least 0.75 m) on average. A splat (x = y =
+z, not zero) is never a position. World fixtures never travel; enemies and debris drift out of range;
+nothing qualifies while the camera stands still (the garage) or orbits a standing AC; things on the AC
+that swing (weapons) follow too loosely. Ties go to the nearer object and the
 smaller offset. The turn: a rigid row matrix ending at the position, else a yaw-only unit quaternion
 within 0x80 bytes that turned between the first and the last look; none found: the head's height only
 (an AC's head is nearly straight above its origin: 7.98 m up, 8 cm back).
@@ -104,8 +122,10 @@ the head part's draws in the main view only (Genkō HEAD-SHADOW-PLAN 6). Never c
 ### 3b. Only in play
 
 With `anchor ac`, the head camera takes the game's camera only when there is an anchor **and** the game
-camera is within 30 m of the AC (`acEyes::InPlay`): the chase camera follows the AC; the garage's stands
-35 m off [run12]. Otherwise the game's camera is left as the game wrote it (and our near plane taken
+camera is a chase camera on the AC (`acEyes::InPlay`): within 30 m and looking toward it. The garage's
+camera stands 35 m off [run12]. The main guard is upstream: an anchor exists only after the AC moved with
+the camera in this player object (the garage never does), and every new player object (garage, sortie,
+load) starts the search again. Otherwise the game's camera is left as the game wrote it (and our near plane taken
 back): the garage, menus with their own camera, loading, the AC not found yet. One `cam:` line each way.
 
 Open: a pause menu over play keeps the chase camera, so the head camera stays. The probe hunts for a menu

@@ -291,9 +291,10 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
 void LogPlaceTop(const Finder& f, const char* what) {
     for (const PlaceChoice& c : f.search.Top(8)) {
         const int node = f.placeNodes[c.obj];
-        PLog("place: %s %s +0x%X: moved %.1f m, %.1f m from the camera on average, %.2f m off the camera's moves, %d looks%s",
-             what, PathText(PathTo(f.walk, node)).c_str(), c.off, c.travel, c.meanDist, c.residual, c.samples,
-             c.qualified ? ", QUALIFIES" : "");
+        PLog("place: %s %s +0x%X: moved %.1f m, %.1f m from the camera on average; the camera moved %.1f m in %d of %d "
+             "looks, %.2f m off its moves%s",
+             what, PathText(PathTo(f.walk, node)).c_str(), c.off, c.travel, c.meanDist, c.camTravel, c.coMoves, c.samples,
+             c.residual, c.qualified ? ", QUALIFIES" : "");
     }
 }
 
@@ -337,9 +338,10 @@ void SamplePlacement(Finder& f, const PlayerFind& pf) {
     f.lastWhy.clear();
     LogPlaceTop(f, "candidate");
     const int head = AnchorBone(L.skeleton, "");
-    Log("body: the AC found: its position at %s +0x%X (moved %.0f m with the camera, %.2f m off its moves; %d of %zu "
-        "positions qualified); its turn: %s; eyes from skeleton '%s' (%d bones), rest '%s' %.2f m up",
-        PathText(L.placeOwner).c_str(), L.posOff, c.travel, c.residual, c.qualified, f.search.Slots(), RotText(L.rot),
+    Log("body: the AC found: its position at %s +0x%X (moved %.0f m while the camera moved %.0f m in %d looks, %.2f m off "
+        "its moves; %d of %zu positions qualified); its turn: %s; eyes from skeleton '%s' (%d bones), rest '%s' %.2f m up",
+        PathText(L.placeOwner).c_str(), L.posOff, c.travel, c.camTravel, c.coMoves, c.residual, c.qualified,
+        f.search.Slots(), RotText(L.rot),
         L.skeleton.name.c_str(), L.skeleton.Count(), head >= 0 ? L.skeleton.bones[head].c_str() : "-",
         head >= 0 ? L.restModel[head].t.y : 0.0f);
     PLog("find: CHOSEN placement %s +0x%X, turn %s at +0x%X", PathText(L.placeOwner).c_str(), L.posOff, RotText(L.rot), L.rotOff);

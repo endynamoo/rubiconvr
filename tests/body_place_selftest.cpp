@@ -2,7 +2,8 @@
 // chase camera follows an AC that boosts 36 m; among the watched objects: the AC's position (with a
 // turning yaw quaternion beside it), a world fixture, a copy of the camera, a point behind the camera,
 // an enemy flying off and a weapon that swings about the AC. The AC's position is chosen, with its turn;
-// nothing is chosen before it has moved far enough. Run:
+// nothing is chosen before it has moved far enough, nor in the garage (run17: a still camera, a splat
+// triple), nor while the camera orbits a standing AC. Run:
 //   build\bin\body_place_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -92,11 +93,15 @@ int main() {
     const std::vector<PlaceChoice> top = search.Top(3);
     Check(top.size() == 3 && top[0].travel >= top[1].travel, "the probe's list: the most travelled first");
 
-    // The weapon qualifies too (it is on the AC), but follows the camera less closely.
-    bool weaponQualifies = false;
+    // The weapon is on the AC but swings 3 m about it each look: too loose to be the AC.
+    bool weaponSeen = false, weaponQualifies = true;
     for (const PlaceChoice& t : search.Top(10))
-        if (t.obj == 1 && t.off == 0x60) weaponQualifies = t.qualified != 0;
-    Check(weaponQualifies, "the swinging weapon qualifies, and loses on how closely it follows");
+        if (t.obj == 1 && t.off == 0x60) {
+            weaponSeen = true;
+            weaponQualifies = t.qualified != 0;
+        }
+    Check(weaponSeen && !weaponQualifies, "the swinging weapon: watched, does not qualify (its moves do not follow the camera's)");
+    Check(c.camTravel > 35 && c.coMoves == 12, "the choice moved with the camera: 36 m in 12 looks");
 
     // A row matrix ending at the position wins over a quaternion.
     std::vector<uint8_t> o2(0x100);
@@ -132,6 +137,44 @@ int main() {
     s4.AddObject(7, 2, o0.data(), o0.size());
     for (int k = 0; k < 40; ++k) s4.Sample(At(0).cam, At(0).camFwd, {o0.data()});
     Check(!s4.Best(&c), "nothing moves (the garage): nothing chosen");
+
+    // run17's garage: the camera stands still; a scalar splat (x = y = z) swings 0..1 and a real-looking
+    // triple wanders 15 m about. Nothing is chosen: the camera never moved with them.
+    std::vector<uint8_t> g(0x40);
+    PlaceSearch s5;
+    auto fillG = [&](int k) {
+        const float a = 0.5f + 0.5f * std::sin(k * 0.9f);
+        PutV(g, 0x00, {a, a, a});
+        PutV(g, 0x10, {-3.0f + 2.0f * std::sin(k * 1.3f), 1, -8.0f + 2.0f * std::cos(k * 1.1f)});
+    };
+    const V3 garageCam{-17.476f, 3.308f, 12.525f};
+    const V3 garageFwd = V3{0.867f, 0.108f, -0.487f};
+    fillG(0);
+    s5.AddObject(2, 1, g.data(), g.size());
+    for (int k = 0; k < 40; ++k) {
+        fillG(k);
+        s5.Sample(garageCam, garageFwd, {g.data()});
+    }
+    Check(!s5.Best(&c), "the garage: a splat and a wandering triple, the camera still: nothing chosen");
+    Check(Splat({0.74f, 0.74f, 0.74f}) && !Splat({0, 0, 0}) && !Splat({0.74f, 0.74f, 0.75f}), "splat: x = y = z, not zero");
+    std::vector<uint8_t> sp(16);
+    PutV(sp, 0, {0.74f, 0.74f, 0.74f});
+    Placement junk;
+    Check(!ReadPlacementBytes(sp.data(), sp.size(), 0, RotKind::None, 0, &junk), "a splat is never read as the AC's position");
+
+    // The camera orbits a standing AC (the garage's turntable, or the right stick at rest): the camera
+    // travels 40 m, the AC none: not chosen.
+    PlaceSearch s6;
+    std::vector<uint8_t> st(0x20);
+    PutV(st, 0, {5, 0, 5});
+    s6.AddObject(1, 1, st.data(), st.size());
+    for (int k = 0; k < 20; ++k) {
+        const float a = k * 0.25f;
+        const V3 camPos = V3{5 + 12 * std::sin(a), 5, 5 - 12 * std::cos(a)};
+        const V3 d = V3{5, 0, 5} - camPos;
+        s6.Sample(camPos, d * (1.0f / rv::camwrite::Len(d)), {st.data()});
+    }
+    Check(!s6.Best(&c), "the camera orbits a standing AC: nothing chosen until the AC itself moves");
 
     // Reading the placement every frame, and a model-space point through it.
     fill(12);

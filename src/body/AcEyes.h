@@ -46,10 +46,16 @@ struct Anchor {
     char boneName[32] = {};
 };
 
-// In play: the game camera follows the AC (within 30 m of it). The garage's camera stands 35 m away
-// [live, run12]; a menu over play keeps the chase camera (see AC-EYES.md 3b).
+// In play: the game camera is a chase camera on the AC: within 30 m of it and looking toward it (the AC
+// in front of the camera). The garage's camera stands 35 m away [run12]. The real guard is upstream:
+// the AC's placement is only ever found by moving with the camera (BodyPlace.h), which the garage never
+// does, and a new player object (garage, sortie) starts the search again. A menu over play keeps the
+// chase camera (AC-EYES.md 3b).
 inline constexpr float kInPlayRange = 30.0f;
-inline bool InPlay(const CamPose& game, const Anchor& a) { return camwrite::Len(game.pos - a.acPos) < kInPlayRange; }
+inline bool InPlay(const CamPose& game, const Anchor& a) {
+    const V3 toAc = a.acPos - game.pos;
+    return camwrite::Len(toAc) < kInPlayRange && camwrite::Dot(toAc, game.fwd) > 0;
+}
 
 // `v` on the floor, unit length; false when it points (almost) straight up or down.
 inline bool Flat(V3 v, V3* out) {
