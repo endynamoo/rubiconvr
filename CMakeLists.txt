@@ -335,6 +335,10 @@ rv_selftest(face_look_selftest)
 # the head with the right stick, through the input hooks, behind rubiconvr_body_lock.txt. Pure parts: the
 # switch file and the controller (body/BodyLock.h), the stick handed to the hooks (input/TurnInject.h).
 rv_selftest(body_lock_selftest)
+# Lock-on (docs/LOCK-ON.md): the AC's place while PlayerIns +0x5F0 is the target's point, who turns the mech, the
+# pause, the view and the sticks under Target Assist. Pure parts: body/LockOn.h, body/BodyLock.h's lock state, and the
+# left stick in the player's frame (input/StickFrame.h).
+rv_selftest(lock_on_selftest)
 rv_selftest(field_scan_selftest)
 # M3, the VRIK body, first build (docs/VRIK-V1-BUILD.md): the AC's arms follow the controllers by writing the
 # arm's bones into the AC's own pose, behind rubiconvr_vrik.txt (probe | test raise | arms on), with the counts

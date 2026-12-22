@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include "roomscale/RoomScaleLive.h"
+#include "xr/GameEyeSource.h"
 
 namespace rv::roomscale {
 
@@ -24,6 +25,7 @@ void MergeLeftStick(float* lx, float* ly) {
     last = now.QuadPart;
     float fx = 0.0f, fy = 0.0f;
     LatestFollow(&fx, &fy);  // zero when off or stale
+    if (stereo::gameeyes::SceneStill()) fx = fy = 0.0f;  // the pause menu: a push would move it (docs/LOCK-ON.md 3.5)
     merge.Merge(*lx, *ly, fx, fy, dt, lx, ly);
     NoteInput(merge.share(), merge.added()[0], merge.added()[1]);
 }

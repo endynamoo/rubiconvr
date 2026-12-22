@@ -69,13 +69,18 @@ void ConfigFile() {
     const ConfigParse none = ParseConfig("");
     Check(!none.config.on && Near(none.config.threshold, 15) && Near(none.config.release, 3) &&
               Near(none.config.speed, 180) && Near(none.config.gain, 4) && Near(none.config.maxStick, 1) &&
-              none.config.rate == 0 && none.config.sign == 0 && none.config.followAll && none.errors.empty(),
-          "an empty file: off, threshold 15, release 3, speed 180, gain 4, maxstick 1, rate and sign auto");
+              none.config.rate == 0 && none.config.sign == 0 && !none.config.followAll && none.config.lock &&
+              Near(none.config.turnRate, 120) && none.config.flick && Near(none.config.gentle, 1) && none.config.moveHead &&
+              none.errors.empty(),
+          "an empty file: off, threshold 15, release 3, speed 180, gain 4, maxstick 1, rate and sign auto, follow stick, "
+          "lock on, turnrate 120, flick on, gentle 1, move head");
     const ConfigParse p = ParseConfig("# tuned live\r\nON\nthreshold 20\nrelease 5 # deg\nspeed 90\ngain 2.5\nmaxstick 0.6\n"
-                                      "minstick 0.1\nrate 200\nsign -1\nfollow stick\n");
+                                      "minstick 0.1\nrate 200\nsign -1\nfollow all\nlock off\nturnrate 90\nflick off\n"
+                                      "gentle 0.5\nmove body\n");
     const Config& c = p.config;
     Check(c.on && Near(c.threshold, 20) && Near(c.release, 5) && Near(c.speed, 90) && Near(c.gain, 2.5f) &&
-              Near(c.maxStick, 0.6f) && Near(c.minStick, 0.1f) && Near(c.rate, 200) && c.sign == -1 && !c.followAll &&
+              Near(c.maxStick, 0.6f) && Near(c.minStick, 0.1f) && Near(c.rate, 200) && c.sign == -1 && c.followAll &&
+              !c.lock && Near(c.turnRate, 90) && !c.flick && Near(c.gentle, 0.5f) && !c.moveHead &&
               p.errors.empty(),
           "every word is read (case, comments and CRLF ignored)");
     Check(!ParseConfig("on\noff\n").config.on && ParseConfig("off\non\n").config.on, "on and off: the last one counts");
@@ -84,6 +89,11 @@ void ConfigFile() {
               bad.config.sign == 0 && bad.errors.find("line 2") != std::string::npos &&
               bad.errors.find("line 5") != std::string::npos,
           "values out of range and unknown words are refused with their line, the defaults stay");
+    const ConfigParse words = ParseConfig("lock maybe\nturnrate 900\nflick 2\ngentle -1\nmove feet\n");
+    Check(words.config.lock && Near(words.config.turnRate, 120) && words.config.flick && Near(words.config.gentle, 1) &&
+              words.config.moveHead && words.errors.find("line 1") != std::string::npos &&
+              words.errors.find("line 5") != std::string::npos,
+          "the lock's words refused when they make no sense");
     const ConfigParse rel = ParseConfig("threshold 10\nrelease 12\n");
     Check(Near(rel.config.release, 5) && !rel.errors.empty(), "a release over the threshold: half the threshold");
     Check(Near(ParseConfig("maxstick 0.2\nminstick 0.5\n").config.minStick, 0.2f), "minstick never over maxstick");
@@ -208,6 +218,7 @@ void BaseBookkeeping() {
 
     // The game's own turns outside an auto-turn (lock-on): `follow all` takes the view along, `follow stick` not.
     Sim all;
+    all.c.followAll = true;
     all.Step();
     all.extraTurn = 10;
     all.Run(1.0f);

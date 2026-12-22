@@ -51,7 +51,7 @@ One per camera slot per game write the watcher saw, and one per new value of our
 | 8 | `uint64 present` | real Presents so far |
 | 16 | `int64 anchorQpc` | QPC of the anchor thread's read (the age is `qpc - anchorQpc`) |
 | 24 | `uint32 seq, anchorSeq, anchorKick, headFrame, waitUs, flags` | the record's number; the anchor's read counter and the Kick it came after; the head pose's frame id; KickAndWait's wait; the flags |
-| 48 | `uint8 cam, source, lockState, acState; int8 eye; pad[3]` | slot 0..3; 0 watcher / 1 Present / 2 main / 3 GX; body lock 0 waiting / 1 idle / 2 turning; the AC eyes' state; the eye (-1 not stereo) |
+| 48 | `uint8 cam, source, lockState, acState; int8 eye; pad[3]` | slot 0..3; 0 watcher / 1 Present / 2 main / 3 GX; body lock 0 waiting / 1 idle / 2 turning / 3 locked / 4 still; the AC eyes' state; the eye (-1 not stereo) |
 | 56 | `float game[6]` | the game's camera: position, forward |
 | 80 | `float ours[6]` | what we wrote: position, forward |
 | 104 | `float bone[3], acPos[3]` | the anchor as used (after the shift onto the rig and the step ahead) |

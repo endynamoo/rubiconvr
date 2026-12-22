@@ -166,6 +166,9 @@ Next if this still finds nothing: a direct source, the AC's physics body in the 
 
 ## 2. The anchor rule
 
+**2026-12-22, [LOCK-ON.md](LOCK-ON.md):** while there is a target, PlayerIns +0x5F0 is the **target's** point, not the
+AC's (run56). The AC's place is the physics module's position at any distance from it.
+
 **2026-12-22, [HEAD-TRANSFORM.md](HEAD-TRANSFORM.md):** PlayerIns +0x5F0 is 6.00 m above the model's origin (the
 physics module's position, at the feet) and a frame or two of travel away from it at speed, and the placement
 had no rotation, so the `bone` below sat 6 m above the real head, on the AC's vertical axis. The head file's
