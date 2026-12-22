@@ -369,6 +369,7 @@ DWORD WINAPI Watcher(LPVOID) {
     bool whyLogged = false;
     bool wasFront = false;
     bool keptTab = false;  // this time away from the game, the game is kept focused
+    bool raised = false, raiseTried = false;  // the process above normal while the headset shows the game
     uint64_t frontSince = 0;
     uint64_t nextSecond = 0;
     uint64_t baselineAt = 0;  // 10 s after the subclass: what the game polls while it has the focus
@@ -419,6 +420,20 @@ DWORD WINAPI Watcher(LPVOID) {
 
         const int xrState = xrscreen::SessionState();
         const focus::Why why = focus::Decide(true, xrState, subclassed, presenthook::MadeWindowed());
+        // In the headset the game never waits behind the desktop's background work (run53, 2026-12-22: with the
+        // desktop in front Windows drops the front window's boost, and compilers at normal priority took the
+        // game from 120 to 5 frames a second for 10 s). Above normal while the headset shows it, normal again
+        // when not; a class the player set themselves is left alone.
+        if (const bool show = focus::Showing(xrState); show && !raised && !raiseTried) {
+            raiseTried = true;
+            if (GetPriorityClass(GetCurrentProcess()) == NORMAL_PRIORITY_CLASS)
+                raised = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) != 0;
+            Log("focus: the headset shows the game: process priority %s", raised ? "above normal" : "left as it is");
+        } else if (!show) {
+            if (raised && GetPriorityClass(GetCurrentProcess()) == ABOVE_NORMAL_PRIORITY_CLASS)
+                SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+            raised = raiseTried = false;
+        }
         g_acting.store(why == focus::Why::Acting, std::memory_order_relaxed);
         if (!whyLogged || why != lastWhy) {
             whyLogged = true;
