@@ -64,6 +64,11 @@ apply that patch only to the passes that draw geometry, so both eyes get full de
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
+**2026-12-22**
+- **The builds on GitHub no longer fail at random:** the test runner lost the exit code of a test that
+  finished very fast and counted it as failed, and one test failed when its threads started late. Both
+  fixed, at the cause.
+
 **2026-12-21, day one**
 - 🧪 **Native stereo: the right eye's lighting fixed (in a test mode).** The right eye had unlit walls and
   streaks; a live bisect traced it to one camera patch, and with that held back both eyes' lighting matches
