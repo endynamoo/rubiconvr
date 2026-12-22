@@ -502,6 +502,7 @@ struct EntryBone {
     int bone = -1;       // the best bone (-1: nothing fits)
     BoneSet set;         // the bones that fit as well (they moved as one so far)
     bool loose = false;  // none fits; `bone` is the nearest on average (a part with a movement of its own)
+    bool idle = false;   // one of them has not moved yet, and nor did the entry: no proof
     int fails = 0;
 };
 
@@ -592,24 +593,28 @@ public:
     }
 
     // What entry `pick` index i follows in `space`: the bones with the fewest misses, at most a quarter of the
-    // looks, and (the space known) an average error like the least one's. At least four of the looks must be ones
-    // where that bone had moved.
+    // looks, and (the space known) an average error like the least one's. In at least four of the looks one of them must
+    // have moved; else, with the space known, `idle`: it stayed where it was, as those bones did, and that proves
+    // nothing. (A bone that never moved must be among them all the same, or an entry on it is given to one that hardly did.)
     EntryBone Follows(Space space, int i) const {
         EntryBone r;
         const int s = static_cast<int>(space), n = pose0_->n;
         if (fails_[s].empty() || i < 0 || static_cast<size_t>(i) >= pick_.size()) return r;
         const uint16_t* f = fails_[s].data() + static_cast<size_t>(i) * n;
         int least = 1 << 30;
+        auto moved = [&](int b) { return moved_[s][b] >= kNeedMoved; };
+        const bool known = !error_.empty();
         for (int b = 0; b < n; ++b)
-            if (moved_[s][b] >= kNeedMoved) least = std::min(least, static_cast<int>(f[b]));
+            if (known || moved(b)) least = std::min(least, static_cast<int>(f[b]));
         if (least < (1 << 30) && least * 4 <= obs_) {
             float near_ = 1e30f;
             for (int b = 0; b < n; ++b)
-                if (moved_[s][b] >= kNeedMoved && f[b] <= least + 2) near_ = std::min(near_, Error(i, b));
+                if ((known || moved(b)) && f[b] <= least + 2) near_ = std::min(near_, Error(i, b));
             for (int b = 0; b < n; ++b) {
-                if (moved_[s][b] < kNeedMoved || f[b] > least + 2 || Error(i, b) > near_ * 1.5f + 0.004f) continue;
-                if (r.bone < 0 || Error(i, b) < Error(i, r.bone) || (error_.empty() && f[b] < f[r.bone])) r.bone = b;
+                if ((!known && !moved(b)) || f[b] > least + 2 || Error(i, b) > near_ * 1.5f + 0.004f) continue;
+                if (r.bone < 0 || Error(i, b) < Error(i, r.bone) || (!known && f[b] < f[r.bone])) r.bone = b;
                 r.set.Add(b);
+                r.idle |= !moved(b);
             }
             r.fails = f[r.bone];
         } else if (!error_.empty() && obs_ > 0) {
@@ -634,7 +639,7 @@ public:
         int k = 0;
         for (int i = 0; i < Watched(); ++i) {
             const EntryBone r = Follows(space, i);
-            if (r.bone >= 0 && !r.loose) ++k;
+            if (r.bone >= 0 && !r.loose && !r.idle) ++k;
         }
         return k;
     }
@@ -672,6 +677,17 @@ public:
         return Verdict::Space;
     }
 
+    // The run was longer than the palette (its buffer held something behind it when it was first seen).
+    void Shorten(int entries) {
+        if (entries < 1 || entries >= Entries()) return;
+        e0_.resize(static_cast<size_t>(entries));
+        while (!pick_.empty() && pick_.back() >= entries) pick_.pop_back();
+        const size_t cells = pick_.size() * static_cast<size_t>(pose0_->n);
+        for (auto& f : fails_)
+            if (!f.empty()) f.resize(cells);
+        if (!error_.empty()) error_.resize(cells);
+    }
+
     // An entry's inverse bind for a bone, from the first look.
     Xf InverseBind(int entry, int bone, Space space, const Xf& found) const {
         return Mul(e0_[entry], Inverse(Mul(pose0_->model[bone], SpaceXf(space, *pose0_, found))));
@@ -707,38 +723,72 @@ struct Learned {
     std::vector<Xf> ib;
     std::vector<How> how;
     std::vector<BoneSet> set;   // the bones that fit as well as the one kept
+    std::vector<uint8_t> named; // 1: the part's own bind names the bone kept, whatever moved as one with it
     bool moving = false;        // proven while the AC moved
     float bindMetres = 0, bindDeg = 0;  // the median distance of its binds from the rest pose's
-    int tests[4] = {-1, -1, -1, -1};    // the entries FitSpace reads
+    int tests[4] = {-1, -1, -1, -1};    // the entries FitSpace reads; the first is the one nearest the root
     int nTests = 0;
+    int nBones = 0;  // the different bones among them: three or more tell one pose from another
+    // Modelled in the skeleton's own rest pose, perhaps a little way off (the arms: 0.45 m [live, run62]); else about an
+    // origin of its own (a weapon), and its binds say nothing about its bones.
+    bool RestLike() const { return bindDeg < 1.0f && bindMetres < 2.0f; }
     int Counted(How h) const { return static_cast<int>(std::count(how.begin(), how.end(), h)); }
     int Tied() const {  // entries that more than one bone fits
         int n = 0;
         for (const BoneSet& s : set) n += s.Count() > 1 ? 1 : 0;
         return n;
     }
-    int Doubt() const {  // how many bones too many fit, over all entries
+    int Doubt() const {  // how many bones too many fit, over the entries whose own bind does not name one
         int n = 0;
-        for (const BoneSet& s : set) n += std::max(0, s.Count() - 1);
+        for (size_t i = 0; i < set.size(); ++i) n += i < named.size() && named[i] ? 0 : std::max(0, set[i].Count() - 1);
         return n;
     }
 };
 
-// Up to four entries that say where the AC is: exact ones on different bones, those only one bone fits first, as
-// far apart in the run as can be.
-inline void PickTests(Learned* l) {
+// The entry nearest the skeleton's root, by an exact bone: it moves least between two frames, so it says best where
+// the AC is when no snapshot is the drawn frame's. -1: none.
+inline int AnchorEntry(const Learned& l, const std::vector<int16_t>& parents) {
+    int best = -1, bestDepth = 1 << 30;
+    const int n = static_cast<int>(parents.size());
+    for (int i = 0; i < l.count; ++i) {
+        if (l.bone[i] < 0 || l.bone[i] >= n || (l.how[i] != How::Sure && l.how[i] != How::Rest)) continue;
+        int depth = 0;
+        for (int b = l.bone[i]; b >= 0 && depth <= n; b = parents[b]) ++depth;
+        if (depth < bestDepth) bestDepth = depth, best = i;
+    }
+    return best;
+}
+
+// Up to four entries that say where the AC is and which pose it was drawn from: the one nearest the root, then exact ones
+// on different bones, those only one bone fits first, as far apart in the run as can be. With fewer than four bones (a
+// weapon in the hand) more entries of the same bone: how those lie to each other never changes, so they say whether
+// the matrices are this palette at all, whatever the pose.
+inline void PickTests(Learned* l, const std::vector<int16_t>& parents) {
+    l->nTests = l->nBones = 0;
+    const int root = AnchorEntry(*l, parents);
+    if (root < 0) return;
     std::vector<int> good;
-    for (int most = 1; most <= kBones && good.size() < 4; most = most == 1 ? 3 : kBones + (most == kBones)) {
+    for (int most = 1; most <= kBones && good.size() < 3; most = most == 1 ? 3 : kBones + (most == kBones)) {
         for (int i = 0; i < l->count; ++i) {
             if ((l->how[i] != How::Sure && l->how[i] != How::Rest) || l->set[i].Count() > most) continue;
-            bool fresh = true;
+            bool fresh = l->bone[i] != l->bone[root];
             for (int k : good) fresh &= l->bone[k] != l->bone[i];
             if (fresh) good.push_back(i);
         }
     }
-    l->nTests = 0;
-    const int n = static_cast<int>(good.size()), k = std::min(n, 4);
+    l->tests[l->nTests++] = root;
+    const int n = static_cast<int>(good.size()), k = std::min(n, 3);
     for (int i = 0; i < k; ++i) l->tests[l->nTests++] = good[k == 1 ? 0 : static_cast<size_t>(i) * (n - 1) / (k - 1)];
+    l->nBones = l->nTests;
+    for (int i = 0; i < l->count && l->nTests < 4; ++i) {
+        if (l->how[i] != How::Sure && l->how[i] != How::Rest) continue;
+        bool same = false, fresh = true;
+        for (int t = 0; t < l->nTests; ++t) {
+            same |= l->bone[l->tests[t]] == l->bone[i];
+            fresh &= l->tests[t] != i && !Close(l->ib[l->tests[t]], l->ib[i], F2OfDeg(3.0f), 0.05f);
+        }
+        if (same && fresh) l->tests[l->nTests++] = i;
+    }
 }
 
 inline void NoteBind(Learned* l, const Xf* refInv) {
@@ -755,9 +805,46 @@ inline void NoteBind(Learned* l, const Xf* refInv) {
     l->bindDeg = d[d.size() / 2];
 }
 
+// Which of the bones that moved as one each entry is on, when `bind(entry, bone)` is the bind it has on each:
+// - a part modelled in the rest pose names it by that: the bone whose rest pose the bind is nearest (run62: right for
+//   every entry of the arms while most still had up to 17 bones to choose from);
+// - where that does not decide (the hand's twist helper lies where the wrist does), or the part has an origin of its
+//   own (a weapon), a bone on the way from the root to a hand or the head (`line`) before a helper beside it, and of
+//   several of those the one furthest from the root (the chest, not a link of the spine; the hand, not its root).
+// `named`: the bind alone says it, by a clear margin, so nothing is left to wait for.
+template <class Bind>
+void NameBones(Learned* l, int bones, const Xf* refInv, const std::vector<uint8_t>& line, Bind&& bind) {
+    l->named.assign(static_cast<size_t>(l->count), 0);
+    const bool rest = l->RestLike();
+    auto onLine = [&](int b) { return static_cast<size_t>(b) < line.size() && line[b]; };
+    for (int i = 0; i < l->count; ++i) {
+        if (l->bone[i] < 0 || (l->how[i] != How::Sure && l->how[i] != How::Rest)) continue;
+        if (l->set[i].Count() < 2) {
+            l->named[i] = 1;
+            continue;
+        }
+        std::vector<std::pair<float, int>> off;  // how far from the rest pose's, in metres and tenths of a radian
+        for (int b = 0; b < bones; ++b) {
+            if (!l->set[i].Has(b)) continue;
+            const Xf ib = bind(i, b);
+            off.push_back({std::sqrt(AxesF2(ib, refInv[b])) * 10.0f + Apart(ib, refInv[b]), b});
+        }
+        std::sort(off.begin(), off.end());
+        const float tie = rest ? off[0].first + 0.05f : 1e30f;
+        int bone = off[0].second;
+        for (const auto& [far_, b] : off)
+            if (far_ <= tie && onLine(b) && (!onLine(bone) || b > bone)) bone = b;
+        size_t near_ = 0;
+        while (near_ < off.size() && off[near_].first <= tie) ++near_;
+        l->named[i] = rest && near_ == 1 && off[0].first < l->bindMetres + 0.5f;
+        l->bone[i] = static_cast<int16_t>(bone);
+        l->ib[i] = bind(i, bone);
+    }
+}
+
 // From a match standing still.
 inline Learned LearnStatic(const std::vector<Xf>& e, const Run& r, const StaticMatch& m, const Pose& p, const Xf* refInv,
-                           const Xf& found) {
+                           const Xf& found, const std::vector<int16_t>& parents, const std::vector<uint8_t>& line) {
     Learned l;
     l.layout = r.layout;
     l.stride = r.stride;
@@ -768,20 +855,23 @@ inline Learned LearnStatic(const std::vector<Xf>& e, const Run& r, const StaticM
     l.how.assign(e.size(), How::None);
     l.set = m.set;
     const Xf v = SpaceXf(m.space, p, found);
+    auto bind = [&](int i, int b) { return Mul(e[i], Inverse(Mul(p.model[b], v))); };
     for (size_t i = 0; i < e.size(); ++i) {
         if (m.bone[i] < 0) continue;
-        l.ib[i] = Mul(e[i], Inverse(Mul(p.model[m.bone[i]], v)));
+        l.ib[i] = bind(static_cast<int>(i), m.bone[i]);
         l.how[i] = How::Rest;
     }
-    PickTests(&l);
     NoteBind(&l, refInv);
+    NameBones(&l, p.n, refInv, line, bind);
+    PickTests(&l, parents);
     return l;
 }
 
-// From a track judged Ac. Of the bones that fit an entry equally, the one whose bind is nearest the rest pose's
-// is kept (they moved as one so far; all of them stay in `set`). An entry that follows no bone (a spinning
-// barrel, an armour plate with a movement of its own) goes with the nearest of the bones the others follow.
-inline Learned LearnMoving(const Track& t, const Run& r, const Xf* refInv, const Xf& found) {
+// From a track judged Ac. Of the bones that fit an entry equally NameBones keeps one (they moved as one so far; all of
+// them stay in `set`). An entry that follows no bone (a spinning barrel, an armour plate with a movement of its own)
+// goes with the nearest of the bones the others follow.
+inline Learned LearnMoving(const Track& t, const Run& r, const Xf* refInv, const Xf& found, const std::vector<int16_t>& parents,
+                           const std::vector<uint8_t>& line) {
     Learned l;
     l.layout = r.layout;
     l.stride = r.stride;
@@ -808,12 +898,12 @@ inline Learned LearnMoving(const Track& t, const Run& r, const Xf* refInv, const
         }
         l.bone[entry] = static_cast<int16_t>(bone);
         l.ib[entry] = t.InverseBind(entry, bone, l.space, found);
-        l.how[entry] = f.loose ? How::Loose : How::Sure;
+        l.how[entry] = f.loose ? How::Loose : f.idle ? How::Rest : How::Sure;
         l.set[entry] = f.set;
     }
     BoneSet used;
     for (int i = 0; i < l.count; ++i)
-        if (l.how[i] == How::Sure) used.Add(l.bone[i]);
+        if (l.how[i] == How::Sure || l.how[i] == How::Rest) used.Add(l.bone[i]);
     for (int i = 0; i < t.Watched(); ++i) {
         const int entry = t.EntryAt(i);
         if (l.how[entry] != How::Loose) continue;
@@ -826,8 +916,18 @@ inline Learned LearnMoving(const Track& t, const Run& r, const Xf* refInv, const
         l.set[entry] = BoneSet{};
         l.set[entry].Add(bone);
     }
-    PickTests(&l);
+    // What lies behind the palette in its buffer, and followed nothing.
+    for (int i = t.Watched() - 1; i >= 0 && t.EntryAt(i) == l.count - 1 && l.count > 3; --i) {
+        if (l.how.back() != How::None && !(l.how.back() == How::Loose && t.Error(i, l.bone.back()) > 0.5f)) break;
+        --l.count;
+        l.bone.pop_back();
+        l.ib.pop_back();
+        l.how.pop_back();
+        l.set.pop_back();
+    }
     NoteBind(&l, refInv);
+    NameBones(&l, t.First().n, refInv, line, [&](int entry, int b) { return t.InverseBind(entry, b, l.space, found); });
+    PickTests(&l, parents);
     return l;
 }
 
@@ -839,7 +939,11 @@ struct Fit {
     bool rough = false;         // near it: the pose is a frame or two off the drawn one (PickPose's second choice)
     Xf v;
     float metres = 0, deg = 0;  // how far the entries disagree
-    float offV = 0;             // metres from the V the pose expects (the AC interpolated, or another AC)
+    float eachM[4] = {}, eachDeg[4] = {};  // ... each test entry from the first
+    bool read = false;          // the entries are matrices a palette can have
+    bool alien = false;         // two entries of one bone do not lie to each other as they always do: another palette
+    bool here = false;          // the AC the pose is of stands there
+    float offV = 0, offDeg = 0; // from the V the pose expects (the AC interpolated, or another AC)
     float Score() const { return metres + deg * 0.1f; }
     // The snapshot is the drawn frame's, not one a frame off: the entries agree on one place.
     bool Exact() const { return ok && metres <= 0.02f && deg <= 0.3f; }
@@ -850,60 +954,113 @@ inline constexpr float kFitPlace = 6.0f;
 inline constexpr float kRoughMetres = 1.0f;  // what a frame or two of a fast move changes; another AC's pose is further off
 inline constexpr float kRoughDeg = 20.0f;
 
+// How far the AC may be drawn from where the snapshot has it: it flies at up to 229 m/s [live, run62], and the snapshot
+// can be some frames off.
+struct Slack {
+    float metres = kFitPlace, deg = 20.0f;
+};
+inline Slack SlackOf(const Pose& p) {
+    constexpr float kLate = 0.05f;  // seconds
+    return {kFitPlace + std::min(std::max(p.speed, 0.0f), 400.0f) * kLate, 20.0f + std::min(std::max(p.turn, 0.0f), 400.0f) * kLate};
+}
+
 // `test[k]`: the entry l.tests[k] as the palette has it.
-inline Fit FitSpace(const Learned& l, const Xf* test, const Pose& p, const Xf& found) {
+inline Fit FitSpace(const Learned& l, const Xf* test, const Pose& p, const Xf& found, const Slack& slack = {}) {
     Fit f;
+    if (l.nTests < 1) return f;
+    Xf v[4];
+    bool alien = false;
     for (int k = 0; k < l.nTests; ++k) {
         const int i = l.tests[k], b = l.bone[i];
         if (b < 0 || b >= p.n) return f;
-        const Xf v = Mul(Inverse(Mul(l.ib[i], p.model[b])), test[k]);
-        if (!RigidAxes(v)) return f;
-        if (k == 0) {
-            f.v = v;
-            continue;
-        }
-        f.metres = std::max(f.metres, Apart(f.v, v));
-        f.deg = std::max(f.deg, DegOfF2(AxesF2(f.v, v)));
+        v[k] = Mul(Inverse(Mul(l.ib[i], p.model[b])), test[k]);
+        if (!RigidAxes(v[k])) return f;
+        for (int j = 0; j < k; ++j)  // on one bone: apart as ever, whatever the pose, or it is another palette
+            if (l.bone[l.tests[j]] == b) alien |= !Close(v[j], v[k], F2OfDeg(1.0f), 0.05f);
+        f.eachM[k] = Apart(v[0], v[k]);
+        f.eachDeg[k] = DegOfF2(AxesF2(v[0], v[k]));
+        f.metres = std::max(f.metres, f.eachM[k]);
+        f.deg = std::max(f.deg, f.eachDeg[k]);
     }
-    if (l.nTests < 1) return f;
+    f.v = v[0];
+    f.read = true;
+    f.alien = alien;
     const Xf want = SpaceXf(l.space, p, found);
     f.offV = Apart(f.v, want);
-    const bool place = f.offV <= kFitPlace && AxesF2(f.v, want) <= F2OfDeg(20.0f);
-    f.ok = place && f.metres <= kFitMetres && f.deg <= kFitDeg;
-    f.rough = place && f.metres <= kRoughMetres && f.deg <= kRoughDeg;
+    f.offDeg = DegOfF2(AxesF2(f.v, want));
+    f.here = f.offV <= slack.metres && f.offDeg <= slack.deg;
+    f.ok = !alien && f.here && f.metres <= kFitMetres && f.deg <= kFitDeg;
+    f.rough = !alien && f.here && f.metres <= kRoughMetres && f.deg <= kRoughDeg;
     return f;
 }
 
-// The entry nearest the skeleton's root, by an exact bone: it moves least between two frames, so it says best where
-// the AC is when no snapshot is the drawn frame's. -1: none.
-inline int AnchorEntry(const Learned& l, const std::vector<int16_t>& parents) {
-    int best = -1, bestDepth = 1 << 30;
-    const int n = static_cast<int>(parents.size());
-    for (int i = 0; i < l.count; ++i) {
-        if (l.bone[i] < 0 || l.bone[i] >= n || (l.how[i] != How::Sure && l.how[i] != How::Rest)) continue;
-        int depth = 0;
-        for (int b = l.bone[i]; b >= 0 && depth <= n; b = parents[b]) ++depth;
-        if (depth < bestDepth) bestDepth = depth, best = i;
+// How far a place lies from the AC's way: through the places of its last snapshots (newest first) and on at either end
+// for `on` seconds of its speed (three frames). Another AC with the same arms stands beside that way, however fast ours flies.
+inline float OffWay(const std::shared_ptr<const Pose>* poses, int n, Space space, const Xf& found, V3 at, float on = 0.033f) {
+    auto place = [&](int k) { return SpaceXf(space, *poses[k], found).t; };
+    auto off = [&](V3 a, V3 b) {
+        const V3 d = b - a, x = at - a;
+        const float dd = d.x * d.x + d.y * d.y + d.z * d.z;
+        const float t = dd > 1e-8f ? std::clamp((x.x * d.x + x.y * d.y + x.z * d.z) / dd, 0.0f, 1.0f) : 0.0f;
+        return camwrite::Len(x - d * t);
+    };
+    float best = 1e30f;
+    int last = 0;  // the snapshot before this one that stood elsewhere
+    for (int k = 0; k < n; ++k) {
+        const V3 a = place(k);
+        best = std::min(best, off(a, a));
+        if (k == 0) continue;
+        const V3 b = place(last), d = b - a;
+        const float far_ = camwrite::Len(d);
+        if (far_ < 0.01f) continue;
+        const float more = std::min(std::max(poses[0]->speed, 0.0f), 400.0f) * on / far_;
+        // Between the two, and on at the newest end and the oldest (a middle one's end lies along the way as well).
+        best = std::min(best, off(a - d * more, b + d * more));
+        last = k;
     }
     return best;
 }
 
-// Whether a run IS this palette (another draw of the same part, or a copy of its own): every entry that follows a bone
-// is where the pose puts it, nine of ten at least.
+// Whether a bone stays where it is in the model through the snapshots (the root ones do): an entry on it then says where
+// the AC is drawn whatever pose it is drawn in.
+inline bool Steady(const std::shared_ptr<const Pose>* poses, int n, int bone) {
+    if (n < 1 || bone < 0 || bone >= poses[0]->n) return false;
+    for (int k = 1; k < n; ++k)
+        if (!Close(poses[k]->model[bone], poses[0]->model[bone], F2OfDeg(0.1f), 0.003f)) return false;
+    return true;
+}
+
+// Whether a run has the form of this palette (another draw of the same part has a copy of its own), whatever moment it is
+// of: what lies on one bone lies to each other as ever, and each bone roughly where the snapshot has it.
 inline bool SamePalette(const Learned& l, const std::vector<Xf>& e, const Pose& p, const Xf& found) {
-    if (static_cast<int>(e.size()) != l.count || l.nTests < 1) return false;
+    // More of them: the buffer goes on, with whatever was there before. (Of a few matrices alone that says too little.)
+    const int n = static_cast<int>(e.size());
+    if (n < l.count || (n > l.count && l.count < 5) || l.nTests < 1) return false;
     Xf test[4];
     for (int k = 0; k < l.nTests; ++k) test[k] = e[l.tests[k]];
-    const Fit f = FitSpace(l, test, p, found);
-    if (!f.ok) return false;
-    int all = 0, good = 0;
+    const Fit f = FitSpace(l, test, p, found, SlackOf(p));
+    if (!f.ok && !f.rough) return false;
+    int all = 0, good = 0, exact = 0;
+    std::vector<int> first(static_cast<size_t>(p.n), -1);
     for (int i = 0; i < l.count; ++i) {
         const int b = l.bone[i];
         if (b < 0 || b >= p.n || l.how[i] == How::Loose) continue;
         ++all;
-        good += Close(e[i], Predict(l.ib[i], p.model[b], f.v), F2OfDeg(1.5f), 0.10f) ? 1 : 0;
+        const Xf want = Predict(l.ib[i], p.model[b], f.v);
+        exact += Close(e[i], want, F2OfDeg(1.5f), 0.10f) ? 1 : 0;
+        if (!Close(e[i], want, F2OfDeg(kRoughDeg), kRoughMetres)) continue;
+        if (first[b] < 0) {
+            first[b] = i;
+            ++good;
+            continue;
+        }
+        const Xf there = Mul(Inverse(l.ib[first[b]]), e[first[b]]);
+        good += Close(e[i], Mul(l.ib[i], there), F2OfDeg(1.0f), 0.05f) ? 1 : 0;
     }
-    return all > 0 && good * 10 >= all * 9;
+    if (all < 1) return false;
+    if (exact * 10 >= all * 9) return true;
+    // No snapshot is its moment's: many bones, or more entries than bones, say the same.
+    return l.nBones >= 3 && all >= 12 && good * 10 >= all * 9;
 }
 
 // Which of the poses (newest first) the palette was made from: the best fit; a newer pose wins when it fits as well
@@ -966,16 +1123,6 @@ inline void MovesTo(const Pose& drawn, const Qs* solved, const uint8_t* moved, i
         ++out->moved;
     }
     out->ok = true;
-}
-
-// Whether every bone that fits the entry moves alike this frame (then it does not matter which one it is).
-inline bool SameMove(const BoneSet& set, int bone, const Moves& m, float deg = 0.5f, float metres = 0.01f) {
-    for (int b = 0; b < m.n; ++b) {
-        if (b == bone || !set.Has(b)) continue;
-        if (m.on[b] != m.on[bone]) return false;
-        if (m.on[b] && !Close(m.d[b], m.d[bone], F2OfDeg(deg), metres)) return false;
-    }
-    return true;
 }
 
 inline Xf MoveEntry(const Xf& e, const Xf& v, const Xf& d) { return Mul(e, Mul(Mul(Inverse(v), d), v)); }
@@ -1088,6 +1235,7 @@ struct BoneGroups {
     std::vector<uint8_t> hand;  // 1 left, 2 right: under Wrist (else Hand)
     std::vector<uint8_t> head;  // 1: Neck and everything under it (else Head)
     std::vector<uint8_t> leg;   // 1: a Thigh, a Calf, a Foot, or under one
+    std::vector<uint8_t> upper; // 1: the chest and all it carries
     int neck = -1;
 };
 inline bool Under(const std::vector<int16_t>& parents, int bone, int root) {
@@ -1123,6 +1271,12 @@ inline BoneGroups GroupBones(const std::vector<std::string>& names, const std::v
             if (Under(parents, i, wrist)) g.hand[i] = static_cast<uint8_t>(side + 1);
         }
     }
+    // The chest and all it carries: the player's body turns it as one (body/VrikFrame.h), so its palettes go together.
+    int chest = find("Spine");
+    for (int b = find("L_UpperArm"), right = find("R_UpperArm"), guard = 0; chest < 0 && right >= 0 && b >= 0 && guard <= n; b = parents[b], ++guard)
+        if (Under(parents, right, b)) chest = b;
+    g.upper.assign(n, 0);
+    for (int i = 0; i < n; ++i) g.upper[i] = chest >= 0 ? Under(parents, i, chest) : g.arm[i] != 0;
     for (int i = 0; i < n; ++i) {
         if (Under(parents, i, g.neck)) g.head[i] = 1;
         for (int b = i, guard = 0; b >= 0 && b < n && guard <= n; b = parents[b], ++guard)

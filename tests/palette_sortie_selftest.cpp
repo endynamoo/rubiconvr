@@ -1,0 +1,516 @@
+// The AC's bones as drawn, the running module (src/render/Palette.cpp) through a sortie as run62's log shows the real
+// game: 133 bones, helpers that move with their neighbours for as long as one looks (HandTwist with the Wrist, the left
+// fingers with the hand), an AC at 0 to 229 m/s turning at up to 250 deg/s, the VRIK body's chest, arms and wrists on it.
+// - Every draw has ONE descriptor table, right behind the last draw's in the visible heap: read past its end, it shows
+//   the next draws' buffers. The base pass, the gun's shader and the shadow passes have root signatures of their own.
+// - Every draw of a part has a copy of its palette of its own, in a buffer of a fixed size class; what is behind the
+//   part's own bones there is the AC's root matrix or whatever the ring held before.
+// - Another mech with the same arms (the same mesh, so the same draw) comes close.
+// The question at every frame: are the arms, the chest and what the hands hold ALL the player's, or ALL the game's?
+// The hooks, the bridge, the camera and the log are stand-ins (palette_world.h). No GPU, no game. Run:
+//   build\bin\palette_sortie_selftest.exe          (`-v`: the module's log too)
+#include "palette_world.h"
+
+namespace {
+
+using rv::nstereo::RootLayout;
+using rv::nstereo::TableBuilder;
+
+double Seconds() {
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    return static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart);
+}
+
+// ---- The AC's movement ------------------------------------------------------------------------------------------------
+
+// Its joints at a moment. `life`: how much they swing (standing: a little).
+Posed AcPose(const Rig& r, double t, float life, V3 at, float yaw, uint64_t seed) {
+    Rng rng(seed);
+    std::vector<Qs> local = r.rest;
+    for (int i = 0; i < r.N(); ++i) {
+        const std::string& name = r.names[i];
+        const std::string part = name[1] == '_' ? name.substr(2) : name;
+        V3 axis = rng.Dir();
+        const float speed = rng.Range(0.8f, 2.2f), phase = rng.Range(0, 6);
+        float deg = 0;
+        if (part == "UpperArm" || part == "ForeArm" || part == "Thigh" || part == "Calf") deg = 14;
+        if (part == "Foot" || part == "ClavicleLink" || part == "ClavicleEX_A" || part == "UpArmTwist") deg = 6;
+        if (name == "Root_Rot_XYZ" || name == "BD_Root" || name == "Spine" || name == "SpineLink" || name == "Neck" || name == "Head") deg = 4;
+        if (part == "Hand" || name == "Root_L_Hand" || name == "Root_R_Hand") deg = 5;
+        if (part == "Wrist" || part == "HandTwist") deg = 14, axis = {1, 0, 0};  // a roll, and its helper has the same
+        if (name.starts_with("R_Finger") && name[8] != '0') deg = 8;             // the left fingers and the right thumb never move
+        const bool roll = part == "Wrist" || part == "HandTwist";
+        const float swing = deg * life * static_cast<float>(std::sin(t * (roll ? 1.3 : speed) + (roll ? (name[0] == 'L' ? 1.0 : 2.0) : phase)));
+        local[i].q = vrik::QNorm(vrik::QMul(local[i].q, Turn(axis, swing)));
+    }
+    return PosedFrom(r, local, at, yaw);
+}
+
+// ---- What is drawn --------------------------------------------------------------------------------------------------------
+
+struct Mesh {
+    const char* name;
+    PartOf part;          // one bone (-1: the AC's root matrix, a filler) and bind an entry
+    uint32_t bufferBytes;
+    int gap = -1;         // an entry that is no rigid matrix (a piece scaled away)
+    uint64_t ib;
+    std::vector<std::pair<uint32_t, uint32_t>> draws;  // (index count, first index)
+    bool gun = false;     // its shader has another buffer before the bones
+    bool enemy = false;
+};
+
+struct Drawn {
+    const Mesh* mesh = nullptr;
+    uint64_t va = 0;
+};
+
+constexpr uint64_t kSigView = 0xA000, kSigGun = 0xA100, kSigShadow = 0xB000, kSigScreen = 0xC000;
+constexpr uint32_t kRing = 2u << 20;
+
+struct Tally {
+    int frames = 0;
+    int ours = 0, game = 0, mixed = 0, wrong = 0;  // by frame
+    int changes = 0;                               // from all the game's to all ours, or back
+    float worst = 0;
+};
+
+struct Sortie {
+    const Rig& r;
+    std::vector<Mesh> meshes;
+    std::vector<uint8_t> upper;  // the bones the player's body moves: the spine and all it carries
+    size_t ringAt = 0, tableAt = 0;
+    int lists[4] = {};
+    int frame = 0;
+    double clock = 0, last = 0, joints = 0;
+    V3 at{2.8f, 0, -25.6f}, before{2.8f, 0, -25.6f};
+    float yaw = 20, heading = 0;
+    float speed = 0, turn = 0;   // metres and degrees a second
+    float enemyAway = 40;
+    bool between = false;        // the frame is drawn half way between the last two poses, and places
+    bool blind = false;          // the pose is never seen whole
+    Posed newest, now, enemy;
+    std::vector<Qs> answered;
+    Tally tally;
+    int lastKind = 0;            // 1 all ours, 2 all the game's
+    int enemyTouched = 0, othersTouched = 0;
+    double firstOurs = -1;
+    std::string firstWrong;
+
+    PartOf Mix(const std::vector<std::pair<const char*, int>>& list, V3 off, uint64_t own) const {
+        // `own` 0: the rest pose's bind (the arms' moved by `off`); else a bind about the part's own origin.
+        PartOf p;
+        Rng rng(own + 3);
+        for (const auto& [name, n] : list)
+            for (int k = 0; k < n; ++k) {
+                const int b = std::strcmp(name, "*") == 0 ? -1 : r.Find(name);
+                p.bones.push_back(b);
+                Xf ib;
+                if (b >= 0) ib = own ? Rigid(Turn(rng.Dir(), rng.Range(0, 60)), rng.Dir() * 0.8f) : r.refInv[b];
+                if (b >= 0 && !own) ib = Mul(Rigid({}, std::strstr(name, "_") ? off : V3{}), ib);
+                p.ib.push_back(ib);
+            }
+        return p;
+    }
+
+    explicit Sortie(const Rig& rig) : r(rig) {
+        upper.assign(static_cast<size_t>(r.N()), 0);
+        for (int b : vrik::Subtree(r.parents, r.Find("Spine"))) upper[b] = 1;
+        // The arms: the bones from the root to both hands, in the order the real part has them, then root matrices.
+        std::vector<std::pair<const char*, int>> arms, core;
+        for (const char* n : {"Master", "Root", "Root_Rot_XYZ", "BD_Root", "Spine", "Offset_SpineLink", "SpineLink", "Offset_Spine1", "Spine1",
+                              "Offset_ClavicleLink"})
+            arms.push_back({n, 1});
+        core = arms;
+        static std::vector<std::string> names;
+        names.reserve(200);
+        for (const char* side : {"L_", "R_"})
+            for (const char* n : {"ClavicleLink", "Clavicle", "ArmJoint", "UpperArm", "ForeArm", "Wrist", "Hand", "Finger0", "Finger01", "Finger02",
+                                  "Finger1", "Finger11", "Finger12", "Finger2", "Finger21", "Finger22", "Finger3", "Finger31", "Finger32", "Finger4",
+                                  "Finger41", "Finger42", "UpArmTwist", "ClavicleEX_A"}) {
+                const std::string s = side, b = n;
+                if (b == "Clavicle") names.push_back("Offset_" + s + b), arms.push_back({names.back().c_str(), 1});
+                if (b == "UpperArm" || b == "Hand") names.push_back("Root_" + s + b), arms.push_back({names.back().c_str(), 1});
+                names.push_back(s + b);
+                arms.push_back({names.back().c_str(), 1});
+            }
+        arms.push_back({"*", 42});
+        core.push_back({"Spine1", 9});
+        core.push_back({"L_ClavicleLink", 4});
+        core.push_back({"R_ClavicleLink", 4});
+        core.push_back({"Spine1", 60});
+        core.push_back({"*", 11});
+        std::vector<std::pair<const char*, int>> legs = {{"Master", 1}, {"Root", 1}, {"Pelvis", 1}};
+        for (int i = 11; i < 51; ++i)
+            if (i % 3 != 0) legs.push_back({r.names[i].c_str(), 1});
+        legs.push_back({"*", 8});
+        const std::vector<std::pair<const char*, int>> gun = {{"R_Weapon_00", 7}}, blade = {{"L_ForeArm", 8}, {"L_Wrist", 32}},
+                                                       head = {{"Neck", 1}, {"Head", 4}};
+        const V3 away{0.35f, 0.25f, 0.1f};
+        meshes.push_back({"arms", Mix(arms, away, 0), 6144, -1, 0x255480000, {{41256, 0}, {18, 751416}, {5400, 41256}}});
+        meshes.push_back({"core", Mix(core, {}, 0), 6144, -1, 0x255360000, {{26646, 0}, {9000, 26646}}});
+        meshes.push_back({"legs", Mix(legs, {}, 0), 3072, -1, 0x2558B0000, {{74082, 0}, {54, 752112}}});
+        meshes.push_back({"gun", Mix(gun, {}, 77), 512, -1, 0x2556A0000, {{15990, 0}, {3000, 15990}, {600, 18990}}, true});
+        meshes.push_back({"blade", Mix(blade, {}, 78), 3072, 32, 0x255620000, {{3456, 210688}, {1200, 0}}});
+        meshes.push_back({"head", Mix(head, {}, 0), 512, -1, 0x255700000, {{8000, 0}}});
+        meshes.push_back({"another mech's arms", meshes[0].part, 6144, -1, 0x255480000, {{41256, 0}, {5400, 41256}}, false, true});
+        auto table = [&](uint64_t sig, unsigned cbvs, unsigned textures) {
+            RootLayout& l = g_rootLayouts[sig];
+            l.params.resize(2);
+            TableBuilder t(&l.params[1]);
+            t.Range(true, cbvs, 0);
+            t.Range(false, textures, rv::nstereo::kToTheEnd);
+        };
+        table(kSigView, 4, 6);
+        table(kSigGun, 5, 5);
+        table(kSigShadow, 2, 2);
+        table(kSigScreen, 1, 3);
+    }
+
+    uint64_t Take(uint32_t bytes) {
+        bytes = (bytes + 255) & ~255u;
+        if (ringAt + bytes > kRing) ringAt = 0;
+        const uint64_t va = kUploadVa + ringAt;  // what an earlier frame left there stays
+        ringAt += bytes;
+        return va;
+    }
+    static void PutAt(uint64_t va, const Xf& x) {
+        float m[12];
+        Pack(x, Layout::Cols3, m);
+        std::memcpy(g_upload + (va - kUploadVa), m, sizeof(m));
+    }
+
+    Xf RootOf(const Mesh& m) const { return SpaceXf(Space::World, m.enemy ? *enemy.pose : *now.pose, Xf{}); }
+    // An entry of the mesh with the bones where `model` has them.
+    Xf Entry(const Mesh& m, size_t i, const std::vector<Qs>& model) const {
+        const int b = m.part.bones[i];
+        return b < 0 ? RootOf(m) : Predict(m.part.ib[i], rv::body::FromQs(model[b]), RootOf(m));
+    }
+
+    // ---- One frame -----------------------------------------------------------------------------------------------------
+
+    void Move(double dt) {
+        joints += dt * (speed > 1 ? 1.0 : 0.6);
+        yaw += turn * static_cast<float>(dt);
+        heading += turn * 0.6f * static_cast<float>(dt);
+        before = at;
+        at = at + V3{std::sin(heading / kDeg), 0, std::cos(heading / kDeg)} * (speed * static_cast<float>(dt));
+    }
+
+    // The player's chest, arms and wrists on the last whole pose (the frame's own is still being blended).
+    void Solve(const Posed& from) {
+        answered = from.model;
+        const double t = clock;
+        auto swing = [&](double rate, float mid, float by) { return mid + by * static_cast<float>(std::sin(t * rate)); };
+        vrik::TurnSubtree(&answered, r.parents, r.Find("Spine"), Turn({0, 1, 0}, swing(0.5, 10, 60)), true);
+        for (int side = 0; side < 2; ++side) {
+            const std::string p = side ? "R_" : "L_";
+            vrik::TurnSubtree(&answered, r.parents, r.Find((p + "UpperArm").c_str()), Turn({1, 0, 0}, swing(0.9 + side * 0.2, -40, 25)), true);
+            vrik::TurnSubtree(&answered, r.parents, r.Find((p + "ForeArm").c_str()), Turn({0, 1, 0}, swing(1.1, side ? 35.0f : -35.0f, 20)), true);
+            vrik::TurnSubtree(&answered, r.parents, r.Find((p + "Wrist").c_str()), Turn({0, 0, 1}, swing(1.4, 45, 20)), true);
+        }
+        std::lock_guard lock(g_answerMutex);
+        g_answer.frame = static_cast<uint64_t>(frame);
+        ++g_answer.count;
+        g_answer.bones = r.N();
+        std::fill(std::begin(g_answer.moved), std::end(g_answer.moved), uint8_t{0});
+        for (int b = 0; b < r.N(); ++b)
+            if (upper[b]) g_answer.moved[b] = rv::vrik::kMovedModel;
+        std::copy(from.model.begin(), from.model.end(), g_answer.game);
+        std::copy(answered.begin(), answered.end(), g_answer.solved);
+        g_haveAnswer = true;
+    }
+
+    uint32_t lastReads = 0;
+    void Seen() {  // the module's thread has had a look since (a busy machine may not have let it run)
+        const uint32_t from = g_poseReads.load();
+        if (from == lastReads) return;
+        lastReads = from;
+        for (int i = 0; i < 100 && g_poseReads.load() - from < 4; ++i) Sleep(1);
+    }
+
+    bool Say(int list, int kind, uint64_t a = 0, uint64_t b = 0, uint64_t c = 0) { return g_event(&lists[list], kind, a, b, c); }
+
+    // A draw's own table: its constant buffers, then its textures, behind the last draw's.
+    void Bind(int list, uint64_t sig, const std::vector<std::pair<uint64_t, uint32_t>>& cbvs, unsigned textures) {
+        const UINT n = static_cast<UINT>(cbvs.size()) + textures;
+        for (size_t i = 0; i < cbvs.size(); ++i) {
+            const D3D12_CONSTANT_BUFFER_VIEW_DESC d{cbvs[i].first, cbvs[i].second};
+            rv::palette::OnCbv(&d, {g_making.cpu + i * kInc});
+        }
+        for (unsigned k = 0; k < textures; ++k) rv::palette::OnSrv(nullptr, nullptr, {g_making.cpu + (cbvs.size() + k) * kInc});
+        if (tableAt + n > kDescriptors) tableAt = 0;
+        rv::palette::OnCopyDescriptor(n, {g_visible.cpu + tableAt * kInc}, {g_making.cpu});
+        if (sig != boundSig) Say(list, rv::listmirror::kPalGfxRootSig, sig);
+        boundSig = sig;
+        Say(list, rv::listmirror::kPalGfxTable, 1, g_visible.gpu + tableAt * kInc);
+        tableAt += n;
+    }
+    uint64_t boundSig = 0;
+
+    // The constants of a draw that are no palette: some have a unit vector or two in them.
+    uint64_t Constants(uint32_t bytes) {
+        const uint64_t va = Take(bytes);
+        float* f = reinterpret_cast<float*>(g_upload + (va - kUploadVa));
+        for (uint32_t i = 0; i < bytes / 4; ++i) f[i] = i % 5 == 0 ? 1.0f : 0.13f * static_cast<float>((i * 7 + frame) % 11);
+        return va;
+    }
+
+    void DrawMesh(int list, const Mesh& m, bool shadow, std::vector<Drawn>* drawn) {
+        for (const auto& [count, first] : m.draws) {
+            const uint64_t bones = Take(m.bufferBytes);
+            for (size_t i = 0; i < m.part.bones.size(); ++i) {
+                Xf e = Entry(m, i, m.enemy ? enemy.model : now.model);
+                if (static_cast<int>(i) == m.gap) e.r0 = e.r1 = e.r2 = V3{};
+                PutAt(bones + i * 0x30, e);
+            }
+            const uint64_t object = Take(512);  // the AC's root matrix, then other constants
+            std::memset(g_upload + (object - kUploadVa), 0, 512);
+            PutAt(object, RootOf(m));
+            std::vector<std::pair<uint64_t, uint32_t>> cb = {{object, 512}, {bones, m.bufferBytes}};
+            if (!shadow) {
+                const std::pair<uint64_t, uint32_t> material{Constants(512), 512};
+                if (m.gun) cb.insert(cb.begin() + 1, {Constants(512), 512});
+                const uint64_t two = Take(256);
+                PutAt(two, RootOf(m));
+                PutAt(two + 0x30, RootOf(m));
+                cb.push_back(material);
+                cb.push_back({two, 256});
+            }
+            Say(list, rv::listmirror::kPalIndexBuffer, m.ib);
+            Bind(list, shadow ? kSigShadow : m.gun ? kSigGun : kSigView, cb, shadow ? 2 : m.gun ? 5 : 6);
+            Say(list, rv::listmirror::kPalDrawIndexed, count, first, 1);
+            drawn->push_back({&m, bones});
+        }
+    }
+    void DrawScenery(int list, int k, bool shadow) {
+        const uint64_t object = Take(256);
+        std::memset(g_upload + (object - kUploadVa), 0, 256);
+        PutAt(object, Rigid(Turn({0, 1, 0}, 31.0f * static_cast<float>(k)), at + V3{static_cast<float>(k % 17) * 9 - 70, 0, static_cast<float>(k % 13) * 11 - 60}));
+        std::vector<std::pair<uint64_t, uint32_t>> cb = {{object, 256}, {Constants(256), 256}};
+        if (!shadow) cb.push_back({Constants(512), 512}), cb.push_back({Constants(256), 256});
+        Say(list, rv::listmirror::kPalIndexBuffer, 0x300000000ull + static_cast<uint64_t>(k) * 0x10000);
+        Bind(list, shadow ? kSigShadow : kSigView, cb, shadow ? 2 : 6);
+        Say(list, rv::listmirror::kPalDrawIndexed, 600 + static_cast<uint64_t>(k) * 6, 0, 1);
+    }
+
+    void Frame() {
+        using namespace rv::listmirror;
+        ++frame;
+        const double t = Seconds(), dt = last > 0 ? std::min(t - last, 0.05) : 0.008;
+        last = t;
+        clock += dt;
+        const float life = speed > 1 ? 1.0f : 0.35f;
+        const double jointsBefore = joints;
+        Move(dt);
+        const Posed old = newest;
+        newest = AcPose(r, joints, life, at, yaw, 9);
+        now = between ? AcPose(r, (joints + jointsBefore) * 0.5, life, (at + before) * 0.5f, yaw - turn * static_cast<float>(dt) * 0.5f, 9) : newest;
+        enemy = AcPose(r, clock + 3, 1, at + V3{enemyAway, 0, 3}, 200 - yaw, 9);
+        WriteGame(r, newest, yaw);
+        WriteHalf(r, newest);  // at the camera write the pose is not finished
+        Solve(old.pose ? old : newest);
+        rv::palette::Kick(static_cast<uint64_t>(frame));
+        if (!blind) {
+            Sleep(1);
+            WriteGame(r, newest, yaw);
+            Seen();
+        }
+        Sleep(2);
+
+        std::vector<Drawn> drawn[3];
+        for (int list = 0; list < 3; ++list) {  // two shadow cascades, the view
+            const bool shadow = list < 2;
+            boundSig = 0;
+            Say(list, kPalReset);
+            Say(list, kPalTargets, shadow ? 0 : 3, shadow ? 0 : 50, shadow ? 2 : 1);
+            size_t next = 0;
+            for (int k = 0; k < (shadow ? 40 : 120); ++k) {
+                // The AC's draws lie among the scenery's, at another place every few frames.
+                if ((k + frame / 7) % (shadow ? 5 : 15) == 0 && next < meshes.size()) DrawMesh(list, meshes[next++], shadow, &drawn[list]);
+                DrawScenery(list, (k * 3 + frame / 40) % 240, shadow);
+                if (!shadow && k % 30 == 0) {
+                    Bind(list, kSigScreen, {{Constants(256), 256}}, 3);  // a full-screen triangle
+                    Say(list, kPalPipeline, 0x7C253560);
+                    Say(list, kPalDraw, 3, 0, 1);
+                }
+            }
+            for (; next < meshes.size(); ++next) DrawMesh(list, meshes[next], shadow, &drawn[list]);
+        }
+        for (int list = 0; list < 3; ++list) {
+            ID3D12CommandList* l = reinterpret_cast<ID3D12CommandList*>(&lists[list]);
+            rv::palette::OnEcl(1, &l);
+        }
+        Judge(drawn);
+        rv::palette::OnPresent();
+        Sleep(2);
+    }
+
+    // Every draw of the frame against the pose it should show.
+    void Judge(const std::vector<Drawn> (&drawn)[3]) {
+        std::vector<Qs> solved = now.model;
+        for (int b = 0; b < r.N(); ++b)
+            if (upper[b]) solved[b] = answered[b];
+        int ours = 0, game = 0, wrong = 0;
+        for (const auto& pass : drawn)
+            for (const Drawn& d : pass) {
+                const Mesh& m = *d.mesh;
+                bool same = true, right = true, moved = false;
+                for (size_t i = 0; i < m.part.bones.size(); ++i) {
+                    if (static_cast<int>(i) == m.gap) continue;
+                    float f[12];
+                    std::memcpy(f, g_upload + (d.va - kUploadVa) + i * 0x30, sizeof(f));
+                    const Xf got = Unpack(f, Layout::Cols3), was = Entry(m, i, m.enemy ? enemy.model : now.model);
+                    same &= Close(got, was, 1e-8f, 1e-4f);
+                    if (m.enemy || m.part.bones[i] < 0 || !upper[m.part.bones[i]]) continue;
+                    moved = true;
+                    // The vertices a bone moves lie within a metre or two of it: 6 degrees and 25 cm are not seen for a frame.
+                    const Xf want = Entry(m, i, solved);
+                    const float off = Apart(got, want) + std::sqrt(AxesF2(got, want));
+                    tally.worst = std::max(tally.worst, same ? 0.0f : off);
+                    if (!Close(got, want, F2OfDeg(6.0f), 0.25f)) {
+                        right = false;
+                        if (!same && firstWrong.empty()) {
+                            char s[200];
+                            std::snprintf(s, sizeof(s), "frame %d, %s, entry %zu %s: %.2f deg, %.3f m off at %.0f m/s", frame, m.name, i,
+                                          r.names[m.part.bones[i]].c_str(), DegOfF2(AxesF2(got, want)), Apart(got, want), speed);
+                            firstWrong = s;
+                        }
+                    }
+                }
+                if (m.enemy) enemyTouched += same ? 0 : 1;
+                else if (!moved) othersTouched += same ? 0 : 1;
+                else ++(same ? game : right ? ours : wrong);
+            }
+        ++tally.frames;
+        const int kind = wrong ? 0 : ours && !game ? 1 : game && !ours ? 2 : 0;
+        tally.ours += kind == 1;
+        tally.game += kind == 2;
+        tally.mixed += !wrong && kind == 0;
+        tally.wrong += wrong > 0;
+        if (kind && kind != lastKind) tally.changes += lastKind != 0;
+        if (kind) lastKind = kind;
+        if (kind == 1 && firstOurs < 0) firstOurs = clock;
+        secondOurs += ours, secondGame += game, secondWrong += wrong, ++secondFrames;
+    }
+    int secondOurs = 0, secondGame = 0, secondWrong = 0, secondFrames = 0;
+
+    void Run(double seconds, float metres, float degrees) {
+        speed = metres;
+        turn = degrees;
+        const double until = clock + seconds;
+        double tell = clock + 1;
+        while (clock < until) {
+            Frame();
+            if (clock < tell && clock < until) continue;
+            tell += 1;
+            std::printf("      %5.1f s, %3.0f m/s, %4.0f deg/s: %3d frames; draws of the arms, the chest and the guns: %4d the player's, %4d the game's, %d wrong\n",
+                        clock, speed, turn, secondFrames, secondOurs, secondGame, secondWrong);
+            secondOurs = secondGame = secondWrong = secondFrames = 0;
+        }
+    }
+    Tally Since(const Tally& t) const {
+        Tally d = tally;
+        d.frames -= t.frames, d.ours -= t.ours, d.game -= t.game, d.mixed -= t.mixed, d.wrong -= t.wrong, d.changes -= t.changes;
+        return d;
+    }
+};
+
+void SayTally(const char* what, const Tally& t) {
+    std::printf("      %s: %d frames: %d all the player's, %d all the game's, %d MIXED, %d with a wrong draw; changed over %d times\n", what, t.frames, t.ours, t.game,
+                t.mixed, t.wrong, t.changes);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    g_file = path;
+    g_file.resize(g_file.find_last_of(L"\\/") + 1);
+    g_file += rv::palette::kFile;
+    timeBeginPeriod(1);
+
+    const Rig r = MakeAcRig();
+    BuildWorld(r);
+    Sortie s(r);
+    rv::palette::SetPoseHold(&Hold);
+    rv::palette::SetArmSource(&LatestAnswer);
+    Words("arms");
+    rv::palette::Start();
+    Check(rv::palette::Armed() && g_event, "armed");
+    g_making.cpu = 0x10000000;
+    g_visible.cpu = 0x20000000;
+    g_visible.gpu = 0x500000000ull;
+    D3D12_DESCRIPTOR_HEAP_DESC hd{};
+    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    hd.NumDescriptors = kDescriptors;
+    rv::palette::OnHeap(&g_making, hd, kInc);
+    hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    rv::palette::OnHeap(&g_visible, hd, kInc);
+    g_gate = true;
+
+    // As run62: a few seconds standing, a dash, a stop, then fighting at 20 to 45 m/s with sharp turns, then boosts.
+    s.Run(2.5, 0, 0);
+    s.Run(1, 38, 0);
+    s.Run(1, 0.1f, 0);
+    s.Run(3, 35, 60);
+    s.Run(1, 2, 20);
+    const Tally learned = s.tally;
+    SayTally("the first seconds", learned);
+    Check(s.firstOurs > 0 && s.firstOurs < 9, "the arms are the player's within nine seconds of play");
+    Check(learned.mixed == 0 && learned.wrong == 0, "... and until then ALL the game's: never some of them");
+    Check(learned.changes <= 1, "... changed over once");
+    s.enemyAway = 25;
+    s.Run(4, 41, 170);
+    s.Run(3, 44, -250);
+    s.enemyAway = 9;
+    s.Run(1, 0.3f, 0);
+    s.Run(3, 114, 60);
+    s.Run(4, 229, 70);
+    s.Run(1, 0, 0);
+    const Tally fight = s.Since(learned);
+    SayTally("the fight, 0 to 229 m/s", fight);
+    if (!s.firstWrong.empty()) std::printf("      the first wrong one: %s\n", s.firstWrong.c_str());
+    Check(fight.ours == fight.frames, "0 to 229 m/s, turning at up to 250 deg/s: the arms, the chest and the guns the player's in EVERY frame and pass");
+
+    const Tally before = s.tally;
+    s.between = true;
+    s.Run(2, 41, 120);
+    s.Run(2, 200, 40);
+    s.between = false;
+    const Tally half = s.Since(before);
+    SayTally("drawn half way between two poses", half);
+    Check(half.ours == half.frames, "frames drawn between two poses and places: the player's in every one");
+
+    const Tally seen = s.tally;
+    for (int i = 0; i < 400; ++i) {
+        s.speed = 120;
+        s.turn = 90;
+        s.blind = i % 8 >= 5;
+        s.Frame();
+    }
+    s.blind = false;
+    const Tally unseen = s.Since(seen);
+    SayTally("three poses in eight never seen whole", unseen);
+    Check(unseen.ours == unseen.frames, "poses never seen whole, at 120 m/s: the player's in every frame");
+
+    Check(s.enemyTouched == 0, "another mech with the same arms, down to 9 m away: untouched");
+    Check(s.othersTouched == 0, "the legs: untouched");
+    Check(Logged("a draw of 3 vertices") == 0, "no full-screen triangle is said to use the AC's bones");
+    std::printf("      %s\n", LastLogged("palette: ARMS:").c_str());
+    std::printf("      %s\n", LastLogged("palette: learn:").c_str());
+    std::printf("      %s\n", LastLogged("ms this second on the submitting threads").c_str());
+
+    if (g_failures && !g_verbose) {
+        std::lock_guard lock(g_logMutex);
+        for (const std::string& l : g_logLines)
+            if (l.find("FOUND") != std::string::npos || l.find("write:") != std::string::npos) std::printf("    | %.260s\n", l.c_str());
+    }
+    DeleteFileW(g_file.c_str());
+    std::printf("palette_sortie_selftest: %d failure(s)\n", g_failures);
+    std::fflush(stdout);
+    ExitProcess(g_failures == 0 ? 0 : 1);  // the module's threads never end
+}

@@ -120,8 +120,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
   the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
-  `rubiconvr_palette.txt` before the start, then move both arms for a while so it can tell which bone is which
-  ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
+  `rubiconvr_palette.txt` before the start, then walk, turn and aim for a few seconds. The first try in the game
+  found the bones but hardly wrote the arms; the causes are known and the mend (arms, chest and guns change over
+  together or not at all) is in work ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
 - 🧪 **The headset runtime's crash when the game closes (untested in the headset; run against a stand-in runtime):**
   our session was still alive when the game's process ended, and Virtual Desktop's runtime crashed destroying it.
   The mod now stops first: from the window's close on nothing of the game's is written, held or replayed; at

@@ -2410,6 +2410,8 @@ void OnRootSignature(ID3D12RootSignature* signature, const void* blob, size_t by
     ReleaseSRWLockExclusive(&g_rootLock);
 }
 
+const nstereo::RootLayout* RootLayoutOf(uint64_t signature) { return LayoutOf(signature); }
+
 void ScreenSize(uint32_t* width, uint32_t* height) {
     *width = g_screenW.load(std::memory_order_relaxed);
     *height = g_screenH.load(std::memory_order_relaxed);

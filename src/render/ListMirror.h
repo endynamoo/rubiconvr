@@ -84,7 +84,7 @@ enum PaletteEventKind : int {
     kPalReset = 0,      // the list starts again
     kPalTargets,        // as kEvTargets
     kPalPipeline,       // a = the pipeline state's pointer (its identity only)
-    kPalGfxRootSig,
+    kPalGfxRootSig,     // a = the root signature's pointer
     kPalCmpRootSig,
     kPalIndexBuffer,    // a = the index buffer's GPU address
     kPalGfxCbv, kPalGfxSrv, kPalGfxTable,              // a = the root index, b = the GPU address or table handle
