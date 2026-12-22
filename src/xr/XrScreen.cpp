@@ -33,6 +33,7 @@
 #include "render/FrameCopy.h"
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
+#include "roomscale/RoomScaleLive.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
 #include "xr/XrStereo.h"
@@ -687,6 +688,7 @@ bool PumpEvents(bool& running) {
             Log("xr: the headset was recentred: the screen will be placed in front of the head again");
             g_screenPanel.follow.Recentre();
             xrstereo::Recentred();
+            roomscale::Recentre();  // --- Room scale ---: back at the AC's eyes
         } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             Log("xr: the runtime is going away (instance loss pending)");
             running = false;

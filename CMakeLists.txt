@@ -256,6 +256,17 @@ rv_selftest(cam_config_selftest)
 rv_selftest(cam_timing_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
+# --- Room scale -------------------------------------------------------------------------------
+# M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, armed only
+# by rubiconvr_roomscale.txt next to the game. Pure parts: roomscale/RoomScale.h (the room, the follow,
+# the settings) and RoomScaleInput.h (the stick merge), both in room_scale_selftest.
+target_sources(rubiconvr PRIVATE
+    src/roomscale/RoomScaleLive.cpp
+    src/roomscale/RoomScaleInput.cpp
+)
+rv_selftest(room_scale_selftest)
+# --- end Room scale ---------------------------------------------------------------------------
+
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
 # backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic
