@@ -21,6 +21,8 @@
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
+#include "reload/Reload.h"
+#include "reload/ReloadSound.h"
 #include "render/CamWrite.h"
 #include "render/FaceLook.h"
 #include "render/NsProbe.h"
@@ -139,6 +141,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3, the VRIK body: the AC's arms follow the controllers; only while rubiconvr_vrik.txt next to the game's
     // exe says so (body/Vrik.h, docs/VRIK-V1-BUILD.md; re-read live). Data through the bridge only.
     rv::vrik::Start();
+    // Reloads by hand: a magazine from the hip into the other arm's weapon; only while rubiconvr_reload.txt is next to
+    // the game's exe (reload/Reload.h, docs/RELOAD.md; re-read live). It runs right after the arms above.
+    rv::reload::Start();
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.
@@ -159,6 +164,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3: room scale's log thread (roomscale/RoomScaleLive.h); room scale itself is off unless the head file
     // says `roomscale on`: the head's place inside the AC, and the AC walking after the player (left stick).
     rv::roomscale::Start();
+    // Manual reloads' sounds (reload/ReloadSound.h, docs/RELOAD.md): only while rubiconvr_reload.txt is next to the
+    // game's exe. A thread of ours and Windows' sound output; nothing of the game's.
+    rv::reloadsound::Start();
     // Background focus: while the headset shows the game, clicking the desktop does not pause it
     // (platform/BackgroundFocus.h; user32 hooks and a subclass of the game's window, in-process).
     // rubiconvr_focus.txt `off` turns it off; on without the file.
