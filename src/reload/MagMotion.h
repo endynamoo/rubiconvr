@@ -252,7 +252,14 @@ inline bool LastState(const std::vector<nstereo::Transition>& frame, uint64_t re
     return false;
 }
 
-// Which depth target the scene is drawn with: each one bound with colour targets at the picture's size, `targets` at a
+// A depth target that can be the picture's: its shape, and not much smaller (a lower render size, never a shadow map).
+inline bool PictureShaped(uint32_t w, uint32_t h, uint32_t pictureW, uint32_t pictureH) {
+    if (!w || !h || !pictureW || !pictureH) return false;
+    const double shape = static_cast<double>(w) / h * pictureH / pictureW;
+    return shape > 0.98 && shape < 1.02 && w * 5ull >= pictureW * 2ull && w <= pictureW * 2ull;
+}
+
+// Which depth target the scene is drawn with: each picture-shaped one bound with colour targets, `targets` at a
 // time. A pass with three or more is the scene's own; the HUD binds one.
 class DepthVote {
 public:

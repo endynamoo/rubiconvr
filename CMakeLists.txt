@@ -454,6 +454,18 @@ target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
 target_sources(rubiconvr PRIVATE src/reload/Reload.cpp)
 rv_selftest(reload_flow_selftest)
 # --- end Reload sound -------------------------------------------------------------------------
+# --- Reload picture ---------------------------------------------------------------------------
+# Manual reloads (docs/RELOAD.md "The magazine and its well"): each arm weapon's magazine well for the hands, and our own
+# magazines drawn into both finished eye images (src/reload/MagazineView.h), behind rubiconvr_reload.txt's `mesh` and
+# `well` lines. Pure parts: the shapes (MagMesh.h), the wells and words (WellMath.h), falling, sparks, projection and
+# light (MagMotion.h), what a frame shows (MagScene.h), the weapons' bones (WeaponBones.h).
+target_sources(rubiconvr PRIVATE src/reload/MagDraw.cpp src/reload/MagazineView.cpp)
+rv_selftest(magazine_selftest)
+# The drawing on WARP: both eyes, hidden by a scene's depth, the debug layer silent. --png <folder> writes the pictures.
+rv_selftest(magazine_draw_selftest SOURCES src/reload/MagDraw.cpp src/common/Log.cpp)
+target_compile_definitions(magazine_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
+# --- end Reload picture -----------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,

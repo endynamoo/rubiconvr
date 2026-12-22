@@ -43,6 +43,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadSnapshot.h"
+#include "reload/MagazineView.h"
 #include "reload/Reload.h"
 #include "render/CamWrite.h"
 #include "xr/HandPose.h"
@@ -520,6 +521,7 @@ void SolveFrame(uint64_t frame) {
     g_answer.acPos = g_aimFrame.pos;
     g_answer.acTurn = g_aimFrame.rot;
     g_published.Write(g_answer);
+    reload::view::AfterSolve(g_answer, g_rig.arm[0].weapon, g_rig.arm[1].weapon);
     if (!g_cfg.test) PublishRays(frame, g_answer.tickMs);
 }
 

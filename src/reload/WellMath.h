@@ -25,6 +25,7 @@
 //   mesh nodepth                      drawn over everything (the game's depth is not looked at)
 //   mesh xray                         what is hidden shows faintly
 //   mesh nosparks                     no sparks when it seats
+//   mesh noold                        ours does not fall out of an emptied weapon (the game throws its own)
 //   mesh drop                         every 2.5 s each weapon's old magazine falls out, with sparks
 //   mesh lag N                        the body of N game frames later (-3..3) than the image's own: when the magazine
 //                                     swims against the gun at boost speed, the N that stops it says what is off
@@ -72,7 +73,7 @@ struct PictureConfig {
     std::vector<WellRow> byId;
     bool useBone = false, listBones = false;
 
-    bool show = false, off = false, noDepth = false, xray = false, sparks = true, drop = false, cost = false;
+    bool show = false, off = false, noDepth = false, xray = false, sparks = true, old = true, drop = false, cost = false;
     int lag = 0;     // game frames
     float test = 0;  // metres; 0: no
     int shape = -1;  // a Shape; -1: by the weapon
@@ -167,6 +168,7 @@ inline PictureParse ParsePicture(const std::string& text) {
             else if (k == "xray" && one) c.xray = true;
             else if (k == "nosparks" && one) c.sparks = false;
             else if (k == "cost" && one) c.cost = true;
+            else if (k == "noold" && one) c.old = false;
             else if (k == "drop" && one) c.drop = true;
             else if (k == "lag" && number && std::fabs(v) <= 3 && v == std::floor(v)) c.lag = static_cast<int>(v);
             else if (k == "auto" && one) c.shape = -1;

@@ -13,21 +13,10 @@
 #include <cstdint>
 
 #include "reload/MagMotion.h"
+#include "reload/MagScene.h"
 #include "reload/MagShaders.h"
 
 namespace rv::reload {
-
-inline constexpr int kMostItems = 32;
-inline constexpr int kMostLights = 6;  // things lit by the picture around them; the others share the first light
-
-struct DrawItem {
-    Shape shape = Shape::Box;
-    Place at;             // in the world
-    V3 scale{1, 1, 1};
-    float solid = 1;      // 0..1
-    float shines = 0;     // over 0: a spark, this bright
-    int light = 0;        // which light
-};
 
 struct EyeImage {
     ID3D12Resource* image = nullptr;  // the finished picture, in the PRESENT state; left in it

@@ -21,6 +21,7 @@
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
+#include "reload/MagazineView.h"
 #include "reload/Reload.h"
 #include "reload/ReloadSound.h"
 #include "render/CamWrite.h"
@@ -144,6 +145,13 @@ DWORD WINAPI MainThread(LPVOID) {
     // Reloads by hand: a magazine from the hip into the other arm's weapon; only while rubiconvr_reload.txt is next to
     // the game's exe (reload/Reload.h, docs/RELOAD.md; re-read live). It runs right after the arms above.
     rv::reload::Start();
+    // The magazines in both eyes and the weapons' wells for the hands (reload/MagazineView.h); the same file. `ammo` is
+    // the game side's part (weaponammo::Latest), when it is in.
+    rv::reload::Parts parts;
+    parts.well = &rv::reload::view::WellOf;
+    parts.event = &rv::reload::view::OnEvent;
+    rv::reload::Use(parts);
+    rv::reload::view::Start(parts.ammo);
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.
