@@ -465,6 +465,7 @@ int main(int argc, char** argv) {
     game.late = false;
     game.Run(5);
     // The right gun stowed: its palette alone goes to the hip, though the answer leaves the right arm to the game.
+    game.Run(200);  // the arms are shown again after the late draws (Palette.cpp's rule of whole frames)
     game.stowed = true;
     game.Run(10);
     right = close = wrong = untouched = others = 0, worst = 0;
@@ -479,6 +480,8 @@ int main(int argc, char** argv) {
     game.onDrawn = [&](const PartDef& d, bool, int, const std::vector<Xf>& e) { judge(d, e, game.Answered(), {"left arm"}); };
     right = close = wrong = untouched = others = 0, worst = 0;
     game.Run(60);
+    std::printf("      the right gun drawn again: %d draws right, %d a little off, %d wrong, %d left alone; %d others changed\n", right, close, wrong, untouched, others);
+    std::printf("      %s\n", LastLogged("palette: ARMS:").c_str());
     Check(right > 200 && wrong == 0 && untouched == 0 && others == 0, "... and back in the hand it is the game's again");
     // Fast moves whose poses are not all seen (the game finished them too late for us): never the game's arm for a frame.
     game.step = 0.05;
