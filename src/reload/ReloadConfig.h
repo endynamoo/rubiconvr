@@ -1,7 +1,7 @@
 #pragma once
 // Manual reloads, the hands' words (docs/RELOAD.md "The words"): rubiconvr_reload.txt next to the game's exe, read
 // again every 250 ms. No file: the feature is off. Distances are the PLAYER's, in centimetres. The other parts read
-// their own words from the same file (`sound`): a word this part does not know is noted, not refused.
+// their own words from the same file: `sound` is ReloadSound's, any other unknown word is named in the log.
 // Pure (no Windows or game code): reload_flow_selftest.
 
 #include <algorithm>
@@ -66,7 +66,7 @@ struct ConfigParse {
     Config config;
     std::string notes;    // what is in force
     std::string errors;   // words of ours that were not understood
-    std::string others;   // words left to the other parts
+    std::string others;   // words this part does not know
 };
 
 namespace detail {
@@ -168,7 +168,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "sim_rounds" && num && v >= 1 && v <= 10000) c.simRounds = static_cast<int>(v);
         else if (key == "sim_reserve" && num && v >= 0 && v <= 100000) c.simReserve = static_cast<int>(v);
         else if (key == "sim_rounds" || key == "sim_reserve") add(&r.errors, at + key + " takes a number of rounds");
-        else add(&r.others, key);
+        else if (key != "sound") add(&r.others, key);
     }
     if (!c.on) {
         r.notes = "off";

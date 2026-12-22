@@ -449,6 +449,10 @@ target_link_libraries(rubiconvr PRIVATE avrt ole32)
 rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/common/Log.cpp)
 target_compile_definitions(reload_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
+# The hands: a magazine from the hip with the thumbrest, the magnet at the other arm's weapon, the withheld trigger.
+# Pure parts: reload/ReloadConfig.h, ReloadFlow.h, ReloadSim.h and input/TriggerHold.h.
+target_sources(rubiconvr PRIVATE src/reload/Reload.cpp)
+rv_selftest(reload_flow_selftest)
 # --- end Reload sound -------------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless

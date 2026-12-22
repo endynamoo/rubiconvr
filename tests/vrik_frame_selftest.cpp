@@ -374,6 +374,21 @@ int main() {
             }
             Check(Near(r.arm[0].goal.grip, before, 0.01f), "... but not back to a camera that looks at the AC from 10 m behind");
         }
+        {
+            // A reload by hand draws the left hand to a magazine well (reload/Reload.h): the arm is solved for that.
+            BodySolver e;
+            SolveInput in = In(p, &now, 0, yaw);
+            in.pullGoal = [](int side, HandGoal* goal) {
+                if (side == 0) goal->grip = goal->grip + V3{-0.4f, 0.3f, 0};
+            };
+            const V3 left = r.arm[0].goal.grip, right = r.arm[1].goal.grip;
+            for (int i = 0; i < 90; ++i) {
+                in.now = now.at = i / 90.0;
+                e.Step(rig, defaults, in, &m, &r);
+            }
+            Check(Near(r.arm[0].goal.grip - left, {-0.4f, 0.3f, 0}, 0.01f) && Near(r.arm[1].goal.grip, right, 0.01f) && r.arm[0].miss < 0.02f,
+                  "a goal drawn aside: that hand goes there, the other stays");
+        }
         // Neutral: the grip held as the rest hand lies gives the rest hand.
         Player n = p;
         for (int side = 0; side < 2; ++side) {

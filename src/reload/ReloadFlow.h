@@ -57,6 +57,7 @@ inline constexpr float kSeatMost = 1.5f;     // s: home by then, whatever the nu
 inline constexpr float kWellHold = 0.25f;    // s the well may be unread while the magnet has it
 inline constexpr float kHandHold = 2.0f;     // s the hand may be untracked with a magazine in it
 inline constexpr float kAmmoHold = 0.5f;     // s the ammunition may be unread
+inline constexpr float kArriveLate = 0.3f;   // s: an arrival that could not be served by then is a hand that hangs there
 inline constexpr float kSettle = 1.0f;       // s after Seated for the game's count to rise before the next is taken
 inline constexpr float kDropShown = 0.25f;   // s Flow::magazine stays where it was let go
 inline constexpr float kLongStep = 0.1f;     // s: a longer step counts as this
@@ -222,6 +223,7 @@ public:
         touched_ = touched;
     }
     bool Down() const { return down_; }  // through the sensor's gaps
+    bool Touched() const { return touched_; }
     // A new touch nobody used yet, long enough to be meant.
     bool Fresh(const Config& c) const { return fresh_ && touched_ && age_ >= c.touch; }
     float Age() const { return age_; }
@@ -253,11 +255,11 @@ public:
     }
     bool In() const { return in_; }
     bool Came() const { return came_; }  // this step
-    // Once per arrival, `after` seconds in.
+    // Once per arrival, `after` seconds in; not much later either (the other hand was busy with a magazine).
     bool Arrival(float after) {
         if (!open_ || time_ < after) return false;
         open_ = false;
-        return true;
+        return time_ < after + kArriveLate;
     }
 
 private:
@@ -523,7 +525,7 @@ private:
         const Thumb& t = thumb_[I(hand_)];
         if (Unwanted(in, dt)) return Drop(Shown());
         const V3 p = InWell(c);
-        const bool away = handLost_ == 0 && t.Down() && LineDistance(c, p) > c.reach + c.leave;
+        const bool away = handLost_ == 0 && t.Touched() && LineDistance(c, p) > c.reach + c.leave;
         if (away || wellLost_ > kWellHold) {
             stage_ = Stage::InHand;
             held_ = 0;
@@ -549,8 +551,8 @@ private:
         const float z = InWell(c).z;
         const float push = handLost_ == 0 && dt > 0 ? std::clamp((z - handZ_) / dt, 0.0f, kPushMost) : 0.0f;
         handZ_ = z;
-        const float near = 1.0f - std::clamp(-line_ / LineLength(c), 0.0f, 1.0f);
-        line_ += std::max(c.pullIn * (1.0f + kNearer * near * near), push) * dt;
+        const float nearness = 1.0f - std::clamp(-line_ / LineLength(c), 0.0f, 1.0f);
+        line_ += std::max(c.pullIn * (1.0f + kNearer * nearness * nearness), push) * dt;
         if (line_ < 0 && seating_ < kSeatMost) return;
         line_ = 0;
         stage_ = Stage::Idle;
