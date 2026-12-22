@@ -88,7 +88,9 @@ their muzzles in the AC's frame.
 
 **Not covered:** beams and flames that stay fixed to the gun ask for the game's aim again every frame (`+0x6870B0`); an arm
 weapon carried in a shoulder bay (its slot is probably a shoulder's); a second way to shoot, `+0x6F9750`, was not read. A
-ready-made matrix may also skip the game's check that the muzzle is not behind a wall: look for it.
+ready-made matrix also skips the game's check that the muzzle is not behind a wall: after making its own matrix `+0x73D5B0` casts a
+ray for the player from the body (`+0x735050`) to the muzzle (`+0x14ABC50`, filter 0x4A) and pulls the shot back to the hit
+[static]. So ours starts inside the gun (`shot_start`, [HAND-RAY.md](HAND-RAY.md) 3).
 
 ## 3. Bullets [static]
 
@@ -96,6 +98,18 @@ ready-made matrix may also skip the game's check that the muzzle is not behind a
 place `+0x30`, the matrix it was made with `+0x12C0`, slot `+0x12F8`); `+0x20` the emitters, one per shot (0x400 of 0xBA0
 bytes: id `+0x418`, bullets made `+0x420`, their handles `+0x18`, shooter's handle `+0x490`, **the shot's matrix `+0xA70`**,
 slot `+0xAA8`). A handle's low 14 bits are its place in the pool. Read only, by the probe.
+
+## 3b. The muzzle of each weapon [static, nothing of it run yet]
+
+The game asks its assembled model for a dummy point by number: PlayerIns' vtable `+0x578` (`+0xB64F30`) → `[player +0x47F8]`
+the model, `+0xA8 + part*8` its parts (`+0x10DE570`; the number's thousands choose the part, `+0x132DDB0`), `+0x08` a part's pieces
+(`+0x11063F0`), `[piece +0x10]` the model item, `+0x640` its bones' pose, `+0x650` its points' pose, `[+0x98]` the points: 0x50 bytes
+each with the bone and a matrix (`+0x1332570`). `src/bridge/ModelPoints.h` reads them.
+
+**Open: which number is the muzzle.** It comes with the shot (the action's own data), not from a place that can be read
+beforehand; what section 2 says of the mode's `+0x120` is doubtful: the code there only clears it. So `probe` writes the points of every
+part once for each set of weapons (`aim: probe: points: part ..`), with the one that would be the muzzle. For rifle 10020100 it
+should be (3.60, 0.37, 0.00). If the likely one is right for a few weapons, the ray can take it.
 
 ## 4. The switch file
 
@@ -140,6 +154,10 @@ The lines that decide:
 - `its bullet was NOT found` on every shot: section 3 is wrong; the counts and step 2's picture still stand.
 - `muzzle in the weapon bone (x, y, z) barrel +X`: the same on every shot when the AC stands still. It is what the
   hands' ray needs for its origin and its barrel (feat/hand-aim-ray takes +X from run51).
+
+**Runs 65 to 70, right arm:** 936 shots followed our matrix, 646 with nothing locked and 290 locked. The bullet's own path is off
+the matrix by 0.1 degrees in the middle in both cases, 0.6 (nothing locked) and 3.7 (locked) in 19 of 20: the game does not bend
+them toward the target, `may turn 15/25 deg` is a limit it no longer uses. Why 31 of run68's 539 flew over 1 degree off is not known.
 
 ## 6. Limits
 

@@ -16,6 +16,7 @@
 #include "bridge/ShoulderWeapon.h"
 #include "bridge/Status.h"
 #include "bridge_fake.h"
+#include "bridge/ModelPoints.h"
 
 using namespace rv;
 using namespace rv::shots;
@@ -564,9 +565,68 @@ void ScanTests() {
     Check(flight.Bullets() == 4, "flight: a bullet that has not moved says nothing");
 }
 
+// A rifle's model in part 0xA: three points by two numbers, on two bones, the whole model lying anywhere in the world.
+void ModelPointTests() {
+    World w;
+    constexpr uint64_t kModel = 0x2C000000000ull, kPart = kModel + 0x1000, kPiece = kModel + 0x2000, kItem = kModel + 0x3000, kBones = kModel + 0x4000,
+                       kPoints = kModel + 0x5000, kSet = kModel + 0x6000, kMats = kModel + 0x7000, kRecs = kModel + 0x8000, kIds = kModel + 0x9000;
+    w.space.Add(kModel, 0x10000, true, true, false);
+    w.space.Put<uint64_t>(World::kPlayer + layout::kPlayerModel, kModel);
+    w.space.Put<uint64_t>(kModel + 0xA8 + 0xA * 8, kPart);
+    w.space.Put<uint64_t>(kPart + 8, kPiece);
+    w.space.Put<uint64_t>(kPiece + 0x10, kItem);
+    w.space.Put<uint64_t>(kItem + 0x640, kBones);
+    w.space.Put<uint64_t>(kItem + 0x650, kPoints);
+    w.space.Put<uint64_t>(kBones, w.img.base + rva1900::kBonesPoseVtable);
+    w.space.Put<uint32_t>(kBones + 0x98, 2);
+    w.space.Put<uint64_t>(kBones + 0xA0, kMats);
+    w.space.Put<uint64_t>(kPoints, w.img.base + rva1900::kPointsPoseVtable);
+    w.space.Put<uint64_t>(kPoints + 0x98, kSet);
+    w.space.Put<int32_t>(kSet, 3);
+    w.space.Put<int32_t>(kSet + 4, 2);
+    w.space.Put<uint64_t>(kSet + 8, kRecs);
+    w.space.Put<uint64_t>(kSet + 0x10, kIds);
+    const int32_t ids[6] = {100, 0, 231, 2, -1, 3};
+    for (int i = 0; i < 6; ++i) w.space.Put<int32_t>(kIds + i * 4ull, ids[i]);
+    // The root turned a quarter about Y and 500 m away; the second bone 2 m ahead of it (the root's own X), turned as it is.
+    const float root[12] = {0, 0, 1, 500, 0, 1, 0, 20, -1, 0, 0, -300}, second[12] = {0, 0, 1, 500, 0, 1, 0, 20, -1, 0, 0, -302};
+    for (int i = 0; i < 12; ++i) {
+        w.space.Put<float>(kMats + i * 4ull, root[i]);
+        w.space.Put<float>(kMats + 0x30 + i * 4ull, second[i]);
+    }
+    // Axes X, Y, Z, then the place. The muzzle: 1.6 m ahead and 0.37 up in the second bone, its Z along the bone's X.
+    const float ahead[16] = {0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1.6f, 0.37f, 0, 1};
+    const float grip[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.2f, -0.1f, 0.3f, 1};
+    for (int k = 0; k < 3; ++k) {
+        w.space.Put<int32_t>(kRecs + k * 0x50ull + 4, k == 2 ? 1 : 0);
+        for (int i = 0; i < 16; ++i) w.space.Put<float>(kRecs + k * 0x50ull + 0x10 + i * 4ull, k == 1 ? grip[i] : ahead[i]);
+    }
+    const auto all = ReadModelPoints(w.m, w.t, World::kPlayer);
+    Check(all.size() == 1 && all[0].part == 0xA && all[0].piece == 0 && all[0].bones == 2 && all[0].points.size() == 3 && all[0].points[0].id == 100 &&
+              all[0].points[1].id == 100 && all[0].points[2].id == 231,
+          "model points: found by the game's own way, each with its number");
+    const ModelPoint* muzzle = all.empty() ? nullptr : LikelyMuzzle(all[0]);
+    Check(muzzle && muzzle->id == 231 && Near(muzzle->at[0], 3.6f, 0.001f) && Near(muzzle->at[1], 0.37f, 0.001f) && Near(muzzle->at[2], 0, 0.001f) &&
+              Near(muzzle->along[0], 1, 0.001f),
+          "... in the frame of the model's first bone, through the point's own bone; the furthest along the barrel is the likely muzzle");
+    auto broken = [&](uint64_t a, auto bad, auto good) {
+        w.space.Put(a, bad);
+        const bool none = ReadModelPoints(w.m, w.t, World::kPlayer).empty();
+        w.space.Put(a, good);
+        return none;
+    };
+    Check(broken(kPoints, uint64_t{0}, w.img.base + rva1900::kPointsPoseVtable) && broken(kBones, uint64_t{0}, w.img.base + rva1900::kBonesPoseVtable) &&
+              broken(kSet, int32_t{70000}, int32_t{3}) && broken(kIds + 12, int32_t{9}, int32_t{2}) && broken(kSet + 8, uint64_t{8}, kRecs) &&
+              broken(kModel + 0xA8 + 0xA * 8, uint64_t{0}, kPart),
+          "... another object, a count or an address that cannot be: nothing");
+    w.t.knownBuild = false;
+    Check(ReadModelPoints(w.m, w.t, World::kPlayer).empty(), "... and nothing on another exe");
+}
+
 }  // namespace
 
 int main() {
+    ModelPointTests();
     ConfigTests();
     MathTests();
     ObjectTests();

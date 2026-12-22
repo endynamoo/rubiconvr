@@ -13,6 +13,8 @@
 //   space local|model|both   which of the pose's arrays is written
 //   bone R_UpperArm, axis x|y|z, deg 60, subtree on|off      (test raise)
 //   left on|off, right on|off, weight 0..1, smooth <seconds>
+//   eye camera|bone          the hands are measured from the camera's own eye of the frame (bone: from the animated Head
+//                            bone, evened out, as until run70)
 //   scale auto|<n>, human_arm <metres>, origin head|shoulder
 //   arm_length <0.8..1.5>    the AC's upper arm and forearm this many times as long
 //   arm_stretch <0..0.5>     how much longer still they may grow toward a hand out of reach (0.1: a tenth)
@@ -24,7 +26,8 @@
 //   wrist_limit <deg>        the barrel's most angle from the forearm (180: none)
 //   elbow_aim <0..1>         how far the elbow goes behind the gun to spare the wrist
 //   barrel <axis> <axis>     the barrel and its upper side in the right weapon bone's frame (the left: Y turned round)
-//   muzzle <ahead> <up> <right>              metres from the weapon bone, where the ray starts
+//   muzzle <ahead> <up> <right>              metres from the weapon bone: the barrel's end
+//   shot_start <ahead>       metres from the weapon bone: where on the barrel's line the bullet starts (never past the muzzle)
 //   wrist on|off, wrist_offset <pitch> <yaw> <roll> (with aim off), elbow <out> <down> <back>, hinge auto|x|y|z|-x|-y|-z
 //   limit <elbow min deg> <elbow max deg> <shoulder cone deg>, joint_speed <deg per second> (0: no limit)
 //   fingers on|off, finger_deg <deg>, finger_flip on|off
@@ -85,6 +88,7 @@ struct Config {
     float humanArm = 0.60f;  // the player's shoulder to grip, metres
     float armLength = 1.0f;   // the AC's arm against the game's
     float armStretch = 0.0f;  // and what it may add to that when the hand is out of reach
+    bool eyeCamera = true;    // the hands' origin: the camera's own eye, else the Head bone's guess at it
     bool fromShoulder = false;
     bool yawFromView = true;  // the view's base yaw less the model's; else the model's front is the view's base
     float yawOffsetDeg = 0;
@@ -100,12 +104,15 @@ struct Config {
     float wristOffset[3] = {};    // pitch, yaw, roll of the hand on the grip, degrees (the left hand mirrored)
     bool aim = true;              // the barrel along the controller's aim ray (needs wrist on)
     float aimOffset[2][3] = {};   // by hand: pitch up, yaw right, roll clockwise, degrees
-    float steadyHz = 4.0f;        // the aim's One-Euro filter: the cutoff at rest (0: off) ...
-    float steadyBeta = 0.6f;      // ... and what each degree per second adds to it
+    float steadyHz = 10.0f;       // the aim's One-Euro filter: the cutoff at rest (0: off) ...
+    float steadyBeta = 2.0f;      // ... and what each degree per second adds to it (docs/HAND-RAY.md 3: why so little)
     float wristLimitDeg = 125.0f;  // the barrel's most angle from the forearm
     float elbowAim = 1.0f;        // the elbow behind the gun when the wrist would bend far
     int barrel = 1, barrelUp = 2;  // +x and +y of the right weapon bone [live, run51]
-    float muzzle[3] = {1.3f, 1.4f, 0.0f};  // ahead, up, right of the weapon bone, metres [guess, from run51's picture]
+    // Ahead, up, right of the weapon bone, metres: rifle 10020100's own [the game's six shots of runs 63 to 65, and the
+    // drawn muzzle in run70's picture]. Another weapon's end lies elsewhere on (nearly) the same line [guess].
+    float muzzle[3] = {3.6f, 0.37f, 0.0f};
+    float shotStart = 1.3f;  // where the bullet starts on that line: inside the gun (aim/BarrelAim.h ShotStart)
     float jointSpeed = 900;       // a bone's fastest turn as the player sees it, deg/s (0: no limit)
     bool fingers = false;
     float fingerDeg = 60.0f;
@@ -231,6 +238,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         } else if (key == "human_arm") ranged(&c.humanArm, 0.2f, 1.5f);
         else if (key == "arm_length") ranged(&c.armLength, 0.8f, 1.5f);
         else if (key == "arm_stretch") ranged(&c.armStretch, 0.0f, 0.5f);
+        else if (key == "eye" && w.size() == 2 && (arg == "camera" || arg == "bone")) c.eyeCamera = arg == "camera";
+        else if (key == "eye") error("eye takes camera or bone");
         else if (key == "origin" && w.size() == 2 && (arg == "head" || arg == "shoulder")) c.fromShoulder = arg == "shoulder";
         else if (key == "origin") error("origin takes head or shoulder");
         else if (key == "yaw" && w.size() == 2 && (arg == "view" || arg == "mech")) c.yawFromView = arg == "view";
@@ -319,7 +328,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
             } else {
                 error("muzzle takes three distances in metres (ahead, up, right), each -20 to 20");
             }
-        } else if (key == "fingers") onOff(&c.fingers);
+        } else if (key == "shot_start") ranged(&c.shotStart, -5.0f, 20.0f);
+        else if (key == "fingers") onOff(&c.fingers);
         else if (key == "finger_deg") ranged(&c.fingerDeg, 0.0f, 120.0f);
         else if (key == "finger_flip") onOff(&c.fingerFlip);
         else error("'" + key + "' is not a setting");
@@ -342,13 +352,13 @@ inline ConfigParse ParseConfig(std::string_view text) {
         std::snprintf(torso, sizeof(torso), "on (limit %g deg, smooth %g s, slack %g deg)", c.torsoLimitDeg, c.torsoSmooth,
                       c.torsoSlackDeg);
         std::snprintf(s, sizeof(s),
-                      "%sarms on (%s%s%s), written at %s into %s; torso %s; scale %s (human arm %g m, the AC's x%g, stretching %g), origin %s, yaw %s %+g deg%s, "
+                      "%sarms on (%s%s%s), written at %s into %s; torso %s; scale %s (human arm %g m, the AC's x%g, stretching %g), origin %s (the eye: %s), yaw %s %+g deg%s, "
                       "wrist %s, offset %g %g %g deg, elbow out %g down %g back %g, hinge %d, limits elbow %g..%g shoulder %g deg, "
                       "joint speed %g deg/s, weight %g, smooth %g s, fingers %s",
                       c.probe ? "probe + " : "", c.left ? "left" : "", c.left && c.right ? " and " : "", c.right ? "right" : "",
                       c.write ? HookText(c.at) : "none (only published)", SpaceWord(c.space), c.torso ? torso : "off",
                       c.autoScale ? "auto" : scale, c.humanArm, c.armLength, c.armStretch,
-                      c.fromShoulder ? "shoulder" : "head", c.yawFromView ? "view" : "mech", c.yawOffsetDeg, c.flipX ? ", x flipped" : "",
+                      c.fromShoulder ? "shoulder" : "head", c.eyeCamera ? "the camera's" : "the Head bone's", c.yawFromView ? "view" : "mech", c.yawOffsetDeg, c.flipX ? ", x flipped" : "",
                       c.wrist ? "on" : "off", c.wristOffset[0], c.wristOffset[1], c.wristOffset[2], c.elbowOut, c.elbowDown,
                       c.elbowBack, c.hinge, c.limits.elbowMinDeg, c.limits.elbowMaxDeg, c.limits.shoulderDeg, c.jointSpeed, c.weight,
                       c.smooth, c.fingers ? "on" : "off");
@@ -358,10 +368,10 @@ inline ConfigParse ParseConfig(std::string_view text) {
             std::snprintf(steady, sizeof(steady), "%g Hz + %g per deg/s", c.steadyHz, c.steadyBeta);
             std::snprintf(s, sizeof(s),
                           "; AIM: each barrel (%s of its weapon bone, up %s; the left mirrored) along its controller's ray, offset "
-                          "(up, right, roll) L %g %g %g R %g %g %g deg, steady %s, wrist limit %g deg, elbow behind the gun %g, muzzle %g ahead %g up %g right m",
+                          "(up, right, roll) L %g %g %g R %g %g %g deg, steady %s, wrist limit %g deg, elbow behind the gun %g, muzzle %g ahead %g up %g right m, the shot starts %g ahead",
                           AxisText(c.barrel).c_str(), AxisText(c.barrelUp).c_str(), c.aimOffset[0][0], c.aimOffset[0][1],
                           c.aimOffset[0][2], c.aimOffset[1][0], c.aimOffset[1][1], c.aimOffset[1][2], c.steadyHz > 0 ? steady : "off",
-                          c.wristLimitDeg, c.elbowAim, c.muzzle[0], c.muzzle[1], c.muzzle[2]);
+                          c.wristLimitDeg, c.elbowAim, c.muzzle[0], c.muzzle[1], c.muzzle[2], c.shotStart);
             r.notes += s;
         } else {
             r.notes += "; aim off: the hands lie as the grips are held";

@@ -29,6 +29,7 @@
 #include "body/Vrik.h"
 #include "bridge/AimObjects.h"
 #include "bridge/Bridge.h"
+#include "bridge/ModelPoints.h"
 #include "bridge/Objects.h"
 #include "bridge/ShoulderWeapon.h"
 #include "carry/Carry.h"
@@ -840,6 +841,45 @@ void LogSoFar() {
     }
 }
 
+// The probe: the dummy points of the AC's models, once for each set of weapons, to find which one is a gun's muzzle
+// (bridge/ModelPoints.h). The body's own parts have hundreds; a line for each piece, its first points and the likely muzzle.
+void LogModelPoints(Memory& m, const bridge::AddressTable& t, uint64_t player, uint64_t now) {
+    static uint64_t lastLook = 0, since = 0, said[bridge::kSlots] = {};
+    static bool told = false;
+    if (now - lastLook < 1000) return;
+    lastLook = now;
+    uint64_t rows[bridge::kSlots] = {};
+    for (int s = 0; s < bridge::kSlots; ++s) {
+        bridge::WeaponSlot w;
+        if (bridge::FindWeaponSlot(m, t, player, s, &w)) rows[s] = w.row;
+    }
+    if (!rows[0] && !rows[1]) return;
+    if (std::memcmp(rows, said, sizeof(rows)) != 0) {
+        std::memcpy(said, rows, sizeof(rows));
+        since = now;
+        told = false;
+    }
+    if (told || now - since < 3000) return;  // the models come in after the weapons
+    told = true;
+    const std::vector<bridge::ModelPiece> all = bridge::ReadModelPoints(m, t, player);
+    Log("aim: probe: points of the AC's models: %zu piece(s) read%s", all.size(),
+        all.empty() ? ": the way there is not as read from the exe" : " (part/piece, then number at ahead, up, right in the model's first bone)");
+    for (const bridge::ModelPiece& p : all) {
+        std::string s;
+        for (size_t i = 0; i < p.points.size() && i < 16; ++i) {
+            const bridge::ModelPoint& q = p.points[i];
+            char one[96];
+            std::snprintf(one, sizeof(one), "%s%d (%.2f, %.2f, %.2f)%s", i ? ", " : "", q.id, q.at[0], q.at[1], q.at[2], q.along[0] > 0.985f ? " +X" : "");
+            s += one;
+        }
+        char likely[96] = "none";
+        if (const bridge::ModelPoint* q = bridge::LikelyMuzzle(p))
+            std::snprintf(likely, sizeof(likely), "%d at (%.2f, %.2f, %.2f)", q->id, q->at[0], q->at[1], q->at[2]);
+        Log("aim: probe: points: part %d/%d, %d bone(s), %zu point(s), likely muzzle %s: %s%s", p.part, p.piece, p.bones, p.points.size(), likely,
+            s.c_str(), p.points.size() > 16 ? ", ..." : "");
+    }
+}
+
 // ---- The thread --------------------------------------------------------------------------------------------------------------
 
 DWORD WINAPI Thread(void*) {
@@ -901,6 +941,7 @@ DWORD WINAPI Thread(void*) {
             lastFive = now;
             LogSoFar();
         }
+        if (g_cfg.probe && g_look.gate && g_look.player) LogModelPoints(m, t, g_look.player, now);
         LARGE_INTEGER due;
         due.QuadPart = -20000;  // 2 ms
         if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 50);

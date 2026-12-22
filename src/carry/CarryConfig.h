@@ -1,6 +1,6 @@
 #pragma once
-// Holsters at the hips, the hands' words (docs/HOLSTERS.md "The words"): rubiconvr_holsters.txt next to the game's exe,
-// read again every 250 ms. No file: the feature is off. Distances are the PLAYER's, in centimetres. Other parts may read
+// Holsters behind the shoulders, the hands' words (docs/HOLSTERS.md "The words"): rubiconvr_holsters.txt next to the game's
+// exe, read again every 250 ms. No file: the feature is off. Distances are the PLAYER's, in centimetres. Other parts may read
 // words of their own from the same file: one this part does not know is named in the log.
 // Pure (no Windows or game code): carry_flow_selftest.
 
@@ -19,40 +19,35 @@ struct Config {
     bool on = false;
     bool sim = false;             // tried without the picture: this part says more in the log
     bool stows = true;            // no word: false when only the reloads are on, and need their grips kept (ForReloads)
-    // Where the hips are (`height`, `hip`): the magazines' own (reload/ReloadConfig.h). How near is there (`zone_*`) is
-    // wider here: in run64 the pilot's hands stopped 24 to 39 cm from the hips and never got into the magazines' 26.
-    reload::hands::Config place = Wide();
-    float across = 10;            // cm past the body's middle: from there on a hand is at the other hip
-    // The same run had both hands within this zone more than half the time, just holding the guns. So being there is not
-    // enough: the hand must have come, with the grip open, a moment ago.
-    float stay = 1.5f;            // s after it came that a grip still stows
-    float nearer = 8;             // cm nearer the hip than it was: it has come (again); as much further off: it has gone
-    // A grip squeezed a little too soon, on the way to the hip. Off: only an open hand comes to a hip.
+    // The holsters, one over each shoulder, from the neck (reload::hands::BodyFrame): sideways, above it, behind it. Where the
+    // pilot reached in run69: six times, 12 to 18 out, 10 to 19 above, 10 behind to 5 ahead.
+    float out = 17, up = 14, back = 4;
+    float zone = 24;              // this near one of them the grip is the holster's
+    float front = 10;             // and no further ahead of the neck than this: a gun raised to aim is
+    float keep = 4;               // past both by this the hand has left: arms at rest came to 28 cm of it (run69)
+    float lost = 3;               // s a hand the headset lost there still counts as there
+    float across = 10;            // cm past the body's middle: from there on a hand is behind the other shoulder
+    // A grip squeezed a little too soon, on the way there. Off: only an open hand takes a holster.
     float early = 0;              // s it may wait for the hand to arrive
     float band = 8;               // cm around the zone where it may
     float way = 0.2f;             // s the weapon flies the last bit
-    bool cross = true;            // either hip for either hand; else each hand its own
+    bool cross = false;           // either shoulder for either hand; else each hand its own
     // Against stowing by accident: the grip fires the shoulder weapon then, as anywhere.
     float guard = 0.3f;           // s after the hand's trigger was last pulled
     float slow = 450;             // cm/s: a hand faster than this swings past
     bool withhold = true;         // the trigger of a weapon that is not in the hand does not reach the game
     bool hint = true;             // Near
     bool log = true;
+    // Where the magazines are: the reload's own words (reload/ReloadConfig.h), handed in with its state. No word here.
+    reload::hands::Config hips;
 
-    static reload::hands::Config Wide() {
-        reload::hands::Config p;
-        p.zone = 45;
-        p.front = 30;
-        p.keep = 12;
-        return p;
-    }
     // Without the holsters' file: every weapon stays in its hand, and only a grip that takes a magazine is kept from the
-    // game (CarryFlow.h "WITH THE RELOADS"), at the reload's own hips.
+    // game (CarryFlow.h "AT THE HIPS").
     static Config ForReloads(const reload::hands::Config& words) {
         Config c;
         c.on = true;
         c.stows = c.withhold = c.hint = false;
-        c.place = words;
+        c.hips = words;
         return c;
     }
 };
@@ -77,11 +72,9 @@ inline ConfigParse ParseConfig(std::string_view text) {
         float lo, hi;
     };
     const Ranged numbers[] = {
-        {"height", &c.place.height, 100, 230}, {"zone_size", &c.place.zone, 5, 100}, {"zone_front", &c.place.front, -50, 100},
-        {"zone_keep", &c.place.keep, 0, 50},   {"band", &c.band, 0, 50},             {"early", &c.early, 0, 1},
-        {"way", &c.way, 0, 2},                 {"guard", &c.guard, 0, 3},            {"slow", &c.slow, 20, 2000},
-        {"across", &c.across, 0, 50},         {"stay", &c.stay, 0.2f, 1000},
-        {"nearer", &c.nearer, 2, 100},
+        {"zone_size", &c.zone, 5, 100}, {"zone_front", &c.front, -50, 50}, {"zone_keep", &c.keep, 0, 50}, {"lost", &c.lost, 0, 60},
+        {"band", &c.band, 0, 50},       {"early", &c.early, 0, 1},         {"way", &c.way, 0, 2},         {"guard", &c.guard, 0, 3},
+        {"slow", &c.slow, 20, 2000},    {"across", &c.across, 0, 50},
     };
     struct Switch {
         const char* word;
@@ -124,29 +117,31 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "holsters" && (arg == "on" || arg == "off")) c.on = arg == "on";
         else if (key == "sides" && (arg == "own" || arg == "either")) c.cross = arg == "either";
         else if (key == "sides") add(&r.errors, at + "sides takes own or either");
-        else if (key == "hip" && w.size() == 4 && Number(w[1], &v) && Number(w[2], &u) && Number(w[3], &t) && v >= 0 && v <= 60 &&
-                 u >= 0 && u <= 120 && t >= -50 && t <= 50) {
-            c.place.hipOut = v;
-            c.place.hipDown = u;
-            c.place.hipBack = t;
-        } else if (key == "hip") add(&r.errors, at + "hip takes three distances: out, down (0: from height), back");
+        else if (key == "shoulder" && w.size() == 4 && Number(w[1], &v) && Number(w[2], &u) && Number(w[3], &t) && v >= 0 && v <= 60 &&
+                 u >= -60 && u <= 60 && t >= -20 && t <= 60) {
+            c.out = v;
+            c.up = u;
+            c.back = t;
+        } else if (key == "shoulder") add(&r.errors, at + "shoulder takes three distances: out, above the neck, behind it");
+        // Words from when the holsters were at the hips.
+        else if (key == "hip" || key == "height") add(&r.errors, at + key + " is the reload's word: the holsters are behind the shoulders, `shoulder OUT UP BACK`");
+        else if (key == "stay" || key == "nearer") add(&r.errors, at + key + " is not needed any more: an open hand behind the shoulder has the holster as long as it is there");
         else add(&r.others, key);
     }
     if (!c.on) {
         r.notes = "off";
         return r;
     }
-    char s[800], soon[80] = "";
+    char s[900], soon[80] = "";
     if (c.early > 0) std::snprintf(soon, sizeof(soon), ", or up to %g s too soon within %g cm more", c.early, c.band);
     std::snprintf(s, sizeof(s),
-                  "on; the grip stows and draws within %g cm of %s hip, at most %g ahead (left %g past that), height %g (hips %.0f "
-                  "under the neck, %g out, %g back; the other one from %g past the middle); only a hand that came there open%s, and "
-                  "stows for %g s after it came or came %g cm nearer; the weapon flies %g s; not within %g s of the trigger, nor "
-                  "faster than %g cm/s; a stowed weapon's trigger %s; tick %s%s",
-                  c.place.zone, c.cross ? "either" : "the hand's own", c.place.front, c.place.keep, c.place.height,
-                  reload::hands::HipDown(c.place), c.place.hipOut, c.place.hipBack, c.across, soon, c.stay, c.nearer, c.way, c.guard,
-                  c.slow, c.withhold ? "withheld" : "passed on",
-                  c.hint ? "on" : "off", c.sim ? "; SIM: no picture needed, every tick is logged" : "");
+                  "on; the grip stows and draws behind %s shoulder: within %g cm of a place %g out, %g above and %g behind the neck, at most "
+                  "%g ahead of it (left %g past that; the other one from %g past the middle); only a hand that is open there%s; one the "
+                  "headset loses there counts for %g s; the weapon flies %g s; not within %g s of the trigger, nor faster than %g cm/s; a "
+                  "stowed weapon's trigger %s; tick %s%s",
+                  c.cross ? "either" : "the hand's own", c.zone, c.out, c.up, c.back, c.front, c.keep, c.across, soon, c.lost, c.way,
+                  c.guard, c.slow, c.withhold ? "withheld" : "passed on", c.hint ? "on" : "off",
+                  c.sim ? "; SIM: no picture needed, every tick is logged" : "");
     r.notes = s;
     return r;
 }

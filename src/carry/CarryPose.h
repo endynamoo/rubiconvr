@@ -1,11 +1,13 @@
 #pragma once
 
-// Holsters, the picture (docs/HOLSTERS.md): a stowed weapon hangs at the AC's hip, flies the last bit into the hand (the
-// magnet), and the empty hand opens. Works on the VRIK body's answer (body/VrikFrame.h) right after its solve, once a
-// game frame, in the AC's model space: the AC's own travel (229 m/s in a boost) is not in it. Pure: carry_pose_selftest.
+// Holsters, the picture (docs/HOLSTERS.md): a stowed weapon hangs on the AC's back behind that shoulder, flies the last bit
+// into the hand (the magnet), and the empty hand opens. Works on the VRIK body's answer (body/VrikFrame.h) right after its
+// solve, once a game frame, in the AC's model space: the AC's own travel (229 m/s in a boost) is not in it. Pure:
+// carry_pose_selftest.
 //
-// - HipRig: the pelvis (the lowest bone both thighs hang from) and the thighs, of any leg type; a tank has no thighs.
-// - AtHip: the weapon bone's place at a hip, from the GAME's pose: it goes with the pelvis, never with the head.
+// - BackRig: the chest and where the shoulders are on it, of any AC: the legs do not matter.
+// - AtBack: the weapon bone's place there. It hangs from the CHEST as it is drawn, turned with the player's own torso, never
+//   from the clavicle: that one goes along with an arm that reaches.
 // - CarryPoser: how far each weapon is on its way (Update, before the solve: the solver needs to know the empty hands), and
 //   the bones (Apply, after it). Nothing jumps: a change of mind starts from where the weapon is shown, and a state that
 //   comes late, or stops coming, is moved to at a limited speed.
@@ -37,77 +39,44 @@ inline constexpr uint64_t kCarryMs = 500;       // a Carry older than this is no
 inline constexpr float kOwnSeconds = 0.35f;     // the way when nobody gives one (`show`, or the Carry gone)
 inline constexpr float kFastest = 8.0f;         // of the way a second: 1/8 s for the whole of it at least, whatever `way` says
 inline constexpr float kTurnSpeed = 1440 * vrik::kRad;  // the weapon's fastest turn on its way
-inline constexpr float kMostSpread = 1.2f;      // metres: a leg pushes the weapon out no further than this
+inline constexpr float kPast = 0.5f;            // metres: the way passes the shoulder no further inside it than this
+inline constexpr float kAhead = 1.0f;           // metres ahead of the shoulder from which on the way goes over it in full
 inline constexpr float kMostStep = 0.05f;       // seconds: a longer gap counts as this much (a hitch is not a jump)
 
-// ---- The hips ------------------------------------------------------------------------------------------------------
+// ---- The back ------------------------------------------------------------------------------------------------------
 
-struct HipRig {
+struct BackRig {
     bool ok = false;
     const char* why = "the skeleton is not known yet";  // when not ok (a constant)
-    int pelvis = -1;
-    std::string pelvisName;
-    Quat pelvisRest;
+    int chest = -1;                        // the bone the shoulders hang from
+    std::string chestName;
+    Quat chestRest;
     V3 fwd{0, 0, -1}, up{0, 1, 0}, right{-1, 0, 0};  // the model's own, at rest
-    int legs[kSides] = {};                 // thighs on that side: 1, or 2 on four legs, 0 on a tank
-    int thigh[kSides][2] = {{-1, -1}, {-1, -1}};
-    int knee[kSides] = {-1, -1};           // one leg on that side: its Calf bone
-    float half = 1.3f;                     // no thighs: metres from the middle
+    V3 shoulder[kSides];                   // the upper arm's joint at rest, in the chest's own frame
     int fore[2] = {-1, -1};
     std::vector<uint8_t> below;            // Solution::below
     std::vector<int> weaponTree[2], fingerTree[2];  // parents before children
     std::vector<uint8_t> joint;            // 1: a finger's joint
 };
 
-inline HipRig MakeHipRig(const std::vector<std::string>& names, const std::vector<int16_t>& parents, const vrik::BodyRig& rig) {
+inline BackRig MakeBackRig(const std::vector<std::string>& names, const std::vector<int16_t>& parents, const vrik::BodyRig& rig) {
     using namespace vrik;
-    HipRig h;
-    if (!rig.Usable() || names.size() != parents.size() || static_cast<size_t>(rig.n) != names.size()) {
-        h.why = "the skeleton has no two arms and a head";
+    BackRig h;
+    if (!rig.Usable() || names.size() != parents.size() || static_cast<size_t>(rig.n) != names.size() || rig.chest < 0 || rig.chest >= rig.n) {
+        h.why = "the skeleton has no chest with two arms and a head";
         return h;
     }
     h.fwd = UnitOr({rig.front.x, 0, rig.front.z}, h.fwd);
     h.right = Cross(h.up, h.fwd);  // the game's rule (VrikMath.h ModelAxes)
-    auto endsWith = [](const std::string& s, const char* tail) {
-        const size_t n = std::strlen(tail);
-        return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
-    };
-    const float middle = Dot(rig.restModel[rig.head].t, h.right);
-    std::vector<int> thighs;
-    for (int i = 0; i < rig.n; ++i) {
-        if (!endsWith(names[i], "_Thigh") || names[i].find("Offset") != std::string::npos) continue;
-        const int side = Dot(rig.restModel[i].t, h.right) > middle ? 1 : 0;
-        if (h.legs[side] >= 2) continue;
-        h.thigh[side][h.legs[side]++] = i;
-        thighs.push_back(i);
-    }
-    for (int side = 0; side < kSides; ++side) {
-        if (h.legs[side] != 1) continue;
-        const std::string& t = names[h.thigh[side][0]];
-        const int calf = FindBone(names, t.substr(0, t.size() - 5) + "Calf");
-        if (calf >= 0 && IsUnder(parents, calf, h.thigh[side][0])) h.knee[side] = calf;
-    }
-    if (h.legs[0] && h.legs[1]) {
-        for (int b = parents[thighs[0]]; b >= 0 && h.pelvis < 0; b = parents[b])
-            if (std::all_of(thighs.begin(), thighs.end(), [&](int t) { return IsUnder(parents, t, b); })) h.pelvis = b;
-    } else {
-        h.legs[0] = h.legs[1] = 0;  // a side without a leg: not a pair of legs we know
-        h.knee[0] = h.knee[1] = -1;
-        h.pelvis = FindBone(names, "Pelvis_Rot_XYZ");
-        if (h.pelvis < 0) h.pelvis = FindBone(names, "Pelvis");
-        const float shoulders = Len(rig.restModel[rig.arm[0].upper].t - rig.restModel[rig.arm[1].upper].t);
-        if (shoulders > 1.0f && shoulders < 20.0f) h.half = 0.28f * shoulders;
-    }
-    if (h.pelvis < 0) {
-        h.why = "the skeleton has no pelvis by a name known";
-        return h;
-    }
-    h.pelvisName = names[h.pelvis];
-    h.pelvisRest = rig.restModel[h.pelvis].q;
+    h.chest = rig.chest;
+    h.chestName = names[rig.chest];
+    const Qs& chest = rig.restModel[rig.chest];
+    h.chestRest = chest.q;
     h.below.assign(static_cast<size_t>(rig.n), 0);
     h.joint.assign(static_cast<size_t>(rig.n), 0);
     for (int side = 0; side < 2; ++side) {
         const ArmBones& a = rig.arm[side];
+        h.shoulder[side] = Rot(QConj(chest.q), rig.restModel[a.upper].t - chest.t);
         h.fore[side] = a.fore;
         for (int b : rig.armTree[side]) {
             if (b != a.fore && IsUnder(parents, b, a.fore)) h.below[b] = static_cast<uint8_t>(1 + side * 2 + (IsUnder(parents, b, a.hand) ? 1 : 0));
@@ -123,7 +92,7 @@ inline HipRig MakeHipRig(const std::vector<std::string>& names, const std::vecto
     return h;
 }
 
-// The barrel's frame (x along it, y its upper side) for `hang`'s three angles, from the pelvis' own directions.
+// The barrel's frame (x along it, y its upper side) for `hang`'s three angles, from the chest's own directions.
 inline Quat HangFrame(V3 fwd, V3 up, V3 outward, const float hang[3]) {
     using namespace vrik;
     const float p = hang[0] * kRad, y = hang[1] * kRad, r = hang[2] * kRad;
@@ -133,25 +102,25 @@ inline Quat HangFrame(V3 fwd, V3 up, V3 outward, const float hang[3]) {
     return FromAxes(barrel, turned, Cross(barrel, turned));
 }
 
-struct HipPlace {
-    Qs at;        // the barrel's frame at the grip, model space
-    V3 outward;   // unit, away from the body on that side
-    float pushed = 0;  // metres the leg's spread moved it out
+struct BackPlace {
+    Qs at;                    // the barrel's frame at the grip, model space
+    V3 shoulder;              // that side's joint
+    V3 fwd, up, outward;      // the chest's; outward: away from the body on that side
 };
 
-inline HipPlace AtHip(const HipRig& h, const std::vector<Qs>& game, int side, const PoseConfig& c) {
+// `m`: the body as it is drawn, with the player's torso in it.
+inline BackPlace AtBack(const BackRig& h, const std::vector<Qs>& m, int side, const PoseConfig& c) {
     using namespace vrik;
-    HipPlace r;
-    const Quat turn = QNorm(QMul(game[h.pelvis].q, QConj(h.pelvisRest)));
-    const V3 fwd = Rot(turn, h.fwd), up = Rot(turn, h.up);
+    BackPlace r;
+    const Qs& chest = m[h.chest];
+    const Quat turn = QNorm(QMul(chest.q, QConj(h.chestRest)));
+    r.fwd = Rot(turn, h.fwd);
+    r.up = Rot(turn, h.up);
     r.outward = Rot(turn, h.right) * (side == 0 ? -1.0f : 1.0f);
-    V3 joint = game[h.pelvis].t + r.outward * h.half;
-    if (h.legs[side] == 1) joint = game[h.thigh[side][0]].t;
-    else if (h.legs[side] == 2) joint = (game[h.thigh[side][0]].t + game[h.thigh[side][1]].t) * 0.5f;
-    if (h.knee[side] >= 0) r.pushed = std::clamp(Dot(game[h.knee[side]].t - joint, r.outward), 0.0f, kMostSpread) * c.spread;
+    r.shoulder = chest.t + Rot(chest.q, h.shoulder[side]);
     const float* o = c.place[side];
-    r.at.t = joint + r.outward * (o[0] + r.pushed) + up * o[1] + fwd * o[2];
-    r.at.q = HangFrame(fwd, up, r.outward, c.hang[side]);
+    r.at.t = r.shoulder + r.outward * o[0] + r.up * o[1] + r.fwd * o[2];
+    r.at.q = HangFrame(r.fwd, r.up, r.outward, c.hang[side]);
     return r;
 }
 
@@ -162,13 +131,22 @@ inline float Ease(float t) {
     return t * t * (3 - 2 * t);
 }
 
-// `a` of the way from the hand to the hip: a small bow outward, the shorter turn. Short ways bow less.
-inline Qs OnTheWay(const Qs& hand, const Qs& hip, float a, V3 outward, float arc) {
+// `a` of the way from the hand to the back, the shorter turn. From a hand that is behind the shoulder already, as it is when
+// the pilot reaches there, the way is straight. From one ahead of it (`show`, a controller lost) a straight way would go
+// through the chest, so it is lifted: `arc` metres over the joint where it passes the shoulder, and none at either end.
+inline Qs OnTheWay(const Qs& hand, const Qs& end, float a, const BackPlace& at, float arc) {
     using namespace vrik;
+    a = std::clamp(a, 0.0f, 1.0f);
     Qs x = hand;
-    const float bow = std::min(arc, 0.25f * Len(hip.t - hand.t)) * std::sin(kPi * std::clamp(a, 0.0f, 1.0f));
-    x.t = Lerp(hand.t, hip.t, a) + outward * bow;
-    x.q = Nlerp(hand.q, hip.q, a);
+    x.t = Lerp(hand.t, end.t, a);
+    x.q = Nlerp(hand.q, end.q, a);
+    const float ahead = Dot(hand.t - at.shoulder, at.fwd), behind = -Dot(end.t - at.shoulder, at.fwd);
+    if (ahead <= 0 || behind <= 0) return x;
+    const float pass = ahead / (ahead + behind);
+    const V3 there = Lerp(hand.t, end.t, pass) - at.shoulder;
+    const V3 lift = at.up * std::max(0.0f, arc - Dot(there, at.up)) + at.outward * std::max(0.0f, -kPast - Dot(there, at.outward));
+    const float part = a <= pass ? a / pass : (1 - a) / (1 - pass);
+    x.t = x.t + lift * (std::sin(0.5f * kPi * part) * Ease(ahead / kAhead));
     return x;
 }
 
@@ -199,12 +177,12 @@ public:
                 way = std::isfinite(want.way) ? std::clamp(want.way, 0.0f, 1.0f) : 1.0f;
                 source = 2;
             }
-            const int hip = want.side < kSides ? want.side : w;
+            const int side = want.side < kSides ? want.side : w;
             s.stowing = want.place == Place::Holster;
-            if (s.stowing && (first || s.a <= 0)) s.hip = hip;
-            if (!s.stowing && first) s.hip = want.from < kSides ? want.from : w;  // on its way out of that hip
+            if (s.stowing && (first || s.a <= 0)) s.side = side;
+            if (!s.stowing && first) s.side = want.from < kSides ? want.from : w;  // on its way from behind that shoulder
             float goal = s.stowing ? 1.0f : 0.0f;
-            if (s.stowing && s.hip != hip) {  // from one hip to the other: by the hand
+            if (s.stowing && s.side != side) {  // from one shoulder to the other: by the hand
                 goal = 0;
                 way = -1;
             }
@@ -231,14 +209,13 @@ public:
     bool Empty(int hand) const { return hand >= 0 && hand < 2 && s_[hand].stowing; }
     // The weapon is in its hand and has arrived: it may aim and fire.
     bool InHand(int weapon) const { return weapon < 0 || weapon >= kWeapons || (!s_[weapon].stowing && s_[weapon].a <= 0); }
-    // 0 in the hand .. 1 at the hip, as shown.
+    // 0 in the hand .. 1 on the back, as shown.
     float Away(int weapon) const { return s_[weapon].a; }
     bool Busy() const { return s_[0].a > 0 || s_[1].a > 0; }
-    float Pushed(int weapon) const { return s_[weapon].pushed; }  // metres, by the leg's spread
 
     // After it: `m` is the whole body in model space with the player's arms in it (the game's own pose when they are not).
     // Moves each weapon that is away and opens its hand's fingers; nothing else. False when it moved nothing.
-    bool Apply(const HipRig& h, const vrik::BodyRig& rig, const PoseConfig& c, const vrik::Config& v, const std::vector<Qs>& game,
+    bool Apply(const BackRig& h, const vrik::BodyRig& rig, const PoseConfig& c, const vrik::Config& v, const std::vector<Qs>& game,
                std::vector<Qs>* pose) {
         using namespace vrik;
         std::vector<Qs>& m = *pose;
@@ -252,13 +229,12 @@ public:
                 continue;
             }
             const ArmBones& a = rig.arm[w];
-            const HipPlace hip = AtHip(h, game, s.hip, c);
-            s.pushed = hip.pushed;
-            Qs end = hip.at;  // the bone's place there, the barrel's frame turned back into the bone's
-            end.q = QNorm(QMul(hip.at.q, QConj(aim::BarrelInBone(v.barrel, v.barrelUp, w))));
+            const BackPlace at = AtBack(h, m, s.side, c);
+            Qs end = at.at;  // the bone's place there, the barrel's frame turned back into the bone's
+            end.q = QNorm(QMul(at.at.q, QConj(aim::BarrelInBone(v.barrel, v.barrelUp, w))));
             const Qs held = InTheHand(rig, a, game);
             const Qs gun0 = Mul(m[a.hand], held), wrist0 = m[a.wrist];
-            Qs gun = OnTheWay(gun0, end, s.a, hip.outward, c.arc), wrist = OnTheWay(wrist0, end, s.a, hip.outward, c.arc);
+            Qs gun = OnTheWay(gun0, end, s.a, at, c.arc), wrist = OnTheWay(wrist0, end, s.a, at, c.arc);
             if (!s.seen) {
                 s.gunTurn = s.a < 1 ? gun0.q : gun.q;
                 s.wristTurn = s.a < 1 ? wrist0.q : wrist.q;
@@ -304,7 +280,7 @@ public:
     // A weapon's place goes into the model array alone, never into the local one: the game often writes only a bone's turn
     // there and leaves its place (run64 [live], body/VrikFrame.h ArmOffsets), so the weapon would hang beside its hand for
     // good once we let go. The model array the game composes anew each frame. Nothing hangs from these bones.
-    void Put(const HipRig& h, const vrik::BodyRig& rig, vrik::Solution* out) const {
+    void Put(const BackRig& h, const vrik::BodyRig& rig, vrik::Solution* out) const {
         std::memset(out->below, 0, sizeof(out->below));
         for (int w = 0; w < kWeapons; ++w) {
             out->away[w] = s_[w].shown ? 1 : 0;
@@ -322,27 +298,27 @@ public:
     }
 
     // The bone `carrier` names, when it may be moved: below that arm's elbow, and the hand does not hang from it. -1: none.
-    static int Carrier(const HipRig& h, const vrik::BodyRig& rig, const PoseConfig& c, int w) {
+    static int Carrier(const BackRig& h, const vrik::BodyRig& rig, const PoseConfig& c, int w) {
         const int b = c.carrierBone[w];
         if (b < 0 || b >= rig.n || static_cast<size_t>(b) >= h.below.size() || h.below[b] != 1 + w * 2) return -1;
         return vrik::IsUnder(rig.parents, rig.arm[w].hand, b) ? -1 : b;
     }
 
     // For the log, once a second.
-    std::string Text(const HipRig& h) const {
+    std::string Text(const BackRig& h) const {
         char t[480];
         std::string s = "carry: ";
-        if (!h.ok) return s + "no hips: " + h.why;
-        std::snprintf(t, sizeof(t), "the hips hang from %s, thighs L %d R %d%s", h.pelvisName.c_str(), h.legs[0], h.legs[1],
+        if (!h.ok) return s + "no back to hang a weapon on: " + h.why;
+        std::snprintf(t, sizeof(t), "stowed weapons hang from %s%s", h.chestName.c_str(),
                       live_ ? "" : "; nobody says where the weapons are (no Carry): in the hands unless `show`");
         s += t;
         for (int w = 0; w < kWeapons; ++w) {
             const State& x = s_[w];
             const char* name = w == 0 ? "L" : "R";
-            if (!x.shown) std::snprintf(t, sizeof(t), " | %s in its hand%s", name, x.a > 0 ? " (NOT drawn at the hip: no body to put it on)" : "");
+            if (!x.shown) std::snprintf(t, sizeof(t), " | %s in its hand%s", name, x.a > 0 ? " (NOT drawn on the back: no body to put it on)" : "");
             else
-                std::snprintf(t, sizeof(t), " | %s %.2f of the way to the %s hip, its grip at (%.2f,%.2f,%.2f), pushed out %.2f m by the leg", name, x.a,
-                              x.hip == 0 ? "left" : "right", x.gun.t.x, x.gun.t.y, x.gun.t.z, x.pushed);
+                std::snprintf(t, sizeof(t), " | %s %.2f of the way behind the %s shoulder, its grip at (%.2f,%.2f,%.2f)", name, x.a,
+                              x.side == 0 ? "left" : "right", x.gun.t.x, x.gun.t.y, x.gun.t.z);
             s += t;
         }
         return s;
@@ -351,8 +327,8 @@ public:
 private:
     struct State {
         bool stowing = false;
-        int hip = 0;
-        float a = 0;        // shown: 0 in the hand, 1 at the hip
+        int side = 0;       // behind which shoulder
+        float a = 0;        // shown: 0 in the hand, 1 on the back
         float from = 0;     // where the present way's curve begins (laid through what is shown: it may lie outside 0..1)
         float t = 0;        // our own clock for a way nobody gives
         float way = 0;      // last frame's (-1: ours)
@@ -362,7 +338,6 @@ private:
         bool shown = false;  // the rest is this frame's
         Qs gun, handThere, wristThere;
         int extra = -1;     // the carrier moved along
-        float pushed = 0;
     };
 
     // The weapon bone in its hand: as the game has it, or as at rest when the game keeps it elsewhere (a slash moves it).

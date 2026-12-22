@@ -1,4 +1,4 @@
-// The aim dots' headset side (xr/XrAimDots.h). One small swapchain holds both marks side by side; it is drawn once
+// The aim dots' headset side (xr/XrAimDots.h). One small swapchain holds both marks and both lines at every strength; it is drawn once
 // (and again when their colours change) and shown from then on: a swapchain's last released image stays the one
 // submitted (OpenXR 1.0, 10.1).
 #include "xr/XrAimDots.h"
@@ -28,7 +28,7 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-constexpr UINT kWidth = 2 * aim::kMarkPx, kHeight = aim::kMarkPx;
+constexpr UINT kWidth = aim::kAtlasW, kHeight = aim::kAtlasH;
 constexpr UINT kPitch = (kWidth * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) / D3D12_TEXTURE_DATA_PITCH_ALIGNMENT *
                         D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
 
@@ -100,11 +100,12 @@ void Reload(uint64_t nowMs) {
         p = aim::ParseDots(std::string_view(buf, n));
     }
     g_config = p.config;
-    Log("aim dots: %ls %s: %s, %.2f deg across, %.0f m along each barrel, colours %06X (left, a ring) and %06X (right, a "
-        "dot)%s%s",
-        aim::kDotsFile, has ? "read" : "is gone", g_config.on ? "on" : "off", static_cast<double>(g_config.sizeDeg),
-        static_cast<double>(g_config.distanceM), g_config.colour[0], g_config.colour[1], p.errors.empty() ? "" : "; IGNORED: ",
-        p.errors.c_str());
+    Log("aim dots: %ls %s: %s, a dot %s, %.2f deg across, %.0f m along each barrel, a line of %.0f m from the muzzle, fading from "
+        "%.0f to %.0f deg off the look, on blades %s, colours %06X (left, a ring) and %06X (right, a dot)%s%s",
+        aim::kDotsFile, has ? "read" : "is gone", g_config.on ? "on" : "off", g_config.dot ? "on" : "off",
+        static_cast<double>(g_config.sizeDeg), static_cast<double>(g_config.distanceM), static_cast<double>(g_config.lineM),
+        static_cast<double>(g_config.fadeFromDeg), static_cast<double>(g_config.fadeToDeg), g_config.blades ? "too" : "not",
+        g_config.colour[0], g_config.colour[1], p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
 }
 
 bool MakeSwapchain() {
@@ -160,8 +161,7 @@ bool FillUpload() {
     auto byte = [](float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
     for (UINT y = 0; y < kHeight; ++y) {
         for (UINT x = 0; x < kWidth; ++x) {
-            const int hand = x < static_cast<UINT>(aim::kMarkPx) ? 0 : 1;
-            const aim::Texel t = aim::MarkTexel(hand, static_cast<int>(x) - hand * aim::kMarkPx, static_cast<int>(y), g_config.colour[hand]);
+            const aim::Texel t = aim::AtlasTexel(static_cast<int>(x), static_cast<int>(y), g_config.colour);
             const float c[3] = {srgb ? aim::ToSrgb(t.r) : t.r, srgb ? aim::ToSrgb(t.g) : t.g, srgb ? aim::ToSrgb(t.b) : t.b};
             uint8_t* p = rows + static_cast<size_t>(y) * kPitch + static_cast<size_t>(x) * 4;
             p[bgra ? 2 : 0] = byte(c[0]);
@@ -233,7 +233,7 @@ void Begin(const SessionInfo& info) {
     g_logged[0] = g_logged[1] = false;
 }
 
-int Frame(bool show, uint64_t shownHeadFrame, const XrCompositionLayerBaseHeader* out[kMostLayers]) {
+int Frame(bool show, uint64_t shownHeadFrame, uint64_t shownGameFrame, const XrCompositionLayerBaseHeader* out[kMostLayers]) {
     if (g_broken) return 0;
     Reload(GetTickCount64());
     if (!g_config.on || !show) return 0;
@@ -242,21 +242,31 @@ int Frame(bool show, uint64_t shownHeadFrame, const XrCompositionLayerBaseHeader
     int count = 0;
     for (int hand = 0; hand < 2; ++hand) {
         aim::ViewRay ray;
-        if (!aim::ViewRayFor(hand, shownHeadFrame, &ray)) continue;
+        if (!aim::ViewRayFor(hand, shownHeadFrame, shownGameFrame, &ray) || (ray.blade && !g_config.blades)) continue;
+        const int level = aim::LevelFor(aim::Raised(ray, head.head, g_config));
+        if (level < 0) continue;  // the gun hangs down, or points far off to the side
+        auto add = [&](int cell, const stereo::Pose& pose, float w, float h) {
+            XrCompositionLayerQuad& q = g_layers[count];
+            q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+            q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;  // premultiplied
+            q.space = g_info.local;
+            q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+            q.subImage.swapchain = g_swapchain;
+            q.subImage.imageRect = {{cell * aim::kMarkPx, level * aim::kMarkPx}, {aim::kMarkPx, aim::kMarkPx}};
+            q.pose = XrPosef{{pose.q.x, pose.q.y, pose.q.z, pose.q.w}, {pose.p.x, pose.p.y, pose.p.z}};
+            q.size = {w, h};
+            out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+        };
+        if (g_config.lineM > 0) {
+            const aim::LinePlace l = aim::PlaceLine(ray, head.head, g_config.lineM, camwrite::EyeScale());
+            if (l.lengthM > 0 && std::isfinite(l.widthM)) add(2 + hand, l.pose, l.widthM, l.lengthM);
+        }
+        if (!g_config.dot) continue;
         float metres = g_config.distanceM;
         const bool hit = aim::HitDistance(hand, &metres);
         const aim::DotPlace d = aim::PlaceDot(ray, head.head, metres, camwrite::EyeScale(), g_config.sizeDeg);
         if (!(d.sizeM > 0) || !std::isfinite(d.sizeM)) continue;
-        XrCompositionLayerQuad& q = g_layers[count];
-        q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;  // premultiplied
-        q.space = g_info.local;
-        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-        q.subImage.swapchain = g_swapchain;
-        q.subImage.imageRect = {{hand * aim::kMarkPx, 0}, {aim::kMarkPx, aim::kMarkPx}};
-        q.pose = XrPosef{{d.pose.q.x, d.pose.q.y, d.pose.q.z, d.pose.q.w}, {d.pose.p.x, d.pose.p.y, d.pose.p.z}};
-        q.size = {d.sizeM, d.sizeM};
-        out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
+        add(hand, d.pose, d.sizeM, d.sizeM);
         if (!g_logged[hand]) {
             g_logged[hand] = true;
             Log("aim dots: the %s gun's mark shows at (%.1f, %.1f, %.1f) in LOCAL, %.1f m from the head (%s %.0f m along the "

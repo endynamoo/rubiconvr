@@ -8,7 +8,9 @@ The design is [docs/DESIGN.md](docs/DESIGN.md).
 
 - Single-player, offline. The mod runs only when the game is started without Easy Anti-Cheat. Never patch,
   disable or work around the anti-cheat; never touch online play, PvP or networking.
-- Keep it simple: the game as it is, in VR. New game systems need the maintainer's yes first.
+- Not a one-to-one conversion: features are tweaked or reinvented where that feels better in VR. The player performs the
+  motion instead of pressing a button, unless it really needs one. Keep each feature simple; new game systems need the
+  maintainer's yes first.
 - No game assets in the repository: no extracted meshes, textures, audio, archives or saves. Features must
   work without game-derived files.
 - Anything that writes game memory sits behind a switch or a validated state, with a fail-safe.

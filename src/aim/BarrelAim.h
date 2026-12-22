@@ -185,4 +185,12 @@ inline V3 MuzzleAt(V3 bone, Quat barrel, const float muzzle[3]) {
     return bone + ahead * muzzle[0] + up * muzzle[1] + vrik::Cross(up, ahead) * muzzle[2];  // the game's rule: right = up x ahead
 }
 
+// Where the bullet is made: on the barrel's own line, but further back than its end, inside the gun. The game draws a shot
+// back to its own side of a wall the barrel is poked through (+0x735050, +0x14ABC50); a shot that takes our matrix is not
+// checked. So it starts where the hand is: a wall or an enemy between the hand and the muzzle is hit, not passed.
+// `ahead`: the muzzle's distance from the weapon bone, `start`: the shot's (never past the muzzle). `dir`: unit.
+inline V3 ShotStart(V3 muzzle, V3 dir, float ahead, float start) {
+    return muzzle - dir * std::max(0.0f, ahead - start);
+}
+
 }  // namespace rv::aim

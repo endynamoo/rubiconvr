@@ -424,6 +424,12 @@ int main() {
             }
         }
         CheckUnder(at, 0.005, "the ray starts at the muzzle of the posed weapon, 4 km out, metres off");
+        {
+            const V3 m{10, 20, 30}, d = Toward(30, 20);
+            const V3 in = aim::ShotStart(m, d, 3.6f, 1.3f), same = aim::ShotStart(m, d, 1.3f, 1.3f), past = aim::ShotStart(m, d, 1.0f, 1.3f);
+            Check(std::fabs(Len(m - in) - 2.3f) < 1e-4f && Apart(m - in, d) < 0.05f && Len(same - m) == 0 && Len(past - m) == 0,
+                  "the shot starts on the barrel's line, back inside the gun, never past the muzzle");
+        }
         CheckUnder(along, 0.05, "... runs along the player's own aim in the world, degrees off");
         CheckUnder(view, 0.05, "... and is the same ray in the player's space, degrees off");
         CheckUnder(eyes, 0.01, "... from the same place against the eyes, metres off");
@@ -449,9 +455,21 @@ int main() {
         }
         Check(aim::LatestRay(1, &r) && r.origin[1] == 7 && r.dir[2] == 1 && !aim::LatestRay(0, &r), "the right hand's ray, and only it");
         aim::ViewRay back;
-        Check(aim::ViewRayFor(1, 104, &back) && back.origin.x == 4 && aim::ViewRayFor(1, 0, &back) && back.origin.x == 6 &&
-                  aim::ViewRayFor(1, 999, &back) && back.origin.x == 6,
+        Check(aim::ViewRayFor(1, 104, 0, &back) && back.origin.x == 4 && aim::ViewRayFor(1, 0, 0, &back) && back.origin.x == 6 &&
+                  aim::ViewRayFor(1, 999, 0, &back) && back.origin.x == 6,
               "the mark takes the ray of the image that is shown, the newest when that is not known");
+        // Two game frames with one head pose: only the game's frame tells them apart. And frame 9 was drawn without a solve.
+        for (uint64_t f = 7; f <= 10; ++f) {
+            if (f == 9) continue;
+            v.frame = f;
+            v.headFrame = 107;
+            v.origin.x = static_cast<float>(f);
+            aim::Publish(1, w, v);
+        }
+        Check(aim::ViewRayFor(1, 107, 7, &back) && back.origin.x == 7 && aim::ViewRayFor(1, 107, 8, &back) && back.origin.x == 8 &&
+                  aim::ViewRayFor(1, 107, 9, &back) && back.origin.x == 8 && aim::ViewRayFor(1, 107, 10, &back) && back.origin.x == 10,
+              "... by the image's own game frame, the last solve before it when it had none");
+        Check(aim::ViewRayFor(1, 104, 1, &back) && back.origin.x == 4, "... a game frame older than all that is kept: by the head pose");
         float m = 0;
         Check(!aim::HitDistance(1, &m), "no hit distance until somebody says one");
         aim::SetHitDistance(1, 143);
@@ -460,7 +478,7 @@ int main() {
         aim::Publish(1, w, v);
         Check(!aim::LatestRay(1, &r), "a ray over a quarter of a second old is none");
         aim::Unpublish();
-        Check(!aim::ViewRayFor(1, 0, &back), "unpublished: gone");
+        Check(!aim::ViewRayFor(1, 0, 0, &back), "unpublished: gone");
     }
 
     // ---- Steady: the tremor goes, the hand is not followed late ----
@@ -475,7 +493,7 @@ int main() {
         for (int i = 0; i < 900; ++i) {
             const float t = i / 90.0f, y = 0.15f * std::sin(2 * kPi * 9 * t) + noise(rng), pt = 0.1f * std::sin(2 * kPi * 8 * t + 1) + noise(rng);
             const Quat in = XrToward(20 + y, 10 + pt);
-            const Quat out = f.Step(in, 1.0f / 90, hz, beta);
+            const Quat out = f.Step(in, 1.0f / 90, 4, 0.6f);
             if (i < 90) continue;
             raw2 += std::pow(Deg(QAngle(in, XrToward(20, 10))), 2);
             out2 += std::pow(Deg(QAngle(out, XrToward(20, 10))), 2);
@@ -483,7 +501,24 @@ int main() {
         }
         const double raw = std::sqrt(raw2 / n), out = std::sqrt(out2 / n);
         std::printf("---- a still hand's tremor: %.3f deg in, %.3f deg out (rms)\n", raw, out);
-        CheckUnder(out, 0.5 * raw, "less than half the tremor is left, degrees");
+        CheckUnder(out, 0.5 * raw, "`aim_steady 4 0.6` (the default until run70): less than half the tremor is left, degrees");
+        // The hand as it was measured (runs 69 and 70, held still): 0.3 degrees rms of slow sway, 0.04 of tremor. The sway
+        // is the player's own movement: what a filter hides of it is what the gun is late.
+        double late2[2] = {};
+        for (int k = 0; k < 2; ++k) {
+            aim::SteadyTurn s;
+            for (int i = 0; i < 1800; ++i) {
+                const float t = i / 90.0f;
+                const float sway = 0.33f * std::sin(2 * kPi * 1.3f * t) + 0.26f * std::sin(2 * kPi * 2.6f * t + 1);
+                const Quat in = XrToward(sway + 0.057f * std::sin(2 * kPi * 9 * t), 0);
+                const Quat o = k == 0 ? s.Step(in, 1.0f / 90, 4, 0.6f) : s.Step(in, 1.0f / 90, hz, beta);
+                if (i >= 90) late2[k] += std::pow(Deg(QAngle(o, XrToward(sway, 0))), 2) / 1710;
+            }
+        }
+        std::printf("---- the measured hand: the gun is off the hand's own movement by %.3f deg (4 0.6) and %.3f deg (the default)\n",
+                    std::sqrt(late2[0]), std::sqrt(late2[1]));
+        CheckUnder(std::sqrt(late2[1]), 0.6 * std::sqrt(late2[0]), "the default follows the hand's own movement much closer, degrees");
+        CheckUnder(aim::LagMs(0, hz, beta), 16, "... and is never later than this, ms");
         // A steady sweep, at each speed: how late.
         for (float speed : {5.0f, 30.0f, 100.0f, 300.0f}) {
             aim::SteadyTurn g;
@@ -495,7 +530,7 @@ int main() {
             const float ms = 1000 * behind / speed;
             std::printf("---- sweeping at %.0f deg/s: %.2f deg behind, %.1f ms (the formula says %.1f)\n", speed, behind, ms, aim::LagMs(speed, hz, beta));
             Check(std::fabs(ms - aim::LagMs(speed, hz, beta)) < 0.7f, "... as the formula says");
-            if (speed >= 30) CheckUnder(ms, 11, "... under a headset frame at 90 Hz, ms");
+            CheckUnder(ms, 8.4, "... within a headset frame at 120 Hz, ms");
         }
         // From still to a flick of 90 degrees in 0.3 s: the furthest behind on the way.
         aim::SteadyTurn g;
@@ -508,8 +543,8 @@ int main() {
         CheckUnder(most, 2.0, "a flick is not dragged, degrees");
         g.Step(XrToward(-170, 0), 1.0f / 90, hz, beta);
         CheckUnder(Deg(QAngle(g.q, XrToward(-170, 0))), 0.01, "a jump (a recentre) is taken at once");
-        // Through the whole solve, with the defaults: the gun is as steady as the filter.
-        const Config k = ParseConfig("arms on\nat pose\n").config;
+        // Through the whole solve: the gun is as steady as the filter.
+        const Config k = ParseConfig("arms on\nat pose\naim_steady 4 0.6\n").config;
         Player p;
         Run run;
         float swing = 0;
@@ -636,9 +671,68 @@ int main() {
         Check(p.config.on && p.config.sizeDeg == 0.8f && p.config.distanceM == 120 && p.config.colour[0] == 0xFF0000 && p.config.colour[1] == 0x00FF00 && p.errors.empty(),
               "the dots' words");
         const aim::DotParse none = aim::ParseDots("size 40\ncolour red\nblink\n");
-        Check(!none.config.on && none.config.sizeDeg == 0.5f && none.config.distanceM == 60 && none.config.colour[0] == aim::DotConfig{}.colour[0] &&
+        Check(!none.config.on && none.config.sizeDeg == aim::DotConfig{}.sizeDeg && none.config.distanceM == aim::DotConfig{}.distanceM && none.config.colour[0] == aim::DotConfig{}.colour[0] &&
                   none.errors.find("line 1") != std::string::npos && none.errors.find("line 2") != std::string::npos && none.errors.find("line 3") != std::string::npos,
               "off without `on`; bad words are said and ignored");
+        const aim::DotConfig words = aim::ParseDots("on\nline 20\nfade 10 20\nblades on\ndot off\n").config;
+        Check(words.on && words.lineM == 20 && words.fadeFromDeg == 10 && words.fadeToDeg == 20 && words.blades && !words.dot &&
+                  aim::ParseDots("line off\nfade off\n").config.lineM == 0 && aim::ParseDots("fade off\n").config.fadeToDeg == 0,
+              "the line's and the fading's words");
+        const aim::DotConfig plain = aim::ParseDots("on\nplain\n").config;
+        Check(plain.on && plain.dot && plain.sizeDeg == 0.5f && plain.distanceM == 60 && plain.lineM == 0 && plain.fadeToDeg == 0 && plain.blades,
+              "`plain`: as it was before");
+        const aim::DotParse wrong = aim::ParseDots("line\nfade 60 35\ndot maybe\n");
+        Check(wrong.config == aim::DotConfig{} && wrong.errors.find("line 1") != std::string::npos && wrong.errors.find("line 2") != std::string::npos &&
+                  wrong.errors.find("line 3") != std::string::npos,
+              "... and their bad words are said and ignored");
+        {   // The line: from the muzzle along the ray, the same line the dot is on, flat to the head.
+            float ends = 0, bent = 0, flat = 0;
+            for (int n = 0; n < 200; ++n) {
+                const float scale = 0.5f + 4 * std::fabs(any(rng));
+                aim::ViewRay ray;
+                ray.ref.p = {any(rng), 1.6f, any(rng)};
+                ray.ref.q = XrToward(180 * any(rng), 0);
+                ray.origin = {1 + any(rng), -2, 3};
+                ray.dir = Toward(40 * any(rng), 40 * any(rng));
+                Pose head;
+                head.p = rv::stereo::Add(ray.ref.p, {0.2f * any(rng), 0.1f * any(rng), 0.2f * any(rng)});
+                head.q = ray.ref.q;
+                const aim::LinePlace l = aim::PlaceLine(ray, head, 14, scale);
+                auto game = [&](float along) {
+                    const rv::stereo::Vec3 at = rv::stereo::ToParent(l.pose, {0, along * l.lengthM, 0});
+                    return rv::camwrite::InStartFrame(ray.ref, rv::stereo::Sub(at, ray.ref.p)) * scale;
+                };
+                ends = std::max({ends, Len(game(-0.5f) - ray.origin), Len(game(0.5f) - (ray.origin + ray.dir * 14))});
+                const aim::DotPlace d = aim::PlaceDot(ray, head, 130, scale, 0.35f);
+                const rv::stereo::Vec3 up = rv::stereo::Rotate(l.pose.q, {0, 1, 0}), z = rv::stereo::Rotate(l.pose.q, {0, 0, 1});
+                bent = std::max(bent, Apart(rv::camwrite::FromXr(up), rv::camwrite::FromXr(rv::stereo::Sub(d.pose.p, l.pose.p))));
+                const rv::stereo::Vec3 to = rv::stereo::Sub(head.p, l.pose.p), across = rv::stereo::Rotate(l.pose.q, {1, 0, 0});
+                flat = std::max(flat, std::fabs(across.x * to.x + across.y * to.y + across.z * to.z) / rv::stereo::Length(to));
+                if (!(z.x * to.x + z.y * to.y + z.z * to.z > 0)) flat = 9;
+            }
+            CheckUnder(ends, 0.01, "the line runs from the muzzle to 14 m past it, metres off");
+            CheckUnder(bent, 0.05, "... and points at the dot, degrees off");
+            CheckUnder(flat, 0.001, "... its flat side to the head");
+        }
+        {   // The fading.
+            aim::DotConfig c;
+            aim::ViewRay ray;
+            Pose head;
+            ray.ref = head;
+            bool ok = true;
+            float last = 2;
+            for (int deg = 0; deg <= 90; deg += 5) {
+                ray.dir = Toward(0, static_cast<float>(-deg));
+                const float share = aim::Raised(ray, head, c);
+                ok = ok && share <= last && (deg > 35 || share > 0.999f) && (deg < 60 || share == 0) && aim::LevelFor(share) == (share < 0.1f ? -1 : aim::LevelFor(share));
+                last = share;
+            }
+            c.fadeToDeg = 0;
+            Check(ok && aim::Raised(ray, head, c) == 1, "full while the gun is held where the player looks, gone when it hangs down; `fade off`: never");
+            Check(aim::LevelFor(1) == 0 && aim::LevelFor(0.2f) == aim::kLevels - 1 && aim::LevelFor(0.05f) == -1 && aim::LevelShare(0) == 1 &&
+                      std::fabs(aim::LevelShare(aim::LevelFor(0.6f)) - 0.6f) < 0.01f,
+                  "a strength and its row of the picture");
+        }
         bool clear = true, fits = true;
         for (int hand = 0; hand < 2; ++hand)
             for (int i = 0; i < aim::kMarkPx; ++i) {
@@ -651,6 +745,18 @@ int main() {
                 }
             }
         Check(clear && fits, "both pictures: clear at the edges, premultiplied");
+        const uint32_t rgb[2] = {0xFFFFFF, 0x80FF40};
+        bool sides = true;
+        float most = 0;
+        for (int y = 0; y < aim::kAtlasH; ++y)
+            for (int x = 0; x < aim::kAtlasW; ++x) {
+                const aim::Texel e = aim::AtlasTexel(x, y, rgb);
+                const int u = x % aim::kMarkPx, v = y % aim::kMarkPx;
+                if (u == 0 || v == 0 || u == aim::kMarkPx - 1 || v == aim::kMarkPx - 1) sides = sides && e.a < 1e-6f;
+                sides = sides && e.r <= e.a + 1e-6f && e.g <= e.a + 1e-6f && e.b <= e.a + 1e-6f;
+                if (x >= 2 * aim::kMarkPx) most = std::max(most, e.a);
+            }
+        Check(sides && most > 0.25f && most <= aim::kLineShare, "the whole texture: every square clear at its edges, the lines faint");
         Check(aim::MarkTexel(0, 16, 16, 0xFFFFFF).a == 0 && aim::MarkTexel(1, 16, 16, 0xFFFFFF).a > 0.9f && aim::MarkTexel(0, 24, 16, 0xFFFFFF).r > 0.9f,
               "the left is a ring, the right a dot");
     }

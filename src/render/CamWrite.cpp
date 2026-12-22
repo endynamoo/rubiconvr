@@ -393,6 +393,34 @@ void WatchPlace(const Settings& s) {
 }
 // --- end The camera's path ---
 
+// --- VRIK: the eye of this frame's camera (DrawnEye), noted where the camera is made and published once per game frame. ---
+stereo::SeqBox<DrawnEye> g_eyePub;  // one writer, under g_camLock
+DrawnEye g_eyeNow;                  // g_camLock
+bool g_eyeNoted = false;            // g_camLock: noted in this pass
+
+// `base`: the view's base at the AC's eyes; `moved`: the head from there, in the base's own axes, AC metres.
+void NoteEye(const Settings& s, const CamPose& base, V3 moved) {
+    if (!s.head || !s.headCfg.anchorAc || !g_haveAc || !g_haveSnap || !g_haveRef || !g_ac.live.physics) return;
+    g_eyeNow.centre = base.pos + base.right * moved.x + base.up * moved.y + base.fwd * moved.z;
+    g_eyeNow.at = g_ac.live.at;
+    g_eyeNow.at.t = g_ac.acPos + (g_acRead.live.at.t - g_acRead.acPos);  // (`step ahead` moves the place alone)
+    g_eyeNow.yaw = facelook::YawOf(base.fwd);
+    g_eyeNow.ref = g_ref;
+    g_eyeNow.head = g_snap.head;
+    g_eyeNow.refGen = g_refGen;
+    g_eyeNow.headFrame = g_snap.frameId;
+    g_eyeNow.displayTime = g_snap.displayTime;
+    g_eyeNoted = true;
+}
+void PublishEye() {
+    if (!g_eyeNoted) return;
+    g_eyeNoted = false;
+    g_eyeNow.frame = g_presentSeq.load(std::memory_order_relaxed);
+    g_eyeNow.qpc = Qpc();
+    g_eyePub.Write(g_eyeNow);
+}
+// --- end VRIK ---
+
 void UpdateAcEyes(const Settings& s) {
     if (!s.head || !s.headCfg.anchorAc) {
         g_haveAc = false;
@@ -872,6 +900,7 @@ CamMatrix Compose(const CamMatrix& base, const Settings& s) {
         if (!s.headCfg.position) h.pos = {};
         V3 room;
         g_trRoomOn = RoomView(s, game, p, &room);  // --- Room scale --- (kept for the cam trace)
+        NoteEye(s, p, g_trRoomOn ? room : h.pos * s.headCfg.scale);  // --- VRIK ---
         if (g_trRoomOn) {
             g_trRoom = room;
             p = RoomCamera(p, h.q, room, V3{});
@@ -1027,6 +1056,7 @@ CamMatrix ComposeEye(const CamMatrix& base, const StereoPass& sp, const Settings
     const HeadDelta eye = HeadFromXr(g_ref, sp.pose);
     V3 room;  // --- Room scale ---
     g_trRoomOn = RoomView(s, game, p, &room);  // (kept for the cam trace)
+    NoteEye(s, p, g_trRoomOn ? room : s.st.position ? g_head.pos * s.st.scale : V3{});  // --- VRIK ---
     if (g_trRoomOn) {
         g_trRoom = room;
         return ToMatrix(RoomCamera(p, eye.q, room, InStartFrame(g_ref, sp.eyeOffset)), base);
@@ -1285,6 +1315,7 @@ void ApplyLocked(Source src) {
     }
     if (director::Listening() && s.head && s.headCfg.anchorAc) TellDirector(r, gameSeen);  // after the writes: a few reads
     if (anyGame) {
+        PublishEye();  // --- VRIK: before its Kick ---
         // --- AC eyes: read the next frame's anchor. No wait (runs 47-48: waiting up to 1 ms for a fresh read
         // left the game's own third-person camera in place, and whole frames were drawn from it, 4 a second).
         // The camera write reads the AC's place itself instead (TakePlace; docs/CAMERA-PATH.md). ---
@@ -1986,6 +2017,8 @@ bool LastFacingYaw(float* out) {
     std::memcpy(out, &bits, 4);
     return true;
 }
+
+bool LastDrawnEye(DrawnEye* out) { return g_eyePub.Read(out); }
 
 float AcEyeForward() { return g_acEyeForward.load(std::memory_order_relaxed); }
 

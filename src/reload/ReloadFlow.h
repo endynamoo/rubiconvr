@@ -70,6 +70,7 @@ inline constexpr float kNearer = 3.0f;       // the pull at the well: 1 + this t
 inline constexpr float kPushMost = 300.0f;   // cm/s: a hand that pushes it in counts up to this
 inline constexpr float kSeatMost = 1.5f;     // s: home by then, whatever the numbers say
 inline constexpr float kWellHold = 0.25f;    // s the well may be unread while the magnet has it
+inline constexpr float kFarFromHip = 999;     // cm
 inline constexpr float kHandHold = 2.0f;     // s the hand may be untracked with a magazine in it
 inline constexpr float kAmmoHold = 0.5f;     // s the ammunition may be unread
 inline constexpr float kArriveLate = 0.3f;   // s: an arrival that could not be served by then is a hand that hangs there
@@ -117,6 +118,7 @@ struct HandIn {
     bool trigger = false;  // pulled
     bool grip = false;     // squeezed: takes hold of a part that is to be pulled
     bool pair = false;     // this step: thumb and grip closed at a hip, and the grip is the reload's (carry/CarryFlow.h)
+    bool behind = false;   // behind a shoulder, where a holster is (carry/CarryFlow.h): then it is at no hip
     V3 body;               // the player's hand from the neck: x right, y up, z ahead of the body, cm (BodyFrame)
     Place world;           // the AC's hand where the player has it, before any pull: z up out of the fist (the thumb's
                            // side), y the way the fingers point
@@ -467,7 +469,7 @@ public:
         u_ = (in.scale > 0.01f && std::isfinite(in.scale) ? in.scale : 1.0f) / 100.0f;
         for (int i = 0; i < kArms; ++i) {
             const HandIn& h = in.hand[i];
-            const float cm = h.tracked ? HipDistance(c, h.body) : -1.0f;
+            const float cm = !h.tracked ? -1.0f : h.behind ? kFarFromHip : HipDistance(c, h.body);
             out.hipCm[i] = cm;
             thumb_[i].Step(h.rest, c, dt);
             zone_[i].Step(h.tracked, cm, h.body.z, c, dt);

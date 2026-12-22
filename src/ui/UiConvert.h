@@ -9,6 +9,7 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 
+#include "ui/ReticleSplit.h"
 #include "ui/UiPass.h"
 
 namespace rv::ui {
@@ -22,15 +23,19 @@ inline DXGI_FORMAT SampledFormat(DXGI_FORMAT stored, int64_t viewFormat) {
     return stored;
 }
 
+// Which part of the UI image a draw keeps (ui/ReticleSplit.h): all of it, the head layer's share, or the panel's (the rest).
+enum class Part { Whole, Head, Panel };
+
 class Converter {
 public:
     // The pipeline for render targets of `rtvFormat` (an _SRGB one: the hardware encodes the linear output), with
     // `slots` SRVs (one per command list in flight). Again with another format: the pipeline is made anew.
     bool Init(ID3D12Device* device, DXGI_FORMAT rtvFormat, int slots);
     // Records the draw: `source` must be in PIXEL_SHADER_RESOURCE, the target in RENDER_TARGET. `slot`: the SRV
-    // to use (not one a list still in flight uses).
+    // to use (not one a list still in flight uses). `part` of `mask`; `only`: the target's pixels to draw (nullptr: all).
     void Record(ID3D12GraphicsCommandList* list, ID3D12Resource* source, DXGI_FORMAT sampled,
-                D3D12_CPU_DESCRIPTOR_HANDLE rtv, uint32_t width, uint32_t height, AlphaMode alpha, int slot);
+                D3D12_CPU_DESCRIPTOR_HANDLE rtv, uint32_t width, uint32_t height, AlphaMode alpha, int slot,
+                Part part = Part::Whole, const Mask& mask = Mask{}, const PxRect* only = nullptr);
     void Reset();
     const char* Error() const { return error_; }
 

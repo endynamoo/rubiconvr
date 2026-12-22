@@ -39,7 +39,7 @@ public:
         fresh_ = c && t.now - c->tickMs < 2000;
         for (int side = 0; side < kSides; ++side) {
             const sound::Where& w = *t.where;
-            mixer_.Move(side, w.head && t.hips->Have() ? sound::HearAt(sound::IntoHead(w.headPose, t.hips->At(side))) : sound::SideEars(side));
+            mixer_.Move(side, w.head && t.shoulders->Have() ? sound::HearAt(sound::IntoHead(w.headPose, t.shoulders->At(side))) : sound::SideEars(side));
             mixer_.Move(kSides + side, w.head && w.hand[side] ? sound::HearAt(sound::IntoHead(w.headPose, w.handPose[side].p)) : sound::SideEars(side));
         }
         if (!t.playing && playing_) mixer_.FadeAll(0.06f);  // the menu: what rings is let go
@@ -49,7 +49,7 @@ public:
         if (t.output && cfg.sound) {
             for (int i = 0; i < h.count; ++i) {
                 const Heard::One& o = h.one[i];
-                mixer_.Play(pcm_[static_cast<int>(o.cue)][takes_.Next(static_cast<int>(o.cue))], o.side + (o.hip ? 0 : kSides),
+                mixer_.Play(pcm_[static_cast<int>(o.cue)][takes_.Next(static_cast<int>(o.cue))], o.side + (o.holster ? 0 : kSides),
                             static_cast<int>(o.cue), takes_.Rate(), Group(cfg, o.cue));
             }
         }
