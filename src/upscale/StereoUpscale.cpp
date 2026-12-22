@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "render/DepthProbe.h"
+#include "upscale/CalmPass.h"
 #include "upscale/EyeUpscaler.h"
 #include "upscale/FfxLoader.h"
 #include "upscale/SpatialPass.h"
@@ -23,7 +25,9 @@ using Microsoft::WRL::ComPtr;
 constexpr int kEyes = 2;
 constexpr uint64_t kLookMs = 1000;   // the switch file's time is looked at once a second
 constexpr uint64_t kStatsMs = 1000;  // the per-second line
-constexpr int kStampsPerList = 4;    // each eye's start and end
+constexpr int kStampsPerList = 6;    // each eye's start and end, then each eye's calm pass's end (with it only)
+constexpr int kEyeStamps = 4;
+constexpr int kCalmSrvs = 3;         // the image, the last result, this one's (for EASU)
 
 // ---- Settings (the mod's thread at start, then the XR thread only) -------------------------------------
 std::wstring g_path;
@@ -49,8 +53,10 @@ HANDLE g_event = nullptr;
 bool g_sessionOk = false;
 SpatialPass g_pass;
 
-ComPtr<ID3D12DescriptorHeap> g_srvHeap;  // shader-visible: [list][eye][image, intermediate]
-ComPtr<ID3D12DescriptorHeap> g_rtvHeap;  // [eye] intermediates, then [list][eye] targets
+CalmPass g_calmPass;
+
+ComPtr<ID3D12DescriptorHeap> g_srvHeap;  // shader-visible: [list][eye][image, intermediate], then [list][eye][kCalmSrvs]
+ComPtr<ID3D12DescriptorHeap> g_rtvHeap;  // [eye] intermediates, then [list][eye] targets, then [eye][2] calm results
 UINT g_srvStep = 0, g_rtvStep = 0;
 
 struct EyeGpu {
@@ -62,6 +68,19 @@ struct EyeGpu {
     int64_t inFormat = 0;
 };
 EyeGpu g_eye[kEyes];
+
+// The calm pass (`soften`, `steady`; CalmMath.h): its two results per eye, taking turns as the other's history. Both
+// rest in PIXEL_SHADER_RESOURCE. The XR queue runs the lists in order, so the one read is always finished.
+struct CalmEye {
+    ComPtr<ID3D12Resource> tex[2];
+    uint32_t w = 0, h = 0;
+    int newest = 0;
+    bool haveLast = false;
+    calm::Shot last;
+};
+CalmEye g_calm[kEyes];
+bool g_calmBroken = false;  // not made for these settings: without it until the file changes
+bool g_calmOn = false;      // Prepare made it ready for this pair
 
 std::unique_ptr<EyeUpscaler> g_fsr;
 bool g_fsrBroken = false;    // the contexts were not made for these settings: spatial until the file changes
@@ -79,6 +98,7 @@ ComPtr<ID3D12QueryHeap> g_queries;
 ComPtr<ID3D12Resource> g_readback;
 const uint64_t* g_stamps = nullptr;
 bool g_stampPending[kListSlots] = {};
+bool g_calmStamps[kListSlots] = {};
 double g_ticksPerMs = 0;
 
 // The per-second line.
@@ -86,6 +106,13 @@ uint64_t g_statsAt = 0;
 uint64_t g_pairs = 0;
 double g_gpuSum[kEyes] = {}, g_gpuMax[kEyes] = {};
 uint64_t g_gpuN[kEyes] = {};
+struct CalmStats {
+    uint64_t images = 0, used = 0;  // eye images through the pass, with a history
+    uint64_t resets[calm::kResets] = {};
+    double turnSum = 0, turnMax = 0, travelSum = 0, travelMax = 0;  // the camera between two images of an eye
+    double gpuSum = 0, gpuMax = 0;
+    uint64_t gpuN = 0;
+} g_calmStats;
 EyePlan g_plan[kEyes];      // the newest pair's
 EyePlan g_planLogged[kEyes];
 stereo::Fov g_headset[kEyes];
@@ -129,6 +156,7 @@ void ReadSettings(const char* why) {
     g_set = r.settings;
     g_fsrBroken = false;
     g_spatialBroken = false;
+    g_calmBroken = false;
     g_loggedFormat = g_loggedPlan = false;
     char out[48];
     if (g_set.outW) snprintf(out, sizeof(out), "%ux%u", g_set.outW, g_set.outH);
@@ -137,6 +165,12 @@ void ReadSettings(const char* why) {
         EyeModeName(g_set.mode), static_cast<double>(g_set.sharpness), g_set.sharpness > 0 ? "" : " (no RCAS)", out,
         g_set.crop ? "on" : "off", static_cast<double>(g_set.marginDeg), g_set.dll.empty() ? "" : "; dll ",
         g_set.dll.c_str(), r.notes.empty() ? "nothing" : Join(r.notes).c_str());
+    if (g_set.calm > 0 || g_set.soften > 0 || g_set.steady > 0)
+        Log("upscale: calmer lines: calm %.2f%s, soften %.2f, steady %.2f (the travel judged at %.0f m)%s",
+            static_cast<double>(g_set.calm), g_set.calm > 0 && !(g_set.sharpness > 0) ? " (nothing to do without sharpness)" : "",
+            static_cast<double>(g_set.soften), static_cast<double>(g_set.steady), static_cast<double>(g_set.farM),
+            g_set.mode == EyeMode::Spatial ? "" : "; they work with `spatial` only");
+    depthprobe::SetOn(g_set.depthProbe);
 }
 
 void LoadFfx() {
@@ -220,7 +254,95 @@ D3D12_CPU_DESCRIPTOR_HANDLE RtvTarget(int list, int eye) {
     return h;
 }
 
+D3D12_CPU_DESCRIPTOR_HANDLE CalmSrvCpu(int list, int eye, int which) {
+    D3D12_CPU_DESCRIPTOR_HANDLE h = g_srvHeap->GetCPUDescriptorHandleForHeapStart();
+    h.ptr += static_cast<SIZE_T>(kListSlots * kEyes * 2 + (list * kEyes + eye) * kCalmSrvs + which) * g_srvStep;
+    return h;
+}
+D3D12_GPU_DESCRIPTOR_HANDLE CalmSrvGpu(int list, int eye, int which) {
+    D3D12_GPU_DESCRIPTOR_HANDLE h = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
+    h.ptr += static_cast<UINT64>(kListSlots * kEyes * 2 + (list * kEyes + eye) * kCalmSrvs + which) * g_srvStep;
+    return h;
+}
+D3D12_CPU_DESCRIPTOR_HANDLE RtvCalm(int eye, int which) {
+    D3D12_CPU_DESCRIPTOR_HANDLE h = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+    h.ptr += static_cast<SIZE_T>(kEyes + kListSlots * kEyes + eye * 2 + which) * g_rtvStep;
+    return h;
+}
+
 const char* EyeName(int e) { return e ? "right" : "left"; }
+
+// The calm pass's textures, big enough for both kept parts (rounded up, so a kept part that grows by a pixel does
+// not make them again). False: logged, without it until the file changes.
+bool PrepareCalm(const EyePlan plans[2]) {
+    if (!(g_set.soften > 0) && !(g_set.steady > 0)) return false;
+    if (g_calmBroken) return false;
+    const uint32_t w = ((plans[0].srcW > plans[1].srcW ? plans[0].srcW : plans[1].srcW) + 63) & ~63u;
+    const uint32_t h = ((plans[0].srcH > plans[1].srcH ? plans[0].srcH : plans[1].srcH) + 63) & ~63u;
+    bool ok = g_calmPass.Init(g_device);
+    for (int e = 0; e < kEyes && ok; ++e) {
+        CalmEye& c = g_calm[e];
+        const bool fits = c.tex[0] && c.tex[1] && c.w >= plans[e].srcW && c.h >= plans[e].srcH;
+        if (fits && c.w <= w * 2 && c.h <= h * 2) continue;
+        WaitIdle();
+        c = CalmEye{};
+        for (int i = 0; i < 2 && ok; ++i) {
+            ok = MakeTexture(kCalmFormat, w, h, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                             &c.tex[i], "calm");
+            if (ok) g_device->CreateRenderTargetView(c.tex[i].Get(), nullptr, RtvCalm(e, i));
+        }
+        c.w = ok ? w : 0;
+        c.h = ok ? h : 0;
+    }
+    if (ok) return true;
+    WaitIdle();
+    for (CalmEye& c : g_calm) c = CalmEye{};
+    g_calmBroken = true;
+    Log("upscale: calmer lines: the pass could not be set up (%ux%u): without soften and steady until the file changes", w, h);
+    return false;
+}
+
+// One eye's calm pass: `image` (in PIXEL_SHADER_RESOURCE) into the eye's next result. The descriptor EASU reads.
+D3D12_GPU_DESCRIPTOR_HANDLE RecordCalm(ID3D12GraphicsCommandList* list, int li, int e, const stereo::EyeImage& eye, const EyePlan& p) {
+    CalmEye& c = g_calm[e];
+    const calm::Shot now = calm::ShotOf(eye.haveCamera ? eye.camera : nullptr, eye.view.fov, p, eye.format, GetTickCount64());
+    CalmStats& st = g_calmStats;
+    ++st.images;
+    bool history = false;
+    if (g_set.steady > 0) {
+        const calm::Reset why = calm::Judge(c.haveLast ? &c.last : nullptr, now);
+        ++st.resets[static_cast<int>(why)];
+        history = why == calm::Reset::None;
+        if (history) {
+            ++st.used;
+            const double turn = calm::TurnDeg(c.last, now), travel = calm::TravelM(c.last, now);
+            st.turnSum += turn;
+            st.travelSum += travel;
+            if (turn > st.turnMax) st.turnMax = turn;
+            if (travel > st.travelMax) st.travelMax = travel;
+        }
+    }
+    const int next = 1 - c.newest;
+    D3D12_SHADER_RESOURCE_VIEW_DESC none{};  // no history: a view of nothing (reads as 0; the shader does not read it)
+    none.Format = kCalmFormat;
+    none.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    none.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    none.Texture2D.MipLevels = 1;
+    g_device->CreateShaderResourceView(eye.texture, nullptr, CalmSrvCpu(li, e, 0));
+    g_device->CreateShaderResourceView(history ? c.tex[c.newest].Get() : nullptr, history ? nullptr : &none, CalmSrvCpu(li, e, 1));
+    g_device->CreateShaderResourceView(c.tex[next].Get(), nullptr, CalmSrvCpu(li, e, 2));
+    D3D12_RESOURCE_BARRIER b =
+        Transition(c.tex[next].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    list->ResourceBarrier(1, &b);
+    g_calmPass.Draw(list, CalmSrvGpu(li, e, 0), RtvCalm(e, next), p.srcW, p.srcH,
+                    calm::MakeCalm(now, history ? &c.last : nullptr, g_set.steady, g_set.soften, g_set.farM, c.w, c.h));
+    std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+    list->ResourceBarrier(1, &b);
+    c.newest = next;
+    c.last = now;
+    c.haveLast = g_set.steady > 0;
+    return CalmSrvGpu(li, e, 2);
+}
 
 // The same plan for the log: a kept part that moved or grew by a pixel or two (a field of view's last bit) is
 // not logged again; a new output or image size is.
@@ -252,7 +374,9 @@ void StatsLine(uint64_t now) {
                      static_cast<unsigned long long>(a.dispatches + b.dispatches),
                      static_cast<unsigned long long>(a.failed + b.failed));
         } else if (g_rcas) {
-            snprintf(mode, sizeof(mode), "spatial (EASU + RCAS, sharpness %.2f)", static_cast<double>(g_set.sharpness));
+            const int n = snprintf(mode, sizeof(mode), "spatial (EASU + RCAS, sharpness %.2f", static_cast<double>(g_set.sharpness));
+            if (g_set.calm > 0) snprintf(mode + n, sizeof(mode) - n, ", calm %.2f)", static_cast<double>(g_set.calm));
+            else snprintf(mode + n, sizeof(mode) - n, ")");
         } else {
             snprintf(mode, sizeof(mode), "spatial (EASU, no sharpening)");
         }
@@ -262,9 +386,22 @@ void StatsLine(uint64_t now) {
             mode, static_cast<double>(g_pairs) / s, g_plan[0].srcW, g_plan[0].srcH, g_plan[0].imgW, g_plan[0].imgH,
             g_plan[0].outW, g_plan[0].outH, ScaleX(g_plan[0]), avg(0), g_gpuMax[0], avg(1), g_gpuMax[1],
             static_cast<unsigned long long>(g_gpuN[0]), static_cast<unsigned long long>(g_gpuN[1]));
+        const CalmStats& c = g_calmStats;
+        if (c.images) {
+            auto resets = [&](calm::Reset r) { return static_cast<unsigned long long>(c.resets[static_cast<int>(r)]); };
+            const double used = c.used ? static_cast<double>(c.used) : 1.0;
+            Log("upscale: calmer lines: per second: soften %.2f, steady %.2f; history in %llu of %llu eye images; new starts: "
+                "%llu first, %llu no camera, %llu image changed, %llu gap, %llu jump; the camera between two images: turned "
+                "%.2f deg avg %.2f max, travelled %.2f m avg %.2f max; GPU ms per eye %.3f avg %.3f max",
+                static_cast<double>(g_set.soften), static_cast<double>(g_set.steady), static_cast<unsigned long long>(c.used),
+                static_cast<unsigned long long>(c.images), resets(calm::Reset::First), resets(calm::Reset::NoCamera),
+                resets(calm::Reset::Changed), resets(calm::Reset::Gap), resets(calm::Reset::Jump), c.turnSum / used, c.turnMax,
+                c.travelSum / used, c.travelMax, c.gpuN ? c.gpuSum / static_cast<double>(c.gpuN) : 0.0, c.gpuMax);
+        }
     }
     g_statsAt = now;
     g_pairs = 0;
+    g_calmStats = CalmStats{};
     for (int e = 0; e < kEyes; ++e) {
         g_gpuSum[e] = g_gpuMax[e] = 0;
         g_gpuN[e] = 0;
@@ -274,7 +411,10 @@ void StatsLine(uint64_t now) {
 void ReleaseSession() {
     g_fsr.reset();
     for (EyeGpu& e : g_eye) e = EyeGpu{};
+    for (CalmEye& c : g_calm) c = CalmEye{};
+    g_calmOn = false;
     g_pass.Release();
+    g_calmPass.Release();
     if (g_readback && g_stamps) g_readback->Unmap(0, nullptr);
     g_stamps = nullptr;
     g_readback.Reset();
@@ -282,6 +422,7 @@ void ReleaseSession() {
     g_srvHeap.Reset();
     g_rtvHeap.Reset();
     for (bool& p : g_stampPending) p = false;
+    for (bool& p : g_calmStamps) p = false;
     g_sessionOk = false;
     g_mode = EyeMode::Off;
     g_outW = g_outH = 0;
@@ -302,6 +443,7 @@ void Configure(const std::wstring& exeDir) {
     g_fileTime = a.ftLastWriteTime;
     ReadSettings("rubiconvr_upscale.txt");
     SpatialPass::Compile();
+    CalmPass::Compile();  // now, whatever the file says: its words are read live (a failure: without it, logged)
     if (g_set.mode == EyeMode::Fsr) LoadFfx();
 }
 
@@ -321,11 +463,11 @@ void Begin(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Fence* fence, 
     HRESULT hr = S_OK;
     D3D12_DESCRIPTOR_HEAP_DESC srv{};
     srv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    srv.NumDescriptors = kListSlots * kEyes * 2;
+    srv.NumDescriptors = kListSlots * kEyes * (2 + kCalmSrvs);
     srv.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     D3D12_DESCRIPTOR_HEAP_DESC rtv{};
     rtv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    rtv.NumDescriptors = kEyes + kListSlots * kEyes;
+    rtv.NumDescriptors = kEyes + kListSlots * kEyes + kEyes * 2;
     D3D12_QUERY_HEAP_DESC q{};
     q.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
     q.Count = kListSlots * kStampsPerList;
@@ -379,6 +521,7 @@ void Poll() {
         if (!there && g_fileThere) {
             g_fileThere = false;
             g_set.mode = EyeMode::Off;
+            depthprobe::SetOn(false);
             Log("upscale: rubiconvr_upscale.txt was removed: off (each eye's image as it is)");
         } else if (there && (!g_fileThere || CompareFileTime(&a.ftLastWriteTime, &g_fileTime) != 0)) {
             g_fileThere = true;
@@ -504,6 +647,9 @@ bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
             return false;
         }
     }
+    g_calmOn = mode == EyeMode::Spatial && PrepareCalm(plans);
+    if (!g_calmOn)
+        for (CalmEye& c : g_calm) c.haveLast = false;
     g_mode = mode;
     g_rcas = rcas;
     g_chainFormat = chainFormat;
@@ -611,21 +757,27 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
             g_device->CreateShaderResourceView(image, nullptr, SrvCpu(li, e, 0));
             D3D12_RESOURCE_BARRIER read = Transition(image, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             list->ResourceBarrier(1, &read);
+            // What EASU reads: the game's image, or its kept part after the calm pass.
+            D3D12_GPU_DESCRIPTOR_HANDLE from = SrvGpu(li, e, 0);
+            EyePlan plan = plans[e];
+            if (g_calmOn) {
+                from = RecordCalm(list, li, e, pair[e], plans[e]);
+                plan = KeptAsImage(plan);
+                list->EndQuery(g_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(li * kStampsPerList + kEyeStamps + e));
+            }
             if (g_rcas) {
                 EyeGpu& g = g_eye[e];
                 D3D12_RESOURCE_BARRIER toRt =
                     Transition(g.mid.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 list->ResourceBarrier(1, &toRt);
-                g_pass.Draw(list, SpatialKind::Easu, mid, SrvGpu(li, e, 0), RtvMid(e), w, h,
-                            MakeConstants(plans[e], g_set.sharpness, false));
+                g_pass.Draw(list, SpatialKind::Easu, mid, from, RtvMid(e), w, h, MakeConstants(plan, g_set.sharpness, false));
                 std::swap(toRt.Transition.StateBefore, toRt.Transition.StateAfter);
                 list->ResourceBarrier(1, &toRt);
                 g_device->CreateShaderResourceView(g.mid.Get(), nullptr, SrvCpu(li, e, 1));
                 g_pass.Draw(list, SpatialKind::Rcas, chain, SrvGpu(li, e, 1), RtvTarget(li, e), w, h,
-                            MakeConstants(plans[e], g_set.sharpness, srgb));
+                            MakeConstants(plan, g_set.sharpness, srgb, g_set.calm));
             } else {
-                g_pass.Draw(list, SpatialKind::Easu, chain, SrvGpu(li, e, 0), RtvTarget(li, e), w, h,
-                            MakeConstants(plans[e], 0.0f, srgb));
+                g_pass.Draw(list, SpatialKind::Easu, chain, from, RtvTarget(li, e), w, h, MakeConstants(plan, 0.0f, srgb));
             }
             std::swap(read.Transition.StateBefore, read.Transition.StateAfter);
             list->ResourceBarrier(1, &read);
@@ -633,8 +785,9 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
         list->EndQuery(g_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(li * kStampsPerList + e * 2 + 1));
     }
     list->ResolveQueryData(g_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(li * kStampsPerList),
-                           kStampsPerList, g_readback.Get(), sizeof(uint64_t) * li * kStampsPerList);
+                           g_calmOn ? kStampsPerList : kEyeStamps, g_readback.Get(), sizeof(uint64_t) * li * kStampsPerList);
     g_stampPending[li] = true;
+    g_calmStamps[li] = g_calmOn;
     ++g_pairs;
 }
 
@@ -651,6 +804,11 @@ void ListDone(int listIndex) {
         g_gpuSum[e] += ms;
         if (ms > g_gpuMax[e]) g_gpuMax[e] = ms;
         ++g_gpuN[e];
+        if (!g_calmStamps[listIndex] || t[kEyeStamps + e] < a) continue;
+        const double calmMs = static_cast<double>(t[kEyeStamps + e] - a) / g_ticksPerMs;
+        g_calmStats.gpuSum += calmMs;
+        if (calmMs > g_calmStats.gpuMax) g_calmStats.gpuMax = calmMs;
+        ++g_calmStats.gpuN;
     }
 }
 

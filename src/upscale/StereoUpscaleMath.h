@@ -55,6 +55,7 @@ inline constexpr uint32_t kOutMaxSide = 16384;
 inline constexpr float kMarginMaxDeg = 30.0f;
 inline constexpr float kDefaultSharpness = 0.5f;
 inline constexpr float kDefaultMarginDeg = 5.0f;
+inline constexpr float kDefaultFarM = 100.0f;
 
 struct EyeOutSettings {
     EyeMode mode = EyeMode::Off;
@@ -63,6 +64,12 @@ struct EyeOutSettings {
     bool crop = true;                     // keep only what the eye sees (plus the margin)
     float marginDeg = kDefaultMarginDeg;  // around the eye's view, each side, 0..30
     std::string dll;                      // `dll <file>`: another FidelityFX-API DLL beside the mod ("": AMD's)
+    // Calmer fine lines, with `spatial` (docs/UPSCALE.md "The shimmer"); 0: off.
+    float calm = 0;            // 0..1: RCAS sharpens strong edges less
+    float soften = 0;          // 0..1: lines one pixel thin are softened before EASU
+    float steady = 0;          // 0..0.95: the share of the eye's own last images
+    float farM = kDefaultFarM;  // `steady`: the distance the camera's travel is judged at
+    bool depthProbe = false;   // `depth probe`: a read-only look at the scene's depth target, logged
 };
 
 struct EyeOutParse {
@@ -140,6 +147,11 @@ inline bool DllName(const std::string& s) {
 //   crop on|off                  keep only the eye's own view of the image (default on)
 //   margin <0..30>               degrees kept around the eye's view (default 5)
 //   dll <file.dll>               `fsr` loads this FidelityFX-API DLL from beside the mod instead of AMD's
+//   calm <0..1>                  RCAS sharpens strong edges (thin bright lines) less (default 0: as always)
+//   soften <0..1>                lines one pixel thin are softened before the upscale (default 0: off)
+//   steady <0..0.95>             each eye's image is mixed with its own last ones, turned with the camera (default 0)
+//   far <10..1000>               `steady`: metres; nearer things keep no history while the camera travels (default 100)
+//   depth probe                  logs what the game does with the scene's depth target (read-only)
 inline EyeOutParse ParseEyeOut(std::string_view text) {
     using namespace eyeoutdetail;
     EyeOutParse r;
@@ -199,6 +211,28 @@ inline EyeOutParse ParseEyeOut(std::string_view text) {
                 r.notes.push_back("margin " + w[1]);
             } else {
                 error("margin takes degrees 0..30");
+            }
+        } else if (key == "calm" || key == "soften" || key == "steady") {
+            const double most = key == "steady" ? 0.95 : 1.0;
+            if (w.size() == 2 && Number(w[1], 0.0, most, &v)) {
+                (key == "calm" ? s.calm : key == "soften" ? s.soften : s.steady) = static_cast<float>(v);
+                r.notes.push_back(key + " " + w[1]);
+            } else {
+                error(key + (key == "steady" ? " takes a number 0..0.95" : " takes a number 0..1"));
+            }
+        } else if (key == "far") {
+            if (w.size() == 2 && Number(w[1], 10.0, 1000.0, &v)) {
+                s.farM = static_cast<float>(v);
+                r.notes.push_back("far " + w[1]);
+            } else {
+                error("far takes metres 10..1000");
+            }
+        } else if (key == "depth") {
+            if (w.size() == 2 && Lower(w[1]) == "probe") {
+                s.depthProbe = true;
+                r.notes.push_back("depth probe");
+            } else {
+                error("depth takes probe");
             }
         } else if (key == "dll") {
             if (w.size() == 2 && DllName(w[1])) {
@@ -368,7 +402,7 @@ inline float RcasSharp(float sharpness) {
 
 inline constexpr uint32_t kPassSrgbOut = 1u << 0;  // the target is an _SRGB view: the shader decodes first
 
-// Ten 32-bit root constants, in the order of the shaders' cbuffer.
+// Eleven 32-bit root constants, in the order of the shaders' cbuffer.
 struct SpatialConstants {
     float srcScale[2] = {1, 1};   // source pixels per output pixel
     float srcOrigin[2] = {0, 0};  // the kept part's corner in the source
@@ -376,11 +410,12 @@ struct SpatialConstants {
     int32_t outMax[2] = {0, 0};   // the output's last pixel (RCAS and the copy clamp to it)
     float sharp = 0;              // RcasSharp
     uint32_t flags = 0;           // kPass*
+    float calm = 0;               // RCAS: how much less a strong edge is sharpened (0: as AMD's)
 };
-static_assert(sizeof(SpatialConstants) == 40, "ten root constants");
+static_assert(sizeof(SpatialConstants) == 44, "eleven root constants");
 inline constexpr uint32_t kSpatialConstantCount = sizeof(SpatialConstants) / 4;
 
-inline SpatialConstants MakeConstants(const EyePlan& p, float sharpness, bool srgbOut) {
+inline SpatialConstants MakeConstants(const EyePlan& p, float sharpness, bool srgbOut, float calm = 0.0f) {
     SpatialConstants c;
     if (p.outW && p.outH) {
         c.srcScale[0] = static_cast<float>(static_cast<double>(p.srcW) / p.outW);
@@ -394,7 +429,16 @@ inline SpatialConstants MakeConstants(const EyePlan& p, float sharpness, bool sr
     c.outMax[1] = p.outH ? static_cast<int32_t>(p.outH) - 1 : 0;
     c.sharp = RcasSharp(sharpness);
     c.flags = srgbOut ? kPassSrgbOut : 0u;
+    c.calm = calm;
     return c;
+}
+
+// The plan with the kept part as the whole image: EASU after the calm pass, which writes only that part.
+inline EyePlan KeptAsImage(EyePlan p) {
+    p.imgW = p.srcW;
+    p.imgH = p.srcH;
+    p.srcX = p.srcY = 0;
+    return p;
 }
 
 // Where EASU samples for an output pixel's centre (ox + 0.5, oy + 0.5), in source pixels whose centres are

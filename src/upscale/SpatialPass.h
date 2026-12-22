@@ -2,7 +2,7 @@
 
 // The spatial upscaler's GPU side (docs/UPSCALE.md "In the stereo path"): the shaders of
 // upscale/SpatialShaders.h (EASU, RCAS, COPY), compiled at run time with the system's d3dcompiler_47.dll
-// (System32 only, never a search: a game folder's copy is not used), one root signature (ten root
+// (System32 only, never a search: a game folder's copy is not used), one root signature (eleven root
 // constants at b0, one SRV at t0) and one pipeline per pass and target format, made on first use.
 //
 // Threads: Compile() needs no device and may run on any thread (the mod's, at start); Init, Ready and

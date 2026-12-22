@@ -39,6 +39,10 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 // and the live bisect kit (docs/NATIVE-STEREO-RESEARCH.md 8p, 8q, 8s): nopatch, noprevvp, vpfrom, vp,
 // noskipshadow, snap, zeroshift, nopause, lists, skiplists; and the scan's (8t): slowscan, verifyfast.
 //   guard off        the camera guard off (docs/CAMERA-GUARD.md; on by default); `guard log` logs each frame
+// Slow stretches (docs/DROPOUTS.md), each to compare with how it was:
+//   loadrule old     any frame over 150 ms is a load: 120 frames without the right eye (new: LoadWatch.h)
+//   stallwatch off   the game waiting for a held signal is only seen after 100 ms (on: StallWatch.h)
+//   pairhold 2000    in play, the last pair stays up this many ms without a new one; off: 300 ms, as in a menu
 inline constexpr const wchar_t* kNativeFile = L"rubiconvr_native.txt";
 
 struct StereoConfig {
@@ -87,6 +91,11 @@ struct StereoConfig {
     // verdicts are still counted); `guard log` also logs each such frame.
     bool guard = true;
     bool guardLog = false;
+    // Slow stretches (docs/DROPOUTS.md): the load rule (nstereo/LoadWatch.h), the game's waits for a held signal
+    // (nstereo/StallWatch.h), and how long the last pair stays up in play (xr/PairHold.h; 0: off).
+    bool loadRuleOld = false;
+    bool stallWatch = true;
+    int pairHoldMs = 2000;
     // Which view-projections the right eye patches: 0 all, 1 only those bound by lists that draw the scene
     // (a pass with the screen-sized depth target), 2 none.
     int vpMode = 0;
@@ -292,6 +301,27 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "unbound") {
                 if (OnOff(w, &c.unbound)) r.notes.push_back(std::string("unbound ") + (c.unbound ? "on" : "off"));
                 else error("unbound takes on or off");
+            } else if (key == "loadrule") {
+                const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+                if (v == "new" || v == "old") {
+                    c.loadRuleOld = v == "old";
+                    r.notes.push_back("loadrule " + v);
+                } else {
+                    error("loadrule takes new or old");
+                }
+            } else if (key == "stallwatch") {
+                if (OnOff(w, &c.stallWatch)) r.notes.push_back(std::string("stallwatch ") + (c.stallWatch ? "on" : "off"));
+                else error("stallwatch takes on or off");
+            } else if (key == "pairhold") {
+                if (w.size() == 2 && Lower(w[1]) == "off") {
+                    c.pairHoldMs = 0;
+                    r.notes.push_back("pairhold off");
+                } else if (w.size() == 2 && Number(w[1], 300, 10000, &v)) {
+                    c.pairHoldMs = static_cast<int>(v);
+                    r.notes.push_back("pairhold " + std::to_string(c.pairHoldMs) + " ms");
+                } else {
+                    error("pairhold takes milliseconds, 300..10000, or off");
+                }
             } else if (key == "snap") {
                 c.snap = true;
                 r.notes.push_back("snap");

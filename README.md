@@ -56,6 +56,22 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Shoulder weapons fire with the grips, where you see the reticle (untested in the headset):** the reticle moves with
+  your head and the mech follows later, so a shoulder shot could leave well beside it. `shoulder reticle` in
+  `rubiconvr_aim.txt` sends the shot along your line of sight through the reticle, with the HUD in the picture or on
+  its own panel. With a target locked the game aims as before, missiles that launch upward stay the game's, and so does
+  each shoulder's first shot, which shows where its muzzle is. The grips are settled: left and right fire that shoulder's
+  weapon, hold for a charged one, and do nothing else in play ([docs/SHOULDER-AIM.md](docs/SHOULDER-AIM.md)) (#?).
+- 🧪 **The camera keeps up with the boosting AC (untested in the headset):** in about one frame in ten the camera was
+  put where the AC had been a frame earlier (0.8 m behind at 90 m/s), so its body jumped forward and back. The AC's
+  place is now read at the moment the camera is written, with nothing predicted or smoothed; `step old` in
+  `rubiconvr_cam_head.txt` brings the old way back to compare, and the log's `path:` line gives the largest distance in
+  cm each second ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)) (#?).
+- 🧪 **Where the shots go, the game's side of the hand aim (untested in the headset):** each weapon slot's shots can be
+  sent along a line of ours through the shot matrix the game keeps for that slot, with no pull toward the lock; the
+  arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot
+  followed (the barrel, the reticle, the lock), `aim slots` writes, and `test 30` proves it without hands
+  ([docs/SHOT-AIM.md](docs/SHOT-AIM.md)) (#?).
 - Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
 - 🧪 **No more tenth-of-a-second freezes in heavy scenes (untested in the headset):** the game sometimes waits for a
   signal the mod keeps back for the right eye, and only a 100 ms limit let it go; two of those also switched the headset
@@ -72,6 +88,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   left-over views outvoted the 145 other values of a frame. Each one held back made the world stand still for a frame.
   It now knows which frame every camera value belongs to, counts everything, and names what it finds: this frame's
   camera, ours of an older or newer frame, or the game's own ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)) (#?).
+- 🧪 **The guns point where you point (untested in the headset):** each arm weapon's barrel now runs along its
+  controller's aim ray instead of lying as the grip is held; the aim is steadied (2.5 ms late at 100 degrees a second),
+  the wrist stays inside its limit and the elbow goes behind the gun. The ray from each muzzle is published for the
+  shots to follow, and `on` in `rubiconvr_aim_dots.txt` shows a small mark where each gun points. The shoulder weapons
+  keep the game's reticle ([docs/HAND-RAY.md](docs/HAND-RAY.md)) (#?).
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right
@@ -84,7 +105,16 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   final write is never redirected, and if the scene still stops reaching the screen the split switches itself off
   and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
   ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
-**2026-12-22, day two**
+- 🧪 **No finished picture is passed over any more (untested in the headset):** at 120 fps in a 120 Hz headset the
+  game's frames ended just before or just after the headset took one, so up to 28 times a second one pair of eyes was
+  shown twice and the next one never: a double step, seen as flicker while boosting. With `buffer` in
+  `rubiconvr_pace.txt` the pairs are shown in order, one may wait for the next headset frame, and a late game is never
+  held; the `pace:` log line counts what is left ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+- 🧪 **Slow stretches keep both eyes (untested in the headset):** when a fight got slow, the mod took it for a loading
+  screen and dropped to the flat screen for seconds, and it sometimes held the game up for a tenth of a second itself.
+  Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
+  a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
+  it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
 - 🧪 **The arms written into the picture itself, against the flicker (untested in the headset):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before

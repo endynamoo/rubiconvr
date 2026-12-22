@@ -67,6 +67,8 @@ bool Live();
 // its pose time (render/FramePace.h).
 bool NewPairThisFrame();
 int64_t NewPairPoseAge();
+// The XR thread, after Frame: the headset frame whose head pose the pair now shown was drawn with (0: not known).
+uint64_t ShownHeadFrame();
 // Before the session goes: waits for the XR queue, destroys the swapchains, releases the source.
 void End();
 // The player recentred (XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING): the test wall goes in front again.

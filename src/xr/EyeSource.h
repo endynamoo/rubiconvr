@@ -47,6 +47,10 @@ struct EyeImage {
     int64_t format = 0;
     int slot = -1;                    // the source's own index
     uint64_t headFrame = 0;           // the headset frame whose pose it was drawn with (0: not known)
+    // Native stereo: the game camera this eye's image was drawn from (CSCamera's rows: right, up, forward, position,
+    // in the game's world, so the mech's turning and travel are in it), from the frame's own tag.
+    bool haveCamera = false;
+    float camera[16] = {};
 };
 
 class EyeSource {

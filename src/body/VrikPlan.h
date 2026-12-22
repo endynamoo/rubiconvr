@@ -16,7 +16,14 @@
 //   scale auto|<n>, human_arm <metres>, origin head|shoulder
 //   yaw view|mech, yaw_offset <deg>, flip_x on|off
 //   torso on|off, torso_limit <deg>, torso_smooth <seconds>, torso_slack <deg>    the chest under the head
-//   wrist on|off, wrist_offset <pitch> <yaw> <roll>, elbow <out> <down> <back>, hinge auto|x|y|z|-x|-y|-z
+//   aim on|off               each gun's barrel along its controller's aim ray (off: the hand as the grip is held)
+//   aim_offset [left|right] <pitch up> <yaw right> <roll clockwise>   degrees on top of the controller's ray
+//   aim_steady off | <Hz> <Hz per deg/s>     the One-Euro filter on the aim (docs/HAND-RAY.md: what it costs)
+//   wrist_limit <deg>        the barrel's most angle from the forearm (180: none)
+//   elbow_aim <0..1>         how far the elbow goes behind the gun to spare the wrist
+//   barrel <axis> <axis>     the barrel and its upper side in the right weapon bone's frame (the left: Y turned round)
+//   muzzle <ahead> <up> <right>              metres from the weapon bone, where the ray starts
+//   wrist on|off, wrist_offset <pitch> <yaw> <roll> (with aim off), elbow <out> <down> <back>, hinge auto|x|y|z|-x|-y|-z
 //   limit <elbow min deg> <elbow max deg> <shoulder cone deg>, joint_speed <deg per second> (0: no limit)
 //   fingers on|off, finger_deg <deg>, finger_flip on|off
 
@@ -87,6 +94,14 @@ struct Config {
     float torsoSmooth = 0.15f;    // seconds
     float torsoSlackDeg = 20;     // the head turns this far before the chest follows at once
     float wristOffset[3] = {};    // pitch, yaw, roll of the hand on the grip, degrees (the left hand mirrored)
+    bool aim = true;              // the barrel along the controller's aim ray (needs wrist on)
+    float aimOffset[2][3] = {};   // by hand: pitch up, yaw right, roll clockwise, degrees
+    float steadyHz = 4.0f;        // the aim's One-Euro filter: the cutoff at rest (0: off) ...
+    float steadyBeta = 0.6f;      // ... and what each degree per second adds to it
+    float wristLimitDeg = 125.0f;  // the barrel's most angle from the forearm
+    float elbowAim = 1.0f;        // the elbow behind the gun when the wrist would bend far
+    int barrel = 1, barrelUp = 2;  // +x and +y of the right weapon bone [live, run51]
+    float muzzle[3] = {1.3f, 1.4f, 0.0f};  // ahead, up, right of the weapon bone, metres [guess, from run51's picture]
     float jointSpeed = 900;       // a bone's fastest turn as the player sees it, deg/s (0: no limit)
     bool fingers = false;
     float fingerDeg = 60.0f;
@@ -126,6 +141,19 @@ inline bool Number(const std::string& s, float* out) {
     return true;
 }
 }  // namespace detail
+
+// x, y, z, -x, -y or -z as +-1, +-2, +-3.
+inline bool AxisNumber(const std::string& s, int* out) {
+    const bool neg = s.size() == 2 && s[0] == '-';
+    if ((s.size() != 1 && !neg) || s.back() < 'x' || s.back() > 'z') return false;
+    *out = (s.back() - 'x' + 1) * (neg ? -1 : 1);
+    return true;
+}
+inline std::string AxisText(int a) {
+    std::string s = a < 0 ? "-" : "+";
+    s += static_cast<char>('x' + std::abs(a) - 1);
+    return s;
+}
 
 inline ConfigParse ParseConfig(std::string_view text) {
     ConfigParse r;
@@ -245,6 +273,46 @@ inline ConfigParse ParseConfig(std::string_view text) {
             } else {
                 error("wrist_offset takes three angles (pitch, yaw, roll), each -180 to 180");
             }
+        } else if (key == "aim") onOff(&c.aim);
+        else if (key == "aim_offset") {
+            const size_t at = arg == "left" || arg == "right" ? 2 : 1;
+            float o[3];
+            bool good = w.size() == at + 3;
+            for (size_t i = 0; good && i < 3; ++i) good = detail::Number(w[at + i], &o[i]) && std::fabs(o[i]) <= 180;
+            if (good) {
+                for (int side = 0; side < 2; ++side)
+                    for (int i = 0; i < 3; ++i)
+                        if (at == 1 || side == (arg == "left" ? 0 : 1)) c.aimOffset[side][i] = o[i];
+            } else {
+                error("aim_offset takes three angles (pitch up, yaw right, roll clockwise), each -180 to 180, after left or right for one hand");
+            }
+        } else if (key == "aim_steady") {
+            float hz = 0, beta = 0;
+            if (w.size() == 2 && arg == "off") c.steadyHz = 0;
+            else if (w.size() == 3 && detail::Number(w[1], &hz) && detail::Number(w[2], &beta) && hz >= 0.1f && hz <= 100 && beta >= 0 && beta <= 100) {
+                c.steadyHz = hz;
+                c.steadyBeta = beta;
+            } else {
+                error("aim_steady takes off, or a cutoff (0.1 to 100 Hz) and what each degree per second adds to it (0 to 100)");
+            }
+        } else if (key == "wrist_limit") ranged(&c.wristLimitDeg, 10.0f, 180.0f);
+        else if (key == "elbow_aim") ranged(&c.elbowAim, 0.0f, 1.0f);
+        else if (key == "barrel") {
+            int b = 0, u = 0;
+            if (w.size() == 3 && AxisNumber(w[1], &b) && AxisNumber(w[2], &u) && std::abs(b) != std::abs(u)) {
+                c.barrel = b;
+                c.barrelUp = u;
+            } else {
+                error("barrel takes two different axes (x, y, z, -x, -y or -z): along the barrel, and its upper side");
+            }
+        } else if (key == "muzzle") {
+            float o[3];
+            if (w.size() == 4 && detail::Number(w[1], &o[0]) && detail::Number(w[2], &o[1]) && detail::Number(w[3], &o[2]) &&
+                std::fabs(o[0]) <= 20 && std::fabs(o[1]) <= 20 && std::fabs(o[2]) <= 20) {
+                for (int i = 0; i < 3; ++i) c.muzzle[i] = o[i];
+            } else {
+                error("muzzle takes three distances in metres (ahead, up, right), each -20 to 20");
+            }
         } else if (key == "fingers") onOff(&c.fingers);
         else if (key == "finger_deg") ranged(&c.fingerDeg, 0.0f, 120.0f);
         else if (key == "finger_flip") onOff(&c.fingerFlip);
@@ -279,6 +347,19 @@ inline ConfigParse ParseConfig(std::string_view text) {
                       c.elbowBack, c.hinge, c.limits.elbowMinDeg, c.limits.elbowMaxDeg, c.limits.shoulderDeg, c.jointSpeed, c.weight,
                       c.smooth, c.fingers ? "on" : "off");
         r.notes = s;
+        if (c.aim && c.wrist) {
+            char steady[48];
+            std::snprintf(steady, sizeof(steady), "%g Hz + %g per deg/s", c.steadyHz, c.steadyBeta);
+            std::snprintf(s, sizeof(s),
+                          "; AIM: each barrel (%s of its weapon bone, up %s; the left mirrored) along its controller's ray, offset "
+                          "(up, right, roll) L %g %g %g R %g %g %g deg, steady %s, wrist limit %g deg, elbow behind the gun %g, muzzle %g ahead %g up %g right m",
+                          AxisText(c.barrel).c_str(), AxisText(c.barrelUp).c_str(), c.aimOffset[0][0], c.aimOffset[0][1],
+                          c.aimOffset[0][2], c.aimOffset[1][0], c.aimOffset[1][1], c.aimOffset[1][2], c.steadyHz > 0 ? steady : "off",
+                          c.wristLimitDeg, c.elbowAim, c.muzzle[0], c.muzzle[1], c.muzzle[2]);
+            r.notes += s;
+        } else {
+            r.notes += "; aim off: the hands lie as the grips are held";
+        }
         if (c.yawFromView && std::fabs(c.yawOffsetDeg) > 90 && std::fabs(c.yawOffsetDeg) < 270)
             r.notes += "; NOTE: that yaw_offset puts the hands behind the AC (0 is right: the body's yaw is its back's)";
     } else {

@@ -13,6 +13,8 @@
 
 #include "common/Log.h"
 #include "nstereo/CamGuard.h"
+#include "pace/PaceMath.h"
+#include "render/FramePace.h"
 #include "render/FrameRing.h"
 #include "xr/EyeFrustum.h"
 #include "xr/StereoPose.h"
@@ -23,6 +25,10 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 namespace ring = rv::framering;
+
+// `buffer` (pace/PaceMath.h) keeps one finished pair waiting: with the one being read, the newest finished and two in
+// flight, a sixth slot is always free, so a waiting pair is never written over. Without it ring::kSlots are used.
+constexpr int kEyeSlots = 6;
 
 struct SlotGpu {
     ComPtr<ID3D12Resource> texture;
@@ -36,8 +42,8 @@ struct SlotGpu {
 
 struct State {
     std::mutex mutex;  // held only to pick and publish slots, never while recording
-    ring::Slot slots[2][ring::kSlots];
-    SlotGpu gpu[2][ring::kSlots];
+    ring::Slot slots[2][kEyeSlots];
+    SlotGpu gpu[2][kEyeSlots];
     ComPtr<ID3D12CommandQueue> queue;
     ComPtr<ID3D12Fence> fence;
     uint64_t lastValue = 0;
@@ -175,27 +181,33 @@ public:
         if (!s.fence) return false;
         const uint64_t done = s.fence->GetCompletedValue();
         int pick[2];
-        for (int e = 0; e < 2; ++e) pick[e] = ring::PickShow(s.slots[e], ring::kSlots, done, 0);
+        for (int e = 0; e < 2; ++e) pick[e] = ring::PickShow(s.slots[e], kEyeSlots, done, 0);
         if (g_sameFrame.load(std::memory_order_acquire)) {
-            // Native stereo: the newest game frame with both eyes finished.
-            pick[0] = pick[1] = -1;
-            uint64_t best = 0;
-            for (int i = 0; i < ring::kSlots; ++i) {
+            // Native stereo: the newest game frame with both eyes finished; with `buffer` the next one in order, one
+            // newer pair at most left waiting (pace/PaceMath.h PickPair).
+            uint64_t ids[kEyeSlots] = {};  // of the pair whose left eye is in slot i (0: none)
+            int rightOf[kEyeSlots] = {};
+            for (int i = 0; i < kEyeSlots; ++i) {
                 const ring::Slot& l = s.slots[0][i];
                 if (l.recording || !l.written || l.written > done) continue;
                 if (s.withheld.Has(s.gpu[0][i].tag.frame)) continue;  // the camera guard: never shown
-                for (int j = 0; j < ring::kSlots; ++j) {
+                for (int j = 0; j < kEyeSlots; ++j) {
                     const ring::Slot& r = s.slots[1][j];
                     if (r.recording || !r.written || r.written > done) continue;
                     if (s.gpu[0][i].tag.frame != s.gpu[1][j].tag.frame) continue;
                     const uint64_t id = std::max(l.written, r.written);
-                    if (id > best) {
-                        best = id;
-                        pick[0] = i;
-                        pick[1] = j;
+                    if (id > ids[i]) {
+                        ids[i] = id;
+                        rightOf[i] = j;
                     }
                 }
             }
+            const bool buffer = pace::Buffering();
+            const pace::PairChoice c = pace::PickPair(ids, kEyeSlots, shownId, buffer ? pace::kKeepWaiting : 0);
+            if (c.at < 0) return false;  // nothing new: the last pair stays
+            if (buffer) pace::NotePairs(c.waiting, c.passed);
+            pick[0] = c.at;
+            pick[1] = rightOf[c.at];
         }
         if (pick[0] < 0 || pick[1] < 0) return false;
         const aer::PairPick p = aer::NewestPair(s.slots[0][pick[0]].written, s.slots[1][pick[1]].written, shownId);
@@ -216,6 +228,10 @@ public:
             out[e].format = g.format;
             out[e].slot = pick[e];
             out[e].headFrame = g.tag.headFrame;
+            out[e].haveCamera = g.tag.native;
+            for (int i = 0; i < 16; ++i) out[e].camera[i] = g.tag.native ? g.tag.world[i] : 0.0f;
+            if (g.tag.native && e == aer::kRight)  // `world` is the left eye's; the right sits `shift` along its right axis
+                for (int i = 0; i < 3; ++i) out[e].camera[12 + i] += g.tag.shift * g.tag.world[i];
             if (slot.written > lastShown_[e]) {  // this image's first time in the headset
                 lastShown_[e] = slot.written;
                 if (g_qpcPerMs > 0) pace_.AddAge(static_cast<double>(now - g.captureQpc) / g_qpcPerMs);
@@ -230,7 +246,7 @@ public:
         std::lock_guard lock(s.mutex);
         for (int e = 0; e < 2; ++e) {
             const int i = pair[e].slot;
-            if (i < 0 || i >= ring::kSlots) continue;
+            if (i < 0 || i >= kEyeSlots) continue;
             ring::Slot& slot = s.slots[e][i];
             slot.reading = false;
             if (xrFenceValue > slot.readFence) slot.readFence = xrFenceValue;
@@ -292,7 +308,25 @@ void SetSameFramePairs(bool on) { g_sameFrame.store(on, std::memory_order_releas
 
 namespace {
 std::atomic<uint64_t> g_stillMs{0};
+std::atomic<uint64_t> g_cameraLost{0};  // when; 0: not lost
+std::atomic<bool> g_cameraEver{false};
+std::atomic<uint32_t> g_playHoldMs{PairHold::kPlayMs};
 }
+void NoteCamera(bool ours) {
+    if (ours) {
+        g_cameraLost.store(0, std::memory_order_relaxed);
+        g_cameraEver.store(true, std::memory_order_release);
+    } else if (!g_cameraLost.load(std::memory_order_relaxed)) {
+        g_cameraLost.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+}
+bool CameraLostMs(uint64_t* ms) {
+    const uint64_t at = g_cameraLost.load(std::memory_order_relaxed);
+    *ms = at ? GetTickCount64() - at : 0;
+    return g_cameraEver.load(std::memory_order_acquire);
+}
+void SetPlayHoldMs(uint32_t ms) { g_playHoldMs.store(ms, std::memory_order_relaxed); }
+uint32_t PlayHoldMs() { return g_playHoldMs.load(std::memory_order_relaxed); }
 void NoteSceneStill() { g_stillMs.store(GetTickCount64(), std::memory_order_relaxed); }
 bool SceneStill() {
     const uint64_t at = g_stillMs.load(std::memory_order_relaxed);
@@ -335,7 +369,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Ta
     }
     const uint64_t gameDone = s.fence->GetCompletedValue();
     const uint64_t xrDone = s.readFence ? s.readFence->GetCompletedValue() : UINT64_MAX;
-    const int pick = ring::PickWrite(s.slots[eye], ring::kSlots, gameDone, xrDone);
+    const int pick = ring::PickWrite(s.slots[eye], pace::Buffering() ? kEyeSlots : ring::kSlots, gameDone, xrDone);
     if (pick < 0) {
         g_noSlot.fetch_add(1, std::memory_order_relaxed);
         return;

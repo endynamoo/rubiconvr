@@ -12,8 +12,9 @@
 // off its Control Assignments screen by the owner's earlier AC6 project (docs/PRIOR-WORK.md 4):
 // left stick move, right stick camera, LT/RT the arm weapons, LB/RB the shoulder weapons, A jump,
 // B boost, X quick boost, Y shift control, L3 assault boost, R3 target assist, Start the menu.
-// The layout is a table (kDefaultLayout): the owner's later plan (thumb rest fires the shoulders,
-// holsters) changes rows, not code.
+// The layout is a table (kDefaultLayout). Settled by the owner (2026-12-22): "Grip will fire shoulder
+// weapons". In play a grip does that and nothing else; the thumb rests take magazines (manual reloads) and
+// press no button.
 
 #include <cmath>
 #include <cstddef>
@@ -84,8 +85,8 @@ inline constexpr Row kDefaultLayout[] = {
     {Source::RightStick, Target::RightStick, 0},        // camera
     {Source::LeftTrigger, Target::LeftTrigger, 0},      // left arm weapon
     {Source::RightTrigger, Target::RightTrigger, 0},    // right arm weapon
-    {Source::LeftGrip, Target::Button, kLeftShoulder},  // left shoulder weapon (for now)
-    {Source::RightGrip, Target::Button, kRightShoulder},  // right shoulder weapon (for now)
+    {Source::LeftGrip, Target::Button, kLeftShoulder},  // left shoulder weapon
+    {Source::RightGrip, Target::Button, kRightShoulder},  // right shoulder weapon
     {Source::A, Target::Button, kA},                    // jump / ascend
     {Source::B, Target::Button, kB},                    // boost
     {Source::X, Target::Button, kX},                    // quick boost
@@ -100,8 +101,10 @@ inline constexpr size_t kDefaultLayoutRows = sizeof(kDefaultLayout) / sizeof(kDe
 inline constexpr float kStickDeadzone = 0.12f;   // radial; the rest rescaled to 0..1
 inline constexpr float kStickOuter = 0.98f;      // at or past this: full
 inline constexpr float kTriggerDeadzone = 0.04f;
-inline constexpr float kPressAt = 0.55f;         // an analogue input as a button: pressed at
-inline constexpr float kReleaseAt = 0.35f;       // ... and released below (hysteresis)
+// An analogue input as a button (the grips): pressed at more than a hand around the controller gives it, released well
+// below, so a tiring hand keeps a charged shot or a volley's lock-ons held.
+inline constexpr float kPressAt = 0.55f;
+inline constexpr float kReleaseAt = 0.35f;
 
 inline float Clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 

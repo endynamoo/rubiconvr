@@ -14,8 +14,9 @@
 namespace rv::xrbindings {
 
 // Per-hand actions are read per hand (subaction path); the face buttons and menu once.
-// HandPose (the VRIK body, body/Vrik.h): each hand's grip pose, located each headset frame.
-enum class Act : int { Stick, Trigger, Grip, StickClick, ThumbRest, A, B, X, Y, Menu, HandPose, Count };
+// HandPose and AimPose (the VRIK body, body/Vrik.h): each hand's grip pose (where the hand is) and aim pose (where
+// it points), located each headset frame.
+enum class Act : int { Stick, Trigger, Grip, StickClick, ThumbRest, A, B, X, Y, Menu, HandPose, AimPose, Count };
 inline constexpr int kActCount = static_cast<int>(Act::Count);
 
 enum class Kind { Bool, Float, Vector2, Pose };
@@ -39,6 +40,7 @@ inline constexpr ActInfo kActs[kActCount] = {
     {"button_y", "Y", Kind::Bool, false},
     {"menu", "Menu", Kind::Bool, false},
     {"hand_pose", "Hand Pose", Kind::Pose, true},
+    {"aim_pose", "Aim Pose", Kind::Pose, true},
 };
 
 struct Binding {
@@ -71,6 +73,8 @@ inline constexpr Binding kTouch[] = {
     {Act::Menu, "/user/hand/left/input/menu/click"},  // the right one is the system button
     {Act::HandPose, "/user/hand/left/input/grip/pose"},
     {Act::HandPose, "/user/hand/right/input/grip/pose"},
+    {Act::AimPose, "/user/hand/left/input/aim/pose"},
+    {Act::AimPose, "/user/hand/right/input/aim/pose"},
 };
 
 // Index: the left hand's A/B are X/Y; the menu is a firm press on the left trackpad (its system
@@ -91,6 +95,8 @@ inline constexpr Binding kIndex[] = {
     {Act::Menu, "/user/hand/left/input/trackpad/force"},
     {Act::HandPose, "/user/hand/left/input/grip/pose"},
     {Act::HandPose, "/user/hand/right/input/grip/pose"},
+    {Act::AimPose, "/user/hand/left/input/aim/pose"},
+    {Act::AimPose, "/user/hand/right/input/aim/pose"},
 };
 
 // The simple controller: select fires the arm weapon of its hand, menu opens the menu.
@@ -100,6 +106,8 @@ inline constexpr Binding kSimple[] = {
     {Act::Menu, "/user/hand/left/input/menu/click"},
     {Act::HandPose, "/user/hand/left/input/grip/pose"},
     {Act::HandPose, "/user/hand/right/input/grip/pose"},
+    {Act::AimPose, "/user/hand/left/input/aim/pose"},
+    {Act::AimPose, "/user/hand/right/input/aim/pose"},
 };
 
 inline constexpr Profile kProfiles[] = {

@@ -28,6 +28,7 @@ cbuffer Spatial : register(b0) {
     int2 outMax;       // the output's last pixel
     float sharp;       // RCAS: 2^-stops
     uint flags;        // 1: the target is an _SRGB view
+    float calm;        // RCAS: how much less a strong edge is sharpened (0: not at all less)
 };
 Texture2D<float4> src : register(t0);
 
@@ -161,6 +162,10 @@ float4 RcasPS(float4 pos : SV_Position) : SV_Target {
     float range = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);
     nz = saturate(abs(nz) / max(range, 1.0 / 65536.0));
     lobe *= 1.0 - 0.5 * nz;
+    if (calm > 0.0) {  // `calm` (ours, not FSR 1's): thin bright lines shimmer the more the harder they are sharpened
+        float3 across = max(mx4, e) - min(mn4, e);
+        lobe *= 1.0 - calm * saturate(2.0 * max(across.r, max(across.g, across.b)));
+    }
     float3 c = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
     return Finish(c);
 }

@@ -1,0 +1,896 @@
+// The shots' thread (aim/ShotAim.h, docs/SHOT-AIM.md): the switch file, the shots, the writer's ticks and the log.
+// The decisions are pure and tested (shot_aim_selftest): the switch file (AimConfig.h), the maths (AimMath.h), the
+// writer (AimSlots.h), the judging (AimProbe.h) and the game's objects (bridge/AimObjects.h).
+//
+// The thread wakes every 2 ms while a word is on, every 250 ms otherwise. A wake is some twenty small guarded
+// reads; the bullet manager's pool is looked through only at a shot. Below normal priority while it only looks,
+// normal while it writes (a late write is a shot along an old ray).
+#include "aim/ShotAim.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <string>
+#include <vector>
+
+#include "aim/AimConfig.h"
+#include "aim/AimMath.h"
+#include "aim/AimProbe.h"
+#include "aim/AimSlots.h"
+#include "aim/HandRay.h"
+#include "aim/ReticleRay.h"
+#include "body/AcLayout.h"
+#include "body/BodyFind.h"
+#include "body/CamRig.h"
+#include "body/Vrik.h"
+#include "bridge/AimObjects.h"
+#include "bridge/Bridge.h"
+#include "bridge/Objects.h"
+#include "bridge/ShoulderWeapon.h"
+#include "common/Log.h"
+#include "input/PadSnapshot.h"
+#include "render/CamWrite.h"
+#include "xr/XrInput.h"
+#include "xr/XrStereo.h"
+#include "xr/XrUi.h"
+
+namespace rv::shots {
+namespace {
+
+namespace layout = bridge::layout;
+using aim::LatestRay;
+using bridge::Memory;
+
+std::atomic<bool> g_started{false};
+std::wstring g_dir;
+
+// ---- The thread's own state ----------------------------------------------------------------------------------
+
+Config g_cfg;
+std::string g_text;
+bool g_hadFile = false;
+
+SlotWriter g_writer;
+SlotStats g_slots;
+const char* g_why[bridge::kSlots] = {"", "", "", ""};  // why a slot's matrix is not held
+
+uint64_t g_module = 0;            // the shoot module the counters below belong to
+int32_t g_counts[bridge::kSlots] = {};
+uint32_t g_fired[bridge::kSlots] = {};  // this second
+
+// The AC as of this wake.
+struct Look {
+    uint64_t player = 0;
+    bool gate = false;
+    bool havePos = false;
+    V3 pos{};                 // the AC's place: the physics module's (PlayerIns' own +0x5F0 is the target's when locked)
+    bool havePlace = false;   // and its rotation: together they carry the model
+    V3 acPos{};
+    stereo::Quat acRot{};
+    bool haveBone[2] = {};
+    body::Xf bone[2];         // the weapon bones as they stand in the pose now, world space
+    bool haveCam = false, haveView = false;
+    V3 camPos{}, camFwd{}, viewFwd{};
+};
+Look g_look;
+
+body::Layout g_layout;
+uint32_t g_layoutGen = 0;
+int g_weaponBone[2] = {-1, -1};
+
+// The muzzle in each weapon bone's frame, from the last shots.
+std::deque<V3> g_muzzles[2];
+// The shoulders' muzzles in the AC's frame, from the last shot the game aimed itself (no bone of theirs is known).
+struct ShoulderMuzzle {
+    bool known = false;
+    V3 at{};
+    uint64_t row = 0;  // the weapon it is of
+};
+ShoulderMuzzle g_shoulder[2];
+bridge::ShoulderWeapon g_weapon[2];  // the shoulders' weapons as of this wake; no row: none, or not read
+
+// The player's line of sight through the reticle, as of this wake (`shoulder reticle`).
+struct Sight {
+    bool have = false, panel = false;
+    SightRay ray;
+    const char* why = "";
+};
+Sight g_sight;
+ReticleAim g_reticle[2];  // where each shoulder was last sent
+
+// One shot being followed.
+struct Pending {
+    uint32_t number = 0;
+    uint64_t at = 0;
+    Shot shot;
+    Look look;
+    HandRay ray{};
+    bool haveRay = false;
+    Sight sight;
+    uint64_t weaponRow = 0;  // a shoulder's
+    uint8_t lt = 0, rt = 0;
+    uint16_t buttons = 0;
+    uint64_t lock = 0;
+    bool lockSide = false;
+    int32_t launch = -2;          // the slot's launch type; -1: the weapon's own; -2: not read
+    uint8_t aimFlags = 0;
+    float written[12] = {};
+    bool haveWritten = false;
+    bool haveSolved = false;
+    body::Xf solved, games;       // the weapon bone in our answer and in the game's own pose
+    bool haveEmitter = false;
+    bridge::Bullets::Emitter emitter;
+    bool ownerKnown = false;
+    uint64_t bullet = 0, bulletHandle = 0, bulletAt = 0;
+    V3 bulletFrom{}, bulletNow{};
+    uint64_t bulletSeen = 0;
+    std::vector<uint8_t> bulletBytes;
+};
+std::vector<Pending> g_pending;
+uint32_t g_shots = 0, g_shotLines = 0, g_shotLinesCut = 0;
+SlotTally g_tally[bridge::kSlots];
+FlightScan g_flight(layout::kBulletSize);
+vrik::Solution g_solution;  // 23 KB: the thread's, not its stack's
+
+// The emitters as last looked at: a shot's is the one that is new, or was filled again.
+struct SeenEmitter {
+    uint32_t id = 0;
+    uint32_t made = 0;
+    float dir[3] = {};
+};
+std::vector<SeenEmitter> g_seen;
+
+struct Block {
+    std::string name;
+    uint64_t address = 0;
+    size_t bytes = 0;
+};
+std::vector<Block> g_blocks;
+uint64_t g_blocksFor = 0;
+std::vector<float> g_floats;
+std::vector<uint8_t> g_blockBytes;
+RayScan g_rays;
+
+// ---- Small things ---------------------------------------------------------------------------------------------
+
+std::wstring ExeDir() {
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring dir = path;
+    const size_t slash = dir.find_last_of(L"\\/");
+    dir.resize(slash == std::wstring::npos ? 0 : slash + 1);
+    return dir;
+}
+
+bool ReadText(std::string* out) {
+    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    char buf[2048];
+    DWORD got = 0;
+    const BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &got, nullptr);
+    CloseHandle(f);
+    if (!ok) return false;
+    out->assign(buf, got);
+    return true;
+}
+
+std::string Degrees(float v) {
+    if (v < 0) return "-";
+    char s[24];
+    std::snprintf(s, sizeof(s), "%.1f", v);
+    return s;
+}
+
+void ResetProbe() {
+    g_pending.clear();
+    g_seen.clear();
+    for (SlotTally& t : g_tally) t = SlotTally{};
+    g_flight = FlightScan(layout::kBulletSize);
+    g_muzzles[0].clear();
+    g_muzzles[1].clear();
+    g_shoulder[0] = g_shoulder[1] = ShoulderMuzzle{};
+    g_blocks.clear();
+    g_blocksFor = 0;
+    g_rays.Resize(0);
+    g_shots = 0;
+}
+
+void PollFile() {
+    std::string text;
+    const bool has = ReadText(&text);
+    if (has == g_hadFile && text == g_text) return;
+    const bool was = g_cfg.Any(), probed = g_cfg.probe;
+    g_hadFile = has;
+    g_text = text;
+    const ConfigParse p = has ? ParseConfig(text) : ConfigParse{};
+    g_cfg = p.config;
+    if (!has) {
+        if (was) Log("aim: %ls is gone: off (what was written is put back)", kFile);
+    } else {
+        Log("aim: %ls: %s%s%s", kFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
+    }
+    if (g_cfg.probe && !probed) {
+        ResetProbe();
+        if (!bridge::Has(bridge::Feature::ShotRead))
+            Log("aim: the bridge's shot read is OFF (rubiconvr_bridge_status.txt says why): shots are counted, not followed");
+        Log("aim: PROBE on (read-only): stand still, look one way, point each gun another way, fire R five times, then L "
+            "five times, then each shoulder; one 'aim: shot' line per shot, 'aim: so far' every 5 s");
+    }
+    if (g_cfg.Shoulders() && !g_cfg.probe && !bridge::Has(bridge::Feature::ShotRead))
+        Log("aim: the bridge's shot read is OFF (rubiconvr_bridge_status.txt says why): the shoulders' muzzles stay unknown and the game aims them");
+    if (g_cfg.Slots() && !bridge::Has(bridge::Feature::AimWrite))
+        Log("aim: the bridge's aim write is OFF (rubiconvr_bridge_status.txt says why): nothing is written");
+    SetThreadPriority(GetCurrentThread(), g_cfg.Slots() ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL);
+}
+
+// ---- The AC now -------------------------------------------------------------------------------------------------
+
+void RefreshLayout() {
+    if (acEyes::LayoutGeneration() == g_layoutGen) return;
+    g_layoutGen = acEyes::CopyLayout(&g_layout);
+    g_weaponBone[0] = g_layout.skeleton.Find("L_Weapon_00");
+    g_weaponBone[1] = g_layout.skeleton.Find("R_Weapon_00");
+}
+
+// The weapon bones out of the pose's model array, as the vrik module reads it.
+void ReadBones(Memory& m, Look* k) {
+    const body::Layout& L = g_layout;
+    if (!k->havePlace || !L.ok || !L.hasPose || L.player != k->player || L.rep != body::BoneRep::Qs || L.countIsEnd ||
+        L.space == body::PoseSpace::Unknown)
+        return;
+    uint64_t owner = 0;
+    if (!body::FollowPath(m, L.player, L.poseOwner, &owner)) return;
+    body::HkArray a;
+    const uint32_t off = L.space == body::PoseSpace::Hierarchical ? L.arrayOff : L.arrayOff + 0x10;
+    if (!m.Read(static_cast<uintptr_t>(owner + off), &a) || !bridge::PlausiblePointer(a.data) || a.size != L.skeleton.Count()) return;
+    for (int side = 0; side < 2; ++side) {
+        const int b = g_weaponBone[side];
+        if (b < 0 || b >= a.size) continue;
+        uint8_t bytes[body::kQsSize];
+        if (!m.ReadBytes(static_cast<uintptr_t>(a.data + static_cast<uint64_t>(b) * body::kQsSize), bytes, sizeof(bytes))) continue;
+        const body::Qs q = body::LoadQs(bytes);
+        if (!body::PlausibleQs(q)) continue;
+        k->bone[side] = BoneInWorld(q, k->acRot, k->acPos);
+        k->haveBone[side] = true;
+    }
+}
+
+bool CameraPose(const float w[16], V3* pos, V3* fwd) {
+    const V3 f{w[8], w[9], w[10]}, p{w[12], w[13], w[14]};
+    if (!Finite(p) || std::fabs(Len(f) - 1) > 0.02f) return false;
+    *pos = p;
+    *fwd = f;
+    return true;
+}
+
+// `full`: with the bones and the cameras (the probe, the test ray).
+void TakeLook(Memory& m, const bridge::AddressTable& t, bool full) {
+    Look k;
+    k.gate = camwrite::AcEyesOn();
+    const bridge::Player player = bridge::Player::Find(m, t);
+    if (player.Valid()) {
+        k.player = player.Address();
+        acplace::RigRead rig;
+        if (acplace::ReadRig(m, t.Get(bridge::Addr::WorldChrMan), t.Get(bridge::Addr::WorldChrManVtable),
+                             t.Get(bridge::Addr::PlayerInsVtable), 0, &rig) == acplace::RigFail::None &&
+            rig.chrIsPlayer) {
+            k.havePos = true;
+            k.pos = k.acPos = {rig.place.pos.x, rig.place.pos.y, rig.place.pos.z};
+            k.havePlace = rig.place.hasRot;
+            if (k.havePlace) k.acRot = {rig.place.rot[0], rig.place.rot[1], rig.place.rot[2], rig.place.rot[3]};
+        }
+    }
+    if (full && k.player) {
+        RefreshLayout();
+        ReadBones(m, &k);
+        float w[16];
+        V3 unused;
+        const bridge::ChrCam cam = bridge::ChrCam::Find(m, t);
+        k.haveCam = cam.World(w) && CameraPose(w, &k.camPos, &k.camFwd);
+        const bridge::Camera view = bridge::CameraManager::Find(m, t).At(0);
+        k.haveView = view.World(w) && CameraPose(w, &unused, &k.viewFwd);
+    }
+    g_look = k;
+}
+
+// ---- The writer ---------------------------------------------------------------------------------------------------
+
+// The muzzle in the weapon bone's frame, the middle of the last shots', per axis.
+bool KnownMuzzle(int side, V3* out) {
+    const std::deque<V3>& d = g_muzzles[side];
+    if (d.empty()) return false;
+    std::vector<float> v[3];
+    for (V3 p : d) {
+        v[0].push_back(p.x);
+        v[1].push_back(p.y);
+        v[2].push_back(p.z);
+    }
+    for (auto& a : v) std::nth_element(a.begin(), a.begin() + a.size() / 2, a.end());
+    const size_t mid = d.size() / 2;
+    *out = {v[0][mid], v[1][mid], v[2][mid]};
+    return true;
+}
+
+// `test N`: from the weapon's muzzle, N degrees up, ahead of the view. An arm whose muzzle is not known yet fires
+// from its weapon bone; a shoulder has none, so it waits for one shot of the game's own.
+bool TestAim(int slot, uint64_t now, SlotAim* a, const char** why) {
+    const Look& k = g_look;
+    const int side = slot & 1;
+    *why = "the weapon bone or the camera is not read";
+    if (!(k.haveCam || k.haveView)) return false;
+    if (bridge::IsArmSlot(slot)) {
+        if (!k.haveBone[side]) return false;
+        V3 muzzle{};
+        KnownMuzzle(side, &muzzle);
+        a->origin = body::Apply(k.bone[side], muzzle);
+    } else {
+        *why = "its muzzle is not known yet: its next shot is the game's, and shows it";
+        if (!k.havePlace || !g_shoulder[side].known) return false;
+        a->origin = k.acPos + camwrite::RotateV(k.acRot, g_shoulder[side].at);
+    }
+    a->valid = true;
+    a->point = false;
+    a->at = Raised(k.haveCam ? k.camFwd : k.viewFwd, g_cfg.testDeg);
+    a->tickMs = now;
+    return true;
+}
+
+// The line of sight through the reticle of the image on the screen now, from the camera that drew it.
+void TakeSight() {
+    g_sight = Sight{};
+    const stereo::aer::Tag tag = camwrite::TagPresentBack(0);
+    if (!tag.Usable() || !tag.native) {
+        g_sight.why = "no picture of ours to find the reticle in (native stereo's `eyes`)";
+        return;
+    }
+    DrawnEyes e;
+    std::memcpy(e.world.f, tag.world, sizeof(e.world.f));
+    e.shift = tag.shift;
+    e.left = tag.view;
+    ui::HudPlace hud;
+    stereo::HeadSnapshot head;
+    g_sight.panel = xrui::HudPlaceNow(&hud) && xrstereo::ReadPose(&head) && head.valid;
+    g_sight.have = g_sight.panel ? PanelRay(e, head.head.p, hud, kReticleU, kReticleV, &g_sight.ray)
+                                 : PictureRay(e, kReticleU, kReticleV, &g_sight.ray);
+    if (!g_sight.have) g_sight.why = "no line of sight through the reticle";
+}
+
+// The model looks along -Z (body/VrikFrame.h).
+V3 AcFront(const Look& k) { return camwrite::RotateV(k.acRot, {0, 0, -1}); }
+
+bool MuzzleKnown(int side) { return g_shoulder[side].known && g_weapon[side].row && g_shoulder[side].row == g_weapon[side].row; }
+
+// A shoulder's shot to where the reticle is seen; the game keeps what it does better, or what we do not know.
+bool ShoulderAim(int slot, uint64_t now, SlotAim* a, const char** why) {
+    const int side = slot & 1;
+    const Look& k = g_look;
+    uint64_t lock = 0;
+    bool own = false;
+    *why = "no weapon there, or it is not read";
+    if (!g_weapon[side].row) return false;
+    *why = "a target is locked: the game aims at it";
+    if (bridge::LockTarget(bridge::Mem(), k.player, slot, &lock, &own)) return false;
+    *why = "it launches straight up: the game's";
+    if (g_weapon[side].launch == bridge::kLaunchUp) return false;
+    *why = "it launches in a way of its own: the game's";
+    if (g_weapon[side].launch != bridge::kLaunchBarrelTurned && g_weapon[side].launch != bridge::kLaunchLook) return false;
+    *why = "its muzzle is not known yet: its next shot is the game's, and shows it";
+    if (!k.havePlace || !MuzzleKnown(side)) return false;
+    *why = g_sight.why;
+    if (!g_sight.have) return false;
+    // Nobody measures how far the line of sight reaches yet: 0, the file's distance.
+    const V3 muzzle = k.acPos + camwrite::RotateV(k.acRot, g_shoulder[side].at);
+    *why = "the reticle is straight behind the AC";
+    if (!AimAtReticle(g_sight.ray, muzzle, AcFront(k), 0, g_cfg.reticle, &g_reticle[side])) return false;
+    *a = {true, true, muzzle, g_reticle[side].point, now};
+    return true;
+}
+
+// Where a slot's shots are to go now. An arm's: the hand's ray. A shoulder's: the reticle.
+bool AimFor(int slot, uint64_t now, SlotAim* a, const char** why) {
+    if (g_cfg.testDeg > 0) return TestAim(slot, now, a, why);
+    if (!bridge::IsArmSlot(slot)) return ShoulderAim(slot, now, a, why);
+    HandRay r{};
+    *why = "no ray from the hand";
+    if (!LatestRay(slot & 1, &r) || !r.valid) return false;
+    *a = FromRay(r);
+    return true;
+}
+
+void WriteSlots(const bridge::ShootModule& module, uint64_t now) {
+    SlotWant want[bridge::kSlots];
+    const bool may = bridge::Has(bridge::Feature::AimWrite);
+    for (int s = 0; s < bridge::kSlots; ++s) {
+        SlotAim a;
+        if (!g_cfg.slot[s]) g_why[s] = "not asked for";
+        else if (!may) g_why[s] = "the bridge's aim write is off";
+        else if (!g_look.gate) g_why[s] = "the head camera is not at the AC's eyes (garage, menu, scene, loading)";
+        else if (!module.Address() || !g_look.havePos) g_why[s] = "no player, no place or no shoot module";
+        else if (AimFor(s, now, &a, &g_why[s])) want[s].on = AimMatrix(a, now, g_look.pos, want[s].matrix, &g_why[s]);
+    }
+    g_writer.Tick(module, want, &g_slots);
+}
+
+// ---- Shots ----------------------------------------------------------------------------------------------------------
+
+// Looks through the emitters; when `p` is given, picks the one its shot made: the player's, of its slot, new or
+// filled again since the last look.
+void LookAtEmitters(const bridge::Bullets& bullets, Pending* p) {
+    const bool primed = !g_seen.empty();
+    if (!primed) g_seen.resize(layout::kPoolCount);
+    uint64_t handle = 0;
+    const bool haveHandle = bridge::Mem().Read(static_cast<uintptr_t>(g_look.player + layout::kInsHandle), &handle);
+    int best = 0;
+    for (uint32_t i = 0; i < layout::kPoolCount; ++i) {
+        SeenEmitter& s = g_seen[i];
+        uint32_t id = 0;
+        if (!bullets.EmitterId(i, &id)) {
+            s = SeenEmitter{};
+            continue;
+        }
+        bridge::Bullets::Emitter e;
+        if (!bullets.ReadEmitter(i, &e)) continue;
+        const V3 d = ShotDir(e.matrix);
+        const float dir[3] = {d.x, d.y, d.z};
+        const bool isNew = s.id != e.id, again = !isNew && (s.made != e.made || std::memcmp(s.dir, dir, sizeof(dir)) != 0);
+        s.id = e.id;
+        s.made = e.made;
+        std::memcpy(s.dir, dir, sizeof(dir));
+        if (!p || !primed || !(isNew || again) || e.slot != p->shot.slot) continue;
+        const bool ours = haveHandle && e.owner == handle;
+        const V3 gun = p->look.haveBone[p->shot.slot & 1] ? p->look.bone[p->shot.slot & 1].t : p->look.pos;
+        if (!ours && Len(ShotOrigin(e.matrix) - gun) > 12.0f) continue;
+        const int score = (ours ? 4 : 0) + (isNew ? 2 : 1);
+        if (score <= best) continue;
+        best = score;
+        p->emitter = e;
+        p->haveEmitter = true;
+        p->ownerKnown = ours;
+    }
+}
+
+void OnShot(Memory& m, const bridge::AddressTable& t, const bridge::ShootModule& module, int slot, uint64_t now) {
+    if (g_pending.size() >= 24) return;
+    Pending p;
+    p.number = ++g_shots;
+    p.at = now;
+    p.look = g_look;
+    p.shot.slot = slot;
+    const int side = slot & 1;
+    bridge::ShootEntry e;
+    if (module.Entry(slot, &e)) p.shot.matrixSet = e.Valid();
+    if (!module.LaunchType(slot, &p.launch)) p.launch = -2;
+    if (!m.Read(static_cast<uintptr_t>(g_look.player + layout::kPlayerAimFlags), &p.aimFlags)) p.aimFlags = 0;
+    p.haveWritten = g_writer.Ours(slot, p.written);
+    if (bridge::IsArmSlot(slot)) p.haveRay = LatestRay(side, &p.ray) && p.ray.valid;
+    else p.weaponRow = g_weapon[side].row;
+    p.sight = g_sight;
+    padsnapshot::Published pad;
+    if (xrinput::NewestPad(pad)) {
+        p.lt = pad.pad.leftTrigger;
+        p.rt = pad.pad.rightTrigger;
+        p.buttons = pad.pad.buttons;
+    }
+    p.shot.locked = bridge::LockTarget(m, g_look.player, slot, &p.lock, &p.lockSide);
+    p.shot.haveLimits = bridge::TurnLimits(m, t, g_look.player, slot, &p.shot.limitYaw, &p.shot.limitPitch);
+    const int bone = g_weaponBone[side];
+    if (g_look.havePlace && bone >= 0 && bone < vrik::kMostBones && vrik::LatestSolution(&g_solution) && bone < g_solution.bones) {
+        p.haveSolved = g_solution.fade[side] > 0.99f;
+        p.solved = BoneInWorld(g_solution.solved[bone], g_look.acRot, g_look.acPos);
+        p.games = BoneInWorld(g_solution.game[bone], g_look.acRot, g_look.acPos);
+    }
+    g_pending.push_back(std::move(p));
+}
+
+void Finish(Pending& p, uint64_t now) {
+    Shot& s = p.shot;
+    const int side = s.slot & 1;
+    const bool arm = bridge::IsArmSlot(s.slot);
+    V3 dir{}, muzzle{}, local{};
+    float fromOurs = NAN, fromGames = NAN;
+    const char* from = "";
+    if (p.haveEmitter && IsShotMatrix(p.emitter.matrix)) {
+        s.haveDir = true;
+        dir = ShotDir(p.emitter.matrix);
+        muzzle = ShotOrigin(p.emitter.matrix);
+        from = "its matrix";
+    } else if (p.bullet && Len(p.bulletNow - p.bulletFrom) > 1.0f) {
+        s.haveDir = Unit(p.bulletNow - p.bulletFrom, &dir);
+        muzzle = p.bulletFrom;
+        from = "its flight";
+    }
+    if (s.haveDir) {
+        if (p.haveWritten && s.matrixSet) {
+            // The writer may have moved on by a wake or two since the shot: the same ray to half a degree and 1 m.
+            s.matrixOurs = AngleDeg(dir, ShotDir(p.written)) < 0.5f && Len(muzzle - ShotOrigin(p.written)) < 1.0f;
+        }
+        if (arm && p.look.haveBone[side]) {
+            const body::Xf* bone = &p.look.bone[side];
+            local = ToBone(*bone, muzzle);
+            V3 known = local;
+            const bool had = KnownMuzzle(side, &known);
+            if (p.haveSolved) {
+                fromOurs = Len(body::Apply(p.solved, known) - muzzle);
+                fromGames = Len(body::Apply(p.games, known) - muzzle);
+                s.arm = ArmAtShot(fromOurs, fromGames);
+                // The pose may have changed hands between the shot and our look: the bone the muzzle came out of.
+                if (s.arm == ArmPose::Ours) bone = &p.solved;
+                else if (s.arm == ArmPose::Games) bone = &p.games;
+                if (had) local = ToBone(*bone, muzzle);
+            } else {
+                s.arm = ArmPose::NoArms;
+            }
+            if (!s.matrixSet) {
+                g_muzzles[side].push_back(local);
+                if (g_muzzles[side].size() > 9) g_muzzles[side].pop_front();
+                KnownMuzzle(side, &known);
+            }
+            const int axis = BarrelAxis(known);
+            if (axis >= 0) s.barrel = AngleDeg(dir, AxisInWorld(*bone, axis));
+        }
+        if (!arm && p.look.havePlace) {
+            const stereo::Quat q = p.look.acRot;
+            local = camwrite::RotateV({-q.x, -q.y, -q.z, q.w}, muzzle - p.look.acPos);
+            if (!s.matrixSet) {
+                if (!g_shoulder[side].known || g_shoulder[side].row != p.weaponRow)
+                    Log("aim: the %s's muzzle is known: (%.2f, %.2f, %.2f) in the AC's frame, from a shot of the game's", bridge::SlotText(s.slot),
+                        local.x, local.y, local.z);
+                g_shoulder[side] = {true, local, p.weaponRow};
+            }
+        }
+        if (p.haveRay) s.hand = AngleDeg(dir, {p.ray.dir[0], p.ray.dir[1], p.ray.dir[2]});
+        if (p.look.haveCam) s.camera = AngleDeg(dir, p.look.camFwd);
+        if (p.look.haveView) s.view = AngleDeg(dir, p.look.viewFwd);
+    }
+    if (!g_cfg.probe) return;  // followed for its muzzle only
+    g_tally[s.slot].Add(s);
+
+    float flown = 0, flightOff = -1;
+    if (p.bullet) {
+        const V3 f = p.bulletNow - p.bulletFrom;
+        flown = Len(f);
+        if (flown > 1.0f) {
+            if (s.haveDir) flightOff = AngleDeg(f, dir);
+            if (!p.bulletBytes.empty()) g_flight.Add(p.bulletBytes.data(), f);
+        }
+    }
+    if (g_shotLines >= 12) {
+        ++g_shotLinesCut;
+        return;
+    }
+    ++g_shotLines;
+    char lock[64] = "no lock", limits[48] = "limits not read", known[144] = "", flight[96] = "no bullet seen";
+    if (s.locked) std::snprintf(lock, sizeof(lock), "LOCKED (%s, 0x%llX)", p.lockSide ? "this side's own" : "common",
+                                static_cast<unsigned long long>(p.lock));
+    if (s.haveLimits) std::snprintf(limits, sizeof(limits), "may turn %d/%d deg", s.limitYaw, s.limitPitch);
+    if (arm && s.haveDir && p.look.haveBone[side]) {
+        V3 k = local;
+        KnownMuzzle(side, &k);
+        std::snprintf(known, sizeof(known), "; muzzle in the weapon bone (%.2f, %.2f, %.2f) barrel %s", local.x, local.y, local.z,
+                      AxisText(BarrelAxis(k)));
+    }
+    if (!arm && s.haveDir && p.look.havePlace) {
+        ReticleAim r;
+        const bool seen = p.sight.have && AimAtReticle(p.sight.ray, muzzle, p.sight.ray.dir, 0, g_cfg.reticle, &r);
+        std::snprintf(known, sizeof(known), "; muzzle in the AC's frame (%.2f, %.2f, %.2f), %s deg off the reticle", local.x, local.y, local.z,
+                      Degrees(seen ? AngleDeg(dir, r.point - muzzle) : -1.0f).c_str());
+    }
+    if (p.bullet) std::snprintf(flight, sizeof(flight), "bullet flew %.1f m in %llu ms, %s deg off", flown,
+                                static_cast<unsigned long long>(p.bulletSeen - p.bulletAt), Degrees(flightOff).c_str());
+    char pose[96];
+    if (std::isfinite(fromOurs)) std::snprintf(pose, sizeof(pose), "%s (muzzle %.2f m from ours, %.2f from the game's)", ArmPoseText(s.arm),
+                                               fromOurs, fromGames);
+    else std::snprintf(pose, sizeof(pose), "%s", arm ? ArmPoseText(s.arm) : "shoulder");
+    if (!s.haveDir) {
+        Log("aim: shot %u %s: its bullet was NOT found (after %llu ms); slot matrix %s; %s; %s; pad LT %u RT %u buttons 0x%04X", p.number,
+            bridge::SlotText(s.slot), static_cast<unsigned long long>(now - p.at), s.matrixSet ? "SET" : "not set", lock, limits, p.lt, p.rt,
+            p.buttons);
+        return;
+    }
+    Log("aim: shot %u %s: followed %s | off: barrel %s, hand ray %s, game camera %s, view %s deg | %s, %s, launch type %d, aim flags 0x%02X, slot matrix %s | %s | yaw %.1f "
+        "pitch %.1f (%s%s)%s | %s | pad LT %u RT %u buttons 0x%04X",
+        p.number, bridge::SlotText(s.slot), FollowsText(Judge(s)), Degrees(s.barrel).c_str(), Degrees(s.hand).c_str(),
+        Degrees(s.camera).c_str(), Degrees(s.view).c_str(), lock, limits, p.launch, p.aimFlags,
+        s.matrixOurs ? "OURS" : s.matrixSet ? "set, not ours" : "not set", pose, YawDeg(dir), PitchDeg(dir), from,
+        p.haveEmitter && !p.ownerKnown ? ", owner differs" : "", known, flight, p.lt, p.rt, p.buttons);
+}
+
+void FollowShots(const bridge::Bullets& bullets, uint64_t now) {
+    for (Pending& p : g_pending) {
+        if (!p.haveEmitter && bullets.ok() && now - p.at < 50) LookAtEmitters(bullets, &p);
+        if (p.haveEmitter && !p.bullet) {
+            p.bullet = bullets.NewestBullet(p.emitter, &p.bulletHandle);
+            float at[3];
+            if (p.bullet && bullets.BulletPos(p.bullet, p.bulletHandle, at)) {
+                p.bulletFrom = p.bulletNow = {at[0], at[1], at[2]};
+                p.bulletAt = p.bulletSeen = now;
+            } else {
+                p.bullet = 0;
+            }
+        } else if (p.bullet) {
+            float at[3];
+            if (bullets.BulletPos(p.bullet, p.bulletHandle, at) && Finite({at[0], at[1], at[2]})) {
+                p.bulletNow = {at[0], at[1], at[2]};
+                p.bulletSeen = now;
+                if (p.bulletBytes.empty() && Len(p.bulletNow - p.bulletFrom) > 1.0f) {
+                    p.bulletBytes.resize(layout::kBulletSize);
+                    if (!bullets.BulletBytes(p.bullet, p.bulletHandle, p.bulletBytes.data())) p.bulletBytes.clear();
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < g_pending.size();) {
+        Pending& p = g_pending[i];
+        const uint64_t age = now - p.at;
+        const bool flown = p.bullet && (now - p.bulletAt >= 80 || now - p.bulletSeen >= 20);
+        if (flown || age >= (p.haveEmitter ? 150u : 60u)) {
+            Finish(p, now);
+            g_pending.erase(g_pending.begin() + static_cast<ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
+}
+
+// A shoulder we are to aim whose muzzle no shot has shown yet: its next shot is followed, `probe` or not.
+bool NeedMuzzle() {
+    for (int side = 0; side < 2; ++side)
+        if (g_cfg.slot[2 + side] && g_weapon[side].row && !MuzzleKnown(side)) return true;
+    return false;
+}
+
+// The module's shot counters moved: which slots fired.
+void CountShots(Memory& m, const bridge::AddressTable& t, const bridge::ShootModule& module, uint64_t now) {
+    int32_t c[bridge::kSlots] = {}, total = 0;
+    if (!module.Address() || !module.Counts(c, &total)) {
+        g_module = 0;
+        return;
+    }
+    if (g_module != module.Address()) {
+        g_module = module.Address();
+        std::memcpy(g_counts, c, sizeof(c));
+        return;
+    }
+    for (int s = 0; s < bridge::kSlots; ++s) {
+        const int32_t d = c[s] - g_counts[s];
+        g_counts[s] = c[s];
+        if (d <= 0 || d > 100) continue;
+        g_fired[s] += static_cast<uint32_t>(d);
+        if (g_cfg.probe || (NeedMuzzle() && !bridge::IsArmSlot(s))) OnShot(m, t, module, s, now);
+    }
+}
+
+// ---- The vectors that follow the camera's ray -------------------------------------------------------------------------
+
+void FindBlocks(Memory& m) {
+    g_blocksFor = g_look.player;
+    g_blocks.clear();
+    g_blocks.push_back({"chr", g_look.player, 0x4B00});
+    uint64_t table = 0;
+    if (m.Read(static_cast<uintptr_t>(g_look.player + layout::kPlayerModules), &table) && bridge::PlausiblePointer(table)) {
+        for (uint32_t off = 0; off < layout::kModuleTableBytes; off += 8) {
+            uint64_t p = 0, owner = 0;
+            if (!m.Read(static_cast<uintptr_t>(table + off), &p) || !bridge::PlausiblePointer(p) ||
+                !m.Read(static_cast<uintptr_t>(p + layout::kModuleOwner), &owner) || owner != g_look.player)
+                continue;
+            char name[24];
+            std::snprintf(name, sizeof(name), off == layout::kModuleShoot ? "shoot" : off == layout::kModuleWeapon ? "weapon" : "module%X", off);
+            const size_t n = off == layout::kModuleShoot ? layout::kShootSize
+                             : off == layout::kModuleWeapon ? layout::kWeaponSlot + bridge::kSlots * layout::kWeaponSlotSize
+                                                            : 0x800;
+            g_blocks.push_back({name, p, n});
+        }
+    }
+    size_t floats = 0;
+    for (const Block& b : g_blocks) floats += b.bytes / 4;
+    g_rays.Resize(floats);
+    Log("aim: probe: %zu blocks (the player and %zu of its modules), %zu floats watched for the game camera's ray", g_blocks.size(),
+        g_blocks.size() - 1, floats);
+}
+
+void SampleRays(Memory& m) {
+    if (!g_look.player || !g_look.haveCam || !g_look.gate) return;
+    if (g_blocksFor != g_look.player) FindBlocks(m);
+    g_floats.resize(g_rays.Size());
+    size_t at = 0;
+    for (const Block& b : g_blocks) {
+        const size_t n = b.bytes / 4;
+        g_blockBytes.resize(b.bytes);
+        if (m.ReadBytes(static_cast<uintptr_t>(b.address), g_blockBytes.data(), b.bytes)) std::memcpy(g_floats.data() + at, g_blockBytes.data(), n * 4);
+        else
+            for (size_t i = 0; i < n; ++i) g_floats[at + i] = NAN;
+        at += n;
+    }
+    g_rays.Sample(g_floats.data(), g_look.camPos, g_look.camFwd);
+}
+
+std::string FieldName(size_t index) {
+    for (const Block& b : g_blocks) {
+        const size_t n = b.bytes / 4;
+        if (index < n) {
+            char s[48];
+            std::snprintf(s, sizeof(s), "%s+0x%zX", b.name.c_str(), index * 4);
+            return s;
+        }
+        index -= n;
+    }
+    return "?";
+}
+
+// ---- The log -------------------------------------------------------------------------------------------------------------
+
+void LogSecond(const bridge::ShootModule& module, uint64_t now) {
+    uint8_t any = 0;
+    uint32_t wanted = 0;
+    const bool pre = module.Address() && module.Precompute(&any, &wanted);
+    if (g_cfg.Slots()) {
+        const SlotStats& s = g_slots;
+        std::string held;
+        for (int i = 0; i < bridge::kSlots; ++i) {
+            held += std::string(i ? ", " : "") + bridge::SlotText(i);
+            if (!g_cfg.slot[i]) held += " the game's";
+            else if (g_writer.Holding(i)) held += " held";
+            else held += std::string(" NOT held: ") + g_why[i];
+        }
+        Log("aim: slots%s: %s | wrote %u; the game cleared ours %u, wrote its own %u; refused %u; put back %u | fired L %u R %u, shoulders L %u "
+            "R %u",
+            g_cfg.testDeg > 0 ? " TEST" : "", held.c_str(), s.writes, s.cleared, s.games, s.refused, s.restored, g_fired[0], g_fired[1],
+            g_fired[2], g_fired[3]);
+    }
+    if (g_cfg.Shoulders()) {
+        std::string s;
+        for (int side = 0; side < 2; ++side) {
+            char one[200] = "";
+            if (!g_weapon[side].row) std::snprintf(one, sizeof(one), " | %s: no weapon read", bridge::SlotText(2 + side));
+            else
+                std::snprintf(one, sizeof(one), " | %s: launches %s (%d), muzzle %s%s", bridge::SlotText(2 + side),
+                              bridge::LaunchText(g_weapon[side].launch), g_weapon[side].launch, MuzzleKnown(side) ? "known" : "NOT known",
+                              g_writer.Holding(2 + side) && g_reticle[side].limited ? ", turned as far as the limit" : "");
+            s += one;
+        }
+        if (g_sight.have)
+            Log("aim: shoulders: the reticle is seen at yaw %.1f pitch %.1f, %.1f deg off the AC's front, %s%s", YawDeg(g_sight.ray.dir),
+                PitchDeg(g_sight.ray.dir), AngleDeg(g_sight.ray.dir, AcFront(g_look)), g_sight.panel ? "on the HUD's own layer" : "in the picture",
+                s.c_str());
+        else Log("aim: shoulders: %s%s", g_look.gate ? g_sight.why : "not in play", s.c_str());
+    }
+    if (g_cfg.probe) {
+        std::string rays;
+        for (int side = 0; side < 2; ++side) {
+            HandRay r{};
+            char s[64];
+            if (LatestRay(side, &r) && r.valid) {
+                const V3 d{r.dir[0], r.dir[1], r.dir[2]};
+                std::snprintf(s, sizeof(s), "%s yaw %.1f pitch %.1f (%llu ms old)", side ? ", R" : "L", YawDeg(d), PitchDeg(d),
+                              static_cast<unsigned long long>(now > r.tickMs ? now - r.tickMs : 0));
+            } else {
+                std::snprintf(s, sizeof(s), "%s none", side ? ", R" : "L");
+            }
+            rays += s;
+        }
+        Log("aim: probe: gate %s, shoot module %s, weapon bones L %s R %s | game camera yaw %.1f pitch %.1f, view yaw %.1f pitch %.1f | hand rays "
+            "%s | fired L %u R %u, shoulders L %u R %u | the game precomputes: %s (asked 0x%X)%s",
+            g_look.gate ? "ON" : "OFF", module.Address() ? "found" : "NOT found", g_look.haveBone[0] ? "read" : "NOT read",
+            g_look.haveBone[1] ? "read" : "NOT read", YawDeg(g_look.camFwd), PitchDeg(g_look.camFwd), YawDeg(g_look.viewFwd),
+            PitchDeg(g_look.viewFwd), rays.c_str(), g_fired[0], g_fired[1], g_fired[2], g_fired[3], pre && any ? "YES" : "no", wanted,
+            g_shotLinesCut ? " (some shot lines left out)" : "");
+    }
+    g_slots = SlotStats{};
+    for (int s = 0; s < bridge::kSlots; ++s) g_fired[s] = 0;
+    g_shotLines = g_shotLinesCut = 0;
+}
+
+void LogSoFar() {
+    for (int s = 0; s < bridge::kSlots; ++s) {
+        const SlotTally& t = g_tally[s];
+        if (!t.shots) continue;
+        const int most = t.follows[static_cast<int>(t.Most())];
+        Log("aim: so far: %s: %d shot(s), %d of them followed %s | mean off: barrel %s, hand ray %s, game camera %s, view %s deg | the arm in the "
+            "pose when it left: ours %d, the game's %d | direction read %d",
+            bridge::SlotText(s), t.shots, most, FollowsText(t.Most()), Degrees(t.Mean(0)).c_str(), Degrees(t.Mean(1)).c_str(),
+            Degrees(t.Mean(2)).c_str(), Degrees(t.Mean(3)).c_str(), t.ours, t.games, t.seen);
+    }
+    std::string rays;
+    for (const RayScan::Hit& h : g_rays.Best(10)) {
+        char s[96];
+        std::snprintf(s, sizeof(s), "%s%s %s %d/%d", rays.empty() ? "" : ", ", FieldName(h.index).c_str(), h.point ? "point" : "direction", h.hits,
+                      h.looks);
+        rays += s;
+    }
+    Log("aim: so far: vectors along the game camera's ray (%d looks since it turned): %s", g_rays.Looks(), rays.empty() ? "none" : rays.c_str());
+    if (g_flight.Bullets()) {
+        std::string f;
+        for (const FlightScan::Hit& h : g_flight.Best(10)) {
+            char s[64];
+            std::snprintf(s, sizeof(s), "%s+0x%X (length %.2f) %d", f.empty() ? "" : ", ", h.off, h.length, h.hits);
+            f += s;
+        }
+        Log("aim: so far: a bullet's fields along its flight (%d bullets): %s", g_flight.Bullets(), f.empty() ? "none" : f.c_str());
+    }
+}
+
+// ---- The thread --------------------------------------------------------------------------------------------------------------
+
+DWORD WINAPI Thread(void*) {
+    // Windows 10 1803 and later; without it, Sleep(1) at whatever the process' timer runs at.
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*CREATE_WAITABLE_TIMER_HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
+    uint64_t lastPoll = 0, lastSecond = 0, lastFive = 0, lastRays = 0, lastPool = 0;
+    bool wasOn = false;
+    for (;;) {
+        const uint64_t now = GetTickCount64();
+        if (now - lastPoll >= 250) {
+            lastPoll = now;
+            PollFile();
+        }
+        if (!g_cfg.Any()) {
+            if (wasOn) g_writer.Release(&g_slots);
+            wasOn = false;
+            g_module = 0;
+            Sleep(250);
+            continue;
+        }
+        if (!wasOn) {
+            wasOn = true;
+            lastSecond = lastFive = now;
+        }
+        Memory& m = bridge::Mem();
+        const bridge::AddressTable& t = bridge::Table();
+        TakeLook(m, t, g_cfg.probe || g_cfg.testDeg > 0);
+        const bridge::ShootModule module = bridge::ShootModule::Find(m, t, g_look.player);
+        for (int side = 0; side < 2; ++side) {
+            g_weapon[side] = bridge::ShoulderWeapon{};
+            if (g_cfg.slot[2 + side] || g_cfg.probe) bridge::ReadShoulderWeapon(m, t, module, 2 + side, &g_weapon[side]);
+        }
+        if (g_look.gate && (g_cfg.Shoulders() || g_cfg.probe)) TakeSight();
+        else g_sight = Sight{};
+        // The shots first: what was held when they left is what the writer wrote last.
+        CountShots(m, t, module, now);
+        WriteSlots(module, now);
+        if (g_cfg.probe || NeedMuzzle() || !g_pending.empty()) {
+            const bridge::Bullets bullets =
+                bridge::Has(bridge::Feature::ShotRead) ? bridge::Bullets::Find(m, t) : bridge::Bullets{};
+            if (!g_pending.empty()) {
+                FollowShots(bullets, now);
+            } else if (bullets.ok() && now - lastPool >= 100) {
+                lastPool = now;
+                LookAtEmitters(bullets, nullptr);  // what is there before the next shot
+            }
+            if (g_cfg.probe && now - lastRays >= 100) {
+                lastRays = now;
+                SampleRays(m);
+            }
+        }
+        if (now - lastSecond >= 1000) {
+            lastSecond = now;
+            LogSecond(module, now);
+        }
+        if (g_cfg.probe && now - lastFive >= 5000) {
+            lastFive = now;
+            LogSoFar();
+        }
+        LARGE_INTEGER due;
+        due.QuadPart = -20000;  // 2 ms
+        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 50);
+        else Sleep(1);
+    }
+}
+
+}  // namespace
+
+void Start() {
+    if (g_started.exchange(true)) return;
+    if (!bridge::Has(bridge::Feature::AimRead)) {
+        Log("aim: the bridge's aim read is OFF (rubiconvr_bridge_status.txt says why): the shots are the game's this run");
+        return;
+    }
+    g_dir = ExeDir();
+    if (HANDLE th = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(th);
+    Log("aim: watching for %ls (probe | aim slots; off without it)", kFile);
+}
+
+}  // namespace rv::shots

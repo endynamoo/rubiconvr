@@ -270,12 +270,18 @@ rv_selftest(cam_timing_selftest)
 # (tools/cam_trace_report.py reads the CSV; its own tests: python -I tests/cam_trace_report_test.py).
 target_sources(rubiconvr PRIVATE src/render/CamTraceLive.cpp)
 rv_selftest(cam_trace_selftest)
+# The camera's path (docs/CAMERA-PATH.md): the AC's place taken as the camera is written (src/body/LivePlace.h), and
+# the meter of camera against AC, frame by frame (src/camwrite/AcPath.h; `path csv`: rubiconvr_ac_path.csv).
+target_sources(rubiconvr PRIVATE src/render/AcPathLive.cpp)
+rv_selftest(ac_path_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
 # --- Frame pacing: one game frame for each headset frame, in phase with it (rubiconvr_pace.txt;
 # src/pace/PaceMath.h the rule, src/render/FramePace.cpp the hold in our Present hook) ---
 target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
+# The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
+rv_selftest(pace_replay_selftest)
 # --- end Frame pacing -------------------------------------------------------------------------
 
 # --- Eye render -------------------------------------------------------------------------------
@@ -292,6 +298,9 @@ rv_selftest(stereo_config_selftest)
 # frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
 target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp src/render/RootSignatures.cpp)
+# `depth probe` in rubiconvr_upscale.txt: what the game does with the scene's depth target (read-only; nstereo/DepthTrace.h).
+target_sources(rubiconvr PRIVATE src/render/DepthProbe.cpp)
+rv_selftest(depth_trace_selftest)
 rv_selftest(nstereo_selftest)
 # Which constants the right eye's lists really read (src/nstereo/BoundPlaces.h: a table's constant buffers from its
 # root signature, the skipped places' book) and the ring reused under the scan, played through; no GPU.
@@ -308,6 +317,9 @@ rv_selftest(cam_guard_selftest)
 rv_selftest(signal_hold_selftest)
 # The game waiting on the CPU for a held signal (src/nstereo/StallWatch.h): told in a few ms, learned from good frames.
 rv_selftest(stall_watch_selftest)
+# Slow stretches (docs/DROPOUTS.md): the load rule (src/nstereo/LoadWatch.h), what the headset shows without a new pair
+# (src/xr/PairHold.h), and what holding the signals costs a slow game; the runs' timing played through.
+rv_selftest(dropout_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 # --- AC eyes ---------------------------------------------------------------------------------
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found
@@ -362,6 +374,20 @@ target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
 rv_selftest(vrik_math_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Hand aim (docs/SHOT-AIM.md): each arm weapon's shots go where that hand's gun points, the shoulders keep the
+# game's reticle and lock, behind rubiconvr_aim.txt (probe | aim slots). Pure parts: the switch file
+# (aim/AimConfig.h), the ray maths (aim/AimMath.h), the writer of the shoot module's slot matrices
+# (aim/AimSlots.h, bridge/AimObjects.h) and the probe's judging (aim/AimProbe.h). The hands' rays come from
+# aim/HandRay.cpp, below.
+target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp)
+rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp)
+# The shoulders' aim at the reticle (docs/SHOULDER-AIM.md), in the same thread.
+rv_selftest(reticle_ray_selftest)
+# --- Hand rays (docs/HAND-RAY.md): each gun's barrel along its controller's aim ray, the ray published for the shots
+# (aim/HandRay.h), and a mark for each hand in the headset (rubiconvr_aim_dots.txt).
+target_sources(rubiconvr PRIVATE src/aim/HandRay.cpp src/xr/XrAimDots.cpp)
+rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
+# --- end Hand rays ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
@@ -388,13 +414,18 @@ target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust 
 # upscaler above, single-frame (the eye images have no depth or vectors yet).
 target_sources(rubiconvr PRIVATE
     src/upscale/SpatialPass.cpp
+    src/upscale/CalmPass.cpp
     src/upscale/StereoUpscale.cpp
 )
 # The switch file, the part of the image each eye keeps and its size, the held size, RCAS's sharpness, the
 # passes' constants (upscale/StereoUpscaleMath.h).
 rv_selftest(stereo_upscale_math_selftest)
-# The shaders compiled and run on WARP: flat colours kept through an _SRGB target, no ringing, the kept part.
-rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/common/Log.cpp)
+# Calmer fine lines (upscale/CalmMath.h): the history's camera maths, and flicker and ghosting measured on a scene
+# of thin lines. Its shader is run by spatial_pass_selftest.
+rv_selftest(calm_selftest)
+# The shaders compiled and run on WARP: flat colours kept through an _SRGB target, no ringing, the kept part;
+# the calm pass's shader against the same steps in C++ (upscale/CalmMath.h CalmPixel).
+rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp src/common/Log.cpp)
 target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 # --- end FSR per eye --------------------------------------------------------------------------

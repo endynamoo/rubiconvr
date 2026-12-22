@@ -24,6 +24,7 @@
 #include "ui/UiMath.h"
 #include "ui/UiSplit.h"
 #include "xr/PanelFollow.h"
+#include "xr/StereoPose.h"
 
 namespace rv::xrui {
 namespace {
@@ -75,6 +76,22 @@ XrTime g_panelTime = 0;
 XrCompositionLayerQuad g_layer{XR_TYPE_COMPOSITION_LAYER_QUAD};
 XrCompositionLayerCylinderKHR g_cylLayer{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
 bool g_loggedLayer = false;
+stereo::SeqBox<ui::HudPlace> g_place;  // for HudPlaceNow; the XR thread writes it
+constexpr uint64_t kPlaceMaxAgeMs = 250;
+
+// The layer goes to the headset at `pose` this frame. (No frame says it does not: the place grows old.)
+void PublishPlace(const ui::LayerPose& pose) {
+    ui::HudPlace h;
+    h.shown = 1;
+    h.curved = g_layout.curved ? 1u : 0u;
+    h.pose = pose;
+    h.radiusM = g_layout.cyl.radiusM;
+    h.angleDeg = g_layout.cyl.angleDeg;
+    h.widthM = g_layout.quad.widthM;
+    h.heightM = g_layout.curved ? g_layout.cyl.heightM : g_layout.quad.heightM;
+    h.tickMs = GetTickCount64();
+    g_place.Write(h);
+}
 
 bool Check(XrResult r, const char* what) {
     if (XR_SUCCEEDED(r)) return true;
@@ -465,6 +482,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const scree
                 static_cast<double>(g_cylLayer.radius), static_cast<double>(g_cylLayer.centralAngle),
                 static_cast<double>(g_cylLayer.aspectRatio));
         }
+        PublishPlace(p);
         return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_cylLayer);
     }
     const ui::LayerPose p = ui::QuadPose(f.ox, f.oy, f.oz, f.yaw, g_layout.tiltDeg, g_layout.distanceM);
@@ -475,6 +493,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const scree
     g_layer.subImage = sub;
     g_layer.pose = XrPosef{{p.q.x, p.q.y, p.q.z, p.q.w}, {p.px, p.py, p.pz}};
     g_layer.size = {g_layout.quad.widthM, g_layout.quad.heightM};
+    PublishPlace(p);
     return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_layer);
 }
 
@@ -494,5 +513,9 @@ void End() {
 }
 
 void Recentred() { g_panel.follow.Recentre(); }
+
+bool HudPlaceNow(ui::HudPlace* out) {
+    return g_place.Read(out) && out->shown && GetTickCount64() - out->tickMs <= kPlaceMaxAgeMs;
+}
 
 }  // namespace rv::xrui

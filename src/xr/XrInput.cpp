@@ -7,7 +7,9 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -36,8 +38,9 @@ padmap::XPad g_lastLogged;
 
 padsnapshot::SeqSnapshot<padsnapshot::Published> g_pad;
 
-// The hands' grip poses (the VRIK body): one action space per hand, located only while asked for.
+// The hands' grip and aim poses (the VRIK body): two action spaces per hand, located only while asked for.
 XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+XrSpace g_aimSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 std::atomic<bool> g_wantHands{false};
 stereo::SeqBox<stereo::HandsSnapshot> g_handsBox;  // one writer: the XR thread
 bool g_handsLogged[2] = {false, false};
@@ -129,6 +132,28 @@ void Publish(const padmap::XPad& pad, bool focused) {
     g_pad.Write(p);
 }
 
+// One action space for one hand's pose; logged when the runtime has none.
+XrSpace MakePoseSpace(XrSession session, xb::Act act, int hand, const char* what) {
+    XrActionSpaceCreateInfo info{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+    info.action = g_actions[static_cast<int>(act)];
+    info.subactionPath = g_hands[hand];
+    info.poseInActionSpace.orientation.w = 1.0f;
+    XrSpace space = XR_NULL_HANDLE;
+    if (XR_SUCCEEDED(xrCreateActionSpace(session, &info, &space))) return space;
+    Log("xr input: no %s for the %s hand", what, hand == 0 ? "left" : "right");
+    return XR_NULL_HANDLE;
+}
+
+bool LocatePose(XrSpace space, XrSpace base, XrTime time, stereo::Pose* out) {
+    if (space == XR_NULL_HANDLE) return false;
+    XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+    constexpr XrSpaceLocationFlags kBoth = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(xrLocateSpace(space, base, time, &loc)) || (loc.locationFlags & kBoth) != kBoth) return false;
+    out->p = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
+    out->q = {loc.pose.orientation.x, loc.pose.orientation.y, loc.pose.orientation.z, loc.pose.orientation.w};
+    return true;
+}
+
 // The profile each hand is bound to, logged when it changes (checked once a second).
 void CheckProfiles(XrSession session) {
     const uint64_t now = GetTickCount64();
@@ -193,16 +218,11 @@ bool Create(XrInstance instance, XrSession session) {
         Destroy();
         return false;
     }
-    // The hands' grip spaces (the VRIK body). Without them the controls still work: only the arms have no hands.
+    // The hands' spaces (the VRIK body). Without them the controls still work: without the grip space the arm has no
+    // hand to follow, without the aim space the gun lies in the hand as it is held.
     for (int hand = 0; hand < 2; ++hand) {
-        XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
-        space.action = g_actions[static_cast<int>(xb::Act::HandPose)];
-        space.subactionPath = g_hands[hand];
-        space.poseInActionSpace.orientation.w = 1.0f;
-        if (XR_FAILED(xrCreateActionSpace(session, &space, &g_handSpace[hand]))) {
-            g_handSpace[hand] = XR_NULL_HANDLE;
-            Log("xr input: no grip space for the %s hand: its arm will have no hand to follow", hand == 0 ? "left" : "right");
-        }
+        g_handSpace[hand] = MakePoseSpace(session, xb::Act::HandPose, hand, "grip space (its arm has no hand to follow)");
+        g_aimSpace[hand] = MakePoseSpace(session, xb::Act::AimPose, hand, "aim space (its gun follows the grip instead)");
         g_handsLogged[hand] = false;
     }
     g_ready = true;
@@ -283,17 +303,20 @@ void LocateHands(XrSpace base, XrTime time) {
     snap.displayTime = time;
     snap.tickMs = GetTickCount64();
     for (int hand = 0; hand < 2; ++hand) {
-        if (g_handSpace[hand] == XR_NULL_HANDLE) continue;
-        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-        constexpr XrSpaceLocationFlags kBoth = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-        if (XR_FAILED(xrLocateSpace(g_handSpace[hand], base, time, &loc)) || (loc.locationFlags & kBoth) != kBoth) continue;
-        snap.grip[hand].p = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
-        snap.grip[hand].q = {loc.pose.orientation.x, loc.pose.orientation.y, loc.pose.orientation.z, loc.pose.orientation.w};
+        if (!LocatePose(g_handSpace[hand], base, time, &snap.grip[hand])) continue;
         snap.valid[hand] = 1;
+        snap.aimValid[hand] = LocatePose(g_aimSpace[hand], base, time, &snap.aim[hand]) ? 1u : 0u;
         if (!g_handsLogged[hand]) {
             g_handsLogged[hand] = true;
-            Log("xr input: the %s hand's grip pose is tracked: (%.2f, %.2f, %.2f) in LOCAL", hand == 0 ? "left" : "right",
-                snap.grip[hand].p.x, snap.grip[hand].p.y, snap.grip[hand].p.z);
+            // The angle between the two is the runtime's own choice for the controller: the offset to look at when a gun
+            // points well off the hand (docs/HAND-RAY.md).
+            const stereo::Vec3 ray = stereo::Rotate(snap.aim[hand].q, {0, 0, -1});
+            const stereo::Vec3 handle = stereo::Rotate(snap.grip[hand].q, {0, 0, -1});
+            const float c = ray.x * handle.x + ray.y * handle.y + ray.z * handle.z;
+            Log("xr input: the %s hand's grip pose is tracked: (%.2f, %.2f, %.2f) in LOCAL; its aim pose %s (%.0f deg from the "
+                "handle's line)",
+                hand == 0 ? "left" : "right", snap.grip[hand].p.x, snap.grip[hand].p.y, snap.grip[hand].p.z,
+                snap.aimValid[hand] ? "too" : "is NOT", std::acos(std::clamp(c, -1.0f, 1.0f)) * 57.29578f);
         }
     }
     g_handsBox.Write(snap);
@@ -305,9 +328,11 @@ bool NewestHands(stereo::HandsSnapshot* out) { return g_handsBox.Read(out); }
 
 void Destroy() {
     g_ready = false;
-    for (XrSpace& space : g_handSpace) {
-        if (space != XR_NULL_HANDLE) xrDestroySpace(space);
-        space = XR_NULL_HANDLE;
+    for (XrSpace* spaces : {g_handSpace, g_aimSpace}) {
+        for (int hand = 0; hand < 2; ++hand) {
+            if (spaces[hand] != XR_NULL_HANDLE) xrDestroySpace(spaces[hand]);
+            spaces[hand] = XR_NULL_HANDLE;
+        }
     }
     if (g_set != XR_NULL_HANDLE) xrDestroyActionSet(g_set);  // its actions go with it
     g_set = XR_NULL_HANDLE;
