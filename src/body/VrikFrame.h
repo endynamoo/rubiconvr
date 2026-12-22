@@ -553,15 +553,16 @@ private:
         if (r.solved.ok) {
             Quat own = scratch_[a.hand].q, wrist = scratch_[a.wrist].q;
             if (c.wrist) {
-                // The wrist inside its limit, then shared between its two joints: the roll about the forearm on the Wrist
-                // bone, the bend on the Hand bone (only where the two are in one place).
+                // Aiming: the wrist inside its limit, then shared between its two joints: the roll about the forearm on the
+                // Wrist bone, the bend on the Hand bone (only where the two are in one place). A hand that follows the grip
+                // has no limit, and far bent back its roll would spin: there both bones turn as one piece.
                 const V3 fore = UnitOr(scratch_[a.wrist].t - scratch_[a.fore].t, ax.fwd);
                 const aim::WristBend bend = aim::LimitBend(Rot(own, barrelInHand), fore, r.aimed ? c.wristLimitDeg : 180.0f);
                 r.bendDeg = bend.askedDeg;
                 r.limited = bend.askedDeg - bend.deg > 0.05f;
                 own = QNorm(QMul(bend.turn, own));
                 wrist = QNorm(QMul(bend.turn, wrist));
-                if (parts == kParts && Len(scratch_[a.hand].t - scratch_[a.wrist].t) < 0.02f) {
+                if (r.aimed && parts == kParts && Len(scratch_[a.hand].t - scratch_[a.wrist].t) < 0.02f) {
                     const Quat atRest = QMul(scratch_[a.fore].q, QConj(rig.restModel[a.fore].q));
                     const Quat roll = aim::WristRoll(own, QMul(atRest, rig.restModel[a.hand].q), barrelInHand, fore);
                     wrist = QNorm(QMul(roll, QMul(atRest, rig.restModel[a.wrist].q)));

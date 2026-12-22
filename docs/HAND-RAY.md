@@ -25,7 +25,9 @@ The shoulder weapons and the game's reticle are not touched.
 2. The hand's place still comes from the grip; only its turn comes from the aim pose.
 3. The aim is steadied (section 3), carried into the model's space, and the hand is turned so that the barrel lies on it.
 4. The wrist is two joints in one place: the roll about the forearm goes to the Wrist bone, the bend to the Hand bone.
-   Before, the game's own bend of the Hand bone stayed on top of ours.
+   Before, the game's own bend of the Hand bone stayed on top of ours. Only while aiming: a hand that follows the grip has
+   no limit, and bent far back its roll spins (10 degrees in one frame in `vrik_frame_selftest`), so there both bones
+   turn as one piece.
 5. `wrist_limit` eases in over its last 20 degrees. `elbow_aim` swings the elbow behind the gun when the wrist would
    bend past 30 degrees. Over 10 places of the hand, 25 directions and 2 stances [test]: the bend is 38 degrees in the
    middle case and 80 in 9 of 10 (50 and 89 without `elbow_aim`); the limit held the gun short in 10 of 500, by 7.9

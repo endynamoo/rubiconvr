@@ -553,6 +553,44 @@ int main() {
         CheckUnder(elbow, 0.25, "... no elbow moves further in one frame than, metres");
     }
 
+    // ---- The AC turning right round under guns that keep pointing ahead, and the guns going all round ----
+    {
+        for (int way = 0; way < 2; ++way) {
+            Run run;
+            Player p;
+            Moment t = moments[0];
+            float spin = 0, gun = 0, off = 0;
+            int held = 0, frames = 0;
+            V3 last[2];
+            for (int i = 0; i < 1080; ++i) {
+                const float s = std::max(0.0f, (i - 60) / 90.0f);
+                if (way == 0) t.bodyYaw = 180 + 60 * s;
+                for (int side = 0; side < 2; ++side) {
+                    const float x = side == 0 ? -1.0f : 1.0f, k = 1.6f * s;
+                    if (way == 1) p.Place(side, {x * (0.2f + 0.2f * std::cos(k)), -0.25f + 0.4f * std::sin(k), 0.2f + 0.25f * std::cos(k + 1)});
+                    p.Point(side, x * 10, 5);
+                }
+                run.Step(ac, rig, c, p, t);
+                for (int side = 0; side < 2; ++side) {
+                    const V3 b = InWorld({"", 0, 0, 0, -t.viewYaw}, WorldBarrel(run.posed, weapon[side], t));
+                    if (i > 60) {
+                        gun = std::max(gun, Apart(b, last[side]));
+                        held += run.rep.arm[side].limited;
+                        if (!run.rep.arm[side].limited) off = std::max(off, run.rep.arm[side].offDeg);
+                        ++frames;
+                    }
+                    last[side] = b;
+                }
+                if (i > 60) spin = std::max(spin, run.rep.spinDeg);
+            }
+            std::printf("---- %s: a bone turns %.2f deg in one frame at most, the gun %.2f; the wrist limit holds it in %d of %d\n",
+                        way == 0 ? "the AC turning at 60 deg/s, nearly twice round" : "hands all the way up, out, down and back", spin, gun, held, frames);
+            CheckUnder(off, 0.1, "a gun inside the wrist's limit stays on its ray, degrees off");
+            CheckUnder(gun, 6, "... and no gun jumps, degrees per frame");
+            CheckUnder(spin, 9, "... nor any bone, degrees per frame");
+        }
+    }
+
     // ---- The marks, in both eyes ----
     {
         // Where the game draws a point for an eye: the camera of render/CamWrite.cpp ComposeEye, written out: the head's
