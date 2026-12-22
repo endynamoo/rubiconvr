@@ -4,6 +4,16 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
+## Not a one-to-one conversion
+
+This will not be a true one-to-one VR conversion. We tweak the game, and reinvent some of its features where that suits VR
+better, so that it feels like a game made for VR.
+
+- **You perform the motion.** You swing the sword, take the magazine and seat it, and point the gun yourself, instead of
+  pressing a button that plays an animation. A button stays only for what really needs one.
+- **A modern character controller.** You walk where you face, your AC's arms are your arms, and your head steers the
+  assault boost. How your AC moves and answers you is built for VR, not carried over from a gamepad.
+
 ## Developer preview: the alpha is planned for Friday, December 25
 
 Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
@@ -14,12 +24,13 @@ will be the first version you can download.
 - True native stereo: both eyes are drawn from the same moment of the game, not one after the other.
 - The camera sits at your AC's real head, with head tracking, and stays there in a turbo boost.
 - Your arms are the AC's arms. The right gun shoots where you point it, and the shoulder weapons hit where you look.
-- You swing the AC's green sword yourself, and a swing pulls you toward an enemy in the air.
+- You swing the AC's green sword yourself, and a swing at an enemy in range carries you all the way there and hits.
+- Your head steers the assault boost: look up to climb, look down to dive.
 - You reload by hand, with a magazine from your hip.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
-**Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, aiming the sword
-with the reticle, and then the missions, which we have not played in VR yet.
+**Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
+then the missions, which we have not played in VR yet.
 
 There is nothing to download yet. The preview runs on our test build, and its code lands here in pull requests this
 week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
@@ -110,6 +121,25 @@ shoots where your hand points it.*
 *Both shoulder cannons against the training AC (day one): the grips charge and fire them, the hit staggers it. In AC
 test, one eye's view; the flat game window, recorded on the PC.*
 
+<p align="center">
+  <img src="assets/boost-slash.gif" width="600" alt="From the AC's head: an assault boost across the whole arena with the green sword held out, ending in a slash right in front of the training AC">
+</p>
+
+*Assault boost into a slash (day one): the sword held out, then one real swing of the arm. The swing carries the AC the rest
+of the way and lands. In AC test, one eye's view; the flat game window, recorded on the PC.*
+
+<p align="center">
+  <img src="assets/ground-slash.gif" width="600" alt="A short assault boost along the floor, then a slash that leaves a green line and a shower of sparks across the training AC">
+</p>
+
+*The same along the floor (day one): the green line and the sparks lie along the real cut.*
+
+<p align="center">
+  <img src="assets/dive-slash.gif" width="600" alt="Diving from high above the arena with the sword raised, then a slash across the training AC as the AC reaches it">
+</p>
+
+*From the air (day one): the swing starts 55 m away and pulls the AC down to the enemy.*
+
 ## Changelog
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
@@ -118,6 +148,22 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- ✅ **The sword carries you to the enemy:** swing with an enemy in range and your AC is pulled all the way to it, and the
+  cut lands as you arrive. In today's test all 7 swings in range hit, from standing still, from a boost and from 55 m away
+  in the air. The range is 50 to 70 m on the ground and 70 to 90 m in the air, further with a harder swing. Three clips
+  above. (#42)
+- ✅ **One swing for each draw:** the sword comes out for one real swing, then it cools down. Drawing your arm back first is
+  part of that swing. (#42)
+- ✅ **A slash along your real cut:** a bright line with sparks at the angle you swung. It is ours, made to look like the
+  game's. (#42)
+- ✅ **Your head steers the assault boost up and down:** look up to climb, down to dive. The AC climbed 0.95° for each degree
+  the camera tilted. (#42)
+- 🧪 **Feel the boost and the sword:** a kick as you swing, a rumble in both hands that grows while you are pulled in, two
+  thumps when you hit, and a low rumble during the assault boost. Not tried in the headset yet. (#42)
+- **Still open:** hands and guns can still look mangled. The new arms that should end that did not switch on in today's test;
+  the cause is found and being fixed. (#42)
+- 📣 **Not a one-to-one conversion:** the top of this page now says what kind of VR mod this is: features are tweaked or
+  reinvented for VR, and you perform the motion instead of pressing a button. (#42)
 - 📣 **Developer preview:** what works today is at the top of this page, and the alpha is planned for Friday, December 25. (#41)
 - ✅ **Walk backwards while you look forward:** the AC's legs turn and walk, and its upper body keeps facing where you
   look. (#41)
