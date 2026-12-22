@@ -309,6 +309,10 @@ rv_selftest(place_math_selftest)
 # (probe/FieldScan.h).
 target_sources(rubiconvr PRIVATE src/render/FaceLook.cpp)
 rv_selftest(face_look_selftest)
+# Body lock and auto-rotate (docs/BODY-LOCK.md): the view keeps its own yaw base and the mech is turned toward
+# the head with the right stick, through the input hooks, behind rubiconvr_body_lock.txt. Pure parts: the
+# switch file and the controller (body/BodyLock.h), the stick handed to the hooks (input/TurnInject.h).
+rv_selftest(body_lock_selftest)
 rv_selftest(field_scan_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------

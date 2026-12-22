@@ -24,6 +24,7 @@
 #include "input/PadMap.h"
 #include "input/PadSnapshot.h"
 #include "input/SteamVirtual.h"
+#include "input/TurnInject.h"
 #include "render/HookTarget.h"
 #include "xr/XrInput.h"
 
@@ -122,6 +123,23 @@ bool VrPad(XPad& out, uint32_t* changes = nullptr) {
 
 bool Injecting(Route route) { return g_inject && g_route.load(std::memory_order_relaxed) == route; }
 
+// The body lock's auto-turn (input/TurnInject.h, body/BodyLock.h) added to the right stick's X the game
+// is about to read; `x` back unchanged when there is none or the stick is already the player's.
+float WithTurn(float x) {
+    const float inject = turninject::Current(static_cast<uint32_t>(GetTickCount64()));
+    if (inject == 0.0f) return x;
+    const float out = turninject::Add(x, inject);
+    if (out != x) {
+        turninject::NoteServed();
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) {
+            Log("input: the body lock's auto-turn reached the game: right stick X %+.2f -> %+.2f (route %s)", x, out,
+                inputroute::RouteName(g_route.load(std::memory_order_relaxed)));
+        }
+    }
+    return out;
+}
+
 // ---- Counters (cumulative; the thread logs the differences) ---------------------------------------
 
 enum Count : int {
@@ -205,6 +223,13 @@ DWORD OnGetState(int slot, DWORD user, XINPUT_STATE* state) {
         state->dwPacketNumber = packet;
         ToXInput(vr, state->Gamepad);
         result = ERROR_SUCCESS;
+    }
+    {
+        // The body lock's auto-turn on the right stick's X (a new packet number whenever it changes).
+        const float rx = state->Gamepad.sThumbRX / 32767.0f;
+        const float turned = WithTurn(rx);
+        if (turned != rx) state->Gamepad.sThumbRX = padmap::ToShort(turned);
+        state->dwPacketNumber += turninject::Changes();
     }
     if (!padmap::IsNeutral(vr)) {
         Bump(kServedXInput);
@@ -549,6 +574,9 @@ AnalogData* SteamGetAnalog(void* self, AnalogData* out, uint64_t input, uint64_t
         out->x = a.x;
         out->y = a.y;
         out->active = a.active;
+        // The body lock's auto-turn: added to the right stick's X (the live route, 2026-12-22: the game reads
+        // 'right_analog_controls' through our own handle here).
+        if (vrLive && index == static_cast<int>(SteamAction::RightStick)) out->x = WithTurn(out->x);
         if (a.x != 0.0f || a.y != 0.0f) NoteSteamServed(index);
         return out;
     }
@@ -559,13 +587,28 @@ AnalogData* SteamGetAnalog(void* self, AnalogData* out, uint64_t input, uint64_t
     const bool trigger = index == static_cast<int>(SteamAction::LeftTrigger) ||
                          index == static_cast<int>(SteamAction::RightTrigger);
     call(self, out, input, action);
-    if (!live || (x == 0.0f && y == 0.0f)) return out;
-    if (trigger) {
-        if (x > out->x) out->x = x;
-    } else {
-        out->x = x;
-        out->y = y;
+    if (!live) return out;
+    bool served = false;
+    if (x != 0.0f || y != 0.0f) {
+        if (trigger) {
+            if (x > out->x) out->x = x;
+        } else {
+            out->x = x;
+            out->y = y;
+        }
+        served = true;
     }
+    if (index == static_cast<int>(SteamAction::RightStick)) {
+        // The body lock's auto-turn, on top of the VR stick or a real pad's (when that one rests).
+        const float before = out->active || served ? out->x : 0.0f;
+        const float turned = WithTurn(before);
+        if (turned != before) {
+            if (!out->active && !served) out->y = 0.0f;
+            out->x = turned;
+            served = true;
+        }
+    }
+    if (!served) return out;
     if (!out->active) out->mode = trigger ? padmap::kSteamModeTrigger : padmap::kSteamModeJoystickMove;
     out->active = true;
     NoteSteamServed(index);

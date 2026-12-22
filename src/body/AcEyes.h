@@ -52,6 +52,10 @@ struct Anchor {
     // the turn search, BodyPlace.h's RotText for the placement's own rotation), "" when the turn is not known.
     const char* facingFrom = "";
     uint32_t facingOff = 0;
+    // Body lock (body/BodyLock.h): the yaw the view turns from, radians in the game's convention, kept apart
+    // from bodyFwd (the mech's front, which still places the eyes): the auto-turn turns the mech, not the view.
+    bool hasViewYaw = false;
+    float viewYaw = 0;
 };
 
 // In play: the game camera within 100 m of the AC (a scene's camera far away is not). No facing test:

@@ -12,6 +12,7 @@
 #include "body/AcEyes.h"
 
 #include <windows.h>
+#include <share.h>
 
 #include <algorithm>
 #include <atomic>
@@ -24,13 +25,20 @@
 #include <vector>
 
 #include "body/BodyFind.h"
+#include "body/BodyLock.h"
 #include "body/BodyPlace.h"
 #include "body/BodyTurn.h"
 #include "body/CamRig.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
+#include "camwrite/FaceLook.h"
 #include "common/Log.h"
+#include "input/PadSnapshot.h"
+#include "input/TurnInject.h"
 #include "probe/MatrixScan.h"
+#include "render/CamWrite.h"
+#include "xr/XrInput.h"
+#include "xr/XrStereo.h"
 #include "xr/StereoPose.h"
 
 namespace rv::acEyes {
@@ -761,7 +769,7 @@ void PollFaceTune() {
     if (had && CompareFileTime(&fa.ftLastWriteTime, &lastWrite) == 0) return;
     had = true;
     lastWrite = fa.ftLastWriteTime;
-    FaceTune t{FaceSrc::Physics, 0.0f, false};  // a file: from physics, not flipped, as before
+    FaceTune t{FaceSrc::Physics, 0, false};  // a file starts from physics, not flipped: its words say the rest
     if (FILE* f = _wfopen(path.c_str(), L"r")) {
         char line[128];
         while (std::fgets(line, sizeof(line), f)) {
@@ -791,6 +799,144 @@ V3 YawToFwd(float deg) {
     return V3{std::sin(r), 0, std::cos(r)};
 }
 float FwdYaw(V3 f) { return std::atan2(f.x, f.z) * 57.29578f; }
+
+// ---- Body lock and auto-rotate (body/BodyLock.h, docs/BODY-LOCK.md; rubiconvr_body_lock.txt, re-read live) ---
+// On the anchor thread, once per read of m_camRot: the view keeps its own yaw base, and when the head is
+// over `threshold` degrees off the mech's front the mech is turned toward it with the right stick
+// (input/TurnInject.h; the input hooks add it to what the game reads). Nothing is written to the game.
+bodylock::Config g_blCfg;
+bodylock::Controller g_bl;
+std::string g_blText;
+bool g_blHadFile = false;
+const char* g_blWhy = nullptr;  // why it waits, as last logged
+bodylock::State g_blState = bodylock::State::Waiting;
+float g_blHeadRad = 0, g_blStick = 0, g_blMech = 0;
+uint32_t g_blServed = 0;
+
+void PollBodyLock(uint64_t now) {
+    static uint64_t lastCheck = 0;
+    if (now - lastCheck < 250) return;
+    lastCheck = now;
+    std::string text;
+    bool has = false;
+    if (FILE* f = _wfsopen((ExeDir() + bodylock::kFile).c_str(), L"rb", _SH_DENYNO)) {
+        char buf[2048];
+        const size_t got = std::fread(buf, 1, sizeof(buf), f);
+        std::fclose(f);
+        text.assign(buf, got);
+        has = true;
+    }
+    if (has == g_blHadFile && text == g_blText) return;
+    g_blHadFile = has;
+    g_blText = text;
+    if (!has) {
+        g_blCfg = bodylock::Config{};
+        Log("turn: %ls is gone: body lock OFF (the view turns from the mech's front again)", bodylock::kFile);
+        return;
+    }
+    const bodylock::ConfigParse p = bodylock::ParseConfig(text);
+    g_blCfg = p.config;
+    Log("turn: %ls: %s%s%s", bodylock::kFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
+}
+
+// One tick. `mechOk`/`mechDeg`: the mech's front from the follow camera's m_camRot (the live facing's camrot
+// source). True when the view turns from *viewYawDeg (the lock's own base).
+bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, uint64_t chrCam, float* viewYawDeg) {
+    PollBodyLock(now);
+    static int64_t lastQpc = 0;
+    static double qpcPerSec = 0;
+    static uint64_t lastLine = 0;
+    if (qpcPerSec == 0) {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        qpcPerSec = static_cast<double>(f.QuadPart);
+    }
+    LARGE_INTEGER q;
+    QueryPerformanceCounter(&q);
+    const float dt = lastQpc ? static_cast<float>(static_cast<double>(q.QuadPart - lastQpc) / qpcPerSec) : 0.0f;
+    lastQpc = q.QuadPart;
+
+    bodylock::Inputs in;
+    in.dt = dt;
+    in.mech = mechDeg;
+    const char* why = nullptr;
+    if (g_blCfg.on) {
+        int32_t mode = -1;
+        padsnapshot::Published pad;
+        if (!camwrite::AcEyesOn()) {
+            why = "the head camera is not at the AC's eyes (garage, menu, scene, loading)";
+        } else if (!mechOk) {
+            why = "the facing is not the follow camera's m_camRot (rubiconvr_facing.txt: source camrot), or it was not read";
+        } else if (!chrCam || !bridge::Mem().Read(static_cast<uintptr_t>(chrCam + bridge::layout::kChrCamMode), &mode) ||
+                   mode != bridge::layout::kChrCamModeFollow) {
+            why = "the camera rig is not in Follow (mode 0)";
+        } else if (!xrinput::NewestPad(pad) || !padsnapshot::Live(pad, now, 250)) {
+            why = "the VR controls are not live (no focus): the stick could not reach the game";
+        } else {
+            in.active = true;
+            in.stick = pad.pad.rx / 32767.0f;
+            stereo::Pose ref;
+            uint32_t refGen = 0;
+            float refYaw = 0;
+            stereo::HeadSnapshot snap;
+            if (camwrite::HeadReference(&ref, &refGen, &refYaw) && xrstereo::ReadPose(&snap) && snap.valid) {
+                g_blHeadRad = facelook::HeadLook(ref, snap.head, g_blHeadRad).yaw;
+                in.haveHead = true;
+                in.head = g_blHeadRad * 57.29578f;
+            }
+        }
+    }
+    const bodylock::Outputs o = g_bl.Tick(g_blCfg, in);
+    turninject::Publish(o.inject, static_cast<uint32_t>(now));
+    g_blStick = in.stick;
+    g_blMech = mechDeg;
+
+    const bodylock::State st = g_bl.state();
+    if (g_blCfg.on && (st != g_blState || (st == bodylock::State::Waiting && why != g_blWhy))) {
+        if (st == bodylock::State::Waiting) {
+            Log("turn: waiting: %s", why ? why : "?");
+        } else if (g_blState == bodylock::State::Waiting) {
+            Log("turn: body lock ON: the view's base %.1f deg (the mech's front now), the head %+.1f deg; the mech turns "
+                "when the head is over %.0f deg off its front, until within %.0f",
+                g_bl.base(), g_bl.head(), g_blCfg.threshold, g_blCfg.release);
+        }
+        if (st == bodylock::State::Turning) {
+            Log("turn: turning: head off body by %+.1f deg (over %.0f): stick %+.2f", g_bl.off(), g_blCfg.threshold,
+                g_bl.inject());
+        } else if (st == bodylock::State::Idle && g_blState == bodylock::State::Turning) {
+            Log("turn: idle: head off body by %+.1f deg (%s)", g_bl.off(),
+                std::fabs(in.stick) > bodylock::kPlayerStick ? "the player's stick took over"
+                : !in.haveHead                               ? "no head pose"
+                                                             : "within the release angle");
+        }
+    }
+    if (!g_blCfg.on && g_blState != bodylock::State::Waiting) Log("turn: off: the view turns from the mech's front again");
+    g_blState = st;
+    g_blWhy = st == bodylock::State::Waiting ? why : nullptr;
+
+    if (g_blCfg.on && now - lastLine >= 1000) {
+        lastLine = now;
+        const bodylock::Second s = g_bl.EndSecond();
+        const uint32_t served = turninject::Served();
+        if (st == bodylock::State::Waiting) {
+            Log("turn: head off body by %+.1f deg; injecting %+.2f; cam rate %+.1f deg/s; state waiting (%s)", 0.0, 0.0, 0.0,
+                why ? why : "?");
+        } else {
+            Log("turn: head off body by %+.1f deg; injecting %+.2f; cam rate %+.1f deg/s; state %s (mech %.1f, view base "
+                "%.1f, head %+.1f deg%s; player stick %+.2f; a full stick turns %+.0f deg/s, %s; sign %+d; the game read "
+                "the turned stick %u times)",
+                g_bl.off(), g_bl.inject(), s.Rate(), bodylock::StateText(st), bodylock::Wrap(g_blMech), g_bl.base(),
+                g_bl.head(), g_bl.haveHead() ? "" : " (NO head pose)", g_blStick,
+                g_bl.measured() ? g_bl.slope() : g_bl.FullRate(g_blCfg),
+                g_blCfg.rate > 0 ? "given" : (g_bl.measured() ? "measured" : "assumed until a turn is measured"),
+                g_bl.Sign(g_blCfg), served - g_blServed);
+        }
+        g_blServed = served;
+    }
+    if (!o.view) return false;
+    *viewYawDeg = o.viewYaw;
+    return true;
+}
 
 // ---- The anchor thread -----------------------------------------------------------------------------------
 
@@ -860,6 +1006,10 @@ DWORD WINAPI AnchorThread(void*) {
             case FaceSrc::Camera: tunedOk = false; break;
         }
         tunedYaw += g_tune.offsetDeg + (g_tune.flip ? 180.0f : 0.0f);
+        // Body lock: the view's own yaw base, and the auto-turn's stick (only from the camrot source: the
+        // yaw the right stick turns).
+        float lockYawDeg = 0;
+        const bool lockView = BodyLockTick(s.tick, tunedOk && g_tune.src == FaceSrc::CamRot, tunedYaw, rig.chrCam, &lockYawDeg);
         AcquireSRWLockShared(&g_lock);
         if (!g_layout.ok) {
             s.why = ReadFailText(ReadFail::NoLayout);
@@ -888,6 +1038,10 @@ DWORD WINAPI AnchorThread(void*) {
                         s.anchor.facingOff = g_tune.src == FaceSrc::Physics  ? acplace::rig::kPhysRot
                                              : g_tune.src == FaceSrc::ChrCam ? acplace::rig::kChrCamMatrix
                                                                              : bridge::layout::kFollowCamYaw;
+                        if (lockView) {
+                            s.anchor.hasViewYaw = true;
+                            s.anchor.viewYaw = lockYawDeg * 0.017453292f;
+                        }
                     } else {
                         s.anchor.hasBodyFwd = false;  // never the turn search's pick (run33: a still angle)
                     }

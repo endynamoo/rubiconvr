@@ -209,9 +209,12 @@ std::atomic<bool> g_haveFacing{false};
 
 // The head turns from face-look's yaw base while it holds one (never from the rig it writes: no loop),
 // else from `p`'s own; the yaw used is published for face-look's engage (no jump in the view).
-CamPose FaceLookBase(CamPose p) {
+// `bodyLockYaw`: the body lock's own base (the anchor's viewYaw; body/BodyLock.h) when it holds one: the
+// view turns from it, not from the mech's front, so the auto-turn never turns the view.
+CamPose FaceLookBase(CamPose p, const float* bodyLockYaw) {
     float yaw = 0;
     if (g_haveRef && facelook::ViewYaw(g_refGen, g_refYaw, &yaw)) p = facelook::WithYaw(p, yaw);
+    else if (bodyLockYaw) p = facelook::WithYaw(p, yaw = *bodyLockYaw);
     else yaw = facelook::YawOf(p.fwd, facelook::YawOf(p.up));
     uint32_t bits = 0;
     std::memcpy(&bits, &yaw, 4);
@@ -608,6 +611,11 @@ bool RoomView(const Settings& s, const CamPose& game, const CamPose& eyeBase, V3
 }
 // --- end Room scale ---
 
+// The body lock's view base, when the head camera sits at the AC's eyes and the anchor carries one.
+const float* BodyLockYaw(const Settings& s) {
+    return s.head && s.headCfg.anchorAc && g_haveAc && g_ac.hasViewYaw ? &g_ac.viewYaw : nullptr;
+}
+
 CamMatrix Compose(const CamMatrix& base, const Settings& s) {
     const CamPose game = FromMatrix(base);
     CamPose p = game;
@@ -615,7 +623,7 @@ CamMatrix Compose(const CamMatrix& base, const Settings& s) {
     if (s.head && s.headCfg.anchorAc && g_haveAc)
         p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto}, &g_acUsedBody);
     // --- end AC eyes ---
-    if (s.head) p = FaceLookBase(p);  // --- Face-look ---
+    if (s.head) p = FaceLookBase(p, BodyLockYaw(s));  // --- Face-look, body lock ---
     if (s.head && g_haveHead) {
         HeadDelta h = g_head;
         if (!s.headCfg.position) h.pos = {};
@@ -761,7 +769,7 @@ CamMatrix ComposeEye(const CamMatrix& base, const StereoPass& sp, const Settings
     if (s.head && s.headCfg.anchorAc && g_haveAc)
         p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto},
                             &g_acUsedBody);
-    p = FaceLookBase(p);  // --- Face-look ---
+    p = FaceLookBase(p, BodyLockYaw(s));  // --- Face-look, body lock ---
     const HeadDelta eye = HeadFromXr(g_ref, sp.pose);
     V3 room;  // --- Room scale ---
     if (RoomView(s, game, p, &room)) return ToMatrix(RoomCamera(p, eye.q, room, InStartFrame(g_ref, sp.eyeOffset)), base);
