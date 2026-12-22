@@ -416,6 +416,17 @@ rv_selftest(draw_hide_selftest)
 target_sources(rubiconvr PRIVATE src/body/HeadXf.cpp)
 rv_selftest(head_xf_selftest)
 # --- end Head hide --------------------------------------------------------------------------
+# --- Reload sound -----------------------------------------------------------------------------
+# Manual reloads (docs/RELOAD.md "Sound and feel"): a sound for each reload::Event, made at the start and played
+# through WASAPI while rubiconvr_reload.txt is there (src/reload/ReloadSound.h). Pure parts: the synthesis
+# (ReloadSynth.h), the ring, the takes and the mixer (ReloadSoundLogic.h), the vibration patterns (ReloadFeel.h).
+# reload_sound_selftest --write-wavs <folder> writes docs/reload-sounds; it plays nothing.
+target_sources(rubiconvr PRIVATE src/reload/ReloadSound.cpp)
+target_link_libraries(rubiconvr PRIVATE avrt ole32)
+rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/common/Log.cpp)
+target_compile_definitions(reload_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
+# --- end Reload sound -------------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,
