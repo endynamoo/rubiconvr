@@ -14,12 +14,12 @@ Take the rifle of the first arm (10020100). When it runs empty, the game throws 
 springs up; then the game puts in a new magazine, shuts the cover, and it fires, all by itself in 1.5 s *(seen, run68)*. Here
 the last two are the player's:
 
-1. **It runs empty.** The magazine flies out, the cover springs up with a hiss and a clack, felt in the gun's hand. From now on
+1. **It runs empty.** The magazine flies out, the cover springs up and clacks against its stop, felt in the gun's hand. From now on
    the trigger only clicks. The game does not reload it.
-2. **A magazine goes in**, as in RELOAD.md: from a hip, to the gun, the magnet takes it. It goes in with a thump, but without
+2. **A magazine goes in**, as in RELOAD.md: from a hip, to the gun, the magnet takes it. It goes in with a clunk, but without
    the bolt: the gun does not sound loaded, because it is not.
 3. **The cover is pushed down** with the same hand, which is right there. It goes as far as the hand pushes it, pulling harder
-   the further it is; past three quarters it goes home by itself and locks: two blows in both hands, a bolt, a short ring.
+   the further it is; past three quarters it goes home by itself and locks: two blows in both hands, a latch and a bolt.
    Now the gun is loaded.
 
 **Perfect**: the magazine slammed in and the cover struck shut right after it. It ends with a harder double blow and a ring that
@@ -27,7 +27,7 @@ climbs, and the extra rounds come with it.
 
 **Quick**: the empty gun brought to a hip with grip and thumbrest, as before: magazine, cover and all in one go, no extra rounds.
 
-**Forgotten.** With the magazine in and the cover up, the trigger answers with a clack and two hollow knocks, and the gun's hand
+**Forgotten.** With the magazine in and the cover up, the trigger answers with a click and a loose rattle, and the gun's hand
 feels two ticks every few seconds. After 4 s without a hand on it the cover shuts by itself. No gun is ever left that cannot be
 loaded.
 
@@ -49,11 +49,19 @@ What they hand each other is `PartTypes.h`: a `WeaponPlan` (what a weapon has) a
 
 ## The watch
 
-> GAP (WATCH): what is watched and when, what the player has to do for it, words, log lines, what is not known.
+While `rubiconvr_reload.txt` is there, the bones of both arm weapons are read in every game frame; nothing is written. The player
+does nothing for it, except perhaps to stand still for a second or two at the start of a sortie: that lets it measure how the
+weapon sits in the hand.
 
-Each weapon model has a skeleton of its own: 18 bones in one, 7 and 4 in others *(seen)*. The watch only reads. That a weapon's
-pose lies where the AC's own does is taken from the class of the object and checked at every find: a *guess* until a run's log
-says it was found.
+Each weapon model has a skeleton of its own: 18 bones in one, 7 and 4 in others *(seen)*. The way to it goes from the player over
+the AC's own parts to the one in that hand, so two arms with the same model are no problem *(read; not yet seen live)*. Every step
+is checked by its class at every look; when one is wrong the same classes are searched for near by, and the log says where.
+
+Each reload is cut out as a track, from a quarter of a second before it until the gun has been still again, and handed to the
+plan, also one that broke off.
+
+In the log, all with `parts:` in front: `found WP_R_..., weapon N, N bones`. With `parts trace` also every bone's name, each reload as
+it begins, which bones moved by themselves, how far and when, and `its clock less the reload's count`: what drives the animation.
 
 ## The plan
 
@@ -126,26 +134,28 @@ A hand at a part is not busy: with both guns empty, the other one's magazine can
 
 All made by arithmetic in the mod, nothing of the game's; the list with seconds and levels is in
 [RELOAD.md](RELOAD.md#sound-and-feel). To listen: `docs/reload-sounds/index.html`, "With a part of the gun to shut".
-**Nobody has heard them in the headset yet**: they were judged by their waveforms, spectra and levels.
+The first set, heard in run71, went "boom, boom, boom"; this is the second, struck steel only. **Nobody has heard it in the headset
+yet**: it was judged by its spectra, levels and lengths.
 
 The rule they follow: **only what loads the gun has the bolt and the ring.** Everything before it is weaker and leaves the
 sentence open, so the ear knows whether to shoot.
 
 | Moment | Heard | Felt |
 |---|---|---|
-| the part springs up | a catch, gas, a metal stop | the gun's hand |
-| the magazine is in, a part still up | a thump and two clicks; slammed: a blow | both hands, less than a finished reload |
+| the part springs up | a catch, a scrape, a metal stop | the gun's hand |
+| the magazine is in, a part still up | a clunk and two clicks; slammed: a clank | both hands, less than a finished reload |
 | the hand meets the part | next to nothing | a tick |
 | it is pushed | | a pull that grows with the way it has gone; a hand that rests feels a third of it |
-| the last part locks | cover, latch, bolt, a short ring | a double blow in both hands |
-| ... after a slam | harder and deeper, the ring climbs an octave | the same, twice as much of it |
-| the trigger, no magazine | a dry clack: 4 dB louder than it was | a knock and its way back |
-| the trigger, a part still up | a clack and two hollow knocks | three knocks, and a tap in the hand that has to shut it |
+| the last part locks | cover, latch, bolt | a double blow in both hands |
+| ... after a slam | harder and brighter, with a ring that climbs an octave | the same, more than twice as much of it |
+| the trigger, no magazine | one dry click | one short, sharp pulse |
+| the trigger, a part still up | the same click, and the loose part rattling | three taps, and a tap in the hand that has to shut it |
 | nobody comes to the part | | two ticks in the gun's hand after 1.2 s, then every 2.5 s |
 
 **The dry click** matters more than it did: with the game's own reload held back it is the only sign that a gun is empty. It
 comes once a pull, not while the trigger is held *(seen: 66 of them in the logs of run64 to run69, the two closest 0.26 s apart)*.
-In run68's recording the old one measured some 3 dB under the loudest hundredth of the fight; the new one is 4 dB louder.
+Between 1.5 and 10 kHz, where a click lives, it is 10 dB louder than the first one, and by that measure some 5 to 10 dB over the
+loudest hundredth of the fights recorded in run68 and run69.
 
 ## The words
 
@@ -164,11 +174,10 @@ seconds.
 | `parts test bone N UP`, `parts test now bone N UP` | | ... bone N (0 to 63), UP metres up (0.02 to 3, or negative): nothing to watch first |
 | `parts hide scale`, `parts hide inside` | scale | the gun's own magazine shrunk, or pushed 0.5 m into the gun at its size |
 | `parts write off` | on | everything worked out, nothing written into the weapon |
+| `parts trace` | off | logs the weapons' bones and writes every reload into `rubiconvr_reload_parts.csv`, 64 MB at most; the run before is kept as `rubiconvr_reload_parts_before.csv` |
 | `parts learn`, `parts learn 10020100` | | forgets every plan, or that weapon's. Once, when the line appears, **and again at each start**: take it out afterwards |
 
 It needs what RELOAD.md's magazines need: `hold on`, or the game reloads by itself.
-
-> GAP (WATCH): its words.
 
 ## Not known
 

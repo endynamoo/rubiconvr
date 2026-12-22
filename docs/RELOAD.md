@@ -267,36 +267,46 @@ In `rubiconvr_reload.txt`, read again every 250 ms.
 
 ## Sound and feel
 
-Status: built 2026-12-22, **untested in the headset** (🧪), and nobody has listened to it in the game yet. Code:
+Status: the first set was heard in the headset in run71. The owner, 2026-12-22: "the sound design needs to be redone to be more
+metal clunks ... It should sound more like a click, like the nail of the hammer of a trigger ... so it goes click, click, click
+instead of boom, boom, boom." **This is the second set, not heard in the headset yet** (🧪); it was judged by its spectra, levels
+and lengths. Code:
 `src/reload/ReloadSynth.h` (the sounds), `ReloadSoundLogic.h` (the settings word, the ring, its voices),
 `ReloadSound.cpp` (its part of the player), `src/sound/` (the thread, the output, the mixer, the parts of every sound), `ReloadFeel.h` (the vibrations, how heavy a magazine is).
 Self-test: `reload_sound_selftest`. To listen without the game: open `docs/reload-sounds/index.html`.
 
 ### The sounds
 
-Each is computed when the mod starts, from ringing modes, falling sines, filtered noise and a small room: no
-recording, nothing of the game's, no file to ship. Three takes for each of three weights, 144 in all, 19.9 MB of
-memory. The seconds are for a medium magazine; a light one takes 0.85 of them, a heavy one 1.25. The last seven are for a
-weapon with a part of its own to shut (docs/RELOAD-PARTS.md).
+Each is computed when the mod starts, from the ringing modes of struck steel and what scrapes between the blows: no recording,
+nothing of the game's, no file to ship. Three takes for each of three weights, 144 in all, 10.8 MB of memory. The seconds are for
+a medium magazine; a light one takes 0.85 of them, a heavy one 1.25. PartUp and what follows it are for a weapon with a part of its
+own to shut (docs/RELOAD-PARTS.md).
 
 | Event | What it is | Seconds | Peak |
 |---|---|---|---|
-| Grabbed | two latches, the weight coming off its rack, the arm's hydraulics | 0.62 | 0.60 |
-| NothingLeft | two dull clicks | 0.34 | 0.38 |
-| OldOut | the bolt thrown back, a vent, the magazine sliding out and knocking on its way | 0.78 | 0.66 |
-| MagnetOn | a hum rising for 0.34 s, faster and faster, that locks with a clank | 0.80 | 0.50 |
-| MagnetOff | the hum falling away | 0.42 | 0.36 |
-| Seated | the thump at once, two hard clicks at 0.09 s, the bolt slamming home at 0.27 s | 1.05 | 0.85 |
-| Perfect | a magazine slammed in, instead of Seated: the blow, harder and lower, the bolt at once behind it, and steel that rings on | 1.19 | 0.90 |
-| Dropped | let go; the ground 0.26 s later, and two bounces | 1.10 | 0.62 |
-| DryFire | the hammer on nothing, its way back at 0.06 s: louder since 2026-12-22 (0.48 before), the only sign that a gun is empty | 0.26 | 0.74 |
-| PartUp | a catch, gas let out, the part against its stop at 0.11 s | 0.56 | 0.62 |
-| PartTouched | a tick for the hand, hardly heard: the quietest of all, 5 dB or more under the next | 0.18 | 0.20 |
-| Halfway | the magazine is in, or a part shut, and a part is still up: a seating without its bolt | 0.50 | 0.55 |
-| HalfwaySlam | ... slammed in: the blow without its ring | 0.66 | 0.78 |
-| PartShut | the last part locks: the cover, a latch, the bolt at 0.10 s, a short ring | 1.08 | 0.88 |
-| PerfectEnd | ... after a slam: harder, the bolt at 0.08 s, the ring climbing an octave | 1.19 | 0.90 |
-| StillOpen | the trigger with a part still up: a clack, two hollow knocks | 0.40 | 0.64 |
+| Grabbed | two catches let the magazine go, the fist closes on it at 0.06 s | 0.26 | 0.62 |
+| NothingLeft | two hollow ticks | 0.22 | 0.42 |
+| OldOut | the bolt thrown back and stopped, a catch, the magazine scraping out and knocking on its way | 0.54 | 0.66 |
+| MagnetOn | ticks, closer and closer for 0.34 s, and a clunk that locks | 0.50 | 0.58 |
+| MagnetOff | ticks, further and further apart | 0.30 | 0.36 |
+| Seated | the magazine stops in its well, two catches at 0.09 s, the bolt runs home at 0.27 s | 0.46 | 0.85 |
+| Perfect | a magazine slammed in, instead of Seated: the hardest, brightest clank, the bolt at 0.12 s, a short ring of steel | 0.70 | 0.90 |
+| Dropped | let go; the ground 0.26 s later, and two bounces | 0.76 | 0.55 |
+| DryFire | **one click**: the hammer's nose on the firing pin, there within a millisecond, gone in 33 | 0.06 | 0.90 |
+| PartUp | a catch, a short scrape, the part against its stop at 0.11 s | 0.28 | 0.62 |
+| PartTouched | a tick for the hand, hardly heard: the quietest of all, 5 dB or more under the next | 0.05 | 0.20 |
+| Halfway | the magazine is in, or a part shut, and a part is still up: a seating without its bolt | 0.24 | 0.60 |
+| HalfwaySlam | ... slammed in: the clank without its bolt and ring | 0.30 | 0.78 |
+| PartShut | the last part locks: the cover, a latch, the bolt running home at 0.10 s | 0.40 | 0.88 |
+| PerfectEnd | ... after a slam: harder, the bolt at 0.08 s, a ring that climbs an octave | 0.80 | 0.90 |
+| StillOpen | the trigger with a part still up: the same click as DryFire, and the loose part rattling after it | 0.20 | 0.86 |
+
+**What went wrong the first time.** Every blow stood on a falling sine (`Canvas::Thump`): 50 to 76 % of a seating, a grab or the
+magnet lay under 200 Hz, 31 % even of the dry click, and they took up to a second to die. That is the boom. Now there is no falling
+sine, no hum, no air and hardly a room, and a high-pass takes out what is left below. **The self-test holds every take of every
+weight to it**: under a tenth of the energy below 150 Hz (it is 0.3 % at most below 200), at least 60 % from 300 Hz to 5 kHz, no single
+tone a third of a clunk (else it is a wooden "tock"), a longest time for each; and for the dry click nothing to speak of under
+400 Hz, half of it over 1.5 kHz (it is 99 %), one attack, gone within 40 ms.
 
 **What says "loaded".** Only four have the bolt and the ring: Seated and Perfect for a weapon that is loaded by its
 magazine, PartShut and PerfectEnd for one whose part has to be shut after it. `HeardAs` chooses, from `Flow::partsLeft`,
