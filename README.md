@@ -16,12 +16,39 @@ yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 *The title screen running with Rubicon Eyes, the first evening of the project: captured on the PC during the
 first headset session; in the headset it plays on the big M1 screen, 2560 x 1440 at 90 Hz.*
 
+### Seen in the headset
+
+The tests below were watched in the headset on day one. Each GIF is the flat game window, recorded on the
+PC; in the headset this is the floating screen. The pilot name is blurred.
+
+<p align="center">
+  <img src="assets/camera-write-toggle.gif" width="640" alt="The garage view jumping between the game's own camera angle and a 15 degree turn every two seconds">
+</p>
+
+*The camera write: every 2 s our write switches on and off, and the garage view jumps between the game's own
+angle and a 15° turn. Our values reach the game's camera.*
+
+<p align="center">
+  <img src="assets/head-camera.gif" width="640" alt="The garage view turning and tilting as the player moves their head in the headset">
+</p>
+
+*Your head drives the game's camera: the garage view turns and tilts as the head moves in the headset
+(3 s; the rest of that test was behind the game's system menu).*
+
+<p align="center">
+  <img src="assets/fov-zoom.gif" width="640" alt="The garage view at the game's field of view, then much wider with our field of view of 1.2 radians">
+</p>
+
+*The FOV write: the same camera at the game's field of view, then at ours (1.2 rad), much wider. The switch
+itself happened behind the system menu, so this is a cut from just before to just after.*
+
 ## Changelog
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-21, day one**
+- 📼 GIFs of the day's verified tests (#30).
 - 📐 **A physical world for the hands:** research and design for hands and forearms that rest on walls,
   rocks, other ACs and the ground instead of going through: the game's own Havok physics world asked from
   the game thread, the depth buffer and the ground under the feet as the fallback, Genkō's hand contact
