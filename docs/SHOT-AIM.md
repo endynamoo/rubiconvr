@@ -99,6 +99,18 @@ place `+0x30`, the matrix it was made with `+0x12C0`, slot `+0x12F8`); `+0x20` t
 bytes: id `+0x418`, bullets made `+0x420`, their handles `+0x18`, shooter's handle `+0x490`, **the shot's matrix `+0xA70`**,
 slot `+0xAA8`). A handle's low 14 bits are its place in the pool. Read only, by the probe.
 
+## 3b. The muzzle of each weapon [static, nothing of it run yet]
+
+The game asks its assembled model for a dummy point by number: PlayerIns' vtable `+0x578` (`+0xB64F30`) → `[player +0x47F8]`
+the model, `+0xA8 + part*8` its parts (`+0x10DE570`; the number's thousands choose the part, `+0x132DDB0`), `+0x08` a part's pieces
+(`+0x11063F0`), `[piece +0x10]` the model item, `+0x640` its bones' pose, `+0x650` its points' pose, `[+0x98]` the points: 0x50 bytes
+each with the bone and a matrix (`+0x1332570`). `src/bridge/ModelPoints.h` reads them.
+
+**Open: which number is the muzzle.** It comes with the shot (the action's own data), not from a place that can be read
+beforehand; what section 2 says of the mode's `+0x120` is doubtful: the code there only clears it. So `probe` writes the points of every
+part once for each set of weapons (`aim: probe: points: part ..`), with the one that would be the muzzle. For rifle 10020100 it
+should be (3.60, 0.37, 0.00). If the likely one is right for a few weapons, the ray can take it.
+
 ## 4. The switch file
 
 `rubiconvr_aim.txt` next to the game's exe, re-read live; without it nothing is on.
