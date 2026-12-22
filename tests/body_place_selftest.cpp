@@ -1,9 +1,10 @@
 // M3, the AC's eyes: finding where the AC is by watching it move (src/body/BodyPlace.h). A simulated
-// chase camera follows an AC that boosts 36 m; among the watched objects: the AC's position (with a
-// turning yaw quaternion beside it), a world fixture, a copy of the camera, a point behind the camera,
-// an enemy flying off and a weapon that swings about the AC. The AC's position is chosen, with its turn;
-// nothing is chosen before it has moved far enough, nor in the garage (run17: a still camera, a splat
-// triple), nor while the camera orbits a standing AC. Run:
+// chase camera follows an AC that boosts 36 m, lagging and swinging round it; among the watched objects:
+// the AC's position (with a turning yaw quaternion beside it), a part higher on the AC, a world fixture,
+// a copy of the camera, a point behind the camera, an enemy flying off, a swinging weapon, and run19's
+// failure (a point that moves 0.37 x as far as the AC). The AC's position is chosen, with its turn;
+// nothing before it has moved far enough, nor in the garage (a still camera, a splat, a jittering
+// value), nor while the camera orbits a standing AC. Run:
 //   build\bin\body_place_selftest.exe
 #include <cmath>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include "body/BodyPlace.h"
 
 using namespace rv::body;
+using rv::camwrite::CamPose;
 
 namespace {
 int g_failures = 0;
@@ -35,37 +37,54 @@ void PutRows(std::vector<uint8_t>& b, uint32_t off, const Xf& x) {
     std::memcpy(b.data() + off, f, 64);
 }
 
-// The scene at look k: the AC boosts along +X 3 m a look and turns from 0 to 90 deg; the camera 10 m
-// behind (along -X) and 4 m up, looking at it.
+// A camera at `pos` looking at `target`, +Y up (the game's frame: right x up = forward).
+CamPose LookAt(V3 pos, V3 target) {
+    CamPose c;
+    c.pos = pos;
+    const V3 d = target - pos;
+    c.fwd = d * (1.0f / rv::camwrite::Len(d));
+    c.right = rv::camwrite::Cross(V3{0, 1, 0}, c.fwd);
+    c.right = c.right * (1.0f / rv::camwrite::Len(c.right));
+    c.up = rv::camwrite::Cross(c.fwd, c.right);
+    return c;
+}
+
+// The scene at look k: the AC boosts along +X 3 m a look and turns from 0 to 90 deg; the chase camera
+// 10-13 m behind it (it lags in the boost), 4 m up, swinging 20 deg round it, aimed at a point 5 m up.
 struct Scene {
-    V3 ac, cam, camFwd;
+    V3 ac;
+    CamPose cam;
     float yawDeg;
 };
 Scene At(int k) {
     Scene s;
     s.ac = {100.0f + 3.0f * k, 0, 50};
     s.yawDeg = k * 7.5f;
-    s.cam = s.ac + V3{-10, 4, 0};
-    const V3 d = s.ac - s.cam;
-    s.camFwd = d * (1.0f / rv::camwrite::Len(d));
+    const float swing = 0.35f * std::sin(k * 0.5f);
+    const float back = 10.0f + 3.0f * std::fabs(std::sin(k * 0.3f));
+    const V3 camPos = s.ac + V3{-back * std::cos(swing), 4, back * std::sin(swing)};
+    s.cam = LookAt(camPos, s.ac + V3{0, 5, 0});
     return s;
 }
 }  // namespace
 
 int main() {
-    // Object 0 (two steps in): the AC's position at +0x70, its yaw at +0x50, a fixture at +0x10.
+    // Object 0 (two steps in): the AC's position at +0x70, its yaw at +0x50, a fixture at +0x10, a part
+    // on the AC 5 m up at +0x90 (as steady: loses as the higher one).
     // Object 1 (one step in): a camera copy at +0x00, a point behind the camera at +0x20, an enemy at
-    // +0x40, a swinging weapon at +0x60.
+    // +0x40, a weapon swinging 5 m about the AC at +0x60, run19's 0.37 x mover at +0x80.
     std::vector<uint8_t> o0(0x100), o1(0x100);
     auto fill = [&](int k) {
         const Scene s = At(k);
         PutV(o0, 0x70, s.ac);
         PutQ(o0, 0x50, Yaw(s.yawDeg));
         PutV(o0, 0x10, {110, 0, 55});
-        PutV(o1, 0x00, s.cam);
-        PutV(o1, 0x20, s.cam + V3{-5, 0, 0});
+        PutV(o0, 0x90, s.ac + V3{0, 5, 0});
+        PutV(o1, 0x00, s.cam.pos);
+        PutV(o1, 0x20, s.cam.pos - s.cam.fwd * 5.0f);
         PutV(o1, 0x40, s.ac + V3{6.0f * k, 0, 8});
-        PutV(o1, 0x60, s.ac + V3{0, 3, 3.0f * std::sin(k * 1.7f)});
+        PutV(o1, 0x60, s.ac + V3{0, 3, 5.0f * std::sin(k * 1.7f)});
+        PutV(o1, 0x80, At(0).ac + (s.ac - At(0).ac) * 0.37f + V3{0, 2, 0});
     };
     fill(0);
     PlaceSearch search;
@@ -76,47 +95,55 @@ int main() {
     PlaceChoice c;
     for (int k = 0; k <= 4; ++k) {
         fill(k);
-        const Scene s = At(k);
-        search.Sample(s.cam, s.camFwd, {o0.data(), o1.data()});
+        search.Sample(At(k).cam, {o0.data(), o1.data()});
     }
     Check(!search.Best(&c), "after 12 m and 5 looks: nothing chosen yet");
     for (int k = 5; k <= 12; ++k) {
         fill(k);
-        const Scene s = At(k);
-        search.Sample(s.cam, s.camFwd, {o0.data(), o1.data()});
+        search.Sample(At(k).cam, {o0.data(), o1.data()});
     }
     Check(search.Best(&c), "after 36 m and 13 looks: a choice");
-    Check(c.obj == 0 && c.off == 0x70, "the AC's position chosen (not the camera copy, the point behind, the enemy or the weapon)");
+    Check(c.obj == 0 && c.off == 0x70,
+          "the AC's position chosen: not the part above it, the camera copy, the point behind, the enemy, the weapon or the 0.37 x mover");
     Check(c.rot == RotKind::Quat && c.rotOff == 0x50, "its turn: the yaw quaternion beside it, which turned");
-    Check(std::fabs(c.travel - 36) < 0.01f && c.residual < 0.01f && c.samples == 13,
-          "it moved 36 m, exactly with the camera, in 13 looks");
-    const std::vector<PlaceChoice> top = search.Top(3);
-    Check(top.size() == 3 && top[0].travel >= top[1].travel, "the probe's list: the most travelled first");
+    Check(std::fabs(c.extent - 36) < 0.01f && c.spread < 4 && c.spread > 0.1f && c.samples == 13 && c.camLocal.z > 8,
+          "it got 36 m away, wandered a little in the camera's frame (the lag and the swing), in front of the camera");
+    Check(c.qualified >= 2, "the part above the AC qualified too (as steady), and lost as the higher one");
 
-    // The weapon is on the AC but swings 3 m about it each look: too loose to be the AC.
-    bool weaponSeen = false, weaponQualifies = true;
-    for (const PlaceChoice& t : search.Top(10))
-        if (t.obj == 1 && t.off == 0x60) {
-            weaponSeen = true;
-            weaponQualifies = t.qualified != 0;
-        }
-    Check(weaponSeen && !weaponQualifies, "the swinging weapon: watched, does not qualify (its moves do not follow the camera's)");
-    Check(c.camTravel > 35 && c.coMoves == 12, "the choice moved with the camera: 36 m in 12 looks");
+    bool weapon = true, mover = true;
+    for (const PlaceChoice& t : search.Top(20)) {
+        if (t.obj == 1 && t.off == 0x60) weapon = t.qualified != 0;
+        if (t.obj == 1 && t.off == 0x80) mover = t.qualified != 0;
+    }
+    Check(!weapon, "the swinging weapon: too unsteady in the camera's frame");
+    Check(!mover, "run19's failure, a point moving 0.37 x as far as the AC: drifts in the camera's frame, refused");
+    const std::vector<PlaceChoice> top = search.Top(3);
+    Check(!top.empty() && top[0].spread <= c.spread + 0.01f, "the probe's list: the steadiest first");
+
+    // A far look (a camera cut) does not kill the AC's candidate; it counts against it.
+    PlaceSearch sCut;
+    fill(0);
+    sCut.AddObject(7, 2, o0.data(), o0.size());
+    for (int k = 0; k <= 14; ++k) {
+        fill(k);
+        CamPose cam = At(k).cam;
+        if (k == 6) cam.pos = cam.pos + V3{0, 0, 50};
+        sCut.Sample(cam, {o0.data()});
+    }
+    Check(sCut.Best(&c) && c.off == 0x70, "one far look (a camera cut): the AC is still found");
 
     // A row matrix ending at the position wins over a quaternion.
     std::vector<uint8_t> o2(0x100);
     PlaceSearch s2;
     auto fill2 = [&](int k) {
         const Scene s = At(k);
-        Xf x = FromQs({s.ac, Yaw(s.yawDeg), {1, 1, 1}});
-        PutRows(o2, 0x40, x);  // rows at +0x40, position at +0x70
+        PutRows(o2, 0x40, FromQs({s.ac, Yaw(s.yawDeg), {1, 1, 1}}));  // rows at +0x40, position at +0x70
     };
     fill2(0);
     s2.AddObject(1, 1, o2.data(), o2.size());
     for (int k = 0; k <= 12; ++k) {
         fill2(k);
-        const Scene s = At(k);
-        s2.Sample(s.cam, s.camFwd, {o2.data()});
+        s2.Sample(At(k).cam, {o2.data()});
     }
     Check(s2.Best(&c) && c.off == 0x70 && c.rot == RotKind::Matrix && c.rotOff == 0x40, "a row matrix ending at the position");
 
@@ -126,20 +153,12 @@ int main() {
     s3.AddObject(7, 2, o0.data(), o0.size());
     for (int k = 0; k <= 12; ++k) {
         fill(k);
-        const Scene s = At(k);
-        s3.Sample(s.cam, s.camFwd, {k == 6 ? nullptr : o0.data()});
+        s3.Sample(At(k).cam, {k == 6 ? nullptr : o0.data()});
     }
     Check(!s3.Best(&c), "an object unreadable once: its candidates are dropped");
 
-    // The garage: the camera and the AC stand still; nothing is chosen.
-    PlaceSearch s4;
-    fill(0);
-    s4.AddObject(7, 2, o0.data(), o0.size());
-    for (int k = 0; k < 40; ++k) s4.Sample(At(0).cam, At(0).camFwd, {o0.data()});
-    Check(!s4.Best(&c), "nothing moves (the garage): nothing chosen");
-
-    // run17's garage: the camera stands still; a scalar splat (x = y = z) swings 0..1 and a real-looking
-    // triple wanders 15 m about. Nothing is chosen: the camera never moved with them.
+    // run17's garage: the camera stands still; a splat (x = y = z) swings 0..1 and a triple jitters 2 m
+    // about (its path adds up, it never gets far). Nothing is chosen.
     std::vector<uint8_t> g(0x40);
     PlaceSearch s5;
     auto fillG = [&](int k) {
@@ -147,32 +166,29 @@ int main() {
         PutV(g, 0x00, {a, a, a});
         PutV(g, 0x10, {-3.0f + 2.0f * std::sin(k * 1.3f), 1, -8.0f + 2.0f * std::cos(k * 1.1f)});
     };
-    const V3 garageCam{-17.476f, 3.308f, 12.525f};
-    const V3 garageFwd = V3{0.867f, 0.108f, -0.487f};
+    const CamPose garage = LookAt({-17.476f, 3.308f, 12.525f}, {-3, 1, -8});
     fillG(0);
     s5.AddObject(2, 1, g.data(), g.size());
-    for (int k = 0; k < 40; ++k) {
+    for (int k = 0; k < 60; ++k) {
         fillG(k);
-        s5.Sample(garageCam, garageFwd, {g.data()});
+        s5.Sample(garage, {g.data()});
     }
-    Check(!s5.Best(&c), "the garage: a splat and a wandering triple, the camera still: nothing chosen");
+    Check(!s5.Best(&c), "the garage: a splat and a jittering triple, the camera still: nothing chosen");
     Check(Splat({0.74f, 0.74f, 0.74f}) && !Splat({0, 0, 0}) && !Splat({0.74f, 0.74f, 0.75f}), "splat: x = y = z, not zero");
     std::vector<uint8_t> sp(16);
     PutV(sp, 0, {0.74f, 0.74f, 0.74f});
     Placement junk;
     Check(!ReadPlacementBytes(sp.data(), sp.size(), 0, RotKind::None, 0, &junk), "a splat is never read as the AC's position");
 
-    // The camera orbits a standing AC (the garage's turntable, or the right stick at rest): the camera
-    // travels 40 m, the AC none: not chosen.
+    // The camera orbits a standing AC (the garage's turntable, or the right stick at rest): the AC is
+    // steady in the camera's frame but never gets anywhere: not chosen.
     PlaceSearch s6;
     std::vector<uint8_t> st(0x20);
     PutV(st, 0, {5, 0, 5});
     s6.AddObject(1, 1, st.data(), st.size());
     for (int k = 0; k < 20; ++k) {
         const float a = k * 0.25f;
-        const V3 camPos = V3{5 + 12 * std::sin(a), 5, 5 - 12 * std::cos(a)};
-        const V3 d = V3{5, 0, 5} - camPos;
-        s6.Sample(camPos, d * (1.0f / rv::camwrite::Len(d)), {st.data()});
+        s6.Sample(LookAt({5 + 12 * std::sin(a), 5, 5 - 12 * std::cos(a)}, {5, 0, 5}), {st.data()});
     }
     Check(!s6.Best(&c), "the camera orbits a standing AC: nothing chosen until the AC itself moves");
 

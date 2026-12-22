@@ -1,21 +1,22 @@
 #pragma once
 
 // M3, the AC's eyes (docs/AC-EYES.md 1b): where the player AC is in the world, found by watching it
-// move. run12 (2026-12-21) showed the first build's choice was a skeleton's rest pose at the model's
-// origin, and its "placement" a constant: the AC's world transform is in one of the player's own
-// objects (its ~60 modules hang off PlayerIns +0x320 [live]) but the game's classes have no RTTI, so
-// nothing names it. The search:
-// - candidates: every 16-byte-aligned float triple in the player and the objects up to two steps from
-//   it (their first 0x400 bytes), read together a few times a second;
-// - kept when, over the samples: it stays within 30 m of the game camera, it is not the camera (over
-//   1.5 m from it on average), it is mostly in front of the camera (the chase camera looks at the AC),
-//   and it travels 15 m or more WITH the camera: the camera itself moved 15 m in those looks and the
-//   candidate's moves follow the camera's (on average within a third of the camera's move, at least
-//   0.75 m). World fixtures never move; other things drift away; and nothing qualifies while the camera
-//   stands still or orbits a standing AC (the garage);
-// - never a splat (x = y = z, not zero: a scalar stored four times, run17's garage choice);
-// - ranked by how closely its moves follow the camera's (the chase camera follows the AC), then the
-//   nearer the player and the smaller the offset.
+// move. The game's classes have no RTTI, so nothing names the AC's world transform; it is found by what
+// it does. The test (run19, 2026-12-21: comparing paths failed: the best candidates moved 0.37 x as far
+// as the camera, and one far look killed every candidate):
+// - candidates: every 16-byte-aligned float triple in the player's objects (up to four steps from it,
+//   their first 0x800 bytes), read together a few times a second, the camera read just before and just
+//   after them;
+// - **the chase camera keeps the AC at nearly the same place in its own frame** (behind and above it,
+//   looking at it), while the AC moves through the world and the camera turns round it. So a candidate
+//   qualifies when, over 8 or more looks: its position in the camera's frame (right, up, forward) stays
+//   within 2 m, or a fifth of its distance, of its mean (the spread); it got 15 m or more away from
+//   where it was first seen (the AC really moved: the garage's AC never does, and a value that only
+//   jitters never gets far); it is in front of the camera in 70 % of the looks; it is not the camera
+//   (1.5 m or more away on average); and it was within 30 m of the camera in 75 % of the looks;
+// - never a splat (x = y = z, not zero: a scalar stored in all lanes, run17's garage choice);
+// - ranked by the smallest spread; among those within 0.5 m of it, the lowest in the camera's frame
+//   (the AC's root is at its feet, where the rest pose starts), then the nearer the player.
 // Its turn, when there is one: a rigid row matrix ending at the position, else a unit yaw-only
 // quaternion within 0x80 bytes of it that turned between the first and the last sample.
 // Pure (no Windows or game code): body_place_selftest.
@@ -28,14 +29,15 @@
 #include <vector>
 
 #include "body/BodyPose.h"
+#include "camwrite/CamMath.h"
 
 namespace rv::body {
 
-inline constexpr uint32_t kPlaceScan = 0x400;   // bytes of each object watched
+inline constexpr uint32_t kPlaceScan = 0x800;   // bytes of each object watched
 inline constexpr float kFollowRange = 30.0f;    // the chase camera stays within this of the AC
-inline constexpr float kMinTravel = 15.0f;      // metres the AC must move before a choice
+inline constexpr float kMinExtent = 15.0f;      // metres the AC must get from where it was first seen
+inline constexpr float kMinSpread = 2.0f;       // the camera-frame spread allowed (or a fifth of the distance)
 inline constexpr int kMinSamples = 8;
-inline constexpr int kMinCoMoves = 4;           // looks in which the camera moved (over 0.5 m)
 
 // A scalar stored in all three lanes (x = y = z, not all zero): not a position.
 inline bool Splat(V3 v) {
@@ -59,11 +61,10 @@ struct PlaceChoice {
     uint32_t off = 0;      // the position's offset in it
     RotKind rot = RotKind::None;
     uint32_t rotOff = 0;   // the matrix's first row, or the quaternion
-    float travel = 0;      // metres it moved while watched
+    float extent = 0;      // metres it got from where it was first seen
     float meanDist = 0;    // its mean distance from the camera
-    float residual = 0;    // mean |its move - the camera's move| per look the camera moved in, metres
-    float camTravel = 0;   // metres the camera moved in those looks
-    int coMoves = 0;       // looks the camera moved in (no residual without them)
+    float spread = 0;      // how far its position in the camera's frame wandered (RMS, metres)
+    V3 camLocal;           // its mean position in the camera's frame (right, up, forward)
     int samples = 0;
     int qualified = 0;     // how many candidates qualified
 };
@@ -106,11 +107,10 @@ public:
         objects_.push_back(std::move(o));
         for (size_t off = 0; off + 12 <= objects_.back().size; off += 16) {
             V3 v;
-            if (!Load(objects_.back().first.data() + off, &v)) continue;
+            if (!Load(objects_.back().first.data() + off, &v) || Splat(v)) continue;
             Slot s;
             s.obj = index;
             s.off = static_cast<uint32_t>(off);
-            s.lastV = v;
             slots_.push_back(s);
         }
     }
@@ -119,14 +119,13 @@ public:
     size_t Slots() const { return slots_.size(); }
     const Object& ObjectAt(int i) const { return objects_[i]; }
 
-    // One look: the camera and each object's bytes now (null: could not be read).
-    void Sample(V3 cam, V3 camFwd, const std::vector<const uint8_t*>& bytes) {
+    // One look: the camera (its pose at the time of the reads) and each object's bytes now (null: could
+    // not be read).
+    void Sample(const camwrite::CamPose& cam, const std::vector<const uint8_t*>& bytes) {
         for (size_t i = 0; i < objects_.size() && i < bytes.size(); ++i) {
             if (!bytes[i]) objects_[i].dead = true;
             else if (!objects_[i].dead) objects_[i].last.assign(bytes[i], bytes[i] + objects_[i].size);
         }
-        const V3 camMove = cam - lastCam_;
-        const bool camMoved = haveCam_ && camwrite::Len(camMove) > 0.5f;
         for (Slot& s : slots_) {
             const Object& o = objects_[s.obj];
             if (s.dead || o.dead) {
@@ -134,34 +133,35 @@ public:
                 continue;
             }
             V3 v;
-            if (!Load(o.last.data() + s.off, &v)) {
+            if (!Load(o.last.data() + s.off, &v) || Splat(v)) {
                 s.dead = true;
                 continue;
             }
-            const float d = camwrite::Len(v - cam);
-            if (d > kFollowRange) {
+            const V3 d = v - cam.pos;
+            const float dist = camwrite::Len(d);
+            if (dist > 4 * kFollowRange) {  // far away for good: something else
                 s.dead = true;
                 continue;
             }
-            if (Splat(v)) {
-                s.dead = true;
+            if (!s.n) s.first = v;
+            s.extent = std::max(s.extent, camwrite::Len(v - s.first));
+            if (dist > kFollowRange) {
+                ++s.outRange;
+                ++s.n;
                 continue;
             }
-            if (s.n > 0) {
-                s.travel += camwrite::Len(v - s.lastV);
-                if (camMoved) {
-                    s.residual += camwrite::Len((v - s.lastV) - camMove);
-                    s.camTravel += camwrite::Len(camMove);
-                    ++s.residualN;
-                }
-            }
-            s.sumDist += d;
-            if (camwrite::Dot(v - cam, camFwd) > 0) ++s.front;
+            const V3 local{camwrite::Dot(d, cam.right), camwrite::Dot(d, cam.up), camwrite::Dot(d, cam.fwd)};
+            ++s.inRange;
+            s.sum[0] += local.x;
+            s.sum[1] += local.y;
+            s.sum[2] += local.z;
+            s.sumSq[0] += static_cast<double>(local.x) * local.x;
+            s.sumSq[1] += static_cast<double>(local.y) * local.y;
+            s.sumSq[2] += static_cast<double>(local.z) * local.z;
+            s.sumDist += dist;
+            if (local.z > 0) ++s.front;
             ++s.n;
-            s.lastV = v;
         }
-        lastCam_ = cam;
-        haveCam_ = true;
         ++samples_;
     }
 
@@ -177,44 +177,34 @@ public:
             if (!best || Better(s, *best)) best = &s;
         }
         if (!best) return false;
-        PlaceChoice c;
-        c.obj = best->obj;
-        c.off = best->off;
-        c.travel = best->travel;
-        c.meanDist = static_cast<float>(best->sumDist / best->n);
-        c.residual = best->residualN ? static_cast<float>(best->residual / best->residualN) : 0.0f;
-        c.camTravel = static_cast<float>(best->camTravel);
-        c.coMoves = best->residualN;
-        c.samples = best->n;
+        // Among the about-as-steady ones (within 0.5 m of the steadiest: the AC's root, its parts, the
+        // ground under it), the lowest in the camera's frame: the root is at the AC's feet, where the
+        // skeleton's rest pose starts.
+        const float limit = Spread(*best) + 0.5f;
+        for (const Slot& s : slots_) {
+            if (&s == best || !Qualified(s) || Spread(s) > limit) continue;
+            const double ys = s.sum[1] / s.inRange, yb = best->sum[1] / best->inRange;
+            if (ys < yb - 0.05) best = &s;
+        }
+        PlaceChoice c = Describe(*best);
         c.qualified = qualified;
         FindRotation(objects_[best->obj], best->off, &c);
         *out = c;
         return true;
     }
 
-    // The most travelled candidates, for the probe's log (qualified or not, alive).
+    // For the probe's log: the candidates that got 5 m or more from where they started, steadiest in the
+    // camera's frame first (qualified or not).
     std::vector<PlaceChoice> Top(size_t most) const {
-        std::vector<const Slot*> alive;
+        std::vector<const Slot*> moved;
         for (const Slot& s : slots_)
-            if (!s.dead && s.n > 0) alive.push_back(&s);
+            if (!s.dead && s.inRange > 1 && s.extent >= 5.0f) moved.push_back(&s);
+        std::sort(moved.begin(), moved.end(), [](const Slot* a, const Slot* b) { return Spread(*a) < Spread(*b); });
         std::vector<PlaceChoice> out;
-        for (size_t k = 0; k < most && !alive.empty(); ++k) {
-            size_t bi = 0;
-            for (size_t i = 1; i < alive.size(); ++i)
-                if (alive[i]->travel > alive[bi]->travel) bi = i;
-            const Slot& s = *alive[bi];
-            PlaceChoice c;
-            c.obj = s.obj;
-            c.off = s.off;
-            c.travel = s.travel;
-            c.meanDist = static_cast<float>(s.sumDist / s.n);
-            c.residual = s.residualN ? static_cast<float>(s.residual / s.residualN) : 0.0f;
-            c.camTravel = static_cast<float>(s.camTravel);
-            c.coMoves = s.residualN;
-            c.samples = s.n;
-            c.qualified = Qualified(s) ? 1 : 0;
+        for (size_t k = 0; k < most && k < moved.size(); ++k) {
+            PlaceChoice c = Describe(*moved[k]);
+            c.qualified = Qualified(*moved[k]) ? 1 : 0;
             out.push_back(c);
-            alive.erase(alive.begin() + static_cast<std::ptrdiff_t>(bi));
         }
         return out;
     }
@@ -223,16 +213,38 @@ private:
     struct Slot {
         int obj = -1;
         uint32_t off = 0;
-        V3 lastV;
-        float travel = 0;
+        V3 first;
+        float extent = 0;
+        double sum[3] = {}, sumSq[3] = {};
         double sumDist = 0;
-        double residual = 0;
-        double camTravel = 0;
-        int residualN = 0;
-        int front = 0;
-        int n = 0;
+        int inRange = 0, outRange = 0, front = 0, n = 0;  // (not near/far: windows.h macros)
         bool dead = false;
     };
+
+    // The RMS distance of its camera-frame positions from their mean.
+    static float Spread(const Slot& s) {
+        if (s.inRange < 2) return 1e9f;
+        double var = 0;
+        for (int i = 0; i < 3; ++i) {
+            const double m = s.sum[i] / s.inRange;
+            var += std::max(0.0, s.sumSq[i] / s.inRange - m * m);
+        }
+        return static_cast<float>(std::sqrt(var));
+    }
+
+    PlaceChoice Describe(const Slot& s) const {
+        PlaceChoice c;
+        c.obj = s.obj;
+        c.off = s.off;
+        c.extent = s.extent;
+        c.meanDist = s.inRange ? static_cast<float>(s.sumDist / s.inRange) : 0.0f;
+        c.spread = Spread(s);
+        if (s.inRange)
+            c.camLocal = {static_cast<float>(s.sum[0] / s.inRange), static_cast<float>(s.sum[1] / s.inRange),
+                          static_cast<float>(s.sum[2] / s.inRange)};
+        c.samples = s.n;
+        return c;
+    }
 
     static bool Load(const uint8_t* p, V3* out) {
         float f[3];
@@ -244,18 +256,17 @@ private:
     }
 
     bool Qualified(const Slot& s) const {
-        if (s.dead || s.n < kMinSamples || s.travel < kMinTravel) return false;
-        // It moved with the camera: the camera travelled too, and the moves agree.
-        if (s.residualN < kMinCoMoves || s.camTravel < kMinTravel) return false;
-        const double meanCamMove = s.camTravel / s.residualN;
-        if (s.residual / s.residualN > std::max(0.75, meanCamMove / 3.0)) return false;
-        if (s.sumDist / s.n < 1.5) return false;  // the camera itself, or a copy of it
-        return s.front * 10 >= s.n * 7;
+        if (s.dead || s.n < kMinSamples || s.extent < kMinExtent) return false;
+        if (s.inRange * 4 < s.n * 3) return false;              // within range in 75 % of the looks
+        if (s.sumDist / s.inRange < 1.5) return false;          // the camera itself, or a copy of it
+        if (s.front * 10 < s.inRange * 7) return false;         // in front of the camera
+        const float allowed = std::max(kMinSpread, 0.2f * static_cast<float>(s.sumDist / s.inRange));
+        return Spread(s) <= allowed;
     }
 
     bool Better(const Slot& a, const Slot& b) const {
-        const double ra = a.residualN ? a.residual / a.residualN : 1e9, rb = b.residualN ? b.residual / b.residualN : 1e9;
-        if (std::fabs(ra - rb) > 0.05) return ra < rb;
+        const float sa = Spread(a), sb = Spread(b);
+        if (std::fabs(sa - sb) > 0.1f) return sa < sb;
         const Object &oa = objects_[a.obj], &ob = objects_[b.obj];
         if (oa.depth != ob.depth) return oa.depth < ob.depth;
         if (a.obj != b.obj) return a.obj < b.obj;
@@ -296,8 +307,6 @@ private:
 
     std::vector<Object> objects_;
     std::vector<Slot> slots_;
-    V3 lastCam_;
-    bool haveCam_ = false;
     int samples_ = 0;
 };
 

@@ -86,7 +86,7 @@ inline PlayerFind FindPlayer(Memory& m, const bridge::AddressTable& t) {
             if (PlausiblePointer(q[i]) && m.HasVtable(q[i], playerVt)) {
                 f.offset = at + i * 8;
                 f.player = q[i];
-                f.byScan = true;
+                f.byScan = f.offset != known;  // at the known offset after all (it was being set: a load)
                 return f;
             }
         }
@@ -274,13 +274,15 @@ inline int ChooseBodySkeleton(const std::vector<FoundSkeleton>& s) {
 
 // ---- 4. The placement's candidates -------------------------------------------------------------------------
 
-// The objects the placement search watches: the player and every object up to two steps from it (with a
-// vtable, or the plain ones the walk followed), not another character's.
-inline std::vector<int> PlaceObjects(const WalkResult& w) {
+// The objects the placement search watches, nearest the player first: objects with a vtable up to four
+// steps from it, plain ones up to two (run19: nothing two steps in moved with the AC), never another
+// character's; `most` at most.
+inline std::vector<int> PlaceObjects(const WalkResult& w, size_t most = 3000) {
     std::vector<int> out;
-    for (size_t i = 0; i < w.nodes.size(); ++i) {
+    for (size_t i = 0; i < w.nodes.size() && out.size() < most; ++i) {
         const WalkNode& n = w.nodes[i];
-        if (n.depth <= 2 && !n.stopped) out.push_back(static_cast<int>(i));
+        if (n.stopped) continue;
+        if (n.depth <= 2 || (n.vtable && n.depth <= 4)) out.push_back(static_cast<int>(i));
     }
     return out;
 }

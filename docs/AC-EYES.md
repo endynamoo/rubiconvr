@@ -66,22 +66,42 @@ placement (the head 7.98 m up on the 136-bone Master); with one, the animated he
 
 ### 1b. The placement: watching the AC move
 
-The game's classes are unnamed, so the AC's world position is found by what it does: it moves with the
-chase camera. Candidates: every 16-byte-aligned float triple in the player and every object up to two
-steps from it (their first 0x400 bytes: the ~60 modules included), read four times a second. A candidate
-qualifies when, over 8 or more looks: it stays within 30 m of the game camera, is not the camera (1.5 m
-or more away on average), is in front of the camera in 70 % of the looks, has travelled 15 m, **and moved
-with the camera**: the camera itself moved (over 0.5 m) in at least 4 of those looks and 15 m in all, and
-the candidate's moves were within a third of the camera's (at least 0.75 m) on average. A splat (x = y =
-z, not zero) is never a position. World fixtures never travel; enemies and debris drift out of range;
-nothing qualifies while the camera stands still (the garage) or orbits a standing AC; things on the AC
-that swing (weapons) follow too loosely. Ties go to the nearer object and the
-smaller offset. The turn: a rigid row matrix ending at the position, else a yaw-only unit quaternion
-within 0x80 bytes that turned between the first and the last look; none found: the head's height only
-(an AC's head is nearly straight above its origin: 7.98 m up, 8 cm back).
+The game's classes are unnamed, so the AC's world position is found by what it does. **The chase camera
+keeps the AC at nearly the same place in its own frame** (in front of it, a little below its centre) while
+the AC moves through the world and the camera swings round it; world fixtures drift through the camera's
+frame, and things that move on their own drift too.
 
-**So the AC is found once it has moved about 15 m with the camera (a short boost).** Until then, and in
-the garage (nothing moves), there is no anchor. No choice in two minutes: the walk starts again.
+Candidates: every 16-byte-aligned float triple in the player's objects with a vtable up to four steps
+away and plain ones up to two (at most 3000 objects, their first 0x800 bytes), read four times a second,
+the game camera read just before and just after (its midpoint is the look's camera; a look where it
+jumped over 3 m is dropped). A candidate qualifies when, over 8 or more looks:
+
+- its position in the camera's frame (right, up, forward) wanders no more than 2 m, or a fifth of its
+  distance, from its mean (the **spread**: RMS);
+- it got **15 m or more from where it was first seen** (the AC really moved; the garage's AC never does,
+  and a value that only jitters never gets far, however long its path);
+- it was in front of the camera in 70 % of the looks, 1.5 m or more from it on average (not a camera
+  copy), and within 30 m in 75 % of the looks (a camera cut does not end it);
+- it is never a splat (x = y = z, not zero).
+
+The steadiest wins; among those within 0.5 m of it, the lowest in the camera's frame (the AC's root is at
+its feet, where the rest pose starts); then the nearer the player. The turn: a rigid row matrix ending at
+the position, else a yaw-only unit quaternion within 0x80 bytes that turned; none: the head's height only.
+
+**So the AC is found once it has moved 15-20 m (a short boost).** Until then, and in the garage, there is
+no anchor. No choice in two minutes: the walk starts again.
+
+run19 (2026-12-21, bc74b18, AC test): the old test compared paths (each candidate's moves against the
+camera's). The best candidates (`+0x18 +0x1A0`, `+0x18 +0x150`, `+0x320 +0x18 +0x50`, `+0x320 +0x18
++0x90`) moved about 23 m while the camera moved 60.6 m, all within two steps of the player, so the AC's own
+position was not among them. And a single look over 30 m away killed a candidate for good, so after a
+camera cut nothing was left (`still looking` with an empty list for 200 looks). The new test fixes both
+and watches deeper objects. The player was at `+0xA5A0` after all: the first read caught the pointer
+being set during the load, and the scan found it at the same offset (now logged as such).
+
+Next if this still finds nothing: a direct source, the AC's physics body in the Havok world
+(PHYSICAL-WORLD.md: `[+0x4E210F8]` CSHavokMan, `+0x78` the world; `hknpCharacterProxy` and
+`hknpCharacterRigidBody` have RTTI) or the chase camera's own target point.
 
 ## 2. The anchor rule
 

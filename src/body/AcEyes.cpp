@@ -283,7 +283,7 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
         f.placeNodes.push_back(node);
     }
     f.searchStart = f.lastProgress = GetTickCount64();
-    PLog("find: watching %zu objects (%zu positions) for the AC's placement: boost or walk 15 m (walk and skeletons in %llu ms)",
+    PLog("find: watching %zu objects (%zu positions) for the AC's placement: boost or walk 15-20 m (walk and skeletons in %llu ms)",
          f.search.Objects(), f.search.Slots(), static_cast<unsigned long long>(GetTickCount64() - t0));
     Log("body: %zu AC skeleton(s) found; the AC's position is found once it moves (boost or walk about 15 m)", f.acSkels.size());
 }
@@ -291,17 +291,18 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
 void LogPlaceTop(const Finder& f, const char* what) {
     for (const PlaceChoice& c : f.search.Top(8)) {
         const int node = f.placeNodes[c.obj];
-        PLog("place: %s %s +0x%X: moved %.1f m, %.1f m from the camera on average; the camera moved %.1f m in %d of %d "
-             "looks, %.2f m off its moves%s",
-             what, PathText(PathTo(f.walk, node)).c_str(), c.off, c.travel, c.meanDist, c.camTravel, c.coMoves, c.samples,
-             c.residual, c.qualified ? ", QUALIFIES" : "");
+        PLog("place: %s %s +0x%X: got %.1f m from where it started; in the camera's frame at (%.1f, %.1f, %.1f) "
+             "(right, up, forward), wandering %.2f m; %.1f m from the camera on average; %d looks%s",
+             what, PathText(PathTo(f.walk, node)).c_str(), c.off, c.extent, c.camLocal.x, c.camLocal.y, c.camLocal.z,
+             c.spread, c.meanDist, c.samples, c.qualified ? ", QUALIFIES" : "");
     }
 }
 
-// One look for the placement search; publishes the layout when it has a choice.
+// One look for the placement search; publishes the layout when it has a choice. The camera is read
+// just before and just after the objects; its pose is their midpoint (a look where it jumped is dropped).
 void SamplePlacement(Finder& f, const PlayerFind& pf) {
-    camwrite::CamPose cam;
-    if (!GameCamera(&cam)) return;
+    camwrite::CamPose before, after;
+    if (!GameCamera(&before)) return;
     Memory& m = bridge::Mem();
     std::vector<std::vector<uint8_t>> bytes(f.placeNodes.size());
     std::vector<const uint8_t*> ptrs(f.placeNodes.size(), nullptr);
@@ -311,13 +312,16 @@ void SamplePlacement(Finder& f, const PlayerFind& pf) {
         bytes[i].resize(o.size);
         if (m.ReadBytes(static_cast<uintptr_t>(f.walk.nodes[f.placeNodes[i]].addr), bytes[i].data(), o.size)) ptrs[i] = bytes[i].data();
     }
-    f.search.Sample(cam.pos, cam.fwd, ptrs);
+    if (!GameCamera(&after) || camwrite::Len(after.pos - before.pos) > 3.0f) return;
+    camwrite::CamPose cam = after;
+    cam.pos = (before.pos + after.pos) * 0.5f;
+    f.search.Sample(cam, ptrs);
     const uint64_t now = GetTickCount64();
     PlaceChoice c;
     if (!f.search.Best(&c)) {
         if (now - f.lastProgress >= 10000) {
             f.lastProgress = now;
-            PLog("place: %d looks, still looking (the AC has not moved 15 m with the camera yet)", f.search.Samples());
+            PLog("place: %d looks, still looking (no position has got 15 m from its start while staying put in the camera's frame)", f.search.Samples());
             LogPlaceTop(f, "candidate");
         }
         return;
@@ -338,10 +342,11 @@ void SamplePlacement(Finder& f, const PlayerFind& pf) {
     f.lastWhy.clear();
     LogPlaceTop(f, "candidate");
     const int head = AnchorBone(L.skeleton, "");
-    Log("body: the AC found: its position at %s +0x%X (moved %.0f m while the camera moved %.0f m in %d looks, %.2f m off "
-        "its moves; %d of %zu positions qualified); its turn: %s; eyes from skeleton '%s' (%d bones), rest '%s' %.2f m up",
-        PathText(L.placeOwner).c_str(), L.posOff, c.travel, c.camTravel, c.coMoves, c.residual, c.qualified,
-        f.search.Slots(), RotText(L.rot),
+    Log("body: the AC found: its position at %s +0x%X (got %.0f m from where it started while staying at (%.1f, %.1f, "
+        "%.1f) in the camera's frame, wandering %.2f m, over %d looks; %d of %zu positions qualified); its turn: %s; eyes "
+        "from skeleton '%s' (%d bones), rest '%s' %.2f m up",
+        PathText(L.placeOwner).c_str(), L.posOff, c.extent, c.camLocal.x, c.camLocal.y, c.camLocal.z, c.spread, c.samples,
+        c.qualified, f.search.Slots(), RotText(L.rot),
         L.skeleton.name.c_str(), L.skeleton.Count(), head >= 0 ? L.skeleton.bones[head].c_str() : "-",
         head >= 0 ? L.restModel[head].t.y : 0.0f);
     PLog("find: CHOSEN placement %s +0x%X, turn %s at +0x%X", PathText(L.placeOwner).c_str(), L.posOff, RotText(L.rot), L.rotOff);
