@@ -232,6 +232,51 @@ int main() {
               "run51's half-blended pose (everything times 0.022): torn");
         Check(!TakePose(rig, Bytes(Weighted(ac.model, 0.97f)), Bytes(Weighted(ac.rest, 0.97f)), none, &g, &t), "97 % of the way through the blend: still torn");
         Check(!TakePose(rig, Bytes(Composed(Weighted(ac.rest, 1), ac.parents)), Bytes(ac.model), none, &g, &t), "an array that is not this model's local one: refused");
+        // run58: the sum of the weights not divided out yet, but the quaternions already unit length.
+        for (float w : {1.5f, 3.0f, 11.777f}) {
+            std::vector<Qs> sum = ac.rest, moved = ac.rest;
+            for (Qs& x : sum) {
+                x.t = x.t * w;
+                x.s = x.s * w;
+            }
+            for (Qs& x : moved) x.t = x.t * w;
+            Check(!TakePose(rig, Bytes(Composed(sum, ac.parents)), Bytes(sum), none, &g, &t), "a blend with unit quaternions and a summed scale: torn");
+            Check(!TakePose(rig, Bytes(Composed(moved, ac.parents)), Bytes(moved), none, &g, &t), "... and one with only its places summed: torn");
+        }
+        {
+            // Eight looks in ten are torn while the hands move: the answer is new every frame all the same, at the right size.
+            BodySolver s2;
+            GamePose last = g;
+            Player pl;
+            std::vector<Qs> out;
+            SolveReport rr;
+            std::vector<Qs> sum = ac.rest;
+            for (Qs& x : sum) {
+                x.t = x.t * 11.777f;
+                x.s = x.s * 11.777f;
+            }
+            int fresh = 0;
+            V3 before{};
+            bool sized = true;
+            float spin = 0;
+            for (int i = 0; i < 240; ++i) {
+                const double now = i / 120.0;
+                GamePose look;
+                look.at = now;
+                const bool bad = i % 5 != 0;
+                if (TakePose(rig, bad ? Bytes(Composed(sum, ac.parents)) : model, bad ? Bytes(sum) : local, none, &last, &look)) last = look;
+                pl.grip[0].p.x = pl.grip[1].p.x = 0.1f + 0.15f * std::sin(static_cast<float>(now) * 6.0f);
+                const bool ok = s2.Step(rig, defaults, In(pl, &last, now, kPi), &out, &rr);
+                if (i > 60) {
+                    const V3 hand = out[bone("L_Hand")].t;
+                    if (ok && Len(hand - before) > 1e-4f) ++fresh;
+                    sized = sized && std::fabs(rr.arm[0].scale - 4.914f / 0.6f) < 0.01f;
+                    spin = std::max(spin, rr.spinDeg);
+                    before = hand;
+                }
+            }
+            Check(fresh >= 170 && sized && spin < 4.0f, "four looks in five torn: the arms still move every frame, at their own size, without a jump");
+        }
         std::vector<Qs> oneBad = ac.rest;
         oneBad[bone("R_ForeArm")] = Weighted({oneBad[bone("R_ForeArm")]}, 0.6f)[0];
         Check(!TakePose(rig, model, Bytes(oneBad), none, &g, &t) && t.bone == bone("R_ForeArm"), "one forearm half-blended: torn, and the bone is named");

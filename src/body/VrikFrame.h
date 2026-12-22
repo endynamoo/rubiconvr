@@ -148,8 +148,8 @@ struct GamePose {
 // The game's own pose out of the arrays' bytes (`local` empty: the skeleton has only the model array). A bone
 // that holds ours gives the game's value the ledger kept; when that was caught half-blended, the last whole
 // pose's. Refused, with `out` not ok, when the look is torn: a chain bone that is not a whole transform, more
-// than a tenth of the others not whole, or two arrays that are not one pose. A bone's length is no test: the
-// equipped parts decide it, not the skeleton's rest pose.
+// than a tenth of the others not whole, or two arrays that are not one pose. A bone's length is a coarse test only
+// (half to one and a half times the rest pose's): the equipped parts decide it, not the skeleton's rest pose.
 inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, const std::vector<uint8_t>& local, const Ledger& ledger,
                      const GamePose* last, GamePose* out) {
     out->ok = false;
@@ -178,6 +178,10 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
             l[i] = value(Array::Local, local, i, &mineLocal);
         }
         if (!WholeQs(l[i])) whole[i] = 0;
+        if (rig.need[i] == 2) {
+            const float rest = Len(rig.restLocal[i].t), now = Len(l[i].t);
+            if (rest > 0.5f && (now < rest * 0.5f || now > rest * 1.45f)) whole[i] = 0;
+        }
         // Ours, or carried by one of ours: no witness for whether the game's two arrays agree.
         ours[i] = mineModel || mineLocal || (p >= 0 && ours[p]);
         const bool mine = local.empty() ? mineModel : mineLocal;
