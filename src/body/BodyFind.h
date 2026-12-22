@@ -558,6 +558,57 @@ inline void SetPose(Layout* L, const WalkResult& w, const Skeleton& s, const Pos
     L->frame = c.frame;
 }
 
+// The AC's moving pose at its known place: an hkaPose at PlayerIns +0x58 +0x120 +0xA0 (its skeleton at +0x60,
+// the model array at +0x78). Every search that found a pose found this one (runs 32, 48, 51, 53, 56), but the
+// search missed it in others (runs 41, 47, 55, 57: the walk ended before it, and the arms and the animated head
+// stayed off). A handful of reads, so it can be asked for until it is there. The skeleton is taken from the pose
+// itself. `why` says what was missing.
+inline const std::vector<uint32_t>& KnownPoseSteps() {
+    static const std::vector<uint32_t> kSteps = {0x58, 0x120, 0xA0};
+    return kSteps;
+}
+inline constexpr uint32_t kKnownPoseSkeleton = 0x60;
+inline constexpr uint32_t kKnownPoseModel = 0x78;
+
+inline bool SetKnownPose(Memory& m, uint64_t skeletonVt, Layout* L, const char** why) {
+    NodePath p;
+    for (uint32_t off : KnownPoseSteps()) p.off[p.steps++] = off;
+    uint64_t owner = 0, skel = 0, arr[2] = {};
+    *why = "no object there";
+    if (!FollowPath(m, L->player, p, &owner)) return false;
+    *why = "no skeleton in it";
+    if (!m.Read(static_cast<uintptr_t>(owner + kKnownPoseSkeleton), &skel) || !PlausiblePointer(skel) ||
+        !m.HasVtable(skel, skeletonVt))
+        return false;
+    Skeleton s;
+    std::string reason;
+    *why = "its skeleton is not an AC's";
+    if (!ParseSkeleton(m, skel, &s, &reason) || !s.IsAcBody() || s.refT.size() != static_cast<size_t>(s.Count())) return false;
+    const size_t n = static_cast<size_t>(s.Count());
+    *why = "no bones in it";
+    std::vector<Xf> bones;
+    if (!m.ReadBytes(static_cast<uintptr_t>(owner + kKnownPoseModel), arr, sizeof(arr)) || !PlausiblePointer(arr[0]) ||
+        static_cast<uint32_t>(arr[1]) != static_cast<uint32_t>(n) || !ReadBones(m, arr[0], n, BoneRep::Qs, &bones))
+        return false;
+    *why = "its bones do not fit its skeleton";
+    const PoseFit fit = FitPose(bones, s.parents, s.refT);
+    Xf pelvis;
+    if (fit.space != PoseSpace::Hierarchical || !BoneInFrame(bones, s.parents, fit.space, PelvisOf(s), &pelvis) ||
+        camwrite::Len(pelvis.t) > 15.0f)
+        return false;
+    *why = "";
+    L->skeleton = s;
+    L->restModel = RestModel(s);
+    L->hasPose = true;
+    L->poseOwner = p;
+    L->arrayOff = kKnownPoseModel;
+    L->countIsEnd = false;
+    L->rep = BoneRep::Qs;
+    L->space = fit.space;
+    L->frame = Frame::Model;
+    return true;
+}
+
 // What failed in a frame's read, for the log.
 enum class ReadFail : uint8_t { None, NoLayout, Player, PoseOwner, PoseArray, Bone, Placement };
 

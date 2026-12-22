@@ -551,6 +551,29 @@ void SamplePlacement(Finder& f, const PlayerFind& pf) {
 }
 
 // The moving pose: tried every 5 s, six times, once the placement is known; in both walks.
+// The pose at its known place, asked for each second until it is there (a handful of reads).
+void TryKnownPose(Finder& f, uint64_t now) {
+    static uint64_t last = 0;
+    static std::string said;
+    if (now - last < 1000) return;
+    last = now;
+    Layout L = Current();
+    if (!L.ok || L.hasPose) return;
+    const char* why = "";
+    if (SetKnownPose(bridge::Mem(), bridge::Table().Get(bridge::Addr::HkaSkeletonVtable), &L, &why)) {
+        Publish(L);
+        said.clear();
+        Log("body: the AC's moving pose found at its known place: %s +0x%X, skeleton '%s' %d bones", PathText(L.poseOwner).c_str(),
+            L.arrayOff, L.skeleton.name.c_str(), L.skeleton.Count());
+        return;
+    }
+    if (said != why) {
+        said = why;
+        Log("body: the AC's moving pose is not at its known place yet: %s (asked again each second)", why);
+    }
+    (void)f;
+}
+
 void TryPose(Finder& f, bool detail) {
     Memory& m = bridge::Mem();
     Layout L = Current();
@@ -719,6 +742,7 @@ DWORD WINAPI FinderThread(void*) {
         } else {
             if (!f.acSkels.empty() && !f.placed && now - f.playerSince >= static_cast<uint64_t>(kSettleMs)) SamplePlacement(f, pf);
             if (f.placed && !f.turnFound) SampleTurn(f);
+            if (f.placed) TryKnownPose(f, now);
             if (f.placed && f.poseTries < 6 && now - f.lastPoseTry >= 5000) {
                 f.lastPoseTry = now;
                 TryPose(f, g_probe && f.poseTries == 0);

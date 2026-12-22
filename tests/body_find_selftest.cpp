@@ -397,6 +397,31 @@ int main() {
     Check(ReadAnchor(m, L, 99, &a) == ReadFail::NoLayout && ReadAnchor(m, Layout{}, 4, &a) == ReadFail::NoLayout,
           "read: a bone past the end, or no layout: refused");
     Check(ReadAnchor(m, L, 4, &a) == ReadFail::None, "read: everything back: reads again");
+    // The pose at its known place (PlayerIns +0x58 +0x120 +0xA0), without the search.
+    {
+        Layout K = L;
+        K.hasPose = false;
+        const char* no = "";
+        Check(!SetKnownPose(m, skelVt, &K, &no) && !K.hasPose && std::string(no) == "no object there", "known pose: nothing there: refused, said why");
+        const uint64_t k1 = h.Alloc(0x200), k2 = h.Alloc(0x200), kp = h.Alloc(0x100);
+        space.Put<uint64_t>(player + 0x58, k1);
+        space.Put<uint64_t>(k1 + 0x120, k2);
+        space.Put<uint64_t>(k2 + 0xA0, kp);
+        Check(!SetKnownPose(m, skelVt, &K, &no) && std::string(no) == "no skeleton in it", "known pose: an object without a skeleton: refused");
+        space.Put<uint64_t>(kp + 0x60, skel);
+        space.Put<uint64_t>(kp + 0x78, poseModel);
+        space.Put<int32_t>(kp + 0x80, kN + 1);
+        Check(!SetKnownPose(m, skelVt, &K, &no) && std::string(no) == "no bones in it", "known pose: another bone count: refused");
+        space.Put<int32_t>(kp + 0x80, kN);
+        Check(SetKnownPose(m, skelVt, &K, &no) && K.hasPose && PathText(K.poseOwner) == "+0x58 +0x120 +0xA0" && K.arrayOff == 0x78 &&
+                  K.skeleton.Count() == kN && K.frame == Frame::Model && K.space == PoseSpace::Hierarchical,
+              "known pose: found, with its own skeleton, in model space");
+        AnchorRead ka, la;
+        Check(ReadAnchor(m, K, 4, &ka) == ReadFail::None && ReadAnchor(m, L, 4, &la) == ReadFail::None && ka.fromPose && Near(ka.bone, la.bone),
+              "known pose: the same head as the searched one");
+        space.Put<uint64_t>(player + 0x58, 0);
+        Check(ReadAnchor(m, K, 4, &ka) == ReadFail::PoseOwner, "known pose: the path gone: the read fails");
+    }
     // A local pose composes the chain.
     const PoseCandidate* plc = nullptr;
     for (const auto& c : poses)
