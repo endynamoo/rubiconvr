@@ -20,6 +20,9 @@
 // second stroke was counted 0.09 to 0.32 s after the first, and used up the sword's second swing; two cuts that were meant
 // lay 0.66 s apart or more. So with `swing_rest` a stroke that starts sooner than that after the last one's end is part of
 // the same swing: it cuts, and it may make that swing stronger (`top`), but it is not another.
+// The sword's last swing (its only one, since run66) may have been the wind-up: with `last` every stroke after it is part of
+// it, and it is not over before `swing_wait` has gone by without one. That gives nothing away: one swing takes no more than
+// one full hit from an enemy, however many strokes it has (HitBook).
 //
 // WHERE THE SPEEDS COME FROM. Genkō (endynamoo/tsushimavr, MIT, same owner, src/game/Swing.h, HeavySwing.h), whose owner
 // felt them: a stroke starts at 3 m/s of the tip and ends under 1.2; cuts that landed met at 24 m/s in the middle and 40
@@ -239,10 +242,17 @@ public:
         count = n;
         top = t;
     }
+    // The hand was lost for a moment, or jumped: nothing of its motion counts, but the last swing stays open for its cut.
+    void Lose(float dt, const Config& c, bool last) {
+        const float rest = in_ && told_ ? Rest(c, last) : rest_, since = since_;
+        Reset();
+        rest_ = std::max(0.0f, rest - dt);
+        since_ = since + dt;
+    }
     // `tip` in the player's frame. `poseDt`: seconds since the pose it was solved from last changed (0: the same one, so
     // the tip did not move and says nothing about its speed). True: a stroke counted now.
     // `most`: m/s, no arm moves the tip faster; `wild` says that it did, and nothing is kept.
-    bool Step(V3 tip, float poseDt, float dt, float most, const Config& c) {
+    bool Step(V3 tip, float poseDt, float dt, float most, const Config& c, bool last = false) {
         bool counted = false;
         wild = false;
         since_ += dt;
@@ -250,7 +260,7 @@ public:
         if (have_ && poseDt > 0) {
             const V3 v = (tip - last_) * (1.0f / poseDt);
             if (!(Len(v) <= most)) {
-                Reset();
+                Lose(0, c, last);
                 wild = true;
                 return false;
             }
@@ -259,12 +269,12 @@ public:
             speed = Len(v_);
             if (in_ && (speed <= c.swingEnd || Dot(v_, way_) < 0)) {
                 in_ = false;
-                if (told_) rest_ = c.swingRest;
+                if (told_) rest_ = Rest(c, last);
             }
             if (!in_ && speed >= c.swingFrom) {
                 in_ = true;
                 told_ = false;
-                same_ = rest_ > 0 && since_ < c.swingMost;
+                same_ = last || (rest_ > 0 && since_ < c.swingMost);
                 fastest_ = 0;
                 from_ = last_;
                 way_ = v_;
@@ -302,6 +312,7 @@ public:
     bool wild = false;
 
 private:
+    static float Rest(const Config& c, bool last) { return last ? std::max(c.swingRest, c.swingWait) : c.swingRest; }
     bool have_ = false, moving_ = false, in_ = false, told_ = false, same_ = false;
     V3 last_, v_, way_, from_;
     float swept_ = 0, fastest_ = 0;
@@ -357,6 +368,7 @@ struct Input {
     bool blade = false;       // it can be one (IsBlade)
     bool inHand = true;       // carry::Ready
     bool end = false;         // the sword is used up (blade/Sword.h): out, by its own reason
+    bool last = false;        // its last swing has been counted: whatever comes now is part of that one
     // The trigger and the controller.
     bool controls = false;    // the triggers are ours and fresh
     float trigger = 0;        // 0..1, as the player pulls it
@@ -538,14 +550,15 @@ private:
         if (!b_.on || !in.tracked || !in.placed || !in.tip || !in.own || !hand_.Settled() || !vrik::Finite(in.line.viewTip)) {
             // One frame without a line, or a controller that flickers, does not end a stroke.
             unswung_ += dt;
-            if (!b_.on || !hand_.Settled() || (in.placed && !in.own) || unswung_ > kFlicker) swing_.Reset();
+            if (!b_.on) swing_.Reset();
+            else if (!hand_.Settled() || (in.placed && !in.own) || unswung_ > kFlicker) swing_.Lose(dt, c, in.last);
         } else {
             // Frames in between had no line: the pose has moved for all of them.
             const float since = poseDt > 0 ? poseDt + owed_ : 0.0f;
             owed_ = 0;
             unswung_ = 0;
             const float most = kMostTurn * (c.tuning.length + kNearHand) + c.handMost * kArmScale;
-            if (swing_.Step(in.line.viewTip, since, dt, most, c)) {
+            if (swing_.Step(in.line.viewTip, since, dt, most, c, in.last)) {
                 b_.swungAt = in.now;
                 Tell(Event::Swung);
             }

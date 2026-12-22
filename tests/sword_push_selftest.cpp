@@ -80,12 +80,12 @@ void TestSwing() {
     Check(step(true, 9, 100, 0.2) == SwingDo::Skip && t.Why() == Skipped::Soon && t.Number() == 9, "swing: too soon after the last: none, and it says so");
     Check(step(true, 9, 120, 0.3) == SwingDo::None, "swing: ... nor a late one");
     Check(step(true, 10, 60) == SwingDo::Start && Near(s, 0.1875f), "swing: the next one pushes again");
-    Check(step(true, 10, 120, 1.1) == SwingDo::None, "swing: a second later it does not grow any more");
+    Check(step(true, 10, 120, 1.6) == SwingDo::None, "swing: a second and a half later it does not grow any more");
 
     // Run66: this thread was held up for 50 to 90 ms, and the swing was over by then.
     Check(step(true, 11, 60, 0.09, 0.08) == SwingDo::Start, "swing: seen 80 ms late, its tip slow again: a push all the same");
     Check(step(true, 12, 60, 1, 0.6) == SwingDo::Skip && t.Why() == Skipped::Late, "swing: seen 0.6 s late: none, and it says so");
-    Check(step(true, 13, 30, 1) == SwingDo::None && step(true, 13, 30, 0.5) == SwingDo::None && step(true, 13, 30, 0.6) == SwingDo::Skip &&
+    Check(step(true, 13, 30, 1) == SwingDo::None && step(true, 13, 30, 1.0) == SwingDo::None && step(true, 13, 30, 0.6) == SwingDo::Skip &&
               t.Why() == Skipped::Slow,
           "swing: one that stays slow: none, said once it is over");
     Check(step(true, 14, 30, 1) == SwingDo::None && step(true, 15, 90, 0.2) == SwingDo::Skip && t.Why() == Skipped::Slow && t.Number() == 14 &&
@@ -324,6 +324,38 @@ void TestPush() {
         gone += o.add * kDt;
     }
     Check(gone > 5.5f && gone <= 8.05f, "push: raised on the way, and a weaker word does not lower it");
+
+    // The wind-up has had its push, and 0.4 s later comes the cut: together what the cut alone would have given.
+    {
+        Push q;
+        Aim to;
+        to.at = At::Reticle, to.reaches = true, to.room = 100, to.way = {0, 0, 1};
+        double at = 0;
+        float all = 0;
+        PushOut x;
+        q.Start(c, 0, false, to, {}, at);
+        Check(!q.More(c, 1, 100, {}, at), "push: no more while it runs");
+        auto run = [&] {
+            for (int i = 0; i < 100 && q.Runs(); ++i, at += kDt) {
+                PushIn y;
+                y.now = at, y.dt = kDt, y.way = {0, 0, 1}, y.real = {0, 0, x.add};
+                q.Step(y, &x);
+                all += x.add * kDt;
+            }
+        };
+        run();
+        at += 0.4;
+        x = {};
+        Check(Near(all, 4, 0.1f) && q.More(c, 1, 100, {}, at) && Near(q.Distance(), 4, 0.1f), "push: a wind-up at 4 m, then the cut: another 4");
+        run();
+        Check(Near(all, 8, 0.2f) && !q.More(c, 1, 100, {}, at) && !q.More(c, 0.5f, 100, {}, at), "push: ... 8 in all, and no more for the same strength");
+        q.Start(c, 0, false, to, {}, at);
+        run();
+        Check(!q.More(c, 1, 0.3f, {}, at), "push: ... none where there is no room");
+        q.Pull(c, 0, false, to, {}, at);
+        q.Stop();
+        Check(!q.More(c, 1, 100, {}, at), "push: ... and none after a pull: that one goes to the enemy or nowhere");
+    }
 
     // Turned round: the enemy went past.
     p.Start(c, 1, true, aim, {}, 0);

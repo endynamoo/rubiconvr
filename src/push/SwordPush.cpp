@@ -358,19 +358,31 @@ private:
     }
 
     // The same swing got faster. A stronger one reaches further: one that was too weak for the magnet may be strong enough now.
+    // And when the wind-up has had its way already, the cut has its own.
     void Stronger(bridge::Memory& m, double now, World& w, const blade::Blade& b, float strength) {
         if (r_.swing != b.swings || !r_.swing) return;
         r_.strength = strength;
-        if (r_.haveFoe && !r_.push.Pulling() && r_.way == Way::Velocity && Reaim(m, w) && Pulls(g_cfg, r_.aim, r_.air, strength) &&
-            r_.push.Pull(g_cfg, strength, r_.air, r_.aim, w.frame.own, now)) {
-            r_.from = now;
+        const bool runs = r_.push.Runs();
+        if (!runs && !w.haveFrame) return;
+        if (r_.haveFoe && !(runs && r_.push.Pulling()) && r_.way == Way::Velocity && bridge::StillUp(m, r_.foe) && Reaim(m, w) &&
+            Pulls(g_cfg, r_.aim, r_.air, strength) && r_.push.Pull(g_cfg, strength, r_.air, r_.aim, w.frame.own, now)) {
+            Again(now, runs);
             if (g_cfg.log)
                 Log("push: swing %u is at %.0f m/s now (strength %.2f): PULLED to %08X: %.1f m in %.2f s", r_.swing, trigger_.Peak(), strength,
                     Name(r_.foe.handle), r_.push.Distance(), r_.push.Seconds());
             Owe(now, b);
-        } else if (r_.push.Runs()) {
+        } else if (runs) {
             r_.push.Raise(g_cfg, strength, r_.aim.room, now);
+        } else if (r_.way != Way::Boost && r_.push.More(g_cfg, strength, r_.aim.at == At::Ahead ? 1e9f : r_.aim.room, w.frame.own, now)) {
+            Again(now, false);
+            if (g_cfg.log)
+                Log("push: swing %u is at %.0f m/s now (strength %.2f): another %.1f m in %.2f s", r_.swing, trigger_.Peak(), strength, r_.push.Distance(),
+                    r_.push.Seconds());
         }
+    }
+    void Again(double now, bool ran) {
+        r_.from = r_.looked = now;
+        if (!ran) r_.frames = r_.given = r_.waited = 0, r_.peak = 0;
     }
 
     // The AC as the last frame left it, for a way to somebody.
@@ -461,6 +473,10 @@ private:
     void Owe(double now, const blade::Blade& b) {
         if (!g_cfg.meet || r_.sim) return;
         const double until = now + (r_.push.Runs() ? r_.push.Seconds() + Push::kPullOver : 0.0) + 0.5;
+        if (Meetings::One* o = meet_.Find(b.swings)) {  // the same swing again: what it gave stays given
+            o->until = std::max(o->until, until);
+            return;
+        }
         bool full = true;
         for (const Meetings::One& o : meet_.All()) full &= o.swing != 0;
         if (full && g_cfg.log) Log("push: swing %u: two older ones are on their way still: the older of them is dropped, NO hit", b.swings);

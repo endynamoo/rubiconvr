@@ -384,6 +384,7 @@ void Step(const ArmsNow& a) {
     }
 
     in.end = g_swordEnd && c.sword.on;
+    in.last = c.sword.on && g_sword.Used() >= c.sword.swings;
     const Output out = g_flow.Step(
         in, c, [&](float dt, bool on, float* share) { return c.sword.on ? SwordEnergy(dt, on, share, c) : Energy(dt, on, share, c); });
     // With a sword in each hand the other one's pull is a switch too, not the game's attack.

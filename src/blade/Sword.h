@@ -38,6 +38,7 @@ inline constexpr char kPreset[] =
     "swing_from 55\n"    // a swing is paid for: hands at rest reached 28 (run65); with 45 and 2 m half strokes counted (run66)
     "swing_sweep 6\n"
     "swing_rest 0.25\n"  // the way back is no second swing (BladeFlow.h, run66)
+    "swing_wait 0.6\n"   // after the last swing: if it was the wind-up, the cut still comes, and is part of it
     "hits kill\n"
     "damage 1\n"
     "burn 0\n"           // held in an enemy without a swing it does nothing
@@ -52,7 +53,7 @@ inline constexpr int kPresetLines = CountLines(kPreset);
 // How long an overheated weapon waits before it cools [live, run64 and run65: 1.50 s at each of six attacks]. How fast it
 // then cools is the weapon's own (282 a second for the pulse blade).
 inline constexpr float kHeatWait = 1.5f;
-inline constexpr float kStrokeMost = 1.2f;  // s: the last swing cuts to its end (with `swing_rest`), and no longer than this
+inline constexpr float kStrokeMost = 2.0f;  // s: the last swing cuts to its end (with `swing_wait`), and no longer than this
 
 inline constexpr int kKindFirst = 2000, kKindLast = 2009;  // the melee weapons' kinds: an id's first four figures (BladeWeapon.h)
 inline constexpr int kPulseBlade = 2001;
