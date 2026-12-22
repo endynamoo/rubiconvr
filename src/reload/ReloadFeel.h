@@ -98,38 +98,38 @@ struct Feel {
 namespace feel {
 // A new vibration replaces the one running (OpenXR), so no two of a pattern overlap. The times are the sound's
 // (reload/ReloadSynth.h): the knock in the hand is the knock heard.
-inline constexpr Pulse kGrab[] = {{0, 18, 0.55f, 0}, {38, 14, 0.40f, 0}, {60, 70, 0.80f, 70}, {140, 180, 0.22f, 60}};
-inline constexpr Pulse kEmpty[] = {{0, 20, 0.35f, 0}, {135, 20, 0.30f, 0}};
-inline constexpr Pulse kOut[] = {{0, 20, 0.60f, 0}, {92, 30, 0.75f, 0}, {180, 60, 0.35f, 80}, {375, 55, 0.65f, 70}};
+inline constexpr Pulse kGrab[] = {{0, 14, 0.55f, 0}, {38, 12, 0.45f, 0}, {60, 35, 0.85f, 70}, {112, 70, 0.20f, 60}};
+inline constexpr Pulse kEmpty[] = {{0, 14, 0.40f, 0}, {135, 14, 0.35f, 0}};
+inline constexpr Pulse kOut[] = {{0, 18, 0.60f, 0}, {92, 28, 0.80f, 0}, {180, 14, 0.40f, 0}, {375, 30, 0.65f, 70}};
 inline constexpr Pulse kPull[] = {{0, 75, 0.10f, 0}, {80, 75, 0.18f, 0}, {160, 75, 0.28f, 0}, {240, 85, 0.42f, 0}, {340, 40, 0.90f, 0}};
 inline constexpr Pulse kPullWeapon[] = {{340, 40, 0.60f, 0}};
 inline constexpr Pulse kLetGo[] = {{0, 15, 0.35f, 0}, {30, 90, 0.18f, 0}};
-inline constexpr Pulse kSeatHand[] = {{0, 75, 1.00f, 60}, {86, 25, 0.50f, 0}};
-inline constexpr Pulse kSeatWeapon[] = {{0, 80, 1.00f, 60}, {86, 30, 0.60f, 0}, {265, 50, 0.90f, 0}};
+inline constexpr Pulse kSeatHand[] = {{0, 45, 1.00f, 60}, {86, 16, 0.50f, 0}};
+inline constexpr Pulse kSeatWeapon[] = {{0, 50, 1.00f, 60}, {86, 18, 0.60f, 0}, {265, 35, 0.95f, 0}};
 // The slam: harder and longer than a seating, then the ring of it, in both hands.
-inline constexpr Pulse kSlamHand[] = {{0, 110, 1.00f, 50}, {118, 40, 0.85f, 0}, {200, 150, 0.45f, 70}, {360, 160, 0.20f, 60}};
-inline constexpr Pulse kSlamWeapon[] = {{0, 110, 1.00f, 50}, {118, 60, 1.00f, 0}, {195, 45, 0.85f, 0}, {260, 180, 0.40f, 70}};
+inline constexpr Pulse kSlamHand[] = {{0, 70, 1.00f, 50}, {118, 40, 0.90f, 0}, {172, 110, 0.35f, 70}};
+inline constexpr Pulse kSlamWeapon[] = {{0, 70, 1.00f, 50}, {118, 50, 1.00f, 0}, {180, 120, 0.35f, 70}};
 inline constexpr Pulse kDrop[] = {{0, 15, 0.30f, 0}};
-// The only sign that a gun is empty, now that the game does not reload it: the hammer, and its way back.
-inline constexpr Pulse kDry[] = {{0, 28, 0.90f, 0}, {62, 18, 0.50f, 0}};
-// The weapon's own parts. The cover springs up: the catch, the gas, the stop.
-inline constexpr Pulse kUp[] = {{0, 14, 0.40f, 0}, {18, 86, 0.20f, 90}, {110, 45, 0.85f, 70}, {168, 16, 0.25f, 0}};
+// The only sign that a gun is empty, now that the game does not reload it. One short, sharp pulse: a click, as it is heard.
+inline constexpr Pulse kDry[] = {{0, 12, 1.00f, 0}};
+// The weapon's own parts. The cover springs up: the catch, its way, the stop.
+inline constexpr Pulse kUp[] = {{0, 12, 0.40f, 0}, {16, 86, 0.15f, 90}, {110, 35, 0.90f, 70}, {166, 12, 0.25f, 0}};
 inline constexpr Pulse kTouch[] = {{0, 12, 0.35f, 0}};
 inline constexpr Pulse kTouchWeapon[] = {{0, 12, 0.18f, 0}};
 // It locks: two blows, the cover and the bolt, in both hands.
-inline constexpr Pulse kShutHand[] = {{0, 60, 0.95f, 60}, {100, 70, 1.00f, 55}, {180, 90, 0.28f, 70}};
-inline constexpr Pulse kShutWeapon[] = {{0, 60, 0.90f, 60}, {100, 85, 1.00f, 50}, {195, 110, 0.35f, 70}};
+inline constexpr Pulse kShutHand[] = {{0, 30, 0.95f, 60}, {100, 50, 1.00f, 55}, {165, 60, 0.25f, 70}};
+inline constexpr Pulse kShutWeapon[] = {{0, 30, 0.90f, 60}, {100, 60, 1.00f, 50}, {172, 70, 0.30f, 70}};
 // ... after a slam: the blows run into each other, and the ring goes on in the hands.
-inline constexpr Pulse kEndHand[] = {{0, 78, 1.00f, 50}, {84, 120, 1.00f, 45}, {212, 130, 0.60f, 70}, {350, 170, 0.32f, 65}, {530, 150, 0.15f, 60}};
-inline constexpr Pulse kEndWeapon[] = {{0, 78, 1.00f, 50}, {84, 140, 1.00f, 45}, {232, 140, 0.65f, 70}, {380, 180, 0.35f, 65}, {570, 160, 0.16f, 60}};
+inline constexpr Pulse kEndHand[] = {{0, 45, 1.00f, 50}, {84, 90, 1.00f, 45}, {184, 110, 0.50f, 70}, {304, 140, 0.28f, 65}, {454, 130, 0.13f, 60}};
+inline constexpr Pulse kEndWeapon[] = {{0, 45, 1.00f, 50}, {84, 105, 1.00f, 45}, {199, 120, 0.55f, 70}, {329, 150, 0.30f, 65}, {489, 140, 0.14f, 60}};
 // In, but not loaded: the thump without the bolt; slammed, the blow without the ring.
-inline constexpr Pulse kHalfHand[] = {{0, 65, 0.85f, 60}, {86, 22, 0.45f, 0}};
-inline constexpr Pulse kHalfWeapon[] = {{0, 65, 0.80f, 60}, {86, 25, 0.55f, 0}};
-inline constexpr Pulse kHalfSlamHand[] = {{0, 110, 1.00f, 50}, {118, 35, 0.60f, 0}};
-inline constexpr Pulse kHalfSlamWeapon[] = {{0, 110, 1.00f, 50}, {118, 40, 0.70f, 0}};
-// The trigger with a part still up: a clack that finds nothing to hold it, and a tap in the hand that has to shut it.
-inline constexpr Pulse kOpen[] = {{0, 28, 0.85f, 0}, {70, 22, 0.55f, 0}, {150, 22, 0.70f, 0}};
-inline constexpr Pulse kOpenHand[] = {{150, 40, 0.45f, 0}};
+inline constexpr Pulse kHalfHand[] = {{0, 45, 0.85f, 60}, {86, 16, 0.45f, 0}};
+inline constexpr Pulse kHalfWeapon[] = {{0, 45, 0.80f, 60}, {86, 18, 0.55f, 0}};
+inline constexpr Pulse kHalfSlamHand[] = {{0, 70, 1.00f, 50}, {118, 16, 0.60f, 0}};
+inline constexpr Pulse kHalfSlamWeapon[] = {{0, 70, 1.00f, 50}, {118, 20, 0.70f, 0}};
+// The trigger with a part still up: the click, the loose cover after it, and a tap in the hand that has to shut it.
+inline constexpr Pulse kOpen[] = {{0, 12, 1.00f, 0}, {70, 14, 0.60f, 0}, {122, 14, 0.50f, 0}};
+inline constexpr Pulse kOpenHand[] = {{122, 18, 0.50f, 0}};
 // Nobody shuts it (PartReminder).
 inline constexpr Pulse kWaits[] = {{0, 18, 0.35f, 0}, {110, 18, 0.35f, 0}};
 template <int N>

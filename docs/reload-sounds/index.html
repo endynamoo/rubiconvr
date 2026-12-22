@@ -16,9 +16,14 @@
   button:hover, button:focus-visible { background: #3a4148; }
 </style>
 <h1>Manual reload sounds</h1>
+<p>Second set, 2026-12-22: "more metal clunks", and an empty gun that goes "click, click, click instead of boom, boom, boom".</p>
 <p>Made by arithmetic in the mod (src/reload/ReloadSynth.h). Open this file in a browser; nothing else is needed.
 In the game each is panned to its hand's side. 1, 2 and 3 are the takes for a medium magazine; the game never plays
 the same one twice running.</p>
+<p>The empty gun, three pulls of the trigger:
+  <button data-dry="light">light</button>
+  <button data-dry="medium">medium</button>
+  <button data-dry="heavy">heavy</button></p>
 <p>A whole reload:
   <button data-reload="light">light (machine gun)</button>
   <button data-reload="medium">medium (rifle)</button>
@@ -34,21 +39,21 @@ the same one twice running.</p>
 <table id="sounds"></table>
 <script>
 const sounds = [
-  ["dry_fire", "Dry fire", "the trigger with nothing in the magazine: the hammer, and its way back"],
-  ["old_out", "Old one out", "the bolt thrown back, a vent, the magazine sliding out and knocking on its way"],
-  ["grabbed", "Grabbed", "two latches, the weight coming off its rack, the arm's hydraulics taking it"],
-  ["magnet_on", "Magnet on", "a hum rising, faster and faster, that locks with a clank"],
-  ["magnet_off", "Magnet off", "the hum falling away"],
-  ["seated", "Seated", "the thump, two hard clicks, the bolt slamming home"],
-  ["perfect", "Perfect", "slammed in: the blow, harder and lower, the bolt right behind it, and steel that rings on"],
+  ["dry_fire", "Dry fire", "the trigger with nothing in the magazine: click"],
+  ["old_out", "Old one out", "the bolt thrown back and stopped, a catch, the magazine scraping out and knocking on its way"],
+  ["grabbed", "Grabbed", "two catches let the magazine go, the fist closes on it"],
+  ["magnet_on", "Magnet on", "ticks, closer and closer, and a clunk that locks"],
+  ["magnet_off", "Magnet off", "ticks, further and further apart"],
+  ["seated", "Seated", "the magazine stops in its well, two catches snap over, the bolt runs home"],
+  ["perfect", "Perfect", "slammed in: the hardest, brightest clank, the bolt right behind it, a short ring of steel"],
   ["dropped", "Dropped", "let go; then the ground, and two bounces"],
-  ["nothing_left", "Nothing left", "no magazine to grab: two dull clicks"],
-  ["part_up", "Part up", "a part of the empty gun springs open: a catch, gas, the stop"],
+  ["nothing_left", "Nothing left", "no magazine to grab: two hollow ticks"],
+  ["part_up", "Part up", "a part of the empty gun springs open: a catch, a scrape, the stop"],
   ["halfway", "Halfway", "the magazine is in and a part is still up: a seating without its bolt"],
-  ["halfway_slam", "Halfway, slammed", "... slammed in: the blow without its ring"],
-  ["still_open", "Still open", "the trigger with the part still up: a clack, and two hollow knocks"],
+  ["halfway_slam", "Halfway, slammed", "... slammed in: the clank without its bolt and ring"],
+  ["still_open", "Still open", "the trigger with the part still up: the same click, and the loose part rattling after it"],
   ["part_touched", "Part touched", "the hand meets the part: a tick, hardly to be heard"],
-  ["part_shut", "Part shut", "the end: the cover, a latch, the bolt slamming, a short ring"],
+  ["part_shut", "Part shut", "the end: the cover, a latch, the bolt running home"],
   ["perfect_end", "Perfect end", "... after a slam: harder, closer, and the ring climbs an octave"],
 ];
 const play = (name, weight, take) => new Audio(`${name}_${weight}_${take}.wav`).play();
@@ -65,6 +70,10 @@ for (const [name, title, what] of sounds) {
   const cell = row.insertCell();
   for (const take of [1, 2, 3]) cell.append(button(take, () => play(name, "medium", take)));
   cell.append(button("light", () => play(name, "light", 1)), button("heavy", () => play(name, "heavy", 1)));
+}
+for (const b of document.querySelectorAll("[data-dry]")) {
+  const weight = b.dataset.dry;
+  b.onclick = () => [0, 330, 660].forEach((at, i) => setTimeout(() => play("dry_fire", weight, weight === "medium" ? i + 1 : 1), at));
 }
 for (const b of document.querySelectorAll("[data-parts]")) {
   const weight = b.dataset.parts, perfect = "perfect" in b.dataset;
