@@ -136,7 +136,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         bool* to;
     };
     const Switch switches[] = {{"arm", &c.arm}, {"withhold", &c.withhold}, {"keep_walk", &c.keepWalk},
-                               {"hint", &c.hint}, {"log", &c.log}, {"sim", &c.sim}, {"parts", &c.parts}};
+                               {"hint", &c.hint}, {"log", &c.log}, {"sim", &c.sim}};
     for (size_t start = 0; start <= text.size();) {
         size_t end = text.find('\n', start);
         if (end == std::string_view::npos) end = text.size();
@@ -181,6 +181,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "slam" && (arg == "on" || arg == "off")) c.slam = arg == "on" ? Config{}.slam : 0;
         else if (key == "slam" && num && v >= 20 && v <= 1000) c.slam = v;
         else if (key == "slam") add(&r.errors, at + "slam takes on, off, or cm/s from 20 to 1000");
+        else if (key == "parts" && (w.size() == 1 || arg == "on" || arg == "off")) c.parts = arg != "off";
+        else if (key == "parts") add(&r.others, key + " " + w[1]);  // the hold's (PartHold.h)
         else if (key == "perfect_parts" && (arg == "on" || arg == "off")) c.perfectParts = arg == "on" ? Config{}.perfectParts : 0;
         else if (key == "perfect_parts" && num && v >= 0.3f && v <= 5) c.perfectParts = v;
         else if (key == "perfect_parts") add(&r.errors, at + "perfect_parts takes on, off, or seconds from 0.3 to 5");
