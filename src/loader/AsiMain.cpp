@@ -20,6 +20,7 @@
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
 #include "platform/StartupWatch.h"
+#include "reload/WeaponAmmo.h"
 #include "render/CamWrite.h"
 #include "render/FaceLook.h"
 #include "render/NsProbe.h"
@@ -129,6 +130,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3, the VRIK body: the AC's arms follow the controllers; only while rubiconvr_vrik.txt next to the game's
     // exe says so (body/Vrik.h, docs/VRIK-V1-BUILD.md; re-read live). Data through the bridge only.
     rv::vrik::Start();
+    // Manual reloads, the game's side (reload/WeaponAmmo.h, docs/RELOAD.md): the arm weapons' reload waits for the
+    // player's magazine; only while rubiconvr_reload.txt says `hold on` (re-read live). Data through the bridge only.
+    rv::weaponammo::Start();
     // M5a: the VR controllers into the game through its own input API (Steam Input or XInput;
     // hooks in Steam's and the system's DLLs only), and the input probe when its switch is there.
     rv::inputhooks::Start(vrScreen);

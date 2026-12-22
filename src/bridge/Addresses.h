@@ -56,6 +56,7 @@ enum class Addr : uint8_t {
     HkaSkeletonVtable,  // Havok's hkaSkeleton (RTTI)
     ChrCamVtable,       // the player's camera rig, ChrCam (AC-PLACE-CAMRIG.md 1)
     FollowCam2Vtable,   // ChrCam's follow camera, ChrFollowCam2 (FACE-LOOK.md 2.1)
+    WeaponModuleVtable, // a character's CSChrWeaponModule: its weapon slots (RELOAD.md, the game side)
     Count
 };
 inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
@@ -81,6 +82,7 @@ inline constexpr uint32_t kCSRemoManSteps = 0x4E17FD0;
 inline constexpr uint32_t kHkaSkeletonVtable = 0x3DD5F00;
 inline constexpr uint32_t kChrCamVtable = 0x37C7470;
 inline constexpr uint32_t kFollowCam2Vtable = 0x37D0320;
+inline constexpr uint32_t kWeaponModuleVtable = 0x3829510;
 }  // namespace rva1900
 
 // A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast

@@ -37,6 +37,8 @@ const AddressDef kDefs[kAddrCount] = {
      {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B 99 68", kRip7, 0x247812}, "AC-PLACE-CAMRIG.md 1"},
     {Addr::FollowCam2Vtable, "ChrFollowCam2 vtable", AddrKind::Vtable, rva1900::kFollowCam2Vtable,
      {"48 8D 05 ?? ?? ?? ?? 48 89 01 48 81 C1 88 08 00", kRip7, 0x6CBBBB}, "FACE-LOOK.md 2.1 (its destructor)"},
+    {Addr::WeaponModuleVtable, "CSChrWeaponModule vtable", AddrKind::Vtable, rva1900::kWeaponModuleVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 07 48 8D 4F 10 48 8D 05 ??", kRip7, 0x8FF8AE}, "RELOAD.md, the game side (its constructor)"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.

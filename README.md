@@ -56,6 +56,11 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Manual reloads, the game's side (untested in the headset):** with `hold on` in `rubiconvr_reload.txt` an arm weapon
+  that has thrown out its magazine stays empty until yours is in, then is ready at once; the shoulder weapons reload as
+  always. If the hands are lost, in a menu or a cutscene, the game finishes the reload by itself within a second.
+  `rubiconvr_reload_probe.txt` logs what the mod reads of all four weapons, and writes nothing
+  ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
 - 🧪 **No more tenth-of-a-second freezes in heavy scenes (untested in the headset):** the game sometimes waits for a
   signal the mod keeps back for the right eye, and only a 100 ms limit let it go; two of those also switched the headset

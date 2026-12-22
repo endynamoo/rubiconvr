@@ -24,6 +24,8 @@ enum class Feature : uint8_t {
     LookRead,      // the player's camera rig, ChrCam and its follow camera (the face-look probe)
     LookWrite,     // writing the follow camera's orientation (face-look, FACE-LOOK.md)
     BodyWrite,     // writing the AC's pose arrays (the VRIK body, VRIK-V1-BUILD.md)
+    AmmoRead,      // the player's weapon slots: magazines and the game's reload (RELOAD.md)
+    AmmoWrite,     // holding an arm weapon's reload open (manual reloads)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -52,6 +54,10 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::ChrCamVtable, Addr::FollowCam2Vtable}, 4},
     {Feature::BodyWrite, "body write", true,
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::HkaSkeletonVtable}, 4},
+    {Feature::AmmoRead, "ammo read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::WeaponModuleVtable}, 4},
+    {Feature::AmmoWrite, "ammo write", true,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::WeaponModuleVtable}, 4},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

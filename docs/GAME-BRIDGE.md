@@ -47,7 +47,7 @@ addresses, reads and guards. Here features talk only to the bridge, never to raw
 
 ## The registry (1.9.0.0)
 
-All twelve have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
+All thirteen have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
 (the fast check at their place, and a full scan as for an unknown build: each found exactly once, same
 address).
 
@@ -65,6 +65,7 @@ address).
 | hkaSkeleton vtable | `+0x3DD5F00` | vtable | VRIK-BODIES 2.2 |
 | ChrCam vtable | `+0x37C7470` | vtable | AC-PLACE-CAMRIG 1 |
 | ChrFollowCam2 vtable | `+0x37D0320` | vtable | FACE-LOOK 2.1 (its destructor) |
+| CSChrWeaponModule vtable | `+0x3829510` | vtable | RELOAD, the game side (its constructor) |
 
 **How the signatures were made** (our own read of the exe, read-only, the game not run): numpy finds every
 4-byte RIP-relative displacement in the plain `.text` that names the address; of those, the
@@ -112,6 +113,8 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `LookRead` | WorldChrMan, its vtable, ChrCam vtable, ChrFollowCam2 vtable | no |
 | `LookWrite` | the same | yes (known build only): face-look's floats in the follow camera |
 | `BodyWrite` | as `BodyRead` | yes (known build only): the arm bones in the AC's pose arrays (the VRIK body, [VRIK-V1-BUILD.md](VRIK-V1-BUILD.md)) |
+| `AmmoRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrWeaponModule vtable | no |
+| `AmmoWrite` | the same | yes (known build only): the arm weapons' reload timer, and the two round counts of a reload started early ([RELOAD.md](RELOAD.md)) |
 
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a

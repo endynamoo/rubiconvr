@@ -1,0 +1,99 @@
+#pragma once
+// The game side's words in rubiconvr_reload.txt, next to the game's exe, re-read live (docs/RELOAD.md, the game
+// side). The file is shared with the reload's other parts: their words are theirs to judge (one is a `hold` too, with
+// two numbers). Pure: weapon_ammo_selftest.
+//   hold on               an arm weapon's reload waits for the player's magazine (off by default)
+//   hold left | right     only that arm
+//   hold off
+//   hold test N           no hands needed: each magazine is taken as put in N seconds after the reload began (1..60)
+//   hold test N early     and a reload starts 1.5 s after the last shot out of a part-used magazine
+//   time now | game       a seated magazine is ready at once (default), or after what the game's reload has left
+//   off                   everything of the reload
+// The probe has its own file, rubiconvr_reload_probe.txt: there, it is on.
+#include <cstdlib>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "reload/ReloadTypes.h"
+
+namespace rv::weaponammo {
+
+inline constexpr const wchar_t* kFile = L"rubiconvr_reload.txt";
+inline constexpr const wchar_t* kProbeFile = L"rubiconvr_reload_probe.txt";
+
+struct Config {
+    bool hold[reload::kArms] = {};
+    bool gameTime = false;
+    float testSec = 0;       // 0: the hands' flow decides
+    bool testEarly = false;
+    bool Holds() const { return hold[0] || hold[1]; }
+};
+
+struct ConfigParse {
+    Config config;
+    std::string notes;   // what it asks of this part, one line
+    std::string errors;  // of our own words only
+};
+
+inline ConfigParse ParseConfig(const std::string& text) {
+    ConfigParse r;
+    Config& c = r.config;
+    bool off = false;
+    std::istringstream in(text);
+    std::string line;
+    int no = 0;
+    auto error = [&](const char* what) {
+        r.errors += (r.errors.empty() ? "" : "; ") + ("line " + std::to_string(no) + ": " + what);
+    };
+    while (std::getline(in, line)) {
+        ++no;
+        if (no == 1 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
+        line = line.substr(0, line.find('#'));
+        std::istringstream words(line);
+        std::vector<std::string> w;
+        for (std::string s; words >> s;) {
+            for (char& ch : s)
+                if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            w.push_back(s);
+        }
+        if (w.empty()) continue;
+        const std::string arg = w.size() >= 2 ? w[1] : "";
+        if ((w[0] == "off" || w[0] == "on") && w.size() == 1) {
+            off = w[0] == "off";
+        } else if (w[0] == "hold" && arg == "test") {
+            char* end = nullptr;
+            const float v = w.size() >= 3 ? std::strtof(w[2].c_str(), &end) : 0;
+            const bool early = w.size() == 4 && w[3] == "early";
+            if (!end || *end || !(v >= 1 && v <= 60) || (w.size() > 3 && !early)) {
+                error("hold test takes seconds from 1 to 60, and early");
+            } else {
+                c.testSec = v;
+                c.testEarly = early;
+            }
+        } else if (w[0] == "hold" && w.size() == 3 && arg.find_first_not_of("+-.0123456789") == std::string::npos) {
+            continue;  // `hold <up> <ahead>`: the hands' word, where the magazine sits in the fist
+        } else if (w[0] == "hold") {
+            if (w.size() == 2 && (arg == "on" || arg == "off")) c.hold[0] = c.hold[1] = arg == "on";
+            else if (w.size() == 2 && arg == "left") c.hold[0] = true, c.hold[1] = false;
+            else if (w.size() == 2 && arg == "right") c.hold[0] = false, c.hold[1] = true;
+            else error("hold takes on, left, right, off or test N");
+        } else if (w[0] == "time") {
+            if (w.size() == 2 && (arg == "now" || arg == "game")) c.gameTime = arg == "game";
+            else error("time takes now or game");
+        }
+    }
+    if (off) c = Config{};
+    if (!c.Holds()) {
+        r.notes = "the game reloads by itself (hold off)";
+        return r;
+    }
+    r.notes = std::string("hold ") + (c.hold[0] && c.hold[1] ? "both arms" : c.hold[0] ? "the left arm" : "the right arm") +
+              (c.gameTime ? ", then the game's time" : ", then ready at once");
+    if (c.testSec > 0)
+        r.notes += ", TEST: seated by itself after " + std::to_string(static_cast<int>(c.testSec + 0.5f)) + " s" +
+                   (c.testEarly ? ", started early too" : "");
+    return r;
+}
+
+}  // namespace rv::weaponammo

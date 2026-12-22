@@ -1,0 +1,347 @@
+#pragma once
+// Holding an arm weapon's reload open (docs/RELOAD.md, the game side). Pure: weapon_ammo_selftest plays the game's own
+// reload against it on a fake memory.
+//
+// The game's reload (+0x908940) counts seconds up to a total and then loads the magazine. ArmHold keeps the count a
+// little under the total until the magazine is seated, then puts it past the total: the game loads the magazine
+// itself. Nothing is ever taken away from the game, so letting go is only to stop writing: the count runs on, and the
+// weapon is loaded at most kMargin later.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+#include "bridge/AmmoObjects.h"
+#include "reload/ReloadTypes.h"
+
+namespace rv::weaponammo {
+
+namespace ammo = bridge::ammo;
+using reload::Arm;
+using reload::Feed;
+
+// ---- What a weapon takes ---------------------------------------------------------------------------------------
+
+inline const char* FeedName(Feed f) {
+    switch (f) {
+        case Feed::Unknown: return "unknown";
+        case Feed::None: return "no magazine";
+        case Feed::Magazine: return "magazine";
+        case Feed::Single: return "single shot";
+        case Feed::Heat: return "heat or recharge";
+        case Feed::Melee: return "melee";
+    }
+    return "?";
+}
+inline bool ByHand(Feed f) { return f == Feed::Magazine || f == Feed::Single; }
+
+// `s` is ok(); a row that could not be read, or a weapon the game has not updated yet: Unknown (never held).
+inline Feed FeedOf(const ammo::Slot& s, const ammo::Row& r) {
+    if (!s.ok) return Feed::Unknown;
+    if (s.empty) return Feed::None;
+    if (!r.ok || s.unit.kind < 0) return Feed::Unknown;
+    if (r.magazine > 0) {
+        if (s.unit.kind != 0) return Feed::Heat;
+        return r.magazine == 1 ? Feed::Single : Feed::Magazine;
+    }
+    if (r.cooling > 0) return Feed::Heat;
+    return s.unit.rounds < 0 ? Feed::Melee : Feed::None;
+}
+
+inline constexpr int kPlenty = 9999;  // what the other parts see for "without end"
+
+inline reload::Ammo ToAmmo(const ammo::Slot& s, const ammo::Row& r) {
+    reload::Ammo a;
+    if (!s.ok) return a;
+    a.ok = true;
+    a.feed = FeedOf(s, r);
+    if (s.empty) return a;
+    a.weapon = static_cast<uint32_t>(s.unit.weapon);
+    a.magazineSize = r.ok ? std::max(0, r.magazine) : 0;
+    a.inMagazine = s.unit.rounds < 0 ? a.magazineSize : s.unit.rounds;
+    a.reserve = s.unit.reserve < 0 ? kPlenty : s.unit.reserve;
+    // A mode where ammunition is free (+0x904D90) keeps the number it had. The game begins a reload with a reserve of 0
+    // only then: without this the player would be told nothing is left, and the held weapon would stay empty.
+    if (s.unit.active && s.unit.rounds == 0 && s.unit.reserve == 0) a.reserve = kPlenty;
+    if (s.unit.active && std::isfinite(s.unit.total) && std::isfinite(s.unit.elapsed)) {
+        a.reloading = true;
+        a.total = s.unit.total;
+        a.left = std::max(0.0f, s.unit.total - s.unit.elapsed);
+    }
+    return a;
+}
+
+// ---- The hold ---------------------------------------------------------------------------------------------------
+
+inline constexpr float kMargin = 1.0f;          // s: how long the game's own reload still has when we stop writing
+inline constexpr float kPast = 0.1f;            // s past the total: loaded in the game's next frame
+inline constexpr uint64_t kSeatWaitMs = 3000;   // a magazine seated before the game began its reload waits this long
+inline constexpr uint64_t kFinishMs = 2000;     // the game has not loaded it by then: this reload is the game's
+inline constexpr uint64_t kEjectMs = 1500;      // no reload after our eject: the rounds go back
+
+inline float MarginOf(float total) { return std::min(kMargin, total * 0.5f); }
+// A reload whose numbers can be true. The total is 0 or old in its first frame.
+inline bool SaneReload(const ammo::Unit& u) {
+    return u.total >= 0.05f && u.total <= ammo::kMostReload && u.elapsed >= 0 && u.elapsed <= u.total + 1.0f;
+}
+
+// Why a reload cannot be started early ("" when it can). A reserve of 0 above all: the game would never begin, and the
+// rounds would stay aside.
+inline const char* WhyNoStart(const ammo::Unit& u, int size) {
+    if (u.active) return "a reload runs already";
+    if (u.rounds < 0) return "its rounds have no end";
+    if (u.rounds >= size) return "its magazine is full";
+    if (u.reserve == 0) return "nothing in reserve";
+    if (u.aside != 0) return "rounds are aside already";
+    return "";
+}
+// Reasons that pass: the ask waits for them.
+inline const char* WhyNotYet(const ammo::Unit& u) {
+    if (u.burstLeft > 0) return "it is firing a burst";
+    if (u.noStartNow || u.noStartNext) return "an animation forbids it now";
+    return "";
+}
+
+struct HoldIn {
+    uint64_t now = 0;           // ms
+    const char* letGo = "";     // why this arm is the game's now ("": it may be held)
+    bool read = false;          // slot.ok and not empty
+    uint64_t module = 0;        // which module, unit and weapon: any change starts over
+    int unitIndex = 0;
+    ammo::Unit unit;
+    Feed feed = Feed::Unknown;
+    int size = 0;
+    bool seated = false;        // asked since the last tick
+    bool start = false;
+    bool gameTime = false;
+};
+
+struct HoldOut {
+    enum class Do : uint8_t { Nothing, Elapsed, Eject, PutBack, ClearAside };
+    Do act = Do::Nothing;
+    float elapsed = 0;
+    int rounds = 0;             // Eject: how many go aside; PutBack: how many come back
+    const char* news = "";      // something worth a log line
+    const char* why = "";       // with the news: the reason
+};
+
+class ArmHold {
+public:
+    enum class Phase : uint8_t { Free, Holding, Finishing };
+    Phase phase() const { return phase_; }
+    bool Held() const { return phase_ == Phase::Holding; }
+    // How long the reload that runs now has been held.
+    uint64_t HeldMs(uint64_t now) const { return Held() ? now - since_ : 0; }
+
+    HoldOut Tick(const HoldIn& in) {
+        HoldOut out;
+        using Do = HoldOut::Do;
+        if (!in.read || in.module != module_ || in.unitIndex != unit_ || in.unit.weapon != weapon_) {
+            const bool held = phase_ != Phase::Free;
+            *this = ArmHold{};
+            if (in.read) module_ = in.module, unit_ = in.unitIndex, weapon_ = in.unit.weapon;
+            if (held) out.news = "let go", out.why = in.read ? "another weapon" : "the weapon could not be read";
+            if (!in.read) return out;
+        }
+        const ammo::Unit& u = in.unit;
+        if (in.seated) seatAt_ = in.now, seatAsked_ = true;
+        if (in.start) startAt_ = in.now, startAsked_ = true;
+        const char* letGo = *in.letGo ? in.letGo : !ByHand(in.feed) ? "no magazine to reload by hand" : "";
+        if (*letGo) {
+            if (phase_ != Phase::Free) out.news = "let go", out.why = letGo;
+            phase_ = Phase::Free;
+            seatAsked_ = startAsked_ = false;
+            return out;
+        }
+        if (seatAsked_ && in.now - seatAt_ > kSeatWaitMs) {
+            seatAsked_ = false;
+            out.news = "the seated magazine is forgotten", out.why = u.rounds > 0 ? WhyNotYet(u) : "the game began no reload";
+        }
+        if (startAsked_ && in.now - startAt_ > kSeatWaitMs) {
+            startAsked_ = false;
+            out.news = "not started early", out.why = WhyNotYet(u);
+        }
+
+        if (u.active) {
+            ejected_ = startAsked_ = false;
+            if (u.rounds != 0) {  // loaded meanwhile (a supply): the game's reload tops it up
+                if (phase_ != Phase::Free) out.news = "let go", out.why = "it has rounds again";
+                phase_ = Phase::Free;
+                seatAsked_ = false;
+                return out;
+            }
+            if (gaveUp_ || !SaneReload(u)) return out;
+            if (seatAsked_) {
+                seatAsked_ = false;
+                phase_ = Phase::Finishing;
+                since_ = in.now;
+                out.news = "seated";
+            }
+            if (phase_ == Phase::Finishing) {
+                if (in.now - since_ > (in.gameTime ? static_cast<uint64_t>(u.total * 1000.0f) : 0) + kFinishMs) {
+                    gaveUp_ = true;
+                    phase_ = Phase::Free;
+                    out.news = "let go", out.why = "the game did not load it";
+                    return out;
+                }
+                if (in.gameTime || u.elapsed >= u.total) return out;
+                out.act = Do::Elapsed;
+                out.elapsed = u.total + kPast;
+                wrote_ = true;
+                return out;
+            }
+            if (phase_ == Phase::Free) {
+                phase_ = Phase::Holding;
+                since_ = in.now;
+                out.news = "held";
+            }
+            const float cap = u.total - MarginOf(u.total);
+            if (u.elapsed > cap) {
+                out.act = Do::Elapsed;
+                out.elapsed = cap;
+                wrote_ = true;
+            }
+            return out;
+        }
+
+        // No reload runs.
+        if (phase_ != Phase::Free) out.news = u.rounds > 0 ? "loaded" : "the reload ended with nothing loaded";
+        phase_ = Phase::Free;
+        gaveUp_ = false;
+        if (wrote_) {
+            // Our last write may have landed just after the game ended the reload: left there, the next one
+            // would be over at once.
+            wrote_ = false;
+            if (u.elapsed != 0) {
+                out.act = Do::Elapsed;
+                out.elapsed = 0;
+                return out;
+            }
+        }
+        if (ejected_) {
+            if (u.rounds > 0) {  // the game wrote its own count over ours (it was firing): the copy goes
+                ejected_ = false;
+                if (u.aside == aside_) out.act = Do::ClearAside;
+                out.news = "not started early", out.why = "it fired";
+            } else if (u.aside != aside_) {
+                ejected_ = false;
+            } else if (in.now - ejectedAt_ > kEjectMs) {
+                ejected_ = false;
+                out.act = Do::PutBack;
+                out.rounds = aside_;
+                out.news = "the rounds are put back", out.why = "the game began no reload";
+            }
+            return out;
+        }
+        // Started early: asked for, or a magazine seated in a weapon that still had rounds.
+        if (u.rounds == 0) startAsked_ = false;  // empty: the game starts that one, and a seated magazine waits for it
+        if (startAsked_ || (seatAsked_ && u.rounds != 0)) {
+            const char* why = WhyNoStart(u, in.size);
+            if (*why) {
+                startAsked_ = false;
+                seatAsked_ = false;
+                out.news = "not started early", out.why = why;
+                return out;
+            }
+            if (*WhyNotYet(u)) return out;
+            startAsked_ = false;
+            ejected_ = true;
+            ejectedAt_ = in.now;
+            aside_ = u.rounds;
+            out.act = Do::Eject;
+            out.rounds = u.rounds;
+            out.news = "started early";
+        }
+        return out;
+    }
+
+private:
+    uint64_t module_ = 0;
+    int unit_ = 0, weapon_ = 0;
+    Phase phase_ = Phase::Free;
+    uint64_t since_ = 0;
+    bool seatAsked_ = false, startAsked_ = false;
+    uint64_t seatAt_ = 0, startAt_ = 0;
+    bool gaveUp_ = false;   // this reload is the game's
+    bool wrote_ = false;    // the count is ours
+    bool ejected_ = false;  // our eject, the game's reload not begun yet
+    uint64_t ejectedAt_ = 0;
+    int aside_ = 0;
+};
+
+// Carries out what ArmHold decided. False: refused by the bridge (nothing, or half of an eject: the next tick sees it).
+inline bool Apply(const ammo::WeaponModule& w, int slot, int unit, const HoldOut& o) {
+    switch (o.act) {
+        case HoldOut::Do::Nothing: return true;
+        case HoldOut::Do::Elapsed: return w.SetElapsed(slot, unit, o.elapsed);
+        // The game's own two steps (+0x9059D0), the copy first: a frame between the two sees the rounds in both.
+        case HoldOut::Do::Eject: return w.SetAside(slot, unit, o.rounds) && w.SetRounds(slot, unit, 0);
+        case HoldOut::Do::PutBack: return w.SetRounds(slot, unit, o.rounds) && w.SetAside(slot, unit, 0);
+        case HoldOut::Do::ClearAside: return w.SetAside(slot, unit, 0);
+    }
+    return false;
+}
+
+// ---- What the hands said ----------------------------------------------------------------------------------------
+
+// The flow's events as asks for the weapon they are about: Seated; OldOut with a magazine in a hand (the player
+// brings one to a weapon that still has rounds). One thread's.
+class FlowReader {
+public:
+    struct Ask {
+        bool seated = false, start = false;
+        Arm weapon = Arm::Left;
+    };
+    Ask Take(const reload::Flow& f) {
+        Ask a;
+        a.weapon = f.eventWeapon;
+        const uint32_t n = seen_ ? f.eventSeq - seq_ : 0;  // the first flow's event may be old
+        // Two events in one frame show only the newer: a magazine that was going in and is gone was seated.
+        const bool hidden = n > 1 && stage_ == reload::Stage::Seating && f.stage == reload::Stage::Idle &&
+                            f.event != reload::Event::Dropped && f.event != reload::Event::MagnetOff;
+        if (n) {
+            a.seated = f.event == reload::Event::Seated || hidden;
+            a.start = f.event == reload::Event::OldOut && f.stage != reload::Stage::Idle;
+        }
+        if (hidden && f.event != reload::Event::Seated) a.weapon = weapon_;
+        seen_ = true;
+        seq_ = f.eventSeq;
+        stage_ = f.stage;
+        weapon_ = reload::Other(f.hand);
+        return a;
+    }
+
+private:
+    bool seen_ = false;
+    uint32_t seq_ = 0;
+    reload::Stage stage_ = reload::Stage::Idle;
+    Arm weapon_ = Arm::Left;
+};
+
+inline constexpr uint64_t kFlowStaleMs = 300;       // OnFlow not called for this long: the hands are gone
+inline constexpr uint64_t kSourceStaleMs = 60;      // a source says so itself after a quarter second (Use)
+
+// `hold test N [early]`: plays the hands for one arm.
+class HoldTest {
+public:
+    static constexpr uint64_t kAfterShotMs = 1500;
+    void Tick(uint64_t now, float seconds, bool early, bool held, uint64_t heldMs, const ammo::Unit& u, int size, bool* seated,
+              bool* start) {
+        if (u.rounds != rounds_) {
+            fired_ = rounds_ > u.rounds && u.rounds > 0;
+            rounds_ = u.rounds;
+            at_ = now;
+        }
+        if (held && heldMs >= static_cast<uint64_t>(seconds * 1000.0f)) *seated = true;
+        if (early && fired_ && !u.active && u.rounds < size && now - at_ >= kAfterShotMs) {
+            fired_ = false;  // once for each pause in the fire
+            *start = true;
+        }
+    }
+
+private:
+    int rounds_ = 0;
+    bool fired_ = false;
+    uint64_t at_ = 0;
+};
+
+}  // namespace rv::weaponammo
