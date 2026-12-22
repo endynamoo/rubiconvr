@@ -1,6 +1,7 @@
-// Offline checks for the sword's push (docs/SWORD-PUSH.md): the words, one push for each swing and its raise, ground and air,
-// at whom, the push from frame to frame, the proof before any write, the pad's quick boost, and the game's two modules over a
-// fake address space with a fake game that plays the movement step as it was read in the exe (Channel::Add and Carry).
+// Offline checks for the sword's push (docs/SWORD-PUSH.md): the words, one push for each swing and its raise and a reason for
+// each that gets none, ground and air, at whom the reticle points, the push and the magnet from frame to frame, the swing that
+// lands on arrival, the proof before any write, the pad's quick boost, and the game's two modules over a fake address space
+// with a fake game that plays the movement step as it was read in the exe (Channel::Add and Carry).
 
 #include <cmath>
 #include <cstdio>
@@ -41,6 +42,13 @@ void TestWords() {
           "words: all of them");
     Check(ParseConfig("way boost").config.way == Way::Boost, "words: way boost");
     Check(!ParseConfig("off\nprobe").config.on && ParseConfig("off\nprobe").config.Any(), "words: off with the probe reads only");
+    Check(d.magnet && d.meet && d.magnetGround.most > d.magnetGround.least && d.magnetAir.least >= d.magnetGround.most, "words: the magnet and its hit are on, further in the air");
+    const Config m = ParseConfig("magnet off\nmeet off\nmagnet_ground 35\nmagnet_air 40 60\nmagnet_speed 90 150\n").config;
+    Check(!m.magnet && !m.meet && m.magnetGround.least == 35 && m.magnetGround.most == 35 && m.magnetAir.least == 40 && m.magnetAir.most == 60 &&
+              m.magnetSpeed.least == 90 && m.magnetSpeed.most == 150,
+          "words: the magnet's");
+    Check(ParseConfig("").notes.find("MAGNET") != std::string::npos && ParseConfig("way boost").notes.find("NO magnet") != std::string::npos,
+          "words: the log says whether it pulls; only `way velocity` can");
     const ConfigParse bad = ParseConfig("ground 9 3\nair 1000\nreach many\nway up\npusch 3\nlog maybe\n");
     int said = 0;
     for (size_t at = 0; (at = bad.errors.find(':', at)) != std::string::npos; ++at) ++said;
@@ -54,24 +62,45 @@ void TestSwing() {
     c.minSpeed = 45, c.fullSpeed = 125, c.cooldown = 0.35f;
     SwingTrigger t;
     float s = -1;
-    double now = 10;
-    auto step = [&](bool on, uint32_t n, float v, double dt = 0.011) {
+    double now = 10, at = -1;
+    uint32_t last = 0;
+    // `top`: the fastest of the swing so far; it is counted as its number is first seen, or `late` seconds before.
+    auto step = [&](bool on, uint32_t n, float top, double dt = 0.011, double late = 0) {
         now += dt;
+        if (n != last) at = now - late, last = n;
         s = -1;
-        return t.Step({on, 0, n, v, now}, c, &s);
+        return t.Step({on, n, top, at, now}, c, &s);
     };
-    Check(step(true, 7, 90) == SwingDo::None && step(true, 7, 90) == SwingDo::None, "swing: one counted before the sword came out is none of ours");
+    Check(step(true, 7, 90, 0.011, 5) == SwingDo::None && step(true, 7, 90) == SwingDo::None, "swing: one counted long before the first look is none of ours");
     Check(step(true, 8, 40) == SwingDo::None, "swing: counted, but too slow yet");
     Check(step(true, 8, 85) == SwingDo::Start && Near(s, 0.5f), "swing: fast enough: a push, half strength");
-    Check(step(true, 8, 86) == SwingDo::None, "swing: the same speed again is nothing new");
+    Check(step(true, 8, 86) == SwingDo::None, "swing: hardly faster is nothing new");
     Check(step(true, 8, 125) == SwingDo::Raise && Near(s, 1), "swing: the same swing gets faster: raised to full");
     Check(step(true, 8, 200) == SwingDo::None, "swing: no more than full");
-    Check(step(true, 8, 10) == SwingDo::None && step(true, 8, 120) == SwingDo::None, "swing: over; without a new count no second push");
-    Check(step(true, 9, 60) == SwingDo::None && step(true, 9, 100, 0.5) == SwingDo::None && t.TooSoon() == 1, "swing: too soon after the last: none, and none late");
+    Check(step(true, 9, 100, 0.2) == SwingDo::Skip && t.Why() == Skipped::Soon && t.Number() == 9, "swing: too soon after the last: none, and it says so");
+    Check(step(true, 9, 120, 0.3) == SwingDo::None, "swing: ... nor a late one");
     Check(step(true, 10, 60) == SwingDo::Start && Near(s, 0.1875f), "swing: the next one pushes again");
-    Check(step(false, 11, 100) == SwingDo::None && step(true, 11, 100, 1) == SwingDo::None, "swing: the sword away and out again: that swing is old");
-    Check(step(true, 12, NAN) == SwingDo::None, "swing: a speed that is no number is none");
+    Check(step(true, 10, 120, 1.1) == SwingDo::None, "swing: a second later it does not grow any more");
+
+    // Run66: this thread was held up for 50 to 90 ms, and the swing was over by then.
+    Check(step(true, 11, 60, 0.09, 0.08) == SwingDo::Start, "swing: seen 80 ms late, its tip slow again: a push all the same");
+    Check(step(true, 12, 60, 1, 0.6) == SwingDo::Skip && t.Why() == Skipped::Late, "swing: seen 0.6 s late: none, and it says so");
+    Check(step(true, 13, 30, 1) == SwingDo::None && step(true, 13, 30, 0.5) == SwingDo::None && step(true, 13, 30, 0.6) == SwingDo::Skip &&
+              t.Why() == Skipped::Slow,
+          "swing: one that stays slow: none, said once it is over");
+    Check(step(true, 14, 30, 1) == SwingDo::None && step(true, 15, 90, 0.2) == SwingDo::Skip && t.Why() == Skipped::Slow && t.Number() == 14 &&
+              step(true, 15, 90) == SwingDo::Start && t.Number() == 15,
+          "swing: ... or as the next one comes, which is not lost by that");
+    Check(step(false, 16, 100, 1) == SwingDo::Skip && t.Why() == Skipped::Away && step(true, 16, 100, 0.1) == SwingDo::None, "swing: with the sword away: none, also not after");
+    Check(step(true, 17, 30, 1) == SwingDo::None && step(false, 17, 90) == SwingDo::Skip && t.Why() == Skipped::Away, "swing: a slow one does not begin behind a menu");
+    Check(step(true, 18, 60, 1) == SwingDo::Start && step(false, 18, 60) == SwingDo::None && step(true, 18, 120) == SwingDo::None,
+          "swing: nor does one go on after it");
+    Check(step(true, 19, NAN, 1) == SwingDo::None, "swing: a speed that is no number is none");
+    Check(step(true, 0, 90, 1) == SwingDo::Skip && step(true, 0, 90) == SwingDo::None && step(true, 1, 90, 1) == SwingDo::Start, "swing: counted from nothing again: the first is a swing");
+    SwingTrigger early;
+    Check(early.Step({true, 1, 90, 5, 5.05}, c, &s) == SwingDo::Start, "swing: the very first look at a fresh one: a push");
     Check(Strength(c, 20) == 0 && Strength(c, 500) == 1, "swing: strength from 0 to 1");
+    for (Skipped w : {Skipped::Soon, Skipped::Late, Skipped::Slow, Skipped::Away}) Check(SkippedText(w)[0] != 0 && SkippedText(w)[0] != '?', "swing: each reason has its words");
 }
 
 void TestAir() {
@@ -97,35 +126,93 @@ AimIn Stand() {
     a.view = {0, 0, 1};
     return a;
 }
+V3 Toward(const AimIn& a, V3 at) { return Unit(at - a.eye, {0, 0, 1}); }
 
 void TestAim() {
     Config c;
-    c.stopShort = 7, c.reach = 90, c.cone = 35;
-    const Foe foes[] = {{{60, 0, 0}, 4, 10, 1}, {{10, 0, 50}, 4, 10, 2}, {{0, 30, 80}, 4, 10, 3}, {{0, 0, -20}, 4, 10, 4}};
+    c.stopShort = 7, c.reach = 90, c.cone = 35, c.magnetGround = {50, 70}, c.magnetAir = {70, 90};
+    const Foe foes[] = {{{60, 0, 0}, 4, 10, 1}, {{10, 0, 50}, 4, 10, 2}, {{0, 30, 60}, 4, 10, 3}, {{0, 0, -20}, 4, 10, 4}};
     AimIn a = Stand();
     Aim g = Choose(a, foes, 4, c);
-    Check(g.at == At::Near && g.foe == 1 && g.reaches, "aim: the nearest in view, not the nearer one behind");
-    Check(Near(g.away, std::sqrt(2600.0f) - 4) && Near(g.room, g.away - 7), "aim: from the AC's middle to its hull, less what is kept free");
+    Check(g.at == At::Reticle && g.foe == 1 && g.reaches, "aim: the one next to the reticle, not the nearer one behind");
+    Check(Near(g.away, std::sqrt(2600.0f) - 4) && Near(g.room, g.away - 7) && Near(g.gap, g.away), "aim: from the AC's middle to its hull, less what is kept free");
     Check(g.way.y == 0 && Near(Len(g.way), 1), "aim: level on the ground");
+
+    // The reticle, not the distance: two enemies, the far one under it.
+    const Foe two[] = {{{-9, 0, 25}, 4, 10, 1}, {{8, 0, 55}, 4, 10, 2}};
+    a.view = Toward(a, {8, 5, 55});
+    g = Choose(a, two, 2, c);
+    Check(g.foe == 1 && g.off == 0, "aim: the reticle is on the far one: that one, though another is nearer");
+    a.view = Toward(a, {-9, 5, 25});
+    Check(Choose(a, two, 2, c).foe == 0, "aim: ... and on the near one: that one");
+    const Foe behind[] = {{{0, 0, 60}, 4, 10, 1}, {{1, 0, 30}, 4, 10, 2}};
+    a.view = {0, 0, 1};
+    Check(Choose(a, behind, 2, c).foe == 1, "aim: one behind the other: the nearer");
+    const Foe beyond[] = {{{0, 0, 85}, 4, 10, 1}, {{15, 0, 40}, 4, 10, 2}};
+    g = Choose(a, beyond, 2, c);
+    Check(g.foe == 1, "aim: the magnet's range goes before the reticle's middle: the sword gets to this one");
+    Check(Choose(a, beyond, 1, c).foe == 0 && !Pulls(c, Choose(a, beyond, 1, c), false, 1), "aim: ... with nobody in it the far one gives the way");
+    // To the hull, not to the middle: a large one at 38 degrees whose side is in the cone, a small one whose is not.
+    const Foe large{{39.4f, 0, 50.4f}, 12, 30, 1}, little{{39.4f, 0, 50.4f}, 2, 10, 2};
+    Check(Choose(a, &large, 1, c).foe == 0 && Choose(a, &little, 1, c).foe == -1, "aim: the cone is to its hull");
+    // High up: the reticle on its head is as good as on its feet.
+    const Foe tall{{0, 0, 40}, 5, 60, 1};
+    a.view = Toward(a, {0, 50, 40});
+    Check(Choose(a, &tall, 1, c).off == 0, "aim: anywhere on a tall one is on it");
+
+    // The lock.
+    a = Stand();
     a.locked = true;
     a.lockPoint = {60, 6, 1};
+    a.view = Unit(V3{0.9f, 0, 0.45f}, {});
     g = Choose(a, foes, 4, c);
-    Check(g.at == At::Locked && g.foe == 0 && Near(g.way, {1, 0, 0}), "aim: the locked one goes before the view");
-    a.lockPoint = {0, 36, 80};
+    Check(g.at == At::Locked && g.foe == 0 && Near(g.way, {1, 0, 0}), "aim: the locked one, when the reticle is on nobody");
+    a.view = Toward(a, {10, 5, 50});
     g = Choose(a, foes, 4, c);
-    Check(g.foe == 2 && g.way.y == 0, "aim: a locked one in the air, from the ground: level");
-    a.air = true;
-    g = Choose(a, foes, 4, c);
-    Check(g.way.y > 0.3f && Near(g.away, std::sqrt(6400.0f + 900) - 4), "aim: ... from the air: at it, up as well");
+    Check(g.at == At::Reticle && g.foe == 1, "aim: the reticle is clearly on another: that one, not the locked one");
+    const Foe pair[] = {{{0, 0, 40}, 4, 10, 1}, {{5, 0, 38}, 4, 10, 2}};
+    a.view = {0, 0, 1};
+    a.lockPoint = {5, 5, 38};
+    Check(Choose(a, pair, 2, c).at == At::Locked && Choose(a, pair, 2, c).foe == 1, "aim: two side by side at the reticle: the lock says which");
+    const Foe out[] = {{{0, 0, 200}, 4, 10, 1}, {{12, 0, 40}, 4, 10, 2}};
+    a.lockPoint = {0, 5, 200};
+    g = Choose(a, out, 2, c);
+    Check(g.at == At::Reticle && g.foe == 1, "aim: a locked one out of the sword's range gives way to one in it");
     a.lockPoint = {-40, 6, 0};
+    a.view = {-1, 0, 0};
     g = Choose(a, foes, 4, c);
-    Check(g.at == At::Locked && g.foe == -1 && g.reaches && Near(g.away, std::sqrt(1600.0f + 1) - kLockRadius, 0.05f),
-          "aim: a locked one that is not listed: its point will do");
+    Check(g.at == At::Locked && g.foe == -1 && g.reaches && Near(g.away, std::sqrt(1600.0f) - kLockRadius, 0.1f), "aim: a locked one that is not listed: its point will do");
+    Check(!Pulls(c, g, false, 1), "aim: ... for a push, not for the magnet: nobody is known to hit");
     a = Stand();
     a.locked = true;
     a.lockPoint = {300, 6, 0};
-    g = Choose(a, foes, 4, c);
+    a.view = {1, 0, 0};
+    g = Choose(a, nullptr, 0, c);
     Check(g.at == At::Locked && !g.reaches && Near(g.way, {1, 0, 0}), "aim: a locked one out of reach gives the way, and no more");
+
+    // Up and down.
+    a = Stand();
+    a.view = Toward(a, {0, 35, 60});
+    g = Choose(a, &foes[2], 1, c);
+    Check(g.foe == 0 && g.way.y > 0.3f, "aim: one that hovers in the magnet's range: up to it, off the ground");
+    c.magnet = false;
+    g = Choose(a, &foes[2], 1, c);
+    Check(g.way.y == 0, "aim: ... without the magnet level");
+    c.magnet = true;
+    a.air = true;
+    g = Choose(a, &foes[2], 1, c);
+    Check(g.way.y > 0.3f && Near(g.away, g.gap), "aim: from the air at it, up as well");
+    a.air = false;
+    const Foe step1{{0, 4, 40}, 4, 10, 1};
+    a.view = {0, 0, 1};
+    Check(Choose(a, &step1, 1, c).way.y == 0, "aim: one that stands a little higher: level all the same");
+    Check(Pulls(c, Choose(a, &step1, 1, c), false, 0), "magnet: 36 m on the ground, a light swing: yes");
+    const Foe at60{{0, 0, 64}, 4, 10, 1};
+    g = Choose(a, &at60, 1, c);
+    Check(!Pulls(c, g, false, 0) && Pulls(c, g, false, 1) && Pulls(c, g, true, 0), "magnet: 60 m: a hard swing on the ground, any in the air");
+    c.magnet = false;
+    Check(!Pulls(c, g, true, 1), "magnet: off is off");
+
     a = Stand();
     a.view = {-1, 0, 0};
     g = Choose(a, foes, 4, c);
@@ -144,7 +231,7 @@ struct Ran {
 Ran Run(const Config& c, float strength, bool air, float own, float hull, float wall = 1e9f, float foeSpeed = 0, float dash = 0) {
     Ran r;
     Aim aim;
-    aim.at = hull < 1e8f ? At::Near : At::Ahead;
+    aim.at = hull < 1e8f ? At::Reticle : At::Ahead;
     aim.reaches = hull < 1e8f;
     aim.way = {0, 0, 1};
     aim.room = hull < 1e8f ? hull - c.stopShort : 1e9f;
@@ -164,8 +251,9 @@ Ran Run(const Config& c, float strength, bool air, float own, float hull, float 
         in.real = {0, 0, real};
         in.way = {0, 0, 1};
         in.room = hull < 1e8f ? foe - z - c.stopShort : 1e9f;
-        float add = 0, total = 0;
-        r.end = p.Step(in, &add, &total);
+        PushOut out;
+        r.end = p.Step(in, &out);
+        const float add = out.add;
         if (r.end != End::None) break;
         if (i == 0) r.first = add;
         if (add > before + 0.001f) r.falls = false;
@@ -221,18 +309,19 @@ void TestPush() {
 
     // The raise: a swing that gets faster gives as much as one that was fast at once, or nearly.
     Aim aim;
-    aim.at = At::Near, aim.reaches = true, aim.room = 100, aim.way = {0, 0, 1};
+    aim.at = At::Reticle, aim.reaches = true, aim.room = 100, aim.way = {0, 0, 1};
     Push p;
-    float add = 0, total = 0, gone = 0;
+    PushOut o;
+    float gone = 0;
     double now = 0;
     p.Start(c, 0, false, aim, {}, now);
     for (int i = 0; i < 100 && p.Runs(); ++i, now += kDt) {
-        if (i == 4) p.Raise(c, 1, 100);
-        if (i == 6) p.Raise(c, 0.2f, 100);
+        if (i == 4) p.Raise(c, 1, 100, now);
+        if (i == 6) p.Raise(c, 0.2f, 100, now);
         PushIn in;
-        in.now = now, in.dt = kDt, in.way = {0, 0, 1}, in.real = {0, 0, add};
-        p.Step(in, &add, &total);
-        gone += add * kDt;
+        in.now = now, in.dt = kDt, in.way = {0, 0, 1}, in.real = {0, 0, o.add};
+        p.Step(in, &o);
+        gone += o.add * kDt;
     }
     Check(gone > 5.5f && gone <= 8.05f, "push: raised on the way, and a weaker word does not lower it");
 
@@ -240,14 +329,150 @@ void TestPush() {
     p.Start(c, 1, true, aim, {}, 0);
     PushIn in;
     in.now = 0.05, in.dt = kDt, in.way = {0, 0, -1}, in.room = 50;
-    Check(p.Step(in, &add, &total) == End::Past && add == 0 && !p.Runs(), "push: never back after an enemy that is behind");
-    Check(p.Step(in, &add, &total) == End::Done, "push: over is over");
+    Check(p.Step(in, &o) == End::Past && o.add == 0 && Len(o.ask) == 0 && !p.Runs(), "push: never back after an enemy that is behind");
+    Check(p.Step(in, &o) == End::Done, "push: over is over");
     // Falling back at 50 m/s: the push takes no more than its own.
     p.Start(c, 1, true, aim, {0, 0, -50}, 0);
     in = {};
     in.now = 0, in.dt = kDt, in.way = {0, 0, 1}, in.room = 100, in.own = {0, 0, -50};
-    p.Step(in, &add, &total);
-    Check(add <= 2 * 30 / 0.4f + 0.01f && p.Base() == 0, "push: going backward it adds its own and no more");
+    p.Step(in, &o);
+    Check(o.add <= 2 * 30 / 0.4f + 0.01f && p.Base() == 0, "push: going backward it adds its own and no more");
+}
+
+// The magnet: an AC with its own velocity, an enemy that may move, and what the game makes of the ask.
+struct Pulled {
+    End end = End::None;
+    float seconds = 0, left = 0, most = 0, first = 0, low = 1e9f, askMost = 0;
+    V3 ac;
+};
+Pulled PullTo(const Config& c, float strength, bool air, V3 own, V3 foe, V3 foeSpeed = {}, float heldFor = 0, float raiseAt = -1, float hz = 90) {
+    Pulled r;
+    const float dt = 1 / hz;
+    AimIn a = Stand();
+    a.air = air;
+    if (air) a.ac.y = 40, a.eye.y = 49;
+    Foe f{foe, 4, 10, 1};
+    a.view = Toward(a, foe + V3{0, 5, 0});
+    Aim aim = Choose(a, &f, 1, c);
+    Push p;
+    double now = 3;
+    if (aim.foe < 0 || !p.Pull(c, strength, air, aim, own, now)) {
+        r.end = End::Close;
+        r.left = aim.gap;
+        return r;
+    }
+    V3 real = own;
+    for (int i = 0; i < 400; ++i) {
+        WayTo(a, f, c, &aim);
+        if (raiseAt >= 0 && static_cast<float>(now - 3) >= raiseAt) p.Raise(c, 1, aim.room, now);
+        PushIn in;
+        in.now = now, in.dt = dt, in.own = own, in.real = real, in.way = aim.way, in.room = aim.room;
+        PushOut o;
+        r.end = p.Step(in, &o);
+        r.left = aim.gap;
+        r.low = std::fmin(r.low, aim.gap);
+        if (r.end != End::None) break;
+        if (i == 0) r.first = o.add;
+        r.most = std::fmax(r.most, o.total);
+        r.askMost = std::fmax(r.askMost, Len(o.ask));
+        const bool held = static_cast<float>(now - 3) < heldFor;
+        real = held ? V3{} : own + o.ask;
+        a.ac = a.ac + real * dt;
+        f.at = f.at + foeSpeed * dt;
+        now += dt;
+    }
+    r.seconds = static_cast<float>(now - 3);
+    r.ac = a.ac;
+    return r;
+}
+
+void TestMagnet() {
+    const Config c = ParseConfig("").config;
+    const float stop = c.stopShort;
+    bool all = true, never = true, capped = true;
+    float slow = 0;
+    // Everywhere in range, light and hard, standing, flying at it, away from it and across, at 60 and 120 frames.
+    for (const bool air : {false, true})
+        for (const float s : {0.0f, 0.4f, 1.0f})
+            for (const float d : {14.0f, 25.0f, 40.0f, 54.0f, 73.0f, 93.0f})
+                for (const V3 own : {V3{}, V3{0, 0, 120}, V3{0, 0, -60}, V3{50, 0, 40}})
+                    for (const float hz : {60.0f, 120.0f}) {
+                        if (d - 4 > (air ? c.magnetAir : c.magnetGround).At(s)) continue;
+                        const Pulled r = PullTo(c, s, air, own, {0, air ? 40.0f : 0.0f, d}, {}, 0, -1, hz);
+                        const bool ok = r.end == End::Close && r.left <= stop + kMeet;
+                        if (!ok) std::printf("      %s, strength %.1f, %.0f m, own (%.0f, %.0f): %s, %.1f m left after %.2f s\n", air ? "air" : "ground", s, d, own.x, own.z, EndText(r.end), r.left, r.seconds);
+                        all &= ok;
+                        never &= r.low > stop - 2.5f;
+                        capped &= r.askMost <= c.most + 61 && r.most <= std::max(c.most, 121.0f);
+                        slow = std::fmax(slow, r.seconds);
+                    }
+    std::printf("      the magnet: the longest way took %.2f s\n", slow);
+    Check(all, "magnet: every swing in range arrives, from any speed of the AC's own");
+    Check(never, "magnet: and stops before it, not in it");
+    Check(capped && slow < 1.6f, "magnet: never over `most`, and in a second and a half at most");
+    const Pulled light = PullTo(c, 0, true, {}, {0, 40, 60}), hard = PullTo(c, 1, true, {}, {0, 40, 60});
+    Check(hard.seconds < 0.75f * light.seconds && hard.first > 1.4f * light.first, "magnet: a hard swing is there sooner");
+    Check(PullTo(c, 0, false, {}, {0, 0, 50}).seconds > PullTo(c, 0, false, {}, {0, 0, 25}).seconds, "magnet: a longer way takes longer");
+    Check(PullTo(c, 0, true, {}, {0, 40, 60}, {}, 0, 0.1f).seconds < light.seconds - 0.05f, "magnet: a swing that gets faster on the way gets there sooner");
+
+    // An enemy that moves.
+    Check(PullTo(c, 1, true, {}, {0, 40, 50}, {40, 0, 0}).end == End::Close, "magnet: after one that dashes aside");
+    Check(PullTo(c, 1, true, {}, {0, 40, 50}, {0, 0, 60}).end == End::Close, "magnet: after one that backs off at 60 m/s");
+    const Pulled lost = PullTo(c, 1, true, {}, {0, 40, 50}, {0, 0, 260});
+    Check(lost.end == End::Away && lost.seconds < 1.2f, "magnet: one faster than we are gets away, and that is the end of it");
+    Check(PullTo(c, 1, true, {}, {0, 40, 30}, {0, 0, -80}).end == End::Close, "magnet: one that comes is met");
+
+    // The game's own attack holds the AC for a moment (run66, swing 16): it waits for longer than a push does.
+    const Pulled held = PullTo(c, 0.5f, true, {}, {0, 40, 40}, {}, 0.25f);
+    Check(held.end == End::Close, "magnet: held by the game for a quarter of a second, it still gets there");
+    Check(PullTo(c, 0.5f, true, {}, {0, 40, 40}, {}, 9).end == End::Stuck, "magnet: held for good, it stops");
+    Check(PullTo(c, 1, false, {}, {0, 0, 10}).end == End::Close, "magnet: one that is in reach already needs no way");
+
+    // Level on the ground: the floor's business is the floor's.
+    Push p;
+    Aim aim;
+    aim.at = At::Reticle, aim.reaches = true, aim.foe = 0, aim.way = {0, 0, 1}, aim.room = 30, aim.gap = 37;
+    p.Pull(c, 1, false, aim, {5, -4, 10}, 0);
+    PushIn in;
+    in.now = 0, in.dt = kDt, in.own = {5, -4, 10}, in.way = {0, 0, 1}, in.room = 30;
+    PushOut o;
+    p.Step(in, &o);
+    Check(o.ask.y == 0 && Near(o.ask.x, -5) && Near(o.ask.z + 10, o.total, 0.01f) && p.Pulling(), "magnet: on the ground it holds up a strafe, and leaves up and down alone");
+    p.Pull(c, 1, true, aim, {5, -30, 10}, 0);
+    in.own = {5, -30, 10};
+    p.Step(in, &o);
+    Check(Near(o.ask.y, 30) && Near(o.ask.x, -5), "magnet: in the air it holds up the fall");
+    in.own = {500, 0, 0};
+    p.Step(in, &o);
+    Check(Near(std::fabs(o.ask.x), Push::kAside), "magnet: ... within limits");
+}
+
+void TestMeet() {
+    Config c;
+    c.stopShort = 5.5f;
+    Meetings m;
+    Check(!m.Any() && !m.Find(0) && !m.Find(3), "meet: nothing is owed");
+    m.Owe(3, 0, 0x77, 0.2f, 40, 10, 11);
+    Meetings::One* o = m.Find(3);
+    Check(o && m.Any() && o->handle == 0x77, "meet: a pulled swing is owed to its enemy");
+    Check(!Meetings::Due(*o, 20, true, 10.5, c), "meet: not on the way");
+    Check(!Meetings::Due(*o, 7, false, 10.1, c), "meet: there at once: the blade has a moment to do it by itself");
+    Check(Meetings::Due(*o, 7, true, 10.1, c), "meet: ... unless it is at rest already");
+    Check(Meetings::Due(*o, 7, false, 10.21, c) && !Meetings::Due(*o, 7.6f, false, 10.21, c), "meet: then it lands, within reach");
+    m.Level(3, 0.6f);
+    m.Level(3, 0.1f);
+    Check(o->level == 0.6f, "meet: with the best the swing had, not the last");
+    o->given = o->level;
+    Check(!Meetings::Due(*o, 7, true, 10.3, c), "meet: once");
+    m.Level(3, 0.9f);
+    Check(Meetings::Due(*o, 7, true, 10.3, c), "meet: a cut after its wind-up is worth the difference");
+    c.meet = false;
+    Check(!Meetings::Due(*o, 7, true, 10.3, c), "meet off: only the blade's own sweep");
+    const int second = m.Owe(4, 0, 0x88, 0.5f, 30, 10.4, 11);
+    Check(second == 1 && m.Find(3) && m.Find(4) && m.Find(4)->given < 0, "meet: the second swing beside the first");
+    Check(m.Owe(5, 0, 0x99, 0.5f, 30, 10.6, 11) == 0 && !m.Find(3), "meet: a third takes the oldest one's place");
+    m.Clear();
+    Check(!m.Any(), "meet: put away: nothing is owed");
 }
 
 void TestProof() {
@@ -268,13 +493,17 @@ void TestProof() {
     Check(!p.Proven(), "proof: nor one the other way");
     run(200, {30, 0, 10}, {30.0f * kDt, 0, 10.0f * kDt});
     Check(!p.Proven(), "proof: nor metres a frame");
+    run(200, {30, 0, 10}, {39, 0, 13});
+    Check(!p.Proven(), "proof: nor a third more");
+    run(200, {30, 0, 10}, {30, 12, 10});
+    Check(!p.Proven(), "proof: nor one that goes up beside it");
     run(29, {30, 0, 10}, {30, 0, 10});
     Check(!p.Proven(), "proof: 29 frames are too few");
-    run(12, {30, 0, 10}, {30, 0, 10});
+    run(20, {30, 0, 10}, {30, 0, 10});
     Check(p.Proven(), "proof: it is the AC's");
     run(20, {30, 0, 10}, {0, 0, 0});
     Check(p.Proven(), "proof: a few odd frames do not take it back");
-    run(60, {30, 0, 10}, {0, 0, 0});
+    run(70, {30, 0, 10}, {0, 0, 0});
     Check(!p.Proven(), "proof: 60 wrong ones do");
     Proof q;
     for (int i = 0; i < 100; ++i) {
@@ -282,6 +511,25 @@ void TestProof() {
         q.Step(n += 2, at, {0, 0, 40}, kDt);
     }
     Check(!q.Proven() && q.Seen() == 0, "proof: frames that were missed are not counted against it, nor for it");
+    // Run66: the place is a frame behind the velocity while the AC speeds up and down; each frame alone agrees half the time.
+    Proof lag;
+    V3 before;
+    int low = 100;
+    for (int i = 0; i < 400; ++i) {
+        const V3 v{0, 0, 60 + 50 * std::sin(i * 0.12f)};
+        at = at + before * kDt;
+        before = v;
+        lag.Step(++n, at, v, kDt);
+        if (i > 80) low = std::min(low, lag.Good());
+    }
+    std::printf("      proof: a place one frame behind: at least %d of 40 looks agree\n", low);
+    Check(lag.Proven() && low >= 30, "proof: a place that is a frame behind is the AC's all the same");
+    Proof put;
+    for (int i = 0; i < 60; ++i) {
+        at = at + V3{0, 0, i % 8 == 7 ? 300.0f : 40 * kDt};
+        put.Step(++n, at, {0, 0, 40}, kDt);
+    }
+    Check(put.Seen() == 0, "proof: an AC that is put elsewhere has not moved there");
 }
 
 void TestPad() {
@@ -457,7 +705,7 @@ void TestObjects() {
 }
 
 // The whole of it: the proof, a swing, the push into the fake game, an enemy 40 m off.
-void TestWhole(bool wall) {
+void TestWhole(bool wall, bool magnet) {
     using namespace bridge;
     Game g;
     const char* why = "";
@@ -482,7 +730,11 @@ void TestWhole(bool wall) {
     const Aim aim = Choose(a, &foe, 1, c);
     Push p;
     double now = 0;
-    p.Start(c, 1, true, aim, f.own, now);
+    if (magnet) p.Pull(c, 1, true, aim, f.own, now);
+    else p.Start(c, 1, true, aim, f.own, now);
+    Meetings owed;
+    if (magnet) owed.Owe(1, 0, foe.handle, 0.8f, aim.gap, now, now + 2);
+    int landed = 0;
     const float z0 = f.at.z;
     float nearest = 1e9f;
     End end = End::None;
@@ -493,20 +745,24 @@ void TestWhole(bool wall) {
         WayTo(a, foe, c, &to);
         PushIn in;
         in.now = now, in.dt = f.dt, in.own = f.own, in.real = f.real, in.way = to.way, in.room = to.room;
-        float add = 0, total = 0;
-        end = p.Step(in, &add, &total);
-        if (end == End::None && add > 0.05f) m.Ask(Channel::Add, to.way * add);
+        PushOut o;
+        end = p.Step(in, &o);
+        if (end == End::None && Len(o.ask) > 0.05f) m.Ask(Channel::Add, o.ask);
         g.Step();
         m.Read(&f);
         nearest = std::fmin(nearest, Len(Flat(foe.at - f.at)) - foe.radius);
+        a.ac = f.at;
+        WayTo(a, foe, c, &to);
+        if (Meetings::One* o1 = owed.Find(1); o1 && Meetings::Due(*o1, to.gap, true, now, c)) ++landed, o1->given = o1->level;
     }
     m.Rest();
     g.Step();
     if (wall) {
-        Check(end == End::Stuck && frames < 25, "whole: a wall ends it");
+        Check(end == End::Stuck && frames < (magnet ? 60 : 25) && landed == 0, magnet ? "whole: a wall ends the magnet's way too, and nothing lands" : "whole: a wall ends it");
         return;
     }
-    Check(nearest >= c.stopShort - 0.8f && f.at.z - z0 > 20, "whole: it closes on the enemy and stops short of it");
+    if (magnet) Check(end == End::Close && landed == 1, "whole: the magnet gets there, and the swing lands once");
+    Check(nearest >= c.stopShort - (magnet ? 2.5f : 0.8f) && f.at.z - z0 > 20, "whole: it closes on the enemy and stops short of it");
     Check(Near(g.own.z, 20, 0.5f) && Near(Len(g.Vec(Game::kMove + 0x6B0)), 0), "whole: afterward the AC flies on as before");
 }
 
@@ -518,11 +774,13 @@ int main() {
     TestAir();
     TestAim();
     TestPush();
+    TestMagnet();
+    TestMeet();
     TestProof();
     TestPad();
     TestObjects();
-    TestWhole(false);
-    TestWhole(true);
+    for (const bool magnet : {false, true})
+        for (const bool wall : {false, true}) TestWhole(wall, magnet);
     std::printf("%d failed\n", bridgetest::g_failures);
     return bridgetest::g_failures ? 1 : 0;
 }

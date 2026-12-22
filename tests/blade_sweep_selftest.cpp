@@ -637,6 +637,121 @@ void EngineTests() {
     }
 }
 
+// A swing that the push carried to a body lands as it arrives (HitBook::Land), beside the blade's own sweep.
+void LandTests() {
+    HitRules r;
+    HitPay p;
+    const int full = 4000;
+    {
+        HitBook b;
+        Check(b.Land(r, 1, 1, 77, 1000, &p) && p.kind == HitKind::Cut && p.ap == full, "land: a full swing, whole");
+        Check(b.Land(r, 1, 1, 77, 1020, &p) && p.kind == HitKind::None && p.ap == 0, "land: once");
+        Check(b.Step(r, Lit({}, {}, 1040, 1, 1), 77, Touch(1), 0.022f, 1040).ap == 0, "land: the sweep of that swing afterwards takes nothing more");
+        Check(b.Land(r, 2, 1, 77, 1100, &p) && p.ap == full, "land: the second swing lands too, however soon");
+        Check(b.Land(r, 2, 1, 78, 1100, &p) && p.ap == full, "land: on another enemy as well");
+    }
+    {
+        HitBook b;
+        const int first = b.Step(r, Lit({}, {}, 1000, 0.5f, 1), 77, Touch(0.1f), 0.022f, 1000).ap;
+        Check(first > 0 && !b.Land(r, 1, 1, 77, 1100, &p) && p.ap == 0, "land: a swing whose sweep was there first does not land again");
+    }
+    {
+        HitBook b;
+        b.Land(r, 1, 0.2f, 77, 1000, &p);
+        const int weak = p.ap;
+        Check(b.Land(r, 1, 0.9f, 77, 1300, &p) && p.kind == HitKind::Deeper && p.ap > 0 && weak + p.ap <= full, "land: a wind-up that became a cut: the difference");
+        const int both = weak + p.ap;
+        Check(b.Land(r, 1, 0.3f, 77, 1400, &p) && p.ap == 0, "land: ... never downward");
+        const int more = b.Step(r, Lit({}, {}, 1420, 1, 1), 77, Touch(1), 0.022f, 1420).ap;
+        Check(both + more == full, "land: with the sweep never more than one full hit");
+    }
+    {
+        // The second swing's sweep is there before the first has arrived.
+        HitBook b;
+        b.Step(r, Lit({}, {}, 1000, 1, 2), 77, Touch(1), 0.022f, 1000);
+        Check(b.Land(r, 1, 1, 77, 1050, &p) && p.ap == full && b.Land(r, 1, 1, 77, 1060, &p) == false, "land: a swing overtaken by the next lands once");
+        Check(b.Step(r, Lit({}, {}, 1070, 1, 2), 77, Touch(1), 0.022f, 1070).ap == 0 && !b.Land(r, 2, 1, 77, 1080, &p), "land: ... and the later one's line is as it was");
+        HitBook c;
+        c.Step(r, Lit({}, {}, 1000, 1, 1), 77, Touch(1), 0.022f, 1000);
+        c.Step(r, Lit({}, {}, 1400, 1, 2), 77, Touch(1), 0.022f, 1400);
+        Check(!c.Land(r, 1, 1, 77, 1450, &p), "land: both swept: nothing is left to land");
+    }
+
+    // The engine: with the game's own checks, and only on those that are near.
+    using bridge::HurtNo;
+    uint64_t now = 50000;
+    HitEvent e;
+    const Config on = ParseConfig("hits on").config, kill = ParseConfig("hits kill").config, say = ParseConfig("hits log").config;
+    {
+        World w;
+        HitEngine g;
+        Check(g.Land(w.m, w.t, on, 0, 1, 1, w.Handle(w.enemy), {0, 5, 4}, now, &e) == LandDone::NotKnown, "land: nobody was looked for yet");
+        g.Refresh(w.m, w.t, on);
+        Check(g.Land(w.m, w.t, on, 0, 1, 1, w.Handle(w.enemy), {0, 5, 4}, now, &e) == LandDone::Hit && e.written && e.landed && e.number == 1 && e.swing == 1 &&
+                  w.Ap(w.enemy) == 1000 && w.Ap(w.ally) == 5000 && w.Ap(w.player) == 9000,
+              "land: the AP goes down, once, and nobody else's");
+        Check(g.Land(w.m, w.t, on, 0, 1, 1, w.Handle(w.enemy), {}, now + 5, &e) == LandDone::NoMore && w.Ap(w.enemy) == 1000, "land: the same again: nothing");
+        Check(g.Land(w.m, w.t, on, 0, 2, 1, w.Handle(w.enemy), {}, now + 9, &e) == LandDone::Hit && w.Ap(w.enemy) == 1 && !e.done.killed, "land: `hits on` leaves the last point");
+        const auto was = w.All();
+        for (const uint64_t who : {w.ally, w.player, w.far})
+            Check(g.Land(w.m, w.t, on, 0, 3, 1, w.Handle(who), {}, now, &e) == LandDone::NotKnown, "land: an ally, the player and one far off are none");
+        Check(g.Land(w.m, w.t, on, 5, 3, 1, w.Handle(w.enemy), {}, now, &e) == LandDone::NotKnown && g.Land(w.m, w.t, on, 0, 0, 1, w.Handle(w.enemy), {}, now, &e) == LandDone::NotKnown &&
+                  g.Land(w.m, w.t, on, 0, 3, 1, 0, {}, now, &e) == LandDone::NotKnown && w.All() == was,
+              "land: no such arm, no swing, no enemy: not one byte is written");
+    }
+    {
+        World w;
+        HitEngine g;
+        g.Refresh(w.m, w.t, say);
+        const auto was = w.All();
+        Check(g.Land(w.m, w.t, say, 0, 1, 1, w.Handle(w.enemy), {}, now, &e) == LandDone::Hit && !e.written && e.done.after == 1000 && w.All() == was,
+              "land: `hits log` only says what it would be");
+    }
+    {
+        World w;
+        HitEngine g;
+        g.Refresh(w.m, w.t, kill);
+        w.space.Put<int32_t>(w.enemy + 0x1400 + L::kDataAp, 900);
+        Check(g.Land(w.m, w.t, kill, 0, 1, 1, w.Handle(w.enemy), {}, now, &e) == LandDone::Hit && e.done.killed && w.Ap(w.enemy) == 0, "land: `hits kill`: it dies");
+        Check(g.Land(w.m, w.t, kill, 0, 2, 1, w.Handle(w.enemy), {}, now, &e) == LandDone::NotKnown, "land: the second swing finds it dead");
+    }
+    {
+        World w;
+        HitEngine g;
+        g.Refresh(w.m, w.t, kill);
+        w.space.Put<uint8_t>(w.enemy + L::kChrTeam, 3);  // changed sides on the way
+        const auto was = w.All();
+        Check(g.Land(w.m, w.t, kill, 0, 1, 1, w.Handle(w.enemy), {}, now, &e) == LandDone::Hit && !e.written && e.done.no == HurtNo::NotAnEnemy && w.All() == was,
+              "land: every check of the writer stands");
+    }
+    {
+        // By the sweep of the engine first, then on arrival.
+        World w;
+        HitEngine g;
+        g.Refresh(w.m, w.t, on);
+        uint64_t at = now;
+        Swing(w, g, on, 0, 1, &at);
+        const int left = w.Ap(w.enemy);
+        Check(left < 5000 && g.Land(w.m, w.t, on, 0, 1, 1, w.Handle(w.enemy), {}, at, &e) == LandDone::Swept && w.Ap(w.enemy) == left, "land: swept already: nothing more");
+    }
+
+    // Alive, in four small reads.
+    World w;
+    bridge::Target g;
+    bridge::ReadTarget(w.m, w.t, w.enemy, &g);
+    Check(bridge::StillUp(w.m, g), "up: alive and the same");
+    auto not_ = [&](const char* what, auto change) {
+        World x;
+        change(x);
+        Check(!bridge::StillUp(x.m, g), what);
+    };
+    not_("up: no AP", [](World& x) { x.space.Put<int32_t>(x.enemy + 0x1400 + L::kDataAp, 0); });
+    not_("up: dying", [](World& x) { x.space.Put<uint8_t>(x.enemy + L::kChrDying, 1); });
+    not_("up: another in its place", [](World& x) { x.space.Put<uint64_t>(x.enemy + L::kChrHandle, 0x1410009999ull); });
+    not_("up: its data is another's", [](World& x) { x.space.Put<uint64_t>(x.enemy + 0x1400 + L::kModuleChr, x.ally); });
+    Check(!bridge::StillUp(w.m, bridge::Target{}), "up: nobody is not up");
+}
+
 }  // namespace
 
 int main() {
@@ -647,6 +762,7 @@ int main() {
     ReaderTests();
     WriterTests();
     EngineTests();
+    LandTests();
     std::printf("%s: %d failure(s)\n", bridgetest::g_failures ? "FAILED" : "passed", bridgetest::g_failures);
     return bridgetest::g_failures ? 1 : 0;
 }

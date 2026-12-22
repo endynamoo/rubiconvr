@@ -41,6 +41,8 @@ struct Config {
     float swingFrom = 30, swingEnd = 14;  // starts, ends
     float swingFull = 120;                // a full swing: Blade::swing is 1
     float swingSweep = 3;                 // metres the tip goes before it counts as a swing
+    float swingRest = 0;                  // s after a swing: a stroke that starts sooner is part of it (0: each counts)
+    float swingMost = 0.9f;               // s: ... for so long after it was counted, and no longer
     float handMost = 15;                  // the PLAYER's hand, m/s: faster is the tracking, not an arm
     bool log = true;                      // the line a second
     sword::Config sword;                  // the game's sword: its own rules over all this (blade/Sword.h)
@@ -97,6 +99,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"release", &c.release, 0.05f, 0.95f},      {"lost", &c.lost, 0.1f, 60},
         {"swing_from", &c.swingFrom, 1, 1000},      {"swing_end", &c.swingEnd, 0, 1000},
         {"swing_full", &c.swingFull, 1, 2000},      {"swing_sweep", &c.swingSweep, 0, 100},
+        {"swing_rest", &c.swingRest, 0, 3},         {"swing_most", &c.swingMost, 0.1f, 5},
         {"hand_most", &c.handMost, 1, 100},
     };
     struct Switch {
@@ -187,11 +190,11 @@ inline ConfigParse ParseConfig(std::string_view text) {
     std::snprintf(s, sizeof(s),
                   "on; %s %s%s; a pull (past %.2f, back under %.2f) switches it, %s; %g m long, %g wide, out along (%.2f ahead, %.2f up, "
                   "%.2f right) from (%.2f, %.2f, %.2f) of the weapon bone, out in %g s, in in %g s; costs %g %% of the energy a second and "
-                  "%g %% to light; damage x%g; a swing from %g m/s, over under %g, full at %g, counted after %g m; a hand over %g m/s is the "
+                  "%g %% to light; damage x%g; a swing from %g m/s, over under %g, full at %g, counted after %g m, the next one %g s after its end; a hand over %g m/s is the "
                   "tracking; a controller gone %g s puts it out%s%s",
                   which, c.any ? "weapon, ANY weapon" : "melee weapon", type, c.press, c.release, hold, c.tuning.length, c.tuning.width,
                   c.axis[0], c.axis[1], c.axis[2], c.root[0], c.root[1], c.root[2], c.outTime, c.inTime, c.tuning.drainShare * 100,
-                  c.tuning.igniteShare * 100, c.tuning.damage, c.swingFrom, c.swingEnd, c.swingFull, c.swingSweep, c.handMost, c.lost,
+                  c.tuning.igniteShare * 100, c.tuning.damage, c.swingFrom, c.swingEnd, c.swingFull, c.swingSweep, c.swingRest, c.handMost, c.lost,
                   c.sim ? "; SIM: no energy taken, nothing hit" : "", c.always ? "; ALWAYS lit" : "");
     r.notes = c.sword.on ? "the GAME'S SWORD: " + sword::Notes(c.sword) + "; " + s : s;
     return r;

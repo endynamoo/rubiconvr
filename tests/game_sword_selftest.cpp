@@ -191,7 +191,7 @@ struct Pilot {
             ++hits;
             hitSwing = b.swings;
         }
-        const sw::RuleOut r = rule.Step({mode == Mode::Play ? dt : 0, b.on, b.swing > 0, b.swings, hits}, c.sword);
+        const sw::RuleOut r = rule.Step({mode == Mode::Play ? dt : 0, b.on, b.swing > 0 || o.swinging, b.swings, hits}, c.sword);
         out = b.on;
         end = r.end;
         if (rule.Used() == 1) cooler.Of(0, weapon[0].id);
@@ -383,9 +383,54 @@ void TheGamesAttack() {
     Drawn p("attack game\n");
     p.Swing(1);
     Check(p.attacks == 1 && p.pays == 0, "attack game: the swing starts the game's own, and we take nothing");
+    p.Run(0.4f);
     p.Swing(-1);
     p.Run(0.7f);
     Check(p.attacks == 2 && !p.b.on && p.cools == 0 && !p.g.Hot(), "the second swing asks again, and the heat is the game's");
+}
+
+// Two moments of run66 (2026-12-22, 14:08:17 and 14:08:33): the way back of an arm was counted as the second swing. Each
+// is played with the words of that day first, so that it is known to be the same moment.
+void OneCutIsOneSwing() {
+    const std::string then = "swing_from 45\nswing_sweep 2\nswing_rest 0\n";
+    for (const bool old : {true, false}) {
+        // Counted at 60 m/s (64 at most); 0.32 s later the arm comes the other way, at 76 and then 94.
+        Drawn p(old ? then : "");
+        p.Sweep(50, 0.24f, -1);
+        const float first = p.b.swingTop;
+        const double at1 = p.b.swungAt;
+        p.Run(0.05f);
+        p.Sweep(100, 0.30f, 1);
+        std::printf("      %s: a wind-up at %.0f m/s, the cut at %.0f: %u swing(s)\n", old ? "run66's words" : "now", first, p.b.swingTop, p.b.swings);
+        if (old) {
+            Check(p.b.swings == 2 && first > 55 && first < 75, "run66, 14:08:17: a wind-up and its cut were two swings");
+        } else {
+            Check(p.b.swings == 1 && p.rule.Used() == 1 && p.b.on, "a wind-up and its cut are one swing, and the sword stays for the second");
+            Check(p.b.swingTop > 85 && first < 75 && p.b.swungAt == at1, "... as strong as the cut, and from the moment the wind-up was counted");
+            Check(p.peak > 0.5f, "... and the cut cuts");
+            p.Run(0.4f);
+            p.Swing(-1);
+            Check(p.b.swings == 2 && p.rule.Used() == 2 && p.pays == 1, "a cut after a rest is the second");
+        }
+
+        // Counted at 69 m/s (74 at most); the hand comes back to its place, 0.22 s later, at 42.
+        Drawn q(old ? then : "");
+        q.Sweep(60, 0.30f, 1);
+        const float cut = q.b.swingTop;
+        q.Sweep(42, 0.30f, -1);
+        std::printf("      %s: a cut at %.0f m/s, the way back at %.0f: %u swing(s)\n", old ? "run66's words" : "now", cut, q.b.swingTop, q.b.swings);
+        if (old) {
+            Check(q.b.swings == 2, "run66, 14:08:33: the way back was the second swing");
+        } else {
+            Check(q.b.swings == 1 && q.b.swingTop == cut && q.b.on, "the way back is no swing, and makes none stronger");
+            q.Run(0.4f);
+            q.Swing(1);
+            Check(q.b.swings == 2 && q.pays == 1, "and the next cut is the second");
+        }
+    }
+    Drawn r;
+    for (int i = 0; i < 8; ++i) r.Swing(i % 2 ? -1.0f : 1.0f);
+    Check(r.pays == 1 && r.b.swings == 2, "an arm that never rests has two swings all the same: one lasts 0.9 s at most");
 }
 
 // The rule alone, with what the flow would rarely do.
@@ -403,8 +448,10 @@ void OddSteps() {
     Check(!o.pay && !o.end && r.Used() == 2, "the last one cuts on while it goes");
     for (int i = 0; i < 40; ++i) o = r.Step({0.01f, true, true, 10, 3}, c);
     Check(!o.end, "for 0.4 s");
-    for (int i = 0; i < 25; ++i) o = r.Step({0.01f, true, true, 10, 3}, c);
-    Check(o.end, "but not for ever: over after 0.6 s");
+    for (int i = 0; i < 75; ++i) o = r.Step({0.01f, true, true, 10, 3}, c);
+    Check(!o.end, "and longer: a wind-up and its cut are one");
+    for (int i = 0; i < 10; ++i) o = r.Step({0.01f, true, true, 10, 3}, c);
+    Check(o.end, "but not for ever: over after 1.2 s");
     o = r.Step({0.01f, true, true, 11, 3}, c);
     Check(o.end && !o.pay && r.Used() == 2, "a third swing pays nothing and is none");
     o = r.Step({0.01f, false, false, 11, 3}, c);
@@ -430,7 +477,7 @@ void TheHeat() {
     Drawn p("swings 1\n");
     p.clobber = true;
     p.Swing(1);
-    p.Run(0.2f);
+    p.Run(0.5f);
     Check(p.g.Hot() && p.cools == 2, "the game wrote over it in the same moment: written again, and it holds");
 
     Drawn a("swings 1\n");
@@ -516,6 +563,7 @@ int main() {
     TwoSwings();
     CoolingTime();
     OnlyOneSwing();
+    OneCutIsOneSwing();
     PayAtHit();
     TheGamesAttack();
     OddSteps();
