@@ -62,6 +62,7 @@ struct Play {
     bool havePlan[2] = {}, gunSeen[2] = {true, true}, grip[2] = {};
     V3 palm;                     // the drawn palm from the hand bone, metres in the hand's frame
     int loads[2] = {};           // events that loaded each weapon
+    PartWork::Last shut[2];      // how the newest part of each was shut: told with that event only
     float pulls = 0;             // the most the drawn hand moved in a step, cm
     V3 lastDrawn[2];
     bool hadDrawn = false;
@@ -177,6 +178,7 @@ struct Play {
             seq = f.eventSeq;
             if (f.event != Event::None) {
                 events.push_back(f.event);
+                if (f.event == Event::PartShut) shut[static_cast<int>(f.eventWeapon)] = out.lastShut[static_cast<int>(f.eventWeapon)];
                 weapons.push_back(f.eventWeapon);
                 flows.push_back(f);
                 if (Loads(f)) {
@@ -1787,6 +1789,7 @@ void AnyPlan(Play* p, int i, int n) {
     PartStep& last = w.part[w.parts - 1];
     last.kind = n % 4 == 1 ? PartKind::Pull : n % 4 == 2 ? PartKind::Turn : PartKind::Press;
     if (n % 4 == 1) last.along = {-1, 0, 0};
+    if (n % 4 == 3) last.along = {-0.86f, i ? -0.51f : 0.51f, 0};
     last.shut.r0 = {0.8f, 0.6f, 0};
     last.shut.r1 = {-0.6f, 0.8f, 0};
     Give(p, i, w);
@@ -1977,6 +1980,268 @@ void PartsByHand() {
                 }
         Check(hit == all, "25 to 800 cm/s, 30 to 120 frames a second: shut, every time");
         if (hit != all) std::printf("      %d of %d\n", hit, all);
+    }
+}
+
+// ---- Straight into the gun ----
+
+void Slam(Play* p);
+
+// A cover that goes home on a slant, 0.43 m back and 0.255 m down: 6.1 cm of the hand's, 3.1 of them down. Made up.
+WeaponPlan Slanted(int i) {
+    const float up = i ? 1.0f : -1.0f;
+    WeaponPlan w = Cover(i, 0.5f);
+    PartStep& s = w.part[0];
+    s.along = {-0.86023f, -0.5099f * up, 0};
+    s.shut.t = {0.1f, 0.55f * up, 0};
+    s.open.t = s.shut.t - s.along * s.travel;
+    s.touch = s.open.t;
+    return w;
+}
+// The hand with its palm so many cm further into the gun than the open part's face, ahead along the barrel, and across it.
+V3 InTo(const Play& p, int i, float past, float ahead = 0, float across = 0) {
+    const PartStep& s = p.plan[i].part[0];
+    return InGun(p, i, s.touch + V3{ahead, (i ? -1.0f : 1.0f) * (past - kPalm), across} * (1 / kMetre));
+}
+// Its magazine is in, the cover up, the hand high over it; nobody shuts it for a long time.
+Play Slant(int i, const WeaponPlan& w, float tilt = 0) {
+    Play p;
+    p.c.partsWait = 30;
+    p.tilt[i] = tilt;
+    Ready(&p, i, w);
+    p.Move(1 - i, InTo(p, i, 3, 0, 26), 0.25f);
+    p.Move(1 - i, InTo(p, i, -9, 0, 26), 0.25f);
+    p.Move(1 - i, InTo(p, i, -9), 0.25f);
+    return p;
+}
+
+void PartsStraight() {
+    for (int i = 0; i < 2; ++i) {
+        const float up = i ? 1.0f : -1.0f;
+        const Way way(Slanted(i).part[0], 0.0819f, 11, up);
+        Check(way.into && Near(way.in.y, -up) && Near(way.length, 6.105f, 0.01f) && Near(way.inward, 3.11f, 0.01f) && Near(way.sinks, way.inward),
+              i ? "a cover on a slant on the right gun: its own way, or half as far straight down" : "the left gun, mirrored: the same, down is its own +y");
+        for (float tilt : {0.0f, 35.0f}) {
+            // Straight down, slowly.
+            Play p = Slant(i, Slanted(i), tilt);
+            Check(p.Count(Event::PartTouched) == 0 && p.out.parts.open[i][0] == 1, "over it: it has not moved");
+            bool honest = true;
+            float shutAt = -1, touchedAt = -99;
+            for (float past = -9; past < 8 && shutAt < 0; past += 8 * kStep) {
+                p.hand[1 - i] = InTo(p, i, past);
+                p.Step();
+                if (touchedAt < -9 && p.Count(Event::PartTouched)) touchedAt = past;
+                const float gone = 1 - p.out.parts.open[i][0];
+                if (gone < 0.74f) honest = honest && std::fabs(gone - std::max(past, 0.0f) / way.inward) < 0.02f;
+                if (p.loads[i]) shutAt = past;
+            }
+            Check(honest && touchedAt >= 0 && touchedAt < 0.1f, "straight down, slowly: it moves when the palm is on it, by the palm's share of the 3 cm");
+            Check(shutAt > 0.74f * way.inward && shutAt < way.inward && p.Last().byHand && p.shut[i].straight && !p.shut[i].slap && p.ammo[i].inMagazine == 30,
+                  "... and is shut in its last quarter: loaded");
+        }
+        {
+            // Along its own way, and halfway between.
+            Play p = Slant(i, Slanted(i));
+            p.Move(1 - i, AtPart(p, i, 0, -7), 0.2f);
+            float own = -1;
+            for (float past = -7; past < 9 && own < 0; past += 8 * kStep) {
+                p.hand[1 - i] = AtPart(p, i, 0, past);
+                p.Step();
+                if (p.loads[i]) own = past;
+            }
+            Check(own > 0.74f * way.length && own < way.length, "back and down along its own way: that whole way, as before");
+            Play q = Slant(i, Slanted(i));
+            for (float past = -9; past < 5; past += 8 * kStep) {
+                q.hand[1 - i] = InTo(q, i, past, -std::max(past, 0.0f));
+                q.Step();
+            }
+            Check(q.loads[i] == 1 && q.Last().byHand, "down, and as far back with it: shut");
+            // Back over 2 cm of the way first, then down.
+            Play r = Slant(i, Slanted(i));
+            for (float t = 0; t < 1; t += kStep) {
+                r.hand[1 - i] = InTo(r, i, t < 0.5f ? -9 + 20 * t : 1 + 8 * (t - 0.5f), t < 0.5f ? 0 : -8 * std::min(t - 0.5f, 0.25f));
+                r.Step();
+            }
+            Check(r.loads[i] == 1, "slid back and pressed: shut");
+        }
+        {
+            // A slap: in at 2 m/s, no deeper than 1.8 cm, and up again.
+            Play p = Slant(i, Slanted(i));
+            const float t0 = p.now;
+            for (float past = -9; past < 1.8f; past += 200 * kStep) {
+                p.hand[1 - i] = InTo(p, i, std::min(past, 1.8f));
+                p.Step();
+            }
+            p.hand[1 - i] = InTo(p, i, 1.8f);
+            p.Step();
+            p.Move(1 - i, InTo(p, i, -9), 0.1f);
+            Check(p.loads[i] == 1 && p.shut[i].slap && p.now - t0 < 0.4f, "slapped: 1.8 cm of the 3 are enough");
+            // The same way slowly is no slap.
+            Play q = Slant(i, Slanted(i));
+            q.Move(1 - i, InTo(q, i, 1.4f), 0.5f);
+            q.Move(1 - i, InTo(q, i, -9), 0.3f);
+            q.Run(0.2f);
+            Check(q.loads[i] == 0 && q.out.parts.open[i][0] == 1, "half the way at leisure, and up again: it springs up with the hand");
+        }
+        {
+            // The gun lifted against a palm that stays.
+            Play p = Slant(i, Slanted(i));
+            const V3 still = p.hand[1 - i], gun = p.hand[i];
+            p.Move(i, gun + V3{0, 14, 0}, 0.5f);
+            Check(p.hand[1 - i].y == still.y && p.loads[i] == 1 && p.shut[i].straight, "the gun lifted against a still palm: shut");
+        }
+    }
+    {
+        // A hand that rests: on the open part, on the gun beside and under it, and one that is there when its turn comes.
+        const float place[4][3] = {{0.4f, 0, 0}, {2.5f, 0, 6}, {6, 0, 5}, {5, -8, 0}};
+        for (const auto& at : place) {
+            Play p = Slant(1, Slanted(1));
+            p.Move(0, InTo(p, 1, at[0], at[1], at[2] + 26), 0.3f);  // from the side, at that height
+            p.Move(0, InTo(p, 1, at[0], at[1], at[2]), 0.3f);
+            const float t0 = p.now;
+            p.each = [&] {
+                const float t = p.now - t0;
+                p.hand[0] = InTo(p, 1, at[0] + 0.5f * std::sin(t * 3), at[1] + 0.6f * std::sin(t * 2), at[2] + 0.6f * std::cos(t * 2.6f));
+            };
+            p.Run(6);
+            Check(p.loads[1] == 0 && p.out.parts.open[1][0] > 0.4f, "a hand that rests there, breathing: not shut");
+            if (p.loads[1] || p.out.parts.open[1][0] <= 0.4f) std::printf("      at %g %g %g: %.2f open\n", at[0], at[1], at[2], p.out.parts.open[1][0]);
+            p.each = nullptr;
+        }
+        Play p = Slant(1, Slanted(1));
+        p.Move(0, InTo(p, 1, 0.3f), 0.4f);
+        p.Move(0, InTo(p, 1, 3.4f), 0.4f);
+        Check(p.loads[1] == 1, "... and when it presses, it is");
+    }
+    {
+        // A hand that passes over it: across and along the barrel, both ways, at any height and speed, on a shallow arc.
+        int shut = 0, all = 0;
+        for (float height : {-2.0f, 0.0f, 0.4f, 1.0f, 2.0f, 4.0f})
+            for (float dip : {0.0f, 2.0f})
+                for (float seconds : {0.15f, 0.5f, 1.5f})
+                    for (int side = 0; side < 4; ++side) {
+                        Play p = Slant(1, Slanted(1));
+                        const auto at = [&](float u) {
+                            const float past = height + dip * (1 - u * u), s = (side & 1 ? -30.0f : 30.0f) * u;
+                            return side < 2 ? InTo(p, 1, past, 0, s) : InTo(p, 1, past, s, 0);
+                        };
+                        // It comes to its beginning high over the gun.
+                        p.Move(0, InTo(p, 1, -30), 0.3f);
+                        p.Move(0, at(-1) + V3{0, 25, 0}, 0.3f);
+                        p.Move(0, at(-1), 0.3f);
+                        const int n = std::max(1, static_cast<int>(seconds / kStep));
+                        for (int k = 0; k <= n; ++k) {
+                            p.hand[0] = at(-1 + 2.0f * k / n);
+                            p.Step();
+                        }
+                        p.Run(0.3f);
+                        // From ahead, and three quarters of its height too low: that hits its front and pushes it back.
+                        const bool struck = side == 3 && height + dip > 2.3f;
+                        ++all;
+                        if (p.loads[1] && !struck) {
+                            ++shut;
+                            std::printf("      passing at %g, dip %g, %g s, way %d: shut\n", height, dip, seconds, side);
+                        }
+                    }
+        Check(shut == 0 && all == 144, "passing over it, across and along: not shut");
+    }
+    {
+        // From under the gun, where the magazine went in: up beside it and down again, past it.
+        Play p;
+        p.c.partsWait = 30;
+        Ready(&p, 1, Slanted(1));
+        p.Move(0, InTo(p, 1, 30, 0, 9), 0.3f);
+        p.Move(0, InTo(p, 1, 5, 0, 7), 0.4f);
+        p.Move(0, InTo(p, 1, 30, 0, 9), 0.4f);
+        Check(p.loads[1] == 0, "up beside the gun to under the cover's face, and down again: nothing");
+        p.Move(0, InTo(p, 1, 30), 0.3f);
+        p.Move(0, InTo(p, 1, -14), 0.5f);
+        Check(p.loads[1] == 0 && p.out.parts.open[1][0] == 1, "up from below, through it: nothing");
+        p.Move(0, InTo(p, 1, 4), 0.3f);
+        Check(p.loads[1] == 1, "... and down on it: shut");
+    }
+    {
+        int hit = 0, all = 0;
+        for (float fps : {30.0f, 45.0f, 72.0f, 90.0f, 120.0f})
+            for (float speed : {12.0f, 60.0f, 150.0f, 400.0f, 800.0f})
+                for (float aside : {0.0f, 6.0f, 9.0f}) {
+                    Play p = Slant(1, Slanted(1));
+                    p.Move(0, InTo(p, 1, -9, 0, aside), 0.1f);
+                    ++all;
+                    for (float past = -9; past < 20; past += speed / fps) {
+                        p.hand[0] = InTo(p, 1, past, 0, aside);
+                        p.Step(1 / fps);
+                    }
+                    for (int k = 0; k < 10; ++k) p.Step(1 / fps);
+                    hit += p.loads[1] == 1 && p.Last().byHand;
+                }
+        Check(hit == all, "straight down at 12 to 800 cm/s, 30 to 120 frames a second, up to 9 cm beside it: shut, every time");
+        if (hit != all) std::printf("      %d of %d\n", hit, all);
+    }
+    {
+        // Slammed in, then the cover slapped straight down: perfect.
+        Play p;
+        Give(&p, 1, Slanted(1));
+        Empty(&p, 1);
+        p.Run(0.8f);
+        p.Grab(0, 0);
+        Slam(&p);
+        p.Move(0, InTo(p, 1, 3, 0, 26), 0.2f);
+        p.Move(0, InTo(p, 1, -9), 0.3f);
+        p.Move(0, InTo(p, 1, 4), 0.1f);
+        p.Run(0.2f);
+        Check(p.loads[1] == 1 && p.Last().perfect && p.ammo[1].inMagazine == 35 && p.shut[1].slap, "slammed in and slapped shut: perfect, 35 of 30");
+    }
+    {
+        // One that only slides along the barrel: no way into the gun.
+        WeaponPlan w = Slanted(1);
+        PartStep& s = w.part[0];
+        s.along = {1, 0, 0};
+        s.shut.t = s.open.t + s.along * s.travel;
+        Check(!Way(s, 0.0819f, 11).into && !Way(Cover(1).part[0], 0.0819f, 11).into, "a slide has no way straight in, and a cover that goes straight down needs none");
+        Play p = Slant(1, w);
+        p.Move(0, InTo(p, 1, 9), 0.4f);
+        p.Run(0.2f);
+        Check(p.loads[1] == 0 && p.out.parts.open[1][0] == 1, "a slide pressed down on: nothing");
+        // A hatch on the gun's side: toward the barrel.
+        s.touch = {0.5f, 0.3f, -0.6f};
+        s.along = {-0.8f, 0, 0.6f};
+        s.open.t = s.touch;
+        s.shut.t = s.open.t + s.along * s.travel;
+        const Way hatch(s, 0.0819f, 11);
+        Check(hatch.into && hatch.in.z > 0.98f && std::fabs(hatch.in.y) < 0.2f, "a hatch on a side: straight in is toward the barrel's line");
+        Play q;
+        q.c.partsWait = 30;
+        Ready(&q, 1, w);
+        const auto at = [&](float past) { return InGun(q, 1, s.touch + hatch.in * ((past - kPalm) / kMetre)); };
+        q.Move(0, at(-12), 0.4f);
+        q.Move(0, at(-3), 0.2f);
+        const bool before = q.loads[1] == 0;
+        q.Move(0, at(4), 0.4f);
+        q.Run(0.1f);
+        Check(before && q.loads[1] == 1 && q.shut[1].straight, "... pushed so: shut");
+    }
+    {
+        // The AC's palm lies on it all the way, wherever the player's goes, and never jumps.
+        Play p = Slant(1, Slanted(1));
+        p.pulls = 0;
+        float off = 0;
+        int on = 0;
+        p.each = [&] {
+            const Flow& f = p.out.flow;
+            if (!p.out.partTouched[1] || f.pull < 0.999f || p.now < 0) return;
+            const V3 palm = Into(PoseOf(p.Gun(1)), PoseOf(f.pullTo)).pos * kMetre;
+            const PartStep& s = p.plan[1].part[0];
+            const V3 part = (s.touch + s.along * (s.travel * (1 - p.out.parts.open[1][0]))) * kMetre + V3{0, kPalm, 0};
+            off = std::max(off, vr::Len(palm - part));
+            ++on;
+        };
+        p.Move(0, InTo(p, 1, 2), 0.8f);
+        p.Move(0, InTo(p, 1, 6), 0.4f);
+        p.Run(0.4f);
+        p.each = nullptr;
+        std::printf("      on it for %d steps, at most %.1f cm off its middle; the drawn hand moved %.1f cm a step at most\n", on, off, p.pulls);
+        Check(p.loads[1] == 1 && on > 10 && off < 2.5f && p.pulls < 5, "pressed straight down: the AC's palm rides back with the cover, without a jump");
     }
 }
 
@@ -2620,6 +2885,7 @@ int main() {
     Body();
     Stand();
     PartsByHand();
+    PartsStraight();
     PartsPerfect();
     PartsKinds();
     PartsTrouble();

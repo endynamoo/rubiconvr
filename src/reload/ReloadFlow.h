@@ -1033,7 +1033,7 @@ private:
         if (w.Is(Phase::Theirs)) {
             away_[i] = false;
             if (!out_[i] || !a.ok || !may || !PartWork::Good(in.plan[i], a.weapon)) return;
-            w.Begin(*in.plan[i], u_, c.partsZone);
+            w.Begin(*in.plan[i], u_, c.partsZone, i == I(Arm::Left) ? -1.0f : 1.0f);
         }
         PartHandIn hand;
         const PairOf& p = partEnds_[i];
