@@ -25,6 +25,7 @@
 #include "blade/BladeMesh.h"
 #include "blade/BladePass.h"
 #include "blade/BladeStory.h"
+#include "blade/Sword.h"
 #include "nstereo/PngWrite.h"
 
 using Microsoft::WRL::ComPtr;
@@ -690,6 +691,11 @@ void Pictures(Gpu& g, Pass& pass, const std::string& folder) {
     start.arm[0].flash = 0.75f;
     start.look.flicker = 0.05f;
     shots("blade_2_ignition", start, arm(way), 1);
+    // The game's sword as its preset has it (docs/GAME-SWORD.md): a green flame that runs on from the forearm, beside the fist.
+    const V3 fore = Unit(wrist - elbow), beside = Unit(V3{fore.y, -fore.x, 0});
+    Shot flame = One(wrist + fore * 1.2f - beside * 0.75f, wrist + fore * 9.2f - beside * 0.75f);
+    flame.look = LookOf(ParseDraw(sword::kPreset).config);
+    shots("blade_6_the_sword", flame, arm(fore), 1);
     // A slash from the left to the right, 11 frames of a 90 Hz picture, 130 degrees in 0.16 s.
     auto at = [&](float k) {
         const float a = -1.05f + 2.2f * k;
@@ -766,6 +772,25 @@ void Drawing(const std::string& folder) {
         Check(f[0].places == 16 && f[1].places == 16 && std::max(f[0].worstAcross, f[1].worstAcross) < 0.5 + 0.03 * wide && std::max(std::fabs(f[0].root), std::fabs(f[1].root)) < 2.2 * wide + 2 &&
                   std::max(std::fabs(f[0].tip), std::fabs(f[1].tip)) < 1.5 * tipWide + 2 && std::fabs(f[0].root - f[1].root) < 2 && std::fabs(f[0].tip - f[1].tip) < 2,
               p.name);
+    }
+    {
+        // The game's sword: a flame, fullest in its first third, a thin tail, as long as it says, right for both eyes.
+        Shot s = One(poses[0].root, poses[0].tip);
+        s.look = LookOf(ParseDraw(sword::kPreset).config);
+        const std::vector<uint8_t> p = Draw(g, pass, black, eyes[0], s);
+        const Px a = Where(g, eyes[0], poses[0].root), b = Where(g, eyes[0], poses[0].tip);
+        const double dx = b.x - a.x, dy = b.y - a.y, len = std::sqrt(dx * dx + dy * dy);
+        auto wide = [&](double t) {
+            double n = 0;
+            for (double k = -120; k <= 120; k += 0.5)
+                if (Red(g, p, a.x + dx * t - dy / len * k, a.y + dy * t + dx / len * k) >= 128) n += 0.5;
+            return n;
+        };
+        std::printf("      the flame is %.0f px wide at a quarter, %.0f at two thirds, %.0f at nine tenths of it\n", wide(0.25), wide(0.66), wide(0.9));
+        Check(wide(0.25) > 2 * wide(0.66) && wide(0.66) > 1.3 * wide(0.9) && wide(0.9) > 0 && wide(1.1) == 0, "the game's sword: a flame with a thin tail");
+        const Px mid = Where(g, eyes[0], poses[0].root + (poses[0].tip - poses[0].root) * 0.6f);
+        const size_t i = (static_cast<size_t>(mid.y + 14 * dx / len) * g.w + static_cast<size_t>(mid.x - 14 * dy / len)) * 4;
+        Check(p[i + 1] > p[i] && p[i + 1] > p[i + 2], "and its light is green");
     }
     {
         // Half out: half as long.
@@ -996,6 +1021,12 @@ void Cost() {
         const double one = time(still), slash = time(swing);
         swing.arm[1] = swing.arm[0];
         const double two = time(swing), close = time(One({-0.6f, -1.2f, 1}, {1.5f, 1.8f, 9}));
+        auto green = [&](Shot s) {  // the same two as the game's sword
+            s.look = LookOf(ParseDraw(sword::kPreset).config);
+            s.arm[1].on = false;
+            return s;
+        };
+        std::printf("the game's sword: held ahead %.3f, swinging %.3f, across the face %.3f\n", 2 * time(green(still)), 2 * time(green(swing)), 2 * time(green(One({-0.6f, -1.2f, 1}, {1.5f, 1.8f, 9}))));
         std::printf("%ls, %ux%u an eye: GPU ms for both eyes: held ahead %.3f, one swinging with its trail %.3f, two %.3f, across the face %.3f\n", d.Description, g.w, g.h, 2 * one, 2 * slash, 2 * two, 2 * close);
     }
 }

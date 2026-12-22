@@ -234,6 +234,16 @@ bool TakeEnergy(float dt, bool on, float* share) {
     return carried;
 }
 
+float ChargeEnergy(float amount, const char** why) {
+    *why = "the bridge's energy write is off";
+    if (!bridge::Has(bridge::Feature::EnergyRead) || !bridge::Has(bridge::Feature::EnergyWrite)) return 0;
+    *why = "not in play";
+    if (!camwrite::AcEyesOn()) return 0;
+    const bridge::EnergyModule e = FindModule(why);
+    bridge::EnergyState after;
+    return e.Address() ? e.Take(amount, &after, why) : 0.0f;
+}
+
 void StartEnergy() {
     if (g_started.exchange(true)) return;
     if (!bridge::Has(bridge::Feature::EnergyRead)) {

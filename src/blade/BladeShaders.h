@@ -62,6 +62,12 @@ float Runs(float along, float time) {
     return dot(w, float3(0.40, 0.30, 0.30));
 }
 
+// `shape flame`, the game's sword: how wide it is at `x` of its length, 0..1: full in the first third, then soon a long
+// thin tail that ends in a point.
+float Flame(float x) {
+    return (0.45 + 0.55 * smoothstep(0.0, 0.15, x)) * (1.0 - 0.62 * smoothstep(0.26, 0.58, x)) * pow(saturate((1.0 - x) / 0.4), 0.6);
+}
+
 float4 Finish(float3 light, float2 at) {
     float3 m = 1.0 - exp(-light);
     float n = frac(52.9829189 * frac(dot(floor(at), float2(0.06711056, 0.00583715)))) - 0.5;
@@ -118,6 +124,8 @@ float4 BeamPS(float4 pos : SV_Position) : SV_Target {
     // The core: as wide as the weapon makes it, drawn out to a point, never thinner than a pixel.
     float flare = root.w * 2.0 / (root.w * 2.0 + whole);
     float size = root.w * (1.0 + 0.45 * flare * flare) * sqrt(saturate(left / (root.w * 6.0 + 0.001)));
+    float flame = depth.w > 0.5 ? Flame(saturate(whole / max(reach.w, 0.001))) : 1.0;
+    if (depth.w > 0.5) size = root.w * flame;
     float px = 0.7 * at.z * lens.z / lens.x;
     float wide = sqrt(size * size + px * px);
     float x = h / (wide * 0.78);  // seen white to about its radius: it fades out over the last of it
@@ -130,6 +138,7 @@ float4 BeamPS(float4 pos : SV_Position) : SV_Target {
     float sum = D > 1e-4 ? atan2(L * D, E) / D : L / max(E, 1e-6);
     float edge = saturate(1.0 - (h * h) / (reach.x * reach.x));
     float glow = sum * colour.w * 0.3183099 * edge * edge * runs;
+    glow *= 0.3 + 0.7 * flame;
     glow *= lerp(0.35, 1.0, glow / (glow + 0.25));  // tighter around the core, and still a wide faint rest
 
     float2 keep = Keep(pos.xy, at.z, reach.x * 0.8);
@@ -137,7 +146,8 @@ float4 BeamPS(float4 pos : SV_Position) : SV_Target {
         float u = dot(at, r);
         keep *= float2(Clear(r, u, 0.08), Clear(r, u, reach.x * 0.8));
     }
-    float3 light = colour.rgb * glow * keep.y + core.rgb * hot * keep.x;
+    float3 white = depth.w > 0.5 ? lerp(colour.rgb * 2.2, core.rgb, saturate(flame * 1.6 - 0.35)) : core.rgb;  // its tail is green
+    float3 light = colour.rgb * glow * keep.y + white * hot * keep.x;
     if (times.y > 0.0) {
         float d2 = length2 / (reach.y * reach.y);
         float ball = saturate(1.0 - d2);

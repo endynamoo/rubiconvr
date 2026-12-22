@@ -13,11 +13,12 @@
 #include <vector>
 
 #include "blade/BladeTypes.h"
+#include "blade/Sword.h"
 #include "input/PadMap.h"
 
 namespace rv::blade {
 
-inline constexpr const wchar_t* kFile = L"rubiconvr_blade.txt";
+inline constexpr const wchar_t* kFile = L"rubiconvr_blade.txt";  // read through BladeFile.h: rubiconvr_sword.txt goes before it
 
 struct Config {
     bool on = false;
@@ -42,6 +43,7 @@ struct Config {
     float swingSweep = 3;                 // metres the tip goes before it counts as a swing
     float handMost = 15;                  // the PLAYER's hand, m/s: faster is the tracking, not an arm
     bool log = true;                      // the line a second
+    sword::Config sword;                  // the game's sword: its own rules over all this (blade/Sword.h)
 };
 
 struct ConfigParse {
@@ -77,7 +79,10 @@ inline ConfigParse ParseConfig(std::string_view text) {
     ConfigParse r;
     Config& c = r.config;
     c.on = true;  // the file is there
-    int lineNo = 0;
+    int lineNo = -sword::LinesBefore(text);  // errors name the line of the file
+    const sword::Parse mine = sword::ParseWords(text);
+    c.sword = mine.config;
+    r.errors = mine.errors;
     auto add = [](std::string* to, const std::string& what) { *to += (to->empty() ? "" : "; ") + what; };
     struct Ranged {
         const char* word;
@@ -159,7 +164,9 @@ inline ConfigParse ParseConfig(std::string_view text) {
             const bool close = std::fabs(v[0]) <= 20 && std::fabs(v[1]) <= 20 && std::fabs(v[2]) <= 20;
             if ((num || three) && close) std::copy(v, v + 3, c.root);
             else add(&r.errors, at + "root takes metres from the weapon bone: ahead, or ahead, up and right, each -20 to 20");
-        } else add(&r.others, key);
+        } else if (!sword::Owns(key)) {
+            if (lineNo > 0) add(&r.others, key);  // the preset's words are nobody's mistake
+        }
     }
     // A trigger that lets go above where it presses would switch by itself.
     if (c.release > c.press - 0.05f) {
@@ -186,7 +193,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
                   c.axis[0], c.axis[1], c.axis[2], c.root[0], c.root[1], c.root[2], c.outTime, c.inTime, c.tuning.drainShare * 100,
                   c.tuning.igniteShare * 100, c.tuning.damage, c.swingFrom, c.swingEnd, c.swingFull, c.swingSweep, c.handMost, c.lost,
                   c.sim ? "; SIM: no energy taken, nothing hit" : "", c.always ? "; ALWAYS lit" : "");
-    r.notes = s;
+    r.notes = c.sword.on ? "the GAME'S SWORD: " + sword::Notes(c.sword) + "; " + s : s;
     return r;
 }
 
