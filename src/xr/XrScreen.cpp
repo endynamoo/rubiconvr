@@ -65,6 +65,9 @@ XrInstance g_instance = XR_NULL_HANDLE;
 XrSystemId g_system = XR_NULL_SYSTEM_ID;
 XrSession g_session = XR_NULL_HANDLE;
 XrSpace g_space = XR_NULL_HANDLE;
+XrSpace g_viewSpace = XR_NULL_HANDLE;  // the head (VIEW), to place the screen in front of it
+screen::Placement g_place;             // where the screen hangs in LOCAL; placed at the first image
+bool g_needPlace = true;               // and again after a recentre (reference space change)
 XrViewConfigurationType g_viewConfig = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 uint32_t g_eyeWidth = 0, g_eyeHeight = 0;
 std::vector<int64_t> g_formats;
@@ -86,6 +89,18 @@ int64_t g_swapGameFormat = 0;
 bool g_swapRefused = false;   // the runtime has no format for this game image: logged once
 bool g_haveImage = false;     // an image was released into the swapchain (the quad can be shown)
 uint64_t g_shownSeq = 0;
+
+// M1 diagnostics (2026-12-21: the owner saw black with only the boundary on VDXR and SteamVR while
+// the log showed frames submitted). rubiconvr_screen_test.txt next to the game paints the screen solid
+// magenta instead of the game's image: magenta seen means the layer shows and the image is the
+// problem; black means the layer itself isn't shown. And every 2 s the centre pixel of the game's
+// image (RGBA) is read back and logged: a black image or an alpha of 0 shows there.
+bool g_testSolid = false;
+ComPtr<ID3D12DescriptorHeap> g_rtvHeap;
+ComPtr<ID3D12Resource> g_readback;     // 256 bytes, one RGBA8 texel at offset 0
+uint64_t g_probeValue = 0;             // the XR fence value of the pending read-back (0: none)
+uint64_t g_nextProbeMs = 0;
+int g_probesLeft = 10;                 // the first 20 s of a session (start-up); always with the test file
 
 screen::HalfView g_view;      // both eyes' half-views, once located
 float g_eyeTanL = 0.0f, g_eyeTanR = 0.0f;
@@ -307,6 +322,14 @@ bool TryCreateSession() {
     spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     spaceInfo.poseInReferenceSpace = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
     if (!Check(xrCreateReferenceSpace(g_session, &spaceInfo, &g_space), "xrCreateReferenceSpace")) return false;
+    // LOCAL's origin faces wherever the headset looked when the session began (behind the owner on the
+    // first launch, who started the game facing the desk): the screen is placed in front of the head
+    // instead, when the first image shows and after each recentre (screen::PlaceInFront).
+    XrReferenceSpaceCreateInfo viewInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    viewInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    viewInfo.poseInReferenceSpace = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}};
+    if (!Check(xrCreateReferenceSpace(g_session, &viewInfo, &g_viewSpace), "xrCreateReferenceSpace (view)")) return false;
+    g_needPlace = true;
 
     uint32_t formats = 0;
     if (!Check(xrEnumerateSwapchainFormats(g_session, 0, &formats, nullptr), "xrEnumerateSwapchainFormats")) return false;
@@ -337,6 +360,8 @@ void DestroySession() {
     DestroySwapchain();
     WaitXr(g_xrValue, 1000);
     framecopy::SetReadFence(nullptr);
+    if (g_viewSpace != XR_NULL_HANDLE) xrDestroySpace(g_viewSpace);
+    g_viewSpace = XR_NULL_HANDLE;
     if (g_space != XR_NULL_HANDLE) xrDestroySpace(g_space);
     g_space = XR_NULL_HANDLE;
     if (g_session != XR_NULL_HANDLE) xrDestroySession(g_session);
@@ -498,8 +523,76 @@ bool CopyNewest() {
     from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     D3D12_BOX box{0, 0, 0, image.width, image.height, 1};
     list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+    // Diagnostics: a finished read-back is logged; a new one is queued every 2 s (the slot is in
+    // COPY_SOURCE here).
+    if (g_probeValue && g_xrFence->GetCompletedValue() >= g_probeValue) {
+        uint8_t* px = nullptr;
+        const D3D12_RANGE readRange{0, 4};
+        if (SUCCEEDED(g_readback->Map(0, &readRange, reinterpret_cast<void**>(&px))) && px) {
+            Log("xr: diagnostics: the game image's centre pixel (format %lld) reads R %u G %u B %u A %u",
+                static_cast<long long>(image.format), static_cast<unsigned>(px[0]), static_cast<unsigned>(px[1]),
+                static_cast<unsigned>(px[2]), static_cast<unsigned>(px[3]));
+            const D3D12_RANGE none{0, 0};
+            g_readback->Unmap(0, &none);
+        }
+        g_probeValue = 0;
+    }
+    const uint64_t nowMs = GetTickCount64();
+    bool probeQueued = false;
+    if (!g_probeValue && nowMs >= g_nextProbeMs && g_device && (g_probesLeft > 0 || g_testSolid)) {
+        --g_probesLeft;
+        g_nextProbeMs = nowMs + 2000;
+        if (!g_readback) {
+            D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
+            D3D12_RESOURCE_DESC desc{};
+            desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            desc.Width = 256;
+            desc.Height = 1;
+            desc.DepthOrArraySize = 1;
+            desc.MipLevels = 1;
+            desc.SampleDesc.Count = 1;
+            desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                         IID_PPV_ARGS(&g_readback)))) {
+                g_readback.Reset();
+            }
+        }
+        if (g_readback && image.width && image.height) {
+            D3D12_TEXTURE_COPY_LOCATION dst{};
+            dst.pResource = g_readback.Get();
+            dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            dst.PlacedFootprint.Offset = 0;
+            dst.PlacedFootprint.Footprint.Format = static_cast<DXGI_FORMAT>(image.format);
+            dst.PlacedFootprint.Footprint.Width = 1;
+            dst.PlacedFootprint.Footprint.Height = 1;
+            dst.PlacedFootprint.Footprint.Depth = 1;
+            dst.PlacedFootprint.Footprint.RowPitch = 256;
+            D3D12_BOX centre{image.width / 2, image.height / 2, 0, image.width / 2 + 1, image.height / 2 + 1, 1};
+            list->CopyTextureRegion(&dst, 0, 0, 0, &from, &centre);
+            probeQueued = true;
+        }
+    }
     for (auto& x : b) std::swap(x.Transition.StateBefore, x.Transition.StateAfter);
     list->ResourceBarrier(2, b);
+    if (g_testSolid && g_device) {
+        if (!g_rtvHeap) {
+            D3D12_DESCRIPTOR_HEAP_DESC hd{};
+            hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+            hd.NumDescriptors = 1;
+            if (FAILED(g_device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&g_rtvHeap)))) g_rtvHeap.Reset();
+        }
+        if (g_rtvHeap) {
+            D3D12_RENDER_TARGET_VIEW_DESC rv{};
+            rv.Format = static_cast<DXGI_FORMAT>(screen::ChooseFormat(image.format, g_formats.data(),
+                                                                      static_cast<uint32_t>(g_formats.size())).format);
+            rv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+            const D3D12_CPU_DESCRIPTOR_HANDLE h = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+            g_device->CreateRenderTargetView(target, &rv, h);
+            const float magenta[4] = {1.0f, 0.0f, 1.0f, 1.0f};
+            list->ClearRenderTargetView(h, magenta, 0, nullptr);
+        }
+    }
     const HRESULT hr = list->Close();
     if (SUCCEEDED(hr)) {
         ID3D12CommandList* lists[] = {list};
@@ -513,6 +606,7 @@ bool CopyNewest() {
     }
     g_xrQueue->Signal(g_xrFence.Get(), ++g_xrValue);
     g_listFence[li] = g_xrValue;
+    if (probeQueued) g_probeValue = g_xrValue;
     framecopy::DoneReading(image.slot, g_xrValue);
     XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     Check(xrReleaseSwapchainImage(g_swapchain, &release), "xrReleaseSwapchainImage");
@@ -558,6 +652,10 @@ bool PumpEvents(bool& running) {
                 default:
                     break;
             }
+        } else if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            // The player recentred (e.g. holding the Quest's menu button): put the screen in front again.
+            Log("xr: the headset was recentred: the screen will be placed in front of the head again");
+            g_needPlace = true;
         } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             Log("xr: the runtime is going away (instance loss pending)");
             running = false;
@@ -624,6 +722,25 @@ void RunSession() {
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* layers[1] = {};
         uint32_t layerCount = 0;
+        if (g_needPlace && g_haveImage && g_viewSpace != XR_NULL_HANDLE) {
+            XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
+            if (XR_SUCCEEDED(xrLocateSpace(g_viewSpace, g_space, frameState.predictedDisplayTime, &head)) &&
+                (head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
+                (head.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+                const XrPosef& h = head.pose;
+                const screen::Placement place =
+                    screen::PlaceInFront(h.position.x, h.position.y, h.position.z, h.orientation.x, h.orientation.y,
+                                         h.orientation.z, h.orientation.w, g_quad.distanceM);
+                if (place.ok) {
+                    g_place = place;
+                    g_needPlace = false;
+                    Log("xr: the screen is placed %.1f m in front of the head (at %.2f %.2f %.2f, yaw %.0f deg)",
+                        static_cast<double>(g_quad.distanceM), static_cast<double>(place.px),
+                        static_cast<double>(place.py), static_cast<double>(place.pz),
+                        static_cast<double>(2.0f * std::atan2(place.qy, place.qw) / screen::kDeg));
+                }
+            }
+        }
         if (frameState.shouldRender && g_haveImage && g_quadSized) {
             quad.layerFlags = 0;  // opaque: the game's alpha is not a mask
             quad.space = g_space;
@@ -631,7 +748,9 @@ void RunSession() {
             quad.subImage.swapchain = g_swapchain;
             quad.subImage.imageRect = {{0, 0}, {static_cast<int32_t>(g_swapW), static_cast<int32_t>(g_swapH)}};
             quad.subImage.imageArrayIndex = 0;
-            quad.pose = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -g_quad.distanceM}};
+            quad.pose = g_place.ok
+                            ? XrPosef{{g_place.qx, g_place.qy, g_place.qz, g_place.qw}, {g_place.px, g_place.py, g_place.pz}}
+                            : XrPosef{{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -g_quad.distanceM}};
             quad.size = {g_quad.widthM, g_quad.heightM};
             layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
             layerCount = 1;
@@ -738,6 +857,8 @@ std::wstring ExeDir() {
 bool Start() {
     if (g_running.load()) return true;
     g_exeDir = ExeDir();
+    g_testSolid = GetFileAttributesW((g_exeDir + L"rubiconvr_screen_test.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (g_testSolid) Log("xr: diagnostics: rubiconvr_screen_test.txt: the screen is painted solid magenta, not the game's image");
     if (GetFileAttributesW((g_exeDir + kFlatFile).c_str()) != INVALID_FILE_ATTRIBUTES) {
         Log("xr: %ls is next to the game: the VR screen is off, nothing is hooked, the game plays flat", kFlatFile);
         return false;
