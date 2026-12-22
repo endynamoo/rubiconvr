@@ -82,6 +82,11 @@ set was off in all of it, so what is heard is the game. It has one reload that w
   them).
 - The later group seems to wait for the reload's count: let go at 0.76, it comes when the count is near 1.2, as in the free one. That is what
   letting the game's own reload make the sounds needs. **One reload only**, and there is other noise around it: to be seen again with the watch.
+- **The weapon's animation follows the count too.** [live, `rubiconvr_reload_parts.csv`, the same two reloads] By the count, in both: bone 6 moves at
+  0.30 to 0.37 and 0.43 to 0.54, bone 5 at 0.53 to 0.57; then all of them stand still until 1.35 (held) and 1.40 (free), and move to the end. While we
+  held the count at about 0.75 for some 3.1 s, nothing moved. The first sound is where bone 6 first moves; the later ones begin about 0.15 s before the bones do.
+- So this rifle's reload has a still stretch, from 0.57 to about 1.2, with neither movement nor (as far as heard) a sound of its own. The count may wait
+  there, and a leap inside it should skip nothing. [guess]
 - Loading by jumping the count to its end may therefore skip the later group. [guess]
 - The tones about 0.05 and 0.37 s after the last round in the older runs are not in run 72: they are most likely our own set's. [guess]
 - Whether the game has a click of its own for a trigger on nothing is **not known**: in run 72 the one pull was withheld from the game.
