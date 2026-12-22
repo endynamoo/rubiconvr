@@ -280,7 +280,8 @@ The owner, after run71: "Having an orange highlight at the magazine clip on eith
 
 **What it costs.** Nothing without the file, and nothing for the hips' magazines while they are out of the picture. With it, some arithmetic once a frame, and only while there is something to
 draw one short list an eye: a depth buffer cleared, about a thousand triangles for each magazine, at most 36 pixel
-patches copied. The GPU's time is **not measured yet**: `mesh cost` puts it in the log. The limit is 0.2 ms for both eyes.
+patches copied. In `magazine_draw_selftest --gpu`, without the game, on the PC of 2026-12-22, 2560x1440: 0.020 ms an eye for one in
+the hand, 0.028 with both hips glowing. In the game it is **not measured yet**: `mesh cost` puts it in the log. The limit is 0.2 ms for both eyes.
 The Present thread never waits: with nothing ready, nothing is drawn.
 
 ### The words
