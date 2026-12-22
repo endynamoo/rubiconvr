@@ -101,6 +101,10 @@ only on the fence), and nothing is lost between the Present and `xrEndFrame`: al
   spread of only 0.24, never held, and 28 repeated and 28 skipped; done 0.00/1.61/8.39 ms before the submit. The game
   was as even as it gets; its frames ended within a few tenths of a millisecond of the pick, so each fell just before
   it or just after. Eight seconds later (11:38:42), the same game and the same spread, 0.15/0.82/1.80 ms before: 1 and 1.
+  Nothing else has to add to it: when each frame is late for its pick by its own small jitter, with the chance p, a
+  second has 120 p (1 - p) skips and as many repeats, 30 at most, and 28 is that worst case. The band where it happens is
+  only as wide as the jitter, about 0.4 of the 8.3 ms: a made-up game with run61's spread gives 29.5 skipped and 29.7
+  repeated at the worst of 100 phases, and 15 or more in 6 of them `[a hand-made Python copy of the self-test's scene]`.
 - **The hold could not move it.** The state in those seconds is `late, released at once`: the hold can only make a
   frame later. AC6's own 120 fps limiter seems to wait from one frame's start to the next `[inferred: a made-up game
   with such a limiter gives run61's counts, one with a fixed grid or none gives half of them]`, so on a 120 Hz headset
@@ -143,7 +147,9 @@ thread's jitter and stalls), a 60 s run or four of 30 s each, in a throw-away Py
 
 The buffer without the new schedule skips as little but repeats more (3.4 against 2.1 in the boosting case), because
 fewer frames are made. `tests/pace_replay_selftest.cpp` is the same game in C++ with the mod's own functions, through
-the ring's own slot rules, also at 110 fps, 72 and 90 Hz (**not built or run yet**: a headset test held the machine).
+the ring's own slot rules, also at 110 fps, 72 and 90 Hz. Its first run (2026-12-22) failed two checks, both of the made-up
+game: 20 phases were too coarse to meet the bad one, and our own part was said to cost game frames, which it does not
+(below). Both are corrected; **the corrected test is not built or run yet**.
 
 What it cannot do: a repeat for each frame the game does not make (at 110 fps ten a second), and the headset frames
 the XR thread itself loses (`longest xrEndFrame` 8 to 29 ms in run61: one or two a second at the worst).
@@ -156,19 +162,54 @@ repeats possible F`. **Good: S 0 to 1, and R no more than 2 above F.** P counts 
 
 ### Where the frames under 120 go
 
-With the constants to patch, the GPU's queue is busy or waiting from the Present to `total` (6.8 ms at 11:37:50), and
-the next frame's left eye can only start after it. Standing still `total` is 4.4 ms and the game makes 120; boosting it
-is 6.4 to 8.9 ms and it makes 105 to 118. What grew: the scan 0.8 -> 1.5-2.1 ms (matching 0.6 -> 1.2-1.6: 100 -> 410
-places a frame), the writes 0.08 -> 0.33 and putting back 0.08 -> 0.34, the right eye's GPU 2.8 -> 3.1-3.5, the wait
-for the left eye 0.1 -> 0.3-1.6. At 115 fps a frame is 0.36 ms too long, at 110 0.76 ms.
-- **Writing and putting back (0.67 ms): all of it is the GPU standing still.** It is about 0.8 us for each place. `[guess,
-  not measured]` Much of that is reading write-combined memory back with ordinary loads to check each place; streaming
-  loads, as the scan uses, may halve it. A change there must not widen the gap between the check and the write (8u).
-- **The scan (1.5 to 2.1 ms): only what is left of it when the left eye is done.** The log did not say how often that is;
-  the cost line now ends with `the GPU waited for the scan in N of M frames`. If N is large, the next step is to scan
-  each batch of lists when the game submits it, instead of everything at the Present: nothing is skipped, it is only
-  done earlier.
-- **Recording the mirrors (1.2 to 1.7 ms) is spread over the game's recording threads** and is not in `total`.
+**Into single long frames before the game's camera write, not into our part after the Present** `[from the logs' per-second lines:
+a correlation, not an A/B in the game]`. Boosting, `total` grows from 4.4 to 6.4-8.9 ms (the scan 0.8 -> 1.5-2.1, the
+writes and putting back 0.16 -> 0.67, the right eye's GPU 2.8 -> 3.1-3.5) and the game falls from 120 to 105-118, but the
+one is not the reason for the other:
+
+- **Run61's 34 busiest seconds in play:** fps against `total` correlates -0.10, against the scan +0.03, the writes +0.24.
+  The seconds at 115 fps and over had the same `total` (6.80 ms) as those at 110 and under (6.75). 11:37:53 made 120.0,
+  never held, with a scan of 1.78 and a `total` of 6.0 ms.
+- **What differs is the longest frame.** The latest camera write of the second came 15.8 ms after the Present in the
+  first kind and 21.0 in the second (in an even second it is 9 at most).
+- **1264 seconds with the second eye in runs 49 to 62**, each run against its own mean: a ms of `total` goes with 0.065 ms
+  of frame time (standard error 0.011), a ms of the right eye's GPU time with 0.03 to 0.14 (0.05). If the GPU were the
+  limit, both would be near 1. The latest camera write alone explains 40 % of it.
+
+Mean game fps, by `total` and by the second's latest camera write (seconds):
+
+| `total` | write by 10-12 ms | 12-15 | 15-20 | 20-30 |
+|---|---|---|---|---|
+| 5-6 ms | 118.6 (83) | 116.9 (71) | 111.7 (62) | 108.5 (47) |
+| 6-7 ms | 118.3 (101) | 117.1 (114) | 113.7 (69) | 107.1 (43) |
+| 7-8 ms | 118.3 (73) | 116.2 (152) | 112.4 (85) | 104.1 (64) |
+| 8-9 ms | 116.2 (17) | 115.2 (32) | 110.2 (28) | 105.3 (33) |
+| under 2.5 (no scene to patch) | 118.7 (96) | 117.8 (95) | 115.9 (122) | 110.9 (104) |
+
+The last row has the same fall with next to nothing of ours after the Present. AC6's own limiter runs from one frame's
+start to the next, so the time a long frame takes is never made up; what we can do about it is not to add to it (the old
+hold did: `buffer`). What makes the long frames is not known: the game itself, other programs, or our threads and hooks.
+
+So at best, at run61's 112.6 fps while boosting:
+
+| Step | Shorter by | Game fps |
+|---|---|---|
+| the writes and putting back, with streaming reads | 0.55 ms | +0.2 to 0.5; +1.2 at the outside |
+| the scan while the lists are submitted | about 1.2 ms after the Present | none proven, +3 to 5 at the outside |
+| the guard after the signal, shorter wake-ups | 0.1 to 0.3 ms | nothing to be seen |
+
+- The scan's own number is higher (0.34 ms a ms), but it is still 0.18 where the left eye is done well after the scan, when
+  the GPU cannot be waiting for it. It takes longer when the processor is busy, and so does the game. A scan during the
+  submission would run in just the part of the frame where the game needs the processor.
+- **One case is open:** seconds in which the worker hardly waited for the left eye (under 0.12 ms; 203 of the 1264,
+  1 of run61's 30 while boosting). There a ms of the scan, or of the right eye, goes with 0.9 to 1.05 ms of frame. The slow
+  ones among them also have the slowest scan for each byte (2.5 ms a MB against 1.3), so a busy processor explains them
+  too. The cost line's `the GPU waited for the scan in N of M frames` says how often it is so: worth another look only if
+  N is most of M while the fps are low.
+
+Both steps are parked on `feat/native-speed` (the first written, the second a draft; neither ever compiled). What would
+help is finding what makes the long frames: `tests/pace_replay_selftest.cpp`'s boosting game makes 119.8 without them,
+with all of our part.
 
 ## Open
 
