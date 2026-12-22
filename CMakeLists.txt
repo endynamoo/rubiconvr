@@ -638,6 +638,7 @@ target_sources(rubiconvr PRIVATE
     src/ui/UiHooks.cpp
     src/ui/UiConvert.cpp
     src/ui/UiLook.cpp
+    src/xr/XrReticle.cpp
     src/xr/XrUi.cpp
 )
 rv_selftest(ui_pass_selftest)
@@ -647,6 +648,8 @@ rv_selftest(scene_watch_selftest)
 rv_selftest(ui_math_selftest)
 # The curved HUD's cylinder (ui/HudCurve.h) and its switch words.
 rv_selftest(hud_curve_selftest)
+# The reticle's own layer (ui/ReticleSplit.h): which pixel goes on which layer, where it stands, when.
+rv_selftest(reticle_split_selftest)
 # The converter's shader on a D3D12 device against ui/UiMath.h ToLayer (SKIP without a GPU).
 rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
 target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)

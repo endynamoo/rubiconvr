@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "ui/HudCurve.h"
+#include "ui/ReticleSplit.h"
 
 namespace rv::ui {
 
@@ -18,6 +19,11 @@ struct HudPlace {
     LayerPose pose;
     float radiusM = 0, angleDeg = 0;  // the cylinder's
     float widthM = 0, heightM = 0;    // the quad's; heightM is the cylinder's as well
+    // The reticle is on its own layer, locked to the head (ui/ReticleSplit.h): `head` is where the head points at the moment the
+    // headset shows this frame (LOCAL); the reticle is seen along it, turned by its place in `reticle`.
+    uint32_t headLocked = 0;
+    Quat head;
+    HeadView reticle;
     uint64_t tickMs = 0;   // GetTickCount64
 };
 
@@ -34,5 +40,8 @@ inline Vec3 HudPoint(const HudPlace& h, float u, float v) {
     const Vec3 r = Rotate(h.pose.q, at);
     return {h.pose.px + r.x, h.pose.py + r.y, h.pose.pz + r.z};
 }
+
+// With `headLocked`: the direction (LOCAL, any length) a point of the image is seen in.
+inline Vec3 HeadDirection(const HudPlace& h, float u, float v) { return Rotate(h.head, {h.reticle.X(u), h.reticle.Y(v), -1.0f}); }
 
 }  // namespace rv::ui

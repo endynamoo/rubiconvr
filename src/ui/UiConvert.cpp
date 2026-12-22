@@ -11,15 +11,34 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
+// The shader's constants, as its cbuffer lays them out.
+struct Constants {
+    float tap[2];
+    float transmittance;
+    float part;
+    Rect region, messages;
+    float mark[3];
+    float aspect;
+    float soft;
+};
+static_assert(sizeof(Rect) == 16 && sizeof(Constants) == 17 * 4);
+
 // The filter and the colour maths: UiMath.h ToLayer, per pixel. Four bilinear taps a quarter of an output pixel
 // from its middle average the 2x2 block of source pixels it covers at the usual ~1.8x reduction (premultiplied, so
 // the average is right at edges). Then: coverage from the alpha (transmittance: 1 - a); the light decoded from
 // display code; the alpha fitted so the linear-light blend is exact over black and white scenes. The render
-// target is the swapchain's (_SRGB: the hardware encodes, the runtime decodes).
+// target is the swapchain's (_SRGB: the hardware encodes, the runtime decodes). An image drawn at its own size takes the
+// texels as they are. Last, the part's share of the pixel: ReticleSplit.h HeadShare (the layers' linear premultiplied texels
+// times w and 1 - w).
 constexpr char kShader[] = R"(
 Texture2D<float4> ui : register(t0);
 SamplerState linearClamp : register(s0);
-cbuffer C : register(b0) { float2 outTexel; float transmittance; float unused; };
+cbuffer C : register(b0) {
+    float2 tap; float transmittance; float part;  // part: 0 all, 1 the head's, 2 the panel's
+    float4 region; float4 messages;               // left, top, right, bottom
+    float3 mark; float aspect;                    // the reticle under lock: u, v, radius
+    float soft;
+};
 struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 V VS(uint id : SV_VertexID) {
     V o;
@@ -33,8 +52,21 @@ float3 Lin(float3 c) {
     float3 hi = pow(max((c + 0.055) / 1.055, 0.0), 2.4);
     return float3(c.r <= 0.04045 ? lo.r : hi.r, c.g <= 0.04045 ? lo.g : hi.g, c.b <= 0.04045 ? lo.b : hi.b);
 }
+float Ramp(float inside) { return saturate(inside / (2.0 * soft) + 0.5); }
+float Inside(float4 r, float2 p) {
+    float2 a = min(p - r.xy, r.zw - p);
+    return min(a.x * aspect, a.y);
+}
+float Share(float2 p) {
+    if (part < 0.5) return 1.0;
+    float w = Ramp(Inside(region, p)) * (1.0 - Ramp(Inside(messages, p)));
+    if (mark.z > 0.0) w = max(w, Ramp(mark.z - length((p - mark.xy) * float2(aspect, 1.0))));
+    return part < 1.5 ? w : 1.0 - w;
+}
 float4 PS(V i) : SV_Target {
-    float2 d = outTexel * 0.25;
+    float share = Share(i.uv);
+    if (share <= 0.0) return float4(0, 0, 0, 0);
+    float2 d = tap;
     float4 t = 0.25 * (ui.Sample(linearClamp, i.uv + float2(-d.x, -d.y)) + ui.Sample(linearClamp, i.uv + float2(d.x, -d.y)) +
                        ui.Sample(linearClamp, i.uv + float2(-d.x, d.y)) + ui.Sample(linearClamp, i.uv + float2(d.x, d.y)));
     float cov = saturate(transmittance > 0.5 ? 1.0 - t.a : t.a);
@@ -42,7 +74,7 @@ float4 PS(V i) : SV_Target {
     float3 u = saturate(t.rgb);
     float3 l = Lin(u);
     float3 k = Lin(min(u + (1.0 - cov), 1.0)) - l;
-    return float4(l, saturate(1.0 - (k.r + k.g + k.b) / 3.0));
+    return share * float4(l, saturate(1.0 - (k.r + k.g + k.b) / 3.0));
 }
 )";
 
@@ -71,7 +103,7 @@ bool Converter::Init(ID3D12Device* device, DXGI_FORMAT rtvFormat, int slots) {
         params[0].DescriptorTable.pDescriptorRanges = &range;
         params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        params[1].Constants.Num32BitValues = 4;
+        params[1].Constants.Num32BitValues = sizeof(Constants) / 4;
         params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         D3D12_STATIC_SAMPLER_DESC sampler{};
         sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
@@ -120,7 +152,8 @@ bool Converter::Init(ID3D12Device* device, DXGI_FORMAT rtvFormat, int slots) {
 }
 
 void Converter::Record(ID3D12GraphicsCommandList* list, ID3D12Resource* source, DXGI_FORMAT sampled,
-                       D3D12_CPU_DESCRIPTOR_HANDLE rtv, uint32_t width, uint32_t height, AlphaMode alpha, int slot) {
+                       D3D12_CPU_DESCRIPTOR_HANDLE rtv, uint32_t width, uint32_t height, AlphaMode alpha, int slot,
+                       Part part, const Mask& mask, const PxRect* only) {
     if (!pso_ || !list || !source || !width || !height || slot < 0 || slot >= slots_) return;
     D3D12_CPU_DESCRIPTOR_HANDLE srv = srvHeap_->GetCPUDescriptorHandleForHeapStart();
     srv.ptr += static_cast<SIZE_T>(slot) * srvInc_;
@@ -135,16 +168,27 @@ void Converter::Record(ID3D12GraphicsCommandList* list, ID3D12Resource* source, 
     list->SetPipelineState(pso_.Get());
     list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     const D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
-    const D3D12_RECT sc{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+    D3D12_RECT sc{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+    if (only) sc = {only->x, only->y, only->x + only->w, only->y + only->h};
     list->RSSetViewports(1, &vp);
     list->RSSetScissorRects(1, &sc);
     list->SetGraphicsRootSignature(root_.Get());
     ID3D12DescriptorHeap* heaps[] = {srvHeap_.Get()};
     list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootDescriptorTable(0, srvGpu);
-    const float constants[4] = {1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height),
-                                alpha == AlphaMode::Transmittance ? 1.0f : 0.0f, 0.0f};
-    list->SetGraphicsRoot32BitConstants(1, 4, constants, 0);
+    const D3D12_RESOURCE_DESC from = source->GetDesc();
+    const bool same = from.Width == width && from.Height == height;
+    Constants c{};
+    c.tap[0] = same ? 0.0f : 0.25f / static_cast<float>(width);
+    c.tap[1] = same ? 0.0f : 0.25f / static_cast<float>(height);
+    c.transmittance = alpha == AlphaMode::Transmittance ? 1.0f : 0.0f;
+    c.part = static_cast<float>(part);
+    c.region = mask.region;
+    c.messages = mask.messages;
+    c.mark[0] = mask.u, c.mark[1] = mask.v, c.mark[2] = mask.radius;
+    c.aspect = mask.aspect;
+    c.soft = mask.soft;
+    list->SetGraphicsRoot32BitConstants(1, sizeof(c) / 4, &c, 0);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);
 }

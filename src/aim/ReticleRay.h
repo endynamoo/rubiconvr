@@ -1,10 +1,12 @@
 #pragma once
 
 // The shoulder weapons go where the reticle is SEEN (docs/SHOULDER-AIM.md): the line from between the player's eyes
-// through the game's reticle, in the game's world, and the point on it a shot is sent to. Two cases:
+// through the game's reticle, in the game's world, and the point on it a shot is sent to. Three cases:
 // - the HUD in the game's picture: the reticle stands at one place of the image in both eyes, so it is seen along
 //   one direction, however far away; the camera that drew the image gives it;
-// - the HUD on its own layer (rubiconvr_vr_ui.txt `on`): from between the eyes through the reticle's place there.
+// - the HUD on its own layer (rubiconvr_vr_ui.txt `on`) and the reticle on the head's (`reticle head`): along the head as the
+//   headset shows it now, turned by the reticle's place in the image;
+// - the HUD on its own layer with the reticle on it (`reticle panel`): from between the eyes through its place there.
 // Pure (no Windows, game or OpenXR code): reticle_ray_selftest.
 
 #include <algorithm>
@@ -17,9 +19,8 @@
 
 namespace rv::shots {
 
-// The reticle in the game's picture, fractions from the left and the top. Measured on the eye images of run41 and run44
-// (3840 x 2160: the cross's middle at 1920, 1034.5); the same in run51's video.
-inline constexpr float kReticleU = 0.5f, kReticleV = 0.479f;
+// The reticle in the game's picture, fractions from the left and the top.
+inline constexpr float kReticleU = ui::kReticleRestU, kReticleV = ui::kReticleRestV;
 
 // The eyes as a picture was drawn: the camera written for the left eye (the game's world), how far the right eye is
 // along its right axis, and the left eye's own view (LOCAL, with what the image covers).
@@ -53,10 +54,14 @@ inline bool PictureRay(const DrawnEyes& e, float u, float v, SightRay* out) {
     return Unit(EyeToWorld(cam, {l + u * (r - l), t - v * (t - b), -1.0f}), &out->dir);
 }
 
-// The HUD on its layer. `head`: between the eyes now, LOCAL.
+// The HUD on its layers. `head`: between the eyes now, LOCAL (for the reticle on the panel).
 inline bool PanelRay(const DrawnEyes& e, stereo::Vec3 head, const ui::HudPlace& hud, float u, float v, SightRay* out) {
     camwrite::CamPose cam;
     if (!hud.shown || !EyesMiddle(e, &cam, &out->origin)) return false;
+    if (hud.headLocked) {
+        const ui::Vec3 d = ui::HeadDirection(hud, u, v);
+        return Unit(EyeToWorld(cam, stereo::Rotate(stereo::Conjugate(e.left.pose.q), {d.x, d.y, d.z})), &out->dir);
+    }
     const ui::Vec3 p = ui::HudPoint(hud, u, v);
     const stereo::Vec3 d = stereo::Sub({p.x, p.y, p.z}, head);
     if (!(stereo::Length(d) > 0.2f)) return false;  // the head in the panel: no direction
