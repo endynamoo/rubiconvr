@@ -11,8 +11,8 @@ Self-test: `carry_flow_selftest`.
 
 ### What the pilot does
 
-1. Bring a hand to a hip, either one. A tick says: here.
-2. Squeeze the grip. The weapon leaves the hand and flies the last bit into the holster, a fifth of a second.
+1. Bring an open hand to a hip, either one. A tick says: the grip is the holster's now.
+2. Squeeze the grip within a second and a half. The weapon leaves the hand and flies the last bit into the holster, a fifth of a second.
 3. The hand is empty. Its trigger does nothing, its aim dot is gone, and it can do other things.
 4. Bring it back to that hip and squeeze again: the weapon flies into the hand and fires as before.
 
@@ -21,35 +21,64 @@ A holster holds one weapon. A full one, or a hip where this hand has nothing to 
 
 ### Where a hip is
 
-The place and its zone are the magazines' (`docs/RELOAD.md` "The hands"), from the headset alone: half a metre under the
-neck, 20 cm to each side, within 26 cm, and at most 10 cm ahead of the body. By the numbers of a body 175 cm tall:
+The place is the magazines' (`docs/RELOAD.md` "The hands"), from the headset alone: half a metre under the neck, 20 cm to
+each side. The zone is wider: within 45 cm, at most 30 cm ahead of the neck, and left again 12 cm past either. A hand is at
+its own hip until it is 10 cm past the body's middle.
 
-| The hand | From the hip | A squeeze is |
-|---|---|---|
-| on the hip | 3 cm | a holster's |
-| at the thigh, where a pistol hangs | 20 cm | a holster's |
-| the arm hanging straight down | 25 cm | a holster's, just |
-| the arm down and a little ahead | 32 cm | the shoulder weapon's |
-| elbows bent, guns at the waist | 33 cm, 28 ahead | the shoulder weapon's |
-| on a seated pilot's knees | 47 cm, 42 ahead | the shoulder weapon's |
+The width is from the first evening in the headset (run64, `reload:` lines). With the magazines' 26 cm the hands never got
+in: trying, the nearest was 24 to 39 cm. But in the same log both hands were within 45 cm of a hip most of the time, just
+holding the guns:
 
-So a pilot who stands with hanging arms and squeezes a grip for the shoulder missiles stows a gun. That is where a hip
-holster is, but it is the first thing to look at in the headset; `zone_size 20` or `hip 20 45 5` moves the edge up.
+| The hand | From the hip | Ahead of the neck | In the zone |
+|---|---|---|---|
+| on the hip | 3 cm | | yes |
+| at the thigh, where a pistol hangs | 19 cm | 2 | yes |
+| the arm hanging straight down | 25 cm | 5 | yes |
+| the arm down and a little ahead | 32 cm | 12 | yes |
+| elbows bent, guns at the waist | 33 cm | 28 | yes |
+| run64, the right gun held at rest (worked out from the arms' lines, some 6 cm unsure) | 37 cm | 29 | just |
+| run64, the left gun held at rest (the same) | 40 cm | 34 | no |
+| on a seated pilot's knees | 48 cm | 42 | no |
+| both arms held out to aim | 57 cm | 45 | no |
+
+So a place alone cannot tell a hand that wants the holster from one that holds a gun. The movement can.
+
+### Coming to a hip
+
+The holsters look at a hand that has **come**, with its grip open: from outside the zone, or 8 cm (`nearer`) closer to the
+hip than it was, inside it. The tick says so. It holds for 1.5 s (`stay`), and each 8 cm more begins it again. It ends early
+when the hand goes 8 cm further off than it got. A hand whose squeeze at the hip has just opened has come, too, so what was
+stowed can be drawn at once. An empty hand right at the hip (26 cm, where no gun is held at rest) may wait there as long as it
+likes.
+
+A hand that is only there, or came with its grip closed, is the shoulder weapon's. Lift it by a hand's width and put it back,
+and it has come.
+
+What is left: a gun that is lowered from aiming to the waist comes to the hip as well, and a shoulder shot from that hand within
+the next second and a half stows it. In the self-test's made-up fight that was 22 of 60 shots fired within 1.3 s of lowering a gun,
+and none later. If it happens in the headset: `stay 0.8`, or `zone_front 25`.
+
+Learning the hips was looked at and left out. The head's height over the floor says nothing about a seated pilot's hips, and OpenXR's
+LOCAL space, the one in use, does not have the floor. Where the hands rest is where the guns are held, 30 cm ahead of the hips:
+holsters moved there would take every shoulder shot. The log now gives the hand's place with each tick, squeeze and draw, and that is
+what to learn from.
 
 ### Whose grip is it
 
 In play a grip fires that side's shoulder weapon. The game reads the pad at moments of its own, up to a frame before we see
 the same press, so deciding after the press would be too late: the missile is gone. The grip is therefore taken **before**
-it is squeezed, while an open hand is at a hip or up to 8 cm outside (`band`). A press there reaches only us, and then:
+it is squeezed, from the tick on. A press then reaches only us:
 
 | The hand at that moment | The grip is |
 |---|---|
-| at the hip | the holster's until it opens, wherever the hand goes |
-| just outside and coming nearer | nobody's yet: up to 0.2 s for the hand to arrive, then the shoulder weapon's |
-| just outside, not coming nearer | the shoulder weapon's, one game frame late |
-| holding a weapon that fired within 0.3 s (`guard`) | the shoulder weapon's: that is a fight at the hip, not stowing |
+| has come to the hip | the holster's until it opens, wherever the hand goes |
+| at the hip for longer, or came with the grip closed | the shoulder weapon's |
+| fired its weapon or its shoulder's within 0.3 s (`guard`) | the shoulder weapon's: that is a fight at the hip, not stowing |
 | swinging past at more than 4.5 m/s (`slow`) | the shoulder weapon's |
 | anywhere else, or already squeezed when it came | the shoulder weapon's until it opens |
+
+With `early 0.2` a grip may also close up to 0.2 s before the hand arrives, within 8 cm of the zone (`band`); a press there by a
+hand that is not coming then reaches the shoulder weapon one game frame late. It is off: only an open hand comes to a hip.
 
 A press that was not taken beforehand never moves a weapon, so no press does both. The self-test runs the headset at 72 to
 125 Hz against 22 to 90 game frames a second and has the game read the pad every millisecond.
@@ -100,13 +129,16 @@ in its hand and has arrived.
 |---|---|---|
 | `sim` | off | to try the hands without the picture and the sound: this part vibrates, and logs each tick |
 | `sides either` / `sides own` | either | either hip for either hand, or each hand its own |
-| `zone_size` | 26 | this near a hip |
-| `zone_front` | 10 | no further ahead of the neck than this |
-| `zone_keep` | 6 | past both by this the hand has left |
+| `zone_size` | 45 | this near a hip |
+| `zone_front` | 30 | no further ahead of the neck than this |
+| `zone_keep` | 12 | past either by this the hand has left |
+| `stay` | 1.5 | a grip stows this long after the hand came |
+| `nearer` | 8 | this much closer to the hip and the hand has come again; as much further off and it has gone |
+| `across` | 10 | this far past the body's middle a hand is at the other hip |
 | `height` | 175 | the pilot's height, for the hips |
 | `hip OUT DOWN BACK` | 20 0 5 | the hips from the neck instead; DOWN 0 is from the height |
-| `band` | 8 | the grip is watched this far outside the zone |
-| `early` | 0.2 | a squeeze there waits this long for the hand |
+| `early` | 0 | a squeeze just outside waits this long for the hand; 0 is off |
+| `band` | 8 | how far outside that may be |
 | `way` | 0.2 | the weapon's flight; 0 is at once |
 | `guard` | 0.3 | no stowing this soon after the trigger |
 | `slow` | 450 | nor by a hand faster than this, cm a second |
@@ -116,11 +148,12 @@ in its hand and has arrived.
 | `log on/off` | on | the line a second, while something goes on |
 | `off` | | the whole feature |
 
-`height`, `hip` and the zone are also words of `rubiconvr_reload.txt`, with the same defaults. Change them in both.
+`height` and `hip` are also words of `rubiconvr_reload.txt`, with the same defaults: change them in both. So are the `zone_`
+words, whose defaults there are the magazines' own.
 
 ### Where the numbers come from
 
 Genkō's scabbard, back slot and quiver (`src/game`), whose owner tuned them in the headset: 0.16 s to turn a sword into the
 hand and 0.2 s to leave a bow string (`way`), 0.3 s after a parry before the katana may be sheathed (`guard`; 1.5 s was
-"hard to get in a fight"), 450 cm/s for the back slot (`slow`; 300 refused real ones), hands that closed 0.2 s early
-(`early`). Guesses: `band`, the second a lost hand still counts, the 3 s of a scene.
+"hard to get in a fight"), 450 cm/s for the back slot (`slow`; 300 refused real ones). The zone is from run64. Guesses: `stay`,
+`nearer`, `across`, `band`, the second a lost hand still counts, the 3 s of a scene.

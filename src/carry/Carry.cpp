@@ -49,7 +49,9 @@ SRWLOCK g_lock = SRWLOCK_INIT;
 struct Second {
     uint32_t steps = 0, paused = 0;
     float nearest[kSides] = {1e6f, 1e6f};
-    bool tracked[kSides] = {}, taken[kSides] = {};
+    V3 place[kSides];  // ... where that was
+    uint32_t claimed[kSides] = {};  // steps with the grip taken
+    bool tracked[kSides] = {};
     Grip grip[kSides] = {Grip::Gone, Grip::Gone};
     Weapon weapon[kWeapons];
 };
@@ -67,15 +69,24 @@ uint64_t g_player = 0;
 uint32_t g_events = 0;
 double g_whyAt[kSides] = {-1e9, -1e9};
 
-void Tell(const Output& out) {
+// A hand's place for the log: what the next choice of hips and zone is made from.
+struct PlaceText {
+    char s[64];
+    explicit PlaceText(V3 b) {
+        std::snprintf(s, sizeof(s), "%.0f right, %.0f up, %.0f ahead of the neck", b.x, b.y, b.z);
+    }
+};
+
+void Tell(const Input& in, const Output& out) {
     const Carry& c = out.carry;
+    const PlaceText at(in.hand[c.eventHand].body);
     const char *weapon = Side(c.eventWeapon), *hip = Side(c.eventSide), *hand = Side(c.eventHand);
     const float cm = c.reachCm[c.eventHand];
     switch (c.event) {
-        case Event::Stowed: Log("holsters: STOWED: the %s arm's weapon is at the %s hip (the hand %.0f cm from it)", weapon, hip, cm); break;
-        case Event::Drawn: Log("holsters: DRAWN: the %s arm's weapon is in the hand, from the %s hip", weapon, hip); break;
+        case Event::Stowed: Log("holsters: STOWED: the %s arm's weapon is at the %s hip (the hand %.0f cm from it: %s)", weapon, hip, cm, at.s); break;
+        case Event::Drawn: Log("holsters: DRAWN: the %s arm's weapon is in the hand, from the %s hip (%.0f cm: %s)", weapon, hip, cm, at.s); break;
         case Event::Near:
-            if (g_cfg.sim) Log("holsters: the %s hand came to the %s hip, %.0f cm: a squeeze moves the weapon", hand, hip, cm);
+            if (g_cfg.sim) Log("holsters: the %s hand came to the %s hip, %.0f cm (%s): a squeeze moves the weapon", hand, hip, cm, at.s);
             break;
         case Event::Refused: Log("holsters: REFUSED: the %s hand at the %s hip, %.0f cm", hand, hip, cm); break;
         default: break;
@@ -104,8 +115,11 @@ void Count(const Input& in, const Output& out) {
     for (int i = 0; i < kSides; ++i) {
         s.tracked[i] = in.hand[i].tracked;
         s.grip[i] = in.hand[i].grip;
-        s.taken[i] = out.carry.gripTaken[i];
-        if (out.carry.reachCm[i] >= 0) s.nearest[i] = std::min(s.nearest[i], out.carry.reachCm[i]);
+        s.claimed[i] += out.carry.gripTaken[i];
+        if (out.carry.reachCm[i] >= 0 && out.carry.reachCm[i] < s.nearest[i]) {
+            s.nearest[i] = out.carry.reachCm[i];
+            s.place[i] = in.hand[i].body;
+        }
         s.weapon[i] = out.carry.weapon[i];
     }
     ReleaseSRWLockExclusive(&g_lock);
@@ -153,14 +167,14 @@ void Step(double nowSec) {
 
     if (out.carry.events != g_events) {
         g_events = out.carry.events;
-        Tell(out);
+        Tell(in, out);
         if (g_cfg.sim) Feel(out.carry);
     }
     const int i = out.whyHand;
     if (out.why != Why::None && nowSec - g_whyAt[i] > 0.5 && out.carry.reachCm[i] < g_cfg.place.zone + kTold) {
         g_whyAt[i] = nowSec;
-        Log("holsters: the %s grip %.0f cm from a hip, %.0f ahead of it, %.0f cm/s (within %.0f and at most %.0f ahead counts): %s",
-            Side(i), out.carry.reachCm[i], in.hand[i].body.z, out.speed[i], g_cfg.place.zone, g_cfg.place.front, WhyText(out.why));
+        Log("holsters: the %s grip %.0f cm from a hip (%s), %.0f cm/s: %s", Side(i), out.carry.reachCm[i],
+            PlaceText(in.hand[i].body).s, out.speed[i], WhyText(out.why));
     }
     Count(in, out);
 }
@@ -240,11 +254,14 @@ void OnceASecond() {
     const bool kept = grips != g_saidGrips || triggers != g_saidTriggers;
     const bool atHip = s.nearest[0] < kNearby || s.nearest[1] < kNearby;
     if (!g_logOn || (!kept && !atHip && s.weapon[0].Held() && s.weapon[1].Held())) return;  // nothing goes on
-    char hand[kSides][64], weapon[kWeapons][48];
+    char hand[kSides][160], weapon[kWeapons][48];
     for (int i = 0; i < kSides; ++i) {
         const char* grip = s.grip[i] == Grip::Gone ? ", no grip" : (s.grip[i] == Grip::Pressed ? ", squeezed" : "");
-        if (!s.tracked[i]) std::snprintf(hand[i], sizeof(hand[i]), "not tracked%s", grip);
-        else std::snprintf(hand[i], sizeof(hand[i]), "%.0f cm%s%s", std::min(s.nearest[i], 999.0f), grip, s.taken[i] ? " (the holster's)" : "");
+        char mine[40] = "";
+        if (s.claimed[i]) std::snprintf(mine, sizeof(mine), ", %u%% the holster's", s.claimed[i] * 100 / s.steps);
+        if (!s.tracked[i] || s.nearest[i] > 1e5f) std::snprintf(hand[i], sizeof(hand[i]), "not tracked%s%s", grip, mine);
+        else
+            std::snprintf(hand[i], sizeof(hand[i]), "%.0f cm (%s)%s%s", std::min(s.nearest[i], 999.0f), PlaceText(s.place[i]).s, grip, mine);
         WeaponText(s.weapon[i], weapon[i], sizeof(weapon[i]));
     }
     Log("holsters: L weapon in %s, R in %s; nearest to a hip L %s, R %s; kept from the game: %u reads with a grip, %u with a trigger; "

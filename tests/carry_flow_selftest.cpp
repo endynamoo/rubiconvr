@@ -34,11 +34,6 @@ void Check(bool ok, const char* what) {
 }
 bool Has(const std::string& s, const char* what) { return s.find(what) != std::string::npos; }
 
-const char* Name(Event e) {
-    static const char* n[] = {"None", "Near", "Stowed", "Drawn", "Refused"};
-    return n[static_cast<int>(e)];
-}
-
 uint32_t g_clock = 100000;  // ms: the holds are globals and expire, so every pilot goes on from the last one's time
 
 // A pilot, three clocks: the headset's (it syncs the controllers and makes the pad, as xr/XrInput.cpp does), the game's
@@ -174,23 +169,25 @@ struct Pilot {
         for (Event x : events) n += x == e;
         return n;
     }
-    bool Said(std::initializer_list<Event> list) const { return events == std::vector<Event>(list); }
-    std::string Text() const {
-        std::string s;
-        for (Event e : events) s += std::string(s.empty() ? "" : " ") + Name(e);
-        return s;
+    Carry Of(Event e) const {  // the first of these
+        for (size_t k = 0; k < events.size(); ++k)
+            if (events[k] == e) return at[k];
+        return {};
     }
+    bool Only(Event e) const { return !events.empty() && Count(e) == static_cast<int>(events.size()); }
+    bool Said(std::initializer_list<Event> list) const { return events == std::vector<Event>(list); }
 };
 
 void Words() {
     ConfigParse p = ParseConfig("");
     Check(p.config.on && !p.config.sim && p.config.cross && p.config.withhold && p.errors.empty() && p.config.way == 0.2f,
           "an empty file: on, either hip, 0.2 s on the way");
-    Check(Has(p.notes, "within 26 cm of either hip") && Has(p.notes, "withheld"), "the notes say what is in force");
-    p = ParseConfig("sim\r\nzone_size 30   # wider\nzone_front=12\nway 0.25\nsides own\nguard 0\nslow 300\nhip 22 50 8\nwithhold off\nhint off\nband 5\nearly 0.1\n");
+    Check(Has(p.notes, "within 45 cm of either hip, at most 30 ahead") && !Has(p.notes, "too soon") && Has(p.notes, "withheld"), "the notes say what is in force");
+    p = ParseConfig("sim\r\nzone_size 30   # wider\nzone_front=12\nway 0.25\nsides own\nguard 0\nslow 300\nhip 22 50 8\nwithhold off\nhint off\nband 5\nearly 0.1\nstay 2\nnearer 9\nacross 12\n");
     Check(p.config.sim && p.config.place.zone == 30 && p.config.place.front == 12 && p.config.way == 0.25f && !p.config.cross &&
               p.config.guard == 0 && p.config.slow == 300 && p.config.place.hipOut == 22 && p.config.place.hipDown == 50 &&
               p.config.place.hipBack == 8 && !p.config.withhold && !p.config.hint && p.config.band == 5 && p.config.early == 0.1f &&
+              p.config.stay == 2 && p.config.nearer == 9 && p.config.across == 12 && Has(p.notes, "0.1 s too soon") &&
               p.errors.empty() && p.others.empty(),
           "every kind of word is taken");
     p = ParseConfig("way slow\nsides both\nsound 0.4\nhip 1\nsim maybe\n");
@@ -200,8 +197,8 @@ void Words() {
     Check(!ParseConfig("off\n").config.on && !ParseConfig("holsters off").config.on, "`off` in the file is off");
     rh::Config r;
     Config c;
-    Check(rh::HipDown(c.place) == rh::HipDown(r) && c.place.zone == r.zone && c.place.front == r.front && c.place.hipOut == r.hipOut,
-          "the hips and their zone are the magazines' own");
+    Check(rh::HipDown(c.place) == rh::HipDown(r) && c.place.hipOut == r.hipOut && c.place.hipBack == r.hipBack,
+          "the hips are the magazines' own");
 }
 
 void StowAndDraw() {
@@ -209,8 +206,9 @@ void StowAndDraw() {
         for (int side = 0; side < 2; ++side) {
             Pilot p;
             p.Move(i, p.Hip(side, {2, 5, 3}), 350);
-            Check(p.Said({Event::Near}) && p.at[0].eventWeapon == i && p.at[0].eventSide == side && p.at[0].eventHand == i,
-                  "a hand that comes to a hip feels one tick");
+            p.Run(300);
+            Check(p.Only(Event::Near) && p.events.size() <= (i == side ? 1u : 2u) && p.at.back().eventWeapon == i && p.at.back().eventSide == side && p.at.back().eventHand == i,
+                  "a hand that comes to a hip feels one tick there");
             p.Clear();
             p.grip[i] = 1;
             p.Run(60);
@@ -228,7 +226,9 @@ void StowAndDraw() {
             Check(p.At(i, side) && p.Count(Event::Stowed) == 1, "the hand goes away empty");
             p.Clear();
             p.Go(i, side);
-            Check(p.Said({Event::Near, Event::Drawn}) && p.Held(i) && Ready(p.out.carry, i) && p.at[1].eventSide == side && p.at[1].weapon[i].from == side,
+            Check(p.events[0] == Event::Near && p.Count(Event::Drawn) == 1 && p.Count(Event::Stowed) + p.Count(Event::Refused) == 0 && p.Held(i) && Ready(p.out.carry, i) &&
+                      p.Of(Event::Drawn).eventSide == side && p.Of(Event::Drawn).weapon[i].from == side &&
+                      (i != side || p.events.back() == Event::Drawn),
                   "the same again draws it into the hand");
             Check(p.shoulder[0] == 0 && p.shoulder[1] == 0, "the shoulder weapon got none of it");
         }
@@ -309,8 +309,16 @@ void TheShouldersGrip() {
         p.grip[0] = 0;
         p.Run(100);
         p.Clear();
+        p.Run(400);
         p.Press(0, 250);
-        Check(p.At(0, 0) && p.shoulder[0] == 0, "opened and squeezed again there, it stows");
+        Check(p.Held(0) && p.shoulder[0] >= 235 && p.events.empty() && p.whys == std::vector<Why>{Why::Stayed},
+              "opened and squeezed again there: still the shoulder's, for the hand did not come there open");
+        p.Move(0, p.Hip(0, {0, 12, 0}), 200);
+        p.Run(400);
+        p.Clear();
+        p.Move(0, p.Hip(0), 200);
+        p.Press(0, 250);
+        Check(p.At(0, 0) && p.shoulder[0] == 0 && p.events[0] == Event::Near, "lifted a hand's width and put back it has come: a tick, and it stows");
     }
     {
         Pilot p;
@@ -334,6 +342,7 @@ void TheShouldersGrip() {
         p.Move(0, p.Hip(0, {0, -p.c.place.zone - 5, 0}), 400);
         p.Run(300);
         p.Clear();
+        Pilot q = p;
         p.Press(0, 120);
         std::printf("      just outside the zone: %d of 120 ms reach the game\n", p.shoulder[0]);
         Check(p.Held(0) && p.shoulder[0] >= 100 && p.shoulder[0] <= 135, "just outside and not coming nearer: a tap still reaches the shoulder weapon");
@@ -342,6 +351,21 @@ void TheShouldersGrip() {
         p.Move(0, p.Hip(0), 200);
         p.Run(300);
         Check(p.Held(0) && p.shoulder[0] > 600, "... and is not taken back when the hand goes to the hip after all");
+        // `early`: Genkō's hands closed before they arrived.
+        q.c.early = 0.2f;
+        q.Run(50);
+        q.Clear();
+        q.Press(0, 120);
+        Check(q.Held(0) && q.shoulder[0] >= 85 && q.shoulder[0] <= 135, "with `early` a tap there reaches it one step late");
+        q.Run(300);
+        q.Clear();
+        for (int k = 1; k <= 300; ++k) {
+            q.hand[0] = vr::Lerp(q.Hip(0, {0, -q.c.place.zone - 5, 0}), q.Hip(0), rh::SmoothStep(k / 300.0f));
+            if (k == 40) q.grip[0] = 1;
+            q.Ms();
+        }
+        q.Run(200);
+        Check(q.At(0, 0) && q.shoulder[0] == 0, "... and one just before the hand arrives stows");
     }
     {
         Pilot p;
@@ -380,6 +404,20 @@ void ByAccident() {
         p.Run(300);
         p.Press(1, 250);
         Check(p.At(1, 1), "a moment later it stows");
+        p.Move(1, Pilot::Ahead(1), 300);
+        p.Go(1, 1);
+        p.Move(1, p.Hip(1), 300);
+        p.trigger[1] = 1;
+        p.Run(2500);
+        p.trigger[1] = 0;
+        p.Run(500);
+        p.Clear();
+        p.Press(1, 250);
+        Check(p.Held(1) && p.shoulder[1] >= 235 && p.events.empty(), "a gun that has been firing at the hip for a while stays: the grip is the shoulder's");
+        p.Run(400);
+        p.Move(1, Pilot::Ahead(1), 300);
+        p.Go(1, 1);
+        p.Move(1, p.Hip(1), 300);
         p.Clear();
         p.trigger[1] = 1;
         p.Run(50);
@@ -407,6 +445,104 @@ void ByAccident() {
             q.Ms();
         }
         Check(q.At(0, 0) && q.shoulder[0] == 0, "a reach of 0.22 s does");
+    }
+}
+
+// run64: where the pilot's hands were in a fight, and what they did there with the shoulder weapons.
+void InAFight() {
+    std::mt19937 rng(64);
+    auto r = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
+    const V3 rest[2] = {{-14, -45, 34}, {22, -37, 29}};
+    {
+        // Guns at rest, moving a little, the grips tapped again and again.
+        Pilot p;
+        for (int i = 0; i < 2; ++i) p.Move(i, rest[i], 400);
+        p.Run(2500);
+        p.Clear();
+        int taps = 0, pressed = 0, in = 0, all = 0;
+        for (int n = 0; n < 400; ++n) {
+            const int i = r(0, 1) < 0.5f ? 0 : 1;
+            p.Move(i, rest[i] + V3{r(-3, 3), r(-2, 2), r(-2, 2)}, static_cast<int>(r(80, 300)));
+            if (r(0, 1) < 0.6f) {
+                p.Press(i, 120);
+                pressed += 120;
+                ++taps;
+            }
+            const V3 b = p.hand[1];
+            in += HipCm(p.c, b, 1) <= p.c.place.zone && b.z <= p.c.place.front;
+            ++all;
+        }
+        const int got = p.shoulder[0] + p.shoulder[1];
+        std::printf("      guns at rest: %d taps of %d ms, %d ms reach the shoulders; the right hand was in the zone %d%% of the time; %d stowed\n", taps, 120, got, in * 100 / all, p.Count(Event::Stowed));
+        Check(p.Held(0) && p.Held(1) && p.events.empty() && got > pressed * 95 / 100 && in * 2 > all, "guns held within the hips' zone: every grip fires its shoulder, nothing is stowed");
+    }
+    {
+        // Aiming, lowering the gun to rest, and a tap some time after it.
+        int stowed[2] = {}, both = 0, neither = 0;
+        const int kTries = 60;
+        for (int late = 0; late < 2; ++late) {
+            for (int n = 0; n < kTries; ++n) {
+                Pilot p;
+                const int i = n & 1;
+                p.Move(i, {i ? 10.0f : -10.0f, -15, 55}, 300);
+                p.Run(500);
+                p.Clear();
+                p.Move(i, rest[i] + V3{r(-3, 3), r(-3, 3), r(-3, 3)}, static_cast<int>(r(200, 500)));
+                p.Run(static_cast<int>(late ? r(1600, 3000) : r(0, 1300)));
+                p.Press(i, 120);
+                p.Run(300);
+                const bool in = p.At(i, i);
+                stowed[late] += in;
+                both += in && p.shoulder[i] > 0;
+                neither += !in && !p.shoulder[i];
+            }
+        }
+        std::printf("      gun lowered from aiming, then a tap: within 1.3 s %d of %d stow it, after 1.6 s %d\n", stowed[0], kTries, stowed[1]);
+        Check(both == 0 && neither == 0 && stowed[1] == 0 && stowed[0] < kTries * 2 / 3, "a gun lowered to rest is only stowed by a grip soon after, never later");
+    }
+    {
+        // The hands tried for the hips from there, and got this near.
+        Pilot p;
+        for (int i = 0; i < 2; ++i) p.Move(i, rest[i], 300);
+        p.Run(3000);
+        p.Clear();
+        p.Move(0, {-20, -50, 20}, 400);
+        p.Press(0, 250);
+        p.Move(1, {24, -46, 18}, 400);
+        p.Press(1, 250);
+        std::printf("      reaching no nearer than %.0f and %.0f cm\n", HipCm(p.c, p.hand[0], 0), HipCm(p.c, p.hand[1], 1));
+        Check(p.At(0, 0) && p.At(1, 1) && p.shoulder[0] + p.shoulder[1] == 0 && p.Count(Event::Near) == 2, "from rest towards the hips, as near as they got in run64: a tick each, and stowed");
+        p.Run(5000);
+        p.Clear();
+        p.Press(0, 250);
+        Check(p.Held(0) && p.shoulder[0] == 0, "an empty hand may wait at the hip as long as it likes, and still draws");
+    }
+    {
+        // An empty hand held ahead fires its shoulder weapon.
+        Pilot p;
+        p.Go(1, 1);
+        p.Move(1, rest[1], 300);
+        p.Run(1700);
+        p.Clear();
+        p.Press(1, 200);
+        Check(p.At(1, 1) && p.shoulder[1] >= 185, "an empty hand back at rest: the grip is the shoulder's");
+    }
+    {
+        // The shoulder weapon tapped quickly while the hand comes down.
+        Pilot p;
+        p.Press(0, 150);
+        p.Run(10);
+        p.Clear();
+        p.Move(0, p.Hip(0), 120);
+        p.Press(0, 150);
+        Check(p.Held(0) && p.shoulder[0] >= 135 && p.whys == std::vector<Why>{Why::Firing}, "a second tap just after the first is the shoulder's too, wherever the hand got to");
+    }
+    {
+        // A hand that shakes, or crosses over a little: its own hip.
+        Pilot p;
+        p.Move(1, {-6, -48, 10}, 400);
+        p.Press(1, 250);
+        Check(p.At(1, 1), "a hand a little past the middle is still at its own hip");
     }
 }
 
@@ -482,9 +618,13 @@ void Tracking() {
         p.Press(0, 250);
         Check(p.Held(0) && p.shoulder[0] >= 230, "... later nobody knows where the hand is: the shoulder's");
         p.tracked[0] = true;
-        p.Run(100);
+        p.Run(1600);
         p.Press(0, 250);
-        Check(p.At(0, 0), "seen again there: it stows");
+        Check(p.Held(0), "seen again there, it did not come: still the shoulder's");
+        p.Run(400);
+        p.Move(0, Pilot::Ahead(0), 300);
+        p.Go(0, 0);
+        Check(p.At(0, 0), "away and back it stows");
     }
     {
         Pilot p;
@@ -830,19 +970,21 @@ void Postures() {
         {"a hand at the thigh, where a pistol hangs", {0.24f, 0.80f, 0.02f}, true},
         {"the arm hanging straight down", {0.25f, 0.756f, 0.05f}, true},
         {"both arms held out to aim", {0.18f, 1.25f, 0.45f}, false},
-        {"elbows bent, guns at the waist", {0.22f, 1.00f, 0.28f}, false},
+        {"elbows bent, guns at the waist", {0.22f, 1.00f, 0.28f}, true},
         {"hands on the knees of a seated pilot", {0.15f, 0.92f, 0.42f}, false},
-        {"the arm down and a little ahead", {0.28f, 0.72f, 0.12f}, false},
+        {"run64, the left gun held at rest", {0.14f, 1.041f, 0.34f}, false},
+        {"run64, the right gun held at rest", {0.22f, 1.121f, 0.29f}, true},
+        {"the arm down and a little ahead", {0.28f, 0.72f, 0.12f}, true},
     };
     bool right = true;
     for (const Case& k : cases) {
         const V3 cm = body.In({k.floor.x, k.floor.y, 0.105f - k.floor.z});
-        const float d = rh::HipDistance(c.place, cm);
+        const float d = HipCm(c, cm, 1);
         const bool at = d <= c.place.zone && cm.z <= c.place.front;
-        std::printf("      %-44s %3.0f cm from the hip, %3.0f ahead: %s\n", k.what, d, cm.z, at ? "a holster's" : "the shoulder's");
+        std::printf("      %-44s %3.0f cm from the hip, %3.0f ahead: %s\n", k.what, d, cm.z, at ? "in the zone" : "not");
         right = right && at == k.at;
     }
-    Check(right, "at the hip, the thigh and hanging down it is a holster's; aiming, at the waist and on the knees the shoulder's");
+    Check(right, "what is within the zone, and what is ahead of it: the pilot's own guns at rest are at its edge");
     // Looking down at the hip, nodding, and turning round with the hand at it.
     float most = 0;
     for (int k = 0; k <= 200; ++k) {
@@ -851,7 +993,7 @@ void Postures() {
         stand(turn, pitch, at);
         body.Step(head, 0.011f);
         const V3 hip = V3{0, 0, 0.105f} + at + vr::Rot(vr::AxisAngle({0, 1, 0}, turn), V3{0.20f, 0.978f, 0.05f});
-        most = std::max(most, rh::HipDistance(c.place, body.In({hip.x, hip.y, hip.z})));
+        most = std::max(most, HipCm(c, body.In({hip.x, hip.y, hip.z}), 1));
     }
     std::printf("      turning round and looking down with a hand at the hip: at most %.0f cm off it\n", most);
     Check(most < c.place.zone, "a hand kept at the hip stays in reach while the pilot turns, walks and looks down");
@@ -873,6 +1015,13 @@ void AnyPlay() {
         else if (what < 0.92f) p.tracked[i] = !p.tracked[i];
         else if (what < 0.95f) p.there[i] = !p.there[i];
         else if (what < 0.97f) p.mode = p.mode == Mode::Play ? Mode::Paused : Mode::Play;
+        if (r(0, 1) < 0.3f) {  // what is lost is soon found again, and no trigger is held for long
+            p.mode = Mode::Play;
+            for (int k = 0; k < 2; ++k) {
+                p.tracked[k] = p.there[k] = true;
+                p.trigger[k] = 0;
+            }
+        }
         p.Run(static_cast<int>(r(5, 120)));
         const Carry& c = p.out.carry;
         for (const Weapon& w : c.weapon) sane = sane && w.way >= 0 && w.way <= 1 && w.side < 2 && w.from < 2;
@@ -881,7 +1030,7 @@ void AnyPlay() {
     const int stowed = p.Count(Event::Stowed), drawn = p.Count(Event::Drawn), refused = p.Count(Event::Refused);
     std::printf("      %d stowed, %d drawn, %d refused\n", stowed, drawn, refused);
     Check(sane && !sameHolster && p.oneByOne && p.jump < 0.2f, "random play: never two weapons in one holster, every event by itself, no jumps");
-    Check(stowed > 50 && drawn > 50 && refused > 5, "... and it goes both ways");
+    Check(stowed > 20 && drawn > 20 && refused > 5, "... and it goes both ways");
     p.mode = Mode::Play;
     for (int i = 0; i < 2; ++i) {
         p.grip[i] = p.trigger[i] = 0;
@@ -909,6 +1058,7 @@ int main() {
     NothingLeaks();
     TheShouldersGrip();
     ByAccident();
+    InAFight();
     Refusals();
     BothAtOnce();
     Tracking();

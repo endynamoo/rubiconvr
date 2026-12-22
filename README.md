@@ -102,9 +102,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
-- 🧪 **Holsters at the hips: the hands (untested in the headset):** squeeze the grip at either hip and that hand's weapon goes
-  there; squeeze there again to draw it. A grip squeezed at a hip never fires the shoulder weapon, and one squeezed anywhere
-  else always does. A stowed weapon's trigger and aim dot are off. Nothing drops when the headset loses a hand.
+- 🧪 **Holsters at the hips: the hands (untested in the headset):** bring an open hand to either hip, feel a tick, squeeze the
+  grip, and that hand's weapon goes there; the same again draws it. That grip never fires the shoulder weapon; one squeezed
+  without a tick always does. A stowed weapon's trigger and aim dot are off. Nothing drops when the headset loses a hand.
   `rubiconvr_holsters.txt`; `sim` in it tries the gesture before the weapons move ([docs/HOLSTERS.md](docs/HOLSTERS.md)) (#?).
 - 🧪 **Manual reloads: the hands (untested in the headset):** a thumb on the thumbrest at either hip takes a magazine, even
   while that hand holds and fires a gun; near the other arm's weapon a magnet turns it onto the magazine well's line, draws

@@ -18,12 +18,17 @@ inline constexpr const wchar_t* kFile = L"rubiconvr_holsters.txt";
 struct Config {
     bool on = false;
     bool sim = false;             // tried without the picture and the sound: this part vibrates, and says more
-    // Where the hips are and how near is there (`height`, `hip`, `zone_*`): the magazines' own (reload/ReloadConfig.h),
-    // so both are taken at the same place.
-    reload::hands::Config place;
-    // A grip squeezed a little too soon, on the way to the hip.
-    float band = 8;               // cm around the zone where the grip is watched
-    float early = 0.2f;           // s it may wait there for the hand to arrive
+    // Where the hips are (`height`, `hip`): the magazines' own (reload/ReloadConfig.h). How near is there (`zone_*`) is
+    // wider here: in run64 the pilot's hands stopped 24 to 39 cm from the hips and never got into the magazines' 26.
+    reload::hands::Config place = Wide();
+    float across = 10;            // cm past the body's middle: from there on a hand is at the other hip
+    // The same run had both hands within this zone more than half the time, just holding the guns. So being there is not
+    // enough: the hand must have come, with the grip open, a moment ago.
+    float stay = 1.5f;            // s after it came that a grip still stows
+    float nearer = 8;             // cm nearer the hip than it was: it has come (again); as much further off: it has gone
+    // A grip squeezed a little too soon, on the way to the hip. Off: only an open hand comes to a hip.
+    float early = 0;              // s it may wait for the hand to arrive
+    float band = 8;               // cm around the zone where it may
     float way = 0.2f;             // s the weapon flies the last bit
     bool cross = true;            // either hip for either hand; else each hand its own
     // Against stowing by accident: the grip fires the shoulder weapon then, as anywhere.
@@ -33,6 +38,14 @@ struct Config {
     bool hint = true;             // Near
     float haptics = 1;            // `sim`'s own vibrations, 0..2
     bool log = true;
+
+    static reload::hands::Config Wide() {
+        reload::hands::Config p;
+        p.zone = 45;
+        p.front = 30;
+        p.keep = 12;
+        return p;
+    }
 };
 
 struct ConfigParse {
@@ -58,7 +71,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"height", &c.place.height, 100, 230}, {"zone_size", &c.place.zone, 5, 100}, {"zone_front", &c.place.front, -50, 100},
         {"zone_keep", &c.place.keep, 0, 50},   {"band", &c.band, 0, 50},             {"early", &c.early, 0, 1},
         {"way", &c.way, 0, 2},                 {"guard", &c.guard, 0, 3},            {"slow", &c.slow, 20, 2000},
-        {"haptics", &c.haptics, 0, 2},
+        {"haptics", &c.haptics, 0, 2},         {"across", &c.across, 0, 50},         {"stay", &c.stay, 0.2f, 1000},
+        {"nearer", &c.nearer, 2, 100},
     };
     struct Switch {
         const char* word;
@@ -113,13 +127,16 @@ inline ConfigParse ParseConfig(std::string_view text) {
         r.notes = "off";
         return r;
     }
-    char s[640];
+    char s[800], soon[80] = "";
+    if (c.early > 0) std::snprintf(soon, sizeof(soon), ", or up to %g s too soon within %g cm more", c.early, c.band);
     std::snprintf(s, sizeof(s),
-                  "on; the grip stows and draws within %g cm of %s hip, at most %g ahead, height %g (hips %.0f under the neck, %g "
-                  "out, %g back), up to %g s too soon within %g cm more; the weapon flies %g s; not within %g s of the trigger, nor "
+                  "on; the grip stows and draws within %g cm of %s hip, at most %g ahead (left %g past that), height %g (hips %.0f "
+                  "under the neck, %g out, %g back; the other one from %g past the middle); only a hand that came there open%s, and "
+                  "stows for %g s after it came or came %g cm nearer; the weapon flies %g s; not within %g s of the trigger, nor "
                   "faster than %g cm/s; a stowed weapon's trigger %s; tick %s%s",
-                  c.place.zone, c.cross ? "either" : "the hand's own", c.place.front, c.place.height, reload::hands::HipDown(c.place),
-                  c.place.hipOut, c.place.hipBack, c.early, c.band, c.way, c.guard, c.slow, c.withhold ? "withheld" : "passed on",
+                  c.place.zone, c.cross ? "either" : "the hand's own", c.place.front, c.place.keep, c.place.height,
+                  reload::hands::HipDown(c.place), c.place.hipOut, c.place.hipBack, c.across, soon, c.stay, c.nearer, c.way, c.guard,
+                  c.slow, c.withhold ? "withheld" : "passed on",
                   c.hint ? "on" : "off", c.sim ? "; SIM: no picture or sound needed, this part vibrates" : "");
     r.notes = s;
     return r;

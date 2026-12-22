@@ -8,14 +8,21 @@
 //   nothing                               Refused: that holster is taken, or this hand's weapon is at the other hip
 //
 // WHOSE GRIP IS IT. In play a grip fires that side's shoulder weapon (input/PadMap.h), and the game reads the pad at
-// moments of its own, sooner than we see a press here. So the grip is taken BEFORE it is squeezed: while an open hand is
-// at a hip or just outside, `gripTaken` is true and a press there reaches nobody but us (input/HolsterHold.h). Then
-//   at the hip             it is the holster's until it opens, wherever the hand goes
-//   just outside, coming   it waits, up to `early`, for the hand to arrive (Genkō's hands closed 17 cm short, 0.2 s early)
-//   just outside, not      the game gets it, one of our steps late
-//   the trigger was pulled within `guard`, or the hand swings past faster than `slow`: the game gets it
-// A press that was not taken beforehand is the game's until it opens, so no press ever does both. That covers a grip
-// carried to the hip, and one that is already down when the hand, the controller or the game comes back.
+// moments of its own, sooner than we see a press here. So the grip is taken BEFORE it is squeezed: once a hand has COME to
+// a hip with its grip open, `gripTaken` is true and a press there reaches nobody but us (input/HolsterHold.h); it is the
+// holster's until it opens, wherever the hand goes. A press that was not taken beforehand is the game's until it opens, so
+// no press ever does both.
+//
+// COMING, not being there. Hands that hold the guns rest 35 to 45 cm from the hips (run64), as near as a reach for them
+// gets. What differs is the movement. A hand has come when, with its grip open, it
+//   enters the zone from outside, or gets `nearer` cm closer to the hip inside it
+// and that holds for `stay` seconds, begun again by each `nearer` cm more, until it is `nearer` cm further off than it got.
+// An empty hand right at the hip (kAtHip, where no gun is held at rest) may wait there as long as it likes. The tick (Near) says so: tick, then the grip is the holster's; no tick, the
+// shoulder's. A hand whose squeeze at the hip has just opened counts as having come. The game keeps the grip
+//   of a hand that was already there, or came with the grip closed
+//   within `guard` of that hand's trigger or its shoulder weapon, and when the hand swings past faster than `slow`
+// `early` (off) lets a grip close too soon: just outside and coming it waits for the hand; not coming, the game gets it one
+// of our steps late.
 //
 // TRACKING. The hips are where a headset's cameras lose the hands. A hand not tracked is where it was: for `kLostHand` its
 // grip still counts there. A weapon moves on a squeeze alone, never because a hand or a controller went away.
@@ -24,11 +31,10 @@
 // neither looks at the other. A hand may do both, in any order or at once. Only a weapon that is not in its hand takes no
 // magazine (reload/Reload.cpp).
 //
-// WHERE THE NUMBERS COME FROM. The hip, its zone and its 6 cm of slack are the magazines' (ReloadFlow.h's list). From
+// WHERE THE NUMBERS COME FROM. The hip is the magazines' (ReloadFlow.h's list), its zone 45, 30 and 12 from run64. From
 // Genkō (endynamoo/tsushimavr, MIT, same owner, src/game), tuned in the headset: way 0.2, between DrawSheathe.h turnTime
 // 0.16 and ArrowNock.h's 0.2; guard 0.3, SheatheGuard.h kKatanaGuardHold (1.5 was too long in a fight); slow 450,
-// BackSlot.h (300 refused real ones); early 0.2, BowGrips.h reachingQuiver_. Guesses: band, kLostHand, kAwayKeep,
-// kNearAgain.
+// BackSlot.h (300 refused real ones). Guesses: stay, nearer, across, band, kLostHand, kAwayKeep, kNearAgain.
 
 #include <algorithm>
 #include <cmath>
@@ -45,7 +51,8 @@ using reload::hands::Mode;
 
 inline constexpr float kLostHand = 1.0f;   // s a hand that is not tracked still counts as where it was
 inline constexpr float kAwayKeep = 3.0f;   // s out of play after which both weapons are back in their hands
-inline constexpr float kNearAgain = 1.0f;  // s between two Near of one hand
+inline constexpr float kAtHip = 26;        // cm: the magazines' zone
+inline constexpr float kNearAgain = 0.3f;  // s between two Near of one hand
 inline constexpr float kSmooth = 0.04f;    // s: a hand's speed is taken over about this long
 inline constexpr float kLongStep = 0.1f;   // s: a longer step counts as this
 inline constexpr float kBreak = 0.5f;      // s: a gap in which anything may have happened
@@ -65,18 +72,26 @@ struct Input {
 };
 
 // Why a grip near a hip moved no weapon, for the log.
-enum class Why : uint8_t { None, CarriedIn, NotWatched, Firing, Fast, NoArrival, Taken, NothingHere };
+enum class Why : uint8_t { None, CarriedIn, Stayed, Firing, Fast, NoArrival, Taken, NothingHere };
 inline const char* WhyText(Why w) {
     switch (w) {
         case Why::CarriedIn: return "it came down elsewhere: the shoulder weapon's until it opens";
-        case Why::NotWatched: return "it was down before the hand, the controller or the game was back: the shoulder weapon's";
-        case Why::Firing: return "that hand is firing: the shoulder weapon's";
+        case Why::Stayed: return "the hand did not just come here with an open grip: the shoulder weapon's (nearer, or away and back)";
+        case Why::Firing: return "that hand is firing, or just did: the shoulder weapon's";
         case Why::Fast: return "the hand swings past: the shoulder weapon's";
         case Why::NoArrival: return "outside the hip's reach: the shoulder weapon's";
         case Why::Taken: return "the other weapon is in that holster: refused";
         case Why::NothingHere: return "this hand's weapon is at the other hip: refused";
         default: return "";
     }
+}
+
+// A hand to one hip, cm.
+inline float HipCm(const Config& c, V3 body, int hip) {
+    // Past the body's middle the hip is that much further off, not nearer again.
+    const float x = hip == 0 ? -body.x : body.x;
+    const V3 d{x - c.place.hipOut, body.y + reload::hands::HipDown(c.place), body.z + c.place.hipBack};
+    return vrik::Len(d);
 }
 
 struct Output {
@@ -150,6 +165,12 @@ private:
 
     struct HandNow {
         reload::hands::Zone zone;
+        bool came = false;      // ... with an open grip, and has not left since
+        float since = 0;        // s since it came, or came nearer
+        float mark = -1;        // cm it has to be `nearer` than, to have come again; under 0: none yet
+        float low = 0;          // cm it got to since it came
+        bool tell = false;      // the tick is still to come
+        bool shut = false, carried = false, tellCarried = false;  // the grip is closed; the hand came with it so
         Owner owner = Owner::Nobody;
         bool armed = false;     // the grip is open and a squeeze now is ours: the readers of the pad know already
         float waited = 0;
@@ -163,11 +184,21 @@ private:
 
         void Rest() {
             zone.Rest();
+            Gone();
+            mark = -1;
+            shut = false;
             armed = false;
             lost = 1e9f;
             speed = closing = 0;
             if (owner == Owner::Waiting) owner = Owner::Game;
         }
+        void Come(bool again) {
+            tell = tell || !again;
+            came = true;
+            since = 0;
+            mark = low = cm;
+        }
+        void Gone() { came = tell = false; }
     };
 
     // ---- The weapons ---------------------------------------------------------------------------------------------
@@ -223,7 +254,10 @@ private:
         h.sinceTrigger = in.trigger ? 0.0f : h.sinceTrigger + dt;
         h.sinceNear += dt;
         if (in.tracked) {
-            const float cm = reload::hands::HipDistance(c.place, in.body);
+            // Its own hip, unless it is well across; and back again well before the middle.
+            const float over = i == 0 ? in.body.x : -in.body.x;
+            const int hip = over > (h.hip == i ? c.across : c.across / 2) ? 1 - i : i;
+            const float cm = HipCm(c, in.body, hip);
             const float outside = std::max(cm - c.place.zone, in.body.z - c.place.front);
             if (h.lost == 0 && dt > 0) {
                 const float k = 1.0f - std::exp(-dt / kSmooth);
@@ -236,17 +270,51 @@ private:
             h.at = in.body;
             h.cm = cm;
             h.outside = outside;
-            h.hip = in.body.x < 0 ? 0 : 1;
+            if (hip != h.hip) {  // it has to come to each hip; half of `nearer` is done, for it is almost there
+                h.Gone();
+                h.mark = cm + c.nearer / 2;
+            }
+            h.hip = hip;
         } else {
             h.lost += dt;
             h.speed = h.closing = 0;
         }
         h.zone.Step(in.tracked, h.cm, h.at.z, c.place, dt);
+        Come(&h, in, Ask(i, h.hip, c), c, dt);
     }
 
+    // Has the hand come to the hip, or is it only there?
+    static void Come(HandNow* now, const HandIn& in, Deal deal, const Config& c, float dt) {
+        HandNow& h = *now;
+        h.since += dt;
+        if (!h.zone.In()) h.Gone();
+        if (!in.tracked) return;
+        if (h.came) {
+            h.low = std::min(h.low, h.cm);
+            if (h.cm > h.low + c.nearer) {
+                h.Gone();
+                h.mark = h.cm;
+            }
+        }
+        const bool open = in.grip == Grip::Open;
+        if (h.mark < 0 || open == h.shut) h.mark = h.cm;  // what it did with a closed grip is not coming
+        h.shut = !open;
+        if (open) h.carried = false;
+        const bool comes = h.zone.Came() || (h.zone.In() && h.outside <= 0 && h.cm <= h.mark - c.nearer);
+        if (comes && open) h.Come(Fresh(h, deal, c));
+        else if (comes && !h.carried && h.owner == Owner::Game) h.carried = h.tellCarried = true;
+        if (comes) h.mark = h.cm;
+        else if (!open || !Fresh(h, deal, c)) h.mark = std::max(h.mark, h.cm);
+    }
+    static bool Fresh(const HandNow& h, Deal deal, const Config& c) {
+        return h.came && (h.since <= c.stay || (!Puts(deal) && h.cm <= kAtHip));
+    }
+    static bool Puts(Deal d) { return d == Deal::Stow || d == Deal::Taken; }
+
     bool Here(const HandNow& h) const { return h.zone.In() && h.lost <= kLostHand; }
+    // Only for `early`: a hand outside that may be on its way.
     static bool Around(const HandNow& h, const Config& c) {
-        return h.lost <= kLostHand && h.outside <= c.band;
+        return c.early > 0 && !h.zone.In() && h.lost <= kLostHand && h.outside <= c.band;
     }
 
     void Squeeze(int i, Grip grip, const Config& c, float dt, Output* out) {
@@ -258,20 +326,26 @@ private:
             if (h.owner == Owner::Waiting) h.owner = Owner::Game;
             return;
         }
+        const bool firing = Puts(deal) && h.sinceTrigger < c.guard;
         if (grip == Grip::Open) {
+            if (h.owner == Owner::Holster && Here(h) && h.outside <= 0) h.Come(true);  // what it did there, it may undo
             h.owner = Owner::Nobody;
-            h.armed = deal != Deal::None && (Here(h) || Around(h, c));
-            if (h.zone.Came() && h.armed && c.hint && h.sinceNear >= kNearAgain &&
-                (deal == Deal::Draw || (deal == Deal::Stow && h.sinceTrigger >= c.guard))) {
-                h.sinceNear = 0;
-                Say(Event::Near, i, h.hip, i);
+            const bool here = Here(h) && Fresh(h, deal, c);
+            h.armed = deal != Deal::None && !firing && (here || Around(h, c));
+            if (h.tell && here && h.armed && h.sinceNear >= kNearAgain) {
+                h.tell = false;
+                if (c.hint && (deal == Deal::Draw || deal == Deal::Stow)) {
+                    h.sinceNear = 0;
+                    Say(Event::Near, i, h.hip, i);
+                }
             }
             return;
         }
         if (h.owner == Owner::Nobody) {
             if (!wasArmed) {
                 h.owner = Owner::Game;
-                if (Here(h)) Note(Why::NotWatched, i, out);
+                h.sinceTrigger = 0;
+                if (Here(h) && deal != Deal::None) Note(firing ? Why::Firing : Why::Stayed, i, out);
                 return;
             }
             h.owner = Owner::Waiting;
@@ -279,7 +353,11 @@ private:
         } else if (h.owner == Owner::Waiting) {
             h.waited += dt;
         } else {
-            if (h.owner == Owner::Game && h.zone.Came()) Note(Why::CarriedIn, i, out);
+            if (h.owner == Owner::Game) {
+                h.sinceTrigger = 0;  // it fires the shoulder weapon
+                if (h.tellCarried) Note(Why::CarriedIn, i, out);
+                h.tellCarried = false;
+            }
             return;
         }
         if (!Here(h)) {
@@ -290,9 +368,9 @@ private:
             return;
         }
         // At the hip. What a hand with a weapon in it does there by accident is the game's.
-        if (deal == Deal::None || ((deal == Deal::Stow || deal == Deal::Taken) && (h.sinceTrigger < c.guard || h.speed > c.slow))) {
+        if (deal == Deal::None || firing || (Puts(deal) && h.speed > c.slow)) {
             h.owner = Owner::Game;
-            if (deal != Deal::None) Note(h.sinceTrigger < c.guard ? Why::Firing : Why::Fast, i, out);
+            if (deal != Deal::None) Note(firing ? Why::Firing : Why::Fast, i, out);
             return;
         }
         h.owner = Owner::Holster;
