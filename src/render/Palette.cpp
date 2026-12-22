@@ -1088,6 +1088,17 @@ bool Nearest(const Learned& l, const Xf* test, int k) {
     }
     return true;
 }
+// Whether a palette without a root lies where the drawn pose has its bones: the arms' own palette said which that is.
+bool LiesThere(const Learned& l, const Xf* test) {
+    if (!g_frameWhole) return false;
+    for (int i = 0; i < l.nTests; ++i) {
+        const int b = l.bone[l.tests[i]];
+        const Xf want = Predict(l.ib[l.tests[i]], g_frameWhole->model[b], g_frameRoot);
+        const bool sure = !g_frameMade || g_frameMeasured.Has(b);  // (else the pose only guesses at it, from its parent)
+        if (!Close(want, test[i], F2OfDeg(sure ? 3.0f : 30.0f), sure ? 0.10f : 1.0f)) return false;
+    }
+    return l.nTests > 0;
+}
 // g_writeLock held; at least one snapshot is latched. `fresh`: as if the frame had no root yet.
 Stand WhereIs(const Learned& l, const Xf* test, bool fresh = false) {
     Stand s;
@@ -1109,6 +1120,12 @@ Stand WhereIs(const Learned& l, const Xf* test, bool fresh = false) {
     s.fit = fits[s.k];
     s.v = s.fit.v;
     s.byRoot = rooted;
+    if (!fresh && !rooted && g_frameRooted && LiesThere(l, test)) {
+        s.v = g_frameRoot;
+        s.byRoot = true;
+        s.whose = Whose::Ours;
+        return s;
+    }
     if (!fresh && !rooted && g_frameRooted) {
         // A weapon, the head: each entry where its bone would be on the AC as this frame draws it, by the snapshot that comes
         // nearest. (All of them: what lies behind a stale first one is somebody else's.) Or none comes near, a lock turning
@@ -1232,6 +1249,8 @@ void FindRoot(const Ref& ref, RootPick* pick) {
     pick->any = true;
 }
 
+void FindPose(const Ref& ref);
+
 // What the lists about to be submitted say of the frame, before anything of them is written. g_writeLock held.
 void PlanFrame(const ListState* const* lists, unsigned n) {
     if (g_frameLeave) return;
@@ -1259,7 +1278,13 @@ void PlanFrame(const ListState* const* lists, unsigned n) {
             g_frameRoot = pick.v;
         }
     }
-    if (g_frameRooted || (!pick.loose && !pick.doubt)) return;
+    if (g_frameRooted) {
+        for (unsigned i = 0; i < n && !g_frameWhole; ++i)
+            for (const Ref& r : lists[i]->refs)
+                if (!g_frameWhole) FindPose(r);
+        return;
+    }
+    if (!pick.loose && !pick.doubt) return;
     // A weapon or the head alone. When one camera write came since the last frame, it is that one's.
     if (!pick.doubt && g_lastRootSeq && pick.space != Space::Count && g_marksN >= 2 && newest > g_lastRootSeq && g_marks[1].seq <= g_lastRootSeq)
         return root(Mul(TurnOf(pick.space, g_foundTurn), g_marks[0].world), g_marks[0]);
@@ -1410,6 +1435,31 @@ Proof Prove(uint16_t palette, const Known** known, int k, const Fit& fit, const 
         return Proof::Wrong;
     }
     return now();
+}
+
+// The drawn pose, from the arms' palette with both hands: before the weapons and the head are asked where they are.
+void FindPose(const Ref& ref) {
+    const Known* known = g_palettes[ref.palette].load(std::memory_order_acquire);
+    if (!known || known->hands != 3 || !known->ready || !known->arms || !g_latchedN || !g_arms.load(std::memory_order_relaxed)) return;
+    if (g_asked[ref.palette].at == g_frameAt && g_asked[ref.palette].tries) return;
+    Xf test[4];
+    if (!ReadTests(ref, known->l, test)) return;
+    const Stand s = WhereIs(known->l, test);
+    if (s.whose != Whose::Ours) return;
+    const Moves* moves = ArmsFor(s.k);
+    if (!moves || !moves->moved) return;
+    const size_t floats = FloatsOf(known->l.layout), stride = known->l.stride;
+    uint8_t* cpu = nullptr;
+    size_t avail = 0;
+    if (!nsprobe::UploadCpu(ref.va, &cpu, &avail) || !cpu) return;
+    const Written* w = g_ledger.Find(ref.va);
+    alignas(16) static float m[16];
+    Prove(ref.palette, &known, s.k, s.fit, s.v, moves, [&](int i) -> const float* {
+        if (!StreamRead(m, cpu + static_cast<size_t>(i) * stride, floats * 4)) std::memset(m, 0, sizeof(m));
+        for (size_t k = 0; w && w->floats == floats && k < w->entry.size(); ++k)
+            if (w->entry[k] == i && std::memcmp(m, w->ours.data() + k * floats, floats * 4) == 0) std::memcpy(m, w->game.data() + k * floats, floats * 4);
+        return m;
+    });
 }
 
 // One palette of a list about to be submitted. g_writeLock held.
@@ -2005,6 +2055,7 @@ struct Finder {
     std::unordered_map<uint64_t, GpuOnly> gpuOnly;
     std::unordered_map<uint64_t, uint64_t> uavWriter;  // a UAV's address -> the dispatch that has it
     int saidNo = 0;
+    int64_t saidOpen = 0;
     std::unordered_map<uint64_t, int> refusals;        // a draw -> how often a run of its was said not to be the AC's
     std::unordered_map<uint64_t, uint64_t> meshOf;     // an indexed draw looked at -> its index buffer
     struct Seen {
@@ -2751,6 +2802,15 @@ struct Finder {
                                                  : nullptr;
         for (const auto& f : found)
             if (arms && !why && f && f->palette < 0 && f->live) why = "a part of the AC is being watched, its bones not known yet";
+        if (why && arms && Ms(Qpc() - saidOpen) > 1000) {
+            saidOpen = Qpc();
+            int said = 0;
+            for (const auto& f : found)
+                if (f && f->palette < 0 && f->live && ++said <= 4)
+                    Log("palette: waiting for a part of the AC: a run of %d matrices at %s of %s; its last look explained %d, looks %d (%d explained nothing)",
+                        f->track.Entries(), PlaceText(f->examplePlace).c_str(), DrawText(f->example).c_str(), f->track.Explained(), f->track.Looks(),
+                        f->track.Unexplained());
+        }
         if (why) g_openWhy.store(why, std::memory_order_relaxed);
         g_open.store(why != nullptr, std::memory_order_relaxed);
         if (why && arms)  // so that the next frame has something to look at

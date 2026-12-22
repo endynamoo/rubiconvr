@@ -547,6 +547,7 @@ public:
     bool Started() const { return pose0_ != nullptr; }
     int Entries() const { return static_cast<int>(e0_.size()); }
     int Looks() const { return obs_; }
+    int Unexplained() const { return unexplained_; }
     bool Strict() const { return strict_; }
     int Explained() const { return lastExplained_; }  // how many entries lay on some bone's way in the last look
     Space Fixed() const { return fixed_; }
