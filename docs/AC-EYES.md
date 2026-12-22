@@ -166,6 +166,12 @@ Next if this still finds nothing: a direct source, the AC's physics body in the 
 
 ## 2. The anchor rule
 
+**2026-12-22, [HEAD-TRANSFORM.md](HEAD-TRANSFORM.md):** PlayerIns +0x5F0 is 6.00 m above the model's origin (the
+physics module's position, at the feet) and a frame or two of travel away from it at speed, and the placement
+had no rotation, so the `bone` below sat 6 m above the real head, on the AC's vertical axis. The head file's
+`source` word (`rest`, the default: as below; `body`, `pose`, `draw`) puts the bone on the character's own
+matrix instead, with its orientation.
+
 ```
 eye    = anchor bone (Head, else Neck; `bone NAME`) + eye_up (world up) + eye_forward (along the facing, on the floor)
 bone   = placement x (the moving pose's bone, or the rest pose's)

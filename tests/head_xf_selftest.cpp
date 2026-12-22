@@ -56,15 +56,22 @@ int main() {
     // ---- The head file's word, and what a source falls back to ----
     int src = -1;
     Check(ParseSource("rest", &src) && src == 0 && ParseSource("pose", &src) && src == 1 && ParseSource("draw", &src) && src == 2 &&
-              !ParseSource("head", &src) && SourceOf(7) == Source::Rest && SourceOf(2) == Source::Draw,
-          "source: rest, pose, draw; anything else is not one");
+              ParseSource("body", &src) && src == 3 && !ParseSource("head", &src) && SourceOf(7) == Source::Rest &&
+              SourceOf(2) == Source::Draw && SourceOf(3) == Source::Body,
+          "source: rest, body, pose, draw; anything else is not one");
+    // The model's front is -Z (run51): the head half a metre ahead of the origin has z -0.5.
     const Xf chr = Yaw(90, {100, 0, 50});
-    const Xf restModel = FromQs({{0, 9.57f, -0.11f}, {}, {1, 1, 1}}), poseModel = FromQs({{0.1f, 8.6f, 0.5f}, AxisAngle({1, 0, 0}, 10), {1, 1, 1}});
+    const Xf restModel = FromQs({{0, 9.57f, -0.11f}, {}, {1, 1, 1}}), poseModel = FromQs({{0.1f, 8.6f, -0.5f}, AxisAngle({1, 0, 0}, 10), {1, 1, 1}});
     const Xf restChr = Compose(restModel, chr), poseChr = Compose(poseModel, chr);
     const V3 restToday{100, 6 + 9.57f, 50};
-    const Xf drawLocal = FromQs({{0.1f, 8.7f, 0.6f}, {}, {1, 1, 1}});
+    const Xf drawLocal = FromQs({{0.1f, 8.7f, -0.6f}, {}, {1, 1, 1}});
     Choice c = Choose(Source::Rest, restToday, true, chr, restChr, true, poseChr, true, drawLocal);
     Check(c.used == Used::RestToday && Near(c.pos, restToday) && !c.hasRot, "source rest: as before (on +0x5F0, no orientation), whatever else is there");
+    c = Choose(Source::Body, restToday, true, chr, restChr, true, poseChr, true, drawLocal);
+    Check(c.used == Used::RestChr && Near(c.pos, restChr.t) && c.hasRot && Near(c.rot.r2, chr.r2),
+          "source body: the rest pose's head on the character's matrix (steady), whatever else is there");
+    c = Choose(Source::Body, restToday, false, chr, restChr, true, poseChr, true, drawLocal);
+    Check(c.used == Used::RestToday && Near(c.pos, restToday), "source body, no matrix: as before");
     c = Choose(Source::Pose, restToday, true, chr, restChr, true, poseChr, true, drawLocal);
     Check(c.used == Used::PoseChr && Near(c.pos, poseChr.t) && c.hasRot && Near(c.rot.r2, poseChr.r2), "source pose: the moving pose on the character's matrix, with its orientation");
     c = Choose(Source::Pose, restToday, true, chr, restChr, false, poseChr, true, drawLocal);
@@ -75,8 +82,9 @@ int main() {
     Check(c.used == Used::Draw && Near(c.pos, Apply(chr, drawLocal.t)) && c.hasRot, "source draw: the drawn head placed on this frame's matrix");
     c = Choose(Source::Draw, restToday, true, chr, restChr, true, poseChr, false, drawLocal);
     Check(c.used == Used::PoseChr, "source draw, nothing drawn tracked: the pose");
-    Check(Near(restChr.t, {100 - 0.11f, 9.57f, 50}) && Near(poseChr.t, {100.5f, 8.6f, 49.9f}),
-          "the character's matrix turns the model: 90 deg of yaw puts model +Z on world +X");
+    Check(Near(FrontOf(chr), {-1, 0, 0}) && Near(restChr.t, {100 - 0.11f, 9.57f, 50}) && Near(poseChr.t, {99.5f, 8.6f, 49.9f}) &&
+              rv::camwrite::Dot(poseChr.t - chr.t, FrontOf(chr)) > 0.49f,
+          "the character's matrix turns the model: at 90 deg of yaw the AC's front (model -Z) is world -X, the head half a metre ahead");
 
     // ---- The character's matrix ----
     const float q90[4] = {0, 0.70710678f, 0, 0.70710678f}, qLong[4] = {0, 0.72f, 0, 0.72f};
@@ -146,8 +154,8 @@ int main() {
     putArray(0x78, modelAt, 5);
     putArray(0x88, flagsAt, 5);
     // The model pose with run32's heights (Pelvis 5.68, Spine1 7.10, Neck 8.37, Head 8.60 above the origin) and a
-    // head half a metre ahead of the origin.
-    const V3 modelT[5] = {{0, 0, 0}, {0, 5.68f, 0.1f}, {0, 7.10f, 0.25f}, {0, 8.37f, 0.45f}, {0, 8.60f, 0.5f}};
+    // head half a metre ahead of the origin (the model's front is -Z).
+    const V3 modelT[5] = {{0, 0, 0}, {0, 5.68f, -0.1f}, {0, 7.10f, -0.25f}, {0, 8.37f, -0.45f}, {0, 8.60f, -0.5f}};
     const Quat headQ = AxisAngle({1, 0, 0}, 15);
     for (int i = 0; i < 5; ++i) {
         put.Qs(modelAt + static_cast<uint64_t>(i) * kQsSize, modelT[i], i == 4 ? headQ : Quat{});
@@ -185,20 +193,23 @@ int main() {
           "pose bone: local +0x68, model +0x78, flags +0x88 (the game's layout): the head's entry, in sync, with its rotation");
     // What the logs showed (run32): every bone on the AC's x and z, only the height differing.
     AnchorRead ar;
-    Check(ReadAnchor(m, L, 4, &ar) == ReadFail::None && Near(ar.bone, {-2.31f, 14.60f, -108.13f}, 0.006f),
+    Check(ReadAnchor(m, L, 4, &ar, true) == ReadFail::None && Near(ar.bone, {-2.31f, 14.60f, -108.13f}, 0.006f),
           "run32's log line, reproduced: Head=(-2.31,14.60,-108.13) with the AC at (-2.31,6.00,-108.13)");
-    Check(ReadAnchor(m, L, 1, &ar) == ReadFail::None && Near(ar.bone, {-2.31f, 11.68f, -108.13f}, 0.006f),
+    Check(ReadAnchor(m, L, 1, &ar, true) == ReadFail::None && Near(ar.bone, {-2.31f, 11.68f, -108.13f}, 0.006f),
           "... and Pelvis=(-2.31,11.68,-108.13): the array was read right; the placement without a turn drops x and z");
     // The character's matrix: run33, the physics position is 6.000 m under +0x5F0; the AC faces 90 deg.
     const V3 phys = at5F0 - V3{0, 6, 0};
     const Xf chrNow = Yaw(90, phys);
     HeadRead hr;
     Check(ReadHead(m, L, 4, &chrNow, true, &hr) == ReadFail::None && hr.hasPose && hr.poseChrOk && hr.hasChr &&
-              Near(hr.poseChr.t, {phys.x + 0.5f, 8.60f, phys.z}) && Near(hr.poseToday, {-2.31f, 14.60f, -108.13f}, 0.006f) &&
+              Near(hr.poseChr.t, {phys.x - 0.5f, 8.60f, phys.z}) && Near(hr.poseToday, {-2.31f, 14.60f, -108.13f}, 0.006f) &&
               Near(hr.restToday, {-2.31f, 15.57f, -108.13f}, 0.006f) && Near(hr.restChr.t, {phys.x - 0.11f, 9.57f, phys.z}),
           "head read: today's rest 15.57 and pose 14.60 (the log's), on the character's matrix 9.57 and 8.60, half a metre ahead");
-    Check(std::fabs((hr.restToday.y - hr.poseChr.t.y) - 6.97f) < 0.01f && std::fabs(hr.poseChr.t.x - hr.restToday.x - 0.5f) < 0.01f,
-          "the eyes on today's rest pose sit 6 m (the +0x5F0 offset) + 0.97 m (the stance) too high, and half a metre back");
+    Check(std::fabs((hr.restToday.y - hr.poseChr.t.y) - 6.97f) < 0.01f &&
+              std::fabs(rv::camwrite::Dot(hr.poseChr.t - hr.restToday, FrontOf(chrNow)) - 0.5f) < 0.01f &&
+              std::fabs((hr.restToday.y - hr.restChr.t.y) - 6.0f) < 0.01f,
+          "the eyes on today's rest pose sit 6 m too high (the +0x5F0 offset; the owner's eye_up -6.0), 0.97 m more than the "
+          "stance's head, and half a metre behind it (the owner's eye_forward 0.5)");
     Check(Near(hr.poseChr.r2, ApplyDir(chrNow, rv::camwrite::RotateV(headQ, V3{0, 0, 1}))), "head read: the bone's orientation, the character's times the bone's");
     // run41: the head part's box around a standing AC at +0x5F0 (182.19, 6.00, -200.40): the head on the
     // character's matrix is inside it, today's is over 5 m above it.
@@ -212,7 +223,7 @@ int main() {
     Check(ReadHead(m, L, 4, &chrNow, false, &hr) == ReadFail::None && !hr.hasPose && Near(hr.restChr.t, {phys.x - 0.11f, 9.57f, phys.z}),
           "head read, pose not asked for (source rest): no pose read");
     // A stale head entry: the model array still holds last frame's head, its flag says so.
-    put.Qs(modelAt + 4 * kQsSize, modelT[4] + V3{0, -0.4f, 0.3f}, headQ);
+    put.Qs(modelAt + 4 * kQsSize, modelT[4] + V3{0, -0.4f, 0.3f}, headQ);  // (last frame's)
     for (int i = 3; i < 5; ++i) space.Put<uint32_t>(static_cast<uintptr_t>(flagsAt + static_cast<uint64_t>(i) * 4), kBoneModelDirty);
     put.Qs(modelAt + 3 * kQsSize, modelT[3] + V3{0, -0.4f, 0.3f}, {});
     Check(ReadPoseBone(m, L, 4, &pb) == ReadFail::None && pb.how == PoseHow::ComposedFromSync && pb.composed == 2 && pb.dirty == 2 &&
@@ -333,7 +344,7 @@ int main() {
 
     // ---- The tracker: which drawn matrix is the head, under which pairing ----
     for (int truthLag = 0; truthLag < 2; ++truthLag) {
-        Tracker tr;
+        Tracker tr, onlyRoot;
         const double qps = 1e7;
         std::vector<Xf> chrs, heads;
         const uint64_t ibHead = 0x2555E0000ull, ibCore = 0x255820000ull;
@@ -383,14 +394,22 @@ int main() {
             root.hit.interp = kRoot;
             root.hit.xf = cd;
             tr.AddSample(root);
+            Sample rootRest = root;  // the same matrix applied to the rest head
+            rootRest.hit.interp = kSkin;
+            rootRest.hit.xf = Compose(restModel, cd);
+            tr.AddSample(rootRest);
+            onlyRoot.AddRead(r, qps);
+            onlyRoot.AddSample(root);
+            onlyRoot.AddSample(rootRest);
             if (k % 120 == 119) tr.EndSecond();
         }
         Check(tr.Reads().back().speed > 5.0f, "tracker: the AC's speed from its reads");
         std::vector<int> shared;
         const std::vector<int> top = tr.Top(8, &shared);
-        Check(top.size() == 3 && shared.size() == 3 && shared[0] == 2 && tr.Slots()[static_cast<size_t>(top[0])].ib == ibHead &&
-                  tr.Slots()[static_cast<size_t>(top[1])].ib == ibCore && tr.Slots()[static_cast<size_t>(top[2])].interp == kRoot,
-              "tracker: the head's place first (its two draws as one), then the core's, the root last");
+        Check(top.size() == 4 && shared.size() == 4 && shared[0] == 2 && tr.Slots()[static_cast<size_t>(top[0])].ib == ibHead &&
+                  tr.Slots()[static_cast<size_t>(top[1])].interp == kSkin && tr.Slots()[static_cast<size_t>(top[2])].ib == ibCore &&
+                  tr.Slots()[static_cast<size_t>(top[2])].interp == kWorld && tr.Slots()[static_cast<size_t>(top[3])].interp == kRoot,
+              "tracker: the head's place first (its two draws as one), the rest head on the root, the core's, the root last");
         const Slot& hs = tr.Slots()[static_cast<size_t>(top[0])];
         const StepStat &right = hs.st[truthLag][0], &other = hs.st[1 - truthLag][0];
         // The AC does 25 to 48 m/s here: a frame of travel is 0.2 to 0.4 m.
@@ -402,12 +421,15 @@ int main() {
         Check(rest.Spread() > 0.05f && rest.Jitter() < 0.01f && std::fabs(rest.Mean().y + 0.97f) < 0.05f,
               "against the rest pose the same matrix bobs (the animation: it wanders 10 cm, in steps of millimetres), 0.97 m under it");
         Check(std::fabs(hs.st[truthLag][2].Mean().y + 6.97f) < 0.05f, "... and sits 6.97 m under today's anchor");
-        const Slot& rs = tr.Slots()[static_cast<size_t>(top[2])];
+        const Slot& rs = tr.Slots()[static_cast<size_t>(top[3])];
         Check(rs.st[truthLag][0].Jitter() < 0.002f && rv::camwrite::Len(rs.st[truthLag][0].Mean()) < 0.002f,
               "the root's matrix is held against the character's origin: on it, steady under the true pairing");
         const int best = tr.Best();
         const DrawHead dh = tr.Head(best);
         Check(best == top[0] && dh.ok && dh.interp == kWorld && tr.Best() == best, "the drawn head for the camera: the head's place, and it stays");
+        Check(Tracker::IsRestHead(tr.Slots()[static_cast<size_t>(top[1])]) && !Tracker::IsRestHead(hs) && onlyRoot.Best() < 0 &&
+                  onlyRoot.Top(8).size() == 2,
+              "only the root's matrix drawn (the parts skinned from it): the rest head on it is no drawn head while a pose tells");
         // Placed on the next frame's matrix it predicts where that frame's head is drawn (the animation moved on by
         // one frame only: under 2 cm here).
         const Xf next = Yaw(40 * 2.0f, {30 * 2.0f + 6 * std::sin(6.0f), 0.5f * std::sin(4.0f), 10 * std::sin(2.0f)});

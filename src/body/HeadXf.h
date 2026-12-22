@@ -1,14 +1,17 @@
 #pragma once
 
 // M3, the AC's eyes: the head's TRUE transform (docs/HEAD-TRANSFORM.md). The owner, 2026-12-22: "can't we
-// grab the vector of its space and just hand that to our camera?" Three sources of the head bone in the
+// grab the vector of its space and just hand that to our camera?" Four sources of the head bone in the
 // world, chosen by the head file's `source` word (rubiconvr_cam_head.txt):
-//   rest  the skeleton's rest pose on PlayerIns +0x5F0, its height only (as before this file; the default)
-//   pose  the moving pose (Havok's hkaPose, read in sync: body/BodyFind.h ReadPoseBone) on the character's
-//         own matrix (the physics module's position and quaternion): position AND orientation
+//   rest  the skeleton's rest pose on PlayerIns +0x5F0, its height only (as before this file; the default:
+//         6 m above the real head, which the head file's eye_up -6.0 takes back by hand)
+//   body  the rest pose's head on the character's own matrix (the physics module's position, at the feet, and
+//         its quaternion): the real place, steady (no animation), turning and leaning with the AC; offsets 0
+//   pose  the moving pose's head (Havok's hkaPose, read in sync: body/BodyFind.h ReadPoseBone) on the same
+//         matrix: the animated head, position AND orientation (it bobs with the walk and the boost)
 //   draw  the head as the renderer drew it: a rigid matrix in a draw's constants (the list mirror's detours,
 //         render/DrawHide.cpp), taken relative to the character's matrix of the frame it was drawn in and
-//         placed on this frame's; while no such matrix is tracked: pose, then rest on the character's matrix
+//         placed on this frame's; while no such matrix is tracked: pose, then body
 // and the probe behind rubiconvr_head_xf.txt, which logs every candidate side by side once a second with how
 // steadily each drawn matrix sits against each memory source (rubiconvr_head_xf.log).
 //
@@ -31,18 +34,28 @@ using camwrite::V3;
 
 // ---- The head file's word -----------------------------------------------------------------------------------
 
-enum class Source : uint8_t { Rest = 0, Pose = 1, Draw = 2 };
+enum class Source : uint8_t { Rest = 0, Pose = 1, Draw = 2, Body = 3 };
 
-inline const char* SourceText(Source s) { return s == Source::Pose ? "pose" : s == Source::Draw ? "draw" : "rest"; }
-inline Source SourceOf(int v) { return v == 1 ? Source::Pose : v == 2 ? Source::Draw : Source::Rest; }
+inline const char* SourceText(Source s) {
+    return s == Source::Pose ? "pose" : s == Source::Draw ? "draw" : s == Source::Body ? "body" : "rest";
+}
+inline Source SourceOf(int v) { return v == 1 ? Source::Pose : v == 2 ? Source::Draw : v == 3 ? Source::Body : Source::Rest; }
 // `word` in lower case. False: not a source.
 inline bool ParseSource(const std::string& word, int* out) {
     if (word == "rest") *out = 0;
     else if (word == "pose") *out = 1;
     else if (word == "draw") *out = 2;
+    else if (word == "body") *out = 3;
     else return false;
     return true;
 }
+
+// The model's front is its -Z: the hands, the fingers and the weapons point there, and its left side is +X
+// [live, run51's `vrik: probe:` lines]. The physics module's quaternion turns the model as it is, so the AC's
+// front in the world is that quaternion's -Z (its +Z, the "physics" yaw of the facing lines, is the AC's back:
+// 180 deg from the chase camera's yaw in every line of run51).
+inline constexpr float kModelFrontZ = -1.0f;
+inline V3 FrontOf(const Xf& chr) { return chr.r2 * kModelFrontZ; }
 
 // What the anchor came from in the end (a source falls back when it has nothing).
 enum class Used : uint8_t { RestToday, RestChr, PoseChr, Draw };
@@ -69,6 +82,15 @@ inline Choice Choose(Source want, V3 restToday, bool hasChr, const Xf& chr, cons
     Choice c;
     c.pos = restToday;
     if (want == Source::Rest) return c;
+    if (want == Source::Body) {
+        if (hasChr) {
+            c.used = Used::RestChr;
+            c.pos = restChr.t;
+            c.hasRot = true;
+            c.rot = restChr;
+        }
+        return c;
+    }
     if (want == Source::Draw && drawOk && hasChr) {
         const Xf w = body::Compose(drawLocal, chr);
         c.used = Used::Draw;
@@ -317,7 +339,7 @@ public:
     static constexpr size_t kMostSlots = 256;
     static constexpr size_t kMostReads = 64;
     static constexpr int kStale = 60;       // frames unseen: a slot is no longer live
-    static constexpr float kBestWithin = 1.5f;  // metres from the reference head: beyond it, not the head
+    static constexpr float kBestWithin = 1.0f;  // metres from the reference head: beyond it, not the head
 
     void Reset() { *this = Tracker{}; }
 
@@ -452,15 +474,28 @@ public:
         return keys;
     }
 
+    // The model's own matrix applied to the rest head: the rest pose's head on the drawn root, not the animated
+    // head (it sits on rest(chr) and does not move against it).
+    static bool IsRestHead(const Slot& s) {
+        if (s.interp != kSkin) return false;
+        for (int lag = 0; lag < kLags; ++lag) {  // under either pairing (the frame it was drawn from is not known)
+            const StepStat& r = s.st[lag][1];
+            if (r.n >= 20 && camwrite::Len(r.Mean()) < 0.05f && r.Spread() < 0.03f) return true;
+        }
+        return false;
+    }
+
     // The drawn head for the camera: a live slot that is not the root, seen in 20 frames of the last second
-    // (or of this one), within kBestWithin of the reference head on average; the nearest wins, and the one
-    // chosen before is kept while it stays within 10 cm of the nearest. -1: none.
+    // (or of this one), within kBestWithin of the reference head on average, and, when there is a moving pose
+    // to tell by, not just the rest head on the root's matrix; the nearest wins, and the one chosen before is
+    // kept while it stays within 10 cm of the nearest. -1: none.
     int Best() {
         int best = -1, kept = -1;
         float bestOff = kBestWithin;
         for (size_t i = 0; i < slots_.size(); ++i) {
             const Slot& s = slots_[i];
             if (s.interp == kRoot || !Live(s) || !s.hasLocal || std::max(s.recent, s.lastSecond) < 20) continue;
+            if (RefOf(s) == 0 && IsRestHead(s)) continue;
             const float off = Off(s);
             if (off >= kBestWithin) continue;
             if (s.key == bestKey_ && s.place == bestPlace_ && s.interp == bestInterp_) kept = static_cast<int>(i);
@@ -542,7 +577,9 @@ struct FrameRead {
     int used = 0;           // Used
     V3 acPos;               // PlayerIns +0x5F0
     bool hasPhys = false;
-    V3 physPos;             // the physics module's position (the character's origin)
+    V3 physPos;             // the physics module's position (the character's origin, at the feet)
+    bool hasRig = false;
+    V3 rigPos;              // the camera rig's latched copy of it (follow +0x160): the matrix's place when read
     float physYaw = 0;
     bool offsetOn = false;  // the physics position's height offset is on
     V3 restToday, poseToday;

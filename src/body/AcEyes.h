@@ -45,6 +45,8 @@ struct Anchor {
     bool hasBodyFwd = false;
     V3 bodyFwd;              // the AC's forward (+Z of its placement), when its turn is known
     V3 acPos;                // the AC's placement (where it stands)
+    V3 vel;                  // its velocity, m/s, from the last two reads (zero when unknown)
+    int64_t qpc = 0;         // QueryPerformanceCounter at the read (0: unknown)
     bool fromPose = false;   // the bone from the moving pose (else from the rest pose)
     int boneIndex = -1;
     char boneName[32] = {};
@@ -62,6 +64,19 @@ struct Anchor {
     // from bodyFwd (the mech's front, which still places the eyes): the auto-turn turns the mech, not the view.
     bool hasViewYaw = false;
     float viewYaw = 0;
+    // --- Cam trace (camtrace/CamTrace.h): what this read was made of, for the per-frame trace. Filled on
+    // every read (a few stores); nothing else uses it. ---
+    struct Trace {
+        int64_t qpc = 0;       // QueryPerformanceCounter at the read
+        uint32_t seq = 0;      // the anchor thread's read counter
+        uint32_t kick = 0;     // the newest Kick() the read came after
+        bool rigOk = false;    // follow +0x160 was read
+        V3 rawBone, rawAc;     // the bone and PlayerIns +0x5F0 as read, before the rig's shift
+        V3 rig, rigOff;        // follow +0x160, and the averaged offset to +0x5F0 in use
+        uint8_t lockState = 0; // body lock (bodylock::State)
+        float lockBase = 0, mechYaw = 0, inject = 0, lockHead = 0;  // degrees, degrees, stick, degrees
+    } tr;
+    // --- end Cam trace ---
 };
 
 // In play: the game camera within 100 m of the AC (a scene's camera far away is not). No facing test:
@@ -185,7 +200,7 @@ bool Latest(Anchor* out, const char* bone, const char** why);
 // nothing valid was published, or it is over 1 s old (`why`, when given: one short phrase, a constant).
 bool Peek(Anchor* out, const char** why = nullptr);
 
-// The head file's `source` word (0 rest, 1 pose, 2 draw: headxf::Source), from the camera write: what the
+// The head file's `source` word (0 rest, 1 pose, 2 draw, 3 body: headxf::Source), from the camera write: what the
 // anchor bone is taken from, from the anchor thread's next read. An atomic store.
 void SetSource(int source);
 

@@ -74,6 +74,10 @@ struct Stats {
     uint64_t mirrors = 0;     // mirror lists made
     uint64_t recordings = 0;  // recordings mirrored
     uint64_t noFree = 0;      // a recording not mirrored: none free and the cap reached
+    // What mirroring adds to the game's recording threads: the calls mirrored, and the time (QueryPerformanceCounter
+    // ticks) their second recording and the bind observer took, estimated from every 61st call on each thread.
+    uint64_t calls = 0;
+    uint64_t extraTicks = 0;
 };
 Stats GetStats();
 

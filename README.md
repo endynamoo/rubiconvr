@@ -56,11 +56,33 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day two**
+- 🧪 **The head's true transform (untested in the headset):** the camera sat 6 m above the AC's head and on its
+  vertical axis, because the bone was placed on a point 6 m over the model's origin and without the AC's
+  rotation (the pose itself was read correctly). The head file's new `source` word puts it on the character's
+  own matrix: `body` (the rest head: steady), `pose` (the animated head, with its orientation) or `draw` (the
+  head as it was drawn); `rest`, the default, is as before. `rubiconvr_head_xf.txt` logs every candidate side
+  by side once a second, with the matrices the frame is drawn with
+  ([docs/HEAD-TRANSFORM.md](docs/HEAD-TRANSFORM.md)).
+- 🧪 **One game frame for each headset frame (untested in the headset):** the game ran 120 frames a second
+  against the headset's 72, so each headset frame showed the world one or two game steps on in turn, and the
+  camera "ping-ponged" whenever the AC moved. The mod now holds the game's Present (in dxgi.dll, never the
+  game's exe) so the game makes exactly one frame, one pair of eyes, per headset frame, finished 1 to 3 ms
+  before the headset takes it, and draws it with the head pose predicted for the headset frame that shows it.
+  A cap at the headset's own rate only: a slower game is never held and the headset's rate is never touched.
+  `rubiconvr_pace.txt` (`on|off`, `lead <ms>`, `log`, `ahead on|off`); the `pace:` log line counts pairs shown
+  once, repeated and skipped ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
 - 🧪 **The AC's own head out of your view, a second way (untested):** the entity fields tried so far did not
   hide the head in play, so the mod can now leave the head's draw calls out in its own D3D12 layer, for both
   eyes, in the passes that draw your view only, so the head's shadow stays. `learn` in
   `rubiconvr_head_hide.txt` lists the draws nearest the head bone in the log, `draws on` leaves them out;
   never in the garage or menus, and nothing in the game is written (#?).
+- 🧪 **The VRIK body, first build:** behind `rubiconvr_vrik.txt` (off without it, switched live): `probe`
+  logs the AC's arm bones (it has hands with five three-joint fingers) and when the game writes its pose;
+  `test raise` lifts the right arm by a fixed angle and counts, at three points of the frame, whether what
+  the mod wrote is still there; `arms on` makes both arms follow the motion controllers (two-bone IK, the
+  hands' grip poses from OpenXR, scaled to the AC's arm). Only while the head camera sits at the AC's eyes;
+  whether the write shows on screen is the first thing to test
+  ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md)) (#?).
 - 🧪 **Body lock and auto-rotate:** behind `rubiconvr_body_lock.txt` (`on`), the right stick still sets where
   the AC's front points, your head looks around freely, and once you look more than 15° away from the AC's
   front the AC turns itself toward where you look and stops within 3°, without your view turning with it.
@@ -72,6 +94,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   into that row (a texel size: the streaks; the inverse projection: the dark lighting). The match now checks the
   matrix really is a projection times the view; `snap` writes a note with what made each picture and compares
   the two eyes in numbers, and `zeroshift`, `nopause`, `lists` and `skiplists` join the live bisect words (#?).
+- 🧪 **Native stereo's frame rate, the 29 ms scan made about 1 ms (untested in the headset):** the right eye was
+  right at 21 pairs a second because finding the camera's matrices in 1.1 MB of constants took 29 ms a frame
+  with the GPU waiting. The scan now runs while the GPU draws the left eye and only looks closely where a quick
+  check says a camera value could be (same result, bit for bit: `verifyfast` compares live); a 200 ms look that
+  held every other second's frame moved to its own thread; a `native: cost:` log line says where each frame's
+  time goes (#?).
 - 🧪 **Which way the AC faces, three ways at once:** the two read-only probes of the AC's place (the chase
   camera's own chain and the physics world) and the head hide are now in the stereo build, each switched on
   and off live by its file next to the game, without a restart; once a second the log lines up the AC's

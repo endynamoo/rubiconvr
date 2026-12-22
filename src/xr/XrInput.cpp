@@ -7,6 +7,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -34,6 +35,12 @@ int g_changesLogged = 0;
 padmap::XPad g_lastLogged;
 
 padsnapshot::SeqSnapshot<padsnapshot::Published> g_pad;
+
+// The hands' grip poses (the VRIK body): one action space per hand, located only while asked for.
+XrSpace g_handSpace[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+std::atomic<bool> g_wantHands{false};
+stereo::SeqBox<stereo::HandsSnapshot> g_handsBox;  // one writer: the XR thread
+bool g_handsLogged[2] = {false, false};
 padmap::XPad g_lastPublished;
 uint32_t g_changes = 0;
 
@@ -157,6 +164,7 @@ bool Create(XrInstance instance, XrSession session) {
         XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};
         info.actionType = a.kind == xb::Kind::Bool    ? XR_ACTION_TYPE_BOOLEAN_INPUT
                           : a.kind == xb::Kind::Float ? XR_ACTION_TYPE_FLOAT_INPUT
+                          : a.kind == xb::Kind::Pose  ? XR_ACTION_TYPE_POSE_INPUT
                                                       : XR_ACTION_TYPE_VECTOR2F_INPUT;
         std::snprintf(info.actionName, XR_MAX_ACTION_NAME_SIZE, "%s", a.name);
         std::snprintf(info.localizedActionName, XR_MAX_LOCALIZED_ACTION_NAME_SIZE, "%s", a.localized);
@@ -184,6 +192,18 @@ bool Create(XrInstance instance, XrSession session) {
     if (!Ok(xrAttachSessionActionSets(session, &attach), "xrAttachSessionActionSets")) {
         Destroy();
         return false;
+    }
+    // The hands' grip spaces (the VRIK body). Without them the controls still work: only the arms have no hands.
+    for (int hand = 0; hand < 2; ++hand) {
+        XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        space.action = g_actions[static_cast<int>(xb::Act::HandPose)];
+        space.subactionPath = g_hands[hand];
+        space.poseInActionSpace.orientation.w = 1.0f;
+        if (XR_FAILED(xrCreateActionSpace(session, &space, &g_handSpace[hand]))) {
+            g_handSpace[hand] = XR_NULL_HANDLE;
+            Log("xr input: no grip space for the %s hand: its arm will have no hand to follow", hand == 0 ? "left" : "right");
+        }
+        g_handsLogged[hand] = false;
     }
     g_ready = true;
     g_wasFocused = false;
@@ -257,8 +277,38 @@ void Sync(XrSession session) {
     }
 }
 
+void LocateHands(XrSpace base, XrTime time) {
+    if (!g_ready || !g_wantHands.load(std::memory_order_relaxed)) return;
+    stereo::HandsSnapshot snap;
+    snap.displayTime = time;
+    snap.tickMs = GetTickCount64();
+    for (int hand = 0; hand < 2; ++hand) {
+        if (g_handSpace[hand] == XR_NULL_HANDLE) continue;
+        XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+        constexpr XrSpaceLocationFlags kBoth = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if (XR_FAILED(xrLocateSpace(g_handSpace[hand], base, time, &loc)) || (loc.locationFlags & kBoth) != kBoth) continue;
+        snap.grip[hand].p = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
+        snap.grip[hand].q = {loc.pose.orientation.x, loc.pose.orientation.y, loc.pose.orientation.z, loc.pose.orientation.w};
+        snap.valid[hand] = 1;
+        if (!g_handsLogged[hand]) {
+            g_handsLogged[hand] = true;
+            Log("xr input: the %s hand's grip pose is tracked: (%.2f, %.2f, %.2f) in LOCAL", hand == 0 ? "left" : "right",
+                snap.grip[hand].p.x, snap.grip[hand].p.y, snap.grip[hand].p.z);
+        }
+    }
+    g_handsBox.Write(snap);
+}
+
+void WantHands(bool want) { g_wantHands.store(want, std::memory_order_relaxed); }
+
+bool NewestHands(stereo::HandsSnapshot* out) { return g_handsBox.Read(out); }
+
 void Destroy() {
     g_ready = false;
+    for (XrSpace& space : g_handSpace) {
+        if (space != XR_NULL_HANDLE) xrDestroySpace(space);
+        space = XR_NULL_HANDLE;
+    }
     if (g_set != XR_NULL_HANDLE) xrDestroyActionSet(g_set);  // its actions go with it
     g_set = XR_NULL_HANDLE;
     for (XrAction& a : g_actions) a = XR_NULL_HANDLE;

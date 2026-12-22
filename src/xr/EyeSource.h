@@ -45,6 +45,7 @@ struct EyeImage {
     uint32_t width = 0, height = 0;
     int64_t format = 0;
     int slot = -1;                    // the source's own index
+    uint64_t headFrame = 0;           // the headset frame whose pose it was drawn with (0: not known)
 };
 
 class EyeSource {

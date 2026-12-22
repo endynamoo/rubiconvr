@@ -257,7 +257,18 @@ target_sources(rubiconvr PRIVATE src/render/CamWrite.cpp)
 rv_selftest(cam_math_selftest)
 rv_selftest(cam_config_selftest)
 rv_selftest(cam_timing_selftest)
+# The camera trace (src/camtrace/CamTrace.h, docs/CAM-TRACE.md): a per-frame record of every camera write
+# while rubiconvr_cam_trace.txt says `on`, then rubiconvr_cam_trace.csv and the statistics in the log
+# (tools/cam_trace_report.py reads the CSV; its own tests: python -I tests/cam_trace_report_test.py).
+target_sources(rubiconvr PRIVATE src/render/CamTraceLive.cpp)
+rv_selftest(cam_trace_selftest)
 # --- end Camera write -------------------------------------------------------------------------
+
+# --- Frame pacing: one game frame for each headset frame, in phase with it (rubiconvr_pace.txt;
+# src/pace/PaceMath.h the rule, src/render/FramePace.cpp the hold in our Present hook) ---
+target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
+rv_selftest(pace_selftest)
+# --- end Frame pacing -------------------------------------------------------------------------
 
 # --- Eye render -------------------------------------------------------------------------------
 # M2 step P3, the first real stereo image (docs/NATIVE-STEREO-RESEARCH.md section 7): armed only by
@@ -274,6 +285,9 @@ rv_selftest(stereo_config_selftest)
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
 target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp)
 rv_selftest(nstereo_selftest)
+# The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
+# a benchmark on 1.2 MB.
+rv_selftest(ns_scan_selftest)
 # --- end Eye render ---------------------------------------------------------------------------
 # --- AC eyes ---------------------------------------------------------------------------------
 # M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found
@@ -314,6 +328,14 @@ rv_selftest(face_look_selftest)
 # switch file and the controller (body/BodyLock.h), the stick handed to the hooks (input/TurnInject.h).
 rv_selftest(body_lock_selftest)
 rv_selftest(field_scan_selftest)
+# M3, the VRIK body, first build (docs/VRIK-V1-BUILD.md): the AC's arms follow the controllers by writing the
+# arm's bones into the AC's own pose, behind rubiconvr_vrik.txt (probe | test raise | arms on), with the counts
+# that say whether a write holds and at which hook point. Pure parts: the arm maths (body/VrikMath.h:
+# hkQsTransform, two-bone IK, the player's space to the AC's) and the switch file, the write plan and the
+# held/reverted ledger (body/VrikPlan.h).
+target_sources(rubiconvr PRIVATE src/body/Vrik.cpp)
+rv_selftest(vrik_math_selftest)
+rv_selftest(vrik_plan_selftest)
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed

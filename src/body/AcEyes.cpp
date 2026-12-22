@@ -10,6 +10,7 @@
 // - the camera watcher only reads g_snap (Latest): no game memory and no lock on its path.
 // The probe's file is written only by the finder.
 #include "body/AcEyes.h"
+#include "body/AcLayout.h"
 
 #include <windows.h>
 #include <share.h>
@@ -71,6 +72,7 @@ struct Snap {
 stereo::SeqBox<Snap> g_snap;
 std::atomic<int> g_source{0};  // the head file's `source` word (headxf::Source)
 std::atomic<uint32_t> g_kickSeq{0};
+V3 g_lastVel;  // the anchor thread only
 
 std::wstring ExeDir() {
     wchar_t path[MAX_PATH]{};
@@ -234,9 +236,12 @@ struct Finder {
     uint64_t lastPoseTry = 0;
 };
 
+std::atomic<uint32_t> g_layoutGen{0};  // --- VRIK (body/AcLayout.h): counts every published layout ---
+
 void Publish(const Layout& L) {
     AcquireSRWLockExclusive(&g_lock);
     g_layout = L;
+    g_layoutGen.fetch_add(1, std::memory_order_release);
     ReleaseSRWLockExclusive(&g_lock);
     g_failStreak.store(0, std::memory_order_relaxed);
     g_rediscover.store(false, std::memory_order_relaxed);
@@ -608,7 +613,7 @@ void LogSecond() {
     for (const char* name : kBones) {
         const int i = L.skeleton.Find(name);
         if (i < 0) continue;
-        const ReadFail r = ReadAnchor(bridge::Mem(), L, i, &a);
+        const ReadFail r = ReadAnchor(bridge::Mem(), L, i, &a, true);  // the moving pose when found, as the line says
         char part[96];
         if (r == ReadFail::None)
             std::snprintf(part, sizeof(part), " %s=(%.2f,%.2f,%.2f)", name, a.bone.x, a.bone.y, a.bone.z);
@@ -962,7 +967,9 @@ DWORD WINAPI AnchorThread(void*) {
         // The AC's facing from its physics module's rotation (CamRig.h's chain; run33, 2026-12-22: within
         // ~10 deg of its travel, steady 0.95, no fixed offset over 216 looks, same as Havok's body; the
         // module's +Z is forward (run35, the owner: -Z was "about 180 degs apart")). It wins over the turn search, whose run33 pick
-        // (an angle at +0x5D0) never moved: the owner's "45 degrees off". Only when the rig's character is
+        // (an angle at +0x5D0) never moved: the owner's "45 degrees off". (run51, docs/HEAD-TRANSFORM.md 2d: the
+        // model's own front is its -Z, so this +Z is 180 deg from the chase camera's yaw: the facing file's `flip`
+        // or its camrot source takes that.) Only when the rig's character is
         // the player (not a scene's). Unreadable: no body facing (the game camera's yaw, as before).
         acplace::RigRead rig;
         const auto& at = bridge::Table();
@@ -975,7 +982,7 @@ DWORD WINAPI AnchorThread(void*) {
         const int xfSource = g_source.load(std::memory_order_relaxed);
         const bool xfProbe = headxf::ProbeOn();
         const bool xfPush = xfProbe || xfSource == static_cast<int>(headxf::Source::Draw);
-        const Xf chr = rigOk ? PlaceXf(rig.place.pos, rig.place.rot) : Xf{};
+        Xf chr = rigOk ? PlaceXf(rig.place.pos, rig.place.rot) : Xf{};
         headxf::FrameRead fr;
         if (xfPush) {
             LARGE_INTEGER q;
@@ -989,7 +996,8 @@ DWORD WINAPI AnchorThread(void*) {
         }
         // The live facing's other sources: ChrCam's own camera (+0x10) and its follow camera's m_camRot.y.
         PollFaceTune();
-        bool chrCamOk = false, camRotOk = false;
+        bool chrCamOk = false, camRotOk = false, rigPosOk = false;
+        V3 rigPos;
         float physYaw = 0, chrCamYaw = 0, camRotYaw = 0;
         if (rigOk) physYaw = FwdYaw(rig.place.fwd);
         if (rig.chrCam) {
@@ -1010,7 +1018,24 @@ DWORD WINAPI AnchorThread(void*) {
                 std::fabs(rad) < 10.0f) {
                 camRotOk = true;
                 camRotYaw = rad * 57.29578f;
+                // The AC's place as the camera rig latched it for this frame (follow +0x160 [live, run33: it
+                // follows the AC exactly]): written in the camera's update, so it belongs to the camera write
+                // that kicked this read; PlayerIns +0x5F0 is written by the simulation at another moment.
+                float f3[3];
+                if (bridge::Mem().ReadBytes(static_cast<uintptr_t>(follow + 0x160), reinterpret_cast<uint8_t*>(f3), sizeof(f3)) &&
+                    std::isfinite(f3[0]) && std::isfinite(f3[1]) && std::isfinite(f3[2])) {
+                    rigPosOk = true;
+                    rigPos = V3{f3[0], f3[1], f3[2]};
+                }
             }
+        }
+        // The character's matrix sits where the camera rig latched the AC for this frame when that was read
+        // (follow +0x160 is the physics position as the camera's update took it [live, run33: on it to 1 cm]):
+        // the place that belongs to the camera write that kicked this read. Else the physics module's own.
+        if (rigOk && rigPosOk) chr.t = rigPos;
+        if (xfPush) {
+            fr.hasRig = rigPosOk;
+            fr.rigPos = rigPos;
         }
         {
             static uint64_t lastLine = 0;
@@ -1045,10 +1070,13 @@ DWORD WINAPI AnchorThread(void*) {
                 s.why = "the AC's skeleton has no bone of that name";
             } else {
                 // The head's own transform (HeadXf.h, docs/HEAD-TRANSFORM.md): the rest pose as before (the
-                // default), or the moving pose or the drawn head on the character's own matrix (the physics
-                // module's position and quaternion, read above). The moving pose is read only when asked for.
+                // default), or the rest pose, the moving pose or the drawn head on the character's own matrix
+                // (the physics module's quaternion at the rig's latched place, read above). The moving pose is
+                // read only when asked for.
                 HeadRead a;
-                const ReadFail r = ReadHead(bridge::Mem(), g_layout, i, rigOk ? &chr : nullptr, xfSource != 0 || xfProbe, &a);
+                const bool wantPose = xfProbe || xfSource == static_cast<int>(headxf::Source::Pose) ||
+                                      xfSource == static_cast<int>(headxf::Source::Draw);
+                const ReadFail r = ReadHead(bridge::Mem(), g_layout, i, rigOk ? &chr : nullptr, wantPose, &a);
                 if (r == ReadFail::None) {
                     headxf::DrawHead drawn;
                     const bool drawOk = xfSource == static_cast<int>(headxf::Source::Draw) && headxf::LatestDraw(&drawn);
@@ -1063,7 +1091,46 @@ DWORD WINAPI AnchorThread(void*) {
                         s.anchor.boneY = pick.rot.r1;
                         s.anchor.boneZ = pick.rot.r2;
                     }
+                    // One line when the source in use changes (at most one a second: a drawn head may come and go).
+                    {
+                        static int lastSource = -1, lastUsed = -1;
+                        static uint64_t lastLine = 0;
+                        if ((xfSource != lastSource || static_cast<int>(pick.used) != lastUsed) && s.tick - lastLine >= 1000) {
+                            lastLine = s.tick;
+                            lastSource = xfSource;
+                            lastUsed = static_cast<int>(pick.used);
+                            Log("headxf: the eyes' source: %s (the head file's `source` word), using %s%s",
+                                headxf::SourceText(headxf::SourceOf(xfSource)), headxf::UsedText(pick.used),
+                                xfSource != 0 && !a.hasChr ? " (the character's matrix is not read: the physics module, or "
+                                                             "the rig's character is not the player)"
+                                                           : "");
+                        }
+                    }
                     s.anchor.acPos = a.acPos;
+                    s.anchor.tr.rawBone = pick.pos;  // --- Cam trace ---
+                    s.anchor.tr.rawAc = a.acPos;
+                    // The camera's frame: the rig's latched place plus its slowly followed offset to the AC's
+                    // place (run47, 2026-12-22, the owner: "the camera disconnects from the head bone ... ping
+                    // ponging": +0x5F0 was read a frame of travel early or late against the camera's write).
+                    {
+                        static bool have = false;
+                        static V3 off;
+                        if (rigPosOk) {
+                            const V3 d = a.acPos - rigPos;
+                            if (!have || camwrite::Len(d - off) > 5.0f) off = d;
+                            else off = off + (d - off) * 0.02f;
+                            have = true;
+                            s.anchor.tr.rigOk = true;  // --- Cam trace ---
+                            s.anchor.tr.rig = rigPos;
+                            s.anchor.tr.rigOff = off;
+                            const V3 shift = (rigPos + off) - a.acPos;
+                            s.anchor.acPos = s.anchor.acPos + shift;
+                            // A bone on the character's matrix already sits on the rig's latched place.
+                            if (pick.used == headxf::Used::RestToday) s.anchor.bone = s.anchor.bone + shift;
+                        } else {
+                            have = false;
+                        }
+                    }
                     s.anchor.hasBodyFwd = a.hasRot;
                     s.anchor.bodyFwd = a.bodyFwd;
                     s.anchor.fromPose = pick.used == headxf::Used::PoseChr || pick.used == headxf::Used::Draw;
@@ -1122,6 +1189,53 @@ DWORD WINAPI AnchorThread(void*) {
         fr.player = g_layout.player;
         ReleaseSRWLockShared(&g_lock);
         s.kick = kickSeen;
+        // The AC's velocity from two reads, for the camera write's one-frame step ahead (run45-48's analysis:
+        // the anchor is a frame old when the next camera is written; the camera trailed the AC by v x frame).
+        {
+            static bool have = false;
+            static V3 lastPos;
+            static int64_t lastQ = 0;
+            LARGE_INTEGER q, f;
+            QueryPerformanceCounter(&q);
+            QueryPerformanceFrequency(&f);
+            if (s.valid) {
+                const double dt = have ? static_cast<double>(q.QuadPart - lastQ) / static_cast<double>(f.QuadPart) : 0.0;
+                const V3 d = s.anchor.acPos - lastPos;
+                const float dist = camwrite::Len(d);
+                if (have && dt > 0.002 && dt < 0.1 && dist < 20.0f) {
+                    if (dist > 1e-5f) {  // a read between two camera updates sees the same latched place: keep the last
+                        s.anchor.vel = d * static_cast<float>(1.0 / dt);
+                        lastPos = s.anchor.acPos;
+                        lastQ = q.QuadPart;
+                        g_lastVel = s.anchor.vel;
+                    } else {
+                        s.anchor.vel = dt < 0.05 ? g_lastVel : V3{};
+                        if (dt >= 0.05) g_lastVel = V3{};
+                    }
+                } else {
+                    lastPos = s.anchor.acPos;
+                    lastQ = q.QuadPart;
+                    g_lastVel = V3{};
+                    have = true;
+                }
+                s.anchor.qpc = q.QuadPart;
+            } else {
+                have = false;
+            }
+        }
+        {  // --- Cam trace: when and what this read was (camtrace/CamTrace.h) ---
+            static uint32_t reads = 0;
+            LARGE_INTEGER q;
+            QueryPerformanceCounter(&q);
+            s.anchor.tr.qpc = q.QuadPart;
+            s.anchor.tr.seq = ++reads;
+            s.anchor.tr.kick = kickSeen;
+            s.anchor.tr.lockState = static_cast<uint8_t>(g_bl.state());
+            s.anchor.tr.lockBase = g_bl.base();
+            s.anchor.tr.mechYaw = g_blMech;
+            s.anchor.tr.inject = g_bl.inject();
+            s.anchor.tr.lockHead = g_bl.head();
+        }
         g_snap.Write(s);
         // The head transform's tracker and probe (after the anchor is out: nothing here delays the camera).
         if (xfPush) {
@@ -1232,6 +1346,18 @@ void SetSource(int source) {
     g_source.store(source, std::memory_order_relaxed);
     headxf::SetSource(source);
 }
+
+// --- VRIK (body/AcLayout.h) ---
+uint32_t LayoutGeneration() { return g_layoutGen.load(std::memory_order_acquire); }
+
+uint32_t CopyLayout(body::Layout* out) {
+    AcquireSRWLockShared(&g_lock);
+    *out = g_layout;
+    const uint32_t gen = g_layoutGen.load(std::memory_order_acquire);
+    ReleaseSRWLockShared(&g_lock);
+    return gen;
+}
+// --- end VRIK ---
 
 bool Peek(Anchor* out, const char** why) {
     static const char* kUnused = nullptr;

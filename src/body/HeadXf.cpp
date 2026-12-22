@@ -161,6 +161,7 @@ void LogPartMatrices(const PartFind& pf, const Refs& refs, const FrameRead& fr) 
 struct Extra {
     StepStat poseModel;  // the pose's head in model space
     StepStat sim;        // PlayerIns +0x5F0 against the physics position
+    StepStat rig;        // the camera rig's latched place (follow +0x160) against the physics position
     StepStat box;        // the head part's box centre against the pose (else the rest pose on the matrix)
     uint32_t reads = 0;
     void Reset() { *this = Extra{}; }
@@ -179,13 +180,19 @@ void LogSecond(const Tracker& tr, const FrameRead& fr, const Extra& ex, const Dr
         P("heads: no read of the AC yet (%s)", fr.poseWhy && fr.poseWhy[0] ? fr.poseWhy : "the AC eyes have no anchor");
         return;
     }
-    const V3 d5 = fr.acPos - fr.physPos;
-    char phys[160] = "the physics position not read (no character matrix: pose and rest(chr) fall back)";
-    if (fr.hasPhys)
-        std::snprintf(phys, sizeof(phys), "origin (physics +0x60%s) (%.2f,%.2f,%.2f) yaw %.0f; +0x5F0 = origin + (%.2f,%.2f,%.2f)",
+    const V3 d5 = fr.acPos - fr.physPos, dr = fr.rigPos - fr.physPos;
+    char phys[360] = "the physics module not read (no character matrix: body, pose and draw fall back)";
+    if (fr.hasPhys) {
+        char rig[96] = "the rig's latched place NOT READ (the matrix sits on the physics position)";
+        if (fr.hasRig)
+            std::snprintf(rig, sizeof(rig), "the rig's latched place = origin + (%.2f,%.2f,%.2f)", static_cast<double>(dr.x),
+                          static_cast<double>(dr.y), static_cast<double>(dr.z));
+        std::snprintf(phys, sizeof(phys), "origin (physics +0x60%s) (%.2f,%.2f,%.2f), the AC's front (its -Z) yaw %.0f; +0x5F0 = "
+                      "origin + (%.2f,%.2f,%.2f); %s",
                       fr.offsetOn ? ", height offset ON" : "", static_cast<double>(fr.physPos.x), static_cast<double>(fr.physPos.y),
-                      static_cast<double>(fr.physPos.z), static_cast<double>(fr.physYaw), static_cast<double>(d5.x),
-                      static_cast<double>(d5.y), static_cast<double>(d5.z));
+                      static_cast<double>(fr.physPos.z), static_cast<double>(body::YawDeg(FrontOf(fr.rec.chr))),
+                      static_cast<double>(d5.x), static_cast<double>(d5.y), static_cast<double>(d5.z), rig);
+    }
     P("heads: '%s' | %s | speed %.1f m/s | camera source %s, using %s", fr.bone, phys, static_cast<double>(fr.rec.speed),
       SourceText(SourceOf(fr.source)), UsedText(static_cast<Used>(fr.used)));
     char pose[256], poseT[96] = "-", box[160] = "-";
@@ -218,14 +225,16 @@ void LogSecond(const Tracker& tr, const FrameRead& fr, const Extra& ex, const Dr
           static_cast<double>(h.r0.z), static_cast<double>(body::YawDeg(h.r0)), static_cast<double>(h.r1.x),
           static_cast<double>(h.r1.y), static_cast<double>(h.r1.z), static_cast<double>(body::YawDeg(h.r1)),
           static_cast<double>(h.r2.x), static_cast<double>(h.r2.y), static_cast<double>(h.r2.z),
-          static_cast<double>(body::YawDeg(h.r2)), static_cast<double>(fr.physYaw));
+          static_cast<double>(body::YawDeg(h.r2)), static_cast<double>(body::YawDeg(FrontOf(fr.rec.chr))));
     }
     const V3 bm = ex.box.Mean();
     P("steady: std-dev of the frame-to-frame step while moving (m; - = under 2 steps): the pose's head in model space %s (%d "
-      "steps) | +0x5F0 against the physics position %s, wander %.3f (%d steps) | the head part's box centre against the %s head "
-      "%s, wander %.3f (%d steps), on average (%.2f,%.2f,%.2f) from it in the AC's axes | %u reads",
+      "steps) | +0x5F0 against the physics position %s, wander %.3f (%d steps) | the rig's latched place against the physics "
+      "position %s, wander %.3f (%d steps) | the head part's box centre against the %s head %s, wander %.3f (%d steps), on "
+      "average (%.2f,%.2f,%.2f) from it in the AC's axes | %u reads",
       JitterText(ex.poseModel).c_str(), ex.poseModel.steps, JitterText(ex.sim).c_str(), static_cast<double>(ex.sim.Spread()),
-      ex.sim.steps, ex.box.n && fr.poseChrOk ? "pose" : "rest(chr)", JitterText(ex.box).c_str(),
+      ex.sim.steps, JitterText(ex.rig).c_str(), static_cast<double>(ex.rig.Spread()), ex.rig.steps,
+      ex.box.n && fr.poseChrOk ? "pose" : "rest(chr)", JitterText(ex.box).c_str(),
       static_cast<double>(ex.box.Spread()), ex.box.steps, static_cast<double>(bm.x), static_cast<double>(bm.y),
       static_cast<double>(bm.z), ex.reads);
 
@@ -291,8 +300,9 @@ void PollFile(uint64_t now) {
         if (!g_log) return;
         P("Rubicon Eyes head transform probe (docs/HEAD-TRANSFORM.md). Read-only. Every candidate for the head bone in the "
           "world, side by side, once a second.");
-        P("today = on PlayerIns +0x5F0, the bone's height only (the eyes until now); chr = on the character's own matrix (the "
-          "physics module's position and quaternion). draw #N = a rigid matrix in a draw's constants.");
+        P("today = on PlayerIns +0x5F0, the bone's height only (the eyes until now: `source rest`); chr = on the character's own "
+          "matrix (the physics module's quaternion at the camera rig's latched copy of its position, else at the position "
+          "itself): rest(chr) is `source body`, pose(chr) is `source pose`. draw #N = a rigid matrix in a draw's constants.");
     } else {
         Log("headxf: %ls is gone: the head transform probe OFF", kProbeFile);
         if (g_log) std::fflush(g_log);
@@ -306,9 +316,8 @@ DWORD WINAPI Thread(LPVOID) {
     Extra ex;
     PartFind part;
     FrameRead fr;       // the newest read
-    uint64_t frTick = 0, lastLog = 0, lastKeys = 0, lastSourceLog = 0;
+    uint64_t frTick = 0, lastLog = 0, lastKeys = 0;
     uint64_t player = 0;
-    int lastSource = -1, lastUsed = -1;
     std::vector<Sample> samples;
     samples.reserve(kMostSamples);
     for (;;) {
@@ -338,6 +347,7 @@ DWORD WINAPI Thread(LPVOID) {
             if (fr.poseChrOk) ex.poseModel.Add(fr.poseModel, ex.reads, moving);
             if (fr.rec.hasChr) {
                 ex.sim.Add(body::ToLocalDir(fr.rec.chr, fr.acPos - fr.physPos), ex.reads, moving);
+                if (fr.hasRig) ex.rig.Add(body::ToLocalDir(fr.rec.chr, fr.rigPos - fr.physPos), ex.reads, moving);
                 if (fr.hasBox)
                     ex.box.Add(body::ToLocalDir(fr.rec.chr, (fr.boxMin + fr.boxMax) * 0.5f - (fr.poseChrOk ? fr.poseChr.t : fr.restChr.t)),
                                ex.reads, moving);
@@ -374,24 +384,16 @@ DWORD WINAPI Thread(LPVOID) {
         const int bestSlot = want ? tr.Best() : -1;
         const DrawHead best = tr.Head(bestSlot);
         g_draw.Write(best);
-        // One line when the source in use changes (at most one a second: a drawn head may come and go).
-        if (fr.valid && (fr.source != lastSource || fr.used != lastUsed) && now - lastSourceLog >= 1000) {
-            lastSourceLog = now;
-            Log("headxf: the eyes' source: %s (the head file's `source` word), using %s%s", SourceText(SourceOf(fr.source)),
-                UsedText(static_cast<Used>(fr.used)),
-                fr.source != 0 && !fr.rec.hasChr ? " (the character's matrix is not read: the physics module's rotation)" : "");
-            lastSource = fr.source;
-            lastUsed = fr.used;
-        }
-        if (!probe) continue;
-        if (bridge::Started() && player) FindHeadPart(&part, player, now);
+        if (probe && bridge::Started() && player) FindHeadPart(&part, player, now);
         if (now - lastLog >= 1000) {
             lastLog = now;
-            if (now - frTick > 1500) fr.valid = false;
-            LogSecond(tr, fr, ex, best, bestSlot);
-            if (fresh) {
-                Refs refs;
-                if (g_refs.Read(&refs)) LogPartMatrices(part, refs, fr);
+            if (probe) {
+                if (now - frTick > 1500) fr.valid = false;
+                LogSecond(tr, fr, ex, best, bestSlot);
+                if (fresh) {
+                    Refs refs;
+                    if (g_refs.Read(&refs)) LogPartMatrices(part, refs, fr);
+                }
             }
             tr.EndSecond();
         }

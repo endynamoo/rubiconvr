@@ -105,6 +105,8 @@ int main() {
     Check(r.errors.empty() && r.config.headSource == 2, "source draw, in any case; the last wins");
     r = ParseCamConfig("source draw\nsource rest", true);
     Check(r.errors.empty() && r.config.headSource == 0, "source rest");
+    r = ParseCamConfig("source body", true);
+    Check(r.errors.empty() && r.config.headSource == 3, "source body");
     r = ParseCamConfig("source pose\nsource head\nsource", true);
     Check(r.errors.size() == 2 && r.config.headSource == 1, "a source that is not one, or none: refused, the one before kept");
     r = ParseCamConfig("source pose", false);
