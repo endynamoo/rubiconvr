@@ -33,10 +33,10 @@ public:
         const uint64_t before = word_.exchange((static_cast<uint64_t>(nowMs) << 32) | bits, std::memory_order_acq_rel);
         return static_cast<uint32_t>(before) != bits;
     }
-    // False when it was never set, is none, or is older than kMaxAgeMs.
-    bool Get(uint32_t nowMs, float* out) const {
+    // False when it was never set, is none, or is older than `maxAgeMs`.
+    bool Get(uint32_t nowMs, float* out, uint32_t maxAgeMs = kMaxAgeMs) const {
         const uint64_t w = word_.load(std::memory_order_acquire);
-        if (nowMs - static_cast<uint32_t>(w >> 32) > kMaxAgeMs) return false;  // unsigned: right across the wrap
+        if (nowMs - static_cast<uint32_t>(w >> 32) > maxAgeMs) return false;  // unsigned: right across the wrap
         const uint32_t bits = static_cast<uint32_t>(w);
         float v = 0;
         std::memcpy(&v, &bits, 4);

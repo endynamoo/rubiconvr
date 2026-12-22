@@ -14,6 +14,7 @@
 #include "body/PlaceProbes.h"
 #include "body/Vrik.h"
 #include "bridge/Bridge.h"
+#include "carry/Carry.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
 #include "input/InputHooks.h"
@@ -144,6 +145,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // Reloads by hand: a magazine from the hip into the other arm's weapon; only while rubiconvr_reload.txt is next to
     // the game's exe (reload/Reload.h, docs/RELOAD.md; re-read live). It runs right after the arms above.
     rv::reload::Start();
+    // Holsters at the hips: the grip there stows a weapon and draws it; only while rubiconvr_holsters.txt is next to the
+    // game's exe (carry/Carry.h, docs/HOLSTERS.md; re-read live). It runs right after the arms too.
+    rv::carry::Start();
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
     // Data through the bridge only.

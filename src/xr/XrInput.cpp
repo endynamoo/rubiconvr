@@ -16,6 +16,7 @@
 
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "input/HolsterHold.h"
 #include "input/PadMap.h"
 #include "roomscale/RoomScaleInput.h"
 #include "xr/XrBindings.h"
@@ -113,6 +114,15 @@ float GetFloat(xb::Act act, XrSession session, XrPath sub) {
     XrActionStateFloat state{XR_TYPE_ACTION_STATE_FLOAT};
     if (XR_FAILED(xrGetActionStateFloat(session, &info, &state)) || !state.isActive) return 0.0f;
     return state.currentState;
+}
+
+// False: no controller answers for it (off, asleep, or the profile has none), and its value reads 0.
+bool Answers(xb::Act act, XrSession session, XrPath sub) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = g_actions[static_cast<int>(act)];
+    info.subactionPath = sub;
+    XrActionStateFloat state{XR_TYPE_ACTION_STATE_FLOAT};
+    return XR_SUCCEEDED(xrGetActionStateFloat(session, &info, &state)) && state.isActive;
 }
 
 XrVector2f GetVector(xb::Act act, XrSession session, XrPath sub) {
@@ -320,10 +330,14 @@ void Sync(XrSession session) {
     touch.trigger[1] = c.rightTrigger;
     touch.stickX = left.x;
     touch.stickY = left.y;
-    g_touchBox.Write(touch);
 
     const padmap::XPad pad = padmap::Map(c, g_previousButtons);
     g_previousButtons = pad.buttons;
+    for (int hand = 0; hand < 2; ++hand)
+        touch.grip[hand] = !Answers(xb::Act::Grip, session, g_hands[hand])        ? kGripGone
+                           : (pad.buttons & holsterhold::kGripButton[hand]) != 0 ? kGripPressed
+                                                                                 : kGripOpen;
+    g_touchBox.Write(touch);
     Publish(pad, true);
 
     // The first button and trigger changes, for the first test's log (then quiet).

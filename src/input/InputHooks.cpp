@@ -21,6 +21,7 @@
 
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "input/HolsterHold.h"
 #include "input/InputRoute.h"
 #include "input/PadMap.h"
 #include "input/PadSnapshot.h"
@@ -160,6 +161,13 @@ bool VrPadForGame(XPad& out, uint32_t* changes = nullptr) {
     if (!VrPad(out, changes)) return false;
     stickframe::HoldRight(&out, static_cast<uint32_t>(GetTickCount64()));
     triggerhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // reloads by hand: an empty weapon's trigger
+    holsterhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // holsters: a grip at a hip, a stowed weapon's trigger
+    return true;
+}
+// Its buttons alone, for the calls that ask for one: a grip that is a holster's is not the shoulder weapon's.
+bool VrButtonsForGame(XPad& out) {
+    if (!VrPad(out)) return false;
+    holsterhold::Buttons(&out, static_cast<uint32_t>(GetTickCount64()));
     return true;
 }
 
@@ -259,7 +267,7 @@ DWORD OnGetState(int slot, DWORD user, XINPUT_STATE* state) {
             state->Gamepad.sThumbLX = padmap::ToShort(lx);
             state->Gamepad.sThumbLY = padmap::ToShort(ly);
         }
-        state->dwPacketNumber += turninject::Changes() + stickframe::Changes() + triggerhold::Changes();
+        state->dwPacketNumber += turninject::Changes() + stickframe::Changes() + triggerhold::Changes() + holsterhold::Changes();
     }
     if (!padmap::IsNeutral(vr)) {
         Bump(kServedXInput);
@@ -570,7 +578,7 @@ DigitalData* SteamGetDigital(void* self, DigitalData* out, uint64_t input, uint6
         // Ours: answered entirely from the VR pad (at rest when the headset is not syncing it).
         const int index = steamvirtual::IsVirtualAction(action) ? steamvirtual::ActionIndex(action, false)
                                                                 : ActionOf(action, false);
-        const bool live = g_inject && g_route.load(std::memory_order_relaxed) != Route::XInput && VrPad(vr);
+        const bool live = g_inject && g_route.load(std::memory_order_relaxed) != Route::XInput && VrButtonsForGame(vr);
         const steamvirtual::Digital a = steamvirtual::DigitalAnswer(index, live, vr);
         out->state = a.state;
         out->active = a.active;
@@ -578,7 +586,7 @@ DigitalData* SteamGetDigital(void* self, DigitalData* out, uint64_t input, uint6
         return out;
     }
     const int index = ActionOf(action, false);
-    const bool live = Injecting(Route::Steam) && VrPad(vr);
+    const bool live = Injecting(Route::Steam) && VrButtonsForGame(vr);
     call(self, out, input, action);
     if (live && index >= 0 && padmap::SteamDigital(vr, static_cast<SteamAction>(index))) {
         out->state = true;

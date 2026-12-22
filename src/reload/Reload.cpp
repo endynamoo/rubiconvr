@@ -17,6 +17,7 @@
 #include "body/VrikFrame.h"
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
+#include "carry/Carry.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "input/PadMap.h"
@@ -247,6 +248,8 @@ void Step(double nowSec, const vrik::SolveReport& r) {
     }
 
     // The weapons and their wells.
+    carry::Carry held;
+    const bool carried = carry::Latest(&held);
     const AmmoPart ammoPart = g_ammo.load(std::memory_order_acquire);
     const WellPart wellPart = g_well.load(std::memory_order_acquire);
     for (int i = 0; i < kArms; ++i) {
@@ -263,6 +266,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
             if (!ammoPart || !ammoPart(arm, &in.ammo[i])) in.ammo[i].ok = false;
             if (!placed || !wellPart || !wellPart(arm, ac, &in.well[i])) in.well[i].ok = false;
         }
+        if (carried && !carry::Ready(held, i)) in.ammo[i].ok = false;  // in its holster (carry/): it takes no magazine
     }
 
     const Output out = g_flow.Step(in, c);

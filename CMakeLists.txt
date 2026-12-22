@@ -472,6 +472,10 @@ target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
 # Pure parts: reload/ReloadConfig.h, ReloadFlow.h, ReloadSim.h and input/TriggerHold.h.
 target_sources(rubiconvr PRIVATE src/reload/Reload.cpp)
 rv_selftest(reload_flow_selftest)
+# Holsters at the hips (docs/HOLSTERS.md), the hands: the grip there stows and draws, and is kept from the shoulder
+# weapon. Pure parts: carry/CarryConfig.h, CarryFlow.h and input/HolsterHold.h.
+target_sources(rubiconvr PRIVATE src/carry/Carry.cpp)
+rv_selftest(carry_flow_selftest)
 # --- end Reload sound -------------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
