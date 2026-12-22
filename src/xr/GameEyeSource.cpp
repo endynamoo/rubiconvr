@@ -215,6 +215,10 @@ public:
             out[e].format = g.format;
             out[e].slot = pick[e];
             out[e].headFrame = g.tag.headFrame;
+            out[e].haveCamera = g.tag.native;
+            for (int i = 0; i < 16; ++i) out[e].camera[i] = g.tag.native ? g.tag.world[i] : 0.0f;
+            if (g.tag.native && e == aer::kRight)  // `world` is the left eye's; the right sits `shift` along its right axis
+                for (int i = 0; i < 3; ++i) out[e].camera[12 + i] += g.tag.shift * g.tag.world[i];
             if (slot.written > lastShown_[e]) {  // this image's first time in the headset
                 lastShown_[e] = slot.written;
                 if (g_qpcPerMs > 0) pace_.AddAge(static_cast<double>(now - g.captureQpc) / g_qpcPerMs);
