@@ -320,43 +320,42 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
-- 🧪 **Shots that leave straight out of your barrel and still hit (untested in the headset):** with `bend flight` in `rubiconvr_aim.txt` the aim help no longer bends a shot at the gun; it guides
-  the bullet a little on its way, the same for both hands. Off until it has been tried ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md#7-straight-out-of-the-barrel-and-still-a-hit-bend-flight)).
 - ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
-  eyes needs some tuning (#59).
-- 🧪 **The settings most of you want are on the launcher's front page (untested in the headset):** **Upscaling** (Standard, FSR, or NVIDIA's DLSS, fetched in one go once you accept
-  its terms), **Resolution**, **Scale**, and **Controllers** for the right button names on Touch, Index and Steam Frame ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md#upscaling)).
-  eyes needs some tuning (#59). On four legs and tank treads the arms moved and aimed by the game at first; now they follow your hands there too (#60).
-- 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
-  and weight for your guns come with it (#56, #57, #58).
-- 🧪 **Your own arms on four legs and tank treads (untested in the headset):** those ACs have more bones than the mod had room for, 264 and 304;
-  now there is room for 512, and the log says which reason it is when an AC keeps the game's arms ([docs/LEGS.md](docs/LEGS.md#5-what-run90-showed-and-what-it-did-not-2026-12-23)).
+  eyes needs some tuning (#59). On four legs and tank treads the arms moved and aimed by the game at first; now they follow your hands there too (#60):
+  those ACs have more bones than the mod had room for ([docs/LEGS.md](docs/LEGS.md#5-what-run90-showed-and-what-it-did-not-2026-12-23)).
+- ✅ **FSR 4 for each eye:** AMD's upscaler builds each eye's picture from several frames, with that eye's own depth, motion and memory. Far lines are calmer
+  and sharper, at a steady 72 pictures a second. Choose **FSR** under Upscaling: FSR 4 on Radeon RX 9000 cards, FSR 3.1 on others
+  ([how](docs/EYE-TEMPORAL.md)).
 - ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
   each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)).
-- 🧪 **Your gun stays in your hand while you fire on the move (untested in the headset):** in a long burst the game rewrites only part of the arm, and the gun and the fingers slid off
+- ✅ **Your gun stays in your hand while you fire on the move:** in a long burst the game rewrites only part of the arm, and the gun and the fingers slid off
   the hand; now each weapon has one hold, learned once. And a quick step to the side no longer swings your arms round you for one picture
   ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#14-the-hold-of-a-weapon-2026-12-23-after-runs-88-and-89)).
 - ✅ **No more jumps of the whole view while you turn with the stick:** four times a second one picture stood back by a
   frame of the turn, because the mod looked at its settings files at the wrong moment ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)).
-- 🧪 **The flicker meter also finds whole flashes (untested in the headset):** with `jumps` in `rubiconvr_flicker.txt` it says when a
-  picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)).
 - ✅ **Smooth edges, for each eye on its own:** `edges smaa` in `rubiconvr_upscale.txt`, or **Edges** on the launcher's Graphics page, takes
   the stairs off slanted edges and leaves small text crisp; on now, in place of the game's own anti-aliasing, which mixed your two eyes
   ([docs/UPSCALE.md](docs/UPSCALE.md#smooth-edges-2026-12-23-featedge-aa)).
+- ✅ **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, by the weight the game gives it, and its
+  shots go where it is seen to point. **Weight** on the launcher's Combat page makes it Light (as it ships), Heavy or Off
+  ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)).
+- 🧪 **The settings most of you want are on the launcher's front page:** **Upscaling** (Standard or FSR), **Resolution**, **Scale**, and **Controllers** for the right
+  button names on Touch, Index and Steam Frame ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md#upscaling)).
+- 🧪 **Shots that leave straight out of your barrel and still hit (untested in the headset):** with `bend flight` in `rubiconvr_aim.txt` the aim help no longer bends a shot at the gun; it guides
+  the bullet a little on its way, the same for both hands. Off until it has been tried ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md#7-straight-out-of-the-barrel-and-still-a-hit-bend-flight)).
 - 🧪 **People can see what you see:** with **Spectator** on the launcher's Graphics page the game's window shows one eye's view with the curved display, the
   reticle and the menus on their screen, for recordings and streams; off as it ships, not seen in a running game yet
   ([docs/VR-UI.md](docs/VR-UI.md)).
 - 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well. If SteamVR does not
   know them, they work as Touch controllers, as before (nobody has tried it on a Frame yet).
-- ✅ **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, by the weight the game gives it, and its
-  shots go where it is seen to point. **Weight** on the launcher's Combat page makes it Light (as it ships), Heavy or Off
-  ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)).
-- 🧪 **FSR puts each eye's picture together from several frames (untested in the headset):** `fsr` in `rubiconvr_upscale.txt` now gives each eye its own depth,
-  motion and memory, and has modes from native to performance. Measured offline: a quarter to a third less shimmer than FSR on single pictures ([how](docs/EYE-TEMPORAL.md)).
 - 🧪 **DLSS and DLAA are built, but not in the download yet:** for each eye, with its own depth and motion, for GeForce RTX cards. NVIDIA's licence asks for
   their approval before anybody may publish it, so we have to wait for that. It has never run on an NVIDIA card yet ([docs/DLSS.md](docs/DLSS.md)).
 - 🧪 **The mod keeps going when AMD's upscaler does not:** an error inside AMD's file could have closed the game; now you get the usual picture and a line in the log. And only
   AMD's own file is loaded, unless you name another ([docs/UPSCALE.md](docs/UPSCALE.md#whose-file-it-is-2026-12-23)).
+- 🧪 **The flicker meter also finds whole flashes (untested in the headset):** with `jumps` in `rubiconvr_flicker.txt` it says when a
+  picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)).
+- 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
+  and weight for your guns come with it (#56, #57, #58).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).
