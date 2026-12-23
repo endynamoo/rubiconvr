@@ -27,8 +27,13 @@ For each arm's gun, 500 times a second, before the slot's matrix is written (`sr
 3. **Which enemy:** the least of those degrees. The slot's lock target counts as 3 degrees nearer, the one this hand is on already as 2.5 (no
    hopping), one twice as far away in the same line as a little further off [choice]. A lock's target that the hand does not point at is no reason to
    miss the one it does point at. Each hand has its own.
-4. **Where to:** the body's axis, from its middle up to the point the game's own lock aims at, led by the enemy's speed and the bullet's. A ray that
+4. **Where to:** the body's axis, from its middle up to the point the game's own lock aims at. A ray that
    passes it closely anyway is left as it is; a shot into a big enemy (radius over 5 m) stays where the player aims it, for its weak places.
+
+**The lead is off.** With `assist lead off` a shot goes to the nearest place between the enemy and where a bullet would meet it: who points at a flying enemy
+hits where it is, who leads it keeps the lead and is helped with the rest. `assist lead on` gives the whole lead. Why off: the bullet's speed is
+[live], but whether the place so worked out is where a flying enemy is hit is not proven. Run81 has five hits on the boss with a lead of over 6 m, in three
+moments, all with the hand on the side the lead says, at 0.8 to 5 times its size: one look a second is too coarse to tell more.
 
 **The lock's point** (`PlayerIns +0x5F0` while something is locked) is what the middle of a body is judged by. An AC's or an MT's is 7.2 to 7.8 m over its
 place [live: seven kinds standing still, runs 73 to 81]. The first mission's boss, a helicopter, is another matter: in the nine seconds of run81 that can be laid beside its
@@ -58,9 +63,18 @@ ray and the enemies' places of the same second [calculated from the log, once a 
 | 5 to 12 deg: a share | 50 (22 %) |
 | more: none | 42 (18 %) |
 
-They were 150 to 190 m away, where an AC is a degree wide to either side, and most flew slowly or stood (up to 65 m/s). Made-up shots at an AC that keeps its
-way, the hand off by 3 degrees each way, a bullet of 500 m/s [test]: 200 m away and standing 8 in a hundred hit by hand and 96 with help, at
-80 m/s 2 and 97, without a lead 7. Real enemies dodge.
+They were 150 to 190 m away, where an AC is a degree wide to either side, and most flew slowly or stood (up to 65 m/s). Made-up shots at an AC that keeps
+its way, the hand off by 3 degrees each way, a bullet of 500 m/s, hits in a hundred [test]:
+
+| | by hand | `assist 5 12` | and `assist lead on` |
+|---|---|---|---|
+| 200 m, it stands | 8 | 96 | 96 |
+| 200 m, 80 m/s, the hand leads it | 8 | 62 | 97 |
+| 200 m, 80 m/s, the hand points at it | 2 | 15 | 97 |
+| 80 m, it stands | 40 | 100 | 100 |
+| 80 m, 80 m/s, the hand leads it | 40 | 82 | 100 |
+
+Real enemies dodge.
 
 ## 3. The words
 
@@ -68,17 +82,18 @@ way, the hand off by 3 degrees each way, a bullet of 500 m/s [test]: 200 m away 
 |---|---|
 | `assist 5 12` | full help within the first angle, none from the second on (0 to 45 degrees) |
 | `assist on`, `assist off` | on with the angles last given, else 5 and 12; as before |
+| `assist lead on`, `assist lead off` | off: no lead is given, and none of the player's own is taken away; on: the shot goes where a bullet would meet the enemy |
 | `assist range 400` | metres (20 to 2000); a lock's target counts at any distance |
 
-`assist 5 12` ships (`common/ShippedSwitches.h`); a file of one's own has no help without the word.
+Off without the word, and not in what ships (`common/ShippedSwitches.h`) until it was played with: then `assist 5 12`.
 
 ## 4. The log, once a second
 
 `aim: assist: 3 enemies of 34 characters | L arm: no gun | R arm: 17300000 (locked) 142 m off, the hand 3.2 deg beside it, share 1.00, the shot turned 4.0 deg,
-lead 11.3 m, aimed at the lock's height; 6 of 7 shot(s) bent, by 3.8 deg on average, 5.1 at most; its AP 11250 -> 9800`
+lead 2.3 m (the hand's own), aimed at the lock's height; 6 of 7 shot(s) bent, by 3.8 deg on average, 5.1 at most; its AP 11250 -> 9800`
 
 - `the lock aims 23.1 m over the place of enemies like 13D0005A (..)`: once for each kind.
-- `share` always 1 and AP that does not fall: the place aimed at is wrong (its height, or the lead). `lead 0.0` at a flying enemy: look for
+- `share` always 1 and AP that does not fall: the place aimed at is wrong (its height). `lead 0.0` at a flying enemy with `assist lead on`: look for
   `the R arm's bullets (weapon ..) fly .. m/s`.
 - `nobody within 12 deg` while shooting at one: the angles are too small, or it is not among the enemies.
 - With `probe`, `off: hand ray` of a shot is by how much it was bent.

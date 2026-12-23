@@ -21,6 +21,7 @@ struct AssistSettings {
     bool on = false;
     float fullDeg = 5;    // off by no more: the shot goes to the enemy
     float noneDeg = 12;   // off by this: the hand alone. Between the two a share, falling smoothly
+    bool lead = false;    // true: the shot goes where a bullet would meet it. false: no lead is given, and none of the player's own taken away
     float rangeM = 400;   // no enemy further away is helped with, but for the lock's own
 };
 inline constexpr float kAssistMostDeg = 45;     // the words take no more
@@ -56,10 +57,8 @@ inline void Axis(const AssistBody& b, V3* low, V3* high) {
     *low = b.at + V3{0, from, 0};
     *high = b.at + V3{0, to, 0};
 }
-// The place on the axis nearest to the ray from `m` along the unit `d` (which begins at `m`), and the ray's nearest to that.
-inline V3 NearestOnAxis(const AssistBody& b, V3 m, V3 d, V3* onRay) {
-    V3 low, high;
-    Axis(b, &low, &high);
+// The place between two nearest to the ray from `m` along the unit `d` (which begins at `m`), and the ray's nearest to that.
+inline V3 NearestBetween(V3 low, V3 high, V3 m, V3 d, V3* onRay) {
     const V3 u = high - low, w = low - m;
     const float a = Dot(u, u), c = Dot(u, d), e = Dot(u, w), f = Dot(d, w), den = a - c * c;
     float s = den > 1e-4f * std::max(a, 1e-6f) ? (c * f - e) / den : 0.5f;
@@ -69,6 +68,11 @@ inline V3 NearestOnAxis(const AssistBody& b, V3 m, V3 d, V3* onRay) {
     *onRay = m + d * t;
     if (a > 1e-8f) q = low + u * std::clamp(Dot(*onRay - low, u) / a, 0.0f, 1.0f);  // (the ray's end may have moved it)
     return q;
+}
+inline V3 NearestOnAxis(const AssistBody& b, V3 m, V3 d, V3* onRay) {
+    V3 low, high;
+    Axis(b, &low, &high);
+    return NearestBetween(low, high, m, d, onRay);
 }
 }  // namespace detail
 
@@ -136,6 +140,10 @@ inline Bend BendOnto(V3 muzzle, V3 ray, const AssistBody& body, V3 velocity, flo
         const float t = MeetIn(seen, velocity, speed);
         if (t > 0 && t <= kMostLeadS) lead = velocity * t;
     }
+    // Anywhere between the enemy and the place a bullet would meet it, the hand is on it. Without `lead` the shot goes to the nearest of those
+    // places: to the enemy for who points at it, and who leads it keeps the lead.
+    const V3 met = seen + lead;
+    if (!s.lead && Len(lead) > 1e-3f) lead = detail::NearestBetween(muzzle + seen, muzzle + met, muzzle, ray, &onRay) - muzzle - seen;
     AssistBody then = body;
     then.at = body.at + lead;
     const V3 axis = detail::NearestOnAxis(then, muzzle, ray, &onRay), to = axis - muzzle;
@@ -144,7 +152,7 @@ inline Bend BendOnto(V3 muzzle, V3 ray, const AssistBody& body, V3 velocity, flo
     b.leadM = Len(lead);
     b.leadDeg = AngleDeg(seen, to);
     const float size = std::min(std::asin(std::clamp(body.radius / b.metres, 0.0f, 1.0f)) * kDegPerRad, kMostSizeDeg);
-    b.offDeg = std::max(ArcDeg(ray, seen, to) - size, 0.0f);
+    b.offDeg = std::max(ArcDeg(ray, seen, met) - size, 0.0f);
     b.share = ShareOf(b.offDeg, s);
     // The place aimed at: the ray's own when it passes the middle closely, else the nearest that does.
     const V3 aside = onRay - axis;

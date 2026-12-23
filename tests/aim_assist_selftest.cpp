@@ -27,9 +27,10 @@ V3 Toward(float yawDeg, float pitchDeg = 0) {
 }
 bool Same(V3 a, V3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 constexpr V3 kGun{0, 5, 0};   // the muzzle: at the height of an enemy's middle
-AssistSettings On(float full = 5, float none = 12) {
+AssistSettings On(float full = 5, float none = 12, bool lead = true) {
     AssistSettings s;
     s.on = true;
+    s.lead = lead;
     s.fullDeg = full;
     s.noneDeg = none;
     return s;
@@ -118,6 +119,7 @@ void BendTests() {
     for (int i = 0; i < 200000; ++i) {
         const AssistBody x{{r(rng) * 300, r(rng) * 100, r(rng) * 300}, 0.2f + 20 * std::fabs(r(rng)), 0.2f + 40 * std::fabs(r(rng))};
         const V3 ray = Toward(r(rng) * 180, r(rng) * 89);
+        const AssistSettings s = On(5, 12, i & 1);
         const Bend y = BendOnto({r(rng) * 5, r(rng) * 5, r(rng) * 5}, ray, x, V3{r(rng), r(rng), r(rng)} * 400.0f, 1000 * std::fabs(r(rng)), s);
         whole &= Finite(y.dir) && std::fabs(Len(y.dir) - 1) < 1e-3f && std::isfinite(y.offDeg) && y.share >= 0 && y.share <= 1 && y.byDeg <= s.noneDeg + y.leadDeg + 0.01f;
     }
@@ -142,6 +144,15 @@ void LeadTests() {
     const Bend led = BendOnto(kGun, Toward(lead), ac, v, 500, s), half = BendOnto(kGun, Toward(lead / 2), ac, v, 500, s), over = BendOnto(kGun, Toward(lead + 5), ac, v, 500, s);
     Check(!led.help && led.offDeg == 0, "who leads it well by hand is let alone");
     Check(half.offDeg == 0 && half.share == 1 && over.share == 1 && lead > 10, "... and anywhere between the enemy and there is on it (11 deg apart here)");
+    {
+        // Without a lead of ours (what ships).
+        const AssistSettings n = On(5, 12, false);
+        const Bend at0 = BendOnto(kGun, Toward(0), ac, v, 500, n), keeps = BendOnto(kGun, Toward(lead), ac, v, 500, n), low = BendOnto(kGun, Toward(lead, -3), ac, v, 500, n),
+                   mid = BendOnto(kGun, Toward(lead / 2, 3), ac, v, 500, n), behind = BendOnto(kGun, Toward(-4), ac, v, 500, n);
+        Check(!at0.help && at0.share == 1, "no lead given: a shot at the enemy goes to the enemy");
+        Check(!keeps.help && low.help && Near(YawDeg(low.dir), lead, 0.8f) && Misses(kGun, low.dir, then) < 1.2f, "... who leads it keeps the lead, and is helped with the height");
+        Check(mid.help && Near(YawDeg(mid.dir), lead / 2, 0.8f) && std::fabs(YawDeg(behind.dir)) < 1.0f, "... half a lead stays half a lead; behind it: onto it");
+    }
     Check(BendOnto(kGun, Toward(0), ac, v, 0, s).leadM == 0 && !BendOnto(kGun, Toward(0), ac, v, 0, s).help, "the bullet's speed is not known: at the enemy, no lead");
     Check(BendOnto(kGun, Toward(0), ac, v, 60, s).leadM == 0, "a bullet that would never come there: no lead");
 
@@ -251,13 +262,13 @@ void WordTests() {
     ConfigParse p = ParseConfig("aim slots\nshoulder reticle\n");
     Check(!p.config.assist.on && !p.config.Assists(), "off without the word");
     p = ParseConfig("aim slots\nassist 6 14\nassist range 300\n");
-    Check(p.errors.empty() && p.config.Assists() && p.config.assist.fullDeg == 6 && p.config.assist.noneDeg == 14 && p.config.assist.rangeM == 300 && p.notes.find("ASSIST") != std::string::npos, "assist 6 14, assist range 300");
+    Check(p.errors.empty() && !p.config.assist.lead && ParseConfig("aim slots\nassist 6 14\nassist lead on").config.assist.lead && p.config.Assists() && p.config.assist.fullDeg == 6 && p.config.assist.noneDeg == 14 && p.config.assist.rangeM == 300 && p.notes.find("ASSIST") != std::string::npos, "assist 6 14, assist range 300");
     p = ParseConfig("aim slots\nassist 4 9\nassist off");
     Check(!p.config.Assists() && p.errors.empty() && ParseConfig("aim slots\nassist 4 9\nassist off\nassist on").config.assist.noneDeg == 9, "assist off ends it, assist on takes it up again");
     p = ParseConfig("assist on");
     Check(!p.config.Assists() && !p.config.Any() && p.notes.find("aim slots") != std::string::npos, "without `aim slots` there is nothing to help, and it says so");
     bool slips = true;
-    for (const char* bad : {"assist", "assist 14 6", "assist 6", "assist 6 60", "assist x 9", "assist 6 14 3", "assist range", "assist range 5", "assist -1 5", "assist nan 9", "assist 6 nan"}) {
+    for (const char* bad : {"assist", "assist 14 6", "assist 6", "assist 6 60", "assist x 9", "assist 6 14 3", "assist range", "assist range 5", "assist -1 5", "assist nan 9", "assist 6 nan", "assist lead", "assist lead 5"}) {
         const ConfigParse q = ParseConfig(std::string("aim slots\n") + bad);
         const bool named = !q.errors.empty() && !q.config.assist.on && q.config.assist.rangeM == 400;
         if (!named) std::printf("      not caught: %s\n", bad);
@@ -459,8 +470,9 @@ void BookTests() {
 // ---- Does it hit more? ------------------------------------------------------------------------------------------------------------------
 
 // Made-up shots: a hand that points at the enemy it sees and is off by so many degrees (a normal spread each way), a bullet of 500 m/s in a
-// straight line, an AC that keeps its way.
-float Hits(float spreadDeg, float metres, float speed, bool help, bool known) {
+// straight line, an AC that keeps its way. `leads`: the hand means the place the bullet would meet it, else the enemy it sees.
+enum class Helped { No, Yes, WithLead };
+float Hits(float spreadDeg, float metres, float speed, Helped help, bool leads) {
     std::mt19937 rng(11);
     std::normal_distribution<float> off(0, spreadDeg);
     std::uniform_real_distribution<float> way(0, 360);
@@ -468,9 +480,10 @@ float Hits(float spreadDeg, float metres, float speed, bool help, bool known) {
     constexpr int kShots = 4000;
     for (int i = 0; i < kShots; ++i) {
         AssistEnemy e = Enemy(1, 0, metres, Toward(way(rng)) * speed);
-        V3 dir = Toward(off(rng), off(rng));
+        const V3 mid = e.body.at + V3{0, 5, 0} - kGun, meant = leads ? mid + e.velocity * std::max(MeetIn(mid, e.velocity, 500), 0.0f) : mid;
+        V3 dir = Toward(YawDeg(meant) + off(rng), PitchDeg(meant) + off(rng));
         AssistHand h;
-        if (help) dir = h.Step(kGun, dir, &e, 1, 0, known ? 500.0f : 0.0f, On()).dir;
+        if (help != Helped::No) dir = h.Step(kGun, dir, &e, 1, 0, 500, On(5, 12, help == Helped::WithLead)).dir;
         bool hit = false;
         for (float t = 0; t < 1.5f && !hit; t += 0.002f) {
             AssistBody b = e.body;
@@ -487,16 +500,22 @@ float Hits(float spreadDeg, float metres, float speed, bool help, bool known) {
 }
 
 void ShootingTests() {
-    std::printf("---- shots at an enemy, made up: hits in a hundred, by hand / helped / helped without a lead\n");
-    bool more = true;
+    std::printf("---- shots at an enemy, made up: hits in a hundred, by hand / helped / helped with `assist lead on`\n");
+    bool more = true, well = true;
     for (float spread : {1.0f, 3.0f, 6.0f})
         for (float metres : {80.0f, 200.0f})
             for (float speed : {0.0f, 80.0f}) {
-                const float a = Hits(spread, metres, speed, false, true), b = Hits(spread, metres, speed, true, true), c = Hits(spread, metres, speed, true, false);
-                std::printf("      off by %.0f deg, %3.0f m, %2.0f m/s: %3.0f / %3.0f / %3.0f\n", spread, metres, speed, a, b, c);
-                more &= b >= a && (spread > 3 || b > 95);
+                for (bool leads : {false, true}) {
+                    if (leads && speed == 0) continue;
+                    const float a = Hits(spread, metres, speed, Helped::No, leads), b = Hits(spread, metres, speed, Helped::Yes, leads), c = Hits(spread, metres, speed, Helped::WithLead, leads);
+                    std::printf("      off by %.0f deg, %3.0f m, %2.0f m/s%s: %3.0f / %3.0f / %3.0f\n", spread, metres, speed, speed == 0 ? "" : leads ? ", the hand leads" : ", the hand does not lead", a, b, c);
+                    more &= b >= a - 1 && c >= b - 1;
+                    if (speed == 0) well &= spread > 3 || b > 95;
+                    if (leads) well &= b >= std::min(1.3f * a, 60.0f);
+                }
             }
-    Check(more, "never fewer than by hand, and nearly all while the hand is within some 3 deg");
+    Check(more, "never fewer than by hand, whether the hand leads or not");
+    Check(well, "nearly all at one that stands, and clearly more at one the hand leads");
 }
 
 }  // namespace

@@ -865,8 +865,8 @@ void SayHelp() {
         if (!h.gun) add("%s", "no gun");
         else if (!who) add("nobody within %.0f deg", g_cfg.assist.noneDeg);
         else
-            add("%08X%s %.0f m off, the hand %.1f deg beside it, share %.2f, the shot turned %.1f deg, lead %.1f m, aimed at %s", static_cast<unsigned>(who),
-                who == h.lock ? " (locked)" : "", b.metres, b.offDeg, b.share, b.byDeg, b.leadM, b.known ? "the lock's height" : "ITS MIDDLE (its kind was never locked)");
+            add("%08X%s %.0f m off, the hand %.1f deg beside it, share %.2f, the shot turned %.1f deg, lead %.1f m (%s), aimed at %s", static_cast<unsigned>(who),
+                who == h.lock ? " (locked)" : "", b.metres, b.offDeg, b.share, b.byDeg, b.leadM, g_cfg.assist.lead ? "given" : "the hand's own", b.known ? "the lock's height" : "ITS MIDDLE (its kind was never locked)");
         if (h.gun && g_fired[side])
             add("; %u of %u shot(s) bent, by %.1f deg on average, %.1f at most", h.bent, g_fired[side], h.bent ? h.bentDeg / static_cast<float>(h.bent) : 0.0f, h.mostDeg);
         const int ap = who ? g_book.Ap(who) : -1;
