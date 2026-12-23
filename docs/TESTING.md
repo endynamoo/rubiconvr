@@ -26,12 +26,14 @@ If you feel sick, stop. That is worth a report as well.
 
 <!-- Filled in by the maintainers for each test version. -->
 
-**Alpha release candidate 1, "Grid 135 Cleanup" (v0.1.0-rc1):**
+**Alpha release candidate 2, the flicker hotfix (v0.1.0-rc2):**
 
 - We finished Grid 135 Cleanup, reached the boss of Illegal Entry, played Destroy Artillery Installations and lost Destroy the Transport Helicopters. What comes after them we have not seen in VR.
-- We mostly fly one AC, on two legs. Reverse joints, four legs and tank treads play too, but the height of your eyes needs tuning on them. In this version the arms move and aim by the game on four legs and tank treads; with the hotfix they follow your hands.
+- We mostly fly one AC, on two legs. Reverse joints, four legs and tank treads play too, with your own arms, but the height of your eyes needs tuning on them.
 - Only Quest Touch controllers are tested, over Virtual Desktop.
-- Far objects can jitter when you turn your head, now and then the whole picture flashes, and edges can look jagged. The hotfix is on the way.
+- If you fire while you strafe with your arm stretched out, your gun moves a little to the side. We are on it.
+- We have only seen FSR 4 itself. FSR 3.1, which cards without FSR 4 get, is untested: tell us how it looks.
+- DLSS is not in the download yet: we wait for NVIDIA's approval.
 - The help with aiming does not see walls: a shot can go to an enemy behind one.
 - A page that lists play's buttons in a menu can show B and X the wrong way round. In play B dodges and X switches the boost.
 - After you close the game, it stands still for up to 20 seconds before it is gone. That is no crash; let it finish.
