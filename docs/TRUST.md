@@ -18,7 +18,8 @@ when you press Install; `%LOCALAPPDATA%\RubiconVR` (backups, settings, the launc
 The logs name folders on your PC, so your Windows user name can be in them: look before you post one.
 
 **To remove it:** press Uninstall on the launcher's System page. It takes all of that away again and gives the game its own
-graphics settings back. Your saves are not touched; their backups stay, unless you say otherwise. The way by hand is in
+graphics settings back. One thing is yours to delete, because a running program cannot delete itself: `RubiconVR.exe`, in the folder it shows you at the end.
+Your saves are not touched; their backups stay, unless you say otherwise. The way by hand is in
 [INSTALL.md](https://github.com/endynamoo/rubiconvr/blob/main/docs/INSTALL.md#taking-it-out-again).
 
 ## What they never do

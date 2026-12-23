@@ -34,7 +34,7 @@ public:
     sysinfo::Lines System() override { return sysinfo::Collect(); }
     bool MakeShortcut(const std::wstring& exe, const std::wstring& link) override { return install::MakeShortcut(exe, link); }
     bool StartAfterThis(const std::wstring& exe) override { return install::StartAfterThis(exe); }
-    bool PutAway(const std::wstring& exe) override { return install::PutAway(exe); }
+    bool ShowSelected(const std::wstring& path) override { return install::ShowSelected(path); }
     void LeaveFolder() override {
         wchar_t windows[MAX_PATH]{};
         if (GetSystemDirectoryW(windows, MAX_PATH)) SetCurrentDirectoryW(windows);

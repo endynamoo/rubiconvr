@@ -100,7 +100,7 @@ bool WinHttp::Get(const std::string& hostIn, const std::string& pathIn, size_t l
     body->clear();
     error->clear();
     // The proxy as Windows has it set.
-    const Handle session(WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    const Handle session(WinHttpOpen(agent_, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session) return Fail(error, "the network could not be opened", GetLastError());
     WinHttpSetTimeouts(session.h, 10000, 10000, 20000, 30000);
     DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
@@ -115,7 +115,10 @@ bool WinHttp::Get(const std::string& hostIn, const std::string& pathIn, size_t l
             break;
         }
         Answer answer;
-        if (Once(session.h, host, path, limit, body, error, progress, context, &answer)) return true;
+        if (Once(session.h, host, path, limit, body, error, progress, context, &answer)) {
+            error->clear();  // of the redirects before
+            return true;
+        }
         if (answer.status < 300 || answer.status > 399) break;
         host = HttpsHost(answer.location);
         if (host.empty()) {

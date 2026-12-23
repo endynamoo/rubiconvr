@@ -91,9 +91,8 @@ From our own code. `tools/check_release_files.ps1` keeps the list: a new sensiti
 | New, rare, unsigned | both | Signing, and time. |
 
 | Reads this project's releases on GitHub and downloads their zip | launcher | Only after a press or a tick, with the size said first; the hash is checked before a file is replaced, and nothing downloaded is run without the player's yes. |
-| Its own file goes into the Recycle Bin at Uninstall | launcher | Stays: Windows' own call, in the open, after the player's yes. No helper program, no script. |
 
-Not there: registry writes, services, autostart, PowerShell or cmd, hidden windows, packing, system-wide keyboard hooks.
+Not there: registry writes, services, autostart, PowerShell or cmd, self-deletion (Uninstall leaves the launcher's own file to the player), hidden windows, packing, system-wide keyboard hooks.
 **We never hide anything from a scanner:** no obfuscation, no delays, no checks for scanners.
 
 ## How the files are built

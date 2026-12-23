@@ -43,7 +43,8 @@ bool StartAfterThis(const std::wstring& exe);
 // In the program that was started so: waits up to 15 s for the old one. False when it was not started so.
 bool WaitForOld();
 
-// The running launcher cannot delete itself, but Windows lets it be moved: into the Recycle Bin. False: it stays.
-bool PutAway(const std::wstring& exe);
+// The Explorer with this file or folder selected. For the end of an uninstall: a running program cannot delete itself, and
+// Windows does not take it into the Recycle Bin either (tried, 2026-12-22), so the player presses Delete.
+bool ShowSelected(const std::wstring& path);
 
 }  // namespace rv::install
