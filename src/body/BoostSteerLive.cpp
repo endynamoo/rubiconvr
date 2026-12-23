@@ -126,8 +126,9 @@ float ClimbDeg(camwrite::V3 v) { return std::atan2(v.y, std::sqrt(v.x * v.x + v.
 
 }  // namespace
 
+void Poll(uint64_t now) { PollFile(now); }
+
 void Tick(const Reads& r) {
-    PollFile(r.now);
     static double last = 0;
     const double sec = Seconds();
     const float dt = last > 0 ? static_cast<float>(sec - last) : 0.0f;

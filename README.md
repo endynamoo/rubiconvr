@@ -293,6 +293,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- 🧪 **No more jumps of the whole view while you turn with the stick (untested in the headset):** four times a second one picture stood back by a
+  frame of the turn, because the mod looked at its settings files at the wrong moment ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)).
 - 🧪 **The flicker meter also finds whole flashes (untested in the headset):** with `jumps` in `rubiconvr_flicker.txt` it says when a
   picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)).
 - 📣 **An anti-aliasing hotfix is on the way:** smoother edges and calmer thin lines, for each eye on its own (#56).
