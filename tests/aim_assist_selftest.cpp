@@ -12,6 +12,7 @@
 
 #include "aim/AimConfig.h"
 #include "aim/AimTargets.h"
+#include "aim/ShoulderAssist.h"
 #include "bridge_fake.h"
 
 using namespace rv;
@@ -26,6 +27,10 @@ V3 Toward(float yawDeg, float pitchDeg = 0) {
     return {std::sin(y) * std::cos(p), std::sin(p), std::cos(y) * std::cos(p)};
 }
 bool Same(V3 a, V3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+V3 UnitOrFront(V3 v) {
+    V3 d;
+    return Unit(v, &d) ? d : V3{0, 0, 1};
+}
 constexpr V3 kGun{0, 5, 0};   // the muzzle: at the height of an enemy's middle
 AssistSettings On(float full = 5, float none = 12, bool lead = true) {
     AssistSettings s;
@@ -518,6 +523,188 @@ void ShootingTests() {
     Check(well, "nearly all at one that stands, and clearly more at one the hand leads");
 }
 
+// ---- The shoulders ---------------------------------------------------------------------------------------------------------------
+
+constexpr V3 kEyes{0, 10, 0}, kTube{-2.2f, 9.3f, 3.9f}, kFront{0, 0, 1};  // looking along +Z: the right shoulder's muzzle
+
+ShoulderIn Look(V3 toward, const std::vector<AssistEnemy>& e, uint64_t lock = 0, float speed = 800) {
+    ShoulderIn in;
+    in.sight = {kEyes, toward};
+    in.muzzle = kTube;
+    in.front = kFront;
+    in.enemies = e.data();
+    in.count = static_cast<int>(e.size());
+    in.lock = lock;
+    in.speed = speed;
+    in.learning = !(speed > 0);
+    in.gameYaw = 15, in.gamePitch = 20;
+    return in;
+}
+ShoulderOut Shot(const ShoulderIn& in, const AssistSettings& s = On(), bool lead = true, const ReticleSettings& r = {}) { return ShoulderHand{}.Step(in, s, lead, r); }
+// How near a shell of `speed` from the muzzle toward `at` comes to the body's axis, while that flies on.
+float Passes(V3 at, const AssistEnemy& e, float speed) {
+    V3 d;
+    if (!Unit(at - kTube, &d)) return 1e9f;
+    float least = 1e9f;
+    for (float t = 0; t < 2; t += 0.0005f) {
+        AssistBody b = e.body;
+        b.at = b.at + e.velocity * t;
+        V3 low, high;
+        detail::Axis(b, &low, &high);
+        const V3 p = kTube + d * (speed * t);
+        const float y = std::clamp(p.y, low.y, high.y);
+        least = std::min(least, Len(p - V3{b.at.x, y, b.at.z}));
+    }
+    return least;
+}
+// The game's own shot at the lock: the AC's front turned toward where the shell meets the target, by no more than its limits.
+V3 GamesShot(const AssistEnemy& e, float speed) {
+    V3 to = e.body.at + V3{0, e.body.height / 2, 0} - kTube;
+    const float t = MeetIn(to, e.velocity, speed);
+    if (t > 0) to = to + e.velocity * t;
+    return kTube + Toward(std::clamp(YawDeg(to), -15.0f, 15.0f), std::clamp(PitchDeg(to), -20.0f, 20.0f)) * 100.0f;
+}
+
+void ShoulderTests() {
+    std::printf("---- the shoulders\n");
+    const std::vector<AssistEnemy> none;
+    const ReticleSettings r;
+    ReticleAim plain;
+    AimAtReticle({kEyes, Toward(7, 2)}, kTube, kFront, 0, r, &plain);
+    const ShoulderOut empty = Shot(Look(Toward(7, 2), none));
+    Check(empty.to == ShoulderTo::Reticle && Same(empty.aim.point, plain.point), "nobody there: to the reticle, to the bit as without it");
+    bool hits = true, better = false;
+    for (float far_ : {15.0f, 30.0f, 60.0f, 150.0f, 350.0f})
+        for (float beside : {0.0f, 2.0f, 4.5f}) {
+            const std::vector<AssistEnemy> e{Enemy(1, 20, far_)};
+            const V3 look = Toward(20 + beside, PitchDeg(V3{0, 5 - 10.0f, far_}));
+            const ShoulderOut o = Shot(Look(look, e));
+            AimAtReticle({kEyes, look}, kTube, kFront, 0, r, &plain);
+            hits &= o.to == ShoulderTo::Enemy && o.who == 1 && Passes(o.aim.point, e[0], 800) < 3.4f;
+            better |= Passes(plain.point, e[0], 800) > 3.5f;
+        }
+    Check(hits && better, "an enemy up to 4.5 deg beside the reticle, 15 to 350 m away: hit from the weapon's own muzzle");
+    {
+        const std::vector<AssistEnemy> close{Enemy(1, 0, 15)};
+        const ShoulderOut o = Shot(Look(Toward(0, -18), close));
+        AimAtReticle({kEyes, Toward(0, -18)}, kTube, kFront, 0, r, &plain);
+        const float was = Misses(kTube, UnitOrFront(plain.point - kTube), close[0].body), is = Misses(kTube, UnitOrFront(o.aim.point - kTube), close[0].body);
+        std::printf("      right under the reticle at 15 m: the shot passes its middle by %.2f m, without help by %.2f\n", is, was);
+        Check(is < was && is < 1, "close by, right under the reticle: the weapon's place beside the eyes no longer shows");
+    }
+    {
+        const std::vector<AssistEnemy> e{Enemy(1, -40, 200), Enemy(2, 30, 150)};
+        const ShoulderOut away = Shot(Look(Toward(0), e, 1));
+        Check(away.to == ShoulderTo::Lock && away.who == 1 && Passes(away.aim.point, e[0], 800) < 1 && Near(away.byDeg, 40, 2) && Near(away.bend.offDeg, 40, 2),
+              "one locked, nobody under the reticle: to the lock's target, whole, past what the game turns (15 deg)");
+        Check(Shot(Look(Toward(28), e, 1)).who == 2, "another under the reticle: that one, not the lock's");
+        const ShoulderOut beside = Shot(Look(Toward(22), e, 1));
+        Check(beside.who == 1 && Passes(beside.aim.point, e[0], 800) < 1, "... only beside it (7 deg): no half help past both, the lock's target");
+        const ShoulderOut share = Shot(Look(Toward(22), e));
+        Check(share.who == 2 && share.bend.share > 0 && share.bend.share < 1 && share.byDeg < 8, "... and with nothing locked: the arms' share of help");
+        const std::vector<AssistEnemy> far_{Enemy(1, 85, 200), Enemy(2, -20, 150)};
+        const ShoulderOut round = Shot(Look(Toward(0), far_, 1)), help = Shot(Look(Toward(-12), far_, 1));
+        Check(round.to == ShoulderTo::Reticle && round.lockTooFar && help.who == 2 && help.lockTooFar, "the lock's target 85 deg round: past the limit, so the reticle, or who is near it");
+        const std::vector<AssistEnemy> edge{Enemy(1, -10, 200), Enemy(2, 58, 200, Toward(148) * 80.0f)};
+        Check(Shot(Look(Toward(58), edge, 1)).who == 1 && Shot(Look(Toward(58), edge)).who == 2, "the one under the reticle flies out past the limit: with a lock its target, not a miss of both");
+        const std::vector<AssistEnemy> back{Enemy(1, -50, 200)};
+        const ShoulderOut behind = Shot(Look(Toward(55), back, 1));
+        Check(behind.who == 1 && Passes(behind.aim.point, back[0], 800) < 1, "it is behind the player's look, but the weapon reaches it: hit");
+        Check(Shot(Look(Toward(0), e, 9)).to == ShoulderTo::Game && Shot(Look(Toward(0), e, 9)).why[0], "a lock's target that is not read: the game aims at it");
+    }
+    {
+        const std::vector<AssistEnemy> e{Enemy(1, 10, 200, Toward(100) * 80.0f), Enemy(2, 45, 200, Toward(135) * 80.0f)};
+        const ShoulderOut led = Shot(Look(Toward(10), e)), lock = Shot(Look(Toward(-30), e, 2)), not_ = Shot(Look(Toward(10), e), On(), false);
+        Check(Passes(led.aim.point, e[0], 800) < 1 && Passes(lock.aim.point, e[1], 800) < 1 && led.bend.leadM > 15, "80 m/s across at 200 m: led, under the reticle and locked, and met");
+        Check(Passes(not_.aim.point, e[0], 800) > 10, "`shoulder lead off`: behind it");
+        const ShoulderOut near_ = Shot(Look(Toward(10), e, 1, 0)), wide = Shot(Look(Toward(-30), e, 2, 0));
+        Check(near_.to == ShoulderTo::Game && near_.why[0], "the shells' speed not known, the target moves and is within the weapon's limits: this shot is the game's, which leads");
+        Check(wide.to == ShoulderTo::Lock && wide.bend.leadM == 0, "... past its limits: ours, at the target");
+        ShoulderIn beam = Look(Toward(10), e, 1, 0);
+        beam.learning = false;
+        Check(Shot(beam).to == ShoulderTo::Lock && Shot(Look(Toward(10), {Enemy(1, 10, 200)}, 0, 0)).to == ShoulderTo::Enemy, "... a weapon without shells, or an enemy that stands: ours");
+        Check(Shot(Look(Toward(10), e, 1, 90)).to == ShoulderTo::Game && Shot(Look(Toward(10), e, 0, 90)).bend.leadM == 0, "slow ones (missiles) with a lock: the game's; without: at the enemy, no lead");
+    }
+    {
+        const std::vector<AssistEnemy> here{Enemy(1, 0, 4.5f)};
+        const ShoulderOut o = Shot(Look(Toward(0), here, 1));
+        Check(o.to == ShoulderTo::Reticle && Finite(o.aim.point), "one that stands in the muzzle: to the reticle, never backwards");
+        ShoulderHand h;
+        float jump = 0;
+        V3 was{};
+        const std::vector<AssistEnemy> e{Enemy(1, 0, 200)};
+        for (float yaw = -20; yaw <= 20; yaw += 0.05f) {
+            const V3 d = UnitOrFront(h.Step(Look(Toward(yaw), e), On(), true, r).aim.point - kTube);
+            if (yaw > -20) jump = std::max(jump, AngleDeg(was, d));
+            was = d;
+        }
+        std::printf("      the look 0.05 deg a step past an enemy: the shot %.2f deg at most\n", jump);
+        Check(jump < 0.8f, "nothing locked, the look swept past an enemy: the shot follows without a jump");
+    }
+    // Against the game's own shot at its lock: made-up fights, both led with the shell's true speed.
+    {
+        std::mt19937 rng(82);
+        std::uniform_real_distribution<float> u(-1, 1);
+        int games = 0, ours = 0, lost = 0, same = 0, theirs = 0;
+        bool sound = true;
+        for (int i = 0; i < 4000; ++i) {
+            const float yaw = u(rng) * 60, metres = 60 + 170 * (1 + u(rng));
+            std::vector<AssistEnemy> e{Enemy(1, yaw, metres, V3{u(rng) * 80, u(rng) * 10, u(rng) * 80}), Enemy(2, u(rng) * 60, metres, V3{u(rng) * 80, 0, u(rng) * 80})};
+            // The player looks somewhere: at one of them, or 25 to 75 deg off.
+            const float look = i % 3 == 0 ? yaw + u(rng) * 3 : i % 3 == 1 ? u(rng) * 75 : YawDeg(e[1].body.at) + u(rng) * 3;
+            const ShoulderOut o = Shot(Look(Toward(look, u(rng) * 4), e, 1));
+            const bool game = Passes(GamesShot(e[0], 800), e[0], 800) < 3.5f;
+            sound &= o.to != ShoulderTo::Game;
+            const bool hit = o.who && Passes(o.aim.point, e[o.who - 1], 800) < 3.5f;
+            games += game, ours += hit;
+            same += o.who == 1, theirs += o.who == 2;
+            lost += game && !hit;
+            if (game && !hit)
+                std::printf("      lost: to %s, who %d, lock at %.1f deg %.0f m flying (%.0f %.0f %.0f), other at %.1f, look %.1f, off %.1f share %.2f lead %.1f m, off front %.1f%s, passes %.1f m; the game's %.1f\n", ShoulderToText(o.to),
+                            static_cast<int>(o.who), yaw, metres, e[0].velocity.x, e[0].velocity.y, e[0].velocity.z, YawDeg(e[1].body.at), look, o.bend.offDeg, o.bend.share, o.bend.leadM, o.aim.offFrontDeg, o.aim.limited ? " LIMITED" : "",
+                            o.who ? Passes(o.aim.point, e[o.who - 1], 800) : -1.0f, Passes(GamesShot(e[0], 800), e[0], 800));
+        }
+        std::printf("      4000 locked shots at targets up to 60 deg off the front, 80 m/s: the game's hit %d, ours %d (%d at the lock's target, %d at the one under the reticle); lost %d that the game's hits\n", games, ours, same,
+                    theirs, lost);
+        Check(sound && lost == 0 && ours > games * 2, "never worse than the game's own shot, and more than twice as many hits");
+    }
+    {
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<float> u(-1, 1);
+        bool sound = true;
+        for (int i = 0; i < 50000; ++i) {
+            const std::vector<AssistEnemy> e{Enemy(1, u(rng) * 180, 200 * std::fabs(u(rng)), V3{u(rng), u(rng), u(rng)} * 300.0f), Enemy(2, u(rng) * 180, 60 * std::fabs(u(rng)))};
+            const ShoulderOut o = Shot(Look(Toward(u(rng) * 180, u(rng) * 89), e, i % 3, i % 2 ? 1000 * std::fabs(u(rng)) : 0));
+            if (o.to == ShoulderTo::Game) sound &= o.why[0] != 0;
+            else sound &= Finite(o.aim.point) && Len(o.aim.point - kTube) > 2 && AngleDeg(o.aim.point - kTube, kFront) < r.limitDeg + 0.1f;
+        }
+        ShoulderIn bad = Look(Toward(0), none);
+        bad.muzzle.x = NAN;
+        ShoulderIn blind = Look({0, 0, 0}, none);
+        Check(sound && Shot(bad).to == ShoulderTo::Game && Shot(blind).to == ShoulderTo::Game, "50 000 looks at anything anywhere: a place within 60 deg of the front, or the game's with a reason");
+    }
+    {
+        SteadyRow w;
+        Check(w.See(0, 0) == 0 && w.See(7, 10) == 7 && w.See(8, 1000) == 7 && w.See(8, 1040) == 7 && w.See(7, 1050) == 7 && w.See(8, 3000) == 7 && w.See(7, 3030) == 7,
+              "a charged shot swaps the weapon's row for a moment: the same weapon");
+        w.See(8, 5000);
+        Check(w.See(8, 5999) == 7 && w.See(8, 6000) == 8 && w.See(0, 6100) == 8, "another row for a second: another weapon");
+        ShellBook b;
+        Check(b.Wants(7) && !b.Wants(0) && b.Speed(7) == 0, "shells: to be looked at");
+        b.Add(7, 800), b.Add(8, 500), b.Add(7, 800), b.Add(7, 800);
+        Check(b.Speed(7) == 800 && b.Speed(8) == 500 && !b.Wants(7) && b.Wants(8), "... each row's speed by itself, three shots of each");
+        for (uint64_t x = 9; x < 20; ++x) b.Add(x, 100);
+        Check(b.Speed(7) == 800 && !b.Wants(30), "... and no more than four rows");
+        Check(GuessedMuzzle(0).x > 0 && GuessedMuzzle(1).x == -GuessedMuzzle(0).x && GuessedMuzzle(0).z < 0, "the first shot's muzzle: over its own shoulder, ahead");
+    }
+    const Config c = ParseConfig("aim slots\nshoulder reticle\nassist 5 12").config, off = ParseConfig("aim slots\nshoulder reticle\nassist 5 12\nassist shoulders off\nshoulder lead off").config;
+    Check(c.Assists(1) && c.Assists(2) && c.Assists(3) && c.shoulderLead && !c.assist.lead, "`assist` with `shoulder reticle`: the shoulders too, and led; the arms not");
+    Check(off.Assists(1) && !off.Assists(2) && !off.shoulderLead, "`assist shoulders off`, `shoulder lead off`");
+    const Config only = ParseConfig("shoulder reticle\nassist 5 12").config, games = ParseConfig("aim slots\nassist 5 12").config;
+    Check(only.Assists() && !only.Assists(0) && only.Assists(3) && !games.Assists(2), "... each only where the slot is ours");
+    Check(!ParseConfig("assist shoulders maybe").errors.empty() && !ParseConfig("shoulder lead 3").errors.empty(), "... a slip is named");
+}
+
 }  // namespace
 
 int main() {
@@ -527,6 +714,7 @@ int main() {
     WordTests();
     BookTests();
     ShootingTests();
+    ShoulderTests();
     std::printf("%s: %d failure(s)\n", bridgetest::g_failures ? "FAILED" : "passed", bridgetest::g_failures);
     return bridgetest::g_failures ? 1 : 0;
 }
