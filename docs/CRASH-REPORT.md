@@ -61,8 +61,8 @@ Everything passes `Scrub.h` on its way in (`Pack::Add` is the only way). It take
 private word a player typed into a switch file by hand, or a friend's name in a line of the game's. That is why the page shows the files
 before the player sends them.
 
-**Nothing is sent by itself.** Neither program has any network code; the button opens a page in the browser, whose address carries
-nothing about the player.
+**Nothing is sent by itself.** The report's code reaches no network (the launcher's only network code reads our releases, when the player
+asks); the button opens a page in the browser, whose address carries nothing about the player.
 
 ## Reading one
 

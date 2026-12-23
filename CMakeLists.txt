@@ -23,7 +23,7 @@ include(cmake/TrustedFiles.cmake)
 set_source_files_properties(${RV_SAFETYHOOK_SOURCES} PROPERTIES COMPILE_OPTIONS "/sdl-")
 
 # --- The version --------------------------------------------------------------------------
-# -DRUBICONVR_VERSION=x.y.z sets it; otherwise the newest v<x.y.z> tag from `git describe`, and
+# -DRUBICONVR_VERSION=x.y.z sets it (x.y.z-rcN for a release candidate); otherwise the newest such v tag from `git describe`, and
 # 0.0.1 before the first tag. -DRUBICONVR_COMMIT sets the commit for a build without git.
 set(RUBICONVR_VERSION "" CACHE STRING "The mod's version (empty: from git, else 0.0.1)")
 set(RUBICONVR_COMMIT "" CACHE STRING "The commit built (empty: from git)")
@@ -35,7 +35,7 @@ if(GIT_FOUND)
         execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --long --match "v[0-9]*" HEAD
                         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE RV_DESCRIBE
                         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        if(RV_DESCRIBE MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)")
+        if(RV_DESCRIBE MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?)-[0-9]+-g")
             set(RV_VERSION "${CMAKE_MATCH_1}")
         endif()
     endif()
@@ -53,7 +53,7 @@ endif()
 if(RV_VERSION STREQUAL "")
     set(RV_VERSION "0.0.1")
 endif()
-# The numbers for the version block (Mod.rc): 0.0.1 -> 0,0,1,0.
+# The numbers for the version block (Mod.rc): 0.0.1 -> 0,0,1,0 and 0.1.0-rc2 -> 0,1,0,2.
 string(REGEX MATCHALL "[0-9]+" RV_VERSION_PARTS "${RV_VERSION}")
 list(APPEND RV_VERSION_PARTS 0 0 0 0)
 list(SUBLIST RV_VERSION_PARTS 0 4 RV_VERSION_PARTS)
@@ -296,6 +296,9 @@ target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
 # The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
 rv_selftest(pace_replay_selftest)
+# How long every frame of the game took (the `frames:` line, src/pace/FrameTimes.h); tools/mission_budget.py reads it
+# (its own tests: python -I tests/mission_budget_test.py).
+rv_selftest(frame_times_selftest)
 # Long frames (`long`): which part was late, counts a second (src/pace/LongFrame.h; pipelines made: ShaderWatch).
 target_sources(rubiconvr PRIVATE src/render/LongFrameLive.cpp src/render/ShaderWatch.cpp)
 rv_selftest(long_frame_selftest)
@@ -316,6 +319,16 @@ rv_selftest(stereo_config_selftest)
 # frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
 target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp src/render/RootSignatures.cpp)
+# `cut`: what an eye never sees of the image is not drawn (src/nstereo/EyeCut.h, docs/GPU-COST.md). The test runs the real
+# list mirror on Direct3D's software device.
+rv_selftest(eye_cut_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(eye_cut_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(eye_cut_selftest PRIVATE d3d12 dxgi d3dcompiler dxguid)
+# `gputime`: each of the right eye's lists timed on the graphics card (src/render/ListTimes.cpp).
+target_sources(rubiconvr PRIVATE src/render/ListTimes.cpp)
+rv_selftest(list_times_selftest SAFETYHOOK SOURCES src/render/ListTimes.cpp src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(list_times_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(list_times_selftest PRIVATE d3d12 dxgi dxguid)
 # `depth probe` in rubiconvr_upscale.txt: what the game does with the scene's depth target (read-only; nstereo/DepthTrace.h).
 target_sources(rubiconvr PRIVATE src/render/DepthProbe.cpp)
 rv_selftest(depth_trace_selftest)
@@ -325,6 +338,11 @@ rv_selftest(nstereo_selftest)
 rv_selftest(bound_places_selftest SOURCES src/render/RootSignatures.cpp)
 target_compile_definitions(bound_places_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(bound_places_selftest PRIVATE d3d12)
+# The mirror lists: call for call the game's, the notes taken on the way, and what both cost (src/render/ListMirror.cpp,
+# src/nstereo/ListNotes.h, FrameGather.h), on real command lists that are never executed.
+rv_selftest(ns_record_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/render/RootSignatures.cpp src/common/Log.cpp)
+target_compile_definitions(ns_record_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(ns_record_selftest PRIVATE d3d12 dxgi dxguid)
 # Which constant buffer each descriptor holds, noted on the game's recording threads without a lock
 # (src/nstereo/SlotTable.h, docs/PERF-MISSION.md), against the map behind one lock it replaced; both timed.
 rv_selftest(slot_table_selftest)
@@ -703,6 +721,14 @@ target_link_libraries(ui_convert_selftest PRIVATE d3d12 dxgi)
 # (Vdf.h, LaunchRules.h) is covered by launcher_selftest. The static C runtime, as the mod's.
 add_executable(rubiconvr_launcher WIN32
     src/launcher/Launcher.cpp
+    src/launcher/Canvas2D.cpp
+    src/launcher/Pages.cpp
+    src/launcher/SettingsPages.cpp
+    src/launcher/Shell.cpp
+    src/launcher/InstallUi.cpp
+    src/launcher/InstallWin.cpp
+    src/launcher/SystemInfoWin.cpp
+    src/launcher/UpdateWin.cpp
     src/launcher/Launcher.rc
     "${CMAKE_BINARY_DIR}/generated/RubiconVR.manifest"
 )
@@ -715,7 +741,8 @@ target_compile_definitions(rubiconvr_launcher PRIVATE
 target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
 # The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
 target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)
-target_link_libraries(rubiconvr_launcher PRIVATE comctl32 shell32 ole32 advapi32 user32 gdi32 openxr_loader)
+target_link_libraries(rubiconvr_launcher PRIVATE shell32 ole32 advapi32 user32 gdi32
+    d2d1 dwrite windowscodecs dwmapi version winhttp openxr_loader)
 set_property(TARGET rubiconvr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set_target_properties(rubiconvr_launcher PROPERTIES
     OUTPUT_NAME "RubiconVR"
@@ -741,6 +768,28 @@ target_link_libraries(rubiconvr_launcher PRIVATE wevtapi)
 # Steam's library files, the start rules, the environment block, the save backups' names, the
 # game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)
+# The player's own graphics settings back after a session (src/launcher/GraphicsSession.h).
+rv_selftest(graphics_session_selftest)
+# What a new player gets without a switch file (src/common/ShippedSwitches.h, Switches.h, launcher/SettingsStart.h): the tested set,
+# through the parts' own parsers, and who wins: a file, a .off name, a choice in launcher.ini.
+rv_selftest(shipped_switches_selftest SOURCES src/bridge/Addresses.cpp)
+# The player's settings (src/launcher/Settings.h): every value of each through launcher.ini into the parts' own parsers.
+rv_selftest(launcher_settings_selftest SOURCES src/bridge/Addresses.cpp)
+# Their pages, and the Controls page (src/launcher/SettingsPages.h, ControlsPage.h). A program of its own: the mod and the kit both have an rv::ui.
+rv_selftest(settings_pages_selftest)
+# The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
+rv_selftest(launcher_shell_selftest)
+# Installing, updating and removing the mod, and the checks before a start (src/launcher/Install.h, Update.h,
+# Preflight.h, Setup.h): files in memory, a made-up GitHub.
+rv_selftest(install_selftest)
+rv_selftest(update_selftest)
+rv_selftest(preflight_selftest)
+rv_selftest(install_flow_selftest)
+# The same with real files in a made-up folder under the temp directory; and, only by hand, a look at GitHub.
+rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp)
+target_link_libraries(install_disk_selftest PRIVATE winhttp version)
+# The player's own graphics settings back after a session (src/launcher/GraphicsSession.h).
+rv_selftest(graphics_session_selftest)
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)

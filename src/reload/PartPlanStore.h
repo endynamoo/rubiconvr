@@ -7,6 +7,11 @@
 //
 //   parts learn        (rubiconvr_reload.txt) forgets every plan, once, when the word appears
 //   parts learn N      ... the plan of the weapon with that id, in both arms
+//   parts free         a weapon whose parts did not show in the player's own reload gets one that runs by itself, at most twice
+//
+// A plan is learned from the player's own reload: the time it was held is taken out again (PartPlan.h Unheld). For that a weapon
+// that is new here plays the whole rest of the game's count once it is loaded by hand (Learns), up to a second, three times at
+// most. No weapon is without a reload meanwhile, or for good: ForHands (PartPlain.h) gives it the plain one.
 //
 // The book and what is done with it are pure (part_plan_selftest); the thread and the files are PartPlanStore.cpp.
 #include <algorithm>
@@ -19,7 +24,10 @@
 #include <string>
 #include <vector>
 
+#include "reload/PartKnown.h"
+#include "reload/PartPlain.h"
 #include "reload/PartPlan.h"
+#include "reload/PartSlide.h"
 #include "reload/PartTypes.h"
 
 namespace rv::reload::plans {
@@ -36,6 +44,7 @@ struct Rigged {
     std::vector<int16_t> parents;
     body::Xf toWeapon;                 // watch::Rig's, and whether it is measured
     bool measured = false;
+    std::vector<body::Xf> rest;        // the skeleton's reference pose in the model's own space (may be empty)
 };
 struct Others {
     bool (*ammo)(Arm arm, Ammo* out) = nullptr;    // weaponammo::Latest
@@ -45,16 +54,21 @@ struct Others {
 // Once, at the mod's start: a thread of ours looks twice a second, and only while rubiconvr_reload.txt is there.
 void Start(const Others& others);
 
-// The plan of the weapon in this arm; the hands' reload::PartSources::plan. Any thread, no lock, no waiting. False: none, or
-// it is not measured yet how the weapon's model stands in the hand (Rigged::measured): its places would be somewhere else.
+// The plan of the weapon in this arm; the hands' reload::PartSources::plan. Any thread, no lock, no waiting. The learned one, or
+// the plain one (WeaponPlan::plain) while there is none or it is not measured yet how the weapon's model stands in the hand
+// (Rigged::measured): the learned places would be somewhere else. False: a weapon not loaded by hand, or not looked at yet.
 bool Plan(Arm arm, uint32_t weapon, WeaponPlan* out);
+
+// Whether this weapon's parts are still to be learned: once it is loaded by hand, the rest of the game's count should run to its
+// end by itself, so that its reload is seen whole. Any thread.
+bool Learns(Arm arm, uint32_t weapon);
 
 // A whole watched reload of the game's own: makes the plan if there is none, keeps it, says so in the log. On a slow thread
 // (watch::Others::track).
 void Learn(const PartTrack& track);
 
-// Whether this weapon's next reload should run by itself, not held for the player's magazine: its animation waits for the
-// count, so a held one shows nothing. Two reloads at most, then never again until the game is started anew. Any thread.
+// Whether this weapon's next reload should run by itself, not held for the player's magazine: only with `parts free`, and when the
+// player's own showed nothing. Two reloads at most, then never again until the game is started anew. Any thread.
 bool WantsFree(Arm arm, uint32_t weapon);
 
 // ---- The book ---------------------------------------------------------------------------------------------------------
@@ -424,6 +438,21 @@ inline bool LearnWord(const std::string& text, uint32_t* weapon) {
     return asked;
 }
 
+// `parts free` in rubiconvr_reload.txt.
+inline bool FreeWord(const std::string& text) {
+    std::istringstream lines(text);
+    std::string line;
+    bool on = false;
+    while (std::getline(lines, line)) {
+        if (line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
+        std::istringstream words(Lower(line.substr(0, line.find('#'))));
+        std::string a, b, c;
+        words >> a >> b >> c;
+        if (a == "parts" && b == "free") on = c != "off";
+    }
+    return on;
+}
+
 // ---- What is done with the book -----------------------------------------------------------------------------------------
 
 // One thread at a time. The files, the log and the other parts are handed in.
@@ -437,11 +466,13 @@ public:
         std::function<bool(Arm, Rigged*)> rig;
         std::function<void(const std::string&)> say;           // the log
     };
-    explicit Shelf(World w) : w_(std::move(w)) {}
+    // `known`: the plans that come with the mod (PartKnown.h), a book of their own.
+    explicit Shelf(World w, const std::string& known = "") : w_(std::move(w)), known_(ParseBook(known).cards) {}
 
     // Twice a second. `words`: rubiconvr_reload.txt.
     void Look(const std::string& words) {
         Read();
+        mayFree_ = FreeWord(words);
         uint32_t only = 0;
         const bool asked = LearnWord(words, &only);
         if (asked && (!asked_ || only != askedFor_)) ForgetAll(only);
@@ -455,7 +486,7 @@ public:
         Ammo a;
         if (!t.weapon || !w_.ammo(t.arm, &a) || a.weapon != t.weapon || !ByHand(a.feed)) return;
         // Learned once, whether it is given out already or not. (Another reload time or magazine: Check forgets it.)
-        if (const int at = Find(t.arm, t.weapon); at >= 0 && cards_[static_cast<size_t>(at)].mark == MarkOf(t.names, t.parents)) return;
+        if (const Card* c = Find(t.arm, t.weapon); c && c->mark == MarkOf(t.names, t.parents)) return;
         // Not measured how the model stands in the hand: what a part's place is guessed from (where up is, the grip) is not
         // known either. Such a track is only told, for whoever reads the log, and the next one is learned from.
         PlanMade m = MakePlan(t, t.weapon, a.feed, a.magazineSize);
@@ -465,8 +496,11 @@ public:
         if (!m.plan.ok) {
             if (m.wantsFree) tried.free = tried.frees < kMostFree;
             else if (t.measured && tried.free && ++tried.frees >= kMostFree) tried.free = false;
-            const std::string why = m.why + (tried.free ? "; its next reload runs by itself" : "");
-            if (tried.why != why) w_.say(who + ": no plan yet, it is reloaded with its magazine alone: " + why);
+            // Only a reload that could have taught something counts.
+            if (t.measured && !t.stand.empty() && tried.whole < kMostWhole && ++tried.whole == kMostWhole)
+                w_.say(who + ": " + std::to_string(kMostWhole) + " whole reloads showed no plan: it keeps the plain rack in this run of the game");
+            const std::string why = m.why + (tried.free && mayFree_ ? "; its next reload runs by itself" : "");
+            if (tried.why != why) w_.say(who + ": no plan yet, it is reloaded with its magazine and a plain rack: " + why);
             tried.why = why;
             return;
         }
@@ -501,7 +535,8 @@ public:
                       c.model.empty() ? "a model not known" : c.model.c_str(), c.bones, c.plan.seconds,
                       c.plan.magazineBone < 0 ? "not found" : ("bone " + std::to_string(c.plan.magazineBone) + " " + c.magazineName).c_str(), m.magazineOut,
                       m.magazineBack, c.plan.well.x, c.plan.well.y, c.plan.well.z, c.plan.into.x, c.plan.into.y, c.plan.into.z,
-                      m.clock == PlanMade::Clock::Own ? "; held, its animation ran on: a clock of its own" : "");
+                      m.clock == PlanMade::Clock::Own ? "; held, its animation ran on: a clock of its own"
+                      : m.clock == PlanMade::Clock::Count ? "; learned from the player's own reload, the time it was held taken out" : "");
         w_.say(s);
         for (int i = 0; i < c.plan.parts; ++i) {
             const PartStep& p = c.plan.part[i];
@@ -515,20 +550,44 @@ public:
 
     // The weapon now shown for an arm: ok only after its skeleton was seen to be the plan's, and its place in the hand measured.
     const WeaponPlan& Shown(Arm a) const { return shown_[static_cast<int>(a)]; }
+    // What the hands get for it. `slide`: with a rack (PartSlide.h), and so the plain one where there is no other (PartPlain.h);
+    // else as the game has it, and a weapon without a plan is loaded with its magazine alone.
+    WeaponPlan Handed(Arm a, bool slide) const {
+        const WeaponPlan& p = Shown(a);
+        const Now& n = now_[static_cast<int>(a)];
+        return slide ? ForHands(AsSlide(p, a), n.ammo, a, n.top) : p;
+    }
     // The weapon in this arm whose next reload should run by itself (0: none).
     uint32_t Free(Arm a) const {
         for (const Tried& t : tries_)
-            if (t.arm == a && t.free) return t.weapon;
+            if (t.arm == a && t.free && mayFree_) return t.weapon;
         return 0;
+    }
+    // The weapon in this arm whose reload is still to be seen whole (0: none): one with a magazine, measured in the hand, that has
+    // no plan.
+    uint32_t Learning(Arm a) const {
+        const Now& n = now_[static_cast<int>(a)];
+        if (!n.ammo.ok || !n.ammo.weapon || !ByHand(n.ammo.feed) || !n.measured || Find(a, n.ammo.weapon)) return 0;
+        for (const Tried& t : tries_)
+            if (t.arm == a && t.weapon == n.ammo.weapon && t.whole >= kMostWhole) return 0;
+        return n.ammo.weapon;
     }
     size_t Count() const { return cards_.size(); }
 
 private:
     static constexpr int kMostFree = 2;
+    static constexpr int kMostWhole = 3;
+    // The arm's weapon at the last look.
+    struct Now {
+        Ammo ammo;
+        float top = kPlainUp;         // PartPlain.h TopOf
+        bool measured = false;
+    };
     struct Tried {
         Arm arm = Arm::Right;
         uint32_t weapon = 0;
         std::string why;
+        int whole = 0;                // reloads seen to their end that taught nothing
         bool free = false;
         int frees = 0;                // free reloads that taught nothing
         int seen = 0;                 // free reloads the ammunition showed, whether or not the watch brought them
@@ -541,19 +600,21 @@ private:
         tries_.push_back({a, weapon});
         return tries_.back();
     }
-    int Find(Arm a, uint32_t weapon) const {
-        for (size_t i = 0; i < cards_.size(); ++i)
-            if (cards_[i].arm == a && cards_[i].plan.weapon == weapon) return static_cast<int>(i);
-        return -1;
+    // This PC's own before the mod's.
+    const Card* Find(Arm a, uint32_t weapon) const {
+        for (const std::vector<Card>* book : {&cards_, &known_})
+            for (const Card& c : *book)
+                if (c.arm == a && c.plan.weapon == weapon) return &c;
+        return nullptr;
     }
     void Forget(Arm a, uint32_t weapon) {
-        std::erase_if(cards_, [&](const Card& c) { return c.arm == a && c.plan.weapon == weapon; });
+        for (std::vector<Card>* book : {&cards_, &known_}) std::erase_if(*book, [&](const Card& c) { return c.arm == a && c.plan.weapon == weapon; });
         WeaponPlan& s = shown_[static_cast<int>(a)];
         if (s.weapon == weapon) s = WeaponPlan{};
     }
     void ForgetAll(uint32_t only) {
         const size_t had = cards_.size();
-        std::erase_if(cards_, [&](const Card& c) { return !only || c.plan.weapon == only; });
+        for (std::vector<Card>* book : {&cards_, &known_}) std::erase_if(*book, [&](const Card& c) { return !only || c.plan.weapon == only; });
         std::erase_if(tries_, [&](const Tried& t) { return !only || t.weapon == only; });
         for (WeaponPlan& s : shown_)
             if (!only || s.weapon == only) s = WeaponPlan{};
@@ -585,25 +646,36 @@ private:
 
     void Check(Arm arm) {
         WeaponPlan& shown = shown_[static_cast<int>(arm)];
+        Now& now = now_[static_cast<int>(arm)];
         Ammo a;
-        if (!w_.ammo(arm, &a) || !a.weapon) return;  // not read just now: what was shown is still for that weapon only
+        if (!w_.ammo(arm, &a)) return;  // not read just now: what was shown is still for that weapon only
+        if (!a.weapon) {                // an empty hand: shot off, thrown away
+            now = Now{};
+            return;
+        }
+        Rigged r;
+        const bool rigged = w_.rig(arm, &r) && r.weapon == a.weapon;
+        if (rigged || now.ammo.weapon != a.weapon) {
+            now.measured = rigged && r.measured;
+            now.top = rigged ? TopOf(r.rest, r.toWeapon, r.measured, arm) : kPlainUp;
+        }
+        now.ammo = a;
         // A free reload the watch never brings must not make the weapon reload by itself for good.
         for (Tried& t : tries_) {
             if (t.arm != arm || t.weapon != a.weapon || !t.free) continue;
             if (t.running && !a.reloading && ++t.seen > kMostFree) t.free = false, t.frees = kMostFree;
             t.running = a.reloading;
         }
-        const int at = Find(arm, a.weapon);
-        if (at < 0) {
+        const Card* found = Find(arm, a.weapon);
+        if (!found) {
             shown = WeaponPlan{};
             return;
         }
-        Rigged r;
-        if (!w_.rig(arm, &r) || r.weapon != a.weapon) {
+        if (!rigged) {
             if (shown.weapon != a.weapon) shown = WeaponPlan{};
             return;
         }
-        const Card& c = cards_[static_cast<size_t>(at)];
+        const Card& c = *found;
         std::string other;
         if (static_cast<int>(r.names.size()) != c.bones || MarkOf(r.names, r.parents) != c.mark || (!r.model.empty() && !c.model.empty() && r.model != c.model))
             other = "its model is another than the one the plan was learned from";
@@ -633,7 +705,10 @@ private:
 
     World w_;
     std::vector<Card> cards_;
+    std::vector<Card> known_;          // the mod's own, less those that did not fit or were put aside
     std::vector<Tried> tries_;
+    Now now_[kArms];
+    bool mayFree_ = false;             // `parts free`
     WeaponPlan shown_[kArms];
     std::string text_;
     bool read_ = false, has_ = false, lost_ = false;

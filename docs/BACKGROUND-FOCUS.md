@@ -87,6 +87,11 @@ windowed and its window is subclassed, **and** another process has the desktop's
 - **Keyboard and mouse on the desktop never reach the game**: `GetAsyncKeyState` answers "up", the cursor
   is held, the game's `SetCursorPos`/`ClipCursor` are not done.
 
+**Full speed with another window in front.** While the headset shows the game, the process runs above normal priority and keeps
+the fine timer and full speed (`SetProcessInformation`, `ProcessPowerThrottling`): Windows 11 otherwise gives a process whose
+window is covered the coarse timer of 15.6 ms. In run79's mission 172 of 209 seconds with another window in front had a frame of
+about 100 ms, against 10 of 125 with the game in front. Untested in the headset.
+
 ## The switch
 
 `rubiconvr_focus.txt` next to the game's exe, one word: `on` or `off` (`#` comments). **No file means ON**:

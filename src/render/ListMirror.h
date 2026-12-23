@@ -14,6 +14,12 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace rv::nstereo {
+struct EyeCut;      // nstereo/EyeCut.h
+struct ListNotes;   // nstereo/ListNotes.h
+struct RootLayout;  // nstereo/BoundPlaces.h
+}  // namespace rv::nstereo
+
 namespace rv::listmirror {
 
 // Hooks the list methods, once (`device`: the game's ID3D12Device*). False: not installed (logged).
@@ -30,25 +36,31 @@ void Release(void* const* mirrors, size_t n, void* fence, uint64_t value);
 // Taken but not replayed (the frame was skipped).
 void Drop(void* const* mirrors, size_t n);
 
-// What the game's lists bind by address, reported for each MIRROR list (the replay reads those places).
-enum BindKind : int { kRootCbv = 0, kRootSrv, kRootUav, kCopySource, kTable, kRoot32, kImmediate, kRenderTargets,
-                      kRenderTarget0, kRootSignature, kIndirect };
-// kTable: `va` = the table's GPU descriptor handle, `size` = its root parameter's index, plus kComputeBind for the
-// compute root signature's.
-// kRootSignature: `va` = the ID3D12RootSignature*, `size` = kComputeBind or 0 (graphics).
-// kIndirect: an ExecuteIndirect or an ExecuteBundle (counted: what those bind by address is not seen here).
-inline constexpr uint64_t kComputeBind = 1ull << 32;
-// kRenderTarget0: `va` = the first render target's CPU descriptor, `size` = the depth target's (0: none).
-// kRenderTargets: `va` = the number of render targets, `size` = the depth target's CPU descriptor (0: none).
-using BindObserver = void (*)(void* mirrorList, int kind, uint64_t va, uint64_t size);
-void SetBindObserver(BindObserver fn);
+// What each mirror's list does (its transitions, passes, and what it binds by address) is noted while it is recorded, in notes of
+// its own (nstereo/ListNotes.h): written by the thread that records the game's list, with no lock and nothing shared.
+// The notes of mirrors that Take gave and that are still pinned (`out`: one for each).
+void NotesOf(void* const* mirrors, size_t n, const nstereo::ListNotes** out);
+// What the notes need from the replay, called on the recording threads:
+struct NoteHooks {
+    // The tables of a root signature (an ID3D12RootSignature*). nullptr: not known.
+    const nstereo::RootLayout* (*layout)(uint64_t signature);
+    // A mirror starts to record (its notes are empty).
+    void (*begin)(void* mirrorList);
+    // OMSetRenderTargets: how many render targets, the first one's CPU descriptor (0: none) and the depth target's (0: none).
+    // `ui`: the VR UI's split sent it to its own texture (SetTargetHooks).
+    void (*targets)(void* mirrorList, nstereo::ListNotes* notes, unsigned count, uint64_t target0, uint64_t depth, bool ui);
+    // A mirror is recorded to its end: its counts, once.
+    void (*closed)(const nstereo::ListNotes& notes);
+};
+// `hooks` must live as long as the process. nullptr: no notes are taken (the default).
+void SetNoteHooks(const NoteHooks* hooks);
 
 // The VR UI's split (ui/UiSplit.h, docs/VR-UI.md 5) runs INSIDE these detours, before the mirror records, so the
 // game's list and its mirror get the same commands and the replay never draws the HUD into an eye's image.
 // - `redirect`: at every OMSetRenderTargets, before the game's call and the mirror's: the game's list, `n` targets'
 //   CPU descriptors (`rtvs`; with `range` only the first is there: one range from it) and the depth target's (`dsv`,
-//   0: none). True: bind the ONE target `*out` instead, in the game's list and its mirror alike (the bind observer
-//   is told that one too).
+//   0: none). True: bind the ONE target `*out` instead, in the game's list and its mirror alike (the notes say that
+//   one too).
 // - `cleared`: after every ClearRenderTargetView (the game's and the mirror's), with the game's list (an
 //   ID3D12GraphicsCommandList*); a clear it issues through that list comes back through these detours, so the
 //   mirror records it too.
@@ -60,6 +72,14 @@ using DrawObserver = void (*)(void* gameList);
 void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared, DrawObserver drawn);
 // Whether OMSetRenderTargets and ClearRenderTargetView are both hooked here (the VR UI's split needs both).
 bool TargetHooksInstalled();
+
+// The part of the image an eye never sees is not drawn (nstereo/EyeCut.h, docs/GPU-COST.md): lists reset from now on set
+// their scissors within `cut` for the passes into a target of its size, the game's list to the left eye's part, its
+// mirror to the right's. Only lists that were in a frame before (Take). An EyeCut that is not On(): every pixel, as the game
+// asked. One thread calls this (the Present's).
+// `size`: a target's CPU descriptor -> its size (render/NsProbe.h TargetSize).
+using TargetSizeFn = bool (*)(uint64_t handle, uint32_t* width, uint32_t* height);
+void SetCut(const nstereo::EyeCut& cut, TargetSizeFn size);
 
 // The head's draws (body/DrawHide.h, docs/HEAD-HIDE.md 9): told what every list binds for its draws, and asked
 // before each DrawIndexedInstanced. True from kEvDrawIndexed: the draw is NOT forwarded, to the game's list or to
@@ -124,8 +144,8 @@ struct Stats {
     uint64_t mirrors = 0;     // mirror lists made
     uint64_t recordings = 0;  // recordings mirrored
     uint64_t noFree = 0;      // a recording not mirrored: none free and the cap reached
-    // What mirroring adds to the game's recording threads: the calls mirrored, and the time (QueryPerformanceCounter
-    // ticks) their second recording and the bind observer took, estimated from every 61st call on each thread.
+    // What mirroring adds to the game's recording threads: the calls mirrored (of closed lists), and the time
+    // (QueryPerformanceCounter ticks) their second recording and the notes took, estimated from every 61st call of each mirror.
     uint64_t calls = 0;
     uint64_t extraTicks = 0;
 };

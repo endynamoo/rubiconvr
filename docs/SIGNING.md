@@ -50,7 +50,7 @@ Claude makes no accounts, fills in no forms and never sees a key.
 4. Apply at [signpath.org/apply](https://signpath.org/apply). About the mod, in plain words: *"A VR mod for a single-player
    game the player owns. The launcher starts the game's own program offline and loads our DLL into it; the DLL hooks Direct3D and
    input functions in Windows' and Steam's DLLs to draw for a headset. It never changes the game's files or its anti-cheat,
-   refuses to start while the anti-cheat runs, and has no network code."* Ask there whether one person may hold all the roles.
+   refuses to start while the anti-cheat runs. The DLL has no network code; the launcher only reads this project's releases on GitHub, when the player asks."* Ask there whether one person may hold all the roles.
 5. When they accept: on SignPath.io make the project `rubiconvr` with the signing policy `release-signing` (you approve),
    paste `.signpath/artifact-configuration.xml`, add GitHub as the trusted build system, and make an API token.
 6. On GitHub, Settings: an environment `signing` with yourself as required reviewer and the secret `SIGNPATH_API_TOKEN` in it;
@@ -90,7 +90,10 @@ From our own code. `tools/check_release_files.ps1` keeps the list: a new sensiti
 | Imports `IsDebuggerPresent` | both | Microsoft's C runtime, for its crash handler; our code never asks. Goes with every program built this way. |
 | New, rare, unsigned | both | Signing, and time. |
 
-Not there: downloads, network, registry writes, services, autostart, PowerShell or cmd, self-deletion, hidden windows, packing, system-wide keyboard hooks.
+| Reads this project's releases on GitHub and downloads their zip | launcher | Only after a press or a tick, with the size said first; the hash is checked before a file is replaced, and nothing downloaded is run without the player's yes. |
+| Its own file goes into the Recycle Bin at Uninstall | launcher | Stays: Windows' own call, in the open, after the player's yes. No helper program, no script. |
+
+Not there: registry writes, services, autostart, PowerShell or cmd, hidden windows, packing, system-wide keyboard hooks.
 **We never hide anything from a scanner:** no obfuscation, no delays, no checks for scanners.
 
 ## How the files are built

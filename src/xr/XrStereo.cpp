@@ -4,6 +4,7 @@
 // view located for the frame) and docs/NATIVE-STEREO.md B12-C (images keyed by frame id, the pose an
 // image was rendered with submitted with it), rewritten here around an eye source (EyeSource.h).
 #include "xr/XrStereo.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -372,7 +373,7 @@ void MeasureFlicker(ID3D12GraphicsCommandList* list, int li, const stereo::EyeIm
 // Native stereo's switch is there (read at start: the layer's source is chosen once; `replay` and `eyes` change
 // live, and the layer shows only while pairs come, the flat screen otherwise).
 bool NativeEyes(const std::wstring& exeDir) {
-    return GetFileAttributesW((exeDir + camwrite::kNativeFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+    return switches::There(exeDir + camwrite::kNativeFile);
 }
 
 void Configure(const std::wstring& exeDir) {
@@ -516,6 +517,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
             } else if (newPair) {
                 RecordCopy(list, pair, index);
             }
+            if (newPair && g_gameOn) upscale::eyes::NoteKept(upscaled ? plans : nullptr);
             if (newPair && g_gameOn) MeasureFlicker(list, li, pair, plans, upscaled, index);
             const HRESULT hr = list->Close();
             if (SUCCEEDED(hr)) {

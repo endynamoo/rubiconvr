@@ -48,9 +48,6 @@ void OnFencePoll(ID3D12Fence* fence, bool event);
 // What GetCompletedValue answered: a game that reads on for a signal we hold gets it here (nstereo/StallWatch.h), on
 // its own thread, except from inside a submit or the Present (then the worker lets it go).
 void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit);
-void OnReset(void* list);
-void OnBarrier(void* list, UINT n, const D3D12_RESOURCE_BARRIER* barriers);
-void OnRootCbv(void* list, D3D12_GPU_VIRTUAL_ADDRESS va);
 void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot);
 // Descriptor heaps and copies (the tables' CBVs are resolved through them at Present).
 void OnHeap(ID3D12DescriptorHeap* heap);

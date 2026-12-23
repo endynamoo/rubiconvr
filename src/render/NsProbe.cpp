@@ -1012,7 +1012,6 @@ HRESULT STDMETHODCALLTYPE HkWait(ID3D12CommandQueue* self, ID3D12Fence* fence, U
 
 HRESULT STDMETHODCALLTYPE HkReset(L* self, ID3D12CommandAllocator* a, ID3D12PipelineState* pso) {
     const HRESULT hr = Orig(g_hReset)(self, a, pso);
-    if (SUCCEEDED(hr)) nsreplay::OnReset(self);
     RecScope scope;
     if (scope.on && SUCCEEDED(hr)) NewRec(self, false);
     return hr;
@@ -1100,7 +1099,6 @@ void STDMETHODCALLTYPE HkViewports(L* self, UINT n, const D3D12_VIEWPORT* vps) {
 
 void STDMETHODCALLTYPE HkBarrier(L* self, UINT n, const D3D12_RESOURCE_BARRIER* b) {
     const auto call = Orig(g_hBarrier);
-    nsreplay::OnBarrier(self, n, b);
     {
         RecScope scope;
         if (scope.on)
@@ -1130,7 +1128,6 @@ void STDMETHODCALLTYPE HkRoot32(L* self, UINT root, UINT n, const void* data, UI
 }
 
 void RootCbv(L* self, UINT root, D3D12_GPU_VIRTUAL_ADDRESS va, bool compute) {
-    nsreplay::OnRootCbv(self, va);
     RecScope scope;
     if (!scope.on) return;
     ListRec* r = RecFor(self);
@@ -2234,6 +2231,22 @@ bool TargetSize(uint64_t handle, uint32_t* width, uint32_t* height) {
     if (!t.known) return false;
     *width = t.width;
     *height = t.height;
+    return true;
+}
+
+bool TargetKind(uint64_t handle, uint32_t* width, uint32_t* height, int* format) {
+    const Target t = TargetOf(static_cast<SIZE_T>(handle));
+    if (!t.known) return false;
+    *width = t.width;
+    *height = t.height;
+    *format = t.format;
+    return true;
+}
+
+bool LookAtTarget(uint64_t handle, TargetLook* out) {
+    const Target t = TargetOf(static_cast<SIZE_T>(handle));
+    if (!t.known) return false;
+    *out = {t.width, t.height, t.id};
     return true;
 }
 
