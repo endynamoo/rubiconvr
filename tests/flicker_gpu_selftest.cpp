@@ -12,6 +12,7 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -83,13 +84,17 @@ struct Gpu {
     ComPtr<ID3D12DescriptorHeap> rtv;
     UINT step = 0;
 
-    bool Open() {
+    uint32_t w = kEyeW, h = kEyeH;
+
+    // `real`: the PC's own graphics card and no debug layer, for the cost.
+    bool Open(bool real = false) {
         ComPtr<ID3D12Debug> debug;
-        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
+        if (real) std::printf("      (the PC's own graphics card)\n");
+        else if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
         else std::printf("      (no D3D12 debug layer on this PC)\n");
         ComPtr<IDXGIFactory4> factory;
         ComPtr<IDXGIAdapter> warp;
-        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))) ||
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || FAILED(real ? factory->EnumAdapters(0, &warp) : factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))) ||
             FAILED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))))
             return false;
         D3D12_COMMAND_QUEUE_DESC qd{};
@@ -109,8 +114,8 @@ struct Gpu {
         for (int e = 0; e < 2; ++e) {
             D3D12_RESOURCE_DESC d{};
             d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-            d.Width = kEyeW;
-            d.Height = kEyeH;
+            d.Width = w;
+            d.Height = h;
             d.DepthOrArraySize = 1;
             d.MipLevels = 1;
             d.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
@@ -161,8 +166,8 @@ struct Gpu {
         s.texture = eye[e].Get();
         s.state = D3D12_RESOURCE_STATE_RENDER_TARGET;
         s.format = kShownFormat;
-        s.width = s.w = kEyeW;
-        s.height = s.h = kEyeH;
+        s.width = s.w = w;
+        s.height = s.h = h;
         return s;
     }
     uint64_t Errors() const {
@@ -183,9 +188,58 @@ struct Gpu {
 
 bool Near(int a, int b, int by) { return std::abs(a - b) <= by; }
 
+// `flicker_gpu_selftest cost [w h]`: what a pair costs this PC's graphics card, by its own clock, at the headset's size.
+int Cost(uint32_t w, uint32_t h) {
+    Gpu g;
+    g.w = w;
+    g.h = h;
+    UINT64 ticks = 0;
+    std::string why;
+    if (!g.Open(true) || FAILED(g.queue->GetTimestampFrequency(&ticks))) return 1;
+    for (const bool pictures : {false, true}) {
+        std::unique_ptr<FlickerGpu> gpu(FlickerGpu::Make(g.device.Get(), w, h, pictures, static_cast<double>(ticks) / 1000.0, &why));
+        if (!gpu) {
+            std::printf("%s\n", why.c_str());
+            return 1;
+        }
+        std::vector<double> ms;
+        double cpu = 0;
+        for (int i = 0; i < 400; ++i) {
+            const int li = g.Begin();
+            for (int e = 0; e < 2; ++e) g.Fill(li, e, i % 200, 100, 120);
+            const EyeSource src[2] = {g.Source(0), g.Source(1)};
+            PairInfo info;
+            info.seq = static_cast<uint64_t>(i) + 1;
+            LARGE_INTEGER a, b, f;
+            QueryPerformanceFrequency(&f);
+            QueryPerformanceCounter(&a);
+            const bool in = gpu->Record(g.list[li].Get(), li, src, info);
+            QueryPerformanceCounter(&b);
+            cpu += static_cast<double>(b.QuadPart - a.QuadPart) * 1e6 / static_cast<double>(f.QuadPart);
+            const uint64_t v = g.Submit(li);
+            if (in) gpu->Queued(v, true, 0);
+            g.Wait(v);
+            FlickerGpu::Done d;
+            while (gpu->Oldest(v, &d)) {
+                if (i >= 100 && d.gpuMs >= 0) ms.push_back(d.gpuMs);
+                gpu->Free();
+            }
+            Sleep(2);
+        }
+        std::sort(ms.begin(), ms.end());
+        if (ms.empty()) return 1;
+        std::printf("%u x %u an eye, %s: %zu pairs, GPU %.4f ms a pair in the middle, %.4f for the slowest tenth; %.0f us to record\n", w, h,
+                    pictures ? "with the pictures kept" : "nothing kept", ms.size(), ms[ms.size() / 2], ms[ms.size() * 9 / 10], cpu / 400);
+        g.Wait(g.value);
+    }
+    return 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "cost") == 0)
+        return Cost(argc > 3 ? static_cast<uint32_t>(std::atoi(argv[2])) : 3151, argc > 3 ? static_cast<uint32_t>(std::atoi(argv[3])) : 2161);
     Gpu g;
     if (!g.Open()) {
         std::printf("SKIP: no D3D12 WARP device\n");
@@ -341,7 +395,7 @@ int main() {
     for (int i = 0; i < 100 && Asked(); ++i) Sleep(20);
     Check(!Asked() && Logged("flicker: off"), "the file gone: off");
     // A new session with the file back: a new object for it.
-    std::ofstream(file) << "on\n";
+    std::ofstream(file) << "jumps list\n";
     meter::Begin(g.device.Get(), g.queue.Get(), g.fence.Get());
     for (int i = 0; i < 100 && !Asked(); ++i) Sleep(20);
     {
@@ -356,6 +410,35 @@ int main() {
         Sleep(20);
     }
     Check(Logged("measuring eye images") && Logged("nothing is kept"), "a new session, without `snap`: measuring again");
+    // `jumps`: the same picture all the time and the same pose, but one pair (90) with a pose turned 1.5 deg to the side.
+    for (int i = 0; i < 120; ++i) {
+        const int li = g.Begin();
+        for (int e = 0; e < 2; ++e) {
+            g.Fill(li, e, 60, 60, 60);
+            for (int k = 0; k < 42; ++k) {  // blocks all over it
+                const LONG x = 20 + k % 7 * 95 + k / 7 * 7, y = 20 + k / 7 * 118 + k % 7 * 5;
+                const D3D12_RECT r{x, y, x + 40 + k % 3 * 10, y + 50};
+                g.Fill(li, e, 110 + k * 3, 110 + k * 3, 90, &r);
+            }
+        }
+        const EyeSource src[2] = {g.Source(0), g.Source(1)};
+        PairInfo info;
+        info.gameFrame = static_cast<uint64_t>(3000 + i);
+        info.headFrame = static_cast<uint64_t>(9000 + i);
+        info.view[0] = info.view[1] = {-1.1f, 1.1f, 0.966f, -1.428f};
+        info.haveCamera = true;
+        const float yaw = i == 90 ? 0.02618f : 0.0f;
+        const float world[16] = {std::cos(yaw), 0, -std::sin(yaw), 0, 0, 1, 0, 0, std::sin(yaw), 0, std::cos(yaw), 0, 5, 9, 5, 1};
+        std::copy(std::begin(world), std::end(world), std::begin(info.world));
+        g_notes.Open(info.gameFrame, i == 90 ? kNoteRelabelled : 0, nullptr, 0);
+        meter::Record(g.list[li].Get(), li, src, info);
+        meter::Queued(g.Submit(li), true);
+        Sleep(8);
+    }
+    const char* const jump = "THERE AND BACK for one pair in 1 (both eyes 1, left only 0, right only 0)";
+    for (int i = 0; i < 200 && !Logged(jump); ++i) Sleep(20);
+    Check(Logged(jump) && Logged("jump: game frame 3090: the whole picture 1."), "`jumps`: one pair with a pose 1.5 deg to the side, in the second's line and by its number");
+    Check(Logged("shown with the pose of another frame's camera") && !Logged("jump: game frame 3091"), "... with what the guard noted about it, and nothing about the way back");
     meter::End();
     g.Wait(g.value);
     rv::exiting::OnExitCalled();
