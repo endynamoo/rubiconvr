@@ -51,6 +51,12 @@ bool TargetSize(uint64_t handle, uint32_t* width, uint32_t* height);
 // The same descriptor's resource, as a number to compare. It may be long gone: only NsReplay.cpp's OnPresent takes it as
 // a pointer, for a target this frame's own lists just drew with. 0: not known.
 uint64_t TargetId(uint64_t handle);
+// Both at once.
+struct TargetLook {
+    uint32_t width = 0, height = 0;
+    uint64_t id = 0;
+};
+bool LookAtTarget(uint64_t handle, TargetLook* out);
 // Every CPU-visible buffer the game made: (GPU virtual address, size), up to `max`.
 size_t UploadList(uint64_t* vas, uint64_t* sizes, size_t max);
 

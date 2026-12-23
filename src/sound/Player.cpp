@@ -1,6 +1,7 @@
 // The mod's sounds: the thread and Windows' output (sound/Player.h). WASAPI, shared mode, from Microsoft's
 // documentation. Moved here from reload/ReloadSound.cpp (2026-12-22), which is now one of its sources.
 #include "sound/Player.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 
@@ -410,16 +411,7 @@ bool ReadSettings(const wchar_t* name, std::string* out) {
     std::wstring full = path;
     const size_t slash = full.find_last_of(L"\\/");
     full.resize(slash == std::wstring::npos ? 0 : slash + 1);
-    full += name;
-    HANDLE f = CreateFileW(full.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (ok) out->assign(buf, got);
-    return ok != FALSE;
+    return switches::Read(full + name, out);
 }
 
 bool TryOutput(char* text, size_t size) {

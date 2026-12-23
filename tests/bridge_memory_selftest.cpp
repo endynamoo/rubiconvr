@@ -2,12 +2,14 @@
 // write policy (nothing into the exe's code or read-only data, its .data only by opt-in, no executable
 // or read-only page anywhere), guarded reads, the region cache and pointer-chain walks. Run:
 //   build\bin\bridge_memory_selftest.exe
+#define NOMINMAX
 #include <windows.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -168,28 +170,153 @@ int main() {
         space.now += 40;
         m.Read(big + 0x3000 + 0x1000 * (i % 7), &f);
     }
-    Check(space.queries == 0 && space.pages > 100 && space.pages < 200, "old: 40 s of reads: not one question for the whole region, one page four times a second");
+    Check(space.queries == 0 && space.pages == 1000, "old: 40 s of reads: not one question for the whole region, one page looked at where it is touched");
+    space.pages = 0;
+    for (int i = 0; i < 1000; ++i) {
+        space.now += i % 10 == 0;
+        m.Read(big + 0x3000 + 0x1000 * (i % 7), &f);
+    }
+    Check(space.queries == 0 && space.pages <= 7, "young: 1000 reads of seven pages in a tenth of a second: each page looked at once at most");
+    // A look at one page says nothing about another: what was seen on one must not keep the other trusted.
+    float g = 0;
+    m.Read(big + 0x7000, &g);
+    space.pages = 0;
+    for (int i = 0; i < 10; ++i) {
+        space.now += 50;
+        m.Read(big + 0x3000, &f);
+    }
+    const int looks = space.pages;
+    m.Read(big + 0x7000, &g);
+    Check(space.pages == looks + 1, "old: a page is as old as ITS last look, however often its neighbour was read");
     space.now += RegionCache::kLifeMs;
     space.pages = 0;
     m.Read(big + 0x4FFE, &f);
     Check(space.queries == 0 && space.pages == 2, "old: a read over a page's end looks at both");
     space.now += RegionCache::kLifeMs;
     space.pagedOut = true;
-    Check(m.Read(big + 0x5000, &f) && space.queries == 0, "old: a page that is not in memory is fetched, then looked at");
+    Check(m.Read(big + 0x5000, &f) && space.queries == 1, "a page that is not in memory, in a region nobody asked for yet: asked for, once");
+    space.now += RegionCache::kLifeMs;
+    space.pagedOut = true;
+    Check(m.Read(big + 0x5000, &f) && space.queries == 1, "old: ... from then on such a page is fetched, then looked at");
     // Many small ones come and go: the big one stays known.
     for (int i = 0; i < 200; ++i) space.Add(0x2D000000000ull + 0x10000ull * i, 0x1000, true, true, false);
     for (int i = 0; i < 200; ++i) m.Read(0x2D000000000ull + 0x10000ull * i, &f);
     space.queries = 0;
+    space.pagedOut = true;
+    Check(m.Read(big + 0x9000, &f) && space.queries == 0, "200 small regions later: the big one is still known (a page of it that is not in memory is fetched)");
+    // A copy that faults: its own page is looked at again, the big region is not asked for again.
+    space.queries = space.pages = 0;
     m.Read(big + 0x9000, &f);
-    Check(space.queries == 0, "200 small regions later: the big one is still known");
+    space.faultNext = true;
+    const bool failed = !m.Read(big + 0x9000, &f);
+    Check(failed && m.Read(big + 0x9000, &f) && space.pages == 1 && space.queries == 0, "a fault in the big region: one page looked at again, not the region");
     // What changed is found out, before a byte is written.
     space.now += RegionCache::kLifeMs;
     space.Find(big)->writable = false;
-    Check(!m.Write<uint32_t>(big + 0x100, 1, &why) && why == WriteVerdict::NotWritable && space.queries == 1, "old: no longer writable: asked again, and refused");
+    Check(!m.Write<uint32_t>(big + 0x100, 1, &why) && why == WriteVerdict::NotWritable && space.queries == 0, "old: no longer writable: seen on the page, and refused");
+    space.Find(big)->writable = space.Find(big)->executable = true;
+    space.now += PageBook::kLifeMs;
+    Check(!m.Write<uint32_t>(big + 0x100, 1, &why) && why == WriteVerdict::Executable, "old: executable by now: refused");
+    Check(!m.Write<uint32_t>(big + 0x1FFE, 1, &why) && why == WriteVerdict::Executable, "old: ... over a page's end too");
+    space.Find(big)->executable = false;
+    // More pages at once than are looked at one by one.
+    std::vector<uint8_t> much(0x40000);
+    space.now += PageBook::kLifeMs;
+    space.queries = 0;
+    Check(m.ReadBytes(big + 0x800, much.data(), much.size()) && space.queries == 0, "a long read of a known big region: its two ends looked at, the region not asked for");
+    Check(!m.ReadBytes(big + RegionCache::kBig - 0x1000, much.data(), much.size()), "a long read running off its end: refused");
     space.regions.erase(std::find_if(space.regions.begin(), space.regions.end(), [&](const auto& x) { return x.base == big; }));
     space.now += RegionCache::kLifeMs;
     Check(!m.Read(big + 0x100, &f), "old: freed: refused");
     space.knowsPages = false;
+
+    // ---- The book of pages by itself.
+    {
+        auto book = std::make_unique<PageBook>();
+        uint8_t is = 0;
+        Check(!book->Find(0x1000, 0, &is) && !book->Find(0x7FF46F057028ull, 5, &is), "pages: nothing known at first, not even page 1 at time 0");
+        book->Note(0x7FF46F057028ull, PageBook::kReadable | PageBook::kWritable, 1000);
+        Check(book->Find(0x7FF46F057FFFull, 1249, &is) && is == (PageBook::kReadable | PageBook::kWritable), "pages: known, all of the page, for its life");
+        Check(!book->Find(0x7FF46F058000ull, 1000, &is) && !book->Find(0x7FF46F056FFFull, 1000, &is), "pages: the next one is another");
+        Check(!book->Find(0x7FF46F057028ull, 1250, &is), "pages: old after its life");
+        Check(book->Find(0x7FF46F057028ull, 990, &is), "pages: stamped a moment ahead by another thread: known");
+        // Three pages of one bucket: the oldest goes, and none is taken for another.
+        const uintptr_t step = uintptr_t{1} << (PageBook::kPageBits + PageBook::kBucketBits);
+        book->Note(0x10000000, 1, 2000);
+        book->Note(0x10000000 + step, 2, 2010);
+        book->Note(0x10000000 + 2 * step, 4, 2020);
+        uint8_t b2 = 0, b3 = 0;
+        Check(!book->Find(0x10000000, 2020, &is) && book->Find(0x10000000 + step, 2020, &b2) && book->Find(0x10000000 + 2 * step, 2020, &b3) && b2 == 2 && b3 == 4,
+              "pages: three in one bucket: the one looked at longest ago goes");
+        book->Forget(0x10000000 + step);
+        Check(!book->Find(0x10000000 + step, 2020, &is) && book->Find(0x10000000 + 2 * step, 2020, &is), "pages: one forgotten, its neighbour in the bucket kept");
+        book->Note(0xFFFF800000001000ull, 7, 2020);
+        Check(!book->Find(0xFFFF800000001000ull, 2020, &is), "pages: an address no program has is never known");
+    }
+
+    // ---- What a read costs the thread that reads, in an allocation as big as the game's own (its fault of 2026-12-22: each quarter
+    // of a second the whole of it was walked, 5 to 8 ms, on whatever thread came by). Windows' memory, our own clock.
+    {
+        class Counted final : public Space {
+        public:
+            uint64_t now = 100000;
+            int queries = 0;
+            bool Query(uintptr_t a, Region* out) override { return ++queries, ProcessSpace().Query(a, out); }
+            bool QueryPage(uintptr_t a, Region* out) override { return ProcessSpace().QueryPage(a, out); }
+            bool RawRead(uintptr_t a, void* dst, size_t n) override { return ProcessSpace().RawRead(a, dst, n); }
+            bool RawWrite(uintptr_t a, const void* src, size_t n) override { return ProcessSpace().RawWrite(a, src, n); }
+            uint64_t NowMs() override { return now; }
+        } counted;
+        const size_t kGame = size_t{512} << 20;
+        auto* game = static_cast<uint8_t*>(VirtualAlloc(nullptr, kGame, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        if (!game) {
+            std::printf("      (no 512 MB to be had here: the cost of an aged read is not measured)\n");
+        } else {
+            for (size_t i = 0; i < kGame; i += 0x1000) game[i] = 1;  // in memory: Windows walks what is
+            LARGE_INTEGER hz, t0, t1;
+            QueryPerformanceFrequency(&hz);
+            auto ms = [&] { return 1000.0 * static_cast<double>(t1.QuadPart - t0.QuadPart) / static_cast<double>(hz.QuadPart); };
+            const auto at = reinterpret_cast<uintptr_t>(game);
+            Region all;
+            QueryPerformanceCounter(&t0);
+            counted.Query(at, &all);
+            QueryPerformanceCounter(&t1);
+            const double walk = ms();
+            auto gameMemory = std::make_unique<Memory>(&counted, img);
+            uint32_t x = 0;
+            gameMemory->Read(at + kGame / 2, &x);
+            counted.queries = 0;
+            // Ten ages; in each the first reads, of pages known and new, and a write. The best of the ten: a thread that lost its core is
+            // not our fault, and the fault was in every one of them.
+            double best = 1e9, worst = 0;
+            bool right = true;
+            for (int age = 0; age < 10; ++age) {
+                counted.now += PageBook::kLifeMs;
+                QueryPerformanceCounter(&t0);
+                for (int i = 0; i < 14; ++i) right = gameMemory->Read(at + kGame / 2 + 0x5000 * static_cast<size_t>(i), &x) && right;
+                right = gameMemory->Write<uint32_t>(at + kGame / 4 + 0x1000 * static_cast<size_t>(age), 1) && right;
+                QueryPerformanceCounter(&t1);
+                best = std::min(best, ms());
+                worst = std::max(worst, ms());
+            }
+            std::printf("      512 MB: Windows walks it in %.2f ms; 14 reads and a write after each age: %.4f ms at best, %.4f at worst\n", walk, best, worst);
+            Check(right && counted.queries == 0, "an aged big allocation: read and written, never asked for as a whole again");
+            Check(best < 0.3, "... and the thread that reads is not held up for it (under 0.3 ms for 14 pages and a write)");
+            // The same after a page in it was freed and somebody still reads there.
+            VirtualFree(game + 0x100000, 0x1000, MEM_DECOMMIT);
+            best = 1e9;
+            for (int age = 0; age < 10; ++age) {
+                counted.now += PageBook::kLifeMs;
+                QueryPerformanceCounter(&t0);
+                right = !gameMemory->Read(at + 0x100000, &x) && gameMemory->Read(at + kGame / 2, &x) && right;
+                QueryPerformanceCounter(&t1);
+                best = std::min(best, ms());
+            }
+            std::printf("      a freed page in it, read each age: %.4f ms at best\n", best);
+            Check(right && best < 0.3, "... a freed page in it is refused, and costs the next reader no walk");
+            VirtualFree(game, 0, MEM_RELEASE);
+        }
+    }
 
     // ---- The real thing: Windows' own answers for one page and for the whole region agree, and a big region is known from its start.
     {

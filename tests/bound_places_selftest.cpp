@@ -319,7 +319,11 @@ int main() {
         book.Frame({}, 0.5, 2.5);
         book.Frame({a}, 0.6, 2.6);
         Check(book.Count() == 4, "four places in three frames");
-        const std::string t = book.Take();
+        SkipBook cut = book.Cut();  // the log's thread takes the second, the worker's goes on
+        const std::string t = cut.Take();
+        book.Frame({a}, 0.6, 2.6);
+        Check(book.Count() == 1 && book.Take().find("1 at the same address as in the frame before") != std::string::npos,
+              "a second cut off: the next one is empty, and still knows the frame before");
         std::printf("      %s\n", t.c_str());
         auto has = [&](const char* s) { return t.find(s) != std::string::npos; };
         Check(has("4 places in 3 frames") && has("between 0.60 and 2.60 ms") && has("table CBV 3") && has("copy source 1") &&

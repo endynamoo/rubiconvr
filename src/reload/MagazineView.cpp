@@ -7,6 +7,7 @@
 // The painter has no lock: while g_ready is set it is the Present thread's, and
 // only that thread clears it; while it is clear the painter is our thread's.
 #include "reload/MagazineView.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <wrl/client.h>
@@ -247,18 +248,7 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[8192];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(std::string* out) { return switches::Read(g_dir + kFile, out); }
 
 void PollFile() {
     std::string text;
