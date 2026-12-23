@@ -20,6 +20,7 @@ inline const char* PageIcon(std::wstring_view page) {
     if (page == L"Controls") return "O9 9 5.5 O9 9 2 M12.5 13.4 L17.5 21 M14 4 C18 6 18.5 11 16 14.5 L20 20";
     if (page == L"System") return "M4 5 L20 5 L20 10 L4 10 Z M4 14 L20 14 L20 19 L4 19 Z M7 7.5 L8 7.5 M7 16.5 L8 16.5 M12 7.5 L17 7.5 M12 16.5 L17 16.5";
     if (page == L"Update") return "M12 3 L12 15 M7 10.5 L12 15.5 L17 10.5 M4 20 L20 20";
+    if (page == L"Report") return "M5.5 3 L14.5 3 L18.5 7 L18.5 21 L5.5 21 Z M12 9 L12 14.5 M12 17.4 L12 17.8";
     if (page == L"Help") return "O12 12 9 M9.2 9.4 C9.4 5.8 15 6 14.7 9.6 C14.5 11.6 12 11.8 12 14 M12 17 L12 17.4";
     return "M5 12 L19 12";
 }
