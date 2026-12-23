@@ -224,6 +224,8 @@ target_sources(rubiconvr PRIVATE
 )
 target_link_libraries(rubiconvr PRIVATE dxguid)
 rv_selftest(pad_map_selftest)
+# The right stick's up and down in play: the game's D-pad, and never by accident (input/StickDpad.h).
+rv_selftest(stick_dpad_selftest)
 # A controller the headset does not see, and the hands' words (xr/HandTrack.h).
 rv_selftest(hand_track_selftest)
 # The hands for the moment their picture lights up (xr/HandLead.h).
@@ -681,6 +683,14 @@ rv_selftest(ui_math_selftest)
 rv_selftest(hud_curve_selftest)
 # The reticle's own layer (ui/ReticleSplit.h): which pixel goes on which layer, where it stands, when.
 rv_selftest(reticle_split_selftest)
+# The VR controllers' buttons in place of the Xbox ones (ui/ButtonArt.h, docs/BUTTONS.md): what is pressed for what, and the pictures.
+rv_selftest(button_art_selftest)
+# Their contact sheet (tools/button_sheet.cpp); built only when asked for.
+add_executable(button_sheet EXCLUDE_FROM_ALL tools/button_sheet.cpp)
+target_include_directories(button_sheet PRIVATE src)
+target_compile_definitions(button_sheet PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(button_sheet PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(button_sheet PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}")
 # The converter's shader on a D3D12 device against ui/UiMath.h ToLayer (SKIP without a GPU).
 rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
 target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
