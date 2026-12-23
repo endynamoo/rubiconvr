@@ -6,7 +6,7 @@ Date: 2026-12-22. Code: `src/body/PaletteMath.h` (pure), `src/render/Palette.h/.
 sortie as run62's log shows the game). Behind `rubiconvr_palette.txt`; without the file nothing is installed.
 
 **Status: the palettes were found in the game (run62) [live]; the arms were hardly ever written there, section 8 says
-why. The mend is untested in the headset. Offline: `palette_sortie_selftest` was clean in 6 of 6 copies run at once, and `palette_live_selftest` shows nothing wrong but still fails 4 checks (section 8).** Tags: **[live]** seen in our own
+why. The mend is untested in the headset. Offline: `palette_sortie_selftest` was clean in 6 of 6 copies run at once, and `palette_live_selftest` still fails by chance (section 8; `tools/run_selftests.ps1` names it an open fault): while the AC is learned two bones can move alike, and an entry of the right arm sometimes keeps the wrong name.** Tags: **[live]** seen in our own
 run logs, **[offline]** proven by the self-tests, **[open]** to be learned live.
 
 ## 1. Why
