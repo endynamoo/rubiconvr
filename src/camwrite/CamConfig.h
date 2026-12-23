@@ -92,6 +92,7 @@ struct CamConfig {
     // The watcher rests after each game write (CamTiming.h WriteRest). Only with the stereo files (`rest`), which write only over a game
     // write; with the others ours follows the head between two of them.
     bool rest = false;
+    bool ownCores = true;  // the watcher keeps to processors no thread of the game's is tied to (OwnCores.h)
     // The head file.
     float scale = 1.0f;
     bool position = true;

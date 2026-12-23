@@ -210,10 +210,16 @@ inline bool MayYield(double sinceMs, double overdueMs) {
 // A nap and not SwitchToThread: the core is free for a thread of any priority, also one bound to it, and the timer brings the watcher
 // back after about a millisecond, not after a time slice of the other's (run39: whole frames from the game's camera). What the game
 // writes in a nap is seen by the Present or the render thread's first list if they come first (Covers).
+//
+// Runs 80 and 81: not always. The game's own camera came through in 60 and 48 frames of 14 and 16 seconds, 2 in as many of run74, and
+// the image jumped to its lens and back (73 and 19 changes of the eye's size, 1 to 3 in every run before): a nap ends some tenths of a
+// millisecond after the write it let happen. On processors no thread of the game's is tied to (OwnCores.h) nobody waits for the
+// watcher, so there it does not nap in play: only when a write is three usual frames late, 40 to 100 ms (a hitch, a menu, a load).
 class WriteRest {
 public:
     static constexpr double kNapMs = 0.5, kNapShare = 0.75;
     static constexpr double kOverShare = 1.5, kOverLeastMs = 6.0, kOverMostMs = 30.0;
+    static constexpr double kOwnShare = 3.0, kOwnLeastMs = 40.0, kOwnMostMs = 100.0;  // on processors of its own
     static constexpr int kKnown = 8;  // so many frames make a usual one
     static constexpr int kGaps = 120;
     static constexpr double kShare = 0.5, kFromMs = 1.0, kMostMs = 8.0, kLeastMs = 1.0, kLoadMs = 200.0, kIdleMs = 1000.0;
@@ -255,10 +261,15 @@ public:
         if (lastMs_ < 0) return kNapMs;  // no write seen yet
         const double since = nowMs - lastMs_;
         if (since >= OverdueMs()) return kNapMs;
-        return afterRest && untilMs_ > 0 && since >= untilMs_ - 0.5 && since + kNapMs <= shortest_ * kNapShare ? kNapMs : 0;
+        return afterRest && !own_ && untilMs_ > 0 && since >= untilMs_ - 0.5 && since + kNapMs <= shortest_ * kNapShare ? kNapMs : 0;
     }
     // A write later than this after the one before is overdue.
-    double OverdueMs() const { return usual_ > 0 ? (std::clamp)(usual_ * kOverShare, kOverLeastMs, kOverMostMs) : kOverMostMs; }
+    double OverdueMs() const {
+        if (own_) return usual_ > 0 ? (std::clamp)(usual_ * kOwnShare, kOwnLeastMs, kOwnMostMs) : kOwnMostMs;
+        return usual_ > 0 ? (std::clamp)(usual_ * kOverShare, kOverLeastMs, kOverMostMs) : kOverMostMs;
+    }
+    // Whether the watcher spins where no thread of the game's is tied to (OwnCores.h).
+    void OnOwnCores(bool own) { own_ = own; }
     double UsualMs() const { return usual_; }          // the middle one of the frames known; 0: too few
     double UntilMs() const { return untilMs_; }        // after a frame's write; 0: it does not rest
     double ShortestMs() const { return n_ < kGaps ? 0 : shortest_; }
@@ -267,6 +278,7 @@ private:
     double gap_[kGaps] = {};
     int n_ = 0;
     double lastMs_ = -1, untilMs_ = 0, shortest_ = 0, usual_ = 0;
+    bool own_ = false;
 };
 
 // Whether a visit at `source` (its timing bit) writes the cameras: its own word, or it stands in for the napping watcher.

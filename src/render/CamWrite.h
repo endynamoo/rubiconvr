@@ -60,6 +60,8 @@ stereo::aer::Tag TagCurrentPresent();
 // The tag of the Present `back` Presents before this one (native stereo: the previous cameras, for the
 // replay's previous-frame matrices).
 stereo::aer::Tag TagPresentBack(int back);
+// What our camera held through frame `frame` (CameraCandidate::frame), as a tag; without an eye: no such record any more.
+stereo::aer::Tag TagOfFrame(uint64_t frame);
 
 // --- Room scale (roomscale/RoomScaleLive.h) ---: the runtime's recentre (XR_TYPE_EVENT_DATA_REFERENCE_SPACE_
 // CHANGE_PENDING, from the XR thread). With `roomscale on` in the head file, the head's reference is taken again

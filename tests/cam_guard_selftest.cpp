@@ -542,6 +542,23 @@ int main() {
               "an older, a newer and the game's frame in a row are kept back, a fourth goes through");
     }
 
+    {
+        // A frame of another camera of ours is shown with that one's pose, never one of the game's.
+        const Cam at{{10.0f, 2.0f, 30.0f}, {0, 0, 1}}, near2cm{{10.01f, 2.0f, 30.0f}, {0, 0, 1}}, far1m{{11.0f, 2.0f, 30.0f}, {0, 0, 1}};
+        Check(CanRelabel(Verdict::Older, 1, true, at, at, true) && CanRelabel(Verdict::Older, 3, true, near2cm, at, true) &&
+                  CanRelabel(Verdict::Newer, -1, true, at, at, true),
+              "relabel: one to three frames older, or newer, with its record there");
+        Check(!CanRelabel(Verdict::Games, 1, true, at, at, true) && !CanRelabel(Verdict::Ours, 0, true, at, at, true) &&
+                  !CanRelabel(Verdict::Unknown, 0, true, at, at, true),
+              "relabel: never the game's camera, nothing to do for our own");
+        Check(!CanRelabel(Verdict::Older, 26, true, at, at, true) && !CanRelabel(Verdict::Older, 0, true, at, at, true) &&
+                  !CanRelabel(Verdict::Older, -1, true, at, at, true) && !CanRelabel(Verdict::Newer, 1, true, at, at, true),
+              "relabel: not one 26 frames old (a load), not one whose age does not fit the verdict");
+        Check(!CanRelabel(Verdict::Older, 1, false, at, at, true) && !CanRelabel(Verdict::Older, 1, true, far1m, at, true) &&
+                  !CanRelabel(Verdict::Older, 1, true, at, at, false),
+              "relabel: not without its record, not with another camera's record, not when the right eye was not made from it");
+    }
+
     std::printf(g_failures ? "\n%d check(s) FAILED\n" : "\nall checks passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

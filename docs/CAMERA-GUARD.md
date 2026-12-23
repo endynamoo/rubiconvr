@@ -3,6 +3,20 @@
 2026-12-22. Status: built and self-tested; run in the headset in runs 56 to 58, where most of what it withheld were
 **good frames** (next section). The corrected verdict is built and self-tested, **not yet seen in the headset**.
 
+## Runs 80 and 81: a flash after each of the game's frames, and good frames kept back
+
+Two things showed as flicker once a frame of the game's camera came through (why it did: [FRAME-PACING.md](FRAME-PACING.md), "Our spinning
+threads"). Both are mended and self-tested, **untested in the headset**.
+
+- **Its lens stayed for the next pairs.** The lens of the eyes is measured from the frame. Measured from one of the game's camera it went
+  onto the pairs after it, and the eyes' pictures changed size there and back (3151x2161, 2560x1440): 73 times in run80, 1 to 3 times in runs 74 to 79.
+  A frame judged the game's no longer gives a lens.
+- **Good frames were kept back.** The game's camera write comes about 0.5 ms before the next Present; now and then it slips over it, and the
+  frame is drawn from the camera of ours before. The picture is right, only its label is a frame off. Up to 7.3 a second were withheld in
+  run81. Now such a pair is shown with the pose of the camera it was really drawn from (`CanRelabel`, up to 3 frames back, only when the
+  record of that camera is there and the right eye was patched from the same). `guard drop` keeps them back as before. The line
+  counts them: `shown with the pose of the camera of ours they were drawn from: N`.
+
 ## What runs 53 to 58 showed: the guard withheld good frames
 
 Runs 56 and 57 (moving, the wide scan): 11 and 19 frames a second "drawn with the game's camera", up to 33 in a

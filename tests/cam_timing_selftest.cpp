@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "camwrite/CamTiming.h"
+#include "camwrite/OwnCores.h"
 
 using namespace rv::camwrite;
 
@@ -291,6 +292,33 @@ int main() {
         r.OnGameWrite(at);
         Check(r.NapMs(at + 400.0, false) == WriteRest::kNapMs && r.NapMs(at + 5.0, false) == 0, "`rest off`: no nap after a rest, but overdue is overdue");
         Check(WriteRest{}.NapMs(5.0, false) == WriteRest::kNapMs, "no write seen since the start: it naps");
+        // On processors of its own: no nap in play, only three frames late.
+        WriteRest own;
+        double t = 0;
+        for (int i = 0; i < 200; ++i) own.OnGameWrite(t += 13.9);
+        Check(own.NapMs(t + 21.0, true) == WriteRest::kNapMs, "72 frames a second, any processor: a nap from 20.9 ms on");
+        own.OnOwnCores(true);
+        bool none = true;
+        for (double late = 0.5; late < 41.0; late += 0.25) none = none && own.NapMs(t + late, true) == 0;
+        Check(none && own.OverdueMs() > 41.6 && own.OverdueMs() < 41.8 && own.NapMs(t + 42.0, true) == WriteRest::kNapMs,
+              "its own processors: none before three frames are over");
+        WriteRest quick, crawl;
+        for (int i = 0; i < 200; ++i) quick.OnGameWrite(i * 8.3), crawl.OnGameWrite(i * 90.0);
+        quick.OnOwnCores(true), crawl.OnOwnCores(true);
+        Check(quick.OverdueMs() == WriteRest::kOwnLeastMs && crawl.OverdueMs() == WriteRest::kOwnMostMs, "... 40 to 100 ms");
+    }
+    // ---- Processors no thread of the game's is tied to ----
+    {
+        std::vector<uint64_t> pairs, threads(130, 0xFFFF);
+        for (int i = 0; i < 16; i += 2) pairs.push_back(3ull << i);
+        Check(OwnCores(0xFFFF, threads, pairs) == 0, "no thread is tied: no reason to choose");
+        for (const uint64_t m : {0xEull, 0x70ull, 0xFull, 0x3Eull, 0x2ull, 0x8ull, 0x4ull, 0x1ull, 0xCull}) threads.push_back(m);
+        Check(OwnCores(0xFFFF, threads, pairs) == 0xFF00, "run81's threads: 8 to 15, not 7, whose core has the game's 6");
+        Check(OwnCores(0xFF, threads, pairs) == 0x80, "8 logical processors: 7 alone is better than any other");
+        Check(OwnCores(0xF, threads, pairs) == 0, "4: the game is tied to all of them: anywhere, and it naps");
+        Check(OwnCores(0xFFFF, threads, {}) == 0xFF80, "without the cores' list: whatever is free");
+        threads.push_back(0xFFFFFFFFull);
+        Check(OwnCores(0xFFFF, threads, pairs) == 0xFF00, "a mask wider than the process is no tie");
     }
     // ---- The line for a long gap ----
     {

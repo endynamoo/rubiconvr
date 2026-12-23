@@ -15,6 +15,7 @@
 //   ipd 1            the eyes' separation times this (0 = both eyes at the head's centre: flat 3D)
 //   fovscale 1       the written FOV's tangent times this (0.5..2), for tuning; the layer follows
 //   margin 0         degrees added on every side of the covering frustum (0..10)
+//   owncores off     the watcher may spin on any processor (on: only where no thread of the game's is tied to, OwnCores.h)
 //   rest off         the watcher spins all the time (on: it rests after each game write, CamTiming.h WriteRest)
 //   window 0         the watcher: as rubiconvr_cam_test.txt's (0 spins; N sleeps until N ms before)
 //   gamesetting Antialiasing DISABLE
@@ -40,7 +41,8 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 //   unbound          also patch camera values no list of the right eye binds (as before 8u; to compare)
 // and the live bisect kit (docs/NATIVE-STEREO-RESEARCH.md 8p, 8q, 8s): nopatch, noprevvp, vpfrom, vp,
 // noskipshadow, snap, zeroshift, nopause, lists, skiplists; and the scan's (8t): slowscan, verifyfast.
-//   guard off        the camera guard off (docs/CAMERA-GUARD.md; on by default); `guard log` logs each frame
+//   guard off        the camera guard off (docs/CAMERA-GUARD.md; on by default); `guard log` logs each frame;
+//                    `guard drop` keeps back a frame of another camera of ours too (else it is shown with that one's pose)
 // Slow stretches (docs/DROPOUTS.md), each to compare with how it was:
 //   loadrule old     any frame over 150 ms is a load: 120 frames without the right eye (new: LoadWatch.h)
 //   stallwatch off   the game waiting for a held signal is only seen after 100 ms (on: StallWatch.h)
@@ -67,6 +69,7 @@ struct StereoConfig {
     float marginDeg = 0.0f;
     float windowMs = 0.0f;
     bool rest = true;
+    bool ownCores = true;
     std::vector<std::pair<std::string, std::string>> gameSettings;  // the launcher's
     // rubiconvr_native.txt
     bool replay = false;
@@ -106,6 +109,7 @@ struct StereoConfig {
     // verdicts are still counted); `guard log` also logs each such frame.
     bool guard = true;
     bool guardLog = false;
+    bool guardLabels = true;  // a frame of another camera of ours is shown with that one's pose (`guard drop`: kept back, as before)
     // Slow stretches (docs/DROPOUTS.md): the load rule (nstereo/LoadWatch.h), the game's waits for a held signal
     // (nstereo/StallWatch.h), and how long the last pair stays up in play (xr/PairHold.h; 0: off).
     bool loadRuleOld = false;
@@ -304,12 +308,13 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                 if (OnOff(w, &c.fastPatch)) r.notes.push_back(std::string("fastpatch ") + (c.fastPatch ? "on" : "off"));
                 else error("fastpatch takes on or off");
             } else if (key == "guard") {
-                if (w.size() == 2 && (w[1] == "on" || w[1] == "off" || w[1] == "log")) {
+                if (w.size() == 2 && (w[1] == "on" || w[1] == "off" || w[1] == "log" || w[1] == "drop")) {
                     if (w[1] == "log") c.guardLog = true;
+                    else if (w[1] == "drop") c.guardLabels = false;
                     else c.guard = w[1] == "on";
                     r.notes.push_back("guard " + w[1]);
                 } else {
-                    error("guard takes on, off or log");
+                    error("guard takes on, off, log or drop");
                 }
             } else if (key == "lists") {
                 c.listTable = true;
@@ -416,6 +421,9 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "rest") {
                 if (OnOff(w, &c.rest)) r.notes.push_back(std::string("rest ") + (c.rest ? "on" : "off"));
                 else error("rest takes on or off");
+            } else if (key == "owncores") {
+                if (OnOff(w, &c.ownCores)) r.notes.push_back(std::string("owncores ") + (c.ownCores ? "on" : "off"));
+                else error("owncores takes on or off");
             } else if (key == "window") {
                 if (w.size() == 2 && Number(w[1], 0, 50, &v)) {
                     c.windowMs = v;
