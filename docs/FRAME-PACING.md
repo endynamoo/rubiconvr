@@ -17,6 +17,22 @@ pure, `tests/pace_selftest.cpp`), `src/render/FramePace.cpp` (the hold), the two
 - The owner: the camera "ping-pongs slightly back and forth" when the AC moves, worse each time stereo got
   faster (more game frames, a plainer beat).
 
+## The headset's rate is measured (run80, 2026-12-22)
+
+The rule below needs the headset's period. Until run80 it was the runtime's word (`xrWaitFrame`'s `predictedDisplayPeriod`), and that can
+be wrong: in run79 and run80 the headset ran at 72 Hz (72.0 pairs shown a second, none twice, in 400 and 150 seconds) while the
+runtime said 8.33 ms, 120 Hz, in every frame. The game was paced to 120, 48 pictures a second were thrown away in the 3:2 beat of
+run49, and the head's and hands' poses were predicted for the wrong moment. The owner: "Flicker is back".
+
+`src/pace/HeadsetRate.h` measures it: `xrWaitFrame` lets the XR thread go once for each frame the headset takes, so the time from one
+return to the next is the period. The last 72 of them, the middle one, the mean of those near it; a usual rate (60, 72, 80, 90, 120, 144, 165)
+within 1.5 % is taken exactly. It is known about a second after the session begins, before the game's title, and a change in the
+middle of a game is followed in about as long. The runtime's word stands until then, when the two agree within 3 %, when there
+is no clean beat, and when only every second or third claimed frame comes (a runtime that halves the rate under load: following that down would
+keep it there). `src/xr/XrScreen.cpp` puts the measured period in the place of the runtime's right after `xrWaitFrame`, so the grid, the
+head's pose and the hands' all have it. In the log: `xr: the headset runs at 72.0 Hz (MEASURED from its frames; the runtime says 120.0)`.
+Test: `headset_rate_selftest`. In the headset: not seen yet.
+
 ## The "two presents a frame"
 
 There is ONE `IDXGISwapChain::Present` per game frame, also in native stereo. The `240.0 presents` in the
