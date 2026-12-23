@@ -118,6 +118,7 @@ public:
         kit.Head(L"Sharpness");
         One(kit, settings::Id::Sharpness);
         One(kit, settings::Id::Edges);
+        One(kit, settings::Id::Spectator);
 
         kit.Head(L"Your own");
         if (kit.Deed(L"Your graphics settings",

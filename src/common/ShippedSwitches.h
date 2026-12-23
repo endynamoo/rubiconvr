@@ -54,6 +54,8 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_weight.txt", "light\n"},
     // The controllers' buttons where the game shows an Xbox pad's. Later than the rest: made after run83.
     {L"rubiconvr_icons.txt", "on\n"},
+    // The window as the pilot sees it, for recordings and streams: off, the launcher's Spectator switches it on.
+    {L"rubiconvr_spectator.txt", "off\n"},
 };
 
 // Null: nothing ships for it.

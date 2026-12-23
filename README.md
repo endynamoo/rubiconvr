@@ -52,6 +52,9 @@ as well. A link back to the repo is appreciated.
 **Making a video?**
 - Start in the AC test to find your hands, then fly Grid 135 Cleanup, the mission we finished ourselves.
 - Read [what we know is broken](docs/TESTING.md#already-known) first, and please say that it is an early test version.
+- **Show what you see:** switch on **Spectator** on the launcher's Graphics page, then record the game's window. It shows one eye's view with the curved
+  display, the reticle and the menus, as you have them in the headset (🧪 new; words for the field of view and more in
+  [docs/VR-UI.md](docs/VR-UI.md#8-the-spectator-view-the-window-as-the-pilot-sees-it-2026-12-23-featspectator)).
 - If something breaks on camera, the launcher's **Report** page packs what we need to fix it.
 
 ## Not a one-to-one conversion
@@ -340,6 +343,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - ✅ **Smooth edges, for each eye on its own:** `edges smaa` in `rubiconvr_upscale.txt`, or **Edges** on the launcher's Graphics page, takes
   the stairs off slanted edges and leaves small text crisp; on now, in place of the game's own anti-aliasing, which mixed your two eyes
   ([docs/UPSCALE.md](docs/UPSCALE.md#smooth-edges-2026-12-23-featedge-aa)).
+- 🧪 **People can see what you see:** with **Spectator** on the launcher's Graphics page the game's window shows one eye's view with the curved display, the
+  reticle and the menus on their screen, for recordings and streams; off as it ships, not seen in a running game yet
+  ([docs/VR-UI.md](docs/VR-UI.md)).
 - 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well. If SteamVR does not
   know them, they work as Touch controllers, as before (nobody has tried it on a Frame yet).
 - ✅ **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, by the weight the game gives it, and its

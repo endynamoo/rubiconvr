@@ -45,6 +45,7 @@
 #include "reload/SoundWatch.h"
 #include "reload/WellMath.h"
 #include "slash/SlashConfig.h"
+#include "spectator/SpectatorConfig.h"
 #include "ui/IconFind.h"
 #include "ui/IconTable.h"
 #include "ui/UiPass.h"
@@ -99,6 +100,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_sword_slash.txt", ""},
     {L"rubiconvr_weight.txt", "light\n"},  // not in run78: the owner's choice after run89
     {L"rubiconvr_icons.txt", "on\n"},  // not run78's: from the evening of that day
+    {L"rubiconvr_spectator.txt", "off\n"},  // newer than run78, and off: as it was then
 };
 
 // Beside the game too, and nothing ships for them. `same`: without the file it is as with it. `ours`: it only looks and writes for us.
@@ -271,6 +273,10 @@ void Parsers() {
         const icons::Settings p = icons::ParseSettings(Ships(L"rubiconvr_icons.txt")), t = icons::ParseSettings(icons::kPlaces);
         Check(p.unknown.empty() && p.on && !p.probe && !p.dump && p.side == icons::Side::Auto, "icons: on, no probe");
         Check(p.atlases.empty() && t.unknown.empty() && t.atlases.size() == 1 && t.atlases[0].places.size() == 58, "icons: the places are the table's own");
+    }
+    {
+        const spectator::Parse p = spectator::ParseConfig(Ships(L"rubiconvr_spectator.txt"));
+        Check(p.errors.empty() && !p.config.on, "spectator: the window is the game's own until somebody asks");
     }
     {
         const carry::ConfigParse p = carry::ParseConfig(Ships(L"rubiconvr_holsters.txt"));

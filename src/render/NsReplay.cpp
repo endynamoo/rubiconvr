@@ -30,6 +30,7 @@
 
 #include "blade/BladeDraw.h"
 #include "slash/SwordSlash.h"
+#include "spectator/Spectator.h"
 #include "camwrite/StereoConfig.h"
 #include "common/Crumb.h"
 #include "common/Exiting.h"
@@ -2947,6 +2948,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             stereo::gameeyes::Submit(backbuffer, queue, leftTag, eyeDepth);  // the left eye's image, before the replay
             xrCopyMs += Ms(Qpc() - t0);
         }
+        spectator::TakeEye(backbuffer, queue, leftTag);  // for the window (off: one load)
         if (!g_snapBusy.load() && g_snapWanted.exchange(false)) {
             snapping = SnapCopy(0, backbuffer, queue);
             if (snapping) g_snapBusy.store(true);
@@ -3082,6 +3084,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             stereo::gameeyes::Submit(backbuffer, queue, right, eyeDepth);  // the right eye's image
             xrCopyMs += Ms(Qpc() - t0);
         }
+        spectator::TakeEye(backbuffer, queue, right);
         if (snapping && !SnapCopy(1, backbuffer, queue)) {
             snapping = false;
             g_snapBusy.store(false);  // never left busy: the next `snap` must work

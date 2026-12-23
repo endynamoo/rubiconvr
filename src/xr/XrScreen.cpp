@@ -39,6 +39,7 @@
 #include "render/FramePace.h"
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
+#include "spectator/Spectator.h"
 #include "ui/UiPass.h"
 #include "ui/UiSplit.h"
 #include "xr/GameEyeSource.h"
@@ -817,6 +818,19 @@ void UpdateScreenPanel(XrTime displayTime) {
     }
 }
 
+// The screen of menus and scenes as submitted, for the window's copy of what the headset shows (spectator/Spectator.h).
+spectator::Shape SpectatorScreen(bool bent, const XrCompositionLayerCylinderKHR& c, const XrCompositionLayerQuad& q) {
+    const XrPosef& at = bent ? c.pose : q.pose;
+    spectator::Shape s;
+    s.pose = {{at.orientation.x, at.orientation.y, at.orientation.z, at.orientation.w}, {at.position.x, at.position.y, at.position.z}};
+    s.curved = bent;
+    s.widthM = q.size.width;
+    s.heightM = bent ? c.radius * c.centralAngle / c.aspectRatio : q.size.height;
+    s.radiusM = bent ? c.radius : 0;
+    s.angleRad = bent ? c.centralAngle : 0;
+    return s;
+}
+
 // A headset frame with nothing in it: the frame loop goes on until the runtime lets the session end.
 void EmptyFrame() {
     SetStage(ring::Stage::WaitFrame);
@@ -1008,6 +1022,19 @@ void RunSession() {
         if (frameState.shouldRender && uiLayer) {
             if (const XrCompositionLayerBaseHeader* reticle = xrui::ReticleLayer()) layers[layerCount++] = reticle;
             layers[layerCount++] = uiLayer;
+        }
+        // The same for the game's window (spectator/Spectator.h; off: one load): where this frame's layers are.
+        if (spectator::Wanted() && baseLayers) {
+            spectator::Layers seen;
+            if (xrstereo::ReadPose(&seen.head) && seen.head.valid) {
+                seen.tickMs = GetTickCount64();
+                seen.eyes = stereoLayer && layers[0] == stereoLayer ? 1u : 0u;
+                if (!seen.eyes) seen.screen = SpectatorScreen(layers[0] == reinterpret_cast<const XrCompositionLayerBaseHeader*>(&curved), curved, quad);
+                seen.hud = uiLayer && xrui::HudPlaceNow(&seen.place) ? 1u : 0u;
+                seen.cut = seen.hud && xrui::ReticleCut(&seen.reticle) ? 1u : 0u;
+                seen.marks = xraimdots::Shows(&seen.dots) && play ? 1u : 0u;
+                spectator::NoteHeadsetFrame(seen);
+            }
         }
         SetStage(ring::Stage::EndFrame);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};

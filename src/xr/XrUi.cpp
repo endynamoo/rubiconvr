@@ -584,6 +584,11 @@ bool Curved() { return g_live.curve; }
 
 const XrCompositionLayerBaseHeader* ReticleLayer() { return g_cutShown ? xrreticle::Layer() : nullptr; }
 
+bool ReticleCut(ui::ReticleConfig* words) {
+    *words = g_live.reticle;
+    return ReticleLayer() != nullptr;
+}
+
 void End() {
     uisplit::SetWanted(false);
     if (!g_on) return;
