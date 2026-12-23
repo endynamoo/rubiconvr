@@ -40,7 +40,7 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_pace.txt", "on\nbuffer\n"},
     {L"rubiconvr_body_lock.txt", "on\n"},
     {L"rubiconvr_boost_steer.txt", "on\n"},
-    {L"rubiconvr_aim.txt", "aim slots\nshoulder reticle\n"},
+    {L"rubiconvr_aim.txt", "aim slots\nassist 5 12\nshoulder reticle\n"},
     {L"rubiconvr_aim_dots.txt", "on\n"},
     {L"rubiconvr_reload.txt", "on\nsound on\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\n"},
     {L"rubiconvr_holsters.txt", "on\n"},
