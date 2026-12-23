@@ -23,6 +23,12 @@ hire you to clean up after us.
 
 It is for offline play only, and it is not signed yet, so Windows will warn you before it starts.
 
+## YouTubers and press
+
+**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/acqev5nc0qg071nfcnm6b/ABbO-K3FdzSnSDMcTueWSOc?rlkey=qbtbiqemf8oyvfamqqiugg2pb&dl=0)**: the full first mission in 1080p with the game's own sound, 16 stills, key art in three sizes, a fact sheet
+and texts to use. Everything is real play, one eye of the headset's view, and has bright flashes. Feel free to use any GIF or clip from this page
+as well. A link back to the repo is appreciated.
+
 ## Not a one-to-one conversion
 
 This will not be a true one-to-one VR conversion. We tweak the game, and reinvent some of its features where that suits VR
