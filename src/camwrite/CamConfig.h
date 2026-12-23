@@ -22,6 +22,8 @@
 //   eye_forward 0         metres in front of that bone, along the facing (on the floor); default 0:
 //                         the camera centred on the head bone (the owner, 2026-12-22)
 //   eye_up 0              metres above it
+//   own_eyes on|off       on legs that are not two, with `source body`: as high over the head as it stands, and as far ahead
+//                         of the chest, as on two (default on; docs/LEGS.md 3)
 //   facing auto|camera|body  the yaw the head turns from: the AC's when known, else the camera's (auto,
 //                         the default), or always the game camera's, or always the AC's
 //   near 0.5              the near plane in metres, written into the camera (default: the game's)
@@ -102,6 +104,7 @@ struct CamConfig {
     std::string bone;  // "" = the default
     float eyeForward = 0.0f;
     float eyeUp = 0.0f;
+    bool ownEyes = true;
     bool bodyFacing = false;
     bool facingAuto = true;  // the body's yaw when known, else the camera's
     float nearPlane = 0;  // 0: the game's
@@ -317,6 +320,14 @@ inline ParseResult ParseCamConfig(std::string_view text, bool head) {
                 r.notes.push_back(key + " " + w[1] + " m");
             } else {
                 error(key + " needs metres, -10..10");
+            }
+        } else if (head && key == "own_eyes") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "on" || v == "off") {
+                c.ownEyes = v == "on";
+                r.notes.push_back("own_eyes " + v);
+            } else {
+                error("own_eyes takes on or off");
             }
         } else if (head && key == "facing") {
             const std::string v = w.size() == 2 ? Lower(w[1]) : "";
