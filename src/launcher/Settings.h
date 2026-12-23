@@ -35,12 +35,14 @@ enum class As {
     Whole,    // `height 175`
     Percent,  // `haptics 0.5` is 50
     Inverse,  // `scale 0.5` is 200: the eyes nearer together make the world larger
+    Named,    // `edges smaa` or `edges off`: the word, then what On is called there
 };
 
 struct Place {
     const wchar_t* file = nullptr;
     const char* key = "";   // in launcher.ini after the file's short name and a dot
     const char* word = "";  // in the file
+    const char* on = "";    // Named: the word after it for On
 };
 
 struct Setting {
@@ -57,11 +59,13 @@ struct Setting {
     int none = 1;                      // what a file means that does not say the word
 };
 
-enum class Id { Sharpness, World, Interface, Height, Follow, Angle, Steer, Reload, Volume, Sword, Holsters, Line, Vibration, Count };
+enum class Id { Sharpness, Edges, World, Interface, Height, Follow, Angle, Steer, Reload, Volume, Sword, Holsters, Line, Vibration, Count };
 
 inline constexpr Setting kSettings[] = {
     {On::Graphics, Kind::Number, L"Sharpness", L"How crisp the edges are.", {}, 0, 100, 10, L" %", As::Percent, false,
      {{L"rubiconvr_upscale.txt", "sharpness", "sharpness"}}, 50},
+    {On::Graphics, Kind::Switch, L"Edges", L"Smooths the small stairs along slanted edges.", {}, 0, 1, 1, L"", As::Named, true,
+     {{L"rubiconvr_upscale.txt", "edges", "edges", "smaa"}}, 0},
     {On::Headset, Kind::Number, L"World", L"How large the world around you looks. 100 is its true size.", {}, 50, 200, 10, L" %", As::Inverse, true,
      {{L"rubiconvr_native.txt", "scale", "scale"}}, 100},
     {On::Headset, Kind::Number, L"Interface", L"How large the game's display hangs in front of you.", {}, 50, 150, 10, L" %", As::Percent, true,
@@ -138,6 +142,12 @@ inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
         return value;
     }
     const std::string word = at.word;
+    if (s.as == As::Named) {
+        detail::Lines(text, [&](const std::vector<std::string>& w) {
+            if (w.size() > 1 && w[0] == word && (w[1] == at.on || w[1] == "off")) value = w[1] == at.on;
+        });
+        return value;
+    }
     detail::Lines(text, [&](const std::vector<std::string>& w) {
         for (size_t i = 0; i + 1 < w.size(); ++i) {
             if (w[i] != word) continue;
@@ -158,6 +168,7 @@ inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
 // The line for the file.
 inline std::string LineFor(const Setting& s, const Place& at, int value) {
     if (s.as == As::OnOff) return (s.kind == Kind::Choice ? value == 0 : value != 0) ? "on" : "off";
+    if (s.as == As::Named) return std::string(at.word) + " " + (value ? at.on : "off");
     char text[48];
     if (s.as == As::Whole) std::snprintf(text, sizeof(text), "%s %d", at.word, value);
     else std::snprintf(text, sizeof(text), "%s %.4g", at.word, s.as == As::Percent ? value / 100.0 : 100.0 / value);

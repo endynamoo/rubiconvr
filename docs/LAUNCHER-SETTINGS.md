@@ -79,6 +79,7 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 | Graphics | Quality: Speed, Balanced, Quality | the tested block | `quality` | above |
 | Graphics | Scale, 50 to 200 % | 100 | `scale` | from the next start on |
 | Graphics | Sharpness | 100 | `upscale.sharpness` | |
+| Graphics | Edges: smooths the stairs of slanted edges | off | `upscale.edges` | 🧪 [UPSCALE.md](UPSCALE.md) |
 | Headset | Height, 100 to 230 cm | 175 | `reload.height` | where your hips are |
 | Headset | Interface, 50 to 150 % | 100 | `vr_ui.scale` | 🧪 |
 | Headset | World, 50 to 200 % | 100 | `native.scale` | 🧪 |

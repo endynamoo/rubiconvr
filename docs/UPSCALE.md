@@ -175,6 +175,7 @@ change nothing.
 | `crop on` / `crop off` | Keep only the eye's own view (off: the whole image at the headset's density, about 6200 x 3450 for fit cover) | on |
 | `margin <0..30>` | Degrees kept around the eye's view, each side | 5 |
 | `dll <file.dll>` | `fsr` loads this FidelityFX-API DLL from beside the mod instead of AMD's (at start) | AMD's |
+| `edges smaa [<0.02..0.5>]` / `edges off` | Each eye's edges smoothed before the upscale, with `spatial` and `fsr` ("Smooth edges" below); the number: the smallest step between two pixels that counts as an edge (0.05) | off |
 | `calm <0..1>` | With `spatial`: RCAS sharpens strong edges (thin bright lines) less ("The shimmer" below) | 0 |
 | `soften <0..1>` | With `spatial`: lines one pixel thin are softened before the upscale | 0 |
 | `steady <0..0.95>` | With `spatial`: each eye's image is mixed with its own last ones, turned with the camera | 0 |
@@ -221,7 +222,7 @@ its self-tests print do not exist yet.
 
 **What it is.** The owner's flicker report has several causes; this is only the one of fine detail: thin lines (the
 test arena's blue floor grid is the worst) crawl and blink when the view turns. From the code, not measured: the
-game's TAA is off in native stereo, so each image is one sample a pixel and a line thinner than a pixel is drawn as
+game's TAA is off in native stereo (so we thought: its file said OFF, which the game takes for HIGH, see "Smooth edges"), so each image is one sample a pixel and a line thinner than a pixel is drawn as
 dashes that jump as it moves; the kept part (2082 x 1440 in run61's log, drawn at 3151 x 2161) is then drawn 1.5 times
 larger, so a dash is a bright block; and RCAS (at `sharpness 1` in run61) raises its contrast. Nothing afterwards averages over time.
 
@@ -310,3 +311,89 @@ within a second.
    and shots, on the ground while boosting, and at the picture's sides on a fast turn. If it smears: `steady 0.7`, `far 200`.
 6. The best of them together. Read the GPU ms per eye, and check that pairs and layers a second did not drop.
 7. Once, for a minute in a mission: `depth probe`, without `skiplists`; keep the log.
+
+## Smooth edges (2026-12-23, feat/edge-aa)
+
+**Built and self-tested, measured on made-up and on recorded pictures. Not tried in the headset yet, and off as we ship it.**
+
+**Why.** AMD made FSR 1 (`spatial`) for images that are smooth already; on a raw one EASU and RCAS draw the stairs larger and harder. Whether ours
+are smooth is the game's setting `Antialiasing`:
+
+- **HIGH**, as we ship it (every run since run80): the game's TAA. `OFF` is HIGH too: the game does not know the word. It mixes each image with its last ones. We draw the right eye with the left's lists, on one history
+  for both, so each eye may get some of the other's picture [from the code, not seen].
+- **DISABLE** (runs 78 and 79): nothing smooths the edges. The owner after run79: "too jagged".
+
+`edges smaa` works on the one image it is given: nothing of the last frame, nothing of the other eye. It is SMAA 1x (Jimenez and others, 2012; MIT), the
+authors' reference shader, unchanged (`third_party/smaa/PROVENANCE.md`). Not FXAA: that blurs small text. Not CMAA2: compute shaders with
+buffers of their own, more to get right.
+
+### How it runs
+
+`src/upscale/EdgesPass.*` (GPU), `EdgesMath.h` (the area, the constants), `EdgesShaders.h` (our lines before and after the reference); three
+full-screen passes before everything else, for `spatial` and `fsr` alike:
+
+1. **Edges**, by colour, not by brightness: the test arena's blue lines have little of it. From a step of 0.05 (SMAA's "ultra"), because the game is
+   dark; the search is that of "high", 32 pixels each way.
+2. **Weights**: how much each pixel takes from its neighbour, from the shape of its edge (the reference and its two tables).
+3. **Blending**, written again after the reference's: it mixes light, not code values, and our images have no _SRGB view to do that. A pixel without an
+   edge goes through as it was. A half-float image is light already; its edges are looked for in its square root.
+
+- **No seam.** The passes work on the kept part and 40 real pixels round it, and the next pass reads the kept part out of that.
+- **Its textures** (about 32 MB at 2122 x 1440, one set for both eyes) are made when the word first asks for them.
+- **If anything fails**, the image goes its old way and the log says so once, until the file changes.
+- **Text.** The HUD is a layer of its own and never comes here. Letters in the world keep 95 to 97% of their contrast; straight strokes stay as they are, slanted
+  ones get smoother.
+- **It is not for the temporal FSR or DLSS to come:** those want the raw, jittered image. There the word must do nothing.
+
+### What it does, in figures
+
+`edge_tune scene` (tools/edge_tune.cpp, RX 9070 XT): a made-up scene through the mod's own passes, as large as in the headset, against 36 samples a pixel.
+Errors of 255. HIGH is **a stand-in** for the game's TAA (two jitter positions, 90% history that follows the camera): a guess at its look.
+
+| While turning 1.5 pixels an image | Stairs | Their flicker | Halo | Thin lines' flicker | Letters' contrast |
+|---|---|---|---|---|---|
+| DISABLE, `sharpness 1` | 14.1 | 10.0 | 3.3 | 22.8 | 1.00 |
+| DISABLE, `sharpness 0.7` | 12.8 | 8.5 | 1.5 | 22.1 | 0.98 |
+| DISABLE, `edges smaa`, `sharpness 1` | 9.1 | 6.9 | 2.4 | 20.8 | 0.97 |
+| **DISABLE, `edges smaa`, `sharpness 0.7`** | **8.2** | **5.8** | **1.0** | **20.5** | **0.95** |
+| ... and `steady 0.5` | 10.7 | 5.4 | 0.6 | 17.4 | 0.90 |
+| HIGH, `sharpness 1` (as we ship it) | 10.1 | 7.9 | 0.5 | 19.0 | 0.78 |
+| HIGH, `sharpness 0.7` | 10.4 | 8.4 | 0.1 | 19.3 | 0.74 |
+| HIGH, `edges smaa`, `sharpness 1` | 10.4 | 8.3 | 0.5 | 20.2 | 0.75 |
+| HIGH, `edges smaa`, `sharpness 0.7` | 10.7 | 8.8 | 0.1 | 20.4 | 0.72 |
+
+- **Without the game's TAA** it takes 42% off the stairs and off their flicker, together with `sharpness 0.7`. Turning fast and boosting ahead give the same;
+  boosting sideways it is a third off the flicker.
+- **On top of the game's TAA it gains nothing**, and `sharpness 1` is right there: the picture is soft. A real eye image taken with HIGH shows the
+  same: hardly a difference.
+- **What it cannot do:** a line thinner than a pixel stays a row of dashes, since there is nothing between them to follow. The TAA joins them (with the head
+  nearly still the thin lines flicker 6.7 with HIGH, 10.0 with DISABLE and `edges smaa`). `steady 0.5` brings that to 7.8, but leaves a trace at what moves with the
+  camera, the AC's arms: that is the rise in "Stairs" above.
+- `calm` does what a lower `sharpness` does. `soften` dims the letters more (0.90) than it calms the lines (4%).
+
+**What it costs**, alone on the RX 9070 XT, for one eye, 2082 x 1440 drawn at 3151 x 2179: 0.08 to 0.10 ms, on top of 0.25 ms for EASU and RCAS; `steady` another
+0.08. While the game runs everything there takes two to three times as long. On a card with a quarter of the speed expect about 0.4 ms an eye [reckoned,
+not measured].
+
+### Tests
+
+- `edges_pass_selftest` (WARP, debug layer): flat colours, straight edges and straight thin lines stay as they are; slanted edges come less than half
+  as far from the true edge, nothing changes away from them; light is mixed; the kept part is what it is in the whole image, to its border; the four image formats.
+- `eye_upscale_selftest`: the whole path (`StereoUpscale.cpp`) with a switch file changed while it runs. Without the word and with `edges off`: byte for byte EASU and RCAS as
+  before. `--gpu` with AMD's DLL beside it: `fsr` on the PC's own GPU (FSR 4.1.2 on the RX 9070 XT, no refusal).
+- `stereo_upscale_math_selftest`, `launcher_settings_selftest`: the word, the area, the launcher's **Edges**.
+
+### The log
+
+- `upscale: edges: smaa, from a step of 0.050 between two pixels`: the word was read.
+- `upscale: edges: smaa runs on each eye's image, 2122x1440 of 2560x1440, before the upscale`: it runs.
+- `upscale: per second: ...; of that edges (smaa 0.050) 0.100 avg 0.200 max`: its GPU ms for one eye, part of the figures before it.
+
+### In the headset
+
+`gamesetting Antialiasing` is set at the start of the game, the rest works within a second of saving. In the AC test; first with DISABLE, then with HIGH:
+
+1. `spatial`, `sharpness 1`: the edges of your AC's arms and of the pillars, the floor's lines, the ceiling's grid. Stand, then turn slowly.
+2. Add `edges smaa`: the stairs on the arms and pillars should be gone, the far floor lines much as before.
+3. `sharpness 0.7`: calmer edges, no bright rim. Are small letters still crisp?
+4. Add `steady 0.5`: calmer thin lines. Look for a trace behind the arms while you turn.

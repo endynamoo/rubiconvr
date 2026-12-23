@@ -17,6 +17,7 @@
 //     (the replayed right eye has neither of its own yet), so each dispatch is a fresh history (reset),
 //     zero vectors, no jitter: FSR's single-frame path. The temporal path waits for each eye's depth and
 //     vectors (docs/UPSCALE.md "The gap").
+//   With `edges smaa` each eye's edges are smoothed first, in both modes (EdgesPass.h).
 // - Once a second: the sizes, the mode and the GPU time per eye in the log ("upscale: per second").
 // Never lowers or caps the headset's frame rate; no dynamic resolution.
 
