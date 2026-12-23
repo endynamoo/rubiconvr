@@ -551,6 +551,16 @@ public:
         return pressed;
     }
 
+    // A thing to do: its name, what it does, and its button at the right. True when that was pressed.
+    bool Deed(std::wstring_view name, std::wstring_view text, std::wstring_view word, ButtonKind kind = ButtonKind::Plain) {
+        const float button = std::max(look::kButtonMin, std::ceil(canvas_->Measure(word, Type::Button).w) + 2 * look::kButtonPad);
+        const RowPlace row = BeginRow(name, text, Mark::None, button);
+        Item none;
+        none.enabled = enabled_;
+        PaintRow(row, none, name, text, Mark::None);
+        return ButtonAt(word, {row.all.Right() - button, std::floor(row.middle - look::kButtonH / 2), button, look::kButtonH}, kind);
+    }
+
     // How far something is, 0 to 1 (below 0: no telling, only that it runs).
     void Progress(std::wstring_view text, float part) {
         const Rect line = Take(20);
@@ -560,10 +570,21 @@ public:
             Write(std::to_wstring(percent) + L" %", Type::Number, {line.Right() - 60, line.y, 60, line.h}, look::kText, Align::Right);
         }
         Space(6);
+        Bar(part);
+        Space(look::kGap);
+    }
+
+    // Only the line of it, 4 high. Below 0 a piece of light goes along it: something runs.
+    void Bar(float part) {
         const Rect track = Take(4);
         paint_->Fill(track, look::kLine);
-        if (part >= 0) paint_->Fill({track.x, track.y, track.w * std::clamp(part, 0.0f, 1.0f), track.h}, look::kAmber);
-        Space(look::kGap);
+        if (part >= 0) {
+            paint_->Fill({track.x, track.y, track.w * std::clamp(part, 0.0f, 1.0f), track.h}, look::kAmber);
+        } else {
+            const float at = static_cast<float>(beat_ % 24) / 24 * 1.25f - 0.25f;
+            const float from = std::max(0.0f, at), to = std::min(1.0f, at + 0.25f);
+            paint_->Fill({track.x + track.w * from, track.y, track.w * std::max(0.0f, to - from), track.h}, look::kAmber);
+        }
     }
 
     // A box of small text of its own height that scrolls: a log's end, a report, a licence.
@@ -714,12 +735,14 @@ public:
     }
 
     // A part of the window with its own column of things; it scrolls if it may and must. The shell opens one for the page.
-    void Begin(std::wstring_view name, const Rect& box, bool scrolls, float padX = 0, float padY = 0) {
+    // The column is never wider than `most`, so that a page stays readable in a very wide window.
+    void Begin(std::wstring_view name, const Rect& box, bool scrolls, float padX = 0, float padY = 0, float most = 1e6f) {
         Flow f;
         f.id = Hash(name, 0xF10), f.view = box, f.scrolls = scrolls;
         f.clip = Cross(box, Top().clip);
         f.offset = scrolls ? scroll_[f.id].offset : 0;
         f.box = box.Inset(padX, 0);
+        f.box.w = std::min(f.box.w, most);
         f.y = f.first = box.y + padY - f.offset, f.padY = padY;
         flows_.push_back(f);
         paint_->PushClip(f.clip);
@@ -754,6 +777,9 @@ public:
         paint_->PopClip();
         flows_.pop_back();
     }
+
+    // The window's clock, about 10 a second: moves what shows that something runs.
+    void Beat() { ++beat_; }
 
     // What follows is under a question: seen, but neither pointer nor keyboard reaches it.
     void Block(bool on) { blocked_ = on; }
@@ -905,6 +931,7 @@ private:
     Point pointer_, down_;
     bool inside_ = false, used_ = false, enabled_ = true, blocked_ = false, focusSeen_ = false, found_ = false;
     uint64_t active_ = 0, focus_ = 0, pageFlow_ = 0;
+    int beat_ = 8;
     std::vector<Flow> flows_;
     std::vector<Stop> order_;
     std::map<uint64_t, int> seen_;
