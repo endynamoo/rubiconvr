@@ -91,5 +91,7 @@ values at a start: the file held LOW next to SSAO HIGH and stayed so.
 The launcher changes the player's file at every start, so it has to put it back. src/launcher/GraphicsSession.h is the pure
 part: a ledger, `graphics-ledger.txt` in %LOCALAPPDATA%\RubiconVR, with each value's name, what the player had and what we
 wrote. It is on the disk before the game's file is written, and goes after the put-back is written. Only a value that still
-holds our word goes back. When: once the game has closed, at the next start before anything else, and at uninstall. Never
-while the game runs, which writes the file itself when it closes. Tested by tests/graphics_session_selftest.cpp.
+holds our word goes back. One exception: the game makes a resolution larger than the monitor as large as the monitor and
+writes that down when it closes, so the ledger keeps the monitor's size too, and that size counts as ours. When: once the
+game has closed, at the next start before anything else, and at uninstall. Never while the game runs, which writes the file
+itself when it closes. Tested by tests/graphics_session_selftest.cpp.

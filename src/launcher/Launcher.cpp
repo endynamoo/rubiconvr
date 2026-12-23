@@ -566,7 +566,8 @@ bool BackupGraphics();
 std::wstring LedgerPath() { return g_dataDir + gfx::kLedgerFile; }
 
 bool KeepPlayersSettings(const std::string& now, const std::string& next) {
-    if (WriteWhole(LedgerPath(), gfx::Record(ReadText(LedgerPath()), now, next))) return true;
+    const res::Size monitor{GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};  // the game shrinks what is larger
+    if (WriteWhole(LedgerPath(), gfx::Record(ReadText(LedgerPath()), now, next, monitor))) return true;
     Log("graphics: not changed: the player's own values could not be noted in %s", Utf8(LedgerPath()).c_str());
     return false;
 }
