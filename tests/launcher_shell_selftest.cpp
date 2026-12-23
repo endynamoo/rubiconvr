@@ -1,13 +1,16 @@
 // The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h): shapes from text, the flow of things down a
 // page, pressing by pointer, by keyboard and by name, values changed by drag and by key, scrolling, a question's block,
-// and texts that do not fit. Run:
+// and texts that do not fit. Then the frame around the pages (ShellFrame.h) and every stage of Home (HomePage.h): the one
+// word on each button, nothing cut off in a small or a large window, and what Play does. Run:
 //   build\bin\launcher_shell_selftest.exe
 #include <cstdio>
 #include <string>
 #include <vector>
 
 #include "launcher/Kit.h"
+#include "launcher/HomePage.h"
 #include "launcher/Page.h"
+#include "launcher/ShellFrame.h"
 
 using namespace rv::ui;
 
@@ -180,10 +183,165 @@ void Fits() {
     b.Draw();
     Check(b.kit.cut().size() == 1, "a text that does not fit is reported");
 }
+
+struct FakeHost : Host {
+    std::vector<std::function<void()>> works, dones;  // not run until the test says so
+    std::wstring said, went, kept, opened;
+    std::vector<Question> asked;
+    Places places{L"C:\\mod\\", L"C:\\game\\", L"C:\\data\\"};
+    bool picture = false, running = false;
+    void Redraw() override {}
+    void Work(std::function<void()> work, std::function<void()> done) override { works.push_back(work), dones.push_back(done); }
+    void Ask(Question q) override { asked.push_back(q); }
+    void Say(std::wstring line) override { said = line; }
+    void Go(std::wstring_view page) override { went = page; }
+    void Close() override {}
+    void KeepOpen(std::wstring why) override { kept = why; }
+    const Places& Where() const override { return places; }
+    void FindAgain() override {}
+    bool GameRunning() override { return running; }
+    bool Open(const std::wstring& what) override { return opened = what, true; }
+    bool Copy(const std::wstring&) override { return true; }
+    std::wstring PickFolder(const std::wstring&) override { return {}; }
+    void Log(const std::string&) override {}
+    bool Picture() const override { return picture; }
+};
+
+struct PlainPage : Page {
+    const wchar_t* name;
+    int opened = 0, left = 0, pressed = 0;
+    explicit PlainPage(const wchar_t* n) : name(n) {}
+    const wchar_t* Name() const override { return name; }
+    void Show(Kit& kit) override {
+        kit.Title(name);
+        if (kit.Button(L"Do")) ++pressed;
+    }
+    void Open() override { ++opened; }
+    void Leave() override { ++left; }
+};
+
+void Frame() {
+    ShellFrame frame;
+    frame.pages.push_back(std::make_unique<PlainPage>(L"One"));
+    frame.pages.push_back(std::make_unique<PlainPage>(L"Two"));
+    auto* one = static_cast<PlainPage*>(frame.pages[0].get());
+    auto* two = static_cast<PlainPage*>(frame.pages[1].get());
+    Bench b;
+    const Size window{1000, 680};
+    b.show = [&](Kit& kit) { frame.Show(kit, window); };
+    auto event = [&](Input in) {
+        if (!frame.Press(in)) b.kit.Run(b.canvas, window, Kit::Pass::Event, in, b.show);
+        frame.Settle(b.kit);
+    };
+    auto press = [&](const wchar_t* name) {
+        const bool found = b.kit.Press(b.canvas, window, name, b.show);
+        frame.Settle(b.kit);
+        return found;
+    };
+    b.kit.Run(b.canvas, window, Kit::Pass::Draw, {}, b.show);
+    Check(frame.Current() == one, "the first page is in view");
+    event({Input::Down, {60, 22 + 42 + 20}}), event({Input::Up, {60, 22 + 42 + 20}});
+    Check(frame.Current() == two && one->left == 1 && two->opened == 1, "a click on a name leaves one page and opens the other");
+    press(L"Two");
+    Check(two->opened == 1, "its own name again: nothing");
+    Check(frame.Find(L"oNE") == 0 && frame.Find(L"Three") == -1, "a page by its name, whatever the capitals");
+    frame.Go(L"Three"), frame.Settle(b.kit);
+    Check(frame.Current() == two, "a page that is not there: stays");
+
+    int done = 0;
+    auto ask = [&] { frame.question = Question{L"Uninstall?", L"Your saves stay.", L"Uninstall", L"Cancel", [&] { ++done; }}; };
+    ask();
+    Check(!press(L"Do") && two->pressed == 0, "under a question the page cannot be pressed");
+    press(L"Cancel");
+    Check(!frame.question && done == 0, "Cancel does nothing and takes the question away");
+    ask(), press(L"Uninstall");
+    Check(!frame.question && done == 1, "the amber word does it");
+    Input key;
+    key.kind = Input::KeyDown, key.key = Key::Escape;
+    ask(), event(key);
+    Check(!frame.question && done == 1, "Escape is Cancel");
+    key.key = Key::Enter;
+    ask(), event(key);
+    Check(!frame.question && done == 2, "Enter is the amber word");
+    ask();
+    key.key = Key::Tab, event(key);
+    key.key = Key::Enter, event(key);
+    Check(!frame.question && done == 2, "after Tab, Enter is the button the keyboard is on: Cancel comes first");
+}
+
+constexpr Stage kStages[] = {Stage::Looking, Stage::NoGame,      Stage::NotInstalled, Stage::Installing,
+                             Stage::Ready,   Stage::UpdateThere, Stage::GameRunning,  Stage::Wrong};
+
+void Home_() {
+    // Every stage, in small and large windows: one word on each button, nothing cut off.
+    FakeHost host;
+    host.picture = true;
+    ShellFrame frame;
+    frame.version = L"0.1.0";
+    frame.pages.push_back(std::make_unique<HomePage>(host, HomePage::Parts{}));
+    auto* home = static_cast<HomePage*>(frame.pages[0].get());
+    Kit kit;
+    PlainCanvas canvas;
+    bool oneWord = true, fits = true;
+    for (Stage stage : kStages) {
+        home->Example(stage);
+        for (const Size window : {Size{look::kWindowMinW, look::kWindowMinH}, Size{look::kWindowW, look::kWindowH}, Size{2400, 1300}}) {
+            kit.Run(canvas, window, Kit::Pass::Draw, {}, [&](Kit& k) { frame.Show(k, window); });
+            for (const std::wstring& word : kit.buttons()) oneWord = oneWord && !word.empty() && word.find(L' ') == std::wstring::npos;
+            fits = fits && kit.cut().empty();
+        }
+    }
+    Check(oneWord, "one word on every button of Home");
+    Check(fits, "nothing on Home is cut off, at any stage, in small and large windows");
+}
+
+void Play() {
+    FakeHost host;
+    Stand stand = ExampleStand(Stage::NotInstalled);
+    int installed = 0, updated = 0, looks = 0, started = 0, saved = 0, ended = 0;
+    stand.big.press = [&] { ++installed; };
+    HomePage::Start answer{false, L"Steam is not running.", L""};
+    HomePage::Parts parts;
+    parts.stand = [&](Host&) { return stand; };
+    parts.look = [&](Host&) { ++looks; };
+    parts.start = [&](const std::function<void(const std::wstring&)>& say) {
+        say(L"Backing up your saves..."), say(L"Mod: C:\\mod\\rubiconvr.asi"), ++started;
+        return answer;
+    };
+    parts.beforeStart = [&] { ++saved; };
+    parts.ended = [&] { ++ended; };
+    HomePage home(host, parts);
+    Bench b;
+    b.show = [&](Kit& kit) { home.Show(kit); };
+    auto press = [&](const wchar_t* name) { return b.kit.Press(b.canvas, kWindow, name, b.show); };
+
+    home.Open();
+    Check(looks == 1, "opening Home looks");
+    Check(home.Quiet() && press(L"Install") && installed == 1 && started == 0, "Install does the installer's part, and starts nothing");
+    stand = ExampleStand(Stage::UpdateThere);
+    stand.second.press = [&] { ++updated; };
+    Check(!home.Quiet() && press(L"Update") && updated == 1, "Update stands beside Play");
+    Check(press(L"Play") && home.Starting() && saved == 1 && host.works.size() == 1, "Play saves, then starts on a thread");
+    Check(!host.kept.empty() && !press(L"Play") && host.works.size() == 1, "while it starts: no second start, and the window stays");
+    host.works[0](), host.dones[0]();
+    Check(started == 1 && !home.Starting() && host.kept.empty() && looks == 2, "afterwards the window may close, and it looks again");
+    Check(press(L"Log") && host.opened == L"C:\\data\\launcher.log", "a start that failed offers the log");
+    answer.started = true, answer.note = L"The first time.";
+    press(L"Play"), host.works[1](), host.dones[1]();
+    Check(!press(L"Log") && host.said == L"The first time.", "a start that worked does not, and says what is worth knowing");
+    stand = ExampleStand(Stage::GameRunning);
+    Check(!press(L"Play"), "while the game runs there is no Play");
+    host.running = true, looks = 0;
+    for (int i = 0; i < 60; ++i) home.Tick();
+    Check(looks == 0 && ended == 0, "while it runs nothing is asked");
+    host.running = false;
+    for (int i = 0; i < 30; ++i) home.Tick();
+    Check(looks == 1 && ended == 1, "when it has ended the player's settings go back and Home looks again");
+}
 }  // namespace
 
 int main() {
-    Shapes(), Pressing(), Values(), Drag(), Scrolling(), Blocked(), Fits();
+    Shapes(), Pressing(), Values(), Drag(), Scrolling(), Blocked(), Fits(), Frame(), Home_(), Play();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }
