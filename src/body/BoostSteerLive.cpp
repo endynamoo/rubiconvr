@@ -18,6 +18,7 @@
 #include "bridge/TargetObjects.h"
 #include "camwrite/FaceLook.h"
 #include "common/Log.h"
+#include "common/Switches.h"
 #include "input/PadMap.h"
 #include "input/PadSnapshot.h"
 #include "input/PitchInject.h"
@@ -64,14 +65,7 @@ void PollFile(uint64_t now) {
     if (now - last < 250) return;
     last = now;
     std::string text;
-    bool has = false;
-    if (FILE* f = _wfsopen((Dir() + kFile).c_str(), L"rb", _SH_DENYNO)) {
-        char buf[2048];
-        const size_t got = std::fread(buf, 1, sizeof(buf), f);
-        std::fclose(f);
-        text.assign(buf, got);
-        has = true;
-    }
+    const bool has = switches::Read(Dir() + kFile, &text);
     if (!g_said) {
         g_said = true;
         Log("boost: watching for %ls (look up and down to steer the assault boost; off without it)", kFile);

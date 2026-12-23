@@ -16,6 +16,11 @@ The settings brought 0.5 ms an eye (median 0.55, from 0.11 to 1.06 ms in a singl
 sees, from the left eye's end to the right eye's: the card's work plus the time to wake up. The left eye is not measured by
 itself; it runs the same lists, so it is taken to cost about the same.
 
+Run 79 (the same settings, the recording and the scan made fast, docs/PERF-MISSION.md) is the first in which the card matters:
+295 seconds of a mission, 81 frames a second in the median second, 72 or more in 73 % of them. The wait for the right eye was
+4.26 ms on average (3.8 ms in the light seconds, 4.6 in the heavy ones), and before it the queue waited 1.3 to 1.7 ms for the
+left eye to end, which in run 78 it did not.
+
 ## `cut`: what an eye never sees is not drawn
 
 The game draws one symmetric 16:9 view. Each eye keeps a part of it (upscale/StereoUpscaleMath.h PlanEye): with `fit width` on a
@@ -24,8 +29,8 @@ thrown away.
 
 With `cut on` in rubiconvr_native.txt the list mirror (render/ListMirror.cpp) sets the scissors of every pass into a target of
 the screen's size within the eye's part plus a border of 48 pixels: in the game's list for the left eye, in its mirror for the
-right. `cut N` takes another border. That spares 16.8 % of the pixels of the full-size passes. The gain is an estimate, 0.5 to
-0.8 ms an eye, until a run with and without it is compared.
+right. `cut N` takes another border. That spares 16.8 % of the pixels of the full-size passes. The gain is an estimate, 0.4 to
+0.6 ms an eye (run 79's 4.26 ms, if 60 to 80 % of it is full-size pixel work), until a run with and without it is compared.
 
 Left whole: shadow maps, the half-size chains, the HUD's own texture, clears, compute work, and every list that was not in a
 frame of the game's present queue before. It is on only while the game draws our camera, the right eye is replayed and the
@@ -62,6 +67,17 @@ needed after all: `hudonce off`.
 passes with the scene's depth, the whole-screen passes, the smaller targets and the HUD, and the fourteen longest lists with their
 numbers (the ones `lists` and `skiplists` use) and targets. Times are from one list's start to the next one's, so work the card
 overlaps is counted once, with the list that ends later. Tested by tests/list_times_selftest.cpp.
+
+## Looked at and not done
+
+- **More lists shared by both eyes.** Shadow maps already are. The next candidates would be the exposure and the bloom, but the
+  game records them in one list with the tone mapping, which each eye needs. There is next to no compute work (four dispatches a
+  frame in run 6's burst), so no particle or cloth work runs twice.
+- **A fit that uses all columns.** Not with the game's own lens: it is symmetric and the left eye is drawn by the game itself.
+- **A smaller image and the upscaler.** 2240x1260 instead of 2560x1440 is 23 % fewer pixels, estimated 0.6 to 0.8 ms an eye. The
+  upscaler then stretches by 1.73 instead of 1.51: thin lines and distant things get softer. A trade to ask about, not to slip in.
+- **Coarser shading at the edges of the view** (variable rate shading). Probably the largest gain left, visible if it reaches too
+  far in. Not built.
 
 ## The game's own settings
 

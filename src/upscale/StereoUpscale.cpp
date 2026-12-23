@@ -1,5 +1,6 @@
 // Each eye's image upscaled on its way to the headset (upscale/StereoUpscale.h). Written new for Rubicon Eyes.
 #include "upscale/StereoUpscale.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <wrl/client.h>
@@ -128,16 +129,7 @@ std::string Narrow(const std::wstring& w) {
 
 std::wstring Widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
 
-bool ReadText(const std::wstring& path, std::string* out) {
-    FILE* f = _wfopen(path.c_str(), L"rb");
-    if (!f) return false;
-    char buf[1024];
-    size_t n;
-    out->clear();
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0 && out->size() < 65536) out->append(buf, n);
-    std::fclose(f);
-    return true;
-}
+bool ReadText(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
 
 std::string Join(const std::vector<std::string>& v) {
     std::string s;
@@ -434,7 +426,7 @@ void ReleaseSession() {
 void Configure(const std::wstring& exeDir) {
     g_path = exeDir + kUpscaleFile;
     WIN32_FILE_ATTRIBUTE_DATA a{};
-    g_fileAtStart = GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &a) != 0;
+    g_fileAtStart = switches::Attributes(g_path, &a);
     if (!g_fileAtStart) {
         Log("upscale: %ls is not next to the game: each eye's image goes to the headset as it is (no upscaling)",
             kUpscaleFile);
@@ -549,7 +541,7 @@ void Poll() {
     if (now - g_lastLook >= kLookMs) {
         g_lastLook = now;
         WIN32_FILE_ATTRIBUTE_DATA a{};
-        const bool there = GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &a) != 0;
+        const bool there = switches::Attributes(g_path, &a);
         if (!there && g_fileThere) {
             g_fileThere = false;
             g_set.mode = EyeMode::Off;

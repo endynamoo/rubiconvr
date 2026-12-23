@@ -10,6 +10,7 @@
 // - Everything is logged from the keeper's thread (ours, beside the watcher, which only polls); the game's
 //   threads never format or write the log.
 #include "render/CamWrite.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -1451,18 +1452,7 @@ void InstallEclHook(ID3D12CommandQueue* queue) {
 
 // ---- The switch files and the watcher thread --------------------------------------------------------------
 
-bool ReadText(const wchar_t* name, std::string* out) {
-    HANDLE f = CreateFileW((g_dir + name).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(const wchar_t* name, std::string* out) { return switches::Read(g_dir + name, out); }
 
 std::string Joined(const std::vector<std::string>& v) {
     std::string s;
@@ -1928,9 +1918,9 @@ void Settle() {
 void Start(bool vrScreen) {
     g_dir = ExeDir();
     const bool test = GetFileAttributesW((g_dir + kTestFile).c_str()) != INVALID_FILE_ATTRIBUTES;
-    const bool head = GetFileAttributesW((g_dir + kHeadFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool head = switches::There(g_dir + kHeadFile);
     const bool stereoFile = GetFileAttributesW((g_dir + kStereoFile).c_str()) != INVALID_FILE_ATTRIBUTES ||
-                            GetFileAttributesW((g_dir + kNativeFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+                            switches::There(g_dir + kNativeFile);
     if (!test && !head && !stereoFile) return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
