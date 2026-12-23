@@ -1,6 +1,6 @@
 # Rubicon Eyes: the Armored Core 6 VR mod
 
-**Alpha release candidate 2, the flicker hotfix** · Total working hours: **@TOTAL@** (4 on December 21, 16.5 on December 22, @TODAY@ on December 23, 2026)
+**Alpha release candidate 2, the flicker hotfix** · Total working hours: **27.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 2026)
 
 **Armored Core 6 in full VR, on PC, and you can download it now.** Rubicon Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight with your
@@ -26,6 +26,7 @@ our own, which took good pictures for bad ones and showed them turned for one fr
 - **Your own arms on four legs and tank treads,** and a gun that stays in your hand and has a bit of weight.
 - **The quick reload without a button:** slam the empty gun down onto the magazine at your hip.
 - **Spectator:** your recordings and streams show the reticle, the gauges and the display.
+- 🧪 **The Steam Frame's own controllers** are set up, but nobody has tried them yet. You have one? [Tell us how it goes](https://github.com/endynamoo/rubiconvr/issues/new/choose).
 
 **You have the mod already?** Open the launcher's **Update** page. New here? **[Download it](https://github.com/endynamoo/rubiconvr/releases)**.
 
