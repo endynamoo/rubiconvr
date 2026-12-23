@@ -653,7 +653,7 @@ int main(int argc, char** argv) {
                   {"the TAA's colour (R11G11B10F)", DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT, false},
                   {"its vectors (RG16F)", DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, false},
                   {"its stencil (R8)", DXGI_FORMAT_R8_UINT, DXGI_FORMAT_R8_UINT, false}};
-    std::printf("GPU time of one copy at %ux%u (the source just drawn to):", kImgW, kImgH);
+    std::printf("GPU time of one copy at %ux%u (from an empty texture, which the card keeps compressed: a floor, not the game's):", kImgW, kImgH);
     for (const auto& k : copies) {
         const auto flags = k.depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         const auto drawn = k.depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;

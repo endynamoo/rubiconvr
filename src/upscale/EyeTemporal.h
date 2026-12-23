@@ -7,7 +7,8 @@
 //
 // What is handed over: colour, depth (R32_FLOAT, as the game drew it: d = a + b / z, 1 near), vectors (R16G16_FLOAT, render
 // pixels of the kept part, to where the pixel was, no jitter in them) and the mask, all at the kept part's size and in
-// NON_PIXEL_SHADER_RESOURCE; the jitter the picture was really drawn with; the planes; when to start again.
+// NON_PIXEL_SHADER_RESOURCE; our jitter, when the frame's own constants show it was drawn with it (else none); the planes; when to
+// start again.
 //
 // Threads: Compile on any thread; the rest on the XR thread, as upscale/StereoUpscale.cpp. Fill only records.
 

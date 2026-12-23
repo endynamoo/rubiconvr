@@ -43,7 +43,7 @@ bool g_pairOk = false;
 Reset g_why = Reset::First;  // both eyes start again together
 
 struct Counted {
-    uint64_t pairs = 0, used = 0, resets[temporal::kResets] = {}, noDepth = 0, notRead = 0, noBody = 0, offAsked = 0;
+    uint64_t pairs = 0, used = 0, resets[temporal::kResets] = {}, noDepth = 0, notRead = 0, noBody = 0, offAsked = 0, gameJitter = 0;
     double jitterMost = 0;
     temporal::DepthLens lens;
 } g_count;
@@ -165,12 +165,21 @@ bool Pair(const stereo::EyeImage pair[2], const EyePlan plans[2], uint32_t outW,
         for (Eye& e : g_eye) e.haveLast = false;  // today's path for this pair; the next one starts again
         return false;
     }
+    // The jitter told: ours, when the frame was really drawn with it. Any other offset in the projection is the game's own
+    // anti-aliasing's (Antialiasing HIGH), which has taken it out of the picture again before we get it: then none is told.
+    Jitter asked, told;
+    if (eyeinputs::Live().JitterFor(pair[0].gameFrame, &asked)) {
+        if (temporal::SameJitter(asked, drawn.jitter, 0.05f)) told = drawn.jitter;
+        else ++g_count.offAsked;
+    } else if (!temporal::SameJitter({}, drawn.jitter, 0.05f)) {
+        ++g_count.gameJitter;
+    }
     Reset why = Reset::None;
     const uint64_t now = GetTickCount64();
     for (int e = 0; e < kEyes; ++e) {
         temporal::Shot& s = g_eye[e].now;
         s.s = calm::ShotOf(pair[e].haveCamera ? pair[e].camera : nullptr, pair[e].view.fov, plans[e], pair[e].format, now);
-        s.jitter = drawn.jitter;
+        s.jitter = told;
         s.lens = drawn.lens;
         s.body = pair[e].haveBody ? calm::CameraOf(pair[e].body) : calm::Camera{};
         s.outW = outW;
@@ -184,9 +193,7 @@ bool Pair(const stereo::EyeImage pair[2], const EyePlan plans[2], uint32_t outW,
     ++g_count.used;
     if (!pair[0].haveBody) ++g_count.noBody;
     g_count.lens = drawn.lens;
-    g_count.jitterMost = std::max<double>(g_count.jitterMost, std::max(std::fabs(drawn.jitter.x), std::fabs(drawn.jitter.y)));
-    Jitter asked;
-    if (eyeinputs::Live().JitterFor(pair[0].gameFrame, &asked) && !temporal::SameJitter(asked, drawn.jitter, 0.05f)) ++g_count.offAsked;
+    g_count.jitterMost = std::max<double>(g_count.jitterMost, std::max(std::fabs(told.x), std::fabs(told.y)));
     g_pairOk = true;
     return true;
 }
@@ -251,11 +258,12 @@ void Stats(double seconds) {
     if (c.lens.Ok()) temporal::PlanesOf(c.lens, &nearM, &farM);
     const int shift = eyeinputs::Live().Shift();
     Log("upscale: temporal: per second: %.1f pairs, %.1f with a history or a fresh start (today's path: %llu without a depth, %llu whose lens was "
-        "not read); new starts: %llu first, %llu no camera, %llu changed, %llu gap, %llu jump, %llu order; drawn with near %.2f far %.0f m, jitter up "
-        "to %.2f px (%llu not the one asked for; our lens shift: %s); %llu without the AC's place",
+        "not read); new starts: %llu first, %llu no camera, %llu changed, %llu gap, %llu jump, %llu order; drawn with near %.2f far %.0f m; jitter told "
+        "up to %.2f px (%llu drawn with another than asked, %llu with the game's own: none told; our lens shift: %s); %llu without the AC's place",
         static_cast<double>(c.pairs) / seconds, static_cast<double>(c.used) / seconds, static_cast<unsigned long long>(c.noDepth),
         static_cast<unsigned long long>(c.notRead), r(Reset::First), r(Reset::NoCamera), r(Reset::Changed), r(Reset::Gap), r(Reset::Jump), r(Reset::Order),
         static_cast<double>(nearM), static_cast<double>(farM), c.jitterMost, static_cast<unsigned long long>(c.offAsked),
+        static_cast<unsigned long long>(c.gameJitter),
         !g_jitter ? "off" : shift == 1 ? "written" : shift == 2 ? "REFUSED, what is there is no lens shift" : "not written yet",
         static_cast<unsigned long long>(c.noBody));
     g_count = Counted{};

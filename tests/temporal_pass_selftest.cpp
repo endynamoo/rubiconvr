@@ -284,7 +284,10 @@ void Step(Gpu& g) {
             World(5, 0, 100 + 0.5 * e, 20, z, pair[e].camera);
             World(5, 0, 100, 10, z, pair[e].body);
         }
-        if (note) rv::eyeinputs::Live().NoteDrawn(n, 0.4f / kW, -0.6f / kH, kLens.a, kLens.b, kW, kH);
+        Jitter j;
+        rv::eyeinputs::Live().JitterFor(n, &j);
+        if (n == 54) j.x += 0.3f;  // the game's own on top of ours
+        if (note) rv::eyeinputs::Live().NoteDrawn(n, 2 * j.x / kW, -2 * j.y / kH, kLens.a, kLens.b, kW, kH);
     };
     // Records both eyes and says what the upscaler would be told; `mv`: each eye's vectors read back.
     const auto record = [&](EyeInputs in[2], std::vector<uint8_t> mv[2]) {
@@ -322,8 +325,10 @@ void Step(Gpu& g) {
     frame(51, 0.0, true);
     Check(Pair(pair, plans, 364, 270) && record(a, mv), "the first pair");
     Check(a[0].frame.gameReset && a[1].frame.gameReset && longest(mv[0]) == 0.0, "... starts both histories, without motion");
+    Jitter want;
+    const bool ours = rv::eyeinputs::Live().JitterFor(51, &want) && std::fabs(want.x) + std::fabs(want.y) > 0.01f;
     Check(a[0].depth && a[0].motionVectors && a[0].reactive && a[0].depth != a[1].depth && a[0].color != a[1].color && a[0].mvScale.x == 1.0f &&
-              std::fabs(a[0].jitter.x - 0.2f) < 1e-4f && std::fabs(a[0].jitter.y - 0.3f) < 1e-4f && std::fabs(a[0].nearM - 1.0f) < 1e-3f &&
+              ours && std::fabs(a[0].jitter.x - want.x) < 1e-4f && std::fabs(a[0].jitter.y - want.y) < 1e-4f && std::fabs(a[0].nearM - 1.0f) < 1e-3f &&
               std::fabs(a[0].farM - 10000.0f) < 20.0f,
           "... with each eye's own textures, the jitter it was drawn with and the game's planes");
     frame(52, 0.8, true);
@@ -337,6 +342,7 @@ void Step(Gpu& g) {
     pair[1].depth = depths[1];
     frame(54, 1.0, true);
     Check(Pair(pair, plans, 364, 270) && record(b, mv) && b[0].frame.gameReset && b[1].frame.gameReset, "... and the pair after it starts again, both eyes together");
+    Check(b[0].jitter.x == 0.0f && b[0].jitter.y == 0.0f, "a frame drawn with another jitter than ours (the game's anti-aliasing): none is told");
     Stats(1.0);
     Configure(EyeOutSettings{});
     Check(!Prepare(g.device, kRender, kRgba, 364, idle) && !Colour(0) && !rv::eyeinputs::Live().WantsDepth(), "turned off: the textures go, nothing is wanted");
