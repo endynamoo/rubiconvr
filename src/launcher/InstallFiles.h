@@ -293,6 +293,7 @@ inline constexpr ModFile kModFiles[] = {
     {L"rubiconvr_upscale.txt", Kind::Setting},
     {L"rubiconvr_vr_ui.txt", Kind::Setting},
     {L"rubiconvr_vrik.txt", Kind::Setting},
+    {L"rubiconvr_weight.txt", Kind::Setting},
 };
 
 // The flicker meter's pictures have a folder of their own.
