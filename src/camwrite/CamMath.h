@@ -144,6 +144,12 @@ inline HeadDelta HeadFromXr(const stereo::Pose& start, const stereo::Pose& now) 
     return {FromXr(rel), FromXr(d)};
 }
 
+// An OpenXR vector (LOCAL, e.g. an eye's offset from the head) in the start's yaw frame, game handedness:
+// HeadFromXr's rule for positions, without the start's own position.
+inline V3 InStartFrame(const stereo::Pose& start, stereo::Vec3 v) {
+    return FromXr(stereo::Rotate(stereo::Conjugate(XrYawOnly(start.q)), v));
+}
+
 // The game camera's yaw frame: its forward flattened onto the floor, +Y up, right = up x forward
 // (the game's frame: right x up = forward). False when the camera looks straight up or down.
 inline bool YawFrame(const CamPose& game, CamPose* out) {
@@ -172,6 +178,17 @@ inline CamPose HeadCamera(const CamPose& game, const HeadDelta& head, float scal
     out.pos = game.pos + toWorld(head.pos) * scale;
     return out;
 }
+
+// --- Room scale (roomscale/RoomScale.h, docs/ROOM-SCALE.md) ---
+// The head camera with room scale: the head's centre at `room` (RoomScale's Output.view: AC metres in the
+// base's yaw frame, already scaled, held inside the reach) and the eye `eyeOffset` from it (the same frame:
+// zero for the head file alone, the eye's offset times the eyes' scale in stereo); turned by `q` (the head's
+// or the eye's rotation, HeadDelta.q). The room offset is the same for both eyes, so native stereo's right
+// eye (this camera moved by the eye distance along its right axis) carries it as the left does.
+inline CamPose RoomCamera(const CamPose& base, stereo::Quat q, V3 room, V3 eyeOffset) {
+    return HeadCamera(base, HeadDelta{q, room + eyeOffset}, 1.0f);
+}
+// --- end Room scale ---
 
 inline constexpr float kDegToRad = 0.017453292519943295f;
 

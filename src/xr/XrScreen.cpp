@@ -28,15 +28,27 @@
 #include <utility>
 #include <vector>
 
+#include "common/Crumb.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
+#include "director/DirectorLive.h"
+#include "pace/HeadsetRate.h"
 #include "platform/StartupWatch.h"
+#include "render/CamWrite.h"
 #include "render/FrameCopy.h"
+#include "render/FramePace.h"
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
+#include "ui/UiPass.h"
+#include "ui/UiSplit.h"
+#include "xr/GameEyeSource.h"
 #include "xr/PanelFollow.h"
 #include "xr/ScreenMath.h"
+#include "xr/XrExit.h"
+#include "xr/XrAimDots.h"
 #include "xr/XrStereo.h"
 #include "xr/XrInput.h"
+#include "xr/XrUi.h"
 
 namespace rv::xrscreen {
 namespace {
@@ -60,6 +72,7 @@ std::atomic<uint64_t> g_stageSince{0};
 void SetStage(ring::Stage s) {
     g_stageSince.store(GetTickCount64(), std::memory_order_relaxed);
     g_stage.store(static_cast<int>(s), std::memory_order_release);
+    crumb::Headset(static_cast<uint32_t>(s), g_stageSince.load(std::memory_order_relaxed));
 }
 
 // ---- The session's objects (XR thread only) ---------------------------------------------------
@@ -67,6 +80,9 @@ void SetStage(ring::Stage s) {
 XrInstance g_instance = XR_NULL_HANDLE;
 XrSystemId g_system = XR_NULL_SYSTEM_ID;
 XrSession g_session = XR_NULL_HANDLE;
+// The session's newest state (XrSessionState; 0 before a session or after it is gone), for the
+// background focus (platform/BackgroundFocus.h).
+std::atomic<int> g_sessionState{0};
 XrSpace g_space = XR_NULL_HANDLE;
 XrSpace g_viewSpace = XR_NULL_HANDLE;  // the head (VIEW), to place the screen in front of it
 // Where the screen hangs in LOCAL (xr/PanelFollow.h): placed in front of the head at the first image and
@@ -74,6 +90,7 @@ XrSpace g_viewSpace = XR_NULL_HANDLE;  // the head (VIEW), to place the screen i
 // front. rubiconvr_screen_fixed.txt next to the game: placed only (the follow is off).
 panel::FloatingPanel g_screenPanel;
 bool g_screenFixed = false;
+bool g_cylinder = false;  // XR_KHR_composition_layer_cylinder enabled (the VR UI's curved HUD)
 XrTime g_panelTime = 0;                // the display time of the follow's last update (0: none yet)
 panel::LogGate g_glideLog;
 XrViewConfigurationType g_viewConfig = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -166,7 +183,7 @@ bool WaitXr(uint64_t value, DWORD ms) {
 bool WaitForGame() {
     const uint64_t start = GetTickCount64();
     bool said = false;
-    while (g_running.load(std::memory_order_relaxed)) {
+    while (g_running.load(std::memory_order_relaxed) && !exiting::Leaving()) {
         if (presenthook::Queue() && presenthook::Device()) return true;
         if (!said && GetTickCount64() - start > 30000) {
             said = true;
@@ -221,17 +238,33 @@ bool TryCreateSession() {
     xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr);
     std::vector<XrExtensionProperties> extensions(count, {XR_TYPE_EXTENSION_PROPERTIES});
     xrEnumerateInstanceExtensionProperties(nullptr, count, &count, extensions.data());
-    bool d3d12 = false;
+    bool d3d12 = false, cylinder = false;
     for (const XrExtensionProperties& e : extensions) {
         if (std::strcmp(e.extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) d3d12 = true;
+        if (std::strcmp(e.extensionName, XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) cylinder = true;
     }
     if (!d3d12) {
         Log("xr: the runtime does not offer %s (or no runtime is there)", XR_KHR_D3D12_ENABLE_EXTENSION_NAME);
         return false;
     }
-    const char* enabled[] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
+    const char* enabled[2] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME, nullptr};
+    uint32_t enabledCount = 1;
+    // The VR UI's curved HUD (ui/HudCurve.h, docs/VR-UI.md 3b): the cylinder layer, enabled only when the runtime
+    // offers it and rubiconvr_vr_ui.txt says `on` (nothing changes without the file); else the flat quad.
+    g_cylinder = false;
+    if (uisplit::Settings().mode == ui::Mode::On) {
+        if (cylinder) {
+            enabled[enabledCount++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
+            g_cylinder = true;
+            Log("xr: the runtime offers %s: enabled for the VR UI's curved HUD",
+                XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+        } else {
+            Log("xr: the runtime does not offer %s: the VR UI's HUD stays a flat quad",
+                XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
+        }
+    }
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
-    createInfo.enabledExtensionCount = 1;
+    createInfo.enabledExtensionCount = enabledCount;
     createInfo.enabledExtensionNames = enabled;
     std::snprintf(createInfo.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Rubicon Eyes");
     createInfo.applicationInfo.applicationVersion = 1;
@@ -365,6 +398,29 @@ bool TryCreateSession() {
     stereoInfo.fence = g_xrFence.Get();
     stereoInfo.fenceValue = &g_xrValue;
     xrstereo::Begin(stereoInfo);
+    // The VR UI (xr/XrUi.h, docs/VR-UI.md): the game's HUD on its own flat quad, with `on` in rubiconvr_vr_ui.txt.
+    xrui::SessionInfo uiInfo;
+    uiInfo.session = g_session;
+    uiInfo.local = g_space;
+    uiInfo.view = g_viewSpace;
+    uiInfo.formats = &g_formats;
+    uiInfo.device = g_device;
+    uiInfo.queue = g_xrQueue.Get();
+    uiInfo.fence = g_xrFence.Get();
+    uiInfo.fenceValue = &g_xrValue;
+    uiInfo.pinned = g_screenFixed;
+    uiInfo.cylinder = g_cylinder;
+    xrui::Begin(uiInfo);
+    // The aim dots (xr/XrAimDots.h, docs/HAND-RAY.md): with `on` in rubiconvr_aim_dots.txt.
+    xraimdots::SessionInfo dotInfo;
+    dotInfo.session = g_session;
+    dotInfo.local = g_space;
+    dotInfo.formats = &g_formats;
+    dotInfo.device = g_device;
+    dotInfo.queue = g_xrQueue.Get();
+    dotInfo.fence = g_xrFence.Get();
+    dotInfo.fenceValue = &g_xrValue;
+    xraimdots::Begin(dotInfo);
     return true;
 }
 
@@ -384,6 +440,8 @@ void DestroySwapchain() {
 // headset is away).
 void DestroySession() {
     framecopy::SetWanted(false);
+    xraimdots::End();
+    xrui::End();
     xrstereo::End();
     DestroySwapchain();
     WaitXr(g_xrValue, 1000);
@@ -395,6 +453,8 @@ void DestroySession() {
     g_space = XR_NULL_HANDLE;
     if (g_session != XR_NULL_HANDLE) xrDestroySession(g_session);
     g_session = XR_NULL_HANDLE;
+    g_sessionState.store(0, std::memory_order_relaxed);
+    crumb::HeadsetState(0);
     if (g_instance != XR_NULL_HANDLE) xrDestroyInstance(g_instance);
     g_instance = XR_NULL_HANDLE;
     g_system = XR_NULL_SYSTEM_ID;
@@ -656,8 +716,11 @@ bool PumpEvents(bool& running) {
                                                   "focused", "stopping", "loss pending", "exiting"};
             const int s = static_cast<int>(changed->state);
             Log("xr: the session is now %s", s >= 0 && s <= 8 ? kStates[s] : "?");
+            g_sessionState.store(s, std::memory_order_relaxed);
+            crumb::HeadsetState(static_cast<uint32_t>(s));
             switch (changed->state) {
                 case XR_SESSION_STATE_READY: {
+                    if (exiting::Leaving()) break;  // the game is closing: not begun again
                     XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};
                     begin.primaryViewConfigurationType = g_viewConfig;
                     if (Check(xrBeginSession(g_session, &begin), "xrBeginSession")) {
@@ -687,6 +750,10 @@ bool PumpEvents(bool& running) {
             Log("xr: the headset was recentred: the screen will be placed in front of the head again");
             g_screenPanel.follow.Recentre();
             xrstereo::Recentred();
+            // --- Room scale ---: back at the AC's eyes, facing its front: the camera takes the head's reference
+            // again once the poses are in the new space, and the room recentres with it.
+            camwrite::RecentreHead(reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event).changeTime);
+            xrui::Recentred();
         } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             Log("xr: the runtime is going away (instance loss pending)");
             running = false;
@@ -741,11 +808,31 @@ void UpdateScreenPanel(XrTime displayTime) {
     }
 }
 
+// A headset frame with nothing in it: the frame loop goes on until the runtime lets the session end.
+void EmptyFrame() {
+    SetStage(ring::Stage::WaitFrame);
+    XrFrameState frameState{XR_TYPE_FRAME_STATE};
+    XrFrameWaitInfo waitInfo{XR_TYPE_FRAME_WAIT_INFO};
+    XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
+    if (XR_SUCCEEDED(xrWaitFrame(g_session, &waitInfo, &frameState)) && XR_SUCCEEDED(xrBeginFrame(g_session, &beginInfo))) {
+        SetStage(ring::Stage::EndFrame);
+        XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
+        endInfo.displayTime = frameState.predictedDisplayTime;
+        endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        xrEndFrame(g_session, &endInfo);
+    } else {
+        Sleep(5);
+    }
+    SetStage(ring::Stage::Idle);
+}
+
 // One session, from its start to its end. Returns when it ends or the mod stops.
 void RunSession() {
+    xrexit::Plan leave;  // how a running session is left when the game closes (xr/XrExit.h)
     bool running = false;
     bool firstShown = false;
     double loggedHz = 0.0;
+    pace::HeadsetRate rate;  // what the headset really does (run80: 72 Hz where the runtime said 120)
     uint64_t statsAt = GetTickCount64();
     uint64_t frames = 0, newImages = 0, layersShown = 0, longestWaitUs = 0, longestEndUs = 0;
     framecopy::Stats statsBefore = framecopy::GetStats();
@@ -759,8 +846,22 @@ void RunSession() {
     while (g_running.load(std::memory_order_relaxed)) {
         SetStage(ring::Stage::Events);
         if (!PumpEvents(running)) break;
+        const xrexit::Step step = leave.Next(exiting::Leaving(), running, GetTickCount64());
+        if (step == xrexit::Step::Destroy) break;
+        if (step == xrexit::Step::Request) {
+            framecopy::SetWanted(false);
+            pace::HeadsetStopped();
+            Log("xr: the game is closing: the headset's session is asked to end");
+            if (!Check(xrRequestExitSession(g_session), "xrRequestExitSession")) leave.Refused();
+            continue;
+        }
+        if (step == xrexit::Step::Empty) {
+            EmptyFrame();
+            continue;
+        }
         if (!running) {
             SetStage(ring::Stage::Idle);
+            pace::HeadsetStopped();  // the game is not held while no headset frames come
             Sleep(10);
             continue;
         }
@@ -774,13 +875,23 @@ void RunSession() {
             Sleep(10);
             continue;
         }
-        longestWaitUs = (std::max)(longestWaitUs, nowUs() - t0);
+        const uint64_t woke = nowUs();
+        longestWaitUs = (std::max)(longestWaitUs, woke - t0);
+        // From here on everybody has the measured period: the pacing's grid, the head's and the hands' prediction.
+        const XrDuration claimed = frameState.predictedDisplayPeriod;
+        frameState.predictedDisplayPeriod = rate.Step(static_cast<int64_t>(woke) * 1000, claimed);
         // The VR controls, once a headset frame (xr/XrInput.h): published for the input hooks.
         xrinput::Sync(g_session);
+        // The hands' grip and aim poses for the VRIK body (only while it asks: xrinput::WantHands), for the moment the
+        // image the game draws from them lights up (xr/HandLead.h).
+        const int handsAhead = frameState.predictedDisplayPeriod > 0 ? pace::PoseAheadFrames() : 0;
+        xrinput::LocateHands(g_space, g_viewSpace, frameState.predictedDisplayTime, frameState.predictedDisplayPeriod, handsAhead);
         if (frameState.predictedDisplayPeriod > 0) {
             const double hz = 1e9 / static_cast<double>(frameState.predictedDisplayPeriod);
             if (hz - loggedHz > 0.5 || loggedHz - hz > 0.5) {
-                Log("xr: the headset runs at %.1f Hz (xrWaitFrame's period); the screen follows it", hz);
+                Log("xr: the headset runs at %.1f Hz (%s; the runtime says %.1f); the game is paced to it", hz,
+                    rate.Differs() ? "MEASURED from its frames" : rate.MeasuredNs() ? "measured, as the runtime says" : "the runtime's word, not measured yet",
+                    claimed > 0 ? 1e9 / static_cast<double>(claimed) : 0.0);
                 loggedHz = hz;
             }
         }
@@ -791,16 +902,38 @@ void RunSession() {
             continue;
         }
         SetStage(ring::Stage::Copy);
-        if (CopyNewest()) ++newImages;
+        // Frame pacing (render/FramePace.h): this is the moment the game's frame must be finished by.
+        const pace::PickStamp pick = pace::Pick();
+        const bool newScreen = CopyNewest();
+        if (newScreen) ++newImages;
         LocateViewsOnce(frameState.predictedDisplayTime);
         SizeQuad();
         // With the stereo path on (rubiconvr_stereo_test.txt), its projection layer replaces the quad.
         const XrCompositionLayerBaseHeader* stereoLayer = xrstereo::Frame(frameState, g_swapGameFormat);
 
-        // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame).
+        // The game's UI on its own quad (xr/XrUi.h; nullptr unless rubiconvr_vr_ui.txt says `on`). M1's screen alone:
+        // always split (the test). With the stereo layer: split only while it shows the eyes' images, so menus, the
+        // garage and loads keep their HUD on the theater screen (ui/UiPass.h SplitWanted).
+        const bool uiSplit = ui::SplitWanted(xrstereo::Active(), xrstereo::Live());
+        // In play (not its pause menu, not a scene) the reticle has a layer of its own, and the aim dots show.
+        const bool play = frameState.shouldRender && stereoLayer && xrstereo::Live() && camwrite::AcEyesOn() &&
+                          !stereo::gameeyes::SceneStill();
+        const XrCompositionLayerBaseHeader* uiLayer =
+            xrui::Frame(frameState, g_view, g_eyeWidth, g_eyeTanL, g_eyeTanR, uiSplit, play);
+
+        // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame); with the VR
+        // UI, its quad above it.
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
-        const XrCompositionLayerBaseHeader* layers[1] = {};
+        XrCompositionLayerCylinderKHR curved{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+        const XrCompositionLayerBaseHeader* layers[3 + xraimdots::kMostLayers] = {};
         uint32_t layerCount = 0;
+        {
+            // The director gave the view to the game: the theater screen comes up where the player looks now.
+            static uint32_t theaters = 0;
+            const uint32_t n = director::Theaters();
+            if (n != theaters && !g_screenFixed) g_screenPanel.follow.Recentre();
+            theaters = n;
+        }
         if (g_haveImage) UpdateScreenPanel(frameState.predictedDisplayTime);
         if (frameState.shouldRender && stereoLayer) {
             layers[0] = stereoLayer;
@@ -820,7 +953,52 @@ void RunSession() {
             }
             quad.size = {g_quad.widthM, g_quad.heightM};
             layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+            // Bent round the player, as the HUD is (`curve off` in rubiconvr_vr_ui.txt flattens both).
+            const XrPosef& at = quad.pose;
+            const screen::CurvedScreen bent =
+                g_cylinder && xrui::Curved()
+                    ? screen::CurveScreen(g_quad.widthM, g_quad.heightM, g_quad.distanceM, at.position.x, at.position.y, at.position.z,
+                                          at.orientation.x, at.orientation.y, at.orientation.z, at.orientation.w)
+                    : screen::CurvedScreen{};
+            if (bent.ok) {
+                curved.layerFlags = 0;
+                curved.space = g_space;
+                curved.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                curved.subImage = quad.subImage;
+                curved.pose = XrPosef{at.orientation, {bent.cx, bent.cy, bent.cz}};
+                curved.radius = bent.radiusM;
+                curved.centralAngle = bent.angleRad;
+                curved.aspectRatio = bent.aspect;
+                layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&curved);
+            }
+            static int shape = -1;
+            if (shape != (bent.ok ? 1 : 0)) {
+                shape = bent.ok ? 1 : 0;
+                Log("xr: the screen of menus and scenes is %s", bent.ok ? "bent round the player (a cylinder layer)" : "flat");
+            }
             layerCount = 1;
+        }
+        const uint32_t baseLayers = layerCount;
+        {
+            // What this headset frame got from the game, for the pacing's grid and its line.
+            pace::HeadsetFrameInfo paced;
+            paced.pick = pick;
+            paced.periodNs = frameState.predictedDisplayPeriod;
+            paced.showing = baseLayers > 0;
+            const bool stereoShown = baseLayers > 0 && layers[0] == stereoLayer && stereoLayer;
+            paced.newImage = stereoShown ? xrstereo::NewPairThisFrame() : newScreen;
+            paced.poseAgeFrames = stereoShown ? xrstereo::NewPairPoseAge() : -1;
+            pace::HeadsetFrame(paced);
+        }
+        // The aim dots, over the eyes and under the HUD: only while the eyes show the game in play (not its pause menu).
+        {
+            const XrCompositionLayerBaseHeader* dots[xraimdots::kMostLayers] = {};
+            const int n = xraimdots::Frame(play, xrstereo::ShownHeadFrame(), xrstereo::ShownGameFrame(), dots);
+            for (int i = 0; i < n; ++i) layers[layerCount++] = dots[i];
+        }
+        if (frameState.shouldRender && uiLayer) {
+            if (const XrCompositionLayerBaseHeader* reticle = xrui::ReticleLayer()) layers[layerCount++] = reticle;
+            layers[layerCount++] = uiLayer;
         }
         SetStage(ring::Stage::EndFrame);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
@@ -837,8 +1015,9 @@ void RunSession() {
             if (logged++ < 5) Check(end, "xrEndFrame");
         }
         ++frames;
-        layersShown += layerCount;
-        if (layerCount && !firstShown) {
+        layersShown += baseLayers;
+        crumb::HeadsetFrame(baseLayers > 0);
+        if (baseLayers && !firstShown) {
             firstShown = true;
             Log("xr: the game's first image is on the screen in the headset");
             startupwatch::MarkShown();
@@ -862,13 +1041,17 @@ void RunSession() {
         framecopy::SetWanted(false);
         xrEndSession(g_session);
     }
+    pace::HeadsetStopped();
     SetStage(ring::Stage::Idle);
 }
 
 void ThreadMain() {
+    // The game's exit waits for this one longest (platform/CleanExit.cpp): a session still alive when the process
+    // ends is destroyed by the headset runtime's own DLL exit, after its library is gone: the crash at every close.
+    const exiting::ThreadScope scope("xr", exiting::Kind::Headset);
     g_fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     uint32_t attempt = 0;
-    while (g_running.load(std::memory_order_relaxed)) {
+    while (g_running.load(std::memory_order_relaxed) && !exiting::Leaving()) {
         if (TryCreateSession()) {
             attempt = 0;
             RunSession();
@@ -881,16 +1064,18 @@ void ThreadMain() {
             }
         }
         DestroySession();
-        for (int i = 0; i < 50 && g_running.load(std::memory_order_relaxed); ++i) Sleep(100);
+        for (int i = 0; i < 50 && g_running.load(std::memory_order_relaxed) && !exiting::Leaving(); ++i) Sleep(100);
     }
+    if (exiting::Leaving()) Log("xr: the headset's session and instance are gone: the XR thread ends");
 }
 
 // A stage of the XR loop that runs too long is logged once, and its end (the owner's earlier AC6
 // project: "no present for 3172 ms - stuck in stage 'xrEndFrame'" before a crash). Read only.
 void WatchdogMain() {
+    const exiting::ThreadScope scope("xr watchdog");
     int reported = -1;
     uint64_t reportedSince = 0;
-    while (g_running.load(std::memory_order_relaxed)) {
+    while (g_running.load(std::memory_order_relaxed) && !exiting::Leaving()) {
         Sleep(250);
         const auto stage = static_cast<ring::Stage>(g_stage.load(std::memory_order_acquire));
         const uint64_t since = g_stageSince.load(std::memory_order_relaxed);
@@ -921,6 +1106,8 @@ std::wstring ExeDir() {
 
 }  // namespace
 
+int SessionState() { return g_sessionState.load(std::memory_order_relaxed); }
+
 bool Start() {
     if (g_running.load()) return true;
     g_exeDir = ExeDir();
@@ -942,6 +1129,7 @@ bool Start() {
         Log("xr: the DXGI hooks failed: the VR screen is off");
         return false;
     }
+    pace::Start(g_exeDir);  // rubiconvr_pace.txt: one game frame for each headset frame (never in flat mode)
     g_running.store(true);
     g_thread = std::thread(ThreadMain);
     g_watchdog = std::thread(WatchdogMain);

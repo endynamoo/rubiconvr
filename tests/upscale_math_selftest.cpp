@@ -134,6 +134,14 @@ int main() {
           "debug checking and jitter cancellation by their bits");
     Check(kFlagDepthInverted == 8 && kFlagDepthInfinite == 16 && kFlagDebugChecking == 128,
           "the bits match ffx_upscale.h (FFX_UPSCALE_ENABLE_*)");
+    InputShape finished;  // the stereo path's: the game's finished frame
+    finished.hdr = false;
+    finished.autoExposure = false;
+    finished.nonLinear = true;
+    Check(CreateFlags(finished) == (kFlagDepthInverted | kFlagDepthInfinite | kFlagNonLinear) && kFlagNonLinear == 256,
+          "a finished frame: non-linear colour (FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE, 1 << 8), no HDR or exposure");
+    Check(kDispatchNonLinearSrgb == 2 && kDispatchNonLinearPq == 4,
+          "the dispatch's colour flags match ffx_upscale.h (FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB / _PQ)");
 
     // --- Reset and frame time per eye ---
     EyeClock c;

@@ -16,6 +16,43 @@
 // rubiconvr_cam_head.txt: the head-tracked camera; the same words (timing, cams, window) plus
 //   scale 1               the head's movement in metres times this, in game units
 //   position on|off       whether the head's movement moves the camera (default on)
+//   --- AC eyes (M3, docs/AC-EYES.md) ---
+//   anchor camera|ac      where the head camera sits: the game camera (default) or the AC's eyes
+//   bone NAME             the AC's bone the eyes hang on (default Head, else Neck; case as in the log)
+//   eye_forward 0         metres in front of that bone, along the facing (on the floor); default 0:
+//                         the camera centred on the head bone (the owner, 2026-12-22)
+//   eye_up 0              metres above it
+//   own_eyes on|off       on legs that are not two, with `source body`: as high over the head as it stands, and as far ahead
+//                         of the chest, as on two (default on; docs/LEGS.md 3)
+//   facing auto|camera|body  the yaw the head turns from: the AC's when known, else the camera's (auto,
+//                         the default), or always the game camera's, or always the AC's
+//   near 0.5              the near plane in metres, written into the camera (default: the game's)
+//   source rest|body|pose|draw  what the anchor bone is taken from (docs/HEAD-TRANSFORM.md): the rest pose on
+//                         PlayerIns +0x5F0 (rest: the default, as before: 6 m high, taken back with eye_up -6);
+//                         the rest pose's head on the character's own matrix (body: the real place, steady;
+//                         eye_up and eye_forward 0); the moving pose's head on it (pose: animated); or the head
+//                         as it was drawn (draw; falling back to pose, then body)
+//   step live|ahead|old   which moment's place of the AC the eyes take (docs/CAMERA-PATH.md): the one in the
+//                         game's memory as the camera is written (live, the default); the last read moved on by
+//                         the AC's velocity (ahead); or as it was until 2026-12-22 (old: a frame behind now and then)
+//   path csv|off          every frame's path of the camera and the AC into rubiconvr_ac_path.csv (default off;
+//                         the `path:` line in the log is always there)
+//   --- end AC eyes ---
+//   --- Room scale (docs/ROOM-SCALE.md, roomscale/RoomScale.h) ---
+//   roomscale off         off (the default) | on (= standing) | standing | seated: your head moves the view
+//                         inside the AC's head from a recentred room origin; standing, a real step makes
+//                         the AC take one of its own; seated, it never walks (lean only)
+//   roomscale_step 8.19   AC metres to walk for each metre you do (its size over yours); 1: only as far as you
+//   roomscale_scale auto  AC metres of view per metre of your head: auto (the default) = the eyes' own scale
+//                         (the stereo file's `scale`, else this file's `scale`: 1 unless set), or 0.1..20
+//   roomscale_radius 0.6  AC metres the view may leave the AC's eyes forward, sideways and down (back and up
+//                         two thirds of it); the last 15 % slows to a stop, past it the view stays at the edge
+//                         and stepping back moves it at once
+//   roomscale_<word>      room scale's other words (RoomScale.h): bubble, hold, stop, follow, ground, stick,
+//                         brake, reach, height
+//   recenter              (or recentre) the head and the room recentred now: any edit of this file does it;
+//                         the word just names it in the log
+//   --- end Room scale ---
 // An empty file is all defaults.
 
 #include <cctype>
@@ -24,6 +61,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "roomscale/RoomScale.h"  // --- Room scale: the settings and their words ---
 
 namespace rv::camwrite {
 
@@ -53,9 +92,30 @@ struct CamConfig {
     uint32_t camMask = 0;  // 0: every live camera
     uint32_t timing = kTimingThread;
     float windowMs = 0;
+    // The watcher rests after each game write (CamTiming.h WriteRest). Only with the stereo files (`rest`), which write only over a game
+    // write; with the others ours follows the head between two of them.
+    bool rest = false;
+    bool ownCores = true;  // the watcher keeps to processors no thread of the game's is tied to (OwnCores.h)
     // The head file.
     float scale = 1.0f;
     bool position = true;
+    // --- AC eyes (the head file) ---
+    bool anchorAc = false;
+    std::string bone;  // "" = the default
+    float eyeForward = 0.0f;
+    float eyeUp = 0.0f;
+    bool ownEyes = true;
+    bool bodyFacing = false;
+    bool facingAuto = true;  // the body's yaw when known, else the camera's
+    float nearPlane = 0;  // 0: the game's
+    int headSource = 0;   // 0 rest (the default), 1 pose, 2 draw, 3 body (body/HeadXf.h Source)
+    int step = 0;         // 0 live (the default), 1 ahead, 2 old (body/LivePlace.h Step)
+    bool pathCsv = false;
+    // --- end AC eyes ---
+    // --- Room scale (the head file): room.on false = off ---
+    roomscale::Settings room;
+    bool recenter = false;
+    // --- end Room scale ---
 
     bool Any() const { return hasOffset || hasYaw || hasFov; }
 };
@@ -112,6 +172,7 @@ inline ParseResult ParseCamConfig(std::string_view text, bool head) {
     using namespace detail;
     ParseResult r;
     CamConfig& c = r.config;
+    bool roomFollowSaid = false;  // Room scale: an explicit roomscale_follow wins over seated/standing
     int lineNo = 0;
     size_t start = 0;
     while (start <= text.size()) {
@@ -237,6 +298,106 @@ inline ParseResult ParseCamConfig(std::string_view text, bool head) {
             } else {
                 error("position takes on or off");
             }
+        } else if (head && key == "anchor") {  // --- AC eyes: anchor, bone, eye_forward, eye_up, facing, near ---
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "camera" || v == "ac") {
+                c.anchorAc = v == "ac";
+                r.notes.push_back("anchor " + v);
+            } else {
+                error("anchor takes camera or ac");
+            }
+        } else if (head && key == "bone") {
+            if (w.size() == 2 && w[1].size() < 32) {
+                c.bone = w[1];
+                r.notes.push_back("bone " + w[1]);
+            } else {
+                error("bone takes one bone name (as the body probe's log spells it)");
+            }
+        } else if (head && (key == "eye_forward" || key == "eye_up")) {
+            float v;
+            if (w.size() == 2 && Number(w[1], &v) && v >= -10 && v <= 10) {
+                (key == "eye_up" ? c.eyeUp : c.eyeForward) = v;
+                r.notes.push_back(key + " " + w[1] + " m");
+            } else {
+                error(key + " needs metres, -10..10");
+            }
+        } else if (head && key == "own_eyes") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "on" || v == "off") {
+                c.ownEyes = v == "on";
+                r.notes.push_back("own_eyes " + v);
+            } else {
+                error("own_eyes takes on or off");
+            }
+        } else if (head && key == "facing") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "camera" || v == "body" || v == "auto") {
+                c.bodyFacing = v == "body";
+                c.facingAuto = v == "auto";
+                r.notes.push_back("facing " + v);
+            } else {
+                error("facing takes auto, camera or body");
+            }
+        } else if (head && key == "source") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "rest" || v == "pose" || v == "draw" || v == "body") {
+                c.headSource = v == "pose" ? 1 : v == "draw" ? 2 : v == "body" ? 3 : 0;
+                r.notes.push_back("source " + v);
+            } else {
+                error("source takes rest, body, pose or draw");
+            }
+        } else if (head && key == "step") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "live" || v == "ahead" || v == "old") {
+                c.step = v == "ahead" ? 1 : v == "old" ? 2 : 0;
+                r.notes.push_back("step " + v);
+            } else {
+                error("step takes live, ahead or old");
+            }
+        } else if (head && key == "path") {
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "csv" || v == "off") {
+                c.pathCsv = v == "csv";
+                r.notes.push_back("path " + v);
+            } else {
+                error("path takes csv or off");
+            }
+        } else if (head && key == "near") {
+            float v;
+            if (w.size() == 2 && Number(w[1], &v) && v >= 0.01f && v <= 20) {
+                c.nearPlane = v;
+                r.notes.push_back("near " + w[1] + " m");
+            } else {
+                error("near needs metres, 0.01..20");
+            }  // --- end AC eyes ---
+        } else if (head && key == "roomscale") {  // --- Room scale: roomscale, roomscale_<word>, recenter ---
+            const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+            if (v == "on" || v == "off" || v == "standing" || v == "seated") {
+                c.room.on = v != "off";
+                std::string note, err;
+                if (v == "standing" || v == "seated") roomscale::ParseWord({v}, "", c.room, roomFollowSaid, &note, &err);
+                r.notes.push_back("roomscale " + v);
+            } else {
+                error("roomscale takes on, off, standing or seated");
+            }
+        } else if (head && key.size() > 10 && key.compare(0, 10, "roomscale_") == 0) {
+            std::vector<std::string> rw = w;
+            rw[0] = w[0].substr(10);
+            std::string note, err;
+            if (!roomscale::ParseWord(rw, "roomscale_", c.room, roomFollowSaid, &note, &err)) {
+                error("unknown setting '" + w[0] + "'");
+            } else if (!err.empty()) {
+                error(err);
+            } else {
+                r.notes.push_back(note);
+            }
+        } else if (head && (key == "recenter" || key == "recentre")) {
+            if (w.size() == 1) {
+                c.recenter = true;
+                r.notes.push_back(key);
+            } else {
+                error(key + " takes no value");
+            }  // --- end Room scale ---
         } else {
             error("unknown setting '" + w[0] + "'");
         }

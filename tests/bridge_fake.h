@@ -30,6 +30,9 @@ public:
     uint64_t now = 1000;
     int queries = 0;
     bool faultNext = false;  // the next raw copy faults (a page freed after the query)
+    int pages = 0;             // QueryPage's calls
+    bool knowsPages = false;   // else it cannot tell, as a backend without it
+    bool pagedOut = false;     // ... until a byte is read
 
     FakeRegion& Add(uintptr_t base, size_t size, bool r, bool w, bool x) {
         regions.push_back({base, std::vector<uint8_t>(size), r, w, x});
@@ -58,7 +61,15 @@ public:
         out->executable = r->executable;
         return true;
     }
+    bool QueryPage(uintptr_t a, rv::bridge::Region* out) override {
+        ++pages;
+        FakeRegion* r = Find(a);
+        if (!knowsPages || pagedOut || !r) return false;
+        *out = {a & ~uintptr_t{0xFFF}, 0x1000, true, r->readable, r->writable, r->executable};
+        return true;
+    }
     bool Copy(uintptr_t a, size_t n, uint8_t** at) {
+        pagedOut = false;
         if (faultNext) {
             faultNext = false;
             return false;
@@ -78,6 +89,20 @@ public:
         uint8_t* at = nullptr;
         if (!Copy(a, n, &at)) return false;
         std::memcpy(at, src, n);
+        return true;
+    }
+    bool RawSwap32(uintptr_t a, uint32_t was, uint32_t now32, uint32_t* seen) override {
+        uint8_t* at = nullptr;
+        if (!Copy(a, 4, &at)) return false;
+        std::memcpy(seen, at, 4);
+        if (*seen == was) std::memcpy(at, &now32, 4);
+        return true;
+    }
+    bool RawSwap64(uintptr_t a, uint64_t was, uint64_t now64, uint64_t* seen) override {
+        uint8_t* at = nullptr;
+        if (!Copy(a, 8, &at)) return false;
+        std::memcpy(seen, at, 8);
+        if (*seen == was) std::memcpy(at, &now64, 8);
         return true;
     }
     uint64_t NowMs() override { return now; }

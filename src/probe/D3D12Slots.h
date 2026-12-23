@@ -41,6 +41,28 @@ struct RvD3D12Slots {
     unsigned listClearRenderTargetView;
     unsigned listBeginEvent;
     unsigned listExecuteIndirect;
+    // Native stereo step 1 (the view-constant search): the CBVs the game makes
+    unsigned deviceCreateConstantBufferView;
+    // Native stereo: which fences the CPU watches (ID3D12Fence)
+    unsigned fenceGetCompletedValue;
+    unsigned fenceSetEventOnCompletion;
+    // Native stereo: descriptor tables resolved to constant buffers
+    unsigned deviceCreateDescriptorHeap;
+    unsigned deviceCopyDescriptors;
+    // The AC's bone palettes: descriptor tables resolved to buffers a shader reads or writes (render/Palette.h)
+    unsigned deviceCreateShaderResourceView;
+    unsigned deviceCreateUnorderedAccessView;
+    // Native stereo: which descriptors of a table are constant buffers (render/RootSignatures.h)
+    unsigned deviceCreateRootSignature;
+    // Pipelines made while playing (render/ShaderWatch.h)
+    unsigned deviceCreateGraphicsPipelineState;
+    unsigned deviceCreateComputePipelineState;
+    unsigned device2CreatePipelineState;
+    // The same out of a library (effect/PipelineBook.h)
+    unsigned device1CreatePipelineLibrary;
+    unsigned libraryLoadGraphicsPipeline;
+    unsigned libraryLoadComputePipeline;
+    unsigned library1LoadPipeline;
 };
 
 extern const struct RvD3D12Slots rv_d3d12_slots;

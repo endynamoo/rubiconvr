@@ -2,7 +2,7 @@
 # armoredcore6.exe's plain first .text (never the packer's second code section): for each address the
 # bridge uses (src/bridge/Addresses.cpp), every RIP-relative load (a global) or lea (a vtable or table)
 # that names it, the operand and other relocatable bytes (other RIP-relative operands, call/jmp targets,
-# absolute image addresses) wildcarded, and the shortest pattern from 10 to 48 bytes that matches once.
+# absolute image addresses) wildcarded, and the shortest pattern from 10 to 60 bytes that matches once.
 # Prints each pattern and its place, to paste into Addresses.cpp with the new RVA.
 #
 # Run it from outside the game folder, with Python -I; it only reads the exe, nothing is written:
@@ -28,6 +28,38 @@ TARGETS = {
     "CSRemo": (0x4E17A80, "load"),
     "CSRemoManSteps": (0x4E17FD0, "lea"),
     "hkaSkeletonVtable": (0x3DD5F00, "lea"),
+    "ChrCamVtable": (0x37C7470, "lea"),
+    "FollowCam2Vtable": (0x37D0320, "lea"),
+    "ShootModuleVtable": (0x3826040, "lea"),
+    "WeaponModuleVtable": (0x3829510, "lea"),
+    "BulletManager": (0x4E09A00, "load"),
+    "BulletInsVtable": (0x37C2DE8, "lea"),
+    "EnergyModuleVtable": (0x3816F48, "lea"),
+    "ChrDataVtable": (0x38067B8, "lea"),
+    "TeamTable": (0x4CB31C0, "lea"),
+    "PhysicsModuleVtable": (0x3821ED8, "lea"),
+    "MoveModuleVtable": (0x38114F8, "lea"),
+    "SfxManager": (0x4E29820, "load"),
+    "SfxSingleVtable": (0x3B10358, "lea"),
+    "SfxTraceVtable": (0x3B106D8, "lea"),
+    "LocMatrixVtable": (0x3A78D00, "lea"),
+    "LocChrMatrixVtable": (0x382D908, "lea"),
+    "CSRemoVtable": (0x3A38FE0, "lea"),
+    "CSRemoManVtable": (0x3A3E818, "lea"),
+    "CSMovie": (0x4F2ECF8, "load"),
+    "CSMovieVtable": (0x3B4A188, "lea"),
+    "CSMovieInsVtable": (0x3B4B438, "lea"),
+    "AsmModelVtable": (0x39F8B10, "lea"),
+    "PartModelVtable": (0x39FBC40, "lea"),
+    "PoserVtable": (0x3A79088, "lea"),
+    "AnimPoseVtable": (0x3A7BA58, "lea"),
+    # Wwise's (GAME-SOUNDS.md). Its counter, 0x4FD62E8, is only ever counted up (`lock xadd [rip+disp32], reg`): the exe
+    # exports it by name, and its pattern was made by hand.
+    "SoundPlaying": (0x4FD62B8, "load"),
+    "SoundObjects": (0x4FD6330, "load"),
+    "SoundEvents": (0x4FD6310, "load"),
+    "CSFlipper": (0x4F30F38, "load"),
+    "CSFlipperVtable": (0x3B773D0, "lea"),
 }
 
 path = sys.argv[1]
@@ -129,7 +161,7 @@ for name, (rva, kind) in TARGETS.items():
     print(f"\n{name} rva 0x{rva:X}: {len(ps)} raw, {len(sites)} {kind} sites")
     best = None
     for st in sites[:400]:
-        for length in range(10, 49, 2):
+        for length in range(10, 61, 2):
             pat = wild_mask(st, length)
             fixed = sum(b is not None for b in pat)
             if fixed < 8:

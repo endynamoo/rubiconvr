@@ -31,6 +31,7 @@ struct EyeUpscalerConfig {
     Preset preset = Preset::Quality;
     InputShape shape;
     bool preferFsr4 = true;            // ask for AMD's FSR 4 provider when the DLL offers one
+    Size maxRender;                    // the largest render size, when not the preset's (0: the preset's)
 };
 
 // One eye's inputs for one dispatch. Textures in the FidelityFX states named (FfxApiResourceState);
@@ -56,6 +57,7 @@ struct EyeInputs {
     float viewToMeters = 1.0f;                // AC6's units are metres (to confirm live)
     bool sharpen = false;
     float sharpness = 0.0f;
+    uint32_t dispatchFlags = 0;               // UpscaleMath kDispatch* (the colour's encoding)
     EyeFrameIn frame;                         // reset inputs and the frame time
 };
 

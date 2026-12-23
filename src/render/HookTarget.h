@@ -44,6 +44,31 @@ inline bool AllowedModule(const char* name) {
     return SameName(name, "dxgi.dll") || SameName(name, "d3d12.dll") || SameName(name, "d3d12core.dll");
 }
 
+// The modules the RENDER SIZE hooks may touch (render/RenderSize.cpp, docs/RENDER-SIZE.md): dxgi.dll
+// (the monitor's display modes and desktop rectangle) and user32.dll (GetSystemMetrics and the
+// desktop window's GetWindowRect), both Windows' own DLLs like the D3D12 runtime: the code changed
+// is the system's, never the game's (the Steam overlay inline-hooks user32 in every game it runs
+// in). Never the game's exe, whatever this list says.
+inline bool AllowedDisplayModule(const char* name) {
+    if (!name) return false;
+    return SameName(name, "dxgi.dll") || SameName(name, "user32.dll");
+}
+
+// The module the BACKGROUND FOCUS hooks may touch (platform/BackgroundFocus.cpp,
+// docs/BACKGROUND-FOCUS.md): user32.dll only (GetForegroundWindow, GetActiveWindow, GetFocus,
+// GetAsyncKeyState and the cursor calls), Windows' own DLL. Never the game's exe, whatever this says.
+inline bool AllowedFocusModule(const char* name) {
+    if (!name) return false;
+    return SameName(name, "user32.dll");
+}
+
+// The modules the EXIT hook may touch (platform/CleanExit.cpp, docs/EXIT.md): Windows' own kernel32.dll and
+// kernelbase.dll (ExitProcess). Never the game's exe, whatever this says.
+inline bool AllowedExitModule(const char* name) {
+    if (!name) return false;
+    return SameName(name, "kernel32.dll") || SameName(name, "kernelbase.dll");
+}
+
 // Whether two module names are the same, without case.
 inline bool SameModule(const char* name, const char* want) {
     if (!name || !want) return false;

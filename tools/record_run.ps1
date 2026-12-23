@@ -14,7 +14,10 @@
 # starts inherit the caller's handles, so a pipe after `start` stays open while they record.
 #
 # The game's sound comes from process_audio.exe (Genko's tools/process_audio, MIT, same author: Windows
-# process loopback). It waits for the game to start and stops when the game exits.
+# process loopback). It waits for the game to start and stops when the game exits. Windows hands it the
+# sound AFTER the volume mixer: while the game is muted there, the recording is silent (all runs checked,
+# 5 to 57, 2026-12-22). `status` and `stop` show its warnings; unmute the game while it runs in Settings >
+# System > Sound > Volume mixer (kept per output device). Nothing here changes the mixer.
 param(
     [Parameter(Mandatory = $true, Position = 0)][ValidateSet('start', 'stop', 'status')][string]$Action,
     [string]$Note = '',
@@ -29,6 +32,15 @@ function Get-RecordingProcesses {
     # Only our own: ffmpeg whose command line writes into $Root, and process_audio writing there.
     Get-CimInstance Win32_Process -Filter "Name='ffmpeg.exe' OR Name='process_audio.exe'" |
         Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Root) }
+}
+
+# What process_audio warned about in this run (the game muted in the volume mixer; a silent recording).
+function Show-SoundWarnings([string]$Dir) {
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir)) { return }
+    Get-ChildItem -LiteralPath $Dir -Filter '*_audio.err' | ForEach-Object {
+        Get-Content -LiteralPath $_.FullName | Where-Object { $_ -match 'WARNING|no longer muted|peak level' } |
+            ForEach-Object { Write-Host "sound: $($_ -replace '^process_audio: ', '')" -ForegroundColor Yellow }
+    }
 }
 
 switch ($Action) {
@@ -86,11 +98,16 @@ switch ($Action) {
         if ($dir -and (Test-Path -LiteralPath $dir)) {
             Get-ChildItem -LiteralPath $dir | ForEach-Object { "{0,10:N0}  {1}" -f $_.Length, $_.Name }
         }
+        Show-SoundWarnings $dir
         Write-Host "Stopped $($procs.Count) recording process(es)."
     }
     'status' {
         $procs = @(Get-RecordingProcesses)
-        if ($procs) { Write-Host "Recording: $((Get-Content -LiteralPath $state -Raw).Trim())" } else { Write-Host 'Not recording.' }
+        if ($procs) {
+            $dir = (Get-Content -LiteralPath $state -Raw).Trim()
+            Write-Host "Recording: $dir"
+            Show-SoundWarnings $dir
+        } else { Write-Host 'Not recording.' }
         $size = (Get-ChildItem -LiteralPath $Root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Sum Length).Sum
         Write-Host ("{0} holds {1:N1} GB" -f $Root, ($size / 1GB))
     }

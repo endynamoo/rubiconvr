@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "launcher/GameResolution.h"
@@ -161,6 +162,46 @@ inline Edit SetResolution(std::string_view fileBytes, res::Size size) {
     if (edit.screenModeWas == L"FULLSCREEN") {
         SetElementValue(x.text, L"ScreenMode", L"WINDOW");
         edit.screenMode = L"WINDOW";
+    }
+    edit.bytes = Encode(x);
+    edit.ok = true;
+    edit.changed = edit.bytes != fileBytes;
+    return edit;
+}
+
+// M2 P3's test switch (rubiconvr_stereo.txt `gamesetting Name VALUE`, camwrite/StereoConfig.h): other
+// elements set to given values, e.g. Antialiasing OFF (the game's TAA) and MotionBlur OFF while the eyes
+// alternate. Elements that are missing or appear twice are skipped (listed); the rest is byte for byte.
+struct ValuesEdit {
+    bool ok = false;                    // the file is the game's settings file and was read
+    bool changed = false;
+    std::string bytes;
+    std::vector<std::wstring> set;      // "Name OLD -> NEW" for each element changed
+    std::vector<std::wstring> missing;  // elements not found once
+    std::wstring why;                   // when !ok
+};
+
+inline ValuesEdit SetValues(std::string_view fileBytes,
+                            const std::vector<std::pair<std::wstring, std::wstring>>& values) {
+    ValuesEdit edit;
+    XmlText x = Decode(fileBytes);
+    if (x.oddByte) {
+        edit.why = L"the file is UTF-16 with an odd number of bytes";
+        return edit;
+    }
+    if (x.text.find(L"<config>") == std::wstring::npos) {
+        edit.why = L"no <config> element: not the game's settings file";
+        return edit;
+    }
+    for (const auto& [name, value] : values) {
+        const auto old = ElementValue(x.text, name);
+        if (!old) {
+            edit.missing.push_back(name);
+            continue;
+        }
+        if (*old == value) continue;
+        SetElementValue(x.text, name, value);
+        edit.set.push_back(name + L" " + *old + L" -> " + value);
     }
     edit.bytes = Encode(x);
     edit.ok = true;

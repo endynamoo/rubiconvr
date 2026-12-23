@@ -189,6 +189,8 @@ overlay) before making it pretty.
 Each step has a switch file, a log line per check, and a go/no-go. The coordinator runs the live tests.
 
 ### V1: read-only probe (`vrik_probe.txt`)
+Built as `rubiconvr_body_probe.txt` with the eye anchor (steps 1-4b and 6): see [AC-EYES.md](AC-EYES.md).
+
 At our Present hook (no exe code touched), once a second in a mission, and in a 3-frame burst on a key:
 1. **Player:** `wcm = [0x144E0F598]`; `p = [wcm+0xA5A0]`; log both and `[p]` (vtable); go if it is
    `0x1438A9858`. If not, scan `wcm+0x0..0xAF00` for a pointer whose vtable is that and log the offset.
@@ -217,6 +219,8 @@ player through the follow camera's target. No-go on 3 → identify the bones by 
 matcher).
 
 ### V2: the first write
+Built with V4's arms as `rubiconvr_vrik.txt` (`probe`, `test raise`, `arms on`): see [VRIK-V1-BUILD.md](VRIK-V1-BUILD.md).
+
 One test: the right forearm turned 30° about its hinge, written into the draw pose after
 `ChrIns_UpdateDraw_End` at the shared M2 foothold (or, before that foothold exists, from our thread at
 Present as a known-racy check). Log the written value and the value at the next draw step.

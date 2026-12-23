@@ -132,6 +132,9 @@ int main() {
         Check(Refusal(check).find(L"Steam is not running") != std::wstring::npos, "no Steam: refused");
         check = CheckProcesses({L"armoredcore6.exe", L"EasyAntiCheat_EOS.exe"});
         Check(Refusal(check).find(L"Easy Anti-Cheat") == 0, "EAC is named before anything else");
+        Check(launch::RefusalToWake(check).find(L"Easy Anti-Cheat") == 0, "EAC came up while our game was being made: it is not woken");
+        check = CheckProcesses({L"armoredcore6.exe", L"steam.exe"});
+        Check(launch::RefusalToWake(check).empty(), "our own sleeping game alone: it may wake");
         Check(!launch::IsEacProcess(L"easy.exe") && !launch::IsEacProcess(L"protected_game.exe"),
               "other names are not EAC");
     }
@@ -227,6 +230,16 @@ int main() {
         Check(res::ResolutionLine(2688, 2880, 100, RenderMode::FlatScreen) ==
                   L"Resolution 2688 x 2880 \u00D7 100% = 2688 x 1512 (16:9 for the flat screen)",
               "the window's line");
+        // The render size switch's default: 16:9 at the eye's height.
+        Check(is(ChooseGameResolution(2688, 2880, 100, RenderMode::FullHeight), 5120, 2880),
+              "full height: 2688 x 2880 at 100% is 5120 x 2880");
+        Check(is(ChooseGameResolution(2688, 2880, 70, RenderMode::FullHeight), 3584, 2016),
+              "full height: 70% is 3584 x 2016");
+        Check(is(ChooseGameResolution(1832, 1920, 100, RenderMode::FullHeight), 3416, 1920),
+              "full height: a Quest 2's 1832 x 1920 is 3416 x 1920 (multiples of 8)");
+        const res::Size tall = ChooseGameResolution(12000, 12000, 200, RenderMode::FullHeight);
+        Check(tall.width <= 16384 && tall.width >= 16376 && tall.height == 9216, "full height: at most 16384 wide");
+        Check(!ChooseGameResolution(2688, 0, 100, RenderMode::FullHeight).Valid(), "full height: no headset, no size");
     }
 
     // --- launcher.ini
@@ -296,6 +309,17 @@ int main() {
         Check(!gfx::ElementValue(L"<a x=\"1\">2</a>", L"a").has_value(), "an element with attributes: not ours");
         Check(gfx::Encode(gfx::Decode(original)) == original && gfx::Encode(gfx::Decode(withBom)) == withBom,
               "decode + encode gives the same bytes");
+
+        // M2 P3's gamesetting lines (TAA and motion blur off for alternate-eye rendering).
+        gfx::ValuesEdit v = gfx::SetValues(original, {{L"Antialiasing", L"OFF"}, {L"NoSuchThing", L"1"}});
+        Check(v.ok && v.changed && v.set.size() == 1 && v.set[0] == L"Antialiasing HIGH -> OFF" &&
+                  v.missing.size() == 1 && v.missing[0] == L"NoSuchThing",
+              "gamesetting: one element set (named old -> new), a missing one listed");
+        Check(v.bytes == Utf16Bytes(Replaced(kGraphics, L"<Antialiasing>HIGH<", L"<Antialiasing>OFF<"), false),
+              "gamesetting: only that value changed, byte for byte");
+        v = gfx::SetValues(original, {{L"Antialiasing", L"HIGH"}});
+        Check(v.ok && !v.changed && v.set.empty() && v.bytes == original, "gamesetting: the same value changes nothing");
+        Check(!gfx::SetValues("hello", {{L"Antialiasing", L"OFF"}}).ok, "gamesetting: not the game's file, refused");
     }
 
     std::printf("launcher_selftest: %d failure(s)\n", g_failures);

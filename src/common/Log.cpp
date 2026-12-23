@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 
+#include "common/Crumb.h"
 #include "common/LogFormat.h"
 
 namespace rv {
@@ -94,20 +95,17 @@ void LogInit() {
     g_path = logformat::Path(dir, 0);
     const bool rotated = RotateLogs(dir, g_path);
 
-    // Shared with readers, so the log can be watched while the game runs.
-    char narrow[MAX_PATH * 4]{};
-    WideCharToMultiByte(CP_UTF8, 0, g_path.c_str(), -1, narrow, sizeof(narrow), nullptr, nullptr);
-
     std::lock_guard lock(g_mutex);
     // Always appending: a crash report writes its lines at the end through its own handle
     // (LogRaw), and a "w" stream kept its own position and wrote over them (Genkō, 2026-12-03).
-    // A rotated log is emptied first.
+    // A rotated log is emptied first. Shared with readers, so the log can be watched while the game runs. By its wide
+    // name: a folder with letters outside this PC's code page gave no log at all.
     if (rotated) {
-        if (FILE* fresh = _fsopen(narrow, "w", _SH_DENYNO)) {
+        if (FILE* fresh = _wfsopen(g_path.c_str(), L"w", _SH_DENYNO)) {
             std::fclose(fresh);
         }
     }
-    g_file = _fsopen(narrow, "a", _SH_DENYNO);
+    g_file = _wfsopen(g_path.c_str(), L"a", _SH_DENYNO);
     if (g_file) {
         SYSTEMTIME st{};
         GetLocalTime(&st);
@@ -132,7 +130,8 @@ void LogInit() {
 }
 
 void LogClose() {
-    std::lock_guard lock(g_mutex);
+    std::unique_lock lock(g_mutex, std::try_to_lock);
+    if (!lock) return;  // held by a thread that was stopped while writing: never waited for
     DrainLocked();
     if (g_file) {
         std::fclose(g_file);
@@ -159,6 +158,7 @@ void Log(const char* fmt, ...) {
     }
     {
         std::lock_guard lock(g_pendingMutex);
+        crumb::Line(stamped, length);  // and where a crash cannot take it (common/Crumb.h): a copy, no disk
         if (g_pending.size() < kMostPending) {
             g_pending.append(stamped, length);
         } else {

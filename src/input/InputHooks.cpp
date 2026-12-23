@@ -19,11 +19,19 @@
 
 #include <safetyhook.hpp>
 
+#include "blade/BladeInput.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
+#include "input/HolsterHold.h"
 #include "input/InputRoute.h"
 #include "input/PadMap.h"
 #include "input/PadSnapshot.h"
+#include "input/PitchInject.h"
 #include "input/SteamVirtual.h"
+#include "input/StickFrame.h"
+#include "input/TriggerHold.h"
+#include "input/TurnInject.h"
+#include "push/PushPad.h"
 #include "render/HookTarget.h"
 #include "xr/XrInput.h"
 
@@ -122,6 +130,73 @@ bool VrPad(XPad& out, uint32_t* changes = nullptr) {
 
 bool Injecting(Route route) { return g_inject && g_route.load(std::memory_order_relaxed) == route; }
 
+// The body lock's auto-turn (input/TurnInject.h, body/BodyLock.h) added to the right stick's X the game
+// is about to read; `x` back unchanged when there is none or the stick is already the player's.
+float WithTurn(float x) {
+    const float inject = turninject::Current(static_cast<uint32_t>(GetTickCount64()));
+    if (inject == 0.0f) return x;
+    const float out = turninject::Add(x, inject);
+    if (out != x) {
+        turninject::NoteServed();
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) {
+            Log("input: the body lock's auto-turn reached the game: right stick X %+.2f -> %+.2f (route %s)", x, out,
+                inputroute::RouteName(g_route.load(std::memory_order_relaxed)));
+        }
+    }
+    return out;
+}
+
+// The boost steering's up and down (input/PitchInject.h, body/BoostSteer.h) added to the right stick's Y the game is about to
+// read; `x`, `y`: the player's own stick, before the auto-turn.
+float WithTilt(float x, float y) {
+    const float inject = pitchinject::Current(static_cast<uint32_t>(GetTickCount64()));
+    if (inject == 0.0f) return y;
+    const float out = pitchinject::Add(x, y, inject);
+    if (out != y) {
+        pitchinject::NoteServed();
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true)) {
+            Log("input: the boost steering reached the game: right stick Y %+.2f -> %+.2f (route %s)", y, out,
+                inputroute::RouteName(g_route.load(std::memory_order_relaxed)));
+        }
+    }
+    return out;
+}
+
+// The player's frame (input/StickFrame.h, docs/LOCK-ON.md): the left stick the game is about to read turned so that
+// forward is where the player looks.
+void InPlayersFrame(float* x, float* y) {
+    const float x0 = *x, y0 = *y;
+    if (!stickframe::TurnLeft(x, y, static_cast<uint32_t>(GetTickCount64()))) return;
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true)) {
+        Log("input: the left stick reached the game turned to where the player looks: (%+.2f,%+.2f) -> (%+.2f,%+.2f) (route %s)",
+            x0, y0, *x, *y, inputroute::RouteName(g_route.load(std::memory_order_relaxed)));
+    }
+}
+
+// The VR pad for the game: under lock-on its right stick is withheld (it turns the view).
+bool VrPadForGame(XPad& out, uint32_t* changes = nullptr) {
+    if (!VrPad(out, changes)) return false;
+    // The energy blade: a melee weapon's trigger is its switch, not the game's slash (blade/BladeInput.h).
+    blade::input::Apply(&out, static_cast<uint32_t>(GetTickCount64()));
+    if (changes) *changes += blade::input::Changes();
+    stickframe::HoldRight(&out, static_cast<uint32_t>(GetTickCount64()));
+    triggerhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // reloads by hand: an empty weapon's trigger
+    holsterhold::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // holsters: a grip behind the shoulder, a stowed weapon's trigger
+    swordpush::pad::Apply(&out, static_cast<uint32_t>(GetTickCount64()));  // the sword's push, `way boost`: a quick boost at the enemy
+    return true;
+}
+// Its buttons alone, for the calls that ask for one: a grip that is a holster's is not the shoulder weapon's.
+bool VrButtonsForGame(XPad& out) {
+    if (!VrPad(out)) return false;
+    triggerhold::Buttons(&out, static_cast<uint32_t>(GetTickCount64()));  // a weapon's part in the hand (docs/RELOAD-PARTS.md)
+    holsterhold::Buttons(&out, static_cast<uint32_t>(GetTickCount64()));
+    swordpush::pad::Buttons(&out, static_cast<uint32_t>(GetTickCount64()));
+    return true;
+}
+
 // ---- Counters (cumulative; the thread logs the differences) ---------------------------------------
 
 enum Count : int {
@@ -195,7 +270,7 @@ DWORD OnGetState(int slot, DWORD user, XINPUT_STATE* state) {
     Bump(kXReads);
     XPad vr;
     uint32_t packet = 0;  // the VR pad's change count: a new packet number whenever it changes
-    if (user != 0 || !state || !Injecting(Route::XInput) || !VrPad(vr, &packet)) return result;
+    if (user != 0 || !state || !Injecting(Route::XInput) || !VrPadForGame(vr, &packet)) return result;
     if (result == ERROR_SUCCESS) {
         const XPad merged = padmap::Merge(FromXInput(state->Gamepad), vr);
         ToXInput(merged, state->Gamepad);
@@ -205,6 +280,23 @@ DWORD OnGetState(int slot, DWORD user, XINPUT_STATE* state) {
         state->dwPacketNumber = packet;
         ToXInput(vr, state->Gamepad);
         result = ERROR_SUCCESS;
+    }
+    {
+        // The body lock's auto-turn on the right stick's X (a new packet number whenever it changes).
+        const float rx = state->Gamepad.sThumbRX / 32767.0f;
+        const float ry = state->Gamepad.sThumbRY / 32767.0f;
+        const float turned = WithTurn(rx), tilted = WithTilt(rx, ry);
+        if (turned != rx) state->Gamepad.sThumbRX = padmap::ToShort(turned);
+        if (tilted != ry) state->Gamepad.sThumbRY = padmap::ToShort(tilted);
+        // And the left stick in the player's frame.
+        float lx = state->Gamepad.sThumbLX / 32767.0f, ly = state->Gamepad.sThumbLY / 32767.0f;
+        InPlayersFrame(&lx, &ly);
+        if (lx != state->Gamepad.sThumbLX / 32767.0f || ly != state->Gamepad.sThumbLY / 32767.0f) {
+            state->Gamepad.sThumbLX = padmap::ToShort(lx);
+            state->Gamepad.sThumbLY = padmap::ToShort(ly);
+        }
+        state->dwPacketNumber += turninject::Changes() + pitchinject::Changes() + stickframe::Changes() + triggerhold::Changes() + holsterhold::Changes() +
+                                 swordpush::pad::Changes();
     }
     if (!padmap::IsNeutral(vr)) {
         Bump(kServedXInput);
@@ -515,7 +607,7 @@ DigitalData* SteamGetDigital(void* self, DigitalData* out, uint64_t input, uint6
         // Ours: answered entirely from the VR pad (at rest when the headset is not syncing it).
         const int index = steamvirtual::IsVirtualAction(action) ? steamvirtual::ActionIndex(action, false)
                                                                 : ActionOf(action, false);
-        const bool live = g_inject && g_route.load(std::memory_order_relaxed) != Route::XInput && VrPad(vr);
+        const bool live = g_inject && g_route.load(std::memory_order_relaxed) != Route::XInput && VrButtonsForGame(vr);
         const steamvirtual::Digital a = steamvirtual::DigitalAnswer(index, live, vr);
         out->state = a.state;
         out->active = a.active;
@@ -523,7 +615,7 @@ DigitalData* SteamGetDigital(void* self, DigitalData* out, uint64_t input, uint6
         return out;
     }
     const int index = ActionOf(action, false);
-    const bool live = Injecting(Route::Steam) && VrPad(vr);
+    const bool live = Injecting(Route::Steam) && VrButtonsForGame(vr);
     call(self, out, input, action);
     if (live && index >= 0 && padmap::SteamDigital(vr, static_cast<SteamAction>(index))) {
         out->state = true;
@@ -543,29 +635,53 @@ AnalogData* SteamGetAnalog(void* self, AnalogData* out, uint64_t input, uint64_t
     if (input == kFakeHandle || steamvirtual::IsVirtualAction(action)) {
         const int index = steamvirtual::IsVirtualAction(action) ? steamvirtual::ActionIndex(action, true)
                                                                 : ActionOf(action, true);
-        const bool vrLive = g_inject && g_route.load(std::memory_order_relaxed) != Route::XInput && VrPad(vr);
+        const bool vrLive = g_inject && g_route.load(std::memory_order_relaxed) != Route::XInput && VrPadForGame(vr);
         const steamvirtual::Analog a = steamvirtual::AnalogAnswer(index, vrLive, vr);
         out->mode = a.mode;
         out->x = a.x;
         out->y = a.y;
         out->active = a.active;
+        // The body lock's auto-turn: added to the right stick's X (the live route, 2026-12-22: the game reads
+        // 'right_analog_controls' through our own handle here).
+        if (vrLive && index == static_cast<int>(SteamAction::RightStick)) {
+            out->y = WithTilt(out->x, out->y);
+            out->x = WithTurn(out->x);
+        }
+        if (vrLive && index == static_cast<int>(SteamAction::LeftStick)) InPlayersFrame(&out->x, &out->y);
         if (a.x != 0.0f || a.y != 0.0f) NoteSteamServed(index);
         return out;
     }
     const int index = ActionOf(action, true);
-    const bool live = Injecting(Route::Steam) && VrPad(vr) && index >= 0;
+    const bool live = Injecting(Route::Steam) && VrPadForGame(vr) && index >= 0;
     float x = 0.0f, y = 0.0f;
     if (live) padmap::SteamAnalog(vr, static_cast<SteamAction>(index), x, y);
     const bool trigger = index == static_cast<int>(SteamAction::LeftTrigger) ||
                          index == static_cast<int>(SteamAction::RightTrigger);
     call(self, out, input, action);
-    if (!live || (x == 0.0f && y == 0.0f)) return out;
-    if (trigger) {
-        if (x > out->x) out->x = x;
-    } else {
-        out->x = x;
-        out->y = y;
+    if (!live) return out;
+    bool served = false;
+    if (x != 0.0f || y != 0.0f) {
+        if (trigger) {
+            if (x > out->x) out->x = x;
+        } else {
+            out->x = x;
+            out->y = y;
+        }
+        served = true;
     }
+    if (index == static_cast<int>(SteamAction::RightStick)) {
+        // The body lock's auto-turn, on top of the VR stick or a real pad's (when that one rests).
+        const float before = out->active || served ? out->x : 0.0f, up = out->active || served ? out->y : 0.0f;
+        const float turned = WithTurn(before), tilted = WithTilt(before, up);
+        if (turned != before || tilted != up) {
+            out->x = turned;
+            out->y = tilted;
+            served = true;
+        }
+    }
+    // The left stick, the VR one or a real pad's, in the player's frame.
+    if (index == static_cast<int>(SteamAction::LeftStick) && (out->active || served)) InPlayersFrame(&out->x, &out->y);
+    if (!served) return out;
     if (!out->active) out->mode = trigger ? padmap::kSteamModeTrigger : padmap::kSteamModeJoystickMove;
     out->active = true;
     NoteSteamServed(index);
@@ -836,11 +952,12 @@ void LogProbe(const Snapshot& now, const Snapshot& before) {
 }
 
 void ThreadMain() {
+    const exiting::ThreadScope scope("input");
     const bool hookRoutes = g_inject || g_probe;
     Snapshot second = Take(), tenSeconds = second;
     uint64_t secondAt = GetTickCount64(), tenAt = secondAt;
     int pass = 0;
-    while (g_running.load(std::memory_order_relaxed)) {
+    while (g_running.load(std::memory_order_relaxed) && !exiting::Leaving()) {
         if (hookRoutes) {
             TryHookXInput();
             TryHookSteam();

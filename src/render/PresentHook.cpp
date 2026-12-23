@@ -18,12 +18,28 @@
 
 #include <safetyhook.hpp>
 
+#include "body/DrawHide.h"
+#include "body/HeadXf.h"
+#include "common/Crumb.h"
+#include "common/Exiting.h"
 #include "common/Log.h"
+#include "effect/SwordEffect.h"
+#include "body/Vrik.h"
+#include "platform/CrumbLive.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
+#include "render/FramePace.h"
 #include "render/HookTarget.h"
+#include "render/LongFrameLive.h"
 #include "render/NsProbe.h"
+#include "render/NsReplay.h"
+#include "render/Palette.h"
+#include "render/RenderSize.h"
 #include "render/VTable.h"
+#include "ui/IconSwap.h"
+#include "ui/UiHooks.h"
+#include "ui/UiSplit.h"
+#include "xr/GameEyeSource.h"
 
 namespace rv::presenthook {
 namespace {
@@ -64,6 +80,10 @@ std::atomic<PFN_ResizeBuffers1> g_resize1{nullptr};
 std::atomic<bool> g_swapchainHooked{false};
 std::atomic<ID3D12CommandQueue*> g_queue{nullptr};
 std::atomic<ID3D12Device*> g_device{nullptr};
+// The window the game's swap chain presents to, and whether it was made windowed (the background
+// focus, platform/BackgroundFocus.h).
+std::atomic<HWND> g_window{nullptr};
+std::atomic<bool> g_windowed{true};
 thread_local int t_presentDepth = 0;
 
 // ---- The Arxan guard (HookTarget.h) ------------------------------------------------------------
@@ -142,14 +162,32 @@ template <typename T> T WaitForTrampoline(const std::atomic<T>& slot) {
 // calls are the same frame, and a TEST present shows nothing.
 void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) return;
+    longframe::FrameStart();  // `long` in rubiconvr_pace.txt: which part of a long frame was late (off: one load each)
+    exiting::OnPresent(GetTickCount64());  // a game still presenting is not closing (common/Exiting.h)
+    crumb::FrameNow();                     // where a frame stands, for the crash report (common/Crumb.h): stores only
     framecopy::NotePresent();
     nsprobe::OnPresent();  // M2 P1: the native-stereo probe's burst clock (off: returns at once)
+    crumb::At(crumb::Place::Camera);
     camwrite::OnPresent();  // M2 P2: the camera write's frame clock and its Present write (off: returns)
+    crumb::At(crumb::Place::Body);
+    vrik::OnPresent();  // M3, the VRIK body's `present` hook point (off: returns at once)
+    rendersize::OnPresent();  // the render size's 30 s summary (off: returns)
+    drawhide::OnPresent();    // the head's draws: the next frame's looks (one store)
+    palette::OnPresent();     // the AC's bone palettes: the frame ends, before its lists run again (off: returns)
+    effect::OnPresent();      // the sword's own effect (off: one load)
+    headxf::OnPresent();      // the head's transform from the draws (off: one load)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");
-    if (!framecopy::Wanted()) return;
+    const bool screen = framecopy::Wanted();
+    const bool eyes = stereo::gameeyes::Wanted();  // M2 P3: alternate-eye rendering (off: false)
+    const bool native = nsreplay::Armed();         // native stereo: the frame's lists again, for the right eye
+    // The VR UI's split (ui/UiSplit.h; off without rubiconvr_vr_ui.txt) needs the output's size and the queue
+    // even while the screen's copies are off.
+    const bool ui = uisplit::Enabled();
+    if (!screen && !eyes && !native && !ui) return;
     ID3D12CommandQueue* queue = g_queue.load(std::memory_order_acquire);
     if (!queue) return;
+    crumb::At(crumb::Place::Screen);
     // Flip-model swap chains rotate their buffers: the current index is the one being presented.
     IDXGISwapChain3* swapchain3 = nullptr;
     if (FAILED(self->QueryInterface(IID_PPV_ARGS(&swapchain3))) || !swapchain3) return;
@@ -157,7 +195,28 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     swapchain3->Release();
     ID3D12Resource* buffer = nullptr;
     if (SUCCEEDED(self->GetBuffer(index, IID_PPV_ARGS(&buffer))) && buffer) {
-        framecopy::Submit(buffer, queue);
+        // The VR UI's image first (docs/VR-UI.md 5): our UI texture is copied out on this queue BEFORE native
+        // stereo's replay is queued, so the copy holds the game's own UI pass. The replay's UI lists then draw the
+        // same UI into our texture again, after the copy: nothing reads that before the game's next frame clears
+        // it, so it is harmless (and the eyes' images never get the UI: both lists were redirected).
+        // The camera the mod wrote for this image, if it did: the split's safety net compares it with the picture.
+        if (ui) {
+            const stereo::aer::Tag tag = native ? camwrite::TagCurrentPresent() : stereo::aer::Tag{};
+            const stereo::Fov& f = tag.view.fov;
+            const uisplit::Camera camera{tag.world, ui::TangentsOf(f.angleLeft, f.angleRight, f.angleUp, f.angleDown)};
+            crumb::At(crumb::Place::Hud);
+            uisplit::OnPresent(buffer, queue, tag.native ? &camera : nullptr);
+        }
+        // The VR controllers' buttons in the game's own pictures (ui/IconSwap.h; off: one load).
+        icons::OnPresent(buffer, queue);
+        // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
+        // then holds the right eye's picture) and copies that.
+        if (native) crumb::At(crumb::Place::RightEye);
+        const bool nativeEyes = native && nsreplay::OnPresent(buffer, queue);
+        crumb::At(crumb::Place::Copy);
+        if (screen) framecopy::Submit(buffer, queue, nativeEyes ? nsreplay::GuardFrame() : 0);
+        // The eye this image was drawn for, from the camera write's own record (xr/AerTag.h).
+        if (eyes && !nativeEyes) stereo::gameeyes::Submit(buffer, queue, camwrite::TagCurrentPresent());
         buffer->Release();
     }
 }
@@ -167,7 +226,19 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flag
     PresentScope scope;
     if (PresentRecursing()) return S_OK;
     OnPresent(self, flags);
-    return call(self, sync, flags);
+    // Frame pacing (render/FramePace.h, pace/PaceMath.h): one game frame for each headset frame. A frame is one
+    // outermost Present that shows something; the hold comes after the game's own Present returned.
+    const bool frame = t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST);
+    if (frame) pace::FrameQueued(g_queue.load(std::memory_order_acquire));
+    if (frame) longframe::Stamp(longframe::kOurs);
+    if (frame) crumb::At(crumb::Place::GamePresent);
+    const HRESULT hr = call(self, sync, flags);
+    if (frame) crumb::At(crumb::Place::Pace);
+    if (frame) longframe::Stamp(longframe::kPresent);
+    if (frame) pace::HoldAfterPresent();
+    if (frame) longframe::Stamp(longframe::kReleased);
+    if (frame) crumb::At(crumb::Place::Game);
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT flags,
@@ -176,23 +247,54 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
     PresentScope scope;
     if (PresentRecursing()) return S_OK;
     OnPresent(self, flags);
-    return call(self, sync, flags, params);
+    const bool frame = t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST);
+    if (frame) pace::FrameQueued(g_queue.load(std::memory_order_acquire));
+    if (frame) longframe::Stamp(longframe::kOurs);
+    if (frame) crumb::At(crumb::Place::GamePresent);
+    const HRESULT hr = call(self, sync, flags, params);
+    if (frame) crumb::At(crumb::Place::Pace);
+    if (frame) longframe::Stamp(longframe::kPresent);
+    if (frame) pace::HoldAfterPresent();
+    if (frame) longframe::Stamp(longframe::kReleased);
+    if (frame) crumb::At(crumb::Place::Game);
+    return hr;
 }
 
 // The game's buffers go: the copies already queued on its queue are let finish first (the owner's
 // earlier AC6 project drained its queues here). The XR queue only reads the mod's own slot
 // textures, never the game's buffers, so it needs no wait. A resize is rare (a settings change).
 void BeforeResize(UINT width, UINT height) {
-    const bool drained = framecopy::Drain(500);
+    // The UI split's drain always runs: it also forgets the output's size (the UI target is learned again).
+    const bool uiDrained = uisplit::Drain(500);
+    const bool drained =
+        framecopy::Drain(500) && stereo::gameeyes::Drain(500) && nsreplay::Drain(500) && uiDrained;
     Log("present: the game resizes its swap chain to %ux%u%s", width, height,
         drained ? "" : " (the mod's last copy had not finished after 500 ms)");
+}
+
+// The buffers' size now (for the render size's log).
+void MadeSize(IDXGISwapChain* swapchain, UINT* width, UINT* height) {
+    DXGI_SWAP_CHAIN_DESC made{};
+    *width = *height = 0;
+    if (swapchain && SUCCEEDED(swapchain->GetDesc(&made))) {
+        *width = made.BufferDesc.Width;
+        *height = made.BufferDesc.Height;
+    }
 }
 
 HRESULT STDMETHODCALLTYPE HookResizeBuffers(IDXGISwapChain* self, UINT count, UINT width, UINT height,
                                             DXGI_FORMAT format, UINT flags) {
     const auto call = WaitForTrampoline(g_resize);
     BeforeResize(width, height);
-    return call(self, count, width, height, format, flags);
+    UINT w = width, h = height;
+    rendersize::SwapchainOverride(&w, &h);  // only with "swapchain" in rubiconvr_render_size.txt
+    const HRESULT hr = call(self, count, w, h, format, flags);
+    if (rendersize::Enabled()) {
+        UINT mw = 0, mh = 0;
+        MadeSize(self, &mw, &mh);
+        rendersize::NoteSwapchain("ResizeBuffers", width, height, w, h, mw, mh);
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HookResizeBuffers1(IDXGISwapChain3* self, UINT count, UINT width, UINT height,
@@ -200,7 +302,15 @@ HRESULT STDMETHODCALLTYPE HookResizeBuffers1(IDXGISwapChain3* self, UINT count, 
                                              IUnknown* const* queues) {
     const auto call = WaitForTrampoline(g_resize1);
     BeforeResize(width, height);
-    return call(self, count, width, height, format, flags, nodeMasks, queues);
+    UINT w = width, h = height;
+    rendersize::SwapchainOverride(&w, &h);
+    const HRESULT hr = call(self, count, w, h, format, flags, nodeMasks, queues);
+    if (rendersize::Enabled()) {
+        UINT mw = 0, mh = 0;
+        MadeSize(self, &mw, &mh);
+        rendersize::NoteSwapchain("ResizeBuffers1", width, height, w, h, mw, mh);
+    }
+    return hr;
 }
 
 template <typename Fn>
@@ -268,16 +378,33 @@ void RememberPresentQueue(IUnknown* deviceOrQueue) {
             : "");
     nsprobe::OnSwapchain(device, queue);  // M2 P1 (off: returns at once)
     camwrite::OnSwapchain(queue);         // M2 P2 (off: returns at once)
+    uihooks::OnSwapchain(device);         // the VR UI split, late if D3D12CreateDevice was missed (off: returns)
 }
 
 HRESULT STDMETHODCALLTYPE HookCreateSwapChain(IDXGIFactory* self, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc,
                                               IDXGISwapChain** out) {
-    const HRESULT hr = g_createSwapChain(self, device, desc, out);
+    // The render size (render/RenderSize.h): with "swapchain" in its switch, the buffers at its size;
+    // the game's own description is left as it gave it.
+    DXGI_SWAP_CHAIN_DESC local{};
+    DXGI_SWAP_CHAIN_DESC* use = desc;
+    if (desc) {
+        local = *desc;
+        if (rendersize::SwapchainOverride(&local.BufferDesc.Width, &local.BufferDesc.Height)) use = &local;
+    }
+    const HRESULT hr = g_createSwapChain(self, device, use, out);
+    if (SUCCEEDED(hr) && out && *out && desc && rendersize::Enabled()) {
+        UINT mw = 0, mh = 0;
+        MadeSize(*out, &mw, &mh);
+        rendersize::NoteSwapchain("CreateSwapChain", desc->BufferDesc.Width, desc->BufferDesc.Height,
+                                  use->BufferDesc.Width, use->BufferDesc.Height, mw, mh);
+    }
     if (SUCCEEDED(hr) && out && *out) {
         if (desc) {
             Log("swapchain: CreateSwapChain %ux%u format=%d buffers=%u effect=%d windowed=%d",
                 desc->BufferDesc.Width, desc->BufferDesc.Height, static_cast<int>(desc->BufferDesc.Format),
                 desc->BufferCount, static_cast<int>(desc->SwapEffect), desc->Windowed);
+            g_windowed.store(desc->Windowed != FALSE, std::memory_order_relaxed);
+            g_window.store(desc->OutputWindow, std::memory_order_release);
         }
         RememberPresentQueue(device);
         InstallSwapchainHooks(*out);
@@ -298,6 +425,8 @@ HRESULT STDMETHODCALLTYPE HookCreateSwapChainForHwnd(IDXGIFactory2* self, IUnkno
     const HRESULT hr = g_createSwapChainForHwnd(self, device, hwnd, desc, fullscreen, restrictTo, out);
     if (SUCCEEDED(hr) && out && *out) {
         LogSwapchain("CreateSwapChainForHwnd", desc);
+        g_windowed.store(!fullscreen || fullscreen->Windowed != FALSE, std::memory_order_relaxed);
+        g_window.store(hwnd, std::memory_order_release);
         RememberPresentQueue(device);
         InstallSwapchainHooks(*out);
     }
@@ -385,5 +514,9 @@ static bool InstallOnce() {
 ID3D12CommandQueue* Queue() { return g_queue.load(std::memory_order_acquire); }
 ID3D12Device* Device() { return g_device.load(std::memory_order_acquire); }
 bool SwapchainSeen() { return g_swapchainHooked.load(std::memory_order_acquire); }
+HWND Window() { return g_window.load(std::memory_order_acquire); }
+bool MadeWindowed() { return g_windowed.load(std::memory_order_relaxed); }
+
+bool InPresent() { return t_presentDepth > 0; }
 
 }  // namespace rv::presenthook

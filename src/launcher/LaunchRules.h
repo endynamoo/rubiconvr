@@ -76,17 +76,24 @@ inline std::wstring Refusal(const ProcessCheck& check) {
         for (const std::wstring& n : check.eac) names += (names.empty() ? L"" : L", ") + n;
         return L"Easy Anti-Cheat is running (" + names +
                L"). Rubicon Eyes plays offline only, without it, and never touches it. Close the game, "
-               L"wait for Easy Anti-Cheat to exit, then press Start in VR again. Steam's Play button "
+               L"wait for Easy Anti-Cheat to exit, then press Play again. Steam's Play button "
                L"still starts the normal game with Easy Anti-Cheat.";
     }
     if (check.gameRunning) {
-        return L"Armored Core VI is already running. Close it first, then press Start in VR again.";
+        return L"Armored Core VI is already running. Close it first, then press Play again.";
     }
     if (!check.steamRunning) {
-        return L"Steam is not running. Start Steam and sign in, then press Start in VR again (the game "
+        return L"Steam is not running. Start Steam and sign in, then press Play again (the game "
                L"needs Steam, even offline).";
     }
     return {};
+}
+
+// The same question again just before our own game, made and still asleep, may run: that one is ours, and only Easy Anti-Cheat counts.
+inline std::wstring RefusalToWake(ProcessCheck check) {
+    check.gameRunning = false;
+    check.steamRunning = true;
+    return Refusal(check);
 }
 
 // --- The game's environment -----------------------------------------------------------------

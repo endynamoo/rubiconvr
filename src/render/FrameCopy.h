@@ -19,7 +19,12 @@ bool Wanted();
 
 // The present thread, before the game's Present: the back buffer (in PRESENT) into a free slot,
 // on `queue` (the swap chain's own), with a fence signalled after it. Never waits.
-void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue);
+// `guardFrame`: the game frame the image shows when native stereo's scan will judge it (render/NsReplay.h
+// GuardFrame; 0: none).
+void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, uint64_t guardFrame = 0);
+// The camera guard (nstereo/CamGuard.h): the image of game frame `guardFrame` was drawn with the game's own
+// camera, not ours: it is never handed to the XR thread (the screen keeps the image before it).
+void Withhold(uint64_t guardFrame);
 
 // ResizeBuffers: the game's buffers are about to go. Waits (at most `ms`) for the copies already
 // queued on the game's queue. Returns whether they finished.

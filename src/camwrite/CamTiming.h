@@ -13,6 +13,7 @@
 //   does not hold our value there, the frame was not drawn from ours (a miss: flicker).
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -177,5 +178,195 @@ struct WritePacer {
         return periodMs - windowMs - phase;
     }
 };
+
+// Whether the spinning watcher may hand its core to another thread now (SwitchToThread: when another thread is
+// ready there, a whole time slice goes, and a game write in it stays the game's camera for that long). `sinceMs`:
+// since this frame's first game write was seen (negative: none seen yet). Yes: 1 to 3 ms after it (the frame's
+// cameras are written, each slot within some tenths of a millisecond of the first; the next frame's are 4 ms or
+// more away at 240 frames a second), and when the next one is overdue (WriteRest::OverdueMs). That was a flat 100 ms until run79
+// (WriteRest, "Overdue"). Only where the timer for WriteRest's naps is missing does the overdue part count.
+inline constexpr double kYieldFromMs = 1.0, kYieldToMs = 3.0;
+inline bool MayYield(double sinceMs, double overdueMs) {
+    if (sinceMs < 0) return true;
+    return (sinceMs >= kYieldFromMs && sinceMs <= kYieldToMs) || sinceMs >= overdueMs;
+}
+
+// How long the spinning watcher may rest after a frame's game write (docs/FRAME-PACING.md, "Our spinning threads"). The game
+// writes its cameras once a frame, all slots within some tenths of a millisecond, and the next frame's cannot come sooner than a
+// frame can be made. How soon that is, is measured: the shortest gap of the last kGaps frames. The rest ends at half of it, so a
+// frame twice as fast as every one of the last hundred would still be caught, and a timer that wakes late has as much to spare.
+//   Runs 76 and 77 (20,025 frames, 5 minutes, a fight and the first mission): the shortest gap was 3.2 and 11.7 ms; no write
+//   would have come inside a rest, nor within 1 ms after one.
+// Nothing learned yet, or a gap over kLoadMs (a load: what follows may be another kind of scene): spin until kGaps frames are known.
+// No write for kIdleMs (a menu, a load): a look each millisecond.
+//
+// Overdue (run79, 2026-12-22): 98 to 103 ms from one camera write to the next, about once a second. The watcher has the highest priority
+// and spun until exactly 100 ms after a write before it gave its core away: a thread of the game's that is ready on that core, and that
+// the next camera write needs, waited for it that long. Of the 210 gaps over 60 ms in its log 11 were 90 to 100.4 ms
+// long and 159 were 100.5 to 103.9, in the briefing too, where native stereo held nothing. So the watcher naps, kNapMs at a time with a look between two:
+// - after the rest, up to three quarters of the shortest frame: what its waking pushed aside can finish;
+// - from the moment a write is overdue until it comes: 1.5 times the usual frame, kOverMostMs at most, also while nothing is learned.
+// On real threads, one bound to the watcher's core in every 10th frame of 8 ms: 101 to 105 ms each time as it was, 16 to 20 now.
+// A nap and not SwitchToThread: the core is free for a thread of any priority, also one bound to it, and the timer brings the watcher
+// back after about a millisecond, not after a time slice of the other's (run39: whole frames from the game's camera). What the game
+// writes in a nap is seen by the Present or the render thread's first list if they come first (Covers).
+//
+// Runs 80 and 81: not always. The game's own camera came through in 60 and 48 frames of 14 and 16 seconds, 2 in as many of run74, and
+// the image jumped to its lens and back (73 and 19 changes of the eye's size, 1 to 3 in every run before): a nap ends some tenths of a
+// millisecond after the write it let happen. On processors no thread of the game's is tied to (OwnCores.h) nobody waits for the
+// watcher, so there it does not nap in play: only when a write is three usual frames late, 40 to 100 ms (a hitch, a menu, a load).
+class WriteRest {
+public:
+    static constexpr double kNapMs = 0.5, kNapShare = 0.75;
+    static constexpr double kOverShare = 1.5, kOverLeastMs = 6.0, kOverMostMs = 30.0;
+    static constexpr double kOwnShare = 3.0, kOwnLeastMs = 40.0, kOwnMostMs = 100.0;  // on processors of its own
+    static constexpr int kKnown = 8;  // so many frames make a usual one
+    static constexpr int kGaps = 120;
+    static constexpr double kShare = 0.5, kFromMs = 1.0, kMostMs = 8.0, kLeastMs = 1.0, kLoadMs = 200.0, kIdleMs = 1000.0;
+
+    void OnGameWrite(double nowMs) {
+        if (lastMs_ >= 0) {
+            const double gap = nowMs - lastMs_;
+            if (gap < 1.0) return;  // the same frame
+            if (gap > kLoadMs) {
+                n_ = 0;
+                usual_ = 0;
+            } else {
+                gap_[n_++ % kGaps] = gap;
+                if (n_ >= 2 * kGaps) n_ -= kGaps;  // (stays "full", never overflows)
+            }
+        }
+        lastMs_ = nowMs;
+        untilMs_ = 0;
+        if (const int known = (std::min)(n_, kGaps); known >= kKnown) {
+            double sorted[kGaps];
+            std::copy(gap_, gap_ + known, sorted);
+            std::nth_element(sorted, sorted + known / 2, sorted + known);
+            usual_ = sorted[known / 2];
+        }
+        if (n_ < kGaps) return;
+        shortest_ = *std::min_element(gap_, gap_ + kGaps);
+        const double until = std::min(shortest_ * kShare, kMostMs);
+        if (until - kFromMs >= kLeastMs) untilMs_ = until;
+    }
+    // How long to sleep now (0: look again at once).
+    double SleepMs(double nowMs) const {
+        if (lastMs_ < 0) return 0;
+        const double since = nowMs - lastMs_;
+        if (since >= kIdleMs) return 1.0;
+        return since >= kFromMs && since < untilMs_ - 0.5 ? untilMs_ - since : 0;
+    }
+    // How long to nap where it would spin (0: spin on). `afterRest`: also in the part after the rest.
+    double NapMs(double nowMs, bool afterRest) const {
+        if (lastMs_ < 0) return kNapMs;  // no write seen yet
+        const double since = nowMs - lastMs_;
+        if (since >= OverdueMs()) return kNapMs;
+        return afterRest && !own_ && untilMs_ > 0 && since >= untilMs_ - 0.5 && since + kNapMs <= shortest_ * kNapShare ? kNapMs : 0;
+    }
+    // A write later than this after the one before is overdue.
+    double OverdueMs() const {
+        if (own_) return usual_ > 0 ? (std::clamp)(usual_ * kOwnShare, kOwnLeastMs, kOwnMostMs) : kOwnMostMs;
+        return usual_ > 0 ? (std::clamp)(usual_ * kOverShare, kOverLeastMs, kOverMostMs) : kOverMostMs;
+    }
+    // Whether the watcher spins where no thread of the game's is tied to (OwnCores.h).
+    void OnOwnCores(bool own) { own_ = own; }
+    double UsualMs() const { return usual_; }          // the middle one of the frames known; 0: too few
+    double UntilMs() const { return untilMs_; }        // after a frame's write; 0: it does not rest
+    double ShortestMs() const { return n_ < kGaps ? 0 : shortest_; }
+
+private:
+    double gap_[kGaps] = {};
+    int n_ = 0;
+    double lastMs_ = -1, untilMs_ = 0, shortest_ = 0, usual_ = 0;
+    bool own_ = false;
+};
+
+// Whether a visit at `source` (its timing bit) writes the cameras: its own word, or it stands in for the napping watcher.
+inline bool Covers(uint32_t timing, uint32_t source, uint32_t thread, bool napping) {
+    return (timing & source) || (napping && (timing & thread));
+}
+
+// What the watcher did with its core between two camera writes of the game's: the line for a long gap (run79 could not say), and how
+// often an overdue write came right after the core was given away. Times in ms, any clock.
+class CoreBook {
+public:
+    static constexpr double kSlowMs = 50.0, kSoonMs = 2.0;
+    struct Slow {
+        double gapMs = 0, usualMs = 0, overdueMs = 0;
+        double restMs = 0;      // the rest and naps before it was overdue, together
+        double firstNapMs = -1; // after the write before: the first nap of the overdue part (-1: none)
+        double backMs = -1;     // how long the watcher had been back on its core when it saw the write (-1: it never left it)
+        double longestMs = 0;   // the longest time away
+        uint32_t naps = 0, core = 0, cores = 0;
+    };
+    // The watcher was away from its core (a rest, a nap).
+    void Away(double fromMs, double toMs, bool overdue, uint32_t core) {
+        core_ = core;
+        back_ = toMs;
+        if (fromMs < last_) return;  // a visit saw the write in this very nap: it belongs to the gap that is over
+        const double ms = toMs - fromMs;
+        now_.longestMs = (std::max)(now_.longestMs, ms);
+        seen_ |= 1ull << (core & 63);
+        if (!overdue) {
+            now_.restMs += ms;
+            return;
+        }
+        if (!now_.naps++ && last_ >= 0) now_.firstNapMs = fromMs - last_;
+    }
+    static constexpr uint32_t kSameCore = ~0u;  // seen by a visit: the watcher is where it was last
+    // A camera write of the game's was seen. True: a long gap, `out` says what was going on.
+    bool OnGameWrite(double nowMs, double usualMs, double overdueMs, uint32_t core, Slow* out) {
+        const double gap = last_ >= 0 ? nowMs - last_ : 0;
+        if (last_ >= 0 && gap < 1.0) return false;  // the same frame
+        const bool slow = gap >= kSlowMs;
+        if (last_ >= 0 && now_.naps) {
+            ++overdue_;
+            if (gap - now_.firstNapMs <= kSoonMs) ++soon_;
+        }
+        if (slow) {
+            if (core == kSameCore) core = core_;
+            seen_ |= 1ull << (core & 63);
+            *out = now_;
+            out->gapMs = gap;
+            out->usualMs = usualMs;
+            out->overdueMs = overdueMs;
+            out->backMs = back_ >= last_ ? nowMs - back_ : -1;
+            out->core = core;
+            out->cores = static_cast<uint32_t>(std::popcount(seen_));
+        }
+        last_ = nowMs;
+        now_ = Slow{};
+        seen_ = 0;
+        return slow;
+    }
+    // Since the last call: overdue writes, and those within kSoonMs of the core being given away.
+    void Take(uint32_t* overdue, uint32_t* soon) {
+        *overdue = overdue_;
+        *soon = soon_;
+        overdue_ = soon_ = 0;
+    }
+
+private:
+    Slow now_;
+    double last_ = -1, back_ = -1;
+    uint64_t seen_ = 0;
+    uint32_t overdue_ = 0, soon_ = 0, core_ = 0;
+};
+
+inline std::string SlowText(const CoreBook::Slow& s) {
+    char t[640], nap[200], back[80];
+    if (s.naps)
+        std::snprintf(nap, sizeof(nap), "then gave its core away %u times until the write came, %.1f ms after the first of them", s.naps,
+                      s.gapMs - s.firstNapMs);
+    else
+        std::snprintf(nap, sizeof(nap), "and SPUN ON until the write came");
+    if (s.backMs >= 0) std::snprintf(back, sizeof(back), "last back on it %.1f ms before the write", s.backMs);
+    else std::snprintf(back, sizeof(back), "it never left it");
+    std::snprintf(t, sizeof(t),
+                  "%.1f ms from one camera write of the game's to the next (usually %.1f): our watcher rested for %.1f ms, spun until a write was "
+                  "overdue (%.1f), %s; %s, the longest time away %.1f ms; on core %u (%u core%s since the write before)",
+                  s.gapMs, s.usualMs, s.restMs, s.overdueMs, nap, back, s.longestMs, s.core, s.cores, s.cores == 1 ? "" : "s");
+    return t;
+}
 
 }  // namespace rv::camwrite

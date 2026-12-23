@@ -18,9 +18,12 @@ set(RV_SAFETYHOOK_SOURCES
     externals/safetyhook/safetyhook.cpp
     externals/safetyhook/Zydis.c
 )
+# How the files we ship are built (docs/TRUST.md); /sdl is for our own code, not the vendored.
+include(cmake/TrustedFiles.cmake)
+set_source_files_properties(${RV_SAFETYHOOK_SOURCES} PROPERTIES COMPILE_OPTIONS "/sdl-")
 
 # --- The version --------------------------------------------------------------------------
-# -DRUBICONVR_VERSION=x.y.z sets it; otherwise the newest v<x.y.z> tag from `git describe`, and
+# -DRUBICONVR_VERSION=x.y.z sets it (x.y.z-rcN for a release candidate); otherwise the newest such v tag from `git describe`, and
 # 0.0.1 before the first tag. -DRUBICONVR_COMMIT sets the commit for a build without git.
 set(RUBICONVR_VERSION "" CACHE STRING "The mod's version (empty: from git, else 0.0.1)")
 set(RUBICONVR_COMMIT "" CACHE STRING "The commit built (empty: from git)")
@@ -32,7 +35,7 @@ if(GIT_FOUND)
         execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --long --match "v[0-9]*" HEAD
                         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE RV_DESCRIBE
                         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        if(RV_DESCRIBE MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)")
+        if(RV_DESCRIBE MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?)-[0-9]+-g")
             set(RV_VERSION "${CMAKE_MATCH_1}")
         endif()
     endif()
@@ -50,11 +53,12 @@ endif()
 if(RV_VERSION STREQUAL "")
     set(RV_VERSION "0.0.1")
 endif()
-# The numbers for the version block (Mod.rc): 0.0.1 -> 0,0,1,0.
+# The numbers for the version block (Mod.rc): 0.0.1 -> 0,0,1,0 and 0.1.0-rc2 -> 0,1,0,2.
 string(REGEX MATCHALL "[0-9]+" RV_VERSION_PARTS "${RV_VERSION}")
 list(APPEND RV_VERSION_PARTS 0 0 0 0)
 list(SUBLIST RV_VERSION_PARTS 0 4 RV_VERSION_PARTS)
 list(JOIN RV_VERSION_PARTS "," RV_RC_VERSION)
+list(JOIN RV_VERSION_PARTS "." RV_MANIFEST_VERSION)
 message(STATUS "RubiconVR ${RV_VERSION} (${RV_COMMIT})")
 
 # A header rather than compile definitions: the commit changes with every commit, and only Mod.rc
@@ -73,9 +77,11 @@ add_library(rubiconvr SHARED
     src/loader/AsiMain.cpp
     src/loader/Mod.rc
     src/common/Log.cpp
+    src/platform/CleanExit.cpp
     src/platform/StartupWatch.cpp
     src/render/FrameCopy.cpp
     src/render/PresentHook.cpp
+    src/render/RenderSize.cpp
     src/xr/XrScreen.cpp
     # --- XR stereo: native stereo's headset side (src/xr/XrStereo.h) ---
     src/xr/XrStereo.cpp
@@ -107,6 +113,9 @@ target_compile_options(rubiconvr PRIVATE
 )
 
 target_link_libraries(rubiconvr PRIVATE version d3d12 dxgi)
+# In front of the C runtime's entry: at the process's end our static objects are not destroyed (src/loader/AsiMain.cpp).
+target_link_options(rubiconvr PRIVATE "/ENTRY:RubiconDllEntry")
+rv_trusted_build(rubiconvr)
 
 # --- OpenXR ---------------------------------------------------------------------------------
 # The OpenXR loader (Apache-2.0), built static into the mod: as Genkō's CMakeLists.txt at 088f0ed6b
@@ -120,7 +129,7 @@ set(BUILD_LOADER ON CACHE BOOL "" FORCE)
 FetchContent_Declare(
     openxr
     GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
-    GIT_TAG release-1.0.34
+    GIT_TAG 288d3a7ebc1ad959f62d51da75baa3d27438c499 # release-1.0.34, by its commit: a tag can be moved
 )
 # OpenXR looks for Python with a module CMake has removed (CMP0148). Python is only needed to
 # regenerate files this release already includes, so the search is skipped.
@@ -131,6 +140,7 @@ target_include_directories(rubiconvr PRIVATE ${openxr_SOURCE_DIR}/include)
 target_link_libraries(rubiconvr PRIVATE openxr_loader)
 # The loader with the mod's static C runtime (below).
 set_property(TARGET openxr_loader PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+rv_trusted_library(openxr_loader "${openxr_SOURCE_DIR}")
 # --- end OpenXR -----------------------------------------------------------------------------
 
 # The static C runtime: the mod must load on a PC without the Visual C++ runtime (it would fail
@@ -163,6 +173,7 @@ function(rv_selftest name)
         target_compile_definitions(${name} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
     endif()
     target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/permissive-;/utf-8;/W3>")
+    rv_trusted_build(${name})  # as the mod is built, so the hook tests run under the same guards
     set_target_properties(${name} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
         RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
@@ -184,6 +195,11 @@ rv_selftest(screen_math_selftest)
 rv_selftest(frame_ring_selftest)
 # M1: the hook guard, nothing hooked in the game's exe (src/render/HookTarget.h).
 rv_selftest(hook_target_selftest)
+# The mod's exit (docs/EXIT.md): the phases, the threads' register and the bounded wait (src/common/Exiting.h); how the
+# XR thread leaves a session (src/xr/XrExit.h); and the ExitProcess hook itself, in processes of its own.
+rv_selftest(exiting_selftest)
+rv_selftest(xr_exit_selftest)
+rv_selftest(exit_hook_selftest SAFETYHOOK SOURCES src/platform/CleanExit.cpp src/common/Log.cpp)
 # --- XR stereo -------------------------------------------------------------------------------
 # Native stereo's headset side: the eye math and reversed-Z off-axis projection (src/xr/StereoMath.h),
 # pairing eye images by frame id (src/xr/StereoKeying.h), the lock-free pose snapshot for the game's
@@ -203,10 +219,17 @@ rv_selftest(panel_follow_selftest)
 # xr/XrBindings.h). dxguid: the DirectInput GUIDs for the probe's own keyboard device.
 target_sources(rubiconvr PRIVATE
     src/xr/XrInput.cpp
+    src/xr/HandTrackLive.cpp
     src/input/InputHooks.cpp
 )
 target_link_libraries(rubiconvr PRIVATE dxguid)
 rv_selftest(pad_map_selftest)
+# The right stick's up and down in play: the game's D-pad, and never by accident (input/StickDpad.h).
+rv_selftest(stick_dpad_selftest)
+# A controller the headset does not see, and the hands' words (xr/HandTrack.h).
+rv_selftest(hand_track_selftest)
+# The hands for the moment their picture lights up (xr/HandLead.h).
+rv_selftest(hand_lead_selftest)
 rv_selftest(input_route_selftest)
 # --- end VR controls --------------------------------------------------------------------------
 
@@ -224,6 +247,8 @@ rv_selftest(ns_pass_selftest)
 rv_selftest(ns_burst_selftest)
 rv_selftest(ns_camera_selftest)
 rv_selftest(ns_slots_selftest SOURCES src/probe/D3D12Slots.c)
+# Native stereo step 1: the view-constant scan of the game's CPU-visible buffers (src/probe/ViewConstScan.h).
+rv_selftest(ns_viewconst_selftest)
 # --- end NS probe -----------------------------------------------------------------------------
 
 # --- Game bridge ------------------------------------------------------------------------------
@@ -236,7 +261,7 @@ target_sources(rubiconvr PRIVATE
     src/bridge/Bridge.cpp
 )
 # The image's sections, the write policy, the region cache, pointer chains (bridge/Memory.h).
-rv_selftest(bridge_memory_selftest)
+rv_selftest(bridge_memory_selftest SOURCES src/bridge/Memory.cpp)
 # The pattern parser, the scan and the RIP-relative resolve (bridge/Signature.h).
 rv_selftest(bridge_signature_selftest)
 # The version gate, OK/MOVED/MISSING, the real registry's shape, features and the status file.
@@ -254,13 +279,223 @@ target_sources(rubiconvr PRIVATE src/render/CamWrite.cpp)
 rv_selftest(cam_math_selftest)
 rv_selftest(cam_config_selftest)
 rv_selftest(cam_timing_selftest)
+# The camera trace (src/camtrace/CamTrace.h, docs/CAM-TRACE.md): a per-frame record of every camera write
+# while rubiconvr_cam_trace.txt says `on`, then rubiconvr_cam_trace.csv and the statistics in the log
+# (tools/cam_trace_report.py reads the CSV; its own tests: python -I tests/cam_trace_report_test.py).
+target_sources(rubiconvr PRIVATE src/render/CamTraceLive.cpp)
+rv_selftest(cam_trace_selftest)
+# The camera's path (docs/CAMERA-PATH.md): the AC's place taken as the camera is written (src/body/LivePlace.h), and
+# the meter of camera against AC, frame by frame (src/camwrite/AcPath.h; `path csv`: rubiconvr_ac_path.csv).
+target_sources(rubiconvr PRIVATE src/render/AcPathLive.cpp)
+rv_selftest(ac_path_selftest)
 # --- end Camera write -------------------------------------------------------------------------
 
+# --- Frame pacing: one game frame for each headset frame, in phase with it (rubiconvr_pace.txt;
+# src/pace/PaceMath.h the rule, src/render/FramePace.cpp the hold in our Present hook) ---
+target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
+rv_selftest(pace_selftest)
+# The headset's real rate, measured (src/pace/HeadsetRate.h): run80, 72 Hz where the runtime said 120.
+rv_selftest(headset_rate_selftest)
+# The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
+rv_selftest(pace_replay_selftest)
+# How long every frame of the game took (the `frames:` line, src/pace/FrameTimes.h); tools/mission_budget.py reads it
+# (its own tests: python -I tests/mission_budget_test.py).
+rv_selftest(frame_times_selftest)
+# Long frames (`long`): which part was late, counts a second (src/pace/LongFrame.h; pipelines made: ShaderWatch).
+target_sources(rubiconvr PRIVATE src/render/LongFrameLive.cpp src/render/ShaderWatch.cpp)
+rv_selftest(long_frame_selftest)
+rv_selftest(long_frame_live_selftest SOURCES src/render/LongFrameLive.cpp)
+# --- end Frame pacing -------------------------------------------------------------------------
+
+# --- Eye render -------------------------------------------------------------------------------
+# M2 step P3, the first real stereo image (docs/NATIVE-STEREO-RESEARCH.md section 7): armed only by
+# rubiconvr_stereo.txt next to the game. Alternate-eye rendering through the camera write; each
+# Present's image copied for the eye it was drawn for (src/xr/GameEyeSource.cpp). Pure parts: the
+# tagging and pairing (src/xr/AerTag.h), the covering frustum (src/xr/EyeFrustum.h), the switch file
+# (src/camwrite/StereoConfig.h).
+target_sources(rubiconvr PRIVATE src/xr/GameEyeSource.cpp)
+rv_selftest(aer_tag_selftest)
+rv_selftest(eye_frustum_selftest)
+rv_selftest(stereo_config_selftest)
+# Native stereo steps 2 and 3 (docs/NATIVE-STEREO-RESEARCH.md 8g): armed only by rubiconvr_native.txt. The
+# frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
+# parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
+target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp src/render/RootSignatures.cpp)
+# `cut`: what an eye never sees of the image is not drawn (src/nstereo/EyeCut.h, docs/GPU-COST.md). The test runs the real
+# list mirror on Direct3D's software device.
+rv_selftest(eye_cut_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(eye_cut_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(eye_cut_selftest PRIVATE d3d12 dxgi d3dcompiler dxguid)
+# `gputime`: each of the right eye's lists timed on the graphics card (src/render/ListTimes.cpp).
+target_sources(rubiconvr PRIVATE src/render/ListTimes.cpp)
+rv_selftest(list_times_selftest SAFETYHOOK SOURCES src/render/ListTimes.cpp src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(list_times_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(list_times_selftest PRIVATE d3d12 dxgi dxguid)
+# `depth probe` in rubiconvr_upscale.txt: what the game does with the scene's depth target (read-only; nstereo/DepthTrace.h).
+target_sources(rubiconvr PRIVATE src/render/DepthProbe.cpp)
+rv_selftest(depth_trace_selftest)
+rv_selftest(nstereo_selftest)
+# Which constants the right eye's lists really read (src/nstereo/BoundPlaces.h: a table's constant buffers from its
+# root signature, the skipped places' book) and the ring reused under the scan, played through; no GPU.
+rv_selftest(bound_places_selftest SOURCES src/render/RootSignatures.cpp)
+target_compile_definitions(bound_places_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(bound_places_selftest PRIVATE d3d12)
+# The mirror lists: call for call the game's, the notes taken on the way, and what both cost (src/render/ListMirror.cpp,
+# src/nstereo/ListNotes.h, FrameGather.h), on real command lists that are never executed.
+rv_selftest(ns_record_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/render/RootSignatures.cpp src/common/Log.cpp)
+target_compile_definitions(ns_record_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(ns_record_selftest PRIVATE d3d12 dxgi dxguid)
+# Which constant buffer each descriptor holds, noted on the game's recording threads without a lock
+# (src/nstereo/SlotTable.h, docs/PERF-MISSION.md), against the map behind one lock it replaced; both timed.
+rv_selftest(slot_table_selftest)
+# The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
+# a benchmark on 1.2 MB.
+rv_selftest(ns_scan_selftest)
+# Its writes and their undoing (src/nstereo/PatchApply.h): the same as one by one, and what both cost in
+# write-combined memory.
+rv_selftest(ns_apply_selftest)
+# The camera guard (src/nstereo/CamGuard.h, docs/CAMERA-GUARD.md): was the frame drawn with our camera or the
+# game's own; the verdict from the scan's counts, the tolerances, the lens.
+rv_selftest(cam_guard_selftest)
+# The game's held fence signals (src/nstereo/SignalHold.h): in order, and no lock held across Direct3D (run60's hang).
+rv_selftest(signal_hold_selftest)
+# The game waiting on the CPU for a held signal (src/nstereo/StallWatch.h): told in a few ms, learned from good frames.
+rv_selftest(stall_watch_selftest)
+# Slow stretches (docs/DROPOUTS.md): the load rule (src/nstereo/LoadWatch.h), what the headset shows without a new pair
+# (src/xr/PairHold.h), and what holding the signals costs a slow game; the runs' timing played through.
+rv_selftest(dropout_selftest)
+# --- end Eye render ---------------------------------------------------------------------------
+# --- AC eyes ---------------------------------------------------------------------------------
+# M3, the AC's eyes (src/body/AcEyes.h, docs/AC-EYES.md): the player AC's skeleton and pose found
+# through the bridge (read-only), the head camera at the AC's head (`anchor ac` in the head file), and
+# the body probe (rubiconvr_body_probe.txt). Pure parts: the bone maths (body/BodyPose.h), the Havok
+# skeleton, RTTI and the walk over fake memory (body/Havok.h, BodyFind.h), the placement search
+# (body/BodyPlace.h), the eye anchor and the in-play gate (AcEyes.h).
+target_sources(rubiconvr PRIVATE src/body/AcEyes.cpp)
+rv_selftest(body_pose_selftest)
+rv_selftest(body_find_selftest)
+# Where the AC is, found by watching it move with the chase camera (body/BodyPlace.h).
+rv_selftest(body_place_selftest)
+# Which way the AC faces, found beside its position by watching it move (body/BodyTurn.h).
+rv_selftest(body_turn_selftest)
+rv_selftest(ac_eyes_selftest)
+# The AC's place as the chase camera reads it (body/CamRig.h, docs/AC-PLACE-CAMRIG.md; the probe behind
+# rubiconvr_place_camrig.txt, read-only).
+target_sources(rubiconvr PRIVATE src/body/CamRig.cpp)
+rv_selftest(cam_rig_selftest)
+# The AC's place from Havok's world (src/body/HavokPlace.h, docs/PLACE-HAVOK.md): read-only, only with
+# rubiconvr_place_havok.txt. Pure parts: the body, motion and proxy views, the chase classifier and the
+# turn candidates (body/HavokWorld.h).
+target_sources(rubiconvr PRIVATE src/body/HavokPlace.cpp)
+rv_selftest(havok_place_selftest)
+# The two place probes switched live (their files checked twice a second) and the `facing:` line that
+# compares their yaws with the AC eyes' (src/body/PlaceProbes.h). Pure parts: yaws, quaternions, the
+# heading of travel and the facing score (body/PlaceMath.h).
+target_sources(rubiconvr PRIVATE src/body/PlaceProbes.cpp)
+rv_selftest(place_math_selftest)
+# M3, face-look (docs/FACE-LOOK.md): the head's yaw (and pitch) drive the game's camera rig, ChrCam's follow
+# camera, behind rubiconvr_face_look.txt; the probe finds the rig's angle fields live. Pure parts: the
+# angles, the smoothing, the switch file and the controller (camwrite/FaceLook.h), the probe's scorer
+# (probe/FieldScan.h).
+target_sources(rubiconvr PRIVATE src/render/FaceLook.cpp)
+rv_selftest(face_look_selftest)
+# Body lock and auto-rotate (docs/BODY-LOCK.md): the view keeps its own yaw base and the mech is turned toward
+# the head with the right stick, through the input hooks, behind rubiconvr_body_lock.txt. Pure parts: the
+# switch file and the controller (body/BodyLock.h), the stick handed to the hooks (input/TurnInject.h).
+rv_selftest(body_lock_selftest)
+# Lock-on (docs/LOCK-ON.md): the AC's place while PlayerIns +0x5F0 is the target's point, who turns the mech, the
+# pause, the view and the sticks under Target Assist. Pure parts: body/LockOn.h, body/BodyLock.h's lock state, and the
+# left stick in the player's frame (input/StickFrame.h).
+rv_selftest(lock_on_selftest)
+# The assault boost steered with the head, up and down (docs/BOOST-STEER.md), behind rubiconvr_boost_steer.txt. Pure parts:
+# body/BoostSteer.h (the words, is it an assault boost, the loop) and input/PitchInject.h (the stick handed to the hooks).
+target_sources(rubiconvr PRIVATE src/body/BoostSteerLive.cpp)
+rv_selftest(boost_steer_selftest)
+rv_selftest(field_scan_selftest)
+# M3, the VRIK body, first build (docs/VRIK-V1-BUILD.md): the AC's arms follow the controllers by writing the
+# arm's bones into the AC's own pose, behind rubiconvr_vrik.txt (probe | test raise | arms on), with the counts
+# that say whether a write holds and at which hook point. Pure parts: the arm maths (body/VrikMath.h:
+# hkQsTransform, two-bone IK, the player's space to the AC's), the switch file, the write plan and the
+# held/reverted ledger (body/VrikPlan.h), and the frame's one solve: the game's pose taken whole, the chest and
+# the arms, the answer put back (body/VrikFrame.h; its self-test replays run51's spinning arms).
+target_sources(rubiconvr PRIVATE src/body/Vrik.cpp src/body/ArmTrace.cpp)
+rv_selftest(vrik_math_selftest)
+# The arm's trace (docs/ARM-TRUTH.md): its angles and its word (src/body/ArmTrace.h).
+rv_selftest(arm_trace_selftest)
+rv_selftest(vrik_plan_selftest)
+rv_selftest(vrik_frame_selftest)
+# Every kind of legs under it (docs/LEGS.md): body/Legs.h, on made-up ACs (tests/legged_acs.h).
+rv_selftest(legs_selftest)
+# Whatever AC the player brings (docs/BODY-PARTS.md): other arms, cores and weapons, changed parts, an empty hand. Pure:
+# body/BodyParts.h.
+rv_selftest(body_parts_selftest)
+# Holsters, the picture (docs/HOLSTERS.md): a stowed weapon at the AC's hip, its way to the hand and the empty hand, behind
+# rubiconvr_holsters.txt. Header only: carry/CarryPose.h (the bones), carry/CarryPalette.h (the same in the draw data).
+rv_selftest(carry_pose_selftest)
+# Hand aim (docs/SHOT-AIM.md): each arm weapon's shots go where that hand's gun points, the shoulders keep the
+# game's reticle and lock, behind rubiconvr_aim.txt (probe | aim slots). Pure parts: the switch file
+# (aim/AimConfig.h), the ray maths (aim/AimMath.h), the writer of the shoot module's slot matrices
+# (aim/AimSlots.h, bridge/AimObjects.h) and the probe's judging (aim/AimProbe.h). The hands' rays come from
+# aim/HandRay.cpp, below.
+target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp)
+rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp src/aim/HandRay.cpp)
+# The help for the arms' guns (docs/AIM-ASSIST.md): aim/AimAssist.h, and aim/AimTargets.h over a fake world. Pure.
+rv_selftest(aim_assist_selftest SOURCES src/bridge/Addresses.cpp)
+# The shoulders' aim at the reticle (docs/SHOULDER-AIM.md), in the same thread.
+rv_selftest(reticle_ray_selftest)
+# --- Hand rays (docs/HAND-RAY.md): each gun's barrel along its controller's aim ray, the ray published for the shots
+# (aim/HandRay.h), and a mark for each hand in the headset (rubiconvr_aim_dots.txt).
+target_sources(rubiconvr PRIVATE src/aim/HandRay.cpp src/xr/XrAimDots.cpp)
+rv_selftest(hand_ray_selftest SOURCES src/aim/HandRay.cpp)
+# --- end Hand rays ---
+# Manual reloads, the game's side (docs/RELOAD.md): the arm weapons' magazines read through the bridge, and their
+# reload held open until the player's magazine is in, behind rubiconvr_reload.txt (hold on) and the read-only
+# rubiconvr_reload_probe.txt. Pure parts: the words (reload/AmmoConfig.h), the hold (AmmoHold.h), the probe's lines
+# (AmmoProbe.h), the slots (bridge/AmmoObjects.h).
+target_sources(rubiconvr PRIVATE src/reload/WeaponAmmo.cpp)
+rv_selftest(weapon_ammo_selftest SOURCES src/bridge/Addresses.cpp)
+# The arm weapons' own bones through every reload (docs/RELOAD-PARTS.md "The watch"), read only, and `parts trace`. Pure
+# parts: the way to them (reload/PartFind.h), one reload out of the stream and the trace's lines (PartTrack.h).
+target_sources(rubiconvr PRIVATE src/reload/PartWatch.cpp)
+rv_selftest(part_watch_selftest SOURCES src/bridge/Addresses.cpp)
+# The game's own sounds of a reload (docs/GAME-SOUNDS.md): which ones it starts and when, read only, behind `sounds watch` in
+# rubiconvr_reload.txt. Pure parts: the sound engine's tables (bridge/SoundObjects.h), the watch (reload/SoundWatch.h).
+target_sources(rubiconvr PRIVATE src/reload/GameSounds.cpp)
+rv_selftest(sound_watch_selftest SOURCES src/bridge/Addresses.cpp)
+# --- The blade's energy (docs/BLADE.md "The energy"): what the energy blade takes from the AC's own energy, one payment a
+# game frame (blade/EnergyDrain.h, bridge/EnergyObjects.h), and the read-only probe behind rubiconvr_energy_probe.txt
+# (blade/EnergyProbe.h). The self-test plays the game's own energy rules.
+target_sources(rubiconvr PRIVATE src/blade/BladeEnergy.cpp)
+rv_selftest(blade_energy_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end The blade's energy ---
+# --- Energy blade, the hand (docs/BLADE.md): the melee weapon's trigger as a switch, the blade's line and its swing,
+# behind rubiconvr_blade.txt. Pure parts: blade/BladeConfig.h, BladeWeapon.h, BladeFlow.h and BladeInput.h.
+target_sources(rubiconvr PRIVATE src/blade/Blade.cpp)
+rv_selftest(blade_flow_selftest SOURCES src/bridge/Addresses.cpp)
+# The game's sword in the hand (docs/GAME-SWORD.md): the same parts by other rules, behind rubiconvr_sword.txt (blade/Sword.h).
+rv_selftest(game_sword_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end Energy blade, the hand ---
+# --- The blade's hits (docs/BLADE.md "The hits"): the swept beam against the enemies near and the AP it takes, behind
+# rubiconvr_blade.txt (hits log | on | kill, enemies). Pure parts: blade/BladeSweep.h, HitsConfig.h, HitEngine.h, and the
+# bridge's bridge/TargetObjects.h and TargetWrite.h.
+target_sources(rubiconvr PRIVATE src/blade/BladeHits.cpp)
+rv_selftest(blade_sweep_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end the blade's hits ---
+# --- Slow motion at the sword's kills (docs/KILL-SLOWMO.md): the game's own speed for its world, for a moment; `slowmo on` in
+# rubiconvr_sword.txt. Pure parts: blade/KillSlow.h and the bridge's bridge/ClockObjects.h.
+target_sources(rubiconvr PRIVATE src/blade/KillSlow.cpp)
+rv_selftest(kill_slowmo_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end slow motion ---
+# --- The sword's push (docs/SWORD-PUSH.md): each swing moves the AC at the enemy, behind rubiconvr_sword_push.txt. Pure parts:
+# push/PushConfig.h, PushMath.h and PushPad.h, and the bridge's bridge/MoveObjects.h.
+target_sources(rubiconvr PRIVATE src/push/SwordPush.cpp)
+rv_selftest(sword_push_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end the sword's push ---
+# --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
 # DESIGN.md 5d, docs/UPSCALE.md: two FidelityFX upscale contexts, one per eye, through AMD's signed
 # amd_fidelityfx_dx12.dll loaded from beside the mod (never compiled in or linked: swappable). Only the
-# SDK's MIT API headers are in the repo (third_party/fidelityfx). Not wired into the frame yet: that waits
-# for native stereo's per-eye renders.
+# SDK's MIT API headers are in the repo (third_party/fidelityfx). Used by the stereo path below (`fsr`).
 target_sources(rubiconvr PRIVATE
     src/upscale/FfxLoader.cpp
     src/upscale/EyeUpscaler.cpp
@@ -276,7 +511,237 @@ rv_selftest(fsr_dispatch_selftest SOURCES src/upscale/FfxLoader.cpp src/upscale/
 target_include_directories(fsr_dispatch_selftest PRIVATE third_party/fidelityfx/include)
 target_compile_definitions(fsr_dispatch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
+# In the stereo path (docs/UPSCALE.md "In the stereo path"): each eye's image upscaled on the XR queue before it
+# goes into the headset's swapchain, behind rubiconvr_upscale.txt (off by default). `spatial`: EASU + RCAS (FSR 1's
+# algorithm, our own HLSL compiled at run time by the system's d3dcompiler_47.dll); `fsr`: the FidelityFX DLL's
+# upscaler above, single-frame (the eye images have no depth or vectors yet).
+target_sources(rubiconvr PRIVATE
+    src/upscale/SpatialPass.cpp
+    src/upscale/CalmPass.cpp
+    src/upscale/StereoUpscale.cpp
+)
+# The switch file, the part of the image each eye keeps and its size, the held size, RCAS's sharpness, the
+# passes' constants (upscale/StereoUpscaleMath.h).
+rv_selftest(stereo_upscale_math_selftest)
+# Calmer fine lines (upscale/CalmMath.h): the history's camera maths, and flicker and ghosting measured on a scene
+# of thin lines. Its shader is run by spatial_pass_selftest.
+rv_selftest(calm_selftest)
+# The shaders compiled and run on WARP: flat colours kept through an _SRGB target, no ringing, the kept part;
+# the calm pass's shader against the same steps in C++ (upscale/CalmMath.h CalmPixel).
+rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp src/common/Log.cpp)
+target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 # --- end FSR per eye --------------------------------------------------------------------------
+# --- Flicker meter ------------------------------------------------------------------------------
+# Every pair of eye images looked at as it goes to the headset, both eyes at the full rate, and what the mod knows about
+# the frames that flickered (docs/FLICKER-METER.md), behind rubiconvr_flicker.txt.
+target_sources(rubiconvr PRIVATE
+    src/flicker/FlickerGpu.cpp
+    src/flicker/FlickerMeter.cpp
+)
+# What counts as flicker, on made-up pictures; the switch file; the notes about each frame (flicker/FlickerMath.h).
+rv_selftest(flicker_selftest)
+# The shrinking and the way back on WARP, and the whole meter with a made-up headset thread.
+rv_selftest(flicker_gpu_selftest SOURCES src/flicker/FlickerGpu.cpp src/flicker/FlickerMeter.cpp)
+target_compile_definitions(flicker_gpu_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(flicker_gpu_selftest PRIVATE d3d12 dxgi)
+# The same judgement on a recording's frames from a pipe (tools/flicker_offline.cpp); built only when asked for.
+add_executable(flicker_offline EXCLUDE_FROM_ALL tools/flicker_offline.cpp)
+target_include_directories(flicker_offline PRIVATE src)
+target_compile_definitions(flicker_offline PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(flicker_offline PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(flicker_offline PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}")
+# --- end Flicker meter --------------------------------------------------------------------------
+# --- Head hide ------------------------------------------------------------------------------
+# M3, the AC's own head out of the VR view (src/body/HeadHide.h, docs/HEAD-HIDE.md): a read-only probe of
+# the player's part models (rubiconvr_head_probe.txt) and a first toggle of the head's draw parameters
+# (rubiconvr_head_hide.txt). Data through the game bridge only.
+target_sources(rubiconvr PRIVATE src/body/HeadHide.cpp)
+# Names, parts, the walk, the block's shape and ranking, the switch file, the writes over fake memory.
+rv_selftest(head_hide_selftest)
+# The same at the draw level (src/body/DrawHide.h, docs/HEAD-HIDE.md 9): the head's draws left out in the list
+# mirror's detours. Pure parts: the words, a world matrix in a draw's constants (both conventions), the places
+# ignored as the camera's, a key's verdict and the lock-free table, the passes, the head's steadiness.
+target_sources(rubiconvr PRIVATE src/render/DrawHide.cpp)
+rv_selftest(draw_hide_selftest)
+# The AC's bones as drawn (docs/BONE-PALETTE.md): its parts' bone palettes found in the frame's upload memory and
+# the arms' (or the head's) entries rewritten there just before the game submits the lists that use them, behind
+# rubiconvr_palette.txt. Pure parts: the entries' layouts and spaces, the two proofs, the rewrite (body/PaletteMath.h).
+target_sources(rubiconvr PRIVATE src/render/Palette.cpp)
+rv_selftest(palette_selftest)
+# The running module itself (src/render/Palette.cpp) against a made-up game: an AC that walks, its palettes in an
+# upload ring, its lists recorded and submitted; the hooks, the bridge and the camera are stand-ins (no GPU, no game).
+rv_selftest(palette_live_selftest SOURCES src/render/Palette.cpp)
+target_compile_definitions(palette_live_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(palette_live_selftest PRIVATE winmm)
+target_include_directories(palette_live_selftest PRIVATE ${openxr_SOURCE_DIR}/include)  # xr/XrInput.h, declarations only
+# The same module through a sortie as run62's log shows the game: one table a draw, a palette copy a draw, 0 to 229 m/s.
+rv_selftest(palette_sortie_selftest SOURCES src/render/Palette.cpp)
+target_compile_definitions(palette_sortie_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(palette_sortie_selftest PRIVATE winmm)
+target_include_directories(palette_sortie_selftest PRIVATE ${openxr_SOURCE_DIR}/include)
+# The head's true transform (src/body/HeadXf.h, docs/HEAD-TRANSFORM.md): the head file's `source rest|pose|draw`,
+# the moving pose read in sync on the character's own matrix, the drawn head from the draws' constants, and the
+# probe behind rubiconvr_head_xf.txt. Pure parts: the sources, hkaPose's stale bones, the scan, the tracker.
+target_sources(rubiconvr PRIVATE src/body/HeadXf.cpp)
+rv_selftest(head_xf_selftest)
+# --- end Head hide --------------------------------------------------------------------------
+# --- Reload sound -----------------------------------------------------------------------------
+# Manual reloads (docs/RELOAD.md "Sound and feel"): a sound for each reload::Event, made at the start and played
+# through WASAPI while rubiconvr_reload.txt is there (src/reload/ReloadSound.h). Pure parts: the synthesis
+# (ReloadSynth.h), the ring, the takes and the mixer (ReloadSoundLogic.h), the vibration patterns (ReloadFeel.h).
+# reload_sound_selftest --write-wavs <folder> writes docs/reload-sounds; it plays nothing.
+target_sources(rubiconvr PRIVATE src/reload/ReloadSound.cpp)
+# The recorded sounds (docs/RELOAD.md): rubiconvr_sounds.pak next to rubiconvr.asi, which is NOT in the repository and not made here
+# (tools/make_sound_pack.py). Pure: sound/Pack.h checks every number in it.
+target_sources(rubiconvr PRIVATE src/sound/PackFile.cpp)
+rv_selftest(sound_pack_selftest SOURCES src/sound/PackFile.cpp src/common/Log.cpp)
+target_compile_definitions(sound_pack_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+# The one player every part's sounds go through (src/sound/Player.h): the thread, the output, the limiter; what it asks
+# of the headset is src/sound/Headset.cpp.
+target_sources(rubiconvr PRIVATE src/sound/Player.cpp src/sound/Headset.cpp)
+target_link_libraries(rubiconvr PRIVATE avrt ole32)
+rv_selftest(reload_sound_selftest SOURCES src/reload/ReloadSound.cpp src/sound/PackFile.cpp src/sound/Player.cpp src/common/Log.cpp)
+target_compile_definitions(reload_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(reload_sound_selftest PRIVATE avrt ole32)
+# The hands: a magazine from the hip with the thumbrest, the magnet at the other arm's weapon, the withheld trigger.
+# Pure parts: reload/ReloadConfig.h, ReloadFlow.h, ReloadSim.h and input/TriggerHold.h.
+target_sources(rubiconvr PRIVATE src/reload/Reload.cpp)
+rv_selftest(reload_flow_selftest)
+# Holsters at the hips (docs/HOLSTERS.md), the hands: the grip there stows and draws, and is kept from the shoulder
+# weapon. Pure parts: carry/CarryConfig.h, CarryFlow.h and input/HolsterHold.h.
+target_sources(rubiconvr PRIVATE src/carry/Carry.cpp)
+rv_selftest(carry_flow_selftest)
+# Whose a grip at a hip is, and a recording's own hands played through both flows (tools/replay_hands.py).
+rv_selftest(reload_replay_selftest)
+# --- end Reload sound -------------------------------------------------------------------------
+# --- The director -----------------------------------------------------------------------------
+# docs/DIRECTOR.md: which situation the game is in, and the view handed over and back; behind rubiconvr_director.txt.
+# Pure: director/Director.h (the states and the table) and DirectorConfig.h.
+target_sources(rubiconvr PRIVATE src/director/Director.cpp)
+rv_selftest(director_selftest)
+rv_selftest(director_replay_selftest)
+# --- end The director -------------------------------------------------------------------------
+# --- Holster and blade sound --------------------------------------------------------------------
+# docs/HOLSTERS.md, docs/BLADE.md "Sound and feel": two more sources of the player, behind rubiconvr_holsters.txt and
+# rubiconvr_blade.txt. Pure parts: carry/CarrySynth.h, CarryWatch.h, CarrySource.h, blade/BladeSynth.h, BladeVoice.h,
+# BladeWatch.h, BladeSource.h, sound/*.h. carry_sound_selftest --preview <folder> writes a page to listen to.
+target_sources(rubiconvr PRIVATE src/carry/CarrySound.cpp src/blade/BladeSound.cpp)
+rv_selftest(carry_sound_selftest)
+# The player's thread itself, with a source that plays silence.
+rv_selftest(sound_player_selftest SOURCES src/sound/Player.cpp src/common/Log.cpp)
+target_compile_definitions(sound_player_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(sound_player_selftest PRIVATE avrt ole32)
+target_compile_definitions(carry_sound_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+# --- end Holster and blade sound ----------------------------------------------------------------
+# --- Reload picture ---------------------------------------------------------------------------
+# Manual reloads (docs/RELOAD.md "The magazine and its well"): each arm weapon's magazine well for the hands, and our own
+# magazines drawn into both finished eye images (src/reload/MagazineView.h), behind rubiconvr_reload.txt's `mesh` and
+# `well` lines. Pure parts: the shapes (MagMesh.h), the wells and words (WellMath.h), falling, sparks, projection and
+# light (MagMotion.h), what a frame shows (MagScene.h), the weapons' bones (WeaponBones.h).
+target_sources(rubiconvr PRIVATE src/reload/MagDraw.cpp src/reload/MagazineView.cpp)
+rv_selftest(magazine_selftest)
+# The drawing on WARP: both eyes, hidden by a scene's depth, the debug layer silent. --png <folder> writes the pictures.
+rv_selftest(magazine_draw_selftest SOURCES src/reload/MagDraw.cpp src/common/Log.cpp)
+target_compile_definitions(magazine_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
+# --- end Reload picture -----------------------------------------------------------------------
+# --- Reload parts: the plan --------------------------------------------------------------------
+# A weapon's plan from one watched reload (docs/RELOAD-PARTS.md; src/reload/PartPlan.h, pure), learned once and kept on
+# the player's own PC (PartPlanStore.h, .cpp).
+target_sources(rubiconvr PRIVATE src/reload/PartPlanStore.cpp)
+rv_selftest(part_plan_selftest)
+# --- end Reload parts: the plan ----------------------------------------------------------------
+# --- Reload parts: the hold -------------------------------------------------------------------
+# A weapon's own moving parts kept where the player has them (docs/RELOAD-PARTS.md "The hold"), behind the `parts` words of
+# rubiconvr_reload.txt. Pure part: reload/PartHold.h.
+target_sources(rubiconvr PRIVATE src/reload/PartHold.cpp)
+rv_selftest(part_hold_selftest)
+# --- end Reload parts: the hold ---------------------------------------------------------------
+# --- Blade picture ----------------------------------------------------------------------------
+# The energy blade in both finished eye images (docs/BLADE.md "The picture"): the beam, its glow and its trail, behind
+# rubiconvr_blade.txt (src/blade/BladeDraw.h). Pure parts: the words (BladeDrawConfig.h), the beam and the ribbon for an
+# eye (BladeMesh.h), which blade belongs into which picture (BladeStory.h). blade_draw_selftest also draws on WARP;
+# --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/blade/BladePass.cpp src/blade/BladeDraw.cpp)
+# The game's own sword effect (docs/SWORD-EFFECT.md): behind rubiconvr_sword_effect.txt. The words, how a pipeline's draws and an
+# object's numbers are judged, and the pipeline streams' walk.
+target_sources(rubiconvr PRIVATE src/effect/SwordEffect.cpp src/effect/PipelineBook.cpp)
+rv_selftest(sword_effect_selftest SOURCES src/effect/PipelineBook.cpp src/bridge/Addresses.cpp)
+rv_selftest(blade_draw_selftest SOURCES src/blade/BladePass.cpp src/common/Log.cpp)
+target_compile_definitions(blade_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(blade_draw_selftest PRIVATE d3d12 dxgi)
+# --- end Blade picture ------------------------------------------------------------------------
+# --- The slash along the real cut (docs/SWORD-SLASH.md) ---------------------------------------
+# Behind rubiconvr_sword_slash.txt (src/slash/SwordSlash.h). Pure parts: the cut (SlashPlane.h), where a slash is and for how
+# long (SlashStory.h), the words (SlashConfig.h). sword_slash_selftest also draws on WARP; --png <folder> writes pictures.
+target_sources(rubiconvr PRIVATE src/slash/SlashPass.cpp src/slash/SwordSlash.cpp)
+rv_selftest(sword_slash_selftest SOURCES src/slash/SlashPass.cpp src/common/Log.cpp)
+target_compile_definitions(sword_slash_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(sword_slash_selftest PRIVATE d3d12 dxgi)
+# --- end The slash along the real cut ---------------------------------------------------------
+# --- Room scale -------------------------------------------------------------------------------
+# M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
+# rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,
+# the settings) and RoomScaleInput.h (the stick merge), both in room_scale_selftest; the camera write's
+# use of it (camwrite/CamMath.h RoomCamera, both eyes and native stereo's right eye) in room_camera_selftest.
+target_sources(rubiconvr PRIVATE
+    src/roomscale/RoomScaleLive.cpp
+    src/roomscale/RoomScaleInput.cpp
+)
+rv_selftest(room_scale_selftest)
+rv_selftest(room_camera_selftest)
+# --- end Room scale ---------------------------------------------------------------------------
+
+# --- VR UI --------------------------------------------------------------------------------------
+# docs/VR-UI.md: the game's HUD off the eye images and onto ONE flat quad of its own. The UI split
+# (ui/UiSplit.cpp: the UI target's binds redirected into a texture of ours, copied out at Present; hooks
+# in D3D12Core.dll only, ui/UiHooks.cpp) and the headset's UI layer (xr/XrUi.cpp). Armed only by
+# rubiconvr_vr_ui.txt next to the game. Pure parts: the UI clear and the switch's words (ui/UiPass.h), which
+# target is the UI's (ui/UiJudge.h), the safety net (ui/SceneWatch.h), the quad's size and the colour maths
+# (ui/UiMath.h); the converter's shader (ui/UiConvert.cpp) on the GPU.
+target_sources(rubiconvr PRIVATE
+    src/ui/UiSplit.cpp
+    src/ui/UiHooks.cpp
+    src/ui/UiConvert.cpp
+    src/ui/UiLook.cpp
+    src/ui/IconSwap.cpp
+    src/ui/IconProbe.cpp
+    src/xr/XrReticle.cpp
+    src/xr/XrUi.cpp
+)
+rv_selftest(ui_pass_selftest)
+# Which render target is the UI's (ui/UiJudge.h), on recorded frames, and the safety net (ui/SceneWatch.h).
+rv_selftest(ui_judge_selftest)
+rv_selftest(scene_watch_selftest)
+rv_selftest(ui_math_selftest)
+# The curved HUD's cylinder (ui/HudCurve.h) and its switch words.
+rv_selftest(hud_curve_selftest)
+# The reticle's own layer (ui/ReticleSplit.h): which pixel goes on which layer, where it stands, when.
+rv_selftest(reticle_split_selftest)
+# The VR controllers' buttons in place of the Xbox ones (ui/ButtonArt.h, docs/BUTTONS.md): what is pressed for what, and the pictures.
+rv_selftest(button_art_selftest)
+# Their contact sheet (tools/button_sheet.cpp); built only when asked for.
+add_executable(button_sheet EXCLUDE_FROM_ALL tools/button_sheet.cpp)
+target_include_directories(button_sheet PRIVATE src)
+target_compile_definitions(button_sheet PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(button_sheet PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(button_sheet PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}")
+# Where the game's pictures of the Xbox buttons are and what is copied over them (ui/IconFind.h, docs/BUTTON-ICONS.md): the words, the
+# numbers, the blocks; then the copying and the probe (ui/IconSwap.cpp, ui/IconProbe.cpp) on Direct3D's software device.
+rv_selftest(icon_find_selftest)
+rv_selftest(icon_swap_selftest SOURCES src/ui/IconSwap.cpp src/ui/IconProbe.cpp)
+target_compile_definitions(icon_swap_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(icon_swap_selftest PRIVATE d3d12 dxgi)
+# What the list hooks tell them (src/render/ListMirror.cpp), on real command lists.
+rv_selftest(icon_hooks_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(icon_hooks_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(icon_hooks_selftest PRIVATE d3d12 dxgi dxguid)
+# The converter's shader on a D3D12 device against ui/UiMath.h ToLayer (SKIP without a GPU).
+rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
+target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(ui_convert_selftest PRIVATE d3d12 dxgi)
+# --- end VR UI ------------------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
@@ -284,16 +749,28 @@ target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust 
 # (Vdf.h, LaunchRules.h) is covered by launcher_selftest. The static C runtime, as the mod's.
 add_executable(rubiconvr_launcher WIN32
     src/launcher/Launcher.cpp
+    src/launcher/Canvas2D.cpp
+    src/launcher/Pages.cpp
+    src/launcher/SettingsPages.cpp
+    src/launcher/Shell.cpp
+    src/launcher/InstallUi.cpp
+    src/launcher/InstallWin.cpp
+    src/launcher/SystemInfoWin.cpp
+    src/launcher/UpdateWin.cpp
     src/launcher/Launcher.rc
-    src/launcher/RubiconVR.manifest
+    "${CMAKE_BINARY_DIR}/generated/RubiconVR.manifest"
 )
-target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/generated")
+# The manifest with this build's version in it; the icon (tools/make_icon.py).
+configure_file(src/launcher/RubiconVR.manifest generated/RubiconVR.manifest @ONLY NEWLINE_STYLE LF)
+target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/generated" assets/icon)
+rv_trusted_build(rubiconvr_launcher CET)
 target_compile_definitions(rubiconvr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
 # The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
 target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)
-target_link_libraries(rubiconvr_launcher PRIVATE comctl32 shell32 ole32 advapi32 user32 gdi32 openxr_loader)
+target_link_libraries(rubiconvr_launcher PRIVATE shell32 ole32 advapi32 user32 gdi32
+    d2d1 dwrite windowscodecs dwmapi version winhttp openxr_loader)
 set_property(TARGET rubiconvr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set_target_properties(rubiconvr_launcher PROPERTIES
     OUTPUT_NAME "RubiconVR"
@@ -301,6 +778,81 @@ set_target_properties(rubiconvr_launcher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+# --- The crash report (docs/CRASH-REPORT.md) --------------------------------------------------
+# The breadcrumb (src/common/Crumb.h) in the mod, and in the launcher the watcher outside the game, the record of a run, what is
+# taken out of a report and its zip.
+target_sources(rubiconvr PRIVATE src/platform/CrumbLive.cpp)
+rv_selftest(crumb_selftest)
+rv_selftest(scrub_selftest)
+rv_selftest(zip_write_selftest)
+# The watcher and the report end to end, on a child of the test's own that closes, quits, crashes, hangs and is ended.
+rv_selftest(run_watch_selftest SOURCES src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp src/platform/CrumbLive.cpp)
+target_include_directories(run_watch_selftest PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_compile_definitions(run_watch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_link_libraries(run_watch_selftest PRIVATE wevtapi shell32 ole32 advapi32 user32)
+# The Report page, without a window.
+rv_selftest(report_page_selftest)
+target_sources(rubiconvr_launcher PRIVATE src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp src/launcher/ReportPage.cpp)
+target_link_libraries(rubiconvr_launcher PRIVATE wevtapi)
+# --- end crash report ---------------------------------------------------------------------------
 # Steam's library files, the start rules, the environment block, the save backups' names, the
 # game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)
+# The player's own graphics settings back after a session (src/launcher/GraphicsSession.h).
+rv_selftest(graphics_session_selftest)
+# What a new player gets without a switch file (src/common/ShippedSwitches.h, Switches.h, launcher/SettingsStart.h): the tested set,
+# through the parts' own parsers, and who wins: a file, a .off name, a choice in launcher.ini.
+rv_selftest(shipped_switches_selftest SOURCES src/bridge/Addresses.cpp)
+# The player's settings (src/launcher/Settings.h): every value of each through launcher.ini into the parts' own parsers.
+rv_selftest(launcher_settings_selftest SOURCES src/bridge/Addresses.cpp)
+# Their pages, and the Controls page (src/launcher/SettingsPages.h, ControlsPage.h). A program of its own: the mod and the kit both have an rv::ui.
+rv_selftest(settings_pages_selftest)
+target_compile_definitions(settings_pages_selftest PRIVATE RV_GUIDE="${CMAKE_SOURCE_DIR}/CONTROLS.md")
+# The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
+rv_selftest(launcher_shell_selftest)
+target_compile_definitions(launcher_shell_selftest PRIVATE RV_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
+# The canvas that really draws (src/launcher/Canvas2D.cpp), in memory.
+rv_selftest(launcher_canvas_selftest)
+target_sources(launcher_canvas_selftest PRIVATE src/launcher/Canvas2D.cpp)
+target_compile_definitions(launcher_canvas_selftest PRIVATE NOMINMAX UNICODE _UNICODE RV_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
+target_link_libraries(launcher_canvas_selftest PRIVATE d2d1 dwrite windowscodecs ole32)
+# Installing, updating and removing the mod, and the checks before a start (src/launcher/Install.h, Update.h,
+# Preflight.h, Setup.h): files in memory, a made-up GitHub.
+rv_selftest(install_selftest)
+rv_selftest(update_selftest)
+rv_selftest(preflight_selftest)
+rv_selftest(install_flow_selftest)
+# The same with real files in a made-up folder beside the tests; and, only by hand, a look at GitHub.
+rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp)
+target_link_libraries(install_disk_selftest PRIVATE winhttp version)
+# Its "RubiconVR.exe", two versions of a program of its own: the test never copies itself (guarded_host_selftest says why).
+foreach(n 1 2)
+    add_executable(install_stand_in_${n} tests/install_stand_in.cpp src/launcher/InstallWin.cpp)
+    target_include_directories(install_stand_in_${n} PRIVATE src)
+    target_compile_definitions(install_stand_in_${n} PRIVATE RV_STAND_IN="${n}")
+    target_compile_options(install_stand_in_${n} PRIVATE /permissive- /utf-8 /W3)
+    rv_trusted_build(install_stand_in_${n})
+    set_target_properties(install_stand_in_${n} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}")
+    add_dependencies(install_disk_selftest install_stand_in_${n})
+endforeach()
+# The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
+# GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
+rv_selftest(render_size_selftest)
+# The real rubiconvr.asi in a guarded process (cmake/TrustedFiles.cmake): its hooks under Control Flow Guard, on WARP.
+rv_selftest(guarded_host_selftest)
+target_compile_definitions(guarded_host_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+# Its "game", a program of its own so that the test never copies itself (tests/guarded_host_selftest.cpp says why).
+add_executable(guarded_game tests/guarded_host_selftest.cpp)
+target_include_directories(guarded_game PRIVATE src)
+target_compile_definitions(guarded_game PRIVATE RV_GUARDED_GAME WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_compile_options(guarded_game PRIVATE /permissive- /utf-8 /W3)
+rv_trusted_build(guarded_game)
+set_target_properties(guarded_game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}")
+add_dependencies(guarded_host_selftest rubiconvr guarded_game)
+# Background focus (src/platform/BackgroundFocus.cpp, docs/BACKGROUND-FOCUS.md): the game kept focused
+# while the headset shows it; the switch, the messages hidden and the calls answered are pure
+# (src/platform/FocusRules.h).
+target_sources(rubiconvr PRIVATE src/platform/BackgroundFocus.cpp)
+rv_selftest(focus_rules_selftest)

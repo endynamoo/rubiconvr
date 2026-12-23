@@ -21,6 +21,26 @@ enum class Feature : uint8_t {
     BodyRead,      // its skeleton (VRIK)
     MenuRead,      // which menu is up (the theater screen)
     CutsceneRead,  // whether a real-time scene runs (the theater screen)
+    LookRead,      // the player's camera rig, ChrCam and its follow camera (the face-look probe)
+    LookWrite,     // writing the follow camera's orientation (face-look, FACE-LOOK.md)
+    BodyWrite,     // writing the AC's pose arrays (the VRIK body, VRIK-V1-BUILD.md)
+    AimRead,       // the player's shoot module: who fires, and the per-slot shot matrix (SHOT-AIM.md)
+    ShotRead,      // its weapon slots and the bullets it makes (the aim probe)
+    AimWrite,      // writing the arm weapons' shot matrix (hand aim)
+    AmmoRead,      // the player's weapon slots: magazines and the game's reload (RELOAD.md)
+    AmmoWrite,     // holding an arm weapon's reload open (manual reloads)
+    EnergyRead,    // the player's energy module: the EN gauge's numbers (BLADE.md)
+    EnergyWrite,   // spending it: the frame's cost (the energy blade)
+    TargetRead,    // the characters near: side, place, AP (the blade's hits, BLADE.md)
+    TargetWrite,   // taking AP from an enemy (the blade's hits)
+    MoveRead,      // the player's physics and movement modules: its velocity (SWORD-PUSH.md)
+    MoveWrite,     // a velocity for one frame, by the game's own two ways (the sword's push)
+    EffectRead,    // the game's effects alive: ids, states, what they hang on (SWORD-EFFECT.md)
+    MovieRead,     // whether a full-screen movie plays (the director, DIRECTOR.md)
+    PartsRead,     // the arm weapons' own bones (RELOAD-PARTS.md)
+    SoundRead,     // which sounds the game starts, on what (GAME-SOUNDS.md)
+    ClockRead,     // the game's clock: a frame's seconds, the world's speed (KILL-SLOWMO.md)
+    ClockWrite,    // the world's speed for a moment, by the game's own two fields (slow motion at a sword's kill)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -42,7 +62,42 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
     {Feature::BodyRead, "body read", false,
      {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::HkaSkeletonVtable}, 4},
     {Feature::MenuRead, "menu read", false, {Addr::CSMenuMan}, 1},
-    {Feature::CutsceneRead, "cutscene read", false, {Addr::CSRemo, Addr::CSRemoManSteps}, 2},
+    {Feature::CutsceneRead, "cutscene read", false, {Addr::CSRemo, Addr::CSRemoManSteps, Addr::CSRemoVtable, Addr::CSRemoManVtable}, 4},
+    {Feature::LookRead, "player camera read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::ChrCamVtable, Addr::FollowCam2Vtable}, 4},
+    {Feature::LookWrite, "player camera write", true,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::ChrCamVtable, Addr::FollowCam2Vtable}, 4},
+    {Feature::BodyWrite, "body write", true,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::HkaSkeletonVtable}, 4},
+    {Feature::AimRead, "aim read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::ShootModuleVtable}, 4},
+    {Feature::ShotRead, "shot read", false, {Addr::WeaponModuleVtable, Addr::BulletManager, Addr::BulletInsVtable}, 3},
+    {Feature::AimWrite, "aim write", true,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::ShootModuleVtable}, 4},
+    {Feature::AmmoRead, "ammo read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::WeaponModuleVtable}, 4},
+    {Feature::AmmoWrite, "ammo write", true,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::WeaponModuleVtable}, 4},
+    {Feature::EnergyRead, "energy read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::EnergyModuleVtable}, 4},
+    {Feature::EnergyWrite, "energy write", true,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::EnergyModuleVtable}, 4},
+    {Feature::TargetRead, "target read", false,
+     {Addr::WorldChrMan, Addr::WorldChrManVtable, Addr::PlayerInsVtable, Addr::ChrDataVtable}, 4},
+    // With target read, whose addresses it needs too (four fit here).
+    {Feature::TargetWrite, "target write", true, {Addr::WorldChrMan, Addr::PlayerInsVtable, Addr::ChrDataVtable, Addr::TeamTable}, 4},
+    {Feature::MoveRead, "movement read", false,
+     {Addr::WorldChrMan, Addr::PlayerInsVtable, Addr::PhysicsModuleVtable, Addr::MoveModuleVtable}, 4},
+    {Feature::MoveWrite, "movement write", true,
+     {Addr::WorldChrMan, Addr::PlayerInsVtable, Addr::PhysicsModuleVtable, Addr::MoveModuleVtable}, 4},
+    {Feature::EffectRead, "effect read", false, {Addr::SfxManager, Addr::SfxSingleVtable, Addr::SfxTraceVtable, Addr::LocMatrixVtable}, 4},
+    {Feature::MovieRead, "movie read", false, {Addr::CSMovie, Addr::CSMovieVtable, Addr::CSMovieInsVtable}, 3},
+    // With ammo read and body read, whose addresses it needs too (four fit here).
+    {Feature::PartsRead, "weapon parts read", false,
+     {Addr::AsmModelVtable, Addr::PartModelVtable, Addr::PoserVtable, Addr::AnimPoseVtable}, 4},
+    {Feature::SoundRead, "sound read", false, {Addr::SoundCounter, Addr::SoundPlaying, Addr::SoundObjects, Addr::SoundEvents}, 4},
+    {Feature::ClockRead, "clock read", false, {Addr::CSFlipper, Addr::CSFlipperVtable}, 2},
+    {Feature::ClockWrite, "clock write", true, {Addr::CSFlipper, Addr::CSFlipperVtable}, 2},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

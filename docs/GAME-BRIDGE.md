@@ -47,7 +47,8 @@ addresses, reads and guards. Here features talk only to the bridge, never to raw
 
 ## The registry (1.9.0.0)
 
-All ten have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
+All seventeen have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
+All eighteen have signatures, made by `tools/bridge_signatures.py` and checked against the real exe both ways
 (the fast check at their place, and a full scan as for an unknown build: each found exactly once, same
 address).
 
@@ -60,9 +61,29 @@ address).
 | WorldChrMan vtable | `+0x383DAE8` | vtable | VRIK-BODIES 2.3 |
 | PlayerIns vtable | `+0x38A9858` | vtable | VRIK-BODIES 2.3 |
 | `CSMenuMan` [guess] | `+0x4E155E0` | global | CUTSCENES 3 |
-| `CSRemo` [guess] | `+0x4E17A80` | global | CUTSCENES 2 |
+| `CSRemo` | `+0x4E17A80` | global | CUTSCENES 2.2 |
 | CSRemoMan steps | `+0x4E17FD0` | table | CUTSCENES 2 |
 | hkaSkeleton vtable | `+0x3DD5F00` | vtable | VRIK-BODIES 2.2 |
+| ChrCam vtable | `+0x37C7470` | vtable | AC-PLACE-CAMRIG 1 |
+| ChrFollowCam2 vtable | `+0x37D0320` | vtable | FACE-LOOK 2.1 (its destructor) |
+| CSChrShootModule vtable | `+0x3826040` | vtable | SHOT-AIM 2 (its constructor) |
+| CSChrWeaponModule vtable | `+0x3829510` | vtable | SHOT-AIM 2 (its constructor) |
+| `CSBulletManager` | `+0x4E09A00` | global | SHOT-AIM 3 |
+| CSBulletIns vtable | `+0x37C2DE8` | vtable | SHOT-AIM 3 (its constructor) |
+| CSEnergyModule vtable | `+0x3816F48` | vtable | BLADE, the energy (its constructor) |
+| CSChrDataModule vtable | `+0x38067B8` | vtable | BLADE, "The hits" (its constructor) |
+| table of sides | `+0x4CB31C0` | table | BLADE, "The hits" |
+| CSRemo vtable, CSRemoMan vtable | `+0x3A38FE0`, `+0x3A3E818` | vtable | CUTSCENES 2.2 |
+| `CSMovie` | `+0x4F2ECF8` | global | CUTSCENES 3.2 |
+| CSMovie vtable, CSMovieIns vtable | `+0x3B4A188`, `+0x3B4B438` | vtable | CUTSCENES 3.2 |
+| CSChrAsmModelIns, CSPartsModelIns, animation poser, animated pose vtables | `+0x39F8B10`, `+0x39FBC40`, `+0x3A79088`, `+0x3A7BA58` | vtable | RELOAD-PARTS, the watch |
+| CSSfx manager | `+0x4E29820` | global | SWORD-EFFECT |
+| CSFD4SingleSfxIns vtable | `+0x3B10358` | vtable | SWORD-EFFECT |
+| CSFD4TraceSfxIns vtable | `+0x3B106D8` | vtable | SWORD-EFFECT |
+| effect location, matrix vtable | `+0x3A78D00` | vtable | SWORD-EFFECT |
+| effect location, character's matrix vtable | `+0x382D908` | vtable | SWORD-EFFECT |
+| `CSFlipper`, the game's clock | `+0x4F30F38` | global | KILL-SLOWMO |
+| CSFlipper vtable | `+0x3B773D0` | vtable | KILL-SLOWMO |
 
 **How the signatures were made** (our own read of the exe, read-only, the game not run): numpy finds every
 4-byte RIP-relative displacement in the plain `.text` that names the address; of those, the
@@ -106,7 +127,29 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `PlayerRead` | WorldChrMan, its vtable, PlayerIns vtable | no |
 | `BodyRead` | PlayerRead's + hkaSkeleton vtable | no |
 | `MenuRead` | CSMenuMan | no |
-| `CutsceneRead` | CSRemo, CSRemoMan steps | no |
+| `CutsceneRead` | CSRemo, its vtable, CSRemoMan steps and vtable | no |
+| `MovieRead` | CSMovie, its vtable, CSMovieIns vtable | no |
+| `PartsRead` | those four (with `AmmoRead` and `BodyRead`) | no |
+| `LookRead` | WorldChrMan, its vtable, ChrCam vtable, ChrFollowCam2 vtable | no |
+| `LookWrite` | the same | yes (known build only): face-look's floats in the follow camera |
+| `BodyWrite` | as `BodyRead` | yes (known build only): the arm bones in the AC's pose arrays (the VRIK body, [VRIK-V1-BUILD.md](VRIK-V1-BUILD.md)) |
+| `AimRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrShootModule vtable | no |
+| `ShotRead` | CSChrWeaponModule vtable, CSBulletManager, CSBulletIns vtable | no |
+| `AimWrite` | as `AimRead` | yes (known build only): the four weapon slots' shot matrix and its valid byte ([SHOT-AIM.md](SHOT-AIM.md), the shoulders' [SHOULDER-AIM.md](SHOULDER-AIM.md)) |
+| `AmmoRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrWeaponModule vtable | no |
+| `AmmoWrite` | the same | yes (known build only): the arm weapons' reload timer, and the two round counts of a reload started early ([RELOAD.md](RELOAD.md)) |
+| `EnergyRead` | WorldChrMan, its vtable, PlayerIns vtable, CSEnergyModule vtable | no |
+| `EnergyWrite` | as `EnergyRead` | yes (known build only): this frame's energy cost and its "spent" byte ([BLADE.md](BLADE.md)); the cost through `Swap32`, a compare-and-swap, because the game's threads add to the same float |
+| `TargetRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrDataModule vtable | no |
+| `TargetWrite` | WorldChrMan, PlayerIns vtable, CSChrDataModule vtable, the table of sides (and `TargetRead`) | yes (known build only): an enemy's AP, and at 0 its last attacker and its "is to die" bit ([BLADE.md](BLADE.md)) |
+| `MoveRead` | WorldChrMan, PlayerIns vtable, the physics and movement modules' vtables | no |
+| `MoveWrite` | the same | yes (known build only): a velocity asked for one frame, by the game's own two channels for it ([SWORD-PUSH.md](SWORD-PUSH.md)) |
+| `EffectRead` | CSSfx manager, the two effect vtables, the matrix location's vtable | no by itself; with `on` and `way memory` in rubiconvr_sword_effect.txt an effect's clocks and its stop bit ([SWORD-EFFECT.md](SWORD-EFFECT.md)) |
+| `ClockRead` | CSFlipper and its vtable | no |
+| `ClockWrite` | the same | yes (known build only): the world's speed and its countdown, for a moment after a sword's kill ([KILL-SLOWMO.md](KILL-SLOWMO.md)) |
+
+The word `weapons` in rubiconvr_sword_push.txt reads the game's weapon rows and names once (`bridge/WeaponRows.h`): two fixed places in the known
+build (`+0x4E27300`, `+0x4E256D8`), without signatures, read-only.
 
 A feature module asks `bridge::Has(Feature::CameraRead)` once at its own start and stays off when it is
 false, then reads through the views (`CameraManager::Find(bridge::Mem(), bridge::Table())`) or, for a

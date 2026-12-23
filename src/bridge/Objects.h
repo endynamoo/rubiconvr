@@ -30,6 +30,31 @@ inline constexpr uint32_t kNear[] = {0x9C, 0xA0, 0xA4, 0xB4, 0xB8};
 inline constexpr uint32_t kFar[] = {0xC0, 0xC4, 0xD8, 0xDC};
 // WorldChrMan's most-read field: [guess] the player (VRIK-BODIES.md 2.3), checked by PlayerIns' vtable.
 inline constexpr uint32_t kWorldChrManPlayer = 0xA5A0;
+// PlayerIns: where the AC stands in the world, three floats (metres) [live, run27: found by watching it
+// move with the chase camera, docs/AC-EYES.md 1b; y 6.0 on the AC test's floor]. With a target it is the
+// TARGET's point instead [live, run56: LOCK-ON.md 1.1]: the AC's place is the physics module's (body/LockOn.h).
+inline constexpr uint32_t kPlayerPosition = 0x5F0;
+// --- Face-look (FACE-LOOK.md 2) ---
+// ChrCam, the player's camera rig: [WorldChrMan] + 0xA790 (AC-PLACE-CAMRIG.md 1), 0x1190 bytes, a camera
+// of its own (its camera-to-world matrix at +0x10 like CSCamera's cameras: rows right, up, forward, position).
+inline constexpr uint32_t kWorldChrManChrCam = 0xA790;
+inline constexpr size_t kChrCamSize = 0x1190;
+inline constexpr uint32_t kChrCamMatrix = 0x10;
+inline constexpr uint32_t kChrCamFollow = 0x130;     // its follow camera, ChrFollowCam2
+inline constexpr uint32_t kChrCamMode = 0x15C;       // int: 0 Follow ... 7 Garage, 8 FallDie (FACE-LOOK.md 2.3)
+inline constexpr uint32_t kChrCamBlendLeft = 0x160;  // seconds left of a mode blend
+inline constexpr uint32_t kChrCamBlendTime = 0x164;  // its length
+inline constexpr int32_t kChrCamModeFollow = 0;
+// ChrFollowCam2 (0xAD0 bytes): m_camRot, four floats (pitch, yaw, 0, 0) in radians (FACE-LOOK.md 2.2).
+inline constexpr size_t kFollowCamSize = 0xAD0;
+inline constexpr uint32_t kFollowCamRot = 0x1E0;        // x: pitch
+inline constexpr uint32_t kFollowCamYaw = 0x1E4;        // y: yaw, atan2(dir.x, dir.z)
+inline constexpr uint32_t kFollowCamPitchPrev = 0x210;  // the pitch its smoothing starts from
+// Lock-on (LOCK-ON.md 1.2, static read, not yet seen live): the target's id (-1: none), and whether the last update
+// turned m_camRot to it (Target Assist). The flag the update itself tests, +0x5A8, is cleared at its end.
+inline constexpr uint32_t kFollowCamTargetId = 0x5A0;
+inline constexpr uint32_t kFollowCamLocked = 0x5AA;
+// --- end Face-look ---
 }  // namespace layout
 
 // An object of a known class: its address and the vtable it must still have.
@@ -76,6 +101,20 @@ public:
     bool SetFovY(float radians) const {
         for (uint32_t off : layout::kFov) {
             if (!Set(off, radians)) return false;
+        }
+        return true;
+    }
+    // The near plane's five copies (which one the renderer reads is not known), read and written.
+    static constexpr size_t kNearCopies = sizeof(layout::kNear) / sizeof(layout::kNear[0]);
+    bool NearCopies(float out[kNearCopies]) const {
+        for (size_t i = 0; i < kNearCopies; ++i) {
+            if (!Get(layout::kNear[i], &out[i])) return false;
+        }
+        return true;
+    }
+    bool SetNearCopies(const float v[kNearCopies]) const {
+        for (size_t i = 0; i < kNearCopies; ++i) {
+            if (!Set(layout::kNear[i], v[i])) return false;
         }
         return true;
     }
@@ -129,6 +168,94 @@ public:
         if (!r.ok()) return {};
         return Player(&m, r.value, vt);
     }
+    // Where the AC stands: finite, under 100 km from the origin, not one value in all three lanes.
+    bool Position(float out[3]) const {
+        float v[3];
+        if (!GetBytes(layout::kPlayerPosition, v, sizeof(v))) return false;
+        for (float f : v)
+            if (!(f == f) || f > 1e5f || f < -1e5f) return false;
+        const bool splat = v[0] == v[1] && v[1] == v[2] && v[0] != 0.0f;
+        if (splat) return false;
+        out[0] = v[0];
+        out[1] = v[1];
+        out[2] = v[2];
+        return true;
+    }
 };
+
+// --- Face-look (FACE-LOOK.md 2) ---
+
+// A float the game keeps as an angle in radians: finite and within two turns.
+inline bool PlausibleAngle(float v) { return v == v && v <= 12.6f && v >= -12.6f; }
+
+// ChrCam's follow camera, ChrFollowCam2 (vtable checked on every call). Its orientation, m_camRot, read
+// and written as two floats; any other float of the object only by an explicit offset (the switch file's
+// escape hatch), 4-aligned and inside the object, and only over a value that is already a plausible angle.
+class FollowCam : public ObjectView {
+public:
+    using ObjectView::ObjectView;
+    // m_camRot's pitch (x) and yaw (y), radians.
+    bool CamRot(float* pitch, float* yaw) const {
+        float v[2];
+        if (!GetBytes(layout::kFollowCamRot, v, sizeof(v)) || !PlausibleAngle(v[0]) || !PlausibleAngle(v[1])) return false;
+        *pitch = v[0];
+        *yaw = v[1];
+        return true;
+    }
+    static bool FieldOk(uint32_t off) { return (off & 3) == 0 && off >= 8 && off + 4 <= layout::kFollowCamSize; }
+    bool Float(uint32_t off, float* out) const { return FieldOk(off) && Get(off, out); }
+    // Writes `v` at `off` when the float there now is a plausible angle (never over a pointer or a flag).
+    bool SetAngle(uint32_t off, float v) const {
+        float now = 0;
+        if (!PlausibleAngle(v) || !Float(off, &now) || !PlausibleAngle(now)) return false;
+        return Set(off, v);
+    }
+    bool Bytes(uint8_t out[layout::kFollowCamSize]) const { return GetBytes(0, out, layout::kFollowCamSize); }
+};
+
+// ChrCam, the player's camera rig: [WorldChrMan] + 0xA790, checked by its vtable.
+class ChrCam : public ObjectView {
+public:
+    using ObjectView::ObjectView;
+    static ChrCam Find(Memory& m, const AddressTable& t) {
+        const uintptr_t slot = t.Get(Addr::WorldChrMan);
+        const uint64_t wcmVt = t.Get(Addr::WorldChrManVtable);
+        const uint64_t vt = t.Get(Addr::ChrCamVtable);
+        if (!slot || !wcmVt || !vt) return {};
+        uint64_t wcm = 0;
+        if (!m.Read(slot, &wcm) || !m.HasVtable(wcm, wcmVt)) return {};
+        Chain c;
+        c.start = slot;
+        c.off[0] = layout::kWorldChrManChrCam;
+        c.steps = 1;
+        const ChainResult r = m.Walk(c);
+        if (!r.ok()) return {};
+        ChrCam cam(&m, r.value, vt);
+        cam.followVt_ = t.Get(Addr::FollowCam2Vtable);
+        return cam;
+    }
+    // Its camera-to-world matrix, 16 floats.
+    bool World(float out[16]) const { return GetBytes(layout::kChrCamMatrix, out, 64); }
+    bool Mode(int32_t* out) const { return Get(layout::kChrCamMode, out); }
+    bool Blend(float* left, float* length) const {
+        return Get(layout::kChrCamBlendLeft, left) && Get(layout::kChrCamBlendTime, length);
+    }
+    // The follow camera's pointer as stored (0 when unreadable), and its view: not Valid() when it is not
+    // a ChrFollowCam2.
+    uint64_t FollowPointer() const {
+        uint64_t p = 0;
+        return Get(layout::kChrCamFollow, &p) && PlausiblePointer(p) ? p : 0;
+    }
+    FollowCam Follow() const {
+        const uint64_t p = FollowPointer();
+        if (!p || !followVt_) return {};
+        return FollowCam(m_, p, followVt_);
+    }
+    bool Bytes(uint8_t out[layout::kChrCamSize]) const { return GetBytes(0, out, layout::kChrCamSize); }
+
+private:
+    uint64_t followVt_ = 0;
+};
+// --- end Face-look ---
 
 }  // namespace rv::bridge

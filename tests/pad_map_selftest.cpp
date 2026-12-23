@@ -9,6 +9,7 @@
 
 #include "input/PadMap.h"
 #include "input/PadSnapshot.h"
+#include "input/PlayButtons.h"
 
 using namespace rv::padmap;
 
@@ -21,6 +22,18 @@ void Check(bool ok, const char* what) {
 }  // namespace
 
 int main() {
+    // In play B dodges (the game's quick boost, X) and X is the boost's switch; in a menu both are themselves.
+    {
+        PlayButtons b;
+        Check(b.Step(kB, true) == kX && b.Step(kB, true) == kX && b.Step(0, true) == 0, "in play B is the quick boost, as long as it is down");
+        Check(b.Step(kX | kA, true) == (kB | kA) && b.Step(0, true) == 0, "... X the boost, and the others are themselves");
+        Check(b.Step(kB, false) == kB && b.Step(kX | kB, false) == (kX | kB) && b.Step(0, false) == 0, "in a menu B goes back");
+        Check(b.Step(kB, false) == kB && b.Step(kB, true) == kB && b.Step(0, true) == 0 && b.Step(kB, true) == kX,
+              "the B that closes the menu is no dodge; the next one is");
+        Check(b.Step(kB, false) == kX && b.Step(kB | kX, true) == (kX | kB), "a dodge stays one until it is let go; both at once: both");
+        b.Reset();
+        Check(b.Step(kB, false) == kB, "controls lost: all over again");
+    }
     // Sticks: the deadzone, full deflection, direction kept, no overflow.
     {
         VrControls c;
@@ -86,7 +99,7 @@ int main() {
         }
         VrControls rest;
         rest.leftRest = rest.rightRest = true;
-        Check(IsNeutral(Map(rest, 0)), "thumb rests do nothing yet (kept for the shoulder plan)");
+        Check(IsNeutral(Map(rest, 0)), "thumb rests press nothing (they take magazines)");
         Check(IsNeutral(Map(VrControls{}, 0)), "nothing held: a neutral pad");
     }
     // Grips: hysteresis.
@@ -97,8 +110,36 @@ int main() {
         Check((Map(c, kRightShoulder).buttons & kRightShoulder) != 0, "... but holds a press already made");
         c.rightGrip = 0.30f;
         Check(!(Map(c, kRightShoulder).buttons & kRightShoulder), "released below 0.35");
+        // A charged shot: one long squeeze that sags and trembles, with the other hand and the triggers at work.
+        const float squeeze[] = {0.1f, 0.4f, 0.6f, 1.0f, 0.8f, 0.5f, 0.38f, 0.52f, 0.36f, 0.9f, 0.3f, 0.45f, 0.1f};
+        uint16_t was = 0;
+        int presses = 0, held = 0;
+        bool alone = true;
+        for (float v : squeeze) {
+            VrControls h;
+            h.leftGrip = v;
+            h.rightTrigger = 1.0f;
+            const XPad p = Map(h, was);
+            const bool down = (p.buttons & kLeftShoulder) != 0;
+            presses += down && !(was & kLeftShoulder);
+            held += down;
+            alone &= !(p.buttons & ~kLeftShoulder) && !p.leftTrigger && p.rightTrigger == 255;
+            was = p.buttons;
+        }
+        Check(presses == 1 && held == 8, "a grip held through a sagging squeeze: one press, held to the end");
+        Check(alone, "a grip presses its shoulder and nothing else");
+        c = VrControls{};
+        c.leftGrip = c.rightGrip = 1.0f;
+        Check(Map(c, 0).buttons == (kLeftShoulder | kRightShoulder), "both grips: both shoulders");
+        bool only = true;
+        for (const Row& r : kDefaultLayout) {
+            const bool grip = r.source == Source::LeftGrip || r.source == Source::RightGrip;
+            only &= grip == (r.target == Target::Button && (r.button == kLeftShoulder || r.button == kRightShoulder)) &&
+                    r.source != Source::LeftThumbRest && r.source != Source::RightThumbRest;
+        }
+        Check(only, "the layout: the shoulders are the grips' alone, and no thumb rest is in it");
     }
-    // A custom layout row (the thumb-rest plan is a row, not code).
+    // A custom layout row (a change of plan is a row, not code).
     {
         const Row layout[] = {{Source::RightThumbRest, Target::Button, kRightShoulder}};
         VrControls c;

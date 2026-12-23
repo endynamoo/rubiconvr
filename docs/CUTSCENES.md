@@ -16,6 +16,24 @@ Arxan and EAC are not analysed; only noted where they make a choice risky.
 
 ---
 
+## Found since (2026-12-22): the two signs, and no hook
+
+[static] unless marked; both read by `bridge/SceneObjects.h` for the director ([DIRECTOR.md](DIRECTOR.md)), logged at each
+change. **Both seen live in the AC test's intro (run 68): on with the scene and the movie, off as control came.** In a mission: not yet. They replace the plans below for a Bink hook (that DLL ships with the game: it stays
+untouched) and for reading step pointers.
+
+**2.2 A real-time scene.** `+0x4E17A80` is `CSRemo` (vtable `+0x3A38FE0`); at `+0x08` it holds the `CSRemoMan` (vtable
+`+0x3A3E818`). Bit 0 of the manager's `+0x150` is "a scene plays": the small function `+0x11DD630` reads just that and is
+called from 62 places in the game. It is set in the Prologue steps, stays through Update and Epilog, and is cleared in
+FinishWait and Finish.
+
+**3.2 A full-screen movie.** `+0x4F2ECF8` is `CSMovie` (vtable `+0x3B4A188`, 0x170 bytes, made at `+0x1682E9C`). It keeps five movies: the
+main one at `+0xF0`, and four at `+0x58`, 0x28 bytes apart [guess: the pictures inside menus]. A movie (`CSMovieIns`, vtable
+`+0x3B4B438`) has "busy" at `+0x168` and "stop asked" at `+0x169`; `+0x16EE560` answers "is movie n busy" with the first. Busy goes on
+with the request, before the first picture, and off in Wait_Request after the end. Who asks for the main one: the cutscene code
+(`+0x11D10D6`), the title, and menus with a movie in a dialog (`+0x1004160`), so "busy" can also be a help page with a clip. In a
+mission that is the big screen too, which is where a page like that can be read.
+
 ## 0. The short answer
 
 1. **Movies: hook Bink in `bink2w64.dll`, not the exe.** The exe imports 23 Bink 2 functions

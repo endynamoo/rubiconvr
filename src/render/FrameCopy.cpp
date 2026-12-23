@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "nstereo/CamGuard.h"
 #include "render/FrameRing.h"
 
 namespace rv::framecopy {
@@ -24,6 +25,7 @@ struct SlotGpu {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;
     Image image;
+    uint64_t guardFrame = 0;  // the game frame it shows, when the camera guard judges it (0: not judged)
 };
 
 struct State {
@@ -34,6 +36,7 @@ struct State {
     ComPtr<ID3D12Fence> fence;
     uint64_t lastValue = 0;
     ComPtr<ID3D12Fence> readFence;  // the XR queue's
+    nstereo::guard::WithheldSet withheld;  // frames drawn with the game's camera (the camera guard)
 };
 
 // Deliberately leaked: D3D objects must not be released from DllMain.
@@ -119,7 +122,13 @@ void SetWanted(bool on) { g_wanted.store(on, std::memory_order_release); }
 bool Wanted() { return g_wanted.load(std::memory_order_acquire); }
 void NotePresent() { g_presents.fetch_add(1, std::memory_order_relaxed); }
 
-void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
+void Withhold(uint64_t guardFrame) {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    s.withheld.Add(guardFrame);
+}
+
+void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, uint64_t guardFrame) {
     if (!backbuffer || !queue || !Wanted()) return;
     ComPtr<ID3D12Device> device;
     if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device)))) return;
@@ -198,6 +207,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     g.image.height = source.Height;
     g.image.format = static_cast<int64_t>(source.Format);
     g.image.sequence = slot.written;
+    g.guardFrame = guardFrame;
     g_copied.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -223,7 +233,13 @@ bool TakeNewest(uint64_t shown, Image* out) {
     State& s = S();
     std::lock_guard lock(s.mutex);
     if (!s.fence || !out) return false;
-    const int pick = ring::PickShow(s.slots, ring::kSlots, s.fence->GetCompletedValue(), shown);
+    // The newest finished image that the camera guard has not kept back (one it has is as if it were not there).
+    ring::Slot shows[ring::kSlots];
+    for (int i = 0; i < ring::kSlots; ++i) {
+        shows[i] = s.slots[i];
+        if (s.withheld.Has(s.gpu[i].guardFrame)) shows[i].written = 0;
+    }
+    const int pick = ring::PickShow(shows, ring::kSlots, s.fence->GetCompletedValue(), shown);
     if (pick < 0) return false;
     s.slots[pick].reading = true;
     *out = s.gpu[pick].image;

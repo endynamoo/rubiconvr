@@ -1,0 +1,278 @@
+# Builds a release on GitHub's Windows machines and attaches it to a DRAFT release: the maintainer tests it in the
+# headset and publishes it by hand (nothing is published from here). Start it from the Actions tab with the tag.
+#
+#   build      the clean copy of the commit: every self-test, the checks of our files (tools/check_release_files.ps1)
+#   sign-...   only when the repository variable SIGN_WITH says how: `signpath` or `azure` (docs/SIGNING.md). Our two
+#              files only, SHA-256, with an RFC 3161 time stamp. Chosen but failing: no release at all.
+#   package    adds AMD's DLL (pinned by hash, with AMD's own signature), checks everything again, zips, SHA256SUMS.txt.
+#              Without SIGN_WITH it says UNSIGNED in the summary, in FILES.txt and in the draft's notes.
+#   publish    GitHub's build provenance for the zip and our two files (the repository must be public for it), the draft
+#
+# Each job has only the permissions it needs. Actions are pinned by commit.
+name: Release (draft)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag, like v0.1.0 or v0.1.0-rc1 (a release candidate)"
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      to-sign: ${{ steps.to-sign.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag
+        id: tag
+        shell: powershell
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+(-rc\d+)?$') { throw 'Not a version tag (v1.2.3, or v1.2.3-rc1)' }
+          # A tag that is there already must be this very commit: the draft would hang on the tag, and its files come from here.
+          $there = git tag --list $env:TAG
+          if ($there -and (git rev-list -n 1 $env:TAG) -ne $env:GITHUB_SHA) { throw "$env:TAG is there already, on another commit" }
+          "version=$($env:TAG.Substring(1))" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+      - name: Build
+        shell: powershell
+        env:
+          MSBUILDDISABLENODEREUSE: "1"
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          cmake -S . -B build -G "Visual Studio 18 2026" -A x64 "-DRUBICONVR_VERSION=$env:VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'configure failed' }
+          cmake --build build --config Release -- -m
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+
+      - name: Self-tests and log formats
+        shell: powershell
+        env:
+          MSBUILDDISABLENODEREUSE: "1"
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\run_selftests.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'a self-test failed' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\check_formats.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'a log format does not match its arguments' }
+
+      - name: Check our files, and gather the package
+        shell: powershell
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\check_release_files.ps1 -Version $env:VERSION -Signature Unsigned
+          if ($LASTEXITCODE -ne 0) { throw 'our files are not as they should be' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_package.ps1 -Stage
+          if ($LASTEXITCODE -ne 0) { throw 'the package could not be gathered' }
+
+      - name: Our two files, to be signed
+        id: to-sign
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: to-sign
+          path: |
+            build/package/files/RubiconVR.exe
+            build/package/files/rubiconvr.asi
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: The texts beside them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: texts
+          path: |
+            build/package/files
+            !build/package/files/*.exe
+            !build/package/files/*.asi
+          if-no-files-found: error
+          retention-days: 7
+
+  # The certificate is SignPath Foundation's; the maintainer approves each signing on SignPath.io (up to 3 hours here).
+  sign-signpath:
+    needs: build
+    if: vars.SIGN_WITH == 'signpath'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 200
+    environment: signing
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: rubiconvr
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ needs.build.outputs.to-sign }}
+          parameters: |
+            version: "${{ needs.build.outputs.version }}"
+          wait-for-completion-timeout-in-seconds: "10800"
+          output-artifact-directory: signed
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: signed
+          if-no-files-found: error
+          retention-days: 7
+
+  # Azure Artifact Signing. No secret at all: GitHub proves to Azure which repository and environment asks (OpenID Connect).
+  sign-azure:
+    needs: build
+    if: vars.SIGN_WITH == 'azure'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    environment: signing
+    permissions:
+      contents: read
+      id-token: write # to log in to Azure
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: to-sign
+          path: signed
+
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_SIGN_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGN_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGN_PROFILE }}
+          files: |
+            ${{ github.workspace }}\signed\RubiconVR.exe
+            ${{ github.workspace }}\signed\rubiconvr.asi
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: Rubicon Eyes
+          description-url: https://github.com/endynamoo/rubiconvr
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: signed
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: [build, sign-signpath, sign-azure]
+    # The signing jobs are skipped without SIGN_WITH. One that was wanted and failed stops the release here.
+    if: ${{ !cancelled() && needs.build.result == 'success' && !contains(needs.*.result, 'failure') }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.check.outputs.signed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: texts
+          path: build/package/files
+
+      # Any other word in SIGN_WITH: no "signed" artifact, so the release stops here.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ vars.SIGN_WITH && 'signed' || 'to-sign' }}
+          path: build/package/files
+
+      - name: AMD's FidelityFX DLL, as AMD published and signed it
+        shell: powershell
+        run: |
+          # FidelityFX SDK v1.1.4 by its commit; check_release_files.ps1 checks the SHA-256 and AMD's signature.
+          $url = 'https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/c6efa6bf7f2027b3ec94f28578bb5965eabb9e55/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll'
+          Invoke-WebRequest -UseBasicParsing $url -OutFile build\package\files\amd_fidelityfx_dx12.dll
+
+      - name: Check everything, signed or not
+        id: check
+        shell: powershell
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          SIGN_WITH: ${{ vars.SIGN_WITH }}
+          PUBLISHER: ${{ vars.SIGN_PUBLISHER }}
+        run: |
+          $check = '-Dir', 'build\package\files', '-Package', '-Version', $env:VERSION, '-Signature'
+          if ($env:SIGN_WITH) { $check += 'Signed' } else { $check += 'Unsigned' }
+          if ($env:SIGN_WITH -and $env:PUBLISHER) { $check += '-Publisher', $env:PUBLISHER }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\check_release_files.ps1 @check
+          if ($LASTEXITCODE -ne 0) { throw 'the package is not as it should be' }
+          $said = if ($env:SIGN_WITH) { "Signed ($env:SIGN_WITH)." } else { 'UNSIGNED: no certificate is set up (docs/SIGNING.md). Windows will say that it does not know the publisher.' }
+          "signed=$said" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          "## Rubicon Eyes $env:VERSION`n$said" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Zip
+        shell: powershell
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_package.ps1 -Zip -Version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'the zip could not be made' }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: build/package
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: [build, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 15
+    permissions:
+      contents: write # only to create the draft release and attach its files
+      id-token: write # the provenance's short-lived certificate
+      attestations: write # to store the provenance
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            release/RubiconVR-v*.zip
+            release/files/RubiconVR.exe
+            release/files/rubiconvr.asi
+
+      - name: Draft release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SIGNED: ${{ needs.package.outputs.signed }}
+        run: |
+          $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          $notes = "Built by GitHub Actions from commit $env:GITHUB_SHA ($run). $env:SIGNED How to check the download: TRUST.md in the zip. Draft: the maintainer adds the recorded sounds (docs/RELEASING.md: this zip is without them), writes the notes and publishes it."
+          gh release create "v$env:VERSION" --repo $env:GITHUB_REPOSITORY --draft "--prerelease=$($env:VERSION -match '-rc')" --target $env:GITHUB_SHA --title "v$env:VERSION" --notes $notes "release\RubiconVR-v$env:VERSION.zip" release\SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { throw 'The draft release could not be created.' }

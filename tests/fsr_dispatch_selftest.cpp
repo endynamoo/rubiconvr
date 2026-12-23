@@ -21,6 +21,7 @@
 
 #include "upscale/EyeUpscaler.h"
 #include "upscale/FfxLoader.h"
+#include "upscale/StereoUpscaleMath.h"
 
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -439,6 +440,137 @@ int main(int argc, char** argv) {
 
     up.Destroy();
     Check(!up.Ready(), "destroyed");
+
+    // The stereo path's `fsr` (upscale/StereoUpscale.cpp): the game's finished 8-bit frames, each eye's own part
+    // (1345 x 1300, Quest 3 fit cover with a 5 deg margin) to 3237 x 3102, non-linear colour, a zeroed R32 depth
+    // and zeroed vectors, every frame a fresh history, no jitter, into a 10-bit output.
+    {
+        g.alloc->Reset();
+        g.list->Reset(g.alloc, nullptr);
+        EyeUpscaler st(ffx);
+        EyeUpscalerConfig sc;
+        sc.eye = {3237, 3102};
+        sc.maxRender = {1345, 1300};
+        sc.shape = FinishedFrameShape(false);
+        sc.shape.debugChecking = true;
+        Check(st.Create(g.device, sc) && st.Render() == Size{1345, 1300},
+              "stereo path: two contexts at 3237 x 3102 from up to 1345 x 1300 (a given size, x2.4), non-linear");
+        const uint8_t in8[2][4] = {{64, 128, 192, 255}, {200, 100, 50, 255}};
+        ID3D12Resource *sCol[2]{}, *sDep[2]{}, *sMv[2]{}, *sOut[2]{};
+        bool sMade = st.Ready();
+        std::vector<D3D12_RESOURCE_BARRIER> sRead;
+        for (int e = 0; e < 2 && sMade; ++e) {
+            const float c[4] = {in8[e][0] / 255.0f, in8[e][1] / 255.0f, in8[e][2] / 255.0f, 1.0f};
+            D3D12_CLEAR_VALUE cc{DXGI_FORMAT_R8G8B8A8_UNORM, {c[0], c[1], c[2], c[3]}};
+            sCol[e] = Texture(g.device, 1345, 1300, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                              D3D12_RESOURCE_STATE_RENDER_TARGET, &cc);
+            sDep[e] = Texture(g.device, 1345, 1300, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE,
+                              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
+            sMv[e] = Texture(g.device, 1345, 1300, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE,
+                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
+            sOut[e] = Texture(g.device, 3237, 3102, DXGI_FORMAT_R10G10B10A2_UNORM,
+                              D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                              D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
+            sMade = sCol[e] && sDep[e] && sMv[e] && sOut[e];
+            if (!sMade) break;
+            D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvHeap->GetCPUDescriptorHandleForHeapStart();
+            rtv.ptr += static_cast<SIZE_T>(e) * rtvStep;
+            g.device->CreateRenderTargetView(sCol[e], nullptr, rtv);
+            g.list->ClearRenderTargetView(rtv, c, 0, nullptr);
+            sRead.push_back(Transition(sCol[e], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
+        }
+        Check(sMade, "stereo path: RGBA8 colour, a zeroed R32 depth and RG16F vectors, a 10-bit output");
+        if (sMade) {
+            g.list->ResourceBarrier(static_cast<UINT>(sRead.size()), sRead.data());
+            bool all = true;
+            uint64_t t = 200000;
+            for (int f = 0; f < 2; ++f) {
+                t += 11;
+                for (int e = 0; e < 2; ++e) {
+                    EyeInputs x;
+                    x.list = g.list;
+                    x.color = sCol[e];
+                    x.depth = sDep[e];
+                    x.motionVectors = sMv[e];
+                    x.output = sOut[e];
+                    x.render = {e ? 1340u : 1345u, 1300u};  // the right eye's part a little narrower
+                    x.fovYRad = 1.8f;
+                    x.sharpen = true;
+                    x.sharpness = 0.5f;
+                    x.dispatchFlags = kDispatchNonLinearSrgb;
+                    x.frame.gameReset = true;
+                    x.frame.nowMs = t;
+                    const uint32_t r = st.Dispatch(e, x);
+                    if (r != 0) std::printf("      stereo path dispatch frame %d eye %d: code %u\n", f, e, r);
+                    all = all && r == 0;
+                }
+            }
+            Check(all, "stereo path: 2 frames x 2 eyes dispatched, every code 0");
+            // The centre of each eye's output, read back as 10-bit values.
+            ID3D12Resource* rb = nullptr;
+            D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
+            D3D12_RESOURCE_DESC buf{};
+            buf.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            buf.Width = 2 * 256 * 16;
+            buf.Height = 1;
+            buf.DepthOrArraySize = 1;
+            buf.MipLevels = 1;
+            buf.SampleDesc = {1, 0};
+            buf.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            g.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buf, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                              IID_PPV_ARGS(&rb));
+            for (int e = 0; rb && e < 2; ++e) {
+                D3D12_RESOURCE_BARRIER b = Transition(sOut[e], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                g.list->ResourceBarrier(1, &b);
+                D3D12_TEXTURE_COPY_LOCATION src{};
+                src.pResource = sOut[e];
+                src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                D3D12_TEXTURE_COPY_LOCATION dst{};
+                dst.pResource = rb;
+                dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                dst.PlacedFootprint.Offset = static_cast<UINT64>(e) * 256 * 16;
+                dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R10G10B10A2_UNORM, 16, 16, 1, 256};
+                const D3D12_BOX box{3237 / 2, 3102 / 2, 0, 3237 / 2 + 16, 3102 / 2 + 16, 1};
+                g.list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+            }
+            const bool ran = g.Run();
+            Check(ran, "stereo path: the GPU ran them; the device is alive");
+            const EyeStats a = st.Stats(0), b = st.Stats(1);
+            Check(a.dispatches == 2 && b.dispatches == 2 && a.resets == 2 && b.resets == 2 && (a.lastWhy & kResetGame) &&
+                      a.failed == 0 && b.failed == 0,
+                  "stereo path: every dispatch a fresh history (reset), none failed");
+            bool sOk = rb != nullptr && ran;
+            void* p = nullptr;
+            const D3D12_RANGE whole{0, 2 * 256 * 16};
+            if (sOk && SUCCEEDED(rb->Map(0, &whole, &p))) {
+                for (int e = 0; e < 2; ++e) {
+                    uint32_t v;
+                    std::memcpy(&v, static_cast<const char*>(p) + e * 256 * 16 + 8 * 256 + 8 * 4, 4);
+                    const float r = (v & 1023) / 1023.0f, gg = ((v >> 10) & 1023) / 1023.0f, bb = ((v >> 20) & 1023) / 1023.0f;
+                    std::printf("      stereo path, %s eye's output at the centre: %.3f %.3f %.3f (in: %.3f %.3f %.3f)\n",
+                                e ? "right" : "left", r, gg, bb, in8[e][0] / 255.0f, in8[e][1] / 255.0f, in8[e][2] / 255.0f);
+                    sOk = sOk && std::fabs(r - in8[e][0] / 255.0f) < 0.02f && std::fabs(gg - in8[e][1] / 255.0f) < 0.02f &&
+                          std::fabs(bb - in8[e][2] / 255.0f) < 0.02f;
+                }
+                const D3D12_RANGE none{0, 0};
+                rb->Unmap(0, &none);
+            } else {
+                sOk = false;
+            }
+            Check(sOk, "stereo path: each eye's output is its own flat colour, within 2% (perceptual colour kept)");
+            Check(EyeUpscaler::MessageErrors() == 0, "stereo path: AMD's runtime reported no error");
+            Release(rb);
+        }
+        st.Destroy();
+        for (int e = 0; e < 2; ++e) {
+            Release(sCol[e]);
+            Release(sDep[e]);
+            Release(sMv[e]);
+            Release(sOut[e]);
+        }
+    }
+    Check(DebugErrors(g.device) == 0, "no D3D12 debug-layer error after the stereo path's shape either");
+
     for (int e = 0; e < 2; ++e) {
         Release(col[e]);
         Release(dep[e]);

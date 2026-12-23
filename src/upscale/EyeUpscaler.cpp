@@ -134,10 +134,10 @@ bool EyeUpscaler::Create(ID3D12Device* device, const EyeUpscalerConfig& config) 
         Log("fsr: per eye off: the eye size %ux%u is not usable", config.eye.w, config.eye.h);
         return false;
     }
-    render_ = RenderSize(config.eye, config.preset);
-    if (render_.w < kMinSide || render_.h < kMinSide) {
-        Log("fsr: per eye off: the render size %ux%u (%s of %ux%u) is too small", render_.w, render_.h,
-            PresetName(config.preset), config.eye.w, config.eye.h);
+    render_ = config.maxRender.w && config.maxRender.h ? config.maxRender : RenderSize(config.eye, config.preset);
+    if (render_.w < kMinSide || render_.h < kMinSide || render_.w > config.eye.w || render_.h > config.eye.h) {
+        Log("fsr: per eye off: the render size %ux%u (%s of %ux%u) is too small or larger than the eye", render_.w,
+            render_.h, config.maxRender.w ? "given" : PresetName(config.preset), config.eye.w, config.eye.h);
         return false;
     }
     phases_ = JitterPhaseCount(render_.w, config.eye.w);
@@ -150,14 +150,14 @@ bool EyeUpscaler::Create(ID3D12Device* device, const EyeUpscalerConfig& config) 
         clock_[eye].Fresh();
     }
     ready_ = true;
-    Log("fsr: per eye ready: two contexts, %ux%u from %ux%u (%s, %.2fx), %d jitter phases", config.eye.w,
-        config.eye.h, render_.w, render_.h, PresetName(config.preset), static_cast<double>(Ratio(config.preset)),
-        phases_);
+    Log("fsr: per eye ready: two contexts, %ux%u from up to %ux%u (%s, %.2fx), %d jitter phases", config.eye.w,
+        config.eye.h, render_.w, render_.h, config.maxRender.w ? "size given" : PresetName(config.preset),
+        static_cast<double>(config.eye.w) / static_cast<double>(render_.w), phases_);
     return true;
 }
 
 bool EyeUpscaler::Resize(const EyeUpscalerConfig& config) {
-    if (ready_ && config.eye == config_.eye && config.preset == config_.preset &&
+    if (ready_ && config.eye == config_.eye && config.preset == config_.preset && config.maxRender == config_.maxRender &&
         CreateFlags(config.shape) == CreateFlags(config_.shape) && config.preferFsr4 == config_.preferFsr4) {
         return true;
     }
@@ -211,7 +211,7 @@ uint32_t EyeUpscaler::Dispatch(int eye, const EyeInputs& in) {
     d.cameraFar = planes.cameraFar;
     d.cameraFovAngleVertical = in.fovYRad;
     d.viewSpaceToMetersFactor = in.viewToMeters;
-    d.flags = 0;
+    d.flags = in.dispatchFlags;
     const ffxReturnCode_t r = ffx_.Dispatch(&context_[eye], &d.header);
 
     dispatches_[eye].fetch_add(1, std::memory_order_relaxed);
