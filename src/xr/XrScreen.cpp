@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/Crumb.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "director/DirectorLive.h"
@@ -71,6 +72,7 @@ std::atomic<uint64_t> g_stageSince{0};
 void SetStage(ring::Stage s) {
     g_stageSince.store(GetTickCount64(), std::memory_order_relaxed);
     g_stage.store(static_cast<int>(s), std::memory_order_release);
+    crumb::Headset(static_cast<uint32_t>(s), g_stageSince.load(std::memory_order_relaxed));
 }
 
 // ---- The session's objects (XR thread only) ---------------------------------------------------
@@ -452,6 +454,7 @@ void DestroySession() {
     if (g_session != XR_NULL_HANDLE) xrDestroySession(g_session);
     g_session = XR_NULL_HANDLE;
     g_sessionState.store(0, std::memory_order_relaxed);
+    crumb::HeadsetState(0);
     if (g_instance != XR_NULL_HANDLE) xrDestroyInstance(g_instance);
     g_instance = XR_NULL_HANDLE;
     g_system = XR_NULL_SYSTEM_ID;
@@ -714,6 +717,7 @@ bool PumpEvents(bool& running) {
             const int s = static_cast<int>(changed->state);
             Log("xr: the session is now %s", s >= 0 && s <= 8 ? kStates[s] : "?");
             g_sessionState.store(s, std::memory_order_relaxed);
+            crumb::HeadsetState(static_cast<uint32_t>(s));
             switch (changed->state) {
                 case XR_SESSION_STATE_READY: {
                     if (exiting::Leaving()) break;  // the game is closing: not begun again
@@ -1012,6 +1016,7 @@ void RunSession() {
         }
         ++frames;
         layersShown += baseLayers;
+        crumb::HeadsetFrame(baseLayers > 0);
         if (baseLayers && !firstShown) {
             firstShown = true;
             Log("xr: the game's first image is on the screen in the headset");

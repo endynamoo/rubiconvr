@@ -36,7 +36,7 @@ struct Pc {
     virtual sysinfo::Lines System() = 0;
     virtual bool MakeShortcut(const std::wstring& exe, const std::wstring& link) = 0;
     virtual bool StartAfterThis(const std::wstring& exe) = 0;        // the new launcher, once this one has ended
-    virtual bool PutAway(const std::wstring& exe) = 0;               // the running launcher's own file, into the Recycle Bin
+    virtual bool ShowSelected(const std::wstring& path) = 0;         // the Explorer, with this file or folder selected
     virtual void LeaveFolder() = 0;                                  // a program's current folder cannot be removed
     virtual void StopLog() = 0;
     virtual std::string ReadIni() = 0;        // launcher.ini
@@ -426,12 +426,12 @@ private:
                     host_.Log("install: not done: " + placed->error);
                     failed_ = WhyNot(placed->error, placed->cannotWrite);
                     Look();
-                } else if (here && !placed->launcherReplaced) {  // repaired, and this launcher is still the right one
-                    host_.Say(L"Repaired.");
-                    Look(true);
                 } else {
                     if (shortcut && !pc_.MakeShortcut(exe, pc_.Shortcut())) host_.Log("install: the Start menu's shortcut could not be made");
-                    if (pc_.StartAfterThis(exe)) {
+                    if (here && !placed->launcherReplaced) {  // this launcher is still the right one
+                        host_.Say(shortcut ? L"Installed." : L"Repaired.");
+                        Look(true);
+                    } else if (pc_.StartAfterThis(exe)) {
                         host_.Close();
                     } else {
                         host_.Log("install: the installed launcher could not be started");
@@ -447,26 +447,22 @@ private:
         Begin(L"Uninstall", L"Taking Rubicon Eyes off this PC.");
         host_.Log("remove: " + std::to_string(plan->files.size()) + " file(s) and " + std::to_string(plan->trees.size()) + " folder(s) to go; this log may be one of them");
         pc_.StopLog();
-        auto done = std::make_shared<std::pair<install::Removed, bool>>();
+        auto done = std::make_shared<install::Removed>();
         host_.Work(
             [this, at, plan, done] {
                 NoLog silent;
                 pc_.LeaveFolder();
-                done->first = install::Remove(pc_.Files(), silent, *plan, at);
-                if (!plan->launcher.empty()) {
-                    done->second = pc_.PutAway(plan->launcher);
-                    if (done->second) pc_.Files().RemoveEmptyDir(at.mod);
-                }
+                *done = install::Remove(pc_.Files(), silent, *plan, at);
             },
             [this, at, plan, done] {
                 End();
                 removed_ = true;
-                std::wstring text = install::RemovedLine(done->first, *plan, done->second);
-                if (done->second) text += L" RubiconVR.exe itself is in the Recycle Bin.";
+                const std::wstring text = install::RemovedLine(*done, *plan);
                 SetLine(text);
-                const bool open = !done->second && !plan->launcher.empty();
-                host_.Ask({done->first.ok ? L"Uninstalled" : L"Almost uninstalled", text, L"Close", L"", [this, open, at] {
-                               if (open) host_.Open(at.mod);
+                // This launcher itself is what is left: nobody but the player can delete it.
+                const std::wstring left = plan->launcher.empty() ? std::wstring{} : done->folderIsOurs ? at.mod : plan->launcher;
+                host_.Ask({done->ok ? L"Uninstalled" : L"Almost uninstalled", text, L"Close", L"", [this, left, at] {
+                               if (!left.empty() && !pc_.ShowSelected(left)) host_.Open(at.mod);
                                host_.Close();
                            }});
                 host_.Redraw();

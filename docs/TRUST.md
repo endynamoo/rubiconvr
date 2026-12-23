@@ -14,11 +14,13 @@ you can check that yours are that build. One file is not: the recorded sounds, w
 | The rest | Licences, this page and `FILES.txt`, the list of every file with its hash. |
 
 **What it writes on your PC:** the mod itself in `%LOCALAPPDATA%\Programs\RubiconVR` and a shortcut in the Start menu, both
-when you press Install; `%LOCALAPPDATA%\RubiconVR` (backups, settings, the launcher's log), the game's graphics settings, and the mod's own `rubiconvr` text files and logs beside the game's program. The game's own files are never changed.
-The logs name folders on your PC, so your Windows user name can be in them: look before you post one.
+when you press Install; `%LOCALAPPDATA%\RubiconVR` (backups, settings, the launcher's log, how the last ten runs ended, the reports you make), the game's graphics settings, and the mod's own `rubiconvr` text files and logs beside the game's program. The game's own files are never changed.
+The logs name folders on your PC, so your Windows user name can be in them: look before you post one. The launcher's **Report** button
+makes a zip of them with such things taken out ([TESTING.md](https://github.com/endynamoo/rubiconvr/blob/main/docs/TESTING.md)).
 
 **To remove it:** press Uninstall on the launcher's System page. It takes all of that away again and gives the game its own
-graphics settings back. Your saves are not touched; their backups stay, unless you say otherwise. The way by hand is in
+graphics settings back. One thing is yours to delete, because a running program cannot delete itself: `RubiconVR.exe`, in the folder it shows you at the end.
+Your saves are not touched; their backups stay, unless you say otherwise. The way by hand is in
 [INSTALL.md](https://github.com/endynamoo/rubiconvr/blob/main/docs/INSTALL.md#taking-it-out-again).
 
 ## What they never do
@@ -29,7 +31,9 @@ graphics settings back. Your saves are not touched; their backups stay, unless y
   on GitHub (`api.github.com`, `github.com` and GitHub's download servers, nothing else), and only when you ask: when you press Check, Update,
   Repair, or Install without the rest of the download beside it; and when its window opens, if you switch "Look by itself" on. It says how big a download is and waits for
   your yes, then checks it against the release's `SHA256SUMS.txt` before it replaces a file. As with any website, GitHub sees your internet address.
-- **Run as administrator,** start with Windows, or stay behind after you close them.
+  A crash report is made only when you press Report, stays on your PC, and is sent only if you attach it to a page yourself.
+- **Run as administrator,** or start with Windows.
+- **Stay behind.** While the game runs, a second `RubiconVR.exe` watches from outside how it ends. It is gone a few seconds after the game.
 - **Hide.** No packing, no scrambled code or text. The launcher and the mod say what they do in their logs.
 
 ## Check your download

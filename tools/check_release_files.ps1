@@ -32,9 +32,9 @@ $ours = [ordered]@{
     'RubiconVR.exe' = @{
         Dll = $false; Icon = $true; Cet = $true
         Net = 'winhttp, to read this project''s releases on GitHub when the player asks'
-        Imports = 'shell32', 'ole32', 'advapi32', 'user32', 'gdi32', 'd2d1', 'dwrite', 'dwmapi', 'kernel32', 'version', 'winhttp'
+        Imports = 'shell32', 'ole32', 'advapi32', 'user32', 'gdi32', 'd2d1', 'dwrite', 'dwmapi', 'kernel32', 'version', 'winhttp', 'wevtapi'  # wevtapi: Windows' own entry of a crash
         Calls = @{
-            CreateProcessW           = 'starts the game'
+            CreateProcessW           = 'starts the game; the watcher beside it (a second RubiconVR.exe), and the Report page after a crash'
             ResumeThread             = 'lets the game run once the mod is loaded'
             TerminateProcess         = 'closes the game it started if the mod did not load (and the C runtime)'
             VirtualAllocEx           = 'room for the path of rubiconvr.asi in the game it started'
@@ -47,11 +47,11 @@ $ours = [ordered]@{
             Module32FirstW           = 'the same'
             Module32NextW            = 'the same'
             ShellExecuteW            = 'its buttons open the log, a folder or our page on GitHub'
-            OpenProcess              = 'after an install or an update: waits until the old launcher has ended (nothing else)'
+            OpenProcess              = 'after an install or an update: waits until the old launcher has ended (nothing else); the watcher waits for the game to end and reads its exit code (no access to its memory)'
             OpenProcessToken         = 'the OpenXR loader: is it run as administrator'
             GetProcAddress           = 'LoadLibraryW; the OpenXR loader and the C runtime'
             LoadLibraryW             = 'the OpenXR loader: the headset''s runtime'
-            LoadLibraryExW           = 'the same, and the C runtime'
+            LoadLibraryExW           = 'the same, and the C runtime; reads the game''s version as data, for a report'
             VirtualProtect           = 'the C runtime'
             IsDebuggerPresent        = 'the C runtime''s crash handler (our code never asks)'
         }

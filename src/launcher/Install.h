@@ -507,8 +507,8 @@ inline std::wstring RemovalLine(const Removal& r) {
     return line;
 }
 
-// After it. `launcherGone`: the launcher's own file could be put away too (it cannot remove itself while it runs).
-inline std::wstring RemovedLine(const Removed& r, const Removal& plan, bool launcherGone) {
+// After it. The running launcher is what is left: it cannot delete itself.
+inline std::wstring RemovedLine(const Removed& r, const Removal& plan) {
     std::wstring line = r.ok ? L"Rubicon Eyes is off your PC." : L"Not everything could be removed.";
     if (!r.graphicsBack) line += L" The game's graphics settings could not be put back: set them in the game.";
     if (!r.stuck.empty()) {
@@ -517,9 +517,8 @@ inline std::wstring RemovedLine(const Removed& r, const Removal& plan, bool laun
         line += r.stuck.size() > 1 ? L" and " + std::to_wstring(r.stuck.size() - 1) + L" more." : std::wstring(L".");
     }
     if (plan.launcher.empty()) return line + L" This is a development build: its own folder was left alone.";
-    if (launcherGone) return line;
-    return line + (r.folderIsOurs ? L" Last step: close this window and delete the folder that opens."
-                                  : L" Last step: close this window and delete RubiconVR.exe in the folder that opens.");
+    line += L" One step is yours, because a running program cannot delete itself: press Close, then delete ";
+    return line + (r.folderIsOurs ? L"the folder RubiconVR that is shown to you." : L"RubiconVR.exe in the folder that is shown to you.");
 }
 
 }  // namespace rv::install
