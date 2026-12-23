@@ -32,11 +32,12 @@ struct HandTrackConfig {
     bool brake = true;               // a braking hand gets less of it
     bool hold = false;
     bool trace = false;   // both hands, every headset frame, into rubiconvr_hand_trace.csv
+    bool stickDpad = true;  // the right stick up and down in play is the game's D-pad (input/StickDpad.h)
     float grace = 0.12f;  // s
     float back = 0.15f;   // s
 };
 
-// `lead auto|<ms>|off`, `late auto|<ms>|off`, `brake on|off`, `hold on|off`, `trace`, `grace <s>`, `back <s>`, a word a line, # begins a remark.
+// `lead auto|<ms>|off`, `late auto|<ms>|off`, `brake on|off`, `hold on|off`, `trace`, `grace <s>`, `back <s>`, `stick_dpad on|off`, a word a line, # begins a remark.
 inline HandTrackConfig ParseHandTrack(std::string_view text, std::string* errors = nullptr) {
     HandTrackConfig c;
     size_t at = 0;
@@ -68,6 +69,7 @@ inline HandTrackConfig ParseHandTrack(std::string_view text, std::string* errors
         else if (k == "brake" && (n == 1 || a == "on" || a == "off")) c.brake = a != "off";
         else if (k == "hold" && (n == 1 || a == "on" || a == "off")) c.hold = a != "off";
         else if (k == "trace" && (n == 1 || a == "on" || a == "off")) c.trace = a != "off";
+        else if (k == "stick_dpad" && (a == "on" || a == "off")) c.stickDpad = a == "on";
         else if (k == "grace" && number) c.grace = v;
         else if (k == "back" && number) c.back = v;
         else if (errors) *errors += (errors->empty() ? "" : "; ") + k;

@@ -224,6 +224,8 @@ target_sources(rubiconvr PRIVATE
 )
 target_link_libraries(rubiconvr PRIVATE dxguid)
 rv_selftest(pad_map_selftest)
+# The right stick's up and down in play: the game's D-pad, and never by accident (input/StickDpad.h).
+rv_selftest(stick_dpad_selftest)
 # A controller the headset does not see, and the hands' words (xr/HandTrack.h).
 rv_selftest(hand_track_selftest)
 # The hands for the moment their picture lights up (xr/HandLead.h).

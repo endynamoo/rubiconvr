@@ -110,8 +110,17 @@ int main() {
         const Press menu = PressFor(Button::DDown, Context::Menu);
         Check(menu.bound && menu.source == pm::Source::LeftStick && menu.way == kDown, "in a menu the left stick does the D-pad's work");
         bool none = !PressFor(Button::View, Context::Menu).bound && !PressFor(Button::View, Context::Play).bound;
-        for (int i = static_cast<int>(Button::DPad); i <= static_cast<int>(Button::DLeftRight); ++i) none = none && !PressFor(All(i), Context::Play).bound;
-        Check(none, "nothing on the controllers reaches the D-pad in play, or View");
+        for (const Button b : {Button::DPad, Button::DLeft, Button::DRight, Button::DLeftRight}) none = none && !PressFor(b, Context::Play).bound;
+        Check(none, "nothing on the controllers reaches the D-pad's left and right in play, or View");
+        bool same = true;
+        for (const auto& [b, y] : {std::pair{Button::DUp, 1.0f}, {Button::DDown, -1.0f}}) {
+            const Press p = PressFor(b, Context::Play);
+            pm::StickDpad stick;
+            uint16_t given = 0;
+            for (int t = 0; t < 120; t += 8) given = static_cast<uint16_t>(given | stick.Step(0, t < 16 ? 0 : y, false, true, 1000 + t).buttons);
+            same = same && p.bound && p.source == pm::Source::RightStick && p.way == (y > 0 ? kUp : kDown) && given == PadBit(b);
+        }
+        Check(same, "in play the D-pad's up and down are the right stick's, and pushing it there gives the game that very button");
         // As soon as the layout has one, the picture is there.
         const pm::Row mine[] = {{pm::Source::Y, pm::Target::Button, pm::kDpadUp}};
         Check(PressFor(Button::DUp, Context::Play, mine, 1).source == pm::Source::Y && !PressFor(Button::A, Context::Play, mine, 1).bound, "another layout, other buttons");

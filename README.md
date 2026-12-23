@@ -164,7 +164,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   them out). Seen in the game on 2026-12-22: two slams at 141 and 172 cm/s, and the five rounds stayed. Thumb and grip at a hip no longer put a weapon away as well. `eject flick`: shake
   a part-used magazine out ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Your head steers the assault boost up and down (untested in the headset):** look up to climb, down to dive, level to
-  fly level. It moves the game's own camera with the right stick; push that stick yourself and you win. Afterwards the
+  fly level. It moves the game's own camera as the right stick would. Afterwards the
   camera goes back to level. Off without `rubiconvr_boost_steer.txt`; `gain`, `dead` and `invert` in it set the feel
   ([docs/BOOST-STEER.md](docs/BOOST-STEER.md)) (#?).
 - 🧪 **The sword finds its enemy (untested in the headset):** put the reticle on an enemy up to 50 to 90 m away and swing: your AC
@@ -216,6 +216,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **The whole upper body is yours:** the chest stands upright under your head and the shoulders hold still on it. The game's own lean, recoil and
   turning movement no longer reach them, and the arms go straight into what is drawn, so the game's arms should not flash up when you shoot or
   turn. `upper game` in `rubiconvr_vrik.txt` brings the game's movement back (#?).
+- 🧪 **Repair kit and scan (untested in the headset):** in play push the right stick up for a repair kit, down for a scan. One push, one press, with a tick in
+  your hand; turning never sets it off. `stick_dpad off` in `rubiconvr_hands.txt` turns it off ([docs/BUTTONS.md](docs/BUTTONS.md)) (#?).
 - 🧪 **B dodges:** in play B is the quick boost, a burst the way your left stick points, and X switches the boost on and off. In menus B still
   goes back (#?).
 - 🧪 **Manual reloads: rack it:** the part on top of the rifle stays on the gun. With the magazine in it glows: grip it, pull it back, let go, and it
