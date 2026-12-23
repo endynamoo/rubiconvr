@@ -49,6 +49,13 @@ public:
         kit.Say(L"Rubicon Eyes " + Version() + L", \"" + kReleaseName + L"\", is a fan-made VR mod, free and open source (MIT licence). It plays offline only, "
                 L"without the anti-cheat, and never touches it. Steam's own Play button still starts the normal game. "
                 L"The mod is not made or supported by the makers of the game.");
+#ifdef RUBICONVR_DLSS
+        // NVIDIA's licence asks for it here (docs/DLSS.md). Never in a public build.
+        kit.Space(8);
+        kit.Say(L"This is a private test build with NVIDIA DLSS in it: please do not pass it on. It uses the NVIDIA DLSS SDK for "
+                L"NVIDIA RTX\u2122 graphics cards. NVIDIA and NVIDIA RTX are trademarks of NVIDIA Corporation, which neither made nor "
+                L"supports this mod. NVIDIA's parts are under NVIDIA's own licence, not ours: see Licences.");
+#endif
         kit.Space(14);
         kit.Row();
         if (kit.Button(L"Source")) host_.Open(source);

@@ -39,6 +39,7 @@ enum class EyeMode : uint32_t {
     Off = 0,      // the game's image as it is (the default: nothing changes)
     Spatial = 1,  // EASU + RCAS (FSR 1's algorithm), our own shaders
     Fsr = 2,      // the FidelityFX API DLL's upscaler (FSR 3.1, FSR 4 on an RX 9000), each frame a fresh history
+    Dlss = 3,     // NVIDIA's DLSS, one feature per eye (docs/DLSS.md): only in a build with RUBICONVR_DLSS
 };
 
 inline const char* EyeModeName(EyeMode m) {
@@ -46,6 +47,42 @@ inline const char* EyeModeName(EyeMode m) {
         case EyeMode::Off: return "off";
         case EyeMode::Spatial: return "spatial";
         case EyeMode::Fsr: return "fsr";
+        case EyeMode::Dlss: return "dlss";
+    }
+    return "?";
+}
+
+// What draws, from what was asked for and what can: `dlss` and `fsr` fall back to `spatial`, that to off (the game's
+// image as it is). Neither falls back to the other: each is a choice for one maker's cards.
+struct EyeCan {
+    bool spatial = false, fsr = false, dlss = false;
+};
+inline EyeMode EffectiveMode(EyeMode wish, const EyeCan& can) {
+    if ((wish == EyeMode::Fsr && can.fsr) || (wish == EyeMode::Dlss && can.dlss) || wish == EyeMode::Off) return wish;
+    return can.spatial ? EyeMode::Spatial : EyeMode::Off;
+}
+
+// DLSS's modes (upscale/DlssMath.h): how much larger the output is than the render.
+enum class DlssMode : uint32_t { Auto = 0, Dlaa, Quality, Balanced, Performance };
+inline const char* DlssModeName(DlssMode m) {
+    switch (m) {
+        case DlssMode::Auto: return "auto";
+        case DlssMode::Dlaa: return "dlaa";
+        case DlssMode::Quality: return "quality";
+        case DlssMode::Balanced: return "balanced";
+        case DlssMode::Performance: return "performance";
+    }
+    return "?";
+}
+// DLSS's models by letter (NVSDK_NGX_DLSS_Hint_Render_Preset). The others are deprecated or reserved.
+inline constexpr uint32_t kDlssPresetDefault = 0, kDlssPresetJ = 10, kDlssPresetK = 11, kDlssPresetL = 12, kDlssPresetM = 13;
+inline const char* DlssPresetName(uint32_t p) {
+    switch (p) {
+        case kDlssPresetDefault: return "default";
+        case kDlssPresetJ: return "J";
+        case kDlssPresetK: return "K";
+        case kDlssPresetL: return "L";
+        case kDlssPresetM: return "M";
     }
     return "?";
 }
@@ -84,6 +121,11 @@ struct EyeOutSettings {
     bool temporalJitter = false;  // `jitter on`: a sub-pixel offset for every frame, through the camera's lens shift
     bool temporalMask = false;    // `mask on`: what the last image does not agree with is marked for the upscaler
     bool temporalProbe = false;   // `temporal probe`: a read-only look at what a frame does, logged
+    // `dlss` (docs/DLSS.md).
+    DlssMode dlssMode = DlssMode::Auto;     // by the size the headset asks for
+    uint32_t dlssPreset = kDlssPresetK;     // the model
+    bool dlssSingle = false;                // a test: DLSS on the finished image alone, without depth or motion
+    bool dlssFlipX = false, dlssFlipY = false;  // the jitter told to DLSS with the other sign (nobody could try which is right)
 };
 
 struct EyeOutParse {
@@ -155,7 +197,7 @@ inline bool DllName(const std::string& s) {
 }  // namespace eyeoutdetail
 
 // One setting a line; '#' starts a comment. A wrong line is an error (logged) and changes nothing.
-//   off | spatial | fsr          the mode (the last one wins)
+//   off | spatial | fsr | dlss   the mode (the last one wins)
 //   sharpness <0..1>             RCAS after the upscale (0: none)
 //   out <w>x<h> | out headset    the size the eye's whole view is drawn at (default: the headset's)
 //   crop on|off                  keep only the eye's own view of the image (default on)
@@ -172,6 +214,10 @@ inline bool DllName(const std::string& s) {
 //   temporal on | off | probe    with `fsr`: a history per eye; probe: logs what a frame does (read-only, any mode)
 //   jitter on | off              with `temporal on`: the camera moved by a part of a pixel each frame
 //   mask on | off                with `temporal on`: marks what has no vector that fits (FSR 4 does not use it)
+//   dlss_mode auto|dlaa|quality|balanced|performance   `dlss`: how far it stretches (default auto: what the headset asks for)
+//   dlss_preset K|J|L|M|default  `dlss`: the model (default K)
+//   dlss_single on|off           `dlss`: a test, on the finished image alone (default off: spatial until depth and motion come)
+//   dlss_flip none|x|y|xy        `dlss`: a test, for a picture that shakes: the jitter it is told, with the other sign (default none)
 inline EyeOutParse ParseEyeOut(std::string_view text) {
     using namespace eyeoutdetail;
     EyeOutParse r;
@@ -191,12 +237,13 @@ inline EyeOutParse ParseEyeOut(std::string_view text) {
         auto error = [&](const std::string& what) { r.errors.push_back("line " + std::to_string(lineNo) + ": " + what); };
         const std::string key = Lower(w[0]);
         double v = 0;
-        if (key == "off" || key == "spatial" || key == "fsr") {
+        if (key == "off" || key == "spatial" || key == "fsr" || key == "dlss") {
             if (w.size() != 1) {
                 error(key + " takes nothing after it");
                 continue;
             }
-            s.mode = key == "off" ? EyeMode::Off : (key == "spatial" ? EyeMode::Spatial : EyeMode::Fsr);
+            s.mode = key == "off" ? EyeMode::Off
+                                  : (key == "spatial" ? EyeMode::Spatial : (key == "fsr" ? EyeMode::Fsr : EyeMode::Dlss));
             r.notes.push_back(key);
         } else if (key == "sharpness") {
             if (w.size() == 2 && Number(w[1], 0.0, 1.0, &v)) {
@@ -283,6 +330,43 @@ inline EyeOutParse ParseEyeOut(std::string_view text) {
                 r.notes.push_back("dll " + w[1]);
             } else {
                 error("dll takes a file name beside the mod ending in .dll (no folders)");
+            }
+        } else if (key == "dlss_mode") {
+            const std::string o = w.size() == 2 ? Lower(w[1]) : std::string();
+            bool known = false;
+            for (DlssMode m : {DlssMode::Auto, DlssMode::Dlaa, DlssMode::Quality, DlssMode::Balanced, DlssMode::Performance}) {
+                if (o != DlssModeName(m)) continue;
+                s.dlssMode = m;
+                known = true;
+            }
+            if (known) r.notes.push_back("dlss_mode " + o);
+            else error("dlss_mode takes auto, dlaa, quality, balanced or performance");
+        } else if (key == "dlss_preset") {
+            const std::string o = w.size() == 2 ? Lower(w[1]) : std::string();
+            bool known = false;
+            for (uint32_t p : {kDlssPresetDefault, kDlssPresetJ, kDlssPresetK, kDlssPresetL, kDlssPresetM}) {
+                if (o != Lower(DlssPresetName(p))) continue;
+                s.dlssPreset = p;
+                known = true;
+            }
+            if (known) r.notes.push_back("dlss_preset " + o);
+            else error("dlss_preset takes K, J, L, M or default");
+        } else if (key == "dlss_flip") {
+            const std::string o = w.size() == 2 ? Lower(w[1]) : std::string();
+            if (o == "none" || o == "x" || o == "y" || o == "xy") {
+                s.dlssFlipX = o[0] == 'x';
+                s.dlssFlipY = o.back() == 'y';
+                r.notes.push_back("dlss_flip " + o);
+            } else {
+                error("dlss_flip takes none, x, y or xy");
+            }
+        } else if (key == "dlss_single") {
+            const std::string o = w.size() == 2 ? Lower(w[1]) : std::string();
+            if (o == "on" || o == "off") {
+                s.dlssSingle = o == "on";
+                r.notes.push_back("dlss_single " + o);
+            } else {
+                error("dlss_single takes on or off");
             }
         } else {
             error("unknown word '" + w[0] + "'");

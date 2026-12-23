@@ -1,5 +1,7 @@
 # FSR per eye
 
+NVIDIA's DLSS in the same place, for private test builds: [DLSS.md](DLSS.md).
+
 Written 2026-12-21 (feat/fsr-eyes); wired into the stereo path 2026-12-22 (feat/int-fsr, below: "In the stereo
 path"). **Built and tested offline, not tried in the headset yet.** The decisions are DESIGN.md 5d; the research
 FRAMEGEN-RESEARCH.md.
@@ -161,6 +163,10 @@ A temporal upscaler fed that would smear. So:
   reversed-Z), the motion vectors (each eye's against its own last frame), our jitter in each eye's projection
   with the game's own jitter off, and a history per eye in the game's temporal passes. That is "Where it goes
   in native stereo", way 1 (in place of `TempAA.ppo`), above, and waits for the replay to hand those over.
+- **Where those come in** (2026-12-23): `SetSceneInputs` in `src/upscale/StereoUpscale.h`, one function for both eyes, for
+  `fsr` and `dlss` alike. While nobody calls it, all is as described here. `stereo_upscale_selftest` calls it with `fsr` on
+  AMD's DLL: eight eye images asked for, each drawn right, no debug-layer error (flat pictures, empty depth and vectors: it shows the
+  way, not the quality).
 
 ### The switch file: `rubiconvr_upscale.txt` (next to the game)
 
@@ -169,7 +175,7 @@ change nothing.
 
 | Line | Meaning | Default |
 |---|---|---|
-| `off` / `spatial` / `fsr` | The mode (the last one wins). `fsr` needs the word in the file at start (the DLL is loaded then); without the DLL it runs `spatial` | `off` |
+| `off` / `spatial` / `fsr` / `dlss` | The mode (the last one wins). `fsr` and `dlss` need the word in the file at start (the DLL is loaded then); without the DLL they run `spatial`. `dlss`: only in a private test build, elsewhere `spatial` ([DLSS.md](DLSS.md)) | `off` |
 | `sharpness <0..1>` | RCAS after the upscale; 0 none, 1 the most (stops = 2 - 2 x sharpness, as FSR's API) | 0.5 |
 | `out <w>x<h>` / `out headset` | The size the eye's whole view is drawn at | the headset's per-eye size |
 | `crop on` / `crop off` | Keep only the eye's own view (off: the whole image at the headset's density, about 6200 x 3450 for fit cover) | on |
@@ -185,6 +191,7 @@ change nothing.
 | `jitter on` / `jitter off` | 🧪 With `temporal on`, and the game's Antialiasing DISABLE: the camera moved by a part of a pixel each frame | off |
 | `mask on` / `mask off` | 🧪 With `temporal on`: marks what has no vector that fits (FSR 4 does not use it) | off |
 | `temporal probe` | Logs what a frame of the game does, once a second (read-only) | off |
+| `dlss_mode`, `dlss_preset`, `dlss_single`, `dlss_flip` | With `dlss`: [DLSS.md](DLSS.md) | `auto`, `K`, `off`, `none` |
 
 ### Offline results (2026-12-22)
 

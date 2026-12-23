@@ -45,6 +45,13 @@ patches in `safetyhook.cpp` (each marked "TsushimaVR patch"); see `externals/saf
 Its SHA-256 is pinned in `tools/check_release_files.ps1`. The licence texts of everything above are in the
 release's `licences` folder.
 
+## In private test builds only, never in the repository or a public release: NVIDIA DLSS
+
+The code can be built with NVIDIA's DLSS (`RUBICONVR_DLSS`, off by default; [docs/DLSS.md](docs/DLSS.md)). NVIDIA's headers, library and
+`nvngx_dlss.dll` are then fetched from [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS/tree/v310.9.16) into a folder outside this repository. They are
+under the NVIDIA RTX SDKs License, not under this repository's MIT licence, and so is what is built with them. Copyright (c) NVIDIA Corporation. The notices of
+the software inside NVIDIA's DLL are in `third_party/nvidia-dlss/THIRD_PARTY.txt`. NVIDIA has neither made nor endorsed this mod.
+
 ## Sound recordings
 
 The recorded sounds of the reload and the holsters (`rubiconvr_sounds.pak`, docs/RELOAD.md) are layered from recordings in the

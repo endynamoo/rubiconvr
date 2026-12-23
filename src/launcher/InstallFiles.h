@@ -362,5 +362,7 @@ inline std::optional<DataKind> DataFileKind(const std::wstring& fileName) {
 }
 inline constexpr const wchar_t* kGraphicsBackups = L"graphics-backups\\";
 inline constexpr const wchar_t* kSaveBackups = L"save-backups\\";
+// What NVIDIA's NGX keeps for itself, with a build that has DLSS in it (docs/DLSS.md). Whatever its files are called.
+inline constexpr const wchar_t* kNgx = L"ngx\\";
 
 }  // namespace rv::install

@@ -579,6 +579,55 @@ target_include_directories(eye_temporal_proof PRIVATE third_party/fidelityfx/inc
 target_compile_definitions(eye_temporal_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(eye_temporal_proof PRIVATE d3d12 dxgi version wintrust crypt32)
 # --- end FSR per eye --------------------------------------------------------------------------
+# --- DLSS per eye -------------------------------------------------------------------------------
+# docs/DLSS.md: NVIDIA's DLSS beside FSR, behind the word `dlss` in rubiconvr_upscale.txt. OFF, as in every public build: no
+# header, library or symbol of NVIDIA's is touched, and `dlss` draws as `spatial`. ON is for a build made at home: NVIDIA's
+# headers and static library come from a folder outside this repository, filled by tools/fetch_dlss_sdk.ps1.
+option(RUBICONVR_DLSS "Build NVIDIA DLSS in (needs NVIDIA's DLSS SDK: tools/fetch_dlss_sdk.ps1, docs/DLSS.md)" OFF)
+set(RUBICONVR_DLSS_SDK "" CACHE PATH "The folder tools/fetch_dlss_sdk.ps1 filled")
+# In every build, without NVIDIA's files. The modes, sizes, flags, the fallback and each reason why not (upscale/DlssMath.h).
+rv_selftest(dlss_math_selftest)
+# The two features and how NGX is asked, against a stand-in for upscale/DlssApi.h's table: it shows what we ask, not what
+# DLSS answers.
+rv_selftest(dlss_eyes_selftest SOURCES src/upscale/DlssEyes.cpp src/common/Log.cpp)
+target_include_directories(dlss_eyes_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(dlss_eyes_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+# The stereo path itself on a Direct3D device (upscale/StereoUpscale.cpp): `spatial`, `fsr`, and `dlss` with a stand-in for
+# upscale/DlssStereo.cpp in the test, which is why RUBICONVR_DLSS is defined for it: no file of NVIDIA's is used.
+rv_selftest(stereo_upscale_selftest SOURCES src/upscale/StereoUpscale.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
+    src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/common/Log.cpp)
+target_include_directories(stereo_upscale_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(stereo_upscale_selftest PRIVATE RUBICONVR_DLSS WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(stereo_upscale_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
+if(RUBICONVR_DLSS)
+    # The library for the static C runtime, which the mod has: release and debug.
+    set(RV_NGX_LIB "${RUBICONVR_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib")
+    set(RV_NGX_LIB_DEBUG "${RUBICONVR_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_s_dbg.lib")
+    foreach(file "${RUBICONVR_DLSS_SDK}/include/nvsdk_ngx.h" "${RV_NGX_LIB}" "${RV_NGX_LIB_DEBUG}")
+        if(NOT EXISTS "${file}")
+            message(FATAL_ERROR "RUBICONVR_DLSS=ON, but ${file} is not there. Run tools/fetch_dlss_sdk.ps1 -Out <a folder outside "
+                "this repository> and give that folder as -DRUBICONVR_DLSS_SDK=... (docs/DLSS.md)")
+        endif()
+    endforeach()
+    message(STATUS "DLSS: ON, from ${RUBICONVR_DLSS_SDK}. Not for a public release (docs/DLSS.md)")
+    function(rv_with_ngx target)
+        target_include_directories(${target} SYSTEM PRIVATE "${RUBICONVR_DLSS_SDK}/include")
+        target_compile_definitions(${target} PRIVATE RUBICONVR_DLSS)
+        target_link_libraries(${target} PRIVATE "$<IF:$<CONFIG:Debug>,${RV_NGX_LIB_DEBUG},${RV_NGX_LIB}>")
+    endfunction()
+    target_sources(rubiconvr PRIVATE src/upscale/DlssEyes.cpp src/upscale/DlssNgx.cpp src/upscale/DlssStereo.cpp)
+    rv_with_ngx(rubiconvr)
+    # The real thing on this PC: the clean "no" without an NVIDIA card, what NGX itself says when asked all the same, and the
+    # parameters NVIDIA's own helpers write for our two eyes.
+    rv_selftest(dlss_ngx_selftest SOURCES src/upscale/DlssEyes.cpp src/upscale/DlssNgx.cpp src/upscale/DlssStereo.cpp
+        src/upscale/FfxLoader.cpp src/common/Log.cpp)
+    set_target_properties(dlss_ngx_selftest PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_include_directories(dlss_ngx_selftest PRIVATE third_party/fidelityfx/include)
+    target_compile_definitions(dlss_ngx_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+    target_link_libraries(dlss_ngx_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
+    rv_with_ngx(dlss_ngx_selftest)
+endif()
+# --- end DLSS per eye ---------------------------------------------------------------------------
 # --- Flicker meter ------------------------------------------------------------------------------
 # Every pair of eye images looked at as it goes to the headset, both eyes at the full rate, and what the mod knows about
 # the frames that flickered (docs/FLICKER-METER.md), behind rubiconvr_flicker.txt.
@@ -815,6 +864,9 @@ target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/g
 rv_trusted_build(rubiconvr_launcher CET)
 target_compile_definitions(rubiconvr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+if(RUBICONVR_DLSS)
+    target_compile_definitions(rubiconvr_launcher PRIVATE RUBICONVR_DLSS)  # its About page names NVIDIA; no code of theirs is in it
+endif()
 target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
 # The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
 target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)

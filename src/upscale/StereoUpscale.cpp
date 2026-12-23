@@ -16,6 +16,8 @@
 #include "render/DepthProbe.h"
 #include "render/FrameProbe.h"
 #include "upscale/CalmPass.h"
+#include "upscale/DlssMath.h"
+#include "upscale/DlssStereo.h"
 #include "upscale/EdgesPass.h"
 #include "upscale/EyeTemporal.h"
 #include "upscale/EyeUpscaler.h"
@@ -96,6 +98,8 @@ bool g_edgesOn = false;      // as g_calmOn
 std::unique_ptr<EyeUpscaler> g_fsr;
 bool g_fsrBroken = false;    // the contexts were not made for these settings: spatial until the file changes
 bool g_spatialBroken = false;
+bool g_dlssBroken = false;   // the features were not made, or refused a frame: spatial until the file changes
+SceneInputs g_scene;         // each eye's own depth, motion and jitter; no `fill`: there are none
 
 // What Prepare made ready, used by Record.
 EyeMode g_mode = EyeMode::Off;
@@ -149,6 +153,22 @@ std::string Join(const std::vector<std::string>& v) {
     return s;
 }
 
+// With `dlss` in the file: does it draw, and if not, why. At the start of a session, and when the file or the inputs change.
+void SayDlss() {
+    if (g_set.mode != EyeMode::Dlss || !g_device) return;
+    if (!dlss::path::Available()) {
+        Log("upscale: `dlss` is not available: %s. `spatial` (EASU + RCAS) draws", dlss::path::Why().c_str());
+    } else if (g_scene.fill) {
+        Log("upscale: `dlss` draws, with each eye's own depth, motion vectors and jitter");
+    } else if (g_set.dlssSingle) {
+        Log("upscale: `dlss` draws on the finished images alone (dlss_single on): a test of the way through, not of the picture. "
+            "It gets no depth and no motion, and starts anew every frame");
+    } else {
+        Log("upscale: `dlss` is ready on this card and waits: each eye's own depth and motion vectors are not there yet, and DLSS "
+            "builds its picture from several frames with them. `spatial` (EASU + RCAS) draws until then");
+    }
+}
+
 // Reads the file and makes it the settings (an unreadable file keeps the old ones).
 void ReadSettings(const char* why) {
     std::string text;
@@ -160,6 +180,7 @@ void ReadSettings(const char* why) {
     for (const std::string& e : r.errors) Log("upscale: %s: %s (ignored)", why, e.c_str());
     g_set = r.settings;
     g_fsrBroken = false;
+    g_dlssBroken = false;
     g_spatialBroken = false;
     g_calmBroken = false;
     g_edgesBroken = false;
@@ -178,6 +199,11 @@ void ReadSettings(const char* why) {
             static_cast<double>(g_set.calm), g_set.calm > 0 && !(g_set.sharpness > 0) ? " (nothing to do without sharpness)" : "",
             static_cast<double>(g_set.soften), static_cast<double>(g_set.steady), static_cast<double>(g_set.farM),
             g_set.mode == EyeMode::Spatial ? "" : "; they work with `spatial` only");
+    if (g_set.mode == EyeMode::Dlss)
+        Log("upscale: `dlss`: mode %s, preset %s%s%s%s", DlssModeName(g_set.dlssMode), DlssPresetName(g_set.dlssPreset),
+            g_set.dlssSingle ? ", single frames as a test" : "", g_set.dlssFlipX ? ", jitter x flipped" : "",
+            g_set.dlssFlipY ? ", jitter y flipped" : "");
+    SayDlss();
     depthprobe::SetOn(g_set.depthProbe);
     frameprobe::SetOn(g_set.temporalProbe);
     eyetemporal::Configure(g_set);
@@ -192,11 +218,14 @@ void LoadFfx() {
     }
 }
 
-// The mode that runs: `fsr` needs the DLL (loaded at start) and its contexts; else spatial.
+// The mode that runs: `fsr` needs the DLL (loaded at start) and its contexts; `dlss` an NVIDIA card, its features and each
+// eye's own depth and motion (or the test word); else spatial.
 EyeMode Effective() {
-    if (g_set.mode == EyeMode::Fsr && (!Ffx().Loaded() || g_fsrBroken)) return g_spatialBroken ? EyeMode::Off : EyeMode::Spatial;
-    if (g_set.mode == EyeMode::Spatial && g_spatialBroken) return EyeMode::Off;
-    return g_set.mode;
+    EyeCan can;
+    can.spatial = !g_spatialBroken;
+    can.fsr = Ffx().Loaded() && !g_fsrBroken;
+    can.dlss = !g_dlssBroken && (g_scene.fill || g_set.dlssSingle) && dlss::path::Available();
+    return EffectiveMode(g_set.mode, can);
 }
 
 bool WaitIdle() {
@@ -417,8 +446,10 @@ void LogPlan(const EyePlan p[2]) {
 void StatsLine(uint64_t now) {
     const double s = static_cast<double>(now - g_statsAt) / 1000.0;
     if (g_pairs && s > 0) {
-        char mode[160];
-        if (g_mode == EyeMode::Fsr && g_fsr) {
+        char mode[224];
+        if (g_mode == EyeMode::Dlss) {
+            snprintf(mode, sizeof(mode), "dlss (%s%s)", g_scene.fill ? "" : "single-frame test, ", dlss::path::Stats().c_str());
+        } else if (g_mode == EyeMode::Fsr && g_fsr) {
             const EyeStats a = g_fsr->Stats(0), b = g_fsr->Stats(1);
             snprintf(mode, sizeof(mode), "fsr (FidelityFX %s / %s, %s: %llu dispatches, %llu failed)",
                      g_fsr->Provider(0)[0] ? g_fsr->Provider(0) : "?", g_fsr->Provider(1)[0] ? g_fsr->Provider(1) : "?",
@@ -469,6 +500,7 @@ void StatsLine(uint64_t now) {
 void ReleaseSession() {
     g_fsr.reset();
     eyetemporal::Release();
+    dlss::path::End();
     for (EyeGpu& e : g_eye) e = EyeGpu{};
     for (CalmEye& c : g_calm) c = CalmEye{};
     g_calmOn = false;
@@ -509,6 +541,13 @@ void Configure(const std::wstring& exeDir) {
     CalmPass::Compile();  // now, whatever the file says: its words are read live (a failure: without it, logged)
     EdgesPass::Compile();  // the same
     if (g_set.mode == EyeMode::Fsr) LoadFfx();
+    if (g_set.mode == EyeMode::Dlss) dlss::path::Find();
+}
+
+void SetSceneInputs(const SceneInputs& inputs) {
+    const bool changed = (inputs.fill != nullptr) != (g_scene.fill != nullptr);
+    g_scene = inputs;
+    if (changed) SayDlss();
 }
 
 void Begin(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Fence* fence, uint64_t* fenceValue) {
@@ -562,6 +601,8 @@ void Begin(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Fence* fence, 
     g_srvStep = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     g_rtvStep = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     g_sessionOk = true;
+    if (g_set.mode == EyeMode::Dlss) dlss::path::Begin(device, queue);
+    SayDlss();
     Log("upscale: ready on the headset's queue (%s now; rubiconvr_upscale.txt is read again when it changes)%s",
         EyeModeName(g_set.mode), g_ticksPerMs > 0 ? "" : "; no GPU timestamps on this queue");
 }
@@ -664,7 +705,8 @@ bool Plan(const stereo::EyeImage pair[2], const stereo::Fov headset[2], uint32_t
         }
         return false;
     }
-    HoldOut(g_outW, g_outH, out);
+    if (Effective() == EyeMode::Dlss) dlss::Fit(g_set.dlssMode, g_outW, g_outH, out);
+    else HoldOut(g_outW, g_outH, out);
     return true;
 }
 
@@ -694,13 +736,15 @@ bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
         return ok;
     };
 
-    if (mode == EyeMode::Fsr) {
-        // FSR's inputs at the larger kept part of the two eyes, the contexts at the out size.
+    if (mode == EyeMode::Fsr || mode == EyeMode::Dlss) {
+        // The inputs at the larger kept part of the two eyes, FSR's contexts or DLSS's features at the out size.
         Size render{plans[0].srcW > plans[1].srcW ? plans[0].srcW : plans[1].srcW,
                     plans[0].srcH > plans[1].srcH ? plans[0].srcH : plans[1].srcH};
         const int64_t inFormat = g_edgesOn ? midFormat : imageFormat;  // the edges' result has the intermediate's format
-        // COPY after FSR; EASU straight in for an eye whose dispatch FSR refuses.
-        bool ok = ensureMid() && g_pass.Ready(SpatialKind::Copy, chain) && g_pass.Ready(SpatialKind::Easu, chain);
+        const InputShape shape = g_scene.fill ? g_scene.shape : FinishedFrameShape(imageFormat == kFmtRgba16Float);
+        // COPY after FSR; RCAS after DLSS, which does not sharpen; EASU straight in for an eye whose dispatch is refused.
+        bool ok = ensureMid() && g_pass.Ready(SpatialKind::Copy, chain) && g_pass.Ready(SpatialKind::Easu, chain) &&
+                  (mode == EyeMode::Fsr || !rcas || g_pass.Ready(SpatialKind::Rcas, chain));
         for (int e = 0; e < kEyes && ok; ++e) {
             EyeGpu& g = g_eye[e];
             if (g.fsrIn && g.inW == render.w && g.inH == render.h && g.inFormat == inFormat) continue;
@@ -716,13 +760,15 @@ bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
             g.inH = ok ? render.h : 0;
             g.inFormat = ok ? inFormat : 0;
         }
-        if (ok) {
+        if (ok && mode == EyeMode::Dlss) {
+            const Size eye{outW, outH};
+            ok = dlss::path::Fits(eye, render, shape, g_set.dlssMode, g_set.dlssPreset) ||
+                 (WaitIdle() && dlss::path::Make(eye, render, shape, g_set.dlssMode, g_set.dlssPreset));
+        } else if (ok) {
             EyeUpscalerConfig c;
             c.eye = {outW, outH};
             c.maxRender = render;
-            c.shape = FinishedFrameShape(imageFormat == kFmtRgba16Float);  // the game's finished frame
-            // With a history per eye the game's own depth goes in, which has a far plane.
-            c.shape.infiniteFar = !eyetemporal::Prepare(g_device, render, imageFormat, outW, [] { WaitIdle(); });
+            c.shape = shape;
             c.preferFsr4 = true;
             if (!g_fsr || !g_fsr->Ready() || !(g_fsr->Config().eye == c.eye) || !(g_fsr->Config().maxRender == render) ||
                 CreateFlags(g_fsr->Config().shape) != CreateFlags(c.shape)) {
@@ -732,9 +778,9 @@ bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
             }
         }
         if (!ok) {
-            g_fsrBroken = true;
-            Log("upscale: `fsr` could not be set up for %ux%u from %ux%u: spatial (EASU + RCAS) instead until the file "
-                "changes", outW, outH, plans[0].srcW, plans[0].srcH);
+            (mode == EyeMode::Dlss ? g_dlssBroken : g_fsrBroken) = true;
+            Log("upscale: `%s` could not be set up for %ux%u from %ux%u: spatial (EASU + RCAS) instead until the file "
+                "changes", EyeModeName(mode), outW, outH, plans[0].srcW, plans[0].srcH);
             mode = EyeMode::Spatial;
         }
     }
@@ -768,8 +814,8 @@ bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
 }
 
 void SwapchainRefused(uint32_t w, uint32_t h) {
-    if (g_fsrBroken && g_spatialBroken) return;
-    g_fsrBroken = g_spatialBroken = true;
+    if (g_fsrBroken && g_dlssBroken && g_spatialBroken) return;
+    g_fsrBroken = g_dlssBroken = g_spatialBroken = true;
     Log("upscale: the runtime made no %ux%u eye swapchains: off (each eye's image as it is) until "
         "rubiconvr_upscale.txt changes (a smaller `out`, `crop on` or a smaller `margin`)", w, h);
 }
@@ -793,7 +839,8 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
         rtv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
         g_device->CreateRenderTargetView(target[e], &rtv, RtvTarget(li, e));
         list->SetDescriptorHeaps(1, heaps);
-        if (g_mode == EyeMode::Fsr) {
+        if (g_mode == EyeMode::Fsr || g_mode == EyeMode::Dlss) {
+            const bool byDlss = g_mode == EyeMode::Dlss;
             EyeGpu& g = g_eye[e];
             ID3D12Resource* kept = temporalPair ? eyetemporal::Colour(e) : g.fsrIn.Get();
             // What FSR gets: the game's image, or the edges' result, and where the kept part lies in it.
@@ -845,16 +892,27 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
             // No depth or motion vectors for the eye images: every frame starts a fresh history.
             x.frame.gameReset = true;
             x.frame.nowMs = GetTickCount64();
-            if (temporalPair) eyetemporal::Fill(list, li, e, pair[e], &x);  // ... or with them (`temporal on`): against its own last image
-            const uint32_t code = g_fsr->Dispatch(e, x);
+            // THE place where an eye's own scene comes in (SceneInputs in upscale/StereoUpscale.h): it puts its depth,
+            // vectors and jitter in place of the empty ones above, and says itself when a history must start anew.
+            bool have = true;
+            if (g_scene.fill) {
+                x.frame.gameReset = false;
+                have = g_scene.fill(list, e, pair[e], plans[e], &x);
+            }
+            if (byDlss && g_set.dlssFlipX) x.jitter.x = -x.jitter.x;
+            if (byDlss && g_set.dlssFlipY) x.jitter.y = -x.jitter.y;
+            const uint32_t code = !have ? 0u : byDlss ? dlss::path::Dispatch(e, x) : g_fsr->Dispatch(e, x);
+            // Nothing for this image, or DLSS's very first one: EASU for it, and all goes on.
+            const bool show = have && code == 0 && (!byDlss || dlss::path::Show(e));
             D3D12_RESOURCE_BARRIER done = Transition(g.mid.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             list->ResourceBarrier(1, &done);
-            list->SetDescriptorHeaps(1, heaps);  // FSR binds its own
-            if (code == 0) {
+            list->SetDescriptorHeaps(1, heaps);  // FSR and NGX bind their own (Draw sets all the rest again)
+            if (show) {
+                const bool sharpen = byDlss && g_rcas;
                 g_device->CreateShaderResourceView(g.mid.Get(), nullptr, SrvCpu(li, e, 1));
-                g_pass.Draw(list, SpatialKind::Copy, chain, SrvGpu(li, e, 1), RtvTarget(li, e), w, h,
-                            MakeConstants(plans[e], 0.0f, srgb));
+                g_pass.Draw(list, sharpen ? SpatialKind::Rcas : SpatialKind::Copy, chain, SrvGpu(li, e, 1), RtvTarget(li, e), w, h,
+                            MakeConstants(plans[e], sharpen ? g_set.sharpness : 0.0f, srgb));
             } else {
                 // Refused: this eye by EASU (never a black eye), and spatial from the next pair (logged once).
                 g_device->CreateShaderResourceView(image, nullptr, SrvCpu(li, e, 0));
@@ -865,7 +923,11 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
                             MakeConstants(plans[e], 0.0f, srgb));
                 std::swap(read.Transition.StateBefore, read.Transition.StateAfter);
                 list->ResourceBarrier(1, &read);
-                if (!g_fsrBroken) {
+                if (code != 0 && byDlss && !g_dlssBroken) {
+                    g_dlssBroken = true;
+                    Log("upscale: DLSS refused the %s eye's frame (%s): EASU for it, spatial from the next pair until the file "
+                        "changes", EyeName(e), dlss::path::Refusal(e).c_str());
+                } else if (code != 0 && !byDlss && !g_fsrBroken) {
                     g_fsrBroken = true;
                     Log("upscale: FSR refused the %s eye's dispatch (code %u): EASU for it, spatial from the next pair "
                         "until the file changes", EyeName(e), code);
