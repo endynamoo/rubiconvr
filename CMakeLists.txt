@@ -294,6 +294,8 @@ rv_selftest(ac_path_selftest)
 # src/pace/PaceMath.h the rule, src/render/FramePace.cpp the hold in our Present hook) ---
 target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
+# The headset's real rate, measured (src/pace/HeadsetRate.h): run80, 72 Hz where the runtime said 120.
+rv_selftest(headset_rate_selftest)
 # The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
 rv_selftest(pace_replay_selftest)
 # How long every frame of the game took (the `frames:` line, src/pace/FrameTimes.h); tools/mission_budget.py reads it

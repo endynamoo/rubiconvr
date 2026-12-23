@@ -114,7 +114,7 @@ lost, and the next reload takes its full time (`weapon_ammo_selftest`, switched 
 | `boost_steer` | `on` | [BOOST-STEER.md](BOOST-STEER.md) |
 | `aim` | `aim slots`, `shoulder reticle` | [SHOT-AIM.md](SHOT-AIM.md) |
 | `aim_dots` | `on` | [HAND-RAY.md](HAND-RAY.md) |
-| `reload` | `on`, `sound on`, `zone_size 30`, `zone_front 20`, `zone_keep 3`, `reach 35`, `eject flick` | [RELOAD.md](RELOAD.md), [RELOAD-PARTS.md](RELOAD-PARTS.md) |
+| `reload` | `on`, `sound on`, `grab zone`, `zone_size 30`, `zone_front 20`, `zone_keep 3`, `reach 35`, `eject flick` | [RELOAD.md](RELOAD.md), [RELOAD-PARTS.md](RELOAD-PARTS.md) |
 | `holsters` | `on` | [HOLSTERS.md](HOLSTERS.md) |
 | `sword` | `hits on`, `swing_from 55`, `swing_sweep 6` | [GAME-SWORD.md](GAME-SWORD.md) |
 | `sword_push`, `sword_slash` | `on`; empty, which is enough | [SWORD-PUSH.md](SWORD-PUSH.md), [SWORD-SLASH.md](SWORD-SLASH.md) |
