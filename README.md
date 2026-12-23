@@ -84,7 +84,7 @@ Windows warns you, the game is not found, you want to do it by hand or take it o
 | **B, A, X** | Dodge, jump, boost on or off |
 | **Right stick up, down** | Repair kit, scan |
 | **Sword** | Left trigger draws it, your swing strikes |
-| **Reload** | Magazine from your hip, seat it, pull back the part on top. Or set it to Auto in the launcher |
+| **Reload** | Quick: slam the empty gun down onto the magazine at your hip. By hand: take the magazine, seat it, pull back the part on top. Or set it to Auto in the launcher |
 
 Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md)**. The launcher's **Controls** page shows the same.
 
@@ -110,6 +110,21 @@ The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 Newest first. Everything here was watched in the headset. Unless a caption says otherwise, a clip is the flat game window,
 recorded on the PC; the pilot name is blurred.
+
+**Out of rounds? Slam the gun down on your hip.** An empty gun throws its magazine out, and fresh ones glow orange at your hips. Bring the gun
+down onto one of them and it is loaded, in less than half a second. By hand, with a magazine in your other hand, works too, and brings extra rounds.
+
+<p align="center">
+  <img src="assets/quick-reload.gif" width="600" alt="Magazines glow orange at both hips of the AC; the player lifts the empty rifle, slams it down onto the one on the right, comes up again and fires at once">
+</p>
+
+*The quick reload (day two): up, down onto the glowing magazine, and firing again.*
+
+<p align="center">
+  <img src="assets/quick-reload-four-legs.gif" width="600" alt="From the head of a four-legged AC in a fight: magazines glow at both hips, the right gun is slammed down onto one and comes up loaded while missiles pass">
+</p>
+
+*The same in a fight, on four legs (day two).*
 
 **Every kind of legs plays in VR, and on every one the arms are yours.** These three clips are from the game's own training lessons, one eye's view, in the
 build we are testing now; it comes with the flicker hotfix.
@@ -331,6 +346,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   anti-aliasing, which mixed your two eyes (#61).
 - ✅ **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, by the weight the game gives it, and its
   shots go where it is seen to point. Light, Heavy or Off in the launcher (#61).
+- 🧪 **The quick reload needs no button any more:** bring the empty gun down onto the magazine at your hip, and that is all. In the version you can download now you
+  hold the gun's grip while you do it (#63).
 - 🧪 **The settings most of you want are on the launcher's front page:** upscaling, resolution, scale, and controllers for the right button names on Touch,
   Index and Steam Frame (#61).
 - 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well (nobody has tried it on a Frame yet) (#61).
