@@ -73,6 +73,7 @@ public:
     struct Start {
         bool started = false;
         std::wstring message;  // when it did not: why, for the player
+        std::wstring note;     // when it did: what is worth knowing
     };
     struct Parts {
         std::function<Stand(Host&)> stand;  // at once, from the last look
@@ -80,6 +81,7 @@ public:
         // The whole start, on a thread of its own; `say` gets its steps.
         std::function<Start(const std::function<void(const std::wstring&)>& say)> start;
         std::function<void()> beforeStart;  // the pages save
+        std::function<void()> ended;        // the game has ended
         std::wstring version;               // "0.1.0"
     };
 
@@ -99,7 +101,10 @@ public:
     bool Tick() override {
         const Stage stage = Now().stage;
         // The game was running: has it ended? Every 3 s; the headset is not asked while it runs.
-        if (stage == Stage::GameRunning && !starting_ && ++ticks_ % 30 == 0 && !host_.GameRunning()) Look();
+        if (stage == Stage::GameRunning && !starting_ && ++ticks_ % 30 == 0 && !host_.GameRunning()) {
+            if (parts_.ended) parts_.ended();
+            Look();
+        }
         return starting_ || stage == Stage::Installing || stage == Stage::Looking;
     }
 
@@ -208,6 +213,7 @@ private:
                 starting_ = false;
                 host_.KeepOpen({});
                 if (!result_.started) failed_ = result_.message;
+                if (result_.started && !result_.note.empty()) host_.Say(result_.note);
                 if (parts_.look) parts_.look(host_);
                 host_.Redraw();
             });

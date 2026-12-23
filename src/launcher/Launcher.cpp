@@ -54,6 +54,7 @@
 #include "camwrite/StereoConfig.h"
 #include "render/RenderSizeMath.h"
 #include "launcher/GraphicsConfig.h"
+#include "launcher/GraphicsSession.h"
 #include "launcher/Ini.h"
 #include "launcher/LaunchRules.h"
 #include "launcher/Shell.h"
@@ -556,6 +557,35 @@ bool GameRunning() { return launch::CheckProcesses(RunningPrograms()).gameRunnin
 
 bool BackupGraphics();
 
+// The player's own graphics settings come back after the game (GraphicsSession.h): for each value we change, a ledger in our
+// data folder keeps what the player had. Written before the game's file is.
+std::wstring LedgerPath() { return g_dataDir + gfx::kLedgerFile; }
+
+bool KeepPlayersSettings(const std::string& now, const std::string& next) {
+    if (WriteWhole(LedgerPath(), gfx::Record(ReadText(LedgerPath()), now, next))) return true;
+    Log("graphics: not changed: the player's own values could not be noted in %s", Utf8(LedgerPath()).c_str());
+    return false;
+}
+
+// At the next start before anything else, and when the window sees that the game has ended.
+void PutBackGraphics() {
+    if (g_dataDir.empty()) return;
+    const std::string ledger = ReadText(LedgerPath());
+    if (ledger.empty() || GameRunning()) return;  // never while the game runs: it writes the file when it closes
+    const gfx::Back back = gfx::PutBack(ReadText(GraphicsFile()), ledger);
+    if (!back.ok) {
+        Log("graphics: put back: not done: %s", Utf8(back.why).c_str());
+        return;  // the ledger stays, for the next time
+    }
+    if (back.changed && !WriteWhole(GraphicsFile(), back.bytes)) return;
+    DeleteFileW(LedgerPath().c_str());
+    std::wstring put, left;
+    for (const std::wstring& v : back.put) put += (put.empty() ? L"" : L", ") + v;
+    for (const std::wstring& v : back.left) left += (left.empty() ? L"" : L", ") + v;
+    Log("graphics: put back: %s; changed meanwhile and left alone: %s", put.empty() ? "nothing" : Utf8(put).c_str(),
+        left.empty() ? "nothing" : Utf8(left).c_str());
+}
+
 // Backs up GraphicsConfig.xml, then writes `size` into it. `dryRun`: says what it would do. Returns
 // a line for the player; never stops the start (the game then keeps its own settings).
 std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
@@ -563,7 +593,7 @@ std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
     const std::string bytes = ReadText(path);
     if (bytes.empty()) {
         Log("graphics: %s not there yet (a first start): the game picks its own resolution", Utf8(path).c_str());
-        return L"The game has no graphics settings yet (a first start): its own resolution this time.";
+        return kFirstTime;
     }
     const gfx::Edit edit = gfx::SetResolution(bytes, size);
     Log("graphics: %s: ScreenMode %s, window %s, QualitySetting %s (left as it is)", Utf8(path).c_str(),
@@ -605,6 +635,7 @@ std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
         return L"The game's graphics settings were not changed (the game is running or no data folder).";
     }
     if (!BackupGraphics()) return L"The game's graphics settings could not be backed up, so they were not changed.";
+    if (!KeepPlayersSettings(bytes, edit.bytes)) return L"The game's graphics settings could not be noted down, so they were not changed.";
     if (!WriteWhole(path, edit.bytes)) {
         return L"The game's graphics settings could not be written (see the log); they are as they were.";
     }
@@ -632,7 +663,7 @@ std::wstring ApplyStereoGameSettings(const std::wstring& gameDir, bool dryRun) {
     const std::string bytes = ReadText(path);
     if (bytes.empty()) {
         Log("graphics: stereo test: %s not there: %s not set", Utf8(path).c_str(), Utf8(wanted).c_str());
-        return L"Stereo test settings (" + wanted + L") not set: the game has no graphics settings yet.";
+        return L"";  // ApplyGameResolution said it already (kFirstTime)
     }
     const gfx::ValuesEdit edit = gfx::SetValues(bytes, values);
     std::wstring missing;
@@ -640,22 +671,23 @@ std::wstring ApplyStereoGameSettings(const std::wstring& gameDir, bool dryRun) {
     if (!missing.empty()) Log("graphics: stereo test: not in the file (skipped): %s", Utf8(missing).c_str());
     if (!edit.ok) {
         Log("graphics: stereo test: not changed: %s", Utf8(edit.why).c_str());
-        return L"Stereo test settings not set (" + edit.why + L").";
+        return L"The graphics values were not set (" + edit.why + L").";
     }
     std::wstring changes;
     for (const std::wstring& c : edit.set) changes += (changes.empty() ? L"" : L", ") + c;
     if (!edit.changed) {
         Log("graphics: stereo test: %s already set", Utf8(wanted).c_str());
-        return L"Stereo test settings already set: " + wanted + L".";
+        return L"The graphics values are set already: " + wanted + L".";
     }
-    if (dryRun) return L"Would set the stereo test settings in " + path + L": " + changes + L" (after a backup).";
+    if (dryRun) return L"Would set these graphics values in " + path + L": " + changes + L" (after a backup).";
     if (g_dataDir.empty() || GameRunning() || !BackupGraphics()) {
         Log("graphics: stereo test: not written (no data folder, the game running, or no backup)");
-        return L"Stereo test settings not set (the game is running or no backup could be made).";
+        return L"The graphics values were not set (the game is running or no backup could be made).";
     }
-    if (!WriteWhole(path, edit.bytes)) return L"Stereo test settings could not be written (see the log).";
+    if (!KeepPlayersSettings(bytes, edit.bytes)) return L"The graphics values could not be noted down, so they were not set.";
+    if (!WriteWhole(path, edit.bytes)) return L"The graphics values could not be written (see the log).";
     Log("graphics: stereo test (%ls / %ls): %s", camwrite::kStereoFile, camwrite::kNativeFile, Utf8(changes).c_str());
-    return L"Stereo test settings from " + std::wstring(camwrite::kStereoFile) + L" / " + camwrite::kNativeFile + L": " + changes +
+    return L"Graphics values from " + std::wstring(camwrite::kStereoFile) + L" / " + camwrite::kNativeFile + L": " + changes +
            L" (your settings are backed up; --restore-graphics puts the first backup back).";
 }
 
@@ -699,6 +731,7 @@ std::wstring RestoreGraphics() {
         Log("graphics: restore from %s failed", Utf8(from).c_str());
         return L"Your graphics settings could not be restored (see the log).";
     }
+    DeleteFileW(LedgerPath().c_str());  // everything is the player's again
     Log("graphics: restored %s from %s (%zu bytes)", Utf8(GraphicsFile()).c_str(), Utf8(from).c_str(), bytes.size());
     return L"Your graphics settings from before Rubicon Eyes (" + backups.front() + L") are back.";
 }
@@ -899,6 +932,7 @@ Outcome StartInVr(bool dryRun, const Status& status) {
         out.message = why;
         return out;
     }
+    PutBackGraphics();
     if (gameSize.Valid()) status(ApplyGameResolution(gameSize, false));
     if (const std::wstring line = ApplyStereoGameSettings(game.dir, false); !line.empty()) status(line);
 

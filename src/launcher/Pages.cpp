@@ -119,9 +119,14 @@ Pages MakePages(Host& host, std::function<void()> beforeStart) {
     parts.stand = StandHere;
     parts.look = LookHere;
     parts.start = [](const std::function<void(const std::wstring&)>& say) {
-        const start::Outcome outcome = start::StartInVr(false, say);
-        return HomePage::Start{outcome.started, outcome.message};
+        std::wstring note;
+        const start::Outcome outcome = start::StartInVr(false, [&](const std::wstring& line) {
+            if (line == start::kFirstTime) note = line;
+            say(line);
+        });
+        return HomePage::Start{outcome.started, outcome.message, note};
     };
+    parts.ended = [] { start::PutBackGraphics(); };
     parts.beforeStart = std::move(beforeStart);
     parts.version = HelpPage::Version();
 
