@@ -41,3 +41,18 @@ What to look for:
 The log says once per change: `native: cut: of 2560x1440 the left eye draws columns 0 to 2130 ...`.
 
 Tested by tests/eye_cut_selftest.cpp: the sums, and the real list mirror on Direct3D's software device.
+
+## The game's own settings
+
+The words the game takes for a quality. Kept in its file after a start: `LOW`, `HIGH`, `DISABLE` (motion blur, depth of field,
+anti-aliasing, ray tracing) and, for QualitySetting, `CUSTOM` and `LOW`. `MEDIUM` and `MAX` are in the exe but were not seen
+kept. `OFF` is not a quality: the game puts `HIGH` there. (`OFF` is right for VSync.) QualitySetting does not overrule the single
+values at a start: the file held LOW next to SSAO HIGH and stayed so.
+
+### The player's own settings
+
+The launcher changes the player's file at every start, so it has to put it back. src/launcher/GraphicsSession.h is the pure
+part: a ledger, `graphics-ledger.txt` in %LOCALAPPDATA%\RubiconVR, with each value's name, what the player had and what we
+wrote. It is on the disk before the game's file is written, and goes after the put-back is written. Only a value that still
+holds our word goes back. When: once the game has closed, at the next start before anything else, and at uninstall. Never
+while the game runs, which writes the file itself when it closes. Tested by tests/graphics_session_selftest.cpp.
