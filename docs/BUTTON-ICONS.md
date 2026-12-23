@@ -31,8 +31,9 @@ sheet that Scaleform packs anew while the game runs, or shapes without a texture
 3. A thread of ours draws our pictures and packs them in the texture's own format (`src/ui/BlockCode.h`: BC7, BC3, BC1, or plain).
 4. At the next Present they are copied over the places. From then on every draw shows them: flat menus, the curved HUD, both eyes.
 
-B and X trade places in play ([BUTTONS.md](BUTTONS.md)). When play begins or ends, the few places whose picture differs are copied again. "In play" is the same question the
-buttons themselves ask (`src/xr/XrInput.cpp`). Other controllers in your hands: the same way. `off` copies the game's own bytes back.
+B and X trade places in play ([BUTTONS.md](BUTTONS.md)). When play begins or ends, the few places whose picture differs are copied again.
+"In play" is one function, `xrinput::ButtonsInPlay()`, asked by the buttons themselves and by their pictures: the two cannot disagree. Back is B in every menu,
+the pause menu too. Other controllers in your hands: the same way. `off` copies the game's own bytes back.
 
 When the game frees a texture we let go at the next Present; when it loads it again it starts at 1.
 

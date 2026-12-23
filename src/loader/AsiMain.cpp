@@ -55,7 +55,6 @@
 #include "ui/IconSwap.h"
 #include "ui/UiHooks.h"
 #include "ui/UiSplit.h"
-#include "xr/GameEyeSource.h"
 #include "xr/XrInput.h"
 #include "xr/XrScreen.h"
 
@@ -162,9 +161,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // game's exe at start (it listens to the list mirror and notes the pipelines). `probe` only reads.
     rv::effect::Start();
     // The VR controllers' buttons where the game draws an Xbox button (ui/IconSwap.h, docs/BUTTON-ICONS.md): only with
-    // rubiconvr_icons.txt next to the game's exe at start, and with native stereo's hooks. In play or not: as the buttons themselves
-    // (xr/XrInput.cpp).
-    rv::icons::SetSources([] { return rv::camwrite::AcEyesOn() && !rv::stereo::gameeyes::SceneStill() && !rv::camwrite::GameCameraQuiet(); }, &rv::xrinput::CurrentFamily);
+    // rubiconvr_icons.txt next to the game's exe at start, and with native stereo's hooks. In play or not: the very function
+    // the buttons themselves ask.
+    rv::icons::SetSources(&rv::xrinput::ButtonsInPlay, &rv::xrinput::CurrentFamily);
     rv::icons::Start();
     rv::nsprobe::Start();
     // The VR UI's hooks after the probe's (ui/UiPass.h PlanHooks): with native stereo the split rides on the list

@@ -32,6 +32,9 @@ bool NewestPad(padsnapshot::Published& out);
 // The controllers in the player's hands, for the pictures of their buttons (ui/ButtonArt.h), from any thread. Touch until OpenXR
 // names others; a controller that sleeps or is put down changes nothing.
 buttonart::Family CurrentFamily();
+// Whether the buttons mean what they mean in play now (B and X trade places, input/PlayButtons.h), from any thread. The one rule for
+// the buttons themselves and for their pictures in the game (ui/IconSwap.h): so the two never disagree.
+bool ButtonsInPlay();
 
 // --- The hands' poses (the VRIK body, body/Vrik.h) ---
 // Each headset frame after Sync, on the XR thread: both grip and both aim poses, and the head (`view`), located in `base`
