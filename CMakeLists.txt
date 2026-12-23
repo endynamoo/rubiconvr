@@ -616,7 +616,7 @@ target_link_libraries(eye_path_proof PRIVATE d3d12 dxgi version wintrust crypt32
 # built as well, from NVIDIA's headers and static library in a folder outside this repository, filled by tools/fetch_dlss_sdk.ps1.
 option(RUBICONVR_DLSS "Build the DLSS add-on too (needs NVIDIA's DLSS SDK: tools/fetch_dlss_sdk.ps1, docs/DLSS.md)" OFF)
 set(RUBICONVR_DLSS_SDK "" CACHE PATH "The folder tools/fetch_dlss_sdk.ps1 filled")
-# In a release the mod takes only the add-on that was built with it; the release workflow builds that first and gives its hash here.
+# Set, the mod takes only the add-on with this hash. Our releases leave it empty, so that DLSS can come later to a release that is out (docs/DLSS.md).
 set(RUBICONVR_DLSS_ADDON_SHA256 "" CACHE STRING "The SHA-256 of the rubiconvr_dlss.dll that belongs to this build (empty: any of the same version)")
 string(TOLOWER "${RUBICONVR_DLSS_ADDON_SHA256}" RV_DLSS_ADDON_SHA256)
 if(NOT RV_DLSS_ADDON_SHA256 STREQUAL "" AND NOT RV_DLSS_ADDON_SHA256 MATCHES "^[0-9a-f]+$")

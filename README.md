@@ -60,6 +60,13 @@ as well. A link back to the repo is appreciated.
   [docs/VR-UI.md](docs/VR-UI.md#8-the-spectator-view-the-window-as-the-pilot-sees-it-2026-12-23-featspectator)).
 - If something breaks on camera, the launcher's **Report** page packs what we need to fix it.
 
+## Reviews and listings
+
+- [VR Xtrem: "God of War Ragnarök Is Now First-Person in VR + Armored Core 6 VR | PCVR Mod News #13"](https://www.youtube.com/watch?v=CSdEMPD6a-c&t=95s), video by
+  [VR Xtrem](https://www.youtube.com/@VRXtrem) (2026-12-23), Rubicon Eyes from 1:35
+
+Made a video, wrote about the mod or listed it? [Let us know](https://github.com/endynamoo/rubiconvr/issues/new/choose) and we add you here.
+
 ## Not a one-to-one conversion
 
 This will not be a true one-to-one VR conversion. We tweak the game, and reinvent some of its features where that suits VR
