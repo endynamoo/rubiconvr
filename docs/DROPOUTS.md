@@ -48,14 +48,14 @@ spinning on a held one. So the flicker seen in run61's play was not a dropout.
 **The wait for a held signal** (`src/nstereo/StallWatch.h`). The exact sign: a fence is read again and again, nothing is
 submitted, and the fence has reached every value we let through. Then only a value we hold can be what it reads for.
 
-- Let go after 3 ms, or 1 ms over the longest such reading of the good frames (60 at most), by the reading thread itself;
+- Let go after 3 ms of reading, or 1 ms over the longest such reading of the good frames (60 at most), by the reading thread itself;
   the worker only when that thread is inside a submit or the Present. No lock of ours is held (`SignalHold.h`, run60's hang).
 - The game may also read a fence only to look (the busiest one is read about 100 times a signal). The reads alone cannot
   tell, so the next release comes later on purpose (1.5 times and 2 ms, 8 ms at most). The game's pause grew with it: it
   waits for us, and is let go at the limit from then on; one in nine asks again. The pause ended as before: that long is
   normal here, and the limit goes over it. So a wrong guess costs one or two right eyes. A wait that grew with ours is
   never learned as normal.
-- A wait we cannot see: nothing submitted for twice as long as good frames are quiet, plus 5 ms (30 to 100 ms). This is the
+- A wait we cannot see: nothing submitted for 30 ms, or 5 ms over the longest pause that ended with no release (100 at most; section 8). This is the
   rare case: the events the game asks for (`SetEventOnCompletion`) come at the rate of the other queues' signals in runs 53,
   58, 59, 60 and 61, and those are not held.
 - The same fences are used on several queues while uploads run (run61, 11:37:30: 12 signals a second on the present queue,
@@ -107,3 +107,37 @@ with the 100 ms limit and with `StallWatch`. `stall_watch_selftest` has the sing
 - The load signs come from runs with `anchor ac`. The 4051 copy lists of a load are a sum from the game's start until the
   log's first second with the eyes, not measured frame by frame; `native: a load (...)` logs the frame's own number.
 - What the right eye needs when a mission streams in more than 100 copy lists in one slow frame: three frames are lost.
+
+## 8. The mission: waits that were none (runs 77 and 78, 2026-12-22)
+
+In the first mission 170 of run77's 1806 frames and 52 of run78's 2375 had no right eye, every one of them because the signals had gone
+early "for the game's reads". The game was not waiting, as far as the logs can tell:
+
+- `native: the game waits ...` counted from the game's last submit; the `long:` line of the same frame adds up the time from read to
+  read (up to 1 ms apart). For the 12 releases whose frame has such a line it says 0.2 to 1.0 ms, the native line 8.5 to 79.3.
+- 21 frames of run77 had 2 ms or more of such reading, against 166 releases; 26 of run78, against 50. The most in any frame with a line: 2.6 ms.
+- A wait is let go the moment the limit is passed. 21 of the 30 lines of run77 and 15 of run78's say it was passed by 1 ms and more: the
+  reading had only begun.
+
+In a mission the game computes 10 to 80 ms before it submits again, then looks at the fence a few times. Six reads were enough, the clock
+had run since the submit. The rule's own check (does the pause grow with the release?) could not see it: both ended when the computing did.
+
+Now the time it reads is what counts, from read to read, up to 1 ms apart. Run58's real waits read 240 times in 100 ms and are let go
+after 3 ms of it.
+
+**A waiter that sleeps between its reads** (`Sleep(1)`: 1 to 2 ms, or 15.6 where Windows 11 has taken the fine timer from a window that is
+not in front; none seen for certain yet) reads as rarely as a thread that computes and looks now and then. Its processor time tells them
+apart: three sleeps, 15 ms, and it ran for less than a quarter of them: let go. A sleep of 15.6 ms: at the second waking, by the quiet.
+
+**Nothing submitted, whatever the reason:** let go after 30 ms, or 5 ms over the longest pause that ended with no release. In run79 that
+limit had learned from pauses its own releases had ended, and stood at 100 ms for most of the mission. Now a release teaches nothing. The
+third within 600 frames is followed by one that comes 15 ms later, once: the pause grew with it, then the game waits for us, and it is
+not asked again for 3000 frames; it did not, then that long is normal here. So a scene that computes 32 ms now and then loses three right
+eyes and no more, and a wait nobody sees costs 30 ms, and 45 once in 3000 frames.
+
+**Untested in the headset.** The line now also has the number of reads, how long before the release the first one and the last submit were,
+how long sending the signals took (so the release's own moment), and when the game submitted again after the release before. What to
+look for: `as the game waited for one N times` near 0 in a mission, no `a signal the game could see before the replay`, and `released late`
+still 0 (a wait the rule does not see is let go for the quiet after about 30 ms and counted there; its own line, once a second: `native: nothing submitted for 31.2 ms with
+signals held (...)`). `stallwatch off` in
+`rubiconvr_native.txt`: the 100 ms limit alone.
