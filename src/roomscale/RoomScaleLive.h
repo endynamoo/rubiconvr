@@ -13,13 +13,14 @@
 // room whenever it takes a new head reference (an edit of the head file, `recenter`, the runtime's recentre).
 
 #include <cmath>
+#include <cstdint>
 
 #include "roomscale/RoomScale.h"  // YawFromForward, the settings
 #include "xr/StereoMath.h"
 
 namespace rv::roomscale {
 
-// AsiMain: the log thread (once a second while on; nothing else).
+// AsiMain: the log thread (once a second while on, and each walk's start and end; nothing else).
 void Start();
 
 // CamWrite's watcher, each time the head file is read: the settings (`s.on` false: off). Asks a recentre and
@@ -39,14 +40,19 @@ struct CameraIn {
     float ac[3] = {0, 0, 0};    // the AC's position (or the game camera's that follows it), world, metres
     float frameYaw = 0;         // radians: the yaw the offset is placed in (RoomScale.h's frame)
     float stickYaw = NAN;       // the yaw the game's left stick moves along; NaN: frameYaw
+    bool inPlay = false;        // the camera is at the AC's eyes, in play: a step may move the AC
     float eyeScale = 1.0f;      // the eyes' scale (the stereo file's `scale`, else the head file's): `scale auto`
 };
 
-// The camera side, once per camera write (any thread; serialized inside). True with `view` (AC metres,
-// x right, y up, z forward of the frame) to use as the head's offset in place of head.pos * scale; false
+// The camera side, once per camera write (one caller at a time: CamWrite holds g_camLock; no lock and no log in
+// here). True with `view` (AC metres, x right, y up, z forward of the frame) to use as the head's offset in place of head.pos * scale; false
 // when room scale is off or has no head (then the camera does as before). A change of the scale in use
 // recentres (the room's metres would otherwise jump by the change).
 bool OnCamera(const CameraIn& in, float view[3]);
+
+// The AC eyes' anchor thread, once a game frame, after the body lock: whether the AC stands on the ground and is in no
+// animation (WalkGate.h), read through bridge/MoveObjects.h. Nothing while room scale is off or never walks.
+void GroundTick(uint64_t player, uint64_t nowMs);
 
 // The input side (RoomScaleInput.cpp).
 bool LatestFollow(float* x, float* y);              // the newest push, when fresh (150 ms) and on

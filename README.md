@@ -469,8 +469,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   where you look instead of steering like a tank; the stick still turns you, smoothly, and your view never
   chases the AC's turn. A read-only probe finds the camera's angle fields live, writes stop on their own if
   the game puts its own back, and nothing is written in the garage or outside normal play (#?).
-- 🧪 **Room scale in the AC's head:** with `roomscale on` in `rubiconvr_cam_head.txt`, leaning, crouching and
-  stepping move the view from the AC's eyes, in the AC's facing, and the view slows to a stop at the edge of
+- 🧪 **Room scale: take a step, and your AC takes one:** with `roomscale on` in `rubiconvr_cam_head.txt`, a real step in
+  your room makes the AC walk as far for its size (50 cm of yours, about 4 m of its own; `roomscale_step`), on the ground and
+  in play only; your stick always wins, and leaning, crouching, turning or swinging the sword is meant never to walk it.
+  Your head moves the view from the AC's eyes, in the AC's facing, and the view slows to a stop at the edge of
   its head (`roomscale_radius`, 0.6 m) instead of leaving it; both eyes, native stereo's right eye included,
   move together; recentring the headset puts you back at the AC's eyes, facing its front. The lean is 1:1 with
   the eyes' own scale by default (`roomscale_scale auto`), so the world keeps its size; off by default

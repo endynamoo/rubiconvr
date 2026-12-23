@@ -47,6 +47,7 @@
 #include "input/TurnInject.h"
 #include "probe/MatrixScan.h"
 #include "render/CamWrite.h"
+#include "roomscale/RoomScaleLive.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrInput.h"
 #include "xr/XrStereo.h"
@@ -1261,6 +1262,7 @@ DWORD WINAPI AnchorThread(void*) {
             br.still = stereo::gameeyes::SceneStill() || g_bl.state() == bodylock::State::Still;
             booststeer::Tick(br);
         }
+        roomscale::GroundTick(rig.chrIsPlayer ? rig.player : 0, s.tick);  // --- Room scale (docs/ROOM-SCALE.md 3) ---
         AcquireSRWLockShared(&g_lock);
         if (!g_layout.ok) {
             s.why = ReadFailText(ReadFail::NoLayout);

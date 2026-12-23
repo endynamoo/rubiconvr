@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "body/AcEyes.h"
+#include "body/VrikMath.h"
 #include "camwrite/CamMath.h"
 #include "nstereo/EyePatch.h"
 #include "roomscale/RoomScale.h"
@@ -325,10 +326,58 @@ void TestInStartFrame() {
     Check(Near(r, {0.064f, 0, 0}, 1e-6f), "an offset along the start's own right is +X");
 }
 
+// The hands while the AC walks after a step: body/VrikFrame.h places them from the camera's drawn eye less the head's own
+// movement, which MapHand adds again. So a hand is where it is from your head, at the AC's size, whatever the room's offset
+// is: no jump when the walk begins or ends, no lag while the view comes back to the AC's eyes.
+void TestHandsStayWithYou() {
+    Headset h;
+    h.ref.p = {0.3f, 1.6f, -0.2f};
+    h.ref.q = AxisAngle(0, 1, 0, 40 * kDeg);
+    cw::CamPose base = AcBase(25);
+    rv::vrik::MapSettings map;
+    map.scale = 8.19f;
+    map.yawRad = rs::YawFromForward(base.fwd.x, base.fwd.z);
+    Room room;
+    cw::V3 ac = kAc, eyes = base.pos, last[2];
+    const st::Vec3 fromHead[2] = {{-0.25f, -0.45f, -0.35f}, {0.2f, -0.6f, 0.1f}};  // held forward; at the hip
+    float worst = 0, jump = 0, off = 0, speed = 0;
+    bool walked = false;
+    for (int f = 0; f < 90 * 4; ++f) {
+        const float t = std::fmin(1.0f, std::fmax(0.0f, (f - 90) / 54.0f));  // stands 1 s, then 60 cm ahead in 0.6 s
+        const float e = t * t * t * (10 - 15 * t + 6 * t * t);
+        h.Place({0, -0.03f * 4 * t * (1 - t), -0.6f * e}, AxisAngle(0, 1, 0, 0.3f * std::sin(f * 0.05f)));
+        base.pos = eyes + (ac - kAc);
+        room.Step(h, base, ac);
+        const cw::HeadDelta d = cw::HeadFromXr(h.ref, h.head);
+        const cw::V3 centre = cw::RoomCamera(base, d.q, ToCw(room.o.view), {}).pos;
+        const cw::V3 origin = centre - rv::vrik::BaseToModel(cw::InStartFrame(h.ref, st::Sub(h.head.p, h.ref.p)), map);
+        for (int side = 0; side < 2; ++side) {
+            const st::Pose grip{h.head.q, st::Add(h.head.p, st::Rotate(h.ref.q, fromHead[side]))};
+            const cw::V3 hand = rv::vrik::MapHand(h.ref, h.head, grip, origin, side, map).grip - centre;
+            const st::Vec3 at = fromHead[side];  // the reference's own axes: x right, y up, -z ahead
+            const cw::V3 want = base.right * (8.19f * at.x) + cw::V3{0, 8.19f * at.y, 0} + base.fwd * (-8.19f * at.z);
+            worst = std::fmax(worst, cw::Len(hand - want));
+            if (f) jump = std::fmax(jump, cw::Len(hand - last[side]));
+            last[side] = hand;
+        }
+        walked = walked || room.o.following;
+        off = std::fmax(off, room.o.view.z);
+        // An AC that walks where the stick says (here the frame is the stick's), 28.7 m/s with 130 m/s2.
+        const bool push = room.o.stick[0] != 0 || room.o.stick[1] != 0;
+        speed = push ? std::fmin(28.7f, speed + 130.0f / 90) : std::fmax(0.0f, speed - 450.0f / 90);
+        ac = ac + cw::V3{base.fwd.x, 0, base.fwd.z} * (speed / 90);
+    }
+    Check(walked && room.room.starts() == 1 && !room.o.following && cw::Len(ac - kAc) > 3.0f && off > 0.2f, "a 60 cm step: the view leaves the AC's eyes, the AC walks after it");
+    Check(std::fabs(room.o.view.z) < 0.25f, "...and the view is back at its eyes (the head's turning aside)");
+    std::printf("      the hands: %.5f m off at worst, %.5f m in a frame\n", worst, jump);
+    Check(worst < 2e-4f && jump < 2e-4f, "both hands stay where yours are from your head, at the AC's size, in every frame of it: no jump, no lag");
+}
+
 }  // namespace
 
 int main() {
     TestInStartFrame();
+    TestHandsStayWithYou();
     TestSameAsBeforeInsideTheReach();
     TestTurnedIntoTheAcsFacing();
     TestReachHoldsSmoothly();
