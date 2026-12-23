@@ -95,6 +95,10 @@ bool TakeNewest(uint64_t shown, Image* out);
 void DoneReading(int slot, uint64_t xrFenceValue);
 void SetReadFence(ID3D12Fence* fence);
 
+// The Present thread, after OnPresent and before anything is drawn again: the display's image of this very frame, our texture itself, in
+// RENDER_TARGET (slot -1, nothing to give back). False: the split does not run, or nothing was drawn into it.
+bool FrameImage(Image* out);
+
 struct Stats {
     uint64_t uiClears = 0;    // clears of the UI target
     uint64_t uiBinds = 0;     // binds of the UI target that could go to our texture

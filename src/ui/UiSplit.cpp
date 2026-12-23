@@ -378,6 +378,7 @@ ui::LockMark MarkNow(const Camera* camera) {
 }
 
 uint64_t g_imageSceneBinds = 0;  // the Present thread's
+Image g_frameImage;              // ... and this Present's own image (FrameImage); texture null: none
 
 Image FactsNow(const Camera* camera) {
     Image i;
@@ -688,17 +689,30 @@ void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const Came
                                          : "off: the game's UI is in its own image again");
     }
     const Image facts = split ? FactsNow(camera) : Image{};
+    g_frameImage = {};
     if (split && queue && present - g_oursClearedAt.load(std::memory_order_acquire) + 1 <= kUiAgeFrames) {
         Shadow copy;
         AcquireSRWLockShared(&g_targetLock);
         copy = g_shadow;
         ReleaseSRWLockShared(&g_targetLock);
-        if (copy.ours) Submit(copy, queue, facts);
+        if (copy.ours) {
+            Submit(copy, queue, facts);
+            g_frameImage = facts;
+            g_frameImage.texture = copy.ours.Get();  // never freed (the graveyard)
+            g_frameImage.width = copy.width;
+            g_frameImage.height = copy.height;
+            g_frameImage.format = copy.viewFormat;
+        }
     }
     if (backbuffer && queue && g_dumpWanted.exchange(false, std::memory_order_acq_rel))
         DumpNow(backbuffer, queue, split, facts.lock);
     Watch(backbuffer, queue, split, camera ? camera->world : nullptr);
     LogRates();
+}
+
+bool FrameImage(Image* out) {
+    *out = g_frameImage;
+    return out->texture != nullptr;
 }
 
 bool Drain(unsigned ms) {

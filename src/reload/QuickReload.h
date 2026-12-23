@@ -25,6 +25,9 @@ inline constexpr float kQuickHome = 0.10f;   // s from under the well into it
 inline constexpr float kQuickUnder = 8.0f;   // cm before the well it hangs meanwhile
 inline constexpr float kQuickLetGo = 0.10f;  // s thumb or grip may be open
 inline constexpr float kQuickLeak = 30.0f;   // cm/s: a hand that sinks slower than this pushes nothing
+// `quick_grip off` (the owner, 2026-12-23: "Make it so it doesn't need grip either when you do it"): an EMPTY gun brought down onto a hip's
+// magazine takes it with no button at all. In the runs up to 92 the pilot's pushes were 15 to 45 cm; one of 10 is no arm that merely hangs there.
+inline constexpr float kBarePush = 10.0f;    // cm
 
 class QuickReload {
 public:

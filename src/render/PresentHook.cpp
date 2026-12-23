@@ -36,6 +36,7 @@
 #include "render/Palette.h"
 #include "render/RenderSize.h"
 #include "render/VTable.h"
+#include "spectator/Spectator.h"
 #include "ui/IconSwap.h"
 #include "ui/UiHooks.h"
 #include "ui/UiSplit.h"
@@ -209,6 +210,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         }
         // The VR controllers' buttons in the game's own pictures (ui/IconSwap.h; off: one load).
         icons::OnPresent(buffer, queue);
+        spectator::FrameBegins(queue);  // the window as the pilot sees it (off: one load)
         // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
         // then holds the right eye's picture) and copies that.
         if (native) crumb::At(crumb::Place::RightEye);
@@ -217,6 +219,8 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
         if (screen) framecopy::Submit(buffer, queue, nativeEyes ? nsreplay::GuardFrame() : 0);
         // The eye this image was drawn for, from the camera write's own record (xr/AerTag.h).
         if (eyes && !nativeEyes) stereo::gameeyes::Submit(buffer, queue, camwrite::TagCurrentPresent());
+        // Last of all: every image for the headset is copied out, and nobody reads the window's picture any more.
+        spectator::OnPresent(buffer, queue, nativeEyes ? nsreplay::GuardFrame() : 0);
         buffer->Release();
     }
 }
@@ -267,7 +271,7 @@ void BeforeResize(UINT width, UINT height) {
     // The UI split's drain always runs: it also forgets the output's size (the UI target is learned again).
     const bool uiDrained = uisplit::Drain(500);
     const bool drained =
-        framecopy::Drain(500) && stereo::gameeyes::Drain(500) && nsreplay::Drain(500) && uiDrained;
+        framecopy::Drain(500) && stereo::gameeyes::Drain(500) && nsreplay::Drain(500) && spectator::Drain(500) && uiDrained;
     Log("present: the game resizes its swap chain to %ux%u%s", width, height,
         drained ? "" : " (the mod's last copy had not finished after 500 ms)");
 }

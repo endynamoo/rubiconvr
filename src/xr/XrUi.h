@@ -64,5 +64,7 @@ void Recentred();
 // Where the HUD's layer stands, as last submitted (LOCAL). Any thread, never blocks. False: the HUD is not on a layer
 // of its own now, so whatever it shows is in the game's picture.
 bool HudPlaceNow(ui::HudPlace* out);
+// The XR thread, after Frame returned a layer: whether the reticle's part is on ReticleLayer(), and by which words.
+bool ReticleCut(ui::ReticleConfig* words);
 
 }  // namespace rv::xrui

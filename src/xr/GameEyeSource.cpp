@@ -392,6 +392,14 @@ void Relabel(uint64_t frame, const aer::Tag& drawnFrom) {
     s.labels.Add(frame, drawnFrom);
 }
 
+bool MayShow(aer::Tag* tag) {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    if (s.withheld.Has(tag->frame)) return false;
+    if (const aer::Tag* drawnFrom = s.labels.Find(tag->frame)) aer::Relabel(tag, *drawnFrom);
+    return true;
+}
+
 void SetReadFence(ID3D12Fence* fence) {
     State& s = S();
     std::lock_guard lock(s.mutex);

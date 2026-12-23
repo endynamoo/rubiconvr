@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "aim/AimDots.h"
+
 struct ID3D12Device;
 struct ID3D12CommandQueue;
 struct ID3D12Fence;
@@ -34,6 +36,8 @@ void Begin(const SessionInfo& info);
 // pose the shown image was drawn with (xrstereo::ShownHeadFrame), `shownGameFrame`: the game frame it was drawn in: the
 // line and the dot belong to that image's guns (aim/HandRayStore.h ViewRayFor).
 int Frame(bool show, uint64_t shownHeadFrame, uint64_t shownGameFrame, const XrCompositionLayerBaseHeader* out[kMostLayers]);
+// The words as they are now, and whether there are any marks with them. The XR thread (for the window's copy, spectator/Spectator.h).
+bool Shows(aim::DotConfig* out);
 // Before the session goes: the XR queue is waited for, the swapchain destroyed.
 void End();
 

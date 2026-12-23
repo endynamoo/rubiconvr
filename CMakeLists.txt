@@ -904,6 +904,21 @@ rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
 target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(ui_convert_selftest PRIVATE d3d12 dxgi)
 # --- end VR UI ------------------------------------------------------------------------------------
+# --- Spectator view ----------------------------------------------------------------------------------
+# The game's window as the pilot sees it, for recordings and streams (docs/VR-UI.md 8), behind rubiconvr_spectator.txt. Pure parts: the words
+# (spectator/SpectatorConfig.h) and where each layer is in the window (SpectatorMath.h), held against a slow ray tracer
+# (tests/spectator_reference.h). spectator_pass_selftest draws on WARP and on this PC's card; --png <folder> writes pictures.
+target_sources(rubiconvr PRIVATE src/spectator/SpectatorPass.cpp src/spectator/Spectator.cpp)
+rv_selftest(spectator_selftest)
+rv_selftest(spectator_pass_selftest SOURCES src/spectator/SpectatorPass.cpp src/upscale/EdgesPass.cpp src/common/Log.cpp)
+# The live part (Spectator.cpp) through play, pause, menus, a headset taken off, another size: made-up Presents on WARP.
+rv_selftest(spectator_live_selftest SOURCES src/spectator/Spectator.cpp src/spectator/SpectatorPass.cpp src/upscale/EdgesPass.cpp src/aim/HandRay.cpp)
+foreach(target spectator_pass_selftest spectator_live_selftest)
+    target_include_directories(${target} PRIVATE ${RV_SMAA_INCLUDES})
+    target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+    target_link_libraries(${target} PRIVATE d3d12 dxgi)
+endforeach()
+# --- end Spectator view --------------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,

@@ -84,6 +84,7 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 | Graphics | Quality: Speed, Balanced, Quality | the tested block | `quality` | above |
 | Graphics | Sharpness | 100 | `upscale.sharpness` | |
 | Graphics | Edges: smooths the stairs of slanted edges | on | `upscale.edges` | [UPSCALE.md](UPSCALE.md) |
+| Graphics | Spectator: the game's window shows what you see in the headset | off | `spectator.mode` | 🧪 [VR-UI.md](VR-UI.md) 8 |
 | Headset | Height, 100 to 230 cm | 175 | `reload.height` | where your hips are |
 | Headset | Interface, 50 to 150 % | 100 | `vr_ui.scale` | 🧪 |
 | Headset | World, 50 to 200 % | 100 | `native.scale` | 🧪 |
@@ -175,12 +176,13 @@ Only controllers with a set of bindings of their own are in the list. On the Ste
 | `boost_steer` | `on` | [BOOST-STEER.md](BOOST-STEER.md) |
 | `aim` | `aim slots`, `shoulder reticle` | [SHOT-AIM.md](SHOT-AIM.md) |
 | `aim_dots` | `on` | [HAND-RAY.md](HAND-RAY.md) |
-| `reload` | `on`, `sound on`, `grab zone`, `zone_size 30`, `zone_front 20`, `zone_keep 3`, `reach 35`, `eject flick` | [RELOAD.md](RELOAD.md), [RELOAD-PARTS.md](RELOAD-PARTS.md) |
+| `reload` | `on`, `sound on`, `grab zone`, `zone_size 30`, `zone_front 20`, `zone_keep 3`, `reach 35`, `eject flick`, `quick_grip off` | [RELOAD.md](RELOAD.md), [RELOAD-PARTS.md](RELOAD-PARTS.md) |
 | `holsters` | `on` | [HOLSTERS.md](HOLSTERS.md) |
 | `sword` | `hits kill`, `swing_from 55`, `swing_sweep 6` | [GAME-SWORD.md](GAME-SWORD.md) |
 | `sword_push`, `sword_slash` | `on`; empty, which is enough | [SWORD-PUSH.md](SWORD-PUSH.md), [SWORD-SLASH.md](SWORD-SLASH.md) |
 | `weight` | `light` | [WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) |
 | `icons` | `on` | [BUTTON-ICONS.md](BUTTON-ICONS.md); `buttons` is the launcher's Controllers |
+| `spectator` | `off`: the launcher's **Spectator** switches it on | [VR-UI.md](VR-UI.md) 8 |
 
 `hits kill` lets the sword take an enemy's last point; `hits on` leaves it, as every run up to 79 did.
 

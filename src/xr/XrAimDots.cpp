@@ -242,40 +242,39 @@ int Frame(bool show, uint64_t shownHeadFrame, uint64_t shownGameFrame, const XrC
     for (int hand = 0; hand < 2; ++hand) {
         aim::ViewRay ray;
         if (!aim::ViewRayFor(hand, shownHeadFrame, shownGameFrame, &ray, g_config.late) || (ray.blade && !g_config.blades)) continue;
-        const float raised = aim::Raised(ray, head.head, g_config);  // 0: the gun hangs down, or points far off to the side
-        const int lineLevel = aim::LevelFor(raised * g_config.bright), dotLevel = aim::LevelFor(raised);
-        auto add = [&](int cell, int level, const stereo::Pose& pose, float w, float h) {
+        float metres = g_config.distanceM;
+        const bool hit = aim::HitDistance(hand, &metres);
+        aim::MarkQuad marks[2];
+        const int n = aim::PlaceMarks(hand, ray, head.head, g_config, metres, camwrite::EyeScale(), marks);
+        for (int i = 0; i < n; ++i) {
+            const aim::MarkQuad& m = marks[i];
             XrCompositionLayerQuad& q = g_layers[count];
             q = XrCompositionLayerQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
             q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;  // premultiplied
             q.space = g_info.local;
             q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
             q.subImage.swapchain = g_swapchain;
-            q.subImage.imageRect = {{cell * aim::kMarkPx, level * aim::kMarkPx}, {aim::kMarkPx, aim::kMarkPx}};
-            q.pose = XrPosef{{pose.q.x, pose.q.y, pose.q.z, pose.q.w}, {pose.p.x, pose.p.y, pose.p.z}};
-            q.size = {w, h};
+            q.subImage.imageRect = {{m.cell * aim::kMarkPx, m.level * aim::kMarkPx}, {aim::kMarkPx, aim::kMarkPx}};
+            q.pose = XrPosef{{m.pose.q.x, m.pose.q.y, m.pose.q.z, m.pose.q.w}, {m.pose.p.x, m.pose.p.y, m.pose.p.z}};
+            q.size = {m.widthM, m.heightM};
             out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
-        };
-        if (g_config.lineM > 0 && lineLevel >= 0) {
-            const aim::LinePlace l = aim::PlaceLine(ray, head.head, g_config.lineM, camwrite::EyeScale());
-            if (l.lengthM > 0 && std::isfinite(l.widthM)) add(2 + hand, lineLevel, l.pose, l.widthM, l.lengthM);
         }
-        if (!g_config.dot || dotLevel < 0) continue;
-        float metres = g_config.distanceM;
-        const bool hit = aim::HitDistance(hand, &metres);
-        const aim::DotPlace d = aim::PlaceDot(ray, head.head, metres, camwrite::EyeScale(), g_config.sizeDeg);
-        if (!(d.sizeM > 0) || !std::isfinite(d.sizeM)) continue;
-        add(hand, dotLevel, d.pose, d.sizeM, d.sizeM);
-        if (!g_logged[hand]) {
+        if (n && marks[n - 1].cell == hand && !g_logged[hand]) {
             g_logged[hand] = true;
+            const stereo::Vec3 at = marks[n - 1].pose.p;
             Log("aim dots: the %s gun's mark shows at (%.1f, %.1f, %.1f) in LOCAL, %.1f m from the head (%s %.0f m along the "
                 "barrel; %.2f AC metres to one of the player's)",
-                hand == 0 ? "left" : "right", static_cast<double>(d.pose.p.x), static_cast<double>(d.pose.p.y),
-                static_cast<double>(d.pose.p.z), static_cast<double>(d.distanceM), hit ? "the ray's hit," : "fixed,",
+                hand == 0 ? "left" : "right", static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z),
+                static_cast<double>(stereo::Length(stereo::Sub(head.head.p, at))), hit ? "the ray's hit," : "fixed,",
                 static_cast<double>(metres), static_cast<double>(camwrite::EyeScale()));
         }
     }
     return count;
+}
+
+bool Shows(aim::DotConfig* out) {
+    *out = g_config;
+    return g_config.on && !g_broken;
 }
 
 void End() {

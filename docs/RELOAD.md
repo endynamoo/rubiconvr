@@ -206,6 +206,7 @@ ammunition and never see the made-up one.)
 | `quick_way push/hold` | push | the gun comes down onto the hip's magazine; or: a hand at a hip is enough, loaded in `quick` seconds |
 | `quick_reach` | 25 | the gun's well this near the hip's magazine takes it |
 | `quick_push` | 5 | this much further down sends it in |
+| `quick_grip on/off` | on; it ships `off` | off: an empty gun brought down onto the magazine by 10 cm or more takes it without the grip |
 | `rack need/always/off` | need | the magazines at the hips: while a gun needs one; plain ones the rest of the time as well; never |
 | `rack_at OUT LIFT AHEAD` | 22 18 30 | their mouths: sideways from the body's middle, over the hip, ahead of it |
 | `slam` | 120 | cm a second toward the well for a perfect reload; `off` |
