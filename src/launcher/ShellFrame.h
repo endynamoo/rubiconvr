@@ -96,10 +96,10 @@ public:
 
 private:
     static bool Same(std::wstring_view a, std::wstring_view b) {
-        auto small = [](wchar_t c) { return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c + 32) : c; };
+        auto lower = [](wchar_t c) { return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c + 32) : c; };
         if (a.size() != b.size()) return false;
         for (size_t i = 0; i < a.size(); ++i) {
-            if (small(a[i]) != small(b[i])) return false;
+            if (lower(a[i]) != lower(b[i])) return false;
         }
         return true;
     }
