@@ -34,6 +34,7 @@
 //   on | off              (default off; no file: off)
 //   threshold 15          degrees the head may leave the mech's front before the mech turns (1..90)
 //   release 3             the turn stops within this many degrees (0..threshold)
+//   wait 0                seconds the head has to stay past the threshold before the mech turns (0..2): a glance turns nothing
 //   speed 180             the fastest turn asked for, degrees per second (5..720)
 //   gain 4                degrees per second asked per degree off (0.1..50)
 //   maxstick 1            the most stick injected (0.05..1)
@@ -94,6 +95,7 @@ struct Config {
     bool on = false;
     float threshold = 15.0f;
     float release = 3.0f;
+    float wait = 0;         // 0: at once
     float speed = 180.0f;
     float gain = 4.0f;
     float maxStick = 1.0f;
@@ -176,6 +178,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "off" && w.size() == 1) c.on = false;
         else if (key == "threshold") ranged(&c.threshold, 1.0f, 90.0f);
         else if (key == "release") ranged(&c.release, 0.0f, 90.0f);
+        else if (key == "wait") ranged(&c.wait, 0.0f, 2.0f);
         else if (key == "speed") ranged(&c.speed, 5.0f, 720.0f);
         else if (key == "gain") ranged(&c.gain, 0.1f, 50.0f);
         else if (key == "maxstick") ranged(&c.maxStick, 0.05f, 1.0f);
@@ -204,9 +207,9 @@ inline ConfigParse ParseConfig(std::string_view text) {
     if (c.minStick > c.maxStick) c.minStick = c.maxStick;
     char s[384];
     std::snprintf(s, sizeof(s),
-                  "%s, threshold %g, release %g deg, speed %g deg/s, gain %g, maxstick %g, minstick %g, rate %s, sign %s, "
+                  "%s, threshold %g, release %g deg, wait %g s, speed %g deg/s, gain %g, maxstick %g, minstick %g, rate %s, sign %s, "
                   "follow %s, lock %s, turnrate %g deg/s, flick %s, gentle %g s, move %s",
-                  c.on ? "on" : "off", c.threshold, c.release, c.speed, c.gain, c.maxStick, c.minStick,
+                  c.on ? "on" : "off", c.threshold, c.release, c.wait, c.speed, c.gain, c.maxStick, c.minStick,
                   c.rate > 0 ? detail::Short(c.rate).c_str() : "auto", c.sign == 0 ? "auto" : (c.sign > 0 ? "+1" : "-1"),
                   c.followAll ? "all" : "stick", c.lock ? "on" : "off", c.turnRate, c.flick ? "on" : "off", c.gentle,
                   c.moveHead ? "head" : "body");
@@ -393,14 +396,19 @@ public:
         }
         if (stalled_ > 0) stalled_ = in.moving || std::fabs(turned) > 0.05f || player ? 0 : stalled_ - dt;
         if (quiet || !haveHead_ || player) {
+            past_ = 0;
             if (state_ == State::Turning) {
                 state_ = State::Idle;
                 coast_ = player ? 0 : kCoast;
             }
         } else if (state_ == State::Idle) {
             const float from = in.align ? c.release : c.threshold;
-            if (std::fabs(off_) > from && tail_ <= 0 && stalled_ <= 0 && sinceQuiet_ >= kSettle) {
+            // How long the head has been past the threshold on this side, signed; the assault boost does not wait.
+            if (std::fabs(off_) <= from) past_ = 0;
+            else past_ = (off_ > 0) == (past_ > 0) ? past_ + (off_ > 0 ? dt : -dt) : (off_ > 0 ? 1e-6f : -1e-6f);
+            if (std::fabs(off_) > from && (in.align || std::fabs(past_) >= c.wait || c.wait <= 0) && tail_ <= 0 && stalled_ <= 0 && sinceQuiet_ >= kSettle) {
                 state_ = State::Turning;
+                past_ = 0;
                 pushTime_ = pushTurn_ = 0;
             }
         } else if (std::fabs(off_) < c.release) {
@@ -478,6 +486,7 @@ private:
     float slope_ = 0, sxr_ = 0, sxx_ = 0;
     float turnVel_ = 0;           // deg/s the view turns under lock
     float sinceQuiet_ = 1000.0f;  // seconds since the auto-turn last had to wait
+    float past_ = 0;              // seconds past the threshold, + to the one side, - to the other
     float stalled_ = 0, pushTime_ = 0, pushTurn_ = 0;
     float moveShare_ = 0, move_ = 0, pass_ = 0;
     Flick flick_;
