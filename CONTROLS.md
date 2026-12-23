@@ -45,7 +45,7 @@ An empty gun throws its magazine out, and a magazine glows orange at each of you
 2. **Seat:** bring the magazine to the gun. Close to it, it is pulled into place. **Slam it in and you get extra rounds.**
 3. **Rack:** the part on top of the gun glows. Take it with the grip, pull it back and let go.
 
-- **The quick way:** hold the gun's own grip and bring the empty gun down onto the magazine at your hip. No extra rounds.
+- **The quick way:** bring the empty gun down onto the magazine at your hip, no button needed. No extra rounds.
 - **Not empty yet?** 🧪 Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.
 - **No hand free?** 🧪 After about 15 seconds the game loads the gun for you.
 - **Single shots, energy weapons and shoulder weapons** are always loaded by the game.

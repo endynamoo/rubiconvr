@@ -93,7 +93,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_aim.txt", "aim slots\nassist 5 12\nshoulder reticle\n"},
     {L"rubiconvr_aim_dots.txt", "on\n"},
     {L"rubiconvr_reload.txt",
-     "on\nsound on\nsounds watch\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\nparts trace\n"},
+     "on\nsound on\nsounds watch\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\nquick_grip off\nparts trace\n"},  // quick_grip: the owner's wish after run92
     {L"rubiconvr_holsters.txt", "on\n"},
     {L"rubiconvr_sword.txt", "hits kill\nenemies\nswing_from 55\nswing_sweep 6\nslowmo on\n"},
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},

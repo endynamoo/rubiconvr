@@ -1088,6 +1088,91 @@ void Quick() {
     }
 }
 
+// `quick_grip off`: no button at all, the movement says it.
+void QuickBare() {
+    auto dip = [](Play& p, int i, int side, float from, float to, float speed, float seconds) {
+        const float dt = 1.0f / 72;
+        float at = from;
+        for (float t = 0; t < seconds; t += dt) {
+            at = std::max(at - speed * dt, to);
+            p.hand[i] = p.Over(side, at);
+            p.Step(dt);
+        }
+    };
+    for (int i = 0; i < 2; ++i) {
+        for (int side = 0; side < 2; ++side) {
+            Play p;
+            p.racks = true;
+            p.c.quickGrip = false;
+            p.Full(1 - i);
+            p.Move(i, p.Over(side, 45), 0.4f);
+            p.Run(0.5f);
+            const bool none = p.events.empty();
+            dip(p, i, side, 45, 10, 120, 1);
+            Check(none && p.Said({Event::Grabbed, Event::Seated}) && p.flows[1].own && p.flows[1].bonus == 0 && p.weapons[1] == static_cast<Arm>(i) &&
+                      p.ammo[i].inMagazine == 30 && p.out.quickIn,
+                  "`quick_grip off`: the empty gun slammed down onto the hip's magazine, no button: loaded");
+            Play q;  // down and up again at once, as in a fight
+            q.racks = true;
+            q.c.quickGrip = false;
+            q.Full(1 - i);
+            q.Move(i, q.Over(side, 45), 0.4f);
+            dip(q, i, side, 45, 10, 180, 0.22f);
+            q.Move(i, Play::Front(i), 0.2f);
+            q.Run(0.5f);
+            Check(q.Said({Event::Grabbed, Event::Seated}) && q.ammo[i].inMagazine == 30, "... and a quick dip is enough");
+            Play g;  // the same with the grip asked for
+            g.racks = true;
+            g.Full(1 - i);
+            g.Move(i, g.Over(side, 45), 0.4f);
+            dip(g, i, side, 45, 10, 120, 1);
+            Check(g.events.empty(), "with `quick_grip on` the movement alone does nothing, as before");
+            Play s;  // an arm that sinks to the hip and hangs there
+            s.racks = true;
+            s.c.quickGrip = false;
+            s.Full(1 - i);
+            s.Move(i, s.Over(side, 45), 0.4f);
+            dip(s, i, side, 45, 6, 20, 6);
+            Check(s.events.empty(), "an arm that merely sinks to the hip and hangs there: nothing");
+            Play f;  // nothing is wanted
+            f.racks = true;
+            f.c.quickGrip = false;
+            f.Full(0);
+            f.Full(1);
+            f.Move(i, f.Over(side, 45), 0.4f);
+            for (int n = 0; n < 5; ++n) {
+                dip(f, i, side, 45, 10, 150, 0.4f);
+                f.Move(i, f.Over(side, 45), 0.3f);
+            }
+            Check(f.events.empty(), "a loaded gun swung past the hip again and again: nothing");
+            Play e;  // nothing in reserve
+            e.racks = true;
+            e.c.quickGrip = false;
+            e.Full(1 - i);
+            e.Fill(i, 0, 0);
+            e.Move(i, e.Over(side, 45), 0.4f);
+            dip(e, i, side, 45, 10, 120, 1);
+            Check(e.events.empty(), "no rounds left for it: nothing");
+        }
+    }
+    {
+        Play p;  // past the hip, 40 cm in front of it
+        p.racks = true;
+        p.c.quickGrip = false;
+        p.Full(0);
+        p.Move(1, p.Over(1, 45) + V3{0, 0, 40}, 0.4f);
+        const float dt = 1.0f / 72;
+        float at = 45;
+        for (int n = 0; n < 72; ++n) {
+            at = std::max(at - 150 * dt, 0.0f);
+            p.hand[1] = p.Over(1, at) + V3{0, 0, 40};
+            p.Step(dt);
+        }
+        Check(p.events.empty(), "an empty gun swung down well in front of the hip: nothing");
+    }
+    Check(!ParseConfig("quick_grip off\n").config.quickGrip && ParseConfig("on\n").config.quickGrip && !ParseConfig("quick_grip maybe\n").errors.empty(), "the word");
+}
+
 // The gun comes down onto the magazine at a hip.
 void QuickPush() {
     for (int i = 0; i < 2; ++i) {
@@ -3548,6 +3633,7 @@ int main() {
     Weapons();
     Quick();
     QuickPush();
+    QuickBare();
     Perfect();
     Flicks();
     Body();

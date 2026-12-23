@@ -75,7 +75,7 @@ inline constexpr WordLine kSteps[] = {
     {L"Rack", L"The part on top of the gun glows. Take it with the grip, pull it back and let go.", false, Drawn::Rack},
 };
 inline constexpr WordLine kWays[] = {
-    {L"The quick way", L"Hold the gun's own grip and bring the empty gun down onto the magazine at your hip. No extra rounds.", false, Drawn::Quick},
+    {L"The quick way", L"Bring the empty gun down onto the magazine at your hip, no button needed. No extra rounds.", false, Drawn::Quick},
     {L"Not empty yet?",
      L"Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.", true, Drawn::Roll},
     {L"No hand free?", L"After about 15 seconds the game loads the gun for you.", true, Drawn::Wait},

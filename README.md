@@ -339,6 +339,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - ✅ **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, by the weight the game gives it, and its
   shots go where it is seen to point. **Weight** on the launcher's Combat page makes it Light (as it ships), Heavy or Off
   ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)).
+- 🧪 **The quick reload needs no button any more:** bring the empty gun down onto the magazine at your hip, and that is all. The grip is not asked for;
+  `quick_grip on` in `rubiconvr_reload.txt` brings that back ([docs/RELOAD.md](docs/RELOAD.md)).
 - 🧪 **The settings most of you want are on the launcher's front page:** **Upscaling** (Standard or FSR), **Resolution**, **Scale**, and **Controllers** for the right
   button names on Touch, Index and Steam Frame ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md#upscaling)).
 - 🧪 **Shots that leave straight out of your barrel and still hit (untested in the headset):** with `bend flight` in `rubiconvr_aim.txt` the aim help no longer bends a shot at the gun; it guides

@@ -53,6 +53,7 @@ struct Config {
     bool quickPush = true;           // the gun comes down onto the hip's magazine (QuickReload.h); off: a hand at a hip is enough
     float quickReach = 25;           // cm from the gun's well to that magazine
     float quickWay = 5;              // cm the hand pushes down
+    bool quickGrip = true;           // it asks for the grip; off: the movement alone is enough (QuickReload.h kBarePush)
     // The magazines at the hips.
     RackWords rack;
     // The magazine in the hand, from the palm: up out of the fist, ahead, and to the hand's inner side while it has a gun.
@@ -202,6 +203,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "quick" && num && v >= 0.05f && v <= 3) c.quick = v;
         else if (key == "quick") add(&r.errors, at + "quick takes on, off, or seconds from 0.05 to 3");
         else if (key == "quick_way" && (arg == "push" || arg == "hold")) c.quickPush = arg == "push";
+        else if (key == "quick_grip" && (arg == "on" || arg == "off")) c.quickGrip = arg == "on";
+        else if (key == "quick_grip") add(&r.errors, at + "quick_grip takes on or off");
         else if (key == "quick_way") add(&r.errors, at + "quick_way takes push or hold");
         else if (key == "rack" && (arg == "need" || arg == "on")) c.rack.show = RackShow::Need;
         else if (key == "rack" && arg == "always") c.rack.show = RackShow::Always;
@@ -262,7 +265,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
     if (c.gripOnly && c.reaches)
         std::snprintf(taken, sizeof(taken), "the grip alone takes them, within %g cm of one, of a hand that went there or with the eyes on it; every other grip is the shoulder weapon's", c.grab);
     if (!c.gripOnly) std::snprintf(taken, sizeof(taken), "thumb and grip within %g s are one press", c.pair);
-    std::snprintf(more, sizeof(more), "; %s, %s; %s; thrown out: %s", taken, quick, slam, eject);
+    std::snprintf(more, sizeof(more), "; %s, %s%s; %s; thrown out: %s", taken, quick,
+                  c.quick > 0 && c.quickPush && !c.quickGrip ? "; an empty weapon pushed down onto it needs no grip" : "", slam, eject);
     std::snprintf(s, sizeof(s),
                   "on; magazines %s (%s), within %g cm, at most %g ahead, height %g (hips %.0f under the neck, %g out, %g back), seen there %s "
                   "(%g out, %g above, %g ahead of the hip); in the hand %g up %g ahead %g inward of the palm; magnet %g cm round %g cm of the well's line, let go %g past it, any turn to %g deg, on in "

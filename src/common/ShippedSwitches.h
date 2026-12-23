@@ -44,7 +44,7 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_boost_steer.txt", "on\n"},
     {L"rubiconvr_aim.txt", "aim slots\nassist 5 12\nshoulder reticle\n"},
     {L"rubiconvr_aim_dots.txt", "on\n"},
-    {L"rubiconvr_reload.txt", "on\nsound on\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\n"},
+    {L"rubiconvr_reload.txt", "on\nsound on\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\nquick_grip off\n"},
     {L"rubiconvr_holsters.txt", "on\n"},
     // `hits on` would leave an enemy its last point, as every run up to 79 did.
     {L"rubiconvr_sword.txt", "hits kill\nswing_from 55\nswing_sweep 6\nslowmo on\n"},
