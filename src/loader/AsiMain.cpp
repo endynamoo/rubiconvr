@@ -164,7 +164,7 @@ DWORD WINAPI MainThread(LPVOID) {
     // The VR controllers' buttons where the game draws an Xbox button (ui/IconSwap.h, docs/BUTTON-ICONS.md): only with
     // rubiconvr_icons.txt next to the game's exe at start, and with native stereo's hooks. In play or not: as the buttons themselves
     // (xr/XrInput.cpp).
-    rv::icons::SetSources([] { return rv::camwrite::AcEyesOn() && !rv::stereo::gameeyes::SceneStill(); }, &rv::xrinput::CurrentFamily);
+    rv::icons::SetSources([] { return rv::camwrite::AcEyesOn() && !rv::stereo::gameeyes::SceneStill() && !rv::camwrite::GameCameraQuiet(); }, &rv::xrinput::CurrentFamily);
     rv::icons::Start();
     rv::nsprobe::Start();
     // The VR UI's hooks after the probe's (ui/UiPass.h PlanHooks): with native stereo the split rides on the list
