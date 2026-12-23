@@ -31,7 +31,7 @@ $company = 'Rubicon Eyes'
 $ours = [ordered]@{
     'RubiconVR.exe' = @{
         Dll = $false; Icon = $true; Cet = $true
-        Imports = 'comctl32', 'shell32', 'ole32', 'advapi32', 'user32', 'gdi32', 'kernel32'
+        Imports = 'shell32', 'ole32', 'advapi32', 'user32', 'gdi32', 'd2d1', 'dwrite', 'dwmapi', 'kernel32'
         Calls = @{
             CreateProcessW           = 'starts the game'
             ResumeThread             = 'lets the game run once the mod is loaded'
@@ -45,7 +45,7 @@ $ours = [ordered]@{
             Process32NextW           = 'the same'
             Module32FirstW           = 'the same'
             Module32NextW            = 'the same'
-            ShellExecuteW            = 'the Log button opens launcher.log'
+            ShellExecuteW            = 'its buttons open the log, a folder or our page on GitHub'
             OpenProcessToken         = 'the OpenXR loader: is it run as administrator'
             GetProcAddress           = 'LoadLibraryW; the OpenXR loader and the C runtime'
             LoadLibraryW             = 'the OpenXR loader: the headset''s runtime'
