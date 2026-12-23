@@ -267,6 +267,10 @@ all, because their hooks go in when the game makes its device. Code: `src/pace/L
 - **`ran X of Y ms`**: near Y, the thread was computing (or reading a fence in a loop). Far below, it was waiting for something, or had
   no processor.
 - `(3.6 frames)` is what the second lost: the frames under 120 it explains.
+- **A beat of a third of a second is made by the log itself when every frame is long.** It writes the first 8 long frames of a second: at 40
+  frames a second under an 11 ms limit that is one lump a second, and a lump of 0.2 s in 1.0045 s folds at 0.335 s with a share of 0.55
+  (runs 77 and 78, the mission). Fold every frame (the arm trace), against its neighbours: at chance there; run75's real beat of 0.327 s
+  gives 0.83.
 - Page faults are all kinds (new memory too, not only the disk); a pipeline counts in the frame it was finished in, on
   whichever thread.
 - The camera and list moments are there only while the mod writes the camera; in menus and loads only the Present's parts are.
@@ -296,6 +300,12 @@ the camera watcher (`src/render/CamWrite.cpp`, ours over the game's camera withi
   between two looks. A made-up worker on the same core ran at 64 to 76 % of its speed beside the old loop, at 79 to 86 % beside this one. With
   nothing of ours in the pose it sleeps.
 - MWAITX (a wait for a cache line) was measured too: no better than the old loop.
+
+Files and log text are off the threads a frame waits for (untested in the headset): native stereo's worker, between whose jobs the
+graphics queue waits, read its switch file four times a second and wrote the second's lines; the arms' solving thread did the same, and held
+the pose lock while it formatted. Both have a `Keeper` thread for that now (`src/render/NsReplay.cpp`, `src/body/Vrik.cpp`), and the pose
+lock is held for copies only. The log says `vrik: this second's look for the log kept the pose thread waiting for N us` when it is a new
+most and over 100 us; `probe` in `rubiconvr_vrik.txt` makes it long.
 
 ## Open
 

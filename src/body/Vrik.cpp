@@ -973,8 +973,8 @@ std::string Fmt(_Printf_format_string_ const char* fmt, ...) {
     return s;
 }
 
-// Where the guns point, for the log (under the lock). Yaw and pitch are the player's: from the view base, right and up.
-std::string AimText(const SolveReport& r) {
+// Where the guns point, for the log; `lean`: g_aimFrame's. Yaw and pitch are the player's: from the view base, right and up.
+std::string AimText(const SolveReport& r, const Quat& lean) {
     std::string s = "vrik: aim:";
     for (int side = 0; side < 2; ++side) {
         const ArmReport& a = r.arm[side];
@@ -994,7 +994,7 @@ std::string AimText(const SolveReport& r) {
                      ray.dir[1], ray.dir[2]);
         else s += ", NO ray |";
     }
-    return s + Fmt(" the AC leans %.1f deg", QAngle(g_aimFrame.lean, Quat{}) / kRad);
+    return s + Fmt(" the AC leans %.1f deg", QAngle(lean, Quat{}) / kRad);
 }
 
 std::string HeldText(const Ledger& l, Array a) {
@@ -1179,13 +1179,63 @@ void ProbePose(const Buffers& b, std::vector<std::string>* lines) {
     }
 }
 
+// The second's lines. The pose thread cannot put the arms back while g_lock is held here: so only copies are made under it (and the
+// probe's looks), and the text is written after it.
 void Second() {
-    std::vector<std::string> lines;
+    std::vector<std::string> lines, probed;
     AcquireSRWLockExclusive(&g_lock);
+    const int64_t held = Qpc();
     const Config cfg = g_cfg;
     const Stats st = g_stats;
     const bool gate = camwrite::AcEyesOn();
     RefreshLayout();
+    if (cfg.probe && !gate) {
+        probed.push_back(Fmt("vrik: probe: waiting for the AC eyes' gate (%s)", st.why));
+    } else if (cfg.probe) {
+        Buffers b;
+        const char* why = "";
+        RefreshLayout();
+        if (!Resolve(&b, &why)) {
+            probed.push_back(Fmt("vrik: probe: no pose to look at: %s", why));
+        } else if (!ReadArray(b.model, b.n, &g_bytes[1]) || (b.local && !ReadArray(b.local, b.n, &g_bytes[0]))) {
+            probed.push_back("vrik: probe: the pose's arrays could not be read");
+        } else {
+            Decode(g_bytes[1], &g_base[1]);
+            if (b.local) Decode(g_bytes[0], &g_base[0]);
+            else g_base[0].clear();
+            if (g_layoutNew) {
+                g_layoutNew = false;
+                ProbeLayout(&probed);
+            }
+            ProbePose(b, &probed);
+            ProbeArm(0, b, &probed);
+            ProbeArm(1, b, &probed);
+        }
+    }
+    const std::string tornAt = st.torn && st.tornBone >= 0 ? " at " + BoneName(st.tornBone) : "", spinAt = BoneName(st.spinBone),
+                      keptAt = st.kept && st.keptBone >= 0 ? BoneName(st.keptBone) : "no bone",
+                      carried = cfg.arms && g_carryCfg.there ? g_carry.Text(g_back) : "";
+    const Ledger ledger = g_ledger;
+    const PoseClock clock = g_clock;
+    const bool trusted = g_localTrusted;
+    const Quat lean = g_aimFrame.lean;
+    HandAges ages;
+    if (HandAges& h = g_handAges; cfg.arms && h.solves && GetTickCount64() - h.at >= 5000) {
+        ages = h;
+        h = HandAges{};
+        h.at = GetTickCount64();
+    }
+    // A new second.
+    const char* keepWhy = g_stats.why;
+    const SolveReport keepBody = g_stats.body;
+    g_stats = Stats{};
+    g_stats.why = keepWhy;
+    g_stats.body = keepBody;
+    g_ledger.EndSecond();
+    g_clock.EndSecond();
+    const double heldUs = static_cast<double>(Qpc() - held) * 1e6 / g_qpcPerSec;
+    ReleaseSRWLockExclusive(&g_lock);
+
     uint32_t busy[kHooks];
     for (int h = 0; h < kHooks; ++h) busy[h] = g_busy[h].exchange(0, std::memory_order_relaxed);
     if (cfg.Any()) {
@@ -1200,12 +1250,12 @@ void Second() {
                                 "%.2f chest %.2f | torso %+.1f deg (asked %+.1f; the AC's front is %+.1f deg from the view) | SPIN: the "
                                 "most one bone turned between two frames %.1f deg (%s, %.0f deg/s); held back by joint_speed %u; our longer arm found in the game's pose %u",
                                 st.solves, st.frames, st.torn, st.torn ? " (the last: " : "", st.torn ? st.tornWhy : "",
-                                st.torn && st.tornBone >= 0 ? (" at " + BoneName(st.tornBone)).c_str() : "", st.torn ? ")" : "", st.kept,
+                                tornAt.c_str(), st.torn ? ")" : "", st.kept,
                                 r.arm[0].fade, r.arm[1].fade, r.torsoFade, r.twistDeg, r.wantDeg, r.frontDeg, st.spinDeg,
-                                BoneName(st.spinBone).c_str(), st.spinRate, st.slowed, st.ownLength));
+                                spinAt.c_str(), st.spinRate, st.slowed, st.ownLength));
             if (st.kept)
                 lines.push_back(Fmt("vrik: %u frame(s) kept the last answer, the arms stood still in them: %s, at %s (its scale %.4f %.4f %.4f)",
-                                    st.kept, st.keptWhy, st.keptBone >= 0 ? BoneName(st.keptBone).c_str() : "no bone", st.keptScale.x,
+                                    st.kept, st.keptWhy, keptAt.c_str(), st.keptScale.x,
                                     st.keptScale.y, st.keptScale.z));
             // At `pose` the camera's visit puts each new answer in, and the pose thread keeps it there.
             uint32_t w = st.writes[static_cast<int>(cfg.at)];
@@ -1221,21 +1271,21 @@ void Second() {
                                     HookText(cfg.at), w, st.modelBones, st.localBones, st.refused, w ? "" : "; NOT written: ",
                                     w ? "" : st.why));
             lines.push_back("vrik: still ours at the first look from each hook point after a write: model array: " +
-                            HeldText(g_ledger, Array::Model) + " | local array: " + HeldText(g_ledger, Array::Local));
+                            HeldText(ledger, Array::Model) + " | local array: " + HeldText(ledger, Array::Local));
             if (cfg.at == Hook::Pose)
                 lines.push_back(Fmt("vrik: at pose: the game took the bones back %u time(s) this second (the same bytes put back at once, "
                                     "no new solve)%s",
                                     st.reasserts, TakesText(st).c_str()));
         }
-        lines.push_back("vrik: the game changed the arms' bones between hook points: model array: " + ClockText(g_clock, Array::Model) +
-                        " | local array: " + ClockText(g_clock, Array::Local));
+        lines.push_back("vrik: the game changed the arms' bones between hook points: model array: " + ClockText(clock, Array::Model) +
+                        " | local array: " + ClockText(clock, Array::Local));
         lines.push_back(Fmt("vrik: local composes into model (looks that agreed / all): camera %u/%u, present %u/%u, render %u/%u%s",
-                            st.syncOk[0], st.syncAll[0], st.syncOk[1], st.syncAll[1], st.syncOk[2], st.syncAll[2], g_localTrusted ? "" : " (the local array is not trusted yet: not written)"));
+                            st.syncOk[0], st.syncAll[0], st.syncOk[1], st.syncAll[1], st.syncOk[2], st.syncAll[2], trusted ? "" : " (the local array is not trusted yet: not written)"));
         if (st.restored || st.restoredGone)
             lines.push_back(Fmt("vrik: put back: %u bone(s) got the game's values again; %u had already been rewritten by the game or "
                                 "were out of reach",
                                 st.restored, st.restoredGone));
-        if (cfg.arms && g_carryCfg.there) lines.push_back(g_carry.Text(g_back));
+        if (cfg.arms && !carried.empty()) lines.push_back(carried);
         if (cfg.arms) {
             std::string s = "vrik: arms:";
             for (int side = 0; side < 2; ++side) {
@@ -1253,7 +1303,7 @@ void Second() {
                              a.solved.ok ? "" : ", kept from the last solve");
                 }
             }
-            s += Fmt(" the chest leans %.1f deg after them, the game would lean it %.1f (%s) |", st.body.leanDeg, st.body.gameLeanDeg, g_cfg.upperStill ? "left out" : "kept");
+            s += Fmt(" the chest leans %.1f deg after them, the game would lean it %.1f (%s) |", st.body.leanDeg, st.body.gameLeanDeg, cfg.upperStill ? "left out" : "kept");
             s += Fmt(" yaw: view %.1f, the body's +Z (its back) %.1f deg%s, the view in the model %+.1f deg%s%s", st.viewYawDeg,
                      st.bodyYawDeg, st.haveYaw ? "" : " (NOT both read)", st.usedYawDeg, st.body.why[0] ? " | " : "", st.body.why);
             lines.push_back(s);
@@ -1264,51 +1314,24 @@ void Second() {
                                     st.body.eyeCamera ? "the camera's own eye" : "the Head bone's guess at the eye", st.body.eye.x, st.body.eye.y,
                                     st.body.eye.z, Len(d), d.y, std::atan2(Len(d), 4.0f) / kRad));
             }
-            if (st.body.arm[0].posed || st.body.arm[1].posed) lines.push_back(AimText(st.body));
-            if (HandAges& h = g_handAges; h.solves && GetTickCount64() - h.at >= 5000) {
+            if (st.body.arm[0].posed || st.body.arm[1].posed) lines.push_back(AimText(st.body, lean));
+            if (const HandAges& h = ages; h.solves) {
                 const double n = h.solves;
                 if (h.at)
                     lines.push_back(Fmt("vrik: hands: located %.1f ms before the solve (%.1f at most), for the moment %.1f ms after it (if the headset's clock "
                                         "is the performance counter); of the camera's own headset frame in %u of %u solves; the head of the hands' moment "
                                         "%.2f cm (%.2f at most) from the camera's, taken along",
                                         h.oldMs / n, h.oldMostMs, h.toMs / n, h.sameFrame, h.solves, h.apartCm / n, h.apartMostCm));
-                h = HandAges{};
-                h.at = GetTickCount64();
             }
         }
-        if (cfg.probe && !gate) {
-            lines.push_back(Fmt("vrik: probe: waiting for the AC eyes' gate (%s)", st.why));
-        } else if (cfg.probe) {
-            Buffers b;
-            const char* why = "";
-            RefreshLayout();
-            if (!Resolve(&b, &why)) {
-                lines.push_back(Fmt("vrik: probe: no pose to look at: %s", why));
-            } else if (!ReadArray(b.model, b.n, &g_bytes[1]) || (b.local && !ReadArray(b.local, b.n, &g_bytes[0]))) {
-                lines.push_back("vrik: probe: the pose's arrays could not be read");
-            } else {
-                Decode(g_bytes[1], &g_base[1]);
-                if (b.local) Decode(g_bytes[0], &g_base[0]);
-                else g_base[0].clear();
-                if (g_layoutNew) {
-                    g_layoutNew = false;
-                    ProbeLayout(&lines);
-                }
-                ProbePose(b, &lines);
-                ProbeArm(0, b, &lines);
-                ProbeArm(1, b, &lines);
-            }
+        lines.insert(lines.end(), probed.begin(), probed.end());
+        static double most = 0;  // a line when it is more than it was, and not each second
+        if (heldUs > most * 1.25 && heldUs > 100) {
+            most = heldUs;
+            lines.push_back(Fmt("vrik: this second's look for the log kept the pose thread waiting for %.0f us, the most so far%s", heldUs,
+                                cfg.probe ? " (`probe` in rubiconvr_vrik.txt is the most of it)" : ""));
         }
     }
-    // A new second.
-    const char* keepWhy = g_stats.why;
-    const SolveReport keepBody = g_stats.body;
-    g_stats = Stats{};
-    g_stats.why = keepWhy;
-    g_stats.body = keepBody;
-    g_ledger.EndSecond();
-    g_clock.EndSecond();
-    ReleaseSRWLockExclusive(&g_lock);
     for (const std::string& l : lines) Log("%s", l.c_str());
 }
 
@@ -1409,13 +1432,28 @@ void PollHolsters() {
             p.others.empty() ? "" : "; not the picture's words: ", p.others.c_str(), arms ? "" : "; NOTE: needs `arms on` in rubiconvr_vrik.txt");
 }
 
+// The switch files and the second's lines: not on the thread that solves each frame, which a slow file would hold up.
+DWORD WINAPI Keeper(void*) {
+    const exiting::ThreadScope scope("vrik's files");
+    uint64_t lastSecond = 0;
+    while (!exiting::Leaving()) {
+        PollFile();
+        PollHolsters();
+        const uint64_t now = GetTickCount64();
+        if (g_any.load(std::memory_order_acquire) && now - lastSecond >= 1000) {
+            lastSecond = now;
+            Second();
+        }
+        Sleep(250);
+    }
+    return 0;
+}
+
 DWORD WINAPI Thread(void*) {
     const exiting::ThreadScope scope("vrik");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-    uint64_t lastPoll = 0, lastSecond = 0;
     while (!exiting::Leaving()) {
         WaitForSingleObject(g_kick, g_any.load(std::memory_order_relaxed) ? 50 : 250);
-        const uint64_t now = GetTickCount64();
         if (g_kicked.exchange(false, std::memory_order_acq_rel)) {
             if (g_any.load(std::memory_order_acquire)) Visit(Hook::Camera, g_kickFrame.load(std::memory_order_relaxed));
         } else if (g_any.load(std::memory_order_relaxed) && !camwrite::AcEyesOn()) {
@@ -1423,15 +1461,6 @@ DWORD WINAPI Thread(void*) {
             AcquireSRWLockExclusive(&g_lock);
             Stop();
             ReleaseSRWLockExclusive(&g_lock);
-        }
-        if (now - lastPoll >= 250) {
-            lastPoll = now;
-            PollFile();
-            PollHolsters();
-        }
-        if (g_any.load(std::memory_order_acquire) && now - lastSecond >= 1000) {
-            lastSecond = now;
-            Second();
         }
     }
     return 0;
@@ -1454,6 +1483,7 @@ void Start() {
     if (!g_kick || !g_poseWake) return;
     armtrace::Start();
     if (HANDLE t = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(t);
+    if (HANDLE t = CreateThread(nullptr, 0, Keeper, nullptr, 0, nullptr)) CloseHandle(t);
     Log("vrik: watching for %ls (probe | test raise | arms on; off without it)", kFile);
 }
 

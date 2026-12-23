@@ -148,7 +148,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 - 🧪 **More of the processor left to the game (untested in the headset):** the thread that watches the game's camera rests for the part of
   each frame in which the game cannot write it, and the one that holds your arms in place takes less from the game's threads
-  beside it; `rest off` in `rubiconvr_native.txt` is the old way ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+  beside it; files and the log are written by threads no frame waits for. `rest off` in
+  `rubiconvr_native.txt` lets the first one watch all the time, as before ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
 - 🧪 **Reading the game's memory never makes it wait (untested in the headset):** what the mod knows of the game's memory is now kept page by
   page, without a lock; one page that is gone no longer costs a look at gigabytes of it (#?).
 - 🧪 **Slam it in, then press the gun shut (untested in the headset):** the part that springs up on an empty gun waits for your

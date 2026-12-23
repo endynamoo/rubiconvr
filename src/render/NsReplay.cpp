@@ -652,7 +652,8 @@ std::vector<Range> g_lastRegions;  // the last job's ranges (the search says whe
 
 // ---- The skipped places, and the places nothing of the right eye binds (nstereo/BoundPlaces.h, the log's) -------
 
-nstereo::SkipBook g_skipBook;  // the worker's
+std::mutex g_skipMutex;
+nstereo::SkipBook g_skipBook;  // g_skipMutex: the worker's, read by the Keeper once a second
 
 // This frame's skipped places (`which`: their records), noted once the queue has gone on.
 void NoteSkipped(const Job& job, const std::vector<Saved>& recs, const std::vector<uint32_t>& which, int64_t readQpc,
@@ -674,6 +675,7 @@ void NoteSkipped(const Job& job, const std::vector<Saved>& recs, const std::vect
                 n.descriptorAge = static_cast<int32_t>(c.age);
         notes.push_back(n);
     }
+    std::lock_guard skipLock(g_skipMutex);
     g_skipBook.Frame(notes, Ms(readQpc - job.madeQpc), Ms(writeQpc - job.madeQpc));
 }
 
@@ -1582,7 +1584,10 @@ void LogSecond() {
             static_cast<unsigned long long>(c.fellBack), static_cast<unsigned long long>(c.scanLast),
             static_cast<unsigned long long>(c.jobs));
         // Which places were skipped (docs/NATIVE-STEREO-RESEARCH.md 8u): none should be.
-        const std::string skippedText = g_skipBook.Take();
+        const std::string skippedText = [] {
+            std::lock_guard lock(g_skipMutex);
+            return g_skipBook.Cut();
+        }().Take();
         if (!skippedText.empty()) Log("native: skipped: %s", skippedText.c_str());
         static uint64_t lastTables[4] = {};
         const uint64_t tables[4] = {g_tablesKnown.load(std::memory_order_relaxed), g_tablesUnknown.load(std::memory_order_relaxed),
@@ -1849,6 +1854,33 @@ void EndStall(void* fence, uint32_t thread) {
         g_stall.LearnedMs(), n, GetCurrentThreadId() == thread ? "" : " by the worker");
 }
 
+// The switch file every 250 ms, the second's lines, the fences every 10 s and the device once a second: files and text, on a thread of
+// their own. On the worker they came between two jobs, with the graphics queue waiting for the next one (docs/FRAME-PACING.md). A switch
+// may change during a job now: a job takes `fastpatch` once, the other words were already read by the game's threads at any moment.
+DWORD WINAPI Keeper(void*) {
+    const exiting::ThreadScope scope("native stereo's log");
+    uint64_t lastSecond = GetTickCount64(), lastFences = lastSecond;
+    while (!exiting::Leaving()) {
+        Sleep(50);
+        const uint64_t now = GetTickCount64();
+        static uint64_t lastFile = 0;
+        if (now - lastFile >= 250) {
+            lastFile = now;
+            ReadSwitch(false);
+        }
+        if (now - lastSecond >= 1000) {
+            lastSecond = now;
+            LogSecond();
+            CheckDevice();
+        }
+        if (now - lastFences >= 10000) {
+            LogFences(static_cast<double>(now - lastFences) / 1000.0);
+            lastFences = now;
+        }
+    }
+    return 0;
+}
+
 DWORD WINAPI Worker(void*) {
     const exiting::ThreadScope scope("native stereo");
     g_stall.SetRate(g_qpcPerMs);
@@ -1858,7 +1890,8 @@ DWORD WINAPI Worker(void*) {
     nstereo::Crew crew(kScanHelpers);  // gone before this thread is
     crew.EachThread([](void* t) { SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL); });
     g_crew = &crew;
-    uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0, lastFences = GetTickCount64();
+    if (HANDLE t = CreateThread(nullptr, 0, Keeper, nullptr, 0, nullptr)) CloseHandle(t);
+    uint64_t lastDiscover = 0;
     while (!exiting::Leaving() || g_jobsQueued.load(std::memory_order_acquire) > 0) {
         Job job;
         bool have = false;
@@ -1890,10 +1923,6 @@ DWORD WINAPI Worker(void*) {
             }
         }
         const uint64_t now = GetTickCount64();
-        if (now - lastFile >= 250) {
-            lastFile = now;
-            ReadSwitch(false);
-        }
         // Discovery reads for up to 200 ms: on a thread of its own, like the search. (On this thread it held the
         // next frame's job, and with it the GPU's queue, for as long: a hitch every 2 s whenever a frame took over
         // 5 ms.)
@@ -1931,15 +1960,6 @@ DWORD WINAPI Worker(void*) {
                 nullptr, 0, nullptr);
             if (t) CloseHandle(t);
             else searching.store(false);
-        }
-        if (now - lastSecond >= 1000) {
-            lastSecond = now;
-            LogSecond();
-            CheckDevice();
-        }
-        if (now - lastFences >= 10000) {
-            LogFences(static_cast<double>(now - lastFences) / 1000.0);
-            lastFences = now;
         }
     }
     return 0;
