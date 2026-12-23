@@ -122,9 +122,9 @@ public:
         const float under = busy ? 16.0f : failed || !s.second.word.empty() ? 14 + look::kButtonH : 0.0f;
         const Rect top = kit.Area(std::max(wide ? 268.0f : 0.0f, 34 + 6 + 18 + 4 + 17 + 30 + kBig + 18 + lineH + under));
         if (wide && kit.Drawing()) {
-            const bool ready = s.Installed() && s.stage != Stage::Wrong && !failed;
-            const float part = ready ? 1.0f : s.stage == Stage::Installing ? std::max(0.0f, s.part) : 0.0f;
-            art::Eye(kit.canvas(), {top.Right() - 260, top.y, 260, 260}, part, ready ? 0.94f : 0.3f + 0.4f * part);
+            const float open = s.Installed() ? 1.0f : s.stage == Stage::Installing ? 0.15f + 0.85f * std::max(0.0f, s.part) : 0.12f;
+            const bool lit = s.Installed() && s.stage != Stage::Wrong && !failed;
+            art::Eye(kit.canvas(), {top.Right() - 260, top.y, 260, 260}, open, lit);
         }
 
         kit.Begin(L"stand", {top.x - 8, top.y - 8, text + 16, top.h + 16}, false, 8, 8);

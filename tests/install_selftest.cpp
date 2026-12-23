@@ -272,7 +272,7 @@ void Removing() {
         fs.locked.insert(Lower(kGame + L"rubiconvr.log"));
         const Removal plan = PlanRemoval(fs, at, {});
         const Removed r = Remove(fs, log, plan, at);
-        Check(!r.ok && r.stuck.size() == 1 && RemovedLine(r, plan, false).find(L"Still there: rubiconvr.log.") != std::wstring::npos, "a file in use is named");
+        Check(!r.ok && r.stuck.size() == 1 && RemovedLine(r, plan).find(L"Still there: rubiconvr.log.") != std::wstring::npos, "a file in use is named");
     }
     {
         FakeFiles fs;

@@ -68,6 +68,9 @@ inline constexpr float kLongStep = 0.1f;   // s: a longer step counts as this
 inline constexpr float kBreak = 0.5f;      // s: a gap in which anything may have happened
 inline constexpr float kThumbGap = 0.17f;  // s a thumb that rests may read as off (ReloadConfig.h `lift`)
 inline constexpr float kPressLeast = 0.1f; // s a press handed on late lasts at least: two of the game's frames at 22 a second
+// `grab reach`: a grip that closed at a hip and opened at once, the hand where it was and the eyes ahead, was a shot after all.
+inline constexpr float kTap = 0.3f;        // s; the shortest real grab was 0.35, and 40 cm on its way by then
+inline constexpr float kTapMoves = 8;      // cm
 inline constexpr float kShortOf = 6;       // cm: a grip this close to a holster was perhaps meant for it, and is explained
 
 enum class Grip : uint8_t { Open, Pressed, Gone };  // Pressed: as the game's pad has it; Gone: no controller answers
@@ -85,12 +88,13 @@ struct HandIn {
 struct Input {
     Mode mode = Mode::Away;
     float dt = 0;
+    float pitch = 0;       // of the player's eyes, degrees: down is less than 0
     HandIn hand[kSides];
     reload::hands::ForGrips reload;  // as of the last step; off: no reloads by hand
 };
 
 // Why a grip near a holster moved no weapon, for the log.
-enum class Why : uint8_t { None, CarriedIn, Short, Firing, Fast, NoArrival, Taken, NothingHere, NoThumb };
+enum class Why : uint8_t { None, CarriedIn, Short, Firing, Fast, NoArrival, Taken, NothingHere, NoThumb, Lies, Tapped };
 inline const char* WhyText(Why w) {
     switch (w) {
         case Why::CarriedIn: return "it closed before the hand got there: the shoulder weapon's until it opens";
@@ -100,6 +104,8 @@ inline const char* WhyText(Why w) {
         case Why::NoArrival: return "the hand did not get there: the shoulder weapon's";
         case Why::Taken: return "the other weapon is in that holster: refused";
         case Why::NothingHere: return "this hand's weapon is behind the other shoulder: refused";
+        case Why::Lies: return "a magazine is wanted, but this was no reach for it: the shoulder weapon's, at once";
+        case Why::Tapped: return "it opened again at once where it was, the eyes ahead: a shot, not a grab; the shoulder weapon gets it now";
         case Why::NoThumb: return "a magazine is out, but no thumb came to the grip: the shoulder weapon's, that much later";
         default: return "";
     }
@@ -125,6 +131,7 @@ struct Output {
     uint8_t whyHand = 0;
     float speed[kSides] = {};       // cm/s
     float lost[kSides] = {};        // s since the headset saw the controller
+    float grabCm[kSides] = {}, movedCm[kSides] = {};  // reload/HipReach.h
     uint32_t pairs[kSides] = {};    // counts the squeezes that were the reload's: thumb and grip at a hip for a magazine
 };
 
@@ -148,6 +155,7 @@ public:
             return Shown(out);
         }
         reload_ = in.reload;
+        pitch_ = in.pitch;
         const bool gap = in.mode != was_ || raw > kBreak;
         was_ = in.mode;
         if (gap)
@@ -174,7 +182,11 @@ public:
         for (int i = 0; i < kSides; ++i) {
             HandNow& h = hand_[i];
             Follow(i, in.hand[i], c, dt);
+            if (in.hand[i].tracked) h.went = std::max(h.went, vrik::Len(in.hand[i].body - h.from));
+            h.body = in.hand[i].body;
             Squeeze(i, in.hand[i].grip, c, dt, &out);
+            out.grabCm[i] = h.reach.Cm();
+            out.movedCm[i] = h.reach.Moved();
             out.carry.gripTaken[i] = h.armed || h.owner == Owner::Waiting || h.owner == Owner::Pairing || Ours(h.owner);
             out.carry.reachCm[i] = in.hand[i].tracked ? h.cm : -1.0f;
             out.press[i] = h.late > 0;
@@ -201,6 +213,10 @@ private:
 
     struct HandNow {
         reload::hands::Zone hips;  // as the reload has it
+        reload::hands::HipReach reach;  // ... and so this
+        V3 body, from;             // its place for the hips, now and where the magazine's grip closed
+        float went = 0;            // cm, the most it was from there
+        bool maybe = false;        // that grip may yet turn out a shot (kTap)
         bool behind = false;       // at the holster of `side`
         bool entered = false;      // ... since this step
         float leaves = 0;          // cm short of it at which it has left again
@@ -224,6 +240,8 @@ private:
 
         void Rest() {
             hips.Rest();
+            reach.Rest();
+            maybe = false;
             behind = entered = tell = false;
             armed = false;
             late = 0;
@@ -298,6 +316,7 @@ private:
         h.thumbOff = in.rest ? 0.0f : h.thumbKnown ? h.thumbOff + dt : 1e9f;
         h.thumbKnown = true;
         h.hips.Step(in.tracked, reload::hands::HipDistance(c.hips, in.body), in.body.z, c.hips, dt);
+        h.reach.Step(in.tracked, in.body, pitch_, c.hips, dt);
 
         const bool was = h.behind;
         const int side = h.side;
@@ -364,10 +383,12 @@ private:
 
     // A weapon's magazine is out and the hand is at a hip: thumb and grip are for the next one. Not while it fires missiles there.
     // With the grip alone (`take grip`) only for the other arm's gun: this arm's own is brought onto the magazine, and
-    // reload/ReloadFlow.h keeps that grip itself.
+    // reload/ReloadFlow.h keeps that grip itself. And only of a hand that reaches for it: one that lies near the hip is the
+    // shoulder weapon's (reload/HipReach.h).
+    bool Reaches(const Config& c) const { return reload_.gripOnly && c.hips.reaches; }
     bool Wanted(int i, const HandNow& h, const Config& c) const {
-        const bool out = reload_.gripOnly ? reload_.out[1 - i] : reload_.out[0] || reload_.out[1];
-        return reload_.on && out && h.AtHip() && h.speed <= c.slow && h.sinceShoulder >= c.guard;
+        const bool out = Reaches(c) ? reload_.wants[1 - i] : reload_.gripOnly ? reload_.out[1 - i] : reload_.out[0] || reload_.out[1];
+        return reload_.on && out && (Reaches(c) ? h.reach.For() && !h.behind : h.AtHip()) && h.speed <= c.slow && h.sinceShoulder >= c.guard;
     }
     // This hand has a magazine: at a hip and behind the shoulder its grip does nothing, elsewhere only one that closes right after
     // the magazine was taken, as part of holding it. A hand that just had one moves no weapon.
@@ -376,19 +397,33 @@ private:
         if (reload_.held[i] <= 0) return h.AtHip() || h.behind || reload_.took[i] < reload_.after;
         return h.behind && reload_.held[i] < reload_.after;
     }
-    void Pair(int i) {
-        hand_[i].owner = Owner::Magazine;
+    void Pair(int i, const Config& c) {
+        HandNow& h = hand_[i];
+        h.owner = Owner::Magazine;
         ++pairs_[i];
+        h.maybe = Reaches(c) && h.reach.Looks() < 0.5f;
+        h.from = h.body;
+        h.went = h.down = 0;
+    }
+    // The magazine's grip opens: the game gets the press if it was one of the shoulder weapon's, as long as it was.
+    void Tapped(int i, Output* out) {
+        HandNow& h = hand_[i];
+        if (h.owner != Owner::Magazine || !h.maybe) return;
+        h.maybe = false;
+        if (h.down > kTap || h.went > kTapMoves) return;
+        h.late = std::max(h.down, kPressLeast);
+        h.sinceShoulder = 0;
+        Note(Why::Tapped, i, out);
     }
     // A squeeze that waits for its thumb.
-    void Pairing(int i, Grip grip, float dt, Output* out) {
+    void Pairing(int i, Grip grip, const Config& c, float dt, Output* out) {
         HandNow& h = hand_[i];
         h.waited += dt;
         const bool again = h.opened && grip == Grip::Pressed;  // tapped twice: that is not for a magazine
         if (grip == Grip::Open) h.opened = true;
         else h.down = h.waited;
         if (h.Thumb() && (reload_.out[0] || reload_.out[1])) {
-            Pair(i);
+            Pair(i, c);
         } else if (Holds(i, h)) {
             h.owner = Owner::Magazine;
         } else if (again || h.waited >= reload_.pair || !reload_.on) {
@@ -428,12 +463,13 @@ private:
             return;
         }
         if (h.owner == Owner::Pairing) {
-            Pairing(i, grip, dt, out);  // also when it opened again: a tap is a squeeze
+            Pairing(i, grip, c, dt, out);  // also when it opened again: a tap is a squeeze
             if (h.owner == Owner::Pairing || grip != Grip::Open) return;
         }
         const Deal deal = Ask(i, h.side, c);
         const bool firing = Firing(i, h, deal, c);
         if (grip == Grip::Open) {
+            Tapped(i, out);
             h.owner = Owner::Nobody;
             h.armed = (deal != Deal::None && !firing && (h.behind || Around(h, c))) || Wanted(i, h, c) || Holds(i, h);
             if (h.tell && h.armed && h.sinceNear >= kNearAgain) {
@@ -450,6 +486,7 @@ private:
                 h.owner = Owner::Game;
                 h.sinceShoulder = 0;
                 if (deal != Deal::None && h.outside <= kShortOf) Note(h.behind && firing ? Why::Firing : Why::Short, i, out);
+                else if (Reaches(c) && reload_.on && reload_.wants[1 - i] && h.AtHip() && !h.reach.For()) Note(Why::Lies, i, out);
                 return;
             }
             if (Holds(i, h)) {
@@ -458,7 +495,7 @@ private:
             }
             if (Wanted(i, h, c)) {
                 if (h.Thumb()) {
-                    Pair(i);
+                    Pair(i, c);
                 } else {
                     h.owner = Owner::Pairing;
                     h.waited = h.down = 0;
@@ -471,6 +508,7 @@ private:
         } else if (h.owner == Owner::Waiting) {
             h.waited += dt;
         } else {
+            h.down += dt;
             if (h.owner == Owner::Game) {
                 h.sinceShoulder = 0;  // it fires the shoulder weapon
                 if (h.entered && deal != Deal::None) Note(Why::CarriedIn, i, out);
@@ -535,7 +573,7 @@ private:
 
     static constexpr int kQueue = 8;
     Mode was_ = Mode::Away;
-    float away_ = 0;
+    float away_ = 0, pitch_ = 0;
     HandNow hand_[kSides];
     Weapon weapon_[kWeapons] = {{Place::Hand, 0, 1.0f, 0}, {Place::Hand, 1, 1.0f, 1}};
     uint8_t mover_[kWeapons] = {0, 1};
