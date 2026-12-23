@@ -79,6 +79,16 @@ with thumb and grip, and in run65 the grip came 0.24 s before the thumb, with it
 | the grip alone, a magazine is out | waits 0.3 s (`pair` in `rubiconvr_reload.txt`) for the thumb, then fires the shoulder weapon. A short tap is handed on afterwards; a second tap ends the wait |
 | a hand with a magazine | fires nothing |
 
+That is `take thumb`. With the grip alone (`take grip`, the word that is in force) there is nothing to wait for, so the place is small and the
+hand has to go there: [RELOAD.md](RELOAD.md) "A small place to grab".
+
+| Near a hip, the grip alone | The squeeze |
+|---|---|
+| no magazine is wanted | fires the shoulder weapon at once |
+| one is, and the hand reached for it, or lies on it with the eyes there | takes it |
+| one is, but the hand only rests there | fires at once |
+| ... reached, the eyes ahead, and open again within 0.3 s on the spot | fires then, as long as it was |
+
 Away from the hips a hand with a magazine fires its shoulder weapon as always; only a grip that closes within half a second (`after`)
 of taking the magazine is still part of holding it. Behind the shoulder the thumb means nothing, no magazine is taken there, and a hand
 that has one, or had one half a second ago, moves no weapon.

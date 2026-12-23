@@ -575,6 +575,8 @@ rv_selftest(reload_flow_selftest)
 # weapon. Pure parts: carry/CarryConfig.h, CarryFlow.h and input/HolsterHold.h.
 target_sources(rubiconvr PRIVATE src/carry/Carry.cpp)
 rv_selftest(carry_flow_selftest)
+# Whose a grip at a hip is, and a recording's own hands played through both flows (tools/replay_hands.py).
+rv_selftest(reload_replay_selftest)
 # --- end Reload sound -------------------------------------------------------------------------
 # --- The director -----------------------------------------------------------------------------
 # docs/DIRECTOR.md: which situation the game is in, and the view handed over and back; behind rubiconvr_director.txt.
