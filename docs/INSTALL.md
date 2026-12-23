@@ -4,6 +4,8 @@
 2. Open `RubiconVR.exe` and press **Install**. Windows may warn you first: [what that means](#windows-warns-you).
 3. Connect your headset and press **Play**.
 
+Which button does what in the game: [CONTROLS.md](../CONTROLS.md).
+
 You need your own copy of the game on Steam, a PC VR headset and Windows 10 or 11 (64-bit).
 
 - [What the buttons do](#what-the-buttons-do)
