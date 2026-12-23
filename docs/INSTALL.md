@@ -136,7 +136,7 @@ To play online again, use Steam's Play button as always: that starts the game wi
 
 ## Taking it out again
 
-**With the launcher:** open the **System** page and press **Uninstall**. It asks first. It removes the mod, its shortcut and settings and everything named `rubiconvr*` beside the game, and
+**With the launcher:** open the **System** page and press **Uninstall**. It asks first. It removes the mod, its shortcut and settings and the mod's own `rubiconvr*` files beside the game, and
 puts the game's graphics settings back. Your save games are not touched. The backups of your saves stay, unless you say otherwise; logs and recordings go,
 unless you tick to keep them. One step is yours, because a running program cannot delete itself: press **Close**, then delete the folder `RubiconVR` that is
 shown to you.
@@ -146,7 +146,8 @@ shown to you.
 1. In the mod's folder: `.\RubiconVR.exe --restore-graphics | Out-Host`. Do this first: it needs the backup that step 4 deletes.
 2. Beside `armoredcore6.exe`, delete everything whose name begins with `rubiconvr`. In Steam: right-click the game, *Manage*, *Browse local files*, then the
    folder `Game`.
-3. Delete the folder you unpacked.
+3. Delete the folder you unpacked. If you pressed **Install**, also delete `%LOCALAPPDATA%\Programs\RubiconVR` and the shortcut "Rubicon Eyes" in the Start menu
+   (right-click it, *Open file location*).
 4. Delete `%LOCALAPPDATA%\RubiconVR`. **The backups of your saves are in it**, in `save-backups`: move that folder somewhere else if you want to keep them.
 
 The mod writes nowhere else.
