@@ -13,6 +13,7 @@
 #include "bridge_fake.h"
 #include "director/Director.h"
 #include "director/DirectorConfig.h"
+#include "ui/IconContext.h"
 
 using namespace rv::director;
 
@@ -630,6 +631,25 @@ void TheGamesWord() {
     space.Put<uint64_t>(main, B + rva1900::kCSMovieInsVtable);
     space.Put<uint8_t>(main + 0x168, 1);
     Check(ReadScenes(m, t).movie == 1, "a movie plays");
+    // The button pictures' question (ui/IconContext.h): a message with a clip, over play.
+    const uint64_t world = 0x30040000, player = 0x30060000;
+    put(Addr::WorldChrMan, rva1900::kWorldChrMan);
+    put(Addr::WorldChrManVtable, rva1900::kWorldChrManVtable);
+    put(Addr::PlayerInsVtable, rva1900::kPlayerInsVtable);
+    space.Add(B + (rva1900::kWorldChrMan & ~0xFFFu), 0x1000, true, true, false);
+    space.Add(world, 0x10000, true, true, false);
+    space.Add(player, 0x1000, true, true, false);
+    Check(!rv::icons::MessageOverPlay(m, t), "a movie without the player's AC: the ones before the title, no message");
+    space.Put<uint64_t>(B + rva1900::kWorldChrMan, world);
+    space.Put<uint64_t>(world, B + rva1900::kWorldChrManVtable);
+    space.Put<uint64_t>(world + layout::kWorldChrManPlayer, player);
+    space.Put<uint64_t>(player, B + rva1900::kPlayerInsVtable);
+    Check(rv::icons::MessageOverPlay(m, t), "with the AC and no scene: a training's message");
+    space.Put<uint32_t>(man + 0x150, 0x377);
+    Check(!rv::icons::MessageOverPlay(m, t), "with a scene: a mission's movie, no message");
+    space.Put<uint32_t>(man + 0x150, 0);
+    space.Put<uint8_t>(main + 0x168, 0);
+    Check(!rv::icons::MessageOverPlay(m, t), "no movie: the pause menu, or play");
     space.Put<uint8_t>(main + 0x168, 0x7F);
     Check(ReadScenes(m, t).movie == -1, "neither yes nor no: no word");
 }

@@ -113,6 +113,8 @@ std::atomic<DrawObserver> g_drawn{nullptr};
 std::atomic<DrawEvent> g_drawEvent{nullptr};      // the head's draws (SetDrawEvent)
 std::atomic<PaletteEvent> g_paletteEvent{nullptr};  // the AC's bone palettes (SetPaletteEvent)
 std::atomic<PaletteEvent> g_watchEvent{nullptr};    // the sword's effect (SetWatchEvent)
+std::atomic<TextureWritten> g_textureWritten{nullptr};  // the button icons (SetTextureWritten)
+std::atomic<IconEvent> g_iconEvent{nullptr};            // their probe (SetIconEvent)
 // SetCut: written into the next slot by one thread, then named here (0: none). A reader copies its slot at a list's Reset.
 constexpr uint32_t kCuts = 64;
 nstereo::EyeCut g_cuts[kCuts];
@@ -148,6 +150,7 @@ constexpr size_t kSlotBundle = SlotOf(offsetof(VT, ExecuteBundle));
 constexpr size_t kSlotSetVb = SlotOf(offsetof(VT, IASetVertexBuffers));
 constexpr size_t kSlotTopology = SlotOf(offsetof(VT, IASetPrimitiveTopology));
 constexpr size_t kSlotMesh = SlotOf(offsetof(VT, DispatchMesh));
+constexpr size_t kSlotNewBarrier = SlotOf(offsetof(VT, Barrier));
 constexpr size_t kSlotScissors = SlotOf(offsetof(VT, RSSetScissorRects));
 constexpr size_t kSlotClearState = SlotOf(offsetof(VT, ClearState));
 constexpr size_t kSlotBeginPass = SlotOf(offsetof(VT, BeginRenderPass));
@@ -429,6 +432,49 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         return false;
     }
 
+    // The button icons' probe (SetIconEvent), and the textures written (SetTextureWritten).
+    static void IconEvents(List* self, A... a) {
+        const auto args = std::forward_as_tuple(a...);
+        if constexpr (Slot == kSlotCopyTexture || Slot == kSlotCopyResource) {
+            const TextureWritten written = g_textureWritten.load(std::memory_order_relaxed);
+            if (!written) return;
+            if constexpr (Slot == kSlotCopyTexture) {
+                const D3D12_TEXTURE_COPY_LOCATION* dst = std::get<0>(args);
+                if (dst && dst->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && dst->pResource) written(dst->pResource);
+            } else if (std::get<0>(args)) {
+                written(std::get<0>(args));
+            }
+        } else if constexpr (Slot == kSlotDrawIndexed || Slot == kSlotDrawInstanced || Slot == kSlotIndirect || Slot == kSlotPipeline ||
+                             Slot == kSlotGfxRootSig || Slot == kSlotGfxCbv || Slot == kSlotGfxTable || Slot == kSlotSetVb || Slot == kSlotSetIb ||
+                             Slot == kSlotTopology || Slot == kSlotNewBarrier) {
+            const IconEvent fn = g_iconEvent.load(std::memory_order_relaxed);
+            if (!fn) return;
+            if constexpr (Slot == kSlotDrawIndexed) {
+                fn(self, kIconDrawIndexed, {std::get<0>(args), std::get<1>(args), std::get<2>(args),
+                                            static_cast<uint64_t>(static_cast<int64_t>(std::get<3>(args))), std::get<4>(args)});
+            } else if constexpr (Slot == kSlotDrawInstanced) {
+                fn(self, kIconDraw, {std::get<0>(args), std::get<1>(args), std::get<2>(args), 0, std::get<3>(args)});
+            } else if constexpr (Slot == kSlotIndirect) {
+                fn(self, kIconIndirect, {});
+            } else if constexpr (Slot == kSlotPipeline || Slot == kSlotGfxRootSig) {
+                fn(self, Slot == kSlotPipeline ? kIconPipeline : kIconRootSig, {reinterpret_cast<uint64_t>(std::get<0>(args))});
+            } else if constexpr (Slot == kSlotGfxCbv) {
+                fn(self, kIconCbv, {std::get<0>(args), static_cast<uint64_t>(std::get<1>(args))});
+            } else if constexpr (Slot == kSlotGfxTable) {
+                fn(self, kIconTable, {std::get<0>(args), std::get<1>(args).ptr});
+            } else if constexpr (Slot == kSlotSetVb) {
+                fn(self, kIconVertexBuffers, {std::get<0>(args), std::get<1>(args), reinterpret_cast<uint64_t>(std::get<2>(args))});
+            } else if constexpr (Slot == kSlotSetIb) {
+                const D3D12_INDEX_BUFFER_VIEW* v = std::get<0>(args);
+                fn(self, kIconIndexBuffer, {v ? v->BufferLocation : 0, v ? v->SizeInBytes : 0, v ? static_cast<uint64_t>(v->Format) : 0});
+            } else if constexpr (Slot == kSlotTopology) {
+                fn(self, kIconTopology, {static_cast<uint64_t>(std::get<0>(args))});
+            } else if constexpr (Slot == kSlotNewBarrier) {
+                fn(self, kIconBarrier, {std::get<0>(args)});
+            }
+        }
+    }
+
     // ClearRenderTargetView: the game's clear and its mirror's first, then the VR UI's look at it (its own clear of
     // our texture goes through `self`'s vtable, so it comes back here and is mirrored too).
     static void ClearTarget(List* self, D3D12_CPU_DESCRIPTOR_HANDLE h, const FLOAT* color, UINT rects,
@@ -445,6 +491,7 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         } else if constexpr (Slot == kSlotClearRtv) {
             ClearTarget(self, a...);
         } else {
+            IconEvents(self, a...);  // (most methods: nothing is compiled in)
             if constexpr (Slot == kSlotScissors) {
                 if (GameList* g = GameOf(self); g && g->cut.On()) {
                     const auto args = std::forward_as_tuple(a...);
@@ -613,6 +660,7 @@ HRESULT STDMETHODCALLTYPE HkReset(List* self, ID3D12CommandAllocator* alloc, ID3
     const HRESULT hr = reset(self, alloc, pso);
     if (t_mine.ownLists > 0) return hr;
     if (const PaletteEvent watch = g_watchEvent.load(std::memory_order_relaxed)) watch(self, kPalReset, reinterpret_cast<uint64_t>(pso), 0, 0);
+    if (const IconEvent icons = g_iconEvent.load(std::memory_order_relaxed)) icons(self, kIconReset, {reinterpret_cast<uint64_t>(pso)});
     if (const PaletteEvent fn = g_paletteEvent.load(std::memory_order_relaxed)) {
         fn(self, kPalReset, 0, 0, 0);
         fn(self, kPalPipeline, reinterpret_cast<uint64_t>(pso), 0, 0);
@@ -824,6 +872,8 @@ void SetDrawEvent(DrawEvent fn) { g_drawEvent.store(fn, std::memory_order_releas
 
 void SetPaletteEvent(PaletteEvent fn) { g_paletteEvent.store(fn, std::memory_order_release); }
 void SetWatchEvent(PaletteEvent fn) { g_watchEvent.store(fn, std::memory_order_release); }
+void SetTextureWritten(TextureWritten fn) { g_textureWritten.store(fn, std::memory_order_release); }
+void SetIconEvent(IconEvent fn) { g_iconEvent.store(fn, std::memory_order_release); }
 
 void SetCut(const nstereo::EyeCut& cut, TargetSizeFn size) {
     g_targetSize.store(size, std::memory_order_release);

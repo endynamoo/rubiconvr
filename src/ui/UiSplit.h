@@ -66,6 +66,10 @@ bool RedirectTargets(const void* list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE
                      const D3D12_CPU_DESCRIPTOR_HANDLE* dsv, D3D12_CPU_DESCRIPTOR_HANDLE* out);
 // List::Draw*: evidence (one compare when the list draws into no candidate).
 void OnDraw(const void* list);
+// What the list this thread records draws into now is the UI's target, the game's or ours (the button icons' probe, ui/IconProbe.h).
+bool DrawsUi(const void* list);
+// Our texture with the UI in it, in RENDER_TARGET; nullptr while the split is not running. The caller lets go of it.
+ID3D12Resource* OurTexture();
 
 // ---- From the Present hook (render/PresentHook.cpp), before the game's Present ----
 // The frame's end for the evidence; the output's size; while splitting, copies our texture into a free slot on

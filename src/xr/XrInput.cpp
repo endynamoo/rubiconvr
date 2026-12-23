@@ -384,7 +384,7 @@ void Sync(XrSession session) {
                                                                                  : kGripOpen;
     g_touchBox.Write(touch);
     padmap::XPad mine = pad;
-    const bool play = camwrite::AcEyesOn() && !stereo::gameeyes::SceneStill() && !camwrite::GameCameraQuiet();
+    const bool play = ButtonsInPlay();
     mine.buttons = g_playButtons.Step(pad.buttons, play);  // B dodges in play
     StickAsDpad(right, c.rightStickClick, play, &mine);
     Publish(mine, true);
@@ -584,5 +584,7 @@ void Destroy() {
 bool NewestPad(padsnapshot::Published& out) { return g_pad.Read(out); }
 
 buttonart::Family CurrentFamily() { return g_family.load(std::memory_order_relaxed); }
+
+bool ButtonsInPlay() { return camwrite::AcEyesOn() && !stereo::gameeyes::SceneStill() && !camwrite::GameCameraQuiet(); }
 
 }  // namespace rv::xrinput

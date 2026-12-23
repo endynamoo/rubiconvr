@@ -128,6 +128,30 @@ enum WatchEventKind : int {
 };
 void SetWatchEvent(PaletteEvent fn);
 
+// The button icons (ui/IconSwap.h, docs/BUTTON-ICONS.md): told of every texture a list copies into (the ID3D12Resource*), before the copy.
+using TextureWritten = void (*)(void* texture);
+void SetTextureWritten(TextureWritten fn);
+// Their probe (ui/IconProbe.h): what every list binds for its draws, and the draws. Only while the probe is asked for; nullptr: none.
+enum IconEventKind : int {
+    kIconReset = 0,     // a = the pipeline state's pointer
+    kIconPipeline,      // a = the pipeline state's pointer
+    kIconRootSig,       // a = the root signature's pointer (graphics, as all of these)
+    kIconCbv,           // a = the root index, b = the GPU address
+    kIconTable,         // a = the root index, b = the table's GPU descriptor handle
+    kIconVertexBuffers, // a = the first slot, b = how many, c = the views (const D3D12_VERTEX_BUFFER_VIEW*; may be null)
+    kIconIndexBuffer,   // a = the GPU address, b = the bytes, c = the DXGI_FORMAT
+    kIconTopology,      // a = the primitive topology
+    kIconDraw,          // a = the vertex count, b = the instances, c = the first vertex, e = the first instance
+    kIconDrawIndexed,   // a = the index count, b = the instances, c = the first index, d = the base vertex (signed), e = the first instance
+    kIconIndirect,      // an ExecuteIndirect
+    kIconBarrier,       // the newer Barrier method, a = the groups (the older one is the native-stereo probe's hook)
+};
+struct IconArgs {
+    uint64_t a = 0, b = 0, c = 0, d = 0, e = 0;
+};
+using IconEvent = void (*)(void* gameList, int kind, const IconArgs& args);
+void SetIconEvent(IconEvent fn);
+
 // While one is alive, what this thread records goes straight to Direct3D: a list of OURS drawn at Present (the reload's
 // magazines) is not mirrored, not redirected by the VR UI and not looked at for the head or the palettes. Every use of
 // that list, its Reset and Close included, must be inside one.

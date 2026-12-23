@@ -52,8 +52,11 @@
 #include "render/RenderSizeMath.h"
 #include "roomscale/RoomScaleLive.h"
 #include "sound/Player.h"
+#include "ui/IconContext.h"
+#include "ui/IconSwap.h"
 #include "ui/UiHooks.h"
 #include "ui/UiSplit.h"
+#include "xr/XrInput.h"
 #include "xr/XrScreen.h"
 
 namespace {
@@ -158,6 +161,11 @@ DWORD WINAPI MainThread(LPVOID) {
     // The game's own sword effect (effect/SwordEffect.h, docs/SWORD-EFFECT.md): only with rubiconvr_sword_effect.txt next to the
     // game's exe at start (it listens to the list mirror and notes the pipelines). `probe` only reads.
     rv::effect::Start();
+    // The VR controllers' buttons where the game draws an Xbox button (ui/IconSwap.h, docs/BUTTON-ICONS.md): on
+    // without a file, by rubiconvr_icons.txt, and with native stereo's hooks. In play or not: what the buttons themselves ask, and
+    // a training's window, which stops the game to tell of play's.
+    rv::icons::SetSources(&rv::icons::PicturesInPlay, &rv::xrinput::CurrentFamily);
+    rv::icons::Start();
     rv::nsprobe::Start();
     // The VR UI's hooks after the probe's (ui/UiPass.h PlanHooks): with native stereo the split rides on the list
     // mirror's detours; otherwise its own, outermost. Before the game makes its device.

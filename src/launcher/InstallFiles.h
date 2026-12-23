@@ -256,6 +256,7 @@ inline constexpr ModFile kModFiles[] = {
     {L"rubiconvr_hud.png", Kind::Recording},
     {L"rubiconvr_hud_alpha.png", Kind::Recording},
     {L"rubiconvr_hud_head.png", Kind::Recording},
+    {L"rubiconvr_icons.txt", Kind::Setting},
     {L"rubiconvr_input_off.txt", Kind::Setting},
     {L"rubiconvr_input_probe.txt", Kind::Setting},
     {L"rubiconvr_input_steam.txt", Kind::Setting},
