@@ -38,7 +38,7 @@ void OnRenderFirstList();
 
 // The newest answer: every bone of the AC's skeleton in model space with the player's chest and arms in it,
 // the pose it was solved from, the frame's number and which bones moved (body/VrikSolution.h). Any thread,
-// lock-free, about 23 KB copied. False when nothing is posed (the file's word, the gate, no hands) or the
+// lock-free, some 120 bytes a bone copied (no more than the skeleton has: 16 KB at 133 bones, 37 KB at 304). False when nothing is posed (the file's word, the gate, no hands) or the
 // newest one is over half a second old. Solved once per game frame right after the camera write, whatever the
 // file says about where it is written (`at none`: nowhere).
 bool LatestSolution(Solution* out);

@@ -424,6 +424,10 @@ rv_selftest(vrik_math_selftest)
 rv_selftest(arm_trace_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# The hold of a weapon in the hand (docs/VRIK-V1-BUILD.md 14): src/body/ArmGrip.h.
+rv_selftest(arm_grip_selftest)
+# Steady hands and the weight of a held weapon (src/body/WeaponWeight.h).
+rv_selftest(weapon_weight_selftest)
 # Every kind of legs under it (docs/LEGS.md): body/Legs.h, on made-up ACs (tests/legged_acs.h).
 rv_selftest(legs_selftest)
 # Whatever AC the player brings (docs/BODY-PARTS.md): other arms, cores and weapons, changed parts, an empty hand. Pure:
@@ -441,6 +445,8 @@ target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp)
 rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp src/aim/HandRay.cpp)
 # The help for the arms' guns (docs/AIM-ASSIST.md): aim/AimAssist.h, and aim/AimTargets.h over a fake world. Pure.
 rv_selftest(aim_assist_selftest SOURCES src/bridge/Addresses.cpp)
+# `bend flight` (docs/AIM-ASSIST.md 7): the arms' bullets turned on their way, src/aim/BulletSteer.h over a small game of bullets. Pure.
+rv_selftest(bullet_steer_selftest SOURCES src/bridge/Addresses.cpp)
 # The shoulders' aim at the reticle (docs/SHOULDER-AIM.md), in the same thread.
 rv_selftest(reticle_ray_selftest)
 # --- Hand rays (docs/HAND-RAY.md): each gun's barrel along its controller's aim ray, the ray published for the shots
@@ -497,6 +503,7 @@ rv_selftest(sword_push_selftest SOURCES src/bridge/Addresses.cpp)
 # amd_fidelityfx_dx12.dll loaded from beside the mod (never compiled in or linked: swappable). Only the
 # SDK's MIT API headers are in the repo (third_party/fidelityfx). Used by the stereo path below (`fsr`).
 target_sources(rubiconvr PRIVATE
+    src/upscale/CheckedDll.cpp
     src/upscale/FfxLoader.cpp
     src/upscale/EyeUpscaler.cpp
 )
@@ -507,19 +514,43 @@ target_link_libraries(rubiconvr PRIVATE wintrust crypt32)
 rv_selftest(upscale_math_selftest)
 # Offline: a D3D12 device, the DLL (SKIP without one), two contexts at a Quest 3 eye, dispatches on
 # synthetic inputs, the output's colour per eye.
-rv_selftest(fsr_dispatch_selftest SOURCES src/upscale/FfxLoader.cpp src/upscale/EyeUpscaler.cpp src/common/Log.cpp)
+rv_selftest(fsr_dispatch_selftest SOURCES src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp src/upscale/EyeUpscaler.cpp src/common/Log.cpp)
 target_include_directories(fsr_dispatch_selftest PRIVATE third_party/fidelityfx/include)
 target_compile_definitions(fsr_dispatch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
+# Somebody else's DLL beside the mod: whose it is, that nobody swaps it, that a throw or a crash inside it ends in a code, no folder in the log
+# (upscale/CheckedDll.h, FfxLoader.h, common/Guarded.h, NoPaths.h); against a stand-in for AMD's file, never shipped.
+add_library(fake_ffx SHARED tests/fake_ffx.cpp)
+target_include_directories(fake_ffx PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(fake_ffx PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+set_target_properties(fake_ffx PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}/fakes" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}/fakes"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}/fakes")
+rv_selftest(checked_dll_selftest SOURCES src/upscale/CheckedDll.cpp src/upscale/FfxLoader.cpp src/upscale/EyeUpscaler.cpp)
+add_dependencies(checked_dll_selftest fake_ffx)
+target_include_directories(checked_dll_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(checked_dll_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(checked_dll_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
 # In the stereo path (docs/UPSCALE.md "In the stereo path"): each eye's image upscaled on the XR queue before it
 # goes into the headset's swapchain, behind rubiconvr_upscale.txt (off by default). `spatial`: EASU + RCAS (FSR 1's
 # algorithm, our own HLSL compiled at run time by the system's d3dcompiler_47.dll); `fsr`: the FidelityFX DLL's
-# upscaler above, single-frame (the eye images have no depth or vectors yet).
+# upscaler above, single-frame, or with each eye's own history (`temporal on`, below).
 target_sources(rubiconvr PRIVATE
     src/upscale/SpatialPass.cpp
     src/upscale/CalmPass.cpp
+    src/upscale/EdgesPass.cpp
     src/upscale/StereoUpscale.cpp
 )
+# Smooth edges (`edges smaa`): the SMAA reference, unchanged (third_party/smaa/PROVENANCE.md), goes into the program as the bytes of
+# smaa_hlsl.h and is compiled at run time like the rest.
+set(RV_SMAA "${CMAKE_CURRENT_SOURCE_DIR}/third_party/smaa")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RV_SMAA}/SMAA.hlsl")
+file(READ "${RV_SMAA}/SMAA.hlsl" smaa_bytes HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])" "\\1\n" smaa_bytes "${smaa_bytes}")
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," smaa_bytes "${smaa_bytes}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/smaa/smaa_hlsl.h"
+     CONTENT "#pragma once\ninline constexpr unsigned char kSmaaHlsl[] = {\n@smaa_bytes@};\n" @ONLY)
+set(RV_SMAA_INCLUDES "${RV_SMAA}" "${CMAKE_CURRENT_BINARY_DIR}/smaa")
+target_include_directories(rubiconvr PRIVATE ${RV_SMAA_INCLUDES})
 # The switch file, the part of the image each eye keeps and its size, the held size, RCAS's sharpness, the
 # passes' constants (upscale/StereoUpscaleMath.h).
 rv_selftest(stereo_upscale_math_selftest)
@@ -531,7 +562,136 @@ rv_selftest(calm_selftest)
 rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp src/common/Log.cpp)
 target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
+# Smooth edges on WARP: what the pass must keep and what it must change, and the whole stereo path of one eye pair with and without
+# it (upscale/StereoUpscale.cpp, its switch file changed while it runs).
+rv_selftest(edges_pass_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/common/Log.cpp)
+rv_selftest(eye_upscale_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
+    src/upscale/StereoUpscale.cpp src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp
+    src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp src/upscale/DlssStereo.cpp src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp)
+# The same passes on the PC's own GPU: figures against a supersampled made-up scene, pictures of the headset's image from raw eye
+# images, and the time each pass takes (tools/edge_tune.cpp); built only when asked for.
+add_executable(edge_tune EXCLUDE_FROM_ALL tools/edge_tune.cpp src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp
+    src/upscale/CalmPass.cpp src/common/Log.cpp)
+target_include_directories(edge_tune PRIVATE src tests)
+target_compile_options(edge_tune PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(edge_tune PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}")
+foreach(target edges_pass_selftest eye_upscale_selftest edge_tune)
+    target_include_directories(${target} PRIVATE ${RV_SMAA_INCLUDES} third_party/fidelityfx/include)
+    target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+    target_link_libraries(${target} PRIVATE d3d12 dxgi version wintrust crypt32)
+endforeach()
+# Each eye's own temporal inputs (docs/EYE-TEMPORAL.md), off by default: motion vectors from the eye's depth and its two
+# cameras, the jitter, the mask (upscale/TemporalMath.h), and the same on the GPU against the C++ on WARP.
+target_sources(rubiconvr PRIVATE src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/render/FrameProbe.cpp)
+rv_selftest(frame_story_selftest)
+rv_selftest(temporal_math_selftest)
+rv_selftest(eye_inputs_selftest)
+rv_selftest(temporal_pass_selftest SOURCES src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/common/Log.cpp)
+target_include_directories(temporal_pass_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(temporal_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(temporal_pass_selftest PRIVATE d3d12 dxgi)
+# FSR's contexts and DLSS's features, made on a thread of their own with their first picture (upscale/MadeAside.h).
+rv_selftest(made_aside_selftest SOURCES src/upscale/MadeAside.cpp)
+target_include_directories(made_aside_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(made_aside_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(made_aside_selftest PRIVATE d3d12 dxgi)
+# Offline, a tool (needs a real card and the DLL; not in the default build): the whole of it against a supersampled picture.
+rv_selftest(eye_temporal_proof SOURCES src/upscale/TemporalPass.cpp src/upscale/SpatialPass.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp src/upscale/EyeUpscaler.cpp src/common/Log.cpp)
+set_target_properties(eye_temporal_proof PROPERTIES EXCLUDE_FROM_ALL ON)
+target_include_directories(eye_temporal_proof PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(eye_temporal_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(eye_temporal_proof PRIVATE d3d12 dxgi version wintrust crypt32)
+# The same scene through the real stereo path (upscale/StereoUpscale.cpp): every word, both eyes, and whether their histories mix.
+rv_selftest(eye_path_proof SOURCES src/upscale/StereoUpscale.cpp src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
+    src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp
+    src/upscale/DlssStereo.cpp src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp)
+set_target_properties(eye_path_proof PROPERTIES EXCLUDE_FROM_ALL ON)
+target_include_directories(eye_path_proof PRIVATE third_party/fidelityfx/include ${RV_SMAA_INCLUDES})
+target_compile_definitions(eye_path_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(eye_path_proof PRIVATE d3d12 dxgi version wintrust crypt32)
 # --- end FSR per eye --------------------------------------------------------------------------
+# --- DLSS per eye -------------------------------------------------------------------------------
+# docs/DLSS.md: NVIDIA's DLSS beside FSR, behind the word `dlss` in rubiconvr_upscale.txt. The mod is one build for everybody and has no header, library or
+# symbol of NVIDIA's in it: it knows how to ask an optional add-on, rubiconvr_dlss.dll. RUBICONVR_DLSS only decides whether that add-on is
+# built as well, from NVIDIA's headers and static library in a folder outside this repository, filled by tools/fetch_dlss_sdk.ps1.
+option(RUBICONVR_DLSS "Build the DLSS add-on too (needs NVIDIA's DLSS SDK: tools/fetch_dlss_sdk.ps1, docs/DLSS.md)" OFF)
+set(RUBICONVR_DLSS_SDK "" CACHE PATH "The folder tools/fetch_dlss_sdk.ps1 filled")
+# Set, the mod takes only the add-on with this hash. Our releases leave it empty, so that DLSS can come later to a release that is out (docs/DLSS.md).
+set(RUBICONVR_DLSS_ADDON_SHA256 "" CACHE STRING "The SHA-256 of the rubiconvr_dlss.dll that belongs to this build (empty: any of the same version)")
+string(TOLOWER "${RUBICONVR_DLSS_ADDON_SHA256}" RV_DLSS_ADDON_SHA256)
+if(NOT RV_DLSS_ADDON_SHA256 STREQUAL "" AND NOT RV_DLSS_ADDON_SHA256 MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "RUBICONVR_DLSS_ADDON_SHA256 is no SHA-256")
+endif()
+string(LENGTH "${RV_DLSS_ADDON_SHA256}" RV_DLSS_ADDON_SHA256_LENGTH)
+if(NOT RV_DLSS_ADDON_SHA256_LENGTH EQUAL 0 AND NOT RV_DLSS_ADDON_SHA256_LENGTH EQUAL 64)
+    message(FATAL_ERROR "RUBICONVR_DLSS_ADDON_SHA256 is no SHA-256")
+endif()
+set_property(SOURCE src/upscale/DlssStereo.cpp APPEND PROPERTY COMPILE_DEFINITIONS "RV_DLSS_ADDON_SHA256=\"${RV_DLSS_ADDON_SHA256}\"")
+target_sources(rubiconvr PRIVATE src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp src/upscale/DlssStereo.cpp)
+# The modes, sizes, flags, the fallback and each reason why not (upscale/DlssMath.h).
+rv_selftest(dlss_math_selftest)
+# The two features and how NGX is asked, against a stand-in for upscale/DlssApi.h's table: it shows what we ask, not what
+# DLSS answers.
+rv_selftest(dlss_eyes_selftest SOURCES src/upscale/DlssEyes.cpp src/common/Log.cpp)
+target_include_directories(dlss_eyes_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(dlss_eyes_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+# The add-on from the mod's side (upscale/DlssLoad.h) against a stand-in DLL: whose it is, its version, and whatever it does wrong.
+add_library(fake_dlss_addon SHARED tests/fake_dlss_addon.cpp)
+target_include_directories(fake_dlss_addon PRIVATE src)
+target_compile_definitions(fake_dlss_addon PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(fake_dlss_addon PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(fake_dlss_addon PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}/fakes" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}/fakes"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}/fakes")
+rv_selftest(dlss_addon_selftest SOURCES src/upscale/DlssLoad.cpp src/upscale/DlssEyes.cpp src/upscale/CheckedDll.cpp)
+add_dependencies(dlss_addon_selftest fake_dlss_addon)
+target_include_directories(dlss_addon_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(dlss_addon_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(dlss_addon_selftest PRIVATE version wintrust crypt32)
+# The stereo path itself on a Direct3D device (upscale/StereoUpscale.cpp): `spatial`, `fsr`, and `dlss` with a stand-in for
+# upscale/DlssStereo.cpp in the test.
+rv_selftest(stereo_upscale_selftest SOURCES src/upscale/StereoUpscale.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
+    src/upscale/EdgesPass.cpp src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp)
+target_include_directories(stereo_upscale_selftest PRIVATE third_party/fidelityfx/include ${RV_SMAA_INCLUDES})
+target_compile_definitions(stereo_upscale_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(stereo_upscale_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
+if(RUBICONVR_DLSS)
+    # The library for the static C runtime, which our DLLs have: release and debug.
+    set(RV_NGX_LIB "${RUBICONVR_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib")
+    set(RV_NGX_LIB_DEBUG "${RUBICONVR_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_s_dbg.lib")
+    foreach(file "${RUBICONVR_DLSS_SDK}/include/nvsdk_ngx.h" "${RV_NGX_LIB}" "${RV_NGX_LIB_DEBUG}")
+        if(NOT EXISTS "${file}")
+            message(FATAL_ERROR "RUBICONVR_DLSS=ON, but ${file} is not there. Run tools/fetch_dlss_sdk.ps1 -Out <a folder outside "
+                "this repository> and give that folder as -DRUBICONVR_DLSS_SDK=... (docs/DLSS.md)")
+        endif()
+    endforeach()
+    message(STATUS "DLSS add-on: built too, from ${RUBICONVR_DLSS_SDK} (docs/DLSS.md)")
+    function(rv_with_ngx target)
+        target_include_directories(${target} SYSTEM PRIVATE "${RUBICONVR_DLSS_SDK}/include")
+        target_compile_definitions(${target} PRIVATE RUBICONVR_DLSS)
+        target_link_libraries(${target} PRIVATE "$<IF:$<CONFIG:Debug>,${RV_NGX_LIB_DEBUG},${RV_NGX_LIB}>")
+        set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endfunction()
+    # The add-on: the only file with NVIDIA's code in it. Its own zip, never the mod's (tools/make_dlss_package.ps1).
+    add_library(rubiconvr_dlss SHARED src/upscale/DlssAddon.cpp src/upscale/DlssNgx.cpp src/upscale/DlssAddon.rc)
+    target_include_directories(rubiconvr_dlss PRIVATE src "${CMAKE_BINARY_DIR}/generated")
+    target_compile_definitions(rubiconvr_dlss PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+    target_compile_options(rubiconvr_dlss PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/permissive-> $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/W3>)
+    target_link_libraries(rubiconvr_dlss PRIVATE d3d12 dxgi)
+    set_target_properties(rubiconvr_dlss PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}")
+    rv_trusted_build(rubiconvr_dlss)
+    rv_with_ngx(rubiconvr_dlss)
+    # The real thing on this PC: the mod's own way with the real add-on beside it, what NGX itself says when it is asked all the same, and the
+    # parameters NVIDIA's own helpers write for our two eyes.
+    rv_selftest(dlss_ngx_selftest SOURCES src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp src/upscale/DlssNgx.cpp src/upscale/DlssStereo.cpp
+        src/upscale/MadeAside.cpp src/upscale/CheckedDll.cpp src/common/Log.cpp)
+    add_dependencies(dlss_ngx_selftest rubiconvr_dlss)
+    target_include_directories(dlss_ngx_selftest PRIVATE third_party/fidelityfx/include)
+    target_compile_definitions(dlss_ngx_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+    target_link_libraries(dlss_ngx_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
+    rv_with_ngx(dlss_ngx_selftest)
+endif()
+# --- end DLSS per eye ---------------------------------------------------------------------------
 # --- Flicker meter ------------------------------------------------------------------------------
 # Every pair of eye images looked at as it goes to the headset, both eyes at the full rate, and what the mod knows about
 # the frames that flickered (docs/FLICKER-METER.md), behind rubiconvr_flicker.txt.
@@ -541,6 +701,8 @@ target_sources(rubiconvr PRIVATE
 )
 # What counts as flicker, on made-up pictures; the switch file; the notes about each frame (flicker/FlickerMath.h).
 rv_selftest(flicker_selftest)
+# Whole-picture jumps: a picture that does not sit where the pose it is shown with says (flicker/JumpMath.h).
+rv_selftest(jump_selftest)
 # The shrinking and the way back on WARP, and the whole meter with a made-up headset thread.
 rv_selftest(flicker_gpu_selftest SOURCES src/flicker/FlickerGpu.cpp src/flicker/FlickerMeter.cpp)
 target_compile_definitions(flicker_gpu_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
@@ -742,13 +904,45 @@ rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
 target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(ui_convert_selftest PRIVATE d3d12 dxgi)
 # --- end VR UI ------------------------------------------------------------------------------------
+# --- Spectator view ----------------------------------------------------------------------------------
+# The game's window as the pilot sees it, for recordings and streams (docs/VR-UI.md 8), behind rubiconvr_spectator.txt. Pure parts: the words
+# (spectator/SpectatorConfig.h) and where each layer is in the window (SpectatorMath.h), held against a slow ray tracer
+# (tests/spectator_reference.h). spectator_pass_selftest draws on WARP and on this PC's card; --png <folder> writes pictures.
+target_sources(rubiconvr PRIVATE src/spectator/SpectatorPass.cpp src/spectator/Spectator.cpp)
+rv_selftest(spectator_selftest)
+rv_selftest(spectator_pass_selftest SOURCES src/spectator/SpectatorPass.cpp src/upscale/EdgesPass.cpp src/common/Log.cpp)
+# The live part (Spectator.cpp) through play, pause, menus, a headset taken off, another size: made-up Presents on WARP.
+rv_selftest(spectator_live_selftest SOURCES src/spectator/Spectator.cpp src/spectator/SpectatorPass.cpp src/upscale/EdgesPass.cpp src/aim/HandRay.cpp)
+foreach(target spectator_pass_selftest spectator_live_selftest)
+    target_include_directories(${target} PRIVATE ${RV_SMAA_INCLUDES})
+    target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+    target_link_libraries(${target} PRIVATE d3d12 dxgi)
+endforeach()
+# --- end Spectator view --------------------------------------------------------------------------------
 
 # --- Launcher -------------------------------------------------------------------------------
 # RubiconVR.exe (src/launcher): finds the game through Steam, refuses beside Easy Anti-Cheat,
 # backs up the saves, starts the game suspended and loads rubiconvr.asi into it. Its pure logic
 # (Vdf.h, LaunchRules.h) is covered by launcher_selftest. The static C runtime, as the mod's.
+# NVIDIA's terms as the launcher shows them before it fetches DLSS (src/launcher/InstallFlow.h): the add-on's own text where the repository has it
+# (third_party/nvidia-dlss/TERMS.txt), else our summary. Into a header, so that the player always has it.
+set(RV_DLSS_TERMS "${CMAKE_SOURCE_DIR}/third_party/nvidia-dlss/TERMS.txt")
+if(NOT EXISTS "${RV_DLSS_TERMS}")
+    set(RV_DLSS_TERMS "${CMAKE_SOURCE_DIR}/src/launcher/DlssTerms.txt")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RV_DLSS_TERMS}")
+file(READ "${RV_DLSS_TERMS}" RV_DLSS_TERMS_TEXT)
+string(REPLACE "\r\n" "\n" RV_DLSS_TERMS_TEXT "${RV_DLSS_TERMS_TEXT}")
+string(STRIP "${RV_DLSS_TERMS_TEXT}" RV_DLSS_TERMS_TEXT)
+string(LENGTH "${RV_DLSS_TERMS_TEXT}" RV_DLSS_TERMS_LENGTH)
+if(RV_DLSS_TERMS_LENGTH GREATER 15000 OR RV_DLSS_TERMS_LENGTH LESS 100)
+    message(FATAL_ERROR "${RV_DLSS_TERMS}: ${RV_DLSS_TERMS_LENGTH} bytes; one literal holds 15000, and empty terms are none")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/dlss_terms.h"
+    CONTENT "// Generated by CMakeLists.txt. Do not edit.\n#pragma once\ninline constexpr char kDlssTerms[] = R\"RVTERMS(@RV_DLSS_TERMS_TEXT@)RVTERMS\";\n" @ONLY NEWLINE_STYLE LF)
 add_executable(rubiconvr_launcher WIN32
     src/launcher/Launcher.cpp
+    src/launcher/CardWin.cpp
     src/launcher/Canvas2D.cpp
     src/launcher/Pages.cpp
     src/launcher/SettingsPages.cpp
@@ -770,7 +964,7 @@ target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
 # The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
 target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)
 target_link_libraries(rubiconvr_launcher PRIVATE shell32 ole32 advapi32 user32 gdi32
-    d2d1 dwrite windowscodecs dwmapi version winhttp openxr_loader)
+    d2d1 dwrite windowscodecs dwmapi version winhttp dxgi openxr_loader)
 set_property(TARGET rubiconvr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set_target_properties(rubiconvr_launcher PROPERTIES
     OUTPUT_NAME "RubiconVR"
@@ -822,9 +1016,11 @@ rv_selftest(install_selftest)
 rv_selftest(update_selftest)
 rv_selftest(preflight_selftest)
 rv_selftest(install_flow_selftest)
+# DLSS, fetched when the player picks it (src/launcher/Addon.h, Card.h): the same, and the whole way through the pages.
+rv_selftest(addon_selftest)
 # The same with real files in a made-up folder beside the tests; and, only by hand, a look at GitHub.
-rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp)
-target_link_libraries(install_disk_selftest PRIVATE winhttp version)
+rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp src/launcher/CardWin.cpp)
+target_link_libraries(install_disk_selftest PRIVATE winhttp version dxgi)
 # Its "RubiconVR.exe", two versions of a program of its own: the test never copies itself (guarded_host_selftest says why).
 foreach(n 1 2)
     add_executable(install_stand_in_${n} tests/install_stand_in.cpp src/launcher/InstallWin.cpp)

@@ -1,7 +1,7 @@
 # The launcher: design
 
 `RubiconVR.exe` is the first thing a player opens. Its first page is **one big button with one plain sentence under it**:
-*Install*, which becomes *Play* when it is done. Everything else stands quietly at the side.
+*Install*, which becomes *Play* when it is done. Under it stand the few settings most players want; everything else stands quietly at the side.
 
 What each setting does and where it is kept is in LAUNCHER-SETTINGS.md; installing, updating and removing is in INSTALL.md.
 
@@ -10,7 +10,7 @@ What each setting does and where it is kept is in LAUNCHER-SETTINGS.md; installi
 1. **One look tells you whether you can play.** The big button always says the next thing to do, and the sentence says why.
 2. **A problem stands beside the button that mends it.** Never only a text.
 3. **One word on a button.** `launcher_shell_selftest` refuses a second one.
-4. **Nothing is in the way.** No news, no hours, no sign-in, no pop-up at the start.
+4. **Nothing is in the way.** No news, no hours, no sign-in, no pop-up at the start. The settings on Home are four, and the page fits the first window without scrolling.
 5. **It says what it does.** Every step of a start goes to `launcher.log`. Nothing is sent, and nothing is fetched without a press.
 6. **No window needed.** `--start` does the whole start without one; the test runs depend on it.
 
@@ -43,6 +43,7 @@ The tokens are in `src/launcher/Look.h` and `Canvas2D.cpp`; no page uses a numbe
 | Body | Segoe UI | 14 / 21 | sentences |
 | Small | Segoe UI | 12.5 / 17 | hints |
 | Button, Number | Bahnschrift, digits equally wide | 14 / 20 | words on buttons, values |
+| Value | Bahnschrift semibold, digits equally wide | 18 / 24 | what is chosen, on a tile |
 | Mono | Consolas | 12 / 16 | logs, reports |
 
 All three faces come with Windows 10 and 11, so none is shipped. Without Bahnschrift, Segoe UI takes over.
@@ -62,7 +63,7 @@ The side bar's icons are thin lines from code too.
 
 | Page | What is on it | Whose |
 |---|---|---|
-| Home | the big button, its sentence, a lamp for each thing the start needs | shell (`HomePage.h`), stages from the installer |
+| Home | the big button, its sentence; Upscaling, Resolution, Scale and Controllers; a lamp for each thing the start needs | shell (`HomePage.h`), stages from the installer, settings LAUNCHER-SETTINGS.md |
 | Graphics, Headset, Comfort, Combat, Controls | the settings | LAUNCHER-SETTINGS.md |
 | System | every check with its button; Repair, Uninstall | INSTALL.md |
 | Update | this version, what is new, Update | INSTALL.md |
@@ -84,6 +85,19 @@ Until the mod is installed, the other pages' names are faint. They still open.
 | GameRunning | Play, off | The game is running. You can close this window. |
 | Wrong | Repair or Recheck | A file of the mod is missing or damaged. |
 
+**The settings on Home** are tiles: a name in small capitals over what is chosen, in a frame, as large as a thumb. Upscaling goes over the whole width, because it does the most; the
+other three stand beside each other under it, one under the other in a narrow window. Under each is one line of what comes of it, never what it is called again. They are there at every
+stage, so nothing jumps when the button changes; before the install only DLSS has to wait, for it needs the mod's folder.
+
+**A drop-down** (`Kit::Drop`, `DropAt`) opens over the page: each entry has its word, a line on what you get, and the flask when it is not proven. An entry you cannot have is there
+all the same, grey, with the reason. While the list is open every key and click is the list's: up and down, Home and End, Enter picks, Escape or a click beside it only shuts it. It opens
+upwards near the window's edge, and scrolls if it does not fit.
+
+**DLSS on its way** is shown on the control itself: its name with a line of amber along the foot, the megabytes under it, and Stop. What was chosen before stays on until the new one is there.
+If it fails, one sentence says why and what is on, with Retry.
+
+**Small print** (`Question::paper`) stands in a box of its own under a question, and scrolls: NVIDIA's terms.
+
 ## How it is built
 
 - `Look.h`: the tokens. `Kit.h`: the drawing kit. `Page.h`: what a page is and what it may ask of the window. None has Windows code.
@@ -104,6 +118,10 @@ scroll, Escape leaves a question. **Scaling:** 100 % to 400 %, also when the win
 
     RubiconVR.exe --shot Home home.png                       a page at 100 %
     RubiconVR.exe --shot Home.NotInstalled new.png           Home at a stage
+    RubiconVR.exe --shot Home.Getting dlss.png               Home with made-up values: Nvidia, Other, Fsr, Asking, Getting, Waiting, Failed, Terms, Dlss, Missing
+    RubiconVR.exe --shot Home.Other+Upscaling list.png       the same once "Upscaling" was pressed: its list is open
+    RubiconVR.exe --shot Controls.Frame frame.png            Controls for other controllers: Touch, Index, Frame
+    RubiconVR.exe --shot Home small.png --size 720x480       in a window of that size
     RubiconVR.exe --shot Graphics g.png --percent 150 --tall all of a long page, at 150 %
     RubiconVR.exe --shot all <folder>                        every page and stage at 100, 150 and 200 %
 

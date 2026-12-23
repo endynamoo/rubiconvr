@@ -52,11 +52,13 @@ struct Config {
     int pictures = 0;     // `snap [n]`: at most this many events a run are kept as pictures
     int level = 6;        // how far a cell's colour must be outside (0..255)
     int tiles = 2;        // tiles of one eye that make a frame flicker
+    int jumps = 0;        // `jumps [n]`: whole-picture jumps too, of n tenths of a degree or more (flicker/JumpMath.h); 0: not looked for
     std::vector<std::string> errors;
 };
 
 // Words, any case, any lines; '#' starts a comment. `on` | `off` | `snap [n]` (on, and pictures) | `list` |
-// `level <2..60>` | `tiles <1..64>`. `off` anywhere is off; a file without `on` or `snap` measures nothing.
+// `level <2..60>` | `tiles <1..64>` | `jumps [1..50]` (on, and whole-picture jumps, 5 tenths of a degree). `off` anywhere is off;
+// a file without `on`, `snap` or `jumps` measures nothing.
 inline Config ParseConfig(std::string_view text) {
     std::vector<std::string> words;
     std::string w;
@@ -97,6 +99,10 @@ inline Config ParseConfig(std::string_view text) {
         } else if (x == "snap") {
             c.on = true;
             c.pictures = has ? std::clamp(n, 1, kPicturesMost) : kPicturesDefault;
+            i += has;
+        } else if (x == "jumps") {
+            c.on = true;
+            c.jumps = has ? std::clamp(n, 1, 50) : 5;
             i += has;
         } else if (x == "level" || x == "tiles") {
             const int lo = x == "level" ? 2 : 1, hi = x == "level" ? 60 : 64;
@@ -501,6 +507,8 @@ inline const char* EyeName(Eye e) { return e == Eye::Left ? "left eye only" : e 
 struct Finding {
     bool flicker = false;
     bool sides = false;      // instead: the two eyes go on differing (now, not in one frame)
+    bool jumped = false;     // instead: the whole picture sat elsewhere (flicker/JumpMath.h); `text` says how
+    std::string text;
     PairInfo pair;           // the middle one
     uint64_t seq[3] = {};    // the three pairs
     Eye eye = Eye::Both;
@@ -772,6 +780,7 @@ inline std::string NotesText(uint32_t bits) {
         {kNoteNoRight, "no right eye"},
         {kNoteHudIn, "HUD in the picture"},
         {kNoteCarried, "camera carried over from an earlier frame"},
+        {kNoteRelabelled, "shown with the pose of another frame's camera"},
     };
     std::string s;
     for (const auto& k : kText)
@@ -781,6 +790,7 @@ inline std::string NotesText(uint32_t bits) {
 
 // One finding, for the log and beside its picture.
 inline std::string FindingText(const Finding& f) {
+    if (f.jumped) return f.text;
     char t[768];
     if (f.sides) {
         std::snprintf(t, sizeof(t), "game frame %llu: left and right differ for good in %d tiles, mostly %s, the right %.0f levels %s",
@@ -837,7 +847,7 @@ inline Sheet MakeSheet(const Finding& f, const std::vector<uint8_t> image[6], ui
 inline std::string PictureName(int hour, int minute, int second, int ms, const Finding& f) {
     char t[160];
     std::snprintf(t, sizeof(t), "%02d%02d%02d-%03d_f%llu_%s_%s.png", hour, minute, second, ms, static_cast<unsigned long long>(f.pair.gameFrame),
-                  f.sides ? "left against right" : EyeName(f.eye), f.sides ? "lasting" : CauseName(f.cause));
+                  f.sides ? "left against right" : EyeName(f.eye), f.sides ? "lasting" : f.jumped ? "whole picture jumped" : CauseName(f.cause));
     std::string s = t;
     for (char& c : s) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');

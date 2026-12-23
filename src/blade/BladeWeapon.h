@@ -37,6 +37,7 @@ struct ArmWeapon {
     bool melee = false;    // by the rules above
     int id = 0, type = -1, size = 0, rounds = 0;
     float cooling = 0;
+    float weight = 0;      // the part's, as the game has it (body/WeaponWeight.h)
     // The mode in use and its heat, for the sword (blade/Sword.h).
     int unit = 0;
     float heat = 0, heatWait = 0;
@@ -103,6 +104,7 @@ private:
         w.size = k.row.magazine;
         w.rounds = s.unit.rounds;
         w.cooling = k.row.cooling;
+        w.weight = k.row.weight;
         w.unit = s.current;
         w.heat = s.unit.heat;
         w.heatWait = s.unit.coolingDelay;

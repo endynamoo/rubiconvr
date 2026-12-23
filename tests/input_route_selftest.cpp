@@ -157,8 +157,8 @@ int main() {
 
     // The bindings.
     using namespace rv::xrbindings;
-    Check(kProfileCount == 3 && std::strcmp(kProfiles[0].path, "/interaction_profiles/oculus/touch_controller") == 0,
-          "Touch first, then two fallbacks");
+    Check(kProfileCount == 4 && std::strcmp(kProfiles[0].path, "/interaction_profiles/oculus/touch_controller") == 0,
+          "Touch first, then three fallbacks");
     bool wellFormed = true, noDuplicates = true;
     for (size_t p = 0; p < kProfileCount; ++p) {
         const Profile& profile = kProfiles[p];
@@ -192,6 +192,46 @@ int main() {
         perHandBoth = perHandBoth && other;
     }
     Check(perHandBoth, "Touch: every per-hand action on both hands");
+    {
+        // The Steam Frame: everything Touch has, on the same hand or on the right one where it is written; behind its extension only.
+        const Profile* frame = nullptr;
+        int behind = 0;
+        for (size_t p = 0; p < kProfileCount; ++p) {
+            if (kProfiles[p].extension) ++behind;
+            if (std::strcmp(kProfiles[p].path, "/interaction_profiles/valve/frame_controller_valve") == 0) frame = &kProfiles[p];
+        }
+        Check(frame && behind == 1 && frame->extension && std::strcmp(frame->extension, "XR_VALVE_frame_controller_interaction") == 0,
+              "the Frame's profile, and only it, waits for its extension");
+        bool all = frame != nullptr, sameHand = frame != nullptr;
+        for (size_t i = 0; frame && i < kProfiles[0].count; ++i) {
+            const Binding& touch = kProfiles[0].bindings[i];
+            bool found = false, hand = false;
+            for (size_t j = 0; j < frame->count; ++j) {
+                if (frame->bindings[j].act != touch.act) continue;
+                found = true;
+                hand = hand || HandOf(frame->bindings[j].path) == HandOf(touch.path);
+            }
+            all = all && found;
+            sameHand = sameHand && hand;
+        }
+        Check(all && sameHand, "the Frame does all Touch does, each with the same hand");
+        // Every input is one of Valve's list for that hand.
+        constexpr const char* kLeft[] = {"dpad_up/click", "dpad_down/click", "view/click"};
+        constexpr const char* kRight[] = {"a/click", "b/click", "x/click", "y/click"};
+        constexpr const char* kBoth[] = {"bumper/click", "squeeze/value", "trigger/value", "thumbstick", "thumbstick/click", "grip/pose", "aim/pose"};
+        bool listed = frame != nullptr;
+        for (size_t j = 0; frame && j < frame->count; ++j) {
+            const char* input = std::strstr(frame->bindings[j].path, "/input/");
+            if (!input) continue;
+            input += std::strlen("/input/");
+            bool known = false;
+            for (const char* k : kBoth) known = known || std::strcmp(input, k) == 0;
+            if (HandOf(frame->bindings[j].path) == 0) for (const char* k : kLeft) known = known || std::strcmp(input, k) == 0;
+            else for (const char* k : kRight) known = known || std::strcmp(input, k) == 0;
+            listed = listed && known;
+        }
+        Check(listed, "the Frame's inputs are on Valve's list, on the hand that has them");
+    }
     bool shakes = true;
     for (size_t p = 0; p < kProfileCount; ++p) {
         int hands = 0;

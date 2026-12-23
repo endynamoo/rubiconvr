@@ -2,7 +2,9 @@
 // as ffmpeg makes them (a recording shows one eye, so both eyes get the same picture, and no camera is known: a place's
 // range reaches one cell each way):
 //   ffmpeg -v error -ss 12 -t 3 -i run.mp4 -an -fps_mode passthrough -vf "scale=80:80:flags=area,format=rgb0" -f rawvideo - |
-//     build\bin\flicker_offline.exe [level <n>] [tiles <n>] [reach <0..4>] [list]
+//     build\bin\flicker_offline.exe [level <n>] [tiles <n>] [reach <0..4>] [list] [jumps <n>]
+// `jumps`: whole-picture jumps too (flicker/JumpMath.h). A recording has no poses: the head's own turning is in the steps, so only a
+// picture that goes back and forth against an even turning shows, and a pair with a wrong pose never does.
 // A picture the same as the one before (the recording was faster than the game) is left out, as the mod only looks at
 // new pairs. Frame numbers count the frames that came in, from 0. Build: cmake --build build --target flicker_offline.
 #include <fcntl.h>
@@ -16,6 +18,7 @@
 #include <vector>
 
 #include "flicker/FlickerMath.h"
+#include "flicker/JumpMath.h"
 
 using namespace rv::flicker;
 
@@ -35,6 +38,8 @@ int main(int argc, char** argv) {
     std::vector<uint64_t> number;  // the frame number of each pair pushed
     std::vector<Finding> found;
     int heat[kTiles] = {};
+    auto jumps = std::make_unique<jump::Judge>();
+    std::vector<jump::Jump> jumped;
     uint64_t in = 0, same = 0;
     for (; std::fread(frame.data(), 1, frame.size(), stdin) == frame.size(); ++in) {
         if (!last.empty()) {
@@ -53,6 +58,8 @@ int main(int argc, char** argv) {
         p.ms = static_cast<double>(number.size()) * 8.3;
         number.push_back(in);
         const uint8_t* const eyes[2] = {frame.data(), frame.data()};
+        jump::Jump j;
+        if (cfg.jumps && jumps->Push(p, eyes, static_cast<size_t>(kW) * 4, static_cast<float>(cfg.jumps) * 0.1f, nullptr, &j)) jumped.push_back(j);
         Finding f;
         if (meter->Push(p, eyes, static_cast<size_t>(kW) * 4, cfg, nullptr, &f) && f.flicker) {
             found.push_back(f);
@@ -65,6 +72,12 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(in), static_cast<unsigned long long>(same), static_cast<unsigned long long>(s.judged), found.size(),
                 static_cast<unsigned long long>(s.whole), static_cast<unsigned long long>(s.brighter), static_cast<unsigned long long>(s.jumps),
                 s.jumpMost);
+    if (cfg.jumps) {
+        std::printf("%s\n", jump::SecondText(jumps->Take()).c_str());
+        for (const jump::Jump& j : jumped)
+            std::printf("  frame %llu: %.2f deg off (%.2f right, %.2f up) %s, the usual step %.2f\n", static_cast<unsigned long long>(number[static_cast<size_t>(j.pair.seq)]),
+                        j.deg, j.right, j.up, j.kind == jump::Kind::ThereAndBack ? "there and back" : "for good", j.usual);
+    }
     std::printf("where (count per tile, top to bottom):\n");
     for (int y = 0; y < kTY; ++y) {
         for (int x = 0; x < kTX; ++x) std::printf(" %3d", heat[y * kTX + x]);

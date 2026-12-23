@@ -52,6 +52,12 @@ struct ScanDiag {
         float a, b;  // its depth: d = a + b / z (the third row's last two)
     } lens[8];
     int lensCount = 0;
+    // The projections' sub-pixel offsets ([0][2], [1][2]: a jitter), and how many had each (docs/EYE-TEMPORAL.md).
+    struct Off {
+        float x, y;
+        uint32_t n;
+    } offsets[6];
+    int offsetCount = 0;
     bool haveView = false;
     float viewPos[3] = {}, viewFwd[3] = {};  // the first view matrix found that matched no camera
     bool haveMatchedView = false;
@@ -97,6 +103,9 @@ struct ScanDiag {
     uint32_t viewsAt[kMostGameCams] = {};
     uint64_t strayVa[kMostStrays] = {};
     uint32_t exactOf[guard::kWhens] = {};
+    // `exactAt`: of those, the ones of another frame's camera, by camera (an index into ScanParams::cams).
+    static constexpr uint32_t kMostCams = 16;
+    uint32_t exactAt[kMostCams] = {};
     // Bare camera positions matched, by which of our slots' values they equal (ScanParams::slotMasks: bit = slot;
     // a position is matched to 1e-6, so slots written a few centimetres apart are told apart: which slot the
     // renderer reads).
@@ -111,6 +120,15 @@ inline void NoteLens(ScanDiag* d, float p00, float p11, float a = 0, float b = 0
         }
     }
     if (d->lensCount < 8) d->lens[d->lensCount++] = {p00, p11, 1, a, b};
+}
+
+inline void NoteOffset(ScanDiag* d, float x, float y) {
+    for (int i = 0; i < d->offsetCount; ++i) {
+        if (std::fabs(d->offsets[i].x - x) > 5e-6f || std::fabs(d->offsets[i].y - y) > 5e-6f) continue;
+        ++d->offsets[i].n;
+        return;
+    }
+    if (d->offsetCount < 6) d->offsets[d->offsetCount++] = {x, y, 1};
 }
 
 // The frame's cameras and the switch file's words, as one job sees them.
@@ -140,6 +158,12 @@ struct ScanParams {
     const uint8_t* slotMasks = nullptr;
     guard::When WhenOfCam(size_t i) const { return camWhen ? camWhen[i] : guard::When::This; }
 };
+
+// One value the exact matcher took: of camera `which`, written `when`.
+inline void NoteExact(ScanDiag* d, size_t which, guard::When when) {
+    ++d->exactOf[static_cast<int>(when)];
+    if (when != guard::When::This && which < ScanDiag::kMostCams) ++d->exactAt[which];
+}
 
 inline guard::Cam GuardCamOf(const EyeCamera& c) {
     guard::Cam g;
@@ -425,6 +449,7 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             float p00, p11, pos[3], fwd[3];
             if (MainProjection(m, &p00, &p11)) {
                 NoteLens(diag, p00, p11, m[10], m[11]);
+                NoteOffset(diag, m[2], m[6]);
             } else if ((!diag->haveView || p.gameCamCount) && ViewLike(m, pos, fwd)) {
                 if (!diag->haveView) {
                     diag->haveView = true;
@@ -459,7 +484,7 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
         guard::When when = guard::When::This;
         if (kind != kNone) {
             when = WhenMatched(p, which, m, false);
-            ++diag->exactOf[static_cast<int>(when)];
+            NoteExact(diag, which, when);
         }
         if (kind == kViewProj) {
             // Current frame's camera or a previous one (motion vectors, reprojection)?
@@ -566,7 +591,7 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             plan->recs.push_back(s);
             ++counts[kPosition];
             if (p.slotMasks) ++diag->posBySlots[p.slotMasks[ci] & 15];
-            ++diag->exactOf[static_cast<int>(WhenMatched(p, ci, m, true))];
+            NoteExact(diag, ci, WhenMatched(p, ci, m, true));
             region->any = true;
             // Which ranges hold them (run24: 3721 a second; light or probe positions equal to the camera's?).
             bool known = false;
@@ -919,8 +944,9 @@ inline guard::Evidence GuardEvidence(const ScanPlan& plan, float oursP11, float 
 // When they outnumber this frame's whole views, everything of that camera is counted into the evidence (`*counted`),
 // to set like against like (run58: 5 whole views a frame beside 145 other values). `eyes`: p.gameCams, whole.
 inline size_t CountOther(const ScanParams& p, const EyeCamera* eyes, const ScanPlan& plan, const ScanRegion* regions,
-                         size_t regionCount, ScanPlan* scratch, guard::Evidence* e, bool* counted) {
+                         size_t regionCount, ScanPlan* scratch, guard::Evidence* e, bool* counted, uint32_t* countedAll = nullptr) {
     *counted = false;
+    if (countedAll) *countedAll = 0;
     const ScanDiag& d = plan.diag;
     const size_t others = std::min<size_t>(p.gameCamCount, ScanDiag::kMostGameCams);
     size_t best = p.gameCamCount;
@@ -929,9 +955,44 @@ inline size_t CountOther(const ScanParams& p, const EyeCamera* eyes, const ScanP
     if (best == p.gameCamCount || d.overCap || d.viewsAt[best] <= e->oursViews) return best;
     *counted = true;
     const uint32_t all = CountCamera(eyes[best], regions, regionCount, scratch);
+    if (countedAll) *countedAll = all;
     const guard::When when = p.gameWhen ? p.gameWhen[best] : guard::When::Games;
     uint32_t& to = when == guard::When::Games ? e->gameViews : when == guard::When::Older ? e->older : e->newer;
     to = std::max(to, all);
+    return best;
+}
+
+// Which of the other cameras (an index into p.gameCams; p.gameCamCount: none) the constants hold the most values of, among those that are
+// `when`: the frame first (`back[i]`: how many frames before this one's camera i was written; the slots of one frame are one camera), then its
+// camera with the most. Until 2026-12-23 it was the camera with the most whole views the exact matcher had left over, which in a frame of the
+// camera just before is some left-over view of any age: "more than one frame old", and a picture kept back for nothing.
+// `counted`: CountOther's (its camera counted in full, `countedAll` values), or p.gameCamCount.
+inline size_t MostValuesAt(const ScanParams& p, const int* back, const ScanDiag& d, guard::When when, size_t counted, uint32_t countedAll) {
+    constexpr size_t kMost = ScanDiag::kMostGameCams;
+    const size_t others = std::min<size_t>(p.gameCamCount, kMost);
+    uint32_t n[kMost] = {};
+    bool taken[ScanDiag::kMostCams] = {};
+    size_t best = p.gameCamCount;
+    uint64_t bestFrame = 0;
+    for (size_t i = 0; i < others; ++i) {
+        if ((p.gameWhen ? p.gameWhen[i] : guard::When::Games) != when) continue;
+        n[i] = d.viewsAt[i];
+        for (size_t c = 0; c < p.camCount && c < ScanDiag::kMostCams; ++c) {
+            if (taken[c] || std::memcmp(p.cams[c].p, p.gameCams[i].pos, 12) != 0 || std::memcmp(p.cams[c].f, p.gameCams[i].fwd, 12) != 0) continue;
+            taken[c] = true;
+            n[i] += d.exactAt[c];
+        }
+        if (i == counted) n[i] = std::max(n[i], countedAll);
+    }
+    for (size_t i = 0; i < others; ++i) {
+        if (!n[i]) continue;
+        uint64_t frame = 0;
+        for (size_t k = 0; k < others; ++k)
+            if (n[k] && back[k] == back[i]) frame += n[k];
+        if (best < p.gameCamCount && (frame < bestFrame || (frame == bestFrame && n[i] <= n[best]))) continue;
+        best = i;
+        bestFrame = frame;
+    }
     return best;
 }
 
@@ -957,7 +1018,7 @@ inline int PlanDiff(const ScanPlan& a, const ScanPlan& b) {
            d.havePatch == e.havePatch && d.haveDump == e.haveDump && d.dumpVa == e.dumpVa &&
            d.guardGameViews == e.guardGameViews && d.guardOursViews == e.guardOursViews &&
            d.guardExactViews == e.guardExactViews && std::memcmp(d.viewsAt, e.viewsAt, sizeof(d.viewsAt)) == 0 &&
-           std::memcmp(d.exactOf, e.exactOf, sizeof(d.exactOf)) == 0 &&
+           std::memcmp(d.exactOf, e.exactOf, sizeof(d.exactOf)) == 0 && std::memcmp(d.exactAt, e.exactAt, sizeof(d.exactAt)) == 0 &&
            std::memcmp(d.posBySlots, e.posBySlots, sizeof(d.posBySlots)) == 0;
     for (int i = 0; same && i < d.lensCount; ++i)
         same = d.lens[i].p00 == e.lens[i].p00 && d.lens[i].p11 == e.lens[i].p11 && d.lens[i].n == e.lens[i].n;

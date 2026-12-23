@@ -29,10 +29,11 @@ enum Note : uint32_t {
     kNoteNoRight = 1u << 12,     // not drawn again: no right eye, so no pair for the headset
     kNoteHudIn = 1u << 13,       // the HUD is in the game's picture (the split is asked for and not running)
     kNoteCarried = 1u << 14,     // no camera of ours was written for it: it carries an earlier frame's
+    kNoteRelabelled = 1u << 15,  // the camera guard gave it the pose of another frame's camera
 };
 inline constexpr uint32_t kNotesArms =
     kNoteArms | kNoteArmsNoPose | kNoteArmsNone | kNoteArmsDoubt | kNoteArmsReach | kNoteArmsRough;
-inline constexpr uint32_t kNotesCamera = kNoteOtherCamera | kNoteNoCamera | kNoteCarried;
+inline constexpr uint32_t kNotesCamera = kNoteOtherCamera | kNoteNoCamera | kNoteCarried | kNoteRelabelled;
 inline constexpr uint32_t kNotesRight = kNoteRightAsLeft | kNoteRightPart;
 
 struct FrameNote {

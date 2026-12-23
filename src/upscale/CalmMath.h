@@ -193,6 +193,15 @@ inline CalmConstants MakeCalm(const Shot& now, const Shot* last, float steady, f
     return c;
 }
 
+// The new image read from a copy of a part of it (after the edges pass): `on` is the plan with that part as the whole
+// image (EdgesMath.h OnArea). Everything about the camera stays the image's own.
+inline void ReadFrom(CalmConstants* c, const EyePlan& on) {
+    c->corner[0] = static_cast<int32_t>(on.srcX);
+    c->corner[1] = static_cast<int32_t>(on.srcY);
+    c->srcMax[0] = on.imgW ? static_cast<int32_t>(on.imgW) - 1 : 0;
+    c->srcMax[1] = on.imgH ? static_cast<int32_t>(on.imgH) - 1 : 0;
+}
+
 // Where the shader looks in the last kept part for the output pixel at (x, y) (its centre: + 0.5). False: behind
 // the last camera. `off`: the shift, in pixels, a thing `far` metres away had from the travel.
 inline bool Before(const CalmConstants& c, float x, float y, float at[2], float* off) {

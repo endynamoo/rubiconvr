@@ -22,5 +22,7 @@ struct Reads {
 };
 
 void Tick(const Reads& r);
+// The switch file, every 250 ms: after the frame's anchor is out (it asks the disk). The same thread.
+void Poll(uint64_t now);
 
 }  // namespace rv::booststeer

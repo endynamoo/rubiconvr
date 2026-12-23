@@ -4,8 +4,20 @@
 // reads that file and holds the two together, both ways, so change them together. Which button of the controllers it is comes from the mod's
 // own mapping (ui/ButtonArt.h PressFor), so neither can name another one than the game gets.
 
-#include <string>
+//
+// Whose buttons: the words above are Touch's. The player may choose other controllers (Settings.h Controllers), or OpenXR names them; then the
+// buttons are called what they are called there (PressText with a family, and CONTROLS.md's "On other controllers"). That changes these words and
+// the pictures the game shows (ui/IconFind.h `buttons`), and nothing else. The bindings are not touched by it, on purpose: every set is always
+// offered to the headset's software (xr/XrBindings.h), which takes the one for the controllers that are really there. Offering only the chosen
+// set would win nothing, and a wrong choice would leave the player without any buttons.
 
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "launcher/Kit.h"
+#include "launcher/SettingsBook.h"
 #include "ui/ButtonArt.h"
 
 namespace rv::ui {
@@ -63,7 +75,7 @@ inline constexpr WordLine kSteps[] = {
     {L"Rack", L"The part on top of the gun glows. Take it with the grip, pull it back and let go.", false, Drawn::Rack},
 };
 inline constexpr WordLine kWays[] = {
-    {L"The quick way", L"Hold the gun's own grip and bring the empty gun down onto the magazine at your hip. No extra rounds.", false, Drawn::Quick},
+    {L"The quick way", L"Bring the empty gun down onto the magazine at your hip, no button needed. No extra rounds.", false, Drawn::Quick},
     {L"Not empty yet?",
      L"Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.", true, Drawn::Roll},
     {L"No hand free?", L"After about 15 seconds the game loads the gun for you.", true, Drawn::Wait},
@@ -86,13 +98,88 @@ inline constexpr wchar_t kChangePlaces[] =
 inline constexpr WordLine kGood[] = {
     {L"The view sits off to one side?", L"Recentre with your headset's own button."},
     {L"Valve Index", L"The left hand's A and B are X and Y, and Menu is a firm press on the left trackpad.", true},
+    {L"Steam Frame",
+     L"A, B, X and Y are where they are written, on the right controller; X and Y are also down and up on the left D-pad. "
+     L"Menu is the View button. To drop a magazine that is not empty, hold the bumper instead of the thumbrest.", true},
     {L"Other controllers", L"Work as far as your OpenXR software translates them to Touch.", true},
     {L"A gamepad", L"Still works."},
 };
 
-// "Left trigger", "Right stick up", "Click the left stick"; `among`: beside another one, "Left stick click".
-inline std::wstring PressText(const buttonart::Press& p, bool among = false) {
+// --- Whose buttons --------------------------------------------------------------------------------------------------------------------------
+
+// The controllers whose words are shown. Auto: those of the last game, and Touch before there was one.
+inline buttonart::Family ShownFamily(int choice, const LastGame& last) {
+    using buttonart::Family;
+    const Family f = choice == 1 ? Family::Touch : choice == 2 ? Family::Index : choice == 3 ? Family::Frame : last.controllers ? last.family : Family::Touch;
+    return f == Family::Index || f == Family::Frame ? f : Family::Touch;  // the others have no words of their own
+}
+
+// In the order of Settings.h's Controllers.
+inline std::vector<Option> ControllerOptions() {
+    return {{L"Auto", L"As your headset's software says. Right for nearly everyone."},
+            {L"Touch", L"Meta's, and most others: A and B on the right, X and Y on the left."},
+            {L"Index", L"Valve Index: X and Y are the left hand's A and B.", true},
+            {L"Frame", L"Steam Frame: A, B, X and Y on the right, X and Y on the left D-pad too.", true}};
+}
+// What sits where, for the small line under the choice.
+inline std::wstring ControllersShort(int choice, const LastGame& last) {
+    switch (choice) {
+        case 1: return L"A and B right, X and Y left.";
+        case 2: return L"X and Y are the left A and B.";
+        case 3: return L"X and Y right, and left D-pad.";
+        default: break;
+    }
+    if (!last.controllers) return L"As your headset says.";
+    const buttonart::Family f = ShownFamily(0, last);
+    return std::wstring(f == buttonart::Family::Index ? L"Index" : f == buttonart::Family::Frame ? L"Frame" : L"Touch") + L", as your headset says.";
+}
+
+// What a button of Touch's is called on the others; null: the same as on Touch. `among`: beside another one.
+inline const wchar_t* OtherName(padmap::Source s, buttonart::Family f, bool among) {
     using padmap::Source;
+    if (f == buttonart::Family::Index) {
+        switch (s) {
+            case Source::A: return among ? L"right A" : L"A, on the right controller";
+            case Source::B: return among ? L"right B" : L"B, on the right controller";
+            case Source::X: return among ? L"left A" : L"A, on the left controller";
+            case Source::Y: return among ? L"left B" : L"B, on the left controller";
+            case Source::Menu: return L"Press the left trackpad firmly";
+            case Source::LeftThumbRest: case Source::RightThumbRest: return L"Trackpad";
+            default: return nullptr;
+        }
+    }
+    if (f == buttonart::Family::Frame) {
+        switch (s) {
+            case Source::X: return among ? L"X" : L"X, or down on the left D-pad";
+            case Source::Y: return among ? L"Y" : L"Y, or up on the left D-pad";
+            case Source::Menu: return L"View, on the left controller";
+            case Source::LeftThumbRest: case Source::RightThumbRest: return L"Bumper";
+            default: return nullptr;
+        }
+    }
+    return nullptr;
+}
+// A sentence that names the thumbrest, for controllers that have none.
+inline std::wstring ForThumbs(std::wstring text, buttonart::Family f) {
+    const std::wstring rest = L"Rest your thumb on the thumbrest";
+    const size_t at = text.find(rest);
+    if (at == std::wstring::npos || f == buttonart::Family::Touch) return text;
+    return text.replace(at, rest.size(), f == buttonart::Family::Index ? L"Rest your thumb on the trackpad" : L"Hold the bumper");
+}
+
+// kChangePlaces names two of Touch's letters.
+inline std::wstring ForPlaces(std::wstring text, buttonart::Family f) {
+    if (f != buttonart::Family::Index) return text;  // a Frame has the same letters
+    for (const auto& [touch, index] : {std::pair<std::wstring_view, std::wstring_view>{L"you press B,", L"you press the right B,"}, {L"you press X.", L"you press the left A."}}) {
+        if (const size_t at = text.find(touch); at != std::wstring::npos) text.replace(at, touch.size(), index);
+    }
+    return text;
+}
+
+// "Left trigger", "Right stick up", "Click the left stick"; `among`: beside another one, "Left stick click".
+inline std::wstring PressText(const buttonart::Press& p, bool among = false, buttonart::Family family = buttonart::Family::Touch) {
+    using padmap::Source;
+    if (const wchar_t* other = OtherName(p.source, family, among); other && p.bound) return other;
     std::wstring s;
     switch (p.source) {
         case Source::LeftStick: s = L"Left stick"; break;
@@ -116,13 +203,13 @@ inline std::wstring PressText(const buttonart::Press& p, bool among = false) {
     if (p.way == buttonart::kLeftRight) s += L", sideways";
     return p.bound ? s : L"Nothing yet";
 }
-inline std::wstring PressText(const ControlLine& c) {
+inline std::wstring PressText(const ControlLine& c, buttonart::Family family = buttonart::Family::Touch) {
     const buttonart::Press first = buttonart::PressFor(c.button, buttonart::Context::Play);
-    if (c.join == Join::One) return PressText(first);
-    std::wstring second = PressText(buttonart::PressFor(c.second, buttonart::Context::Play), true);
-    if (c.join == Join::Together) return PressText(first, true) + L" and " + second + L" together";
+    if (c.join == Join::One) return PressText(first, false, family);
+    std::wstring second = PressText(buttonart::PressFor(c.second, buttonart::Context::Play), true, family);
+    if (c.join == Join::Together) return PressText(first, true, family) + L" and " + second + L" together";
     second[0] = static_cast<wchar_t>(second[0] | 0x20);  // "Right grip, left grip"
-    return PressText(first, true) + L", " + second;
+    return PressText(first, true, family) + L", " + second;
 }
 
 }  // namespace rv::ui

@@ -514,8 +514,11 @@ void TestSortie(const Rig& ac) {
 
     // A copy of the palette at another draw, met at a moment no snapshot is of; and what is no copy.
     Pose late = *walk[13].pose;
-    for (int b = 2; b < ac.N(); ++b)
-        if (ac.names[b] != "Root") late.model[b] = Mul(Rigid(Turn({0, 1, 0}, b % 2 ? 2.0f : -2.0f), {0.02f, b % 3 ? 0.04f : -0.04f, 0}), late.model[b]);
+    for (int b = 2, k = 2; b < ac.N(); ++b) {  // (`k`: its number without the parts' own bones: the same moment on every AC)
+        if (ac.names[b].rfind("AP_LG_1510", 0) == 0) continue;
+        if (ac.names[b] != "Root") late.model[b] = Mul(Rigid(Turn({0, 1, 0}, k % 2 ? 2.0f : -2.0f), {0.02f, k % 3 ? 0.04f : -0.04f, 0}), late.model[b]);
+        ++k;
+    }
     const std::vector<Xf> copy = Entries(arm, late, Space::World);
     Check(SamePalette(l, copy, *walk[13].pose, Xf{}), "a copy of it at another draw, from another moment: recognised");
     PartOf other = arm;
@@ -618,7 +621,7 @@ void TestCarry(const Rig& r) {
             if (g.hand[b] == side + 1 || b == r.parents[g.palm[side]]) l.bone.push_back(static_cast<int16_t>(b));
     l.count = static_cast<int>(l.bone.size());
     l.space = Space::WorldTurned;
-    l.at.assign(p.pose->model, p.pose->model + p.pose->n);
+    l.at.assign(&p.pose->model[0], &p.pose->model[0] + p.pose->n);
     for (int b : l.bone) {
         l.ib.push_back(r.refInv[b]);
         l.how.push_back(How::Sure);
@@ -849,6 +852,22 @@ int main() {
     TestParts(r);
     TestNear(r);
     TestCarry(MakeAcRig());
+    for (const int bones : {304, kBones}) {  // an AC with its parts' own bones: the arms' numbers are over 255
+        const Rig big = WithParts(MakeRig(), bones), ac = WithParts(MakeAcRig(), bones);
+        std::printf("---- the rig with %d bones, its right hand is number %d ----\n", big.N(), big.Find("R_Hand"));
+        Check(big.N() == bones && big.Find("L_Hand") > 255 && ac.N() == bones && ac.Find("R_UpperArm") > 255, "the arms are behind the parts' bones");
+        TestTheory(big);
+        TestRuns(big);
+        TestStatic(big);
+        TestMoving(big);
+        TestRewrite(big);
+        TestAnswer(big);
+        TestSortie(ac);
+        TestWhole(big);
+        TestParts(big);
+        TestNear(big);
+        TestCarry(ac);
+    }
     TestLedger();
     TestFrameCount();
     TestConfig();

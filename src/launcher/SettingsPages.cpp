@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "launcher/ControlsPage.h"
+#include "launcher/InstallUi.h"
 #include "launcher/MakeSettingsPages.h"
 #include "launcher/SettingsPages.h"
 #include "launcher/SettingsStart.h"
@@ -29,21 +30,19 @@ SettingsDesk Desk(Host& host) {
         const std::string now = f(was);
         return now == was || start::WriteWhole(IniPath(), now);
     };
+    desk.log = [](const std::wstring& game) { return game.empty() ? std::string{} : start::ReadText(game + L"rubiconvr.log"); };
     return desk;
 }
 
 }  // namespace
 
+FrontParts MakeFrontParts(Host& host) { return {Desk(host), UpscalersFor(host), [](int percent) { start::g_scale = percent; }}; }
+
 std::unique_ptr<Page> MakeGraphicsPage(Host& host) {
     GraphicsPage::Parts parts;
-    parts.scale = [] { return start::g_scale.load(); };
-    parts.setScale = [](int percent) {
-        if (start::g_scale == percent) return true;
-        start::g_scale = percent;
-        return start::SaveScale(percent);
-    };
+    parts.scaled = [](int percent) { start::g_scale = percent; };
     parts.restore = [] { return start::RestoreGraphics(); };
-    return std::make_unique<GraphicsPage>(host, Desk(host), std::move(parts));
+    return std::make_unique<GraphicsPage>(host, Desk(host), UpscalersFor(host), std::move(parts));
 }
 
 std::unique_ptr<Page> MakeHeadsetPage(Host& host) {

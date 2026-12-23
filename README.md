@@ -55,7 +55,17 @@ as well. A link back to the repo is appreciated.
 **Making a video?**
 - Start in the AC test to find your hands, then fly Grid 135 Cleanup, the mission we finished ourselves.
 - Read [what we know is broken](docs/TESTING.md#already-known) first, and please say that it is an early test version.
+- **Show what you see:** switch on **Spectator** on the launcher's Graphics page, then record the game's window. It shows one eye's view with the curved
+  display, the reticle and the menus, as you have them in the headset (new; words for the field of view and more in
+  [docs/VR-UI.md](docs/VR-UI.md#8-the-spectator-view-the-window-as-the-pilot-sees-it-2026-12-23-featspectator)).
 - If something breaks on camera, the launcher's **Report** page packs what we need to fix it.
+
+## Reviews and listings
+
+- [VR Xtrem: "God of War Ragnarök Is Now First-Person in VR + Armored Core 6 VR | PCVR Mod News #13"](https://www.youtube.com/watch?v=CSdEMPD6a-c&t=95s), video by
+  [VR Xtrem](https://www.youtube.com/@VRXtrem) (2026-12-23), Rubicon Eyes from 1:35
+
+Made a video, wrote about the mod or listed it? [Let us know](https://github.com/endynamoo/rubiconvr/issues/new/choose) and we add you here.
 
 ## Not a one-to-one conversion
 
@@ -110,6 +120,14 @@ The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 Newest first. Everything here was watched in the headset. Unless a caption says otherwise, a clip is the flat game window,
 recorded on the PC; the pilot name is blurred.
+
+**This is what you see in there.** With the new spectator view the game's window shows it all: your guns, the reticle with its gauges, and the display.
+
+<p align="center">
+  <img src="assets/spectator-view.gif" width="640" alt="One eye's view with the round reticle, its gauges and the display in it: the rifle fires, then the AC boosts along a wall and a blue beam from a shoulder cannon crosses the hall">
+</p>
+
+*The AC test through the spectator view (day two): reticle, gauges and display as the pilot has them.*
 
 **Out of rounds? Slam the gun down on your hip.** An empty gun throws its magazine out, and fresh ones glow orange at your hips. Bring the gun
 down onto one of them and it is loaded, in less than half a second. (In today's download you hold the gun's grip while you do it; the hotfix needs no button.) By hand, with a magazine in your other hand, works too, and brings extra rounds.
@@ -335,29 +353,41 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
-*Everything marked ✅ here was seen in the headset today and comes with the flicker hotfix; the 🧪 lines are built and wait for their test.*
-- ✅ **FSR 4 for each eye:** AMD's upscaler builds each eye's picture from several frames, with that eye's own depth, motion and memory. Far lines are calmer
-  and sharper, at a steady 72 pictures a second. FSR 4 on Radeon RX 9000 cards, FSR 3.1 on others (#61).
+*✅: seen working in the headset. 🧪: built, not tried yet or not by us.*
 - ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
-  each of them turned by one frame of your head's movement. It now tells them apart (#61).
-- ✅ **Your gun stays in your hand while you fire on the move:** in a long burst the gun and the fingers slid off the hand; now each weapon has one hold (#61).
-- ✅ **No more jumps of the whole view while you turn with the stick:** four times a second one picture stood back by a frame of the turn (#61).
-- ✅ **Smooth edges, for each eye on its own:** the stairs on slanted edges are gone and small text stays crisp. It replaces the game's own
-  anti-aliasing, which mixed your two eyes (#61).
+  each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)) (#64).
+- ✅ **FSR 4 for each eye:** AMD's upscaler builds each eye's picture from several frames, with that eye's own depth, motion and memory. Far lines are calmer
+  and sharper, at a steady 72 pictures a second. Choose **FSR** under Upscaling: FSR 4 on Radeon RX 9000 cards, FSR 3.1 on others
+  ([how](docs/EYE-TEMPORAL.md)) (#64).
+- ✅ **The settings most of you want are on the launcher's front page:** **Upscaling** (Standard or FSR), **Resolution**, **Scale**, and **Controllers** for the right
+  button names on Touch, Index and Steam Frame ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md#upscaling)) (#64).
+- ✅ **People can see what you see:** with **Spectator** on the launcher's Graphics page the game's window shows one eye's view with the curved display, the
+  reticle and the menus, for recordings and streams ([docs/VR-UI.md](docs/VR-UI.md#8-the-spectator-view-the-window-as-the-pilot-sees-it-2026-12-23-featspectator)) (#64).
+- ✅ **The quick reload needs no button any more:** bring the empty gun down onto the magazine at your hip, and that is all. `quick_grip on` in
+  `rubiconvr_reload.txt` asks for the grip again ([docs/RELOAD.md](docs/RELOAD.md)) (#63, #64).
+- ✅ **Your gun stays in your hand while you fire on the move:** in a long burst the gun and the fingers slid off the hand; now each weapon has one hold
+  ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#14-the-hold-of-a-weapon-2026-12-23-after-runs-88-and-89)) (#64).
+- ✅ **All leg types play in VR, and on all of them the arms are yours:** two legs, reverse joints, four legs and tank treads, tried in the game's own training
+  lessons. The height of your eyes needs some tuning ([docs/LEGS.md](docs/LEGS.md#5-what-run90-showed-and-what-it-did-not-2026-12-23)) (#59, #60, #64).
+- ✅ **Smooth edges, for each eye on its own:** the stairs on slanted edges are gone and small text stays crisp. It replaces the game's own anti-aliasing, which
+  mixed your two eyes; **Edges** on the launcher's Graphics page ([docs/UPSCALE.md](docs/UPSCALE.md#smooth-edges-2026-12-23-featedge-aa)) (#64).
 - ✅ **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, by the weight the game gives it, and its
-  shots go where it is seen to point. Light, Heavy or Off in the launcher (#61).
-- 🧪 **The quick reload needs no button any more:** bring the empty gun down onto the magazine at your hip, and that is all. In the version you can download now you
-  hold the gun's grip while you do it (#63).
-- 🧪 **The settings most of you want are on the launcher's front page:** upscaling, resolution, scale, and controllers for the right button names on Touch,
-  Index and Steam Frame (#61).
-- 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well (nobody has tried it on a Frame yet) (#61).
+  shots go where it is seen to point. **Weight** on the launcher's Combat page: Light (as it ships), Heavy or Off ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)) (#64).
+- ✅ **No more jumps of the whole view while you turn with the stick:** four times a second one picture stood back by a
+  frame of the turn, because the mod looked at its settings files at the wrong moment ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)) (#64).
+- ✅ **Your gun no longer shifts aside while you strafe,** as long as you do not fire: the picture showed your arms as they stood one frame before. While you fire and strafe with
+  your arm stretched out it still moves a little; we are on it ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#15-the-facing-the-frame-is-drawn-with-2026-12-23-settled-after-run91)) (#64).
+- 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well. If SteamVR does not
+  know them, they work as Touch controllers, as before (nobody has tried it on a Frame yet) (#64).
+- 🧪 **Shots that leave straight out of your barrel and still hit:** with `bend flight` in `rubiconvr_aim.txt` the aim help no longer bends a shot at the gun; it guides
+  the bullet a little on its way. Off as it ships ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md#7-straight-out-of-the-barrel-and-still-a-hit-bend-flight)) (#64).
 - 🧪 **DLSS and DLAA are built, but not in the download yet:** for each eye, with its own depth and motion, for GeForce RTX cards. NVIDIA's licence asks for
-  their approval before anybody may publish it, so we have to wait for that (#61).
-- 🧪 **People can see what you see:** a spectator view puts the curved display, the reticle and the menus into the game's window, for recordings and streams (#61).
-- ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
-  eyes needs some tuning (#59). On four legs and tank treads the arms moved and aimed by the game at first; now they follow your hands there too (#60).
-- 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
-  and weight for your guns come with it (#56, #57, #58).
+  their approval before anybody may publish it, so we have to wait for that. It has never run on an NVIDIA card yet ([docs/DLSS.md](docs/DLSS.md)) (#61, #64).
+- 🧪 **The mod keeps going when AMD's upscaler does not:** an error inside AMD's file could have closed the game; now you get the usual picture and a line in the log. And only
+  AMD's own file is loaded, unless you name another ([docs/UPSCALE.md](docs/UPSCALE.md#whose-file-it-is-2026-12-23)) (#64).
+- 🧪 **The flicker meter also finds whole flashes:** with `jumps` in `rubiconvr_flicker.txt` it says when a
+  picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)) (#64).
+- 📣 **The flicker hotfix is announced:** what made far objects jitter and the picture flash, and when it comes (#56, #57, #58, #62).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).

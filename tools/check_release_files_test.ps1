@@ -51,6 +51,12 @@ try {
     Test-Case 'said to be signed' 'signed: NotSigned' { } @('-Signature', 'Signed')
     Test-Case 'a file too many' 'nothing else is in it: helper\.exe' { param($d) Copy-Item "$d\RubiconVR.exe" "$d\helper.exe" } @('-Package')
     Test-Case 'not the DLL AMD made' 'exactly the file its maker published' { param($d) Copy-Item "$d\rubiconvr.asi" "$d\amd_fidelityfx_dx12.dll" }
+    Test-Case 'a DLL called NVIDIA''s in a public package' 'nothing else is in it: nvngx_dlss\.dll' { param($d) Copy-Item "$d\rubiconvr.asi" "$d\nvngx_dlss.dll" } @('-Package')
+    Test-Case 'a mod with NVIDIA''s code built in' 'nothing of NVIDIA''s built in' { param($d)
+        Edit-Bytes "$d\rubiconvr.asi" { param($b, $nt) , ($b + [Text.Encoding]::ASCII.GetBytes('e65db519-ef34-4103-bd25-b3ee2e2b0cce')) } }
+    Test-Case 'a mod without the add-on said to be the tester''s folder' 'rubiconvr_dlss\.dll: is there' { } @('-Nvidia')
+    Test-Case 'NVIDIA''s licence in a public package' 'nothing else is in it: licences.NVIDIA-DLSS-SDK\.txt' { param($d) $null = New-Item -ItemType Directory "$d\licences"; [IO.File]::WriteAllText("$d\licences\NVIDIA-DLSS-SDK.txt", 'x') } @('-Package')
+    Test-Case 'not the DLL NVIDIA made' 'exactly the file its maker published' { param($d) Copy-Item "$d\rubiconvr.asi" "$d\nvngx_dlss.dll" } @('-Nvidia')
     Test-Case 'not the sounds written down' 'exactly the recorded sounds' { param($d) [IO.File]::WriteAllBytes("$d\rubiconvr_sounds.pak", (New-Object byte[] 100)) } @('-Package')
     Test-Case 'a sound beside the pack' 'nothing else is in it: home\.wav' { param($d) [IO.File]::WriteAllBytes("$d\home.wav", (New-Object byte[] 100)) } @('-Package')
     # A repository of its own: the sounds the mod makes may be in it; no other, added or lying there, and no pack even where it is ignored.

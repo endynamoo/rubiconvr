@@ -793,7 +793,7 @@ int main(int argc, char** argv) {
     OneAtATime();
     timeBeginPeriod(1);
 
-    const Rig r = MakeAcRig();
+    const Rig r = argc > 1 && std::strncmp(argv[argc - 1], "-bones", 6) == 0 ? WithParts(MakeAcRig(), std::atoi(argv[argc - 1] + 6)) : MakeAcRig();  // (`-bones304`: by hand)
     BuildWorld(r);
     Sortie s(r);
     rv::palette::SetPoseHold(&Hold);

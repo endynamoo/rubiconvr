@@ -42,7 +42,8 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 // and the live bisect kit (docs/NATIVE-STEREO-RESEARCH.md 8p, 8q, 8s): nopatch, noprevvp, vpfrom, vp,
 // noskipshadow, snap, zeroshift, nopause, lists, skiplists; and the scan's (8t): slowscan, verifyfast.
 //   guard off        the camera guard off (docs/CAMERA-GUARD.md; on by default); `guard log` logs each frame;
-//                    `guard drop` keeps back a frame of another camera of ours too (else it is shown with that one's pose)
+//                    `guard drop` keeps back a frame of another camera of ours too (else it is shown with that one's pose);
+//                    `guard count` judges as before 2026-12-23 (the larger count of values wins), to compare
 // Slow stretches (docs/DROPOUTS.md), each to compare with how it was:
 //   loadrule old     any frame over 150 ms is a load: 120 frames without the right eye (new: LoadWatch.h)
 //   stallwatch off   the game waiting for a held signal is only seen after 100 ms (on: StallWatch.h)
@@ -109,6 +110,7 @@ struct StereoConfig {
     // verdicts are still counted); `guard log` also logs each such frame.
     bool guard = true;
     bool guardLog = false;
+    bool guardByCount = false;  // `guard count`: the verdict as before 2026-12-23, the good frames it mistakes with it
     bool guardLabels = true;  // a frame of another camera of ours is shown with that one's pose (`guard drop`: kept back, as before)
     // Slow stretches (docs/DROPOUTS.md): the load rule (nstereo/LoadWatch.h), the game's waits for a held signal
     // (nstereo/StallWatch.h), and how long the last pair stays up in play (xr/PairHold.h; 0: off).
@@ -308,13 +310,14 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                 if (OnOff(w, &c.fastPatch)) r.notes.push_back(std::string("fastpatch ") + (c.fastPatch ? "on" : "off"));
                 else error("fastpatch takes on or off");
             } else if (key == "guard") {
-                if (w.size() == 2 && (w[1] == "on" || w[1] == "off" || w[1] == "log" || w[1] == "drop")) {
+                if (w.size() == 2 && (w[1] == "on" || w[1] == "off" || w[1] == "log" || w[1] == "drop" || w[1] == "count")) {
                     if (w[1] == "log") c.guardLog = true;
                     else if (w[1] == "drop") c.guardLabels = false;
+                    else if (w[1] == "count") c.guardByCount = true;
                     else c.guard = w[1] == "on";
                     r.notes.push_back("guard " + w[1]);
                 } else {
-                    error("guard takes on, off, log or drop");
+                    error("guard takes on, off, log, drop or count");
                 }
             } else if (key == "lists") {
                 c.listTable = true;

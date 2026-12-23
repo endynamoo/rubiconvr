@@ -91,6 +91,8 @@ Invoke-WebRequest -UseBasicParsing https://github.com/GPUOpen-LibrariesAndSDKs/F
 
 With it there, `check_release_files.ps1` above also checks that it is the file AMD published.
 
+**NVIDIA's DLSS.** Not needed: it is an add-on of its own, `rubiconvr_dlss.dll`, and the mod is the same with and without it. How to build it: [DLSS.md](DLSS.md#build-it).
+
 **Anything of the game.** No models, textures, sounds or code of it are here, and none may come in ([AGENTS.md](../AGENTS.md)).
 
 ## Make the zip

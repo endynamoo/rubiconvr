@@ -51,7 +51,7 @@ the game is closed. A kind that was never locked: the capsule's middle.
 
 **No help:** a melee weapon, a shield, a weapon in its holster, an enemy behind or within 2 m, `test N`, the head camera not at the AC's eyes,
 no `aim slots`. Whatever cannot be read leaves the hand alone. The shoulders: section 3. Nothing new is written: the same matrix in the
-same slot; nothing in the exe is touched.
+same slot (but for `bend flight`, section 7); nothing in the exe is touched.
 
 **Why 5 and 12:** the owner asked for "a bit". Of the rifle's 336 shots in run81 (the first mission and its boss) 228 can be laid beside the hand's
 ray and the enemies' places of the same second [calculated from the log, once a second each, so to a few degrees at a fast enemy]:
@@ -118,6 +118,8 @@ with a whole lead) hits 1079, this 3939, and none that the game's hits is lost [
 | `assist shoulders off`, `assist shoulders on` | off: the shoulders as before, to the reticle, and the game's while something is locked; on (default): section 3 |
 | `shoulder lead off`, `shoulder lead on` | off: at the enemy; on (default): where the shell will meet it |
 | `assist range 400` | metres (20 to 2000); a lock's target counts at any distance |
+| `bend muzzle`, `bend flight`, `bend off` | the arms' shots: bent at the muzzle (default); straight out of the barrel and helped on their way (section 7); no help |
+| `bend probe`, `bend probe off` | read-only: the arms' bullets are followed and told in the log |
 
 Off without the word. What ships has `assist 5 12` (`common/ShippedSwitches.h`): the owner in run82, "it's good".
 
@@ -150,5 +152,94 @@ reticle, 0 the game's; its AP 9800 -> 8650 | R shoulder: the game's: ..`
 - Whether the lock's point has the game's own lead in it: beside a flying enemy it is 3 to 15 m aside of its place [live, run73]. Only its height is
   used. The boss's own height was never in a log: the next run says it.
 
-Code: `src/aim/AimAssist.h` (the maths), `ShoulderAssist.h` (section 3), `AimTargets.h` (the enemies), `AimConfig.h`, `ShotAim.cpp` (`LookForEnemies`, `Help`, `HelpShoulder`, `SayHelp`, `SayShoulderHelp`);
+## 7. Straight out of the barrel, and still a hit: `bend flight`
+
+The owner, after run90 (2026-12-23): "Can we make it so it doesn't bend but still hits I think that was the stickiness I was feeling in that run". 🧪 **Not run in
+the game yet; `bend muzzle`, the way of until now, stays the default until it was tried.**
+
+With `bend flight` the shot leaves along the barrel, to the bit. Nothing about the hand, the gun, its line or its picture is touched (that was so before, too). The bullet
+is then turned once a game frame, along the circle that leaves the barrel straight and ends where it meets the enemy. Of all curves that leave straight and arrive this one
+bends the least at its sharpest; but it does turn, by about twice the angle the hand was off, spread over the whole way:
+
+| 5 degrees beside the enemy, 530 m/s [test] | in all | a metre | a frame at 72 Hz |
+|---|---|---|---|
+| 50 m | 13 deg | 0.44 deg | 3.2 deg |
+| 150 m | 10 deg | 0.09 deg | 0.65 deg |
+| 400 m | 10 deg | 0.03 deg | 0.2 deg |
+
+**A tracer can start straight or fly straight, not both, and still hit beside the barrel.** `bend muzzle` has the whole angle at the gun, where it is looked at; this has it in the
+last two thirds of the way. Whether it looks better, only the headset can say.
+
+### Which way, and why
+
+| Way | Hits | What it looks like | What is written | |
+|---|---|---|---|---|
+| **a. Our own turn on the way** | as many as now or more | a straight start, a soft curve | the direction of one bullet's speed, once a frame | **built** |
+| b. The game's own homing | none for a rifle | the game's | how fast a bullet homes is in the weapon's parameter row (`+0x92`), which every character with that weapon shares; what a bullet has of its own only multiplies it, and nothing times two is nothing. Its target is a counted reference | no [static] |
+| c. A wider hit: AP taken when a straight shot passes close by | as many as we say | **a tracer flies past and it still hurts**; no sparks, no stagger, no sound at the enemy | the enemy's AP | no: it looks like a mistake, and burst guns and shotguns would each need rules |
+| d. At most 1 degree at the muzzle, the rest on the way | as a | a fifth less curve at 5 degrees | both | not built: the barrel is where the bend was felt |
+
+### What the bullet is made of [static, but where it says live]
+
+- The bullet's frame, `+0x690D80`: its age `+0x1A0` grows by the frame; the last speed `+0xA0` = the speed `+0x80`; the last place `+0x20` = the place `+0x30`; the flying state's step (`+0x680B00`)
+  turns the speed if the bullet homes (`+0x68BFE0`), and pulls and brakes it within its fastest and slowest (`+0x6935D0`); then **place += speed x frame** (`+0x6A0E60`) and the model is turned along the
+  speed. Hits are looked for at that place (`+0x6929E0`). So the speed at `+0x80` is the whole flight, and walls stay the game's business.
+- The game has a turn of its own for a flying bullet, toward a point (`+0x68ABF0`): it writes that same speed, its copy and the rotation, which the next frame makes anew.
+- `+0x60` is the speed the gun gave it, `+0x70` what it takes along of the shooter's; `+0x60`, `+0x80` and `+0xA0` lay along the flight of 878 of 879 bullets of runs 63 to 78 [live]. In the AC test nearly all flew along our matrix, at up to 141 m/s of
+  the AC's own; in the missions of runs 77 and 78 more than half were 1 to 10 degrees off it, some by just what the AC's own speed would make. Why is not known: the log now says both numbers. On its way such a bullet is mended too.
+- `+0xCE0` who fired it, `+0x12F8` the weapon slot, `[+0x110][+0x194]` its state (2: it flies), `+0x22C` bit 0: begun and not over. The live ones hang together from the manager's `+0x08` over `+0x128`.
+- **A place in the pool gets its next handle the moment its bullet ends** (`+0x687600`), so an old handle never fits again.
+- All arm weapons fired in run90 had bullets with a speed: weapon types 0x0F, 0x11, 0x15 and 0x18, 360 to 750 m/s [live]. A beam that stays on the gun (kind 0x14, `+0xD2` of its row) has none that fly.
+
+### The rules of the write
+
+1. Only a bullet that the player fired out of slot 0 or 1, that started where our shot matrix said and within 12 degrees of it, and that is seen to fly along its own speed. The shoulders' are never touched.
+2. Whom it goes to is decided as it leaves, as for a bent shot (section 2: the same angles, share, choice and place on the body), and kept. Nobody there: nothing is ever written, it flies dead straight. **The lead is always given**:
+   the bullet is watched all the way, so a wrong one is mended on it. Pellets of one shot stay as far apart as they left.
+3. At most one turn for each frame flown, at most 0.5 degrees a metre, never back again, never another length. It stops at the enemy, when that is dead, or when it is no longer ahead.
+4. Just before the write: the class, the handle, the place in the pool; then two swaps of 8 bytes that take only if the speed still is what was read. If the bullet ends in that very moment, the speed of its dead place is
+   written, and the next bullet's start overwrites it whole [static].
+5. The gate shut (menu, garage, scene, loading), another player, the player dead, the manager gone, the words changed: all are let go at once, and fly on as they fly. In the pause no frame passes, so nothing is written.
+6. **It proves itself or stops.** Each turn is looked for in the next frame; twelve that the game did not take, and more than it took: off for the run. Weapons whose bullets home (10 deg/s or more), fly slower than 100 m/s,
+   or are not found in twelve shots are helped at the muzzle, and the log says which.
+
+### Hits
+
+The 102 seconds of runs 82 to 90 with helped shots (40 to 400 m, half of them within 2.1 degrees of the enemy, one in ten over 8), each made up again 20 times a shot, 530 m/s, hits in a hundred [test]:
+
+| The enemy | by hand | `bend muzzle` | `bend flight` |
+|---|---|---|---|
+| stands | 28 | 86 | 86 |
+| keeps its way at 40 m/s | 12 | 32 | 88 |
+| at 80 m/s | 7 | 18 | 89 |
+| takes a new way at 80 m/s every 0.6 s | 7 | 18 | 71 |
+
+At 300 m/s the last one is 6, 11 and 48. The left hand and the right one, mirrored: the same. At what stands it hits as often as now; **at what flies far more often**, since the muzzle's way gives no lead as it ships
+(`assist lead on` would close most of that gap at one that keeps its way, section 2). If it is too easy: smaller angles in `assist`. Made-up enemies: a capsule of 3.5 by 10 m, nothing in between.
+
+### What felt sticky?
+
+| | Does it go toward an enemy? | In run90 |
+|---|---|---|
+| The tracer, out of the muzzle beside the barrel | **yes** | 21 of the lessons' 447 shots (9 left, 12 right), by 3.2 and 3.6 degrees on average, 6.8 at most |
+| The gun, its line, the muzzle flash, the vibration | no: they come from the hand or the pose, and nothing of the help goes back into them [read in the source] | |
+| **The weapon's weight** (`light`) | no, but the gun stays behind when the hand leaves an enemy | the first run with a gun in each hand: over 2 degrees behind in 16 of 19 looks of 5 s, 3.8 at most, 18 to 31 ms |
+| Steady hands | no | never more than 0.4 degrees |
+| The game's lock box and reticle | the game's, yes | not in our logs |
+| Target Assist | turns the AC, not the view or the hands | its flag was never on; our own guess at it was, four times, 0.5 to 2.7 s: then the right stick turns the view alone |
+
+So few shots were bent that **the weight is the likelier one** [guess]. To find out, one word at a time, 30 s each, sweeping both guns over an enemy and back:
+
+1. as it is; 2. `off` in `rubiconvr_weight.txt`; 3. `light` again, and `bend off` in `rubiconvr_aim.txt`; 4. `bend flight`.
+
+Gone at 2: the weight. Gone at 3: the tracers, and 4 says whether this is the cure.
+
+### The live test
+
+1. The AC test with an enemy, `bend probe` as a line of its own: fire ten shots with each hand. `aim: flight: a bullet of the R arm's weapon ..` must say 0.00 m and 0.00 deg off our matrix (nothing locked, standing), and
+   the same metres twice at its end.
+2. `bend flight` instead: point a little beside the enemy, fire. `aim: flight: .. turned on their way`, `taken` about as many as `turns written`, `NOT taken 0`; the enemy's AP falls.
+3. Sweep, boost, both guns at once, a wall between; then `bend muzzle`, to compare.
+
+Code: `src/aim/AimAssist.h` (the maths), `BulletSteer.h` and `src/bridge/BulletFlight.h` (section 7; `tests/bullet_steer_selftest.cpp`), `ShoulderAssist.h` (section 3), `AimTargets.h` (the enemies), `AimConfig.h`, `ShotAim.cpp` (`LookForEnemies`, `Help`, `HelpShoulder`, `SayHelp`, `SayShoulderHelp`);
 `tests/aim_assist_selftest.cpp`.

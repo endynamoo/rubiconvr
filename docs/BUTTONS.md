@@ -29,7 +29,8 @@ by `button_art_selftest`; **[old]** the earlier project's look at the game's own
 | Menu | menu | the left controller's menu button | the same | the same |
 | View | not known | **nothing** | not known | **nothing** |
 
-On an Index the left hand's A and B are X and Y, and Menu is a firm press on the left trackpad [code]. The simple controller has only the two
+On an Index the left hand's A and B are X and Y, and Menu is a firm press on the left trackpad [code]. On a Steam Frame A, B, X and Y are
+all on the right controller, X and Y also on the left one's D-pad (down and up), and Menu is the View button [code, from Valve's list]. The simple controller has only the two
 triggers and Menu [code]; it gets Touch's pictures all the same.
 
 What a button does beside this is the mod's own and has no picture of the game's: a grip behind a shoulder stows the weapon
@@ -101,7 +102,7 @@ taken from it.)
 - False, and nothing drawn, where nothing on the controllers does it: the game's own picture stays.
 
 `Context` is what the action is for (point 2). `Family` comes from `xrinput::CurrentFamily()`: OpenXR's current interaction profile, looked at once a second, Touch until it
-says otherwise. OpenXR only names profiles the mod offers bindings for (Touch, Index, simple), so a Quest 3's Touch Plus or a Reverb G2 comes as the
+says otherwise. OpenXR only names profiles the mod offers bindings for (Touch, Index, Steam Frame, simple), so a Quest 3's Touch Plus or a Reverb G2 comes as the
 one the runtime translates it to. The log says `xr input: the buttons are drawn as Index` when it changes.
 
 All of them at 24, 32, 48 and 96 pixels: `cmake --build build --config Release --target button_sheet`, then `build\bin\button_sheet.exe <folder>` writes `contact.html`.

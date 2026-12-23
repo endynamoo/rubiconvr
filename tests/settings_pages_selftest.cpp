@@ -11,11 +11,13 @@
 #include <vector>
 
 #include "launcher/ControlsPage.h"
+#include "launcher/HomePage.h"
 #include "launcher/SettingsPages.h"
+#include "xr/XrBindings.h"
 
 using namespace rv::ui;
 namespace set = rv::settings;
-namespace art = rv::buttonart;
+namespace pic = rv::buttonart;  // rv::ui has an art of its own
 
 namespace {
 int g_failures = 0;
@@ -57,7 +59,10 @@ struct Bench {
     std::string ini = "; mine\r\nupdate_check=on\r\n";
     set::Parts parts;
     bool writable = true;
-    int writes = 0, scale = 100;
+    int writes = 0, scale = 100, stops = 0;
+    UpscalerNow pc;                         // what the PC has
+    std::vector<std::function<void()>> gets;  // DLSS was asked for; run one: its files are in
+    std::string log;
     Kit kit;
     PlainCanvas canvas;
     std::unique_ptr<Page> page;
@@ -69,7 +74,17 @@ struct Bench {
                     ini = f(ini);
                     ++writes;
                     return true;
-                }};
+                },
+                [this](const std::wstring&) { return log; }};
+    }
+    UpscalerDesk Upscalers() {
+        pc.looked = true, pc.card = {rv::card::kNvidia, L"NVIDIA GeForce RTX 3090"}, pc.asked = {2688, 2880};
+        return {[this] { return pc; }, [this](std::function<void()> then) { gets.push_back(std::move(then)); }, [this] { ++stops; }, [] { return false; }, [](bool) {}, [] { return std::wstring(L"Terms."); }};
+    }
+    void Jobs() {
+        const auto todo = std::move(host.jobs), done = std::move(host.dones);
+        host.jobs.clear(), host.dones.clear();
+        for (size_t i = 0; i < todo.size(); ++i) todo[i](), done[i]();
     }
     Kit::Show Show(float w) {
         return [this, w](Kit& k) {
@@ -129,14 +144,7 @@ void Graphics() {
     Bench b;
     std::wstring restored;
     int saves = 0;
-    bool saves_ok = true;
-    b.page = std::make_unique<GraphicsPage>(b.host, b.Desk(), GraphicsPage::Parts{[&] { return b.scale; },
-                                                                                 [&](int v) {
-                                                                                     b.scale = v;
-                                                                                     ++saves;
-                                                                                     return saves_ok;
-                                                                                 },
-                                                                                 [&] { return restored = L"They are back."; }});
+    b.page = std::make_unique<GraphicsPage>(b.host, b.Desk(), b.Upscalers(), GraphicsPage::Parts{[&](int v) { b.scale = v, ++saves; }, [&] { return restored = L"They are back."; }});
     b.page->Open();
     b.Tidy("Graphics");
     Check(!saves && !b.writes, "looking writes nothing");
@@ -146,18 +154,82 @@ void Graphics() {
     b.Press(L"Scale");
     Input down;
     down.kind = Input::KeyDown;
-    for (int i = 0; i < 12 && b.scale == 100; ++i) {
+    b.kit.DropFocus();
+    for (int i = 0; i < 16 && b.scale == 100; ++i) {
         down.key = Key::Tab;
         b.kit.Run(b.canvas, {804, 600}, Kit::Pass::Event, down, b.Show(804));
         down.key = Key::Left;
         b.kit.Run(b.canvas, {804, 600}, Kit::Pass::Event, down, b.Show(804));
         if (set::PresetFrom(b.ini) != set::Preset::Speed) break;
     }
-    Check(b.scale == 90 && saves == 1, "the scale, a step down: saved once");
+    Check(b.scale == 90 && saves == 1 && set::Unset(b.ini, set::kPresetKey) == kMine + "scale=90\r\n", "the scale, a step down: saved once");
     Check(b.Press(L"Restore") && b.host.asked.size() == 1 && restored.empty(), "Restore asks first");
     b.host.asked[0].then();
     Check(b.host.said == L"They are back.", "... then does it, and says what happened");
-    Check(b.Press(L"Default") && b.ini == kMine && b.scale == 100, "Default: the card, the sharpness and the scale");
+    Check(b.Press(L"Upscaling") && b.Press(L"FSR") && b.Press(L"Resolution") && b.Press(L"Index") && b.ini.find("upscale.out=out 1296x1440") != std::string::npos, "FSR, and an Index's resolution at 90 %");
+    Check(b.Press(L"Default") && b.ini == kMine && b.scale == 100 && b.stops > 0, "Default: the card, the upscaler, the sharpness, the resolution and the scale");
+}
+
+// Home's settings: the same as on the other pages, and in step with them.
+void Front() {
+    Bench b;
+    b.log = "xr input: the left hand is bound as /interaction_profiles/valve/index_controller\n";
+    HomePage::Parts parts;
+    parts.stand = [](Host&) { return ExampleStand(Stage::Ready); };
+    parts.name = L"Name", parts.version = L"1";
+    parts.front = {b.Desk(), b.Upscalers(), [&](int v) { b.scale = v; }};
+    b.page = std::make_unique<HomePage>(b.host, parts);
+    GraphicsPage graphics(b.host, b.Desk(), b.Upscalers(), {[&](int v) { b.scale = v; }, nullptr});
+    ControlsPage controls(b.host, b.Desk());
+    const auto on = [&](Page& page, std::wstring_view name) { return b.kit.Press(b.canvas, {804, 600}, name, [&](Kit& k) { page.Show(k); }); };
+    b.page->Open(), b.Jobs();
+    b.Tidy("Home");
+    Check(b.writes == 0 && b.ini == kMine, "looking at Home writes nothing");
+    Check(b.Press(L"Upscaling") && b.Press(L"FSR") && b.ini == kMine + "upscale.mode=fsr\r\nupscale.fsr_mode=fsr_mode quality\r\n" && b.gets.empty(), "Upscaling to FSR: on, with a mode, nothing is fetched");
+    b.Tidy("Home with FSR");
+    graphics.Open(), b.Jobs();
+    Check(on(graphics, L"Upscaling") && b.kit.ListAt() == set::kFsr, "the Graphics page shows the same one");
+    Check(on(graphics, L"Standard") && b.ini == kMine, "... and changes the same one");
+    b.page->Open(), b.Jobs();
+    Check(b.Press(L"Upscaling") && b.kit.ListAt() == set::kStandard && b.Press(L"DLSS"), "back on Home it is Standard; DLSS");
+    Check(b.gets.size() == 1 && b.ini == kMine, "DLSS that is not here is asked for, and until it is what was on stays on");
+    b.gets[0]();
+    Check(b.ini.find("upscale.mode=dlss\r\nupscale.dlss_mode=dlss_mode quality") != std::string::npos && b.host.said.find(L"DLSS is on") == 0, "its files are in: on, and it says so");
+    b.pc.dlss.state = rv::addon::State::Whole;
+    b.Tidy("Home with DLSS");
+    b.Press(L"Upscaling"), b.Press(L"Standard"), b.Press(L"Upscaling");
+    Check(b.Press(L"DLSS") && b.gets.size() == 1, "again: nothing is asked for twice");
+    b.ini = kMine;
+    b.page->Open(), b.Jobs();
+
+    Check(b.Press(L"Resolution") && b.Press(L"Quest 3") && b.ini == kMine + "resolution=quest3\r\nupscale.out=out 2064x2208\r\n" && b.scale == 100, "Resolution: a Quest 3's");
+    Input key;
+    key.kind = Input::KeyDown;
+    const auto type = [&](Key k) { key.key = k, b.kit.Run(b.canvas, {804, 600}, Kit::Pass::Event, key, b.Show(804)); };
+    b.kit.DropFocus();
+    for (int i = 0; i < 9 && b.scale == 100; ++i) type(Key::Tab), type(Key::Left);  // the drop-downs before it take no notice of Left
+    type(Key::Left);
+    Check(b.scale == 80 && b.ini == kMine + "resolution=quest3\r\nupscale.out=out 1648x1768\r\nscale=80\r\n", "Scale: two steps down, and the pixels go with it");
+    b.Tidy("Home with a resolution");
+    graphics.Open(), b.Jobs();
+    Check(on(graphics, L"Resolution") && b.kit.ListAt() == 1 && on(graphics, L"Auto") && b.ini == kMine + "scale=80\r\n", "the Graphics page has the same resolution; Auto: only the scale is left");
+    b.ini = kMine;
+    b.page->Open(), b.Jobs();
+
+    Check(b.Press(L"Controllers") && b.Press(L"Frame") && b.ini == kMine + "icons.buttons=buttons frame\r\n", "Controllers: the Frame's");
+    b.Tidy("Home with a Frame's controllers");
+    Check(b.Press(L"Buttons") && b.host.went == L"Controls", "... and on to the Controls page");
+    controls.Open(), b.Jobs();
+    Check(on(controls, L"Controllers") && b.kit.ListAt() == 3 && on(controls, L"Auto") && b.ini == kMine, "which shows the same; Auto again: no line stays");
+    b.writable = false, b.host.said.clear();
+    b.page->Open(), b.Jobs();
+    Check(b.Press(L"Upscaling") && b.Press(L"FSR") && b.ini == kMine && b.host.said.find(L"could not") != std::wstring::npos, "a folder that takes no file: it says so");
+    b.writable = true;
+    b.parts[L"rubiconvr_upscale.txt"] = {{false, true}, ""}, b.parts[L"rubiconvr_icons.txt"] = {{false, true}, ""};
+    b.page->Open(), b.Jobs();
+    Check(!b.Press(L"Upscaling") && !b.Press(L"Controllers") && b.Press(L"Resolution"), "switched off by a .off name: not to be pressed");
+    b.kit.DropFocus();
+    b.Tidy("Home with files by hand");
 }
 
 void Headset() {
@@ -204,22 +276,70 @@ void Controls() {
         b.Tidy("Controls with the game's own ways, " + Narrow(tab));
     }
     Check(b.writes == 0, "nothing is written there");
+    for (const wchar_t* who : {L"Index", L"Frame"}) {
+        b.Press(L"Controllers"), b.Press(who);
+        for (const wchar_t* tab : {L"Buttons", L"Reload"}) {
+            b.Press(tab);
+            b.Tidy("Controls of " + Narrow(who) + ", " + Narrow(tab));
+        }
+    }
+    LastGame none, index;
+    index.controllers = true, index.family = pic::Family::Index;
+    Check(ShownFamily(0, none) == pic::Family::Touch && ShownFamily(0, index) == pic::Family::Index && ShownFamily(1, index) == pic::Family::Touch && ShownFamily(3, index) == pic::Family::Frame,
+          "whose words: Auto's are the last game's, else what was picked");
+    // The page and the bindings cannot name different buttons: each name has the hand and the button of every path of its action.
+    using rv::padmap::Source;
+    namespace xb = rv::xrbindings;
+    const struct {
+        pic::Family family;
+        Source source;
+        xb::Act act;
+        const char* paths[2];
+        const wchar_t* says;
+    } bound[] = {{pic::Family::Index, Source::A, xb::Act::A, {"/user/hand/right/input/a/click"}, L"A, on the right controller"},
+                 {pic::Family::Index, Source::B, xb::Act::B, {"/user/hand/right/input/b/click"}, L"B, on the right controller"},
+                 {pic::Family::Index, Source::X, xb::Act::X, {"/user/hand/left/input/a/click"}, L"A, on the left controller"},
+                 {pic::Family::Index, Source::Y, xb::Act::Y, {"/user/hand/left/input/b/click"}, L"B, on the left controller"},
+                 {pic::Family::Index, Source::Menu, xb::Act::Menu, {"/user/hand/left/input/trackpad/force"}, L"Press the left trackpad firmly"},
+                 {pic::Family::Frame, Source::A, xb::Act::A, {"/user/hand/right/input/a/click"}, L"A"},
+                 {pic::Family::Frame, Source::B, xb::Act::B, {"/user/hand/right/input/b/click"}, L"B"},
+                 {pic::Family::Frame, Source::X, xb::Act::X, {"/user/hand/right/input/x/click", "/user/hand/left/input/dpad_down/click"}, L"X, or down on the left D-pad"},
+                 {pic::Family::Frame, Source::Y, xb::Act::Y, {"/user/hand/right/input/y/click", "/user/hand/left/input/dpad_up/click"}, L"Y, or up on the left D-pad"},
+                 {pic::Family::Frame, Source::Menu, xb::Act::Menu, {"/user/hand/left/input/view/click"}, L"View, on the left controller"}};
+    bool agree = true;
+    for (const auto& w : bound) {
+        std::vector<std::string> have, want;
+        for (const xb::Profile& p : xb::kProfiles) {
+            if (pic::FamilyOf(p.path) != w.family) continue;
+            for (size_t i = 0; i < p.count; ++i)
+                if (p.bindings[i].act == w.act) have.push_back(p.bindings[i].path);
+        }
+        for (const char* path : w.paths)
+            if (path) want.push_back(path);
+        agree = agree && have == want && PressText({true, w.source}, false, w.family) == w.says;
+    }
+    Check(agree, "an Index's and a Frame's buttons are called what xr/XrBindings.h binds");
+    Check(ForThumbs(kWays[1].text, pic::Family::Index).find(L"trackpad") != std::wstring::npos && ForThumbs(kWays[1].text, pic::Family::Frame).find(L"Hold the bumper and roll") == 0 && ForThumbs(kWays[1].text, pic::Family::Touch) == kWays[1].text,
+          "a thumbrest where there is one");
+    const std::wstring places = ForPlaces(kChangePlaces, pic::Family::Index);
+    Check(places.find(L"you press the right B, and") != std::wstring::npos && places.find(L"you press the left A. ") != std::wstring::npos && ForPlaces(kChangePlaces, pic::Family::Frame) == kChangePlaces,
+          "the two that change places, by an Index's names");
 
-    const std::pair<art::Button, const wchar_t*> says[] = {{art::Button::X, L"B"},                       // the two change places in a mission
-                                                           {art::Button::B, L"X"},
-                                                           {art::Button::A, L"A"},
-                                                           {art::Button::Y, L"Y"},
-                                                           {art::Button::LT, L"Left trigger"},
-                                                           {art::Button::RB, L"Right grip"},
-                                                           {art::Button::L3, L"Click the left stick"},
-                                                           {art::Button::RLeftRight, L"Right stick, sideways"},
-                                                           {art::Button::DUp, L"Right stick up"},
-                                                           {art::Button::DDown, L"Right stick down"},
-                                                           {art::Button::DLeft, L"Nothing yet"}};
+    const std::pair<pic::Button, const wchar_t*> says[] = {{pic::Button::X, L"B"},                       // the two change places in a mission
+                                                           {pic::Button::B, L"X"},
+                                                           {pic::Button::A, L"A"},
+                                                           {pic::Button::Y, L"Y"},
+                                                           {pic::Button::LT, L"Left trigger"},
+                                                           {pic::Button::RB, L"Right grip"},
+                                                           {pic::Button::L3, L"Click the left stick"},
+                                                           {pic::Button::RLeftRight, L"Right stick, sideways"},
+                                                           {pic::Button::DUp, L"Right stick up"},
+                                                           {pic::Button::DDown, L"Right stick down"},
+                                                           {pic::Button::DLeft, L"Nothing yet"}};
     for (const auto& [button, text] : says)
-        Check(PressText(art::PressFor(button, art::Context::Play)) == text, std::string("the game's ") + art::Name(button) + " is " + Narrow(text));
+        Check(PressText(pic::PressFor(button, pic::Context::Play)) == text, std::string("the game's ") + pic::Name(button) + " is " + Narrow(text));
     bool all = true;
-    for (const ControlLine& c : kControls) all &= art::PressFor(c.button, art::Context::Play).bound;
+    for (const ControlLine& c : kControls) all &= pic::PressFor(c.button, pic::Context::Play).bound;
     Check(all, "every line of the table has a button");
 }
 
@@ -249,7 +369,10 @@ std::string Trim(std::string s) {
 std::string Plain(std::string s, bool* test) {
     constexpr const char* kFlask = "\xF0\x9F\xA7\xAA";
     for (size_t at; (at = s.find("**")) != std::string::npos;) s.erase(at, 2);
-    for (size_t at; (at = s.find(kFlask)) != std::string::npos;) s.erase(at, 4), *test = true;
+    for (size_t at; (at = s.find(kFlask)) != std::string::npos;) {
+        const bool blank = at > 0 && s[at - 1] == ' ';  // "Valve Index <flask> | ..."
+        s.erase(blank ? at - 1 : at, blank ? 5 : 4), *test = true;
+    }
     return Trim(s);
 }
 std::string Capital(std::string s) {
@@ -340,6 +463,18 @@ void SameAsTheGuide() {
     Check(flat.find(Utf8(kChangePlaces)) != std::string::npos, "Menus: the two buttons that change places");
     same(words({kGood}, {std::size(kGood)}), section("Good to know").lines, "Good to know");
 
+    // "On other controllers": a row for each button that is called something else there.
+    using rv::padmap::Source;
+    std::vector<GuideLine> names = {{"Touch", "Valve Index | Steam Frame", true}};
+    for (const Source s : {Source::A, Source::B, Source::X, Source::Y, Source::Menu, Source::LeftThumbRest}) {
+        const auto called = [&](pic::Family f) {
+            const std::string name = Utf8(PressText({true, s}, false, f));
+            return s == Source::LeftThumbRest && f == pic::Family::Touch ? std::string("Thumbrest") : name;
+        };
+        names.push_back({called(pic::Family::Touch), called(pic::Family::Index) + " | " + called(pic::Family::Frame)});
+    }
+    same(names, section("On other controllers").lines, "On other controllers");
+
     // The angle in the guide is the one that ships, and the page follows the one that is set.
     const set::Shown angle = set::Look(set::Of(set::Id::Angle), {}, "");
     Check(std::wstring(kBody[1].text).find(std::to_wstring(angle.normal) + L" degrees") != std::wstring::npos, "the guide's angle is the one that ships");
@@ -352,7 +487,7 @@ void Pictures() {
     SettingsDesk none{[](set::Parts*, std::string*) { Check(false, "a picture reads nothing"); },
                       [](const std::function<std::string(std::string)>&) { return Check(false, "a picture writes nothing"), false; }};
     std::vector<std::unique_ptr<Page>> pages;
-    pages.push_back(std::make_unique<GraphicsPage>(host, none, GraphicsPage::Parts{}));
+    pages.push_back(std::make_unique<GraphicsPage>(host, none, UpscalerDesk{}, GraphicsPage::Parts{}));
     pages.push_back(std::make_unique<HeadsetPage>(host, none, nullptr));
     pages.push_back(std::make_unique<ComfortPage>(host, none));
     pages.push_back(std::make_unique<CombatPage>(host, none));
@@ -374,6 +509,7 @@ int main() {
     Combat();
     Comfort();
     Graphics();
+    Front();
     Headset();
     Controls();
     SameAsTheGuide();

@@ -39,6 +39,7 @@
 #include "render/FramePace.h"
 #include "render/FrameRing.h"
 #include "render/PresentHook.h"
+#include "spectator/Spectator.h"
 #include "ui/UiPass.h"
 #include "ui/UiSplit.h"
 #include "xr/GameEyeSource.h"
@@ -46,6 +47,7 @@
 #include "xr/ScreenMath.h"
 #include "xr/XrExit.h"
 #include "xr/XrAimDots.h"
+#include "xr/XrBindings.h"
 #include "xr/XrStereo.h"
 #include "xr/XrInput.h"
 #include "xr/XrUi.h"
@@ -91,6 +93,7 @@ XrSpace g_viewSpace = XR_NULL_HANDLE;  // the head (VIEW), to place the screen i
 panel::FloatingPanel g_screenPanel;
 bool g_screenFixed = false;
 bool g_cylinder = false;  // XR_KHR_composition_layer_cylinder enabled (the VR UI's curved HUD)
+bool g_frameControllers = false;  // XR_VALVE_frame_controller_interaction enabled (xr/XrBindings.h kFrame)
 XrTime g_panelTime = 0;                // the display time of the follow's last update (0: none yet)
 panel::LogGate g_glideLog;
 XrViewConfigurationType g_viewConfig = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -238,16 +241,17 @@ bool TryCreateSession() {
     xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr);
     std::vector<XrExtensionProperties> extensions(count, {XR_TYPE_EXTENSION_PROPERTIES});
     xrEnumerateInstanceExtensionProperties(nullptr, count, &count, extensions.data());
-    bool d3d12 = false, cylinder = false;
+    bool d3d12 = false, cylinder = false, frameControllers = false;
     for (const XrExtensionProperties& e : extensions) {
         if (std::strcmp(e.extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) d3d12 = true;
         if (std::strcmp(e.extensionName, XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) cylinder = true;
+        if (std::strcmp(e.extensionName, xrbindings::kFrameExtension) == 0) frameControllers = true;
     }
     if (!d3d12) {
         Log("xr: the runtime does not offer %s (or no runtime is there)", XR_KHR_D3D12_ENABLE_EXTENSION_NAME);
         return false;
     }
-    const char* enabled[2] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME, nullptr};
+    const char* enabled[3] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME, nullptr, nullptr};
     uint32_t enabledCount = 1;
     // The VR UI's curved HUD (ui/HudCurve.h, docs/VR-UI.md 3b): the cylinder layer, enabled only when the runtime
     // offers it and rubiconvr_vr_ui.txt says `on` (nothing changes without the file); else the flat quad.
@@ -262,6 +266,12 @@ bool TryCreateSession() {
             Log("xr: the runtime does not offer %s: the VR UI's HUD stays a flat quad",
                 XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
         }
+    }
+    // The Steam Frame's own controllers (xr/XrBindings.h kFrame): only SteamVR offers it.
+    g_frameControllers = frameControllers;
+    if (frameControllers) {
+        enabled[enabledCount++] = xrbindings::kFrameExtension;
+        Log("xr: the runtime offers %s: enabled", xrbindings::kFrameExtension);
     }
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
     createInfo.enabledExtensionCount = enabledCount;
@@ -382,7 +392,7 @@ bool TryCreateSession() {
     Log("xr: session made; swapchain formats offered (DXGI): %s", list.c_str());
     // The VR controls (xr/XrInput.h): attached once, before xrBeginSession. Without them the
     // screen still works.
-    xrinput::Create(g_instance, g_session);
+    xrinput::Create(g_instance, g_session, g_frameControllers);
     // Native stereo's headset side (xr/XrStereo.h): the poses for the game's camera every frame; the
     // projection layer with rubiconvr_stereo_test.txt.
     xrstereo::SessionInfo stereoInfo;
@@ -808,6 +818,19 @@ void UpdateScreenPanel(XrTime displayTime) {
     }
 }
 
+// The screen of menus and scenes as submitted, for the window's copy of what the headset shows (spectator/Spectator.h).
+spectator::Shape SpectatorScreen(bool bent, const XrCompositionLayerCylinderKHR& c, const XrCompositionLayerQuad& q) {
+    const XrPosef& at = bent ? c.pose : q.pose;
+    spectator::Shape s;
+    s.pose = {{at.orientation.x, at.orientation.y, at.orientation.z, at.orientation.w}, {at.position.x, at.position.y, at.position.z}};
+    s.curved = bent;
+    s.widthM = q.size.width;
+    s.heightM = bent ? c.radius * c.centralAngle / c.aspectRatio : q.size.height;
+    s.radiusM = bent ? c.radius : 0;
+    s.angleRad = bent ? c.centralAngle : 0;
+    return s;
+}
+
 // A headset frame with nothing in it: the frame loop goes on until the runtime lets the session end.
 void EmptyFrame() {
     SetStage(ring::Stage::WaitFrame);
@@ -999,6 +1022,19 @@ void RunSession() {
         if (frameState.shouldRender && uiLayer) {
             if (const XrCompositionLayerBaseHeader* reticle = xrui::ReticleLayer()) layers[layerCount++] = reticle;
             layers[layerCount++] = uiLayer;
+        }
+        // The same for the game's window (spectator/Spectator.h; off: one load): where this frame's layers are.
+        if (spectator::Wanted() && baseLayers) {
+            spectator::Layers seen;
+            if (xrstereo::ReadPose(&seen.head) && seen.head.valid) {
+                seen.tickMs = GetTickCount64();
+                seen.eyes = stereoLayer && layers[0] == stereoLayer ? 1u : 0u;
+                if (!seen.eyes) seen.screen = SpectatorScreen(layers[0] == reinterpret_cast<const XrCompositionLayerBaseHeader*>(&curved), curved, quad);
+                seen.hud = uiLayer && xrui::HudPlaceNow(&seen.place) ? 1u : 0u;
+                seen.cut = seen.hud && xrui::ReticleCut(&seen.reticle) ? 1u : 0u;
+                seen.marks = xraimdots::Shows(&seen.dots) && play ? 1u : 0u;
+                spectator::NoteHeadsetFrame(seen);
+            }
         }
         SetStage(ring::Stage::EndFrame);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};

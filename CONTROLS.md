@@ -1,6 +1,6 @@
 # Controls: Rubicon Eyes
 
-For the Quest 3's Touch controllers; notes for others are at the end. The launcher's **Controls** page shows the same. Back to the [README](README.md).
+For the Quest 3's Touch controllers; [what others call these buttons](#on-other-controllers) is near the end. The launcher's **Controls** page shows the same, in the words of the controllers you pick there. Back to the [README](README.md).
 
 This is how alpha release candidate 1 plays. 🧪 means built, but not tried in the headset yet.
 
@@ -45,7 +45,7 @@ An empty gun throws its magazine out, and a magazine glows orange at each of you
 2. **Seat:** bring the magazine to the gun. Close to it, it is pulled into place. **Slam it in and you get extra rounds.**
 3. **Rack:** the part on top of the gun glows. Take it with the grip, pull it back and let go.
 
-- **The quick way:** hold the gun's own grip and bring the empty gun down onto the magazine at your hip. No extra rounds.
+- **The quick way:** bring the empty gun down onto the magazine at your hip, no button needed. No extra rounds.
 - **Not empty yet?** 🧪 Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.
 - **No hand free?** 🧪 After about 15 seconds the game loads the gun for you.
 - **Single shots, energy weapons and shoulder weapons** are always loaded by the game.
@@ -65,9 +65,24 @@ At a hip, the grip takes a magazine only while one is needed. Everywhere else it
 The game still draws a gamepad's buttons. In a mission two of them change places: where it writes **X** (quick boost) you press **B**, and where it writes
 **B** (boost) you press **X**. Its D-pad up and down are your right stick up and down.
 
+## On other controllers
+
+| Touch | Valve Index 🧪 | Steam Frame 🧪 |
+|---|---|---|
+| A | A, on the right controller | A |
+| B | B, on the right controller | B |
+| X | A, on the left controller | X, or down on the left D-pad |
+| Y | B, on the left controller | Y, or up on the left D-pad |
+| Menu, on the left controller | Press the left trackpad firmly | View, on the left controller |
+| Thumbrest | Trackpad | Bumper |
+
+The headset's software says which controllers you hold. If the launcher's Controls page, or the button pictures in the game 🧪, show the wrong ones, pick yours under
+**Controllers** in the launcher. That changes pictures and words only: what each button does stays the same.
+
 ## Good to know
 
 - **The view sits off to one side?** Recentre with your headset's own button.
 - **Valve Index:** the left hand's A and B are X and Y, and Menu is a firm press on the left trackpad. 🧪
+- **Steam Frame:** A, B, X and Y are where they are written, on the right controller; X and Y are also down and up on the left D-pad. Menu is the View button. To drop a magazine that is not empty, hold the bumper instead of the thumbrest. 🧪
 - **Other controllers** work as far as your OpenXR software translates them to Touch. 🧪
 - **A gamepad** still works.

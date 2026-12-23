@@ -22,12 +22,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "aim/BarrelAim.h"
 #include "body/VrikMath.h"
 #include "body/VrikPlan.h"
 #include "body/VrikSolution.h"
+#include "body/WeaponWeight.h"
 
 namespace rv::vrik {
 
@@ -49,6 +51,8 @@ struct BodyRig {
     std::vector<int> armTree[2], torsoTree;  // parents before children
     std::vector<int> carriers;               // what turns the shoulders: the bones from the chest's turn to both upper arms, without either
     std::vector<int> jointTree[2];           // from the shoulder joint on (the arm with what it hangs from)
+    std::vector<int> loose[2];               // its bones whose place in their parent is fixed (body/ArmGrip.h): all but the three ArmOffsets knows
+    std::vector<uint8_t> inHand;             // 1: it hangs from a Hand bone: the weapon, the fingers
     V3 palm[2];                              // the grip of the gun in the hand bone's frame: where the player's hand is
     V3 fingersOwn[2], acrossOwn[2];          // the hand's own directions in that frame (HandAxes)
     bool haveAxes[2] = {};
@@ -61,6 +65,9 @@ struct BodyRig {
     V3 hinge[2];                             // the elbow's hinge in the upper arm's own frame
     V3 coneLocal[2];                         // the rest upper arm's direction in the shoulder joint's frame
     int coneBone[2] = {-1, -1};
+    // Why no arms can be put on it ("": they can): in a few words that stay, and all of it with the names and the numbers.
+    const char* why = "no skeleton was looked at yet";
+    std::string whyAll = why;
 
     bool Usable() const { return n > 0 && n <= kMostBones && arm[0].Usable() && arm[1].Usable() && head >= 0; }
 };
@@ -79,16 +86,54 @@ inline V3 RestHinge(const std::vector<Qs>& rest, const ArmBones& a) {
     return {0, 0, h.z < 0 ? -1.0f : 1.0f};
 }
 
+// What an arm lacks ("": nothing): FindArm's rule (body/VrikMath.h) in words.
+inline std::string ArmLacks(const std::vector<std::string>& names, const std::vector<int16_t>& parents, int side) {
+    const std::string p = side == 0 ? "L_" : "R_";
+    const int upper = FindBone(names, p + "UpperArm"), fore = FindBone(names, p + "ForeArm"), hand = FindBone(names, p + "Hand");
+    if (upper < 0) return "no " + p + "UpperArm";
+    if (fore < 0) return "no " + p + "ForeArm";
+    if (hand < 0) return "no " + p + "Hand";
+    if (!IsUnder(parents, fore, upper)) return p + "ForeArm does not hang from " + p + "UpperArm";
+    if (!IsUnder(parents, hand, fore)) return p + "Hand does not hang from " + p + "ForeArm";
+    return FindArm(names, parents, side).Usable() ? "" : p + "Wrist is not between " + p + "ForeArm and " + p + "Hand";
+}
+
+// Each reason for itself: run90's log named four at once, and the one it was could only be guessed from the bone count.
+inline void SayWhyNot(const std::vector<std::string>& names, const std::vector<int16_t>& parents, BodyRig* r) {
+    r->why = "";
+    r->whyAll.clear();
+    const auto add = [&](const char* why, const std::string& all) {
+        if (!r->why[0]) r->why = why;
+        r->whyAll += (r->whyAll.empty() ? "" : "; ") + all;
+    };
+    if (r->n > kMostBones)
+        add("the skeleton has more bones than there is room for", "it has " + std::to_string(r->n) + " bones, and there is room for " + std::to_string(kMostBones));
+    if (r->head < 0) add("the skeleton has no Head bone", "it has no Head bone");
+    for (int side = 0; side < 2; ++side) {
+        const std::string lacks = ArmLacks(names, parents, side);
+        if (!lacks.empty()) add(side == 0 ? "the skeleton has no whole left arm" : "the skeleton has no whole right arm", std::string(side == 0 ? "its left" : "its right") + " arm is not whole: " + lacks);
+    }
+}
+
 inline BodyRig MakeBodyRig(const std::vector<std::string>& names, const std::vector<int16_t>& parents, const std::vector<Qs>& rest) {
     BodyRig r;
     const int n = static_cast<int>(std::min({names.size(), parents.size(), rest.size()}));
-    if (n <= 0 || static_cast<size_t>(n) != parents.size()) return r;
+    if (n <= 0 || static_cast<size_t>(n) != parents.size()) {
+        r.why = parents.empty() ? "the skeleton has no bones" : "the skeleton's rest pose or its bones' names could not be read";
+        r.whyAll = "of its " + std::to_string(parents.size()) + " bones the rest pose has " + std::to_string(rest.size()) + ", and " + std::to_string(names.size()) + " have a name";
+        return r;
+    }
     r.parents = parents;
     r.restLocal.assign(rest.begin(), rest.begin() + n);
     r.restModel.resize(static_cast<size_t>(n));
     std::vector<int> depth(static_cast<size_t>(n), 0);
     for (int i = 0; i < n; ++i) {
-        if (!ModelFromLocal(r.restLocal, parents, i, &r.restModel[i])) return BodyRig{};  // a loop or a bad parent
+        if (!ModelFromLocal(r.restLocal, parents, i, &r.restModel[i])) {  // a loop or a bad parent
+            BodyRig none;
+            none.why = "the skeleton's bones are no tree";
+            none.whyAll = "bone " + std::to_string(i) + " of its " + std::to_string(n) + " hangs from no other, or from itself";
+            return none;
+        }
         for (int p = parents[i]; p >= 0; p = parents[p]) ++depth[i];
         r.order.push_back(i);
     }
@@ -96,6 +141,7 @@ inline BodyRig MakeBodyRig(const std::vector<std::string>& names, const std::vec
     r.n = n;
     r.head = FindBone(names, "Head");
     for (int side = 0; side < 2; ++side) r.arm[side] = FindArm(names, parents, side);
+    SayWhyNot(names, parents, &r);
     if (!r.Usable()) return r;
     auto tree = [&](int root) {
         std::vector<int> t;
@@ -138,6 +184,11 @@ inline BodyRig MakeBodyRig(const std::vector<std::string>& names, const std::vec
         const ArmBones& a = r.arm[side];
         r.armTree[side] = tree(a.upper);
         r.jointTree[side] = tree(a.joint >= 0 && IsUnder(parents, a.upper, a.joint) ? a.joint : a.upper);
+        r.inHand.resize(static_cast<size_t>(n), 0);
+        for (int b : r.jointTree[side]) {
+            if (b != r.jointTree[side].front() && b != a.fore && b != a.wrist) r.loose[side].push_back(b);
+            if (b != a.hand && IsUnder(parents, b, a.hand)) r.inHand[static_cast<size_t>(b)] = 1;
+        }
         {
             // The hand bone is the wrist; a hand holds its gun by the weapon bone, 0.64 m on (0.573, 0.212, 0.175 live).
             const Qs& hand = r.restModel[a.hand];
@@ -177,6 +228,7 @@ struct GamePose {
     int apart = 0;          // leg bones that stand in the model array where the local one does not put them
     float hipsApart = 0;    // ... and by how many metres the hips do (the most one of them)
     std::vector<Qs> local, model;
+    std::vector<uint8_t> keep;  // 1: `local` is ours for this bone (body/ArmGrip.h), and goes into the game's array with every answer
 };
 
 // How far a bone that carries the chest may be from its parent, over its length at rest: a tank's hips are 2 m up at rest, a
@@ -194,9 +246,14 @@ inline constexpr float kHipsMove = 8.0f;
 // there. That is no torn look. It was taken for one until run81: everything above the hips is ours by then, so the legs were all
 // that was left to ask; a quarter of a second later the arms went to the game's, the game's own upper body then agreed, they
 // came back, and so on, once to twice a second. So the legs are not asked, and the hips are where they are drawn.
+//
+// `mixed`: as until run89, a bone whose two arrays disagree got its place from the model values of itself and its parent, also when
+// those were kept by the ledger. They may be seconds apart: the game writes some bones of an arm again and leaves others (it does
+// when it fires on the move), and a weapon of then against a hand of now lay metres beside it (docs/VRIK-V1-BUILD.md 14).
 inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, const std::vector<uint8_t>& local, const Ledger& ledger,
-                     const GamePose* last, GamePose* out, bool footing = true) {
+                     const GamePose* last, GamePose* out, bool footing = true, bool mixed = false) {
     out->ok = false;
+    out->keep.clear();
     out->bone = -1;
     out->apart = 0;
     out->hipsApart = 0;
@@ -276,7 +333,7 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
             }
             // A bone the game places in the model array alone (a weapon bone stood 4.5 m from its local place in
             // three of run51's looks): it keeps that place against its parent.
-            if (!same && p >= 0 && rig.need[i] == 1 && WholeQs(m[i]) && WholeQs(m[p])) {
+            if (!same && p >= 0 && rig.need[i] == 1 && (mixed || !ours[i]) && WholeQs(m[i]) && WholeQs(m[p])) {
                 const Kept *a = ledger.Live(Array::Model, i), *b = ledger.Live(Array::Model, p);
                 if ((!a || a->sane) && (!b || b->sane)) l[i] = LocalFromModel(m[p], m[i]);
             }
@@ -286,6 +343,11 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
             return false;
         }
     }
+    // None of the upper body's bones is scaled when the game is done [live, run58: 3534 looks]. The hundredth that passes for whole
+    // came back a little larger every time it went through the arrays (runs 65 to 82).
+    if (!mixed)
+        for (int i = 0; i < rig.n; ++i)
+            if (rig.need[i]) l[i].s = {1, 1, 1};
     out->bone = -1;
     out->local.swap(l);
     out->model.resize(n);
@@ -475,6 +537,11 @@ struct SolveInput {
     Quat lean;                       // the physics body's whole rotation undone after its yaw (identity: it stands upright)
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
     void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
+    // Steady hands and the weapon's weight (body/WeaponWeight.h); nullptr: the arms follow the hands as they come. `grip` and `aim`
+    // stay the real hand; `handClock`: seconds, when it was looked at.
+    const heft::Config* feel = nullptr;
+    heft::Load load[2];
+    double handClock = 0;
 };
 
 // A place in the world in the model of an AC that stands at `at`: the camera's eye as the arms need it. Both are of the
@@ -499,6 +566,7 @@ struct ArmReport {
     float offDeg = 0;    // the posed barrel from the ray asked for
     float bendDeg = 0;   // the ray asked for from the forearm
     bool limited = false;  // the wrist limit held the barrel short of it
+    float trailDeg = 0;    // the weapon's weight: so far the gun points behind the real hand (`asked for` is after it)
     V3 muzzle, barrel;   // model space; `barrel` unit
     V3 viewMuzzle, viewBarrel;  // the same in the view base's frame, from the eyes (x right, y up, z ahead)
 };
@@ -652,6 +720,10 @@ private:
         ElbowKeeper elbow;
         float elbowWay = 0;      // aim::ElbowBehindGun's
         aim::SteadyTurn steady;  // the barrel asked for, in the VIEW's frame (aim::AskedBarrel)
+        heft::Held held;         // the weapon in that hand: steadied, and as heavy as it is (before the two above)
+        bool trails = false;     // ... it points elsewhere than the real hand now, whose goal this is (for the reloads by hand):
+        HandGoal real;
+        Quat realAsked;
         // This frame's, from Goal().
         bool on = false;         // the fade is up and there is a goal
         MapSettings map;
@@ -759,13 +831,24 @@ private:
         s.map.fromShoulder = c.fromShoulder;
         const bool hand = r.on && in.hand[side] && in.haveHead && !in.leave[side];
         if (hand) {
-            stereo::Pose grip = in.grip[side];
+            stereo::Pose grip = in.grip[side], aim = in.aim[side];
+            if (in.feel) s.held.Step(*in.feel, in.load[side], in.handClock, in.aiming[side], &grip, &aim);
+            else s.held.Reset();
+            const bool still = in.feel && in.feel->Steady();  // once is enough
+            r.trailDeg = s.held.TrailDeg();
             const float mirror = side == 0 ? -1.0f : 1.0f;
             const float* o = c.wristOffset;
-            grip.q = QMul(grip.q, QMul(AxisAngle({0, 1, 0}, mirror * o[1] * kRad),
-                                       QMul(AxisAngle({1, 0, 0}, o[0] * kRad), AxisAngle({0, 0, 1}, mirror * o[2] * kRad))));
+            const Quat onGrip = QMul(AxisAngle({0, 1, 0}, mirror * o[1] * kRad), QMul(AxisAngle({1, 0, 0}, o[0] * kRad), AxisAngle({0, 0, 1}, mirror * o[2] * kRad)));
+            grip.q = QMul(grip.q, onGrip);
             s.goal.Step(MapHand(ref_, head_, grip, V3{}, side, s.map), dt, c.smooth);  // map.yawRad 0: in the view's frame
-            if (in.aiming[side]) s.steady.Step(aim::AskedBarrel(ref_, in.aim[side], c.aimOffset[side]), dt, c.steadyHz, c.steadyBeta);
+            if (in.aiming[side]) s.steady.Step(aim::AskedBarrel(ref_, aim, c.aimOffset[side]), dt, still ? 0 : c.steadyHz, c.steadyBeta);
+            s.trails = r.trailDeg > 0;
+            if (s.trails) {
+                grip = in.grip[side];
+                grip.q = QMul(grip.q, onGrip);
+                s.real = MapHand(ref_, head_, grip, V3{}, side, s.map);
+                s.realAsked = aim::AskedBarrel(ref_, in.aim[side], c.aimOffset[side]);
+            }
         }
         r.fade = s.fade.Step(hand && good, in.now, dt);
         s.on = r.fade > 0 && c.weight > 0 && s.goal.have;
@@ -773,6 +856,8 @@ private:
             if (!(r.fade > 0)) {
                 s.goal.Reset();
                 s.steady.Reset();
+                s.held.Reset();
+                s.trails = false;
                 s.have = false;
             }
             return;
@@ -798,10 +883,32 @@ private:
         ArmReport& r = step_.rep->arm[side];
         Quat turn;
         const bool own = c.handPalm && c.wrist && HandTurn(rig, side, arm_[side], r, &turn);
+        const V3 palm = r.goal.grip;
         if (own) r.goal.grip = r.goal.grip - Rot(turn, rig.palm[side]);
-        if (in.pullGoal) in.pullGoal(side, &r.goal);
+        if (in.pullGoal && arm_[side].trails) PullReal(rig, c, in, side, palm, own);
+        else if (in.pullGoal) in.pullGoal(side, &r.goal);
         r.palm = r.goal.grip;
         if (own && HandTurn(rig, side, arm_[side], r, &turn)) r.palm = r.goal.grip + Rot(turn, rig.palm[side]);
+    }
+
+    // The reloads are told where the REAL hand is, not the one that holds a heavy gun; what they pull it by goes on top of that one.
+    void PullReal(const BodyRig& rig, const Config& c, const SolveInput& in, int side, V3 palm, bool own) {
+        ArmState& s = arm_[side];
+        ArmReport& r = step_.rep->arm[side];
+        ArmReport real = r;
+        const V3 from = c.fromShoulder ? palm - Rot(in.lean, BaseToModel(s.goal.g.grip, s.map)) : origin_;
+        real.goal.grip = Rot(in.lean, BaseToModel(s.real.grip, s.map)) + from;
+        real.goal.fingers = Rot(in.lean, BaseToModel(s.real.fingers, s.map));
+        real.goal.thumb = Rot(in.lean, BaseToModel(s.real.thumb, s.map));
+        ArmState as = s;
+        if (as.steady.have) as.asked = aim::BarrelToModel(s.realAsked, s.map, in.lean);
+        Quat turn;
+        if (own && HandTurn(rig, side, as, real, &turn)) real.goal.grip = real.goal.grip - Rot(turn, rig.palm[side]);
+        const HandGoal before = real.goal;
+        in.pullGoal(side, &real.goal);
+        r.goal.grip = r.goal.grip + (real.goal.grip - before.grip);
+        r.goal.fingers = UnitOr(r.goal.fingers + (real.goal.fingers - before.fingers), r.goal.fingers);
+        r.goal.thumb = UnitOr(r.goal.thumb + (real.goal.thumb - before.thumb), r.goal.thumb);
     }
 
     // The arm's reach from shoulder to hand bone, with `arm_length`: straight as far as the elbow goes, and folded.
@@ -1056,7 +1163,7 @@ inline bool MakeSolution(const BodyRig& rig, const GamePose& pose, const std::ve
     s->tickMs = tickMs;
     ++s->count;
     s->bones = plan.ok ? rig.n : 0;
-    std::memset(s->moved, 0, sizeof(s->moved));
+    std::memset(s->moved, 0, static_cast<size_t>(rig.n));
     for (int i = 0; i < rig.n; ++i) {
         s->game[i] = s->solved[i] = pose.model[i];
         s->local[i] = pose.local[i];
@@ -1065,6 +1172,11 @@ inline bool MakeSolution(const BodyRig& rig, const GamePose& pose, const std::ve
         s->moved[w.bone] |= w.array == Array::Model ? kMovedModel : kMovedLocal;
         (w.array == Array::Model ? s->solved : s->local)[w.bone] = w.value;
     }
+    // The bones whose place is ours stand in the local array too: the game makes the model array from it, and leaves a place there as
+    // it finds it.
+    if (pose.keep.size() == static_cast<size_t>(rig.n))
+        for (int i = 0; i < rig.n; ++i)
+            if (pose.keep[i] && (s->moved[i] & kMovedModel)) s->moved[i] |= kMovedLocal;  // (`local` is the pose's own already, or the plan's)
     *why = "";
     return true;
 }

@@ -137,6 +137,12 @@ int main() {
             named = named && (f == Family::Touch) == (std::strcmp(p.name, "Oculus Touch") == 0);
         }
         Check(named, "every profile the mod offers is known by name");
+        bool same = FamilyOf("/interaction_profiles/valve/frame_controller_valve") == Family::Frame;
+        for (int i = 0; i < kButtons; ++i) {
+            const Button b = static_cast<Button>(i);
+            same = same && !Differs(Draw(b, Context::Play, Family::Frame, 32, 32), Draw(b, Context::Play, Family::Touch, 32, 32), 0.01f);
+        }
+        Check(same, "a Steam Frame is known, and its buttons have Touch's pictures: the letters are the same");
     }
 
     Check(std::string(Name(Button::LB)) == "LB" && std::string(Name(Button::RUp)) == "RUp" && std::string(Name(Button::DLeftRight)) == "DLeftRight" &&

@@ -20,16 +20,18 @@ namespace rv::ui {
 
 // Its picture out of thin lines, as the launcher draws everything: a letter in a ring, a stick from above, the handle from the side with the
 // part lit that you press.
-inline void PressPicture(Kit& kit, const Rect& box, const buttonart::Press& p) {
+inline void PressPicture(Kit& kit, const Rect& box, const buttonart::Press& p, buttonart::Family family = buttonart::Family::Touch) {
     using padmap::Source;
     if (!kit.Drawing() || !p.bound) return;
+    const bool index = family == buttonart::Family::Index;  // A and B in both hands: a small letter says which
     auto lines = [&](const char* shape, Color color, float width = 1.4f) { kit.canvas().Outline(FitShape(MakeShape(shape), {24, 24}, box), color, width); };
     auto solid = [&](const char* shape) { kit.canvas().Solid(FitShape(MakeShape(shape), {24, 24}, box), look::kAmber); };
     switch (p.source) {
         case Source::A: case Source::B: case Source::X: case Source::Y: {
+            const bool left = p.source == Source::X || p.source == Source::Y, first = p.source == Source::A || p.source == Source::X;
             lines("O12 12 10", look::kLineHot);
-            const wchar_t* const letter = p.source == Source::A ? L"A" : p.source == Source::B ? L"B" : p.source == Source::X ? L"X" : L"Y";
-            kit.canvas().Text(letter, Type::Button, box, look::kText, Align::Center);
+            kit.canvas().Text(index ? (first ? L"A" : L"B") : left ? (first ? L"X" : L"Y") : first ? L"A" : L"B", Type::Button, box, look::kText, Align::Center);
+            if (index) kit.canvas().Text(left ? L"L" : L"R", Type::Small, {box.Right() - 1, box.Bottom() - 12, 10, 14}, look::kAmber);
             break;
         }
         case Source::LeftStick: case Source::RightStick:
@@ -43,7 +45,14 @@ inline void PressPicture(Kit& kit, const Rect& box, const buttonart::Press& p) {
             lines("O12 12 10", look::kLineHot);
             solid("O12 12 5.5");
             break;
-        case Source::Menu: lines("M5 7.5 L19 7.5 M5 12 L19 12 M5 16.5 L19 16.5", look::kText); break;
+        case Source::Menu:
+            if (index) {  // the trackpad, and a press on it
+                lines("M12 2 C16.5 2 17 5 17 8 L17 16 C17 19 16.5 22 12 22 C7.5 22 7 19 7 16 L7 8 C7 5 7.5 2 12 2 Z", look::kLineHot);
+                solid("O12 12 3");
+            } else {
+                lines("M5 7.5 L19 7.5 M5 12 L19 12 M5 16.5 L19 16.5", look::kText);
+            }
+            break;
         default: {  // the handle from the side; the front of it is to the left
             lines("M9 3 L18 3 L18 8 L15 21.5 L9 21.5 L10.5 10 L9 9 Z", look::kLineHot);
             const bool trigger = p.source == Source::LeftTrigger || p.source == Source::RightTrigger;
@@ -140,8 +149,26 @@ public:
     ControlsPage(Host& host, SettingsDesk desk) : SettingsPage(host, std::move(desk)) {}
     const wchar_t* Name() const override { return L"Controls"; }
 
+    void Open() override {
+        SettingsPage::Open();
+        if (host_.Picture() || !book_.desk().log) return;
+        const auto got = std::make_shared<LastGame>();
+        host_.Work([got, log = book_.desk().log, game = host_.Where().game] { *got = ReadLastGame(log(game)); },
+                   [this, got] {
+                       last_ = *got;
+                       host_.Redraw();
+                   });
+    }
+    bool Example(std::wstring_view name) override {
+        const int value = name == L"Touch" ? 1 : name == L"Index" ? 2 : name == L"Frame" ? 3 : -1;
+        if (value > 0) ini_ = settings::Choose({}, settings::Of(settings::Id::Controllers), parts_, value);
+        return value > 0;
+    }
+
     void Show(Kit& kit) override {
         kit.Title(L"Controls", L"Your hands are your AC's hands: each gun points where you point it.");
+        Whose(kit);
+        kit.Space(12);
         kit.Tabs(tab_, {L"Buttons", L"Hands", L"Reload", L"Menus"});
         if (tab_ == 0) Buttons(kit);
         else if (tab_ == 1) Hands(kit);
@@ -150,17 +177,32 @@ public:
     }
 
 private:
+    // Only pictures and words: ControlsTable.h says why.
+    void Whose(Kit& kit) {
+        const settings::Setting& s = settings::Of(settings::Id::Controllers);
+        const settings::Shown is = book_.Now(settings::Id::Controllers);
+        family_ = ShownFamily(is.value, last_);
+        int picked = is.value;
+        kit.Enable(!is.off);
+        const std::wstring hint = is.off ? std::wstring(L"Switched off by hand, by a file in the game's folder.")
+                                         : L"Whose buttons this page and the pictures in the game show. " + ControllersShort(picked, last_);
+        if (kit.Drop(s.name, picked, ControllerOptions(), hint, picked > 1 ? Mark::Test : Mark::None)) {
+            Change([&](std::string ini) { return settings::Choose(std::move(ini), s, parts_, picked); });
+        }
+        kit.Enable(true);
+    }
+
     void Buttons(Kit& kit) {
         kit.Head(L"In a mission");
         const bool swing = So(settings::Id::Sword) == 0;
         for (const ControlLine& c : kControls) {
             const wchar_t* const what = c.button == buttonart::Button::LT && !swing ? L"The weapon in your left arm. A sword strikes" : c.what;
-            Line(kit, PressText(c), what, c.test, &c);
+            Line(kit, PressText(c, family_), what, c.test, &c, family_);
         }
         kit.Space(12);
         kit.Say(kNoDrop, look::kDim, Type::Small);
         kit.Space(8);
-        kit.Say(kChangePlaces, look::kDim, Type::Small);
+        kit.Say(ForPlaces(kChangePlaces, family_), look::kDim, Type::Small);
     }
 
     void Hands(Kit& kit) {
@@ -205,7 +247,7 @@ private:
         kit.Head(L"Other ways");
         kit.Space(8);
         cards.clear();
-        for (const WordLine& w : kWays) cards.push_back({w.name, w.text, w.test, w.picture});
+        for (const WordLine& w : kWays) cards.push_back({w.name, ForThumbs(w.text, family_), w.test, w.picture});
         Deck(kit, cards, 3);
         kit.Space(8);
         Line(kit, kAlways.name, kAlways.text);
@@ -265,7 +307,8 @@ private:
     }
 
     // What you do at the left, with the buttons' pictures before it if there are some, and what it does at the right.
-    static void Line(Kit& kit, const std::wstring& name, const std::wstring& text, bool test = false, const ControlLine* control = nullptr) {
+    static void Line(Kit& kit, const std::wstring& name, const std::wstring& text, bool test = false, const ControlLine* control = nullptr,
+                     buttonart::Family family = buttonart::Family::Touch) {
         const float icons = control ? 72.0f : 0.0f, left = std::floor(std::min(control ? 280.0f : 212.0f, kit.Width() * 0.42f));
         const float nameW = left - icons - look::kGap, flask = test ? kFlask : 0, textW = kit.Width() - left - flask;
         const float nameH = kit.canvas().Measure(name, Type::Strong, nameW).h, textH = kit.canvas().Measure(text, Type::Body, textW).h;
@@ -274,10 +317,10 @@ private:
         if (control) {
             const buttonart::Press first = buttonart::PressFor(control->button, buttonart::Context::Play);
             if (control->join == Join::One) {
-                PressPicture(kit, {r.x + 17, mid - 13, 26, 26}, first);
+                PressPicture(kit, {r.x + 17, mid - 13, 26, 26}, first, family);
             } else {
-                PressPicture(kit, {r.x, mid - 13, 26, 26}, first);
-                PressPicture(kit, {r.x + 34, mid - 13, 26, 26}, buttonart::PressFor(control->second, buttonart::Context::Play));
+                PressPicture(kit, {r.x, mid - 13, 26, 26}, first, family);
+                PressPicture(kit, {r.x + 34, mid - 13, 26, 26}, buttonart::PressFor(control->second, buttonart::Context::Play), family);
             }
         }
         kit.Write(name, Type::Strong, {r.x + icons, mid - nameH / 2, nameW, nameH}, look::kText, Align::Left, true);
@@ -288,6 +331,8 @@ private:
 
     static constexpr float kFlask = 24;
     int tab_ = 0;
+    buttonart::Family family_ = buttonart::Family::Touch;  // whose words, in this run of Show
+    LastGame last_;
 };
 
 }  // namespace rv::ui

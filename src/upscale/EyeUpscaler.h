@@ -95,7 +95,8 @@ public:
     const char* Provider(int eye) const { return provider_[eye & 1]; }
     uint64_t ProviderId(int eye) const { return providerId_[eye & 1]; }
 
-    // Records one eye's upscale into in.list. Returns the FidelityFX code (0: recorded).
+    // Records one eye's upscale into in.list. Returns the FidelityFX code (0: recorded), or one of our own (FfxLoader.h FfxCodeText): the
+    // device is gone, a texture it would throw at, it threw. After a throw Ready() is false until Create makes new contexts.
     uint32_t Dispatch(int eye, const EyeInputs& in);
 
     EyeStats Stats(int eye) const;

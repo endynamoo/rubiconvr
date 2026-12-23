@@ -123,7 +123,8 @@ int main() {
         const Release r = Look(http, *quiet, "0.1.0-rc1").newer[0];
         const std::string folder = std::string(kDownloadHost) + kDownloadPath + "v0.1.0-rc2/";
         http.pages[folder + "RubiconVR-v0.1.0-rc2.zip"][40] ^= 1;
-        Check(!Fetch(http, *quiet, r).ok, "one bit changed on the way: refused");
+        const Download changed = Fetch(http, *quiet, r);
+        Check(!changed.ok && changed.error.find("SHA-256") != std::string::npos, "one bit changed on the way: refused, and the log says why");
         http.pages[folder + kSumsFile] = "nothing";
         Check(!Fetch(http, *quiet, r).ok, "no hash in the release's list: refused");
     }

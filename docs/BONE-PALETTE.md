@@ -7,7 +7,8 @@ sortie as run62's log shows the game). Behind `rubiconvr_palette.txt`; without t
 
 **Status: the palettes were found in the game (run62) [live]; the arms were hardly ever written there, section 8 says
 why. The mend is untested in the headset. Offline: `palette_sortie_selftest` was clean in 6 of 6 copies run at once, and `palette_live_selftest` still fails by chance (section 8; `tools/run_selftests.ps1` names it an open fault): while the AC is learned two bones can move alike, and an entry of the right arm sometimes keeps the wrong name. On GitHub's slower machine `palette_sortie_selftest` failed in 1 of 2 runs with the same code (2026-12-22): the
-palettes were never learned, and everything after it failed with that; it is named an open fault too. Both must hold there before this is switched on.** Tags: **[live]** seen in our own
+palettes were never learned, and everything after it failed with that; it is named an open fault too. Both must hold there before this is switched on.
+With an AC of 250 or 304 bones (`-bones304` as the last word, 2026-12-23) the live one fails in most of its checks of the arms: more bones to take for one another. It does so on both sides of the old limit of 256.** Tags: **[live]** seen in our own
 run logs, **[offline]** proven by the self-tests, **[open]** to be learned live.
 
 ## 1. Why

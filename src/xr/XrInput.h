@@ -17,8 +17,8 @@ namespace rv::xrinput {
 
 // Right after xrCreateSession (before xrBeginSession; OpenXR allows one attach per session): the
 // action set, the suggested bindings and the attach. False (logged) when the runtime took no
-// profile: the screen goes on without VR controls.
-bool Create(XrInstance instance, XrSession session);
+// profile: the screen goes on without VR controls. `frameControllers`: the instance has the Steam Frame's extension on.
+bool Create(XrInstance instance, XrSession session, bool frameControllers);
 
 // Each headset frame while the session runs: xrSyncActions, the pad mapped and published.
 void Sync(XrSession session);

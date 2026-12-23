@@ -23,6 +23,7 @@ struct Question {
     std::wstring yes = L"Yes";        // the amber one
     std::wstring no = L"Cancel";      // also Escape. Empty: only `yes`
     std::function<void()> then;       // after `yes`
+    std::wstring paper;               // small print under the text, in a box of its own that scrolls: terms. Empty: none
 };
 
 // One thing the start needs or the player should know: a lamp on Home, a row on the System page.
@@ -117,6 +118,9 @@ struct Page {
 
     // An amber point beside the page's name in the side bar: something there wants the player (an update).
     virtual bool Calls() const { return false; }
+
+    // For `--shot <name>.<example>`: made-up values of this name are shown from now on. False: there are none.
+    virtual bool Example(std::wstring_view) { return false; }
 };
 
 }  // namespace rv::ui

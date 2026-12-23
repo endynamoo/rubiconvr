@@ -2,8 +2,11 @@
 # headset and publishes it by hand (nothing is published from here). Start it from the Actions tab with the tag.
 #
 #   build      the clean copy of the commit: every self-test, the checks of our files (tools/check_release_files.ps1)
+#   dlss       only with the box "dlss" ticked, which is off: the DLSS add-on, a zip of its own (docs/DLSS.md "The add-on"). It waits for NVIDIA's
+#              approval (docs/DLSS.md "What a human has to decide"), and what a run uploads can be fetched by others. NVIDIA's SDK comes from their
+#              repository at the pinned tag, every file by its hash. Nothing of theirs leaves this job but in that zip.
 #   sign-...   only when the repository variable SIGN_WITH says how: `signpath` or `azure` (docs/SIGNING.md). Our two
-#              files only, SHA-256, with an RFC 3161 time stamp. Chosen but failing: no release at all.
+#              files only, SHA-256, with an RFC 3161 time stamp. Chosen but failing: no release at all. (Not the add-on's.)
 #   package    adds AMD's DLL (pinned by hash, with AMD's own signature), checks everything again, zips, SHA256SUMS.txt.
 #              Without SIGN_WITH it says UNSIGNED in the summary, in FILES.txt and in the draft's notes.
 #   publish    GitHub's build provenance for the zip and our two files (the repository must be public for it), the draft
@@ -17,6 +20,10 @@ on:
       tag:
         description: "Version tag, like v0.1.0 or v0.1.0-rc1 (a release candidate)"
         required: true
+      dlss:
+        description: "Draft the DLSS add-on too (only with NVIDIA's approval: docs/DLSS.md)"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -115,6 +122,57 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Asked for only. After the build, which has looked at the tag.
+  dlss:
+    needs: build
+    if: inputs.dlss
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: NVIDIA's DLSS SDK, the pinned files by their hash
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\fetch_dlss_sdk.ps1 -Out "$env:RUNNER_TEMP\nvidia-dlss"
+          if ($LASTEXITCODE -ne 0) { throw 'NVIDIA''s files are not as pinned' }
+
+      - name: Build the add-on, and its tests
+        shell: powershell
+        env:
+          MSBUILDDISABLENODEREUSE: "1"
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $sdk = "$env:RUNNER_TEMP\nvidia-dlss".Replace('\', '/')
+          cmake -S . -B build -G "Visual Studio 18 2026" -A x64 "-DRUBICONVR_VERSION=$env:VERSION" -DRUBICONVR_DLSS=ON "-DRUBICONVR_DLSS_SDK=$sdk"
+          if ($LASTEXITCODE -ne 0) { throw 'configure failed' }
+          cmake --build build --config Release --target rubiconvr_dlss dlss_ngx_selftest dlss_eyes_selftest dlss_math_selftest -- -m
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+          foreach ($t in 'dlss_math_selftest', 'dlss_eyes_selftest', 'dlss_ngx_selftest') {
+            & "build\bin\$t.exe"
+            if ($LASTEXITCODE -ne 0) { throw "$t failed" }
+          }
+
+      - name: Check and pack it
+        shell: powershell
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_dlss_package.ps1 -Sdk "$env:RUNNER_TEMP\nvidia-dlss" -Build build -Out build\dlss -Version $env:VERSION -Signature Unsigned
+          if ($LASTEXITCODE -ne 0) { throw 'the add-on could not be packed' }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dlss
+          path: build/dlss/RubiconVR-v*-DLSS.zip
+          if-no-files-found: error
+          retention-days: 7
+
   # The certificate is SignPath Foundation's; the maintainer approves each signing on SignPath.io (up to 3 hours here).
   sign-signpath:
     needs: build
@@ -189,8 +247,8 @@ jobs:
           retention-days: 7
 
   package:
-    needs: [build, sign-signpath, sign-azure]
-    # The signing jobs are skipped without SIGN_WITH. One that was wanted and failed stops the release here.
+    needs: [build, dlss, sign-signpath, sign-azure]
+    # The signing jobs are skipped without SIGN_WITH, and the add-on's without its box. One that was wanted and failed stops the release here.
     if: ${{ !cancelled() && needs.build.result == 'success' && !contains(needs.*.result, 'failure') }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 20
@@ -238,13 +296,25 @@ jobs:
           "signed=$said" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
           "## Rubicon Eyes $env:VERSION`n$said" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
+      # Beside the package's folder, never in it: only for its line in SHA256SUMS.txt, and to go into the same draft.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.dlss
+        with:
+          name: dlss
+          path: build/package
+
       - name: Zip
         shell: powershell
         env:
           VERSION: ${{ needs.build.outputs.version }}
+          DLSS: ${{ inputs.dlss }}
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_package.ps1 -Zip -Version $env:VERSION
           if ($LASTEXITCODE -ne 0) { throw 'the zip could not be made' }
+          $lines = @(Get-Content build\package\SHA256SUMS.txt)
+          $wanted = if ($env:DLSS -eq 'true') { 2 } else { 1 }
+          if ($lines.Count -ne $wanted -or $lines[0] -notlike "*  RubiconVR-v$env:VERSION.zip") { throw 'SHA256SUMS.txt is not as it should be' }
+          if ($wanted -eq 2 -and $lines[1] -notlike "*  RubiconVR-v$env:VERSION-DLSS.zip") { throw 'SHA256SUMS.txt has no line for the DLSS add-on' }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -282,8 +352,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
           SIGNED: ${{ needs.package.outputs.signed }}
+          DLSS: ${{ inputs.dlss }}
         run: |
           $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
           $notes = "Built by GitHub Actions from commit $env:GITHUB_SHA ($run). $env:SIGNED How to check the download: TRUST.md in the zip. Draft: the maintainer adds the recorded sounds (docs/RELEASING.md: this zip is without them), writes the notes and publishes it."
-          gh release create "v$env:VERSION" --repo $env:GITHUB_REPOSITORY --draft "--prerelease=$($env:VERSION -match '-rc')" --target $env:GITHUB_SHA --title "v$env:VERSION" --notes $notes "release\RubiconVR-v$env:VERSION.zip" release\SHA256SUMS.txt
+          $files = @("release\RubiconVR-v$env:VERSION.zip", 'release\SHA256SUMS.txt')
+          if ($env:DLSS -eq 'true') {
+            $files += "release\RubiconVR-v$env:VERSION-DLSS.zip"
+            $notes += " RubiconVR-v$env:VERSION-DLSS.zip is the DLSS add-on, which the launcher fetches for those who choose it; it is under NVIDIA's licence, not ours."
+          }
+          gh release create "v$env:VERSION" --repo $env:GITHUB_REPOSITORY --draft "--prerelease=$($env:VERSION -match '-rc')" --target $env:GITHUB_SHA --title "v$env:VERSION" --notes $notes @files
           if ($LASTEXITCODE -ne 0) { throw 'The draft release could not be created.' }

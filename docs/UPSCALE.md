@@ -1,5 +1,7 @@
 # FSR per eye
 
+NVIDIA's DLSS in the same place, for private test builds: [DLSS.md](DLSS.md).
+
 Written 2026-12-21 (feat/fsr-eyes); wired into the stereo path 2026-12-22 (feat/int-fsr, below: "In the stereo
 path"). **Built and tested offline, not tried in the headset yet.** The decisions are DESIGN.md 5d; the research
 FRAMEGEN-RESEARCH.md.
@@ -10,7 +12,7 @@ FRAMEGEN-RESEARCH.md.
 
 | Piece | What it does |
 |---|---|
-| `FfxLoader` | Loads `amd_fidelityfx_dx12.dll` by its full path from beside `rubiconvr.asi` (never a search), reads its version block and Authenticode signer, logs both, resolves `ffxCreateContext`, `ffxDestroyContext`, `ffxConfigure`, `ffxQuery`, `ffxDispatch`. No DLL: `fsr: off: ... is not there`, one line. A DLL that isn't AMD-signed is logged, not refused (swappable on purpose). |
+| `FfxLoader` | Loads `amd_fidelityfx_dx12.dll` by its full path from beside `rubiconvr.asi` (never a search), resolves `ffxCreateContext`, `ffxDestroyContext`, `ffxConfigure`, `ffxQuery`, `ffxDispatch`, and guards every call of them. Whose file it is: below. No DLL: `fsr: off: ... is not beside the mod`, one line. |
 | `EyeUpscaler` | Two upscale contexts, one per eye, at the headset's eye size; render size from the preset; asks for AMD's FSR 4 provider by id when the DLL offers one (Genkō's way for frame generation), else the DLL's default; logs each context's provider. `Dispatch(eye, inputs)` records into the caller's command list, never logs or waits. `Resize` / `Destroy` need the GPU idle. |
 | `UpscaleMath.h` (pure) | Presets and render sizes (FSR's: display / ratio, truncated; 2688 x 2880 at Quality is 1792 x 1920), the Halton(2,3) jitter and its phase count (8 x ratio², Quality 18), the NDC offset for the eye's projection (2x/w, -2y/h) applied to a column-vector matrix, near/far for reversed-Z infinite (near FLT_MAX, far 0.1, as AMD's sample), the motion-vector scale, the creation flags, each eye's reset and frame-time rules (Genkō's), the FSR 4 pick. |
 
@@ -64,6 +66,41 @@ What the stereo pipeline must hand over per eye and frame: the command list (or 
 render, the three input textures and their states, the eye's render size, its jitter index, its camera
 (near, FOV, how far it moved/turned since its last frame), whether the game cut, and the output texture. And it
 must render each eye at `EyeUpscaler::Render()` instead of the eye size.
+
+## Whose file it is (2026-12-23)
+
+`src/upscale/CheckedDll`, for AMD's file, NVIDIA's and our own DLSS add-on alike. A review of the FSR module we gave to another modder found that our code shared
+its faults.
+
+- **The default file must be its maker's**: AMD's valid signature (the signer's whole name), or the SHA-256 of the one we ship. Else `fsr` is off, with the reason. The
+  DLL stays swappable on purpose: one that the file names with `dll` is taken whatever it is, and the log says what it is.
+- **Nobody swaps it on the way**: it is opened so that nobody can write, rename or delete it (nor its folder), then looked at, then loaded, then let go of.
+- **It is that very file**: after loading, the module's file is compared with the one that was looked at. One of the same name from another mod is not used instead.
+- **No folder in the log**: only file names, since a path may hold the player's name. Lines of NVIDIA's go through `common/NoPaths.h`.
+
+### When AMD's file throws
+
+AMD's DLL throws a C++ `int` when Direct3D refuses it something (no memory left, a multisampled texture, a lost device), and on a lost device it may read through a null
+pointer. Nobody caught that: the game would have ended. Now `common/Guarded.h` is around every call, and what is known to make it throw is asked before: the
+device still there, textures of one sample, large enough, at most 16384 a side. Each ends in a code, `spatial` and one line. After an exception the contexts are made
+anew when the file changes; after a crash inside, nothing of it is called again in that run. `checked_dll_selftest` does all of it with a stand-in, and
+`fsr_dispatch_selftest` takes the memory away from AMD's real file (4.1.2 and the DLL's own 3.1.4): no context, and no crash.
+
+## No stall at the start (2026-12-23)
+
+In run92 the first `fsr` picture held the headset's thread for 2.3 seconds: the contexts took 0.3 s, and the rest went by inside the first picture that AMD's file drew with them.
+Offline the contexts alone once took 8.7 s, when the driver had nothing ready for these sizes. DLSS says of itself that making its features takes long, too (the guide, 5.3).
+
+So `src/upscale/MadeAside` makes them on a thread of its own, below the game's in priority, with a first picture for each eye out of empty textures of the real sizes on a queue of its
+own. Until then `spatial` draws, at the size it will have after (`upscaling: standard draws, not fsr: it is being made ready ...`), and the game's depth is asked for already.
+
+- Nothing else calls AMD's or NVIDIA's file meanwhile: neither is said to be safe for two threads.
+- Another size makes new ones the same way, but not for less than 20 pictures in a row: a cut scene's or a load's few whole pictures are `spatial`'s.
+- A session that ends waits a second and a half for the job, no longer; then it is left to end by itself, and nothing new begins before it has.
+- Textures of the history and of the game's depth are made without having Windows clear them (0.15 s in run92): each is written before it is read.
+
+In the log: `upscale: FSR is ready: contexts in ... ms, the first picture in ... ms, both aside`, `dlss: ready: ...`. `stereo_upscale_selftest --gpu` measures how long one
+picture took its caller while FSR was made: 8 ms at most, with 170 ms of work aside.
 
 ## Swappable: the guide to write once tested
 
@@ -157,10 +194,31 @@ A temporal upscaler fed that would smear. So:
   offline 2026-12-22; a refused eye is drawn by EASU instead and `spatial` takes over, logged). It
   exists to wire the swappable DLL into the real frame and to compare against EASU in the headset; it is not
   FSR's temporal quality.
-- **The temporal path** needs, per eye: the scene's colour before the game's TAA, the depth (D32_FLOAT_S8X24,
+- **The temporal path** (built 2026-12-23, off by default: [EYE-TEMPORAL.md](EYE-TEMPORAL.md)) needs, per eye: the scene's colour before the game's TAA, the depth (D32_FLOAT_S8X24,
   reversed-Z), the motion vectors (each eye's against its own last frame), our jitter in each eye's projection
   with the game's own jitter off, and a history per eye in the game's temporal passes. That is "Where it goes
   in native stereo", way 1 (in place of `TempAA.ppo`), above, and waits for the replay to hand those over.
+- **Where those come in** (2026-12-23): `src/upscale/EyeTemporal.h`, for `fsr` and `dlss` alike ([EYE-TEMPORAL.md](EYE-TEMPORAL.md)). A pair that comes
+  without them is drawn as described here.
+
+### What draws
+
+One line in `rubiconvr.log`, whenever what draws has changed for half a second or more; the launcher shows the last one:
+
+    upscaling: standard draws
+    upscaling: fsr draws, FSR 4.1.2, Quality
+    upscaling: dlss draws, DLAA
+    upscaling: standard draws, not dlss: the graphics card is not NVIDIA's (vendor 0x1002)
+    upscaling: fsr draws, FSR 4.1.2, Quality, each picture by itself: the game's depth did not come with the images (`temporal probe` says why)
+
+After `upscaling: ` always one of `standard draws`, `fsr draws`, `dlss draws`; then the version and the mode; after the first `: ` of the rest the reason, only
+when it is not what was chosen. `standard` is `spatial`. The modes are Native, DLAA, Quality, Balanced and Performance.
+
+| What is chosen | A pair with both eyes' depth, lens and camera | A pair without | Cannot run |
+|---|---|---|---|
+| `spatial` | edges, EASU, RCAS | the same | the image as it is |
+| `fsr` | FSR with each eye's own history, the raw image | FSR by itself, from smoothed edges | `spatial` |
+| `dlss` | DLSS with each eye's own history, the raw image, then RCAS | `spatial` | `spatial` |
 
 ### The switch file: `rubiconvr_upscale.txt` (next to the game)
 
@@ -169,17 +227,26 @@ change nothing.
 
 | Line | Meaning | Default |
 |---|---|---|
-| `off` / `spatial` / `fsr` | The mode (the last one wins). `fsr` needs the word in the file at start (the DLL is loaded then); without the DLL it runs `spatial` | `off` |
+| `off` / `spatial` / `fsr` / `dlss` | The mode (the last one wins). `fsr` may be chosen while the game runs: AMD's file is loaded then, on a thread of its own. `dlss` needs the word at the start. Without their file both run `spatial` ([DLSS.md](DLSS.md)) | `off` |
+| `fsr_mode auto` / `native` / `quality` / `balanced` / `performance` | With `fsr`: the picture is drawn at most 1, 1.5, 1.7 or 2 times as large as the part the eye keeps, never larger than the headset asks for; `auto`: as large as that is | `auto` |
+| `dlaa` | `dlss` with `dlss_mode dlaa`, in one word | |
 | `sharpness <0..1>` | RCAS after the upscale; 0 none, 1 the most (stops = 2 - 2 x sharpness, as FSR's API) | 0.5 |
+| `history_sharpness <0..1>` | The same, for a picture that `fsr` or `dlss` put together with its history: it has its fine detail already, and full sharpening spoils it | half of `sharpness` |
 | `out <w>x<h>` / `out headset` | The size the eye's whole view is drawn at | the headset's per-eye size |
 | `crop on` / `crop off` | Keep only the eye's own view (off: the whole image at the headset's density, about 6200 x 3450 for fit cover) | on |
 | `margin <0..30>` | Degrees kept around the eye's view, each side | 5 |
 | `dll <file.dll>` | `fsr` loads this FidelityFX-API DLL from beside the mod instead of AMD's (at start) | AMD's |
+| `edges smaa [<0.02..0.5>]` / `edges off` | Each eye's edges smoothed before the upscale, with `spatial`, and for a picture that `fsr` draws by itself; never for one that goes in with its history ("Smooth edges" below); the number: the smallest step between two pixels that counts as an edge (0.05) | off |
 | `calm <0..1>` | With `spatial`: RCAS sharpens strong edges (thin bright lines) less ("The shimmer" below) | 0 |
 | `soften <0..1>` | With `spatial`: lines one pixel thin are softened before the upscale | 0 |
 | `steady <0..0.95>` | With `spatial`: each eye's image is mixed with its own last ones, turned with the camera | 0 |
 | `far <10..1000>` | `steady`: metres; while the camera travels, nearer things keep no history | 100 |
 | `depth probe` | Logs what the game does with the scene's depth target (read-only; "Each eye's depth" below) | off |
+| `temporal on` / `temporal off` | 🧪 With `fsr` and `dlss`: each eye's own history, from its depth and its own motion vectors ([EYE-TEMPORAL.md](EYE-TEMPORAL.md)) | on with these two |
+| `jitter on` / `jitter off` | 🧪 With a history, and the game's Antialiasing DISABLE: the camera moved by a part of a pixel each frame | off |
+| `mask on` / `mask off` | 🧪 With a history: marks what has no vector that fits (FSR 4 and DLSS do not use it) | off |
+| `temporal probe` | Logs what a frame of the game does, once a second (read-only) | off |
+| `dlss_mode`, `dlss_preset`, `dlss_single`, `dlss_flip` | With `dlss`: [DLSS.md](DLSS.md) | `auto`, `K`, `off`, `none` |
 
 ### Offline results (2026-12-22)
 
@@ -221,7 +288,7 @@ its self-tests print do not exist yet.
 
 **What it is.** The owner's flicker report has several causes; this is only the one of fine detail: thin lines (the
 test arena's blue floor grid is the worst) crawl and blink when the view turns. From the code, not measured: the
-game's TAA is off in native stereo, so each image is one sample a pixel and a line thinner than a pixel is drawn as
+game's TAA is off in native stereo (so we thought: its file said OFF, which the game takes for HIGH, see "Smooth edges"), so each image is one sample a pixel and a line thinner than a pixel is drawn as
 dashes that jump as it moves; the kept part (2082 x 1440 in run61's log, drawn at 3151 x 2161) is then drawn 1.5 times
 larger, so a dash is a bright block; and RCAS (at `sharpness 1` in run61) raises its contrast. Nothing afterwards averages over time.
 
@@ -310,3 +377,89 @@ within a second.
    and shots, on the ground while boosting, and at the picture's sides on a fast turn. If it smears: `steady 0.7`, `far 200`.
 6. The best of them together. Read the GPU ms per eye, and check that pairs and layers a second did not drop.
 7. Once, for a minute in a mission: `depth probe`, without `skiplists`; keep the log.
+
+## Smooth edges (2026-12-23, feat/edge-aa)
+
+**Built and self-tested, measured on made-up and on recorded pictures. Not tried in the headset yet, and off as we ship it.**
+
+**Why.** AMD made FSR 1 (`spatial`) for images that are smooth already; on a raw one EASU and RCAS draw the stairs larger and harder. Whether ours
+are smooth is the game's setting `Antialiasing`:
+
+- **HIGH**, as we ship it (every run since run80): the game's TAA. `OFF` is HIGH too: the game does not know the word. It mixes each image with its last ones. We draw the right eye with the left's lists, on one history
+  for both, so each eye may get some of the other's picture [from the code, not seen].
+- **DISABLE** (runs 78 and 79): nothing smooths the edges. The owner after run79: "too jagged".
+
+`edges smaa` works on the one image it is given: nothing of the last frame, nothing of the other eye. It is SMAA 1x (Jimenez and others, 2012; MIT), the
+authors' reference shader, unchanged (`third_party/smaa/PROVENANCE.md`). Not FXAA: that blurs small text. Not CMAA2: compute shaders with
+buffers of their own, more to get right.
+
+### How it runs
+
+`src/upscale/EdgesPass.*` (GPU), `EdgesMath.h` (the area, the constants), `EdgesShaders.h` (our lines before and after the reference); three
+full-screen passes before everything else, for `spatial` and `fsr` alike:
+
+1. **Edges**, by colour, not by brightness: the test arena's blue lines have little of it. From a step of 0.05 (SMAA's "ultra"), because the game is
+   dark; the search is that of "high", 32 pixels each way.
+2. **Weights**: how much each pixel takes from its neighbour, from the shape of its edge (the reference and its two tables).
+3. **Blending**, written again after the reference's: it mixes light, not code values, and our images have no _SRGB view to do that. A pixel without an
+   edge goes through as it was. A half-float image is light already; its edges are looked for in its square root.
+
+- **No seam.** The passes work on the kept part and 40 real pixels round it, and the next pass reads the kept part out of that.
+- **Its textures** (about 32 MB at 2122 x 1440, one set for both eyes) are made when the word first asks for them.
+- **If anything fails**, the image goes its old way and the log says so once, until the file changes.
+- **Text.** The HUD is a layer of its own and never comes here. Letters in the world keep 95 to 97% of their contrast; straight strokes stay as they are, slanted
+  ones get smoother.
+- **It is not for the temporal FSR or DLSS to come:** those want the raw, jittered image. There the word must do nothing.
+
+### What it does, in figures
+
+`edge_tune scene` (tools/edge_tune.cpp, RX 9070 XT): a made-up scene through the mod's own passes, as large as in the headset, against 36 samples a pixel.
+Errors of 255. HIGH is **a stand-in** for the game's TAA (two jitter positions, 90% history that follows the camera): a guess at its look.
+
+| While turning 1.5 pixels an image | Stairs | Their flicker | Halo | Thin lines' flicker | Letters' contrast |
+|---|---|---|---|---|---|
+| DISABLE, `sharpness 1` | 14.1 | 10.0 | 3.3 | 22.8 | 1.00 |
+| DISABLE, `sharpness 0.7` | 12.8 | 8.5 | 1.5 | 22.1 | 0.98 |
+| DISABLE, `edges smaa`, `sharpness 1` | 9.1 | 6.9 | 2.4 | 20.8 | 0.97 |
+| **DISABLE, `edges smaa`, `sharpness 0.7`** | **8.2** | **5.8** | **1.0** | **20.5** | **0.95** |
+| ... and `steady 0.5` | 10.7 | 5.4 | 0.6 | 17.4 | 0.90 |
+| HIGH, `sharpness 1` (as we ship it) | 10.1 | 7.9 | 0.5 | 19.0 | 0.78 |
+| HIGH, `sharpness 0.7` | 10.4 | 8.4 | 0.1 | 19.3 | 0.74 |
+| HIGH, `edges smaa`, `sharpness 1` | 10.4 | 8.3 | 0.5 | 20.2 | 0.75 |
+| HIGH, `edges smaa`, `sharpness 0.7` | 10.7 | 8.8 | 0.1 | 20.4 | 0.72 |
+
+- **Without the game's TAA** it takes 42% off the stairs and off their flicker, together with `sharpness 0.7`. Turning fast and boosting ahead give the same;
+  boosting sideways it is a third off the flicker.
+- **On top of the game's TAA it gains nothing**, and `sharpness 1` is right there: the picture is soft. A real eye image taken with HIGH shows the
+  same: hardly a difference.
+- **What it cannot do:** a line thinner than a pixel stays a row of dashes, since there is nothing between them to follow. The TAA joins them (with the head
+  nearly still the thin lines flicker 6.7 with HIGH, 10.0 with DISABLE and `edges smaa`). `steady 0.5` brings that to 7.8, but leaves a trace at what moves with the
+  camera, the AC's arms: that is the rise in "Stairs" above.
+- `calm` does what a lower `sharpness` does. `soften` dims the letters more (0.90) than it calms the lines (4%).
+
+**What it costs**, alone on the RX 9070 XT, for one eye, 2082 x 1440 drawn at 3151 x 2179: 0.08 to 0.10 ms, on top of 0.25 ms for EASU and RCAS; `steady` another
+0.08. While the game runs everything there takes two to three times as long. On a card with a quarter of the speed expect about 0.4 ms an eye [reckoned,
+not measured].
+
+### Tests
+
+- `edges_pass_selftest` (WARP, debug layer): flat colours, straight edges and straight thin lines stay as they are; slanted edges come less than half
+  as far from the true edge, nothing changes away from them; light is mixed; the kept part is what it is in the whole image, to its border; the four image formats.
+- `eye_upscale_selftest`: the whole path (`StereoUpscale.cpp`) with a switch file changed while it runs. Without the word and with `edges off`: byte for byte EASU and RCAS as
+  before. `--gpu` with AMD's DLL beside it: `fsr` on the PC's own GPU (FSR 4.1.2 on the RX 9070 XT, no refusal).
+- `stereo_upscale_math_selftest`, `launcher_settings_selftest`: the word, the area, the launcher's **Edges**.
+
+### The log
+
+- `upscale: edges: smaa, from a step of 0.050 between two pixels`: the word was read.
+- `upscale: edges: smaa runs on each eye's image, 2122x1440 of 2560x1440, before the upscale`: it runs.
+- `upscale: per second: ...; of that edges (smaa 0.050) 0.100 avg 0.200 max`: its GPU ms for one eye, part of the figures before it.
+
+### In the headset
+
+`gamesetting Antialiasing` is set at the start of the game, the rest works within a second of saving. In the AC test; first with DISABLE, then with HIGH:
+
+1. `spatial`, `sharpness 1`: the edges of your AC's arms and of the pillars, the floor's lines, the ceiling's grid. Stand, then turn slowly.
+2. Add `edges smaa`: the stairs on the arms and pillars should be gone, the far floor lines much as before.
+3. `sharpness 0.7`: calmer edges, no bright rim. Are small letters still crisp?
+4. Add `steady 0.5`: calmer thin lines. Look for a trace behind the arms while you turn.

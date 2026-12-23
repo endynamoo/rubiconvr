@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "launcher/Addon.h"
 #include "launcher/GraphicsConfig.h"
 #include "launcher/Install.h"
 #include "launcher/LaunchRules.h"
@@ -27,7 +28,7 @@ namespace rv::preflight {
 enum class Level { Ready, Wait, Warn, Stop };  // from good to bad
 
 // What the button beside a check does, and the word on it.
-enum class Mend { None, Recheck, Repair, Update, Browse, Folder };
+enum class Mend { None, Recheck, Repair, Update, Browse, Folder, Dlss };
 inline const wchar_t* Word(Mend a) {
     switch (a) {
         case Mend::Recheck: return L"Recheck";
@@ -35,11 +36,12 @@ inline const wchar_t* Word(Mend a) {
         case Mend::Update: return L"Update";
         case Mend::Browse: return L"Browse";
         case Mend::Folder: return L"Folder";
+        case Mend::Dlss: return L"Fetch";
         default: return L"";
     }
 }
 
-enum class Id { Mod, Sounds, Steam, Game, Version, Download, AntiCheat, Running, Settings, Access, OtherMods, OpenXr, Headset, Disk, Copy, Overlays };
+enum class Id { Mod, Sounds, Dlss, Steam, Game, Version, Download, AntiCheat, Running, Settings, Access, OtherMods, OpenXr, Headset, Disk, Copy, Overlays };
 
 struct Check {
     Id id;
@@ -180,6 +182,7 @@ struct Facts {
     std::string version;        // this launcher's
     install::Report files;      // in this launcher's folder
     bool installed = true;      // this launcher is the installed one (or a development build): false before Install
+    addon::Seen dlss;           // the add-on that DLSS needs, if the player has fetched it
     // The game.
     bool steamFound = false, gameFound = false;
     std::optional<Build> build;
@@ -242,6 +245,18 @@ inline std::vector<Check> Checks(const Facts& f) {
         } else {
             add(Id::Sounds, Level::Warn, L"Sounds", L"No recorded sounds: parts of the reload are silent.",
                 listed ? L"Repair brings them back." : L"This download came without them.", listed ? Mend::Repair : Mend::None);
+        }
+        switch (f.dlss.state) {  // it is not there for most, and that is no fault
+            case addon::State::Absent: break;
+            case addon::State::Whole:
+                add(Id::Dlss, Level::Ready, L"DLSS", f.dlss.byHand ? std::wstring(L"Its files are there, put in by hand.") : L"Version " + install::WidenAscii(f.dlss.version) + L", every file whole.");
+                break;
+            case addon::State::Damaged:
+                add(Id::Dlss, Level::Warn, L"DLSS", L"Missing or changed: " + Join(f.dlss.bad, 2) + L".", L"Fetch gets it from GitHub again.", Mend::Dlss);
+                break;
+            case addon::State::Other:
+                add(Id::Dlss, Level::Warn, L"DLSS", L"Its files are for version " + install::WidenAscii(f.dlss.version) + L".", L"Fetch gets the ones for this version.", Mend::Dlss);
+                break;
         }
     }
 

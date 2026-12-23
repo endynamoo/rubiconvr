@@ -37,6 +37,16 @@ inline constexpr const char* kSoundsSha256 = "abbe9ca5de8ef94918a4036f91aed9aeb7
 inline constexpr const wchar_t* kStagingDir = L"rubiconvr-update\\";
 inline constexpr const wchar_t* kBackupPrefix = L"rubiconvr-before-";  // + the old version + "-" + a stamp
 
+// The DLSS add-on (Addon.h), which the player fetches after the install, so FILES.txt does not know it. These names are its only files, in the
+// order they are moved in, and in the mod's folder they can be nobody else's.
+inline constexpr const wchar_t* kDlssModFile = L"rubiconvr_dlss.dll";  // ours: the mod loads it, and it loads NVIDIA's
+inline constexpr const wchar_t* kDlssFile = L"nvngx_dlss.dll";
+inline constexpr const wchar_t* kDlssFiles[] = {kDlssFile, L"DLSS-README.txt", L"licences\\NVIDIA-DLSS-SDK.txt", L"licences\\NVIDIA-DLSS-third-party.txt", kDlssModFile};
+inline constexpr const wchar_t* kDlssRecord = L"DLSS-FILES.txt";  // the launcher writes it: the version and each file's hash
+// The folders it is put in with. SafeRelative refuses such names, so no download can write there.
+inline constexpr const wchar_t* kDlssStaging = L"rubiconvr-update-dlss\\";
+inline constexpr const wchar_t* kDlssAside = L"rubiconvr-update-dlss-old\\";
+
 // --- Text ------------------------------------------------------------------------------------
 
 inline std::wstring Lower(std::wstring s) {
@@ -284,6 +294,7 @@ inline constexpr ModFile kModFiles[] = {
     {L"rubiconvr_screen_test.txt", Kind::Setting},
     {L"rubiconvr_sounds.csv", Kind::Recording},
     {L"rubiconvr_sounds_before.csv", Kind::Recording},
+    {L"rubiconvr_spectator.txt", Kind::Setting},
     {L"rubiconvr_stereo.txt", Kind::Setting},
     {L"rubiconvr_stereo_test.txt", Kind::Setting},
     {L"rubiconvr_sword.txt", Kind::Setting},
@@ -293,6 +304,7 @@ inline constexpr ModFile kModFiles[] = {
     {L"rubiconvr_upscale.txt", Kind::Setting},
     {L"rubiconvr_vr_ui.txt", Kind::Setting},
     {L"rubiconvr_vrik.txt", Kind::Setting},
+    {L"rubiconvr_weight.txt", Kind::Setting},
 };
 
 // The flicker meter's pictures have a folder of their own.
@@ -362,5 +374,7 @@ inline std::optional<DataKind> DataFileKind(const std::wstring& fileName) {
 }
 inline constexpr const wchar_t* kGraphicsBackups = L"graphics-backups\\";
 inline constexpr const wchar_t* kSaveBackups = L"save-backups\\";
+// What NVIDIA's NGX keeps for itself, with a build that has DLSS in it (docs/DLSS.md). Whatever its files are called.
+inline constexpr const wchar_t* kNgx = L"ngx\\";
 
 }  // namespace rv::install

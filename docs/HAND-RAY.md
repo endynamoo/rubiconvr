@@ -67,6 +67,9 @@ of a wall the barrel is poked through (a ray from the body to the muzzle, `+0x73
 takes our matrix skips that. From 1.3 m ahead a wall or an enemy between the hand and the muzzle is hit. It is not seen: the
 bullet covers 4 to 6 m in its first frame. A hand that is itself through the wall still shoots from behind it.
 
+`rubiconvr_weight.txt` with `steady on` (or a weight) steadies the hand more strongly, place and turn, and takes `aim_steady`'s part:
+[WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) 2.
+
 `wrist_offset` acts only while the hand follows the grip.
 
 What the steadying costs [test, at 90 Hz; at rest: the formula]:

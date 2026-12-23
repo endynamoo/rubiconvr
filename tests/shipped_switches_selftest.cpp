@@ -45,6 +45,7 @@
 #include "reload/SoundWatch.h"
 #include "reload/WellMath.h"
 #include "slash/SlashConfig.h"
+#include "spectator/SpectatorConfig.h"
 #include "ui/IconFind.h"
 #include "ui/IconTable.h"
 #include "ui/UiPass.h"
@@ -80,24 +81,26 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_native.txt",
      "eyes\r\nfit width\r\nfovscale 1.16\r\nnopause\r\ngamesetting QualitySetting CUSTOM\r\ngamesetting MotionBlur DISABLE\r\n"
      "gamesetting DepthOfField DISABLE\r\ngamesetting ReflectionQuality LOW\r\ngamesetting SSAO LOW\r\ngamesetting WaterSurfaceQuality LOW\r\n"
-     "gamesetting Antialiasing HIGH\r\n"},
+     "gamesetting Antialiasing DISABLE\r\n"},
     {L"rubiconvr_cam_head.txt", "anchor ac\nsource body\neye_forward 1.0\neye_up 0.35\n"},
     {L"rubiconvr_vrik.txt",
      "arms on\nat pose\nprobe\naim_offset -22 0 0\narm_length 1.1\narm_stretch 0.4\ntorso_limit 180\nmuzzle 3.6 0.37 0\n"},
     {L"rubiconvr_vr_ui.txt", "on\ntilt 0\n"},
-    {L"rubiconvr_upscale.txt", "spatial\nsharpness 1\n"},
+    {L"rubiconvr_upscale.txt", "spatial\nsharpness 1\nedges smaa\n"},
     {L"rubiconvr_pace.txt", "on\nlog\nbuffer\nlong\n"},
     {L"rubiconvr_body_lock.txt", "on\n"},
     {L"rubiconvr_boost_steer.txt", "probe\n"},
     {L"rubiconvr_aim.txt", "aim slots\nassist 5 12\nshoulder reticle\n"},
     {L"rubiconvr_aim_dots.txt", "on\n"},
     {L"rubiconvr_reload.txt",
-     "on\nsound on\nsounds watch\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\nparts trace\n"},
+     "on\nsound on\nsounds watch\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\nquick_grip off\nparts trace\n"},  // quick_grip: the owner's wish after run92
     {L"rubiconvr_holsters.txt", "on\n"},
     {L"rubiconvr_sword.txt", "hits kill\nenemies\nswing_from 55\nswing_sweep 6\nslowmo on\n"},
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},
     {L"rubiconvr_sword_slash.txt", ""},
+    {L"rubiconvr_weight.txt", "light\n"},  // not in run78: the owner's choice after run89
     {L"rubiconvr_icons.txt", "on\n"},  // not run78's: from the evening of that day
+    {L"rubiconvr_spectator.txt", "off\n"},  // newer than run78, and off: as it was then
 };
 
 // Beside the game too, and nothing ships for them. `same`: without the file it is as with it. `ours`: it only looks and writes for us.
@@ -220,8 +223,9 @@ void Parsers() {
     }
     {
         const upscale::EyeOutParse p = upscale::ParseEyeOut(Ships(L"rubiconvr_upscale.txt"));
-        Check(p.errors.empty() && p.settings.mode == upscale::EyeMode::Spatial && p.settings.sharpness == 1.0f && !p.settings.depthProbe,
-              "upscale: spatial, sharpest: " + All(p.errors));
+        Check(p.errors.empty() && p.settings.mode == upscale::EyeMode::Spatial && p.settings.sharpness == 1.0f &&
+                  p.settings.edges == upscale::Edges::Smaa && !p.settings.depthProbe,
+              "upscale: spatial, smooth edges, sharpest: " + All(p.errors));
     }
     {
         const pace::Settings p = pace::Parse(true, Ships(L"rubiconvr_pace.txt")), t = pace::Parse(true, TestedText(L"rubiconvr_pace.txt"));
@@ -269,6 +273,10 @@ void Parsers() {
         const icons::Settings p = icons::ParseSettings(Ships(L"rubiconvr_icons.txt")), t = icons::ParseSettings(icons::kPlaces);
         Check(p.unknown.empty() && p.on && !p.probe && !p.dump && p.side == icons::Side::Auto, "icons: on, no probe");
         Check(p.atlases.empty() && t.unknown.empty() && t.atlases.size() == 1 && t.atlases[0].places.size() == 58, "icons: the places are the table's own");
+    }
+    {
+        const spectator::Parse p = spectator::ParseConfig(Ships(L"rubiconvr_spectator.txt"));
+        Check(p.errors.empty() && !p.config.on, "spectator: the window is the game's own until somebody asks");
     }
     {
         const carry::ConfigParse p = carry::ParseConfig(Ships(L"rubiconvr_holsters.txt"));
@@ -326,7 +334,7 @@ void AtTheStart() {
     using settings::Values;
     const Values mine = settings::ValuesFrom("", TestedText(L"rubiconvr_native.txt"), false);
     const Values want = {{L"QualitySetting", L"CUSTOM"}, {L"MotionBlur", L"DISABLE"},       {L"DepthOfField", L"DISABLE"}, {L"ReflectionQuality", L"LOW"},
-                         {L"SSAO", L"LOW"},              {L"WaterSurfaceQuality", L"LOW"}, {L"Antialiasing", L"HIGH"}};
+                         {L"SSAO", L"LOW"},              {L"WaterSurfaceQuality", L"LOW"}, {L"Antialiasing", L"DISABLE"}};
     Check(mine == want, "a file written by hand: its own pairs, in its order, and nothing else");
     Check(settings::ValuesFrom("gamesetting SSAO HIGH\n", "gamesetting SSAO LOW\n", false) == Values{{L"SSAO", L"HIGH"}, {L"SSAO", L"LOW"}},
           "the alternating-eye file's lines first, native stereo's after them, as before");
@@ -344,7 +352,7 @@ void AtTheStart() {
                            {"Auto-detectBestRenderingSettings", "ON", "OFF"},
                            {"QualitySetting", "MAX", "CUSTOM"},
                            {"TextureQuality", "MAX", "LOW"},
-                           {"Antialiasing", "DISABLE", "HIGH"},
+                           {"Antialiasing", "HIGH", "DISABLE"},
                            {"SSAO", "MAX", "LOW"},
                            {"DepthOfField", "MAX", "DISABLE"},
                            {"MotionBlur", "HIGH", "DISABLE"},

@@ -52,6 +52,7 @@
 #include "render/RenderSizeMath.h"
 #include "roomscale/RoomScaleLive.h"
 #include "sound/Player.h"
+#include "spectator/Spectator.h"
 #include "ui/IconContext.h"
 #include "ui/IconSwap.h"
 #include "ui/UiHooks.h"
@@ -176,6 +177,8 @@ DWORD WINAPI MainThread(LPVOID) {
     // The mod's exit (platform/CleanExit.h, docs/EXIT.md): the game's ExitProcess waits, bounded, until the
     // headset's session has ended. Not in flat mode: no session, nothing hooked.
     if (vrScreen) rv::cleanexit::Start();
+    // The game's window as the pilot sees it, for recordings and streams (spectator/Spectator.h): off without `on` in rubiconvr_spectator.txt.
+    if (vrScreen) rv::spectator::Start();
     rv::crumb::StartWatch();
     // M2 P2: the camera write, only with rubiconvr_cam_test.txt or rubiconvr_cam_head.txt next to the
     // game's exe (render/CamWrite.h). Data writes into the camera objects; nothing in the exe's code.

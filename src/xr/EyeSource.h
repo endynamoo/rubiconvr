@@ -51,6 +51,11 @@ struct EyeImage {
     // in the game's world, so the mech's turning and travel are in it), from the frame's own tag.
     bool haveCamera = false;
     float camera[16] = {};
+    // Each eye's temporal inputs, only while they are wanted (xr/EyeInputsLive.h): the scene's depth as this eye was drawn
+    // (R32_TYPELESS, the image's own size, in COMMON; nullptr: none), and the AC's own matrix in the camera's row order.
+    ID3D12Resource* depth = nullptr;
+    bool haveBody = false;
+    float body[16] = {};
 };
 
 class EyeSource {

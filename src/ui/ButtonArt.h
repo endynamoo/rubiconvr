@@ -53,11 +53,12 @@ inline const char* Name(Button b) {
 enum class Context : uint8_t { Menu, Play, Count };
 
 // The controllers in the player's hands. Touch and Index have pictures of their own. A Reverb G2 has Touch's buttons; the wands and the
-// simple controller have no A, B, X and Y at all, and get Touch's pictures too.
-enum class Family : uint8_t { Touch, Index, Vive, Reverb, Simple, Count };
+// simple controller have no A, B, X and Y at all, and get Touch's pictures too. A Steam Frame has all four written on its right controller:
+// the letters alone say it, as on Touch.
+enum class Family : uint8_t { Touch, Index, Vive, Reverb, Simple, Frame, Count };
 
 inline const char* FamilyName(Family f) {
-    constexpr const char* kNames[] = {"Touch", "Index", "Vive wands", "Reverb G2", "simple controller"};
+    constexpr const char* kNames[] = {"Touch", "Index", "Vive wands", "Reverb G2", "simple controller", "Steam Frame"};
     return f < Family::Count ? kNames[static_cast<int>(f)] : "?";
 }
 
@@ -72,6 +73,7 @@ inline Family FamilyOf(const char* profile) {
         {"/interaction_profiles/htc/vive_controller", Family::Vive},
         {"/interaction_profiles/hp/mixed_reality_controller", Family::Reverb},
         {"/interaction_profiles/khr/simple_controller", Family::Simple},
+        {"/interaction_profiles/valve/frame_controller_valve", Family::Frame},
     };
     for (const Known& k : kKnown)
         if (profile && std::strcmp(profile, k.path) == 0) return k.family;

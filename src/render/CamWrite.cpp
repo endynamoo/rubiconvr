@@ -43,6 +43,7 @@
 #include "director/DirectorLive.h"  // --- The director ---
 #include "input/StickFrame.h"
 #include "launcher/GraphicsConfig.h"
+#include "nstereo/ListNotes.h"
 #include "probe/CameraScan.h"
 #include "probe/D3D12Slots.h"
 #include "render/AcPathLive.h"  // --- The camera's path ---
@@ -56,6 +57,7 @@
 #include "body/Vrik.h"  // --- VRIK ---
 #include "roomscale/RoomScaleLive.h"  // --- Room scale ---
 #include "xr/AerTag.h"
+#include "xr/EyeInputsLive.h"  // --- Each eye's temporal inputs ---
 #include "xr/EyeFrustum.h"
 #include "xr/StereoPose.h"
 #include "xr/XrStereo.h"
@@ -176,6 +178,12 @@ struct NearGroup {
 bool SameNear(const NearGroup& a, const NearGroup& b) { return std::memcmp(a.v, b.v, sizeof(a.v)) == 0; }
 // --- end AC eyes ---
 
+// --- Each eye's temporal inputs (docs/EYE-TEMPORAL.md): the camera's lens shift, right and up, in the image's height. ---
+struct ShiftGroup {
+    float x[bridge::layout::kShiftCopies] = {}, y[bridge::layout::kShiftCopies] = {};
+};
+bool SameShift(const ShiftGroup& a, const ShiftGroup& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; }
+
 struct CamState {
     uint64_t ptr = 0;
     bool haveSeen = false, haveBase = false, haveWritten = false;
@@ -188,6 +196,8 @@ struct CamState {
     uint32_t lensMask = 0;
     bool nearBaseOk = false, nearWrittenOk = false;  // AC eyes: `near N`
     NearGroup nearBase, nearWritten;
+    bool shiftBaseOk = false, shiftWrittenOk = false;  // Each eye's temporal inputs: the jitter
+    ShiftGroup shiftBase, shiftWritten;
 };
 
 CamState g_cams[kCameraCount];
@@ -356,6 +366,11 @@ void PlaceAnchor(const Settings& s) {
         g_ac.acPos = g_ac.acPos + step;
         g_ac.bone = g_ac.bone + step;
         g_ac.eyeAxis = g_ac.eyeAxis + step;
+    }
+    // The body lock's view base of a read that missed this frame (liveplace::BaseNow).
+    if (g_ac.hasViewYaw && (src.baseFollows || src.baseTurn != 0)) {
+        const double age = src.qpc && !src.baseFollows ? static_cast<double>(Qpc() - src.qpc) / (g_qpcPerMs * 1000.0) : 0.0;
+        g_ac.viewYaw = liveplace::BaseNow(src, g_acRead.viewYaw, src.physics && g_taken.physics == src.physics && g_taken.hasYaw, g_taken.yawDeg, age);
     }
     g_trStep = g_ac.acPos - g_acRead.acPos;  // Cam trace
 }
@@ -773,6 +788,75 @@ void ApplyNear(CamState& st, float want) {
 }
 // --- end AC eyes ---
 
+// --- Each eye's temporal inputs: the frame's jitter as the camera's lens shift (`jitter on` in rubiconvr_upscale.txt), as the
+// near plane above: a value that is not ours is the game's, and goes back when no jitter is wanted. Where the shift lives was
+// read from the game's file, never seen live, so nothing is written unless what is there looks like one: ten finite numbers of
+// nearly 0, the same in every copy. ---
+bool ReadShift(uint64_t cam, ShiftGroup* out) {
+    for (size_t i = 0; i < bridge::layout::kShiftCopies; ++i)
+        if (!TryRead(&out->x[i], cam + bridge::layout::kShiftX[i], 4) || !TryRead(&out->y[i], cam + bridge::layout::kShiftY[i], 4)) return false;
+    return true;
+}
+bool WriteShift(uint64_t cam, const ShiftGroup& g) {
+    if (!MayWrite(cam)) return false;
+    for (size_t i = 0; i < bridge::layout::kShiftCopies; ++i) {
+        if (!TryWrite(cam + bridge::layout::kShiftX[i], &g.x[i], 4) || !TryWrite(cam + bridge::layout::kShiftY[i], &g.y[i], 4)) {
+            g_writeFaults.fetch_add(1, std::memory_order_relaxed);
+            g_lastFault.store(cam, std::memory_order_relaxed);
+            return false;
+        }
+    }
+    return true;
+}
+bool LooksLikeShift(const ShiftGroup& g) {
+    for (size_t i = 0; i < bridge::layout::kShiftCopies; ++i) {
+        if (!(std::fabs(g.x[i]) < 0.02f && std::fabs(g.y[i]) < 0.02f)) return false;  // NaN fails too
+        if (std::fabs(g.x[i] - g.x[0]) > 1e-4f || std::fabs(g.y[i] - g.y[0]) > 1e-4f) return false;
+    }
+    return true;
+}
+// `want` nullptr: the game's own back.
+void ApplyShift(CamState& st, const upscale::temporal::LensShift* want) {
+    if (!want && !st.shiftWrittenOk) return;
+    if (!bridge::Has(bridge::Feature::CameraWrite)) return;
+    ShiftGroup cur;
+    if (!ReadShift(st.ptr, &cur)) return;
+    const bool ours = st.shiftWrittenOk && SameShift(cur, st.shiftWritten);
+    if (!want) {
+        if (ours) WriteShift(st.ptr, st.shiftBase);
+        st.shiftWrittenOk = false;
+        return;
+    }
+    if (!ours) {
+        if (!LooksLikeShift(cur)) {
+            st.shiftWrittenOk = false;
+            eyeinputs::Live().NoteShift(2);
+            return;
+        }
+        st.shiftBase = cur;
+        st.shiftBaseOk = true;
+    }
+    ShiftGroup w;
+    for (size_t i = 0; i < bridge::layout::kShiftCopies; ++i) {
+        w.x[i] = st.shiftBase.x[i] + want->x;
+        w.y[i] = st.shiftBase.y[i] + want->y;
+    }
+    if (!SameShift(cur, w) && !WriteShift(st.ptr, w)) return;
+    st.shiftWritten = w;
+    st.shiftWrittenOk = true;
+    eyeinputs::Live().NoteShift(1);
+}
+// The jitter of game frame `frame`, on the image the game draws now. False: none is wanted.
+bool ShiftOfFrame(uint64_t frame, upscale::temporal::LensShift* out) {
+    upscale::Jitter j;
+    if (!eyeinputs::Live().JitterFor(frame, &j)) return false;
+    const uint32_t h = eyeinputs::Live().ImageHeight();
+    if (!h) return false;
+    *out = upscale::temporal::ShiftOf(j, h);
+    return true;
+}
+// --- end Each eye's temporal inputs ---
+
 // --- Room scale (roomscale/RoomScaleLive.h, docs/ROOM-SCALE.md): the head's centre held inside the AC's reach
 // from a recentred room origin (and, standing, the AC walked after it), in place of the head's raw movement times
 // `scale`. `game`: the game's own camera (the left stick's yaw; the AC's place without the AC's eyes); `eyeBase`:
@@ -1189,6 +1273,7 @@ void ApplyLocked(Source src) {
         const bool acAllow = !(write && st.haveBase) || AcEyesAllow(s);
         if (write && st.haveBase && !acAllow) {
             if (st.nearWrittenOk) ApplyNear(st, 0.0f);
+            if (st.shiftWrittenOk) ApplyShift(st, nullptr);  // Each eye's temporal inputs
             if (st.haveWritten) published = true;
             // The director let go without a write of the game's (a movie, a load): its own camera goes back.
             if (director::On() && st.haveWritten && SameBits(cur, st.written) && WriteMatrix(st.ptr, st.base)) {
@@ -1251,6 +1336,14 @@ void ApplyLocked(Source src) {
                     if (seenAt || st.nearWrittenOk != (wantNear > 0) ||
                         (st.nearWrittenOk && st.nearWritten.v[0] != wantNear))
                         ApplyNear(st, wantNear);
+                    // --- Each eye's temporal inputs: this frame's jitter, at each game write ---
+                    upscale::temporal::LensShift jitter;
+                    const bool jittered = s.stereo && sp.native && ShiftOfFrame(sp.frame, &jitter);
+                    if (seenAt && nstereo::g_storyOn.load(std::memory_order_relaxed)) {  // `temporal probe`: a look, no write
+                        ShiftGroup there;
+                        if (ReadShift(st.ptr, &there)) eyeinputs::Live().NoteShiftSeen(there.x[0], there.y[0], LooksLikeShift(there));
+                    }
+                    if ((seenAt && jittered) || (!jittered && st.shiftWrittenOk)) ApplyShift(st, jittered ? &jitter : nullptr);
                 }
             }
         }
@@ -1329,6 +1422,11 @@ void ApplyLocked(Source src) {
         if (wroteEye) g_log.Note(sp.frame, sp.eye, sp.view, sp.headFrame);
         if (wroteEye && sp.native && haveEyeWorld)
             g_log.NoteNative(sp.frame, sp.other, eyeWorld.f, sp.shift, eyeGame.f, eyeGameFov);
+        if (wroteEye && sp.native && g_eyeNoted && eyeinputs::Live().WantsDepth()) {  // --- Each eye's temporal inputs: the AC's place ---
+            const body::Xf& at = g_eyeNow.at;
+            const float m[16] = {at.r0.x, at.r0.y, at.r0.z, 0, at.r1.x, at.r1.y, at.r1.z, 0, at.r2.x, at.r2.y, at.r2.z, 0, at.t.x, at.t.y, at.t.z, 1};
+            g_log.NoteBody(sp.frame, m);
+        }
         if (keptGame) g_log.NoteGameKept(sp.frame);
         ReleaseSRWLockExclusive(&g_logLock);
         if (sp.frame != g_lastNotedFrame) {
@@ -1364,6 +1462,7 @@ void RestoreLocked() {
             if (st.fovWrittenOk && st.fovBaseOk && ReadFov(st.ptr, &fov) && SameFov(fov, st.fovWritten))
                 WriteFov(st.ptr, st.fovBase, kLensAll);
             if (st.nearWrittenOk && st.nearBaseOk) ApplyNear(st, 0.0f);  // --- AC eyes ---
+            if (st.shiftWrittenOk && st.shiftBaseOk) ApplyShift(st, nullptr);  // --- Each eye's temporal inputs ---
         }
         st = CamState{};
     }

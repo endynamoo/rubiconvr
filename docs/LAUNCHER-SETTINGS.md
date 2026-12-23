@@ -57,7 +57,7 @@ the game (`GraphicsSession.h`).
 | a card picked on the Graphics page | the tested block and that card, over any of the above but `.off` |
 
 The tested block: window, `FpsType` Type3, V-sync off, finding its own values off; `QualitySetting` CUSTOM; textures, shadows, lighting, effects, shade,
-volumetric effects, GI, SSAO, reflections and water LOW; decals HIGH; antialiasing HIGH (the owner, run79, without it: "too jagged"); motion blur, depth
+volumetric effects, GI, SSAO, reflections and water LOW; decals HIGH; antialiasing DISABLE (ours instead, `edges smaa`); motion blur, depth
 of field and ray tracing DISABLE. The words are LOW, HIGH and DISABLE: the game takes `OFF` for a quality as HIGH.
 
 | Card | Over the tested block | |
@@ -76,9 +76,15 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 
 | Page | Setting | As it ships | `launcher.ini` | |
 |---|---|---|---|---|
+| Home, Graphics | Upscaling: Standard, FSR, DLSS | Standard | `upscale.mode` | FSR and DLSS 🧪, [below](#upscaling) |
+| Home, Graphics | Mode, of FSR and of DLSS | Quality | `upscale.fsr_mode`, `upscale.dlss_mode` | 🧪 [below](#upscaling) |
+| Home, Graphics | Resolution: Auto, or a headset's | Auto | `resolution`, `upscale.out` | the others 🧪, [below](#resolution-and-scale) |
+| Home, Graphics | Scale, 50 to 200 % | 100 | `scale` | [below](#resolution-and-scale) |
+| Home, Controls | Controllers: Auto, Touch, Index, Frame | Auto | `icons.buttons` | Index and Frame 🧪, [below](#controllers) |
 | Graphics | Quality: Speed, Balanced, Quality | the tested block | `quality` | above |
-| Graphics | Scale, 50 to 200 % | 100 | `scale` | from the next start on |
 | Graphics | Sharpness | 100 | `upscale.sharpness` | |
+| Graphics | Edges: smooths the stairs of slanted edges | on | `upscale.edges` | [UPSCALE.md](UPSCALE.md) |
+| Graphics | Spectator: the game's window shows what you see in the headset | off | `spectator.mode` | 🧪 [VR-UI.md](VR-UI.md) 8 |
 | Headset | Height, 100 to 230 cm | 175 | `reload.height` | where your hips are |
 | Headset | Interface, 50 to 150 % | 100 | `vr_ui.scale` | 🧪 |
 | Headset | World, 50 to 200 % | 100 | `native.scale` | 🧪 |
@@ -90,13 +96,69 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 | Combat | Sword: Swing or Button | Swing | `sword.mode` | |
 | Combat | Holsters | on | `holsters.mode` | 🧪 |
 | Combat | Line at the gun | on | `aim_dots.mode` | |
+| Combat | Weight: Off, Light, Heavy | Light | `weight.mode` | [WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) |
 | Combat | Vibration, 0 to 200 % | 100 | `reload.haptics`, `holsters.haptics`, `sword.haptics` | |
+
+The settings on Home are the very same ones as on their own pages: one piece of code draws them (`PictureRows.h`) and one place keeps them
+(`SettingsBook.h`), so the two cannot show different values. `settings_pages_selftest` changes each on one page and looks on the other.
 
 **Not there, because the mod does not have them:** snap turning, a vignette. The headset's rate is only shown: you set it in the headset's own app, and
 nothing of ours lowers it.
 
 **Reload on Auto** gives the game its own reload back at any moment, also in the middle of one: the magazine is loaded by the game, no round is made or
 lost, and the next reload takes its full time (`weapon_ammo_selftest`, switched at every 4 ms of seven kinds of reload).
+
+## Upscaling
+
+One control, on Home and on Graphics. It says who makes the game's picture as large as the headset wants it.
+
+| Choice | Line in `launcher.ini` | On which card | |
+|---|---|---|---|
+| Standard | none: it ships | every one | our own EASU and RCAS with smooth edges ([UPSCALE.md](UPSCALE.md)); this is what we play with |
+| FSR | `upscale.mode=fsr` | every one: FSR 4 on a Radeon RX 9000, FSR 3.1 on all others | AMD's DLL is in every download, so nothing is fetched |
+| DLSS 🧪 | `upscale.mode=dlss` | NVIDIA RTX | fetched when you pick it ([INSTALL.md](INSTALL.md#dlss)). Not out yet: it waits for NVIDIA's approval. Never yet seen on an NVIDIA card by us |
+
+- **Mode** belongs to FSR and DLSS: `fsr_mode native`, `quality`, `balanced`, `performance`, and for DLSS `dlss_mode dlaa` in place of `native`. The game draws at one
+  size whatever the mode, so a mode does not make the game faster: it says **how far** that picture is enlarged, up to 1, 1.5, 1.7 or 2 times each way, and never beyond
+  the size below. Quality is the first one on every card, because 1.5 times is what a Quest 3 needs at 100 %. Each of the two keeps the mode you gave it.
+- As with every setting, the value is the line for the switch file: `upscale.dlss_mode=dlss_mode quality`.
+- A mod that does not know one of these words refuses the line and keeps what it had. With `dlss` that is Standard.
+- **Which card** (`Card.h`, `CardWin.cpp`): DXGI names the maker and the card; of two, the one with more memory of its own counts. NVIDIA writes `RTX` into the name of every card
+  that can do DLSS; with `GTX`, `GT` or `MX` it cannot. Any other name of NVIDIA's, or no answer from DXGI: DLSS is offered, and the mod asks NVIDIA's library on the headset's own card. If that
+  said no in the last game, the line under the control says so, with its reason out of `rubiconvr.log`.
+- FSR may be chosen while you play: its file is loaded then, and Standard draws for the few seconds that takes. DLSS counts from the next start on.
+
+## Resolution and Scale
+
+**Resolution** is how large each eye is drawn at a scale of 100 %, **Scale** is a percentage of it, and the page shows what comes of the two: `Now 2688 x 2880 for each eye`.
+
+| Resolution | Each eye | `resolution` |
+|---|---|---|
+| Auto | what your headset's software asks for | none |
+| Quest 3 🧪 | 2064 x 2208 | `quest3` |
+| Quest 3S, Quest 2 🧪 | 1832 x 1920 | `quest3s`, `quest2` |
+| Index 🧪 | 1440 x 1600 | `index` |
+| Frame 🧪 | 2160 x 2160 | `frame` |
+| Pico 4 🧪 | 2160 x 2160 | `pico4` |
+
+The named ones are the pixels of that headset's screens. Auto is usually more than that: the lenses squeeze the middle of the picture, and the headset's software makes up for it.
+So a named one is lighter and softer.
+
+- `EyeSize.h` is the only place that writes them, all lines at once: `resolution`, `scale`, and with a resolution other than Auto the product in pixels, `upscale.out=out 2064x2208`, which the mod
+  takes as it is. With Auto the mod reckons it from the headset's own size and `scale`. `launcher_settings_selftest` holds the two against each other for every resolution at every scale.
+- The start sets the game's own resolution from the same size, in 16:9 (`GameResolution.h`). **The game never draws larger than your monitor** ([RENDER-SIZE.md](RENDER-SIZE.md)): above that, more
+  scale makes the picture for the headset larger, not the game's.
+- Nothing here changes the frame rate, or anything while you play.
+
+## Controllers
+
+What the choice does: the pictures of the buttons in the game (`buttons index` in `rubiconvr_icons.txt`, [BUTTON-ICONS.md](BUTTON-ICONS.md)) and the words and pictures of the Controls page, both at once.
+**Auto** is what OpenXR says, which is right for nearly everyone; the page shows the controllers of your last game, out of `rubiconvr.log`, and Touch before there was one.
+
+What it does not do: change a binding. The mod offers OpenXR every set it has (`src/xr/XrBindings.h`), and the headset's software takes the one for the controllers that are really there. To offer only the
+chosen set would win nothing, and a wrong choice would leave you without any buttons.
+
+Only controllers with a set of bindings of their own are in the list. On the Steam Frame X and Y are on the right controller, and also down and up on the left D-pad.
 
 ## Every switch file
 
@@ -108,17 +170,19 @@ lost, and the next reload takes its full time (`weapon_ammo_selftest`, switched 
 | `cam_head` | `anchor ac`, `source body`, `eye_forward 1.0`, `eye_up 0.35` | `src/camwrite/CamConfig.h` |
 | `vrik` | `arms on`, `at pose`, `aim_offset -22 0 0`, `arm_length 1.1`, `arm_stretch 0.4`, `torso_limit 180`, `muzzle 3.6 0.37 0` | [VRIK-BODIES.md](VRIK-BODIES.md) |
 | `vr_ui` | `on`, `tilt 0` | [VR-UI.md](VR-UI.md) |
-| `upscale` | `spatial`, `sharpness 1` | [UPSCALE.md](UPSCALE.md) |
+| `upscale` | `spatial`, `sharpness 1`, `edges smaa` | [UPSCALE.md](UPSCALE.md) |
 | `pace` | `on`, `buffer` | [FRAME-PACING.md](FRAME-PACING.md) |
 | `body_lock` | `on` | [BODY-LOCK.md](BODY-LOCK.md) |
 | `boost_steer` | `on` | [BOOST-STEER.md](BOOST-STEER.md) |
 | `aim` | `aim slots`, `shoulder reticle` | [SHOT-AIM.md](SHOT-AIM.md) |
 | `aim_dots` | `on` | [HAND-RAY.md](HAND-RAY.md) |
-| `reload` | `on`, `sound on`, `grab zone`, `zone_size 30`, `zone_front 20`, `zone_keep 3`, `reach 35`, `eject flick` | [RELOAD.md](RELOAD.md), [RELOAD-PARTS.md](RELOAD-PARTS.md) |
+| `reload` | `on`, `sound on`, `grab zone`, `zone_size 30`, `zone_front 20`, `zone_keep 3`, `reach 35`, `eject flick`, `quick_grip off` | [RELOAD.md](RELOAD.md), [RELOAD-PARTS.md](RELOAD-PARTS.md) |
 | `holsters` | `on` | [HOLSTERS.md](HOLSTERS.md) |
 | `sword` | `hits kill`, `swing_from 55`, `swing_sweep 6` | [GAME-SWORD.md](GAME-SWORD.md) |
 | `sword_push`, `sword_slash` | `on`; empty, which is enough | [SWORD-PUSH.md](SWORD-PUSH.md), [SWORD-SLASH.md](SWORD-SLASH.md) |
-| `icons` | `on` | [BUTTON-ICONS.md](BUTTON-ICONS.md) |
+| `weight` | `light` | [WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) |
+| `icons` | `on` | [BUTTON-ICONS.md](BUTTON-ICONS.md); `buttons` is the launcher's Controllers |
+| `spectator` | `off`: the launcher's **Spectator** switches it on | [VR-UI.md](VR-UI.md) 8 |
 
 `hits kill` lets the sword take an enemy's last point; `hits on` leaves it, as every run up to 79 did.
 
@@ -139,6 +203,8 @@ Single words that are off in the parts above: `trace`, `watch`, `log`, `probe` a
 `hudonce`.
 
 **Not switches:** `reload_plans`, `bridge_status` and `eye_snap` are written by the mod.
+
+**`launcher.ini` also has** `game_dir` (the folder you chose), `update_check` (look for a newer version by itself) and `dlss_terms` (which text of NVIDIA's terms you accepted).
 
 ## To add one
 

@@ -754,7 +754,10 @@ private:
         for (int i = 0; i < kArms; ++i) {
             if (!own[i] || work_[i].Working()) continue;  // a part: QuickParts
             const bool push = c.quickPush && out->quickCm[i] >= 0;  // (a hip's magazine that is not known cannot be met)
-            if (push ? !Held(in, i) || !(Reaches(c) ? asks_[i] : out->quickCm[i] <= c.quickReach) : pair_[i] <= 0) continue;
+            // Without the grip the movement has to say it all: the gun itself comes down onto the magazine, in one go.
+            const bool bare = push && !c.quickGrip && in.hand[i].tracked && !in.hand[i].behind && out->quickCm[i] <= c.quickReach &&
+                              quick_[i].Pushed() >= std::max(c.quickWay, kBarePush);
+            if (push ? !bare && (!Held(in, i) || !(Reaches(c) ? asks_[i] : out->quickCm[i] <= c.quickReach)) : pair_[i] <= 0) continue;
             arrived_ = false;
             paired_ = true;
             Begin(i, true, Stage::Seating);

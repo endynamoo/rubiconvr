@@ -494,7 +494,75 @@ them), so a setting made in the panel is the same as one made by hand.
 - The safety net needs the camera the mod writes: with M1's flat screen alone nothing watches the picture.
 - The cockpit-like world-space markers (lock-on boxes) are part of the UI target, so they are on the flat quad at
   1.4 m, not at the target's depth. Fine for a first build; per-element placement is option (c), later.
-- The HUD on the monitor disappears while the split runs (the game's U is empty). Intended in VR.
+- The HUD on the monitor disappears while the split runs (the game's U is empty). Intended in VR; the spectator view (section 8) brings it back.
+
+## 8. The spectator view: the window as the pilot sees it (2026-12-23, `feat/spectator`)
+
+The owner: "We need to capture the VR UI so people can see it". A screen recorder films the game's window, and the window had one eye's raw
+picture: no display, no reticle, no menus on their curve, the stairs along edges unsmoothed. Those are layers of their own, and only the headset
+puts them together. With `on` in `rubiconvr_spectator.txt`, or **Spectator** on the launcher's Graphics page, the window shows what one eye sees. Off as it
+ships. **Not seen in a running game yet:** the self-tests below are all there is.
+
+**The way chosen: put together in the mod, at the end of Present, into the window's own picture.**
+
+| | Way | Why, why not |
+|---|---|---|
+| **(a)** | **we draw it into the back buffer at Present** | every layer's image, place and shape is ours already; whatever records the window gets it, with any headset; on the game's own queue nothing waits |
+| (b) | a window of our own | a second swap chain with a clock of its own, a second window to find, to focus and to record; its sound is another program's |
+| (c) | the runtime's mirror | Virtual Desktop has its own way, SteamVR another, others none; what it shows, and how wide, is not ours |
+
+**What happens at a Present** (`src/spectator/`): after the split took its copy (section 2) and before the right eye is drawn, the display's image is copied
+into a texture of ours; when the eye asked for is finished (magazines, sword and slash are in it by then), its picture too; when every image for the headset
+is copied out, one triangle draws the window. For each of the window's pixels the shader follows the ray through the eye to every layer, as the runtime
+does: the picture by its direction, a quad as a plane, the display and the menus' screen as a cylinder seen from inside. Order and blending are the
+headset's: picture, the guns' lines, reticle, display; premultiplied, in linear light, with the colour fit of section 3.
+
+- **One moment.** A picture is drawn from the head of one headset frame, and the layers of that very frame are put on it (`History`); the display's image is the one
+  drawn with it; the guns' lines are worked out again for that picture, by the code the headset's come from (`aim::PlaceMarks`).
+- **One Present late.** By then the camera guard has judged the picture: one the headset does not get never flashes in a recording. If one is missing, the
+  last stays.
+- **Edges.** The game's own smoothing is off and ours runs on the way to the headset, so the window had raw edges. The same pass runs here.
+- **The pause menu:** as in the headset: the last picture stands, the menu is on the panel, and the picture's end shows when the head turns away.
+- **Trouble:** any failure leaves the game's own picture in the window, and says why, once.
+
+**How wide.** The game draws 116 x 84 degrees for each eye, and an eye sees 94 of them, not in the middle.
+
+| Word | The window shows (Quest 3) |
+|---|---|
+| `wide` (as it ships) | 90 x 59 degrees, full, straight ahead in its middle, where the reticle is: the most that surely is in the eye's picture on both sides. The display takes 58 % of the width |
+| `fov 110` | with `wide`: so many degrees across, up to the picture's 116. More of the world, everything smaller. With `cut` in `rubiconvr_native.txt` (off as it ships) no more than 90: what is further out is not drawn |
+| `eye` | all the eye sees, 94 x 84 degrees, black to the left and right |
+
+**All words** (read live, any order; `on` and `off` on a line of their own):
+
+| Word | |
+|---|---|
+| `on` / `off` | |
+| `right` / `left` | whose eye (right) |
+| `hud on` / `hud off` | with or without the display, the reticle and the guns' lines (on) |
+| `menus screen` / `menus window` | menus and scenes on their curved screen with the dark round it, as the pilot has it; or straight in the window, as without us (screen) |
+| `calm on` / `calm off` | the head's small movements evened out for whoever watches, 85 degrees wide then; the headset is not touched (off) |
+| `edges on` / `edges off` | (on) |
+| `hide 0.7 0 1 0.1` / `hide off` | a part of the menus' picture left black: left, top, right, bottom, fractions of it. For a name one does not want in a stream; where the game writes yours you have to see for yourself |
+
+**What it costs** [measured, `spectator_pass_selftest` on the PC's RX 9070 XT, all layers, 2026-12-23]: at 2560 x 1440 **0.3 ms** of the graphics card a frame in play
+(0.05 the two copies, 0.06 the edges, 0.19 the drawing), 0.15 ms in a menu; at 3840 x 2160 0.65 and 0.33. About 0.25 ms of the Present thread. 125 MB of video memory at
+2560 x 1440, 280 at 3840 x 2160, freed two seconds after `off`. That is 2 % of a frame at 72 a second on a fast card and more on a small one: off as it ships.
+
+**Recording it.** Anything that films the window has it. OBS: "Window Capture". Its "Game Capture" takes the picture before the game's Present goes on [OBS's source,
+`dxgi-capture.cpp`], so perhaps before we have drawn into it; with "Capture third-party overlays" it takes it afterwards [not tried]. The window gets one picture for each of the headset's, 72 a second: film at 72, or at 36, for even motion.
+
+**Not in it:** Virtual Desktop's and the headset's own menus; what the runtime does between two pictures (it moves the last one with the head); the headset's sharpening and
+its lens. HDR: the layers are mixed as for an ordinary window, and look too dark or too bright [guess].
+
+**The log.** `spectator: rubiconvr_spectator.txt: on: ...`, `spectator: ready for a window's picture of 2560x1440 ...`, `spectator: the window shows what the right eye sees: 90.0 x 58.7
+degrees on 2560x1440; the picture, the display on its curve, the reticle locked to the head` (once for each kind: a menu on its screen, a pause, play); every 5 s how many Presents were drawn, how many were left as the game's and why, and the
+cost; `spectator: the window shows the game's own picture: <why>`.
+
+**Tests.** `spectator_selftest`: the words; the views' numbers; the ray against points whose place other parts say (`HudPoint`, `HeadView`, `CurveScreen`), for turned, tilted and moved
+heads; a Present in play, in a pause and in a menu. `spectator_live_selftest`: made-up Presents and headset frames through all of it, a picture kept back, the headset off, another window
+size, `off`. `spectator_pass_selftest`: eleven made-up scenes on Windows' software device with the debug layer and on the PC's card, each pixel against a slow ray
+tracer that shares no formula with the shader (`tests/spectator_reference.h`); the headset's images the same bytes with the view on and off; a GPU that stands still, and nobody waits; the cost.
 
 ## Files and tests
 

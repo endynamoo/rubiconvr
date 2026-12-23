@@ -793,6 +793,7 @@ struct World {
         space.Put<uint8_t>(r + at::kRowType, static_cast<uint8_t>(type));
         space.Put<int>(r + at::kRowMagazine, size);
         space.Put<float>(r + at::kRowCooling, cooling);
+        space.Put<float>(r + at::kRowWeight, static_cast<float>(size * 100 + 30));
     }
 };
 
@@ -815,6 +816,7 @@ void WhichIsASword() {
     };
     hold(20010000, 0x17, 10020100, 0x11);
     Check(IsBlade(arm[0], 0, c) && !IsBlade(arm[1], 1, c), "class: the pulse blade is a sword, the rifle beside it is not");
+    Check(arm[0].weight == 130 && arm[1].weight == 3030, "class: ... and how heavy each is, out of its row");
     hold(10020100, 0x11, 10030000, 0x11);
     Check(!IsBlade(arm[0], 0, c) && !IsBlade(arm[1], 1, c), "class: a gun in each hand: no sword anywhere");
     hold(10050000, 0x16, 20010000, 0x17);

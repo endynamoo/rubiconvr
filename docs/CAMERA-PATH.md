@@ -91,3 +91,17 @@ small and the AC would still jump; the times would show it (`next ... ms after i
 
 Also expected: `game writes` and `ours` on the camera's own line may differ by more than before. With all three slots at
 one place, the game's copy often already holds our value bit for bit, and there is nothing left to write.
+
+## 2026-12-23: the view's base, four times a second
+
+`step live` read the AC's place and front at the write, but not the body lock's view base (body/BodyLock.h): that one came with the anchor thread's
+read, and stayed a frame old whenever the read did.
+
+- **How often** [log]: the `path:` line's "a frame old in" says 4 of 72 frames in nearly every second of runs 86, 87 and 88, 1 to 3 in run85. Four, because every 250 ms that thread asked the disk for its three
+  switch files (facing, body lock, boost steer) between the game's first camera write, which wakes it, and the drawn one, 40 to 80 microseconds later. The files need not be there for that.
+- **What it did** [seen + log]: while the pilot turns the AC with the stick, the base turns with it. In those frames the whole view stood back by one frame of that turn (1.1 degrees at 80 a second) and went on twice as far in the next.
+  The pose the headset gets has the head in it, not the base, so the headset cannot put it right: a flash of the whole picture, in both eyes, four times a second for as long as the turn lasts. Turning with the head alone never does it.
+  Run86 has two seconds with a stick turn in 48 of play, and all five such pictures lie in them (10:42:52.15, .40, .65, 10:42:55.15 and .40). At 10:42:55 the head turned against the stick: the picture nearly stood still and jumped all the same.
+- **What changed:** the files are looked at after the frame's anchor is out; and the camera write adds to the base what the mech has turned since the read (`liveplace::BaseNow`), or, under Target Assist, the lock's own turn.
+  A read can still be late now and then for other reasons: the base is right then too. The game's first camera (slot 3), which always had the base of the frame before, now has this frame's.
+- `body_lock_selftest` plays it. **Untested in the headset.** In the log: "a frame old in" 0 or 1 of 72. Live: turn with the right stick, slowly, facing the arena's far wall.

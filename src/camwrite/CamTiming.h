@@ -214,12 +214,14 @@ inline bool MayYield(double sinceMs, double overdueMs) {
 // Runs 80 and 81: not always. The game's own camera came through in 60 and 48 frames of 14 and 16 seconds, 2 in as many of run74, and
 // the image jumped to its lens and back (73 and 19 changes of the eye's size, 1 to 3 in every run before): a nap ends some tenths of a
 // millisecond after the write it let happen. On processors no thread of the game's is tied to (OwnCores.h) nobody waits for the
-// watcher, so there it does not nap in play: only when a write is three usual frames late, 40 to 100 ms (a hitch, a menu, a load).
+// watcher, so there it does not nap in play, nor in a hitch: only when no write came for kOwnMs (a menu, a load). Until 2026-12-23 it napped
+// there from three usual frames on, 42 ms at 72 a second: all three frames of the game's own camera in runs 82 to 85 ended gaps
+// of 44, 55 to 108 and 59 ms, with the watcher in such a nap (docs/CAMERA-GUARD.md, "Run 87").
 class WriteRest {
 public:
     static constexpr double kNapMs = 0.5, kNapShare = 0.75;
     static constexpr double kOverShare = 1.5, kOverLeastMs = 6.0, kOverMostMs = 30.0;
-    static constexpr double kOwnShare = 3.0, kOwnLeastMs = 40.0, kOwnMostMs = 100.0;  // on processors of its own
+    static constexpr double kOwnMs = 250.0;  // on processors of its own
     static constexpr int kKnown = 8;  // so many frames make a usual one
     static constexpr int kGaps = 120;
     static constexpr double kShare = 0.5, kFromMs = 1.0, kMostMs = 8.0, kLeastMs = 1.0, kLoadMs = 200.0, kIdleMs = 1000.0;
@@ -265,7 +267,7 @@ public:
     }
     // A write later than this after the one before is overdue.
     double OverdueMs() const {
-        if (own_) return usual_ > 0 ? (std::clamp)(usual_ * kOwnShare, kOwnLeastMs, kOwnMostMs) : kOwnMostMs;
+        if (own_) return kOwnMs;
         return usual_ > 0 ? (std::clamp)(usual_ * kOverShare, kOverLeastMs, kOverMostMs) : kOverMostMs;
     }
     // Whether the watcher spins where no thread of the game's is tied to (OwnCores.h).

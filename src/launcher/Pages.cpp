@@ -65,6 +65,10 @@ public:
                 L"InMotionAudio and Epic Stock Media.",
                 look::kDim, Type::Small);
         kit.Space(8);
+        // Not out yet, so no word of NVIDIA's marks here either: their approval comes first. With it, the attribution of docs/DLSS.md ("NVIDIA's licence",
+        // supplement 7.1 b) goes in here.
+        kit.Say(L"DLSS is built, but not out yet: we wait for NVIDIA's approval.", look::kDim, Type::Small);
+        kit.Space(8);
     }
 
     static std::wstring Version() {
@@ -115,6 +119,7 @@ Pages MakePages(Host& host, std::function<void()> beforeStart) {
     parts.beforeStart = std::move(beforeStart);
     parts.name = kReleaseName;
     parts.version = std::wstring(kReleaseStage) + L"   \u00B7   " + HelpPage::Version();
+    parts.front = MakeFrontParts(host);
 
     Pages pages;
     auto home = std::make_unique<HomePage>(host, std::move(parts));

@@ -5,6 +5,8 @@
 #   tools\make_package.ps1 -Zip               FILES.txt (what is in it, each file's SHA-256 and signature), then
 #                                             build\package\RubiconVR-v<version>.zip and SHA256SUMS.txt beside it
 #
+# SHA256SUMS.txt has a second line for the DLSS add-on (docs/DLSS.md), which is a file of its own in the same release: of RubiconVR-v<version>-DLSS.zip where it
+# lies in build\package, else the line that a SHA256SUMS.txt already there has for it. The launcher takes DLSS only with that line.
 # The version is RubiconVR.exe's own; with -Version it must be that one.
 # Nothing is signed after zipping, and nothing is changed after signing.
 param(
@@ -42,6 +44,7 @@ if ($Stage) {
     Copy-Item (Join-Path $openxr 'src\external\jsoncpp\LICENSE') (Join-Path $licences 'JsonCpp.txt')
     Copy-Item (Join-Path $root 'externals\safetyhook\LICENSE') (Join-Path $licences 'safetyhook.txt')
     Copy-Item (Join-Path $root 'third_party\fidelityfx\LICENSE.txt') (Join-Path $licences 'FidelityFX.txt')
+    Copy-Item (Join-Path $root 'third_party\smaa\LICENSE.txt') (Join-Path $licences 'SMAA.txt')
     # Zydis and Zycore carry theirs at the head of the vendored source.
     $zydis = [IO.File]::ReadAllText((Join-Path $root 'externals\safetyhook\Zydis.h'))
     $heads = [regex]::Matches($zydis, '(?s)/\*{20,}\s*(Zyan (?:Disassembler|Core) Library.*?SOFTWARE\.)\s*\*{20,}/')
@@ -82,7 +85,13 @@ if ($Zip) {
         }
     } finally { $archive.Dispose() }
     $sum = "$((Get-FileHash $zipFile -Algorithm SHA256).Hash.ToLower())  $(Split-Path -Leaf $zipFile)`n"
-    [IO.File]::WriteAllText((Join-Path $Out 'SHA256SUMS.txt'), $sum, $utf8)
+    $sums = Join-Path $Out 'SHA256SUMS.txt'
+    $dlss = "RubiconVR-v$Version-DLSS.zip"
+    $theirs = ''
+    if (Test-Path (Join-Path $Out $dlss)) { $theirs = "$((Get-FileHash (Join-Path $Out $dlss) -Algorithm SHA256).Hash.ToLower())  $dlss" }
+    elseif (Test-Path $sums) { $theirs = @(Get-Content $sums | Where-Object { $_ -match "^[0-9a-f]{64}  $([regex]::Escape($dlss))$" })[0] }
+    if ($theirs) { $sum += "$theirs`n" } else { Write-Output "NOTE: no $dlss here and no line for it: SHA256SUMS.txt is without the DLSS add-on" }
+    [IO.File]::WriteAllText($sums, $sum, $utf8)
     Write-Output ($lines -join "`n")
     Write-Output "Package: $zipFile"
     Write-Output $sum

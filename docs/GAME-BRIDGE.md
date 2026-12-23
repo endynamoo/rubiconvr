@@ -136,6 +136,7 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `AimRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrShootModule vtable | no |
 | `ShotRead` | CSChrWeaponModule vtable, CSBulletManager, CSBulletIns vtable | no |
 | `AimWrite` | as `AimRead` | yes (known build only): the four weapon slots' shot matrix and its valid byte ([SHOT-AIM.md](SHOT-AIM.md), the shoulders' [SHOULDER-AIM.md](SHOULDER-AIM.md)) |
+| `ShotWrite` | WorldChrMan, PlayerIns vtable, CSBulletManager, CSBulletIns vtable (and `ShotRead`) | yes (known build only): which way a flying bullet of the player's arms goes on, never how fast, through `Swap64` ([AIM-ASSIST.md](AIM-ASSIST.md) 7) |
 | `AmmoRead` | WorldChrMan, its vtable, PlayerIns vtable, CSChrWeaponModule vtable | no |
 | `AmmoWrite` | the same | yes (known build only): the arm weapons' reload timer, and the two round counts of a reload started early ([RELOAD.md](RELOAD.md)) |
 | `EnergyRead` | WorldChrMan, its vtable, PlayerIns vtable, CSEnergyModule vtable | no |

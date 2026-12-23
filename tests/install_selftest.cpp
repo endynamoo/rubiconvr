@@ -286,6 +286,13 @@ void Removing() {
     {
         FakeFiles fs;
         PutPlayer(fs);
+        fs.Put(kData + L"ngx\\nvngx.log", "NVIDIA's, of a build with DLSS");
+        const Removed r = Remove(fs, log, PlanRemoval(fs, at, {}), at);
+        Check(r.ok && !fs.Exists(kData + L"ngx\\"), "what NVIDIA's NGX kept for itself goes too");
+    }
+    {
+        FakeFiles fs;
+        PutPlayer(fs);
         Places none = at;
         none.game.clear();
         const Removal plan = PlanRemoval(fs, none, {});

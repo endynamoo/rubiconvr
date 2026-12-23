@@ -81,6 +81,7 @@ SRWLOCK g_setLock = SRWLOCK_INIT;
 Settings* g_set = new Settings;  // leaked on purpose (no work in DllMain)
 std::atomic<bool> g_on{false};
 std::atomic<int> g_side{0};
+std::atomic<int> g_family{-1};  // Settings::family
 std::atomic<uint32_t> g_setTurn{0};
 
 SRWLOCK g_lock = SRWLOCK_INIT;  // everything below
@@ -451,7 +452,8 @@ DWORD WINAPI FileThread(void*) {
         if (!switches::Read(g_path, &text) && switches::There(g_path)) continue;  // being saved just now
         last = d.ftLastWriteTime;
         const Settings s = ParseSettings(text);
-        Log("icons: %ls changed: %s%s", kFile, s.on ? "on" : "off", s.probe ? (s.dump ? ", probe dump" : ", probe") : "");
+        Log("icons: %ls changed: %s%s, buttons %s", kFile, s.on ? "on" : "off", s.probe ? (s.dump ? ", probe dump" : ", probe") : "",
+            s.family < 0 ? "as OpenXR says" : buttonart::FamilyName(static_cast<buttonart::Family>(s.family)));
         Use(s);
         iconprobe::OnFileSaved();
     }
@@ -463,6 +465,7 @@ void Tell(const Settings& s) {
     for (const Atlas& a : s.atlases) places += a.places.size();
     Log("icons: %ls%s: %s%s; %zu places in %zu textures are known%s", kFile, GetFileAttributesW(g_path.c_str()) == INVALID_FILE_ATTRIBUTES ? " is not next to the game, so what ships" : " is next to the game", s.on ? "on" : "off", s.probe ? (s.dump ? ", probe dump" : ", probe") : "", places,
         s.atlases.size(), places ? "" : ": nothing is replaced before the probe has been run (docs/BUTTON-ICONS.md)");
+    if (s.family >= 0) Log("icons: the buttons are drawn as %s, as picked, whatever controllers there are", buttonart::FamilyName(static_cast<buttonart::Family>(s.family)));
     for (const std::string& u : s.unknown) Log("icons: not understood: %s", u.c_str());
 }
 
@@ -492,6 +495,7 @@ void Use(const Settings& words) {
     ReleaseSRWLockExclusive(&g_setLock);
     g_setTurn.fetch_add(1, std::memory_order_relaxed);
     g_side.store(static_cast<int>(s.side), std::memory_order_relaxed);
+    g_family.store(s.family, std::memory_order_relaxed);
     g_on.store(s.on, std::memory_order_release);
 }
 
@@ -597,7 +601,8 @@ void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     const bool on = g_on.load(std::memory_order_acquire);
     const auto familySource = g_familySource.load(std::memory_order_acquire);
     const bool play = PlayNow();
-    const buttonart::Family family = familySource ? familySource() : buttonart::Family::Touch;
+    const int picked = g_family.load(std::memory_order_relaxed);  // `buttons`: the player's word goes before OpenXR's
+    const buttonart::Family family = picked >= 0 ? static_cast<buttonart::Family>(picked) : familySource ? familySource() : buttonart::Family::Touch;
     std::vector<std::unique_ptr<Live>> gone;  // let go of after the lock
     std::vector<Retired> old;
     const Ours ours;

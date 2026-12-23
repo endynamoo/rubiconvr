@@ -7,16 +7,20 @@
 // - Plan: which part of each eye's image is kept (its own view plus a margin; StereoUpscaleMath.h PlanEye)
 //   and the size it is drawn at (the headset's pixels per degree there); the swapchains take that size;
 // - Prepare: what that needs (the intermediate textures, the pipelines; for `fsr` the two FidelityFX
-//   contexts), made only when a size or format changes (waiting for the XR queue first);
+//   contexts, for `dlss` the two features), made only when a size or format changes (waiting for the XR queue first);
 // - Record: per eye, into the XR queue's list, with GPU timestamps around each eye:
 //     `spatial`: EASU from the game's image into an intermediate, RCAS into the swapchain image (or EASU
 //     straight in with sharpness 0);
 //     `fsr`: the kept part copied out, the FidelityFX upscaler (AMD's signed DLL beside the mod, or the
 //     `dll` named: swappable, never modified or compiled in) into the intermediate, then copied into the
-//     swapchain image. The eye images are the game's finished frames: no depth and no motion vectors
-//     (the replayed right eye has neither of its own yet), so each dispatch is a fresh history (reset),
-//     zero vectors, no jitter: FSR's single-frame path. The temporal path waits for each eye's depth and
-//     vectors (docs/UPSCALE.md "The gap").
+//     swapchain image. The eye images are the game's finished frames. By themselves each dispatch is a fresh
+//     history (reset), zero vectors, no jitter: FSR's single-frame path. With `temporal on` each eye's own depth,
+//     vectors, jitter and last image go in as well (EyeTemporal.h, docs/EYE-TEMPORAL.md);
+//     `dlss`: the same way with NVIDIA's DLSS (docs/DLSS.md; only with the DLSS add-on beside the mod and on an NVIDIA RTX card),
+//     then RCAS. It draws only pairs with a history; any other is `spatial`'s.
+//   With `edges smaa` each eye's edges are smoothed first (EdgesPass.h), by `spatial` and by single-frame `fsr`: never for an image that
+//   goes in with its history.
+//   A pair goes one way for both eyes; which one, and why, is in the log ("upscaling: ... draws"), which the launcher reads.
 // - Once a second: the sizes, the mode and the GPU time per eye in the log ("upscale: per second").
 // Never lowers or caps the headset's frame rate; no dynamic resolution.
 
@@ -33,7 +37,7 @@ namespace rv::upscale::eyes {
 
 // The mod's thread, at start (before the XR thread): reads rubiconvr_upscale.txt (logged). With the file
 // there: compiles the spatial shaders, and with `fsr` loads the FidelityFX API DLL from beside the mod
-// (slow: the signature check). Without it: off for the whole session (the file is read again live only
+// (slow: the signature check; chosen later, it is loaded on a thread of its own). Without the file: off for the whole session (the file is read again live only
 // when it was there at start).
 void Configure(const std::wstring& exeDir);
 
@@ -53,6 +57,9 @@ bool Plan(const stereo::EyeImage pair[2], const stereo::Fov headset[2], uint32_t
 // After the swapchains are made at the plans' size in `chainFormat`: everything Record needs. False (logged
 // once per cause): copy this pair instead.
 bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat);
+// After Prepare: AMD's file is being loaded, or FSR's contexts or DLSS's features for these plans are being made, each on a thread of its own;
+// `spatial` draws meanwhile.
+bool Settling();
 // The runtime refused swapchains at the plans' size: off (the images as they are) until the file changes.
 void SwapchainRefused(uint32_t w, uint32_t h);
 // Records both eyes into `list` (the XR queue's, slot `listIndex` of its ring), from the pair's images (in

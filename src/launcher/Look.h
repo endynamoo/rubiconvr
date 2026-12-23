@@ -42,7 +42,7 @@ constexpr float kSection = 28;   // above a heading
 constexpr float kMargin = 40;    // a page's sides
 constexpr float kTop = 34;       // a page's top
 constexpr float kSideBar = 196;  // the bar with the pages' names
-constexpr float kWindowW = 1000, kWindowH = 680;       // at the first start
+constexpr float kWindowW = 1000, kWindowH = 752;       // at the first start; Home fits without scrolling
 constexpr float kWindowMinW = 720, kWindowMinH = 480;  // the least the player can make it
 constexpr float kPageMax = 760;  // a page's text and rows are never wider than this
 

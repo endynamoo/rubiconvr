@@ -383,6 +383,16 @@ inline Removal PlanRemoval(Files& fs, const Places& at, const Keep& keep) {
             }
         }
         r.files.push_back(at.mod + kListFile);
+        // The DLSS add-on, fetched after the install: it has no line in that list.
+        for (const wchar_t* const name : kDlssFiles) {
+            if (!fs.Exists(at.mod + name) || std::find(r.files.begin(), r.files.end(), at.mod + name) != r.files.end()) continue;
+            r.files.push_back(at.mod + name);
+            if (const std::wstring parent = ParentOf(name); !parent.empty() && std::find(parents.begin(), parents.end(), parent) == parents.end()) parents.push_back(parent);
+        }
+        if (fs.Exists(at.mod + kDlssRecord)) r.files.push_back(at.mod + kDlssRecord);
+        for (const wchar_t* const folder : {kDlssStaging, kDlssAside}) {
+            if (fs.Exists(at.mod + folder)) r.trees.push_back(at.mod + folder);
+        }
         std::sort(parents.begin(), parents.end(), [](const std::wstring& a, const std::wstring& b) { return a.size() > b.size(); });
         for (const std::wstring& p : parents) r.emptied.push_back(at.mod + p);
         if (fs.Exists(at.mod + kStagingDir)) r.trees.push_back(at.mod + kStagingDir);
@@ -422,6 +432,7 @@ inline Removal PlanRemoval(Files& fs, const Places& at, const Keep& keep) {
             if (launch::IsBackupName(name)) (keep.saves ? r.kept : r.trees).push_back(at.data + kSaveBackups + name + L"\\");
         }
         if (fs.Exists(at.data + kSaveBackups)) r.emptied.push_back(at.data + kSaveBackups);
+        if (fs.Exists(at.data + kNgx)) r.trees.push_back(at.data + kNgx);
         if (fs.Exists(at.data)) r.emptied.push_back(at.data);
     }
     return r;

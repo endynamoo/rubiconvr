@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "upscale/CalmMath.h"
+#include "upscale/EdgesMath.h"
 #include "upscale/StereoUpscaleMath.h"
 #include "xr/EyeFrustum.h"
 
@@ -50,6 +52,7 @@ int main() {
                   p.settings.outH == 3200 && !p.settings.crop && Near(p.settings.marginDeg, 10, 1e-6) &&
                   p.settings.dll == "my_ffx-4.dll" && p.errors.empty() && p.notes.size() == 6,
               "every word, CRLF lines and comments");
+        Check(p.settings.edges == Edges::Smaa, "a file from before the word: the edges are smoothed");
         Check(p.settings.calm == 0 && p.settings.soften == 0 && p.settings.steady == 0 && p.settings.farM == kDefaultFarM &&
                   !p.settings.depthProbe,
               "calmer lines: off unless asked for");
@@ -57,9 +60,40 @@ int main() {
         Check(Near(p.settings.calm, 0.5, 1e-6) && Near(p.settings.soften, 1, 1e-6) && Near(p.settings.steady, 0.85, 1e-6) &&
                   Near(p.settings.farM, 60, 1e-6) && p.settings.depthProbe && p.errors.empty() && p.notes.size() == 6,
               "calm, soften, steady, far and depth probe");
+        Check(!p.settings.temporal && !p.settings.temporalJitter && !p.settings.temporalMask && !p.settings.temporalProbe,
+              "each eye's own history: off unless the file says so");
+        p = ParseEyeOut("fsr\ntemporal on\njitter on\nmask off\ntemporal probe\n");
+        Check(p.settings.temporal && p.settings.temporalJitter && !p.settings.temporalMask && p.settings.temporalProbe && p.errors.empty() &&
+                  p.notes.size() == 5,
+              "temporal on, jitter on, mask off, temporal probe");
+        p = ParseEyeOut("spatial\nsharpness 1\nedges smaa\nfsr\nfsr_mode balanced\n");
+        Check(p.errors.empty() && p.settings.mode == EyeMode::Fsr && p.settings.fsrMode == FsrMode::Balanced && p.settings.temporal &&
+                  p.settings.temporalJitter == kJitterByItself,
+              "what ships, with the launcher's two lines under it: `fsr` brings each eye's own history with it");
+        Check(!ParseEyeOut("fsr\ntemporal off\n").settings.temporal && !ParseEyeOut("fsr\nspatial\n").settings.temporal &&
+                  ParseEyeOut("fsr\n").settings.fsrMode == FsrMode::Auto && ParseEyeOut("fsr_mode dlaa\nfsr_mode\n").errors.size() == 2,
+              "... unless the file says no; no mode: auto; a mode that is none is named and ignored");
+        Check(HistorySharpness(ParseEyeOut("fsr\nsharpness 1\n").settings) == 0.5f && HistorySharpness(ParseEyeOut("fsr\nsharpness 0\n").settings) == 0.0f &&
+                  HistorySharpness(ParseEyeOut("history_sharpness 0.9\nfsr\nsharpness 0\n").settings) == 0.9f &&
+                  ParseEyeOut("history_sharpness 2\n").errors.size() == 1,
+              "a picture with its history gets half the sharpening, or what the file says");
+        p = ParseEyeOut("temporal\njitter probe\nmask maybe\ntemporal on on\n");
+        Check(p.errors.size() == 4 && !p.settings.temporal && !p.settings.temporalProbe, "... and what is not one of them is named and ignored");
         p = ParseEyeOut("calm 2\nsoften x\nsteady 0.96\nfar 5\ndepth on\n");
         Check(p.errors.size() == 5 && p.settings.calm == 0 && p.settings.soften == 0 && p.settings.steady == 0,
               "out of range or not a number: an error each, nothing changed");
+        p = ParseEyeOut("spatial\nedges smaa\n");
+        Check(p.settings.edges == Edges::Smaa && p.settings.edgeStep == kDefaultEdgeStep && p.errors.empty() && p.notes.back() == "edges smaa",
+              "edges smaa");
+        p = ParseEyeOut("fsr\nEdges SMAA 0.1  # fewer\n");
+        Check(p.settings.edges == Edges::Smaa && Near(p.settings.edgeStep, 0.1, 1e-6) && p.errors.empty() && p.notes.back() == "edges smaa 0.1",
+              "edges smaa with its smallest step");
+        p = ParseEyeOut("edges smaa 0.2\nedges off\n");
+        Check(p.settings.edges == Edges::Off && p.errors.empty() && ParseEyeOut("edges off\nedges smaa\n").settings.edges == Edges::Smaa,
+              "the last word on the edges wins, as for the launcher's choice under a file");
+        p = ParseEyeOut("edges\nedges on\nedges smaa 0\nedges smaa 0.6\nedges smaa x\nedges smaa 0.1 2\nedges off 1\n");
+        Check(p.errors.size() == 7 && p.settings.edges == EyeOutSettings{}.edges && p.settings.edgeStep == kDefaultEdgeStep,
+              "seven wrong lines on the edges: seven errors, nothing changed");
         p = ParseEyeOut("OUT 2688X2880\nSpatial\n");
         Check(p.settings.outW == 2688 && p.settings.outH == 2880 && p.settings.mode == EyeMode::Spatial,
               "words and sizes in any case");
@@ -139,6 +173,41 @@ int main() {
     Check(w.outW > 6000 && w.outW < 6300 && w.outH > 3300 && w.outH < 3600,
           "crop off: about 6200 x 3450 to reach the headset's density over 137 x 110 deg");
     s.crop = true;
+
+    // --- The edges pass's area: the kept part and a border of real pixels ---
+    {
+        EyePlan e;
+        e.ok = true;
+        e.imgW = 2560;
+        e.imgH = 1440;
+        e.srcX = 438;
+        e.srcW = 2082;
+        e.srcH = 1440;
+        EdgeArea a = EdgeAreaOf(e);
+        Check(a.x == 438 - kEdgeBorder && a.w == 2560 - a.x && a.y == 0 && a.h == 1440, "the edges' area: the border inside the image, none outside it");
+        const EyePlan on = OnArea(e, a);
+        Check(on.srcX == kEdgeBorder && on.srcY == 0 && on.srcW == 2082 && on.srcH == 1440 && on.imgW == a.w && on.imgH == 1440,
+              "the kept part lies behind the border in the result");
+        const SpatialConstants whole = MakeConstants(e, 1, false), part = MakeConstants(on, 1, false);
+        double sx = 0, sy = 0, px = 0, py = 0;
+        SourcePoint(whole, 700, 300, &sx, &sy);
+        SourcePoint(part, 700, 300, &px, &py);
+        Check(Near(sx - a.x, px, 1e-3) && Near(sy, py, 1e-3), "the upscale reads the same place out of it");
+        const EdgesConstants k = MakeEdges(e, a, 0.05f, false, 2240, 1472);
+        Check(k.corner[0] == static_cast<int32_t>(a.x) && k.corner[1] == 0 && k.last[0] == 2559 && k.last[1] == 1439 && k.metrics[2] == 2240 &&
+                  Near(k.metrics[1] * 1472, 1, 1e-6) && k.flags == 0 && MakeEdges(e, a, 0.05f, true, 2240, 1472).flags == kEdgesLinear,
+              "the pass's constants");
+        calm::CalmConstants c;
+        calm::ReadFrom(&c, on);
+        Check(c.corner[0] == static_cast<int32_t>(kEdgeBorder) && c.srcMax[0] == static_cast<int32_t>(a.w) - 1 && c.srcMax[1] == 1439,
+              "the calm pass reads it there too");
+        e.srcX = 0;
+        e.srcY = 100;
+        e.srcW = 2560;
+        e.srcH = 1300;
+        a = EdgeAreaOf(e);
+        Check(a.x == 0 && a.w == 2560 && a.y == 100 - kEdgeBorder && a.y + a.h == 1440, "a kept part as wide as the image");
+    }
 
     // --- 4K, fit width: the image is denser than the headset: no downscale ---
     const Fov width = GameImage(eyeL, eyeR, true);

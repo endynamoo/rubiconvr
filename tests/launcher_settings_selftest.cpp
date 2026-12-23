@@ -23,16 +23,21 @@
 #include "blade/Sword.h"
 #include "body/BodyLock.h"
 #include "body/BoostSteer.h"
+#include "body/WeaponWeight.h"
 #include "camwrite/StereoConfig.h"
 #include "carry/CarryConfig.h"
 #include "carry/CarrySource.h"
+#include "launcher/EyeSize.h"
 #include "launcher/Settings.h"
 #include "launcher/SettingsStart.h"
 #include "reload/AmmoConfig.h"
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadSoundLogic.h"
+#include "ui/IconFind.h"
+#include "spectator/SpectatorConfig.h"
 #include "ui/UiPass.h"
 #include "upscale/StereoUpscaleMath.h"
+#include "xr/StereoMath.h"
 
 namespace {
 
@@ -54,6 +59,28 @@ std::string Narrow(std::wstring_view w) {
 
 int Whole(float v) { return static_cast<int>(std::lround(v)); }
 
+// The upscaler's words that were agreed with the DLSS add-on (docs/LAUNCHER-SETTINGS.md): `dlss`, `dlss_mode`, `fsr_mode`. A mod without the add-on's code
+// does not know them all. It then refuses the line and keeps what it had, so the player gets Standard; where it knows them, they must mean the same.
+int g_unknown = 0;
+int UpscalerWord(const Setting& s, const std::string& text, std::string* errors) {
+    const upscale::EyeOutParse p = upscale::ParseEyeOut(text);
+    for (const std::string& e : p.errors) *errors += e + "; ";
+    int value = s.none;
+    std::vector<std::string> said = p.notes;  // each line it took, in its own words
+    if (errors->find("unknown word 'dlss") != std::string::npos || errors->find("unknown word 'fsr_mode'") != std::string::npos) {
+        ++g_unknown;
+        errors->clear();
+        said.clear();
+        settings::detail::Lines(text, [&](const std::vector<std::string>& w) { said.push_back(w[0] + (w.size() > 1 ? " " + w[1] : "")); });
+    }
+    for (const std::string& line : said) {
+        for (int i = 0; i < static_cast<int>(std::size(s.words)); ++i)
+            if (s.words[i] && line == LineFor(s, s.at[0], i)) value = i;
+        if (s.as == As::Word && line == "off") value = s.none;
+    }
+    return value;
+}
+
 // What the mod makes of the text of the setting's `place`th file: the value as the page counts it, and its complaints.
 int AsTheModReads(Id id, int place, const std::string& text, std::string* errors) {
     errors->clear();
@@ -61,10 +88,27 @@ int AsTheModReads(Id id, int place, const std::string& text, std::string* errors
         for (const std::string& s : v) *errors += s + "; ";
     };
     switch (id) {
+        case Id::Upscaling: case Id::FsrMode: case Id::DlssMode: return UpscalerWord(Of(id), text, errors);
+        case Id::Controllers: {
+            const icons::Settings s = icons::ParseSettings(text);
+            lines(s.unknown);
+            using buttonart::Family;
+            return s.family < 0 ? 0 : s.family == static_cast<int>(Family::Touch) ? 1 : s.family == static_cast<int>(Family::Index) ? 2 : s.family == static_cast<int>(Family::Frame) ? 3 : -1;
+        }
         case Id::Sharpness: {
             const upscale::EyeOutParse p = upscale::ParseEyeOut(text);
             lines(p.errors);
             return Whole(p.settings.sharpness * 100);
+        }
+        case Id::Edges: {
+            const upscale::EyeOutParse p = upscale::ParseEyeOut(text);
+            lines(p.errors);
+            return p.settings.edges == upscale::Edges::Smaa;
+        }
+        case Id::Spectator: {
+            const spectator::Parse p = spectator::ParseConfig(text);
+            *errors = p.errors;
+            return p.config.on;
         }
         case Id::World: {
             const camwrite::StereoParse p = camwrite::ParseStereoConfig(text);
@@ -115,6 +159,11 @@ int AsTheModReads(Id id, int place, const std::string& text, std::string* errors
             *errors = p.errors;
             return p.config.on;
         }
+        case Id::Weight: {
+            const heft::ConfigParse p = heft::ParseConfig(text);
+            *errors = p.errors;
+            return static_cast<int>(p.config.level);
+        }
         case Id::Vibration: {
             if (place == 0) return Whole(reload::hands::ParseConfig(text).config.haptics * 100);
             if (place == 1) return Whole(carry::ParseSound(text, errors).haptics * 100);
@@ -131,15 +180,18 @@ int AsTheModReads(Id id, int place, const std::string& text, std::string* errors
 Parts ByHand() {
     Parts p;
     auto put = [&](const wchar_t* file, const char* text) { p[file] = {{true, false}, text}; };
-    put(L"rubiconvr_upscale.txt", "Spatial\r\nSHARPNESS 0.3  # softer\r\n");
+    put(L"rubiconvr_upscale.txt", "Spatial\r\nSHARPNESS 0.3  # softer\r\nedges SMAA 0.1\r\n");
     put(L"rubiconvr_native.txt", "eyes\nscale 2\nfit width");
     put(L"rubiconvr_vr_ui.txt", "on tilt 5 scale 0.8 distance 2");
     put(L"rubiconvr_reload.txt", "\xEF\xBB\xBFoff\r\nheight 190\r\nsound off\r\nhaptics 1.5\r\nhold 8 -3.5\r\n");
     put(L"rubiconvr_body_lock.txt", "off\nthreshold 25\n");
     put(L"rubiconvr_boost_steer.txt", "off");
     put(L"rubiconvr_aim_dots.txt", "line 14\n");
+    put(L"rubiconvr_spectator.txt", "On\r\nleft eye\r\nmenus window # the whole of them\r\nhide off\r\n");
     put(L"rubiconvr_holsters.txt", "off\nhaptics 0.2");
+    put(L"rubiconvr_weight.txt", "Heavy # as a bazooka\r\nsteady off\r\nlag 50\r\n");
     put(L"rubiconvr_sword.txt", "off # today\nhaptics 0\n");
+    put(L"rubiconvr_icons.txt", "on\nbuttons index\n");
     return p;
 }
 Parts Empties() {
@@ -196,7 +248,7 @@ void EveryValue() {
     const Parts none;
     for (const Setting& s : kSettings) ini = Choose(ini, s, none, Look(s, none, "").value == s.least ? s.most : s.least);
     const std::string all = ini;
-    for (const On page : {On::Headset, On::Comfort, On::Combat, On::Graphics}) ini = Defaults(ini, page);
+    for (const On page : {On::Headset, On::Comfort, On::Combat, On::Controls, On::Graphics}) ini = Defaults(ini, page);
     Check(all.size() > others.size() + 200 && ini == others, "Default on each page: launcher.ini is as before");
     for (const Setting& s : kSettings)
         if (s.page == On::Combat) Check(Look(s, none, Defaults(all, On::Combat)).value == Look(s, none, "").value, Narrow(s.name) + ": Default is as we ship it");
@@ -208,8 +260,9 @@ void WhatShips() {
     const struct {
         Id id;
         int value;
-    } ships[] = {{Id::Sharpness, 100}, {Id::World, 100}, {Id::Interface, 100}, {Id::Height, 175}, {Id::Follow, 1}, {Id::Angle, 15}, {Id::Steer, 1},
-                 {Id::Reload, 0},      {Id::Volume, 50}, {Id::Sword, 0},       {Id::Holsters, 1}, {Id::Line, 1},   {Id::Vibration, 100}};
+    } ships[] = {{Id::Upscaling, kStandard}, {Id::FsrMode, -1}, {Id::DlssMode, -1}, {Id::Controllers, 0}, {Id::Sharpness, 100}, {Id::Edges, 1}, {Id::Spectator, 0}, {Id::World, 100}, {Id::Interface, 100}, {Id::Height, 175}, {Id::Follow, 1}, {Id::Angle, 15}, {Id::Steer, 1},
+                 {Id::Reload, 0},      {Id::Volume, 50}, {Id::Sword, 0},       {Id::Holsters, 1}, {Id::Line, 1},   {Id::Weight, 1},
+                 {Id::Vibration, 100}};
     static_assert(std::size(ships) == static_cast<size_t>(Id::Count));
     for (const auto& s : ships) {
         const Shown now = Look(Of(s.id), none, "");
@@ -217,7 +270,7 @@ void WhatShips() {
     }
     for (const Setting& s : kSettings) {
         const Shown now = Look(s, none, "");
-        Check(now.normal >= s.least && now.normal <= s.most && (now.normal - s.least) % s.step == 0, Narrow(s.name) + ": what ships is on its scale");
+        Check((now.normal == s.none && s.none < 0) || (now.normal >= s.least && now.normal <= s.most && (now.normal - s.least) % s.step == 0), Narrow(s.name) + ": what ships is on its scale");
         const std::wstring_view name = s.name;
         Check(name.find(L' ') == std::wstring_view::npos, Narrow(s.name) + ": one word");
         for (const wchar_t* w : s.words)
@@ -246,6 +299,62 @@ void TheIni() {
     const std::string with = Choose(mine, Of(Id::Reload), {}, 1);
     Check(with == mine + "\nreload.mode=off\n", "a file by hand without a last line end: ours goes on a line of its own");
     Check(ini::Get(with, "reload.mode") == std::string("off") && PresetFrom(with) == Preset::Speed, "... and both are read");
+}
+
+// The upscaler and its mode go into launcher.ini together, so that the page and the mod never mean two modes.
+void Upscalers() {
+    const Parts none;
+    Check(Upscale("", none, kStandard).empty(), "Standard is what ships: no line");
+    const std::string fsr = Upscale("", none, kFsr);
+    Check(Look(Of(Id::Upscaling), none, fsr).value == kFsr && Look(Of(Id::FsrMode), none, fsr).value == kFirstMode && Look(Of(Id::DlssMode), none, fsr).value == -1, "FSR: with a mode of its own");
+    Check(fsr == "upscale.mode=fsr\r\nupscale.fsr_mode=fsr_mode quality\r\n", "... in the words the mod reads: the value is the line for rubiconvr_upscale.txt");
+    const std::string native = Choose(fsr, Of(Id::FsrMode), none, 0), dlss = Upscale(native, none, kDlss);
+    Check(Look(Of(Id::DlssMode), none, dlss).value == kFirstMode && Look(Of(Id::FsrMode), none, dlss).value == 0, "DLSS after it: its own mode, FSR's is kept");
+    Check(Look(Of(Id::FsrMode), none, Upscale(dlss, none, kFsr)).value == 0, "back to FSR: with the mode that was chosen for it");
+    Check(LineFor(Of(Id::DlssMode), Of(Id::DlssMode).at[0], 0) == "dlss_mode dlaa" && LineFor(Of(Id::FsrMode), Of(Id::FsrMode).at[0], 0) == "fsr_mode native", "Native is called DLAA for DLSS");
+    std::string text;
+    TextOf(Of(Id::Upscaling).at[0], none, fsr, &text);
+    Check(upscale::ParseEyeOut(text).settings.mode == upscale::EyeMode::Fsr, "the mod draws with FSR then");
+    TextOf(Of(Id::Upscaling).at[0], none, Upscale("", none, kDlss), &text);
+    const upscale::EyeOutParse p = upscale::ParseEyeOut(text);
+    Check(p.settings.mode == upscale::EyeMode::Spatial || p.errors.empty(), "DLSS in a mod that does not know the word yet: Standard, not nothing");
+    Parts off;
+    off[L"rubiconvr_upscale.txt"] = {{true, false}, "off\n"};
+    Check(Look(Of(Id::Upscaling), off, "").value == -1 && Look(Of(Id::Upscaling), off, Upscale("", off, kStandard)).value == kStandard, "switched off in a file by hand: shown as such, and a choice goes over it");
+}
+
+// Resolution and Scale: two settings, one size, and the mod makes the same of it as the page says.
+void Sizes() {
+    using namespace eyesize;
+    const std::string mine = "; mine\r\ngame_dir=C:\\x\r\n";
+    const res::Size asked{2688, 2880};
+    Check(From("").preset == 0 && From("").percent == 100 && PerEye(From(""), asked).width == 2688 && PerEye(From(""), asked).height == 2880, "as it ships: what the headset asks for");
+    Check(!PerEye(From(""), {}).Valid() && PerEye({1, 100}, {}).Valid(), "a headset that has not answered: not known, but a resolution that was picked is");
+    bool same = true, clean = true, mod = true, eight = true;
+    for (int preset = 0; preset < static_cast<int>(std::size(kPresets)); ++preset) {
+        for (int percent = 50; percent <= 200; percent += 10) {
+            const std::string ini = Write(mine, {preset, percent});
+            const Choice c = From(ini);
+            same = same && c.preset == preset && c.percent == percent && ini.compare(0, mine.size(), mine) == 0;
+            clean = clean && Write(ini, {}) == mine;
+            const res::Size eye = PerEye(c, asked);
+            eight = eight && eye.width % 8 == 0 && eye.height % 8 == 0;
+            // The mod: `out` where a resolution was picked, else its own reckoning from the headset's size and `scale`.
+            std::string text;
+            switches::Compose(L"rubiconvr_upscale.txt", {}, "", ini, &text);
+            const upscale::EyeOutParse p = upscale::ParseEyeOut(text);
+            const stereo::EyeSize own = stereo::PerEyeSize(static_cast<uint32_t>(asked.width), static_cast<uint32_t>(asked.height), stereo::ScaleFromIni(ini));
+            const int w = static_cast<int>(p.settings.outW ? p.settings.outW : own.width), h = static_cast<int>(p.settings.outH ? p.settings.outH : own.height);
+            mod = mod && p.errors.empty() && w == eye.width && h == eye.height && (p.settings.outW != 0) == (preset != 0);
+        }
+    }
+    Check(same, "every resolution at every scale is read as it was written, and the others' lines stay");
+    Check(clean, "Default leaves nothing behind");
+    Check(mod, "the mod draws each eye at the very size the page shows");
+    Check(eight, "to multiples of 8");
+    Check(From(Write(Write(mine, {5, 100}), {5, 150})).percent == 150 && ini::Get(Write(Write(mine, {5, 100}), {5, 150}), kOutKey) == std::string("out 3240x3240"), "another scale takes the pixels along");
+    Check(From("resolution=viewmaster\nscale=93").preset == 0 && From("scale=93").percent == 90 && From("RESOLUTION=Quest3").preset == 1, "an unknown word is Auto; the scale to the next ten");
+    for (const eyesize::Preset& p : kPresets) Check(!p.width || (p.width >= 1400 && p.width <= 3000 && p.height >= p.width), Narrow(p.name) + ": one eye's pixels");
 }
 
 // The mod's own reader, off the disk: what the page wrote is what the parts get, while the game runs.
@@ -307,8 +416,11 @@ void Disk() {
 int main() {
     EveryValue();
     WhatShips();
+    Upscalers();
+    Sizes();
     TheIni();
     Disk();
+    if (g_unknown) std::printf("NOTE: the mod in this tree does not know all of dlss, dlss_mode and fsr_mode yet (%d lines): only the agreed words were checked for those.\n", g_unknown);
     std::printf("launcher_settings_selftest: %d checks, %d failure(s)\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

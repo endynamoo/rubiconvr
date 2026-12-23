@@ -134,16 +134,22 @@ int main() {
     }
     {
         // Two writers against a close: every record that got a slot is whole (qpc == seq + 1), none after.
+        // Neither runs far ahead of the other. Flat out they write 4096 records in well under a millisecond, so one that Windows stops
+        // in the middle of a record would come back laps later and finish it on top of a newer one (seen on a busy PC: a record
+        // 26 laps old). The mod's ring holds 65536 and takes a few a frame: a lap is minutes.
         static std::vector<Record> big(1 << 12);
         Ring ring;
         ring.Arm(big.data(), big.size(), 0, INT64_MAX);
         std::atomic<bool> go{false};
         std::atomic<uint64_t> after{0};
         std::atomic<bool> closed{false};
-        auto writer = [&] {
+        std::atomic<int> written[2]{};
+        auto writer = [&](int me) {
             while (!go.load()) {
             }
             for (int i = 0; i < 200000; ++i) {
+                written[me].store(i);
+                while (i > written[1 - me].load() + 1000 && !closed.load()) std::this_thread::yield();
                 Record* r = ring.Begin(1);
                 if (!r) {
                     if (!closed.load()) continue;
@@ -155,7 +161,7 @@ int main() {
                 ring.End();
             }
         };
-        std::thread a(writer), b(writer);
+        std::thread a(writer, 0), b(writer, 1);
         go.store(true);
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         ring.Close();

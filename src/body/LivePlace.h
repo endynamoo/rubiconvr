@@ -57,6 +57,9 @@ struct Source {
     uint64_t yawObject = 0, yawVt = 0;    // Address: the object holding the yaw (radians), its vtable,
     uint32_t yawAt = 0;                   // ... and where in it
     float yawOffset = 0;                  // degrees added to it (the facing file's offset and flip)
+    float yawDeg = 0;                     // that yaw as this read had it, the offset in it (BaseNow)
+    bool baseFollows = false;             // the body lock's view base goes with that yaw (the player's stick turns both) ...
+    float baseTurn = 0;                   // ... or turns by itself, degrees a second (under Target Assist)
     V3 vel;                               // the AC's velocity by Travel, m/s
     int64_t qpc = 0;                      // the camera write this read came after (0: unknown)
 };
@@ -110,6 +113,23 @@ inline bool YawOf(const Source& s, const Xf& at, bool haveRadians, float radians
         return true;
     }
     return false;
+}
+
+// The body lock's view base (radians) at the camera write. The base is the anchor thread's, and in some frames the write gets the one of
+// the frame before: four a second while that thread asked the disk for its switch files first (runs 85 to 88). With the player turning at
+// 80 degrees a second the whole world then stood 1.1 degrees back for one frame, in both eyes, and no pose the headset has says so
+// (run86, 2026-12-23: 10:42:52.15, .40, .65, :55.15 and .40). So what the mech turned between that read and now is added here, the way the
+// lock's next tick will. `haveNow`, `nowDeg`: the yaw read at the write (YawOf). `ageS`: from the write the read came after to this one.
+inline constexpr float kMostTurn = 45.0f;  // degrees: a reset or a teleport, for the lock to judge (bodylock::kJump)
+inline float BaseNow(const Source& s, float baseRad, bool haveNow, float nowDeg, double ageS) {
+    float turned = 0;
+    if (s.baseFollows) {
+        if (haveNow && std::isfinite(nowDeg)) turned = std::remainder(nowDeg - s.yawDeg, 360.0f);
+    } else if (ageS >= kOneFrame && ageS <= kMostAge) {
+        turned = s.baseTurn * static_cast<float>(ageS);
+    }
+    if (!(std::fabs(turned) <= kMostTurn)) return baseRad;
+    return turned == 0 ? baseRad : std::remainder(baseRad + turned / 57.29578f, 6.2831853f);
 }
 
 // ---- The velocity from the reads (`step ahead`, and `step live` when the place cannot be read) ------------------
