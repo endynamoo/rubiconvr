@@ -1,0 +1,5 @@
+# The reference byte for byte (PROVENANCE.md has the hashes): no line ending changed on checkout.
+SMAA.hlsl -text
+AreaTex.h -text
+SearchTex.h -text
+LICENSE.txt -text

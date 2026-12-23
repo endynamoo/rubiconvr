@@ -57,6 +57,13 @@ inline constexpr float kDefaultSharpness = 0.5f;
 inline constexpr float kDefaultMarginDeg = 5.0f;
 inline constexpr float kDefaultFarM = 100.0f;
 
+// `edges`: each eye's edges smoothed before anything else (docs/UPSCALE.md "Smooth edges"; upscale/EdgesPass.h).
+enum class Edges : uint32_t {
+    Off = 0,
+    Smaa = 1,
+};
+inline constexpr float kDefaultEdgeStep = 0.05f;  // `edges smaa`: the smallest step between two pixels that counts as an edge
+
 struct EyeOutSettings {
     EyeMode mode = EyeMode::Off;
     float sharpness = kDefaultSharpness;  // 0..1; 0: no sharpening pass
@@ -64,6 +71,8 @@ struct EyeOutSettings {
     bool crop = true;                     // keep only what the eye sees (plus the margin)
     float marginDeg = kDefaultMarginDeg;  // around the eye's view, each side, 0..30
     std::string dll;                      // `dll <file>`: another FidelityFX-API DLL beside the mod ("": AMD's)
+    Edges edges = Edges::Off;
+    float edgeStep = kDefaultEdgeStep;
     // Calmer fine lines, with `spatial` (docs/UPSCALE.md "The shimmer"); 0: off.
     float calm = 0;            // 0..1: RCAS sharpens strong edges less
     float soften = 0;          // 0..1: lines one pixel thin are softened before EASU
@@ -147,6 +156,9 @@ inline bool DllName(const std::string& s) {
 //   crop on|off                  keep only the eye's own view of the image (default on)
 //   margin <0..30>               degrees kept around the eye's view (default 5)
 //   dll <file.dll>               `fsr` loads this FidelityFX-API DLL from beside the mod instead of AMD's
+//   edges smaa [<0.02..0.5>]     each eye's edges smoothed before the upscale, with `spatial` and `fsr`; the number: the
+//                                smallest step that counts as an edge (default 0.05)
+//   edges off                    not (the default)
 //   calm <0..1>                  RCAS sharpens strong edges (thin bright lines) less (default 0: as always)
 //   soften <0..1>                lines one pixel thin are softened before the upscale (default 0: off)
 //   steady <0..0.95>             each eye's image is mixed with its own last ones, turned with the camera (default 0)
@@ -211,6 +223,18 @@ inline EyeOutParse ParseEyeOut(std::string_view text) {
                 r.notes.push_back("margin " + w[1]);
             } else {
                 error("margin takes degrees 0..30");
+            }
+        } else if (key == "edges") {
+            const std::string o = w.size() >= 2 ? Lower(w[1]) : std::string();
+            if (o == "off" && w.size() == 2) {
+                s.edges = Edges::Off;
+                r.notes.push_back("edges off");
+            } else if (o == "smaa" && (w.size() == 2 || (w.size() == 3 && Number(w[2], 0.02, 0.5, &v)))) {
+                s.edges = Edges::Smaa;
+                s.edgeStep = w.size() == 3 ? static_cast<float>(v) : kDefaultEdgeStep;
+                r.notes.push_back("edges smaa" + (w.size() == 3 ? " " + w[2] : std::string()));
+            } else {
+                error("edges takes off or smaa, and after smaa a number 0.02..0.5 if you like");
             }
         } else if (key == "calm" || key == "soften" || key == "steady") {
             const double most = key == "steady" ? 0.95 : 1.0;

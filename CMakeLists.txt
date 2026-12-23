@@ -518,8 +518,20 @@ target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust 
 target_sources(rubiconvr PRIVATE
     src/upscale/SpatialPass.cpp
     src/upscale/CalmPass.cpp
+    src/upscale/EdgesPass.cpp
     src/upscale/StereoUpscale.cpp
 )
+# Smooth edges (`edges smaa`): the SMAA reference, unchanged (third_party/smaa/PROVENANCE.md), goes into the program as the bytes of
+# smaa_hlsl.h and is compiled at run time like the rest.
+set(RV_SMAA "${CMAKE_CURRENT_SOURCE_DIR}/third_party/smaa")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RV_SMAA}/SMAA.hlsl")
+file(READ "${RV_SMAA}/SMAA.hlsl" smaa_bytes HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])" "\\1\n" smaa_bytes "${smaa_bytes}")
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," smaa_bytes "${smaa_bytes}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/smaa/smaa_hlsl.h"
+     CONTENT "#pragma once\ninline constexpr unsigned char kSmaaHlsl[] = {\n@smaa_bytes@};\n" @ONLY)
+set(RV_SMAA_INCLUDES "${RV_SMAA}" "${CMAKE_CURRENT_BINARY_DIR}/smaa")
+target_include_directories(rubiconvr PRIVATE ${RV_SMAA_INCLUDES})
 # The switch file, the part of the image each eye keeps and its size, the held size, RCAS's sharpness, the
 # passes' constants (upscale/StereoUpscaleMath.h).
 rv_selftest(stereo_upscale_math_selftest)
@@ -531,6 +543,23 @@ rv_selftest(calm_selftest)
 rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp src/common/Log.cpp)
 target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
+# Smooth edges on WARP: what the pass must keep and what it must change, and the whole stereo path of one eye pair with and without
+# it (upscale/StereoUpscale.cpp, its switch file changed while it runs).
+rv_selftest(edges_pass_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/common/Log.cpp)
+rv_selftest(eye_upscale_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
+    src/upscale/StereoUpscale.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp)
+# The same passes on the PC's own GPU: figures against a supersampled made-up scene, pictures of the headset's image from raw eye
+# images, and the time each pass takes (tools/edge_tune.cpp); built only when asked for.
+add_executable(edge_tune EXCLUDE_FROM_ALL tools/edge_tune.cpp src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp
+    src/upscale/CalmPass.cpp src/common/Log.cpp)
+target_include_directories(edge_tune PRIVATE src tests)
+target_compile_options(edge_tune PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(edge_tune PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}")
+foreach(target edges_pass_selftest eye_upscale_selftest edge_tune)
+    target_include_directories(${target} PRIVATE ${RV_SMAA_INCLUDES} third_party/fidelityfx/include)
+    target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+    target_link_libraries(${target} PRIVATE d3d12 dxgi version wintrust crypt32)
+endforeach()
 # --- end FSR per eye --------------------------------------------------------------------------
 # --- Flicker meter ------------------------------------------------------------------------------
 # Every pair of eye images looked at as it goes to the headset, both eyes at the full rate, and what the mod knows about
