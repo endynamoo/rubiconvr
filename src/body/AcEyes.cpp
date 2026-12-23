@@ -32,6 +32,7 @@
 #include "body/BoostSteerLive.h"
 #include "body/CamRig.h"
 #include "body/HeadXf.h"
+#include "body/LegEyes.h"
 #include "body/Legs.h"
 #include "body/LivePlace.h"
 #include "body/LockOn.h"
@@ -253,12 +254,16 @@ struct Finder {
 
 std::atomic<uint32_t> g_layoutGen{0};  // --- VRIK (body/AcLayout.h): counts every published layout ---
 
+legs::EyeFit g_fit;  // under g_lock: where the published layout's eyes are (body/LegEyes.h)
+
 void Publish(const Layout& L) {
     // What it stands on (body/Legs.h), only from the skeleton of its own pose: until then it may be another AC's.
     legs::Found found;
     if (L.ok && L.hasPose) found = legs::Find(L.skeleton.bones, L.skeleton.name);
+    const legs::EyeFit fit = FitOf(L);
     AcquireSRWLockExclusive(&g_lock);
     g_layout = L;
+    g_fit = fit;
     legs::g_kind.store(static_cast<uint8_t>(found.kind), std::memory_order_relaxed);
     g_layoutGen.fetch_add(1, std::memory_order_release);
     ReleaseSRWLockExclusive(&g_lock);
@@ -1376,6 +1381,12 @@ DWORD WINAPI AnchorThread(void*) {
                             live.yawVt = at.Get(bridge::Addr::FollowCam2Vtable);
                             live.yawAt = bridge::layout::kFollowCamYaw;
                         }
+                    }
+                    // Not on two legs: the eyes' own place (body/LegEyes.h), as far down as this AC was seen to stand.
+                    if (g_fit.own && i == g_fit.head && pick.used == headxf::Used::RestChr) {
+                        s.anchor.ownEye = true;
+                        s.anchor.eyeAhead = g_fit.ahead;
+                        s.anchor.eyeAxis = Apply(chr, g_fit.at - V3{0, legs::DownFor(g_fit.key), 0});
                     }
                     if (rigPosOk) {  // --- Cam trace: the rig's copy, for comparison only ---
                         s.anchor.tr.rigOk = true;

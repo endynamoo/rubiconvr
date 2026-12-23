@@ -1,6 +1,7 @@
 # Slow motion at a sword's kill
 
-🧪 Built and tested, not tried in the headset yet; off until `slowmo on` is in `rubiconvr_sword.txt`.
+✅ Seen working in the headset (run82, 2026-12-22): five kills, the world back at 1.0 after 1.80 to 1.82 s each time, 71 to 72 pictures a second meanwhile. On as
+shipped; `slowmo off` in `rubiconvr_sword.txt` leaves it out.
 
 When your sword kills an enemy, the world runs at 0.3 of its speed for 1.5 s, and is back at full speed 0.3 s later. Another kill
 meanwhile starts the 1.5 s again. Your AC's own way through the world slows with it. Your head, your hands, the arms and the sword do not slow down, and neither does the headset's
@@ -12,7 +13,7 @@ In `rubiconvr_sword.txt`, read again while the game runs:
 
 | Word | Without it | |
 |---|---|---|
-| `slowmo on`, `slowmo off` | off | |
+| `slowmo on`, `slowmo off` | on, with the sword | |
 | `slowmo_time N` | 1.5 | seconds from the kill until the world comes back (0.3 to 2) |
 | `slowmo_speed N` | 0.3 | how fast the world runs meanwhile (0.1 to 0.9) |
 | `slowmo probe` | | reads the game's clock and logs it once a second; writes nothing |
@@ -43,7 +44,7 @@ once a frame at `+0x175F2D0`. All of this is read from the exe on disk, 1.9.0.0 
   (`+0xA73EF6`), and the game calls it with 1 and 0 twice in the steps of a mission (`+0x126C579`, `+0x126D903`; that these are its beginning
   and its end is a [guess]).
 - **No picture is lost** [static]: the limiter's wait comes before, and goes by the clock alone. `+0x274` is not in it.
-- **Not yet seen live**: that writing the two fields slows the world. `slowmo probe` and `slowmo test` are for that.
+- **Seen live** (run82): writing the two fields slows the world. In the 1.80 s of one kill it went on 0.67 s, in 129 steps for 130 frames.
 
 ## What we write
 

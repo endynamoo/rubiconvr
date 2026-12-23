@@ -344,6 +344,7 @@ void PlaceAnchor(const Settings& s) {
     const liveplace::Source& src = g_acRead.live;
     if (mode == liveplace::Step::Live && src.physics && g_taken.physics == src.physics && liveplace::Reachable(src, g_taken.at)) {
         liveplace::Carry(&g_ac.live, g_taken.at, &g_ac.acPos, &g_ac.bone, &g_ac.boneX, &g_ac.boneY, &g_ac.boneZ);
+        if (g_ac.ownEye) g_ac.eyeAxis = liveplace::CarryPoint(src, g_taken.at, g_acRead.eyeAxis);
         if (g_taken.hasYaw && g_ac.hasBodyFwd) {
             const float yaw = g_taken.yawDeg * kDegToRad;
             g_ac.bodyFwd = {std::sin(yaw), 0, std::cos(yaw)};
@@ -354,6 +355,7 @@ void PlaceAnchor(const Settings& s) {
                                                      : liveplace::AheadBy(src, Qpc(), perSec);
         g_ac.acPos = g_ac.acPos + step;
         g_ac.bone = g_ac.bone + step;
+        g_ac.eyeAxis = g_ac.eyeAxis + step;
     }
     g_trStep = g_ac.acPos - g_acRead.acPos;  // Cam trace
 }
@@ -906,7 +908,8 @@ CamMatrix Compose(const CamMatrix& base, const Settings& s) {
     CamPose p = game;
     // --- AC eyes: the head moves from the AC's eyes instead of the game camera ---
     if (s.head && s.headCfg.anchorAc && g_haveAc)
-        p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto}, &g_acUsedBody);
+        p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto, s.headCfg.ownEyes},
+                            &g_acUsedBody);
     // --- end AC eyes ---
     if (s.head) p = FaceLookBase(p, BodyLockYaw(s));  // --- Face-look, body lock ---
     if (s.head && g_haveHead) {
@@ -1064,7 +1067,7 @@ CamMatrix ComposeEye(const CamMatrix& base, const StereoPass& sp, const Settings
     const CamPose game = FromMatrix(base);
     CamPose p = game;
     if (s.head && s.headCfg.anchorAc && g_haveAc)
-        p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto},
+        p = acEyes::EyeBase(p, g_ac, {s.headCfg.eyeForward, s.headCfg.eyeUp, s.headCfg.bodyFacing, s.headCfg.facingAuto, s.headCfg.ownEyes},
                             &g_acUsedBody);
     p = FaceLookBase(p, BodyLockYaw(s));  // --- Face-look, body lock ---
     const HeadDelta eye = HeadFromXr(g_ref, sp.pose);

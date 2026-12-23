@@ -88,6 +88,9 @@ int main() {
     r = ParseCamConfig("ANCHOR AC\nFacing Camera\nanchor camera", true);
     Check(r.errors.empty() && !r.config.anchorAc && !r.config.bodyFacing && !r.config.facingAuto,
           "the words in any case; the last anchor wins; facing camera turns auto off");
+    r = ParseCamConfig("own_eyes off", true);
+    Check(r.errors.empty() && !r.config.ownEyes && ParseCamConfig("anchor ac", true).config.ownEyes && ParseCamConfig("own_eyes 2", true).errors.size() == 1,
+          "own_eyes: on by itself, off by the word");
     r = ParseCamConfig("facing body\nfacing auto", true);
     Check(r.errors.empty() && r.config.facingAuto && !r.config.bodyFacing, "facing auto after body: auto");
     r = ParseCamConfig("anchor head\nfacing up\nnear 0\nnear 50\neye_up 11\nbone\nbone a b", true);

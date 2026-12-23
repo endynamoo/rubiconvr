@@ -39,7 +39,28 @@ One skeleton per kind of legs, read from the game's memory in our own runs (rest
 A body that cannot be used (no arms found, more than 256 bones, no pose) keeps the game's own arms; the camera sits at the head
 as long as there is one, else the game's camera is left alone.
 
-## 3. The log
+## 3. The eyes' height and place
+
+The owner chose the camera's place on a two-legged AC: `eye_up 0.35` over the REST pose's head and `eye_forward 1.0` ahead of
+it. That AC stands 0.43 m under its rest pose, its hips (6.74 of 7.17 m, run81) and its head alike: in runs 73 to 81 the camera
+is 0.77 to 0.79 m over the head as it stands, with either of the owner's two heads. So the choice was "0.78 m over the head as it
+stands, 1.0 m ahead of it", and that is what the other legs get (`src/body/LegEyes.h`), from the AC's own bones:
+
+- **Height.** While the AC stands still on even ground, its hips are measured against its rest pose for 0.7 s. What they are lower
+  than 0.43 m, the camera goes down (at most 2 m, or 1 m up, half a metre a second). Of several stances the tallest counts. Not
+  measured in the air, on the move, in a paused game, or where the game shifts the hips for uneven ground.
+- **Place.** Over the axis the chest turns on, the head's own distance ahead of it the way the player faces. On the rest pose's
+  head, as before, the camera of an AC whose head is carried ahead of its hips would swing round them when the legs turn.
+- **Two legs: as tuned**, to the byte. The log still says what the rule would do there: that is the rule's own check in the game,
+  and should be a few centimetres.
+- Legs of a kind not known, no head, no hips, not measured yet: the rest pose's head, as before.
+
+`own_eyes off` in `rubiconvr_cam_head.txt` is the old way for all. It needs `source body` (as shipped).
+
+    legs: it stands 0.90 m under its rest pose (the AC the eyes were tuned on: 0.43), its head 0.20 m ahead of its hips: the eyes
+    go 0.47 m down
+
+## 4. The log
 
 One line for each AC, three seconds after the camera is at its head:
 
@@ -48,7 +69,7 @@ One line for each AC, three seconds after the camera is at its head:
 
 or `... the arms stay the GAME'S: <why>`. (The hips here are `Spine`, the bone the chest turns at.)
 
-## 4. Not seen in the headset yet
+## 5. Not seen in the headset yet
 
 Everything but two legs: untested. The sizes of an AC's own copy of c0100, c0200 and c0300, the four-legged bones' names, and how
 low each stands are not known until the line above is in a log.
