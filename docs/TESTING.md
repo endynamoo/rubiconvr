@@ -30,8 +30,9 @@ If you feel sick, stop. That is worth a report as well.
 
 ## How to report
 
-1. Press **Report** in the launcher. It makes one zip file, shows you what is in it, and opens its folder and the page
-   to fill in. After a crash the launcher asks you by itself.
+1. Open the launcher's **Report** page. Press **Report** if it crashed, froze or stayed black, or **Tell** if it ran. Either
+   makes one zip file, shows you what is in it, and opens its folder and the page to fill in. After a crash the launcher
+   opens there by itself.
 2. Fill in the page. You need a free GitHub account, and **the page is public**.
 3. **Drag the zip into the page's last box,** and send it. Nothing is sent until you do.
 
