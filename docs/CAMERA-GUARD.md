@@ -1,7 +1,64 @@
 # The camera guard
 
-2026-12-22. Status: built and self-tested; run in the headset in runs 56 to 58, where most of what it withheld were
-**good frames** (next section). The corrected verdict is built and self-tested, **not yet seen in the headset**.
+2026-12-23. Status: in the release v0.1.0-rc1. Its verdict was wrong in bare pictures, and that made the whole-picture flashes the owner saw
+in runs 86 and 87 (next section). The new verdict is built and self-tested, **untested in the headset**.
+
+## Run 87 (2026-12-23): the guard made the flashes itself
+
+The owner, in the AC test: "whole flashes", in both eyes alike; in run85 (missions, the same build) none. The log had 1 to 42 frames a second "drawn
+from an older camera of ours": most shown with the pose of the frame before, 0.4 to 2 a second kept back as "more than one frame old".
+
+**Those frames were drawn from their own camera.** Four ways to see it, each on its own:
+
+| What | Says |
+|---|---|
+| No write was late [log] | in those seconds every frame has its three camera writes (`72 in time of 72, late 0, no write 0`, none overdue), ours 0.001 ms after the game's |
+| The recordings [seen] | a frame of the camera before is a short step of the world, then a long one. In the moving seconds of runs 86 and 87 about 135 such pairs should be there (half of the frames are recorded); 5 are, of any cause. The flash team's second look found the same for the kept ones |
+| The log's sample of one whole frame a second [log] | about 7 of run86's 49 should be "older" ones; all 49 hold this frame's own position in their main block (chance 0.0003) |
+| It goes with how much is in the picture [log, runs 61 to 87] | under 200 camera values a frame: 4800 of 61000 frames "older" (8 %); over 400: 100 of 169000 (0.06 %), in every build |
+
+**Why the count was wrong.** The larger number of values won. A good frame always holds older ones too: last frame's matrices, for the game's
+anti-aliasing and motion vectors, and left-over bytes. Run81's per-frame lines (10826 good frames): older ones = 145 + 0.06 x this frame's, whatever is in the
+picture. A mission has 1000 to 2500 values of its own. The AC test's bare halls have 160 of both kinds together: near a tie [the split there is
+inferred: runs 86 and 87 logged no single frames; the new log line shows it].
+
+**What it did to the picture** [read in the code; the turning measured by the flash team]: such a pair got the pose of the frame BEFORE. The runtime turns a picture from the pose it carries to where the head is, so the whole picture, both
+eyes alike, stood off by what the head had turned in one frame (13.9 ms): for that one frame. Turning the head at 100 degrees a second that is 1.4 degrees, 30 pixels of the headset. By the turning in the recordings: flashes over half a degree 250 a
+minute in run86 ("flickering"), 40 in run87 ("fewer"), 0 in run85 (none). A recording of the game's window never shows it.
+
+**"More than one frame old" was the wrong camera's age.** It was the age of the camera with the most LEFT-OVER whole views (those the exact matcher had not taken): one stale view of a camera
+six frames old named the whole frame. Never two frames: the last two or three frames' cameras are all matched exactly.
+
+**And it let real ones through.** A frame of another camera holds NOTHING of this frame's: run81's 36 frames of the game's own camera have 0 to 2 values of ours beside 557 to 4538 of the game's. 16 more frames there have
+0 to 8 of ours, the game's 45 degree lens in half or more of the main projections, and only last frame's matrices: the game's camera with a value the watcher never saw. They were called "older", and since that day such a frame was SHOWN.
+
+### What changed
+
+- **The verdict** (`guard::Judge`): a frame is another camera's only when there is less than one value of this frame's beside eight of the other's. Otherwise it is this frame's, unless its lens is the game's, or a NEWER camera of ours has more
+  values (nothing in a good frame can be from later). Only older values, and fewer than half of what good frames hold of their own: "a camera nobody saw", kept back like the game's. Under 16 left-overs: no scene, unknown.
+- **The age** comes from all values, exact ones too, by the frame their camera was written in (`MostValuesAt`).
+- **A frame really of another camera of ours** is shown with that one's pose only when the AC has hardly moved (10 cm). The pose says where the head was; it cannot say that the AC has gone on. Travelling, such a picture has the AC's arms one frame's travel
+  ahead of the eyes, and the world stands still for a frame just as when the pair before it stays up: so that pair stays up. [inferred: the only such frame on record is a log sample of run56, no picture]
+- **The pause menu's last matrices** (170 values 11, 13, 15 ... frames old, run81 20:14:45) are no drawn scene (`SceneDrawn`): the last pair stays up from the first such frame, not three at a time.
+- **The watcher no longer naps in a hitch.** The three real frames of the game's camera since it has processors of its own (run84 21:28:03; run85 23:28:31, 23:29:28) each end a gap of 44 to 108 ms, and it napped from 42 ms on. There it now looks on for
+  250 ms ([FRAME-PACING.md](FRAME-PACING.md), "Our spinning threads").
+
+| Replayed: the 10931 per-frame lines of run81 (`cam_guard_selftest --log`) | as it was | now |
+|---|---|---|
+| this frame's | 10826 | 10829, none of the good ones lost |
+| an older one of ours | 68 | 0 |
+| the game's | 36 | 82: the 36, 17 by its lens, 29 with only old matrices (most of them the pause menu's) |
+| unknown (under 16 left-overs) | 0 | 19 |
+| 20000 made-up frames of a bare picture (88 of its own, 72 older) | 1241 called older | 0 |
+
+### In the headset: one minute
+
+The AC test, the release's defaults, no test files. Walk along a bare wall and past the ceiling, look around quickly for 30 s; then stand still and look around for 15 s. In `rubiconvr.log`:
+
+- `native: guard: a good frame held X values of its own camera and Y of older ones; N of M good frames had more of the older ones`: N is what used to flash. Expected: 1 to 40 a second, and X near Y there.
+- `native: guard: 0 frames a second were kept`, `an older one of ours 0`, `shown with the pose ...: 0` in nearly every second.
+- Each frame still called another camera's has a line of its own with its counts (`native: guard: frame ... was drawn with`). With 0 values of this frame's it is right; with more than a few the rule is wrong again.
+- To compare while playing: `eyes` and the other shipped words plus `guard count` in `rubiconvr_native.txt` brings the old verdict back, and with it the flashes.
 
 ## Runs 80 and 81: a flash after each of the game's frames, and good frames kept back
 
@@ -11,7 +68,7 @@ threads"). Both are mended and self-tested, **untested in the headset**.
 - **Its lens stayed for the next pairs.** The lens of the eyes is measured from the frame. Measured from one of the game's camera it went
   onto the pairs after it, and the eyes' pictures changed size there and back (3151x2161, 2560x1440): 73 times in run80, 1 to 3 times in runs 74 to 79.
   A frame judged the game's no longer gives a lens.
-- **Good frames were kept back.** The game's camera write comes about 0.5 ms before the next Present; now and then it slips over it, and the
+- **Good frames were kept back.** (Read wrongly: they were this frame's own, "Run 87" above.) The game's camera write comes about 0.5 ms before the next Present; now and then it slips over it, and the
   frame is drawn from the camera of ours before. The picture is right, only its label is a frame off. Up to 7.3 a second were withheld in
   run81. Now such a pair is shown with the pose of the camera it was really drawn from (`CanRelabel`, up to 3 frames back, only when the
   record of that camera is there and the right eye was patched from the same). `guard drop` keeps them back as before. The line
@@ -127,11 +184,11 @@ Not known from the logs: which of the three slots the renderer reads (see "Which
 Native stereo (`eyes`) already reads every frame's constants at Present to make the right eye
 (`src/nstereo/EyeScan.h`). The same pass now also answers: was this frame drawn with our camera?
 
-- **This frame's:** most of the camera matrices and positions in the constants are of the camera we wrote in the
-  frame the image is tagged with (exact, or a view within 5 mm and 0.1 degrees).
-- **An older / a newer one of ours:** most are of a camera we wrote in another frame.
-- **The game's:** most are of a value the game itself wrote (never its copies of ours). Or the place is ours but the
-  only main projections are the game's lens (its FOV as the watcher read it), none ours.
+- **This frame's:** the constants hold matrices and positions of the camera we wrote in the frame the image is tagged with (exact, or a view
+  within 5 mm and 0.1 degrees), at least one beside every eight of another camera ("Run 87" above).
+- **An older / a newer one of ours:** next to none of this frame's, and the most are of a camera we wrote in another frame.
+- **The game's:** next to none of this frame's, and the most are of a value the game itself wrote (never its copies of ours); or of nobody's we
+  know, with only last frame's matrices left. Or the main projections have the game's lens (its FOV as the watcher read it).
 - **Unknown:** none (menus, loading, a paused scene, a scene's own camera). These go through as before.
 
 The other cameras are only compared, never patched: the right eye's plan is the same with and without them
@@ -191,6 +248,7 @@ slot 0 5790 times, slot 3 659 times, the rest slots that held the same value.
 - `guard off`: every frame goes through; the verdicts are still counted.
 - `guard log`: each frame found drawn from another camera is logged, with its counts and its distance from ours; and
   each frame the whole views alone would have misjudged.
+- `guard drop`: a frame of another camera of ours is always kept back. `guard count`: the verdict as it was until 2026-12-23, to compare.
 
 Read in `rubiconvr.log`:
 

@@ -17,11 +17,15 @@
 // - ours, but of another frame (newer or older): the picture is a frame's travel away from the pose it is shown at;
 // - the game's own value (the third-person camera; never its copies of ours, render/CamWrite.cpp AddCandidate).
 // And the main projections, by lens: ours (the FOV we wrote), the game's (the FOV it wrote).
-// The larger count wins, like against like: a frame holds 5 to 50 whole views but 145 to 320 matrices and positions
-// in all. Until run58 only the whole views were compared: 6 left-over views of the frame before against 5 of this
-// frame's called a frame "the game's" whose 145 other values were all this frame's (docs/CAMERA-GUARD.md 2). Where
-// the count of whole views says another camera, that camera's other values are counted too (EyeScan.h CountCamera).
+// A frame drawn from another camera holds NOTHING of this frame's: run81's 36 frames of the game's own camera had 0 to 2
+// values of ours, beside 557 to 4538 of the game's. A good frame always holds many older ones as well: last frame's matrices, for the
+// game's anti-aliasing and motion vectors, and left-over bytes, much the same number whatever is in the picture, while this frame's own go from
+// under a hundred (a wall, the bare AC test) to 2500 (a mission). So the larger count does NOT win (Judge). It did until 2026-12-23, and in
+// bare pictures one good frame in twelve was called "an older one of ours" (JudgeByCount, docs/CAMERA-GUARD.md "Run 87").
+// Every kind of value counts, not only the whole views (run58). Where those say another camera, that camera's other values are
+// counted too (EyeScan.h CountCamera).
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -42,7 +46,21 @@ enum class Why : uint8_t {
     GameView,      // more at a camera value the game wrote than at ours
     GameLens,      // our camera's place, but only the game's lens (none of ours)
     OtherFrame,    // more at our camera of another frame than at this frame's
+    Unseen,        // last frame's matrices only: drawn from a camera value nobody saw (the game's, there for less than a look)
+    LeftOvers,     // a handful of old values and nothing else: no scene drawn
 };
+inline const char* WhyName(Why w) {
+    switch (w) {
+        case Why::OurView: return "this frame's camera";
+        case Why::GameView: return "the game's camera";
+        case Why::GameLens: return "the game's lens";
+        case Why::OtherFrame: return "our camera of another frame";
+        case Why::Unseen: return "a camera nobody saw";
+        case Why::LeftOvers: return "left-overs only";
+        case Why::NoCamera: break;
+    }
+    return "no camera";
+}
 
 inline const char* VerdictName(Verdict v) {
     switch (v) {
@@ -168,11 +186,77 @@ struct Result {
     bool gameLensOnly = false;  // unknown, and the only lens found was the game's (counted, shown)
 };
 
-// The verdict. More at another camera than at this frame's: that camera's. Else, with anything of ours in place,
-// ours, unless the lens is only the game's (our place with the game's FOV is another picture too). Nothing of
-// either: unknown, and the frame goes through (the game's lens alone is not enough: the constants read may
-// simply not hold the main view).
-inline Result Judge(const Evidence& e) {
+// What the good frames of late held (a running mean): a frame of an older camera of ours must hold about as much of that one.
+struct Usual {
+    static constexpr int kKnown = 8;
+    int n = 0;
+    float ours = 0, older = 0;
+    void Add(const Evidence& e) {
+        const float o = static_cast<float>(e.oursViews + e.oursOther), b = static_cast<float>(e.older);
+        ours = n ? ours + (o - ours) * 0.125f : o;
+        older = n ? older + (b - older) * 0.125f : b;
+        if (n < kKnown) ++n;
+    }
+    bool Known() const { return n >= kKnown; }
+};
+
+inline constexpr uint32_t kNothingOf = 8;  // fewer than one value of this frame's beside this many of another camera: "nothing"
+inline constexpr uint32_t kLeftOvers = 16; // so few older values alone say nothing
+
+// The verdict. With (nearly) nothing of this frame's camera in it, the frame is of the camera whose values are there. Otherwise it is
+// this frame's, however many older values lie beside it, unless:
+// - the main projections have the game's lens (none of ours; or more than half as many as ours, and older values outnumber
+//   this frame's: the game's camera came through between two good frames, run81 20:16:17);
+// - there are more values of a NEWER camera of ours: nothing in a good frame can be from later.
+// Only older values, and far fewer than a good frame has of its own: those are last frame's matrices, and the frame was
+// drawn from a camera the watcher never saw (run81: 14 in 20 minutes of play, most of them with the game's lens). It is as foreign as the game's.
+// Nothing of any, or a handful of left-overs: unknown, and the frame goes through (the game's lens alone is not
+// enough: the constants read may simply not hold the main view).
+inline Result Judge(const Evidence& e, const Usual& usual = {}) {
+    Result r;
+    const uint32_t ours = e.oursViews + e.oursOther;
+    const uint32_t most = std::max(e.gameViews, std::max(e.older, e.newer));
+    const bool theirLens = e.gameLens > 0 && e.gameLens * 10 > e.oursLens * 6;
+    if (ours > 0 && ours * kNothingOf >= most) {
+        if (theirLens && (e.oursLens == 0 || most > ours)) {
+            r.verdict = Verdict::Games;
+            r.why = Why::GameLens;
+        } else if (e.newer > ours) {
+            r.verdict = Verdict::Newer;
+            r.why = Why::OtherFrame;
+        } else {
+            r.verdict = Verdict::Ours;
+            r.why = Why::OurView;
+            r.mixed = most > 0;
+        }
+        return r;
+    }
+    if (!most) {
+        r.gameLensOnly = e.gameLens > 0 && e.oursLens == 0;
+        return r;
+    }
+    if (e.gameViews == most) {
+        r.verdict = Verdict::Games;
+        r.why = Why::GameView;
+    } else if (e.newer == most) {
+        r.verdict = Verdict::Newer;
+        r.why = Why::OtherFrame;
+    } else if (most < kLeftOvers) {
+        r.why = Why::LeftOvers;
+    } else if (theirLens || (usual.Known() && static_cast<float>(e.older) * 2.0f < usual.ours)) {
+        r.verdict = Verdict::Games;
+        r.why = theirLens ? Why::GameLens : Why::Unseen;
+    } else {
+        r.verdict = Verdict::Older;
+        r.why = Why::OtherFrame;
+    }
+    return r;
+}
+
+// Until 2026-12-23: the larger count wins (`guard count`, to compare; and the log counts the good frames it would have taken for another
+// camera's). More at another camera than at this frame's: that camera's. Else, with anything of ours in place, ours, unless the lens is
+// only the game's.
+inline Result JudgeByCount(const Evidence& e) {
     Result r;
     const uint32_t ours = e.oursViews + e.oursOther;
     if (e.gameViews > ours && e.gameViews >= e.older && e.gameViews >= e.newer) {
@@ -230,15 +314,28 @@ struct Run {
     }
 };
 
-// A frame of ANOTHER camera of OURS is a good picture with the wrong label (run81: 3 to 7 frames a second, each held back and the pair
-// before it shown twice): the camera written one frame earlier, or later, than the Presents counted. The right eye is made from
-// whichever of our last cameras the frame holds, so both eyes are right; only the pose they are shown with is not. When that camera's
-// own record is still there, the pair gets that pose and is shown. `back`: how many frames before the counted one it was written.
+// A frame of ANOTHER camera of OURS is a good picture with the wrong label: the camera written one frame earlier, or later, than the
+// Presents counted. The right eye is made from whichever of our last cameras the frame holds, so both eyes are right; only the pose they are
+// shown with is not. When that camera's own record is still there, the pair gets that pose and is shown.
+// `back`: how many frames before the counted one it was written.
 // `recordAt`: the camera of the record found for it; `drawnFrom`: the camera the constants hold; `patched`: the scan looked for it.
+// `apart`: from this frame's camera to that one, the game's metres. The pose says where the HEAD was; it cannot say that the AC has gone
+// on. Travelling, such a picture has the AC's own arms a frame's travel ahead of the eyes (0.4 m at a walk, 5 cm to the player), and the
+// world stands still for that frame exactly as when the pair before it stays up, whose arms are where they belong: so that is the better one.
 inline constexpr int kRelabelMost = 3;
-inline bool CanRelabel(Verdict v, int back, bool haveRecord, const Cam& recordAt, const Cam& drawnFrom, bool patched) {
+inline constexpr float kRelabelApartM = 0.10f;
+inline bool CanRelabel(Verdict v, int back, bool haveRecord, const Cam& recordAt, const Cam& drawnFrom, bool patched, float apart = 0) {
     if (v == Verdict::Older ? back < 1 || back > kRelabelMost : v == Verdict::Newer ? back > -1 || back < -kRelabelMost : true) return false;
-    return haveRecord && patched && SamePlace(recordAt, drawnFrom);
+    return haveRecord && patched && apart <= kRelabelApartM && SamePlace(recordAt, drawnFrom);
+}
+
+// Whether the frame's scene was drawn at all (StillScene below): with values of this frame's camera, of a newer one or of the game's; or of the
+// frame just before. Values only of cameras `back` frames ago are what the last drawn frame left (the pause menu: 11, 13, 15 frames old and counting,
+// run81 20:14:45), or the few that match by chance.
+inline constexpr int kDrawnMostBack = 2;
+inline bool SceneDrawn(const Evidence& e, const Result& r, int back) {
+    if (e.oursViews || e.oursOther || e.gameViews || e.newer) return true;
+    return e.older >= kLeftOvers && r.verdict != Verdict::Unknown && back <= kDrawnMostBack;
 }
 
 // The scene not drawn. The pause menu (run54, 2026-12-22): the game goes on writing its camera and presenting, but

@@ -328,7 +328,8 @@ the camera watcher (`src/render/CamWrite.cpp`, ours over the game's camera withi
   that never sleeps, on one of those, holds up a thread that can run nowhere else. In the running game the watcher was moved to
   processors 8 to 15 at 20:08:38: 3.4 frames a second drawn from the game's camera before, 0.0 after; writes overdue 3.5 a second before, 0.0 to 0.2
   after; no gap over 50 ms in the mission that followed. Now it chooses by itself (`src/camwrite/OwnCores.h`: whole cores first
-  that no other thread is tied to, looked at every 5 s), and there it naps only when a write is three frames overdue. `owncores off` in
+  that no other thread is tied to, looked at every 5 s), and there it naps only when no write came for 250 ms (until 2026-12-23: three frames, 42 ms; the game's
+  camera came through three times in runs 82 to 85, each at the end of a hitch of 44 to 108 ms, docs/CAMERA-GUARD.md "Run 87"; **untested in the headset**). `owncores off` in
   `rubiconvr_native.txt`: as before. Where no processor is free it stays as before by itself. The build that does this by itself is
   **untested in the headset**; the move by hand is what run81 shows.
 - **The pose thread cannot**, as far as is known: the game takes the bones back 3 to 5 times a frame, and the counts between the hook points show

@@ -294,6 +294,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
 - 📣 **A hotfix for the picture is on the way:** smoother edges, calmer thin lines and no more flashes (#56, #57).
+- 🧪 **The whole-picture flashes in the AC test (untested in the headset):** our own check for bad frames took good ones for bad when little was in view, and showed
+  each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)).
+- 📣 **An anti-aliasing hotfix is on the way:** smoother edges and calmer thin lines, for each eye on its own (#56).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).

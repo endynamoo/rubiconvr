@@ -109,6 +109,8 @@ int main() {
         Check(g0.config.guard && !g0.config.guardLog && g1.errors.empty() && !g1.config.guard && g2.errors.empty() &&
                   g2.config.guard && g2.config.guardLog && g3.config.guard && g3.config.guardLog,
               "the camera guard: on by default, `guard off`, `guard log` (it stays on), `guard on`");
+        Check(!g0.config.guardByCount && ParseStereoConfig("guard count\n").config.guardByCount && ParseStereoConfig("guard count\n").config.guard,
+              "`guard count`: the verdict as it was, the guard stays on");
         Check(!ParseStereoConfig("guard\n").errors.empty() && !ParseStereoConfig("guard maybe\n").errors.empty(),
               "guard: nothing or an unknown word is an error");
         const StereoParse s0 = ParseStereoConfig("eyes\n"),

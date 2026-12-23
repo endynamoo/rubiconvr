@@ -292,20 +292,43 @@ int main() {
         r.OnGameWrite(at);
         Check(r.NapMs(at + 400.0, false) == WriteRest::kNapMs && r.NapMs(at + 5.0, false) == 0, "`rest off`: no nap after a rest, but overdue is overdue");
         Check(WriteRest{}.NapMs(5.0, false) == WriteRest::kNapMs, "no write seen since the start: it naps");
-        // On processors of its own: no nap in play, only three frames late.
+        // On processors of its own: no nap in play, nor in a hitch.
         WriteRest own;
         double t = 0;
         for (int i = 0; i < 200; ++i) own.OnGameWrite(t += 13.9);
         Check(own.NapMs(t + 21.0, true) == WriteRest::kNapMs, "72 frames a second, any processor: a nap from 20.9 ms on");
         own.OnOwnCores(true);
         bool none = true;
-        for (double late = 0.5; late < 41.0; late += 0.25) none = none && own.NapMs(t + late, true) == 0;
-        Check(none && own.OverdueMs() > 41.6 && own.OverdueMs() < 41.8 && own.NapMs(t + 42.0, true) == WriteRest::kNapMs,
-              "its own processors: none before three frames are over");
+        for (double late = 0.5; late < 249.0; late += 0.25) none = none && own.NapMs(t + late, true) == 0;
+        Check(none && own.OverdueMs() == WriteRest::kOwnMs && own.NapMs(t + 250.5, true) == WriteRest::kNapMs,
+              "its own processors: none before a quarter of a second without a write");
         WriteRest quick, crawl;
         for (int i = 0; i < 200; ++i) quick.OnGameWrite(i * 8.3), crawl.OnGameWrite(i * 90.0);
         quick.OnOwnCores(true), crawl.OnOwnCores(true);
-        Check(quick.OverdueMs() == WriteRest::kOwnLeastMs && crawl.OverdueMs() == WriteRest::kOwnMostMs, "... 40 to 100 ms");
+        Check(quick.OverdueMs() == WriteRest::kOwnMs && crawl.OverdueMs() == WriteRest::kOwnMs, "... at any speed, also before anything is learned");
+        // The gaps that ended with a frame of the game's own camera (runs 84 and 85, 72 a second): the watcher was in a nap at each. Now it is
+        // looking, and sees the write within a look (10 us here).
+        const double through[] = {44.3, 55.3, 59.0, 108.3};
+        int inNapWas = 0, inNapNow = 0;
+        double longest = 0;
+        for (const double gap : through) {
+            WriteRest w;
+            double at = 0;
+            for (int i = 0; i < 200; ++i) w.OnGameWrite(at += 13.9);
+            w.OnOwnCores(true);
+            inNapWas += gap > 41.7 ? 1 : 0;  // three usual frames, as it was
+            double x = at + 0.3;
+            while (x < at + gap) {
+                double s = w.SleepMs(x);
+                if (s < 0.5) s = w.NapMs(x, true);
+                if (s > 0 && x + s + 0.2 > at + gap) ++inNapNow;
+                x += s > 0 ? s + 0.2 : 0.01;
+            }
+            longest = std::max(longest, x - at - gap);
+        }
+        std::printf("      runs 84 and 85, 4 gaps that let the game's camera through: in a nap %d as it was, %d now; the write is seen after %.3f ms at most\n",
+                    inNapWas, inNapNow, longest);
+        Check(inNapWas == 4 && inNapNow == 0 && longest <= 0.011, "a hitch: the write that ends it is seen at once");
     }
     // ---- Processors no thread of the game's is tied to ----
     {
