@@ -86,6 +86,17 @@ A tick in the hand says when a grip now takes the magazine. One that closes ther
 the hand still in its place, was a shot after all: the game gets it then, as long as it was. Nothing of this without a magazine that is wanted.
 `grab zone` is the big zone of before, with `zone_size`, `zone_front` and `zone_keep`.
 
+The owner's recorded hands (runs 71 to 78) through both flows (`reload_replay_selftest hands.csv`, made by `tools/replay_hands.py`):
+
+| | shots that stayed silent, of 63 | shots that became a grab | reloads that loaded, of 28 |
+|---|---|---|---|
+| zone 45 / 30 / 12 (run78) | 46 | 29 | 26 |
+| zone 30 / 20 / 3 (run79) | 23 | 9 | 27 |
+| `grab reach` | 3, and 1 late | 2 | 27 |
+
+The trace has no grips: they are inferred from the log, some hundredths of a second off. The rule was set on these same hands, so new
+ones will do worse than this. From the grip to a loaded gun it is as quick as before (0.5 to 1.8 s): what this mends is the shots.
+
 **The hips** follow from the headset alone: under the neck, half a metre down for a player of 175 cm (`height`), 20 cm to
 each side. Nodding and glancing do not move them; turning round does. With the thumb (`take thumb`) or `grab zone`, within 45 cm
 takes, and at most 30 cm ahead of the body (run64: with 26 and 10, round the joint itself, the hands never got there). Standing or

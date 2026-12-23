@@ -16,8 +16,8 @@
 //   with the eyes down:   within `grab_size` of it, or up to kReachSeen further for a hand that moved
 //   with the eyes ahead:  within `grab_size`, for a hand that just came there, however slowly: by feel, with the tick (`hint`)
 // and for a moment (kReachStay) while the hand hovers. Everywhere else, and for a hand that lies there, the shoulder weapon has it at
-// once. All 19 real ones pass, none of the 24 does. Not one of the 19 was made without looking, so the last rule is for those who
-// never look down, and a guess: it asks for the exact spot.
+// once. What the replay of those runs gives is in docs/RELOAD.md; the numbers here were set on the same runs. Not one of the 19 was
+// made without looking, so the last rule is for those who never look down, and a guess: it asks for the exact spot.
 //
 // THE PLACE is the middle of the real grabs, 24 out, 42 under and 6 ahead of the neck: the magazine's own at the hip, but halfway back
 // to the joint. Beyond it (behind, below, outside) nobody rests a hand: those centimetres count less.

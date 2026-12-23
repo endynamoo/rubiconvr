@@ -269,9 +269,12 @@ void Replay(const char* path, const char* words) {
             if (e == rl::Event::Grabbed && static_cast<int>(r.last.hand) == w.hand) {
                 ++s.grabs;
                 if (s.took < 0) s.took = after;
-                if constexpr (requires { r.out.grabCm; })
-                    if (w.kind != "real") std::printf("    %.3f: the shot of %.3f became a %s: hand %.0f from the place, moved %.0f, eyes %.0f, its well %.0f\n", now.t, w.t,
-                                                      r.last.own ? "quick reload" : "grab", r.out.grabCm[w.hand], r.out.movedCm[w.hand], r.pitch, r.out.quickCm[w.hand]);
+                // A template, so that it still builds against the headers from before `grab reach` (REPLAY_ONLY).
+                [&](const auto& o) {
+                    if constexpr (requires { o.grabCm; })
+                        if (w.kind != "real") std::printf("    %.3f: the shot of %.3f became a %s: hand %.0f from the place, moved %.0f, eyes %.0f, its well %.0f\n", now.t, w.t,
+                                                          r.last.own ? "quick reload" : "grab", o.grabCm[w.hand], o.movedCm[w.hand], r.pitch, o.quickCm[w.hand]);
+                }(r.out);
             }
             if (e == rl::Event::Dropped) s.dropped = after;
             if (e == rl::Event::Seated) s.seated = after;
