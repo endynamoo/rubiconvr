@@ -138,6 +138,41 @@ D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* r, D3D12_RESOURCE_STATES from,
 }
 
 // A crash inside a driver or AMD's DLL: name the module and offset before the process ends.
+// This process's device answers "out of memory" after `left` more allocations, by a copy of its table of functions.
+namespace NoMemory {
+using Committed = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES,
+                                              const D3D12_CLEAR_VALUE*, REFIID, void**);
+using Heap = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_HEAP_DESC*, REFIID, void**);
+void* g_copy[128];
+void** g_old = nullptr;
+int g_left = 0;
+Committed g_committed = nullptr;
+Heap g_heap = nullptr;
+HRESULT STDMETHODCALLTYPE MyCommitted(ID3D12Device* d, const D3D12_HEAP_PROPERTIES* a, D3D12_HEAP_FLAGS b, const D3D12_RESOURCE_DESC* c, D3D12_RESOURCE_STATES s,
+                                      const D3D12_CLEAR_VALUE* v, REFIID i, void** o) {
+    if (g_left-- > 0) return g_committed(d, a, b, c, s, v, i, o);
+    if (o) *o = nullptr;
+    return E_OUTOFMEMORY;
+}
+HRESULT STDMETHODCALLTYPE MyHeap(ID3D12Device* d, const D3D12_HEAP_DESC* a, REFIID i, void** o) {
+    if (g_left-- > 0) return g_heap(d, a, i, o);
+    if (o) *o = nullptr;
+    return E_OUTOFMEMORY;
+}
+void Begin(ID3D12Device* d, int left) {
+    void*** table = reinterpret_cast<void***>(d);
+    g_old = *table;
+    std::memcpy(g_copy, g_old, 100 * sizeof(void*));
+    g_committed = reinterpret_cast<Committed>(g_copy[27]);
+    g_heap = reinterpret_cast<Heap>(g_copy[28]);
+    g_copy[27] = reinterpret_cast<void*>(&MyCommitted);
+    g_copy[28] = reinterpret_cast<void*>(&MyHeap);
+    g_left = left;
+    *table = g_copy;
+}
+void End(ID3D12Device* d) { *reinterpret_cast<void***>(d) = g_old; }
+}  // namespace NoMemory
+
 LONG CALLBACK OnCrash(EXCEPTION_POINTERS* e) {
     const DWORD code = e->ExceptionRecord->ExceptionCode;
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW) {
@@ -203,7 +238,7 @@ int main(int argc, char** argv) {
     // The loader without a DLL: off, a clear reason.
     {
         FfxLoader none;
-        Check(!none.Load(L"C:\\no\\such\\folder") && std::strcmp(none.Failure(), "no DLL") == 0 && !none.Loaded(),
+        Check(!none.Load(L"C:\\no\\such\\folder") && std::strstr(none.Failure(), "is not beside the mod") && !none.Loaded(),
               "no DLL: FSR off ('no DLL')");
     }
 
@@ -215,11 +250,9 @@ int main(int argc, char** argv) {
     FfxLoader ffx;
     Check(ffx.Load(dir), "the DLL loads with its five entry points");
     if (!ffx.Loaded()) return 1;
-    const FfxDllInfo& info = ffx.Info();
-    std::printf("      DLL: %ls\n      version %u.%u.%u.%u, %s, %s, signature %s by '%s' (0x%08lX)\n", info.path.c_str(),
-                info.version[0], info.version[1], info.version[2], info.version[3], info.company.c_str(),
-                info.description.c_str(), info.signedByAnyone ? "valid" : "NOT valid", info.signer.c_str(),
-                static_cast<unsigned long>(info.trust));
+    const DllInfo& info = ffx.Info();
+    std::printf("      version %s, %s, %s, %s '%s' (0x%08lX)\n", info.Version().c_str(), info.company.c_str(), info.description.c_str(),
+                info.signedByAnyone ? "signed by" : "no valid signature", info.signer.c_str(), static_cast<unsigned long>(info.trust));
     Check(info.version[0] >= 1, "its version block is read");
 
     Gpu g;
@@ -263,6 +296,25 @@ int main(int argc, char** argv) {
             std::printf("      provider offered: %s (0x%llX)%s\n", names[i] ? names[i] : "?",
                         static_cast<unsigned long long>(ids[i]), static_cast<int>(i) == PickFsr4(names, count) ? ": FSR 4, asked for" : "");
         }
+    }
+
+    // Direct3D has no memory left while AMD's real file makes a context: it throws an int, which must end in a code (common/Guarded.h) and not in
+    // the end of the game, and the file must work afterwards.
+    {
+        int threw = 0, made = 0;
+        for (const int left : {0, 2, 6}) {
+            EyeUpscaler poor(ffx);
+            EyeUpscalerConfig c;
+            c.eye = {1280, 720};
+            c.maxRender = {640, 360};
+            c.preferFsr4 = left != 2;  // the DLL's own version once
+            NoMemory::Begin(g.device, left);
+            const bool ok = poor.Create(g.device, c);
+            NoMemory::End(g.device);
+            ok ? ++made : ++threw;
+            std::printf("      memory gone after %d allocations: %s\n", left, ok ? "made all the same" : "no context, and we are still here");
+        }
+        Check(threw > 0 && made + threw == 3, "no memory left while the contexts are made: no context, no crash");
     }
 
     // Two contexts at a Quest 3 eye, Quality, AC6's shape, AMD's checks on.

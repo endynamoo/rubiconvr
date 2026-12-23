@@ -20,6 +20,8 @@ struct EyeInputs;
 namespace rv::upscale::dlss::path {
 
 inline constexpr const wchar_t* kDlssDllName = L"nvngx_dlss.dll";
+// The DLSS SDK v310.9.16's (tools/fetch_dlss_sdk.ps1).
+inline constexpr const char* kDlssSha256 = "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e";
 
 #ifdef RUBICONVR_DLSS
 

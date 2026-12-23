@@ -157,12 +157,6 @@ stereo::Fov g_headset[kEyes];
 bool g_haveHeadset[kEyes] = {};
 bool g_loggedFormat = false, g_loggedPlan = false;
 
-std::string Narrow(const std::wstring& w) {
-    std::string s;
-    for (wchar_t c : w) s.push_back(c < 128 ? static_cast<char>(c) : '?');
-    return s;
-}
-
 std::wstring Widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
 
 bool ReadText(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
@@ -248,7 +242,7 @@ void NoteWay(Way way) {
 void ReadSettings(const char* why) {
     std::string text;
     if (!ReadText(g_path, &text)) {
-        Log("upscale: %s could not be read: the settings stay as they were", Narrow(g_path).c_str());
+        Log("upscale: rubiconvr_upscale.txt could not be read: the settings stay as they were");
         return;
     }
     const EyeOutParse r = ParseEyeOut(text);
@@ -292,7 +286,7 @@ void ReadSettings(const char* why) {
 void LoadFfx(const std::string& dll) {
     g_ffxState.store(kFfxLoading, std::memory_order_release);
     const std::wstring file = dll.empty() ? std::wstring(kFfxDllName) : Widen(dll);
-    if (!Ffx().Load(OwnModuleDir(), file.c_str())) {
+    if (!Ffx().Load(OwnModuleDir(), file.c_str(), !dll.empty())) {
         Log("upscale: `fsr` without the FidelityFX API DLL (%s): spatial (EASU + RCAS) instead", Ffx().Failure());
     }
     g_ffxState.store(kFfxDone, std::memory_order_release);
@@ -1056,8 +1050,8 @@ bool RecordUpscaled(ID3D12GraphicsCommandList* list, int li, int e, const stereo
     } else if (code != 0 && !byDlss && !g_fsrBroken) {
         g_fsrBroken = true;
         g_brokenWhy = "FSR refused a frame";
-        Log("upscale: FSR refused the %s eye's dispatch (code %u): spatial draws it, and from the next pair on, until the file changes",
-            EyeName(e), code);
+        Log("upscale: FSR refused the %s eye's dispatch (code %u, %s): spatial draws it, and from the next pair on, until the file changes",
+            EyeName(e), code, FfxCodeText(code));
     }
     if (!have || code != 0 || (byDlss && !dlss::path::Show(e))) return false;
     const bool sharpen = byDlss && x.sharpen;  // FSR has sharpened already

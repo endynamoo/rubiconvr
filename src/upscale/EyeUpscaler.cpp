@@ -33,22 +33,31 @@ FfxApiResource Res(ID3D12Resource* r, uint32_t state) { return ffxApiGetResource
 
 const char* EyeName(int eye) { return eye ? "right" : "left"; }
 
+// A texture AMD's code can take: it throws at a multisampled one, and reads past the end of one that is too small.
+bool Takes(ID3D12Resource* r, Size least, bool written = false) {
+    if (!r) return false;
+    const D3D12_RESOURCE_DESC d = r->GetDesc();
+    return d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.SampleDesc.Count == 1 && d.DepthOrArraySize == 1 && d.Width >= least.w &&
+           d.Height >= least.h && d.Width <= kMaxSide && d.Height <= kMaxSide && !(d.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) &&
+           (!written || (d.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS));
+}
+
 }  // namespace
 
 uint64_t EyeUpscaler::MessageErrors() { return g_msgErrors.load(std::memory_order_relaxed); }
 uint64_t EyeUpscaler::MessageWarnings() { return g_msgWarnings.load(std::memory_order_relaxed); }
 
 uint64_t EyeUpscaler::Fsr4Provider() {
-    if (!config_.preferFsr4 || !ffx_.Query) return 0;
+    if (!config_.preferFsr4 || !ffx_.Loaded()) return 0;
     uint64_t count = 0;
     ffxQueryDescGetVersions q{};
     q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
     q.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
     q.device = device_;
     q.outputCount = &count;
-    ffxReturnCode_t r = ffx_.Query(nullptr, &q.header);
+    uint32_t r = ffx_.Query(nullptr, &q.header);
     if (r != FFX_API_RETURN_OK || count == 0) {
-        Log("fsr: the upscaler providers could not be listed (%u, %llu): the DLL's default", static_cast<unsigned>(r),
+        Log("fsr: the upscaler providers could not be listed (%s, %llu): the DLL's default", FfxCodeText(r),
             static_cast<unsigned long long>(count));
         return 0;
     }
@@ -60,7 +69,7 @@ uint64_t EyeUpscaler::Fsr4Provider() {
     q.versionNames = names;
     r = ffx_.Query(nullptr, &q.header);
     if (r != FFX_API_RETURN_OK) {
-        Log("fsr: the upscaler providers could not be listed (%u): the DLL's default", static_cast<unsigned>(r));
+        Log("fsr: the upscaler providers could not be listed (%s): the DLL's default", FfxCodeText(r));
         return 0;
     }
     std::string list;
@@ -95,17 +104,16 @@ bool EyeUpscaler::MakeContext(int eye, uint64_t providerOverride) {
         create.header.pNext = &version.header;
     }
     ffxContext context = nullptr;
-    ffxReturnCode_t made = ffx_.CreateContext(&context, &create.header, nullptr);
+    uint32_t made = ffx_.CreateContext(&context, &create.header);
     if (providerOverride && (made != FFX_API_RETURN_OK || !context)) {
-        Log("fsr: the %s eye's FSR 4 context was not made (%u): the DLL's default instead", EyeName(eye),
-            static_cast<unsigned>(made));
+        Log("fsr: the %s eye's FSR 4 context was not made (%s): the DLL's default instead", EyeName(eye), FfxCodeText(made));
         context = nullptr;
         create.header.pNext = &backend.header;
-        made = ffx_.CreateContext(&context, &create.header, nullptr);
+        made = ffx_.CreateContext(&context, &create.header);
     }
     if (made != FFX_API_RETURN_OK || !context) {
-        Log("fsr: the %s eye's context was NOT made (%u): eye %ux%u, render up to %ux%u, flags 0x%X", EyeName(eye),
-            static_cast<unsigned>(made), config_.eye.w, config_.eye.h, render_.w, render_.h, create.flags);
+        Log("fsr: the %s eye's context was NOT made (%u, %s): eye %ux%u, render up to %ux%u, flags 0x%X", EyeName(eye), made,
+            FfxCodeText(made), config_.eye.w, config_.eye.h, render_.w, render_.h, create.flags);
         return false;
     }
     context_[eye] = context;
@@ -128,6 +136,10 @@ bool EyeUpscaler::Create(ID3D12Device* device, const EyeUpscalerConfig& config) 
     device_ = device;
     if (!ffx_.Loaded() || !device) {
         Log("fsr: per eye off: %s", !ffx_.Loaded() ? "the FidelityFX API DLL is not loaded" : "no D3D12 device");
+        return false;
+    }
+    if (const HRESULT gone = device->GetDeviceRemovedReason(); FAILED(gone)) {  // AMD's code would crash on it
+        Log("fsr: per eye off: %s (0x%08X)", FfxCodeText(kFfxNoDevice), static_cast<unsigned>(gone));
         return false;
     }
     if (!UsableEye(config.eye)) {
@@ -168,7 +180,7 @@ bool EyeUpscaler::Resize(const EyeUpscalerConfig& config) {
 
 void EyeUpscaler::Destroy() {
     for (int eye = 0; eye < kEyes; ++eye) {
-        if (context_[eye] && ffx_.DestroyContext) ffx_.DestroyContext(&context_[eye], nullptr);
+        if (context_[eye]) ffx_.DestroyContext(&context_[eye]);
         context_[eye] = nullptr;
         provider_[eye][0] = 0;
         providerId_[eye] = 0;
@@ -185,6 +197,17 @@ uint32_t EyeUpscaler::Dispatch(int eye, const EyeInputs& in) {
         lastError_[eye].store(FFX_API_RETURN_ERROR_PARAMETER, std::memory_order_relaxed);
         return FFX_API_RETURN_ERROR_PARAMETER;
     }
+    // What would make AMD's code throw or crash, asked first (docs/UPSCALE.md "When AMD's file throws").
+    const auto no = [&](uint32_t code) {
+        failed_[eye].fetch_add(1, std::memory_order_relaxed);
+        lastError_[eye].store(code, std::memory_order_relaxed);
+        return code;
+    };
+    if (FAILED(device_->GetDeviceRemovedReason())) return no(kFfxNoDevice);
+    if (!Takes(in.color, in.render) || !Takes(in.depth, in.render) || !Takes(in.motionVectors, in.render) || !Takes(in.output, config_.eye, true) ||
+        (in.exposure && !Takes(in.exposure, {1, 1})) || (in.reactive && !Takes(in.reactive, in.render)) ||
+        (in.transparency && !Takes(in.transparency, in.render)))
+        return no(kFfxBadTexture);
     const EyeFrame frame = clock_[eye].Next(in.frame);
     const Planes planes = DispatchPlanes(in.nearM, in.farM, config_.shape.reversedZ, config_.shape.infiniteFar);
 
@@ -212,7 +235,8 @@ uint32_t EyeUpscaler::Dispatch(int eye, const EyeInputs& in) {
     d.cameraFovAngleVertical = in.fovYRad;
     d.viewSpaceToMetersFactor = in.viewToMeters;
     d.flags = in.dispatchFlags;
-    const ffxReturnCode_t r = ffx_.Dispatch(&context_[eye], &d.header);
+    const uint32_t r = ffx_.Dispatch(&context_[eye], &d.header);
+    if (r == kFfxThrew || r == kFfxFaulted) ready_ = false;  // these contexts are done with: Create makes new ones, if it is asked again
 
     dispatches_[eye].fetch_add(1, std::memory_order_relaxed);
     if (frame.reset) {

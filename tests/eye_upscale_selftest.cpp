@@ -16,6 +16,7 @@
 
 #include "render/DepthProbe.h"
 #include "upscale/EdgesMath.h"
+#include "upscale/FfxLoader.h"
 #include "upscale/SpatialPass.h"
 #include "upscale/StereoUpscale.h"
 
@@ -313,9 +314,19 @@ int main(int argc, char** argv) {
     const Out again = path.Frame();
     Check(again.ok && again.px[0] == smaa.px[0] && again.px[1] == smaa.px[1], "back to the first: the same bytes as then");
 
-    // --- fsr ---
+    // --- fsr --- (WARP crashes inside when it runs AMD's shaders: with the DLL beside this program only on a card)
     path.With("off\n");
     eyes::End();
+    const bool dll = GetFileAttributesW((OwnModuleDir() + L"\\" + kFfxDllName).c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (dll && !hardware) {
+        std::printf("SKIP: `fsr`: AMD's DLL is beside this program, and WARP cannot run it (--gpu)\n");
+        if (path.gpu.debug) Check(path.gpu.Errors() == 0, "the debug layer found no error");
+        path.plain.Release();
+        DeleteFileW((g_dir + kUpscaleFile).c_str());
+        RemoveDirectoryW(g_dir.c_str());
+        std::printf("%s (%d failure(s))\n", g_failures ? "FAILED" : "all passed", g_failures);
+        return g_failures ? 1 : 0;
+    }
     WriteSwitch("fsr\nsharpness 0.5\nedges smaa\n");
     eyes::Configure(g_dir);
     eyes::Begin(path.gpu.device.Get(), path.gpu.queue.Get(), path.gpu.fence.Get(), &path.gpu.value);

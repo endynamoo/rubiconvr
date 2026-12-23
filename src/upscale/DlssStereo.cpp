@@ -11,7 +11,7 @@
 
 #include "common/Log.h"
 #include "upscale/DlssEyes.h"
-#include "upscale/FfxLoader.h"
+#include "upscale/CheckedDll.h"
 
 namespace rv::upscale::dlss::path {
 namespace {
@@ -21,6 +21,7 @@ using Microsoft::WRL::ComPtr;
 // Find's answers, written on the mod's thread before the XR thread begins a session.
 bool g_looked = false;
 File g_file;
+CheckedDll g_dll;  // NVIDIA's file, held from the look on: NGX loads it later, and it is to be the one that was looked at
 std::wstring g_dir;
 
 // The XR thread's.
@@ -62,14 +63,13 @@ void Find() {
     g_looked = true;
     g_dir = OwnModuleDir();
     g_file = File{};
-    const std::wstring path = g_dir + L"\\" + kDlssDllName;
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return;  // Begin says it, with the rest
-    const FfxDllInfo info = ReadDllInfo(path);
-    g_file.there = true;
-    g_file.theirs = info.signedByAnyone && info.signer == "NVIDIA Corporation";
-    char v[64];
-    snprintf(v, sizeof(v), "%u.%u.%u.%u", info.version[0], info.version[1], info.version[2], info.version[3]);
-    g_file.version = v;
+    DllRule rule;
+    rule.signers = {"NVIDIA Corporation"};
+    rule.sha256 = kDlssSha256;
+    g_file.theirs = g_dll.Check(g_dir, kDlssDllName, rule);
+    g_file.there = !g_dll.Missing();
+    g_file.version = g_dll.Info().Version();
+    if (!g_file.theirs && g_file.there) Log("dlss: %s", g_dll.Why().c_str());  // Begin says the rest
 }
 
 void Begin(ID3D12Device* device, ID3D12CommandQueue* queue) {

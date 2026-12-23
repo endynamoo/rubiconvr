@@ -12,7 +12,7 @@ FRAMEGEN-RESEARCH.md.
 
 | Piece | What it does |
 |---|---|
-| `FfxLoader` | Loads `amd_fidelityfx_dx12.dll` by its full path from beside `rubiconvr.asi` (never a search), reads its version block and Authenticode signer, logs both, resolves `ffxCreateContext`, `ffxDestroyContext`, `ffxConfigure`, `ffxQuery`, `ffxDispatch`. No DLL: `fsr: off: ... is not there`, one line. A DLL that isn't AMD-signed is logged, not refused (swappable on purpose). |
+| `FfxLoader` | Loads `amd_fidelityfx_dx12.dll` by its full path from beside `rubiconvr.asi` (never a search), resolves `ffxCreateContext`, `ffxDestroyContext`, `ffxConfigure`, `ffxQuery`, `ffxDispatch`, and guards every call of them. Whose file it is: below. No DLL: `fsr: off: ... is not beside the mod`, one line. |
 | `EyeUpscaler` | Two upscale contexts, one per eye, at the headset's eye size; render size from the preset; asks for AMD's FSR 4 provider by id when the DLL offers one (Genkō's way for frame generation), else the DLL's default; logs each context's provider. `Dispatch(eye, inputs)` records into the caller's command list, never logs or waits. `Resize` / `Destroy` need the GPU idle. |
 | `UpscaleMath.h` (pure) | Presets and render sizes (FSR's: display / ratio, truncated; 2688 x 2880 at Quality is 1792 x 1920), the Halton(2,3) jitter and its phase count (8 x ratio², Quality 18), the NDC offset for the eye's projection (2x/w, -2y/h) applied to a column-vector matrix, near/far for reversed-Z infinite (near FLT_MAX, far 0.1, as AMD's sample), the motion-vector scale, the creation flags, each eye's reset and frame-time rules (Genkō's), the FSR 4 pick. |
 
@@ -66,6 +66,25 @@ What the stereo pipeline must hand over per eye and frame: the command list (or 
 render, the three input textures and their states, the eye's render size, its jitter index, its camera
 (near, FOV, how far it moved/turned since its last frame), whether the game cut, and the output texture. And it
 must render each eye at `EyeUpscaler::Render()` instead of the eye size.
+
+## Whose file it is (2026-12-23)
+
+`src/upscale/CheckedDll`, for AMD's file, NVIDIA's and our own DLSS add-on alike. A review of the FSR module we gave to another modder found that our code shared
+its faults.
+
+- **The default file must be its maker's**: AMD's valid signature (the signer's whole name), or the SHA-256 of the one we ship. Else `fsr` is off, with the reason. The
+  DLL stays swappable on purpose: one that the file names with `dll` is taken whatever it is, and the log says what it is.
+- **Nobody swaps it on the way**: it is opened so that nobody can write, rename or delete it (nor its folder), then looked at, then loaded, then let go of.
+- **It is that very file**: after loading, the module's file is compared with the one that was looked at. One of the same name from another mod is not used instead.
+- **No folder in the log**: only file names, since a path may hold the player's name. Lines of NVIDIA's go through `common/NoPaths.h`.
+
+### When AMD's file throws
+
+AMD's DLL throws a C++ `int` when Direct3D refuses it something (no memory left, a multisampled texture, a lost device), and on a lost device it may read through a null
+pointer. Nobody caught that: the game would have ended. Now `common/Guarded.h` is around every call, and what is known to make it throw is asked before: the
+device still there, textures of one sample, large enough, at most 16384 a side. Each ends in a code, `spatial` and one line. After an exception the contexts are made
+anew when the file changes; after a crash inside, nothing of it is called again in that run. `checked_dll_selftest` does all of it with a stand-in, and
+`fsr_dispatch_selftest` takes the memory away from AMD's real file (4.1.2 and the DLL's own 3.1.4): no context, and no crash.
 
 ## Swappable: the guide to write once tested
 
