@@ -25,8 +25,11 @@ You need your own copy of the game on Steam, a PC VR headset and Windows 10 or 1
 | **Update** | Shows what is new in a newer version, and gets it if you say yes. |
 | **Repair** | Gets this same version again from GitHub and replaces only what is missing or damaged. |
 | **Recheck** | Looks again, after you have mended something. |
-| **Report** | Packs the logs into a zip and opens the form for it. You send it yourself. |
-| **Uninstall** | [Takes it all out again](#taking-it-out-again). |
+| **Report** | A page of its own. Packs the logs into a zip and opens the form for it. You send it yourself. |
+| **Uninstall** | On the System page. [Takes it all out again](#taking-it-out-again). |
+
+Opened `RubiconVR.exe` inside the zip, without unpacking? **Install** works then too: it asks first, says how much there is to load, and gets the other files
+from GitHub.
 
 The launcher finds the game through Steam, on whichever drive it is. Before you press Play, it shows what is ready and what is not, each problem with what
 to do about it.
@@ -106,6 +109,7 @@ beside the game does nothing, and we have not tried it with another mod's loader
 
    It says which game folder it found, which headset it sees, and what it would do. It starts nothing and changes nothing; only the launcher's log gets
    longer. The last line should be `Dry run: ready to start in VR.` Otherwise the last line says what is missing.
+   `--check` in place of `--dry-run` lists every check with what to do about it, and changes nothing either.
 4. Start the game with the mod, without the launcher's window:
 
    ```powershell
@@ -131,9 +135,10 @@ To play online again, use Steam's Play button as always: that starts the game wi
 
 ## Taking it out again
 
-**With the launcher:** press **Uninstall**. It asks first. It removes the mod, its shortcut and settings and everything named `rubiconvr*` beside the game, and
+**With the launcher:** open the **System** page and press **Uninstall**. It asks first. It removes the mod, its shortcut and settings and everything named `rubiconvr*` beside the game, and
 puts the game's graphics settings back. Your save games are not touched. The backups of your saves stay, unless you say otherwise; logs and recordings go,
-unless you tick to keep them.
+unless you tick to keep them. One step is yours, because a running program cannot delete itself: press **Close**, then delete the folder `RubiconVR` that is
+shown to you.
 
 **By hand,** with the game closed and in this order:
 
