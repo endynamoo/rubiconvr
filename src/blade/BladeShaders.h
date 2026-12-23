@@ -84,7 +84,7 @@ float4 Finish(float3 light, float2 at) {
 // A stick with eight sides around it, its faces turned inward: its far sides are drawn, each pixel once, also from inside.
 float4 BeamVS(uint id : SV_VertexID) : SV_Position {
     static const uint kSide[6] = {0, 1, 2, 2, 1, 3};
-    float most = max(reach.x, times.y > 0.0 ? reach.y : 0.0);
+    float most = max(max(reach.x, root.w * 1.5), times.y > 0.0 ? reach.y : 0.0);  // the core is whole also where the glow is narrow
     uint side = id / 12, n = id % 12;
     float2 at;    // the corner of the eight
     float far;    // 0 the root's end, 1 the tip's
@@ -115,7 +115,7 @@ float4 BeamPS(float4 pos : SV_Position) : SV_Target {
     // The nearest the ray comes to the beam: how near, and where along it.
     float s = clamp(-B / max(A, 1e-7), 0.0, L);
     float h = length(p + q * s);
-    float most = max(reach.x, times.y > 0.0 ? reach.y : 0.0);
+    float most = max(max(reach.x, root.w * 1.5), times.y > 0.0 ? reach.y : 0.0);  // the core is whole also where the glow is narrow
     if (h >= most) discard;
     float3 at = root.xyz + along.xyz * s;
     float whole = s + reach.z, left = max(reach.w - whole, 0.0);
@@ -186,7 +186,7 @@ float4 TrailPS(TrailMid i) : SV_Target {
     float across = abs(dot(normalize(n + 1e-12), normalize(i.p)));
     float thick = min(1.0 / (across + 0.2), 3.0);
     float shape = smoothstep(0.0, 0.5, along) * (1.0 - smoothstep(0.94, 1.0, along));
-    float light = i.what.x * shape * thick;
+    float light = i.what.x * shape * thick * smoothstep(0.5, 3.0, length(i.p));  // no sheet over the whole picture from close by
     float2 keep = Keep(i.pos.xy, i.p.z, 0.5);
     if (times.z > 0.5) keep *= Clear(normalize(i.p), length(i.p), 0.3);
     // White-hot right behind the blade, then the colour, deeper as it goes.

@@ -330,6 +330,22 @@ inside. It is added in linear light and laid over the picture as `1 - (1 - pictu
 is cut off hard at white. A fixed pattern finer than one step of the display keeps the faint glow from showing rings.
 The light wavers by 5 % along the blade; its place never does.
 
+**It never comes to your eyes.** The sword's glow reaches 3 m, and in the wind-up over the shoulder the sword passes 1 to 2 m beside the head.
+The eye then stood in the glow, so the whole view was green, and dark at once when the beam went behind the eye: a flash over everything, twice in
+a swing (run81). Now the glow ends half the way to the eyes and the core at three tenths of it, by one number for both eyes. From 6.4 m on nothing
+is changed. `blade_draw_selftest` swings the sword past the head at 0.1, 0.9, 1.6 and 2.6 m and fails if there is a veil.
+
+### When the light is gone for a moment
+
+A light that goes out for a picture or a few is a flash as well. Each one is counted with its reason, every 5 s, and only when there was one:
+`blade: the picture: the light was gone for a moment 2 time(s), 24 picture(s) at the longest: ...`. What was behind them in runs 79 and 81:
+
+| | Seen | In the headset too? | Now |
+|---|---|---|---|
+| The glow over the whole view | run81, 20:18:46, 20:20:31, 20:21:59 | yes, both eyes | it ends before the eyes |
+| The arms kept their last answer, and nobody told the pictures | run81, 20:22:00, 24 pictures | yes, both eyes | they are told in every frame; the limit that made the arms wait (a bone's scale of 1.10; the game goes to 1.11) is 1.20 |
+| A frame without a pair of ours (`native: ... skipped`) | run79, 19:19:15 to 17, one picture in ten to five | no: the headset keeps the pair before; the game's window, and a recording of it, show the game's own picture | as it was; run81 had none |
+
 ### The trail
 
 A ribbon through the last 12 frames at most, gone after 0.12 s, brighter with `Blade::swing`. It is kept **against the AC's

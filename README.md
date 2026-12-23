@@ -267,6 +267,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **The green sword no longer flashes (untested in the headset):** swung back past your head, its glow filled the whole view and went out at once; and
+  for a third of a second it could be gone while you held it ([docs/BLADE.md](docs/BLADE.md)) (#?).
 - ✅ **A third mission plays, Destroy Artillery Installations:** a steady 72 pictures a second and not one hitch in it (#?).
 - ✅ **Slow motion at a sword's kill:** the world slows down for 1.5 s; your head, your hands and the picture do not; `slowmo off` in
   `rubiconvr_sword.txt` leaves it out ([docs/KILL-SLOWMO.md](docs/KILL-SLOWMO.md)) (#?).

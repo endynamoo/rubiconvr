@@ -371,7 +371,8 @@ void Pass::Record(Slot& s, int index, const EyePicture& to, const BeamShot* shot
     const UINT64 base = static_cast<UINT64>(index) * kSlotBytes, gpu = upload_->GetGPUVirtualAddress();
     for (int arm = 0; arm < kArms; ++arm) {
         BeamConstants k{};
-        if (!MakeBeam(shots[arm], look, to.eye, to.depth ? nullptr : blocks, to.depth ? 0 : blockCount, &k)) continue;
+        const Seen seen = MakeBeam(shots[arm], look, to.eye, to.depth ? nullptr : blocks, to.depth ? 0 : blockCount, &k);
+        if (seen == Seen::Nothing) continue;
         PutPicture(&k, to.eye, to.lens, to.depth != nullptr, picture, depth, linear_);
         const UINT64 at = base + static_cast<UINT64>(arm) * kConstantBytes;
         std::memcpy(mapped_ + at, &k, sizeof(k));
@@ -385,6 +386,7 @@ void Pass::Record(Slot& s, int index, const EyePicture& to, const BeamShot* shot
             list->SetPipelineState(trail_.Get());
             list->DrawIndexedInstanced(static_cast<UINT>((columns - 1) * kTrailAcross * 6), 1, 0, 0, 0);
         }
+        if (seen != Seen::All) continue;
         list->SetPipelineState(beam_.Get());
         list->DrawInstanced(kBeamVertices, 1, 0, 0);
     }

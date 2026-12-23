@@ -107,7 +107,7 @@ pose every frame (the arm part equipped decides them), never constants.
   changed (three per arm: upper arm, forearm, wrist; the rest ride along). `space local` and `space model`
   write one alone, to find out which one the game goes on from. The flags are not touched in V1.
 - **Scale:** the composition used (`VrikMath.h` `Mul`, `Inverse`) is exact for scale 1; a moved bone (or its
-  parent) at another scale refuses the whole write, with the reason logged. The probe marks a scaled local
+  parent) more than 20 % off it refuses the whole write, with the reason logged (10 % until run81: the game goes to 1.11). The probe marks a scaled local
   bone `SCALED`.
 
 ## 4. Where and when to write

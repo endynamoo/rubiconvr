@@ -695,6 +695,19 @@ void WatchStance(double now) {
 
 constexpr const char* kNotUsable = "the skeleton has no Head bone, not both arm chains, no rest pose, or too many bones";
 
+// What is drawn into the finished picture at the arms: the magazines, the sword, its cut. Every frame that has the arms in it, also
+// one that kept the last answer: without a word of a frame, and of the next, its light went out (run81: 24 frames at 20:22:00).
+void TellPictures(const Solution& s) {
+    reload::view::AfterSolve(s, g_rig.arm[0].weapon, g_rig.arm[1].weapon);
+}
+void TellSword(const Solution& s) {
+    // The blade's picture: this frame's Blade, just made, on this frame's AC.
+    const int blocks[blade::kArms][3] = {{g_rig.arm[0].upper, g_rig.arm[0].fore, g_rig.arm[0].wrist},
+                                         {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
+    blade::draw::AfterSolve(s, blocks);
+    slash::AfterSolve(s);  // where its cut is (docs/SWORD-SLASH.md)
+}
+
 // Once per game frame, at the camera write (again for the same frame only after a torn look): the arrays as just
 // read (g_bytes) make the game's pose, the pose and the player make the answer. A torn look skips only itself:
 // the last whole pose serves, up to a quarter of a second old.
@@ -784,7 +797,18 @@ void SolveFrame(uint64_t frame) {
         if (bone >= 0 && bone < static_cast<int>(g_pose.model.size())) g_stats.keptScale = g_pose.model[bone].s;
         // The arm stands as it was. The sword must hear of every frame all the same: its hold on the trigger runs out
         // without it, and the game's own attack starts beside ours (run 66).
-        if (!g_cfg.test) TellBlade(frame, now, HaveAnswer());
+        if (g_cfg.test) return;
+        const bool have = HaveAnswer();
+        TellBlade(frame, now, have);
+        if (!have) return;
+        static Solution kept;  // this thread's own: the arm of then, on the AC of now
+        kept = g_answer;
+        kept.frame = frame;
+        kept.placed = g_aimFrame.place;
+        kept.acPos = g_aimFrame.pos;
+        kept.acTurn = g_aimFrame.rot;
+        TellPictures(kept);
+        TellSword(kept);
         return;
     }
     if (!had && g_poseWake) SetEvent(g_poseWake);
@@ -797,15 +821,11 @@ void SolveFrame(uint64_t frame) {
     g_answer.acPos = g_aimFrame.pos;
     g_answer.acTurn = g_aimFrame.rot;
     g_published.Write(g_answer);
-    reload::view::AfterSolve(g_answer, g_rig.arm[0].weapon, g_rig.arm[1].weapon);
+    TellPictures(g_answer);
     if (g_cfg.test) return;
     PublishRays(frame, g_answer.tickMs);
     TellBlade(frame, now, true);
-    // The blade's picture: this frame's Blade, just made, on this frame's AC.
-    const int blocks[blade::kArms][3] = {{g_rig.arm[0].upper, g_rig.arm[0].fore, g_rig.arm[0].wrist},
-                                         {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
-    blade::draw::AfterSolve(g_answer, blocks);
-    slash::AfterSolve(g_answer);  // where its cut is (docs/SWORD-SLASH.md)
+    TellSword(g_answer);
 }
 
 // The arm's trace (body/ArmTrace.h, docs/ARM-TRUTH.md): this frame as solved, beside the camera as it was really written.
