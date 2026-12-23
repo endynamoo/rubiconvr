@@ -15,11 +15,14 @@ hands: point the gun, swing the sword, load the magazine. The HUD and menus are 
   us how yours does.
 - **Is it free? Can I play online?** It is free, and for offline play only.
 
-## 🔧 On the way: a hotfix for the picture
+## 🔧 On the way: the flicker hotfix
 
-Jagged edges, thin lines that shimmer when you move, and now and then a flash of the whole picture: we see them too, and a hotfix
-is in the works, with better anti-aliasing for each eye. It comes as an update once we have played with it in the headset ourselves; no
-date until then.
+**We found the flicker.** Far objects that jitter when you turn your head, and flashes of the whole picture: that was a safety check of
+our own, which took good pictures for bad ones and showed them turned for one frame. It is fixed, and in our last run in the headset
+it was gone.
+
+The same update brings smoother edges for each eye, and guns with a bit of weight in your hands. It comes when our last tests are
+through.
 
 ## 🚀 Out now: "Grid 135 Cleanup", the first version you can download
 
@@ -293,7 +296,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
-- 📣 **A hotfix for the picture is on the way:** smoother edges, calmer thin lines and no more flashes (#56, #57).
+- 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
+  and weight for your guns come with it (#56, #57, #58).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).
