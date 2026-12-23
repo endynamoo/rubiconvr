@@ -11,8 +11,9 @@ hire you to clean up after us.
 
 - **The job:** alpha release candidate 1 of Rubicon Eyes, out tonight, December 22, 2026, on the
   [releases page](https://github.com/endynamoo/rubiconvr/releases).
-- **The area:** the whole game. It should be fully playable, but expect jank at the moment. We have finished one mission in the
-  headset ourselves; everything behind it is open ground.
+- **The area:** the whole game. **Two missions are fully playable so far, Grid 135 Cleanup and Illegal Entry**, and most likely the
+  whole game is already; expect jank at the moment. We finished the first one in the headset and fought our way to the boss of the second, who
+  won. Everything behind them is open ground.
 - **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
   and on, tab out, play for a long time.
 - **The report:** open an [issue](https://github.com/endynamoo/rubiconvr/issues) with what you did, your headset and your graphics
@@ -60,7 +61,7 @@ planned for Friday, December 25, 2026**.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions: the first one is finished in VR, and the next ones have to follow.
+then the missions: two are fully playable in VR, and the next ones have to be tried.
 
 Until the release candidate is up there is nothing to download yet. Its code lands here in a pull request first. The plan is
 in [docs/DESIGN.md](docs/DESIGN.md).
@@ -88,10 +89,10 @@ right across it.*
 the part that glows, and fire again.*
 
 <p align="center">
-  <img src="assets/illegal-entry-flight.gif" width="600" alt="From the AC's head: an assault boost through a dark gap under the wreckage, past pipes and scaffolding, and out into a burning slope with the mountains behind it">
+  <img src="assets/illegal-entry-flight.gif" width="600" alt="From the AC's head: jetting through a dark gap under the wreckage, past pipes and scaffolding, and out into a burning slope with the mountains behind it">
 </p>
 
-*On the way in (day one): an assault boost through a gap in the wreckage and out over the fire.*
+*On the way in (day one): through a gap in the wreckage and out over the fire.*
 
 <p align="center">
   <img src="assets/illegal-entry-sword.gif" width="600" alt="From the AC's head: a small enemy walks up a railway track shooting, the green sword cuts across it in a shower of sparks, and it blows up beside the tracks">
@@ -260,8 +261,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- ✅ **A second mission is fully playable: Illegal Entry.** Twelve minutes to its boss and into the fight, at a steady 72 frames a
+  second. The boss won. Most likely the whole game is playable by now; nobody has tried the rest yet. (#49)
 - 📼 **New clips from real missions:** four from Illegal Entry, with its boss, and two from Grid 135 Cleanup, at the top of the
-  clips.
+  clips. (#49)
 - **A guide to the controls:** every button, what your hands do, and the reload step by step, in [CONTROLS.md](CONTROLS.md). (#48)
 - 📣 **The first version is called "Grid 135 Cleanup"**, after the first mission finished in VR. The whole game should be playable; expect
   jank. (#47)
