@@ -296,6 +296,9 @@ target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
 # The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
 rv_selftest(pace_replay_selftest)
+# How long every frame of the game took (the `frames:` line, src/pace/FrameTimes.h); tools/mission_budget.py reads it
+# (its own tests: python -I tests/mission_budget_test.py).
+rv_selftest(frame_times_selftest)
 # Long frames (`long`): which part was late, counts a second (src/pace/LongFrame.h; pipelines made: ShaderWatch).
 target_sources(rubiconvr PRIVATE src/render/LongFrameLive.cpp src/render/ShaderWatch.cpp)
 rv_selftest(long_frame_selftest)
@@ -325,6 +328,11 @@ rv_selftest(nstereo_selftest)
 rv_selftest(bound_places_selftest SOURCES src/render/RootSignatures.cpp)
 target_compile_definitions(bound_places_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(bound_places_selftest PRIVATE d3d12)
+# The mirror lists: call for call the game's, the notes taken on the way, and what both cost (src/render/ListMirror.cpp,
+# src/nstereo/ListNotes.h, FrameGather.h), on real command lists that are never executed.
+rv_selftest(ns_record_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/render/RootSignatures.cpp src/common/Log.cpp)
+target_compile_definitions(ns_record_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(ns_record_selftest PRIVATE d3d12 dxgi dxguid)
 # Which constant buffer each descriptor holds, noted on the game's recording threads without a lock
 # (src/nstereo/SlotTable.h, docs/PERF-MISSION.md), against the map behind one lock it replaced; both timed.
 rv_selftest(slot_table_selftest)
