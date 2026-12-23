@@ -28,7 +28,7 @@
 // printing each step. The log: %LOCALAPPDATA%\RubiconVR\launcher.log.
 // Other switches: --scale N (saves the percentage, 50..200 in steps of 10; with --dry-run only used
 // for that run), --restore-graphics (puts the first GraphicsConfig.xml backup back), --page NAME (opens the window there),
-// --shot NAME FILE.png [--percent 150] [--tall] (draws that page into a picture, with example values; starts, reads and changes nothing).
+// --shot NAME FILE.png [--percent 150] [--tall] [--size 720x480] (draws that page into a picture, with example values; starts, reads and changes nothing).
 //
 // Small patterns follow Genkō: Fallen Tsushima's launcher (endynamoo/tsushimavr, MIT, same author),
 // src/launcher/Launcher.cpp at commit 088f0ed6b: the Steam folder search (FindGame), the process
@@ -51,6 +51,7 @@
 #include <vector>
 
 #include "common/LogFormat.h"
+#include "launcher/EyeSize.h"
 #include "launcher/GameResolution.h"
 #include "render/RenderSizeMath.h"
 #include "launcher/GraphicsConfig.h"
@@ -409,7 +410,8 @@ bool SaveScale(int percent) {
     percent = res::ClampScale(percent);
     std::string text = ReadText(IniPath());
     if (text.empty()) text = "; Rubicon Eyes launcher settings. scale: the game's resolution in percent of the headset's (50..200)\r\n";
-    const bool ok = WriteWhole(IniPath(), ini::Set(text, "scale", std::to_string(percent)));
+    // With a resolution picked, the size in pixels goes with it (EyeSize.h).
+    const bool ok = WriteWhole(IniPath(), eyesize::Write(text, {eyesize::From(text).preset, percent}));
     Log("settings: scale %d%% %s %s", percent, ok ? "saved to" : "NOT saved to", Utf8(IniPath()).c_str());
     return ok;
 }
@@ -884,15 +886,23 @@ Outcome StartInVr(bool dryRun, const Status& status) {
     const Headset headset = ProbeHeadset(20);
     const int percent = g_scale;
     status(HeadsetLine(headset, percent));
+    // The size of each eye at 100 %: what the headset asks for, or the resolution the player picked in its place (EyeSize.h).
+    const int preset = eyesize::From(ReadText(IniPath())).preset;
+    const res::Size eye = eyesize::Base({preset, percent}, {headset.eyeWidth, headset.eyeHeight});
+    if (preset) {
+        Log("start: resolution \"%s\" picked: %dx%d for each eye at 100%%, in place of the headset's %dx%d", eyesize::kPresets[preset].word, eye.width, eye.height,
+            headset.eyeWidth, headset.eyeHeight);
+        status(std::wstring(L"Resolution: ") + eyesize::kPresets[preset].name + L", " + eyesize::Text(eye) + L" for each eye");
+    }
     res::Size gameSize;
     if (g_renderSizeOn && g_renderSize.size.Valid()) {
         gameSize = g_renderSize.size;
         Log("start: the game's resolution %dx%d (the render size switch's size)", gameSize.width, gameSize.height);
         status(L"Render size: " + std::to_wstring(gameSize.width) + L" x " + std::to_wstring(gameSize.height) +
                L" (from " + rendersize::kSwitchFile + L")");
-    } else if (headset.found) {
-        gameSize = g_renderSizeOn ? rendersize::LauncherSize(g_renderSize, headset.eyeWidth, headset.eyeHeight, percent)
-                                  : res::ChooseGameResolution(headset.eyeWidth, headset.eyeHeight, percent, g_renderMode);
+    } else if (eye.Valid()) {
+        gameSize = g_renderSizeOn ? rendersize::LauncherSize(g_renderSize, eye.width, eye.height, percent)
+                                  : res::ChooseGameResolution(eye.width, eye.height, percent, g_renderMode);
         Log("start: scale %d%%, the game's resolution %dx%d (%s)", percent, gameSize.width, gameSize.height,
             g_renderMode == res::RenderMode::FlatScreen   ? "16:9, flat screen"
             : g_renderMode == res::RenderMode::FullHeight ? "16:9 at the eye's height, render size switch"
@@ -1049,6 +1059,8 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
             i += 2;
         } else if (launch::IEquals(argv[i], L"--percent") && i + 1 < argc) {
             words.percent = _wtoi(argv[++i]);
+        } else if (launch::IEquals(argv[i], L"--size") && i + 1 < argc) {
+            if (swscanf_s(argv[++i], L"%dx%d", &words.width, &words.height) != 2) words.width = words.height = 0;
         } else if (launch::IEquals(argv[i], L"--tall")) {
             words.tall = true;
         }

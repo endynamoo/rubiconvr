@@ -18,6 +18,7 @@
 #include "launcher/Setup.h"
 #include "launcher/SystemInfo.h"
 #include "launcher/Update.h"
+#include "launcher/Upscalers.h"
 
 namespace rv::ui {
 
@@ -34,6 +35,8 @@ struct Pc {
     virtual void Gather(const Places& at, preflight::Facts* f) = 0;  // all but the mod's files and the headset's answer
     virtual void AskHeadset(preflight::Facts* f) = 0;                // may take seconds
     virtual sysinfo::Lines System() = 0;
+    virtual std::vector<card::Card> Cards() = 0;
+    virtual std::wstring DlssTerms() = 0;     // what the player agrees to before DLSS is fetched
     virtual bool MakeShortcut(const std::wstring& exe, const std::wstring& link) = 0;
     virtual bool StartAfterThis(const std::wstring& exe) = 0;        // the new launcher, once this one has ended
     virtual bool ShowSelected(const std::wstring& path) = 0;         // the Explorer, with this file or folder selected
@@ -113,6 +116,19 @@ inline std::wstring WhyNot(const std::string& error, bool cannotWrite) {
     return L"It did not work, and nothing was changed. The log says why.";
 }
 
+// The same for DLSS: here a file that is not what it should be is worth a sentence of its own.
+inline std::wstring WhyNoDlss(const std::string& error, bool cannotWrite) {
+    const auto has = [&](const char* part) { return error.find(part) != std::string::npos; };
+    if (has("SHA-256") || has("GitHub's own hash") || has(" bytes, not ") || has("larger than allowed") || has("the zip") ||
+        has("a damaged zip") || has("could not unpack") || has("does not name")) {
+        return L"What came from GitHub is not the file we published, so it was not used.";
+    }
+    return WhyNot(error, cannotWrite);
+}
+
+// launcher.ini: the terms the player has agreed to, by the first letters of their hash. Other terms are shown again.
+inline constexpr const char* kTermsKey = "dlss_terms";
+
 class Installer {
 public:
     Installer(Host& host, Pc& pc) : host_(host), pc_(pc), log_(host) { bySelf_ = ini::GetInt(pc_.ReadIni(), update::kCheckKey, 0) != 0; }
@@ -156,7 +172,7 @@ public:
 
     // Looks at everything again. `all`: also what hardly changes (the mod's files, a headset that answered).
     void Look(bool all = false) {
-        if (host_.Picture() || busy_ || removed_) return;
+        if (host_.Picture() || busy_ || removed_ || fetch_ == Fetch::Placing) return;
         if (all) failed_.clear();
         if (looking_) {
             again_ = true;
@@ -201,7 +217,7 @@ public:
                 install::Package p = install::OpenFolder(pc_.Files(), from);
                 *error = p.error;
                 return p;
-            });
+            }, [this](const std::wstring& mod) { RetireDlss(mod); });
             return;
         }
         // Only RubiconVR.exe is here, or the unpacked files are damaged: the rest comes from GitHub, after a yes with its size.
@@ -219,6 +235,10 @@ public:
         for (const std::string& line : update::NoteLines(release.notes, 4)) text += FromUtf8(line) + L"\n";
         if (!text.empty()) text += L"\n";
         text += L"Gets " + Mega(release.size) + L" from GitHub and checks it, then replaces the mod's files and opens this window again. Your settings stay.";
+        if (const addon::Seen dlss = Known().facts.dlss; dlss.state != addon::State::Absent && !(dlss.byHand && release.dlss.empty())) {
+            text += release.dlss.empty() ? std::wstring(L" DLSS is not out for that version yet: it goes off until you fetch it again.")
+                                         : L" DLSS comes along, " + Mega(release.dlssSize) + L" more.";
+        }
         host_.Ask({L"Update to " + install::WidenAscii(update::Plain(release.tag)) + L"?", text, L"Update", L"Cancel", [this, release] { Get(L"Update", release, false); }});
     }
 
@@ -254,7 +274,78 @@ public:
     bool Answered() const { return answered_; }
     const std::wstring& Why() const { return why_; }
     const update::Found& FoundNow() const { return found_; }
-    bool Busy() const { return busy_; }
+    bool Busy() const { return busy_ || fetch_ != Fetch::No; }
+
+    // --- DLSS, the add-on (Addon.h) ---------------------------------------------------------------------------
+
+    UpscalerDesk Upscalers() {
+        return {[this] { return UpscalersNow(); }, [this](std::function<void()> then) { GetDlss(std::move(then)); }, [this] { StopDlss(); }, [this] { return TickDlss(); },
+                [this](bool on) { held_ = on; }, [this] { return pc_.DlssTerms(); }};
+    }
+
+    UpscalerNow UpscalersNow() {
+        const setup::Now now = Known();
+        UpscalerNow u;
+        u.looked = now.looked && now.pcLooked;
+        u.installed = !now.looked || now.facts.installed;
+        u.card = now.card;
+        u.fsrFile = !u.looked || !u.installed || now.fsrFile;
+        u.dlss = now.facts.dlss;
+        u.fetch = fetch_;
+        u.part = fetch_ == Fetch::Loading ? dlssPart_.load() : -1.0f;
+        u.size = dlssSize_;
+        u.failed = dlssFailed_;
+        u.asked = {now.facts.eyeWidth, now.facts.eyeHeight};
+        return u;
+    }
+
+    // From the press to the files beside the mod; `then`: they are in, turn it on. Nothing is fetched twice, and the terms are shown once.
+    void GetDlss(std::function<void()> then) {
+        if (host_.Picture() || busy_ || removed_ || fetch_ != Fetch::No) return;
+        dlssFailed_.clear();
+        if (Known().facts.dlss.state == addon::State::Whole) {
+            if (then) then();
+            return;
+        }
+        if (!Known().facts.installed) return NoDlss(L"Install the mod first; then DLSS has a folder to go into.");
+        if (!Updatable()) return NoDlss(L"This is a development build: it fetches nothing. Put the add-on's files beside it by hand.");
+        fetch_ = Fetch::Asking;
+        host_.Redraw();
+        auto found = std::make_shared<update::Found>();
+        host_.Work([this, found] { *found = update::Look(pc_.Web(), log_, pc_.Version()); },
+                   [this, found, then] {
+                       fetch_ = Fetch::No;
+                       const std::wstring version = install::WidenAscii(pc_.Version());
+                       if (!found->ok) return NoDlss(WhyNoDlss(found->error, false));
+                       if (!found->hasSame || found->same.dlss.empty()) return NoDlss(L"DLSS is not on GitHub for version " + version + L" yet. Try again another day.");
+                       const update::Release release = found->same;
+                       // Its parts lie on the disk twice for a moment: in the folder they arrive in, and those they replace.
+                       const uint64_t need = 2 * static_cast<uint64_t>(std::max(0ll, release.dlssSize)) + (32ull << 20);
+                       const preflight::Facts f = Known().facts;
+                       if (f.freeBytes < need) return NoDlss(L"There is not enough room on " + f.drive + L": DLSS needs " + preflight::Megabytes(need) + L".");
+                       const std::wstring terms = pc_.DlssTerms();
+                       const std::string mark = archive::Sha256Hex(ToUtf8(terms)).substr(0, 12);
+                       if (ini::Get(pc_.ReadIni(), kTermsKey) == mark) return LoadDlss(release, then);
+                       host_.Ask(DlssQuestion(Mega(release.dlssSize), terms, [this, release, then, mark] {
+                           if (!pc_.WriteIni(ini::Set(pc_.ReadIni(), kTermsKey, mark))) host_.Log("dlss: launcher.ini could not be written: the terms will be shown again");
+                           LoadDlss(release, then);
+                       }));
+                       host_.Redraw();
+                   });
+    }
+
+    void StopDlss() {
+        dlssFailed_.clear();
+        if (fetch_ == Fetch::Loading) dlssStop_ = true;
+        if (fetch_ == Fetch::Waiting) fetch_ = Fetch::No, dlss_.reset(), dlssThen_ = nullptr;
+        host_.Redraw();
+    }
+
+    // The game was running when the files were ready: is it still?
+    bool TickDlss() {
+        if (fetch_ == Fetch::Waiting && ++dlssTicks_ % 20 == 0) PutDlss();
+        return fetch_ != Fetch::No;
+    }
 
     // --- Taking it off --------------------------------------------------------------------------------------------
 
@@ -323,7 +414,16 @@ public:
 private:
     // --- On a thread of its own ---------------------------------------------------------------------------------------
 
+    // The add-on's files, all read, and the PC's cards: after the first look is shown, so that Play need not wait for it.
+    void LookAtUpscalers(setup::Now* now, const std::wstring& dir) {
+        now->facts.dlss = now->facts.installed ? addon::Look(pc_.Files(), dir, pc_.Version()) : addon::Seen{};
+        now->fsrFile = pc_.Files().Exists(dir + install::kUpscalerFile);
+        if (!now->pcLooked) now->card = card::Pick(pc_.Cards());
+        now->pcLooked = true;
+    }
+
     void LookNow(const Places& at, bool all) {
+        const int turn = dlssTurn_;
         setup::Now now = Known();
         preflight::Facts& f = now.facts;
         const bool files = all || !now.looked;
@@ -340,16 +440,19 @@ private:
         pc_.Gather(at, &f);
         if (!f.runtime.Whole()) f.answer = preflight::Answer::Waiting;
         now.looked = true;
-        Store(now);
+        Store(now, turn);
         host_.Redraw();
         if (files) {
+            LookAtUpscalers(&now, at.launcher);
+            Store(now, turn);
+            host_.Redraw();
             const sysinfo::Lines system = pc_.System();
             const std::lock_guard<std::mutex> lock(lock_);
             system_ = system;
         }
         if (!f.programs.gameRunning && f.runtime.Whole() && (all || f.answer != preflight::Answer::Found)) {
             pc_.AskHeadset(&f);
-            Store(now);
+            Store(now, turn);
             host_.Redraw();
         }
     }
@@ -380,16 +483,115 @@ private:
         if (!MayStart()) return;
         Begin(word, L"Getting " + Mega(release.size) + L" from GitHub.");
         part_ = 0.0f;
-        Put(shortcut, [this, release](std::string* error) {
-            update::Download d = update::Fetch(pc_.Web(), log_, release,
-                                               [](void* self, size_t done, size_t total) {
-                                                   static_cast<Installer*>(self)->Progress(done, total);
-                                                   return true;
-                                               },
-                                               this);
-            *error = d.error;
-            return std::move(d.package);
-        });
+        const auto progress = [](void* self, size_t done, size_t total) {
+            static_cast<Installer*>(self)->Progress(done, total);
+            return true;
+        };
+        // An add-on that is there belongs to the version it was fetched for: the new version's comes along, both of them whole before
+        // a file is changed. One that cannot be had does not hold up the mod, but the old one goes off with the old version.
+        const addon::Seen dlss = Known().facts.dlss;
+        const bool same = update::Plain(release.tag) == (dlss.byHand ? pc_.Version() : dlss.version);
+        const bool along = dlss.state != addon::State::Absent && (!same || dlss.state != addon::State::Whole);
+        auto addon = std::make_shared<addon::Package>();
+        Put(
+            shortcut,
+            [this, release, along, addon, progress](std::string* error) {
+                update::Download d = update::Fetch(pc_.Web(), log_, release, progress, this);
+                *error = d.error;
+                if (d.ok && along && !release.dlss.empty()) {
+                    SetLine(L"Getting " + Mega(release.dlssSize) + L" for DLSS.");
+                    part_ = 0.0f;
+                    *addon = addon::Fetch(pc_.Web(), log_, release, progress, this);
+                }
+                return std::move(d.package);
+            },
+            [this, addon](const std::wstring& mod) {
+                if (addon->ok) addon::Place(pc_.Files(), log_, *addon, mod);
+                RetireDlss(mod);
+            });
+    }
+
+    // --- DLSS ----------------------------------------------------------------------------------------------------------------
+
+    // After the mod's own files were changed: an add-on of another version than the one that is there now does not stay with it.
+    void RetireDlss(const std::wstring& mod) {
+        std::string list;
+        if (!pc_.Files().Exists(mod + install::kDlssRecord) || !pc_.Files().Read(mod + install::kListFile, &list)) return;
+        const install::FileList now = install::ParseFileList(list);
+        if (now.ok && addon::Look(pc_.Files(), mod, now.version).state == addon::State::Other) addon::Remove(pc_.Files(), log_, mod);
+    }
+
+    void NoDlss(std::wstring why) {
+        host_.Log("dlss: not fetched: " + ToUtf8(why));
+        dlssFailed_ = std::move(why);
+        fetch_ = Fetch::No;
+        dlss_.reset(), dlssThen_ = nullptr;
+        host_.Redraw();
+    }
+
+    void LoadDlss(const update::Release& release, std::function<void()> then) {
+        if (busy_ || removed_ || fetch_ != Fetch::No) return;
+        fetch_ = Fetch::Loading;
+        dlssPart_ = 0.0f, dlssSize_ = release.dlssSize, dlssStop_ = false, dlssThen_ = std::move(then);
+        host_.Redraw();
+        auto got = std::make_shared<addon::Package>();
+        host_.Work(
+            [this, release, got] {
+                *got = addon::Fetch(pc_.Web(), log_, release,
+                                    [](void* self, size_t done, size_t total) {
+                                        auto* i = static_cast<Installer*>(self);
+                                        const float part = total ? static_cast<float>(done) / static_cast<float>(total) : -1.0f;
+                                        if (part < 0 || part - i->dlssPart_.load() >= 0.01f || done == total) i->dlssPart_ = part, i->host_.Redraw();
+                                        return !i->dlssStop_.load();
+                                    },
+                                    this);
+            },
+            [this, got] {
+                if (dlssStop_) {
+                    NoDlss({});
+                    host_.Say(L"Stopped. Nothing was changed.");
+                } else if (!got->ok) {
+                    NoDlss(WhyNoDlss(got->error, false));
+                } else {
+                    dlss_ = got;
+                    PutDlss();
+                }
+            });
+    }
+
+    void PutDlss() {
+        if (busy_ || held_ || host_.GameRunning()) {  // the game has the old files open, and must not begin with half of the new ones
+            fetch_ = Fetch::Waiting;
+            host_.Redraw();
+            return;
+        }
+        fetch_ = Fetch::Placing;
+        ++dlssTurn_;
+        host_.KeepOpen(L"DLSS is being put in. One moment, please.");
+        host_.Redraw();
+        const std::wstring dir = host_.Where().launcher;
+        auto placed = std::make_shared<addon::Placed>();
+        auto now = std::make_shared<setup::Now>(Known());
+        host_.Work(
+            [this, dir, placed, now] {
+                *placed = addon::Place(pc_.Files(), log_, *dlss_, dir);
+                LookAtUpscalers(now.get(), dir);
+            },
+            [this, placed, now] {
+                host_.KeepOpen({});
+                {
+                    const std::lock_guard<std::mutex> lock(lock_);
+                    now_.facts.dlss = now->facts.dlss;
+                    ++dlssTurn_;
+                }
+                if (!placed->ok) return NoDlss(WhyNoDlss(placed->error, placed->cannotWrite));
+                fetch_ = Fetch::No;
+                dlss_.reset();
+                const std::function<void()> then = std::move(dlssThen_);
+                dlssThen_ = nullptr;
+                if (then) then();
+                host_.Redraw();
+            });
     }
 
     void Progress(size_t done, size_t total) {
@@ -400,12 +602,13 @@ private:
     }
 
     // The package, wherever it comes from, into the mod's folder; then the launcher that lies there takes over.
+    // `after`: once they are in, on the same thread, with that folder.
     template <typename Source>
-    void Put(bool shortcut, Source source) {
+    void Put(bool shortcut, Source source, std::function<void(const std::wstring&)> after = {}) {
         const std::wstring mod = pc_.ModFolder();
         auto placed = std::make_shared<install::Placed>();
         host_.Work(
-            [this, source, placed, mod] {
+            [this, source, placed, mod, after] {
                 std::string error;
                 const install::Package package = source(&error);
                 if (!package.ok) {
@@ -417,6 +620,7 @@ private:
                 host_.Redraw();
                 // Into the mod's own folder: also when its list of files is what is broken.
                 *placed = install::Place(pc_.Files(), log_, package, mod, pc_.Stamp(), true);
+                if (placed->ok && after) after(mod);
             },
             [this, placed, mod, shortcut] {
                 End();
@@ -473,6 +677,10 @@ private:
 
     bool MayStart() {
         if (busy_ || removed_) return false;
+        if (fetch_ != Fetch::No) {
+            host_.Say(L"DLSS is still on its way. Wait for it, or press Stop on Home.");
+            return false;
+        }
         failed_.clear();
         if (host_.GameRunning()) {
             host_.Say(L"The game is running. Close it first.");
@@ -501,13 +709,27 @@ private:
         const std::lock_guard<std::mutex> lock(lock_);
         return line_;
     }
-    // What a look found. A newer version is the window's thread's to know.
-    void Store(const setup::Now& now) {
+    // What a look found. A newer version is the window's thread's to know, and an add-on put in since the look began is newer than the look.
+    void Store(const setup::Now& now, int turn) {
         const std::lock_guard<std::mutex> lock(lock_);
         const std::string newer = now_.newer;
+        const addon::Seen dlss = now_.facts.dlss;
         now_ = now;
         now_.newer = newer;
+        if (turn != dlssTurn_) now_.facts.dlss = dlss;
     }
+
+    // DLSS. The window's thread's, but the three the download's thread shares.
+    Fetch fetch_ = Fetch::No;
+    bool held_ = false;
+    int dlssTicks_ = 0;
+    long long dlssSize_ = 0;
+    std::wstring dlssFailed_;
+    std::shared_ptr<addon::Package> dlss_;   // checked, not in yet
+    std::function<void()> dlssThen_;
+    std::atomic<float> dlssPart_{0.0f};
+    std::atomic<bool> dlssStop_{false};
+    std::atomic<int> dlssTurn_{0};           // counts each time the files were changed
 
     Host& host_;
     Pc& pc_;
@@ -589,6 +811,10 @@ private:
             case preflight::Mend::Update: host_.Go(L"Update"); break;
             case preflight::Mend::Browse: installer_.Browse(); break;
             case preflight::Mend::Folder: host_.Open(host_.Where().game); break;
+            case preflight::Mend::Dlss:
+                installer_.GetDlss([this] { host_.Say(L"DLSS is whole again."); });
+                host_.Go(L"Home");  // it is seen there
+                break;
             default: break;
         }
     }

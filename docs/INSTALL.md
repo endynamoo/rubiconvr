@@ -9,6 +9,7 @@ Which button does what in the game: [CONTROLS.md](../CONTROLS.md).
 You need your own copy of the game on Steam, a PC VR headset and Windows 10 or 11 (64-bit).
 
 - [What the buttons do](#what-the-buttons-do)
+- [DLSS](#dlss)
 - [Headsets and controllers](#headsets-and-controllers)
 - [Windows warns you](#windows-warns-you)
 - [By hand](#by-hand)
@@ -32,11 +33,40 @@ You need your own copy of the game on Steam, a PC VR headset and Windows 10 or 1
 Opened `RubiconVR.exe` inside the zip, without unpacking? **Install** works then too: it asks first, says how much there is to load, and gets the other files
 from GitHub.
 
+Under the big button are the settings most people want: **Upscaling**, **Resolution**, **Scale** and **Controllers**. You need none of them to play. What each does is in
+[LAUNCHER-SETTINGS.md](LAUNCHER-SETTINGS.md#the-players-settings).
+
 The launcher finds the game through Steam, on whichever drive it is. Before you press Play, it shows what is ready and what is not, each problem with what
 to do about it.
 
-It goes to the internet only to fetch its own files from this project's releases on GitHub, and only when you press a button for it or tick the box that looks
+It goes to the internet only to fetch its own files from this project's releases on GitHub, and only when you press a button for it, pick DLSS, or tick the box that looks
 for updates.
+
+## DLSS
+
+🧪 An experiment, for NVIDIA RTX cards: we have no such card, and nobody has seen it run in this mod yet. On any other card it cannot be picked; FSR works on all of them.
+
+**To turn it on**, open **Upscaling** on Home and pick **DLSS**. It is NVIDIA's own software with terms of its own, so it is not in our download. The launcher
+
+1. looks whether there is a DLSS add-on for your version, and shows you NVIDIA's terms and the size, about 60 MB. Once: it remembers that you accepted them;
+2. fetches `RubiconVR-v<version>-DLSS.zip` from the same release on GitHub your version is from, and compares it with that release's `SHA256SUMS.txt`;
+3. looks whether exactly the right files are in it, and puts them beside `rubiconvr.asi`. If one of them cannot be put in, all is put back as it was. While the game runs, it waits;
+4. turns DLSS on. It counts from the next start of the game.
+
+If something goes wrong on the way, one sentence says what, and the upscaler you had before stays on. **Retry** tries again, **Stop** ends a download.
+
+**To turn it off**, pick **Standard** or **FSR**. The files stay, so nothing is fetched a second time.
+
+| File, in the mod's folder | What it is |
+|---|---|
+| `nvngx_dlss.dll` | NVIDIA's DLSS, unchanged |
+| `rubiconvr_dlss.dll` | our small part that loads it |
+| `DLSS-README.txt`, `licences\NVIDIA-DLSS-SDK.txt`, `licences\NVIDIA-DLSS-third-party.txt` | what it is, NVIDIA's licence, and the notices of others |
+| `DLSS-FILES.txt` | the launcher's own list: the version and each file's checksum |
+
+**Update** takes DLSS along to the new version; if there is none for it yet, it says so before you agree, and the old one goes. **Repair** mends its files too, and **Uninstall** takes them away.
+
+**By hand:** unpack that zip into the folder that has `rubiconvr.asi` in it, with the game closed, and pick DLSS. Files that are there already are used as they are, and nothing is fetched.
 
 ## Headsets and controllers
 
@@ -55,6 +85,8 @@ program's own settings.
 | Steam Frame | Set up, but nobody has tried them yet. |
 | Any other | May have only the triggers and the menu button. |
 
+Which ones you hold, your headset's program tells the mod. If the launcher or the game shows you the wrong buttons, pick yours under **Controllers** on Home.
+
 ## Windows warns you
 
 **"Windows protected your PC."** Our programs are not signed yet, so Windows does not know who made them. It says this about every new program from
@@ -70,7 +102,7 @@ somebody it does not know. It is not a finding that something is wrong, and it i
 3. **`True`**: your download is the file we published. In Windows' message choose *More info*, then *Run anyway*.
    **`False`**: delete the zip and download it again. Do not run it.
 
-With more than one of our zips in the folder, look by eye: `Get-FileHash .\RubiconVR-v*.zip` shows each zip's checksum, and `SHA256SUMS.txt` has the right one.
+The first line of `SHA256SUMS.txt` is this zip's. With more than one of our zips in the folder, look by eye: `Get-FileHash .\RubiconVR-v*.zip` shows each zip's checksum, and `SHA256SUMS.txt` has the right one.
 Capital or small letters make no difference.
 
 If there is no *Run anyway*, Windows' Smart App Control may be on; unsigned programs cannot run there. Please don't switch it off for us.
@@ -164,6 +196,7 @@ The mod writes nowhere else.
 | `rubiconvr.asi` is missing | A virus scanner may have taken it: [TRUST.md](TRUST.md#windows-or-a-scanner-complains). **Repair** brings it back. |
 | No headset program is set, or it does not answer | Open your headset's program on the PC and make it the active OpenXR runtime ([above](#headsets-and-controllers)). |
 | The headset is not connected | Connect it first, then start the game. |
+| DLSS is on, but you see no difference | The line under **Upscaling** says so if it could not run when you last played, and why. An old NVIDIA driver is the likeliest reason. |
 | The game has another version | The mod is made for 1.9.0.0. In any other, much of VR stays switched off. |
 | Another mod's file is beside the game (`dxgi.dll`, `dinput8.dll` ...) | We leave it alone. If the game does not start, move it out of the folder and try again. |
 | Another program draws over games (an overlay) | If the game closes at the start, close that program first. |

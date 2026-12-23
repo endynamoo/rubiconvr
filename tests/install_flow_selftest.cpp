@@ -7,165 +7,17 @@
 #include <string>
 #include <vector>
 
-#include "launcher/HomePage.h"
-#include "launcher/InstallFlow.h"
-#include "launcher_fakes.h"
+#include "launcher_flow_fakes.h"
 
 using namespace rv;
 using namespace rv::ui;
+using namespace rv::flowfakes;
 
 namespace {
 int g_failures = 0;
 void Check(bool ok, const char* what) {
     std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_failures;
-}
-
-const std::wstring kZip = L"C:\\Users\\Ana Mar\u00EDa\\Downloads\\RubiconVR-v0.1.0-rc1\\", kMod = L"C:\\Users\\Ana Mar\u00EDa\\AppData\\Local\\Programs\\RubiconVR\\";
-const std::wstring kGame = L"E:\\Juegos\\steamapps\\common\\AC VI\\Game\\", kData = L"C:\\Users\\Ana Mar\u00EDa\\AppData\\Local\\RubiconVR\\";
-const std::wstring kSaves = L"C:\\Users\\Ana Mar\u00EDa\\AppData\\Roaming\\ArmoredCore6\\";
-
-struct FakeWeb : update::Http {
-    std::map<std::string, std::string> pages;
-    size_t asked = 0;
-    bool Get(const std::string& host, const std::string& path, size_t, std::string* body, std::string* error, bool (*progress)(void*, size_t, size_t), void* context) override {
-        ++asked;
-        const auto it = pages.find(host + path);
-        if (it == pages.end()) {
-            *error = "no answer from GitHub (offline?) (error 12007)";
-            return false;
-        }
-        *body = it->second;
-        return !progress || progress(context, body->size(), body->size());
-    }
-    void Publish(const std::vector<std::string>& versions) {
-        std::string list = "[";
-        for (const std::string& v : versions) {
-            const std::string zip = fakes::MakeZip(fakes::Release(v)), sha = archive::Sha256Hex(zip), name = "RubiconVR-v" + v + ".zip";
-            const std::string folder = std::string(update::kDownloadHost) + update::kDownloadPath + "v" + v + "/";
-            pages[folder + name] = zip;
-            pages[folder + update::kSumsFile] = sha + "  " + name + "\n";
-            list += (list.size() > 1 ? "," : "") + ("{\"tag_name\":\"v" + v + "\",\"draft\":false,\"body\":\"- Better\",\"assets\":[{\"name\":\"" + name + "\",\"size\":" +
-                                                    std::to_string(zip.size()) + "},{\"name\":\"SHA256SUMS.txt\",\"size\":90}]}");
-        }
-        pages[std::string(update::kApiHost) + update::kReleasesPath] = list + "]";
-    }
-};
-
-struct FakePc : Pc {
-    fakes::FakeFiles files;
-    FakeWeb web;
-    std::string version = "0.1.0-rc1", ini;
-    std::wstring game = kGame, started, link, shown;
-    launch::ProcessCheck programs;
-    preflight::Answer answer = preflight::Answer::Found;
-    bool logStopped = false, canStart = true, left = false;
-    FakePc() { programs.steamRunning = true; }
-    install::Files& Files() override { return files; }
-    update::Http& Web() override { return web; }
-    std::string Version() override { return version; }
-    std::wstring ModFolder() override { return kMod; }
-    std::wstring SavesFolder() override { return kSaves; }
-    std::wstring Shortcut() override { return L"C:\\Menu\\Rubicon Eyes.lnk"; }
-    std::wstring Stamp() override { return L"20261224-120000"; }
-    std::wstring Profile() override { return L"C:\\Users\\Ana Mar\u00EDa"; }
-    void Gather(const ui::Places& at, preflight::Facts* f) override {
-        f->steamFound = true;
-        f->gameFound = !at.game.empty();
-        f->build = preflight::kKnown;
-        f->programs = programs;
-        f->runtime = {L"C:\\VD\\virtualdesktop-openxr.json", true, true, L"Virtual Desktop"};
-        f->drive = L"C:";
-    }
-    void AskHeadset(preflight::Facts* f) override { f->answer = answer, f->headset = L"Meta Quest 3", f->eyeWidth = 3072, f->eyeHeight = 3216; }
-    sysinfo::Lines System() override { return {{L"Windows", L"Windows 11"}, {L"Folder", kZip}}; }
-    bool MakeShortcut(const std::wstring&, const std::wstring& at) override { return link = at, true; }
-    bool StartAfterThis(const std::wstring& exe) override { return canStart && files.Exists(exe) ? started = exe, true : false; }
-    bool ShowSelected(const std::wstring& path) override { return shown = path, true; }
-    void LeaveFolder() override { left = true; }
-    void StopLog() override { logStopped = true; }
-    std::string ReadIni() override { return ini; }
-    bool WriteIni(const std::string& text) override { return ini = text, true; }
-};
-
-// The window: work runs when the test says so, a question waits for its answer.
-struct FakeHost : Host {
-    ui::Places places{kZip, kGame, kData};
-    std::vector<std::pair<std::function<void()>, std::function<void()>>> work;
-    std::vector<Question> asked;
-    std::wstring said, kept, went, opened, copied, pick;
-    std::vector<std::string> log;
-    bool running = false, closed = false, picture = false;
-    std::function<void()> find = [] {};
-    void Redraw() override {}
-    void Work(std::function<void()> job, std::function<void()> done) override { work.emplace_back(std::move(job), std::move(done)); }
-    void Ask(Question q) override { asked.push_back(std::move(q)); }
-    void Say(std::wstring line) override { said = std::move(line); }
-    void Go(std::wstring_view page) override { went = page; }
-    void Close() override { closed = true; }
-    void KeepOpen(std::wstring why) override { kept = std::move(why); }
-    const ui::Places& Where() const override { return places; }
-    void FindAgain() override { find(); }
-    bool GameRunning() override { return running; }
-    bool Open(const std::wstring& what) override { return opened = what, true; }
-    bool Copy(const std::wstring& text) override { return copied = text, true; }
-    std::wstring PickFolder(const std::wstring&) override { return pick; }
-    void Log(const std::string& line) override { log.push_back(line); }
-    bool Picture() const override { return picture; }
-    void Run() {
-        while (!work.empty()) {
-            const auto w = std::move(work.front());
-            work.erase(work.begin());
-            w.first();
-            if (w.second) w.second();
-        }
-    }
-};
-
-// Home, as the window shows it.
-struct Player {
-    FakePc& pc;
-    FakeHost host;
-    Installer installer{host, pc};
-    HomePage home;
-    Kit kit;
-    PlainCanvas canvas;
-    int presses = 0, plays = 0;
-    static HomePage::Parts Parts(Player* p) {
-        HomePage::Parts parts;
-        parts.stand = [p](Host&) { return p->installer.Now(); };
-        parts.look = [p](Host&) { p->installer.Look(); };
-        parts.start = [p](const std::function<void(const std::wstring&)>&) { return ++p->plays, HomePage::Start{true, L""}; };
-        parts.version = L"x";
-        return parts;
-    }
-    Player(FakePc& on, const std::wstring& from) : pc(on), home(host, Parts(this)) {
-        host.places.launcher = from;
-        host.places.game = pc.game;
-        home.Open();
-        host.Run();
-    }
-    bool Press(const wchar_t* word) {
-        const bool found = kit.Press(canvas, {1000, 680}, word, [this](Kit& k) { home.Show(k); });
-        presses += found;
-        host.Run();
-        return found;
-    }
-    // The amber word of the question.
-    bool Yes(const wchar_t* word) {
-        if (host.asked.empty() || host.asked.back().yes != word) return false;
-        const Question q = host.asked.back();
-        host.asked.pop_back();
-        ++presses;
-        if (q.then) q.then();
-        host.Run();
-        return true;
-    }
-    Stand Now() { return installer.Now(); }
-};
-
-void PutRelease(fakes::FakeFiles& fs, const std::wstring& dir, const std::string& version) {
-    for (const auto& [name, data] : fakes::Release(version)) fs.Put(dir + install::WidenAscii(name), data);
 }
 
 void Easy() {

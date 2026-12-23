@@ -41,6 +41,7 @@ constexpr Face kFaces[] = {
     {kSign, DWRITE_FONT_WEIGHT_NORMAL, 14, 20, 0.4f, false},     // Button
     {kSign, DWRITE_FONT_WEIGHT_NORMAL, 14, 20, 0.2f, false},     // Number
     {kSign, DWRITE_FONT_WEIGHT_LIGHT, 40, 48, 0, false},         // Big
+    {kSign, DWRITE_FONT_WEIGHT_SEMI_BOLD, 18, 24, 0.2f, false},  // Value
     {L"Consolas", DWRITE_FONT_WEIGHT_NORMAL, 12, 16, 0, false},  // Mono
 };
 static_assert(sizeof(kFaces) / sizeof(kFaces[0]) == static_cast<size_t>(Type::Count));
@@ -155,7 +156,7 @@ struct Canvas2D::Parts {
             ComPtr<IDWriteTextLayout1> layout1;
             if (SUCCEEDED(layout.As(&layout1))) layout1->SetCharacterSpacing(0, kFaces[at].spacing, 0, all);
         }
-        if ((type == Type::Number || type == Type::Big) && digits) layout->SetTypography(digits.Get(), all);
+        if ((type == Type::Number || type == Type::Big || type == Type::Value) && digits) layout->SetTypography(digits.Get(), all);
         return layout;
     }
 

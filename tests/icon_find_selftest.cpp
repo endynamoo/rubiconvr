@@ -165,6 +165,10 @@ void Words() {
     Check(s.folder == "D:\\Some folder\\icons", "a folder with a blank in its name");
     Check(ParseSettings("dump").probe, "dump is a probe");
     Check(!ParseSettings("on probe off").on && !ParseSettings("on probe off").probe, "off, last, is off");
+    Check(ParseSettings("on").family == -1 && ParseSettings("on\nbuttons auto").family == -1 && ParseSettings("on\nbuttons touch").family == static_cast<int>(art::Family::Touch) &&
+              ParseSettings("buttons index\non").family == static_cast<int>(art::Family::Index) && ParseSettings("buttons index\nbuttons frame").family == static_cast<int>(art::Family::Frame) && ParseSettings("on\nbuttons index").on,
+          "buttons: whose pictures; without the word, or with auto, OpenXR's");
+    Check(ParseSettings("buttons").unknown.size() == 1 && ParseSettings("buttons wand").unknown.size() == 1 && ParseSettings("buttons index\nbuttons wand").family == static_cast<int>(art::Family::Index), "... another one is named, and changes nothing");
     Check(ParseSettings("on menu").side == Side::Menu && ParseSettings("play").side == Side::Play, "menu and play: one meaning always");
     s = ParseSettings("on\natlas 2048 1024 98\nplace A 10 20 48 48 0123456789abcdef\nplace LUpDown 64 20 48 48 ffffffffffffffff play bare\natlas 512 512 28\nplace View 0 0 32 32 00000000000000ff menu\n");
     Check(s.unknown.empty() && s.atlases.size() == 2 && s.atlases[0].places.size() == 2 && s.atlases[1].places.size() == 1, "two textures with their places");

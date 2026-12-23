@@ -1,8 +1,10 @@
 #pragma once
 
-// Home: one big button, one sentence under it, and a lamp for each thing the start needs. What the button says comes from
-// the installer's Stand (Page.h); "Play" starts the game with what Pages.cpp hands in. No Windows code:
-// tests/launcher_shell_selftest.cpp presses every stage of it.
+// Home: one big button, one sentence under it, the few settings most players want (the upscaler, each eye's size, whose buttons are shown; the
+// owner, 2026-12-23: "Popular likely options ... should also be on the front"), and a lamp for each thing the start needs. What the button says comes
+// from the installer's Stand (Page.h); "Play" starts the game with what Pages.cpp hands in. The settings are the same ones as on their own pages
+// (PictureRows.h, SettingsBook.h). No Windows code: tests/launcher_shell_selftest.cpp presses every stage of it, and
+// tests/settings_pages_selftest.cpp the settings.
 
 #include <functional>
 #include <mutex>
@@ -10,9 +12,19 @@
 #include <vector>
 
 #include "launcher/Art.h"
+#include "launcher/ControlsTable.h"
 #include "launcher/Page.h"
+#include "launcher/PictureRows.h"
+#include "launcher/SettingsBook.h"
 
 namespace rv::ui {
+
+// What the settings on Home need. Without `desk.read` there are none.
+struct FrontParts {
+    SettingsDesk desk;
+    UpscalerDesk upscalers;
+    std::function<void(int)> scaled;
+};
 
 // What each stage looks like: for `--shot` and for the tests.
 inline Stand ExampleStand(Stage stage) {
@@ -84,20 +96,34 @@ public:
         std::function<void()> beforeStart;  // the pages save
         std::function<void()> ended;        // the game has ended
         std::wstring name, version;         // "Grid 135 Cleanup", "Alpha release candidate 1  ·  0.1.0"
+        FrontParts front;
     };
 
-    HomePage(Host& host, Parts parts) : host_(host), parts_(std::move(parts)) {}
+    HomePage(Host& host, Parts parts)
+        : host_(host), parts_(std::move(parts)), book_(host, parts_.front.desk), rows_(book_, parts_.front.upscalers, parts_.front.scaled) {}
 
     const wchar_t* Name() const override { return L"Home"; }
-    void Open() override { Look(); }
+    void Open() override {
+        Look();
+        if (!Front()) return;
+        book_.Read();
+        rows_.Open();
+    }
     void Look() {
         if (!host_.Picture() && !starting_ && parts_.look) parts_.look(host_);
     }
-    void Example(Stage stage) { example_ = stage; }  // for --shot
+    void Example(Stage stage) {  // for --shot
+        example_ = stage;
+        rows_.ExampleInstalled(ExampleStand(stage).Installed());
+    }
+    bool Example(std::wstring_view name) override { return rows_.Example(name); }
 
     Stand Now() { return host_.Picture() || !parts_.stand ? ExampleStand(example_) : parts_.stand(host_); }
     bool Quiet() { return !Now().Installed(); }
     bool Starting() const { return starting_; }
+
+    // While another page is in view: DLSS may be waiting for the game to close.
+    bool Background() { return Front() && rows_.Tick(); }
 
     bool Tick() override {
         const Stage stage = Now().stage;
@@ -106,7 +132,8 @@ public:
             if (parts_.ended) parts_.ended();
             Look();
         }
-        return starting_ || stage == Stage::Installing || stage == Stage::Looking;
+        const bool front = Background();
+        return starting_ || stage == Stage::Installing || stage == Stage::Looking || front;
     }
 
     void Show(Kit& kit) override {
@@ -136,7 +163,7 @@ public:
         kit.Space(30);
 
         const bool play = !s.big.press;
-        const bool usable = !busy && (s.big.press || s.stage == Stage::Ready || s.stage == Stage::UpdateThere);
+        const bool usable = !busy && rows_.Now().fetch != Fetch::Placing && (s.big.press || s.stage == Stage::Ready || s.stage == Stage::UpdateThere);
         const Rect big = kit.Area(kBig);
         kit.Enable(usable);
         const bool pressed = kit.ButtonAt(s.big.word, {big.x, big.y, std::min(320.0f, big.w), big.h}, ButtonKind::Main, Type::Hero);
@@ -163,10 +190,51 @@ public:
                 s.big.press();
             }
         }
+        if (Front()) Settings(kit);  // at every stage: they wait in launcher.ini, also for the install, and nothing jumps when a stage changes
         Lamps(kit, s);
     }
 
 private:
+    bool Front() const { return host_.Picture() || parts_.front.desk.read; }
+
+    // The large Upscaling, and under it three tiles, each with a line of what comes of it; in a narrow window one under the other.
+    void Settings(Kit& kit) {
+        kit.Space(20);
+        rows_.Upscaling(kit);
+        kit.Space(look::kGapWide);
+        const settings::Setting& controllers = settings::Of(settings::Id::Controllers);
+        const settings::Shown is = book_.Now(settings::Id::Controllers);
+        const int across = kit.Width() < 600 ? 1 : 3;
+        const float w = (kit.Width() - look::kGapWide * static_cast<float>(across - 1)) / static_cast<float>(across);
+        constexpr const wchar_t* kMore = L"Buttons";  // to the Controls page
+        const float more = std::ceil(kit.canvas().Measure(kMore, Type::Button).w) + 2 * look::kGap;
+        const std::wstring lines[] = {rows_.BaseLine(), rows_.EyeLine(), is.off ? std::wstring(L"Switched off by hand.") : ControllersShort(is.value, rows_.Last())};
+        const float wide[] = {w, w, w - more};
+        float under = 17;
+        for (int i = 0; i < 3; ++i) under = std::max(under, kit.canvas().Measure(lines[i], Type::Small, wide[i]).h);
+        kit.Grid(across);
+        for (int i = 0; i < 3; ++i) {
+            const Rect cell = kit.Cell(Kit::TileH() + 6 + under), tile{cell.x, cell.y, cell.w, Kit::TileH()};
+            if (i == 0) {
+                rows_.ResolutionTile(kit, tile);
+            } else if (i == 1) {
+                rows_.ScaleTile(kit, tile);
+            } else {
+                int picked = is.value;
+                kit.Enable(!is.off);
+                if (kit.DropAt(controllers.name, picked, ControllerOptions(), tile, {.test = picked > 1})) {
+                    book_.Change([&](std::string ini) { return settings::Choose(std::move(ini), controllers, book_.parts, picked); });
+                }
+                kit.Enable(true);
+            }
+            const float y = tile.Bottom() + 6;
+            kit.Write(lines[i], Type::Small, {cell.x, y, wide[i], kit.canvas().Measure(lines[i], Type::Small, wide[i]).h}, look::kDim, Align::Left, true);
+            if (i == 2 && kit.ButtonAt(kMore, {cell.Right() - more, tile.Bottom() + 1, more, 28}, ButtonKind::Quiet)) host_.Go(L"Controls");
+        }
+        kit.EndGrid();
+        kit.Space(12);
+        kit.Say(L"Upscaling, resolution and scale count from the next start on.", look::kDim, Type::Small);
+    }
     void Lamps(Kit& kit, const Stand& s) {
         if (s.findings.empty()) return;
         kit.Head(L"Check");
@@ -202,6 +270,7 @@ private:
     void Play() {
         if (starting_ || !parts_.start || host_.Picture()) return;
         starting_ = true;
+        rows_.Hold(true);
         SetStep(L"Starting.");
         if (parts_.beforeStart) parts_.beforeStart();
         host_.KeepOpen(L"The game is still starting. One moment, please.");  // else a suspended game could stay behind
@@ -215,6 +284,7 @@ private:
             },
             [this] {
                 starting_ = false;
+                rows_.Hold(false);
                 host_.KeepOpen({});
                 if (!result_.started) failed_ = result_.message;
                 if (result_.started && !result_.note.empty()) host_.Say(result_.note);
@@ -234,6 +304,8 @@ private:
 
     Host& host_;
     Parts parts_;
+    Book book_;
+    PictureRows rows_;
     Stage example_ = Stage::Ready;
     bool starting_ = false;
     int ticks_ = 0;

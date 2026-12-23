@@ -65,6 +65,8 @@ void Rules() {
     One("the mod is missing: stop, Repair", Id::Mod, Level::Stop, Mend::Repair, [](Facts& f) { f.files.modThere = false; });
     One("a changed file: warning, Repair", Id::Mod, Level::Warn, Mend::Repair, [](Facts& f) { f.files.files[2].state = install::State::Changed; });
     One("no recorded sounds: warning, Repair", Id::Sounds, Level::Warn, Mend::Repair, [](Facts& f) { f.files.sounds = install::State::Missing; });
+    One("a damaged DLSS: warning, Fetch", Id::Dlss, Level::Warn, Mend::Dlss, [](Facts& f) { f.dlss.state = addon::State::Damaged, f.dlss.bad = {L"nvngx_dlss.dll"}; });
+    One("a DLSS of another version: warning, Fetch", Id::Dlss, Level::Warn, Mend::Dlss, [](Facts& f) { f.dlss.state = addon::State::Other, f.dlss.version = "0.0.9"; });
     One("no Steam: stop", Id::Steam, Level::Stop, Mend::Recheck, [](Facts& f) { f.steamFound = false; f.gameFound = false; });
     One("Steam does not run: stop", Id::Steam, Level::Stop, Mend::Recheck, [](Facts& f) { f.programs.steamRunning = false; });
     One("no game: stop, Browse", Id::Game, Level::Stop, Mend::Browse, [](Facts& f) { f.gameFound = false; });

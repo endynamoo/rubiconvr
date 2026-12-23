@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+#include "launcher/Addon.h"
+#include "launcher/CardWin.h"
 #include "launcher/InstallWin.h"
 #include "launcher/SystemInfoWin.h"
 #include "launcher/UpdateWin.h"
@@ -232,7 +234,48 @@ void Packages(const std::wstring& root, const std::vector<std::wstring>& folders
 
 int Pc() {
     for (const auto& [name, text] : sysinfo::Collect()) std::printf("%ls: %ls\n", name.c_str(), text.c_str());
+    const std::vector<card::Card> cards = card::Cards();
+    for (const card::Card& c : cards) std::printf("DXGI: %ls, vendor 0x%04X, %llu MB%s\n", c.name.c_str(), c.vendor, static_cast<unsigned long long>(c.memory >> 20), c.software ? ", software" : "");
+    const card::Card one = card::Pick(cards);
+    constexpr const char* dlss[] = {"yes", "no", "the mod decides"};
+    std::printf("For the upscalers: %ls. DLSS: %s. FSR: %ls\n", one.name.c_str(), dlss[static_cast<int>(card::DlssOn(one))], card::FsrLine(one).c_str());
     return 0;
+}
+
+// The DLSS add-on (src/launcher/Addon.h) with real files, one of them as large as NVIDIA's.
+void Dlss(const std::wstring& root) {
+    WinFiles fs;
+    PrintLog log;
+    const std::wstring mod = root + L"DLSS \u6B66\\RubiconVR\\";
+    const std::string version = "0.1.0-rc1";
+    for (const auto& [name, data] : fakes::Release(version)) Put(fs, mod + WidenAscii(name), data);
+    const auto before = Picture(fs, mod);
+    std::string large(59000000, '\0');
+    uint32_t seed = 7;
+    for (char& c : large) seed = seed * 1664525u + 1013904223u, c = static_cast<char>(seed >> 24);
+    const auto files = [&](const std::string& ours) {
+        return std::vector<std::pair<std::string, std::string>>{{"nvngx_dlss.dll", large}, {"rubiconvr_dlss.dll", ours}, {"DLSS-README.txt", "read me"},
+                                                                {"licences\\NVIDIA-DLSS-SDK.txt", "a licence"}, {"licences\\NVIDIA-DLSS-third-party.txt", "notices"}};
+    };
+    const std::string one = fakes::MakeZip(files("one")), two = fakes::MakeZip(files("two"));
+    const ULONGLONG start = GetTickCount64();
+    const addon::Package first = addon::Open(one, archive::Sha256Hex(one), version), second = addon::Open(two, archive::Sha256Hex(two), "0.1.0-rc2");
+    const ULONGLONG opened = GetTickCount64();
+    Check(first.ok && second.ok, "an add-on of 59 MB passes the limits");
+    Check(addon::Place(fs, log, first, mod).ok, "it goes in");
+    const ULONGLONG placed = GetTickCount64();
+    Check(addon::Look(fs, mod, version).state == addon::State::Whole, "and is whole on the disk");
+    std::printf("      twice opened in %llu ms, put in in %llu ms, looked through in %llu ms\n", opened - start, placed - opened, GetTickCount64() - placed);
+    const auto was = Picture(fs, mod);
+    Check(was.size() == before.size() + 6, "six files more, no folder left over");
+    // As the game has it open.
+    HANDLE held = CreateFileW((mod + kDlssFile).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    const addon::Placed busy = addon::Place(fs, log, second, mod);
+    Check(held != INVALID_HANDLE_VALUE && !busy.ok && busy.error.find("in use") != std::string::npos, "with a file in use it does not go in");
+    CloseHandle(held);
+    Check(Picture(fs, mod) == was, "... and all is as it was");
+    Check(addon::Place(fs, log, second, mod).ok && addon::Look(fs, mod, "0.1.0-rc2").state == addon::State::Whole && addon::Look(fs, mod, version).state == addon::State::Other, "let go of: the other version takes its place");
+    Check(addon::Remove(fs, log, mod) && Picture(fs, mod) == before, "off again: only its own files went");
 }
 
 int GitHub(const std::string& version) {
@@ -244,6 +287,8 @@ int GitHub(const std::string& version) {
         for (const std::string& l : update::NoteLines(r.notes, 12)) std::printf("  %s\n", l.c_str());
     }
     if (!f.newer.empty()) std::printf("fetched whole: %s\n", update::Fetch(http, log, f.newer.front()).ok ? "yes" : "no");
+    if (!f.newer.empty() && f.newer.front().dlss.empty()) std::printf("no DLSS add-on on it\n");
+    if (!f.newer.empty() && !f.newer.front().dlss.empty()) std::printf("its DLSS add-on, fetched whole: %s\n", addon::Fetch(http, log, f.newer.front()).ok ? "yes" : "no");
     return f.ok ? 0 : 1;
 }
 
@@ -284,6 +329,7 @@ int wmain(int argc, wchar_t** argv) {
         Packages(root, folders);
     } else {
         All(root);
+        Dlss(root);
     }
     Check(fs.RemoveTree(root), "the made-up folder is taken away again");
     std::printf("%s (%d failed)\n", g_failures ? "FAILED" : "all passed", g_failures);

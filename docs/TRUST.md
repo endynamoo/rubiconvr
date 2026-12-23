@@ -14,6 +14,9 @@ you can check that yours are that build. One file is not: the recorded sounds, w
 | `rubiconvr_dlss.dll`, `nvngx_dlss.dll` | Not in the download: the DLSS add-on, which the launcher fetches if you choose DLSS and accept its terms. The first is ours, built by GitHub with NVIDIA's library in it; the second is NVIDIA's own, unchanged, with NVIDIA's signature. The mod loads them only on an NVIDIA card, and only if they are the ones that belong to it. What NVIDIA's software does inside is NVIDIA's; it is not open source. |
 | The rest | Licences, this page and `FILES.txt`, the list of every file with its hash. |
 
+**Only if you pick DLSS**, two more programs come into the same folder: `nvngx_dlss.dll`, NVIDIA's own, unchanged and with NVIDIA's signature, and `rubiconvr_dlss.dll`, our small part that
+loads it. They are not in the download, because NVIDIA's terms are not ours; you see them before anything is fetched. `DLSS-FILES.txt` has their hashes.
+
 **What it writes on your PC:** the mod itself in `%LOCALAPPDATA%\Programs\RubiconVR` and a shortcut in the Start menu, both
 when you press Install; `%LOCALAPPDATA%\RubiconVR` (backups, settings, the launcher's log, how the last ten runs ended, the reports you make), the game's graphics settings, and the mod's own `rubiconvr` text files and logs beside the game's program. The game's own files are never changed.
 The logs name folders on your PC, so your Windows user name can be in them: look before you post one. The launcher's **Report** button
@@ -30,8 +33,8 @@ Your saves are not touched; their backups stay, unless you say otherwise. The wa
   running, it refuses to start. Online play is never touched.
 - **Send anything about you or your PC.** No accounts, no statistics. The mod has no network code at all. The launcher reads our releases
   on GitHub (`api.github.com`, `github.com` and GitHub's download servers, nothing else), and only when you ask: when you press Check, Update,
-  Repair, or Install without the rest of the download beside it; and when its window opens, if you switch "Look by itself" on. It says how big a download is and waits for
-  your yes, then checks it against the release's `SHA256SUMS.txt` before it replaces a file. As with any website, GitHub sees your internet address.
+  Repair, or Install without the rest of the download beside it; when you pick DLSS; and when its window opens, if you switch "Look by itself" on. It says how big a download is and waits for
+  your yes (for DLSS the first time, with NVIDIA's terms), then checks it against the release's `SHA256SUMS.txt` before it replaces a file. As with any website, GitHub sees your internet address.
   A crash report is made only when you press Report, stays on your PC, and is sent only if you attach it to a page yourself.
 - **Run as administrator,** or start with Windows.
 - **Stay behind.** While the game runs, a second `RubiconVR.exe` watches from outside how it ends. It is gone a few seconds after the game.

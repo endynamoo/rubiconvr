@@ -37,7 +37,7 @@ $ours = [ordered]@{
     'RubiconVR.exe' = @{
         Dll = $false; Icon = $true; Cet = $true
         Net = 'winhttp, to read this project''s releases on GitHub when the player asks'
-        Imports = 'shell32', 'ole32', 'advapi32', 'user32', 'gdi32', 'd2d1', 'dwrite', 'dwmapi', 'kernel32', 'version', 'winhttp', 'wevtapi'  # wevtapi: Windows' own entry of a crash
+        Imports = 'shell32', 'ole32', 'advapi32', 'user32', 'gdi32', 'd2d1', 'dwrite', 'dwmapi', 'kernel32', 'version', 'winhttp', 'wevtapi', 'dxgi'  # wevtapi: Windows' own entry of a crash; dxgi: which graphics card (src/launcher/CardWin.cpp)
         Calls = @{
             CreateProcessW           = 'starts the game; the watcher beside it (a second RubiconVR.exe), and the Report page after a crash'
             ResumeThread             = 'lets the game run once the mod is loaded'

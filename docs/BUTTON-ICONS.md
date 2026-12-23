@@ -59,6 +59,7 @@ game starts, or named `rubiconvr_icons.txt.off`, nothing of this runs until the 
 | Word | What it does |
 |---|---|
 | `on` | our pictures stand in the game's textures |
+| `buttons touch`, `index`, `frame` | whose buttons are drawn, whatever controllers there are; `buttons auto`, or no such word: those OpenXR names. The launcher's **Controllers**. A Frame has Touch's pictures: the same letters stand on it |
 | `off` | the game's own are put back; `on` brings ours again |
 | `menu`, `play` | one meaning always, whatever the game is doing |
 | `probe` | writes to the log what the UI draws with (only read at the start) |

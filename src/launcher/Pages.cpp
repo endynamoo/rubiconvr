@@ -65,6 +65,11 @@ public:
                 L"InMotionAudio and Epic Stock Media.",
                 look::kDim, Type::Small);
         kit.Space(8);
+        // NVIDIA's licence asks for this in an about box (docs/DLSS.md "NVIDIA's licence", supplement 7.1 b).
+        kit.Say(L"DLSS is not in our download. If you choose it, it is fetched after you have accepted its terms. It uses the NVIDIA DLSS SDK, for NVIDIA RTX\u2122 cards; its licence "
+                L"is then in the licences folder. NVIDIA, NVIDIA RTX, GeForce RTX and DLSS are trademarks of NVIDIA Corporation, which neither made nor supports this mod.",
+                look::kDim, Type::Small);
+        kit.Space(8);
     }
 
     static std::wstring Version() {
@@ -115,6 +120,7 @@ Pages MakePages(Host& host, std::function<void()> beforeStart) {
     parts.beforeStart = std::move(beforeStart);
     parts.name = kReleaseName;
     parts.version = std::wstring(kReleaseStage) + L"   \u00B7   " + HelpPage::Version();
+    parts.front = MakeFrontParts(host);
 
     Pages pages;
     auto home = std::make_unique<HomePage>(host, std::move(parts));

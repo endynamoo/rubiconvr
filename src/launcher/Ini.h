@@ -104,4 +104,19 @@ inline std::string Set(std::string_view text, std::string_view key, std::string_
     return out;
 }
 
+// `text` without `key`; every other line as it was.
+inline std::string Unset(std::string_view text, std::string_view key) {
+    std::string out;
+    if (text.substr(0, 3) == "\xEF\xBB\xBF") out = "\xEF\xBB\xBF", text.remove_prefix(3);
+    while (!text.empty()) {
+        const size_t end = text.find('\n');
+        const std::string_view line = text.substr(0, end == std::string_view::npos ? text.size() : end + 1);
+        text.remove_prefix(line.size());
+        std::string_view k, v;
+        if (SplitLine(line.substr(0, line.find('\n')), k, v) && KeyEquals(k, key)) continue;
+        out += line;
+    }
+    return out;
+}
+
 }  // namespace rv::ini

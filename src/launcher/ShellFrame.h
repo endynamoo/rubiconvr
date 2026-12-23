@@ -90,7 +90,8 @@ public:
             answer_ = 1;
             return true;
         }
-        if (input.key != Key::Enter && input.key != Key::Space) walked_ = true;
+        // Scrolling the small print moves the keyboard to no button.
+        if (input.key == Key::Tab || input.key == Key::Up || input.key == Key::Down) walked_ = true;
         return false;
     }
 
@@ -131,15 +132,26 @@ private:
     void Ask(Kit& kit, Size window) {
         const Question& q = *question;
         constexpr float kPad = 28;
-        const float w = std::min(480.0f, window.w - 48), in = w - 2 * kPad;
+        const float w = std::min(q.paper.empty() ? 480.0f : 600.0f, window.w - 48), in = w - 2 * kPad;
         const float title = kit.canvas().Measure(q.title, Type::Title, in).h, text = kit.canvas().Measure(q.text, Type::Body, in).h;
-        const float h = kPad + title + 10 + text + 26 + look::kButtonH + kPad;
+        const float rest = kPad + title + 10 + text + 26 + look::kButtonH + kPad;
+        // The small print is as high as it needs, or as the window lets it be; then it scrolls.
+        const float paper = q.paper.empty() ? 0 : std::clamp(kit.canvas().Measure(q.paper, Type::Small, in - 34).h + 26, 80.0f, std::max(80.0f, std::min(280.0f, window.h - 24 - rest - 16)));
+        const float h = rest + (paper > 0 ? paper + 16 : 0);
         const Rect box{std::floor((window.w - w) / 2), std::max(12.0f, std::floor((window.h - h) / 2)), w, h};
         kit.canvas().Fill({0, 0, window.w, window.h}, Hex(0x000000, 0.62f));
         kit.canvas().Fill(box, look::kPanel);
         kit.canvas().Frame(box, look::kLineHot);
         kit.Write(q.title, Type::Title, {box.x + kPad, box.y + kPad, in, title}, look::kText, Align::Left, true);
         kit.Write(q.text, Type::Body, {box.x + kPad, box.y + kPad + title + 10, in, text}, look::kDim, Align::Left, true);
+        if (paper > 0) {
+            const Rect sheet{box.x + kPad, box.y + kPad + title + 10 + text + 16, in, paper};
+            kit.canvas().Fill(sheet, look::kNight);
+            kit.canvas().Frame(sheet, look::kLine);
+            kit.Begin(L"paper", sheet.Inset(1), true, 14, 12);
+            kit.Say(q.paper, look::kDim, Type::Small);
+            kit.End();
+        }
         auto wide = [&](const std::wstring& word) {
             return std::max(look::kButtonMin, std::ceil(kit.canvas().Measure(word, Type::Button).w) + 2 * look::kButtonPad);
         };
