@@ -618,7 +618,7 @@ HRESULT STDMETHODCALLTYPE HkCreateRootSignature(ID3D12Device* self, UINT nodes, 
     return hr;
 }
 
-// Native stereo: shader-visible heaps, and descriptor copies range by range (render/NsReplay.h).
+// Native stereo: the heaps of buffers and textures, and descriptor copies range by range (render/NsReplay.h).
 HRESULT STDMETHODCALLTYPE HkCreateHeap(ID3D12Device* self, const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID riid,
                                        void** out) {
     const HRESULT hr = Orig(g_hCreateHeap)(self, desc, riid, out);
@@ -629,8 +629,7 @@ HRESULT STDMETHODCALLTYPE HkCreateHeap(ID3D12Device* self, const D3D12_DESCRIPTO
             heap->Release();
         }
     }
-    if (SUCCEEDED(hr) && out && *out && desc && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV &&
-        (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)) {
+    if (SUCCEEDED(hr) && out && *out && desc && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
         ID3D12DescriptorHeap* heap = nullptr;
         if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&heap))) && heap) {
             nsreplay::OnHeap(heap);
