@@ -34,6 +34,10 @@ struct Config {
     // let's remove the thumbrest from the equation and just use clever gating". So the grip alone does it all, wherever there is
     // something to take, and is the shoulder weapon's everywhere else. `take thumb`: the thumbrest, as before.
     bool gripOnly = true;
+    // ... and what that gate is: a small place around the magazine, and a hand that went there or eyes that are on it (HipReach.h).
+    // `grab zone`: any hand within `zone_size`, as until run78.
+    bool reaches = true;
+    float grab = 12;                 // cm round it
     // The thumb (`take grip`: the grip in its place), seconds.
     float touch = 0.05f;             // a new touch counts after this
     float early = 1.0f;              // a touch this fresh still counts when the hand gets to the hip
@@ -143,7 +147,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"angle", &c.angle, 0, 180},         {"lock", &c.lock, 0, 2},          {"pull_in", &c.pullIn, 0, 500},
         {"back", &c.back, 0, 3},             {"turn", &c.turn, 0, 180},        {"haptics", &c.haptics, 0, 2},    {"sim_rate", &c.simRate, 0.1f, 100},
         {"pair", &c.pair, 0, 1},             {"after", &c.after, 0, 3},        {"slam_wait", &c.slamWait, 0, 2},
-        {"quick_reach", &c.quickReach, 5, 80}, {"quick_push", &c.quickWay, 1, 30},
+        {"grab_size", &c.grab, 4, 60},       {"quick_reach", &c.quickReach, 5, 80}, {"quick_push", &c.quickWay, 1, 30},
         {"parts_zone", &c.partsZone, 3, 40}, {"grip_room", &c.gripRoom, 0, 40}, {"parts_wait", &c.partsWait, 1, 60}, {"parts_haptics", &c.partsHaptics, 0, 2},
     };
     struct Switch {
@@ -187,6 +191,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "reload" && (arg == "on" || arg == "off")) c.on = arg == "on";
         else if (key == "take" && (arg == "grip" || arg == "thumb")) c.gripOnly = arg == "grip";
         else if (key == "take") add(&r.errors, at + "take takes grip or thumb");
+        else if (key == "grab" && (arg == "reach" || arg == "zone")) c.reaches = arg == "reach";
+        else if (key == "grab") add(&r.errors, at + "grab takes reach or zone");
         else if (key == "zone" && (arg == "hip" || arg == "any")) c.anywhere = arg == "any";
         else if (key == "zone") add(&r.errors, at + "zone takes hip or any");
         else if (key == "arrive" && (arg == "on" || arg == "off")) c.arrive = arg == "on";
@@ -245,14 +251,16 @@ inline ConfigParse ParseConfig(std::string_view text) {
         r.notes = "off";
         return r;
     }
-    char s[1024], more[640], quick[256] = "no quick reload", slam[96] = "no perfect reload", eject[80] = "only an empty one";
+    char s[1024], more[800], quick[256] = "no quick reload", slam[96] = "no perfect reload", eject[80] = "only an empty one";
     if (c.quick > 0 && !c.quickPush) std::snprintf(quick, sizeof(quick), "a weapon brought to a hip with both is loaded in %g s", c.quick);
     else if (c.quick > 0)
         std::snprintf(quick, sizeof(quick), "a weapon whose well comes within %g cm of a hip's magazine with both held takes it, in with %g cm of push or "
                       "after %g s", c.quickReach, c.quickWay, c.quick);
     if (c.slam > 0) std::snprintf(slam, sizeof(slam), "slammed in at %g cm/s or more: %.0f %% more rounds", c.slam, c.bonus * 100);
     if (c.flick > 0) std::snprintf(eject, sizeof(eject), "an empty one, or a gun rolled %g deg in a flick", c.flick);
-    char taken[64] = "the grip alone takes them";
+    char taken[160] = "the grip alone takes them";
+    if (c.gripOnly && c.reaches)
+        std::snprintf(taken, sizeof(taken), "the grip alone takes them, within %g cm of one, of a hand that went there or with the eyes on it; every other grip is the shoulder weapon's", c.grab);
     if (!c.gripOnly) std::snprintf(taken, sizeof(taken), "thumb and grip within %g s are one press", c.pair);
     std::snprintf(more, sizeof(more), "; %s, %s; %s; thrown out: %s", taken, quick, slam, eject);
     std::snprintf(s, sizeof(s),
