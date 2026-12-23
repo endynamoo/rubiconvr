@@ -3,6 +3,7 @@
 // player's turns move it, the auto-turn's never do), the stick's measured direction and rate, the gate, and
 // the value handed to the input hooks (the player wins, old values let go). Run:
 //   build\bin\body_lock_selftest.exe
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -34,7 +35,7 @@ struct Sim {
     float mech = 0, head = 0, player = 0;
     float perStick = 150.0f;
     float lastStick = 0;
-    bool active = true, haveHead = true;
+    bool active = true, haveHead = true, align = false;
     float extraTurn = 0;  // deg/s the game turns on its own (lock-on)
     Outputs out;
     float maxInject = 0;
@@ -48,6 +49,7 @@ struct Sim {
         in.haveHead = haveHead;
         in.head = head;
         in.stick = player;
+        in.align = align;
         in.dt = kDt;
         out = ctl.Tick(c, in);
         lastStick = ti::Add(player, out.inject);  // what the game reads: the hooks' rule
@@ -67,7 +69,7 @@ void Angles() {
 
 void ConfigFile() {
     const ConfigParse none = ParseConfig("");
-    Check(!none.config.on && Near(none.config.threshold, 15) && Near(none.config.release, 3) &&
+    Check(!none.config.on && Near(none.config.threshold, 15) && Near(none.config.release, 3) && none.config.wait == 0 &&
               Near(none.config.speed, 180) && Near(none.config.gain, 4) && Near(none.config.maxStick, 1) &&
               none.config.rate == 0 && none.config.sign == 0 && !none.config.followAll && none.config.lock &&
               Near(none.config.turnRate, 120) && none.config.flick && Near(none.config.gentle, 1) && none.config.moveHead &&
@@ -97,6 +99,8 @@ void ConfigFile() {
     const ConfigParse rel = ParseConfig("threshold 10\nrelease 12\n");
     Check(Near(rel.config.release, 5) && !rel.errors.empty(), "a release over the threshold: half the threshold");
     Check(Near(ParseConfig("maxstick 0.2\nminstick 0.5\n").config.minStick, 0.2f), "minstick never over maxstick");
+    Check(Near(ParseConfig("on\nwait 0.25\n").config.wait, 0.25f) && ParseConfig("wait 9\n").config.wait == 0 && !ParseConfig("wait 9\n").errors.empty(),
+          "wait in seconds, 0 by itself");
     Check(ParseConfig("rate 200\nrate auto\nsign 1\nsign auto\n").config.rate == 0 &&
               ParseConfig("rate 200\nrate auto\nsign 1\nsign auto\n").config.sign == 0,
           "rate auto and sign auto");
@@ -150,6 +154,58 @@ void Hysteresis() {
     s.head = 30 - 10;
     s.Run(0.5f);
     Check(s.ctl.state() == State::Idle && s.out.inject == 0, "10 degrees back from there: inside the threshold, idle");
+}
+
+// run81: 37 of 128 auto-turns turned back within a second. It was no overshoot: the player looked aside and back.
+void Glance() {
+    // Looks `deg` aside, `hold` seconds, and back; how often the mech began to turn, and how far it went.
+    auto look = [](float wait, float deg, float hold, bool align, float* most) {
+        Sim s;
+        s.c.wait = wait;
+        s.Run(0.5f);
+        int turns = 0;
+        State was = s.ctl.state();
+        *most = 0;
+        auto go = [&](float to, float seconds) {
+            const float from = s.head;
+            for (int i = 1, n = static_cast<int>(seconds / Sim::kDt + 0.5f); i <= n; ++i) {
+                s.head = from + (to - from) * i / n;
+                s.align = align;
+                s.Step();
+                turns += s.ctl.state() == State::Turning && was != State::Turning;
+                was = s.ctl.state();
+                *most = std::max(*most, std::fabs(Wrap(s.mech)));
+            }
+        };
+        go(deg, 0.12f);
+        go(deg, hold);
+        go(0, 0.12f);
+        go(0, 1.5f);
+        return turns;
+    };
+    float most = 0;
+    const int before = look(0, 40, 0.5f, false, &most);
+    Check(before == 2 && most > 15, "without a wait a look aside and back turns the mech there and back");
+    Check(look(0.25f, 40, 0.1f, false, &most) == 0 && most == 0, "wait 0.25: a glance turns nothing");
+    Check(look(0.25f, 40, 2.0f, false, &most) == 2 && most > 35, "... a look that stays turns it as before");
+    Check(look(0.25f, 40, 0.1f, true, &most) >= 1, "... and the assault boost does not wait");
+    // From one side past the threshold straight to the other: the time counts for each side alone.
+    Sim s;
+    s.c.wait = 0.25f;
+    s.Run(0.5f);
+    s.head = 20;
+    s.Run(0.2f);
+    s.head = -20;
+    s.Run(0.2f);
+    Check(s.ctl.state() == State::Idle && s.maxInject == 0, "0.2 s on the one side and 0.2 s on the other are no 0.25 s");
+    s.Run(0.1f);
+    Check(s.ctl.state() == State::Turning && s.out.inject < 0, "... 0.3 s on that side are");
+    // `wait 0` is what it was: the very first tick past the threshold.
+    Sim z;
+    z.Run(0.5f);
+    z.head = 15.5f;
+    z.Step();
+    Check(z.ctl.state() == State::Turning, "wait 0: at once, as before");
 }
 
 void WrapAround() {
@@ -365,6 +421,7 @@ int main() {
     ConfigFile();
     Threshold();
     Hysteresis();
+    Glance();
     WrapAround();
     BaseBookkeeping();
     StickMeasured();
