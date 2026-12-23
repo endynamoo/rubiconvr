@@ -293,6 +293,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- 🧪 **Your gun stays in your hand while you fire on the move (untested in the headset):** in a long burst the game rewrites only part of the arm, and the gun and the fingers slid off
+  the hand; now each weapon has one hold, learned once. And a quick step to the side no longer swings your arms round you for one picture
+  ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#14-the-hold-of-a-weapon-2026-12-23-after-runs-88-and-89)).
 - 📣 **A hotfix for the picture is on the way:** smoother edges, calmer thin lines and no more flashes (#56, #57).
 - 🧪 **The whole-picture flashes in the AC test (untested in the headset):** our own check for bad frames took good ones for bad when little was in view, and showed
   each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)).

@@ -50,6 +50,8 @@ struct BodyRig {
     std::vector<int> armTree[2], torsoTree;  // parents before children
     std::vector<int> carriers;               // what turns the shoulders: the bones from the chest's turn to both upper arms, without either
     std::vector<int> jointTree[2];           // from the shoulder joint on (the arm with what it hangs from)
+    std::vector<int> loose[2];               // its bones whose place in their parent is fixed (body/ArmGrip.h): all but the three ArmOffsets knows
+    std::vector<uint8_t> inHand;             // 1: it hangs from a Hand bone: the weapon, the fingers
     V3 palm[2];                              // the grip of the gun in the hand bone's frame: where the player's hand is
     V3 fingersOwn[2], acrossOwn[2];          // the hand's own directions in that frame (HandAxes)
     bool haveAxes[2] = {};
@@ -139,6 +141,11 @@ inline BodyRig MakeBodyRig(const std::vector<std::string>& names, const std::vec
         const ArmBones& a = r.arm[side];
         r.armTree[side] = tree(a.upper);
         r.jointTree[side] = tree(a.joint >= 0 && IsUnder(parents, a.upper, a.joint) ? a.joint : a.upper);
+        r.inHand.resize(static_cast<size_t>(n), 0);
+        for (int b : r.jointTree[side]) {
+            if (b != r.jointTree[side].front() && b != a.fore && b != a.wrist) r.loose[side].push_back(b);
+            if (b != a.hand && IsUnder(parents, b, a.hand)) r.inHand[static_cast<size_t>(b)] = 1;
+        }
         {
             // The hand bone is the wrist; a hand holds its gun by the weapon bone, 0.64 m on (0.573, 0.212, 0.175 live).
             const Qs& hand = r.restModel[a.hand];
@@ -178,6 +185,7 @@ struct GamePose {
     int apart = 0;          // leg bones that stand in the model array where the local one does not put them
     float hipsApart = 0;    // ... and by how many metres the hips do (the most one of them)
     std::vector<Qs> local, model;
+    std::vector<uint8_t> keep;  // 1: `local` is ours for this bone (body/ArmGrip.h), and goes into the game's array with every answer
 };
 
 // How far a bone that carries the chest may be from its parent, over its length at rest: a tank's hips are 2 m up at rest, a
@@ -195,9 +203,14 @@ inline constexpr float kHipsMove = 8.0f;
 // there. That is no torn look. It was taken for one until run81: everything above the hips is ours by then, so the legs were all
 // that was left to ask; a quarter of a second later the arms went to the game's, the game's own upper body then agreed, they
 // came back, and so on, once to twice a second. So the legs are not asked, and the hips are where they are drawn.
+//
+// `mixed`: as until run89, a bone whose two arrays disagree got its place from the model values of itself and its parent, also when
+// those were kept by the ledger. They may be seconds apart: the game writes some bones of an arm again and leaves others (it does
+// when it fires on the move), and a weapon of then against a hand of now lay metres beside it (docs/VRIK-V1-BUILD.md 14).
 inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, const std::vector<uint8_t>& local, const Ledger& ledger,
-                     const GamePose* last, GamePose* out, bool footing = true) {
+                     const GamePose* last, GamePose* out, bool footing = true, bool mixed = false) {
     out->ok = false;
+    out->keep.clear();
     out->bone = -1;
     out->apart = 0;
     out->hipsApart = 0;
@@ -277,7 +290,7 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
             }
             // A bone the game places in the model array alone (a weapon bone stood 4.5 m from its local place in
             // three of run51's looks): it keeps that place against its parent.
-            if (!same && p >= 0 && rig.need[i] == 1 && WholeQs(m[i]) && WholeQs(m[p])) {
+            if (!same && p >= 0 && rig.need[i] == 1 && (mixed || !ours[i]) && WholeQs(m[i]) && WholeQs(m[p])) {
                 const Kept *a = ledger.Live(Array::Model, i), *b = ledger.Live(Array::Model, p);
                 if ((!a || a->sane) && (!b || b->sane)) l[i] = LocalFromModel(m[p], m[i]);
             }
@@ -287,6 +300,11 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
             return false;
         }
     }
+    // None of the upper body's bones is scaled when the game is done [live, run58: 3534 looks]. The hundredth that passes for whole
+    // came back a little larger every time it went through the arrays (runs 65 to 82).
+    if (!mixed)
+        for (int i = 0; i < rig.n; ++i)
+            if (rig.need[i]) l[i].s = {1, 1, 1};
     out->bone = -1;
     out->local.swap(l);
     out->model.resize(n);
@@ -1111,6 +1129,11 @@ inline bool MakeSolution(const BodyRig& rig, const GamePose& pose, const std::ve
         s->moved[w.bone] |= w.array == Array::Model ? kMovedModel : kMovedLocal;
         (w.array == Array::Model ? s->solved : s->local)[w.bone] = w.value;
     }
+    // The bones whose place is ours stand in the local array too: the game makes the model array from it, and leaves a place there as
+    // it finds it.
+    if (pose.keep.size() == static_cast<size_t>(rig.n))
+        for (int i = 0; i < rig.n; ++i)
+            if (pose.keep[i] && (s->moved[i] & kMovedModel)) s->moved[i] |= kMovedLocal;  // (`local` is the pose's own already, or the plan's)
     *why = "";
     return true;
 }

@@ -135,7 +135,7 @@ begins and ends (on or off from one picture to the next: run87 27.40, 28.03 to 2
    gives it the pose of the frame before. The pictures are even all the same: over the two parts of run86's play that hold its worst seconds (21 to 42 of 72 frames "older"), 3 steps of 380 were uneven [seen + log].
 2. `CountOther` names the camera by the LEFT-OVER whole views, so one stale view of a camera six frames back made the pair "more than two frames old", too old to relabel, and it was
    dropped [static]. In 25 seconds with such a pair no picture jumps back, though a picture six frames old, put in on purpose, stands out in 84 % of the places tried [seen].
-3. The arms' answer is written `at pose` one frame late on the body the game has turned meanwhile (docs/VRIK-V1-BUILD.md 12.8, body/Vrik.cpp). In both cases of run86 the AC's own facing snapped
+3. (Met since: docs/VRIK-V1-BUILD.md 15, untested in the headset.) The arms' answer is written `at pose` one frame late on the body the game has turned meanwhile (docs/VRIK-V1-BUILD.md 12.8, body/Vrik.cpp). In both cases of run86 the AC's own facing snapped
    (-123 to 145 degrees and back, a step to the side) and our counter-turn of the torso went from -4.6 to +86.4 degrees [log].
 4. Exactly 250 ms, or 2.5 s, lie between them: something that wakes every 250 ms [guess].
 

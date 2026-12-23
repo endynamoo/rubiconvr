@@ -424,6 +424,8 @@ rv_selftest(vrik_math_selftest)
 rv_selftest(arm_trace_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# The hold of a weapon in the hand (docs/VRIK-V1-BUILD.md 14): src/body/ArmGrip.h.
+rv_selftest(arm_grip_selftest)
 # Steady hands and the weight of a held weapon (src/body/WeaponWeight.h).
 rv_selftest(weapon_weight_selftest)
 # Every kind of legs under it (docs/LEGS.md): body/Legs.h, on made-up ACs (tests/legged_acs.h).
