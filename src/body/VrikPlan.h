@@ -37,6 +37,8 @@
 //   wrist on|off, wrist_offset <pitch> <yaw> <roll> (with aim off), elbow <out> <down> <back>, hinge auto|x|y|z|-x|-y|-z
 //   limit <elbow min deg> <elbow max deg> <shoulder cone deg>, joint_speed <deg per second> (0: no limit)
 //   bare_hands on|off        a hand without a weapon follows the grip and has no ray (off: as if it held a gun)
+//   footing on|off           legs that the game sets on uneven ground in the model array alone are no torn look (off: until run81,
+//                            the arms went to the game's and back)
 //   any_parts on|off         an arm part that is not as long as the skeleton says is learned, what is no arm is left to the game
 //                            (off: both are refused as torn looks); docs/BODY-PARTS.md
 //   fingers on|off, finger_deg <deg>, finger_flip on|off
@@ -135,6 +137,7 @@ struct Config {
     float shotStart = 1.3f;  // where the bullet starts on that line: inside the gun (aim/BarrelAim.h ShotStart)
     float jointSpeed = 900;       // a bone's fastest turn as the player sees it, deg/s (0: no limit)
     bool bareHands = true;        // a hand without a weapon follows the grip and points nowhere (off: as if it held a gun)
+    bool footing = true;          // the legs are no witness for a torn look, and the hips are where the model array has them
     bool anyParts = true;         // other lengths than the rest pose's are learned, an arm that is none is left to the game
     bool fingers = false;
     float fingerDeg = 60.0f;
@@ -363,6 +366,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
             }
         } else if (key == "shot_start") ranged(&c.shotStart, -5.0f, 20.0f);
         else if (key == "bare_hands") onOff(&c.bareHands);
+        else if (key == "footing") onOff(&c.footing);
         else if (key == "any_parts") onOff(&c.anyParts);
         else if (key == "fingers") onOff(&c.fingers);
         else if (key == "finger_deg") ranged(&c.fingerDeg, 0.0f, 120.0f);
@@ -417,6 +421,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
             r.notes += "; aim off: the hands lie as the grips are held";
         }
         r.notes += c.bareHands ? "; a hand without a weapon follows the grip" : "; bare_hands off: an empty hand points like a gun";
+        if (!c.footing) r.notes += "; footing off";
         if (!c.anyParts) r.notes += "; any_parts off";
         if (c.yawFromView && std::fabs(c.yawOffsetDeg) > 90 && std::fabs(c.yawOffsetDeg) < 270)
             r.notes += "; NOTE: that yaw_offset puts the hands behind the AC (0 is right: the body's yaw is its back's)";

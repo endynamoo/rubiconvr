@@ -352,7 +352,8 @@ In order:
 1. **At the camera write, once per game frame** (`Vrik.cpp` `SolveFrame`): the arrays are read, and `TakePose` makes
    the game's own pose of them, or says the look is torn. Bones that hold ours give the game's value from the
    ledger; a value the ledger caught half-blended is never used or put back. A torn look skips only itself: the
-   last whole pose serves for up to 250 ms.
+   last whole pose serves for up to 250 ms. Legs and hips that the game sets down on uneven ground in the model array
+   alone are not torn (`footing on`, [LEGS.md](LEGS.md) 2); `vrik: footing:` says how many looks had that, and how far.
 2. **One solve** (`BodySolver::Step`): the chest, then both arms from the turned shoulders. The arm is built from
    its rest pose on this frame's shoulder, so the answer does not depend on how the game holds it.
 3. **Published** (`MakeSolution`, `vrik::LatestSolution`): every bone in model space, its place in its parent, the
