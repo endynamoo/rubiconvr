@@ -73,7 +73,7 @@ One start of the game, about four minutes. Only on our own PC: the files are pic
    2. the garage: its bottom line with the buttons;
    3. the assembly screen, then a part's list (more buttons in the bottom line);
    4. the settings: the page with the **button layout**, both its pages if there are two;
-   5. a **tutorial or help window** that names play's buttons with a menu line below it (the garage's archive or the training list has them);
+   5. a **tutorial or help window** that names play's buttons with a menu line below it (where the game has one is not checked: try the archive and the training list);
    6. a mission or training: stand still, then walk and shoot a little;
    7. a **tutorial message while you play** (the first training has several);
    8. the **pause menu** in the mission;
@@ -101,11 +101,12 @@ icons: probe: screen 3: 41 UI draws with 5 textures, not in play
 3. Write `labels.txt`: a line for each button, `LB #41` or `LB 640 128 48 48`.
 4. `python tools/icon_sheet.py table <texture>.dds labels.txt` prints the lines. Try them in `rubiconvr_icons.txt` with `on`; when they are right they go into `src/ui/IconTable.h`.
 
-The log then says `icons: a texture of 2048x1024 BC7: 24 of 24 places are the ones expected, 22 get a picture of ours (Touch)`. Two get none when there is nothing on the
-controllers for them ([BUTTONS.md](BUTTONS.md)): the game's own picture stays.
+The log then says `icons: a texture of 2048x1024 BC7: 24 of 24 places are the ones expected, 23 get a picture of ours (Touch)`. One gets none when there is nothing on the
+controllers for it ([BUTTONS.md](BUTTONS.md)): the game's own picture stays.
 
 ## The tests
 
 - `icon_find_selftest`: the words, the numbers, the blocks read back by the formats' own rules.
+- `icon_hooks_selftest`: what the list hooks tell, on real command lists.
 - `icon_swap_selftest`: a software Direct3D device with its debug layer. Textures brought up in three ways, replaced, put back, written again, freed at every stage; a draw that
   shows our picture; and the probe's files for a made-up menu, from whose bytes the test works out each draw's rectangle.

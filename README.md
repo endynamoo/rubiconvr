@@ -30,7 +30,7 @@ will be the first version you can download.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions, which we have not played in VR yet.
+then the missions: the first one loads and plays in VR, but not smoothly yet.
 
 There is nothing to download yet. The preview runs on our test build, and its code lands here in pull requests this
 week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
@@ -39,6 +39,47 @@ week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 Newest first. Everything here was watched in the headset. Unless a caption says otherwise, a clip is the flat game window,
 recorded on the PC; the pilot name is blurred.
+
+The next six clips show the build we are testing now, which is not released yet. The enemy's AI is switched on in the
+first five of them. All six are from AC test, one eye's view.
+
+<p align="center">
+  <img src="assets/fight-sword.gif" width="600" alt="From the AC's head: an assault boost through enemy fire, the green sword comes out, and one swing cuts the enemy AC, which is right in front of the view">
+</p>
+
+*Sword against an enemy that shoots back (day one): boost in through its fire, one swing of the arm, and the cut lands.*
+
+<p align="center">
+  <img src="assets/fight-dodge.gif" width="600" alt="From the AC's head: the rifle fires, missiles come in and pass on the right as the AC dodges, then two more pass on the left and turn round">
+</p>
+
+*Dodging missiles (day one): a quick boost as they come in. The first ones pass on the right, the next two on the left, and
+none of them hit.*
+
+<p align="center">
+  <img src="assets/fight-cannons.gif" width="600" alt="From the AC's head: the enemy AC lands close by and both shoulder cannons fire blue beams, but it jets away and shoots back">
+</p>
+
+*The enemy moves (day one): it lands close by, gets away from both shoulder cannons, and shoots back.*
+
+<p align="center">
+  <img src="assets/reload-in-the-fight.gif" width="600" alt="The left hand takes a glowing magazine from the hip and pushes it into the rifle, then pulls back the glowing part on top while shots come in, and the rifle fires again">
+</p>
+
+*Reloading by hand in the middle of the fight (day one): take a magazine at your hip, push it in, pull back the part that
+glows and let it snap home. Then fire.*
+
+<p align="center">
+  <img src="assets/reload-perfect.gif" width="600" alt="A glowing magazine at the hip is taken by the left hand and slammed into the rifle, the part on top glows, is pulled back and snaps home as the enemy shoots">
+</p>
+
+*A perfect reload (day one): slam the magazine in and finish quickly, and you get five extra rounds.*
+
+<p align="center">
+  <img src="assets/reload-close-up.gif" width="600" alt="Close to the rifle: the magazine goes in, the long part on top lights up orange, and the left hand pulls it back and lets it go">
+</p>
+
+*The last step, without an enemy (day one): the magazine goes in, the part on top glows, and your hand pulls it back.*
 
 <p align="center">
   <img src="assets/dive-slash.gif" width="600" alt="Diving from high above the arena with the sword raised, then a slash across the training AC as the AC reaches it">
@@ -146,6 +187,12 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **More of the processor left to the game (untested in the headset):** the thread that watches the game's camera rests for the part of
+  each frame in which the game cannot write it, and the one that holds your arms in place takes less from the game's threads
+  beside it; files and the log are written by threads no frame waits for. `rest off` in
+  `rubiconvr_native.txt` lets the first one watch all the time, as before ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+- 🧪 **Reading the game's memory never makes it wait (untested in the headset):** what the mod knows of the game's memory is now kept page by
+  page, without a lock; one page that is gone no longer costs a look at gigabytes of it (#?).
 - 🧪 **Slam it in, then press the gun shut (untested in the headset):** the part that springs up on an empty gun waits for your
   hand: magazine in, press it down, loaded. Nothing is made by hand for each weapon: the mod watches the game reload a weapon
   once, twice at most, and works out its magazine, its parts and their way by itself. A part nobody presses shuts after four
@@ -164,7 +211,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   them out). Seen in the game on 2026-12-22: two slams at 141 and 172 cm/s, and the five rounds stayed. Thumb and grip at a hip no longer put a weapon away as well. `eject flick`: shake
   a part-used magazine out ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **Your head steers the assault boost up and down (untested in the headset):** look up to climb, down to dive, level to
-  fly level. It moves the game's own camera with the right stick; push that stick yourself and you win. Afterwards the
+  fly level. It moves the game's own camera as the right stick would. Afterwards the
   camera goes back to level. Off without `rubiconvr_boost_steer.txt`; `gain`, `dead` and `invert` in it set the feel
   ([docs/BOOST-STEER.md](docs/BOOST-STEER.md)) (#?).
 - 🧪 **The sword finds its enemy (untested in the headset):** put the reticle on an enemy up to 50 to 90 m away and swing: your AC
@@ -211,11 +258,15 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
   from the game. Both controllers vibrate. `rubiconvr_reload.txt`; `sim` in it tries the gesture with made-up magazines
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **True 3D in the missions:** a mission holds more camera values than the test arena, and a safety limit threw half of its frames back to a
+  flat picture. The limit now fits, and the search for those values runs on four threads instead of one (#?).
 - 🧪 **The hitch three times a second:** the mod's own safety check of the game's memory held the whole game up for about 15 ms, three times a second.
   Frames were lost, and the game's own arms flashed up in exactly those frames. It now takes a millionth of a second (#?).
 - 🧪 **The whole upper body is yours:** the chest stands upright under your head and the shoulders hold still on it. The game's own lean, recoil and
   turning movement no longer reach them, and the arms go straight into what is drawn, so the game's arms should not flash up when you shoot or
   turn. `upper game` in `rubiconvr_vrik.txt` brings the game's movement back (#?).
+- 🧪 **Repair kit and scan (untested in the headset):** in play push the right stick up for a repair kit, down for a scan. One push, one press, with a tick in
+  your hand; turning never sets it off. `stick_dpad off` in `rubiconvr_hands.txt` turns it off ([docs/BUTTONS.md](docs/BUTTONS.md)) (#?).
 - 🧪 **B dodges:** in play B is the quick boost, a burst the way your left stick points, and X switches the boost on and off. In menus B still
   goes back (#?).
 - 🧪 **Manual reloads: rack it:** the part on top of the rifle stays on the gun. With the magazine in it glows: grip it, pull it back, let go, and it
@@ -326,6 +377,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
   a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
   it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
+- 🧪 **Less of each frame spent on the second eye (untested in the headset):** boosting fell from 120 to 105-118 fps
+  partly because the graphics card waits while the mod writes the right eye's values into the frame and takes them out
+  again. Both are now done eight places at a time with faster reads; `fastpatch off` in `rubiconvr_native.txt` is the
+  old way ([docs/NATIVE-STEREO-SPEED.md](docs/NATIVE-STEREO-SPEED.md)) (#?).
 - 🧪 **The arms written into the picture itself, against the flicker (its first run showed the game's arms for seconds and a hand without its gun; mended since, untested):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
@@ -432,6 +487,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- ✅ **The flicker is gone, in the build being tested now.** One of the mod's own safety checks held the whole game up three times a second, and in
+  exactly those frames the game's own arms flashed up. It now takes next to no time, and your arms stay with your hands. (#45)
+- 🧪 **The first mission has been played in the headset.** It loads and plays, but not smoothly yet: that is what we are working on. (#45)
+- 📼 **New clips: a fight with an AC that fights back, and reloading by hand.** Six clips above, from the build being tested
+  now. The dodge on B, taking a magazine with the grip alone and pulling back the part on top of the rifle are in that
+  build and not in this repository yet. (#45)
 - **Credit where it is due:** the reload sounds coming with the alpha are made from real recordings in the Sonniss GDC 2026
   bundle, and the README now names Sonniss and the five sound makers behind them.
 - ✅ **The HUD on a curved panel of its own:** it is off the picture and wraps round you, sharp and easy to read, and the

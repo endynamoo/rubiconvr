@@ -224,6 +224,8 @@ target_sources(rubiconvr PRIVATE
 )
 target_link_libraries(rubiconvr PRIVATE dxguid)
 rv_selftest(pad_map_selftest)
+# The right stick's up and down in play: the game's D-pad, and never by accident (input/StickDpad.h).
+rv_selftest(stick_dpad_selftest)
 # A controller the headset does not see, and the hands' words (xr/HandTrack.h).
 rv_selftest(hand_track_selftest)
 # The hands for the moment their picture lights up (xr/HandLead.h).
@@ -323,9 +325,20 @@ rv_selftest(nstereo_selftest)
 rv_selftest(bound_places_selftest SOURCES src/render/RootSignatures.cpp)
 target_compile_definitions(bound_places_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(bound_places_selftest PRIVATE d3d12)
+# The mirror lists: call for call the game's, the notes taken on the way, and what both cost (src/render/ListMirror.cpp,
+# src/nstereo/ListNotes.h, FrameGather.h), on real command lists that are never executed.
+rv_selftest(ns_record_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/render/RootSignatures.cpp src/common/Log.cpp)
+target_compile_definitions(ns_record_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(ns_record_selftest PRIVATE d3d12 dxgi dxguid)
+# Which constant buffer each descriptor holds, noted on the game's recording threads without a lock
+# (src/nstereo/SlotTable.h, docs/PERF-MISSION.md), against the map behind one lock it replaced; both timed.
+rv_selftest(slot_table_selftest)
 # The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
 # a benchmark on 1.2 MB.
 rv_selftest(ns_scan_selftest)
+# Its writes and their undoing (src/nstereo/PatchApply.h): the same as one by one, and what both cost in
+# write-combined memory.
+rv_selftest(ns_apply_selftest)
 # The camera guard (src/nstereo/CamGuard.h, docs/CAMERA-GUARD.md): was the frame drawn with our camera or the
 # game's own; the verdict from the scan's counts, the tolerances, the lens.
 rv_selftest(cam_guard_selftest)
@@ -691,6 +704,10 @@ rv_selftest(icon_find_selftest)
 rv_selftest(icon_swap_selftest SOURCES src/ui/IconSwap.cpp src/ui/IconProbe.cpp)
 target_compile_definitions(icon_swap_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(icon_swap_selftest PRIVATE d3d12 dxgi)
+# What the list hooks tell them (src/render/ListMirror.cpp), on real command lists.
+rv_selftest(icon_hooks_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(icon_hooks_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(icon_hooks_selftest PRIVATE d3d12 dxgi dxguid)
 # The converter's shader on a D3D12 device against ui/UiMath.h ToLayer (SKIP without a GPU).
 rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
 target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)

@@ -3,10 +3,15 @@
 // so one template forwards each method to the game's list and then to its mirror. Two methods do more: the VR UI's
 // split (SetTargetHooks, ui/UiSplit.h) decides OMSetRenderTargets' targets before either list records them, and
 // sees each ClearRenderTargetView after both.
+//
+// The cost: a mission's frame has 17,000 to 29,000 calls on up to eight threads, so nothing a call does besides recording may be
+// shared between them: no lock, no map of lists, no counter all threads write. What a call needs hangs on its mirror; what is
+// for everybody (the counts) is added up once, at Close.
 #define CINTERFACE
 #define COBJMACROS
 #include <windows.h>
 #include <d3d12.h>
+#include <intrin.h>
 
 #include <atomic>
 #include <cstddef>
@@ -20,6 +25,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "nstereo/ListNotes.h"
 #include "render/HookTarget.h"
 #include "render/ListMirror.h"
 
@@ -34,24 +40,31 @@ constexpr size_t kMaxMirrors = 4096;
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_installed{false};
 std::atomic<uint64_t> g_hooked{0}, g_made{0}, g_recordings{0}, g_noFree{0};
-// The cost of mirroring (Stats::calls, extraTicks): every kSampleEvery-th mirrored call on a thread is timed and
-// stands for the others (a prime, so it does not keep step with a draw's own run of calls).
+// The cost of mirroring (Stats::calls, extraTicks): every kSampleEvery-th call of a mirror is timed and stands for the others (a
+// prime, so it does not keep step with a draw's own run of calls). By the processor's own clock: QueryPerformanceCounter
+// counts in 100 ns and takes a tenth of what is timed.
 constexpr uint32_t kSampleEvery = 61;
-std::atomic<uint64_t> g_calls{0}, g_extraTicks{0};
-thread_local uint32_t t_sample = 0;
-thread_local int t_ownLists = 0;  // OwnLists alive on this thread
+std::atomic<uint64_t> g_calls{0}, g_extraCycles{0};
 inline int64_t Ticks() {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
     return t.QuadPart;
 }
+const int64_t g_startTicks = Ticks();
+const uint64_t g_startCycles = __rdtsc();
 
 struct GameList;
 
-struct Mirror {
+// On cache lines of its own: another mirror is another thread's.
+struct alignas(64) Mirror {
     List* list = nullptr;
     ID3D12CommandAllocator* alloc = nullptr;
+    // The recording thread's, from Reset to Close.
     bool recording = false;   // between the game's Reset and Close
+    uint32_t sample = 0;      // calls since the last one timed
+    uint64_t calls = 0, cycles = 0;
+    nstereo::ListNotes notes;
+    // The pool's (g_poolMutex).
     bool closed = false;      // a finished recording
     int pins = 0;             // frames holding it for a replay
     GameList* owner = nullptr;  // the game list it mirrors now (nullptr: detached)
@@ -59,7 +72,7 @@ struct Mirror {
     uint64_t freeAt = 0;      // reusable once `fence` reaches this
 };
 
-struct GameList {
+struct alignas(64) GameList {
     std::atomic<Mirror*> current{nullptr};
 };
 
@@ -69,6 +82,7 @@ std::vector<Mirror*> g_free;  // detached and unpinned
 std::unordered_map<void*, Mirror*> g_byList;  // a mirror's list -> the mirror (g_poolMutex)
 SRWLOCK g_mapLock = SRWLOCK_INIT;
 std::unordered_map<void*, GameList*> g_games;  // a game list -> its record (never freed)
+std::atomic<uint32_t> g_gamesSeen{0};           // records made (a thread that found none looks again once this moved)
 
 GameList* Find(void* list, bool create) {
     AcquireSRWLockShared(&g_mapLock);
@@ -78,13 +92,16 @@ GameList* Find(void* list, bool create) {
     if (g || !create) return g;
     AcquireSRWLockExclusive(&g_mapLock);
     GameList*& slot = g_games[list];
-    if (!slot) slot = new GameList;
+    if (!slot) {
+        slot = new GameList;
+        g_gamesSeen.fetch_add(1, std::memory_order_release);
+    }
     g = slot;
     ReleaseSRWLockExclusive(&g_mapLock);
     return g;
 }
 
-std::atomic<BindObserver> g_observer{nullptr};
+std::atomic<const NoteHooks*> g_noteHooks{nullptr};
 std::atomic<TargetRedirect> g_redirect{nullptr};  // the VR UI's split (SetTargetHooks)
 std::atomic<ClearObserver> g_cleared{nullptr};
 std::atomic<DrawObserver> g_drawn{nullptr};
@@ -125,28 +142,34 @@ constexpr size_t kSlotTopology = SlotOf(offsetof(VT, IASetPrimitiveTopology));
 constexpr size_t kSlotMesh = SlotOf(offsetof(VT, DispatchMesh));
 constexpr size_t kSlotCopyTexture = SlotOf(offsetof(VT, CopyTextureRegion));
 constexpr size_t kSlotNewBarrier = SlotOf(offsetof(VT, Barrier));
+constexpr size_t kSlotBarrier = SlotOf(offsetof(VT, ResourceBarrier));
 
-void Report(List* mirror, int kind, uint64_t va, uint64_t size) {
-    if (BindObserver fn = g_observer.load(std::memory_order_acquire)) fn(mirror, kind, va, size);
+// What a thread knows without asking: the list it records.
+struct Mine {
+    void* list = nullptr;
+    GameList* game = nullptr;  // its record; nullptr: it had none when g_gamesSeen was `seen`
+    uint32_t seen = 0;
+    int ownLists = 0;  // OwnLists alive on this thread
+};
+thread_local Mine t_mine;
+
+GameList* GameOf(List* self) {
+    Mine& t = t_mine;
+    if (self == t.list && (t.game || t.seen == g_gamesSeen.load(std::memory_order_acquire))) return t.game;
+    // "None" may change: another thread resets the list (its mirror begins), then this one records in it.
+    t.seen = g_gamesSeen.load(std::memory_order_acquire);
+    t.game = Find(self, false);
+    t.list = self;
+    return t.game;
 }
 
-thread_local void* t_lastList = nullptr;
-thread_local GameList* t_lastGame = nullptr;
-
-// The mirror being recorded for `self`, if any. The hot path: one compare on the thread's cache.
-List* MirrorFor(List* self) {
-    if (!g_on.load(std::memory_order_relaxed)) return nullptr;
-    GameList* g;
-    if (self == t_lastList) {
-        g = t_lastGame;
-    } else {
-        g = Find(self, false);
-        t_lastList = self;
-        t_lastGame = g;
-    }
+// The mirror being recorded for `self`, if any. The hot path: one compare on the thread's own record. Whether mirroring is on is
+// asked at Reset only: a mirror that is begun gets every call of its list, or it would replay half a list.
+Mirror* MirrorFor(List* self) {
+    GameList* g = GameOf(self);
     if (!g) return nullptr;
     Mirror* m = g->current.load(std::memory_order_acquire);
-    return m && m->recording ? m->list : nullptr;
+    return m && m->recording ? m : nullptr;
 }
 
 // ---- The forwarding detours ------------------------------------------------------------------------------
@@ -169,82 +192,75 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         return o;
     }
 
-    // What the call binds by address, for the mirror (the replay's regions).
-    static void Observe(List* m, A... a) {
-        if constexpr (Slot == kSlotGfxCbv || Slot == kSlotCmpCbv || Slot == kSlotGfxSrv || Slot == kSlotCmpSrv ||
-                      Slot == kSlotGfxUav || Slot == kSlotCmpUav) {
-            const auto args = std::forward_as_tuple(a...);
-            const int kind = (Slot == kSlotGfxCbv || Slot == kSlotCmpCbv)   ? kRootCbv
-                             : (Slot == kSlotGfxSrv || Slot == kSlotCmpSrv) ? kRootSrv
-                                                                            : kRootUav;
-            Report(m, kind, static_cast<uint64_t>(std::get<1>(args)), 0);
+    // What the call does to the mirror's notes (nstereo/ListNotes.h): what it binds by address, transitions, passes.
+    static void Note(Mirror* m, A... a) {
+        namespace ns = nstereo;
+        const auto args = std::forward_as_tuple(a...);
+        if constexpr (Slot == kSlotGfxTable || Slot == kSlotCmpTable) {
+            m->notes.Table(Slot == kSlotCmpTable, std::get<0>(args), std::get<1>(args).ptr);
+        } else if constexpr (Slot == kSlotGfxCbv || Slot == kSlotCmpCbv) {
+            m->notes.Address(ns::kCountRootCbv, static_cast<uint64_t>(std::get<1>(args)));
+        } else if constexpr (Slot == kSlotGfxSrv || Slot == kSlotCmpSrv) {
+            m->notes.Address(ns::kCountRootSrv, static_cast<uint64_t>(std::get<1>(args)));
+        } else if constexpr (Slot == kSlotGfxUav || Slot == kSlotCmpUav) {
+            m->notes.Address(ns::kCountRootUav, static_cast<uint64_t>(std::get<1>(args)));
         } else if constexpr (Slot == kSlotCopyBuffer) {
             // (dst, dstOffset, src, srcOffset, bytes): the source, by its GPU address.
-            const auto args = std::forward_as_tuple(a...);
             ID3D12Resource* src = std::get<2>(args);
-            if (src) Report(m, kCopySource, ID3D12Resource_GetGPUVirtualAddress(src) + std::get<3>(args), std::get<4>(args));
-        } else if constexpr (Slot == kSlotGfxTable || Slot == kSlotCmpTable) {
-            const auto args = std::forward_as_tuple(a...);
-            Report(m, kTable, std::get<1>(args).ptr,
-                   std::get<0>(args) | (Slot == kSlotCmpTable ? kComputeBind : uint64_t{0}));
+            if (src) m->notes.CopySource(ID3D12Resource_GetGPUVirtualAddress(src) + std::get<3>(args), std::get<4>(args));
         } else if constexpr (Slot == kSlotGfxRootSig || Slot == kSlotCmpRootSig) {
-            const auto args = std::forward_as_tuple(a...);
-            Report(m, kRootSignature, reinterpret_cast<uint64_t>(std::get<0>(args)),
-                   Slot == kSlotCmpRootSig ? kComputeBind : uint64_t{0});
+            if (const NoteHooks* hooks = g_noteHooks.load(std::memory_order_relaxed))
+                m->notes.RootSignature(Slot == kSlotCmpRootSig, reinterpret_cast<uint64_t>(std::get<0>(args)), hooks->layout);
         } else if constexpr (Slot == kSlotIndirect || Slot == kSlotBundle) {
-            Report(m, kIndirect, 0, 0);
+            ++m->notes.counts.indirect;
         } else if constexpr (Slot == kSlotGfx32 || Slot == kSlotCmp32) {
-            Report(m, kRoot32, 0, 0);
+            ++m->notes.counts.bound[ns::kCountRoot32];
         } else if constexpr (Slot == kSlotImmediate) {
-            Report(m, kImmediate, 0, 0);
+            ++m->notes.counts.bound[ns::kCountImmediate];
+        } else if constexpr (Slot == kSlotBarrier) {
+            const D3D12_RESOURCE_BARRIER* b = std::get<1>(args);
+            for (UINT i = 0; b && i < std::get<0>(args); ++i) {
+                if (b[i].Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION) continue;
+                if (b[i].Flags & D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) continue;  // its END_ONLY half counts
+                const D3D12_RESOURCE_TRANSITION_BARRIER& t = b[i].Transition;
+                m->notes.transitions.push_back({reinterpret_cast<uint64_t>(t.pResource), t.Subresource,
+                                                static_cast<uint32_t>(t.StateBefore), static_cast<uint32_t>(t.StateAfter)});
+            }
         } else if constexpr (Slot == kSlotSetRts) {
             // (count, render targets, one range, depth target)
-            const auto args = std::forward_as_tuple(a...);
-            const D3D12_CPU_DESCRIPTOR_HANDLE* dsv = std::get<3>(args);
-            Report(m, kRenderTargets, std::get<0>(args), dsv ? dsv->ptr : 0);
-            const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs = std::get<1>(args);
-            if (std::get<0>(args) > 0 && rtvs) Report(m, kRenderTarget0, rtvs[0].ptr, dsv ? dsv->ptr : 0);
+            const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs = std::get<1>(args), *dsv = std::get<3>(args);
+            if (const NoteHooks* hooks = g_noteHooks.load(std::memory_order_relaxed))
+                hooks->targets(m->list, &m->notes, std::get<0>(args), std::get<0>(args) > 0 && rtvs ? rtvs[0].ptr : 0, dsv ? dsv->ptr : 0);
         }
-    }
-
-    static void Sampled(int64_t ticks) {
-        g_calls.fetch_add(kSampleEvery, std::memory_order_relaxed);
-        g_extraTicks.fetch_add(static_cast<uint64_t>(ticks > 0 ? ticks : 0) * kSampleEvery, std::memory_order_relaxed);
     }
 
     // The game's call, then its mirror's: the same method, the same arguments.
     static R Forward(List* self, A... a) {
         const F o = Orig();
-        List* m = MirrorFor(self);
-        if (m && ++t_sample >= kSampleEvery) {
-            // This one is timed: what the mirror adds (the observer and the second recording).
-            t_sample = 0;
-            const int64_t t0 = Ticks();
-            Observe(m, a...);
-            const int64_t t1 = Ticks();
-            if constexpr (std::is_void_v<R>) {
-                o(self, a...);
-                const int64_t t2 = Ticks();
-                o(m, a...);
-                Sampled((t1 - t0) + (Ticks() - t2));
-                return;
-            } else {
-                R r = o(self, a...);
-                const int64_t t2 = Ticks();
-                o(m, a...);
-                Sampled((t1 - t0) + (Ticks() - t2));
-                return r;
-            }
-        }
-        if (m) Observe(m, a...);
+        Mirror* m = MirrorFor(self);
         if constexpr (std::is_void_v<R>) {
             o(self, a...);
-            if (m) o(m, a...);
+            if (m) Second(o, m, a...);
         } else {
             R r = o(self, a...);
-            if (m) o(m, a...);
+            if (m) Second(o, m, a...);
             return r;
         }
+    }
+
+    // What the mirror adds: the notes and the second recording. Now and then it is timed.
+    static void Second(F o, Mirror* m, A... a) {
+        ++m->calls;
+        if (++m->sample < kSampleEvery) {
+            Note(m, a...);
+            o(m->list, a...);
+            return;
+        }
+        m->sample = 0;
+        const uint64_t t0 = __rdtsc();
+        Note(m, a...);
+        o(m->list, a...);
+        m->cycles += (__rdtsc() - t0) * kSampleEvery;
     }
 
     // OMSetRenderTargets (count, render targets, one range, depth target): the VR UI's redirect is decided once,
@@ -406,7 +422,7 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
     }
 
     static R STDMETHODCALLTYPE Hk(List* self, A... a) {
-        if (t_ownLists > 0) return Orig()(self, a...);
+        if (t_mine.ownLists > 0) return Orig()(self, a...);
         if constexpr (Slot == kSlotSetRts) {
             SetTargets(self, a...);
         } else if constexpr (Slot == kSlotClearRtv) {
@@ -510,15 +526,31 @@ void DetachLocked(Mirror* m) {
     if (m->pins == 0) g_free.push_back(m);
 }
 
-// A free mirror whose last replay is done, or a new one. g_poolMutex held. nullptr: none (the cap).
-Mirror* TakeFreeLocked(List* like) {
+// A free mirror whose last replay is done. g_poolMutex held. nullptr: none.
+Mirror* TakeFreeLocked() {
+    ID3D12Fence* asked = nullptr;  // all wait for one fence of ours: read once
+    uint64_t done = 0;
     for (size_t i = 0; i < g_free.size(); ++i) {
         Mirror* m = g_free[i];
-        if (m->fence && ID3D12Fence_GetCompletedValue(m->fence) < m->freeAt) continue;
+        if (m->fence) {
+            if (m->fence != asked) {
+                asked = m->fence;
+                done = ID3D12Fence_GetCompletedValue(asked);
+            }
+            if (done < m->freeAt) continue;
+        }
         g_free.erase(g_free.begin() + static_cast<ptrdiff_t>(i));
         return m;
     }
-    if (g_all.size() >= kMaxMirrors) return nullptr;
+    return nullptr;
+}
+
+// A new mirror, closed. g_poolMutex NOT held: the other threads record meanwhile. nullptr: the cap, or Direct3D refused.
+Mirror* Make(List* like) {
+    {
+        std::lock_guard lock(g_poolMutex);
+        if (g_all.size() >= kMaxMirrors) return nullptr;
+    }
     ID3D12Device* device = nullptr;
     if (FAILED(ID3D12GraphicsCommandList10_GetDevice(like, IID_ID3D12Device, reinterpret_cast<void**>(&device))) ||
         !device)
@@ -538,6 +570,7 @@ Mirror* TakeFreeLocked(List* like) {
         return nullptr;
     }
     Wait(g_close)(m->list);  // made open: closed until its first use
+    std::lock_guard lock(g_poolMutex);
     g_all.push_back(m);
     g_byList[m->list] = m;
     g_made.fetch_add(1, std::memory_order_relaxed);
@@ -547,33 +580,45 @@ Mirror* TakeFreeLocked(List* like) {
 HRESULT STDMETHODCALLTYPE HkReset(List* self, ID3D12CommandAllocator* alloc, ID3D12PipelineState* pso) {
     const PFN_Reset reset = Wait(g_reset);
     const HRESULT hr = reset(self, alloc, pso);
-    if (t_ownLists > 0) return hr;
+    if (t_mine.ownLists > 0) return hr;
     if (const PaletteEvent watch = g_watchEvent.load(std::memory_order_relaxed)) watch(self, kPalReset, reinterpret_cast<uint64_t>(pso), 0, 0);
     if (const IconEvent icons = g_iconEvent.load(std::memory_order_relaxed)) icons(self, kIconReset, {reinterpret_cast<uint64_t>(pso)});
     if (const PaletteEvent fn = g_paletteEvent.load(std::memory_order_relaxed)) {
         fn(self, kPalReset, 0, 0, 0);
         fn(self, kPalPipeline, reinterpret_cast<uint64_t>(pso), 0, 0);
     }
-    GameList* g = Find(self, false);
+    GameList* g = GameOf(self);
     if (!g && (!g_on.load(std::memory_order_relaxed) || FAILED(hr))) return hr;
+    // Asked every time: a list freed by the game may have left its address to one of another type.
+    const bool direct = ID3D12GraphicsCommandList10_GetType(self) == D3D12_COMMAND_LIST_TYPE_DIRECT;
     if (!g) {
-        if (ID3D12GraphicsCommandList10_GetType(self) != D3D12_COMMAND_LIST_TYPE_DIRECT) return hr;
+        if (!direct) return hr;
         g = Find(self, true);
+        t_mine.list = self;
+        t_mine.game = g;
     }
-    t_lastList = self;
-    t_lastGame = g;
-    std::lock_guard lock(g_poolMutex);
-    if (Mirror* old = g->current.exchange(nullptr, std::memory_order_acq_rel)) DetachLocked(old);
-    if (FAILED(hr) || !g_on.load(std::memory_order_relaxed)) return hr;
-    Mirror* m = TakeFreeLocked(self);
+    const bool wanted = SUCCEEDED(hr) && direct && g_on.load(std::memory_order_relaxed);
+    Mirror* m = nullptr;
+    {
+        std::lock_guard lock(g_poolMutex);
+        if (Mirror* old = g->current.exchange(nullptr, std::memory_order_acq_rel)) DetachLocked(old);
+        if (wanted) m = TakeFreeLocked();
+    }
+    if (!wanted) return hr;
+    if (!m) m = Make(self);
     if (!m) {
         g_noFree.fetch_add(1, std::memory_order_relaxed);
         return hr;
     }
+    // Nobody else knows it now. Giving its allocator's memory back can take long: without the pool's lock, which every list's
+    // Reset and Close, each submit and the Present need.
     if (FAILED(ID3D12CommandAllocator_Reset(m->alloc)) || FAILED(reset(m->list, m->alloc, pso))) {
+        std::lock_guard lock(g_poolMutex);
         g_free.push_back(m);
         return hr;
     }
+    m->notes.Begin();
+    if (const NoteHooks* hooks = g_noteHooks.load(std::memory_order_relaxed)) hooks->begin(m->list);
     m->recording = true;
     m->closed = false;
     m->owner = g;
@@ -585,15 +630,25 @@ HRESULT STDMETHODCALLTYPE HkReset(List* self, ID3D12CommandAllocator* alloc, ID3
 HRESULT STDMETHODCALLTYPE HkClose(List* self) {
     const PFN_Close close = Wait(g_close);
     const HRESULT hr = close(self);
-    if (t_ownLists > 0) return hr;
-    GameList* g = (self == t_lastList) ? t_lastGame : Find(self, false);
+    if (t_mine.ownLists > 0) return hr;
+    GameList* g = GameOf(self);
     if (!g) return hr;
     Mirror* m = g->current.load(std::memory_order_acquire);
-    if (m && m->recording) {
+    if (!m) return hr;
+    if (m->recording) {
         const HRESULT h2 = close(m->list);
+        if (const NoteHooks* hooks = g_noteHooks.load(std::memory_order_relaxed)) hooks->closed(m->notes);
+        g_calls.fetch_add(m->calls, std::memory_order_relaxed);
+        g_extraCycles.fetch_add(m->cycles, std::memory_order_relaxed);
+        m->calls = m->cycles = 0;
         std::lock_guard lock(g_poolMutex);
         m->recording = false;
         m->closed = SUCCEEDED(h2) && SUCCEEDED(hr);
+    } else if (SUCCEEDED(hr)) {
+        // It was open, and not by a Reset we saw: a new list at a freed one's address (they are made open). What `m` holds is
+        // the freed one's.
+        std::lock_guard lock(g_poolMutex);
+        m->closed = false;
     }
     return hr;
 }
@@ -624,8 +679,8 @@ bool Allowed(void* target, const char* what) {
 
 }  // namespace
 
-OwnLists::OwnLists() { ++t_ownLists; }
-OwnLists::~OwnLists() { --t_ownLists; }
+OwnLists::OwnLists() { ++t_mine.ownLists; }
+OwnLists::~OwnLists() { --t_mine.ownLists; }
 
 bool Install(void* devicePtr) {
     if (g_installed.exchange(true)) return true;
@@ -725,7 +780,7 @@ bool Install(void* devicePtr) {
 
 bool Installed() { return g_installed.load(std::memory_order_acquire) && g_hooked.load() > 0; }
 
-void SetBindObserver(BindObserver fn) { g_observer.store(fn, std::memory_order_release); }
+void SetNoteHooks(const NoteHooks* hooks) { g_noteHooks.store(hooks, std::memory_order_release); }
 
 void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared, DrawObserver drawn) {
     g_redirect.store(redirect, std::memory_order_release);
@@ -761,6 +816,14 @@ Mirror* MirrorOfList(void* list) {
 }
 }  // namespace
 
+void NotesOf(void* const* mirrors, size_t n, const nstereo::ListNotes** out) {
+    std::lock_guard lock(g_poolMutex);
+    for (size_t i = 0; i < n; ++i) {
+        const Mirror* m = MirrorOfList(mirrors[i]);
+        out[i] = m ? &m->notes : nullptr;
+    }
+}
+
 void Release(void* const* mirrors, size_t n, void* fence, uint64_t value) {
     std::lock_guard lock(g_poolMutex);
     for (size_t i = 0; i < n; ++i) {
@@ -790,7 +853,12 @@ Stats GetStats() {
     s.recordings = g_recordings.load();
     s.noFree = g_noFree.load();
     s.calls = g_calls.load(std::memory_order_relaxed);
-    s.extraTicks = g_extraTicks.load(std::memory_order_relaxed);
+    // Its rate, from the two clocks since the mod was loaded (constant on every processor the game runs on).
+    const int64_t ticks = Ticks() - g_startTicks;
+    const uint64_t cycles = __rdtsc() - g_startCycles;
+    s.extraTicks = cycles ? static_cast<uint64_t>(static_cast<double>(g_extraCycles.load(std::memory_order_relaxed)) *
+                                                  static_cast<double>(ticks) / static_cast<double>(cycles))
+                          : 0;
     return s;
 }
 

@@ -4,7 +4,8 @@
 // change the button icons to the icons of the OpenXR input". docs/BUTTONS.md has the whole table.
 //
 //   PressFor   which part of the controllers does what the game's button says. Not a table of its own: it is read backwards out of
-//              the layout (input/PadMap.h) and the change of B and X in play (input/PlayButtons.h), so it follows them.
+//              the layout (input/PadMap.h) and the change of B and X in play (input/PlayButtons.h), so it follows them; and in play the right stick's
+//              up and down are the D-pad's (input/StickDpad.h).
 //   Render     its picture, drawn anew for every size out of a few lines and circles: no picture files, nobody else's artwork.
 //
 // White lines with an L or an R for the hand. What is pushed in is filled: a stick's top for its click, the part of the controller that
@@ -20,6 +21,7 @@
 
 #include "input/PadMap.h"
 #include "input/PlayButtons.h"
+#include "input/StickDpad.h"
 
 namespace rv::buttonart {
 
@@ -137,7 +139,12 @@ inline Press PressFor(Button b, Context c, const padmap::Row* layout = padmap::k
         }
         return {true, r.source, WayOf(b)};
     }
-    // The controllers have no D-pad. In a menu the left stick goes the same ways (docs/PRIOR-WORK.md 4: it moves the rows).
+    // The controllers have no D-pad. In play its up and down are pushes of the right stick; in a menu the left stick goes the same ways
+    // (docs/PRIOR-WORK.md 4: it moves the rows).
+    if (c == Context::Play && (b == Button::DUpDown || (bit && (bit == padmap::kStickUp || bit == padmap::kStickDown)))) {
+        const Press stick = PressFor(Button::RStick, c, layout, rows);
+        return {stick.bound, stick.source, WayOf(b)};
+    }
     if (c == Context::Menu && IsDPad(b)) {
         const Press stick = PressFor(Button::LStick, c, layout, rows);
         return {stick.bound, stick.source, WayOf(b)};
