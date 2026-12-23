@@ -12,6 +12,7 @@
 
 #include "blade/BladeRide.h"
 #include "body/BoostSteer.h"
+#include "body/Legs.h"
 #include "bridge/Bridge.h"
 #include "bridge/MoveObjects.h"
 #include "bridge/Objects.h"
@@ -183,12 +184,19 @@ void Tick(const Reads& r) {
     in.pause = r.still || !padOk || !headOk;
 
     const bool moveOk = r.player && ReadMove(m, t, r.player, r.now, sec);
+    static uint64_t ac = 0;
+    if (r.player && r.player != ac) {
+        ac = r.player;
+        g_watch.Reset();  // another AC may boost at another speed
+    }
     BoostIn b;
     b.ok = moveOk && in.active;
     b.button = padOk && (pad.pad.buttons & padmap::kLeftThumb) != 0;
     b.noFall = g_frame.noFall;
     b.speed = camwrite::Len(g_frame.real);
     b.side = r.camOk ? bodylock::Wrap(FwdYawDeg(g_frame.real) - FwdYawDeg(r.camFwd)) : 180.0f;
+    const legs::Kind on = legs::Now();
+    b.hovers = on == legs::Kind::Four || on == legs::Kind::Unknown;
     b.dt = r.still ? 0 : dt;
     const bool boost = g_watch.Tick(b);
     in.boost = boost;
@@ -208,9 +216,9 @@ void Tick(const Reads& r) {
     if (boost && moveOk && g_watch.reached() && !r.still) g_climb.Step(in.cam, climb, g_frame.real.y, dt);
     if (stick != 0) g_steered = true;
     if (!boost && g_boostWas && g_cfg.log)
-        Log("boost: over after %.1f s: it rose %+.0f m; the game's camera between %+.0f and %+.0f deg, the AC's way between %+.0f and %+.0f; it climbed %.2f deg for "
+        Log("boost: over after %.1f s, %s (%s; its boosts hold %.0f m/s): it rose %+.0f m; the game's camera between %+.0f and %+.0f deg, the AC's way between %+.0f and %+.0f; it climbed %.2f deg for "
             "each degree of the camera (%.1f s of it tilted)%s; a full stick tilts %+.0f deg/s, %s",
-            g_climb.seconds(), g_climb.rose(), g_climb.camLeast(), g_climb.camMost(), g_climb.least(), g_climb.most(), g_climb.share(), g_climb.tilted(),
+            g_climb.seconds(), BoostWatch::EndText(g_watch.end()), legs::KindText(on), g_watch.own(), g_climb.rose(), g_climb.camLeast(), g_climb.camMost(), g_climb.least(), g_climb.most(), g_climb.share(), g_climb.tilted(),
             g_steered ? "" : "; not steered", g_ctl.measured() ? g_ctl.slope() : g_ctl.FullRate(), g_ctl.measured() ? "measured" : "assumed");
     g_boostWas = boost;
     if (g_ctl.limit() != g_limitWas) {
