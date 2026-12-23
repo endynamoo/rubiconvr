@@ -94,6 +94,10 @@ const AddressDef kDefs[kAddrCount] = {
      {"48 8B 0D ?? ?? ?? ?? 44 8B 49 30 45", kRip7, 0x2CEACC5}, "GAME-SOUNDS.md"},
     {Addr::SoundEvents, "Wwise's events", AddrKind::Global, rva1900::kSoundEvents,
      {"48 8B 35 ?? ?? ?? ?? 8B F9 48 81 C6 40 02", kRip7, 0xBE9082}, "GAME-SOUNDS.md"},
+    {Addr::CSFlipper, "CSFlipper", AddrKind::Global, rva1900::kCSFlipper,
+     {"48 8B 05 ?? ?? ?? ?? C7 40 08 08 00", kRip7, 0x4CEF01}, "KILL-SLOWMO.md"},
+    {Addr::CSFlipperVtable, "CSFlipper vtable", AddrKind::Vtable, rva1900::kCSFlipperVtable,
+     {"48 8D 05 ?? ?? ?? ?? 48 89 01 C3 FF", kRip7, 0x1241FFE}, "KILL-SLOWMO.md"},
 };
 
 // Whether the RVA lies in a section of the right kind for what it is.

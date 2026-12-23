@@ -82,6 +82,8 @@ address).
 | CSFD4TraceSfxIns vtable | `+0x3B106D8` | vtable | SWORD-EFFECT |
 | effect location, matrix vtable | `+0x3A78D00` | vtable | SWORD-EFFECT |
 | effect location, character's matrix vtable | `+0x382D908` | vtable | SWORD-EFFECT |
+| `CSFlipper`, the game's clock | `+0x4F30F38` | global | KILL-SLOWMO |
+| CSFlipper vtable | `+0x3B773D0` | vtable | KILL-SLOWMO |
 
 **How the signatures were made** (our own read of the exe, read-only, the game not run): numpy finds every
 4-byte RIP-relative displacement in the plain `.text` that names the address; of those, the
@@ -143,6 +145,8 @@ offsets live, then add the new build next to (or in place of) `kKnownBuild`.
 | `MoveRead` | WorldChrMan, PlayerIns vtable, the physics and movement modules' vtables | no |
 | `MoveWrite` | the same | yes (known build only): a velocity asked for one frame, by the game's own two channels for it ([SWORD-PUSH.md](SWORD-PUSH.md)) |
 | `EffectRead` | CSSfx manager, the two effect vtables, the matrix location's vtable | no by itself; with `on` and `way memory` in rubiconvr_sword_effect.txt an effect's clocks and its stop bit ([SWORD-EFFECT.md](SWORD-EFFECT.md)) |
+| `ClockRead` | CSFlipper and its vtable | no |
+| `ClockWrite` | the same | yes (known build only): the world's speed and its countdown, for a moment after a sword's kill ([KILL-SLOWMO.md](KILL-SLOWMO.md)) |
 
 The word `weapons` in rubiconvr_sword_push.txt reads the game's weapon rows and names once (`bridge/WeaponRows.h`): two fixed places in the known
 build (`+0x4E27300`, `+0x4E256D8`), without signatures, read-only.

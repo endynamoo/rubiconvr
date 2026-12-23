@@ -39,6 +39,8 @@ enum class Feature : uint8_t {
     MovieRead,     // whether a full-screen movie plays (the director, DIRECTOR.md)
     PartsRead,     // the arm weapons' own bones (RELOAD-PARTS.md)
     SoundRead,     // which sounds the game starts, on what (GAME-SOUNDS.md)
+    ClockRead,     // the game's clock: a frame's seconds, the world's speed (KILL-SLOWMO.md)
+    ClockWrite,    // the world's speed for a moment, by the game's own two fields (slow motion at a sword's kill)
     Count
 };
 inline constexpr int kFeatureCount = static_cast<int>(Feature::Count);
@@ -94,6 +96,8 @@ inline constexpr FeatureDef kFeatureDefs[kFeatureCount] = {
     {Feature::PartsRead, "weapon parts read", false,
      {Addr::AsmModelVtable, Addr::PartModelVtable, Addr::PoserVtable, Addr::AnimPoseVtable}, 4},
     {Feature::SoundRead, "sound read", false, {Addr::SoundCounter, Addr::SoundPlaying, Addr::SoundObjects, Addr::SoundEvents}, 4},
+    {Feature::ClockRead, "clock read", false, {Addr::CSFlipper, Addr::CSFlipperVtable}, 2},
+    {Feature::ClockWrite, "clock write", true, {Addr::CSFlipper, Addr::CSFlipperVtable}, 2},
 };
 
 inline uint32_t Bit(Feature f) { return 1u << static_cast<int>(f); }

@@ -58,6 +58,8 @@ TARGETS = {
     "SoundPlaying": (0x4FD62B8, "load"),
     "SoundObjects": (0x4FD6330, "load"),
     "SoundEvents": (0x4FD6310, "load"),
+    "CSFlipper": (0x4F30F38, "load"),
+    "CSFlipperVtable": (0x3B773D0, "lea"),
 }
 
 path = sys.argv[1]
