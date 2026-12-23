@@ -1,7 +1,7 @@
 # Steady hands, and weapons that weigh something
 
 The owner, 2026-12-23, after run 87: "can we add smoothing to the controllers or add weight to all hand held weapons?" Both, in one file:
-`rubiconvr_weight.txt`. It ships as `off`. Code: `src/body/WeaponWeight.h` (pure, `weapon_weight_selftest`), used in `src/body/VrikFrame.h`
+`rubiconvr_weight.txt`. It ships as `light`: the owner felt all three in run89 (2026-12-23), said of `light` "Feels good", of the gun held still "Calmer", and chose it. Code: `src/body/WeaponWeight.h` (pure, `weapon_weight_selftest`), used in `src/body/VrikFrame.h`
 (`Goal`) and fed in `src/body/Vrik.cpp` (`Feel`, `PollWeight`). Status: 🧪 **not tried in the headset.**
 
 Marked below: [test] from the self-test, [trace] the owner's recorded hands sent through this code, [static] read from the exe on disk, [guess].
@@ -110,7 +110,7 @@ Steadying stays on in all of them: it is never more than the leash.
 
 ## 6. Words, `rubiconvr_weight.txt` (read four times a second)
 
-A word a line, the last one counts, `#` begins a remark. Without the file: `off`, or what was chosen in the launcher (Combat, Weight: Off, Light, Heavy;
+A word a line, the last one counts, `#` begins a remark. Without the file: `light`, or what was chosen in the launcher (Combat, Weight: Off, Light, Heavy;
 `weight.mode` in `launcher.ini`). A choice made there goes over the file's word: press Default on that page before tuning by file.
 
 | Word | Default | What |

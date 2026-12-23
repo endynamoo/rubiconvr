@@ -65,7 +65,7 @@ enum class Id { Sharpness, Edges, World, Interface, Height, Follow, Angle, Steer
 inline constexpr Setting kSettings[] = {
     {On::Graphics, Kind::Number, L"Sharpness", L"How crisp the edges are.", {}, 0, 100, 10, L" %", As::Percent, false,
      {{L"rubiconvr_upscale.txt", "sharpness", "sharpness"}}, 50},
-    {On::Graphics, Kind::Switch, L"Edges", L"Smooths the small stairs along slanted edges.", {}, 0, 1, 1, L"", As::Named, true,
+    {On::Graphics, Kind::Switch, L"Edges", L"Smooths the small stairs along slanted edges.", {}, 0, 1, 1, L"", As::Named, false,
      {{L"rubiconvr_upscale.txt", "edges", "edges", "smaa"}}},
     {On::Headset, Kind::Number, L"World", L"How large the world around you looks. 100 is its true size.", {}, 50, 200, 10, L" %", As::Inverse, true,
      {{L"rubiconvr_native.txt", "scale", "scale"}}, 100},
@@ -90,7 +90,7 @@ inline constexpr Setting kSettings[] = {
     {On::Combat, Kind::Switch, L"Line", L"A short line shows where each gun points.", {}, 0, 1, 1, L"", As::OnOff, false,
      {{L"rubiconvr_aim_dots.txt", "mode"}}, 0},
     {On::Combat, Kind::Choice, L"Weight", L"Your guns turn a little after your hands, the heavier the later. Your hands get steadier too.", {L"Off", L"Light", L"Heavy"}, 0, 2, 1, L"",
-     As::Word, true, {{L"rubiconvr_weight.txt", "mode"}}, 0},
+     As::Word, false, {{L"rubiconvr_weight.txt", "mode"}}, 0},
     {On::Combat, Kind::Number, L"Vibration", L"How strongly reloads, holsters and the sword are felt.", {}, 0, 200, 10, L" %", As::Percent, false,
      {{L"rubiconvr_reload.txt", "haptics", "haptics"}, {L"rubiconvr_holsters.txt", "haptics", "haptics"}, {L"rubiconvr_sword.txt", "haptics", "haptics"}}, 100},
 };

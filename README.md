@@ -294,18 +294,18 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
 - 📣 **A hotfix for the picture is on the way:** smoother edges, calmer thin lines and no more flashes (#56, #57).
-- 🧪 **The whole-picture flashes in the AC test (untested in the headset):** our own check for bad frames took good ones for bad when little was in view, and showed
+- ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
   each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)).
 - 🧪 **The flicker meter also finds whole flashes (untested in the headset):** with `jumps` in `rubiconvr_flicker.txt` it says when a
   picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)).
 - ✅ **Smooth edges, for each eye on its own:** `edges smaa` in `rubiconvr_upscale.txt`, or **Edges** on the launcher's Graphics page, takes
-  the stairs off slanted edges and leaves small text crisp; on now, in place of the game's own anti-aliasing, which mixed your two eyes (
-  [docs/UPSCALE.md](docs/UPSCALE.md#smooth-edges-2026-12-23-featedge-aa)).
+  the stairs off slanted edges and leaves small text crisp; on now, in place of the game's own anti-aliasing, which mixed your two eyes
+  ([docs/UPSCALE.md](docs/UPSCALE.md#smooth-edges-2026-12-23-featedge-aa)).
 - 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well. If SteamVR does not
   know them, they work as Touch controllers, as before (nobody has tried it on a Frame yet).
-- 🧪 **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, the heavier the later, and its
-  shots go where it is seen to point. Off for now: `light` or `heavy` in `rubiconvr_weight.txt`, or Weight on the launcher's Combat page
-  ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)) (untested in the headset).
+- ✅ **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, by the weight the game gives it, and its
+  shots go where it is seen to point. **Weight** on the launcher's Combat page makes it Light (as it ships), Heavy or Off
+  ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).

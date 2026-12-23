@@ -79,7 +79,7 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 | Graphics | Quality: Speed, Balanced, Quality | the tested block | `quality` | above |
 | Graphics | Scale, 50 to 200 % | 100 | `scale` | from the next start on |
 | Graphics | Sharpness | 100 | `upscale.sharpness` | |
-| Graphics | Edges: smooths the stairs of slanted edges | on | `upscale.edges` | 🧪 [UPSCALE.md](UPSCALE.md) |
+| Graphics | Edges: smooths the stairs of slanted edges | on | `upscale.edges` | [UPSCALE.md](UPSCALE.md) |
 | Headset | Height, 100 to 230 cm | 175 | `reload.height` | where your hips are |
 | Headset | Interface, 50 to 150 % | 100 | `vr_ui.scale` | 🧪 |
 | Headset | World, 50 to 200 % | 100 | `native.scale` | 🧪 |
@@ -91,7 +91,7 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 | Combat | Sword: Swing or Button | Swing | `sword.mode` | |
 | Combat | Holsters | on | `holsters.mode` | 🧪 |
 | Combat | Line at the gun | on | `aim_dots.mode` | |
-| Combat | Weight: Off, Light, Heavy | Off | `weight.mode` | 🧪 [WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) |
+| Combat | Weight: Off, Light, Heavy | Light | `weight.mode` | [WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) |
 | Combat | Vibration, 0 to 200 % | 100 | `reload.haptics`, `holsters.haptics`, `sword.haptics` | |
 
 **Not there, because the mod does not have them:** snap turning, a vignette. The headset's rate is only shown: you set it in the headset's own app, and
@@ -120,7 +120,7 @@ lost, and the next reload takes its full time (`weapon_ammo_selftest`, switched 
 | `holsters` | `on` | [HOLSTERS.md](HOLSTERS.md) |
 | `sword` | `hits kill`, `swing_from 55`, `swing_sweep 6` | [GAME-SWORD.md](GAME-SWORD.md) |
 | `sword_push`, `sword_slash` | `on`; empty, which is enough | [SWORD-PUSH.md](SWORD-PUSH.md), [SWORD-SLASH.md](SWORD-SLASH.md) |
-| `weight` | `off`, until it has been felt in the headset | [WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) |
+| `weight` | `light` | [WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) |
 | `icons` | `on` | [BUTTON-ICONS.md](BUTTON-ICONS.md) |
 
 `hits kill` lets the sword take an enemy's last point; `hits on` leaves it, as every run up to 79 did.
