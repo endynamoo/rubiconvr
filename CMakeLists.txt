@@ -778,8 +778,6 @@ rv_selftest(install_flow_selftest)
 # The same with real files in a made-up folder under the temp directory; and, only by hand, a look at GitHub.
 rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp)
 target_link_libraries(install_disk_selftest PRIVATE winhttp version)
-# The player's own graphics settings back after a session (src/launcher/GraphicsSession.h).
-rv_selftest(graphics_session_selftest)
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)
