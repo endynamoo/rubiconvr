@@ -952,6 +952,7 @@ void RunJob(const Job& job, HANDLE event) {
         uint32_t notes = guardNote.keep ? flicker::kNoteWithheld : 0u;
         if (guardNote.judged && nstereo::guard::Elsewhere(guardNote.result.verdict) && !guardNote.relabel) notes |= flicker::kNoteOtherCamera;
         if (guardNote.judged && guardNote.result.verdict == nstereo::guard::Verdict::Unknown) notes |= flicker::kNoteNoCamera;
+        if (guardNote.relabel) notes |= flicker::kNoteRelabelled;
         if (saved.empty()) notes |= flicker::kNoteRightAsLeft;
         if (stale || overwritten) notes |= flicker::kNoteRightPart;
         flicker::g_notes.Add(job.frame, notes);

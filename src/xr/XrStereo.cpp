@@ -359,6 +359,8 @@ void MeasureFlicker(ID3D12GraphicsCommandList* list, int li, const stereo::EyeIm
     flicker::PairInfo info;
     info.gameFrame = pair[0].gameFrame;
     info.headFrame = g_frameId;
+    info.haveCamera = pair[0].haveCamera;  // the camera of the pose it is shown with
+    for (int i = 0; i < 16; ++i) info.world[i] = pair[0].camera[i];
     for (int e = 0; e < 2; ++e) {
         src[e] = {g_chains[e].images[index[e]].texture, D3D12_RESOURCE_STATE_RENDER_TARGET, g_chainFormat, g_chainW, g_chainH,
                   0, 0, g_chainW, g_chainH};

@@ -541,6 +541,8 @@ target_sources(rubiconvr PRIVATE
 )
 # What counts as flicker, on made-up pictures; the switch file; the notes about each frame (flicker/FlickerMath.h).
 rv_selftest(flicker_selftest)
+# Whole-picture jumps: a picture that does not sit where the pose it is shown with says (flicker/JumpMath.h).
+rv_selftest(jump_selftest)
 # The shrinking and the way back on WARP, and the whole meter with a made-up headset thread.
 rv_selftest(flicker_gpu_selftest SOURCES src/flicker/FlickerGpu.cpp src/flicker/FlickerMeter.cpp)
 target_compile_definitions(flicker_gpu_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)

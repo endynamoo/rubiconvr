@@ -12,6 +12,7 @@
 
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "flicker/JumpMath.h"
 #include "nstereo/PngWrite.h"
 
 namespace rv::flicker::meter {
@@ -49,6 +50,8 @@ struct Lent {
 std::atomic<Lent*> g_fresh{nullptr}, g_spent{nullptr};
 std::atomic<uint64_t> g_want{0};      // width << 32 | height the XR thread would like one for; 0: it has one
 std::atomic<uint64_t> g_noRoom{0};    // pairs not measured: no free place (the meter's thread was late)
+std::atomic<uint64_t> g_sized{0};     // width << 32 | height of the last pair of another size than the one measured (it gets no measure)
+std::atomic<uint32_t> g_sizes{0};     // ... how many
 
 // The session: written at its start and end only, read by the meter's thread when it makes a Lent.
 std::mutex g_sessionMutex;
@@ -170,6 +173,8 @@ private:
         if (!was) {
             meter_.Forget();
             meter_.Take();
+            jumps_.Forget();
+            jumps_.Take();
             cost_ = {};
             g_noRoom.store(0, std::memory_order_relaxed);
             nextLog_ = Ms() + 1000.0;
@@ -225,6 +230,7 @@ private:
         delete lent_;
         lent_ = nullptr;
         meter_.Forget();
+        jumps_.Forget();
     }
 
     // ---- The pairs the GPU is done with ----
@@ -237,13 +243,17 @@ private:
             FrameNote note;
             if (g_notes.Read(d.info.gameFrame, &note)) {
                 d.info.notes = note.bits;
-                d.info.haveCamera = note.haveCamera;
-                std::copy(std::begin(note.world), std::end(note.world), std::begin(d.info.world));
                 d.info.shift = note.shift;
+                if (!d.info.haveCamera) {  // else the one it is shown with, which can be another frame's
+                    d.info.haveCamera = note.haveCamera;
+                    std::copy(std::begin(note.world), std::end(note.world), std::begin(d.info.world));
+                }
             }
             const uint8_t* const eyes[2] = {d.eye[0], d.eye[1]};
             Finding f;
             const bool found = meter_.Push(d.info, eyes, d.pitch, cfg_, &g_notes, &f);
+            jump::Jump j;
+            const bool jumped = cfg_.jumps && jumps_.Push(d.info, eyes, d.pitch, static_cast<float>(cfg_.jumps) * 0.1f, &g_notes, &j);
             lent_->gpu->Free();
             const double ms = Ms() - t0;
             ++cost_.count;
@@ -257,6 +267,7 @@ private:
                 cost_.gpuMost = std::max(cost_.gpuMost, d.gpuMs);
             }
             if (found) Found(f, done);
+            if (jumped) Found(jump::ToFinding(j), done);
         }
     }
 
@@ -315,6 +326,12 @@ private:
             "most %.2f)%s",
             SecondMore(s).c_str(), cost_.gpuMs / g, cost_.gpuMost, cost_.cpuUs / n, cost_.cpuMost, cost_.judgeMs / n, cost_.judgeMost,
             notPulled_ ? "; a picture's images were gone too soon" : "");
+        if (cfg_.jumps) Log("flicker: %s", jump::SecondText(jumps_.Take()).c_str());
+        if (const uint32_t sizes = g_sizes.exchange(0, std::memory_order_relaxed)) {
+            const uint64_t to = g_sized.load(std::memory_order_relaxed);
+            Log("flicker: the eye images changed their size %u times this second (one was %u x %u): the whole picture jumps with it", sizes,
+                static_cast<unsigned>(to >> 32), static_cast<unsigned>(to));
+        }
         cost_ = {};
         notPulled_ = 0;
     }
@@ -324,6 +341,7 @@ private:
     FILETIME fileTime_{};
     double nextFile_ = 0, nextLog_ = 0, retryAt_ = 0, nextPicture_ = 0;
     Meter meter_;
+    jump::Judge jumps_;
     Lent* lent_ = nullptr;   // the one alive, wherever it is
     Lent* spent_ = nullptr;  // the same, back from the XR thread, until the GPU is past it
     Cost cost_;
@@ -389,6 +407,10 @@ void Record(ID3D12GraphicsCommandList* list, int li, const EyeSource src[2], Pai
     }
     if (!Asked() || x_lent->recall.load(std::memory_order_acquire) || x_lent->session != g_session.load(std::memory_order_relaxed) ||
         !x_lent->gpu->Fits(src[0].w, src[0].h)) {
+        if (!x_lent->gpu->Fits(src[0].w, src[0].h)) {
+            g_sized.store(static_cast<uint64_t>(src[0].w) << 32 | src[0].h, std::memory_order_relaxed);
+            g_sizes.fetch_add(1, std::memory_order_relaxed);
+        }
         HandBack();
         return;
     }
