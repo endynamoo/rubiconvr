@@ -321,6 +321,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
   and weight for your guns come with it (#56, #57, #58).
 - ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
+- 🧪 **Your gun stays in your hand while you fire on the move (untested in the headset):** in a long burst the game rewrites only part of the arm, and the gun and the fingers slid off
+  the hand; now each weapon has one hold, learned once. And a quick step to the side no longer swings your arms round you for one picture
+  ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#14-the-hold-of-a-weapon-2026-12-23-after-runs-88-and-89)).
+- 📣 **A hotfix for the picture is on the way:** smoother edges, calmer thin lines and no more flashes (#56, #57).
+- 🧪 **The whole-picture flashes in the AC test (untested in the headset):** our own check for bad frames took good ones for bad when little was in view, and showed
   each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)).
 - 🧪 **No more jumps of the whole view while you turn with the stick (untested in the headset):** four times a second one picture stood back by a
   frame of the turn, because the mod looked at its settings files at the wrong moment ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)).

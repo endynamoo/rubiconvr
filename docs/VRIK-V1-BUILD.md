@@ -439,11 +439,13 @@ between two frames 2.1 deg (R_Hand, 250 deg/s); held back by joint_speed 0`
 
 ### 12.8 Known and open
 
-- A write at `pose` is last frame's answer on this frame's body: one frame late when the game moves the body.
+- A write at `pose` is last frame's answer on this frame's body: one frame late when the game moves the body. Since 2026-12-23 a
+  body that has turned away meanwhile gets the arms solved again for its new facing ([section 15](#15-the-facing-the-frame-is-drawn-with-2026-12-23)).
 - The chest's turn uses the physics body's yaw only, not a tilt of the whole body, if the game ever gives it one.
 - Weapons, back units and hit places that hang from the upper body turn with it on screen; what the game itself
   aims and fires from is not changed.
-- The forearm's twist helpers stay as the game has them, so a far-turned hand twists at the wrist alone.
+- The forearm's twist helpers stay as the game has them (but for the time of a shot or a reload, section 14), so a far-turned hand
+  twists at the wrist alone.
 
 Sources: our own run logs (run27, run32, run33/35, run41, run51) and docs ([VRIK-BODIES.md](VRIK-BODIES.md),
 [AC-EYES.md](AC-EYES.md), [BODY-LOCK.md](BODY-LOCK.md)); the OpenXR specification for the grip pose's axes
@@ -469,3 +471,79 @@ it. `hand wrist`: the hand bone, as before.
 `vrik_frame_selftest <rubiconvr_hand_trace.csv>` plays a run's own hands against a moving AC. It assumes that the frame is drawn with
 the answer and the matrix of its own camera write. Open: whether `at pose` draws last frame's answer (the test prints what that
 costs), and arm snaps of up to 45 deg a frame when the body drops 3 m in a quarter of a second with the hand at the shoulder.
+
+## 14. The hold of a weapon (2026-12-23, after runs 88 and 89)
+
+The owner: "Look at my hand as it fires it sends the weapon to the left and breaks bones". Marked: **[seen]** in the recording,
+**[log]**, **[calculated]** from the log's lines, **[static]** read in our source, **[test]** `arm_grip_selftest`, **[guess]**.
+
+### What happened
+
+- From one picture to the next the gun stands half a metre to the left of the hand, then the fingers come off too; the arm stays where it
+  is, the barrel keeps its direction [seen: run88, video 24.05 to 25.9 s; run89, 20.1 and 134.2 s].
+- The solve's own numbers have it: the gun's place against the hand's, from the ray, the goals and the angles in the once-a-second lines.
+  It is 1.9 m along the barrel and 0.2 to 0.4 to the left as long as all is well. In the bursts that broke it went to 1.45 and 1.2 (run88,
+  11:17:11), 0.8 and 1.5 (run88, 11:20:34 to 39), 0.9 and 2.4 (run89, 11:28:32 to 35) [calculated]. The same second says `miss 0.00 m` and `0.00 deg off
+  the controller's ray`: the barrel of the weapon **as taken** was put on the ray.
+- **Not our reload, and no other hold of the game's:** it came with the reload off (run89, 11:30:25 to 28). And the game's weapon bone lies at
+  (0.573, 0.212, 0.175) in the hand, unturned, in every one of the probe's 13,722 lines of twenty runs [log, runs 58 to 75, 77, 78], among them 188 seconds with three shots or more.
+- **What firing changes:** the game writes its pose four to five times a frame. In every second with eight shots or more, about 24 to 48 of
+  those times only some of the bones we hold in the model array were written again, the others still held ours [log: 27 of 27 such seconds in runs 85, 88 and 89]. In nine of ten seconds without a shot it is 0 to 4 times.
+  It is so standing and moving alike.
+
+### Why it broke
+
+`TakePose` took a bone whose two arrays disagree by its model value against its parent's model value [static]. For bones that hold ours, both came
+from the ledger: what the game had there when we last wrote over it. While it fires, the hand's was this frame's and the weapon's an old
+one. As long as the game's own arm stands still the two still fit: the burst on the spot in run89 held. When the AC walks, the game's arm swings
+under them, and the old weapon lies beside the new hand by as much as that arm has moved.
+With that pattern the replay shows 0.03 m standing and 0.64 m moving, in one frame, with the barrel 0.06 deg off the ray [test].
+
+And it stayed: what was wrong went back into the game's arrays, and the game mostly leaves a bone's place there as it finds it. The weapon hung beside the
+hand for up to 11 s after the last shot (run85, 23:28:50 to 23:29:01 [calculated]); the game's own local array had it 0.13 to 1.64 m off its place
+in 10 of run76's lines, for four seconds on end at 18:40:57 [log].
+
+Which pass of the game's writes only some of the bones is a [guess] (the recoil or the aim, laid over the finished pose).
+
+### What it is now (`grip fixed`, `src/body/ArmGrip.h`)
+
+- **Every bone of the arm has one place in its parent:** the skeleton's own. Bones do not stretch, and none is scaled.
+- **The weapon and the fingers have one turn as well**, learned for each weapon and each hand: 40 equal looks in a row at values the game has just
+  written, calm: a second after the last shot, slash or reload, and not on the way to a holster. Another place than the skeleton's is believed after
+  eight equal sightings, up to 0.25 m and 45 deg away. Until then: the skeleton's place, the fingers as the game bends them.
+- **Another weapon** is learned anew. A pause or a menu forgets nothing; another AC does.
+- **The helpers** (the twist bones, the armour, the wrist's helper that the sword hangs on) turn as the game turns them, evened out over 0.1 s, and stand still
+  while something is fired or reloaded.
+- **All of it goes into both arrays** with every answer, so nothing old is left there for the game to build on; and when the arms are let go,
+  a bone goes back to its own place.
+- A model value kept by the ledger is no witness for a bone's place any more, in the whole upper body. **To watch:** a bone outside the arms that
+  the game places in the model array alone would now stand where the local array has it. None is known.
+- Nothing of the game's firing, recoil or bracing reaches the arm, the hand or the weapon. There is no recoil of our own.
+
+`grip game` in `rubiconvr_vrik.txt` is the old way, to compare.
+
+### The line in the log
+
+```
+vrik: grip: L the drawn weapon at most 0.000 m and 0.0 deg off its place in the drawn hand, any other bone 0.000 m, in 72 looks; the hold of weapon 20010000 learned;
+  the game's own weapon up to 0.000 m off it, left out | R ... | the body never turned away between a solve and its picture
+```
+
+(Made-up numbers.) It reads the hand and the weapon back from the game's model array at every camera write, before the new answer goes in: not what was
+solved but what stands there. In the old way it tells the fault by the metre [test]. It cannot see the weapon's own model, which hangs on that bone.
+
+## 15. The facing the frame is drawn with (2026-12-23)
+
+**The fault** (docs/FLICKER-METER.md, kind 3): for one picture the arms, the guns and a shoulder weapon stand turned round the pilot. The answer of the last camera
+write is in the pose while the game makes its next frame (12.8). When the AC's facing snaps to the side in that frame, the whole upper body is turned with it. Run86:
+from -123 to 145 degrees [log]; in the replay a snap by 91 degrees swings the arms by 92 [test].
+
+**Now** (`facing drawn`, `src/body/FacingNow.h`): with every quick look the pose thread also reads the rotation of the AC's physics body. When the arms would stand more than 4
+degrees off, the same solve is made again for the new facing (the same hands, the same pose of the game's, the same moment) and written at once.
+
+- **The eyes** stay where they are in the world: they do not follow the body's own front when it is thrown aside [log, runs 86 and 88].
+- **A stick that turns view and body together** is no reason: the view is carried on by what it turned last. In the first frame of such a turn that is not known yet, hence the 4
+  degrees (a turn of 200 deg/s is 2.8 a frame).
+- **Open [guess]:** that the new rotation is there before the game has taken the pose for its picture. The place is there 0.9 to 1.1 ms before the camera write (`path csv`, yesterday's file). The log's line says
+  when the turn was seen: `solved again 1 time(s), up to 84.0 deg off, 12.9 to 12.9 ms after the camera write` (made-up numbers).
+- `facing solved` is the old way.

@@ -36,10 +36,13 @@
 #include "aim/HandRayStore.h"
 #include "blade/Blade.h"
 #include "body/AcLayout.h"
+#include "body/ArmGrip.h"
 #include "body/BodyParts.h"
 #include "body/CamRig.h"
+#include "body/FacingNow.h"
 #include "body/LegEyes.h"
 #include "body/Legs.h"
+#include "body/LivePlace.h"
 #include "body/VrikFrame.h"
 #include "body/ArmTrace.h"
 #include "body/VrikMath.h"
@@ -142,6 +145,8 @@ std::vector<std::string> g_partsSaid;  // lines for the log, written outside the
 // The frame's one answer.
 BodySolver g_solver;
 ArmOffsets g_offsets;           // the arms as long as the game has them, whatever we made of them
+ArmGrip g_grip;                 // how each hand holds its weapon, and the places of the arms' other bones (docs/VRIK-V1-BUILD.md 14)
+double g_busyAt = -1e9;         // when something was last fired, slashed or reloaded
 GamePose g_pose, g_look;         // the newest whole pose of the game's; the look being judged
 std::vector<Qs> g_posed;
 carry::PoseConfig g_carryCfg;      // the picture's words in rubiconvr_holsters.txt
@@ -151,6 +156,16 @@ double g_carryPlay = -1e9;         // when the head camera was last at the AC's 
 Solution g_answer;               // what is kept and written; bones 0: nothing
 stereo::SeqBox<Solution> g_published;
 uint64_t g_solvedFrame = ~0ull;  // the frame of the last solve from a whole look
+
+// The same answer for the facing the game has turned the body to since (body/FacingNow.h).
+FacingWatch g_facing;
+SolveInput g_in;                 // what the frame's solve was made of ...
+BodySolver g_before;             // ... and the solver and the holsters as they were before it
+carry::CarryPoser g_carryBefore;
+Solution g_turnedAnswer;
+bool g_turned = false;           // it stands in the pose instead of g_answer, until the next solve
+uint64_t g_physics = 0, g_physicsVt = 0;  // the AC's physics module, checked at the solve
+float g_rotSeen[4] = {};         // its rotation at the last quick look
 uint64_t g_lastFrame = ~0ull;
 
 // What the hands' rays need beside the solve (aim/HandRay.h): the AC's own matrix as the solve read it, and the head
@@ -212,6 +227,9 @@ struct Stats {
     uint32_t slowed = 0;
     bool haveYaw = false;
     float viewYawDeg = 0, bodyYawDeg = 0, usedYawDeg = 0;
+    GripSeen grip[2];                      // the hands and what they hold, as they stood in the pose at the camera write
+    uint32_t again = 0;                    // solved again for another facing ...
+    float againDeg = 0, againFromMs = 1e9f, againToMs = 0;  // ... how far off it was at most, and when (after the last camera write)
 };
 Stats g_stats;
 
@@ -266,8 +284,12 @@ bool SamePlace(const body::Layout& a, const body::Layout& b) {
     return true;
 }
 
+// What stands in the pose, or should.
+const Solution& Standing() { return g_turned ? g_turnedAnswer : g_answer; }
+
 void Unpublish() {
     aim::Unpublish();
+    g_turned = false;
     if (!g_answer.bones) return;
     g_answer.bones = 0;
     g_published.Write(g_answer);
@@ -280,6 +302,7 @@ void ForgetSolve() {
     for (ArmJudge& j : g_judge) j.Reset();
     g_stats.body = SolveReport{};
     g_carry.Reset();
+    g_facing.Reset();
     g_pose.ok = false;
     g_solvedFrame = ~0ull;
     Unpublish();
@@ -304,6 +327,7 @@ void RefreshLayout() {
     g_localTrusted = false;
     g_fast = Buffers{};
     ForgetSolve();
+    g_grip.Reset();
     const body::Skeleton& k = g_layout.skeleton;
     g_rig = MakeBodyRig(k.bones, k.parents, k.reference);
     g_skelWitness = Witness::New;
@@ -319,6 +343,7 @@ void RefreshLayout() {
             g_sentinels.push_back(a.upper);
             g_sentinels.push_back(a.hand);
             if (a.weapon >= 0) g_sentinels.push_back(a.weapon);
+            if (a.finger[2][0] >= 0) g_sentinels.push_back(a.finger[2][0]);  // (the game may write a hand again and not its fingers, or they alone)
         }
     }
     g_testBone = -1;
@@ -443,6 +468,15 @@ void PutBack(const Buffers& b, const Kept& k) {
             return;
         }
         StoreQs(back, whole[k.bone]);
+    }
+    // A bone of the arm goes back to its own place: the game leaves it there as it finds it.
+    if (Qs hold; g_cfg.gripFixed && k.array == Array::Local && g_grip.Place(g_rig, k.bone, &hold)) {
+        Qs own = body::LoadQs(back);
+        if (!(Len(own.t - hold.t) <= ArmGrip::kPlaceM)) {
+            own.t = hold.t;
+            own.s = {1, 1, 1};
+            StoreQs(back, own);
+        }
     }
     if (data && k.bone >= 0 && k.bone < b.n && m.ReadBytes(static_cast<uintptr_t>(data + k.bone * kQs), now, kQs) &&
         std::memcmp(now, k.ours, kQs) == 0 && m.WriteBytes(static_cast<uintptr_t>(data + k.bone * kQs), back, kQs))
@@ -606,6 +640,12 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     g_aimFrame.player = rigOk ? rig.player : 0;
     g_stats.viewYawDeg = viewYaw / kRad;
     g_stats.bodyYawDeg = rig.place.yawDeg;
+    const float* turned = rig.place.rot;
+    const Quat body = QNorm({turned[0], turned[1], turned[2], turned[3]});
+    g_physics = rigOk ? rig.physics : 0;
+    g_physicsVt = rig.physicsVt;
+    if (g_stats.haveYaw) g_facing.Solved(body, viewYaw);
+    else g_facing.Reset();
     in.haveView = !g_cfg.yawFromView || g_stats.haveYaw;
     in.yawRad = WrapPi(g_cfg.yawOffsetDeg * kRad + (g_cfg.yawFromView ? viewYaw - rig.place.yawDeg * kRad : g_rig.frontYaw));
     g_stats.usedYawDeg = in.yawRad / kRad;
@@ -729,6 +769,67 @@ void TellSword(const Solution& s) {
     slash::AfterSolve(s);  // where its cut is (docs/SWORD-SLASH.md)
 }
 
+inline constexpr double kCalmSeconds = 1.0;  // after a shot, a slash or a reload
+
+// Each hand's one hold of its weapon, and the places of the arms' other bones, in the pose just taken.
+void HoldGrips(double now, GamePose* pose) {
+    padsnapshot::Published pad;
+    if (xrinput::NewestPad(pad) && padsnapshot::Live(pad, GetTickCount64(), 250)) {
+        if (pad.pad.leftTrigger > 25 || pad.pad.rightTrigger > 25 || (pad.pad.buttons & (padmap::kLeftShoulder | padmap::kRightShoulder))) g_busyAt = now;
+    }
+    reload::Flow flow;
+    if (reload::LatestFlow(&flow) && flow.stage != reload::Stage::Idle) g_busyAt = now;
+    carry::Carry carried;
+    const bool said = carry::Latest(&carried);
+    for (int side = 0; side < 2; ++side) {
+        if (!(side == 0 ? g_cfg.left : g_cfg.right) || g_judge[side].Left()) continue;
+        const bool calm = now - g_busyAt > kCalmSeconds && (!said || carry::Ready(carried, side));
+        g_grip.Hold(g_rig, side, {g_heldBy[side].Id(), calm}, g_ledger, now, pose);
+    }
+}
+
+// The body has turned since the solve (body/FacingNow.h): the same solve for its new facing, into the pose at once. Nothing else of the
+// frame hears of it: the next camera write is about a millisecond away.
+void SolveAgain(Quat body, float viewYaw, float offDeg) {
+    static BodySolver again;
+    static carry::CarryPoser carried;
+    static std::vector<Qs> posed;
+    again = g_before;
+    SolveInput in = g_in;
+    Face(g_cfg, g_rig.frontYaw, g_facing.SolvedBody(), body, viewYaw, &in);
+    SolveReport r;
+    if (!g_pose.ok || !again.Step(g_rig, g_cfg, in, &posed, &r)) return;
+    carried = g_carryBefore;
+    if (carried.Busy()) {
+        const carry::WeaponSize size[2] = {g_sizeBy[0].Now(), g_sizeBy[1].Now()};
+        carried.Apply(g_back, g_rig, g_carryCfg, g_cfg, g_pose.model, &posed, size);
+    }
+    const char* why = "";
+    if (!MakeSolution(g_rig, g_pose, posed, g_answer.frame, g_answer.tickMs, &g_turnedAnswer, &why)) return;
+    carried.Put(g_back, g_rig, &g_turnedAnswer);
+    g_turned = true;
+    ++g_stats.again;
+    g_stats.againDeg = std::max(g_stats.againDeg, offDeg);
+    const float ms = static_cast<float>(static_cast<double>(Qpc() - g_kickQpc.load(std::memory_order_relaxed)) * 1000.0 / g_qpcPerSec);
+    g_stats.againFromMs = std::min(g_stats.againFromMs, ms);
+    g_stats.againToMs = std::max(g_stats.againToMs, ms);
+}
+
+// The pose thread, with every quick look: one read of the body's rotation; the rest only when it has changed.
+void FollowFacing() {
+    if (!g_cfg.facingDrawn || !g_cfg.arms || !g_cfg.yawFromView || !g_physics || !g_answer.bones) return;
+    Memory& m = bridge::Mem();
+    float q[4];
+    if (!m.ReadBytes(static_cast<uintptr_t>(g_physics + liveplace::kRotAt), q, sizeof(q)) || std::memcmp(q, g_rotSeen, sizeof(q)) == 0) return;
+    std::memcpy(g_rotSeen, q, sizeof(q));
+    uint64_t vt = 0;
+    const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if (!m.Read(static_cast<uintptr_t>(g_physics), &vt) || vt != g_physicsVt || !(std::fabs(norm - 1.0f) < 0.02f)) return;
+    const Quat body = QNorm({q[0], q[1], q[2], q[3]});
+    float view = 0, off = 0;
+    if (g_facing.Turned(body, &view, &off)) SolveAgain(body, view, off);
+}
+
 // Once per game frame, at the camera write (again for the same frame only after a torn look): the arrays as just
 // read (g_bytes) make the game's pose, the pose and the player make the answer. A torn look skips only itself:
 // the last whole pose serves, up to a quarter of a second old.
@@ -745,21 +846,22 @@ void SolveFrame(uint64_t frame) {
     g_look.frame = frame;
     g_look.at = now;
     if (TakePose(g_rig, g_bytes[static_cast<int>(Array::Model)], g_localTrusted ? g_bytes[static_cast<int>(Array::Local)] : none, g_ledger,
-                 &g_pose, &g_look, g_cfg.footing)) {
+                 &g_pose, &g_look, g_cfg.footing, !g_cfg.gripFixed)) {
         if (g_look.apart || g_look.hipsApart > 0) {
             ++g_stats.footing;
             g_stats.legsApart = std::max(g_stats.legsApart, g_look.apart);
             g_stats.hipsApart = std::max(g_stats.hipsApart, g_look.hipsApart);
         }
         if (g_offsets.Hold(g_rig, g_cfg, now, &g_look)) ++g_stats.ownLength;
-        std::swap(g_pose, g_look);
-        g_solvedFrame = frame;
         for (int side = 0; side < 2; ++side) {
             const bool was = g_judge[side].Left();
-            if (g_cfg.anyParts) g_judge[side].Look(SizeOf(g_rig, side, g_pose.model));
+            if (g_cfg.anyParts) g_judge[side].Look(SizeOf(g_rig, side, g_look.model));
             else g_judge[side].Reset();
             g_partsNew |= was != g_judge[side].Left();
         }
+        if (g_cfg.gripFixed && g_cfg.arms) HoldGrips(now, &g_look);
+        std::swap(g_pose, g_look);
+        g_solvedFrame = frame;
     } else {
         if (g_cfg.anyParts && g_localTrusted && g_partLengths.Look(&g_rig, g_bytes[static_cast<int>(Array::Local)])) {
             g_partsSaid.push_back(Fmt("vrik: parts: %d bone(s) of the arms' chain are not as long as the skeleton says, in %d looks on end: taken as this "
@@ -781,7 +883,11 @@ void SolveFrame(uint64_t frame) {
         g_carry.Reset();
     } else {
         SolveReport& r = g_stats.body;
-        posed = g_solver.Step(g_rig, g_cfg, Inputs(frame, now), &g_posed, &r);
+        g_in = Inputs(frame, now);
+        g_turned = false;
+        g_before = g_solver;
+        g_carryBefore = g_carry;
+        posed = g_solver.Step(g_rig, g_cfg, g_in, &g_posed, &r);
         if (g_solvedFrame == frame) WatchStance(now);
         carry::AfterArms(now);
         reload::hands::AfterArms(now, r);
@@ -925,7 +1031,8 @@ void TraceLook(Hook hook) {
         if (static_cast<size_t>(bone + 1) * kQs > now.size()) return;
         const Qs found = body::LoadQs(now.data() + bone * kQs);
         hand[side] = found.t + Rot(found.q, g_stats.body.arm[side].palmInHand);
-        ours[side] = g_answer.bones > bone && (g_answer.moved[bone] & kMovedModel) && Len(found.t - g_answer.solved[bone].t) < 0.001f;
+        const Solution& s = Standing();
+        ours[side] = s.bones > bone && (s.moved[bone] & kMovedModel) && Len(found.t - s.solved[bone].t) < 0.001f;
     }
     armtrace::Looked(hook == Hook::Render, Qpc(), ours, hand);
 }
@@ -954,7 +1061,7 @@ void WriteAnswer(Hook hook, const Buffers& b) {
     }
     Memory& m = bridge::Mem();
     std::vector<Kept> stale;
-    const Applied done = ApplySolution(g_answer, SpaceNow(b), g_bytes, &g_ledger, &stale, [&](Array a, int first, const uint8_t* bytes, int count) {
+    const Applied done = ApplySolution(Standing(), SpaceNow(b), g_bytes, &g_ledger, &stale, [&](Array a, int first, const uint8_t* bytes, int count) {
         const uint64_t data = a == Array::Local ? b.local : b.model;
         return m.WriteBytes(static_cast<uintptr_t>(data + static_cast<uint64_t>(first) * kQs), bytes, static_cast<size_t>(count) * kQs);
     });
@@ -986,14 +1093,15 @@ bool StillOurs() {
     }
     if (!g_fast.model || GetTickCount64() - g_fastTick > 100) return false;
     const Space space = SpaceNow(g_fast);
+    const Solution& answer = Standing();
     auto holds = [&](Array a, int bone) {
         const uint64_t data = a == Array::Local ? g_fast.local : g_fast.model;
         const uint8_t flag = a == Array::Local ? kMovedLocal : kMovedModel;
-        if (bone < 0 || space == (a == Array::Local ? Space::Model : Space::Local) || !(g_answer.moved[bone] & flag)) return true;
+        if (bone < 0 || space == (a == Array::Local ? Space::Model : Space::Local) || !(answer.moved[bone] & flag)) return true;
         uint8_t now[kQs], want[kQs];
         if (!data || !bridge::Mem().ReadBytes(static_cast<uintptr_t>(data + bone * kQs), now, kQs)) return false;
         std::memcpy(want, now, kQs);
-        StoreQs(want, a == Array::Local ? g_answer.local[bone] : g_answer.solved[bone]);
+        StoreQs(want, a == Array::Local ? answer.local[bone] : answer.solved[bone]);
         return std::memcmp(now, want, kQs) == 0;
     };
     if (g_cfg.test) return holds(Array::Local, g_testBone) && holds(Array::Model, g_testBone);
@@ -1004,6 +1112,7 @@ bool StillOurs() {
 
 void VisitLocked(Hook hook, uint64_t frame) {
     const int h = static_cast<int>(hook);
+    if (hook == Hook::Pose) FollowFacing();
     if (hook == Hook::Pose && StillOurs()) {
         ++g_stats.polls;
         return;
@@ -1083,6 +1192,10 @@ void VisitLocked(Hook hook, uint64_t frame) {
     }
     TraceLook(hook);
     if (hook == Hook::Camera) {
+        // Before the new answer: the hands and their weapons as they stand there, whatever the solve believes.
+        if (frame != g_lastFrame && HaveAnswer() && !g_cfg.test && !g_carry.Busy())
+            for (int side = 0; side < 2; ++side)
+                if (g_answer.fade[side] >= 1) LookAtGrip(g_rig, side, g_grip, g_base[kModel], &g_stats.grip[side]);
         SolveFrame(frame);
         TraceArms(frame);
     }
@@ -1142,6 +1255,36 @@ std::string AimText(const SolveReport& r, const Quat& lean) {
         else s += ", NO ray |";
     }
     return s + Fmt(" the AC leans %.1f deg", QAngle(lean, Quat{}) / kRad);
+}
+
+// The hold of each hand, and how far the weapon and the fingers stood from it (docs/VRIK-V1-BUILD.md 14).
+struct GripNow {
+    bool learned = false;
+    int weapon = 0;
+    float gameOff = 0;
+    QsDiff rest;
+    std::string bone;
+};
+std::string GripText(const Config& c, const Stats& st, const GripNow now[2]) {
+    std::string s = "vrik: grip:";
+    for (int side = 0; side < 2; ++side) {
+        const GripSeen& g = st.grip[side];
+        const GripNow& n = now[side];
+        s += Fmt("%s %s ", side ? " |" : "", side ? "R" : "L");
+        if (g.looks)
+            s += Fmt("the drawn weapon at most %.3f m and %.1f deg off its place in the drawn hand, any other bone %.3f m%s%s, in %d looks", g.gunM, g.gunDeg, g.bonesM,
+                     g.bonesM > 0.01f ? " at " : "", g.bonesM > 0.01f ? n.bone.c_str() : "", g.looks);
+        else s += "not looked at";
+        if (!c.gripFixed) continue;
+        s += n.learned ? Fmt("; the hold of weapon %d learned", n.weapon) : Fmt("; the hold of weapon %d not learned yet, the skeleton's", n.weapon);
+        if (n.rest.metres > 0.005f || n.rest.radians > 1 * kRad) s += Fmt(" (%.3f m, %.1f deg from the skeleton's)", n.rest.metres, n.rest.radians / kRad);
+        s += Fmt("; the game's own weapon up to %.3f m off it, left out", n.gameOff);
+    }
+    if (!c.gripFixed) s += " | `grip game`: the hold as the game's arrays have it";
+    if (!c.facingDrawn) return s + " | `facing solved`";
+    if (!st.again) return s + " | the body never turned away between a solve and its picture";
+    return s + Fmt(" | the body turned away between a solve and its picture: solved again %u time(s), up to %.1f deg off, %.1f to %.1f ms after the camera write", st.again,
+                   st.againDeg, st.againFromMs, st.againToMs);
 }
 
 std::string HeldText(const Ledger& l, Array a) {
@@ -1464,6 +1607,9 @@ void Second() {
     const std::string tornAt = st.torn && st.tornBone >= 0 ? " at " + BoneName(st.tornBone) : "", spinAt = BoneName(st.spinBone),
                       keptAt = st.kept && st.keptBone >= 0 ? BoneName(st.keptBone) : "no bone",
                       carried = cfg.arms && g_carryCfg.there ? g_carry.Text(g_back) : "";
+    GripNow grip[2];
+    for (int side = 0; side < 2; ++side)
+        grip[side] = {g_grip.Learned(side), g_grip.Weapon(side), g_grip.TakeGameOff(side), g_rig.Usable() ? g_grip.FromRest(g_rig, side) : QsDiff{}, BoneName(st.grip[side].bone)};
     const Ledger ledger = g_ledger;
     const PoseClock clock = g_clock;
     const bool trusted = g_localTrusted;
@@ -1574,6 +1720,7 @@ void Second() {
                                     st.body.eye.z, Len(d), d.y, std::atan2(Len(d), 4.0f) / kRad));
             }
             if (st.body.arm[0].posed || st.body.arm[1].posed) lines.push_back(AimText(st.body, lean));
+            if (st.body.arm[0].posed || st.body.arm[1].posed) lines.push_back(GripText(cfg, st, grip));
             if (const HandAges& h = ages; h.solves) {
                 const double n = h.solves;
                 if (h.at)
