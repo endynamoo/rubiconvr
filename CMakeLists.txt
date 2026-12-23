@@ -533,9 +533,11 @@ target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOM
 target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 # Each eye's own temporal inputs (docs/EYE-TEMPORAL.md), off by default: motion vectors from the eye's depth and its two
 # cameras, the jitter, the mask (upscale/TemporalMath.h), and the same on the GPU against the C++ on WARP.
-target_sources(rubiconvr PRIVATE src/upscale/TemporalPass.cpp)
+target_sources(rubiconvr PRIVATE src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp)
 rv_selftest(temporal_math_selftest)
-rv_selftest(temporal_pass_selftest SOURCES src/upscale/TemporalPass.cpp src/common/Log.cpp)
+rv_selftest(eye_inputs_selftest)
+rv_selftest(temporal_pass_selftest SOURCES src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp src/common/Log.cpp)
+target_include_directories(temporal_pass_selftest PRIVATE third_party/fidelityfx/include)
 target_compile_definitions(temporal_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(temporal_pass_selftest PRIVATE d3d12 dxgi)
 # Offline, a tool (needs a real card and the DLL; not in the default build): the whole of it against a supersampled picture.

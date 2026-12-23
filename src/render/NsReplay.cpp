@@ -67,6 +67,7 @@
 #include "ui/UiSplit.h"
 #include "upscale/StereoUpscale.h"
 #include "xr/EyeFrustum.h"
+#include "xr/EyeInputsLive.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrStereo.h"
 
@@ -907,6 +908,15 @@ void RunJob(const Job& job, HANDLE event) {
             g_measuredA.store(a, std::memory_order_relaxed);
             g_measuredB.store(b, std::memory_order_relaxed);
             g_measuredAt.store(GetTickCount64(), std::memory_order_release);
+            // Each eye's temporal inputs (docs/EYE-TEMPORAL.md): the sub-pixel offset and the depth this very frame was drawn with.
+            const uint32_t w = eyeinputs::Live().ImageWidth(), h = eyeinputs::Live().ImageHeight();
+            eyeinputs::Offset offs[6], want;
+            for (int i = 0; i < diag.offsetCount; ++i) offs[i] = {diag.offsets[i].x, diag.offsets[i].y, diag.offsets[i].n};
+            upscale::Jitter asked;
+            const bool jittered = w && h && eyeinputs::Live().JitterFor(job.frame, &asked);
+            if (jittered) want = {2.0f * asked.x / static_cast<float>(w), -2.0f * asked.y / static_cast<float>(h), 0};
+            const int off = eyeinputs::PickOffset(offs, diag.offsetCount, jittered ? &want : nullptr);
+            if (off >= 0) eyeinputs::Live().NoteDrawn(job.frame, offs[off].x, offs[off].y, diag.lens[best].a, diag.lens[best].b, w, h);
         }
         std::lock_guard lock(g_diagMutex);
         const bool keepDump = !diag.haveDump && g_lastDiag.haveDump;  // a dump waits for the log
@@ -1256,7 +1266,7 @@ void NoteTargets(void* mirror, nstereo::ListNotes* notes, unsigned count, uint64
     if (depth && nsprobe::LookAtTarget(depth, &d)) {
         shadow = count == 0 && nstereo::ShadowTarget(d.width, d.height, sw, sh);
         scene = d.width == sw && d.height == sh;
-        if ((reload::view::Wants() || blade::draw::Wants() || slash::Wants()) && reload::PictureShaped(d.width, d.height, sw, sh))
+        if ((reload::view::Wants() || blade::draw::Wants() || slash::Wants() || eyeinputs::Live().WantsDepth()) && reload::PictureShaped(d.width, d.height, sw, sh))
             notes->depths.Bound(d.id, static_cast<int>(count));
         nsprobe::TargetLook c;
         if (target0 && nsprobe::LookAtTarget(target0, &c) &&
@@ -2618,6 +2628,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         const D3D12_RESOURCE_DESC bd = backbuffer->GetDesc();
         g_screenW.store(static_cast<uint32_t>(bd.Width), std::memory_order_relaxed);
         g_screenH.store(bd.Height, std::memory_order_relaxed);
+        eyeinputs::Live().NoteImage(static_cast<uint32_t>(bd.Width), bd.Height);
     }
     const bool unsafe = g_frameUnsafe.exchange(false, std::memory_order_acq_rel);
     const int64_t nowQpc = Qpc();
@@ -2830,6 +2841,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     uint32_t snapSeq = 0;
     const float shift = g_zeroShift.load(std::memory_order_relaxed) ? 0.0f : left.shift;
     reload::view::EyeShot magazine;  // image null: none
+    stereo::gameeyes::DepthSource eyeDepth;  // each eye's temporal inputs; resource null: none
     if (eyesNow) {
         // The layer is told the lens actually drawn (the main projection in the constants), never what we
         // asked for: if the game keeps its 16:9 aspect, each eye shows that frustum and nothing is stretched.
@@ -2860,9 +2872,15 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             blade::draw::DrawEye(magazine);
             slash::DrawEye(magazine);
         }
+        // Each eye's temporal inputs: the scene's depth goes with the image, under the magazines' own rule (above).
+        eyeinputs::Live().Tick(GetTickCount64());
+        if (eyeinputs::Live().WantsDepth()) {
+            const uint64_t depth = SceneDepth(notes);
+            if (depth && StateAfter(notes, depth, &eyeDepth.state)) eyeDepth.resource = reinterpret_cast<ID3D12Resource*>(depth);
+        }
         {
             const int64_t t0 = Qpc();
-            stereo::gameeyes::Submit(backbuffer, queue, leftTag);  // the left eye's image, before the replay
+            stereo::gameeyes::Submit(backbuffer, queue, leftTag, eyeDepth);  // the left eye's image, before the replay
             xrCopyMs += Ms(Qpc() - t0);
         }
         if (!g_snapBusy.load() && g_snapWanted.exchange(false)) {
@@ -2996,7 +3014,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         }
         {
             const int64_t t0 = Qpc();
-            stereo::gameeyes::Submit(backbuffer, queue, right);  // the right eye's image
+            if (eyeDepth.resource) StateAfter(replayNotes, reinterpret_cast<uint64_t>(eyeDepth.resource), &eyeDepth.state);
+            stereo::gameeyes::Submit(backbuffer, queue, right, eyeDepth);  // the right eye's image
             xrCopyMs += Ms(Qpc() - t0);
         }
         if (snapping && !SnapCopy(1, backbuffer, queue)) {

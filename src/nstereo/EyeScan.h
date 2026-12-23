@@ -52,6 +52,12 @@ struct ScanDiag {
         float a, b;  // its depth: d = a + b / z (the third row's last two)
     } lens[8];
     int lensCount = 0;
+    // The projections' sub-pixel offsets ([0][2], [1][2]: a jitter), and how many had each (docs/EYE-TEMPORAL.md).
+    struct Off {
+        float x, y;
+        uint32_t n;
+    } offsets[6];
+    int offsetCount = 0;
     bool haveView = false;
     float viewPos[3] = {}, viewFwd[3] = {};  // the first view matrix found that matched no camera
     bool haveMatchedView = false;
@@ -111,6 +117,15 @@ inline void NoteLens(ScanDiag* d, float p00, float p11, float a = 0, float b = 0
         }
     }
     if (d->lensCount < 8) d->lens[d->lensCount++] = {p00, p11, 1, a, b};
+}
+
+inline void NoteOffset(ScanDiag* d, float x, float y) {
+    for (int i = 0; i < d->offsetCount; ++i) {
+        if (std::fabs(d->offsets[i].x - x) > 5e-6f || std::fabs(d->offsets[i].y - y) > 5e-6f) continue;
+        ++d->offsets[i].n;
+        return;
+    }
+    if (d->offsetCount < 6) d->offsets[d->offsetCount++] = {x, y, 1};
 }
 
 // The frame's cameras and the switch file's words, as one job sees them.
@@ -425,6 +440,7 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
             float p00, p11, pos[3], fwd[3];
             if (MainProjection(m, &p00, &p11)) {
                 NoteLens(diag, p00, p11, m[10], m[11]);
+                NoteOffset(diag, m[2], m[6]);
             } else if ((!diag->haveView || p.gameCamCount) && ViewLike(m, pos, fwd)) {
                 if (!diag->haveView) {
                     diag->haveView = true;

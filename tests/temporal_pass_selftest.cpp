@@ -2,13 +2,17 @@
 // (TemporalMath.h Pixel), pixel by pixel, on WARP with the D3D12 debug layer: a camera that turns and travels with a kept
 // part that moves, the AC's own near things, the mask on and off, and an image without a history. Checks as well that a
 // depth-stencil texture's depth can be copied into the texture the pass reads (what xr/GameEyeSource.cpp does).
-// SKIP (exit 0) without a D3D12 WARP device. Run: build\bin\temporal_pass_selftest.exe
+// And the whole step the headset's queue does (src/upscale/EyeTemporal.h): two eyes' images with their depths in, the
+// upscaler's inputs out.
+// SKIP (exit 0) without a D3D12 WARP device. Run: build\bin\temporal_pass_selftest.exe [--gpu: the PC's own card]
 #include "test_gpu.h"
 
 #include <algorithm>
 #include <cstdlib>
 
+#include "upscale/EyeTemporal.h"
 #include "upscale/TemporalPass.h"
+#include "xr/EyeInputsLive.h"
 
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -214,20 +218,139 @@ void CopyDepth(Gpu& g) {
             Barrier(g, copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
             ok = Finish(g);
         }
+        // The value that arrives: every pixel the cleared one (D32's copy only: the family's plane is read by the view alone).
+        if (ok && k.copy == DXGI_FORMAT_R32_TYPELESS) {
+            const std::vector<uint8_t> got = Read(g, copy, D3D12_RESOURCE_STATE_COMMON, 4);
+            size_t same = 0;
+            for (size_t i = 0; i + 4 <= got.size(); i += 4) {
+                float v;
+                std::memcpy(&v, &got[i], 4);
+                same += v == 0.375f;
+            }
+            ok = same == 64 * 32;
+        }
         const bool clean = DebugErrors(g.device) == before;
         std::printf("      %s: %s\n", k.name, ok && clean ? "allowed" : "refused");
-        if (&k == &kinds[0] || &k == &kinds[1]) Check(ok && clean, k.name);
+        Check(ok && clean, k.name);
         Release(depth);
         Release(copy);
     }
     Release(dsvs);
 }
+
+
+
+// One headset frame through EyeTemporal: both eyes' kept parts in, FSR's inputs out.
+void Step(Gpu& g) {
+    using namespace rv::upscale::eyetemporal;
+    constexpr Size kRender{240, 180};
+    constexpr DXGI_FORMAT kRgba = DXGI_FORMAT_R8G8B8A8_UNORM;
+
+    const auto idle = [] {};
+    EyeOutSettings set;
+    set.mode = EyeMode::Fsr;
+    Configure(set);
+    Check(!Wanted() && !Prepare(g.device, kRender, kRgba, 364, idle) && !Colour(0) && !rv::eyeinputs::Live().WantsDepth(),
+          "not asked for: nothing is made, nothing is wanted of the other threads");
+    set.temporal = set.temporalJitter = set.temporalMask = true;
+    Configure(set);
+    Check(Wanted() && Prepare(g.device, kRender, kRgba, 364, idle) && Colour(0) && Colour(1) && Colour(0) != Colour(1), "asked for: textures for each eye");
+    Check(rv::eyeinputs::Live().WantsDepth() && rv::eyeinputs::Live().WantsJitter(), "... and the depth and the jitter are wanted");
+
+    rv::stereo::EyeImage pair[2];
+    EyePlan plans[2];
+    ID3D12Resource* depths[2] = {};
+    const DepthImg depth = Depths(kW, kH, 0);
+    for (int e = 0; e < 2; ++e) {
+        depths[e] = Texture(g, DXGI_FORMAT_R32_TYPELESS, kW, kH, D3D12_RESOURCE_FLAG_NONE);
+        Upload(g, depths[e], depth.d.data(), 4);
+        plans[e].ok = true;
+        plans[e].imgW = kW;
+        plans[e].imgH = kH;
+        plans[e].srcX = 20 + 3 * e;
+        plans[e].srcY = 4;
+        plans[e].srcW = 240;
+        plans[e].srcH = 180;
+        pair[e].view.fov = {-1.0f, 1.0f, 0.75f, -0.75f};
+        pair[e].format = kRgba;
+        pair[e].width = kW;
+        pair[e].height = kH;
+        pair[e].haveCamera = pair[e].haveBody = true;
+        pair[e].depth = depths[e];
+    }
+    const auto frame = [&](uint64_t n, double z, bool note) {
+        for (int e = 0; e < 2; ++e) {
+            pair[e].gameFrame = n;
+            World(5, 0, 100 + 0.5 * e, 20, z, pair[e].camera);
+            World(5, 0, 100, 10, z, pair[e].body);
+        }
+        if (note) rv::eyeinputs::Live().NoteDrawn(n, 0.4f / kW, -0.6f / kH, kLens.a, kLens.b, kW, kH);
+    };
+    // Records both eyes and says what the upscaler would be told; `mv`: each eye's vectors read back.
+    const auto record = [&](EyeInputs in[2], std::vector<uint8_t> mv[2]) {
+        bool ok = true;
+        const Img src = Picture(kRender.w, kRender.h, 0, 0);
+        for (int e = 0; e < 2; ++e) {
+            // The caller puts the kept part there and leaves it readable.
+            Begin(g);
+            Barrier(g, Colour(e), kSrvState, D3D12_RESOURCE_STATE_COMMON);
+            ok &= Finish(g) && Upload(g, Colour(e), src.px.data(), 4);
+        }
+        Begin(g);
+        for (int e = 0; e < 2; ++e) {
+            Barrier(g, Colour(e), D3D12_RESOURCE_STATE_COMMON, kSrvState);
+            in[e].list = g.list;
+            ok &= Fill(g.list, 1, e, pair[e], &in[e]);
+        }
+        ok &= Finish(g);
+        for (int e = 0; e < 2 && ok; ++e) mv[e] = Read(g, in[e].motionVectors, kSrvState, 4);
+        return ok;
+    };
+    const auto longest = [](const std::vector<uint8_t>& mv) {
+        double most = 0;
+        for (size_t i = 0; i + 4 <= mv.size(); i += 4) {
+            uint16_t h[2];
+            std::memcpy(h, &mv[i], 4);
+            most = std::max<double>(most, std::hypot(HalfToFloat(h[0]), HalfToFloat(h[1])));
+        }
+        return most;
+    };
+    EyeInputs a[2], b[2];
+    std::vector<uint8_t> mv[2];
+    frame(50, 0.0, false);
+    Check(!Pair(pair, plans, 364, 270), "a frame whose lens nobody read: today's path");
+    frame(51, 0.0, true);
+    Check(Pair(pair, plans, 364, 270) && record(a, mv), "the first pair");
+    Check(a[0].frame.gameReset && a[1].frame.gameReset && longest(mv[0]) == 0.0, "... starts both histories, without motion");
+    Check(a[0].depth && a[0].motionVectors && a[0].reactive && a[0].depth != a[1].depth && a[0].color != a[1].color && a[0].mvScale.x == 1.0f &&
+              std::fabs(a[0].jitter.x - 0.2f) < 1e-4f && std::fabs(a[0].jitter.y - 0.3f) < 1e-4f && std::fabs(a[0].nearM - 1.0f) < 1e-3f &&
+              std::fabs(a[0].farM - 10000.0f) < 20.0f,
+          "... with each eye's own textures, the jitter it was drawn with and the game's planes");
+    frame(52, 0.8, true);
+    Check(Pair(pair, plans, 364, 270) && record(b, mv), "the next pair, 0.8 m further");
+    Check(!b[0].frame.gameReset && !b[1].frame.gameReset && longest(mv[0]) > 2.0 && longest(mv[1]) > 2.0 && b[0].color != a[0].color && b[0].depth != a[0].depth,
+          "... goes on from the last, with motion, into the other textures");
+    Check(!Pair(pair, plans, 364, 270) || (record(b, mv) && b[0].frame.gameReset), "the same game frame once more: not its own history");
+    frame(53, 0.9, true);
+    pair[1].depth = nullptr;
+    Check(!Pair(pair, plans, 364, 270) && !Fill(nullptr, 1, 0, pair[0], &a[0]), "one eye without a depth: today's path for both");
+    pair[1].depth = depths[1];
+    frame(54, 1.0, true);
+    Check(Pair(pair, plans, 364, 270) && record(b, mv) && b[0].frame.gameReset && b[1].frame.gameReset, "... and the pair after it starts again, both eyes together");
+    Stats(1.0);
+    Configure(EyeOutSettings{});
+    Check(!Prepare(g.device, kRender, kRgba, 364, idle) && !Colour(0) && !rv::eyeinputs::Live().WantsDepth(), "turned off: the textures go, nothing is wanted");
+    Release();
+    testgpu::Release(depths[0]);
+    testgpu::Release(depths[1]);
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool card = argc > 1 && !std::strcmp(argv[1], "--gpu");
     const bool debug = EnableDebugLayer();
     Gpu g;
-    if (!Open(g, true)) {
+    if (!Open(g, !card)) {
         std::printf("SKIP: no D3D12 WARP device\n");
         return 0;
     }
@@ -268,8 +391,10 @@ int main() {
         Check(!pass.Run(nullptr, g.At(0), {}), "nothing to record into: refused");
     }
     CopyDepth(g);
+    Step(g);
     const uint64_t errors = DebugErrors(g.device);
     std::printf("      debug layer errors in all: %llu\n", static_cast<unsigned long long>(errors));
+    Check(errors == 0, "the debug layer has nothing to say");
     Close(g);
     std::printf(g_failures ? "FAILED (%d failure(s))\n" : "all ok\n", g_failures);
     return g_failures ? 1 : 0;

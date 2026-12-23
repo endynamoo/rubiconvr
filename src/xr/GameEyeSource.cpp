@@ -33,6 +33,8 @@ constexpr int kEyeSlots = 6;
 
 struct SlotGpu {
     ComPtr<ID3D12Resource> texture;
+    ComPtr<ID3D12Resource> depth;  // R32_TYPELESS, the texture's size; only while it is wanted
+    bool haveDepth = false;        // ... and holds this image's
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;
     uint32_t width = 0, height = 0;
@@ -138,6 +140,44 @@ bool PrepareSlot(SlotGpu& g, ID3D12Device* device, const D3D12_RESOURCE_DESC& so
     return true;
 }
 
+// The scene's depth can be copied beside the image: the image's size, one sample, one slice, a format whose first plane is a
+// 32-bit float (D32; D32 with stencil: only its depth plane is copied).
+bool CopyableDepth(const D3D12_RESOURCE_DESC& d, const D3D12_RESOURCE_DESC& image) {
+    const bool format = d.Format == DXGI_FORMAT_R32_TYPELESS || d.Format == DXGI_FORMAT_D32_FLOAT || d.Format == DXGI_FORMAT_R32G8X24_TYPELESS ||
+                        d.Format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+    return format && d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.Width == image.Width && d.Height == image.Height &&
+           d.DepthOrArraySize == 1 && d.SampleDesc.Count == 1 && !(d.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
+}
+
+// The slot's own depth texture, made on first use. False: this image goes without.
+bool PrepareDepth(SlotGpu& g, ID3D12Device* device, const D3D12_RESOURCE_DESC& depth, const D3D12_RESOURCE_DESC& image) {
+    static std::atomic<int> refused{0};
+    if (!CopyableDepth(depth, image)) {
+        if (refused.fetch_add(1) == 0)
+            Log("xr eyes: the scene's depth is not copied: %llux%u format=%d flags=0x%X beside an image of %llux%u", static_cast<unsigned long long>(depth.Width),
+                depth.Height, static_cast<int>(depth.Format), static_cast<unsigned>(depth.Flags), static_cast<unsigned long long>(image.Width), image.Height);
+        return false;
+    }
+    if (g.depth) {
+        const D3D12_RESOURCE_DESC have = g.depth->GetDesc();
+        if (have.Width == image.Width && have.Height == image.Height) return true;
+        g.depth.Reset();
+    }
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = image.Width;
+    desc.Height = image.Height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    desc.SampleDesc = {1, 0};
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    const HRESULT hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&g.depth));
+    if (FAILED(hr)) return LogFailure("an eye slot's depth texture's creation", hr), false;
+    return true;
+}
+
 // ---- The XR side ---------------------------------------------------------------------------------
 
 class GameSource final : public EyeSource {
@@ -232,6 +272,9 @@ public:
             out[e].slot = pick[e];
             out[e].headFrame = g.tag.headFrame;
             out[e].haveCamera = g.tag.native;
+            out[e].depth = g.haveDepth ? g.depth.Get() : nullptr;
+            out[e].haveBody = g.tag.native && g.tag.haveBody;
+            for (int i = 0; i < 16; ++i) out[e].body[i] = out[e].haveBody ? g.tag.body[i] : 0.0f;
             for (int i = 0; i < 16; ++i) out[e].camera[i] = g.tag.native ? g.tag.world[i] : 0.0f;
             if (g.tag.native && e == aer::kRight)  // `world` is the left eye's; the right sits `shift` along its right axis
                 for (int i = 0; i < 3; ++i) out[e].camera[12 + i] += g.tag.shift * g.tag.world[i];
@@ -359,7 +402,7 @@ void SetReadFence(ID3D12Fence* fence) {
     }
 }
 
-void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Tag& tag) {
+void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Tag& tag, const DepthSource& depth) {
     if (!backbuffer || !queue || !Wanted()) return;
     g_presents.fetch_add(1, std::memory_order_relaxed);
     if (!tag.Usable()) {
@@ -393,6 +436,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Ta
     SlotGpu& g = s.gpu[eye][pick];
     const D3D12_RESOURCE_DESC source = backbuffer->GetDesc();
     bool ok = PrepareSlot(g, device.Get(), source, eye, pick);
+    const bool withDepth = ok && depth.resource && PrepareDepth(g, device.Get(), depth.resource->GetDesc(), source);
+    if (!depth.resource && g.depth) g.depth.Reset();  // not wanted any more (this slot is free: nobody reads it)
     HRESULT hr = S_OK;
     if (ok && FAILED(hr = g.allocator->Reset())) {
         LogFailure("the allocator's reset", hr);
@@ -420,6 +465,20 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Ta
             Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT),
             Transition(g.texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)};
         g.list->ResourceBarrier(2, end);
+        if (withDepth) {
+            // The depth's plane alone (subresource 0): out of the state the frame's own lists left it in, and back into it.
+            const auto state = static_cast<D3D12_RESOURCE_STATES>(depth.state);
+            D3D12_RESOURCE_BARRIER b[2] = {Transition(depth.resource, state, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                                           Transition(g.depth.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)};
+            b[0].Transition.Subresource = 0;
+            const UINT skip = (depth.state & D3D12_RESOURCE_STATE_COPY_SOURCE) ? 1 : 0;  // it can be read by a copy as it is
+            g.list->ResourceBarrier(2 - skip, b + skip);
+            to.pResource = g.depth.Get();
+            from.pResource = depth.resource;
+            g.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+            for (D3D12_RESOURCE_BARRIER& x : b) std::swap(x.Transition.StateBefore, x.Transition.StateAfter);
+            g.list->ResourceBarrier(2 - skip, b + skip);
+        }
         if (FAILED(hr = g.list->Close())) {
             LogFailure("the list's close", hr);
             g.list.Reset();
@@ -443,6 +502,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Ta
     g.height = source.Height;
     g.format = static_cast<int64_t>(source.Format);
     g.tag = tag;
+    g.haveDepth = withDepth;
     g.captureQpc = Qpc();
     g_images[eye].fetch_add(1, std::memory_order_relaxed);
 }

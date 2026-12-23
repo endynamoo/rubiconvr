@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "render/DepthProbe.h"
 #include "upscale/CalmPass.h"
+#include "upscale/EyeTemporal.h"
 #include "upscale/EyeUpscaler.h"
 #include "upscale/FfxLoader.h"
 #include "upscale/SpatialPass.h"
@@ -164,6 +165,7 @@ void ReadSettings(const char* why) {
             static_cast<double>(g_set.soften), static_cast<double>(g_set.steady), static_cast<double>(g_set.farM),
             g_set.mode == EyeMode::Spatial ? "" : "; they work with `spatial` only");
     depthprobe::SetOn(g_set.depthProbe);
+    eyetemporal::Configure(g_set);
 }
 
 void LoadFfx() {
@@ -362,9 +364,9 @@ void StatsLine(uint64_t now) {
         char mode[160];
         if (g_mode == EyeMode::Fsr && g_fsr) {
             const EyeStats a = g_fsr->Stats(0), b = g_fsr->Stats(1);
-            snprintf(mode, sizeof(mode), "fsr (FidelityFX %s / %s, single-frame: %llu dispatches, %llu failed)",
+            snprintf(mode, sizeof(mode), "fsr (FidelityFX %s / %s, %s: %llu dispatches, %llu failed)",
                      g_fsr->Provider(0)[0] ? g_fsr->Provider(0) : "?", g_fsr->Provider(1)[0] ? g_fsr->Provider(1) : "?",
-                     static_cast<unsigned long long>(a.dispatches + b.dispatches),
+                     eyetemporal::Wanted() ? "temporal" : "single-frame", static_cast<unsigned long long>(a.dispatches + b.dispatches),
                      static_cast<unsigned long long>(a.failed + b.failed));
         } else if (g_rcas) {
             const int n = snprintf(mode, sizeof(mode), "spatial (EASU + RCAS, sharpness %.2f", static_cast<double>(g_set.sharpness));
@@ -392,6 +394,7 @@ void StatsLine(uint64_t now) {
                 c.travelSum / used, c.travelMax, c.gpuN ? c.gpuSum / static_cast<double>(c.gpuN) : 0.0, c.gpuMax);
         }
     }
+    eyetemporal::Stats(s);
     g_statsAt = now;
     g_pairs = 0;
     g_calmStats = CalmStats{};
@@ -403,6 +406,7 @@ void StatsLine(uint64_t now) {
 
 void ReleaseSession() {
     g_fsr.reset();
+    eyetemporal::Release();
     for (EyeGpu& e : g_eye) e = EyeGpu{};
     for (CalmEye& c : g_calm) c = CalmEye{};
     g_calmOn = false;
@@ -436,6 +440,7 @@ void Configure(const std::wstring& exeDir) {
     g_fileTime = a.ftLastWriteTime;
     ReadSettings("rubiconvr_upscale.txt");
     SpatialPass::Compile();
+    eyetemporal::Compile();
     CalmPass::Compile();  // now, whatever the file says: its words are read live (a failure: without it, logged)
     if (g_set.mode == EyeMode::Fsr) LoadFfx();
 }
@@ -544,8 +549,9 @@ void Poll() {
         const bool there = switches::Attributes(g_path, &a);
         if (!there && g_fileThere) {
             g_fileThere = false;
-            g_set.mode = EyeMode::Off;
+            g_set = EyeOutSettings{};
             depthprobe::SetOn(false);
+            eyetemporal::Configure(g_set);
             Log("upscale: rubiconvr_upscale.txt was removed: off (each eye's image as it is)");
         } else if (there && (!g_fileThere || CompareFileTime(&a.ftLastWriteTime, &g_fileTime) != 0)) {
             g_fileThere = true;
@@ -646,6 +652,8 @@ bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
             c.eye = {outW, outH};
             c.maxRender = render;
             c.shape = FinishedFrameShape(imageFormat == kFmtRgba16Float);  // the game's finished frame
+            // With a history per eye the game's own depth goes in, which has a far plane.
+            c.shape.infiniteFar = !eyetemporal::Prepare(g_device, render, imageFormat, outW, [] { WaitIdle(); });
             c.preferFsr4 = true;
             if (!g_fsr || !g_fsr->Ready() || !(g_fsr->Config().eye == c.eye) || !(g_fsr->Config().maxRender == render) ||
                 CreateFlags(g_fsr->Config().shape) != CreateFlags(c.shape)) {
@@ -705,6 +713,7 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
     const DXGI_FORMAT chain = static_cast<DXGI_FORMAT>(g_chainFormat);
     const DXGI_FORMAT mid = static_cast<DXGI_FORMAT>(IntermediateFormat(g_imageFormat));
     ID3D12DescriptorHeap* heaps[] = {g_srvHeap.Get()};
+    const bool temporalPair = g_mode == EyeMode::Fsr && eyetemporal::Pair(pair, plans, plans[0].outW, plans[0].outH);
     for (int e = 0; e < kEyes; ++e) {
         g_plan[e] = plans[e];
         list->EndQuery(g_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(li * kStampsPerList + e * 2));
@@ -717,12 +726,13 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
         list->SetDescriptorHeaps(1, heaps);
         if (g_mode == EyeMode::Fsr) {
             EyeGpu& g = g_eye[e];
+            ID3D12Resource* kept = temporalPair ? eyetemporal::Colour(e) : g.fsrIn.Get();
             D3D12_RESOURCE_BARRIER in[2] = {
                 Transition(image, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                Transition(g.fsrIn.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)};
+                Transition(kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)};
             list->ResourceBarrier(2, in);
             D3D12_TEXTURE_COPY_LOCATION to{};
-            to.pResource = g.fsrIn.Get();
+            to.pResource = kept;
             to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
             D3D12_TEXTURE_COPY_LOCATION from{};
             from.pResource = image;
@@ -731,12 +741,12 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
             list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
             D3D12_RESOURCE_BARRIER ready[3] = {
                 Transition(image, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON),
-                Transition(g.fsrIn.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                Transition(kept, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
                 Transition(g.mid.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)};
             list->ResourceBarrier(3, ready);
             EyeInputs x;
             x.list = list;
-            x.color = g.fsrIn.Get();
+            x.color = kept;
             x.depth = g.fsrDepth.Get();
             x.motionVectors = g.fsrMv.Get();
             x.output = g.mid.Get();
@@ -744,7 +754,7 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
             x.jitter = {};
             x.mvScale = {};
             x.nearM = 0.1f;
-            x.farM = 0.0f;
+            x.farM = g_fsr->Config().shape.infiniteFar ? 0.0f : 10000.0f;
             x.fovYRad = plans[e].fov.angleUp - plans[e].fov.angleDown;
             x.sharpen = g_rcas;
             x.sharpness = g_set.sharpness;
@@ -752,6 +762,7 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
             // No depth or motion vectors for the eye images: every frame starts a fresh history.
             x.frame.gameReset = true;
             x.frame.nowMs = GetTickCount64();
+            if (temporalPair) eyetemporal::Fill(list, li, e, pair[e], &x);  // ... or with them (`temporal on`): against its own last image
             const uint32_t code = g_fsr->Dispatch(e, x);
             D3D12_RESOURCE_BARRIER done = Transition(g.mid.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
