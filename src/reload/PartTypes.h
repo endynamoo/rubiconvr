@@ -13,7 +13,9 @@
 //   ReloadFlow  (hands)   the magazine as before, then the plan's parts one by one; loaded with the last of them
 //   ReloadFeel  (senses)  the sound and the vibration of a part that springs up, is touched, and locks
 //
-// One writer each, the newest value read by the others. A weapon without a plan is reloaded as before: loaded when the
+//   PartPlain   (stands in) the same one rack for every weapon nobody has a plan of
+//
+// One writer each, the newest value read by the others. Without a plan at all (`slide off`) a weapon is loaded when the
 // magazine is in. Pure types only.
 #include <cstdint>
 
@@ -33,7 +35,7 @@ enum class PartKind : uint8_t {
 };
 
 struct PartStep {
-    int bone = -1;                 // in the weapon model's skeleton
+    int bone = -1;                 // in the weapon model's skeleton; -1: none (WeaponPlan::plain)
     PartKind kind = PartKind::None;
     body::Xf shut, open;           // the bone at both ends of its way
     V3 along{0, -1, 0};            // unit: the way the part goes as the player SHUTS it (Pull: as he takes it out)
@@ -71,6 +73,9 @@ struct WeaponPlan {
     uint64_t itsOwn = 0;           // bones the reload moves only as every shot does (a bolt that cycles): no part for the hand
     // Not learned, but said by who hands the plan out (PartSlide.h): the bones nobody works, held at home as well.
     uint64_t still = 0;
+    // PartPlain.h's: nobody has learned this weapon's parts. Its one part is a made-up rack without a bone (-1): the hands have it
+    // as any other, nothing is written to the game's bones, and the watch may learn from that very reload.
+    bool plain = false;
 };
 
 // What the hands want of the parts now (ReloadFlow writes, PartHold reads). 1: open, 0: shut.
