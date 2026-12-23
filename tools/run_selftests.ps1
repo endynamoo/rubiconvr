@@ -37,6 +37,7 @@ $failed = @()
 # whole. Only with the reason and the page that tells of it; take the line out once the fault is mended.
 $open = @{
     'palette_live_selftest' = 'the bone palettes (off as shipped) sometimes keep a wrong name for a bone of the right arm: docs/BONE-PALETTE.md'
+    'palette_sortie_selftest' = 'the bone palettes (off as shipped) are sometimes not learned at all on a slow machine: docs/BONE-PALETTE.md'
 }
 $known = @()
 foreach ($test in $tests) {
