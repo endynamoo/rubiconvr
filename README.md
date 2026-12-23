@@ -220,6 +220,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **A crash leaves a report you can send (untested in the headset):** the launcher watches from outside how a run ends, and says so. Report
   makes one zip of the logs with your name, PC and Steam account taken out; nothing is sent until you attach it yourself
   ([docs/TESTING.md](docs/TESTING.md), [docs/CRASH-REPORT.md](docs/CRASH-REPORT.md)) (#?).
+- 🧪 **Your right eye in every frame of a mission (untested in the headset):** the mod took the game's long pauses for waiting, and in the
+  first mission 2 to 9 of 100 frames came without a new right eye. It now looks at how long the game really waits
+  ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
+- 🧪 **The hitches of a tenth of a second (untested in the headset):** the thread that watches the game's camera could keep one of the
+  game's own threads off the processor for 100 ms, about once a second. It now steps aside as soon as a frame is late
+  ([docs/FRAME-PACING.md](docs/FRAME-PACING.md), "Our spinning threads") (#?).
 - 🧪 **More of the processor left to the game (untested in the headset):** the thread that watches the game's camera rests for the part of
   each frame in which the game cannot write it, and the one that holds your arms in place takes less from the game's threads
   beside it; files and the log are written by threads no frame waits for. `rest off` in

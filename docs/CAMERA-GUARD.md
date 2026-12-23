@@ -148,7 +148,9 @@ apart either.
   watcher's thread: 0.1 to 0.3 ms without a look at the cameras, four to five times a second. They are on a
   thread of their own now (`Keeper`).
 - **The watcher gives its core away only where a game write is least likely** (`camwrite::MayYield`): 1 to 3 ms
-  after the frame's cameras were written, or when the game writes none. Before, once in 4096 polls at any
+  after the frame's cameras were written, and in naps of about a millisecond once the next write is overdue (1.5 times the usual
+  frame, 30 ms at most; until run79 a flat 100 ms: docs/FRAME-PACING.md, "Our spinning threads"). While it naps, the Present and the
+  render thread's first list look at the cameras in its place. Before, once in 4096 polls at any
   moment; when another thread was ready there, a whole time slice went (`CPU 95% of a core` in play).
 
 Not done, on purpose: the slots are already written one by one, each in the pass that sees ITS value change

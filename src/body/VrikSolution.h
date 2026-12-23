@@ -11,7 +11,7 @@
 
 namespace rv::vrik {
 
-inline constexpr int kMostBones = 192;  // the largest AC skeleton seen has 182 (c0200, run32)
+inline constexpr int kMostBones = 256;  // the game's skeletons have 130 to 210 (docs/LEGS.md), an AC's own a few helpers more; as palette::kBones
 
 enum : uint8_t {
     kMovedModel = 1,  // the bone's model-space transform is not the game's

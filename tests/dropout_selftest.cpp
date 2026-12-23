@@ -418,7 +418,8 @@ int main() {
         const Run none = PlayGame(Mod::None, n, 12, 4.0, 3.0, 0, false, 10), fixed = PlayGame(Mod::Fixed100, n, 12, 4.0, 3.0, 0, false, 10),
                   watch = PlayGame(Mod::Watch, n, 12, 4.0, 3.0, 0, false, 10);
         Compare("computes 32 ms now and then", none, fixed, watch, n);
-        Check(watch.ms <= none.ms * 1.001 && watch.early <= 1, "a long stretch of computing: learned the first time");
+        // (It took one until run79: the quiet limit learned from the pause its own release had ended, and climbed to 100 ms in a mission.)
+        Check(watch.ms <= none.ms * 1.001 && watch.early <= 3, "a long stretch of computing: three right eyes, then it has asked and learned");
     }
     std::printf(g_failures ? "FAILED: %d\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
