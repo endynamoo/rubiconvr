@@ -10,6 +10,7 @@
 
 #include "body/AcEyes.h"
 #include "body/BodyFind.h"
+#include "body/LegEyes.h"
 #include "body/Legs.h"
 #include "body/PaletteMath.h"
 #include "body/VrikFrame.h"
@@ -266,6 +267,174 @@ void TestPlain() {
     Check(!MakeBodyRig(many.names, many.parents, many.rest).Usable(), "300 bones: more than an answer holds, the arms stay the game's");
 }
 
+legs::EyeFit Fit(const legged::Ac& ac) {
+    return legs::FitEyes(ac.names, ac.parents, ac.skeleton, [&](int i) { return ac.model[static_cast<size_t>(i)].t; });
+}
+// `seconds` of an AC at 72 frames a second, its hips `below` their rest; `sway`: the idle animation's.
+struct Standing {
+    legs::StandWatch watch;
+    double t = 0;
+    float x = 0, least = 9, most = -9, fastest = 0;
+    int measured = 0;
+    void Run(float seconds, float below, bool feet = true, float speed = 0, float sway = 0.03f, bool alive = true) {
+        for (int i = 0, n = static_cast<int>(seconds * 72); i < n; ++i) {
+            t += 1 / 72.0;
+            x += speed / 72;
+            legs::Stance s;
+            s.place = {x, 0, 0};
+            s.below = below + (alive ? sway * std::sin(static_cast<float>(t) * 2.5f) : 0);
+            s.head = {0, 9 - s.below, 0};
+            s.feet = feet;
+            const float was = watch.Down();
+            measured += watch.Tick(s, t);
+            least = std::min(least, watch.Down());
+            most = std::max(most, watch.Down());
+            fastest = std::max(fastest, std::fabs(watch.Down() - was) * 72);
+        }
+    }
+};
+// The camera over the AC's origin, the AC at `yaw` (radians, its back's) and the player facing `view`.
+V3 Camera(const legged::Ac& ac, const legs::EyeFit& f, bool own, float down, float yaw, float view, const acEyes::EyeOptions& o = {1.0f, 0.35f, false, true}) {
+    const Quat turn = AxisAngle({0, 1, 0}, yaw);
+    const float q[4] = {turn.x, turn.y, turn.z, turn.w};
+    const body::Xf at = body::PlaceXf({}, q);
+    acEyes::Anchor a;
+    a.bone = body::Apply(at, ac.model[static_cast<size_t>(ac.Find("Head"))].t);
+    a.hasBodyFwd = true;
+    a.bodyFwd = {std::sin(view), 0, std::cos(view)};
+    a.ownEye = own;
+    a.eyeAxis = body::Apply(at, f.at - V3{0, down, 0});
+    a.eyeAhead = f.ahead;
+    return acEyes::EyeBase({}, a, o).pos;
+}
+
+void TestEyes() {
+    using legs::StandWatch;
+    // The check: the owner's own two ACs, by run81's log. Heads at rest 9.57 and 9.80 m up, hips 7.17 at rest and 6.74 as it stands,
+    // the camera 9.92 and 10.15 m up.
+    struct Tuned {
+        float head, camera;
+    };
+    for (const Tuned& w : {Tuned{9.57f, 9.92f}, Tuned{9.80f, 10.15f}}) {
+        legged::Shape shape;
+        shape.hips = 7.17f;
+        shape.headUp = w.head - 7.17f;
+        const legged::Ac ac = legged::Make(Kind::Two, shape);
+        const legs::EyeFit f = Fit(ac);
+        Standing s;
+        s.watch.Of(f.key);
+        s.Run(3, 7.17f - 6.74f, true, 0, 0.01f);
+        const V3 tuned = Camera(ac, f, false, 0, kPi, 0), rule = Camera(ac, f, true, s.watch.Down(), kPi, 0);
+        std::printf("      (the owner's AC, head %.2f m at rest: the camera %.3f m up, %.3f m ahead of its middle; by the rule %.3f and %.3f)\n", w.head, tuned.y, tuned.z, rule.y, rule.z);
+        Check(f.ok && !f.own, "the owner's AC: the eyes stay as tuned, whatever the rule says");
+        CheckUnder(std::fabs(tuned.y - w.camera), 0.005, "... as high as in run81's log, m off");
+        CheckUnder(Len(rule - tuned), 0.02, "... and the rule for the other legs comes out at the same place, m off");
+    }
+    const auto same = [](V3 a, V3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+
+    for (Kind k : {Kind::Reverse, Kind::Four, Kind::Tank}) {
+        const legged::Ac ac = legged::Make(k, legged::Near(k));
+        const legs::EyeFit f = Fit(ac);
+        const BodyRig rig = MakeBodyRig(ac.names, ac.parents, ac.rest);
+        const std::string who = std::string("eyes on ") + legs::KindText(k);
+        Check(f.ok && f.own && f.head == rig.head && legs::TurnBone(ac.names, ac.parents) == rig.spine, who + ": from its head and the bone its chest turns at");
+        const V3 head = ac.model[static_cast<size_t>(rig.head)].t, hips = ac.model[static_cast<size_t>(rig.spine)].t;
+        float up = 0, ahead = 0, before = 0;
+        for (float below : {-0.3f, 0.0f, 0.43f, 0.9f, 1.8f}) {
+            Standing s;
+            s.watch.Of(f.key);
+            s.Run(6, below, true, 0, 0.01f);
+            for (int deg = -180; deg < 180; deg += 15) {
+                // The chest faces where the player does, the legs are `deg` off it. The head as it is drawn: over the hips as they
+                // stand, the chest turned about them.
+                const float view = 0.4f, yaw = view + kPi + deg * kRad;
+                const V3 axis = Rot(AxisAngle({0, 1, 0}, yaw), hips - V3{0, below, 0});
+                const V3 drawn = axis + Rot(AxisAngle({0, 1, 0}, view + kPi), head - hips);
+                const V3 way{std::sin(view), 0, std::cos(view)};
+                const auto off = [&](V3 camera, float* high, float* flat) {
+                    const V3 d = camera - drawn;
+                    *high = std::max(*high, std::fabs(d.y - 0.78f));
+                    *flat = std::max(*flat, Len(V3{d.x, 0, d.z} - way));
+                };
+                off(Camera(ac, f, true, s.watch.Down(), yaw, view), &up, &ahead);
+                float ignored = 0;
+                off(Camera(ac, f, false, 0, yaw, view), &ignored, &before);
+            }
+        }
+        std::printf("      (%s: the head %.2f m ahead of its hips; until now the camera was up to %.2f m beside its place as the legs turned)\n", legs::KindText(k), f.ahead, before);
+        CheckUnder(up, 0.02, "... 0.78 m over the head as it stands, however low that is, m off");
+        CheckUnder(ahead, 0.01, "... and 1.0 m ahead of it, wherever the legs point, m off");
+        Check(same(Camera(ac, f, true, 1, kPi, 0, {1.0f, 0.35f, false, true, false}), Camera(ac, f, false, 0, kPi, 0)), "... own_eyes off: the rest pose's head, as before");
+    }
+
+    // Not understood: as before.
+    legged::Ac ac = legged::Make(Kind::Unknown);
+    Check(!Fit(ac).own, "legs of a kind not known: as before");
+    ac = legged::Make(Kind::Tank);
+    for (std::string& n : ac.names)
+        if (n == "Head") n = "Something";
+    Check(!Fit(ac).ok && !legs::FitEyes({}, {}, "", [](int) { return V3{}; }).ok, "no head: as before");
+    ac = legged::Make(Kind::Tank);
+    ac.model[static_cast<size_t>(ac.Find("Head"))].t.y = NAN;
+    Check(!Fit(ac).ok, "a head that is nowhere: as before");
+
+    // How low it stands.
+    {
+        Standing s;
+        s.watch.Of(1);
+        s.Run(2, 1.5f, true, 20);
+        s.Run(2, 1.5f, false);
+        s.Run(2, 1.5f, true, 0, 0, false);
+        s.Run(2, 4.0f);
+        s.Run(0.5f, 1.5f);
+        Check(!s.watch.Measured() && s.most == 0 && s.least == 0,
+              "nothing is measured on the move, off its feet, in a paused game, far from any stance, or in half a second");
+        s.Run(3, 1.2f);
+        const bool low = s.watch.Measured() && std::fabs(s.watch.Stands() - 1.2f) < 0.04f && std::fabs(s.watch.Down() - 0.77f) < 0.04f;
+        s.Run(3, 0.6f);
+        const float tall = s.watch.Down();
+        s.Run(4, 1.6f);
+        Check(low && std::fabs(tall - 0.17f) < 0.04f && s.watch.Down() == tall, "a low stance first, then the tall one: the camera rises to it, and stays there in a crouch");
+        CheckUnder(s.fastest, StandWatch::kRate * 1.01, "... and it gets there gently, m/s at most");
+        const int before = s.measured;
+        s.Run(20, 0.6f);
+        Check(s.measured == before, "... and the same stance again moves nothing");
+        s.watch.Of(1);
+        Check(s.watch.Down() == tall, "the same AC again (a new sortie) keeps it");
+        s.watch.Of(2);
+        Check(!s.watch.Measured() && s.watch.Down() == 0, "another AC starts over");
+        s.Run(9, 2.9f);
+        const float down = s.watch.Down();
+        s.watch.Of(3);
+        s.Run(9, -2.9f);
+        Check(down == StandWatch::kDown && s.watch.Down() == -StandWatch::kUp, "never further than 2 m down or 1 m up");
+    }
+    legs::SayDown(7, 0.5f);
+    Check(legs::DownFor(7) == 0.5f && legs::DownFor(8) == 0 && legs::DownFor(0) == 0, "one AC's number is never another's");
+    legs::SayDown(7, NAN);
+    Check(legs::DownFor(7) == 0, "no number: no move");
+
+    // The camera write brings the place along with the AC, as it does the head.
+    {
+        const float a[4] = {0, std::sin(0.2f), 0, std::cos(0.2f)}, b[4] = {std::sin(0.1f), 0, 0, std::cos(0.1f)};
+        liveplace::Source src;
+        src.at = body::PlaceXf({10, 5, -3}, a);
+        const body::Xf to = body::PlaceXf({11, 5.2f, -4}, b);
+        const V3 p{0.1f, 9, 0.4f};
+        CheckUnder(Len(liveplace::CarryPoint(src, to, body::Apply(src.at, p)) - body::Apply(to, p)), 1e-4, "the place goes with the AC between the read and the camera write, m off");
+    }
+    const legged::Ac tank = legged::Make(Kind::Tank, legged::Near(Kind::Tank));
+    Standing s;
+    s.watch.Of(Fit(tank).key);
+    s.Run(3, 0.9f, true, 0, 0.002f);
+    std::string line = legs::StandText(Fit(tank), s.watch);
+    std::printf("      %s\n", line.c_str());
+    Check(line.find("0.90 m under") != std::string::npos && line.find("the eyes go 0.47 m down") != std::string::npos, "the log says how low it stands and what the camera does");
+    line = legs::StandText(Fit(legged::Make(Kind::Two)), s.watch);
+    std::printf("      %s\n", line.c_str());
+    Check(line.find("stay as tuned") != std::string::npos, "... and on two legs that it does nothing");
+}
+
 void TestLine() {
     legs::Line l;
     const legged::Ac ac = legged::Make(Kind::Tank, legged::Near(Kind::Tank));
@@ -296,6 +465,7 @@ int main() {
     TestSortie();
     TestFit();
     TestPlain();
+    TestEyes();
     TestLine();
     std::printf("%s (%d failure(s))\n", g_failures ? "FAILED" : "all passed", g_failures);
     return g_failures ? 1 : 0;

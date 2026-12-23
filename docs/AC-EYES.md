@@ -177,6 +177,7 @@ matrix instead, with its orientation.
 
 ```
 eye    = anchor bone (Head, else Neck; `bone NAME`) + eye_up (world up) + eye_forward (along the facing, on the floor)
+         (not on two legs: the place LEGS.md 3 finds for that AC, in place of the bone)
 bone   = placement x (the moving pose's bone, or the rest pose's)
 facing = the game camera's yaw (default) | the AC's yaw (`facing body`: the placement's +Z, when its turn is known)
 view   = eye + the head's room-scale movement in the facing's frame x scale;  orientation = facing's yaw x head rotation
