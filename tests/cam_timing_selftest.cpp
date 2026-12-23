@@ -2,7 +2,9 @@
 // (src/camwrite/CamTiming.h). Run:
 //   build\bin\cam_timing_selftest.exe
 #include <cstdio>
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "camwrite/CamTiming.h"
 
@@ -95,6 +97,81 @@ int main() {
     Check(MayYield(1.0) && MayYield(2.0) && MayYield(3.0), "1 to 3 ms after the frame's write: yield");
     Check(!MayYield(3.1) && !MayYield(8.3) && !MayYield(50.0), "later (the next frame's write may come): no yield");
     Check(MayYield(100.0) && MayYield(5000.0), "no game write for 100 ms (a menu): yield");
+
+    // ---- The rest after a write ----
+    {
+        // A made-up game played through the rule: the watcher looks, sleeps as told (its timer `lateMs` late), looks again. How long each
+        // write waited to be seen, and how much of the time was rested.
+        struct Played {
+            double worstMs = 0, rested = 0, total = 0;
+            int late = 0;
+        };
+        double clock = 1000.0;  // one clock for all: it never goes back
+        auto play = [&clock](const std::vector<double>& gaps, double lateMs, WriteRest* rest) {
+            Played r;
+            double at = clock;
+            rest->OnGameWrite(at);
+            for (const double g : gaps) {
+                const double next = at + g;
+                // The other slots of the same frame, 0.3 ms on.
+                rest->OnGameWrite(at + 0.3);
+                double now = at + 0.3;
+                while (now < next) {
+                    const double s = rest->SleepMs(now);
+                    if (s > 0) {
+                        const double woke = now + s + lateMs;
+                        r.rested += std::min(woke, next) - now;
+                        now = woke;
+                    } else {
+                        now += 0.01;
+                    }
+                }
+                // Seen once the watcher looks: `now`.
+                if (now - next > 0.05) ++r.late;
+                r.worstMs = std::max(r.worstMs, now - next);
+                r.total += g;
+                at = next;
+                rest->OnGameWrite(at);
+            }
+            clock = at;
+            return r;
+        };
+        WriteRest r;
+        Check(r.SleepMs(5.0) == 0, "rest: no write seen yet: it looks");
+        r.OnGameWrite(100.0);
+        Check(r.SleepMs(102.0) == 0 && r.SleepMs(1099.0) == 0 && r.SleepMs(1100.0) == 1.0, "rest: one write: it looks; none for a second (a menu): once a millisecond");
+        WriteRest even;
+        const Played learn = play(std::vector<double>(WriteRest::kGaps, 8.33), 0, &even);
+        Check(learn.rested < 0.05 * learn.total && learn.late == 0, "rest: the first 120 frames: none (but the last of them)");
+        const Played steady = play(std::vector<double>(600, 8.33), 0.5, &even);
+        Check(steady.late == 0 && steady.rested > 0.35 * steady.total && steady.rested < 0.5 * steady.total, "rest: 120 frames a second, a timer half a ms late: two fifths of the time, no write late");
+        std::vector<double> mission;
+        for (int i = 0; i < 2000; ++i) mission.push_back(12.0 + (i * 7919 % 100) * 0.2);  // 12 to 32 ms, as in run 77
+        WriteRest m;
+        const Played far = play(mission, 1.0, &m);
+        Check(far.late == 0 && far.rested > 0.2 * far.total, "rest: the mission's 12 to 32 ms frames, a timer 1 ms late: over a fifth of the time, no write late");
+        // The game twice as fast from one frame to the next, and nearly so.
+        WriteRest s;
+        play(std::vector<double>(200, 12.0), 0, &s);
+        Check(s.UntilMs() == 6.0 && s.ShortestMs() == 12.0, "rest: until half of the shortest frame");
+        Check(play({6.1, 6.1, 6.1}, 0, &s).late == 0, "rest: a frame at half of the shortest one is still seen at once");
+        Check(s.UntilMs() > 3.0 && s.UntilMs() < 3.1, "rest: ... and the rest is shorter from the next frame on");
+        play(std::vector<double>(WriteRest::kGaps + 3, 12.0), 0, &s);
+        Check(s.UntilMs() == 6.0, "rest: 120 long frames later it is as before");
+        // Frames too short to rest in; a load; long frames.
+        WriteRest fast;
+        const Played quick = play(std::vector<double>(500, 3.5), 0, &fast);
+        Check(quick.rested == 0, "rest: 280 frames a second: none");
+        play({500.0}, 0, &s);
+        Check(s.UntilMs() == 0, "rest: after a load it learns anew");
+        WriteRest slow;
+        play(std::vector<double>(200, 60.0), 0, &slow);
+        Check(slow.UntilMs() == WriteRest::kMostMs, "rest: 8 ms at most");
+        // It never stops learning (the ring's counter).
+        WriteRest lasting;
+        const Played hour = play(std::vector<double>(5000, 10.0), 0.3, &lasting);
+        Check(hour.late == 0 && lasting.UntilMs() == 5.0, "rest: 5000 frames: the same rule at the end");
+    }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }
