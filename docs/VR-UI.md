@@ -545,8 +545,8 @@ headset's: picture, the guns' lines, reticle, display; premultiplied, in linear 
 | `edges on` / `edges off` | (on) |
 | `hide 0.7 0 1 0.1` / `hide off` | a part of the menus' picture left black: left, top, right, bottom, fractions of it. For a name one does not want in a stream; where the game writes yours you have to see for yourself |
 
-**What it costs** [measured, `spectator_pass_selftest` on the PC's RX 9070 XT, all layers, 2026-12-23]: at 2560 x 1440 **0.28 ms** of the graphics card a frame in play
-(0.04 the two copies, 0.05 the edges, 0.19 the drawing), 0.14 ms in a menu; at 3840 x 2160 0.62 and 0.31. About 0.2 ms of the Present thread. 125 MB of video memory at
+**What it costs** [measured, `spectator_pass_selftest` on the PC's RX 9070 XT, all layers, 2026-12-23]: at 2560 x 1440 **0.3 ms** of the graphics card a frame in play
+(0.05 the two copies, 0.06 the edges, 0.19 the drawing), 0.15 ms in a menu; at 3840 x 2160 0.65 and 0.33. About 0.25 ms of the Present thread. 125 MB of video memory at
 2560 x 1440, 280 at 3840 x 2160, freed two seconds after `off`. That is 2 % of a frame at 72 a second on a fast card and more on a small one: off as it ships.
 
 **Recording it.** Anything that films the window has it. OBS: "Window Capture". Its "Game Capture" takes the picture before the game's Present goes on [OBS's source,

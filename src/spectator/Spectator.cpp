@@ -369,11 +369,9 @@ void OnPresent(ID3D12Resource* window, ID3D12CommandQueue* queue, uint64_t guard
     Pass& pass = ThePass();
     const D3D12_RESOURCE_DESC d = window->GetDesc();
     const uint32_t w = static_cast<uint32_t>(d.Width), h = d.Height;
-    const uint32_t* const colour = newest.marks ? newest.dots.colour : nullptr;
-    if (!pass.Fits(queue, d.Format, w, h, colour)) {
+    if (!pass.Fits(queue, d.Format, w, h, newest.dots.colour)) {
         Forget();
-        const uint32_t usual[2] = {aim::DotConfig{}.colour[0], aim::DotConfig{}.colour[1]};
-        AskFor(window, queue, d, colour ? colour : usual);
+        AskFor(window, queue, d, newest.dots.colour);
         return Skip("it is being set up");
     }
 
