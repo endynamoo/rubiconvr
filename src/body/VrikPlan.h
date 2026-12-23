@@ -43,6 +43,8 @@
 //                            (off: both are refused as torn looks); docs/BODY-PARTS.md
 //   grip fixed|game          fixed: the hand holds its weapon one way, learned once for each weapon, and the arm's bones keep their
 //                            places (body/ArmGrip.h). game (until run89): as the game's arrays have it in every frame
+//   waist drawn|solved       drawn: the chest's turn in the local array is made for the hips the game has just written (body/WaistNow.h).
+//                            solved (until run93): for the hips of the frame it was solved from
 //   facing drawn|solved      drawn: an AC whose body the game has turned since the solve gets the arms for its new facing before it is
 //                            drawn. solved (until run89): the last answer, turned with the body for one picture
 //   fingers on|off, finger_deg <deg>, finger_flip on|off
@@ -144,6 +146,7 @@ struct Config {
     bool footing = true;          // the legs are no witness for a torn look, and the hips are where the model array has them
     bool anyParts = true;         // other lengths than the rest pose's are learned, an arm that is none is left to the game
     bool gripFixed = true;        // `grip`
+    bool waistDrawn = true;       // `waist`
     bool facingDrawn = true;      // `facing`
     bool fingers = false;
     float fingerDeg = 60.0f;
@@ -376,6 +379,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "any_parts") onOff(&c.anyParts);
         else if (key == "grip" && w.size() == 2 && (arg == "fixed" || arg == "game")) c.gripFixed = arg == "fixed";
         else if (key == "grip") error("grip takes fixed or game");
+        else if (key == "waist" && w.size() == 2 && (arg == "drawn" || arg == "solved")) c.waistDrawn = arg == "drawn";
+        else if (key == "waist") error("waist takes drawn or solved");
         else if (key == "facing" && w.size() == 2 && (arg == "drawn" || arg == "solved")) c.facingDrawn = arg == "drawn";
         else if (key == "facing") error("facing takes drawn or solved");
         else if (key == "fingers") onOff(&c.fingers);
@@ -435,6 +440,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         if (!c.anyParts) r.notes += "; any_parts off";
         r.notes += c.gripFixed ? "; the hold of each weapon fixed" : "; grip game: the hold as the game's arrays have it";
         if (!c.facingDrawn) r.notes += "; facing solved";
+        if (!c.waistDrawn) r.notes += "; waist solved";
         if (c.yawFromView && std::fabs(c.yawOffsetDeg) > 90 && std::fabs(c.yawOffsetDeg) < 270)
             r.notes += "; NOTE: that yaw_offset puts the hands behind the AC (0 is right: the body's yaw is its back's)";
     } else {

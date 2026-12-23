@@ -103,6 +103,15 @@ struct Row {
     float viewYaw = 0;                // radians, the world's
     Arm arm[2];
     Look present, render;
+    // The bone the chest hangs from in the game's own pose, as the solve took it, model space.
+    V3 hips;
+    Quat hipsTurn;
+    Quat chestTurn;  // ... and the game's own turn of the chest
+    // Between this solve and the next: the point on the player's hand as the game would make it from the LOCAL array, after our last write there
+    // (body/WaistNow.h), and those hips' turn; `made`: in how many looks.
+    uint32_t made = 0;
+    V3 madeHand[2];
+    Quat madeHips;
 };
 
 // The hand as drawn: the bone the render thread found, else (nobody looked) the solved one.
@@ -143,5 +152,6 @@ bool On();     // any thread, one load
 // taken in between.
 void Solved(const Row& r);
 void Looked(bool render, int64_t qpc, const bool ours[2], const V3 hand[2]);
+void Made(const V3 hand[2], Quat hips);
 
 }  // namespace rv::armtrace

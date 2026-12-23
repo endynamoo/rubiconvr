@@ -320,6 +320,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- 🧪 **Your gun stays put while you fire and strafe (untested in the headset):** while you fire, the AC keeps its facing and its hips turn under you, and your arms went along for a moment with every new direction. The likely cause
+  is met; the next run says whether it was the one ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#16-the-chest-on-the-hips-that-turn-while-you-fire-on-the-move-2026-12-23-after-run93)).
 - 🧪 **Your gun no longer shifts aside while you strafe (untested in the headset):** the picture showed your arms as they stood one frame before, on a body that had turned on since; now they are
   set for the very frame they are drawn in ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#15-the-facing-the-frame-is-drawn-with-2026-12-23-settled-after-run91)).
 - ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
