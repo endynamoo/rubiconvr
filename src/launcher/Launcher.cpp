@@ -56,6 +56,7 @@
 #include "launcher/GraphicsConfig.h"
 #include "launcher/GraphicsSession.h"
 #include "launcher/Ini.h"
+#include "launcher/InstallUi.h"
 #include "launcher/LaunchRules.h"
 #include "launcher/SettingsStart.h"
 #include "launcher/Shell.h"
@@ -1017,7 +1018,10 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
             words.tall = true;
         }
     }
+    int exitCode = 0;
+    const bool installWords = ui::InstallWords(argc, argv, exitCode);  // --check
     LocalFree(argv);
+    if (installWords) return exitCode;
 
     g_scale = LoadScale();
     if (restore) {
@@ -1057,5 +1061,6 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         Print(said.empty() ? L"Drawn: " + words.picture : said);
         return said.empty() ? 0 : 1;
     }
+    if (ui::HandOver()) return 0;  // the installed launcher opens instead
     return ui::RunShell(instance, words);
 }

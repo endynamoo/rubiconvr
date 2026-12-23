@@ -1,6 +1,7 @@
 // The list of the launcher's pages (Pages.h), what Home needs of the start, and the Help page.
 #include "launcher/Pages.h"
 
+#include "launcher/InstallUi.h"
 #include "launcher/LaunchRules.h"
 #include "launcher/Start.h"
 #include "mod_version.h"
@@ -75,55 +76,12 @@ private:
     Host& host_;
 };
 
-// --- Until the installer's part is merged: what the old window knew ---------------------------------------------------
-
-struct Known {
-    bool looked = false, found = false, mod = false, running = false;
-    start::Headset headset;
-};
-Known g_known;
-
-Stand StandHere(Host&) {
-    Stand s;
-    s.big.word = L"Play";
-    const Known& k = g_known;
-    s.stage = !k.looked ? Stage::Looking : !k.found ? Stage::NoGame : k.running ? Stage::GameRunning : k.mod ? Stage::Ready : Stage::Wrong;
-    s.line = s.stage == Stage::Looking       ? L"Looking for the game."
-             : s.stage == Stage::NoGame      ? L"Armored Core VI was not found in your Steam libraries. Install it with Steam."
-             : s.stage == Stage::GameRunning ? L"The game is running. You can close this window."
-             : s.stage == Stage::Wrong       ? L"rubiconvr.asi is missing beside this program. Unzip the download again."
-             : k.headset.found               ? L"Ready. Put your headset on and press Play."
-                                             : L"Ready. " + k.headset.why;
-    const Level wait = Level::Wait;
-    s.findings = {{!k.looked ? wait : k.found ? Level::Good : Level::Bad, L"Game", !k.looked ? L"Looking" : k.found ? L"Found" : L"Not found"},
-                  {!k.looked ? wait : k.headset.found ? Level::Good : Level::Note, L"Headset",
-                   !k.looked ? L"Looking" : k.headset.found ? start::Wide(k.headset.runtime) : L"No answer yet"},
-                  {!k.looked ? wait : k.mod ? Level::Good : Level::Bad, L"Mod", HelpPage::Version()}};
-    return s;
-}
-
-void LookHere(Host& host) {
-    auto now = std::make_shared<Known>();
-    host.Work(
-        [now] {
-            now->found = !start::FindGame().dir.empty();
-            now->mod = start::Exists(start::ExeDir() + launch::kModFile);
-            now->running = start::GameRunning();
-            if (!now->running) now->headset = start::ProbeHeadset(20);
-            now->looked = true;
-        },
-        [now, &host] {
-            g_known = *now;
-            host.Redraw();
-        });
-}
-
 }  // namespace
 
 Pages MakePages(Host& host, std::function<void()> beforeStart) {
     HomePage::Parts parts;
-    parts.stand = StandHere;
-    parts.look = LookHere;
+    parts.stand = StandNow;
+    parts.look = LookAgain;
     parts.start = [](const std::function<void(const std::wstring&)>& say) {
         std::wstring note;
         const start::Outcome outcome = start::StartInVr(false, [&](const std::wstring& line) {
@@ -141,6 +99,8 @@ Pages MakePages(Host& host, std::function<void()> beforeStart) {
     auto home = std::make_unique<HomePage>(host, std::move(parts));
     pages.home = home.get();
     pages.all.push_back(std::move(home));
+    pages.all.push_back(MakeSystemPage(host));
+    pages.all.push_back(MakeUpdatePage(host));
     pages.all.push_back(std::make_unique<HelpPage>(host));
     return pages;
 }

@@ -12,6 +12,9 @@ following third-party work. Full licence texts are beside the vendored source.
 | AMD FidelityFX SDK API headers (v1.1.4) | `third_party/fidelityfx/include` | MIT | Copyright (C) 2024 Advanced Micro Devices, Inc. |
 | AMD FidelityFX Super Resolution 1 (EASU, RCAS): the algorithms and their constants, written again in plain HLSL | `src/upscale/SpatialShaders.h` | MIT (the FidelityFX SDK's, `third_party/fidelityfx/LICENSE.txt`) | Copyright (c) 2021-2024 Advanced Micro Devices, Inc. |
 
+The launcher unpacks its updates with code of its own (`src/launcher/Archive.h`), carried over from Genkō, whose decompressor
+follows the published structure of `puff` from zlib (Copyright (C) 2002-2013 Mark Adler, zlib licence). It is an altered version, not the original.
+
 The FidelityFX headers are unchanged copies (`third_party/fidelityfx/PROVENANCE.md`); no AMD source or binary
 is compiled into or linked with the mod. AMD's signed `amd_fidelityfx_dx12.dll` (the same SDK release, MIT)
 is loaded at run time from beside the mod and will be bundled in the release zip, not the repository
