@@ -815,6 +815,9 @@ target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/g
 rv_trusted_build(rubiconvr_launcher CET)
 target_compile_definitions(rubiconvr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+if(RUBICONVR_DLSS)
+    target_compile_definitions(rubiconvr_launcher PRIVATE RUBICONVR_DLSS)  # its About page names NVIDIA; no code of theirs is in it
+endif()
 target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
 # The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
 target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)

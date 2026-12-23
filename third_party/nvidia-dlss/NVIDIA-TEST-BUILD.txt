@@ -1,0 +1,64 @@
+RUBICON EYES: A PRIVATE TEST BUILD FOR NVIDIA RTX CARDS
+
+This is for you alone. Please do not pass it on and do not upload it anywhere.
+
+It is Rubicon Eyes with NVIDIA DLSS built in. We have no NVIDIA card here: nobody has ever seen DLSS run in it. You are the
+first. It may do nothing, look wrong or crash, and what we need most is the log.
+
+
+BEFORE YOU START
+
+1. Bring NVIDIA's driver up to date.
+2. Is Rubicon Eyes installed already? Open it, go to System and press Uninstall. Keep your saves. (Both have the same version
+   number, and with the old one still there the old one would open.)
+
+
+THE TEST
+
+1. Unpack the whole zip into a folder of its own. Open RubiconVR.exe there, press Install, then Play.
+   Do not press Repair or Update: they fetch the public files, which are without DLSS.
+2. Go into the AC test and play for five minutes. Then close the game.
+3. Open the launcher's Help page, press Folder, and open rubiconvr.log. Search for "dlss". You will find one of these:
+
+   "dlss: available"            DLSS can run on your card.
+   "dlss: not available: ..."   It cannot, and the rest of the line says why.
+
+   and one of these:
+
+   "`dlss` draws"                       You were looking at DLSS.
+   "`dlss` is ready ... and waits"      It can run, but this build does not have all it needs yet. You were looking at the
+                                        usual picture.
+   "`dlss` is not available"            The usual picture too.
+
+4. Only if it said "waits", one more: this lets DLSS work on single, finished pictures. It will not look better, perhaps
+   worse. It only shows us that the way through your card is right. In the game's folder, beside armoredcore6.exe, make a text
+   file called rubiconvr_upscale.txt with these three lines in it, and save it:
+
+   dlss
+   dlss_single on
+   sharpness 1
+
+   Play for two minutes and look at both eyes: is each one there, the right way up, in the right colours? Then delete the
+   file again.
+5. Open the launcher's Report page, press Report (after a crash) or Tell (when all went well), and send us that zip. It is
+   made with your name and folders taken out, and nothing is sent by itself.
+
+
+SOMETHING IS WRONG
+
+A black or broken picture: make the same file with the one word "spatial" in it. That is the picture without DLSS, and it
+takes a second to change.
+It does not start any more: Uninstall, and take the public version again. That is also how you go back after the test.
+
+
+WHOSE IS WHAT
+
+Rubicon Eyes is free and open source (LICENSE.txt, MIT). NVIDIA's parts in this build are not: nvngx_dlss.dll, and NVIDIA's
+NGX library, which is inside rubiconvr.asi. They belong to NVIDIA Corporation and are here under the NVIDIA RTX SDKs License
+(licences\NVIDIA-DLSS-SDK.txt), which holds for you as well: you may use them with this mod on an NVIDIA graphics card. You
+may not pass them on, take them apart, change them, or remove their notices. NVIDIA may update them over the internet. The
+work of others inside NVIDIA's file is named in licences\NVIDIA-DLSS-third-party.txt.
+
+This software contains source code provided by NVIDIA Corporation.
+It uses the NVIDIA DLSS SDK for NVIDIA RTX(TM) graphics cards. NVIDIA and NVIDIA RTX are trademarks of NVIDIA Corporation.
+NVIDIA has neither made nor checked this mod, and does not sponsor or endorse it.

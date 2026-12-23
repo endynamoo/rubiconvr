@@ -287,6 +287,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- 🧪 **NVIDIA DLSS for each eye is built in the code, for private test builds:** never run on an NVIDIA card yet. It waits for each eye's own
+  depth and motion; until then, and on every other card, the picture is the one you know. The download is without it ([docs/DLSS.md](docs/DLSS.md)).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).

@@ -91,6 +91,8 @@ Invoke-WebRequest -UseBasicParsing https://github.com/GPUOpen-LibrariesAndSDKs/F
 
 With it there, `check_release_files.ps1` above also checks that it is the file AMD published.
 
+**NVIDIA's DLSS.** Off, and not needed: a build with it is for private tests on an RTX card, never for a release ([DLSS.md](DLSS.md)).
+
 **Anything of the game.** No models, textures, sounds or code of it are here, and none may come in ([AGENTS.md](../AGENTS.md)).
 
 ## Make the zip

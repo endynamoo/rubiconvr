@@ -8,6 +8,8 @@
 #   ... -Signature Unsigned   none of ours signed (a build without a certificate says so)
 #   ... -Private name,name    words that must not be in the files (this machine's user and computer name always)
 #   ... -Repo <folder>        whose files are looked through for sounds that may not be public (this repository)
+#   ... -Nvidia               the private test build with NVIDIA's DLSS in it (docs/DLSS.md). Without this, anything of NVIDIA's fails:
+#                             it must not get into a public release
 #
 # A new DLL or a new sensitive Windows call in our files fails here until it is written down in $ours below, with why.
 param(
@@ -17,7 +19,8 @@ param(
     [ValidateSet('Any', 'Signed', 'Unsigned')][string]$Signature = 'Any',
     [string]$Publisher = '',
     [string[]]$Private = @(),
-    [string]$Repo = ''
+    [string]$Repo = '',
+    [switch]$Nvidia
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -86,6 +89,15 @@ $theirs = @{
         Sha256 = '12A5081257EC95B0B53AD51B4A87FB3C03F97FE0BBB59F9496968F8D50EF93A6'
     }
 }
+# The private NVIDIA test build only: NVIDIA's DLL, its licence as they wrote it, and the notices they ask for.
+$nvidiaMark = 'e65db519-ef34-4103-bd25-b3ee2e2b0cce'  # our project id in src/upscale/DlssNgx.cpp: that code is only in such a build
+$nvidiaFiles = [ordered]@{
+    'nvngx_dlss.dll'                          = 'D00B5B0AB29C3CA101B70C3A5ECB3A01B7EF33766A3383A28A18623083E6123E'
+    'licences\NVIDIA-DLSS-SDK.txt'            = 'D4216E39EBEF5F9B50A6712EBB37BEEB5379862A67733A9999C651F21592AAF0'
+    'licences\NVIDIA-DLSS-third-party.txt'    = ''
+    'NVIDIA-TEST-BUILD.txt'                   = ''
+}
+if ($Nvidia) { $theirs['nvngx_dlss.dll'] = @{ Signer = 'NVIDIA Corporation'; Sha256 = $nvidiaFiles['nvngx_dlss.dll'] } }
 # The recorded sounds (docs/RELOAD.md), made on the maintainer's PC by tools/make_sound_pack.py, which prints this hash. By the
 # licence of the recordings they may go out in a release, never into the repository. Without the pack the mod is silent there, and nothing else.
 $sounds = @{ Name = 'rubiconvr_sounds.pak'; Sha256 = 'ABBE9CA5DE8EF94918A4036F91AED9AEB7A8BB3622433849582BBDFC43184560' }
@@ -298,10 +310,17 @@ function Test-OurFile([string]$name, $want) {
     foreach ($text in $latin, $wide0, $wide1) {
         foreach ($m in [regex]::Matches($text, '(?i)(?<![a-z0-9])[a-z]:[\\/](?=[\w .-]+[\\/])[\x20-\x7e]{4,120}|[\\/]Users[\\/][\x20-\x7e]{2,80}|[\x20-\x7e]{0,80}\.worktrees[\x20-\x7e]{0,40}')) { $paths += $m.Value }
     }
+    # NVIDIA's static library names the source files of its own build.
+    if ($Nvidia) { $paths = @($paths | Where-Object { $_ -notlike 'C:/dvs/p4/build/sw/devrel/libdev/NGX/*' }) }
     Write-Check ($paths.Count -eq 0) $name "no paths of the machine it was built on$(if ($paths) { ': ' + (($paths | Select-Object -Unique -First 3) -join ' | ') })"
     $words = @(@($Private) + $env:USERNAME + $env:COMPUTERNAME | Where-Object { $_ -and $_.Length -ge 4 } | Select-Object -Unique)
     $found = @($words | Where-Object { $w = '(?i)(?<![a-z0-9])' + [regex]::Escape($_) + '(?![a-z0-9])'; $latin -match $w -or $wide0 -match $w -or $wide1 -match $w })
     Write-Check ($found.Count -eq 0) $name "no name of a person or a machine ($($words.Count) words looked for, $($found.Count) found)"  # never prints them
+
+    # NVIDIA's code: only in the build that is for it.
+    $has = $latin.Contains($nvidiaMark)
+    if ($name -eq 'rubiconvr.asi' -and $Nvidia) { Write-Check $has $name 'the private test build with NVIDIA DLSS (RUBICONVR_DLSS=ON)' }
+    else { Write-Check (-not $has) $name 'no NVIDIA DLSS built in' }
 
     # The signature.
     $sig = Get-AuthenticodeSignature $path
@@ -324,7 +343,7 @@ foreach ($name in $ours.Keys) {
 }
 foreach ($name in $theirs.Keys) {
     $path = Join-Path $Dir $name
-    if (-not (Test-Path $path)) { Write-Note $name 'not in this folder (AMD''s, added to a release by its workflow)'; continue }
+    if (-not (Test-Path $path)) { Write-Note $name 'not in this folder (its maker''s, added when a package is made)'; continue }
     $sig = Get-AuthenticodeSignature $path
     $signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '' }
     Write-Check ((Get-FileHash $path -Algorithm SHA256).Hash -eq $theirs[$name].Sha256) $name 'exactly the file its maker published'
@@ -353,6 +372,14 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
 } else { Write-Note 'repository' 'not looked through for sounds: there is no git here' }
 if ($Package) {
     $known = @($ours.Keys) + @($theirs.Keys) + $sounds.Name + $texts
+    if ($Nvidia) {
+        $known += 'NVIDIA-TEST-BUILD.txt'
+        foreach ($name in $nvidiaFiles.Keys) {
+            $path = Join-Path $Dir $name
+            $there = Test-Path $path
+            Write-Check ($there -and (-not $nvidiaFiles[$name] -or (Get-FileHash $path -Algorithm SHA256).Hash -eq $nvidiaFiles[$name])) 'package' "$name is there$(if ($nvidiaFiles[$name]) { ', as NVIDIA published it' })"
+        }
+    }
     $extra = @(Get-ChildItem $Dir -Force | Where-Object { $known -notcontains $_.Name })
     $extra += @(Get-ChildItem $Dir -Force -Recurse -File | Where-Object { $_.Directory.FullName -ne $Dir -and $_.Extension -ne '.txt' })
     Write-Check ($extra.Count -eq 0) 'package' "nothing else is in it$(if ($extra) { ': ' + ($extra.Name -join ', ') })"
