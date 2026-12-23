@@ -238,6 +238,7 @@ void Parsers() {
     {
         const shots::ConfigParse p = shots::ParseConfig(Ships(L"rubiconvr_aim.txt")), t = shots::ParseConfig(TestedText(L"rubiconvr_aim.txt"));
         Check(p.errors.empty() && p.config.slot[0] && p.config.slot[1] && p.config.slot[2] && p.config.slot[3] && !p.config.probe, "aim: all four, no probe");
+        Check(p.config.Assists() && p.config.assist.fullDeg == 5 && p.config.assist.noneDeg == 12, "aim: the arms' shots are helped, 5 and 12 deg");
         Check(t.config.probe && std::equal(std::begin(p.config.slot), std::end(p.config.slot), t.config.slot), "aim: the slots as tested");
     }
     {

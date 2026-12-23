@@ -70,7 +70,7 @@ way, the hand off by 3 degrees each way, a bullet of 500 m/s [test]: 200 m away 
 | `assist on`, `assist off` | on with the angles last given, else 5 and 12; as before |
 | `assist range 400` | metres (20 to 2000); a lock's target counts at any distance |
 
-Off without the word until the owner has tried it.
+`assist 5 12` ships (`common/ShippedSwitches.h`); a file of one's own has no help without the word.
 
 ## 4. The log, once a second
 
