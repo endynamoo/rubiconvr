@@ -40,7 +40,7 @@ constexpr uint64_t kMostTexture = 40ull << 20;
 constexpr uint64_t kMostShotBytes = 16ull << 20;
 constexpr uint64_t kWindow = 64ull << 10;    // of a vertex buffer longer than this
 constexpr uint64_t kConstants = 2048;        // of a constant buffer bound by its address alone
-constexpr int kMostShots = 80;
+constexpr int kMostShots = 160;
 constexpr size_t kMostDraws = 1024;
 
 struct Exclusive {
@@ -278,6 +278,7 @@ struct Region {
 struct Job {
     uint64_t fence = 0;
     ComPtr<ID3D12Resource> back;
+    uint64_t backBytes = 0;
     std::vector<ComPtr<ID3D12Resource>> held;  // the game's, until the copy has run
     // A texture:
     Tex tex;
@@ -297,6 +298,13 @@ HANDLE g_wake = nullptr;
 SRWLOCK g_jobLock = SRWLOCK_INIT;
 std::deque<std::unique_ptr<Job>>* g_done = new std::deque<std::unique_ptr<Job>>;  // for the thread
 std::vector<std::unique_ptr<Job>>* g_flying = new std::vector<std::unique_ptr<Job>>;  // the Present's own
+// The big read-back buffers are used again: making one takes long enough to miss a frame.
+constexpr uint64_t kPooled = 8ull << 20;
+struct Spare {
+    ComPtr<ID3D12Resource> buffer;
+    uint64_t bytes = 0;
+};
+std::vector<Spare>* g_pool = new std::vector<Spare>;  // g_jobLock
 std::wstring* g_dir = new std::wstring;   // with a backslash; empty: nothing is written
 bool g_dump = false;
 std::atomic<bool> g_shotAsked{false};
@@ -501,6 +509,8 @@ DWORD WINAPI Thread(void*) {
             else WriteTexture(*job, data);
             const D3D12_RANGE none{0, 0};
             job->back->Unmap(0, &none);
+            const Exclusive lock(&g_jobLock);
+            if (job->backBytes >= kPooled && g_pool->size() < 3) g_pool->push_back({std::move(job->back), job->backBytes});
         }
         if (GetTickCount64() - usageAt >= 5000) {
             usageAt = GetTickCount64();
@@ -545,7 +555,18 @@ void CopyOut(ID3D12GraphicsCommandList* list, ID3D12Resource* from, uint32_t sta
     }
 }
 
-bool ReadBack(ID3D12Device* device, uint64_t bytes, ComPtr<ID3D12Resource>* out) {
+bool ReadBack(ID3D12Device* device, uint64_t bytes, Job* job) {
+    if (bytes >= kPooled) {
+        const Exclusive lock(&g_jobLock);
+        for (size_t i = 0; i < g_pool->size(); ++i) {
+            if ((*g_pool)[i].bytes < bytes) continue;
+            job->back = std::move((*g_pool)[i].buffer);
+            job->backBytes = (*g_pool)[i].bytes;
+            g_pool->erase(g_pool->begin() + static_cast<ptrdiff_t>(i));
+            return true;
+        }
+        bytes += bytes / 4;  // room for the next screen's draws
+    }
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_READBACK;
     D3D12_RESOURCE_DESC d{};
@@ -554,7 +575,8 @@ bool ReadBack(ID3D12Device* device, uint64_t bytes, ComPtr<ID3D12Resource>* out)
     d.Height = d.DepthOrArraySize = d.MipLevels = 1;
     d.SampleDesc.Count = 1;
     d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    return SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(out->ReleaseAndGetAddressOf())));
+    job->backBytes = bytes;
+    return SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(job->back.ReleaseAndGetAddressOf())));
 }
 
 // One list, filled by `fill`, queued with the job.
@@ -643,7 +665,7 @@ void ReadTexture(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource
     UINT64 rowBytes = 0, total = 0;
     device->GetCopyableFootprints(&d, 0, 1, 0, &job->whole.at, &rows, &rowBytes, &total);
     job->rowBytes = static_cast<uint32_t>(rowBytes), job->rows = rows;
-    if (d.SampleDesc.Count != 1 || total > kMostTexture || !ReadBack(device, total, &job->back)) {
+    if (d.SampleDesc.Count != 1 || total > kMostTexture || !ReadBack(device, total, job.get())) {
         Log("icons: probe: texture %u, %ux%u %s, is not read (%llu bytes, %u samples)", job->tex.id, job->tex.width, job->tex.height, icons::FormatOf(job->tex.format).name, static_cast<unsigned long long>(total), d.SampleDesc.Count);
         fail();
         return;
@@ -725,7 +747,7 @@ bool TakeShot(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* b
     };
     picture(backbuffer, &job->screen);
     picture(hud.Get(), &job->hud);
-    if (!at || !ReadBack(device, at, &job->back)) return false;
+    if (!at || !ReadBack(device, at, job.get())) return false;
     job->draws = std::move(draws);
     if (hud) job->held.push_back(hud);
     return Send(device, queue, std::move(job), [&](ID3D12GraphicsCommandList* list, Job& j) {
@@ -792,7 +814,7 @@ void HeapMade(ID3D12DescriptorHeap* heap, const D3D12_DESCRIPTOR_HEAP_DESC& desc
 
 void SrvMade(ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot) {
     if (icons::Ours::Here()) return;
-    if (!resource || (desc && desc->ViewDimension != D3D12_SRV_DIMENSION_TEXTURE2D)) {
+    if (!resource || (desc && desc->ViewDimension != D3D12_SRV_DIMENSION_TEXTURE2D && desc->ViewDimension != D3D12_SRV_DIMENSION_TEXTURE2DARRAY)) {
         SetDesc(slot.ptr, 0, kNothing, 0);
         return;
     }
@@ -940,19 +962,24 @@ void Present(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     }
     if (!fresh.empty() && g_flying->size() < 3) ReadTexture(device.Get(), queue, fresh.front());
 
-    // A screen: when the UI draws with a set of textures not seen before, two looks in a row; when much more or less is drawn than on the
-    // last one, ten seconds after it; and whenever the file is saved.
+    // A screen: when the UI draws with a set of textures not seen before, two looks in a row; when its draws are others than on the last
+    // screen, once they stand still (a menu held for three seconds is caught), or after a while when they never do; and whenever the file is saved.
     static std::set<uint64_t> seen;
-    static uint64_t before = 0, lastMs = 0;
-    static size_t lastDraws = 0;
+    static uint64_t before = 0, lastMs = 0, drawnBefore = 0, drawnLast = 0;
     static int shots = 0;
+    uint64_t drawn = icons::kHashStart;
+    for (const Draw& d : draws) {
+        drawn = icons::Hash(reinterpret_cast<const uint8_t*>(&d.count), sizeof(d.count), drawn);
+        for (const uint32_t id : d.tex) drawn = icons::Hash(reinterpret_cast<const uint8_t*>(&id), sizeof(id), drawn);
+    }
+    const bool still = drawn == drawnBefore;
+    drawnBefore = drawn;
     uint64_t set = icons::kHashStart;
     for (const uint32_t id : used) set = icons::Hash(reinterpret_cast<const uint8_t*>(&id), sizeof(id), set);
     const bool steady = set == before;
     before = set;
-    const size_t more = draws.size() > lastDraws ? draws.size() - lastDraws : lastDraws - draws.size();
     const bool asked = g_shotAsked.load(std::memory_order_acquire);
-    const bool wanted = asked || (steady && !seen.count(set) && ms - lastMs >= 1000) || (more >= 4 && ms - lastMs >= 10000);
+    const bool wanted = asked || (steady && !seen.count(set) && ms - lastMs >= 1000) || (drawn != drawnLast && ((still && ms - lastMs >= 1500) || ms - lastMs >= (icons::PlayNow() ? 6000u : 3000u)));
     static uint64_t toldMs = 0;
     if (ms - toldMs >= 5000) {
         toldMs = ms;
@@ -963,12 +990,11 @@ void Present(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             used.size(), ui, g_tex->size(), shots, static_cast<unsigned long long>(g_indirect.load()), static_cast<unsigned long long>(g_newBarriers.load()));
     }
     if (!g_dump || !wanted || shots >= kMostShots || g_flying->size() >= 3) return;
-    const size_t n = draws.size();
     if (!TakeShot(device.Get(), queue, backbuffer, std::move(draws), shots)) return;
     ++shots;
     seen.insert(set);
     lastMs = ms;
-    lastDraws = n;
+    drawnLast = drawn;
     if (asked) g_shotAsked.store(false, std::memory_order_release);
 }
 

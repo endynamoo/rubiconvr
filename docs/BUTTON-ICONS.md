@@ -56,7 +56,8 @@ be possible. The probe's files answer it: `quads.csv` lists each draw with its r
 | `folder <path>` | where they go; without it `rubiconvr_icons` next to the game |
 | `atlas ...`, `place ...` | places of its own instead of the table's (only read at the start), so a new table needs no build |
 
-It needs native stereo and the VR UI (`rubiconvr_native.txt`, `rubiconvr_vr_ui.txt`): their hooks tell of the textures and the draws.
+It needs native stereo and the VR UI: their hooks tell of the textures and the draws. Both are on without a file since `src/common/ShippedSwitches.h`; `rubiconvr_native.txt.off` or
+`rubiconvr_vr_ui.txt.off` next to the game switches them off.
 
 ## The probe run
 
@@ -68,20 +69,16 @@ One start of the game, about four minutes. Only on our own PC: the files are pic
    probe dump
    folder D:\RubiconVR-recordings\icons
    ```
-2. Start the game as always and open these, **each held still for about 3 seconds**:
-   1. the title's menu and the load window;
-   2. the garage: its bottom line with the buttons;
-   3. the assembly screen, then a part's list (more buttons in the bottom line);
-   4. the settings: the page with the **button layout**, both its pages if there are two;
-   5. a **tutorial or help window** that names play's buttons with a menu line below it (where the game has one is not checked: try the archive and the training list);
-   6. a mission or training: stand still, then walk and shoot a little;
-   7. a **tutorial message while you play** (the first training has several);
-   8. the **pause menu** in the mission;
-   9. "access" or another button shown in the world, if there is one near.
+2. Start the game and open these, **each held still for 3 seconds**, the most important first:
+   1. the **garage's main menu**: its bottom line names the buttons. The whole sheet comes home from this one screen, if there is a sheet;
+   2. the settings page with the **controller's buttons**;
+   3. a **training**: the first **message that tells you which button to press**, in play or in a window. If a window has a line below it to close it, that is the best screen of all:
+      play's buttons and a menu's in one picture;
+   4. the same training: **play** for a few seconds, then the **pause menu**.
 3. Quit. Delete `rubiconvr_icons.txt` afterwards.
 
-A screen is taken by itself when the UI draws with something new, or with clearly more or less. For one more at any moment, save the file. The game may hitch for a moment as one is
-taken; that is the probe, not the pictures.
+A screen is taken by itself when the UI's draws change and stand still for a moment, at most every 1.5 seconds; in play every 6. Each has its line in the log (`screen N`), so whoever
+watches the log can say "got it". For one more at any moment, save the file. A frame may be missed as one is taken; that is the probe, not the pictures.
 
 The log then has these lines:
 
@@ -92,7 +89,7 @@ icons: probe: the UI draws with texture 812: 2048x1024 BC7 (98), 1 mips, state 0
 icons: probe: screen 3: 41 UI draws with 5 textures, not in play
 ```
 
-`no draw of the UI in the last 30 s` means one of the two other switch files is missing.
+`no draw of the UI in the last 30 s` means native stereo or the VR UI is off.
 
 ## From the probe to the table
 

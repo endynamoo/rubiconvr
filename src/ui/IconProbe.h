@@ -6,7 +6,7 @@
 //
 // With `dump` as well, into `folder` (only on this PC; git ignores what it holds, and it never goes into the repository):
 //   textures.csv, tex_<id>_<w>x<h>_<format>.dds   each texture once, as it lies in the graphics card's memory
-//   shots.csv, shot_<n>_back.bmp, shot_<n>_hud.bmp the screen whenever what the UI draws with changes, and each time the file is saved
+//   shots.csv, shot_<n>_back.bmp, shot_<n>_hud.bmp the screen whenever the UI's draws change, and each time the file is saved
 //   shot_<n>_draws.csv, shot_<n>.bin               that frame's UI draws in their order: pipeline, textures, tables, and the bytes of their
 //                                                  vertices, indices and constants, from which their place on the screen is worked out
 // tools/icon_sheet.py turns them into pictures and into the lines of the table.

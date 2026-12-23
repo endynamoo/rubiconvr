@@ -741,6 +741,13 @@ void Probe(const std::wstring& dir) {
     rv::iconprobe::OnFileSaved();
     for (int i = 0; i < 900 && lines(L"shots.csv").size() < 4; ++i) DrawMenu(second), Present(), Sleep(2);
     Check(lines(L"shots.csv").size() == 4, "the file saved: one more");
+    // A menu out of the same textures, held for three seconds: the garage and the assembly may be two such.
+    const std::vector<Quad> third = {second[0], {90, 20, {64, 0, 32, 32}, one.w, one.h, 5}};
+    const ULONGLONG from = GetTickCount64();
+    while (GetTickCount64() - from < 3000 && lines(L"shots.csv").size() < 5) DrawMenu(third), Present(), Sleep(2);
+    char took[120];
+    std::snprintf(took, sizeof(took), "another menu of the same textures, held for three seconds: a screen of its own, after %.1f s", static_cast<double>(GetTickCount64() - from) / 1000);
+    Check(lines(L"shots.csv").size() == 5 && lines(L"shot_003_draws.csv").size() == 3, took);
     std::atomic<bool> ended{false};
     Watch(a.Get(), &ended);
     for (int i = 0; i < 20 && !ended; ++i) {
