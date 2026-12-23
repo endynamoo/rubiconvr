@@ -1,5 +1,5 @@
-// Installing, updating and removing with real files (src/launcher/InstallWin.cpp), in a made-up folder under the temp
-// directory whose path has spaces and letters of three alphabets. The real game folder is never looked at. Run:
+// Installing, updating and removing with real files (src/launcher/InstallWin.cpp), in a made-up folder beside
+// this test whose path has spaces and letters of three alphabets. install_stand_in_1.exe and _2.exe are its RubiconVR.exe. The real game folder is never looked at. Run:
 //   build\bin\install_disk_selftest.exe
 // By hand only:
 //   ... --pc              what the checks and the report say about this PC (reads only; the headset is not asked)
@@ -98,11 +98,12 @@ void All(const std::wstring& root) {
     const std::wstring player = root + L"J\u00FCrgen \u0412\u043B\u0430\u0434 \u6B66\\";
     const std::wstring zip = player + L"Downloads\\RubiconVR v0.1.0 (1)\\", mod = player + L"Local\\Programs\\RubiconVR\\", data = player + L"Local\\RubiconVR\\";
     const std::wstring saves = player + L"Roaming\\ArmoredCore6\\", game = root + L"Spiele D\\steamapps\\common\\AC VI\\Game\\";
-    std::string self;
-    Check(fs.Read(Me(), &self) && self.size() > 10000, "this test's own program is read, to stand for RubiconVR.exe");
+    std::string programs[2];
+    Check(fs.Read(ParentOf(Me()) + L"install_stand_in_1.exe", &programs[0]) && fs.Read(ParentOf(Me()) + L"install_stand_in_2.exe", &programs[1]) && programs[0] != programs[1],
+          "two programs to stand for RubiconVR.exe");
     const auto release = [&](const std::string& version, std::vector<std::pair<std::string, std::string>> more) {
         std::vector<std::pair<std::string, std::string>> files = {
-            {"licences\\OpenXR-loader.txt", "a licence"}, {"rubiconvr.asi", "the mod " + version + std::string(3 << 20, 'm')}, {"RubiconVR.exe", self + version}};
+            {"licences\\OpenXR-loader.txt", "a licence"}, {"rubiconvr.asi", "the mod " + version + std::string(3 << 20, 'm')}, {"RubiconVR.exe", programs[version == "0.1.0-rc2"]}};
         for (auto& m : more) files.push_back(std::move(m));
         files.push_back({"FILES.txt", fakes::ListText(version, files)});
         return files;
@@ -267,28 +268,12 @@ void Https() {
 
 int wmain(int argc, wchar_t** argv) {
     const std::wstring word = argc > 1 ? argv[1] : L"";
-    if (word == L"--sleep") {
-        Sleep(60000);
-        return 0;
-    }
-    if (word == L"--starter") {
-        StartAfterThis(Me());
-        Sleep(700);
-        return 0;
-    }
-    if (word == L"--after") {
-        WinFiles fs;
-        if (WaitForOld()) fs.Write(ParentOf(Me()) + L"after.txt", std::to_string(GetTickCount64()));
-        return 0;
-    }
     if (word == L"--pc") return Pc();
     if (word == L"--https") return Https(), g_failures;
     if (word == L"--github") return GitHub(argc > 2 ? NarrowAscii(argv[2]) : "0.0.1");
 
     WinFiles fs;
-    wchar_t temp[MAX_PATH + 1]{};
-    GetTempPathW(MAX_PATH + 1, temp);
-    const std::wstring root = std::wstring(temp) + L"rubiconvr-selftest-" + std::to_wstring(GetCurrentProcessId()) + L"\\";
+    const std::wstring root = ParentOf(Me()) + L"install test " + std::to_wstring(GetCurrentProcessId()) + L"\\";
     if (fs.Exists(root)) {
         std::printf("FAIL: %ls is there already\n", root.c_str());
         return 1;
