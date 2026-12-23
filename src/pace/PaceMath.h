@@ -177,7 +177,7 @@ inline int64_t FirstGridAtOrAfter(int64_t g0, int64_t period, int64_t x) {
 // What the XR thread publishes for the Present thread: the grid of its picks.
 struct Grid {
     int64_t anchorNs = 0;  // a point of the grid (the newest pick, filtered)
-    int64_t periodNs = 0;  // the headset's frame period (xrWaitFrame's)
+    int64_t periodNs = 0;  // the headset's frame period, as measured (HeadsetRate.h)
     int64_t lastNs = 0;    // the newest pick itself (stale: the XR thread stalled or the session stopped)
     uint32_t showing = 0;  // 1: the session is running and the game's image is in the headset
 };
