@@ -317,6 +317,23 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+*Everything marked ✅ here was seen in the headset today and comes with the flicker hotfix; the 🧪 lines are built and wait for their test.*
+- ✅ **FSR 4 for each eye:** AMD's upscaler builds each eye's picture from several frames, with that eye's own depth, motion and memory. Far lines are calmer
+  and sharper, at a steady 72 pictures a second. FSR 4 on Radeon RX 9000 cards, FSR 3.1 on others (#61).
+- ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
+  each of them turned by one frame of your head's movement. It now tells them apart (#61).
+- ✅ **Your gun stays in your hand while you fire on the move:** in a long burst the gun and the fingers slid off the hand; now each weapon has one hold (#61).
+- ✅ **No more jumps of the whole view while you turn with the stick:** four times a second one picture stood back by a frame of the turn (#61).
+- ✅ **Smooth edges, for each eye on its own:** the stairs on slanted edges are gone and small text stays crisp. It replaces the game's own
+  anti-aliasing, which mixed your two eyes (#61).
+- ✅ **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, by the weight the game gives it, and its
+  shots go where it is seen to point. Light, Heavy or Off in the launcher (#61).
+- 🧪 **The settings most of you want are on the launcher's front page:** upscaling, resolution, scale, and controllers for the right button names on Touch,
+  Index and Steam Frame (#61).
+- 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well (nobody has tried it on a Frame yet) (#61).
+- 🧪 **DLSS and DLAA are built, but not in the download yet:** for each eye, with its own depth and motion, for GeForce RTX cards. NVIDIA's licence asks for
+  their approval before anybody may publish it, so we have to wait for that (#61).
+- 🧪 **People can see what you see:** a spectator view puts the curved display, the reticle and the menus into the game's window, for recordings and streams (#61).
 - ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
   eyes needs some tuning (#59). On four legs and tank treads the arms moved and aimed by the game at first; now they follow your hands there too (#60).
 - 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
