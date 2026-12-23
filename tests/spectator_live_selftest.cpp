@@ -6,6 +6,7 @@
 //   build\bin\spectator_live_selftest.exe
 #include "gpu_bench.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -80,6 +81,23 @@ bool Logged(const char* words) {
     return found;
 }
 
+// The headset's thread: the only one that notes its frames, whatever the Presents do.
+SRWLOCK g_layersLock = SRWLOCK_INIT;
+spectator::Layers g_layers;
+bool g_headset = false;
+std::atomic<uint32_t> g_beats{0};
+DWORD WINAPI Headset(void*) {
+    for (;; Sleep(2)) {
+        AcquireSRWLockShared(&g_layersLock);
+        spectator::Layers l = g_layers;
+        const bool there = g_headset;
+        ReleaseSRWLockShared(&g_layersLock);
+        l.tickMs = GetTickCount64();
+        if (there && spectator::Wanted()) spectator::NoteHeadsetFrame(l);
+        g_beats.fetch_add(1);
+    }
+}
+
 struct Rgb {
     int r = 0, g = 0, b = 0;
     bool Near(const Rgb& o) const { return std::abs(r - o.r) <= 2 && std::abs(g - o.g) <= 2 && std::abs(b - o.b) <= 2; }
@@ -141,7 +159,13 @@ struct Game {
         l.place.radiusM = 1.4f, l.place.angleDeg = 60, l.place.heightM = 0.82f;
         l.screen.curved = true;
         l.screen.radiusM = 2.5f, l.screen.angleRad = 1.09f, l.screen.heightM = 1.54f;
-        if (headset && spectator::Wanted()) spectator::NoteHeadsetFrame(l);
+        // The headset's thread has it now, and says it again and again as long as it shows something.
+        AcquireSRWLockExclusive(&g_layersLock);
+        g_layers = l;
+        g_headset = headset;
+        ReleaseSRWLockExclusive(&g_layersLock);
+        const uint32_t beat = g_beats.load();
+        while (g_beats.load() - beat < 2) Sleep(1);
 
         g_ui = {};
         if (eyes) {
@@ -199,7 +223,7 @@ void Words(const std::string& text) {
 }
 // Presents until `done`, some seconds at most.
 template <class F>
-bool Until(Game& g, F&& done, int ms = 8000) {
+bool Until(Game& g, F&& done, int ms = 90000) {  // a busy PC: it once took 7 s to make a pipeline
     const ULONGLONG t0 = GetTickCount64();
     while (GetTickCount64() - t0 < ULONGLONG(ms)) {
         if (done(g.Present())) return true;
@@ -222,6 +246,7 @@ void Run() {
     g.gpu.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g.gate));
     if (!g.Size(320, 180)) return Check(false, "a window");
     Words("off\n");
+    CloseHandle(CreateThread(nullptr, 0, Headset, nullptr, 0, nullptr));
     spectator::Start();
     Sleep(400);
     std::vector<uint8_t> px = g.Present();
@@ -280,7 +305,7 @@ void Run() {
     Check(Until(g, [&](const auto& p) { return g.At(p, 0.02, 0.5).Near({0, 0, 0}); }), "... and back on the screen");
 
     g.headset = false;
-    Check(Until(g, [&](const auto& p) { return g.At(p, 0.02, 0.5).Near(Menu(g.frame)); }) && Logged("the headset shows nothing"), "the headset is taken off: the game's own picture");
+    Check(Until(g, [&](const auto& p) { return g.At(p, 0.02, 0.5).Near(Menu(g.frame)) && Logged("the headset shows nothing"); }), "the headset is taken off: the game's own picture");
     g.headset = g.eyes = true;
     Check(Until(g, theDisplay), "and put on again");
 

@@ -380,31 +380,25 @@ struct Layers {
 // The last ones, by their headset frame: a picture is drawn from the head of one headset frame, and the layers of that very frame belong to it.
 class History {
 public:
-    static constexpr int kKept = 8;
+    static constexpr uint64_t kKept = 32;  // a game at 30 a second under a headset at 120, three game frames back
     void Write(const Layers& l) {  // one thread
-        box_[count_ % kKept].Write(l);
-        ++count_;
-        newest_.store(count_, std::memory_order_release);
+        box_[l.head.frameId % kKept].Write(l);
+        newest_.store(l.head.frameId + 1, std::memory_order_release);
     }
     bool Newest(Layers* out) const {
         for (int tries = 0; tries < 4; ++tries) {
-            const uint32_t n = newest_.load(std::memory_order_acquire);
+            const uint64_t n = newest_.load(std::memory_order_acquire);
             if (!n) return false;
             if (box_[(n - 1) % kKept].Read(out)) return true;
         }
         return false;
     }
     // The one of headset frame `frame`; the newest when it is not there (any more).
-    bool Of(uint64_t frame, Layers* out) const {
-        for (const auto& b : box_)
-            if (b.Read(out) && out->head.frameId == frame) return true;
-        return Newest(out);
-    }
+    bool Of(uint64_t frame, Layers* out) const { return (box_[frame % kKept].Read(out) && out->head.frameId == frame) || Newest(out); }
 
 private:
     stereo::SeqBox<Layers> box_[kKept];
-    uint32_t count_ = 0;
-    std::atomic<uint32_t> newest_{0};
+    std::atomic<uint64_t> newest_{0};  // 1 + its headset frame; 0: none
 };
 
 // Two places for a picture that is drawn into the window one Present after it was taken: by then the camera guard has said whether the headset

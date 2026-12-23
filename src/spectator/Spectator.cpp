@@ -35,7 +35,9 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr uint64_t kQuietMs = 500;  // no headset frame this long: the window is the game's again
-constexpr uint64_t kStandsMs = 120; // no new picture of the eye this long: it stands, and the head looks round
+// In Presents, not in time: a load has frames of half a second.
+constexpr uint64_t kStands = 8;     // no new picture of the eye for so many: it stands (the pause menu), and the head looks round
+constexpr uint64_t kMenuGood = 3;   // a menu's picture is of now that long
 
 std::atomic<bool> g_on{false};
 NewestBox<Config> g_config;  // our slow thread writes
@@ -91,7 +93,7 @@ struct Clock {  // of the Present thread
 
 struct Meta {  // of the picture in a place
     stereo::aer::Tag tag;  // a menu's: only the game frame
-    uint64_t tickMs = 0;
+    uint64_t present = 0;  // g_present when it was taken
 };
 // The eye's pictures and the menus' are apart: a pause menu may come up on the screen for a moment and then stand before the eye's last picture.
 constexpr int kEye = 0, kMenu = 1;
@@ -99,8 +101,10 @@ TwoPlaces g_picture[2], g_hud;
 Meta g_meta[2][2];
 uisplit::Image g_hudFacts[2];  // their textures are not looked at
 Kept g_kept;
-bool g_begun = false;        // FrameBegins came in this Present
+uint64_t g_present = 0;      // this Present's number
+bool g_begun = false;        // ... and whether it has begun for us
 bool g_showing = false;      // the window is ours
+uint32_t g_saidWhat = 0;     // ... and what it showed since then: each kind is said once
 uint64_t g_toldMs = 0;
 const char* g_toldWhy = "";
 
@@ -113,6 +117,7 @@ void Leave(const char* why) {
         g_toldWhy = why;
     }
     g_showing = false;
+    g_saidWhat = 0;
 }
 void Skip(const char* why) {  // for one Present
     g_leftWhy.store(why, std::memory_order_relaxed);
@@ -136,6 +141,7 @@ void Forget() {
 void Turn() {
     if (g_begun) return;
     g_begun = true;
+    ++g_present;
     bool all = true;
     for (int kind = 0; kind < 2; ++kind) {
         const int at = g_picture[kind].Taken();
@@ -261,7 +267,7 @@ void Report(double seconds) {
     const double a = g_msPicture.load(std::memory_order_relaxed), b = g_msHud.load(std::memory_order_relaxed), d = g_msDraw.load(std::memory_order_relaxed);
     Log("spectator: %.0f s: %u of %u Presents drawn: %u of the eye, %u of a menu or a scene; %u pictures kept back as from the headset; %u left as the game's%s%s; GPU %.3f ms a frame (taken %.3f "
         "+ %.3f, drawn %.3f), %.0f us of the Present thread",
-        seconds, eyes + menus, presents, eyes, menus, back, left, left ? ", last: " : "", left ? g_leftWhy.load(std::memory_order_relaxed) : "", a + b + d, a, b, d, eyes + menus ? static_cast<double>(us) / (eyes + menus) : 0.0);
+        seconds, eyes + menus, presents, eyes, menus, back, left, left ? ", last: " : "", left ? g_leftWhy.load(std::memory_order_relaxed) : "", a + b + d, a, b, d, (eyes + menus) ? static_cast<double>(us) / (eyes + menus) : 0.0);
 }
 
 DWORD WINAPI Thread(void*) {
@@ -337,13 +343,13 @@ void TakeEye(ID3D12Resource* window, ID3D12CommandQueue* queue, const stereo::ae
     const listmirror::OwnLists own;
     const int place = g_picture[kEye].Free();
     if (!pass.Take(In::Picture, 2 * kEye + place, window, D3D12_RESOURCE_STATE_PRESENT)) return;
-    g_meta[kEye][place] = {tag, GetTickCount64()};
+    g_meta[kEye][place] = {tag, g_present};
     g_picture[kEye].Took(place);
 }
 
 void OnPresent(ID3D12Resource* window, ID3D12CommandQueue* queue, uint64_t guardFrame) {
     if (!Wanted()) {
-        if (g_showing) g_showing = false, Forget();
+        if (g_showing) g_showing = false, g_saidWhat = 0, Forget();
         return;
     }
     const Clock clock;
@@ -352,11 +358,10 @@ void OnPresent(ID3D12Resource* window, ID3D12CommandQueue* queue, uint64_t guard
     if (!window || !queue || exiting::Quiet()) return;
     Count(g_presents);
     if (g_gaveUp.load(std::memory_order_relaxed)) return Leave("it could not be set up (above)");
-    const uint64_t now = GetTickCount64();
     Config c;
     Layers newest;
     if (!g_config.Read(&c)) return;
-    if (!TheHistory().Newest(&newest) || now - newest.tickMs > kQuietMs) {
+    if (!TheHistory().Newest(&newest) || GetTickCount64() - newest.tickMs > kQuietMs) {  // the clock last: it must not be older than the frame's
         Forget();
         return Leave("the headset shows nothing");
     }
@@ -378,12 +383,12 @@ void OnPresent(ID3D12Resource* window, ID3D12CommandQueue* queue, uint64_t guard
     const listmirror::OwnLists own;
     // The picture to show: one taken at an earlier Present. A menu's is only good while it is new.
     int kind = newest.eyes ? kEye : kMenu;
-    const auto there = [&](int k) { return g_picture[k].Shown() >= 0 && (k == kEye || now - g_meta[k][g_picture[k].Shown()].tickMs < kStandsMs); };
+    const auto there = [&](int k) { return g_picture[k].Shown() >= 0 && (k == kEye || g_present - g_meta[k][g_picture[k].Shown()].present <= kMenuGood); };
     if (!there(kind)) kind = 1 - kind;
     // A menu or a scene: the whole of the window's picture is taken, as xr/XrScreen.cpp shows it. (An eye's was taken when it was drawn.)
     const int into = newest.eyes ? -1 : g_picture[kMenu].Free();
     if (into >= 0) {
-        g_meta[kMenu][into] = {{}, now};
+        g_meta[kMenu][into] = {{}, g_present};
         g_meta[kMenu][into].tag.frame = guardFrame;
     }
     if (!there(kind)) {
@@ -399,7 +404,7 @@ void OnPresent(ID3D12Resource* window, ID3D12CommandQueue* queue, uint64_t guard
     shot.takeInto = into >= 0 ? 2 * kMenu + into : -1;
     Taken t;
     t.eye = kind == kEye;
-    t.now = now - m.tickMs < kStandsMs;
+    t.now = g_present - m.present <= kStands;
     t.layers = newest;
     t.w = w, t.h = h;
     t.linear = pass.Linear();
@@ -425,22 +430,28 @@ void OnPresent(ID3D12Resource* window, ID3D12CommandQueue* queue, uint64_t guard
     g_msPicture.store(ms.picture, std::memory_order_relaxed);
     g_msHud.store(ms.hud, std::memory_order_relaxed);
     g_msDraw.store(ms.draw, std::memory_order_relaxed);
-    if (!g_showing) {
-        g_showing = true;
+    g_showing = true;
+    const uint32_t what = 1u << (!t.eye ? 0 : !scene.panel ? 1 : scene.cut ? 2 : 3);
+    if (!(g_saidWhat & what)) {
+        g_saidWhat |= what;
         g_toldWhy = "";
         const float deg = 1 / kRad;
         Log("spectator: the window shows what the %s eye sees: %.1f x %.1f degrees on %ux%u; %s", c.eye ? "right" : "left",
             static_cast<double>((std::atan(scene.view.r) - std::atan(scene.view.l)) * deg), static_cast<double>((std::atan(scene.view.t) - std::atan(scene.view.b)) * deg), w, h,
             !t.eye          ? "a menu or a scene on its screen"
-            : !scene.panel  ? "the picture, without the game's display on a layer of its own"
+            : !scene.panel  ? "the picture, no display on a layer of its own now"
             : scene.cut     ? "the picture, the display on its curve, the reticle locked to the head"
-                            : "the picture and the display");
+                            : "the picture, all of the display on its curve");
     }
     Count(t.eye ? g_drawnEyes : g_drawnMenus);
 }
 
 bool Drain(unsigned ms) {
-    AcquireSRWLockExclusive(&g_passLock);
+    const uint64_t from = GetTickCount64();
+    while (!TryAcquireSRWLockExclusive(&g_passLock)) {  // our thread makes something: no longer than asked for
+        if (GetTickCount64() - from >= ms) return false;
+        Sleep(1);
+    }
     const bool done = ThePass().WaitIdle(ms);
     ReleaseSRWLockExclusive(&g_passLock);
     return done;
