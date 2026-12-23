@@ -30,7 +30,7 @@ will be the first version you can download.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions, which we have not played in VR yet.
+then the missions: the first one loads and plays in VR, but not smoothly yet.
 
 There is nothing to download yet. The preview runs on our test build, and its code lands here in pull requests this
 week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
@@ -189,6 +189,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- ✅ **The flicker is gone, in the build being tested now.** One of the mod's own safety checks held the whole game up three times a second, and in
+  exactly those frames the game's own arms flashed up. It now takes next to no time, and your arms stay with your hands. (#?)
+- 🧪 **The first mission has been played in the headset.** It loads and plays, but not smoothly yet: that is what we are working on. (#?)
 - 📼 **New clips: a fight with an AC that fights back, and reloading by hand.** Six clips above, from the build being tested
   now. The dodge on B, taking a magazine with the grip alone and pulling back the part on top of the rifle are in that
   build and not in this repository yet. (#?)
