@@ -422,6 +422,11 @@ rv_selftest(vrik_math_selftest)
 rv_selftest(arm_trace_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Every kind of legs under it (docs/LEGS.md): body/Legs.h, on made-up ACs (tests/legged_acs.h).
+rv_selftest(legs_selftest)
+# Whatever AC the player brings (docs/BODY-PARTS.md): other arms, cores and weapons, changed parts, an empty hand. Pure:
+# body/BodyParts.h.
+rv_selftest(body_parts_selftest)
 # Holsters, the picture (docs/HOLSTERS.md): a stowed weapon at the AC's hip, its way to the hand and the empty hand, behind
 # rubiconvr_holsters.txt. Header only: carry/CarryPose.h (the bones), carry/CarryPalette.h (the same in the draw data).
 rv_selftest(carry_pose_selftest)
@@ -598,6 +603,8 @@ rv_selftest(reload_flow_selftest)
 # weapon. Pure parts: carry/CarryConfig.h, CarryFlow.h and input/HolsterHold.h.
 target_sources(rubiconvr PRIVATE src/carry/Carry.cpp)
 rv_selftest(carry_flow_selftest)
+# Whose a grip at a hip is, and a recording's own hands played through both flows (tools/replay_hands.py).
+rv_selftest(reload_replay_selftest)
 # --- end Reload sound -------------------------------------------------------------------------
 # --- The director -----------------------------------------------------------------------------
 # docs/DIRECTOR.md: which situation the game is in, and the view handed over and back; behind rubiconvr_director.txt.

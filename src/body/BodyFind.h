@@ -570,6 +570,22 @@ inline const std::vector<uint32_t>& KnownPoseSteps() {
 inline constexpr uint32_t kKnownPoseSkeleton = 0x60;
 inline constexpr uint32_t kKnownPoseModel = 0x78;
 
+// FitPose for the AC's own bones. Legs may slide in and out where an arm only turns (a tank's springs, four legs folding):
+// when the whole body does not fit, everything from the chest up has to, which is what the arms and the head hang on.
+inline PoseFit FitBody(const std::vector<Xf>& bones, const Skeleton& s) {
+    const PoseFit whole = FitPose(bones, s.parents, s.refT);
+    const int chest = s.Find("Spine1");
+    if (whole.space == PoseSpace::Hierarchical || chest < 0 || s.refT.size() != s.parents.size()) return whole;
+    std::vector<V3> up(s.refT.size());
+    for (size_t i = 0; i < up.size(); ++i) {
+        int b = s.parents[i];
+        for (size_t guard = 0; b >= 0 && b != chest && guard < up.size(); ++guard) b = s.parents[static_cast<size_t>(b)];
+        if (b >= 0 && b == chest) up[i] = s.refT[i];
+    }
+    const PoseFit upper = FitPose(bones, s.parents, up);
+    return upper.checked >= 12 && upper.space == PoseSpace::Hierarchical ? upper : whole;
+}
+
 inline bool SetKnownPose(Memory& m, uint64_t skeletonVt, Layout* L, const char** why) {
     NodePath p;
     for (uint32_t off : KnownPoseSteps()) p.off[p.steps++] = off;
@@ -591,7 +607,7 @@ inline bool SetKnownPose(Memory& m, uint64_t skeletonVt, Layout* L, const char**
         static_cast<uint32_t>(arr[1]) != static_cast<uint32_t>(n) || !ReadBones(m, arr[0], n, BoneRep::Qs, &bones))
         return false;
     *why = "its bones do not fit its skeleton";
-    const PoseFit fit = FitPose(bones, s.parents, s.refT);
+    const PoseFit fit = FitBody(bones, s);
     Xf pelvis;
     if (fit.space != PoseSpace::Hierarchical || !BoneInFrame(bones, s.parents, fit.space, PelvisOf(s), &pelvis) ||
         camwrite::Len(pelvis.t) > 15.0f)

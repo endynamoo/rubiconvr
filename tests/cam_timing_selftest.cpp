@@ -92,11 +92,11 @@ int main() {
     Check(p.periodMs > 8.3 && p.periodMs < 8.4 && p.lastMs == 500.0, "a long gap (a load) keeps the period");
 
     // The spinning watcher hands its core away only where a game write is least likely.
-    Check(MayYield(-1.0), "no game write seen yet: the watcher may yield");
-    Check(!MayYield(0.0) && !MayYield(0.4) && !MayYield(0.99), "within 1 ms of a game write (the other slots follow): no yield");
-    Check(MayYield(1.0) && MayYield(2.0) && MayYield(3.0), "1 to 3 ms after the frame's write: yield");
-    Check(!MayYield(3.1) && !MayYield(8.3) && !MayYield(50.0), "later (the next frame's write may come): no yield");
-    Check(MayYield(100.0) && MayYield(5000.0), "no game write for 100 ms (a menu): yield");
+    Check(MayYield(-1.0, 30.0), "no game write seen yet: the watcher may yield");
+    Check(!MayYield(0.0, 30.0) && !MayYield(0.4, 30.0) && !MayYield(0.99, 30.0), "within 1 ms of a game write (the other slots follow): no yield");
+    Check(MayYield(1.0, 30.0) && MayYield(2.0, 30.0) && MayYield(3.0, 30.0), "1 to 3 ms after the frame's write: yield");
+    Check(!MayYield(3.1, 12.5) && !MayYield(8.3, 12.5) && !MayYield(12.4, 12.5), "later (the next frame's write may come): no yield");
+    Check(MayYield(12.5, 12.5) && MayYield(5000.0, 12.5), "the write is overdue: yield");
 
     // ---- The rest after a write ----
     {
@@ -171,6 +171,146 @@ int main() {
         WriteRest lasting;
         const Played hour = play(std::vector<double>(5000, 10.0), 0.3, &lasting);
         Check(hour.late == 0 && lasting.UntilMs() == 5.0, "rest: 5000 frames: the same rule at the end");
+    }
+
+    // ---- A write that is overdue: the core given away ----
+    {
+        // The next camera write needs `need` ms of a thread that may only run on the watcher's core and is ready `ready` ms after the write
+        // before: it runs only while the watcher is away. `naps` false: the watcher until run79 (the core kept until 100 ms).
+        struct Seen {
+            double gap = 0, wait = 0;  // from write to write; from the game's write to the look that sees it
+        };
+        double clock = 1000.0;
+        auto bound = [&clock](WriteRest& rest, CoreBook& book, double ready, double need, bool naps, double timerLate, CoreBook::Slow* slow, bool* isSlow) {
+            const double from = clock;
+            double now = from + 0.3, left = need;
+            rest.OnGameWrite(from + 0.3);
+            for (;;) {
+                double s = rest.SleepMs(now);
+                bool overdue = false;
+                if (s < 0.5 && naps) {
+                    s = rest.NapMs(now, true);
+                    overdue = s > 0 && now - from >= rest.OverdueMs();
+                }
+                if (!naps && s < 0.5 && now - from >= 100.0) s = left;  // the old yield: the other thread's time slice
+                if (s <= 0) {
+                    now += 0.01;
+                    continue;
+                }
+                const double woke = now + s + timerLate;
+                const double ran = std::max(0.0, woke - std::max(now, from + ready));
+                book.Away(now, woke, overdue, 5);
+                if (ran >= left) {
+                    const double wrote = std::max(now, from + ready) + left;
+                    *isSlow = book.OnGameWrite(woke, rest.UsualMs(), rest.OverdueMs(), 5, slow);
+                    rest.OnGameWrite(woke);
+                    clock = woke;
+                    return Seen{wrote - from, woke - wrote};
+                }
+                left -= ran;
+                now = woke;
+            }
+        };
+        auto usual = [&clock](WriteRest& rest, CoreBook& book, int n, double gap) {
+            CoreBook::Slow slow;
+            for (int i = 0; i < n; ++i) {
+                rest.OnGameWrite(clock);
+                book.OnGameWrite(clock, rest.UsualMs(), rest.OverdueMs(), 5, &slow);
+                clock += gap;
+            }
+            rest.OnGameWrite(clock);
+            book.OnGameWrite(clock, rest.UsualMs(), rest.OverdueMs(), 5, &slow);
+        };
+        WriteRest old, now;
+        CoreBook book, oldBook;
+        CoreBook::Slow slow;
+        bool isSlow = false;
+        usual(old, oldBook, 200, 8.4);
+        const Seen was = bound(old, oldBook, 6.5, 1.5, false, 0.1, &slow, &isSlow);
+        Check(was.gap > 100.0 && was.gap < 103.0 && isSlow, "bound to the watcher's core, as it was: 100 to 103 ms, run79's frames");
+        usual(now, book, 200, 8.4);
+        Check(now.OverdueMs() > 12.5 && now.OverdueMs() < 12.7 && now.UsualMs() > 8.3 && now.UsualMs() < 8.5, "overdue: 1.5 times the usual frame");
+        const Seen is = bound(now, book, 6.5, 1.5, true, 0.1, &slow, &isSlow);
+        std::printf("      a thread bound to the core: %.1f ms from write to write as it was, %.1f now\n", was.gap, is.gap);
+        Check(is.gap < 15.0 && is.wait < 0.7 && !isSlow, "... now: under 15 ms at 120 frames a second");
+        uint32_t overdue = 0, soon = 0;
+        book.Take(&overdue, &soon);
+        Check(overdue == 1 && soon == 1, "the book: one write overdue, and it came right after the core was given away");
+        Check(bound(now, book, 2.0, 2.0, true, 0.1, &slow, &isSlow).gap < 6.0, "one that is ready while the watcher rests is done before the usual frame ends");
+        WriteRest fresh;
+        CoreBook freshBook;
+        fresh.OnGameWrite(clock);
+        freshBook.OnGameWrite(clock, 0, 30, 5, &slow);
+        const Seen first = bound(fresh, freshBook, 6.5, 1.5, true, 0.1, &slow, &isSlow);
+        Check(fresh.UsualMs() == 0 && first.gap > 30.0 && first.gap < 33.0, "nothing learned yet (the briefing's first frame): 30 ms, not 100");
+        WriteRest heavy;
+        CoreBook heavyBook;
+        usual(heavy, heavyBook, 200, 26.0);
+        Check(heavy.OverdueMs() == 30.0, "a mission at 38 frames a second: overdue after 30 ms, never later");
+        for (int i = 0; i < 40; ++i) {
+            clock += 101.0;
+            heavy.OnGameWrite(clock);
+        }
+        Check(heavy.OverdueMs() == 30.0 && heavy.UsualMs() == 26.0, "a third of the frames at 101 ms do not move it");
+
+        // No write of the game's may get through more often than before: what an ordinary frame's write waits to be seen.
+        // Run79's own gaps in play, from the `long:` lines, among usual ones.
+        const double run79[] = {12.4, 11.8, 17.1, 13.3, 11.7, 12.1, 20.8, 27.7, 34.9, 21.2, 15.6, 28.0, 101.7, 102.6, 70.4};
+        WriteRest r;
+        double at = 10000.0, worst = 0, worstNap = 0;
+        int frames = 0, waited = 0, early = 0;
+        for (int i = 0; i < 6000; ++i) {
+            const double gap = i % 9 == 8 ? run79[(i / 9) % std::size(run79)] : 7.2 + (i * 7919 % 100) * 0.03;
+            r.OnGameWrite(at);
+            r.OnGameWrite(at + 0.3);
+            const double next = at + gap, late = r.OverdueMs();
+            double t = at + 0.3, napFrom = 0;
+            while (t < next) {
+                double s = r.SleepMs(t);
+                if (s < 0.5) s = r.NapMs(t, true);
+                napFrom = s > 0 ? t : 0;
+                t += s > 0 ? s + 0.2 : 0.01;  // a timer 0.2 ms late
+            }
+            ++frames;
+            const double wait = t - next;
+            if (wait > 0.02) {
+                ++waited;
+                if (gap < late) ++early;
+                worst = std::max(worst, wait);
+                if (napFrom > 0) worstNap = std::max(worstNap, wait);
+            }
+            at = next;
+        }
+        std::printf("      %d frames, %d writes in a nap, %d of them not overdue; the longest unseen %.2f ms\n", frames, waited, early, worst);
+        Check(early == 0, "a write that is not overdue is seen at once, as before");
+        Check(waited > 0 && worst <= 0.72 && worst == worstNap, "one that is: within a nap and the timer's lateness, never a time slice");
+        // ... and those are what the visits stand in for.
+        constexpr uint32_t kThread = 1, kPresent = 2;
+        Check(!Covers(kThread, kPresent, kThread, false) && Covers(kThread, kPresent, kThread, true), "the Present writes for the watcher while it naps, and only then");
+        Check(!Covers(0, kPresent, kThread, true) && Covers(kPresent, kPresent, kThread, false), "with the watcher's writes switched off it does not; by its own word it does");
+        r.OnGameWrite(at);
+        Check(r.NapMs(at + 400.0, false) == WriteRest::kNapMs && r.NapMs(at + 5.0, false) == 0, "`rest off`: no nap after a rest, but overdue is overdue");
+        Check(WriteRest{}.NapMs(5.0, false) == WriteRest::kNapMs, "no write seen since the start: it naps");
+    }
+    // ---- The line for a long gap ----
+    {
+        CoreBook b;
+        CoreBook::Slow s;
+        b.OnGameWrite(100.0, 8.4, 12.6, 3, &s);
+        b.Away(101.0, 104.2, false, 3);
+        Check(b.OnGameWrite(202.0, 8.4, 12.6, 3, &s) && s.naps == 0, "102 ms, and the watcher never gave its core away");
+        const std::string spun = SlowText(s);
+        Check(spun.find("SPUN ON") != std::string::npos && spun.find("on core 3 (1 core since") != std::string::npos, "... the line says so");
+        b.Away(203.0, 206.2, false, 3);
+        for (int i = 0; i < 100; ++i) b.Away(214.6 + i * 0.5, 215.1 + i * 0.5, true, 3 + i / 50);
+        Check(b.OnGameWrite(265.0, 8.4, 12.6, CoreBook::kSameCore, &s) && s.naps == 100 && s.cores == 2 && s.core == 4, "63 ms with naps: not the watcher's doing");
+        std::printf("      cam: slow: %s\n      cam: slow: %s\n", spun.c_str(), SlowText(s).c_str());
+        Check(SlowText(s).find("gave its core away 100 times until the write came, 50.4 ms after the first") != std::string::npos, "... and how long the write still took");
+        b.Away(264.9, 265.4, true, 4);
+        Check(!b.OnGameWrite(273.4, 8.4, 12.6, 4, &s), "a nap a visit ended does not count for the next frame");
+        uint32_t overdue = 0, soon = 0;
+        b.Take(&overdue, &soon);
+        Check(overdue == 1 && soon == 0, "one overdue, and not soon after");
     }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;

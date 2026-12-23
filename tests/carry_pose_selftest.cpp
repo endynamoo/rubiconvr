@@ -139,7 +139,7 @@ struct World {
     AcRig ac = MakeAc();
     BodyRig rig = MakeBodyRig(ac.names, ac.parents, ac.rest);
     BackRig back = MakeBackRig(ac.names, ac.parents, rig);
-    Config vrik = ParseConfig("arms on\nat pose\n").config;
+    Config vrik = ParseConfig("arms on\nat pose\naim_offset 0 0 0\narm_length 1\narm_stretch 0\n").config;
     PoseConfig cfg = ParsePoseConfig("").config;
     BodySolver solver;
     CarryPoser poser;

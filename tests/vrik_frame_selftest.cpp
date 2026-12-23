@@ -386,7 +386,7 @@ int main(int argc, char** argv) {
     g_flips = argc > 2;
     const AcRig ac = MakeAc();
     const BodyRig rig = MakeBodyRig(ac.names, ac.parents, ac.rest);
-    const Config defaults = ParseConfig("arms on\nat pose\n").config;
+    const Config defaults = ParseConfig("arms on\nat pose\naim_offset 0 0 0\narm_length 1\narm_stretch 0\n").config;
     auto bone = [&](const char* name) { return FindBone(ac.names, name); };
 
     // ---- The skeleton's facts ----

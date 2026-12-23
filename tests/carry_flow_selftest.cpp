@@ -987,6 +987,7 @@ struct Both : Pilot {
     rh::Output ro;
     bool ask = true;  // reload/Reload.cpp: a weapon that is not in its hand is not read
     bool ours[2] = {};  // ... and the grips it keeps
+    float pitch = 0;    // the eyes': down is less than 0
     // `left`, `right`: rounds of 30.
     explicit Both(int left = 30, int right = 0) {
         rc.on = true;
@@ -998,11 +999,13 @@ struct Both : Pilot {
             c.hips = rc;
             for (int i = 0; i < 2 && rc.gripOnly; ++i) in.hand[i].rest = in.hand[i].grip == Grip::Pressed;
             if (in.mode == Mode::Away) in.reload.on = false;
+            in.pitch = pitch;
         };
         then = [this](const Input& in) {
             rh::Input r;
             r.mode = in.mode;
             r.dt = in.dt;
+            r.pitch = in.pitch;
             for (int i = 0; i < 2; ++i) {
                 r.hand[i].tracked = in.hand[i].tracked;
                 r.hand[i].body = in.hand[i].body;
@@ -1124,15 +1127,17 @@ void GripAlone() {
                 p.Run(300);
                 Check(p.Took() == 0 && p.shoulder[i] > 250, "only this arm's own gun is empty, and not over a magazine: the shoulder weapon's too");
             }
-            {
+            for (const bool looks : {true, false}) {
                 Both p(i ? 0 : 30, i ? 30 : 0);
                 begin(&p);
+                if (looks) p.pitch = -42;
                 p.grip[i] = 1;  // fired ahead of the body, and held while the hand comes down
                 p.Run(500);
                 const int fired = p.shoulder[i];
                 p.Move(i, hip, 300);
                 p.Run(300);
-                Check(fired > 400 && p.Took() == 1 && p.Carries(), "a grip held all the way down to the hip takes one as it arrives");
+                if (looks) Check(fired > 400 && p.Took() == 1 && p.Carries(), "a grip held all the way down to the hip, the eyes there: it takes one as it arrives");
+                else Check(p.Took() == 0 && p.shoulder[i] > 1050, "... the eyes ahead: the shoulder weapon goes on firing, down there too");
                 (void)gun;
             }
         }
