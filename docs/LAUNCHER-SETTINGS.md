@@ -116,10 +116,10 @@ lost, and the next reload takes its full time (`weapon_ammo_selftest`, switched 
 | `aim_dots` | `on` | [HAND-RAY.md](HAND-RAY.md) |
 | `reload` | `on`, `sound on`, `grab zone`, `zone_size 30`, `zone_front 20`, `zone_keep 3`, `reach 35`, `eject flick` | [RELOAD.md](RELOAD.md), [RELOAD-PARTS.md](RELOAD-PARTS.md) |
 | `holsters` | `on` | [HOLSTERS.md](HOLSTERS.md) |
-| `sword` | `hits on`, `swing_from 55`, `swing_sweep 6` | [GAME-SWORD.md](GAME-SWORD.md) |
+| `sword` | `hits kill`, `swing_from 55`, `swing_sweep 6` | [GAME-SWORD.md](GAME-SWORD.md) |
 | `sword_push`, `sword_slash` | `on`; empty, which is enough | [SWORD-PUSH.md](SWORD-PUSH.md), [SWORD-SLASH.md](SWORD-SLASH.md) |
 
-`hits on` leaves an enemy its last point. `hits kill` is built and waits for a run with the owner: only then does it ship.
+`hits kill` lets the sword take an enemy's last point; `hits on` leaves it, as every run up to 79 did.
 
 **The same without a file.** `facing` (where the AC's front comes from), `hands` (the hands' prediction; `stick_dpad off` takes repair kit and scan off
 the right stick), `focus` (the game goes on when you click the desktop: `on`, `off`, `mouse`).

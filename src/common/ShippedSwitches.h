@@ -44,8 +44,8 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_aim_dots.txt", "on\n"},
     {L"rubiconvr_reload.txt", "on\nsound on\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\n"},
     {L"rubiconvr_holsters.txt", "on\n"},
-    // `hits on` leaves an enemy its last point: every test so far ran with it. `hits kill` is built, but was never seen in a run.
-    {L"rubiconvr_sword.txt", "hits on\nswing_from 55\nswing_sweep 6\n"},
+    // `hits on` would leave an enemy its last point, as every run up to 79 did.
+    {L"rubiconvr_sword.txt", "hits kill\nswing_from 55\nswing_sweep 6\n"},
     {L"rubiconvr_sword_push.txt", "on\n"},
     {L"rubiconvr_sword_slash.txt", ""},
 };
