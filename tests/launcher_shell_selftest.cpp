@@ -188,6 +188,93 @@ void Fits() {
     Check(b.kit.cut().size() == 1, "a text that does not fit is reported");
 }
 
+// A drop-down: over a button, to see what the list keeps from it.
+void DropDown() {
+    Bench b;
+    int picked = 1, changes = 0, under = 0, above = 0;
+    float at = 100;
+    Rect box;
+    const std::vector<Option> options = {{L"First", L"What the first one is."}, {L"Second", L"What the second one is.", true}, {L"Third", L"Not on this PC.", true, true}, {L"Fourth", L""}};
+    b.show = [&](Kit& kit) {
+        if (kit.ButtonAt(L"Above", {0, 0, 200, 40})) ++above;
+        box = {20, at, 300, Kit::TileH()};
+        if (kit.DropAt(L"Pick", picked, options, box)) ++changes;
+        if (kit.ButtonAt(L"Under", {20, box.Bottom() + 20, 300, 60})) ++under;
+    };
+    const auto open = [&] { b.Click({box.x + 10, box.y + 10}), b.Draw(); };
+    b.Draw();
+    Check(b.kit.ListAt() == -1, "a drop-down is shut at first");
+    open();
+    const Rect list = b.kit.ListBox();
+    Check(b.kit.ListAt() == 1 && list.y > box.Bottom() && list.w == box.w && picked == 1 && b.kit.cut().empty(), "a click opens it under itself, on what is picked");
+    const float row = list.h / 4;
+    b.Click({list.x + 20, list.y + 10}), b.Draw();
+    Check(picked == 0 && changes == 1 && under == 0 && b.kit.ListAt() == -1, "a click on an entry picks it and shuts the list; what is under it is not pressed");
+    b.Click({box.x + 10, box.Bottom() + 40}), b.Draw();
+    Check(under == 1, "shut, the button there can be pressed again");
+    open();
+    b.Click({list.x + 20, list.y + row * 2.6f}), b.Draw();
+    Check(picked == 0 && changes == 1 && b.kit.ListAt() == 2, "one that cannot be had is not picked, and the list stays");
+    b.Click({580, 380}), b.Draw();
+    Check(b.kit.ListAt() == -1 && changes == 1, "a click beside it only shuts it");
+    open();
+    b.Click({10, 10}), b.Draw();
+    Check(above == 0 && b.kit.ListAt() == -1, "... also on another button, which is not pressed");
+    open(), open();
+    Check(b.kit.ListAt() == -1, "a click on itself shuts it again");
+
+    b.kit.DropFocus();
+    b.Press(Key::Tab), b.Press(Key::Tab), b.Press(Key::Space), b.Draw();
+    Check(b.kit.ListAt() == 0, "Tab goes there, Space opens it");
+    b.Press(Key::Down), b.Press(Key::Down), b.Press(Key::Enter), b.Draw();
+    Check(b.kit.ListAt() == 2 && picked == 0, "the keyboard reaches the one that cannot be had, to read why; Enter does nothing there");
+    b.Press(Key::Down), b.Press(Key::Down), b.Press(Key::Enter), b.Draw();
+    Check(picked == 3 && changes == 2 && b.kit.ListAt() == -1, "down to the last, not further, and Enter picks it");
+    b.Press(Key::Enter), b.Press(Key::Up), b.Press(Key::Escape), b.Draw();
+    Check(picked == 3 && b.kit.ListAt() == -1, "Escape leaves all as it was");
+    b.Press(Key::Enter), b.Press(Key::Tab), b.Press(Key::Enter);
+    Check(under == 2 && b.kit.ListAt() == -1 && picked == 3, "Tab shuts it and goes on to the next thing");
+    b.Press(Key::Tab, true), b.Press(Key::Left), b.Press(Key::Right);
+    Check(picked == 3 && changes == 2, "left and right do not change it by accident");
+    Check(b.kit.Press(b.canvas, kWindow, L"Pick", b.show) && b.kit.Press(b.canvas, kWindow, L"Second", b.show) && picked == 1, "a test picks by name");
+    Check(!b.kit.Press(b.canvas, kWindow, L"Second", b.show), "but only while the list is open");
+
+    at = 300, picked = 0;  // near the bottom edge
+    b.Draw(), open();
+    Check(b.kit.ListBox().Bottom() <= box.y && b.kit.ListBox().y >= 0, "near the window's edge it opens upwards");
+    b.kit.DropFocus();
+    std::vector<Option> many;
+    for (int i = 0; i < 20; ++i) many.push_back({L"Entry" + std::to_wstring(i), L"One of a great many."});
+    int one = 19;
+    b.show = [&](Kit& kit) { kit.DropAt(L"Pick", one, many, box); };
+    b.Draw(), open();
+    const Rect tall = b.kit.ListBox();
+    Check(tall.y >= 0 && tall.Bottom() <= kWindow.h && b.kit.ListAt() == 19 && b.kit.cut().empty(), "a long list stays in the window");
+    b.Press(Key::Home), b.Draw();
+    b.Click({tall.x + 20, tall.y + 10});
+    Check(one == 0, "it scrolls after the keyboard");
+    open();
+    Input wheel;
+    wheel.kind = Input::Wheel, wheel.at = {tall.x + 20, tall.y + 10}, wheel.wheel = -40;
+    b.Event(wheel), b.Draw();
+    Check(b.kit.ListAt() > 0, "and with the wheel");
+    b.show = [&](Kit& kit) { kit.Say(L"Another page."); };
+    b.Draw();
+    Check(b.kit.ListAt() == -1, "its page is left: the list is gone");
+
+    int number = 100, steps = 0;
+    b.show = [&](Kit& kit) {
+        if (kit.StepAt(L"Scale", number, {50, 200, 10, L" %", 100}, {0, 0, 230, Kit::TileH()})) ++steps;
+    };
+    b.Draw();
+    b.Click({201, 31}), b.Click({163, 31}), b.Click({163, 31});
+    Check(number == 90 && steps == 3, "a tile with a number: its plus and its minus");
+    b.Click({40, 31}), b.Press(Key::Right);
+    Check(number == 100 && steps == 4, "elsewhere on it nothing changes; the keyboard's right does");
+    for (int i = 0; i < 30; ++i) b.Press(Key::Left);
+    Check(number == 50, "and it stops at the least");
+}
+
 struct FakeHost : Host {
     std::vector<std::function<void()>> works, dones;  // not run until the test says so
     std::wstring said, went, kept, opened;
@@ -271,6 +358,24 @@ void Frame() {
     key.key = Key::Tab, event(key);
     key.key = Key::Enter, event(key);
     Check(!frame.question && done == 2, "after Tab, Enter is the button the keyboard is on: Cancel comes first");
+
+    // With small print: as much as there is room for, the rest by the keyboard or the wheel, and Enter is still the amber word.
+    bool fits = true;
+    std::wstring terms;
+    for (int i = 0; i < 60; ++i) terms += L"A line of the terms that is long enough to go on to a second one.\n";
+    for (const Size s : {Size{look::kWindowMinW, look::kWindowMinH}, window}) {
+        ask();
+        frame.question->paper = terms;
+        const Kit::Show show = [&](Kit& kit) { frame.Show(kit, s); };
+        b.kit.Run(b.canvas, s, Kit::Pass::Draw, {}, show);
+        fits = fits && b.kit.cut().empty();
+        key.key = Key::PageDown;
+        if (!frame.Press(key)) b.kit.Run(b.canvas, s, Kit::Pass::Event, key, show);
+        Check(b.kit.ScrollOffset(L"paper") > 0, "Page Down scrolls the small print");
+        b.kit.ToTop(L"paper");
+        key.key = Key::Enter, event(key);
+    }
+    Check(fits && done == 4, "a question with small print fits its window, and Enter accepts");
 }
 
 constexpr Stage kStages[] = {Stage::Looking, Stage::NoGame,      Stage::NotInstalled, Stage::Installing,
@@ -405,7 +510,7 @@ void Addresses() {
 }  // namespace
 
 int main() {
-    Shapes(), Pressing(), Values(), Drag(), Scrolling(), Blocked(), Fits(), Frame(), Home_(), Play(), Addresses();
+    Shapes(), Pressing(), Values(), Drag(), Scrolling(), Blocked(), Fits(), DropDown(), Frame(), Home_(), Play(), Addresses();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

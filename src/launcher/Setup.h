@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <string>
 
+#include "launcher/Card.h"
 #include "launcher/Install.h"
 #include "launcher/Preflight.h"
 #include "launcher/Update.h"
@@ -55,6 +56,10 @@ struct Now {
     std::string installedVersion;   // in the mod's own folder, when this launcher is another one; empty: none
     preflight::Facts facts;
     std::string newer;              // a newer version is out; empty: none known
+    // For the upscalers (Upscalers.h); `facts.dlss` belongs to them too.
+    bool pcLooked = false;
+    card::Card card;
+    bool fsrFile = false;           // amd_fidelityfx_dx12.dll is beside the mod
 };
 
 struct Said {

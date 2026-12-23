@@ -157,6 +157,16 @@ public:
         return true;
     }
 
+    // What was asked for while a page ran.
+    void TakeUp() {
+        frame.Settle(kit);
+        if (asked_ && !frame.question) {
+            frame.question = std::move(*asked_);
+            asked_.reset();
+            kit.DropFocus();
+        }
+    }
+
     // --- The window ---
     int Run(HINSTANCE instance, const std::wstring& page);
 
@@ -190,14 +200,8 @@ private:
         if (!frame.Press(input)) kit.Run(canvas, size, Kit::Pass::Event, input, [&](Kit& k) { frame.Show(k, size); });
         Settle();
     }
-    // What was asked for while a page ran.
     void Settle() {
-        frame.Settle(kit);
-        if (asked_ && !frame.question) {
-            frame.question = std::move(*asked_);
-            asked_.reset();
-            kit.DropFocus();
-        }
+        TakeUp();
         InvalidateRect(window_, nullptr, FALSE);
     }
 
@@ -227,6 +231,7 @@ private:
         kit.Beat();
         bool again = false;
         if (Page* page = frame.Current()) again = page->Tick();
+        if (home && frame.Current() != home) again = home->Background() || again;
         if (!frame.note.empty() && --noteTicks_ <= 0) frame.note.clear(), again = true;
         if (again) Settle();
     }
@@ -432,24 +437,36 @@ int Shell::Run(HINSTANCE instance, const std::wstring& page) {
 }
 
 // One page in a file: what is wrong with it, or nothing.
-std::wstring ShotOne(Shell& shell, const std::wstring& page, const std::wstring& file, int percent, bool tall) {
-    std::wstring name = page, stage;
-    if (const size_t dot = page.find(L'.'); dot != std::wstring::npos) name = page.substr(0, dot), stage = page.substr(dot + 1);
+std::wstring ShotOne(Shell& shell, const std::wstring& page, const std::wstring& file, const ShellWords& words, int percent) {
+    const bool tall = words.tall;
+    std::wstring name = page, stage, press;
+    if (const size_t plus = name.find(L'+'); plus != std::wstring::npos) press = name.substr(plus + 1), name.resize(plus);
+    if (const size_t dot = name.find(L'.'); dot != std::wstring::npos) stage = name.substr(dot + 1), name.resize(dot);
     if (shell.frame.Find(name) < 0) return L"There is no page \"" + name + L"\".";
+    shell.kit.DropFocus();  // nothing of the picture before
+    shell.frame.question.reset();
     constexpr const wchar_t* kStages[] = {L"Looking", L"NoGame", L"NotInstalled", L"Installing", L"Ready", L"UpdateThere", L"GameRunning", L"Wrong"};
     int at = stage.empty() ? static_cast<int>(Stage::Ready) : -1;
     for (int i = 0; i < static_cast<int>(std::size(kStages)); ++i) {
         if (_wcsicmp(stage.c_str(), kStages[i]) == 0) at = i;
     }
+    if (at < 0 && shell.frame.pages[static_cast<size_t>(shell.frame.Find(name))]->Example(stage)) at = static_cast<int>(Stage::Ready);
     if (at < 0) return L"There is no stage \"" + stage + L"\".";
     shell.home->Example(static_cast<Stage>(at));
     shell.frame.Go(name);
-    shell.frame.Settle(shell.kit);
+    shell.TakeUp();
 
     percent = std::clamp(percent, 50, 400);
     const float scale = static_cast<float>(percent) / 100;
-    const int width = static_cast<int>(look::kWindowW * scale);
-    int height = static_cast<int>(look::kWindowH * scale);
+    const float wide = words.width > 0 ? std::clamp(static_cast<float>(words.width), look::kWindowMinW, 4000.0f) : look::kWindowW;
+    const float high = words.height > 0 ? std::clamp(static_cast<float>(words.height), look::kWindowMinH, 4000.0f) : look::kWindowH;
+    const int width = static_cast<int>(wide * scale);
+    int height = static_cast<int>(high * scale);
+    if (!press.empty()) {
+        const Size size{wide, high};
+        if (!shell.kit.Press(shell.canvas, size, press, [&](Kit& k) { shell.frame.Show(k, size); })) return L"There is no \"" + press + L"\" to press.";
+        shell.TakeUp();
+    }
     if (!shell.Draw(width, height, scale, 2)) return L"The picture could not be drawn.";
     if (tall) {
         height = std::clamp(static_cast<int>(shell.kit.ContentHeight(L"page") * scale) + 1, height, 12000);
@@ -477,18 +494,20 @@ std::wstring ShotPage(const ShellWords& words) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return L"COM did not start.";
     Shell shell(true);
     if (!shell.canvas.Ready()) return L"Direct2D or DirectWrite is missing.";
-    if (_wcsicmp(words.page.c_str(), L"all") != 0) return ShotOne(shell, words.page, words.picture, words.percent, words.tall);
+    if (_wcsicmp(words.page.c_str(), L"all") != 0) return ShotOne(shell, words.page, words.picture, words, words.percent);
     std::wstring folder = words.picture, said;
     if (folder.back() != L'\\') folder += L'\\';
     CreateDirectoryW(folder.c_str(), nullptr);
     std::vector<std::wstring> names;
     for (const auto& page : shell.frame.pages) names.push_back(page->Name());
-    for (const wchar_t* stage : {L"Looking", L"NoGame", L"NotInstalled", L"Installing", L"UpdateThere", L"GameRunning", L"Wrong"}) {
+    for (const wchar_t* stage : {L"Looking", L"NoGame", L"NotInstalled", L"Installing", L"UpdateThere", L"GameRunning", L"Wrong", L"Nvidia+Upscaling", L"Other+Upscaling", L"Fsr",
+                                 L"Asking", L"Getting", L"Waiting", L"Failed", L"Missing", L"Dlss"}) {
         names.push_back(std::wstring(L"Home.") + stage);
     }
+    names.push_back(L"Controls.Index"), names.push_back(L"Controls.Frame");
     for (const std::wstring& name : names) {
         for (int percent : {100, 150, 200}) {
-            said += ShotOne(shell, name, folder + name + L"-" + std::to_wstring(percent) + L".png", percent, words.tall);
+            said += ShotOne(shell, name, folder + name + L"-" + std::to_wstring(percent) + L".png", words, percent);
         }
     }
     return said;

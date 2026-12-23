@@ -3,6 +3,8 @@
 
 #include <windows.h>
 
+#include "dlss_terms.h"
+#include "launcher/CardWin.h"
 #include "launcher/InstallFlow.h"
 #include "launcher/InstallWin.h"
 #include "launcher/Start.h"
@@ -32,6 +34,8 @@ public:
         f->eyeHeight = h.eyeHeight;
     }
     sysinfo::Lines System() override { return sysinfo::Collect(); }
+    std::vector<card::Card> Cards() override { return card::Cards(); }
+    std::wstring DlssTerms() override { return start::Wide(kDlssTerms); }
     bool MakeShortcut(const std::wstring& exe, const std::wstring& link) override { return install::MakeShortcut(exe, link); }
     bool StartAfterThis(const std::wstring& exe) override { return install::StartAfterThis(exe); }
     bool ShowSelected(const std::wstring& path) override { return install::ShowSelected(path); }
@@ -72,6 +76,7 @@ void Print(const std::wstring& text) {
 
 Stand StandNow(Host& host) { return For(host).Now(); }
 void LookAgain(Host& host) { For(host).Look(); }
+UpscalerDesk UpscalersFor(Host& host) { return For(host).Upscalers(); }
 std::unique_ptr<Page> MakeSystemPage(Host& host) { return std::make_unique<SystemPage>(host, For(host)); }
 std::unique_ptr<Page> MakeUpdatePage(Host& host) { return std::make_unique<UpdatePage>(host, For(host), install::WidenAscii(g_pc.Version())); }
 

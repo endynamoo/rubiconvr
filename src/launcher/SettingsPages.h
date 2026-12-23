@@ -15,33 +15,20 @@
 #include <vector>
 
 #include "launcher/Page.h"
+#include "launcher/PictureRows.h"
 #include "launcher/Settings.h"
+#include "launcher/SettingsBook.h"
 
 namespace rv::ui {
 
-// The disk, for all of them.
-struct SettingsDesk {
-    std::function<void(settings::Parts*, std::string* ini)> read;  // the switch files beside the game, and launcher.ini
-    // launcher.ini read anew, changed, and written whole: other parts of the launcher have their own lines in it.
-    std::function<bool(const std::function<std::string(std::string)>&)> change;
-};
-
 class SettingsPage : public Page {
 public:
-    void Open() override {
-        if (!host_.Picture()) desk_.read(&parts_, &ini_);
-    }
+    void Open() override { book_.Read(); }
 
 protected:
-    SettingsPage(Host& host, SettingsDesk desk) : host_(host), desk_(std::move(desk)) {}
+    SettingsPage(Host& host, SettingsDesk desk) : host_(host), book_(host, std::move(desk)) {}
 
-    bool Change(const std::function<std::string(std::string)>& f) {
-        if (host_.Picture()) return true;
-        const bool saved = desk_.change(f);
-        if (!saved) host_.Say(L"This could not be saved. The launcher's folder does not take a file just now.");
-        desk_.read(&parts_, &ini_);  // what is shown is what is so
-        return saved;
-    }
+    bool Change(const std::function<std::string(std::string)>& f) { return book_.Change(f); }
 
     // One setting of the list. The value that is so now.
     int One(Kit& kit, settings::Id id, bool enabled = true) {
@@ -84,9 +71,9 @@ protected:
     }
 
     Host& host_;
-    SettingsDesk desk_;
-    settings::Parts parts_;
-    std::string ini_;
+    Book book_;
+    settings::Parts& parts_ = book_.parts;
+    std::string& ini_ = book_.ini;
 
 private:
     bool byHand_ = false;  // on this page, in this run of Show
@@ -97,15 +84,21 @@ private:
 class GraphicsPage : public SettingsPage {
 public:
     struct Parts {
-        std::function<int()> scale;  // launcher.ini's `scale`, percent of the headset's own size
-        std::function<bool(int)> setScale;
+        std::function<void(int)> scaled;        // launcher.ini has another `scale` now: the start reckons with it
         std::function<std::wstring()> restore;  // the player's first graphics settings back; the sentence for them
     };
-    GraphicsPage(Host& host, SettingsDesk desk, Parts parts) : SettingsPage(host, std::move(desk)), do_(std::move(parts)) {}
+    GraphicsPage(Host& host, SettingsDesk desk, UpscalerDesk upscalers, Parts parts)
+        : SettingsPage(host, std::move(desk)), do_(std::move(parts)), rows_(book_, std::move(upscalers), do_.scaled) {}
     const wchar_t* Name() const override { return L"Graphics"; }
 
+    void Open() override {
+        SettingsPage::Open();
+        rows_.Open();
+    }
+    bool Tick() override { return rows_.Tick(); }
+    bool Example(std::wstring_view name) override { return rows_.Example(name); }
+
     void Show(Kit& kit) override {
-        using settings::Preset;
         kit.Title(L"Graphics", L"How sharp and how rich the picture is. If the game is not smooth, choose Speed and lower the scale.");
 
         kit.Head(L"Quality", L"From the next start on.");
@@ -117,12 +110,12 @@ public:
             Change([&](std::string ini) { return ini::Set(ini, settings::kPresetKey, settings::kPresetWord[picked]); });
         }
 
+        kit.Head(L"Size", L"From the next start on. The game itself draws no larger than your monitor; the upscaler makes the rest.");
+        kit.Space(8);
+        rows_.Upscaling(kit);
+        rows_.SizeRows(kit);
+
         kit.Head(L"Sharpness");
-        int scale = host_.Picture() ? 100 : do_.scale();
-        if (kit.Number(L"Scale", scale, {50, 200, 10, L" %", 100}, L"How large the picture is, against your headset's own. From the next start on.") &&
-            !host_.Picture() && !do_.setScale(scale)) {
-            host_.Say(L"This could not be saved. The launcher's folder does not take a file just now.");
-        }
         One(kit, settings::Id::Sharpness);
         One(kit, settings::Id::Edges);
 
@@ -135,12 +128,13 @@ public:
         }
         if (Foot(kit, settings::On::Graphics) && !host_.Picture()) {
             Change([](std::string ini) { return settings::Unset(ini, settings::kPresetKey); });
-            do_.setScale(100);
+            rows_.Default();
         }
     }
 
 private:
     Parts do_;
+    PictureRows rows_;
 };
 
 // --- Headset -------------------------------------------------------------------------------------------------------------------------------

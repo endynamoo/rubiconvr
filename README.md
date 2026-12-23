@@ -296,6 +296,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- 🧪 **The settings most of you want are on the launcher's front page (untested in the headset):** **Upscaling** (Standard, FSR, or NVIDIA's DLSS, fetched in one go once you accept
+  its terms), **Resolution**, **Scale**, and **Controllers** for the right button names on Touch, Index and Steam Frame ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md#upscaling)).
 - 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
   and weight for your guns come with it (#56, #57, #58).
 - ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed

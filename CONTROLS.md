@@ -1,6 +1,6 @@
 # Controls: Rubicon Eyes
 
-For the Quest 3's Touch controllers; notes for others are at the end. The launcher's **Controls** page shows the same. Back to the [README](README.md).
+For the Quest 3's Touch controllers; [what others call these buttons](#on-other-controllers) is near the end. The launcher's **Controls** page shows the same, in the words of the controllers you pick there. Back to the [README](README.md).
 
 This is how alpha release candidate 1 plays. 🧪 means built, but not tried in the headset yet.
 
@@ -64,6 +64,20 @@ At a hip, the grip takes a magazine only while one is needed. Everywhere else it
 
 The game still draws a gamepad's buttons. In a mission two of them change places: where it writes **X** (quick boost) you press **B**, and where it writes
 **B** (boost) you press **X**. Its D-pad up and down are your right stick up and down.
+
+## On other controllers
+
+| Touch | Valve Index 🧪 | Steam Frame 🧪 |
+|---|---|---|
+| A | A, on the right controller | A |
+| B | B, on the right controller | B |
+| X | A, on the left controller | X, or down on the left D-pad |
+| Y | B, on the left controller | Y, or up on the left D-pad |
+| Menu, on the left controller | Press the left trackpad firmly | View, on the left controller |
+| Thumbrest | Trackpad | Bumper |
+
+The headset's software says which controllers you hold. If the launcher's Controls page, or the button pictures in the game 🧪, show the wrong ones, pick yours under
+**Controllers** in the launcher. That changes pictures and words only: what each button does stays the same.
 
 ## Good to know
 

@@ -4,9 +4,12 @@
 
 #include <memory>
 
+#include "launcher/HomePage.h"
 #include "launcher/Page.h"
 
 namespace rv::ui {
+
+FrontParts MakeFrontParts(Host& host);  // for Home: the same settings, off the same disk
 
 std::unique_ptr<Page> MakeGraphicsPage(Host& host);
 std::unique_ptr<Page> MakeHeadsetPage(Host& host);

@@ -122,6 +122,7 @@ struct Settings {
     bool probe = false;  // read only: what the UI draws with
     bool dump = false;   // ... and the textures and screens into `folder`
     Side side = Side::Auto;
+    int family = -1;     // `buttons`: whose pictures, a buttonart::Family; -1: those of the controllers OpenXR names
     std::string folder;  // empty: rubiconvr_icons next to the game
     std::vector<Atlas> atlases;
     std::vector<std::string> unknown;  // lines that say nothing
@@ -130,6 +131,8 @@ struct Settings {
 // Lines of words; # starts a comment. The places' lines:
 //   atlas <width> <height> <format's number>
 //   place <button> <x> <y> <w> <h> <hash, 16 hex digits> [menu|play] [bare]
+// Whose buttons are drawn (the launcher's Controllers): buttons auto | touch | index | frame. Only the pictures: which buttons there are, and what
+// they do, stays with OpenXR and xr/XrBindings.h.
 inline Settings ParseSettings(const std::string& text) {
     Settings s;
     size_t at = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
@@ -164,6 +167,11 @@ inline Settings ParseSettings(const std::string& text) {
             while (i < line.size() && line[i] == ' ') ++i;
             s.folder = line.substr(i);
             good = !s.folder.empty();
+        } else if (w[0] == "buttons") {
+            using buttonart::Family;
+            const std::string who = w.size() == 2 ? w[1] : std::string();
+            good = who == "auto" || who == "touch" || who == "index" || who == "frame";
+            if (good) s.family = who == "auto" ? -1 : static_cast<int>(who == "index" ? Family::Index : who == "frame" ? Family::Frame : Family::Touch);
         } else if (w[0] == "atlas") {
             Atlas a;
             good = w.size() == 4 && number(1, 16384, &a.width) && number(2, 16384, &a.height) && number(3, 255, &a.format) && a.width && a.height &&

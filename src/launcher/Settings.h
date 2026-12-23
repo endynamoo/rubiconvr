@@ -26,13 +26,14 @@
 
 namespace rv::settings {
 
-enum class On { Graphics, Headset, Comfort, Combat };   // its page
+enum class On { Graphics, Headset, Comfort, Combat, Controls };  // its page
 enum class Kind { Switch, Choice, Number };              // 1 and 0; which of `words`; a whole number
 
 // How the value stands in the file.
 enum class As {
     OnOff,    // `on` or `off`, alone on its line. A choice's first word is `on`.
     Word,     // one of the setting's own words, small, alone on its line: `heavy`. `on` is the second.
+    Pick,     // `buttons index`: the word, then one of the setting's own
     Whole,    // `height 175`
     Percent,  // `haptics 0.5` is 50
     Inverse,  // `scale 0.5` is 200: the eyes nearer together make the world larger
@@ -51,18 +52,34 @@ struct Setting {
     Kind kind;
     const wchar_t* name;
     const wchar_t* line;               // one short sentence
-    const wchar_t* words[3] = {};      // a choice's, two or three
+    const wchar_t* words[4] = {};      // a choice's, two to four
     int least = 0, most = 1, step = 1;
     const wchar_t* unit = L"";
     As as = As::OnOff;
     bool test = false;                 // not proven in the headset yet
     Place at[3] = {};                  // one value, written to each
-    int none = 1;                      // what a file means that does not say the word
+    int none = 1;                      // what a file means that does not say the word; -1: none of ours
+    const char* in[4] = {};            // the words as the file has them, where they are not the page's in small letters
 };
 
-enum class Id { Sharpness, Edges, World, Interface, Height, Follow, Angle, Steer, Reload, Volume, Sword, Holsters, Line, Weight, Vibration, Count };
+enum class Id {
+    Upscaling, FsrMode, DlssMode, Sharpness, Edges, World, Interface, Height, Follow, Angle, Steer, Reload, Volume, Sword, Holsters, Line, Weight, Vibration,
+    Controllers, Count
+};
+
+// The upscalers, as Upscaling counts them.
+enum : int { kStandard, kFsr, kDlss };
+// The mode an upscaler starts with: Quality, on every card. The game draws at one size whatever the mode; a mode says how far that picture is
+// enlarged (docs/DLSS.md), and what a Quest 3 needs at 100 % is 1.5 times, Quality's.
+inline constexpr int kFirstMode = 1;
 
 inline constexpr Setting kSettings[] = {
+    {On::Graphics, Kind::Choice, L"Upscaling", L"Who makes the game's picture as large as your headset wants it.", {L"Standard", L"FSR", L"DLSS"}, 0, 2, 1, L"", As::Word, false,
+     {{L"rubiconvr_upscale.txt", "mode"}}, -1, {"spatial", "fsr", "dlss"}},
+    {On::Graphics, Kind::Choice, L"Mode", L"", {L"Native", L"Quality", L"Balanced", L"Performance"}, 0, 3, 1, L"", As::Pick, true,
+     {{L"rubiconvr_upscale.txt", "fsr_mode", "fsr_mode"}}, -1},
+    {On::Graphics, Kind::Choice, L"Mode", L"", {L"DLAA", L"Quality", L"Balanced", L"Performance"}, 0, 3, 1, L"", As::Pick, true,
+     {{L"rubiconvr_upscale.txt", "dlss_mode", "dlss_mode"}}, -1},
     {On::Graphics, Kind::Number, L"Sharpness", L"How crisp the edges are.", {}, 0, 100, 10, L" %", As::Percent, false,
      {{L"rubiconvr_upscale.txt", "sharpness", "sharpness"}}, 50},
     {On::Graphics, Kind::Switch, L"Edges", L"Smooths the small stairs along slanted edges.", {}, 0, 1, 1, L"", As::Named, false,
@@ -93,6 +110,9 @@ inline constexpr Setting kSettings[] = {
      As::Word, false, {{L"rubiconvr_weight.txt", "mode"}}, 0},
     {On::Combat, Kind::Number, L"Vibration", L"How strongly reloads, holsters and the sword are felt.", {}, 0, 200, 10, L" %", As::Percent, false,
      {{L"rubiconvr_reload.txt", "haptics", "haptics"}, {L"rubiconvr_holsters.txt", "haptics", "haptics"}, {L"rubiconvr_sword.txt", "haptics", "haptics"}}, 100},
+    // Only which pictures the game shows, and the words of the Controls page. The buttons themselves are OpenXR's (ui/IconFind.h `buttons`).
+    {On::Controls, Kind::Choice, L"Controllers", L"Whose buttons are shown, in the game and here.", {L"Auto", L"Touch", L"Index", L"Frame"}, 0, 3, 1, L"", As::Pick, true,
+     {{L"rubiconvr_icons.txt", "buttons", "buttons"}}, 0},
 };
 static_assert(std::size(kSettings) == static_cast<size_t>(Id::Count));
 
@@ -140,6 +160,9 @@ inline std::string SmallWord(const wchar_t* w) {
     return s;
 }
 
+// The `i`th word of a choice as the file has it.
+inline std::string FileWord(const Setting& s, int i) { return s.in[i] ? std::string(s.in[i]) : SmallWord(s.words[i]); }
+
 // What the file's text says, as the setting counts it: the last word on it. The text must be there (a part whose switch is not there is off).
 inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
     int value = s.none;
@@ -155,12 +178,20 @@ inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
         detail::Lines(text, [&](const std::vector<std::string>& w) {
             if (w.size() != 1) return;
             for (int i = 0; i < static_cast<int>(std::size(s.words)); ++i)
-                if (s.words[i] && w[0] == SmallWord(s.words[i])) value = i;
-            if (w[0] == "on") value = 1;
+                if (s.words[i] && w[0] == FileWord(s, i)) value = i;
+            if (s.none >= 0 && w[0] == "on") value = 1;
+            if (s.none < 0 && w[0] == "off") value = s.none;
         });
         return value;
     }
     const std::string word = at.word;
+    if (s.as == As::Pick) {
+        detail::Lines(text, [&](const std::vector<std::string>& w) {
+            for (int i = 0; w.size() == 2 && w[0] == word && i < static_cast<int>(std::size(s.words)); ++i)
+                if (s.words[i] && w[1] == FileWord(s, i)) value = i;
+        });
+        return value;
+    }
     if (s.as == As::Named) {
         detail::Lines(text, [&](const std::vector<std::string>& w) {
             if (w.size() > 1 && w[0] == word && (w[1] == at.on || w[1] == "off")) value = w[1] == at.on;
@@ -188,7 +219,8 @@ inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
 inline std::string LineFor(const Setting& s, const Place& at, int value) {
     if (s.as == As::OnOff) return (s.kind == Kind::Choice ? value == 0 : value != 0) ? "on" : "off";
     if (s.as == As::Named) return std::string(at.word) + " " + (value ? at.on : "off");
-    if (s.as == As::Word) return SmallWord(s.words[value]);
+    if (s.as == As::Word) return FileWord(s, value);
+    if (s.as == As::Pick) return std::string(at.word) + " " + FileWord(s, value);
     char text[48];
     if (s.as == As::Whole) std::snprintf(text, sizeof(text), "%s %d", at.word, value);
     else std::snprintf(text, sizeof(text), "%s %.4g", at.word, s.as == As::Percent ? value / 100.0 : 100.0 / value);
@@ -227,7 +259,7 @@ inline Shown Look(const Setting& s, const Parts& parts, std::string_view ini) {
     std::string text;
     r.off = !TextOf(at, parts, ini, &text);
     // Its switch is not there: a feature that is off. A choice's second word is the game's own way.
-    r.value = !r.off ? ValueIn(s, at, text) : s.as == As::Word ? 0 : s.as == As::OnOff ? (s.kind == Kind::Choice ? 1 : 0) : r.normal;
+    r.value = !r.off ? ValueIn(s, at, text) : s.none < 0 ? s.none : s.as == As::Word ? 0 : s.as == As::OnOff ? (s.kind == Kind::Choice ? 1 : 0) : r.normal;
     const auto it = parts.find(at.file);
     r.byHand = it != parts.end() && it->second.found.file;
     return r;
@@ -248,20 +280,7 @@ inline Preset PresetFrom(std::string_view ini) {
 
 // ---- launcher.ini ------------------------------------------------------------------------------------------------------------------------
 
-// `text` without `key`; every other line as it was.
-inline std::string Unset(std::string_view text, std::string_view key) {
-    std::string out;
-    if (text.substr(0, 3) == "\xEF\xBB\xBF") out = "\xEF\xBB\xBF", text.remove_prefix(3);
-    while (!text.empty()) {
-        const size_t end = text.find('\n');
-        const std::string_view line = text.substr(0, end == std::string_view::npos ? text.size() : end + 1);
-        text.remove_prefix(line.size());
-        std::string_view k, v;
-        if (ini::SplitLine(line.substr(0, line.find('\n')), k, v) && ini::KeyEquals(k, key)) continue;
-        out += line;
-    }
-    return out;
-}
+using ini::Unset;
 
 // launcher.ini once the player chose `value`.
 inline std::string Choose(std::string ini, const Setting& s, const Parts& parts, int value) {
@@ -271,6 +290,18 @@ inline std::string Choose(std::string ini, const Setting& s, const Parts& parts,
         const bool there = TextOf(at, parts, "", &without);
         if (there && ValueIn(s, at, without) == value) ini = Unset(ini, KeyOf(at));
         else ini = ini::Set(ini, KeyOf(at), LineFor(s, at, value));
+    }
+    return ini;
+}
+
+// ... and once they picked an upscaler: with a mode of its own, so that the page and the mod mean the same one. The other's mode stays for another
+// day if the player chose it, and goes if it is only the one it began with.
+inline std::string Upscale(std::string ini, const Parts& parts, int to) {
+    ini = Choose(std::move(ini), Of(Id::Upscaling), parts, to);
+    for (const int which : {kFsr, kDlss}) {
+        const Setting& mode = Of(which == kFsr ? Id::FsrMode : Id::DlssMode);
+        if (which != to && Look(mode, parts, ini).value == kFirstMode) ini = Unset(ini, KeyOf(mode.at[0]));
+        if (which == to && Look(mode, parts, ini).value < 0) ini = Choose(std::move(ini), mode, parts, kFirstMode);
     }
     return ini;
 }

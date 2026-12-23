@@ -137,6 +137,9 @@ struct Release {
     std::string digest;   // GitHub's own SHA-256 of the zip, when it gives one
     bool sums = false;    // SHA256SUMS.txt is there
     bool draft = false;
+    // The DLSS add-on (Addon.h), "RubiconVR-v0.2.0-DLSS.zip"; empty: this release has none.
+    std::string dlss, dlssDigest;
+    long long dlssSize = -1;
 };
 
 // "sha256:<hex>" -> the hex in lower case, or empty.
@@ -161,10 +164,11 @@ inline std::vector<Release> ParseReleases(const std::string& text, std::string* 
         if (!SafeName(rel.tag, 64) || !ParseVersion(rel.tag).ok) continue;
         rel.notes = r["body"].text;
         rel.draft = r["draft"].IsTrue();
-        const std::string wanted = "RubiconVR-" + rel.tag + ".zip";
+        const std::string wanted = "RubiconVR-" + rel.tag + ".zip", addon = "RubiconVR-" + rel.tag + "-DLSS.zip";
         for (const json::Value& a : r["assets"].items) {
             const std::string& name = a["name"].text;
             if (name == kSumsFile) rel.sums = true;
+            if (name == addon) rel.dlss = name, rel.dlssSize = a["size"].Integer(), rel.dlssDigest = DigestSha256(a["digest"].text);
             if (name != wanted) continue;
             rel.zip = name;
             rel.size = a["size"].Integer();
@@ -331,6 +335,35 @@ inline std::string SumOf(std::string_view text, std::string_view name) {
     return found;
 }
 
+// One file of a release, whole and with the hash the release's own list gives it. Into memory: nothing is on the disk yet.
+struct GotFile {
+    bool ok = false;
+    std::string error, bytes, sha;
+};
+inline GotFile GetWhole(Http& http, install::Log& log, const std::string& tag, const std::string& name, long long size, const std::string& digest, size_t most,
+                      bool (*progress)(void*, size_t, size_t) = nullptr, void* context = nullptr) {
+    GotFile a;
+    const auto fail = [&](const std::string& why) {
+        a = {};
+        a.error = why;
+        return a;
+    };
+    if (!SafeName(tag, 64) || !SafeName(name) || size <= 0) return fail("this release has no zip with hashes");
+    if (size > static_cast<long long>(most)) return fail("it is larger than allowed");
+    const std::string folder = kDownloadPath + tag + "/";
+    std::string sums, error;
+    if (!http.Get(kDownloadHost, folder + kSumsFile, 64u << 10, &sums, &error)) return fail("its list of hashes: " + error);
+    const std::string sha = SumOf(sums, name);
+    if (sha.empty()) return fail("its list of hashes does not name " + name);
+    if (!digest.empty() && digest != sha) return fail("its list of hashes and GitHub's own hash are not the same");
+    log.Line("update: getting https://" + std::string(kDownloadHost) + folder + name);
+    if (!http.Get(kDownloadHost, folder + name, most, &a.bytes, &error, progress, context)) return fail(error);
+    if (static_cast<long long>(a.bytes.size()) != size) return fail("it is " + std::to_string(a.bytes.size()) + " bytes, not " + std::to_string(size));
+    a.sha = sha;
+    a.ok = true;
+    return a;
+}
+
 struct Download {
     bool ok = false;
     std::string error;
@@ -340,29 +373,20 @@ struct Download {
 inline Download Fetch(Http& http, install::Log& log, const Release& release, bool (*progress)(void*, size_t, size_t) = nullptr,
                       void* context = nullptr) {
     Download d;
-    const auto fail = [&](const std::string& why) {
+    const auto fail = [&](std::string why) {  // a copy: it may be the package's own, which goes
         d.ok = false;
         d.package = {};
         d.error = why;
         log.Line("update: the download is not used: " + why);
         return d;
     };
-    if (!Installable(release) || !SafeName(release.tag, 64) || !SafeName(release.zip)) return fail("this release has no zip with hashes");
-    const std::string folder = kDownloadPath + release.tag + "/";
-    std::string sums, zip, error;
-    if (!http.Get(kDownloadHost, folder + kSumsFile, 64u << 10, &sums, &error)) return fail("its list of hashes: " + error);
-    const std::string sha = SumOf(sums, release.zip);
-    if (sha.empty()) return fail("its list of hashes does not name " + release.zip);
-    if (!release.digest.empty() && release.digest != sha) return fail("its list of hashes and GitHub's own hash are not the same");
-    log.Line("update: getting https://" + std::string(kDownloadHost) + folder + release.zip);
-    if (!http.Get(kDownloadHost, folder + release.zip, kMaxZip, &zip, &error, progress, context)) return fail(error);
-    if (static_cast<long long>(zip.size()) != release.size) {
-        return fail("it is " + std::to_string(zip.size()) + " bytes, not " + std::to_string(release.size));
-    }
-    d.package = install::OpenPackage(zip, sha, Plain(release.tag));
+    if (!Installable(release)) return fail("this release has no zip with hashes");
+    const GotFile zip = GetWhole(http, log, release.tag, release.zip, release.size, release.digest, kMaxZip, progress, context);
+    if (!zip.ok) return fail(zip.error);
+    d.package = install::OpenPackage(zip.bytes, zip.sha, Plain(release.tag));
     if (!d.package.ok) return fail(d.package.error);
     d.ok = true;
-    log.Line("update: " + release.zip + ": " + std::to_string(zip.size()) + " bytes, SHA-256 " + sha + ", " +
+    log.Line("update: " + release.zip + ": " + std::to_string(zip.bytes.size()) + " bytes, SHA-256 " + zip.sha + ", " +
              std::to_string(d.package.list.files.size()) + " files, all as listed");
     return d;
 }

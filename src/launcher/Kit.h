@@ -79,6 +79,7 @@ enum class Type {
     Button,  // words on buttons
     Number,  // values: every digit equally wide
     Big,     // one large value
+    Value,   // what is chosen, on a tile
     Mono,    // logs and reports
     Count
 };
@@ -198,6 +199,7 @@ struct PlainCanvas : Canvas {
             case Type::Head: return {8.6f, 16};
             case Type::Small: return {6.4f, 17};
             case Type::Big: return {24, 48};
+            case Type::Value: return {10.4f, 24};
             case Type::Mono: return {6.6f, 16};
             default: return {7.6f, 20};
         }
@@ -259,6 +261,21 @@ enum class ButtonKind {
 
 struct Card {
     std::wstring title, line, foot;
+};
+
+// One entry of a drop-down: its word, a short line on what you get, the flask, and whether it can be picked. One that is `off` is still
+// there, and its line says why.
+struct Option {
+    std::wstring word, line;
+    bool test = false, off = false;
+};
+
+// How a drop-down looks while its list is shut.
+struct DropLook {
+    bool big = false;      // the page's large one
+    bool test = false;     // the flask before the value
+    std::wstring value;    // in place of the picked entry's word
+    float part = -2;       // something runs on it: 0 to 1, below 0 no telling; -2: nothing runs
 };
 
 // A number's range. `normal`: marked on the scale (the mod's default).
@@ -478,6 +495,46 @@ public:
         return value != before;
     }
 
+    // One of several, on a row: the picked one in a box at the right, the list opens over the page. True when another one was picked.
+    bool Drop(std::wstring_view name, int& picked, const std::vector<Option>& options, std::wstring_view hint = {}, Mark mark = Mark::None) {
+        constexpr float kH = 34;
+        const float control = std::min(240.0f, Width() * 0.5f);
+        const RowPlace row = BeginRow(name, hint, mark, control);
+        const Rect box{row.all.Right() - control, std::floor(row.middle - kH / 2), control, kH};
+        bool changed = false;
+        const Item it = DropItem(name, picked, options, box, &changed);
+        PaintRow(row, Item{.id = it.id, .enabled = it.enabled}, name, hint, mark);
+        PaintDrop(it, box, picked, options, {});
+        return changed;
+    }
+
+    // The same as a tile at a place of the page's own: its name in small capitals over what is picked.
+    bool DropAt(std::wstring_view name, int& picked, const std::vector<Option>& options, const Rect& r, const DropLook& look = {}) {
+        bool changed = false;
+        const Item it = DropItem(name, picked, options, r, &changed);
+        const Color ink = PaintTile(it, r, name);
+        PaintDrop(it, r, picked, options, look, true, ink);
+        return changed;
+    }
+    static float TileH(bool big = false) { return big ? 72.0f : 62.0f; }
+
+    // A number as a tile: a step down and a step up at its right. Left and right step it when the keyboard is on it.
+    bool StepAt(std::wstring_view name, int& value, const Range& range, const Rect& r) {
+        constexpr float kSign = 30;
+        const Item it = Touch(name, r);
+        const Color ink = PaintTile(it, r, name);
+        const Rect more{r.Right() - 14 - kSign, std::floor(r.y + (r.h - kSign) / 2), kSign, kSign}, less{more.x - look::kGap - kSign, more.y, kSign, kSign};
+        const int before = value;
+        const bool click = it.pressed && it.byPointer;
+        if (it.key == Key::Left || (click && less.Has(pointer_))) value = std::max(range.least, value - range.step);
+        if (it.key == Key::Right || (click && more.Has(pointer_))) value = std::min(range.most, value + range.step);
+        Sign(less, false, it.enabled && value > range.least, it.hot && less.Has(pointer_));
+        Sign(more, true, it.enabled && value < range.most, it.hot && more.Has(pointer_));
+        Write(std::to_wstring(value) + range.unit, Type::Value, {r.x + 14, r.Bottom() - 34, less.x - r.x - 22, 24}, ink);
+        FocusRing(it, r);
+        return value != before;
+    }
+
     // Presets: cards beside each other, one lit. True when another one was picked. `picked` -1: none is lit.
     bool Cards(int& picked, const std::vector<Card>& cards) {
         const int count = static_cast<int>(cards.size());
@@ -645,6 +702,10 @@ public:
         const Rect seen = Cross(r, f.clip);
         const bool over = inside_ && seen.w > 0 && seen.h > 0 && seen.Has(pointer_);
         if (keyboard) order_.push_back({it.id, r, f.view, f.id, f.scrolls});
+        if (listWas_ || list_.id) {  // a list lies over the page: everything is its own (ListEvent)
+            it.focus = keyboard && focus_ == it.id;
+            return it;
+        }
         const bool event = pass_ == Pass::Event;
         if (event && input_.kind == Input::Down && over) {
             active_ = it.id;
@@ -711,6 +772,7 @@ public:
         paint_ = pass == Pass::Draw ? &canvas : &measure_;
         pass_ = pass, input_ = input, used_ = false, enabled_ = true, blocked_ = false;
         order_.clear(), flows_.clear(), seen_.clear(), cut_.clear(), buttons_.clear();
+        listWas_ = list_.id != 0, list_.seen = false;
         if (pass == Pass::Event) {
             if (input.kind == Input::Move || input.kind == Input::Down || input.kind == Input::Up || input.kind == Input::Wheel) {
                 pointer_ = input.at, inside_ = true;
@@ -722,6 +784,8 @@ public:
         whole.view = whole.box = whole.clip = {0, 0, size.w, size.h};
         flows_.push_back(whole);
         show(*this);
+        if (list_.id && !list_.seen) list_ = {};  // its page is gone, or it cannot be used any more
+        if (list_.id && pass == Pass::Draw) PaintList();
         if (pass == Pass::Event) {
             if (input.kind == Input::KeyDown && !used_) Walk(input);
             if (input.kind == Input::Up) active_ = 0;
@@ -757,7 +821,7 @@ public:
             Scroll& s = scroll_[f.id];
             s.content = f.y - f.first + 2 * f.padY, s.view = f.view.h;
             const float most = std::max(0.0f, s.content - s.view);
-            const bool event = pass_ == Pass::Event && !blocked_;
+            const bool event = pass_ == Pass::Event && !blocked_ && !listWas_;
             if (event && input_.kind == Input::Wheel && !used_ && f.clip.Has(pointer_) && most > 0) {
                 s.offset -= input_.wheel * 96, used_ = true;
             }
@@ -789,8 +853,12 @@ public:
     void Block(bool on) { blocked_ = on; }
 
     // Where the keyboard is: nowhere after a change of page, or on the first thing of a question.
-    void DropFocus() { focus_ = 0; }
+    void DropFocus() { focus_ = 0, list_ = {}; }
     void ToTop(std::wstring_view flow) { scroll_[Hash(flow, 0xF10)].offset = 0; }
+
+    // The drop-down whose list is open, by what it is called on the page, and the entry the keyboard or the pointer is on; -1: none is open.
+    int ListAt() const { return list_.id ? list_.at : -1; }
+    Rect ListBox() const { return list_.box; }  // as it was last drawn
 
     const std::vector<std::wstring>& cut() const { return cut_; }          // texts that did not fit their place
     const std::vector<std::wstring>& buttons() const { return buttons_; }  // every button's word
@@ -820,6 +888,17 @@ private:
         Rect all;
         float middle = 0;  // the middle of its control
         float textW = 0;
+    };
+    // The open list of a drop-down. It is drawn last, over everything, and while it is open every event is its own.
+    struct List {
+        uint64_t id = 0;       // its drop-down's; 0: none is open
+        bool seen = false;     // that one is on the page in this run
+        Rect anchor, box;      // the shut control; the list
+        std::vector<Option> options;
+        std::vector<float> tall;  // each entry's height
+        int picked = -1, at = -1, down = -1;
+        float offset = 0, content = 0;
+        bool follow = false;   // bring `at` into view
     };
     // While an event is handled: measures with the real canvas, draws nothing.
     struct Measuring : PlainCanvas {
@@ -881,6 +960,179 @@ private:
         Write(hint, Type::Small, hintAt, it.enabled ? look::kDim : look::kFaint, Align::Left, true);
         paint_->Fill({p.all.x, p.all.Bottom() - look::kHair, p.all.w, look::kHair}, look::kLineSoft);
     }
+    // --- A drop-down ---
+    static constexpr float kEntryPad = 10, kEntryX = 16;
+
+    Item DropItem(std::wstring_view name, int& picked, const std::vector<Option>& options, const Rect& r, bool* changed) {
+        const Item it = Touch(name, r);
+        if (list_.id && list_.id == it.id && it.enabled) {
+            list_.seen = true, list_.anchor = r, list_.options = options, list_.picked = picked;
+            PlaceList();
+            if (pass_ == Pass::Event) {
+                const int next = ListEvent();
+                *changed = next >= 0 && next != picked;
+                if (next >= 0) picked = next;
+            }
+        } else if (it.pressed && !options.empty()) {
+            list_ = {};
+            list_.id = it.id, list_.seen = true, list_.anchor = r, list_.options = options, list_.picked = picked;
+            list_.at = std::clamp(picked, 0, static_cast<int>(options.size()) - 1), list_.follow = true;
+            PlaceList();
+        }
+        return it;
+    }
+
+    // Under the control; over it where there is more room; what does not fit scrolls.
+    void PlaceList() {
+        List& l = list_;
+        const Rect window = flows_.front().box;
+        constexpr float kEdge = 8, kLeast = 300;
+        const float w = std::min(std::max(l.anchor.w, kLeast), window.w - 2 * kEdge), in = w - 2 * kEntryX;
+        l.tall.clear(), l.content = 0;
+        for (const Option& o : l.options) {
+            const float line = o.line.empty() ? 0 : 2 + canvas_->Measure(o.line, Type::Small, in).h;
+            l.tall.push_back(2 * kEntryPad + 20 + line), l.content += l.tall.back();
+        }
+        const float want = l.content + 2, under = window.Bottom() - kEdge - (l.anchor.Bottom() + 4), over = l.anchor.y - 4 - (window.y + kEdge);
+        const bool below = want <= under || under >= over;
+        const float h = std::min(want, std::max(60.0f, below ? under : over));
+        auto inside = [](float at, float least, float most) { return std::clamp(at, least, std::max(least, most)); };
+        // A list wider than its control hangs from the side that is nearer the window's edge.
+        const float x = l.anchor.Center().x > window.Center().x ? l.anchor.Right() - w : l.anchor.x;
+        l.box = {inside(x, window.x + kEdge, window.Right() - kEdge - w),
+                 inside(below ? l.anchor.Bottom() + 4 : l.anchor.y - 4 - h, window.y + kEdge, window.Bottom() - kEdge - h), w, h};
+        if (l.follow) {
+            float y = 0;
+            for (int i = 0; i < l.at; ++i) y += l.tall[static_cast<size_t>(i)];
+            l.offset = std::min(l.offset, y);
+            l.offset = std::max(l.offset, y + l.tall[static_cast<size_t>(l.at)] - (h - 2));
+            l.follow = false;
+        }
+        l.offset = std::clamp(l.offset, 0.0f, std::max(0.0f, l.content - (h - 2)));
+    }
+    int EntryUnder(Point p) const {
+        if (!inside_ || !list_.box.Has(p)) return -1;
+        float y = list_.box.y + 1 - list_.offset;
+        for (size_t i = 0; i < list_.tall.size(); y += list_.tall[i++]) {
+            if (p.y >= y && p.y < y + list_.tall[i]) return static_cast<int>(i);
+        }
+        return -1;
+    }
+
+    // The entry that was picked just now, or -1.
+    int ListEvent() {
+        List& l = list_;
+        const int count = static_cast<int>(l.options.size());
+        int chosen = -1;
+        auto choose = [&](int i) {
+            if (i >= 0 && i < count && !l.options[static_cast<size_t>(i)].off) chosen = i;
+        };
+        if (!press_.empty()) {  // a test, by the entry's word
+            for (int i = 0; i < count; ++i) {
+                if (l.options[static_cast<size_t>(i)].word == press_) choose(i);
+            }
+            if (chosen >= 0) found_ = true, press_.clear();
+        }
+        const int under = EntryUnder(pointer_);
+        switch (input_.kind) {
+            case Input::Move:
+                if (under >= 0) l.at = under;
+                break;
+            case Input::Down:
+                l.down = under;
+                if (!l.box.Has(pointer_)) list_ = {};  // beside it: only the list goes
+                return -1;
+            case Input::Up:
+                if (under >= 0 && under == l.down) choose(under);
+                l.down = -1;
+                break;
+            case Input::Wheel:
+                l.offset = std::clamp(l.offset - input_.wheel * 60, 0.0f, std::max(0.0f, l.content - (l.box.h - 2)));
+                if (const int now = EntryUnder(pointer_); now >= 0) l.at = now;
+                used_ = true;
+                break;
+            case Input::KeyDown:
+                used_ = focusSeen_ = true;
+                switch (input_.key) {
+                    case Key::Up: l.at = std::max(0, l.at - 1); break;
+                    case Key::Down: l.at = std::min(count - 1, l.at + 1); break;
+                    case Key::Home: case Key::PageUp: l.at = 0; break;
+                    case Key::End: case Key::PageDown: l.at = count - 1; break;
+                    case Key::Enter: case Key::Space: choose(l.at); break;
+                    case Key::Escape: list_ = {}; return -1;
+                    case Key::Tab:  // on to the next thing, as if no list had been there
+                        list_ = {}, used_ = false;
+                        return -1;
+                    default: break;
+                }
+                l.follow = true;
+                PlaceList();
+                break;
+            default: break;
+        }
+        if (chosen >= 0) list_ = {};
+        return chosen;
+    }
+
+    void PaintList() {
+        const List& l = list_;
+        paint_->Fill(l.box, look::kPanel);
+        paint_->PushClip(l.box.Inset(1));
+        float y = l.box.y + 1 - l.offset;
+        for (size_t i = 0; i < l.options.size(); y += l.tall[i++]) {
+            const Option& o = l.options[i];
+            const Rect r{l.box.x + 1, y, l.box.w - 2, l.tall[i]};
+            const bool at = static_cast<int>(i) == l.at, lit = static_cast<int>(i) == l.picked;
+            if (at) paint_->Fill(r, look::kPanelHot);
+            if (lit) paint_->Fill({r.x, r.y, look::kHeavy, r.h}, look::kAmber);
+            if (i) paint_->Fill({r.x, r.y, r.w, look::kHair}, look::kLineSoft);
+            const float x = l.box.x + kEntryX, in = l.box.w - 2 * kEntryX, left = o.test ? 24.0f : 0.0f;
+            if (o.test) Flask({x, y + kEntryPad + 2, 16, 16});
+            Write(o.word, Type::Strong, {x + left, y + kEntryPad, in - left, 20}, o.off ? look::kFaint : look::kText);
+            if (!o.line.empty()) Write(o.line, Type::Small, {x, y + kEntryPad + 22, in, l.tall[i] - 2 * kEntryPad - 22}, look::kDim, Align::Left, true);
+        }
+        if (l.content > l.box.h - 2) {  // there is more
+            const float view = l.box.h - 2, tall = std::max(20.0f, view * view / l.content);
+            paint_->Fill({l.box.Right() - 6, l.box.y + 1 + (view - tall) * (l.offset / (l.content - view)), 4, tall}, look::kDim);
+        }
+        paint_->PopClip();
+        paint_->Frame(l.box, look::kLineHot);
+    }
+
+    // A tile's ground, frame and name. The colour for its value.
+    Color PaintTile(const Item& it, const Rect& r, std::wstring_view name) {
+        paint_->Fill(r, it.enabled && it.hot ? look::kPanelHot : look::kPanel);
+        paint_->Frame(r, !it.enabled ? look::kLine : it.hot ? look::kText : look::kLineHot);
+        Write(name, Type::Head, {r.x + 14, r.y + 9, r.w - 28, 18}, look::kDim);
+        return it.enabled ? look::kText : look::kFaint;
+    }
+    void PaintDrop(const Item& it, const Rect& r, int picked, const std::vector<Option>& options, const DropLook& look, bool tile = false,
+                   Color ink = look::kText) {
+        const bool open = list_.id && list_.id == it.id;
+        if (!tile) {
+            ink = it.enabled ? look::kText : look::kFaint;
+            paint_->Fill(r, it.enabled && it.hot ? look::kPanelHot : look::kNight);
+            paint_->Frame(r, !it.enabled ? look::kLine : it.hot ? look::kText : look::kLineHot);
+        }
+        const std::wstring word = !look.value.empty() ? look.value : picked >= 0 && picked < static_cast<int>(options.size()) ? options[static_cast<size_t>(picked)].word : L"-";
+        const Type type = !tile ? Type::Button : look.big ? Type::Title : Type::Value;
+        const float h = !tile ? 20.0f : look.big ? 34.0f : 24.0f, arrow = look.big ? 24.0f : 16.0f, x = r.x + 14, left = look.test ? 26.0f : 0.0f;
+        const float y = tile ? r.Bottom() - h - (look.big ? 9 : 10) : std::floor(r.y + (r.h - h) / 2);
+        if (look.test) Flask({x, std::floor(y + h / 2 - 8), 16, 16});
+        Write(word, type, {x + left, y, r.w - 28 - left - arrow - look::kGap, h}, ink);
+        const Rect sign{r.Right() - 14 - arrow, std::floor(r.y + (r.h - arrow) / 2), arrow, arrow};
+        Draw16(open ? "M3 10.5 L8 5.5 L13 10.5" : "M3 5.5 L8 10.5 L13 5.5", sign, !it.enabled ? look::kFaint : it.hot || open ? look::kAmber : look::kText, 1.75f);
+        if (open) paint_->Frame(r, look::kAmber, look::kMark);
+        if (look.part > -1.5f) {
+            const Rect track{r.x + 1, r.Bottom() - 5, r.w - 2, 4};
+            paint_->Fill(track, look::kLine);
+            const float at = static_cast<float>(beat_ % 24) / 24 * 1.25f - 0.25f;
+            const float from = look.part >= 0 ? 0.0f : std::max(0.0f, at), to = look.part >= 0 ? std::min(1.0f, look.part) : std::min(1.0f, at + 0.25f);
+            paint_->Fill({track.x + track.w * from, track.y, track.w * std::max(0.0f, to - from), track.h}, look::kAmber);
+        }
+        FocusRing(it, r);
+    }
+
     float CardHeight(const Card& card, float w) {
         return canvas_->Measure(card.title, Type::Strong, w).h + 4 + canvas_->Measure(card.line, Type::Small, w).h +
                (card.foot.empty() ? 0.0f : 12.0f + 17.0f);
@@ -941,6 +1193,8 @@ private:
     std::map<uint64_t, int> seen_;
     std::map<uint64_t, Scroll> scroll_;
     std::map<uint64_t, float> rowWidths_;
+    List list_;
+    bool listWas_ = false;  // a list was open as this run began
     std::vector<std::wstring> cut_, buttons_;
     std::wstring press_;
 };
