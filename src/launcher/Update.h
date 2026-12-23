@@ -233,7 +233,7 @@ inline std::vector<std::string> NoteLines(const std::string& markdown, size_t mo
         } else {
             if (line.find_first_not_of("-=*_|: ") == std::string::npos) continue;  // empty, a rule, a table's rule
             const size_t head = line.find_first_not_of('#');
-            if (head > 0 && line[head] == ' ') line = line.substr(head + 1);
+            if (head != std::string::npos && head > 0 && line[head] == ' ') line = line.substr(head + 1);
             while (line.starts_with("> ")) line = line.substr(2);
             const bool item = line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ");
             if (item) line = line.substr(2);

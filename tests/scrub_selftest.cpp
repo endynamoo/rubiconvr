@@ -52,6 +52,8 @@ int main() {
     Gone("load \\\\NAS-KELLER\\anna\\mods\\x.dll", "anna");
     Is("load F:\\Privat\\tools\\RTSSHooks64.dll (hook)", "load F:\\...\\RTSSHooks64.dll (hook)");
     Is("C:\\Windows\\System32\\dxgi.dll and C:\\Program Files (x86)\\Steam\\steam.exe", "C:\\Windows\\System32\\dxgi.dll and C:\\Program Files (x86)\\Steam\\steam.exe");
+    Is("from E:\\Data\\x to D:\\Anna\\VR\\y", "from E:\\...D:\\...");  // two unknown paths in one line
+    Gone("from E:\\Data\\x to D:\\Anna\\VR\\y", "Anna");
     Is("Users\\someone\\x", "Users\\<user>\\x");
     Is("D:\\ is full", "D:\\ is full");
     Is("on keller-pc, by annka", "on <pc>, by <user>");

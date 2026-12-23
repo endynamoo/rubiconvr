@@ -132,6 +132,9 @@ int main() {
         Check(Refusal(check).find(L"Steam is not running") != std::wstring::npos, "no Steam: refused");
         check = CheckProcesses({L"armoredcore6.exe", L"EasyAntiCheat_EOS.exe"});
         Check(Refusal(check).find(L"Easy Anti-Cheat") == 0, "EAC is named before anything else");
+        Check(launch::RefusalToWake(check).find(L"Easy Anti-Cheat") == 0, "EAC came up while our game was being made: it is not woken");
+        check = CheckProcesses({L"armoredcore6.exe", L"steam.exe"});
+        Check(launch::RefusalToWake(check).empty(), "our own sleeping game alone: it may wake");
         Check(!launch::IsEacProcess(L"easy.exe") && !launch::IsEacProcess(L"protected_game.exe"),
               "other names are not EAC");
     }

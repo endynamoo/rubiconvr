@@ -4,7 +4,8 @@ GitHub builds a release from this repository, and the recorded sounds may not be
 none: the mod works, and is silent where they belong. The maintainer adds them on the PC that has them, before publishing the draft:
 
 1. Run "Release (draft)" with the tag, as always. Download `RubiconVR-v<version>.zip` and `SHA256SUMS.txt` from the draft and compare the hash.
-2. In a clean checkout of the tag, with no `build\package` in it yet: `Expand-Archive RubiconVR-v<version>.zip build\package\files`, and copy
+2. In a clean checkout of the commit named in the draft's notes, with no `build\package` in it yet (the tag comes with publishing: never make it by
+   hand): `Expand-Archive RubiconVR-v<version>.zip build\package\files`, and copy
    `rubiconvr_sounds.pak` into that folder.
 3. `tools\check_release_files.ps1 -Dir build\package\files -Package -Version <version> -Signature Unsigned` (`Signed`, once we sign). It must say
    `exactly the recorded sounds written down here`, and pass.

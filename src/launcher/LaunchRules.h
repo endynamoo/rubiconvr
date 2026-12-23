@@ -89,6 +89,13 @@ inline std::wstring Refusal(const ProcessCheck& check) {
     return {};
 }
 
+// The same question again just before our own game, made and still asleep, may run: that one is ours, and only Easy Anti-Cheat counts.
+inline std::wstring RefusalToWake(ProcessCheck check) {
+    check.gameRunning = false;
+    check.steamRunning = true;
+    return Refusal(check);
+}
+
 // --- The game's environment -----------------------------------------------------------------
 
 // An entry's name: up to the first '=' after the first character ("=C:=C:\x" is named "=C:").

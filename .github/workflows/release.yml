@@ -46,6 +46,9 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           if ($env:TAG -notmatch '^v\d+\.\d+\.\d+(-rc\d+)?$') { throw 'Not a version tag (v1.2.3, or v1.2.3-rc1)' }
+          # A tag that is there already must be this very commit: the draft would hang on the tag, and its files come from here.
+          $there = git tag --list $env:TAG
+          if ($there -and (git rev-list -n 1 $env:TAG) -ne $env:GITHUB_SHA) { throw "$env:TAG is there already, on another commit" }
           "version=$($env:TAG.Substring(1))" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
 
       - name: Build
