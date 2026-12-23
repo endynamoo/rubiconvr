@@ -148,7 +148,7 @@ void Installing() {
         Check(fs.Text(kMod + L"holiday.jpg") == "not ours", "somebody's file in the folder is left alone");
         Check(std::find(fs.touched.begin(), fs.touched.end(), kMod + L"LICENSE.txt") == fs.touched.end(), "a file that is the same is not touched");
     }
-    // Every single move may fail: all is as before.
+    // Every single move may fail: all is as before. Three changed files go aside and in, one is new, one is no longer used.
     size_t rolled = 0, tries = 0;
     for (int n = 0; n < 12; ++n) {
         FakeFiles fs;
@@ -158,9 +158,12 @@ void Installing() {
         const Placed p = Place(fs, log, next, kMod, kStamp);
         if (p.ok) break;
         ++tries;
-        rolled += fs.files == was && !fs.Exists(kMod + kStagingDir) ? 1 : 0;
+        const bool back = fs.files == was && !fs.Exists(kMod + kStagingDir);
+        rolled += back ? 1 : 0;
+        if (!back) std::printf("      move %d failed and not all is back: %s\n", n, p.error.c_str());
     }
-    Check(tries == 9 && rolled == tries, "whichever of the nine moves fails, every file is back as it was");
+    std::printf("      %zu moves can fail, %zu times all was as before\n", tries, rolled);
+    Check(tries == 3 * 2 + 1 + 1 && rolled == tries, "whichever of the eight moves fails, every file is back as it was");
     {
         FakeFiles fs;
         before(fs);

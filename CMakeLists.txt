@@ -23,7 +23,7 @@ include(cmake/TrustedFiles.cmake)
 set_source_files_properties(${RV_SAFETYHOOK_SOURCES} PROPERTIES COMPILE_OPTIONS "/sdl-")
 
 # --- The version --------------------------------------------------------------------------
-# -DRUBICONVR_VERSION=x.y.z sets it; otherwise the newest v<x.y.z> tag from `git describe`, and
+# -DRUBICONVR_VERSION=x.y.z sets it (x.y.z-rcN for a release candidate); otherwise the newest such v tag from `git describe`, and
 # 0.0.1 before the first tag. -DRUBICONVR_COMMIT sets the commit for a build without git.
 set(RUBICONVR_VERSION "" CACHE STRING "The mod's version (empty: from git, else 0.0.1)")
 set(RUBICONVR_COMMIT "" CACHE STRING "The commit built (empty: from git)")
@@ -35,7 +35,7 @@ if(GIT_FOUND)
         execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --long --match "v[0-9]*" HEAD
                         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE RV_DESCRIBE
                         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        if(RV_DESCRIBE MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)")
+        if(RV_DESCRIBE MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?)-[0-9]+-g")
             set(RV_VERSION "${CMAKE_MATCH_1}")
         endif()
     endif()
@@ -53,7 +53,7 @@ endif()
 if(RV_VERSION STREQUAL "")
     set(RV_VERSION "0.0.1")
 endif()
-# The numbers for the version block (Mod.rc): 0.0.1 -> 0,0,1,0.
+# The numbers for the version block (Mod.rc): 0.0.1 -> 0,0,1,0 and 0.1.0-rc2 -> 0,1,0,2.
 string(REGEX MATCHALL "[0-9]+" RV_VERSION_PARTS "${RV_VERSION}")
 list(APPEND RV_VERSION_PARTS 0 0 0 0)
 list(SUBLIST RV_VERSION_PARTS 0 4 RV_VERSION_PARTS)

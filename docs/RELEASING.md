@@ -14,4 +14,8 @@ none: the mod works, and is silent where they belong. The maintainer adds them o
 GitHub's proof (`gh attestation verify`) is then for `RubiconVR.exe` and `rubiconvr.asi`, which are unchanged, not for the zip: TRUST.md says so.
 
 **A new pack** (`python -I tools/make_sound_pack.py <wavs> <folder>/rubiconvr_sounds.pak`) prints its SHA-256: it goes into `$sounds` in
-`tools/check_release_files.ps1`, in the commit the release is made from.
+`tools/check_release_files.ps1` and into `kSoundsSha256` in `src/launcher/InstallFiles.h`, in the commit the release is made from.
+
+**A release candidate** has a tag like `v0.1.0-rc1`: the draft is then marked as a pre-release. The launcher's Update finds candidates too, in the order
+rc1, rc2, ..., then `v0.1.0` itself. It takes a release only when it is published, its zip is named `RubiconVR-v<version>.zip`, and `SHA256SUMS.txt` beside it has that
+zip's hash: so always replace both files together (step 5).
