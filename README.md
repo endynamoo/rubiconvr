@@ -11,8 +11,9 @@ hire you to clean up after us.
 
 - **The job:** alpha release candidate 1 of Rubicon Eyes, out tonight, December 22, 2026, on the
   [releases page](https://github.com/endynamoo/rubiconvr/releases).
-- **The area:** the whole game. It should be fully playable, but expect jank at the moment. We have finished one mission in the
-  headset ourselves; everything behind it is open ground.
+- **The area:** the whole game. **Two missions are fully playable so far, Grid 135 Cleanup and Illegal Entry**, and most likely the
+  whole game is already; expect jank at the moment. We finished the first one in the headset and fought our way to the boss of the second, who
+  won. Everything behind them is open ground.
 - **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
   and on, tab out, play for a long time.
 - **The report:** open an [issue](https://github.com/endynamoo/rubiconvr/issues) with what you did, your headset and your graphics
@@ -68,7 +69,7 @@ planned for Friday, December 25, 2026**.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions: the first one is finished in VR, and the next ones have to follow.
+then the missions: two are fully playable in VR, and the next ones have to be tried.
 
 Until the release candidate is up there is nothing to download yet. Its code lands here in a pull request first. The plan is
 in [docs/DESIGN.md](docs/DESIGN.md).
@@ -77,6 +78,47 @@ in [docs/DESIGN.md](docs/DESIGN.md).
 
 Newest first. Everything here was watched in the headset. Unless a caption says otherwise, a clip is the flat game window,
 recorded on the PC; the pilot name is blurred.
+
+The next six clips are from real missions: the first four from Illegal Entry, the last two from Grid 135 Cleanup. They show
+the build we are testing now, one eye's view.
+
+<p align="center">
+  <img src="assets/illegal-entry-boss.gif" width="600" alt="From the AC's head: a huge flying boss with a bright lamp comes at you firing, the green sword sweeps across it in a line of sparks, and missiles streak past">
+</p>
+
+*Illegal Entry, the boss (day one): it comes at you firing, and one swing of your arm draws the sword
+right across it.*
+
+<p align="center">
+  <img src="assets/illegal-entry-reload.gif" width="600" alt="The boss roars past overhead, the left hand takes a glowing magazine from the hip and pushes it into the rifle, pulls back the glowing part on top, and the rifle fires at the boss again">
+</p>
+
+*Reloading under the boss (day one): it flies right over you while you take a magazine at your hip, push it in, pull back
+the part that glows, and fire again.*
+
+<p align="center">
+  <img src="assets/illegal-entry-flight.gif" width="600" alt="From the AC's head: jetting through a dark gap under the wreckage, past pipes and scaffolding, and out into a burning slope with the mountains behind it">
+</p>
+
+*On the way in (day one): through a gap in the wreckage and out over the fire.*
+
+<p align="center">
+  <img src="assets/illegal-entry-sword.gif" width="600" alt="From the AC's head: a small enemy walks up a railway track shooting, the green sword cuts across it in a shower of sparks, and it blows up beside the tracks">
+</p>
+
+*It shoots, you are already there (day one): one swing of the sword finishes it.*
+
+<p align="center">
+  <img src="assets/grid-135-shoulder-guns.gif" width="600" alt="From the AC's head in a dark underground railway: a blue beam from the right shoulder gun hits an enemy far away, an explosion goes off on the right, and a beam from the left shoulder gun hits it again">
+</p>
+
+*Grid 135 Cleanup (day one): one shoulder gun, then the other, at an enemy far down the line.*
+
+<p align="center">
+  <img src="assets/grid-135-gate.gif" width="600" alt="From the AC's head: a heavy gate rises over a railway track, then the AC boosts out through it and along the curving rails">
+</p>
+
+*Grid 135 Cleanup, the start (day one): the gate goes up, and you boost out along the rails.*
 
 The next six clips show the build we are testing now, which is not released yet. The enemy's AI is switched on in the
 first five of them. All six are from AC test, one eye's view.
@@ -566,6 +608,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- ✅ **A second mission is fully playable: Illegal Entry.** Twelve minutes to its boss and into the fight, at a steady 72 frames a
+  second. The boss won. Most likely the whole game is playable by now; nobody has tried the rest yet. (#49)
+- 📼 **New clips from real missions:** four from Illegal Entry, with its boss, and two from Grid 135 Cleanup, at the top of the
+  clips. (#49)
 - **A guide to the controls:** every button, what your hands do, and the reload step by step, in [CONTROLS.md](CONTROLS.md). (#48)
 - 📣 **The first version is called "Grid 135 Cleanup"**, after the first mission finished in VR. The whole game should be playable; expect
   jank. (#47)
