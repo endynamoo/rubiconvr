@@ -794,6 +794,7 @@ bool RoomView(const Settings& s, const CamPose& game, const CamPose& eyeBase, V3
     in.stickYaw = roomscale::YawFromForward(game.fwd.x, game.fwd.z) +
                   stickframe::MoveDeg(static_cast<uint32_t>(GetTickCount64())) * 0.017453292f;
     in.eyeScale = s.stereo ? s.st.scale : s.headCfg.scale;
+    in.inPlay = s.headCfg.anchorAc && g_haveAc && g_acGateOn;  // a step may move the AC only from its own eyes
     float v[3];
     if (!roomscale::OnCamera(in, v)) return false;
     *out = {v[0], v[1], v[2]};

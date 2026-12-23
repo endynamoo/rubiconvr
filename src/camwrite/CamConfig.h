@@ -38,15 +38,16 @@
 //   --- end AC eyes ---
 //   --- Room scale (docs/ROOM-SCALE.md, roomscale/RoomScale.h) ---
 //   roomscale off         off (the default) | on (= standing) | standing | seated: your head moves the view
-//                         inside the AC's head from a recentred room origin; standing, a step away makes the
-//                         AC walk after you; seated, it never walks (lean only)
+//                         inside the AC's head from a recentred room origin; standing, a real step makes
+//                         the AC take one of its own; seated, it never walks (lean only)
+//   roomscale_step 8.19   AC metres to walk for each metre you do (its size over yours); 1: only as far as you
 //   roomscale_scale auto  AC metres of view per metre of your head: auto (the default) = the eyes' own scale
 //                         (the stereo file's `scale`, else this file's `scale`: 1 unless set), or 0.1..20
 //   roomscale_radius 0.6  AC metres the view may leave the AC's eyes forward, sideways and down (back and up
 //                         two thirds of it); the last 15 % slows to a stop, past it the view stays at the edge
 //                         and stepping back moves it at once
-//   roomscale_<word>      room scale's other words (RoomScale.h): bubble, hold, stop, follow, stick, brake,
-//                         reach, height
+//   roomscale_<word>      room scale's other words (RoomScale.h): bubble, hold, stop, follow, ground, stick,
+//                         brake, reach, height
 //   recenter              (or recentre) the head and the room recentred now: any edit of this file does it;
 //                         the word just names it in the log
 //   --- end Room scale ---
