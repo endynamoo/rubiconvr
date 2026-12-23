@@ -3,6 +3,7 @@
 
 #include "launcher/InstallUi.h"
 #include "launcher/LaunchRules.h"
+#include "launcher/MakeSettingsPages.h"
 #include "launcher/Start.h"
 #include "mod_version.h"
 
@@ -99,6 +100,11 @@ Pages MakePages(Host& host, std::function<void()> beforeStart) {
     auto home = std::make_unique<HomePage>(host, std::move(parts));
     pages.home = home.get();
     pages.all.push_back(std::move(home));
+    pages.all.push_back(MakeGraphicsPage(host));
+    pages.all.push_back(MakeHeadsetPage(host));
+    pages.all.push_back(MakeComfortPage(host));
+    pages.all.push_back(MakeCombatPage(host));
+    pages.all.push_back(MakeControlsPage(host));
     pages.all.push_back(MakeSystemPage(host));
     pages.all.push_back(MakeUpdatePage(host));
     pages.all.push_back(std::make_unique<HelpPage>(host));

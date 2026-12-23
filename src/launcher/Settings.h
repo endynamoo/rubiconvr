@@ -66,7 +66,7 @@ inline constexpr Setting kSettings[] = {
      {{L"rubiconvr_native.txt", "scale", "scale"}}, 100},
     {On::Headset, Kind::Number, L"Interface", L"How large the game's display hangs in front of you.", {}, 50, 150, 10, L" %", As::Percent, true,
      {{L"rubiconvr_vr_ui.txt", "scale", "scale"}}, 100},
-    {On::Headset, Kind::Number, L"Height", L"How tall you are. Your hips, where the magazines hang, are found by it.", {}, 100, 230, 1, L" cm", As::Whole, false,
+    {On::Headset, Kind::Number, L"Height", L"How tall you are, so that the magazines hang at your hips.", {}, 100, 230, 1, L" cm", As::Whole, false,
      {{L"rubiconvr_reload.txt", "height", "height"}}, 175},
     {On::Comfort, Kind::Switch, L"Follow", L"Your AC turns with you when you look far enough to the side.", {}, 0, 1, 1, L"", As::OnOff, false,
      {{L"rubiconvr_body_lock.txt", "mode"}}, 0},
