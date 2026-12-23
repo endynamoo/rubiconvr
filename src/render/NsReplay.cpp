@@ -9,6 +9,7 @@
 // - our worker thread: rewrites and restores the constants while the queue waits on our fence, releases
 //   held signals that waited too long, re-reads the switch, and logs once a second.
 #include "render/NsReplay.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <immintrin.h>
@@ -1615,18 +1616,7 @@ void LogSecond() {
 
 std::string g_lastText;
 
-bool ReadFileText(const std::wstring& path, std::string* out) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char b[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, b, sizeof(b) - 1, &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(b, got);
-    return true;
-}
+bool ReadFileText(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
 
 // `slotmap old|new`, while the game runs: the old map is filled from the table, which is always complete. A slot written
 // just as the word changes may be missed until it is written again.
@@ -2185,7 +2175,7 @@ void Start() {
     g_dir = path;
     const size_t slash = g_dir.find_last_of(L"\\/");
     if (slash != std::wstring::npos) g_dir.resize(slash + 1);
-    if (GetFileAttributesW((g_dir + camwrite::kNativeFile).c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    if (!switches::There(g_dir + camwrite::kNativeFile)) return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     g_qpcPerMs = static_cast<double>(f.QuadPart) / 1000.0;

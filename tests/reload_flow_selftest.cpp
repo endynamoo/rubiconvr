@@ -17,6 +17,7 @@
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadFeel.h"
 #include "reload/AmmoConfig.h"
+#include "reload/PartPlain.h"
 #include "reload/PartSlide.h"
 #include "reload/ReloadFlow.h"
 #include "reload/ReloadSim.h"
@@ -488,10 +489,6 @@ void Taking() {
             q.Grab(0, 0);
             Check(q.events.empty() && why == n.why, n.text);
         }
-        Play s;
-        s.ammo[1].feed = Feed::Single;
-        s.Grab(0, 0);
-        Check(s.Said({Event::Grabbed}), "a single-shot weapon is loaded by hand too");
     }
     {
         Play p;
@@ -1391,8 +1388,7 @@ void Perfect() {
         Check(r.first.perfect && r.first.bonus == 2 && r.second.inMagazine == 32 && r.second.reserve == 0, "32 in reserve: 30 and the last 2");
         r = left(12, Feed::Magazine, 0.15f, true);
         Check(r.first.perfect && r.first.bonus == 0 && r.second.inMagazine == 12, "12 in reserve: those, and no bonus out of nothing");
-        r = left(100, Feed::Single, 0.15f, true);
-        Check(r.first.perfect && r.first.bonus == 0, "a weapon that takes one shell: perfect, but no second shell");
+
         r = left(100, Feed::Magazine, 0, true);
         Check(r.first.perfect && r.first.bonus == 0, "`bonus off`: the sound alone");
         r = left(100, Feed::Magazine, 0.15f, false);
@@ -1648,7 +1644,7 @@ void Stand() {
         rifle.weapon = 10030000;
         rifle.feed = Feed::Single;
         got = w.Practice(rifle, d);
-        Check(got.weapon == 10030000 && got.magazineSize == 1 && got.inMagazine == 1, "sim: a single-shot weapon has one");
+        Check(got.weapon == 10030000 && got.feed == Feed::Single && got.inMagazine == rifle.inMagazine, "sim: a single-shot weapon stays the game's");
         Play p;
         p.ammo[1] = w.Practice(sword, d);
         p.Full(0);
@@ -2769,6 +2765,206 @@ void PartsRack() {
     }
 }
 
+// ---- Whatever weapon is in a hand, it can be loaded and fired --------------------------------------------------------------
+
+// The plain reload (PartPlain.h), as the shelf hands it out for a weapon nobody has a plan of.
+WeaponPlan PlainFor(const Play& p, int i) { return rv::reload::ForHands({}, p.ammo[i], i ? Arm::Right : Arm::Left, rv::reload::kPlainUp); }
+// The rack of gun i taken, pulled and let go by the other hand.
+void Rack(Play* p, int i) {
+    const int h = 1 - i;
+    p->grip[h] = false;
+    p->Move(h, Behind(*p, i, 0, 0, 26), 0.3f);
+    p->Move(h, Behind(*p, i, 0), 0.3f);
+    p->grip[h] = true;
+    p->Step();
+    p->Move(h, Behind(*p, i, 8), 0.2f);
+    p->grip[h] = false;
+    p->Run(0.3f);
+}
+
+void EveryGun() {
+    // What is not loaded by hand: the game's from first to last, whatever the hands do and whatever plan somebody has for it.
+    const struct {
+        Feed feed;
+        int size, rounds, reserve;
+        const char* text;
+    } theirs[] = {{Feed::Single, 1, 0, 50, "a single-shot weapon, empty after its shot"},
+                  {Feed::Heat, 0, 0, 90, "a weapon that heats"},
+                  {Feed::Heat, 6, 0, 90, "one that recharges, empty"},
+                  {Feed::Melee, 0, 0, 0, "a blade"},
+                  {Feed::None, 0, 0, 0, "a shield, or an empty hand"},
+                  {Feed::Unknown, 0, 0, 0, "one the game has not told of yet"}};
+    for (const auto& t : theirs)
+        for (int i = 0; i < 2; ++i) {
+            Play p;
+            p.Full(1 - i);
+            p.Fill(i, t.size, t.reserve);
+            p.ammo[i].feed = t.feed;
+            p.ammo[i].magazineSize = t.size;
+            const bool none = !PlainFor(p, i).ok;
+            Give(&p, i, Cover(i));
+            p.Run(0.2f);
+            p.ammo[i].inMagazine = t.rounds;
+            bool kept = false, held = false;
+            p.each = [&] { kept = kept || p.out.flow.withhold[i], held = held || p.out.parts.hold[i]; };
+            p.trigger[i] = true;
+            p.Run(1);
+            p.trigger[i] = false;
+            p.Grab(1 - i, 1 - i);
+            p.Run(1);
+            const bool ok = none && !kept && !held && p.events.empty() && p.loads[i] == 0;
+            if (!ok || i) Check(ok, (std::string(t.text) + ": no plan, no magazine, its trigger is never kept").c_str());
+        }
+    // A gun without a plan of its own: its magazine and the plain rack, in either hand, also with the grip alone.
+    for (int i = 0; i < 2; ++i) {
+        Play p;
+        p.Fill(i, 1, 150);
+        const WeaponPlan w = PlainFor(p, i);
+        const PartStep& s = w.part[0];
+        Check(w.ok && w.plain && w.parts == 1 && w.magazineBone < 0 && s.bone < 0 && s.kind == PartKind::Pull && s.along.x == -1 && s.shut.t.y * (i ? 1 : -1) > 0.3f,
+              "a weapon nobody knows: one rack without a bone, on top of the gun, straight back");
+        p.c.partsWait = 30;
+        Ready(&p, i, w);
+        const bool waits = p.loads[i] == 0 && p.out.partWaits[i] && p.out.flow.withhold[i];
+        p.trigger[i] = true;
+        p.Run(0.1f);
+        const bool told = p.Last().event == Event::DryFire && p.Last().part == 0;
+        p.trigger[i] = false;
+        Rack(&p, i);
+        p.Run(0.1f);
+        Check(waits && told && p.loads[i] == 1 && p.Last().byHand && !p.out.flow.withhold[i] && p.ammo[i].inMagazine == 30, "... its magazine in, racked: loaded, and it fires");
+        p.Run(2);
+        p.ammo[i].inMagazine = 0;
+        p.rest[1 - i] = false;
+        p.Run(0.6f);
+        SeatIn(&p, i);
+        Rack(&p, i);
+        Check(p.loads[i] == 2 && !p.out.flow.withhold[i], "... and the next one the same");
+    }
+    {
+        Play p;
+        p.Fill(1, 1, 150);
+        Ready(&p, 1, PlainFor(p, 1));
+        p.Move(0, Play::Front(0), 0.3f);
+        p.Run(5);
+        Check(p.loads[1] == 1 && !p.Last().byHand && !p.out.flow.withhold[1], "nobody racks it: it racks itself after `parts_wait`");
+    }
+    {
+        // Both empty in the same moment.
+        Play p;
+        p.c.partsWait = 30;
+        for (int i = 0; i < 2; ++i) p.Fill(i, 1, 150), Give(&p, i, PlainFor(p, i));
+        p.Run(0.1f);
+        p.ammo[0].inMagazine = p.ammo[1].inMagazine = 0;
+        p.Run(0.5f);
+        for (int i = 1; i >= 0; --i) {
+            p.rest[0] = p.rest[1] = false;
+            p.Move(0, Play::Front(0), 0.3f);
+            p.Move(1, Play::Front(1), 0.3f);
+            p.Run(0.5f);
+            SeatIn(&p, i);
+            p.rest[1 - i] = false;
+            Rack(&p, i);
+        }
+        Check(p.loads[0] == 1 && p.loads[1] == 1 && !p.out.flow.withhold[0] && !p.out.flow.withhold[1] && p.oneByOne, "two guns without a plan, empty at once: one after the other, both loaded, each once");
+        Play q;
+        for (int i = 0; i < 2; ++i) q.Fill(i, 1, 150), Give(&q, i, PlainFor(q, i));
+        q.Run(0.1f);
+        q.ammo[0].inMagazine = q.ammo[1].inMagazine = 0;
+        q.Run(1);
+        for (int i = 0; i < 2; ++i) q.ammo[i].inMagazine = 30, q.ammo[i].reserve = 120;  // nobody came, and the game loaded them (`loads_itself`)
+        q.Run(0.1f);
+        const size_t n = q.events.size();
+        q.trigger[0] = q.trigger[1] = true;
+        q.Run(1);
+        Check(!q.out.flow.withhold[0] && !q.out.flow.withhold[1] && !q.out.parts.hold[0] && !q.out.parts.hold[1] && q.events.size() == n, "... or the game loads them after a while: both triggers are the game's again");
+    }
+    // While its magazine is in the hand, or the rack is still to be pulled, that arm's weapon is another one, or none (shot off, thrown
+    // away by hand, the last one sold), or the sortie ends.
+    for (const bool seated : {false, true})
+        for (int what = 0; what < 4; ++what) {
+            Play p;
+            p.c.partsWait = 30;
+            p.Fill(1, 1, 150);
+            Give(&p, 1, PlainFor(p, 1));
+            Empty(&p, 1);
+            p.Run(0.5f);
+            if (seated) SeatIn(&p, 1);
+            else p.Grab(0, 0), p.Move(0, Play::Front(0), 0.3f);
+            const bool on = seated ? p.out.partWaits[1] : p.out.flow.stage == Stage::InHand || p.out.flow.stage == Stage::Magnet;
+            const char* text = "";
+            if (what == 0) {
+                text = "another gun, with rounds in it";
+                p.Fill(1, 12, 60);
+                p.ammo[1].weapon = 4711;
+            } else if (what == 1) {
+                text = "a sword";
+                p.Fill(1, 0, 0);
+                p.ammo[1] = {true, Feed::Melee, 4712, 0, 0, 0, false, 0, 0};
+            } else if (what == 2) {
+                text = "nothing, the arm is empty";
+                p.ammo[1] = {true, Feed::None, 0, 0, 0, 0, false, 0, 0};
+            } else {
+                text = "a loading screen, then a full one";
+                p.mode = Mode::Away;
+                p.Run(3);
+                p.Fill(1, 30, 150);
+                p.mode = Mode::Play;
+            }
+            p.havePlan[1] = false;
+            p.rest[0] = false;
+            p.Run(1);
+            const int before = p.loads[1];
+            const size_t n = p.events.size();
+            p.trigger[1] = true;
+            p.Run(1);
+            p.trigger[1] = false;
+            bool ok = on && p.out.flow.stage == Stage::Idle && !p.out.parts.hold[1] && !p.out.flow.withhold[1] && before == 0 && p.events.size() == n && p.out.partAt[1] < 0;
+            // ... and the gun that comes back is loaded as ever.
+            p.Fill(1, 1, 150);
+            Give(&p, 1, PlainFor(p, 1));
+            p.Run(1.2f);
+            p.ammo[1].inMagazine = 0;
+            p.Run(0.5f);
+            p.Move(0, Play::Front(0), 0.3f);
+            SeatIn(&p, 1);
+            Rack(&p, 1);
+            if (!ok || p.loads[1] != 1)
+                std::printf("      on %d stage %d hold %d withhold %d before %d events %d of %d part %d; then loads %d: %s\n", on, static_cast<int>(p.out.flow.stage), p.out.parts.hold[1],
+                            p.out.flow.withhold[1], before, static_cast<int>(n), static_cast<int>(p.events.size()), p.out.partAt[1], p.loads[1], p.Text().c_str());
+            ok = ok && p.loads[1] == 1 && !p.out.flow.withhold[1];
+            Check(ok, (std::string(seated ? "its rack not pulled yet" : "its magazine in the hand") + ", and in that arm is " + text + ": forgotten, the trigger is free, the next reload works").c_str());
+        }
+    {
+        // What the count has left may run for longer than a second once it is loaded by hand (its parts are being learned).
+        Play p;
+        p.Fill(1, 1, 150);
+        Give(&p, 1, PlainFor(p, 1));
+        Empty(&p, 1);
+        p.ammo[1].reloading = true;
+        p.ammo[1].total = 4;
+        p.ammo[1].left = 1;
+        SeatIn(&p, 1);
+        p.c.partsWait = 30;
+        const V3 hand = Behind(p, 1, 0);
+        p.Move(0, hand, 0.3f);
+        p.grip[0] = true;
+        p.Step();
+        p.Move(0, Behind(p, 1, 8), 0.2f);
+        p.grip[0] = false;
+        for (int k = 0; k < 60 && !p.loads[1]; ++k) p.Step();
+        p.ammo[1].inMagazine = 0;  // not yet: the game is at it
+        p.ammo[1].reserve = 150;
+        const size_t n = p.events.size();
+        p.Run(1.3f);
+        const bool quiet = p.loads[1] == 1 && p.events.size() == n && !p.out.wants[1];
+        p.ammo[1].reloading = false;
+        p.ammo[1].inMagazine = 30;
+        p.Run(1);
+        Check(quiet && p.loads[1] == 1 && p.events.size() == n && !p.out.flow.withhold[1], "loaded, and the game needs 1.3 s more for it: no second magazine is asked for");
+    }
+}
+
 void PartsKinds() {
     {
         // A bolt on the gun's side: 0.35 m back, 5 cm of the hand's, and home again.
@@ -3350,6 +3546,7 @@ int main() {
     PartsPerfect();
     Slide();
     PartsRack();
+    EveryGun();
     GripAlone();
     PartsKinds();
     PartsTrouble();

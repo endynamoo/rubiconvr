@@ -34,6 +34,7 @@
 #include "bridge/ShoulderWeapon.h"
 #include "carry/Carry.h"
 #include "common/Log.h"
+#include "common/Switches.h"
 #include "input/PadSnapshot.h"
 #include "render/CamWrite.h"
 #include "xr/XrInput.h"
@@ -170,18 +171,7 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[2048];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(std::string* out) { return switches::Read(g_dir + kFile, out); }
 
 std::string Degrees(float v) {
     if (v < 0) return "-";

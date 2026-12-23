@@ -1,0 +1,134 @@
+#pragma once
+
+// What a new player gets, without a single file (docs/LAUNCHER-SETTINGS.md). Every part of the mod reads a switch file of its own beside
+// the game's exe (rubiconvr_*.txt), and most parts are off without theirs: our tests write those files by hand. Here is the text a part
+// gets when its file is not there. A file that is not in this list keeps its part off, as before.
+//
+// Two things make the text a part reads, the last word winning in all of their parsers:
+//   1. the file beside the game, whoever wrote it, wholly; else what ships (kShipped). A file renamed to rubiconvr_x.txt.off, our way of
+//      switching a part off for a test, stays off: nothing ships for it then, and no choice counts.
+//   2. under it, what the player chose in the launcher. That lies in launcher.ini, beside `scale`, never in a switch file: the launcher
+//      never writes one (AGENTS.md). `reload.mode=off` puts the line `off` under rubiconvr_reload.txt.
+//
+// Pure (no Windows code): shipped_switches_selftest sends every text through the real parsers. Reading the disk: common/Switches.h.
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace rv::switches {
+
+struct Shipped {
+    const wchar_t* file;
+    const char* text;  // "" is a file that is there and empty: some parts want only that
+};
+
+// What our tests ran with up to run79, without the words that only log or trace. Smoothing is on again and the hip spots are small, as the
+// owner chose after run79 (smoothing off: "too jagged"; the small spots: grabbing and shoulder fire both good).
+inline constexpr Shipped kShipped[] = {
+    // Both eyes out of one frame. The `gamesetting` lines are the launcher's (launcher/SettingsStart.h). DISABLE, not OFF: the game knows
+    // no OFF and went back to HIGH after every run up to 77; run78 kept DISABLE and LOW. Antialiasing stays HIGH.
+    {L"rubiconvr_native.txt",
+     "eyes\nfit width\nfovscale 1.16\nnopause\ngamesetting QualitySetting CUSTOM\ngamesetting MotionBlur DISABLE\n"
+     "gamesetting DepthOfField DISABLE\ngamesetting ReflectionQuality LOW\ngamesetting SSAO LOW\ngamesetting WaterSurfaceQuality LOW\n"
+     "gamesetting Antialiasing HIGH\n"},
+    {L"rubiconvr_cam_head.txt", "anchor ac\nsource body\neye_forward 1.0\neye_up 0.35\n"},
+    {L"rubiconvr_vrik.txt",
+     "arms on\nat pose\naim_offset -22 0 0\narm_length 1.1\narm_stretch 0.4\ntorso_limit 180\nmuzzle 3.6 0.37 0\n"},
+    {L"rubiconvr_vr_ui.txt", "on\ntilt 0\n"},
+    {L"rubiconvr_upscale.txt", "spatial\nsharpness 1\n"},
+    {L"rubiconvr_pace.txt", "on\nbuffer\n"},
+    {L"rubiconvr_body_lock.txt", "on\n"},
+    {L"rubiconvr_boost_steer.txt", "on\n"},
+    {L"rubiconvr_aim.txt", "aim slots\nshoulder reticle\n"},
+    {L"rubiconvr_aim_dots.txt", "on\n"},
+    {L"rubiconvr_reload.txt", "on\nsound on\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\n"},
+    {L"rubiconvr_holsters.txt", "on\n"},
+    // `hits on` leaves an enemy its last point: every test so far ran with it. `hits kill` is built, but was never seen in a run.
+    {L"rubiconvr_sword.txt", "hits on\nswing_from 55\nswing_sweep 6\n"},
+    {L"rubiconvr_sword_push.txt", "on\n"},
+    {L"rubiconvr_sword_slash.txt", ""},
+};
+
+// Null: nothing ships for it.
+inline const char* ShippedText(std::wstring_view file) {
+    for (const Shipped& s : kShipped)
+        if (file == s.file) return s.text;
+    return nullptr;
+}
+
+// "rubiconvr_reload.txt" is "reload" in launcher.ini. "" for any other name.
+inline std::string ShortName(std::wstring_view file) {
+    constexpr std::wstring_view kBefore = L"rubiconvr_", kAfter = L".txt";
+    if (file.size() <= kBefore.size() + kAfter.size() || file.substr(0, kBefore.size()) != kBefore ||
+        file.substr(file.size() - kAfter.size()) != kAfter)
+        return {};
+    std::string s;
+    for (const wchar_t c : file.substr(kBefore.size(), file.size() - kBefore.size() - kAfter.size())) {
+        if (c > 0x7E) return {};
+        s += static_cast<char>(c);
+    }
+    return s;
+}
+
+namespace detail {
+inline std::string_view Trim(std::string_view s) {
+    const size_t from = s.find_first_not_of(" \t\r");
+    return from == std::string_view::npos ? std::string_view{} : s.substr(from, s.find_last_not_of(" \t\r") - from + 1);
+}
+inline char Low(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+}  // namespace detail
+
+// launcher.ini's lines for one switch file, in their order: the values of the keys "reload.<anything>", each a line. "" when there are none.
+inline std::string ChoicesFor(std::string_view ini, std::wstring_view file) {
+    const std::string before = ShortName(file) + ".";
+    std::string out;
+    if (before.size() < 2) return out;
+    if (ini.substr(0, 3) == "\xEF\xBB\xBF") ini.remove_prefix(3);
+    while (!ini.empty()) {
+        const size_t end = ini.find('\n');
+        const std::string_view line = detail::Trim(ini.substr(0, end));
+        ini.remove_prefix(end == std::string_view::npos ? ini.size() : end + 1);
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == ';' || line[0] == '#' || line[0] == '[' || eq == std::string_view::npos) continue;
+        const std::string_view key = detail::Trim(line.substr(0, eq)), value = detail::Trim(line.substr(eq + 1));
+        if (key.size() <= before.size() || value.empty()) continue;
+        bool ours = true;
+        for (size_t i = 0; i < before.size() && ours; ++i) ours = detail::Low(key[i]) == before[i];
+        if (ours) out.append(value).append("\n");
+    }
+    return out;
+}
+
+// What was found on the disk for one switch file.
+struct Found {
+    bool file = false;  // rubiconvr_x.txt is there
+    bool off = false;   // it is not, but rubiconvr_x.txt.off is
+};
+
+// The text a part reads. False: its switch is not there, and it is off. `fileText`: what the file says, when it is there.
+inline bool Compose(std::wstring_view name, const Found& found, std::string_view fileText, std::string_view ini, std::string* out) {
+    out->clear();
+    if (found.file) {
+        out->assign(fileText);
+    } else {
+        const char* const ships = found.off ? nullptr : ShippedText(name);
+        if (!ships) return false;
+        *out = ships;
+    }
+    const std::string choices = ChoicesFor(ini, name);
+    if (choices.empty()) return true;
+    if (!out->empty() && out->back() != '\n') *out += '\n';
+    *out += choices;
+    return true;
+}
+
+// Different for different choices, 0 for none: some parts look at the file's time only, and must see a new choice too.
+inline uint32_t Stamp(std::string_view choices) {
+    if (choices.empty()) return 0;
+    uint32_t h = 2166136261u;
+    for (const char c : choices) h = (h ^ static_cast<unsigned char>(c)) * 16777619u;
+    return h ? h : 1;
+}
+
+}  // namespace rv::switches

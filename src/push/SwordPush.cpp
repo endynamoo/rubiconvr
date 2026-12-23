@@ -7,6 +7,7 @@
 // itself. Who is near is another thread's: one look at everybody in the world takes some 80 ms in the running game (run66),
 // and a short swing was over in that time.
 #include "push/SwordPush.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 
@@ -74,18 +75,7 @@ double Now() {
     return static_cast<double>(t.QuadPart) * tick;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[8192];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(std::string* out) { return switches::Read(g_dir + kFile, out); }
 
 unsigned Name(uint64_t handle) { return static_cast<unsigned>(handle); }
 
