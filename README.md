@@ -225,7 +225,7 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
-- 🧪 **Slow motion at a sword's kill (untested in the headset, off until it is):** the world slows down for 1.5 s, you and the picture do not;
+- 🧪 **Slow motion at a sword's kill (untested in the headset, off until it is):** the world slows down for 1.5 s; your head, your hands and the picture do not;
   `slowmo on` in `rubiconvr_sword.txt` ([docs/KILL-SLOWMO.md](docs/KILL-SLOWMO.md)) (#?).
 - 🧪 **Flicker in missions, the last of it (untested in the headset as a build):** a thread of ours sat on processors the game keeps for its own
   threads, so now and then its own camera got through and the picture jumped. Moved off them in the running game, a whole mission held 72 pictures a

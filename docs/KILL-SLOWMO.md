@@ -3,7 +3,7 @@
 🧪 Built and tested, not tried in the headset yet; off until `slowmo on` is in `rubiconvr_sword.txt`.
 
 When your sword kills an enemy, the world runs at 0.3 of its speed for 1.5 s, and is back at full speed 0.3 s later. Another kill
-meanwhile starts the 1.5 s again. Your head, your hands, the arms and the sword do not slow down, and neither does the headset's
+meanwhile starts the 1.5 s again. Your AC's own way through the world slows with it. Your head, your hands, the arms and the sword do not slow down, and neither does the headset's
 picture: the game draws as many frames as before, each with a smaller step.
 
 ## The words
