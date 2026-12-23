@@ -12,6 +12,7 @@
 #include "body/VrikFrame.h"
 #include "carry/CarryPalette.h"
 #include "carry/CarryPose.h"
+#include "legged_acs.h"
 
 using namespace rv::vrik;
 using namespace rv::carry;
@@ -231,6 +232,52 @@ Gun GunOf(const World& w, int side) {
     const V3 middle = bone.t + Top(w, side, bone) * 0.7f, along = Barrel(w, side, bone);
     return {middle - along * 1.0f, middle + along * 3.0f};
 }
+
+// A weapon on the back of an AC on any legs, that stands and may crouch or lean; how long the weapon is, is told or not.
+struct Hung {
+    rv::legged::Ac ac;
+    BodyRig rig;
+    BackRig back;
+    Config vrik = ParseConfig("arms on\nat pose\naim_offset 0 0 0\narm_length 1\narm_stretch 0\n").config;
+    PoseConfig cfg = ParsePoseConfig("").config;
+    CarryPoser poser;
+    WeaponSize size[2];
+    std::vector<Qs> posed;
+    double t = 0;
+    float sink = 0, lean = 0;  // metres down, radians forward
+    explicit Hung(rv::legs::Kind kind)
+        : ac(rv::legged::Make(kind, rv::legged::Near(kind))), rig(MakeBodyRig(ac.names, ac.parents, ac.rest)), back(MakeBackRig(ac.names, ac.parents, rig)) {}
+    void Long(float ahead, float up = 0.5f) {
+        for (WeaponSize& s : size) s = {true, true, {ahead, up, 0}, 200};
+    }
+    void Frame(Place place, float way, float dt = 1 / 90.0f) {
+        t += dt;
+        std::vector<Qs> game = ac.model;
+        const V3 hips = ac.model[rig.spine].t;
+        for (int b : Subtree(rig.parents, rig.spine)) {
+            const Quat q = AxisAngle({1, 0, 0}, -lean);  // (the front is -Z)
+            game[b].t = hips + Rot(q, game[b].t - hips) - V3{0, sink, 0};
+            game[b].q = QNorm(QMul(q, game[b].q));
+        }
+        Carry c;
+        c.tickMs = Ms();
+        c.weapon[0] = {place, 0, way};
+        c.weapon[1] = {place, 1, way};
+        poser.Update(cfg, &c, Ms(), t);
+        posed = game;
+        poser.Apply(back, rig, cfg, vrik, game, &posed, size);
+    }
+    uint64_t Ms() const { return 1000 + static_cast<uint64_t>(t * 1000); }
+    const Qs& Bone(int w) const { return posed[rig.arm[w].weapon]; }
+    Quat BarrelOf(int w) const { return QMul(Bone(w).q, rv::aim::BarrelInBone(vrik.barrel, vrik.barrelUp, w)); }
+    float EndUp(int w, V3 end) const { return Bone(w).t.y + Rot(BarrelOf(w), end).y; }
+};
+rv::bridge::ModelPoint Point(int id, float x, float y, float z) {
+    rv::bridge::ModelPoint p;
+    p.id = id;
+    p.at[0] = x, p.at[1] = y, p.at[2] = z;
+    return p;
+}
 }  // namespace
 
 int main() {
@@ -307,6 +354,139 @@ int main() {
         const Qs g = o.posed[o.rig.arm[1].weapon];
         Check(Barrel(o, 1, g).y < -0.95f && g.t.x > 1.2f && g.t.z > 2 && Len(LocalFromModel(o.posed[o.rig.arm[0].hand], o.posed[o.rig.arm[0].weapon]).t) < 0.7f,
               "the right gun behind the LEFT shoulder hangs the same way, and the left weapon stays in its hand");
+    }
+
+    // ---- A weapon longer than the height it hangs at ----
+    {
+        using rv::legs::Kind;
+        const struct {
+            Kind kind;
+            const char* name;
+        } kinds[] = {{Kind::Two, "two legs"}, {Kind::Reverse, "reverse joints"}, {Kind::Four, "four legs"}, {Kind::Tank, "a tank"}};
+        bool clear = true, same = true, there = true;
+        double before = 1e9;
+        for (const auto& k : kinds) {
+            std::string row;
+            for (const float length : {0.9f, 3.58f, 5.0f, 6.5f, 8.5f}) {
+                Hung with(k.kind), without(k.kind);
+                with.Long(length);
+                for (int i = 0; i < 3; ++i) with.Frame(Place::Holster, 1), without.Frame(Place::Holster, 1);
+                float lean = 0;
+                for (int w = 0; w < 2; ++w) {
+                    const V3 end = with.size[w].end;
+                    const float was = without.EndUp(w, end), now = with.EndUp(w, end);
+                    lean = AngleBetween(Rot(with.BarrelOf(w), {1, 0, 0}), Rot(without.BarrelOf(w), {1, 0, 0})) / kRad;
+                    before = std::min(before, static_cast<double>(was));
+                    clear = clear && now > 0.499f;
+                    there = there && Len(with.Bone(w).t - without.Bone(w).t) < 1e-4f;
+                    if (was >= 0.5f) same = same && std::memcmp(&with.Bone(w), &without.Bone(w), sizeof(Qs)) == 0;
+                    else same = same && now < 0.51f;  // no further than it has to
+                }
+                char t[64];
+                std::snprintf(t, sizeof(t), "  %.2f m: %3.0f deg", length, lean);
+                row += t;
+            }
+            std::printf("      %-14s leans further back by%s\n", k.name, row.c_str());
+        }
+        Check(before < -2, "as it was, an 8.5 m weapon's end is more than 2 m under a tank's ground");
+        Check(clear, "on every kind of legs, up to 8.5 m long: its end half a metre over the ground");
+        Check(there, "... by the same grip, in the same place");
+        Check(same, "... one that hangs free is where it was, to the bit; the others lean no further than they have to");
+        {
+            Hung rifle(Kind::Tank), unknown(Kind::Tank), off(Kind::Tank), asIs(Kind::Tank);
+            rifle.Long(3.58f);
+            off.Long(8.5f);
+            off.cfg = ParsePoseConfig("ground off\n").config;
+            for (int i = 0; i < 3; ++i) rifle.Frame(Place::Holster, 1), unknown.Frame(Place::Holster, 1), off.Frame(Place::Holster, 1), asIs.Frame(Place::Holster, 1);
+            Check(std::memcmp(&rifle.Bone(1), &asIs.Bone(1), sizeof(Qs)) == 0, "the rifle of the test runs hangs on a tank as it did");
+            Check(std::memcmp(&off.Bone(1), &asIs.Bone(1), sizeof(Qs)) == 0 && std::memcmp(&unknown.Bone(0), &asIs.Bone(0), sizeof(Qs)) == 0, "`ground off`, or a length not known: as it was");
+            Check(off.poser.Text(off.back).find("leaning") == std::string::npos, "... and the log says nothing of leaning");
+        }
+        {
+            // Stowed and drawn again, both ways in a fifth of a second.
+            Hung a(Kind::Tank), b(Kind::Tank);
+            a.Long(8.5f);
+            double lowest = 1e9, step = 0, plain = 0;
+            V3 was = {}, wasB = {};
+            for (int i = 0; i < 60; ++i) {
+                const float way = std::min(1.0f, static_cast<float>(i % 30) / 18.0f);
+                const Place p = i < 30 ? Place::Holster : Place::Hand;
+                a.Frame(p, way), b.Frame(p, way);
+                if (i && i != 30) step = std::max(step, static_cast<double>(Len(a.Bone(1).t - was))), plain = std::max(plain, static_cast<double>(Len(b.Bone(1).t - wasB)));
+                was = a.Bone(1).t, wasB = b.Bone(1).t;
+                if (a.poser.Away(1) >= kClearFrom) lowest = std::min(lowest, static_cast<double>(a.EndUp(1, a.size[1].end)));
+            }
+            std::printf("      the way: its end no lower than %.2f m; the grip moves %.2f m a frame at most (%.2f as it was)\n", lowest, step, plain);
+            Check(lowest > 0.499, "on its way to the back and to the hand: over the ground from four tenths of it on");
+            CheckUnder(step, 1.0, "... and no jump: metres the grip moves in a frame");
+            Check(std::memcmp(&a.Bone(1), &b.Bone(1), sizeof(Qs)) == 0, "... and in the hand it is the hand's");
+        }
+        {
+            // The legs give way by two metres in a quarter of a second and come up again; the chest rocks to and fro.
+            Hung a(Kind::Two);
+            a.Long(7.8f);
+            double lowest = 1e9, turn = 0;
+            Quat was;
+            bool said = false;
+            for (int i = 0; i < 360; ++i) {
+                const double x = a.t;
+                a.sink = static_cast<float>(x < 1 ? 0 : x < 1.25 ? 8 * (x - 1) : x < 2 ? 2 : x < 2.25 ? 8 * (2.25 - x) : 0);
+                a.lean = static_cast<float>(0.35 * std::sin(5 * x));
+                const Quat chest = a.posed.empty() ? Quat{} : a.posed[a.back.chest].q;
+                a.Frame(Place::Holster, 1);
+                lowest = std::min(lowest, static_cast<double>(a.EndUp(0, a.size[0].end)));
+                if (i) turn = std::max(turn, static_cast<double>((AngleBetween(Rot(was, {1, 0, 0}), Rot(a.BarrelOf(0), {1, 0, 0})) - QAngle(chest, a.posed[a.back.chest].q)) / kRad));
+                was = a.BarrelOf(0);
+                said |= a.poser.Text(a.back).find("deg further to stay off the ground") != std::string::npos;
+            }
+            Check(lowest > 0.499, "crouching and leaning: never lower than half a metre");
+            CheckUnder(turn, 240 / 90.0 + 0.1, "... it swings, and does not snap: degrees a frame beside the chest's own");
+            Check(said, "... and the log says how far it leans");
+        }
+        {
+            // Lower than at rest, as in play (run76, run80: by up to 2.5 m).
+            Hung a(Kind::Tank);
+            a.Long(3.58f);
+            a.sink = 2;
+            for (int i = 0; i < 3; ++i) a.Frame(Place::Holster, 1);
+            const float lean = AngleBetween(Rot(a.BarrelOf(1), {1, 0, 0}), V3{0, -1, 0}) / kRad;
+            std::printf("      a tank 2 m lower: the rifle's grip %.2f m up, its barrel %.0f deg from straight down\n", a.Bone(1).t.y, lean);
+            Check(a.EndUp(1, a.size[1].end) > 0.499f && a.EndUp(0, a.size[0].end) > 0.499f && lean > 15, "a tank that stands 2 m lower: the rifle leans too, over the ground");
+        }
+        {
+            // `hang` some other way.
+            Hung a(Kind::Tank);
+            a.Long(8.0f);
+            a.cfg = ParsePoseConfig("hang 70 0 90\nground 1\n").config;
+            a.Frame(Place::Holster, 1);
+            const V3 b = Rot(a.BarrelOf(1), {1, 0, 0});
+            Check(a.EndUp(1, a.size[1].end) > 0.999f && Dot(b, a.back.fwd) > 0.3f, "one asked to hang forward leans forward; `ground 1`: a metre");
+            Hung up(Kind::Tank), as(Kind::Tank);
+            up.Long(8.0f);
+            up.cfg = as.cfg = ParsePoseConfig("hang -80 0 90\n").config;
+            up.Frame(Place::Holster, 1), as.Frame(Place::Holster, 1);
+            Check(std::memcmp(&up.Bone(1), &as.Bone(1), sizeof(Qs)) == 0, "one that points up stays as it is");
+        }
+        // ---- How long it is ----
+        rv::bridge::ModelPiece p;
+        p.points = {Point(10, 0, 0.81f, -0.32f), Point(200, 0, 0.50f, -3.58f), Point(300, 0, 0.50f, -3.58f), Point(800, 0, -0.35f, -1.47f), Point(1, 0, 0, -10), Point(2, 0, 0, -20), Point(9, 0, NAN, -4)};
+        WeaponSize s = SizeOfWeapon(p, true);
+        Check(s.known && s.gun && s.point == 200 && s.end.x == 3.58f && s.end.y == 0.5f, "the rifle's points: 3.58 m ahead of its grip; marks at 10 and 20 m and a broken one are not it");
+        p.points = {Point(10, 0.54f, 0.16f, 0.06f), Point(300, 0.52f, -0.20f, -1.36f)};
+        s = SizeOfWeapon(p, false);
+        Check(s.known && !s.gun && std::fabs(s.end.x - 1.47f) < 0.01f && s.end.y == 0, "the pulse blade's, whichever way it stands: at most 1.47 m");
+        p.points = {Point(800, 0, 0.1f, 2.0f), Point(5, 3, 0, -4)};
+        Check(!SizeOfWeapon(p, true).known && !SizeOfWeapon({}, false).known, "a gun with nothing ahead of its grip, or no points: not known");
+        SizeWatch look;
+        rv::bridge::ModelPiece rifle, folded;
+        rifle.points = {Point(200, 0, 0.50f, -3.58f)};
+        folded.points = {Point(200, 0, 0.2f, -1.1f)};
+        Check(look.Wants(10020100, 1, true) && !look.Look(&folded) && !look.Look(&rifle) && !look.Now().known && look.Look(&rifle) && look.Now().end.x == 3.58f && !look.Wants(10020100, 1, true),
+              "being put together: known when two looks agree, and then not asked again");
+        Check(!look.Wants(0, 0, false) && look.Now().known, "a look that saw nothing: what is known stands");
+        Check(look.Wants(10020200, 1, true) && !look.Now().known, "another weapon: asked anew");
+        for (int i = 0; i < SizeWatch::kTries; ++i) look.Look(nullptr);
+        Check(look.GaveUp() && !look.Wants(10020200, 1, true) && SizeText(look.Now()).find("not known") != std::string::npos, "one that cannot be read is given up after a quarter of a minute, and said");
     }
 
     // ---- On the chest while the AC turns, walks and boosts ----
@@ -733,15 +913,15 @@ int main() {
 
     // ---- The words ----
     {
-        PoseConfigParse p = ParsePoseConfig("# holsters\non\nreach 30\nshow both\nshoulder 18 -10 5\nplace 1 0.5 -0.25\nplace left 2 0 0\nhang right 95 -10 5\narc 2\nopen 0.75\ncarrier left L_HandTwist\n");
+        PoseConfigParse p = ParsePoseConfig("# holsters\non\nreach 30\nshow both\nshoulder 18 -10 5\nplace 1 0.5 -0.25\nplace left 2 0 0\nhang right 95 -10 5\nground 0.8\narc 2\nopen 0.75\ncarrier left L_HandTwist\n");
         Check(p.errors.empty() && p.others == "on reach shoulder" && p.config.there && p.config.show[0] && p.config.show[1] && p.config.place[0][0] == 2 &&
                   p.config.place[1][0] == 1 && p.config.place[1][2] == -0.25f && p.config.hang[0][0] == 100 && p.config.hang[1][1] == -10 &&
-                  p.config.arc == 2 && p.config.open == 0.75f && p.config.carrier[0] == "L_HandTwist",
+                  p.config.arc == 2 && p.config.ground == 0.8f && p.config.open == 0.75f && p.config.carrier[0] == "L_HandTwist",
               "every word, one side and both; the hands' words are left alone and named");
-        p = ParsePoseConfig("place 1 2\nplace up 1 2 3\nhang 200 0 0\nshow all\nopen 2\narc -1\ncarrier L_HandTwist\nspread 1\n");
+        p = ParsePoseConfig("place 1 2\nplace up 1 2 3\nhang 200 0 0\nshow all\nopen 2\narc -1\ncarrier L_HandTwist\nspread 1\nground -1\n");
         const PoseConfig d;
         bool all = true;
-        for (int i = 1; i <= 8; ++i) all = all && p.errors.find("line " + std::to_string(i) + ":") != std::string::npos;
+        for (int i = 1; i <= 9; ++i) all = all && p.errors.find("line " + std::to_string(i) + ":") != std::string::npos;
         Check(all && p.config.place[0][0] == d.place[0][0] && p.config.hang[0][0] == d.hang[0][0] && p.config.open == d.open && p.config.arc == d.arc && !p.config.show[0],
               "words that make no sense, or are no longer needed, change nothing and are named by line");
         Check(!PoseConfig{}.there && ParsePoseConfig("\xEF\xBB\xBFshow left\n").config.show[0], "no file: off; a file saved with a mark at its start is read");

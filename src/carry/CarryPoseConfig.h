@@ -9,6 +9,8 @@
 //   place [left|right] <out> <up> <ahead>   metres from the shoulder's joint, in the chest's own directions
 //   hang [left|right] <pitch> <yaw> <roll>  degrees: the barrel (or blade) down from straight ahead (90: straight down, more:
 //                                       leaning back), turned outward about the vertical, its upper side turned outward
+//   ground <metres>|off                 a weapon too long for the height it hangs at leans further back, so that its end stays this
+//                                       far over the AC's feet (carry/WeaponSize.h); off: it hangs as `hang` says, into the ground
 //   arc <metres>                        how far over the shoulder the way passes, from a hand ahead of it
 //   open <0..1>                         the empty hand's fingers: 0 as the game holds them, 1 as the skeleton's rest pose has them
 //   carrier left|right <bone>|off       a second bone below the elbow that goes along in the POSE (docs/HOLSTERS.md: the sword)
@@ -34,6 +36,7 @@ struct PoseConfig {
     float place[kSides][3] = {{-0.6f, -1.2f, -2.2f}, {-0.6f, -1.2f, -2.2f}};  // out, up, ahead, metres [guess]
     // The gun's body is on the upper side of its grip: outward, so it lies flat along the back.
     float hang[kSides][3] = {{100, 0, 90}, {100, 0, 90}};                     // pitch, yaw, roll, degrees [guess]
+    float ground = 0.5f;                                                      // metres; below 0: off
     float arc = 1.0f;
     float open = 0.5f;
     std::string carrier[kWeapons];
@@ -47,7 +50,7 @@ struct PoseConfigParse {
 };
 
 inline bool IsPoseWord(std::string_view w) {
-    return w == "show" || w == "place" || w == "hang" || w == "arc" || w == "open" || w == "carrier";
+    return w == "show" || w == "place" || w == "hang" || w == "ground" || w == "arc" || w == "open" || w == "carrier";
 }
 
 // The file's text; `there` is set (the caller found the file).
@@ -97,6 +100,13 @@ inline PoseConfigParse ParsePoseConfig(std::string_view text) {
             for (int s = 0; s < kSides; ++s)
                 for (int i = 0; i < 3; ++i)
                     if (one < 0 || s == one) (key == "place" ? c.place : c.hang)[s][i] = v[i];
+        } else if (key == "ground") {
+            float v = -1;
+            if (w.size() != 2 || (arg != "off" && (!vrik::detail::Number(arg, &v) || v < 0 || v > 5))) {
+                error("ground takes metres from 0 to 5, or off");
+                continue;
+            }
+            c.ground = v;
         } else if (key == "carrier") {
             if (w.size() != 3 || one < 0 || w[2].size() > 31) error("carrier takes left or right, then a bone's name or off");
             else c.carrier[one] = w[2] == "off" ? "" : w[2];
@@ -110,12 +120,14 @@ inline PoseConfigParse ParsePoseConfig(std::string_view text) {
             (key == "arc" ? c.arc : c.open) = v;
         }
     }
-    char s[512];
+    char s[640], ground[48];
+    if (c.ground < 0) std::snprintf(ground, sizeof(ground), "also into the ground");
+    else std::snprintf(ground, sizeof(ground), "%g m off the ground", c.ground);
     std::snprintf(s, sizeof(s),
-                  "behind the shoulders (out, up, ahead): L %g %g %g R %g %g %g m; hanging (pitch, yaw, roll): L %g %g %g R %g %g %g deg; arc %g m, "
+                  "behind the shoulders (out, up, ahead): L %g %g %g R %g %g %g m; hanging (pitch, yaw, roll): L %g %g %g R %g %g %g deg, %s; arc %g m, "
                   "the empty hand %g open; carrier L %s R %s; show %s",
                   c.place[0][0], c.place[0][1], c.place[0][2], c.place[1][0], c.place[1][1], c.place[1][2], c.hang[0][0], c.hang[0][1], c.hang[0][2], c.hang[1][0],
-                  c.hang[1][1], c.hang[1][2], c.arc, c.open, c.carrier[0].empty() ? "-" : c.carrier[0].c_str(),
+                  c.hang[1][1], c.hang[1][2], ground, c.arc, c.open, c.carrier[0].empty() ? "-" : c.carrier[0].c_str(),
                   c.carrier[1].empty() ? "-" : c.carrier[1].c_str(),
                   c.show[0] && c.show[1] ? "BOTH" : c.show[0] ? "LEFT" : c.show[1] ? "RIGHT" : "off");
     r.notes = s;
