@@ -260,6 +260,7 @@ std::vector<std::wstring> RunningPrograms() {
 
 // --- Save backups -------------------------------------------------------------------------
 
+// The folders in `dir`. A link to a folder is not one: what it points at is not ours to look into or to prune.
 std::vector<std::wstring> FolderNames(const std::wstring& dir) {
     std::vector<std::wstring> names;
     WIN32_FIND_DATAW data{};
@@ -267,7 +268,7 @@ std::vector<std::wstring> FolderNames(const std::wstring& dir) {
     if (find == INVALID_HANDLE_VALUE) return names;
     do {
         const std::wstring name = data.cFileName;
-        if (name != L"." && name != L".." && (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (name != L"." && name != L".." && (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
             names.push_back(name);
         }
     } while (FindNextFileW(find, &data));
@@ -933,6 +934,14 @@ Outcome StartInVr(bool dryRun, const Status& status) {
     if (gameSize.Valid()) status(ApplyGameResolution(gameSize, false));
     if (const std::wstring line = ApplyGameValues(game.dir, false); !line.empty()) status(line);
 
+    // Asked again: the headset and the saves took their time, and Steam's own Play may have been pressed meanwhile.
+    if (const std::wstring now = launch::Refusal(launch::CheckProcesses(RunningPrograms())); !now.empty()) {
+        PutBackGraphics();
+        out.message = now;
+        Log("start: refused at the last look: %s", Utf8(now).c_str());
+        return out;
+    }
+
     status(L"Starting the game offline (without Easy Anti-Cheat)...");
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
@@ -977,6 +986,16 @@ Outcome StartInVr(bool dryRun, const Status& status) {
         Log("start: the mod's early hooks %s after %llu ms", waited == WAIT_OBJECT_0 ? "are in" : "did NOT report",
             static_cast<unsigned long long>(GetTickCount64() - waitStart));
         CloseHandle(ready);
+    }
+    // The last look: our game has not run a single instruction of its own yet.
+    if (const std::wstring now = launch::RefusalToWake(launch::CheckProcesses(RunningPrograms())); !now.empty()) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 10000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        Log("start: refused before the game ran, and closed it: %s", Utf8(now).c_str());
+        out.message = now;
+        return out;
     }
     const DWORD count = ResumeThread(pi.hThread);
     Log("start: the game resumed (suspend count was %lu)", count);

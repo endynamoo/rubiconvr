@@ -157,6 +157,8 @@ private:
             if (Slash(text[end])) last = end + 1;
             ++end;
         }
+        // Stopped at the ':' of a second path's drive: its letter is no part of this one, or that path would not be known as one.
+        if (end + 1 < text.size() && text[end] == ':' && Slash(text[end + 1]) && end > from && Letter(text[end - 1]) && (end - 1 == from || !Word(text[end - 2]))) --end;
         out += "...";
         // The first program name in the last part, from its last space on; the text behind it stays.
         for (size_t k = last; k + 4 <= end; ++k) {
