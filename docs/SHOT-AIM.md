@@ -128,6 +128,7 @@ ray takes the length from `muzzle` in `rubiconvr_vrik.txt`; the likely one's thi
 | `aim slots`, `aim off` | the arm weapons fire along the hands' rays (`aim/HandRay.h`) |
 | `aim slots left-arm right-arm left-shoulder right-shoulder` | only the slots named; a shoulder named goes to the reticle |
 | `shoulder reticle`, `shoulder game`, `shoulder distance N`, `shoulder limit N` | both shoulders, whatever `aim` says of the arms ([SHOULDER-AIM.md](SHOULDER-AIM.md) 4) |
+| `assist F N`, `assist on`, `assist off`, `assist range N` | an arm's shot close by an enemy is bent onto it ([AIM-ASSIST.md](AIM-ASSIST.md)) |
 | `test N` | with `aim slots`: no hands needed, those weapons fire N degrees above the horizon, ahead of the game's camera (1 to 80) |
 
 Writes only with the known build, while the head camera sits at the AC's eyes in play (not the garage, a menu, a scene),
