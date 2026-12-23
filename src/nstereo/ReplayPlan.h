@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -55,6 +56,37 @@ inline std::vector<Transition> RestoreTransitions(const std::vector<Transition>&
         out.push_back({key.first, key.second, fl.second, fl.first});
     }
     return out;
+}
+
+// Which of the frame's lists may be left out of the right eye's replay without leaving a resource in a state the others do
+// not expect. `lists`: each list's transitions, in submission order (nullptr: not looked at); `out`: the ones wished out,
+// changed: a list that must run after all is put back to 0. A list may go when it puts every resource it moves back as it
+// found it, or no list that runs moves that resource at all: after the frame the resource is in its last state, and that is
+// what the game's next frame expects. Returns how many had to stay.
+inline size_t KeepStates(const std::vector<const std::vector<Transition>*>& lists, std::vector<char>* out) {
+    std::vector<std::vector<uint64_t>> open(lists.size());  // what each wished-out list does not put back
+    bool look = false;
+    for (size_t i = 0; i < lists.size(); ++i) {
+        if (!(*out)[i] || !lists[i]) continue;
+        for (const Transition& t : RestoreTransitions(*lists[i])) open[i].push_back(t.resource);
+        look = look || !open[i].empty();
+    }
+    size_t stay = 0;
+    while (look) {
+        look = false;
+        std::unordered_set<uint64_t> moved;  // by the lists that run
+        for (size_t i = 0; i < lists.size(); ++i) {
+            if ((*out)[i] || !lists[i]) continue;
+            for (const Transition& t : *lists[i]) moved.insert(t.resource);
+        }
+        for (size_t i = 0; i < lists.size(); ++i) {
+            if (!(*out)[i] || std::none_of(open[i].begin(), open[i].end(), [&](uint64_t r) { return moved.count(r) != 0; })) continue;
+            (*out)[i] = 0;  // it runs: what it moves may hold others back too
+            ++stay;
+            look = true;
+        }
+    }
+    return stay;
 }
 
 // Where a range came from (a bit each; merged ranges keep all of them).
