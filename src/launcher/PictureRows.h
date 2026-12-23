@@ -207,11 +207,10 @@ private:
     static Range ScaleRange() { return {res::kScaleMin, res::kScaleMax, res::kScaleStep, L" %", res::kScaleDefault}; }
 
     static std::wstring DlssLine(const UpscalerNow& u) {
-        std::wstring line = L"NVIDIA's. ";
-        if (card::DlssOn(u.card) == card::Dlss::Yes) line += L"Your " + card::ShortName(u.card) + L" can do it.";
-        else line += L"For its RTX cards: the mod looks whether yours can do it.";
-        if (!u.installed) line += L" Install first, then pick it here.";
-        else if (u.dlss.state != addon::State::Whole) line += L" Fetched once, about 60 MB.";
+        std::wstring line = L"NVIDIA's, for its RTX cards.";
+        if (u.dlss.state == addon::State::Whole) line += card::DlssOn(u.card) == card::Dlss::Yes ? L" Yours can do it." : L" The mod looks whether yours can do it.";
+        else line += L" It waits for their approval: pick it, and we look whether it is out yet.";
+        if (!u.installed) line += L" Install first.";
         return line;
     }
     std::vector<Option> Presets() const {
