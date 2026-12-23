@@ -9,6 +9,7 @@
 // a frame on 17,000 to 29,000 calls.)
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -33,8 +34,20 @@ inline constexpr uint64_t kBoundBytes = 4096;        // a buffer bound by addres
 inline constexpr uint64_t kMostCopyBytes = 64u << 10;  // of a copy's source, so many are looked at
 inline constexpr size_t kMostBinds = 1u << 16;       // of one list, by address and tables each
 
+// One pass's targets, noted only while `temporal probe` is on (nstereo/FrameStory.h).
+struct PassNote {
+    static constexpr int kMost = 4;
+    uint64_t colour[kMost] = {}, depth = 0;  // the textures, as numbers to compare
+    uint32_t w = 0, h = 0;                   // the first one's size
+    int format[kMost] = {}, count = 0;       // DXGI_FORMATs
+    bool ui = false;                         // into the VR UI's own texture
+};
+inline constexpr size_t kMostPasses = 512;  // of one list
+inline std::atomic<bool> g_storyOn{false};
+
 struct ListNotes {
     std::vector<Transition> transitions;
+    std::vector<PassNote> passes;   // `temporal probe` only
     std::vector<Range> binds;       // the buffers it binds by address, kinds set
     std::vector<TableBind> tables;  // the tables with constant buffers (or a layout not known), resolved at the Present
     // Its passes: depth-only at a size other than the screen's (shadow and light maps), or anything else. A list
@@ -69,6 +82,7 @@ struct ListNotes {
     // The list starts again.
     void Begin() {
         transitions.clear();
+        passes.clear();
         binds.clear();
         tables.clear();
         shadowPasses = otherPasses = scenePasses = uiPasses = otherWork = 0;

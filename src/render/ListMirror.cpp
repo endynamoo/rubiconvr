@@ -289,8 +289,10 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         } else if constexpr (Slot == kSlotSetRts) {
             // (count, render targets, one range, depth target)
             const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs = std::get<1>(args), *dsv = std::get<3>(args);
-            if (const NoteHooks* hooks = g_noteHooks.load(std::memory_order_relaxed))
+            if (const NoteHooks* hooks = g_noteHooks.load(std::memory_order_relaxed)) {
                 hooks->targets(m->list, &m->notes, std::get<0>(args), std::get<0>(args) > 0 && rtvs ? rtvs[0].ptr : 0, dsv ? dsv->ptr : 0, t_toUi);
+                if (hooks->all) hooks->all(&m->notes, std::get<0>(args), reinterpret_cast<const uint64_t*>(rtvs), std::get<2>(args) != FALSE, dsv ? dsv->ptr : 0, t_toUi);
+            }
         }
     }
 

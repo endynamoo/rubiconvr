@@ -53,6 +53,9 @@ struct WriteRecord {
     bool haveGame = false;
     float gameWorld[16] = {};
     float gameFovY = 0;
+    // Each eye's temporal inputs (docs/EYE-TEMPORAL.md): the AC's own place and turn in this frame (CSCamera's row order).
+    bool haveBody = false;
+    float body[16] = {};
 };
 
 // The last N frames' records, indexed by frame. Not thread-safe: the camera write keeps it under a lock.
@@ -82,6 +85,14 @@ public:
         r.haveGame = gameWorld != nullptr;
         for (int i = 0; i < 16; ++i) r.gameWorld[i] = gameWorld ? gameWorld[i] : 0.0f;
         r.gameFovY = gameFovY;
+    }
+
+    // The AC's own matrix in the same frame (rows right, up, forward, position).
+    void NoteBody(uint64_t frame, const float body[16]) {
+        if (frame == 0) return;
+        WriteRecord& r = Open(frame);
+        r.haveBody = true;
+        for (int i = 0; i < 16; ++i) r.body[i] = body[i];
     }
 
     // A write failed in `frame`: the game's camera is what the frame draws.
@@ -162,6 +173,8 @@ struct Tag {
     bool haveGame = false;  // the camera guard's part (the game's own camera and FOV for this frame)
     float gameWorld[16] = {};
     float gameFovY = 0;
+    bool haveBody = false;  // the AC's own matrix
+    float body[16] = {};
 
     bool Usable() const { return (status == TagStatus::Ok || status == TagStatus::Carried) && eye != kNoEye; }
 };
@@ -198,6 +211,8 @@ Tag TagPresent(const WriteLog<N>& log, uint64_t presentSeq, int lag) {
             t.haveGame = r.haveGame;
             for (int i = 0; i < 16; ++i) t.gameWorld[i] = r.gameWorld[i];
             t.gameFovY = r.gameFovY;
+            t.haveBody = r.haveBody;
+            for (int i = 0; i < 16; ++i) t.body[i] = r.body[i];
         }
         return t;
     }
@@ -214,6 +229,8 @@ inline void Relabel(Tag* t, const Tag& drawnFrom) {
     t->other.pose = t->eye == kRight ? drawnFrom.view.pose : drawnFrom.other.pose;
     for (int i = 0; i < 16; ++i) t->world[i] = drawnFrom.world[i];
     t->shift = drawnFrom.shift;
+    t->haveBody = drawnFrom.haveBody;
+    for (int i = 0; i < 16; ++i) t->body[i] = drawnFrom.body[i];
 }
 
 // The last pairs with another label, by frame. Not thread-safe: the pairs' owner keeps it under its lock.

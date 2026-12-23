@@ -60,6 +60,14 @@ int main() {
         Check(Near(p.settings.calm, 0.5, 1e-6) && Near(p.settings.soften, 1, 1e-6) && Near(p.settings.steady, 0.85, 1e-6) &&
                   Near(p.settings.farM, 60, 1e-6) && p.settings.depthProbe && p.errors.empty() && p.notes.size() == 6,
               "calm, soften, steady, far and depth probe");
+        Check(!p.settings.temporal && !p.settings.temporalJitter && !p.settings.temporalMask && !p.settings.temporalProbe,
+              "each eye's own history: off unless the file says so");
+        p = ParseEyeOut("fsr\ntemporal on\njitter on\nmask off\ntemporal probe\n");
+        Check(p.settings.temporal && p.settings.temporalJitter && !p.settings.temporalMask && p.settings.temporalProbe && p.errors.empty() &&
+                  p.notes.size() == 5,
+              "temporal on, jitter on, mask off, temporal probe");
+        p = ParseEyeOut("temporal\njitter probe\nmask maybe\ntemporal on on\n");
+        Check(p.errors.size() == 4 && !p.settings.temporal && !p.settings.temporalProbe, "... and what is not one of them is named and ignored");
         p = ParseEyeOut("calm 2\nsoften x\nsteady 0.96\nfar 5\ndepth on\n");
         Check(p.errors.size() == 5 && p.settings.calm == 0 && p.settings.soften == 0 && p.settings.steady == 0,
               "out of range or not a number: an error each, nothing changed");

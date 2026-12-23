@@ -157,7 +157,7 @@ A temporal upscaler fed that would smear. So:
   offline 2026-12-22; a refused eye is drawn by EASU instead and `spatial` takes over, logged). It
   exists to wire the swappable DLL into the real frame and to compare against EASU in the headset; it is not
   FSR's temporal quality.
-- **The temporal path** needs, per eye: the scene's colour before the game's TAA, the depth (D32_FLOAT_S8X24,
+- **The temporal path** (built 2026-12-23, off by default: [EYE-TEMPORAL.md](EYE-TEMPORAL.md)) needs, per eye: the scene's colour before the game's TAA, the depth (D32_FLOAT_S8X24,
   reversed-Z), the motion vectors (each eye's against its own last frame), our jitter in each eye's projection
   with the game's own jitter off, and a history per eye in the game's temporal passes. That is "Where it goes
   in native stereo", way 1 (in place of `TempAA.ppo`), above, and waits for the replay to hand those over.
@@ -181,6 +181,10 @@ change nothing.
 | `steady <0..0.95>` | With `spatial`: each eye's image is mixed with its own last ones, turned with the camera | 0 |
 | `far <10..1000>` | `steady`: metres; while the camera travels, nearer things keep no history | 100 |
 | `depth probe` | Logs what the game does with the scene's depth target (read-only; "Each eye's depth" below) | off |
+| `temporal on` / `temporal off` | 🧪 With `fsr`: each eye's own history, from its depth and its own motion vectors ([EYE-TEMPORAL.md](EYE-TEMPORAL.md)) | off |
+| `jitter on` / `jitter off` | 🧪 With `temporal on`, and the game's Antialiasing DISABLE: the camera moved by a part of a pixel each frame | off |
+| `mask on` / `mask off` | 🧪 With `temporal on`: marks what has no vector that fits (FSR 4 does not use it) | off |
+| `temporal probe` | Logs what a frame of the game does, once a second (read-only) | off |
 
 ### Offline results (2026-12-22)
 

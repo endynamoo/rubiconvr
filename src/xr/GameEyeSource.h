@@ -29,8 +29,14 @@ bool Wanted();
 // The XR queue's fence (the slots' reads are tracked on it); nullptr when the session ends.
 void SetReadFence(ID3D12Fence* fence);
 
-// The Present thread, before the game's Present, with the Present's tag.
-void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Tag& tag);
+// The Present thread, before the game's Present, with the Present's tag. `depth`: the scene's depth target this eye was drawn
+// with and the state the frame's own lists left its depth in (docs/EYE-TEMPORAL.md); copied beside the image. One that is not
+// the image's size or not a known depth format is left alone (logged once).
+struct DepthSource {
+    ID3D12Resource* resource = nullptr;
+    uint32_t state = 0;  // D3D12_RESOURCE_STATES of subresource 0
+};
+void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const aer::Tag& tag, const DepthSource& depth = {});
 // Native stereo (render/NsReplay.h): both eyes' images come from the same Present; a pair is only ever made of
 // two images of the same game frame (off: the newest of each eye, alternate-eye rendering).
 void SetSameFramePairs(bool on);

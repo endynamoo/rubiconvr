@@ -79,6 +79,11 @@ struct EyeOutSettings {
     float steady = 0;          // 0..0.95: the share of the eye's own last images
     float farM = kDefaultFarM;  // `steady`: the distance the camera's travel is judged at
     bool depthProbe = false;   // `depth probe`: a read-only look at the scene's depth target, logged
+    // Each eye's own history for `fsr` (docs/EYE-TEMPORAL.md), all off by default.
+    bool temporal = false;        // `temporal on`: each eye's depth and motion vectors, against its own last image
+    bool temporalJitter = false;  // `jitter on`: a sub-pixel offset for every frame, through the camera's lens shift
+    bool temporalMask = false;    // `mask on`: what the last image does not agree with is marked for the upscaler
+    bool temporalProbe = false;   // `temporal probe`: a read-only look at what a frame does, logged
 };
 
 struct EyeOutParse {
@@ -164,6 +169,9 @@ inline bool DllName(const std::string& s) {
 //   steady <0..0.95>             each eye's image is mixed with its own last ones, turned with the camera (default 0)
 //   far <10..1000>               `steady`: metres; nearer things keep no history while the camera travels (default 100)
 //   depth probe                  logs what the game does with the scene's depth target (read-only)
+//   temporal on | off | probe    with `fsr`: a history per eye; probe: logs what a frame does (read-only, any mode)
+//   jitter on | off              with `temporal on`: the camera moved by a part of a pixel each frame
+//   mask on | off                with `temporal on`: marks what has no vector that fits (FSR 4 does not use it)
 inline EyeOutParse ParseEyeOut(std::string_view text) {
     using namespace eyeoutdetail;
     EyeOutParse r;
@@ -258,6 +266,17 @@ inline EyeOutParse ParseEyeOut(std::string_view text) {
             } else {
                 error("depth takes probe");
             }
+        } else if (key == "temporal" || key == "jitter" || key == "mask") {
+            const std::string o = w.size() == 2 ? Lower(w[1]) : std::string();
+            if (key == "temporal" && o == "probe") {
+                s.temporalProbe = true;
+            } else if (o == "on" || o == "off") {
+                (key == "temporal" ? s.temporal : key == "jitter" ? s.temporalJitter : s.temporalMask) = o == "on";
+            } else {
+                error(key + (key == "temporal" ? " takes on, off or probe" : " takes on or off"));
+                continue;
+            }
+            r.notes.push_back(key + " " + o);
         } else if (key == "dll") {
             if (w.size() == 2 && DllName(w[1])) {
                 s.dll = w[1];

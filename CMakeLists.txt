@@ -562,6 +562,22 @@ foreach(target edges_pass_selftest eye_upscale_selftest edge_tune)
     target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
     target_link_libraries(${target} PRIVATE d3d12 dxgi version wintrust crypt32)
 endforeach()
+# Each eye's own temporal inputs (docs/EYE-TEMPORAL.md), off by default: motion vectors from the eye's depth and its two
+# cameras, the jitter, the mask (upscale/TemporalMath.h), and the same on the GPU against the C++ on WARP.
+target_sources(rubiconvr PRIVATE src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp src/render/FrameProbe.cpp)
+rv_selftest(frame_story_selftest)
+rv_selftest(temporal_math_selftest)
+rv_selftest(eye_inputs_selftest)
+rv_selftest(temporal_pass_selftest SOURCES src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp src/common/Log.cpp)
+target_include_directories(temporal_pass_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(temporal_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(temporal_pass_selftest PRIVATE d3d12 dxgi)
+# Offline, a tool (needs a real card and the DLL; not in the default build): the whole of it against a supersampled picture.
+rv_selftest(eye_temporal_proof SOURCES src/upscale/TemporalPass.cpp src/upscale/SpatialPass.cpp src/upscale/FfxLoader.cpp src/upscale/EyeUpscaler.cpp src/common/Log.cpp)
+set_target_properties(eye_temporal_proof PROPERTIES EXCLUDE_FROM_ALL ON)
+target_include_directories(eye_temporal_proof PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(eye_temporal_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(eye_temporal_proof PRIVATE d3d12 dxgi version wintrust crypt32)
 # --- end FSR per eye --------------------------------------------------------------------------
 # --- Flicker meter ------------------------------------------------------------------------------
 # Every pair of eye images looked at as it goes to the headset, both eyes at the full rate, and what the mod knows about
