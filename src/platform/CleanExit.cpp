@@ -10,6 +10,7 @@
 
 #include <safetyhook.hpp>
 
+#include "common/Crumb.h"
 #include "common/Log.h"
 #include "render/HookTarget.h"
 
@@ -50,6 +51,7 @@ void WINAPI HkExitProcess(UINT code) {
     char running[256];
     exiting::Names(running, sizeof(running));
     exiting::OnExitCalled();
+    crumb::ExitCalled(code);
     Log("exit: the game ends its process (ExitProcess %u): the mod stops first (running: %s)", code, running);
     const exiting::Wait next = WaitForThreads();
     const bool terminate = next == exiting::Wait::Terminate;
@@ -134,11 +136,13 @@ bool Start(const exiting::WaitLimits& limits) {
 
 void OnClose() {
     exiting::OnClose(GetTickCount64());
+    crumb::CloseAsked();
     Log("exit: the game's window is asked to close");
 }
 
 void OnWindowGone() {
     exiting::OnWindowGone(GetTickCount64());
+    crumb::WindowGone();
     Log("exit: the game's window is being destroyed");
     if (g_original.load(std::memory_order_acquire)) return;
     // No hook on the process's end: this is the last place the game waits for us.

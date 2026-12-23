@@ -15,6 +15,7 @@
 #include "bridge/LifeObjects.h"
 #include "bridge/Objects.h"
 #include "bridge/SceneObjects.h"
+#include "common/Crumb.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "director/DirectorConfig.h"
@@ -220,6 +221,7 @@ DWORD WINAPI Thread(void*) {
         for (int i = 0; i < kParts; ++i) uses |= static_cast<uint32_t>(a.use[i]) << (2 * i);
         g_uses.store(uses, std::memory_order_relaxed);
         g_state.store(static_cast<int>(a.state), std::memory_order_relaxed);
+        if (a.state != State::Leaving) crumb::Scene(static_cast<uint32_t>(a.state));  // where it was before it left
         g_at.store(now, std::memory_order_release);
         if (a.letGo) g_theaters.fetch_add(1, std::memory_order_acq_rel);
         g_on.store(g_cfg.on, std::memory_order_release);

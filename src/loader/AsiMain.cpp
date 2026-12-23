@@ -22,6 +22,7 @@
 #include "bridge/Bridge.h"
 #include "carry/Carry.h"
 #include "carry/CarrySound.h"
+#include "common/Crumb.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
 #include "director/DirectorLive.h"
@@ -30,6 +31,7 @@
 #include "mod_version.h"
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
+#include "platform/CrumbLive.h"
 #include "platform/StartupWatch.h"
 #include "push/SwordPush.h"
 #include "reload/GameSounds.h"
@@ -94,6 +96,7 @@ std::wstring ExeDir() {
 
 DWORD WINAPI MainThread(LPVOID) {
     rv::LogInit();
+    rv::crumb::Attach();  // the launcher's watcher reads how this run ends (common/Crumb.h, docs/CRASH-REPORT.md)
     rv::Log("loader: rubiconvr.asi attached, version %s, commit %s", RUBICONVR_VERSION,
             RUBICONVR_COMMIT[0] ? RUBICONVR_COMMIT : "unknown");
     LogHost();
@@ -156,6 +159,7 @@ DWORD WINAPI MainThread(LPVOID) {
     // The mod's exit (platform/CleanExit.h, docs/EXIT.md): the game's ExitProcess waits, bounded, until the
     // headset's session has ended. Not in flat mode: no session, nothing hooked.
     if (vrScreen) rv::cleanexit::Start();
+    rv::crumb::StartWatch();
     // M2 P2: the camera write, only with rubiconvr_cam_test.txt or rubiconvr_cam_head.txt next to the
     // game's exe (render/CamWrite.h). Data writes into the camera objects; nothing in the exe's code.
     rv::camwrite::Start(vrScreen);
@@ -285,6 +289,7 @@ DWORD WINAPI MainThread(LPVOID) {
 extern "C" BOOL WINAPI _DllMainCRTStartup(HINSTANCE instance, DWORD reason, LPVOID reserved);
 extern "C" __declspec(safebuffers) BOOL WINAPI RubiconDllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_DETACH && reserved) {
+        rv::crumb::Detached();
         static const char kLast[] = "loader: the process ends\n";
         rv::LogRaw(kLast, sizeof(kLast) - 1);
         return TRUE;

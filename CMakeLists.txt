@@ -723,6 +723,21 @@ set_target_properties(rubiconvr_launcher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+# --- The crash report (docs/CRASH-REPORT.md) --------------------------------------------------
+# The breadcrumb (src/common/Crumb.h) in the mod, and in the launcher the watcher outside the game, the record of a run, what is
+# taken out of a report and its zip.
+target_sources(rubiconvr PRIVATE src/platform/CrumbLive.cpp)
+rv_selftest(crumb_selftest)
+rv_selftest(scrub_selftest)
+rv_selftest(zip_write_selftest)
+# The watcher and the report end to end, on a child of the test's own that closes, quits, crashes, hangs and is ended.
+rv_selftest(run_watch_selftest SOURCES src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp src/platform/CrumbLive.cpp)
+target_include_directories(run_watch_selftest PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_compile_definitions(run_watch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_link_libraries(run_watch_selftest PRIVATE wevtapi shell32 ole32 advapi32 user32)
+target_sources(rubiconvr_launcher PRIVATE src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp)
+target_link_libraries(rubiconvr_launcher PRIVATE wevtapi)
+# --- end crash report ---------------------------------------------------------------------------
 # Steam's library files, the start rules, the environment block, the save backups' names, the
 # game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)

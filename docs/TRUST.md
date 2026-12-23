@@ -13,9 +13,11 @@ you can check that yours are that build. One file is not: the recorded sounds, w
 | `amd_fidelityfx_dx12.dll` | AMD's own upscaler (FSR), unchanged, with AMD's signature. |
 | The rest | Licences, this page and `FILES.txt`, the list of every file with its hash. |
 
-**What it writes on your PC:** its own folder `%LOCALAPPDATA%\RubiconVR` (backups, settings, the launcher's log), the
+**What it writes on your PC:** its own folder `%LOCALAPPDATA%\RubiconVR` (backups, settings, the launcher's log, how the last ten
+runs ended in `runs`, the reports you make in `reports`), the
 game's graphics settings, and the mod's own `rubiconvr` text files and logs beside the game's program. The game's own files are never changed.
-The logs name folders on your PC, so your Windows user name can be in them: look before you post one.
+The logs name folders on your PC, so your Windows user name can be in them: look before you post one. The launcher's **Report** button
+makes a zip of them with such things taken out ([TESTING.md](https://github.com/endynamoo/rubiconvr/blob/main/docs/TESTING.md)).
 
 **To remove it:** press "Restore my graphics settings" in the launcher, then delete the folder you unzipped, the
 `rubiconvr*` files beside the game's program and, if you don't want the backups, `%LOCALAPPDATA%\RubiconVR`.
@@ -25,7 +27,9 @@ The logs name folders on your PC, so your Windows user name can be in them: look
 - **Touch the anti-cheat.** The launcher starts the game's own program directly, which plays offline. If Easy Anti-Cheat is
   running, it refuses to start. Online play is never touched.
 - **Send anything anywhere.** Neither of our files contains any network code. No accounts, no statistics, no update check.
-- **Run as administrator,** start with Windows, or stay behind after you close them.
+  A crash report is made only when you press Report, and sent only if you attach it yourself.
+- **Run as administrator,** or start with Windows.
+- **Stay behind.** While the game runs, a second `RubiconVR.exe` watches from outside how it ends. It is gone when the game is.
 - **Hide.** No packing, no scrambled code or text. The launcher and the mod say what they do in their logs.
 
 ## Check your download

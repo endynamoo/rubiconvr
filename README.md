@@ -187,6 +187,9 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **A crash leaves a report you can send (untested in the headset):** the launcher watches from outside how a run ends, and says so. Report
+  makes one zip of the logs with your name, PC and Steam account taken out; nothing is sent until you attach it yourself
+  ([docs/TESTING.md](docs/TESTING.md), [docs/CRASH-REPORT.md](docs/CRASH-REPORT.md)) (#?).
 - 🧪 **More of the processor left to the game (untested in the headset):** the thread that watches the game's camera rests for the part of
   each frame in which the game cannot write it, and the one that holds your arms in place takes less from the game's threads
   beside it; files and the log are written by threads no frame waits for. `rest off` in

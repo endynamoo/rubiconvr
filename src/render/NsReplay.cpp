@@ -30,6 +30,7 @@
 #include "blade/BladeDraw.h"
 #include "slash/SwordSlash.h"
 #include "camwrite/StereoConfig.h"
+#include "common/Crumb.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "flicker/FrameNotes.h"
@@ -1965,7 +1966,9 @@ DWORD WINAPI Worker(void*) {
             }
         }
         if (have) {
+            crumb::Eye(true, GetTickCount64());
             RunJob(job, event);
+            crumb::Eye(false, GetTickCount64());
             g_jobsQueued.fetch_sub(1, std::memory_order_acq_rel);
         }
         if (FenceRec* r = g_ask.rec.exchange(nullptr, std::memory_order_acq_rel); r && g_stall.Waiting(r->spin, Qpc()))
