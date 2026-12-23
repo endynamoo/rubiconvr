@@ -79,19 +79,21 @@ struct Line {
     bool haveEye = false;
     float eye = 0;           // the camera over the ground, without the head's own movement
     float head = 0;          // the rest pose's head
-    float restHips = 0, hips = 0;  // the bone the chest turns at: at rest, and as it stands now
-    const char* noArms = "";  // why the arms are the game's ("": they are the player's)
+    float restHips = 0, hips = 0;  // the bone the chest turns at: at rest, and as it stands now (0: not known, not seen)
+    std::string noArms;            // why the arms are the game's ("": they are the player's)
     float scale = 0;
 };
 inline std::string LineText(const Line& l) {
-    char s[640], eye[48], arms[160];
+    char s[640], eye[80], hips[48], arms[64];
     if (l.haveEye) std::snprintf(eye, sizeof(eye), "%.2f m up", l.eye);
-    else std::snprintf(eye, sizeof(eye), "not seen yet");
-    if (l.noArms[0]) std::snprintf(arms, sizeof(arms), "the arms stay the GAME'S: %s", l.noArms);
-    else std::snprintf(arms, sizeof(arms), "the arms are yours, scale %.2f to 1", l.scale);
-    std::snprintf(s, sizeof(s), "legs: %s (by %s), leg part %d, skeleton '%.40s' with %d bones; the eyes %s, its head %.2f m at rest; the hips %.2f m up, %.2f at rest; %s",
-                  KindText(l.found.kind), l.found.by, l.found.part, l.skeleton.c_str(), l.bones, eye, l.head, l.hips, l.restHips, arms);
-    return s;
+    else std::snprintf(eye, sizeof(eye), "over its head at rest (how low it stands is seen with the arms alone)");
+    if (l.hips > 0) std::snprintf(hips, sizeof(hips), "%.2f m up, %.2f at rest", l.hips, l.restHips);
+    else std::snprintf(hips, sizeof(hips), "%.2f m up at rest", l.restHips);
+    if (l.noArms.empty()) std::snprintf(arms, sizeof(arms), "the arms are yours, scale %.2f to 1", l.scale);
+    else std::snprintf(arms, sizeof(arms), "the arms stay the GAME'S: ");
+    std::snprintf(s, sizeof(s), "legs: %s (by %s), leg part %d, skeleton '%.40s' with %d bones; the eyes %s, its head %.2f m at rest; the hips %s; %s",
+                  KindText(l.found.kind), l.found.by, l.found.part, l.skeleton.c_str(), l.bones, eye, l.head, hips, arms);
+    return s + l.noArms;
 }
 
 }  // namespace rv::legs

@@ -17,6 +17,9 @@
 //   assist shoulders on | off   with `assist` and `shoulder reticle`: the shoulders' shots go to the enemy under the reticle, else to the lock's
 //                         target (default: on; off: the reticle, and the game's own aim while something is locked)
 //   shoulder lead on | off      those go where the shell will meet the enemy: nobody leads with the head (default: on)
+//   bend muzzle | flight | off   where an arm's shot gets that help (docs/AIM-ASSIST.md 7): at the muzzle, all at once (default); on the bullet's way, the
+//                         shot leaving exactly along the barrel (to be tried); or nowhere. The shoulders: always at the muzzle
+//   bend probe | bend probe off   read-only: the bullets are followed and what `bend flight` would do with them is said, nothing of theirs is written
 //   test N                the writer's own proof, no hands needed: those weapons fire N degrees up, ahead of the
 //                         AC, wherever they point (1..80; 0: off)
 // `#` starts a comment. Default: nothing.
@@ -35,6 +38,8 @@ namespace rv::shots {
 
 inline constexpr const wchar_t* kFile = L"rubiconvr_aim.txt";
 
+enum class BendBy { Muzzle, Flight, Off };
+
 struct Config {
     bool probe = false;
     bool slot[4] = {};  // which slots we aim, in the game's order (bridge/AimObjects.h)
@@ -42,6 +47,9 @@ struct Config {
     ReticleSettings reticle;  // the shoulders'
     AssistSettings assist;    // the arms', and the shoulders' but for the lead
     bool assistShoulders = true, shoulderLead = true;
+    BendBy bend = BendBy::Muzzle;  // the arms'
+    bool bendProbe = false;
+    bool Follows() const { return (Assists(0) || Assists(1)) && (bend == BendBy::Flight || bendProbe); }  // the arms' bullets are watched on their way
     bool Shoulders() const { return slot[2] || slot[3]; }
     bool Assists(int s) const { return assist.on && slot[s] && !(testDeg > 0) && (s < 2 || assistShoulders); }
     bool Assists() const { return Assists(0) || Assists(1) || Assists(2) || Assists(3); }
@@ -142,6 +150,12 @@ inline ConfigParse ParseConfig(const std::string& text) {
                 c.assist.fullDeg = v[0];
                 c.assist.noneDeg = v[1];
             }
+        } else if (w[0] == "bend" && w.size() == 2 && (w[1] == "muzzle" || w[1] == "flight" || w[1] == "off")) {
+            c.bend = w[1] == "muzzle" ? BendBy::Muzzle : w[1] == "flight" ? BendBy::Flight : BendBy::Off;
+        } else if (w[0] == "bend" && w.size() >= 2 && w.size() <= 3 && w[1] == "probe" && (w.size() == 2 || w[2] == "on" || w[2] == "off")) {
+            c.bendProbe = w.size() == 2 || w[2] == "on";
+        } else if (w[0] == "bend") {
+            error("bend takes muzzle, flight, off, probe or probe off");
         } else if (w[0] == "test") {
             char* end = nullptr;
             const float v = w.size() == 2 ? std::strtof(w[1].c_str(), &end) : -1;
@@ -171,6 +185,9 @@ inline ConfigParse ParseConfig(const std::string& text) {
                           c.assist.lead ? "with a LEAD" : "no lead but the hand's own", !c.Shoulders() ? "the shoulders are the game's" : !c.assistShoulders ? "the shoulders get none"
                           : "the shoulders by the reticle, and to the lock's target when nobody is under it", !c.Shoulders() || !c.assistShoulders ? "" : c.shoulderLead ? ", LED" : ", not led");
         r.notes += (r.notes.empty() ? "" : ", ") + std::string(s);
+        if (c.slot[0] || c.slot[1])
+            r.notes += c.bend == BendBy::Flight ? "; the arms' shots leave ALONG THE BARREL and are helped ON THEIR WAY (bend flight)" : c.bend == BendBy::Off ? "; the arms' shots get NO help (bend off)" : "; the arms' shots are bent at the muzzle";
+        if (c.Follows() && c.bend != BendBy::Flight) r.notes += "; their bullets are watched (bend probe, read-only)";
     }
     if (r.notes.empty()) r.notes = "nothing (off)";
     return r;

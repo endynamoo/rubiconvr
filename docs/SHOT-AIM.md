@@ -37,7 +37,7 @@ takes it as it is (section 2).
 |---|---|---|
 | 1 | **The slot's ready-made matrix** in the player's shoot module: origin and direction, one per weapon slot | **Built: `aim slots`.** Data only, per slot, no lock correction; homing keeps its target |
 | 2 | **The muzzle out of the pose** (the arms we already write), corrected toward the aim | What happens today: with no lock probably right already; locked, the correction pulls it to the target. Removing the correction (limits of 0) would change a parameter row shared with every character that carries the weapon: not built |
-| 3 | **The bullet after it is made** | Fallback, not built: a race with its first frame. The probe logs which of a bullet's fields lie along its flight, so it can be built if rank 1 fails |
+| 3 | **The bullet after it is made** | Not for the aim itself: a race with its first frame. Built for the help on its way: `bend flight` ([AIM-ASSIST.md](AIM-ASSIST.md) 7), which also says what a bullet is made of |
 | 4 | **An aim point** in the player's modules | Not built: the point is worked out on the stack at each shot (`+0x750F10`, `+0x6B2BE0` with the lead); I found none kept that the shot reads back. The probe still ranks every vector that follows the camera's ray |
 
 **What the recordings say.** run60, 11:26:17 to 11:26:23 (the AC test, no enemy and no lock in the picture): the tracers
@@ -129,6 +129,7 @@ ray takes the length from `muzzle` in `rubiconvr_vrik.txt`; the likely one's thi
 | `aim slots left-arm right-arm left-shoulder right-shoulder` | only the slots named; a shoulder named goes to the reticle |
 | `shoulder reticle`, `shoulder game`, `shoulder distance N`, `shoulder limit N` | both shoulders, whatever `aim` says of the arms ([SHOULDER-AIM.md](SHOULDER-AIM.md) 4) |
 | `assist F N`, `assist on`, `assist off`, `assist range N` | an arm's shot close by an enemy is bent onto it ([AIM-ASSIST.md](AIM-ASSIST.md)) |
+| `bend muzzle`, `bend flight`, `bend off`, `bend probe` | where on its way ([AIM-ASSIST.md](AIM-ASSIST.md) 7) |
 | `test N` | with `aim slots`: no hands needed, those weapons fire N degrees above the horizon, ahead of the game's camera (1 to 80) |
 
 Writes only with the known build, while the head camera sits at the AC's eyes in play (not the garage, a menu, a scene),

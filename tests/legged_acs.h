@@ -92,7 +92,9 @@ inline void AddUpper(Ac* r, const Shape& s) {
     }
 }
 
-inline Ac Make(legs::Kind kind, Shape s = {}) {
+// `most`: so many bones in all, however many its kind has (an AC in play has its parts' own on top; run90: 264 on four legs, 304 on a
+// tank). `partsFirst`: those come before the chest and the arms, whose numbers are the high ones then.
+inline Ac Make(legs::Kind kind, Shape s = {}, size_t most = 0, bool partsFirst = false) {
     using legs::Kind;
     Ac r;
     r.Add("Master", "", {});
@@ -142,8 +144,12 @@ inline Ac Make(legs::Kind kind, Shape s = {}) {
             r.Add("Wheel", "Pelvis", {0, 1, 0});
             break;
     }
+    if (most) bones = most;
+    constexpr size_t kUpper = 62;  // the bones AddUpper adds
+    int k = 0;
+    for (; partsFirst && r.names.size() + kUpper < bones; ++k) r.Add(helper + std::to_string(100 + k), "Pelvis", {0.02f * static_cast<float>(k), 1.0f, 0.4f});
     AddUpper(&r, s);
-    for (int k = 0; r.names.size() < bones; ++k) r.Add(helper + std::to_string(100 + k), "Pelvis", {0.02f * static_cast<float>(k), 1.0f, 0.4f});
+    for (; r.names.size() < bones; ++k) r.Add(helper + std::to_string(100 + k), "Pelvis", {0.02f * static_cast<float>(k), 1.0f, 0.4f});
     return r;
 }
 

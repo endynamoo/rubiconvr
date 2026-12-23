@@ -316,13 +316,18 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- 🧪 **Shots that leave straight out of your barrel and still hit (untested in the headset):** with `bend flight` in `rubiconvr_aim.txt` the aim help no longer bends a shot at the gun; it guides
+  the bullet a little on its way, the same for both hands. Off until it has been tried ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md#7-straight-out-of-the-barrel-and-still-a-hit-bend-flight)).
 - ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
-  eyes needs some tuning. On four legs and tank treads the arms still move and aim by the game, not by your hands; that is being fixed (#59).
+  eyes needs some tuning (#59).
 - 🧪 **The settings most of you want are on the launcher's front page (untested in the headset):** **Upscaling** (Standard, FSR, or NVIDIA's DLSS, fetched in one go once you accept
   its terms), **Resolution**, **Scale**, and **Controllers** for the right button names on Touch, Index and Steam Frame ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md#upscaling)).
 - 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
   and weight for your guns come with it (#56, #57, #58).
+- 🧪 **Your own arms on four legs and tank treads (untested in the headset):** those ACs have more bones than the mod had room for, 264 and 304;
+  now there is room for 512, and the log says which reason it is when an AC keeps the game's arms ([docs/LEGS.md](docs/LEGS.md#5-what-run90-showed-and-what-it-did-not-2026-12-23)).
 - ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
+  each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)).
 - 🧪 **Your gun stays in your hand while you fire on the move (untested in the headset):** in a long burst the game rewrites only part of the arm, and the gun and the fingers slid off
   the hand; now each weapon has one hold, learned once. And a quick step to the side no longer swings your arms round you for one picture
   ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#14-the-hold-of-a-weapon-2026-12-23-after-runs-88-and-89)).

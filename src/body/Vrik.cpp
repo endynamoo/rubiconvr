@@ -154,7 +154,7 @@ carry::BackRig g_back;
 carry::CarryPoser g_carry;         // the weapons on the back and on their way (docs/HOLSTERS.md)
 double g_carryPlay = -1e9;         // when the head camera was last at the AC's eyes
 Solution g_answer;               // what is kept and written; bones 0: nothing
-stereo::SeqBox<Solution> g_published;
+SolutionBox g_published;
 uint64_t g_solvedFrame = ~0ull;  // the frame of the last solve from a whole look
 
 // The same answer for the facing the game has turned the body to since (body/FacingNow.h).
@@ -754,8 +754,6 @@ void WatchStance(double now) {
     legs::SayDown(g_stand.Key(), g_stand.Down());
 }
 
-constexpr const char* kNotUsable = "the skeleton has no Head bone, not both arm chains, no rest pose, or too many bones";
-
 // What is drawn into the finished picture at the arms: the magazines, the sword, its cut. Every frame that has the arms in it, also
 // one that kept the last answer: without a word of a frame, and of the next, its light went out (run81: 24 frames at 20:22:00).
 void TellPictures(const Solution& s) {
@@ -839,7 +837,7 @@ void SolveFrame(uint64_t frame) {
     if (frame == g_solvedFrame) return;
     const double now = Seconds();
     if (!g_rig.Usable()) {
-        g_stats.why = kNotUsable;
+        g_stats.why = g_rig.why;  // (which of the reasons; the one line of the AC and of its parts has the names and numbers)
         return;
     }
     const std::vector<uint8_t> none;
@@ -930,7 +928,7 @@ void SolveFrame(uint64_t frame) {
         TellBlade(frame, now, have);
         if (!have) return;
         static Solution kept;  // this thread's own: the arm of then, on the AC of now
-        kept = g_answer;
+        CopySolution(g_answer, &kept);
         kept.frame = frame;
         kept.placed = g_aimFrame.place;
         kept.acPos = g_aimFrame.pos;
@@ -1392,7 +1390,7 @@ void ProbeLayout(std::vector<std::string>* lines) {
                              static_cast<int>(Subtree(k.parents, a.upper).size())));
     }
     if (!g_rig.Usable()) {
-        lines->push_back("vrik: probe: the body cannot be posed: no Head bone, not both arm chains, no rest pose, or too many bones");
+        lines->push_back("vrik: probe: the body cannot be posed: " + g_rig.whyAll);
         return;
     }
     const V3 l = g_rig.restModel[g_rig.arm[0].upper].t, r = g_rig.restModel[g_rig.arm[1].upper].t;
@@ -1485,11 +1483,11 @@ bool LegsLine(const Config& cfg, bool gate, const Stats& st, legs::Line* out) {
         return bone >= 0 && bone < static_cast<int>(pose.size()) ? pose[static_cast<size_t>(bone)].t.y : 0.0f;
     };
     l.head = height(g_rig.restModel, g_rig.head);
-    l.restHips = height(g_rig.restModel, g_rig.spine);
+    l.restHips = g_fit.ok ? g_fit.hips : height(g_rig.restModel, g_rig.spine);  // (the fit knows them on a body without arms, too)
     if (g_pose.ok) l.hips = height(g_pose.model, g_rig.spine);
     l.haveEye = st.body.eyeCamera;
     l.eye = st.body.eye.y;
-    if (!g_rig.Usable()) l.noArms = kNotUsable;
+    if (!g_rig.Usable()) l.noArms = g_rig.whyAll;
     else if (!solved) l.noArms = st.why[0] ? st.why : "no solve yet";
     for (const ArmReport& a : st.body.arm)
         if (a.scale > 0) l.scale = a.scale;
@@ -1551,9 +1549,8 @@ void SayParts(std::vector<std::string>* lines) {
     if (!g_partsNew || !g_cfg.arms || !g_layout.ok || !g_layout.hasPose) return;
     if (!g_rig.Usable()) {
         g_partsNew = false;
-        lines->push_back(Fmt("vrik: parts: skeleton '%s', %d bones: it has no Head bone or not both arms by name: BOTH ARMS ARE LEFT TO THE GAME, the "
-                             "guns fire where the game aims them",
-                             g_layout.skeleton.name.c_str(), g_layout.skeleton.Count()));
+        lines->push_back(Fmt("vrik: parts: skeleton '%s', %d bones: %s: BOTH ARMS ARE LEFT TO THE GAME, the guns fire where the game aims them",
+                             g_layout.skeleton.name.c_str(), g_layout.skeleton.Count(), g_rig.whyAll.c_str()));
         return;
     }
     if (!g_pose.ok) return;  // not posed yet: in a moment

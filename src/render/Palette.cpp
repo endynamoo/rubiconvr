@@ -395,8 +395,8 @@ struct Arms {
     uint64_t kick = 0;  // the camera write it was solved at
     int64_t qpc = 0;    // when it was here
     int n = 0;
-    uint8_t moved[vrik::kMostBones] = {};
-    Qs solved[vrik::kMostBones];
+    body::PerBone<uint8_t> moved;  // its `n` bones, and so the next
+    body::PerBone<Qs> solved;
     uint8_t curled = 0;  // Moves::curled
     carry::Carried carried;  // the stowed weapons' own
 };
@@ -654,7 +654,7 @@ struct Snapper {
         p->n = n;
         p->qpc = now;
         p->world = world;
-        if (sameBytes) std::copy(last->model, last->model + n, p->model);
+        if (sameBytes) p->model.Take(last->model, n);
         else
             for (int i = 0; i < n; ++i) {
                 if (!body::PlausibleQs(qs[i])) return Got::Half;
@@ -2170,9 +2170,9 @@ Proof Prove(uint16_t palette, const Known** known, int k, const Fit& fit, const 
     static std::vector<std::pair<int, int>> to;
     to.clear();
     static uint8_t ask[kBones];  // moves->on without the fingers that are written by their hand's entry
-    std::copy(std::begin(moves->on), std::end(moves->on), ask);
+    std::copy_n(&moves->on[0], moves->n, ask);
     const std::shared_ptr<const Skel> bones = SkelNow();
-    for (int b = 0; bones && b < kBones; ++b)
+    for (int b = 0; bones && b < moves->n; ++b)
         if (ask[b] && ByHand(**known, *bones, *moves, b) >= 0) ask[b] = 0;
     auto rename = [&](const Pose& p) {
         const std::shared_ptr<const Skel> skel = SkelNow();
@@ -2558,7 +2558,7 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
             // By the bone the arms' palette has, when the answer leaves its own bone on that one as it is drawn (a gun in the hand); else, a
             // wrist that palette does not say, by its own, placed as the last snapshot has it.
             const int own = now.bone[i];
-            int with = to.on[h.carrier] ? h.carrier : own;
+            int with = h.carrier < to.n && to.on[h.carrier] ? h.carrier : own;
             if (with != own && own < to.n && to.on[own] &&
                 !Close(Mul(to.to[own], Inverse(to.to[with])), Mul(h.pose->model[own], Inverse(h.pose->model[with])), F2OfDeg(1.5f), 0.03f))
                 with = own;

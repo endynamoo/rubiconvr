@@ -22,6 +22,7 @@
 #include "aim/AimProbe.h"
 #include "aim/AimSlots.h"
 #include "aim/AimTargets.h"
+#include "aim/BulletSteer.h"
 #include "aim/ShoulderAssist.h"
 #include "aim/HandRay.h"
 #include "aim/ReticleRay.h"
@@ -32,6 +33,7 @@
 #include "body/Vrik.h"
 #include "bridge/AimObjects.h"
 #include "bridge/Bridge.h"
+#include "bridge/LifeObjects.h"
 #include "bridge/ModelPoints.h"
 #include "bridge/Objects.h"
 #include "bridge/ShoulderWeapon.h"
@@ -130,6 +132,7 @@ struct ArmHelp {
     AssistHand hand;
     SpeedBook speed;
     Bend bend;                // of what was written last
+    bool muzzle = true;       // the help is given at the muzzle; else on the bullet's way, or not at all (`bend`)
     uint64_t lock = 0;
     // This second.
     uint32_t bent = 0;
@@ -141,6 +144,11 @@ bool g_helping = false;
 EnemyBook g_book;
 const std::vector<AssistEnemy>* g_enemies = nullptr;  // g_book's
 ArmHelp g_help[2];
+// `bend flight` (aim/BulletSteer.h): the arms' bullets on their way. This second's numbers.
+BulletSteer g_steer;
+FlightStats g_flown;
+const char* g_steerSaid[2] = {"", ""};  // why a hand's shots are bent at the muzzle after all, as last logged
+
 blade::WeaponReader g_armReader;
 uint64_t g_armsRead = 0;
 
@@ -177,7 +185,7 @@ std::vector<Pending> g_pending;
 uint32_t g_shots = 0, g_shotLines = 0, g_shotLinesCut = 0;
 SlotTally g_tally[bridge::kSlots];
 FlightScan g_flight(layout::kBulletSize);
-vrik::Solution g_solution;  // 23 KB: the thread's, not its stack's
+vrik::Solution g_solution;  // 63 KB: the thread's, not its stack's
 
 // The emitters as last looked at: a shot's is the one that is new, or was filled again.
 struct SeenEmitter {
@@ -387,7 +395,9 @@ void LookForEnemies(Memory& m, const bridge::AddressTable& t, uint64_t now) {
                     static_cast<unsigned>(g->handle), g->classRva, g->apMost, g->radius, g->height);
 }
 
-// The shot of an arm's gun, bent onto an enemy close to the hand's ray.
+bool FlightWanted() { return g_cfg.bend == BendBy::Flight && bridge::Has(bridge::Feature::ShotRead) && bridge::Has(bridge::Feature::ShotWrite); }
+
+// The shot of an arm's gun, bent onto an enemy close to the hand's ray; with `bend flight` it leaves along the barrel, and the help waits for the bullet.
 void Help(int side, SlotAim* a) {
     ArmHelp& h = g_help[side];
     if (!g_helping || !g_enemies || !h.gun || !g_cfg.slot[side]) {
@@ -395,7 +405,30 @@ void Help(int side, SlotAim* a) {
         return;
     }
     h.bend = h.hand.Step(a->origin, a->at, g_enemies->data(), static_cast<int>(g_enemies->size()), h.lock, h.speed.Speed(), g_cfg.assist);
-    if (h.bend.help) a->at = h.bend.dir;
+    h.muzzle = g_cfg.bend == BendBy::Muzzle || (g_cfg.bend == BendBy::Flight && !(FlightWanted() && g_steer.Can(side)));
+    if (h.bend.help && h.muzzle) a->at = h.bend.dir;
+}
+
+// What an arm's slot was given: remembered for the bullets that come of it.
+void Remember(int side, const float matrix[12], uint64_t now) {
+    const ArmHelp& h = g_help[side];
+    FlightGoal goal;
+    if (g_helping && g_enemies && h.gun)
+        for (const AssistEnemy& e : *g_enemies)
+            if (e.handle == h.hand.Held()) goal = GoalOf(ShotOrigin(matrix), ShotDir(matrix), e, h.speed.Speed(), g_cfg.assist);
+    g_steer.Weapon(side, h.speed.Id());
+    g_steer.Aimed(side, ShotOrigin(matrix), ShotDir(matrix), goal, now);
+}
+
+// The arms' bullets that are on their way: one turn each for every frame they flew.
+void SteerBullets(Memory& m, const bridge::AddressTable& t, uint64_t now) {
+    uint64_t me = 0;
+    if (!g_cfg.Follows() || !g_helping || !g_enemies || !bridge::Has(bridge::Feature::ShotRead) ||
+        !m.Read(static_cast<uintptr_t>(g_look.player + layout::kInsHandle), &me) || (g_steer.Following() && bridge::ReadLife(m, g_look.player).Down())) {
+        g_steer.Reset();
+        return;
+    }
+    g_steer.Tick(bridge::LiveBullets::Find(m, t), me, g_enemies->data(), static_cast<int>(g_enemies->size()), now, FlightWanted(), &g_flown);
 }
 
 // A gun whose bullets' speed is not known yet: its next shot is followed, `probe` or not.
@@ -562,6 +595,7 @@ void WriteSlots(const bridge::ShootModule& module, uint64_t now) {
         else if (!g_look.gate) g_why[s] = "the head camera is not at the AC's eyes (garage, menu, scene, loading)";
         else if (!module.Address() || !g_look.havePos) g_why[s] = "no player, no place or no shoot module";
         else if (AimFor(s, now, &a, &g_why[s])) want[s].on = AimMatrix(a, now, g_look.pos, want[s].matrix, &g_why[s]);
+        if (want[s].on && bridge::IsArmSlot(s) && g_cfg.Follows()) Remember(s, want[s].matrix, now);
     }
     g_writer.Tick(module, want, &g_slots);
 }
@@ -842,7 +876,8 @@ void CountShots(Memory& m, const bridge::AddressTable& t, const bridge::ShootMod
         g_counts[s] = c[s];
         if (d <= 0 || d > 100) continue;
         g_fired[s] += static_cast<uint32_t>(d);
-        if (bridge::IsArmSlot(s) && g_help[s].bend.help) {
+        if (bridge::IsArmSlot(s) && g_cfg.Follows()) g_steer.Fired(s, d, now);
+        if (bridge::IsArmSlot(s) && g_help[s].bend.help && g_help[s].muzzle) {
             ArmHelp& h = g_help[s];
             h.bent += static_cast<uint32_t>(d);
             h.bentDeg += h.bend.byDeg * static_cast<float>(d);
@@ -940,9 +975,10 @@ void SayHelp() {
         if (!h.gun) add("%s", "no gun");
         else if (!who) add("nobody within %.0f deg", g_cfg.assist.noneDeg);
         else
-            add("%08X%s %.0f m off, the hand %.1f deg beside it, share %.2f, the shot turned %.1f deg, lead %.1f m (%s), aimed at %s", static_cast<unsigned>(who),
-                who == h.lock ? " (locked)" : "", b.metres, b.offDeg, b.share, b.byDeg, b.leadM, g_cfg.assist.lead ? "given" : "the hand's own", b.known ? "the lock's height" : "ITS MIDDLE (its kind was never locked)");
-        if (h.gun && g_fired[side])
+            add("%08X%s %.0f m off, the hand %.1f deg beside it, share %.2f, the shot %s %.1f deg, lead %.1f m (%s), aimed at %s", static_cast<unsigned>(who),
+                who == h.lock ? " (locked)" : "", b.metres, b.offDeg, b.share, h.muzzle ? "turned" : g_cfg.bend == BendBy::Off ? "NOT turned (bend off):" : "straight, its bullet's way there off by", b.byDeg, b.leadM,
+                g_cfg.assist.lead ? "given" : "the hand's own", b.known ? "the lock's height" : "ITS MIDDLE (its kind was never locked)");
+        if (h.gun && g_fired[side] && h.muzzle)
             add("; %u of %u shot(s) bent, by %.1f deg on average, %.1f at most", h.bent, g_fired[side], h.bent ? h.bentDeg / static_cast<float>(h.bent) : 0.0f, h.mostDeg);
         const int ap = who ? g_book.Ap(who) : -1;
         if (ap >= 0 && h.apOf == who && h.ap > ap) add("; its AP %d -> %d", h.ap, ap);
@@ -953,6 +989,47 @@ void SayHelp() {
         s += one;
     }
     Log("aim: assist: %zu enemies of %d characters%s | %s", g_enemies ? g_enemies->size() : 0, g_book.Listed(), g_book.Sides() ? "" : " (sides NOT read: only what is locked)", s.c_str());
+}
+
+// `bend flight`, `bend probe`: what became of the arms' bullets this second.
+void SayFlight() {
+    if (!g_cfg.Follows() || !g_helping) return;
+    if (!bridge::Has(bridge::Feature::ShotRead) || (g_cfg.bend == BendBy::Flight && !bridge::Has(bridge::Feature::ShotWrite))) {
+        Log("aim: flight: the bridge's shot read or write is OFF (rubiconvr_bridge_status.txt says why): the arms' shots are bent at the muzzle");
+        return;
+    }
+    if (g_cfg.bend == BendBy::Flight)
+        for (int side = 0; side < 2; ++side) {
+            const char* why = "";
+            g_steer.Can(side, &why);
+            if (std::strcmp(why, g_steerSaid[side]) != 0) {
+                if (*why) Log("aim: flight: the %s's shots are bent at the muzzle after all: %s", bridge::SlotText(side), why);
+                else Log("aim: flight: the %s's shots leave along the barrel and are helped on their way", bridge::SlotText(side));
+                g_steerSaid[side] = why;
+            }
+        }
+    const FlightStats& f = g_flown;
+    if (!f.followed[0] && !f.followed[1] && !f.others && !f.turned[0] && !f.turned[1] && !g_fired[0] && !g_fired[1]) return;
+    std::string s;
+    for (int side = 0; side < 2; ++side) {
+        char one[200];
+        std::snprintf(one, sizeof(one), "%s%s: %u shot(s), %u bullet(s) followed, %u turned on their way, by %.1f deg in all on average, %.1f at most", side ? " | " : "", bridge::SlotText(side), g_fired[side],
+                      f.followed[side], f.turned[side], f.turned[side] ? f.turnDeg[side] / static_cast<float>(f.turned[side]) : 0.0f, f.mostDeg[side]);
+        s += one;
+    }
+    Log("aim: flight%s: %s | %.3f deg a metre at the sharpest | turns written %u, the game was at it %u, refused %u; taken %u, NOT taken %u; not along their own speed %u; ours but not from our matrix %u | %d bullets in the world%s",
+        FlightWanted() ? "" : " (read-only)", s.c_str(), f.sharpest, f.writes, f.moved, f.refused, f.obeyed, f.ignored, f.odd, f.others, g_steer.Live(), g_steer.Live() < 0 ? ": THE LIST IS NOT AS READ FROM THE EXE" : "");
+}
+
+// The first three bullets of a weapon, laid beside what was only read from the exe.
+void SayFact() {
+    const BulletSteer::Fact f = g_steer.TakeFact();
+    if (!f.have) return;
+    const bridge::FlyingBullet& b = f.b;
+    Log("aim: flight: a bullet of the %s's weapon %d: started %.2f m and %.2f deg off our matrix; %.0f m/s; the weapon's own (%.1f, %.1f, %.1f), taken along (%.1f, %.1f, %.1f), now (%.1f, %.1f, %.1f); after %.4f s it is %.2f m "
+        "from its start, by its speed %.2f; homes by itself %d deg/s%s",
+        bridge::SlotText(f.side), f.weapon, f.startOff, f.wayOff, Len({b.speed[0], b.speed[1], b.speed[2]}), b.own[0], b.own[1], b.own[2], b.carried[0], b.carried[1], b.carried[2], b.speed[0], b.speed[1],
+        b.speed[2], b.age, f.flown, f.says, f.homing, f.homing < 0 ? " (not read)" : "");
 }
 
 void SayShoulderHelp() {
@@ -1007,7 +1084,9 @@ void LogSecond(const bridge::ShootModule& module, uint64_t now) {
             g_cfg.testDeg > 0 ? " TEST" : "", held.c_str(), s.writes, s.cleared, s.games, s.refused, s.restored, g_fired[0], g_fired[1],
             g_fired[2], g_fired[3]);
     }
-    if (g_cfg.Assists()) SayHelp(), SayShoulderHelp();
+    if (g_cfg.Assists()) SayHelp(), SayFlight(), SayShoulderHelp();
+    g_flown = FlightStats{};
+    g_steer.Told();
     if (g_cfg.Shoulders()) {
         std::string s;
         for (int side = 0; side < 2; ++side) {
@@ -1133,7 +1212,7 @@ DWORD WINAPI Thread(void*) {
             PollFile();
         }
         if (!g_cfg.Any()) {
-            if (wasOn) g_writer.Release(&g_slots);
+            if (wasOn) g_writer.Release(&g_slots), g_steer.Reset();
             wasOn = false;
             g_module = 0;
             Sleep(250);
@@ -1160,6 +1239,8 @@ DWORD WINAPI Thread(void*) {
         CountShots(m, t, module, now);
         LookForEnemies(m, t, now);
         WriteSlots(module, now);
+        SteerBullets(m, t, now);
+        SayFact();
         if (g_cfg.probe || NeedMuzzle() || !g_pending.empty()) {
             const bridge::Bullets bullets =
                 bridge::Has(bridge::Feature::ShotRead) ? bridge::Bullets::Find(m, t) : bridge::Bullets{};

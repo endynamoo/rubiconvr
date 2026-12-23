@@ -327,7 +327,7 @@ int main(int argc, char** argv) {
     DeleteFileW(g_file.c_str());
     timeBeginPeriod(1);
 
-    const Rig r = MakeRig();
+    const Rig r = argc > 1 && std::strncmp(argv[argc - 1], "-bones", 6) == 0 ? WithParts(MakeRig(), std::atoi(argv[argc - 1] + 6)) : MakeRig();  // (`-bones304`: by hand)
     BuildWorld(r);
     rv::palette::SetPoseHold(&Hold);
     rv::palette::SetDrawnHere(&DrawnHere);
