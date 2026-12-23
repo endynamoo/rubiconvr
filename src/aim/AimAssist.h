@@ -119,6 +119,7 @@ inline V3 TurnedBy(V3 from, V3 to, float share) {
 struct Bend {
     bool help = false;    // `dir` is another than the hand's
     V3 dir;               // unit: where the shot goes
+    V3 at;                // with a share: the place it goes to, at the enemy's distance
     float offDeg = 180;   // the hand, off the enemy; 180: it cannot be aimed at at all
     float share = 0;
     float byDeg = 0;      // the shot, off the hand
@@ -157,14 +158,18 @@ inline Bend BendOnto(V3 muzzle, V3 ray, const AssistBody& body, V3 velocity, flo
     // The place aimed at: the ray's own when it passes the middle closely, else the nearest that does.
     const V3 aside = onRay - axis;
     const float core = std::max(body.radius * kCoreShare, body.radius - kHullM), wide = Len(aside);
-    if (!(b.share > 0) || wide <= core) return b;
+    if (!(b.share > 0)) return b;
+    b.at = onRay;
+    if (wide <= core) return b;
+    const V3 onto = axis + aside * (core / wide) - muzzle;
     V3 want;
-    if (!Unit(axis + aside * (core / wide) - muzzle, &want)) return b;
+    if (!Unit(onto, &want)) return b;
     // Never turned by more than the second angle, but for the lead.
     const float whole = AngleDeg(ray, want), most = s.noneDeg + b.leadDeg;
     const V3 dir = TurnedBy(ray, want, whole * b.share > most ? most / whole : b.share);
     if (!Finite(dir) || std::fabs(Len(dir) - 1) > 0.01f) return b;
     b.dir = dir;
+    b.at = muzzle + dir * Len(onto);
     b.byDeg = AngleDeg(ray, dir);
     b.help = b.byDeg > 1e-3f;
     return b;

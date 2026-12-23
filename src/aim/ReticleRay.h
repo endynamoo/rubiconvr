@@ -82,18 +82,13 @@ struct ReticleAim {
     bool limited = false;
 };
 
-// `hitM`: how far along the line of sight it meets something (0: not known). `front`: the AC's. The weapon stands
-// beside the eyes, so its shot crosses the line at that distance: at any other distance D it passes the reticle's
-// line by (its own offset) x |1 - D / distance|, never more than the offset up to twice the distance.
-inline bool AimAtReticle(const SightRay& ray, V3 muzzle, V3 front, float hitM, const ReticleSettings& s, ReticleAim* out) {
-    V3 f, d;
-    if (!Finite(ray.origin) || !Finite(muzzle) || !Unit(ray.dir, &d) || !Unit(front, &f)) return false;
-    const float reach = std::isfinite(hitM) && hitM > 0 ? hitM : s.distanceM;
+// From the muzzle to `place`, but no further round than the limit off the AC's `front`.
+inline bool AimAtPlace(V3 place, V3 muzzle, V3 front, const ReticleSettings& s, ReticleAim* out) {
+    V3 f, want;
+    const V3 to = place - muzzle;
+    if (!Finite(place) || !Finite(muzzle) || !Unit(front, &f) || !Unit(to, &want)) return false;
     ReticleAim a;
-    a.point = ray.origin + d * (std::max)(reach, kNearestM);
-    const V3 to = a.point - muzzle;
-    V3 want;
-    if (!Unit(to, &want)) return false;
+    a.point = place;
     a.offFrontDeg = AngleDeg(f, want);
     if (a.offFrontDeg > s.limitDeg) {
         // As far as it turns, on the way there: in the plane of the front and the aim.
@@ -105,6 +100,16 @@ inline bool AimAtReticle(const SightRay& ray, V3 muzzle, V3 front, float hitM, c
     }
     *out = a;
     return true;
+}
+
+// `hitM`: how far along the line of sight it meets something (0: not known). `front`: the AC's. The weapon stands
+// beside the eyes, so its shot crosses the line at that distance: at any other distance D it passes the reticle's
+// line by (its own offset) x |1 - D / distance|, never more than the offset up to twice the distance.
+inline bool AimAtReticle(const SightRay& ray, V3 muzzle, V3 front, float hitM, const ReticleSettings& s, ReticleAim* out) {
+    V3 d;
+    if (!Finite(ray.origin) || !Unit(ray.dir, &d)) return false;
+    const float reach = std::isfinite(hitM) && hitM > 0 ? hitM : s.distanceM;
+    return AimAtPlace(ray.origin + d * (std::max)(reach, kNearestM), muzzle, front, s, out);
 }
 
 }  // namespace rv::shots

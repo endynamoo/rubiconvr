@@ -22,6 +22,7 @@
 #include "aim/AimProbe.h"
 #include "aim/AimSlots.h"
 #include "aim/AimTargets.h"
+#include "aim/ShoulderAssist.h"
 #include "aim/HandRay.h"
 #include "aim/ReticleRay.h"
 #include "blade/BladeWeapon.h"
@@ -109,6 +110,20 @@ struct Sight {
 Sight g_sight;
 ReticleAim g_reticle[2];  // where each shoulder was last sent
 
+// `assist` for a shoulder (aim/ShoulderAssist.h).
+struct ShoulderHelp {
+    ShoulderHand hand;
+    ShoulderOut out;          // of what was written last
+    // This second: shots at the enemy at the reticle, at the lock's target, at the reticle; the rest were the game's.
+    uint32_t enemy = 0, lock = 0, reticle = 0;
+    float bentDeg = 0, mostDeg = 0;
+    uint64_t apOf = 0;
+    int ap = -1;
+};
+ShoulderHelp g_shoulderHelp[2];
+SteadyRow g_row[2];       // the weapon of each shoulder
+ShellBook g_shells[2];    // how fast its shells fly
+
 // `assist` (aim/AimAssist.h): the enemies, and what each arm's gun is helped with as of this wake.
 struct ArmHelp {
     bool gun = false;         // a gun, or a weapon that was never read; a melee weapon and a shield get no help
@@ -138,7 +153,7 @@ struct Pending {
     HandRay ray{};
     bool haveRay = false;
     Sight sight;
-    uint64_t weaponRow = 0;  // a shoulder's
+    uint64_t weaponRow = 0, shellRow = 0;  // a shoulder's: its weapon's, and the one this shot left with
     int weaponId = 0;        // an arm's, for its bullets' speed
     uint8_t lt = 0, rt = 0;
     uint16_t buttons = 0;
@@ -334,6 +349,7 @@ void LookForEnemies(Memory& m, const bridge::AddressTable& t, uint64_t now) {
         if (g_helping) {
             g_book.Reset();
             for (ArmHelp& h : g_help) h = ArmHelp{};
+            for (ShoulderHelp& h : g_shoulderHelp) h = ShoulderHelp{};
             g_armReader.Reset();
         }
         g_helping = false;
@@ -383,7 +399,10 @@ void Help(int side, SlotAim* a) {
 }
 
 // A gun whose bullets' speed is not known yet: its next shot is followed, `probe` or not.
-bool WantsSpeed(int slot) { return g_helping && bridge::IsArmSlot(slot) && g_help[slot].gun && g_help[slot].speed.Wants() && bridge::Has(bridge::Feature::ShotRead); }
+bool WantsSpeed(int slot) {
+    if (!g_helping || !g_cfg.Assists(slot) || !bridge::Has(bridge::Feature::ShotRead)) return false;
+    return bridge::IsArmSlot(slot) ? g_help[slot].gun && g_help[slot].speed.Wants() : g_shells[slot & 1].Wants(g_weapon[slot & 1].row);
+}
 
 // ---- The writer ---------------------------------------------------------------------------------------------------
 
@@ -452,7 +471,38 @@ void TakeSight() {
 // The model looks along -Z (body/VrikFrame.h).
 V3 AcFront(const Look& k) { return camwrite::RotateV(k.acRot, {0, 0, -1}); }
 
-bool MuzzleKnown(int side) { return g_shoulder[side].known && g_weapon[side].row && g_shoulder[side].row == g_weapon[side].row; }
+bool MuzzleKnown(int side) { return g_shoulder[side].known && g_weapon[side].row && g_shoulder[side].row == g_row[side].Row(); }
+// Known, or good enough to shoot from: only for a weapon that is known to launch along its barrel.
+V3 MuzzleOf(int side) { return MuzzleKnown(side) ? g_shoulder[side].at : GuessedMuzzle(side); }
+
+// `assist` for a shoulder: true when it decides, `ours` then says whether the slot is ours.
+bool HelpShoulder(int side, uint64_t lock, uint64_t now, SlotAim* a, const char** why, bool* ours) {
+    ShoulderHelp& h = g_shoulderHelp[side];
+    const Look& k = g_look;
+    if (!g_helping || !g_enemies || !g_cfg.Assists(2 + side) || !g_sight.have || !k.havePlace || (!MuzzleKnown(side) && g_weapon[side].assumed)) {
+        h.hand.Reset();
+        return false;
+    }
+    ShoulderIn in;
+    in.sight = g_sight.ray;
+    in.muzzle = k.acPos + camwrite::RotateV(k.acRot, MuzzleOf(side));
+    in.front = AcFront(k);
+    in.enemies = g_enemies->data();
+    in.count = static_cast<int>(g_enemies->size());
+    in.lock = lock;
+    in.speed = g_shells[side].Speed(g_weapon[side].row);
+    if (!(in.speed > 0)) in.speed = g_shells[side].Speed(g_row[side].Row());
+    in.learning = WantsSpeed(2 + side);
+    if (lock && in.learning) bridge::TurnLimits(bridge::Mem(), bridge::Table(), k.player, 2 + side, &in.gameYaw, &in.gamePitch);
+    h.out = h.hand.Step(in, g_cfg.assist, g_cfg.shoulderLead, g_cfg.reticle);
+    *why = h.out.why;
+    *ours = h.out.to != ShoulderTo::Game;
+    if (*ours) {
+        g_reticle[side] = h.out.aim;
+        *a = {true, true, in.muzzle, h.out.aim.point, now};
+    }
+    return true;
+}
 
 // A shoulder's shot to where the reticle is seen; the game keeps what it does better, or what we do not know.
 bool ShoulderAim(int slot, uint64_t now, SlotAim* a, const char** why) {
@@ -462,8 +512,7 @@ bool ShoulderAim(int slot, uint64_t now, SlotAim* a, const char** why) {
     bool own = false;
     *why = "no weapon there, or it is not read";
     if (!g_weapon[side].row) return false;
-    *why = "a target is locked: the game aims at it";
-    if (bridge::LockTarget(bridge::Mem(), k.player, slot, &lock, &own)) return false;
+    const bool locked = bridge::LockTarget(bridge::Mem(), k.player, slot, &lock, &own);
     *why = "it launches straight up: the game's";
     if (g_weapon[side].launch == bridge::kLaunchUp) return false;
     // The one mistake an assumed launch could make: the game's own shot, which showed the muzzle, showed that too.
@@ -471,6 +520,9 @@ bool ShoulderAim(int slot, uint64_t now, SlotAim* a, const char** why) {
     if (g_weapon[side].assumed && MuzzleKnown(side) && g_shoulder[side].up) return false;
     *why = "it launches in a way of its own: the game's";
     if (g_weapon[side].launch != bridge::kLaunchBarrelTurned && g_weapon[side].launch != bridge::kLaunchLook) return false;
+    if (bool ours = false; HelpShoulder(side, locked ? lock : 0, now, a, why, &ours)) return ours;
+    *why = "a target is locked: the game aims at it";
+    if (locked) return false;
     *why = "its muzzle is not known yet: its next shot is the game's, and shows it";
     if (!k.havePlace || !MuzzleKnown(side)) return false;
     *why = g_sight.why;
@@ -502,6 +554,7 @@ void WriteSlots(const bridge::ShootModule& module, uint64_t now) {
     SlotWant want[bridge::kSlots];
     const bool may = bridge::Has(bridge::Feature::AimWrite);
     for (ArmHelp& h : g_help) h.bend = Bend{};
+    for (ShoulderHelp& h : g_shoulderHelp) h.out = ShoulderOut{};
     for (int s = 0; s < bridge::kSlots; ++s) {
         SlotAim a;
         if (!g_cfg.slot[s]) g_why[s] = "not asked for";
@@ -565,7 +618,7 @@ void OnShot(Memory& m, const bridge::AddressTable& t, const bridge::ShootModule&
     if (!m.Read(static_cast<uintptr_t>(g_look.player + layout::kPlayerAimFlags), &p.aimFlags)) p.aimFlags = 0;
     p.haveWritten = g_writer.Ours(slot, p.written);
     if (bridge::IsArmSlot(slot)) p.haveRay = LatestRay(side, &p.ray) && p.ray.valid, p.weaponId = g_help[side].speed.Id();
-    else p.weaponRow = g_weapon[side].row;
+    else p.weaponRow = g_row[side].Row(), p.shellRow = g_weapon[side].row;
     p.sight = g_sight;
     padsnapshot::Published pad;
     if (xrinput::NewestPad(pad)) {
@@ -650,6 +703,17 @@ void Finish(Pending& p, uint64_t now) {
         b.Add(p.weaponId, BulletSpeed(way, p.bulletNow - p.bulletFrom));
         if (b.Speed() != was) Log("aim: assist: the %s's bullets (weapon %d) fly %.0f m/s", bridge::SlotText(s.slot), p.weaponId, b.Speed());
         else if (!b.Speed() && !b.Wants()) Log("aim: assist: the %s's weapon %d has no bullets we can follow: no lead for it", bridge::SlotText(s.slot), p.weaponId);
+    }
+    if (!arm && p.shellRow && g_shells[side].Wants(p.shellRow)) {
+        V3 way{};
+        if (!p.bulletBytes.empty()) std::memcpy(&way, p.bulletBytes.data() + kBulletWay, sizeof(way));
+        const float was = g_shells[side].Speed(p.shellRow), one = BulletSpeed(way, p.bulletNow - p.bulletFrom);
+        g_shells[side].Add(p.shellRow, one);
+        const float speed = g_shells[side].Speed(p.shellRow);
+        if (speed != was)
+            Log("aim: assist: the %s's shells (row 0x%llX) fly %.0f m/s%s", bridge::SlotText(s.slot), static_cast<unsigned long long>(p.shellRow), speed,
+                speed < kSlowShell ? ": slowly, so while something is locked they stay the game's" : "");
+        else if (!speed && !g_shells[side].Wants(p.shellRow)) Log("aim: assist: the %s has no shells we can follow: no lead for it", bridge::SlotText(s.slot));
     }
     if (!g_cfg.probe) return;  // followed for its muzzle or its speed only
     g_tally[s.slot].Add(s);
@@ -757,7 +821,7 @@ void SayWeapon(int side) {
 // A shoulder we are to aim whose muzzle no shot has shown yet: its next shot is followed, `probe` or not.
 bool NeedMuzzle() {
     for (int side = 0; side < 2; ++side)
-        if (g_cfg.slot[2 + side] && g_weapon[side].row && !MuzzleKnown(side)) return true;
+        if (g_cfg.slot[2 + side] && g_weapon[side].row && !MuzzleKnown(side) && !g_writer.Holding(2 + side)) return true;
     return false;
 }
 
@@ -783,6 +847,17 @@ void CountShots(Memory& m, const bridge::AddressTable& t, const bridge::ShootMod
             h.bent += static_cast<uint32_t>(d);
             h.bentDeg += h.bend.byDeg * static_cast<float>(d);
             h.mostDeg = (std::max)(h.mostDeg, h.bend.byDeg);
+        }
+        if (!bridge::IsArmSlot(s)) {
+            ShoulderHelp& h = g_shoulderHelp[s & 1];
+            const uint32_t n = g_writer.Holding(s) ? static_cast<uint32_t>(d) : 0;
+            if (h.out.to == ShoulderTo::Enemy) h.enemy += n;
+            else if (h.out.to == ShoulderTo::Lock) h.lock += n;
+            else if (h.out.to == ShoulderTo::Reticle) h.reticle += n;
+            if (n && h.out.who && h.out.to != ShoulderTo::Game) {
+                h.bentDeg += h.out.byDeg * static_cast<float>(d);
+                h.mostDeg = (std::max)(h.mostDeg, h.out.byDeg);
+            }
         }
         if (g_cfg.probe || (NeedMuzzle() && !bridge::IsArmSlot(s)) || WantsSpeed(s)) OnShot(m, t, module, s, now);
     }
@@ -880,6 +955,40 @@ void SayHelp() {
     Log("aim: assist: %zu enemies of %d characters%s | %s", g_enemies ? g_enemies->size() : 0, g_book.Listed(), g_book.Sides() ? "" : " (sides NOT read: only what is locked)", s.c_str());
 }
 
+void SayShoulderHelp() {
+    if (!g_helping || !(g_cfg.Assists(2) || g_cfg.Assists(3))) return;
+    std::string s;
+    for (int side = 0; side < 2; ++side) {
+        ShoulderHelp& h = g_shoulderHelp[side];
+        const ShoulderOut& o = h.out;
+        char one[420];
+        int n = std::snprintf(one, sizeof(one), "%s%s: ", side ? " | " : "", bridge::SlotText(2 + side));
+        const auto add = [&](const char* form, auto... v) {
+            if (n > 0 && n < static_cast<int>(sizeof(one))) n += std::snprintf(one + n, sizeof(one) - static_cast<size_t>(n), form, v...);
+        };
+        if (o.who && o.to != ShoulderTo::Game)
+            add("to %s %08X, %.0f m off, %.1f deg beside the reticle, share %.2f, the shot turned %.1f deg, led %.1f m%s, aimed at %s%s", ShoulderToText(o.to), static_cast<unsigned>(o.who),
+                o.bend.metres, o.bend.offDeg, o.bend.share, o.byDeg, o.bend.leadM, g_shells[side].Speed(g_row[side].Row()) > 0 ? "" : " (its shells' speed is not known)",
+                o.bend.known ? "the lock's height" : "ITS MIDDLE (its kind was never locked)", o.aim.limited ? ", as far round as the limit" : "");
+        else if (o.to == ShoulderTo::Reticle) add("to the reticle: nobody within %.0f deg%s", g_cfg.assist.noneDeg, o.lockTooFar ? ", the lock's target is too far round" : "");
+        else add("the game's: %s", g_why[2 + side]);
+        if (o.to != ShoulderTo::Game && !MuzzleKnown(side)) add("%s", "; from a GUESSED muzzle");
+        if (const uint32_t all = g_fired[2 + side]) {
+            const uint32_t ours = h.enemy + h.lock;
+            add("; %u shot(s): %u onto the enemy at the reticle, %u onto the lock's target, by %.1f deg on average, %.1f at most, %u to the reticle, %u the game's", all, h.enemy, h.lock,
+                ours ? h.bentDeg / static_cast<float>(ours) : 0.0f, h.mostDeg, h.reticle, all - (std::min)(all, ours + h.reticle));
+        }
+        const int ap = o.who ? g_book.Ap(o.who) : -1;
+        if (ap >= 0 && h.apOf == o.who && h.ap > ap) add("; its AP %d -> %d", h.ap, ap);
+        h.apOf = o.who;
+        h.ap = ap;
+        h.enemy = h.lock = h.reticle = 0;
+        h.bentDeg = h.mostDeg = 0;
+        s += one;
+    }
+    Log("aim: assist: %s", s.c_str());
+}
+
 void LogSecond(const bridge::ShootModule& module, uint64_t now) {
     uint8_t any = 0;
     uint32_t wanted = 0;
@@ -898,7 +1007,7 @@ void LogSecond(const bridge::ShootModule& module, uint64_t now) {
             g_cfg.testDeg > 0 ? " TEST" : "", held.c_str(), s.writes, s.cleared, s.games, s.refused, s.restored, g_fired[0], g_fired[1],
             g_fired[2], g_fired[3]);
     }
-    if (g_cfg.Assists()) SayHelp();
+    if (g_cfg.Assists()) SayHelp(), SayShoulderHelp();
     if (g_cfg.Shoulders()) {
         std::string s;
         for (int side = 0; side < 2; ++side) {
@@ -906,7 +1015,7 @@ void LogSecond(const bridge::ShootModule& module, uint64_t now) {
             if (!g_weapon[side].row) std::snprintf(one, sizeof(one), " | %s: no weapon read", bridge::SlotText(2 + side));
             else
                 std::snprintf(one, sizeof(one), " | %s: launches %s (%d%s), muzzle %s%s", bridge::SlotText(2 + side),
-                              bridge::LaunchText(g_weapon[side].launch), g_weapon[side].launch, g_weapon[side].assumed ? ", assumed" : "", MuzzleKnown(side) ? "known" : "NOT known",
+                              bridge::LaunchText(g_weapon[side].launch), g_weapon[side].launch, g_weapon[side].assumed ? ", assumed" : "", MuzzleKnown(side) ? "known" : g_writer.Holding(2 + side) ? "guessed" : "NOT known",
                               g_writer.Holding(2 + side) && g_reticle[side].limited ? ", turned as far as the limit" : "");
             s += one;
         }
@@ -1042,6 +1151,7 @@ DWORD WINAPI Thread(void*) {
             g_weapon[side] = bridge::ShoulderWeapon{};
             if (!g_cfg.slot[2 + side] && !g_cfg.probe) continue;
             bridge::ReadShoulderWeapon(m, t, module, 2 + side, &g_weapon[side]);
+            g_row[side].See(g_weapon[side].row, now);
             if (g_look.gate) SayWeapon(side);
         }
         if (g_look.gate && (g_cfg.Shoulders() || g_cfg.probe)) TakeSight();
