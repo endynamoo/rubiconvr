@@ -1495,11 +1495,12 @@ void LogGameGraphics() {
         "VolumetricEffectQuality %ls%s",
         aa.c_str(), blur.c_str(), value(L"DepthOfField").c_str(), value(L"SSAO").c_str(),
         value(L"VolumetricEffectQuality").c_str(),
-        (aa == L"OFF" && blur == L"OFF")
-            ? ""
+        (aa == L"DISABLE" && blur == L"DISABLE") ? ""
+        : (aa == L"OFF" || blur == L"OFF")
+            ? ": the game does not know OFF for these and takes HIGH instead: write DISABLE"
             : ": the game's TAA and motion blur blend each frame with the last, which was the OTHER eye: expect "
-              "ghosting or smearing until they are off (rubiconvr_stereo.txt: gamesetting Antialiasing OFF, "
-              "gamesetting MotionBlur OFF, applied by the launcher)");
+              "ghosting or smearing until they are off (gamesetting Antialiasing DISABLE, gamesetting MotionBlur "
+              "DISABLE, applied by the launcher)");
 }
 
 // Re-reads the files; on a change, the settings are swapped under the lock (and the game's values put
