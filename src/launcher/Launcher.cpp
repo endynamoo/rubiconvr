@@ -18,10 +18,11 @@
 //   size (an instance, no session), multiplies it by the player's percentage (launcher.ini "scale",
 //   the Graphics page, --scale N), and writes that size into the game's GraphicsConfig.xml
 //   after backing it up into %LOCALAPPDATA%\RubiconVR\graphics-backups (the very first backup is kept
-//   forever; "Restore my graphics settings" and --restore-graphics put it back). No headset: the
+//   forever; Restore on the Graphics page and --restore-graphics put it back). No headset: the
 //   game's settings stay as they are. GameResolution.h, GraphicsConfig.h and Ini.h hold the logic.
-//   Then (M2 P3, a developer's test switch): `gamesetting Name VALUE` lines in Game\rubiconvr_stereo.txt
-//   are written into the same file, after another backup (camwrite/StereoConfig.h; e.g. TAA off).
+//   Then the game's own graphics values for VR go into the same file, after another backup (SettingsStart.h).
+//   What the player had before is noted (GraphicsSession.h) and put back when the window sees the game end, or at the
+//   next start.
 // RubiconVR.exe --dry-run does 1 and 2, reads the headset, and prints what it would do, starting and
 // writing nothing but its log; --start does all of it without the window (a developer's test cycle),
 // printing each step. The log: %LOCALAPPDATA%\RubiconVR\launcher.log.
@@ -51,12 +52,12 @@
 
 #include "common/LogFormat.h"
 #include "launcher/GameResolution.h"
-#include "camwrite/StereoConfig.h"
 #include "render/RenderSizeMath.h"
 #include "launcher/GraphicsConfig.h"
 #include "launcher/GraphicsSession.h"
 #include "launcher/Ini.h"
 #include "launcher/LaunchRules.h"
+#include "launcher/SettingsStart.h"
 #include "launcher/Shell.h"
 #include "launcher/Start.h"
 #include "launcher/Vdf.h"
@@ -644,51 +645,43 @@ std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
     return L"The game's resolution: " + edit.oldSize + L" -> " + sizeText + L" (your old settings are backed up)." + note;
 }
 
-// M2 P3's test switch: rubiconvr_stereo.txt next to the game with `gamesetting Name VALUE` lines
-// (camwrite/StereoConfig.h), e.g. Antialiasing OFF and MotionBlur OFF while the eyes alternate. Backed
-// up first, like the resolution. Nothing without the file or without such lines.
-std::wstring ApplyStereoGameSettings(const std::wstring& gameDir, bool dryRun) {
-    // The alternating-eye file's lines, then native stereo's (rubiconvr_native.txt), both as written.
-    const std::string text = ReadText(gameDir + camwrite::kStereoFile) + "\n" + ReadText(gameDir + camwrite::kNativeFile);
-    if (text.size() <= 1) return L"";
-    const camwrite::StereoParse parse = camwrite::ParseStereoConfig(text);
-    if (parse.config.gameSettings.empty()) return L"";
-    std::vector<std::pair<std::wstring, std::wstring>> values;
+// The game's own graphics values for VR (settings::StartValues, SettingsStart.h): the tested set that ships, or, where a
+// developer has put rubiconvr_stereo.txt / rubiconvr_native.txt beside the game, those files' `gamesetting` lines and nothing
+// else. Backed up and noted first, like the resolution, so the player's own come back after the game.
+std::wstring ApplyGameValues(const std::wstring& gameDir, bool dryRun) {
+    const settings::Values values = settings::StartValues(gameDir);
+    if (values.empty()) return L"";
     std::wstring wanted;
-    for (const auto& [name, value] : parse.config.gameSettings) {
-        values.emplace_back(Wide(name), Wide(value));
-        wanted += (wanted.empty() ? L"" : L", ") + Wide(name) + L" " + Wide(value);
-    }
+    for (const auto& [name, value] : values) wanted += (wanted.empty() ? L"" : L", ") + name + L" " + value;
     const std::wstring path = GraphicsFile();
     const std::string bytes = ReadText(path);
     if (bytes.empty()) {
-        Log("graphics: stereo test: %s not there: %s not set", Utf8(path).c_str(), Utf8(wanted).c_str());
+        Log("graphics: values: %s not there: %s not set", Utf8(path).c_str(), Utf8(wanted).c_str());
         return L"";  // ApplyGameResolution said it already (kFirstTime)
     }
     const gfx::ValuesEdit edit = gfx::SetValues(bytes, values);
     std::wstring missing;
     for (const std::wstring& m : edit.missing) missing += (missing.empty() ? L"" : L", ") + m;
-    if (!missing.empty()) Log("graphics: stereo test: not in the file (skipped): %s", Utf8(missing).c_str());
+    if (!missing.empty()) Log("graphics: values: not in the file (skipped): %s", Utf8(missing).c_str());
     if (!edit.ok) {
-        Log("graphics: stereo test: not changed: %s", Utf8(edit.why).c_str());
+        Log("graphics: values: not changed: %s", Utf8(edit.why).c_str());
         return L"The graphics values were not set (" + edit.why + L").";
     }
     std::wstring changes;
     for (const std::wstring& c : edit.set) changes += (changes.empty() ? L"" : L", ") + c;
     if (!edit.changed) {
-        Log("graphics: stereo test: %s already set", Utf8(wanted).c_str());
-        return L"The graphics values are set already: " + wanted + L".";
+        Log("graphics: values: %s already set", Utf8(wanted).c_str());
+        return L"The graphics values for VR are set already.";
     }
     if (dryRun) return L"Would set these graphics values in " + path + L": " + changes + L" (after a backup).";
     if (g_dataDir.empty() || GameRunning() || !BackupGraphics()) {
-        Log("graphics: stereo test: not written (no data folder, the game running, or no backup)");
+        Log("graphics: values: not written (no data folder, the game running, or no backup)");
         return L"The graphics values were not set (the game is running or no backup could be made).";
     }
     if (!KeepPlayersSettings(bytes, edit.bytes)) return L"The graphics values could not be noted down, so they were not set.";
     if (!WriteWhole(path, edit.bytes)) return L"The graphics values could not be written (see the log).";
-    Log("graphics: stereo test (%ls / %ls): %s", camwrite::kStereoFile, camwrite::kNativeFile, Utf8(changes).c_str());
-    return L"Graphics values from " + std::wstring(camwrite::kStereoFile) + L" / " + camwrite::kNativeFile + L": " + changes +
-           L" (your settings are backed up; --restore-graphics puts the first backup back).";
+    Log("graphics: values: %s", Utf8(changes).c_str());
+    return L"Graphics values set for VR. Your own come back after the game.";
 }
 
 // GraphicsConfig.xml into a new timestamped folder of graphics-backups (old ones pruned; the first kept).
@@ -916,7 +909,7 @@ Outcome StartInVr(bool dryRun, const Status& status) {
                std::to_wstring(launch::BackupsToPrune(names, launch::kBackupsKept).size()) +
                L" (the first backup and the newest 10 are kept)");
         if (gameSize.Valid()) status(ApplyGameResolution(gameSize, true));
-        if (const std::wstring line = ApplyStereoGameSettings(game.dir, true); !line.empty()) status(line);
+        if (const std::wstring line = ApplyGameValues(game.dir, true); !line.empty()) status(line);
         status(L"Would start (suspended): \"" + game.exe + L"\" in " + game.dir);
         status(L"With SteamAppId=1888160 and SteamGameId=1888160 in its environment (" +
                std::to_wstring(launch::SplitEnvironmentBlock(env.c_str()).size()) + L" variables)");
@@ -934,7 +927,7 @@ Outcome StartInVr(bool dryRun, const Status& status) {
     }
     PutBackGraphics();
     if (gameSize.Valid()) status(ApplyGameResolution(gameSize, false));
-    if (const std::wstring line = ApplyStereoGameSettings(game.dir, false); !line.empty()) status(line);
+    if (const std::wstring line = ApplyGameValues(game.dir, false); !line.empty()) status(line);
 
     status(L"Starting the game offline (without Easy Anti-Cheat)...");
     STARTUPINFOW si{sizeof(si)};
