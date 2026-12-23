@@ -25,6 +25,8 @@
 //   (within SameMatrix's own tolerance), found the same way.
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -34,6 +36,7 @@
 #include <xmmintrin.h>
 
 #include "nstereo/CamGuard.h"
+#include "nstereo/Crew.h"
 #include "nstereo/EyePatch.h"
 #include "nstereo/ReplayPlan.h"
 
@@ -123,6 +126,10 @@ struct ScanParams {
     uint32_t vpFrom = 0;
     int vpMode = 0;
     bool dumpWanted = false;
+    // Fetches a region's bytes (`cpu`) into our copy (`data`), a piece at a time, just before they are looked at; false: they cannot be
+    // read, and the region is left out. nullptr: they are there already.
+    bool (*read)(void* dst, const uint8_t* src, size_t n) = nullptr;
+    Crew* crew = nullptr;  // helpers for the parts that can be shared out; nullptr: all on this thread. The plan is the same.
     // The camera guard: every camera value of another frame, and the game's own (never patched; only compared with
     // the views that matched none of `cams`), what each is (nullptr: the game's), what each of `cams` is (nullptr:
     // this frame's), and each of `cams`' slots (bit = slot; nullptr: not counted).
@@ -191,6 +198,7 @@ struct ScanRegion {
     uint64_t va = 0;   // the range's GPU address (the log's)
     uint32_t kinds = 0;
     bool any = false;  // out: something in it is patched
+    size_t row = 0;    // PlanFrame's: where its rows are in the plan's work memory
 };
 
 // One write of the plan: `size` bytes at `at`, expected to hold `original`.
@@ -211,9 +219,21 @@ struct ScanPlan {
     uint64_t bytes = 0;       // constants looked at
     uint64_t steps = 0;       // 16-byte steps in them
     uint64_t candidates = 0;  // steps the exact tests ran on
+    double siftMs = 0;        // of the plan's time: the fetching and the prefilter (what the helpers share)
+    double pass1Ms = 0;       // the ordered pass over the matrices and positions (one thread)
+    double invBitsMs = 0;     // where the inverses could be (shared)
+    double pass2Ms = 0;       // the ordered pass over them (one thread)
+    size_t inverses = 0;      // view-projections whose inverse was looked for
     // Work memory, kept between frames.
+    struct Piece {
+        uint32_t region = 0;
+        size_t from = 0, to = 0;  // rows of it
+    };
+    std::vector<Piece> pieces;
+    std::vector<uint8_t> lost;  // regions that could not be read
     std::vector<uint16_t> flags;
     std::vector<uint8_t> win;
+    std::vector<uint16_t> says;  // per step that asks for it (kWhyClassify): what Classify says (Say below)
     std::vector<uint32_t> invBits;
     std::vector<uint32_t> invCand;
 };
@@ -328,10 +348,10 @@ inline void BuildRowFlags(const uint8_t* data, size_t rows, const EyeCamera* cam
 }
 
 // Each step's reasons (a step is the 4x4 starting at a row; there are rows - 3 of them).
-inline void BuildWindowMask(const uint16_t* flags, size_t rows, uint8_t* win) {
+inline void BuildWindowMask(const uint16_t* flags, size_t rows, uint8_t* win, size_t from = 0, size_t to = ~size_t{0}) {
     if (rows < 4) return;
-    const size_t steps = rows - 3;
-    for (size_t w = 0; w < steps; ++w) {
+    const size_t steps = std::min(rows - 3, to);
+    for (size_t w = from; w < steps; ++w) {
         const unsigned f0 = flags[w], f1 = flags[w + 1], f2 = flags[w + 2], f3 = flags[w + 3];
         const unsigned cls = (f0 & kRowR) | (f0 & (f1 >> 1) & (kColR0 | kA3F0)) | (f3 & (kRowF | kZ7)) |
                              (f0 & f1 & (f2 >> 1) & kZ3);
@@ -347,10 +367,21 @@ struct InvPair {
     float invOld[16], invNew[16];  // a view-projection's inverse before and after the patch
 };
 
+// What a step's 64 bytes are, for the first of the cameras they fit: 0 = nothing. It depends on those bytes and the cameras alone, so
+// the helpers find it out for all steps before the ordered pass below, which only reads it.
+inline uint16_t Say(const float m[16], const EyeCamera* cams, size_t camCount) {
+    for (size_t ci = 0; ci < camCount; ++ci) {
+        bool tr = false;
+        const PatchKind kind = Classify(m, cams[ci], &tr);
+        if (kind != kNone) return static_cast<uint16_t>(static_cast<unsigned>(kind) | (tr ? 0x80u : 0u) | static_cast<unsigned>(ci) << 8);
+    }
+    return static_cast<uint16_t>(kNone);
+}
+
 // One region. `win`: each step's reasons from the prefilter, or nullptr (every step gets every test: the
-// reference). The body is the scan as it was written before this file (render/NsReplay.cpp's PatchOne), with
-// the write turned into a record.
-inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* win, ScanPlan* plan,
+// reference); `says`: what Say found for the steps that ask (nullptr: asked here). The body is the scan as it was
+// written before this file (render/NsReplay.cpp's PatchOne), with the write turned into a record.
+inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* win, const uint16_t* says, ScanPlan* plan,
                       std::vector<InvPair>* vps) {
     const uint8_t* base = region->data;
     const size_t len = region->len;
@@ -382,13 +413,12 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
         const EyeCamera* cam = nullptr;
         size_t which = 0;
         if (why & kWhyClassify) {
-            for (size_t ci = 0; ci < p.camCount; ++ci) {
-                kind = Classify(m, p.cams[ci], &tr);
-                if (kind != kNone) {
-                    cam = &p.cams[ci];
-                    which = ci;
-                    break;
-                }
+            const uint16_t say = says ? says[w] : Say(m, p.cams, p.camCount);
+            kind = static_cast<PatchKind>(say & 0x7F);
+            if (kind != kNone) {
+                tr = (say & 0x80) != 0;
+                which = say >> 8;
+                cam = &p.cams[which];
             }
         }
         if (kind == kNone && (why & kWhyDiag)) {
@@ -498,7 +528,13 @@ inline void ScanPass1(const ScanParams& p, ScanRegion* region, const uint8_t* wi
                 InvPair v;
                 float old16[16];
                 std::memcpy(old16, s.original, 64);
-                if (Invert(old16, v.invOld) && Invert(m, v.invNew)) vps->push_back(v);
+                // A mission frame holds one view-projection a hundred times over: once is enough to know its inverse by.
+                auto known = [&] {
+                    for (const InvPair& k : *vps)
+                        if (!std::memcmp(k.invOld, v.invOld, 64) && !std::memcmp(k.invNew, v.invNew, 64)) return true;
+                    return false;
+                };
+                if (Invert(old16, v.invOld) && Invert(m, v.invNew) && !known()) vps->push_back(v);
             }
             w += 3;  // past this matrix
             continue;
@@ -617,20 +653,23 @@ inline InvKey MakeInvKey(const float want[16], float rel = 2e-4f) {
 
 // The same result as the reference: only the steps where some inverse's largest value is in its place get the
 // exact test (against every inverse, in order, as the reference does).
-inline bool ScanPass2Fast(ScanRegion* region, const std::vector<InvPair>& vps, ScanPlan* plan) {
-    const size_t len = region->len;
-    if (len < 64) return true;
-    const size_t rows = len / 16, steps = rows - 3;
-    const size_t n = std::min<size_t>(vps.size(), 32);
+struct InvKeys {
+    size_t n = 0;
     InvKey keys[32];
     __m128 key[32], tol[32];
-    for (size_t i = 0; i < n; ++i) {
-        keys[i] = MakeInvKey(vps[i].invOld);
-        key[i] = _mm_set1_ps(keys[i].key);
-        tol[i] = _mm_set1_ps(keys[i].tol);
+    explicit InvKeys(const std::vector<InvPair>& vps) : n(std::min<size_t>(vps.size(), 32)) {
+        for (size_t i = 0; i < n; ++i) {
+            keys[i] = MakeInvKey(vps[i].invOld);
+            key[i] = _mm_set1_ps(keys[i].key);
+            tol[i] = _mm_set1_ps(keys[i].tol);
+        }
     }
-    plan->invBits.assign(rows + 4, 0);
-    uint32_t* bits = plan->invBits.data();
+};
+// Which inverses' largest value each of `rows` rows at `data` holds: a bit each.
+inline void BuildInvBits(const uint8_t* data, size_t rows, const InvKeys& k, uint32_t* bits) {
+    const size_t n = k.n;
+    const InvKey* const keys = k.keys;
+    const __m128 *const key = k.key, *const tol = k.tol;
     const __m128 absMask = _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF));
     auto four = [&](const uint8_t* p, uint32_t* out) {
         __m128 c[4];
@@ -647,14 +686,20 @@ inline bool ScanPass2Fast(ScanRegion* region, const std::vector<InvPair>& vps, S
         _mm_storeu_si128(reinterpret_cast<__m128i*>(out), acc);
     };
     size_t r = 0;
-    for (; r + 4 <= rows; r += 4) four(region->data + r * 16, bits + r);
+    for (; r + 4 <= rows; r += 4) four(data + r * 16, bits + r);
     if (r < rows) {
         uint8_t tail[64] = {};
         uint32_t out[4];
-        std::memcpy(tail, region->data + r * 16, (rows - r) * 16);
+        std::memcpy(tail, data + r * 16, (rows - r) * 16);
         four(tail, out);
         for (size_t i = 0; r + i < rows; ++i) bits[r + i] = out[i];
     }
+}
+inline bool ScanPass2Fast(ScanRegion* region, const std::vector<InvPair>& vps, const InvKeys& k, const uint32_t* bits, ScanPlan* plan) {
+    const size_t len = region->len;
+    if (len < 64) return true;
+    const size_t rows = len / 16, steps = rows - 3, n = k.n;
+    const InvKey* const keys = k.keys;
     std::vector<uint32_t>& cand = plan->invCand;
     cand.clear();
     for (size_t row = 0; row < rows; ++row) {
@@ -699,22 +744,77 @@ inline void PlanFrame(const ScanParams& p, ScanRegion* regions, size_t regionCou
         plan->recs.clear();
         for (uint64_t& c : plan->counts) c = 0;
     };
+    // The fetching and the prefilter: a piece at a time, by whoever has time. A row's flags are its own; a step's mask wants the three
+    // rows after it, so it is made when all flags are there.
+    auto each = [&](size_t n, auto&& f) {
+        if (p.crew) p.crew->Each(n, f);
+        else
+            for (size_t i = 0; i < n; ++i) f(i);
+    };
+    auto began = std::chrono::steady_clock::now();
+    auto lap = [&] {
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - began).count();
+        began = now;
+        return ms;
+    };
+    plan->pass1Ms = plan->invBitsMs = plan->pass2Ms = 0;
+    plan->inverses = 0;
+    constexpr size_t kPieceRows = 2048;  // 32 KB
+    size_t allRows = 0;
+    plan->pieces.clear();
     for (size_t i = 0; i < regionCount; ++i) {
         ScanRegion& r = regions[i];
         r.any = false;
+        r.row = allRows;
+        const size_t rows = r.len / 16;
+        for (size_t a = 0; a < rows; a += kPieceRows) plan->pieces.push_back({static_cast<uint32_t>(i), a, std::min(rows, a + kPieceRows)});
+        allRows += rows;
+    }
+    if (fast) {
+        if (plan->flags.size() < allRows) plan->flags.resize(allRows);
+        if (plan->win.size() < allRows + 8) plan->win.resize(allRows + 8);
+        if (plan->says.size() < allRows) plan->says.resize(allRows);
+    }
+    if (fast || p.read) {
+        plan->lost.assign(regionCount, 0);
+        each(plan->pieces.size(), [&](size_t i) {
+            const ScanPlan::Piece& q = plan->pieces[i];
+            const ScanRegion& r = regions[q.region];
+            uint8_t* const data = r.data + q.from * 16;
+            if (p.read && !p.read(data, reinterpret_cast<const uint8_t*>(r.cpu) + q.from * 16, (q.to - q.from) * 16)) {
+                std::atomic_ref<uint8_t>(plan->lost[q.region]).store(1, std::memory_order_relaxed);
+                return;
+            }
+            if (fast) BuildRowFlags(data, q.to - q.from, p.cams, p.camCount, plan->flags.data() + r.row + q.from);
+        });
+        for (size_t i = 0; i < regionCount; ++i)
+            if (plan->lost[i]) regions[i].len = 0;
+    }
+    if (fast) {
+        each(plan->pieces.size(), [&](size_t i) {
+            const ScanPlan::Piece& q = plan->pieces[i];
+            const ScanRegion& r = regions[q.region];
+            if (!r.len) return;
+            const size_t rows = r.len / 16;
+            const uint8_t* const win = plan->win.data() + r.row;
+            BuildWindowMask(plan->flags.data() + r.row, rows, plan->win.data() + r.row, q.from, q.to);
+            for (size_t w = q.from, to = std::min(q.to, rows < 3 ? 0 : rows - 3); w < to; ++w) {
+                if (!(win[w] & kWhyClassify)) continue;
+                float m[16];
+                std::memcpy(m, r.data + w * 16, 64);
+                plan->says[r.row + w] = Say(m, p.cams, p.camCount);
+            }
+        });
+    }
+    plan->siftMs = lap();
+    for (size_t i = 0; i < regionCount; ++i) {
+        ScanRegion& r = regions[i];
         if (r.len < 64) continue;
         plan->bytes += r.len;
-        const size_t rows = r.len / 16;
-        plan->steps += rows - 3;
-        const uint8_t* win = nullptr;
-        if (fast) {
-            if (plan->flags.size() < rows) plan->flags.resize(rows);
-            if (plan->win.size() < rows + 8) plan->win.resize(rows + 8);
-            BuildRowFlags(r.data, rows, p.cams, p.camCount, plan->flags.data());
-            BuildWindowMask(plan->flags.data(), rows, plan->win.data());
-            win = plan->win.data();
-        }
-        ScanPass1(p, &r, win, plan, &vps);
+        plan->steps += r.len / 16 - 3;
+        const uint8_t* win = fast ? plan->win.data() + r.row : nullptr;
+        ScanPass1(p, &r, win, fast ? plan->says.data() + r.row : nullptr, plan, &vps);
         if (plan->diag.overCap) {
             r.any = false;
             refuse();
@@ -722,6 +822,8 @@ inline void PlanFrame(const ScanParams& p, ScanRegion* regions, size_t regionCou
         }
     }
     if (!fast) plan->candidates = plan->steps;
+    plan->pass1Ms = lap();
+    plan->inverses = vps.size();
     if (vps.empty()) return;
     // Pass 2 reads the constants as they will be once pass 1's patches are written (as the scan did when it
     // wrote as it went and read the memory again): the patches go into our copy first.
@@ -733,14 +835,25 @@ inline void PlanFrame(const ScanParams& p, ScanRegion* regions, size_t regionCou
             std::memcpy(regions[ri].data + (rec.at - regions[ri].cpu), rec.patched, rec.size);
         }
     }
+    const InvKeys keys(vps);
+    if (fast) {
+        if (plan->invBits.size() < allRows) plan->invBits.resize(allRows);
+        each(plan->pieces.size(), [&](size_t i) {
+            const ScanPlan::Piece& q = plan->pieces[i];
+            const ScanRegion& r = regions[q.region];
+            if (r.len) BuildInvBits(r.data + q.from * 16, q.to - q.from, keys, plan->invBits.data() + r.row + q.from);
+        });
+    }
+    plan->invBitsMs = lap();
     for (size_t i = 0; i < regionCount; ++i) {
         ScanRegion& r = regions[i];
         if (r.len < 64) continue;
-        if (!(fast ? ScanPass2Fast(&r, vps, plan) : ScanPass2Reference(&r, vps, plan))) {
+        if (!(fast ? ScanPass2Fast(&r, vps, keys, plan->invBits.data() + r.row, plan) : ScanPass2Reference(&r, vps, plan))) {
             refuse();
             return;
         }
     }
+    plan->pass2Ms = lap();
     if (!fast) plan->candidates += plan->steps;
 }
 

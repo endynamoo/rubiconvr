@@ -328,6 +328,9 @@ target_link_libraries(bound_places_selftest PRIVATE d3d12)
 rv_selftest(ns_record_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/render/RootSignatures.cpp src/common/Log.cpp)
 target_compile_definitions(ns_record_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(ns_record_selftest PRIVATE d3d12 dxgi dxguid)
+# Which constant buffer each descriptor holds, noted on the game's recording threads without a lock
+# (src/nstereo/SlotTable.h, docs/PERF-MISSION.md), against the map behind one lock it replaced; both timed.
+rv_selftest(slot_table_selftest)
 # The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
 # a benchmark on 1.2 MB.
 rv_selftest(ns_scan_selftest)

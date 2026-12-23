@@ -45,6 +45,7 @@
 #include "nstereo/RootBook.h"
 #include "nstereo/BoundPlaces.h"
 #include "nstereo/SignalHold.h"
+#include "nstereo/SlotTable.h"
 #include "nstereo/StallWatch.h"
 #include "reload/MagazineView.h"
 #include "reload/MagMotion.h"
@@ -74,6 +75,7 @@ constexpr int kRing = 4;                  // our command lists in flight
 constexpr size_t kMaxFrameLists = 4096;
 constexpr size_t kMaxFrameCbvs = 50000;
 constexpr size_t kMaxAllCbvs = 200000;
+constexpr size_t kMaxSlots = 2000000;  // `slotmap old`
 constexpr int kMaxJobs = 3;
 constexpr DWORD kFenceWaitMs = 2000;      // the worker never leaves the queue waiting longer
 constexpr double kHoldMostMs = 100.0;     // `stallwatch off`: a held signal older than this is released, whatever happens
@@ -119,7 +121,7 @@ ID3D12CommandQueue* PresentQueue() { return presenthook::Queue(); }
 std::mutex g_frameMutex;
 uint64_t g_frameNo = 1;                        // the frame being submitted now
 std::vector<void*> g_frameLists;  // the frame's MIRRORS (render/ListMirror.h), pinned until the replay or a skip
-std::vector<Range> g_frameCbvs;
+std::vector<Range> g_frameCbvs;   // `slotmap old`; else g_madeCbvs
 bool g_frameNoMirror = false;
 bool g_frameTooMany = false;
 std::atomic<bool> g_frameUnsafe{false};  // a signal the game could see before this frame's replay
@@ -132,22 +134,25 @@ int64_t g_lastPresentQpc = 0;
 std::atomic<bool> g_removed{false};      // the device was removed: off for the run
 
 std::mutex g_cbvMutex;
-std::unordered_map<uint64_t, uint32_t> g_allCbvs;  // every CBV seen (the discovery scan)
+std::unordered_map<uint64_t, uint32_t> g_allCbvs;  // `slotmap old`: every CBV seen (the discovery scan)
 
 // Descriptor tables: the shader-visible heaps, and which CBV each CPU descriptor slot holds (made there, or
 // copied there from another slot).
 SRWLOCK g_heapLock = SRWLOCK_INIT;
 std::vector<nstereo::Heap> g_heaps;
-// A CBV in a descriptor slot, and the frame (g_tick) the slot was written in.
-struct SlotCbv {
-    uint64_t va = 0;
-    uint32_t size = 0;
-    uint32_t tick = 0;
-};
+using nstereo::SlotCbv;           // a CBV in a descriptor slot, and the frame (g_tick) the slot was written in
 std::atomic<uint32_t> g_tick{1};  // Presents seen
-SRWLOCK g_slotLock = SRWLOCK_INIT;
-std::unordered_map<uint64_t, SlotCbv> g_slots;  // CPU descriptor handle -> its CBV
 UINT g_descInc = 0;
+// The game's recording threads write these for every descriptor they make or copy, so nobody may wait for anybody
+// (nstereo/SlotTable.h, docs/PERF-MISSION.md).
+nstereo::SlotTable g_table;                      // CPU descriptor handle -> its CBV
+nstereo::FrameCbvs g_madeCbvs{kMaxFrameCbvs};    // the open frame's CBVs
+nstereo::HookCost g_descCost;
+// `slotmap old`: one map behind one lock, as before 2026-12-22's evening, kept up beside the table only while the word is
+// there. `Keep`: the hooks write it; `Read`: it is complete, and what is looked up comes from it.
+std::atomic<bool> g_slotsOldKeep{false}, g_slotsOldRead{false};
+SRWLOCK g_slotLock = SRWLOCK_INIT;
+std::unordered_map<uint64_t, SlotCbv> g_slots;
 
 // The game's root signatures: which descriptors of each table are constant buffers. A layout is never freed (lists'
 // notes point at it; the game makes a few hundred).
@@ -241,6 +246,8 @@ struct Stats {
     struct Cost {
         uint64_t jobs = 0, bytes = 0, candidates = 0, stale = 0;
         double readMs = 0, matchMs = 0, applyMs = 0, restoreMs = 0, waitLeftMs = 0, waitRightMs = 0;
+        double pass1Ms = 0, invBitsMs = 0, pass2Ms = 0;  // of matchMs (nstereo::ScanPlan)
+        uint64_t inverses = 0;
         double totalMs = 0, totalMsMax = 0;  // from the Present that made the job to the constants being back
         uint64_t overwritten = 0;  // patched places the game wrote while the right eye's lists ran
         uint64_t fellBack = 0;     // frames with no camera in what their lists bind: patched the wider, old way
@@ -464,8 +471,9 @@ struct Scratch {
 };
 
 // `ranges`, read once into `s->mem` (upload memory is write-combined: one streaming read, then every look
-// is at our copy). Ranges that cannot be read are left out.
-void ReadRegions(const std::vector<Range>& ranges, Scratch* s) {
+// is at our copy). Ranges that cannot be read are left out. `now` false: each only gets its place there, and the scan fetches
+// it a piece at a time (ScanParams::read).
+void ReadRegions(const std::vector<Range>& ranges, Scratch* s, bool now = true) {
     s->regions.clear();
     s->rangeOf.clear();
     s->ranges = &ranges;
@@ -492,7 +500,7 @@ void ReadRegions(const std::vector<Range>& ranges, Scratch* s) {
     for (size_t i = 0; i < s->regions.size(); ++i) {
         nstereo::ScanRegion region = s->regions[i];
         region.data = reinterpret_cast<uint8_t*>(s->mem.data()) + at;
-        if (!StreamRead(region.data, reinterpret_cast<const uint8_t*>(region.cpu), region.len)) continue;
+        if (now && !StreamRead(region.data, reinterpret_cast<const uint8_t*>(region.cpu), region.len)) continue;
         at += region.len;
         s->rangeOf[kept] = s->rangeOf[i];
         s->regions[kept++] = region;
@@ -519,16 +527,22 @@ struct VerifyResult {
     double otherMs = 0;
 };
 
+// The scan's helpers (nstereo/Crew.h): the worker's while it runs. `scanalone`: the worker without them.
+constexpr int kScanHelpers = 3;
+nstereo::Crew* g_crew = nullptr;
+std::atomic<int> g_scanHelp{kScanHelpers};
+
 // The frame's plan (nothing is written to the game's memory here). With `verifyfast`, now and then the other
 // scan runs over a copy of the same bytes and the two plans are compared.
 void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs, double* matchMs, VerifyResult* verify) {
     static nstereo::ScanPlan other;
     static uint32_t verifyCount = 0;
     const int64_t t0 = Qpc();
-    ReadRegions(job.regions, s);
-    const int64_t t1 = Qpc();
-    *readMs = Ms(t1 - t0);
+    const bool check = g_verifyFast.load(std::memory_order_relaxed) && (verifyCount++ % 16) == 0;
+    ReadRegions(job.regions, s, check);  // `verifyfast` keeps a copy of the bytes as they were read
     nstereo::ScanParams p;
+    p.read = check ? nullptr : &StreamRead;
+    p.crew = g_scanHelp.load(std::memory_order_relaxed) > 0 ? g_crew : nullptr;
     p.cams = job.cams.data();
     p.sources = job.sources.data();
     p.camCount = job.cams.size();
@@ -542,16 +556,16 @@ void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs
     p.dumpWanted = g_dumpWanted.load();
     GuardParams(job, &p);
     const bool fast = !g_slowScan.load(std::memory_order_relaxed);
-    const bool check = g_verifyFast.load(std::memory_order_relaxed) && (verifyCount++ % 16) == 0;
     size_t total = 0;
     for (const nstereo::ScanRegion& r : s->regions) total += r.len;
     if (check) {  // the bytes as read, before the plan's own writes into our copy
         if (s->copy.size() < total / 16) s->copy.resize(total / 16);
         std::memcpy(s->copy.data(), s->mem.data(), total);
     }
-    const int64_t t2 = Qpc();
     nstereo::PlanFrame(p, s->regions.data(), s->regions.size(), fast, plan);
-    *matchMs = Ms(Qpc() - t2);
+    *readMs = plan->siftMs;
+    *matchMs = Ms(Qpc() - t0) - plan->siftMs;
+    p.read = nullptr;
     if (check) {
         std::vector<nstereo::ScanRegion> again = s->regions;
         const uint8_t* mem = reinterpret_cast<const uint8_t*>(s->mem.data());
@@ -1003,6 +1017,10 @@ void RunJob(const Job& job, HANDLE event) {
     g_stats.cost.jobs += 1;
     g_stats.cost.readMs += readMs;
     g_stats.cost.matchMs += matchMs;
+    g_stats.cost.pass1Ms += plan.pass1Ms;
+    g_stats.cost.invBitsMs += plan.invBitsMs;
+    g_stats.cost.pass2Ms += plan.pass2Ms;
+    g_stats.cost.inverses += plan.inverses;
     g_stats.cost.applyMs += applyMs;
     g_stats.cost.restoreMs += restoreMs;
     g_stats.cost.waitLeftMs += waited;
@@ -1198,7 +1216,7 @@ void NoteClosed(const nstereo::ListNotes& notes) {
 
 constexpr listmirror::NoteHooks kNoteHooks{&NoteLayout, &NoteBegin, &NoteTargets, &NoteClosed};
 
-// Every 2 s while `eyes` is on and the worker is idle: the CBVs ever made, read for the newest camera, so a
+// Every 2 s while `eyes` is on, on a thread of its own: the CBVs descriptors name, read for the newest camera, so a
 // fixed place that no frame's own CBVs cover is learned (the garage's, run10). Bounded to 200 ms a look.
 void Discover() {
     const stereo::aer::Tag tag = camwrite::TagCurrentPresent();
@@ -1209,6 +1227,14 @@ void Discover() {
         std::lock_guard lock(g_cbvMutex);
         ranges.reserve(g_allCbvs.size());
         for (const auto& [loc, size] : g_allCbvs) ranges.push_back({loc, size});
+    }
+    if (ranges.empty()) {  // those a descriptor names now: only they can be bound
+        std::unordered_map<uint64_t, uint32_t> named;
+        g_table.Each([&](uint64_t, const SlotCbv& c) {
+            if (named.size() < kMaxAllCbvs) named[c.va] = c.size;
+        });
+        ranges.reserve(named.size());
+        for (const auto& [loc, size] : named) ranges.push_back({loc, size});
     }
     ranges = nstereo::MergeRanges(std::move(ranges), 64u << 10);
     std::vector<__m128i> buf;
@@ -1283,6 +1309,19 @@ void LogSecond() {
             static_cast<unsigned long long>(m.hooked), static_cast<unsigned long long>(m.recordings - last.recordings),
             static_cast<unsigned long long>(m.mirrors), static_cast<unsigned long long>(m.noFree - last.noFree));
         last = m;
+    }
+    {
+        static nstereo::HookCost::Sums last;
+        const nstereo::HookCost::Sums d = g_descCost.Total();
+        const double frames = static_cast<double>(s.frames);
+        const auto each = [&](uint64_t now, uint64_t was) { return static_cast<double>(now - was) / frames; };
+        Log("native: per second: descriptors (slotmap %s): %.0f constant buffers made and %.0f descriptors copied a frame, in "
+            "%.0f calls; noting them took %.2f ms a frame, all recording threads together; %zu heaps, %zu slots in no heap we "
+            "saw made",
+            g_slotsOldRead.load(std::memory_order_relaxed) ? "OLD" : "new", each(d.made, last.made), each(d.copied, last.copied),
+            each(d.made + d.copies, last.made + last.copies), each(d.ticks, last.ticks) / g_qpcPerMs, g_table.Heaps(),
+            g_table.Strays());
+        last = d;
     }
     if (s.patchJobs) {
         Diag d;
@@ -1484,7 +1523,7 @@ void LogSecond() {
         const Stats::Cost& c = s.cost;
         const double jobs = static_cast<double>(c.jobs), presents = c.presents ? static_cast<double>(c.presents) : 1.0;
         const double frames = static_cast<double>(s.frames);
-        Log("native: cost: scan %.2f ms (%llu bytes, %llu candidates; read %.2f + match %.2f, %s), patch %.3f, restore "
+        Log("native: cost: scan %.2f ms (%llu bytes, %llu candidates; fetch and sift %.2f + match %.2f (in order %.2f; %.0f inverses: where %.2f, in order %.2f), %s, %d helper(s)), patch %.3f, restore "
             "%.3f, replay submit %.2f (prepare %.2f, the two eye copies %.2f, the lists %.2f), wait %.2f (the left "
             "eye's GPU %.2f, the right eye's %.2f); total %.2f ms/frame (max %.1f); recording the mirrors %.2f ms/frame "
             "(%llu calls); %llu writes skipped (the game had changed the place), %llu overwritten by the game while the "
@@ -1492,7 +1531,9 @@ void LogSecond() {
             "frames",
             (c.readMs + c.matchMs) / jobs, static_cast<unsigned long long>(c.bytes / c.jobs),
             static_cast<unsigned long long>(c.candidates / c.jobs), c.readMs / jobs, c.matchMs / jobs,
-            g_slowScan.load() ? "WITHOUT the prefilter (slowscan)" : "with the prefilter", c.applyMs / jobs,
+            c.pass1Ms / jobs, static_cast<double>(c.inverses) / jobs, c.invBitsMs / jobs, c.pass2Ms / jobs,
+            g_slowScan.load() ? "WITHOUT the prefilter (slowscan)" : "with the prefilter",
+            g_scanHelp.load(std::memory_order_relaxed) > 0 && g_crew ? kScanHelpers : 0, c.applyMs / jobs,
             c.restoreMs / jobs, c.presentMs / presents, c.prepareMs / presents, c.xrCopyMs / presents,
             c.listsMs / presents, (c.waitLeftMs + c.waitRightMs) / jobs, c.waitLeftMs / jobs, c.waitRightMs / jobs,
             c.totalMs / jobs, c.totalMsMax, frames > 0 ? mirrorMs / frames : 0.0,
@@ -1599,6 +1640,29 @@ bool ReadFileText(const std::wstring& path, std::string* out) {
     return true;
 }
 
+// `slotmap old|new`, while the game runs: the old map is filled from the table, which is always complete. A slot written
+// just as the word changes may be missed until it is written again.
+void SetSlotMap(bool old) {
+    if (old == g_slotsOldRead.load(std::memory_order_relaxed)) return;
+    if (old) {
+        g_slotsOldKeep.store(true, std::memory_order_seq_cst);
+        AcquireSRWLockExclusive(&g_slotLock);
+        g_table.Each([](uint64_t slot, const SlotCbv& c) {
+            if (g_slots.size() < kMaxSlots) g_slots[slot] = c;
+        });
+        ReleaseSRWLockExclusive(&g_slotLock);
+        g_slotsOldRead.store(true, std::memory_order_release);
+        return;
+    }
+    g_slotsOldRead.store(false, std::memory_order_release);
+    g_slotsOldKeep.store(false, std::memory_order_seq_cst);
+    AcquireSRWLockExclusive(&g_slotLock);
+    g_slots.clear();
+    ReleaseSRWLockExclusive(&g_slotLock);
+    std::lock_guard lock(g_cbvMutex);
+    g_allCbvs.clear();
+}
+
 void ReadSwitch(bool first) {
     std::string text;
     const bool there = ReadFileText(g_dir + camwrite::kNativeFile, &text);
@@ -1625,6 +1689,7 @@ void ReadSwitch(bool first) {
     g_zeroShift.store(there && p.config.zeroShift, std::memory_order_release);
     g_noPause.store(there && p.config.noPause, std::memory_order_release);
     g_slowScan.store(there && p.config.slowScan, std::memory_order_release);
+    g_scanHelp.store(there && p.config.scanAlone ? 0 : kScanHelpers, std::memory_order_release);
     g_verifyFast.store(there && p.config.verifyFast, std::memory_order_release);
     g_guardOn.store(!there || p.config.guard, std::memory_order_release);
     g_guardLog.store(there && p.config.guardLog, std::memory_order_release);
@@ -1639,6 +1704,10 @@ void ReadSwitch(bool first) {
     if (eyes)
         Log("native: slow stretches: loadrule %s, stallwatch %s, pairhold %d ms (0: off) (docs/DROPOUTS.md)",
             p.config.loadRuleOld ? "OLD" : "new", p.config.stallWatch ? "on" : "OFF", p.config.pairHoldMs);
+    SetSlotMap(there && p.config.slotMapOld);
+    if (there && p.config.slotMapOld)
+        Log("native: slotmap OLD: every descriptor the game makes or copies is noted in one map behind one lock, as before (to "
+            "compare: its recording threads wait for each other there)");
     if (there && (p.config.slowScan || p.config.verifyFast))
         Log("native: scan: slowscan %s (the scan without the prefilter, as before: about 30 ms a frame); verifyfast %s "
             "(every 16th frame both scans run and their plans are compared: a hitch on those frames)",
@@ -1769,6 +1838,9 @@ DWORD WINAPI Worker(void*) {
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     // Twice a frame the GPU's queue waits for this thread to wake (the writes, then putting them back).
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    nstereo::Crew crew(kScanHelpers);  // gone before this thread is
+    crew.EachThread([](void* t) { SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL); });
+    g_crew = &crew;
     uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0, lastFences = GetTickCount64();
     while (!exiting::Leaving() || g_jobsQueued.load(std::memory_order_acquire) > 0) {
         Job job;
@@ -2284,10 +2356,12 @@ void OnHeap(ID3D12DescriptorHeap* heap) {
     if (FAILED(heap->GetDevice(IID_PPV_ARGS(&device)))) return;
     nstereo::Heap h;
     h.cpu = heap->GetCPUDescriptorHandleForHeapStart().ptr;
-    h.gpu = heap->GetGPUDescriptorHandleForHeapStart().ptr;
     h.count = d.NumDescriptors;
     h.inc = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    g_table.AddHeap(h.cpu, h.count, h.inc);  // the others too: the tables' descriptors are made there and copied
     g_descInc = h.inc;
+    if (!(d.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)) return;
+    h.gpu = heap->GetGPUDescriptorHandleForHeapStart().ptr;
     AcquireSRWLockExclusive(&g_heapLock);
     g_heaps.push_back(h);
     ReleaseSRWLockExclusive(&g_heapLock);
@@ -2320,21 +2394,19 @@ bool TableCbv(uint64_t table, unsigned index, uint64_t* va, uint32_t* size) {
     const uint64_t cpu = nstereo::CpuOfGpu(g_heaps, table);
     ReleaseSRWLockShared(&g_heapLock);
     if (!cpu) return false;
-    bool found = false;
-    AcquireSRWLockShared(&g_slotLock);
-    const auto it = g_slots.find(cpu + static_cast<uint64_t>(index) * g_descInc);
-    if (it != g_slots.end()) {
-        *va = it->second.va;
-        *size = it->second.size;
-        found = true;
-    }
-    ReleaseSRWLockShared(&g_slotLock);
-    return found;
+    SlotCbv c;
+    if (!g_table.Get(cpu + static_cast<uint64_t>(index) * g_descInc, &c)) return false;
+    *va = c.va;
+    *size = c.size;
+    return true;
 }
 
 void OnCopyDescriptor(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIPTOR_HANDLE src) {
     if (!Armed() || !g_descInc || n == 0) return;
+    const nstereo::HookCost::Scope cost(&g_descCost, n, &Qpc);
     const uint32_t tick = g_tick.load(std::memory_order_relaxed);
+    g_table.Copy(n, dst.ptr, src.ptr, g_descInc, tick);
+    if (!g_slotsOldKeep.load(std::memory_order_relaxed)) return;
     AcquireSRWLockExclusive(&g_slotLock);
     for (UINT i = 0; i < n; ++i) {
         const uint64_t from = src.ptr + static_cast<uint64_t>(i) * g_descInc, to = dst.ptr + static_cast<uint64_t>(i) * g_descInc;
@@ -2352,25 +2424,25 @@ void OnCopyDescriptor(UINT n, D3D12_CPU_DESCRIPTOR_HANDLE dst, D3D12_CPU_DESCRIP
 
 void OnCbv(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE slot) {
     if (!Armed()) return;
-    if (!desc || !desc->BufferLocation) {  // a null descriptor: the slot names no buffer any more
+    const nstereo::HookCost::Scope cost(&g_descCost, 0, &Qpc);
+    SlotCbv c;  // a null descriptor: the slot names no buffer any more
+    if (desc && desc->BufferLocation) c = {desc->BufferLocation, desc->SizeInBytes, g_tick.load(std::memory_order_relaxed)};
+    g_table.Put(slot.ptr, c);
+    const bool old = g_slotsOldKeep.load(std::memory_order_relaxed);
+    if (old) {
         AcquireSRWLockExclusive(&g_slotLock);
-        g_slots.erase(slot.ptr);
-        ReleaseSRWLockExclusive(&g_slotLock);
-        return;
-    }
-    {
-        AcquireSRWLockExclusive(&g_slotLock);
-        if (g_slots.size() < 2000000)
-            g_slots[slot.ptr] = {desc->BufferLocation, desc->SizeInBytes, g_tick.load(std::memory_order_relaxed)};
+        if (!c.va) g_slots.erase(slot.ptr);
+        else if (g_slots.size() < kMaxSlots) g_slots[slot.ptr] = c;
         ReleaseSRWLockExclusive(&g_slotLock);
     }
-    if (!g_eyesOn.load(std::memory_order_relaxed)) return;
+    if (!c.va || !g_eyesOn.load(std::memory_order_relaxed)) return;
+    if (!old) return g_madeCbvs.Add({c.va, c.size});
     {
         std::lock_guard lock(g_frameMutex);
-        if (g_frameCbvs.size() < kMaxFrameCbvs) g_frameCbvs.push_back({desc->BufferLocation, desc->SizeInBytes});
+        if (g_frameCbvs.size() < kMaxFrameCbvs) g_frameCbvs.push_back({c.va, c.size});
     }
     std::lock_guard lock(g_cbvMutex);
-    if (g_allCbvs.size() < kMaxAllCbvs) g_allCbvs[desc->BufferLocation] = desc->SizeInBytes;
+    if (g_allCbvs.size() < kMaxAllCbvs) g_allCbvs[c.va] = c.size;
 }
 
 uint64_t GuardFrame() { return g_guardFrameNow; }
@@ -2409,6 +2481,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         g_frameNoMirror = g_frameTooMany = false;
         ++g_frameNo;
     }
+    g_madeCbvs.Take(&cbvs);
     const uint32_t tick = g_tick.fetch_add(1, std::memory_order_relaxed);  // the frame this Present ends
     if (backbuffer) {
         const D3D12_RESOURCE_DESC bd = backbuffer->GetDesc();
@@ -2557,21 +2630,28 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         AcquireSRWLockShared(&g_heapLock);
         heaps = g_heaps;
         ReleaseSRWLockShared(&g_heapLock);
-        AcquireSRWLockShared(&g_slotLock);
+        const bool old = g_slotsOldRead.load(std::memory_order_acquire);
+        if (old) AcquireSRWLockShared(&g_slotLock);
         for (const nstereo::TableUse& t : tableUses) {
             const uint64_t cpu = nstereo::CpuOfGpu(heaps, t.gpu);
             if (!cpu) continue;
             nstereo::ForEachTableCbv(t.layout, [&](uint32_t k) {
-                const auto it = g_slots.find(cpu + static_cast<uint64_t>(k) * g_descInc);
-                if (it == g_slots.end()) return;
-                const SlotCbv& c = it->second;
+                const uint64_t slot = cpu + static_cast<uint64_t>(k) * g_descInc;
+                SlotCbv c;
+                if (old) {
+                    const auto it = g_slots.find(slot);
+                    if (it == g_slots.end()) return;
+                    c = it->second;
+                } else if (!g_table.Get(slot, &c)) {
+                    return;
+                }
                 const uint32_t age = tick - c.tick;
                 regions.push_back({c.va, c.size,
                                    nstereo::kFromTable | t.scene | (age == 0 ? static_cast<uint32_t>(nstereo::kFromCbv) : 0u)});
                 tableCbvs.push_back({c.va, c.size, age});
             });
         }
-        ReleaseSRWLockShared(&g_slotLock);
+        if (old) ReleaseSRWLockShared(&g_slotLock);
     }
     if (eyesNow)
         for (const Range& r : regions) gather.AddRange(r.va, r.size, r.kinds);
