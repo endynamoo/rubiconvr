@@ -15,14 +15,17 @@ hands: point the gun, swing the sword, load the magazine. The HUD and menus are 
   us how yours does.
 - **Is it free? Can I play online?** It is free, and for offline play only.
 
-## 🔧 On the way: the flicker hotfix
+## 🔧 On the way: the flicker hotfix, planned for tonight
 
 **We found the flicker.** Far objects that jitter when you turn your head, and flashes of the whole picture: that was a safety check of
 our own, which took good pictures for bad ones and showed them turned for one frame. It is fixed, and in our last run in the headset
 it was gone.
 
-The same update brings smoother edges for each eye, and guns with a bit of weight in your hands. It comes when our last tests are
-through.
+**When?** Planned for tonight, December 23, 2026 (US Eastern time), as soon as our last flight with it goes well. If something shows up in that flight, we
+fix it first and say so here.
+
+**What else is in it:** smoother edges for each eye, FSR 4, your own arms on four legs and tank treads, a gun that stays in your hand and has a
+bit of weight, and a new front page in the launcher. If you have the mod already, the launcher's **Update** page will find it.
 
 ## 🚀 Out now: "Grid 135 Cleanup", the first version you can download
 
