@@ -42,6 +42,14 @@ The log says once per change: `native: cut: of 2560x1440 the left eye draws colu
 
 Tested by tests/eye_cut_selftest.cpp: the sums, and the real list mirror on Direct3D's software device.
 
+## `gputime`: where the time goes
+
+`gputime` in rubiconvr_native.txt times one frame a second: a timestamp of ours between every two of the right eye's lists
+(render/ListTimes.cpp). The log then has `native: gputime: the right eye's 80 lists took 4.51 ms: ...` with the sums for the
+passes with the scene's depth, the whole-screen passes and the smaller targets, and the fourteen longest lists with their
+numbers (the ones `lists` and `skiplists` use) and targets. Times are from one list's start to the next one's, so work the card
+overlaps is counted once, with the list that ends later. Tested by tests/list_times_selftest.cpp.
+
 ## The game's own settings
 
 The words the game takes for a quality. Kept in its file after a start: `LOW`, `HIGH`, `DISABLE` (motion blur, depth of field,

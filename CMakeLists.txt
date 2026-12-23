@@ -319,6 +319,11 @@ target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.c
 rv_selftest(eye_cut_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/common/Log.cpp)
 target_compile_definitions(eye_cut_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(eye_cut_selftest PRIVATE d3d12 dxgi d3dcompiler dxguid)
+# `gputime`: each of the right eye's lists timed on the graphics card (src/render/ListTimes.cpp).
+target_sources(rubiconvr PRIVATE src/render/ListTimes.cpp)
+rv_selftest(list_times_selftest SAFETYHOOK SOURCES src/render/ListTimes.cpp src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(list_times_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(list_times_selftest PRIVATE d3d12 dxgi dxguid)
 # `depth probe` in rubiconvr_upscale.txt: what the game does with the scene's depth target (read-only; nstereo/DepthTrace.h).
 target_sources(rubiconvr PRIVATE src/render/DepthProbe.cpp)
 rv_selftest(depth_trace_selftest)

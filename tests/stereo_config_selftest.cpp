@@ -68,6 +68,9 @@ int main() {
                   ParseStereoConfig("cut\n").config.cutBorder == kDefaultCutBorder &&
                   ParseStereoConfig("cut maybe\n").config.cutBorder == -1,
               "cut alone: on; anything else is an error and leaves it off");
+        Check(!b.config.gpuTime && ParseStereoConfig("gputime\n").config.gpuTime && !ParseStereoConfig("gputime off\n").config.gpuTime &&
+                  !ParseStereoConfig("gputime 3\n").errors.empty(),
+              "gputime: off by default, on, off, nothing else");
         Check(ParseStereoConfig("nopatch all\n").config.noPatch == ~0u, "nopatch all");
         const StereoParse g = ParseStereoConfig("vp scene\nfit width\n");
         Check(g.errors.empty() && g.config.vpMode == 1 && g.config.fitWidth, "vp scene, fit width");

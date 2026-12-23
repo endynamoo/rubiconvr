@@ -2238,6 +2238,15 @@ bool TargetSize(uint64_t handle, uint32_t* width, uint32_t* height) {
     return true;
 }
 
+bool TargetKind(uint64_t handle, uint32_t* width, uint32_t* height, int* format) {
+    const Target t = TargetOf(static_cast<SIZE_T>(handle));
+    if (!t.known) return false;
+    *width = t.width;
+    *height = t.height;
+    *format = t.format;
+    return true;
+}
+
 uint64_t TargetId(uint64_t handle) {
     const Target t = TargetOf(static_cast<SIZE_T>(handle));
     return t.known ? t.id : 0;

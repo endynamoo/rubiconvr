@@ -44,12 +44,14 @@
 #include "nstereo/BoundPlaces.h"
 #include "nstereo/SignalHold.h"
 #include "nstereo/StallWatch.h"
+#include "probe/PassSummary.h"
 #include "reload/MagazineView.h"
 #include "reload/MagMotion.h"
 #include "render/CamWrite.h"
 #include "render/DepthProbe.h"
 #include "render/FrameCopy.h"
 #include "render/ListMirror.h"
+#include "render/ListTimes.h"
 #include "render/LongFrameLive.h"
 #include "render/NsProbe.h"
 #include "render/Palette.h"
@@ -93,6 +95,7 @@ std::atomic<bool> g_zeroShift{false}, g_noPause{false}, g_listsWanted{false};
 std::atomic<int> g_skipFirst{-1}, g_skipLast{-1};
 // Less for the graphics card (docs/GPU-COST.md): `cut` (nstereo/EyeCut.h; -1: off).
 std::atomic<int> g_cutBorder{-1};
+std::atomic<bool> g_gpuTime{false};  // `gputime` (render/ListTimes.h)
 constexpr uint64_t kKeptFreshMs = 500;  // without a new pair in the headset this long, whole images again
 // The camera guard (nstereo/CamGuard.h, docs/CAMERA-GUARD.md): `guard off` lets every frame through, `guard log`
 // logs each frame found drawn with the game's camera.
@@ -137,6 +140,12 @@ struct ListInfo {
     // with shadow passes only is NOT replayed for the right eye: both eyes use one shadow map (Genko B10).
     uint32_t shadowPasses = 0, otherPasses = 0;
     uint32_t scenePasses = 0;  // passes with the screen-sized depth target (the scene's own drawing)
+    struct Drawn {
+        uint32_t w = 0, h = 0, times = 0;
+        int format = 0;
+        bool color = false, depth = false;
+    };
+    std::vector<Drawn> drawn;  // its targets, only with `gputime`
     reload::DepthVote depths;  // the depth targets of the picture's shape, only while magazines are drawn
     std::atomic<uint64_t> frame{0};  // the frame it was last submitted in (0: not yet)
 };
@@ -1235,8 +1244,47 @@ void UpdateCut(bool on) {
                                                  : "no new pair in the headset, not upscaled, or nothing to spare");
 }
 
+// `gputime`: a list's targets, for the log. `target`: the first render target's descriptor, or the depth target's alone.
+void NoteDrawn(void* mirror, uint64_t target, bool color, bool depth) {
+    ListInfo::Drawn d;
+    if (!nsprobe::TargetKind(target, &d.w, &d.h, &d.format)) return;
+    d.times = 1;
+    d.color = color;
+    d.depth = depth;
+    ListInfo* info = InfoOf(mirror, true);
+    if (!info) return;
+    AcquireSRWLockExclusive(&info->lock);
+    const auto have = std::find_if(info->drawn.begin(), info->drawn.end(), [&](const ListInfo::Drawn& o) {
+        return o.w == d.w && o.h == d.h && o.format == d.format && o.color == d.color && o.depth == d.depth;
+    });
+    if (have != info->drawn.end()) ++have->times;
+    else if (info->drawn.size() < 32) info->drawn.push_back(d);
+    ReleaseSRWLockExclusive(&info->lock);
+}
+
+// What a list is, for the log's times.
+listtimes::What Describe(void* list, int number) {
+    listtimes::What w;
+    w.number = number;
+    ListInfo* info = InfoOf(list, false);
+    if (!info) return w;
+    const uint32_t sw = g_screenW.load(std::memory_order_relaxed), sh = g_screenH.load(std::memory_order_relaxed);
+    AcquireSRWLockShared(&info->lock);
+    for (const ListInfo::Drawn& d : info->drawn) {
+        char b[96];
+        std::snprintf(b, sizeof(b), "%s%u x %s %ux%u%s", w.text.empty() ? "" : "; ", d.times, nsprobe::FormatName(d.format).c_str(), d.w, d.h,
+                      d.depth ? (d.color ? " + depth" : " depth alone") : "");
+        if (w.text.size() < 160) w.text += b;
+        const int kind = d.w != sw || d.h != sh ? listtimes::kSmaller : d.depth ? listtimes::kScene : listtimes::kFullScreen;
+        if (w.kind == listtimes::kOther || kind < w.kind) w.kind = kind;
+    }
+    ReleaseSRWLockShared(&info->lock);
+    return w;
+}
+
 void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
     if (kind == listmirror::kRenderTarget0) {
+        if (g_gpuTime.load(std::memory_order_relaxed)) NoteDrawn(mirror, va, true, size != 0);
         uint32_t cw = 0, ch = 0, dw = 0, dh = 0;
         if (!size || !nsprobe::TargetSize(va, &cw, &ch) || !nsprobe::TargetSize(size, &dw, &dh)) return;
         if (static_cast<uint64_t>(cw) * ch > static_cast<uint64_t>(g_sceneColW.load()) * g_sceneColH.load()) {
@@ -1249,6 +1297,7 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
     }
     if (kind == listmirror::kRenderTargets) {
         if (!g_eyesOn.load(std::memory_order_relaxed)) return;
+        if (!va && size && g_gpuTime.load(std::memory_order_relaxed)) NoteDrawn(mirror, size, false, true);
         // va: the number of render targets; size: the depth target. Depth-only at another size: a shadow pass.
         bool shadow = false;
         uint32_t w = 0, h = 0;
@@ -1774,6 +1823,7 @@ void ReadSwitch(bool first) {
             "(every 16th frame both scans run and their plans are compared: a hitch on those frames)",
             p.config.slowScan ? "ON" : "off", p.config.verifyFast ? "ON" : "off");
     g_cutBorder.store(there ? p.config.cutBorder : -1, std::memory_order_release);
+    g_gpuTime.store(there && p.config.gpuTime, std::memory_order_release);
     g_skipFirst.store(there ? p.config.skipFirst : -1, std::memory_order_release);
     g_skipLast.store(there ? p.config.skipLast : -1, std::memory_order_release);
     if (there && p.config.noPause) g_patchPausedUntil.store(0, std::memory_order_release);
@@ -2421,6 +2471,7 @@ void OnReset(void* list) {
     info->binds.clear();
     info->tables.clear();
     info->shadowPasses = info->otherPasses = info->scenePasses = 0;
+    info->drawn.clear();
     info->depths.Clear();
     info->root[0] = info->root[1] = nullptr;
     ReleaseSRWLockExclusive(&info->lock);
@@ -2612,6 +2663,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     const bool camera = left.Usable() && left.native;
     if (eyes) stereo::gameeyes::NoteCamera(camera);
     UpdateCut(replay && eyes && camera && !g_removed.load(std::memory_order_acquire));
+    if (g_fence) listtimes::Poll(g_fence->GetCompletedValue(), g_gpuQueue);
     const bool newRule = eyes && !g_loadOld.load(std::memory_order_relaxed);
     const uint64_t copies = g_copyLists.exchange(0, std::memory_order_relaxed);
     ReplaySkip safety;
@@ -2700,7 +2752,9 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     // With `eyes`, the shadow-only lists are left out of the right eye's replay: it reads the maps the left eye's
     // lists drew (one map for both eyes, Genko NATIVE-STEREO.md B10), and their constants are not patched.
     std::vector<void*> replayLists;
+    std::vector<int> replayNumbers;  // their places in the frame
     replayLists.reserve(lists.size());
+    replayNumbers.reserve(lists.size());
     size_t shadowSkipped = 0, wordSkipped = 0;
     // `skiplists A B` (the bisect kit): the frame's lists A..B, numbered in the order the game submitted them (as
     // `lists` logs them), are left out of the right eye's replay; what they draw stays the left eye's.
@@ -2739,6 +2793,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             continue;
         }
         replayLists.push_back(l);
+        replayNumbers.push_back(static_cast<int>(index));
     }
     for (void* l : replayLists) {
         ListInfo* info = InfoOf(l, false);
@@ -2942,6 +2997,15 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     submit.reserve(lists.size() + 1);
     submit.push_back(ours);
     for (void* l : replayLists) submit.push_back(static_cast<ID3D12CommandList*>(l));
+    if (eyesNow && g_gpuTime.load(std::memory_order_relaxed)) {
+        ComPtr<ID3D12Device> device;
+        if (SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&device))) && listtimes::Due(device.Get(), 1000)) {
+            std::vector<listtimes::What> what;
+            what.reserve(replayLists.size());
+            for (size_t i = 0; i < replayLists.size(); ++i) what.push_back(Describe(replayLists[i], replayNumbers[i]));
+            listtimes::Weave(&submit, std::move(what));
+        }
+    }
     const int64_t listsQpc = Qpc();
     queue->ExecuteCommandLists(static_cast<UINT>(submit.size()), submit.data());
     const double listsMs = Ms(Qpc() - listsQpc);
@@ -2972,6 +3036,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         }
     }
     queue->Signal(g_fence.Get(), ++v);
+    listtimes::Queued(v);
     if (snapping) SnapWrite(v, snapSeq);
     g_listDone[li] = v;
     g_fenceValue.store(v, std::memory_order_release);

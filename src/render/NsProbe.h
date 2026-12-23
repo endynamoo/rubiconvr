@@ -48,6 +48,8 @@ void OnPresent();
 bool UploadCpu(uint64_t va, uint8_t** cpu, size_t* avail);
 // A render-target or depth descriptor's resource size (the probe's view map). False: not known.
 bool TargetSize(uint64_t handle, uint32_t* width, uint32_t* height);
+// The same with its format (a DXGI_FORMAT).
+bool TargetKind(uint64_t handle, uint32_t* width, uint32_t* height, int* format);
 // The same descriptor's resource, as a number to compare. It may be long gone: only NsReplay.cpp's OnPresent takes it as
 // a pointer, for a target this frame's own lists just drew with. 0: not known.
 uint64_t TargetId(uint64_t handle);
