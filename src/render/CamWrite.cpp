@@ -789,9 +789,14 @@ void ApplyNear(CamState& st, float want) {
 // --- end AC eyes ---
 
 // --- Each eye's temporal inputs: the frame's jitter as the camera's lens shift (`jitter on` in rubiconvr_upscale.txt), as the
-// near plane above: a value that is not ours is the game's, and goes back when no jitter is wanted. Where the shift lives was
-// read from the game's file, never seen live, so nothing is written unless what is there looks like one: ten finite numbers of
-// nearly 0, the same in every copy. ---
+// near plane above: a value that is not ours is the game's, and goes back when no jitter is wanted. Nothing is written unless what
+// is there looks like a lens shift: ten finite numbers of nearly 0, the same in every copy. ---
+upscale::temporal::ShiftBook g_shifts;  // g_camLock
+ShiftGroup GroupOf(upscale::temporal::LensShift s) {
+    ShiftGroup g;
+    for (size_t i = 0; i < bridge::layout::kShiftCopies; ++i) g.x[i] = s.x, g.y[i] = s.y;
+    return g;
+}
 bool ReadShift(uint64_t cam, ShiftGroup* out) {
     for (size_t i = 0; i < bridge::layout::kShiftCopies; ++i)
         if (!TryRead(&out->x[i], cam + bridge::layout::kShiftX[i], 4) || !TryRead(&out->y[i], cam + bridge::layout::kShiftY[i], 4)) return false;
@@ -821,7 +826,11 @@ void ApplyShift(CamState& st, const upscale::temporal::LensShift* want) {
     if (!bridge::Has(bridge::Feature::CameraWrite)) return;
     ShiftGroup cur;
     if (!ReadShift(st.ptr, &cur)) return;
-    const bool ours = st.shiftWrittenOk && SameShift(cur, st.shiftWritten);
+    // Ours: what we put here, or into another slot from which the game has copied it since.
+    const upscale::temporal::LensShift there{cur.x[0], cur.y[0]};
+    const bool here = st.shiftWrittenOk && SameShift(cur, st.shiftWritten);
+    const bool ours = here || (SameShift(cur, GroupOf(there)) && g_shifts.Ours(there));
+    if (ours && !here) st.shiftBase = GroupOf(g_shifts.Games(there));
     if (!want) {
         if (ours) WriteShift(st.ptr, st.shiftBase);
         st.shiftWrittenOk = false;
@@ -834,14 +843,15 @@ void ApplyShift(CamState& st, const upscale::temporal::LensShift* want) {
             return;
         }
         st.shiftBase = cur;
-        st.shiftBaseOk = true;
     }
+    st.shiftBaseOk = true;
     ShiftGroup w;
     for (size_t i = 0; i < bridge::layout::kShiftCopies; ++i) {
         w.x[i] = st.shiftBase.x[i] + want->x;
         w.y[i] = st.shiftBase.y[i] + want->y;
     }
     if (!SameShift(cur, w) && !WriteShift(st.ptr, w)) return;
+    g_shifts.Note({w.x[0], w.y[0]}, {st.shiftBase.x[0], st.shiftBase.y[0]});
     st.shiftWritten = w;
     st.shiftWrittenOk = true;
     eyeinputs::Live().NoteShift(1);

@@ -8,8 +8,9 @@ again. This page says where each comes from, what is built, and what still has t
 [guess]: neither.
 
 **State (2026-12-23): `fsr` with each eye's own history flew in run92 and is good: 72 of 72 pairs a second with their history, none failed, 1.7 to 2.1 ms an eye, 72 pictures a
-second throughout; far lines "better" than what ships, and nothing that bothers in quick turns, boosts and shots. The depth is there as section 2 b says. `jitter on` did not work: the
-shift was written, the game did not draw with it, and it was given up by itself after 1.3 s (section 2 c). `dlss` takes the same inputs and has never run. What ships is `spatial`.
+second throughout; far lines "better" than what ships, and nothing that bothers in quick turns, boosts and shots. The depth is there as section 2 b says. `jitter on` was given up by itself after 1.3 s: the frames were
+drawn with another offset than the one asked for. That was a fault of ours, mended since (section 2 c), not flown again yet. `dlss` takes the same inputs and has never run. What ships is
+`spatial`.
 The game's Antialiasing ships as DISABLE since the edges of our own (`edges smaa`), so section 1 describes HIGH, which a player may still set.**
 
 ## 1. The game's own TAA with two eyes (Antialiasing HIGH, as we ship)
@@ -91,7 +92,7 @@ threads and its queue do two copies more than today.
 | Colour | the eye's finished image, which we copy already; the HUD is not in it (the VR UI's split) | built |
 | Depth | the scene's depth target, copied beside the image, left before the replay and right after it | built |
 | Vectors | a compute pass of ours: the depth, this image's camera and the same eye's last one | built |
-| Jitter | the camera's own lens shift, written with the camera; told only if the frame's constants show it | built, place of the shift [static] |
+| Jitter | the camera's own lens shift, written with the camera; told only if the frame's constants show it | built; mended after run92 |
 | Planes | the frame's own projection: near 1 m, far 10 km [live] | built |
 | Exposure | the upscaler's own (auto) | as today |
 | Start again | first image, no camera, another size, a gap, a jump of 25 m or 60 degrees, no depth, the same frame twice | built |
@@ -127,11 +128,17 @@ threads and its queue do two copies more than today.
 
 ### c. The jitter
 
-- The game's camera has a lens shift, right (+0xE4 and four copies) and up (+0x108 and four copies), as a share of the image's height. The
-  projection's builder (+0x23A84B0) moves its window by it. [static] It is written with the camera, through the same checked
-  writes as the near plane, so culling, the scene and our right eye all follow it by themselves.
-- **Seen live in run92: it is not what the renderer takes.** The place reads 0 as expected and keeps what is written, but the frames' own projections show no offset. The jitter needs
-  another way in.
+- The game's camera has a lens shift, right (+0xE4 and four copies) and up (+0x108 and four copies), as a share of the image's height. It is written with the
+  camera, through the same checked writes as the near plane, so culling, the scene and our right eye all follow it by themselves.
+- **Its way to the picture** [static, 1.9.0.0]: slot 0, all six lens values, into the scene's own camera (+0x151EC1D, copied by +0x6BFE50); that one into the renderer's view
+  (+0x12904D0: the shift lands at the view's +0x98 and +0x9C); the view to the render thread (+0x2466FB0), whose projections are made by +0x23A7790: the window by
+  +0x23A84B0, which moves it by the shift, and then the game's own sub-pixel offset, in pixels, from the view's +0x74 and +0x78, if a byte at +0x4F71D85 says so.
+- **What went wrong in run92**: the game copies its slots from one another in every frame, 3 into 1 and 1 into 0. So what we found in slots 1 and 0 was mostly our own shift, copied, and we
+  took it for the game's and added ours to it: two or three jitters in the frame drawn. [static, and by our own code; the log did not say what was drawn with.] That the shift does arrive
+  is [live]: right after it was given up, 3 pairs were still drawn with an offset, which the game does not make with DISABLE. Now a value of ours is known in whichever slot it stands, and the log says what was
+  asked for and what was drawn.
+- **The game's own way**, the view's +0x74 and +0x78, is what Antialiasing HIGH feeds: two offsets by turns, (0, -0.167) and (-0.25, +0.167) px [live, in the flat game]. Who writes them was not found. It is not
+  needed as long as the lens shift does it.
 - Nothing is written unless all ten numbers there are nearly 0 and alike; else it is refused and the log says so.
 - The offsets are Halton (2, 3), 18 of them for 2082 -> 3151, for DLAA 16 (NVIDIA's guide wants at least that, AMD's rule would give 8). Both
   eyes of a frame share one; their histories are separate.
@@ -228,7 +235,7 @@ The game's Antialiasing stays as it ships (DISABLE) in all of them.
 | --- | --- | --- | --- |
 | 1. The look | `temporal probe` | the depth has a state at the end; the lens shift reads 0 "as expected" | state NOT KNOWN: no depth, stop here |
 | 2. A history without a jitter | `fsr` | `upscaling: fsr draws, FSR 4.1.2, Quality`; lines calmer, near things not doubled | `each picture by itself: ...` says what is missing. Trails on the world: vectors wrong; `temporal off` |
-| 3. The jitter | + `jitter on` | "our lens shift: written", "NOT as asked 0"; lines whole | "given up": not drawn with it. The picture shakes or blurs: `jitter off` |
+| 3. The jitter (given up in run92; mended since) | + `jitter on` | "our lens shift: written", "NOT as asked 0"; lines whole | "given up": not drawn with it. The picture shakes or blurs: `jitter off` |
 | 4. The game's vectors for what moves | not built | the probe shows RG16F with these settings | they are not made with DISABLE: way B |
 | 5. DLSS on the same inputs | `dlss`, on an NVIDIA card | as 3 | |
 

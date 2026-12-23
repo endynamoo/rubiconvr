@@ -354,6 +354,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   their approval before anybody may publish it, so we have to wait for that. It has never run on an NVIDIA card yet ([docs/DLSS.md](docs/DLSS.md)).
 - 🧪 **Turning FSR on no longer stops the picture for a moment:** AMD's part is made ready beside the game, and the usual picture stays until it is
   ([docs/UPSCALE.md](docs/UPSCALE.md#no-stall-at-the-start-2026-12-23)).
+- 🧪 **FSR can gather finer detail (off until it has been tried):** with `jitter on` in `rubiconvr_upscale.txt` the camera moves by less than a pixel from picture to
+  picture; the first try asked for one offset and got two or three ([docs/EYE-TEMPORAL.md](docs/EYE-TEMPORAL.md#c-the-jitter)).
 - 🧪 **The mod keeps going when AMD's upscaler does not:** an error inside AMD's file could have closed the game; now you get the usual picture and a line in the log. And only
   AMD's own file is loaded, unless you name another ([docs/UPSCALE.md](docs/UPSCALE.md#whose-file-it-is-2026-12-23)).
 - 🧪 **The flicker meter also finds whole flashes (untested in the headset):** with `jumps` in `rubiconvr_flicker.txt` it says when a
