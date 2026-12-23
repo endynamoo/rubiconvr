@@ -77,8 +77,8 @@ int main() {
     Check(dark < frame9.size() / 3, "a later frame is whole, not only what changed");
     draw(gif, 100000, &a);
     Check(a, "the count of frames goes round");
-    draw(root + L"/assets/icon/eye.png", 3, &a);
-    Check(a, "a PNG is a film of one frame");
+    draw(root + L"/assets/ns-right-eye-before-after.jpg", 3, &a);
+    Check(a, "a JPG is a film of one frame");
     draw(root + L"/assets/none.gif", 0, &a);
     Check(!a, "a missing file: no");
     wchar_t temp[MAX_PATH]{}, file[MAX_PATH]{};

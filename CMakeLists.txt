@@ -784,7 +784,15 @@ rv_selftest(render_size_selftest)
 # The real rubiconvr.asi in a guarded process (cmake/TrustedFiles.cmake): its hooks under Control Flow Guard, on WARP.
 rv_selftest(guarded_host_selftest)
 target_compile_definitions(guarded_host_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
-add_dependencies(guarded_host_selftest rubiconvr)
+# Its "game", a program of its own so that the test never copies itself (tests/guarded_host_selftest.cpp says why).
+add_executable(guarded_game tests/guarded_host_selftest.cpp)
+target_include_directories(guarded_game PRIVATE src)
+target_compile_definitions(guarded_game PRIVATE RV_GUARDED_GAME WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_compile_options(guarded_game PRIVATE /permissive- /utf-8 /W3)
+rv_trusted_build(guarded_game)
+set_target_properties(guarded_game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}")
+add_dependencies(guarded_host_selftest rubiconvr guarded_game)
 # Background focus (src/platform/BackgroundFocus.cpp, docs/BACKGROUND-FOCUS.md): the game kept focused
 # while the headset shows it; the switch, the messages hidden and the calls answered are pure
 # (src/platform/FocusRules.h).
