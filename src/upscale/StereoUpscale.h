@@ -16,7 +16,9 @@
 //     swapchain image. The eye images are the game's finished frames: no depth and no motion vectors
 //     (the replayed right eye has neither of its own yet), so each dispatch is a fresh history (reset),
 //     zero vectors, no jitter: FSR's single-frame path. The temporal path waits for each eye's depth and
-//     vectors (docs/UPSCALE.md "The gap").
+//     vectors (docs/UPSCALE.md "The gap");
+//     `dlss`: the same way with NVIDIA's DLSS (docs/DLSS.md; only in a build with RUBICONVR_DLSS and on an NVIDIA RTX card),
+//     then RCAS. It waits for SetSceneInputs below: until then `spatial` draws, and the log says so.
 // - Once a second: the sizes, the mode and the GPU time per eye in the log ("upscale: per second").
 // Never lowers or caps the headset's frame rate; no dynamic resolution.
 
@@ -29,6 +31,10 @@
 #include "upscale/StereoUpscaleMath.h"
 #include "xr/EyeSource.h"
 
+namespace rv::upscale {
+struct EyeInputs;  // upscale/EyeUpscaler.h
+}
+
 namespace rv::upscale::eyes {
 
 // The mod's thread, at start (before the XR thread): reads rubiconvr_upscale.txt (logged). With the file
@@ -40,6 +46,24 @@ void Configure(const std::wstring& exeDir);
 // The XR thread: the session's device, its queue and that queue's fence (and last signalled value).
 void Begin(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Fence* fence, uint64_t* fenceValue);
 void End();
+
+// Each eye's own scene, from the part of the mod that knows it: what `dlss` waits for, and what makes `fsr` more than a
+// single-frame upscaler. The one place where it comes in (docs/DLSS.md "The inputs").
+struct SceneInputs {
+    // What `fill` gives: is the colour HDR or finished (perceptual), is the depth reversed, do the vectors hold the
+    // jitter, is there an exposure texture (autoExposure false). A change makes both eyes' features again (a hitch).
+    InputShape shape;
+    // Called on the XR thread for each eye of each new pair, while `list` is being recorded; it may record into it (its
+    // descriptor heaps and pipeline need not be put back). `*x` comes filled for a frame without any: put in depth,
+    // motionVectors, mvScale, jitter, the camera's nearM, farM, preExposure, `frame` (gameReset, ownPrevious, gameFrameMs, how
+    // far the eye moved), and exposure if there is one. The textures hold the eye's kept part (`plan`: srcX, srcY, srcW x srcH
+    // of the game's image) with its corner at (0, 0), x->render in size, in NON_PIXEL_SHADER_RESOURCE, and stay alive until
+    // the list is done. x->color is that part of the finished image; another one must be as finished, since what comes out
+    // goes straight to the headset. False: nothing for this image (EASU draws it, and the next pair is asked again).
+    bool (*fill)(ID3D12GraphicsCommandList* list, int eye, const stereo::EyeImage& image, const EyePlan& plan, EyeInputs* x) = nullptr;
+};
+// The XR thread, or before its session. An empty one takes them away again.
+void SetSceneInputs(const SceneInputs& inputs);
 
 // Each headset frame: re-reads the file when it changed (looked at once a second); the per-second line.
 void Poll();

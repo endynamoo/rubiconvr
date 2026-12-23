@@ -422,6 +422,7 @@ inline Removal PlanRemoval(Files& fs, const Places& at, const Keep& keep) {
             if (launch::IsBackupName(name)) (keep.saves ? r.kept : r.trees).push_back(at.data + kSaveBackups + name + L"\\");
         }
         if (fs.Exists(at.data + kSaveBackups)) r.emptied.push_back(at.data + kSaveBackups);
+        if (fs.Exists(at.data + kNgx)) r.trees.push_back(at.data + kNgx);
         if (fs.Exists(at.data)) r.emptied.push_back(at.data);
     }
     return r;

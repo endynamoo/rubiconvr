@@ -36,7 +36,12 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_vrik.txt",
      "arms on\nat pose\naim_offset -22 0 0\narm_length 1.1\narm_stretch 0.4\ntorso_limit 180\nmuzzle 3.6 0.37 0\n"},
     {L"rubiconvr_vr_ui.txt", "on\ntilt 0\n"},
+#ifdef RUBICONVR_DLSS
+    // The NVIDIA test build (docs/DLSS.md): DLSS where it can be, `spatial` as ever on every other card.
+    {L"rubiconvr_upscale.txt", "dlss\nsharpness 1\n"},
+#else
     {L"rubiconvr_upscale.txt", "spatial\nsharpness 1\n"},
+#endif
     {L"rubiconvr_pace.txt", "on\nbuffer\n"},
     {L"rubiconvr_body_lock.txt", "on\n"},
     {L"rubiconvr_boost_steer.txt", "on\n"},
