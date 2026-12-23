@@ -35,7 +35,7 @@ PickStamp Pick();
 
 struct HeadsetFrameInfo {
     PickStamp pick;
-    int64_t periodNs = 0;     // xrWaitFrame's predictedDisplayPeriod
+    int64_t periodNs = 0;     // the headset's, as measured (pace/HeadsetRate.h)
     bool showing = false;     // this headset frame shows the game (the stereo layer or the screen)
     bool newImage = false;    // ... and got a new pair (or a new image for the screen)
     int64_t poseAgeFrames = -1;  // a new pair: headset frames since the pose it was drawn with (-1: not known)
