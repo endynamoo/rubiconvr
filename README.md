@@ -108,19 +108,20 @@ The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 Newest first. Everything here was watched in the headset. Unless a caption says otherwise, a clip is the flat game window,
 recorded on the PC; the pilot name is blurred.
 
-**Every kind of legs plays in VR.** These three clips are from the game's own training lessons, one eye's view, in the build we are testing now.
+**Every kind of legs plays in VR, and on every one the arms are yours.** These three clips are from the game's own training lessons, one eye's view, in the
+build we are testing now; it comes with the flicker hotfix.
 
 <p align="center">
-  <img src="assets/legs-tank.gif" width="600" alt="From the head of a tank AC in yellow and green camouflage: both big arm guns fire side by side again and again and light up the floor">
+  <img src="assets/legs-tank.gif" width="600" alt="From the head of a tank AC in yellow and green camouflage: the left gun comes up while the right one fires, both fire, then both guns are lifted and turned, each on its own">
 </p>
 
-*Tank treads (day two): low, heavy, and both guns at once.*
+*Tank treads (day two): each gun goes where the player's own hand goes.*
 
 <p align="center">
-  <img src="assets/legs-four.gif" width="600" alt="From the head of a four-legged AC: a long rifle comes up, crackles and fires down a long hall, and an explosion goes off at its end">
+  <img src="assets/legs-four.gif" width="600" alt="From the head of a four-legged AC: both long guns are aimed down a hall, fire, explosions go off far away, then the guns are lowered and raised again">
 </p>
 
-*Four legs (day two): a long rifle, a long hall, and something at the end of it that blows up.*
+*Four legs (day two): two long guns, one in each hand, and a long hall to use them in.*
 
 <p align="center">
   <img src="assets/legs-reverse-joint.gif" width="600" alt="From the head of a yellow AC on reverse joints: a rifle in each hand, a boost past a red wall of light through an explosion, and tracers passing on both sides">
@@ -317,7 +318,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
 - ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
-  eyes needs some tuning. On four legs and tank treads the arms still move and aim by the game, not by your hands; that is being fixed (#59).
+  eyes needs some tuning (#59). On four legs and tank treads the arms moved and aimed by the game at first; now they follow your hands there too (#60).
 - 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
   and weight for your guns come with it (#56, #57, #58).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
