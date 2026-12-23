@@ -99,6 +99,9 @@ own. Until then `spatial` draws, at the size it will have after (`upscaling: sta
 - A session that ends waits a second and a half for the job, no longer; then it is left to end by itself, and nothing new begins before it has.
 - Textures of the history and of the game's depth are made without having Windows clear them (0.15 s in run92): each is written before it is read.
 
+**Seen live in run94**, FSR chosen on the launcher's front page: contexts in 0.16 s and the first picture in 2.2 s, both aside; Standard drew meanwhile, and then every pair of the 72 a second
+with its history.
+
 In the log: `upscale: FSR is ready: contexts in ... ms, the first picture in ... ms, both aside`, `dlss: ready: ...`. `stereo_upscale_selftest --gpu` measures how long one
 picture took its caller while FSR was made: 8 ms at most, with 170 ms of work aside.
 

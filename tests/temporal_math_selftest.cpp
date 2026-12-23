@@ -169,7 +169,7 @@ int main() {
             ShiftBook book;
             LensShift slot[3];  // 3, 1, 0
             bool once = true, back = true;
-            const int32_t phases = JitterPhaseCount(1576, 3151);
+            const int32_t phases = JitterPhaseCount(1575, 3151);
             for (int frame = 0; frame < 4 * phases; ++frame) {
                 const LensShift want = ShiftOf(JitterOffset(frame, phases), kH);
                 const LensShift right{games.x + want.x, games.y + want.y};
@@ -184,7 +184,8 @@ int main() {
                     back &= book.Ours(slot[i]) && std::fabs(book.Games(slot[i]).x - games.x) < 1e-9f && std::fabs(book.Games(slot[i]).y - games.y) < 1e-9f;
                 }
             }
-            Check(phases == 32 && once, "copied from slot to slot by the game, our shift is there once, on top of the game's own");
+            Check(phases == 32, "1575 -> 3151 across, half the size: 32 phases, as many as the book keeps");
+            Check(once, "copied from slot to slot by the game, our shift is there once, on top of the game's own");
             Check(back && !book.Ours(games), "... and the game's own is known under it");
         }
     }
