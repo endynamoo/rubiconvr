@@ -70,7 +70,7 @@ inline Rect Cross(const Rect& a, const Rect& b) {
 // --- Text and shapes ---------------------------------------------------------------------------------------------
 
 enum class Type {
-    Hero,    // START
+    Hero,    // PLAY
     Title,   // a page's name
     Head,    // a heading: small spaced capitals
     Strong,  // a setting's name, a card's name
@@ -244,7 +244,7 @@ struct Input {
 // Wait: being looked up. Good: fine. Note: worth knowing, stops nothing. Bad: must be mended first.
 enum class Level { Wait, Good, Note, Bad };
 
-// Test: the flask, for a feature that is off because it is not trusted yet.
+// Test: the flask, for a feature that is not proven in the headset yet, on or off.
 enum class Mark { None, Test };
 
 enum class ButtonKind {

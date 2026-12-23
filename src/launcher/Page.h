@@ -25,14 +25,43 @@ struct Question {
     std::function<void()> then;       // after `yes`
 };
 
-// One thing the start needs or the player should know: Home shows them, worst first; the System page shows all.
+// One thing the start needs or the player should know: a lamp on Home, a row on the System page.
 struct Finding {
     Level level = Level::Wait;
     std::wstring name;                // "Game", "Headset"
     std::wstring text;                // one short sentence: what is so, or what is missing
     std::wstring fix;                 // the button's one word; empty: none
     std::function<void()> mend;       // what the button does
-    bool stops = false;               // START cannot work until this is mended
+    bool stops = false;               // Play cannot work until this is mended
+};
+
+// What a button does. One word; an empty word: no button.
+struct Action {
+    std::wstring word;
+    std::function<void()> press;
+};
+
+// Where the player stands, from "not installed" to "ready": Home is one big button and one sentence, and both come from
+// here. The installer says it (Stand StandNow(Host&)), at once, from its last look; it calls Host::Redraw() when it changes.
+//
+//   stage         the big button   the sentence under it, for example
+//   Looking       Play, grey       Looking for the game.
+//   NoGame        Browse           Armored Core VI was not found. Choose the folder it is in.
+//   NotInstalled  Install          Your saves are backed up first. The game's own files are not changed.
+//   Installing    Install, grey    Checking the files.                (with `part`, how far it is)
+//   Ready         Play             Ready.
+//   UpdateThere   Play             Version 0.1.1 is out.              (`second`: Update)
+//   GameRunning   Play, grey       The game is running.
+//   Wrong         Repair, Recheck  A file of the mod is damaged.      (what mends it is the big button)
+enum class Stage { Looking, NoGame, NotInstalled, Installing, Ready, UpdateThere, GameRunning, Wrong };
+struct Stand {
+    Stage stage = Stage::Looking;
+    std::wstring line;               // the one plain sentence
+    float part = -1;                 // Installing: 0 to 1; below 0: no telling
+    Action big;                      // the word "Play" without a `press`: the shell starts the game
+    Action second;                   // beside the sentence, small; empty: none
+    std::vector<Finding> findings;   // each thing looked at; Home shows one lamp each
+    bool Installed() const { return stage != Stage::Looking && stage != Stage::NoGame && stage != Stage::NotInstalled && stage != Stage::Installing; }
 };
 
 struct Places {
@@ -55,6 +84,8 @@ struct Host {
     // To another page, by its name.
     virtual void Go(std::wstring_view page) = 0;
     virtual void Close() = 0;
+    // While `why` is not empty the window does not close but says it ("The files are being replaced."). Empty: it may again.
+    virtual void KeepOpen(std::wstring why) = 0;
 
     virtual const Places& Where() const = 0;
     virtual bool GameRunning() = 0;                       // asks Windows each time: not in Show()
@@ -76,7 +107,7 @@ struct Page {
     // Everything on the page, top to bottom (Kit.h). Called for each event and each drawing; it scrolls by itself.
     virtual void Show(Kit& kit) = 0;
 
-    // The page comes into view, or the player leaves it (another page, START, the window closes): read, save.
+    // The page comes into view, or the player leaves it (another page, Play, the window closes): read, save.
     virtual void Open() {}
     virtual void Leave() {}
 

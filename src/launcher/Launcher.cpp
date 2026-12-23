@@ -1,4 +1,5 @@
-// RubiconVR.exe: the Rubicon Eyes launcher (M0). One button, "Start in VR":
+// RubiconVR.exe: the Rubicon Eyes launcher. This file is the start itself and the command line; the window is Shell.cpp,
+// its pages Pages.cpp (docs/LAUNCHER-DESIGN.md). START, or --start:
 //   1. finds the game through Steam's libraries (Vdf.h);
 //   2. refuses while Easy Anti-Cheat, the game itself, or no Steam is running (detection only:
 //      it never stops, changes or blocks Easy Anti-Cheat; LaunchRules.h);
@@ -15,7 +16,7 @@
 // The game's code is never changed from here (it ships Arxan anti-tamper); only our DLL is loaded.
 //   Before 4 (headset resolution): asks the OpenXR runtime for the headset's recommended per-eye
 //   size (an instance, no session), multiplies it by the player's percentage (launcher.ini "scale",
-//   the window's -10% / +10%, --scale N), and writes that size into the game's GraphicsConfig.xml
+//   the Graphics page, --scale N), and writes that size into the game's GraphicsConfig.xml
 //   after backing it up into %LOCALAPPDATA%\RubiconVR\graphics-backups (the very first backup is kept
 //   forever; "Restore my graphics settings" and --restore-graphics put it back). No headset: the
 //   game's settings stay as they are. GameResolution.h, GraphicsConfig.h and Ini.h hold the logic.
@@ -25,14 +26,13 @@
 // writing nothing but its log; --start does all of it without the window (a developer's test cycle),
 // printing each step. The log: %LOCALAPPDATA%\RubiconVR\launcher.log.
 // Other switches: --scale N (saves the percentage, 50..200 in steps of 10; with --dry-run only used
-// for that run), --restore-graphics (puts the first GraphicsConfig.xml backup back).
+// for that run), --restore-graphics (puts the first GraphicsConfig.xml backup back), --page NAME (opens the window there),
+// --shot NAME FILE.png [--percent 150] (draws that page into a picture, with example values; starts, reads and changes nothing).
 //
 // Small patterns follow Genkō: Fallen Tsushima's launcher (endynamoo/tsushimavr, MIT, same author),
 // src/launcher/Launcher.cpp at commit 088f0ed6b: the Steam folder search (FindGame), the process
-// snapshot (GameRunning), ExeDir/WithSlash, and its plain one-paragraph messages. Its pages are not
-// ported.
+// snapshot (GameRunning), ExeDir/WithSlash, and its plain one-paragraph messages.
 #include <windows.h>
-#include <commctrl.h>
 #include <sal.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -40,6 +40,7 @@
 
 #include <openxr/openxr.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -55,12 +56,12 @@
 #include "launcher/GraphicsConfig.h"
 #include "launcher/Ini.h"
 #include "launcher/LaunchRules.h"
+#include "launcher/Shell.h"
+#include "launcher/Start.h"
 #include "launcher/Vdf.h"
 #include "mod_version.h"
 
-namespace {
-
-using namespace rv;
+namespace rv::start {
 
 // --- Text and files -------------------------------------------------------------------------
 
@@ -132,8 +133,10 @@ std::string ReadText(const std::wstring& path) {
 // --- The log: %LOCALAPPDATA%\RubiconVR\launcher.log ---------------------------------------------
 // One short write per line (the launcher writes few); past 1 MB it moves to launcher.1.log.
 
-std::wstring g_dataDir;  // %LOCALAPPDATA%\RubiconVR\ (created at start)
-int g_scale = 100;       // the game's resolution in percent of the headset's (launcher.ini "scale")
+static std::wstring g_dataDir;    // %LOCALAPPDATA%\RubiconVR\ (created at start)
+std::atomic<int> g_scale{100};  // the game's resolution in percent of the headset's (launcher.ini "scale")
+
+std::wstring DataDir() { return g_dataDir; }
 
 void Log(_Printf_format_string_ const char* fmt, ...) {
     char line[2048];
@@ -187,12 +190,6 @@ void OpenOutput() {
 }
 
 // --- Finding the game ---------------------------------------------------------------------
-
-struct Game {
-    std::wstring dir;  // ...\Game\ (ends in a slash); empty when not found
-    std::wstring exe;  // dir + armoredcore6.exe
-    size_t librariesSearched = 0;
-};
 
 Game FindGame() {
     Game game;
@@ -396,14 +393,6 @@ bool SaveScale(int percent) {
 
 // --- The headset: its recommended per-eye size, from the OpenXR runtime ---------------------
 
-struct Headset {
-    bool found = false;
-    std::string runtime;  // "VirtualDesktopXR 1.0.10"
-    std::string system;   // the runtime's name for the headset
-    int eyeWidth = 0, eyeHeight = 0, maxWidth = 0, maxHeight = 0;
-    std::wstring why;  // when !found, for the player
-};
-
 std::string XrVersion(XrVersion v) {
     return std::to_string(XR_VERSION_MAJOR(v)) + "." + std::to_string(XR_VERSION_MINOR(v)) + "." +
            std::to_string(XR_VERSION_PATCH(v));
@@ -468,7 +457,7 @@ Headset ReadHeadset() {
 
 // ReadHeadset on its own thread, waited for up to `seconds`: a runtime that hangs (SteamVR starting
 // up) never hangs the launcher.
-Headset ProbeHeadset(DWORD seconds) {
+Headset ProbeHeadset(unsigned long seconds) {
     auto result = std::make_shared<Headset>();
     auto* arg = new std::shared_ptr<Headset>(result);
     HANDLE thread = CreateThread(
@@ -776,13 +765,6 @@ bool InjectMod(const PROCESS_INFORMATION& pi, const std::wstring& dll, std::wstr
 
 // --- Start in VR --------------------------------------------------------------------------
 
-struct Outcome {
-    bool started = false;  // the game runs with the mod (a dry run: would)
-    std::wstring message;  // for the window
-};
-
-using Status = std::function<void(const std::wstring&)>;
-
 // After the resume: Steam may restart the game through its own path (SteamAPI_RestartAppIfNecessary,
 // docs/RE-NOTES.md), which ends our process and starts start_protected_game.exe with Easy
 // Anti-Cheat. Watched for 15 s; that new process is never touched.
@@ -951,176 +933,10 @@ Outcome StartInVr(bool dryRun, const Status& status) {
     return out;
 }
 
-// --- The window ---------------------------------------------------------------------------
+}  // namespace rv::start
 
-constexpr UINT kStatusMessage = WM_APP + 1;  // lParam: a new std::wstring, the window deletes it
-constexpr UINT kDoneMessage = WM_APP + 2;    // lParam: a new std::wstring
-constexpr UINT kHeadsetMessage = WM_APP + 3; // lParam: a new Headset
-constexpr int kStartId = 101;
-constexpr int kLogId = 102;
-constexpr int kScaleDownId = 103;
-constexpr int kScaleUpId = 104;
-constexpr int kRestoreId = 105;
-
-HWND g_window = nullptr;
-HWND g_status = nullptr;
-HWND g_start = nullptr;
-HWND g_resolution = nullptr;
-HFONT g_font = nullptr;
-std::wstring g_statusText;
-bool g_busy = false;
-bool g_headsetKnown = false;
-Headset g_headset;
-
-void SetStatus(const std::wstring& text) {
-    g_statusText = text;
-    SetWindowTextW(g_status, g_statusText.c_str());
-}
-
-void ShowResolution() {
-    const std::wstring scale = L"Scale " + std::to_wstring(g_scale) + L"%. ";
-    SetWindowTextW(g_resolution, (scale + (g_headsetKnown ? HeadsetLine(g_headset, g_scale)
-                                                          : std::wstring(L"Looking for the headset...")))
-                                     .c_str());
-}
-
-DWORD WINAPI HeadsetThread(void*) {
-    PostMessageW(g_window, kHeadsetMessage, 0, reinterpret_cast<LPARAM>(new Headset(ProbeHeadset(20))));
-    return 0;
-}
-
-DWORD WINAPI StartThread(void*) {
-    const Outcome outcome = StartInVr(false, [](const std::wstring& line) {
-        PostMessageW(g_window, kStatusMessage, 0, reinterpret_cast<LPARAM>(new std::wstring(line)));
-    });
-    PostMessageW(g_window, kDoneMessage, 0, reinterpret_cast<LPARAM>(new std::wstring(outcome.message)));
-    return 0;
-}
-
-LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    switch (msg) {
-        case WM_COMMAND:
-            if (LOWORD(wParam) == kStartId && !g_busy) {
-                g_busy = true;
-                EnableWindow(g_start, FALSE);
-                SetStatus(L"Starting...");
-                if (HANDLE thread = CreateThread(nullptr, 0, StartThread, nullptr, 0, nullptr)) {
-                    CloseHandle(thread);
-                } else {
-                    g_busy = false;
-                    EnableWindow(g_start, TRUE);
-                    SetStatus(L"Could not start (no thread).");
-                }
-            } else if (LOWORD(wParam) == kLogId) {
-                ShellExecuteW(hwnd, L"open", (g_dataDir + L"launcher.log").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            } else if ((LOWORD(wParam) == kScaleDownId || LOWORD(wParam) == kScaleUpId) && !g_busy) {
-                g_scale = res::StepScale(g_scale, LOWORD(wParam) == kScaleUpId ? 1 : -1);
-                SaveScale(g_scale);
-                ShowResolution();
-            } else if (LOWORD(wParam) == kRestoreId && !g_busy) {
-                SetStatus(RestoreGraphics());
-            }
-            return 0;
-        case kHeadsetMessage: {
-            std::unique_ptr<Headset> headset(reinterpret_cast<Headset*>(lParam));
-            g_headset = *headset;
-            g_headsetKnown = true;
-            ShowResolution();
-            return 0;
-        }
-        case kStatusMessage:
-        case kDoneMessage: {
-            std::wstring* text = reinterpret_cast<std::wstring*>(lParam);
-            SetStatus(*text);
-            delete text;
-            if (msg == kDoneMessage) {
-                g_busy = false;
-                EnableWindow(g_start, TRUE);
-            }
-            return 0;
-        }
-        case WM_CTLCOLORSTATIC:
-            SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
-            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
-        case WM_CLOSE:
-            // Closing mid-start could leave a suspended game behind: the start finishes first.
-            if (g_busy) {
-                SetStatus(g_statusText + L"\n\n(Please wait: the start is still running.)");
-                return 0;
-            }
-            DestroyWindow(hwnd);
-            return 0;
-        case WM_DESTROY:
-            PostQuitMessage(0);
-            return 0;
-        default:
-            return DefWindowProcW(hwnd, msg, wParam, lParam);
-    }
-}
-
-int RunWindow(HINSTANCE instance) {
-    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES};
-    InitCommonControlsEx(&icc);
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = WindowProc;
-    wc.hInstance = instance;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));  // Launcher.rc
-    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-    wc.lpszClassName = L"RubiconVRLauncher";
-    RegisterClassW(&wc);
-
-    const UINT dpi = GetDpiForSystem();
-    auto px = [dpi](int v) { return MulDiv(v, static_cast<int>(dpi), 96); };
-    NONCLIENTMETRICSW metrics{sizeof(metrics)};
-    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi);
-    g_font = CreateFontIndirectW(&metrics.lfMessageFont);
-
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT frame{0, 0, px(520), px(348)};
-    AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
-    g_window = CreateWindowExW(0, wc.lpszClassName, L"Rubicon Eyes", style, CW_USEDEFAULT, CW_USEDEFAULT,
-                               frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, nullptr);
-    if (!g_window) return 1;
-    const std::wstring intro = L"Rubicon Eyes " + Wide(RUBICONVR_VERSION) +
-                               L": Armored Core VI in VR.\nVR play is offline, without Easy Anti-Cheat. Your saves "
-                               L"are backed up before each start.";
-    HWND label = CreateWindowExW(0, L"STATIC", intro.c_str(), WS_CHILD | WS_VISIBLE, px(16), px(14), px(488), px(44),
-                                 g_window, nullptr, instance, nullptr);
-    g_start = CreateWindowExW(0, L"BUTTON", L"Start in VR", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                              px(16), px(66), px(160), px(34), g_window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kStartId)), instance,
-                              nullptr);
-    HWND logButton = CreateWindowExW(0, L"BUTTON", L"Log", WS_CHILD | WS_VISIBLE | WS_TABSTOP, px(186), px(66), px(80),
-                                     px(34), g_window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLogId)), instance, nullptr);
-    g_resolution = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, px(16), px(112), px(488), px(42),
-                                   g_window, nullptr, instance, nullptr);
-    auto button = [&](const wchar_t* text, int x, int width, int id) {
-        return CreateWindowExW(0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP, px(x), px(158), px(width),
-                               px(30), g_window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
-    };
-    HWND down = button(L"\u221210%", 16, 70, kScaleDownId);
-    HWND up = button(L"+10%", 94, 70, kScaleUpId);
-    HWND restore = button(L"Restore my graphics settings", 186, 220, kRestoreId);
-    g_status = CreateWindowExW(0, L"STATIC", L"Ready.", WS_CHILD | WS_VISIBLE, px(16), px(202), px(488), px(132),
-                               g_window, nullptr, instance, nullptr);
-    for (HWND control : {label, g_start, logButton, g_resolution, down, up, restore, g_status}) {
-        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    }
-    ShowResolution();
-    if (HANDLE thread = CreateThread(nullptr, 0, HeadsetThread, nullptr, 0, nullptr)) CloseHandle(thread);
-    ShowWindow(g_window, SW_SHOWNORMAL);
-    MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (!IsDialogMessageW(g_window, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    DeleteObject(g_font);
-    return 0;
-}
-
-}  // namespace
+using namespace rv;
+using namespace rv::start;
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     g_dataDir = KnownFolder(FOLDERID_LocalAppData);
@@ -1131,7 +947,8 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool dryRun = false, start = false, restore = false, scaleGiven = false, scaleBad = false;
-    int scale = 0;
+    int scale = 0, percent = 100;
+    std::wstring page, picture;
     for (int i = 1; argv && i < argc; ++i) {
         if (launch::IEquals(argv[i], L"--dry-run")) {
             dryRun = true;
@@ -1146,6 +963,13 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
             scaleBad = i + 1 >= argc || !end || *end != L'\0' || end == argv[i + 1];
             scale = static_cast<int>(n < 0 ? 0 : (n > 1000 ? 1000 : n));
             ++i;
+        } else if (launch::IEquals(argv[i], L"--page") && i + 1 < argc) {
+            page = argv[++i];
+        } else if (launch::IEquals(argv[i], L"--shot") && i + 2 < argc) {
+            page = argv[i + 1], picture = argv[i + 2];
+            i += 2;
+        } else if (launch::IEquals(argv[i], L"--percent") && i + 1 < argc) {
+            percent = _wtoi(argv[++i]);
         }
     }
     LocalFree(argv);
@@ -1181,5 +1005,13 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         Print(outcome.message);
         return outcome.started ? 0 : 2;
     }
-    return RunWindow(instance);
+    ui::ShellWords words;
+    words.page = page, words.picture = picture, words.percent = percent;
+    if (!picture.empty()) {
+        OpenOutput();
+        const std::wstring said = ui::ShotPage(words);
+        Print(said.empty() ? L"Drawn: " + picture : said);
+        return said.empty() ? 0 : 1;
+    }
+    return ui::RunShell(instance, words);
 }
