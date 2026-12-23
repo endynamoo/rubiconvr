@@ -1,9 +1,11 @@
 // Each eye's image upscaled on its way to the headset (upscale/StereoUpscale.h). Written new for Rubicon Eyes.
 #include "upscale/StereoUpscale.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -127,16 +129,7 @@ std::string Narrow(const std::wstring& w) {
 
 std::wstring Widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
 
-bool ReadText(const std::wstring& path, std::string* out) {
-    FILE* f = _wfopen(path.c_str(), L"rb");
-    if (!f) return false;
-    char buf[1024];
-    size_t n;
-    out->clear();
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0 && out->size() < 65536) out->append(buf, n);
-    std::fclose(f);
-    return true;
-}
+bool ReadText(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
 
 std::string Join(const std::vector<std::string>& v) {
     std::string s;
@@ -433,7 +426,7 @@ void ReleaseSession() {
 void Configure(const std::wstring& exeDir) {
     g_path = exeDir + kUpscaleFile;
     WIN32_FILE_ATTRIBUTE_DATA a{};
-    g_fileAtStart = GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &a) != 0;
+    g_fileAtStart = switches::Attributes(g_path, &a);
     if (!g_fileAtStart) {
         Log("upscale: %ls is not next to the game: each eye's image goes to the headset as it is (no upscaling)",
             kUpscaleFile);
@@ -511,13 +504,44 @@ void End() {
     g_fenceValue = nullptr;
 }
 
+namespace {
+// Each eye's kept part and its image's size, for other threads: x, y, w, h and the image's w, h (a side is at most 16384).
+std::atomic<uint64_t> g_keptPart[kEyes]{}, g_keptOf[kEyes]{};
+std::atomic<uint64_t> g_keptAtMs{0};  // 0: the whole images
+}  // namespace
+
+void NoteKept(const EyePlan* plans) {
+    if (!plans) {
+        g_keptAtMs.store(0, std::memory_order_release);
+        return;
+    }
+    for (int e = 0; e < kEyes; ++e) {
+        const EyePlan& p = plans[e];
+        g_keptPart[e].store(static_cast<uint64_t>(p.srcX) << 48 | static_cast<uint64_t>(p.srcY) << 32 |
+                                static_cast<uint64_t>(p.srcW) << 16 | p.srcH, std::memory_order_relaxed);
+        g_keptOf[e].store(static_cast<uint64_t>(p.imgW) << 32 | p.imgH, std::memory_order_relaxed);
+    }
+    g_keptAtMs.store(GetTickCount64(), std::memory_order_release);
+}
+
+bool Kept(uint64_t maxAgeMs, nstereo::KeptPart out[2]) {
+    const uint64_t at = g_keptAtMs.load(std::memory_order_acquire);
+    if (!at || GetTickCount64() - at > maxAgeMs) return false;
+    for (int e = 0; e < kEyes; ++e) {
+        const uint64_t part = g_keptPart[e].load(std::memory_order_relaxed), of = g_keptOf[e].load(std::memory_order_relaxed);
+        out[e] = {static_cast<uint32_t>(part >> 48), static_cast<uint32_t>(part >> 32 & 0xFFFF), static_cast<uint32_t>(part >> 16 & 0xFFFF),
+                  static_cast<uint32_t>(part & 0xFFFF), static_cast<uint32_t>(of >> 32), static_cast<uint32_t>(of & 0xFFFFFFFF)};
+    }
+    return true;
+}
+
 void Poll() {
     if (!g_fileAtStart) return;
     const uint64_t now = GetTickCount64();
     if (now - g_lastLook >= kLookMs) {
         g_lastLook = now;
         WIN32_FILE_ATTRIBUTE_DATA a{};
-        const bool there = GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &a) != 0;
+        const bool there = switches::Attributes(g_path, &a);
         if (!there && g_fileThere) {
             g_fileThere = false;
             g_set.mode = EyeMode::Off;

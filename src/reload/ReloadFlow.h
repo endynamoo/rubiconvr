@@ -929,6 +929,10 @@ private:
         stage_ = Stage::Seating;
     }
 
+    // How long a weapon just loaded may go without its rounds: all that the game's count has left may still run (a weapon whose
+    // parts are being learned, `time game`), and half a second more.
+    float Settles(int w) const { return last_[w].reloading ? std::max(kSettle, std::min(last_[w].left, 2 * kSettle) + 0.5f) : kSettle; }
+
     // PartWork's events, as weapon `w`'s. The one that shuts the last part loads it.
     auto PartSay(int w) {
         return [this, w](Event e, int part, bool byHand, bool perfect, int left) {
@@ -939,7 +943,7 @@ private:
             s.perfect = perfect;
             if (e == Event::PartShut && left == 0) {
                 s.bonus = perfect ? work_[w].Bonus() : 0;
-                settle_[w] = kSettle;
+                settle_[w] = Settles(w);
             }
             Say(s);
         };
@@ -980,7 +984,7 @@ private:
         const int w = I(Weapon());
         oldOut_[w] = out_[w] = false;
         thrown_[w] = 0;
-        settle_[w] = kSettle;
+        settle_[w] = Settles(w);
         Said s{Event::Seated, Weapon()};
         s.perfect = !own_ && slam_ > 0;
         s.bonus = s.perfect ? BonusRounds(last_[w], c.bonus) : 0;

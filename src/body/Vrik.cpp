@@ -44,6 +44,7 @@
 #include "bridge/Bridge.h"
 #include "bridge/Objects.h"
 #include "blade/BladeDraw.h"
+#include "common/Switches.h"
 #include "slash/SwordSlash.h"
 #include "carry/Carry.h"
 #include "common/Exiting.h"
@@ -222,18 +223,7 @@ int64_t Qpc() {
     return q.QuadPart;
 }
 
-bool ReadText(std::string* out, const wchar_t* file = kFile) {
-    HANDLE f = CreateFileW((g_dir + file).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(std::string* out, const wchar_t* file = kFile) { return switches::Read(g_dir + file, out); }
 
 const std::string& BoneName(int i) {
     static const std::string none = "-";

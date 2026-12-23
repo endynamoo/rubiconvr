@@ -4,6 +4,7 @@
 // Run:
 //   build\bin\weapon_ammo_selftest.exe
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -125,9 +126,12 @@ struct Run {
     ArmHold hold[2];
     uint64_t now = 100000;
     const char* letGo[2] = {"", ""};
+    bool forGood = false;   // the launcher's Auto, or `off`
     bool ours = true;       // our thread runs
     bool gameTime = false;
     float lastSec = 0;
+    float itself = 0;       // `loads_itself`
+    bool busy[2] = {};      // a hand is at it
     bool seat[2] = {}, start[2] = {};
     int bonus = 0;          // of each seated one
     std::string news;       // the last word of either arm
@@ -142,7 +146,8 @@ struct Run {
             const ammo::Row r = s.ok && !s.empty ? mod.ReadRow(s.unit.row) : ammo::Row{};
             HoldIn in;
             in.now = now;
-            in.letGo = letGo[a];
+            in.letGo = forGood ? "hold is off for this arm" : letGo[a];
+            in.forGood = forGood;
             in.read = s.ok && !s.empty;
             in.module = mod.Address();
             in.unitIndex = s.current;
@@ -154,6 +159,8 @@ struct Run {
             in.bonus = in.seated ? bonus : 0;
             in.gameTime = gameTime;
             in.lastSec = lastSec;
+            in.itself = itself;
+            in.busy = busy[a];
             seat[a] = start[a] = false;
             const HoldOut o = hold[a].Tick(in);
             if (*o.news) news = std::string(o.news) + (*o.why ? std::string(": ") + o.why : "");
@@ -298,6 +305,179 @@ void Feeds() {
     const ammo::Slot none = mod.Read(kL);
     Check(none.ok && none.empty && ToAmmo(none, {}).ok && ToAmmo(none, {}).feed == Feed::None, "feed: an empty hand");
     Check(!ToAmmo(ammo::Slot{}, {}).ok, "feed: not read: not ok");
+}
+
+// Nobody is left with a gun that cannot be loaded.
+void Itself() {
+    {
+        Run r;
+        r.itself = 15;
+        r.w.Fire(kR, 10);
+        r.For(14.8);
+        const bool held = r.hold[kR].Held() && r.w.Rounds(kR) == 0;
+        r.For(1.4);
+        Check(held && r.w.Rounds(kR) == 10 && r.w.Reserve(kR) == 90 && !r.hold[kR].Held(), "loads_itself 15: nobody comes: held for 15 s, then the game loads it");
+        Check(r.all.find("let go: nobody loaded it for so long") != std::string::npos, "... and the log says why");
+        const int writes = r.writes;
+        r.For(3);
+        Check(r.writes <= writes + 1 && r.w.Elapsed(kR) == 0, "... nothing of ours is left in it");
+        r.w.Fire(kR, 10);
+        r.For(14.5);
+        Check(r.hold[kR].Held() && r.w.Rounds(kR) == 0, "the next one waits for the player again, as long");
+        r.seat[kR] = true;
+        r.For(0.05);
+        Check(r.w.Rounds(kR) == 10, "... and is loaded by hand");
+    }
+    {
+        Run r;
+        r.itself = 15;
+        r.w.Fire(kL, 10);
+        r.w.Fire(kR, 10);
+        r.For(5);
+        r.seat[kL] = true;
+        r.For(5);
+        const bool one = r.w.Rounds(kL) == 10 && r.w.Rounds(kR) == 0 && r.hold[kR].Held();
+        r.For(6.5);
+        Check(one && r.w.Rounds(kR) == 10, "both empty, only the left one loaded by hand: the right one comes by itself");
+        Run both;
+        both.itself = 15;
+        both.w.Fire(kL, 10);
+        both.w.Fire(kR, 10);
+        both.For(16.5);
+        Check(both.w.Rounds(kL) == 10 && both.w.Rounds(kR) == 10, "... nobody comes to either: both");
+    }
+    {
+        Run r;
+        r.itself = 15;
+        r.busy[kR] = true;
+        r.w.Fire(kR, 10);
+        r.For(25);
+        const bool waits = r.hold[kR].Held();
+        r.For(7);
+        Check(waits && r.w.Rounds(kR) == 10, "a hand is at it: twice as long, but not for ever");
+    }
+    {
+        // Let go and taken again, over and over (a hand that comes and goes, a menu): the time adds up; the next reload begins at nought.
+        Run r;
+        r.itself = 15;
+        r.w.total = 50;
+        r.w.Fire(kR, 10);
+        for (int k = 0; k < 7; ++k) {
+            r.For(2);
+            r.letGo[kR] = "no hand is tracked";
+            r.For(0.1);
+            r.letGo[kR] = "";
+        }
+        const bool still = r.hold[kR].phase() != ArmHold::Phase::Finishing && r.all.find("nobody loaded it") == std::string::npos;
+        r.For(1.5);
+        Check(still && r.all.find("nobody loaded it") != std::string::npos, "the hold broken off again and again: the time in it adds up");
+        Run q;
+        q.itself = 15;
+        q.w.Fire(kR, 10);
+        q.For(10);
+        q.letGo[kR] = "not in play";
+        q.For(3);
+        q.w.Fire(kR, 10);
+        q.For(3);
+        q.w.Fire(kR, 10);
+        q.letGo[kR] = "";
+        q.For(10);
+        Check(q.hold[kR].Held() && q.w.Rounds(kR) == 0, "... but not into the next reload");
+    }
+    {
+        Run r;
+        r.w.Fire(kR, 10);
+        r.For(60);
+        Check(r.hold[kR].Held(), "loads_itself off: it waits for as long as the player likes");
+    }
+    {
+        // A single shot, what heats, a blade, no weapon at all: never held, never written, whoever asks.
+        const struct {
+            int size, kind;
+            float cooling;
+            const char* text;
+        } theirs[] = {{1, 0, 0, "a single shot"}, {6, 1, 0, "one that recharges"}, {0, 0, 200, "one that heats"}};
+        for (const auto& t : theirs) {
+            Run r;
+            r.itself = 15;
+            r.w.Equip(kR, 7, t.size, t.kind, t.cooling);
+            r.w.Fire(kR, t.size);
+            bool held = false;
+            r.frame = [&] { held = held || r.hold[kR].Held(); };
+            r.For(1);
+            r.seat[kR] = true;
+            r.For(5);
+            Check(!held && r.writes == 0, (std::string("left alone, not one write: ") + t.text).c_str());
+        }
+        Run r;
+        r.w.Equip(kR, 7, 1, 0);
+        r.w.Fire(kR, 1);
+        r.For(2.6);
+        Check(r.w.Rounds(kR) == 1, "... a single-shot weapon is ready again after the game's own time");
+    }
+    {
+        // Shot off, or thrown away, while it waits; and another one there.
+        Run r;
+        r.itself = 15;
+        r.w.Fire(kR, 10);
+        r.For(8);
+        const bool held = r.hold[kR].Held();
+        r.w.space.Put<int>(World::SlotAt(kR) + at::kUnitCount, 0);
+        const int writes = r.writes;
+        r.For(5);
+        const bool gone = !r.hold[kR].Held() && r.writes == writes;
+        r.w.space.Put<int>(World::SlotAt(kR) + at::kUnitCount, 1);
+        r.w.Equip(kR, 4711, 20, 0);
+        r.For(1);
+        const bool fresh = r.w.Rounds(kR) == 20 && r.writes == writes;
+        r.w.Fire(kR, 20);
+        r.For(12);
+        Check(held && gone && fresh && r.hold[kR].Held() && r.w.Rounds(kR) == 0, "the weapon gone from the arm: nothing written; the next one there is held from the start of its own time");
+        r.For(5);
+        Check(r.w.Rounds(kR) == 20, "... and comes by itself as well");
+    }
+    {
+        // Who is at it.
+        Flow f;
+        Check(!Busy(f, rv::reload::Arm::Left) && !Busy(f, rv::reload::Arm::Right), "nobody is at either");
+        f.stage = Stage::InHand;
+        f.hand = rv::reload::Arm::Left;
+        Check(Busy(f, rv::reload::Arm::Right) && !Busy(f, rv::reload::Arm::Left), "the left hand has a magazine: the right gun's");
+        f.own = true;
+        Check(!Busy(f, rv::reload::Arm::Right) && Busy(f, rv::reload::Arm::Left), "... its own gun over it: that one's");
+        f.own = false;
+        f.stage = Stage::Parts;
+        Check(Busy(f, rv::reload::Arm::Right) && !Busy(f, rv::reload::Arm::Left), "... on a part: of the other arm's gun");
+    }
+    {
+        // What a plan and the words say of the times.
+        const Config c = ParseConfig("").config;
+        rv::reload::WeaponPlan p;
+        p.ok = p.plain = true;
+        HoldIn in;
+        in.unit.total = 3;
+        Times(&p, false, c, &in);
+        Check(in.itself == 15 && !in.gameTime && in.lastSec == kPlainLast, "the plain reload: its last 0.35 s, with the game's own closing");
+        in.unit.total = 0.2f;
+        Times(&p, false, c, &in);
+        Check(in.lastSec == 0.2f, "... never more than it has");
+        p.plain = false;
+        p.closesAt = 0.933f;
+        in.unit.total = 1.5f;
+        Times(&p, false, c, &in);
+        Check(std::fabs(in.lastSec - 0.35f) < 0.002f, "a learned one: from where it closes");
+        Times(&p, true, c, &in);
+        Check(in.gameTime, "still to be learned: all that is left of the count runs");
+        Times(nullptr, false, c, &in);
+        Check(!in.gameTime && in.lastSec == 0, "no plan at all: at once");
+        Times(&p, true, ParseConfig("time now").config, &in);
+        Check(!in.gameTime && in.lastSec == 0, "`time now` stands over the plan and the learning");
+        Times(&p, false, ParseConfig("hold test 20").config, &in);
+        Check(in.itself == 0, "`hold test 20`: the test alone loads it");
+        for (const char* bad : {"loads_itself", "loads_itself 1", "loads_itself 500", "loads_itself x", "loads_itself nan", "loads_itself 9 9"})
+            Check(!ParseConfig(bad).errors.empty() && ParseConfig(bad).config.itself == 15, (std::string("words: refused: ") + bad).c_str());
+        Check(ParseConfig("loads_itself 30").config.itself == 30 && ParseConfig("loads_itself off").config.itself == 0 && ParseConfig("loads_itself off").errors.empty(), "words: loads_itself 30, off");
+    }
 }
 
 // ---- The hold ------------------------------------------------------------------------------------------------------
@@ -632,6 +812,122 @@ void Early() {
     }
 }
 
+// ---- Auto: the reloads are the game's again, while it runs ---------------------------------------------------------
+
+// Shoots the gun empty: true when the game then reloads it by itself, in its own time (`total`), and we write nothing.
+bool GamesOwn(Run& r) {
+    const int writes = r.writes, all = r.w.Rounds(kR) + r.w.Reserve(kR);
+    const int fired = r.w.Rounds(kR);
+    r.w.Fire(kR, fired);
+    double took = 0;
+    while (r.w.Rounds(kR) == 0 && took < 10) {
+        r.For(0.008);
+        took += 0.008;
+    }
+    return std::fabs(took - r.w.total) < 0.05 && r.w.Rounds(kR) == 10 && r.w.Rounds(kR) + r.w.Reserve(kR) == all - fired && r.writes == writes;
+}
+
+void Auto() {
+    // The words the launcher adds under what ships.
+    Check(ParseConfig("on\nzone_size 45\neject flick\non\n").config.Holds() && !ParseConfig("on\nzone_size 45\neject flick\noff\n").config.Holds(),
+          "auto: `off` as the last word: nothing is held");
+
+    // One reload from the first shot to the extra rounds, the switch at each of its moments: no round is made or lost, the gun is loaded
+    // as soon as the game's own count is through, and the next reload is wholly the game's.
+    struct Script {
+        const char* name;
+        int fired;      // of 10, at the start
+        bool early;     // thrown out by hand with rounds in it
+        double seatAt;  // s; < 0: never
+        int bonus;
+        float lastSec;
+        double until;   // s
+    };
+    const Script scripts[] = {{"empty, never seated", 10, false, -1, 0, 0, 4},      {"empty, seated", 10, false, 3, 0, 0, 3.6},
+                              {"empty, seated early in the count", 10, false, 0.5, 0, 0, 1.2}, {"seated, its last 0.4 s run", 10, false, 3, 0, 0.4f, 4},
+                              {"part-used, thrown out", 3, true, -1, 0, 0, 4},      {"part-used, thrown out, seated", 3, true, 3, 0, 0, 3.6},
+                              {"perfect", 10, false, 3, 2, 0, 4}};
+    for (const Script& s : scripts) {
+        int bad = 0, moments = 0, most = 0;
+        std::string first;
+        for (int at = 0; at * 0.004 < s.until; ++at, ++moments) {
+            Run r;
+            r.bonus = s.bonus;
+            r.lastSec = s.lastSec;
+            r.w.Fire(kR, s.fired);
+            const int all = r.w.Rounds(kR) + r.w.Reserve(kR);
+            const int seatAt = s.seatAt < 0 ? -1 : static_cast<int>(s.seatAt / 0.004);
+            for (int i = 0; i < at; ++i) {
+                if (i == 0) r.start[kR] = s.early;
+                if (i == seatAt) r.seat[kR] = true;
+                r.For(0.004);
+            }
+            r.forGood = true;
+            const int before = r.writes;
+            r.For(3);  // the longest the game itself may take, and a little
+            const int wrote = r.writes - before, rounds = r.w.Rounds(kR);
+            most = std::max(most, wrote);
+            const bool ok = !r.hold[kR].Held() && !r.hold[kR].Owes() && !r.w.Active(kR) && r.w.Elapsed(kR) == 0 && r.w.Aside(kR) == 0 && rounds > 0 &&
+                            rounds + r.w.Reserve(kR) == all && wrote <= 1 && GamesOwn(r);
+            if (!ok && !bad++) first = " (first at " + std::to_string(at * 4) + " ms)";
+        }
+        Check(!bad && moments > 200, ("auto, at any moment: " + std::string(s.name) + ": loaded by the game, no round made or lost, the next one its own" + first).c_str());
+        Check(most <= 1, "... with one write of ours at most");
+    }
+    {
+        // Our last write landed after the end of the reload, and then the player chose Auto: the next reload must not be over at once.
+        Run r;
+        r.w.Fire(kR, 10);
+        r.For(8);
+        r.seat[kR] = true;
+        r.between = [&r] {
+            r.w.space.Put<float>(World::UnitAt(kR) + at::kReloadElapsed, 9.0f);
+            r.w.GameFrame(0.008f);
+        };
+        r.Ours();
+        const bool left = r.w.Elapsed(kR) > 2 && r.hold[kR].Owes();
+        r.forGood = true;
+        r.For(0.02);
+        Check(left && r.w.Elapsed(kR) == 0 && !r.hold[kR].Owes() && GamesOwn(r), "auto after a late write: the count is taken back, the next reload takes its time");
+    }
+    {
+        // The rounds are aside, and an animation keeps the game from beginning.
+        Run r;
+        r.w.Fire(kR, 3);
+        r.start[kR] = true;
+        r.Ours();
+        r.forGood = true;
+        for (int i = 0; i < 250; ++i) {
+            r.w.space.Put<uint8_t>(World::UnitAt(kR) + at::kNoStartNext, 1);
+            r.For(0.008);
+        }
+        Check(r.w.Rounds(kR) == 7 && r.w.Aside(kR) == 0 && !r.hold[kR].Owes(), "auto while rounds are aside: they come back");
+    }
+    {
+        Run r;
+        r.w.Fire(kR, 3);
+        r.start[kR] = true;
+        r.Ours();
+        r.w.space.Put<int>(World::UnitAt(kR) + at::kRounds, 6);
+        r.forGood = true;
+        r.For(0.1);
+        Check(r.w.Rounds(kR) == 6 && r.w.Aside(kR) == 0 && !r.hold[kR].Owes(), "auto against a shot: no round made twice");
+    }
+    {
+        // And back: Auto, then Hands, in the middle of a reload.
+        Run r;
+        r.forGood = true;
+        r.w.Fire(kR, 10);
+        r.For(1);
+        r.forGood = false;
+        r.For(5);
+        Check(r.hold[kR].Held() && r.w.Rounds(kR) == 0, "hands again in the middle of a reload: that one waits already");
+        r.seat[kR] = true;
+        r.For(0.1);
+        Check(r.w.Rounds(kR) == 10 && r.w.Reserve(kR) == 90, "... and a magazine loads it");
+    }
+}
+
 // ---- The extra rounds of a perfect reload --------------------------------------------------------------------------
 
 void Perfect() {
@@ -833,8 +1129,10 @@ int main() {
     Slots();
     Feeds();
     Holding();
+    Itself();
     LettingGo();
     Early();
+    Auto();
     Perfect();
     Hands();
     Probe();

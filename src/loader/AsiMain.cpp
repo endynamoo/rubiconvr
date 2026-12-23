@@ -24,6 +24,7 @@
 #include "carry/CarrySound.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
+#include "common/Switches.h"
 #include "director/DirectorLive.h"
 #include "effect/SwordEffect.h"
 #include "input/InputHooks.h"
@@ -127,6 +128,14 @@ DWORD WINAPI MainThread(LPVOID) {
     // use them yet. While one is on, a `facing:` line a second compares their yaws with the AC eyes'
     // (body/PlaceProbes.h).
     rv::acplace::StartProbes();
+    // Which parts are on, and by whom: a file beside the game (ours, for a test), what ships without one, what the player chose in the
+    // launcher (common/Switches.h, docs/LAUNCHER-SETTINGS.md). "Only with rubiconvr_x.txt" below means that x is on in one of these ways.
+    {
+        const rv::switches::State s = rv::switches::Look(ExeDir());
+        auto text = [](const std::string& v) { return v.empty() ? "-" : v.c_str(); };
+        rv::Log("switches: from a file: %s | as shipped: %s | off by a .off name: %s | chosen in the launcher: %s", text(s.files),
+                text(s.shipped), text(s.off), text(s.chosen));
+    }
     // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
     // Native stereo (rubiconvr_native.txt): read first, it arms the probe's D3D12 hooks too.
@@ -217,7 +226,7 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::reload::plans::Start({&rv::weaponammo::Latest, [](rv::reload::Arm arm, rv::reload::plans::Rigged* out) {
                                   rv::reload::watch::Watched w;
                                   if (!rv::reload::watch::Latest(arm, &w) || !w.rig) return false;
-                                  *out = {w.weapon, w.rig->model, w.rig->names, w.rig->parents, w.rig->toWeapon, w.rig->measured};
+                                  *out = {w.weapon, w.rig->model, w.rig->names, w.rig->parents, w.rig->toWeapon, w.rig->measured, w.rig->rest};
                                   return true;
                               }});
     // ... the watch, which finds each arm weapon's pose (reload/PartWatch.h; `parts trace` writes every reload down), and the

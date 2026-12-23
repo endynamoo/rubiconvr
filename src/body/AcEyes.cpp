@@ -40,6 +40,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/NewestBox.h"
+#include "common/Switches.h"
 #include "platform/CleanExit.h"
 #include "input/PadSnapshot.h"
 #include "input/StickFrame.h"
@@ -898,14 +899,7 @@ void PollBodyLock(uint64_t now) {
     if (now - lastCheck < 250) return;
     lastCheck = now;
     std::string text;
-    bool has = false;
-    if (FILE* f = _wfsopen((ExeDir() + bodylock::kFile).c_str(), L"rb", _SH_DENYNO)) {
-        char buf[2048];
-        const size_t got = std::fread(buf, 1, sizeof(buf), f);
-        std::fclose(f);
-        text.assign(buf, got);
-        has = true;
-    }
+    const bool has = switches::Read(ExeDir() + bodylock::kFile, &text);
     if (has == g_blHadFile && text == g_blText) return;
     g_blHadFile = has;
     g_blText = text;
