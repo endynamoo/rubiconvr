@@ -556,7 +556,7 @@ headset's: picture, the guns' lines, reticle, display; premultiplied, in linear 
 its lens. HDR: the layers are mixed as for an ordinary window, and look too dark or too bright [guess].
 
 **The log.** `spectator: rubiconvr_spectator.txt: on: ...`, `spectator: ready for a window's picture of 2560x1440 ...`, `spectator: the window shows what the right eye sees: 90.0 x 58.7
-degrees on 2560x1440; the picture, the display on its curve, the reticle locked to the head`; every 5 s how many Presents were drawn, how many were left as the game's and why, and the
+degrees on 2560x1440; the picture, the display on its curve, the reticle locked to the head` (once for each kind: a menu on its screen, a pause, play); every 5 s how many Presents were drawn, how many were left as the game's and why, and the
 cost; `spectator: the window shows the game's own picture: <why>`.
 
 **Tests.** `spectator_selftest`: the words; the views' numbers; the ray against points whose place other parts say (`HudPoint`, `HeadView`, `CurveScreen`), for turned, tilted and moved

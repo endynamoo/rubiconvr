@@ -259,7 +259,7 @@ int Frame(bool show, uint64_t shownHeadFrame, uint64_t shownGameFrame, const XrC
             q.size = {m.widthM, m.heightM};
             out[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&q);
         }
-        if (n && marks[n - 1].cell == hand && !g_logged[hand]) {
+        if (n > 0 && marks[n - 1].cell == hand && !g_logged[hand]) {
             g_logged[hand] = true;
             const stereo::Vec3 at = marks[n - 1].pose.p;
             Log("aim dots: the %s gun's mark shows at (%.1f, %.1f, %.1f) in LOCAL, %.1f m from the head (%s %.0f m along the "
