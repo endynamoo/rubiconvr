@@ -1,6 +1,6 @@
 # Rubicon Eyes
 
-**Alpha release candidate 1, "Grid 135 Cleanup"** · Total working hours: **19** (4 on December 21, 15 on December 22, 2026)
+**Alpha release candidate 1, "Grid 135 Cleanup"** · Total working hours: **20.5** (4 on December 21, 16.5 on December 22, 2026)
 
 **A VR mod for Armored Core VI: Fires of Rubicon on PC.** See the planet through your AC's own eyes: a
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
