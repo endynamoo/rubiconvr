@@ -710,6 +710,9 @@ set_target_properties(rubiconvr_launcher PROPERTIES
 # Steam's library files, the start rules, the environment block, the save backups' names, the
 # game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)
+# What a new player gets without a switch file (src/common/ShippedSwitches.h, Switches.h, launcher/SettingsStart.h): the tested set,
+# through the parts' own parsers, and who wins: a file, a .off name, a choice in launcher.ini.
+rv_selftest(shipped_switches_selftest SOURCES src/bridge/Addresses.cpp)
 # The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
 rv_selftest(launcher_shell_selftest)
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from

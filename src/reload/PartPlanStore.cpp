@@ -1,6 +1,7 @@
 // The plans learned on this PC, the live part (reload/PartPlanStore.h, docs/RELOAD-PARTS.md): the thread, the two files, and
 // the newest plan of each arm for whoever asks. What is done with the book is pure and tested (part_plan_selftest).
 #include "reload/PartPlanStore.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 
@@ -99,7 +100,7 @@ DWORD WINAPI Thread(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     std::string words;
     while (!exiting::Leaving()) {
-        const bool on = ReadText(g_dir + kWords, &words);
+        const bool on = switches::Read(g_dir + kWords, &words);
         g_on.store(on, std::memory_order_release);
         if (on) {
             std::lock_guard<std::mutex> lock(g_mx);

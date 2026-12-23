@@ -2,6 +2,7 @@
 // waitable timer, then a short spin) follows Genkō: Fallen Tsushima (endynamoo/tsushimavr, MIT, same author),
 // src/xr/HeadTracking.cpp PaceGamePresent; the rest is written for this mod.
 #include "render/FramePace.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -103,16 +104,7 @@ Settings CurrentSettings() {
 }
 
 // rubiconvr_pace.txt, read whole (small). False: not there.
-bool ReadFile(const std::wstring& dir, std::string* text) {
-    FILE* f = _wfopen((dir + kFile).c_str(), L"rb");
-    if (!f) return false;
-    char buf[1024];
-    size_t n;
-    text->clear();
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0 && text->size() < 8192) text->append(buf, n);
-    std::fclose(f);
-    return true;
-}
+bool ReadFile(const std::wstring& dir, std::string* text) { return switches::Read(dir + kFile, text); }
 
 void ReadSettings(bool first) {
     std::string text;

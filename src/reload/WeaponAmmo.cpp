@@ -2,6 +2,7 @@
 // for the other parts, the holds and the log. The decisions are pure and tested (weapon_ammo_selftest): the words
 // (AmmoConfig.h), the hold (AmmoHold.h), the probe's lines (AmmoProbe.h) and the game's objects (bridge/AmmoObjects.h).
 #include "reload/WeaponAmmo.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 
@@ -86,16 +87,7 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(const std::wstring& path, std::string* out) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const bool ok = ReadFile(f, buf, sizeof(buf), &got, nullptr) != 0;
-    CloseHandle(f);
-    if (ok) out->assign(buf, got);
-    return ok;
-}
+bool ReadText(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
 
 void PollFiles() {
     const bool probe = GetFileAttributesW((g_dir + kProbeFile).c_str()) != INVALID_FILE_ATTRIBUTES;
