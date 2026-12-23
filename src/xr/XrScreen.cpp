@@ -31,6 +31,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "director/DirectorLive.h"
+#include "pace/HeadsetRate.h"
 #include "platform/StartupWatch.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
@@ -827,6 +828,7 @@ void RunSession() {
     bool running = false;
     bool firstShown = false;
     double loggedHz = 0.0;
+    pace::HeadsetRate rate;  // what the headset really does (run80: 72 Hz where the runtime said 120)
     uint64_t statsAt = GetTickCount64();
     uint64_t frames = 0, newImages = 0, layersShown = 0, longestWaitUs = 0, longestEndUs = 0;
     framecopy::Stats statsBefore = framecopy::GetStats();
@@ -869,7 +871,11 @@ void RunSession() {
             Sleep(10);
             continue;
         }
-        longestWaitUs = (std::max)(longestWaitUs, nowUs() - t0);
+        const uint64_t woke = nowUs();
+        longestWaitUs = (std::max)(longestWaitUs, woke - t0);
+        // From here on everybody has the measured period: the pacing's grid, the head's and the hands' prediction.
+        const XrDuration claimed = frameState.predictedDisplayPeriod;
+        frameState.predictedDisplayPeriod = rate.Step(static_cast<int64_t>(woke) * 1000, claimed);
         // The VR controls, once a headset frame (xr/XrInput.h): published for the input hooks.
         xrinput::Sync(g_session);
         // The hands' grip and aim poses for the VRIK body (only while it asks: xrinput::WantHands), for the moment the
@@ -879,7 +885,9 @@ void RunSession() {
         if (frameState.predictedDisplayPeriod > 0) {
             const double hz = 1e9 / static_cast<double>(frameState.predictedDisplayPeriod);
             if (hz - loggedHz > 0.5 || loggedHz - hz > 0.5) {
-                Log("xr: the headset runs at %.1f Hz (xrWaitFrame's period); the screen follows it", hz);
+                Log("xr: the headset runs at %.1f Hz (%s; the runtime says %.1f); the game is paced to it", hz,
+                    rate.Differs() ? "MEASURED from its frames" : rate.MeasuredNs() ? "measured, as the runtime says" : "the runtime's word, not measured yet",
+                    claimed > 0 ? 1e9 / static_cast<double>(claimed) : 0.0);
                 loggedHz = hz;
             }
         }
