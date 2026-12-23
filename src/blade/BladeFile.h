@@ -6,24 +6,14 @@
 #include <string>
 
 #include "blade/Sword.h"
+#include "common/Switches.h"
 
 namespace rv::blade {
 
 inline constexpr const wchar_t* kBladeFile = L"rubiconvr_blade.txt";
 
 namespace detail {
-inline bool ReadWhole(const std::wstring& path, std::string* out) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[8192];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+inline bool ReadWhole(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
 }  // namespace detail
 
 // `dir`: the exe's folder with its last slash. False: neither file is there.

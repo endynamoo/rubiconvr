@@ -298,9 +298,9 @@ void Home_() {
 void Play() {
     FakeHost host;
     Stand stand = ExampleStand(Stage::NotInstalled);
-    int installed = 0, updated = 0, looks = 0, started = 0, saved = 0;
+    int installed = 0, updated = 0, looks = 0, started = 0, saved = 0, ended = 0;
     stand.big.press = [&] { ++installed; };
-    HomePage::Start answer{false, L"Steam is not running."};
+    HomePage::Start answer{false, L"Steam is not running.", L""};
     HomePage::Parts parts;
     parts.stand = [&](Host&) { return stand; };
     parts.look = [&](Host&) { ++looks; };
@@ -309,6 +309,7 @@ void Play() {
         return answer;
     };
     parts.beforeStart = [&] { ++saved; };
+    parts.ended = [&] { ++ended; };
     HomePage home(host, parts);
     Bench b;
     b.show = [&](Kit& kit) { home.Show(kit); };
@@ -325,17 +326,17 @@ void Play() {
     host.works[0](), host.dones[0]();
     Check(started == 1 && !home.Starting() && host.kept.empty() && looks == 2, "afterwards the window may close, and it looks again");
     Check(press(L"Log") && host.opened == L"C:\\data\\launcher.log", "a start that failed offers the log");
-    answer.started = true;
+    answer.started = true, answer.note = L"The first time.";
     press(L"Play"), host.works[1](), host.dones[1]();
-    Check(!press(L"Log"), "a start that worked does not");
+    Check(!press(L"Log") && host.said == L"The first time.", "a start that worked does not, and says what is worth knowing");
     stand = ExampleStand(Stage::GameRunning);
     Check(!press(L"Play"), "while the game runs there is no Play");
     host.running = true, looks = 0;
     for (int i = 0; i < 60; ++i) home.Tick();
-    Check(looks == 0, "while it runs nothing is asked");
+    Check(looks == 0 && ended == 0, "while it runs nothing is asked");
     host.running = false;
     for (int i = 0; i < 30; ++i) home.Tick();
-    Check(looks == 1, "when it has ended Home looks again");
+    Check(looks == 1 && ended == 1, "when it has ended the player's settings go back and Home looks again");
 }
 }  // namespace
 

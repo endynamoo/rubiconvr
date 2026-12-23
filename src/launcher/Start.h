@@ -54,7 +54,12 @@ bool SaveScale(int percent);      // writes it there; does not set g_scale
 std::vector<std::wstring> GraphicsBackups();  // oldest first; the first is from before Rubicon Eyes
 std::wstring RestoreGraphics();   // puts that first one back; the sentence for the player
 
+void PutBackGraphics();           // the player's own values back after the game; nothing while it runs or when nothing is ours
+
 // --- The start ---
+// Said when the game has never run on this PC, so has no settings file to write to.
+inline constexpr wchar_t kFirstTime[] =
+    L"The first time, the game picks its own resolution. From the next start on, it is set for your headset.";
 struct Outcome {
     bool started = false;  // the game runs with the mod (a dry run: would)
     std::wstring message;  // for the player

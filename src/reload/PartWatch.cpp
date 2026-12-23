@@ -1,6 +1,7 @@
 // reload/PartWatch.h: the two threads. One looks at the weapons and cuts the reloads out; the other writes the trace's file
 // and the log's longer lines, and hands the tracks on. What they decide is in PartFind.h and PartTrack.h.
 #include "reload/PartWatch.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 
@@ -217,16 +218,7 @@ double Seconds() {
     return static_cast<double>(c.QuadPart) / rate;
 }
 
-bool ReadText(const std::wstring& path, std::string* out) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[8192];
-    DWORD got = 0;
-    const bool ok = ReadFile(f, buf, sizeof(buf), &got, nullptr) != 0;
-    CloseHandle(f);
-    if (ok) out->assign(buf, got);
-    return ok;
-}
+bool ReadText(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
 
 void PollFile() {
     std::string text;

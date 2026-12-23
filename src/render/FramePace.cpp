@@ -2,6 +2,7 @@
 // waitable timer, then a short spin) follows Genkō: Fallen Tsushima (endynamoo/tsushimavr, MIT, same author),
 // src/xr/HeadTracking.cpp PaceGamePresent; the rest is written for this mod.
 #include "render/FramePace.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -11,8 +12,10 @@
 
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "pace/FrameTimes.h"
 #include "pace/PaceMath.h"
 #include "render/LongFrameLive.h"
+#include "render/NsReplay.h"
 #include "xr/StereoPose.h"
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
@@ -90,6 +93,8 @@ PresentStats g_stats;                 // the presenting thread's running totals
 SeqBox<PresentStats> g_statsBox;
 PresentStats g_statsBefore;           // the XR thread's last reading
 std::atomic<int64_t> g_heldMaxNs{0};  // since the XR thread's last line
+FrameRing g_frames;                   // every frame's length, for the pace thread's `frames:` line
+int64_t g_presentEndNs = 0, g_heldNs = 0;  // the presenting thread's: the last frame's end, and its hold after it
 
 Settings CurrentSettings() {
     Settings s;
@@ -103,16 +108,7 @@ Settings CurrentSettings() {
 }
 
 // rubiconvr_pace.txt, read whole (small). False: not there.
-bool ReadFile(const std::wstring& dir, std::string* text) {
-    FILE* f = _wfopen((dir + kFile).c_str(), L"rb");
-    if (!f) return false;
-    char buf[1024];
-    size_t n;
-    text->clear();
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0 && text->size() < 8192) text->append(buf, n);
-    std::fclose(f);
-    return true;
-}
+bool ReadFile(const std::wstring& dir, std::string* text) { return switches::Read(dir + kFile, text); }
 
 void ReadSettings(bool first) {
     std::string text;
@@ -147,6 +143,8 @@ DWORD WINAPI PaceThread(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     uint64_t readAt = GetTickCount64();
     uint64_t last = 0;
+    FrameTimes frames;
+    int64_t framesFrom = NowNs();
     while (!exiting::Leaving()) {
         WaitForSingleObject(g_doneEvent, 100);
         if (ID3D12Fence* fence = g_fence.load(std::memory_order_acquire)) {
@@ -162,6 +160,13 @@ DWORD WINAPI PaceThread(void*) {
             readAt = now;
             ReadSettings(false);
         }
+        g_frames.Take([&](const FrameSpan& f) { frames.Add(f); });
+        const int64_t span = NowNs() - framesFrom;
+        if (span < (g_logEverySecond.load(std::memory_order_relaxed) ? 1000 : 5000) * kMs) continue;
+        if (!frames.Empty())
+            Log("frames: %s; native stereo %s", frames.Take(static_cast<double>(span) / 1e9).c_str(),
+                nsreplay::Armed() ? "hooked" : "NOT hooked (the game's own frames)");
+        framesFrom += span;
     }
     return 0;
 }
@@ -376,6 +381,8 @@ void HoldAfterPresent() {
     in.on = settings.on;
     if (!g_grid.Read(&in.grid)) in.grid = {};
     in.nowNs = NowNs();
+    if (g_presentEndNs) g_frames.Put({in.nowNs - g_presentEndNs, g_heldNs});
+    g_presentEndNs = in.nowNs;
     in.prevReleaseNs = p.prevReleaseNs;
     in.frameNs = p.frame.Ready() ? p.frame.MeanNs() : 0;
     in.leadNs = LeadNs(settings, p.frame.DevNs());
@@ -403,6 +410,7 @@ void HoldAfterPresent() {
     }
     const int64_t released = NowNs();
     const int64_t held = h.holdNs > 0 ? released - in.nowNs : 0;
+    g_heldNs = held;
     // A frame that is not on the headset's clock is not measured from (the session stopped, pacing off).
     const bool onClock = h.why == Why::Held || h.why == Why::Late || h.why == Why::Measuring || h.why == Why::Slow;
     p.prevReleaseNs = onClock ? released : 0;
