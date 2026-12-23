@@ -3,7 +3,7 @@
 The owner, run81 (2026-12-22): "we need more auto aim on the held weapons". `assist` in `rubiconvr_aim.txt` bends a **shot** onto an enemy that
 the hand points close by. The hand, the arm, the gun's picture and the aim's dot stay where the player holds them.
 
-**Not run in the game yet.** Marked: [live] seen in a run's log, [static] read from the exe, [test] made up in `aim_assist_selftest`, [choice].
+**Run82 (2026-12-22): 148 of the rifle's 255 shots were bent, by 2.9 degrees on average, and it felt right.** Marked: [live] seen in a run's log, [static] read from the exe, [test] made up in `aim_assist_selftest`, [choice].
 
 ## 1. Why there was no help
 
@@ -85,7 +85,7 @@ Real enemies dodge.
 | `assist lead on`, `assist lead off` | off: no lead is given, and none of the player's own is taken away; on: the shot goes where a bullet would meet the enemy |
 | `assist range 400` | metres (20 to 2000); a lock's target counts at any distance |
 
-Off without the word, and not in what ships (`common/ShippedSwitches.h`) until it was played with: then `assist 5 12`.
+Off without the word. What ships has `assist 5 12` (`common/ShippedSwitches.h`): the owner in run82, "it's good".
 
 ## 4. The log, once a second
 

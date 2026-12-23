@@ -75,6 +75,33 @@ Defaults, and Genkō's (endynamoo/tsushimavr `src/game/NativeTurn.h`, `BodyHeadi
 Genkō turns a drawn pose, so it can go as fast as it likes; here a stick turns the AC and the game's own
 turn rate is the real limit.
 
+## What turns it back (run81)
+
+37 of run81's 128 auto-turns were followed by one the other way within a second. That looked like an overshoot. It is
+none: the head's yaw was measured in the video (every picture against the one before, tied to the log's own head angle
+once a second) and taken out.
+
+- After letting go the mech turns on by about 1 degree (medians 1.4 and 0.6, 29 lettings go), so it ends on the near
+  side of the head.
+- In 19 of the 37 the video fits the log within 6 degrees. There the head went back by 12 to 30 degrees (median 19), and
+  the mech swung the other way by 7 at most. The other 18 say the same, but the video is a poor witness there.
+- They are looks aside and back: the mech follows both ways.
+
+The same head put through this rule on a computer, only in the 258 seconds where the video fits the log and no
+lock-on was on. The log has 62 turns there, 17 of them turned back; the replay 63 and 17.
+
+| | turns | turned back | more than 15 degrees off |
+| --- | --- | --- | --- |
+| as it is | 63 | 17 | 12 % of the time |
+| a stick that turned the mech with no delay at all | 60 | 15 | |
+| the stick let go 0.08 s early, or `release 5` | 65, 64 | 13 | 12 % |
+| `wait 0.15` | 51 | 11 | 14 % |
+| `wait 0.25` | 47 | 6 | 16 % |
+| `wait 0.5` | 36 | 2 | 19 % |
+
+So `wait` is the word for it. It is 0, the owner's rule as it was, until it has been tried in the headset. The assault
+boost's own turn never waits.
+
 ## The gate
 
 Active only when all hold, else `turn: waiting: <why>` and nothing injected, the view from the mech's front:
@@ -93,6 +120,7 @@ Re-read four times a second; a change applies at once. No file: off.
 on                 # or off
 threshold 15       # degrees before the mech turns (1..90)
 release 3          # the turn stops within this (0..threshold)
+wait 0             # seconds the head has to stay past the threshold before the mech turns (0..2)
 speed 180          # the fastest turn asked for, deg/s (5..720)
 gain 4             # deg/s asked per degree off (0.1..50)
 maxstick 1         # the most stick injected (0.05..1)

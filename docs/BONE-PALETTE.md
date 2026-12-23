@@ -6,7 +6,7 @@ Date: 2026-12-22. Code: `src/body/PaletteMath.h` (pure), `src/render/Palette.h/.
 sortie as run62's log shows the game). Behind `rubiconvr_palette.txt`; without the file nothing is installed.
 
 **Status: the palettes were found in the game (run62) [live]; the arms were hardly ever written there, section 8 says
-why. The mend is untested in the headset. Offline: `palette_sortie_selftest` was clean in 6 of 6 copies run at once, and `palette_live_selftest` shows nothing wrong but still fails 4 checks (section 8).** Tags: **[live]** seen in our own
+why. The mend is untested in the headset. Offline: `palette_sortie_selftest` was clean in 6 of 6 copies run at once, and `palette_live_selftest` still fails by chance (section 8; `tools/run_selftests.ps1` names it an open fault): while the AC is learned two bones can move alike, and an entry of the right arm sometimes keeps the wrong name.** Tags: **[live]** seen in our own
 run logs, **[offline]** proven by the self-tests, **[open]** to be learned live.
 
 ## 1. Why
@@ -335,7 +335,7 @@ was its own, because the VRIK body's write was held back. So that write is never
 | a new AC in the middle of a frame | the rest of that frame the game's | the frame ends as it began, then learning starts; the pose write has the arms |
 | a part found while they are on (or a mesh of a known part with no bones yet) | the game's until known | looked at again within 12 frames; until then the pose write's |
 | a gun that slides at a shot, 5 cm against the hand | another mech's, so the game's | the player's: what is held is told by where the arm's palette has the bone that carries it (0.6 m, 60 degrees) |
-| the frame before's bones | written as this frame's | that frame's arms (section 6) |
+| the frame before's bones | written as this frame's | that frame's arms (section 6), by the names the entries had in that frame |
 | the legs' bones in a palette about to be written | off | off, and the pose write has the arms |
 
 **What a hand holds goes with the hand.** A palette with three bones at most, all of the upper body, is a held part. It is written

@@ -131,7 +131,7 @@ struct Sortie {
     std::vector<Past> past;
     int pastSeen[2] = {}, pastWrong[2] = {};
     bool pastGood = false;
-    std::string firstPast;
+    std::string pasts;  // the first wrong ones
     bool swing = false;   // a sword attack: the left arm and the chest through a big arc, written four times a frame (run65)
     bool locked = false;  // the game aims both arms, several times a frame
     float twist = -1, twisted = 0;  // the player's chest turned this far from the legs, within a third of a second (torso_limit 180); -1: a swing
@@ -715,11 +715,12 @@ struct Sortie {
                     const Xf got = Unpack(f, Layout::Cols3), want = drawnLast[x.mesh->name][i];
                     if (Close(got, want, F2OfDeg(4.0f), 0.10f)) continue;
                     good = false;
-                    if (firstPast.empty()) {
-                        char s[200];
-                        std::snprintf(s, sizeof(s), "frame %d, %s, entry %zu, %s: %.2f deg, %.3f m off at %.0f m/s%s", frame, x.mesh->name, i, x.kept ? "kept" : "built again",
+                    if (std::count(pasts.begin(), pasts.end(), '\n') < 12) {
+                        char s[260];
+                        std::snprintf(s, sizeof(s), "\n        frame %d, %.2f s, %s, entry %zu %s, %s: %.2f deg, %.3f m off at %.0f m/s%s", frame, clock, x.mesh->name, i,
+                                      x.mesh->part.bones[i] < 0 ? "-" : r.names[x.mesh->part.bones[i]].c_str(), x.kept ? "kept" : "built again",
                                       DegOfF2(AxesF2(got, want)), Apart(got, want), speed, odd ? ", odd" : "");
-                        firstPast = s;
+                        pasts += s;
                     }
                 }
                 ++pastSeen[x.kept], pastWrong[x.kept] += !good;
@@ -850,6 +851,12 @@ int main(int argc, char** argv) {
     std::printf("      ... after %.1f s\n", s.writtenAt);
     Check(learned.mixed == 0 && learned.wrong == 0 && learned.game == 0, "... and until then the VRIK body's own write into the pose has them: never the game's, never some of each");
     Check(learned.changes <= 1, "... changed over once");
+    if (argc > 1 && std::strcmp(argv[1], "-first") == 0) {  // only these seconds, to have them many times
+        std::printf("palette_sortie_selftest: the first seconds: the frame before's bones, %d draws kept, %d wrong; %d built again, %d wrong%s\n", s.pastSeen[1], s.pastWrong[1],
+                    s.pastSeen[0], s.pastWrong[0], s.pasts.c_str());
+        std::fflush(stdout);
+        ExitProcess(s.pastWrong[0] + s.pastWrong[1] ? 1 : 0);
+    }
     s.oddEvery = 1, s.culls = false;  // from here on the VRIK body's write is there in no frame: the palettes alone
     s.enemyAway = 25;
     s.Run(4, 41, 170);
@@ -1016,7 +1023,7 @@ int main(int argc, char** argv) {
 
     Check(s.tally.posed == learned.posed, "from the first palette on every frame is the palettes' to answer for");
     std::printf("      the frame before's bones, where that frame had them: %d draws, %d wrong; built again: %d, %d wrong%s%s\n", s.pastSeen[1], s.pastWrong[1], s.pastSeen[0],
-                s.pastWrong[0], s.firstPast.empty() ? "" : "; the first: ", s.firstPast.c_str());
+                s.pastWrong[0], s.pasts.empty() ? "" : "; the first ones:", s.pasts.c_str());
     Check(s.pastSeen[0] > 500 && s.pastSeen[1] > 500 && !s.pastWrong[0] && !s.pastWrong[1], "the bones of the frame before, for the motion: as that frame drew them");
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(2300));
@@ -1117,7 +1124,7 @@ int main(int argc, char** argv) {
     if (g_failures && !g_verbose) {
         std::lock_guard lock(g_logMutex);
         for (const std::string& l : g_logLines)
-            if (l.find("FOUND") != std::string::npos || l.find("write:") != std::string::npos) std::printf("    | %.260s\n", l.c_str());
+            if (l.find("FOUND") != std::string::npos || l.find("write:") != std::string::npos || l.find("KEPT ON") != std::string::npos) std::printf("    | %.260s\n", l.c_str());
     }
     DeleteFileW(g_file.c_str());
     std::printf("palette_sortie_selftest: %d failure(s)\n", g_failures);
