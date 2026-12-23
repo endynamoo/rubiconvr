@@ -7,7 +7,8 @@
 // One thread of ours reads and writes, through the bridge only (bridge/AmmoObjects.h), some 250 times a second while a
 // word is on or somebody asks; otherwise it looks at the two files four times a second.
 //
-// It lets go, and the game finishes the reload by itself within a second, when: the hold is switched off or its file
+// It lets go, and the game finishes the reload by itself within a second, when: nobody has loaded the weapon for `loads_itself`
+// seconds (15), the hold is switched off or its file
 // is gone, the hands' flow has not come for a quarter second, no hand is tracked or the weapon's magazine
 // well not found for 2 s, the head camera is not at the AC's eyes in play (menu, scene, garage, loading), the game is
 // paused or closing, the AC or the weapon is another, a check fails, or the thread stops.

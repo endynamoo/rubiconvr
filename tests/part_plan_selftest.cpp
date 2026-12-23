@@ -21,6 +21,8 @@
 
 #include "bridge_fake.h"
 #include "reload/PartPlan.h"
+#include "reload/PartKnown.h"
+#include "reload/PartPlain.h"
 #include "reload/PartPlanStore.h"
 #include "reload/PartSlide.h"
 
@@ -84,6 +86,7 @@ struct How {
     float fps = 60;
     float heldAt = -1, heldFor = 0;      // `hold on`: the count stands at this share, for these seconds
     bool followsCount = false;           // ... and the animation with it
+    bool runsOn = false;                 // ... then the count goes on from there (else it is put to its end)
     bool counts = true, rest = true;
 };
 
@@ -117,7 +120,7 @@ PartTrack Watch(const Gun& g, const How& how = {}) {
         k.weapon = kGun;
         float count = s;  // seconds of the game's count
         const float stands = how.heldAt * g.seconds;
-        if (how.heldFor > 0 && s > stands) count = s < stands + how.heldFor ? stands : g.seconds + 1;
+        if (how.heldFor > 0 && s > stands) count = s < stands + how.heldFor ? stands : how.runsOn ? s - how.heldFor : g.seconds + 1;
         k.count = !how.counts || s < 0 || count > g.seconds ? -1 : count / g.seconds;
         const float shown = how.followsCount ? count : s;
         for (size_t b = 0; b < g.bones.size(); ++b) {
@@ -696,9 +699,26 @@ void Held() {
     Check(own.plan.ok && own.clock == PlanMade::Clock::Own && own.plan.parts == 1 && Near(own.plan.part[0].shutAt, 0.88f, 0.02f),
           "held, and the animation runs on by its own clock: the plan is as good");
     how.followsCount = true;
-    const PlanMade count = Made(Rifle(), how);
-    std::printf("      %s\n", count.why.c_str());
-    Check(!count.plan.ok && count.wantsFree && count.clock == PlanMade::Clock::Count, "held, and the animation waits for the count: no plan, it asks for a free reload");
+    const PlanMade cut = Made(Rifle(), how);  // the count was put to its end: what the animation showed in between is missing
+    std::printf("      %s\n", cut.why.c_str());
+    Check(!cut.plan.ok && cut.wantsFree && cut.clock == PlanMade::Clock::Count, "held, the animation waits for the count, and that leaps to its end: no plan");
+    // Loaded by hand, and all the rest of the count runs: as much is seen as in a reload that nobody held.
+    for (const Gun& g : {Rifle(), Mirrored(Rifle()), Handgun(), Bolt(), Drum(), Twin()})
+        for (float at : {0.2f, 0.33f, 0.5f, 0.75f}) {
+            How h = Until(g.seconds + 9.4f);
+            h.heldAt = at;
+            h.heldFor = 9;
+            h.followsCount = h.runsOn = true;
+            const PlanMade held = Made(g, h), free = Made(g);
+            bool same = held.plan.ok && free.plan.ok && held.clock == PlanMade::Clock::Count && held.plan.magazineBone == free.plan.magazineBone && held.plan.parts == free.plan.parts &&
+                        Near(held.plan.well, free.plan.well, 0.01f) && Dot(held.plan.into, free.plan.into) > 0.999f && Near(held.plan.closesAt, free.plan.closesAt, 0.03f);
+            for (int i = 0; i < free.plan.parts && same; ++i) {
+                const PartStep &a = held.plan.part[i], &b = free.plan.part[i];
+                same = a.bone == b.bone && a.kind == b.kind && Near(a.travel, b.travel, 0.02f) && Near(a.touch, b.touch, 0.02f) && Near(a.openAt, b.openAt, 0.03f) && Near(a.shutAt, b.shutAt, 0.03f);
+            }
+            if (!same || at == 0.5f) Check(same, ("held for 9 s, then its count runs on: the same plan as from a free reload: " + g.bones.back().name).c_str());
+            if (!same) std::printf("      at %.2f: %s\n", at, held.why.c_str());
+        }
     // Nobody comes: the watch gives up at 2.5 times the reload while the count still stands.
     how = Until(3.7f);
     how.heldAt = 0.33f;
@@ -1122,7 +1142,11 @@ void TheShelf() {
     const PartTrack held = Watch(Rifle(), how);
     other.Learn(held);
     other.Learn(held);
-    Check(d.log.size() == 1 && said("its next reload runs by itself") && other.Free(Arm::Right) == kGun && other.Free(Arm::Left) == 0, "held and frozen: it asks for a free one, said once");
+    Check(d.log.size() == 1 && said("a plain rack") && !said("by itself") && other.Free(Arm::Right) == 0, "held, and nothing seen of it: said once, and no reload runs by itself for that");
+    other.Look("parts free");
+    d.log.clear();
+    other.Learn(held);
+    Check(said("its next reload runs by itself") && other.Free(Arm::Right) == kGun && other.Free(Arm::Left) == 0, "`parts free`: it asks for a free one, said once");
     other.Learn(track);
     Check(other.Shown(Arm::Right).ok && other.Free(Arm::Right) == 0, "... learns from it, and asks no more");
     plans::Shelf never(w);
@@ -1131,6 +1155,7 @@ void TheShelf() {
     Gun still = Rifle();
     for (Bone& b : still.bones) b.move = nullptr;
     const PartTrack nothing = Watch(still);
+    never.Look("parts free");
     never.Learn(held);
     never.Learn(nothing);
     const bool once = never.Free(Arm::Right) == kGun;
@@ -1139,15 +1164,16 @@ void TheShelf() {
     never.Learn(held);
     Check(once && !twice && never.Free(Arm::Right) == 0, "two free reloads that show nothing: never again");
     plans::Shelf blind(w);
+    blind.Look("parts free");
     blind.Learn(held);
     int free = 0;
     for (int i = 0; i < 6; ++i) {
         d.ammo[1].reloading = true;
-        blind.Look("");
+        blind.Look("parts free");
         free += blind.Free(Arm::Right) == kGun;
-        blind.Look("");
+        blind.Look("parts free");
         d.ammo[1].reloading = false;
-        blind.Look("");
+        blind.Look("parts free");
     }
     Check(free == 3, "free reloads the watch never brings: three, then held again");
 
@@ -1161,6 +1187,7 @@ void TheShelf() {
     d.log.clear();
     d.writes = 0;
     plans::Shelf early(w);
+    early.Look("parts free");
     early.Learn(raw);
     early.Learn(raw);
     int told = 0;
@@ -1183,7 +1210,7 @@ void TheShelf() {
     hold(put, kGun);
     early.Learn(put);
     d.log.clear();
-    early.Look("");
+    early.Look("");  // the word is gone again
     const std::string file = d.file;
     Check(early.Shown(Arm::Right).ok && d.log.empty(), "measured: learned, and given out at once");
     plans::Shelf day(w);
@@ -1219,6 +1246,145 @@ void TheShelf() {
     Check(d.log.empty() && !never.Shown(Arm::Right).ok, "an energy weapon is not learned");
 }
 
+// What the hands are given for every weapon there is, whether or not anybody knows its parts.
+void EveryGun() {
+    struct Desk {
+        std::string file;
+        bool has = false;
+        Ammo ammo[kArms];
+        plans::Rigged rig[kArms];
+        std::vector<std::string> log;
+    } d;
+    const plans::Shelf::World w{[&d](std::string* o) { *o = d.file; return d.has; }, [&d](const std::string& s) { d.file = s; d.has = true; return true; },
+                                [](const std::string&) { return true; }, [&d](Arm a, Ammo* o) { *o = d.ammo[static_cast<int>(a)]; return o->ok; },
+                                [&d](Arm a, plans::Rigged* o) { *o = d.rig[static_cast<int>(a)]; return o->weapon != 0; },
+                                [&d](const std::string& s) { d.log.push_back(s); }};
+    auto hold = [&d](const PartTrack& t, uint32_t weapon, int size = 24) {
+        const int i = static_cast<int>(t.arm);
+        d.ammo[i] = {true, Feed::Magazine, weapon, size, size, 240, false, 0, 0};
+        d.rig[i] = {weapon, t.model, t.names, t.parents, t.toWeapon, t.measured, t.rest};
+    };
+    auto plain = [](const WeaponPlan& p, uint32_t weapon, Arm arm) {
+        const PartStep& s = p.part[0];
+        return p.ok && p.plain && p.weapon == weapon && p.magazineBone < 0 && p.parts == 1 && s.bone < 0 && s.kind == PartKind::Pull && Near(s.along, {-1, 0, 0}, 1e-5f) &&
+               Near(s.travel, 0.3f, 1e-4f) && Near(s.touch, s.shut.t + V3{-0.3f, 0, 0}, 1e-4f) && s.shut.t.y * (arm == Arm::Left ? -1 : 1) >= 0.35f && !s.tap;
+    };
+    const PartTrack track = Watch(Rifle()), left = Watch(Mirrored(Rifle()));
+    {
+        plans::Shelf s(w);
+        s.Look("");
+        Check(!s.Handed(Arm::Right, true).ok && !s.Learning(Arm::Right), "nothing read yet: nothing handed out");
+        hold(track, kGun);
+        hold(left, 4711);
+        d.rig[0] = {};  // its bones are not found
+        s.Look("");
+        Check(plain(s.Handed(Arm::Right, true), kGun, Arm::Right) && plain(s.Handed(Arm::Left, true), 4711, Arm::Left), "no plan, and even no bones: the plain reload, in either arm");
+        Check(Near(s.Handed(Arm::Right, true).part[0].shut.t.y, 0.75f, 1e-3f) && Near(s.Handed(Arm::Left, true).part[0].shut.t.y, -kPlainUp, 1e-3f),
+              "... its rack on the gun's highest bone, or where the rifle's is");
+        Check(s.Learning(Arm::Right) == kGun && !s.Learning(Arm::Left), "... the one whose bones are known is learned from its next reload");
+        Check(!s.Handed(Arm::Right, false).ok, "`slide off`: loaded with its magazine alone, as before");
+        s.Learn(track);
+        const WeaponPlan p = s.Handed(Arm::Right, true);
+        Check(p.ok && !p.plain && p.magazineBone == 2 && p.parts == 1 && p.part[0].bone == 3 && p.part[0].kind == PartKind::Pull && !s.Learning(Arm::Right), "learned: its own part is the rack from then on");
+    }
+    // Guns that give no plan: each keeps the plain one, whatever was watched, and is not learned from for ever.
+    Gun still = Rifle(), turns = Rifle();
+    for (Bone& b : still.bones) b.move = nullptr;
+    for (Bone& b : turns.bones) b.move = nullptr;
+    turns.bones[2].move = Swing(kWell, {1, 0, 0}, 170, 0.1f, 1.3f, 50, 51);  // a drum that turns on and never back
+    Gun odd = Rifle();
+    odd.bones[3].move = Slide({0, 0.42f, 0}, 0.5f, 0.6f, 50, 51);              // a cover that stays open
+    const std::pair<const char*, Gun> guns[] = {{"nothing on it moves (a belt, a drum inside)", still}, {"a drum that turns", turns}, {"a cover that stays open", odd}};
+    for (const auto& [name, g] : guns) {
+        d.has = false;
+        d.file.clear();
+        d.log.clear();
+        const PartTrack t = Watch(g);
+        hold(t, kGun);
+        plans::Shelf s(w);
+        s.Look("");
+        int learns = 0;
+        bool ok = true;
+        for (int k = 0; k < 6; ++k) {
+            learns += s.Learning(Arm::Right) == kGun;
+            s.Learn(t);
+            s.Look("");
+            ok = ok && plain(s.Handed(Arm::Right, true), kGun, Arm::Right) && !s.Free(Arm::Right);
+        }
+        Check(ok && learns == 3 && !d.has, (std::string("no plan can be made of it: ") + name + ": the plain reload each time, and after three it is let be").c_str());
+    }
+    {
+        // Two magazines, and only a magazine: what was learned is used, the rack is there all the same.
+        d.has = false;
+        d.file.clear();
+        const PartTrack t = Watch(Twin());
+        hold(t, kGun);
+        plans::Shelf s(w);
+        s.Look("");
+        s.Learn(t);
+        const WeaponPlan p = s.Handed(Arm::Right, true);
+        Check(s.Shown(Arm::Right).ok && plain(p, kGun, Arm::Right) && p.closesAt > 0.4f && Near(p.seconds, 1.5f, 1e-3f), "twin magazines and no part to pull: the plain rack, with the moment they are in");
+        Check(s.Handed(Arm::Right, false).ok && !s.Handed(Arm::Right, false).parts, "... `slide off`: the learned plan as it is");
+    }
+    // Every other kind of weapon, and an empty hand: nothing, also when a plan is there for it.
+    d.has = false;
+    d.file.clear();
+    hold(track, kGun);
+    plans::Shelf s(w);
+    s.Look("");
+    s.Learn(track);
+    for (Feed f : {Feed::Unknown, Feed::None, Feed::Single, Feed::Heat, Feed::Melee}) {
+        d.ammo[1].feed = f;
+        s.Look("");
+        Check(!s.Handed(Arm::Right, true).ok && !s.Learning(Arm::Right), "a weapon that is not loaded by hand: nothing is handed out");
+    }
+    d.ammo[1] = {true, Feed::None, 0, 0, 0, 0, false, 0, 0};
+    s.Look("");
+    Check(!s.Handed(Arm::Right, true).ok, "the arm is empty, shot off or thrown away: nothing");
+    hold(track, kGun);
+    s.Look("");
+    Check(s.Handed(Arm::Right, true).ok && !s.Handed(Arm::Right, true).plain, "... and there again: its own plan");
+    hold(track, 99);
+    s.Look("");
+    Check(plain(s.Handed(Arm::Right, true), 99, Arm::Right), "another gun between two sorties: that one's, at the next look");
+
+    // The plans that come with the mod.
+    const plans::BookParse known = plans::ParseBook(plans::kKnown);
+    Check(known.errors.empty() && known.cards.size() == 1, "the mod's own plans: every row adds up");
+    bool names = false;
+    for (const plans::Card& c : known.cards) {
+        names = names || !c.model.empty() || !c.magazineName.empty() || !c.slideName.empty();
+        for (const std::string& n : c.partName) names = names || !n.empty();
+        Check(AsSlide(c.plan, c.arm).parts >= 1, "... with something to pull");
+    }
+    Check(!names, "... and no name of the game's in it");
+    // The rifle's row against a weapon with its skeleton: its mark is made of the names, so one is made up here.
+    plans::Card c = known.cards.at(0);
+    PartTrack like = track;
+    c.mark = plans::MarkOf(like.names, like.parents);
+    c.bones = static_cast<int>(like.names.size());
+    const std::string text = plans::CardText(c);
+    d.has = false;
+    d.file.clear();
+    d.log.clear();
+    hold(like, kGun, 30);
+    plans::Shelf m(w, text);
+    m.Look("");
+    Check(m.Handed(Arm::Right, true).ok && !m.Handed(Arm::Right, true).plain && !m.Learning(Arm::Right) && !d.has, "a weapon the mod knows: its own rack from the first reload on, and nothing is written for it");
+    d.ammo[1].magazineSize = 45;
+    m.Look("");
+    m.Look("");
+    Check(plain(m.Handed(Arm::Right, true), kGun, Arm::Right) && m.Learning(Arm::Right) == kGun, "... with another magazine than it was measured with: not that one, it is learned");
+    plans::Shelf again(w, text);
+    hold(like, kGun, 30);
+    d.has = false;
+    d.file.clear();
+    again.Look("parts learn");
+    Check(m.Count() == 0 && plain(again.Handed(Arm::Right, true), kGun, Arm::Right) && again.Learning(Arm::Right) == kGun, "`parts learn` puts the mod's own aside too");
+    again.Learn(like);
+    Check(again.Count() == 1 && !again.Handed(Arm::Right, true).plain, "... and this PC's own takes its place");
+}
+
 void TheWell() {
     // The numbers the picture takes give back the place and the way in, in either hand, however the weapon is held.
     Xf bone = Turned(planning::UnitOr({0.2f, 0.9f, -0.4f}, {}), 77);
@@ -1252,6 +1418,7 @@ int main() {
     TheRack();
     Geometry();
     TheWell();
+    EveryGun();
     TheBook();
     TheShelf();
     std::printf("%d failure(s)\n", bridgetest::g_failures);

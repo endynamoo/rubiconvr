@@ -270,7 +270,10 @@ bool LookAt(int arm, bool play, uint64_t player, uint64_t skeletonVt, const Part
     if (!trial && wanted) {
         in.want = WantOf(*wanted, arm, s.gun.weapon, ms);
         WeaponPlan plan;
-        if (in.want.hold && g_sources.plan && g_sources.plan(static_cast<Arm>(arm), s.gun.weapon, &plan) && plan.ok) {
+        const bool has = in.want.hold && g_sources.plan && g_sources.plan(static_cast<Arm>(arm), s.gun.weapon, &plan) && plan.ok;
+        if (has && plan.plain) {  // a rack without a bone (PartPlain.h): its bones stay the game's, and the watch may learn from them
+            in.want = {};
+        } else if (has) {
             s.plan = plan;
             s.planFor = s.gun.weapon;
         } else if (in.want.hold && s.planFor != s.gun.weapon) {

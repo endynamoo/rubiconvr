@@ -13,6 +13,8 @@
 //   perfect on            a perfect reload's extra rounds are written into the game, out of the reserve (the default; only
 //                         where the arm is held): 35 of 30
 //   perfect off           they are not: a perfect reload only sounds and feels like one
+//   loads_itself N        a weapon nobody loads for N seconds (5..120) is loaded by the game after all (15; a hand at it: half as fast)
+//   loads_itself off      never: it waits for as long as the player likes
 //   sim                   made-up magazines for the hands: the game's own weapons reload by themselves
 //   time plan             a weapon loaded by hand is ready after the last piece of the game's own reload, where it closes, with the
 //                         game's own sounds in it (GAME-SOUNDS.md): from where the weapon's plan says. Without a plan at once (the default)
@@ -41,6 +43,7 @@ struct Config {
     bool gameTime = false;
     float lastSec = 0;       // `time N`
     bool byPlan = false;     // `time plan`
+    float itself = 15;       // `loads_itself` (AmmoHold.h); 0: never
     float testSec = 0;       // 0: the hands' flow decides
     bool testEarly = false;
     bool testPerfect = false;
@@ -109,6 +112,11 @@ inline ConfigParse ParseConfig(const std::string& text) {
         } else if (w[0] == "perfect") {
             if (w.size() == 1 || (w.size() == 2 && (arg == "on" || arg == "off"))) c.perfect = arg != "off";
             else error("perfect takes on or off");
+        } else if (w[0] == "loads_itself") {
+            char* end = nullptr;
+            const float v = std::strtof(arg.c_str(), &end);
+            if (w.size() == 2 && (arg == "off" || (!*end && v >= 5 && v <= 120))) c.itself = arg == "off" ? 0 : v;
+            else error("loads_itself takes off, or seconds from 5 to 120");
         } else if (w[0] == "time") {
             char* end = nullptr;
             const float v = std::strtof(arg.c_str(), &end);
@@ -129,6 +137,8 @@ inline ConfigParse ParseConfig(const std::string& text) {
               (c.gameTime ? ", then the game's time" : c.lastSec > 0 ? ", then the last " + std::to_string(static_cast<int>(c.lastSec * 1000 + 0.5f)) + " ms of the game's"
                : c.byPlan ? ", then the last of the game's own from where its plan says it closes (no plan: ready at once)" : std::string(", then ready at once")) +
               (c.perfect ? "; a perfect reload's extra rounds are WRITTEN (perfect on)" : "; a perfect reload brings no extra rounds (perfect off)");
+    r.notes += c.itself > 0 ? "; one nobody loads for " + std::to_string(static_cast<int>(c.itself + 0.5f)) + " s is loaded by the game (loads_itself)"
+                            : std::string("; one nobody loads waits for ever (loads_itself off)");
     if (c.testSec > 0)
         r.notes += ", TEST: seated by itself after " + std::to_string(static_cast<int>(c.testSec + 0.5f)) + " s" +
                    (c.testEarly ? ", started early too" : "") + (c.testPerfect ? ", each one perfect" : "");
