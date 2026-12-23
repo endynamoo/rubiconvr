@@ -43,7 +43,11 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 //   loadrule old     any frame over 150 ms is a load: 120 frames without the right eye (new: LoadWatch.h)
 //   stallwatch off   the game waiting for a held signal is only seen after 100 ms (on: StallWatch.h)
 //   pairhold 2000    in play, the last pair stays up this many ms without a new one; off: 300 ms, as in a menu
+// Less for the graphics card (docs/GPU-COST.md), each off by default:
+//   cut on           the columns (and rows) of the image an eye never sees are not drawn; `cut N`: with a border of N pixels
 inline constexpr const wchar_t* kNativeFile = L"rubiconvr_native.txt";
+
+inline constexpr int kDefaultCutBorder = 48;  // `cut on`: pixels drawn around the part an eye keeps
 
 struct StereoConfig {
     int lag = 2;
@@ -97,6 +101,8 @@ struct StereoConfig {
     bool loadRuleOld = false;
     bool stallWatch = true;
     int pairHoldMs = 2000;
+    // Less for the graphics card (docs/GPU-COST.md). cutBorder: pixels drawn around the part an eye keeps; -1: everything.
+    int cutBorder = -1;
     // Which view-projections the right eye patches: 0 all, 1 only those bound by lists that draw the scene
     // (a pass with the screen-sized depth target), 2 none.
     int vpMode = 0;
@@ -325,6 +331,17 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                     r.notes.push_back("pairhold " + std::to_string(c.pairHoldMs) + " ms");
                 } else {
                     error("pairhold takes milliseconds, 300..10000, or off");
+                }
+            } else if (key == "cut") {
+                bool on = false;
+                if (OnOff(w, &on)) {
+                    c.cutBorder = on ? kDefaultCutBorder : -1;
+                    r.notes.push_back(std::string("cut ") + (on ? "on" : "off"));
+                } else if (w.size() == 2 && Number(w[1], 0, 1024, &v) && v == std::floor(v)) {
+                    c.cutBorder = static_cast<int>(v);
+                    r.notes.push_back("cut " + std::to_string(c.cutBorder));
+                } else {
+                    error("cut takes on, off or a border in pixels, 0..1024");
                 }
             } else if (key == "snap") {
                 c.snap = true;

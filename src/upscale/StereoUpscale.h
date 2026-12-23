@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <string>
 
+#include "nstereo/EyeCut.h"
 #include "upscale/StereoUpscaleMath.h"
 #include "xr/EyeSource.h"
 
@@ -58,6 +59,10 @@ void SwapchainRefused(uint32_t w, uint32_t h);
 // COMMON) into the acquired swapchain images `target` (in RENDER_TARGET, left so).
 void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeImage pair[2], const EyePlan plans[2],
             ID3D12Resource* const target[2]);
+// The XR thread, for each new pair: the parts of the two images that went to the headset (nullptr: the whole images), and
+// what any thread may ask (nstereo/EyeCut.h: the rest is not drawn). False: whole images, or nothing for `maxAgeMs`.
+void NoteKept(const EyePlan* plans);
+bool Kept(uint64_t maxAgeMs, nstereo::KeptPart out[2]);
 // The list of slot `listIndex` is done on the GPU (its fence passed): its timestamps are read.
 void ListDone(int listIndex);
 

@@ -516,6 +516,7 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, int64_t gam
             } else if (newPair) {
                 RecordCopy(list, pair, index);
             }
+            if (newPair && g_gameOn) upscale::eyes::NoteKept(upscaled ? plans : nullptr);
             if (newPair && g_gameOn) MeasureFlicker(list, li, pair, plans, upscaled, index);
             const HRESULT hr = list->Close();
             if (SUCCEEDED(hr)) {

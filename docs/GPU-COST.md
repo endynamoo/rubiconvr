@@ -1,0 +1,43 @@
+# What the graphics card does for each eye, and what it need not
+
+Native stereo draws the frame twice (docs/NATIVE-STEREO-RESEARCH.md). At 120 Hz a frame has 8.3 ms, at 72 Hz 13.9 ms, and the
+card's part of that is the left eye, the right eye and the upscaler for both. "Measured" below is read from a log; everything
+else is an estimate and says so.
+
+## Measured
+
+| What | Run 77 | Run 78 |
+| --- | --- | --- |
+| The game's settings | HIGH (it had refused our `OFF`) | CUSTOM; motion blur, depth of field, anti-aliasing DISABLE; reflections, SSAO, water LOW |
+| The wait for the right eye, 20 seconds matched by place (within 25 m, the same number of lists) | 5.01 ms | 4.48 ms |
+| The upscaler, each eye | 0.29 to 0.36 ms | 0.32 to 0.42 ms |
+
+The settings brought 0.5 ms an eye (median 0.55, from 0.11 to 1.06 ms in a single second). The wait is what the mod's thread
+sees, from the left eye's end to the right eye's: the card's work plus the time to wake up. The left eye is not measured by
+itself; it runs the same lists, so it is taken to cost about the same.
+
+## `cut`: what an eye never sees is not drawn
+
+The game draws one symmetric 16:9 view. Each eye keeps a part of it (upscale/StereoUpscaleMath.h PlanEye): with `fit width` on a
+Quest 3 it is 2082 of 2560 columns, the left ones for the left eye, the right ones for the right. The rest was drawn and
+thrown away.
+
+With `cut on` in rubiconvr_native.txt the list mirror (render/ListMirror.cpp) sets the scissors of every pass into a target of
+the screen's size within the eye's part plus a border of 48 pixels: in the game's list for the left eye, in its mirror for the
+right. `cut N` takes another border. That spares 16.8 % of the pixels of the full-size passes. The gain is an estimate, 0.5 to
+0.8 ms an eye, until a run with and without it is compared.
+
+Left whole: shadow maps, the half-size chains, the HUD's own texture, clears, compute work, and every list that was not in a
+frame of the game's present queue before. It is on only while the game draws our camera, the right eye is replayed and the
+headset got a new pair within 500 ms. In a menu, the garage or on the flat screen the images are whole.
+
+What to look for:
+
+- The monitor's picture (and a recording of it) has a strip on the right that is not this frame's left eye.
+- Both eyes draw into the same targets, so a pass that reads the whole image (bloom, exposure) finds the other eye's picture in
+  the strip. A light at the far edge can differ slightly between the eyes.
+- A wedge without picture at an eye's outer edge would mean the border is too small: `cut 128`.
+
+The log says once per change: `native: cut: of 2560x1440 the left eye draws columns 0 to 2130 ...`.
+
+Tested by tests/eye_cut_selftest.cpp: the sums, and the real list mirror on Direct3D's software device.

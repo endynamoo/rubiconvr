@@ -34,6 +34,7 @@
 #include "common/Log.h"
 #include "flicker/FrameNotes.h"
 #include "nstereo/CamGuard.h"
+#include "nstereo/EyeCut.h"
 #include "nstereo/EyeDiff.h"
 #include "nstereo/EyePatch.h"
 #include "nstereo/EyeScan.h"
@@ -55,6 +56,7 @@
 #include "render/PresentHook.h"
 #include "render/RootSignatures.h"
 #include "ui/UiSplit.h"
+#include "upscale/StereoUpscale.h"
 #include "xr/EyeFrustum.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrStereo.h"
@@ -89,6 +91,9 @@ std::atomic<bool> g_unbound{false};  // `unbound`: places no list of the right e
 // pause, lists left out of the right eye's replay (-1: none), the frame's lists logged once.
 std::atomic<bool> g_zeroShift{false}, g_noPause{false}, g_listsWanted{false};
 std::atomic<int> g_skipFirst{-1}, g_skipLast{-1};
+// Less for the graphics card (docs/GPU-COST.md): `cut` (nstereo/EyeCut.h; -1: off).
+std::atomic<int> g_cutBorder{-1};
+constexpr uint64_t kKeptFreshMs = 500;  // without a new pair in the headset this long, whole images again
 // The camera guard (nstereo/CamGuard.h, docs/CAMERA-GUARD.md): `guard off` lets every frame through, `guard log`
 // logs each frame found drawn with the game's camera.
 std::atomic<bool> g_guardOn{true}, g_guardLog{false};
@@ -1204,6 +1209,32 @@ std::atomic<uint32_t> g_screenW{0}, g_screenH{0};  // the back buffer's size (th
 // The scene's target sizes this second (the largest colour drawn with a depth target, and that depth).
 std::atomic<uint32_t> g_sceneColW{0}, g_sceneColH{0}, g_sceneDepW{0}, g_sceneDepH{0};
 
+// The parts of the image the eyes never see, from what the headset was last given (nstereo/EyeCut.h). `on`: the game draws
+// our camera and the right eye is replayed. The Present thread, once a frame.
+void UpdateCut(bool on) {
+    nstereo::EyeCut cut;
+    const int border = g_cutBorder.load(std::memory_order_relaxed);
+    nstereo::KeptPart kept[2];
+    if (on && border >= 0 && upscale::eyes::Kept(kKeptFreshMs, kept) && kept[0].imgW == g_screenW.load(std::memory_order_relaxed) &&
+        kept[0].imgH == g_screenH.load(std::memory_order_relaxed))
+        cut = nstereo::MakeCut(kept, border);
+    listmirror::SetCut(cut, &nsprobe::TargetSize);
+    static nstereo::EyeCut said;
+    static uint64_t saidMs = 0;
+    if (cut.Same(said) || (saidMs && GetTickCount64() - saidMs < 1000)) return;
+    said = cut;
+    saidMs = GetTickCount64();
+    if (cut.On())
+        Log("native: cut: of %dx%d the left eye draws columns %d to %d, rows %d to %d (%.1f %% spared), the right eye columns %d to %d, "
+            "rows %d to %d (%.1f %% spared)",
+            cut.width, cut.height, cut.eye[0].left, cut.eye[0].right, cut.eye[0].top, cut.eye[0].bottom, 100.0 * cut.Spared(0), cut.eye[1].left,
+            cut.eye[1].right, cut.eye[1].top, cut.eye[1].bottom, 100.0 * cut.Spared(1));
+    else
+        Log("native: cut: off: whole images are drawn (%s)",
+            border < 0 ? "the word is off" : !on ? "the game does not draw our camera, or no right eye"
+                                                 : "no new pair in the headset, not upscaled, or nothing to spare");
+}
+
 void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
     if (kind == listmirror::kRenderTarget0) {
         uint32_t cw = 0, ch = 0, dw = 0, dh = 0;
@@ -1742,6 +1773,7 @@ void ReadSwitch(bool first) {
         Log("native: scan: slowscan %s (the scan without the prefilter, as before: about 30 ms a frame); verifyfast %s "
             "(every 16th frame both scans run and their plans are compared: a hitch on those frames)",
             p.config.slowScan ? "ON" : "off", p.config.verifyFast ? "ON" : "off");
+    g_cutBorder.store(there ? p.config.cutBorder : -1, std::memory_order_release);
     g_skipFirst.store(there ? p.config.skipFirst : -1, std::memory_order_release);
     g_skipLast.store(there ? p.config.skipLast : -1, std::memory_order_release);
     if (there && p.config.noPause) g_patchPausedUntil.store(0, std::memory_order_release);
@@ -2579,6 +2611,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     const stereo::aer::Tag left = camwrite::TagCurrentPresent();
     const bool camera = left.Usable() && left.native;
     if (eyes) stereo::gameeyes::NoteCamera(camera);
+    UpdateCut(replay && eyes && camera && !g_removed.load(std::memory_order_acquire));
     const bool newRule = eyes && !g_loadOld.load(std::memory_order_relaxed);
     const uint64_t copies = g_copyLists.exchange(0, std::memory_order_relaxed);
     ReplaySkip safety;
