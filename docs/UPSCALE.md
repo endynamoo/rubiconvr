@@ -86,6 +86,22 @@ device still there, textures of one sample, large enough, at most 16384 a side. 
 anew when the file changes; after a crash inside, nothing of it is called again in that run. `checked_dll_selftest` does all of it with a stand-in, and
 `fsr_dispatch_selftest` takes the memory away from AMD's real file (4.1.2 and the DLL's own 3.1.4): no context, and no crash.
 
+## No stall at the start (2026-12-23)
+
+In run92 the first `fsr` picture held the headset's thread for 2.3 seconds: the contexts took 0.3 s, and the rest went by inside the first picture that AMD's file drew with them.
+Offline the contexts alone once took 8.7 s, when the driver had nothing ready for these sizes. DLSS says of itself that making its features takes long, too (the guide, 5.3).
+
+So `src/upscale/MadeAside` makes them on a thread of its own, below the game's in priority, with a first picture for each eye out of empty textures of the real sizes on a queue of its
+own. Until then `spatial` draws, at the size it will have after (`upscaling: standard draws, not fsr: it is being made ready ...`), and the game's depth is asked for already.
+
+- Nothing else calls AMD's or NVIDIA's file meanwhile: neither is said to be safe for two threads.
+- Another size makes new ones the same way, but not for less than 20 pictures in a row: a cut scene's or a load's few whole pictures are `spatial`'s.
+- A session that ends waits a second and a half for the job, no longer; then it is left to end by itself, and nothing new begins before it has.
+- Textures of the history and of the game's depth are made without having Windows clear them (0.15 s in run92): each is written before it is read.
+
+In the log: `upscale: FSR is ready: contexts in ... ms, the first picture in ... ms, both aside`, `dlss: ready: ...`. `stereo_upscale_selftest --gpu` measures how long one
+picture took its caller while FSR was made: 8 ms at most, with 170 ms of work aside.
+
 ## Swappable: the guide to write once tested
 
 Outline only (DESIGN 5d: "Optional: third-party upscalers", unsupported, offline only):

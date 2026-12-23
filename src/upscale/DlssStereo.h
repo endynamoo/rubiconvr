@@ -8,11 +8,9 @@
 #include <cstdint>
 #include <string>
 
+#include "upscale/MadeAside.h"
 #include "upscale/StereoUpscaleMath.h"
 #include "upscale/UpscaleMath.h"
-
-struct ID3D12CommandQueue;
-struct ID3D12Device;
 
 namespace rv::upscale {
 struct EyeInputs;
@@ -28,15 +26,15 @@ inline constexpr const char* kDlssSha256 = "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef
 // are? Slow (it reads all of both), and loads neither. Without this call DLSS stays off until the game is started again.
 void Find();
 // The rest on the XR thread. Begin loads the add-on and starts NGX on the headset's device: only on an NVIDIA card, only if Find found both.
-void Begin(ID3D12Device* device, ID3D12CommandQueue* queue);
-// The GPU idle: the features go, and NGX.
+void Begin(ID3D12Device* device);
+// The GPU idle: the features go, and NGX. Features that are being made are waited for, a second and a half at most.
 void End();
 bool Available();
 std::string Why();  // not available: the reason
-// Make the two features unless they are as wanted already (Fits). Make needs the GPU idle, and runs a small command list
-// of its own on the queue, ahead of the next Dispatch's. False: logged, none made.
-bool Fits(Size out, Size render, const InputShape& shape, DlssMode mode, uint32_t preset);
-bool Make(Size out, Size render, const InputShape& shape, DlssMode mode, uint32_t preset);
+// The two features for these sizes. Yes: they are there. NotYet: they are being made on a thread of their own, with a first picture that nobody sees,
+// and nothing else of NGX is called meanwhile (5.2.4: it is not thread safe). No: logged, none made. `idle`: waits for the GPU, before old ones go.
+// The formats (DXGI numbers) are the colour's and the output's.
+Got Get(Size out, Size render, const InputShape& shape, DlssMode mode, uint32_t preset, int64_t colourFormat, int64_t outFormat, void (*idle)());
 // Eyes::Dispatch and Eyes::Show.
 uint32_t Dispatch(int eye, const EyeInputs& in);
 bool Show(int eye);

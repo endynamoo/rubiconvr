@@ -12,6 +12,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "upscale/MadeAside.h"
 #include "director/DirectorLive.h"
 #include "nstereo/CamGuard.h"
 #include "pace/PaceMath.h"
@@ -171,9 +172,7 @@ bool PrepareDepth(SlotGpu& g, ID3D12Device* device, const D3D12_RESOURCE_DESC& d
     desc.MipLevels = 1;
     desc.Format = DXGI_FORMAT_R32_TYPELESS;
     desc.SampleDesc = {1, 0};
-    D3D12_HEAP_PROPERTIES heap{};
-    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-    const HRESULT hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&g.depth));
+    const HRESULT hr = upscale::MakeUncleared(device, desc, D3D12_RESOURCE_STATE_COMMON, IID_PPV_ARGS(&g.depth));  // written before it is read, on the game's thread
     if (FAILED(hr)) return LogFailure("an eye slot's depth texture's creation", hr), false;
     return true;
 }

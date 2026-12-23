@@ -331,7 +331,9 @@ int main(int argc, char** argv) {
     eyes::Configure(g_dir);
     eyes::Begin(path.gpu.device.Get(), path.gpu.queue.Get(), path.gpu.fence.Get(), &path.gpu.value);
     at = g_log.size();
+    // Its contexts are made aside (upscale/MadeAside.h); spatial draws until they are there.
     Out fsr = path.Frame();
+    for (int i = 0; i < 3000 && eyes::Settling(); ++i) Sleep(5), fsr = path.Frame();
     fsr = path.Frame();
     const bool real = Logged("fsr: the FidelityFX API is loaded", 0) && !Logged("spatial (EASU + RCAS) instead", at);
     Check(fsr.ok, real ? "`fsr` with AMD's DLL and the edges" : "`fsr` without AMD's DLL: spatial, with the edges");

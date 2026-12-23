@@ -7,7 +7,9 @@ again. This page says where each comes from, what is built, and what still has t
 [static]: read from the game's file or our source. [live]: read from a log or seen. [measured]: offline on this code.
 [guess]: neither.
 
-**State (2026-12-23): built and tested offline, for `fsr` and `dlss` alike, never run in the game. What ships is `spatial`, which uses none of it.
+**State (2026-12-23): `fsr` with each eye's own history flew in run92 and is good: 72 of 72 pairs a second with their history, none failed, 1.7 to 2.1 ms an eye, 72 pictures a
+second throughout; far lines "better" than what ships, and nothing that bothers in quick turns, boosts and shots. The depth is there as section 2 b says. `jitter on` did not work: the
+shift was written, the game did not draw with it, and it was given up by itself after 1.3 s (section 2 c). `dlss` takes the same inputs and has never run. What ships is `spatial`.
 The game's Antialiasing ships as DISABLE since the edges of our own (`edges smaa`), so section 1 describes HIGH, which a player may still set.**
 
 ## 1. The game's own TAA with two eyes (Antialiasing HIGH, as we ship)
@@ -128,7 +130,9 @@ threads and its queue do two copies more than today.
 - The game's camera has a lens shift, right (+0xE4 and four copies) and up (+0x108 and four copies), as a share of the image's height. The
   projection's builder (+0x23A84B0) moves its window by it. [static] It is written with the camera, through the same checked
   writes as the near plane, so culling, the scene and our right eye all follow it by themselves.
-- **Never seen live.** So nothing is written unless all ten numbers there are nearly 0 and alike; else it is refused and the log says so.
+- **Seen live in run92: it is not what the renderer takes.** The place reads 0 as expected and keeps what is written, but the frames' own projections show no offset. The jitter needs
+  another way in.
+- Nothing is written unless all ten numbers there are nearly 0 and alike; else it is refused and the log says so.
 - The offsets are Halton (2, 3), 18 of them for 2082 -> 3151, for DLAA 16 (NVIDIA's guide wants at least that, AMD's rule would give 8). Both
   eyes of a frame share one; their histories are separate.
 - **What is told is what was drawn**: native stereo's worker reads the offset out of the frame's own projections. If it is the one

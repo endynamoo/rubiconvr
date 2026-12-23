@@ -24,6 +24,7 @@
 #include "upscale/EyeUpscaler.h"
 #include "upscale/FfxLoader.h"
 #include "upscale/FitMath.h"
+#include "upscale/MadeAside.h"
 #include "upscale/SpatialPass.h"
 
 namespace rv::upscale::eyes {
@@ -103,6 +104,9 @@ bool g_edgesOn = false;      // as g_calmOn
 bool g_edgesStandBy = false;  // ... for the pairs without a history only (as the log said last)
 
 std::unique_ptr<EyeUpscaler> g_fsr;
+MadeAside<EyeUpscaler> g_fsrMaker;  // while it is busy nothing else calls AMD's file
+int g_fsrOdd = 0;                   // pairs in a row that the contexts there are do not fit
+bool g_settling = false;            // the contexts or features for this pair are being made: spatial draws it
 bool g_fsrBroken = false;    // the contexts were not made for these settings: spatial until the file changes
 bool g_spatialBroken = false;
 bool g_dlssBroken = false;   // the features were not made, or refused a frame: spatial until the file changes
@@ -144,6 +148,7 @@ uint64_t g_edgeN = 0;
 enum class Way : int { None = 0, Spatial, FsrSingle, Fsr, DlssSingle, Dlss };
 constexpr int kWays = 6;
 constexpr int kSteadyPairs = 30;
+constexpr int kOddPairs = 20;  // a cut scene's or a load's few whole pictures are not worth new contexts: spatial draws those
 constexpr int kMostWayLines = 40;  // until the file changes
 Way g_way = Way::None, g_wayNow = Way::None;
 int g_wayRun = 0, g_wayLines = 0;
@@ -186,17 +191,20 @@ void SayDlss() {
     }
 }
 
-// Why what was chosen cannot run at all now (""  : it can).
+constexpr const char* kSettling = "it is being made ready, which takes a few seconds the first time";
+// Why what was chosen cannot run at all now ("": it can).
 std::string WhyNot() {
     if (g_set.mode == EyeMode::Dlss) {
         if (!dlss::path::Available()) return dlss::path::Why();
         if (g_dlssBroken) return g_brokenWhy;
+        if (g_settling) return kSettling;
         if (!eyetemporal::Wanted() && !g_set.dlssSingle) return g_set.temporal ? "each eye's own history could not be set up" : "the file says `temporal off`";
     } else if (g_set.mode == EyeMode::Fsr) {
         const int state = g_ffxState.load(std::memory_order_acquire);
         if (state != kFfxDone) return "AMD's file is being loaded";
         if (!Ffx().Loaded()) return Ffx().Failure();
         if (g_fsrBroken) return g_brokenWhy;
+        if (g_settling) return kSettling;
     }
     return {};
 }
@@ -583,7 +591,10 @@ void StatsLine(uint64_t now) {
 }
 
 void ReleaseSession() {
+    if (!g_fsrMaker.Drop(g_fsrMaker.kMostWaitMs)) Log("upscale: FSR's contexts were still being made at the end of the session: left to end by themselves");
     g_fsr.reset();
+    g_fsrOdd = 0;
+    g_settling = false;
     eyetemporal::Release();
     dlss::path::End();
     for (EyeGpu& e : g_eye) e = EyeGpu{};
@@ -687,7 +698,7 @@ void Begin(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Fence* fence, 
     g_srvStep = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     g_rtvStep = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     g_sessionOk = true;
-    if (g_set.mode == EyeMode::Dlss) dlss::path::Begin(device, queue);
+    if (g_set.mode == EyeMode::Dlss) dlss::path::Begin(device);
     SayDlss();
     Log("upscale: ready on the headset's queue (%s now; rubiconvr_upscale.txt is read again when it changes)%s",
         EyeModeName(g_set.mode), g_ticksPerMs > 0 ? "" : "; no GPU timestamps on this queue");
@@ -806,8 +817,49 @@ bool Plan(const stereo::EyeImage pair[2], const stereo::Fov headset[2], uint32_t
     return true;
 }
 
+namespace {
+
+// FSR's two contexts for `c`, made aside with their first picture. NotYet: they are on their way (or something else is), and nothing here waits.
+Got GetFsr(const EyeUpscalerConfig& c, int64_t colourFormat, int64_t outFormat) {
+    if (g_fsrMaker.Busy()) return Got::NotYet;
+    if (g_fsrMaker.Done()) {
+        g_fsr = g_fsrMaker.Take();
+        if (!g_fsr) return Got::No;
+    }
+    const bool ready = g_fsr && g_fsr->Ready();
+    if (ready && g_fsr->Config().eye == c.eye && g_fsr->Config().maxRender == c.maxRender && CreateFlags(g_fsr->Config().shape) == CreateFlags(c.shape)) {
+        g_fsrOdd = 0;
+        return Got::Yes;
+    }
+    if (ready && ++g_fsrOdd < kOddPairs) return Got::NotYet;
+    g_fsrOdd = 0;
+    WaitIdle();  // the card is done with the old ones; the job takes them away
+    std::shared_ptr<EyeUpscaler> old = std::move(g_fsr);
+    // Moved in: the last hand on the old ones must be the job's, or this thread would call AMD's file while the job does.
+    g_fsrMaker.Start([device = g_device, c, colourFormat, outFormat, old = std::move(old)]() mutable -> std::unique_ptr<EyeUpscaler> {
+        const ULONGLONG from = GetTickCount64();
+        old.reset();
+        auto made = std::make_unique<EyeUpscaler>(Ffx());
+        if (!made->Create(device, c)) return nullptr;
+        const ULONGLONG contexts = GetTickCount64();
+        uint32_t code = 0;
+        if (!WarmUp(device, c.maxRender, c.eye, colourFormat, outFormat, [&](int eye, const EyeInputs& in) { return code = made->Dispatch(eye, in); })) {
+            Log("upscale: FSR's first picture, drawn aside, did not come out (%s)", code ? FfxCodeText(code) : "Direct3D said no, or it took too long");
+            return nullptr;
+        }
+        Log("upscale: FSR is ready: contexts in %llu ms, the first picture in %llu ms, both aside", contexts - from, GetTickCount64() - contexts);
+        return made;
+    });
+    return Got::NotYet;
+}
+
+}  // namespace
+
+bool Settling() { return g_settling; }
+
 bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
     if (!On()) return false;
+    const bool loading = g_set.mode == EyeMode::Fsr && g_ffxState.load(std::memory_order_acquire) == kFfxLoading;  // before Effective looks
     EyeMode mode = Effective();
     g_edgesOn = PrepareEdges(plans, imageFormat, mode == EyeMode::Dlss || (mode == EyeMode::Fsr && eyetemporal::Wanted()));
     const uint32_t outW = plans[0].outW, outH = plans[0].outH;
@@ -834,6 +886,7 @@ bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
 
     const auto idle = [] { WaitIdle(); };
     g_history = false;
+    g_settling = loading;
     if (mode == EyeMode::Fsr || mode == EyeMode::Dlss) {
         const bool byDlss = mode == EyeMode::Dlss;
         // The inputs at the larger kept part of the two eyes, FSR's contexts or DLSS's features at the out size.
@@ -864,22 +917,22 @@ bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
             g.inH = ok ? render.h : 0;
             g.inFormat = ok ? inFormat : 0;
         }
+        Got got = Got::No;
         if (ok && byDlss) {
-            const Size eye{outW, outH};
-            ok = dlss::path::Fits(eye, render, shape, g_set.dlssMode, g_set.dlssPreset) ||
-                 (WaitIdle() && dlss::path::Make(eye, render, shape, g_set.dlssMode, g_set.dlssPreset));
+            got = dlss::path::Get({outW, outH}, render, shape, g_set.dlssMode, g_set.dlssPreset, inFormat, midFormat, idle);
         } else if (ok) {
             EyeUpscalerConfig c;
             c.eye = {outW, outH};
             c.maxRender = render;
             c.shape = shape;
             c.preferFsr4 = true;
-            if (!g_fsr || !g_fsr->Ready() || !(g_fsr->Config().eye == c.eye) || !(g_fsr->Config().maxRender == render) ||
-                CreateFlags(g_fsr->Config().shape) != CreateFlags(c.shape)) {
-                WaitIdle();
-                if (!g_fsr) g_fsr = std::make_unique<EyeUpscaler>(Ffx());
-                ok = g_fsr->Ready() ? g_fsr->Resize(c) : g_fsr->Create(g_device, c);
-            }
+            got = GetFsr(c, inFormat, midFormat);
+        }
+        ok = got != Got::No;
+        if (got == Got::NotYet) {  // spatial draws this pair; the history's textures and the game's depth are there when it is their turn
+            g_settling = true;
+            g_history = false;
+            mode = EyeMode::Spatial;
         }
         if (!ok) {
             (byDlss ? g_dlssBroken : g_fsrBroken) = true;
@@ -891,7 +944,7 @@ bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat) {
         }
     }
     if (mode == EyeMode::Spatial) {
-        eyetemporal::Rest(idle);
+        if (!g_settling) eyetemporal::Rest(idle);
         bool ok = rcas ? (ensureMid() && g_pass.Ready(SpatialKind::Easu, mid) && g_pass.Ready(SpatialKind::Rcas, chain))
                        : g_pass.Ready(SpatialKind::Easu, chain);
         if (!ok) {
