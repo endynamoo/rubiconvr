@@ -294,6 +294,16 @@ the camera watcher (`src/render/CamWrite.cpp`, ours over the game's camera withi
   11.7 ms in the mission; none came inside a rest or in the ms after one. It would have rested 20 % of the time in the arena, 25 % in
   the mission. Only in stereo, where it writes over a game write and nothing else. `rest off` in `rubiconvr_native.txt` or
   `rubiconvr_stereo.txt`: it spins as before. The `cam:` line: `CPU 78% of a core, rests until 4.2 ms after a write (...)`.
+- **A write that is overdue** (run79, 2026-12-22; mended, **untested in the headset**). Frames of 98 to 103 ms, about one a second. The
+  watcher spins at the highest priority, and gave its core away only when no camera had been written for 100.0 ms: a thread of the game's
+  that is ready on that core and that the next write needs waited that long. In run79's log, of the 210 gaps between two camera writes over
+  60 ms, 11 were 90 to 100.4 ms and 159 were 100.5 to 103.9. The briefing had them too, with no signal held. That the game has such a thread is
+  inferred from this edge, not seen. Real threads show the effect: one bound to the watcher's core in every 10th frame of 8 ms made
+  101 to 105 ms each time, and 16 to 20 ms with the mend. Now the watcher naps, half a ms asked for and about one got, after its rest
+  (up to three quarters of the shortest frame) and from the moment a write is overdue: 1.5 times the usual frame, 30 ms at most, also with
+  `rest off`. The log: `cam: slow: 101.7 ms from one camera write of the game's to the next (...)` for each gap over 50 ms, with what the
+  watcher did, its core, and whose window is in front; in the `cam:` line `3 writes overdue (over 12.6 ms), 2 of them within 2 ms of the
+  watcher giving its core away`: that second number is the proof, or its absence.
 - **The pose thread cannot**, as far as is known: the game takes the bones back 3 to 5 times a frame, and the counts between the hook points show
   no quiet part. Its line now says when, by the ms after the camera write (`vrik: at pose: ... by the ms after the game's camera write: 0:52
   3:7`): a part that stays empty through a mission is where it could rest. Until then it only takes less from its neighbour: pauses

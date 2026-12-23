@@ -1873,22 +1873,49 @@ Ask g_ask;
 std::atomic<uint32_t> g_workThread{0};  // who submitted to the present queue last (the log)
 
 // No lock of ours is held here; FlushHeld issues with none either (SignalHold.h).
-void EndStall(void* fence, uint32_t thread) {
+void EndStall(FenceRec* r, void* fence, uint32_t thread) {
     const int64_t now = Qpc();
-    const double waited = g_stall.WaitedMs(now), limit = g_stall.LimitMs();
+    const double waited = g_stall.ReadMs(r->spin), span = g_stall.SpanMs(r->spin, now), limit = g_stall.LimitMs(), quiet = g_stall.QuietMs(now),
+                 before = g_stall.AfterMs();
+    const uint32_t reads = r->spin.reads.load(std::memory_order_acquire), sleeps = r->spin.sleeps.load(std::memory_order_acquire);
+    const bool idle = r->spin.idle.load(std::memory_order_acquire);
     if (!g_stall.Released(now)) return;
     const size_t n = FlushHeld(HoldBusy::Leave, true);
     if (!n) return g_stall.NotReleased();
+    const double sent = Ms(Qpc() - now);
     // The first few, then one a second.
     static std::atomic<uint64_t> last{0}, count{0};
     const uint64_t ms = GetTickCount64(), nth = count.fetch_add(1, std::memory_order_relaxed) + 1;
     if (nth > 12 && ms - last.load(std::memory_order_relaxed) < 1000) return;
     last.store(ms, std::memory_order_relaxed);
     Log("native: the game waits for a held signal (%llu so far): thread %u%s reads fence %p for %.1f ms, which has reached "
-        "all it was sent (limit %.1f, good frames %.1f): %zu released early%s",
+        "all it was sent (limit %.1f, good frames %.1f): %zu released early%s; %u reads with %u gaps over 1 ms (%s in them), the first %.1f ms before the release, the game's last "
+        "submit %.1f ms before it; sending them took %.2f ms, up to this line; after the release before this one the game submitted "
+        "again in %.1f ms (-1: none yet)",
         static_cast<unsigned long long>(nth), thread,
         thread == g_workThread.load(std::memory_order_relaxed) ? " (the one that submits)" : "", fence, waited, limit,
-        g_stall.LearnedMs(), n, GetCurrentThreadId() == thread ? "" : " by the worker");
+        g_stall.LearnedMs(), n, GetCurrentThreadId() == thread ? "" : " by the worker", reads, sleeps,
+        idle ? "it slept" : "it ran", span, quiet, sent, before);
+}
+
+// Nothing submitted for longer than the quiet limit, with signals held: they go, whoever sees it first (the worker, or the thread that
+// reads one of the fences: on a coarse timer the worker looks every 15.6 ms only).
+void EndQuiet(int64_t now) {
+    const double quiet = g_stall.QuietMs(now), limit = g_stall.QuietLimitMs(), before = g_stall.AfterQuietMs();
+    if (!g_stall.Released(now, true)) return;
+    const size_t n = FlushHeld(HoldBusy::Leave, true);
+    if (!n) return g_stall.NotReleased();
+    {
+        std::lock_guard s(g_statsMutex);
+        g_stats.heldFlushedLate += n;
+    }
+    static std::atomic<uint64_t> last{0};
+    const uint64_t ms = GetTickCount64();
+    if (ms - last.load(std::memory_order_relaxed) < 1000) return;
+    last.store(ms, std::memory_order_relaxed);
+    Log("native: nothing submitted for %.1f ms with signals held (limit %.1f, good frames %.1f): %zu released (%llu times before); after the one "
+        "before this the game submitted again in %.1f ms (-1: none yet)",
+        quiet, limit, g_stall.LearnedQuietMs(), n, static_cast<unsigned long long>(g_stall.Quiets()), before);
 }
 
 // The switch file every 250 ms, the second's lines, the fences every 10 s and the device once a second: files and text, on a thread of
@@ -1946,15 +1973,13 @@ DWORD WINAPI Worker(void*) {
             g_jobsQueued.fetch_sub(1, std::memory_order_acq_rel);
         }
         if (FenceRec* r = g_ask.rec.exchange(nullptr, std::memory_order_acq_rel); r && g_stall.Waiting(r->spin, Qpc()))
-            EndStall(g_ask.fence.load(), g_ask.thread.load());
+            EndStall(r, g_ask.fence.load(), g_ask.thread.load());
         if (const int64_t since = g_held.Since()) {
             const bool watch = g_stallOn.load(std::memory_order_relaxed);
             const int64_t at = Qpc();
-            const bool quiet = watch && g_stall.TooQuiet(at);
-            if (quiet || Ms(at - since) > (watch ? kHoldLongMs : kHoldMostMs) || exiting::Quiet()) {
-                const bool told = quiet && g_stall.Released(at, true);
+            if (watch && g_stall.TooQuiet(at)) EndQuiet(at);
+            if (Ms(at - since) > (watch ? kHoldLongMs : kHoldMostMs) || exiting::Quiet()) {
                 const size_t n = FlushHeld(HoldBusy::Leave, true);
-                if (told && !n) g_stall.NotReleased();
                 std::lock_guard s(g_statsMutex);
                 g_stats.heldFlushedLate += n;
             }
@@ -2406,6 +2431,13 @@ void OnFencePoll(ID3D12Fence* fence, bool event) {
     (event ? r->events : r->polls).fetch_add(1, std::memory_order_relaxed);
 }
 
+// How long this thread has run, against the clock (a waiter that sleeps between its reads, StallWatch.h).
+static nstereo::StallWatch::Clock ReaderClock() {
+    ULONG64 ran = 0;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &ran)) return {};
+    return {ran, __rdtsc(), GetCurrentThreadId()};
+}
+
 void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit) {
     if (!Armed() || !fence) return;
     FenceRec* r = ReadRec(fence);
@@ -2413,9 +2445,13 @@ void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit) {
     if (longframe::On()) longframe::FenceRead(value >= r->issued.load(std::memory_order_acquire), held);
     if (!held || !g_stallOn.load(std::memory_order_relaxed)) return;
     // It has reached every value let through to it: only one we keep can be waited for.
-    if (!g_stall.Read(r->spin, Qpc(), value >= r->issued.load(std::memory_order_acquire))) return;
+    const int64_t now = Qpc();
+    if (!g_stall.Read(r->spin, now, value >= r->issued.load(std::memory_order_acquire), &ReaderClock)) {
+        if (g_stall.TooQuiet(now) && !inSubmit && !presenthook::InPresent()) EndQuiet(now);
+        return;
+    }
     if (!inSubmit && !presenthook::InPresent()) {
-        EndStall(fence, GetCurrentThreadId());
+        EndStall(r, fence, GetCurrentThreadId());
         return;
     }
     g_ask.fence.store(fence);
