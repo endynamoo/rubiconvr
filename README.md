@@ -316,6 +316,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- 🧪 **Shots that leave straight out of your barrel and still hit (untested in the headset):** with `bend flight` in `rubiconvr_aim.txt` the aim help no longer bends a shot at the gun; it guides
+  the bullet a little on its way, the same for both hands. Off until it has been tried ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md#7-straight-out-of-the-barrel-and-still-a-hit-bend-flight)).
 - ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
   eyes needs some tuning (#59).
 - 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges

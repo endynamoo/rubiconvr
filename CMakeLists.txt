@@ -445,6 +445,8 @@ target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp)
 rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp src/aim/HandRay.cpp)
 # The help for the arms' guns (docs/AIM-ASSIST.md): aim/AimAssist.h, and aim/AimTargets.h over a fake world. Pure.
 rv_selftest(aim_assist_selftest SOURCES src/bridge/Addresses.cpp)
+# `bend flight` (docs/AIM-ASSIST.md 7): the arms' bullets turned on their way, src/aim/BulletSteer.h over a small game of bullets. Pure.
+rv_selftest(bullet_steer_selftest SOURCES src/bridge/Addresses.cpp)
 # The shoulders' aim at the reticle (docs/SHOULDER-AIM.md), in the same thread.
 rv_selftest(reticle_ray_selftest)
 # --- Hand rays (docs/HAND-RAY.md): each gun's barrel along its controller's aim ray, the ray published for the shots
