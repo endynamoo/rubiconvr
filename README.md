@@ -15,11 +15,14 @@ hands: point the gun, swing the sword, load the magazine. The HUD and menus are 
   us how yours does.
 - **Is it free? Can I play online?** It is free, and for offline play only.
 
-## 🔧 On the way: a hotfix for the picture
+## 🔧 On the way: the flicker hotfix
 
-Jagged edges, thin lines that shimmer when you move, and now and then a flash of the whole picture: we see them too, and a hotfix
-is in the works, with better anti-aliasing for each eye. It comes as an update once we have played with it in the headset ourselves; no
-date until then.
+**We found the flicker.** Far objects that jitter when you turn your head, and flashes of the whole picture: that was a safety check of
+our own, which took good pictures for bad ones and showed them turned for one frame. It is fixed, and in our last run in the headset
+it was gone.
+
+The same update brings smoother edges for each eye, and guns with a bit of weight in your hands. It comes when our last tests are
+through.
 
 ## 🚀 Out now: "Grid 135 Cleanup", the first version you can download
 
@@ -104,6 +107,26 @@ The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 Newest first. Everything here was watched in the headset. Unless a caption says otherwise, a clip is the flat game window,
 recorded on the PC; the pilot name is blurred.
+
+**Every kind of legs plays in VR.** These three clips are from the game's own training lessons, one eye's view, in the build we are testing now.
+
+<p align="center">
+  <img src="assets/legs-tank.gif" width="600" alt="From the head of a tank AC in yellow and green camouflage: both big arm guns fire side by side again and again and light up the floor">
+</p>
+
+*Tank treads (day two): low, heavy, and both guns at once.*
+
+<p align="center">
+  <img src="assets/legs-four.gif" width="600" alt="From the head of a four-legged AC: a long rifle comes up, crackles and fires down a long hall, and an explosion goes off at its end">
+</p>
+
+*Four legs (day two): a long rifle, a long hall, and something at the end of it that blows up.*
+
+<p align="center">
+  <img src="assets/legs-reverse-joint.gif" width="600" alt="From the head of a yellow AC on reverse joints: a rifle in each hand, a boost past a red wall of light through an explosion, and tracers passing on both sides">
+</p>
+
+*Reverse joints (day two): a rifle in each hand, both pointed by the player's own arms.*
 
 The next six clips are from real missions: the first four from Illegal Entry, the last two from Grid 135 Cleanup. They show
 the build we are testing now, one eye's view.
@@ -293,19 +316,26 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
-- 📣 **A hotfix for the picture is on the way:** smoother edges, calmer thin lines and no more flashes (#56, #57).
-- 🧪 **The whole-picture flashes in the AC test (untested in the headset):** our own check for bad frames took good ones for bad when little was in view, and showed
-  each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)).
+- ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
+  eyes needs some tuning. On four legs and tank treads the arms still move and aim by the game, not by your hands; that is being fixed (#59).
+- 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
+  and weight for your guns come with it (#56, #57, #58).
+- ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
+- 🧪 **Your gun stays in your hand while you fire on the move (untested in the headset):** in a long burst the game rewrites only part of the arm, and the gun and the fingers slid off
+  the hand; now each weapon has one hold, learned once. And a quick step to the side no longer swings your arms round you for one picture
+  ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#14-the-hold-of-a-weapon-2026-12-23-after-runs-88-and-89)).
+- ✅ **No more jumps of the whole view while you turn with the stick:** four times a second one picture stood back by a
+  frame of the turn, because the mod looked at its settings files at the wrong moment ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)).
 - 🧪 **The flicker meter also finds whole flashes (untested in the headset):** with `jumps` in `rubiconvr_flicker.txt` it says when a
   picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)).
 - ✅ **Smooth edges, for each eye on its own:** `edges smaa` in `rubiconvr_upscale.txt`, or **Edges** on the launcher's Graphics page, takes
-  the stairs off slanted edges and leaves small text crisp; on now, in place of the game's own anti-aliasing, which mixed your two eyes (
-  [docs/UPSCALE.md](docs/UPSCALE.md#smooth-edges-2026-12-23-featedge-aa)).
+  the stairs off slanted edges and leaves small text crisp; on now, in place of the game's own anti-aliasing, which mixed your two eyes
+  ([docs/UPSCALE.md](docs/UPSCALE.md#smooth-edges-2026-12-23-featedge-aa)).
 - 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well. If SteamVR does not
   know them, they work as Touch controllers, as before (nobody has tried it on a Frame yet).
-- 🧪 **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, the heavier the later, and its
-  shots go where it is seen to point. Off for now: `light` or `heavy` in `rubiconvr_weight.txt`, or Weight on the launcher's Combat page
-  ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)) (untested in the headset).
+- ✅ **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, by the weight the game gives it, and its
+  shots go where it is seen to point. **Weight** on the launcher's Combat page makes it Light (as it ships), Heavy or Off
+  ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)).
 - 🧪 **FSR puts each eye's picture together from several frames (untested in the headset):** `fsr` in `rubiconvr_upscale.txt` now gives each eye its own depth,
   motion and memory, and has modes from native to performance. Measured offline: a quarter to a third less shimmer than FSR on single pictures ([how](docs/EYE-TEMPORAL.md)).
 - 🧪 **NVIDIA DLSS and DLAA for each eye, for private test builds:** with the same depth, motion and memory; never run on an NVIDIA card yet. On every other

@@ -54,8 +54,8 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_sword.txt", "hits kill\nswing_from 55\nswing_sweep 6\nslowmo on\n"},
     {L"rubiconvr_sword_push.txt", "on\n"},
     {L"rubiconvr_sword_slash.txt", ""},
-    // Steady hands and the weapons' weight: off until the owner has felt it (docs/WEAPON-WEIGHT.md). Here for the launcher's Weight.
-    {L"rubiconvr_weight.txt", "off\n"},
+    // Steady hands and the weapons' weight (docs/WEAPON-WEIGHT.md): the owner felt off, light and heavy in run89 and chose light.
+    {L"rubiconvr_weight.txt", "light\n"},
     // The controllers' buttons where the game shows an Xbox pad's. Later than the rest: made after run83.
     {L"rubiconvr_icons.txt", "on\n"},
 };

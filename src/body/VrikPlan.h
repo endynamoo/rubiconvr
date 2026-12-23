@@ -41,6 +41,10 @@
 //                            the arms went to the game's and back)
 //   any_parts on|off         an arm part that is not as long as the skeleton says is learned, what is no arm is left to the game
 //                            (off: both are refused as torn looks); docs/BODY-PARTS.md
+//   grip fixed|game          fixed: the hand holds its weapon one way, learned once for each weapon, and the arm's bones keep their
+//                            places (body/ArmGrip.h). game (until run89): as the game's arrays have it in every frame
+//   facing drawn|solved      drawn: an AC whose body the game has turned since the solve gets the arms for its new facing before it is
+//                            drawn. solved (until run89): the last answer, turned with the body for one picture
 //   fingers on|off, finger_deg <deg>, finger_flip on|off
 
 #include <cstdint>
@@ -139,6 +143,8 @@ struct Config {
     bool bareHands = true;        // a hand without a weapon follows the grip and points nowhere (off: as if it held a gun)
     bool footing = true;          // the legs are no witness for a torn look, and the hips are where the model array has them
     bool anyParts = true;         // other lengths than the rest pose's are learned, an arm that is none is left to the game
+    bool gripFixed = true;        // `grip`
+    bool facingDrawn = true;      // `facing`
     bool fingers = false;
     float fingerDeg = 60.0f;
     bool fingerFlip = false;
@@ -368,6 +374,10 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (key == "bare_hands") onOff(&c.bareHands);
         else if (key == "footing") onOff(&c.footing);
         else if (key == "any_parts") onOff(&c.anyParts);
+        else if (key == "grip" && w.size() == 2 && (arg == "fixed" || arg == "game")) c.gripFixed = arg == "fixed";
+        else if (key == "grip") error("grip takes fixed or game");
+        else if (key == "facing" && w.size() == 2 && (arg == "drawn" || arg == "solved")) c.facingDrawn = arg == "drawn";
+        else if (key == "facing") error("facing takes drawn or solved");
         else if (key == "fingers") onOff(&c.fingers);
         else if (key == "finger_deg") ranged(&c.fingerDeg, 0.0f, 120.0f);
         else if (key == "finger_flip") onOff(&c.fingerFlip);
@@ -423,6 +433,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         r.notes += c.bareHands ? "; a hand without a weapon follows the grip" : "; bare_hands off: an empty hand points like a gun";
         if (!c.footing) r.notes += "; footing off";
         if (!c.anyParts) r.notes += "; any_parts off";
+        r.notes += c.gripFixed ? "; the hold of each weapon fixed" : "; grip game: the hold as the game's arrays have it";
+        if (!c.facingDrawn) r.notes += "; facing solved";
         if (c.yawFromView && std::fabs(c.yawOffsetDeg) > 90 && std::fabs(c.yawOffsetDeg) < 270)
             r.notes += "; NOTE: that yaw_offset puts the hands behind the AC (0 is right: the body's yaw is its back's)";
     } else {
@@ -593,6 +605,7 @@ struct Kept {
     uint8_t ours[kQs] = {};
     uint8_t game[kQs] = {};  // the bytes ours replaced: the base for the next pose while ours holds, and the restore
     bool sane = false;       // ... and they are a whole transform (not one the game was still blending)
+    uint32_t took = 0;       // how often the game had written the bone again when ours went over it: `game` is that old
     bool live = false;       // ours was there at the last look
     uint32_t stamp = 0;      // the write (Ledger::Batch's count for its array) that last set it
 };
@@ -620,9 +633,11 @@ public:
             if (bone >= 0) at[bone] = static_cast<int>(kept_.size()) - 1;
             std::memcpy(k->game, current, kQs);
             k->sane = sane;
+            k->took = 1;
         } else if (!(k->live && std::memcmp(k->ours, current, kQs) == 0) && (sane || !k->sane)) {
             std::memcpy(k->game, current, kQs);
             k->sane = sane;
+            ++k->took;
         }
         std::memcpy(k->ours, ours, kQs);
         k->live = true;

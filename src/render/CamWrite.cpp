@@ -367,6 +367,11 @@ void PlaceAnchor(const Settings& s) {
         g_ac.bone = g_ac.bone + step;
         g_ac.eyeAxis = g_ac.eyeAxis + step;
     }
+    // The body lock's view base of a read that missed this frame (liveplace::BaseNow).
+    if (g_ac.hasViewYaw && (src.baseFollows || src.baseTurn != 0)) {
+        const double age = src.qpc && !src.baseFollows ? static_cast<double>(Qpc() - src.qpc) / (g_qpcPerMs * 1000.0) : 0.0;
+        g_ac.viewYaw = liveplace::BaseNow(src, g_acRead.viewYaw, src.physics && g_taken.physics == src.physics && g_taken.hasYaw, g_taken.yawDeg, age);
+    }
     g_trStep = g_ac.acPos - g_acRead.acPos;  // Cam trace
 }
 

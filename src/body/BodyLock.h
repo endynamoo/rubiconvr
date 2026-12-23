@@ -367,6 +367,7 @@ public:
         if (coast_ > 0) coast_ -= dt;
         if (player && !locked) tail_ = kPlayerTail;
         const bool theirs = !locked && (player || tail_ > 0);
+        follows_ = theirs;
         const By who = theirs                                      ? By::Player
                        : still                                     ? By::Still
                        : state_ == State::Turning || coast_ > 0    ? By::Auto
@@ -384,8 +385,9 @@ public:
         } else {
             turnVel_ = 0;
             const bool resumed = still || state_ == State::Still || state_ == State::Locked || sinceQuiet_ < kPlayerTail;
-            if (theirs || (jump && !resumed) || (c.followAll && state_ == State::Idle && coast_ <= 0 && !resumed))
-                base_ = Wrap(base_ + turned);
+            const bool all = c.followAll && state_ == State::Idle && coast_ <= 0 && !resumed;
+            follows_ = theirs || all;
+            if (follows_ || (jump && !resumed)) base_ = Wrap(base_ + turned);
         }
 
         haveHead_ = in.haveHead && std::isfinite(in.head);
@@ -461,6 +463,8 @@ public:
 
     State state() const { return state_; }
     float base() const { return base_; }
+    bool follows() const { return follows_; }   // the base goes with what the mech turns (liveplace::BaseNow)
+    float turning() const { return turnVel_; }  // deg/s it turns by itself (under lock)
     float off() const { return off_; }      // the head against the mech's front (+: toward a larger yaw)
     float head() const { return head_; }
     float inject() const { return inject_; }
@@ -488,7 +492,7 @@ public:
 private:
     State state_ = State::Waiting;
     float base_ = 0, lastMech_ = 0, head_ = 0, off_ = 0, inject_ = 0;
-    bool haveHead_ = false;
+    bool haveHead_ = false, follows_ = false;
     float tail_ = 0, coast_ = 0;
     bool known_ = false;
     float slope_ = 0, sxr_ = 0, sxx_ = 0;

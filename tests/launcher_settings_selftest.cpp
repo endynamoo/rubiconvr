@@ -221,7 +221,7 @@ void WhatShips() {
         Id id;
         int value;
     } ships[] = {{Id::Sharpness, 100}, {Id::Edges, 1}, {Id::World, 100}, {Id::Interface, 100}, {Id::Height, 175}, {Id::Follow, 1}, {Id::Angle, 15}, {Id::Steer, 1},
-                 {Id::Reload, 0},      {Id::Volume, 50}, {Id::Sword, 0},       {Id::Holsters, 1}, {Id::Line, 1},   {Id::Weight, 0},
+                 {Id::Reload, 0},      {Id::Volume, 50}, {Id::Sword, 0},       {Id::Holsters, 1}, {Id::Line, 1},   {Id::Weight, 1},
                  {Id::Vibration, 100}};
     static_assert(std::size(ships) == static_cast<size_t>(Id::Count));
     for (const auto& s : ships) {

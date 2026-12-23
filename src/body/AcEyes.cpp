@@ -974,7 +974,6 @@ void LogLockChanges(uint64_t now, const LockReads& lr, lockon::Steer by, bool st
 // source). True when the view turns from *viewYawDeg (the lock's own base).
 bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, const LockReads& lr, float* viewYawDeg) {
     const uint64_t chrCam = lr.chrCam;
-    PollBodyLock(now);
     static int64_t lastQpc = 0;
     static double qpcPerSec = 0;
     static uint64_t lastLine = 0;
@@ -1139,11 +1138,22 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, const LockReads& lr,
     return true;
 }
 
+// This thread's switch files, each looked at every 250 ms. After the frame's anchor is out, never before: the game writes its three
+// cameras within 40 to 80 microseconds, the first one wakes this thread and the last one is drawn; a look at the disk in between cost that
+// frame its anchor (four frames a second: runs 85 to 88, docs/CAMERA-PATH.md).
+void PollFiles() {
+    const uint64_t now = GetTickCount64();
+    PollFaceTune();
+    PollBodyLock(now);
+    booststeer::Poll(now);
+}
+
 // ---- The anchor thread -----------------------------------------------------------------------------------
 
 DWORD WINAPI AnchorThread(void*) {
     const exiting::ThreadScope scope("AC eyes");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    PollFiles();
     while (!exiting::Leaving()) {
         WaitForSingleObject(g_kick, 50);
         const uint32_t kickSeen = g_kickSeq.load(std::memory_order_acquire);
@@ -1185,7 +1195,6 @@ DWORD WINAPI AnchorThread(void*) {
             fr.offsetOn = rig.place.offsetOn;
         }
         // The live facing's other sources: ChrCam's own camera (+0x10) and its follow camera's m_camRot.y.
-        PollFaceTune();
         LockReads lr;
         lr.chrCam = rig.chrCam;
         bool chrCamOk = false, camRotOk = false, rigPosOk = false;
@@ -1445,6 +1454,9 @@ DWORD WINAPI AnchorThread(void*) {
                         if (lockView) {
                             s.anchor.hasViewYaw = true;
                             s.anchor.viewYaw = lockYawDeg * 0.017453292f;
+                            s.anchor.live.yawDeg = tunedYaw;
+                            s.anchor.live.baseFollows = g_bl.follows();
+                            s.anchor.live.baseTurn = g_bl.turning();
                         }
                     } else {
                         s.anchor.hasBodyFwd = false;  // never the turn search's pick (run33: a still angle)
@@ -1491,6 +1503,7 @@ DWORD WINAPI AnchorThread(void*) {
             s.anchor.tr.lockHead = g_bl.head();
         }
         g_snap.Write(s);
+        PollFiles();
         // The head transform's tracker and probe (after the anchor is out: nothing here delays the camera).
         if (xfPush) {
             if (!fr.valid) fr.poseWhy = s.why;

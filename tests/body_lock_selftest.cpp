@@ -8,6 +8,7 @@
 #include <cstdio>
 
 #include "body/BodyLock.h"
+#include "body/LivePlace.h"
 #include "input/StickFrame.h"
 #include "input/TurnInject.h"
 
@@ -415,6 +416,76 @@ void Inject() {
     ti::Publish(NAN, 100);
     Check(ti::Current(100) == 0.0f, "not finite: 0");
 }
+// The view base the DRAWN camera gets (liveplace::BaseNow; run86, 2026-12-23). 72 frames a second; in each the game turns the mech, writes its
+// first camera (that wakes the anchor thread), and 40 microseconds later the drawn one. The thread's read makes it in between, but not in
+// every 18th frame (four a second): there the drawn camera has the base of the frame before.
+struct Seen {
+    float worst = 0, worstOld = 0;  // the base's step from drawn camera to drawn camera against the even one, degrees: with BaseNow, without
+    int odd = 0, oddOld = 0;        // frames over a tenth of a degree
+};
+Seen Drawn(float stick, float mechDegS, bool locked, float evenDegS, float from) {
+    namespace lp = rv::liveplace;
+    Config c = On();
+    c.lock = true;
+    Controller ctl;
+    lp::Source read;
+    float baseRead = 0, mech = from, last = 0, lastOld = 0;
+    Seen r;
+    constexpr float kDt = 1.0f / 72.0f;
+    for (int i = 0; i < 288; ++i) {
+        mech = Wrap(mech + mechDegS * kDt);
+        auto tick = [&] {
+            Inputs in;
+            in.active = true;
+            in.dt = kDt;
+            in.mech = mech;
+            in.stick = stick;
+            in.locked = locked;
+            const Outputs o = ctl.Tick(c, in);
+            read.yawDeg = mech;
+            read.baseFollows = ctl.follows();
+            read.baseTurn = ctl.turning();
+            baseRead = o.viewYaw / 57.29578f;
+        };
+        const bool late = i % 18 == 17;
+        if (!late) tick();
+        const float base = lp::BaseNow(read, baseRead, true, mech, late ? kDt : 0.00004) * 57.29578f, old = baseRead * 57.29578f;
+        if (i > 60) {  // (the lock's own turn has its speed by then)
+            const float even = evenDegS * kDt, a = std::fabs(Wrap(base - last) - even), b = std::fabs(Wrap(old - lastOld) - even);
+            r.worst = std::max(r.worst, a);
+            r.worstOld = std::max(r.worstOld, b);
+            r.odd += a > 0.1f;
+            r.oddOld += b > 0.1f;
+        }
+        last = base;
+        lastOld = old;
+        if (late) tick();
+    }
+    return r;
+}
+
+void BaseAtTheWrite() {
+    const Seen p = Drawn(1.0f, 80.0f, false, 80.0f, 150.0f);  // (past 180 degrees on the way)
+    std::printf("      the player turns at 80 deg/s: the drawn base off its even step by %.3f deg at most, %d frames; without BaseNow %.3f, %d\n", p.worst, p.odd,
+                p.worstOld, p.oddOld);
+    Check(p.oddOld >= 20 && Near(p.worstOld, 80.0f / 72.0f, 0.02f), "THE FAULT: with the read a frame late the view stands 1.1 deg back for a frame, and goes on twice as far");
+    Check(p.odd == 0 && p.worst < 0.01f, "the base at the write: an even turn in every frame");
+    const Seen a = Drawn(0.0f, 60.0f, false, 0.0f, 0.0f);
+    Check(a.worst < 1e-3f && a.worstOld < 1e-3f, "the mech turning without the player's stick: the view stays, late read or not");
+    const Seen l = Drawn(1.0f, 0.0f, true, On().turnRate, 0.0f);
+    std::printf("      under Target Assist, the view turning by itself at %.0f deg/s: %.3f deg at most; without %.3f\n", On().turnRate, l.worst, l.worstOld);
+    Check(l.worst < 0.05f && l.worstOld > 1.0f, "under Target Assist: the lock's own turn goes on at the write too");
+
+    rv::liveplace::Source s;
+    s.baseFollows = true;
+    s.yawDeg = 10;
+    Check(Near(rv::liveplace::BaseNow(s, 1.0f, false, 12, 0.0139), 1.0f), "no yaw at the write: the base as it was read");
+    Check(Near(rv::liveplace::BaseNow(s, 1.0f, true, NAN, 0.0139), 1.0f) && Near(rv::liveplace::BaseNow(s, 1.0f, true, 80, 0.0139), 1.0f), "not a number, or a jump of 70 deg: left to the lock");
+    s.baseFollows = false;
+    s.baseTurn = 120;
+    Check(Near(rv::liveplace::BaseNow(s, 1.0f, true, 12, 0.00004), 1.0f) && Near(rv::liveplace::BaseNow(s, 1.0f, true, 12, 0.5), 1.0f), "a read of this frame, or a very old one: no turn added");
+}
+
 }  // namespace
 
 // run84's failed mission: the menu gets the stick as it is pushed.
@@ -449,6 +520,7 @@ int main() {
     StickMeasured();
     Gate();
     Inject();
+    BaseAtTheWrite();
     if (g_failures) {
         std::printf("%d check(s) FAILED\n", g_failures);
         return 1;
