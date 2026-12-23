@@ -237,6 +237,34 @@ inline float Raised(const ViewRay& ray, const stereo::Pose& head, const DotConfi
     return t < 0 ? 0.0f : t > 1 ? 1.0f : t;
 }
 
+// ---- All of a gun's marks -----------------------------------------------------------------------------------------------
+
+// One of them: a cell of the texture below, on a quad.
+struct MarkQuad {
+    int cell = 0, level = 0;  // its column (0, 1 the hands' marks, 2, 3 their lines) and its row (LevelFor)
+    stereo::Pose pose;        // LOCAL
+    float widthM = 0, heightM = 0;
+};
+
+inline int LevelFor(float share);
+
+// The line and the mark of `hand`'s ray, as they belong on the picture seen from `head`: 0 to 2 of them, the line first. `metres`: how far along
+// the ray the mark is.
+inline int PlaceMarks(int hand, const ViewRay& ray, const stereo::Pose& head, const DotConfig& c, float metres, float eyeScale, MarkQuad out[2]) {
+    int n = 0;
+    const float raised = Raised(ray, head, c);  // 0: the gun hangs down, or points far off to the side
+    const int lineLevel = LevelFor(raised * c.bright), dotLevel = LevelFor(raised);
+    if (c.lineM > 0 && lineLevel >= 0) {
+        const LinePlace l = PlaceLine(ray, head, c.lineM, eyeScale);
+        if (l.lengthM > 0 && std::isfinite(l.widthM)) out[n++] = {2 + hand, lineLevel, l.pose, l.widthM, l.lengthM};
+    }
+    if (c.dot && dotLevel >= 0) {
+        const DotPlace d = PlaceDot(ray, head, metres, eyeScale, c.sizeDeg);
+        if (d.sizeM > 0 && std::isfinite(d.sizeM)) out[n++] = {hand, dotLevel, d.pose, d.sizeM, d.sizeM};
+    }
+    return n;
+}
+
 // ---- The picture --------------------------------------------------------------------------------------------------------
 
 // One texture for all of it, drawn once: a row for each strength (a quad layer has none of its own), in each row the left

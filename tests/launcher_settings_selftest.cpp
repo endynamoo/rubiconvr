@@ -32,6 +32,7 @@
 #include "reload/AmmoConfig.h"
 #include "reload/ReloadConfig.h"
 #include "reload/ReloadSoundLogic.h"
+#include "spectator/SpectatorConfig.h"
 #include "ui/UiPass.h"
 #include "upscale/StereoUpscaleMath.h"
 
@@ -71,6 +72,11 @@ int AsTheModReads(Id id, int place, const std::string& text, std::string* errors
             const upscale::EyeOutParse p = upscale::ParseEyeOut(text);
             lines(p.errors);
             return p.settings.edges == upscale::Edges::Smaa;
+        }
+        case Id::Spectator: {
+            const spectator::Parse p = spectator::ParseConfig(text);
+            *errors = p.errors;
+            return p.config.on;
         }
         case Id::World: {
             const camwrite::StereoParse p = camwrite::ParseStereoConfig(text);
@@ -149,6 +155,7 @@ Parts ByHand() {
     put(L"rubiconvr_body_lock.txt", "off\nthreshold 25\n");
     put(L"rubiconvr_boost_steer.txt", "off");
     put(L"rubiconvr_aim_dots.txt", "line 14\n");
+    put(L"rubiconvr_spectator.txt", "On\r\nleft eye\r\nmenus window # the whole of them\r\nhide off\r\n");
     put(L"rubiconvr_holsters.txt", "off\nhaptics 0.2");
     put(L"rubiconvr_weight.txt", "Heavy # as a bazooka\r\nsteady off\r\nlag 50\r\n");
     put(L"rubiconvr_sword.txt", "off # today\nhaptics 0\n");
@@ -220,7 +227,7 @@ void WhatShips() {
     const struct {
         Id id;
         int value;
-    } ships[] = {{Id::Sharpness, 100}, {Id::Edges, 1}, {Id::World, 100}, {Id::Interface, 100}, {Id::Height, 175}, {Id::Follow, 1}, {Id::Angle, 15}, {Id::Steer, 1},
+    } ships[] = {{Id::Sharpness, 100}, {Id::Edges, 1}, {Id::Spectator, 0}, {Id::World, 100}, {Id::Interface, 100}, {Id::Height, 175}, {Id::Follow, 1}, {Id::Angle, 15}, {Id::Steer, 1},
                  {Id::Reload, 0},      {Id::Volume, 50}, {Id::Sword, 0},       {Id::Holsters, 1}, {Id::Line, 1},   {Id::Weight, 1},
                  {Id::Vibration, 100}};
     static_assert(std::size(ships) == static_cast<size_t>(Id::Count));

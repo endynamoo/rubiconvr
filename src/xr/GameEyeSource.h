@@ -40,6 +40,9 @@ void SetSameFramePairs(bool on);
 void Withhold(uint64_t frame);
 // The same moment: `frame` was drawn from another camera of ours than the one its tag names: shown with that one's poses.
 void Relabel(uint64_t frame, const aer::Tag& drawnFrom);
+// One Present later, for whoever shows the picture elsewhere (spectator/Spectator.h): whether the headset may show game frame tag->frame; its
+// tag gets the poses the headset's pair has.
+bool MayShow(aer::Tag* tag);
 // The game draws no scene now (its pause menu; nstereo/CamGuard.h StillScene): noted at each such frame. SceneStill():
 // noted within the last quarter second, or the director says everything stays as it is (docs/DIRECTOR.md, its Menu).
 // SceneStillNoted(): the note alone, one of the director's signs.
