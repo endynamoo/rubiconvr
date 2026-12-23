@@ -28,7 +28,7 @@ If you feel sick, stop. That is worth a report as well.
 
 **Alpha release candidate 1, "Grid 135 Cleanup" (v0.1.0-rc1):**
 
-- We finished Grid 135 Cleanup, reached the boss of Illegal Entry and played Destroy Artillery Installations. What comes after them we have not seen in VR.
+- We finished Grid 135 Cleanup, reached the boss of Illegal Entry, played Destroy Artillery Installations and lost Destroy the Transport Helicopters. What comes after them we have not seen in VR.
 - We flew one AC, on two legs. On four legs, tank treads and reverse joints the height of your eyes and the arms are untested: tell us how they look.
 - Only Quest Touch controllers are tested, over Virtual Desktop.
 - The help with aiming does not see walls: a shot can go to an enemy behind one.
