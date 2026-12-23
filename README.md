@@ -4,6 +4,20 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
+## 🚀 The first version comes out tonight: alpha release candidate 1
+
+**Tonight, December 22, 2026, you can download Rubicon Eyes for the first time**, as an alpha **release candidate**. It will
+be on the [releases page](https://github.com/endynamoo/rubiconvr/releases).
+
+**We are looking for testers.** Expect crashes, and please go and find them: play the AC test and the first missions, bring
+your own AC with its legs and weapons, take the headset off and on, tab out, play for a long time.
+
+- **It crashed or something looked wrong?** Tell us in an [issue](https://github.com/endynamoo/rubiconvr/issues): what you
+  did, your headset and your graphics card.
+- **It did not crash?** Tell us that too, with what you played and on what.
+
+It is unfinished, it is for offline play only, and it is not signed yet, so Windows will warn you before it starts.
+
 ## Not a one-to-one conversion
 
 This will not be a true one-to-one VR conversion. We tweak the game, and reinvent some of its features where that suits VR
@@ -17,8 +31,8 @@ better, so that it feels like a game made for VR.
 ## Developer preview: the alpha is planned for Friday, December 25
 
 Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
-headset every day (Quest 3 over Virtual Desktop, 120 Hz). The **alpha is planned for Friday, December 25, 2026**, and it
-will be the first version you can download.
+headset every day (Quest 3 over Virtual Desktop, 120 Hz). The first release candidate comes out tonight, and the **alpha is
+planned for Friday, December 25, 2026**.
 
 **Working in the headset today:**
 - True native stereo: both eyes are drawn from the same moment of the game, not one after the other.
@@ -32,8 +46,8 @@ will be the first version you can download.
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
 then the missions: the first one loads and plays in VR, but not smoothly yet.
 
-There is nothing to download yet. The preview runs on our test build, and its code lands here in pull requests this
-week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
+Until the release candidate is up there is nothing to download yet. Its code lands here in a pull request first. The plan is
+in [docs/DESIGN.md](docs/DESIGN.md).
 
 ### Seen in the headset
 
@@ -189,6 +203,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- 📣 **The first version comes out tonight, as an alpha release candidate, and we are looking for testers.** (#46)
 - ✅ **The flicker is gone, in the build being tested now.** One of the mod's own safety checks held the whole game up three times a second, and in
   exactly those frames the game's own arms flashed up. It now takes next to no time, and your arms stay with your hands. (#45)
 - 🧪 **The first mission has been played in the headset.** It loads and plays, but not smoothly yet: that is what we are working on. (#45)
