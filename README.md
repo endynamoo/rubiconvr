@@ -4,20 +4,21 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
-## 🚀 Tonight: "Grid 135 Cleanup", the first version you can download
+## 🚀 Out now: "Grid 135 Cleanup", the first version you can download
 
-**A job offer, pilot.** The mod cleared its first mission in VR today, Grid 135 Cleanup, and the update is named after it. Now we
+**A job offer, pilot.** The mod cleared its first mission in VR on December 22, 2026, Grid 135 Cleanup, and this version is named after it. Now we
 hire you to clean up after us.
 
-- **The job:** alpha release candidate 1 of Rubicon Eyes, out tonight, December 22, 2026, on the
-  [releases page](https://github.com/endynamoo/rubiconvr/releases).
+- **The job:** alpha release candidate 1 of Rubicon Eyes. **[Download it here](https://github.com/endynamoo/rubiconvr/releases)**.
 - **The area:** the whole game. **Three missions out of three are fully playable: Grid 135 Cleanup, Illegal Entry and Destroy Artillery
   Installations**, and most likely the whole game is already; expect jank at the moment. We finished the first one in the headset, fought our way to
   the boss of the second, who won, and shot our way through the third for as long as we had. Everything behind them is open ground.
 - **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
   and on, tab out, play for a long time.
-- **The report:** open an [issue](https://github.com/endynamoo/rubiconvr/issues) with what you did, your headset and your graphics
-  card. It did not crash for you? Tell us that too.
+- **The report:** press **Report** in the launcher, it makes the file and opens
+  [the form](https://github.com/endynamoo/rubiconvr/issues/new?template=crash.yml). It did not crash for you?
+  [Tell us that too](https://github.com/endynamoo/rubiconvr/issues/new?template=no-crash.yml). What we know already is in
+  [docs/TESTING.md](docs/TESTING.md).
 - **The pay:** a cleaner grid for everyone who comes after you, and our thanks.
 
 It is for offline play only, and it is not signed yet, so Windows will warn you before it starts.
@@ -56,8 +57,8 @@ Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md
 ## Developer preview: the alpha is planned for Friday, December 25
 
 Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
-headset every day (Quest 3 over Virtual Desktop, 120 Hz). The first release candidate comes out tonight, and the **alpha is
-planned for Friday, December 25, 2026**.
+headset every day (Quest 3 over Virtual Desktop). The first release candidate is out, and the **alpha is planned for Friday,
+December 25, 2026**.
 
 **Working in the headset today:**
 - True native stereo: both eyes are drawn from the same moment of the game, not one after the other.
@@ -71,8 +72,7 @@ planned for Friday, December 25, 2026**.
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
 then the missions: three are fully playable in VR, and the next ones have to be tried.
 
-Until the release candidate is up there is nothing to download yet. Its code lands here in a pull request first. The plan is
-in [docs/DESIGN.md](docs/DESIGN.md).
+The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ### Seen in the headset
 
