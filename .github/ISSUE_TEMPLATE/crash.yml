@@ -8,7 +8,7 @@ body:
       value: |
         Thank you. Two things help most: what you did just before it, and the report from the launcher.
 
-        **The report:** in `RubiconVR.exe`, press **Report**. It makes one zip and opens its folder. Your Windows name, PC name, Steam account and network addresses are taken out of it. Nothing is sent by itself: you drag it in here. Everything on this page is public, so look into the zip first if you like; it holds only text files.
+        **The report:** in `RubiconVR.exe`, open the Report page and press **Report**. It makes one zip and opens its folder. Your Windows name, PC name, Steam account and network addresses are taken out of it. Nothing is sent by itself: you drag it in here. Everything on this page is public, so look into the zip first if you like; it holds only text files.
   - type: dropdown
     id: what
     attributes:
