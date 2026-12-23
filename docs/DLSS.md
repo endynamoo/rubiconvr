@@ -167,13 +167,13 @@ Read on 2026-12-23: *NVIDIA RTX SDKs License*, v. March 14, 2024, with its suppl
 | 2.d | Tell NVIDIA of use against the licence that we know of | The maintainer, if it happens |
 | 4.a | No reverse engineering, no notice removed | `nvngx_dlss.dll` is unchanged, checked by its hash; forbidden to the player in the terms |
 | 4.b | "you may not distribute or sublicense the SDK as a stand-alone product" | The add-on does nothing without the mod: our DLL gives its table to the mod of the same version only |
-| 4.c | Not "sponsored or endorsed by NVIDIA" | Said in the terms, the readme and the launcher |
+| 4.c | Not "sponsored or endorsed by NVIDIA" | Said in the terms and in `DLSS-README.txt`; in the launcher's About with the words of supplement 7.1 b |
 | 4.e | Not "in any manner that would cause it to become subject to an open source software license" | A zip and a DLL of their own; nothing of NVIDIA's is in the repository or in the mod's zip; MIT asks nothing of what lies beside it |
 | 4.f, 15 | No critical use; export rules | In the terms |
 | Supplement 1 | "only for their use in systems with NVIDIA GPUs" | The launcher offers it only there, the mod loads it only there |
 | Supplement 6.1 | NVIDIA may update it over the internet | In the terms |
 | Supplement 6.2 | Technical issues of a public release: "you will work to quickly address" them; NVIDIA may switch it off as a last resort | One zip can be taken out of a release without touching the mod |
-| Supplement 7.1 b | "you must attribute the use of the applicable SDK and include the NVIDIA Marks on splash screens, in the about box of the application (if present), and in credits" | The words are in the launcher's About and in `DLSS-README.txt`; there is no splash screen. The Marks, as 7.2 c names them, are the words "NVIDIA RTX" and "NVIDIA GeForce RTX" |
+| Supplement 7.1 b | "you must attribute the use of the applicable SDK and include the NVIDIA Marks on splash screens, in the about box of the application (if present), and in credits" | **Open:** while DLSS waits for the approval, the launcher's About says only that. The words must go in there before the add-on is public (`src/launcher/Pages.cpp`). They are in `DLSS-README.txt`; there is no splash screen. The Marks, as 7.2 c names them, are the words "NVIDIA RTX" and "NVIDIA GeForce RTX" |
 
 The programming guide (4.2.3) asks for the notices of the software inside the DLL: `third_party/nvidia-dlss/THIRD_PARTY.txt`.
 

@@ -45,13 +45,13 @@ for updates.
 ## DLSS
 
 **Not out yet.** It is built, but NVIDIA's licence asks for their approval before anybody publishes it, and we wait for that. Until then the launcher says so when you pick it, and
-what you had before stays on. When it is out, it comes for the version you have; you need not update for it.
+what you had before stays on.
 
 🧪 An experiment, for NVIDIA RTX cards: we have no such card, and nobody has seen it run in this mod yet. On any other card it cannot be picked; FSR works on all of them.
 
 **To turn it on**, open **Upscaling** on Home and pick **DLSS**. It is NVIDIA's own software with terms of its own, so it is not in our download. The launcher
 
-1. looks whether there is a DLSS add-on for your version, and shows you NVIDIA's terms and the size, about 60 MB. Once: it remembers that you accepted them;
+1. looks whether there is a DLSS add-on for your version, and shows you NVIDIA's terms and the size, about 30 MB (60 MB unpacked). Once: it remembers that you accepted them;
 2. fetches `RubiconVR-v<version>-DLSS.zip` from the same release on GitHub your version is from, and compares it with that release's `SHA256SUMS.txt`;
 3. looks whether exactly the right files are in it, and puts them beside `rubiconvr.asi`. If one of them cannot be put in, all is put back as it was. While the game runs, it waits;
 4. turns DLSS on. It counts from the next start of the game.
