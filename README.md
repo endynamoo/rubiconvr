@@ -233,6 +233,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **A sword worth swinging (untested in the headset):** a full swing now takes 5000 AP instead of 1000 ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
 - 🧪 **The rifle never leaves you waiting (untested in the headset):** if you do not rack it after the magazine, it racks itself after 1.5 s, not
   4. By hand, and quickly, still brings the extra rounds ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
+- 🧪 **Back is B in every menu (untested in the headset):** in the pause menu B and X stayed traded as they are in play, so X went back (#?).
+- 🧪 **Shots that would just miss now hit (untested in the headset):** `assist 5 12` in `rubiconvr_aim.txt`: a shot of an arm's gun that leaves within 5
+  degrees of an enemy goes to it, falling to no help at 12. Your arm, the gun and the aim stay with your hand ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#?).
+- 🧪 **Your arms stay yours on uneven ground (untested in the headset):** standing on a slope they let go to the game's animation and came
+  back about once a second ([docs/LEGS.md](docs/LEGS.md)) (#?).
 - 🧪 **Hints in one piece (untested in the headset):** the mission's hint box was cut in two where the reticle's own layer began (#?).
 - ✅ **Repair kit and scan from the headset:** right stick up and down (#?).
 - 🧪 **One button from the download to the game (untested in the headset):** the launcher has its own window now. The big button on its

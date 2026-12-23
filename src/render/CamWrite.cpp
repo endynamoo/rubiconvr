@@ -280,6 +280,7 @@ void AddCandidate(const CamMatrix& m, uint8_t source, size_t slot, uint64_t fram
 
 // ---- Stereo (M2 P3): the frame clock, the write log, the frustum --------------------------------------
 
+std::atomic<int64_t> g_gameCamAt{0};    // when the game last wrote its camera (GameCameraQuiet)
 std::atomic<uint64_t> g_presentSeq{0};  // real Presents since start (frame k = after Present k)
 std::atomic<bool> g_stereoOn{false};
 std::atomic<int> g_lag{2};
@@ -1306,6 +1307,7 @@ void ApplyLocked(Source src) {
         NoteGameWrite(gameSeen[c]);
         if (candidates) AddCandidate(g_cams[c].base, static_cast<uint8_t>(1 + c), c, candFrame);
         g_pacer.OnGameWrite(Ms(gameSeen[c]));
+        g_gameCamAt.store(gameSeen[c], std::memory_order_relaxed);
         if (CoreBook::Slow slow; g_book.OnGameWrite(Ms(gameSeen[c]), g_rest.UsualMs(), g_rest.OverdueMs(),
                                                        src == kFromThread ? GetCurrentProcessorNumber() : CoreBook::kSameCore, &slow)) {
             if (g_slowCount < std::size(g_slow)) g_slow[g_slowCount++] = slow;
@@ -2176,6 +2178,11 @@ bool HeadAtEyes() {
 
 // One column of the director's table (director/Director.h): arms, aim, reloads, sword and turning.
 bool AcEyesOn() { return HeadAtEyes() && director::Allows(director::Part::Arms); }
+
+bool GameCameraQuiet() {
+    const int64_t at = g_gameCamAt.load(std::memory_order_relaxed);
+    return HeadAtEyes() && at && Ms(Qpc() - at) > 150.0;
+}
 // --- end Face-look ---
 
 void OnExecuteCommandLists(ID3D12CommandQueue* queue) {
