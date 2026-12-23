@@ -268,258 +268,258 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
 - 🧪 **The green sword no longer flashes (untested in the headset):** swung back past your head, its glow filled the whole view and went out at once; and
-  for a third of a second it could be gone while you held it ([docs/BLADE.md](docs/BLADE.md)) (#?).
-- ✅ **A third mission plays, Destroy Artillery Installations:** a steady 72 pictures a second and not one hitch in it (#?).
+  for a third of a second it could be gone while you held it ([docs/BLADE.md](docs/BLADE.md)) (#50).
+- ✅ **A third mission plays, Destroy Artillery Installations:** a steady 72 pictures a second and not one hitch in it (#50).
 - ✅ **Slow motion at a sword's kill:** the world slows down for 1.5 s; your head, your hands and the picture do not; `slowmo off` in
-  `rubiconvr_sword.txt` leaves it out ([docs/KILL-SLOWMO.md](docs/KILL-SLOWMO.md)) (#?).
+  `rubiconvr_sword.txt` leaves it out ([docs/KILL-SLOWMO.md](docs/KILL-SLOWMO.md)) (#50).
 - ✅ **Flicker in missions, the last of it:** a thread of ours sat on processors the game keeps for its own
   threads, so now and then its own camera got through and the picture jumped. Moved off them in the running game, a whole mission held 72 pictures a
-  second without a hitch; the build now does that by itself ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+  second without a hitch; the build now does that by itself ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#50).
 - ✅ **Cutscenes, menus and the garage on a curved screen:** bent round you like the HUD; `curve off` in
-  `rubiconvr_vr_ui.txt` flattens both ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
-- ✅ **A sword worth swinging:** a full swing now takes 5000 AP instead of 1000 ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
+  `rubiconvr_vr_ui.txt` flattens both ([docs/VR-UI.md](docs/VR-UI.md)) (#50).
+- ✅ **A sword worth swinging:** a full swing now takes 5000 AP instead of 1000 ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#50).
 - ✅ **The rifle never leaves you waiting:** if you do not rack it after the magazine, it racks itself after 1.5 s, not
-  4. By hand, and quickly, still brings the extra rounds ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
-- ✅ **Back is B in every menu:** in the pause menu B and X stayed traded as they are in play, so X went back (#?).
+  4. By hand, and quickly, still brings the extra rounds ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#50).
+- ✅ **Back is B in every menu:** in the pause menu B and X stayed traded as they are in play, so X went back (#50).
 - ✅ **Shots that would just miss now hit:** a shot of an arm's gun that leaves within 5
-  degrees of an enemy goes to it, falling to no help at 12. Your arm, the gun and the aim stay with your hand; `assist off` in `rubiconvr_aim.txt` leaves it out ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#?).
+  degrees of an enemy goes to it, falling to no help at 12. Your arm, the gun and the aim stay with your hand; `assist off` in `rubiconvr_aim.txt` leaves it out ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#50).
 - 🧪 **The game shows your controller's buttons (untested in the headset):** where it drew an Xbox pad's button stands the one you really press,
-  in the menus, on the HUD and in a training's messages ([docs/BUTTON-ICONS.md](docs/BUTTON-ICONS.md)) (#?).
+  in the menus, on the HUD and in a training's messages ([docs/BUTTON-ICONS.md](docs/BUTTON-ICONS.md)) (#50).
 - 🧪 **The shoulder weapons get the same help (untested in the headset):** the enemy under your reticle gets the shot, else the one you have locked,
-  also where your AC does not face. What launches upward stays the game's; `assist shoulders off` leaves it out ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#?).
+  also where your AC does not face. What launches upward stays the game's; `assist shoulders off` leaves it out ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#50).
 - 🧪 **Your eyes at the right height on every AC (untested in the headset):** on four legs, tank treads and reverse joints the camera finds its own
-  place from how the AC really stands; on two legs nothing changes ([docs/LEGS.md](docs/LEGS.md)) (#?).
+  place from how the AC really stands; on two legs nothing changes ([docs/LEGS.md](docs/LEGS.md)) (#50).
 - 🧪 **Your arms stay yours on uneven ground (untested in the headset):** standing on a slope they let go to the game's animation and came
-  back about once a second ([docs/LEGS.md](docs/LEGS.md)) (#?).
-- 🧪 **Hints in one piece (untested in the headset):** the mission's hint box was cut in two where the reticle's own layer began (#?).
-- ✅ **Repair kit and scan from the headset:** right stick up and down (#?).
+  back about once a second ([docs/LEGS.md](docs/LEGS.md)) (#50).
+- 🧪 **Hints in one piece (untested in the headset):** the mission's hint box was cut in two where the reticle's own layer began (#50).
+- ✅ **Repair kit and scan from the headset:** right stick up and down (#50).
 - 🧪 **One button from the download to the game (untested in the headset):** the launcher has its own window now. The big button on its
   first page says the next thing to do: Install, then Play, and Repair or Browse when something is missing, with one sentence on why. System
   shows every check of your PC and takes the mod off again; Update asks GitHub only when you tell it to. Your own graphics settings
-  come back after each session ([docs/INSTALL.md](docs/INSTALL.md), [docs/LAUNCHER-DESIGN.md](docs/LAUNCHER-DESIGN.md)) (#?).
+  come back after each session ([docs/INSTALL.md](docs/INSTALL.md), [docs/LAUNCHER-DESIGN.md](docs/LAUNCHER-DESIGN.md)) (#50).
 - 🧪 **A crash leaves a report you can send (untested in the headset):** the launcher watches from outside how a run ends, and says so. Report
   makes one zip of the logs with your name, PC and Steam account taken out; nothing is sent until you attach it yourself
-  ([docs/TESTING.md](docs/TESTING.md), [docs/CRASH-REPORT.md](docs/CRASH-REPORT.md)) (#?).
+  ([docs/TESTING.md](docs/TESTING.md), [docs/CRASH-REPORT.md](docs/CRASH-REPORT.md)) (#50).
 - 🧪 **Nothing to set up, and pages for the rest (untested in the headset):** everything we play with is on from the first start, without a
   single file by hand. The launcher has pages for it: Graphics, Headset, Comfort, Combat and Controls, the guide with a picture for each
   movement. Reload on **Auto** gives you the game's own reload back, also in the middle of a mission. Switch files you wrote yourself still
-  count and are never changed ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md)) (#?).
+  count and are never changed ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md)) (#50).
 - 🧪 **Your right eye in every frame of a mission (untested in the headset):** the mod took the game's long pauses for waiting, and in the
   first mission 2 to 9 of 100 frames came without a new right eye. It now looks at how long the game really waits
-  ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
+  ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#50).
 - 🧪 **The hitches of a tenth of a second (untested in the headset):** the thread that watches the game's camera could keep one of the
   game's own threads off the processor for 100 ms, about once a second. It now steps aside as soon as a frame is late
-  ([docs/FRAME-PACING.md](docs/FRAME-PACING.md), "Our spinning threads") (#?).
+  ([docs/FRAME-PACING.md](docs/FRAME-PACING.md), "Our spinning threads") (#50).
 - 📖 **Two guides:** [docs/INSTALL.md](docs/INSTALL.md) for putting the mod in, by the launcher or by hand, and taking it out again;
-  [docs/BUILDING.md](docs/BUILDING.md) for building it yourself. This page keeps the three lines you need (#?).
+  [docs/BUILDING.md](docs/BUILDING.md) for building it yourself. This page keeps the three lines you need (#50).
 - 🧪 **More of the processor left to the game (untested in the headset):** the thread that watches the game's camera rests for the part of
   each frame in which the game cannot write it, and the one that holds your arms in place takes less from the game's threads
   beside it; files and the log are written by threads no frame waits for. `rest off` in
-  `rubiconvr_native.txt` lets the first one watch all the time, as before ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+  `rubiconvr_native.txt` lets the first one watch all the time, as before ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#50).
 - 🧪 **Reading the game's memory never makes it wait (untested in the headset):** what the mod knows of the game's memory is now kept page by
-  page, without a lock; one page that is gone no longer costs a look at gigabytes of it (#?).
+  page, without a lock; one page that is gone no longer costs a look at gigabytes of it (#50).
 - 🧪 **Slam it in, then press the gun shut (untested in the headset):** the part that springs up on an empty gun waits for your
   hand: magazine in, press it down, loaded. The mod works out a weapon's magazine, its parts and their way from your own first
   reload of it; until then, and for a gun it cannot work out, there is a plain rack on top of the gun. A part nobody presses
   shuts after four seconds, and the quick reload at the hip shuts them all. `parts off` leaves them to the game
-  ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
+  ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#50).
 - 🧪 **No gun that cannot be loaded (untested in the headset):** a gun you leave empty for 15 seconds is loaded by the game
   (`loads_itself`). Single-shot weapons, energy weapons, blades and shields are the game's, always
-  ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+  ([docs/RELOAD.md](docs/RELOAD.md)) (#50).
 - 🧪 **No flashes of the game's own arms (untested in the headset):** with `arms` in `rubiconvr_palette.txt` your arms go into
   the bones each frame is drawn from, so the game cannot take them back for a frame
-  ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
+  ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#50).
 - 🧪 **One director for the view (in the headset it only watches so far):** you are in the cockpit in stereo while you have control; a scene, a
   movie, a load or the wreck goes to the big screen, and the cockpit is back at once when control is, without walking three
   metres first. Arms, aim, sword and reloads let go with it. Off without `rubiconvr_director.txt`; `watch` in it only
-  writes down what it would do ([docs/DIRECTOR.md](docs/DIRECTOR.md), [docs/MISSION-TEST.md](docs/MISSION-TEST.md)) (#?).
+  writes down what it would do ([docs/DIRECTOR.md](docs/DIRECTOR.md), [docs/MISSION-TEST.md](docs/MISSION-TEST.md)) (#50).
 - 🧪 **Reloads by hand, the second round (first try in the headset 2026-12-22, being tuned):** a magazine only once the old one is out, from either hip.
   Quick: the empty gun itself to a hip, grip and thumbrest together, and it is loaded. By hand: take a magazine and slam it in,
   and a perfect reload kicks in both hands and brings a few extra rounds out of the reserve (35 of 30; `perfect off` leaves
   them out). Seen in the game on 2026-12-22: two slams at 141 and 172 cm/s, and the five rounds stayed. Thumb and grip at a hip no longer put a weapon away as well. `eject flick`: shake
-  a part-used magazine out ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+  a part-used magazine out ([docs/RELOAD.md](docs/RELOAD.md)) (#50).
 - 🧪 **Your head steers the assault boost up and down (untested in the headset):** look up to climb, down to dive, level to
   fly level. It moves the game's own camera as the right stick would. Afterwards the
   camera goes back to level. Off without `rubiconvr_boost_steer.txt`; `gain`, `dead` and `invert` in it set the feel
-  ([docs/BOOST-STEER.md](docs/BOOST-STEER.md)) (#?).
+  ([docs/BOOST-STEER.md](docs/BOOST-STEER.md)) (#50).
 - 🧪 **The sword finds its enemy (untested in the headset):** put the reticle on an enemy up to 50 to 90 m away and swing: your AC
   flies all the way to it, and the swing lands as you arrive, once. The reticle picks the enemy, not the lock. Only the pulse blade is
   swung for now; every other melee weapon keeps the game's own attack, and guns in both hands stay guns. `magnet off` in
-  `rubiconvr_sword_push.txt` turns it off ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#?).
+  `rubiconvr_sword_push.txt` turns it off ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#50).
 - 🧪 **Momentum behind your sword (untested in the headset):** each swing pushes your AC at the enemy, and a harder swing
   pushes further: a step on the ground, a big lunge in the air. It goes to the enemy at the reticle
   and stops just short of it. Walls stop it, and your view does not turn. `rubiconvr_sword_push.txt`; `sim` in it only
-  writes down what it would do ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#?).
+  writes down what it would do ([docs/SWORD-PUSH.md](docs/SWORD-PUSH.md)) (#50).
 - 🧪 **A slash along your real cut (untested in the headset):** each swing of the sword leaves a bright line with sparks at the angle
   you cut, where you touched the enemy or where the blade passed. It is ours and made to look like the game's.
-  `rubiconvr_sword_slash.txt`; `turn` and `move` tune it while you play ([docs/SWORD-SLASH.md](docs/SWORD-SLASH.md)) (#?).
+  `rubiconvr_sword_slash.txt`; `turn` and `move` tune it while you play ([docs/SWORD-SLASH.md](docs/SWORD-SLASH.md)) (#50).
 - 🧪 **The game's own green sword, first look (untested in the headset):** `probe` in `rubiconvr_sword_effect.txt` writes down what a real
   attack brings with it, its effects and its draws, so that the real blade can be held out in place of our copy. A first try at
-  keeping it from fading is in, off by default ([docs/SWORD-EFFECT.md](docs/SWORD-EFFECT.md)) (#?).
+  keeping it from fading is in, off by default ([docs/SWORD-EFFECT.md](docs/SWORD-EFFECT.md)) (#50).
 - 🧪 **One swing for each draw (untested in the headset):** the sword now comes out for one real swing, then it cools down. Drawing
-  your arm back first is part of that swing, not a second one. `swings 2` in `rubiconvr_sword.txt` brings the second back (#?).
+  your arm back first is part of that swing, not a second one. `swings 2` in `rubiconvr_sword.txt` brings the second back (#50).
 - 🧪 **The green sword in your hand (untested in the headset):** the left trigger brings the pulse blade's sword out along your
   forearm and puts it away again, both for nothing. Your first real swing pays for the attack, you have two, and they land
   when the blade touches. Then it goes, and the weapon cools for the game's own five seconds. `rubiconvr_sword.txt`; `pay hit`
-  makes a miss free, `attack game` adds the game's own attack ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
+  makes a miss free, `attack game` adds the game's own attack ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#50).
 - 🧪 **Files you can check (untested in the headset):** both of our files say who made them and what they are, the launcher has
   an icon, both are built with Windows' own guards on, and every build on GitHub is checked for it. Releases will come with
-  hashes and GitHub's proof of where they were built; signing is prepared. For you: [docs/TRUST.md](docs/TRUST.md) (#?).
+  hashes and GitHub's proof of where they were built; signing is prepared. For you: [docs/TRUST.md](docs/TRUST.md) (#50).
 - 🧪 **Holsters at the hips: the hands (untested in the headset):** bring an open hand to either hip, feel a tick, squeeze the
   grip, and that hand's weapon goes there; the same again draws it. That grip never fires the shoulder weapon; one squeezed
   without a tick always does. A stowed weapon's trigger and aim dot are off. Nothing drops when the headset loses a hand.
-  `rubiconvr_holsters.txt`; `sim` in it tries the gesture before the weapons move ([docs/HOLSTERS.md](docs/HOLSTERS.md)) (#?).
+  `rubiconvr_holsters.txt`; `sim` in it tries the gesture before the weapons move ([docs/HOLSTERS.md](docs/HOLSTERS.md)) (#50).
 - 🧪 **An energy blade in your hand, the hand's part (untested in the headset):** with `rubiconvr_blade.txt` a melee
   weapon's trigger becomes a switch: pull it to light the blade, pull again to put it out, hold it for the game's own
   slash. The blade follows your hand and knows how hard you swing it, whatever the AC does under you
 - 🧪 **Energy blade, the picture (untested in the headset):** a white-hot beam with a coloured glow out of the AC's
   weapon, a trail when you swing it and a flash when it comes on, in both eyes, each with the blade of its own frame.
   `colour`, `core`, `glow`, `width`, `trail` and more in `rubiconvr_blade.txt`; `test` shows one without a weapon
-  ([docs/BLADE.md](docs/BLADE.md)) (#?).
+  ([docs/BLADE.md](docs/BLADE.md)) (#50).
 - 🧪 **The sound and feel of the holsters and the energy blade (untested in the headset):** a servo, a magnet and a clunk that
   rings out in the hip; an electric crack and a roar, a deep hum that rises and tears with your swing and bends past your
   head, a hissing cut. All computed by the mod (a weapon stowed or drawn is a recorded sound since), each heard at its hand or hip as you turn, and both hands
   feel it. Under 15 % energy the hum stutters. `sound`, `volume` and `haptics` in `rubiconvr_holsters.txt` and
-  `rubiconvr_blade.txt` ([docs/BLADE.md](docs/BLADE.md), [docs/HOLSTERS.md](docs/HOLSTERS.md)) (#?).
+  `rubiconvr_blade.txt` ([docs/BLADE.md](docs/BLADE.md), [docs/HOLSTERS.md](docs/HOLSTERS.md)) (#50).
 - 🧪 **Manual reloads: the hands (untested in the headset):** a thumb on the thumbrest at either hip takes a magazine, even
   while that hand holds and fires a gun; near the other arm's weapon a magnet turns it onto the magazine well's line, draws
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
   from the game. Both controllers vibrate. `rubiconvr_reload.txt`; `sim` in it tries the gesture with made-up magazines
-  ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+  ([docs/RELOAD.md](docs/RELOAD.md)) (#50).
 - 🧪 **True 3D in the missions:** a mission holds more camera values than the test arena, and a safety limit threw half of its frames back to a
-  flat picture. The limit now fits, and the search for those values runs on four threads instead of one (#?).
+  flat picture. The limit now fits, and the search for those values runs on four threads instead of one (#50).
 - 🧪 **The hitch three times a second:** the mod's own safety check of the game's memory held the whole game up for about 15 ms, three times a second.
-  Frames were lost, and the game's own arms flashed up in exactly those frames. It now takes a millionth of a second (#?).
+  Frames were lost, and the game's own arms flashed up in exactly those frames. It now takes a millionth of a second (#50).
 - 🧪 **The whole upper body is yours:** the chest stands upright under your head and the shoulders hold still on it. The game's own lean, recoil and
   turning movement no longer reach them, and the arms go straight into what is drawn, so the game's arms should not flash up when you shoot or
-  turn. `upper game` in `rubiconvr_vrik.txt` brings the game's movement back (#?).
+  turn. `upper game` in `rubiconvr_vrik.txt` brings the game's movement back (#50).
 - 🧪 **Repair kit and scan (untested in the headset):** in play push the right stick up for a repair kit, down for a scan. One push, one press, with a tick in
-  your hand; turning never sets it off. `stick_dpad off` in `rubiconvr_hands.txt` turns it off ([docs/BUTTONS.md](docs/BUTTONS.md)) (#?).
+  your hand; turning never sets it off. `stick_dpad off` in `rubiconvr_hands.txt` turns it off ([docs/BUTTONS.md](docs/BUTTONS.md)) (#50).
 - 🧪 **B dodges:** in play B is the quick boost, a burst the way your left stick points, and X switches the boost on and off. In menus B still
-  goes back (#?).
+  goes back (#50).
 - 🧪 **Manual reloads: rack it:** the part on top of the rifle stays on the gun. With the magazine in it glows: grip it, pull it back, let go, and it
   snaps home, loaded. You feel its teeth as you pull, hear it stop, and it slams shut with a double clack of real steel, felt in both hands. Taking
-  hold is forgiving, and a grip near it is never your shoulder weapon's. `slide off` in `rubiconvr_reload.txt` brings the raised cover back (#?).
+  hold is forgiving, and a grip near it is never your shoulder weapon's. `slide off` in `rubiconvr_reload.txt` brings the raised cover back (#50).
 - 🧪 **Manual reloads: the grip does it all:** no thumb rest any more. A grip takes a magazine at your hip when a gun is empty, loads the gun you hold over
-  one, and pulls the rack; everywhere else it fires your shoulder weapon. `take thumb` for the old way (#?).
+  one, and pulls the rack; everywhere else it fires your shoulder weapon. `take thumb` for the old way (#50).
 - 🧪 **Manual reloads: real metal (untested in the headset):** recorded clicks and clunks, layered from real things made of steel, beside the game's own
   sounds: click, click, click on an empty gun, a magazine taken from the hip, drawn in, home, slammed home, the gun's part
   pressed shut, a weapon stowed and drawn. Each knock is felt where it is heard. They come with the download and are not in this
   repository; a mod you build yourself is silent there. `sound on`, `off`, `0..1` or `made`, and `sound_part off` in `rubiconvr_reload.txt`
-  ([docs/RELOAD.md](docs/RELOAD.md#the-recorded-sounds)) (#?).
+  ([docs/RELOAD.md](docs/RELOAD.md#the-recorded-sounds)) (#50).
 - 🧪 **Manual reloads: their first sounds:** the set made by the mod, now silent unless `sound made` asks for it; the game's own go on beside either
   ([docs/GAME-SOUNDS.md](docs/GAME-SOUNDS.md)). The made set: grabbing a magazine, the old one leaving, the magnet
   taking hold and letting go, the magazine seated, dropped, none left, and a dry trigger. All computed by the mod when
   it starts, no recordings: heavy steel, hydraulics and a low end, heavier for a bigger magazine, panned to the hand.
   Vibration patterns go with the reload either way. Listen
-  without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+  without the game in `docs/reload-sounds/index.html` ([docs/RELOAD.md](docs/RELOAD.md)) (#50).
 - 🧪 **Manual reloads, the game's side (first try in the headset 2026-12-22):** with `rubiconvr_reload.txt` there an arm weapon
   that has thrown out its magazine stays empty until yours is in, then is ready at once, or, for a weapon whose plan is learned, after the last
   piece of the game's own reload with its own sounds (`time plan`, not tried in the headset yet); the shoulder weapons reload as
   always. In a menu, a cutscene, or with the other hand lost for two seconds, the game finishes the reload by itself.
   `rubiconvr_reload_probe.txt` logs what the mod reads of all four weapons, and writes nothing
-  ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+  ([docs/RELOAD.md](docs/RELOAD.md)) (#50).
 - 🧪 **Manual reloads: the magazine you see (untested in the headset):** a magazine of our own in both eyes, in the hand, on
   its way into the gun and falling out of it, hidden by what is in front and lit by what is around it. Its shape follows
   the weapon: a box, a drum or one large shell. Where each gun's magazine well is starts as a guess and is tuned live:
-  `mesh show` and `well` in `rubiconvr_reload.txt` ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+  `mesh show` and `well` in `rubiconvr_reload.txt` ([docs/RELOAD.md](docs/RELOAD.md)) (#50).
 - 🧪 **The energy blade burns the AC's own energy (untested in the headset):** while it is lit it takes 6 % of the EN gauge a
   second, and 3 % once as it lights, the same way a boost does, so the recharge delay and the empty generator stay the
   game's; at zero it goes out. `rubiconvr_energy_probe.txt` only watches, to hold the numbers against the gauge
-  ([docs/BLADE.md](docs/BLADE.md)) (#?).
+  ([docs/BLADE.md](docs/BLADE.md)) (#50).
 - 🧪 **The energy blade cuts (untested in the headset):** swing the lit blade through an enemy and it loses AP: more the
   harder and the deeper you cut, once per swing, and a blade held still in an enemy burns a little. It never touches your own AC
   or your allies. `rubiconvr_blade.txt`: `hits log` only says what you would have hit (the default), `hits on` leaves an
-  enemy its last point, `hits kill` finishes it ([docs/BLADE.md](docs/BLADE.md)) (#?).
+  enemy its last point, `hits kill` finishes it ([docs/BLADE.md](docs/BLADE.md)) (#50).
 - ✅ **The gun shoots where you point it (seen with the right one; a gun in the left hand is still to try):** both barrels follow their controllers, and the shots leave along the barrel
   instead of being pulled to the reticle (the right gun, 150 shots: typically 0.1° off the controller's line, wherever the
-  reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#?).
+  reticle was). `aim_offset` in `rubiconvr_vrik.txt` tilts the guns in your hands (#50).
 - 🧪 **A stowed weapon hangs at the AC's hip (untested in the headset):** it flies the last bit between your hand and the
-  hip, and the empty hand opens. `show both` in `rubiconvr_holsters.txt` hangs both there to look at (#?).
+  hip, and the empty hand opens. `show both` in `rubiconvr_holsters.txt` hangs both there to look at (#50).
 - 🧪 **Longer arms that stretch a little (untested in the headset):** `arm_length` makes the AC's arms longer, and
-  `arm_stretch` lets them grow a bit more when your hand is out of their reach (#?).
+  `arm_stretch` lets them grow a bit more when your hand is out of their reach (#50).
 - 🧪 **The log says what made a frame long (untested in the headset):** `long` in `rubiconvr_pace.txt` writes a line for
   each game frame over 11 ms: which part was late (our work, the Present, our hold, the render thread, the game's camera),
   whether the game was waiting for a signal the mod holds, which threads really ran, page faults, files read and shaders
   made; and once a second the counts and the worst three. Off without the word. The `pace:` line also says which skipped
   pairs were kept back by the camera guard and which never had a right eye
-  ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+  ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#50).
 - ✅ **Shoulder weapons fire with the grips and hit where you look:** tried with both cannons, and with a lock on the
   training AC. The reticle moves with your head and the mech follows later, so a shoulder shot could leave well beside
   it; now it leaves along your view, even 37° off the mech's own aim. `shoulder reticle` in
   `rubiconvr_aim.txt` sends the shot along your line of sight through the reticle, with the HUD in the picture or on
   its own panel. With a target locked the game aims as before, missiles that launch upward stay the game's, and so does
   each shoulder's first shot, which shows where its muzzle is. The grips are settled: left and right fire that shoulder's
-  weapon, hold for a charged one, and do nothing else in play ([docs/SHOULDER-AIM.md](docs/SHOULDER-AIM.md)) (#?).
+  weapon, hold for a charged one, and do nothing else in play ([docs/SHOULDER-AIM.md](docs/SHOULDER-AIM.md)) (#50).
 - ✅ **No more flicker in a turbo boost:** the camera now stays exactly on the AC at any speed (0.0 cm off in every
   frame at up to 172 m/s). Before, in about one frame in ten the camera was
   put where the AC had been a frame earlier (0.8 m behind at 90 m/s), so its body jumped forward and back. The AC's
   place is now read at the moment the camera is written, with nothing predicted or smoothed; `step old` in
   `rubiconvr_cam_head.txt` brings the old way back to compare, and the log's `path:` line gives the largest distance in
-  cm each second ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)) (#?).
+  cm each second ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)) (#50).
 - 🧪 **Where the shots go, the game's side of the hand aim (untested in the headset):** each weapon slot's shots can be
   sent along a line of ours through the shot matrix the game keeps for that slot, with no pull toward the lock; the
   arms take the hands' lines, the shoulders keep the reticle. `rubiconvr_aim.txt`: `probe` logs what every shot
   followed (the barrel, the reticle, the lock), `aim slots` writes, and `test 30` proves it without hands
-  ([docs/SHOT-AIM.md](docs/SHOT-AIM.md)) (#?).
+  ([docs/SHOT-AIM.md](docs/SHOT-AIM.md)) (#50).
 - Fixed a hang: the picture could freeze for good when the frame rate dropped, two threads each waiting for the other.
 - 🧪 **No more tenth-of-a-second freezes in heavy scenes (untested in the headset):** the game sometimes waits for a
   signal the mod keeps back for the right eye, and only a 100 ms limit let it go; two of those also switched the headset
   to the flat screen for a moment. The wait is now noticed within a few milliseconds
-  ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8w) (#?).
+  ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8w) (#50).
 - 🧪 **Locked on an enemy: the view stays in your AC, and you walk where you look (untested in the headset):** with a
   target the game keeps the enemy's place where the mod read the AC's, so the camera stood at the enemy while your AC
   walked away; it now always follows the AC's body. Pushing the left stick goes where you look, whatever the mech
   faces. Under Target Assist the mech stays on the enemy, the right stick turns your view without breaking the lock,
   and a flick of it still reaches the game. In the pause menu nothing is pushed any more, and the view is where you
-  left it when you resume ([docs/LOCK-ON.md](docs/LOCK-ON.md)) (#?).
+  left it when you resume ([docs/LOCK-ON.md](docs/LOCK-ON.md)) (#50).
 - 🧪 **The camera guard no longer throws away good frames (untested in the headset):** it held back frames "drawn with
   the game's camera", but nearly all of them were ours: the game copies our camera from slot to slot, and a few
   left-over views outvoted the 145 other values of a frame. Each one held back made the world stand still for a frame.
   It now knows which frame every camera value belongs to, counts everything, and names what it finds: this frame's
-  camera, ours of an older or newer frame, or the game's own ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)) (#?).
+  camera, ours of an older or newer frame, or the game's own ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)) (#50).
 - 🧪 **The guns point where you point (untested in the headset):** each arm weapon's barrel now runs along its
   controller's aim ray instead of lying as the grip is held; the aim is steadied (2.5 ms late at 100 degrees a second),
   the wrist stays inside its limit and the elbow goes behind the gun. The ray from each muzzle is published for the
   shots to follow, and `on` in `rubiconvr_aim_dots.txt` shows a short faint line out of each gun. The shoulder weapons
-  keep the game's reticle ([docs/HAND-RAY.md](docs/HAND-RAY.md)) (#?).
+  keep the game's reticle ([docs/HAND-RAY.md](docs/HAND-RAY.md)) (#50).
 - 🧪 **The right eye patches only what it reads (untested in the headset):** at 120 fps the scan for camera values also
   matched memory the game had already given to its next frame: up to 80 writes a frame were skipped, and now and then
   the mod's write could land on top of the game's. The constant buffers are now taken from exactly what the right
   eye's command lists bind (each table's size from its root signature), and the log counts what the game changes
   under them: both counts in `native: cost:` should read 0; `unbound` in `rubiconvr_native.txt` brings the old way
-  back to compare ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8u) (#?).
+  back to compare ([docs/NATIVE-STEREO-RESEARCH.md](docs/NATIVE-STEREO-RESEARCH.md) 8u) (#50).
 - 🧪 **The VR UI no longer freezes the picture (untested in the headset):** with `rubiconvr_vr_ui.txt` on, the game's
   picture stood still while the game ran on, because the scene's own image gets the same clear as the HUD's at the
   title and was taken for it. The HUD's image is now found by what it does over many frames, the scene's
   final write is never redirected, and if the scene still stops reaching the screen the split switches itself off
   and says so in the log. `dump` in the file writes the HUD and the game's picture to PNG files, live
-  ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
+  ([docs/VR-UI.md](docs/VR-UI.md)) (#50).
 - 🧪 **No finished picture is passed over any more (untested in the headset):** at 120 fps in a 120 Hz headset the
   game's frames ended just before or just after the headset took one, so up to 28 times a second one pair of eyes was
   shown twice and the next one never: a double step, seen as flicker while boosting. With `buffer` in
   `rubiconvr_pace.txt` the pairs are shown in order, one may wait for the next headset frame, and a late game is never
-  held; the `pace:` log line counts what is left ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+  held; the `pace:` log line counts what is left ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#50).
 - 🧪 **Slow stretches keep both eyes (untested in the headset):** when a fight got slow, the mod took it for a loading
   screen and dropped to the flat screen for seconds, and it sometimes held the game up for a tenth of a second itself.
   Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
   a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
-  it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
+  it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#50).
 - 🧪 **Less of each frame spent on the second eye (untested in the headset):** boosting fell from 120 to 105-118 fps
   partly because the graphics card waits while the mod writes the right eye's values into the frame and takes them out
   again. Both are now done eight places at a time with faster reads; `fastpatch off` in `rubiconvr_native.txt` is the
-  old way ([docs/NATIVE-STEREO-SPEED.md](docs/NATIVE-STEREO-SPEED.md)) (#?).
+  old way ([docs/NATIVE-STEREO-SPEED.md](docs/NATIVE-STEREO-SPEED.md)) (#50).
 - 🧪 **The arms written into the picture itself, against the flicker (its first run showed the game's arms for seconds and a hand without its gun; mended since, untested):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
   the game submits the frame: no race, and both eyes and the shadows get the same arms. Put `arms` in
   `rubiconvr_palette.txt` before the start, then walk, turn and aim for some seconds. The write into the pose goes on all
   the time: until every part is known the arms are as without the file, and they are again when you take the word out
-  ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
+  ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#50).
 - 🧪 **A flicker meter for both eyes (untested in the headset):** put `on` or `snap` in `rubiconvr_flicker.txt` and every
   pair of eye images is looked at as it goes to the headset. The log then says each second how many flickered, where,
   in which eye and with which known cause, and how many with none; `snap` keeps pictures of the worst ones
-  ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)) (#?).
+  ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)) (#50).
 - 🧪 **The headset runtime's crash when the game closes (untested in the headset; run against a stand-in runtime):**
   our session was still alive when the game's process ended, and Virtual Desktop's runtime crashed destroying it.
   The mod now stops first: from the window's close on nothing of the game's is written, held or replayed; at
@@ -541,7 +541,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   changes nothing. The AC's upper body turns at the waist toward where you look (`torso on|off`, `torso_limit`,
   `torso_smooth`), because a standing AC keeps its legs the other way; the elbows no longer pop when an arm goes
   straight, and a `SPIN` number in the log says how much any bone turned in one frame. A self-test replays the
-  failed run ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md) section 12) (#?).
+  failed run ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md) section 12) (#50).
 - 🧪 **One game frame for each headset frame (untested in the headset):** the game ran 120 frames a second
   against the headset's 72, so each headset frame showed the world one or two game steps on in turn, and the
   camera "ping-ponged" whenever the AC moved. The mod now holds the game's Present (in dxgi.dll, never the
@@ -549,51 +549,51 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   before the headset takes it, and draws it with the head pose predicted for the headset frame that shows it.
   A cap at the headset's own rate only: a slower game is never held and the headset's rate is never touched.
   `rubiconvr_pace.txt` (`on|off`, `lead <ms>`, `log`, `ahead on|off`); the `pace:` log line counts pairs shown
-  once, repeated and skipped ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+  once, repeated and skipped ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#50).
 - 🧪 **No more one-frame flashes of the game's own camera (untested):** now and then the game drew a whole frame
   from its third-person camera before the head camera replaced it. In native stereo the mod now checks each
   frame's camera at Present and keeps such a frame from the headset (the one before stays up for that frame),
   and the head camera is written sooner after the game's. `guard off` in `rubiconvr_native.txt` turns it off,
-  `guard log` logs each frame (#?).
+  `guard log` logs each frame (#50).
 - 🧪 **The AC's own head out of your view, a second way (untested):** the entity fields tried so far did not
   hide the head in play, so the mod can now leave the head's draw calls out in its own D3D12 layer, for both
   eyes, in the passes that draw your view only, so the head's shadow stays. `learn` in
   `rubiconvr_head_hide.txt` lists the draws nearest the head bone in the log, `draws on` leaves them out;
-  never in the garage or menus, and nothing in the game is written (#?).
+  never in the garage or menus, and nothing in the game is written (#50).
 - 🧪 **The VRIK body, first build:** behind `rubiconvr_vrik.txt` (off without it, switched live): `probe`
   logs the AC's arm bones (it has hands with five three-joint fingers) and when the game writes its pose;
   `test raise` lifts the right arm by a fixed angle and counts, at three points of the frame, whether what
   the mod wrote is still there; `arms on` makes both arms follow the motion controllers (two-bone IK, the
   hands' grip poses from OpenXR, scaled to the AC's arm). Only while the head camera sits at the AC's eyes;
   whether the write shows on screen is the first thing to test
-  ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md)) (#?).
+  ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md)) (#50).
 - 🧪 **Body lock and auto-rotate:** behind `rubiconvr_body_lock.txt` (`on`), the right stick still sets where
   the AC's front points, your head looks around freely, and once you look more than 15° away from the AC's
   front the AC turns itself toward where you look and stops within 3°, without your view turning with it.
   The turn is a right-stick value handed to the game through the mod's input layer, so the game turns the AC
   itself and nothing is written into it; every number is tuned live in the file. With no
-  `rubiconvr_facing.txt`, the facing verified in the headset is now the default (#?).
+  `rubiconvr_facing.txt`, the facing verified in the headset is now the default (#50).
 - 🧪 **Native stereo's dark, streaked right eye, the cause found and fixed (untested in the headset):** the
   right eye's patch mistook a row of other data followed by the three-row view for a view-projection and wrote
   into that row (a texel size: the streaks; the inverse projection: the dark lighting). The match now checks the
   matrix really is a projection times the view; `snap` writes a note with what made each picture and compares
-  the two eyes in numbers, and `zeroshift`, `nopause`, `lists` and `skiplists` join the live bisect words (#?).
+  the two eyes in numbers, and `zeroshift`, `nopause`, `lists` and `skiplists` join the live bisect words (#50).
 - 🧪 **Native stereo's frame rate, the 29 ms scan made about 1 ms (untested in the headset):** the right eye was
   right at 21 pairs a second because finding the camera's matrices in 1.1 MB of constants took 29 ms a frame
   with the GPU waiting. The scan now runs while the GPU draws the left eye and only looks closely where a quick
   check says a camera value could be (same result, bit for bit: `verifyfast` compares live); a 200 ms look that
   held every other second's frame moved to its own thread; a `native: cost:` log line says where each frame's
-  time goes (#?).
+  time goes (#50).
 - 🧪 **Which way the AC faces, three ways at once:** the two read-only probes of the AC's place (the chase
   camera's own chain and the physics world) and the head hide are now in the stereo build, each switched on
   and off live by its file next to the game, without a restart; once a second the log lines up the AC's
   facing by each probe and by the AC eyes against the way the AC travels, so one test run shows which is
-  right (#?).
+  right (#50).
 - 🧪 **The AC faces where you look (face-look), first build:** behind `rubiconvr_face_look.txt`, your
   headset's turn (and, if you ask, its up and down) turns the game's own camera, so the AC turns and aims
   where you look instead of steering like a tank; the stick still turns you, smoothly, and your view never
   chases the AC's turn. A read-only probe finds the camera's angle fields live, writes stop on their own if
-  the game puts its own back, and nothing is written in the garage or outside normal play (#?).
+  the game puts its own back, and nothing is written in the garage or outside normal play (#50).
 - 🧪 **Room scale: take a step, and your AC takes one:** with `roomscale on` in `rubiconvr_cam_head.txt`, a real step in
   your room makes the AC walk as far for its size (50 cm of yours, about 4 m of its own; `roomscale_step`), on the ground and
   in play only; your stick always wins, and leaning, crouching, turning or swinging the sword is meant never to walk it.
@@ -601,15 +601,15 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   its head (`roomscale_radius`, 0.6 m) instead of leaving it; both eyes, native stereo's right eye included,
   move together; recentring the headset puts you back at the AC's eyes, facing its front. The lean is 1:1 with
   the eyes' own scale by default (`roomscale_scale auto`), so the world keeps its size; off by default
-  (docs/ROOM-SCALE.md) (#?).
+  (docs/ROOM-SCALE.md) (#50).
 - 🧪 **Tab out without pausing:** while the headset shows the game, clicking the desktop (to type, say) no
   longer tells the game it lost the focus, so it keeps running; keys typed and the mouse moved on the
   desktop never reach it. Windows' own messages and answers are adjusted in the mod's process only (never
-  the game's code); `off` in `rubiconvr_focus.txt` gives the game the truth (docs/BACKGROUND-FOCUS.md) (#?).
+  the game's code); `off` in `rubiconvr_focus.txt` gives the game the truth (docs/BACKGROUND-FOCUS.md) (#50).
 - 🧪 **The VR UI, curved:** the HUD wraps round you on one curved layer, 1.4 m away and 60 degrees across, so
   every gauge is the same distance away and faces you; tilted 8 degrees down to where your eyes rest. Falls
   back to the flat quad on runtimes without curved layers. Size, distance, angle and tilt change live from
-  `rubiconvr_vr_ui.txt`; untested in the headset (#?).
+  `rubiconvr_vr_ui.txt`; untested in the headset (#50).
 - 🧪 **A sharper picture in the headset (upscaling per eye):** each eye now keeps only the part of the game's
   image it can see, and draws it at the headset's own resolution with AMD's sharp upscaler (FSR 1's EASU and
   RCAS, our own shaders) instead of letting the headset stretch it. Or, with `fsr`, through AMD's FidelityFX
@@ -715,11 +715,11 @@ The ✅ lines were seen in the headset on the day-one test build; their code lan
 - 🧪 **The VR UI in native stereo:** the HUD comes off both eyes' pictures, not just the left: the mod now
   takes the HUD out inside the same drawing it copies for the right eye, so both eyes get the scene alone and
   the HUD is drawn once, on its own flat quad. Only while the eyes show the game; menus and the garage keep
-  their HUD on the theater screen. Off by default (`rubiconvr_vr_ui.txt`); untested in the headset (#?).
+  their HUD on the theater screen. Off by default (`rubiconvr_vr_ui.txt`); untested in the headset (#50).
 - 🧪 **The VR UI, first build:** the game's HUD comes off the picture and onto one flat quad of its own, 60
   degrees wide at 1.4 m, sized from your headset's resolution and following lazily like the screen. The game
   draws its HUD into a layer of its own; the mod sends that layer to the headset instead, so the eyes get the
-  scene alone. Off by default (`rubiconvr_vr_ui.txt`: `watch`, then `on`); untested in the headset (#?).
+  scene alone. Off by default (`rubiconvr_vr_ui.txt`: `watch`, then `on`); untested in the headset (#50).
 - 🧪 **True stereo, first build:** the game draws each frame for your left eye, then the mod runs that same
   frame's drawing again for your right eye, with the camera moved by the distance between your eyes. Both
   eyes come from the same moment, and shadows, culling and animation are shared. Behind a test file, with
@@ -740,12 +740,12 @@ The ✅ lines were seen in the headset on the day-one test build; their code lan
   by watching it move with the camera (read-only), puts the view just in front of its head and lets you
   lean and look around from there at real scale; in the garage and anywhere the camera isn't following
   the AC, the game's camera is left alone. A near-plane setting keeps the AC's own head out of the view
-  until it can be hidden, and a body probe logs the skeleton (the ACs have five-fingered hands) (#?).
+  until it can be hidden, and a body probe logs the skeleton (the ACs have five-fingered hands) (#50).
 - 🧪 **Sharper than the monitor:** the game capped its resolution to the monitor's (2560 x 1440), so each eye
   had half the headset's rows. With `rubiconvr_render_size.txt` beside the game, the mod tells the game the
   monitor also takes the headset's size (from Windows' own display DLLs, never the game's code) and the
   launcher sets 16:9 at the eye's full height (5120 x 2880 on a Quest 3 at Ultra; heavy until FSR is wired
-  in). Off by default (#?).
+  in). Off by default (#50).
 - 🧪 **Native stereo: the right eye's lighting fixed (in a test mode).** The right eye had unlit walls and
   streaks; a live bisect traced it to one camera patch, and with that held back both eyes' lighting matches
   in the headset. Next: full depth with correct lighting, the head camera merged in (#34).
@@ -758,11 +758,11 @@ The ✅ lines were seen in the headset on the day-one test build; their code lan
   stereo (#32).
 - 🧪 **The AC's head out of your view (first step):** research, a probe that finds the AC's own part models
   in the game (seen working in AC TEST), and switches that try each of their display settings, the first
-  test to hide the head from your view while its shadow stays; not yet seen working (#?).
+  test to hide the head from your view while its shadow stays; not yet seen working (#50).
 - 🧪 **Room scale (built, not yet in the game's camera):** lean, crouch and look around inside the AC's head;
   walk away from its centre and the AC walks after you on the left stick (your own stick always wins), then
   stops under you; recentre puts you back at its eyes. Genkō's room-scale rules, scaled to an AC; off by
-  default (docs/ROOM-SCALE.md) (#?).
+  default (docs/ROOM-SCALE.md) (#50).
 - ✅ **The game bridge:** everything the mod reads or writes in the game now goes through one guarded layer:
   data only, never the game's code; every address is checked by its signature at start, and a feature whose
   address moved after a game update switches off cleanly instead of crashing (#31).
