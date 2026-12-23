@@ -92,6 +92,10 @@ bool Redirect(void*, unsigned n, const uint64_t* rtvs, bool, uint64_t, uint64_t*
     *out = g_to;
     return true;
 }
+int g_told[16] = {};  // how often each kind of bind was reported (`hudonce` tells the HUD's lists by them)
+void Told(void*, int kind, uint64_t, uint64_t) {
+    if (kind >= 0 && kind < 16) ++g_told[kind];
+}
 void Cleared(void*, uint64_t, const float*, unsigned) {}
 void Drawn(void*) {}
 
@@ -267,6 +271,7 @@ void Mirrored() {
     namespace lm = rv::listmirror;
     Check(lm::Install(g.device.Get()), "the list methods are hooked");
     lm::SetTargetHooks(&Redirect, &Cleared, &Drawn);
+    lm::SetBindObserver(&Told);
     lm::SetOn(true);
     const KeptPart kept[2] = {{0, 0, 200, kH, kW, kH}, {56, 0, 200, kH, kW, kH}};
     lm::SetCut(MakeCut(kept, 8), &SizeOf);  // columns 0..208 and 48..256
@@ -330,12 +335,38 @@ void Mirrored() {
     g_from = g.rtv[0].ptr;
     g_to = g.rtv[2].ptr;
     g.Begin();
+    std::memset(g_told, 0, sizeof(g_told));
     g.To(0);
     g.Scissor(0, 0, W, H);
     g.Draw();
+    Check(g_told[lm::kUiTarget] == 1 && !g_told[lm::kRenderTarget0] && !g_told[lm::kOtherWork], "a bind of the HUD's texture is told as one");
     both("the HUD's own texture is drawn whole", [&] { return g.White(2, 0, 0, W, H) && g.White(0, 0, 0, 0, 0); },
          [&] { return g.White(2, 0, 0, W, H); });
     g_from = 0;
+
+    // What `hudonce` must not take for the HUD's: a picture copied; an upload is.
+    g.Begin();
+    std::memset(g_told, 0, sizeof(g_told));
+    g.To(1);
+    Check(g_told[lm::kRenderTarget0] == 1 && !g_told[lm::kUiTarget], "another bind is told as itself");
+    auto turn = [&](int i, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition = {g.target[i].Get(), 0, from, to};
+        g.list->ResourceBarrier(1, &b);
+    };
+    turn(0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    turn(2, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+    to.pResource = g.target[2].Get();
+    from.pResource = g.target[0].Get();
+    to.Type = from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    g.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    g.list->CopyResource(g.target[2].Get(), g.target[0].Get());
+    Check(g_told[lm::kOtherWork] == 2, "a picture copied from another is told");
+    turn(0, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    turn(2, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    both("a list with copies", [&] { return g.White(2, 0, 0, 0, 0); }, [&] { return g.White(2, 0, 0, 0, 0); });
 
     // ClearState: no scissors, no targets; what follows is cut again.
     g.Begin();

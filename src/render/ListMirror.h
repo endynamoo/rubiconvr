@@ -36,14 +36,17 @@ void Drop(void* const* mirrors, size_t n);
 
 // What the game's lists bind by address, reported for each MIRROR list (the replay reads those places).
 enum BindKind : int { kRootCbv = 0, kRootSrv, kRootUav, kCopySource, kTable, kRoot32, kImmediate, kRenderTargets,
-                      kRenderTarget0, kRootSignature, kIndirect };
+                      kRenderTarget0, kRootSignature, kIndirect,
+                      kUiTarget, kOtherWork };
 // kTable: `va` = the table's GPU descriptor handle, `size` = its root parameter's index, plus kComputeBind for the
 // compute root signature's.
 // kRootSignature: `va` = the ID3D12RootSignature*, `size` = kComputeBind or 0 (graphics).
 // kIndirect: an ExecuteIndirect or an ExecuteBundle (counted: what those bind by address is not seen here).
 inline constexpr uint64_t kComputeBind = 1ull << 32;
 // kRenderTarget0: `va` = the first render target's CPU descriptor, `size` = the depth target's (0: none).
+// kUiTarget: as kRenderTarget0, in its place when the VR UI's split sent the bind to its own texture (SetTargetHooks).
 // kRenderTargets: `va` = the number of render targets, `size` = the depth target's CPU descriptor (0: none).
+// kOtherWork: a dispatch, a copy or resolve from texture to texture, a render pass: work whose output is not told here.
 using BindObserver = void (*)(void* mirrorList, int kind, uint64_t va, uint64_t size);
 void SetBindObserver(BindObserver fn);
 

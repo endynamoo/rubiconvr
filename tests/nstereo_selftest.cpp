@@ -318,6 +318,21 @@ int main() {
         Check(back.size() == 2 && back[1].resource == 3 && back[1].before == 0x20 && back[1].after == 0x10,
               "resource 3: depth read back to write");
         Check(RestoreTransitions({}).empty(), "no transitions: nothing to restore");
+        // Lists left out of the right eye's replay (`hudonce`): only when the states still fit.
+        using Moves = std::vector<Transition>;
+        const uint32_t all = 0xFFFFFFFFu;
+        const Moves there = {{1, all, 4, 128}}, andBack = {{1, all, 4, 128}, {1, all, 128, 4}}, other = {{2, all, 4, 128}}, second = {{1, all, 128, 4}},
+                    both = {{1, all, 4, 128}, {2, all, 4, 128}}, none;
+        auto keep = [](std::vector<const Moves*> lists, std::vector<char> out, std::vector<char> want, size_t stay) {
+            return KeepStates(lists, &out) == stay && out == want;
+        };
+        Check(keep({&other, &andBack, &there}, {0, 1, 0}, {0, 1, 0}, 0), "left out: it puts the resource back itself");
+        Check(keep({&other, &there, &other}, {0, 1, 0}, {0, 1, 0}, 0), "left out: nobody else moves the resource");
+        Check(keep({&there, &second}, {1, 0}, {0, 0}, 1), "stays: the next list expects the state it leaves");
+        Check(keep({&there, &second}, {1, 1}, {1, 1}, 0), "both out: nobody is left to expect it");
+        Check(keep({&second, &both, &other}, {0, 1, 1}, {0, 0, 0}, 2), "one that stays holds another back");
+        Check(keep({&there, nullptr, &none}, {0, 1, 1}, {0, 1, 1}, 0), "no record, or no transitions: out");
+        Check(keep({}, {}, {}, 0), "no lists");
     }
     {
         const std::vector<Range> merged = MergeRanges({{0x2000, 0x100}, {0x1000, 0x800}, {0x1800, 0x100}, {0x2080, 0x100},

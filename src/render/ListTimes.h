@@ -15,7 +15,7 @@ namespace rv::listtimes {
 
 inline constexpr size_t kMostLists = 255;
 
-enum Kind : int { kOther = 0, kScene, kFullScreen, kSmaller, kKinds };
+enum Kind : int { kOther = 0, kScene, kFullScreen, kSmaller, kHud, kKinds };
 
 // What one list draws into, for the log.
 struct What {

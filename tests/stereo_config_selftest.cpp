@@ -71,6 +71,9 @@ int main() {
         Check(!b.config.gpuTime && ParseStereoConfig("gputime\n").config.gpuTime && !ParseStereoConfig("gputime off\n").config.gpuTime &&
                   !ParseStereoConfig("gputime 3\n").errors.empty(),
               "gputime: off by default, on, off, nothing else");
+        Check(!b.config.hudOnce && ParseStereoConfig("hudonce on\n").config.hudOnce && !ParseStereoConfig("hudonce off\n").config.hudOnce &&
+                  !ParseStereoConfig("hudonce maybe\n").errors.empty(),
+              "hudonce: off by default, on, off, nothing else");
         Check(ParseStereoConfig("nopatch all\n").config.noPatch == ~0u, "nopatch all");
         const StereoParse g = ParseStereoConfig("vp scene\nfit width\n");
         Check(g.errors.empty() && g.config.vpMode == 1 && g.config.fitWidth, "vp scene, fit width");

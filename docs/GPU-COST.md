@@ -42,11 +42,24 @@ The log says once per change: `native: cut: of 2560x1440 the left eye draws colu
 
 Tested by tests/eye_cut_selftest.cpp: the sums, and the real list mirror on Direct3D's software device.
 
+## `hudonce`: the HUD drawn once
+
+With the VR UI's split on (docs/VR-UI.md) the HUD goes to a texture of its own, which is copied for the headset at the Present.
+The replay then drew all of it a second time for nothing. With `hudonce on` a list is left out of the right eye's replay when it
+binds the HUD's texture and does nothing else that could matter: no target of the screen's shape or of unknown size, no depth
+target alone, no compute work, no copy from texture to texture. One more condition: the resource states must still fit without it
+(nstereo/ReplayPlan.h KeepStates), else it runs as before. The gain is an estimate: 0.05 to 0.2 ms of the card, and the HUD's
+constant buffers (about 500 a frame in run 77, most of all) no longer gathered and scanned for the right eye.
+
+The log says once a second how many lists were left out and how many had to run again. If it says 0.0, the game mixes the HUD
+with other work in its lists and the word does nothing. A HUD that flickers or shows old text would mean a picture of it was
+needed after all: `hudonce off`.
+
 ## `gputime`: where the time goes
 
 `gputime` in rubiconvr_native.txt times one frame a second: a timestamp of ours between every two of the right eye's lists
 (render/ListTimes.cpp). The log then has `native: gputime: the right eye's 80 lists took 4.51 ms: ...` with the sums for the
-passes with the scene's depth, the whole-screen passes and the smaller targets, and the fourteen longest lists with their
+passes with the scene's depth, the whole-screen passes, the smaller targets and the HUD, and the fourteen longest lists with their
 numbers (the ones `lists` and `skiplists` use) and targets. Times are from one list's start to the next one's, so work the card
 overlaps is counted once, with the list that ends later. Tested by tests/list_times_selftest.cpp.
 

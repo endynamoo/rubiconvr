@@ -134,6 +134,12 @@ constexpr size_t kSlotMesh = SlotOf(offsetof(VT, DispatchMesh));
 constexpr size_t kSlotScissors = SlotOf(offsetof(VT, RSSetScissorRects));
 constexpr size_t kSlotClearState = SlotOf(offsetof(VT, ClearState));
 constexpr size_t kSlotBeginPass = SlotOf(offsetof(VT, BeginRenderPass));
+constexpr size_t kSlotCopyTexture = SlotOf(offsetof(VT, CopyTextureRegion));
+constexpr size_t kSlotResolve = SlotOf(offsetof(VT, ResolveSubresource));
+constexpr size_t kSlotResolveRegion = SlotOf(offsetof(VT, ResolveSubresourceRegion));
+constexpr size_t kSlotMeta = SlotOf(offsetof(VT, ExecuteMetaCommand));
+constexpr size_t kSlotRays = SlotOf(offsetof(VT, DispatchRays));
+constexpr size_t kSlotGraph = SlotOf(offsetof(VT, DispatchGraph));
 
 void Report(List* mirror, int kind, uint64_t va, uint64_t size) {
     if (BindObserver fn = g_observer.load(std::memory_order_acquire)) fn(mirror, kind, va, size);
@@ -235,6 +241,17 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
                    Slot == kSlotCmpRootSig ? kComputeBind : uint64_t{0});
         } else if constexpr (Slot == kSlotIndirect || Slot == kSlotBundle) {
             Report(m, kIndirect, 0, 0);
+        } else if constexpr (Slot == kSlotDispatch || Slot == kSlotMesh || Slot == kSlotResolve || Slot == kSlotResolveRegion ||
+                             Slot == kSlotMeta || Slot == kSlotRays || Slot == kSlotGraph || Slot == kSlotBeginPass) {
+            Report(m, kOtherWork, 0, 0);
+        } else if constexpr (Slot == kSlotCopyTexture) {
+            // (dst, x, y, z, src, box): from a buffer it is an upload, from a texture it may be a picture.
+            const auto args = std::forward_as_tuple(a...);
+            const D3D12_TEXTURE_COPY_LOCATION* src = std::get<4>(args);
+            if (!src || src->Type != D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT) Report(m, kOtherWork, 0, 0);
+        } else if constexpr (Slot == kSlotCopyResource) {
+            ID3D12Resource* dst = std::get<0>(std::forward_as_tuple(a...));
+            if (dst && !ID3D12Resource_GetGPUVirtualAddress(dst)) Report(m, kOtherWork, 0, 0);  // a texture has no address
         } else if constexpr (Slot == kSlotGfx32 || Slot == kSlotCmp32) {
             Report(m, kRoot32, 0, 0);
         } else if constexpr (Slot == kSlotImmediate) {
@@ -245,7 +262,7 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             const D3D12_CPU_DESCRIPTOR_HANDLE* dsv = std::get<3>(args);
             Report(m, kRenderTargets, std::get<0>(args), dsv ? dsv->ptr : 0);
             const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs = std::get<1>(args);
-            if (std::get<0>(args) > 0 && rtvs) Report(m, kRenderTarget0, rtvs[0].ptr, dsv ? dsv->ptr : 0);
+            if (std::get<0>(args) > 0 && rtvs) Report(m, t_toUi ? kUiTarget : kRenderTarget0, rtvs[0].ptr, dsv ? dsv->ptr : 0);
         }
     }
 

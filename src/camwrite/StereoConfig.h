@@ -16,9 +16,10 @@
 //   fovscale 1       the written FOV's tangent times this (0.5..2), for tuning; the layer follows
 //   margin 0         degrees added on every side of the covering frustum (0..10)
 //   window 0         the watcher: as rubiconvr_cam_test.txt's (0 spins; N sleeps until N ms before)
-//   gamesetting Antialiasing OFF
+//   gamesetting Antialiasing DISABLE
 //                    for the LAUNCHER: written into the game's GraphicsConfig.xml before the start
 //                    (backed up first); the mod ignores it. Any element of that file, one per line.
+//                    A quality is LOW, HIGH or DISABLE; OFF is not a word the game knows there: it takes HIGH.
 
 #include <cctype>
 #include <cmath>
@@ -45,6 +46,7 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 //   pairhold 2000    in play, the last pair stays up this many ms without a new one; off: 300 ms, as in a menu
 // For the graphics card (docs/GPU-COST.md), each off by default:
 //   gputime          once a second: how long each of the right eye's lists took on the graphics card
+//   hudonce on       the HUD's own lists are not run again for the right eye (it is drawn once, on its own panel)
 //   cut on           the columns (and rows) of the image an eye never sees are not drawn; `cut N`: with a border of N pixels
 inline constexpr const wchar_t* kNativeFile = L"rubiconvr_native.txt";
 
@@ -105,6 +107,7 @@ struct StereoConfig {
     // Less for the graphics card (docs/GPU-COST.md). cutBorder: pixels drawn around the part an eye keeps; -1: everything.
     int cutBorder = -1;
     bool gpuTime = false;
+    bool hudOnce = false;
     // Which view-projections the right eye patches: 0 all, 1 only those bound by lists that draw the scene
     // (a pass with the screen-sized depth target), 2 none.
     int vpMode = 0;
@@ -334,6 +337,9 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                 } else {
                     error("pairhold takes milliseconds, 300..10000, or off");
                 }
+            } else if (key == "hudonce") {
+                if (OnOff(w, &c.hudOnce)) r.notes.push_back(std::string("hudonce ") + (c.hudOnce ? "on" : "off"));
+                else error("hudonce takes on or off");
             } else if (key == "gputime") {
                 if (OnOff(w, &c.gpuTime)) r.notes.push_back(std::string("gputime ") + (c.gpuTime ? "on" : "off"));
                 else error("gputime takes on or off");
@@ -401,7 +407,7 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                     r.notes.push_back("gamesetting " + w[1] + " " + w[2] + " (the launcher's)");
                 } else {
                     error("gamesetting takes an element name and a value (letters, digits; e.g. gamesetting "
-                          "Antialiasing OFF)");
+                          "Antialiasing DISABLE)");
                 }
             } else {
                 error("unknown setting '" + w[0] + "'");

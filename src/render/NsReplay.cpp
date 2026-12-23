@@ -96,6 +96,9 @@ std::atomic<int> g_skipFirst{-1}, g_skipLast{-1};
 // Less for the graphics card (docs/GPU-COST.md): `cut` (nstereo/EyeCut.h; -1: off).
 std::atomic<int> g_cutBorder{-1};
 std::atomic<bool> g_gpuTime{false};  // `gputime` (render/ListTimes.h)
+std::atomic<bool> g_hudOnce{false};  // `hudonce`: the HUD's lists not again for the right eye
+// Whether the lists that draw only the HUD are looked for: to leave them out, or to time them.
+bool HudWatched() { return g_hudOnce.load(std::memory_order_relaxed) || g_gpuTime.load(std::memory_order_relaxed); }
 constexpr uint64_t kKeptFreshMs = 500;  // without a new pair in the headset this long, whole images again
 // The camera guard (nstereo/CamGuard.h, docs/CAMERA-GUARD.md): `guard off` lets every frame through, `guard log`
 // logs each frame found drawn with the game's camera.
@@ -140,6 +143,13 @@ struct ListInfo {
     // with shadow passes only is NOT replayed for the right eye: both eyes use one shadow map (Genko B10).
     uint32_t shadowPasses = 0, otherPasses = 0;
     uint32_t scenePasses = 0;  // passes with the screen-sized depth target (the scene's own drawing)
+    // For `hudonce`: binds of the VR UI's own texture (ui/UiSplit.h), and everything that is not surely the HUD's (a target
+    // of the screen's shape or not known, a depth target alone, compute work, a picture copied). What is in neither are the
+    // HUD's small pictures (text, icons).
+    // Counted only in a recording that began with HudWatched(), so none is judged by half of what it does.
+    uint32_t uiPasses = 0, otherWork = 0;
+    bool hudWatch = false;
+    bool HudOnly() const { return hudWatch && uiPasses > 0 && otherWork == 0; }
     struct Drawn {
         uint32_t w = 0, h = 0, times = 0;
         int format = 0;
@@ -295,6 +305,7 @@ struct Stats {
     uint64_t noNativeTag = 0;
     uint64_t refused = 0, insane = 0;  // frames refused (a kind over its cap), values refused (not sane)
     uint64_t shadowSkipped = 0;        // shadow-only lists left out of the right eye's replay (one shadow map)
+    uint64_t hudSkipped = 0, hudStayed = 0;  // `hudonce`: the HUD's lists left out, and those that had to run again
     int refusedKind = 0;
     uint64_t bySource[5] = {};  // matrices matched to our camera, the game's slot 0..3
     uint64_t byKind[nstereo::kRangeKinds] = {};  // matrices matched, by where their range came from
@@ -1278,12 +1289,32 @@ listtimes::What Describe(void* list, int number) {
         const int kind = d.w != sw || d.h != sh ? listtimes::kSmaller : d.depth ? listtimes::kScene : listtimes::kFullScreen;
         if (w.kind == listtimes::kOther || kind < w.kind) w.kind = kind;
     }
+    if (info->HudOnly()) w.kind = listtimes::kHud;
     ReleaseSRWLockShared(&info->lock);
     return w;
 }
 
+// Whether a list draws only the HUD (ListInfo::HudOnly): each thing it does, as it is recorded.
+void NoteHud(void* mirror, bool ui) {
+    if (!HudWatched()) return;
+    ListInfo* info = InfoOf(mirror, true);
+    if (!info) return;
+    AcquireSRWLockExclusive(&info->lock);
+    ++(ui ? info->uiPasses : info->otherWork);
+    ReleaseSRWLockExclusive(&info->lock);
+}
+// A target that can only be one of the HUD's small pictures: known, smaller than the screen and not of its shape.
+bool SmallPicture(uint64_t target) {
+    uint32_t w = 0, h = 0;
+    const uint32_t sw = g_screenW.load(std::memory_order_relaxed), sh = g_screenH.load(std::memory_order_relaxed);
+    return nsprobe::TargetSize(target, &w, &h) && w < sw && h < sh && !reload::PictureShaped(w, h, sw, sh);
+}
+
 void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
-    if (kind == listmirror::kRenderTarget0) {
+    if (kind == listmirror::kOtherWork) return NoteHud(mirror, false);
+    if (kind == listmirror::kRenderTarget0 || kind == listmirror::kUiTarget) {
+        const bool ui = kind == listmirror::kUiTarget;
+        if (HudWatched() && (ui || !SmallPicture(va))) NoteHud(mirror, ui);
         if (g_gpuTime.load(std::memory_order_relaxed)) NoteDrawn(mirror, va, true, size != 0);
         uint32_t cw = 0, ch = 0, dw = 0, dh = 0;
         if (!size || !nsprobe::TargetSize(va, &cw, &ch) || !nsprobe::TargetSize(size, &dw, &dh)) return;
@@ -1297,7 +1328,10 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
     }
     if (kind == listmirror::kRenderTargets) {
         if (!g_eyesOn.load(std::memory_order_relaxed)) return;
-        if (!va && size && g_gpuTime.load(std::memory_order_relaxed)) NoteDrawn(mirror, size, false, true);
+        if (!va && size) {
+            NoteHud(mirror, false);
+            if (g_gpuTime.load(std::memory_order_relaxed)) NoteDrawn(mirror, size, false, true);
+        }
         // va: the number of render targets; size: the depth target. Depth-only at another size: a shadow pass.
         bool shadow = false;
         uint32_t w = 0, h = 0;
@@ -1333,6 +1367,7 @@ void OnBind(void* mirror, int kind, uint64_t va, uint64_t size) {
     }
     if (kind == listmirror::kIndirect) {
         g_indirect.fetch_add(1, std::memory_order_relaxed);
+        NoteHud(mirror, false);
         return;
     }
     if (kind >= 0 && kind < 7) g_binds[kind].fetch_add(1, std::memory_order_relaxed);
@@ -1436,6 +1471,10 @@ void LogSecond() {
         skips += (skips.empty() ? "" : ", ") + std::to_string(s.skips[i]) + " " +
                  nstereo::ReplaySkipName(static_cast<ReplaySkip>(i));
     }
+    if (g_hudOnce.load(std::memory_order_relaxed) && s.eyes)
+        Log("native: per second: hudonce: %.1f of the HUD's lists a frame not run again for the right eye, %.1f had to be (others need "
+            "the states they leave)",
+            static_cast<double>(s.hudSkipped) / static_cast<double>(s.eyes), static_cast<double>(s.hudStayed) / static_cast<double>(s.eyes));
     static uint64_t stallsWas = 0, wrongWas = 0;
     Log("native: per second: %llu frames, replayed %llu (%llu with the right eye's constants); skipped: %s; %.1f lists "
         "and %.1f restoring transitions a replay; game signals held %llu (released late %llu, by another queue's wait or signal %llu, "
@@ -1824,6 +1863,7 @@ void ReadSwitch(bool first) {
             p.config.slowScan ? "ON" : "off", p.config.verifyFast ? "ON" : "off");
     g_cutBorder.store(there ? p.config.cutBorder : -1, std::memory_order_release);
     g_gpuTime.store(there && p.config.gpuTime, std::memory_order_release);
+    g_hudOnce.store(there && p.config.hudOnce, std::memory_order_release);
     g_skipFirst.store(there ? p.config.skipFirst : -1, std::memory_order_release);
     g_skipLast.store(there ? p.config.skipLast : -1, std::memory_order_release);
     if (there && p.config.noPause) g_patchPausedUntil.store(0, std::memory_order_release);
@@ -2470,7 +2510,8 @@ void OnReset(void* list) {
     info->roots.clear();
     info->binds.clear();
     info->tables.clear();
-    info->shadowPasses = info->otherPasses = info->scenePasses = 0;
+    info->shadowPasses = info->otherPasses = info->scenePasses = info->uiPasses = info->otherWork = 0;
+    info->hudWatch = HudWatched();
     info->drawn.clear();
     info->depths.Clear();
     info->root[0] = info->root[1] = nullptr;
@@ -2755,7 +2796,25 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     std::vector<int> replayNumbers;  // their places in the frame
     replayLists.reserve(lists.size());
     replayNumbers.reserve(lists.size());
-    size_t shadowSkipped = 0, wordSkipped = 0;
+    size_t shadowSkipped = 0, wordSkipped = 0, hudSkipped = 0, hudStayed = 0;
+    // `hudonce`: the lists that draw only the HUD ran for the left eye. Their texture was copied for the headset at the
+    // Present and their small pictures are still there, so the right eye needs them only for the states they leave.
+    std::vector<char> hudOnly;
+    if (eyesNow && g_hudOnce.load(std::memory_order_relaxed)) {
+        hudOnly.assign(lists.size(), 0);
+        std::vector<std::vector<Transition>> moves(lists.size());
+        std::vector<const std::vector<Transition>*> of(lists.size(), nullptr);
+        for (size_t i = 0; i < lists.size(); ++i) {
+            ListInfo* info = InfoOf(lists[i], false);
+            if (!info) continue;
+            AcquireSRWLockShared(&info->lock);
+            hudOnly[i] = info->HudOnly();
+            moves[i] = info->transitions;
+            ReleaseSRWLockShared(&info->lock);
+            of[i] = &moves[i];
+        }
+        hudStayed = nstereo::KeepStates(of, &hudOnly);
+    }
     // `skiplists A B` (the bisect kit): the frame's lists A..B, numbered in the order the game submitted them (as
     // `lists` logs them), are left out of the right eye's replay; what they draw stays the left eye's.
     const int skipFirst = eyesNow ? g_skipFirst.load(std::memory_order_relaxed) : -1;
@@ -2790,6 +2849,10 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         }
         if (skipFirst >= 0 && static_cast<int>(index) >= skipFirst && static_cast<int>(index) <= skipLast) {
             ++wordSkipped;
+            continue;
+        }
+        if (!hudOnly.empty() && hudOnly[index]) {
+            ++hudSkipped;
             continue;
         }
         replayLists.push_back(l);
@@ -3048,6 +3111,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         if (eyesNow) ++g_stats.eyes;
         g_stats.lists += replayLists.size();
         g_stats.shadowSkipped += shadowSkipped;
+        g_stats.hudSkipped += hudSkipped;
+        g_stats.hudStayed += hudStayed;
         g_stats.restores += back.size();
         if (eyesNow) {
             ++g_stats.cost.presents;

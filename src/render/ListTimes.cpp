@@ -127,7 +127,7 @@ bool Poll(uint64_t done, ID3D12CommandQueue* queue) {
 }
 
 std::string Text(const std::vector<What>& what, const std::vector<double>& at, size_t most) {
-    static const char* const kNames[kKinds] = {"without targets", "with the scene's depth", "whole-screen passes", "smaller targets"};
+    static const char* const kNames[kKinds] = {"without targets", "with the scene's depth", "whole-screen passes", "smaller targets", "the HUD"};
     if (what.empty() || at.size() != what.size() + 1) return "no times";
     double sums[kKinds] = {};
     int counts[kKinds] = {};
