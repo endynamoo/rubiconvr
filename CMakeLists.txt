@@ -777,9 +777,20 @@ rv_selftest(install_selftest)
 rv_selftest(update_selftest)
 rv_selftest(preflight_selftest)
 rv_selftest(install_flow_selftest)
-# The same with real files in a made-up folder under the temp directory; and, only by hand, a look at GitHub.
+# The same with real files in a made-up folder beside the tests; and, only by hand, a look at GitHub.
 rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp)
 target_link_libraries(install_disk_selftest PRIVATE winhttp version)
+# Its "RubiconVR.exe", two versions of a program of its own: the test never copies itself (guarded_host_selftest says why).
+foreach(n 1 2)
+    add_executable(install_stand_in_${n} tests/install_stand_in.cpp src/launcher/InstallWin.cpp)
+    target_include_directories(install_stand_in_${n} PRIVATE src)
+    target_compile_definitions(install_stand_in_${n} PRIVATE RV_STAND_IN="${n}")
+    target_compile_options(install_stand_in_${n} PRIVATE /permissive- /utf-8 /W3)
+    rv_trusted_build(install_stand_in_${n})
+    set_target_properties(install_stand_in_${n} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}")
+    add_dependencies(install_disk_selftest install_stand_in_${n})
+endforeach()
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)
