@@ -31,6 +31,19 @@ better, so that it feels like a game made for VR.
 - **A modern character controller.** You walk where you face, your AC's arms are your arms, and your head steers the
   assault boost. How your AC moves and answers you is built for VR, not carried over from a gamepad.
 
+## Controls
+
+| | |
+|---|---|
+| **Your hands** | Your AC's arms. Triggers fire what they hold, grips fire the shoulder weapons |
+| **Left stick, right stick** | Move, turn. Click the left one for the assault boost and steer it with your head |
+| **B, A, X** | Dodge, jump, boost on or off |
+| **Right stick up, down** | Repair kit, scan |
+| **Sword** | Left trigger draws it, your swing strikes |
+| **Reload** | Magazine from your hip, seat it, pull back the part on top. Or set it to Auto in the launcher |
+
+Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md)**. The launcher's **Controls** page shows the same.
+
 ## Developer preview: the alpha is planned for Friday, December 25
 
 Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
@@ -206,6 +219,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- **A guide to the controls:** every button, what your hands do, and the reload step by step, in [CONTROLS.md](CONTROLS.md). (#48)
 - 📣 **The first version is called "Grid 135 Cleanup"**, after the first mission finished in VR. The whole game should be playable; expect
   jank. (#47)
 - ✅ **The first mission is finished in the headset, from its start to its end.** It ran at about 75 to 100 frames a second, up from about 45,
