@@ -1,8 +1,8 @@
 #pragma once
 
 // The OpenXR actions of the VR controls (xr/XrInput.cpp) and the bindings suggested for each
-// controller profile: Oculus Touch first (Quest 3, the owner's headset), then Valve Index and the
-// Khronos simple controller as fallbacks. Pure (no OpenXR code): input_route_selftest.
+// controller profile: Oculus Touch first (Quest 3, the owner's headset), then Valve Index, the Steam Frame's
+// controllers and the Khronos simple controller as fallbacks. Pure (no OpenXR code): input_route_selftest.
 //
 // The approach (one action set, actions with both hands as subaction paths, bindings suggested per
 // profile, attached once right after xrCreateSession) is Genkō: Fallen Tsushima's
@@ -55,6 +55,7 @@ struct Profile {
     const char* name;
     const Binding* bindings;
     size_t count;
+    const char* extension = nullptr;  // offered to the runtime only with this extension on (xr/XrScreen.cpp enables it)
 };
 
 inline constexpr Binding kTouch[] = {
@@ -107,6 +108,38 @@ inline constexpr Binding kIndex[] = {
     {Act::Haptic, "/user/hand/right/output/haptic"},
 };
 
+// The Steam Frame's controllers, from Valve's list (partner.steamgames.com/doc/steamhardware/steamframe/input). A gamepad's
+// buttons in two halves: A, B, X and Y are all on the right one, a D-pad on the left one. X and Y are on both: where they are
+// written, and as D-pad down and up under the left thumb, where Touch has them (SteamVR's own Touch emulation puts them there
+// too). OpenXR joins two buttons of one action: either one presses it. No thumb rest: the bumper, held on purpose. The view button is
+// where Touch's menu button lands. Not tried on a Frame; without this profile SteamVR shows its controllers as Touch.
+inline constexpr const char* kFrameExtension = "XR_VALVE_frame_controller_interaction";
+inline constexpr Binding kFrame[] = {
+    {Act::Stick, "/user/hand/left/input/thumbstick"},
+    {Act::Stick, "/user/hand/right/input/thumbstick"},
+    {Act::Trigger, "/user/hand/left/input/trigger/value"},
+    {Act::Trigger, "/user/hand/right/input/trigger/value"},
+    {Act::Grip, "/user/hand/left/input/squeeze/value"},
+    {Act::Grip, "/user/hand/right/input/squeeze/value"},
+    {Act::StickClick, "/user/hand/left/input/thumbstick/click"},
+    {Act::StickClick, "/user/hand/right/input/thumbstick/click"},
+    {Act::ThumbRest, "/user/hand/left/input/bumper/click"},
+    {Act::ThumbRest, "/user/hand/right/input/bumper/click"},
+    {Act::A, "/user/hand/right/input/a/click"},
+    {Act::B, "/user/hand/right/input/b/click"},
+    {Act::X, "/user/hand/right/input/x/click"},
+    {Act::X, "/user/hand/left/input/dpad_down/click"},
+    {Act::Y, "/user/hand/right/input/y/click"},
+    {Act::Y, "/user/hand/left/input/dpad_up/click"},
+    {Act::Menu, "/user/hand/left/input/view/click"},
+    {Act::HandPose, "/user/hand/left/input/grip/pose"},
+    {Act::HandPose, "/user/hand/right/input/grip/pose"},
+    {Act::AimPose, "/user/hand/left/input/aim/pose"},
+    {Act::AimPose, "/user/hand/right/input/aim/pose"},
+    {Act::Haptic, "/user/hand/left/output/haptic"},
+    {Act::Haptic, "/user/hand/right/output/haptic"},
+};
+
 // The simple controller: select fires the arm weapon of its hand, menu opens the menu.
 inline constexpr Binding kSimple[] = {
     {Act::Trigger, "/user/hand/left/input/select/click"},
@@ -123,6 +156,7 @@ inline constexpr Binding kSimple[] = {
 inline constexpr Profile kProfiles[] = {
     {"/interaction_profiles/oculus/touch_controller", "Oculus Touch", kTouch, sizeof(kTouch) / sizeof(kTouch[0])},
     {"/interaction_profiles/valve/index_controller", "Valve Index", kIndex, sizeof(kIndex) / sizeof(kIndex[0])},
+    {"/interaction_profiles/valve/frame_controller_valve", "Steam Frame", kFrame, sizeof(kFrame) / sizeof(kFrame[0]), kFrameExtension},
     {"/interaction_profiles/khr/simple_controller", "Khronos simple", kSimple, sizeof(kSimple) / sizeof(kSimple[0])},
 };
 inline constexpr size_t kProfileCount = sizeof(kProfiles) / sizeof(kProfiles[0]);

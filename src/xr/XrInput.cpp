@@ -253,7 +253,7 @@ void StickAsDpad(const XrVector2f& stick, bool click, bool play, padmap::XPad* p
 
 }  // namespace
 
-bool Create(XrInstance instance, XrSession session) {
+bool Create(XrInstance instance, XrSession session, bool frameControllers) {
     g_instance = instance;
     g_ready = false;
     g_hands[0] = Path("/user/hand/left");
@@ -285,7 +285,12 @@ bool Create(XrInstance instance, XrSession session) {
 
     int accepted = 0;
     for (size_t i = 0; i < xb::kProfileCount; ++i) {
-        if (Suggest(xb::kProfiles[i])) ++accepted;
+        const xb::Profile& p = xb::kProfiles[i];
+        if (p.extension && !frameControllers) {
+            Log("xr input: %s (%s) not suggested: the runtime does not offer %s", p.path, p.name, p.extension);
+            continue;
+        }
+        if (Suggest(p)) ++accepted;
     }
     if (!accepted) {
         Log("xr input: the runtime took no controller profile: no VR controls this session");
