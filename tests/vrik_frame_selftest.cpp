@@ -126,6 +126,108 @@ std::vector<Qs> Weighted(std::vector<Qs> pose, float w) {
     return pose;
 }
 
+// ---- Our longer arm left standing a little changed (run65, run80, run81) ----
+// The arms' lengths as they are left in the pose: a forearm `fore` and a wrist `wrist` metres on, and the shoulder joints `joint` further out.
+GamePose Standing(const BodyRig& rig, const AcRig& ac, float fore, float wrist, V3 joint = {}) {
+    GamePose g;
+    g.ok = true;
+    g.local = ac.rest;
+    for (int side = 0; side < 2; ++side) {
+        const int f = rig.arm[side].fore, w = rig.arm[side].wrist, j = rig.jointTree[side].front();
+        g.local[f].t = g.local[f].t * (fore / Len(g.local[f].t));
+        g.local[w].t = g.local[w].t * (wrist / Len(g.local[w].t));
+        g.local[j].t = g.local[j].t + joint;
+    }
+    g.model = Composed(g.local, ac.parents);
+    return g;
+}
+float ForeOf(const BodyRig& rig, const GamePose& g) { return Len(g.local[rig.arm[0].fore].t); }
+
+void ShiftedOffsets(const BodyRig& rig, const AcRig& ac, Config c) {
+    c.freeReach = false;
+    c.armLength = 1.1f;
+    c.armStretch = 0;
+    constexpr float kOwn = 2.594f, kOwnW = 2.320f, kLong = 2.8534f, kLongW = 2.552f;
+    // `looks` looks at the same arm, ours written after each: how long the upper arm is taken to be after that.
+    auto after = [&](ArmOffsets* o, float fore, float wrist, int looks, double from, V3 joint = {}, V3 jointOurs = {}) {
+        GamePose g;
+        for (int i = 0; i < looks; ++i) {
+            g = Standing(rig, ac, fore, wrist, joint);
+            o->Hold(rig, c, from + i / 120.0, &g);
+            o->Told(rig, Standing(rig, ac, kLong, kLongW, jointOurs).model);
+        }
+        return g;
+    };
+    {
+        ArmOffsets o;
+        after(&o, kOwn, kOwnW, 10, 0);
+        bool held = true;
+        for (int looks : {60, 61, 600, 6000}) held &= std::fabs(ForeOf(rig, after(&o, 2.860f, 2.558f, looks, 1)) - kOwn) < 1e-3f;
+        Check(held, "run65: 2.853 m written, 2.860 left standing, for 60 looks and for thousands: the arm is 2.594 m");
+    }
+    for (float off : {1.05f, 1.03f, 0.97f}) {
+        ArmOffsets o;
+        after(&o, kOwn, kOwnW, 10, 0);
+        const float real = kLong * off, before = ForeOf(rig, after(&o, real, kLongW * off, ArmOffsets::kLongLooks - 1, 1)), now = ForeOf(rig, after(&o, real, kLongW * off, 1, 2));
+        std::printf("      a part %.0f %% off ours: %.3f m, then %.3f\n", (off - 1) * 100, before, now);
+        Check(std::fabs(before - kOwn) < 1e-3f && std::fabs(now - real) < 1e-3f, "a real part that long is believed after 60 looks, as before");
+    }
+    {
+        ArmOffsets o;
+        after(&o, kOwn, kOwnW, 10, 0);
+        o.Reset();
+        GamePose g = Standing(rig, ac, kLong, kLongW);
+        o.Hold(rig, c, 1, &g);
+        const float exact = ForeOf(rig, g);
+        o.Reset();
+        g = Standing(rig, ac, 2.860f, 2.558f);
+        o.Hold(rig, c, 2, &g);
+        Check(std::fabs(exact - kOwn) < 1e-3f && std::fabs(ForeOf(rig, g) - kOwn) < 1e-3f, "the AC found again with ours in it, to the byte or changed: the first look ends at the rest length");
+    }
+    {
+        // An arm of its own length, not the skeleton's: the fade out writes ever less of the tenth.
+        ArmOffsets o;
+        GamePose g;
+        for (int i = 0; i < 10; ++i) {
+            g = Standing(rig, ac, 2.9f, 2.6f);
+            o.Hold(rig, c, i / 120.0, &g);
+            o.Told(rig, Standing(rig, ac, 2.9f * 1.1f, 2.6f * 1.1f).model);
+        }
+        for (int i = 29; i > 0; --i) o.Told(rig, Standing(rig, ac, 2.9f * (1 + 0.1f * i / 30), 2.6f * (1 + 0.1f * i / 30)).model);
+        o.Reset();
+        g = Standing(rig, ac, 2.9f, 2.6f);
+        o.Hold(rig, c, 1, &g);
+        Check(std::fabs(ForeOf(rig, g) - 2.9f) < 1e-3f, "after a fade out the first look at an arm of its own length is the game's, not ours");
+    }
+    {
+        // The shoulder joint, 0.3 m out by us and left there a little changed: it may not take that for its own place.
+        ArmOffsets o;
+        const V3 give{0.2f, 0.05f, -0.2f};
+        const int j = rig.jointTree[0].front();
+        after(&o, kOwn, kOwnW, 10, 0);
+        const GamePose g = after(&o, kOwn, kOwnW, 600, 1, give * (1 / 0.998f), give);
+        Check(Len(g.local[j].t - ac.rest[j].t) < 1e-3f, "the shoulder joint left 0.3 m out, a little changed: its own place stays");
+        const V3 other{0.0f, 0.06f, 0.0f};
+        const GamePose h = after(&o, kOwn, kOwnW, ArmOffsets::kLongLooks + 1, 9, other, give);
+        Check(Len(h.local[j].t - ac.rest[j].t - other) < 1e-3f, "... and another place of the game's is still believed");
+    }
+    {
+        // All of it in a circle: what the arm is made of is what we left there, over 0.998 as in run65.
+        ArmOffsets o;
+        GamePose g = Standing(rig, ac, kOwn, kOwnW);
+        float most = 0;
+        for (int i = 0; i < 2400; ++i) {
+            o.Hold(rig, c, i / 120.0, &g);
+            const float fore = ForeOf(rig, g) * 1.1f, wrist = Len(g.local[rig.arm[0].wrist].t) * 1.1f;
+            most = std::max(most, fore / kOwn);
+            o.Told(rig, Standing(rig, ac, fore, wrist).model);
+            g = Standing(rig, ac, fore / 0.998f, wrist / 0.998f);
+        }
+        std::printf("      twenty seconds of ours left standing over 0.998: the upper arm x%.3f at most\n", most);
+        Check(most < 1.101f, "... it stays a tenth longer and never grows on top of itself");
+    }
+}
+
 // ---- The player, OpenXR LOCAL ----
 Quat XrYaw(float rightDeg) { return AxisAngle({0, 1, 0}, -rightDeg * kRad); }
 // A grip pose whose open fingers point along `fingers` with the thumb side along `thumb` (LOCAL).
@@ -636,6 +738,7 @@ int main(int argc, char** argv) {
             }
             Check(Diff(look.model[wrist], big.model[wrist]).metres < 1e-4f, "... and a second after that it is the game's");
         }
+        ShiftedOffsets(rig, ac, defaults);
         std::vector<Qs> parked = ac.model;
         parked[bone("L_Weapon_00")].t = parked[bone("L_Weapon_00")].t + V3{0, 4.5f, 0};
         Check(TakePose(rig, Bytes(parked), local, none, &g, &t) && Near(t.model[bone("L_Weapon_00")].t, parked[bone("L_Weapon_00")].t),
