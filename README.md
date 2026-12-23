@@ -300,6 +300,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   and weight for your guns come with it (#56, #57, #58).
 - ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
   each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)).
+- 🧪 **No more jumps of the whole view while you turn with the stick (untested in the headset):** four times a second one picture stood back by a
+  frame of the turn, because the mod looked at its settings files at the wrong moment ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)).
 - 🧪 **The flicker meter also finds whole flashes (untested in the headset):** with `jumps` in `rubiconvr_flicker.txt` it says when a
   picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)).
 - ✅ **Smooth edges, for each eye on its own:** `edges smaa` in `rubiconvr_upscale.txt`, or **Edges** on the launcher's Graphics page, takes

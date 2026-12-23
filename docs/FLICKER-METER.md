@@ -118,10 +118,10 @@ recording, **[log]**, **[static]** read in the source, **[guess]**.
 
 | Kind | run86 (48 s of play) | run87 (30 s) | run85 (135 s) | How it is known |
 | --- | --- | --- | --- | --- |
-| 1. A good picture shown with another frame's pose: both eyes turned for one frame | 250 a minute over 0.5 degrees, 164 over 1 | 40 and 21 | 0 | the guard's count [log] times the picture's turning a frame [seen]: worked out, not seen in the headset |
+| 1. A good picture shown with another frame's pose: both eyes turned for one frame | about 210 a minute over 0.5 degrees, 100 over 1 | 30 and 9 | 0 | the guard's count [log] times the picture's turning a frame [seen]: worked out. Live in run88: with `guard off` the owner's jittering was gone |
 | 2. A good pair kept back: the one before stays, the next moves twice as far | 22 | 15 | 2 | [log]; that they were good: [seen] |
 | 3. The AC's body (arms, guns, a shoulder weapon) turned round the pilot for one picture | 2 | 0 | 1, one more likely | [seen]: run86 156.317 and 157.400 s, run85 100.800 (92.700) |
-| 4. One picture from one to three frames back, then forward again | 5: 37.600, 37.850, 38.100, 40.600, 40.850 s | 0 sure | cannot be told | [seen]; the pose it was shown with was its own, so the headset puts the turning right |
+| 4. One picture from one to three frames back, then forward again | 5: 37.600, 37.850, 38.100, 40.600, 40.850 s | 0 (nor in run88) | cannot be told | [seen]; only while the pilot turns with the stick, which run87 and run88 have none of |
 | 5. A pair with the game's narrow lens | 0 | 0 | 1 (23:29:27.43) | [log] |
 
 Kinds 3 and 4: about twice as many happened as were recorded. Not faults: muzzle flashes and shots, the red wall at the arena's edge, the game's own blur when a boost
@@ -137,7 +137,8 @@ begins and ends (on or off from one picture to the next: run87 27.40, 28.03 to 2
    dropped [static]. In 25 seconds with such a pair no picture jumps back, though a picture six frames old, put in on purpose, stands out in 84 % of the places tried [seen].
 3. The arms' answer is written `at pose` one frame late on the body the game has turned meanwhile (docs/VRIK-V1-BUILD.md 12.8, body/Vrik.cpp). In both cases of run86 the AC's own facing snapped
    (-123 to 145 degrees and back, a step to the side) and our counter-turn of the torso went from -4.6 to +86.4 degrees [log].
-4. Exactly 250 ms, or 2.5 s, lie between them: something that wakes every 250 ms [guess].
+4. The body lock's view base was a frame old four times a second, when its thread asked the disk for its switch files first (docs/CAMERA-PATH.md, "the view's base"). It is not in the pose the headset gets,
+   so the headset cannot put it right [seen + log + static]. Mended the same day, untested in the headset.
 
 The test files of run86 against what ships: `log` and `long` (pace), `watch` (director, reload's sounds), `enemies` (sword), `hold off` (hands), a facing file, `grab reach`, a blade file that says off. By their
 parsers none of them changes the picture [static]; whether the extra logging shifts the timing is not measured. The builds differ in tests, the launcher and `common/Switches.h` only. What fits is where the pilot was: past bare
