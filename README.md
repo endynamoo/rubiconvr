@@ -190,11 +190,11 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
 - ✅ **The flicker is gone, in the build being tested now.** One of the mod's own safety checks held the whole game up three times a second, and in
-  exactly those frames the game's own arms flashed up. It now takes next to no time, and your arms stay with your hands. (#?)
-- 🧪 **The first mission has been played in the headset.** It loads and plays, but not smoothly yet: that is what we are working on. (#?)
+  exactly those frames the game's own arms flashed up. It now takes next to no time, and your arms stay with your hands. (#45)
+- 🧪 **The first mission has been played in the headset.** It loads and plays, but not smoothly yet: that is what we are working on. (#45)
 - 📼 **New clips: a fight with an AC that fights back, and reloading by hand.** Six clips above, from the build being tested
   now. The dodge on B, taking a magazine with the grip alone and pulling back the part on top of the rifle are in that
-  build and not in this repository yet. (#?)
+  build and not in this repository yet. (#45)
 - **Credit where it is due:** the reload sounds coming with the alpha are made from real recordings in the Sonniss GDC 2026
   bundle, and the README now names Sonniss and the five sound makers behind them.
 - ✅ **The HUD on a curved panel of its own:** it is off the picture and wraps round you, sharp and easy to read, and the
