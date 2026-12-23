@@ -31,6 +31,7 @@ public:
     void Line(Point a, Point b, Color color, float width) override;
     void Outline(const Shape& shape, Color color, float width) override;
     void Solid(const Shape& shape, Color color) override;
+    void Mark(Point center, float radius, float strength) override;
     void PushClip(const Rect& box) override;
     void PopClip() override;
 

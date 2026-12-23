@@ -60,6 +60,28 @@ struct Canvas2D::Parts {
     ComPtr<ID2D1RenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<ID2D1StrokeStyle> round;
+    ComPtr<IWICBitmapSource> mark;       // the drawn eye out of our own resources (Launcher.rc), as it is
+    ComPtr<ID2D1BitmapBrush> markBrush;  // the same in the size last asked for, for `target`
+    UINT markPixels = 0;
+
+    bool LoadMark() {
+        if (mark) return true;
+        HMODULE self = GetModuleHandleW(nullptr);
+        HRSRC found = FindResourceW(self, MAKEINTRESOURCEW(2), RT_RCDATA);
+        HGLOBAL held = found ? LoadResource(self, found) : nullptr;
+        void* bytes = held ? LockResource(held) : nullptr;
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> pixels;
+        return bytes && SUCCEEDED(wic->CreateStream(&stream)) &&
+               SUCCEEDED(stream->InitializeFromMemory(static_cast<BYTE*>(bytes), SizeofResource(self, found))) &&
+               SUCCEEDED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder)) &&
+               SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&pixels)) &&
+               SUCCEEDED(pixels->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                            WICBitmapPaletteTypeCustom)) &&
+               SUCCEEDED(pixels.As(&mark));
+    }
     std::vector<uint8_t> pixels;
     int width = 0, height = 0;
     float scale = 1;
@@ -169,7 +191,7 @@ bool Canvas2D::Start(int width, int height, float scale, Color ground) {
     if (!Ready() || width <= 0 || height <= 0) return false;
     Parts& p = *p_;
     if (!p.bitmap || p.width != width || p.height != height || !p.target) {
-        p.target.Reset(), p.brush.Reset(), p.bitmap.Reset();
+        p.target.Reset(), p.brush.Reset(), p.markBrush.Reset(), p.bitmap.Reset();
         p.width = width, p.height = height;
         const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                                                         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
@@ -194,7 +216,7 @@ bool Canvas2D::Finish() {
     Parts& p = *p_;
     if (!p.target) return false;
     if (FAILED(p.target->EndDraw())) {
-        p.target.Reset();  // made again at the next Start
+        p.target.Reset(), p.markBrush.Reset();  // made again at the next Start
         return false;
     }
     const UINT stride = static_cast<UINT>(p.width) * 4;
@@ -296,6 +318,29 @@ void Canvas2D::Solid(const Shape& shape, Color color) {
         p_->brush->SetColor(Ink(color));
         p_->target->FillGeometry(path.Get(), p_->brush.Get());
     }
+}
+
+void Canvas2D::Mark(Point center, float radius, float strength) {
+    Parts& p = *p_;
+    if (!p.target || radius <= 0 || !p.LoadMark()) return;
+    const UINT pixels = static_cast<UINT>(std::ceil(2 * radius * p.scale));
+    if (!p.markBrush || p.markPixels != pixels) {
+        // Made smaller by averaging, once for each size: the drawing's fine lines would flicker otherwise.
+        ComPtr<IWICBitmapScaler> scaler;
+        ComPtr<ID2D1Bitmap> bitmap;
+        const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+        p.markBrush.Reset(), p.markPixels = pixels;
+        if (FAILED(p.wic->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(p.mark.Get(), pixels, pixels, WICBitmapInterpolationModeFant)) ||
+            FAILED(p.target->CreateBitmapFromWicBitmap(scaler.Get(), &props, &bitmap)) ||
+            FAILED(p.target->CreateBitmapBrush(bitmap.Get(), &p.markBrush))) {
+            p.markBrush.Reset();
+            return;
+        }
+    }
+    const float unit = 2 * radius / static_cast<float>(pixels);  // of the picture's pixels, in ours
+    p.markBrush->SetTransform(D2D1::Matrix3x2F::Scale(unit, unit) * D2D1::Matrix3x2F::Translation(center.x - radius, center.y - radius));
+    p.markBrush->SetOpacity(std::clamp(strength, 0.0f, 1.0f));
+    p.target->FillEllipse({{center.x, center.y}, radius, radius}, p.markBrush.Get());
 }
 
 void Canvas2D::PushClip(const Rect& box) {
