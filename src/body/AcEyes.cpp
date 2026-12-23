@@ -1250,6 +1250,7 @@ DWORD WINAPI AnchorThread(void*) {
         // yaw the right stick turns).
         float lockYawDeg = 0;
         const bool lockView = BodyLockTick(s.tick, tunedOk && g_tune.src == FaceSrc::CamRot, tunedYaw, lr, &lockYawDeg);
+        roomscale::GroundTick(rig.chrIsPlayer ? rig.player : 0, s.tick);  // --- Room scale (docs/ROOM-SCALE.md 3) ---
         {  // --- The assault boost steered with the head, up and down (body/BoostSteerLive.h, docs/BOOST-STEER.md) ---
             booststeer::Reads br;
             br.now = s.tick;
@@ -1262,7 +1263,6 @@ DWORD WINAPI AnchorThread(void*) {
             br.still = stereo::gameeyes::SceneStill() || g_bl.state() == bodylock::State::Still;
             booststeer::Tick(br);
         }
-        roomscale::GroundTick(rig.chrIsPlayer ? rig.player : 0, s.tick);  // --- Room scale (docs/ROOM-SCALE.md 3) ---
         AcquireSRWLockShared(&g_lock);
         if (!g_layout.ok) {
             s.why = ReadFailText(ReadFail::NoLayout);
