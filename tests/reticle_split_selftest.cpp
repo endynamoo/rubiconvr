@@ -70,6 +70,8 @@ void ShareTests() {
     ReticleConfig none;
     none.messages = {};
     Partition("no message band", MakeMask(none, kW, kH, {}));
+    none.hints = {};
+    Check(HeadShare(MakeMask(none, kW, kH, {}), 0.2f, 0.6f) == 1.0f, "no hint box: the region there is the head's");
 
     // Measured on run68's and run69's HUD (docs/VR-UI.md 3c).
     const float a = 16.0f / 9.0f;
@@ -80,6 +82,9 @@ void ShareTests() {
     Check(All(rest, {0.784f, 0.840f, 0.936f, 0.937f}, false), "panel: the ammunition");
     Check(All(rest, {0.26f, 0.926f, 0.755f, 0.967f}, false), "panel: the compass");
     Check(All(rest, {0.406f, 0.107f, 0.594f, 0.160f}, false), "panel: the radio's line");
+    // Measured on run81's (the first mission).
+    Check(All(rest, {0.0f, 0.545f, 0.31f, 0.733f}, false), "panel: the hint box, whole");
+    Check(All(rest, {0.032f, 0.150f, 0.23f, 0.182f}, false), "panel: the task at the left, whole");
     bool whole = true;
     for (float v : {0.0f, 0.1f, 0.3f, 0.6f, 0.79f, 1.0f})
         for (float u : {0.0f, 0.04f, 0.3f, 0.5f, 0.97f, 1.0f}) {
@@ -151,6 +156,8 @@ void WordTests() {
           "words: all of them, and their off does not switch the HUD off");
     const Config bad = ParseConfig("on reticle_scale 9 reticle_region 0.5 0.2 0.4 0.7 size 50", true);
     Check(bad.mode == Mode::On && bad.reticle == ReticleConfig{} && bad.widthDeg == 50, "words: nonsense is ignored, the rest read");
+    Check(ParseConfig("on reticle_hints off", true).reticle.hints == Rect{} && ParseConfig("on reticle_hints 0 0.4 0.3 0.6", true).reticle.hints == Rect{0.0f, 0.4f, 0.3f, 0.6f},
+          "words: the hint box");
     Check(ParseConfig("on reticle_messages 0.1 0 0.9 0.3", true).reticle.messages == Rect{0.1f, 0.0f, 0.9f, 0.3f}, "words: the message band");
 }
 

@@ -226,7 +226,7 @@ ammunition and never see the made-up one.)
 | `keep_walk on/off` | off | the walk goes on while the left hand has a magazine |
 | `hint on/off` | on | the tick at the hip |
 | `haptics` | 1 | the vibrations' strength, 0 to 2 |
-| `parts on/off`, `parts_zone`, `parts_wait`, `perfect_parts`, `parts_haptics` | on, 11, 4, 1.2, 1 | the weapon's own parts: [RELOAD-PARTS.md](RELOAD-PARTS.md#the-words) |
+| `parts on/off`, `parts_zone`, `parts_wait`, `perfect_parts`, `parts_haptics` | on, 11, 1.5, 1.2, 1 | the weapon's own parts: [RELOAD-PARTS.md](RELOAD-PARTS.md#the-words) |
 | `log on/off` | on | the line a second |
 | `off` | | the whole feature |
 

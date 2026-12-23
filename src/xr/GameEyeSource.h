@@ -38,6 +38,8 @@ void SetSameFramePairs(bool on);
 // frame `frame` was drawn with the game's own camera, not ours: its pair is never shown (the pair before it stays
 // up, and the runtime reprojects it for that frame).
 void Withhold(uint64_t frame);
+// The same moment: `frame` was drawn from another camera of ours than the one its tag names: shown with that one's poses.
+void Relabel(uint64_t frame, const aer::Tag& drawnFrom);
 // The game draws no scene now (its pause menu; nstereo/CamGuard.h StillScene): noted at each such frame. SceneStill():
 // noted within the last quarter second, or the director says everything stays as it is (docs/DIRECTOR.md, its Menu).
 // SceneStillNoted(): the note alone, one of the director's signs.

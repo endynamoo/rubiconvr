@@ -1,9 +1,13 @@
 // The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h): shapes from text, the flow of things down a
 // page, pressing by pointer, by keyboard and by name, values changed by drag and by key, scrolling, a question's block,
 // and texts that do not fit. Then the frame around the pages (ShellFrame.h) and every stage of Home (HomePage.h): the one
-// word on each button, nothing cut off in a small or a large window, and what Play does. Run:
+// word on each button, nothing cut off in a small or a large window, and what Play does. Last, every page of our repository
+// that the launcher opens is a file in it. Run:
 //   build\bin\launcher_shell_selftest.exe
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -338,10 +342,70 @@ void Play() {
     for (int i = 0; i < 30; ++i) home.Tick();
     Check(looks == 1 && ended == 1, "when it has ended the player's settings go back and Home looks again");
 }
+
+// --- The addresses of our own repository ------------------------------------------------------------------------------
+// Only what the sources say, no network. The file has to be there with the same capital letters: GitHub looks at them, Windows
+// does not. On GitHub it opens once the branch that brings the file is on main.
+
+namespace fs = std::filesystem;
+
+bool InRepo(const fs::path& root, const std::string& file) {
+    fs::path at = root;
+    for (const fs::path& part : fs::path(file)) {
+        std::error_code error;
+        bool found = false;
+        for (fs::directory_iterator it(at, error), end; !error && it != end; it.increment(error)) {
+            if (it->path().filename() == part) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+        at /= part;
+    }
+    return !file.empty() && fs::is_regular_file(at);
+}
+
+struct Opened {
+    int pages = 0, forms = 0;
+    std::vector<std::string> missing;
+};
+
+void ReadAddresses(const fs::path& root, const std::string& source, Opened& o) {
+    const auto each = [&](const std::string& before, const std::string& folder, int& count) {
+        for (size_t at = source.find(before); at != std::string::npos; at = source.find(before, at)) {
+            at += before.size();
+            const std::string file = folder + source.substr(at, source.find_first_of("\"#?&) \r\n", at) - at);
+            ++count;
+            if (!InRepo(root, file)) o.missing.push_back(file);
+        }
+    };
+    each("/blob/main/", "", o.pages);
+    each("/issues/new?template=", ".github/ISSUE_TEMPLATE/", o.forms);
+}
+
+void Addresses() {
+    const fs::path root = RV_SOURCE_DIR;
+    Opened made;
+    ReadAddresses(root, "Open(source + L\"/blob/main/README.md\"); L\"https://x/blob/main/docs/NONE.md#a\"; L\"/blob/main/Readme.md\"", made);
+    Check(made.pages == 3 && made.missing == std::vector<std::string>{"docs/NONE.md", "Readme.md"}, "a page that is not there is found, also by its capital letters");
+    Opened o;
+    int files = 0;
+    std::error_code error;
+    for (fs::recursive_directory_iterator it(root / "src" / "launcher", error), end; !error && it != end; it.increment(error)) {
+        if (!it->is_regular_file()) continue;
+        std::ifstream in(it->path(), std::ios::binary);
+        ReadAddresses(root, std::string(std::istreambuf_iterator<char>(in), {}), o);
+        ++files;
+    }
+    Check(files > 20 && o.pages > 0 && o.forms > 0, "the launcher's sources were read, and addresses found in them");
+    for (const std::string& file : o.missing) std::printf("      not in the repository: %s\n", file.c_str());
+    Check(o.missing.empty(), "every page of our repository that the launcher opens is a file in it");
+}
 }  // namespace
 
 int main() {
-    Shapes(), Pressing(), Values(), Drag(), Scrolling(), Blocked(), Fits(), Frame(), Home_(), Play();
+    Shapes(), Pressing(), Values(), Drag(), Scrolling(), Blocked(), Fits(), Frame(), Home_(), Play(), Addresses();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

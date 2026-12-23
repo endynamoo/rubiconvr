@@ -1,0 +1,78 @@
+name: It crashed, froze or stayed black
+description: The game ended by itself, stopped moving, or the headset showed nothing.
+title: "[Crash] "
+labels: ["crash"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Two things help most: what you did just before it, and the report from the launcher.
+
+        **The report:** in `RubiconVR.exe`, open the Report page and press **Report**. It makes one zip and opens its folder. Your Windows name, PC name, Steam account and network addresses are taken out of it. Nothing is sent by itself: you drag it in here. Everything on this page is public, so look into the zip first if you like; it holds only text files.
+  - type: dropdown
+    id: what
+    attributes:
+      label: What did you see?
+      options:
+        - The game closed by itself
+        - The picture froze and did not come back
+        - The game ran on the monitor, but the headset stayed black
+        - It never started
+        - The whole PC froze or restarted
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where were you?
+      options:
+        - Starting up, before the main menu
+        - The garage or the menus
+        - AC test
+        - A mission (say which one below)
+        - The arena
+        - A cutscene or a briefing
+        - Closing the game
+    validations:
+      required: true
+  - type: textarea
+    id: story
+    attributes:
+      label: What happened just before?
+      description: In your own words. The mission, what you were doing, the last thing you saw or heard.
+      placeholder: "Mission 1, about ten minutes in. I reloaded the right gun by hand and swung the sword, then the picture stopped."
+    validations:
+      required: true
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again?
+      options:
+        - Every time
+        - Sometimes
+        - Once so far
+        - I have not tried again
+    validations:
+      required: true
+  - type: input
+    id: headset
+    attributes:
+      label: Headset, controllers, and how it is connected
+      placeholder: "Quest 3 with its own controllers, Virtual Desktop over Wi-Fi"
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card
+      placeholder: "RTX 4070"
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: Drag the zip from the folder into this box. It was not made, or does not fit (25 MB)? Say so here; the rest still helps.
+    validations:
+      required: true

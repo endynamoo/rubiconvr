@@ -64,7 +64,7 @@ struct Config {
 // an empty file), `on` (split: the HUD on its own quad), `off`; `coverage` / `transmittance`; `size <deg>`,
 // `distance <m>` (the flat quad); `curve on|off` (or `flat`), `radius <m>`, `angle <deg>`, `scale <x>`,
 // `tilt <deg>` (the curved HUD, ui/HudCurve.h); `reticle head|panel`, `reticle_scale <x>`, `reticle_distance <m>`,
-// `reticle_region <l> <t> <r> <b>`, `reticle_messages <l> <t> <r> <b>` or `off` (fractions of the image), `reticle_follow
+// `reticle_region <l> <t> <r> <b>`, `reticle_messages <l> <t> <r> <b>` or `off`, `reticle_hints` the same (fractions of the image), `reticle_follow
 // on|off` (the reticle's own layer, ui/ReticleSplit.h); `dump` (docs/VR-UI.md 4). Unknown words and values out of range are
 // ignored. The `on` / `off` after `curve` and the `reticle` words belong to them (they never switch the split).
 namespace detail {
@@ -163,6 +163,13 @@ inline Config ParseConfig(const std::string& text, bool fileThere) {
                 c.reticle.messages = Rect{};
                 ++i;
             } else if (detail::ParseRect(words, i + 1, &c.reticle.messages)) {
+                i += 4;
+            }
+        } else if (x == "reticle_hints") {
+            if (next && std::strcmp(next, "off") == 0) {
+                c.reticle.hints = Rect{};
+                ++i;
+            } else if (detail::ParseRect(words, i + 1, &c.reticle.hints)) {
                 i += 4;
             }
         } else if (x == "reticle_follow" && next && (std::strcmp(next, "on") == 0 || std::strcmp(next, "off") == 0)) {

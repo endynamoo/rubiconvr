@@ -92,7 +92,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_reload.txt",
      "on\nsound on\nsounds watch\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\nparts trace\n"},
     {L"rubiconvr_holsters.txt", "on\n"},
-    {L"rubiconvr_sword.txt", "hits on\nenemies\nswing_from 55\nswing_sweep 6\n"},
+    {L"rubiconvr_sword.txt", "hits kill\nenemies\nswing_from 55\nswing_sweep 6\n"},
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},
     {L"rubiconvr_sword_slash.txt", ""},
 };
@@ -273,7 +273,7 @@ void Parsers() {
               "sword: it is the sword, with the blade's file and without");
         Check(blade::sword::ParseWords(text).errors.empty() && blade::sword::ParseWords(text).config.on, "sword: the sword");
         const blade::hits::ConfigParse p = blade::hits::ParseConfig(text), t = blade::hits::ParseConfig(other);
-        Check(p.config.mode == blade::hits::Mode::On && t.config.mode == blade::hits::Mode::On && !p.config.enemies, "sword: hits as tested, enemies not logged");
+        Check(p.config.mode == blade::hits::Mode::Kill && t.config.mode == blade::hits::Mode::Kill && !p.config.enemies, "sword: hits as tested, enemies not logged");
         Check(p.config.slash == t.config.slash && p.config.damage == t.config.damage && p.config.again == t.config.again, "sword: the same damage");
     }
     {

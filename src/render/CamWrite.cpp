@@ -14,12 +14,14 @@
 
 #include <windows.h>
 #include <d3d12.h>
+#include <tlhelp32.h>
 
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include <safetyhook.hpp>
 
@@ -34,6 +36,7 @@
 #include "camwrite/CamMath.h"
 #include "camwrite/CamTiming.h"
 #include "camwrite/FaceLook.h"
+#include "camwrite/OwnCores.h"
 #include "camwrite/StereoConfig.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
@@ -791,6 +794,7 @@ bool RoomView(const Settings& s, const CamPose& game, const CamPose& eyeBase, V3
     in.stickYaw = roomscale::YawFromForward(game.fwd.x, game.fwd.z) +
                   stickframe::MoveDeg(static_cast<uint32_t>(GetTickCount64())) * 0.017453292f;
     in.eyeScale = s.stereo ? s.st.scale : s.headCfg.scale;
+    in.inPlay = s.headCfg.anchorAc && g_haveAc && g_acGateOn;  // a step may move the AC only from its own eyes
     float v[3];
     if (!roomscale::OnCamera(in, v)) return false;
     *out = {v[0], v[1], v[2]};
@@ -1550,6 +1554,7 @@ void CheckFiles(bool first) {
         next.cfg.timing = kTimingThread;  // right after the game's own write, always
         next.cfg.windowMs = p.config.windowMs;
         next.cfg.rest = p.config.rest;
+        next.cfg.ownCores = p.config.ownCores;
         Log("cam: %ls: STEREO (alternate-eye rendering): %s%s%s", kStereoFile, Joined(p.notes).c_str(),
             p.errors.empty() ? "" : "; IGNORED: ", p.errors.empty() ? "" : Joined(p.errors).c_str());
         if (!p.config.eyes)
@@ -1799,10 +1804,66 @@ void LogSlow() {
 // did those it did not look at the cameras for 0.1 to 0.3 ms, and a game write in that time stayed the game's
 // for as long (the camera guard's frames: docs/CAMERA-GUARD.md).
 HANDLE g_watcherThread = nullptr;
+std::atomic<bool> g_ownCores{false};  // the watcher is kept to processors no thread of the game's is tied to
 std::atomic<uint64_t> g_polls{0};  // the watcher's passes since it started (one writer)
+
+// Keeps the watcher to processors no other thread of the process is tied to (camwrite/OwnCores.h). Windows' own lists, on the keeper's
+// thread: about 3 ms, the game waits for none of it.
+void ChooseCores(bool wanted) {
+    static uint64_t set = 0;  // what the watcher was given (0: any)
+    static bool said = false;
+    DWORD_PTR process = 0, system = 0;
+    if (!g_watcherThread || !GetProcessAffinityMask(GetCurrentProcess(), &process, &system) || !process) return;
+    const DWORD watcher = GetThreadId(g_watcherThread), pid = GetCurrentProcessId();
+    GROUP_AFFINITY home{};
+    GetThreadGroupAffinity(g_watcherThread, &home);
+    std::vector<uint64_t> threads, cores;
+    uint64_t own = 0;
+    uint32_t tied = 0;
+    if (wanted) {
+        const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap == INVALID_HANDLE_VALUE) return;
+        THREADENTRY32 e{sizeof(e)};
+        for (BOOL more = Thread32First(snap, &e); more; more = Thread32Next(snap, &e)) {
+            if (e.th32OwnerProcessID != pid || e.th32ThreadID == watcher) continue;
+            const HANDLE t = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, e.th32ThreadID);
+            if (!t) continue;
+            GROUP_AFFINITY a{};
+            if (GetThreadGroupAffinity(t, &a) && a.Group == home.Group) {
+                threads.push_back(a.Mask);
+                if ((a.Mask & process) != process) ++tied;
+            }
+            CloseHandle(t);
+        }
+        CloseHandle(snap);
+        DWORD size = 0;
+        GetLogicalProcessorInformation(nullptr, &size);
+        std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> info(size / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) + 1);
+        size = static_cast<DWORD>(info.size() * sizeof(info[0]));
+        if (GetLogicalProcessorInformation(info.data(), &size))
+            for (size_t i = 0; i < size / sizeof(info[0]); ++i)
+                if (info[i].Relationship == RelationProcessorCore) cores.push_back(info[i].ProcessorMask);
+        own = OwnCores(process, threads, cores);
+    }
+    if (own != set) {
+        if (!SetThreadAffinityMask(g_watcherThread, own ? static_cast<DWORD_PTR>(own) : process)) return;
+        set = own;
+        said = false;
+    }
+    g_ownCores.store(set != 0, std::memory_order_release);
+    if (said) return;
+    said = true;
+    if (set)
+        Log("cam: the watcher keeps to processors 0x%llX of 0x%llX: the game tied %u of its %zu threads to others, none to these; no naps in play",
+            static_cast<unsigned long long>(set), static_cast<unsigned long long>(process), tied, threads.size());
+    else
+        Log("cam: the watcher may run on any processor (%s): it naps when a write is overdue",
+            !wanted ? "`owncores off`" : tied ? "the game's threads are tied to every one of them" : "no thread of the game's is tied to one yet");
+}
 
 DWORD WINAPI Keeper(void*) {
     const exiting::ThreadScope scope("camera keeper");
+    uint64_t lastCores = 0;
     uint64_t lastFiles = 0, lastSecond = GetTickCount64(), cpuAt = ThreadCpu100ns(g_watcherThread);
     uint64_t pollsAt = g_polls.load(std::memory_order_relaxed);
     int lastStatus = kStatusOk;
@@ -1817,6 +1878,15 @@ DWORD WINAPI Keeper(void*) {
         if (tick - lastFiles >= 250) {
             lastFiles = tick;
             CheckFiles(false);
+        }
+        if (g_active.load(std::memory_order_acquire) && !exiting::Quiet() && (!lastCores || tick - lastCores >= 5000)) {
+            lastCores = tick;
+            bool wanted = false;
+            {
+                CamLock lock;
+                wanted = g_settings.cfg.ownCores;
+            }
+            ChooseCores(wanted);
         }
         const int status = g_status.load(std::memory_order_relaxed);
         if (status != lastStatus) {
@@ -1925,6 +1995,7 @@ DWORD WINAPI Watcher(void*) {
             ApplyLocked(kFromThread);
             const double now = Ms(Qpc());
             const bool window = g_settings.cfg.windowMs > 0;
+            g_rest.OnOwnCores(g_ownCores.load(std::memory_order_acquire));
             sleepMs = window ? g_pacer.SleepMs(now, g_settings.cfg.windowMs) : g_settings.cfg.rest ? g_rest.SleepMs(now) : 0;
             if (sleepMs < 0.5) {
                 sleepMs = g_rest.NapMs(now, g_settings.cfg.rest && !window);  // a write is overdue: with `rest off` too
@@ -2060,6 +2131,16 @@ stereo::aer::Tag TagPresentBack(int back) {
     AcquireSRWLockShared(&g_logLock);
     tag = stereo::aer::TagPresent(g_log, seq, g_lag.load(std::memory_order_relaxed));
     ReleaseSRWLockShared(&g_logLock);
+    return tag;
+}
+
+stereo::aer::Tag TagOfFrame(uint64_t frame) {
+    stereo::aer::Tag tag;
+    if (!frame || !g_enabled.load(std::memory_order_relaxed) || !g_stereoOn.load(std::memory_order_acquire)) return tag;
+    AcquireSRWLockShared(&g_logLock);
+    tag = stereo::aer::TagPresent(g_log, frame, 0);
+    ReleaseSRWLockShared(&g_logLock);
+    if (tag.status != stereo::aer::TagStatus::Ok) tag.eye = stereo::aer::kNoEye;  // carried: another frame's
     return tag;
 }
 

@@ -1,0 +1,73 @@
+# Controls: Rubicon Eyes
+
+For the Quest 3's Touch controllers; notes for others are at the end. The launcher's **Controls** page shows the same. Back to the [README](README.md).
+
+This is how alpha release candidate 1 plays. 🧪 means built, but not tried in the headset yet.
+
+## In a mission: the buttons
+
+| Press | It does |
+|---|---|
+| Left stick | Move. Pulled back, you walk backwards and keep facing forward |
+| Right stick, sideways | Turn |
+| Right stick up | 🧪 Repair kit. Push it straight up from the middle and hold it for a moment |
+| Right stick down | 🧪 Scan |
+| Right trigger | The weapon in your right arm |
+| Left trigger | The weapon in your left arm. With a sword: draw it, or put it away |
+| Right grip, left grip | The right and the left shoulder weapon. They hit where you look |
+| A | Jump; hold it to rise |
+| B | Dodge: a quick boost the way your left stick points |
+| X | Boost on or off |
+| Y | Access; hold it for shift control |
+| Click the left stick | Assault boost |
+| Click the right stick | Target assist |
+| Left stick click and Y together | Core expansion, once you have one |
+| Menu, on the left controller | The game's menu |
+
+Dropping a weapon has no button yet.
+
+## In a mission: your body
+
+| Do this | It does |
+|---|---|
+| Point your hands | Your AC's arms follow them, and each gun shoots where you point it |
+| Look around | You see out of your AC's head. Look more than about 15 degrees to the side and your AC turns after you |
+| Look up or down in an assault boost | You climb or dive |
+| Step around your room | Your view moves with you |
+| Swing with the sword drawn | One strike, where the blade goes. At an enemy in range the swing carries you all the way there; the harder you swing, the harder the push. Drawing it costs nothing, the swing does |
+| Reach back over your shoulder and squeeze the grip | 🧪 Stows the weapon in that hand on your back. The same again draws it |
+
+## Reload with your hands
+
+An empty gun throws its magazine out, and a magazine glows orange at each of your hips.
+
+1. **Take:** reach to a hip with your other hand and hold the grip.
+2. **Seat:** bring the magazine to the gun. Close to it, it is pulled into place. **Slam it in and you get extra rounds.**
+3. **Rack:** the part on top of the gun glows. Take it with the grip, pull it back and let go.
+
+- **The quick way:** hold the gun's own grip and bring the empty gun down onto the magazine at your hip. No extra rounds.
+- **Not empty yet?** 🧪 Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.
+- **No hand free?** 🧪 After about 15 seconds the game loads the gun for you.
+- **Single shots, energy weapons and shoulder weapons** are always loaded by the game.
+- **Rather not?** Set **Reload** to **Auto** in the launcher, and the game reloads everything.
+
+At a hip, the grip takes a magazine only while one is needed. Everywhere else it fires your shoulder weapon.
+
+## In menus, the garage and briefings
+
+| Press | It does |
+|---|---|
+| Left stick | Choose |
+| A | OK |
+| B | Back |
+| X, Y, grips, triggers, stick clicks | What the game writes on the screen for the same button of a gamepad (grips are LB and RB, triggers LT and RT) |
+
+The game still draws a gamepad's buttons. In a mission two of them change places: where it writes **X** (quick boost) you press **B**, and where it writes
+**B** (boost) you press **X**. Its D-pad up and down are your right stick up and down.
+
+## Good to know
+
+- **The view sits off to one side?** Recentre with your headset's own button.
+- **Valve Index:** the left hand's A and B are X and Y, and Menu is a firm press on the left trackpad. 🧪
+- **Other controllers** work as far as your OpenXR software translates them to Touch. 🧪
+- **A gamepad** still works.

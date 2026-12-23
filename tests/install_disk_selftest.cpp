@@ -1,10 +1,11 @@
-// Installing, updating and removing with real files (src/launcher/InstallWin.cpp), in a made-up folder under the temp
-// directory whose path has spaces and letters of three alphabets. The real game folder is never looked at. Run:
+// Installing, updating and removing with real files (src/launcher/InstallWin.cpp), in a made-up folder beside
+// this test whose path has spaces and letters of three alphabets. install_stand_in_1.exe and _2.exe are its RubiconVR.exe. The real game folder is never looked at. Run:
 //   build\bin\install_disk_selftest.exe
 // By hand only:
 //   ... --pc              what the checks and the report say about this PC (reads only; the headset is not asked)
 //   ... --github 0.0.1    looks for versions newer than that on GitHub (one GET), and fetches the newest into memory
-//   ... --recycle         puts a running copy of this test into the Recycle Bin, as the end of an uninstall does
+//   ... --packages A B    installs the package in folder A, updates it to the one in B (each make_package.ps1's -Out)
+//   ... --https           fetches a small public file with a known hash from GitHub into memory (says nothing of this project)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -97,11 +98,12 @@ void All(const std::wstring& root) {
     const std::wstring player = root + L"J\u00FCrgen \u0412\u043B\u0430\u0434 \u6B66\\";
     const std::wstring zip = player + L"Downloads\\RubiconVR v0.1.0 (1)\\", mod = player + L"Local\\Programs\\RubiconVR\\", data = player + L"Local\\RubiconVR\\";
     const std::wstring saves = player + L"Roaming\\ArmoredCore6\\", game = root + L"Spiele D\\steamapps\\common\\AC VI\\Game\\";
-    std::string self;
-    Check(fs.Read(Me(), &self) && self.size() > 10000, "this test's own program is read, to stand for RubiconVR.exe");
+    std::string programs[2];
+    Check(fs.Read(ParentOf(Me()) + L"install_stand_in_1.exe", &programs[0]) && fs.Read(ParentOf(Me()) + L"install_stand_in_2.exe", &programs[1]) && programs[0] != programs[1],
+          "two programs to stand for RubiconVR.exe");
     const auto release = [&](const std::string& version, std::vector<std::pair<std::string, std::string>> more) {
         std::vector<std::pair<std::string, std::string>> files = {
-            {"licences\\OpenXR-loader.txt", "a licence"}, {"rubiconvr.asi", "the mod " + version + std::string(3 << 20, 'm')}, {"RubiconVR.exe", self + version}};
+            {"licences\\OpenXR-loader.txt", "a licence"}, {"rubiconvr.asi", "the mod " + version + std::string(3 << 20, 'm')}, {"RubiconVR.exe", programs[version == "0.1.0-rc2"]}};
         for (auto& m : more) files.push_back(std::move(m));
         files.push_back({"FILES.txt", fakes::ListText(version, files)});
         return files;
@@ -143,6 +145,21 @@ void All(const std::wstring& root) {
     Check(!Place(fs, log, OpenPackage(back, archive::Sha256Hex(back), "0.1.0-rc1"), mod, L"20261224-140000").ok && Picture(fs, mod) == before,
           "a file in use: the install fails and every file is as it was");
     CloseHandle(held);
+
+    // One file damaged, one gone: Repair writes these two and no other.
+    {
+        const auto whole = Picture(fs, mod);
+        Put(fs, mod + L"licences\\OpenXR-loader.txt", "damaged");
+        fs.Remove(mod + L"rubiconvr.asi");
+        Check(Verify(fs, mod).Bad().size() == 2, "a damaged and a missing file are found");
+        const Placed repair = Place(fs, log, OpenPackage(bytes, archive::Sha256Hex(bytes), "0.1.0-rc2"), mod, L"20261224-150000", true);
+        Check(repair.ok && repair.written == 2 && !repair.launcherReplaced && Verify(fs, mod).Bad().empty(), "Repair puts back these two and no other");
+        auto now = Picture(fs, mod);
+        std::erase_if(now, [](const auto& f) { return f.first.starts_with(L"rubiconvr-before-"); });
+        auto then = whole;
+        std::erase_if(then, [](const auto& f) { return f.first.starts_with(L"rubiconvr-before-"); });
+        Check(now == then, "and the folder is as it was before the damage");
+    }
 
     // The new launcher waits for the old one.
     {
@@ -189,6 +206,30 @@ void All(const std::wstring& root) {
     End(running);
 }
 
+// The project's own packages (tools/make_package.ps1), each a folder with the zip, SHA256SUMS.txt and `files`: the first is
+// installed from its unpacked files, the next ones update it from their zips, in a made-up folder.
+void Packages(const std::wstring& root, const std::vector<std::wstring>& folders) {
+    WinFiles fs;
+    PrintLog log;
+    const std::wstring mod = root + L"Programme \u6B66\\RubiconVR\\";
+    int second = 10;
+    for (const std::wstring& given : folders) {
+        const std::wstring out = given + L"\\";
+        const std::wstring stamp = L"20261224-1200" + std::to_wstring(second++);
+        const Package loose = OpenFolder(fs, out + L"files\\");
+        Check(loose.ok, ("the unpacked files are a whole package: " + loose.list.version + loose.error).c_str());
+        const std::string version = loose.list.version, name = "RubiconVR-v" + version + ".zip";
+        std::string zip, sums;
+        Check(fs.Read(out + WidenAscii(name), &zip) && fs.Read(out + L"SHA256SUMS.txt", &sums), "the zip and its hash are read");
+        const Package packed = OpenPackage(zip, update::SumOf(sums, name), version);
+        Check(packed.ok && packed.bytes == loose.bytes, ("the zip is checked and holds the same files" + (packed.ok ? std::string() : ": " + packed.error)).c_str());
+        const bool first = second == 11;
+        const Placed p = Place(fs, log, first ? loose : packed, mod, stamp, first);
+        const Report now = Verify(fs, mod);
+        Check(p.ok && now.version == version && now.Bad().empty(), ("installed, whole: " + version).c_str());
+    }
+}
+
 int Pc() {
     for (const auto& [name, text] : sysinfo::Collect()) std::printf("%ls: %ls\n", name.c_str(), text.c_str());
     return 0;
@@ -206,44 +247,41 @@ int GitHub(const std::string& version) {
     return f.ok ? 0 : 1;
 }
 
+// The network code on the real network, with somebody else's public release and a plain name: https, a redirect to GitHub's
+// download server, the progress, the limit, and the refusal of any other server.
+void Https() {
+    update::WinHttp http(L"https-selftest");
+    std::string body, error;
+    size_t steps = 0;
+    const std::string path = "/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz";
+    const bool ok = http.Get("github.com", path, 8u << 20, &body, &error, [](void* n, size_t, size_t) { return ++*static_cast<size_t*>(n), true; }, &steps);
+    std::printf("      %zu bytes in %zu steps %s\n", body.size(), steps, error.c_str());
+    Check(ok && steps > 1 && archive::Sha256Hex(body) == "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23", "a file comes whole through a redirect");
+    Check(!http.Get("github.com", path, 100000, &body, &error) && body.empty() && error.find("larger") != std::string::npos, "a file over the limit is not taken");
+    Check(!http.Get("github.com", "/madler/zlib/archive/refs/tags/v1.3.1.zip", 8u << 20, &body, &error) && error.find("not GitHub") != std::string::npos,
+          "a redirect to a server that is not on the list is not followed");
+    Check(!http.Get("example.com", "/", 1000, &body, &error), "nor is any other server asked");
+    Check(!http.Get("github.com", "/madler/zlib/releases/download/v0/none.zip", 1000, &body, &error) && error.find("404") != std::string::npos, "a missing file is said to be missing");
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
     const std::wstring word = argc > 1 ? argv[1] : L"";
-    if (word == L"--sleep") {
-        Sleep(60000);
-        return 0;
-    }
-    if (word == L"--starter") {
-        StartAfterThis(Me());
-        Sleep(700);
-        return 0;
-    }
-    if (word == L"--after") {
-        WinFiles fs;
-        if (WaitForOld()) fs.Write(ParentOf(Me()) + L"after.txt", std::to_string(GetTickCount64()));
-        return 0;
-    }
     if (word == L"--pc") return Pc();
+    if (word == L"--https") return Https(), g_failures;
     if (word == L"--github") return GitHub(argc > 2 ? NarrowAscii(argv[2]) : "0.0.1");
 
     WinFiles fs;
-    wchar_t temp[MAX_PATH + 1]{};
-    GetTempPathW(MAX_PATH + 1, temp);
-    const std::wstring root = std::wstring(temp) + L"rubiconvr-selftest-" + std::to_wstring(GetCurrentProcessId()) + L"\\";
+    const std::wstring root = ParentOf(Me()) + L"install test " + std::to_wstring(GetCurrentProcessId()) + L"\\";
     if (fs.Exists(root)) {
         std::printf("FAIL: %ls is there already\n", root.c_str());
         return 1;
     }
-    if (word == L"--recycle") {
-        fs.MakeDirs(root);
-        const std::wstring copy = root + L"rubiconvr-selftest.exe";
-        CopyFileW(Me().c_str(), copy.c_str(), TRUE);
-        PROCESS_INFORMATION running = Start(copy, L"--sleep");
-        Sleep(500);
-        Check(PutAway(copy), "a running program goes into the Recycle Bin");
-        Check(!fs.Exists(copy) && WaitForSingleObject(running.hProcess, 0) == WAIT_TIMEOUT, "it still runs, and its folder is empty");
-        End(running);
+    if (word == L"--packages") {
+        std::vector<std::wstring> folders;
+        for (int i = 2; i < argc; ++i) folders.emplace_back(argv[i]);
+        Packages(root, folders);
     } else {
         All(root);
     }

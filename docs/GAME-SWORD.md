@@ -93,7 +93,7 @@ and write again, four times at most. Which code of the game sets the heat was no
 | `kind <2000..2009> swing\|game` | 2001 swing | this kind of melee weapon is swung, or keeps the game's own attack; one line for each |
 
 All words of [BLADE.md](BLADE.md) work too, over these: `colour 3CDCA0`, `shape flame`, `length 8`, `width 1.1`, `root 1.2 0.5 -0.6` (from the
-wrist: ahead, up, right), `swing_from 55`, `swing_sweep 6`, `swing_rest 0.25`, `swing_wait 0.6`, `hits kill`, `damage 1` (1000 AP for a full swing, a choice and not the
+wrist: ahead, up, right), `swing_from 55`, `swing_sweep 6`, `swing_rest 0.25`, `swing_wait 0.6`, `hits kill`, `damage 5` (5000 AP for a full swing, a choice and not the
 game's number), `burn 0`, `again 0.2`, `drain 0`, `ignite 0`, `slash_hold off`.
 
 ## Which weapon is a sword

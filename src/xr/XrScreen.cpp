@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/Crumb.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "director/DirectorLive.h"
@@ -71,6 +72,7 @@ std::atomic<uint64_t> g_stageSince{0};
 void SetStage(ring::Stage s) {
     g_stageSince.store(GetTickCount64(), std::memory_order_relaxed);
     g_stage.store(static_cast<int>(s), std::memory_order_release);
+    crumb::Headset(static_cast<uint32_t>(s), g_stageSince.load(std::memory_order_relaxed));
 }
 
 // ---- The session's objects (XR thread only) ---------------------------------------------------
@@ -452,6 +454,7 @@ void DestroySession() {
     if (g_session != XR_NULL_HANDLE) xrDestroySession(g_session);
     g_session = XR_NULL_HANDLE;
     g_sessionState.store(0, std::memory_order_relaxed);
+    crumb::HeadsetState(0);
     if (g_instance != XR_NULL_HANDLE) xrDestroyInstance(g_instance);
     g_instance = XR_NULL_HANDLE;
     g_system = XR_NULL_SYSTEM_ID;
@@ -714,6 +717,7 @@ bool PumpEvents(bool& running) {
             const int s = static_cast<int>(changed->state);
             Log("xr: the session is now %s", s >= 0 && s <= 8 ? kStates[s] : "?");
             g_sessionState.store(s, std::memory_order_relaxed);
+            crumb::HeadsetState(static_cast<uint32_t>(s));
             switch (changed->state) {
                 case XR_SESSION_STATE_READY: {
                     if (exiting::Leaving()) break;  // the game is closing: not begun again
@@ -920,6 +924,7 @@ void RunSession() {
         // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame); with the VR
         // UI, its quad above it.
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        XrCompositionLayerCylinderKHR curved{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
         const XrCompositionLayerBaseHeader* layers[3 + xraimdots::kMostLayers] = {};
         uint32_t layerCount = 0;
         {
@@ -948,6 +953,29 @@ void RunSession() {
             }
             quad.size = {g_quad.widthM, g_quad.heightM};
             layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+            // Bent round the player, as the HUD is (`curve off` in rubiconvr_vr_ui.txt flattens both).
+            const XrPosef& at = quad.pose;
+            const screen::CurvedScreen bent =
+                g_cylinder && xrui::Curved()
+                    ? screen::CurveScreen(g_quad.widthM, g_quad.heightM, g_quad.distanceM, at.position.x, at.position.y, at.position.z,
+                                          at.orientation.x, at.orientation.y, at.orientation.z, at.orientation.w)
+                    : screen::CurvedScreen{};
+            if (bent.ok) {
+                curved.layerFlags = 0;
+                curved.space = g_space;
+                curved.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                curved.subImage = quad.subImage;
+                curved.pose = XrPosef{at.orientation, {bent.cx, bent.cy, bent.cz}};
+                curved.radius = bent.radiusM;
+                curved.centralAngle = bent.angleRad;
+                curved.aspectRatio = bent.aspect;
+                layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&curved);
+            }
+            static int shape = -1;
+            if (shape != (bent.ok ? 1 : 0)) {
+                shape = bent.ok ? 1 : 0;
+                Log("xr: the screen of menus and scenes is %s", bent.ok ? "bent round the player (a cylinder layer)" : "flat");
+            }
             layerCount = 1;
         }
         const uint32_t baseLayers = layerCount;
@@ -988,6 +1016,7 @@ void RunSession() {
         }
         ++frames;
         layersShown += baseLayers;
+        crumb::HeadsetFrame(baseLayers > 0);
         if (baseLayers && !firstShown) {
             firstShown = true;
             Log("xr: the game's first image is on the screen in the headset");

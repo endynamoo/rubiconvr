@@ -160,12 +160,18 @@ struct BoostIn {
     bool noFall = false;  // nothing pulls the AC down now (physics +0x273)
     float speed = 0;      // m/s, really travelled
     float side = 0;       // degrees between where it goes and where the game's camera looks, on the floor
+    bool hovers = false;  // its legs can hover (four legs, or legs not known: body/Legs.h): then nothing pulls it down after a boost either
     float dt = 0;
 };
 
 // Run66 [live]: in an assault boost nothing pulls the AC down (the byte is 1), it goes 145 to 210 m/s where the camera
 // looks, for seconds; for about half a second before that it hangs still with the byte already 1. A quick boost is as fast
 // for half a second, the sword's lunge for less, plain boosting 90 m/s with the byte 0.
+//
+// Four legs can hover, and then nothing pulls the AC down for as long as it likes [guess: no log of one yet]. What tells the
+// boost from that is its speed: in 26 boosts of runs 67 to 78 [live] it holds one speed (141 m/s on that AC, 136 to 138 climbing at
+// 37 to 41 degrees), quick boosts only add to it, and it flies on slower only when it hit something or is over. So the boost's own
+// speed is measured, and an AC that can hover and goes on well under it is out of its boost.
 class BoostWatch {
 public:
     static constexpr float kArmed = 1.5f;     // seconds after the button in which it may begin
@@ -175,27 +181,49 @@ public:
     static constexpr float kKeep = 45.0f;     // m/s below which it is over (a steep climb may be slow; the lunge hangs at 12)
     static constexpr float kOver = 0.15f;     // seconds of either before it is over
     static constexpr float kAloneFast = 120.0f, kAloneTime = 0.7f, kAloneSide = 35.0f;  // without a button seen
+    static constexpr float kEven = 0.03f, kEvenTime = 0.5f;   // a speed held this evenly for so many seconds is the boost's own
+    static constexpr float kHover = 0.75f;     // of the boost's own speed: under it the AC hovers ...
+    static constexpr float kHoverFirst = 85.0f;  // ... m/s, until that speed is known ...
+    static constexpr float kHoverTime = 0.35f;   // ... for this many seconds
 
-    void Reset() { *this = BoostWatch{}; }
+    enum class End : uint8_t { None, Falls, Slow, Hovers, Never, Unread };
+    static const char* EndText(End e) {
+        switch (e) {
+            case End::Falls: return "it falls or stands again";
+            case End::Slow: return "it stopped";
+            case End::Hovers: return "it hovers";
+            case End::Never: return "it never got fast";
+            case End::Unread: return "not in play, or its movement is not read";
+            case End::None: break;
+        }
+        return "let go";
+    }
+
+    void Reset() { *this = BoostWatch{}; }  // (another AC: another speed)
 
     bool Tick(const BoostIn& in) {
         const float dt = in.dt > 0 && in.dt <= kMaxDt ? in.dt : 0;
         const bool pressed = in.button && !was_;
         was_ = in.button;
-        if (pressed) armed_ = kArmed;
+        // Pressed in full flight it is no new boost (the kick): on legs that hover the flight goes on after it, and it would be taken for one.
+        const bool inFlight = on_ && in.hovers && reached_ && in.speed >= Floor();
+        if (pressed && !inFlight) armed_ = kArmed;
         else if (armed_ > 0) armed_ -= dt;
         if (!in.ok || !std::isfinite(in.speed)) {
             bad_ += dt;
-            if (bad_ >= kOver) Stop();
+            if (bad_ >= kOver) Stop(End::Unread);
             return on_;
         }
         if (on_) {
             for_ += dt;
             if (in.speed >= kFast) reached_ = true;
+            Own(in.speed, dt);
             const bool late = !reached_ && for_ > kReach;
             const bool over = !in.noFall || (reached_ && in.speed < kKeep);
             bad_ = over || late ? bad_ + dt : 0;
-            if (bad_ >= kOver) Stop();
+            slow_ = in.hovers && reached_ && in.speed < Floor() ? slow_ + dt : 0;
+            if (bad_ >= kOver) Stop(!in.noFall ? End::Falls : late ? End::Never : End::Slow);
+            else if (slow_ >= kHoverTime) Stop(End::Hovers);
             return on_;
         }
         begin_ = armed_ > 0 && in.noFall ? begin_ + dt : 0;
@@ -204,7 +232,8 @@ public:
             byButton_ = begin_ >= kBegin;
             on_ = true;
             reached_ = in.speed >= kFast;
-            for_ = bad_ = begin_ = alone_ = armed_ = 0;
+            if (!byButton_ && in.speed < Floor()) own_ = 0;  // so it was no hover that ended the last one: its speed is measured again
+            for_ = bad_ = begin_ = alone_ = armed_ = slow_ = even_ = evenAt_ = 0;
         }
         return on_;
     }
@@ -213,14 +242,30 @@ public:
     bool byButton() const { return byButton_; }
     bool reached() const { return reached_; }  // it really got fast
     float seconds() const { return for_; }
+    float own() const { return own_; }         // m/s this AC's boosts hold; 0: not measured yet
+    End end() const { return end_; }           // why the last one was over
 
 private:
-    void Stop() {
+    float Floor() const { return own_ > 0 ? own_ * kHover : kHoverFirst; }
+    // The boost's own speed: the fastest that was held evenly in one. (A quick boost's burst is not even, and a hover is slower.)
+    void Own(float speed, float dt) {
+        if (!(speed >= kFast) || std::fabs(speed - evenAt_) > evenAt_ * kEven) {
+            evenAt_ = speed;
+            even_ = 0;
+            return;
+        }
+        even_ += dt;
+        if (even_ >= kEvenTime && speed > own_) own_ = speed;
+    }
+    void Stop(End why) {
+        if (on_) end_ = why;
         on_ = false;
-        bad_ = begin_ = alone_ = 0;
+        bad_ = begin_ = alone_ = slow_ = 0;
     }
     bool on_ = false, was_ = false, reached_ = false, byButton_ = false;
     float armed_ = 0, begin_ = 0, alone_ = 0, for_ = 0, bad_ = 0;
+    float own_ = 0, even_ = 0, evenAt_ = 0, slow_ = 0;
+    End end_ = End::None;
 };
 
 // ---- The controller ----------------------------------------------------------------------------------------------------

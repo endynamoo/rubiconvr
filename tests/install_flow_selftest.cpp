@@ -56,7 +56,7 @@ struct FakePc : Pc {
     fakes::FakeFiles files;
     FakeWeb web;
     std::string version = "0.1.0-rc1", ini;
-    std::wstring game = kGame, started, link, away;
+    std::wstring game = kGame, started, link, shown;
     launch::ProcessCheck programs;
     preflight::Answer answer = preflight::Answer::Found;
     bool logStopped = false, canStart = true, left = false;
@@ -81,7 +81,7 @@ struct FakePc : Pc {
     sysinfo::Lines System() override { return {{L"Windows", L"Windows 11"}, {L"Folder", kZip}}; }
     bool MakeShortcut(const std::wstring&, const std::wstring& at) override { return link = at, true; }
     bool StartAfterThis(const std::wstring& exe) override { return canStart && files.Exists(exe) ? started = exe, true : false; }
-    bool PutAway(const std::wstring& exe) override { return away = exe, files.Remove(exe); }
+    bool ShowSelected(const std::wstring& path) override { return shown = path, true; }
     void LeaveFolder() override { left = true; }
     void StopLog() override { logStopped = true; }
     std::string ReadIni() override { return ini; }
@@ -324,12 +324,20 @@ void Removing() {
     };
     Check(press(L"Uninstall") && p.host.asked.size() == 1 && pc.files.Exists(kGame + L"rubiconvr.log"), "Uninstall asks before it does anything");
     p.Yes(L"Uninstall");
-    Check(pc.logStopped && pc.left && pc.away == kMod + L"RubiconVR.exe", "the log is stopped first, the launcher itself goes last");
+    Check(pc.logStopped && pc.left, "the log is stopped first, or it would come back");
     Check(!p.host.asked.empty() && p.host.asked.back().title == L"Uninstalled" && !p.host.closed, "it says that it is done");
     p.Yes(L"Close");
-    Check(p.host.closed, "and closes");
-    Check(pc.files.files.size() == 2 && pc.files.Exists(kGame + L"armoredcore6.exe") && pc.files.Exists(kSaves + L"1\\AC60000.sl2") && !pc.files.Exists(kMod) && !pc.files.Exists(kData),
-          "only the game and the saves are left");
+    Check(p.host.closed && pc.shown == kMod, "and closes, with the mod's folder shown: the launcher itself is the player's to delete");
+    Check(pc.files.files.size() == 3 && pc.files.Exists(kGame + L"armoredcore6.exe") && pc.files.Exists(kSaves + L"1\\AC60000.sl2") && pc.files.Exists(kMod + L"RubiconVR.exe") && !pc.files.Exists(kData),
+          "only the game, the saves and that one file are left");
+    // The player keeps that file after all, and opens it.
+    pc.web.Publish({"0.1.0-rc1"});
+    pc.link.clear();
+    Player again(pc, kMod);
+    Check(again.Now().stage == Stage::NotInstalled && again.Now().big.word == L"Install", "the file that was left says Install, not Repair");
+    again.Press(L"Install");
+    again.Yes(L"Install");
+    Check(!again.host.closed && again.Now().big.word == L"Play" && !pc.link.empty(), "and installs again, with the shortcut");
 }
 
 void Pages() {

@@ -31,7 +31,8 @@ middle of a game is followed in about as long. The runtime's word stands until t
 is no clean beat, and when only every second or third claimed frame comes (a runtime that halves the rate under load: following that down would
 keep it there). `src/xr/XrScreen.cpp` puts the measured period in the place of the runtime's right after `xrWaitFrame`, so the grid, the
 head's pose and the hands' all have it. In the log: `xr: the headset runs at 72.0 Hz (MEASURED from its frames; the runtime says 120.0)`.
-Test: `headset_rate_selftest`. In the headset: not seen yet.
+Test: `headset_rate_selftest`. In the headset: run81 (2026-12-22): measured 72.0 Hz, the game at 72.0 frames a second for the whole of a mission.
+The number in the game's own settings (120) is only its ceiling and stays as it is: a second limiter at 72 would beat against ours.
 
 ## The "two presents a frame"
 
@@ -320,6 +321,16 @@ the camera watcher (`src/render/CamWrite.cpp`, ours over the game's camera withi
   `rest off`. The log: `cam: slow: 101.7 ms from one camera write of the game's to the next (...)` for each gap over 50 ms, with what the
   watcher did, its core, and whose window is in front; in the `cam:` line `3 writes overdue (over 12.6 ms), 2 of them within 2 ms of the
   watcher giving its core away`: that second number is the proof, or its absence.
+- **The watcher keeps to processors the game ties nothing to** (runs 80 and 81, 2026-12-22). The naps above let the game's own camera
+  through: a frame's camera write that fell into a nap was seen a millisecond late, and frames were drawn from the chase camera (60 in
+  run80 and 48 in the first minutes of run81, against 2 in run74). The cause of both the hitch and this: the game ties 39 of its 169 threads to
+  processors of their own, all of them among 0 to 6 of 16, none to 7 to 15 [live, run81, by `GetThreadGroupAffinity`]. A thread of ours
+  that never sleeps, on one of those, holds up a thread that can run nowhere else. In the running game the watcher was moved to
+  processors 8 to 15 at 20:08:38: 3.4 frames a second drawn from the game's camera before, 0.0 after; writes overdue 3.5 a second before, 0.0 to 0.2
+  after; no gap over 50 ms in the mission that followed. Now it chooses by itself (`src/camwrite/OwnCores.h`: whole cores first
+  that no other thread is tied to, looked at every 5 s), and there it naps only when a write is three frames overdue. `owncores off` in
+  `rubiconvr_native.txt`: as before. Where no processor is free it stays as before by itself. The build that does this by itself is
+  **untested in the headset**; the move by hand is what run81 shows.
 - **The pose thread cannot**, as far as is known: the game takes the bones back 3 to 5 times a frame, and the counts between the hook points show
   no quiet part. Its line now says when, by the ms after the camera write (`vrik: at pose: ... by the ms after the game's camera write: 0:52
   3:7`): a part that stays empty through a mission is where it could rest. Until then it only takes less from its neighbour: pauses

@@ -30,6 +30,7 @@ the head alone steers. With `stick_dpad off` in `rubiconvr_hands.txt` a stick yo
 | | |
 |---|---|
 | Is it an assault boost? | The left stick's click, then nothing pulling the AC down (the physics' no-fall byte). Or, without a click seen, 0.7 s of flight over 120 m/s along the camera. A quick boost, plain boosting and the sword's lunge are not one. |
+| When is it over? | When the AC falls or stands again, or goes under 45 m/s. Legs that can hover (four legs, or legs not known, [LEGS.md](LEGS.md)) may do neither: there it is also over after 0.35 s under three quarters of the speed the boost itself holds, which is measured in each sortie (141 m/s on the two-legged AC of runs 67 to 78; 85 m/s counts until then). The log's `boost: over` line says which it was. **No four-legged AC has flown with it yet.** |
 | How far | The head's angle against the horizon, less a dead zone of 4 degrees, times 1.2, at most 60. |
 | Which way the stick goes | Measured while it works, so a camera turned upside down in the game's options is found out after a short wrong start. `sign -1` avoids that start. |
 | After the boost | The camera is brought back to -1 degrees (at most 2 s): the game does not level it by itself [live, run63: 40 s at -10]. If you moved it with the stick, or a lock did, it stays there. |

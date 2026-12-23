@@ -12,6 +12,9 @@
 //   the bones (Apply, after it). Nothing jumps: a change of mind starts from where the weapon is shown, and a state that
 //   comes late, or stops coming, is moved to at a limited speed.
 //
+// A weapon longer than the height it hangs at leans further back (LeanOffGround), and never comes nearer to the ground than `ground`
+// says: a tank's shoulders are 3 m lower than those over two legs.
+//
 // The weapon hangs by its grip: `the barrel` is +X of the weapon bone, its upper side +Y (the left: -Y), as aim/BarrelAim.h
 // has it. A weapon on the wrist (the sword) gets the same place for its wrist, whose +X runs along the forearm.
 
@@ -28,6 +31,7 @@
 #include "body/VrikSolution.h"
 #include "carry/CarryPoseConfig.h"
 #include "carry/CarryTypes.h"
+#include "carry/WeaponSize.h"
 
 namespace rv::carry {
 
@@ -39,6 +43,8 @@ inline constexpr uint64_t kCarryMs = 500;       // a Carry older than this is no
 inline constexpr float kOwnSeconds = 0.35f;     // the way when nobody gives one (`show`, or the Carry gone)
 inline constexpr float kFastest = 8.0f;         // of the way a second: 1/8 s for the whole of it at least, whatever `way` says
 inline constexpr float kTurnSpeed = 1440 * vrik::kRad;  // the weapon's fastest turn on its way
+inline constexpr float kLeanSpeed = 240 * vrik::kRad;   // how fast a hanging weapon leans further back, or less (the legs crouch)
+inline constexpr float kClearFrom = 0.4f;       // of the way: from here on a weapon on its way is over the ground in full
 inline constexpr float kPast = 0.5f;            // metres: the way passes the shoulder no further inside it than this
 inline constexpr float kAhead = 1.0f;           // metres ahead of the shoulder from which on the way goes over it in full
 inline constexpr float kMostStep = 0.05f;       // seconds: a longer gap counts as this much (a hitch is not a jump)
@@ -122,6 +128,24 @@ inline BackPlace AtBack(const BackRig& h, const std::vector<Qs>& m, int side, co
     r.at.t = r.shoulder + r.outward * o[0] + r.up * o[1] + r.fwd * o[2];
     r.at.q = HangFrame(r.fwd, r.up, r.outward, c.hang[side]);
     return r;
+}
+
+// How many degrees more than `hang` says a weapon has to lean so that its end (`end`, in the barrel's frame) is `floor` high, in model
+// space, whose origin is at the AC's feet. A barrel that hangs down and back goes on backwards, up to level; one that
+// was asked to hang forward goes forward. 0: it hangs high enough.
+inline float LeanOffGround(const BackPlace& at, const float hang[3], V3 end, float floor) {
+    const auto height = [&](float more) {
+        const float turned[3] = {hang[0] + more, hang[1], hang[2]};
+        return at.at.t.y + vrik::Rot(HangFrame(at.fwd, at.up, at.outward, turned), end).y;
+    };
+    if (!(hang[0] > 0) || !(height(0) < floor)) return 0;  // (one that points up is not made to)
+    float low = 0, high = (hang[0] >= 90 ? 180.0f : 0.0f) - hang[0];
+    if (!(height(high) > floor)) return high;
+    for (int i = 0; i < 16; ++i) {
+        const float half = 0.5f * (low + high);
+        (height(half) < floor ? low : high) = half;
+    }
+    return high;
 }
 
 // ---- The way ---------------------------------------------------------------------------------------------------------
@@ -214,9 +238,10 @@ public:
     bool Busy() const { return s_[0].a > 0 || s_[1].a > 0; }
 
     // After it: `m` is the whole body in model space with the player's arms in it (the game's own pose when they are not).
-    // Moves each weapon that is away and opens its hand's fingers; nothing else. False when it moved nothing.
+    // Moves each weapon that is away and opens its hand's fingers; nothing else. False when it moved nothing. `size`: how long the
+    // two weapons are (null, or not known: each hangs as `hang` says).
     bool Apply(const BackRig& h, const vrik::BodyRig& rig, const PoseConfig& c, const vrik::Config& v, const std::vector<Qs>& game,
-               std::vector<Qs>* pose) {
+               std::vector<Qs>* pose, const WeaponSize* size = nullptr) {
         using namespace vrik;
         std::vector<Qs>& m = *pose;
         bool any = false;
@@ -229,7 +254,14 @@ public:
                 continue;
             }
             const ArmBones& a = rig.arm[w];
-            const BackPlace at = AtBack(h, m, s.side, c);
+            BackPlace at = AtBack(h, m, s.side, c);
+            const bool sized = size && size[w].known && c.ground >= 0;
+            const float lean = sized ? LeanOffGround(at, c.hang[s.side], size[w].end, c.ground) : 0.0f, most = kLeanSpeed / kRad * dt_;
+            s.lean = s.seen ? s.lean + std::clamp(lean - s.lean, -most, most) : lean;
+            if (s.lean != 0) {
+                const float turned[3] = {c.hang[s.side][0] + s.lean, c.hang[s.side][1], c.hang[s.side][2]};
+                at.at.q = HangFrame(at.fwd, at.up, at.outward, turned);
+            }
             Qs end = at.at;  // the bone's place there, the barrel's frame turned back into the bone's
             end.q = QNorm(QMul(at.at.q, QConj(aim::BarrelInBone(v.barrel, v.barrelUp, w))));
             const Qs held = InTheHand(rig, a, game);
@@ -242,6 +274,12 @@ public:
             }
             gun.q = s.gunTurn = TurnToward(s.gunTurn, gun.q, kTurnSpeed * dt_);
             wrist.q = s.wristTurn = TurnToward(s.wristTurn, wrist.q, kTurnSpeed * dt_);
+            if (sized) {  // on its way it swings through straight down, and the lean may be a moment behind: over the ground by height
+                const Quat barrel = QMul(gun.q, aim::BarrelInBone(v.barrel, v.barrelUp, w));
+                const float lift = std::max(0.0f, c.ground - (gun.t.y + Rot(barrel, size[w].end).y)) * Ease(s.a / kClearFrom);
+                gun.t.y += lift;
+                wrist.t.y += lift;
+            }
             s.gun = gun;
             s.extra = -1;
             s.handThere = Mul(gun, Inverse(held));
@@ -319,6 +357,10 @@ public:
             else
                 std::snprintf(t, sizeof(t), " | %s %.2f of the way behind the %s shoulder, its grip at (%.2f,%.2f,%.2f)", name, x.a,
                               x.side == 0 ? "left" : "right", x.gun.t.x, x.gun.t.y, x.gun.t.z);
+            if (x.shown && x.lean != 0) {
+                s += t;
+                std::snprintf(t, sizeof(t), ", leaning %.0f deg further to stay off the ground", std::fabs(x.lean));
+            }
             s += t;
         }
         return s;
@@ -335,6 +377,7 @@ private:
         int key = 0;        // which way it was
         bool seen = false;  // the two turns are last frame's
         Quat gunTurn, wristTurn;
+        float lean = 0;     // degrees more than `hang` says (LeanOffGround), as shown
         bool shown = false;  // the rest is this frame's
         Qs gun, handThere, wristThere;
         int extra = -1;     // the carrier moved along

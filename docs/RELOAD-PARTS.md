@@ -206,7 +206,7 @@ takes"):
   bone and as high as the model's highest bone there (0.35 to 0.9 m; not known: 0.55 m, the rifle's). *(A guess for every other gun.)*
   Nothing is written into the weapon: its own animation stands where the count is held, and closes, with its sound, in the last
   0.35 s of the count.
-- **Nobody comes**: a rack that nobody pulls racks itself after 4 s (`parts_wait`). A weapon that nobody loads at all is loaded by the
+- **Nobody comes**: a rack that nobody pulls racks itself after 1.5 s (`parts_wait`). A weapon that nobody loads at all is loaded by the
   game after 15 s (`loads_itself`, RELOAD.md); the time runs at half the pace while a hand is at it, but never stops.
 - **Known from the start** (`reload/PartKnown.h`): plans of common weapons that our own watch measured, so their own rack is there from
   the first reload on. Only while skeleton, magazine and reload time are the ones it was measured with; what this PC has learned
@@ -222,7 +222,7 @@ seconds.
 | `parts on`, `parts off` | on | off: every weapon is loaded with its magazine, and its parts are the game's |
 | `parts free` | off | a weapon whose parts did not show in the player's own reload gets one that runs by itself, twice at most (`learn off` still forbids it) |
 | `parts_zone N` | 11 | how far beside a part's way a hand is still on it (3 to 40) |
-| `parts_wait N` | 4 | a part nobody comes to shuts by itself after this (1 to 60) |
+| `parts_wait N` | 1.5 | a part nobody comes to shuts by itself after this (1 to 60) |
 | `perfect_parts N` | 1.2 | within this after the slam the parts have to be struck shut for the extra rounds (0.3 to 5); `off`: the slam alone brings them |
 | `parts_haptics N` | 1 | how strong the parts are felt, on top of `haptics` (0 to 2; 0: not at all) |
 | `sound N`, `sound_part off`, `haptics N`, `hint off` | 0.5, on, 1, on | the recorded sounds' volume, a part's own clunk, the vibration, and the reminders |

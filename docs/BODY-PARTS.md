@@ -26,6 +26,7 @@ self-test on made-up bodies, [code] read in the code only, [guess].
 | a gun in each hand, also the same one twice | each along its own controller; nothing is shared between the hands | [test] |
 | a blade, a lance, a pile bunker | pointed like a gun, as the pulse blade in every run | [live: the pulse blade only] |
 | nothing in a hand, or thrown away in play | the hand follows the grip; no ray, no dot, the slot is the game's | [test], the slot [code] |
+| a gun too long to hang on the back of a low AC | it leans further back, by its measured length ([HOLSTERS.md](HOLSTERS.md)) | [test], reading the length [code] |
 | another weapon out of the bay in play | known within 0.25 s | [test], the timing [code] |
 
 Whether a hand is empty comes from the game's own weapon slot (`bridge/AmmoObjects.h`) and its table of the AC's parts

@@ -761,6 +761,23 @@ set_target_properties(rubiconvr_launcher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+# --- The crash report (docs/CRASH-REPORT.md) --------------------------------------------------
+# The breadcrumb (src/common/Crumb.h) in the mod, and in the launcher the watcher outside the game, the record of a run, what is
+# taken out of a report and its zip.
+target_sources(rubiconvr PRIVATE src/platform/CrumbLive.cpp)
+rv_selftest(crumb_selftest)
+rv_selftest(scrub_selftest)
+rv_selftest(zip_write_selftest)
+# The watcher and the report end to end, on a child of the test's own that closes, quits, crashes, hangs and is ended.
+rv_selftest(run_watch_selftest SOURCES src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp src/platform/CrumbLive.cpp)
+target_include_directories(run_watch_selftest PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_compile_definitions(run_watch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_link_libraries(run_watch_selftest PRIVATE wevtapi shell32 ole32 advapi32 user32)
+# The Report page, without a window.
+rv_selftest(report_page_selftest)
+target_sources(rubiconvr_launcher PRIVATE src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp src/launcher/ReportPage.cpp)
+target_link_libraries(rubiconvr_launcher PRIVATE wevtapi)
+# --- end crash report ---------------------------------------------------------------------------
 # Steam's library files, the start rules, the environment block, the save backups' names, the
 # game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)
@@ -773,17 +790,35 @@ rv_selftest(shipped_switches_selftest SOURCES src/bridge/Addresses.cpp)
 rv_selftest(launcher_settings_selftest SOURCES src/bridge/Addresses.cpp)
 # Their pages, and the Controls page (src/launcher/SettingsPages.h, ControlsPage.h). A program of its own: the mod and the kit both have an rv::ui.
 rv_selftest(settings_pages_selftest)
+target_compile_definitions(settings_pages_selftest PRIVATE RV_GUIDE="${CMAKE_SOURCE_DIR}/CONTROLS.md")
 # The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
 rv_selftest(launcher_shell_selftest)
+target_compile_definitions(launcher_shell_selftest PRIVATE RV_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
+# The canvas that really draws (src/launcher/Canvas2D.cpp), in memory.
+rv_selftest(launcher_canvas_selftest)
+target_sources(launcher_canvas_selftest PRIVATE src/launcher/Canvas2D.cpp)
+target_compile_definitions(launcher_canvas_selftest PRIVATE NOMINMAX UNICODE _UNICODE RV_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
+target_link_libraries(launcher_canvas_selftest PRIVATE d2d1 dwrite windowscodecs ole32)
 # Installing, updating and removing the mod, and the checks before a start (src/launcher/Install.h, Update.h,
 # Preflight.h, Setup.h): files in memory, a made-up GitHub.
 rv_selftest(install_selftest)
 rv_selftest(update_selftest)
 rv_selftest(preflight_selftest)
 rv_selftest(install_flow_selftest)
-# The same with real files in a made-up folder under the temp directory; and, only by hand, a look at GitHub.
+# The same with real files in a made-up folder beside the tests; and, only by hand, a look at GitHub.
 rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp)
 target_link_libraries(install_disk_selftest PRIVATE winhttp version)
+# Its "RubiconVR.exe", two versions of a program of its own: the test never copies itself (guarded_host_selftest says why).
+foreach(n 1 2)
+    add_executable(install_stand_in_${n} tests/install_stand_in.cpp src/launcher/InstallWin.cpp)
+    target_include_directories(install_stand_in_${n} PRIVATE src)
+    target_compile_definitions(install_stand_in_${n} PRIVATE RV_STAND_IN="${n}")
+    target_compile_options(install_stand_in_${n} PRIVATE /permissive- /utf-8 /W3)
+    rv_trusted_build(install_stand_in_${n})
+    set_target_properties(install_stand_in_${n} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}")
+    add_dependencies(install_disk_selftest install_stand_in_${n})
+endforeach()
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)

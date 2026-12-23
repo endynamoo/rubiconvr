@@ -48,6 +48,7 @@
 #include "input/TurnInject.h"
 #include "probe/MatrixScan.h"
 #include "render/CamWrite.h"
+#include "roomscale/RoomScaleLive.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrInput.h"
 #include "xr/XrStereo.h"
@@ -1278,6 +1279,7 @@ DWORD WINAPI AnchorThread(void*) {
         // yaw the right stick turns).
         float lockYawDeg = 0;
         const bool lockView = BodyLockTick(s.tick, tunedOk && g_tune.src == FaceSrc::CamRot, tunedYaw, lr, &lockYawDeg);
+        roomscale::GroundTick(rig.chrIsPlayer ? rig.player : 0, s.tick);  // --- Room scale (docs/ROOM-SCALE.md 3) ---
         {  // --- The assault boost steered with the head, up and down (body/BoostSteerLive.h, docs/BOOST-STEER.md) ---
             booststeer::Reads br;
             br.now = s.tick;

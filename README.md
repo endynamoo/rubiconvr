@@ -4,6 +4,23 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
+## 🚀 Tonight: "Grid 135 Cleanup", the first version you can download
+
+**A job offer, pilot.** The mod cleared its first mission in VR today, Grid 135 Cleanup, and the update is named after it. Now we
+hire you to clean up after us.
+
+- **The job:** alpha release candidate 1 of Rubicon Eyes, out tonight, December 22, 2026, on the
+  [releases page](https://github.com/endynamoo/rubiconvr/releases).
+- **The area:** the whole game. It should be fully playable, but expect jank at the moment. We have finished one mission in the
+  headset ourselves; everything behind it is open ground.
+- **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
+  and on, tab out, play for a long time.
+- **The report:** open an [issue](https://github.com/endynamoo/rubiconvr/issues) with what you did, your headset and your graphics
+  card. It did not crash for you? Tell us that too.
+- **The pay:** a cleaner grid for everyone who comes after you, and our thanks.
+
+It is for offline play only, and it is not signed yet, so Windows will warn you before it starts.
+
 ## Not a one-to-one conversion
 
 This will not be a true one-to-one VR conversion. We tweak the game, and reinvent some of its features where that suits VR
@@ -14,11 +31,32 @@ better, so that it feels like a game made for VR.
 - **A modern character controller.** You walk where you face, your AC's arms are your arms, and your head steers the
   assault boost. How your AC moves and answers you is built for VR, not carried over from a gamepad.
 
+## Install
+
+1. Download the zip from [the releases page](https://github.com/endynamoo/rubiconvr/releases) and unpack it.
+2. Open `RubiconVR.exe` and press **Install**.
+3. Connect your headset and press **Play**.
+
+Windows warns you, the game is not found, you want to do it by hand or take it out again: [docs/INSTALL.md](docs/INSTALL.md).
+
+## Controls
+
+| | |
+|---|---|
+| **Your hands** | Your AC's arms. Triggers fire what they hold, grips fire the shoulder weapons |
+| **Left stick, right stick** | Move, turn. Click the left one for the assault boost and steer it with your head |
+| **B, A, X** | Dodge, jump, boost on or off |
+| **Right stick up, down** | Repair kit, scan |
+| **Sword** | Left trigger draws it, your swing strikes |
+| **Reload** | Magazine from your hip, seat it, pull back the part on top. Or set it to Auto in the launcher |
+
+Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md)**. The launcher's **Controls** page shows the same.
+
 ## Developer preview: the alpha is planned for Friday, December 25
 
 Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
-headset every day (Quest 3 over Virtual Desktop, 120 Hz). The **alpha is planned for Friday, December 25, 2026**, and it
-will be the first version you can download.
+headset every day (Quest 3 over Virtual Desktop, 120 Hz). The first release candidate comes out tonight, and the **alpha is
+planned for Friday, December 25, 2026**.
 
 **Working in the headset today:**
 - True native stereo: both eyes are drawn from the same moment of the game, not one after the other.
@@ -30,10 +68,10 @@ will be the first version you can download.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions: the first one loads and plays in VR, but not smoothly yet.
+then the missions: the first one is finished in VR, and the next ones have to follow.
 
-There is nothing to download yet. The preview runs on our test build, and its code lands here in pull requests this
-week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
+Until the release candidate is up there is nothing to download yet. Its code lands here in a pull request first. The plan is
+in [docs/DESIGN.md](docs/DESIGN.md).
 
 ### Seen in the headset
 
@@ -187,12 +225,35 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Flicker in missions, the last of it (untested in the headset as a build):** a thread of ours sat on processors the game keeps for its own
+  threads, so now and then its own camera got through and the picture jumped. Moved off them in the running game, a whole mission held 72 pictures a
+  second without a hitch; the build now does that by itself ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+- 🧪 **Cutscenes, menus and the garage on a curved screen (untested in the headset):** bent round you like the HUD; `curve off` in
+  `rubiconvr_vr_ui.txt` flattens both ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
+- 🧪 **A sword worth swinging (untested in the headset):** a full swing now takes 5000 AP instead of 1000 ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
+- 🧪 **The rifle never leaves you waiting (untested in the headset):** if you do not rack it after the magazine, it racks itself after 1.5 s, not
+  4. By hand, and quickly, still brings the extra rounds ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
+- 🧪 **Hints in one piece (untested in the headset):** the mission's hint box was cut in two where the reticle's own layer began (#?).
+- ✅ **Repair kit and scan from the headset:** right stick up and down (#?).
+- 🧪 **One button from the download to the game (untested in the headset):** the launcher has its own window now. The big button on its
+  first page says the next thing to do: Install, then Play, and Repair or Browse when something is missing, with one sentence on why. System
+  shows every check of your PC and takes the mod off again; Update asks GitHub only when you tell it to. Your own graphics settings
+  come back after each session ([docs/INSTALL.md](docs/INSTALL.md), [docs/LAUNCHER-DESIGN.md](docs/LAUNCHER-DESIGN.md)) (#?).
+- 🧪 **A crash leaves a report you can send (untested in the headset):** the launcher watches from outside how a run ends, and says so. Report
+  makes one zip of the logs with your name, PC and Steam account taken out; nothing is sent until you attach it yourself
+  ([docs/TESTING.md](docs/TESTING.md), [docs/CRASH-REPORT.md](docs/CRASH-REPORT.md)) (#?).
+- 🧪 **Nothing to set up, and pages for the rest (untested in the headset):** everything we play with is on from the first start, without a
+  single file by hand. The launcher has pages for it: Graphics, Headset, Comfort, Combat and Controls, the guide with a picture for each
+  movement. Reload on **Auto** gives you the game's own reload back, also in the middle of a mission. Switch files you wrote yourself still
+  count and are never changed ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md)) (#?).
 - 🧪 **Your right eye in every frame of a mission (untested in the headset):** the mod took the game's long pauses for waiting, and in the
   first mission 2 to 9 of 100 frames came without a new right eye. It now looks at how long the game really waits
   ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
 - 🧪 **The hitches of a tenth of a second (untested in the headset):** the thread that watches the game's camera could keep one of the
   game's own threads off the processor for 100 ms, about once a second. It now steps aside as soon as a frame is late
   ([docs/FRAME-PACING.md](docs/FRAME-PACING.md), "Our spinning threads") (#?).
+- 📖 **Two guides:** [docs/INSTALL.md](docs/INSTALL.md) for putting the mod in, by the launcher or by hand, and taking it out again;
+  [docs/BUILDING.md](docs/BUILDING.md) for building it yourself. This page keeps the three lines you need (#?).
 - 🧪 **More of the processor left to the game (untested in the headset):** the thread that watches the game's camera rests for the part of
   each frame in which the game cannot write it, and the one that holds your arms in place takes less from the game's threads
   beside it; files and the log are written by threads no frame waits for. `rest off` in
@@ -475,8 +536,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   where you look instead of steering like a tank; the stick still turns you, smoothly, and your view never
   chases the AC's turn. A read-only probe finds the camera's angle fields live, writes stop on their own if
   the game puts its own back, and nothing is written in the garage or outside normal play (#?).
-- 🧪 **Room scale in the AC's head:** with `roomscale on` in `rubiconvr_cam_head.txt`, leaning, crouching and
-  stepping move the view from the AC's eyes, in the AC's facing, and the view slows to a stop at the edge of
+- 🧪 **Room scale: take a step, and your AC takes one:** with `roomscale on` in `rubiconvr_cam_head.txt`, a real step in
+  your room makes the AC walk as far for its size (50 cm of yours, about 4 m of its own; `roomscale_step`), on the ground and
+  in play only; your stick always wins, and leaning, crouching, turning or swinging the sword is meant never to walk it.
+  Your head moves the view from the AC's eyes, in the AC's facing, and the view slows to a stop at the edge of
   its head (`roomscale_radius`, 0.6 m) instead of leaving it; both eyes, native stereo's right eye included,
   move together; recentring the headset puts you back at the AC's eyes, facing its front. The lean is 1:1 with
   the eyes' own scale by default (`roomscale_scale auto`), so the world keeps its size; off by default
@@ -496,6 +559,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- **A guide to the controls:** every button, what your hands do, and the reload step by step, in [CONTROLS.md](CONTROLS.md). (#48)
+- 📣 **The first version is called "Grid 135 Cleanup"**, after the first mission finished in VR. The whole game should be playable; expect
+  jank. (#47)
+- ✅ **The first mission is finished in the headset, from its start to its end.** It ran at about 75 to 100 frames a second, up from about 45,
+  with short hitches that we are working on. (#47)
+- 📣 **The first version comes out tonight, as an alpha release candidate, and we are looking for testers.** (#46)
 - ✅ **The flicker is gone, in the build being tested now.** One of the mod's own safety checks held the whole game up three times a second, and in
   exactly those frames the game's own arms flashed up. It now takes next to no time, and your arms stay with your hands. (#45)
 - 🧪 **The first mission has been played in the headset.** It loads and plays, but not smoothly yet: that is what we are working on. (#45)
@@ -717,17 +786,8 @@ finished mod, not as sound files on their own. If you want them, get the bundle 
 
 ## Building
 
-Visual Studio 2026 (C++ desktop) and CMake 3.25 or later:
-
-```
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64
-cmake --build build --config Release -- -m
-powershell -File tools\run_selftests.ps1
-powershell -File tools\check_formats.ps1
-```
-
-`build\bin\rubiconvr.asi` is the mod; loaded into the game, it writes `rubiconvr.log` next to the
-game's executable. Third-party code is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+From a fresh clone to a mod that runs, step by step: [docs/BUILDING.md](docs/BUILDING.md). Third-party code is listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Licence
 

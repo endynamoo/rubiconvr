@@ -230,6 +230,17 @@ struct Run {
     }
 };
 
+// A frame of ANOTHER camera of OURS is a good picture with the wrong label (run81: 3 to 7 frames a second, each held back and the pair
+// before it shown twice): the camera written one frame earlier, or later, than the Presents counted. The right eye is made from
+// whichever of our last cameras the frame holds, so both eyes are right; only the pose they are shown with is not. When that camera's
+// own record is still there, the pair gets that pose and is shown. `back`: how many frames before the counted one it was written.
+// `recordAt`: the camera of the record found for it; `drawnFrom`: the camera the constants hold; `patched`: the scan looked for it.
+inline constexpr int kRelabelMost = 3;
+inline bool CanRelabel(Verdict v, int back, bool haveRecord, const Cam& recordAt, const Cam& drawnFrom, bool patched) {
+    if (v == Verdict::Older ? back < 1 || back > kRelabelMost : v == Verdict::Newer ? back > -1 || back < -kRelabelMost : true) return false;
+    return haveRecord && patched && SamePlace(recordAt, drawnFrom);
+}
+
 // The scene not drawn. The pause menu (run54, 2026-12-22): the game goes on writing its camera and presenting, but
 // draws no scene, only its last picture again behind the menu (27 lists a frame against 54, no matrix of any camera
 // in the constants). Each such image carried the head's newest pose, so the whole world turned with the head (the

@@ -11,8 +11,12 @@ namespace rv::update {
 
 class WinHttp final : public Http {
 public:
+    explicit WinHttp(const wchar_t* agent = kUserAgent) : agent_(agent) {}
     bool Get(const std::string& host, const std::string& path, size_t limit, std::string* body, std::string* error,
              bool (*progress)(void*, size_t, size_t) = nullptr, void* context = nullptr) override;
+
+private:
+    const wchar_t* agent_;
 };
 
 }  // namespace rv::update
