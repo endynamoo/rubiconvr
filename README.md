@@ -1,10 +1,16 @@
-# Rubicon Eyes
+# Rubicon Eyes: the Armored Core 6 VR mod
 
 **Alpha release candidate 1, "Grid 135 Cleanup"** · Total working hours: **20.5** (4 on December 21, 16.5 on December 22, 2026)
 
-**A VR mod for Armored Core VI: Fires of Rubicon on PC.** See the planet through your AC's own eyes: a
-first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
-motion controls to fly and fight with your hands.
+**Armored Core 6 in full VR, on PC, and you can download it now.** Rubicon Eyes is a free VR mod for Armored Core VI: Fires of
+Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight with your
+hands: point the gun, swing the sword, load the magazine. The HUD and menus are on a curved screen in front of you.
+
+- **Can you play Armored Core 6 in VR?** Yes, with this mod, your own copy of the game on Steam and a PC VR headset. It is an early
+  test version: expect jank.
+- **Which headsets?** It runs through OpenXR. We play it on a Quest 3 over Virtual Desktop; no other headset has been tried yet, so tell
+  us how yours does.
+- **Is it free? Can I play online?** It is free, and for offline play only.
 
 ## 🚀 Out now: "Grid 135 Cleanup", the first version you can download
 
@@ -273,6 +279,9 @@ first headset session; in the headset it plays on the big M1 screen, 2560 x 1440
 
 Newest first. Every pull request that lands something adds its line here. ✅ means seen working in the
 headset; 🧪 means built and tested but not tried in the headset yet.
+
+**2026-12-23, day two**
+- 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).
 
 **2026-12-22, day one**
 - 📣 **Alpha release candidate 1, "Grid 135 Cleanup", is out**, with a press kit for videos and articles (#51).
