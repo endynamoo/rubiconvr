@@ -119,6 +119,7 @@ inline const char* WhyNotYet(const ammo::Unit& u) {
 struct HoldIn {
     uint64_t now = 0;           // ms
     const char* letGo = "";     // why this arm is the game's now ("": it may be held)
+    bool forGood = false;       // ... and it stays the game's (`off`, the launcher's Auto): what is ours in the weapon goes back first
     bool read = false;          // slot.ok and not empty
     uint64_t module = 0;        // which module, unit and weapon: any change starts over
     int unitIndex = 0;
@@ -148,6 +149,8 @@ public:
     enum class Phase : uint8_t { Free, Holding, Finishing };
     Phase phase() const { return phase_; }
     bool Held() const { return phase_ == Phase::Holding; }
+    // Something of ours is still in the weapon: one more look is needed, though nobody holds it any more.
+    bool Owes() const { return wrote_ || ejected_; }
     // How long the reload that runs now has been held.
     uint64_t HeldMs(uint64_t now) const { return Held() ? now - since_ : 0; }
 
@@ -172,6 +175,7 @@ public:
             seatAsked_ = startAsked_ = false;
             give_ = 0;
             watch_ = false;
+            if (in.forGood) GiveBack(in, &out);
             return out;
         }
         if (seatAsked_ && in.now - seatAt_ > kSeatWaitMs) {
@@ -299,6 +303,36 @@ public:
     }
 
 private:
+    // The reloads are the game's again from now on, whatever moment that is. Its count runs on by itself from where we kept it; only
+    // what Tick would have put right later is put right here: a count we left behind, and rounds we put aside for a reload the
+    // game then did not begin.
+    void GiveBack(const HoldIn& in, HoldOut* out) {
+        const ammo::Unit& u = in.unit;
+        if (u.active) {  // it loads the magazine, takes the rounds aside in with it, and leaves the count clean
+            wrote_ = ejected_ = false;
+            return;
+        }
+        if (wrote_) {
+            wrote_ = false;
+            if (u.elapsed != 0) {
+                out->act = HoldOut::Do::Elapsed;
+                out->elapsed = 0;
+                return;
+            }
+        }
+        if (!ejected_) return;
+        if (u.aside != aside_) {
+            ejected_ = false;
+        } else if (u.rounds > 0) {  // it fired in that moment, and wrote its own count over ours: the copy goes
+            ejected_ = false;
+            out->act = HoldOut::Do::ClearAside;
+        } else if (in.now - ejectedAt_ > kEjectMs) {
+            ejected_ = false;
+            out->act = HoldOut::Do::PutBack;
+            out->rounds = aside_;
+            out->news = "the rounds are put back", out->why = "the game began no reload";
+        }
+    }
     // The rounds over the magazine's size, and whether they stay. True: that is this tick's.
     bool Extra(const HoldIn& in, HoldOut* out) {
         const ammo::Unit& u = in.unit;

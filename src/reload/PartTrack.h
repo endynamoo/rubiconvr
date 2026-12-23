@@ -27,6 +27,7 @@ struct Words {
 
 inline Words ParseWords(const std::string& text) {
     Words w;
+    bool fileOff = false, partsOff = false;  // each by its last word: the launcher's `on` may stand under a file's `off`
     std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
@@ -34,13 +35,14 @@ inline Words ParseWords(const std::string& text) {
         std::istringstream words(Lower(line.substr(0, line.find('#'))));
         std::string first, second, third;
         words >> first >> second >> third;
-        if (first == "off") w.off = true;
+        if (first == "off" || (first == "on" && second.empty())) fileOff = first == "off";
         if (first != "parts") continue;
         // Only the word right after `parts` is ours: `parts write off` and `parts test off` are PartHold's.
         if (second == "trace") w.trace = third != "off";
-        else if (second == "off") w.off = true;
-        else if (second == "on") w.off = false;
+        else if (second == "off") partsOff = true;
+        else if (second == "on") partsOff = false;
     }
+    w.off = fileOff || partsOff;
     return w;
 }
 
