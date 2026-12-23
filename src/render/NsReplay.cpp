@@ -2585,6 +2585,9 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     gather.Begin();
     notes.assign(lists.size(), nullptr);
     listmirror::NotesOf(lists.data(), lists.size(), notes.data());
+    static const nstereo::ListNotes kNoNotes;  // (every list here is a mirror of ours and has notes; were one not, it did nothing)
+    for (const nstereo::ListNotes*& n : notes)
+        if (!n) n = &kNoNotes;
     replayNotes.clear();
     std::vector<TableCbvRange> tableCbvs;
     // What the lists replayed for the right eye bind, and only that: `cbvs` (every constant buffer made in the
