@@ -49,6 +49,7 @@ struct State {
     ComPtr<ID3D12Fence> fence;
     uint64_t lastValue = 0;
     ComPtr<ID3D12Fence> readFence;  // the XR queue's
+    aer::Labels labels;                    // pairs drawn from another camera of ours than counted (the camera guard)
     nstereo::guard::WithheldSet withheld;  // game frames drawn with the game's camera (the camera guard)
 };
 
@@ -218,7 +219,8 @@ public:
         const int64_t now = Qpc();
         for (int e = 0; e < 2; ++e) {
             ring::Slot& slot = s.slots[e][pick[e]];
-            const SlotGpu& g = s.gpu[e][pick[e]];
+            SlotGpu& g = s.gpu[e][pick[e]];
+            if (const aer::Tag* drawnFrom = s.labels.Find(g.tag.frame)) aer::Relabel(&g.tag, *drawnFrom);
             slot.reading = true;
             out[e].frameId = p.id;
             out[e].gameFrame = g.tag.frame;
@@ -340,6 +342,12 @@ void Withhold(uint64_t frame) {
     std::lock_guard lock(s.mutex);
     s.withheld.Add(frame);
     pace::NoteWithheld();
+}
+
+void Relabel(uint64_t frame, const aer::Tag& drawnFrom) {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    s.labels.Add(frame, drawnFrom);
 }
 
 void SetReadFence(ID3D12Fence* fence) {

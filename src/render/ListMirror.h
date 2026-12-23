@@ -15,6 +15,7 @@
 #include <cstdint>
 
 namespace rv::nstereo {
+struct EyeCut;      // nstereo/EyeCut.h
 struct ListNotes;   // nstereo/ListNotes.h
 struct RootLayout;  // nstereo/BoundPlaces.h
 }  // namespace rv::nstereo
@@ -46,7 +47,8 @@ struct NoteHooks {
     // A mirror starts to record (its notes are empty).
     void (*begin)(void* mirrorList);
     // OMSetRenderTargets: how many render targets, the first one's CPU descriptor (0: none) and the depth target's (0: none).
-    void (*targets)(void* mirrorList, nstereo::ListNotes* notes, unsigned count, uint64_t target0, uint64_t depth);
+    // `ui`: the VR UI's split sent it to its own texture (SetTargetHooks).
+    void (*targets)(void* mirrorList, nstereo::ListNotes* notes, unsigned count, uint64_t target0, uint64_t depth, bool ui);
     // A mirror is recorded to its end: its counts, once.
     void (*closed)(const nstereo::ListNotes& notes);
 };
@@ -70,6 +72,14 @@ using DrawObserver = void (*)(void* gameList);
 void SetTargetHooks(TargetRedirect redirect, ClearObserver cleared, DrawObserver drawn);
 // Whether OMSetRenderTargets and ClearRenderTargetView are both hooked here (the VR UI's split needs both).
 bool TargetHooksInstalled();
+
+// The part of the image an eye never sees is not drawn (nstereo/EyeCut.h, docs/GPU-COST.md): lists reset from now on set
+// their scissors within `cut` for the passes into a target of its size, the game's list to the left eye's part, its
+// mirror to the right's. Only lists that were in a frame before (Take). An EyeCut that is not On(): every pixel, as the game
+// asked. One thread calls this (the Present's).
+// `size`: a target's CPU descriptor -> its size (render/NsProbe.h TargetSize).
+using TargetSizeFn = bool (*)(uint64_t handle, uint32_t* width, uint32_t* height);
+void SetCut(const nstereo::EyeCut& cut, TargetSizeFn size);
 
 // The head's draws (body/DrawHide.h, docs/HEAD-HIDE.md 9): told what every list binds for its draws, and asked
 // before each DrawIndexedInstanced. True from kEvDrawIndexed: the draw is NOT forwarded, to the game's list or to

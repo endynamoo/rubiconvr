@@ -42,7 +42,7 @@ The second build is self-tested, NOT yet run in the game.
 | | Known | How |
 |---|---|---|
 | The player | `[WorldChrMan +0x4E0F598] + 0xA5A0`, a `PlayerIns`; its position at `+0x5F0` | [live, run27] |
-| The AC's skeletons | `hkaSkeleton`s found by walking from the player; the AC body is `c0300` (136 bones, the AC test's four-legged frame) or `c0001_CSSkeleton` (133 bones, a biped) and so on; `c0000`/`c0001` are the pilot | [live, run32] |
+| The AC's skeletons | `hkaSkeleton`s found by walking from the player; the AC's own is a copy named after its kind of legs, `c0001_CSSkeleton` (133 bones, two legs) and so on; `c0300` (136 bones) is the game's stock for a tank ([LEGS.md](LEGS.md)) | [live, run32] |
 | The moving pose | `+0x58 +0x120 +0xA0`, then `+0x78`: 133 `hkQsTransform` (0x30 each), hierarchical (81 of 83 bones at their rest length from their parent), near the origin (model space), moving | [live, run32 line 675] |
 | A second array | the same object, `+0x68`: 133 `hkQsTransform`, local (81 of 83 at their rest offset), moving | [live, run32 line 676] |
 | The mech's heading | `ChrFollowCam2.m_camRot.y`; the body's rotation: the physics module's quaternion, `+Z` forward | [live, run33/35] |
@@ -352,7 +352,8 @@ In order:
 1. **At the camera write, once per game frame** (`Vrik.cpp` `SolveFrame`): the arrays are read, and `TakePose` makes
    the game's own pose of them, or says the look is torn. Bones that hold ours give the game's value from the
    ledger; a value the ledger caught half-blended is never used or put back. A torn look skips only itself: the
-   last whole pose serves for up to 250 ms.
+   last whole pose serves for up to 250 ms. Legs and hips that the game sets down on uneven ground in the model array
+   alone are not torn (`footing on`, [LEGS.md](LEGS.md) 2); `vrik: footing:` says how many looks had that, and how far.
 2. **One solve** (`BodySolver::Step`): the chest, then both arms from the turned shoulders. The arm is built from
    its rest pose on this frame's shoulder, so the answer does not depend on how the game holds it.
 3. **Published** (`MakeSolution`, `vrik::LatestSolution`): every bone in model space, its place in its parent, the

@@ -1,12 +1,21 @@
-// M3 room scale (src/roomscale/RoomScale.h, RoomScaleInput.h): the settings, the bubble, the follow
-// against a simulated AC, the stick merge, the recentre and bad input. Run:
+// M3 room scale (src/roomscale/RoomScale.h, StepWatch.h, RoomScaleInput.h): the settings, what is a step and what is
+// not, the AC walking after one (against a simulated AC with the measured answer to the stick), the stick merge, the
+// recentre and bad input. Run:
 //   build\bin\room_scale_selftest.exe
+//   build\bin\room_scale_selftest.exe --heads <rubiconvr_hand_trace.csv>...   plays recorded heads through it: every walk
+//                                              it would have begun, and how near the other movements came
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <string>
+#include <vector>
 
+#include "camwrite/CamMath.h"
 #include "roomscale/RoomScale.h"
 #include "roomscale/RoomScaleInput.h"
+#include "roomscale/WalkGate.h"
 
 using namespace rv::roomscale;
 using rv::stereo::Quat;
@@ -36,22 +45,55 @@ V3 HeadAt(V3 neck, Quat q) {
     return neck + V3{l.x, l.y, l.z};
 }
 
-// A simulated AC: the stick (in its frame, yaw `yaw`) asks for a speed up to `most` m/s, reached with a
-// first-order lag of `tau` s (its momentum). Its eyes are the frame.
+// A simulated AC: how it answers the left stick on the ground, from runs 63 to 79 (docs/ROOM-SCALE.md 2). The stick reaches it
+// `late` seconds late. Past the game's dead zone it walks: a first stride of 0.2 s at 5 m/s, then 130 m/s2 up to `full`; let go
+// it brakes with 450 m/s2 down to a last stride (when it has one) of 0.3 s at 4 m/s. `analog`: the speed goes with the stick's
+// way (not known; both must work). `boosting`: 91 m/s with 150 m/s2 up and down, no strides.
 struct Ac {
     V3 pos;
     V3 vel;
     float yaw = 0.0f;
-    float most = 6.0f;
-    float tau = 0.15f;
+    float full = 28.7f, late = 0.04f, firstStride = 0.2f;
+    bool lastStride = true, analog = false, boosting = false;
     bool stuck = false;  // a wall: it does not move
+    float slideYaw = NAN;  // a wall it slides along, this way
     void Step(const float stick[2], float dt) {
-        const V3 want = (Right(yaw) * stick[0] + Forward(yaw) * stick[1]) * most;
-        const float k = 1.0f - std::exp(-dt / tau);
-        vel = vel + (want - vel) * k;
+        queue_.push_back({stick[0], 0, stick[1]});
+        const size_t behind = static_cast<size_t>(late / dt + 0.5f);
+        V3 st;
+        if (queue_.size() > behind) st = queue_[queue_.size() - 1 - behind];
+        const float m = std::sqrt(st.x * st.x + st.z * st.z);
+        const bool on = m > 0.25f;
+        const float top = (boosting ? 91.0f : full) * (analog ? std::fmin(1.0f, m) : 1.0f);
+        if (on) {
+            const V3 w = Right(yaw) * st.x + Forward(yaw) * st.z;
+            dir_ = w * (1.0f / m);
+            onFor_ += dt;
+            last_ = lastStride && !boosting ? 0.3f : 0.0f;
+            const float want = !boosting && onFor_ < firstStride && speed_ < 6.0f ? std::fmin(top, 5.0f) : top;
+            const float up = boosting ? 150.0f : 130.0f;
+            speed_ = want > speed_ ? std::fmin(want, speed_ + up * dt) : std::fmax(want, speed_ - 450.0f * dt);
+        } else {
+            onFor_ = 0;
+            speed_ = std::fmax(0.0f, speed_ - (boosting ? 150.0f : 450.0f) * dt);
+            if (last_ > 0 && speed_ < 4.0f) {
+                last_ -= dt;
+                speed_ = 4.0f;
+            }
+        }
+        vel = dir_ * speed_;
+        if (std::isfinite(slideYaw)) {
+            const V3 f = Forward(slideYaw);
+            vel = f * (vel.x * f.x + vel.z * f.z);
+        }
         if (stuck) vel = {};
         pos = pos + vel * dt;
     }
+
+private:
+    std::vector<V3> queue_;
+    V3 dir_{0, 0, 1};
+    float speed_ = 0, onFor_ = 0, last_ = 0;
 };
 
 struct Sim {
@@ -61,9 +103,10 @@ struct Sim {
     Output o;
     float t = 0.0f;
     float share = 1.0f;
-    float lastPush = 0.0f;
-    float mostPushStep = 0.0f;  // the largest change of the push in one step
-    void Step(V3 neck, Quat q, float dt = 1.0f / 90.0f) {
+    bool mayWalk = true;
+    float mostView = 0.0f;  // the largest step of the view against the AC
+    float dt = 1.0f / 90.0f;
+    void Step(V3 neck, Quat q) {
         Input in;
         in.headValid = true;
         in.headQ = q;
@@ -72,20 +115,36 @@ struct Sim {
         in.acPos = ac.pos;
         in.frameYaw = ac.yaw;
         in.followShare = share;
+        in.mayWalk = mayWalk;
         in.dt = dt;
+        const V3 before = o.view;
+        const bool was = o.valid;
         o = room.Step(in, s);
-        const float push = std::sqrt(o.stick[0] * o.stick[0] + o.stick[1] * o.stick[1]);
-        const float change = std::fabs(push - lastPush);
-        if (change > mostPushStep) mostPushStep = change;
-        lastPush = push;
-        float st[2] = {o.stick[0] * share, o.stick[1] * share};
+        if (was && !o.recentred) mostView = std::fmax(mostView, Len(o.view - before));
+        const float st[2] = {o.stick[0] * share, o.stick[1] * share};
         ac.Step(st, dt);
         t += dt;
     }
-    // Walk the neck from `from` to `to` at 1 m/s (a real step: a jump would be a recentre).
-    void Walk(V3 from, V3 to, Quat q = {}) {
-        const int n = static_cast<int>(Len(to - from) * 90.0f) + 1;
-        for (int i = 1; i <= n; ++i) Step(from + (to - from) * (static_cast<float>(i) / n), q);
+    void Stand(V3 neck, float seconds, Quat q = {}) {
+        for (float a = 0; a < seconds; a += dt) Step(neck, q);
+    }
+    // The neck from `from` to `to` in `seconds`, starting and ending at rest (the smoothest way there), `dip` m lower midway.
+    void Move(V3 from, V3 to, float seconds, float dip = 0.0f, Quat q = {}) {
+        const int n = static_cast<int>(seconds / dt + 0.5f);
+        for (int i = 1; i <= n; ++i) {
+            const float x = static_cast<float>(i) / static_cast<float>(n);
+            const float e = x * x * x * (10 - 15 * x + 6 * x * x);
+            Step(from + (to - from) * e + V3{0, -dip * 4 * x * (1 - x), 0}, q);
+        }
+    }
+    // A lean of `out` metres along `way` (unit): the neck on its circle about the hips.
+    void Lean(V3 at, V3 way, float from, float to, float seconds) {
+        const int n = static_cast<int>(seconds / dt + 0.5f);
+        for (int i = 1; i <= n; ++i) {
+            const float x = static_cast<float>(i) / static_cast<float>(n);
+            const float d = from + (to - from) * x * x * (3 - 2 * x);
+            Step(at + way * d - V3{0, LeanDrop(d), 0}, {});
+        }
     }
     // Where the view is in the world: the AC's eyes plus the view offset in its frame.
     V3 ViewWorld() const { return ac.pos + FromFrame(o.view, ac.yaw); }
@@ -95,12 +154,17 @@ void TestParse() {
     ParseResult p = Parse("");
     Check(p.settings.on && p.errors.empty() && p.settings.scale == 1.0f && p.settings.follow && !p.settings.seated,
           "parse: an empty file is on, with the defaults (scale 1, follow on, standing)");
-    p = Parse("scale 2\r\nbubble 0.4 # wider\nfollow off\nstick 0.7\nbrake 0.5\nheight -0.1\nhold 0.5\nstop 0.1\n");
+    p = Parse("scale 2\r\nbubble 0.4 # wider\nfollow off\nstick 0.7\nbrake 0.5\nheight -0.1\nhold 0.5\nstop 0.1\nstep 5\nground off\n");
     Check(p.errors.empty() && p.settings.scale == 2.0f && Near(p.settings.bubble, 0.4f, 1e-6f) && !p.settings.follow &&
               Near(p.settings.stick, 0.7f, 1e-6f) && Near(p.settings.brake, 0.5f, 1e-6f) &&
               Near(p.settings.height, -0.1f, 1e-6f) && Near(p.settings.hold, 0.5f, 1e-6f) &&
-              Near(p.settings.stop, 0.1f, 1e-6f),
+              Near(p.settings.stop, 0.1f, 1e-6f) && p.settings.step == 5.0f && !p.settings.ground,
           "parse: every word, CRLF and comments");
+    Check(Parse("").settings.step == 8.19f && Parse("step 0.5\n").errors.size() == 1 && Parse("step 21\n").errors.size() == 1,
+          "parse: the AC's step is 8.19 times yours unless said; 1..20");
+    Check(StepRatio(Parse("step 1\n").settings) == 1.0f && StepRatio(Parse("step 1\nscale 3\n").settings) == 3.0f &&
+              StepRatio(Parse("scale 3\n").settings) == 8.19f,
+          "the AC's metres for yours: `step`, and never less than the view's scale");
     p = Parse("seated\n");
     Check(p.settings.seated && !p.settings.follow, "parse: seated turns the follow off");
     p = Parse("seated\nfollow on\n");
@@ -115,7 +179,7 @@ void TestParse() {
               p.settings.reach[kSide] == 0.8f && p.settings.reach[kUp] == 0.3f && p.settings.reach[kDown] == 0.9f,
           "parse: reach with five numbers");
     p = Parse("scale nan\nscale inf\nbubble -1\nstick 2\nreach 1 2\nfollow maybe\nwings 2\nseated 1\n");
-    Check(p.errors.size() == 8 && p.settings.scale == 1.0f && p.settings.bubble == 0.30f && p.settings.stick == 0.5f,
+    Check(p.errors.size() == 8 && p.settings.scale == 1.0f && p.settings.bubble == 0.30f && p.settings.stick == 1.0f,
           "parse: NaN, inf, out of range, wrong counts and unknown words are errors and keep the defaults");
     // The head file's words (camwrite/CamConfig.h passes `roomscale_<word>` here without its prefix).
     p = Parse("scale auto\nradius 0.9\n");
@@ -147,10 +211,8 @@ void TestParse() {
     Check(ResolveScale(Settings{}, 1.5f) == 1.5f && ResolveScale(Parse("scale 3\n").settings, 1.5f) == 3.0f,
           "the scale in use: auto follows the eyes, a number is kept");
     Settings s;
-    s.scale = 3.0f;
-    Check(Near(EffectiveBubble(s), 0.8f * 0.4f / 3.0f, 1e-6f),
-          "the bubble never outgrows the reach (scale 3: 80 % of the 0.4 m back reach / 3)");
-    Check(EffectiveStop(s) <= 0.5f * EffectiveBubble(s) + 1e-6f, "the stop stays inside half the bubble");
+    s.stop = 0.5f;
+    Check(EffectiveStop(s) <= 0.5f * s.bubble + 1e-6f, "the stop stays inside half the bubble");
 }
 
 void TestMath() {
@@ -184,26 +246,65 @@ void TestMath() {
     Check(monotone && below && smooth, "soft reach: never past the edge, never backwards, its speed never steps up");
 }
 
-void TestBubble() {
+// What is no step: nothing of it may move the AC.
+void TestNoStep() {
     Sim sim;
-    const Quat level{};
-    for (int i = 0; i < 90; ++i) sim.Step({0, 0, 0}, level);
+    sim.Stand({0, 0, 0}, 1.0f);
     Check(sim.o.valid && Len(sim.o.view) < 1e-5f, "recentred at the start: the view is at the AC's eyes");
-    // Lean 25 cm forward over half a second, hold 3 s.
-    for (int i = 0; i < 45; ++i) sim.Step({0, -0.03f * i / 45.0f, 0.25f * i / 45.0f}, level);
-    bool still = true;
-    for (int i = 0; i < 270; ++i) {
-        sim.Step({0, -0.03f, 0.25f}, level);
-        if (sim.o.following || sim.o.stick[0] != 0.0f || sim.o.stick[1] != 0.0f) still = false;
+    sim.Lean({0, 0, 0}, {0, 0, 1}, 0, 0.25f, 0.5f);
+    Check(Near(sim.o.view.z, 0.25f, 1e-3f) && Near(sim.o.view.y, -LeanDrop(0.25f), 1e-3f), "the lean moves the view 1:1 (scale 1) inside the AC's head");
+    sim.Stand({0, -LeanDrop(0.25f), 0.25f}, 3.0f);
+    sim.Lean({0, 0, 0}, {0, 0, 1}, 0.25f, 0, 0.5f);
+    sim.Stand({0, 0, 0}, 1.0f);
+    Check(sim.room.starts() == 0, "a 25 cm lean, held 3 s, and back: no step");
+    // Deeper than the bubble, every way, quick and slow, held and not.
+    for (int way = 0; way < 8; ++way) {
+        const V3 w = Forward(way * 0.785398f);
+        for (const float out : {0.2f, 0.26f, 0.32f, 0.38f, 0.45f}) {
+            for (const float seconds : {0.35f, 0.6f, 1.2f}) {
+                sim.Lean({0, 0, 0}, w, 0, out, seconds);
+                sim.Stand(w * out - V3{0, LeanDrop(out), 0}, way & 1 ? 1.5f : 0.1f);
+                sim.Lean({0, 0, 0}, w, out, 0, seconds);
+                sim.Stand({0, 0, 0}, 0.8f);
+            }
+        }
     }
-    Check(still && sim.room.starts() == 0, "a 25 cm lean, held 3 s: no follow, no stick");
-    Check(Near(sim.o.view.z, 0.25f, 1e-3f) && Near(sim.o.view.y, -0.03f, 1e-3f),
-          "the lean moves the view 1:1 (scale 1) inside the AC's head");
-    Check(Len(sim.ac.pos) < 1e-6f, "the AC did not move");
-    // A quick look 40 cm out (under the hold) and back: no follow.
-    for (int i = 0; i < 15; ++i) sim.Step({0.4f, 0, 0}, level);
-    for (int i = 0; i < 90; ++i) sim.Step({0, 0, 0}, level);
-    Check(sim.room.starts() == 0, "40 cm out for 0.17 s (under the 0.25 s hold): no follow");
+    Check(sim.room.starts() == 0, "leans of 20 to 45 cm, eight ways, quick and slow, held and not, there and back: no step");
+    // Weight from one foot to the other, 20 cm, again and again; a crouch; getting up from a chair and sitting down again.
+    for (int i = 0; i < 10; ++i) {
+        sim.Move({0, 0, 0}, {0.2f, 0, 0}, 0.4f, 0.01f);
+        sim.Move({0.2f, 0, 0}, {0, 0, 0}, 0.4f, 0.01f);
+    }
+    sim.Move({0, 0, 0}, {0.05f, -0.5f, 0.35f}, 0.6f);
+    sim.Move({0.05f, -0.5f, 0.35f}, {0, 0, 0}, 0.6f);
+    sim.Stand({0, 0, 0}, 1.0f);
+    sim.Move({0, 0, 0}, {0.1f, 0.7f, 0.4f}, 1.0f);
+    sim.Stand({0.1f, 0.7f, 0.4f}, 1.0f);
+    sim.Move({0.1f, 0.7f, 0.4f}, {0, 0, 0}, 1.0f);
+    sim.Stand({0, 0, 0}, 1.0f);
+    Check(sim.room.starts() == 0, "swaying 20 cm from foot to foot, a deep crouch, getting up from a chair and sitting down: no step");
+    // A dodge from the hips, 15 cm and back in a third of a second.
+    for (int i = 0; i < 6; ++i) {
+        sim.Move({0, 0, 0}, {i & 1 ? 0.15f : -0.15f, 0, 0}, 0.17f, 0.0f);
+        sim.Move({i & 1 ? 0.15f : -0.15f, 0, 0}, {0, 0, 0}, 0.17f, 0.0f);
+        sim.Stand({0, 0, 0}, 0.3f);
+    }
+    Check(sim.room.starts() == 0, "a quick dodge of 15 cm and back: no step");
+    // The headset's pose stands still for a moment and catches up in one frame, then a slow sway the same way (run 69).
+    sim.Stand({0, 0, 0}, 1.0f);
+    sim.Step({0, 0, 0.17f}, {});
+    sim.Move({0, 0, 0.17f}, {0, 0, 0.33f}, 0.6f);
+    sim.Stand({0, 0, 0.33f}, 1.0f);
+    sim.Step({0, 0, 0.12f}, {});
+    sim.Stand({0, 0, 0.12f}, 1.0f);
+    sim.Move({0, 0, 0.12f}, {0, 0, 0}, 1.0f);
+    sim.Stand({0, 0, 0}, 1.0f);
+    Check(sim.room.starts() == 0 && sim.room.recentres() == 1, "the pose leaping 17 and 21 cm in a frame, and a 16 cm sway after it: no step");
+    // Shuffling half a metre in ten seconds, then a small sway from there: it never adds up.
+    sim.Move({0, 0, 0}, {0.5f, 0, 0}, 10.0f);
+    sim.Move({0.5f, 0, 0}, {0.65f, 0, 0}, 0.3f);
+    sim.Stand({0.65f, 0, 0}, 1.0f);
+    Check(sim.room.starts() == 0 && sim.ac.pos.x == 0.0f && sim.ac.pos.z == 0.0f, "drifting 50 cm in 10 s, then 15 cm quickly: no step; the AC never moved");
 }
 
 void TestTurning() {
@@ -237,100 +338,233 @@ void TestTurning() {
     Check(calm && turn.room.starts() == 0 && Len(turn.ac.pos) < 1e-6f, "the AC turning in place: no follow");
 }
 
-// Walk `to` metres forward at 1 m/s, then stand 6 s, against the simulated AC.
-struct FollowRun {
-    float started = -1.0f, settled = -1.0f, acWalked = 0.0f, mostAhead = 0.0f, mostViewJump = 0.0f, dropped = 0.0f;
+// One step of the player's: `level` metres along `way` in `seconds`, 3 cm lower midway, then standing 3 s.
+struct StepRun {
+    float began = -1, walked = 0, aside = 0, over = -1, view = 0, mostView = 0;
     int starts = 0;
+    Walk walk;
 };
-FollowRun RunFollow(Sim& sim, float to) {
-    FollowRun r;
-    for (int i = 0; i < 10; ++i) sim.Step({0, 0, 0}, {});
-    const V3 start = sim.ac.pos;
-    V3 lastView = sim.ViewWorld();
-    const int walk = static_cast<int>(to * 90.0f);
-    for (int i = 0; i <= walk + 6 * 90; ++i) {
-        const float z = i < walk ? to * static_cast<float>(i) / static_cast<float>(walk) : to;
-        sim.Step({0, 0, z}, {});
-        if (sim.o.following && r.started < 0) r.started = sim.t;
-        const float ahead = (sim.ac.pos - start).z - (to - sim.room.droppedTotal());
-        if (ahead > r.mostAhead) r.mostAhead = ahead;
-        const V3 view = sim.ViewWorld();
-        if (Len(view - lastView) > r.mostViewJump) r.mostViewJump = Len(view - lastView);
-        lastView = view;
-        if (r.settled < 0 && r.started > 0 && !sim.o.following && Len(sim.ac.vel) < 0.01f) r.settled = sim.t;
+StepRun RunStep(Sim& sim, V3 way, float level, float seconds) {
+    StepRun r;
+    sim.Stand({0, 0, 0}, 1.0f);
+    const V3 at = sim.ac.pos;
+    const float t0 = sim.t;
+    sim.mostView = 0;
+    auto look = [&] {
+        if (sim.o.started && r.began < 0) r.began = sim.t - t0;
+        if (sim.o.ended) r.over = sim.t - t0;
+    };
+    const int n = static_cast<int>(seconds / sim.dt + 0.5f);
+    for (int i = 1; i <= n; ++i) {
+        const float x = static_cast<float>(i) / static_cast<float>(n);
+        const float e = x * x * x * (10 - 15 * x + 6 * x * x);
+        sim.Step(way * (level * e) - V3{0, 0.03f * 4 * x * (1 - x), 0}, {});
+        look();
     }
-    r.acWalked = (sim.ac.pos - start).z;
-    r.dropped = sim.room.droppedTotal();
+    for (float a = 0; a < 3; a += sim.dt) {
+        sim.Step(way * level, {});
+        look();
+    }
+    const V3 went = sim.ac.pos - at;
+    const V3 w = FromFrame(way, sim.ac.yaw);
+    r.walked = went.x * w.x + went.z * w.z;
+    r.aside = Len(went - w * r.walked);
+    r.view = Level(sim.o.room);
+    r.mostView = sim.mostView;
     r.starts = sim.room.starts();
-    std::printf("      follow %.2f m: started %.2f s, settled %.2f s, the AC walked %.3f m (%.3f dropped at the reach), "
-                "ahead at most %.3f m, view step %.3f m, push step %.3f, starts %d\n",
-                to, r.started, r.settled, r.acWalked, r.dropped, r.mostAhead, r.mostViewJump, sim.mostPushStep,
-                r.starts);
+    r.walk = sim.room.walk();
     return r;
 }
+void Say(const char* what, float level, const StepRun& r) {
+    std::printf("      %s: a step of %.2f m: the AC went %.1f m (%.1f asked), began %.2f s after you did, %.2f s in all (%s); %.0f m/s at most, stick "
+                "%.2f at most; %d start(s); the view ends %.2f m off its eyes, %.1f cm a frame at most\n",
+                what, level, r.walked, 8.19f * level, r.began, r.over - r.began, EndText(r.walk.end), r.walk.fastest, r.walk.stick, r.starts, r.view,
+                r.mostView * 100);
+}
 
-void TestFollow() {
-    // Inside the reach (0.55 m, past the 0.3 m bubble): the AC walks the whole way.
-    Sim sim;
-    const FollowRun r = RunFollow(sim, 0.55f);
-    Check(r.started > 0.0f, "walking 0.55 m out: the AC follows");
-    Check(r.dropped < 1e-4f, "inside the reach nothing is dropped");
-    Check(sim.mostPushStep <= kFall / 90.0f + 1e-4f, "the push ramps (never steps more than the fall rate allows)");
-    Check(Near(r.acWalked, 0.55f, 0.07f), "the AC ends under you (within 7 cm of 0.55 m)");
-    Check(r.mostAhead < 0.06f, "no overshoot: the AC never gets more than 6 cm past you");
-    Check(r.settled > 0.0f && r.settled < 3.5f, "the follow ends and the AC stands within 3.5 s of the first step");
-    Check(!sim.o.following && sim.o.stick[0] == 0.0f && sim.o.stick[1] == 0.0f, "the stick is back at rest");
-    Check(r.starts == 1, "no oscillation: one follow");
-    Check(r.mostViewJump < 0.03f, "the view in the world never jumps (the origin slides with the AC)");
-    Check(Near(sim.room.OriginDrift(), r.acWalked, 0.01f), "origin drift = how far the AC walked (no drift of its own)");
-    const int starts = sim.room.starts();
-    const V3 at = sim.ac.pos;
-    for (int i = 0; i < 5 * 90; ++i) sim.Step({0, 0, 0.55f}, {});
-    Check(sim.room.starts() == starts && Len(sim.ac.pos - at) < 0.005f, "standing afterwards: no re-trigger, no creep");
+void TestStep() {
+    struct Kind {
+        const char* name;
+        bool analog, boosting, lastStride;
+        float full, late, firstStride, least, most;  // of the way asked
+    };
+    const Kind kinds[] = {
+        {"walking, one speed", false, false, true, 28.7f, 0.04f, 0.2f, 0.8f, 1.75f},
+        {"walking, no strides", false, false, false, 28.7f, 0.04f, 0.0f, 0.8f, 1.75f},
+        {"walking, late", false, false, true, 28.7f, 0.08f, 0.3f, 0.8f, 2.1f},
+        {"walking, speed by the stick", true, false, true, 28.7f, 0.04f, 0.2f, 0.8f, 1.6f},
+        {"walking and firing", false, false, true, 14.0f, 0.04f, 0.2f, 0.8f, 1.6f},
+        {"the boost on", false, true, false, 28.7f, 0.04f, 0.0f, 0.8f, 3.2f},
+    };
+    for (const Kind& k : kinds) {
+        for (const float level : {0.4f, 0.5f, 0.7f, 0.9f}) {
+            for (int way = 0; way < 4; ++way) {
+                Sim sim;
+                sim.ac.analog = k.analog;
+                sim.ac.boosting = k.boosting;
+                sim.ac.lastStride = k.lastStride;
+                sim.ac.full = k.full;
+                sim.ac.late = k.late;
+                sim.ac.firstStride = k.firstStride;
+                sim.ac.yaw = 0.9f;
+                const StepRun r = RunStep(sim, Forward(way * 1.5707963f), level, 0.35f + 0.5f * level);
+                if (way == 0) Say(k.name, level, r);
+                const float asked = 8.19f * level;
+                char what[200];
+                std::snprintf(what, sizeof(what), "%s, %.1f m, %d deg: one step of the AC's, your way, %.1f to %.1f times what was asked", k.name, level,
+                              way * 90, k.least, k.most);
+                Check(r.starts == 1 && r.walked >= k.least * asked && r.walked <= k.most * asked && r.aside < 0.05f, what);
+                std::snprintf(what, sizeof(what), "%s, %.1f m, %d deg: the view is back at its eyes, the stick at rest", k.name, level, way * 90);
+                Check(r.view <= kCloseEnough && sim.o.stick[0] == 0.0f && sim.o.stick[1] == 0.0f && !sim.o.following, what);
+                std::snprintf(what, sizeof(what), "%s, %.1f m, %d deg: it begins while you still step", k.name, level, way * 90);
+                Check(r.began > 0 && r.began <= 0.35f + 0.5f * level, what);
+            }
+        }
+    }
 
-    // Past the reach (1.2 m): the view stops at the reach while the AC catches up; what was dropped is not
-    // walked, so the AC ends under the view, never past you.
-    Sim far;
-    const FollowRun f = RunFollow(far, 1.2f);
-    const float left = Level(far.o.room);
-    Check(f.dropped > 0.0f && Near(f.acWalked + f.dropped + left, 1.2f, 0.02f),
-          "1.2 m out: walked + dropped at the reach + what is left = 1.2 m");
-    Check(f.mostAhead < 0.06f && f.acWalked < 1.2f, "1.2 m out: never past you");
-    Check(f.mostViewJump < 0.03f, "1.2 m out: the view never jumps");
-    Check(f.starts <= 2, "1.2 m out: at most one top-up");
-    Check(left < EffectiveStop(far.s) + 0.03f, "1.2 m out: the neck ends at the AC's centre");
-    Check(Near(far.room.OriginDrift(), 1.2f - left, 0.02f), "1.2 m out: the origin moved as far as you walked");
+    // Walking on across the room, 2 m at 1 m/s: the AC keeps up, never the other way.
+    Sim on;
+    on.Stand({0, 0, 0}, 1.0f);
+    float mostBehind = 0;
+    bool back = false;
+    V3 last = on.ac.pos;
+    for (int i = 1; i <= 180; ++i) {
+        const float x = 2.0f * static_cast<float>(i) / 180.0f;
+        on.Step({0, 0.015f * std::sin(x * 9), x}, {});
+        mostBehind = std::fmax(mostBehind, 8.19f * x - on.ac.pos.z);
+        if (on.ac.pos.z < last.z - 1e-4f) back = true;
+        last = on.ac.pos;
+    }
+    on.Stand({0, 0, 2.0f}, 3.0f);
+    std::printf("      walking 2 m at 1 m/s: the AC went %.1f m (%.1f asked) in %d walk(s), %.1f m behind at most\n", on.ac.pos.z, 2 * 8.19f,
+                on.room.starts(), mostBehind);
+    Check(!back && on.ac.pos.z > 0.8f * 2 * 8.19f && on.ac.pos.z < 1.7f * 2 * 8.19f, "walking 2 m: the AC walks about as far for its size, and never back");
+    Check(mostBehind < 5.0f, "walking 2 m: it is never more than 5 m behind (60 cm of yours)");
 
-    // A faster, heavier AC (12 m/s, 0.3 s of momentum): the default brake lets it coast past you, but by less
-    // than the bubble (no follow back); "brake 0.45" (about its coast) holds it.
-    Sim heavy;
-    heavy.ac.most = 12.0f;
-    heavy.ac.tau = 0.3f;
-    const FollowRun h = RunFollow(heavy, 0.55f);
-    Sim tuned;
-    tuned.ac.most = 12.0f;
-    tuned.ac.tau = 0.3f;
-    tuned.s.brake = 0.45f;
-    const FollowRun t = RunFollow(tuned, 0.55f);
-    Check(h.mostAhead < EffectiveBubble(heavy.s), "a heavy AC, default brake: past you by less than the bubble");
-    Check(t.mostAhead < 0.06f && Near(t.acWalked, 0.55f, 0.08f), "a heavy AC with brake 0.45: no overshoot");
-    Check(h.starts == 1 && t.starts <= 2, "a heavy AC: no oscillation");
+    // A step out and back: the AC goes out and comes back about as far.
+    Sim out;
+    out.Stand({0, 0, 0}, 1.0f);
+    out.Move({0, 0, 0}, {0.5f, 0, 0}, 0.6f, 0.03f);
+    out.Stand({0.5f, 0, 0}, 1.0f);
+    out.Move({0.5f, 0, 0}, {0, 0, 0}, 0.6f, 0.03f);
+    out.Stand({0, 0, 0}, 2.0f);
+    std::printf("      out half a metre and back: the AC ends %.1f m from where it stood, %d walks\n", Level(out.ac.pos), out.room.starts());
+    Check(out.room.starts() == 2 && Level(out.ac.pos) < 2.5f, "out half a metre and back: two walks, the AC about where it was");
+    const int starts = out.room.starts();
+    const V3 at = out.ac.pos;
+    out.Stand({0, 0, 0}, 5.0f);
+    Check(out.room.starts() == starts && Len(out.ac.pos - at) < 0.005f, "standing afterwards: no new walk, no creep");
+
+    // `step 1`: only as far as you went, as well as a walker of 29 m/s can.
+    Sim one;
+    one.s.step = 1.0f;
+    one.ac.analog = true;
+    const StepRun r1 = RunStep(one, {0, 0, 1}, 0.5f, 0.6f);
+    Say("step 1, speed by the stick", 0.5f, r1);
+    Check(r1.starts == 1 && r1.walked > 0.4f && r1.walked < 2.6f, "step 1: a short walk");
+
+    // The same step at the headset's rates: the same walk.
+    for (const float hz : {72.0f, 120.0f}) {
+        Sim rate;
+        rate.dt = 1.0f / hz;
+        const StepRun r = RunStep(rate, {0, 0, 1}, 0.5f, 0.6f);
+        Check(r.starts == 1 && r.walked > 0.8f * 8.19f * 0.5f && r.walked < 1.75f * 8.19f * 0.5f, hz < 100 ? "at 72 Hz: the same" : "at 120 Hz: the same");
+    }
 
     // The stick's frame a quarter turn from the view's: the push turns with it.
-    Sim frames;
-    for (int i = 0; i < 10; ++i) frames.Step({0, 0, 0}, {});
-    for (int i = 0; i < 120; ++i) {
+    RoomScale room;
+    Settings s;
+    Output o;
+    float most = 0, mostY = 0;
+    for (int i = 0; i < 160; ++i) {
         Input in;
         in.headValid = true;
-        in.headPos = HeadAt({0, 0, 0.6f * std::fmin(1.0f, i / 60.0f)}, {});
+        in.headPos = HeadAt({0, 0, 0.6f * std::fmin(1.0f, std::fmax(0.0f, (i - 80) / 54.0f))}, {});
         in.acValid = true;
         in.frameYaw = 0.0f;
         in.stickYaw = 1.5707963f;  // the stick's forward is the frame's right
         in.dt = 1.0f / 90.0f;
-        frames.o = frames.room.Step(in, frames.s);
+        o = room.Step(in, s);
+        most = std::fmin(most, o.stick[0]);
+        mostY = std::fmax(mostY, std::fabs(o.stick[1]));
     }
-    Check(frames.o.stick[0] < -0.05f && Near(frames.o.stick[1], 0.0f, 1e-3f),
-          "the push is given in the stick's frame (forward in the view = left on a stick turned a quarter right)");
+    Check(most < -0.4f && mostY < 1e-3f, "the push is given in the stick's frame (forward in the view = left on a stick turned a quarter right)");
+}
+
+// What ends a walk, and what lets none begin.
+void TestStops() {
+    auto step = [](Sim& sim) {
+        sim.Stand({0, 0, 0}, 1.0f);
+        sim.Move({0, 0, 0}, {0, 0, 0.6f}, 0.6f, 0.03f);
+    };
+    // A wall: pushed 0.7 s in vain, and not again until the next step.
+    Sim wall;
+    wall.ac.stuck = true;
+    step(wall);
+    wall.Stand({0, 0, 0.6f}, 1.5f);
+    Check(wall.room.walls() == 1 && !wall.o.following && wall.room.walk().end == End::Wall && wall.room.walk().seconds < 1.2f, "a wall: given up within 1.2 s");
+    bool pushed = false;
+    for (int i = 0; i < 900; ++i) {
+        wall.Step({0, 0, 0.6f}, {});
+        if (wall.o.stick[1] != 0.0f) pushed = true;
+    }
+    Check(!pushed && wall.room.starts() == 1, "standing at the wall 10 s: no push at all");
+    Check(wall.o.view.z > 0.4f && wall.o.view.z < 0.61f, "at the wall the view stays where you are, inside the reach");
+    wall.ac.stuck = false;
+    wall.Move({0, 0, 0.6f}, {0, 0, 0}, 0.6f, 0.03f);
+    wall.Stand({0, 0, 0}, 2.0f);
+    Check(wall.ac.pos.z < -3.5f && Level(wall.o.room) < 0.11f, "stepping back from the wall: the AC steps back, the view is at its eyes again");
+    // Along a wall.
+    Sim slide;
+    slide.ac.slideYaw = 1.4f;  // 80 degrees off your way
+    step(slide);
+    slide.Stand({0, 0, 0.6f}, 3.0f);
+    Check(slide.room.walk().end == End::Astray && Len(slide.ac.pos) < 6.0f, "a wall it slides along: given up after a few metres");
+
+    // Your own stick: at once, and what was left is not walked later.
+    Sim stick;
+    step(stick);
+    Check(stick.o.following, "(a walk under way)");
+    stick.share = 0.0f;
+    stick.Step({0, 0, 0.6f}, {});
+    Check(!stick.o.following && stick.o.stick[1] == 0.0f && stick.room.walk().end == End::Stick, "your own stick ends the walk at once");
+    stick.share = 1.0f;
+    stick.Stand({0, 0, 0.6f}, 3.0f);
+    Check(stick.room.starts() == 1, "let go again: it does not walk on");
+    Sim driven;
+    driven.share = 0.0f;
+    step(driven);
+    driven.share = 1.0f;
+    driven.Stand({0, 0, 0.6f}, 2.0f);
+    Check(driven.room.starts() == 0, "a step while your stick moves the AC: none of the AC's, nor afterwards");
+    const float slid = driven.room.slidTotal();
+    for (int i = 0; i < 90; ++i) {
+        driven.ac.pos = driven.ac.pos + V3{0, 0, 0.3f};
+        driven.Step({0, 0, 0.6f}, {});
+    }
+    Check(driven.room.slidTotal() == slid && driven.room.starts() == 0, "the AC moving by itself: the view rides along, its place inside unchanged");
+
+    // Not to walk (the air, an animation, a menu): no walk, and none for it later; one under way ends at once.
+    Sim air;
+    air.mayWalk = false;
+    step(air);
+    air.mayWalk = true;
+    air.Stand({0, 0, 0.6f}, 2.0f);
+    Check(air.room.starts() == 0 && Len(air.ac.pos) == 0.0f, "a step in the air or in an animation: no walk, nor after it");
+    air.Move({0, 0, 0.6f}, {0, 0, 0}, 0.6f, 0.03f);
+    Check(air.o.following || air.room.starts() == 1, "(the next one on the ground walks)");
+    Sim edge;
+    step(edge);
+    edge.mayWalk = false;
+    edge.Step({0, 0, 0.6f}, {});
+    Check(edge.o.stick[1] == 0.0f && !edge.o.following && edge.room.walk().end == End::NotNow, "off an edge while walking: the push is gone in that frame");
+
+    // Recentred in the middle of it.
+    Sim centre;
+    step(centre);
+    centre.room.Recentre();
+    centre.Step({0, 0, 0.6f}, {});
+    Check(centre.o.recentred && centre.o.ended && !centre.o.following && Len(centre.o.view) < 1e-5f, "a recentre ends the walk, the view at the AC's eyes");
 }
 
 void TestPlayerStick() {
@@ -366,25 +600,13 @@ void TestPlayerStick() {
     m.Merge(NAN, 0.0f, NAN, 0.5f, NAN, &x, &y);
     Check(std::isfinite(x) && std::isfinite(y), "NaN in: finite out");
 
-    // In the room: while the player's stick drives the AC (share 0), the origin does not slide, so the
-    // player's own walk carries the view as usual.
-    Sim sim;
-    for (int i = 0; i < 10; ++i) sim.Step({0, 0, 0}, {});
-    sim.Walk({0, 0, 0}, {0, 0, 0.5f});
-    sim.share = 0.0f;
-    const float before = sim.room.slidTotal();
-    for (int i = 0; i < 90; ++i) {
-        sim.ac.pos = sim.ac.pos + V3{0, 0, 0.02f};  // the player's stick walks it forward
-        sim.Step({0, 0, 0.5f}, {});
-    }
-    Check(Near(sim.room.slidTotal(), before, 1e-6f), "the player's stick moves the AC: the origin does not slide");
 }
 
 void TestRecentre() {
     Sim sim;
-    for (int i = 0; i < 10; ++i) sim.Step({0, 0, 0}, {});
+    sim.Stand({0, 0, 0}, 0.1f);
     sim.s.follow = false;
-    sim.Walk({0, 0, 0}, {0.2f, -0.1f, 0.3f}, Yaw(0.5f));
+    sim.Move({0, 0, 0}, {0.2f, -0.1f, 0.3f}, 0.5f, 0, Yaw(0.5f));
     Check(Len(sim.o.view) > 0.3f, "offset before the recentre");
     sim.room.Recentre();
     sim.Step({0.2f, -0.1f, 0.3f}, Yaw(0.5f));
@@ -405,7 +627,7 @@ void TestRecentre() {
     Check(sim.o.recentred && Len(sim.o.view) < 1e-5f, "a 1.8 m jump in one frame is a recentre, not a step");
 }
 
-void TestReachAndWall() {
+void TestReach() {
     // Follow off (seated): step 1.5 m forward; the view stops at the reach and stepping back moves it at once.
     Sim sim;
     sim.s = Parse("seated\n").settings;
@@ -414,32 +636,17 @@ void TestReachAndWall() {
     Check(sim.o.view.z < 0.6f && sim.o.view.z > 0.5f, "seated, 1.5 m forward: the view held inside the 0.6 m reach");
     Check(sim.room.starts() == 0 && Len(sim.ac.pos) < 1e-6f, "seated: the AC never follows");
     const float held = sim.o.view.z;
-    sim.Walk({0, 0, 1.5f}, {0, 0, 1.3f});
+    sim.Move({0, 0, 1.5f}, {0, 0, 1.3f}, 1.0f);
     Check(Near(held - sim.o.view.z, 0.2f, 0.05f), "stepping back 20 cm moves the view back at once");
     // Down: a deep crouch is held at the down reach.
-    sim.Walk({0, 0, 1.3f}, {0, -1.0f, 1.3f});
+    sim.Move({0, 0, 1.3f}, {0, -1.0f, 1.3f}, 1.0f);
     Check(sim.o.view.y > -0.6f, "a 1 m crouch: the view held over the 0.6 m down reach");
     // Up: standing up again comes back at once (nothing stuck under).
-    sim.Walk({0, -1.0f, 1.3f}, {0, -0.8f, 1.3f});
+    sim.Move({0, -1.0f, 1.3f}, {0, -0.8f, 1.3f}, 1.0f);
     Check(sim.o.view.y > -0.45f, "rising 20 cm: the view rises at once, nothing stuck under");
-    sim.Walk({0, -0.8f, 1.3f}, {0, 0, 1.3f});
+    sim.Move({0, -0.8f, 1.3f}, {0, 0, 1.3f}, 1.0f);
     Check(sim.o.view.y > -0.05f, "standing up again: the view comes straight back up");
 
-    // A wall: the AC cannot move. The follow pushes, notices no progress, lets go, and waits.
-    Sim wall;
-    wall.ac.stuck = true;
-    for (int i = 0; i < 10; ++i) wall.Step({0, 0, 0}, {});
-    wall.Walk({0, 0, 0}, {0, 0, 0.6f});
-    for (int i = 0; i < 2 * 90; ++i) wall.Step({0, 0, 0.6f}, {});
-    Check(wall.room.blocks() == 1 && !wall.o.following && wall.o.blocked, "a wall: the follow gives up");
-    for (int i = 0; i < 60; ++i) wall.Step({0, 0, 0.6f}, {});
-    Check(wall.o.stick[1] == 0.0f, "held at the wall: no push");
-    wall.Walk({0, 0, 0.6f}, {0, 0, 0.45f});
-    Check(!wall.o.blocked, "stepping back from the wall lets it go");
-    // Back out toward it: it pushes again after the hold, then gives up again.
-    wall.Walk({0, 0, 0.45f}, {0, 0, 0.6f});
-    for (int i = 0; i < 3 * 90; ++i) wall.Step({0, 0, 0.6f}, {});
-    Check(wall.room.blocks() == 2, "into the wall again: tried, then held again");
 }
 
 void TestBadInput() {
@@ -490,17 +697,172 @@ void TestBadInput() {
     Check(o.valid && Finite(o.view), "scale 0 (never parsed, but): finite output");
 }
 
+void TestWalkGate() {
+    Ground g;
+    g.tickMs = 1000;
+    g.read = 1;
+    auto may = [&](bool walking = false, uint64_t now = 1010) { return MayWalk(true, false, true, true, g, now, walking); };
+    Check(may() == WalkNo::None, "in play, on the ground: a step may move the AC");
+    Check(MayWalk(false, false, true, true, g, 1010, false) == WalkNo::NotInPlay && MayWalk(false, false, false, true, g, 1010, false) == WalkNo::NotInPlay,
+          "the garage, a menu, a scene: never, whatever `ground` says");
+    Check(MayWalk(true, true, false, true, g, 1010, false) == WalkNo::Still, "the game standing still: never");
+    Check(MayWalk(true, false, true, false, g, 1010, false) == WalkNo::NotRead && may(false, 1251) == WalkNo::NotRead, "not read, or read 250 ms ago: no");
+    g.airTime = 0.08f;
+    Check(may() == WalkNo::Air && may(true) == WalkNo::None, "80 ms off the ground: no walk begins, one under way goes on (a bump)");
+    g.airTime = 0.13f;
+    Check(may(true) == WalkNo::Air, "130 ms off the ground: over the edge, the walk ends");
+    g.airTime = NAN;
+    Check(may() == WalkNo::NotRead, "no number: no");
+    g.airTime = 0;
+    g.noFall = 1;
+    Check(may(true) == WalkNo::Flying, "an assault boost: no");
+    g.noFall = 0;
+    g.set = 1;
+    Check(may(true) == WalkNo::Animation, "an animation: no");
+    Check(MayWalk(true, false, false, true, g, 1010, false) == WalkNo::None, "`roomscale_ground off`: the ground is not asked");
+    g.set = 0;
+    g.read = 0;
+    Check(may() == WalkNo::NotRead, "a read that failed: no");
+}
+
+// ---- Recorded heads (not in the repo) ------------------------------------------------------------------------------------
+
+struct Pose {
+    double t = 0;
+    int64_t tick = 0;
+    rv::stereo::Pose head;
+};
+std::vector<Pose> ReadHeads(const char* file, int64_t* tickAt, char clock[16]) {
+    std::vector<Pose> out;
+    std::ifstream in(file);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        if (line[0] == '#') {
+            long long tick = 0;
+            if (sscanf_s(line.c_str(), "# tick %lld = %15s", &tick, clock, 16u) == 2) *tickAt = tick;
+            continue;
+        }
+        long long tick = 0, ns = 0;
+        Pose p;
+        if (sscanf_s(line.c_str(), "%lld,%lld,%f,%f,%f,%f,%f,%f,%f", &tick, &ns, &p.head.p.x, &p.head.p.y, &p.head.p.z, &p.head.q.x, &p.head.q.y,
+                        &p.head.q.z, &p.head.q.w) != 9)
+            continue;
+        if (p.head.p.x == 0 && p.head.p.y == 0 && p.head.p.z == 0) continue;  // no head yet
+        p.tick = tick;
+        p.t = static_cast<double>(ns) * 1e-9;
+        out.push_back(p);
+    }
+    return out;
+}
+
+// The seconds of the day in which the player was in play, from the run's rubiconvr.log beside the trace: the camera at the AC's
+// eyes, the game not standing still. Empty without a log.
+std::vector<char> ReadPlay(std::string file) {
+    std::vector<char> play;
+    file = file.substr(0, file.find_last_of("/\\") + 1) + "rubiconvr.log";
+    std::ifstream in(file);
+    std::string line;
+    while (std::getline(in, line)) {
+        int h = 0, m = 0, sec = 0;
+        if (line.size() < 20 || sscanf_s(line.c_str(), "[%d:%d:%d", &h, &m, &sec) != 3) continue;
+        if (play.empty()) play.assign(86400, 1);  // 1: not known, 2: in play, 0: not
+        char& at = play[static_cast<size_t>((h * 3600 + m * 60 + sec) % 86400)];
+        if (line.find("the AC eyes' gate OFF") != std::string::npos || line.find("; state still") != std::string::npos ||
+            line.find("; state waiting") != std::string::npos)
+            at = 0;
+        else if (at == 1 && line.find("the AC eyes' gate on") != std::string::npos) at = 2;
+    }
+    return play;
+}
+
+int PlayHeads(int argc, char** argv) {
+    for (const float bubble : {0.30f, 0.15f, 0.20f, 0.25f, 0.35f}) {
+        const bool tell = bubble == 0.30f;
+        int walks = 0, inPlay = 0;
+        double seconds = 0, played = 0;
+        for (int a = 2; a < argc; ++a) {
+            int64_t tickAt = 0;
+            char clock[16] = "";
+            const std::vector<Pose> heads = ReadHeads(argv[a], &tickAt, clock);
+            const std::vector<char> play = ReadPlay(argv[a]);
+            if (heads.size() < 2) {
+                std::printf("%s: no heads\n", argv[a]);
+                continue;
+            }
+            int h = 0, m = 0, sec = 0, ms = 0;
+            sscanf_s(clock, "%d:%d:%d.%d", &h, &m, &sec, &ms);
+            Sim sim;  // everywhere, in the menus too: more than the game would let it
+            sim.s.bubble = bubble;
+            const rv::stereo::Pose ref = heads[0].head;
+            double last = heads[0].t, playing = 0;
+            int near[4] = {};  // seconds in play whose longest movement was no step, but over 15, 20, 25, 30 cm
+            double second = last;
+            for (const Pose& p : heads) {
+                const float dt = static_cast<float>(p.t - last);
+                last = p.t;
+                if (dt <= 0) continue;
+                seconds += dt;
+                const double after = static_cast<double>(p.tick - tickAt) / 1000.0;
+                // The log says it once a second: a second beside one in play counts as play too.
+                const auto at = static_cast<size_t>(std::floor(h * 3600 + m * 60 + sec + ms * 0.001 + after));
+                const bool on = !play.empty() && (play[at % 86400] == 2 || play[(at + 1) % 86400] == 2 || play[(at + 86399) % 86400] == 2);
+                if (on) playing += dt;
+                const rv::camwrite::HeadDelta d = rv::camwrite::HeadFromXr(ref, p.head);
+                Input in;
+                in.headValid = true;
+                in.headPos = {d.pos.x, d.pos.y, d.pos.z};
+                in.headQ = d.q;
+                in.acValid = true;
+                in.acPos = sim.ac.pos;
+                in.dt = dt;
+                sim.o = sim.room.Step(in, sim.s);
+                sim.ac.Step(sim.o.stick, dt < 0.05f ? dt : 0.05f);
+                const Walk& w = sim.room.walk();
+                if (sim.o.started) {
+                    ++walks;
+                    inPlay += on;
+                    std::printf("  bubble %.2f, %s, %.1f s after %s%s: a step: %.2f m to %+.0f deg, %+.2f m up, %.2f m/s\n", bubble, argv[a], after, clock,
+                                on ? ", IN PLAY" : "", w.level, w.wayDeg, w.rose, w.peak);
+                }
+                if (sim.o.ended && tell)
+                    std::printf("      over after %.2f s (%s): you %.2f m, the AC %.1f m\n", w.seconds, EndText(w.end), w.walked, w.ac);
+                if (p.t - second > 1) {
+                    second = p.t;
+                    float rose = 0;
+                    StepNo no = StepNo::None;
+                    const float most = sim.room.watch().TakeMost(&rose, &no);
+                    if (on && no != StepNo::None)
+                        for (int i = 0; i < 4; ++i) near[i] += most >= 0.15f + 0.05f * i;
+                    if (tell && on && most >= 0.20f && no != StepNo::None)
+                        std::printf("      in play, %.1f s after: %.2f m, %+.2f m up: %s\n", after, most, rose, StepNoText(no));
+                }
+            }
+            played += playing;
+            if (tell)
+                std::printf("%s: %.0f s, %.0f in play, %d walk(s); seconds in play with a movement over 15, 20, 25, 30 cm that was none: %d %d %d %d\n",
+                            argv[a], heads.back().t - heads[0].t, playing, sim.room.starts(), near[0], near[1], near[2], near[3]);
+        }
+        std::printf("bubble %.2f: %d walk(s) in %.0f minutes of heads, %d of them in the %.0f minutes of play\n", bubble, walks, seconds / 60, inPlay,
+                    played / 60);
+    }
+    return 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 2 && !std::strcmp(argv[1], "--heads")) return PlayHeads(argc, argv);
     TestParse();
     TestMath();
-    TestBubble();
+    TestNoStep();
     TestTurning();
-    TestFollow();
+    TestStep();
+    TestStops();
+    TestWalkGate();
     TestPlayerStick();
     TestRecentre();
-    TestReachAndWall();
+    TestReach();
     TestBadInput();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

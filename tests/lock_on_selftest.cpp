@@ -76,6 +76,43 @@ void Place() {
     in.player = 2;
     in.point = {500, 6, 500};
     Check(p.Tick(in).ok, "a new player object starts over");
+    // Other legs have the point at another height: right over the feet at one height is the AC's own, not a target's.
+    for (const float up : {3.2f, 11.5f}) {
+        AcPlace other;
+        PlaceIn q;
+        q.player = 3;
+        q.dt = kDt;
+        q.physOk = true;
+        PlaceOut w;
+        for (int i = 0; i < 60; ++i) {
+            q.phys = {i * 0.8f, 0, 5};
+            q.point = {i * 0.8f + 0.1f, up, 5};
+            w = other.Tick(q);
+        }
+        Check(Near(other.Up(), up, 0.02f) && !w.target && w.apart < 0.2f, "another AC's own point, lower or higher over its feet: measured, no target");
+        Check(NearV(w.ac, {q.phys.x, kPointUp, 5}), "... and the AC's place stays what the camera is made for");
+        q.point = {q.phys.x + 20, 4, 40};
+        w = other.Tick(q);
+        Check(w.target, "... and a target is one at once");
+        q.point = {q.phys.x + 1, up - 0.5f, 6};
+        Check(!other.Tick(q).target, "... and let go again when it is back");
+    }
+    {
+        AcPlace two;
+        PlaceIn q;
+        q.player = 4;
+        q.dt = kDt;
+        q.physOk = true;
+        q.point = {0, 6.2f, 0};
+        for (int i = 0; i < 90; ++i) two.Tick(q);
+        Check(two.Up() == kPointUp, "on two legs the 6 m stay as they were");
+        q.point = {0, 6, 0};
+        for (int i = 0; i < 90; ++i) {  // an enemy that flies right over the AC, coming down
+            q.point.y = 30 - i * 0.2f;
+            two.Tick(q);
+        }
+        Check(two.Up() == kPointUp, "an enemy passing right over it is not taken for its own point");
+    }
     AcPlace never;
     PlaceIn n;
     n.point = {10, 6, 10};

@@ -20,10 +20,12 @@
 
 #include "body/DrawHide.h"
 #include "body/HeadXf.h"
+#include "common/Crumb.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "effect/SwordEffect.h"
 #include "body/Vrik.h"
+#include "platform/CrumbLive.h"
 #include "render/CamWrite.h"
 #include "render/FrameCopy.h"
 #include "render/FramePace.h"
@@ -162,9 +164,12 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (t_presentDepth != 1 || (flags & DXGI_PRESENT_TEST)) return;
     longframe::FrameStart();  // `long` in rubiconvr_pace.txt: which part of a long frame was late (off: one load each)
     exiting::OnPresent(GetTickCount64());  // a game still presenting is not closing (common/Exiting.h)
+    crumb::FrameNow();                     // where a frame stands, for the crash report (common/Crumb.h): stores only
     framecopy::NotePresent();
     nsprobe::OnPresent();  // M2 P1: the native-stereo probe's burst clock (off: returns at once)
+    crumb::At(crumb::Place::Camera);
     camwrite::OnPresent();  // M2 P2: the camera write's frame clock and its Present write (off: returns)
+    crumb::At(crumb::Place::Body);
     vrik::OnPresent();  // M3, the VRIK body's `present` hook point (off: returns at once)
     rendersize::OnPresent();  // the render size's 30 s summary (off: returns)
     drawhide::OnPresent();    // the head's draws: the next frame's looks (one store)
@@ -182,6 +187,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     if (!screen && !eyes && !native && !ui) return;
     ID3D12CommandQueue* queue = g_queue.load(std::memory_order_acquire);
     if (!queue) return;
+    crumb::At(crumb::Place::Screen);
     // Flip-model swap chains rotate their buffers: the current index is the one being presented.
     IDXGISwapChain3* swapchain3 = nullptr;
     if (FAILED(self->QueryInterface(IID_PPV_ARGS(&swapchain3))) || !swapchain3) return;
@@ -198,13 +204,16 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
             const stereo::aer::Tag tag = native ? camwrite::TagCurrentPresent() : stereo::aer::Tag{};
             const stereo::Fov& f = tag.view.fov;
             const uisplit::Camera camera{tag.world, ui::TangentsOf(f.angleLeft, f.angleRight, f.angleUp, f.angleDown)};
+            crumb::At(crumb::Place::Hud);
             uisplit::OnPresent(buffer, queue, tag.native ? &camera : nullptr);
         }
         // The VR controllers' buttons in the game's own pictures (ui/IconSwap.h; off: one load).
         icons::OnPresent(buffer, queue);
         // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
         // then holds the right eye's picture) and copies that.
+        if (native) crumb::At(crumb::Place::RightEye);
         const bool nativeEyes = native && nsreplay::OnPresent(buffer, queue);
+        crumb::At(crumb::Place::Copy);
         if (screen) framecopy::Submit(buffer, queue, nativeEyes ? nsreplay::GuardFrame() : 0);
         // The eye this image was drawn for, from the camera write's own record (xr/AerTag.h).
         if (eyes && !nativeEyes) stereo::gameeyes::Submit(buffer, queue, camwrite::TagCurrentPresent());
@@ -222,10 +231,13 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* self, UINT sync, UINT flag
     const bool frame = t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST);
     if (frame) pace::FrameQueued(g_queue.load(std::memory_order_acquire));
     if (frame) longframe::Stamp(longframe::kOurs);
+    if (frame) crumb::At(crumb::Place::GamePresent);
     const HRESULT hr = call(self, sync, flags);
+    if (frame) crumb::At(crumb::Place::Pace);
     if (frame) longframe::Stamp(longframe::kPresent);
     if (frame) pace::HoldAfterPresent();
     if (frame) longframe::Stamp(longframe::kReleased);
+    if (frame) crumb::At(crumb::Place::Game);
     return hr;
 }
 
@@ -238,10 +250,13 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* self, UINT sync, UINT fl
     const bool frame = t_presentDepth == 1 && !(flags & DXGI_PRESENT_TEST);
     if (frame) pace::FrameQueued(g_queue.load(std::memory_order_acquire));
     if (frame) longframe::Stamp(longframe::kOurs);
+    if (frame) crumb::At(crumb::Place::GamePresent);
     const HRESULT hr = call(self, sync, flags, params);
+    if (frame) crumb::At(crumb::Place::Pace);
     if (frame) longframe::Stamp(longframe::kPresent);
     if (frame) pace::HoldAfterPresent();
     if (frame) longframe::Stamp(longframe::kReleased);
+    if (frame) crumb::At(crumb::Place::Game);
     return hr;
 }
 

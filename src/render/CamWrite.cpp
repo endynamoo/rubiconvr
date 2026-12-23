@@ -10,15 +10,18 @@
 // - Everything is logged from the keeper's thread (ours, beside the watcher, which only polls); the game's
 //   threads never format or write the log.
 #include "render/CamWrite.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <d3d12.h>
+#include <tlhelp32.h>
 
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include <safetyhook.hpp>
 
@@ -33,6 +36,7 @@
 #include "camwrite/CamMath.h"
 #include "camwrite/CamTiming.h"
 #include "camwrite/FaceLook.h"
+#include "camwrite/OwnCores.h"
 #include "camwrite/StereoConfig.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
@@ -289,6 +293,10 @@ uint64_t g_stereoNoPose = 0;           // g_camLock, per second: game writes lef
 
 WritePacer g_pacer;  // g_camLock
 WriteRest g_rest;    // g_camLock
+CoreBook g_book;     // g_camLock: what the watcher did with its core between two game writes
+CoreBook::Slow g_slow[8];                      // g_camLock: long gaps, for the keeper's lines
+uint32_t g_slowCount = 0, g_slowMissed = 0;    // g_camLock
+std::atomic<bool> g_napping{false};            // the watcher is in a nap: the visits stand in for it (Covered)
 std::atomic<double> g_restUntil{0}, g_restShortest{0};  // for the log
 
 // --- AC eyes (M3, docs/AC-EYES.md; g_camLock): the newest anchor the AC eyes' own thread published
@@ -786,6 +794,7 @@ bool RoomView(const Settings& s, const CamPose& game, const CamPose& eyeBase, V3
     in.stickYaw = roomscale::YawFromForward(game.fwd.x, game.fwd.z) +
                   stickframe::MoveDeg(static_cast<uint32_t>(GetTickCount64())) * 0.017453292f;
     in.eyeScale = s.stereo ? s.st.scale : s.headCfg.scale;
+    in.inPlay = s.headCfg.anchorAc && g_haveAc && g_acGateOn;  // a step may move the AC only from its own eyes
     float v[3];
     if (!roomscale::OnCamera(in, v)) return false;
     *out = {v[0], v[1], v[2]};
@@ -1110,7 +1119,7 @@ void ApplyLocked(Source src) {
     Resolved r;
     if (!Resolve(&r)) return;
     UpdateHead(s);
-    const bool write = (s.cfg.timing & kSourceTiming[src]) != 0;
+    const bool write = Covers(s.cfg.timing, kSourceTiming[src], kTimingThread, src != kFromThread && g_napping.load(std::memory_order_acquire));
     const uint32_t testFovMask = s.test && s.cfg.hasFov ? s.cfg.fovMask : 0;
     // Stereo: this frame's eye, pose and lens, worked out once, in the first pass that needs them (the
     // watcher polls about a million times a second; only a pass that saw a game write needs them).
@@ -1297,6 +1306,11 @@ void ApplyLocked(Source src) {
         NoteGameWrite(gameSeen[c]);
         if (candidates) AddCandidate(g_cams[c].base, static_cast<uint8_t>(1 + c), c, candFrame);
         g_pacer.OnGameWrite(Ms(gameSeen[c]));
+        if (CoreBook::Slow slow; g_book.OnGameWrite(Ms(gameSeen[c]), g_rest.UsualMs(), g_rest.OverdueMs(),
+                                                       src == kFromThread ? GetCurrentProcessorNumber() : CoreBook::kSameCore, &slow)) {
+            if (g_slowCount < std::size(g_slow)) g_slow[g_slowCount++] = slow;
+            else ++g_slowMissed;
+        }
         g_rest.OnGameWrite(Ms(gameSeen[c]));
     }
     for (size_t c = 0; c < kCameraCount; ++c) {
@@ -1359,6 +1373,10 @@ struct CamLock {
 void Apply(Source src) {
     CamLock lock;
     ApplyLocked(src);
+}
+// Whether the visit at `timing` has something to do: its own word, or the watcher naps (CamTiming.h, WriteRest).
+bool Covered(uint32_t timing) {
+    return Covers(g_timing.load(std::memory_order_relaxed), timing, kTimingThread, g_napping.load(std::memory_order_acquire));
 }
 
 // Whether the cameras hold our values now: 1 yes, 0 the game's, -1 nothing of ours to compare. No lock.
@@ -1451,18 +1469,7 @@ void InstallEclHook(ID3D12CommandQueue* queue) {
 
 // ---- The switch files and the watcher thread --------------------------------------------------------------
 
-bool ReadText(const wchar_t* name, std::string* out) {
-    HANDLE f = CreateFileW((g_dir + name).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(const wchar_t* name, std::string* out) { return switches::Read(g_dir + name, out); }
 
 std::string Joined(const std::vector<std::string>& v) {
     std::string s;
@@ -1498,11 +1505,12 @@ void LogGameGraphics() {
         "VolumetricEffectQuality %ls%s",
         aa.c_str(), blur.c_str(), value(L"DepthOfField").c_str(), value(L"SSAO").c_str(),
         value(L"VolumetricEffectQuality").c_str(),
-        (aa == L"OFF" && blur == L"OFF")
-            ? ""
+        (aa == L"DISABLE" && blur == L"DISABLE") ? ""
+        : (aa == L"OFF" || blur == L"OFF")
+            ? ": the game does not know OFF for these and takes HIGH instead: write DISABLE"
             : ": the game's TAA and motion blur blend each frame with the last, which was the OTHER eye: expect "
-              "ghosting or smearing until they are off (rubiconvr_stereo.txt: gamesetting Antialiasing OFF, "
-              "gamesetting MotionBlur OFF, applied by the launcher)");
+              "ghosting or smearing until they are off (gamesetting Antialiasing DISABLE, gamesetting MotionBlur "
+              "DISABLE, applied by the launcher)");
 }
 
 // Re-reads the files; on a change, the settings are swapped under the lock (and the game's values put
@@ -1546,6 +1554,7 @@ void CheckFiles(bool first) {
         next.cfg.timing = kTimingThread;  // right after the game's own write, always
         next.cfg.windowMs = p.config.windowMs;
         next.cfg.rest = p.config.rest;
+        next.cfg.ownCores = p.config.ownCores;
         Log("cam: %ls: STEREO (alternate-eye rendering): %s%s%s", kStereoFile, Joined(p.notes).c_str(),
             p.errors.empty() ? "" : "; IGNORED: ", p.errors.empty() ? "" : Joined(p.errors).c_str());
         if (!p.config.eyes)
@@ -1665,14 +1674,22 @@ void LogSecond(double seconds, double cpuPercent, uint64_t polls) {
             g_detailCount = 0;
         }
     }
+    uint32_t overdue = 0, soon = 0;
+    double overdueMs = 0;
+    {
+        CamLock lock;
+        g_book.Take(&overdue, &soon);
+        overdueMs = g_rest.OverdueMs();
+    }
     for (int i = 0; i < details; ++i) Log("cam: frame %d after the switch: %s", i, FrameText(detail[i]).c_str());
     Log("cam: %s; presents %llu; writes by thread %llu, present %llu, main %llu, gx %llu; watcher %llu polls, CPU %.0f%% "
-        "of a core, rests until %.1f ms after a write (shortest frame of the last %d: %.1f ms)",
+        "of a core, rests until %.1f ms after a write (shortest frame of the last %d: %.1f ms); %u writes overdue (over %.1f ms), %u of them "
+        "within %.0f ms of the watcher giving its core away",
         SummaryText(s, seconds).c_str(), static_cast<unsigned long long>(presents),
         static_cast<unsigned long long>(bySource[0]), static_cast<unsigned long long>(bySource[1]),
         static_cast<unsigned long long>(bySource[2]), static_cast<unsigned long long>(bySource[3]),
         static_cast<unsigned long long>(polls), cpuPercent, g_restUntil.load(std::memory_order_relaxed), WriteRest::kGaps,
-        g_restShortest.load(std::memory_order_relaxed));
+        g_restShortest.load(std::memory_order_relaxed), overdue, overdueMs, soon, CoreBook::kSoonMs);
 
     // The game's camera and ours, for the first live camera: drift shows here (the game building on our
     // value would move its own position by our offset every frame).
@@ -1759,15 +1776,94 @@ uint64_t ThreadCpu100ns(HANDLE thread) {
     return kk + uu;
 }
 
+// A long gap between two camera writes of the game's: whether the watcher was in the way (run79), and whose window is in front.
+void LogSlow() {
+    CoreBook::Slow slow[std::size(g_slow)];
+    uint32_t n = 0, missed = 0;
+    {
+        CamLock lock;
+        n = g_slowCount;
+        std::copy(g_slow, g_slow + n, slow);
+        missed = g_slowMissed;
+        g_slowCount = g_slowMissed = 0;
+    }
+    if (!n) return;
+    DWORD process = 0;
+    const HWND front = GetForegroundWindow();  // our own call: Windows' answer (platform/BackgroundFocus.cpp)
+    if (front) GetWindowThreadProcessId(front, &process);
+    char who[64];
+    if (!front) std::snprintf(who, sizeof(who), "nobody's window");
+    else if (process == GetCurrentProcessId()) std::snprintf(who, sizeof(who), "the game");
+    else std::snprintf(who, sizeof(who), "another program's window (process %lu)", process);
+    for (uint32_t i = 0; i < n; ++i) Log("cam: slow: %s; in front: %s", SlowText(slow[i]).c_str(), who);
+    if (missed) Log("cam: slow: %u more", missed);
+}
+
 // The watcher only polls. Everything else it once did between polls (re-reading the switch files every 250 ms:
 // four file opens; the state's log lines; the once-a-second lines) is on the keeper's thread: while the watcher
 // did those it did not look at the cameras for 0.1 to 0.3 ms, and a game write in that time stayed the game's
 // for as long (the camera guard's frames: docs/CAMERA-GUARD.md).
 HANDLE g_watcherThread = nullptr;
+std::atomic<bool> g_ownCores{false};  // the watcher is kept to processors no thread of the game's is tied to
 std::atomic<uint64_t> g_polls{0};  // the watcher's passes since it started (one writer)
+
+// Keeps the watcher to processors no other thread of the process is tied to (camwrite/OwnCores.h). Windows' own lists, on the keeper's
+// thread: about 3 ms, the game waits for none of it.
+void ChooseCores(bool wanted) {
+    static uint64_t set = 0;  // what the watcher was given (0: any)
+    static bool said = false;
+    DWORD_PTR process = 0, system = 0;
+    if (!g_watcherThread || !GetProcessAffinityMask(GetCurrentProcess(), &process, &system) || !process) return;
+    const DWORD watcher = GetThreadId(g_watcherThread), pid = GetCurrentProcessId();
+    GROUP_AFFINITY home{};
+    GetThreadGroupAffinity(g_watcherThread, &home);
+    std::vector<uint64_t> threads, cores;
+    uint64_t own = 0;
+    uint32_t tied = 0;
+    if (wanted) {
+        const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap == INVALID_HANDLE_VALUE) return;
+        THREADENTRY32 e{sizeof(e)};
+        for (BOOL more = Thread32First(snap, &e); more; more = Thread32Next(snap, &e)) {
+            if (e.th32OwnerProcessID != pid || e.th32ThreadID == watcher) continue;
+            const HANDLE t = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, e.th32ThreadID);
+            if (!t) continue;
+            GROUP_AFFINITY a{};
+            if (GetThreadGroupAffinity(t, &a) && a.Group == home.Group) {
+                threads.push_back(a.Mask);
+                if ((a.Mask & process) != process) ++tied;
+            }
+            CloseHandle(t);
+        }
+        CloseHandle(snap);
+        DWORD size = 0;
+        GetLogicalProcessorInformation(nullptr, &size);
+        std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> info(size / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) + 1);
+        size = static_cast<DWORD>(info.size() * sizeof(info[0]));
+        if (GetLogicalProcessorInformation(info.data(), &size))
+            for (size_t i = 0; i < size / sizeof(info[0]); ++i)
+                if (info[i].Relationship == RelationProcessorCore) cores.push_back(info[i].ProcessorMask);
+        own = OwnCores(process, threads, cores);
+    }
+    if (own != set) {
+        if (!SetThreadAffinityMask(g_watcherThread, own ? static_cast<DWORD_PTR>(own) : process)) return;
+        set = own;
+        said = false;
+    }
+    g_ownCores.store(set != 0, std::memory_order_release);
+    if (said) return;
+    said = true;
+    if (set)
+        Log("cam: the watcher keeps to processors 0x%llX of 0x%llX: the game tied %u of its %zu threads to others, none to these; no naps in play",
+            static_cast<unsigned long long>(set), static_cast<unsigned long long>(process), tied, threads.size());
+    else
+        Log("cam: the watcher may run on any processor (%s): it naps when a write is overdue",
+            !wanted ? "`owncores off`" : tied ? "the game's threads are tied to every one of them" : "no thread of the game's is tied to one yet");
+}
 
 DWORD WINAPI Keeper(void*) {
     const exiting::ThreadScope scope("camera keeper");
+    uint64_t lastCores = 0;
     uint64_t lastFiles = 0, lastSecond = GetTickCount64(), cpuAt = ThreadCpu100ns(g_watcherThread);
     uint64_t pollsAt = g_polls.load(std::memory_order_relaxed);
     int lastStatus = kStatusOk;
@@ -1782,6 +1878,15 @@ DWORD WINAPI Keeper(void*) {
         if (tick - lastFiles >= 250) {
             lastFiles = tick;
             CheckFiles(false);
+        }
+        if (g_active.load(std::memory_order_acquire) && !exiting::Quiet() && (!lastCores || tick - lastCores >= 5000)) {
+            lastCores = tick;
+            bool wanted = false;
+            {
+                CamLock lock;
+                wanted = g_settings.cfg.ownCores;
+            }
+            ChooseCores(wanted);
         }
         const int status = g_status.load(std::memory_order_relaxed);
         if (status != lastStatus) {
@@ -1842,6 +1947,7 @@ DWORD WINAPI Keeper(void*) {
                 static_cast<unsigned long long>(freed - lastFreed));
             lastFreed = freed;
         }
+        LogSlow();
         acpath::Tick();  // The camera's path: the notes since the last look, and the CSV
         if (!g_active.load(std::memory_order_acquire)) {
             lastSecond = tick;
@@ -1872,6 +1978,8 @@ DWORD WINAPI Watcher(void*) {
         "are on a thread of their own)",
         timer ? "a high-resolution" : "no high-resolution");
     uint64_t polls = 0;
+    double awayFrom = 0, awayTo = 0;  // the last time away from the core, for g_book
+    bool wasOverdue = false;
     while (!exiting::Leaving()) {
         if (!g_active.load(std::memory_order_acquire) || exiting::Quiet()) {  // the game is closing: no more looks
             Sleep(50);
@@ -1879,21 +1987,34 @@ DWORD WINAPI Watcher(void*) {
         }
         // Poll: notices the game's writes always (the timing log), writes only with "timing thread".
         double sleepMs = 0;
-        bool mayYield = false;
+        bool mayYield = false, nap = false;
         {
             CamLock lock;
+            if (awayTo > 0) g_book.Away(awayFrom, awayTo, wasOverdue, GetCurrentProcessorNumber());
+            awayTo = 0;
             ApplyLocked(kFromThread);
             const double now = Ms(Qpc());
-            sleepMs = g_settings.cfg.windowMs > 0 ? g_pacer.SleepMs(now, g_settings.cfg.windowMs) : g_settings.cfg.rest ? g_rest.SleepMs(now) : 0;
+            const bool window = g_settings.cfg.windowMs > 0;
+            g_rest.OnOwnCores(g_ownCores.load(std::memory_order_acquire));
+            sleepMs = window ? g_pacer.SleepMs(now, g_settings.cfg.windowMs) : g_settings.cfg.rest ? g_rest.SleepMs(now) : 0;
+            if (sleepMs < 0.5) {
+                sleepMs = g_rest.NapMs(now, g_settings.cfg.rest && !window);  // a write is overdue: with `rest off` too
+                nap = sleepMs > 0;
+            }
+            wasOverdue = nap && g_pacer.lastMs >= 0 && now - g_pacer.lastMs >= g_rest.OverdueMs();
             g_restUntil.store(g_settings.cfg.rest ? g_rest.UntilMs() : 0, std::memory_order_relaxed);
             g_restShortest.store(g_rest.ShortestMs(), std::memory_order_relaxed);
-            mayYield = MayYield(g_pacer.lastMs < 0 ? -1.0 : now - g_pacer.lastMs);
+            mayYield = MayYield(g_pacer.lastMs < 0 ? -1.0 : now - g_pacer.lastMs, g_rest.OverdueMs());
         }
         g_polls.store(++polls, std::memory_order_relaxed);
         if (sleepMs >= 0.5 && timer) {
             LARGE_INTEGER due;
             due.QuadPart = -static_cast<LONGLONG>(sleepMs * 10000.0);
+            if (nap) g_napping.store(true, std::memory_order_release);
+            awayFrom = Ms(Qpc());
             if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 50);
+            awayTo = Ms(Qpc());
+            if (nap) g_napping.store(false, std::memory_order_release);
         } else if (sleepMs >= 1.0) {
             Sleep(1);
         } else {
@@ -1901,8 +2022,8 @@ DWORD WINAPI Watcher(void*) {
             // back to default and then our mod rehooks it": with native stereo's load, a SwitchToThread every poll
             // gave the core away for whole time slices, and the render thread could take the game's camera before
             // ours replaced it). And only where a game write is least likely (camwrite/CamTiming.h MayYield): in
-            // the 1 to 3 ms after this frame's cameras were written, or when the game writes none. Anywhere else
-            // a time slice given away is a time the game's camera can sit in the slot.
+            // the 1 to 3 ms after this frame's cameras were written. Anywhere else a time slice given away is a time
+            // the game's camera can sit in the slot. A write that is overdue: the naps above (WriteRest::NapMs).
             for (int i = 0; i < 32; ++i) YieldProcessor();
             if ((polls & 1023) == 0 && mayYield) SwitchToThread();
         }
@@ -1927,9 +2048,9 @@ void Settle() {
 void Start(bool vrScreen) {
     g_dir = ExeDir();
     const bool test = GetFileAttributesW((g_dir + kTestFile).c_str()) != INVALID_FILE_ATTRIBUTES;
-    const bool head = GetFileAttributesW((g_dir + kHeadFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool head = switches::There(g_dir + kHeadFile);
     const bool stereoFile = GetFileAttributesW((g_dir + kStereoFile).c_str()) != INVALID_FILE_ATTRIBUTES ||
-                            GetFileAttributesW((g_dir + kNativeFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+                            switches::There(g_dir + kNativeFile);
     if (!test && !head && !stereoFile) return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
@@ -1972,6 +2093,8 @@ void OnSwapchain(ID3D12CommandQueue* queue) {
 
 void OnPresent() {
     if (!g_enabled.load(std::memory_order_relaxed)) return;
+    // The watcher naps: what the game wrote meanwhile still belongs to the frame that ends here.
+    if (g_active.load(std::memory_order_acquire) && g_napping.load(std::memory_order_acquire) && Covered(kTimingPresent)) Apply(kFromPresent);
     g_presentSeq.fetch_add(1, std::memory_order_acq_rel);  // frame k begins: the watcher's writes now belong to it
     const int64_t now = Qpc();
     CloseFrame(now);
@@ -2008,6 +2131,16 @@ stereo::aer::Tag TagPresentBack(int back) {
     AcquireSRWLockShared(&g_logLock);
     tag = stereo::aer::TagPresent(g_log, seq, g_lag.load(std::memory_order_relaxed));
     ReleaseSRWLockShared(&g_logLock);
+    return tag;
+}
+
+stereo::aer::Tag TagOfFrame(uint64_t frame) {
+    stereo::aer::Tag tag;
+    if (!frame || !g_enabled.load(std::memory_order_relaxed) || !g_stereoOn.load(std::memory_order_acquire)) return tag;
+    AcquireSRWLockShared(&g_logLock);
+    tag = stereo::aer::TagPresent(g_log, frame, 0);
+    ReleaseSRWLockShared(&g_logLock);
+    if (tag.status != stereo::aer::TagStatus::Ok) tag.eye = stereo::aer::kNoEye;  // carried: another frame's
     return tag;
 }
 
@@ -2052,7 +2185,7 @@ void OnExecuteCommandLists(ID3D12CommandQueue* queue) {
         vrik::OnRenderFirstList();  // --- VRIK: its `render` hook point (off: returns at once) ---
         const int64_t now = Qpc();
         longframe::Stamp(longframe::kRenderList, now);
-        if (g_timing.load(std::memory_order_relaxed) & kTimingGx) Apply(kFromGx);
+        if (Covered(kTimingGx)) Apply(kFromGx);
         NoteMarker(true, now, HeldOurs());
         return;
     }
@@ -2060,7 +2193,7 @@ void OnExecuteCommandLists(ID3D12CommandQueue* queue) {
     if (longframe::On() && !presenthook::InPresent()) longframe::Stamp(longframe::kFirstList);  // the game's; in the Present it is our own list
     if (g_mainSeen.exchange(true, std::memory_order_relaxed)) return;
     const int64_t now = Qpc();
-    if (g_timing.load(std::memory_order_relaxed) & kTimingMain) Apply(kFromMain);
+    if (Covered(kTimingMain)) Apply(kFromMain);
     NoteMarker(false, now, HeldOurs());
 }
 

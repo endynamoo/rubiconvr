@@ -32,6 +32,7 @@
 #include "body/BoostSteerLive.h"
 #include "body/CamRig.h"
 #include "body/HeadXf.h"
+#include "body/Legs.h"
 #include "body/LivePlace.h"
 #include "body/LockOn.h"
 #include "bridge/Bridge.h"
@@ -40,12 +41,14 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/NewestBox.h"
+#include "common/Switches.h"
 #include "platform/CleanExit.h"
 #include "input/PadSnapshot.h"
 #include "input/StickFrame.h"
 #include "input/TurnInject.h"
 #include "probe/MatrixScan.h"
 #include "render/CamWrite.h"
+#include "roomscale/RoomScaleLive.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrInput.h"
 #include "xr/XrStereo.h"
@@ -60,6 +63,7 @@ SRWLOCK g_lock = SRWLOCK_INIT;
 Layout g_layout;  // g_lock
 std::atomic<int> g_failStreak{0};
 std::atomic<bool> g_rediscover{false};
+std::atomic<bool> g_skeletonAgain{false};  // ReadSkeletonAgain
 std::once_flag g_once;
 bool g_probe = false;  // set before the threads start
 FILE* g_probeLog = nullptr;
@@ -127,9 +131,12 @@ bool GameCamera(camwrite::CamPose* out, float* fovY = nullptr) {
     return false;
 }
 
-// The AC skeleton whose rest pose places the eyes until a moving pose is found: the first that is not
-// the base character's rig (c0000, c0001: the pilot), else the first.
+// The AC skeleton whose rest pose places the eyes until the AC's own pose is found: an AC's own copy of a skeleton
+// ("..._CSSkeleton"), else the first that is not a base character's rig (c0000, c0001), else the first. The others are the
+// game's stock for every kind of legs (runs 30 to 56 began with a tank's, head 6.84 m up, on two legs).
 const Skeleton& RestSkeleton(const std::vector<FoundSkeleton>& skels, const std::vector<int>& ac) {
+    for (int i : ac)
+        if (skels[i].skeleton.name.find("_CSSkeleton") != std::string::npos) return skels[i].skeleton;
     for (int i : ac)
         if (!BaseCharacterRig(skels[i].skeleton.name.c_str())) return skels[i].skeleton;
     return skels[ac[0]].skeleton;
@@ -247,8 +254,12 @@ struct Finder {
 std::atomic<uint32_t> g_layoutGen{0};  // --- VRIK (body/AcLayout.h): counts every published layout ---
 
 void Publish(const Layout& L) {
+    // What it stands on (body/Legs.h), only from the skeleton of its own pose: until then it may be another AC's.
+    legs::Found found;
+    if (L.ok && L.hasPose) found = legs::Find(L.skeleton.bones, L.skeleton.name);
     AcquireSRWLockExclusive(&g_lock);
     g_layout = L;
+    legs::g_kind.store(static_cast<uint8_t>(found.kind), std::memory_order_relaxed);
     g_layoutGen.fetch_add(1, std::memory_order_release);
     ReleaseSRWLockExclusive(&g_lock);
     g_failStreak.store(0, std::memory_order_relaxed);
@@ -450,6 +461,10 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
         L.skeleton = RestSkeleton(f.skels, f.acSkels);
         L.restModel = RestModel(L.skeleton);
         L.posOff = bridge::layout::kPlayerPosition;  // placeOwner: the player itself
+        const char* noPose = "";
+        if (SetKnownPose(m, skelVt, &L, &noPose))  // its own skeleton at once; else asked again each second (TryKnownPose)
+            Log("body: the AC's moving pose found at its known place at once: skeleton '%s' %d bones, %s", L.skeleton.name.c_str(), L.skeleton.Count(),
+                legs::KindText(legs::Find(L.skeleton.bones, L.skeleton.name).kind));
         Publish(L);
         f.placed = true;
         f.lastWhy.clear();
@@ -571,8 +586,8 @@ void TryKnownPose(Finder& f, uint64_t now) {
     if (SetKnownPose(bridge::Mem(), bridge::Table().Get(bridge::Addr::HkaSkeletonVtable), &L, &why)) {
         Publish(L);
         said.clear();
-        Log("body: the AC's moving pose found at its known place: %s +0x%X, skeleton '%s' %d bones", PathText(L.poseOwner).c_str(),
-            L.arrayOff, L.skeleton.name.c_str(), L.skeleton.Count());
+        Log("body: the AC's moving pose found at its known place: %s +0x%X, skeleton '%s' %d bones, %s", PathText(L.poseOwner).c_str(),
+            L.arrayOff, L.skeleton.name.c_str(), L.skeleton.Count(), legs::KindText(legs::Find(L.skeleton.bones, L.skeleton.name).kind));
         return;
     }
     if (said != why) {
@@ -580,6 +595,21 @@ void TryKnownPose(Finder& f, uint64_t now) {
         Log("body: the AC's moving pose is not at its known place yet: %s (asked again each second)", why);
     }
     (void)f;
+}
+
+// Asked for by the arms: the skeleton at the known place is another one now. Not there any more: the whole search again.
+void SkeletonAgain() {
+    if (!g_skeletonAgain.exchange(false, std::memory_order_relaxed)) return;
+    Layout L = Current();
+    if (!L.ok || !L.hasPose) return;
+    const char* why = "";
+    if (SetKnownPose(bridge::Mem(), bridge::Table().Get(bridge::Addr::HkaSkeletonVtable), &L, &why)) {
+        Publish(L);
+        Log("body: the AC's skeleton was read again: '%s', %d bones", L.skeleton.name.c_str(), L.skeleton.Count());
+    } else {
+        Log("body: the AC's skeleton is not at its known place any more (%s): finding the AC again", why);
+        g_rediscover.store(true, std::memory_order_relaxed);
+    }
 }
 
 void TryPose(Finder& f, bool detail) {
@@ -752,6 +782,7 @@ DWORD WINAPI FinderThread(void*) {
             if (!f.acSkels.empty() && !f.placed && now - f.playerSince >= static_cast<uint64_t>(kSettleMs)) SamplePlacement(f, pf);
             if (f.placed && !f.turnFound) SampleTurn(f);
             if (f.placed) TryKnownPose(f, now);
+            SkeletonAgain();
             if (f.placed && f.poseTries < 6 && now - f.lastPoseTry >= 5000) {
                 f.lastPoseTry = now;
                 TryPose(f, g_probe && f.poseTries == 0);
@@ -881,14 +912,7 @@ void PollBodyLock(uint64_t now) {
     if (now - lastCheck < 250) return;
     lastCheck = now;
     std::string text;
-    bool has = false;
-    if (FILE* f = _wfsopen((ExeDir() + bodylock::kFile).c_str(), L"rb", _SH_DENYNO)) {
-        char buf[2048];
-        const size_t got = std::fread(buf, 1, sizeof(buf), f);
-        std::fclose(f);
-        text.assign(buf, got);
-        has = true;
-    }
+    const bool has = switches::Read(ExeDir() + bodylock::kFile, &text);
     if (has == g_blHadFile && text == g_blText) return;
     g_blHadFile = has;
     g_blText = text;
@@ -1255,6 +1279,7 @@ DWORD WINAPI AnchorThread(void*) {
         // yaw the right stick turns).
         float lockYawDeg = 0;
         const bool lockView = BodyLockTick(s.tick, tunedOk && g_tune.src == FaceSrc::CamRot, tunedYaw, lr, &lockYawDeg);
+        roomscale::GroundTick(rig.chrIsPlayer ? rig.player : 0, s.tick);  // --- Room scale (docs/ROOM-SCALE.md 3) ---
         {  // --- The assault boost steered with the head, up and down (body/BoostSteerLive.h, docs/BOOST-STEER.md) ---
             booststeer::Reads br;
             br.now = s.tick;
@@ -1267,6 +1292,7 @@ DWORD WINAPI AnchorThread(void*) {
             br.still = stereo::gameeyes::SceneStill() || g_bl.state() == bodylock::State::Still;
             booststeer::Tick(br);
         }
+        bool matrixMissed = false;
         AcquireSRWLockShared(&g_lock);
         if (!g_layout.ok) {
             s.why = ReadFailText(ReadFail::NoLayout);
@@ -1288,6 +1314,10 @@ DWORD WINAPI AnchorThread(void*) {
                     // The physics is not read and +0x5F0 is a target's point, or nowhere the AC can be: a missed read
                     // (the camera holds its last anchor), never the enemy's place.
                     s.why = "the AC's physics module is not read, and PlayerIns +0x5F0 is not where the AC can be (a target's point?)";
+                } else if (r == ReadFail::None && !rigOk && xfSource == static_cast<int>(headxf::Source::Body)) {
+                    // Without the character's matrix the head would be put on +0x5F0, 6 m too high: a missed read as well.
+                    s.why = "the AC's physics module is not read: its matrix places the eyes";
+                    matrixMissed = true;
                 } else if (r == ReadFail::None) {
                     headxf::DrawHead drawn;
                     const bool drawOk = xfSource == static_cast<int>(headxf::Source::Draw) && headxf::LatestDraw(&drawn);
@@ -1459,8 +1489,8 @@ DWORD WINAPI AnchorThread(void*) {
             }
             headxf::PushRead(fr);
         }
-        // About a second of failed reads with a layout: the finder looks again.
-        if (s.valid || !hadLayout) {
+        // About a second of failed reads with a layout: the finder looks again (not when the layout itself was read well).
+        if (s.valid || !hadLayout || matrixMissed) {
             g_failStreak.store(0, std::memory_order_relaxed);
         } else if (g_failStreak.fetch_add(1, std::memory_order_relaxed) > 90) {
             g_rediscover.store(true, std::memory_order_relaxed);
@@ -1567,6 +1597,8 @@ uint32_t CopyLayout(body::Layout* out) {
     ReleaseSRWLockShared(&g_lock);
     return gen;
 }
+
+void ReadSkeletonAgain() { g_skeletonAgain.store(true, std::memory_order_relaxed); }
 // --- end VRIK ---
 
 bool Peek(Anchor* out, const char** why) {

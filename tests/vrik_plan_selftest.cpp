@@ -63,9 +63,9 @@ int main() {
               "test raise with every one of its words (CRLF lines)");
         Check(Has(p.notes, "L_ForeArm") && Has(p.notes, "render") && Has(p.notes, "alone"), "... and the note says them");
         p = ParseConfig("test raise");
-        Check(p.config.test && p.config.at == Hook::Camera && p.config.space == Space::Both && p.config.bone == "R_UpperArm" &&
+        Check(p.config.test && p.config.at == Hook::Pose && p.config.space == Space::Both && p.config.bone == "R_UpperArm" &&
                   p.config.axis == 2 && p.config.deg == 60 && p.config.subtree,
-              "test raise alone: the right upper arm, 60 deg about z, at camera, both arrays");
+              "test raise alone: the right upper arm, 60 deg about z, at pose, both arrays");
         for (const char* at : {"camera", "present", "render", "pose"}) {
             p = ParseConfig(std::string("test raise\nat ") + at);
             Check(std::string(HookText(p.config.at)) == at && p.errors.empty(), at);
@@ -80,6 +80,14 @@ int main() {
                   a.limits.shoulderDeg == 120 && a.smooth == 0.05f && a.weight == 0.8f && !a.left && a.right && a.fingers &&
                   a.fingerDeg == 45 && a.fingerFlip && p.errors.empty(),
               "arms on with every one of its words");
+        // A file with nothing but `arms on` is what a new player has: the values the owner plays with.
+        p = ParseConfig("arms on\n");
+        Check(p.config.at == Hook::Pose && p.config.armLength == 1.1f && p.config.aimOffset[0][0] == -22 && p.config.aimOffset[1][0] == -22 &&
+                  p.config.torsoLimitDeg == 180 && p.config.muzzle[0] == 3.6f && p.config.muzzle[1] == 0.37f && p.config.bareHands && p.config.anyParts,
+              "`arms on` alone: the tested values");
+        p = ParseConfig("arms on\nbare_hands off\nany_parts off\n");
+        Check(!p.config.bareHands && !p.config.anyParts && p.errors.empty() && Has(p.notes, "bare_hands off") && Has(p.notes, "any_parts off"),
+              "bare_hands off, any_parts off: as it was before them");
         p = ParseConfig("arms on\nscale 5\nscale auto\n");
         Check(p.config.autoScale, "scale auto after a number: auto again");
         p = ParseConfig("arms off\nprobe off\n");
@@ -87,7 +95,7 @@ int main() {
         p = ParseConfig("arms on\ntest raise\n");
         Check(p.config.arms && !p.config.test && Has(p.errors, "arms on is used"), "both writers asked for: arms, and it says so");
         p = ParseConfig("arms on\nat nowhere\nspace sideways\nscale 1000\ndeg 999\nwobble 3\nhinge w\nlimit 170 30 120\nelbow 0 0 0\n");
-        Check(p.config.arms && p.config.at == Hook::Camera && p.config.space == Space::Both && p.config.autoScale && p.config.deg == 60 &&
+        Check(p.config.arms && p.config.at == Hook::Pose && p.config.space == Space::Both && p.config.autoScale && p.config.deg == 60 &&
                   p.config.hinge == 0 && p.config.limits.elbowMinDeg == 20 && p.config.elbowDown == 0.8f,
               "words that make no sense change nothing");
         Check(Has(p.errors, "line 2") && Has(p.errors, "line 3") && Has(p.errors, "line 4") && Has(p.errors, "line 5") &&

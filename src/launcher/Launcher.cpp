@@ -1,4 +1,5 @@
-// RubiconVR.exe: the Rubicon Eyes launcher (M0). One button, "Start in VR":
+// RubiconVR.exe: the Rubicon Eyes launcher. This file is the start itself and the command line; the window is Shell.cpp,
+// its pages Pages.cpp (docs/LAUNCHER-DESIGN.md). Play, or --start:
 //   1. finds the game through Steam's libraries (Vdf.h);
 //   2. refuses while Easy Anti-Cheat, the game itself, or no Steam is running (detection only:
 //      it never stops, changes or blocks Easy Anti-Cheat; LaunchRules.h);
@@ -15,24 +16,24 @@
 // The game's code is never changed from here (it ships Arxan anti-tamper); only our DLL is loaded.
 //   Before 4 (headset resolution): asks the OpenXR runtime for the headset's recommended per-eye
 //   size (an instance, no session), multiplies it by the player's percentage (launcher.ini "scale",
-//   the window's -10% / +10%, --scale N), and writes that size into the game's GraphicsConfig.xml
+//   the Graphics page, --scale N), and writes that size into the game's GraphicsConfig.xml
 //   after backing it up into %LOCALAPPDATA%\RubiconVR\graphics-backups (the very first backup is kept
-//   forever; "Restore my graphics settings" and --restore-graphics put it back). No headset: the
+//   forever; Restore on the Graphics page and --restore-graphics put it back). No headset: the
 //   game's settings stay as they are. GameResolution.h, GraphicsConfig.h and Ini.h hold the logic.
-//   Then (M2 P3, a developer's test switch): `gamesetting Name VALUE` lines in Game\rubiconvr_stereo.txt
-//   are written into the same file, after another backup (camwrite/StereoConfig.h; e.g. TAA off).
+//   Then the game's own graphics values for VR go into the same file, after another backup (SettingsStart.h).
+//   What the player had before is noted (GraphicsSession.h) and put back when the window sees the game end, or at the
+//   next start.
 // RubiconVR.exe --dry-run does 1 and 2, reads the headset, and prints what it would do, starting and
 // writing nothing but its log; --start does all of it without the window (a developer's test cycle),
 // printing each step. The log: %LOCALAPPDATA%\RubiconVR\launcher.log.
 // Other switches: --scale N (saves the percentage, 50..200 in steps of 10; with --dry-run only used
-// for that run), --restore-graphics (puts the first GraphicsConfig.xml backup back).
+// for that run), --restore-graphics (puts the first GraphicsConfig.xml backup back), --page NAME (opens the window there),
+// --shot NAME FILE.png [--percent 150] [--tall] (draws that page into a picture, with example values; starts, reads and changes nothing).
 //
 // Small patterns follow Genkō: Fallen Tsushima's launcher (endynamoo/tsushimavr, MIT, same author),
 // src/launcher/Launcher.cpp at commit 088f0ed6b: the Steam folder search (FindGame), the process
-// snapshot (GameRunning), ExeDir/WithSlash, and its plain one-paragraph messages. Its pages are not
-// ported.
+// snapshot (GameRunning), ExeDir/WithSlash, and its plain one-paragraph messages.
 #include <windows.h>
-#include <commctrl.h>
 #include <sal.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -40,6 +41,7 @@
 
 #include <openxr/openxr.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -50,17 +52,21 @@
 
 #include "common/LogFormat.h"
 #include "launcher/GameResolution.h"
-#include "camwrite/StereoConfig.h"
 #include "render/RenderSizeMath.h"
 #include "launcher/GraphicsConfig.h"
+#include "launcher/GraphicsSession.h"
 #include "launcher/Ini.h"
+#include "launcher/InstallUi.h"
 #include "launcher/LaunchRules.h"
+#include "launcher/Report.h"
+#include "launcher/RunWatch.h"
+#include "launcher/SettingsStart.h"
+#include "launcher/Shell.h"
+#include "launcher/Start.h"
 #include "launcher/Vdf.h"
 #include "mod_version.h"
 
-namespace {
-
-using namespace rv;
+namespace rv::start {
 
 // --- Text and files -------------------------------------------------------------------------
 
@@ -132,8 +138,13 @@ std::string ReadText(const std::wstring& path) {
 // --- The log: %LOCALAPPDATA%\RubiconVR\launcher.log ---------------------------------------------
 // One short write per line (the launcher writes few); past 1 MB it moves to launcher.1.log.
 
-std::wstring g_dataDir;  // %LOCALAPPDATA%\RubiconVR\ (created at start)
-int g_scale = 100;       // the game's resolution in percent of the headset's (launcher.ini "scale")
+static std::wstring g_dataDir;    // %LOCALAPPDATA%\RubiconVR\ (created at start)
+std::atomic<int> g_scale{100};  // the game's resolution in percent of the headset's (launcher.ini "scale")
+
+std::wstring DataDir() { return g_dataDir; }
+
+static std::atomic<bool> g_logStopped{false};
+void StopLog() { g_logStopped = true; }
 
 void Log(_Printf_format_string_ const char* fmt, ...) {
     char line[2048];
@@ -147,7 +158,7 @@ void Log(_Printf_format_string_ const char* fmt, ...) {
     const size_t n = logformat::Stamp(stamped, sizeof(stamped), now.wHour, now.wMinute, now.wSecond,
                                       now.wMilliseconds, line);
     OutputDebugStringA(stamped);
-    if (g_dataDir.empty()) return;
+    if (g_dataDir.empty() || g_logStopped) return;
     const std::wstring path = g_dataDir + L"launcher.log";
     WIN32_FILE_ATTRIBUTE_DATA info{};
     if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) && info.nFileSizeLow > (1u << 20)) {
@@ -188,13 +199,7 @@ void OpenOutput() {
 
 // --- Finding the game ---------------------------------------------------------------------
 
-struct Game {
-    std::wstring dir;  // ...\Game\ (ends in a slash); empty when not found
-    std::wstring exe;  // dir + armoredcore6.exe
-    size_t librariesSearched = 0;
-};
-
-Game FindGame() {
+static Game FindInSteam() {
     Game game;
     wchar_t steamPath[MAX_PATH]{};
     DWORD size = sizeof(steamPath);
@@ -223,6 +228,19 @@ Game FindGame() {
         }
         Log("find: but %s is missing", Utf8(dir + launch::kGameExe).c_str());
     }
+    return game;
+}
+
+// The folder the player chose (launcher.ini "game_dir"), when Steam's own lists do not name the game.
+Game FindGame() {
+    Game game = FindInSteam();
+    if (!game.dir.empty()) return game;
+    const std::wstring chosen = Wide(ini::Get(ReadText(g_dataDir + L"launcher.ini"), "game_dir").value_or(""));
+    if (chosen.empty()) return game;
+    const std::wstring dir = WithSlash(chosen);
+    const bool there = Exists(dir + launch::kGameExe);
+    Log("find: launcher.ini's game_dir %s: %s", Utf8(dir).c_str(), there ? "the game is there" : "no game there");
+    if (there) game.dir = dir, game.exe = dir + launch::kGameExe;
     return game;
 }
 
@@ -396,14 +414,6 @@ bool SaveScale(int percent) {
 
 // --- The headset: its recommended per-eye size, from the OpenXR runtime ---------------------
 
-struct Headset {
-    bool found = false;
-    std::string runtime;  // "VirtualDesktopXR 1.0.10"
-    std::string system;   // the runtime's name for the headset
-    int eyeWidth = 0, eyeHeight = 0, maxWidth = 0, maxHeight = 0;
-    std::wstring why;  // when !found, for the player
-};
-
 std::string XrVersion(XrVersion v) {
     return std::to_string(XR_VERSION_MAJOR(v)) + "." + std::to_string(XR_VERSION_MINOR(v)) + "." +
            std::to_string(XR_VERSION_PATCH(v));
@@ -468,7 +478,7 @@ Headset ReadHeadset() {
 
 // ReadHeadset on its own thread, waited for up to `seconds`: a runtime that hangs (SteamVR starting
 // up) never hangs the launcher.
-Headset ProbeHeadset(DWORD seconds) {
+Headset ProbeHeadset(unsigned long seconds) {
     auto result = std::make_shared<Headset>();
     auto* arg = new std::shared_ptr<Headset>(result);
     HANDLE thread = CreateThread(
@@ -551,6 +561,36 @@ bool GameRunning() { return launch::CheckProcesses(RunningPrograms()).gameRunnin
 
 bool BackupGraphics();
 
+// The player's own graphics settings come back after the game (GraphicsSession.h): for each value we change, a ledger in our
+// data folder keeps what the player had. Written before the game's file is.
+std::wstring LedgerPath() { return g_dataDir + gfx::kLedgerFile; }
+
+bool KeepPlayersSettings(const std::string& now, const std::string& next) {
+    const res::Size monitor{GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};  // the game shrinks what is larger
+    if (WriteWhole(LedgerPath(), gfx::Record(ReadText(LedgerPath()), now, next, monitor))) return true;
+    Log("graphics: not changed: the player's own values could not be noted in %s", Utf8(LedgerPath()).c_str());
+    return false;
+}
+
+// At the next start before anything else, and when the window sees that the game has ended.
+void PutBackGraphics() {
+    if (g_dataDir.empty()) return;
+    const std::string ledger = ReadText(LedgerPath());
+    if (ledger.empty() || GameRunning()) return;  // never while the game runs: it writes the file when it closes
+    const gfx::Back back = gfx::PutBack(ReadText(GraphicsFile()), ledger);
+    if (!back.ok) {
+        Log("graphics: put back: not done: %s", Utf8(back.why).c_str());
+        return;  // the ledger stays, for the next time
+    }
+    if (back.changed && !WriteWhole(GraphicsFile(), back.bytes)) return;
+    DeleteFileW(LedgerPath().c_str());
+    std::wstring put, left;
+    for (const std::wstring& v : back.put) put += (put.empty() ? L"" : L", ") + v;
+    for (const std::wstring& v : back.left) left += (left.empty() ? L"" : L", ") + v;
+    Log("graphics: put back: %s; changed meanwhile and left alone: %s", put.empty() ? "nothing" : Utf8(put).c_str(),
+        left.empty() ? "nothing" : Utf8(left).c_str());
+}
+
 // Backs up GraphicsConfig.xml, then writes `size` into it. `dryRun`: says what it would do. Returns
 // a line for the player; never stops the start (the game then keeps its own settings).
 std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
@@ -558,7 +598,7 @@ std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
     const std::string bytes = ReadText(path);
     if (bytes.empty()) {
         Log("graphics: %s not there yet (a first start): the game picks its own resolution", Utf8(path).c_str());
-        return L"The game has no graphics settings yet (a first start): its own resolution this time.";
+        return kFirstTime;
     }
     const gfx::Edit edit = gfx::SetResolution(bytes, size);
     Log("graphics: %s: ScreenMode %s, window %s, QualitySetting %s (left as it is)", Utf8(path).c_str(),
@@ -600,6 +640,7 @@ std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
         return L"The game's graphics settings were not changed (the game is running or no data folder).";
     }
     if (!BackupGraphics()) return L"The game's graphics settings could not be backed up, so they were not changed.";
+    if (!KeepPlayersSettings(bytes, edit.bytes)) return L"The game's graphics settings could not be noted down, so they were not changed.";
     if (!WriteWhole(path, edit.bytes)) {
         return L"The game's graphics settings could not be written (see the log); they are as they were.";
     }
@@ -608,50 +649,43 @@ std::wstring ApplyGameResolution(res::Size size, bool dryRun) {
     return L"The game's resolution: " + edit.oldSize + L" -> " + sizeText + L" (your old settings are backed up)." + note;
 }
 
-// M2 P3's test switch: rubiconvr_stereo.txt next to the game with `gamesetting Name VALUE` lines
-// (camwrite/StereoConfig.h), e.g. Antialiasing OFF and MotionBlur OFF while the eyes alternate. Backed
-// up first, like the resolution. Nothing without the file or without such lines.
-std::wstring ApplyStereoGameSettings(const std::wstring& gameDir, bool dryRun) {
-    // The alternating-eye file's lines, then native stereo's (rubiconvr_native.txt), both as written.
-    const std::string text = ReadText(gameDir + camwrite::kStereoFile) + "\n" + ReadText(gameDir + camwrite::kNativeFile);
-    if (text.size() <= 1) return L"";
-    const camwrite::StereoParse parse = camwrite::ParseStereoConfig(text);
-    if (parse.config.gameSettings.empty()) return L"";
-    std::vector<std::pair<std::wstring, std::wstring>> values;
+// The game's own graphics values for VR (settings::StartValues, SettingsStart.h): the tested set that ships, or, where a
+// developer has put rubiconvr_stereo.txt / rubiconvr_native.txt beside the game, those files' `gamesetting` lines and nothing
+// else. Backed up and noted first, like the resolution, so the player's own come back after the game.
+std::wstring ApplyGameValues(const std::wstring& gameDir, bool dryRun) {
+    const settings::Values values = settings::StartValues(gameDir);
+    if (values.empty()) return L"";
     std::wstring wanted;
-    for (const auto& [name, value] : parse.config.gameSettings) {
-        values.emplace_back(Wide(name), Wide(value));
-        wanted += (wanted.empty() ? L"" : L", ") + Wide(name) + L" " + Wide(value);
-    }
+    for (const auto& [name, value] : values) wanted += (wanted.empty() ? L"" : L", ") + name + L" " + value;
     const std::wstring path = GraphicsFile();
     const std::string bytes = ReadText(path);
     if (bytes.empty()) {
-        Log("graphics: stereo test: %s not there: %s not set", Utf8(path).c_str(), Utf8(wanted).c_str());
-        return L"Stereo test settings (" + wanted + L") not set: the game has no graphics settings yet.";
+        Log("graphics: values: %s not there: %s not set", Utf8(path).c_str(), Utf8(wanted).c_str());
+        return L"";  // ApplyGameResolution said it already (kFirstTime)
     }
     const gfx::ValuesEdit edit = gfx::SetValues(bytes, values);
     std::wstring missing;
     for (const std::wstring& m : edit.missing) missing += (missing.empty() ? L"" : L", ") + m;
-    if (!missing.empty()) Log("graphics: stereo test: not in the file (skipped): %s", Utf8(missing).c_str());
+    if (!missing.empty()) Log("graphics: values: not in the file (skipped): %s", Utf8(missing).c_str());
     if (!edit.ok) {
-        Log("graphics: stereo test: not changed: %s", Utf8(edit.why).c_str());
-        return L"Stereo test settings not set (" + edit.why + L").";
+        Log("graphics: values: not changed: %s", Utf8(edit.why).c_str());
+        return L"The graphics values were not set (" + edit.why + L").";
     }
     std::wstring changes;
     for (const std::wstring& c : edit.set) changes += (changes.empty() ? L"" : L", ") + c;
     if (!edit.changed) {
-        Log("graphics: stereo test: %s already set", Utf8(wanted).c_str());
-        return L"Stereo test settings already set: " + wanted + L".";
+        Log("graphics: values: %s already set", Utf8(wanted).c_str());
+        return L"The graphics values for VR are set already.";
     }
-    if (dryRun) return L"Would set the stereo test settings in " + path + L": " + changes + L" (after a backup).";
+    if (dryRun) return L"Would set these graphics values in " + path + L": " + changes + L" (after a backup).";
     if (g_dataDir.empty() || GameRunning() || !BackupGraphics()) {
-        Log("graphics: stereo test: not written (no data folder, the game running, or no backup)");
-        return L"Stereo test settings not set (the game is running or no backup could be made).";
+        Log("graphics: values: not written (no data folder, the game running, or no backup)");
+        return L"The graphics values were not set (the game is running or no backup could be made).";
     }
-    if (!WriteWhole(path, edit.bytes)) return L"Stereo test settings could not be written (see the log).";
-    Log("graphics: stereo test (%ls / %ls): %s", camwrite::kStereoFile, camwrite::kNativeFile, Utf8(changes).c_str());
-    return L"Stereo test settings from " + std::wstring(camwrite::kStereoFile) + L" / " + camwrite::kNativeFile + L": " + changes +
-           L" (your settings are backed up; --restore-graphics puts the first backup back).";
+    if (!KeepPlayersSettings(bytes, edit.bytes)) return L"The graphics values could not be noted down, so they were not set.";
+    if (!WriteWhole(path, edit.bytes)) return L"The graphics values could not be written (see the log).";
+    Log("graphics: values: %s", Utf8(changes).c_str());
+    return L"Graphics values set for VR. Your own come back after the game.";
 }
 
 // GraphicsConfig.xml into a new timestamped folder of graphics-backups (old ones pruned; the first kept).
@@ -694,6 +728,7 @@ std::wstring RestoreGraphics() {
         Log("graphics: restore from %s failed", Utf8(from).c_str());
         return L"Your graphics settings could not be restored (see the log).";
     }
+    DeleteFileW(LedgerPath().c_str());  // everything is the player's again
     Log("graphics: restored %s from %s (%zu bytes)", Utf8(GraphicsFile()).c_str(), Utf8(from).c_str(), bytes.size());
     return L"Your graphics settings from before Rubicon Eyes (" + backups.front() + L") are back.";
 }
@@ -775,13 +810,6 @@ bool InjectMod(const PROCESS_INFORMATION& pi, const std::wstring& dll, std::wstr
 }
 
 // --- Start in VR --------------------------------------------------------------------------
-
-struct Outcome {
-    bool started = false;  // the game runs with the mod (a dry run: would)
-    std::wstring message;  // for the window
-};
-
-using Status = std::function<void(const std::wstring&)>;
 
 // After the resume: Steam may restart the game through its own path (SteamAPI_RestartAppIfNecessary,
 // docs/RE-NOTES.md), which ends our process and starts start_protected_game.exe with Easy
@@ -885,7 +913,7 @@ Outcome StartInVr(bool dryRun, const Status& status) {
                std::to_wstring(launch::BackupsToPrune(names, launch::kBackupsKept).size()) +
                L" (the first backup and the newest 10 are kept)");
         if (gameSize.Valid()) status(ApplyGameResolution(gameSize, true));
-        if (const std::wstring line = ApplyStereoGameSettings(game.dir, true); !line.empty()) status(line);
+        if (const std::wstring line = ApplyGameValues(game.dir, true); !line.empty()) status(line);
         status(L"Would start (suspended): \"" + game.exe + L"\" in " + game.dir);
         status(L"With SteamAppId=1888160 and SteamGameId=1888160 in its environment (" +
                std::to_wstring(launch::SplitEnvironmentBlock(env.c_str()).size()) + L" variables)");
@@ -901,8 +929,9 @@ Outcome StartInVr(bool dryRun, const Status& status) {
         out.message = why;
         return out;
     }
+    PutBackGraphics();
     if (gameSize.Valid()) status(ApplyGameResolution(gameSize, false));
-    if (const std::wstring line = ApplyStereoGameSettings(game.dir, false); !line.empty()) status(line);
+    if (const std::wstring line = ApplyGameValues(game.dir, false); !line.empty()) status(line);
 
     status(L"Starting the game offline (without Easy Anti-Cheat)...");
     STARTUPINFOW si{sizeof(si)};
@@ -916,6 +945,13 @@ Outcome StartInVr(bool dryRun, const Status& status) {
         return out;
     }
     Log("start: game process %lu created suspended, SteamAppId/SteamGameId 1888160", pi.dwProcessId);
+
+    // From here on a watcher outside the game sees how it ends (docs/CRASH-REPORT.md). The start never depends on it.
+    if (report::KnowsWords()) {
+        runwatch::Begin(pi.hProcess, pi.dwProcessId,
+                        {g_dataDir, L"", std::string(RUBICONVR_VERSION) + " (" + RUBICONVR_COMMIT + ")", report::StartedFromWindow(),
+                         [](const std::string& line) { Log("%s", line.c_str()); }});
+    }
 
     status(L"Loading Rubicon Eyes into the game...");
     // The mod sets this once its early hooks are in (the render size's monitor answers); the game
@@ -951,176 +987,10 @@ Outcome StartInVr(bool dryRun, const Status& status) {
     return out;
 }
 
-// --- The window ---------------------------------------------------------------------------
+}  // namespace rv::start
 
-constexpr UINT kStatusMessage = WM_APP + 1;  // lParam: a new std::wstring, the window deletes it
-constexpr UINT kDoneMessage = WM_APP + 2;    // lParam: a new std::wstring
-constexpr UINT kHeadsetMessage = WM_APP + 3; // lParam: a new Headset
-constexpr int kStartId = 101;
-constexpr int kLogId = 102;
-constexpr int kScaleDownId = 103;
-constexpr int kScaleUpId = 104;
-constexpr int kRestoreId = 105;
-
-HWND g_window = nullptr;
-HWND g_status = nullptr;
-HWND g_start = nullptr;
-HWND g_resolution = nullptr;
-HFONT g_font = nullptr;
-std::wstring g_statusText;
-bool g_busy = false;
-bool g_headsetKnown = false;
-Headset g_headset;
-
-void SetStatus(const std::wstring& text) {
-    g_statusText = text;
-    SetWindowTextW(g_status, g_statusText.c_str());
-}
-
-void ShowResolution() {
-    const std::wstring scale = L"Scale " + std::to_wstring(g_scale) + L"%. ";
-    SetWindowTextW(g_resolution, (scale + (g_headsetKnown ? HeadsetLine(g_headset, g_scale)
-                                                          : std::wstring(L"Looking for the headset...")))
-                                     .c_str());
-}
-
-DWORD WINAPI HeadsetThread(void*) {
-    PostMessageW(g_window, kHeadsetMessage, 0, reinterpret_cast<LPARAM>(new Headset(ProbeHeadset(20))));
-    return 0;
-}
-
-DWORD WINAPI StartThread(void*) {
-    const Outcome outcome = StartInVr(false, [](const std::wstring& line) {
-        PostMessageW(g_window, kStatusMessage, 0, reinterpret_cast<LPARAM>(new std::wstring(line)));
-    });
-    PostMessageW(g_window, kDoneMessage, 0, reinterpret_cast<LPARAM>(new std::wstring(outcome.message)));
-    return 0;
-}
-
-LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    switch (msg) {
-        case WM_COMMAND:
-            if (LOWORD(wParam) == kStartId && !g_busy) {
-                g_busy = true;
-                EnableWindow(g_start, FALSE);
-                SetStatus(L"Starting...");
-                if (HANDLE thread = CreateThread(nullptr, 0, StartThread, nullptr, 0, nullptr)) {
-                    CloseHandle(thread);
-                } else {
-                    g_busy = false;
-                    EnableWindow(g_start, TRUE);
-                    SetStatus(L"Could not start (no thread).");
-                }
-            } else if (LOWORD(wParam) == kLogId) {
-                ShellExecuteW(hwnd, L"open", (g_dataDir + L"launcher.log").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            } else if ((LOWORD(wParam) == kScaleDownId || LOWORD(wParam) == kScaleUpId) && !g_busy) {
-                g_scale = res::StepScale(g_scale, LOWORD(wParam) == kScaleUpId ? 1 : -1);
-                SaveScale(g_scale);
-                ShowResolution();
-            } else if (LOWORD(wParam) == kRestoreId && !g_busy) {
-                SetStatus(RestoreGraphics());
-            }
-            return 0;
-        case kHeadsetMessage: {
-            std::unique_ptr<Headset> headset(reinterpret_cast<Headset*>(lParam));
-            g_headset = *headset;
-            g_headsetKnown = true;
-            ShowResolution();
-            return 0;
-        }
-        case kStatusMessage:
-        case kDoneMessage: {
-            std::wstring* text = reinterpret_cast<std::wstring*>(lParam);
-            SetStatus(*text);
-            delete text;
-            if (msg == kDoneMessage) {
-                g_busy = false;
-                EnableWindow(g_start, TRUE);
-            }
-            return 0;
-        }
-        case WM_CTLCOLORSTATIC:
-            SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
-            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
-        case WM_CLOSE:
-            // Closing mid-start could leave a suspended game behind: the start finishes first.
-            if (g_busy) {
-                SetStatus(g_statusText + L"\n\n(Please wait: the start is still running.)");
-                return 0;
-            }
-            DestroyWindow(hwnd);
-            return 0;
-        case WM_DESTROY:
-            PostQuitMessage(0);
-            return 0;
-        default:
-            return DefWindowProcW(hwnd, msg, wParam, lParam);
-    }
-}
-
-int RunWindow(HINSTANCE instance) {
-    INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_STANDARD_CLASSES};
-    InitCommonControlsEx(&icc);
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = WindowProc;
-    wc.hInstance = instance;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));  // Launcher.rc
-    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-    wc.lpszClassName = L"RubiconVRLauncher";
-    RegisterClassW(&wc);
-
-    const UINT dpi = GetDpiForSystem();
-    auto px = [dpi](int v) { return MulDiv(v, static_cast<int>(dpi), 96); };
-    NONCLIENTMETRICSW metrics{sizeof(metrics)};
-    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi);
-    g_font = CreateFontIndirectW(&metrics.lfMessageFont);
-
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT frame{0, 0, px(520), px(348)};
-    AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
-    g_window = CreateWindowExW(0, wc.lpszClassName, L"Rubicon Eyes", style, CW_USEDEFAULT, CW_USEDEFAULT,
-                               frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, nullptr);
-    if (!g_window) return 1;
-    const std::wstring intro = L"Rubicon Eyes " + Wide(RUBICONVR_VERSION) +
-                               L": Armored Core VI in VR.\nVR play is offline, without Easy Anti-Cheat. Your saves "
-                               L"are backed up before each start.";
-    HWND label = CreateWindowExW(0, L"STATIC", intro.c_str(), WS_CHILD | WS_VISIBLE, px(16), px(14), px(488), px(44),
-                                 g_window, nullptr, instance, nullptr);
-    g_start = CreateWindowExW(0, L"BUTTON", L"Start in VR", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                              px(16), px(66), px(160), px(34), g_window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kStartId)), instance,
-                              nullptr);
-    HWND logButton = CreateWindowExW(0, L"BUTTON", L"Log", WS_CHILD | WS_VISIBLE | WS_TABSTOP, px(186), px(66), px(80),
-                                     px(34), g_window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLogId)), instance, nullptr);
-    g_resolution = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, px(16), px(112), px(488), px(42),
-                                   g_window, nullptr, instance, nullptr);
-    auto button = [&](const wchar_t* text, int x, int width, int id) {
-        return CreateWindowExW(0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP, px(x), px(158), px(width),
-                               px(30), g_window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
-    };
-    HWND down = button(L"\u221210%", 16, 70, kScaleDownId);
-    HWND up = button(L"+10%", 94, 70, kScaleUpId);
-    HWND restore = button(L"Restore my graphics settings", 186, 220, kRestoreId);
-    g_status = CreateWindowExW(0, L"STATIC", L"Ready.", WS_CHILD | WS_VISIBLE, px(16), px(202), px(488), px(132),
-                               g_window, nullptr, instance, nullptr);
-    for (HWND control : {label, g_start, logButton, g_resolution, down, up, restore, g_status}) {
-        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE);
-    }
-    ShowResolution();
-    if (HANDLE thread = CreateThread(nullptr, 0, HeadsetThread, nullptr, 0, nullptr)) CloseHandle(thread);
-    ShowWindow(g_window, SW_SHOWNORMAL);
-    MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (!IsDialogMessageW(g_window, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    DeleteObject(g_font);
-    return 0;
-}
-
-}  // namespace
+using namespace rv;
+using namespace rv::start;
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     g_dataDir = KnownFolder(FOLDERID_LocalAppData);
@@ -1130,8 +1000,14 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
     }
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    // First of all: this may be the watcher beside the game (--watch), which is no launcher and opens no window.
+    if (int code = 0; report::ReportWords(argc, argv, code, [] { PutBackGraphics(); })) {
+        LocalFree(argv);
+        return code;
+    }
     bool dryRun = false, start = false, restore = false, scaleGiven = false, scaleBad = false;
     int scale = 0;
+    ui::ShellWords words;
     for (int i = 1; argv && i < argc; ++i) {
         if (launch::IEquals(argv[i], L"--dry-run")) {
             dryRun = true;
@@ -1146,9 +1022,21 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
             scaleBad = i + 1 >= argc || !end || *end != L'\0' || end == argv[i + 1];
             scale = static_cast<int>(n < 0 ? 0 : (n > 1000 ? 1000 : n));
             ++i;
+        } else if (launch::IEquals(argv[i], L"--page") && i + 1 < argc) {
+            words.page = argv[++i];
+        } else if (launch::IEquals(argv[i], L"--shot") && i + 2 < argc) {
+            words.page = argv[i + 1], words.picture = argv[i + 2];
+            i += 2;
+        } else if (launch::IEquals(argv[i], L"--percent") && i + 1 < argc) {
+            words.percent = _wtoi(argv[++i]);
+        } else if (launch::IEquals(argv[i], L"--tall")) {
+            words.tall = true;
         }
     }
+    int exitCode = 0;
+    const bool installWords = ui::InstallWords(argc, argv, exitCode);  // --check
     LocalFree(argv);
+    if (installWords) return exitCode;
 
     g_scale = LoadScale();
     if (restore) {
@@ -1181,5 +1069,13 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         Print(outcome.message);
         return outcome.started ? 0 : 2;
     }
-    return RunWindow(instance);
+    if (!words.picture.empty()) {
+        StopLog();  // it changes nothing, not even the log
+        OpenOutput();
+        const std::wstring said = ui::ShotPage(words);
+        Print(said.empty() ? L"Drawn: " + words.picture : said);
+        return said.empty() ? 0 : 1;
+    }
+    if (ui::HandOver()) return 0;  // the installed launcher opens instead
+    return ui::RunShell(instance, words);
 }

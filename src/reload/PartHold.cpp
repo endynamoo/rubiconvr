@@ -1,6 +1,7 @@
 // A weapon's own parts, held where the player has them: the live part (reload/PartHold.h has the why and the maths,
 // part_hold_selftest the proof). This file has the words' file, the thread, the trial and the log.
 #include "reload/PartHold.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 
@@ -86,17 +87,7 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (ok) out->assign(buf, got);
-    return ok != 0;
-}
+bool ReadText(std::string* out) { return switches::Read(g_dir + kFile, out); }
 
 void PollFile() {
     std::string text;
@@ -279,7 +270,10 @@ bool LookAt(int arm, bool play, uint64_t player, uint64_t skeletonVt, const Part
     if (!trial && wanted) {
         in.want = WantOf(*wanted, arm, s.gun.weapon, ms);
         WeaponPlan plan;
-        if (in.want.hold && g_sources.plan && g_sources.plan(static_cast<Arm>(arm), s.gun.weapon, &plan) && plan.ok) {
+        const bool has = in.want.hold && g_sources.plan && g_sources.plan(static_cast<Arm>(arm), s.gun.weapon, &plan) && plan.ok;
+        if (has && plan.plain) {  // a rack without a bone (PartPlain.h): its bones stay the game's, and the watch may learn from them
+            in.want = {};
+        } else if (has) {
             s.plan = plan;
             s.planFor = s.gun.weapon;
         } else if (in.want.hold && s.planFor != s.gun.weapon) {

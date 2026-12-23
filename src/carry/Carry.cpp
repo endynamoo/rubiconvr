@@ -19,6 +19,7 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/NewestBox.h"
+#include "common/Switches.h"
 #include "director/DirectorLive.h"
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
@@ -126,6 +127,16 @@ void Count(const Input& in, const Output& out) {
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+// Whose a grip at a hip was, when it was no magazine's though one is wanted.
+bool AtTheHip(Why w) { return w == Why::NoThumb || w == Why::Lies || w == Why::Tapped; }
+void TellHip(const Input& in, const Output& out, const reload::hands::Config& words, double now) {
+    const int i = out.whyHand;
+    if (!AtTheHip(out.why) || now - g_whyAt[i] <= 0.5) return;
+    g_whyAt[i] = now;
+    Log("reload: the %s grip %.0f cm from a hip, %.0f from the magazine's place (it moved %.0f cm in the last 0.8 s, the eyes at %.0f deg): %s",
+        Side(i), reload::hands::HipDistance(words, in.hand[i].body), out.grabCm[i], out.movedCm[i], in.pitch, WhyText(out.why));
+}
+
 // `words`: the reload's; `only`: nothing but its grips is asked for.
 void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::hands::Config& words, bool only) {
     const uint32_t gen = g_cfgGen.load(std::memory_order_acquire);
@@ -150,7 +161,10 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
     in.mode = !camwrite::AcEyesOn() ? Mode::Away : (!controls || stereo::gameeyes::SceneStill() ? Mode::Paused : Mode::Play);
 
     stereo::HeadSnapshot head;
-    if (xrstereo::ReadPose(&head) && head.valid) g_body.Step(head.head, std::clamp(in.dt, 0.0f, kLongStep));
+    if (xrstereo::ReadPose(&head) && head.valid) {
+        g_body.Step(head.head, std::clamp(in.dt, 0.0f, kLongStep));
+        in.pitch = reload::hands::PitchOf(head.head.q);
+    }
     stereo::HandsSnapshot poses;
     const bool havePoses = xrinput::NewestHands(&poses) && ms - poses.tickMs < kFreshMs;
     for (int i = 0; i < kSides; ++i) {
@@ -179,11 +193,7 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
         g_behind[i] = out.behind[i];
     }
     if (only) {
-        if (out.why == Why::NoThumb && nowSec - g_whyAt[out.whyHand] > 0.5) {
-            g_whyAt[out.whyHand] = nowSec;
-            Log("reload: the %s grip %.0f cm from a hip: %s", Side(out.whyHand), reload::hands::HipDistance(words, in.hand[out.whyHand].body),
-                WhyText(out.why));
-        }
+        TellHip(in, out, words, nowSec);
         return;
     }
     g_box.Write(out.carry);
@@ -193,7 +203,8 @@ void Step(double nowSec, const reload::hands::ForGrips& reload, const reload::ha
         Tell(in, out);
     }
     const int i = out.whyHand;
-    if (out.why != Why::None && nowSec - g_whyAt[i] > 0.5) {
+    if (AtTheHip(out.why)) TellHip(in, out, words, nowSec);
+    else if (out.why != Why::None && nowSec - g_whyAt[i] > 0.5) {
         g_whyAt[i] = nowSec;
         Log("holsters: the %s grip %.0f cm from its holster (%s%s), %.0f cm/s: %s", Side(i), out.carry.reachCm[i],
             PlaceText(in.hand[i].raw).s, LostText(out.lost[i]).s, out.speed[i], WhyText(out.why));
@@ -219,18 +230,7 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(std::string* out) { return switches::Read(g_dir + kFile, out); }
 
 void PollFile() {
     std::string text;

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <vector>
 
 #include "body/BoostSteer.h"
 #include "input/PitchInject.h"
@@ -100,13 +101,14 @@ void Wants() {
 }
 
 // The boosts and what is not one, as run66 had them.
-bool WatchFor(BoostWatch& w, float seconds, bool button, bool noFall, float speed, float side = 0) {
+bool WatchFor(BoostWatch& w, float seconds, bool button, bool noFall, float speed, float side = 0, bool hovers = false) {
     BoostIn in;
     in.ok = true;
     in.button = button;
     in.noFall = noFall;
     in.speed = speed;
     in.side = side;
+    in.hovers = hovers;
     in.dt = 1 / 110.0f;
     bool on = false;
     for (int i = 0; i < static_cast<int>(seconds * 110); ++i) on = w.Tick(in) || on;
@@ -143,6 +145,130 @@ void Watches() {
     gone.dt = 0.05f;
     for (int i = 0; i < 5; ++i) w.Tick(gone);
     Check(!w.on(), "the movement no longer read: over");
+}
+
+// Real assault boosts: the AC's speed four times a second as the probe wrote it (runs 67 to 73 and 78; two legs, 141 m/s), nothing
+// pulling it down until the last one or two. Two of them hit something and go on.
+const std::vector<std::vector<float>> kFlights = {
+    {57, 28, 147, 143, 142, 142, 142, 142, 142, 141, 141, 168, 151, 154, 184},
+    {24, 0, 148, 145, 143, 143, 141, 139, 163, 153, 150, 168, 150, 146, 143, 142, 141, 141, 141, 141, 163, 142, 159, 147, 110},
+    {21, 0, 147, 144, 140, 137, 138, 166, 155, 151, 147, 144, 141, 140, 140, 139, 139, 138, 138, 139, 140, 212, 140, 62, 37, 18},
+    {0, 0, 145, 142, 139, 137, 138, 137, 138, 139, 139, 140, 170, 149, 244, 140, 64, 37, 19},
+    {81, 37, 147, 145, 143, 140, 139, 139, 172, 185, 194, 164, 143, 159, 135, 157, 153, 149, 124},
+    {80, 35, 147, 145, 143, 143, 142, 142, 142, 168, 151, 152, 147, 145, 143, 142, 142, 142, 141, 141, 141, 141, 141, 141, 167, 147, 129},
+    {52, 29, 5, 146, 144, 143, 142, 191, 196, 170},
+    {21, 0, 0, 146, 144, 143, 159, 175, 137, 146, 153, 160, 147, 161, 175, 129},
+    {62, 38, 148, 144, 161, 159, 150, 171, 98, 53, 17},
+    {25, 0, 149, 146, 144, 143, 142, 142, 125, 156, 149, 138, 158, 150, 146, 107},
+};
+struct Flown {
+    float until = 0;    // seconds into the flight when it was over; its length if it was not
+    float slowAt = 0;   // ... when it was under three quarters of the boost's speed for good
+    float length = 0;
+    int begun = 0;      // boosts seen in it
+};
+// One flight, its speeds joined up, then `after` seconds at `hover` m/s with `fall` as nothing or something pulling it down.
+Flown Fly(BoostWatch& w, const std::vector<float>& v, bool hovers, float hover = 0, float after = 0, bool noFall = false, int kickAt = -1) {
+    constexpr int kHz = 110;
+    Flown f;
+    f.length = (v.size() - 1) * 0.25f;
+    BoostIn in;
+    in.ok = true;
+    in.hovers = hovers;
+    in.dt = 1.0f / kHz;
+    bool was = w.on();
+    // The button just before.
+    in.button = true, in.speed = v[0];
+    w.Tick(in);
+    in.button = false;
+    f.until = f.length + after;
+    const int count = static_cast<int>((f.length + after) * kHz);
+    for (int i = 0; i < count; ++i) {
+        const float t = i / static_cast<float>(kHz), at = t / 0.25f;
+        const size_t k = static_cast<size_t>(at);
+        const bool flying = t < f.length;
+        const float slide = Clamp((t - f.length) / 0.4f, 0, 1);
+        in.speed = flying ? v[k] + (v[k + 1] - v[k]) * (at - k) : v.back() + (hover - v.back()) * slide;
+        in.noFall = flying || noFall;
+        in.button = kickAt >= 0 && i >= kickAt && i < kickAt + 12;
+        if (flying && in.speed >= 106) f.slowAt = t;
+        const bool on = w.Tick(in);
+        if (on && !was) ++f.begun;
+        if (!on && was) f.until = t;
+        was = on;
+    }
+    return f;
+}
+void Hovers() {
+    bool whole = true, same = true;
+    float fastest = 0, slowest = 1000;
+    BoostWatch sortie;  // one AC through all of them, one after the other
+    int early = 0;
+    for (const std::vector<float>& v : kFlights) {
+        BoostWatch two, four;
+        const Flown a = Fly(two, v, false), b = Fly(four, v, true);
+        whole = whole && b.begun == 1 && b.until >= b.slowAt;
+        same = same && a.begun == 1 && b.until <= a.until + 0.02f;
+        if (four.own() > 0) fastest = std::fmax(fastest, four.own()), slowest = std::fmin(slowest, four.own());
+    }
+    for (int round = 0; round < 3; ++round)
+        for (const std::vector<float>& v : kFlights) {
+            const Flown f = Fly(sortie, v, true, 60, 3, true);
+            early += f.begun != 1 || f.until < f.slowAt || sortie.on();
+        }
+    std::printf("      the boost's own speed, measured in each of %d real flights: %.0f to %.0f m/s\n", static_cast<int>(kFlights.size()), slowest, fastest);
+    Check(whole, "legs that can hover: every real assault boost is one to its last fast moment, climbs, quick boosts and all");
+    Check(same, "... and is over no later than on two legs");
+    Check(slowest > 135 && fastest < 160 && sortie.own() < 160, "... and its own speed is measured, not a quick boost's");
+    Check(early == 0, "... and so are 30 of them in one sortie, each with a hover after it");
+
+    // The boost, then hovering on with nothing pulling the AC down.
+    float worst = 0;
+    int again = 0;
+    bool ended = true;
+    for (const float hover : {50.0f, 60.0f, 75.0f, 90.0f, 100.0f})
+        for (const std::vector<float>& v : kFlights) {
+            BoostWatch w;
+            const Flown f = Fly(w, v, true, hover, 8, true, static_cast<int>((v.size() - 6) * 0.25f * 110));  // with a kick on the way
+            worst = std::fmax(worst, f.until - f.length);
+            again += f.begun - 1;
+            ended = ended && !w.on() && (w.end() == BoostWatch::End::Hovers || w.end() == BoostWatch::End::Slow);
+        }
+    std::printf("      hovering on at 50 to 100 m/s after it: over at most %.2f s after the flight\n", worst);
+    Check(ended && worst < 0.9f, "hovering on after the boost, at any speed: the boost is over within a second, and why is said");
+    Check(again == 0, "... and a kick in full flight does not begin another one in the hover");
+
+    BoostWatch two;
+    Check(Fly(two, kFlights[0], false, 75, 8, true).until > 11 && two.on(), "(told that these legs cannot hover, it would never end: what four legs had until now)");
+
+    // Its speed measured wrong (an AC that lost its weapons' weight and was fast for once): it puts itself right.
+    BoostWatch wrong;
+    Fly(wrong, {30, 0, 200, 200, 200, 200, 200}, true, 60, 3, true);
+    const float was = wrong.own();
+    Fly(wrong, kFlights[4], true, 60, 3, true);
+    Fly(wrong, {30, 0, 147, 143, 142, 142, 142, 142, 142, 141, 141, 141, 141}, true, 60, 3, true);
+    Check(was > 190 && wrong.own() < 160, "a boost's speed measured far too high is measured again");
+
+    // Cut off before its speed was even: the first one of a sortie.
+    BoostWatch cut;
+    const Flown brief = Fly(cut, {30, 0, 148, 120}, true, 75, 5, true);
+    Check(!cut.on() && brief.until - brief.length < 0.9f && cut.own() == 0, "a first boost cut off after a moment, then hovering at 75: over as well");
+    // Out of the hover into the next one, by the button.
+    BoostWatch w;
+    Fly(w, kFlights[0], true, 70, 4, true);
+    const Flown next = Fly(w, kFlights[5], true, 70, 4, true);
+    Check(next.begun == 1 && next.until >= next.slowAt && !w.on(), "out of the hover into the next boost: one again, whole, and over again");
+    // Hovering about with quick boosts, no assault boost at all.
+    bool none = true;
+    for (int i = 0; i < 12; ++i) none = none && !WatchFor(w, 0.9f, false, true, 70, 0, true) && !WatchFor(w, 0.5f, false, true, 155, 0, true);
+    Check(none, "hovering about with quick boosts is never one");
+    // A pause (no time goes by) and a missed read in the hover end nothing by themselves.
+    BoostWatch p;
+    Fly(p, {24, 0, 148, 145, 143, 143, 142}, true);
+    BoostIn still;
+    still.ok = still.noFall = still.hovers = true;
+    for (int i = 0; i < 500; ++i) p.Tick(still);
+    Check(p.on(), "the game paused in the boost: it is still one after it");
 }
 
 void Loop() {
@@ -362,6 +488,7 @@ int main() {
     Words();
     Wants();
     Watches();
+    Hovers();
     Loop();
     Limits();
     WhoWins();

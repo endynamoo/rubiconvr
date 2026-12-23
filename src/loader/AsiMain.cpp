@@ -22,14 +22,17 @@
 #include "bridge/Bridge.h"
 #include "carry/Carry.h"
 #include "carry/CarrySound.h"
+#include "common/Crumb.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
+#include "common/Switches.h"
 #include "director/DirectorLive.h"
 #include "effect/SwordEffect.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/BackgroundFocus.h"
 #include "platform/CleanExit.h"
+#include "platform/CrumbLive.h"
 #include "platform/StartupWatch.h"
 #include "push/SwordPush.h"
 #include "reload/GameSounds.h"
@@ -97,6 +100,7 @@ std::wstring ExeDir() {
 
 DWORD WINAPI MainThread(LPVOID) {
     rv::LogInit();
+    rv::crumb::Attach();  // the launcher's watcher reads how this run ends (common/Crumb.h, docs/CRASH-REPORT.md)
     rv::Log("loader: rubiconvr.asi attached, version %s, commit %s", RUBICONVR_VERSION,
             RUBICONVR_COMMIT[0] ? RUBICONVR_COMMIT : "unknown");
     LogHost();
@@ -130,6 +134,14 @@ DWORD WINAPI MainThread(LPVOID) {
     // use them yet. While one is on, a `facing:` line a second compares their yaws with the AC eyes'
     // (body/PlaceProbes.h).
     rv::acplace::StartProbes();
+    // Which parts are on, and by whom: a file beside the game (ours, for a test), what ships without one, what the player chose in the
+    // launcher (common/Switches.h, docs/LAUNCHER-SETTINGS.md). "Only with rubiconvr_x.txt" below means that x is on in one of these ways.
+    {
+        const rv::switches::State s = rv::switches::Look(ExeDir());
+        auto text = [](const std::string& v) { return v.empty() ? "-" : v.c_str(); };
+        rv::Log("switches: from a file: %s | as shipped: %s | off by a .off name: %s | chosen in the launcher: %s", text(s.files),
+                text(s.shipped), text(s.off), text(s.chosen));
+    }
     // M2 P1: the native-stereo probe, only with rubiconvr_ns_probe.txt next to the game's exe. First,
     // so D3D12CreateDevice is hooked before the game makes its device (render/NsProbe.h).
     // Native stereo (rubiconvr_native.txt): read first, it arms the probe's D3D12 hooks too.
@@ -164,6 +176,7 @@ DWORD WINAPI MainThread(LPVOID) {
     // The mod's exit (platform/CleanExit.h, docs/EXIT.md): the game's ExitProcess waits, bounded, until the
     // headset's session has ended. Not in flat mode: no session, nothing hooked.
     if (vrScreen) rv::cleanexit::Start();
+    rv::crumb::StartWatch();
     // M2 P2: the camera write, only with rubiconvr_cam_test.txt or rubiconvr_cam_head.txt next to the
     // game's exe (render/CamWrite.h). Data writes into the camera objects; nothing in the exe's code.
     rv::camwrite::Start(vrScreen);
@@ -225,7 +238,7 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::reload::plans::Start({&rv::weaponammo::Latest, [](rv::reload::Arm arm, rv::reload::plans::Rigged* out) {
                                   rv::reload::watch::Watched w;
                                   if (!rv::reload::watch::Latest(arm, &w) || !w.rig) return false;
-                                  *out = {w.weapon, w.rig->model, w.rig->names, w.rig->parents, w.rig->toWeapon, w.rig->measured};
+                                  *out = {w.weapon, w.rig->model, w.rig->names, w.rig->parents, w.rig->toWeapon, w.rig->measured, w.rig->rest};
                                   return true;
                               }});
     // ... the watch, which finds each arm weapon's pose (reload/PartWatch.h; `parts trace` writes every reload down), and the
@@ -293,6 +306,7 @@ DWORD WINAPI MainThread(LPVOID) {
 extern "C" BOOL WINAPI _DllMainCRTStartup(HINSTANCE instance, DWORD reason, LPVOID reserved);
 extern "C" __declspec(safebuffers) BOOL WINAPI RubiconDllEntry(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_DETACH && reserved) {
+        rv::crumb::Detached();
         static const char kLast[] = "loader: the process ends\n";
         rv::LogRaw(kLast, sizeof(kLast) - 1);
         return TRUE;

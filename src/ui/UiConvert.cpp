@@ -16,12 +16,12 @@ struct Constants {
     float tap[2];
     float transmittance;
     float part;
-    Rect region, messages;
+    Rect region, messages, hints;
     float mark[3];
     float aspect;
     float soft;
 };
-static_assert(sizeof(Rect) == 16 && sizeof(Constants) == 17 * 4);
+static_assert(sizeof(Rect) == 16 && sizeof(Constants) == 21 * 4);
 
 // The filter and the colour maths: UiMath.h ToLayer, per pixel. Four bilinear taps a quarter of an output pixel
 // from its middle average the 2x2 block of source pixels it covers at the usual ~1.8x reduction (premultiplied, so
@@ -35,7 +35,7 @@ Texture2D<float4> ui : register(t0);
 SamplerState linearClamp : register(s0);
 cbuffer C : register(b0) {
     float2 tap; float transmittance; float part;  // part: 0 all, 1 the head's, 2 the panel's
-    float4 region; float4 messages;               // left, top, right, bottom
+    float4 region; float4 messages; float4 hints;  // left, top, right, bottom
     float3 mark; float aspect;                    // the reticle under lock: u, v, radius
     float soft;
 };
@@ -59,7 +59,7 @@ float Inside(float4 r, float2 p) {
 }
 float Share(float2 p) {
     if (part < 0.5) return 1.0;
-    float w = Ramp(Inside(region, p)) * (1.0 - Ramp(Inside(messages, p)));
+    float w = Ramp(Inside(region, p)) * (1.0 - Ramp(Inside(messages, p))) * (1.0 - Ramp(Inside(hints, p)));
     if (mark.z > 0.0) w = max(w, Ramp(mark.z - length((p - mark.xy) * float2(aspect, 1.0))));
     return part < 1.5 ? w : 1.0 - w;
 }
@@ -185,6 +185,7 @@ void Converter::Record(ID3D12GraphicsCommandList* list, ID3D12Resource* source, 
     c.part = static_cast<float>(part);
     c.region = mask.region;
     c.messages = mask.messages;
+    c.hints = mask.hints;
     c.mark[0] = mask.u, c.mark[1] = mask.v, c.mark[2] = mask.radius;
     c.aspect = mask.aspect;
     c.soft = mask.soft;

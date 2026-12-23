@@ -9,6 +9,11 @@
 //                         locked (docs/SHOULDER-AIM.md), whatever `aim` says of the arms; or the game's own aim
 //   shoulder distance N   metres: where those shots cross the line of sight (20..2000, default 150)
 //   shoulder limit N      degrees: the most a shoulder weapon turns off the AC's front (5..90, default 60)
+//   assist F N | assist off   an arm's shot that leaves within F degrees of an enemy goes to it, from N degrees on it goes where the
+//                         hand points, between the two by a share (docs/AIM-ASSIST.md). `assist on`: 5 12. Default: off
+//   assist lead on | off  the shot of a flying enemy goes where the bullet would meet it, or keeps the lead the hand gives (default: off, not
+//                         proven in the game yet)
+//   assist range N        metres: no enemy further away, but for the lock's own (20..2000, default 400)
 //   test N                the writer's own proof, no hands needed: those weapons fire N degrees up, ahead of the
 //                         AC, wherever they point (1..80; 0: off)
 // `#` starts a comment. Default: nothing.
@@ -20,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "aim/AimAssist.h"
 #include "aim/ReticleRay.h"
 
 namespace rv::shots {
@@ -31,7 +37,9 @@ struct Config {
     bool slot[4] = {};  // which slots we aim, in the game's order (bridge/AimObjects.h)
     float testDeg = 0;
     ReticleSettings reticle;  // the shoulders'
+    AssistSettings assist;    // the arms'
     bool Shoulders() const { return slot[2] || slot[3]; }
+    bool Assists() const { return assist.on && (slot[0] || slot[1]) && !(testDeg > 0); }
     bool Slots() const { return slot[0] || slot[1] || slot[2] || slot[3]; }
     bool Any() const { return probe || Slots(); }
 };
@@ -102,6 +110,29 @@ inline ConfigParse ParseConfig(const std::string& text) {
             else (distance ? c.reticle.distanceM : c.reticle.limitDeg) = v;
         } else if (w[0] == "shoulder") {
             error("shoulder takes reticle, game, distance N or limit N");
+        } else if (w[0] == "assist" && w.size() == 2 && (w[1] == "on" || w[1] == "off")) {
+            c.assist.on = w[1] == "on";
+        } else if (w[0] == "assist" && w.size() == 3 && w[1] == "lead" && (w[2] == "on" || w[2] == "off")) {
+            c.assist.lead = w[2] == "on";
+        } else if (w[0] == "assist") {
+            float v[2] = {};
+            const bool range = w.size() == 3 && w[1] == "range";
+            bool good = w.size() == 3;
+            for (size_t i = range ? 2 : 1; good && i < 3; ++i) {
+                char* end = nullptr;
+                v[i - 1] = std::strtof(w[i].c_str(), &end);
+                good = end != w[i].c_str() && !*end && std::isfinite(v[i - 1]);
+            }
+            if (range) {
+                if (!good || !(v[1] >= 20 && v[1] <= 2000)) error("assist range takes metres from 20 to 2000");
+                else c.assist.rangeM = v[1];
+            } else if (!good || !(v[0] >= 0 && v[0] < v[1] && v[1] <= kAssistMostDeg)) {
+                error("assist takes on, off, lead on, lead off, range N, or two angles, the smaller first, up to 45 degrees");
+            } else {
+                c.assist.on = true;
+                c.assist.fullDeg = v[0];
+                c.assist.noneDeg = v[1];
+            }
         } else if (w[0] == "test") {
             char* end = nullptr;
             const float v = w.size() == 2 ? std::strtof(w[1].c_str(), &end) : -1;
@@ -122,6 +153,12 @@ inline ConfigParse ParseConfig(const std::string& text) {
         else if (!c.Shoulders()) std::snprintf(s, sizeof(s), "aim slots%s, the arms along the hands' rays", who.c_str());
         else std::snprintf(s, sizeof(s), "aim slots%s, the shoulders to the reticle (%.0f m, at most %.0f deg)", who.c_str(), c.reticle.distanceM, c.reticle.limitDeg);
         r.notes += (r.notes.empty() ? "" : " + ") + std::string(s);
+    }
+    if (c.assist.on) {
+        char s[200];
+        if (!c.slot[0] && !c.slot[1]) std::snprintf(s, sizeof(s), "assist (NOTHING to help: it needs `aim slots`)");
+        else std::snprintf(s, sizeof(s), "ASSIST: onto an enemy within %.1f deg, no help from %.1f deg on, enemies up to %.0f m, %s", c.assist.fullDeg, c.assist.noneDeg, c.assist.rangeM, c.assist.lead ? "with a LEAD" : "no lead but the hand's own");
+        r.notes += (r.notes.empty() ? "" : ", ") + std::string(s);
     }
     if (r.notes.empty()) r.notes = "nothing (off)";
     return r;

@@ -226,6 +226,11 @@ its own quad in front of it).
 
 ## 3b. The curved HUD (2026-12-22, `feat/vrui-curve`)
 
+**The screen of menus, the garage and scenes is bent the same way** since the evening of 2026-12-22 (the owner: "Cut scenes and menus
+should be curved as well"): one cylinder layer about the place the head had when the screen was placed, as far and as wide to the eye as
+the flat one was (`src/xr/ScreenMath.h` CurveScreen, `screen_math_selftest`). `curve off` flattens both; a runtime without the layer keeps
+the flat one. Not seen in a headset yet.
+
 The owner, 2026-12-22: "Can we get an agent to work on the UI and curve it out so it's comfortable to look at."
 
 On a flat quad the HUD's edges are further away than its middle and seen at a slant: AC6 keeps its weapons and
@@ -288,7 +293,7 @@ aiming with that." In play the one UI image is shown on two layers:
 | the panel (3b) | AP, expansion, repair, energy, ammunition lower right, compass, side scales, the radio's lines | as before |
 
 **Which pixel goes where** (`src/ui/ReticleSplit.h`, the same formula in `UiConvert.cpp`'s shader): a share `w` for the
-reticle's layer, `1 - w` for the panel. `w` is 1 in `reticle_region`, less the band `reticle_messages`, and round the
+reticle's layer, `1 - w` for the panel. `w` is 1 in `reticle_region`, less the band `reticle_messages` and the hint box `reticle_hints`, and round the
 locked enemy; the edges fade over 16 pixels of 1440. By regions, not by draw calls: the UI's 130 or so draws come in a few
 lists and nothing we read tells them apart.
 
@@ -310,7 +315,8 @@ nothing is there twice or missing.
 | `reticle head` / `reticle panel` | its own layer (the default) / all on the panel, as before |
 | `reticle_scale 1.0` | 0.2 to 2, about the cross: the aim stays; lock marks lie on their enemies only at 1 |
 | `reticle_region 0.06 0 0.94 0.775` | left top right bottom, fractions of the image |
-| `reticle_messages 0.2 0 0.8 0.21` / `off` | the band that stays on the panel |
+| `reticle_messages 0 0 0.8 0.21` / `off` | the band that stays on the panel: the radio's lines, the task at the left |
+| `reticle_hints 0 0.535 0.315 0.743` / `off` | the game's hint box at the left edge, whole on the panel |
 | `reticle_follow on` / `off` | the circle round a locked enemy |
 | `reticle_distance 60` | metres |
 
@@ -328,7 +334,9 @@ Desktop pays for one more layer is not measured.
 - At true size the reticle's arcs reach down to 11.8 deg below straight ahead: they touch the panel's energy bar (10.9 to
   11.9 deg below, `tilt 0`), and cross it when the head looks down. The radio's line (11 to 13 deg up) is inside the circle's
   top. `reticle_scale 0.85` or `tilt 8` parts the bar and the arcs.
-- Seen in no recording: a mission's longer lines, a boss's bar. `reticle_messages` is a guess for them.
+- The hint box ("Hold RB: RSW Multi-Lock Attack") and the task ("Reach the catapult") were cut in two at the region's left edge in the
+  first mission (run81, the owner: "The hint ui does not render correctly"; `dump`'s pictures show it). Both are whole on the panel now.
+  Not seen: a boss's bar.
 
 ## 4. The switch, the log and the live test
 

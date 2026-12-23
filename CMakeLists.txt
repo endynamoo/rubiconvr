@@ -23,7 +23,7 @@ include(cmake/TrustedFiles.cmake)
 set_source_files_properties(${RV_SAFETYHOOK_SOURCES} PROPERTIES COMPILE_OPTIONS "/sdl-")
 
 # --- The version --------------------------------------------------------------------------
-# -DRUBICONVR_VERSION=x.y.z sets it; otherwise the newest v<x.y.z> tag from `git describe`, and
+# -DRUBICONVR_VERSION=x.y.z sets it (x.y.z-rcN for a release candidate); otherwise the newest such v tag from `git describe`, and
 # 0.0.1 before the first tag. -DRUBICONVR_COMMIT sets the commit for a build without git.
 set(RUBICONVR_VERSION "" CACHE STRING "The mod's version (empty: from git, else 0.0.1)")
 set(RUBICONVR_COMMIT "" CACHE STRING "The commit built (empty: from git)")
@@ -35,7 +35,7 @@ if(GIT_FOUND)
         execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --long --match "v[0-9]*" HEAD
                         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE RV_DESCRIBE
                         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        if(RV_DESCRIBE MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)")
+        if(RV_DESCRIBE MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?)-[0-9]+-g")
             set(RV_VERSION "${CMAKE_MATCH_1}")
         endif()
     endif()
@@ -53,7 +53,7 @@ endif()
 if(RV_VERSION STREQUAL "")
     set(RV_VERSION "0.0.1")
 endif()
-# The numbers for the version block (Mod.rc): 0.0.1 -> 0,0,1,0.
+# The numbers for the version block (Mod.rc): 0.0.1 -> 0,0,1,0 and 0.1.0-rc2 -> 0,1,0,2.
 string(REGEX MATCHALL "[0-9]+" RV_VERSION_PARTS "${RV_VERSION}")
 list(APPEND RV_VERSION_PARTS 0 0 0 0)
 list(SUBLIST RV_VERSION_PARTS 0 4 RV_VERSION_PARTS)
@@ -294,6 +294,8 @@ rv_selftest(ac_path_selftest)
 # src/pace/PaceMath.h the rule, src/render/FramePace.cpp the hold in our Present hook) ---
 target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
+# The headset's real rate, measured (src/pace/HeadsetRate.h): run80, 72 Hz where the runtime said 120.
+rv_selftest(headset_rate_selftest)
 # The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
 rv_selftest(pace_replay_selftest)
 # How long every frame of the game took (the `frames:` line, src/pace/FrameTimes.h); tools/mission_budget.py reads it
@@ -319,6 +321,16 @@ rv_selftest(stereo_config_selftest)
 # frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
 target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp src/render/RootSignatures.cpp)
+# `cut`: what an eye never sees of the image is not drawn (src/nstereo/EyeCut.h, docs/GPU-COST.md). The test runs the real
+# list mirror on Direct3D's software device.
+rv_selftest(eye_cut_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(eye_cut_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(eye_cut_selftest PRIVATE d3d12 dxgi d3dcompiler dxguid)
+# `gputime`: each of the right eye's lists timed on the graphics card (src/render/ListTimes.cpp).
+target_sources(rubiconvr PRIVATE src/render/ListTimes.cpp)
+rv_selftest(list_times_selftest SAFETYHOOK SOURCES src/render/ListTimes.cpp src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(list_times_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(list_times_selftest PRIVATE d3d12 dxgi dxguid)
 # `depth probe` in rubiconvr_upscale.txt: what the game does with the scene's depth target (read-only; nstereo/DepthTrace.h).
 target_sources(rubiconvr PRIVATE src/render/DepthProbe.cpp)
 rv_selftest(depth_trace_selftest)
@@ -412,6 +424,11 @@ rv_selftest(vrik_math_selftest)
 rv_selftest(arm_trace_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Every kind of legs under it (docs/LEGS.md): body/Legs.h, on made-up ACs (tests/legged_acs.h).
+rv_selftest(legs_selftest)
+# Whatever AC the player brings (docs/BODY-PARTS.md): other arms, cores and weapons, changed parts, an empty hand. Pure:
+# body/BodyParts.h.
+rv_selftest(body_parts_selftest)
 # Holsters, the picture (docs/HOLSTERS.md): a stowed weapon at the AC's hip, its way to the hand and the empty hand, behind
 # rubiconvr_holsters.txt. Header only: carry/CarryPose.h (the bones), carry/CarryPalette.h (the same in the draw data).
 rv_selftest(carry_pose_selftest)
@@ -422,6 +439,8 @@ rv_selftest(carry_pose_selftest)
 # aim/HandRay.cpp, below.
 target_sources(rubiconvr PRIVATE src/aim/ShotAim.cpp)
 rv_selftest(shot_aim_selftest SOURCES src/bridge/Addresses.cpp src/aim/HandRay.cpp)
+# The help for the arms' guns (docs/AIM-ASSIST.md): aim/AimAssist.h, and aim/AimTargets.h over a fake world. Pure.
+rv_selftest(aim_assist_selftest SOURCES src/bridge/Addresses.cpp)
 # The shoulders' aim at the reticle (docs/SHOULDER-AIM.md), in the same thread.
 rv_selftest(reticle_ray_selftest)
 # --- Hand rays (docs/HAND-RAY.md): each gun's barrel along its controller's aim ray, the ray published for the shots
@@ -588,6 +607,8 @@ rv_selftest(reload_flow_selftest)
 # weapon. Pure parts: carry/CarryConfig.h, CarryFlow.h and input/HolsterHold.h.
 target_sources(rubiconvr PRIVATE src/carry/Carry.cpp)
 rv_selftest(carry_flow_selftest)
+# Whose a grip at a hip is, and a recording's own hands played through both flows (tools/replay_hands.py).
+rv_selftest(reload_replay_selftest)
 # --- end Reload sound -------------------------------------------------------------------------
 # --- The director -----------------------------------------------------------------------------
 # docs/DIRECTOR.md: which situation the game is in, and the view handed over and back; behind rubiconvr_director.txt.
@@ -723,6 +744,14 @@ target_link_libraries(ui_convert_selftest PRIVATE d3d12 dxgi)
 # (Vdf.h, LaunchRules.h) is covered by launcher_selftest. The static C runtime, as the mod's.
 add_executable(rubiconvr_launcher WIN32
     src/launcher/Launcher.cpp
+    src/launcher/Canvas2D.cpp
+    src/launcher/Pages.cpp
+    src/launcher/SettingsPages.cpp
+    src/launcher/Shell.cpp
+    src/launcher/InstallUi.cpp
+    src/launcher/InstallWin.cpp
+    src/launcher/SystemInfoWin.cpp
+    src/launcher/UpdateWin.cpp
     src/launcher/Launcher.rc
     "${CMAKE_BINARY_DIR}/generated/RubiconVR.manifest"
 )
@@ -735,7 +764,8 @@ target_compile_definitions(rubiconvr_launcher PRIVATE
 target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
 # The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
 target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)
-target_link_libraries(rubiconvr_launcher PRIVATE comctl32 shell32 ole32 advapi32 user32 gdi32 openxr_loader)
+target_link_libraries(rubiconvr_launcher PRIVATE shell32 ole32 advapi32 user32 gdi32
+    d2d1 dwrite windowscodecs dwmapi version winhttp openxr_loader)
 set_property(TARGET rubiconvr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set_target_properties(rubiconvr_launcher PROPERTIES
     OUTPUT_NAME "RubiconVR"
@@ -743,16 +773,79 @@ set_target_properties(rubiconvr_launcher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+# --- The crash report (docs/CRASH-REPORT.md) --------------------------------------------------
+# The breadcrumb (src/common/Crumb.h) in the mod, and in the launcher the watcher outside the game, the record of a run, what is
+# taken out of a report and its zip.
+target_sources(rubiconvr PRIVATE src/platform/CrumbLive.cpp)
+rv_selftest(crumb_selftest)
+rv_selftest(scrub_selftest)
+rv_selftest(zip_write_selftest)
+# The watcher and the report end to end, on a child of the test's own that closes, quits, crashes, hangs and is ended.
+rv_selftest(run_watch_selftest SOURCES src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp src/platform/CrumbLive.cpp)
+target_include_directories(run_watch_selftest PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_compile_definitions(run_watch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_link_libraries(run_watch_selftest PRIVATE wevtapi shell32 ole32 advapi32 user32)
+# The Report page, without a window.
+rv_selftest(report_page_selftest)
+target_sources(rubiconvr_launcher PRIVATE src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp src/launcher/ReportPage.cpp)
+target_link_libraries(rubiconvr_launcher PRIVATE wevtapi)
+# --- end crash report ---------------------------------------------------------------------------
 # Steam's library files, the start rules, the environment block, the save backups' names, the
 # game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)
+# The player's own graphics settings back after a session (src/launcher/GraphicsSession.h).
+rv_selftest(graphics_session_selftest)
+# What a new player gets without a switch file (src/common/ShippedSwitches.h, Switches.h, launcher/SettingsStart.h): the tested set,
+# through the parts' own parsers, and who wins: a file, a .off name, a choice in launcher.ini.
+rv_selftest(shipped_switches_selftest SOURCES src/bridge/Addresses.cpp)
+# The player's settings (src/launcher/Settings.h): every value of each through launcher.ini into the parts' own parsers.
+rv_selftest(launcher_settings_selftest SOURCES src/bridge/Addresses.cpp)
+# Their pages, and the Controls page (src/launcher/SettingsPages.h, ControlsPage.h). A program of its own: the mod and the kit both have an rv::ui.
+rv_selftest(settings_pages_selftest)
+target_compile_definitions(settings_pages_selftest PRIVATE RV_GUIDE="${CMAKE_SOURCE_DIR}/CONTROLS.md")
+# The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
+rv_selftest(launcher_shell_selftest)
+target_compile_definitions(launcher_shell_selftest PRIVATE RV_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
+# The canvas that really draws (src/launcher/Canvas2D.cpp), in memory.
+rv_selftest(launcher_canvas_selftest)
+target_sources(launcher_canvas_selftest PRIVATE src/launcher/Canvas2D.cpp)
+target_compile_definitions(launcher_canvas_selftest PRIVATE NOMINMAX UNICODE _UNICODE RV_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
+target_link_libraries(launcher_canvas_selftest PRIVATE d2d1 dwrite windowscodecs ole32)
+# Installing, updating and removing the mod, and the checks before a start (src/launcher/Install.h, Update.h,
+# Preflight.h, Setup.h): files in memory, a made-up GitHub.
+rv_selftest(install_selftest)
+rv_selftest(update_selftest)
+rv_selftest(preflight_selftest)
+rv_selftest(install_flow_selftest)
+# The same with real files in a made-up folder beside the tests; and, only by hand, a look at GitHub.
+rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp)
+target_link_libraries(install_disk_selftest PRIVATE winhttp version)
+# Its "RubiconVR.exe", two versions of a program of its own: the test never copies itself (guarded_host_selftest says why).
+foreach(n 1 2)
+    add_executable(install_stand_in_${n} tests/install_stand_in.cpp src/launcher/InstallWin.cpp)
+    target_include_directories(install_stand_in_${n} PRIVATE src)
+    target_compile_definitions(install_stand_in_${n} PRIVATE RV_STAND_IN="${n}")
+    target_compile_options(install_stand_in_${n} PRIVATE /permissive- /utf-8 /W3)
+    rv_trusted_build(install_stand_in_${n})
+    set_target_properties(install_stand_in_${n} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}")
+    add_dependencies(install_disk_selftest install_stand_in_${n})
+endforeach()
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)
 # The real rubiconvr.asi in a guarded process (cmake/TrustedFiles.cmake): its hooks under Control Flow Guard, on WARP.
 rv_selftest(guarded_host_selftest)
 target_compile_definitions(guarded_host_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
-add_dependencies(guarded_host_selftest rubiconvr)
+# Its "game", a program of its own so that the test never copies itself (tests/guarded_host_selftest.cpp says why).
+add_executable(guarded_game tests/guarded_host_selftest.cpp)
+target_include_directories(guarded_game PRIVATE src)
+target_compile_definitions(guarded_game PRIVATE RV_GUARDED_GAME WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_compile_options(guarded_game PRIVATE /permissive- /utf-8 /W3)
+rv_trusted_build(guarded_game)
+set_target_properties(guarded_game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}")
+add_dependencies(guarded_host_selftest rubiconvr guarded_game)
 # Background focus (src/platform/BackgroundFocus.cpp, docs/BACKGROUND-FOCUS.md): the game kept focused
 # while the headset shows it; the switch, the messages hidden and the calls answered are pure
 # (src/platform/FocusRules.h).

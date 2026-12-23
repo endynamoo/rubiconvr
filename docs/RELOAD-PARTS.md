@@ -76,9 +76,15 @@ each seen from its parent, so that a bone that only rides along is no part. "Shu
 - They are worked in the order in which the game shuts them, three at most, the biggest and nearest.
 - Left out: what spins or shakes, what is home before the magazine is, vents, and rows of small flaps.
 
-So the first reload of a weapon never seen before is the game's, and from the next one on it is the player's. **In doubt there is
-no plan**: a gap in what was watched, two possible magazines, a gun that ends in another shape. The log says why, and the weapon
-is loaded with its magazine alone. An energy weapon cools by itself and never has one.
+**No reload runs by itself for this.** The first one is the player's as well, with the plain rack ("Every gun" below), and it is
+the one that is learned from: the time in which the count was held is taken out of what was watched. That works because the
+animation goes by the reload's count: in run 72 the same rifle, held for 3.8 s and then not at all, had its bones at the same
+places at the same count, to the millimetre up to 1.35 of 1.5 s; both give the same plan *(proven on that recording)*. So that the
+end is seen too, what is left of the count, up to a second, runs once such a weapon is loaded by hand.
+
+**In doubt there is no plan**: a gap in what was watched, two possible magazines, a gun that ends in another shape. The log says
+why, and the weapon keeps the plain rack; after three such reloads it is not tried again until the game is started anew. An energy
+weapon cools by itself and never has one.
 
 **Where it is kept**: `rubiconvr_reload_plans.txt`, next to the game's exe, on the player's own PC. **No game data is in this
 repository.** One block a weapon and arm, one word a line; a corrected number counts within a second. A plan is used only when the
@@ -87,7 +93,7 @@ away, delete its block, or the file, or use `parts learn` below.
 
 In the log, after `parts: plan:`: `NEW PLAN, R arm 10020100: magazine out under the barrel, then press the part on top down 0.42 m`
 (a made-up example), then a line for the magazine and one for each part; or `... no plan yet, it is reloaded with its magazine
-alone: <why>`.
+and a plain rack: <why>`.
 
 **How sure**: tried on made-up guns only (a top cover with run68's times, slide, bolt, drum, break-open, twin magazines). The place
 where a hand meets a part is worked out from the bone and its way, not from the mesh: a good guess for a bone out on the part, a
@@ -185,6 +191,27 @@ comes once a pull, not while the trigger is held *(seen: 66 of them in the logs 
 Between 1.5 and 10 kHz, where a click lives, it is 10 dB louder than the first one, and by that measure some 5 to 10 dB over the
 loudest hundredth of the fights recorded in run68 and run69.
 
+## Every gun
+
+Whatever weapon is in a hand, it can be loaded and fired. The game's own numbers say which kind it is (RELOAD.md, "What a weapon
+takes"):
+
+| | For the player | |
+|---|---|---|
+| A magazine, its parts learned | the magazine from the hip, then its own part on top as a rack | `NEW PLAN` in the log |
+| A magazine, nothing learned (yet, or ever: nothing on it moves, two magazines, a belt, a drum that turns, bones not found) | the magazine, then the **plain rack**: taken on top of the gun with the grip, pulled back, let go | `the PLAIN reload` |
+| One shot at a time; heat; recharges; a blade; a shield; an empty arm; not read yet | nothing: the game's from first to last, its reload never held, its trigger never kept | `feed` |
+
+- **The plain rack** (`reload/PartPlain.h`) has no bone. It is a plate that glows and goes with the hand, 0.05 m ahead of the weapon
+  bone and as high as the model's highest bone there (0.35 to 0.9 m; not known: 0.55 m, the rifle's). *(A guess for every other gun.)*
+  Nothing is written into the weapon: its own animation stands where the count is held, and closes, with its sound, in the last
+  0.35 s of the count.
+- **Nobody comes**: a rack that nobody pulls racks itself after 1.5 s (`parts_wait`). A weapon that nobody loads at all is loaded by the
+  game after 15 s (`loads_itself`, RELOAD.md); the time runs at half the pace while a hand is at it, but never stops.
+- **Known from the start** (`reload/PartKnown.h`): plans of common weapons that our own watch measured, so their own rack is there from
+  the first reload on. Only while skeleton, magazine and reload time are the ones it was measured with; what this PC has learned
+  itself goes before it. One row so far, the first rifle in the right arm.
+
 ## The words
 
 In `rubiconvr_reload.txt`, next to the game's exe, read again while the game runs. The numbers are the player's centimetres and
@@ -193,9 +220,9 @@ seconds.
 | Word | Default | |
 |---|---|---|
 | `parts on`, `parts off` | on | off: every weapon is loaded with its magazine, and its parts are the game's |
-| `learn off` | on | off: no reload ever runs by itself. A weapon whose parts are not known yet and can be learned in no other way is then loaded by its magazine alone |
+| `parts free` | off | a weapon whose parts did not show in the player's own reload gets one that runs by itself, twice at most (`learn off` still forbids it) |
 | `parts_zone N` | 11 | how far beside a part's way a hand is still on it (3 to 40) |
-| `parts_wait N` | 4 | a part nobody comes to shuts by itself after this (1 to 60) |
+| `parts_wait N` | 1.5 | a part nobody comes to shuts by itself after this (1 to 60) |
 | `perfect_parts N` | 1.2 | within this after the slam the parts have to be struck shut for the extra rounds (0.3 to 5); `off`: the slam alone brings them |
 | `parts_haptics N` | 1 | how strong the parts are felt, on top of `haptics` (0 to 2; 0: not at all) |
 | `sound N`, `sound_part off`, `haptics N`, `hint off` | 0.5, on, 1, on | the recorded sounds' volume, a part's own clunk, the vibration, and the reminders |
@@ -212,8 +239,9 @@ itself. With `hold off` the game reloads by itself again and its parts are its o
 ## Not known
 
 - Whether a weapon's bones can be read and written where the arms' are, and whether the picture follows. The next run says.
-- Which clock drives the weapon's reload animation: the reload's count, which `hold on` keeps, or its own. If it is the count, a
-  held reload shows nothing, and the plan lets that weapon's next reload run free to learn from it, twice at most.
+- Whether every weapon's reload animation goes by the count, as the first rifle's does. One with a clock of its own is learned too
+  (made-up guns only).
+- Where the plain rack is on a gun whose bones say little, and how it looks there.
 - Whether a magazine is a bone at all, or only a mesh that is switched off.
 - What the weapon's bones are called: no log has a name yet.
 - How the parts of any weapon but the first rifle look: that one is known from one enlarged picture.

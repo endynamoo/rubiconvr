@@ -25,6 +25,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "nstereo/EyeCut.h"
 #include "nstereo/ListNotes.h"
 #include "render/HookTarget.h"
 #include "render/ListMirror.h"
@@ -74,6 +75,10 @@ struct alignas(64) Mirror {
 
 struct alignas(64) GameList {
     std::atomic<Mirror*> current{nullptr};
+    nstereo::CutState cut;  // the scissors within the eyes' parts (SetCut); the recording thread's
+    // Seen in a frame of the present queue (Take): only such lists are cut. The headset runtime's and our own lists on
+    // other queues may draw into targets of the same size and must stay whole.
+    std::atomic<bool> inFrame{false};
 };
 
 std::mutex g_poolMutex;
@@ -110,6 +115,11 @@ std::atomic<PaletteEvent> g_paletteEvent{nullptr};  // the AC's bone palettes (S
 std::atomic<PaletteEvent> g_watchEvent{nullptr};    // the sword's effect (SetWatchEvent)
 std::atomic<TextureWritten> g_textureWritten{nullptr};  // the button icons (SetTextureWritten)
 std::atomic<IconEvent> g_iconEvent{nullptr};            // their probe (SetIconEvent)
+// SetCut: written into the next slot by one thread, then named here (0: none). A reader copies its slot at a list's Reset.
+constexpr uint32_t kCuts = 64;
+nstereo::EyeCut g_cuts[kCuts];
+std::atomic<uint32_t> g_cutAt{0};
+std::atomic<TargetSizeFn> g_targetSize{nullptr};
 std::atomic<int> g_targetHooks{0};  // OMSetRenderTargets and ClearRenderTargetView hooked (2: both)
 
 constexpr size_t SlotOf(size_t offset) { return offset / sizeof(void*); }
@@ -140,8 +150,16 @@ constexpr size_t kSlotBundle = SlotOf(offsetof(VT, ExecuteBundle));
 constexpr size_t kSlotSetVb = SlotOf(offsetof(VT, IASetVertexBuffers));
 constexpr size_t kSlotTopology = SlotOf(offsetof(VT, IASetPrimitiveTopology));
 constexpr size_t kSlotMesh = SlotOf(offsetof(VT, DispatchMesh));
-constexpr size_t kSlotCopyTexture = SlotOf(offsetof(VT, CopyTextureRegion));
 constexpr size_t kSlotNewBarrier = SlotOf(offsetof(VT, Barrier));
+constexpr size_t kSlotScissors = SlotOf(offsetof(VT, RSSetScissorRects));
+constexpr size_t kSlotClearState = SlotOf(offsetof(VT, ClearState));
+constexpr size_t kSlotBeginPass = SlotOf(offsetof(VT, BeginRenderPass));
+constexpr size_t kSlotCopyTexture = SlotOf(offsetof(VT, CopyTextureRegion));
+constexpr size_t kSlotResolve = SlotOf(offsetof(VT, ResolveSubresource));
+constexpr size_t kSlotResolveRegion = SlotOf(offsetof(VT, ResolveSubresourceRegion));
+constexpr size_t kSlotMeta = SlotOf(offsetof(VT, ExecuteMetaCommand));
+constexpr size_t kSlotRays = SlotOf(offsetof(VT, DispatchRays));
+constexpr size_t kSlotGraph = SlotOf(offsetof(VT, DispatchGraph));
 constexpr size_t kSlotBarrier = SlotOf(offsetof(VT, ResourceBarrier));
 
 // What a thread knows without asking: the list it records.
@@ -163,6 +181,8 @@ GameList* GameOf(List* self) {
     return t.game;
 }
 
+thread_local bool t_toUi = false;  // the bind being recorded went to the VR UI's own texture
+
 // The mirror being recorded for `self`, if any. The hot path: one compare on the thread's own record. Whether mirroring is on is
 // asked at Reset only: a mirror that is begun gets every call of its list, or it would replay half a list.
 Mirror* MirrorFor(List* self) {
@@ -170,6 +190,36 @@ Mirror* MirrorFor(List* self) {
     if (!g) return nullptr;
     Mirror* m = g->current.load(std::memory_order_acquire);
     return m && m->recording ? m : nullptr;
+}
+
+// ---- The scissors within each eye's part (SetCut, nstereo/EyeCut.h) ----------------------------------------------------
+
+static_assert(sizeof(nstereo::CutRect) == sizeof(D3D12_RECT), "a scissor is four 32-bit integers in both");
+
+void SetScissorsRaw(List* list, UINT n, const D3D12_RECT* rects);  // the runtime's own, below
+
+// Both lists' scissors from the list's record: the game's for the left eye, its mirror's for the right.
+void EmitScissors(List* self, const nstereo::CutState& cut) {
+    nstereo::CutRect out[nstereo::CutState::kMost];
+    cut.Out(0, out);
+    SetScissorsRaw(self, cut.Count(), reinterpret_cast<const D3D12_RECT*>(out));
+    if (Mirror* m = MirrorFor(self)) {
+        cut.Out(1, out);
+        SetScissorsRaw(m->list, cut.Count(), reinterpret_cast<const D3D12_RECT*>(out));
+    }
+}
+
+// Whether the target behind this descriptor has the size the cut is for.
+bool CutSized(List* self, uint64_t handle) {
+    const GameList* g = GameOf(self);
+    if (!g || !g->cut.On() || !handle) return false;
+    const TargetSizeFn size = g_targetSize.load(std::memory_order_acquire);
+    uint32_t w = 0, h = 0;
+    return size && size(handle, &w, &h) && static_cast<int32_t>(w) == g->cut.Width() && static_cast<int32_t>(h) == g->cut.Height();
+}
+
+void CutTargets(List* self, bool screen) {
+    if (GameList* g = GameOf(self); g && g->cut.On() && g->cut.Targets(screen)) EmitScissors(self, g->cut);
 }
 
 // ---- The forwarding detours ------------------------------------------------------------------------------
@@ -213,6 +263,16 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
                 m->notes.RootSignature(Slot == kSlotCmpRootSig, reinterpret_cast<uint64_t>(std::get<0>(args)), hooks->layout);
         } else if constexpr (Slot == kSlotIndirect || Slot == kSlotBundle) {
             ++m->notes.counts.indirect;
+        } else if constexpr (Slot == kSlotDispatch || Slot == kSlotMesh || Slot == kSlotResolve || Slot == kSlotResolveRegion ||
+                             Slot == kSlotMeta || Slot == kSlotRays || Slot == kSlotGraph || Slot == kSlotBeginPass) {
+            ++m->notes.otherWork;
+        } else if constexpr (Slot == kSlotCopyTexture) {
+            // (dst, x, y, z, src, box): from a buffer it is an upload, from a texture it may be a picture.
+            const D3D12_TEXTURE_COPY_LOCATION* src = std::get<4>(args);
+            if (!src || src->Type != D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT) ++m->notes.otherWork;
+        } else if constexpr (Slot == kSlotCopyResource) {
+            ID3D12Resource* dst = std::get<0>(args);
+            if (dst && !ID3D12Resource_GetGPUVirtualAddress(dst)) ++m->notes.otherWork;  // a texture has no address
         } else if constexpr (Slot == kSlotGfx32 || Slot == kSlotCmp32) {
             ++m->notes.counts.bound[ns::kCountRoot32];
         } else if constexpr (Slot == kSlotImmediate) {
@@ -230,7 +290,7 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             // (count, render targets, one range, depth target)
             const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs = std::get<1>(args), *dsv = std::get<3>(args);
             if (const NoteHooks* hooks = g_noteHooks.load(std::memory_order_relaxed))
-                hooks->targets(m->list, &m->notes, std::get<0>(args), std::get<0>(args) > 0 && rtvs ? rtvs[0].ptr : 0, dsv ? dsv->ptr : 0);
+                hooks->targets(m->list, &m->notes, std::get<0>(args), std::get<0>(args) > 0 && rtvs ? rtvs[0].ptr : 0, dsv ? dsv->ptr : 0, t_toUi);
         }
     }
 
@@ -277,6 +337,7 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
                 ours.ptr = static_cast<SIZE_T>(out);
                 n = 1;
                 rtvs = &ours;
+                t_toUi = true;
             }
         }
         if (const DrawEvent fn = g_drawEvent.load(std::memory_order_relaxed))
@@ -286,6 +347,8 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         if (const PaletteEvent fn = g_paletteEvent.load(std::memory_order_relaxed))
             fn(self, kPalTargets, n, n && rtvs ? static_cast<uint64_t>(rtvs[0].ptr) : 0, dsv ? static_cast<uint64_t>(dsv->ptr) : 0);
         Forward(self, n, rtvs, range, dsv);
+        CutTargets(self, !t_toUi && CutSized(self, n && rtvs ? rtvs[0].ptr : (dsv ? dsv->ptr : 0)));
+        t_toUi = false;
     }
 
     // The head's draws (SetDrawEvent): what the list binds for its draws, and each indexed draw BEFORE it is
@@ -429,6 +492,17 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             ClearTarget(self, a...);
         } else {
             IconEvents(self, a...);  // (most methods: nothing is compiled in)
+            if constexpr (Slot == kSlotScissors) {
+                if (GameList* g = GameOf(self); g && g->cut.On()) {
+                    const auto args = std::forward_as_tuple(a...);
+                    if (g->cut.Scissors(std::get<0>(args), reinterpret_cast<const nstereo::CutRect*>(std::get<1>(args))))
+                        return EmitScissors(self, g->cut);
+                }
+            } else if constexpr (Slot == kSlotClearState) {
+                if (GameList* g = GameOf(self)) g->cut.Forget();
+            } else if constexpr (Slot == kSlotBeginPass) {
+                CutTargets(self, false);  // its targets are not looked at: drawn whole
+            }
             if constexpr (Slot == kSlotDrawIndexed || Slot == kSlotDrawInstanced) {
                 if (PaletteEvents(self, a...)) return;  // a draw of the head's palette: recorded nowhere
             } else if constexpr (Slot == kSlotDispatch || Slot == kSlotPipeline || Slot == kSlotGfxRootSig ||
@@ -458,6 +532,10 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         return true;
     }
 };
+
+void SetScissorsRaw(List* list, UINT n, const D3D12_RECT* rects) {
+    Fwd<kSlotScissors, decltype(static_cast<VT*>(nullptr)->RSSetScissorRects)>::Orig()(list, n, rects);
+}
 
 struct Method {
     size_t slot;
@@ -598,6 +676,8 @@ HRESULT STDMETHODCALLTYPE HkReset(List* self, ID3D12CommandAllocator* alloc, ID3
         t_mine.game = g;
     }
     const bool wanted = SUCCEEDED(hr) && direct && g_on.load(std::memory_order_relaxed);
+    const uint32_t cutAt = wanted && g->inFrame.load(std::memory_order_relaxed) ? g_cutAt.load(std::memory_order_acquire) : 0;
+    g->cut.Reset(cutAt ? g_cuts[cutAt] : nstereo::EyeCut{});
     Mirror* m = nullptr;
     {
         std::lock_guard lock(g_poolMutex);
@@ -795,6 +875,20 @@ void SetWatchEvent(PaletteEvent fn) { g_watchEvent.store(fn, std::memory_order_r
 void SetTextureWritten(TextureWritten fn) { g_textureWritten.store(fn, std::memory_order_release); }
 void SetIconEvent(IconEvent fn) { g_iconEvent.store(fn, std::memory_order_release); }
 
+void SetCut(const nstereo::EyeCut& cut, TargetSizeFn size) {
+    g_targetSize.store(size, std::memory_order_release);
+    const uint32_t at = g_cutAt.load(std::memory_order_relaxed);
+    if (at ? g_cuts[at].Same(cut) : !cut.On()) return;
+    if (!cut.On()) {
+        g_cutAt.store(0, std::memory_order_release);
+        return;
+    }
+    static uint32_t last = 0;  // the slot written last: a reader may still be copying it
+    last = last % (kCuts - 1) + 1;
+    g_cuts[last] = cut;
+    g_cutAt.store(last, std::memory_order_release);
+}
+
 bool TargetHooksInstalled() { return g_targetHooks.load(std::memory_order_acquire) == 2; }
 
 void SetOn(bool on) { g_on.store(on && Installed(), std::memory_order_release); }
@@ -802,6 +896,7 @@ void SetOn(bool on) { g_on.store(on && Installed(), std::memory_order_release); 
 void* Take(void* gameList) {
     GameList* g = Find(gameList, false);
     if (!g) return nullptr;
+    g->inFrame.store(true, std::memory_order_relaxed);
     std::lock_guard lock(g_poolMutex);
     Mirror* m = g->current.load(std::memory_order_acquire);
     if (!m || !m->closed || m->recording) return nullptr;

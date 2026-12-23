@@ -205,6 +205,38 @@ Tag TagPresent(const WriteLog<N>& log, uint64_t presentSeq, int lag) {
     return t;
 }
 
+// The camera guard found which of our cameras a pair was really drawn from (nstereo/CamGuard.h CanRelabel): the pair's tag gets that
+// record's poses. Its own lens stays (the one measured in the picture), and its frame: the key both eyes' images carry.
+inline void Relabel(Tag* t, const Tag& drawnFrom) {
+    t->recordOf = drawnFrom.recordOf;
+    t->headFrame = drawnFrom.headFrame;
+    t->view.pose = t->eye == kRight ? drawnFrom.other.pose : drawnFrom.view.pose;
+    t->other.pose = t->eye == kRight ? drawnFrom.view.pose : drawnFrom.other.pose;
+    for (int i = 0; i < 16; ++i) t->world[i] = drawnFrom.world[i];
+    t->shift = drawnFrom.shift;
+}
+
+// The last pairs with another label, by frame. Not thread-safe: the pairs' owner keeps it under its lock.
+struct Labels {
+    static constexpr int kSize = 8;
+    struct Label {
+        uint64_t frame = 0;
+        Tag drawnFrom;
+    } last[kSize];
+    int next = 0;
+    void Add(uint64_t frame, const Tag& drawnFrom) {
+        if (!frame) return;
+        last[next] = {frame, drawnFrom};
+        next = (next + 1) % kSize;
+    }
+    const Tag* Find(uint64_t frame) const {
+        if (!frame) return nullptr;
+        for (const Label& l : last)
+            if (l.frame == frame) return &l.drawnFrom;
+        return nullptr;
+    }
+};
+
 // ---- The headset side: the newest image of each eye ---------------------------------------------
 
 // The pair to show: the newest image of each eye, from different game frames. `seqLeft`/`seqRight` are

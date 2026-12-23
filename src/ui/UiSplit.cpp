@@ -3,6 +3,7 @@
 // FrameCapture.cpp at 088f0ed6b); the redirect is the one Genkō's docs/VR-UI-WINDOW.md 2.3 proposes ("the UI pass
 // drawn into a transparent target of the mod's own"), simpler here because the game already has a UI target.
 #include "ui/UiSplit.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <wrl/client.h>
@@ -438,12 +439,7 @@ void DumpNow(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, bool split, 
 
 std::string ReadConfigFile() {
     std::string text;
-    if (FILE* f = _wfopen(g_configPath.c_str(), L"rb")) {
-        char buf[2048];
-        const size_t n = fread(buf, 1, sizeof(buf), f);
-        text.assign(buf, n);
-        fclose(f);
-    }
+    switches::Read(g_configPath, &text);
     return text;
 }
 
@@ -453,10 +449,10 @@ DWORD WINAPI FileThread(void*) {
     const exiting::ThreadScope scope("ui file");
     WIN32_FILE_ATTRIBUTE_DATA d{};
     FILETIME last{};
-    if (GetFileAttributesExW(g_configPath.c_str(), GetFileExInfoStandard, &d)) last = d.ftLastWriteTime;
+    if (switches::Attributes(g_configPath, &d)) last = d.ftLastWriteTime;
     while (!exiting::Leaving()) {
         Sleep(500);
-        if (!GetFileAttributesExW(g_configPath.c_str(), GetFileExInfoStandard, &d)) continue;
+        if (!switches::Attributes(g_configPath, &d)) continue;
         if (CompareFileTime(&d.ftLastWriteTime, &last) == 0) continue;
         last = d.ftLastWriteTime;
         const ui::Config c = ui::ParseConfig(ReadConfigFile(), true);
@@ -544,7 +540,7 @@ void LogRates() {
 void Configure(const std::wstring& exeDir) {
     const std::wstring path = exeDir + ui::kVrUiFile;
     g_configPath = path;
-    const bool there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool there = switches::There(path);
     g_config = ui::ParseConfig(there ? ReadConfigFile() : std::string(), there);
     g_enabled.store(g_config.mode != ui::Mode::Off, std::memory_order_release);
     if (!there) return;

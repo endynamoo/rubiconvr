@@ -1,8 +1,11 @@
 // The real rubiconvr.asi in a process with Control Flow Guard on (docs/SIGNING.md, cmake/TrustedFiles.cmake): do our hooks
-// live with the guard? A copy of this program is the "game", in a folder of its own with the mod and its switch files: it
+// live with the guard? guarded_game.exe (this same file, built with RV_GUARDED_GAME) is the "game", copied into a folder of its own beside
+// the tests, with the mod and its switch files. Never into Temp, and never a copy of the test itself: a program that copies itself there and
+// loads a library that hooks is what Windows Defender took for a trojan on 2026-12-22. The game
 // loads the mod first, as the launcher does, then makes a Direct3D 12 device on the software renderer (WARP), a window and a
 // swap chain, draws and presents 90 frames, asks user32 what the mod answers, and leaves by ExitProcess, which the
-// mod hooks too. No headset, no game: the OpenXR runtime is pointed at nothing.
+// mod hooks too. No headset, no game: the OpenXR runtime is pointed at nothing. Then the same in a folder without any switch file, as a
+// new player has it: everything that ships (common/ShippedSwitches.h) is on, and a headset is missing.
 // And the guard is real: a second child makes a call to an address that is no function, and must be stopped for it.
 #include <windows.h>
 #include <d3d12.h>
@@ -26,6 +29,8 @@ namespace {
 constexpr DWORD kGoodExit = 7;
 constexpr DWORD kNoGraphics = 5;
 constexpr DWORD kGuardStopped = 0xC0000409;  // STATUS_STACK_BUFFER_OVERRUN: a fast fail, here the guard's
+
+constexpr const wchar_t* kGame = L"guarded_game.exe";
 
 int g_failures = 0;
 void Check(bool ok, const char* what) {
@@ -180,6 +185,50 @@ int Count(const std::string& text, const char* what) {
     return n;
 }
 
+// A folder made here: files only.
+void Clear(const std::wstring& dir) {
+    WIN32_FIND_DATAW data{};
+    if (HANDLE find = FindFirstFileW((dir + L"*").c_str(), &data); find != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((dir + data.cFileName).c_str());
+        } while (FindNextFileW(find, &data));
+        FindClose(find);
+    }
+    RemoveDirectoryW(dir.c_str());
+}
+
+// Only the program and the mod in the folder, and no launcher.ini either: LOCALAPPDATA is pointed at the folder.
+void NewPlayer(const std::wstring& bin) {
+    const std::wstring dir = bin + L"guarded new player " + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L"\\";
+    if (!CreateDirectoryW(dir.c_str(), nullptr) || !CopyFileW((bin + kGame).c_str(), (dir + kGame).c_str(), TRUE) ||
+        !CopyFileW((bin + L"rubiconvr.asi").c_str(), (dir + L"rubiconvr.asi").c_str(), TRUE)) {
+        Check(false, "a new player's folder");
+        return;
+    }
+    SetEnvironmentVariableW(L"XR_RUNTIME_JSON", (dir + L"none.json").c_str());
+    SetEnvironmentVariableW(L"LOCALAPPDATA", dir.c_str());
+    const DWORD code = RunChild(dir + kGame, L"host", dir);
+    std::printf("     a new player's folder, no switch file: exit 0x%08lX\n", code);
+    Check(code == kGoodExit, "with everything that ships on and no headset, 90 frames and an orderly end");
+    std::ifstream file(dir + L"rubiconvr.log", std::ios::binary);
+    const std::string log((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    file.close();
+    const int before = g_failures;
+    Check(log.find("switches: from a file: - | as shipped: native, cam_head, vrik, vr_ui, upscale, pace, body_lock, boost_steer, aim, aim_dots, "
+                   "reload, holsters, sword, sword_push, sword_slash | off by a .off name: - | chosen in the launcher: -") != std::string::npos,
+          "the log says that all of it is as shipped");
+    Check(log.find("native stereo is ARMED") != std::string::npos, "true stereo is armed");
+    Check(log.find("NATIVE STEREO on a projection layer") != std::string::npos, "... and goes to its own layer");
+    Check(log.find("the VR UI is on") != std::string::npos, "the HUD's own layer is on");
+    Check(Count(log, "FAILED to hook") == 0 && Count(log, "IGNORED") == 0, "no hook failed, no word was ignored");
+    WIN32_FIND_DATAW data{};
+    HANDLE find = FindFirstFileW((dir + L"rubiconvr_*.csv").c_str(), &data);
+    Check(find == INVALID_HANDLE_VALUE, "no trace file was begun");
+    if (find != INVALID_HANDLE_VALUE) FindClose(find);
+    if (g_failures != before) std::printf("---- rubiconvr.log\n%s\n----\n", log.c_str());
+    Clear(dir);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -188,22 +237,22 @@ int main(int argc, char** argv) {
     const std::wstring exe = self;
     const std::wstring bin = exe.substr(0, exe.find_last_of(L'\\') + 1);
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-    if (argc > 1 && !std::strcmp(argv[1], "host")) return Host(bin);
+#ifdef RV_GUARDED_GAME
+    return argc > 1 && !std::strcmp(argv[1], "host") ? Host(bin) : 1;
+#else
     if (argc > 1 && !std::strcmp(argv[1], "bad")) return BadCall();
 
     // A folder of its own: the mod writes its log and reads its switches beside the program.
-    wchar_t temp[MAX_PATH]{};
-    GetTempPathW(MAX_PATH, temp);
-    const std::wstring dir = std::wstring(temp) + L"rv-guarded-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+    const std::wstring dir = bin + L"guarded game " + std::to_wstring(GetCurrentProcessId()) + L"-" +
                              std::to_wstring(GetTickCount64()) + L"\\";
     if (!CreateDirectoryW(dir.c_str(), nullptr)) {
         std::printf("FAIL no folder for the test\n");
         return 1;
     }
-    const wchar_t* const names[] = {L"host.exe", L"rubiconvr.asi", L"rubiconvr_native.txt", L"rubiconvr_ns_probe.txt",
+    const wchar_t* const names[] = {kGame, L"rubiconvr.asi", L"rubiconvr_native.txt", L"rubiconvr_ns_probe.txt",
                                     L"rubiconvr_vr_ui.txt", L"rubiconvr_render_size.txt", L"rubiconvr_pace.txt", L"rubiconvr.log",
                                     L"rubiconvr_bridge.txt"};
-    Check(CopyFileW(exe.c_str(), (dir + names[0]).c_str(), TRUE) && CopyFileW((bin + names[1]).c_str(), (dir + names[1]).c_str(), TRUE),
+    Check(CopyFileW((bin + names[0]).c_str(), (dir + names[0]).c_str(), TRUE) && CopyFileW((bin + names[1]).c_str(), (dir + names[1]).c_str(), TRUE),
           "the program and the built mod in a folder of their own");
     std::ofstream(dir + names[2]) << "on\n";
     std::ofstream(dir + names[3]) << "\n";
@@ -212,7 +261,7 @@ int main(int argc, char** argv) {
     std::ofstream(dir + names[6]) << "long on\n";
     SetEnvironmentVariableW(L"XR_RUNTIME_JSON", (dir + L"none.json").c_str());
 
-    const DWORD bad = RunChild(dir + names[0], L"bad", dir);
+    const DWORD bad = RunChild(exe, L"bad", dir);
     std::printf("     a call to an address that is no function: exit 0x%08lX\n", bad);
     Check(bad == kGuardStopped, "the guard stops a wrong call");
 
@@ -235,14 +284,10 @@ int main(int argc, char** argv) {
     Check(log.find("ExitProcess hooked") != std::string::npos, "the exit hook went in");
     if (g_failures) std::printf("---- rubiconvr.log\n%s\n----\n", log.c_str());
 
-    WIN32_FIND_DATAW data{};  // the folder made above: files only
-    if (HANDLE find = FindFirstFileW((dir + L"*").c_str(), &data); find != INVALID_HANDLE_VALUE) {
-        do {
-            if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((dir + data.cFileName).c_str());
-        } while (FindNextFileW(find, &data));
-        FindClose(find);
-    }
-    RemoveDirectoryW(dir.c_str());
+    Clear(dir);
+
+    if (code != kNoGraphics) NewPlayer(bin);
     std::printf("guarded_host_selftest: %d failure(s)\n", g_failures);
     return g_failures ? 1 : 0;
+#endif
 }

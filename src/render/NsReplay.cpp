@@ -9,6 +9,7 @@
 // - our worker thread: rewrites and restores the constants while the queue waits on our fence, releases
 //   held signals that waited too long, re-reads the switch, and logs once a second.
 #include "render/NsReplay.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <immintrin.h>
@@ -30,10 +31,12 @@
 #include "blade/BladeDraw.h"
 #include "slash/SwordSlash.h"
 #include "camwrite/StereoConfig.h"
+#include "common/Crumb.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "flicker/FrameNotes.h"
 #include "nstereo/CamGuard.h"
+#include "nstereo/EyeCut.h"
 #include "nstereo/EyeDiff.h"
 #include "nstereo/EyePatch.h"
 #include "nstereo/EyeScan.h"
@@ -48,18 +51,21 @@
 #include "nstereo/SignalHold.h"
 #include "nstereo/SlotTable.h"
 #include "nstereo/StallWatch.h"
+#include "probe/PassSummary.h"
 #include "reload/MagazineView.h"
 #include "reload/MagMotion.h"
 #include "render/CamWrite.h"
 #include "render/DepthProbe.h"
 #include "render/FrameCopy.h"
 #include "render/ListMirror.h"
+#include "render/ListTimes.h"
 #include "render/LongFrameLive.h"
 #include "render/NsProbe.h"
 #include "render/Palette.h"
 #include "render/PresentHook.h"
 #include "render/RootSignatures.h"
 #include "ui/UiSplit.h"
+#include "upscale/StereoUpscale.h"
 #include "xr/EyeFrustum.h"
 #include "xr/GameEyeSource.h"
 #include "xr/XrStereo.h"
@@ -94,9 +100,16 @@ std::atomic<bool> g_unbound{false};  // `unbound`: places no list of the right e
 // pause, lists left out of the right eye's replay (-1: none), the frame's lists logged once.
 std::atomic<bool> g_zeroShift{false}, g_noPause{false}, g_listsWanted{false};
 std::atomic<int> g_skipFirst{-1}, g_skipLast{-1};
+// Less for the graphics card (docs/GPU-COST.md): `cut` (nstereo/EyeCut.h; -1: off).
+std::atomic<int> g_cutBorder{-1};
+std::atomic<bool> g_gpuTime{false};  // `gputime` (render/ListTimes.h)
+std::atomic<bool> g_hudOnce{false};  // `hudonce`: the HUD's lists not again for the right eye
+// Whether the lists that draw only the HUD are looked for: to leave them out, or to time them.
+bool HudWatched() { return g_hudOnce.load(std::memory_order_relaxed) || g_gpuTime.load(std::memory_order_relaxed); }
+constexpr uint64_t kKeptFreshMs = 500;  // without a new pair in the headset this long, whole images again
 // The camera guard (nstereo/CamGuard.h, docs/CAMERA-GUARD.md): `guard off` lets every frame through, `guard log`
 // logs each frame found drawn with the game's camera.
-std::atomic<bool> g_guardOn{true}, g_guardLog{false};
+std::atomic<bool> g_guardOn{true}, g_guardLog{false}, g_guardLabels{true};
 uint64_t g_guardFrameNow = 0;  // the Present thread's: the frame of the job this Present queued (0: none)
 std::atomic<uint64_t> g_quietUntil{0};  // GetTickCount64: slow frames before this do not count (a snap, a new switch)
 std::atomic<uint32_t> g_snapSeq{0};
@@ -240,6 +253,7 @@ struct Stats {
     uint64_t noNativeTag = 0;
     uint64_t refused = 0, insane = 0;  // frames refused (a kind over its cap), values refused (not sane)
     uint64_t shadowSkipped = 0;        // shadow-only lists left out of the right eye's replay (one shadow map)
+    uint64_t hudSkipped = 0, hudStayed = 0;  // `hudonce`: the HUD's lists left out, and those that had to run again
     int refusedKind = 0;
     uint64_t bySource[5] = {};  // matrices matched to our camera, the game's slot 0..3
     uint64_t byKind[nstereo::kRangeKinds] = {};  // matrices matched, by where their range came from
@@ -277,6 +291,7 @@ struct Stats {
         uint64_t byViews = 0;                    // ... and the frame was ours all the same (until run58: withheld)
         double distSum = 0, distMax = 0;         // a frame of another camera: how far that is from ours, metres
         uint64_t distCount = 0;
+        uint64_t relabelled = 0;                 // of another camera of ours: shown with that one's pose
         uint64_t back[3] = {};                   // frames of an older camera of ours: one frame old, two, more
         // Good frames with some values of another camera in them: the views, by whose they are (guard::When), and how
         // the lists reach them: through a descriptor written in this frame, or only through an older one (a table
@@ -383,6 +398,7 @@ struct Job {
     // this one's it was written); what each of `cams` is, and its slots; and the two lenses as a projection's
     // vertical scale (0: not known).
     uint64_t frame = 0;
+    uint64_t recordOf = 0;  // the frame its camera was written in
     std::vector<nstereo::guard::Cam> gameCams;
     std::vector<nstereo::EyeCamera> gameEyes;  // the same, whole (CountCamera)
     std::vector<nstereo::guard::When> gameWhen;
@@ -728,6 +744,8 @@ struct GuardNote {
     bool passedOff = false;  // another camera's, let through: `guard off`
     bool passedRun = false;  // another camera's, let through: more than kMostInARow in a row, or the allowance used up
     bool recounted = false;  // another camera's whole views outnumbered ours: all its values were counted
+    bool relabel = false;    // another camera of ours: shown, with `drawnFrom`'s poses
+    stereo::aer::Tag drawnFrom;
     int inARow = 0;
     float dist = -1, angle = -1;  // the other camera found, from ours (metres, degrees)
     int back = 0;                 // frames before this one's it was written
@@ -761,11 +779,18 @@ GuardNote JudgeFrame(const Job& job, const Scratch& s, const nstereo::ScanPlan& 
             n.dist = guard::Distance(job.gameCams[at].pos, job.ours + 12);
             n.angle = guard::AngleDeg(job.gameCams[at].fwd, job.ours + 8);
             n.back = job.gameBack[at];
+            if (when != guard::When::Games && g_guardOn.load(std::memory_order_relaxed) && g_guardLabels.load(std::memory_order_relaxed)) {
+                n.drawnFrom = camwrite::TagOfFrame(static_cast<uint64_t>(static_cast<int64_t>(job.recordOf) - n.back));
+                bool patched = false;
+                for (const nstereo::EyeCamera& c : job.cams) patched = patched || std::memcmp(c.p, job.gameCams[at].pos, 12) == 0;
+                n.relabel = guard::CanRelabel(n.result.verdict, n.back, n.drawnFrom.Usable() && n.drawnFrom.native, guard::CamOfWorld(n.drawnFrom.world),
+                                              job.gameCams[at], patched);
+            }
         }
     }
-    const bool within = run.Withhold(n.result.verdict);
+    const bool within = run.Withhold(n.relabel ? guard::Verdict::Ours : n.result.verdict);
     n.inARow = run.inARow;
-    if (elsewhere) {
+    if (elsewhere && !n.relabel) {
         if (!g_guardOn.load(std::memory_order_relaxed)) n.passedOff = true;
         else if (!within) n.passedRun = true;
         else n.keep = true;
@@ -826,6 +851,7 @@ void RunJob(const Job& job, HANDLE event) {
             stereo::gameeyes::Withhold(job.frame);
             framecopy::Withhold(job.frame);
         }
+        if (guardNote.relabel) stereo::gameeyes::Relabel(job.frame, guardNote.drawnFrom);
         // The scene not drawn (the pause menu): the last real pair stays up. The flat screen still gets the frame.
         static nstereo::guard::StillScene still;
         static bool stillSaid = false;
@@ -863,9 +889,12 @@ void RunJob(const Job& job, HANDLE event) {
     }
     g_fence->Signal(job.signalB);  // always: the queue never stays waiting (and first: the right eye's lists start now)
     {
-        // The lens drawn: the most common main projection of the frame (the layer is told it, render/NsReplay.h).
+        // The lens drawn: the most common main projection of the frame (the layer is told it, render/NsReplay.h). Not of a frame
+        // drawn with the game's own camera: the pairs after it were shown with its lens (runs 80 and 81: 45 degrees for our 84,
+        // the whole picture small for a frame or a few, 73 and 19 changes of the eye's size).
+        const bool gameFrame = guardNote.judged && guardNote.result.verdict == nstereo::guard::Verdict::Games;
         int best = -1;
-        for (int i = 0; i < diag.lensCount; ++i)
+        for (int i = 0; i < diag.lensCount && !gameFrame; ++i)
             if (best < 0 || diag.lens[i].n > diag.lens[best].n) best = i;
         if (best >= 0) {
             uint32_t a, b;
@@ -921,7 +950,7 @@ void RunJob(const Job& job, HANDLE event) {
     }
     if (flicker::Asked()) {  // before signalD, so before the frame's images can be picked for the headset
         uint32_t notes = guardNote.keep ? flicker::kNoteWithheld : 0u;
-        if (guardNote.judged && nstereo::guard::Elsewhere(guardNote.result.verdict)) notes |= flicker::kNoteOtherCamera;
+        if (guardNote.judged && nstereo::guard::Elsewhere(guardNote.result.verdict) && !guardNote.relabel) notes |= flicker::kNoteOtherCamera;
         if (guardNote.judged && guardNote.result.verdict == nstereo::guard::Verdict::Unknown) notes |= flicker::kNoteNoCamera;
         if (saved.empty()) notes |= flicker::kNoteRightAsLeft;
         if (stale || overwritten) notes |= flicker::kNoteRightPart;
@@ -965,6 +994,7 @@ void RunJob(const Job& job, HANDLE event) {
             e.oursViews + e.oursOther, e.oursViews, e.older, e.newer, e.gameViews, guardNote.back, guardNote.dist,
             guardNote.angle, e.oursLens, e.gameLens, guardNote.inARow,
             !nstereo::guard::Elsewhere(guardNote.result.verdict) ? "shown (the whole views alone said another camera)"
+            : guardNote.relabel ? "shown with that camera's pose"
             : guardNote.keep ? "kept from the headset (the pair before it stays up)"
                            : (guardNote.passedOff ? "let through (guard off)"
                                                   : "let through (too many in a row, or over the allowance)"));
@@ -977,6 +1007,7 @@ void RunJob(const Job& job, HANDLE event) {
         } else {
             ++g.verdict[static_cast<int>(guardNote.result.verdict)];
             if (guardNote.keep) ++g.kept;
+            if (guardNote.relabel) ++g.relabelled;
             if (guardNote.passedOff) ++g.passedOff;
             if (guardNote.passedRun) ++g.passedRun;
             if (guardNote.result.why == nstereo::guard::Why::GameLens) ++g.byLens;
@@ -1152,14 +1183,72 @@ std::atomic<uint32_t> g_screenW{0}, g_screenH{0};  // the back buffer's size (th
 // The scene's target sizes this second (the largest colour drawn with a depth target, and that depth).
 std::atomic<uint32_t> g_sceneColW{0}, g_sceneColH{0}, g_sceneDepW{0}, g_sceneDepH{0};
 
+// The parts of the image the eyes never see, from what the headset was last given (nstereo/EyeCut.h). `on`: the game draws
+// our camera and the right eye is replayed. The Present thread, once a frame.
+void UpdateCut(bool on) {
+    nstereo::EyeCut cut;
+    const int border = g_cutBorder.load(std::memory_order_relaxed);
+    nstereo::KeptPart kept[2];
+    if (on && border >= 0 && upscale::eyes::Kept(kKeptFreshMs, kept) && kept[0].imgW == g_screenW.load(std::memory_order_relaxed) &&
+        kept[0].imgH == g_screenH.load(std::memory_order_relaxed))
+        cut = nstereo::MakeCut(kept, border);
+    listmirror::SetCut(cut, &nsprobe::TargetSize);
+    static nstereo::EyeCut said;
+    static uint64_t saidMs = 0;
+    if (cut.Same(said) || (saidMs && GetTickCount64() - saidMs < 1000)) return;
+    said = cut;
+    saidMs = GetTickCount64();
+    if (cut.On())
+        Log("native: cut: of %dx%d the left eye draws columns %d to %d, rows %d to %d (%.1f %% spared), the right eye columns %d to %d, "
+            "rows %d to %d (%.1f %% spared)",
+            cut.width, cut.height, cut.eye[0].left, cut.eye[0].right, cut.eye[0].top, cut.eye[0].bottom, 100.0 * cut.Spared(0), cut.eye[1].left,
+            cut.eye[1].right, cut.eye[1].top, cut.eye[1].bottom, 100.0 * cut.Spared(1));
+    else
+        Log("native: cut: off: whole images are drawn (%s)",
+            border < 0 ? "the word is off" : !on ? "the game does not draw our camera, or no right eye"
+                                                 : "no new pair in the headset, not upscaled, or nothing to spare");
+}
+
+// What a list is, for the log's times.
+listtimes::What Describe(const nstereo::ListNotes& n, int number) {
+    listtimes::What w;
+    w.number = number;
+    const uint32_t sw = g_screenW.load(std::memory_order_relaxed), sh = g_screenH.load(std::memory_order_relaxed);
+    for (const nstereo::ListNotes::Drawn& d : n.drawn) {
+        char b[96];
+        std::snprintf(b, sizeof(b), "%s%u x %s %ux%u%s", w.text.empty() ? "" : "; ", d.times, nsprobe::FormatName(d.format).c_str(), d.w, d.h,
+                      d.depth ? (d.color ? " + depth" : " depth alone") : "");
+        if (w.text.size() < 160) w.text += b;
+        const int kind = d.w != sw || d.h != sh ? listtimes::kSmaller : d.depth ? listtimes::kScene : listtimes::kFullScreen;
+        if (w.kind == listtimes::kOther || kind < w.kind) w.kind = kind;
+    }
+    if (n.HudOnly()) w.kind = listtimes::kHud;
+    return w;
+}
+
+// Whether a target can only be one of the HUD's small pictures (text, icons): known, smaller than the screen, not of its shape.
+bool SmallPicture(uint64_t target) {
+    uint32_t w = 0, h = 0;
+    const uint32_t sw = g_screenW.load(std::memory_order_relaxed), sh = g_screenH.load(std::memory_order_relaxed);
+    return nsprobe::TargetSize(target, &w, &h) && w < sw && h < sh && !reload::PictureShaped(w, h, sw, sh);
+}
+
 // ---- What the mirrors' notes need from here (render/ListMirror.h NoteHooks), on the recording threads -------------------
 
 const nstereo::RootLayout* NoteLayout(uint64_t signature) { return g_roots.Get(signature); }
 
 void NoteBegin(void* mirror) { depthprobe::OnReset(mirror); }
 
-// A pass's targets: `count` render targets, the first one's descriptor and the depth target's.
-void NoteTargets(void* mirror, nstereo::ListNotes* notes, unsigned count, uint64_t target0, uint64_t depth) {
+// A pass's targets: `count` render targets, the first one's descriptor and the depth target's. `ui`: the VR UI's own texture.
+void NoteTargets(void* mirror, nstereo::ListNotes* notes, unsigned count, uint64_t target0, uint64_t depth, bool ui) {
+    // While nobody asks which lists are the HUD's, every other pass counts as other work: none is judged by half of what it does.
+    if (ui) ++notes->uiPasses;
+    else if ((target0 || depth) && !(target0 && HudWatched() && SmallPicture(target0))) ++notes->otherWork;
+    if (g_gpuTime.load(std::memory_order_relaxed)) {
+        uint32_t w = 0, h = 0;
+        int format = 0;
+        if (nsprobe::TargetKind(target0 ? target0 : depth, &w, &h, &format)) notes->Draws(w, h, format, target0 != 0, depth != 0);
+    }
     const uint32_t sw = g_screenW.load(std::memory_order_relaxed), sh = g_screenH.load(std::memory_order_relaxed);
     nsprobe::TargetLook d;
     // Depth-only at another size: a shadow pass.
@@ -1270,6 +1359,10 @@ void LogSecond() {
         skips += (skips.empty() ? "" : ", ") + std::to_string(s.skips[i]) + " " +
                  nstereo::ReplaySkipName(static_cast<ReplaySkip>(i));
     }
+    if (g_hudOnce.load(std::memory_order_relaxed) && s.eyes)
+        Log("native: per second: hudonce: %.1f of the HUD's lists a frame not run again for the right eye, %.1f had to be (others need "
+            "the states they leave)",
+            static_cast<double>(s.hudSkipped) / static_cast<double>(s.eyes), static_cast<double>(s.hudStayed) / static_cast<double>(s.eyes));
     static uint64_t stallsWas = 0, wrongWas = 0;
     Log("native: per second: %llu frames, replayed %llu (%llu with the right eye's constants); skipped: %s; %.1f lists "
         "and %.1f restoring transitions a replay; game signals held %llu (released late %llu, by another queue's wait or signal %llu, "
@@ -1592,12 +1685,12 @@ void LogSecond() {
             "this frame's %llu, an older one of ours %llu (one frame old %llu, two %llu, more %llu), a newer one of ours "
             "%llu, the game's own %llu (%llu by its lens at our place), unknown %llu, not scanned %llu; let through "
             "though of another camera: %llu (guard off), %llu (more than %d in a row, or over the allowance); that camera "
-            "from this frame's %.2f m avg, %.2f max; guard %s",
+            "from this frame's %.2f m avg, %.2f max; guard %s; shown with the pose of the camera of ours they were drawn from: %llu",
             u(g.kept), v(guard::Verdict::Ours), v(guard::Verdict::Older), u(g.back[0]), u(g.back[1]), u(g.back[2]),
             v(guard::Verdict::Newer), v(guard::Verdict::Games), u(g.byLens), v(guard::Verdict::Unknown), u(g.notScanned),
             u(g.passedOff), u(g.passedRun), guard::kMostInARow,
             g.distCount ? g.distSum / static_cast<double>(g.distCount) : 0.0, g.distMax,
-            g_guardOn.load(std::memory_order_relaxed) ? "on" : "OFF (rubiconvr_native.txt: guard off)");
+            g_guardOn.load(std::memory_order_relaxed) ? "on" : "OFF (rubiconvr_native.txt: guard off)", u(g.relabelled));
         Log("native: guard: good frames with some values of another camera in them %llu (whole views at an older one of "
             "ours %llu, a newer one %llu, the game's own %llu; bound through a descriptor of this frame %llu, only through "
             "an older one %llu, by address %llu); frames the whole views alone would have called another camera's, though "
@@ -1615,18 +1708,7 @@ void LogSecond() {
 
 std::string g_lastText;
 
-bool ReadFileText(const std::wstring& path, std::string* out) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char b[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, b, sizeof(b) - 1, &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(b, got);
-    return true;
-}
+bool ReadFileText(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
 
 // `slotmap old|new`, while the game runs: the old map is filled from the table, which is always complete. A slot written
 // just as the word changes may be missed until it is written again.
@@ -1680,6 +1762,7 @@ void ReadSwitch(bool first) {
     g_scanHelp.store(there && p.config.scanAlone ? 0 : kScanHelpers, std::memory_order_release);
     g_verifyFast.store(there && p.config.verifyFast, std::memory_order_release);
     g_guardOn.store(!there || p.config.guard, std::memory_order_release);
+    g_guardLabels.store(!there || p.config.guardLabels, std::memory_order_release);
     g_guardLog.store(there && p.config.guardLog, std::memory_order_release);
     if (eyes)
         Log("native: guard %s: a frame drawn from another camera than the one it is shown with (the game's own, or ours of "
@@ -1700,6 +1783,9 @@ void ReadSwitch(bool first) {
         Log("native: scan: slowscan %s (the scan without the prefilter, as before: about 30 ms a frame); verifyfast %s "
             "(every 16th frame both scans run and their plans are compared: a hitch on those frames)",
             p.config.slowScan ? "ON" : "off", p.config.verifyFast ? "ON" : "off");
+    g_cutBorder.store(there ? p.config.cutBorder : -1, std::memory_order_release);
+    g_gpuTime.store(there && p.config.gpuTime, std::memory_order_release);
+    g_hudOnce.store(there && p.config.hudOnce, std::memory_order_release);
     g_fastPatch.store(!there || p.config.fastPatch, std::memory_order_release);
     if (eyes)
         Log("native: speed: fastpatch %s (the writes for the right eye and their undoing, eight places at a time)",
@@ -1806,22 +1892,49 @@ Ask g_ask;
 std::atomic<uint32_t> g_workThread{0};  // who submitted to the present queue last (the log)
 
 // No lock of ours is held here; FlushHeld issues with none either (SignalHold.h).
-void EndStall(void* fence, uint32_t thread) {
+void EndStall(FenceRec* r, void* fence, uint32_t thread) {
     const int64_t now = Qpc();
-    const double waited = g_stall.WaitedMs(now), limit = g_stall.LimitMs();
+    const double waited = g_stall.ReadMs(r->spin), span = g_stall.SpanMs(r->spin, now), limit = g_stall.LimitMs(), quiet = g_stall.QuietMs(now),
+                 before = g_stall.AfterMs();
+    const uint32_t reads = r->spin.reads.load(std::memory_order_acquire), sleeps = r->spin.sleeps.load(std::memory_order_acquire);
+    const bool idle = r->spin.idle.load(std::memory_order_acquire);
     if (!g_stall.Released(now)) return;
     const size_t n = FlushHeld(HoldBusy::Leave, true);
     if (!n) return g_stall.NotReleased();
+    const double sent = Ms(Qpc() - now);
     // The first few, then one a second.
     static std::atomic<uint64_t> last{0}, count{0};
     const uint64_t ms = GetTickCount64(), nth = count.fetch_add(1, std::memory_order_relaxed) + 1;
     if (nth > 12 && ms - last.load(std::memory_order_relaxed) < 1000) return;
     last.store(ms, std::memory_order_relaxed);
     Log("native: the game waits for a held signal (%llu so far): thread %u%s reads fence %p for %.1f ms, which has reached "
-        "all it was sent (limit %.1f, good frames %.1f): %zu released early%s",
+        "all it was sent (limit %.1f, good frames %.1f): %zu released early%s; %u reads with %u gaps over 1 ms (%s in them), the first %.1f ms before the release, the game's last "
+        "submit %.1f ms before it; sending them took %.2f ms, up to this line; after the release before this one the game submitted "
+        "again in %.1f ms (-1: none yet)",
         static_cast<unsigned long long>(nth), thread,
         thread == g_workThread.load(std::memory_order_relaxed) ? " (the one that submits)" : "", fence, waited, limit,
-        g_stall.LearnedMs(), n, GetCurrentThreadId() == thread ? "" : " by the worker");
+        g_stall.LearnedMs(), n, GetCurrentThreadId() == thread ? "" : " by the worker", reads, sleeps,
+        idle ? "it slept" : "it ran", span, quiet, sent, before);
+}
+
+// Nothing submitted for longer than the quiet limit, with signals held: they go, whoever sees it first (the worker, or the thread that
+// reads one of the fences: on a coarse timer the worker looks every 15.6 ms only).
+void EndQuiet(int64_t now) {
+    const double quiet = g_stall.QuietMs(now), limit = g_stall.QuietLimitMs(), before = g_stall.AfterQuietMs();
+    if (!g_stall.Released(now, true)) return;
+    const size_t n = FlushHeld(HoldBusy::Leave, true);
+    if (!n) return g_stall.NotReleased();
+    {
+        std::lock_guard s(g_statsMutex);
+        g_stats.heldFlushedLate += n;
+    }
+    static std::atomic<uint64_t> last{0};
+    const uint64_t ms = GetTickCount64();
+    if (ms - last.load(std::memory_order_relaxed) < 1000) return;
+    last.store(ms, std::memory_order_relaxed);
+    Log("native: nothing submitted for %.1f ms with signals held (limit %.1f, good frames %.1f): %zu released (%llu times before); after the one "
+        "before this the game submitted again in %.1f ms (-1: none yet)",
+        quiet, limit, g_stall.LearnedQuietMs(), n, static_cast<unsigned long long>(g_stall.Quiets()), before);
 }
 
 // The switch file every 250 ms, the second's lines, the fences every 10 s and the device once a second: files and text, on a thread of
@@ -1875,19 +1988,19 @@ DWORD WINAPI Worker(void*) {
             }
         }
         if (have) {
+            crumb::Eye(true, GetTickCount64());
             RunJob(job, event);
+            crumb::Eye(false, GetTickCount64());
             g_jobsQueued.fetch_sub(1, std::memory_order_acq_rel);
         }
         if (FenceRec* r = g_ask.rec.exchange(nullptr, std::memory_order_acq_rel); r && g_stall.Waiting(r->spin, Qpc()))
-            EndStall(g_ask.fence.load(), g_ask.thread.load());
+            EndStall(r, g_ask.fence.load(), g_ask.thread.load());
         if (const int64_t since = g_held.Since()) {
             const bool watch = g_stallOn.load(std::memory_order_relaxed);
             const int64_t at = Qpc();
-            const bool quiet = watch && g_stall.TooQuiet(at);
-            if (quiet || Ms(at - since) > (watch ? kHoldLongMs : kHoldMostMs) || exiting::Quiet()) {
-                const bool told = quiet && g_stall.Released(at, true);
+            if (watch && g_stall.TooQuiet(at)) EndQuiet(at);
+            if (Ms(at - since) > (watch ? kHoldLongMs : kHoldMostMs) || exiting::Quiet()) {
                 const size_t n = FlushHeld(HoldBusy::Leave, true);
-                if (told && !n) g_stall.NotReleased();
                 std::lock_guard s(g_statsMutex);
                 g_stats.heldFlushedLate += n;
             }
@@ -2185,7 +2298,7 @@ void Start() {
     g_dir = path;
     const size_t slash = g_dir.find_last_of(L"\\/");
     if (slash != std::wstring::npos) g_dir.resize(slash + 1);
-    if (GetFileAttributesW((g_dir + camwrite::kNativeFile).c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    if (!switches::There(g_dir + camwrite::kNativeFile)) return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     g_qpcPerMs = static_cast<double>(f.QuadPart) / 1000.0;
@@ -2339,6 +2452,13 @@ void OnFencePoll(ID3D12Fence* fence, bool event) {
     (event ? r->events : r->polls).fetch_add(1, std::memory_order_relaxed);
 }
 
+// How long this thread has run, against the clock (a waiter that sleeps between its reads, StallWatch.h).
+static nstereo::StallWatch::Clock ReaderClock() {
+    ULONG64 ran = 0;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &ran)) return {};
+    return {ran, __rdtsc(), GetCurrentThreadId()};
+}
+
 void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit) {
     if (!Armed() || !fence) return;
     FenceRec* r = ReadRec(fence);
@@ -2346,9 +2466,13 @@ void OnFenceRead(ID3D12Fence* fence, UINT64 value, bool inSubmit) {
     if (longframe::On()) longframe::FenceRead(value >= r->issued.load(std::memory_order_acquire), held);
     if (!held || !g_stallOn.load(std::memory_order_relaxed)) return;
     // It has reached every value let through to it: only one we keep can be waited for.
-    if (!g_stall.Read(r->spin, Qpc(), value >= r->issued.load(std::memory_order_acquire))) return;
+    const int64_t now = Qpc();
+    if (!g_stall.Read(r->spin, now, value >= r->issued.load(std::memory_order_acquire), &ReaderClock)) {
+        if (g_stall.TooQuiet(now) && !inSubmit && !presenthook::InPresent()) EndQuiet(now);
+        return;
+    }
     if (!inSubmit && !presenthook::InPresent()) {
-        EndStall(fence, GetCurrentThreadId());
+        EndStall(r, fence, GetCurrentThreadId());
         return;
     }
     g_ask.fence.store(fence);
@@ -2505,6 +2629,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     const stereo::aer::Tag left = camwrite::TagCurrentPresent();
     const bool camera = left.Usable() && left.native;
     if (eyes) stereo::gameeyes::NoteCamera(camera);
+    UpdateCut(replay && eyes && camera && !g_removed.load(std::memory_order_acquire));
+    if (g_fence) listtimes::Poll(g_fence->GetCompletedValue(), g_gpuQueue);
     const bool newRule = eyes && !g_loadOld.load(std::memory_order_relaxed);
     const uint64_t copies = g_copyLists.exchange(0, std::memory_order_relaxed);
     ReplaySkip safety;
@@ -2597,8 +2723,22 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     // With `eyes`, the shadow-only lists are left out of the right eye's replay: it reads the maps the left eye's
     // lists drew (one map for both eyes, Genko NATIVE-STEREO.md B10), and their constants are not patched.
     std::vector<void*> replayLists;
+    std::vector<int> replayNumbers;  // their places in the frame
     replayLists.reserve(lists.size());
-    size_t shadowSkipped = 0, wordSkipped = 0;
+    replayNumbers.reserve(lists.size());
+    size_t shadowSkipped = 0, wordSkipped = 0, hudSkipped = 0, hudStayed = 0;
+    // `hudonce`: the lists that draw only the HUD ran for the left eye. Their texture was copied for the headset at the
+    // Present and their small pictures are still there, so the right eye needs them only for the states they leave.
+    std::vector<char> hudOnly;
+    if (eyesNow && g_hudOnce.load(std::memory_order_relaxed)) {
+        hudOnly.assign(lists.size(), 0);
+        std::vector<const std::vector<Transition>*> of(lists.size(), nullptr);
+        for (size_t i = 0; i < lists.size(); ++i) {
+            hudOnly[i] = notes[i]->HudOnly();
+            of[i] = &notes[i]->transitions;
+        }
+        hudStayed = nstereo::KeepStates(of, &hudOnly);
+    }
     // `skiplists A B` (the bisect kit): the frame's lists A..B, numbered in the order the game submitted them (as
     // `lists` logs them), are left out of the right eye's replay; what they draw stays the left eye's.
     const int skipFirst = eyesNow ? g_skipFirst.load(std::memory_order_relaxed) : -1;
@@ -2626,7 +2766,12 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             ++wordSkipped;
             continue;
         }
+        if (!hudOnly.empty() && hudOnly[index]) {
+            ++hudSkipped;
+            continue;
+        }
         replayLists.push_back(lists[index]);
+        replayNumbers.push_back(static_cast<int>(index));
         replayNotes.push_back(&n);
         gather.Add(n, eyesNow);
     }
@@ -2766,6 +2911,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             job.gameBack.push_back(static_cast<int>(static_cast<int64_t>(left.recordOf) - static_cast<int64_t>(cands[i].frame)));
         }
         job.frame = left.frame;
+        job.recordOf = left.recordOf;
         g_guardFrameNow = left.frame;
         job.oursP11 = left.view.fov.angleUp > 0.01f && left.view.fov.angleUp < 1.55f ? 1.0f / std::tan(left.view.fov.angleUp) : 0.0f;
         job.gameP11 = nstereo::guard::P11OfFovY(left.gameFovY);
@@ -2821,6 +2967,15 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     submit.reserve(lists.size() + 1);
     submit.push_back(ours);
     for (void* l : replayLists) submit.push_back(static_cast<ID3D12CommandList*>(l));
+    if (eyesNow && g_gpuTime.load(std::memory_order_relaxed)) {
+        ComPtr<ID3D12Device> device;
+        if (SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&device))) && listtimes::Due(device.Get(), 1000)) {
+            std::vector<listtimes::What> what;
+            what.reserve(replayLists.size());
+            for (size_t i = 0; i < replayLists.size(); ++i) what.push_back(Describe(*replayNotes[i], replayNumbers[i]));
+            listtimes::Weave(&submit, std::move(what));
+        }
+    }
     const int64_t listsQpc = Qpc();
     queue->ExecuteCommandLists(static_cast<UINT>(submit.size()), submit.data());
     const double listsMs = Ms(Qpc() - listsQpc);
@@ -2851,6 +3006,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         }
     }
     queue->Signal(g_fence.Get(), ++v);
+    listtimes::Queued(v);
     if (snapping) SnapWrite(v, snapSeq);
     g_listDone[li] = v;
     g_fenceValue.store(v, std::memory_order_release);
@@ -2862,6 +3018,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         if (eyesNow) ++g_stats.eyes;
         g_stats.lists += replayLists.size();
         g_stats.shadowSkipped += shadowSkipped;
+        g_stats.hudSkipped += hudSkipped;
+        g_stats.hudStayed += hudStayed;
         g_stats.restores += back.size();
         if (eyesNow) {
             ++g_stats.cost.presents;

@@ -148,6 +148,28 @@ int main() {
         Check(PaceStats{}.AgeAvgMs() == 0, "no images: age 0");
         Check(std::string_view(TagStatusName(TagStatus::Carried)) == "carried", "status names");
     }
+    {
+        // Another camera of ours than counted: both eyes get that record's poses, and keep their frame, eye and lens.
+        Tag left, right, drawn;
+        left.eye = kLeft, right.eye = kRight, left.frame = right.frame = 100, left.recordOf = 100;
+        left.view.fov.angleUp = right.view.fov.angleUp = 0.73f;
+        left.view.pose.p.x = 1, left.other.pose.p.x = 2, right.view.pose.p.x = 2, right.other.pose.p.x = 1;
+        drawn.eye = kLeft, drawn.frame = drawn.recordOf = 99, drawn.headFrame = 7, drawn.shift = 0.06f, drawn.world[12] = 5;
+        drawn.view.pose.p.x = 11, drawn.other.pose.p.x = 12, drawn.view.fov.angleUp = 0.4f;
+        Labels labels;
+        labels.Add(100, drawn);
+        Check(labels.Find(100) && !labels.Find(99) && !labels.Find(0), "labels: found by the pair's frame");
+        for (int k = 0; k < 2; ++k) {  // twice: the same
+            Relabel(&left, *labels.Find(100));
+            Relabel(&right, *labels.Find(100));
+        }
+        Check(left.view.pose.p.x == 11 && left.other.pose.p.x == 12 && right.view.pose.p.x == 12 && right.other.pose.p.x == 11, "relabel: each eye its own pose");
+        Check(left.frame == 100 && right.frame == 100 && left.eye == kLeft && right.eye == kRight && left.view.fov.angleUp == 0.73f &&
+                  left.recordOf == 99 && left.headFrame == 7 && right.world[12] == 5 && right.shift == 0.06f,
+              "relabel: frame, eye and lens stay, the camera is the other record's");
+        for (uint64_t f = 101; f < 109; ++f) labels.Add(f, drawn);
+        Check(!labels.Find(100) && labels.Find(108), "labels: the last eight");
+    }
     std::printf("%s (%d failure%s)\n", g_failures ? "FAILED" : "all passed", g_failures, g_failures == 1 ? "" : "s");
     return g_failures ? 1 : 0;
 }

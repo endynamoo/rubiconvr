@@ -1,9 +1,11 @@
 # Room scale
 
-Status (2026-12-22): built on `feat/room-scale`, **wired into the camera write** on `feat/int-roomscale`
-(with the AC's eyes and native stereo), tested offline (`room_scale_selftest`, `room_camera_selftest`,
-`cam_config_selftest`). **Not in the headset yet.** Off unless `rubiconvr_cam_head.txt` says `roomscale on`
-(section 5); the separate `rubiconvr_roomscale.txt` of the first build is no longer read.
+Status (2026-12-22, evening): a real step of yours is now **a step of the AC's, at its size** (section 3; branch
+`feat/room-step`). Tested offline: `room_scale_selftest`, `room_camera_selftest`, `cam_config_selftest`, and 57 minutes of
+recorded heads. **Not in the headset yet.** Off unless `rubiconvr_cam_head.txt` says `roomscale on` (section 5).
+
+**How it ships:** in one place, `src/common/ShippedSwitches.h`: what a player without files gets. Its `rubiconvr_cam_head.txt`
+does not have `roomscale on` yet; it goes in there once it has been tried in the headset.
 
 The owner, 2026-12-21: "Wouldn't be a bad idea to start building roomscale since it depends on the camera
 and being locked right there with it." The design (DESIGN.md 2, M3): the head camera with "the same room
@@ -11,9 +13,12 @@ scale we did for Genkō". You sit or stand in your room; your head moves the vie
 (lean, crouch, look around); when you physically walk away from the AC's centre, the AC follows you so the
 view never detaches from its body; recentring puts you back at the AC's eyes.
 
-Code: `src/roomscale/RoomScale.h` (pure: the room, the follow, the settings and their words),
+The owner, 2026-12-22: "Let's also set up roomscale movement since we are in a good spot now".
+
+Code: `src/roomscale/StepWatch.h` (pure: what is a step), `WalkGate.h` (pure: when the AC may walk),
+`RoomScale.h` (pure: the room, the walk, the settings and their words),
 `RoomScaleInput.h` (pure: the stick merge), `RoomScaleLive.cpp` (the settings from the head file, the
-camera's call, the log), `RoomScaleInput.cpp` (the stick); in the camera write, `camwrite/CamMath.h`
+camera's call, the AC's ground, the log), `RoomScaleInput.cpp` (the stick); in the camera write, `camwrite/CamMath.h`
 `RoomCamera` (pure) and `render/CamWrite.cpp` `RoomView` (marked `--- Room scale ---`). Tests:
 `tests/room_scale_selftest.cpp`, `tests/room_camera_selftest.cpp`, the words in `tests/cam_config_selftest.cpp`.
 
@@ -28,12 +33,12 @@ Read from Genkō's `docs/EYE-ANCHOR.md`, `CAMERA-ANCHOR.md`, `LEAN-AND-BODY.md`,
 | **The anchor is rigid; no eases in series** | CP2077's port: "a VR view must be raw" | Bout 189, "it feels like a ball on a chain": a 0.25 s spring, a 0.05 s guard and a 0.2 s lean each lagged the view | The view is the head 1:1 (scale 1); no easing on it at all. Only the stick push is ramped |
 | **The view's bubble** | ellipsoid 15 forward, 5 back, 15 side, 10 up, 5 down cm; last 3 cm a cushion (exponential, same speed at its start) | "I still see through my body": the back and the bottom are short so the eye stays in front of the collar | `reach`, scaled to the AC's head (section 2); the cushion is the last 15 % |
 | **What is past the edge is dropped** | `lead` 10 cm at a wall, the rest "consumed" | Stepping back from a wall must move the view at once | The same: past the reach the origin slides with you |
-| **The room moves with the body** | strict mode, 8.1: "the camera does not move when he does: the room's centre moves as far" | The view stays where the head is while the body catches up | The origin slides by the AC's move toward you; the view stays put in the world |
-| **The follow's dead zone** | legacy: start at 8 cm (35 for a lean), stop at 0.5 cm, 14/s of the gap, at most 400 cm/s | Strict (no dead zone) was asked for later ("super sensitive") because the body could be placed exactly | An AC is moved by the stick, not placed: a dead zone (`bubble` 0.30 m, about Genkō's lean) and a `hold` |
+| **The room moves with the body** | strict mode, 8.1: "the camera does not move when he does: the room's centre moves as far" | The view stays where the head is while the body catches up | The AC takes a step of its own size, so the view goes with the AC's walk and comes back to its eyes by the same share |
+| **The follow's dead zone** | legacy: start at 8 cm (35 for a lean), stop at 0.5 cm, 14/s of the gap, at most 400 cm/s | Strict (no dead zone) was asked for later ("super sensitive") because the body could be placed exactly | An AC is moved by the stick, not placed: only a step starts it (`bubble` 0.30 m, at a step's height and speed: section 3) |
 | **Not while the stick moves him** | `PlayerMoving()`; later the player's moves add on top | The stick is the player's; room scale must not fight it | The player's stick wins at once; the follow fades back over 0.4 s |
-| **Walls** | a push back = a wall; let go within 1 cm, turning away, or a 0.5 cm try every 0.3 s | Pushing into a wall forever | No progress for 1.2 s = a wall; let go 10 cm back, 45 degrees away, or try again after 3 s |
+| **Walls** | a push back = a wall; let go within 1 cm, turning away, or a 0.5 cm try every 0.3 s | Pushing into a wall forever | No progress for 0.7 s of pushing = a wall, the walk is over; only a new step walks again |
 | **Recentre** | the runtime's recentre (`REFERENCE_SPACE_CHANGE_PENDING`) | Put back at the eyes | The same event, the file's change, and a jump no head can make (0.25 m in a frame) |
-| **Comfort** | snap turn, vignette; never lower the frame rate | Motion sickness | No new motion that the player did not make, except the AC's follow, which keeps the view still in the world |
+| **Comfort** | snap turn, vignette; never lower the frame rate | Motion sickness | No new motion that the player did not make, except the AC's own walking |
 
 ## 2. The AC's scale
 
@@ -55,27 +60,97 @@ Read from Genkō's `docs/EYE-ANCHOR.md`, `CAMERA-ANCHOR.md`, `LEAN-AND-BODY.md`,
   short to the back and wider down (a crouch), so the eye stays inside the head's shell. The last 15 % is
   the soft edge: the view slows to a stop there (no snap; it never moves further in a frame than your head
   did); past the reach the excess is dropped, so stepping back moves the view at once.
-- **`bubble 0.30`** (room metres): a lean (Genkō's 35 cm lean start) never walks the AC; a step does. It is
-  capped at 80 % of the reach's smallest level half axis over the scale, so a larger `scale` cannot make the
-  reach hold the view before the follow can start.
 - **The neck-to-eye lever is not scaled**: nodding feels like your own head at any scale.
-- **The follow's push** (`stick 0.5` at most; never under 20 % of it while following, or the last
-  centimetres are never walked): grows with the distance (smoothstep from `stop` over 0.35 m), rises at most
-  2.5 a second and falls at most 6, and is cut to zero whenever the AC's speed toward you would close the gap
-  within its coast: `brake` (0.3 s) plus the push's fall plus the speed's smoothing. The AC's speed per
-  stick and its momentum are not known yet: `roomscale_stick` and `roomscale_brake` are the live words.
 
-## 3. How a frame goes (RoomScale.h `Step`)
+**The AC's walk is at the AC's size, the view inside its head at yours.** The arms already work at the AC's size: 1 cm of yours
+is 8.19 cm of the AC's (VRIK's scale, from its arm's length; the logs say 8.19 to 8.38 by the parts). So `roomscale_step 8.19`:
+a step of 50 cm asks for 4.1 m of the AC's, the same step for its size. `1` is as it was before (the AC goes only as far as
+you did), but the recordings speak against it: a stride of the AC's own is already 1 to 2.5 m, so it cannot walk 50 cm.
+
+## 3. A step
+
+### 3.1 How the AC answers the left stick (runs 63 to 79)
+
+The log holds the stick only once a second (`lock:` line); the AC's place for each frame is in `rubiconvr_arm_trace.csv` (runs
+71 to 78). `rubiconvr_ac_path.csv` is no help: every folder from run 63 to run 79 holds the same file, written in run 63.
+
+| | measured |
+|---|---|
+| Walking | **28.7 m/s**, every direction. 17.6 while one arm fires, 14 with both |
+| Boost on (X) | about **91 m/s** |
+| Between | nothing steady. With the boost on, a stick at 0.70 to 0.78 gave the same 91 |
+| Start | full speed after 0.2 to 0.6 s: about 130 m/s2, now and then after a first stride of 0.2 to 0.4 s at 4 to 8 m/s |
+| Stop, walking | within 0.05 to 0.1 s of letting go; now and then a last stride of 1 to 2.5 m in 0.3 to 0.6 s |
+| Stop, boost | 0.4 to 0.8 s, 15 to 40 m |
+
+**Not known (a guess):** whether a half-tilted stick walks slower: no recording holds one steady while walking. The code works
+both ways (tested): it steers by the AC's measured speed, not by the stick. Whether the boost is on cannot be read either; the
+brake goes by the speed, and with the boost on it goes further (section 3.4).
+
+### 3.2 What is a step (`StepWatch.h`)
+
+The neck, not the eye, so turning and nodding are nothing. Counted from **where you last stood** (within 6 cm for 0.6 s), so
+slow drifting never adds up. A step is:
+
+- **`bubble` 30 cm** level or more (a brisk one from 20 cm: a third less at 1 m/s, by degrees from 0.6 m/s),
+- **at a step's height**: leaning swings the neck about the hips (55 cm), so 30 cm of lean lowers it 9 cm, 35 cm 13 cm; a step of
+  50 cm lowers it about 4 cm at most. More than 60 % of a lean's drop (or 3.5 cm), down or up, is a lean, a crouch or getting up,
+- **faster than 0.35 m/s** at its best, for `hold` 0.05 s,
+- while the AC may walk (3.3) and your stick is at rest. Otherwise it is forgotten: a step in a menu or in the air is not walked later.
+
+**The recorded heads** (runs 69 to 78, 57 minutes, 17 of them in play), with every gate of 3.3 taken away: **no walk in play**, three
+outside it (run 74, 14 to 18 s in, before the mission: 31 cm at a level height, so by their numbers real steps). The longest movement in play was
+21 cm, slow. The margin: at `bubble` 0.20 still none in play, at 0.15 one. They also showed one trap: after a menu the headset's pose
+stood still and then leapt 13 and 17 cm in 8 ms (run 69), which first counted as a very quick step. A leap no neck makes (5 cm in one look
+and faster than 4 m/s) now starts the count again from there. To repeat it (the recordings stay on the PC):
+`build\bin\room_scale_selftest.exe --heads <run>\rubiconvr_hand_trace.csv ...` (`rubiconvr.log` beside it tells what was in play).
+Nobody in those recordings meant to step, so how a meant step looks is still a guess.
+
+### 3.3 When the AC may walk (`WalkGate.h`)
+
+In play (the head camera at the AC's eyes: no garage, menu or scene), the game going on, and by the AC's own movement
+(`bridge/MoveObjects.h`, read once a game frame on the AC eyes' thread): on the ground (off it for 0.05 s: no walk begins; for
+0.12 s: one under way ends, so an edge ends it and a bump does not), not held up by the game (an assault boost), its speed not set by
+an animation. **What cannot be read is a no**, and the log says why. `roomscale_ground off` leaves the ground out, for trying only.
+
+### 3.4 The walk (`RoomScale.h`)
+
+It is a left-stick push: the AC walks on its own legs. The push aims at your own speed times `step`, plus what is still to go; it is
+let go when the AC would arrive by its coast (`brake`, 0.1 s of its speed). It ends when the AC has gone `step` times your way (within
+`stop`, 6 cm of yours); when you come back to it; at a wall (0.7 s of pushing without 25 cm); when it slides along one (3 m, of
+which less than 30 % your way); **at once** when you move the stick, leave the ground or recentre. After a wall it does not try again
+until your next step.
+
+The simulated AC (the numbers of 3.1), a step of 50 cm in 0.6 s, 4.1 m asked:
+
+| | goes | begins after | walks for |
+|---|---|---|---|
+| walking, with strides | 5.1 m | 0.33 s | 0.42 s |
+| walking, without | 4.1 m | 0.33 s | 0.29 s |
+| walking, 80 ms late | 6.0 m | 0.33 s | 0.53 s |
+| walking, speed by the stick | 4.2 m | 0.33 s | 0.58 s |
+| firing both arms | 4.3 m | 0.33 s | 0.57 s |
+| boost on | 6.7 m | 0.33 s | 0.28 s |
+
+Walking 2 m at 1 m/s: 16.9 m (16.4 asked) in one walk, 3.2 m behind at most. A step out and back: it ends where it stood.
+
+**The view** stays your head 1:1 inside the reach and comes back to the AC's eyes by the share of the way the AC has walked: never by
+itself, only as the AC moves (in the simulation at most 5 cm in a frame at 90 Hz, while the AC itself goes up to 43 cm).
+
+**The hands, holsters and hips.** VRIK measures the hands from the drawn eye (the room's offset is in it) less the head's own movement,
+so they stay where yours are from your head during a walk (the formula: `room_camera_selftest`); the holsters and hip zones hang on your neck in the room and know nothing of
+the room's origin.
+
+### 3.5 How a frame goes (RoomScale.h `Step`)
 
 1. The neck: the head (CamWrite's `HeadDelta`: position and rotation since its reference, game handedness)
    less the neck model.
 2. Recentre (asked, the first pose, or a jump): the origin is the neck, the view is at the eyes.
 3. The AC's move since the last step, in the frame (the eye base's yaw: the AC's facing with `anchor ac`).
-4. While our push or its coast moves the AC toward you, the origin slides as far (never past you, and not
-   at all while your own stick drives it).
+4. While it walks after you: its move toward you closes that share of what is left (`step` of its metres for one of yours), and the
+   view's origin comes along by the same share. The AC moving by itself or by your stick moves neither.
 5. Past the reach, the excess is dropped from the room.
-6. The follow: outside the bubble for `hold` starts it; under `stop` ends it; 1.2 s without 3 cm of progress
-   is a wall.
+6. A step begins a walk; 3.4 ends it.
 7. The push, in the stick's frame.
 8. The view: the neck inside the soft reach, times `scale`, plus the eye's swing about the neck since the
    recentre, plus `height`.
@@ -123,11 +198,15 @@ Off by default. Re-read every 250 ms; every edit recentres.
 
 | Word | Default | What |
 |---|---|---|
-| `roomscale off\|on\|standing\|seated` | off | on = standing: a step away makes the AC walk after you; seated: lean only, the AC never walks |
+| `roomscale off\|on\|standing\|seated` | off | on = standing: a real step makes the AC take one of its own; seated: lean only, the AC never walks |
 | `roomscale_scale auto\|<x>` | auto | AC metres of view per metre of your head; auto = the eyes' scale (section 2) |
 | `roomscale_radius <m>` | 0.6 | the reach: forward, side and down; back and up two thirds of it (section 2) |
 | `recenter` (or `recentre`) | | names the recentre that any edit of the file does |
-| `roomscale_<word>` | | the room's other words (`RoomScale.h`): `bubble`, `hold`, `stop`, `follow on\|off`, `stick`, `brake`, `reach` (one or five numbers; after `radius` it wins), `height` |
+| `roomscale_step <x>` | 8.19 | how far the AC walks for each metre of yours: 1..20; 1 = only as far as you |
+| `roomscale_bubble <m>` | 0.30 | how long a step must be; shorter: sooner and more eager |
+| `roomscale_brake <s>` | 0.1 | the AC's coast: more = the push is let go sooner (it goes too far), less = later (it stops short) |
+| `roomscale_ground on\|off` | on | off: the ground is not asked before a walk (3.3), for trying only |
+| `roomscale_<word>` | | the room's other words (`RoomScale.h`): `hold`, `stop`, `follow on\|off`, `stick` (the most pushed, 0.35..1), `reach` (one or five numbers; after `radius` it wins), `height` |
 
 Room scale also needs the head's position (`position on`, the default, in the head file; in the stereo file
 with stereo), and does nothing while the camera write leaves the game's camera alone (the garage, menus, the
@@ -135,34 +214,35 @@ AC not found with `anchor ac`).
 
 The log: `cam: rubiconvr_cam_head.txt: the head-tracked camera ON (roomscale on; ...)`, then `room: room
 scale ON (standing, rubiconvr_cam_head.txt): scale auto (the eyes' scale), reach 0.60 0.40 0.60 0.40 0.60 m
-...; recentred`, then once a second while the camera calls it:
-`room: head offset (x, y, z) m in the AC's frame (M at most; N of N steps placed); scale S (auto: the eyes'),
-bubble B m in effect; follow ON|off (...; S started, W walls); stick added (x, y), A at most, the follow's
-share F; origin drift D m from the recentre (slid A, dropped B this second); R recentres`. A runtime recentre
+...; a step is 0.30 m in 0.05 s or longer, the AC walks 8.19 m for each of yours, ...; recentred`, then once a second while the
+camera calls it: `room: head offset (x, y, z) m in the AC's frame (M at most; N of N steps placed); scale S (auto: the eyes'); <ready for a
+step, WALKING after you, or no walk now: why>; longest movement D m, +H m up: <why it was no step>; stick added (x, y), A at most,
+its share F; S walks, W walls, ...`. Each walk has two lines more: `room: a STEP (...): 0.32 m to +4 deg ..., -0.02 m up, 0.95 m/s; ...: it walks
+after you` and `room: the walk is over (...): <why>; you went 0.51 m, the AC 4.6 m your way ...`. A runtime recentre
 adds `cam: the headset was recentred: the head's reference taken again in the new space (room scale) ...`.
 
 ## 6. The headset test
 
-Start from the launcher with `rubiconvr_cam_head.txt` holding `anchor ac` and `roomscale on` (with native
-stereo's `rubiconvr_native.txt` as in the eye-render tests), in a mission or the training area, standing, a
-clear 2 m of floor. Record the bout.
+In a mission or the training area, on flat ground, standing, a clear 2 m of floor, `anchor ac` and `roomscale on`. Record the bout.
 
-1. **Lean** forward, sideways, crouch (each under 30 cm): the view moves 1:1 inside the AC's head; the AC
-   does not move. Log: `follow off`, `stick added (0.00, 0.00)`.
-2. **Look around** (turn on the spot, nod): no follow, no drift. Log: offset under 0.1 m.
-3. **Step forward one pace** and stand: after about a quarter second the AC walks forward and stops under
-   you; the world does not jump. Log: `follow ON`, then `off`; `origin drift` about the pace.
-   Too eager or too far: `roomscale_stick 0.3`; it overshoots (the world slides past you): `roomscale_brake 0.5`.
-4. **Step back, to the sides**: the same, each way.
-5. **Hold the left stick while stepping**: the stick wins (no tug of war); let go, the AC finishes the follow.
-6. **Walk into a wall** (step toward one): the AC pushes, gives up within about 1.2 s; `walls 1`.
-7. **Recentre** (turn 90 degrees and step aside, then hold the Quest's Oculus button): the view back at the AC's
-   eyes, facing its front. Log: `cam: the headset was recentred: ...` and `recentres` +1. Saving the head
-   file (or adding `recenter`) does the same.
-8. **Seated**: `roomscale seated` in the head file: leaning moves the view, the AC never walks.
-9. **Both eyes**: close one eye, then the other, while leaning: both views move together and nothing doubles
-   (the right eye is the replay's).
-10. **Scale**: `roomscale_scale 2` (lean only, expect the world to slide: the log warns), then back to `auto`;
-    then the stereo file's `scale 3` with `auto` (the giant: the world small, consistent).
-11. **The reach**: lean far forward and down: the view slows to a stop just inside the AC's head and comes
-    back at once; `roomscale_radius 0.3` makes it tighter.
+1. **Play on the spot** for a minute: look around, lean, crouch, swing the sword, reach for the holsters and hips. The AC must not
+   walk. Log: no `a STEP` line.
+2. **One real step** forward, then back, then to each side, standing a second between: the AC takes one each time, about as far for its
+   size, and the view is at its eyes again. The hands stay yours. Too far or too short: `roomscale_step`, `roomscale_brake`; too late:
+   `roomscale_bubble 0.2`.
+3. **Two or three steps on**, then the stick in the middle of a step: the AC keeps up; the stick wins at once.
+4. **Step at a wall and at an edge**: it gives up within a second or so; over the edge it stops pushing.
+
+Later: with the boost on (it goes further); firing (slower); the headset's recentre (the view back at the AC's eyes); `roomscale
+seated` (leaning only); one eye closed, then the other, while leaning; far forward and down: the view slows to a stop inside the AC's head.
+
+What only the headset can show: how it feels that the AC sets off a third of a second after you do; whether it goes as far as you expect;
+whether a half stick walks slower; whether the game sets the AC's speed itself while it simply stands or walks (the log then says `in an
+animation` all the time; `roomscale_ground off` gets past it).
+
+## 7. Left for later
+
+- **Moving the AC by the exact distance** (`bridge::Mover::Ask(Channel::Add)`: a velocity for one frame, as the sword's lunge uses): no
+  overshoot, but the legs would not move: the AC would slide. Worth trying only for the last metre.
+- Beginning with the lift of the foot (the neck's sway to the other side) instead of 20 to 30 cm on: the recordings do not hold enough
+  steps to learn it from.

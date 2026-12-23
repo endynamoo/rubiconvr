@@ -17,4 +17,8 @@ uint32_t LayoutGeneration();
 // copy only when LayoutGeneration changed.
 uint32_t CopyLayout(body::Layout* out);
 
+// The AC was put together anew under the same player object (body/Vrik.cpp saw it): its skeleton and rest pose are read again at
+// their known place and published; the AC's place and turn, and so the view, stand. Any thread, no waiting.
+void ReadSkeletonAgain();
+
 }  // namespace rv::acEyes

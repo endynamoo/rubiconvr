@@ -177,4 +177,30 @@ inline Placement PlaceInFront(float hx, float hy, float hz, float qx, float qy, 
     return p;
 }
 
+// The same screen bent round the player (the owner, 2026-12-22: "Cut scenes and menus should be curved as well"), for
+// XR_KHR_composition_layer_cylinder: as far away and as wide to the eye as the flat one, its middle in the same place. The
+// cylinder's centre is where the head was when the screen was placed. `p*`, `q*` is the flat screen's middle and turn (its +Z
+// toward the head); the cylinder keeps the turn, its visible part being on its own -Z.
+struct CurvedScreen {
+    bool ok = false;
+    float radiusM = 0, angleRad = 0;
+    float aspect = 0;                 // the arc's length over the height, as the extension has it: the picture's own
+    float cx = 0, cy = 0, cz = 0;     // the cylinder's centre
+};
+
+inline CurvedScreen CurveScreen(float widthM, float heightM, float distanceM, float px, float py, float pz, float qx, float qy,
+                                float qz, float qw) {
+    CurvedScreen c;
+    if (!(widthM > 0) || !(heightM > 0) || !(distanceM > 0)) return c;
+    c.radiusM = distanceM;
+    c.angleRad = 2.0f * std::atan(0.5f * widthM / distanceM);
+    c.aspect = widthM / heightM;
+    // The turn's +Z axis.
+    c.cx = px + 2.0f * (qx * qz + qw * qy) * distanceM;
+    c.cy = py + 2.0f * (qy * qz - qw * qx) * distanceM;
+    c.cz = pz + (1.0f - 2.0f * (qx * qx + qy * qy)) * distanceM;
+    c.ok = true;
+    return c;
+}
+
 }  // namespace rv::screen

@@ -31,9 +31,10 @@ $company = 'Rubicon Eyes'
 $ours = [ordered]@{
     'RubiconVR.exe' = @{
         Dll = $false; Icon = $true; Cet = $true
-        Imports = 'comctl32', 'shell32', 'ole32', 'advapi32', 'user32', 'gdi32', 'kernel32'
+        Net = 'winhttp, to read this project''s releases on GitHub when the player asks'
+        Imports = 'shell32', 'ole32', 'advapi32', 'user32', 'gdi32', 'd2d1', 'dwrite', 'dwmapi', 'kernel32', 'version', 'winhttp', 'wevtapi'  # wevtapi: Windows' own entry of a crash
         Calls = @{
-            CreateProcessW           = 'starts the game'
+            CreateProcessW           = 'starts the game; the watcher beside it (a second RubiconVR.exe), and the Report page after a crash'
             ResumeThread             = 'lets the game run once the mod is loaded'
             TerminateProcess         = 'closes the game it started if the mod did not load (and the C runtime)'
             VirtualAllocEx           = 'room for the path of rubiconvr.asi in the game it started'
@@ -45,11 +46,12 @@ $ours = [ordered]@{
             Process32NextW           = 'the same'
             Module32FirstW           = 'the same'
             Module32NextW            = 'the same'
-            ShellExecuteW            = 'the Log button opens launcher.log'
+            ShellExecuteW            = 'its buttons open the log, a folder or our page on GitHub'
+            OpenProcess              = 'after an install or an update: waits until the old launcher has ended (nothing else); the watcher waits for the game to end and reads its exit code (no access to its memory)'
             OpenProcessToken         = 'the OpenXR loader: is it run as administrator'
             GetProcAddress           = 'LoadLibraryW; the OpenXR loader and the C runtime'
             LoadLibraryW             = 'the OpenXR loader: the headset''s runtime'
-            LoadLibraryExW           = 'the same, and the C runtime'
+            LoadLibraryExW           = 'the same, and the C runtime; reads the game''s version as data, for a report'
             VirtualProtect           = 'the C runtime'
             IsDebuggerPresent        = 'the C runtime''s crash handler (our code never asks)'
         }
@@ -63,7 +65,10 @@ $ours = [ordered]@{
             SuspendThread             = 'threads stand still while a hook is put in'
             ResumeThread              = 'and go on'
             GetThreadContext          = 'is a thread inside the code being hooked'
-            OpenThread                = 'the start-up watch'
+            OpenThread                = 'the start-up watch; which processors the game ties its threads to'
+            CreateToolhelp32Snapshot  = 'the game''s threads, to see which processors they are tied to (our camera watcher keeps off those)'
+            Thread32First             = 'the same'
+            Thread32Next              = 'the same'
             NtGetNextThread           = 'the list of our own process''s threads, for the hooks'
             TerminateProcess          = 'the C runtime'
             OpenProcessToken          = 'the OpenXR loader: is it run as administrator'
@@ -265,6 +270,7 @@ function Test-OurFile([string]$name, $want) {
     Write-Check ($v.OriginalFilename -eq $name) $name "original file name `"$($v.OriginalFilename)`""
     Write-Check ([bool]($v.FileDescription -and $v.LegalCopyright -and $v.Comments -match 'https://github\.com/')) $name "`"$($v.FileDescription)`", `"$($v.LegalCopyright)`", `"$($v.Comments)`""
     $numbers = '{0}.{1}.{2}' -f $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart
+    if ($v.FilePrivatePart) { $numbers += "-rc$($v.FilePrivatePart)" }  # a release candidate
     $right = $v.FileVersion -eq $v.ProductVersion -and $v.FileVersion -eq $numbers -and (-not $Version -or $v.FileVersion -eq $Version)
     Write-Check $right $name "version $($v.FileVersion)$(if ($Version) { " (wanted $Version)" })"
     $res = Get-Resources $pe
@@ -278,7 +284,7 @@ function Test-OurFile([string]$name, $want) {
     # What it asks of Windows.
     $imports = Get-Imports $pe
     $new = @($imports.Keys | Where-Object { $want.Imports -notcontains ($_ -replace '\.dll$', '').ToLower() })
-    Write-Check ($new.Count -eq 0) $name "uses only the DLLs written down here$(if ($new) { '; new: ' + ($new -join ', ') }) (none for the network)"
+    Write-Check ($new.Count -eq 0) $name "uses only the DLLs written down here$(if ($new) { '; new: ' + ($new -join ', ') }) $(if ($want.Net) { "(for the network: $($want.Net))" } else { '(none for the network)' })"
     $calls = @($imports.Values | ForEach-Object { $_ } | Where-Object { $watched -contains $_ } | Sort-Object -Unique)
     $unknown = @($calls | Where-Object { -not $want.Calls.ContainsKey($_) })
     Write-Check ($unknown.Count -eq 0) $name "every sensitive call is written down here$(if ($unknown) { '; new: ' + ($unknown -join ', ') })"
@@ -328,6 +334,12 @@ $pack = Join-Path $Dir $sounds.Name
 if (Test-Path $pack) {
     Write-Check ((Get-FileHash $pack -Algorithm SHA256).Hash -eq $sounds.Sha256) $sounds.Name 'exactly the recorded sounds written down here'
 } else { Write-Note $sounds.Name 'NOT in this folder: the reload and the holsters are without their recorded sounds (docs/RELEASING.md)' }
+
+# The launcher tells the player by the same hash whether the sounds are whole.
+$header = Join-Path $Repo 'src\launcher\InstallFiles.h'
+if (Test-Path $header) {
+    Write-Check ((Get-Content $header -Raw) -match ('(?i)kSoundsSha256 = "' + $sounds.Sha256 + '"')) 'repository' 'the launcher knows the same recorded sounds (kSoundsSha256)'
+}
 
 # The repository: every file git has, or would take. The sounds the mod makes itself are ours to show (iai_*: made by Genko's
 # IaiSynth.h, to compare with).
