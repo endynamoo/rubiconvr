@@ -281,6 +281,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - ✅ **Back is B in every menu:** in the pause menu B and X stayed traded as they are in play, so X went back (#?).
 - ✅ **Shots that would just miss now hit:** a shot of an arm's gun that leaves within 5
   degrees of an enemy goes to it, falling to no help at 12. Your arm, the gun and the aim stay with your hand; `assist off` in `rubiconvr_aim.txt` leaves it out ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#?).
+- 🧪 **The shoulder weapons get the same help (untested in the headset):** the enemy under your reticle gets the shot, else the one you have locked,
+  also where your AC does not face; missiles still home by themselves ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#?).
 - 🧪 **Your eyes at the right height on every AC (untested in the headset):** on four legs, tank treads and reverse joints the camera finds its own
   place from how the AC really stands; on two legs nothing changes ([docs/LEGS.md](docs/LEGS.md)) (#?).
 - 🧪 **Your arms stay yours on uneven ground (untested in the headset):** standing on a slope they let go to the game's animation and came
