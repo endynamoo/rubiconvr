@@ -445,6 +445,7 @@ void ALook(Rig& rig, const char* picture, const char* display) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // a run that is cut off still says how far it came
     const char *rawPicture = nullptr, *rawDisplay = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--png") && i + 1 < argc) g_png = argv[++i];
