@@ -33,8 +33,12 @@ struct ReticleConfig {
     float distanceM = 60.0f;  // `reticle_distance`: the aim dots' (aim/AimDots.h)
     // `reticle_region`: between the speed and height scales, down to the AP and ammo.
     Rect region{0.06f, 0.0f, 0.94f, 0.775f};
-    // `reticle_messages`: the radio's lines and what else stands at the top. On the panel. l >= r: none.
-    Rect messages{0.2f, 0.0f, 0.8f, 0.21f};
+    // `reticle_messages`: the radio's lines, the task at the left ("Reach the catapult", from 0.034) and what else stands at the top.
+    // On the panel. l >= r: none.
+    Rect messages{0.0f, 0.0f, 0.8f, 0.21f};
+    // `reticle_hints`: the game's hint box at the left edge ("Hold RB: RSW Multi-Lock Attack"; run81: 0 to 0.31, 0.545 to 0.733). It
+    // was cut in two at the region's left edge, and its halves moved apart. On the panel. l >= r: none.
+    Rect hints{0.0f, 0.535f, 0.315f, 0.743f};
     // `reticle_follow`: under lock the reticle sits on the enemy, anywhere in the image: it stays whole on the head's layer.
     bool follow = true;
     bool operator==(const ReticleConfig&) const = default;
@@ -62,7 +66,7 @@ struct LockMark {
 };
 
 struct Mask {
-    Rect region, messages;
+    Rect region, messages, hints;
     float u = 0, v = 0, radius = 0;  // the reticle under lock; radius 0: none
     float aspect = 16.0f / 9.0f;
     float soft = kSoft;
@@ -83,6 +87,7 @@ inline Mask MakeMask(const ReticleConfig& c, uint32_t uiW, uint32_t uiH, const L
     };
     m.region = open(c.region);
     m.messages = open(c.messages);
+    m.hints = open(c.hints);
     if (uiW && uiH) m.aspect = static_cast<float>(uiW) / static_cast<float>(uiH);
     if (c.follow && lock.on) {
         m.u = lock.u;
@@ -103,7 +108,8 @@ inline float Inside(const Rect& r, float u, float v, float aspect) {
 // The head layer's share of the pixel at (u, v). The panel's is the rest.
 inline float HeadShare(const Mask& m, float u, float v) {
     float w = detail::Ramp(detail::Inside(m.region, u, v, m.aspect), m.soft) *
-              (1.0f - detail::Ramp(detail::Inside(m.messages, u, v, m.aspect), m.soft));
+              (1.0f - detail::Ramp(detail::Inside(m.messages, u, v, m.aspect), m.soft)) *
+              (1.0f - detail::Ramp(detail::Inside(m.hints, u, v, m.aspect), m.soft));
     if (m.radius > 0) {
         const float x = (u - m.u) * m.aspect, y = v - m.v;
         w = (std::max)(w, detail::Ramp(m.radius - std::sqrt(x * x + y * y), m.soft));

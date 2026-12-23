@@ -55,6 +55,8 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const scree
                                           float tanL, float tanR, bool split, bool play);
 // After Frame: the reticle's layer, to submit under the one Frame returned (nullptr: it is on that one).
 const XrCompositionLayerBaseHeader* ReticleLayer();
+// Whether things are to be bent round the player (`curve on`, the default): the screen of menus and scenes goes by it too.
+bool Curved();
 // Before the session goes: the split stops, the XR queue is waited for, the swapchain destroyed.
 void End();
 // The player recentred: the HUD goes in front again at once.

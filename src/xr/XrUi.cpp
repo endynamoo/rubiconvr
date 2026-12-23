@@ -336,12 +336,13 @@ void LogCut(bool cut, const HeadPart& p, const uisplit::Image& image) {
     }
     const ui::ReticleConfig& c = g_live.reticle;
     Log("xr ui: the reticle is on its own layer, locked to the head: the picture's %.3f x %.3f tangents x %.2f at %.0f m, seen %+.1f "
-        "deg over straight ahead; region %.3f %.3f %.3f %.3f, messages %.3f %.3f %.3f %.3f to the panel, follow %s; %dx%d of %ux%u px",
+        "deg over straight ahead; region %.3f %.3f %.3f %.3f, messages %.3f %.3f %.3f %.3f and hints %.3f %.3f %.3f %.3f to the panel, follow %s; %dx%d of %ux%u px",
         static_cast<double>(image.view.r - image.view.l), static_cast<double>(image.view.t - image.view.b), static_cast<double>(c.scale),
         static_cast<double>(c.distanceM), static_cast<double>(std::atan(p.at.Y(ui::kReticleRestV)) / ui::kDeg),
         static_cast<double>(c.region.l), static_cast<double>(c.region.t), static_cast<double>(c.region.r), static_cast<double>(c.region.b),
         static_cast<double>(c.messages.l), static_cast<double>(c.messages.t), static_cast<double>(c.messages.r),
-        static_cast<double>(c.messages.b), c.follow ? "on" : "off", p.rect.w, p.rect.h, p.w, p.h);
+        static_cast<double>(c.messages.b), static_cast<double>(c.hints.l), static_cast<double>(c.hints.t), static_cast<double>(c.hints.r),
+        static_cast<double>(c.hints.b), c.follow ? "on" : "off", p.rect.w, p.rect.h, p.w, p.h);
 }
 
 // The newest UI image into the swapchain, and the reticle's part into its own. False: none new, or it could not be drawn.
@@ -578,6 +579,8 @@ const XrCompositionLayerBaseHeader* Frame(const XrFrameState& frame, const scree
     PublishPlace(p);
     return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&g_layer);
 }
+
+bool Curved() { return g_live.curve; }
 
 const XrCompositionLayerBaseHeader* ReticleLayer() { return g_cutShown ? xrreticle::Layer() : nullptr; }
 

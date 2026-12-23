@@ -98,6 +98,21 @@ int main() {
         Check(!PlaceInFront(0, 1.6f, 0, su, 0, 0, cu, 2.5f).ok, "looking straight up: no heading, keep the old place");
     }
 
+    // Bent round the player: the same middle, distance and angle as the flat one.
+    {
+        const float s90 = std::sin(kPi / 4), c90 = std::cos(kPi / 4);
+        const Placement at[2] = {PlaceInFront(0.3f, 1.6f, -0.2f, 0, 0, 0, 1, 2.0f), PlaceInFront(1, 1.7f, 2, 0, s90, 0, c90, 2.0f)};
+        const float head[2][3] = {{0.3f, 1.6f, -0.2f}, {1, 1.7f, 2}};
+        for (int i = 0; i < 2; ++i) {
+            const Placement& p = at[i];
+            const CurvedScreen c = CurveScreen(2.4f, 1.35f, 2.0f, p.px, p.py, p.pz, p.qx, p.qy, p.qz, p.qw);
+            Check(c.ok && Near(c.cx, head[i][0], 1e-4f) && Near(c.cy, head[i][1], 1e-4f) && Near(c.cz, head[i][2], 1e-4f) && Near(c.radiusM, 2, 1e-6f),
+                  i ? "curved, turned left: about the head as well" : "curved: its centre is the head it was placed for");
+            Check(Near(c.angleRad, 2 * std::atan(0.6f), 1e-5f) && Near(c.aspect, 2.4f / 1.35f, 1e-5f), "... as wide to the eye as the flat one, the picture's shape kept");
+        }
+        Check(!CurveScreen(0, 1, 2, 0, 0, 0, 0, 0, 0, 1).ok, "no size yet: no curve");
+    }
+
     std::printf("screen_math_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

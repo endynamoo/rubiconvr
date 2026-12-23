@@ -920,6 +920,7 @@ void RunSession() {
         // One layer: the flat screen (docs/XR-ENDFRAME-STALL.md: fewer layers, a faster xrEndFrame); with the VR
         // UI, its quad above it.
         XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        XrCompositionLayerCylinderKHR curved{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
         const XrCompositionLayerBaseHeader* layers[3 + xraimdots::kMostLayers] = {};
         uint32_t layerCount = 0;
         {
@@ -948,6 +949,29 @@ void RunSession() {
             }
             quad.size = {g_quad.widthM, g_quad.heightM};
             layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+            // Bent round the player, as the HUD is (`curve off` in rubiconvr_vr_ui.txt flattens both).
+            const XrPosef& at = quad.pose;
+            const screen::CurvedScreen bent =
+                g_cylinder && xrui::Curved()
+                    ? screen::CurveScreen(g_quad.widthM, g_quad.heightM, g_quad.distanceM, at.position.x, at.position.y, at.position.z,
+                                          at.orientation.x, at.orientation.y, at.orientation.z, at.orientation.w)
+                    : screen::CurvedScreen{};
+            if (bent.ok) {
+                curved.layerFlags = 0;
+                curved.space = g_space;
+                curved.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                curved.subImage = quad.subImage;
+                curved.pose = XrPosef{at.orientation, {bent.cx, bent.cy, bent.cz}};
+                curved.radius = bent.radiusM;
+                curved.centralAngle = bent.angleRad;
+                curved.aspectRatio = bent.aspect;
+                layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&curved);
+            }
+            static int shape = -1;
+            if (shape != (bent.ok ? 1 : 0)) {
+                shape = bent.ok ? 1 : 0;
+                Log("xr: the screen of menus and scenes is %s", bent.ok ? "bent round the player (a cylinder layer)" : "flat");
+            }
             layerCount = 1;
         }
         const uint32_t baseLayers = layerCount;
