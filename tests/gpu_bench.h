@@ -56,7 +56,9 @@ struct Gpu {
         if (FAILED(hr)) return false;
         DXGI_ADAPTER_DESC1 about{};
         adapter->GetDesc1(&about);
-        if (!warp && (about.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) return false;
+        // Without a display driver (GitHub's machines) the main adapter is Microsoft's software one WITHOUT the software flag (learn.microsoft.com, "DXGI
+        // overview"): the 4K timings then took longer than the five minutes a test has (v0.1.0-rc2's first release build).
+        if (!warp && ((about.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || about.VendorId == 0x1414)) return false;
         std::memcpy(name, about.Description, sizeof(name));
         D3D12_COMMAND_QUEUE_DESC q{};
         q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
