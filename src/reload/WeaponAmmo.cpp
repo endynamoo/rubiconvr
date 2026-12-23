@@ -163,6 +163,7 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
     HoldIn in;
     in.now = now;
     in.letGo = WhyLetGo(arm, now, l.slot);
+    in.forGood = !g_cfg.hold[arm] && bridge::Has(bridge::Feature::AmmoWrite) && !exiting::Quiet();
     in.read = w.Address() && l.slot.ok && !l.slot.empty;
     in.module = w.Address();
 
@@ -274,7 +275,7 @@ DWORD WINAPI Thread(void*) {
             PollFiles();
         }
         const uint64_t asked = g_askedAt.load(std::memory_order_relaxed);
-        const bool on = g_probe || g_cfg.Holds() || (asked && now < asked + 1000);
+        const bool on = g_probe || g_cfg.Holds() || (asked && now < asked + 1000) || g_hold[0].Owes() || g_hold[1].Owes();
         if (!on && !wasOn) {  // one more round after the last word: what was held is let go, and said
             Sleep(250);
             continue;

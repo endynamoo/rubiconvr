@@ -110,7 +110,8 @@ struct Found {
 inline bool Compose(std::wstring_view name, const Found& found, std::string_view fileText, std::string_view ini, std::string* out) {
     out->clear();
     if (found.file) {
-        out->assign(fileText);
+        // Without the mark some editors begin a file with: not every part's parser knows it, and its first word would be lost to those.
+        out->assign(fileText.substr(0, 3) == "\xEF\xBB\xBF" ? fileText.substr(3) : fileText);
     } else {
         const char* const ships = found.off ? nullptr : ShippedText(name);
         if (!ships) return false;

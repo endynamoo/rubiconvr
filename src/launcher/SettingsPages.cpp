@@ -1,0 +1,67 @@
+// The settings pages with the real disk and the real headset (SettingsPages.h, ControlsPage.h, docs/LAUNCHER-SETTINGS.md).
+// Written: %LOCALAPPDATA%\RubiconVR\launcher.ini. Read only: the switch files beside the game, and its last log.
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "launcher/ControlsPage.h"
+#include "launcher/MakeSettingsPages.h"
+#include "launcher/SettingsPages.h"
+#include "launcher/SettingsStart.h"
+#include "launcher/Start.h"
+
+namespace rv::ui {
+namespace {
+
+std::wstring IniPath() { return start::DataDir() + L"launcher.ini"; }
+
+SettingsDesk Desk(Host& host) {
+    SettingsDesk desk;
+    desk.read = [&host](settings::Parts* parts, std::string* ini) {
+        *parts = settings::ReadParts(host.Where().game);
+        *ini = start::ReadText(IniPath());
+    };
+    desk.change = [](const std::function<std::string(std::string)>& f) {
+        if (start::DataDir().empty()) return false;
+        const std::string was = start::ReadText(IniPath());
+        // There, but not to be read (somebody holds it, or it is no text of ours): not written over.
+        if (was.empty() && start::Exists(IniPath()) && settings::SizeOf(IniPath()) != 0) return false;
+        const std::string now = f(was);
+        return now == was || start::WriteWhole(IniPath(), now);
+    };
+    return desk;
+}
+
+}  // namespace
+
+std::unique_ptr<Page> MakeGraphicsPage(Host& host) {
+    GraphicsPage::Parts parts;
+    parts.scale = [] { return start::g_scale.load(); };
+    parts.setScale = [](int percent) {
+        if (start::g_scale == percent) return true;
+        start::g_scale = percent;
+        return start::SaveScale(percent);
+    };
+    parts.restore = [] { return start::RestoreGraphics(); };
+    return std::make_unique<GraphicsPage>(host, Desk(host), std::move(parts));
+}
+
+std::unique_ptr<Page> MakeHeadsetPage(Host& host) {
+    return std::make_unique<HeadsetPage>(host, Desk(host), [&host, game = host.Where().game] {
+        HeadsetSeen seen;
+        const start::Headset h = start::ProbeHeadset(20);
+        seen.found = h.found;
+        seen.headset = start::Wide(h.system);
+        seen.software = start::Wide(h.runtime);
+        seen.size = std::to_wstring(h.eyeWidth) + L" x " + std::to_wstring(h.eyeHeight) + L" for each eye";
+        seen.why = h.why;
+        if (!game.empty()) seen.rate = RateFromLog(start::ReadText(game + L"rubiconvr.log"));
+        return seen;
+    });
+}
+
+std::unique_ptr<Page> MakeComfortPage(Host& host) { return std::make_unique<ComfortPage>(host, Desk(host)); }
+std::unique_ptr<Page> MakeCombatPage(Host& host) { return std::make_unique<CombatPage>(host, Desk(host)); }
+std::unique_ptr<Page> MakeControlsPage(Host& host) { return std::make_unique<ControlsPage>(host, Desk(host)); }
+
+}  // namespace rv::ui
