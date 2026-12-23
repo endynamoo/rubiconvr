@@ -377,6 +377,18 @@ struct Snap {
     }
 };
 
+// Windows 11 takes the fine timer from a process whose window is covered or not in front, and may slow it down: a wait of
+// 1 ms becomes 15.6. In run79 (2026-12-22, the first mission) 172 of 209 seconds with another window in front had a frame of
+// about 100 ms, against 10 of 125 with the game in front. While the headset shows the game both stay as in front; Windows
+// decides again when it does not. Our own process only.
+bool KeepFineTimer(bool keep) {
+    PROCESS_POWER_THROTTLING_STATE s{};
+    s.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    s.ControlMask = keep ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION : 0;
+    s.StateMask = 0;
+    return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof(s)) != 0;
+}
+
 DWORD WINAPI Watcher(LPVOID) {
     const exiting::ThreadScope scope("focus");
     bool subclassed = false;
@@ -447,10 +459,13 @@ DWORD WINAPI Watcher(LPVOID) {
             raiseTried = true;
             if (GetPriorityClass(GetCurrentProcess()) == NORMAL_PRIORITY_CLASS)
                 raised = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) != 0;
-            Log("focus: the headset shows the game: process priority %s", raised ? "above normal" : "left as it is");
+            Log("focus: the headset shows the game: process priority %s; %s", raised ? "above normal" : "left as it is",
+                KeepFineTimer(true) ? "its fine timer and full speed are kept with another window in front"
+                                    : "Windows refused to keep its fine timer");
         } else if (!show) {
             if (raised && GetPriorityClass(GetCurrentProcess()) == ABOVE_NORMAL_PRIORITY_CLASS)
                 SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+            if (raiseTried) KeepFineTimer(false);
             raised = raiseTried = false;
         }
         g_acting.store(why == focus::Why::Acting, std::memory_order_relaxed);
