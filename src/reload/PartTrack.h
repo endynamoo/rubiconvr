@@ -164,7 +164,8 @@ struct Cut {
 };
 
 // Fed with every frame of one arm. The track begins a little before the reload and ends when the gun has been still for a
-// tenth of it, or at 2.5 times its length (a reload that is held stands still for as long as the player lets it).
+// tenth of it, or at 2.5 times its length. A reload that is held stands still for as long as the player lets it: that time counts
+// for nothing here, so the player's own reload is seen to its end as well (PartPlan.h Unheld).
 class Cutter {
 public:
     static constexpr double kBefore = 0.25;     // seconds kept before the reload (0.1 are asked for)
@@ -173,6 +174,8 @@ public:
     static constexpr double kMostAt = 2.5;
     static constexpr double kGone = 0.25;       // seconds without a frame: the weapon is gone
     static constexpr size_t kMostSamples = 4096;
+    static constexpr double kThinFrom = 2.6;    // reloads' lengths: held for longer, with nothing moving, one frame in half a second is
+    static constexpr double kThin = 0.5;        // ... kept (a hold may last for minutes)
 
     explicit Cutter(Arm arm) : arm_(arm) {}
 
@@ -197,9 +200,15 @@ public:
             finished = End("another reload began", done);
         }
         if (running_) {
-            Add(f);
-            const double at = (f.t - t0_) / cut_.track.seconds;
-            if (Moved(f.bones, lastBones_) > kStillMove) restSince_ = f.t;
+            const float moved = Moved(f.bones, lastBones_);
+            const bool stands = c.active && c.elapsed <= most_;
+            if (c.active) {
+                most_ = std::max(most_, static_cast<double>(c.elapsed));
+                stood_ = std::max(0.0, f.t - t0_ - most_);
+            }
+            if (!stands || moved > kStillMove || f.t - t0_ < kThinFrom * cut_.track.seconds || f.t - keptAt_ >= kThin) Add(f);
+            const double at = (f.t - t0_ - stood_) / cut_.track.seconds;
+            if (moved > kStillMove) restSince_ = f.t;
             if (c.active) restSince_ = f.t;
             lastBones_ = f.bones;
             if (c.ok) cut_.roundsAfter = c.rounds;
@@ -207,7 +216,7 @@ public:
                 cut_.whole = cut_.began && !cut_.track.ours;
                 finished = End("the gun is at rest again", done);
             } else if (at > kMostAt) {
-                finished = End(c.active ? "its count was still held at 2.5 times its length" : "the gun still moved at 2.5 times its length", done);
+                finished = End("the gun still moved at 2.5 times its length", done);
             }
         } else if (starts) {
             Begin(f);
@@ -260,6 +269,8 @@ private:
         t.measured = cut_.measured;
         t.left = f.count.ok ? cut_.roundsBefore : -1;
         t0_ = f.t - f.count.elapsed;
+        most_ = f.count.elapsed;
+        stood_ = 0;
         restSince_ = f.t;
         lastBones_ = f.bones;
         while (!before_.empty() && before_.front().generation != f.generation) before_.pop_front();
@@ -273,6 +284,7 @@ private:
         if (const int a = f.anim.First(); a >= 0 && f.count.active)
             cut_.clock.Add(f.anim.id[a], f.anim.time[a], f.count.elapsed, static_cast<float>(f.t - t0_));
         if (t.sample.size() >= kMostSamples) return;
+        keptAt_ = f.t;
         TrackSample s;
         s.at = static_cast<float>((f.t - t0_) / t.seconds);
         if (!t.sample.empty() && s.at <= t.sample.back().at) return;
@@ -303,6 +315,8 @@ private:
     uint32_t generation_ = 0, lastWeapon_ = 0;
     float lastElapsed_ = 0;
     double t0_ = 0, restSince_ = 0, lastT_ = -1e9;
+    double most_ = 0, stood_ = 0;  // the count's farthest, and how long it was kept from running so far
+    double keptAt_ = 0;            // the newest frame in the track
 };
 
 // ---- How the gun stands, and what its shots move -------------------------------------------------------------------------------------

@@ -78,7 +78,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_native.txt",
      "eyes\r\nfit width\r\nfovscale 1.16\r\nnopause\r\ngamesetting QualitySetting CUSTOM\r\ngamesetting MotionBlur DISABLE\r\n"
      "gamesetting DepthOfField DISABLE\r\ngamesetting ReflectionQuality LOW\r\ngamesetting SSAO LOW\r\ngamesetting WaterSurfaceQuality LOW\r\n"
-     "gamesetting Antialiasing DISABLE\r\n"},
+     "gamesetting Antialiasing HIGH\r\n"},
     {L"rubiconvr_cam_head.txt", "anchor ac\nsource body\neye_forward 1.0\neye_up 0.35\n"},
     {L"rubiconvr_vrik.txt",
      "arms on\nat pose\nprobe\naim_offset -22 0 0\narm_length 1.1\narm_stretch 0.4\ntorso_limit 180\nmuzzle 3.6 0.37 0\n"},
@@ -90,7 +90,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_aim.txt", "probe\naim slots\nshoulder reticle\n"},
     {L"rubiconvr_aim_dots.txt", "on\n"},
     {L"rubiconvr_reload.txt",
-     "on\nsound on\nsounds watch\nzone_size 45\nzone_front 30\nzone_keep 12\nreach 35\neject flick\nparts trace\n"},
+     "on\nsound on\nsounds watch\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\nparts trace\n"},
     {L"rubiconvr_holsters.txt", "on\n"},
     {L"rubiconvr_sword.txt", "hits on\nenemies\nswing_from 55\nswing_sweep 6\n"},
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},
@@ -317,13 +317,13 @@ void AtTheStart() {
     using settings::Values;
     const Values mine = settings::ValuesFrom("", TestedText(L"rubiconvr_native.txt"), false);
     const Values want = {{L"QualitySetting", L"CUSTOM"}, {L"MotionBlur", L"DISABLE"},       {L"DepthOfField", L"DISABLE"}, {L"ReflectionQuality", L"LOW"},
-                         {L"SSAO", L"LOW"},              {L"WaterSurfaceQuality", L"LOW"}, {L"Antialiasing", L"DISABLE"}};
+                         {L"SSAO", L"LOW"},              {L"WaterSurfaceQuality", L"LOW"}, {L"Antialiasing", L"HIGH"}};
     Check(mine == want, "a file written by hand: its own pairs, in its order, and nothing else");
     Check(settings::ValuesFrom("gamesetting SSAO HIGH\n", "gamesetting SSAO LOW\n", false) == Values{{L"SSAO", L"HIGH"}, {L"SSAO", L"LOW"}},
           "the alternating-eye file's lines first, native stereo's after them, as before");
     Check(settings::ValuesFrom("", "", false).empty(), "no lines: nothing is set");
 
-    // A stranger's game, on the most of everything and finding its own values: after START it is the file of run78 but for the size.
+    // A stranger's game, on the most of everything and finding its own values: after START it is the tested file but for the size.
     std::string stranger = "<config>\r\n", run78 = stranger;
     struct Element {
         const char *name, *theirs, *ours;
@@ -335,7 +335,7 @@ void AtTheStart() {
                            {"Auto-detectBestRenderingSettings", "ON", "OFF"},
                            {"QualitySetting", "MAX", "CUSTOM"},
                            {"TextureQuality", "MAX", "LOW"},
-                           {"Antialiasing", "HIGH", "DISABLE"},
+                           {"Antialiasing", "DISABLE", "HIGH"},
                            {"SSAO", "MAX", "LOW"},
                            {"DepthOfField", "MAX", "DISABLE"},
                            {"MotionBlur", "HIGH", "DISABLE"},

@@ -226,7 +226,7 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::reload::plans::Start({&rv::weaponammo::Latest, [](rv::reload::Arm arm, rv::reload::plans::Rigged* out) {
                                   rv::reload::watch::Watched w;
                                   if (!rv::reload::watch::Latest(arm, &w) || !w.rig) return false;
-                                  *out = {w.weapon, w.rig->model, w.rig->names, w.rig->parents, w.rig->toWeapon, w.rig->measured};
+                                  *out = {w.weapon, w.rig->model, w.rig->names, w.rig->parents, w.rig->toWeapon, w.rig->measured, w.rig->rest};
                                   return true;
                               }});
     // ... the watch, which finds each arm weapon's pose (reload/PartWatch.h; `parts trace` writes every reload down), and the
