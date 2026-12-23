@@ -11,9 +11,9 @@ hire you to clean up after us.
 
 - **The job:** alpha release candidate 1 of Rubicon Eyes, out tonight, December 22, 2026, on the
   [releases page](https://github.com/endynamoo/rubiconvr/releases).
-- **The area:** the whole game. **Two missions are fully playable so far, Grid 135 Cleanup and Illegal Entry**, and most likely the
-  whole game is already; expect jank at the moment. We finished the first one in the headset and fought our way to the boss of the second, who
-  won. Everything behind them is open ground.
+- **The area:** the whole game. **Three missions out of three are fully playable: Grid 135 Cleanup, Illegal Entry and Destroy Artillery
+  Installations**, and most likely the whole game is already; expect jank at the moment. We finished the first one in the headset, fought our way to
+  the boss of the second, who won, and shot our way through the third for as long as we had. Everything behind them is open ground.
 - **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
   and on, tab out, play for a long time.
 - **The report:** open an [issue](https://github.com/endynamoo/rubiconvr/issues) with what you did, your headset and your graphics
@@ -69,7 +69,7 @@ planned for Friday, December 25, 2026**.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions: two are fully playable in VR, and the next ones have to be tried.
+then the missions: three are fully playable in VR, and the next ones have to be tried.
 
 Until the release candidate is up there is nothing to download yet. Its code lands here in a pull request first. The plan is
 in [docs/DESIGN.md](docs/DESIGN.md).
@@ -267,6 +267,7 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- ✅ **A third mission plays, Destroy Artillery Installations:** a steady 72 pictures a second and not one hitch in it (#?).
 - ✅ **Slow motion at a sword's kill:** the world slows down for 1.5 s; your head, your hands and the picture do not; `slowmo off` in
   `rubiconvr_sword.txt` leaves it out ([docs/KILL-SLOWMO.md](docs/KILL-SLOWMO.md)) (#?).
 - ✅ **Flicker in missions, the last of it:** a thread of ours sat on processors the game keeps for its own
@@ -274,8 +275,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   second without a hitch; the build now does that by itself ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
 - ✅ **Cutscenes, menus and the garage on a curved screen:** bent round you like the HUD; `curve off` in
   `rubiconvr_vr_ui.txt` flattens both ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
-- 🧪 **A sword worth swinging (untested in the headset):** a full swing now takes 5000 AP instead of 1000 ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
-- 🧪 **The rifle never leaves you waiting (untested in the headset):** if you do not rack it after the magazine, it racks itself after 1.5 s, not
+- ✅ **A sword worth swinging:** a full swing now takes 5000 AP instead of 1000 ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
+- ✅ **The rifle never leaves you waiting:** if you do not rack it after the magazine, it racks itself after 1.5 s, not
   4. By hand, and quickly, still brings the extra rounds ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
 - ✅ **Back is B in every menu:** in the pause menu B and X stayed traded as they are in play, so X went back (#?).
 - ✅ **Shots that would just miss now hit:** a shot of an arm's gun that leaves within 5
