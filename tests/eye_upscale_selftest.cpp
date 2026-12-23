@@ -329,6 +329,8 @@ int main(int argc, char** argv) {
             Check(bare.ok && d.edges > 500 && d.edges > d.plain * 20, "FSR's picture changes with the word, at the edges");
         }
         Check(!Logged("FSR refused", at), "FSR refused no dispatch");
+        for (const std::string& line : g_log)
+            if (line.find("context made") != std::string::npos) std::printf("      %s\n", line.c_str());
     }
     if (path.gpu.debug) Check(path.gpu.Errors() == 0, "the debug layer found no error");
     eyes::End();

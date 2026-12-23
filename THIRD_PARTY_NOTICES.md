@@ -11,6 +11,7 @@ following third-party work. Full licence texts are beside the vendored source.
 | Zydis (amalgamated in safetyhook) | `externals/safetyhook/Zydis.*` | MIT | Copyright (c) 2014-2023 Florian Bernd, Joel Höner |
 | AMD FidelityFX SDK API headers (v1.1.4) | `third_party/fidelityfx/include` | MIT | Copyright (C) 2024 Advanced Micro Devices, Inc. |
 | AMD FidelityFX Super Resolution 1 (EASU, RCAS): the algorithms and their constants, written again in plain HLSL | `src/upscale/SpatialShaders.h` | MIT (the FidelityFX SDK's, `third_party/fidelityfx/LICENSE.txt`) | Copyright (c) 2021-2024 Advanced Micro Devices, Inc. |
+| SMAA (Enhanced Subpixel Morphological Antialiasing), the reference shader and its two tables | `third_party/smaa` | MIT | Copyright (C) 2013 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro, Diego Gutierrez |
 
 The launcher unpacks its updates with code of its own (`src/launcher/Archive.h`), carried over from Genkō, whose decompressor
 follows the published structure of `puff` from zlib (Copyright (C) 2002-2013 Mark Adler, zlib licence). It is an altered version, not the original.
@@ -20,6 +21,10 @@ is compiled into or linked with the mod. AMD's signed `amd_fidelityfx_dx12.dll` 
 is loaded at run time from beside the mod and will be bundled in the release zip, not the repository
 (docs/UPSCALE.md). The spatial upscaler's shaders (`src/upscale/SpatialShaders.h`) are our own HLSL, written after
 FSR 1's EASU and RCAS (the row above), compiled at run time by Windows' own `d3dcompiler_47.dll`.
+
+The SMAA files are unchanged copies (`third_party/smaa/PROVENANCE.md`). `SMAA.hlsl` and the two tables are built into
+`rubiconvr.asi`; the shader is compiled at run time like ours. Its last pass, the blending, is written again after the
+reference's in `src/upscale/EdgesShaders.h`.
 
 safetyhook is vendored as Genkō: Fallen Tsushima has it (commit 088f0ed6b), with Genkō's two
 patches in `safetyhook.cpp` (each marked "TsushimaVR patch"); see `externals/safetyhook/PROVENANCE.md`.

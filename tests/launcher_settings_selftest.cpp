@@ -66,6 +66,11 @@ int AsTheModReads(Id id, int place, const std::string& text, std::string* errors
             lines(p.errors);
             return Whole(p.settings.sharpness * 100);
         }
+        case Id::Edges: {
+            const upscale::EyeOutParse p = upscale::ParseEyeOut(text);
+            lines(p.errors);
+            return p.settings.edges == upscale::Edges::Smaa;
+        }
         case Id::World: {
             const camwrite::StereoParse p = camwrite::ParseStereoConfig(text);
             lines(p.errors);
@@ -131,7 +136,7 @@ int AsTheModReads(Id id, int place, const std::string& text, std::string* errors
 Parts ByHand() {
     Parts p;
     auto put = [&](const wchar_t* file, const char* text) { p[file] = {{true, false}, text}; };
-    put(L"rubiconvr_upscale.txt", "Spatial\r\nSHARPNESS 0.3  # softer\r\n");
+    put(L"rubiconvr_upscale.txt", "Spatial\r\nSHARPNESS 0.3  # softer\r\nedges SMAA 0.1\r\n");
     put(L"rubiconvr_native.txt", "eyes\nscale 2\nfit width");
     put(L"rubiconvr_vr_ui.txt", "on tilt 5 scale 0.8 distance 2");
     put(L"rubiconvr_reload.txt", "\xEF\xBB\xBFoff\r\nheight 190\r\nsound off\r\nhaptics 1.5\r\nhold 8 -3.5\r\n");
@@ -208,7 +213,7 @@ void WhatShips() {
     const struct {
         Id id;
         int value;
-    } ships[] = {{Id::Sharpness, 100}, {Id::World, 100}, {Id::Interface, 100}, {Id::Height, 175}, {Id::Follow, 1}, {Id::Angle, 15}, {Id::Steer, 1},
+    } ships[] = {{Id::Sharpness, 100}, {Id::Edges, 0}, {Id::World, 100}, {Id::Interface, 100}, {Id::Height, 175}, {Id::Follow, 1}, {Id::Angle, 15}, {Id::Steer, 1},
                  {Id::Reload, 0},      {Id::Volume, 50}, {Id::Sword, 0},       {Id::Holsters, 1}, {Id::Line, 1},   {Id::Vibration, 100}};
     static_assert(std::size(ships) == static_cast<size_t>(Id::Count));
     for (const auto& s : ships) {

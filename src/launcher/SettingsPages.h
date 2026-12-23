@@ -121,6 +121,7 @@ public:
             host_.Say(L"This could not be saved. The launcher's folder does not take a file just now.");
         }
         One(kit, settings::Id::Sharpness);
+        One(kit, settings::Id::Edges);
 
         kit.Head(L"Your own");
         if (kit.Deed(L"Your graphics settings",

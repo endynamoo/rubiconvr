@@ -42,6 +42,7 @@ if ($Stage) {
     Copy-Item (Join-Path $openxr 'src\external\jsoncpp\LICENSE') (Join-Path $licences 'JsonCpp.txt')
     Copy-Item (Join-Path $root 'externals\safetyhook\LICENSE') (Join-Path $licences 'safetyhook.txt')
     Copy-Item (Join-Path $root 'third_party\fidelityfx\LICENSE.txt') (Join-Path $licences 'FidelityFX.txt')
+    Copy-Item (Join-Path $root 'third_party\smaa\LICENSE.txt') (Join-Path $licences 'SMAA.txt')
     # Zydis and Zycore carry theirs at the head of the vendored source.
     $zydis = [IO.File]::ReadAllText((Join-Path $root 'externals\safetyhook\Zydis.h'))
     $heads = [regex]::Matches($zydis, '(?s)/\*{20,}\s*(Zyan (?:Disassembler|Core) Library.*?SOFTWARE\.)\s*\*{20,}/')
