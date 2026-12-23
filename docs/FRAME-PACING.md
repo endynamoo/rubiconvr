@@ -267,6 +267,10 @@ all, because their hooks go in when the game makes its device. Code: `src/pace/L
 - **`ran X of Y ms`**: near Y, the thread was computing (or reading a fence in a loop). Far below, it was waiting for something, or had
   no processor.
 - `(3.6 frames)` is what the second lost: the frames under 120 it explains.
+- **A beat of a third of a second is made by the log itself when every frame is long.** It writes the first 8 long frames of a second: at 40
+  frames a second under an 11 ms limit that is one lump a second, and a lump of 0.2 s in 1.0045 s folds at 0.335 s with a share of 0.55
+  (runs 77 and 78, the mission). Fold every frame (the arm trace), against its neighbours: at chance there; run75's real beat of 0.327 s
+  gives 0.83.
 - Page faults are all kinds (new memory too, not only the disk); a pipeline counts in the frame it was finished in, on
   whichever thread.
 - The camera and list moments are there only while the mod writes the camera; in menus and loads only the Present's parts are.
@@ -277,6 +281,32 @@ the render thread and the camera moved by the 9.7 ms of the hold; `main` stayed 
 
 Off, it is one load at each of its places. On, the presenting thread asks Windows for three counts a frame: about 4 us
 in the self-test's small process, not measured in the game; the second's line says what it took.
+
+## Our spinning threads
+
+Status: built, tested offline (`cam_timing_selftest`), **untested in the headset**. Two threads of ours look all the time, a core each:
+the camera watcher (`src/render/CamWrite.cpp`, ours over the game's camera within a microsecond) and the pose thread
+(`src/body/Vrik.cpp`, the arms back over the game's animation).
+
+- **The watcher rests** from 1 ms after a frame's camera write until half of the shortest of the last 120 frames, 8 ms at most
+  (`src/camwrite/CamTiming.h`, WriteRest). Run76 and run77's own gaps between two camera writes played through the rule (20,025, from the
+  arm trace; its time is taken after the arms are solved, a little unevener than the write): shortest 3.2 ms in the arena and
+  11.7 ms in the mission; none came inside a rest or in the ms after one. It would have rested 20 % of the time in the arena, 25 % in
+  the mission. Only in stereo, where it writes over a game write and nothing else. `rest off` in `rubiconvr_native.txt` or
+  `rubiconvr_stereo.txt`: it spins as before. The `cam:` line: `CPU 78% of a core, rests until 4.2 ms after a write (...)`.
+- **The pose thread cannot**, as far as is known: the game takes the bones back 3 to 5 times a frame, and the counts between the hook points show
+  no quiet part. Its line now says when, by the ms after the camera write (`vrik: at pose: ... by the ms after the game's camera write: 0:52
+  3:7`): a part that stays empty through a mission is where it could rest. Until then it only takes less from its neighbour: pauses
+  between two looks. A made-up worker on the same core ran at 64 to 65 % of its speed beside the old loop, at 78 to 79 % beside this one (three runs; other runs
+  had the old one up to 76 %). With
+  nothing of ours in the pose it sleeps.
+- MWAITX (a wait for a cache line) was measured too: no better than the old loop.
+
+Files and log text are off the threads a frame waits for (untested in the headset): native stereo's worker, between whose jobs the
+graphics queue waits, read its switch file four times a second and wrote the second's lines; the arms' solving thread did the same, and held
+the pose lock while it formatted. Both have a `Keeper` thread for that now (`src/render/NsReplay.cpp`, `src/body/Vrik.cpp`), and the pose
+lock is held for copies only. The log says `vrik: this second's look for the log kept the pose thread waiting for N us` when it is a new
+most and over 100 us; `probe` in `rubiconvr_vrik.txt` makes it long.
 
 ## Open
 

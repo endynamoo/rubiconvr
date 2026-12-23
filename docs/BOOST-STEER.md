@@ -24,6 +24,9 @@ While the AC is in an assault boost, the right stick's Y is held until the game 
 The game tilts its own camera, within its own limits; nothing is written into the game. It is the way the auto-turn
 ([BODY-LOCK.md](BODY-LOCK.md)) does left and right, and the two add up without touching each other.
 
+**Since the right stick's up and down are the repair kit and the scan ([BUTTONS.md](BUTTONS.md)), they no longer reach the game in play, nor this controller:**
+the head alone steers. With `stick_dpad off` in `rubiconvr_hands.txt` a stick you push yourself wins again.
+
 | | |
 |---|---|
 | Is it an assault boost? | The left stick's click, then nothing pulling the AC down (the physics' no-fall byte). Or, without a click seen, 0.7 s of flight over 120 m/s along the camera. A quick boost, plain boosting and the sword's lunge are not one. |

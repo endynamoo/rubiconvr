@@ -180,6 +180,13 @@ public:
 
     uint64_t Count() const { return s_.count; }
 
+    // The second so far, in a book of its own, and the next one begun: for a thread that writes the text while this one goes on.
+    SkipBook Cut() {
+        SkipBook b;
+        std::swap(b.s_, s_);
+        return b;
+    }
+
     // The second's text; starts the next second.
     std::string Take() {
         char t[320];

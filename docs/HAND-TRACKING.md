@@ -30,6 +30,7 @@ calls the position *valid* all that time; only its *tracked* bit goes.
 | `hold on` or `off` | off | on: out of sight a hand goes on as guessed for `grace`, then stays where it was and goes along with the head |
 | `grace <s>` | 0.12 | with `hold on`: how long a guess is followed |
 | `back <s>` | 0.15 | how long the way back takes |
+| `stick_dpad on` or `off` | on | in play the right stick up is a repair kit, down a scan ([BUTTONS.md](BUTTONS.md)) |
 | `trace` | off | both hands, every headset frame, into `rubiconvr_hand_trace.csv`, up to 64 MB |
 
 The log says how long a controller was gone and how far it came back from where the headset had guessed it (`hands: ...`).
