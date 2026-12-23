@@ -19,6 +19,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -781,6 +782,10 @@ int main(int argc, char** argv) {
     Check(errors <= 0, errors < 0 ? "(no debug layer here)" : "Direct3D's debug layer: no error, no warning");
     if (g_failures)
         for (const std::string& l : g_log) std::printf("      log: %s\n", l.c_str());
+    if (argc < 2 && !g_failures) {  // nobody asked to look at them
+        std::error_code ignored;
+        std::filesystem::remove_all(set.folder, ignored);
+    }
     std::printf(g_failures ? "\n%d FAILED\n" : "\nall passed\n", g_failures);
     std::fflush(stdout);
     TerminateProcess(GetCurrentProcess(), g_failures ? 1 : 0);  // the probe's thread is still in its loop
