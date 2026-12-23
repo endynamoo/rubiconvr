@@ -481,6 +481,123 @@ Outside SeenFromTheEye(const BodyRig& rig, const Config& base, bool camera, Hand
     for (float* x : {&o.lateMean, &o.mean, &o.off1, &o.off10, &o.muchLonger}) *x /= static_cast<float>(std::max(n, 1));
     return o;
 }
+
+// ---- The weight of a held weapon (body/WeaponWeight.h, docs/WEAPON-WEIGHT.md), through the whole solve ----
+HandGoal g_told[2];  // what the reloads were told of each hand
+V3 g_pullBy;
+void WeaponWeight(const BodyRig& rig, const AcRig& ac, Config c) {
+    c.aimOffset[0][0] = c.aimOffset[1][0] = -22;  // as it ships
+    const rv::heft::Config off = rv::heft::ParseConfig("off").config, heavy = rv::heft::ParseConfig("heavy").config, still = rv::heft::ParseConfig("off\nsteady on").config;
+    // Both hands wave their guns about while the AC boosts and turns; `share`: how heavy the guns are.
+    const auto input = [&](const GamePose* pose, float t, bool wave, const rv::heft::Config* feel, float share) {
+        Player p = SmoothHands(wave ? t : 0.3f);
+        SolveInput in = In(p, pose, t, kPi + (wave ? 0.0f : 2.0f * std::sin(t * 1.5f)));
+        for (int s = 0; s < 2; ++s) {
+            in.aiming[s] = true;
+            in.aim[s] = p.grip[s];
+            if (wave) in.aim[s].q = QMul(XrYaw(60 * std::sin(t * 9 + s)), in.aim[s].q);
+            if (wave) in.grip[s].q = QMul(XrYaw(60 * std::sin(t * 9 + s)), in.grip[s].q);
+            in.load[s].share = share;
+        }
+        in.feel = feel;
+        in.handClock = t;
+        in.pullGoal = [](int side, HandGoal* goal) {
+            g_told[side] = *goal;
+            if (side == 0) goal->grip = goal->grip + g_pullBy;
+        };
+        return in;
+    };
+    BodySolver plain, silent, gun;
+    std::vector<Qs> a, b, m;
+    SolveReport ra, rb, r;
+    bool same = true, posed = true;
+    float trail = 0, apart = 0, palm = 0, miss = 0, shot = 0, told = 0, toldTurn = 0;
+    g_pullBy = {};
+    for (int i = 0; i < 360; ++i) {
+        const float t = i / 72.0f;
+        const GamePose pose = Whole(rig, ac.rest, t);
+        plain.Step(rig, c, input(&pose, t, true, nullptr, 1), &a, &ra);
+        const HandGoal real[2] = {g_told[0], g_told[1]};
+        silent.Step(rig, c, input(&pose, t, true, &off, 0), &b, &rb);
+        same &= a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(Qs)) == 0;
+        const bool on = gun.Step(rig, c, input(&pose, t, true, &heavy, 1), &m, &r);
+        if (t < 1) continue;
+        posed &= on;
+        for (int s = 0; s < 2; ++s) {
+            const SolveInput in = input(&pose, t, true, &heavy, 1);
+            const Quat ray = rv::aim::BarrelToModel(rv::aim::AskedBarrel(in.ref, in.aim[s], c.aimOffset[s]), [&] { MapSettings k; k.yawRad = in.yawRad; return k; }(), in.lean);
+            const float behind = AngleBetween(r.arm[s].barrel, Rot(ray, {1, 0, 0})) / kRad;
+            trail = std::max(trail, r.arm[s].trailDeg);
+            apart = std::max(apart, behind - r.arm[s].trailDeg);
+            palm = std::max(palm, Len(r.arm[s].palm - ra.arm[s].palm));
+            miss = std::max(miss, Len(SeenPoint(rig, s, c, m) - r.arm[s].palm));
+            const Quat weapon = QMul(m[rig.arm[s].weapon].q, rv::aim::BarrelInBone(c.barrel, c.barrelUp, s));
+            const V3 drawn = Rot(weapon, {1, 0, 0});
+            shot = std::max(shot, std::atan2(Len(Cross(r.arm[s].barrel, drawn)), Dot(r.arm[s].barrel, drawn)) / kRad);
+            // The bone's place hangs on the turn of the hand about its palm: the real hand's in both.
+            told = std::max(told, Len(g_told[s].grip - real[s].grip));
+            toldTurn = std::max(toldTurn, AngleBetween(g_told[s].fingers, real[s].fingers) / kRad);
+        }
+    }
+    Check(same, "weight: off: the whole body bit for bit as before");
+    std::printf("      heavy guns waved about at up to 540 deg/s: up to %.1f deg behind the hands\n", trail);
+    Check(posed && trail > 6 && trail < 12, "weight: they trail, and no further than they may");
+    CheckUnder(apart, 0.45, "... by what the report says, and the steadying's leash, deg");
+    CheckUnder(palm, 0.012, "... the gun's grip stays on the pilot's hand, AC metres");
+    CheckUnder(miss, 0.02, "... and the drawn gun's grip is there: no gap, AC metres");
+    CheckUnder(shot, 0.02, "... the shot's direction is the drawn barrel's, deg");
+    CheckUnder(told, 0.02, "... the reloads are told where the real hand is, AC metres");
+    CheckUnder(toldTurn, 0.3, "... and how it is turned, deg");
+    // A magazine well pulls: by as much as before, whatever the gun weighs.
+    g_pullBy = {-0.4f, 0.3f, 0};
+    for (int i = 360; i < 380; ++i) {
+        const float t = i / 72.0f;
+        const GamePose pose = Whole(rig, ac.rest, t);
+        plain.Step(rig, c, input(&pose, t, true, nullptr, 1), &a, &ra);
+        gun.Step(rig, c, input(&pose, t, true, &heavy, 1), &m, &r);
+    }
+    Check(Near(r.arm[0].palm, ra.arm[0].palm, 0.015f), "... and a pull to a magazine well is as long as before");
+    g_pullBy = {};
+    // The hands still; the AC turns under them by the stick, the body lock or a boost: no weight in that.
+    BodySolver turned;
+    float swung = 0, view = 0;
+    V3 first[2];
+    for (int i = 0; i < 288; ++i) {
+        const float t = i / 72.0f;
+        const GamePose pose = Whole(rig, ac.rest, t);
+        SolveInput in = input(&pose, t, false, &heavy, 1);
+        turned.Step(rig, c, in, &m, &r);
+        for (int s = 0; s < 2; ++s) {
+            if (i == 72) first[s] = r.arm[s].viewBarrel;
+            if (i < 72) continue;
+            swung = std::max(swung, r.arm[s].trailDeg);
+            view = std::max(view, AngleBetween(first[s], r.arm[s].viewBarrel) / kRad);
+        }
+    }
+    CheckUnder(std::max(swung, view), 0.05, "weight: the AC turns at up to 170 deg/s under still hands: the guns stand still before the pilot, deg");
+    // Steady hands alone, and a hand lost for a moment and for long.
+    BodySolver calm;
+    float off1 = 0, jump = 0;
+    Quat before;
+    bool have = false;
+    for (int i = 0; i < 720; ++i) {
+        const float t = i / 72.0f;
+        const GamePose pose = Whole(rig, ac.rest, t);
+        SolveInput in = input(&pose, t, true, &still, 0);
+        const bool gone = (t > 3 && t < 3.1f) || (t > 5 && t < 6);
+        in.hand[1] = !gone;
+        in.aiming[1] = !gone;
+        if (!calm.Step(rig, c, in, &m, &r)) continue;
+        off1 = std::max(off1, r.arm[1].trailDeg);
+        const Quat now = m[rig.arm[1].hand].q;
+        if (have && t > 1 && t < 5) jump = std::max(jump, Deg(QAngle(before, now)));
+        before = now;
+        have = true;
+    }
+    Check(off1 == 0 && r.arm[1].posed && std::isfinite(m[rig.arm[1].hand].q.w), "steady hands alone: nothing trails, and a lost hand comes back");
+    std::printf("      waved at up to 540 deg/s, lost for 0.1 s in between: the hand turned by at most %.1f deg in one frame\n", jump);
+}
+
 V3 in_eye(const BodyRig& rig) { return rig.restModel[rig.head].t + V3{0, 0.35f, -1.0f}; }
 }  // namespace
 
@@ -739,6 +856,7 @@ int main(int argc, char** argv) {
             Check(Diff(look.model[wrist], big.model[wrist]).metres < 1e-4f, "... and a second after that it is the game's");
         }
         ShiftedOffsets(rig, ac, defaults);
+        WeaponWeight(rig, ac, defaults);
         std::vector<Qs> parked = ac.model;
         parked[bone("L_Weapon_00")].t = parked[bone("L_Weapon_00")].t + V3{0, 4.5f, 0};
         Check(TakePose(rig, Bytes(parked), local, none, &g, &t) && Near(t.model[bone("L_Weapon_00")].t, parked[bone("L_Weapon_00")].t),

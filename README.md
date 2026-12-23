@@ -294,6 +294,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
 - 📣 **A hotfix for the picture is on the way:** smoother edges, calmer thin lines and no more flashes (#56, #57).
+- 🧪 **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, the heavier the later, and its
+  shots go where it is seen to point. Off for now: `light` or `heavy` in `rubiconvr_weight.txt`, or Weight on the launcher's Combat page
+  ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)) (untested in the headset).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).
