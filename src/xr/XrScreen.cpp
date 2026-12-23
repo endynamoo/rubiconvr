@@ -46,6 +46,7 @@
 #include "xr/ScreenMath.h"
 #include "xr/XrExit.h"
 #include "xr/XrAimDots.h"
+#include "xr/XrBindings.h"
 #include "xr/XrStereo.h"
 #include "xr/XrInput.h"
 #include "xr/XrUi.h"
@@ -91,6 +92,7 @@ XrSpace g_viewSpace = XR_NULL_HANDLE;  // the head (VIEW), to place the screen i
 panel::FloatingPanel g_screenPanel;
 bool g_screenFixed = false;
 bool g_cylinder = false;  // XR_KHR_composition_layer_cylinder enabled (the VR UI's curved HUD)
+bool g_frameControllers = false;  // XR_VALVE_frame_controller_interaction enabled (xr/XrBindings.h kFrame)
 XrTime g_panelTime = 0;                // the display time of the follow's last update (0: none yet)
 panel::LogGate g_glideLog;
 XrViewConfigurationType g_viewConfig = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -238,16 +240,17 @@ bool TryCreateSession() {
     xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr);
     std::vector<XrExtensionProperties> extensions(count, {XR_TYPE_EXTENSION_PROPERTIES});
     xrEnumerateInstanceExtensionProperties(nullptr, count, &count, extensions.data());
-    bool d3d12 = false, cylinder = false;
+    bool d3d12 = false, cylinder = false, frameControllers = false;
     for (const XrExtensionProperties& e : extensions) {
         if (std::strcmp(e.extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) d3d12 = true;
         if (std::strcmp(e.extensionName, XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) cylinder = true;
+        if (std::strcmp(e.extensionName, xrbindings::kFrameExtension) == 0) frameControllers = true;
     }
     if (!d3d12) {
         Log("xr: the runtime does not offer %s (or no runtime is there)", XR_KHR_D3D12_ENABLE_EXTENSION_NAME);
         return false;
     }
-    const char* enabled[2] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME, nullptr};
+    const char* enabled[3] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME, nullptr, nullptr};
     uint32_t enabledCount = 1;
     // The VR UI's curved HUD (ui/HudCurve.h, docs/VR-UI.md 3b): the cylinder layer, enabled only when the runtime
     // offers it and rubiconvr_vr_ui.txt says `on` (nothing changes without the file); else the flat quad.
@@ -262,6 +265,12 @@ bool TryCreateSession() {
             Log("xr: the runtime does not offer %s: the VR UI's HUD stays a flat quad",
                 XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
         }
+    }
+    // The Steam Frame's own controllers (xr/XrBindings.h kFrame): only SteamVR offers it.
+    g_frameControllers = frameControllers;
+    if (frameControllers) {
+        enabled[enabledCount++] = xrbindings::kFrameExtension;
+        Log("xr: the runtime offers %s: enabled", xrbindings::kFrameExtension);
     }
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
     createInfo.enabledExtensionCount = enabledCount;
@@ -382,7 +391,7 @@ bool TryCreateSession() {
     Log("xr: session made; swapchain formats offered (DXGI): %s", list.c_str());
     // The VR controls (xr/XrInput.h): attached once, before xrBeginSession. Without them the
     // screen still works.
-    xrinput::Create(g_instance, g_session);
+    xrinput::Create(g_instance, g_session, g_frameControllers);
     // Native stereo's headset side (xr/XrStereo.h): the poses for the game's camera every frame; the
     // projection layer with rubiconvr_stereo_test.txt.
     xrstereo::SessionInfo stereoInfo;

@@ -86,6 +86,9 @@ inline constexpr wchar_t kChangePlaces[] =
 inline constexpr WordLine kGood[] = {
     {L"The view sits off to one side?", L"Recentre with your headset's own button."},
     {L"Valve Index", L"The left hand's A and B are X and Y, and Menu is a firm press on the left trackpad.", true},
+    {L"Steam Frame",
+     L"A, B, X and Y are where they are written, on the right controller; X and Y are also down and up on the left D-pad. "
+     L"Menu is the View button. To drop a magazine that is not empty, hold the bumper instead of the thumbrest.", true},
     {L"Other controllers", L"Work as far as your OpenXR software translates them to Touch.", true},
     {L"A gamepad", L"Still works."},
 };

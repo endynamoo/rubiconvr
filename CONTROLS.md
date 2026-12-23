@@ -69,5 +69,6 @@ The game still draws a gamepad's buttons. In a mission two of them change places
 
 - **The view sits off to one side?** Recentre with your headset's own button.
 - **Valve Index:** the left hand's A and B are X and Y, and Menu is a firm press on the left trackpad. 🧪
+- **Steam Frame:** A, B, X and Y are where they are written, on the right controller; X and Y are also down and up on the left D-pad. Menu is the View button. To drop a magazine that is not empty, hold the bumper instead of the thumbrest. 🧪
 - **Other controllers** work as far as your OpenXR software translates them to Touch. 🧪
 - **A gamepad** still works.

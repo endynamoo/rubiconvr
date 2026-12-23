@@ -52,6 +52,7 @@ program's own settings.
 |---|---|
 | Quest Touch controllers | Tested. |
 | Valve Index | Set up, but nobody has tried them yet. |
+| Steam Frame | Set up, but nobody has tried them yet. |
 | Any other | May have only the triggers and the menu button. |
 
 ## Windows warns you
