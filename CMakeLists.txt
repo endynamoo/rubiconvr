@@ -712,6 +712,11 @@ set_target_properties(rubiconvr_launcher PROPERTIES
 rv_selftest(launcher_selftest)
 # The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
 rv_selftest(launcher_shell_selftest)
+# Installing, updating and removing the mod, and the checks before a start (src/launcher/Install.h, Update.h,
+# Preflight.h, Setup.h): files in memory, a made-up GitHub.
+rv_selftest(install_selftest)
+rv_selftest(update_selftest)
+rv_selftest(preflight_selftest)
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)
