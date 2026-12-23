@@ -289,6 +289,8 @@ struct Stats {
     struct Cost {
         uint64_t jobs = 0, bytes = 0, candidates = 0, stale = 0;
         double readMs = 0, matchMs = 0, applyMs = 0, restoreMs = 0, waitLeftMs = 0, waitRightMs = 0;
+        double pass1Ms = 0, invBitsMs = 0, pass2Ms = 0;  // of matchMs (nstereo::ScanPlan)
+        uint64_t inverses = 0;
         double totalMs = 0, totalMsMax = 0;  // from the Present that made the job to the constants being back
         uint64_t overwritten = 0;  // patched places the game wrote while the right eye's lists ran
         uint64_t fellBack = 0;     // frames with no camera in what their lists bind: patched the wider, old way
@@ -1058,6 +1060,10 @@ void RunJob(const Job& job, HANDLE event) {
     g_stats.cost.jobs += 1;
     g_stats.cost.readMs += readMs;
     g_stats.cost.matchMs += matchMs;
+    g_stats.cost.pass1Ms += plan.pass1Ms;
+    g_stats.cost.invBitsMs += plan.invBitsMs;
+    g_stats.cost.pass2Ms += plan.pass2Ms;
+    g_stats.cost.inverses += plan.inverses;
     g_stats.cost.applyMs += applyMs;
     g_stats.cost.restoreMs += restoreMs;
     g_stats.cost.waitLeftMs += waited;
@@ -1581,7 +1587,7 @@ void LogSecond() {
         const Stats::Cost& c = s.cost;
         const double jobs = static_cast<double>(c.jobs), presents = c.presents ? static_cast<double>(c.presents) : 1.0;
         const double frames = static_cast<double>(s.frames);
-        Log("native: cost: scan %.2f ms (%llu bytes, %llu candidates; fetch and sift %.2f + match %.2f, %s, %d helper(s)), patch %.3f, restore "
+        Log("native: cost: scan %.2f ms (%llu bytes, %llu candidates; fetch and sift %.2f + match %.2f (in order %.2f; %.0f inverses: where %.2f, in order %.2f), %s, %d helper(s)), patch %.3f, restore "
             "%.3f, replay submit %.2f (prepare %.2f, the two eye copies %.2f, the lists %.2f), wait %.2f (the left "
             "eye's GPU %.2f, the right eye's %.2f); total %.2f ms/frame (max %.1f); recording the mirrors %.2f ms/frame "
             "(%llu calls); %llu writes skipped (the game had changed the place), %llu overwritten by the game while the "
@@ -1589,6 +1595,7 @@ void LogSecond() {
             "frames",
             (c.readMs + c.matchMs) / jobs, static_cast<unsigned long long>(c.bytes / c.jobs),
             static_cast<unsigned long long>(c.candidates / c.jobs), c.readMs / jobs, c.matchMs / jobs,
+            c.pass1Ms / jobs, static_cast<double>(c.inverses) / jobs, c.invBitsMs / jobs, c.pass2Ms / jobs,
             g_slowScan.load() ? "WITHOUT the prefilter (slowscan)" : "with the prefilter",
             g_scanHelp.load(std::memory_order_relaxed) > 0 && g_crew ? kScanHelpers : 0, c.applyMs / jobs,
             c.restoreMs / jobs, c.presentMs / presents, c.prepareMs / presents, c.xrCopyMs / presents,
