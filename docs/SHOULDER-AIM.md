@@ -5,7 +5,7 @@ Shoulder weapons remain reticle based." Then: "Grip will fire shoulder weapons, 
 reticle", and "Shoulder weapons will auto reload as normal."
 
 Marks: **[static]** read from armoredcore6.exe 1.9.0.0 on disk; **[log]**, **[picture]** from the recorded runs; **[guess]**.
-**`shoulder reticle` has not moved a shot yet** (section 2.1: run63). The slots, the shot matrix and its writer are SHOT-AIM.md's.
+**`shoulder reticle` moves the shots:** in run73 16 followed our matrix [log]. With `assist` they are helped, locked or not: [AIM-ASSIST.md](AIM-ASSIST.md) 3. The slots, the shot matrix and its writer are SHOT-AIM.md's.
 
 ## 1. Where the reticle is [picture]
 
@@ -82,12 +82,12 @@ matrix turns out not to work for slots 2 and 3.
    itself up to 300 m. A measured distance only has to be handed to `AimAtReticle`.
 3. **The limit**: a shoulder weapon turns at most 60 deg off the AC's front; past that it shoots as far round as it goes.
 4. **The muzzle**: no bone of a shoulder weapon is known, so its place is learned from the game's own shot, in the AC's
-   frame. **The first shot of each shoulder is the game's**; another weapon there is learned again.
+   frame. **The first shot of each shoulder is the game's** (not with `assist`); another weapon there is learned again.
 5. **How it launches not readable**: taken as along the barrel, and the log says `ASSUMED`. If the shot that showed the muzzle left
    over 40 deg up, it stays the game's.
 
-**The game keeps the slot** (its matrix off, the reason in the log) while a target is locked, for launch 3 and 4, before the
-muzzle is known, without native stereo's `eyes`, and outside play.
+**The game keeps the slot** (its matrix off, the reason in the log) for launch 3 and 4 and, without `assist`, while a target is locked and before the
+muzzle is known (with it: [AIM-ASSIST.md](AIM-ASSIST.md) 3), without native stereo's `eyes`, and outside play.
 
 **The grips** (`src/input/PadMap.h`), settled: left grip, left shoulder (LB); right grip, right shoulder (RB). Pressed at 0.55,
 released under 0.35, so a charged shot or a volley's lock-ons stay held while the hand relaxes. In play the grips press
@@ -114,7 +114,7 @@ AC test, a cannon or a gun on one shoulder and a missile launcher on the other, 
 2. The file: `shoulder reticle` and `probe`, on two lines. The same again. Expected: `slot matrix OURS`, under 1 deg off the
    reticle, and the hit under it. Then with the head turned 40 deg, and pitched 20 deg down.
 3. Lock on to an enemy and fire each: the shots must go to it, and missiles must still home. The log says `NOT held: a target is
-   locked`.
+   locked` (with `assist` the slot is ours then: use `assist shoulders off` for this step).
 4. A launcher with several tubes: do its missiles all leave from one tube now? One matrix is one place.
 5. The same with the HUD on its panel (`on` in `rubiconvr_vr_ui.txt`).
 

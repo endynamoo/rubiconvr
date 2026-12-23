@@ -87,12 +87,12 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_pace.txt", "on\nlog\nbuffer\nlong\n"},
     {L"rubiconvr_body_lock.txt", "on\n"},
     {L"rubiconvr_boost_steer.txt", "probe\n"},
-    {L"rubiconvr_aim.txt", "probe\naim slots\nshoulder reticle\n"},
+    {L"rubiconvr_aim.txt", "aim slots\nassist 5 12\nshoulder reticle\n"},
     {L"rubiconvr_aim_dots.txt", "on\n"},
     {L"rubiconvr_reload.txt",
      "on\nsound on\nsounds watch\ngrab zone\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\nparts trace\n"},
     {L"rubiconvr_holsters.txt", "on\n"},
-    {L"rubiconvr_sword.txt", "hits kill\nenemies\nswing_from 55\nswing_sweep 6\n"},
+    {L"rubiconvr_sword.txt", "hits kill\nenemies\nswing_from 55\nswing_sweep 6\nslowmo on\n"},
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},
     {L"rubiconvr_sword_slash.txt", ""},
 };
@@ -238,7 +238,8 @@ void Parsers() {
     {
         const shots::ConfigParse p = shots::ParseConfig(Ships(L"rubiconvr_aim.txt")), t = shots::ParseConfig(TestedText(L"rubiconvr_aim.txt"));
         Check(p.errors.empty() && p.config.slot[0] && p.config.slot[1] && p.config.slot[2] && p.config.slot[3] && !p.config.probe, "aim: all four, no probe");
-        Check(t.config.probe && std::equal(std::begin(p.config.slot), std::end(p.config.slot), t.config.slot), "aim: the slots as tested");
+        Check(std::equal(std::begin(p.config.slot), std::end(p.config.slot), t.config.slot), "aim: the slots as tested");
+        Check(p.config.Assists() && p.config.assist.fullDeg == 5 && p.config.assist.noneDeg == 12 && !p.config.assist.lead, "aim: the help with aiming, as tested");
     }
     {
         const aim::DotParse p = aim::ParseDots(Ships(L"rubiconvr_aim_dots.txt"));

@@ -94,6 +94,9 @@ inline void Carry(Source* s, const Xf& to, V3* place, V3* bone, V3* axisX, V3* a
     s->at = to;
 }
 
+// One more point of the AC's, read with the anchor, brought along the same way. `s`: as read, before Carry.
+inline V3 CarryPoint(const Source& s, const Xf& to, V3 p) { return body::Apply(to, body::ToLocalDir(s.at, p - s.at.t)); }
+
 // The yaw in degrees (0 = +Z, 90 = +X): from the matrix's own +Z, or from the radians read at the address. False:
 // none, or not an angle.
 inline bool YawOf(const Source& s, const Xf& at, bool haveRadians, float radians, float* deg) {

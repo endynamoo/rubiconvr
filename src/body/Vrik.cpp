@@ -37,12 +37,14 @@
 #include "body/AcLayout.h"
 #include "body/BodyParts.h"
 #include "body/CamRig.h"
+#include "body/LegEyes.h"
 #include "body/Legs.h"
 #include "body/VrikFrame.h"
 #include "body/ArmTrace.h"
 #include "body/VrikMath.h"
 #include "body/VrikPlan.h"
 #include "bridge/Bridge.h"
+#include "bridge/MoveObjects.h"
 #include "bridge/Objects.h"
 #include "blade/BladeDraw.h"
 #include "common/Switches.h"
@@ -106,6 +108,10 @@ uint32_t g_layoutGen = 0;
 bool g_layoutNew = false;        // the probe's once-per-layout lines are owed
 bool g_legsOwed = false;         // the AC's one line (body/Legs.h) is owed
 uint32_t g_legsSeconds = 0;      // ... and it was in play for this many seconds
+legs::EyeFit g_fit;              // where this AC's eyes are (body/LegEyes.h) ...
+legs::StandWatch g_stand;        // ... and how low it stands
+std::string g_standSaid;         // a line for the log, written outside the lock
+float g_airTime = -1;            // the game's: seconds since the AC stood on the ground (-1: not read)
 BodyRig g_rig;                   // the skeleton's fixed facts: trees, hinges, front, rest pose
 int g_testBone = -1;
 std::vector<int> g_watch;        // the bones whose bytes tell when the game writes the pose: both arms
@@ -280,6 +286,8 @@ void RefreshLayout() {
     const bool same = g_layoutGen != 0 && g_layout.ok && next.ok && SamePlace(g_layout, next);
     g_layout = next;
     g_layoutGen = gen;
+    g_fit = acEyes::FitOf(g_layout);
+    if (g_fit.ok) g_stand.Of(g_fit.key);
     if (same) return;  // what we wrote and the fades stand
     // What we wrote went into the old layout's arrays: never put back through a new one's addresses.
     g_ledger.Clear();
@@ -561,6 +569,7 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     bool rigOk = acplace::ReadRig(bridge::Mem(), t.Get(bridge::Addr::WorldChrMan), t.Get(bridge::Addr::WorldChrManVtable),
                                         t.Get(bridge::Addr::PlayerInsVtable), 0, &rig) == acplace::RigFail::None &&
                        rig.chrIsPlayer && rig.place.hasRot;
+    if (!rig.physics || !bridge::Mem().Read(static_cast<uintptr_t>(rig.physics + bridge::layout::kPhysicsAirTime), &g_airTime)) g_airTime = -1;
     bool haveView = camwrite::LastFacingYaw(&viewYaw);
     if (seen && rig.chrIsPlayer) {  // the place and the yaw of that same write, not the ones a moment later
         const Quat turn = TurnOf(eye.at);
@@ -671,6 +680,19 @@ void TellBlade(uint64_t frame, double now, bool posed) {
     effect::AfterArms(a);  // the game's own sword (effect/SwordEffect.h; off: one load)
 }
 
+// How low the AC stands (body/LegEyes.h), of a pose just taken: only on its feet, on ground where the game leaves the hips to
+// the animation. The camera's own thread takes the answer with its next look (AcEyes.cpp).
+void WatchStance(double now) {
+    if (!g_fit.ok || g_rig.spine < 0 || g_rig.head < 0 || !g_aimFrame.place) return;
+    legs::Stance s;
+    s.place = g_aimFrame.pos;
+    s.below = g_fit.hips - g_pose.model[static_cast<size_t>(g_rig.spine)].t.y;
+    s.head = g_pose.model[static_cast<size_t>(g_rig.head)].t;
+    s.feet = g_airTime >= 0 && g_airTime < 0.05f && g_pose.hipsApart < 0.05f;
+    if (g_stand.Tick(s, now)) g_standSaid = legs::StandText(g_fit, g_stand);
+    legs::SayDown(g_stand.Key(), g_stand.Down());
+}
+
 constexpr const char* kNotUsable = "the skeleton has no Head bone, not both arm chains, no rest pose, or too many bones";
 
 // What is drawn into the finished picture at the arms: the magazines, the sword, its cut. Every frame that has the arms in it, also
@@ -739,6 +761,7 @@ void SolveFrame(uint64_t frame) {
     } else {
         SolveReport& r = g_stats.body;
         posed = g_solver.Step(g_rig, g_cfg, Inputs(frame, now), &g_posed, &r);
+        if (g_solvedFrame == frame) WatchStance(now);
         carry::AfterArms(now);
         reload::hands::AfterArms(now, r);
         if (r.spinDeg > g_stats.spinDeg) {
@@ -1419,6 +1442,8 @@ void Second() {
     const Quat lean = g_aimFrame.lean;
     legs::Line legsLine;
     const bool sayLegs = LegsLine(cfg, gate, st, &legsLine);
+    std::string standSaid;
+    standSaid.swap(g_standSaid);
     HandAges ages;
     if (HandAges& h = g_handAges; cfg.arms && h.solves && GetTickCount64() - h.at >= 5000) {
         ages = h;
@@ -1490,6 +1515,7 @@ void Second() {
                                 "were out of reach",
                                 st.restored, st.restoredGone));
         if (sayLegs) lines.push_back(legs::LineText(legsLine));
+        if (!standSaid.empty()) lines.push_back(standSaid);
         if (cfg.arms && !carried.empty()) lines.push_back(carried);
         if (cfg.arms) {
             std::string s = "vrik: arms:";

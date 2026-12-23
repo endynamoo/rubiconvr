@@ -6,7 +6,8 @@
 // placement, found by watching it move, and the moving pose or the rest pose) and publishes it; the
 // watcher only reads the newest published anchor (Latest(): no game memory on its path, run12's
 // flicker) and builds the camera the head moves from:
-//   eye      = the anchor bone + eye_up (world up) + eye_forward (along the facing, on the floor)
+//   eye      = the anchor bone + eye_up (world up) + eye_forward (along the facing, on the floor); on other legs than
+//              two, the place body/LegEyes.h finds for this AC instead of the bone (docs/LEGS.md 3)
 //   facing   = the AC's own yaw when it is known (default `facing auto`; run27: the game's chase camera
 //              picks up our head's turn, so its yaw is not a steady base), else the game camera's yaw;
 //              `facing camera` / `facing body` force one
@@ -38,6 +39,7 @@ struct EyeOptions {
     float up = 0.0f;          // metres above it
     bool bodyFacing = false;  // the AC body's yaw instead of the game camera's
     bool autoFacing = true;   // the body's yaw when it is known, else the camera's (the default)
+    bool own = true;          // the anchor's own place for the eyes, where it has one (off: the bone)
 };
 
 // The anchor, as Latest() read it.
@@ -58,6 +60,11 @@ struct Anchor {
     uint8_t used = 0;
     bool hasBoneRot = false;
     V3 boneX{1, 0, 0}, boneY{0, 1, 0}, boneZ{0, 0, 1};
+    // Not on two legs (body/LegEyes.h): over the axis the chest turns on, as low as this AC stands, and the head's own
+    // distance ahead of it the way the player faces.
+    bool ownEye = false;
+    V3 eyeAxis;              // in the world
+    float eyeAhead = 0;
     // Where bodyFwd comes from, for the probes' facing comparison: a constant (BodyTurn.h's TurnText for
     // the turn search, BodyPlace.h's RotText for the placement's own rotation), "" when the turn is not known.
     const char* facingFrom = "";
@@ -174,7 +181,7 @@ inline CamPose EyeBase(const CamPose& game, const Anchor& a, const EyeOptions& o
     p.fwd = f;
     p.up = {0, 1, 0};
     p.right = camwrite::Cross(p.up, f);
-    p.pos = a.bone + p.up * o.up + f * o.forward;
+    p.pos = a.ownEye && o.own ? a.eyeAxis + p.up * o.up + f * (a.eyeAhead + o.forward) : a.bone + p.up * o.up + f * o.forward;
     return p;
 }
 

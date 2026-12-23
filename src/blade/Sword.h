@@ -40,6 +40,7 @@ inline constexpr char kPreset[] =
     "swing_rest 0.25\n"  // the way back is no second swing (BladeFlow.h, run66)
     "swing_wait 0.6\n"   // after the last swing: if it was the wind-up, the cut still comes, and is part of it
     "hits kill\n"
+    "slowmo on\n"        // the world slows for 1.5 s at a kill (KillSlow.h; the owner, run82: good)
     "damage 5\n"        // 5000 AP for a full swing: with 1 the boss of run81 (22796 AP) lost 638 and 467
     "burn 0\n"           // held in an enemy without a swing it does nothing
     "again 0.2\n";       // both swings may hit the same enemy, one right after the other
