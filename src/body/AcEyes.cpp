@@ -32,6 +32,7 @@
 #include "body/BoostSteerLive.h"
 #include "body/CamRig.h"
 #include "body/HeadXf.h"
+#include "body/Legs.h"
 #include "body/LivePlace.h"
 #include "body/LockOn.h"
 #include "bridge/Bridge.h"
@@ -127,9 +128,12 @@ bool GameCamera(camwrite::CamPose* out, float* fovY = nullptr) {
     return false;
 }
 
-// The AC skeleton whose rest pose places the eyes until a moving pose is found: the first that is not
-// the base character's rig (c0000, c0001: the pilot), else the first.
+// The AC skeleton whose rest pose places the eyes until the AC's own pose is found: an AC's own copy of a skeleton
+// ("..._CSSkeleton"), else the first that is not a base character's rig (c0000, c0001), else the first. The others are the
+// game's stock for every kind of legs (runs 30 to 56 began with a tank's, head 6.84 m up, on two legs).
 const Skeleton& RestSkeleton(const std::vector<FoundSkeleton>& skels, const std::vector<int>& ac) {
+    for (int i : ac)
+        if (skels[i].skeleton.name.find("_CSSkeleton") != std::string::npos) return skels[i].skeleton;
     for (int i : ac)
         if (!BaseCharacterRig(skels[i].skeleton.name.c_str())) return skels[i].skeleton;
     return skels[ac[0]].skeleton;
@@ -247,8 +251,12 @@ struct Finder {
 std::atomic<uint32_t> g_layoutGen{0};  // --- VRIK (body/AcLayout.h): counts every published layout ---
 
 void Publish(const Layout& L) {
+    // What it stands on (body/Legs.h), only from the skeleton of its own pose: until then it may be another AC's.
+    legs::Found found;
+    if (L.ok && L.hasPose) found = legs::Find(L.skeleton.bones, L.skeleton.name);
     AcquireSRWLockExclusive(&g_lock);
     g_layout = L;
+    legs::g_kind.store(static_cast<uint8_t>(found.kind), std::memory_order_relaxed);
     g_layoutGen.fetch_add(1, std::memory_order_release);
     ReleaseSRWLockExclusive(&g_lock);
     g_failStreak.store(0, std::memory_order_relaxed);
@@ -450,6 +458,10 @@ void StartSearch(Finder& f, const PlayerFind& pf, bool detail) {
         L.skeleton = RestSkeleton(f.skels, f.acSkels);
         L.restModel = RestModel(L.skeleton);
         L.posOff = bridge::layout::kPlayerPosition;  // placeOwner: the player itself
+        const char* noPose = "";
+        if (SetKnownPose(m, skelVt, &L, &noPose))  // its own skeleton at once; else asked again each second (TryKnownPose)
+            Log("body: the AC's moving pose found at its known place at once: skeleton '%s' %d bones, %s", L.skeleton.name.c_str(), L.skeleton.Count(),
+                legs::KindText(legs::Find(L.skeleton.bones, L.skeleton.name).kind));
         Publish(L);
         f.placed = true;
         f.lastWhy.clear();
@@ -571,8 +583,8 @@ void TryKnownPose(Finder& f, uint64_t now) {
     if (SetKnownPose(bridge::Mem(), bridge::Table().Get(bridge::Addr::HkaSkeletonVtable), &L, &why)) {
         Publish(L);
         said.clear();
-        Log("body: the AC's moving pose found at its known place: %s +0x%X, skeleton '%s' %d bones", PathText(L.poseOwner).c_str(),
-            L.arrayOff, L.skeleton.name.c_str(), L.skeleton.Count());
+        Log("body: the AC's moving pose found at its known place: %s +0x%X, skeleton '%s' %d bones, %s", PathText(L.poseOwner).c_str(),
+            L.arrayOff, L.skeleton.name.c_str(), L.skeleton.Count(), legs::KindText(legs::Find(L.skeleton.bones, L.skeleton.name).kind));
         return;
     }
     if (said != why) {
@@ -1288,6 +1300,9 @@ DWORD WINAPI AnchorThread(void*) {
                     // The physics is not read and +0x5F0 is a target's point, or nowhere the AC can be: a missed read
                     // (the camera holds its last anchor), never the enemy's place.
                     s.why = "the AC's physics module is not read, and PlayerIns +0x5F0 is not where the AC can be (a target's point?)";
+                } else if (r == ReadFail::None && !rigOk && xfSource == static_cast<int>(headxf::Source::Body)) {
+                    // Without the character's matrix the head would be put on +0x5F0, 6 m too high: a missed read as well.
+                    s.why = "the AC's physics module is not read: its matrix places the eyes";
                 } else if (r == ReadFail::None) {
                     headxf::DrawHead drawn;
                     const bool drawOk = xfSource == static_cast<int>(headxf::Source::Draw) && headxf::LatestDraw(&drawn);

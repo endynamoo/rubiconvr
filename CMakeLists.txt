@@ -396,6 +396,8 @@ rv_selftest(vrik_math_selftest)
 rv_selftest(arm_trace_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Every kind of legs under it (docs/LEGS.md): body/Legs.h, on made-up ACs (tests/legged_acs.h).
+rv_selftest(legs_selftest)
 # Holsters, the picture (docs/HOLSTERS.md): a stowed weapon at the AC's hip, its way to the hand and the empty hand, behind
 # rubiconvr_holsters.txt. Header only: carry/CarryPose.h (the bones), carry/CarryPalette.h (the same in the draw data).
 rv_selftest(carry_pose_selftest)
