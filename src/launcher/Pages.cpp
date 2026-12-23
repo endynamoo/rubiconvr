@@ -5,6 +5,7 @@
 #include "launcher/LaunchRules.h"
 #include "launcher/MakeSettingsPages.h"
 #include "launcher/ReportPage.h"
+#include "launcher/Report.h"
 #include "launcher/Start.h"
 #include "mod_version.h"
 
@@ -77,12 +78,32 @@ private:
     Host& host_;
 };
 
+// --- Home's state: the installer's, and how the last run ended -----------------------------------------------------
+
+report::LastRun g_lastRun;  // from the last look
+
+void Look(Host& host) {
+    g_lastRun = report::ReadLastRun(host.Where().data);  // two small files
+    LookAgain(host);
+}
+
+Stand Now(Host& host) {
+    Stand s = StandNow(host);
+    if (g_lastRun.bad && !g_lastRun.reported && s.Installed() && s.stage != Stage::GameRunning) {
+        Finding f;
+        f.level = Level::Note, f.name = L"Last run", f.text = g_lastRun.says, f.fix = L"Report";
+        f.mend = [&host] { host.Go(L"Report"); };
+        s.findings.push_back(std::move(f));
+    }
+    return s;
+}
+
 }  // namespace
 
 Pages MakePages(Host& host, std::function<void()> beforeStart) {
     HomePage::Parts parts;
-    parts.stand = StandNow;
-    parts.look = LookAgain;
+    parts.stand = Now;
+    parts.look = Look;
     parts.start = [](const std::function<void(const std::wstring&)>& say) {
         std::wstring note;
         const start::Outcome outcome = start::StartInVr(false, [&](const std::wstring& line) {
