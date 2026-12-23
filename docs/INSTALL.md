@@ -25,7 +25,8 @@ You need your own copy of the game on Steam, a PC VR headset and Windows 10 or 1
 | **Update** | Shows what is new in a newer version, and gets it if you say yes. |
 | **Repair** | Gets this same version again from GitHub and replaces only what is missing or damaged. |
 | **Recheck** | Looks again, after you have mended something. |
-| **Report** | A page of its own. Packs the logs into a zip and opens the form for it. You send it yourself. |
+| **Report** | On the Report page, for a crash, a freeze or a black headset. Packs the logs into a zip and opens its folder and the form. You send it yourself. |
+| **Tell** | Beside it, for a run that did not crash. Does the same, with the form for that. |
 | **Uninstall** | On the System page. [Takes it all out again](#taking-it-out-again). |
 
 Opened `RubiconVR.exe` inside the zip, without unpacking? **Install** works then too: it asks first, says how much there is to load, and gets the other files
@@ -165,4 +166,5 @@ The mod writes nowhere else.
 | Another mod's file is beside the game (`dxgi.dll`, `dinput8.dll` ...) | We leave it alone. If the game does not start, move it out of the folder and try again. |
 | Another program draws over games (an overlay) | If the game closes at the start, close that program first. |
 
-It crashed, froze or stayed black? That is what this version is for: press **Report**, and see [TESTING.md](TESTING.md#how-to-report).
+It crashed, froze or stayed black? That is what this version is for: press **Report** on the launcher's Report page, and see
+[TESTING.md](TESTING.md#how-to-report). It ran well? Press **Tell**: that helps us too.
