@@ -50,7 +50,7 @@ the game is closed. A kind that was never locked: the capsule's middle.
 | The bullet's speed | the bullet itself, `+0x60`: its way in a second (500.00 m for the rifle, 68 of 69 bullets [live]); the middle of a weapon's first three shots. Not known: no lead |
 
 **No help:** a melee weapon, a shield, a weapon in its holster, an enemy behind or within 2 m, `test N`, the head camera not at the AC's eyes,
-no `aim slots`. Whatever cannot be read leaves the hand alone. The shoulders stay as they are. Nothing new is written: the same matrix in the
+no `aim slots`. Whatever cannot be read leaves the hand alone. The shoulders: section 3. Nothing new is written: the same matrix in the
 same slot; nothing in the exe is touched.
 
 **Why 5 and 12:** the owner asked for "a bit". Of the rifle's 336 shots in run81 (the first mission and its boss) 228 can be laid beside the hand's
@@ -76,18 +76,52 @@ its way, the hand off by 3 degrees each way, a bullet of 500 m/s, hits in a hund
 
 Real enemies dodge.
 
-## 3. The words
+## 3. The shoulders
+
+The owner, run82: "Shoulder weapons need the same auto aim as the gun it seems." **Not run in the game yet.**
+
+Of that run's 30 shoulder shots 24 left with a target locked, and those were the game's own: it turns them off the AC's front by at most
+15 degrees sideways and 20 up or down, while the player looked 25 to 75 degrees off that front [live]. The other 6 went to the reticle, without help.
+
+With `assist` and `shoulder reticle` (`src/aim/ShoulderAssist.h`) the player's line of sight through the reticle is the "hand". Who is under it is judged from
+the eyes; the shot then goes from the weapon's own muzzle to the place found, so the weapon's 2 m beside the eyes do not show close by. In this order:
+
+1. **An enemy under the reticle**, off it by no more than the first angle (5), that the weapon can turn to: the lock's target or another.
+2. **Else the lock's target**, the whole way, wherever you look, up to `shoulder limit` (60 degrees) off the AC's front. It is what the game would have shot at.
+   No half help here: between two enemies it would miss both.
+3. **Else**, nothing locked or its target further round: an enemy near the reticle, by the arms' share (none from 12 degrees on).
+4. **Else the reticle**, as without `assist`.
+
+**The game keeps the shot** of what launches straight up or in a way of its own; at a lock's target that we cannot read; of shells slower than 150 m/s
+while something is locked (missiles: they home); and, while the shells' speed is not known, at a locked target that moves and is within the weapon's own
+limits. The lock itself is never touched.
+
+**The first shot of a sortie is helped too.** The muzzle that no shot has shown yet is taken from the tested AC's cannons, 2.2 m out, 9.3 up and 3.9 ahead [live, run73].
+The shot starts where we say, so a wrong guess moves its start and not where it goes. Only for a weapon that is read to launch along its barrel. A charged shot
+swaps the weapon's row for 10 to 16 ms [live, run82]: that no longer counts as another weapon.
+
+**The lead is on**, unlike the arms': nobody leads with the head. The speed is measured from the shoulder's own first three shells, for the charged shot by itself.
+Whether the game leads its own locked shots: the logs speak against it, without proving it. In runs 73 and 76, 15 such shots at an enemy crossing at 40 m/s or
+more left 0.9 degrees behind its flight on average (give or take 1.7), where a whole lead is 5 to 8 ahead; places are logged once a second, and three shots
+further off are left out [calculated].
+
+4000 made-up shots at a locked target up to 60 degrees off the front, flying at up to 80 m/s a way, the player looking at it, at another or anywhere: the game's rule (even
+with a whole lead) hits 1079, this 3939, and none that the game's hits is lost [test]. Real enemies dodge.
+
+## 4. The words
 
 | `rubiconvr_aim.txt` | |
 |---|---|
 | `assist 5 12` | full help within the first angle, none from the second on (0 to 45 degrees) |
 | `assist on`, `assist off` | on with the angles last given, else 5 and 12; as before |
 | `assist lead on`, `assist lead off` | off: no lead is given, and none of the player's own is taken away; on: the shot goes where a bullet would meet the enemy |
+| `assist shoulders off`, `assist shoulders on` | off: the shoulders as before, to the reticle, and the game's while something is locked; on (default): section 3 |
+| `shoulder lead off`, `shoulder lead on` | off: at the enemy; on (default): where the shell will meet it |
 | `assist range 400` | metres (20 to 2000); a lock's target counts at any distance |
 
 Off without the word. What ships has `assist 5 12` (`common/ShippedSwitches.h`): the owner in run82, "it's good".
 
-## 4. The log, once a second
+## 5. The log, once a second
 
 `aim: assist: 3 enemies of 34 characters | L arm: no gun | R arm: 17300000 (locked) 142 m off, the hand 3.2 deg beside it, share 1.00, the shot turned 4.0 deg,
 lead 2.3 m (the hand's own), aimed at the lock's height; 6 of 7 shot(s) bent, by 3.8 deg on average, 5.1 at most; its AP 11250 -> 9800`
@@ -98,7 +132,17 @@ lead 2.3 m (the hand's own), aimed at the lock's height; 6 of 7 shot(s) bent, by
 - `nobody within 12 deg` while shooting at one: the angles are too small, or it is not among the enemies.
 - With `probe`, `off: hand ray` of a shot is by how much it was bent.
 
-## 5. Open
+The shoulders have a line of their own: `aim: assist: L shoulder: to the lock's target 17300000, 142 m off, 31.0 deg beside the reticle, share 1.00, the shot turned
+31.9 deg, led 6.1 m, aimed at the lock's height; 2 shot(s): 1 onto the enemy at the reticle, 1 onto the lock's target, by 17.2 deg on average, 31.9 at most, 0 to the
+reticle, 0 the game's; its AP 9800 -> 8650 | R shoulder: the game's: ..`
+
+- `from a GUESSED muzzle`: no shot of the game's has shown it. `the L shoulder's shells (row 0x..) fly .. m/s`: once or up to three times for each row.
+- Shots at the lock's target and AP that does not fall at a flying enemy: `shoulder lead off` for comparison.
+
+## 6. Open
+
+- The shoulders: a muzzle that was guessed stays so while the slot is ours, since only a shot of the game's own shows it. Whether the picture of the shot leaving
+  from there looks right on another AC, only the game can show.
 
 - An enemy behind a wall counts too: nothing measures the line of sight here yet. The lock's 3 degrees favour one that is seen.
 - Weapons whose bullets fall or home: the lead is for a straight flight.
@@ -106,5 +150,5 @@ lead 2.3 m (the hand's own), aimed at the lock's height; 6 of 7 shot(s) bent, by
 - Whether the lock's point has the game's own lead in it: beside a flying enemy it is 3 to 15 m aside of its place [live, run73]. Only its height is
   used. The boss's own height was never in a log: the next run says it.
 
-Code: `src/aim/AimAssist.h` (the maths), `AimTargets.h` (the enemies), `AimConfig.h`, `ShotAim.cpp` (`LookForEnemies`, `Help`, `SayHelp`);
+Code: `src/aim/AimAssist.h` (the maths), `ShoulderAssist.h` (section 3), `AimTargets.h` (the enemies), `AimConfig.h`, `ShotAim.cpp` (`LookForEnemies`, `Help`, `HelpShoulder`, `SayHelp`, `SayShoulderHelp`);
 `tests/aim_assist_selftest.cpp`.

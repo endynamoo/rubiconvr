@@ -4,8 +4,8 @@
 // hand of a shoulder is the player's line of sight through the reticle: who is under it is judged from the EYES, as the player sees it, and the
 // shot then goes from the weapon's own muzzle to the place found, so that it hits there at any distance.
 //
-// With a target locked the game turns the shot from the AC's front toward it by the weapon's own limits (15 and 20 deg [live]) and leads it
-// [static, SHOT-AIM.md 1]: in run82 24 of 30 shoulder shots were such, while the player looked 25 to 75 deg off that front. Here, in this order:
+// With a target locked the game turns the shot from the AC's front toward it, by the weapon's own limits at most (15 and 20 deg [live]): in run82
+// 24 of 30 shoulder shots were such, while the player looked 25 to 75 deg off that front. Here, in this order:
 // 1. an enemy clearly under the reticle (off by no more than `assist`'s first angle) that the weapon can turn to gets the shot, the lock's
 //    target or another;
 // 2. else the lock's target gets it, whole, wherever the player looks: it is what the game would have shot at. Up to `shoulder limit` off the front;
@@ -113,7 +113,7 @@ public:
             if (Unit(o.bend.at - in.sight.origin, &to)) o.byDeg = AngleDeg(sight, to);
             if (o.who == in.lock && lead && in.learning && !(in.speed > 0) && Len(locked->velocity) > kStandsM && GameReaches(in, o.bend.at)) {
                 o.to = ShoulderTo::Game;
-                o.why = "a target is locked, it moves, and how fast the shells fly is not known yet: the game leads it";
+                o.why = "a target is locked and moves, and how fast the shells fly is not known yet: this shot is the game's, and shows it";
             }
             return o;
         }
@@ -143,7 +143,7 @@ private:
 
 // ---- The weapon as the slot shows it -----------------------------------------------------------------------------------
 
-// A charged shot swaps the slot's parameter row for some 30 ms as it leaves, and back [live, run82 20:51:31.760 to .801]: no other weapon, and
+// A charged shot swaps the slot's parameter row for 10 to 16 ms as it leaves, and back [live, run82 20:51:31.760 to .801, right then left]: no other weapon, and
 // what is known of the slot stays. Another row for a second is one.
 class SteadyRow {
 public:

@@ -16,7 +16,7 @@
 //   assist range N        metres: no enemy further away, but for the lock's own (20..2000, default 400)
 //   assist shoulders on | off   with `assist` and `shoulder reticle`: the shoulders' shots go to the enemy under the reticle, else to the lock's
 //                         target (default: on; off: the reticle, and the game's own aim while something is locked)
-//   shoulder lead on | off      those go where the shell will meet the enemy, as the game's own locked shots do (default: on)
+//   shoulder lead on | off      those go where the shell will meet the enemy: nobody leads with the head (default: on)
 //   test N                the writer's own proof, no hands needed: those weapons fire N degrees up, ahead of the
 //                         AC, wherever they point (1..80; 0: off)
 // `#` starts a comment. Default: nothing.
