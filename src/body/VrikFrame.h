@@ -51,6 +51,7 @@ struct BodyRig {
     V3 fingersOwn[2], acrossOwn[2];          // the hand's own directions in that frame (HandAxes)
     bool haveAxes[2] = {};
     std::vector<uint8_t> need;               // 1: must be known, 2: the arms hang from it or it is their chain
+    std::vector<uint8_t> hips;               // 1: it carries the chest (the bone the chest turns at, and what that hangs from)
     int needed = 0;
     V3 front{0, 0, -1};                      // the model's front, from the rest pose's shoulders
     float frontYaw = kPi;                    // its yaw in model space
@@ -123,6 +124,8 @@ inline BodyRig MakeBodyRig(const std::vector<std::string>& names, const std::vec
     };
     for (int b : r.torsoTree) r.need[b] = 1;
     line(r.head);
+    r.hips.assign(static_cast<size_t>(n), 0);
+    for (int b = r.spine; b >= 0; b = parents[b]) r.hips[b] = 1;
     ModelAxes ax;
     if (AxesFromShoulders(r.restModel[r.arm[0].upper].t, r.restModel[r.arm[1].upper].t, &ax)) {
         r.front = ax.fwd;
@@ -171,11 +174,16 @@ struct GamePose {
     std::vector<Qs> local, model;
 };
 
+// How far a bone that carries the chest may be from its parent, over its length at rest: a tank's hips are 2 m up at rest, a
+// two-legged AC's 6.65 m, and it crouches to 3.26 m for the launch [live, run32].
+inline constexpr float kHipsMove = 8.0f;
+
 // The game's own pose out of the arrays' bytes (`local` empty: the skeleton has only the model array). A bone
 // that holds ours gives the game's value the ledger kept; when that was caught half-blended, the last whole
 // pose's. Refused, with `out` not ok, when the look is torn: a chain bone that is not a whole transform, more
 // than a tenth of the others not whole, or two arrays that are not one pose. A bone's length is a coarse test only
-// (half to one and a half times the rest pose's): the equipped parts decide it, not the skeleton's rest pose.
+// (half to one and a half times the rest pose's): the equipped parts decide it, not the skeleton's rest pose. What carries
+// the chest goes up and down with the legs instead, by metres (kHipsMove).
 inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, const std::vector<uint8_t>& local, const Ledger& ledger,
                      const GamePose* last, GamePose* out) {
     out->ok = false;
@@ -206,7 +214,7 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
         if (!WholeQs(l[i])) whole[i] = 0;
         if (rig.need[i] == 2) {
             const float rest = Len(rig.restLocal[i].t), now = Len(l[i].t);
-            if (rest > 0.5f && (now < rest * 0.5f || now > rest * 1.45f)) whole[i] = 0;
+            if (rig.hips[i] ? now > rest + kHipsMove : rest > 0.5f && (now < rest * 0.5f || now > rest * 1.45f)) whole[i] = 0;
         }
         // Ours, or carried by one of ours: no witness for whether the game's two arrays agree.
         ours[i] = mineModel || mineLocal || (p >= 0 && ours[p]);

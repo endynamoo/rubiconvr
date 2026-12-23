@@ -36,6 +36,7 @@
 #include "blade/Blade.h"
 #include "body/AcLayout.h"
 #include "body/CamRig.h"
+#include "body/Legs.h"
 #include "body/VrikFrame.h"
 #include "body/ArmTrace.h"
 #include "body/VrikMath.h"
@@ -101,6 +102,8 @@ bool g_hadFile = false;
 body::Layout g_layout;
 uint32_t g_layoutGen = 0;
 bool g_layoutNew = false;        // the probe's once-per-layout lines are owed
+bool g_legsOwed = false;         // the AC's one line (body/Legs.h) is owed
+uint32_t g_legsSeconds = 0;      // ... and it was in play for this many seconds
 BodyRig g_rig;                   // the skeleton's fixed facts: trees, hinges, front, rest pose
 int g_testBone = -1;
 std::vector<int> g_watch;        // the bones whose bytes tell when the game writes the pose: both arms
@@ -259,6 +262,8 @@ void RefreshLayout() {
     g_ledger.Clear();
     g_clock.Reset();
     g_layoutNew = true;
+    g_legsOwed = true;
+    g_legsSeconds = 0;
     g_localTrusted = false;
     g_fast = Buffers{};
     ForgetSolve();
@@ -601,6 +606,8 @@ void TellBlade(uint64_t frame, double now, bool posed) {
     effect::AfterArms(a);  // the game's own sword (effect/SwordEffect.h; off: one load)
 }
 
+constexpr const char* kNotUsable = "the skeleton has no Head bone, not both arm chains, no rest pose, or too many bones";
+
 // Once per game frame, at the camera write (again for the same frame only after a torn look): the arrays as just
 // read (g_bytes) make the game's pose, the pose and the player make the answer. A torn look skips only itself:
 // the last whole pose serves, up to a quarter of a second old.
@@ -610,7 +617,7 @@ void SolveFrame(uint64_t frame) {
     if (frame == g_solvedFrame) return;
     const double now = Seconds();
     if (!g_rig.Usable()) {
-        g_stats.why = "the skeleton has no Head bone, not both arm chains, no rest pose, or too many bones";
+        g_stats.why = kNotUsable;
         return;
     }
     const std::vector<uint8_t> none;
@@ -1169,6 +1176,33 @@ void ProbePose(const Buffers& b, std::vector<std::string>* lines) {
     }
 }
 
+// The log's one line for this AC: what it stands on, where the eyes are, whose the arms are (docs/LEGS.md). False: not (yet, or again).
+bool LegsLine(const Config& cfg, bool gate, const Stats& st, legs::Line* out) {
+    if (!g_legsOwed || !cfg.arms || !gate || !g_layout.ok) return false;
+    const bool solved = g_layout.hasPose && g_rig.Usable() && g_pose.ok && st.body.eyeCamera;
+    if (++g_legsSeconds < (solved ? 3u : 10u)) return false;  // it stands on its feet by then; or it never comes to a solve
+    g_legsOwed = false;
+    const body::Skeleton& k = g_layout.skeleton;
+    legs::Line& l = *out;
+    if (g_layout.hasPose) l.found = legs::Find(k.bones, k.name);
+    else l.found.by = "its own skeleton is not found";  // (this one may be another AC's)
+    l.skeleton = k.name;
+    l.bones = k.Count();
+    const auto height = [&](const std::vector<Qs>& pose, int bone) {
+        return bone >= 0 && bone < static_cast<int>(pose.size()) ? pose[static_cast<size_t>(bone)].t.y : 0.0f;
+    };
+    l.head = height(g_rig.restModel, g_rig.head);
+    l.restHips = height(g_rig.restModel, g_rig.spine);
+    if (g_pose.ok) l.hips = height(g_pose.model, g_rig.spine);
+    l.haveEye = st.body.eyeCamera;
+    l.eye = st.body.eye.y;
+    if (!g_rig.Usable()) l.noArms = kNotUsable;
+    else if (!solved) l.noArms = st.why[0] ? st.why : "no solve yet";
+    for (const ArmReport& a : st.body.arm)
+        if (a.scale > 0) l.scale = a.scale;
+    return true;
+}
+
 // The second's lines. The pose thread cannot put the arms back while g_lock is held here: so only copies are made under it (and the
 // probe's looks), and the text is written after it.
 void Second() {
@@ -1209,6 +1243,8 @@ void Second() {
     const PoseClock clock = g_clock;
     const bool trusted = g_localTrusted;
     const Quat lean = g_aimFrame.lean;
+    legs::Line legsLine;
+    const bool sayLegs = LegsLine(cfg, gate, st, &legsLine);
     HandAges ages;
     if (HandAges& h = g_handAges; cfg.arms && h.solves && GetTickCount64() - h.at >= 5000) {
         ages = h;
@@ -1275,6 +1311,7 @@ void Second() {
             lines.push_back(Fmt("vrik: put back: %u bone(s) got the game's values again; %u had already been rewritten by the game or "
                                 "were out of reach",
                                 st.restored, st.restoredGone));
+        if (sayLegs) lines.push_back(legs::LineText(legsLine));
         if (cfg.arms && !carried.empty()) lines.push_back(carried);
         if (cfg.arms) {
             std::string s = "vrik: arms:";

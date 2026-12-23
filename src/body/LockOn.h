@@ -21,7 +21,7 @@ using camwrite::V3;
 
 // ---- The AC's place (LOCK-ON.md 1.1, 3.1) --------------------------------------------------------------------
 
-// PlayerIns +0x5F0 without a target: this far over the AC's feet.
+// PlayerIns +0x5F0 without a target: this far over the AC's feet (measured on two legs; AcPlace measures it again).
 inline constexpr float kPointUp = 6.0f;
 
 struct PlaceIn {
@@ -43,9 +43,14 @@ struct PlaceOut {
 
 // Run56 (2026-12-22): +0x5F0 is the enemy's point while there is a target, 7.6 to 133 m from the AC, and
 // otherwise the AC + 6 m, up to 2.55 m aside at speed. So the physics module's position is the AC's place at any
-// distance, and +0x5F0 away from it is a target.
+// distance, and +0x5F0 away from it is a target. The 6 m are one two-legged AC's: whatever stays right over the feet at
+// one height is the AC's own point, so other legs cannot be taken for a target that never goes away.
 class AcPlace {
 public:
+    static constexpr float kOver = 0.35f;     // metres aside: the point is right over the feet ...
+    static constexpr float kLevel = 0.05f;    // ... at one height ...
+    static constexpr float kOverTime = 0.5f;  // ... for this many seconds: it is the AC's own, and that is its height
+    static constexpr float kLeastUp = 1.0f, kMostUp = 14.0f;
     static constexpr float kFar = 5.0f;     // metres from the AC's place: a target from here ...
     static constexpr float kNear = 3.5f;    // ... until back within this
     static constexpr float kSpeed = 100.0f;  // m/s the AC may have gone since its last known place
@@ -60,7 +65,8 @@ public:
             o.ok = true;
             o.ac = V3{in.phys.x, in.phys.y + kPointUp, in.phys.z};
             o.shift = o.ac - in.point;
-            o.apart = camwrite::Len(o.shift);
+            Learn(in);
+            o.apart = camwrite::Len(V3{in.phys.x, in.phys.y + up_, in.phys.z} - in.point);
             target_ = o.apart > (target_ ? kNear : kFar);
             o.target = target_;
             o.at = in.point;
@@ -77,7 +83,21 @@ public:
         return o;
     }
 
+    float Up() const { return up_; }  // the point over the feet, as measured
+
 private:
+    void Learn(const PlaceIn& in) {
+        const float aside = std::hypot(in.point.x - in.phys.x, in.point.z - in.phys.z), up = in.point.y - in.phys.y;
+        const bool over = aside < kOver && up > kLeastUp && up < kMostUp;
+        if (!over || !(std::fabs(up - level_) < kLevel)) {
+            level_ = up;
+            over_ = 0;
+        } else if (in.dt > 0 && in.dt <= bodylock::kMaxDt) {
+            over_ += in.dt;
+        }
+        if (over && over_ >= kOverTime && std::fabs(level_ - up_) > kOver) up_ = level_;  // (two legs: 6 m stay 6 m)
+    }
+    float up_ = kPointUp, level_ = 0, over_ = 0;
     uint64_t player_ = 0;
     bool have_ = false, target_ = false;
     V3 last_;
