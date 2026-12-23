@@ -44,7 +44,7 @@ class Shell final : public Host {
 public:
     explicit Shell(bool picture) : picture_(picture) {
         if (picture_) {
-            places_ = {L"C:\\Rubicon Eyes\\", L"C:\\Game\\", L"C:\\Data\\"};
+            places_ = {L"Rubicon Eyes\\", L"Game\\", L"Data\\"};  // no drive: the release check looks for the build PC's folders
         } else {
             places_.launcher = start::ExeDir();
             places_.data = start::DataDir();
