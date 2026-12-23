@@ -242,7 +242,7 @@ void Buzz(int hand, float strength, float ms, float hz, const Config& c) {
     if (c.haptics > 0 && !exiting::Leaving()) xrinput::Vibrate(hand, std::min(1.0f, strength * c.haptics), ms, hz);
 }
 
-void Tell(const Output& out, const Ammo& a, const Config& c, double now) {
+void Tell(const Output& out, const Ammo& a, const Config& c, double now, float pitch) {
     const Flow& f = out.flow;
     const char* hand = Side(f.hand);
     const char* weapon = Side(f.eventWeapon);
@@ -259,9 +259,10 @@ void Tell(const Output& out, const Ammo& a, const Config& c, double now) {
                 g_magnetAt = now;
                 break;
             }
-            Log("reload: the %s hand took a magazine %.0f cm from a hip (%s) for the %s arm's weapon: %d of %d in it, %d in reserve",
-                hand, hip, out.paired ? "thumb and grip" : out.arrived ? "it came there with the thumb down" : "a new touch", weapon,
-                a.inMagazine, a.magazineSize, a.reserve);
+            Log("reload: the %s hand took a magazine %.0f cm from a hip (%s; %.0f from the magazine's place, it moved %.0f cm in the last 0.8 s, the eyes at %.0f deg) for the %s arm's "
+                "weapon: %d of %d in it, %d in reserve", hand, hip, out.paired ? c.gripOnly ? "the grip" : "thumb and grip" : out.arrived ? "it came there with it closed" : "a new touch",
+                out.grabCm[static_cast<int>(f.hand)], out.movedCm[static_cast<int>(f.hand)], pitch,
+                weapon, a.inMagazine, a.magazineSize, a.reserve);
             break;
         case Event::NothingLeft:
             Log("reload: the %s hand at the hip (%.0f cm): nothing left in reserve for the %s arm's weapon", hand, hip, weapon);
@@ -417,7 +418,10 @@ void Step(double nowSec, const vrik::SolveReport& r) {
     in.turn = ac.turn;
 
     stereo::HeadSnapshot head;
-    if (xrstereo::ReadPose(&head) && head.valid) g_body.Step(head.head, dt);
+    if (xrstereo::ReadPose(&head) && head.valid) {
+        g_body.Step(head.head, dt);
+        in.pitch = PitchOf(head.head.q);
+    }
     stereo::HandsSnapshot poses;
     const bool havePoses = xrinput::NewestHands(&poses) && ms - poses.tickMs < kFlowMs;
     for (const vrik::ArmReport& a : r.arm)
@@ -533,7 +537,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
             // A part's event is its own weapon's: the hand across from it, whatever the stage's hand has meanwhile.
             Output told = out;
             if (OfParts(f.event) && f.byHand) told.flow.hand = Other(f.eventWeapon);
-            Tell(told, a, c, nowSec);
+            Tell(told, a, c, nowSec, in.pitch);
             Perform(told.flow, a, out.eventTap, out.eventPulls, c, nowSec);
             if (const EventPart part = g_event.load(std::memory_order_acquire)) part(f, real);
             if (c.sim && Loads(f)) g_sim[static_cast<int>(f.eventWeapon)].Seated(f.bonus);
@@ -556,7 +560,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
             sound::HoldHand(i, static_cast<uint32_t>(pull.ms));  // a lit blade's hum in that hand waits
             Buzz(i, pull.strength * c.partsHaptics, pull.ms, pull.hz, c);
         }
-        else if (out.hint[i] && c.hint) Buzz(i, 0.35f, 25, 0, c);  // Genkō's "near" (src/xr/HeadTracking.cpp)
+        else if (out.hint[i] && c.hint) Buzz(i, 0.5f, 25, 0, c);  // Genkō's "near" (src/xr/HeadTracking.cpp), felt in a fight: a grip now has it
     }
     if (out.miss != Miss::None && nowSec - g_missAt > 0.5) {
         const int i = static_cast<int>(out.missHand);

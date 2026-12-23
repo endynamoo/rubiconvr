@@ -67,17 +67,50 @@ and grip, and in run65 the grip came 0.24 s before the thumb, with it, and 0.03 
 waits 0.3 s for its thumb before it fires. `carry/CarryFlow.h` decides that, also when `rubiconvr_holsters.txt` is not there: HOLSTERS.md
 "The magazines at the hips"; the three moments are a test. Behind the shoulder no magazine is taken.
 
+**A small place to grab** (`src/reload/HipReach.h`, `grab reach`). The grip alone takes magazines now, and a grip is also a shot. The
+owner, 2026-12-22: "The hip magazine clips need smaller grab anchors so they dont squash shoulder fire shots". With the zone of 45 cm,
+24 grabs of runs 76 and 78 were such shots: the left hand rests in front of the belly, 28 to 54 cm from the hip, and squeezed there
+for the shoulder cannon. They stood against 19 real grabs, whose magazine ended in the gun:
+
+| | real | squashed shots |
+|---|---|---|
+| from the magazine's place | 2 to 19 cm | 14 to 43 cm |
+| the eyes | 21 to 59 degrees down | 20 of 24 within 10 of straight ahead |
+| the hand's way in the last 0.8 s | 9 to 29 cm | 1 to 19 cm |
+
+The place is 24 cm out, 42 under and 6 ahead of the neck, the middle of the real ones: between the hip and the magazine that hangs there.
+A grip is the magazine's within 12 cm of it (`grab_size`), for a hand that just came there, or within 9 when it lies there with the eyes on it; with the
+eyes down and the hand moving, up to 21 cm. After that it may hover, within 14 cm: as long as it moves, and 1.5 s when it lies there. Somebody who never looks down finds it by feel: the spot
+itself, however slowly, and the tick. None of the 19 was done so, which makes that rule a guess. Every other grip fires the shoulder weapon, at once.
+A tick in the hand says when a grip now takes the magazine. One that closes there with the eyes ahead and opens again within 0.3 s,
+the hand still in its place, was a shot after all: the game gets it then, as long as it was. Nothing of this without a magazine that is wanted.
+`grab zone` is the big zone of before, with `zone_size`, `zone_front` and `zone_keep`.
+
+The owner's recorded hands (runs 71 to 78) through both flows (`reload_replay_selftest hands.csv`, made by `tools/replay_hands.py`):
+
+| | shots that stayed silent, of 63 | shots that became a grab | reloads that loaded, of 28 |
+|---|---|---|---|
+| zone 45 / 30 / 12 (run78) | 46 | 29 | 26 |
+| zone 30 / 20 / 3 (run79) | 23 | 9 | 27 |
+| `grab reach` | 3, and 1 late | 2 | 27 |
+
+The trace has no grips: they are inferred from the log, some hundredths of a second off. The rule was set on these same hands, so new
+ones will do worse than this. From the grip to a loaded gun it is as quick as before (0.5 to 1.8 s): what this mends is the shots.
+
 **The hips** follow from the headset alone: under the neck, half a metre down for a player of 175 cm (`height`), 20 cm to
-each side. Nodding and glancing do not move them; turning round does. Within 45 cm takes, and at most 30 cm ahead of the
-body (run64: with 26 and 10 the hands never got there); hands that aim are further forward. Standing or sitting makes no
-difference.
+each side. Nodding and glancing do not move them; turning round does. With the thumb (`take thumb`) or `grab zone`, within 45 cm
+takes, and at most 30 cm ahead of the body (run64: with 26 and 10, round the joint itself, the hands never got there). Standing or
+sitting makes no difference.
 
 **The quick reload is a movement** (`src/reload/QuickReload.h`). The owner of run71: "Quick reload at the hip" is to be iterated. That
 version asked for a hand somewhere at a hip and then for 0.3 s: it was done from 39, 21 and 49 cm, and nothing was seen to
 come from anywhere. Now the gun's own magazine well has to come within 25 cm of the magazine that hangs there (`quick_reach`),
 with grip and thumb held, closed in any order and as long before as one likes. The magazine is at the gun after 0.18 s, 8 cm
 under the well and in line with it. 5 cm of the hand's own way down (`quick_push`), or the way it came down with, sends it in, over
-0.1 s: some 0.28 s in all. Held still it takes 0.58. A push of the arm that has the gun is the slam's little sister, and slower and
+0.1 s: some 0.28 s in all. Held still it takes 0.58. A dip is enough: once it has its push it goes in, whatever the hand and the grip do
+next. In a fight run76's pilot was down and up again in half a second, let go before the magazine had jumped, and got nothing. The
+gun has to be brought there, though (its hand went 18 cm in the last 0.8 s, 11 with the eyes down, or the eyes are on it and the well is within 16), for a gun that only lies near the hip
+fires its shoulder weapon; or its hand reaches for the hip as for a magazine, wherever the barrel points. A push of the arm that has the gun is the slam's little sister, and slower and
 worth less than it. `quick_way hold` is the version before. While the gun is near a magazine it wants, that grip does not fire the
 shoulder weapon.
 
@@ -125,7 +158,8 @@ Genkō's bow, scabbard and finishers (branch `test/next`, `src/game`), whose own
 
 | Number | From |
 |---|---|
-| hip zone 45 cm, 30 ahead; magnet 35 cm | run64, in the headset: 26, 10 and 20 were too small |
+| the grab's 12 and 21 cm, its place, the eyes, the way | runs 71 to 78: 19 real grabs against 24 squashed shots |
+| `grab zone`: 45 cm, 30 ahead; magnet 35 cm | run64, in the headset: 26, 10 and 20 were too small |
 | a touch up to 1 s early | hands closed 17 cm short of the quiver, 0.2 s early |
 | 250 ms and 0.17 s for the thumb | a steady rest that read off for 150 ms |
 | lets go 8 cm further out | wiping the blade: takes at 9, lets go at 14 |
@@ -156,8 +190,10 @@ ammunition and never see the made-up one.)
 |---|---|---|
 | `sim` | off | the stand-ins above; `sim_rounds 30`, `sim_reserve 150`, `sim_rate 8` a second |
 | `zone hip` / `zone any` | hip | a new touch takes a magazine at a hip, or anywhere |
-| `zone_size` | 45 | this near a hip |
-| `zone_front` | 30 | no further ahead of the neck than this |
+| `grab reach/zone` | reach | a small place round the magazine, for a hand that went there or eyes that are on it; or the big zone below |
+| `grab_size` | 12 | its size; the eyes down and the hand moving, 9 more |
+| `zone_size` | 45 | `grab zone` and `take thumb`: this near a hip |
+| `zone_front` | 30 | no further ahead of the neck than this, with either of the two |
 | `zone_keep` | 6 | past both by this the hand has left |
 | `height` | 175 | the player's height, for the hips |
 | `hip OUT DOWN BACK` | 20 0 5 | the hips from the neck instead; DOWN 0 is from the height |

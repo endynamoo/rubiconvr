@@ -74,6 +74,7 @@ struct Play {
     V3 ac{-512, 40, 1300}, speed;
     rv::stereo::Quat turn = vr::AxisAngle({0, 1, 0}, 0.7f);
     float scale = 8.19f;
+    float pitch = 0;     // the eyes': down is less than 0
     Output out;
     std::vector<Event> events;
     std::vector<Arm> weapons;
@@ -152,6 +153,7 @@ struct Play {
         in.dt = dt;
         in.scale = scale;
         in.turn = turn;
+        in.pitch = pitch;
         for (int s = 0; s < 2 && racks; ++s) in.rack[s] = rack[s] = RackIn(s);
         for (int i = 0; i < 2; ++i) {
             if (untilOut[i] >= 0 && (untilOut[i] -= dt) <= 0) {
@@ -2743,7 +2745,8 @@ void PartsRack() {
         Empty(&g, 1);
         g.Run(1.2f);
         g.c.gripOnly = true;
-        g.Move(1, g.Over(1, 18), 0.4f);
+        g.Move(1, g.Over(1, 12), 0.4f);
+        g.pitch = -40;  // the eyes on it: a gun that is not on its way there otherwise asks for none (GripAlone)
         g.grip[1] = true;
         most = 0;
         for (int k = 0; k < 300; ++k) g.Step(), most = std::max(most, g.out.parts.open[1][0]);
