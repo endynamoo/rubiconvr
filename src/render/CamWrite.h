@@ -96,6 +96,9 @@ bool LastFacingYaw(float* out);
 // garage's FOV, the game camera near the AC), and the parts that work there may (with the director, docs/DIRECTOR.md:
 // not on the wreck of an AC that is down).
 bool AcEyesOn();
+// The game has not written its camera for 150 ms while ours lies over it: its world stands still (a pause menu), also where no
+// frame tells of it (run81: the pause menu counted as play, and B and X stayed traded there).
+bool GameCameraQuiet();
 // The head camera alone sits there: for what hides the AC's head from it, and for native stereo's watch over loads.
 bool HeadAtEyes();
 // How far ahead of the AC's head bone the head camera sits, along the view's base, AC metres (the head file's

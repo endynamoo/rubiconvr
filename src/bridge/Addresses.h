@@ -83,6 +83,8 @@ enum class Addr : uint8_t {
     SoundPlaying,       // ... its pointer to what plays (.data)
     SoundObjects,       // ... to the objects sounds are started on (.data)
     SoundEvents,        // ... to the index the events it has in memory are in (.data)
+    CSFlipper,          // the game's clock: its pointer (.data): each frame's seconds and the world's speed (KILL-SLOWMO.md)
+    CSFlipperVtable,
     Count
 };
 inline constexpr int kAddrCount = static_cast<int>(Addr::Count);
@@ -136,6 +138,8 @@ inline constexpr uint32_t kSoundCounter = 0x4FD62E8;
 inline constexpr uint32_t kSoundPlaying = 0x4FD62B8;
 inline constexpr uint32_t kSoundObjects = 0x4FD6330;
 inline constexpr uint32_t kSoundEvents = 0x4FD6310;
+inline constexpr uint32_t kCSFlipper = 0x4F30F38;
+inline constexpr uint32_t kCSFlipperVtable = 0x3B773D0;
 }  // namespace rva1900
 
 // A signature: the pattern, how its RIP-relative operand resolves, and where 1.9.0.0 has it (the fast

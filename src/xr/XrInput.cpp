@@ -384,7 +384,7 @@ void Sync(XrSession session) {
                                                                                  : kGripOpen;
     g_touchBox.Write(touch);
     padmap::XPad mine = pad;
-    const bool play = camwrite::AcEyesOn() && !stereo::gameeyes::SceneStill();
+    const bool play = camwrite::AcEyesOn() && !stereo::gameeyes::SceneStill() && !camwrite::GameCameraQuiet();
     mine.buttons = g_playButtons.Step(pad.buttons, play);  // B dodges in play
     StickAsDpad(right, c.rightStickClick, play, &mine);
     Publish(mine, true);

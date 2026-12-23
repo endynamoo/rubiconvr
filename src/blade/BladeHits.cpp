@@ -17,6 +17,7 @@
 #include "blade/BladeFile.h"
 #include "blade/HitEngine.h"
 #include "blade/HitsConfig.h"
+#include "blade/KillSlowLive.h"
 #include "body/CamRig.h"
 #include "bridge/Bridge.h"
 #include "common/Log.h"
@@ -89,6 +90,7 @@ void PollFile() {
     g_engine.Reset();
     g_apSeen.clear();
     g_censusSaid.clear();
+    slow::Words(has ? text : "");
     if (!has) {
         if (was) Log("blade: hits: neither %ls nor %ls: off", sword::kFile, kBladeFile);
     } else {
@@ -170,6 +172,7 @@ void OnEvent(const HitEvent& e, uint64_t now, const Arrival* came = nullptr) {
         l.taken = e.written;
         g_seen[e.arm].Write(l);
     }
+    if (e.written && e.done.killed) slow::Kill();  // slow motion (KillSlow.h)
     if (e.pay.kind != HitKind::Cut && !e.done.killed) return;  // in the second's line
     const char* what = e.written ? (e.done.killed ? "KILLED" : "HIT") : good ? (e.done.killed ? "would have KILLED" : "would have hit") : "hit NOTHING of";
     char how[80] = "by the sweep";
@@ -285,6 +288,7 @@ void Start() {
     g_dir.resize(slash == std::wstring::npos ? 0 : slash + 1);
     g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!g_wake) return;
+    slow::Start();
     if (HANDLE th = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(th);
     Log("blade: hits: watching for %ls, else %ls (hits log | on | kill, enemies; off without them)", sword::kFile, kBladeFile);
 }
