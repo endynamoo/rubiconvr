@@ -57,6 +57,7 @@
 #include "render/CamWrite.h"
 #include "render/DepthProbe.h"
 #include "render/FrameCopy.h"
+#include "render/FrameProbe.h"
 #include "render/ListMirror.h"
 #include "render/ListTimes.h"
 #include "render/LongFrameLive.h"
@@ -1298,7 +1299,7 @@ void NoteClosed(const nstereo::ListNotes& notes) {
     }
 }
 
-constexpr listmirror::NoteHooks kNoteHooks{&NoteLayout, &NoteBegin, &NoteTargets, &NoteClosed};
+constexpr listmirror::NoteHooks kNoteHooks{&NoteLayout, &NoteBegin, &NoteTargets, &NoteClosed, &frameprobe::OnTargets};
 
 // Every 2 s while `eyes` is on, on a thread of its own: the CBVs descriptors name, read for the newest camera, so a
 // fixed place that no frame's own CBVs cover is learned (the garage's, run10). Bounded to 200 ms a look.
@@ -2789,6 +2790,8 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
     // Every resource back to the state the frame's lists begin with.
     const std::vector<Transition>& back = gather.Restore();
     if (eyesNow) depthprobe::OnFrame(replayLists, gather.Transitions(), lists.size() - replayLists.size());
+    if (eyesNow && frameprobe::On())
+        frameprobe::OnFrame(notes, replayNotes, g_screenW.load(std::memory_order_relaxed), g_screenH.load(std::memory_order_relaxed), left.frame, uisplit::Splitting());
     const std::vector<nstereo::TableUse>& tableUses = gather.Tables();  // each handle and layout once
     // The tables' CBVs, through the heaps: the descriptors their root signature says are constant buffers.
     if (eyesNow && !tableUses.empty() && g_descInc) {

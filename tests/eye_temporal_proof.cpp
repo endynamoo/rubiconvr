@@ -643,6 +643,48 @@ int main(int argc, char** argv) {
     }
     std::printf("\nGPU time an eye at %ux%u -> %ux%u: the temporal pass %.3f ms, FSR temporal %.3f ms (one frame at a time: %.3f ms)\n", kSrcW, kImgH, kOutW, kOutH,
                 passMs / timedFrames, fsrMs / timedFrames, singleMs / timedFrames);
+    // What one copy of a whole screen-sized texture costs: the eye's depth beside its image, and the game's own memories of the
+    // last frame (docs/EYE-TEMPORAL.md "The game's own TAA").
+    const struct {
+        const char* name;
+        DXGI_FORMAT from, to;
+        bool depth;
+    } copies[] = {{"the depth's plane (D32 S8 -> R32)", DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_R32_TYPELESS, true},
+                  {"the TAA's colour (R11G11B10F)", DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT, false},
+                  {"its vectors (RG16F)", DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, false},
+                  {"its stencil (R8)", DXGI_FORMAT_R8_UINT, DXGI_FORMAT_R8_UINT, false}};
+    std::printf("GPU time of one copy at %ux%u (the source just drawn to):", kImgW, kImgH);
+    for (const auto& k : copies) {
+        const auto flags = k.depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        const auto drawn = k.depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
+        ID3D12Resource* from = Texture(g, k.from, kImgW, kImgH, flags, drawn);
+        ID3D12Resource* to = Texture(g, k.to, kImgW, kImgH, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        Begin(g);
+        constexpr int kTimes = 64;
+        for (int i = 0; i <= kTimes; ++i) {
+            if (i == 1) g.list->EndQuery(times, D3D12_QUERY_TYPE_TIMESTAMP, 0);  // the first one alone, not counted
+            Barrier(g, from, drawn, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION d{to, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, s{from, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+            g.list->CopyTextureRegion(&d, 0, 0, 0, &s, nullptr);
+            Barrier(g, from, D3D12_RESOURCE_STATE_COPY_SOURCE, drawn);
+            D3D12_RESOURCE_BARRIER twice[2]{};  // each copy waits for the one before, as in a frame
+            for (D3D12_RESOURCE_BARRIER& x : twice) x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            twice[0].Transition = {to, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON};
+            twice[1].Transition = {to, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST};
+            g.list->ResourceBarrier(1, &twice[0]);
+            g.list->ResourceBarrier(1, &twice[1]);
+        }
+        g.list->EndQuery(times, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+        g.list->ResolveQueryData(times, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, timesRead, 0);
+        if (!Finish(g)) return 1;
+        const uint64_t* q = nullptr;
+        timesRead->Map(0, nullptr, reinterpret_cast<void**>(const_cast<uint64_t**>(&q)));
+        std::printf(" %s %.3f ms;", k.name, 1000.0 * static_cast<double>(q[1] - q[0]) / static_cast<double>(hz) / kTimes);
+        timesRead->Unmap(0, nullptr);
+        Release(from);
+        Release(to);
+    }
+    std::printf("\n");
     for (EyeUpscaler* u : {&one, &a, &b, &c}) u->Destroy();
     pass.Release();
     spatial.Release();

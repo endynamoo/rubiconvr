@@ -57,6 +57,7 @@ uint64_t TargetId(uint64_t handle);
 struct TargetLook {
     uint32_t width = 0, height = 0;
     uint64_t id = 0;
+    int format = 0;  // the view's, a DXGI_FORMAT
 };
 bool LookAtTarget(uint64_t handle, TargetLook* out);
 // Every CPU-visible buffer the game made: (GPU virtual address, size), up to `max`.

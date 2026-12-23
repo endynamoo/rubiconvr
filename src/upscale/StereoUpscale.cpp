@@ -14,6 +14,7 @@
 
 #include "common/Log.h"
 #include "render/DepthProbe.h"
+#include "render/FrameProbe.h"
 #include "upscale/CalmPass.h"
 #include "upscale/EyeTemporal.h"
 #include "upscale/EyeUpscaler.h"
@@ -165,6 +166,7 @@ void ReadSettings(const char* why) {
             static_cast<double>(g_set.soften), static_cast<double>(g_set.steady), static_cast<double>(g_set.farM),
             g_set.mode == EyeMode::Spatial ? "" : "; they work with `spatial` only");
     depthprobe::SetOn(g_set.depthProbe);
+    frameprobe::SetOn(g_set.temporalProbe);
     eyetemporal::Configure(g_set);
 }
 
@@ -551,6 +553,7 @@ void Poll() {
             g_fileThere = false;
             g_set = EyeOutSettings{};
             depthprobe::SetOn(false);
+            frameprobe::SetOn(false);
             eyetemporal::Configure(g_set);
             Log("upscale: rubiconvr_upscale.txt was removed: off (each eye's image as it is)");
         } else if (there && (!g_fileThere || CompareFileTime(&a.ftLastWriteTime, &g_fileTime) != 0)) {

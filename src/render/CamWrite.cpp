@@ -43,6 +43,7 @@
 #include "director/DirectorLive.h"  // --- The director ---
 #include "input/StickFrame.h"
 #include "launcher/GraphicsConfig.h"
+#include "nstereo/ListNotes.h"
 #include "probe/CameraScan.h"
 #include "probe/D3D12Slots.h"
 #include "render/AcPathLive.h"  // --- The camera's path ---
@@ -1333,6 +1334,10 @@ void ApplyLocked(Source src) {
                     // --- Each eye's temporal inputs: this frame's jitter, at each game write ---
                     upscale::temporal::LensShift jitter;
                     const bool jittered = s.stereo && sp.native && ShiftOfFrame(sp.frame, &jitter);
+                    if (seenAt && nstereo::g_storyOn.load(std::memory_order_relaxed)) {  // `temporal probe`: a look, no write
+                        ShiftGroup there;
+                        if (ReadShift(st.ptr, &there)) eyeinputs::Live().NoteShiftSeen(there.x[0], there.y[0], LooksLikeShift(there));
+                    }
                     if ((seenAt && jittered) || (!jittered && st.shiftWrittenOk)) ApplyShift(st, jittered ? &jitter : nullptr);
                 }
             }

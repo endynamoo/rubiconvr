@@ -60,6 +60,17 @@ public:
     void NoteShift(int state) { shift_.store(state, std::memory_order_relaxed); }
     int Shift() const { return shift_.load(std::memory_order_relaxed); }
 
+    // The camera write, while the probe is on: what the lens shift's place holds. 1: as expected, 2: not a lens shift.
+    void NoteShiftSeen(float x, float y, bool good) {
+        seen_.store(Pack(x, y), std::memory_order_relaxed);
+        seenHow_.store(good ? 1 : 2, std::memory_order_release);
+    }
+    int ShiftSeen(float* x, float* y) const {
+        const int how = seenHow_.load(std::memory_order_acquire);
+        Unpack(seen_.load(std::memory_order_relaxed), x, y);
+        return how;
+    }
+
     // The camera write: `frame`'s jitter. False: none is wanted. The same frame gets the same one however often it is asked.
     bool JitterFor(uint64_t frame, upscale::Jitter* out) const {
         if (!jitter_.load(std::memory_order_relaxed) || !frame) return false;
@@ -110,7 +121,8 @@ private:
     std::atomic<bool> depth_{false}, jitter_{false};
     std::atomic<int32_t> phases_{1};
     std::atomic<uint32_t> imageW_{0}, imageH_{0};
-    std::atomic<int> shift_{0};
+    std::atomic<int> shift_{0}, seenHow_{0};
+    std::atomic<uint64_t> seen_{0};
     std::atomic<uint64_t> wantAt_{0};
     Entry ring_[kFrames];
 };

@@ -2257,7 +2257,7 @@ bool TargetKind(uint64_t handle, uint32_t* width, uint32_t* height, int* format)
 bool LookAtTarget(uint64_t handle, TargetLook* out) {
     const Target t = TargetOf(static_cast<SIZE_T>(handle));
     if (!t.known) return false;
-    *out = {t.width, t.height, t.id};
+    *out = {t.width, t.height, t.id, t.format};
     return true;
 }
 

@@ -51,6 +51,9 @@ struct NoteHooks {
     void (*targets)(void* mirrorList, nstereo::ListNotes* notes, unsigned count, uint64_t target0, uint64_t depth, bool ui);
     // A mirror is recorded to its end: its counts, once.
     void (*closed)(const nstereo::ListNotes& notes);
+    // OMSetRenderTargets with all its targets as the call has them (`temporal probe`; returns at once while it is off).
+    // nullptr: not asked for.
+    void (*all)(nstereo::ListNotes* notes, unsigned count, const uint64_t* targets, bool range, uint64_t depth, bool ui) = nullptr;
 };
 // `hooks` must live as long as the process. nullptr: no notes are taken (the default).
 void SetNoteHooks(const NoteHooks* hooks);
