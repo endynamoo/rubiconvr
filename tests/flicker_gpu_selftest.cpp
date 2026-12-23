@@ -312,7 +312,10 @@ int main() {
     }
     for (int i = 0; i < 200 && !Logged("flicker: picture"); ++i) Sleep(20);
     Check(Logged("measuring eye images of 672 x 720"), "it says what it measures");
-    Check(Logged("FLICKER in 1: left eye only 0, right eye only 1, both 0; NO KNOWN CAUSE 1"), "the log's second: one flicker, the right eye only, no known cause");
+    // That line comes once a second, the picture may be there before it (GitHub's machine, 2026-12-22).
+    const char* const second = "FLICKER in 1: left eye only 0, right eye only 1, both 0; NO KNOWN CAUSE 1";
+    for (int i = 0; i < 200 && !Logged(second); ++i) Sleep(20);
+    Check(Logged(second), "the log's second: one flicker, the right eye only, no known cause");
     Check(Logged("game frame 1200: right eye only"), "`list`: that frame by its number");
     Check(Logged("the meter's own cost a pair"), "its own cost is in the log");
     Check(Logged("the two eyes agree") && !Logged("LEFT AND RIGHT DIFFER"), "eyes filled alike: they agree");
