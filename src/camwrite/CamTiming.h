@@ -190,4 +190,51 @@ inline bool MayYield(double sinceMs) {
     return (sinceMs >= kYieldFromMs && sinceMs <= kYieldToMs) || sinceMs >= kYieldIdleMs;
 }
 
+// How long the spinning watcher may rest after a frame's game write (docs/FRAME-PACING.md, "Our spinning threads"). The game
+// writes its cameras once a frame, all slots within some tenths of a millisecond, and the next frame's cannot come sooner than a
+// frame can be made. How soon that is, is measured: the shortest gap of the last kGaps frames. The rest ends at half of it, so a
+// frame twice as fast as every one of the last hundred would still be caught, and a timer that wakes late has as much to spare.
+//   Runs 76 and 77 (20,025 frames, 5 minutes, a fight and the first mission): the shortest gap was 3.2 and 11.7 ms; no write
+//   would have come inside a rest, nor within 1 ms after one.
+// Nothing learned yet, or a gap over kLoadMs (a load: what follows may be another kind of scene): spin until kGaps frames are known.
+// No write for kIdleMs (a menu, a load): a look each millisecond.
+class WriteRest {
+public:
+    static constexpr int kGaps = 120;
+    static constexpr double kShare = 0.5, kFromMs = 1.0, kMostMs = 8.0, kLeastMs = 1.0, kLoadMs = 200.0, kIdleMs = 1000.0;
+
+    void OnGameWrite(double nowMs) {
+        if (lastMs_ >= 0) {
+            const double gap = nowMs - lastMs_;
+            if (gap < 1.0) return;  // the same frame
+            if (gap > kLoadMs) {
+                n_ = 0;
+            } else {
+                gap_[n_++ % kGaps] = gap;
+                if (n_ >= 2 * kGaps) n_ -= kGaps;  // (stays "full", never overflows)
+            }
+        }
+        lastMs_ = nowMs;
+        untilMs_ = 0;
+        if (n_ < kGaps) return;
+        shortest_ = *std::min_element(gap_, gap_ + kGaps);
+        const double until = std::min(shortest_ * kShare, kMostMs);
+        if (until - kFromMs >= kLeastMs) untilMs_ = until;
+    }
+    // How long to sleep now (0: look again at once).
+    double SleepMs(double nowMs) const {
+        if (lastMs_ < 0) return 0;
+        const double since = nowMs - lastMs_;
+        if (since >= kIdleMs) return 1.0;
+        return since >= kFromMs && since < untilMs_ - 0.5 ? untilMs_ - since : 0;
+    }
+    double UntilMs() const { return untilMs_; }        // after a frame's write; 0: it does not rest
+    double ShortestMs() const { return n_ < kGaps ? 0 : shortest_; }
+
+private:
+    double gap_[kGaps] = {};
+    int n_ = 0;
+    double lastMs_ = -1, untilMs_ = 0, shortest_ = 0;
+};
+
 }  // namespace rv::camwrite

@@ -618,7 +618,7 @@ HRESULT STDMETHODCALLTYPE HkCreateRootSignature(ID3D12Device* self, UINT nodes, 
     return hr;
 }
 
-// Native stereo: shader-visible heaps, and descriptor copies range by range (render/NsReplay.h).
+// Native stereo: the heaps of buffers and textures, and descriptor copies range by range (render/NsReplay.h).
 HRESULT STDMETHODCALLTYPE HkCreateHeap(ID3D12Device* self, const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID riid,
                                        void** out) {
     const HRESULT hr = Orig(g_hCreateHeap)(self, desc, riid, out);
@@ -629,8 +629,7 @@ HRESULT STDMETHODCALLTYPE HkCreateHeap(ID3D12Device* self, const D3D12_DESCRIPTO
             heap->Release();
         }
     }
-    if (SUCCEEDED(hr) && out && *out && desc && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV &&
-        (desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)) {
+    if (SUCCEEDED(hr) && out && *out && desc && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
         ID3D12DescriptorHeap* heap = nullptr;
         if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&heap))) && heap) {
             nsreplay::OnHeap(heap);
@@ -1013,7 +1012,6 @@ HRESULT STDMETHODCALLTYPE HkWait(ID3D12CommandQueue* self, ID3D12Fence* fence, U
 
 HRESULT STDMETHODCALLTYPE HkReset(L* self, ID3D12CommandAllocator* a, ID3D12PipelineState* pso) {
     const HRESULT hr = Orig(g_hReset)(self, a, pso);
-    if (SUCCEEDED(hr)) nsreplay::OnReset(self);
     RecScope scope;
     if (scope.on && SUCCEEDED(hr)) NewRec(self, false);
     return hr;
@@ -1101,7 +1099,6 @@ void STDMETHODCALLTYPE HkViewports(L* self, UINT n, const D3D12_VIEWPORT* vps) {
 
 void STDMETHODCALLTYPE HkBarrier(L* self, UINT n, const D3D12_RESOURCE_BARRIER* b) {
     const auto call = Orig(g_hBarrier);
-    nsreplay::OnBarrier(self, n, b);
     {
         RecScope scope;
         if (scope.on)
@@ -1131,7 +1128,6 @@ void STDMETHODCALLTYPE HkRoot32(L* self, UINT root, UINT n, const void* data, UI
 }
 
 void RootCbv(L* self, UINT root, D3D12_GPU_VIRTUAL_ADDRESS va, bool compute) {
-    nsreplay::OnRootCbv(self, va);
     RecScope scope;
     if (!scope.on) return;
     ListRec* r = RecFor(self);
@@ -2244,6 +2240,13 @@ bool TargetKind(uint64_t handle, uint32_t* width, uint32_t* height, int* format)
     *width = t.width;
     *height = t.height;
     *format = t.format;
+    return true;
+}
+
+bool LookAtTarget(uint64_t handle, TargetLook* out) {
+    const Target t = TargetOf(static_cast<SIZE_T>(handle));
+    if (!t.known) return false;
+    *out = {t.width, t.height, t.id};
     return true;
 }
 

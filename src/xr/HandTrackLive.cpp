@@ -73,9 +73,10 @@ DWORD WINAPI Run(void*) {
                 if (c.lead == stereo::LeadKind::Fixed) std::snprintf(lead, sizeof(lead), "%.1f ms past the headset's frame", c.leadMs);
                 else
                     std::snprintf(lead, sizeof(lead), "%s", c.lead == stereo::LeadKind::Auto ? "auto, for the moment the picture lights up" : "OFF, as before");
-                Log("hands: lead %s, late arms %s, less for a braking hand %s; a controller out of the cameras' sight: %s (hold after %.2f s, back in %.2f s); trace %s%s%s "
+                Log("hands: lead %s, late arms %s, less for a braking hand %s; a controller out of the cameras' sight: %s (hold after %.2f s, back in %.2f s); trace %s; the right stick up and down in play: %s%s%s "
                     "(%ls%s)",
                     lead, late, c.brake ? "on" : "off", c.hold ? "held where it was" : "as the headset guesses it", c.grace, c.back, c.trace ? "on" : "off",
+                    c.stickDpad ? "the game's D-pad (repair kit, scan)" : "as the game has it",
                     errors.empty() ? "" : "; IGNORED: ",
                     errors.c_str(), stereo::kHandsFile, has ? "" : " is not there: the defaults");
             }

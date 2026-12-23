@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "nstereo/EyeCut.h"
+#include "nstereo/ListNotes.h"
 #include "render/ListMirror.h"
 
 using Microsoft::WRL::ComPtr;
@@ -51,6 +52,22 @@ void Sums() {
     const KeptPart rows[2] = {{0, 100, 2560, 1000, 2560, 1440}, {0, 100, 2560, 1000, 2560, 1440}};
     Check(Is(MakeCut(rows, 48).eye[1], 0, 52, 2560, 1148), "rows as well as columns");
     Check(Is(Intersect({0, 0, 10, 10}, {20, 0, 30, 10}), 0, 0, 0, 0), "apart: an empty scissor Direct3D takes");
+
+    // The HUD's lists (`hudonce`), and a list's targets for `gputime`'s log.
+    ListNotes n;
+    Check(!n.HudOnly(), "a list that draws nothing is not the HUD's");
+    n.uiPasses = 2;
+    Check(n.HudOnly(), "only the HUD's texture: the HUD's");
+    n.counts.indirect = 1;
+    Check(!n.HudOnly(), "... with a bundle: not looked into, so not");
+    n.counts.indirect = 0;
+    n.otherWork = 1;
+    Check(!n.HudOnly(), "... with other work: not");
+    for (int i = 0; i < 3; ++i) n.Draws(2560, 1440, 26, true, false);
+    n.Draws(2560, 1440, 26, true, true);
+    Check(n.drawn.size() == 2 && n.drawn[0].times == 3 && n.drawn[1].times == 1, "the same target counted, another listed");
+    n.Begin();
+    Check(!n.uiPasses && !n.otherWork && n.drawn.empty(), "a new recording starts from nothing");
 
     CutState s;
     const CutRect full{0, 0, 2560, 1440};
@@ -92,10 +109,14 @@ bool Redirect(void*, unsigned n, const uint64_t* rtvs, bool, uint64_t, uint64_t*
     *out = g_to;
     return true;
 }
-int g_told[16] = {};  // how often each kind of bind was reported (`hudonce` tells the HUD's lists by them)
-void Told(void*, int kind, uint64_t, uint64_t) {
-    if (kind >= 0 && kind < 16) ++g_told[kind];
-}
+// What the notes are told (`hudonce` tells the HUD's lists by it): binds of the HUD's texture, other binds, other work.
+int g_uiBinds = 0, g_binds = 0;
+uint32_t g_otherWork = 0;
+const RootLayout* NoLayout(uint64_t) { return nullptr; }
+void Begun(void*) { g_uiBinds = g_binds = 0; }
+void Targets(void*, ListNotes*, unsigned, uint64_t, uint64_t, bool ui) { ++(ui ? g_uiBinds : g_binds); }
+void Closed(const ListNotes& n) { g_otherWork = n.otherWork; }
+const rv::listmirror::NoteHooks kHooks{&NoLayout, &Begun, &Targets, &Closed};
 void Cleared(void*, uint64_t, const float*, unsigned) {}
 void Drawn(void*) {}
 
@@ -271,7 +292,7 @@ void Mirrored() {
     namespace lm = rv::listmirror;
     Check(lm::Install(g.device.Get()), "the list methods are hooked");
     lm::SetTargetHooks(&Redirect, &Cleared, &Drawn);
-    lm::SetBindObserver(&Told);
+    lm::SetNoteHooks(&kHooks);
     lm::SetOn(true);
     const KeptPart kept[2] = {{0, 0, 200, kH, kW, kH}, {56, 0, 200, kH, kW, kH}};
     lm::SetCut(MakeCut(kept, 8), &SizeOf);  // columns 0..208 and 48..256
@@ -335,20 +356,18 @@ void Mirrored() {
     g_from = g.rtv[0].ptr;
     g_to = g.rtv[2].ptr;
     g.Begin();
-    std::memset(g_told, 0, sizeof(g_told));
     g.To(0);
     g.Scissor(0, 0, W, H);
     g.Draw();
-    Check(g_told[lm::kUiTarget] == 1 && !g_told[lm::kRenderTarget0] && !g_told[lm::kOtherWork], "a bind of the HUD's texture is told as one");
-    both("the HUD's own texture is drawn whole", [&] { return g.White(2, 0, 0, W, H) && g.White(0, 0, 0, 0, 0); },
+    Check(g_uiBinds == 1 && !g_binds, "a bind of the HUD's texture is told as one");
+    both("the HUD's own texture is drawn whole", [&] { return !g_otherWork && g.White(2, 0, 0, W, H) && g.White(0, 0, 0, 0, 0); },
          [&] { return g.White(2, 0, 0, W, H); });
     g_from = 0;
 
     // What `hudonce` must not take for the HUD's: a picture copied; an upload is.
     g.Begin();
-    std::memset(g_told, 0, sizeof(g_told));
     g.To(1);
-    Check(g_told[lm::kRenderTarget0] == 1 && !g_told[lm::kUiTarget], "another bind is told as itself");
+    Check(g_binds == 1 && !g_uiBinds, "another bind is told as itself");
     auto turn = [&](int i, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
         D3D12_RESOURCE_BARRIER b{};
         b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -363,10 +382,9 @@ void Mirrored() {
     to.Type = from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     g.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
     g.list->CopyResource(g.target[2].Get(), g.target[0].Get());
-    Check(g_told[lm::kOtherWork] == 2, "a picture copied from another is told");
     turn(0, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
     turn(2, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    both("a list with copies", [&] { return g.White(2, 0, 0, 0, 0); }, [&] { return g.White(2, 0, 0, 0, 0); });
+    both("a list with copies", [&] { return g_otherWork == 2 && g.White(2, 0, 0, 0, 0); }, [&] { return g.White(2, 0, 0, 0, 0); });
 
     // ClearState: no scissors, no targets; what follows is cut again.
     g.Begin();

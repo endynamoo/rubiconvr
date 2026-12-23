@@ -15,6 +15,7 @@
 //   ipd 1            the eyes' separation times this (0 = both eyes at the head's centre: flat 3D)
 //   fovscale 1       the written FOV's tangent times this (0.5..2), for tuning; the layer follows
 //   margin 0         degrees added on every side of the covering frustum (0..10)
+//   rest off         the watcher spins all the time (on: it rests after each game write, CamTiming.h WriteRest)
 //   window 0         the watcher: as rubiconvr_cam_test.txt's (0 spins; N sleeps until N ms before)
 //   gamesetting Antialiasing DISABLE
 //                    for the LAUNCHER: written into the game's GraphicsConfig.xml before the start
@@ -43,11 +44,14 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 // Slow stretches (docs/DROPOUTS.md), each to compare with how it was:
 //   loadrule old     any frame over 150 ms is a load: 120 frames without the right eye (new: LoadWatch.h)
 //   stallwatch off   the game waiting for a held signal is only seen after 100 ms (on: StallWatch.h)
+//   slotmap old      the game's descriptors noted in one map behind one lock (new: SlotTable.h, docs/PERF-MISSION.md)
 //   pairhold 2000    in play, the last pair stays up this many ms without a new one; off: 300 ms, as in a menu
 // For the graphics card (docs/GPU-COST.md), each off by default:
 //   gputime          once a second: how long each of the right eye's lists took on the graphics card
 //   hudonce on       the HUD's own lists are not run again for the right eye (it is drawn once, on its own panel)
 //   cut on           the columns (and rows) of the image an eye never sees are not drawn; `cut N`: with a border of N pixels
+// Our own part of the frame made short (docs/NATIVE-STEREO-SPEED.md), each on by default; off: as it was, to compare:
+//   fastpatch off    the right eye's values written and put back one place at a time
 inline constexpr const wchar_t* kNativeFile = L"rubiconvr_native.txt";
 
 inline constexpr int kDefaultCutBorder = 48;  // `cut on`: pixels drawn around the part an eye keeps
@@ -62,6 +66,7 @@ struct StereoConfig {
     float fovScale = 1.0f;
     float marginDeg = 0.0f;
     float windowMs = 0.0f;
+    bool rest = true;
     std::vector<std::pair<std::string, std::string>> gameSettings;  // the launcher's
     // rubiconvr_native.txt
     bool replay = false;
@@ -94,6 +99,8 @@ struct StereoConfig {
     bool slowScan = false;
     bool scanAlone = false;  // `scanalone`: without its helper threads
     bool verifyFast = false;
+    // `fastpatch`: the writes for the right eye, and their undoing, with streaming reads (nstereo/PatchApply.h).
+    bool fastPatch = true;
     // The camera guard (nstereo/CamGuard.h, docs/CAMERA-GUARD.md), on by default: a frame the constants show was
     // drawn with the game's own camera is kept from the headset. `guard off` lets every frame through (the
     // verdicts are still counted); `guard log` also logs each such frame.
@@ -108,6 +115,7 @@ struct StereoConfig {
     int cutBorder = -1;
     bool gpuTime = false;
     bool hudOnce = false;
+    bool slotMapOld = false;  // how the game's descriptors are noted (nstereo/SlotTable.h)
     // Which view-projections the right eye patches: 0 all, 1 only those bound by lists that draw the scene
     // (a pass with the screen-sized depth target), 2 none.
     int vpMode = 0;
@@ -292,6 +300,9 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
             } else if (key == "verifyfast") {
                 c.verifyFast = true;
                 r.notes.push_back("verifyfast");
+            } else if (key == "fastpatch") {
+                if (OnOff(w, &c.fastPatch)) r.notes.push_back(std::string("fastpatch ") + (c.fastPatch ? "on" : "off"));
+                else error("fastpatch takes on or off");
             } else if (key == "guard") {
                 if (w.size() == 2 && (w[1] == "on" || w[1] == "off" || w[1] == "log")) {
                     if (w[1] == "log") c.guardLog = true;
@@ -323,6 +334,14 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                     r.notes.push_back("loadrule " + v);
                 } else {
                     error("loadrule takes new or old");
+                }
+            } else if (key == "slotmap") {
+                const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+                if (v == "new" || v == "old") {
+                    c.slotMapOld = v == "old";
+                    r.notes.push_back("slotmap " + v);
+                } else {
+                    error("slotmap takes new or old");
                 }
             } else if (key == "stallwatch") {
                 if (OnOff(w, &c.stallWatch)) r.notes.push_back(std::string("stallwatch ") + (c.stallWatch ? "on" : "off"));
@@ -394,6 +413,9 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                 } else {
                     error("margin needs degrees, 0..10");
                 }
+            } else if (key == "rest") {
+                if (OnOff(w, &c.rest)) r.notes.push_back(std::string("rest ") + (c.rest ? "on" : "off"));
+                else error("rest takes on or off");
             } else if (key == "window") {
                 if (w.size() == 2 && Number(w[1], 0, 50, &v)) {
                     c.windowMs = v;

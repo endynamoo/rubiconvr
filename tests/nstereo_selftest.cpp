@@ -158,7 +158,7 @@ int main() {
         Check(Classify(wrong, left, &tr) != kInvViewProj, "the same shape with another column 3: not ours (run23)");
         const float nan3[3] = {NAN, 1, 2};
         Check(!Sane(nan3, 3) && Sane(inv, 16), "a patched value must be finite and sane");
-        Check(kMostPerFrame[kInvViewProj] == 256, "the per-frame cap of inverses");
+        Check(kMostPerFrame[kInvViewProj] >= 2048, "the per-frame cap of inverses holds a mission's frame many times over (run77: over 256)");
         std::memcpy(m, inv, sizeof(m));
         Transpose(m);
         Check(Classify(m, left, &tr) == kInvViewProj && tr, "and transposed");

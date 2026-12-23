@@ -224,6 +224,8 @@ target_sources(rubiconvr PRIVATE
 )
 target_link_libraries(rubiconvr PRIVATE dxguid)
 rv_selftest(pad_map_selftest)
+# The right stick's up and down in play: the game's D-pad, and never by accident (input/StickDpad.h).
+rv_selftest(stick_dpad_selftest)
 # A controller the headset does not see, and the hands' words (xr/HandTrack.h).
 rv_selftest(hand_track_selftest)
 # The hands for the moment their picture lights up (xr/HandLead.h).
@@ -294,6 +296,9 @@ target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
 # The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
 rv_selftest(pace_replay_selftest)
+# How long every frame of the game took (the `frames:` line, src/pace/FrameTimes.h); tools/mission_budget.py reads it
+# (its own tests: python -I tests/mission_budget_test.py).
+rv_selftest(frame_times_selftest)
 # Long frames (`long`): which part was late, counts a second (src/pace/LongFrame.h; pipelines made: ShaderWatch).
 target_sources(rubiconvr PRIVATE src/render/LongFrameLive.cpp src/render/ShaderWatch.cpp)
 rv_selftest(long_frame_selftest)
@@ -333,9 +338,20 @@ rv_selftest(nstereo_selftest)
 rv_selftest(bound_places_selftest SOURCES src/render/RootSignatures.cpp)
 target_compile_definitions(bound_places_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(bound_places_selftest PRIVATE d3d12)
+# The mirror lists: call for call the game's, the notes taken on the way, and what both cost (src/render/ListMirror.cpp,
+# src/nstereo/ListNotes.h, FrameGather.h), on real command lists that are never executed.
+rv_selftest(ns_record_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/render/RootSignatures.cpp src/common/Log.cpp)
+target_compile_definitions(ns_record_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(ns_record_selftest PRIVATE d3d12 dxgi dxguid)
+# Which constant buffer each descriptor holds, noted on the game's recording threads without a lock
+# (src/nstereo/SlotTable.h, docs/PERF-MISSION.md), against the map behind one lock it replaced; both timed.
+rv_selftest(slot_table_selftest)
 # The cheap scan for the right eye's constants (src/nstereo/EyeScan.h): the prefilter against the reference, and
 # a benchmark on 1.2 MB.
 rv_selftest(ns_scan_selftest)
+# Its writes and their undoing (src/nstereo/PatchApply.h): the same as one by one, and what both cost in
+# write-combined memory.
+rv_selftest(ns_apply_selftest)
 # The camera guard (src/nstereo/CamGuard.h, docs/CAMERA-GUARD.md): was the frame drawn with our camera or the
 # game's own; the verdict from the scan's counts, the tolerances, the lens.
 rv_selftest(cam_guard_selftest)
@@ -685,6 +701,14 @@ rv_selftest(ui_math_selftest)
 rv_selftest(hud_curve_selftest)
 # The reticle's own layer (ui/ReticleSplit.h): which pixel goes on which layer, where it stands, when.
 rv_selftest(reticle_split_selftest)
+# The VR controllers' buttons in place of the Xbox ones (ui/ButtonArt.h, docs/BUTTONS.md): what is pressed for what, and the pictures.
+rv_selftest(button_art_selftest)
+# Their contact sheet (tools/button_sheet.cpp); built only when asked for.
+add_executable(button_sheet EXCLUDE_FROM_ALL tools/button_sheet.cpp)
+target_include_directories(button_sheet PRIVATE src)
+target_compile_definitions(button_sheet PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(button_sheet PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(button_sheet PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}")
 # The converter's shader on a D3D12 device against ui/UiMath.h ToLayer (SKIP without a GPU).
 rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
 target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)

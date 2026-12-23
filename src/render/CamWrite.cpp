@@ -288,6 +288,8 @@ uint64_t g_eyeFrames[2] = {}, g_keptFrames = 0;  // g_camLock, per second
 uint64_t g_stereoNoPose = 0;           // g_camLock, per second: game writes left because no pose yet
 
 WritePacer g_pacer;  // g_camLock
+WriteRest g_rest;    // g_camLock
+std::atomic<double> g_restUntil{0}, g_restShortest{0};  // for the log
 
 // --- AC eyes (M3, docs/AC-EYES.md; g_camLock): the newest anchor the AC eyes' own thread published
 // (acEyes::Kick at each game write asks it for the frame's; this thread never reads the game's memory
@@ -1295,6 +1297,7 @@ void ApplyLocked(Source src) {
         NoteGameWrite(gameSeen[c]);
         if (candidates) AddCandidate(g_cams[c].base, static_cast<uint8_t>(1 + c), c, candFrame);
         g_pacer.OnGameWrite(Ms(gameSeen[c]));
+        g_rest.OnGameWrite(Ms(gameSeen[c]));
     }
     for (size_t c = 0; c < kCameraCount; ++c) {
         if (!ourDone[c]) continue;
@@ -1543,6 +1546,7 @@ void CheckFiles(bool first) {
         }
         next.cfg.timing = kTimingThread;  // right after the game's own write, always
         next.cfg.windowMs = p.config.windowMs;
+        next.cfg.rest = p.config.rest;
         Log("cam: %ls: STEREO (alternate-eye rendering): %s%s%s", kStereoFile, Joined(p.notes).c_str(),
             p.errors.empty() ? "" : "; IGNORED: ", p.errors.empty() ? "" : Joined(p.errors).c_str());
         if (!p.config.eyes)
@@ -1598,6 +1602,7 @@ void CheckFiles(bool first) {
         g_eyeScale.store(next.stereo ? next.st.scale : next.head ? next.headCfg.scale : 1.0f, std::memory_order_relaxed);
         if (headChanged) g_haveRef = false;
         g_pacer = WritePacer{};
+        g_rest = WriteRest{};
         g_lastNotedFrame = 0;
     }
     if (!next.stereo || headChanged) {
@@ -1619,7 +1624,9 @@ void CheckFiles(bool first) {
         Log("cam: write ON: timing%s%s%s%s, cameras %s, watcher %s",
             (t & kTimingThread) ? " thread" : "", (t & kTimingPresent) ? " present" : "", (t & kTimingMain) ? " main" : "",
             (t & kTimingGx) ? " gx" : "", next.cfg.camMask ? "as listed" : "every live one (rigid, not identity)",
-            next.cfg.windowMs > 0 ? "spins near each expected game write" : "spins all the time (one core)");
+            next.cfg.windowMs > 0 ? "spins near each expected game write"
+            : next.cfg.rest        ? "rests after each game write, for half of the shortest frame seen lately (`rest off`: never)"
+                                   : "spins all the time (one core)");
     } else if (!first) {
         Log("cam: write OFF (no edit in any file): the game's values are back where ours were");
     }
@@ -1661,11 +1668,12 @@ void LogSecond(double seconds, double cpuPercent, uint64_t polls) {
     }
     for (int i = 0; i < details; ++i) Log("cam: frame %d after the switch: %s", i, FrameText(detail[i]).c_str());
     Log("cam: %s; presents %llu; writes by thread %llu, present %llu, main %llu, gx %llu; watcher %llu polls, CPU %.0f%% "
-        "of a core",
+        "of a core, rests until %.1f ms after a write (shortest frame of the last %d: %.1f ms)",
         SummaryText(s, seconds).c_str(), static_cast<unsigned long long>(presents),
         static_cast<unsigned long long>(bySource[0]), static_cast<unsigned long long>(bySource[1]),
         static_cast<unsigned long long>(bySource[2]), static_cast<unsigned long long>(bySource[3]),
-        static_cast<unsigned long long>(polls), cpuPercent);
+        static_cast<unsigned long long>(polls), cpuPercent, g_restUntil.load(std::memory_order_relaxed), WriteRest::kGaps,
+        g_restShortest.load(std::memory_order_relaxed));
 
     // The game's camera and ours, for the first live camera: drift shows here (the game building on our
     // value would move its own position by our offset every frame).
@@ -1877,7 +1885,9 @@ DWORD WINAPI Watcher(void*) {
             CamLock lock;
             ApplyLocked(kFromThread);
             const double now = Ms(Qpc());
-            sleepMs = g_pacer.SleepMs(now, g_settings.cfg.windowMs);
+            sleepMs = g_settings.cfg.windowMs > 0 ? g_pacer.SleepMs(now, g_settings.cfg.windowMs) : g_settings.cfg.rest ? g_rest.SleepMs(now) : 0;
+            g_restUntil.store(g_settings.cfg.rest ? g_rest.UntilMs() : 0, std::memory_order_relaxed);
+            g_restShortest.store(g_rest.ShortestMs(), std::memory_order_relaxed);
             mayYield = MayYield(g_pacer.lastMs < 0 ? -1.0 : now - g_pacer.lastMs);
         }
         g_polls.store(++polls, std::memory_order_relaxed);

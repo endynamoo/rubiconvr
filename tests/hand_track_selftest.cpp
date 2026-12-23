@@ -183,6 +183,11 @@ int main() {
               "words: lead off, a number, auto");
         const HandTrackConfig l0 = ParseHandTrack("late off", &bad), l1 = ParseHandTrack("late 12.5", &bad), l2 = ParseHandTrack("late 5\nlate auto", &bad);
         Check(d.lateMs < 0 && l0.lateMs == 0 && std::fabs(l1.lateMs - 12.5f) < 1e-4f && l2.lateMs < 0 && bad.empty(), "words: late off, a number, auto");
+        bad.clear();
+        Check(d.stickDpad && !ParseHandTrack("stick_dpad off", &bad).stickDpad && ParseHandTrack("stick_dpad on", &bad).stickDpad && bad.empty() &&
+                  ParseHandTrack("stick_dpad", &bad).stickDpad && bad == "stick_dpad",
+              "words: the right stick's D-pad, on unless it says off");
+        bad.clear();
         Check(ParseHandTrack("lead 61\nlead\nlead -5", &bad).lead == LeadKind::Auto && bad == "lead; lead; lead", "words: no lead past 60 ms");
     }
     std::printf("hand_track_selftest: %d failure(s)\n", g_failures);

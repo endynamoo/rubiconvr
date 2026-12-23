@@ -559,6 +559,9 @@ int main(int argc, char** argv) {
             PlanOver(big, h, true, &helped, 64 * 1024, std::max(1, benchRepeat * 4));
             std::printf("bench: 2.4 MB, 6 cameras, %zu records, %llu candidates: alone %.3f ms (the prefilter %.3f), with 3 helpers %.3f ms (%.3f)\n",
                         helped.plan.recs.size(), static_cast<unsigned long long>(helped.plan.candidates), alone.ms, alone.plan.siftMs, helped.ms, helped.plan.siftMs);
+            for (const Run* r : {&alone, &helped})
+                std::printf("bench:   its last plan: fetch, prefilter and exact matches %.3f, ordered pass %.3f, where %zu inverses could be %.3f, their pass %.3f ms\n",
+                            r->plan.siftMs, r->plan.pass1Ms, r->plan.inverses, r->plan.invBitsMs, r->plan.pass2Ms);
             Check(PlanDiff(alone.plan, helped.plan) < 0, "bench: the same plan with helpers");
         }
         Check(fast.ms * 4 < ref.ms, "bench: the prefilter makes the scan at least 4 times faster");
