@@ -181,6 +181,11 @@ struct Canvas {
     virtual void Line(Point a, Point b, Color color, float width = look::kHair) = 0;
     virtual void Outline(const Shape& shape, Color color, float width = look::kHair) = 0;
     virtual void Solid(const Shape& shape, Color color) = 0;
+    // The project's mark, the drawn eye (assets/icon/eye.png), in a circle. `strength` 0 to 1: how bright.
+    virtual void Mark(Point center, float radius, float strength) = 0;
+    // A picture out of a file (GIF, PNG, JPG), as large as fits into the box, in its middle. `frame` counts up without end and
+    // goes round the file's own frames. False: there is no such picture; draw something else.
+    virtual bool Picture(const std::wstring& file, int frame, const Rect& box) = 0;
     virtual void PushClip(const Rect& box) = 0;
     virtual void PopClip() = 0;
 };
@@ -223,6 +228,8 @@ struct PlainCanvas : Canvas {
     void Line(Point, Point, Color, float) override {}
     void Outline(const Shape&, Color, float) override {}
     void Solid(const Shape&, Color) override {}
+    void Mark(Point, float, float) override {}
+    bool Picture(const std::wstring&, int, const Rect&) override { return false; }
     void PushClip(const Rect&) override {}
     void PopClip() override {}
 };

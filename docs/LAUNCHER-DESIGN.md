@@ -51,9 +51,13 @@ All three faces come with Windows 10 and 11, so none is shipped. Without Bahnsch
 **Lines** are 1 (rules, frames), 2 (what is chosen, where the keyboard is) and 3 (the lit page), always on whole pixels.
 **Corners** are square. There are no shadows and no gradients.
 
-**The eye** on Home is our icon's, drawn from code: two circles, one for each of your eyes, and what they share. It is shut
-before the mod is installed, opens while it is being installed, and lights amber when you can play. The side bar's icons are
-thin lines from code too (`Art.h`).
+**The mark** is the maintainer's own drawing, an eye with a galaxy for its iris (`assets/icon/eye.png`): the program's icon
+(`tools/make_icon.py`) and the instrument on Home. There it stands in a scale of 72 strokes. Before the mod is installed the
+eye is dim; the scale fills with amber as it is being installed; when you can play, both are lit. The side bar's icons are
+thin lines from code (`Art.h`).
+
+**The release's name** ("Grid 135 Cleanup") stands under the title on Home, with its stage and version: `kReleaseName` and
+`kReleaseStage` in `Pages.cpp`.
 
 ## The pages
 

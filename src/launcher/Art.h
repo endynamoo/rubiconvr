@@ -1,7 +1,7 @@
 #pragma once
 
-// The launcher's drawings: thin lines from code, nothing of the game (docs/LAUNCHER-DESIGN.md). The eye is our icon's
-// (tools/make_icon.py): two circles, one for each of your eyes, and what they share is the eye.
+// The launcher's drawings: thin lines from code, nothing of the game (docs/LAUNCHER-DESIGN.md), and the project's mark, the
+// drawn eye with the galaxy.
 
 #include <cmath>
 #include <string_view>
@@ -29,51 +29,20 @@ inline void Icon(Canvas& canvas, std::wstring_view page, const Rect& box, Color 
     canvas.Outline(FitShape(MakeShape(PageIcon(page)), {24, 24}, box), color, 1.35f);
 }
 
-inline Shape Ring(Point center, float radius) {
-    Step ring;
-    ring.kind = Step::Circle, ring.p = center, ring.r = radius;
-    return {ring};
-}
-
-// The large eye of Home, an instrument: it opens as the mod is installed and lights when you can play.
-// `open` 0 (shut) to 1, `lit`: amber.
-inline void Eye(Canvas& canvas, const Rect& box, float open, bool lit) {
+// The large eye of Home in its instrument: the scale around it lights as the mod is installed, and the eye itself is dim until
+// it is. `part` 0 to 1 of the scale, `strength` 0 to 1 of the eye.
+inline void Eye(Canvas& canvas, const Rect& box, float part, float strength) {
     const float s = std::min(box.w, box.h) / 100;  // drawn on a grid of 100
     const Point c = box.Center();
-    auto at = [&](float x, float y) { return Point{c.x + x * s, c.y + y * s}; };
-    constexpr float kTurn = 6.2831853f;
-
-    for (int i = 0; i < 72; ++i) {  // the outer scale
-        const float turn = kTurn * static_cast<float>(i) / 72, x = std::cos(turn), y = std::sin(turn);
-        const float in = i % 18 == 0 ? 43.0f : i % 6 == 0 ? 45.0f : 46.5f;
-        canvas.Line(at(x * in, y * in), at(x * 48, y * 48), i % 6 == 0 ? look::kLineHot : look::kLine, 1);
+    canvas.Mark(c, 40 * s, strength);
+    constexpr int kStrokes = 72;
+    const int lit = static_cast<int>(std::lround(std::clamp(part, 0.0f, 1.0f) * kStrokes));
+    for (int i = 0; i < kStrokes; ++i) {  // from the top, clockwise
+        const float turn = 6.2831853f * static_cast<float>(i) / kStrokes, x = std::sin(turn), y = -std::cos(turn);
+        const float in = i % 18 == 0 ? 43.5f : i % 6 == 0 ? 45.0f : 46.3f;
+        const Color ink = i < lit ? look::kAmber : i % 6 == 0 ? look::kLineHot : look::kLine;
+        canvas.Line({c.x + x * in * s, c.y + y * in * s}, {c.x + x * 49 * s, c.y + y * 49 * s}, ink, i % 18 == 0 ? 1.6f : 1.1f);
     }
-    for (float side : {-1.0f, 1.0f}) {
-        canvas.Outline(Ring(at(side * 11.5f, 0), 27 * s), look::kLine, 1);
-        for (float step : {-9.0f, 0.0f, 9.0f}) {
-            canvas.Line(at(side * 41, step), at(side * (step == 0 ? 37.5f : 39.5f), step), look::kLineHot, 1);
-        }
-    }
-
-    const float lid = 3.0f + 27.0f * std::clamp(open, 0.0f, 1.0f);  // the curve's handles: a lid is 3/4 of it high
-    const Point left = at(-35, 0), right = at(35, 0);
-    Shape almond(4);
-    almond[0].p = left;
-    almond[1].kind = almond[2].kind = Step::Curve;
-    almond[1].a = at(-18, -lid), almond[1].b = at(18, -lid), almond[1].p = right;
-    almond[2].a = at(18, lid), almond[2].b = at(-18, lid), almond[2].p = left;
-    almond[3].kind = Step::Close;
-    canvas.Solid(almond, look::kGround);
-    canvas.Outline(almond, lit ? look::kText : look::kLineHot, 1.6f);
-    const float r = std::min(15.0f, lid * 0.75f - 2.5f);
-    if (r < 3) return;
-    const Color iris = lit ? look::kAmber : look::kLineHot;
-    canvas.Outline(Ring(c, r * s), iris, 1.6f);
-    for (int i = 0; i < 24; ++i) {
-        const float turn = kTurn * (static_cast<float>(i) + 0.5f) / 24, x = std::cos(turn), y = std::sin(turn);
-        canvas.Line(at(x * r * 0.62f, y * r * 0.62f), at(x * r * 0.84f, y * r * 0.84f), iris, 1);
-    }
-    canvas.Solid(Ring(c, r * 0.34f * s), iris);
 }
 
 }  // namespace rv::ui::art

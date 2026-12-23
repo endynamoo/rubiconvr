@@ -23,14 +23,15 @@ struct Shipped {
     const char* text;  // "" is a file that is there and empty: some parts want only that
 };
 
-// What our tests ran with up to run78, without the words that only log or trace.
+// What our tests ran with up to run79, without the words that only log or trace. Smoothing is on again and the hip spots are small, as the
+// owner chose after run79 (smoothing off: "too jagged"; the small spots: grabbing and shoulder fire both good).
 inline constexpr Shipped kShipped[] = {
     // Both eyes out of one frame. The `gamesetting` lines are the launcher's (launcher/SettingsStart.h). DISABLE, not OFF: the game knows
-    // no OFF and went back to HIGH after every run up to 77; run78 kept DISABLE and LOW.
+    // no OFF and went back to HIGH after every run up to 77; run78 kept DISABLE and LOW. Antialiasing stays HIGH.
     {L"rubiconvr_native.txt",
      "eyes\nfit width\nfovscale 1.16\nnopause\ngamesetting QualitySetting CUSTOM\ngamesetting MotionBlur DISABLE\n"
      "gamesetting DepthOfField DISABLE\ngamesetting ReflectionQuality LOW\ngamesetting SSAO LOW\ngamesetting WaterSurfaceQuality LOW\n"
-     "gamesetting Antialiasing DISABLE\n"},
+     "gamesetting Antialiasing HIGH\n"},
     {L"rubiconvr_cam_head.txt", "anchor ac\nsource body\neye_forward 1.0\neye_up 0.35\n"},
     {L"rubiconvr_vrik.txt",
      "arms on\nat pose\naim_offset -22 0 0\narm_length 1.1\narm_stretch 0.4\ntorso_limit 180\nmuzzle 3.6 0.37 0\n"},
@@ -41,7 +42,7 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_boost_steer.txt", "on\n"},
     {L"rubiconvr_aim.txt", "aim slots\nshoulder reticle\n"},
     {L"rubiconvr_aim_dots.txt", "on\n"},
-    {L"rubiconvr_reload.txt", "on\nsound on\nzone_size 45\nzone_front 30\nzone_keep 12\nreach 35\neject flick\n"},
+    {L"rubiconvr_reload.txt", "on\nsound on\nzone_size 30\nzone_front 20\nzone_keep 3\nreach 35\neject flick\n"},
     {L"rubiconvr_holsters.txt", "on\n"},
     // `hits on` leaves an enemy its last point: every test so far ran with it. `hits kill` is built, but was never seen in a run.
     {L"rubiconvr_sword.txt", "hits on\nswing_from 55\nswing_sweep 6\n"},
@@ -109,7 +110,8 @@ struct Found {
 inline bool Compose(std::wstring_view name, const Found& found, std::string_view fileText, std::string_view ini, std::string* out) {
     out->clear();
     if (found.file) {
-        out->assign(fileText);
+        // Without the mark some editors begin a file with: not every part's parser knows it, and its first word would be lost to those.
+        out->assign(fileText.substr(0, 3) == "\xEF\xBB\xBF" ? fileText.substr(3) : fileText);
     } else {
         const char* const ships = found.off ? nullptr : ShippedText(name);
         if (!ships) return false;

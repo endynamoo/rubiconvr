@@ -4,6 +4,23 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
+## 🚀 Tonight: "Grid 135 Cleanup", the first version you can download
+
+**A job offer, pilot.** The mod cleared its first mission in VR today, Grid 135 Cleanup, and the update is named after it. Now we
+hire you to clean up after us.
+
+- **The job:** alpha release candidate 1 of Rubicon Eyes, out tonight, December 22, 2026, on the
+  [releases page](https://github.com/endynamoo/rubiconvr/releases).
+- **The area:** the whole game. It should be fully playable, but expect jank at the moment. We have finished one mission in the
+  headset ourselves; everything behind it is open ground.
+- **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
+  and on, tab out, play for a long time.
+- **The report:** open an [issue](https://github.com/endynamoo/rubiconvr/issues) with what you did, your headset and your graphics
+  card. It did not crash for you? Tell us that too.
+- **The pay:** a cleaner grid for everyone who comes after you, and our thanks.
+
+It is for offline play only, and it is not signed yet, so Windows will warn you before it starts.
+
 ## Not a one-to-one conversion
 
 This will not be a true one-to-one VR conversion. We tweak the game, and reinvent some of its features where that suits VR
@@ -14,11 +31,24 @@ better, so that it feels like a game made for VR.
 - **A modern character controller.** You walk where you face, your AC's arms are your arms, and your head steers the
   assault boost. How your AC moves and answers you is built for VR, not carried over from a gamepad.
 
+## Controls
+
+| | |
+|---|---|
+| **Your hands** | Your AC's arms. Triggers fire what they hold, grips fire the shoulder weapons |
+| **Left stick, right stick** | Move, turn. Click the left one for the assault boost and steer it with your head |
+| **B, A, X** | Dodge, jump, boost on or off |
+| **Right stick up, down** | Repair kit, scan |
+| **Sword** | Left trigger draws it, your swing strikes |
+| **Reload** | Magazine from your hip, seat it, pull back the part on top. Or set it to Auto in the launcher |
+
+Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md)**. The launcher's **Controls** page shows the same.
+
 ## Developer preview: the alpha is planned for Friday, December 25
 
 Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
-headset every day (Quest 3 over Virtual Desktop, 120 Hz). The **alpha is planned for Friday, December 25, 2026**, and it
-will be the first version you can download.
+headset every day (Quest 3 over Virtual Desktop, 120 Hz). The first release candidate comes out tonight, and the **alpha is
+planned for Friday, December 25, 2026**.
 
 **Working in the headset today:**
 - True native stereo: both eyes are drawn from the same moment of the game, not one after the other.
@@ -30,10 +60,10 @@ will be the first version you can download.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions: the first one loads and plays in VR, but not smoothly yet.
+then the missions: the first one is finished in VR, and the next ones have to follow.
 
-There is nothing to download yet. The preview runs on our test build, and its code lands here in pull requests this
-week. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
+Until the release candidate is up there is nothing to download yet. Its code lands here in a pull request first. The plan is
+in [docs/DESIGN.md](docs/DESIGN.md).
 
 ### Seen in the headset
 
@@ -194,10 +224,13 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **Reading the game's memory never makes it wait (untested in the headset):** what the mod knows of the game's memory is now kept page by
   page, without a lock; one page that is gone no longer costs a look at gigabytes of it (#?).
 - 🧪 **Slam it in, then press the gun shut (untested in the headset):** the part that springs up on an empty gun waits for your
-  hand: magazine in, press it down, loaded. Nothing is made by hand for each weapon: the mod watches the game reload a weapon
-  once, twice at most, and works out its magazine, its parts and their way by itself. A part nobody presses shuts after four
-  seconds, and the quick reload at the hip shuts them all. `parts off` leaves them to the game, `learn off` lets no reload run
-  by itself ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
+  hand: magazine in, press it down, loaded. The mod works out a weapon's magazine, its parts and their way from your own first
+  reload of it; until then, and for a gun it cannot work out, there is a plain rack on top of the gun. A part nobody presses
+  shuts after four seconds, and the quick reload at the hip shuts them all. `parts off` leaves them to the game
+  ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
+- 🧪 **No gun that cannot be loaded (untested in the headset):** a gun you leave empty for 15 seconds is loaded by the game
+  (`loads_itself`). Single-shot weapons, energy weapons, blades and shields are the game's, always
+  ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **No flashes of the game's own arms (untested in the headset):** with `arms` in `rubiconvr_palette.txt` your arms go into
   the bones each frame is drawn from, so the game cannot take them back for a frame
   ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).
@@ -487,6 +520,12 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   `rubiconvr_upscale.txt` is next to the game; settings change live. FSR's full temporal mode needs each eye's
   depth and motion, which comes later.
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- **A guide to the controls:** every button, what your hands do, and the reload step by step, in [CONTROLS.md](CONTROLS.md). (#48)
+- 📣 **The first version is called "Grid 135 Cleanup"**, after the first mission finished in VR. The whole game should be playable; expect
+  jank. (#47)
+- ✅ **The first mission is finished in the headset, from its start to its end.** It ran at about 75 to 100 frames a second, up from about 45,
+  with short hitches that we are working on. (#47)
+- 📣 **The first version comes out tonight, as an alpha release candidate, and we are looking for testers.** (#46)
 - ✅ **The flicker is gone, in the build being tested now.** One of the mod's own safety checks held the whole game up three times a second, and in
   exactly those frames the game's own arms flashed up. It now takes next to no time, and your arms stay with your hands. (#45)
 - 🧪 **The first mission has been played in the headset.** It loads and plays, but not smoothly yet: that is what we are working on. (#45)

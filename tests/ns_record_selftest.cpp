@@ -568,7 +568,7 @@ std::atomic<uint64_t> g_closed{0}, g_closedTables{0};
 const lm::NoteHooks kHooks{
     [](uint64_t signature) { return g_book.Get(signature); },
     [](void*) {},
-    [](void*, ns::ListNotes* notes, unsigned count, uint64_t, uint64_t depth) {
+    [](void*, ns::ListNotes* notes, unsigned count, uint64_t, uint64_t depth, bool) {
         uint32_t w = 0, h = 0;
         const bool known = depth && oldnotes::TargetSize(depth, &w, &h);
         ++(known && count == 0 && ns::ShadowTarget(w, h, 2560, 1440) ? notes->shadowPasses : notes->otherPasses);

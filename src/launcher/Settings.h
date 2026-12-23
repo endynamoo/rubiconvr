@@ -1,0 +1,257 @@
+#pragma once
+
+// The player's settings (docs/LAUNCHER-SETTINGS.md): one list, and for each how it is read and written.
+//
+// The launcher writes launcher.ini only, never a rubiconvr_*.txt. A setting is a line there, `reload.mode=off`: the word the player chose
+// for rubiconvr_reload.txt. The mod reads that word under the switch file somebody wrote by hand, or under what ships
+// (common/ShippedSwitches.h); the last word on a thing counts, so the player's choice does. A choice that says what would be so anyway is
+// not kept: when we ship something better one day, the player gets it.
+//
+// The readers here are small ones of our own; launcher_settings_selftest holds every value of every setting against the mod's own parsers.
+// Pure: no Windows code. The disk is SettingsStart.h's, the pages are SettingsPages.cpp.
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "common/ShippedSwitches.h"
+#include "launcher/Ini.h"
+
+namespace rv::settings {
+
+enum class On { Graphics, Headset, Comfort, Combat };   // its page
+enum class Kind { Switch, Choice, Number };              // 1 and 0; which of `words`; a whole number
+
+// How the value stands in the file.
+enum class As {
+    OnOff,    // `on` or `off`, alone on its line. A choice's first word is `on`.
+    Whole,    // `height 175`
+    Percent,  // `haptics 0.5` is 50
+    Inverse,  // `scale 0.5` is 200: the eyes nearer together make the world larger
+};
+
+struct Place {
+    const wchar_t* file = nullptr;
+    const char* key = "";   // in launcher.ini after the file's short name and a dot
+    const char* word = "";  // in the file
+};
+
+struct Setting {
+    On page;
+    Kind kind;
+    const wchar_t* name;
+    const wchar_t* line;               // one short sentence
+    const wchar_t* words[2] = {};      // a choice's
+    int least = 0, most = 1, step = 1;
+    const wchar_t* unit = L"";
+    As as = As::OnOff;
+    bool test = false;                 // not proven in the headset yet
+    Place at[3] = {};                  // one value, written to each
+    int none = 1;                      // what a file means that does not say the word
+};
+
+enum class Id { Sharpness, World, Interface, Height, Follow, Angle, Steer, Reload, Volume, Sword, Holsters, Line, Vibration, Count };
+
+inline constexpr Setting kSettings[] = {
+    {On::Graphics, Kind::Number, L"Sharpness", L"How crisp the edges are.", {}, 0, 100, 10, L" %", As::Percent, false,
+     {{L"rubiconvr_upscale.txt", "sharpness", "sharpness"}}, 50},
+    {On::Headset, Kind::Number, L"World", L"How large the world around you looks. 100 is its true size.", {}, 50, 200, 10, L" %", As::Inverse, true,
+     {{L"rubiconvr_native.txt", "scale", "scale"}}, 100},
+    {On::Headset, Kind::Number, L"Interface", L"How large the game's display hangs in front of you.", {}, 50, 150, 10, L" %", As::Percent, true,
+     {{L"rubiconvr_vr_ui.txt", "scale", "scale"}}, 100},
+    {On::Headset, Kind::Number, L"Height", L"How tall you are, so that the magazines hang at your hips.", {}, 100, 230, 1, L" cm", As::Whole, false,
+     {{L"rubiconvr_reload.txt", "height", "height"}}, 175},
+    {On::Comfort, Kind::Switch, L"Follow", L"Your AC turns with you when you look far enough to the side.", {}, 0, 1, 1, L"", As::OnOff, false,
+     {{L"rubiconvr_body_lock.txt", "mode"}}, 0},
+    {On::Comfort, Kind::Number, L"Angle", L"How far to the side you look before it does.", {}, 5, 60, 5, L"\u00B0", As::Whole, false,
+     {{L"rubiconvr_body_lock.txt", "threshold", "threshold"}}, 15},
+    {On::Comfort, Kind::Switch, L"Steer", L"In an assault boost you look up to climb and down to dive.", {}, 0, 1, 1, L"", As::OnOff, false,
+     {{L"rubiconvr_boost_steer.txt", "mode"}}},
+    {On::Combat, Kind::Choice, L"Reload", L"Hands: you put the magazine in yourself. Auto: the game reloads for you.", {L"Hands", L"Auto"}, 0, 1, 1, L"", As::OnOff,
+     false, {{L"rubiconvr_reload.txt", "mode"}}, 0},
+    {On::Combat, Kind::Number, L"Volume", L"How loud your hands' reload is.", {}, 0, 100, 10, L" %", As::Percent, false,
+     {{L"rubiconvr_reload.txt", "sound", "sound"}}, 50},
+    {On::Combat, Kind::Choice, L"Sword", L"Swing: the trigger brings it out, then you strike. Button: the trigger strikes.", {L"Swing", L"Button"}, 0, 1, 1, L"",
+     As::OnOff, false, {{L"rubiconvr_sword.txt", "mode"}}, 0},
+    {On::Combat, Kind::Switch, L"Holsters", L"Reach over your shoulder and squeeze the grip to stow a weapon or draw it.", {}, 0, 1, 1, L"", As::OnOff, true,
+     {{L"rubiconvr_holsters.txt", "mode"}}},
+    {On::Combat, Kind::Switch, L"Line", L"A short line shows where each gun points.", {}, 0, 1, 1, L"", As::OnOff, false,
+     {{L"rubiconvr_aim_dots.txt", "mode"}}, 0},
+    {On::Combat, Kind::Number, L"Vibration", L"How strongly reloads, holsters and the sword are felt.", {}, 0, 200, 10, L" %", As::Percent, false,
+     {{L"rubiconvr_reload.txt", "haptics", "haptics"}, {L"rubiconvr_holsters.txt", "haptics", "haptics"}, {L"rubiconvr_sword.txt", "haptics", "haptics"}}, 100},
+};
+static_assert(std::size(kSettings) == static_cast<size_t>(Id::Count));
+
+inline constexpr const Setting& Of(Id id) { return kSettings[static_cast<size_t>(id)]; }
+
+// ---- One value and its word --------------------------------------------------------------------------------------------------------------
+
+namespace detail {
+
+// Each line's words, small letters, without its remark.
+template <class F>
+void Lines(std::string_view text, F&& f) {
+    if (text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
+    while (!text.empty()) {
+        const size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+        line = line.substr(0, line.find('#'));
+        std::vector<std::string> words(1);
+        for (const char c : line) {
+            if (c == ' ' || c == '\t' || c == '\r' || c == '=' || c == ',') {
+                if (!words.back().empty()) words.emplace_back();
+            } else {
+                words.back() += switches::detail::Low(c);
+            }
+        }
+        if (words.back().empty()) words.pop_back();
+        if (!words.empty()) f(words);
+    }
+}
+
+inline std::optional<float> NumberOf(const std::string& s) {
+    char* end = nullptr;
+    const float v = std::strtof(s.c_str(), &end);
+    if (s.empty() || *end || !std::isfinite(v)) return std::nullopt;
+    return v;
+}
+
+}  // namespace detail
+
+// What the file's text says, as the setting counts it: the last word on it. The text must be there (a part whose switch is not there is off).
+inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
+    int value = s.none;
+    if (s.as == As::OnOff) {
+        detail::Lines(text, [&](const std::vector<std::string>& w) {
+            if (w.size() != 1 || (w[0] != "on" && w[0] != "off")) return;
+            const bool on = w[0] == "on";
+            value = s.kind == Kind::Choice ? !on : on;
+        });
+        return value;
+    }
+    const std::string word = at.word;
+    detail::Lines(text, [&](const std::vector<std::string>& w) {
+        for (size_t i = 0; i + 1 < w.size(); ++i) {
+            if (w[i] != word) continue;
+            std::optional<float> v = detail::NumberOf(w[i + 1]);
+            if (word == "sound" && !v) {  // reload/ReloadSoundLogic.h: `on` is sound::kPackVolume
+                if (w[i + 1] == "on") v = 0.5f;
+                else if (w[i + 1] == "off" || w[i + 1] == "game") v = 0.0f;
+            }
+            if (!v) continue;
+            if (s.as == As::Inverse && *v <= 0) continue;
+            const float shown = s.as == As::Percent ? *v * 100 : s.as == As::Inverse ? 100 / *v : *v;
+            value = static_cast<int>(std::lround(shown));
+        }
+    });
+    return value;
+}
+
+// The line for the file.
+inline std::string LineFor(const Setting& s, const Place& at, int value) {
+    if (s.as == As::OnOff) return (s.kind == Kind::Choice ? value == 0 : value != 0) ? "on" : "off";
+    char text[48];
+    if (s.as == As::Whole) std::snprintf(text, sizeof(text), "%s %d", at.word, value);
+    else std::snprintf(text, sizeof(text), "%s %.4g", at.word, s.as == As::Percent ? value / 100.0 : 100.0 / value);
+    return text;
+}
+
+inline std::string KeyOf(const Place& at) { return switches::ShortName(at.file) + "." + at.key; }
+
+// ---- What is so now ----------------------------------------------------------------------------------------------------------------------
+
+// The switch files beside the game, as they were found; one that is not in here is not there, and what ships counts.
+struct Part {
+    switches::Found found;
+    std::string text;
+};
+using Parts = std::map<std::wstring, Part>;
+
+struct Shown {
+    int value = 0;
+    int normal = 0;       // as we ship it
+    bool off = false;     // its file was renamed to .off by hand: nothing chosen here comes through
+    bool byHand = false;  // there is a file beside the game
+};
+
+inline bool TextOf(const Place& at, const Parts& parts, std::string_view ini, std::string* text) {
+    const auto it = parts.find(at.file);
+    const Part none;
+    const Part& p = it == parts.end() ? none : it->second;
+    return switches::Compose(at.file, p.found, p.text, ini, text);
+}
+
+inline Shown Look(const Setting& s, const Parts& parts, std::string_view ini) {
+    Shown r;
+    const Place& at = s.at[0];
+    r.normal = ValueIn(s, at, switches::ShippedText(at.file));
+    std::string text;
+    r.off = !TextOf(at, parts, ini, &text);
+    // Its switch is not there: a feature that is off. A choice's second word is the game's own way.
+    r.value = !r.off ? ValueIn(s, at, text) : s.as == As::OnOff ? (s.kind == Kind::Choice ? 1 : 0) : r.normal;
+    const auto it = parts.find(at.file);
+    r.byHand = it != parts.end() && it->second.found.file;
+    return r;
+}
+
+// The Graphics page's three cards, launcher.ini's `quality`. Speed is what was tested; the others are guesses until they are measured
+// (docs/GPU-COST.md): textures and shadows are not paid once for each eye, the last three are.
+enum class Preset : int { None = -1, Speed, Balanced, Quality };
+inline constexpr const char* kPresetKey = "quality";
+inline constexpr const char* kPresetWord[] = {"speed", "balanced", "quality"};
+
+inline Preset PresetFrom(std::string_view ini) {
+    const std::string word = ini::Get(ini, kPresetKey).value_or("");
+    for (size_t i = 0; i < std::size(kPresetWord); ++i)
+        if (ini::KeyEquals(word, kPresetWord[i])) return static_cast<Preset>(i);
+    return Preset::None;
+}
+
+// ---- launcher.ini ------------------------------------------------------------------------------------------------------------------------
+
+// `text` without `key`; every other line as it was.
+inline std::string Unset(std::string_view text, std::string_view key) {
+    std::string out;
+    if (text.substr(0, 3) == "\xEF\xBB\xBF") out = "\xEF\xBB\xBF", text.remove_prefix(3);
+    while (!text.empty()) {
+        const size_t end = text.find('\n');
+        const std::string_view line = text.substr(0, end == std::string_view::npos ? text.size() : end + 1);
+        text.remove_prefix(line.size());
+        std::string_view k, v;
+        if (ini::SplitLine(line.substr(0, line.find('\n')), k, v) && ini::KeyEquals(k, key)) continue;
+        out += line;
+    }
+    return out;
+}
+
+// launcher.ini once the player chose `value`.
+inline std::string Choose(std::string ini, const Setting& s, const Parts& parts, int value) {
+    for (const Place& at : s.at) {
+        if (!at.file) continue;
+        std::string without;
+        const bool there = TextOf(at, parts, "", &without);
+        if (there && ValueIn(s, at, without) == value) ini = Unset(ini, KeyOf(at));
+        else ini = ini::Set(ini, KeyOf(at), LineFor(s, at, value));
+    }
+    return ini;
+}
+
+// ... and once they pressed Default on a page.
+inline std::string Defaults(std::string ini, On page) {
+    for (const Setting& s : kSettings) {
+        if (s.page != page) continue;
+        for (const Place& at : s.at)
+            if (at.file) ini = Unset(ini, KeyOf(at));
+    }
+    return ini;
+}
+
+}  // namespace rv::settings

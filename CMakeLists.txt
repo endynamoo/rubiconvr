@@ -319,6 +319,16 @@ rv_selftest(stereo_config_selftest)
 # frame's lists run again at Present with the right eye's view constants (src/render/NsReplay.cpp); pure
 # parts: the replay's plan (src/nstereo/ReplayPlan.h), the right eye's constants (src/nstereo/EyePatch.h).
 target_sources(rubiconvr PRIVATE src/render/NsReplay.cpp src/render/ListMirror.cpp src/render/RootSignatures.cpp)
+# `cut`: what an eye never sees of the image is not drawn (src/nstereo/EyeCut.h, docs/GPU-COST.md). The test runs the real
+# list mirror on Direct3D's software device.
+rv_selftest(eye_cut_selftest SAFETYHOOK SOURCES src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(eye_cut_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(eye_cut_selftest PRIVATE d3d12 dxgi d3dcompiler dxguid)
+# `gputime`: each of the right eye's lists timed on the graphics card (src/render/ListTimes.cpp).
+target_sources(rubiconvr PRIVATE src/render/ListTimes.cpp)
+rv_selftest(list_times_selftest SAFETYHOOK SOURCES src/render/ListTimes.cpp src/render/ListMirror.cpp src/common/Log.cpp)
+target_compile_definitions(list_times_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(list_times_selftest PRIVATE d3d12 dxgi dxguid)
 # `depth probe` in rubiconvr_upscale.txt: what the game does with the scene's depth target (read-only; nstereo/DepthTrace.h).
 target_sources(rubiconvr PRIVATE src/render/DepthProbe.cpp)
 rv_selftest(depth_trace_selftest)
@@ -713,6 +723,7 @@ add_executable(rubiconvr_launcher WIN32
     src/launcher/Launcher.cpp
     src/launcher/Canvas2D.cpp
     src/launcher/Pages.cpp
+    src/launcher/SettingsPages.cpp
     src/launcher/Shell.cpp
     src/launcher/InstallUi.cpp
     src/launcher/InstallWin.cpp
@@ -742,11 +753,22 @@ set_target_properties(rubiconvr_launcher PROPERTIES
 # Steam's library files, the start rules, the environment block, the save backups' names, the
 # game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)
+# The player's own graphics settings back after a session (src/launcher/GraphicsSession.h).
+rv_selftest(graphics_session_selftest)
 # What a new player gets without a switch file (src/common/ShippedSwitches.h, Switches.h, launcher/SettingsStart.h): the tested set,
 # through the parts' own parsers, and who wins: a file, a .off name, a choice in launcher.ini.
 rv_selftest(shipped_switches_selftest SOURCES src/bridge/Addresses.cpp)
+# The player's settings (src/launcher/Settings.h): every value of each through launcher.ini into the parts' own parsers.
+rv_selftest(launcher_settings_selftest SOURCES src/bridge/Addresses.cpp)
+# Their pages, and the Controls page (src/launcher/SettingsPages.h, ControlsPage.h). A program of its own: the mod and the kit both have an rv::ui.
+rv_selftest(settings_pages_selftest)
 # The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
 rv_selftest(launcher_shell_selftest)
+# The canvas that really draws (src/launcher/Canvas2D.cpp), in memory.
+rv_selftest(launcher_canvas_selftest)
+target_sources(launcher_canvas_selftest PRIVATE src/launcher/Canvas2D.cpp)
+target_compile_definitions(launcher_canvas_selftest PRIVATE NOMINMAX UNICODE _UNICODE RV_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
+target_link_libraries(launcher_canvas_selftest PRIVATE d2d1 dwrite windowscodecs ole32)
 # Installing, updating and removing the mod, and the checks before a start (src/launcher/Install.h, Update.h,
 # Preflight.h, Setup.h): files in memory, a made-up GitHub.
 rv_selftest(install_selftest)

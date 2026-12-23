@@ -19,10 +19,10 @@ inline Stand ExampleStand(Stage stage) {
     Stand s;
     s.stage = stage;
     const auto nothing = [] {};
-    s.findings = {{Level::Good, L"Game", L"Found, version 1.0.9"},
-                  {Level::Good, L"Headset", L"Virtual Desktop, Quest 3"},
-                  {Level::Good, L"Saves", L"Backed up before each start"},
-                  {Level::Good, L"Mod", L"0.1.0, every file as it should be"}};
+    s.findings = {{Level::Good, L"Game", L"Found"},
+                  {Level::Good, L"Version", L"1.9.0.0"},
+                  {Level::Good, L"Headset", L"Meta Quest 3"},
+                  {Level::Good, L"Mod", L"0.1.0"}};
     switch (stage) {
         case Stage::Looking:
             s.line = L"Looking for the game.";
@@ -33,6 +33,7 @@ inline Stand ExampleStand(Stage stage) {
             s.line = L"Armored Core VI was not found in your Steam libraries. Choose the folder it is in.";
             s.big = {L"Browse", nothing};
             s.findings[0].level = Level::Bad, s.findings[0].text = L"Not found";
+            s.findings[1].level = Level::Wait, s.findings[1].text = L"No game yet";
             s.findings[3].level = Level::Wait, s.findings[3].text = L"Not installed yet";
             break;
         case Stage::NotInstalled:
@@ -82,7 +83,7 @@ public:
         std::function<Start(const std::function<void(const std::wstring&)>& say)> start;
         std::function<void()> beforeStart;  // the pages save
         std::function<void()> ended;        // the game has ended
-        std::wstring version;               // "0.1.0"
+        std::wstring name, version;         // "Grid 135 Cleanup", "Alpha release candidate 1  ·  0.1.0"
     };
 
     HomePage(Host& host, Parts parts) : host_(host), parts_(std::move(parts)) {}
@@ -119,18 +120,20 @@ public:
         constexpr float kBig = 76;
         const float lineH = kit.canvas().Measure(line, Type::Body, text).h;
         const float under = busy ? 16.0f : failed || !s.second.word.empty() ? 14 + look::kButtonH : 0.0f;
-        const Rect top = kit.Area(std::max(wide ? 268.0f : 0.0f, 34 + 4 + 17 + 38 + kBig + 18 + lineH + under));
+        const Rect top = kit.Area(std::max(wide ? 268.0f : 0.0f, 34 + 6 + 18 + 4 + 17 + 30 + kBig + 18 + lineH + under));
         if (wide && kit.Drawing()) {
-            const float open = s.Installed() ? 1.0f : s.stage == Stage::Installing ? 0.15f + 0.85f * std::max(0.0f, s.part) : 0.12f;
-            const bool lit = s.Installed() && s.stage != Stage::Wrong && !failed;
-            art::Eye(kit.canvas(), {top.Right() - 260, top.y, 260, 260}, open, lit);
+            const bool ready = s.Installed() && s.stage != Stage::Wrong && !failed;
+            const float part = ready ? 1.0f : s.stage == Stage::Installing ? std::max(0.0f, s.part) : 0.0f;
+            art::Eye(kit.canvas(), {top.Right() - 260, top.y, 260, 260}, part, ready ? 0.94f : 0.3f + 0.4f * part);
         }
 
         kit.Begin(L"stand", {top.x - 8, top.y - 8, text + 16, top.h + 16}, false, 8, 8);
         kit.Say(L"Rubicon Eyes", look::kText, Type::Title);
+        kit.Space(6);
+        kit.Say(parts_.name, look::kText, Type::Head);
         kit.Space(4);
-        kit.Say(L"Armored Core VI in VR   \u00B7   " + parts_.version, look::kDim, Type::Small);
-        kit.Space(38);
+        kit.Say(parts_.version, look::kDim, Type::Small);
+        kit.Space(30);
 
         const bool play = !s.big.press;
         const bool usable = !busy && (s.big.press || s.stage == Stage::Ready || s.stage == Stage::UpdateThere);
@@ -168,7 +171,8 @@ private:
         if (s.findings.empty()) return;
         kit.Head(L"Check");
         kit.Space(10);
-        const int across = kit.Width() >= 640 ? std::min<int>(4, static_cast<int>(s.findings.size())) : 2;
+        const int count = static_cast<int>(s.findings.size());
+        const int across = kit.Width() < 640 ? 2 : count > 4 && count % 4 == 1 ? 3 : std::min(4, count);  // never one alone
         const float w = (kit.Width() - look::kGapWide * static_cast<float>(across - 1)) / static_cast<float>(across);
         float h = 0;
         bool fixes = false;

@@ -65,8 +65,9 @@ struct PartTrack {
 };
 
 // What a good track has: from a little before the reload (0.1 s is enough) until the gun has been still again for a tenth of
-// the reload, at most to at = 2.5. One that breaks off earlier, or in which the weapon changes, is handed over all the same:
-// BuildPlan says why it makes no plan of it. A reload that is held (`hold on`) is a good track too: `at` runs on, `count` stands.
+// the reload, at most to at = 2.5 (without the time in which the count was held). One that breaks off earlier, or in which the
+// weapon changes, is handed over all the same: BuildPlan says why it makes no plan of it. A reload that is held (`hold on`) is a
+// good track too: `at` runs on, `count` stands, and Unheld takes that out again.
 
 // ---- What came of it --------------------------------------------------------------------------------------------------
 
@@ -972,7 +973,7 @@ inline void FindSlide(const Work& w, const std::vector<uint8_t>& taken, PlanMade
 
 // ---- The plan ---------------------------------------------------------------------------------------------------------
 
-inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int size) {
+inline PlanMade MakePlanAsItIs(const PartTrack& track, uint32_t weapon, Feed feed, int size) {
     PlanMade r;
     r.plan.weapon = weapon;
     r.plan.seconds = track.seconds;
@@ -984,7 +985,7 @@ inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int
     r.clock = w.ClockOf();
     r.wantsFree = r.clock != PlanMade::Clock::Unknown;  // until there is a plan
     if (r.clock == PlanMade::Clock::Count) {
-        r.why = "the reload was held and nothing moved meanwhile: its parts wait for the count, so one reload has to run free";
+        r.why = "the reload was held and nothing moved meanwhile, and it was not seen to its end";
         return r;
     }
     if (track.stand.size() != w.bones || track.stood.size() != w.bones) {
@@ -1014,6 +1015,49 @@ inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int
     if (r.why.empty() && !r.plan.parts) planning::FindSlide(w, taken, &r);
     r.plan.ok = r.why.empty();
     r.wantsFree = r.wantsFree && !r.plan.ok;
+    return r;
+}
+
+// A held reload whose parts wait for the count, as if nobody had held it: the time in which the count stood is taken out. Run 72
+// has the same rifle held for 3.8 s and then not at all: at the same count its bones stand at the same places, to the millimetre,
+// until 1.35 of its 1.5 s; the last of it closes some 0.07 s sooner. So the player's own first reload teaches as much as the game's.
+// A count that was put forward meanwhile, or to its end, leaves a gap, and WhyNotWhole says so.
+inline PartTrack Unheld(PartTrack t) {
+    std::vector<TrackSample> out;
+    out.reserve(t.sample.size());
+    bool ran = false;
+    float most = 0, was = 0;  // the count's farthest, and the `at` of the newest sample with one
+    for (TrackSample& s : t.sample) {
+        const float at = s.at;
+        if (s.count >= 0) {
+            was = at;
+            if (ran && s.count <= most) continue;  // it stands, or is put back by a frame's worth
+            s.at = most = s.count;
+            ran = true;
+        } else if (ran) {
+            s.at = std::max(most, 1.0f) + (at - was);
+        }
+        if (out.empty() || s.at > out.back().at) out.push_back(std::move(s));
+    }
+    t.sample = std::move(out);
+    return t;
+}
+
+inline constexpr float kOwnClock = 2.5f;  // reloads' lengths: a part that moves by its own clock while the count is held has come home by then
+
+inline PlanMade MakePlan(const PartTrack& track, uint32_t weapon, Feed feed, int size) {
+    PlanMade r = MakePlanAsItIs(track, weapon, feed, size);
+    if (r.clock == PlanMade::Clock::Count) {
+        const PartTrack whole = Unheld(track);
+        if (whole.sample.empty() || whole.sample.back().at < 1) return r;
+        r = MakePlanAsItIs(whole, weapon, feed, size);
+        r.clock = PlanMade::Clock::Count;
+        r.wantsFree = !r.plan.ok && track.measured && !track.stand.empty();
+    } else if (r.clock == PlanMade::Clock::Own && track.sample.back().at > kOwnClock) {
+        PartTrack early = track;
+        std::erase_if(early.sample, [](const TrackSample& s) { return s.at > kOwnClock; });
+        r = MakePlanAsItIs(early, weapon, feed, size);
+    }
     return r;
 }
 

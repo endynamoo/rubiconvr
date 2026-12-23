@@ -3,11 +3,16 @@
 
 #include "launcher/InstallUi.h"
 #include "launcher/LaunchRules.h"
+#include "launcher/MakeSettingsPages.h"
 #include "launcher/Start.h"
 #include "mod_version.h"
 
 namespace rv::ui {
 namespace {
+
+// This release's name and stage: shown under the title of Home and in Help.
+constexpr wchar_t kReleaseName[] = L"Grid 135 Cleanup";
+constexpr wchar_t kReleaseStage[] = L"Alpha release candidate 1";
 
 constexpr wchar_t kSource[] = L"https://github.com/endynamoo/rubiconvr";
 
@@ -40,7 +45,7 @@ public:
 
         kit.Head(L"About");
         kit.Space(8);
-        kit.Say(L"Rubicon Eyes " + Version() + L" is a fan-made VR mod, free and open source (MIT licence). It plays offline only, "
+        kit.Say(L"Rubicon Eyes " + Version() + L", \"" + kReleaseName + L"\", is a fan-made VR mod, free and open source (MIT licence). It plays offline only, "
                 L"without the anti-cheat, and never touches it. Steam's own Play button still starts the normal game. "
                 L"The mod is not made or supported by the makers of the game.");
         kit.Space(14);
@@ -88,12 +93,18 @@ Pages MakePages(Host& host, std::function<void()> beforeStart) {
     };
     parts.ended = [] { start::PutBackGraphics(); };
     parts.beforeStart = std::move(beforeStart);
-    parts.version = HelpPage::Version();
+    parts.name = kReleaseName;
+    parts.version = std::wstring(kReleaseStage) + L"   \u00B7   " + HelpPage::Version();
 
     Pages pages;
     auto home = std::make_unique<HomePage>(host, std::move(parts));
     pages.home = home.get();
     pages.all.push_back(std::move(home));
+    pages.all.push_back(MakeGraphicsPage(host));
+    pages.all.push_back(MakeHeadsetPage(host));
+    pages.all.push_back(MakeComfortPage(host));
+    pages.all.push_back(MakeCombatPage(host));
+    pages.all.push_back(MakeControlsPage(host));
     pages.all.push_back(MakeSystemPage(host));
     pages.all.push_back(MakeUpdatePage(host));
     pages.all.push_back(std::make_unique<HelpPage>(host));

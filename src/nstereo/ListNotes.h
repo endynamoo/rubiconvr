@@ -42,6 +42,17 @@ struct ListNotes {
     uint32_t shadowPasses = 0, otherPasses = 0;
     uint32_t scenePasses = 0;  // passes with the screen-sized depth target (the scene's own drawing)
     reload::DepthVote depths;  // the depth targets of the picture's shape, only while magazines are drawn
+    // For `hudonce` (docs/GPU-COST.md): passes into the VR UI's own texture (ui/UiSplit.h), and everything that is not surely
+    // the HUD's (a target of the screen's shape or not known, a depth target alone, compute work, a picture copied). What is in
+    // neither are the HUD's small pictures (text, icons).
+    uint32_t uiPasses = 0, otherWork = 0;
+    // Its targets, for `gputime`'s log only.
+    struct Drawn {
+        uint32_t w = 0, h = 0, times = 0;
+        int format = 0;
+        bool color = false, depth = false;
+    };
+    std::vector<Drawn> drawn;
 
     // For the log: what was bound (every bind, noted or not), and how.
     struct Counts {
@@ -53,13 +64,15 @@ struct ListNotes {
     } counts;
 
     bool ShadowOnly() const { return shadowPasses > 0 && otherPasses == 0; }
+    bool HudOnly() const { return uiPasses > 0 && otherWork == 0 && counts.indirect == 0; }
 
     // The list starts again.
     void Begin() {
         transitions.clear();
         binds.clear();
         tables.clear();
-        shadowPasses = otherPasses = scenePasses = 0;
+        shadowPasses = otherPasses = scenePasses = uiPasses = otherWork = 0;
+        drawn.clear();
         depths.Clear();
         counts = Counts{};
         for (Side& s : side_) s = Side{};
@@ -94,6 +107,15 @@ struct ListNotes {
             last = {gpu, layout};
         }
         if (tables.size() < kMostBinds) tables.push_back({gpu, layout});
+    }
+
+    void Draws(uint32_t w, uint32_t h, int format, bool color, bool depth) {
+        for (Drawn& d : drawn) {
+            if (d.w != w || d.h != h || d.format != format || d.color != color || d.depth != depth) continue;
+            ++d.times;
+            return;
+        }
+        if (drawn.size() < 32) drawn.push_back({w, h, 1, format, color, depth});
     }
 
     // A buffer bound by its address: `count` kCountRootCbv, kCountRootSrv or kCountRootUav.

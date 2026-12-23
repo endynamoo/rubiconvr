@@ -23,9 +23,11 @@ enum class Arm : int { Left = 0, Right = 1 };
 inline constexpr int kArms = 2;
 inline constexpr Arm Other(Arm a) { return a == Arm::Left ? Arm::Right : Arm::Left; }
 
-// How a weapon takes ammunition: only Magazine and Single are reloaded by hand.
+// How a weapon takes ammunition: only Magazine is reloaded by hand. All others are the game's from first to last: what heats or
+// recharges, a blade, a shield, and Single as well, which is empty after every shot (shotguns, bazookas, grenade launchers): a
+// shell from the hip each time would be work and no fight. Their reload is never held, their trigger never kept from the game.
 enum class Feed : uint8_t { Unknown, None, Magazine, Single, Heat, Melee };
-inline constexpr bool ByHand(Feed f) { return f == Feed::Magazine || f == Feed::Single; }
+inline constexpr bool ByHand(Feed f) { return f == Feed::Magazine; }
 
 struct Ammo {
     bool ok = false;         // read this frame
