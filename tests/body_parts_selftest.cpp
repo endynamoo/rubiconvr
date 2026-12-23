@@ -349,9 +349,9 @@ int main() {
         Check(HeldOf(fistGun) == Held::Melee && HeldOf(dark) == Held::Unknown, "that row with a model is a weapon; nothing read at all: not known, held as a gun");
         HeldJudge j;
         Check(j.Look(gun) && j.Now() == Held::Gun && j.Id() == 10020100 && !j.Look(gun), "a weapon is known at the first look, and said once");
-        Check(!j.Look(none) && !j.Look(none) && j.Now() == Held::Gun && !j.Look(gun), "two looks without it (a change going on): still there");
+        Check(!j.Look(none) && j.Now() == Held::Gun && !j.Look(gun) && !j.Look(none) && j.Now() == Held::Gun && !j.Look(gun), "one look without it (a change going on): still there");
         Check(!j.Look(dark) && j.Now() == Held::Gun, "a look that failed says nothing");
-        Check(!j.Look(none) && !j.Look(none) && j.Look(none) && j.Now() == Held::Bare && j.Id() == 0, "thrown away: the hand is bare after three looks");
+        Check(!j.Look(none) && j.Look(none) && j.Now() == Held::Bare && j.Id() == 0, "thrown away: the hand is bare after two looks");
         Check(j.Look(blade) && j.Now() == Held::Melee, "another weapon out of the bay: known at once");
         // The hand itself.
         for (const bool left : {true, false}) {

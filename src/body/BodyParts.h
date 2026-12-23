@@ -196,7 +196,7 @@ inline Held HeldOf(const HeldLook& l) {
 // A hand is bare only after a few looks that say so (a weapon that is just being changed is not gone); a weapon is there at once.
 class HeldJudge {
 public:
-    static constexpr int kLooks = 3;
+    static constexpr int kLooks = 2;                     // a quarter of a second apart
     void Reset() { *this = HeldJudge{}; }
     // True when what the hand holds is another thing than before.
     bool Look(const HeldLook& l) {
@@ -204,7 +204,7 @@ public:
         bare_ = h == Held::Bare ? bare_ + 1 : 0;
         if (h == Held::Bare && bare_ < kLooks) return false;
         // A look that failed says nothing: what is known stands.
-        if (h == Held::Unknown && now_ != Held::Unknown && ++blind_ < 50) return false;
+        if (h == Held::Unknown && now_ != Held::Unknown && ++blind_ < 20) return false;
         if (h != Held::Unknown) blind_ = 0;
         const int id = l.slotRead && h != Held::Bare ? l.id : 0, type = id ? l.type : -1;
         if (seen_ && h == now_ && id == id_ && type == type_) return false;
