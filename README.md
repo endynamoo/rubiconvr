@@ -14,6 +14,14 @@ better, so that it feels like a game made for VR.
 - **A modern character controller.** You walk where you face, your AC's arms are your arms, and your head steers the
   assault boost. How your AC moves and answers you is built for VR, not carried over from a gamepad.
 
+## Install
+
+1. Download the zip from [the releases page](https://github.com/endynamoo/rubiconvr/releases) and unpack it.
+2. Open `RubiconVR.exe` and press **Install**.
+3. Connect your headset and press **Play**.
+
+Windows warns you, the game is not found, you want to do it by hand or take it out again: [docs/INSTALL.md](docs/INSTALL.md).
+
 ## Developer preview: the alpha is planned for Friday, December 25
 
 Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
@@ -187,6 +195,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 📖 **Two guides:** [docs/INSTALL.md](docs/INSTALL.md) for putting the mod in, by the launcher or by hand, and taking it out again;
+  [docs/BUILDING.md](docs/BUILDING.md) for building it yourself. This page keeps the three lines you need (#?).
 - 🧪 **More of the processor left to the game (untested in the headset):** the thread that watches the game's camera rests for the part of
   each frame in which the game cannot write it, and the one that holds your arms in place takes less from the game's threads
   beside it; files and the log are written by threads no frame waits for. `rest off` in
@@ -708,17 +718,8 @@ finished mod, not as sound files on their own. If you want them, get the bundle 
 
 ## Building
 
-Visual Studio 2026 (C++ desktop) and CMake 3.25 or later:
-
-```
-cmake -S . -B build -G "Visual Studio 18 2026" -A x64
-cmake --build build --config Release -- -m
-powershell -File tools\run_selftests.ps1
-powershell -File tools\check_formats.ps1
-```
-
-`build\bin\rubiconvr.asi` is the mod; loaded into the game, it writes `rubiconvr.log` next to the
-game's executable. Third-party code is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+From a fresh clone to a mod that runs, step by step: [docs/BUILDING.md](docs/BUILDING.md). Third-party code is listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Licence
 

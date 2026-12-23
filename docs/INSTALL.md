@@ -66,8 +66,16 @@ somebody it does not know. It is not a finding that something is wrong, and it i
 With more than one of our zips in the folder, look by eye: `Get-FileHash .\RubiconVR-v*.zip` shows each zip's checksum, and `SHA256SUMS.txt` has the right one.
 Capital or small letters make no difference.
 
-If there is no *Run anyway*, or a virus scanner complains, read [TRUST.md](TRUST.md#windows-or-a-scanner-complains). Please don't switch your
-protection off for us.
+If there is no *Run anyway*, Windows' Smart App Control may be on; unsigned programs cannot run there. Please don't switch it off for us.
+
+**Windows Defender or another scanner calls one of our files a virus.** That can happen, and to `rubiconvr.asi` more than to anything else: the launcher loads it
+into another program, and some malware does the same. A name that ends in `!ml` is a guess by machine learning. The scanner can be wrong, and it can be
+right about a file that is not ours. So:
+
+1. Leave the file blocked. Don't switch the scanner off, and don't make an exception for us.
+2. Compare the checksum as above. `False`: delete the zip, it is not what we published.
+3. `True`: [tell us in an issue](https://github.com/endynamoo/rubiconvr/issues), with the scanner's name, the name it gave and the file. We look into it and
+   report it to the scanner's maker. Until that is settled, it is your choice to wait. More in [TRUST.md](TRUST.md#windows-or-a-scanner-complains).
 
 ## By hand
 
