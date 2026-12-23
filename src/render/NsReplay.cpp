@@ -38,6 +38,7 @@
 #include "nstereo/EyePatch.h"
 #include "nstereo/EyeScan.h"
 #include "nstereo/LoadWatch.h"
+#include "nstereo/PatchApply.h"
 #include "nstereo/PngWrite.h"
 #include "nstereo/ReplayPlan.h"
 #include "nstereo/BoundPlaces.h"
@@ -506,6 +507,7 @@ std::atomic<uint64_t> g_measuredAt{0};
 
 std::atomic<bool> g_slowScan{false};    // `slowscan`: the scan without the prefilter (the reference; 30 ms a frame)
 std::atomic<bool> g_verifyFast{false};  // `verifyfast`: every 16th frame both scans run and their plans are compared
+std::atomic<bool> g_fastPatch{true};    // `fastpatch off`: the writes one by one, as before (nstereo/PatchApply.h)
 
 // The worker's own memory (RunJob runs on one thread).
 struct Scratch {
@@ -655,22 +657,10 @@ void PlanJob(const Job& job, Scratch* s, nstereo::ScanPlan* plan, double* readMs
 std::mutex g_lastRegionsMutex;
 std::vector<Range> g_lastRegions;  // the last job's ranges (the search says whether a hit was in them)
 
-// Everything put back, where our value is still there. Returns the places where it was not (the game wrote them
-// while the right eye's lists ran: those lists may have read the next frame's value).
-uint64_t RestoreRegions(const std::vector<Saved>& saved) {
-    uint64_t lost = 0;
-    for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
-        if (TryEqual(reinterpret_cast<const uint8_t*>(it->at), it->patched, it->size))
-            TryWrite(reinterpret_cast<uint8_t*>(it->at), it->original, it->size);
-        else
-            ++lost;
-    }
-    return lost;
-}
-
 // ---- The skipped places, and the places nothing of the right eye binds (nstereo/BoundPlaces.h, the log's) -------
 
-nstereo::SkipBook g_skipBook;  // the worker's
+std::mutex g_skipMutex;
+nstereo::SkipBook g_skipBook;  // g_skipMutex: the worker's, read by the Keeper once a second
 
 // This frame's skipped places (`which`: their records), noted once the queue has gone on.
 void NoteSkipped(const Job& job, const std::vector<Saved>& recs, const std::vector<uint32_t>& which, int64_t readQpc,
@@ -692,6 +682,7 @@ void NoteSkipped(const Job& job, const std::vector<Saved>& recs, const std::vect
                 n.descriptorAge = static_cast<int32_t>(c.age);
         notes.push_back(n);
     }
+    std::lock_guard skipLock(g_skipMutex);
     g_skipBook.Frame(notes, Ms(readQpc - job.madeQpc), Ms(writeQpc - job.madeQpc));
 }
 
@@ -852,13 +843,15 @@ void RunJob(const Job& job, HANDLE event) {
     static Scratch scratch;
     static nstereo::ScanPlan plan;
     double waited = 0, waited2 = 0, readMs = 0, matchMs = 0, applyMs = 0, restoreMs = 0;
-    std::vector<Saved> saved;
+    static nstereo::Applied applied;
+    const std::vector<uint32_t>&saved = applied.written, &skipped = applied.skipped;  // records of the plan
+    const bool fastPatch = g_fastPatch.load(std::memory_order_relaxed);
     uint64_t counts[nstereo::kPatchKinds] = {};
     uint64_t bytes = 0, candidates = 0, stale = 0, overwritten = 0;
-    static std::vector<uint32_t> skipped;  // the records skipped
     static UnboundLook look;
     static uint32_t lookCount = 0;
-    skipped.clear();
+    applied.written.clear();
+    applied.skipped.clear();
     scratch.ranges = nullptr;  // it pointed into the last job
     look.ran = false;
     int64_t writeQpc = 0;
@@ -905,21 +898,13 @@ void RunJob(const Job& job, HANDLE event) {
         bytes = plan.bytes;
         candidates = plan.candidates;
         diag = plan.diag;
-        saved.reserve(plan.recs.size());
         writeQpc = t0;
-        for (const Saved& rec : plan.recs) {
-            uint8_t* at = reinterpret_cast<uint8_t*>(rec.at);
-            // Only where the game's bytes are still the ones the plan was made from (the scan read them a few
-            // milliseconds ago; a place the game has written since is the next frame's: left alone). What the
-            // frame's lists bind is not the game's to write before the replay is done, so none should be (8u).
-            if (TryEqual(at, rec.original, rec.size) && TryWrite(at, rec.patched, rec.size)) {
-                saved.push_back(rec);
-                ++counts[rec.kind];
-            } else {
-                ++stale;
-                skipped.push_back(static_cast<uint32_t>(&rec - plan.recs.data()));
-            }
-        }
+        // Only where the game's bytes are still the ones the plan was made from (the scan read them a few
+        // milliseconds ago; a place the game has written since is the next frame's: left alone). What the
+        // frame's lists bind is not the game's to write before the replay is done, so none should be (8u).
+        nstereo::ApplyPlan(plan.recs, fastPatch, &applied);
+        for (const uint32_t i : saved) ++counts[plan.recs[i].kind];
+        stale = skipped.size();
         for (size_t i = 0; i < scratch.regions.size(); ++i)
             if (scratch.regions[i].any) Learn((*scratch.ranges)[scratch.rangeOf[i]]);
         applyMs = Ms(Qpc() - t0);
@@ -979,7 +964,7 @@ void RunJob(const Job& job, HANDLE event) {
     }
     {
         const int64_t t0 = Qpc();
-        overwritten = RestoreRegions(saved);
+        overwritten = nstereo::RestorePlan(plan.recs, saved, fastPatch);  // where our value is still there
         restoreMs = Ms(Qpc() - t0);
     }
     if (flicker::Asked()) {  // before signalD, so before the frame's images can be picked for the headset
@@ -1632,7 +1617,10 @@ void LogSecond() {
             static_cast<unsigned long long>(c.fellBack), static_cast<unsigned long long>(c.scanLast),
             static_cast<unsigned long long>(c.jobs));
         // Which places were skipped (docs/NATIVE-STEREO-RESEARCH.md 8u): none should be.
-        const std::string skippedText = g_skipBook.Take();
+        const std::string skippedText = [] {
+            std::lock_guard lock(g_skipMutex);
+            return g_skipBook.Cut();
+        }().Take();
         if (!skippedText.empty()) Log("native: skipped: %s", skippedText.c_str());
         static uint64_t lastTables[4] = {};
         const uint64_t tables[4] = {g_tablesKnown.load(std::memory_order_relaxed), g_tablesUnknown.load(std::memory_order_relaxed),
@@ -1802,6 +1790,10 @@ void ReadSwitch(bool first) {
         Log("native: scan: slowscan %s (the scan without the prefilter, as before: about 30 ms a frame); verifyfast %s "
             "(every 16th frame both scans run and their plans are compared: a hitch on those frames)",
             p.config.slowScan ? "ON" : "off", p.config.verifyFast ? "ON" : "off");
+    g_fastPatch.store(!there || p.config.fastPatch, std::memory_order_release);
+    if (eyes)
+        Log("native: speed: fastpatch %s (the writes for the right eye and their undoing, eight places at a time)",
+            p.config.fastPatch ? "on" : "OFF");
     g_skipFirst.store(there ? p.config.skipFirst : -1, std::memory_order_release);
     g_skipLast.store(there ? p.config.skipLast : -1, std::memory_order_release);
     if (there && p.config.noPause) g_patchPausedUntil.store(0, std::memory_order_release);
@@ -1922,6 +1914,33 @@ void EndStall(void* fence, uint32_t thread) {
         g_stall.LearnedMs(), n, GetCurrentThreadId() == thread ? "" : " by the worker");
 }
 
+// The switch file every 250 ms, the second's lines, the fences every 10 s and the device once a second: files and text, on a thread of
+// their own. On the worker they came between two jobs, with the graphics queue waiting for the next one (docs/FRAME-PACING.md). A switch
+// may change during a job now: a job takes `fastpatch` once, the other words were already read by the game's threads at any moment.
+DWORD WINAPI Keeper(void*) {
+    const exiting::ThreadScope scope("native stereo's log");
+    uint64_t lastSecond = GetTickCount64(), lastFences = lastSecond;
+    while (!exiting::Leaving()) {
+        Sleep(50);
+        const uint64_t now = GetTickCount64();
+        static uint64_t lastFile = 0;
+        if (now - lastFile >= 250) {
+            lastFile = now;
+            ReadSwitch(false);
+        }
+        if (now - lastSecond >= 1000) {
+            lastSecond = now;
+            LogSecond();
+            CheckDevice();
+        }
+        if (now - lastFences >= 10000) {
+            LogFences(static_cast<double>(now - lastFences) / 1000.0);
+            lastFences = now;
+        }
+    }
+    return 0;
+}
+
 DWORD WINAPI Worker(void*) {
     const exiting::ThreadScope scope("native stereo");
     g_stall.SetRate(g_qpcPerMs);
@@ -1931,7 +1950,8 @@ DWORD WINAPI Worker(void*) {
     nstereo::Crew crew(kScanHelpers);  // gone before this thread is
     crew.EachThread([](void* t) { SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL); });
     g_crew = &crew;
-    uint64_t lastSecond = GetTickCount64(), lastFile = 0, lastDiscover = 0, lastFences = GetTickCount64();
+    if (HANDLE t = CreateThread(nullptr, 0, Keeper, nullptr, 0, nullptr)) CloseHandle(t);
+    uint64_t lastDiscover = 0;
     while (!exiting::Leaving() || g_jobsQueued.load(std::memory_order_acquire) > 0) {
         Job job;
         bool have = false;
@@ -1963,10 +1983,6 @@ DWORD WINAPI Worker(void*) {
             }
         }
         const uint64_t now = GetTickCount64();
-        if (now - lastFile >= 250) {
-            lastFile = now;
-            ReadSwitch(false);
-        }
         // Discovery reads for up to 200 ms: on a thread of its own, like the search. (On this thread it held the
         // next frame's job, and with it the GPU's queue, for as long: a hitch every 2 s whenever a frame took over
         // 5 ms.)
@@ -2004,15 +2020,6 @@ DWORD WINAPI Worker(void*) {
                 nullptr, 0, nullptr);
             if (t) CloseHandle(t);
             else searching.store(false);
-        }
-        if (now - lastSecond >= 1000) {
-            lastSecond = now;
-            LogSecond();
-            CheckDevice();
-        }
-        if (now - lastFences >= 10000) {
-            LogFences(static_cast<double>(now - lastFences) / 1000.0);
-            lastFences = now;
         }
     }
     return 0;

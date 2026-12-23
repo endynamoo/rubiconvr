@@ -19,6 +19,7 @@
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
 #include "input/PlayButtons.h"
+#include "input/StickDpad.h"
 #include "render/CamWrite.h"
 #include "render/FramePace.h"
 #include "roomscale/RoomScaleInput.h"
@@ -41,7 +42,9 @@ bool g_ready = false;
 bool g_wasFocused = false;
 uint16_t g_previousButtons = 0;
 padmap::PlayButtons g_playButtons;
+padmap::StickDpad g_stickDpad;
 uint64_t g_profileCheckAt = 0;
+std::atomic<buttonart::Family> g_family{buttonart::Family::Touch};  // CurrentFamily
 int g_changesLogged = 0;
 padmap::XPad g_lastLogged;
 
@@ -214,9 +217,36 @@ void CheckProfiles(XrSession session) {
         if (XR_FAILED(xrGetCurrentInteractionProfile(session, g_hands[hand], &state))) continue;
         if (state.interactionProfile != g_profiles[hand]) {
             g_profiles[hand] = state.interactionProfile;
-            Log("xr input: the %s hand is bound as %s", hand == 0 ? "left" : "right",
-                PathText(state.interactionProfile).c_str());
+            const std::string name = PathText(state.interactionProfile);
+            Log("xr input: the %s hand is bound as %s", hand == 0 ? "left" : "right", name.c_str());
+            // No profile: that controller sleeps or was put down, and its pictures stay.
+            if (state.interactionProfile == XR_NULL_PATH) continue;
+            const buttonart::Family family = buttonart::FamilyOf(name.c_str());
+            if (g_family.exchange(family, std::memory_order_relaxed) != family) Log("xr input: the buttons are drawn as %s", buttonart::FamilyName(family));
         }
+    }
+}
+
+// The right stick's up and down in play: the game's D-pad (input/StickDpad.h). `stick`: as OpenXR gives it.
+void StickAsDpad(const XrVector2f& stick, bool click, bool play, padmap::XPad* pad) {
+    if (!handtrack::Words().stickDpad) {
+        g_stickDpad.Reset();
+        return;
+    }
+    const padmap::StickDpad::Out d = g_stickDpad.Step(stick.x, stick.y, click, play, static_cast<double>(pace::NowNs()) * 1e-6);
+    pad->buttons = static_cast<uint16_t>(pad->buttons | d.buttons);
+    if (d.holdY) pad->ry = 0;
+    if (d.holdX) pad->rx = 0;
+    if (d.pushed) {
+        // One tick in the hand that did it, the repair kit's the harder one.
+        Vibrate(1, d.pushed > 0 ? 0.8f : 0.45f, d.pushed > 0 ? 40.0f : 25.0f);
+        Log("xr input: the right stick pushed %s (%+.2f, %+.2f): the game's D-pad %s", d.pushed > 0 ? "up" : "down", stick.x, stick.y,
+            d.pushed > 0 ? "up, the repair kit" : "down, the scan");
+    }
+    static int refused = 0;
+    if (d.refused != padmap::StickDpad::Why::None && refused < 60) {
+        ++refused;
+        Log("xr input: the right stick at (%+.2f, %+.2f) is no push: %s", stick.x, stick.y, padmap::WhyText(d.refused));
     }
 }
 
@@ -287,6 +317,7 @@ bool Create(XrInstance instance, XrSession session) {
 
 void Sync(XrSession session) {
     if (!g_ready) return;
+    handtrack::Start();  // the words
     XrActiveActionSet active{g_set, XR_NULL_PATH};
     XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
     sync.countActiveActionSets = 1;
@@ -303,6 +334,7 @@ void Sync(XrSession session) {
     if (!focused) {
         g_previousButtons = 0;
         g_playButtons.Reset();
+        g_stickDpad.Reset();
         HandTouch none;
         none.tickMs = GetTickCount64();
         g_touchBox.Write(none);
@@ -352,7 +384,9 @@ void Sync(XrSession session) {
                                                                                  : kGripOpen;
     g_touchBox.Write(touch);
     padmap::XPad mine = pad;
-    mine.buttons = g_playButtons.Step(pad.buttons, camwrite::AcEyesOn() && !stereo::gameeyes::SceneStill());  // B dodges in play
+    const bool play = camwrite::AcEyesOn() && !stereo::gameeyes::SceneStill();
+    mine.buttons = g_playButtons.Step(pad.buttons, play);  // B dodges in play
+    StickAsDpad(right, c.rightStickClick, play, &mine);
     Publish(mine, true);
 
     // The first button and trigger changes, for the first test's log (then quiet).
@@ -548,5 +582,7 @@ void Destroy() {
 }
 
 bool NewestPad(padsnapshot::Published& out) { return g_pad.Read(out); }
+
+buttonart::Family CurrentFamily() { return g_family.load(std::memory_order_relaxed); }
 
 }  // namespace rv::xrinput

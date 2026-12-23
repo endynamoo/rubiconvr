@@ -9,6 +9,7 @@
 #include <openxr/openxr.h>
 
 #include "input/PadSnapshot.h"
+#include "ui/ButtonArt.h"
 #include "xr/HandPose.h"
 #include "xr/HandTouch.h"
 
@@ -27,6 +28,10 @@ void Destroy();
 
 // The newest pad, from any thread (lock-free). False before the first sync.
 bool NewestPad(padsnapshot::Published& out);
+
+// The controllers in the player's hands, for the pictures of their buttons (ui/ButtonArt.h), from any thread. Touch until OpenXR
+// names others; a controller that sleeps or is put down changes nothing.
+buttonart::Family CurrentFamily();
 
 // --- The hands' poses (the VRIK body, body/Vrik.h) ---
 // Each headset frame after Sync, on the XR thread: both grip and both aim poses, and the head (`view`), located in `base`

@@ -89,6 +89,9 @@ struct CamConfig {
     uint32_t camMask = 0;  // 0: every live camera
     uint32_t timing = kTimingThread;
     float windowMs = 0;
+    // The watcher rests after each game write (CamTiming.h WriteRest). Only with the stereo files (`rest`), which write only over a game
+    // write; with the others ours follows the head between two of them.
+    bool rest = false;
     // The head file.
     float scale = 1.0f;
     bool position = true;
