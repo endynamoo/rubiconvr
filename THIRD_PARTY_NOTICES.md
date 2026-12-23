@@ -45,12 +45,12 @@ patches in `safetyhook.cpp` (each marked "TsushimaVR patch"); see `externals/saf
 Its SHA-256 is pinned in `tools/check_release_files.ps1`. The licence texts of everything above are in the
 release's `licences` folder.
 
-## In private test builds only, never in the repository or a public release: NVIDIA DLSS
+## In the DLSS add-on only, never in the repository or the mod's own download: NVIDIA DLSS
 
-The code can be built with NVIDIA's DLSS (`RUBICONVR_DLSS`, off by default; [docs/DLSS.md](docs/DLSS.md)). NVIDIA's headers, library and
-`nvngx_dlss.dll` are then fetched from [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS/tree/v310.9.16) into a folder outside this repository. They are
-under the NVIDIA RTX SDKs License, not under this repository's MIT licence, and so is what is built with them. Copyright (c) NVIDIA Corporation. The notices of
-the software inside NVIDIA's DLL are in `third_party/nvidia-dlss/THIRD_PARTY.txt`. NVIDIA has neither made nor endorsed this mod.
+The add-on is a zip of its own (`RubiconVR-v<version>-DLSS.zip`, [docs/DLSS.md](docs/DLSS.md)). In it are NVIDIA's `nvngx_dlss.dll`, unchanged, and our `rubiconvr_dlss.dll`, which has
+NVIDIA's NGX library linked in. Both are under the NVIDIA RTX SDKs License, not under this repository's MIT licence. Copyright (c) NVIDIA Corporation. NVIDIA's headers and library
+are fetched for the build from [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS/tree/v310.9.16) into a folder outside this repository. This software contains source code provided by
+NVIDIA Corporation. The notices of the software inside NVIDIA's DLL are in `third_party/nvidia-dlss/THIRD_PARTY.txt`. NVIDIA has neither made nor endorsed this mod.
 
 ## Sound recordings
 

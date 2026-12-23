@@ -1,0 +1,21 @@
+NVIDIA DLSS for Rubicon Eyes: the terms
+
+This add-on is a test. It lets an NVIDIA RTX card draw a sharper picture for the headset. It holds software of NVIDIA
+Corporation, which is not open source and not under the mod's MIT licence. If you fetch it, you agree to this:
+
+- You may install it and use it together with Rubicon Eyes, on a PC with an NVIDIA graphics card. For nothing else.
+- You may not pass it on, sell, rent or upload it, use it by itself or in a cloud service, change it, take it apart
+  (reverse engineer, decompile, disassemble), remove a notice from it, or get round any protection in it.
+- You may not use it where a failure could hurt someone or do great damage.
+- NVIDIA and its suppliers keep all their rights in it. They may update it over the internet, and may switch it off.
+- It comes as it is, without any warranty. As far as the law allows, neither NVIDIA nor we are liable for what comes of
+  using it.
+- You are of age where you live, or a parent or guardian agrees for you. You are not in a country under a United States
+  embargo, nor barred by United States law from receiving it.
+- These rights end when you break these terms. Then remove it. You can remove it at any time in the launcher.
+
+The whole of NVIDIA's licence, the NVIDIA RTX SDKs License, holds for you as well; where it says more or something else,
+it counts. It comes with the add-on: licences\NVIDIA-DLSS-SDK.txt
+
+NVIDIA and NVIDIA RTX are trademarks of NVIDIA Corporation. NVIDIA has neither made nor checked this mod, and does not
+sponsor or endorse it.

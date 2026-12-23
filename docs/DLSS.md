@@ -4,17 +4,19 @@ Written 2026-12-23 (feat/dlss). **DLSS has never run in this mod.** There is no 
 up to the point where NVIDIA's own library says no to a card of another maker. What only an RTX card can show is listed under
 [What has never been tried](#what-has-never-been-tried).
 
-It is a second upscaler beside FSR ([UPSCALE.md](UPSCALE.md)), behind the word `dlss` in `rubiconvr_upscale.txt`. It is in **private test builds only**: a
-public build has no line, library or file of NVIDIA's in it, and `dlss` draws as `spatial` there.
+It is a second upscaler beside FSR ([UPSCALE.md](UPSCALE.md)), behind the word `dlss` in `rubiconvr_upscale.txt`, which the launcher's Upscaling sets. It is an
+experiment, and an [add-on](#the-add-on): the mod has no line, library or file of NVIDIA's in it, and without the add-on, or on any other card, `dlss` draws as
+`spatial`.
 
 Facts marked with a number are from NVIDIA's DLSS Programming Guide 310.6.0 (its section), names and values from the headers of the DLSS SDK v310.9.16.
 Both are in [NVIDIA's repository](https://github.com/NVIDIA/DLSS/tree/v310.9.16).
 
 ## What happens with `dlss` in the file
 
-1. **At the start** the mod looks for `nvngx_dlss.dll` beside `rubiconvr.asi` and checks that NVIDIA signed it.
-2. **When the headset's session begins**: is the headset's graphics card NVIDIA's? Only then NGX, NVIDIA's library, is asked whether card, driver and Windows
-   can do DLSS, and started. On an AMD or Intel card nothing of it is ever called.
+1. **At the start** the mod looks for the add-on, `rubiconvr_dlss.dll`, and for `nvngx_dlss.dll` beside `rubiconvr.asi`, and checks that they are what they say they are
+   ([whose file it is](UPSCALE.md#whose-file-it-is-2026-12-23)). It loads neither.
+2. **When the headset's session begins**: is the headset's graphics card NVIDIA's? Only then the add-on is loaded, and NGX, NVIDIA's library in it, is asked whether
+   card, driver and Windows can do DLSS, and started. On an AMD or Intel card nothing of it is ever loaded.
 3. **Each pair of eye images** that comes with both eyes' own depth, lens and camera goes to DLSS, each eye into its own feature with its own history, then
    through our RCAS. `dlss` brings what that needs with it (`temporal on`). A pair that comes without is drawn by `spatial`, both eyes, with `edges smaa` if
    that is on; the next one starts both histories again.
@@ -93,16 +95,37 @@ Other words: `dlss_preset K` (default), `J`, `L`, `M` or `default`, NVIDIA's mod
 `dlss_single on` is the test above. `dlss_flip x`, `y` or `xy` tells DLSS the jitter with the other sign, for a picture that shakes: by the guide's words (3.7.3)
 ours is right as it is, but nobody could look. All of them are read again while you play; `dlss` itself has to be in the file when the game starts.
 
+## The add-on
+
+NVIDIA's software may not become part of an open source project (their licence, 4.e), and most players have no use for it. So it is a zip of its own beside the mod's
+in the same release, `RubiconVR-v<version>-DLSS.zip`, with exactly these files, which go beside `rubiconvr.asi`:
+
+| File | What it is |
+|---|---|
+| `rubiconvr_dlss.dll` | Our thin layer with NVIDIA's static NGX library linked in: the only file of ours with NVIDIA's code |
+| `nvngx_dlss.dll` | DLSS itself, unchanged, signed by NVIDIA |
+| `DLSS-README.txt` | What it is, whose it is, how to be rid of it ([its text](../third_party/nvidia-dlss/DLSS-README.txt)) |
+| `licences\NVIDIA-DLSS-SDK.txt` | NVIDIA's licence |
+| `licences\NVIDIA-DLSS-third-party.txt` | The notices of the software inside NVIDIA's DLL |
+
+- **The mod is one build for everybody.** It asks the add-on for one table of functions (`DlssAddon.h`): plain data, one exported function, a number that goes up with
+  every change of the table.
+- **It takes only its own.** The add-on must have the mod's version, the table's number, and in a release the hash that the mod was told when it was built
+  (`RUBICONVR_DLSS_ADDON_SHA256`). Any other is left alone, with one line that says why.
+- **Nothing in it can end the game.** It is loaded by its full path, and every call is guarded: an exception or a crash inside it ends in `spatial`; after a crash it is not
+  called again in that run.
+
 ## In the code
 
-| File, in `src/upscale/` | What it is | In a public build |
-|---|---|---|
-| `DlssMath.h` | Modes, sizes, flags, what inputs must be, each reason why not. Pure | yes, no NVIDIA code |
-| `DlssStereo.h` | What `StereoUpscale.cpp` calls | yes, every answer is no |
-| `DlssApi.h` | What we ask of NGX, as a table | no |
-| `DlssEyes` | Is it there (`Runtime`); two features, one per eye, each with its own history (3.17) (`Eyes`) | no |
-| `DlssStereo.cpp` | The file, the card, the features' own command list | no |
-| `DlssNgx` | The table with NVIDIA's library behind it. The only file that sees a header of theirs; it compares all our numbers with theirs while it compiles | no |
+| File, in `src/upscale/` | What it is |
+|---|---|
+| `DlssMath.h` | Modes, sizes, flags, what inputs must be, each reason why not. Pure |
+| `DlssApi.h` | What we ask of NGX, as a table of calls with no type of NVIDIA's |
+| `DlssEyes` | Is it there (`Runtime`); two features, one per eye, each with its own history (3.17) (`Eyes`) |
+| `DlssStereo` | What `StereoUpscale.cpp` calls: the files, the card, the features' own command list |
+| `DlssLoad` | The add-on from the mod's side: checked, loaded, guarded |
+| `DlssAddon.h` | The contract between the two |
+| `DlssAddon.cpp`, `DlssNgx`, `DlssAddon.rc` | The add-on: only with `RUBICONVR_DLSS=ON`. `DlssNgx` is the only file that sees a header of NVIDIA's; it compares all our numbers with theirs while it compiles |
 
 - NGX is not thread safe (5.2.4): it is only called on the XR thread.
 - It changes the command list's descriptor heaps, root signature and pipeline (5.4). `Record` sets our heap again, `SpatialPass::Draw` all the rest.
@@ -113,38 +136,56 @@ ours is right as it is, but nobody could look. All of them are read again while 
 
 ## Build it
 
-Off by default: `RUBICONVR_DLSS`. NVIDIA's files stay outside this repository, for their licence forbids what would make them part of an open source project (4.e).
+Off by default. `RUBICONVR_DLSS=ON` builds the add-on as well; the mod itself is the same either way.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\fetch_dlss_sdk.ps1 -Out D:\sdk\nvidia-dlss-310.9.16
 cmake -S . -B build\nvidia -DRUBICONVR_DLSS=ON -DRUBICONVR_DLSS_SDK=D:/sdk/nvidia-dlss-310.9.16
-cmake --build build\nvidia --config Release --target rubiconvr rubiconvr_launcher dlss_ngx_selftest
+cmake --build build\nvidia --config Release --target rubiconvr rubiconvr_launcher rubiconvr_dlss dlss_ngx_selftest
+powershell -ExecutionPolicy Bypass -File tools\make_dlss_package.ps1 -Sdk D:\sdk\nvidia-dlss-310.9.16 -Out D:\dlss-addon
 powershell -ExecutionPolicy Bypass -File tools\make_nvidia_test_package.ps1 -Sdk D:\sdk\nvidia-dlss-310.9.16 -Out D:\nvidia-test
 ```
 
-The first line fetches ten files from NVIDIA's repository at the tag v310.9.16 and checks the SHA-256 of each. The library is `nvsdk_ngx_s.lib`, the one for the
-static C runtime, which the mod has (5.1.1). The last line makes the tester's zip and checks it; add `-Amd` and `-Sounds` for the two files a release gets
-from elsewhere.
+The first line fetches ten files from NVIDIA's repository at the tag v310.9.16 and checks the SHA-256 of each. They stay outside this repository. The library is
+`nvsdk_ngx_s.lib`, the one for the static C runtime, which our DLLs have (5.1.1). The last two pack: the add-on alone, as a release has it, and the private tester's folder, with the
+mod and the add-on together; add `-Amd` and `-Sounds` for the two files a release gets from elsewhere.
 
-In this build `dlss` is on without a file (`src/common/ShippedSwitches.h`), and the launcher's Help page names NVIDIA. `tools\check_release_files.ps1` fails on
-such a build unless it is told `-Nvidia`, so that none gets into a release by mistake.
+`tools\check_release_files.ps1` keeps the two apart: anything of NVIDIA's in the mod's own package fails, code or licence; with `-Addon` it wants exactly the five files, NVIDIA's DLL
+and licence by their hash. The release workflow builds the add-on in a job of its own, first, and drafts both zips ([RELEASING.md](RELEASING.md)).
 
 ## NVIDIA's licence
 
-Read on 2026-12-23: *NVIDIA RTX SDKs License*, v. March 14, 2024. This is our reading, not a lawyer's.
+Read on 2026-12-23: *NVIDIA RTX SDKs License*, v. March 14, 2024, with its supplement. This is our reading, not a lawyer's. The mod's own MIT licence does not change.
 
-- **Why the DLL is in the tester's zip** instead of being fetched: we may "Distribute any software and materials within the SDK [...] as incorporated in object
-  code format into a software application" (1.c) with "material additional functionality, beyond the included portions of the SDK" (2.a). Only not "as a
-  stand-alone product" (4.b).
-- **The tester is bound too**: "subject to the terms at least as protective as the terms of this license" (2.c). So their licence is in the zip, and
-  `NVIDIA-TEST-BUILD.txt` says that NVIDIA's parts are not under our MIT licence, not to be passed on and not to be taken apart (4.a).
-- **For NVIDIA cards**: "licensed for you to develop applications only for their use in systems with NVIDIA GPUs" (supplement, 1). The zip goes to people with one.
-- **Attribution**: "you must attribute the use of the applicable SDK and include the NVIDIA Marks on splash screens, in the about box of the application (if
-  present), and in credits for game applications" (supplement, 7.1 b). The Help page, under About, and the note have it as text; we have no splash screen.
-- The guide (4.2.3) asks for the notices of the software inside the DLL: `third_party/nvidia-dlss/THIRD_PARTY.txt`.
+| Clause | What it says | What we do |
+|---|---|---|
+| 1.c | We may "Distribute any software and materials within the SDK [...] as incorporated in object code format into a software application" | The add-on is part of the mod, for the mod alone |
+| 2.a | "An application must have material additional functionality, beyond the included portions of the SDK." | A whole VR mod; DLSS is one way it can draw |
+| 2.b | The notice "This software contains source code provided by NVIDIA Corporation." with derivative works of their sample code | We have none of their sample code; their helper headers are compiled in, so the notice is in `DLSS-README.txt` and in the DLL's own details |
+| 2.c | "terms at least as protective as the terms of this license", with the grant, the restrictions and NVIDIA's rights; protect the users' privacy | [TERMS.txt](../third_party/nvidia-dlss/TERMS.txt), accepted in the launcher before anything is fetched; the whole licence comes with the files, holds for the player too, and counts where it differs |
+| 2.d | Tell NVIDIA of use against the licence that we know of | The maintainer, if it happens |
+| 4.a | No reverse engineering, no notice removed | `nvngx_dlss.dll` is unchanged, checked by its hash; forbidden to the player in the terms |
+| 4.b | "you may not distribute or sublicense the SDK as a stand-alone product" | The add-on does nothing without the mod: our DLL gives its table to the mod of the same version only |
+| 4.c | Not "sponsored or endorsed by NVIDIA" | Said in the terms, the readme and the launcher |
+| 4.e | Not "in any manner that would cause it to become subject to an open source software license" | A zip and a DLL of their own; nothing of NVIDIA's is in the repository or in the mod's zip; MIT asks nothing of what lies beside it |
+| 4.f, 15 | No critical use; export rules | In the terms |
+| Supplement 1 | "only for their use in systems with NVIDIA GPUs" | The launcher offers it only there, the mod loads it only there |
+| Supplement 6.1 | NVIDIA may update it over the internet | In the terms |
+| Supplement 6.2 | Technical issues of a public release: "you will work to quickly address" them; NVIDIA may switch it off as a last resort | One zip can be taken out of a release without touching the mod |
+| Supplement 7.1 b | "you must attribute the use of the applicable SDK and include the NVIDIA Marks on splash screens, in the about box of the application (if present), and in credits" | The words are in the launcher's About and in `DLSS-README.txt`; there is no splash screen. The Marks, as 7.2 c names them, are the words "NVIDIA RTX" and "NVIDIA GeForce RTX" |
 
-**Before anything public**, the maintainer has to settle: how NVIDIA wants its marks used and approved (supplement, 7.2 c), whether to tell them of the release
-(supplement, 4, for commercial ones), and how an MIT project can offer a build that contains parts which are not.
+The programming guide (4.2.3) asks for the notices of the software inside the DLL: `third_party/nvidia-dlss/THIRD_PARTY.txt`.
+
+**What a human has to decide**, before the add-on is public:
+
+1. **To accept the licence** in their own name, as an adult (its second paragraph); 4.g is a promise to pay for damage from use against it.
+2. **NVIDIA's approval of the Marks.** 7.2 c: "submit a sample of each proposed use of NVIDIA's Marks at least two (2) weeks prior to the desired implementation of such use to
+   obtain NVIDIA's prior written approval". 7.1 a asks the same for naming NVIDIA as a supplier on a website. So the About text, the readme and any post that says
+   "NVIDIA DLSS" should go to them first. Whether the words are enough or a logo has to be shown is a question for that letter; we read "NVIDIA Marks" as the
+   words. No clause we found lets this wait until after the release.
+3. **To tell NVIDIA of the release.** Supplement 4 asks for it "prior to commercial release of an application (including a plug-in to a commercial application)". The mod is free, but
+   it is for a game that is sold. Telling them costs a form: <https://developer.nvidia.com/sw-notification>.
+4. **Questions on the licence** go to <nvidia-rtx-license-questions@nvidia.com> (19): whether a free, open source mod with a closed add-on is what they mean by 1.c would be a good one.
 
 ## What the log says
 
@@ -168,8 +209,8 @@ NVIDIA's release DLL can also show a line of its own in the picture: the DWORD `
 ## For the tester
 
 The steps in plain words are in the zip: `NVIDIA-TEST-BUILD.txt` ([its text](../third_party/nvidia-dlss/NVIDIA-TEST-BUILD.txt)). In short: uninstall the public
-version first (both have the same number, and the launcher would open the old one), Install, play, read the log, send the report. No Repair and no Update: they
-fetch the public files.
+version first (both have the same number, and the launcher would open the old one), Install, choose DLSS, play, compare Quality, DLAA and Standard while playing,
+answer five questions, send the report. The add-on's files lie there already, so the launcher fetches nothing. No Repair and no Update: they fetch the public files.
 
 ## Tested, 2026-12-23
 
@@ -180,7 +221,9 @@ On a PC without an NVIDIA card, with Direct3D's debug layer.
 | `dlss_math_selftest` | The words, the fallback, modes and sizes, flags, what inputs must be, and every reason why not |
 | `dlss_eyes_selftest` | Against a stand-in for the table: two features, each eye its own textures, jitter, vectors and new starts, never both mixed; NGX not touched without an NVIDIA card, file or folder; features released before NGX stops |
 | `stereo_upscale_selftest` | The stereo path itself on the graphics card, with a stand-in that paints one colour: each eye gets its own picture, `spatial` whenever DLSS has nothing or refuses, live changes, no error from the debug layer. With AMD's DLL beside it, `fsr` runs through the same place for real |
-| `dlss_ngx_selftest` (only with `RUBICONVR_DLSS=ON`) | NVIDIA's real library linked in. Its helpers write our values under the right names; on this PC the mod says "the graphics card is not NVIDIA's" within a millisecond, with nothing of NVIDIA's loaded. Asked all the same, NGX answers "platform error" and "feature not supported" and comes back at once |
+| `dlss_addon_selftest` | The add-on from the mod's side, against a stand-in DLL: missing, not the right file, of another version, throwing when it starts or makes a feature, crashing while it draws or while it is loaded: always a reason, `spatial`, and no crash |
+| `checked_dll_selftest` | Whose file it is, and that nobody can swap it between the look and the load |
+| `dlss_ngx_selftest` (only with `RUBICONVR_DLSS=ON`) | The real add-on with NVIDIA's real library. Their helpers write our values under the right names; on this PC the mod says "the graphics card is not NVIDIA's", with nothing of NVIDIA's loaded. Asked all the same, through the add-on, NGX answers "platform error" and "feature not supported" and comes back at once |
 
 The last one makes two features and draws eight frames if it finds an RTX card and `nvngx_dlss.dll` beside it. That part has never run.
 
@@ -188,7 +231,7 @@ The last one makes two features and draws eight frames if it finds an RTX card a
 
 - **DLSS itself**: that NGX starts, that the features are made, what they draw, how long it takes and how much memory they need, and whether it goes well inside the
   game's process.
-- That NGX takes our project id, and that it finds the DLL in the mod's folder.
+- That NGX takes our project id, and that it finds the DLL in the mod's folder when it is asked from a DLL of ours beside it.
 - The render sizes a mode really takes. Ours have to be at least half of the output; the guide does not promise that for every mode.
 - The signs of the jitter and of the vectors. A wrong one shakes or smears the picture, and only looking at it shows which (`dlss_flip`).
 - Whether the first picture is really bad, whether K is the best model for this game, and the picture in motion.

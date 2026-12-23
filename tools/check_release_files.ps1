@@ -8,8 +8,9 @@
 #   ... -Signature Unsigned   none of ours signed (a build without a certificate says so)
 #   ... -Private name,name    words that must not be in the files (this machine's user and computer name always)
 #   ... -Repo <folder>        whose files are looked through for sounds that may not be public (this repository)
-#   ... -Nvidia               the private test build with NVIDIA's DLSS in it (docs/DLSS.md). Without this, anything of NVIDIA's fails:
-#                             it must not get into a public release
+#   ... -Addon                the DLSS add-on alone, its five files (docs/DLSS.md "The add-on"), with -Version and -Signature as above
+#   ... -Nvidia               the private tester's folder: the mod and the add-on's files together, and the note for the tester. Without one of
+#                             these two anything of NVIDIA's fails: it must not get into the mod's own download
 #
 # A new DLL or a new sensitive Windows call in our files fails here until it is written down in $ours below, with why.
 param(
@@ -20,6 +21,7 @@ param(
     [string]$Publisher = '',
     [string[]]$Private = @(),
     [string]$Repo = '',
+    [switch]$Addon,
     [switch]$Nvidia
 )
 $ErrorActionPreference = 'Stop'
@@ -82,6 +84,22 @@ $ours = [ordered]@{
         }
     }
 }
+# The DLSS add-on: ours too, and the only file of ours with NVIDIA's code in it (their static NGX library).
+$addonFile = [ordered]@{
+    'rubiconvr_dlss.dll' = @{
+        Dll = $true; Icon = $false; Cet = $false; Nvidia = $true
+        Imports = 'kernel32', 'user32', 'advapi32'
+        Calls = @{
+            LoadLibraryW      = 'NVIDIA''s library: its own part of their driver'
+            LoadLibraryExW    = 'the same, and the C runtime'
+            GetProcAddress    = 'the same'
+            VirtualProtect    = 'the C runtime'
+            TerminateProcess  = 'the C runtime'
+            IsDebuggerPresent = 'the C runtime''s crash handler (our code never asks)'
+        }
+    }
+}
+if ($Addon) { $ours = $addonFile } elseif ($Nvidia) { $ours['rubiconvr_dlss.dll'] = $addonFile['rubiconvr_dlss.dll'] }
 # Made by others, shipped as they made it: their hash and their signature.
 $theirs = @{
     'amd_fidelityfx_dx12.dll' = @{
@@ -89,15 +107,17 @@ $theirs = @{
         Sha256 = '12A5081257EC95B0B53AD51B4A87FB3C03F97FE0BBB59F9496968F8D50EF93A6'
     }
 }
-# The private NVIDIA test build only: NVIDIA's DLL, its licence as they wrote it, and the notices they ask for.
-$nvidiaMark = 'e65db519-ef34-4103-bd25-b3ee2e2b0cce'  # our project id in src/upscale/DlssNgx.cpp: that code is only in such a build
+# With the add-on: NVIDIA's DLL, its licence as they wrote it, the notices they ask for, and what we say about it.
+$nvidiaMark = 'e65db519-ef34-4103-bd25-b3ee2e2b0cce'  # our project id in src/upscale/DlssNgx.cpp: that code is only in the add-on
 $nvidiaFiles = [ordered]@{
     'nvngx_dlss.dll'                          = 'D00B5B0AB29C3CA101B70C3A5ECB3A01B7EF33766A3383A28A18623083E6123E'
     'licences\NVIDIA-DLSS-SDK.txt'            = 'D4216E39EBEF5F9B50A6712EBB37BEEB5379862A67733A9999C651F21592AAF0'
     'licences\NVIDIA-DLSS-third-party.txt'    = ''
-    'NVIDIA-TEST-BUILD.txt'                   = ''
+    'DLSS-README.txt'                         = ''
 }
-if ($Nvidia) { $theirs['nvngx_dlss.dll'] = @{ Signer = 'NVIDIA Corporation'; Sha256 = $nvidiaFiles['nvngx_dlss.dll'] } }
+if ($Nvidia) { $nvidiaFiles['NVIDIA-TEST-BUILD.txt'] = '' }
+if ($Addon) { $theirs = @{} }
+if ($Nvidia -or $Addon) { $theirs['nvngx_dlss.dll'] = @{ Signer = 'NVIDIA Corporation'; Sha256 = $nvidiaFiles['nvngx_dlss.dll'] } }
 # The recorded sounds (docs/RELOAD.md), made on the maintainer's PC by tools/make_sound_pack.py, which prints this hash. By the
 # licence of the recordings they may go out in a release, never into the repository. Without the pack the mod is silent there, and nothing else.
 $sounds = @{ Name = 'rubiconvr_sounds.pak'; Sha256 = 'ABBE9CA5DE8EF94918A4036F91AED9AEB7A8BB3622433849582BBDFC43184560' }
@@ -311,16 +331,19 @@ function Test-OurFile([string]$name, $want) {
         foreach ($m in [regex]::Matches($text, '(?i)(?<![a-z0-9])[a-z]:[\\/](?=[\w .-]+[\\/])[\x20-\x7e]{4,120}|[\\/]Users[\\/][\x20-\x7e]{2,80}|[\x20-\x7e]{0,80}\.worktrees[\x20-\x7e]{0,40}')) { $paths += $m.Value }
     }
     # NVIDIA's static library names the source files of its own build.
-    if ($Nvidia) { $paths = @($paths | Where-Object { $_ -notlike 'C:/dvs/p4/build/sw/devrel/libdev/NGX/*' }) }
+    if ($want.Nvidia) { $paths = @($paths | Where-Object { $_ -notlike 'C:/dvs/p4/build/sw/devrel/libdev/NGX/*' }) }
     Write-Check ($paths.Count -eq 0) $name "no paths of the machine it was built on$(if ($paths) { ': ' + (($paths | Select-Object -Unique -First 3) -join ' | ') })"
     $words = @(@($Private) + $env:USERNAME + $env:COMPUTERNAME | Where-Object { $_ -and $_.Length -ge 4 } | Select-Object -Unique)
     $found = @($words | Where-Object { $w = '(?i)(?<![a-z0-9])' + [regex]::Escape($_) + '(?![a-z0-9])'; $latin -match $w -or $wide0 -match $w -or $wide1 -match $w })
     Write-Check ($found.Count -eq 0) $name "no name of a person or a machine ($($words.Count) words looked for, $($found.Count) found)"  # never prints them
 
-    # NVIDIA's code: only in the build that is for it.
+    # NVIDIA's code: only in the add-on. Theirs is known by our project id, which only that code has, and by the names of their functions.
     $has = $latin.Contains($nvidiaMark)
-    if ($name -eq 'rubiconvr.asi' -and $Nvidia) { Write-Check $has $name 'the private test build with NVIDIA DLSS (RUBICONVR_DLSS=ON)' }
-    else { Write-Check (-not $has) $name 'no NVIDIA DLSS built in' }
+    if ($want.Nvidia) {
+        Write-Check $has $name 'the add-on with NVIDIA NGX in it (RUBICONVR_DLSS=ON)'
+        Write-Check ($latin.Contains('rubiconvr_dlss_table')) $name 'has the one function the mod asks for'
+        Write-Check ($v.Comments -match 'This software contains source code provided by NVIDIA Corporation\.') $name 'carries the notice NVIDIA asks for'
+    } else { Write-Check (-not $has -and $latin -notmatch 'NVSDK_NGX_|C:/dvs/p4/') $name 'nothing of NVIDIA''s built in' }
 
     # The signature.
     $sig = Get-AuthenticodeSignature $path
@@ -350,7 +373,8 @@ foreach ($name in $theirs.Keys) {
     Write-Check ($sig.Status -eq 'Valid' -and $signer -eq $theirs[$name].Signer) $name "signed by its maker: $signer ($($sig.Status))"
 }
 $pack = Join-Path $Dir $sounds.Name
-if (Test-Path $pack) {
+if ($Addon) {}
+elseif (Test-Path $pack) {
     Write-Check ((Get-FileHash $pack -Algorithm SHA256).Hash -eq $sounds.Sha256) $sounds.Name 'exactly the recorded sounds written down here'
 } else { Write-Note $sounds.Name 'NOT in this folder: the reload and the holsters are without their recorded sounds (docs/RELEASING.md)' }
 
@@ -370,10 +394,11 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
         Write-Check ($loud.Count -eq 0) 'repository' "no recorded sound and no pack in it$(if ($loud) { ': ' + (($loud | Select-Object -First 5) -join ', ') })"
     } else { Write-Note 'repository' 'not looked through for sounds: it is no git folder' }
 } else { Write-Note 'repository' 'not looked through for sounds: there is no git here' }
-if ($Package) {
-    $known = @($ours.Keys) + @($theirs.Keys) + $sounds.Name + $texts
-    if ($Nvidia) {
-        $known += 'NVIDIA-TEST-BUILD.txt'
+if ($Package -or $Addon) {
+    $known = @($ours.Keys) + @($theirs.Keys)
+    if ($Addon) { $known += 'licences' } else { $known += @($sounds.Name) + $texts }
+    if ($Nvidia -or $Addon) {
+        $known += @($nvidiaFiles.Keys | Where-Object { $_ -notlike '*\*' })
         foreach ($name in $nvidiaFiles.Keys) {
             $path = Join-Path $Dir $name
             $there = Test-Path $path
@@ -382,6 +407,10 @@ if ($Package) {
     }
     $extra = @(Get-ChildItem $Dir -Force | Where-Object { $known -notcontains $_.Name })
     $extra += @(Get-ChildItem $Dir -Force -Recurse -File | Where-Object { $_.Directory.FullName -ne $Dir -and $_.Extension -ne '.txt' })
+    # The launcher takes an add-on of exactly these files (src/launcher/InstallFiles.h); and a public package has none of them, licences included.
+    $deep = @(Get-ChildItem $Dir -Force -Recurse -File | Where-Object { $_.Directory.FullName -ne $Dir } | ForEach-Object { $_.FullName.Substring($Dir.TrimEnd('\').Length + 1) })
+    if ($Addon) { $extra += @($deep | Where-Object { $nvidiaFiles.Keys -notcontains $_ } | ForEach-Object { [pscustomobject]@{ Name = $_ } }) }
+    elseif (-not $Nvidia) { $extra += @($deep | Where-Object { $_ -match 'NVIDIA|DLSS' } | ForEach-Object { [pscustomobject]@{ Name = $_ } }) }
     Write-Check ($extra.Count -eq 0) 'package' "nothing else is in it$(if ($extra) { ': ' + ($extra.Name -join ', ') })"
 }
 Write-Output $(if ($script:failed) { "$($script:failed) check(s) failed" } else { 'All checks passed' })

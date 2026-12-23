@@ -11,6 +11,7 @@ you can check that yours are that build. One file is not: the recorded sounds, w
 | `rubiconvr.asi` | The mod, a Windows DLL. Inside the game it draws the headset's picture, reads the controllers and plays a few sounds of its own. |
 | `rubiconvr_sounds.pak` | Recorded sounds for the reload and the holsters, and nothing else: no program is in it. Made and added by the maintainer, because their licence keeps them out of the public code. The mod checks every number in it before it uses it. Delete it and those moments are silent. |
 | `amd_fidelityfx_dx12.dll` | AMD's own upscaler (FSR), unchanged, with AMD's signature. |
+| `rubiconvr_dlss.dll`, `nvngx_dlss.dll` | Not in the download: the DLSS add-on, which the launcher fetches if you choose DLSS and accept its terms. The first is ours, built by GitHub with NVIDIA's library in it; the second is NVIDIA's own, unchanged, with NVIDIA's signature. The mod loads them only on an NVIDIA card, and only if they are the ones that belong to it. What NVIDIA's software does inside is NVIDIA's; it is not open source. |
 | The rest | Licences, this page and `FILES.txt`, the list of every file with its hash. |
 
 **What it writes on your PC:** the mod itself in `%LOCALAPPDATA%\Programs\RubiconVR` and a shortcut in the Start menu, both

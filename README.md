@@ -338,8 +338,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   ([docs/WEAPON-WEIGHT.md](docs/WEAPON-WEIGHT.md)).
 - 🧪 **FSR puts each eye's picture together from several frames (untested in the headset):** `fsr` in `rubiconvr_upscale.txt` now gives each eye its own depth,
   motion and memory, and has modes from native to performance. Measured offline: a quarter to a third less shimmer than FSR on single pictures ([how](docs/EYE-TEMPORAL.md)).
-- 🧪 **NVIDIA DLSS and DLAA for each eye, for private test builds:** with the same depth, motion and memory; never run on an NVIDIA card yet. On every other
-  card the picture is the one you know. The download is without it ([docs/DLSS.md](docs/DLSS.md)).
+- 🧪 **NVIDIA DLSS and DLAA for each eye, as an add-on:** with the same depth, motion and memory; never run on an NVIDIA card yet. NVIDIA's software is not in the
+  mod or its download; the mod only knows how to ask for it ([docs/DLSS.md](docs/DLSS.md)).
+- 🧪 **The mod keeps going when AMD's upscaler does not:** an error inside AMD's file could have closed the game; now you get the usual picture and a line in the log. And only
+  AMD's own file is loaded, unless you name another ([docs/UPSCALE.md](docs/UPSCALE.md#whose-file-it-is-2026-12-23)).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).
