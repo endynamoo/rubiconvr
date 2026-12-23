@@ -663,6 +663,8 @@ target_sources(rubiconvr PRIVATE
     src/ui/UiHooks.cpp
     src/ui/UiConvert.cpp
     src/ui/UiLook.cpp
+    src/ui/IconSwap.cpp
+    src/ui/IconProbe.cpp
     src/xr/XrReticle.cpp
     src/xr/XrUi.cpp
 )
@@ -683,6 +685,12 @@ target_include_directories(button_sheet PRIVATE src)
 target_compile_definitions(button_sheet PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(button_sheet PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(button_sheet PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}")
+# Where the game's pictures of the Xbox buttons are and what is copied over them (ui/IconFind.h, docs/BUTTON-ICONS.md): the words, the
+# numbers, the blocks; then the copying and the probe (ui/IconSwap.cpp, ui/IconProbe.cpp) on Direct3D's software device.
+rv_selftest(icon_find_selftest)
+rv_selftest(icon_swap_selftest SOURCES src/ui/IconSwap.cpp src/ui/IconProbe.cpp)
+target_compile_definitions(icon_swap_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(icon_swap_selftest PRIVATE d3d12 dxgi)
 # The converter's shader on a D3D12 device against ui/UiMath.h ToLayer (SKIP without a GPU).
 rv_selftest(ui_convert_selftest SOURCES src/ui/UiConvert.cpp)
 target_compile_definitions(ui_convert_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)

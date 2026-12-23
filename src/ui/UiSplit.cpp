@@ -112,6 +112,7 @@ std::atomic<uint64_t> g_sceneBinds{0};  // binds of three targets or more with a
 struct Drawing {
     const void* list = nullptr;
     int slot = -1;
+    bool ui = false;  // the learned UI target
 };
 thread_local Drawing t_drawing;
 
@@ -637,7 +638,7 @@ void OnClearRtv(ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE h, 
 bool RedirectTargets(const void* list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE* handles, bool range,
                      const D3D12_CPU_DESCRIPTOR_HANDLE* dsv, D3D12_CPU_DESCRIPTOR_HANDLE* out) {
     if (!Enabled()) return false;
-    t_drawing = Drawing{list, -1};
+    t_drawing = Drawing{list, -1, false};
     if (!n || n > kMaxTargets || !handles || !handles[0].ptr) return false;
     const bool depth = dsv && dsv->ptr;
     if (n >= 3 && depth) g_sceneBinds.fetch_add(1, std::memory_order_relaxed);
@@ -645,6 +646,7 @@ bool RedirectTargets(const void* list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE
     ResourcesOf(n, handles, range, ids);
     // The evidence and the answer: never true for several targets or without a depth-stencil (ui/UiJudge.h).
     if (!g_judge.Bind(ids, n, depth, GetCurrentThreadId(), &t_drawing.slot)) return false;
+    t_drawing.ui = true;
     g_uiBinds.fetch_add(1, std::memory_order_relaxed);
     if (!out || !g_splitting.load(std::memory_order_acquire) || g_oursFor.load(std::memory_order_acquire) != ids[0]) return false;
     out->ptr = static_cast<SIZE_T>(g_oursRtv.load(std::memory_order_acquire));
@@ -654,6 +656,16 @@ bool RedirectTargets(const void* list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE
 
 void OnDraw(const void* list) {
     if (t_drawing.slot >= 0 && t_drawing.list == list) g_judge.Draw(t_drawing.slot);
+}
+
+bool DrawsUi(const void* list) { return t_drawing.ui && t_drawing.list == list; }
+
+ID3D12Resource* OurTexture() {
+    if (!Splitting()) return nullptr;
+    AcquireSRWLockShared(&g_targetLock);
+    ComPtr<ID3D12Resource> ours = g_shadow.ours;
+    ReleaseSRWLockShared(&g_targetLock);
+    return ours.Detach();
 }
 
 void OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue, const Camera* camera) {

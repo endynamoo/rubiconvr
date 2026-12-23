@@ -47,6 +47,8 @@
 #include "render/Palette.h"
 #include "render/PresentHook.h"
 #include "render/ShaderWatch.h"
+#include "ui/IconProbe.h"
+#include "ui/IconSwap.h"
 #include "ui/UiSplit.h"
 #include "xr/XrScreen.h"
 
@@ -213,8 +215,9 @@ bool CpuVisible(const D3D12_HEAP_PROPERTIES& hp) {
 // A CPU-visible buffer the game made: mapped once by us (Map is free-threaded and counted; the
 // game's own mapping is untouched) so its GPU VA range reads back. A newer buffer at the same VA
 // replaces the older entries it overlaps.
-void TrackResource(void** out) {
+void TrackResource(void** out, uint32_t state) {
     if (!out || !*out) return;
+    icons::OnResource(static_cast<IUnknown*>(*out), state);  // the button icons (off: one load)
     ID3D12Resource* r = nullptr;
     if (FAILED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&r))) || !r) return;
     const D3D12_RESOURCE_DESC d = r->GetDesc();
@@ -612,6 +615,7 @@ HRESULT STDMETHODCALLTYPE HkCreateRootSignature(ID3D12Device* self, UINT nodes, 
         ID3D12RootSignature* rs = nullptr;
         if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&rs))) && rs) {
             nsreplay::OnRootSignature(rs, blob, bytes);
+            iconprobe::OnRootSignature(rs, blob, bytes);
             rs->Release();
         }
     }
@@ -622,10 +626,11 @@ HRESULT STDMETHODCALLTYPE HkCreateRootSignature(ID3D12Device* self, UINT nodes, 
 HRESULT STDMETHODCALLTYPE HkCreateHeap(ID3D12Device* self, const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID riid,
                                        void** out) {
     const HRESULT hr = Orig(g_hCreateHeap)(self, desc, riid, out);
-    if (SUCCEEDED(hr) && out && *out && desc && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && palette::Armed()) {
+    if (SUCCEEDED(hr) && out && *out && desc && desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && (palette::Armed() || iconprobe::On())) {
         ID3D12DescriptorHeap* heap = nullptr;  // every heap of buffers and textures: the tables' descriptors are copied from
         if (SUCCEEDED(static_cast<IUnknown*>(*out)->QueryInterface(IID_PPV_ARGS(&heap))) && heap) {  // the others
             palette::OnHeap(heap, *desc, self->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
+            iconprobe::OnHeap(heap, *desc, self->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
             heap->Release();
         }
     }
@@ -651,6 +656,7 @@ void STDMETHODCALLTYPE HkCreateSrv(ID3D12Device* self, ID3D12Resource* res, cons
                                    D3D12_CPU_DESCRIPTOR_HANDLE h) {
     Orig(g_hCreateSrv)(self, res, desc, h);
     palette::OnSrv(res, desc, h);
+    iconprobe::OnSrv(res, desc, h);
 }
 void STDMETHODCALLTYPE HkCreateUav(ID3D12Device* self, ID3D12Resource* res, ID3D12Resource* counter,
                                    const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE h) {
@@ -674,6 +680,8 @@ void STDMETHODCALLTYPE HkCopyRanges(ID3D12Device* self, UINT nDst, const D3D12_C
                                        {srcStarts[si].ptr + static_cast<SIZE_T>(sOff) * inc});
             palette::OnCopyDescriptor(run, {dstStarts[di].ptr + static_cast<SIZE_T>(dOff) * inc},
                                       {srcStarts[si].ptr + static_cast<SIZE_T>(sOff) * inc});
+            iconprobe::OnCopyDescriptor(run, {dstStarts[di].ptr + static_cast<SIZE_T>(dOff) * inc},
+                                        {srcStarts[si].ptr + static_cast<SIZE_T>(sOff) * inc});
         }
         dOff += run;
         sOff += run;
@@ -829,6 +837,7 @@ void STDMETHODCALLTYPE HkCreateCbv(ID3D12Device* self, const D3D12_CONSTANT_BUFF
     Orig(g_hCreateCbv)(self, desc, h);
     nsreplay::OnCbv(desc, h);  // native stereo: the frame's constant buffers (off: returns at once)
     palette::OnCbv(desc, h);   // the AC's bone palettes (off: returns at once)
+    iconprobe::OnCbv(desc, h);
     if (!desc || !g_vcCbvsOn.load(std::memory_order_relaxed)) return;
     g_cbvsSeen.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard lock(g_cbvMutex);
@@ -856,6 +865,7 @@ void STDMETHODCALLTYPE HkCopyDescriptors(ID3D12Device* self, UINT n, D3D12_CPU_D
     if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
         nsreplay::OnCopyDescriptor(n, dst, src);
         palette::OnCopyDescriptor(n, dst, src);
+        iconprobe::OnCopyDescriptor(n, dst, src);
     }
     if (type != D3D12_DESCRIPTOR_HEAP_TYPE_RTV && type != D3D12_DESCRIPTOR_HEAP_TYPE_DSV) return;
     const UINT inc = type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV ? g_rtvInc : g_dsvInc;
@@ -878,14 +888,14 @@ HRESULT STDMETHODCALLTYPE HkCommitted(ID3D12Device* self, const D3D12_HEAP_PROPE
                                       const D3D12_RESOURCE_DESC* d, D3D12_RESOURCE_STATES s,
                                       const D3D12_CLEAR_VALUE* c, REFIID riid, void** out) {
     const HRESULT hr = Orig(g_hCommitted)(self, hp, f, d, s, c, riid, out);
-    if (SUCCEEDED(hr)) TrackResource(out);
+    if (SUCCEEDED(hr)) TrackResource(out, static_cast<uint32_t>(s));
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HkPlaced(ID3D12Device* self, ID3D12Heap* heap, UINT64 off, const D3D12_RESOURCE_DESC* d,
                                    D3D12_RESOURCE_STATES s, const D3D12_CLEAR_VALUE* c, REFIID riid, void** out) {
     const HRESULT hr = Orig(g_hPlaced)(self, heap, off, d, s, c, riid, out);
-    if (SUCCEEDED(hr)) TrackResource(out);
+    if (SUCCEEDED(hr)) TrackResource(out, static_cast<uint32_t>(s));
     return hr;
 }
 
@@ -894,7 +904,7 @@ HRESULT STDMETHODCALLTYPE HkCommitted1(ID3D12Device4* self, const D3D12_HEAP_PRO
                                        const D3D12_CLEAR_VALUE* c, ID3D12ProtectedResourceSession* ps, REFIID riid,
                                        void** out) {
     const HRESULT hr = Orig(g_hCommitted1)(self, hp, f, d, s, c, ps, riid, out);
-    if (SUCCEEDED(hr)) TrackResource(out);
+    if (SUCCEEDED(hr)) TrackResource(out, static_cast<uint32_t>(s));
     return hr;
 }
 
@@ -903,14 +913,14 @@ HRESULT STDMETHODCALLTYPE HkCommitted2(ID3D12Device8* self, const D3D12_HEAP_PRO
                                        const D3D12_CLEAR_VALUE* c, ID3D12ProtectedResourceSession* ps, REFIID riid,
                                        void** out) {
     const HRESULT hr = Orig(g_hCommitted2)(self, hp, f, d, s, c, ps, riid, out);
-    if (SUCCEEDED(hr)) TrackResource(out);
+    if (SUCCEEDED(hr)) TrackResource(out, static_cast<uint32_t>(s));
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HkPlaced1(ID3D12Device8* self, ID3D12Heap* heap, UINT64 off, const D3D12_RESOURCE_DESC1* d,
                                     D3D12_RESOURCE_STATES s, const D3D12_CLEAR_VALUE* c, REFIID riid, void** out) {
     const HRESULT hr = Orig(g_hPlaced1)(self, heap, off, d, s, c, riid, out);
-    if (SUCCEEDED(hr)) TrackResource(out);
+    if (SUCCEEDED(hr)) TrackResource(out, static_cast<uint32_t>(s));
     return hr;
 }
 
@@ -919,7 +929,7 @@ HRESULT STDMETHODCALLTYPE HkCommitted3(ID3D12Device10* self, const D3D12_HEAP_PR
                                        const D3D12_CLEAR_VALUE* c, ID3D12ProtectedResourceSession* ps, UINT32 nf,
                                        const DXGI_FORMAT* fmts, REFIID riid, void** out) {
     const HRESULT hr = Orig(g_hCommitted3)(self, hp, f, d, layout, c, ps, nf, fmts, riid, out);
-    if (SUCCEEDED(hr)) TrackResource(out);
+    if (SUCCEEDED(hr)) TrackResource(out, icons::StateOf(layout));
     return hr;
 }
 
@@ -927,7 +937,7 @@ HRESULT STDMETHODCALLTYPE HkPlaced2(ID3D12Device10* self, ID3D12Heap* heap, UINT
                                     D3D12_BARRIER_LAYOUT layout, const D3D12_CLEAR_VALUE* c, UINT32 nf,
                                     const DXGI_FORMAT* fmts, REFIID riid, void** out) {
     const HRESULT hr = Orig(g_hPlaced2)(self, heap, off, d, layout, c, nf, fmts, riid, out);
-    if (SUCCEEDED(hr)) TrackResource(out);
+    if (SUCCEEDED(hr)) TrackResource(out, icons::StateOf(layout));
     return hr;
 }
 
@@ -1102,6 +1112,7 @@ void STDMETHODCALLTYPE HkViewports(L* self, UINT n, const D3D12_VIEWPORT* vps) {
 void STDMETHODCALLTYPE HkBarrier(L* self, UINT n, const D3D12_RESOURCE_BARRIER* b) {
     const auto call = Orig(g_hBarrier);
     nsreplay::OnBarrier(self, n, b);
+    icons::OnBarrier(n, b);  // the button icons (off: one load)
     {
         RecScope scope;
         if (scope.on)
@@ -1363,7 +1374,7 @@ void InstallDeviceHooks(ID3D12Device* device, const char* when) {
                 "Device::CreateDescriptorHeap");
         Install(g_hCopyRanges, vt[s.deviceCopyDescriptors], reinterpret_cast<void*>(&HkCopyRanges),
                 "Device::CopyDescriptors");
-        if (palette::Armed()) {
+        if (palette::Armed() || iconprobe::On()) {
             Install(g_hCreateSrv, vt[s.deviceCreateShaderResourceView], reinterpret_cast<void*>(&HkCreateSrv),
                     "Device::CreateShaderResourceView");
             Install(g_hCreateUav, vt[s.deviceCreateUnorderedAccessView], reinterpret_cast<void*>(&HkCreateUav),

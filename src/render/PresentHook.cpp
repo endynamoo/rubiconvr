@@ -34,6 +34,7 @@
 #include "render/Palette.h"
 #include "render/RenderSize.h"
 #include "render/VTable.h"
+#include "ui/IconSwap.h"
 #include "ui/UiHooks.h"
 #include "ui/UiSplit.h"
 #include "xr/GameEyeSource.h"
@@ -199,6 +200,8 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
             const uisplit::Camera camera{tag.world, ui::TangentsOf(f.angleLeft, f.angleRight, f.angleUp, f.angleDown)};
             uisplit::OnPresent(buffer, queue, tag.native ? &camera : nullptr);
         }
+        // The VR controllers' buttons in the game's own pictures (ui/IconSwap.h; off: one load).
+        icons::OnPresent(buffer, queue);
         // Native stereo: it copies the left eye's image, replays the frame for the right eye (the back buffer
         // then holds the right eye's picture) and copies that.
         const bool nativeEyes = native && nsreplay::OnPresent(buffer, queue);
