@@ -223,6 +223,30 @@ From the shoulder's joint as the rest pose has it, fastened to the chest (`Spine
 - How deep the AC's back is, and where a shoulder weapon is fastened to it, is not known: `place` and `hang` are **guesses**. The log's line
   a second gives the grip's place. A weapon that sinks into the back needs a smaller AHEAD (-2.6), one that floats a larger one (-1.8).
 
+### A weapon longer than that is high
+
+On a tank the shoulders are 3 m lower than over two legs, so the grip hangs some 5 m up and a long gun would go through the ground. The
+length is measured (`src/carry/WeaponSize.h`): a gun's from its grip to the dummy point furthest ahead in its own model, 3.58 m on rifle
+10020100 [live, run71]. A weapon too long leans further back until its end is half a metre (`ground`) over the AC's feet, no more than it
+has to. On made-up ACs of about the game's sizes, standing as at rest [test]:
+
+| Length | Two legs | Reverse joints | Four legs | A tank |
+|---|---|---|---|---|
+| up to 3.58 m | as before | as before | as before | as before |
+| 5 m | as before | as before | as before | 10 deg further back |
+| 6.5 m | as before | as before | as before | 34 |
+| 8.5 m | 19 deg further back | 18 | 27 | 46 |
+
+- In play an AC stands lower than at rest: over two legs the stowed weapon's grip was 5.5 to 8.3 m up in run76, 8.0 at rest [live]. So
+  every length leans further, and sooner, than the table says; on a tank that stands 2 m lower the rifle does too [test].
+- It follows the legs: when they crouch it swings back, at 240 degrees a second at most. On its way to or from the hand its end stays
+  over the ground from four tenths of the way on, by height.
+- A blade, a lance or a pile bunker may stand in the hand in any way, so only the most it can be long is taken. That its lower end is where that says
+  is not known.
+- A length that cannot be read: it hangs as before. The line `vrik: parts:` in the log has each weapon's length, or says that it is not known.
+- **Not known:** how high and how deep a tank's own hull is behind the shoulders. A gun may stand in it. `ground 3` lifts the ends over
+  3 m, until that is measured.
+
 ### Which bones a weapon hangs on
 
 | Mesh | Follows | From |
@@ -267,6 +291,7 @@ In `rubiconvr_holsters.txt`, next to the hands' words; read again every 250 ms. 
 | `show left`, `right`, `both`, `off` | off | that arm's weapon hangs on the back, whatever the hands do: to judge the place |
 | `place [left or right] OUT UP AHEAD` | -0.6 -1.2 -2.2 | the grip from the shoulder's joint |
 | `hang [left or right] PITCH YAW ROLL` | 100 0 90 | the barrel down from straight ahead (90 is straight down, more leans back), turned outward, its upper side turned outward |
+| `ground METRES` or `off` | 0.5 | a weapon too long for its height leans further back, its end this far over the AC's feet; `off`: it does not |
 | `arc` | 1 | how far over the shoulder the way passes from a hand ahead of it, metres |
 | `open` | 0.5 | the empty hand: 0 as the game closes it, 1 the skeleton's rest pose |
 | `carrier left` or `right BONE`, `off` | off | a second bone that goes along, with `at pose` |

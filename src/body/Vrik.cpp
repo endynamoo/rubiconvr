@@ -120,6 +120,7 @@ PartLengths g_partLengths;
 ArmJudge g_judge[2];
 HeldJudge g_heldBy[2];
 blade::WeaponReader g_weapons;
+carry::SizeWatch g_sizeBy[2];     // how long they are, for the holsters (carry/WeaponSize.h)
 enum class Witness : uint8_t { New, Yes, No };  // does the pose's own pointer name the layout's skeleton
 Witness g_skelWitness = Witness::New;
 uint64_t g_askedAgain = 0;       // when the finder was last asked to read the skeleton again
@@ -732,7 +733,8 @@ void SolveFrame(uint64_t frame) {
         if (now - g_carryPlay > kHoldSeconds) g_carry.Reset();
         else if (g_carry.Busy() && now - g_pose.at <= kHoldSeconds) {
             if (!posed) g_posed = g_pose.model;
-            posed |= g_carry.Apply(g_back, g_rig, g_carryCfg, g_cfg, g_pose.model, &g_posed);
+            const carry::WeaponSize size[2] = {g_sizeBy[0].Now(), g_sizeBy[1].Now()};
+            posed |= g_carry.Apply(g_back, g_rig, g_carryCfg, g_cfg, g_pose.model, &g_posed, size);
         }
     }
     ++g_stats.solves;
@@ -1287,6 +1289,7 @@ void LookAtWeapons() {
     blade::ArmWeapon w[blade::kArms];
     g_weapons.Read(m, bridge::Table(), player.Address(), w);
     HeldLook look[2];
+    uint64_t model[2] = {};
     for (int side = 0; side < 2; ++side) {
         HeldLook& l = look[side];
         l.slotRead = w[side].read;
@@ -1295,12 +1298,27 @@ void LookAtWeapons() {
         l.type = w[side].type;
         if (!vt.ok()) continue;
         using reload::watch::Miss;
-        const Miss miss = reload::watch::FollowArm(m, vt, reload::watch::Route{}, player.Address(), side == 0 ? reload::Arm::Left : reload::Arm::Right).miss;
+        const reload::watch::Way way = reload::watch::FollowArm(m, vt, reload::watch::Route{}, player.Address(), side == 0 ? reload::Arm::Left : reload::Arm::Right);
+        const Miss miss = way.miss;
         l.partRead = miss != Miss::Player && miss != Miss::Model && miss != Miss::Part;
         l.partThere = l.partRead && miss != Miss::NoPart;
+        model[side] = l.partThere ? way.part : 0;
+    }
+    // How long a new one is: a few reads until it is known, and then none. (The size watch is written by this thread alone.)
+    carry::SizeWatch size[2] = {g_sizeBy[0], g_sizeBy[1]};
+    bool sized = false;
+    for (int side = 0; side < 2; ++side) {
+        if (!size[side].Wants(look[side].id, model[side], HeldOf(look[side]) == Held::Gun)) continue;
+        bridge::ModelPiece piece;
+        const bool read = bridge::Table().knownBuild && bridge::ReadPiece(m, bridge::Table(), model[side], &piece);
+        sized |= size[side].Look(read ? &piece : nullptr) || size[side].GaveUp();
     }
     AcquireSRWLockExclusive(&g_lock);
-    for (int side = 0; side < 2; ++side) g_partsNew |= g_heldBy[side].Look(look[side]);
+    for (int side = 0; side < 2; ++side) {
+        g_partsNew |= g_heldBy[side].Look(look[side]);
+        g_sizeBy[side] = size[side];
+    }
+    g_partsNew |= sized;
     ReleaseSRWLockExclusive(&g_lock);
 }
 
@@ -1323,6 +1341,7 @@ void SayParts(std::vector<std::string>* lines) {
         const bool gun = g_heldBy[side].Now() != Held::Bare || !g_cfg.bareHands;
         s += ArmText(side, SizeOf(g_rig, side, g_pose.model), g_heldBy[side], g_judge[side], g_cfg.armLength);
         if (gun && !g_judge[side].Left()) s += Fmt("; it points along its bone's %s, the muzzle %.2f m ahead and %.2f up", AxisText(g_cfg.barrel).c_str(), g_cfg.muzzle[0], g_cfg.muzzle[1]);
+        if (g_heldBy[side].Now() != Held::Bare) s += "; " + SizeText(g_sizeBy[side].Now());
         if (side == 0) s += " | ";
     }
     lines->push_back(s);
