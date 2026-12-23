@@ -565,3 +565,42 @@ facing (the same hands, the same pose of the game's, the same moment) and writte
 - `facing solved` is the old way.
 
 `vrik: grip:` says how often: `solved again 50 time(s), up to 2.5 deg off, 12.1 to 13.2 ms after the camera write` (made-up numbers).
+
+## 16. The chest on the hips that turn while you fire on the move (2026-12-23, after run93)
+
+The owner, run93 (with sections 14 and 15 in it): "Not shooting it stays put and shooting it doesn't stay put"; with the hand braced against the body it stays, with the arm out "it shifts".
+
+### What the picture says [seen], measured with `tools/arm_truth/drawn_gun.py`
+
+| Firing, the hand held still | The gun beside its solved place |
+|---|---|
+| on the spot (13:18:14) | swings 0.3 degrees, 32 pictures |
+| on the move, five stretches of 2 to 3 s | swings 8 to 11 degrees about the AC's upright, 316 pictures |
+
+- It leaves its place whenever the way the AC walks turns from one of four directions (ahead, back, left, right of its **body**) to the next, comes back within about 0.1 s, and stands right as long
+  as the direction stays.
+- The AC's body does not turn (0.00 degrees a frame): the game holds its facing while a gun is fired. So section 15 has nothing to do here.
+- **Not the cause:** a shot's kick (nothing on the spot), the camera (the wall behind moves 1.2 px from picture to picture, the gun 22), the pilot's hand (still within 0.4 cm), `weight`, `torso off` and `upper game` (the
+  owner's test: "No difference").
+
+### What is not proven
+
+**[guess]** The picture is made from the pose's **local** array. There the chest stands turned against the hips of the frame it was solved from. As long as the body turns to where it walks, the hips stand still in the model
+and that is no difference. While the facing is held, the hips turn under the chest with every new direction, and the whole upper body is off by what they turned in one frame. It fits the times, the axis, the dying away, and the four
+words that made no difference. The size could not be tested: no trace had the hips' turn yet. The way the AC walks stands in for it only roughly (correlation 0.53).
+
+### What is built on it (`waist drawn`, `src/body/WaistNow.h`)
+
+Each time the game has written its pose, the chest's turn in the local array is made anew for the hips it has just written, so that the game's own making of the bones comes out where the chest was solved. In the model array nothing
+changes: if the guess is wrong, this does nothing. Only the turn; the chest's place in its parent is left alone (section 14). In the replay: 1.1 m and 14 degrees off before, 0 after, on all four kinds of legs [test]. `waist solved` is
+the old way.
+
+### How the next run settles it
+
+1. `on` in `rubiconvr_arm_trace.txt`. Arm out, hand still, fire and strafe: ten seconds as it is, ten seconds with `waist solved` in `rubiconvr_vrik.txt`, on the recording.
+2. `python tools/arm_truth/drawn_gun.py <the run> <from> <to>` for both. The trace now has the hips (`hips_*`), the game's own chest (`chest_*`) and the hand as made from the local array (`made_*`). In the second stretch the line `the
+   last answer on this frame's hips` must say size 1.0 with a small rest: then it is proven. If another line does, that one is the cause.
+3. The log, `vrik: grip:`: `the game's hips turned by up to 12.0 deg between a solve and its frame; made from the local array the hands would stand 0.002 m and 0.0 deg off at most` (made-up numbers).
+
+**Seen on the way, not touched:** in seconds with shots the game moves four helpers at the end of the chest's bones (`Spine_EX`, `Spine1_EX`, `L_` and `R_ClavicleLink_EX`) in one of its two arrays alone, by up to 0.85 m and 32 degrees; an `_EX`
+bone is then the worst of the pose in 10 % of the probe's looks, else in 0.2 % [log, runs 58 to 76]. Firing on the spot has them too and the gun stands still, so they are not this fault.

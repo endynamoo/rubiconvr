@@ -15,6 +15,7 @@
 
 #include "body/ArmGrip.h"
 #include "body/FacingNow.h"
+#include "body/WaistNow.h"
 #include "legged_acs.h"
 
 using namespace rv::vrik;
@@ -107,6 +108,8 @@ struct Stage {
     int weapon[2] = {20010000, 10020100};
     bool still = false;
     float walk = 0;               // the AC walks: the game's arms swing
+    float hips = 0;               // ... and its hips are turned so far under the chest, deg (its facing is held while it fires)
+    float made = 0, madeDeg = 0;  // the gun as the game makes it from the local array, off the pilot's hand: the most, metres; its turn off the solved one
     V3 other;                     // the right weapon is held elsewhere in the hand, by the game itself
     float raise = 0.25f;          // how far the game's arms go up to shoot
     double now = 0;
@@ -135,6 +138,7 @@ struct Stage {
             const int b = ac.Find(n);
             if (b >= 0) l[b].q = QNorm(QMul(l[b].q, AxisAngle(axis, rad)));
         };
+        turn("Root_Rot_XYZ", {0, 1, 0}, hips * kRad);
         turn("Spine", {0, 1, 0}, walk * 0.08f * std::sin(t * 5));
         for (int s = 0; s < 2; ++s) {
             const std::string p = s == 0 ? "L_" : "R_";
@@ -200,7 +204,12 @@ struct Stage {
         if (fire && how == Fire::Left && shots == 100) Mix(game);
         GameWrites(game, some && shots % 12 != 0, fire && how == Fire::Half ? 0.996f : 1.0f, how != Fire::Left && (shots % 40 == 0 || !answer.bones));
         Look(Hook::Pose);  // the pose thread puts ours back
+        if (Qs at; c.waistDrawn && HipsNow(rig, mem[0].data(), mem[0].size(), &at)) StandOn(rig, at, &answer);
         Apply();
+        if (Qs gun; answer.bones && rep.arm[1].fade >= 1 && MadeOf(rig, mem[0].data(), mem[0].size(), rig.arm[1].weapon, &gun)) {
+            made = std::max(made, Len(gun.t - rep.arm[1].palm));
+            madeDeg = std::max(madeDeg, Deg(QAngle(gun.q, answer.solved[rig.arm[1].weapon].q)));
+        }
         Look(Hook::Camera);
         look.at = now;
         for (int s = 0; s < 2; ++s) LookAtGrip(rig, s, grip, Read(Array::Model), &seen[s]);
@@ -532,6 +541,48 @@ int main(int argc, char** argv) {
         const Shifted is = Drawn(many, true, 200, [&](int i) { return Still(manyRig, i, 2.5f * i + (i % 50 < 20 ? 91.0f : 0.0f), 0); });
         Check(is.places < 1e-3 && is.seen < 0.05 && is.again > 190, "a facing that turns and snaps to the side: solved again each time, the arms stay where the pilot has them");
         g_made = {};
+    }
+    for (const auto& [kind, bones] : {std::pair{rv::legs::Kind::Two, 0}, std::pair{rv::legs::Kind::Reverse, 0}, std::pair{rv::legs::Kind::Four, 264}, std::pair{rv::legs::Kind::Tank, 304}}) {
+        std::printf("---- the hips turn under the chest while it fires on the move: %s ----\n", rv::legs::KindText(kind));
+        g_made = {kind, static_cast<size_t>(bones)};
+        float off[2] = {}, turned[2] = {}, calm[2] = {}, model[2] = {};
+        for (const bool now : {false, true}) {
+            Stage s(now ? "" : "waist solved\n");
+            for (int i = 0; i < 200; ++i) s.Frame(false, Fire::Whole, i, nullptr);
+            calm[now] = s.made;
+            // The stick goes round: four directions, and the hips come after each with a time of 0.08 s: up to 14 degrees in a frame.
+            float to = 0;
+            s.walk = 1;
+            Off o;
+            for (int i = 0; i < 400; ++i) {
+                if (i % 40 == 0) to -= 90;
+                s.hips += (to - s.hips) * (1 - std::exp(-1 / 72.0f / 0.08f));
+                s.Frame(true, Fire::Some, i, &o);
+            }
+            off[now] = s.made;
+            turned[now] = s.madeDeg;
+            model[now] = o.palm;
+        }
+        std::printf("      made from the local array the gun stands %.3f m and %.1f deg off the pilot's hand at most for the hips of the solve, %.4f m and %.2f deg for the hips of the frame\n", off[0],
+                    turned[0], off[1], turned[1]);
+        Check(calm[0] < 0.002f && off[0] > 0.4f && turned[0] > 8, "(the replay shows it: nothing in calm, a swing like run93's as the direction changes)");
+        CheckUnder(off[1], 0.02, "for the hips of the frame: the gun stays on the pilot's hand, metres");
+        CheckUnder(turned[1], 0.1, "... and is turned as solved, deg");
+        CheckUnder(std::max({calm[1], model[0], model[1]}), 0.002, "in the model array it stood right all the time, metres");
+    }
+    g_made = {};
+    {
+        // Hips the game is still blending are no hips: the chest keeps the turn it has.
+        Stage s("");
+        for (int i = 0; i < 100; ++i) s.Frame(false, Fire::Whole, i, nullptr);
+        std::vector<uint8_t> half = s.mem[0];
+        const int root = s.rig.parents[s.rig.spine];
+        Qs x = rv::body::LoadQs(half.data() + root * kQs), at;
+        const bool whole = HipsNow(s.rig, half.data(), half.size(), &at);
+        x.q = {x.q.x * 0.6f, x.q.y * 0.6f, x.q.z * 0.6f, x.q.w * 0.6f};
+        StoreQs(half.data() + root * kQs, x);
+        Check(whole && !HipsNow(s.rig, half.data(), half.size(), &at) && !HipsNow(s.rig, half.data(), 48, &at) && !HipsNow(s.rig, nullptr, 0, &at), "hips in the middle of a blend, or an array too short: not taken");
+        Check(!ParseConfig("arms on\nwaist solved\n").config.waistDrawn && ParseConfig("arms on\n").config.waistDrawn && !ParseConfig("waist off\n").errors.empty(), "`waist`: drawn by default, as it was by a word");
     }
     {
         std::printf("---- light weapon weight, as it ships ----\n");

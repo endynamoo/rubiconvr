@@ -54,3 +54,15 @@ missed, and none of 23 further down. Only the right gun was checked. Pictures wi
 - **They come in a rhythm (measured).** The commonest gap is 0.30 to 0.35 s in both runs (24 of 75 in run70, 48 of 239 in run71). run71
   also has a frame of over 25 ms every 0.32 s; 36 % of its flashes fall on a frame over 20 ms, against 7 % of all pictures. run70 has few such frames
   and the same rhythm, so a long frame is not needed for a flash. What runs three times a second is not known.
+
+## The gun in the picture (`drawn_gun.py`, 2026-12-23)
+
+`python tools/arm_truth/drawn_gun.py D:/RubiconVR-recordings/run93 13:16:36.4 13:16:39.0`
+
+The trace says where the arm was solved, not where it is drawn. This tool follows the gun in the recording and says how far it stands from its solved place, and which lateness explains that: the last answer on this frame's body, on this
+frame's hips, as made from the local array, and more. The hand must be still and the gun in view for a few seconds. It finds the picture's own clock by the head's nodding (0.11 to 0.16 s from the start file's, another in every run).
+
+- On run91, whose cause is known (VRIK-V1-BUILD.md 15), it finds it: correlation 0.99, size 1.06, 0.5 px left over.
+- A cause is one with a **size near 1.0** and a small rest. A correlation alone is not.
+- New columns in the trace since then: `hips_*` (the bone the chest hangs from, as the solve took it), `chest_*` (the game's own chest), `made`, `made_l_*`, `made_r_*` (the hands as the game would make them from the local
+  array after our last write) and `made_hips_*`.

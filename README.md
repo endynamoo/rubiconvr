@@ -377,6 +377,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   frame of the turn, because the mod looked at its settings files at the wrong moment ([docs/CAMERA-PATH.md](docs/CAMERA-PATH.md)) (#64).
 - ✅ **Your gun no longer shifts aside while you strafe,** as long as you do not fire: the picture showed your arms as they stood one frame before. While you fire and strafe with
   your arm stretched out it still moves a little; we are on it ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#15-the-facing-the-frame-is-drawn-with-2026-12-23-settled-after-run91)) (#64).
+- 🧪 **Your gun stays put while you fire and strafe (untested in the headset):** while you fire, the AC keeps its facing and its hips turn under you, and your arms went along for a moment with every new direction. The likely cause
+  is met; the next run says whether it was the one ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#16-the-chest-on-the-hips-that-turn-while-you-fire-on-the-move-2026-12-23-after-run93)).
 - 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well. If SteamVR does not
   know them, they work as Touch controllers, as before (nobody has tried it on a Frame yet) (#64).
 - 🧪 **Shots that leave straight out of your barrel and still hit:** with `bend flight` in `rubiconvr_aim.txt` the aim help no longer bends a shot at the gun; it guides
