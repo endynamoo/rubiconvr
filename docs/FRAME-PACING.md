@@ -297,7 +297,8 @@ the camera watcher (`src/render/CamWrite.cpp`, ours over the game's camera withi
 - **The pose thread cannot**, as far as is known: the game takes the bones back 3 to 5 times a frame, and the counts between the hook points show
   no quiet part. Its line now says when, by the ms after the camera write (`vrik: at pose: ... by the ms after the game's camera write: 0:52
   3:7`): a part that stays empty through a mission is where it could rest. Until then it only takes less from its neighbour: pauses
-  between two looks. A made-up worker on the same core ran at 64 to 76 % of its speed beside the old loop, at 79 to 86 % beside this one. With
+  between two looks. A made-up worker on the same core ran at 64 to 65 % of its speed beside the old loop, at 78 to 79 % beside this one (three runs; other runs
+  had the old one up to 76 %). With
   nothing of ours in the pose it sleeps.
 - MWAITX (a wait for a cache line) was measured too: no better than the old loop.
 

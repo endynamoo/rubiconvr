@@ -1358,8 +1358,8 @@ DWORD WINAPI PoseThread(void*) {
         }
         // Between two looks, in play: no rest, the game takes the bones back at any moment of its frame. But looks with nothing but a
         // SwitchToThread between them took a quarter to a third of its speed from whatever thread shared the core; with these pauses
-        // it is a seventh to a fifth [measured 2026-12-22 on a Ryzen 7 7800X3D with a made-up worker: 64 to 76 % left before, 79 to
-        // 86 % now]. The price: each look comes about 0.2 us later. The core is still offered to a thread that waits for one, every
+        // it is a fifth [measured 2026-12-22 on a Ryzen 7 7800X3D with a made-up worker, three runs: 64 to 65 % left before, 78 to
+        // 79 % now]. The price there: 2.8 million looks a second instead of 3.1. The core is still offered to a thread that waits for one, every
         // eighth look.
         for (int i = 0; i < 16; ++i) YieldProcessor();
         if ((++looks & 7) == 0) SwitchToThread();
