@@ -47,4 +47,4 @@ body:
     id: report
     attributes:
       label: The report (if you like)
-      description: Press Report in the launcher and drag the zip in here. With something wrong it helps a lot.
+      description: On the Report page of the launcher, press Tell and drag the zip in here. With something wrong it helps a lot.
