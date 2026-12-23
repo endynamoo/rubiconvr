@@ -3,22 +3,43 @@
 GitHub builds a release from this repository, and the recorded sounds may not be in it ([RELOAD.md](RELOAD.md#the-recorded-sounds)). So its zip has
 none: the mod works, and is silent where they belong. The maintainer adds them on the PC that has them, before publishing the draft:
 
-1. Run "Release (draft)" with the tag, as always. Download all three files from the draft, `RubiconVR-v<version>.zip`, `RubiconVR-v<version>-DLSS.zip` and
-   `SHA256SUMS.txt`, and compare both hashes.
+1. Run "Release (draft)" with the tag, as always; leave its box "dlss" empty (below). Download `RubiconVR-v<version>.zip` and `SHA256SUMS.txt` from the draft and compare the hash.
 2. In a clean checkout of the commit named in the draft's notes, with no `build\package` in it yet (the tag comes with publishing: never make it by
    hand): `Expand-Archive RubiconVR-v<version>.zip build\package\files`, and copy
-   `rubiconvr_sounds.pak` into that folder. Copy `RubiconVR-v<version>-DLSS.zip` into `build\package` itself, beside `files`: it is not packed again, but its line
-   has to be in the new `SHA256SUMS.txt`, or no player's launcher can fetch DLSS.
+   `rubiconvr_sounds.pak` into that folder. With the DLSS add-on in the draft: copy `RubiconVR-v<version>-DLSS.zip` from it into `build\package` itself, beside `files`.
 3. `tools\check_release_files.ps1 -Dir build\package\files -Package -Version <version> -Signature Unsigned` (`Signed`, once we sign). It must say
    `exactly the recorded sounds written down here`, and pass.
-4. `tools\make_package.ps1 -Zip -Version <version>`: the new zip and its `SHA256SUMS.txt` are in `build\package`. The list must have two lines, the mod's zip
-   and the DLSS zip. (It says `NOTE` when the second is missing.)
-5. Replace the mod's zip and `SHA256SUMS.txt` in the draft with them; the DLSS zip in the draft stays as it is. Try those very files in the headset, publish.
+4. `tools\make_package.ps1 -Zip -Version <version>`: the new zip and its `SHA256SUMS.txt` are in `build\package`. The list has one line, and says `NOTE` that it is without the DLSS
+   add-on. With the add-on it must have two lines, the mod's zip first.
+5. Replace both files in the draft with them (a DLSS zip in the draft stays as it is), try that very zip in the headset, publish.
 
-**The DLSS add-on** is built by the same run, before the mod, which is told its hash and takes no other. So never mix the add-on of one run with the mod of
-another, even of the same version. Before the first public release with it, the points under "What a human has to decide" in
-[DLSS.md](DLSS.md#nvidias-licence) must be settled. To leave it out of a release, delete its zip from the draft and its line from `SHA256SUMS.txt`: the launcher then
-says that there is none for this version.
+## The DLSS add-on
+
+It is not out yet. NVIDIA's licence asks for their written approval first ([DLSS.md](DLSS.md#nvidias-licence), "What a human has to decide"), so the box "dlss" of the workflow is
+off: then nothing of NVIDIA's is built, uploaded or drafted, and the launcher tells those who pick DLSS that it is not out yet.
+
+**With a new release**, once there is approval: tick the box. The draft then has `RubiconVR-v<version>-DLSS.zip` as well, and a second line in `SHA256SUMS.txt`.
+
+**Added to a release that is out already**, without a new version. The mod takes any add-on of its own version, so this works for every release from the first one with DLSS in the
+launcher on:
+
+1. In a clean checkout of the release's tag: build the add-on with that very version and pack it.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File tools\fetch_dlss_sdk.ps1 -Out D:\sdk\nvidia-dlss-310.9.16
+   cmake -S . -B build\nvidia -DRUBICONVR_VERSION=<version> -DRUBICONVR_DLSS=ON -DRUBICONVR_DLSS_SDK=D:/sdk/nvidia-dlss-310.9.16
+   cmake --build build\nvidia --config Release --target rubiconvr_dlss
+   powershell -ExecutionPolicy Bypass -File tools\make_dlss_package.ps1 -Sdk D:\sdk\nvidia-dlss-310.9.16 -Out D:\dlss-addon -Version <version>
+   ```
+
+2. Try it with that release on an NVIDIA card: unpack the zip beside `rubiconvr.asi` and choose DLSS.
+3. Download the release's `SHA256SUMS.txt`, and put the line that the last command printed under the one that is there. That line must not change.
+4. On the release's page: add the zip first, then replace `SHA256SUMS.txt`. The launcher reads both anew each time somebody picks DLSS. (GitHub lets files of a published release be
+   replaced unless the repository has "immutable releases" switched on; then it takes a new version.)
+
+To take it back: delete the zip from the release and its line from `SHA256SUMS.txt`. Players who have it keep it.
+
+## After publishing
 
 GitHub's proof (`gh attestation verify`) is then for `RubiconVR.exe` and `rubiconvr.asi`, which are unchanged, not for the zip: TRUST.md says so.
 

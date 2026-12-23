@@ -115,8 +115,8 @@ One control, on Home and on Graphics. It says who makes the game's picture as la
 | Choice | Line in `launcher.ini` | On which card | |
 |---|---|---|---|
 | Standard | none: it ships | every one | our own EASU and RCAS with smooth edges ([UPSCALE.md](UPSCALE.md)); this is what we play with |
-| FSR 🧪 | `upscale.mode=fsr` | every one: FSR 4 on a Radeon RX 9000, FSR 3.1 on all others | AMD's DLL is in every download, so nothing is fetched |
-| DLSS 🧪 | `upscale.mode=dlss` | NVIDIA RTX | fetched when you pick it ([INSTALL.md](INSTALL.md#dlss)). Never yet seen on an NVIDIA card by us |
+| FSR | `upscale.mode=fsr` | every one: FSR 4 on a Radeon RX 9000, FSR 3.1 on all others | AMD's DLL is in every download, so nothing is fetched |
+| DLSS 🧪 | `upscale.mode=dlss` | NVIDIA RTX | fetched when you pick it ([INSTALL.md](INSTALL.md#dlss)). Not out yet: it waits for NVIDIA's approval. Never yet seen on an NVIDIA card by us |
 
 - **Mode** belongs to FSR and DLSS: `fsr_mode native`, `quality`, `balanced`, `performance`, and for DLSS `dlss_mode dlaa` in place of `native`. The game draws at one
   size whatever the mode, so a mode does not make the game faster: it says **how far** that picture is enlarged, up to 1, 1.5, 1.7 or 2 times each way, and never beyond
@@ -126,7 +126,7 @@ One control, on Home and on Graphics. It says who makes the game's picture as la
 - **Which card** (`Card.h`, `CardWin.cpp`): DXGI names the maker and the card; of two, the one with more memory of its own counts. NVIDIA writes `RTX` into the name of every card
   that can do DLSS; with `GTX`, `GT` or `MX` it cannot. Any other name of NVIDIA's, or no answer from DXGI: DLSS is offered, and the mod asks NVIDIA's library on the headset's own card. If that
   said no in the last game, the line under the control says so, with its reason out of `rubiconvr.log`.
-- FSR and DLSS are loaded as the game starts, so they count from the next start on.
+- FSR may be chosen while you play: its file is loaded then, and Standard draws for the few seconds that takes. DLSS counts from the next start on.
 
 ## Resolution and Scale
 

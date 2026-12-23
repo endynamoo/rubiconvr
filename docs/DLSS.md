@@ -5,7 +5,7 @@ up to the point where NVIDIA's own library says no to a card of another maker. W
 [What has never been tried](#what-has-never-been-tried).
 
 It is a second upscaler beside FSR ([UPSCALE.md](UPSCALE.md)), behind the word `dlss` in `rubiconvr_upscale.txt`, which the launcher's Upscaling sets. It is an
-experiment, and an [add-on](#the-add-on): the mod has no line, library or file of NVIDIA's in it, and without the add-on, or on any other card, `dlss` draws as
+experiment, **not out yet: it waits for [NVIDIA's approval](#nvidias-licence)**, and an [add-on](#the-add-on): the mod has no line, library or file of NVIDIA's in it, and without the add-on, or on any other card, `dlss` draws as
 `spatial`.
 
 Facts marked with a number are from NVIDIA's DLSS Programming Guide 310.6.0 (its section), names and values from the headers of the DLSS SDK v310.9.16.
@@ -110,8 +110,9 @@ in the same release, `RubiconVR-v<version>-DLSS.zip`, with exactly these files, 
 
 - **The mod is one build for everybody.** It asks the add-on for one table of functions (`DlssAddon.h`): plain data, one exported function, a number that goes up with
   every change of the table.
-- **It takes only its own.** The add-on must have the mod's version, the table's number, and in a release the hash that the mod was told when it was built
-  (`RUBICONVR_DLSS_ADDON_SHA256`). Any other is left alone, with one line that says why.
+- **It takes only its own.** The add-on must have the mod's version and the table's number. Any other is left alone, with one line that says why. A build may also be told the one hash
+  to take (`RUBICONVR_DLSS_ADDON_SHA256`); our releases are not, so that the add-on can be added to a release that is out already. That the file is ours is checked
+  when it is fetched, against the release's `SHA256SUMS.txt`.
 - **Nothing in it can end the game.** It is loaded by its full path, and every call is guarded: an exception or a crash inside it ends in `spatial`; after a crash it is not
   called again in that run.
 
@@ -151,7 +152,7 @@ The first line fetches ten files from NVIDIA's repository at the tag v310.9.16 a
 mod and the add-on together; add `-Amd` and `-Sounds` for the two files a release gets from elsewhere.
 
 `tools\check_release_files.ps1` keeps the two apart: anything of NVIDIA's in the mod's own package fails, code or licence; with `-Addon` it wants exactly the five files, NVIDIA's DLL
-and licence by their hash. The release workflow builds the add-on in a job of its own, first, and drafts both zips ([RELEASING.md](RELEASING.md)).
+and licence by their hash. The release workflow builds the add-on only when asked, in a job of its own, and then drafts both zips ([RELEASING.md](RELEASING.md)).
 
 ## NVIDIA's licence
 

@@ -315,9 +315,8 @@ public:
         host_.Work([this, found] { *found = update::Look(pc_.Web(), log_, pc_.Version()); },
                    [this, found, then] {
                        fetch_ = Fetch::No;
-                       const std::wstring version = install::WidenAscii(pc_.Version());
                        if (!found->ok) return NoDlss(WhyNoDlss(found->error, false));
-                       if (!found->hasSame || found->same.dlss.empty()) return NoDlss(L"DLSS is not on GitHub for version " + version + L" yet. Try again another day.");
+                       if (!found->hasSame || found->same.dlss.empty()) return NoDlss(L"DLSS is not out yet: we wait for NVIDIA's approval.");
                        const update::Release release = found->same;
                        // Its parts lie on the disk twice for a moment: in the folder they arrive in, and those they replace.
                        const uint64_t need = 2 * static_cast<uint64_t>(std::max(0ll, release.dlssSize)) + (32ull << 20);
