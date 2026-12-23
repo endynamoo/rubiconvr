@@ -24,7 +24,7 @@ struct FakeRegion {
     bool readable, writable, executable;
 };
 
-class FakeSpace final : public rv::bridge::Space {
+class FakeSpace : public rv::bridge::Space {
 public:
     std::vector<FakeRegion> regions;
     uint64_t now = 1000;
