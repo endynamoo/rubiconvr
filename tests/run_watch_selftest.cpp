@@ -8,6 +8,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -299,6 +300,10 @@ int wmain(int argc, wchar_t** argv) {
     Write(g_data + L"runs\\29991231-235959.txt", "");
     Check(!report::ReadLastRun(g_data).any, "an empty record: nothing said");
 
+    if (!g_failures) {  // the folder this run made; after a failure it stays, for a look
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    }
     std::printf("run_watch_selftest: %d failure(s)\n", g_failures);
     return g_failures ? 1 : 0;
 }

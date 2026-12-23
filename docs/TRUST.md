@@ -33,7 +33,7 @@ Your saves are not touched; their backups stay, unless you say otherwise. The wa
   your yes, then checks it against the release's `SHA256SUMS.txt` before it replaces a file. As with any website, GitHub sees your internet address.
   A crash report is made only when you press Report, stays on your PC, and is sent only if you attach it to a page yourself.
 - **Run as administrator,** or start with Windows.
-- **Stay behind.** While the game runs, a second `RubiconVR.exe` watches from outside how it ends. It is gone when the game is.
+- **Stay behind.** While the game runs, a second `RubiconVR.exe` watches from outside how it ends. It is gone a few seconds after the game.
 - **Hide.** No packing, no scrambled code or text. The launcher and the mod say what they do in their logs.
 
 ## Check your download
