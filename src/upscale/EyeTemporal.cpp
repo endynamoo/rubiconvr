@@ -53,6 +53,7 @@ struct Counted {
     uint64_t pairs = 0, used = 0, resets[temporal::kResets] = {}, noDepth = 0, notRead = 0, noCamera = 0, noBody = 0;
     uint64_t ours[4] = {};  // by eyeinputs::Board::Whose, of the pairs while a jitter is wanted
     uint64_t gameJitter = 0;
+    Jitter asked, strange;  // the last pair not drawn as asked: what was, and what its projection holds
     double jitterMost = 0;
     temporal::DepthLens lens;
 } g_count;
@@ -178,12 +179,18 @@ Jitter Told(uint64_t frame, const Jitter& drawn, uint64_t nowMs) {
     if (eyeinputs::Live().WantsJitter()) {
         ++g_count.ours[static_cast<int>(whose)];
         g_strange = whose == Whose::No ? g_strange + 1 : 0;
+        if (whose == Whose::No) {
+            eyeinputs::Live().JitterFor(frame, &g_count.asked);
+            g_count.strange = drawn;
+        }
         const bool refused = eyeinputs::Live().Shift() == 2;
         if (refused || g_strange >= kJitterGivenUp) {
             g_jitterOff = true;
-            Log("upscale: `jitter on` is given up until the file changes: %s. The history goes on without it",
+            Log("upscale: `jitter on` is given up until the file changes: %s. The last one: asked for %+.3f, %+.3f px, drawn with %+.3f, %+.3f. "
+                "The history goes on without it",
                 refused ? "what is at the camera's lens shift is none, and nothing was written there"
-                        : "the frames are not drawn with the offset asked for (docs/EYE-TEMPORAL.md \"The jitter\")");
+                        : "the frames are not drawn with the offset asked for (docs/EYE-TEMPORAL.md \"The jitter\")",
+                static_cast<double>(g_count.asked.x), static_cast<double>(g_count.asked.y), static_cast<double>(drawn.x), static_cast<double>(drawn.y));
         }
     } else if (whose == Whose::No && !temporal::SameJitter({}, drawn, 0.05f)) {
         ++g_count.gameJitter;
@@ -330,6 +337,9 @@ void Stats(double seconds) {
         : shift == 1   ? "written"
                        : "not written yet",
         static_cast<unsigned long long>(c.noBody));
+    if (o(Whose::No))
+        Log("upscale: temporal: the last pair not drawn as asked: asked for %+.3f, %+.3f px, drawn with %+.3f, %+.3f",
+            static_cast<double>(c.asked.x), static_cast<double>(c.asked.y), static_cast<double>(c.strange.x), static_cast<double>(c.strange.y));
     g_count = Counted{};
 }
 

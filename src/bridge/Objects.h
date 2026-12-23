@@ -29,7 +29,7 @@ inline constexpr uint32_t kAspect[] = {0x78, 0x7C, 0x80, 0x90, 0x94};
 inline constexpr uint32_t kNear[] = {0x9C, 0xA0, 0xA4, 0xB4, 0xB8};
 inline constexpr uint32_t kFar[] = {0xC0, 0xC4, 0xD8, 0xDC};
 // The lens shift, right and up, as a share of the image's height [static: the constructor sets 0, the projection's builder moves
-// its window by it; never seen live] (docs/EYE-TEMPORAL.md "The jitter").
+// its window by it; read as 0 in run92] (docs/EYE-TEMPORAL.md "The jitter").
 inline constexpr uint32_t kShiftX[] = {0xE4, 0xE8, 0xEC, 0xFC, 0x100};
 inline constexpr uint32_t kShiftY[] = {0x108, 0x10C, 0x110, 0x120, 0x124};
 inline constexpr size_t kShiftCopies = sizeof(kShiftX) / sizeof(kShiftX[0]);

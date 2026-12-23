@@ -24,7 +24,7 @@ THE TEST
 3. Go into the AC test and look for a minute: far walls and thin lines, first standing still, then turning your head, then
    boosting. Look at the arms of your AC while you turn quickly, and at an enemy that moves.
 4. Now compare, in the same place. Leave the game running, go to the launcher's window on your monitor, and change it there.
-   It takes a second, and the picture may stop for a moment:
+   DLSS needs a few seconds to get ready each time, and until then you see the picture without it:
 
    Upscaling DLSS, Mode Quality     each eye put together from many pictures and enlarged to what your headset can show
    Upscaling DLSS, Mode DLAA        the same without enlarging: lighter for your card, a little softer

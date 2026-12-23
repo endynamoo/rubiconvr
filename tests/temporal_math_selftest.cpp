@@ -162,6 +162,33 @@ int main() {
         Check(half && std::fabs(sx / phases) < 0.06 && std::fabs(sy / phases) < 0.06, "each within half a pixel, round the middle");
         Check(ShiftOf({0.25f, 0.25f}, 0).x == 0.0f && !SameJitter({0.1f, 0}, {0.15f, 0}), "no image: no shift; 0.05 px is another jitter");
     }
+    // Through the game's camera slots: every frame it writes its own shift into slot 3, copies 3 into 1 and 1 into 0, and draws from 0. We
+    // write each slot after the game did, or too late for the next copy. One jitter must be in slot 0, never two or three.
+    {
+        for (const LensShift games : {LensShift{}, LensShift{0.002f, -0.001f}}) {
+            ShiftBook book;
+            LensShift slot[3];  // 3, 1, 0
+            bool once = true, back = true;
+            const int32_t phases = JitterPhaseCount(1575, 3151);
+            for (int frame = 0; frame < 4 * phases; ++frame) {
+                const LensShift want = ShiftOf(JitterOffset(frame, phases), kH);
+                const LensShift right{games.x + want.x, games.y + want.y};
+                for (int i = 0; i < 3; ++i) {
+                    const LensShift ours = i ? slot[i - 1] : LensShift{};  // what we left in the slot before, or are only now writing there
+                    slot[i] = i ? ours : games;
+                    if (i && frame % 5 == i) slot[i] = games;  // the game copied it before our write had landed
+                    const LensShift base = book.Games(slot[i]);
+                    slot[i] = {base.x + want.x, base.y + want.y};
+                    book.Note(slot[i], base);
+                    once &= slot[i].x == right.x && slot[i].y == right.y;
+                    back &= book.Ours(slot[i]) && std::fabs(book.Games(slot[i]).x - games.x) < 1e-9f && std::fabs(book.Games(slot[i]).y - games.y) < 1e-9f;
+                }
+            }
+            Check(phases == 32, "1575 -> 3151 across, half the size: 32 phases, as many as the book keeps");
+            Check(once, "copied from slot to slot by the game, our shift is there once, on top of the game's own");
+            Check(back && !book.Ours(games), "... and the game's own is known under it");
+        }
+    }
     const EyePlan part = Kept(239, 0, 2082, 1440);
     const Jitter ja{0.31f, -0.22f}, jb{-0.44f, 0.17f};
     double longest = 0;

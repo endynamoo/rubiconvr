@@ -5,8 +5,8 @@ up to the point where NVIDIA's own library says no to a card of another maker. W
 [What has never been tried](#what-has-never-been-tried).
 
 It is a second upscaler beside FSR ([UPSCALE.md](UPSCALE.md)), behind the word `dlss` in `rubiconvr_upscale.txt`, which the launcher's Upscaling sets. It is an
-experiment, **not out yet: it waits for [NVIDIA's approval](#nvidias-licence)**, and an [add-on](#the-add-on): the mod has no line, library or file of NVIDIA's in it, and without the add-on, or on any other card, `dlss` draws as
-`spatial`.
+experiment, **not out yet: it waits for [NVIDIA's approval](#nvidias-licence)**, and an [add-on](#the-add-on): the mod has no line, library or
+file of NVIDIA's in it, and without the add-on, or on any other card, `dlss` draws as `spatial`.
 
 Facts marked with a number are from NVIDIA's DLSS Programming Guide 310.6.0 (its section), names and values from the headers of the DLSS SDK v310.9.16.
 Both are in [NVIDIA's repository](https://github.com/NVIDIA/DLSS/tree/v310.9.16).
@@ -128,11 +128,11 @@ in the same release, `RubiconVR-v<version>-DLSS.zip`, with exactly these files, 
 | `DlssAddon.h` | The contract between the two |
 | `DlssAddon.cpp`, `DlssNgx`, `DlssAddon.rc` | The add-on: only with `RUBICONVR_DLSS=ON`. `DlssNgx` is the only file that sees a header of NVIDIA's; it compares all our numbers with theirs while it compiles |
 
-- NGX is not thread safe (5.2.4): it is only called on the XR thread.
+- NGX is not thread safe (5.2.4): the XR thread calls it, and while the features are made only the thread that makes them does.
 - It changes the command list's descriptor heaps, root signature and pipeline (5.4). `Record` sets our heap again, `SpatialPass::Draw` all the rest.
-- Features are made and released only with the headset's queue idle (5.5). That is one short pause, as when FSR's contexts are made.
-- Each eye's very first picture from new features is not shown (`spatial` draws it): such a picture is said to come out half black at times. Nobody here has
-  seen that.
+- Old features are released only with the headset's queue idle (5.5). New ones are made aside ([UPSCALE.md](UPSCALE.md#no-stall-at-the-start-2026-12-23)); `spatial` draws until then.
+- Each eye's very first picture from new features is drawn there too, from empty textures, and never shown: such a picture is said to come out half black at times. Nobody here
+  has seen that.
 - NGX may write into `%LOCALAPPDATA%\RubiconVR\ngx` and nowhere else that we know of. Uninstall removes it. Its log lines come into `rubiconvr.log`, at most 60.
 
 ## Build it
@@ -167,13 +167,13 @@ Read on 2026-12-23: *NVIDIA RTX SDKs License*, v. March 14, 2024, with its suppl
 | 2.d | Tell NVIDIA of use against the licence that we know of | The maintainer, if it happens |
 | 4.a | No reverse engineering, no notice removed | `nvngx_dlss.dll` is unchanged, checked by its hash; forbidden to the player in the terms |
 | 4.b | "you may not distribute or sublicense the SDK as a stand-alone product" | The add-on does nothing without the mod: our DLL gives its table to the mod of the same version only |
-| 4.c | Not "sponsored or endorsed by NVIDIA" | Said in the terms, the readme and the launcher |
+| 4.c | Not "sponsored or endorsed by NVIDIA" | Said in the terms and in `DLSS-README.txt`; in the launcher's About with the words of supplement 7.1 b |
 | 4.e | Not "in any manner that would cause it to become subject to an open source software license" | A zip and a DLL of their own; nothing of NVIDIA's is in the repository or in the mod's zip; MIT asks nothing of what lies beside it |
 | 4.f, 15 | No critical use; export rules | In the terms |
 | Supplement 1 | "only for their use in systems with NVIDIA GPUs" | The launcher offers it only there, the mod loads it only there |
 | Supplement 6.1 | NVIDIA may update it over the internet | In the terms |
 | Supplement 6.2 | Technical issues of a public release: "you will work to quickly address" them; NVIDIA may switch it off as a last resort | One zip can be taken out of a release without touching the mod |
-| Supplement 7.1 b | "you must attribute the use of the applicable SDK and include the NVIDIA Marks on splash screens, in the about box of the application (if present), and in credits" | The words are in the launcher's About and in `DLSS-README.txt`; there is no splash screen. The Marks, as 7.2 c names them, are the words "NVIDIA RTX" and "NVIDIA GeForce RTX" |
+| Supplement 7.1 b | "you must attribute the use of the applicable SDK and include the NVIDIA Marks on splash screens, in the about box of the application (if present), and in credits" | **Open:** while DLSS waits for the approval, the launcher's About says only that. The words must go in there before the add-on is public (`src/launcher/Pages.cpp`). They are in `DLSS-README.txt`; there is no splash screen. The Marks, as 7.2 c names them, are the words "NVIDIA RTX" and "NVIDIA GeForce RTX" |
 
 The programming guide (4.2.3) asks for the notices of the software inside the DLL: `third_party/nvidia-dlss/THIRD_PARTY.txt`.
 

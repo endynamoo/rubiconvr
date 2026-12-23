@@ -134,8 +134,8 @@ enum class Edges : uint32_t {
 };
 inline constexpr float kDefaultEdgeStep = 0.05f;  // `edges smaa`: the smallest step between two pixels that counts as an edge
 
-// Whether `fsr` and `dlss` bring `jitter on` with them as well. Not yet: the camera's lens shift has never been seen live
-// (docs/EYE-TEMPORAL.md "The steps", 3). Without it a history is still worth most of what it can be.
+// Whether `fsr` and `dlss` bring `jitter on` with them as well. Not yet: it was given up in run92 by a fault that is mended,
+// and has not flown since (docs/EYE-TEMPORAL.md "The jitter"). Without it a history is still worth most of what it can be.
 inline constexpr bool kJitterByItself = false;
 
 struct EyeOutSettings {
