@@ -37,6 +37,7 @@
 #include "body/LivePlace.h"
 #include "body/LockOn.h"
 #include "bridge/Bridge.h"
+#include "bridge/LifeObjects.h"
 #include "bridge/Objects.h"
 #include "camwrite/FaceLook.h"
 #include "common/Exiting.h"
@@ -1054,7 +1055,13 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, const LockReads& lr,
         g_steer.Reset();
     }
     // --- end Lock-on ---
-    const bodylock::Outputs o = g_bl.Tick(g_blCfg, in);
+    bodylock::Outputs o = g_bl.Tick(g_blCfg, in);
+    // A destroyed AC moves no more: the sticks are the failed mission's menu's. The view stays as it is.
+    static bridge::LifeWatch life;
+    const uint64_t player = bridge::Player::Find(bridge::Mem(), bridge::Table()).Address();
+    const bool down = player && life.Look(player, bridge::ReadLife(bridge::Mem(), player)) == 1;
+    if (bridge::g_playerDown.exchange(down, std::memory_order_relaxed) != down && down) Log("turn: the AC is destroyed: the sticks are the game's own again");
+    if (down) o = bodylock::LetGo(o);
     turninject::Publish(o.inject, static_cast<uint32_t>(now));
     stickframe::PublishMove(o.move, static_cast<uint32_t>(now));
     stickframe::PublishHold(o.hold, o.pass, static_cast<uint32_t>(now));

@@ -296,6 +296,14 @@ struct Outputs {
     float move = 0;     // degrees the left stick is turned by (input/StickFrame.h)
 };
 
+// The AC is destroyed: the sticks are the failed mission's menu's, as the player pushes them; the view stays as it is.
+// (run84: the view was 180 degrees off the wreck, and the menu's up and down were the wrong way round.)
+inline Outputs LetGo(Outputs o) {
+    o.inject = o.pass = o.move = 0;
+    o.hold = false;
+    return o;
+}
+
 // A second's numbers, for the log.
 struct Second {
     float turned = 0;  // degrees M turned

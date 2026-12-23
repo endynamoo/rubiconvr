@@ -2,6 +2,7 @@
 // Whether a character is alive (docs/DIRECTOR.md, docs/BLADE.md "The hits"): its AP and the most it can have, from its data
 // module, and the game's own "it is to die" bit. Read-only, and only over a module that points back at the character.
 // [static, 1.9.0.0]; the AP was read live for the blade's hits. Pure: director_selftest.
+#include <atomic>
 #include <cstdint>
 
 #include "bridge/Memory.h"
@@ -57,5 +58,9 @@ private:
     bool alive_ = false;
     int down_ = 0;
 };
+
+// The player's AC is destroyed: set by the AC eyes' thread every tick (body/AcEyes.cpp), for whoever asks whether this is still play. The menu
+// that comes then stands over the running game (run84: its up and down were the wrong way round, turned to where the view looked).
+inline std::atomic<bool> g_playerDown{false};
 
 }  // namespace rv::bridge

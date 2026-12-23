@@ -8,6 +8,7 @@
 #include <cstdio>
 
 #include "body/BodyLock.h"
+#include "input/StickFrame.h"
 #include "input/TurnInject.h"
 
 using namespace rv::bodylock;
@@ -416,7 +417,28 @@ void Inject() {
 }
 }  // namespace
 
+// run84's failed mission: the menu gets the stick as it is pushed.
+void Destroyed() {
+    Outputs o;
+    o.view = true;
+    o.viewYaw = -25.5f;
+    o.inject = 1;
+    o.hold = true;
+    o.pass = 0.5f;
+    o.move = 178.6f;
+    float x = 0, y = 1;
+    rv::stickframe::Turn(&x, &y, o.move);
+    Check(y < -0.99f, "with the view half a turn off the AC, forward becomes back (right in play)");
+    const Outputs d = LetGo(o);
+    x = 0, y = 1;
+    rv::stickframe::Turn(&x, &y, d.move);
+    Check(x == 0 && y == 1, "the AC destroyed: up is up in the menu");
+    Check(d.inject == 0 && !d.hold && d.pass == 0, "... no auto-turn, and the right stick is the player's");
+    Check(d.view && d.viewYaw == o.viewYaw, "... and the view stays where it was");
+}
+
 int main() {
+    Destroyed();
     Angles();
     ConfigFile();
     Threshold();

@@ -20,6 +20,7 @@
 #include "input/PadMap.h"
 #include "input/PlayButtons.h"
 #include "input/StickDpad.h"
+#include "bridge/LifeObjects.h"
 #include "render/CamWrite.h"
 #include "render/FramePace.h"
 #include "roomscale/RoomScaleInput.h"
@@ -585,6 +586,8 @@ bool NewestPad(padsnapshot::Published& out) { return g_pad.Read(out); }
 
 buttonart::Family CurrentFamily() { return g_family.load(std::memory_order_relaxed); }
 
-bool ButtonsInPlay() { return camwrite::AcEyesOn() && !stereo::gameeyes::SceneStill() && !camwrite::GameCameraQuiet(); }
+bool ButtonsInPlay() {
+    return camwrite::AcEyesOn() && !stereo::gameeyes::SceneStill() && !camwrite::GameCameraQuiet() && !bridge::g_playerDown.load(std::memory_order_relaxed);
+}
 
 }  // namespace rv::xrinput

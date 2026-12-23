@@ -267,7 +267,7 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
-- 🧪 **The green sword no longer flashes (untested in the headset):** swung back past your head, its glow filled the whole view and went out at once; and
+- ✅ **The green sword no longer flashes:** swung back past your head, its glow filled the whole view and went out at once; and
   for a third of a second it could be gone while you held it ([docs/BLADE.md](docs/BLADE.md)) (#50).
 - ✅ **A third mission plays, Destroy Artillery Installations:** a steady 72 pictures a second and not one hitch in it (#50).
 - ✅ **Slow motion at a sword's kill:** the world slows down for 1.5 s; your head, your hands and the picture do not; `slowmo off` in
@@ -283,13 +283,14 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - ✅ **Back is B in every menu:** in the pause menu B and X stayed traded as they are in play, so X went back (#50).
 - ✅ **Shots that would just miss now hit:** a shot of an arm's gun that leaves within 5
   degrees of an enemy goes to it, falling to no help at 12. Your arm, the gun and the aim stay with your hand; `assist off` in `rubiconvr_aim.txt` leaves it out ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#50).
-- 🧪 **The game shows your controller's buttons (untested in the headset):** where it drew an Xbox pad's button stands the one you really press,
+- 🧪 **Up is up in the failed mission's menu (untested in the headset):** with your view turned away from the wreck, up and down were swapped there (#50).
+- ✅ **The game shows your controller's buttons:** where it drew an Xbox pad's button stands the one you really press,
   in the menus, on the HUD and in a training's messages ([docs/BUTTON-ICONS.md](docs/BUTTON-ICONS.md)) (#50).
-- 🧪 **The shoulder weapons get the same help (untested in the headset):** the enemy under your reticle gets the shot, else the one you have locked,
+- ✅ **The shoulder weapons get the same help:** the enemy under your reticle gets the shot, else the one you have locked,
   also where your AC does not face. What launches upward stays the game's; `assist shoulders off` leaves it out ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#50).
 - 🧪 **Your eyes at the right height on every AC (untested in the headset):** on four legs, tank treads and reverse joints the camera finds its own
   place from how the AC really stands; on two legs nothing changes ([docs/LEGS.md](docs/LEGS.md)) (#50).
-- 🧪 **Your arms keep their length (untested in the headset):** now and then one arm grew a tenth too long and stayed so, because the mod took
+- ✅ **Your arms keep their length:** now and then one arm grew a tenth too long and stayed so, because the mod took
   its own longer arm for a new part (#50).
 - 🧪 **Your arms stay yours on uneven ground (untested in the headset):** standing on a slope they let go to the game's animation and came
   back about once a second ([docs/LEGS.md](docs/LEGS.md)) (#50).
