@@ -25,7 +25,7 @@ It is for offline play only, and it is not signed yet, so Windows will warn you 
 
 ## YouTubers and press
 
-**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/acqev5nc0qg071nfcnm6b/ABbO-K3FdzSnSDMcTueWSOc?rlkey=qbtbiqemf8oyvfamqqiugg2pb&dl=0)**: the full first mission and short combat clips in 1080p with the game's own sound, 16 stills, key art in three sizes, a fact sheet
+**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/acqev5nc0qg071nfcnm6b/ABbO-K3FdzSnSDMcTueWSOc?rlkey=qbtbiqemf8oyvfamqqiugg2pb&dl=0)**: the full first mission, a reel and ten short clips in 1080p with the game's own sound, 16 stills, key art in three sizes, a fact sheet
 and texts to use. Everything is real play, one eye of the headset's view, and has bright flashes. Feel free to use any GIF or clip from this page
 as well. A link back to the repo is appreciated.
 
