@@ -603,27 +603,51 @@ target_compile_definitions(eye_path_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _
 target_link_libraries(eye_path_proof PRIVATE d3d12 dxgi version wintrust crypt32)
 # --- end FSR per eye --------------------------------------------------------------------------
 # --- DLSS per eye -------------------------------------------------------------------------------
-# docs/DLSS.md: NVIDIA's DLSS beside FSR, behind the word `dlss` in rubiconvr_upscale.txt. OFF, as in every public build: no
-# header, library or symbol of NVIDIA's is touched, and `dlss` draws as `spatial`. ON is for a build made at home: NVIDIA's
-# headers and static library come from a folder outside this repository, filled by tools/fetch_dlss_sdk.ps1.
-option(RUBICONVR_DLSS "Build NVIDIA DLSS in (needs NVIDIA's DLSS SDK: tools/fetch_dlss_sdk.ps1, docs/DLSS.md)" OFF)
+# docs/DLSS.md: NVIDIA's DLSS beside FSR, behind the word `dlss` in rubiconvr_upscale.txt. The mod is one build for everybody and has no header, library or
+# symbol of NVIDIA's in it: it knows how to ask an optional add-on, rubiconvr_dlss.dll. RUBICONVR_DLSS only decides whether that add-on is
+# built as well, from NVIDIA's headers and static library in a folder outside this repository, filled by tools/fetch_dlss_sdk.ps1.
+option(RUBICONVR_DLSS "Build the DLSS add-on too (needs NVIDIA's DLSS SDK: tools/fetch_dlss_sdk.ps1, docs/DLSS.md)" OFF)
 set(RUBICONVR_DLSS_SDK "" CACHE PATH "The folder tools/fetch_dlss_sdk.ps1 filled")
-# In every build, without NVIDIA's files. The modes, sizes, flags, the fallback and each reason why not (upscale/DlssMath.h).
+# In a release the mod takes only the add-on that was built with it; the release workflow builds that first and gives its hash here.
+set(RUBICONVR_DLSS_ADDON_SHA256 "" CACHE STRING "The SHA-256 of the rubiconvr_dlss.dll that belongs to this build (empty: any of the same version)")
+string(TOLOWER "${RUBICONVR_DLSS_ADDON_SHA256}" RV_DLSS_ADDON_SHA256)
+if(NOT RV_DLSS_ADDON_SHA256 STREQUAL "" AND NOT RV_DLSS_ADDON_SHA256 MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "RUBICONVR_DLSS_ADDON_SHA256 is no SHA-256")
+endif()
+string(LENGTH "${RV_DLSS_ADDON_SHA256}" RV_DLSS_ADDON_SHA256_LENGTH)
+if(NOT RV_DLSS_ADDON_SHA256_LENGTH EQUAL 0 AND NOT RV_DLSS_ADDON_SHA256_LENGTH EQUAL 64)
+    message(FATAL_ERROR "RUBICONVR_DLSS_ADDON_SHA256 is no SHA-256")
+endif()
+set_property(SOURCE src/upscale/DlssStereo.cpp APPEND PROPERTY COMPILE_DEFINITIONS "RV_DLSS_ADDON_SHA256=\"${RV_DLSS_ADDON_SHA256}\"")
+target_sources(rubiconvr PRIVATE src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp src/upscale/DlssStereo.cpp)
+# The modes, sizes, flags, the fallback and each reason why not (upscale/DlssMath.h).
 rv_selftest(dlss_math_selftest)
 # The two features and how NGX is asked, against a stand-in for upscale/DlssApi.h's table: it shows what we ask, not what
 # DLSS answers.
 rv_selftest(dlss_eyes_selftest SOURCES src/upscale/DlssEyes.cpp src/common/Log.cpp)
 target_include_directories(dlss_eyes_selftest PRIVATE third_party/fidelityfx/include)
 target_compile_definitions(dlss_eyes_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+# The add-on from the mod's side (upscale/DlssLoad.h) against a stand-in DLL: whose it is, its version, and whatever it does wrong.
+add_library(fake_dlss_addon SHARED tests/fake_dlss_addon.cpp)
+target_include_directories(fake_dlss_addon PRIVATE src)
+target_compile_definitions(fake_dlss_addon PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(fake_dlss_addon PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(fake_dlss_addon PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}/fakes" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}/fakes"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}/fakes")
+rv_selftest(dlss_addon_selftest SOURCES src/upscale/DlssLoad.cpp src/upscale/DlssEyes.cpp src/upscale/CheckedDll.cpp)
+add_dependencies(dlss_addon_selftest fake_dlss_addon)
+target_include_directories(dlss_addon_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(dlss_addon_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(dlss_addon_selftest PRIVATE version wintrust crypt32)
 # The stereo path itself on a Direct3D device (upscale/StereoUpscale.cpp): `spatial`, `fsr`, and `dlss` with a stand-in for
-# upscale/DlssStereo.cpp in the test, which is why RUBICONVR_DLSS is defined for it: no file of NVIDIA's is used.
+# upscale/DlssStereo.cpp in the test.
 rv_selftest(stereo_upscale_selftest SOURCES src/upscale/StereoUpscale.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
     src/upscale/EdgesPass.cpp src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp)
 target_include_directories(stereo_upscale_selftest PRIVATE third_party/fidelityfx/include ${RV_SMAA_INCLUDES})
-target_compile_definitions(stereo_upscale_selftest PRIVATE RUBICONVR_DLSS WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_compile_definitions(stereo_upscale_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(stereo_upscale_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
 if(RUBICONVR_DLSS)
-    # The library for the static C runtime, which the mod has: release and debug.
+    # The library for the static C runtime, which our DLLs have: release and debug.
     set(RV_NGX_LIB "${RUBICONVR_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib")
     set(RV_NGX_LIB_DEBUG "${RUBICONVR_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_s_dbg.lib")
     foreach(file "${RUBICONVR_DLSS_SDK}/include/nvsdk_ngx.h" "${RV_NGX_LIB}" "${RV_NGX_LIB_DEBUG}")
@@ -632,19 +656,28 @@ if(RUBICONVR_DLSS)
                 "this repository> and give that folder as -DRUBICONVR_DLSS_SDK=... (docs/DLSS.md)")
         endif()
     endforeach()
-    message(STATUS "DLSS: ON, from ${RUBICONVR_DLSS_SDK}. Not for a public release (docs/DLSS.md)")
+    message(STATUS "DLSS add-on: built too, from ${RUBICONVR_DLSS_SDK} (docs/DLSS.md)")
     function(rv_with_ngx target)
         target_include_directories(${target} SYSTEM PRIVATE "${RUBICONVR_DLSS_SDK}/include")
         target_compile_definitions(${target} PRIVATE RUBICONVR_DLSS)
         target_link_libraries(${target} PRIVATE "$<IF:$<CONFIG:Debug>,${RV_NGX_LIB_DEBUG},${RV_NGX_LIB}>")
+        set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     endfunction()
-    target_sources(rubiconvr PRIVATE src/upscale/DlssEyes.cpp src/upscale/DlssNgx.cpp src/upscale/DlssStereo.cpp)
-    rv_with_ngx(rubiconvr)
-    # The real thing on this PC: the clean "no" without an NVIDIA card, what NGX itself says when asked all the same, and the
+    # The add-on: the only file with NVIDIA's code in it. Its own zip, never the mod's (tools/make_dlss_package.ps1).
+    add_library(rubiconvr_dlss SHARED src/upscale/DlssAddon.cpp src/upscale/DlssNgx.cpp src/upscale/DlssAddon.rc)
+    target_include_directories(rubiconvr_dlss PRIVATE src "${CMAKE_BINARY_DIR}/generated")
+    target_compile_definitions(rubiconvr_dlss PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+    target_compile_options(rubiconvr_dlss PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/permissive-> $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/W3>)
+    target_link_libraries(rubiconvr_dlss PRIVATE d3d12 dxgi)
+    set_target_properties(rubiconvr_dlss PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}" RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}")
+    rv_trusted_build(rubiconvr_dlss)
+    rv_with_ngx(rubiconvr_dlss)
+    # The real thing on this PC: the mod's own way with the real add-on beside it, what NGX itself says when it is asked all the same, and the
     # parameters NVIDIA's own helpers write for our two eyes.
-    rv_selftest(dlss_ngx_selftest SOURCES src/upscale/DlssEyes.cpp src/upscale/DlssNgx.cpp src/upscale/DlssStereo.cpp
-        src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp src/common/Log.cpp)
-    set_target_properties(dlss_ngx_selftest PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    rv_selftest(dlss_ngx_selftest SOURCES src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp src/upscale/DlssNgx.cpp src/upscale/DlssStereo.cpp
+        src/upscale/CheckedDll.cpp src/common/Log.cpp)
+    add_dependencies(dlss_ngx_selftest rubiconvr_dlss)
     target_include_directories(dlss_ngx_selftest PRIVATE third_party/fidelityfx/include)
     target_compile_definitions(dlss_ngx_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
     target_link_libraries(dlss_ngx_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
@@ -887,9 +920,6 @@ target_include_directories(rubiconvr_launcher PRIVATE src "${CMAKE_BINARY_DIR}/g
 rv_trusted_build(rubiconvr_launcher CET)
 target_compile_definitions(rubiconvr_launcher PRIVATE
     WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
-if(RUBICONVR_DLSS)
-    target_compile_definitions(rubiconvr_launcher PRIVATE RUBICONVR_DLSS)  # its About page names NVIDIA; no code of theirs is in it
-endif()
 target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
 # The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
 target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)

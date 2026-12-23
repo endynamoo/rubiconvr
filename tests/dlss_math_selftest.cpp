@@ -52,7 +52,7 @@ bool AnglesFit(const EyePlan& p) {
 // A PC where everything is right.
 Facts Good() {
     Facts f;
-    f.built = f.adapter = f.file = f.fileTheirs = f.folder = f.asked = f.inited = f.caps = f.available = true;
+    f.adapter = f.addon = f.addonGood = f.file = f.fileTheirs = f.folder = f.asked = f.inited = f.caps = f.available = true;
     f.vendor = kVendorNvidia;
     return f;
 }
@@ -305,8 +305,14 @@ int main() {
     {
         Check(Judge(Good()) == Why::Ready, "everything right: ready");
         Facts f = Good();
-        f.built = false;
-        Check(Says(f, Why::NotBuilt, "without DLSS"), "a build without it");
+        f.addon = false;
+        Check(Says(f, Why::AddonMissing, "the DLSS add-on is not installed"), "no add-on");
+        f.addon = true;
+        f.addonGood = false;
+        f.addonWhy = "rubiconvr_dlss.dll is of version 0.3.0.0, the mod of 0.4.0.0: fetch DLSS again in the launcher";
+        Check(Says(f, Why::AddonBad, "of version 0.3.0.0"), "one that does not fit: its own reason");
+        f.vendor = 0x1002;
+        Check(Says(f, Why::NotNvidia, "not NVIDIA's"), "... but on another card that comes first");
         f = Good();
         f.adapter = false;
         Check(Says(f, Why::NoAdapter, "could not be found"), "no graphics card found");

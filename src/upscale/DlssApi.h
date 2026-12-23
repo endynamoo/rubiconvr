@@ -1,9 +1,11 @@
 #pragma once
 
 // What the mod asks of NVIDIA's NGX, as a table of calls without a single NVIDIA type (docs/DLSS.md). The real one is
-// upscale/DlssNgx.cpp, compiled only with RUBICONVR_DLSS=ON; the self-tests put a stand-in in its place, so everything
-// around it (upscale/DlssEyes.h) is run on a PC without an NVIDIA card. A stand-in shows that we ask rightly, never what
-// DLSS answers.
+// upscale/DlssNgx.cpp, in the add-on rubiconvr_dlss.dll alone; the mod reaches it through upscale/DlssLoad.h. The self-tests put a
+// stand-in in its place, so everything around it (upscale/DlssEyes.h) is run on a PC without an NVIDIA card. A stand-in shows
+// that we ask rightly, never what DLSS answers.
+//
+// The plain structs below cross from the mod to the add-on as they are: a change in one of them is a new kAddonVersion (DlssAddon.h).
 //
 // NGX is not thread safe (DLSS Programming Guide 310.6.0, 5.2.4): one thread at a time, for us the XR thread.
 
@@ -82,7 +84,7 @@ public:
     virtual void Stop(ID3D12Device* device) = 0;
 };
 
-// The real one; null in a build without RUBICONVR_DLSS.
+// The real one, inside the add-on.
 Api* NgxApi();
 
 }  // namespace rv::upscale::dlss

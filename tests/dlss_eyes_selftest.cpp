@@ -103,6 +103,7 @@ ID3D12GraphicsCommandList* const kList = Fake<ID3D12GraphicsCommandList>(2);
 const Adapter kCard{nullptr, true, kVendorNvidia};
 const Place kPlace{L"C:\\mod", L"C:\\data"};
 const File kFile{true, true, "310.9.16.0"};
+const AddonState kAddon{true, true, ""};
 
 InputShape Scene() {
     InputShape s;  // an HDR scene with the game's exposure
@@ -136,7 +137,8 @@ int main() {
     // --- NGX is asked only where it can be there ---
     {
         Runtime none(nullptr);
-        Check(!none.Start(kDevice, kCard, kPlace, kFile) && none.State() == Why::NotBuilt, "a build without DLSS says so");
+        Check(!none.Start(kDevice, kCard, {}, kPlace, kFile) && none.State() == Why::AddonMissing, "without the add-on: it says so");
+        Check(!none.Start(kDevice, kCard, {true, false, "a reason"}, kPlace, kFile) && none.State() == Why::AddonBad && none.Text() == "a reason", "one that does not fit: its reason");
         struct Case {
             const char* what;
             Adapter card;
@@ -155,7 +157,7 @@ int main() {
         for (const Case& c : cases) {
             StandIn ngx;
             Runtime r(&ngx);
-            const bool started = r.Start(kDevice, c.card, c.place, c.file);
+            const bool started = r.Start(kDevice, c.card, kAddon, c.place, c.file);
             r.Stop();
             Check(!started && !r.Ready() && r.State() == c.why && ngx.calls.empty(), c.what);
         }
@@ -165,7 +167,7 @@ int main() {
         StandIn ngx;
         {
             Runtime r(&ngx);
-            Check(r.Start(kDevice, kCard, kPlace, kFile) && r.Ready() && ngx.calls == "ASL", "asked, started, looked at: ready");
+            Check(r.Start(kDevice, kCard, kAddon, kPlace, kFile) && r.Ready() && ngx.calls == "ASL", "asked, started, looked at: ready");
             Check(ngx.place.dll == L"C:\\mod" && ngx.place.data == L"C:\\data", "with the mod's folder and the one it may write to");
         }
         Check(ngx.calls == "ASLX", "and stopped at the end");
@@ -174,13 +176,13 @@ int main() {
         StandIn ngx;
         ngx.ask.support = kSupportAdapter;
         Runtime r(&ngx);
-        Check(!r.Start(kDevice, kCard, kPlace, kFile) && r.State() == Why::CardOld && ngx.calls == "A", "a card without RTX: not even started");
+        Check(!r.Start(kDevice, kCard, kAddon, kPlace, kFile) && r.State() == Why::CardOld && ngx.calls == "A", "a card without RTX: not even started");
     }
     {
         StandIn ngx;
         ngx.start = kNgxDenied;
         Runtime r(&ngx);
-        Check(!r.Start(kDevice, kCard, kPlace, kFile) && r.State() == Why::Denied && ngx.calls == "AS", "the start denied: not stopped, not asked on");
+        Check(!r.Start(kDevice, kCard, kAddon, kPlace, kFile) && r.State() == Why::Denied && ngx.calls == "AS", "the start denied: not stopped, not asked on");
     }
     {
         StandIn ngx;
@@ -188,7 +190,7 @@ int main() {
         ngx.caps.driverMajor = 531;
         ngx.caps.available = false;
         Runtime r(&ngx);
-        Check(!r.Start(kDevice, kCard, kPlace, kFile) && r.State() == Why::DriverOld && ngx.calls == "ASLX" && !r.Ready(),
+        Check(!r.Start(kDevice, kCard, kAddon, kPlace, kFile) && r.State() == Why::DriverOld && ngx.calls == "ASLX" && !r.Ready(),
               "an old driver: started, looked at, stopped");
         Eyes eyes(r);
         EyesConfig c;
@@ -202,7 +204,7 @@ int main() {
     StandIn ngx;
     {
         Runtime runtime(&ngx);
-        runtime.Start(kDevice, kCard, kPlace, kFile);
+        runtime.Start(kDevice, kCard, kAddon, kPlace, kFile);
         Eyes eyes(runtime);
         EyesConfig c;
         c.eye = {2236, 2414};

@@ -5,8 +5,8 @@
 // or NVIDIA code, and no NVIDIA header: tests/dlss_math_selftest.cpp runs in every build.
 //
 // The numbers are NVIDIA's, from the DLSS Programming Guide 310.6.0 (sections named below) and the headers of the DLSS SDK
-// v310.9.16; written here from those facts. A build with RUBICONVR_DLSS=ON compares every one with the headers while it
-// compiles (upscale/DlssNgx.cpp).
+// v310.9.16; written here from those facts. The add-on compares every one with the headers while it compiles
+// (upscale/DlssNgx.cpp).
 
 #include <cmath>
 #include <cstdint>
@@ -187,6 +187,7 @@ inline constexpr uint32_t kNgxOutOfDate = kNgxFail | 12;
 inline constexpr uint32_t kNgxOutOfGpuMemory = kNgxFail | 13;
 inline constexpr uint32_t kNgxUnableToWrite = kNgxFail | 15;
 inline constexpr uint32_t kNgxDenied = kNgxFail | 17;
+inline constexpr uint32_t kNgxThrew = 0xBADFFFFFu;  // ours: the call into the add-on threw or crashed (upscale/DlssLoad.h)
 
 inline bool Failed(uint32_t result) { return result != kNgxSuccess; }
 
@@ -204,6 +205,7 @@ inline const char* ResultName(uint32_t r) {
         case kNgxOutOfGpuMemory: return "out of GPU memory";
         case kNgxUnableToWrite: return "unable to write to its folder";
         case kNgxDenied: return "denied";
+        case kNgxThrew: return "it crashed inside";
     }
     return "another code";
 }
@@ -222,7 +224,8 @@ inline constexpr uint32_t kVendorNvidia = 0x10DE;
 enum class Why : uint32_t {
     Ready = 0,
     NotStarted,    // `dlss` was not in the file at the start, or there is no headset session
-    NotBuilt,      // a build without RUBICONVR_DLSS
+    AddonMissing,  // rubiconvr_dlss.dll is not beside the mod
+    AddonBad,      // it is, and is of another version, not the right file, or did not load
     NoAdapter,     // the headset device's graphics card could not be found
     NotNvidia,
     FileMissing,   // nvngx_dlss.dll is not beside the mod
@@ -238,9 +241,10 @@ enum class Why : uint32_t {
 
 // Everything asked so far. Filled step by step; Judge says no at the first thing that is known to be wrong.
 struct Facts {
-    bool built = false;
     bool adapter = false;
     uint32_t vendor = 0;
+    bool addon = false, addonGood = false;  // our own part, with NVIDIA's library in it (upscale/DlssLoad.h)
+    std::string addonWhy;
     bool file = false, fileTheirs = false;
     bool folder = false;
     // NVSDK_NGX_D3D12_GetFeatureRequirements, asked before NGX is started.
@@ -273,9 +277,10 @@ inline Why WhyOf(uint32_t result) {
 }
 
 inline Why Judge(const Facts& f) {
-    if (!f.built) return Why::NotBuilt;
     if (!f.adapter) return Why::NoAdapter;
     if (f.vendor != kVendorNvidia) return Why::NotNvidia;
+    if (!f.addon) return Why::AddonMissing;
+    if (!f.addonGood) return Why::AddonBad;
     if (!f.file) return Why::FileMissing;
     if (!f.fileTheirs) return Why::FileNotTheirs;
     if (!f.folder) return Why::NoFolder;
@@ -312,7 +317,8 @@ inline std::string WhyText(Why why, const Facts& f) {
     switch (why) {
         case Why::Ready: return "available";
         case Why::NotStarted: return "not started: `dlss` must be in rubiconvr_upscale.txt when the game starts";
-        case Why::NotBuilt: return "this build of the mod is without DLSS";
+        case Why::AddonMissing: return "the DLSS add-on is not installed (rubiconvr_dlss.dll is not beside rubiconvr.asi)";
+        case Why::AddonBad: return f.addonWhy.empty() ? "the DLSS add-on could not be used" : f.addonWhy;
         case Why::NoAdapter: return "the headset's graphics card could not be found";
         case Why::NotNvidia:
             snprintf(b, sizeof(b), "the graphics card is not NVIDIA's (vendor 0x%04X)", f.vendor);

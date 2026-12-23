@@ -16,7 +16,7 @@
 //     swapchain image. The eye images are the game's finished frames. By themselves each dispatch is a fresh
 //     history (reset), zero vectors, no jitter: FSR's single-frame path. With `temporal on` each eye's own depth,
 //     vectors, jitter and last image go in as well (EyeTemporal.h, docs/EYE-TEMPORAL.md);
-//     `dlss`: the same way with NVIDIA's DLSS (docs/DLSS.md; only in a build with RUBICONVR_DLSS and on an NVIDIA RTX card),
+//     `dlss`: the same way with NVIDIA's DLSS (docs/DLSS.md; only with the DLSS add-on beside the mod and on an NVIDIA RTX card),
 //     then RCAS. It draws only pairs with a history; any other is `spatial`'s.
 //   With `edges smaa` each eye's edges are smoothed first (EdgesPass.h), by `spatial` and by single-frame `fsr`: never for an image that
 //   goes in with its history.

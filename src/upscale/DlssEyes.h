@@ -31,6 +31,13 @@ struct File {
     std::string version;   // for the log
 };
 
+// Our add-on, as far as it got (upscale/DlssLoad.h).
+struct AddonState {
+    bool there = false;
+    bool good = false;    // the right version, loaded, its table taken
+    std::string why;      // if not
+};
+
 // The headset device's graphics card.
 struct Adapter {
     IDXGIAdapter* adapter = nullptr;  // not owned; may be null in a test
@@ -40,13 +47,13 @@ struct Adapter {
 
 class Runtime {
 public:
-    explicit Runtime(Api* api) : api_(api) {}  // null: a build without DLSS
+    explicit Runtime(Api* api) : api_(api) {}  // null: no add-on
     ~Runtime() { Stop(); }
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
 
     // Asks, and starts NGX if nothing speaks against it. Logged once, with how long it took.
-    bool Start(ID3D12Device* device, const Adapter& card, const Place& place, const File& file);
+    bool Start(ID3D12Device* device, const Adapter& card, const AddonState& addon, const Place& place, const File& file);
     // The features must be gone. Leaves State as it was at the last Start.
     void Stop();
 

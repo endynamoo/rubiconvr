@@ -20,11 +20,13 @@ bool Runtime::Settle() {
     return why_ == Why::Ready || why_ == Why::NotStarted;  // NotStarted: nothing against it so far
 }
 
-bool Runtime::Start(ID3D12Device* device, const Adapter& card, const Place& place, const File& file) {
+bool Runtime::Start(ID3D12Device* device, const Adapter& card, const AddonState& addon, const Place& place, const File& file) {
     Stop();
     const ULONGLONG from = GetTickCount64();
     facts_ = Facts{};
-    facts_.built = api_ != nullptr;
+    facts_.addon = addon.there;
+    facts_.addonGood = addon.good && api_ != nullptr;
+    facts_.addonWhy = addon.why;
     facts_.adapter = device && card.found;
     facts_.vendor = card.vendor;
     facts_.file = file.there;

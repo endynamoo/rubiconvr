@@ -75,5 +75,7 @@ private:
 
 // The folder of the module this code is in (rubiconvr.asi in the game; the test's exe in a self-test), without a trailing slash.
 std::wstring OwnModuleDir();
+// ... and that module's own version block.
+DllInfo VersionOfThis();
 
 }  // namespace rv::upscale

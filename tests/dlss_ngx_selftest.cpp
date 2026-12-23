@@ -1,6 +1,6 @@
-// DLSS per eye with NVIDIA's real library linked in (only with RUBICONVR_DLSS=ON; docs/DLSS.md): the mod's own way on this
-// PC's graphics card, what NGX says when it is asked in spite of the wrong card, and the parameters NVIDIA's helpers write
-// for our two eyes (into a map of ours, NGX not started: nothing is drawn).
+// DLSS per eye with NVIDIA's real library (only with RUBICONVR_DLSS=ON; docs/DLSS.md): the mod's own way on this PC's graphics card with the real
+// add-on beside it, what NGX says when it is asked through it in spite of the wrong card, and the parameters NVIDIA's helpers write for our two
+// eyes (that code is linked in here as well; into a map of ours, NGX not started: nothing is drawn).
 // On a PC without an NVIDIA card this shows a clean "no", NOT that DLSS works. On one with an RTX card and nvngx_dlss.dll
 // beside this program it makes the two features and records a few frames; that part has never run yet.
 // Run: build\bin\dlss_ngx_selftest.exe
@@ -16,7 +16,9 @@
 #include <map>
 #include <string>
 
+#include "upscale/CheckedDll.h"
 #include "upscale/DlssEyes.h"
+#include "upscale/DlssLoad.h"
 #include "upscale/DlssNgx.h"
 #include "upscale/DlssStereo.h"
 
@@ -167,6 +169,15 @@ void OnNvidia(Card& card) {
 }
 }  // namespace
 
+// This program has no version block of its own; the add-on of the same build is what it is to fit.
+DllInfo DllVersionBeside() {
+    CheckedDll d;
+    DllRule any;
+    any.any = true;
+    d.Check(OwnModuleDir(), kAddonFile, any);
+    return d.Info();
+}
+
 int main() {
     // --- What NVIDIA's own helpers write for each eye ---
     // NGX is not started here, so both calls must come back as "no"; the map has been written by then.
@@ -248,22 +259,26 @@ int main() {
         Check(!path::Available(), "ended");
     }
     if (!nvidia) {
-        // Past our own look at the card: what NGX itself answers here, and that it comes back at all.
+        // Past our own look at the card: what NGX itself answers here, through the add-on, and that it comes back at all.
         wchar_t temp[MAX_PATH]{};
         GetTempPathW(MAX_PATH, temp);
-        Place place{OwnModuleDir(), std::wstring(temp).substr(0, wcslen(temp) - 1)};
+        const Place place{OwnModuleDir(), std::wstring(temp).substr(0, wcslen(temp) - 1)};
+        Addon addon;
+        const bool open = addon.Check(OwnModuleDir(), "", DllVersionBeside()) && addon.Open();
+        Check(open, "rubiconvr_dlss.dll beside this program: checked, loaded, its table taken");
+        std::printf("      %s\n", open ? addon.Info().description.c_str() : addon.Why().c_str());
         auto from = std::chrono::steady_clock::now();
-        const Requirements r = NgxApi()->Ask(card.adapter.Get(), place);
+        const Requirements r = addon.Ask(card.adapter.Get(), place);
         std::printf("      NGX asked all the same: 0x%08X (%s), support bits %u, least Windows \"%s\" (%.1f ms)\n", r.result,
                     ResultName(r.result), r.support, r.leastSystem.c_str(), Ms(from));
-        Check(Failed(r.result) || r.support != 0, "NGX does not call this card supported");
+        Check(open && r.result != kNgxThrew && (Failed(r.result) || r.support != 0), "NGX does not call this card supported");
         from = std::chrono::steady_clock::now();
-        const uint32_t started = NgxApi()->Start(card.device.Get(), place);
+        const uint32_t started = addon.Start(card.device.Get(), place);
         std::printf("      NGX started all the same: 0x%08X, %s (%.1f ms)\n", started, ResultName(started), Ms(from));
-        Check(Failed(started), "NGX does not start here");
+        Check(Failed(started) && started != kNgxThrew, "NGX does not start here");
         // And the whole way with the card's vendor told wrongly: a clean no at NGX's own word.
-        Runtime wrong(NgxApi());
-        Check(!wrong.Start(card.device.Get(), {card.adapter.Get(), true, kVendorNvidia}, place, {true, true, "-"}) && !wrong.Ready(),
+        Runtime wrong(&addon);
+        Check(!wrong.Start(card.device.Get(), {card.adapter.Get(), true, kVendorNvidia}, {true, open, addon.Why()}, place, {true, true, "-"}) && !wrong.Ready(),
               "even if we took the card for NVIDIA's: off");
         std::printf("      %s\n", wrong.Text().c_str());
         Check(card.device->GetDeviceRemovedReason() == S_OK, "the device is alive");

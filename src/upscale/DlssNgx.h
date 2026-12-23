@@ -1,7 +1,7 @@
 #pragma once
 
 // The two calls of upscale/DlssNgx.cpp that carry our parameters into NVIDIA's helpers, apart, so that
-// tests/dlss_ngx_selftest.cpp can read what was written (docs/DLSS.md). Only in a build with RUBICONVR_DLSS=ON.
+// tests/dlss_ngx_selftest.cpp can read what was written (docs/DLSS.md). Only in the add-on.
 
 #include "upscale/DlssApi.h"
 

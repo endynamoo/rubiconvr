@@ -225,6 +225,14 @@ bool CheckedDll::Load(bool itsFolder) {
     return true;
 }
 
+DllInfo VersionOfThis() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&VersionOfThis), &self);
+    DllInfo info;
+    ReadVersion(PathOf(self), info);
+    return info;
+}
+
 std::wstring OwnModuleDir() {
     HMODULE self = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,

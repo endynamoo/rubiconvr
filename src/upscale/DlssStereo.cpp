@@ -1,4 +1,4 @@
-// DLSS in the stereo path (upscale/DlssStereo.h). Compiled only with RUBICONVR_DLSS=ON. Written new for Rubicon Eyes.
+// DLSS in the stereo path (upscale/DlssStereo.h). Written new for Rubicon Eyes; nothing of NVIDIA's is in here.
 #include "upscale/DlssStereo.h"
 
 #include <windows.h>
@@ -11,6 +11,7 @@
 
 #include "common/Log.h"
 #include "upscale/DlssEyes.h"
+#include "upscale/DlssLoad.h"
 #include "upscale/CheckedDll.h"
 
 namespace rv::upscale::dlss::path {
@@ -21,6 +22,11 @@ using Microsoft::WRL::ComPtr;
 // Find's answers, written on the mod's thread before the XR thread begins a session.
 bool g_looked = false;
 File g_file;
+// Never freed: NVIDIA's library has threads and memory of its own, and a call into it may come late. It lives as long as the process.
+Addon& TheAddon() {
+    static Addon* a = new Addon;
+    return *a;
+}
 CheckedDll g_dll;  // NVIDIA's file, held from the look on: NGX loads it later, and it is to be the one that was looked at
 std::wstring g_dir;
 
@@ -70,6 +76,9 @@ void Find() {
     g_file.there = !g_dll.Missing();
     g_file.version = g_dll.Info().Version();
     if (!g_file.theirs && g_file.there) Log("dlss: %s", g_dll.Why().c_str());  // Begin says the rest
+    if (TheAddon().Check(g_dir, RV_DLSS_ADDON_SHA256, VersionOfThis()))
+        Log("dlss: the add-on is beside the mod: version %s, table %u%s", TheAddon().Info().Version().c_str(), kAddonVersion,
+            *RV_DLSS_ADDON_SHA256 ? ", the one of this release" : " (this build was not told its hash)");
 }
 
 void Begin(ID3D12Device* device, ID3D12CommandQueue* queue) {
@@ -91,9 +100,15 @@ void Begin(ID3D12Device* device, ID3D12CommandQueue* queue) {
     Place place;
     place.dll = g_dir;
     // Made only where it will be used: nothing is left on a PC without DLSS.
-    if (card.vendor == kVendorNvidia && g_file.there) place.data = DataFolder();
-    g_runtime = std::make_unique<Runtime>(NgxApi());
-    g_runtime->Start(device, card, place, g_file);
+    AddonState addon;
+    addon.there = !TheAddon().Missing();
+    if (card.vendor == kVendorNvidia) {
+        addon.good = TheAddon().Open();
+        if (addon.good && g_file.theirs) place.data = DataFolder();
+    }
+    addon.why = TheAddon().Why();
+    g_runtime = std::make_unique<Runtime>(addon.good ? &TheAddon() : nullptr);
+    g_runtime->Start(device, card, addon, place, g_file);
     g_eyes = std::make_unique<Eyes>(*g_runtime);
 }
 
@@ -135,6 +150,8 @@ bool Make(Size out, Size render, const InputShape& shape, DlssMode mode, uint32_
     }
     ID3D12CommandList* lists[] = {g_list.Get()};
     g_queue->ExecuteCommandLists(1, lists);
+    // NGX takes the newest of what is beside us and what NVIDIA's driver has fetched: worth knowing when a picture is odd.
+    if (const HMODULE used = GetModuleHandleW(kDlssDllName); used && !g_dll.IsThis(used)) Log("dlss: NGX uses another nvngx_dlss.dll than the one beside the mod");
     return true;
 }
 

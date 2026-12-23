@@ -39,7 +39,7 @@ enum class EyeMode : uint32_t {
     Off = 0,      // the game's image as it is (the default: nothing changes)
     Spatial = 1,  // EASU + RCAS (FSR 1's algorithm), our own shaders
     Fsr = 2,      // the FidelityFX API DLL's upscaler (FSR 3.1, FSR 4 on an RX 9000): each frame a fresh history, or `temporal on`
-    Dlss = 3,     // NVIDIA's DLSS, one feature per eye (docs/DLSS.md): only in a build with RUBICONVR_DLSS
+    Dlss = 3,     // NVIDIA's DLSS, one feature per eye (docs/DLSS.md): with the add-on, on an RTX card
 };
 
 inline const char* EyeModeName(EyeMode m) {

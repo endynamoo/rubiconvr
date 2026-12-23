@@ -1,0 +1,34 @@
+// Who made the DLSS add-on and what it is, shown in rubiconvr_dlss.dll's Properties > Details (docs/DLSS.md); as src/loader/Mod.rc. The mod takes only
+// an add-on whose FILEVERSION is its own.
+#include <winver.h>
+#include "mod_version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION RUBICONVR_RC_VERSION
+PRODUCTVERSION RUBICONVR_RC_VERSION
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Rubicon Eyes"
+            VALUE "FileDescription", "Rubicon Eyes: the optional NVIDIA DLSS add-on"
+            VALUE "FileVersion", RUBICONVR_VERSION
+            VALUE "InternalName", "rubiconvr_dlss"
+            VALUE "LegalCopyright", "Our part: copyright (c) 2026 endynamoo and contributors. NVIDIA NGX in it: copyright (c) NVIDIA Corporation, NVIDIA RTX SDKs License."
+            VALUE "OriginalFilename", "rubiconvr_dlss.dll"
+            VALUE "ProductName", "Rubicon Eyes (RubiconVR)"
+            VALUE "ProductVersion", RUBICONVR_VERSION
+            VALUE "Comments", "https://github.com/endynamoo/rubiconvr (commit " RUBICONVR_COMMIT "). This software contains source code provided by NVIDIA Corporation."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
