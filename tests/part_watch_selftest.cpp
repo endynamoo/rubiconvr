@@ -600,10 +600,17 @@ void TestTrackEnds() {
         const size_t before = g.file.size();
         g.Reload(2, 0.625f);
         g.Held(1.25f, 20);
-        Check(g.cuts.size() == 2 && !g.cuts[1].whole && g.cuts[1].track.sample.back().at < 2.6f, "held for long: cut at 2.5 times its length");
+        Check(g.cuts.size() == 1, "held for long: the track goes on");
         Check(g.file.size() - before < 75 + 62 + 200, "... and the file grows by ten frames a second, not sixty");
+        for (float e = 1.25f; e < 2; e += 1.0f / 60) g.Step(0, true, e, 2, e / 2);  // loaded by hand: the rest of the count runs
         g.Rest(1, 30);
-        Check(g.cuts.size() == 2, "its end is no reload of its own");
+        Check(g.cuts.size() == 2 && g.cuts[1].whole && g.cuts[1].track.sample.back().at > 10, "... to its end: one reload, however long the player took");
+        Check(g.cuts[1].track.sample.size() < 500, "... and one frame in half a second is kept of the time in which nothing happened");
+        const PartTrack u = Unheld(g.cuts[1].track);
+        float gap = 0;
+        for (size_t k = 1; k < u.sample.size(); ++k) gap = std::max(gap, u.sample[k].at - u.sample[k - 1].at);
+        std::printf("      to %.2f, the longest gap %.3f, %d of %d samples\n", u.sample.back().at, gap, static_cast<int>(u.sample.size()), static_cast<int>(g.cuts[1].track.sample.size()));
+        Check(u.sample.back().at > 1 && u.sample.back().at < 2 && gap < 0.05f, "... with the hold taken out it is as long as any other, and nothing is missing from it");
     }
     {
         Game g;
