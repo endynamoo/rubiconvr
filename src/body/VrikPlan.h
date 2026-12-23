@@ -465,7 +465,9 @@ struct Plan {
     int bone = -1;  // the one `why` is about
 };
 
-inline constexpr float kScaleOff = 0.1f;  // how far from 1 the scale of a bone that is moved may be
+// How far from 1 the scale of a bone that is moved may be. The game's own animations go up to 1.11 (58 seconds of runs 75 to 81
+// named one: 1.1001 to 1.1102, none above); with 0.1 the arms stood still through the top of each.
+inline constexpr float kScaleOff = 0.2f;
 
 // The bone writes that turn the game's pose (`baseModel`, and `baseLocal` when the local array is there)
 // into `newModel`: for the model array, every bone that moved; for the local array, every moved bone whose

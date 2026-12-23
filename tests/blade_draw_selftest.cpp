@@ -211,6 +211,56 @@ void Frames() {
     Check(!Ask(n, 600).any, "the AC's place not read, nothing before: nothing drawn");
 }
 
+// The arm stands as it was for a third of a second, and the AC flies on (run81, 20:22:00: 26 frames kept the last answer). Told
+// of each frame, the light stays; told of none, as until then, it is out from the fourth on.
+void KeptArms() {
+    const Flight w;
+    Story told, silent;
+    int lit = 0, dark = 0;
+    float worst = 0;
+    for (uint64_t f = 100; f < 160; ++f) {
+        const bool kept = f >= 120 && f < 146;
+        const FrameIn in = w.In(f, 1000);
+        told.Step(in);
+        if (!kept) silent.Step(in);
+        told.Camera(f, w.Camera(f));
+        silent.Camera(f, w.Camera(f));
+        if (!kept) continue;
+        const Got a = Ask(told, f), b = Ask(silent, f);
+        lit += a.any;
+        dark += !b.any;
+        if (a.any) worst = std::max(worst, Off(w, a.shot[0], f, 1000));
+    }
+    Check(lit == 26 && dark == 23 && worst < 0.003f, "26 frames with the last answer: told of each, the light stays on the weapon (told of none: 23 without it)");
+}
+
+void Holes() {
+    auto run = [](const std::vector<Missing>& m) {
+        Gaps g;
+        uint64_t f = 10;
+        for (Missing x : m) {
+            if (x == Missing::NoPicture) ++f;  // the game's frame passes, and nobody asks
+            else g.Picture(f++, x);
+        }
+        return g;
+    };
+    const Missing on = Missing::No, dark = Missing::Dark, noAc = Missing::NoAc, none = Missing::NoPicture;
+    const Gaps never = run({dark, dark, on, on, on, dark, dark});
+    Check(never.All() == 0, "gaps: on once and off once: none");
+    const Gaps one = run({dark, on, on, noAc, noAc, on, on});
+    Check(one.All() == 1 && one.Times(noAc) == 1 && one.Longest() == 2, "gaps: two pictures without it: one gap, two long, by its first cause");
+    const Gaps skipped = run({on, none, on, on, none, none, on});
+    Check(skipped.All() == 2 && skipped.Times(none) == 2 && skipped.Longest() == 2, "gaps: frames that never came to us are counted too");
+    std::vector<Missing> away{on};
+    away.insert(away.end(), Gaps::kMost + 1, dark);
+    away.push_back(on);
+    Check(run(away).All() == 0, "gaps: put away for longer and out again: none");
+    Gaps z = one;
+    z.Zero();
+    z.Picture(20, on);
+    Check(z.All() == 1 && z.Times(none) == 1, "gaps: zeroed, it counts on from where it was");
+}
+
 // ---- The trail's light and the numbers for an eye --------------------------------------------------------------------
 
 Eye EyeOf(V3 at, V3 forward, float shift, float p00 = 0.95f, float p11 = 1.0f) {
@@ -261,13 +311,31 @@ void Maths() {
     b.tip = {2, 3, 4};
     BeamConstants l{}, r{};
     const Eye left = EyeOf({0, 0, 0}, {0, 0, 1}, 0), right = EyeOf({0, 0, 0}, {0, 0, 1}, 0.53f);
-    Check(MakeBeam(b, look, left, nullptr, 0, &l) && MakeBeam(b, look, right, nullptr, 0, &r) && std::fabs(l.root[2] - kNear) < 1e-5f && l.reach[2] == r.reach[2] &&
+    Check(MakeBeam(b, look, left, nullptr, 0, &l) == Seen::All && MakeBeam(b, look, right, nullptr, 0, &r) == Seen::All && std::fabs(l.root[2] - kNear) < 1e-5f && l.reach[2] == r.reach[2] &&
               std::fabs(l.root[0] - r.root[0] - 0.53f) < 1e-5f && std::fabs(l.reach[2] + l.along[3] - l.reach[3]) < 1e-4f,
           "a blade from behind the eye: cut at the same place for both");
     b.tip = {2, 3, -9};
-    Check(!MakeBeam(b, look, left, nullptr, 0, &l), "all of it behind: none");
+    Check(MakeBeam(b, look, left, nullptr, 0, &l) == Seen::Trail, "all of it behind: no beam, but its trail may still be ahead");
     b.tip = b.root;
-    Check(!MakeBeam(b, look, left, nullptr, 0, &l), "no length: none");
+    Check(MakeBeam(b, look, left, nullptr, 0, &l) == Seen::Nothing, "no length: none");
+    // How far it is from the eyes: the same for both; the glow never comes to them, and far away nothing is held back.
+    const Look sword = LookOf(ParseDraw(sword::kPreset).config);
+    auto reach = [&](V3 root, V3 tip, float* core) {
+        BeamShot s;
+        s.on = true;
+        s.root = root;
+        s.tip = tip;
+        FromTheEyes(&s, {0, 0, 0}, {1, 0, 0}, 0.53f);
+        MakeBeam(s, sword, left, nullptr, 0, &l);
+        MakeBeam(s, sword, right, nullptr, 0, &r);
+        *core = l.reach[0] == r.reach[0] && l.root[3] == r.root[3] ? l.root[3] : -1;
+        return l.reach[0];
+    };
+    float farCore = 0, nearCore = 0, throughCore = 0;
+    const float farGlow = reach({-4, -2, 7}, {-2, 4, 9}, &farCore), nearGlow = reach({1.5f, 0, -3}, {1.5f, 0, 4}, &nearCore), throughGlow = reach({0.2f, 0, -3}, {0.2f, 0, 4}, &throughCore);
+    std::printf("      the sword's glow reaches %.2f m seven metres away, %.2f m beside the ear, %.2f m through the head; its core %.2f, %.2f and %.2f m\n", farGlow, nearGlow, throughGlow, farCore, nearCore, throughCore);
+    Check(std::fabs(farGlow - 1.1f * 2.8f) < 1e-4f && std::fabs(farCore - 0.55f) < 1e-4f, "the sword held ahead: as wide as it was");
+    Check(nearCore > 0 && nearCore < 0.55f && nearGlow < 0.55f * (1.5f - 0.53f) && throughGlow <= 0.0501f && throughCore > 0 && throughCore < 0.03f, "near the eyes its glow ends before them, the same for both");
 
     // `test`: the same place in the world from both the pictures' own numbers, whatever the head does.
     DrawConfig c;
@@ -677,7 +745,9 @@ void Pictures(Gpu& g, Pass& pass, const std::string& folder) {
     const Eye eyes[2] = {EyeOf(head, fwd, 0, 1.0f, 1.0667f), EyeOf(head, fwd, 0.53f, 1.0f, 1.0667f)};
     const V3 elbow{-3.6f, 5.2f, 2.0f}, wrist{-1.9f, 5.9f, 6.0f}, hilt = wrist + Unit(wrist - elbow) * 1.3f;
     auto arm = [&](V3 way) { return std::vector<Stick>{{elbow, wrist, 0.62f}, {wrist, hilt, 0.42f}, {hilt - way * 0.5f, hilt + way * 0.25f, 0.26f}}; };
-    auto shots = [&](const std::string& name, const Shot& s, const std::vector<Stick>& sticks, float bright) {
+    auto shots = [&](const std::string& name, Shot s, const std::vector<Stick>& sticks, float bright) {
+        for (BeamShot& b : s.arm)
+            if (b.on) FromTheEyes(&b, eyes[0].pos, eyes[0].right, 0.53f);
         std::vector<std::vector<uint8_t>> both;
         for (const Eye& e : eyes) both.push_back(Draw(g, pass, Make(g, e, Place(sticks, bright)), e, s));
         WriteRow(folder + "/" + name + ".png", g, both);
@@ -729,6 +799,90 @@ void Pictures(Gpu& g, Pass& pass, const std::string& folder) {
     hidden.blocks.clear();
     three.push_back(Draw(g, pass, scene, eyes[0], hidden));
     WriteRow(folder + "/blade_5_depth_arms_nothing.png", g, three);
+}
+
+// The game's sword drawn back over the shoulder and swung out again, seen by one eye at 72 pictures a second. What a flash
+// is, as the rules for flashing light have it: a tenth of the full brightness, up or down, over a quarter of the view.
+struct Flashes {
+    double veil = 0;     // the most light, 0..1, that half of the picture had at once: a veil over all of it
+    double jump = 0;     // the largest share of the picture that changed by a tenth from one picture to the next
+    int jumps = 0;       // how many times that was over a quarter of it
+    double veilStep = 0; // the most the veil changed from one picture to the next: it was this that flashed
+};
+Flashes OverTheShoulder(const Gpu& g, const std::vector<std::vector<uint8_t>>& all) {
+    static const std::vector<double> linear = [] {
+        std::vector<double> t(256);
+        for (int i = 0; i < 256; ++i) t[static_cast<size_t>(i)] = i <= 10 ? i / 255.0 / 12.92 : std::pow((i / 255.0 + 0.055) / 1.055, 2.4);
+        return t;
+    }();
+    Flashes f;
+    std::vector<float> before;
+    double last = 0;
+    for (size_t n = 0; n < all.size(); ++n) {
+        std::vector<float> now(static_cast<size_t>(g.w) * g.h);
+        for (size_t i = 0; i < now.size(); ++i) now[i] = static_cast<float>(0.2126 * linear[all[n][4 * i]] + 0.7152 * linear[all[n][4 * i + 1]] + 0.0722 * linear[all[n][4 * i + 2]]);
+        double share = 0;
+        if (!before.empty()) {
+            size_t c = 0;
+            for (size_t i = 0; i < now.size(); ++i) c += std::fabs(now[i] - before[i]) >= 0.1f && std::min(now[i], before[i]) < 0.8f;
+            share = static_cast<double>(c) / static_cast<double>(now.size());
+            f.jump = std::max(f.jump, share);
+            f.jumps += share > 0.25;
+        }
+        std::vector<float> half = now;
+        std::nth_element(half.begin(), half.begin() + static_cast<std::ptrdiff_t>(half.size() / 2), half.end());
+        const double middle = half[half.size() / 2];
+        f.veil = std::max(f.veil, middle);
+        if (n) f.veilStep = std::max(f.veilStep, std::fabs(middle - last));
+        last = middle;
+        if (std::getenv("BLADE_SWING")) std::printf("        %2zu share %.3f half %.3f\n", n, share, middle);
+        before = std::move(now);
+    }
+    return f;
+}
+void Swinging(Gpu& g, Pass& pass, const std::string& folder) {
+    const V3 at{1403.25f, 81.5f, -912.75f}, fwd = Unit({0.6f, -0.1f, 0.8f});
+    const Eye eyes[2] = {EyeOf(at, fwd, 0), EyeOf(at, fwd, 0.53f)};
+    auto place = [&](float r, float u, float f) { return at + eyes[0].right * r + eyes[0].up * u + eyes[0].forward * f; };
+    const Scene dim = Flat(g, 0.12f, 0.13f, 0.14f);
+    const Look look = LookOf(ParseDraw(sword::kPreset).config);
+    // The blade's root goes round the shoulder, its tip ahead of it; `side`: how far beside the eye it passes.
+    for (const float side : {0.1f, 0.9f, 1.6f, 2.6f}) {
+        std::vector<std::vector<uint8_t>> pictures[2];
+        std::vector<bool> ahead;
+        Shot s = One({}, {});
+        s.look = look;
+        std::vector<TrailPoint> past;
+        for (int n = 0; n < 30; ++n) {
+            // From ahead to well behind in seven pictures, held there for some, and out again as fast.
+            const float t = static_cast<float>(n), back = n < 5 ? 0.0f : n < 12 ? (t - 5) / 7 : n < 17 ? 1.0f : n < 24 ? 1 - (t - 17) / 7 : 0.0f;
+            const float a = -0.35f + 2.6f * back;  // 0: straight ahead, 1.57: level with the eye
+            const V3 root = place(side + 0.2f, -0.9f + 0.6f * back, 3.4f * std::cos(a * 0.8f)), way = Unit(eyes[0].forward * std::cos(a) + eyes[0].right * (0.25f * std::sin(a)) + eyes[0].up * (0.2f + 0.7f * std::sin(std::max(a, 0.0f))));
+            const V3 tip = root + way * 7.0f;
+            past.insert(past.begin(), TrailPoint{root, tip, 0, 20, 100, 1});
+            for (size_t i = 0; i < past.size(); ++i) past[i].age = static_cast<float>(i) / 72.0f;
+            BeamShot& b = s.arm[0];
+            b.root = root;
+            b.tip = tip;
+            b.points = 0;
+            for (size_t i = 0; i < past.size() && i < static_cast<size_t>(kTrailFrames); ++i) b.trail[static_cast<size_t>(b.points++)] = past[i];
+            FromTheEyes(&b, at, eyes[0].right, 0.53f);
+            for (int e = 0; e < 2; ++e) pictures[e].push_back(Draw(g, pass, dim, eyes[e], s));
+            ahead.push_back(Dot(root - at, eyes[0].forward) > kNear || Dot(tip - at, eyes[0].forward) > kNear);
+        }
+        // The empty picture has 0.015. Before the glow was kept off the eyes the 0.9 m gave a veil of 0.198 that lost 0.127 at once.
+        const Flashes l = OverTheShoulder(g, pictures[0]), r = OverTheShoulder(g, pictures[1]);
+        std::printf("      %.1f m beside the eye: half of the picture at %.3f and %.3f of full light at most, %.3f and %.3f of it from one picture to the next; the sword itself changes %.0f %% and %.0f %% of the picture at once, %d and %d times over a quarter\n",
+                    side, l.veil, r.veil, l.veilStep, r.veilStep, l.jump * 100, r.jump * 100, l.jumps, r.jumps);
+        char what[120];
+        std::snprintf(what, sizeof(what), "swung back %.1f m beside the eye and out again: no veil over the picture, and none that goes out at once", side);
+        Check(std::count(ahead.begin(), ahead.end(), false) >= 3 && std::max(l.veil, r.veil) < 0.03 && std::max(l.veilStep, r.veilStep) < 0.01 && std::max(l.jump, r.jump) < 0.35, what);
+        if (!folder.empty()) {
+            char name[40];
+            std::snprintf(name, sizeof(name), "/swing_%.0f", side * 10);
+            for (int e = 0; e < 2; ++e) WriteRow(folder + name + (e ? "_r.png" : "_l.png"), g, {pictures[e].begin() + 4, pictures[e].begin() + 14});
+        }
+    }
 }
 
 void Drawing(const std::string& folder) {
@@ -939,6 +1093,7 @@ void Drawing(const std::string& folder) {
         std::printf("      the longest run of one level in the glow: %d px\n", longest);
         Check(longest <= 8, "no rings in the wide faint glow");
     }
+    Swinging(g, pass, folder);
     Check(pass.GpuMs() > 0, "the timers work");
     {
         // The GPU behind: nobody waits.
@@ -1046,6 +1201,8 @@ int main(int argc, char** argv) {
     }
     Words();
     Frames();
+    KeptArms();
+    Holes();
     Maths();
     Drawing(folder);
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);

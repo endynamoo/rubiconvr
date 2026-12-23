@@ -85,6 +85,8 @@ std::atomic<uint64_t> g_drawUs{0};
 std::atomic<const char*> g_depthWhy{""};
 std::atomic<double> g_gpuMs{0};
 std::atomic<int> g_trailMost{0};
+std::atomic<uint32_t> g_gapTimes[static_cast<int>(Missing::kCount)];  // the light gone for a moment, by what was missing (BladeStory.h)
+std::atomic<uint32_t> g_gapLongest{0};
 
 void Count(std::atomic<uint32_t>& a) { a.fetch_add(1, std::memory_order_relaxed); }
 
@@ -99,6 +101,15 @@ struct Picture {
     int blockCount = 0;
 };
 Picture g_picture;
+Gaps g_gaps;
+
+void Tell(uint64_t frame, Missing m) {
+    g_gaps.Picture(frame, m);
+    if (!g_gaps.All()) return;
+    for (int i = 0; i < static_cast<int>(Missing::kCount); ++i) g_gapTimes[i].fetch_add(g_gaps.Times(static_cast<Missing>(i)), std::memory_order_relaxed);
+    if (g_gaps.Longest() > g_gapLongest.load(std::memory_order_relaxed)) g_gapLongest.store(g_gaps.Longest(), std::memory_order_relaxed);
+    g_gaps.Zero();
+}
 
 // The game's picture as it is now: what the pass is to be made for.
 void Ask(ID3D12Resource* image, const D3D12_RESOURCE_DESC& d) {
@@ -110,10 +121,11 @@ void Ask(ID3D12Resource* image, const D3D12_RESOURCE_DESC& d) {
     if (SUCCEEDED(image->GetDevice(IID_PPV_ARGS(w.device.ReleaseAndGetAddressOf())))) g_asked.store(true, std::memory_order_release);
 }
 
-// What both of this frame's eyes get. False: nothing.
-bool Prepare(const reload::view::EyeShot& e, Pass& pass) {
+// What both of this frame's eyes get. Not `No`: nothing, and why.
+Missing Prepare(const reload::view::EyeShot& e, Pass& pass) {
     Picture& p = g_picture;
-    if (!g_config.Read(&p.config)) return false;
+    if (!g_config.Read(&p.config)) return Missing::NotReady;
+    Missing none = Missing::Dark;
     // Made before the first lighting, not at it: compiling takes a tenth of a second.
     const D3D12_RESOURCE_DESC d = e.image->GetDesc();
     const bool ready = pass.Fits(d.Format, static_cast<uint32_t>(d.Width), d.Height);
@@ -135,25 +147,29 @@ bool Prepare(const reload::view::EyeShot& e, Pass& pass) {
         TheStory().Camera(e.tag->recordOf, camera);
         any = TheStory().Shots(e.tag->recordOf, p.config, p.shot, p.blocks, &p.blockCount, &seen);
         ReleaseSRWLockExclusive(&g_storyLock);
-        if (!seen.body) Count(g_noAc);
+        if (!seen.body) Count(g_noAc), none = Missing::NoAc;
         if (any && seen.late) Count(g_late);
         if (any && seen.lateBlade) Count(g_lateBlade);
     }
     Count(g_frames);
-    if (!any || effect::Shows()) return false;  // the game's own is held out: never two swords
+    if (!any) return none;
+    if (effect::Shows()) return Missing::Others;  // the game's own is held out: never two swords
     if (!ready) {
         Count(g_notReady);
-        return false;
+        return Missing::NotReady;
     }
     if (!pass.Room(2)) {  // both eyes or neither
         Count(g_behind);
-        return false;
+        return Missing::Busy;
     }
     p.look = LookOf(p.config);
+    const V3 right{e.tag->world[0], e.tag->world[1], e.tag->world[2]};
+    for (BeamShot& s : p.shot)
+        if (s.on) FromTheEyes(&s, camera, right, e.tag->shift);
     for (const BeamShot& s : p.shot)
         if (s.points > g_trailMost.load(std::memory_order_relaxed)) g_trailMost.store(s.points, std::memory_order_relaxed);
     g_gpuMs.store(pass.GpuMs(), std::memory_order_relaxed);
-    return true;
+    return Missing::No;
 }
 
 bool DrawOne(const reload::view::EyeShot& e, Pass& pass) {
@@ -273,6 +289,12 @@ void Report(double seconds) {
         seconds, eyes, frames,
         !eyes ? "none" : withDepth ? "hidden by the scene's depth" : g_depthWhy.load(std::memory_order_relaxed), lit, solves, late, noAc, lateBlade,
         notReady, behind, failed, half, trail, 2 * g_gpuMs.load(std::memory_order_relaxed), eyes ? static_cast<double>(us) / eyes : 0.0);
+    std::string why;
+    uint32_t gaps = 0;
+    for (int i = 0; i < static_cast<int>(Missing::kCount); ++i)
+        if (const uint32_t n = take(g_gapTimes[i])) gaps += n, why += (why.empty() ? "" : "; ") + std::to_string(n) + " " + MissingText(static_cast<Missing>(i));
+    const uint32_t longest = take(g_gapLongest);
+    if (gaps) Log("blade: the picture: the light was gone for a moment %u time(s), %u picture(s) at the longest: %s", gaps, longest, why.c_str());
 }
 
 DWORD WINAPI Thread(void*) {
@@ -337,17 +359,21 @@ void DrawEye(const reload::view::EyeShot& e) {
     if (!e.image || !e.queue || !e.tag || (e.right ? !pair : !g_on.load(std::memory_order_acquire) || exiting::Quiet())) return;
     if (!TryAcquireSRWLockExclusive(&g_passLock)) {
         Count(pair ? g_half : g_notReady);
+        if (!e.right) Tell(e.tag->recordOf, Missing::NotReady);
         return;
     }
     const double t0 = Now();
     Pass& pass = ThePass();
-    if (e.right || Prepare(e, pass)) {
+    Missing none = e.right ? Missing::No : Prepare(e, pass);
+    if (none == Missing::No) {
         const bool drawn = DrawOne(e, pass);
+        if (!drawn) none = Missing::Failed;
         g_picture.ok = drawn && !e.right;
         Count(drawn ? g_eyes : e.right ? g_half : g_failed);
         g_drawUs.fetch_add(static_cast<uint64_t>((Now() - t0) * 1e6), std::memory_order_relaxed);
     }
     ReleaseSRWLockExclusive(&g_passLock);
+    if (!e.right) Tell(e.tag->recordOf, none);
 }
 
 }  // namespace rv::blade::draw

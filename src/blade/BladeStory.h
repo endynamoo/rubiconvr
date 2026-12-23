@@ -198,6 +198,71 @@ private:
     uint32_t runs_ = 0;
 };
 
+// ---- Pictures without it --------------------------------------------------------------------------------------------
+
+// Why a picture has no blade.
+enum class Missing : uint8_t { No, Dark, NoAc, Others, NotReady, Busy, Failed, NoPicture, kCount };
+inline const char* MissingText(Missing m) {
+    switch (m) {
+        case Missing::No: return "it has one";
+        case Missing::Dark: return "the arms' thread says there is none";
+        case Missing::NoAc: return "nobody told of the arms, or of the AC's place, for four frames";
+        case Missing::Others: return "the game's own is shown";
+        case Missing::NotReady: return "not ready";
+        case Missing::Busy: return "the GPU behind";
+        case Missing::Failed: return "not drawn";
+        case Missing::NoPicture: return "no pair of ours (the window has the game's picture, the headset keeps the pair before)";
+        default: return "?";
+    }
+}
+
+// A light that is gone for a picture or a few and back again is a flash, and nobody asked for it: each one is counted, with what
+// its first picture lacked. Switched off, it stays away for longer.
+class Gaps {
+public:
+    static constexpr uint32_t kMost = 15;  // pictures: longer is no gap
+    // Each picture of ours, in order, by its game frame.
+    void Picture(uint64_t frame, Missing m) {
+        if (last_ && frame > last_ + 1) {
+            const uint64_t between = frame - last_ - 1;
+            for (uint64_t i = 0; i < between && i <= kMost; ++i) One(Missing::NoPicture);
+        }
+        last_ = std::max(last_, frame);
+        One(m);
+    }
+    uint32_t Times(Missing m) const { return times_[static_cast<int>(m)]; }
+    uint32_t All() const {
+        uint32_t n = 0;
+        for (uint32_t t : times_) n += t;
+        return n;
+    }
+    uint32_t Longest() const { return longest_; }
+    void Zero() {  // the counts alone: an open gap goes on
+        for (uint32_t& t : times_) t = 0;
+        longest_ = 0;
+    }
+
+private:
+    void One(Missing m) {
+        if (m == Missing::No) {
+            if (open_) {
+                ++times_[static_cast<int>(why_)];
+                longest_ = std::max(longest_, open_);
+            }
+            had_ = true;
+            open_ = 0;
+        } else if (had_) {
+            if (!open_) why_ = m;
+            if (++open_ > kMost) had_ = false, open_ = 0;
+        }
+    }
+    uint32_t times_[static_cast<int>(Missing::kCount)] = {};
+    uint32_t longest_ = 0, open_ = 0;
+    uint64_t last_ = 0;
+    bool had_ = false;
+    Missing why_ = Missing::No;
+};
+
 // ---- `test`: a blade ahead of the seat, with no weapon, no arms and no AC ---------------------------------------------
 
 // The seat's space (OpenXR's LOCAL) into the game's world, by the picture's own left eye: where that eye was in the seat

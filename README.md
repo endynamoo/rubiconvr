@@ -225,6 +225,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **The green sword no longer flashes (untested in the headset):** swung back past your head, its glow filled the whole view and went out at once; and
+  for a third of a second it could be gone while you held it ([docs/BLADE.md](docs/BLADE.md)) (#?).
 - 🧪 **Slow motion at a sword's kill (untested in the headset, off until it is):** the world slows down for 1.5 s; your head, your hands and the picture do not;
   `slowmo on` in `rubiconvr_sword.txt` ([docs/KILL-SLOWMO.md](docs/KILL-SLOWMO.md)) (#?).
 - 🧪 **Flicker in missions, the last of it (untested in the headset as a build):** a thread of ours sat on processors the game keeps for its own

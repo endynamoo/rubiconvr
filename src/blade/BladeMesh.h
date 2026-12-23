@@ -53,6 +53,7 @@ struct BeamShot {
     float flash = 0;    // 0..1 the ignition's flash at the root
     float light = 1;    // the light's own wavering
     float time = 0;     // seconds, for what runs along the beam
+    float away = 1e6f;  // metres from the nearer eye to the nearest of it, the same for both eyes (FromTheEyes)
     int points = 0;
     std::array<TrailPoint, kTrailFrames> trail;
 };
@@ -134,23 +135,46 @@ inline void PutPicture(BeamConstants* k, const Eye& eye, const DepthLens& lens, 
     k->pixel[3] = depth.h - 1;
 }
 
-// False: nothing of it is before the eye.
-inline bool MakeBeam(const BeamShot& s, const Look& look, const Eye& eye, const Block* blocks, int blockCount, BeamConstants* k) {
-    if (!s.on || !(s.lit > 0)) return false;
+// The glow reaches 3 m from the sword. An eye nearer than that stood IN it, and then every ray of the picture begins in the
+// light, also those that look away from the beam: the whole picture was green, and dark at once in the picture in which the
+// beam went behind the eye (run81: in every wind-up over the shoulder, a flash over the whole view). So the glow never comes
+// to the eye: it ends at this share of the way there, 30 degrees beside the beam as one sees it. What is level with the eye
+// is then out of the picture together with its glow, and nothing is left that could go out at once. The core is held to 17
+// degrees in the same way, or the picture would be white with the sword drawn through one's head. From 6.4 m on nothing is
+// changed, and the core from 2.1 m on.
+inline constexpr float kGlowShare = 0.5f;
+inline constexpr float kCoreShare = 0.3f;
+
+// `eye`: the left eye's place, `shift`: how far the right one is to its right. Both get the same light: by the way from
+// their middle, less half of what is between them.
+inline void FromTheEyes(BeamShot* s, V3 eye, V3 right, float shift) {
+    const V3 middle = eye + right * (0.5f * shift), way = s->tip - s->root;
+    const float whole = camwrite::Dot(way, way);
+    const float t = whole > 1e-8f ? std::clamp(camwrite::Dot(middle - s->root, way) / whole, 0.0f, 1.0f) : 0.0f;
+    const float away = camwrite::Len(s->root + way * t - middle) - 0.5f * std::fabs(shift);
+    s->away = std::isfinite(away) ? std::max(away, 0.0f) : 0.0f;
+}
+
+// How much of it is before the eye.
+enum class Seen : uint8_t { Nothing, Trail, All };  // Trail: the beam itself is behind it, what it left behind may not be
+inline Seen MakeBeam(const BeamShot& s, const Look& look, const Eye& eye, const Block* blocks, int blockCount, BeamConstants* k) {
+    if (!s.on || !(s.lit > 0)) return Seen::Nothing;
     V3 a = reload::ToView(eye, s.root), b = reload::ToView(eye, s.tip);
     const V3 way = b - a;
     const float whole = camwrite::Len(way);
-    if (!std::isfinite(whole) || !std::isfinite(a.x + a.y + a.z) || whole < 1e-3f) return false;
+    if (!std::isfinite(whole) || !std::isfinite(a.x + a.y + a.z) || whole < 1e-3f) return Seen::Nothing;
     const V3 u = way * (1.0f / whole);
     // Both eyes look the same way and stand side by side: the plane cuts the blade at the same place for both.
     float from = 0, to = whole;
-    if (a.z < kNear) {
-        if (b.z <= kNear) return false;
+    const bool behind = a.z < kNear && b.z <= kNear;
+    if (behind) {
+        to = 0;
+    } else if (a.z < kNear) {
         from = (kNear - a.z) / u.z;
     } else if (b.z < kNear) {
         to = (kNear - a.z) / u.z;
     }
-    const float thick = ThickAt(s.lit), radius = 0.5f * look.width * thick;
+    const float thick = ThickAt(s.lit), radius = std::min(0.5f * look.width * thick, std::max(kCoreShare * s.away, 0.02f));
     const V3 light = look.colour * (3.2f * look.glow * s.light * (0.4f + 0.6f * thick));
     const float hot = 7.0f * look.core;
     // The core is white-hot, with a breath of the glow's colour.
@@ -160,7 +184,8 @@ inline bool MakeBeam(const BeamShot& s, const Look& look, const Eye& eye, const 
     Put(k->colour, light, look.width * 0.55f * thick);
     Put(k->core, core, look.flicker);
     k->depth[3] = look.flame ? 1.0f : 0.0f;
-    k->reach[0] = std::max(look.width * (look.flame ? 2.8f : 5.0f) * thick, 0.05f);  // a flame is wide enough as it is
+    // A flame is wide enough as it is.
+    k->reach[0] = std::max(std::min(look.width * (look.flame ? 2.8f : 5.0f) * thick, kGlowShare * s.away), 0.05f);
     k->reach[1] = kFlashReach;
     k->reach[2] = from;
     k->reach[3] = whole;
@@ -174,7 +199,7 @@ inline bool MakeBeam(const BeamShot& s, const Look& look, const Eye& eye, const 
         ++n;
     }
     k->times[2] = static_cast<float>(n);
-    return true;
+    return behind ? Seen::Trail : Seen::All;
 }
 
 // ---- The trail -----------------------------------------------------------------------------------------------------
