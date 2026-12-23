@@ -275,6 +275,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 📣 **Alpha release candidate 1, "Grid 135 Cleanup", is out**, with a press kit for videos and articles (#51).
+- ✅ **A fourth mission plays, Destroy the Transport Helicopters;** we lost it (#51).
 - ✅ **The green sword no longer flashes:** swung back past your head, its glow filled the whole view and went out at once; and
   for a third of a second it could be gone while you held it ([docs/BLADE.md](docs/BLADE.md)) (#50).
 - ✅ **A third mission plays, Destroy Artillery Installations:** a steady 72 pictures a second and not one hitch in it (#50).
