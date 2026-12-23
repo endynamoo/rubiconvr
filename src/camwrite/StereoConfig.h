@@ -43,6 +43,7 @@ inline constexpr const wchar_t* kStereoFile = L"rubiconvr_stereo.txt";
 // Slow stretches (docs/DROPOUTS.md), each to compare with how it was:
 //   loadrule old     any frame over 150 ms is a load: 120 frames without the right eye (new: LoadWatch.h)
 //   stallwatch off   the game waiting for a held signal is only seen after 100 ms (on: StallWatch.h)
+//   slotmap old      the game's descriptors noted in one map behind one lock (new: SlotTable.h, docs/PERF-MISSION.md)
 //   pairhold 2000    in play, the last pair stays up this many ms without a new one; off: 300 ms, as in a menu
 // Our own part of the frame made short (docs/NATIVE-STEREO-SPEED.md), each on by default; off: as it was, to compare:
 //   fastpatch off    the right eye's values written and put back one place at a time
@@ -103,6 +104,7 @@ struct StereoConfig {
     bool loadRuleOld = false;
     bool stallWatch = true;
     int pairHoldMs = 2000;
+    bool slotMapOld = false;  // how the game's descriptors are noted (nstereo/SlotTable.h)
     // Which view-projections the right eye patches: 0 all, 1 only those bound by lists that draw the scene
     // (a pass with the screen-sized depth target), 2 none.
     int vpMode = 0;
@@ -321,6 +323,14 @@ inline StereoParse ParseStereoConfig(std::string_view text) {
                     r.notes.push_back("loadrule " + v);
                 } else {
                     error("loadrule takes new or old");
+                }
+            } else if (key == "slotmap") {
+                const std::string v = w.size() == 2 ? Lower(w[1]) : "";
+                if (v == "new" || v == "old") {
+                    c.slotMapOld = v == "old";
+                    r.notes.push_back("slotmap " + v);
+                } else {
+                    error("slotmap takes new or old");
                 }
             } else if (key == "stallwatch") {
                 if (OnOff(w, &c.stallWatch)) r.notes.push_back(std::string("stallwatch ") + (c.stallWatch ? "on" : "off"));
