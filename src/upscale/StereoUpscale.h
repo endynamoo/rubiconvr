@@ -57,6 +57,9 @@ bool Plan(const stereo::EyeImage pair[2], const stereo::Fov headset[2], uint32_t
 // After the swapchains are made at the plans' size in `chainFormat`: everything Record needs. False (logged
 // once per cause): copy this pair instead.
 bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat);
+// After Prepare: AMD's file is being loaded, or FSR's contexts or DLSS's features for these plans are being made, each on a thread of its own;
+// `spatial` draws meanwhile.
+bool Settling();
 // The runtime refused swapchains at the plans' size: off (the images as they are) until the file changes.
 void SwapchainRefused(uint32_t w, uint32_t h);
 // Records both eyes into `list` (the XR queue's, slot `listIndex` of its ring), from the pair's images (in

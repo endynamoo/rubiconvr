@@ -263,10 +263,11 @@ void Failures() {
         Check(Has(s.text, L"Are you online?") && Has(s.text, L"FSR stays on.") && pc.ini == was && std::wstring(s.word) == L"Retry", "offline: said, what was on stays on, and there is a Retry");
         pc.web.Publish({kV});
         p.Press(L"Retry");
-        Check(Has(after(pc, p).text, L"is not on GitHub for version 0.1.0-rc1 yet") && pc.ini == was, "a release without the add-on: a plain sentence");
+        Check(Has(after(pc, p).text, L"DLSS is not out yet: we wait for NVIDIA's approval. FSR stays on.") && pc.ini == was,
+              "a release without the add-on: a plain sentence, and the choice as it was");
         pc.web.Publish({kV}, {kV});
         p.Press(L"Retry"), p.Yes(L"Accept");
-        Check(IsDlss(pc) && after(pc, p).word == nullptr, "and once it is there, Retry does it all");
+        Check(IsDlss(pc) && after(pc, p).word == nullptr, "and once it is there (added to the same release later), Retry does it all");
     }
     const auto bad = [&](const char* what, const std::function<void(FakePc&)>& spoil, const wchar_t* says) {
         FakePc pc = Installed();

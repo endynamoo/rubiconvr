@@ -173,6 +173,7 @@ struct Rig {
             std::printf("      each eye keeps %ux%u of %ux%u, drawn at %ux%u\n", plans[0].srcW, plans[0].srcH, kImgW, kImgH, outW, outH);
         }
         if (!target[0] || !target[1] || !eyes::Prepare(plans, kRgba, kRgba)) return false;
+        for (int i = 0; i < 3000 && eyes::Settling(); ++i) Sleep(5), eyes::Prepare(plans, kRgba, kRgba);  // FSR's contexts are made aside
         const uint32_t cx = (outW - kCropW) / 2, cy = (outH - kCropH) / 2;
         Begin(g);
         eyes::Record(g.list, li, pair, plans, target);
@@ -280,6 +281,7 @@ int main(int argc, char** argv) {
             if (const std::string* l = LastLine("upscaling: ")) std::printf("      %s\n", l->c_str());
             if (mv == 0)
                 if (const std::string* l = LastLine("GPU ms per eye")) std::printf("      %s\n", l->c_str());
+            if (const std::string* l = LastLine("FSR is ready:")) std::printf("      %s\n", l->c_str());
             if (const std::string* l = LastLine("upscale: temporal: per second")) std::printf("      %s\n", l->substr(0, 420).c_str());
             eyes::End();
         }

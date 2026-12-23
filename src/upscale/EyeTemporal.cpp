@@ -9,6 +9,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "upscale/MadeAside.h"
 #include "upscale/TemporalPass.h"
 #include "xr/EyeInputsLive.h"
 
@@ -73,10 +74,8 @@ bool Make(DXGI_FORMAT format, uint32_t w, uint32_t h, bool uav, ComPtr<ID3D12Res
     d.Format = format;
     d.SampleDesc = {1, 0};
     d.Flags = uav ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
-    D3D12_HEAP_PROPERTIES heap{};
-    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     out->Reset();
-    return SUCCEEDED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, kRead, nullptr, IID_PPV_ARGS(out->GetAddressOf())));
+    return SUCCEEDED(MakeUncleared(g_device, d, kRead, IID_PPV_ARGS(out->GetAddressOf())));  // each is written before it is read (`history`)
 }
 
 void Drop() {

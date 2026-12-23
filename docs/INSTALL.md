@@ -44,6 +44,9 @@ for updates.
 
 ## DLSS
 
+**Not out yet.** It is built, but NVIDIA's licence asks for their approval before anybody publishes it, and we wait for that. Until then the launcher says so when you pick it, and
+what you had before stays on. When it is out, it comes for the version you have; you need not update for it.
+
 🧪 An experiment, for NVIDIA RTX cards: we have no such card, and nobody has seen it run in this mod yet. On any other card it cannot be picked; FSR works on all of them.
 
 **To turn it on**, open **Upscaling** on Home and pick **DLSS**. It is NVIDIA's own software with terms of its own, so it is not in our download. The launcher

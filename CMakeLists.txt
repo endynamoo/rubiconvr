@@ -566,7 +566,7 @@ target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 # it (upscale/StereoUpscale.cpp, its switch file changed while it runs).
 rv_selftest(edges_pass_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/common/Log.cpp)
 rv_selftest(eye_upscale_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
-    src/upscale/StereoUpscale.cpp src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp
+    src/upscale/StereoUpscale.cpp src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp
     src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp src/upscale/DlssStereo.cpp src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp)
 # The same passes on the PC's own GPU: figures against a supersampled made-up scene, pictures of the headset's image from raw eye
 # images, and the time each pass takes (tools/edge_tune.cpp); built only when asked for.
@@ -582,14 +582,19 @@ foreach(target edges_pass_selftest eye_upscale_selftest edge_tune)
 endforeach()
 # Each eye's own temporal inputs (docs/EYE-TEMPORAL.md), off by default: motion vectors from the eye's depth and its two
 # cameras, the jitter, the mask (upscale/TemporalMath.h), and the same on the GPU against the C++ on WARP.
-target_sources(rubiconvr PRIVATE src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp src/render/FrameProbe.cpp)
+target_sources(rubiconvr PRIVATE src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/render/FrameProbe.cpp)
 rv_selftest(frame_story_selftest)
 rv_selftest(temporal_math_selftest)
 rv_selftest(eye_inputs_selftest)
-rv_selftest(temporal_pass_selftest SOURCES src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp src/common/Log.cpp)
+rv_selftest(temporal_pass_selftest SOURCES src/upscale/TemporalPass.cpp src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/common/Log.cpp)
 target_include_directories(temporal_pass_selftest PRIVATE third_party/fidelityfx/include)
 target_compile_definitions(temporal_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(temporal_pass_selftest PRIVATE d3d12 dxgi)
+# FSR's contexts and DLSS's features, made on a thread of their own with their first picture (upscale/MadeAside.h).
+rv_selftest(made_aside_selftest SOURCES src/upscale/MadeAside.cpp)
+target_include_directories(made_aside_selftest PRIVATE third_party/fidelityfx/include)
+target_compile_definitions(made_aside_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(made_aside_selftest PRIVATE d3d12 dxgi)
 # Offline, a tool (needs a real card and the DLL; not in the default build): the whole of it against a supersampled picture.
 rv_selftest(eye_temporal_proof SOURCES src/upscale/TemporalPass.cpp src/upscale/SpatialPass.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp src/upscale/EyeUpscaler.cpp src/common/Log.cpp)
 set_target_properties(eye_temporal_proof PROPERTIES EXCLUDE_FROM_ALL ON)
@@ -598,7 +603,7 @@ target_compile_definitions(eye_temporal_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINM
 target_link_libraries(eye_temporal_proof PRIVATE d3d12 dxgi version wintrust crypt32)
 # The same scene through the real stereo path (upscale/StereoUpscale.cpp): every word, both eyes, and whether their histories mix.
 rv_selftest(eye_path_proof SOURCES src/upscale/StereoUpscale.cpp src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
-    src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp
+    src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp
     src/upscale/DlssStereo.cpp src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp)
 set_target_properties(eye_path_proof PROPERTIES EXCLUDE_FROM_ALL ON)
 target_include_directories(eye_path_proof PRIVATE third_party/fidelityfx/include ${RV_SMAA_INCLUDES})
@@ -645,7 +650,7 @@ target_link_libraries(dlss_addon_selftest PRIVATE version wintrust crypt32)
 # The stereo path itself on a Direct3D device (upscale/StereoUpscale.cpp): `spatial`, `fsr`, and `dlss` with a stand-in for
 # upscale/DlssStereo.cpp in the test.
 rv_selftest(stereo_upscale_selftest SOURCES src/upscale/StereoUpscale.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
-    src/upscale/EdgesPass.cpp src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp)
+    src/upscale/EdgesPass.cpp src/upscale/EyeTemporal.cpp src/upscale/MadeAside.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp)
 target_include_directories(stereo_upscale_selftest PRIVATE third_party/fidelityfx/include ${RV_SMAA_INCLUDES})
 target_compile_definitions(stereo_upscale_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(stereo_upscale_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
@@ -679,7 +684,7 @@ if(RUBICONVR_DLSS)
     # The real thing on this PC: the mod's own way with the real add-on beside it, what NGX itself says when it is asked all the same, and the
     # parameters NVIDIA's own helpers write for our two eyes.
     rv_selftest(dlss_ngx_selftest SOURCES src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp src/upscale/DlssNgx.cpp src/upscale/DlssStereo.cpp
-        src/upscale/CheckedDll.cpp src/common/Log.cpp)
+        src/upscale/MadeAside.cpp src/upscale/CheckedDll.cpp src/common/Log.cpp)
     add_dependencies(dlss_ngx_selftest rubiconvr_dlss)
     target_include_directories(dlss_ngx_selftest PRIVATE third_party/fidelityfx/include)
     target_compile_definitions(dlss_ngx_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)

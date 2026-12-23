@@ -69,6 +69,7 @@ struct StandIn {
     bool can = false;
     uint32_t code = 0;
     int finds = 0, begins = 0, ends = 0, makes = 0;
+    int slow = 0;  // pairs for which the features are still being made
     Size out, render;
     InputShape shape;
     DlssMode mode = DlssMode::Auto;
@@ -84,7 +85,7 @@ struct StandIn {
 
 namespace rv::upscale::dlss::path {
 void Find() { ++g_dlss.finds; }
-void Begin(ID3D12Device* device, ID3D12CommandQueue*) {
+void Begin(ID3D12Device* device) {
     ++g_dlss.begins;
     g_dlss.device = device;
     g_dlss.visible.Make(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, true);
@@ -99,11 +100,11 @@ void End() {
 }
 bool Available() { return g_dlss.can && g_dlss.device; }
 std::string Why() { return "a stand-in that says no"; }
-bool Fits(Size out, Size render, const InputShape& shape, DlssMode mode, uint32_t preset) {
-    return g_dlss.made && out == g_dlss.out && render == g_dlss.render && CreateFlags(shape) == CreateFlags(g_dlss.shape) &&
-           mode == g_dlss.mode && preset == g_dlss.preset;
-}
-bool Make(Size out, Size render, const InputShape& shape, DlssMode mode, uint32_t preset) {
+Got Get(Size out, Size render, const InputShape& shape, DlssMode mode, uint32_t preset, int64_t, int64_t, void (*)()) {
+    if (g_dlss.made && out == g_dlss.out && render == g_dlss.render && CreateFlags(shape) == CreateFlags(g_dlss.shape) && mode == g_dlss.mode &&
+        preset == g_dlss.preset)
+        return Got::Yes;
+    if (g_dlss.slow > 0) return --g_dlss.slow, Got::NotYet;
     ++g_dlss.makes;
     g_dlss.out = out;
     g_dlss.render = render;
@@ -112,7 +113,7 @@ bool Make(Size out, Size render, const InputShape& shape, DlssMode mode, uint32_
     g_dlss.preset = preset;
     g_dlss.made = true;
     g_dlss.done[0] = g_dlss.done[1] = 0;
-    return true;
+    return Got::Yes;
 }
 uint32_t Dispatch(int eye, const EyeInputs& in) {
     g_dlss.seen[eye].push_back(in);
@@ -192,6 +193,7 @@ struct Path {
     uint64_t frame = 100;
     bool withDepth = true, noteLens = true;
     float push = 0;  // the game's own offset on top of ours, in pixels
+    double held = 0;  // how long the last picture's Plan, Prepare and Record took their caller, ms
 
     bool Open(bool hardware) {
         if (!gpu.Open(!hardware, true)) return false;
@@ -261,6 +263,9 @@ struct Path {
             std::memcpy(pair[e].camera, cam, sizeof(cam));
             pair[e].depth = withDepth ? depth[e].Get() : nullptr;
         }
+        LARGE_INTEGER from{}, to_{}, hz{};
+        QueryPerformanceFrequency(&hz);
+        QueryPerformanceCounter(&from);
         if (!eyes::Plan(pair, seen, kEyeW, kEyeH, out.plan)) return out;
         if (!target[0] || outW != out.plan[0].outW || outH != out.plan[0].outH) {
             outW = out.plan[0].outW;
@@ -271,6 +276,8 @@ struct Path {
         ID3D12Resource* const to[2] = {target[0].Get(), target[1].Get()};
         gpu.Begin();
         eyes::Record(gpu.list.Get(), li, pair, out.plan, to);
+        QueryPerformanceCounter(&to_);
+        held = 1000.0 * static_cast<double>(to_.QuadPart - from.QuadPart) / static_cast<double>(hz.QuadPart);
         if (!gpu.Run()) return out;
         li = (li + 1) % eyes::kListSlots;
         for (int e = 0; e < 2 && look; ++e) {
@@ -281,6 +288,17 @@ struct Path {
     }
     void Frames(int n) {
         for (int i = 0; i < n; ++i) Frame(false);
+    }
+    // Until what the words ask for is made (upscale/MadeAside.h), at most 30 s. The longest that one picture held up its caller, in ms.
+    double Settle() {
+        double most = 0;
+        for (const ULONGLONG from = GetTickCount64(); GetTickCount64() - from < 30000;) {
+            Frame(false);
+            most = std::max(most, held);
+            if (!eyes::Settling()) break;
+            Sleep(5);
+        }
+        return most;
     }
 
     // Is what the upscaler got (in NON_PIXEL_SHADER_RESOURCE) the kept part exactly as the game drew it?
@@ -358,7 +376,11 @@ int main(int argc, char** argv) {
 
     // --- dlss with each eye's own history: one word ---
     at = g_log.size();
+    g_dlss.slow = 3;
     path.NewWords("dlss\nsharpness 1\nedges smaa\n");
+    bool waits = true;
+    for (int i = 0; i < 3; ++i) waits = path.Frame().Both(Shows::Picture) && eyes::Settling() && g_dlss.seen[0].empty() && board.WantsDepth() && waits;
+    Check(waits, "while its features are being made: spatial, DLSS not asked, the game's depth on its way already");
     Is(path.Frame(), Shows::Picture, "with it: DLSS's very first picture is not shown, spatial draws that pair");
     Check(g_dlss.makes == 1 && g_dlss.done[0] == 1 && g_dlss.done[1] == 1 && Last(0).frame.gameReset && Last(1).frame.gameReset &&
               g_dlss.bad == dlss::BadInput::None,
@@ -492,7 +514,11 @@ int main(int argc, char** argv) {
         path.Frame(false);
         path.NewWords("fsr\njitter on\nsharpness 0.5\nedges smaa\n");
         Is(path.Frame(), Shows::Picture, "`fsr`, live: the picture stays while AMD's file is loaded");
-        for (int i = 0; i < 400 && !Logged("context made", at); ++i) Sleep(25), path.Frame(false);
+        const double most = path.Settle();
+        std::printf("      while FSR was made ready, one picture took its caller at most %.1f ms\n", most);
+        for (const std::string& line : g_log)
+            if (line.find("FSR is ready:") != std::string::npos) std::printf("      %s\n", line.c_str());
+        Check(!eyes::Settling() && most < 150.0 && Logged("FSR is ready:", at), "... and its contexts and first picture are made aside: nobody waits for them");
         path.Frames(40);
         o = path.Frame();
         Is(o, Shows::Picture, "fsr with each eye's own history: each eye its own picture");
@@ -500,6 +526,7 @@ int main(int argc, char** argv) {
         Check(board.WantsJitter() && std::fabs(ScaleX(o.plan[0]) - ScaleX(spatial.plan[0])) < 1e-6, "with the jitter, at the headset's own size");
         const auto sized = [&](const char* mode, double times) {
             path.NewWords((std::string("fsr\nsharpness 0.5\nfsr_mode ") + mode + "\n").c_str());
+            path.Settle();
             path.Frames(2);
             const Out f = path.Frame();
             std::printf("      fsr_mode %s: %ux%u to %ux%u\n", mode, f.plan[0].srcW, f.plan[0].srcH, f.plan[0].outW, f.plan[0].outH);
@@ -508,6 +535,7 @@ int main(int argc, char** argv) {
         Check(sized("native", 1.0) && sized("quality", 1.5) && sized("performance", std::max(ScaleX(spatial.plan[0]), ScaleY(spatial.plan[0]))),
               "fsr_mode, live: the output 1 and 1.5 times the kept part, and never more than the headset takes");
         path.NewWords("fsr\njitter on\nsharpness 0.5\nedges smaa\n");
+        path.Settle();
         path.Frames(3);
         path.withDepth = false;
         Is(path.Frame(), Shows::Picture, "a pair without the depth: by itself");
@@ -517,6 +545,7 @@ int main(int argc, char** argv) {
         // history AMD's file does not give the same bytes twice for the same bytes in (from about the fifteenth image on): so against that.
         const auto run = [&](const char* words) {
             path.NewWords(words);
+            path.Settle();
             path.Frames(35);
             return path.Frame();
         };

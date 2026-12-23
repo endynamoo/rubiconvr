@@ -118,7 +118,10 @@ bool FirstCard(Card* card) {
 void OnNvidia(Card& card) {
     const Size out{1344, 1440}, render{896, 960};
     const InputShape shape = FinishedFrameShape(false);
-    Check(path::Make(out, render, shape, DlssMode::Quality, kDlssPresetK), "two features made on the card");
+    const auto get = [&] { return path::Get(out, render, shape, DlssMode::Quality, kDlssPresetK, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, nullptr); };
+    Got got = get();
+    for (int i = 0; i < 6000 && got == Got::NotYet; ++i) Sleep(5), got = get();
+    Check(got == Got::Yes, "two features made on the card, and a first picture with each, on a thread of their own");
     ComPtr<ID3D12Resource> tex[4];
     const DXGI_FORMAT formats[4] = {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R10G10B10A2_UNORM};
     for (int i = 0; i < 4; ++i) {
@@ -241,17 +244,19 @@ int main() {
     std::printf("      this PC's card: vendor 0x%04X%s\n", card.vendor, nvidia ? " (NVIDIA)" : "");
     {
         // The mod's own way, as upscale/StereoUpscale.cpp calls it.
-        path::Begin(card.device.Get(), card.queue.Get());
+        path::Begin(card.device.Get());
         Check(!path::Available() && path::Why().find("not started") != std::string::npos, "without Find at the start: off, and it says so");
         const auto from = std::chrono::steady_clock::now();
         path::Find();
-        path::Begin(card.device.Get(), card.queue.Get());
+        path::Begin(card.device.Get());
         std::printf("      %s (%.1f ms)\n", path::Why().c_str(), Ms(from));
         if (path::Available()) {
             OnNvidia(card);
         } else {
             Check(nvidia || path::Why().find("not NVIDIA's") != std::string::npos, "no NVIDIA card: said so, and nothing else happened");
-            Check(!path::Make({1344, 1440}, {896, 960}, FinishedFrameShape(false), DlssMode::Quality, kDlssPresetK), "no features then");
+            Check(path::Get({1344, 1440}, {896, 960}, FinishedFrameShape(false), DlssMode::Quality, kDlssPresetK, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM,
+                            nullptr) == Got::No,
+                  "no features then");
             Check(path::Dispatch(0, EyeInputs{}) != 0 && !path::Show(0) && path::Stats().empty(), "and no frames");
             Check(GetModuleHandleW(L"_nvngx.dll") == nullptr && GetModuleHandleW(L"nvngx_dlss.dll") == nullptr, "nothing of NVIDIA's was loaded");
         }

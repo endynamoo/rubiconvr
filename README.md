@@ -354,6 +354,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   know them, they work as Touch controllers, as before (nobody has tried it on a Frame yet).
 - 🧪 **DLSS and DLAA are built, but not in the download yet:** for each eye, with its own depth and motion, for GeForce RTX cards. NVIDIA's licence asks for
   their approval before anybody may publish it, so we have to wait for that. It has never run on an NVIDIA card yet ([docs/DLSS.md](docs/DLSS.md)).
+- 🧪 **Turning FSR on no longer stops the picture for a moment:** AMD's part is made ready beside the game, and the usual picture stays until it is
+  ([docs/UPSCALE.md](docs/UPSCALE.md#no-stall-at-the-start-2026-12-23)).
 - 🧪 **The mod keeps going when AMD's upscaler does not:** an error inside AMD's file could have closed the game; now you get the usual picture and a line in the log. And only
   AMD's own file is loaded, unless you name another ([docs/UPSCALE.md](docs/UPSCALE.md#whose-file-it-is-2026-12-23)).
 - 🧪 **The flicker meter also finds whole flashes (untested in the headset):** with `jumps` in `rubiconvr_flicker.txt` it says when a
