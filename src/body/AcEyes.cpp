@@ -60,6 +60,7 @@ SRWLOCK g_lock = SRWLOCK_INIT;
 Layout g_layout;  // g_lock
 std::atomic<int> g_failStreak{0};
 std::atomic<bool> g_rediscover{false};
+std::atomic<bool> g_skeletonAgain{false};  // ReadSkeletonAgain
 std::once_flag g_once;
 bool g_probe = false;  // set before the threads start
 FILE* g_probeLog = nullptr;
@@ -582,6 +583,21 @@ void TryKnownPose(Finder& f, uint64_t now) {
     (void)f;
 }
 
+// Asked for by the arms: the skeleton at the known place is another one now. Not there any more: the whole search again.
+void SkeletonAgain() {
+    if (!g_skeletonAgain.exchange(false, std::memory_order_relaxed)) return;
+    Layout L = Current();
+    if (!L.ok || !L.hasPose) return;
+    const char* why = "";
+    if (SetKnownPose(bridge::Mem(), bridge::Table().Get(bridge::Addr::HkaSkeletonVtable), &L, &why)) {
+        Publish(L);
+        Log("body: the AC's skeleton was read again: '%s', %d bones", L.skeleton.name.c_str(), L.skeleton.Count());
+    } else {
+        Log("body: the AC's skeleton is not at its known place any more (%s): finding the AC again", why);
+        g_rediscover.store(true, std::memory_order_relaxed);
+    }
+}
+
 void TryPose(Finder& f, bool detail) {
     Memory& m = bridge::Mem();
     Layout L = Current();
@@ -752,6 +768,7 @@ DWORD WINAPI FinderThread(void*) {
             if (!f.acSkels.empty() && !f.placed && now - f.playerSince >= static_cast<uint64_t>(kSettleMs)) SamplePlacement(f, pf);
             if (f.placed && !f.turnFound) SampleTurn(f);
             if (f.placed) TryKnownPose(f, now);
+            SkeletonAgain();
             if (f.placed && f.poseTries < 6 && now - f.lastPoseTry >= 5000) {
                 f.lastPoseTry = now;
                 TryPose(f, g_probe && f.poseTries == 0);
@@ -1567,6 +1584,8 @@ uint32_t CopyLayout(body::Layout* out) {
     ReleaseSRWLockShared(&g_lock);
     return gen;
 }
+
+void ReadSkeletonAgain() { g_skeletonAgain.store(true, std::memory_order_relaxed); }
 // --- end VRIK ---
 
 bool Peek(Anchor* out, const char** why) {

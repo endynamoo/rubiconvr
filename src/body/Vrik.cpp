@@ -35,6 +35,7 @@
 #include "aim/HandRayStore.h"
 #include "blade/Blade.h"
 #include "body/AcLayout.h"
+#include "body/BodyParts.h"
 #include "body/CamRig.h"
 #include "body/VrikFrame.h"
 #include "body/ArmTrace.h"
@@ -50,6 +51,7 @@
 #include "effect/SwordEffect.h"
 #include "input/PadSnapshot.h"
 #include "reload/MagazineView.h"
+#include "reload/PartFind.h"
 #include "reload/Reload.h"
 #include "render/CamWrite.h"
 #include "render/FramePace.h"
@@ -105,6 +107,17 @@ bool g_localTrusted = false;     // the array next to the model one composed int
 
 Ledger g_ledger;
 PoseClock g_clock;
+
+// Whatever AC it is (body/BodyParts.h, docs/BODY-PARTS.md).
+PartLengths g_partLengths;
+ArmJudge g_judge[2];
+HeldJudge g_heldBy[2];
+blade::WeaponReader g_weapons;
+enum class Witness : uint8_t { New, Yes, No };  // does the pose's own pointer name the layout's skeleton
+Witness g_skelWitness = Witness::New;
+uint64_t g_askedAgain = 0;       // when the finder was last asked to read the skeleton again
+bool g_partsNew = false;         // the parts' line in the log is owed
+std::vector<std::string> g_partsSaid;  // lines for the log, written outside the lock
 
 // The frame's one answer.
 BodySolver g_solver;
@@ -187,6 +200,8 @@ HandAges g_handAges;
 
 // ---- Small things -------------------------------------------------------------------------------------------
 
+std::string Fmt(_Printf_format_string_ const char* fmt, ...);  // (with the log, below)
+
 std::wstring ExeDir() {
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
@@ -224,11 +239,13 @@ const std::string& BoneName(int i) {
 
 bool LayoutStale() { return acEyes::LayoutGeneration() != g_layoutGen || g_layoutGen == 0; }
 
-// The same object, the same path and the same skeleton: the finder only went on searching.
+// The same object, the same path and the same skeleton: the finder only went on searching. (The same down to the rest pose: other
+// arms or another core have the same names, and may come to lie at the same address.)
 bool SamePlace(const body::Layout& a, const body::Layout& b) {
     if (a.player != b.player || a.playerVt != b.playerVt || a.hasPose != b.hasPose || a.arrayOff != b.arrayOff || a.space != b.space ||
         a.rep != b.rep || a.countIsEnd != b.countIsEnd || a.poseOwner.steps != b.poseOwner.steps ||
-        a.poseOwner.vtable != b.poseOwner.vtable || a.skeleton.address != b.skeleton.address || a.skeleton.bones != b.skeleton.bones)
+        a.poseOwner.vtable != b.poseOwner.vtable || a.skeleton.address != b.skeleton.address || a.skeleton.bones != b.skeleton.bones ||
+        !SameRest(a.skeleton, b.skeleton))
         return false;
     for (int i = 0; i < a.poseOwner.steps; ++i)
         if (a.poseOwner.off[i] != b.poseOwner.off[i]) return false;
@@ -245,6 +262,8 @@ void Unpublish() {
 void ForgetSolve() {
     g_solver.Reset();
     g_offsets.Reset();
+    g_partLengths.Reset();
+    for (ArmJudge& j : g_judge) j.Reset();
     g_stats.body = SolveReport{};
     g_carry.Reset();
     g_pose.ok = false;
@@ -269,6 +288,8 @@ void RefreshLayout() {
     ForgetSolve();
     const body::Skeleton& k = g_layout.skeleton;
     g_rig = MakeBodyRig(k.bones, k.parents, k.reference);
+    g_skelWitness = Witness::New;
+    g_partsNew = true;
     g_back = carry::MakeBackRig(k.bones, k.parents, g_rig);
     carry::FindCarriers(k.bones, &g_carryCfg);
     g_watch.clear();
@@ -283,6 +304,29 @@ void RefreshLayout() {
         }
     }
     g_testBone = -1;
+}
+
+// The finder reads the skeleton and its rest pose again (at most once a second); the view stays where it is meanwhile.
+void AskAgain(const char* why) {
+    const uint64_t now = GetTickCount64();
+    if (now - g_askedAgain < 1000) return;
+    g_askedAgain = now;
+    acEyes::ReadSkeletonAgain();
+    g_partsSaid.push_back(std::string("vrik: parts: ") + why + ": read again");
+}
+
+// Once a second: does the skeleton at that address still have the rest pose it was found with.
+void CheckRest() {
+    const body::Skeleton& k = g_layout.skeleton;
+    if (!g_layout.ok || !g_layout.hasPose || !k.refData || k.reference.size() != static_cast<size_t>(k.Count())) return;
+    std::vector<uint8_t> bytes(k.reference.size() * kQs);
+    if (!bridge::Mem().ReadBytes(static_cast<uintptr_t>(k.refData), bytes.data(), bytes.size())) return;
+    for (size_t i = 0; i < k.reference.size(); ++i) {
+        const Qs now = body::LoadQs(bytes.data() + i * kQs);
+        if (std::memcmp(&now, &k.reference[i], sizeof(now)) == 0) continue;
+        AskAgain("the skeleton's rest pose is another one than was found (other parts)");
+        return;
+    }
 }
 
 // The pose's arrays from the player, every step re-read and checked. The AC eyes found one array of
@@ -314,6 +358,18 @@ bool Resolve(Buffers* out, const char** why) {
     const bool foundModel = L.space == body::PoseSpace::Hierarchical;
     b.modelOff = foundModel ? L.arrayOff : L.arrayOff + 0x10;
     b.localOff = foundModel ? L.arrayOff - 0x10 : L.arrayOff;
+    // An hkaPose names its skeleton just before its arrays. Another one there than the layout's: the AC was put together anew
+    // under the same player, and every bone's number may mean another bone.
+    uint64_t skeleton = 0;
+    if (g_skelWitness != Witness::No && m.Read(static_cast<uintptr_t>(b.owner + b.localOff - 8), &skeleton)) {
+        const bool same = skeleton == L.skeleton.address;
+        if (g_skelWitness == Witness::New) g_skelWitness = same ? Witness::Yes : Witness::No;
+        else if (!same) {
+            *why = "the AC was put together anew: its skeleton is another one than was found";
+            AskAgain(*why);
+            return false;
+        }
+    }
     body::HkArray local, model;
     const bool haveLocal = m.Read(static_cast<uintptr_t>(b.owner + b.localOff), &local) && bridge::PlausiblePointer(local.data) &&
                            local.size == n;
@@ -413,6 +469,8 @@ bool TestPose(std::vector<Qs>* pose) {
     return true;
 }
 
+bool Bare(int side) { return g_cfg.bareHands && g_heldBy[side].Now() == Held::Bare; }
+
 inline constexpr double kEyeFresh = 0.1;  // seconds: an older camera write is not this frame's
 
 // The hands of the headset frame whose head pose (`headTime`) the camera has, not a newer one's, and beside that head: they are
@@ -446,7 +504,10 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     const bool said = false;
 #endif
     g_carry.Update(g_carryCfg, said ? &carried : nullptr, GetTickCount64(), nowSec);
-    for (int side = 0; side < 2; ++side) in.empty[side] = g_carry.Empty(side);
+    for (int side = 0; side < 2; ++side) {
+        in.empty[side] = g_carry.Empty(side) || Bare(side);
+        in.leave[side] = g_judge[side].Left();
+    }
     uint32_t refGen = 0;
     float refYaw = 0;
     stereo::HeadSnapshot head;
@@ -546,7 +607,7 @@ void PublishRays(uint64_t frame, uint64_t tickMs) {
     for (int side = 0; side < 2; ++side) {
         const ArmReport& a = g_stats.body.arm[side];
         const bool points = a.posed && a.fade >= 0.99f && Finite(a.muzzle) && Finite(a.barrel) &&
-                            (!carried || carry::Ready(held, side));  // in its holster it points nowhere: no shot, no dot
+                            (!carried || carry::Ready(held, side)) && !Bare(side);  // in its holster it points nowhere: no shot, no dot
         if (points && !g_aimFrame.place) continue;  // the AC's place was not read this once: the last ray stands (0.25 s)
         aim::HandRay world{};
         aim::ViewRay view;
@@ -626,7 +687,19 @@ void SolveFrame(uint64_t frame) {
         if (g_offsets.Hold(g_rig, g_cfg, now, &g_look)) ++g_stats.ownLength;
         std::swap(g_pose, g_look);
         g_solvedFrame = frame;
+        for (int side = 0; side < 2; ++side) {
+            const bool was = g_judge[side].Left();
+            if (g_cfg.anyParts) g_judge[side].Look(SizeOf(g_rig, side, g_pose.model));
+            else g_judge[side].Reset();
+            g_partsNew |= was != g_judge[side].Left();
+        }
     } else {
+        if (g_cfg.anyParts && g_localTrusted && g_partLengths.Look(&g_rig, g_bytes[static_cast<int>(Array::Local)])) {
+            g_partsSaid.push_back(Fmt("vrik: parts: %d bone(s) of the arms' chain are not as long as the skeleton says, in %d looks on end: taken as this "
+                                      "part's own (the last: %s)",
+                                      g_partLengths.Count(), PartLengths::kLooks, BoneName(g_look.bone).c_str()));
+            g_partsNew = true;
+        }
         ++g_stats.torn;
         g_stats.tornWhy = g_look.why;
         g_stats.tornBone = g_look.bone;
@@ -679,6 +752,7 @@ void SolveFrame(uint64_t frame) {
         return;
     }
     g_answer.layout = g_layoutGen;
+    g_offsets.Told(g_rig, g_posed);
     g_carry.Put(g_back, g_rig, &g_answer);
     g_answer.fade[0] = g_cfg.test ? 1.0f : g_stats.body.arm[0].fade;
     g_answer.fade[1] = g_cfg.test ? 1.0f : g_stats.body.arm[1].fade;
@@ -1155,9 +1229,62 @@ void ProbePose(const Buffers& b, std::vector<std::string>* lines) {
     }
 }
 
+// What each hand holds, some ten times a second in play (our thread): the game's own slots and its table of parts.
+void LookAtWeapons() {
+    if (!bridge::Has(bridge::Feature::AmmoRead)) return;
+    static const reload::watch::Vtables vt = bridge::Has(bridge::Feature::PartsRead) ? reload::watch::VtablesOf(bridge::Table()) : reload::watch::Vtables{};
+    Memory& m = bridge::Mem();
+    const bridge::Player player = bridge::Player::Find(m, bridge::Table());
+    if (!player.Valid()) return;
+    blade::ArmWeapon w[blade::kArms];
+    g_weapons.Read(m, bridge::Table(), player.Address(), w);
+    HeldLook look[2];
+    for (int side = 0; side < 2; ++side) {
+        HeldLook& l = look[side];
+        l.slotRead = w[side].read;
+        l.slotEmpty = w[side].read && w[side].empty;
+        l.id = w[side].id;
+        l.type = w[side].type;
+        if (!vt.ok()) continue;
+        using reload::watch::Miss;
+        const Miss miss = reload::watch::FollowArm(m, vt, reload::watch::Route{}, player.Address(), side == 0 ? reload::Arm::Left : reload::Arm::Right).miss;
+        l.partRead = miss != Miss::Player && miss != Miss::Model && miss != Miss::Part;
+        l.partThere = l.partRead && miss != Miss::NoPart;
+    }
+    AcquireSRWLockExclusive(&g_lock);
+    for (int side = 0; side < 2; ++side) g_partsNew |= g_heldBy[side].Look(look[side]);
+    ReleaseSRWLockExclusive(&g_lock);
+}
+
+// The one line about what the player brought (under the lock): on every new AC, weapon or judgement.
+void SayParts(std::vector<std::string>* lines) {
+    for (std::string& l : g_partsSaid) lines->push_back(std::move(l));
+    g_partsSaid.clear();
+    if (!g_partsNew || !g_cfg.arms || !g_layout.ok || !g_layout.hasPose) return;
+    if (!g_rig.Usable()) {
+        g_partsNew = false;
+        lines->push_back(Fmt("vrik: parts: skeleton '%s', %d bones: it has no Head bone or not both arms by name: BOTH ARMS ARE LEFT TO THE GAME, the "
+                             "guns fire where the game aims them",
+                             g_layout.skeleton.name.c_str(), g_layout.skeleton.Count()));
+        return;
+    }
+    if (!g_pose.ok) return;  // not posed yet: in a moment
+    g_partsNew = false;
+    std::string s = Fmt("vrik: parts: skeleton '%s', %d bones; ", g_layout.skeleton.name.c_str(), g_layout.skeleton.Count());
+    for (int side = 0; side < 2; ++side) {
+        const bool gun = g_heldBy[side].Now() != Held::Bare || !g_cfg.bareHands;
+        s += ArmText(side, SizeOf(g_rig, side, g_pose.model), g_heldBy[side], g_judge[side], g_cfg.armLength);
+        if (gun && !g_judge[side].Left()) s += Fmt("; it points along its bone's %s, the muzzle %.2f m ahead and %.2f up", AxisText(g_cfg.barrel).c_str(), g_cfg.muzzle[0], g_cfg.muzzle[1]);
+        if (side == 0) s += " | ";
+    }
+    lines->push_back(s);
+}
+
 void Second() {
     std::vector<std::string> lines;
     AcquireSRWLockExclusive(&g_lock);
+    if (g_cfg.arms && camwrite::AcEyesOn()) CheckRest();
+    SayParts(&lines);
     const Config cfg = g_cfg;
     const Stats st = g_stats;
     const bool gate = camwrite::AcEyesOn();
@@ -1376,7 +1503,7 @@ void PollHolsters() {
 DWORD WINAPI Thread(void*) {
     const exiting::ThreadScope scope("vrik");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-    uint64_t lastPoll = 0, lastSecond = 0;
+    uint64_t lastPoll = 0, lastSecond = 0, lastHeld = 0;
     while (!exiting::Leaving()) {
         WaitForSingleObject(g_kick, g_any.load(std::memory_order_relaxed) ? 50 : 250);
         const uint64_t now = GetTickCount64();
@@ -1392,6 +1519,10 @@ DWORD WINAPI Thread(void*) {
             lastPoll = now;
             PollFile();
             PollHolsters();
+        }
+        if (g_any.load(std::memory_order_acquire) && now - lastHeld >= 100 && camwrite::AcEyesOn()) {
+            lastHeld = now;
+            LookAtWeapons();
         }
         if (g_any.load(std::memory_order_acquire) && now - lastSecond >= 1000) {
             lastSecond = now;

@@ -399,6 +399,9 @@ rv_selftest(vrik_math_selftest)
 rv_selftest(arm_trace_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Whatever AC the player brings (docs/BODY-PARTS.md): other arms, cores and weapons, changed parts, an empty hand. Pure:
+# body/BodyParts.h.
+rv_selftest(body_parts_selftest)
 # Holsters, the picture (docs/HOLSTERS.md): a stowed weapon at the AC's hip, its way to the hand and the empty hand, behind
 # rubiconvr_holsters.txt. Header only: carry/CarryPose.h (the bones), carry/CarryPalette.h (the same in the draw data).
 rv_selftest(carry_pose_selftest)

@@ -34,6 +34,8 @@ namespace rv::vrik {
 // ---- The skeleton ------------------------------------------------------------------------------------------------
 
 inline constexpr float kMostPalm = 1.5f;  // metres from the hand bone: a weapon bone further out is not in the hand
+// A chain bone longer than kChainM at rest and outside this share of that length is a torn look (TakePose).
+inline constexpr float kChainM = 0.5f, kChainLeast = 0.5f, kChainMost = 1.45f;
 
 struct BodyRig {
     int n = 0;
@@ -52,6 +54,7 @@ struct BodyRig {
     bool haveAxes[2] = {};
     std::vector<uint8_t> need;               // 1: must be known, 2: the arms hang from it or it is their chain
     int needed = 0;
+    std::vector<float> partLength;           // a chain bone's own length where it is not the rest pose's (body/BodyParts.h; empty or 0: it is)
     V3 front{0, 0, -1};                      // the model's front, from the rest pose's shoulders
     float frontYaw = kPi;                    // its yaw in model space
     V3 hinge[2];                             // the elbow's hinge in the upper arm's own frame
@@ -205,8 +208,9 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
         }
         if (!WholeQs(l[i])) whole[i] = 0;
         if (rig.need[i] == 2) {
-            const float rest = Len(rig.restLocal[i].t), now = Len(l[i].t);
-            if (rest > 0.5f && (now < rest * 0.5f || now > rest * 1.45f)) whole[i] = 0;
+            const float own = rig.partLength.empty() ? 0.0f : rig.partLength[i];
+            const float rest = own > 0 ? own : Len(rig.restLocal[i].t), now = Len(l[i].t);
+            if (rest > kChainM && (now < rest * kChainLeast || now > rest * kChainMost)) whole[i] = 0;
         }
         // Ours, or carried by one of ours: no witness for whether the game's two arrays agree.
         ours[i] = mineModel || mineLocal || (p >= 0 && ours[p]);
@@ -275,9 +279,18 @@ class ArmOffsets {
 public:
     static constexpr float kSameM = 0.0005f;
     static constexpr int kLooks = 5;          // a new length is believed after this many equal looks in a row
+    static constexpr int kLongLooks = 60;     // ... a longer one after so many
     static constexpr double kGone = 1.0;      // seconds after the last longer arm until every length is the game's again
 
-    void Reset() { *this = ArmOffsets{}; }
+    void Reset() {
+        for (auto& arm : own_)
+            for (Own& o : arm) {
+                o.looks = 0;
+                o.have = false;
+            }
+        asked_ = false;
+        last_ = 0;
+    }
 
     // `pose`: this frame's, just taken; its arms get their own offsets back. True when one had ours in it.
     bool Hold(const BodyRig& rig, const Config& c, double now, GamePose* pose) {
@@ -302,10 +315,14 @@ public:
                 else o.looks = 1;
                 o.seen = t;
                 // Ours is never shorter than the game's while arm_length is 1 or more, so a shorter one is the game's.
-                // (The shoulder joint is moved any way: its place is the one from before.)
+                // (The shoulder joint is moved any way: its place is the one from before.) What we did not write, and stands long
+                // enough, is the game's too: another arm part, longer than the one before.
                 const bool ownNow = !asked_ || (k < 2 && c.armLength >= 1.0f && Len(t) < Len(o.t));
-                if (!o.have || (o.looks >= kLooks && ownNow)) {
-                    o.t = t;
+                const bool another = told_ && o.looks >= kLongLooks && !Wrote(o, t);
+                if (!o.have || (o.looks >= kLooks && ownNow) || another) {
+                    // The very first look may have ours in it already: the AC was found again in the same arrays.
+                    const V3 rest = rig.restLocal[bone[k]].t;
+                    o.t = !o.have && told_ && Wrote(o, t) && Len(t - rest) > 0.001f ? rest : t;
                     o.have = true;
                 }
                 if (!asked_ || Len(t - o.t) < kSameM) continue;
@@ -322,15 +339,39 @@ public:
         return any;
     }
 
+    // What was just put into the pose for these bones (their places in their parents), kept through Reset: what the game leaves
+    // standing is one of the last few of these, to the byte. Without a word of it the lengths are judged as before.
+    void Told(const BodyRig& rig, const std::vector<Qs>& posed) {
+        if (!rig.Usable() || posed.size() != static_cast<size_t>(rig.n)) return;
+        told_ = true;
+        for (int side = 0; side < 2; ++side) {
+            const int bone[kOwn] = {rig.arm[side].fore, rig.arm[side].wrist, rig.jointTree[side].empty() ? -1 : rig.jointTree[side][0]};
+            for (int k = 0; k < kOwn; ++k) {
+                if (bone[k] < 0 || rig.parents[bone[k]] < 0) continue;
+                Own& o = own_[side][k];
+                o.wrote[o.writes++ % kWrites] = LocalFromModel(posed[rig.parents[bone[k]]], posed[bone[k]]).t;
+            }
+        }
+    }
+
 private:
+    static constexpr int kWrites = 16;
     struct Own {
         V3 t, seen;
         int looks = 0;
         bool have = false;
+        V3 wrote[kWrites];
+        uint32_t writes = 0;
     };
+    static bool Wrote(const Own& o, V3 t) {
+        for (uint32_t i = 0; i < std::min<uint32_t>(o.writes, kWrites); ++i)
+            if (Len(o.wrote[i] - t) < kSameM) return true;
+        return false;
+    }
     static constexpr int kOwn = 3;  // the forearm's, the wrist's, the shoulder joint's
     Own own_[2][kOwn];
     bool asked_ = false;
+    bool told_ = false;
     double last_ = 0;
 };
 
@@ -395,7 +436,8 @@ struct SolveInput {
     stereo::Pose grip[2];
     bool aiming[2] = {};             // `aim` is there (the controller's aim pose: -Z ahead, +Y up)
     stereo::Pose aim[2];
-    bool empty[2] = {};              // no weapon in that hand (carry/CarryPose.h): it lies as the grip is held
+    bool empty[2] = {};              // no weapon in that hand (carry/CarryPose.h, body/BodyParts.h): it lies as the grip is held
+    bool leave[2] = {};              // that arm is left to the game (body/BodyParts.h ArmJudge): its fade runs out
     Quat lean;                       // the physics body's whole rotation undone after its yaw (identity: it stands upright)
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
     void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
@@ -681,7 +723,7 @@ private:
         s.map = MapSettings{};
         s.map.scale = r.scale = c.autoScale ? (s.l1 + s.l2 + s.l3) / c.humanArm : c.scale;
         s.map.fromShoulder = c.fromShoulder;
-        const bool hand = r.on && in.hand[side] && in.haveHead;
+        const bool hand = r.on && in.hand[side] && in.haveHead && !in.leave[side];
         if (hand) {
             stereo::Pose grip = in.grip[side];
             const float mirror = side == 0 ? -1.0f : 1.0f;
