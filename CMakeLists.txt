@@ -710,6 +710,8 @@ set_target_properties(rubiconvr_launcher PROPERTIES
 # Steam's library files, the start rules, the environment block, the save backups' names, the
 # game's resolution from the headset's, launcher.ini and GraphicsConfig.xml.
 rv_selftest(launcher_selftest)
+# The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
+rv_selftest(launcher_shell_selftest)
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)
