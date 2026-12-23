@@ -1279,6 +1279,7 @@ DWORD WINAPI AnchorThread(void*) {
             br.still = stereo::gameeyes::SceneStill() || g_bl.state() == bodylock::State::Still;
             booststeer::Tick(br);
         }
+        bool matrixMissed = false;
         AcquireSRWLockShared(&g_lock);
         if (!g_layout.ok) {
             s.why = ReadFailText(ReadFail::NoLayout);
@@ -1303,6 +1304,7 @@ DWORD WINAPI AnchorThread(void*) {
                 } else if (r == ReadFail::None && !rigOk && xfSource == static_cast<int>(headxf::Source::Body)) {
                     // Without the character's matrix the head would be put on +0x5F0, 6 m too high: a missed read as well.
                     s.why = "the AC's physics module is not read: its matrix places the eyes";
+                    matrixMissed = true;
                 } else if (r == ReadFail::None) {
                     headxf::DrawHead drawn;
                     const bool drawOk = xfSource == static_cast<int>(headxf::Source::Draw) && headxf::LatestDraw(&drawn);
@@ -1474,8 +1476,8 @@ DWORD WINAPI AnchorThread(void*) {
             }
             headxf::PushRead(fr);
         }
-        // About a second of failed reads with a layout: the finder looks again.
-        if (s.valid || !hadLayout) {
+        // About a second of failed reads with a layout: the finder looks again (not when the layout itself was read well).
+        if (s.valid || !hadLayout || matrixMissed) {
             g_failStreak.store(0, std::memory_order_relaxed);
         } else if (g_failStreak.fetch_add(1, std::memory_order_relaxed) > 90) {
             g_rediscover.store(true, std::memory_order_relaxed);
