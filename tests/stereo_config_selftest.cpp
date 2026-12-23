@@ -82,6 +82,13 @@ int main() {
         Check(scan.errors.empty() && scan.config.verifyFast && scan.config.slowScan && !k.config.verifyFast &&
                   !k.config.slowScan,
               "the scan's words: verifyfast, slowscan (off by default)");
+        Check(ParseStereoConfig("eyes\n").config.rest && !ParseStereoConfig("eyes\nrest off\n").config.rest && ParseStereoConfig("rest on\n").config.rest &&
+                  !ParseStereoConfig("rest often\n").errors.empty(),
+              "the watcher's rest: on by default, `rest off`");
+        const StereoParse sp = ParseStereoConfig("eyes\nfastpatch off\n");
+        Check(ParseStereoConfig("eyes\n").config.fastPatch && sp.errors.empty() && !sp.config.fastPatch &&
+                  ParseStereoConfig("fastpatch on\n").config.fastPatch && !ParseStereoConfig("fastpatch maybe\n").errors.empty(),
+              "our own part of the frame: fastpatch, on by default");
         const StereoParse g0 = ParseStereoConfig("eyes\n"), g1 = ParseStereoConfig("eyes\nguard off\n"),
                           g2 = ParseStereoConfig("eyes\nguard log\n"), g3 = ParseStereoConfig("guard off\nguard on\nguard log\n");
         Check(g0.config.guard && !g0.config.guardLog && g1.errors.empty() && !g1.config.guard && g2.errors.empty() &&

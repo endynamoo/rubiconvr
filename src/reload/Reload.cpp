@@ -4,6 +4,7 @@
 // Threads: the arms' thread (body/Vrik.cpp) calls PullGoal and AfterArms and owns everything under "The arms' thread";
 // a thread of ours reads the settings file every 250 ms and writes the line a second. Neither is the game's or OpenXR's.
 #include "reload/Reload.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 
@@ -604,18 +605,7 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(std::string* out) { return switches::Read(g_dir + kFile, out); }
 
 void PollFile() {
     std::string text;

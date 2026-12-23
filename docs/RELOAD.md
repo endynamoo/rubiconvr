@@ -317,7 +317,8 @@ mag goes in". `src/reload/PartGlow.h`. *Not seen in the headset yet.*
 - **How large.** The rifle 10020100's cover was measured, by run71's picture and the gun's pose then, to some 5 cm. Another weapon's
   cover: the same plate, twice as long as that gun's bones reach along the barrel. A bolt, a lever: 0.55 m where the hand meets it. Both
   *guesses*: `part_box` sets them, and the log gives the size it took.
-- **No plan, a refused one, or a bone that cannot be read**: nothing glows, and the log says why.
+- **A plan without a bone** (the plain rack, RELOAD-PARTS.md): the plate of 0.55 m alone, on top of the gun; it goes with the hand.
+- **No plan (`slide off`), or a bone that cannot be read**: nothing glows, and the log says why.
 
 **What it costs.** Nothing without the file, and nothing for the hips' magazines while they are out of the picture. With it, some arithmetic once a frame, and only while there is something to
 draw one short list an eye: a depth buffer cleared, about a thousand triangles for each magazine, at most 36 pixel
@@ -550,7 +551,7 @@ event: that part is a guess.
 
 **What a weapon takes** (`Ammo::feed`): a size over 0 and kind 0 is Magazine, or Single when the size is 1; kind 1 is Heat
 (it comes back by itself); no size and a cooling is Heat; no size and rounds of -1 is Melee; else None. Only Magazine
-and Single are ever held.
+is ever held. A single-shot weapon is empty after every shot, and a shell from the hip each time would be work, no fight: it is the game's.
 
 **More rounds than the magazine holds** (for the perfect reload). All read from the exe [static]:
 
@@ -594,8 +595,10 @@ at most 1 s later. That happens when:
 - the head camera is not at the AC's eyes in play (menu, scene, garage, loading), or the game is paused or closing;
 - the AC, its module or the weapon is another, a check fails, or our thread dies;
 - a supply has put rounds in, or the game has not taken a seated magazine within 2 s;
-- the weapon's parts can only be learned from a reload that runs by itself (`reload::RunsFree`, at most two of them per weapon
-  and start; no magazine is asked for meanwhile, the log says so, and `learn off` forbids it).
+- nobody has loaded it for 15 s (`loads_itself`; a hand that has its magazine, or works its part, makes the time run half as fast).
+  For that one reload it is the game's; the next one waits for the player again;
+- with `parts free`: the weapon's parts can only be learned from a reload that runs by itself (`reload::RunsFree`, at most two of
+  them per weapon and start; no magazine is asked for meanwhile, the log says so, and `learn off` forbids it).
 
 Rounds put aside for a reload the game does not begin are put back after 1.5 s. A write that lands just after the game
 ended the reload is taken back, or the next one would be over at once.
@@ -611,9 +614,10 @@ to its slot, every number's range, the known build, and the bridge's own rules.
 |---|---|
 | `hold on` | an arm weapon's reload waits for the player's magazine. **On without a word**: the file alone is enough, and no arm weapon reloads by itself |
 | `hold left`, `hold right`, `hold off` | one arm; none: the game reloads by itself, and the player's magazine is only a shortcut |
-| `time plan` | loaded by hand: ready after the last piece of the game's reload, where the weapon closes, with the game's own sounds: [GAME-SOUNDS.md](GAME-SOUNDS.md). **On without a word**; a weapon without a plan is ready at once |
+| `time plan` | loaded by hand: ready after the last piece of the game's reload, where the weapon closes, with the game's own sounds: [GAME-SOUNDS.md](GAME-SOUNDS.md). **On without a word**; one with the plain rack after the last 0.35 s; one whose parts are being learned after all that is left |
 | `time now`, `time game` | ready at once; after all that the game's reload has left |
 | `time N` | after its last N seconds (0.05 to 0.8), whatever a plan says |
+| `loads_itself N`, `loads_itself off` | a weapon that nobody loads for N seconds (5 to 120) is loaded by the game after all. **15 without a word**; off: it waits for ever |
 | `hold test N` | no hands needed: each magazine counts as seated N seconds after the reload began (1 to 60) |
 | `hold test N early` | the same, and a reload begins 1.5 s after the last shot out of a part-used magazine |
 | `hold test N perfect` | the same, and each one counts as slammed in: its extra rounds come too. `hold test N early perfect` is both |
