@@ -32,6 +32,7 @@ enum class Kind { Switch, Choice, Number };              // 1 and 0; which of `w
 // How the value stands in the file.
 enum class As {
     OnOff,    // `on` or `off`, alone on its line. A choice's first word is `on`.
+    Word,     // one of the setting's own words, small, alone on its line: `heavy`. `on` is the second.
     Whole,    // `height 175`
     Percent,  // `haptics 0.5` is 50
     Inverse,  // `scale 0.5` is 200: the eyes nearer together make the world larger
@@ -50,7 +51,7 @@ struct Setting {
     Kind kind;
     const wchar_t* name;
     const wchar_t* line;               // one short sentence
-    const wchar_t* words[2] = {};      // a choice's
+    const wchar_t* words[3] = {};      // a choice's, two or three
     int least = 0, most = 1, step = 1;
     const wchar_t* unit = L"";
     As as = As::OnOff;
@@ -59,7 +60,7 @@ struct Setting {
     int none = 1;                      // what a file means that does not say the word
 };
 
-enum class Id { Sharpness, Edges, World, Interface, Height, Follow, Angle, Steer, Reload, Volume, Sword, Holsters, Line, Vibration, Count };
+enum class Id { Sharpness, Edges, World, Interface, Height, Follow, Angle, Steer, Reload, Volume, Sword, Holsters, Line, Weight, Vibration, Count };
 
 inline constexpr Setting kSettings[] = {
     {On::Graphics, Kind::Number, L"Sharpness", L"How crisp the edges are.", {}, 0, 100, 10, L" %", As::Percent, false,
@@ -88,6 +89,8 @@ inline constexpr Setting kSettings[] = {
      {{L"rubiconvr_holsters.txt", "mode"}}},
     {On::Combat, Kind::Switch, L"Line", L"A short line shows where each gun points.", {}, 0, 1, 1, L"", As::OnOff, false,
      {{L"rubiconvr_aim_dots.txt", "mode"}}, 0},
+    {On::Combat, Kind::Choice, L"Weight", L"Your guns turn a little after your hands, the heavier the later. Your hands get steadier too.", {L"Off", L"Light", L"Heavy"}, 0, 2, 1, L"",
+     As::Word, true, {{L"rubiconvr_weight.txt", "mode"}}, 0},
     {On::Combat, Kind::Number, L"Vibration", L"How strongly reloads, holsters and the sword are felt.", {}, 0, 200, 10, L" %", As::Percent, false,
      {{L"rubiconvr_reload.txt", "haptics", "haptics"}, {L"rubiconvr_holsters.txt", "haptics", "haptics"}, {L"rubiconvr_sword.txt", "haptics", "haptics"}}, 100},
 };
@@ -130,6 +133,13 @@ inline std::optional<float> NumberOf(const std::string& s) {
 
 }  // namespace detail
 
+// A setting's word as its file has it.
+inline std::string SmallWord(const wchar_t* w) {
+    std::string s;
+    for (; w && *w; ++w) s += switches::detail::Low(static_cast<char>(*w));
+    return s;
+}
+
 // What the file's text says, as the setting counts it: the last word on it. The text must be there (a part whose switch is not there is off).
 inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
     int value = s.none;
@@ -138,6 +148,15 @@ inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
             if (w.size() != 1 || (w[0] != "on" && w[0] != "off")) return;
             const bool on = w[0] == "on";
             value = s.kind == Kind::Choice ? !on : on;
+        });
+        return value;
+    }
+    if (s.as == As::Word) {
+        detail::Lines(text, [&](const std::vector<std::string>& w) {
+            if (w.size() != 1) return;
+            for (int i = 0; i < static_cast<int>(std::size(s.words)); ++i)
+                if (s.words[i] && w[0] == SmallWord(s.words[i])) value = i;
+            if (w[0] == "on") value = 1;
         });
         return value;
     }
@@ -169,6 +188,7 @@ inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
 inline std::string LineFor(const Setting& s, const Place& at, int value) {
     if (s.as == As::OnOff) return (s.kind == Kind::Choice ? value == 0 : value != 0) ? "on" : "off";
     if (s.as == As::Named) return std::string(at.word) + " " + (value ? at.on : "off");
+    if (s.as == As::Word) return SmallWord(s.words[value]);
     char text[48];
     if (s.as == As::Whole) std::snprintf(text, sizeof(text), "%s %d", at.word, value);
     else std::snprintf(text, sizeof(text), "%s %.4g", at.word, s.as == As::Percent ? value / 100.0 : 100.0 / value);
@@ -207,7 +227,7 @@ inline Shown Look(const Setting& s, const Parts& parts, std::string_view ini) {
     std::string text;
     r.off = !TextOf(at, parts, ini, &text);
     // Its switch is not there: a feature that is off. A choice's second word is the game's own way.
-    r.value = !r.off ? ValueIn(s, at, text) : s.as == As::OnOff ? (s.kind == Kind::Choice ? 1 : 0) : r.normal;
+    r.value = !r.off ? ValueIn(s, at, text) : s.as == As::Word ? 0 : s.as == As::OnOff ? (s.kind == Kind::Choice ? 1 : 0) : r.normal;
     const auto it = parts.find(at.file);
     r.byHand = it != parts.end() && it->second.found.file;
     return r;

@@ -424,6 +424,8 @@ rv_selftest(vrik_math_selftest)
 rv_selftest(arm_trace_selftest)
 rv_selftest(vrik_plan_selftest)
 rv_selftest(vrik_frame_selftest)
+# Steady hands and the weight of a held weapon (src/body/WeaponWeight.h).
+rv_selftest(weapon_weight_selftest)
 # Every kind of legs under it (docs/LEGS.md): body/Legs.h, on made-up ACs (tests/legged_acs.h).
 rv_selftest(legs_selftest)
 # Whatever AC the player brings (docs/BODY-PARTS.md): other arms, cores and weapons, changed parts, an empty hand. Pure:

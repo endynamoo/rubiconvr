@@ -70,6 +70,7 @@ inline constexpr uint32_t kHeat = 0xD0;           // float, 0..1000
 inline constexpr uint32_t kCoolingDelay = 0xD4;   // float
 inline constexpr uint32_t kOverheated = 0xD8;     // byte
 // A weapon's row.
+inline constexpr uint32_t kRowWeight = 0x10;      // float: how heavy the part is [static, +0xB889E9; docs/WEAPON-WEIGHT.md 3]
 inline constexpr uint32_t kRowType = 0xE6;        // byte
 inline constexpr uint32_t kRowMagazine = 0x244;   // int: the magazine's size (0 or less: no magazine)
 inline constexpr uint32_t kRowReload = 0x39C;     // float, s
@@ -102,6 +103,7 @@ struct Row {
     uint8_t type = 0, reloadKind = 0;
     int magazine = 0;
     float reload = 0, cooling = 0;
+    float weight = 0;  // as it stands there: whoever uses it judges it (body/WeaponWeight.h)
 };
 
 struct Slot {
@@ -157,6 +159,7 @@ inline Row ReadRowAt(Memory& m, uint64_t row) {
     r.magazine = detail::From<int>(b, at::kRowMagazine);
     r.reload = detail::From<float>(b, at::kRowReload);
     r.cooling = detail::From<float>(b, at::kRowCooling);
+    r.weight = detail::From<float>(b, at::kRowWeight);
     r.ok = r.magazine >= -1 && r.magazine <= kMostRounds && std::isfinite(r.reload) && std::isfinite(r.cooling);
     return r;
 }

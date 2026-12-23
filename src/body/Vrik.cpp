@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "aim/HandRayStore.h"
@@ -43,6 +44,7 @@
 #include "body/ArmTrace.h"
 #include "body/VrikMath.h"
 #include "body/VrikPlan.h"
+#include "body/WeaponWeight.h"
 #include "bridge/Bridge.h"
 #include "bridge/MoveObjects.h"
 #include "bridge/Objects.h"
@@ -127,6 +129,10 @@ ArmJudge g_judge[2];
 HeldJudge g_heldBy[2];
 blade::WeaponReader g_weapons;
 carry::SizeWatch g_sizeBy[2];     // how long they are, for the holsters (carry/WeaponSize.h)
+heft::Config g_feel;              // rubiconvr_weight.txt: steady hands, the weapons' weight (docs/WEAPON-WEIGHT.md)
+heft::Weapon g_inArm[2];          // what each arm holds, as the file thread read it last
+bool g_feelNew = false;           // its line in the log is owed
+float g_trailMost[2] = {};        // degrees, since the last line
 enum class Witness : uint8_t { New, Yes, No };  // does the pose's own pointer name the layout's skeleton
 Witness g_skelWitness = Witness::New;
 uint64_t g_askedAgain = 0;       // when the finder was last asked to read the skeleton again
@@ -501,6 +507,20 @@ void HandsBesideCamera(int64_t headTime, const stereo::Pose& head, stereo::Hands
     a.apartMostCm = std::max(a.apartMostCm, apart);
 }
 
+// The weapons' weight (body/WeaponWeight.h). None while the hands do something with a weapon that asks for the real hand: a reload, from the
+// magazine in the hand to the last part shut, for both arms (the magazine must meet the gun where it is seen); and on its way to or from a
+// holster. An empty hand has none to begin with.
+void Feel(const carry::Carry* carried, SolveInput* in) {
+    in->feel = &g_feel;
+    in->handClock = static_cast<double>(g_aimFrame.hands.locatedNs) * 1e-9;  // not its display time: the runtime moves that by 20 ms at once now and then
+    reload::Flow flow;
+    const bool reloads = reload::LatestFlow(&flow) && flow.stage != reload::Stage::Idle;
+    for (int side = 0; side < 2; ++side) {
+        const bool held = !in->empty[side] && !reloads && (!carried || carry::Ready(*carried, side));
+        in->load[side].share = held ? heft::ShareOf(g_inArm[side], g_feel) : 0.0f;
+    }
+}
+
 // `arms on`: the player's side of the solve, as it is now.
 SolveInput Inputs(uint64_t frame, double nowSec) {
     SolveInput in;
@@ -605,6 +625,7 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
         in.curl[1] = pad.pad.rightTrigger / 255.0f;
     }
     in.pullGoal = reload::hands::PullGoal;
+    if (g_feel.Any()) Feel(said ? &carried : nullptr, &in);
     return in;
 }
 
@@ -770,6 +791,7 @@ void SolveFrame(uint64_t frame) {
             g_stats.spinBone = r.spinBone;
         }
         g_stats.slowed += static_cast<uint32_t>(r.slowed);
+        for (int side = 0; side < 2; ++side) g_trailMost[side] = std::max(g_trailMost[side], r.arm[side].trailDeg);
         if (!posed) g_stats.why = r.why;
         // The weapons that are not in their hands, also while the arms are the game's (a controller lost), but only in play:
         // in the garage, a scene or a menu they are the game's too, and back in their holsters at once afterwards.
@@ -1113,6 +1135,7 @@ std::string AimText(const SolveReport& r, const Quat& lean) {
                  std::asin(std::clamp(d.y, -1.0f, 1.0f)) / kRad, a.aimed ? "" : "as the grip is held (no aim pose, or aim off)");
         if (a.aimed)
             s += Fmt("%.2f deg off the controller's ray (wrist bent %.0f deg%s)", a.offDeg, a.bendDeg, a.limited ? ", LIMITED" : "");
+        if (a.trailDeg > 0.05f) s += Fmt(", %.1f deg behind the hand by its weight", a.trailDeg);
         if (aim::LatestRay(side, &ray))
             s += Fmt(", ray from (%.2f,%.2f,%.2f) along (%.3f,%.3f,%.3f) |", ray.origin[0], ray.origin[1], ray.origin[2], ray.dir[0],
                      ray.dir[1], ray.dir[2]);
@@ -1368,6 +1391,11 @@ void LookAtWeapons() {
     for (int side = 0; side < 2; ++side) {
         g_partsNew |= g_heldBy[side].Look(look[side]);
         g_sizeBy[side] = size[side];
+        const blade::ArmWeapon& a = w[side];
+        if (!a.read) continue;  // (one that is not read for a moment weighs as it did)
+        heft::Weapon& now = g_inArm[side];
+        g_feelNew |= !now.read || now.id != a.id || now.empty != a.empty;
+        now = {true, a.empty, a.melee, a.id, a.type, a.size, a.weight};
     }
     g_partsNew |= sized;
     ReleaseSRWLockExclusive(&g_lock);
@@ -1641,6 +1669,36 @@ void PollFile() {
     }
 }
 
+// Steady hands and the weapons' weight: the words, a line for each new weapon, and every 5 s how far they trailed.
+void PollWeight() {
+    static std::string last;
+    static bool had = false;
+    static uint64_t saidAt = 0;
+    std::string text;
+    const bool has = ReadText(&text, heft::kFile);
+    const bool changed = has != had || text != last;
+    heft::ConfigParse p;
+    if (changed && has) p = heft::ParseConfig(text);
+    had = has;
+    last = text;
+    const uint64_t now = GetTickCount64();
+    AcquireSRWLockExclusive(&g_lock);
+    if (changed) g_feel = p.config, g_feelNew = true;
+    const heft::Config c = g_feel;
+    const heft::Weapon weapon[2] = {g_inArm[0], g_inArm[1]};
+    const bool fresh = std::exchange(g_feelNew, false) && c.level != heft::Level::Off;
+    const bool due = c.level != heft::Level::Off && now - saidAt >= 5000;
+    float most[2] = {g_trailMost[0], g_trailMost[1]};
+    if (due) g_trailMost[0] = g_trailMost[1] = 0;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (changed) Log("weight: %ls%s: %s%s%s", heft::kFile, has ? "" : " is not there", has ? p.notes.c_str() : "off", p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
+    if (fresh)
+        for (int side = 0; side < 2; ++side) Log("weight: the %s arm: %s", side == 0 ? "left" : "right", heft::WeaponText(weapon[side], c).c_str());
+    if (!due) return;
+    saidAt = now;
+    if (most[0] > 0.5f || most[1] > 0.5f) Log("weight: in the last 5 s the guns pointed at most %.1f (left) and %.1f deg (right) behind the hands", most[0], most[1]);
+}
+
 // The picture's words of the holsters (carry/CarryPoseConfig.h). The file without `arms on` does nothing here.
 void PollHolsters() {
     static std::string last;
@@ -1670,6 +1728,7 @@ DWORD WINAPI Keeper(void*) {
     while (!exiting::Leaving()) {
         PollFile();
         PollHolsters();
+        PollWeight();
         if (g_any.load(std::memory_order_acquire) && camwrite::AcEyesOn()) LookAtWeapons();
         const uint64_t now = GetTickCount64();
         if (g_any.load(std::memory_order_acquire) && now - lastSecond >= 1000) {

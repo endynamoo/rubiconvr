@@ -57,7 +57,10 @@ protected:
             changed = kit.Switch(s.name, on, hint, mark);
             value = on;
         } else if (s.kind == settings::Kind::Choice) {
-            changed = kit.Choice(s.name, value, {s.words[0], s.words[1]}, hint, mark);
+            std::vector<std::wstring> words;
+            for (const wchar_t* w : s.words)
+                if (w) words.emplace_back(w);
+            changed = kit.Choice(s.name, value, words, hint, mark);
         } else {
             changed = kit.Number(s.name, value, {s.least, s.most, s.step, s.unit, now.normal}, hint, mark);
         }
@@ -254,6 +257,7 @@ public:
         One(kit, settings::Id::Holsters);
         One(kit, settings::Id::Line);
         kit.Head(L"Feel");
+        One(kit, settings::Id::Weight);
         One(kit, settings::Id::Vibration);
         Foot(kit, settings::On::Combat);
     }

@@ -28,6 +28,7 @@
 #include "body/VrikMath.h"
 #include "body/VrikPlan.h"
 #include "body/VrikSolution.h"
+#include "body/WeaponWeight.h"
 
 namespace rv::vrik {
 
@@ -475,6 +476,11 @@ struct SolveInput {
     Quat lean;                       // the physics body's whole rotation undone after its yaw (identity: it stands upright)
     float curl[2] = {};              // the triggers, 0..1 (fingers on)
     void (*pullGoal)(int side, HandGoal* goal) = nullptr;  // reloads by hand: the goal eased to a magazine well (reload/Reload.h)
+    // Steady hands and the weapon's weight (body/WeaponWeight.h); nullptr: the arms follow the hands as they come. `grip` and `aim`
+    // stay the real hand; `handClock`: seconds, when it was looked at.
+    const heft::Config* feel = nullptr;
+    heft::Load load[2];
+    double handClock = 0;
 };
 
 // A place in the world in the model of an AC that stands at `at`: the camera's eye as the arms need it. Both are of the
@@ -499,6 +505,7 @@ struct ArmReport {
     float offDeg = 0;    // the posed barrel from the ray asked for
     float bendDeg = 0;   // the ray asked for from the forearm
     bool limited = false;  // the wrist limit held the barrel short of it
+    float trailDeg = 0;    // the weapon's weight: so far the gun points behind the real hand (`asked for` is after it)
     V3 muzzle, barrel;   // model space; `barrel` unit
     V3 viewMuzzle, viewBarrel;  // the same in the view base's frame, from the eyes (x right, y up, z ahead)
 };
@@ -652,6 +659,10 @@ private:
         ElbowKeeper elbow;
         float elbowWay = 0;      // aim::ElbowBehindGun's
         aim::SteadyTurn steady;  // the barrel asked for, in the VIEW's frame (aim::AskedBarrel)
+        heft::Held held;         // the weapon in that hand: steadied, and as heavy as it is (before the two above)
+        bool trails = false;     // ... it points elsewhere than the real hand now, whose goal this is (for the reloads by hand):
+        HandGoal real;
+        Quat realAsked;
         // This frame's, from Goal().
         bool on = false;         // the fade is up and there is a goal
         MapSettings map;
@@ -759,13 +770,24 @@ private:
         s.map.fromShoulder = c.fromShoulder;
         const bool hand = r.on && in.hand[side] && in.haveHead && !in.leave[side];
         if (hand) {
-            stereo::Pose grip = in.grip[side];
+            stereo::Pose grip = in.grip[side], aim = in.aim[side];
+            if (in.feel) s.held.Step(*in.feel, in.load[side], in.handClock, in.aiming[side], &grip, &aim);
+            else s.held.Reset();
+            const bool still = in.feel && in.feel->Steady();  // once is enough
+            r.trailDeg = s.held.TrailDeg();
             const float mirror = side == 0 ? -1.0f : 1.0f;
             const float* o = c.wristOffset;
-            grip.q = QMul(grip.q, QMul(AxisAngle({0, 1, 0}, mirror * o[1] * kRad),
-                                       QMul(AxisAngle({1, 0, 0}, o[0] * kRad), AxisAngle({0, 0, 1}, mirror * o[2] * kRad))));
+            const Quat onGrip = QMul(AxisAngle({0, 1, 0}, mirror * o[1] * kRad), QMul(AxisAngle({1, 0, 0}, o[0] * kRad), AxisAngle({0, 0, 1}, mirror * o[2] * kRad)));
+            grip.q = QMul(grip.q, onGrip);
             s.goal.Step(MapHand(ref_, head_, grip, V3{}, side, s.map), dt, c.smooth);  // map.yawRad 0: in the view's frame
-            if (in.aiming[side]) s.steady.Step(aim::AskedBarrel(ref_, in.aim[side], c.aimOffset[side]), dt, c.steadyHz, c.steadyBeta);
+            if (in.aiming[side]) s.steady.Step(aim::AskedBarrel(ref_, aim, c.aimOffset[side]), dt, still ? 0 : c.steadyHz, c.steadyBeta);
+            s.trails = r.trailDeg > 0;
+            if (s.trails) {
+                grip = in.grip[side];
+                grip.q = QMul(grip.q, onGrip);
+                s.real = MapHand(ref_, head_, grip, V3{}, side, s.map);
+                s.realAsked = aim::AskedBarrel(ref_, in.aim[side], c.aimOffset[side]);
+            }
         }
         r.fade = s.fade.Step(hand && good, in.now, dt);
         s.on = r.fade > 0 && c.weight > 0 && s.goal.have;
@@ -773,6 +795,8 @@ private:
             if (!(r.fade > 0)) {
                 s.goal.Reset();
                 s.steady.Reset();
+                s.held.Reset();
+                s.trails = false;
                 s.have = false;
             }
             return;
@@ -798,10 +822,32 @@ private:
         ArmReport& r = step_.rep->arm[side];
         Quat turn;
         const bool own = c.handPalm && c.wrist && HandTurn(rig, side, arm_[side], r, &turn);
+        const V3 palm = r.goal.grip;
         if (own) r.goal.grip = r.goal.grip - Rot(turn, rig.palm[side]);
-        if (in.pullGoal) in.pullGoal(side, &r.goal);
+        if (in.pullGoal && arm_[side].trails) PullReal(rig, c, in, side, palm, own);
+        else if (in.pullGoal) in.pullGoal(side, &r.goal);
         r.palm = r.goal.grip;
         if (own && HandTurn(rig, side, arm_[side], r, &turn)) r.palm = r.goal.grip + Rot(turn, rig.palm[side]);
+    }
+
+    // The reloads are told where the REAL hand is, not the one that holds a heavy gun; what they pull it by goes on top of that one.
+    void PullReal(const BodyRig& rig, const Config& c, const SolveInput& in, int side, V3 palm, bool own) {
+        ArmState& s = arm_[side];
+        ArmReport& r = step_.rep->arm[side];
+        ArmReport real = r;
+        const V3 from = c.fromShoulder ? palm - Rot(in.lean, BaseToModel(s.goal.g.grip, s.map)) : origin_;
+        real.goal.grip = Rot(in.lean, BaseToModel(s.real.grip, s.map)) + from;
+        real.goal.fingers = Rot(in.lean, BaseToModel(s.real.fingers, s.map));
+        real.goal.thumb = Rot(in.lean, BaseToModel(s.real.thumb, s.map));
+        ArmState as = s;
+        if (as.steady.have) as.asked = aim::BarrelToModel(s.realAsked, s.map, in.lean);
+        Quat turn;
+        if (own && HandTurn(rig, side, as, real, &turn)) real.goal.grip = real.goal.grip - Rot(turn, rig.palm[side]);
+        const HandGoal before = real.goal;
+        in.pullGoal(side, &real.goal);
+        r.goal.grip = r.goal.grip + (real.goal.grip - before.grip);
+        r.goal.fingers = UnitOr(r.goal.fingers + (real.goal.fingers - before.fingers), r.goal.fingers);
+        r.goal.thumb = UnitOr(r.goal.thumb + (real.goal.thumb - before.thumb), r.goal.thumb);
     }
 
     // The arm's reach from shoulder to hand bone, with `arm_length`: straight as far as the elbow goes, and folded.
