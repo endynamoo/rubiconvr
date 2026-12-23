@@ -294,6 +294,7 @@ inline constexpr ModFile kModFiles[] = {
     {L"rubiconvr_screen_test.txt", Kind::Setting},
     {L"rubiconvr_sounds.csv", Kind::Recording},
     {L"rubiconvr_sounds_before.csv", Kind::Recording},
+    {L"rubiconvr_spectator.txt", Kind::Setting},
     {L"rubiconvr_stereo.txt", Kind::Setting},
     {L"rubiconvr_stereo_test.txt", Kind::Setting},
     {L"rubiconvr_sword.txt", Kind::Setting},
