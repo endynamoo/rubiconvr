@@ -2,8 +2,7 @@
 
 // What the AC stands on (docs/LEGS.md): two legs, reverse-joint legs, four legs or a tank's tracks. The game gives each
 // kind a skeleton of its own; from the hips up all of them have the same bones with the same names and parents, so the
-// chest and the arms (body/VrikFrame.h) are the same for all. This tells the kinds apart, for what is not: the log, and the
-// boost steering's idea of a flight (body/BoostSteer.h: four legs can hover).
+// chest and the arms (body/VrikFrame.h) are the same for all. This tells the kinds apart for what is not, today only the log.
 //
 // Pure (no Windows or game code): legs_selftest.
 
