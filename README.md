@@ -1,6 +1,6 @@
 # Rubicon Eyes: the Armored Core 6 VR mod
 
-**Alpha release candidate 1, "Grid 135 Cleanup"** · Total working hours: **20.5** (4 on December 21, 16.5 on December 22, 2026)
+**Alpha release candidate 2, the flicker hotfix** · Total working hours: **@TOTAL@** (4 on December 21, 16.5 on December 22, @TODAY@ on December 23, 2026)
 
 **Armored Core 6 in full VR, on PC, and you can download it now.** Rubicon Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight with your
@@ -15,24 +15,26 @@ hands: point the gun, swing the sword, load the magazine. The HUD and menus are 
   us how yours does.
 - **Is it free? Can I play online?** It is free, and for offline play only.
 
-## 🔧 On the way: the flicker hotfix, planned for tonight
+## 🔧 Out now: the flicker hotfix (release candidate 2)
 
-**We found the flicker.** Far objects that jitter when you turn your head, and flashes of the whole picture: that was a safety check of
-our own, which took good pictures for bad ones and showed them turned for one frame. It is fixed, and in our last run in the headset
-it was gone.
+**The flicker is gone.** Far objects that jitter when you turn your head, and flashes of the whole picture: that was a safety check of
+our own, which took good pictures for bad ones and showed them turned for one frame.
 
-**When?** Planned for tonight, December 23, 2026 (US Eastern time), as soon as our last flight with it goes well. If something shows up in that flight, we
-fix it first and say so here.
+**Also in it:**
+- **FSR 4 for each eye**, on the launcher's new front page, next to resolution, scale and controllers. FSR 3.1 on cards that cannot do FSR 4.
+- **Smoother edges** for each eye.
+- **Your own arms on four legs and tank treads,** and a gun that stays in your hand and has a bit of weight.
+- **The quick reload without a button:** slam the empty gun down onto the magazine at your hip.
+- **Spectator:** your recordings and streams show the reticle, the gauges and the display.
 
-**What else is in it:** smoother edges for each eye, FSR 4, your own arms on four legs and tank treads, a gun that stays in your hand and has a
-bit of weight, and a new front page in the launcher. If you have the mod already, the launcher's **Update** page will find it.
+**You have the mod already?** Open the launcher's **Update** page. New here? **[Download it](https://github.com/endynamoo/rubiconvr/releases)**.
 
-## 🚀 Out now: "Grid 135 Cleanup", the first version you can download
+## 🚀 The job: "Grid 135 Cleanup"
 
-**A job offer, pilot.** The mod cleared its first mission in VR on December 22, 2026, Grid 135 Cleanup, and this version is named after it. Now we
+**A job offer, pilot.** The mod cleared its first mission in VR on December 22, 2026, Grid 135 Cleanup, and the first version is named after it. Now we
 hire you to clean up after us.
 
-- **The job:** alpha release candidate 1 of Rubicon Eyes. **[Download it here](https://github.com/endynamoo/rubiconvr/releases)**.
+- **The job:** alpha release candidate 2 of Rubicon Eyes. **[Download it here](https://github.com/endynamoo/rubiconvr/releases)**.
 - **The area:** the whole game. **Four missions out of four are fully playable: Grid 135 Cleanup, Illegal Entry, Destroy Artillery
   Installations and Destroy the Transport Helicopters**, and most likely the whole game is already; expect jank at the moment. We finished the first one
   in the headset, fought our way to the boss of the second, who won, played the third, and lost the fourth. Everything behind them is open ground.
@@ -93,7 +95,7 @@ Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md
 
 ## Where it stands: the alpha is planned for Friday, December 25
 
-The first release candidate is out: the AC test and four missions play in VR from inside your AC. We test it in the headset
+The second release candidate is out: the AC test and four missions play in VR from inside your AC. We test it in the headset
 every day (Quest 3 over Virtual Desktop), and the **alpha is planned for Friday, December 25, 2026**.
 
 **Working in the headset today:**
@@ -123,7 +125,7 @@ recorded on the PC; the pilot name is blurred.
 *The AC test through the spectator view (day two): reticle, gauges and display as the pilot has them.*
 
 **Out of rounds? Slam the gun down on your hip.** An empty gun throws its magazine out, and fresh ones glow orange at your hips. Bring the gun
-down onto one of them and it is loaded, in less than half a second. (In today's download you hold the gun's grip while you do it; the hotfix needs no button.) By hand, with a magazine in your other hand, works too, and brings extra rounds.
+down onto one of them and it is loaded, in less than half a second. No button needed. By hand, with a magazine in your other hand, works too, and brings extra rounds.
 
 <p align="center">
   <img src="assets/quick-reload.gif" width="600" alt="Magazines glow orange at both hips of the AC; the player lifts the empty rifle, slams it down onto the one on the right, comes up again and fires at once">
@@ -138,7 +140,7 @@ down onto one of them and it is loaded, in less than half a second. (In today's 
 *The same in a fight, on four legs (day two).*
 
 **Every kind of legs plays in VR, and on every one the arms are yours.** These three clips are from the game's own training lessons, one eye's view, in the
-build we are testing now; it comes with the flicker hotfix.
+build you can download.
 
 <p align="center">
   <img src="assets/legs-tank.gif" width="600" alt="From the head of a tank AC in yellow and green camouflage: the left gun comes up while the right one fires, both fire, then both guns are lifted and turned, each on its own">
@@ -380,7 +382,7 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   AMD's own file is loaded, unless you name another ([docs/UPSCALE.md](docs/UPSCALE.md#whose-file-it-is-2026-12-23)) (#64).
 - 🧪 **The flicker meter also finds whole flashes:** with `jumps` in `rubiconvr_flicker.txt` it says when a
   picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)) (#64).
-- 📣 **The flicker hotfix is announced:** what made far objects jitter and the picture flash, and when it comes (#56, #57, #58, #62).
+- 📣 **Release candidate 2, the flicker hotfix, is out,** as announced (#56, #57, #58, #62, #64).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).
