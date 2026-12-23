@@ -1,6 +1,7 @@
 // The game's own sounds, the live part (reload/GameSounds.h, docs/GAME-SOUNDS.md): the thread, the file's words, the lines.
 // What is read is bridge/SoundObjects.h's, what it means is SoundWatch.h's.
 #include "reload/GameSounds.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 
@@ -72,16 +73,7 @@ double Seconds() {
     return static_cast<double>(c.QuadPart) / rate;
 }
 
-bool ReadText(const std::wstring& path, std::string* out) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[8192];
-    DWORD got = 0;
-    const bool ok = ReadFile(f, buf, sizeof(buf), &got, nullptr) != 0;
-    CloseHandle(f);
-    if (ok) out->assign(buf, got);
-    return ok;
-}
+bool ReadText(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
 
 void CloseCsv() {
     if (g_csv != INVALID_HANDLE_VALUE) CloseHandle(g_csv);

@@ -7,6 +7,7 @@
 // The painter has no lock: while g_ready is set it is the Present thread's, and
 // only that thread clears it; while it is clear the painter is our thread's.
 #include "reload/MagazineView.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <wrl/client.h>
@@ -247,18 +248,7 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(std::string* out) {
-    HANDLE f = CreateFileW((g_dir + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[8192];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf), &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(std::string* out) { return switches::Read(g_dir + kFile, out); }
 
 void PollFile() {
     std::string text;
@@ -411,7 +401,7 @@ void TellWells() {
             s.source = bone ? bone : g_config->Source(a, s.weapon);
             w = g_config->Find(a, s.weapon);
         }
-        if (!s.weapon || (feed != Feed::Magazine && feed != Feed::Single)) continue;
+        if (!s.weapon || !ByHand(feed)) continue;
         if (s.weapon == said[i].weapon && s.why == said[i].why && s.source == said[i].source) continue;
         said[i] = s;
         const char* side = i ? "right" : "left";
@@ -505,13 +495,22 @@ void FindParts(BodyIn* in) {
         Xf bone;
         int composed = 0;
         const char* why = nullptr;
+        PartsWanted wanted;
         if (!plans::Plan(arm, l.weapon, &p) || l.at >= p.parts) why = "its plan is not there any more";
-        else if (!watch::Latest(arm, &w) || w.weapon != l.weapon || !w.rig || !w.rig->measured) why = "the weapon's bones are not read now";
+        else if (p.plain) {  // no bone: the plate alone is the rack, and goes with the hand
+            const PartStep& s = p.part[l.at];
+            const bool mine = LatestParts(&wanted) && wanted.hold[i] && wanted.weapon[i] == l.weapon;
+            now.step = s;
+            now.bone = s.shut;
+            now.bone.t = now.bone.t + (s.open.t - s.shut.t) * (mine ? wanted.open[i][l.at] : 0.0f);
+            now.reach = 0;
+            now.ok = true;
+        } else if (!watch::Latest(arm, &w) || w.weapon != l.weapon || !w.rig || !w.rig->measured) why = "the weapon's bones are not read now";
         else if (const int k = p.part[l.at].bone; parthold::LatestHeld(arm, &held) && held.weapon == l.weapon && k >= 0 && k < held.bones && held.moved[k])
             bone = body::FromQs(held.posed[k]);
         else if (!watch::ReadRaw(bridge::Mem(), w, &raw) || !watch::DecodeOne(raw, w.rig->parents, p.part[l.at].bone, &bone, &composed))
             why = "its bone could not be read";
-        if (!why) {
+        if (!why && !p.plain) {
             now.step = p.part[l.at];
             now.bone = body::Compose(bone, w.rig->toWeapon);
             float low = 0, high = 0;

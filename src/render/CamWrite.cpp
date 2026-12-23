@@ -10,6 +10,7 @@
 // - Everything is logged from the keeper's thread (ours, beside the watcher, which only polls); the game's
 //   threads never format or write the log.
 #include "render/CamWrite.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -1464,18 +1465,7 @@ void InstallEclHook(ID3D12CommandQueue* queue) {
 
 // ---- The switch files and the watcher thread --------------------------------------------------------------
 
-bool ReadText(const wchar_t* name, std::string* out) {
-    HANDLE f = CreateFileW((g_dir + name).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const BOOL ok = ReadFile(f, buf, sizeof(buf) - 1, &got, nullptr);
-    CloseHandle(f);
-    if (!ok) return false;
-    out->assign(buf, got);
-    return true;
-}
+bool ReadText(const wchar_t* name, std::string* out) { return switches::Read(g_dir + name, out); }
 
 std::string Joined(const std::vector<std::string>& v) {
     std::string s;
@@ -1511,11 +1501,12 @@ void LogGameGraphics() {
         "VolumetricEffectQuality %ls%s",
         aa.c_str(), blur.c_str(), value(L"DepthOfField").c_str(), value(L"SSAO").c_str(),
         value(L"VolumetricEffectQuality").c_str(),
-        (aa == L"OFF" && blur == L"OFF")
-            ? ""
+        (aa == L"DISABLE" && blur == L"DISABLE") ? ""
+        : (aa == L"OFF" || blur == L"OFF")
+            ? ": the game does not know OFF for these and takes HIGH instead: write DISABLE"
             : ": the game's TAA and motion blur blend each frame with the last, which was the OTHER eye: expect "
-              "ghosting or smearing until they are off (rubiconvr_stereo.txt: gamesetting Antialiasing OFF, "
-              "gamesetting MotionBlur OFF, applied by the launcher)");
+              "ghosting or smearing until they are off (gamesetting Antialiasing DISABLE, gamesetting MotionBlur "
+              "DISABLE, applied by the launcher)");
 }
 
 // Re-reads the files; on a change, the settings are swapped under the lock (and the game's values put
@@ -1986,9 +1977,9 @@ void Settle() {
 void Start(bool vrScreen) {
     g_dir = ExeDir();
     const bool test = GetFileAttributesW((g_dir + kTestFile).c_str()) != INVALID_FILE_ATTRIBUTES;
-    const bool head = GetFileAttributesW((g_dir + kHeadFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool head = switches::There(g_dir + kHeadFile);
     const bool stereoFile = GetFileAttributesW((g_dir + kStereoFile).c_str()) != INVALID_FILE_ATTRIBUTES ||
-                            GetFileAttributesW((g_dir + kNativeFile).c_str()) != INVALID_FILE_ATTRIBUTES;
+                            switches::There(g_dir + kNativeFile);
     if (!test && !head && !stereoFile) return;
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);

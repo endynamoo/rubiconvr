@@ -200,10 +200,13 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **Reading the game's memory never makes it wait (untested in the headset):** what the mod knows of the game's memory is now kept page by
   page, without a lock; one page that is gone no longer costs a look at gigabytes of it (#?).
 - 🧪 **Slam it in, then press the gun shut (untested in the headset):** the part that springs up on an empty gun waits for your
-  hand: magazine in, press it down, loaded. Nothing is made by hand for each weapon: the mod watches the game reload a weapon
-  once, twice at most, and works out its magazine, its parts and their way by itself. A part nobody presses shuts after four
-  seconds, and the quick reload at the hip shuts them all. `parts off` leaves them to the game, `learn off` lets no reload run
-  by itself ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
+  hand: magazine in, press it down, loaded. The mod works out a weapon's magazine, its parts and their way from your own first
+  reload of it; until then, and for a gun it cannot work out, there is a plain rack on top of the gun. A part nobody presses
+  shuts after four seconds, and the quick reload at the hip shuts them all. `parts off` leaves them to the game
+  ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
+- 🧪 **No gun that cannot be loaded (untested in the headset):** a gun you leave empty for 15 seconds is loaded by the game
+  (`loads_itself`). Single-shot weapons, energy weapons, blades and shields are the game's, always
+  ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
 - 🧪 **No flashes of the game's own arms (untested in the headset):** with `arms` in `rubiconvr_palette.txt` your arms go into
   the bones each frame is drawn from, so the game cannot take them back for a frame
   ([docs/BONE-PALETTE.md](docs/BONE-PALETTE.md)) (#?).

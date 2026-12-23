@@ -19,6 +19,7 @@
 
 #include "bridge/AmmoObjects.h"
 #include "reload/AmmoConfig.h"
+#include "reload/PartTypes.h"
 #include "reload/ReloadTypes.h"
 
 namespace rv::weaponammo {
@@ -93,6 +94,14 @@ inline float LastSecOf(float closesAt, float total) {
     return std::min(total * (1 - closesAt) + kLead, kMostRun);
 }
 
+// ... of a weapon with the plain reload (PartPlain.h), of which nobody knows when it closes: as long as run 72's rifle needs.
+inline constexpr float kPlainLast = 0.35f;
+
+// NOBODY IS LEFT WITH A GUN THAT CANNOT BE LOADED. A weapon that waits, and that no hand is busy with, goes back to the game after
+// `loads_itself` seconds, whatever the reason: the player does not know how, has no hand free, a place cannot be reached. Loading
+// one by hand took the owner 9 to 12 s in runs 73 to 77.
+inline constexpr float kBusyCounts = 0.5f;  // while a hand is at it the time runs at half the pace: it never stops for good
+
 inline float MarginOf(float total) { return std::min(kMargin, total * 0.5f); }
 // A reload whose numbers can be true. The total is 0 or old in its first frame.
 inline bool SaneReload(const ammo::Unit& u) {
@@ -119,6 +128,7 @@ inline const char* WhyNotYet(const ammo::Unit& u) {
 struct HoldIn {
     uint64_t now = 0;           // ms
     const char* letGo = "";     // why this arm is the game's now ("": it may be held)
+    bool forGood = false;       // ... and it stays the game's (`off`, the launcher's Auto): what is ours in the weapon goes back first
     bool read = false;          // slot.ok and not empty
     uint64_t module = 0;        // which module, unit and weapon: any change starts over
     int unitIndex = 0;
@@ -130,6 +140,8 @@ struct HoldIn {
     bool start = false;
     bool gameTime = false;
     float lastSec = 0;          // s of the count that still run once it is seated (0: none, or all with gameTime)
+    float itself = 0;           // s after which one that nobody loads is the game's (0: never)
+    bool busy = false;          // a hand is at it: it has its magazine, or works its part
 };
 
 struct HoldOut {
@@ -148,6 +160,8 @@ public:
     enum class Phase : uint8_t { Free, Holding, Finishing };
     Phase phase() const { return phase_; }
     bool Held() const { return phase_ == Phase::Holding; }
+    // Something of ours is still in the weapon: one more look is needed, though nobody holds it any more.
+    bool Owes() const { return wrote_ || ejected_; }
     // How long the reload that runs now has been held.
     uint64_t HeldMs(uint64_t now) const { return Held() ? now - since_ : 0; }
 
@@ -172,6 +186,8 @@ public:
             seatAsked_ = startAsked_ = false;
             give_ = 0;
             watch_ = false;
+            if (in.forGood) GiveBack(in, &out);
+            if (!u.active) idle_ = 0;
             return out;
         }
         if (seatAsked_ && in.now - seatAt_ > kSeatWaitMs) {
@@ -217,8 +233,16 @@ public:
             }
             if (phase_ == Phase::Free) {
                 phase_ = Phase::Holding;
-                since_ = in.now;
+                since_ = lookedAt_ = in.now;
                 out.news = "held";
+            }
+            idle_ += static_cast<float>(in.now - lookedAt_) / 1000.0f * (in.busy ? kBusyCounts : 1.0f);
+            lookedAt_ = in.now;
+            if (in.itself > 0 && idle_ >= in.itself) {
+                gaveUp_ = true;  // for this reload
+                phase_ = Phase::Free;
+                out.news = "let go", out.why = "nobody loaded it for so long: the game does (`loads_itself`)";
+                return out;
             }
             const float cap = u.total - MarginOf(u.total);
             if (u.elapsed > cap) {
@@ -230,6 +254,7 @@ public:
         }
 
         // No reload runs.
+        idle_ = 0;
         if (phase_ != Phase::Free) out.news = u.rounds > 0 ? "loaded" : "the reload ended with nothing loaded";
         if (phase_ == Phase::Finishing) {
             give_ = u.rounds > 0 ? bonus_ : 0;
@@ -299,6 +324,36 @@ public:
     }
 
 private:
+    // The reloads are the game's again from now on, whatever moment that is. Its count runs on by itself from where we kept it; only
+    // what Tick would have put right later is put right here: a count we left behind, and rounds we put aside for a reload the
+    // game then did not begin.
+    void GiveBack(const HoldIn& in, HoldOut* out) {
+        const ammo::Unit& u = in.unit;
+        if (u.active) {  // it loads the magazine, takes the rounds aside in with it, and leaves the count clean
+            wrote_ = ejected_ = false;
+            return;
+        }
+        if (wrote_) {
+            wrote_ = false;
+            if (u.elapsed != 0) {
+                out->act = HoldOut::Do::Elapsed;
+                out->elapsed = 0;
+                return;
+            }
+        }
+        if (!ejected_) return;
+        if (u.aside != aside_) {
+            ejected_ = false;
+        } else if (u.rounds > 0) {  // it fired in that moment, and wrote its own count over ours: the copy goes
+            ejected_ = false;
+            out->act = HoldOut::Do::ClearAside;
+        } else if (in.now - ejectedAt_ > kEjectMs) {
+            ejected_ = false;
+            out->act = HoldOut::Do::PutBack;
+            out->rounds = aside_;
+            out->news = "the rounds are put back", out->why = "the game began no reload";
+        }
+    }
     // The rounds over the magazine's size, and whether they stay. True: that is this tick's.
     bool Extra(const HoldIn& in, HoldOut* out) {
         const ammo::Unit& u = in.unit;
@@ -344,6 +399,8 @@ private:
     uint64_t since_ = 0;
     bool seatAsked_ = false, startAsked_ = false;
     uint64_t seatAt_ = 0, startAt_ = 0;
+    uint64_t lookedAt_ = 0; // the last tick it was held
+    float idle_ = 0;        // s this reload was held with nobody at it, over every time it was
     bool gaveUp_ = false;   // this reload is the game's
     bool wrote_ = false;    // the count is ours
     bool ejected_ = false;  // our eject, the game's reload not begun yet
@@ -355,6 +412,22 @@ private:
     bool told_ = false, watch_ = false;
     bool cuts_ = false;     // the game does not keep them: none any more, whatever the weapon
 };
+
+// Whether a hand is at this arm's weapon: it has its magazine, or works its part.
+inline bool Busy(const reload::Flow& f, Arm weapon) {
+    if (f.stage == reload::Stage::Idle) return false;
+    return (f.stage == reload::Stage::Parts ? reload::Other(f.hand) : reload::WeaponOf(f)) == weapon;
+}
+
+// What the weapon's plan (null: none) and the file's words say of its times. `learns`: its parts are still to be learned from the
+// game's own animation, which only shows them while the count runs (plans::Learns).
+inline void Times(const reload::WeaponPlan* plan, bool learns, const Config& c, HoldIn* in) {
+    in->itself = c.testSec > 0 ? 0 : c.itself;
+    in->gameTime = c.gameTime || (c.byPlan && learns);
+    in->lastSec = c.lastSec;
+    if (c.byPlan && plan)
+        in->lastSec = plan->plain && !(plan->closesAt > 0) ? std::min(kPlainLast, in->unit.total) : LastSecOf(plan->closesAt, in->unit.total);
+}
 
 // Carries out what ArmHold decided. False: refused by the bridge (nothing, or half of an eject: the next tick sees it).
 inline bool Apply(const ammo::WeaponModule& w, int slot, int unit, const HoldOut& o) {

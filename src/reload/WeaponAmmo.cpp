@@ -2,6 +2,7 @@
 // for the other parts, the holds and the log. The decisions are pure and tested (weapon_ammo_selftest): the words
 // (AmmoConfig.h), the hold (AmmoHold.h), the probe's lines (AmmoProbe.h) and the game's objects (bridge/AmmoObjects.h).
 #include "reload/WeaponAmmo.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 
@@ -86,16 +87,7 @@ std::wstring ExeDir() {
     return dir;
 }
 
-bool ReadText(const std::wstring& path, std::string* out) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    char buf[4096];
-    DWORD got = 0;
-    const bool ok = ReadFile(f, buf, sizeof(buf), &got, nullptr) != 0;
-    CloseHandle(f);
-    if (ok) out->assign(buf, got);
-    return ok;
-}
+bool ReadText(const std::wstring& path, std::string* out) { return switches::Read(path, out); }
 
 void PollFiles() {
     const bool probe = GetFileAttributesW((g_dir + kProbeFile).c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -171,10 +163,10 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
     HoldIn in;
     in.now = now;
     in.letGo = WhyLetGo(arm, now, l.slot);
+    in.forGood = !g_cfg.hold[arm] && bridge::Has(bridge::Feature::AmmoWrite) && !exiting::Quiet();
     in.read = w.Address() && l.slot.ok && !l.slot.empty;
     in.module = w.Address();
-    in.gameTime = g_cfg.gameTime;
-    in.lastSec = g_cfg.lastSec;
+
     const uint32_t seated = g_seated[arm].load(std::memory_order_acquire), start = g_start[arm].load(std::memory_order_acquire);
     in.seated = seated != g_seatedDone[arm];
     in.start = start != g_startDone[arm];
@@ -186,9 +178,13 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
         in.unit = l.slot.unit;
         in.feed = FeedOf(l.slot, l.row);
         in.size = l.row.magazine;
+        const reload::Arm which = static_cast<reload::Arm>(arm);
+        const uint32_t weapon = static_cast<uint32_t>(in.unit.weapon);
         reload::WeaponPlan plan;
-        if (g_cfg.byPlan && reload::plans::Plan(static_cast<reload::Arm>(arm), static_cast<uint32_t>(in.unit.weapon), &plan))
-            in.lastSec = LastSecOf(plan.closesAt, in.unit.total);
+        const bool planned = reload::plans::Plan(which, weapon, &plan);
+        Times(planned ? &plan : nullptr, reload::plans::Learns(which, weapon), g_cfg, &in);
+        reload::Flow flow;
+        in.busy = reload::LatestFlow(&flow) && Busy(flow, which);
         if (g_cfg.testSec > 0)
             g_test[arm].Tick(now, g_cfg.testSec, g_cfg.testEarly, g_hold[arm].Held(), g_hold[arm].HeldMs(now), in.unit, in.size, &in.seated, &in.start);
         if (g_cfg.testSec > 0 && g_cfg.testPerfect && in.seated) in.bonus = reload::BonusRounds(ToAmmo(l.slot, l.row), kTestBonus);
@@ -211,7 +207,9 @@ void HoldArm(const ammo::WeaponModule& w, int arm, uint64_t now) {
         Log("reload: %s: %s%s%s | waited %.2f s | rounds %d of %d, reserve %d, aside %d, reload %s %.2f of %.2f s", ammo::SlotName(arm), out.news,
             *out.why ? ": " : "", out.why, held / 1000.0, in.unit.rounds, in.size, in.unit.reserve, in.unit.aside,
             in.unit.active ? "runs" : "over", in.unit.elapsed, in.unit.total);
-        if (!std::strcmp(out.news, "seated") && in.lastSec > 0)
+        if (!std::strcmp(out.news, "seated") && in.gameTime)
+            Log("reload: %s: all that is left of the game's reload runs now%s", ammo::SlotName(arm), g_cfg.gameTime ? " (`time game`)" : ": its parts are learned from it");
+        else if (!std::strcmp(out.news, "seated") && in.lastSec > 0)
             Log("reload: %s: its last %.2f s run now, with the game's own sounds (%s)", ammo::SlotName(arm), in.lastSec,
                 g_cfg.byPlan ? "from its plan" : "the file's `time`");
     }
@@ -277,7 +275,7 @@ DWORD WINAPI Thread(void*) {
             PollFiles();
         }
         const uint64_t asked = g_askedAt.load(std::memory_order_relaxed);
-        const bool on = g_probe || g_cfg.Holds() || (asked && now < asked + 1000);
+        const bool on = g_probe || g_cfg.Holds() || (asked && now < asked + 1000) || g_hold[0].Owes() || g_hold[1].Owes();
         if (!on && !wasOn) {  // one more round after the last word: what was held is let go, and said
             Sleep(250);
             continue;
