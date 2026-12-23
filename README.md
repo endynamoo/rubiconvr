@@ -10,9 +10,9 @@ motion controls to fly and fight with your hands.
 hire you to clean up after us.
 
 - **The job:** alpha release candidate 1 of Rubicon Eyes. **[Download it here](https://github.com/endynamoo/rubiconvr/releases)**.
-- **The area:** the whole game. **Three missions out of three are fully playable: Grid 135 Cleanup, Illegal Entry and Destroy Artillery
-  Installations**, and most likely the whole game is already; expect jank at the moment. We finished the first one in the headset, fought our way to
-  the boss of the second, who won, and shot our way through the third for as long as we had. Everything behind them is open ground.
+- **The area:** the whole game. **Four missions out of four are fully playable: Grid 135 Cleanup, Illegal Entry, Destroy Artillery
+  Installations and Destroy the Transport Helicopters**, and most likely the whole game is already; expect jank at the moment. We finished the first one
+  in the headset, fought our way to the boss of the second, who won, played the third, and lost the fourth. Everything behind them is open ground.
 - **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
   and on, tab out, play for a long time.
 - **The report:** press **Report** in the launcher, it makes the file and opens
