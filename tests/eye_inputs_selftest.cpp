@@ -76,11 +76,29 @@ int main() {
         std::printf("      %llu found while written, %llu torn\n", static_cast<unsigned long long>(found), static_cast<unsigned long long>(torn));
         Check(found > 1000 && torn == 0, "read while it is written: whole or not at all");
     }
+    // Whose offset it is: what was drawn is what is told, as long as it is one of ours.
+    {
+        using Whose = Board::Whose;
+        auto fresh = std::make_unique<Board>();
+        Board& w = *fresh;
+        const Jitter own = rv::upscale::JitterOffset(41, 18), before = rv::upscale::JitterOffset(40, 18), far = rv::upscale::JitterOffset(35, 18);
+        Check(w.WhoseJitter(41, own, 1000) == Whose::No, "none was ever wanted: none is ours");
+        w.Want(true, true, 18, 1000);
+        Check(w.WhoseJitter(41, own, 1000) == Whose::Asked && w.WhoseJitter(41, before, 1000) == Whose::Other, "a frame's own, and the frame before's");
+        Check(w.WhoseJitter(41, {own.x, -own.y}, 1000) == Whose::Turned && w.WhoseJitter(41, {-own.x, own.y}, 1000) == Whose::Turned, "one with a sign turned");
+        Check(w.WhoseJitter(41, far, 1000) == Whose::No && w.WhoseJitter(41, {}, 1000) == Whose::No && w.WhoseJitter(0, own, 1000) == Whose::No,
+              "another frame's from long ago, none at all, no frame: not ours");
+        w.Want(true, false, 18, 1200);
+        Check(w.WhoseJitter(41, own, 1400) == Whose::Asked && w.WhoseJitter(41, own, 1600) == Whose::No,
+              "no longer wanted: the frames that were on their way still count, half a second long");
+    }
     // Which offset a frame's projections agree on.
     {
         const Offset o[3] = {{0, 0, 40}, {0.0003f, -0.0004f, 900}, {0.0001f, 0.0001f, 3}}, asked{0.0001f, 0.0001f, 0}, other{0.5f, 0, 0};
         Check(PickOffset(o, 3, nullptr) == 1 && PickOffset(o, 0, nullptr) == -1, "the most common one; none: none");
         Check(PickOffset(o, 3, &asked) == 2 && PickOffset(o, 3, &other) == 1, "the one asked for, when it is there");
+        const Offset turned{0.0001f, -0.0001f, 0};
+        Check(PickOffset(o, 3, &turned) == 2, "... or that one with a sign turned");
     }
     std::printf(g_failures ? "FAILED (%d failure(s))\n" : "all ok\n", g_failures);
     return g_failures ? 1 : 0;

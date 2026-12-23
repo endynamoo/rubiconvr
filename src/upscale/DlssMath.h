@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 
+#include "upscale/FitMath.h"
 #include "upscale/StereoUpscaleMath.h"
 #include "upscale/UpscaleMath.h"
 
@@ -68,70 +69,12 @@ inline DlssMode PickMode(DlssMode wish, double stretch) {
     return DlssMode::Performance;
 }
 
-// A kept part made `w` x `h` by taking more of the game's image around it, the angles following the pixels.
-inline void GrowKept(EyePlan& p, uint32_t w, uint32_t h) {
-    if (!p.srcW || !p.srcH) return;
-    if (w > p.imgW) w = p.imgW;
-    if (h > p.imgH) h = p.imgH;
-    if (w <= p.srcW && h <= p.srcH) return;
-    const Tan4 t = TanOf(p.fov);
-    const double tx = (t.r - t.l) / p.srcW, ty = (t.u - t.d) / p.srcH;  // tangent per pixel
-    if (w > p.srcW) {
-        const uint32_t more = w - p.srcW, room = p.imgW - (p.srcX + p.srcW);
-        const uint32_t right = more < room ? more : room, left = more - right;
-        p.fov.angleLeft = static_cast<float>(std::atan(t.l - left * tx));
-        p.fov.angleRight = static_cast<float>(std::atan(t.r + right * tx));
-        p.srcX -= left;
-        p.srcW = w;
-    }
-    if (h > p.srcH) {
-        const uint32_t more = h - p.srcH, room = p.imgH - (p.srcY + p.srcH);
-        const uint32_t down = more < room ? more : room, up = more - down;
-        p.fov.angleUp = static_cast<float>(std::atan(t.u + up * ty));
-        p.fov.angleDown = static_cast<float>(std::atan(t.d - down * ty));
-        p.srcY -= up;
-        p.srcH = h;
-    }
-}
-
-// Both eyes' plans made fit for DLSS, after UnifyOut and in place of HoldOut (`have`: the size the swapchains have now).
-// The game draws at one size whatever the mode, so here a mode sets the size of the OUTPUT: the kept part times the
-// mode's stretch, never more than the headset's own size. The two kept parts become the same size (they differ by a pixel),
-// so one render size serves both features; with DLAA it is exactly the output's. Returns the mode, Auto when the plans are
-// not usable (nothing changed).
+// Both eyes' plans made fit for DLSS (upscale/FitMath.h). Returns the mode, Auto when the plans are not usable (nothing changed).
 inline DlssMode Fit(DlssMode wish, uint32_t haveW, uint32_t haveH, EyePlan p[2]) {
-    if (!p[0].ok || !p[1].ok || !p[0].srcW || !p[0].srcH || !p[1].srcW || !p[1].srcH) return DlssMode::Auto;
-    const uint32_t w = p[0].srcW > p[1].srcW ? p[0].srcW : p[1].srcW;
-    const uint32_t h = p[0].srcH > p[1].srcH ? p[0].srcH : p[1].srcH;
-    for (int e = 0; e < 2; ++e) GrowKept(p[e], w, h);
-    const double sx = static_cast<double>(p[0].outW) / w, sy = static_cast<double>(p[0].outH) / h;
-    const double most = sx > sy ? sx : sy;
+    const double most = WantedStretch(p);
+    if (!(most > 0)) return DlssMode::Auto;
     const DlssMode mode = PickMode(wish, most);
-    if (mode == DlssMode::Dlaa) {
-        // The swapchains' size held through a pixel's wobble, the render following it (HoldOut's rule).
-        const bool hold = CloseSize(haveW, w) && CloseSize(haveH, h) && haveW >= w && haveH >= h && haveW <= p[0].imgW &&
-                          haveH <= p[0].imgH && haveW <= p[1].imgW && haveH <= p[1].imgH;
-        for (int e = 0; e < 2; ++e) {
-            if (hold) GrowKept(p[e], haveW, haveH);
-            p[e].outW = p[e].srcW;
-            p[e].outH = p[e].srcH;
-        }
-        return mode;
-    }
-    const double limit = Stretch(mode);
-    if (most > limit) {
-        // Both sides by the same factor: the render's shape must stay the output's (guide 3.2.2.1).
-        const double by = limit / most;
-        uint32_t ow = static_cast<uint32_t>(p[0].outW * by), oh = static_cast<uint32_t>(p[0].outH * by);
-        ow = ow < w ? w : ow;
-        oh = oh < h ? h : oh;
-        for (int e = 0; e < 2; ++e) {
-            p[e].outW = ow;
-            p[e].outH = oh;
-        }
-    }
-    // Held through a wobble, as HoldOut, but not at a stretch beyond the mode's.
-    if (haveW <= w * limit && haveH <= h * limit) HoldOut(haveW, haveH, p);
+    FitStretch(Stretch(mode), haveW, haveH, p);
     return mode;
 }
 
@@ -165,13 +108,6 @@ inline void TryOrder(DlssMode first, DlssMode out[4]) {
         used[best] = true;
         out[n] = kAll[best];
     }
-}
-
-// The shape of the picture: the render's sides against the output's, within half a percent (guide 3.2.2.1).
-inline bool SameAspect(Size render, Size out) {
-    if (!render.w || !render.h || !out.w || !out.h) return false;
-    const double a = static_cast<double>(render.w) * out.h, b = static_cast<double>(render.h) * out.w;
-    return std::fabs(a - b) <= 0.005 * (a > b ? a : b);
 }
 
 inline constexpr uint32_t kLeastOutW = 64, kLeastOutH = 32;  // guide 5.3 "Limitation"

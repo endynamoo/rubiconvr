@@ -516,7 +516,7 @@ target_link_libraries(fsr_dispatch_selftest PRIVATE d3d12 dxgi version wintrust 
 # In the stereo path (docs/UPSCALE.md "In the stereo path"): each eye's image upscaled on the XR queue before it
 # goes into the headset's swapchain, behind rubiconvr_upscale.txt (off by default). `spatial`: EASU + RCAS (FSR 1's
 # algorithm, our own HLSL compiled at run time by the system's d3dcompiler_47.dll); `fsr`: the FidelityFX DLL's
-# upscaler above, single-frame (the eye images have no depth or vectors yet).
+# upscaler above, single-frame, or with each eye's own history (`temporal on`, below).
 target_sources(rubiconvr PRIVATE
     src/upscale/SpatialPass.cpp
     src/upscale/CalmPass.cpp
@@ -549,7 +549,8 @@ target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 # it (upscale/StereoUpscale.cpp, its switch file changed while it runs).
 rv_selftest(edges_pass_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/common/Log.cpp)
 rv_selftest(eye_upscale_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
-    src/upscale/StereoUpscale.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp)
+    src/upscale/StereoUpscale.cpp src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp
+    src/upscale/FfxLoader.cpp)
 # The same passes on the PC's own GPU: figures against a supersampled made-up scene, pictures of the headset's image from raw eye
 # images, and the time each pass takes (tools/edge_tune.cpp); built only when asked for.
 add_executable(edge_tune EXCLUDE_FROM_ALL tools/edge_tune.cpp src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp
@@ -578,6 +579,13 @@ set_target_properties(eye_temporal_proof PROPERTIES EXCLUDE_FROM_ALL ON)
 target_include_directories(eye_temporal_proof PRIVATE third_party/fidelityfx/include)
 target_compile_definitions(eye_temporal_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(eye_temporal_proof PRIVATE d3d12 dxgi version wintrust crypt32)
+# The same scene through the real stereo path (upscale/StereoUpscale.cpp): every word, both eyes, and whether their histories mix.
+rv_selftest(eye_path_proof SOURCES src/upscale/StereoUpscale.cpp src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
+    src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp)
+set_target_properties(eye_path_proof PROPERTIES EXCLUDE_FROM_ALL ON)
+target_include_directories(eye_path_proof PRIVATE third_party/fidelityfx/include ${RV_SMAA_INCLUDES})
+target_compile_definitions(eye_path_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(eye_path_proof PRIVATE d3d12 dxgi version wintrust crypt32)
 # --- end FSR per eye --------------------------------------------------------------------------
 # --- DLSS per eye -------------------------------------------------------------------------------
 # docs/DLSS.md: NVIDIA's DLSS beside FSR, behind the word `dlss` in rubiconvr_upscale.txt. OFF, as in every public build: no
@@ -595,8 +603,8 @@ target_compile_definitions(dlss_eyes_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINM
 # The stereo path itself on a Direct3D device (upscale/StereoUpscale.cpp): `spatial`, `fsr`, and `dlss` with a stand-in for
 # upscale/DlssStereo.cpp in the test, which is why RUBICONVR_DLSS is defined for it: no file of NVIDIA's is used.
 rv_selftest(stereo_upscale_selftest SOURCES src/upscale/StereoUpscale.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
-    src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/common/Log.cpp)
-target_include_directories(stereo_upscale_selftest PRIVATE third_party/fidelityfx/include)
+    src/upscale/EdgesPass.cpp src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp)
+target_include_directories(stereo_upscale_selftest PRIVATE third_party/fidelityfx/include ${RV_SMAA_INCLUDES})
 target_compile_definitions(stereo_upscale_selftest PRIVATE RUBICONVR_DLSS WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(stereo_upscale_selftest PRIVATE d3d12 dxgi version wintrust crypt32)
 if(RUBICONVR_DLSS)

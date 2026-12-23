@@ -7,19 +7,20 @@
 // - Plan: which part of each eye's image is kept (its own view plus a margin; StereoUpscaleMath.h PlanEye)
 //   and the size it is drawn at (the headset's pixels per degree there); the swapchains take that size;
 // - Prepare: what that needs (the intermediate textures, the pipelines; for `fsr` the two FidelityFX
-//   contexts), made only when a size or format changes (waiting for the XR queue first);
+//   contexts, for `dlss` the two features), made only when a size or format changes (waiting for the XR queue first);
 // - Record: per eye, into the XR queue's list, with GPU timestamps around each eye:
 //     `spatial`: EASU from the game's image into an intermediate, RCAS into the swapchain image (or EASU
 //     straight in with sharpness 0);
 //     `fsr`: the kept part copied out, the FidelityFX upscaler (AMD's signed DLL beside the mod, or the
 //     `dll` named: swappable, never modified or compiled in) into the intermediate, then copied into the
-//     swapchain image. The eye images are the game's finished frames: no depth and no motion vectors
-//     (the replayed right eye has neither of its own yet), so each dispatch is a fresh history (reset),
-//     zero vectors, no jitter: FSR's single-frame path. The temporal path waits for each eye's depth and
-//     vectors (docs/UPSCALE.md "The gap");
+//     swapchain image. The eye images are the game's finished frames. By themselves each dispatch is a fresh
+//     history (reset), zero vectors, no jitter: FSR's single-frame path. With `temporal on` each eye's own depth,
+//     vectors, jitter and last image go in as well (EyeTemporal.h, docs/EYE-TEMPORAL.md);
 //     `dlss`: the same way with NVIDIA's DLSS (docs/DLSS.md; only in a build with RUBICONVR_DLSS and on an NVIDIA RTX card),
-//     then RCAS. It waits for SetSceneInputs below: until then `spatial` draws, and the log says so.
-//   With `edges smaa` each eye's edges are smoothed first, in both modes (EdgesPass.h).
+//     then RCAS. It draws only pairs with a history; any other is `spatial`'s.
+//   With `edges smaa` each eye's edges are smoothed first (EdgesPass.h), by `spatial` and by single-frame `fsr`: never for an image that
+//   goes in with its history.
+//   A pair goes one way for both eyes; which one, and why, is in the log ("upscaling: ... draws"), which the launcher reads.
 // - Once a second: the sizes, the mode and the GPU time per eye in the log ("upscale: per second").
 // Never lowers or caps the headset's frame rate; no dynamic resolution.
 
@@ -32,39 +33,17 @@
 #include "upscale/StereoUpscaleMath.h"
 #include "xr/EyeSource.h"
 
-namespace rv::upscale {
-struct EyeInputs;  // upscale/EyeUpscaler.h
-}
-
 namespace rv::upscale::eyes {
 
 // The mod's thread, at start (before the XR thread): reads rubiconvr_upscale.txt (logged). With the file
 // there: compiles the spatial shaders, and with `fsr` loads the FidelityFX API DLL from beside the mod
-// (slow: the signature check). Without it: off for the whole session (the file is read again live only
+// (slow: the signature check; chosen later, it is loaded on a thread of its own). Without the file: off for the whole session (the file is read again live only
 // when it was there at start).
 void Configure(const std::wstring& exeDir);
 
 // The XR thread: the session's device, its queue and that queue's fence (and last signalled value).
 void Begin(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Fence* fence, uint64_t* fenceValue);
 void End();
-
-// Each eye's own scene, from the part of the mod that knows it: what `dlss` waits for, and what makes `fsr` more than a
-// single-frame upscaler. The one place where it comes in (docs/DLSS.md "The inputs").
-struct SceneInputs {
-    // What `fill` gives: is the colour HDR or finished (perceptual), is the depth reversed, do the vectors hold the
-    // jitter, is there an exposure texture (autoExposure false). A change makes both eyes' features again (a hitch).
-    InputShape shape;
-    // Called on the XR thread for each eye of each new pair, while `list` is being recorded; it may record into it (its
-    // descriptor heaps and pipeline need not be put back). `*x` comes filled for a frame without any: put in depth,
-    // motionVectors, mvScale, jitter, the camera's nearM, farM, preExposure, `frame` (gameReset, ownPrevious, gameFrameMs, how
-    // far the eye moved), and exposure if there is one. The textures hold the eye's kept part (`plan`: srcX, srcY, srcW x srcH
-    // of the game's image) with its corner at (0, 0), x->render in size, in NON_PIXEL_SHADER_RESOURCE, and stay alive until
-    // the list is done. x->color is that part of the finished image; another one must be as finished, since what comes out
-    // goes straight to the headset. False: nothing for this image (EASU draws it, and the next pair is asked again).
-    bool (*fill)(ID3D12GraphicsCommandList* list, int eye, const stereo::EyeImage& image, const EyePlan& plan, EyeInputs* x) = nullptr;
-};
-// The XR thread, or before its session. An empty one takes them away again.
-void SetSceneInputs(const SceneInputs& inputs);
 
 // Each headset frame: re-reads the file when it changed (looked at once a second); the per-second line.
 void Poll();

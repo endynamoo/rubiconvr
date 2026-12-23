@@ -15,18 +15,18 @@ Both are in [NVIDIA's repository](https://github.com/NVIDIA/DLSS/tree/v310.9.16)
 1. **At the start** the mod looks for `nvngx_dlss.dll` beside `rubiconvr.asi` and checks that NVIDIA signed it.
 2. **When the headset's session begins**: is the headset's graphics card NVIDIA's? Only then NGX, NVIDIA's library, is asked whether card, driver and Windows
    can do DLSS, and started. On an AMD or Intel card nothing of it is ever called.
-3. **Each pair of eye images**: DLSS draws if each eye's own depth and motion vectors are there. They are not yet, so `spatial` (EASU + RCAS) draws, exactly as
-   without the word.
+3. **Each pair of eye images** that comes with both eyes' own depth, lens and camera goes to DLSS, each eye into its own feature with its own history, then
+   through our RCAS. `dlss` brings what that needs with it (`temporal on`). A pair that comes without is drawn by `spatial`, both eyes, with `edges smaa` if
+   that is on; the next one starts both histories again.
 
-Anything that goes wrong on the way, now or later, ends in `spatial` with one line in the log that says why. It never falls back to `fsr`.
+Anything that goes wrong on the way ends in `spatial` with one line in the log that says why. It never falls back to `fsr`.
 
-### Why it waits, and does not run on single frames
+### Why it never runs on single frames
 
-`fsr` runs on the finished picture alone today. DLSS could be made to, and we decided against it:
+`fsr` can take a finished picture by itself. DLSS could be made to, and we decided against it:
 
-- It builds its picture "from information gathered over a series of frames" (2.2). The eye images come without motion vectors, so the history would have to be
-  thrown away at every frame. That is what its reset is not for: "Improper use of this can result in temporal flickering, heavy aliasing or other visual
-  artifacts" (3.13).
+- It builds its picture "from information gathered over a series of frames" (2.2). Without motion vectors the history would have to be thrown away at every
+  frame. That is what its reset is not for: "Improper use of this can result in temporal flickering, heavy aliasing or other visual artifacts" (3.13).
 - It belongs before tone mapping (3.1). For finished pictures there is a mode that "operates at lower precision and quantizes the data to 8 bits" (3.1.2).
 - "Incorrect or poor precision motion vectors are the most common cause of visual artifacts" (3.6). None at all is the worst case of that.
 
@@ -35,19 +35,22 @@ eyes drawn, colours right, how many milliseconds. It says so in the log.
 
 ## The inputs
 
-What DLSS needs for each eye, and who has it. The one place where they come in is `SetSceneInputs` in `src/upscale/StereoUpscale.h`; its comment is the
-contract. It serves `fsr` as well, which then keeps a history too.
+What DLSS needs for each eye. All of it comes from `src/upscale/EyeTemporal.h` ([EYE-TEMPORAL.md](EYE-TEMPORAL.md)), the same for `fsr`: what is seen to be right
+with `fsr` on an AMD card is right here too, for the two take the vectors and the jitter in the same directions.
 
-| Input | What DLSS wants | Each eye today | Comes from |
-|---|---|---|---|
-| Colour | The eye's part at render size, any format. HDR and linear with the HDR flag, else finished and sRGB-like (3.1.2) | The finished picture | We have it. The scene before tone mapping would be better, but what DLSS returns goes straight to the headset: somebody then has to tone-map it |
-| Depth | The same size, one channel or depth-stencil; the game's is reversed, which has a flag (3.8.1) | None (a texture of zeros) | Each eye's own scene, `fill` |
-| Motion vectors | `RG16F` or `RG32F` at render size, from a pixel to where it was in **this eye's** last picture, in render pixels, +x right, +y down; a scale brings other units there (3.6). Never dilated by us | None (zeros) | `fill`, with `mvScale` (`MotionVectorScale` in `UpscaleMath.h`) |
-| Jitter | What was put into this eye's projection, in render pixels, within ±0.5, in the vectors' directions (3.7); at least 16 positions, 32 or more preferred (2.2) | None: the game's picture is not jittered by us | `fill`; how many: `dlss::Phases` in `DlssMath.h` |
-| New start | Set on the first picture after a cut (3.13) | Set by us at an eye's first picture, after 250 ms without one, after a jump | `fill` adds the game's cuts and `ownPrevious` |
-| Exposure | A 1x1 texture. Only the J and K models use it; else DLSS estimates (3.9, 3.10) | Estimated | `fill`, with `shape.autoExposure` false |
-| Mask for smoke, sparks, glow | "Should not be used" with the models of today (3.15) | Not passed on (`reactive`, `transparency` are FSR's) | |
-| Texture detail | The game's mip bias lowered by log2(render / output) - 1 (3.5) | Not done | Nobody yet: it is not one of the inputs |
+| Input | What DLSS wants | What it gets |
+|---|---|---|
+| Colour | The eye's part at render size, any format. HDR and linear with the HDR flag, else finished and sRGB-like (3.1.2) | The finished picture as the game drew it, 8 or 10 bits. The scene before tone mapping would be better, but what DLSS returns goes straight to the headset: somebody then has to tone-map it |
+| Depth | The same size, one channel or depth-stencil; the game's is reversed, which has a flag (3.8.1) | The eye's own, copied beside its image |
+| Motion vectors | `RG16F` or `RG32F` at render size, from a pixel to where it was in **this eye's** last picture, in render pixels, +x right, +y down (3.6). Never dilated by us | Worked out from that depth and the eye's two cameras. Enemies and shots have none of their own |
+| Jitter | What was put into this eye's projection, in render pixels, within ±0.5, in the vectors' directions (3.7); at least 16 positions, 32 or more preferred (2.2) | What the frame's own constants show, with `jitter on`; else none. 16 positions for DLAA, 18 for Quality (`dlss::Phases`) |
+| New start | Set on the first picture after a cut (3.13) | An eye's first picture, after 250 ms or a pair without one, after a jump of 25 m or 60 degrees, another size |
+| Exposure | A 1x1 texture. Only the J and K models use it; else DLSS estimates (3.9, 3.10) | Estimated |
+| Mask for smoke, sparks, glow | "Should not be used" with the models of today (3.15) | Not passed on |
+| Texture detail | The game's mip bias lowered by log2(render / output) - 1 (3.5) | Not done: textures stay a little softer than they could be |
+
+**What is lost without the jitter**: the guide counts on it (2.2, 3.7). Without it a standing picture gains less: fine detail that no pixel hits is never seen. While the
+head or the AC turns, the turning does the same work. Measured with FSR 4, not DLSS: [EYE-TEMPORAL.md](EYE-TEMPORAL.md) section 3.
 
 All textures begin at (0, 0) with the eye's kept part and are in `NON_PIXEL_SHADER_RESOURCE`, the output in `UNORDERED_ACCESS` (3.4). Anything else is refused
 before NGX sees it, and the log says what was wrong.
@@ -61,14 +64,30 @@ headset's own size. The headset stretches the rest.
 
 | Word | Stretch | Phases |
 |---|---|---|
-| `dlss_mode dlaa` | 1.0, only better edges | 16 |
+| `dlaa`, or `dlss_mode dlaa` | 1.0, only better edges | 16 |
 | `dlss_mode quality` | up to 1.5 | 18 |
 | `dlss_mode balanced` | up to 1.724 | 24 |
 | `dlss_mode performance` | up to 2.0 | 32 |
 | `dlss_mode auto` (default) | the gentlest that reaches the headset's size, at most Performance | |
 
-An example from the self-test: an eye keeps 1118 x 1207 pixels and the headset wants 2688 x 2904, 2.4 times as many each way. `auto` takes Performance and draws
-2234 x 2414. NGX itself is asked which render sizes a mode takes (3.2.2); if ours is not among them the next mode is tried, and then `spatial`.
+With what we draw for a Quest 3 at 100 % (each eye keeps 2082 x 1440 of the game's 2560 x 1440, and the headset takes 3151 x 2161, 1.51 times as many):
+
+| | Each eye is drawn at | Pixels, both eyes | On an RTX 3080 Ti, both eyes, preset K |
+|---|---|---|---|
+| `dlaa` | 2082 x 1440 | 6.0 million | about 1.7 ms, 240 MB |
+| `quality`, and so `auto` | 3123 x 2160 | 13.5 million | about 3.4 ms, 500 MB |
+| `balanced`, `performance` | 3151 x 2179 | 13.7 million | about 3.5 ms, 510 MB |
+
+The times and sizes are read off the guide's table for output sizes (2.4), which has no RTX 3090: the 3080 Ti is the nearest to it. They were taken with a quarter of the
+output's pixels going in, where we put in a half (`quality`) or all (`dlaa`), so a little more is likely [guess]. A frame has 13.9 ms at 72 a second. Presets L
+and M would take 8.7 and 7.2 ms for `quality`: not on that card.
+
+**So `auto` is right for an RTX 3090**: it comes to Quality, which gives the headset all the pixels it can show for 3 to 4 ms a frame. `dlaa` is the way back when that is too
+much; the headset then stretches the picture 1.5 times itself, which is softer. At this size Balanced and Performance draw the same as Quality: the game's own size
+does not change with the mode. They differ when the headset asks for more (the launcher's `scale`).
+
+NGX itself is asked which render sizes a mode takes (3.2.2); if ours is not among them the next mode is tried, and then `spatial`. The output always has the shape of the
+render (3.2.2.1).
 
 Other words: `dlss_preset K` (default), `J`, `L`, `M` or `default`, NVIDIA's models. K is their default for all modes but Performance, and lighter than L and M.
 `dlss_single on` is the test above. `dlss_flip x`, `y` or `xy` tells DLSS the jitter with the other sign, for a picture that shakes: by the guide's words (3.7.3)
@@ -135,8 +154,9 @@ Look for `dlss` in `rubiconvr.log`.
 |---|---|
 | `dlss: available: nvngx_dlss.dll 310.9.16.0, NGX started in ... ms` | Card, driver and file are right |
 | `dlss: not available: ...` | With the reason: not an NVIDIA card, the file missing or not NVIDIA's, the driver too old and the version it needs, no RTX card, denied, ... |
-| `` upscale: `dlss` is ready on this card and waits: ... `` | Depth and motion vectors are not there yet: `spatial` draws |
-| `` upscale: `dlss` draws ... `` | It is on |
+| `` upscale: `dlss` is ready on this card: ... `` | It draws every pair that comes with its inputs |
+| `upscaling: dlss draws, Quality` | It draws. With `standard draws, not dlss: ...` it does not, and the rest says why ([UPSCALE.md](UPSCALE.md#what-draws)) |
+| `upscale: temporal: per second: ...` | How many pairs came with their inputs, how often a history began anew, the jitter |
 | `dlss: two features made, one per eye: ...` | Mode, model, sizes, flags, video memory |
 | `upscale: per second: dlss (...); ... GPU ms per eye: ...` | It is drawing, with its time and how often it had to start anew |
 | `upscale: DLSS refused the left eye's frame (...)` | `spatial` from then on, until the file changes |

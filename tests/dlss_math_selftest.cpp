@@ -70,6 +70,21 @@ int main() {
         Check(p.errors.empty() && p.settings.mode == EyeMode::Dlss && p.settings.dlssMode == DlssMode::Auto &&
                   p.settings.dlssPreset == kDlssPresetK && !p.settings.dlssSingle,
               "`dlss` alone: mode auto, preset K, no single frames");
+        Check(p.settings.temporal && !p.settings.temporalJitter && !ParseEyeOut("dlss\ntemporal off\n").settings.temporal &&
+                  !ParseEyeOut("temporal off\ndlss\n").settings.temporal && !ParseEyeOut("dlss\ndlss_single on\n").settings.temporal &&
+                  !ParseEyeOut("dlss\nspatial\n").settings.temporal,
+              "`dlss` brings each eye's own history with it, unless the file says no; `spatial` does not");
+        p = ParseEyeOut("spatial\nsharpness 1\nedges smaa\ndlss\ndlss_mode dlaa\n");
+        Check(p.errors.empty() && p.settings.mode == EyeMode::Dlss && p.settings.dlssMode == DlssMode::Dlaa && p.settings.temporal,
+              "what ships, with the launcher's two lines under it");
+        p = ParseEyeOut("dlaa\n");
+        Check(p.errors.empty() && p.settings.mode == EyeMode::Dlss && p.settings.dlssMode == DlssMode::Dlaa && p.settings.temporal &&
+                  !p.settings.temporalJitter,
+              "`dlaa`, one word: DLSS at the picture's own size");
+        Check(ParseEyeOut("dlaa\ndlss\n").settings.dlssMode == DlssMode::Auto &&
+                  ParseEyeOut("dlaa\ndlss_mode quality\ndlss\n").settings.dlssMode == DlssMode::Quality &&
+                  ParseEyeOut("dlaa\nspatial\n").settings.mode == EyeMode::Spatial && !ParseEyeOut("dlaa on\n").errors.empty(),
+              "the last word wins, here as well");
         p = ParseEyeOut("DLSS\ndlss_mode Balanced\ndlss_preset l  # heavier\ndlss_single on\nsharpness 0.3\n");
         Check(p.errors.empty() && p.settings.mode == EyeMode::Dlss && p.settings.dlssMode == DlssMode::Balanced &&
                   p.settings.dlssPreset == kDlssPresetL && p.settings.dlssSingle && Near(p.settings.sharpness, 0.3, 1e-6),
@@ -158,6 +173,44 @@ int main() {
         EyePlan r[2] = {PlanOf(500, 233, 1110, 1200, 2670, 2887), PlanOf(942, 233, 1110, 1200, 2670, 2887)};
         Fit(DlssMode::Auto, haveW, haveH, r);
         Check(r[0].outW <= 2 * r[0].srcW && r[0].outH <= 2 * r[0].srcH, "never held at more than the mode's stretch");
+    }
+    {
+        // What the mod really draws (runs 61 to 88): 2082 x 1440 of the game's 2560 x 1440, 3151 x 2161 in a Quest 3, denser across than
+        // up-down. Until this test the output was 3123 x 2141, which is not the render's shape, and every frame would have been refused.
+        Range all;
+        all.best = all.least = {1, 1};
+        all.most = {4000, 4000};
+        const auto look = [&](const EyePlan& p) {
+            InputLook in;
+            in.list = in.color = in.depth = in.motion = in.output = true;
+            in.render = {p.srcW, p.srcH};
+            in.out = {p.outW, p.outH};
+            in.mvScale = {1, 1};
+            return LookAtInputs(in, all);
+        };
+        struct {
+            DlssMode wish, is;
+            uint32_t w, h;
+        } const cases[] = {{DlssMode::Auto, DlssMode::Quality, 3123, 2160},
+                           {DlssMode::Dlaa, DlssMode::Dlaa, 2082, 1440},
+                           {DlssMode::Quality, DlssMode::Quality, 3123, 2160},
+                           {DlssMode::Performance, DlssMode::Performance, 3151, 2179}};
+        for (const auto& c : cases) {
+            EyePlan p[2] = {PlanOf(0, 0, 2082, 1440, 3151, 2161), PlanOf(478, 0, 2082, 1440, 3151, 2161)};
+            const DlssMode m = Fit(c.wish, 0, 0, p);
+            std::printf("      %s asked for: %s, %ux%u -> %ux%u\n", DlssModeName(c.wish), DlssModeName(m), p[0].srcW, p[0].srcH, p[0].outW, p[0].outH);
+            Check(m == c.is && p[0].outW == c.w && p[0].outH == c.h && p[1].outW == c.w && look(p[0]) == BadInput::None && look(p[1]) == BadInput::None,
+                  "the real sizes: DLSS is given what it takes");
+            const uint32_t haveW = p[0].outW, haveH = p[0].outH;
+            EyePlan q[2] = {PlanOf(0, 0, 2083, 1440, 3153, 2161), PlanOf(478, 0, 2082, 1440, 3153, 2161)};
+            Fit(c.wish, haveW, haveH, q);
+            Check((c.is == DlssMode::Dlaa || (q[0].outW == haveW && q[0].outH == haveH)) && look(q[0]) == BadInput::None,
+                  "... and through a wobble of a pixel");
+        }
+        // The swapchains of `spatial`, when DLSS is switched on while they are there: not held on to.
+        EyePlan p[2] = {PlanOf(0, 0, 2082, 1440, 3151, 2161), PlanOf(478, 0, 2082, 1440, 3151, 2161)};
+        Fit(DlssMode::Auto, 3151, 2161, p);
+        Check(p[0].outW == 3123 && p[0].outH == 2160, "from `spatial`'s size to its own");
     }
     {
         // A larger game picture: 1.3x.

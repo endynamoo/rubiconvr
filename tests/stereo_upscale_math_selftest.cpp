@@ -66,6 +66,17 @@ int main() {
         Check(p.settings.temporal && p.settings.temporalJitter && !p.settings.temporalMask && p.settings.temporalProbe && p.errors.empty() &&
                   p.notes.size() == 5,
               "temporal on, jitter on, mask off, temporal probe");
+        p = ParseEyeOut("spatial\nsharpness 1\nedges smaa\nfsr\nfsr_mode balanced\n");
+        Check(p.errors.empty() && p.settings.mode == EyeMode::Fsr && p.settings.fsrMode == FsrMode::Balanced && p.settings.temporal &&
+                  p.settings.temporalJitter == kJitterByItself,
+              "what ships, with the launcher's two lines under it: `fsr` brings each eye's own history with it");
+        Check(!ParseEyeOut("fsr\ntemporal off\n").settings.temporal && !ParseEyeOut("fsr\nspatial\n").settings.temporal &&
+                  ParseEyeOut("fsr\n").settings.fsrMode == FsrMode::Auto && ParseEyeOut("fsr_mode dlaa\nfsr_mode\n").errors.size() == 2,
+              "... unless the file says no; no mode: auto; a mode that is none is named and ignored");
+        Check(HistorySharpness(ParseEyeOut("fsr\nsharpness 1\n").settings) == 0.5f && HistorySharpness(ParseEyeOut("fsr\nsharpness 0\n").settings) == 0.0f &&
+                  HistorySharpness(ParseEyeOut("history_sharpness 0.9\nfsr\nsharpness 0\n").settings) == 0.9f &&
+                  ParseEyeOut("history_sharpness 2\n").errors.size() == 1,
+              "a picture with its history gets half the sharpening, or what the file says");
         p = ParseEyeOut("temporal\njitter probe\nmask maybe\ntemporal on on\n");
         Check(p.errors.size() == 4 && !p.settings.temporal && !p.settings.temporalProbe, "... and what is not one of them is named and ignored");
         p = ParseEyeOut("calm 2\nsoften x\nsteady 0.96\nfar 5\ndepth on\n");

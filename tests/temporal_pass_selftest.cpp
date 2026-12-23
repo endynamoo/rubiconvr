@@ -246,16 +246,17 @@ void Step(Gpu& g) {
     constexpr Size kRender{240, 180};
     constexpr DXGI_FORMAT kRgba = DXGI_FORMAT_R8G8B8A8_UNORM;
 
+    constexpr int32_t kPhases = 18;
     const auto idle = [] {};
     EyeOutSettings set;
     set.mode = EyeMode::Fsr;
     Configure(set);
-    Check(!Wanted() && !Prepare(g.device, kRender, kRgba, 364, idle) && !Colour(0) && !rv::eyeinputs::Live().WantsDepth(),
+    Check(!Wanted() && !Prepare(g.device, kRender, kRgba, kPhases, idle) && !Colour(0) && !rv::eyeinputs::Live().WantsDepth(),
           "not asked for: nothing is made, nothing is wanted of the other threads");
     set.temporal = set.temporalJitter = set.temporalMask = true;
     Configure(set);
-    Check(Wanted() && Prepare(g.device, kRender, kRgba, 364, idle) && Colour(0) && Colour(1) && Colour(0) != Colour(1), "asked for: textures for each eye");
-    Check(rv::eyeinputs::Live().WantsDepth() && rv::eyeinputs::Live().WantsJitter(), "... and the depth and the jitter are wanted");
+    Check(Wanted() && Prepare(g.device, kRender, kRgba, kPhases, idle) && Colour(0) && Colour(1) && Colour(0) != Colour(1), "asked for: textures for each eye");
+    Check(rv::eyeinputs::Live().WantsDepth() && !rv::eyeinputs::Live().WantsJitter(), "... and the depth is wanted, but no jitter before the inputs come");
 
     rv::stereo::EyeImage pair[2];
     EyePlan plans[2];
@@ -320,8 +321,22 @@ void Step(Gpu& g) {
     };
     EyeInputs a[2], b[2];
     std::vector<uint8_t> mv[2];
+    for (uint64_t n = 1; n <= 40; ++n) {
+        frame(n, 0.0, true);
+        Pair(pair, plans, 364, 270);
+        Prepare(g.device, kRender, kRgba, kPhases, idle);
+        if (n == 20) Check(!rv::eyeinputs::Live().WantsJitter() && !*Missing(), "20 pairs with all inputs: not yet");
+    }
+    Check(rv::eyeinputs::Live().WantsJitter(), "after half a second of them the jitter is wanted too");
+    pair[0].haveCamera = false;
+    frame(49, 0.0, true);
+    Check(!Pair(pair, plans, 364, 270) && *Missing(), "a frame whose camera is not known: without a history");
+    pair[0].haveCamera = true;
+    Prepare(g.device, kRender, kRgba, kPhases, idle);
+    Check(rv::eyeinputs::Live().WantsDepth() && !rv::eyeinputs::Live().WantsJitter(), "... and no jitter any more: nobody would put that picture together");
     frame(50, 0.0, false);
-    Check(!Pair(pair, plans, 364, 270), "a frame whose lens nobody read: today's path");
+    Check(!Pair(pair, plans, 364, 270) && *Missing(), "a frame whose lens nobody read: the same");
+    rv::eyeinputs::Live().Want(true, true, kPhases, GetTickCount64());  // as if those 30 pairs had come again
     frame(51, 0.0, true);
     Check(Pair(pair, plans, 364, 270) && record(a, mv), "the first pair");
     Check(a[0].frame.gameReset && a[1].frame.gameReset && longest(mv[0]) == 0.0, "... starts both histories, without motion");
@@ -338,14 +353,33 @@ void Step(Gpu& g) {
     Check(!Pair(pair, plans, 364, 270) || (record(b, mv) && b[0].frame.gameReset), "the same game frame once more: not its own history");
     frame(53, 0.9, true);
     pair[1].depth = nullptr;
-    Check(!Pair(pair, plans, 364, 270) && !Fill(nullptr, 1, 0, pair[0], &a[0]), "one eye without a depth: today's path for both");
+    Check(!Pair(pair, plans, 364, 270) && !Fill(nullptr, 1, 0, pair[0], &a[0]), "one eye without a depth: both without a history");
     pair[1].depth = depths[1];
+    rv::eyeinputs::Live().Want(true, true, kPhases, GetTickCount64());
     frame(54, 1.0, true);
     Check(Pair(pair, plans, 364, 270) && record(b, mv) && b[0].frame.gameReset && b[1].frame.gameReset, "... and the pair after it starts again, both eyes together");
     Check(b[0].jitter.x == 0.0f && b[0].jitter.y == 0.0f, "a frame drawn with another jitter than ours (the game's anti-aliasing): none is told");
+    // A game that does not draw with our jitter: it is given up, the history goes on.
+    for (uint64_t n = 100; n < 260; ++n) {
+        for (int e = 0; e < 2; ++e) pair[e].gameFrame = n;
+        rv::eyeinputs::Live().NoteDrawn(n, 0, 0, kLens.a, kLens.b, kW, kH);
+        if (!Pair(pair, plans, 364, 270)) break;
+        Prepare(g.device, kRender, kRgba, kPhases, idle);
+        if (n == 150) Check(rv::eyeinputs::Live().WantsJitter(), "wanted again, and never drawn");
+    }
+    Check(!*Missing() && rv::eyeinputs::Live().WantsDepth() && !rv::eyeinputs::Live().WantsJitter(), "a jitter that is never drawn is given up, the history goes on");
     Stats(1.0);
+    Rest(idle);
+    Check(Wanted() && !Colour(0) && !rv::eyeinputs::Live().WantsDepth(), "something else draws for now: the textures go, nothing is wanted");
+    Check(Prepare(g.device, kRender, kRgba, kPhases, idle) && Colour(0), "... and it is there again when it is asked");
     Configure(EyeOutSettings{});
-    Check(!Prepare(g.device, kRender, kRgba, 364, idle) && !Colour(0) && !rv::eyeinputs::Live().WantsDepth(), "turned off: the textures go, nothing is wanted");
+    Check(!Prepare(g.device, kRender, kRgba, kPhases, idle) && !Colour(0) && !rv::eyeinputs::Live().WantsDepth(), "turned off: the same");
+    set.mode = EyeMode::Dlss;
+    Configure(set);
+    Check(Wanted(), "`dlss` takes the same history");
+    set.mode = EyeMode::Spatial;
+    Configure(set);
+    Check(!Wanted(), "`spatial` has none");
     Release();
     testgpu::Release(depths[0]);
     testgpu::Release(depths[1]);

@@ -31,6 +31,7 @@ public:
     void Want(bool depth, bool jitter, int32_t phases, uint64_t nowMs) {
         phases_.store(phases < 1 ? 1 : phases, std::memory_order_relaxed);
         jitter_.store(jitter, std::memory_order_relaxed);
+        if (jitter) jitterAt_.store(nowMs, std::memory_order_relaxed);
         wantAt_.store(nowMs, std::memory_order_relaxed);
         depth_.store(depth, std::memory_order_release);
     }
@@ -78,6 +79,25 @@ public:
         return true;
     }
 
+    // The XR thread: is the offset a frame was drawn with one of ours? `Asked`: its own. `Other`: a neighbour's (a frame drawn from
+    // the camera of the one before: docs/CAMERA-GUARD.md). `Turned`: with a sign the other way (which way the lens shift moves the
+    // picture is [static]). Whichever it is, what was drawn is what an upscaler has to be told. No: the game's own, or none of ours is
+    // under way (a frame drawn up to kWantMs after the last want still counts: it was on its way).
+    enum class Whose { No = 0, Asked, Other, Turned };
+    Whose WhoseJitter(uint64_t frame, const upscale::Jitter& drawn, uint64_t nowMs) const {
+        const uint64_t at = jitterAt_.load(std::memory_order_relaxed);
+        if (!frame || !at || nowMs - at > kWantMs) return Whose::No;
+        const int32_t phases = phases_.load(std::memory_order_relaxed);
+        for (const int64_t step : {0, -1, -2, 1}) {
+            const int64_t n = static_cast<int64_t>(frame % 0x40000000u) + step;
+            if (n >= 0 && upscale::temporal::SameJitter(upscale::JitterOffset(n, phases), drawn)) return step ? Whose::Other : Whose::Asked;
+        }
+        const upscale::Jitter own = upscale::JitterOffset(static_cast<int64_t>(frame % 0x40000000u), phases);
+        for (const upscale::Jitter& j : {upscale::Jitter{-own.x, own.y}, upscale::Jitter{own.x, -own.y}, upscale::Jitter{-own.x, -own.y}})
+            if (upscale::temporal::SameJitter(j, drawn)) return Whose::Turned;
+        return Whose::No;
+    }
+
     // Native stereo's worker, when a frame's constants are read: the main projection's [0][2] and [1][2] and its depth, on an
     // image of imgW x imgH.
     void NoteDrawn(uint64_t frame, float p02, float p12, float a, float b, uint32_t imgW, uint32_t imgH) {
@@ -123,7 +143,7 @@ private:
     std::atomic<uint32_t> imageW_{0}, imageH_{0};
     std::atomic<int> shift_{0}, seenHow_{0};
     std::atomic<uint64_t> seen_{0};
-    std::atomic<uint64_t> wantAt_{0};
+    std::atomic<uint64_t> wantAt_{0}, jitterAt_{0};
     Entry ring_[kFrames];
 };
 
@@ -132,17 +152,20 @@ inline constinit Board g_board;
 inline Board& Live() { return g_board; }
 
 // The jitter a frame's projections agree on (nstereo/EyeScan.h ScanDiag::offsets): the most common one; the one asked for, when
-// it is among them (the game may keep its own projection without a jitter beside the one it draws with).
+// it is among them, or that one with a sign turned (the game may keep its own projection without a jitter beside the one it draws with).
 struct Offset {
     float x = 0, y = 0;  // the projection's [0][2] and [1][2]
     uint32_t n = 0;
 };
 inline int PickOffset(const Offset* o, int count, const Offset* asked) {
-    int best = -1;
-    for (int i = 0; i < count; ++i) {
-        if (asked && std::fabs(o[i].x - asked->x) < 2e-5f && std::fabs(o[i].y - asked->y) < 2e-5f) return i;
-        if (best < 0 || o[i].n > o[best].n) best = i;
+    for (int way = 0; asked && way < 4; ++way) {
+        const float x = way & 1 ? -asked->x : asked->x, y = way & 2 ? -asked->y : asked->y;
+        for (int i = 0; i < count; ++i)
+            if (std::fabs(o[i].x - x) < 2e-5f && std::fabs(o[i].y - y) < 2e-5f) return i;
     }
+    int best = -1;
+    for (int i = 0; i < count; ++i)
+        if (best < 0 || o[i].n > o[best].n) best = i;
     return best;
 }
 

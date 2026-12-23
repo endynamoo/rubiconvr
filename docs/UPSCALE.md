@@ -163,10 +163,27 @@ A temporal upscaler fed that would smear. So:
   reversed-Z), the motion vectors (each eye's against its own last frame), our jitter in each eye's projection
   with the game's own jitter off, and a history per eye in the game's temporal passes. That is "Where it goes
   in native stereo", way 1 (in place of `TempAA.ppo`), above, and waits for the replay to hand those over.
-- **Where those come in** (2026-12-23): `SetSceneInputs` in `src/upscale/StereoUpscale.h`, one function for both eyes, for
-  `fsr` and `dlss` alike. While nobody calls it, all is as described here. `stereo_upscale_selftest` calls it with `fsr` on
-  AMD's DLL: eight eye images asked for, each drawn right, no debug-layer error (flat pictures, empty depth and vectors: it shows the
-  way, not the quality).
+- **Where those come in** (2026-12-23): `src/upscale/EyeTemporal.h`, for `fsr` and `dlss` alike ([EYE-TEMPORAL.md](EYE-TEMPORAL.md)). A pair that comes
+  without them is drawn as described here.
+
+### What draws
+
+One line in `rubiconvr.log`, whenever what draws has changed for half a second or more; the launcher shows the last one:
+
+    upscaling: standard draws
+    upscaling: fsr draws, FSR 4.1.2, Quality
+    upscaling: dlss draws, DLAA
+    upscaling: standard draws, not dlss: the graphics card is not NVIDIA's (vendor 0x1002)
+    upscaling: fsr draws, FSR 4.1.2, Quality, each picture by itself: the game's depth did not come with the images (`temporal probe` says why)
+
+After `upscaling: ` always one of `standard draws`, `fsr draws`, `dlss draws`; then the version and the mode; after the first `: ` of the rest the reason, only
+when it is not what was chosen. `standard` is `spatial`. The modes are Native, DLAA, Quality, Balanced and Performance.
+
+| What is chosen | A pair with both eyes' depth, lens and camera | A pair without | Cannot run |
+|---|---|---|---|
+| `spatial` | edges, EASU, RCAS | the same | the image as it is |
+| `fsr` | FSR with each eye's own history, the raw image | FSR by itself, from smoothed edges | `spatial` |
+| `dlss` | DLSS with each eye's own history, the raw image, then RCAS | `spatial` | `spatial` |
 
 ### The switch file: `rubiconvr_upscale.txt` (next to the game)
 
@@ -175,21 +192,24 @@ change nothing.
 
 | Line | Meaning | Default |
 |---|---|---|
-| `off` / `spatial` / `fsr` / `dlss` | The mode (the last one wins). `fsr` and `dlss` need the word in the file at start (the DLL is loaded then); without the DLL they run `spatial`. `dlss`: only in a private test build, elsewhere `spatial` ([DLSS.md](DLSS.md)) | `off` |
+| `off` / `spatial` / `fsr` / `dlss` | The mode (the last one wins). `fsr` may be chosen while the game runs: AMD's file is loaded then, on a thread of its own. `dlss` needs the word at the start. Without their file both run `spatial` ([DLSS.md](DLSS.md)) | `off` |
+| `fsr_mode auto` / `native` / `quality` / `balanced` / `performance` | With `fsr`: the picture is drawn at most 1, 1.5, 1.7 or 2 times as large as the part the eye keeps, never larger than the headset asks for; `auto`: as large as that is | `auto` |
+| `dlaa` | `dlss` with `dlss_mode dlaa`, in one word | |
 | `sharpness <0..1>` | RCAS after the upscale; 0 none, 1 the most (stops = 2 - 2 x sharpness, as FSR's API) | 0.5 |
+| `history_sharpness <0..1>` | The same, for a picture that `fsr` or `dlss` put together with its history: it has its fine detail already, and full sharpening spoils it | half of `sharpness` |
 | `out <w>x<h>` / `out headset` | The size the eye's whole view is drawn at | the headset's per-eye size |
 | `crop on` / `crop off` | Keep only the eye's own view (off: the whole image at the headset's density, about 6200 x 3450 for fit cover) | on |
 | `margin <0..30>` | Degrees kept around the eye's view, each side | 5 |
 | `dll <file.dll>` | `fsr` loads this FidelityFX-API DLL from beside the mod instead of AMD's (at start) | AMD's |
-| `edges smaa [<0.02..0.5>]` / `edges off` | Each eye's edges smoothed before the upscale, with `spatial` and `fsr` ("Smooth edges" below); the number: the smallest step between two pixels that counts as an edge (0.05) | off |
+| `edges smaa [<0.02..0.5>]` / `edges off` | Each eye's edges smoothed before the upscale, with `spatial`, and for a picture that `fsr` draws by itself; never for one that goes in with its history ("Smooth edges" below); the number: the smallest step between two pixels that counts as an edge (0.05) | off |
 | `calm <0..1>` | With `spatial`: RCAS sharpens strong edges (thin bright lines) less ("The shimmer" below) | 0 |
 | `soften <0..1>` | With `spatial`: lines one pixel thin are softened before the upscale | 0 |
 | `steady <0..0.95>` | With `spatial`: each eye's image is mixed with its own last ones, turned with the camera | 0 |
 | `far <10..1000>` | `steady`: metres; while the camera travels, nearer things keep no history | 100 |
 | `depth probe` | Logs what the game does with the scene's depth target (read-only; "Each eye's depth" below) | off |
-| `temporal on` / `temporal off` | 🧪 With `fsr`: each eye's own history, from its depth and its own motion vectors ([EYE-TEMPORAL.md](EYE-TEMPORAL.md)) | off |
-| `jitter on` / `jitter off` | 🧪 With `temporal on`, and the game's Antialiasing DISABLE: the camera moved by a part of a pixel each frame | off |
-| `mask on` / `mask off` | 🧪 With `temporal on`: marks what has no vector that fits (FSR 4 does not use it) | off |
+| `temporal on` / `temporal off` | 🧪 With `fsr` and `dlss`: each eye's own history, from its depth and its own motion vectors ([EYE-TEMPORAL.md](EYE-TEMPORAL.md)) | on with these two |
+| `jitter on` / `jitter off` | 🧪 With a history, and the game's Antialiasing DISABLE: the camera moved by a part of a pixel each frame | off |
+| `mask on` / `mask off` | 🧪 With a history: marks what has no vector that fits (FSR 4 and DLSS do not use it) | off |
 | `temporal probe` | Logs what a frame of the game does, once a second (read-only) | off |
 | `dlss_mode`, `dlss_preset`, `dlss_single`, `dlss_flip` | With `dlss`: [DLSS.md](DLSS.md) | `auto`, `K`, `off`, `none` |
 

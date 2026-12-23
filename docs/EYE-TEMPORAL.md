@@ -7,7 +7,8 @@ again. This page says where each comes from, what is built, and what still has t
 [static]: read from the game's file or our source. [live]: read from a log or seen. [measured]: offline on this code.
 [guess]: neither.
 
-**State (2026-12-23): built and tested offline, off by default, never run in the game.**
+**State (2026-12-23): built and tested offline, for `fsr` and `dlss` alike, never run in the game. What ships is `spatial`, which uses none of it.
+The game's Antialiasing ships as DISABLE since the edges of our own (`edges smaa`), so section 1 describes HIGH, which a player may still set.**
 
 ## 1. The game's own TAA with two eyes (Antialiasing HIGH, as we ship)
 
@@ -128,9 +129,15 @@ threads and its queue do two copies more than today.
   projection's builder (+0x23A84B0) moves its window by it. [static] It is written with the camera, through the same checked
   writes as the near plane, so culling, the scene and our right eye all follow it by themselves.
 - **Never seen live.** So nothing is written unless all ten numbers there are nearly 0 and alike; else it is refused and the log says so.
-- The offsets are AMD's sequence, 18 of them for 2082 -> 3151. Both eyes of a frame share one; their histories are separate.
-- **What is told is what was drawn**: native stereo's worker reads the offset out of the frame's own projections. If it is not
-  the one asked for, none is told. With Antialiasing HIGH the game's TAA adds its own and takes it out again, so none is right.
+- The offsets are Halton (2, 3), 18 of them for 2082 -> 3151, for DLAA 16 (NVIDIA's guide wants at least that, AMD's rule would give 8). Both
+  eyes of a frame share one; their histories are separate.
+- **What is told is what was drawn**: native stereo's worker reads the offset out of the frame's own projections. If it is the one
+  asked for, a neighbour frame's (a frame drawn from the camera before), or one with a sign turned (which way the lens shift goes is only
+  [static]), it is told as it was drawn. Any other is not ours, and none is told: with Antialiasing HIGH the game's TAA adds its own and
+  takes it out again.
+- **It is asked for only while it is of use**: after 30 pairs in a row with all inputs, and no longer when one comes without. Else `spatial`
+  or a single-frame picture would show it as shaking. When 90 pairs in a row are not drawn with it, or its place is no lens shift, it is
+  given up until the file changes, the history goes on, and the log says so.
 - What else reads those matrices sees at most half a pixel; the right eye's patch allows 0.02 (ours: 0.0004). [static]
 - **Without a jitter** a history still helps [measured]: standing, the flicker falls by 27 % and the error by 9 %; turning, 31 and 27 %. With it
   33 and 31 %; turning about the same, since the turning does the jitter's work.
@@ -174,22 +181,54 @@ the real one is calmer and softer than that.
 - Our world vectors are as good as true ones: the same figures.
 - A jitter with the wrong sign is worse than anything else. It is the first thing to check live.
 
+### The same through the real path
+
+`eye_path_proof` (tests/, a tool): both eyes of the same scene through `upscale/StereoUpscale.cpp` itself, with its switch file, its plans, its edges
+and its history, for a Quest 3's lens. RX 9070 XT, FSR 4.1.2, 2082 x 1440 -> 3152 x 2166, 44 images of each eye, the world only (error | flicker in
+steps of 255). The first figures with `sharpness 1`, as it ships; a picture with its history is then sharpened by half of it (below).
+
+| `sharpness 1` | Standing | Turning 40 deg/s | Boost 80 m/s | GPU, an eye |
+| --- | --- | --- | --- | --- |
+| `spatial` with `edges smaa` (what ships) | 4.28 , 1.51 | 4.35 , 6.56 | 4.11 , 6.36 | 0.4 ms |
+| `fsr`, `temporal off` | 5.05 , 1.88 | 5.11 , 7.04 | 4.76 , 6.81 | 1.6 ms |
+| **`fsr`** | **3.07 , 1.01** | **2.51 , 3.43** | **2.44 , 3.72** | **1.7 ms** |
+| `fsr`, `jitter on` | 2.35 , 0.97 | 2.39 , 3.31 | 2.44 , 3.80 | 1.7 ms |
+
+The same with the same sharpening for all, 0.5: `spatial` 3.17 , 1.27 standing and 3.22 , 5.09 turning, `fsr` with `temporal off` 3.20 , 1.40 and 3.25 , 5.01, `fsr`
+3.07 , 1.01 and 2.51 , 3.43, with the jitter 2.34 , 0.95 and 2.39 , 3.31. So a history takes away a quarter to a third of the flicker, and in motion a quarter of the
+error; the jitter takes another quarter of the error off a view that stands still, and next to nothing in motion.
+
+- **Sharpening**: full RCAS spoils a picture with a history (standing 5.41 , 1.32, with the jitter 4.30 , 1.27: no better than what ships). So it gets half of `sharpness`, or
+  what `history_sharpness` says. Whether that looks sharp enough beside `spatial` at 1, only the headset can tell.
+- **The two histories do not mix**: the left eye's picture is as near to itself with the right eye in another place altogether (0.62 apart) as with both runs the same
+  (0.62). That much AMD's file changes by itself from about the fifteenth image on: colour, depth and vectors that go in are the same to the bit.
+- **Enemies** (no vectors of their own): 5.61 , 9.89 against 6.40 , 11.15 for what ships, at `sharpness 1`; with the same sharpening a little worse (5.61 against 5.05).
+
+
 ## 4. The words (rubiconvr_upscale.txt)
 
-`temporal on` (with `fsr`), `jitter on`, `mask on`: each off by default, read again when the file changes, off without them.
-`temporal probe`: the look of section 7, in any mode. Without `temporal on` no depth is copied and no lens shift is written.
+`fsr` and `dlss` bring each eye's own history with them; one word is enough. `temporal off` takes it away again: `fsr` then draws each picture by
+itself, `dlss` leaves the picture to `spatial`. `jitter on` and `mask on` are off by default. All are read again when the file changes, and off without
+the file. `temporal probe`: the look of section 7, in any mode. With `spatial` no depth is copied and no lens shift is written.
 
-If one eye lacks its depth or its lens was not read, **both** take today's path for that pair: one eye is never sharper than the other.
+If one eye lacks its depth, its lens or its camera, **both** go without a history for that pair: one eye is never sharper than the other. `fsr`
+then takes the two pictures by themselves, `dlss` leaves them to `spatial`, both with `edges smaa` if it is on; the next pair starts both histories
+again. A picture that goes in with its history is never smoothed first: the edges would come out another way in every frame, and that is just what
+the history is to put together. What draws is said in the log when it changes for half a second or more ([UPSCALE.md](UPSCALE.md#what-draws)).
 
 ## 5. The steps, each with a go and a no-go
+
+The game's Antialiasing stays as it ships (DISABLE) in all of them.
 
 | Step | Words | Go | No-go |
 | --- | --- | --- | --- |
 | 1. The look | `temporal probe` | the depth has a state at the end; the lens shift reads 0 "as expected" | state NOT KNOWN: no depth, stop here |
-| 2. A history without a jitter | `fsr`, `temporal on` | lines calmer, near things not doubled | trails on the world: vectors wrong; `temporal off` |
-| 3. The jitter, Antialiasing DISABLE | + `jitter on` | "written", 0 "drawn with another than asked", lines whole | the picture shakes or blurs: the sign; `jitter off` |
+| 2. A history without a jitter | `fsr` | `upscaling: fsr draws, FSR 4.1.2, Quality`; lines calmer, near things not doubled | `each picture by itself: ...` says what is missing. Trails on the world: vectors wrong; `temporal off` |
+| 3. The jitter | + `jitter on` | "our lens shift: written", "NOT as asked 0"; lines whole | "given up": not drawn with it. The picture shakes or blurs: `jitter off` |
 | 4. The game's vectors for what moves | not built | the probe shows RG16F with these settings | they are not made with DISABLE: way B |
-| 5. DLSS on the same inputs | `dlss` (feat/dlss) | as 3 | |
+| 5. DLSS on the same inputs | `dlss`, on an NVIDIA card | as 3 | |
+
+After a go in step 3, `kJitterByItself` in `src/upscale/StereoUpscaleMath.h` makes both words bring the jitter too.
 
 ## 6. Risks
 
@@ -221,7 +260,9 @@ It makes no Direct3D call but asking a texture its size. Off, it costs one read 
 
 ## 8. For whoever feeds another upscaler
 
-`rv::upscale::EyeInputs` (upscale/EyeUpscaler.h) is filled in upscale/EyeTemporal.cpp `Fill`: `color`, `depth` (R32_FLOAT, reversed, finite far),
-`motionVectors` (RG16F, render pixels, previous minus current, x right, y down, no jitter in them), `reactive` (with `mask on`), `jitter`,
-`mvScale` 1, `nearM`, `farM`, `frame.gameReset`. All textures are in `NON_PIXEL_SHADER_RESOURCE`, at the kept part's size or larger (`render` says how
-much counts, from the corner). `Fill` sets a descriptor heap of its own: set yours again after it. No field was added or changed.
+`upscale/EyeTemporal.h` is the one place. Before the pair: `Prepare(device, render, format, phases, idle)` (or `Rest` when something else draws).
+While it is recorded: `Pair` once (both eyes or none, `Missing` says why not), then for each eye the kept part copied into `Colour(eye)` and `Fill`, which
+fills `rv::upscale::EyeInputs` (upscale/EyeUpscaler.h): `color`, `depth` (R32_FLOAT, reversed, finite far), `motionVectors` (RG16F, render pixels,
+previous minus current, x right, y down, no jitter in them), `reactive` (with `mask on`), `jitter`, `mvScale` 1, `nearM`, `farM`, `frame.gameReset`. All
+textures are in `NON_PIXEL_SHADER_RESOURCE`, at the kept part's size or larger (`render` says how much counts, from the corner). `Fill` sets a
+descriptor heap of its own: set yours again after it. FSR and DLSS both take exactly this.

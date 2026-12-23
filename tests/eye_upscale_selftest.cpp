@@ -38,6 +38,9 @@ void Log(const char* fmt, ...) {
 namespace depthprobe {
 void SetOn(bool) {}
 }  // namespace depthprobe
+namespace frameprobe {
+void SetOn(bool) {}
+}  // namespace frameprobe
 }  // namespace rv
 
 using namespace rv;
