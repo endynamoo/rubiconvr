@@ -999,6 +999,11 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
     }
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    // First of all: this may be the watcher beside the game (--watch), which is no launcher and opens no window.
+    if (int code = 0; report::ReportWords(argc, argv, code, [] { PutBackGraphics(); })) {
+        LocalFree(argv);
+        return code;
+    }
     bool dryRun = false, start = false, restore = false, scaleGiven = false, scaleBad = false;
     int scale = 0;
     ui::ShellWords words;

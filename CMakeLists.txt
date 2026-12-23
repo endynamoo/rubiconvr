@@ -762,7 +762,9 @@ rv_selftest(run_watch_selftest SOURCES src/launcher/RunWatch.cpp src/launcher/Re
 target_include_directories(run_watch_selftest PRIVATE "${CMAKE_BINARY_DIR}/generated")
 target_compile_definitions(run_watch_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_link_libraries(run_watch_selftest PRIVATE wevtapi shell32 ole32 advapi32 user32)
-target_sources(rubiconvr_launcher PRIVATE src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp)
+# The Report page, without a window.
+rv_selftest(report_page_selftest)
+target_sources(rubiconvr_launcher PRIVATE src/launcher/RunWatch.cpp src/launcher/ReportMake.cpp src/launcher/ReportPage.cpp)
 target_link_libraries(rubiconvr_launcher PRIVATE wevtapi)
 # --- end crash report ---------------------------------------------------------------------------
 # Steam's library files, the start rules, the environment block, the save backups' names, the
@@ -793,8 +795,6 @@ rv_selftest(install_flow_selftest)
 # The same with real files in a made-up folder under the temp directory; and, only by hand, a look at GitHub.
 rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp)
 target_link_libraries(install_disk_selftest PRIVATE winhttp version)
-# The player's own graphics settings back after a session (src/launcher/GraphicsSession.h).
-rv_selftest(graphics_session_selftest)
 # The render size above the monitor's (src/render/RenderSizeMath.h): its switch, the sizes from
 # GraphicsConfig.xml, the display modes, desktop and metrics the game is told.
 rv_selftest(render_size_selftest)

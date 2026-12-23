@@ -353,9 +353,8 @@ Made Make(const Folders& folders, const Lines& system) {
     line("launcher", std::string(RUBICONVR_VERSION) + " (" + (RUBICONVR_COMMIT[0] ? RUBICONVR_COMMIT : "unknown") + ")");
     line("mod", asiVersion);
     line("game", gameVersion);
-    line("Windows", WindowsVersion());
-    for (const auto& [name, value] : system) line(name, value);
-    if (system.empty()) line("Graphics card", "not collected");
+    if (system.empty()) line("Windows", WindowsVersion());
+    for (const auto& [name, value] : system) line(Utf8(name), Utf8(value));
     const std::string newest = logs.empty() ? "" : logs[0].text;
     std::string headset = LineOf(newest, "xr: runtime ");
     std::string launcherLog;
@@ -368,6 +367,7 @@ Made Make(const Folders& folders, const Lines& system) {
     t += "\r\nTaken out: the Windows user, this PC's name, the Steam account, network and e-mail addresses, private folders.\r\n"
          "Never in it: saves, pictures, the game's memory. It was sent by nobody but you.\r\n";
     pack.Add("report.txt", L"the summary: versions, headset, how it ended", t);
+    made.summary = Wide(scrubber.Clean(t));
 
     for (size_t i = 0; i < runs.size(); ++i) {
         pack.Add(i == 0 ? "run.txt" : "run-earlier-" + std::to_string(i) + ".txt", i == 0 ? L"how the last run ended" : L"how an earlier run ended", runs[i].text);

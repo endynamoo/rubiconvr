@@ -203,7 +203,7 @@ void TheReport(const std::wstring& root) {
     const report::LastRun before = report::ReadLastRun(g_data);
     Check(before.any && before.bad && !before.running && !before.reported && before.says.find(L"crashed") != std::wstring::npos, "the last run is read: it crashed, no report yet");
     const ULONGLONG t = GetTickCount64();
-    const report::Made made = report::Make({g_data, game, launcher}, {{"Graphics card", "Test card, driver 32.0.15.6636"}});
+    const report::Made made = report::Make({g_data, game, launcher}, {{L"Graphics card", L"Test card, driver 32.0.15.6636"}});
     std::printf("      the report took %llu ms: %s\n", GetTickCount64() - t, Narrow(made.zip).c_str());
     Check(made.ok, "the report is made");
     const auto files = ziptest::Unzip(ReadAll(made.zip));

@@ -37,8 +37,9 @@ struct Made {
     std::wstring zip, folder;  // the file, and where it lies
     std::wstring why;          // when !ok, for the player
     std::vector<Item> items;
+    std::wstring summary;      // report.txt, as it is in the zip
 };
-using Lines = std::vector<std::pair<std::string, std::string>>;  // "Graphics card", "..."
+using Lines = std::vector<std::pair<std::wstring, std::wstring>>;  // "Graphics card", "..." (launcher/SystemInfo.h)
 // About a second: never on the window's thread. `system`: what the caller knows of the PC, for the summary.
 Made Make(const Folders& folders, const Lines& system = {});
 

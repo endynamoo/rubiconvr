@@ -4,6 +4,7 @@
 #include "launcher/InstallUi.h"
 #include "launcher/LaunchRules.h"
 #include "launcher/MakeSettingsPages.h"
+#include "launcher/ReportPage.h"
 #include "launcher/Start.h"
 #include "mod_version.h"
 
@@ -28,9 +29,8 @@ public:
         kit.Title(L"Help", L"Where things are, and what this is.");
 
         kit.Head(L"Something went wrong");
-        if (kit.Deed(L"Tell us", L"Opens the list of known problems, where you can add yours. Nothing is sent by itself.", L"Issues")) {
-            host_.Open(source + L"/issues");
-        }
+        if (kit.Deed(L"Tell us", L"Makes one file for us, with private things taken out. Nothing is sent by itself.", L"Report")) host_.Go(L"Report");
+        if (kit.Deed(L"Known problems", L"What others have told us.", L"Issues")) host_.Open(source + L"/issues");
         if (kit.Deed(L"The launcher's log", L"What the launcher did at the last starts.", L"Log")) {
             if (!host_.Open(host_.Where().data + L"launcher.log")) host_.Say(L"There is no log yet: nothing was started.");
         }
@@ -107,6 +107,7 @@ Pages MakePages(Host& host, std::function<void()> beforeStart) {
     pages.all.push_back(MakeControlsPage(host));
     pages.all.push_back(MakeSystemPage(host));
     pages.all.push_back(MakeUpdatePage(host));
+    pages.all.push_back(MakeReportPage(host));
     pages.all.push_back(std::make_unique<HelpPage>(host));
     return pages;
 }
