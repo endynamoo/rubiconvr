@@ -220,6 +220,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 🧪 **A crash leaves a report you can send (untested in the headset):** the launcher watches from outside how a run ends, and says so. Report
   makes one zip of the logs with your name, PC and Steam account taken out; nothing is sent until you attach it yourself
   ([docs/TESTING.md](docs/TESTING.md), [docs/CRASH-REPORT.md](docs/CRASH-REPORT.md)) (#?).
+- 🧪 **Nothing to set up, and pages for the rest (untested in the headset):** everything we play with is on from the first start, without a
+  single file by hand. The launcher has pages for it: Graphics, Headset, Comfort, Combat and Controls, the guide with a picture for each
+  movement. Reload on **Auto** gives you the game's own reload back, also in the middle of a mission. Switch files you wrote yourself still
+  count and are never changed ([docs/LAUNCHER-SETTINGS.md](docs/LAUNCHER-SETTINGS.md)) (#?).
 - 🧪 **More of the processor left to the game (untested in the headset):** the thread that watches the game's camera rests for the part of
   each frame in which the game cannot write it, and the one that holds your arms in place takes less from the game's threads
   beside it; files and the log are written by threads no frame waits for. `rest off` in

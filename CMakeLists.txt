@@ -781,6 +781,7 @@ rv_selftest(shipped_switches_selftest SOURCES src/bridge/Addresses.cpp)
 rv_selftest(launcher_settings_selftest SOURCES src/bridge/Addresses.cpp)
 # Their pages, and the Controls page (src/launcher/SettingsPages.h, ControlsPage.h). A program of its own: the mod and the kit both have an rv::ui.
 rv_selftest(settings_pages_selftest)
+target_compile_definitions(settings_pages_selftest PRIVATE RV_GUIDE="${CMAKE_SOURCE_DIR}/CONTROLS.md")
 # The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
 rv_selftest(launcher_shell_selftest)
 # The canvas that really draws (src/launcher/Canvas2D.cpp), in memory.

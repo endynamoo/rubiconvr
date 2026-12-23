@@ -1,0 +1,128 @@
+#pragma once
+
+// What the Controls page says, line by line. The same words as CONTROLS.md, the guide on the project's front page: settings_pages_selftest
+// reads that file and holds the two together, both ways, so change them together. Which button of the controllers it is comes from the mod's
+// own mapping (ui/ButtonArt.h PressFor), so neither can name another one than the game gets.
+
+#include <string>
+
+#include "ui/ButtonArt.h"
+
+namespace rv::ui {
+
+// How two presses on one line belong together.
+enum class Join { One, Either, Together };
+
+// A line of the buttons: the game's button for it, and what it does. `test`: built, not tried in the headset yet.
+struct ControlLine {
+    buttonart::Button button;
+    const wchar_t* what;
+    bool test = false;
+    Join join = Join::One;
+    buttonart::Button second = buttonart::Button::Count;
+};
+inline constexpr ControlLine kControls[] = {
+    {buttonart::Button::LStick, L"Move. Pulled back, you walk backwards and keep facing forward"},
+    {buttonart::Button::RLeftRight, L"Turn"},
+    {buttonart::Button::DUp, L"Repair kit. Push it straight up from the middle and hold it for a moment", true},
+    {buttonart::Button::DDown, L"Scan", true},
+    {buttonart::Button::RT, L"The weapon in your right arm"},
+    {buttonart::Button::LT, L"The weapon in your left arm. With a sword: draw it, or put it away"},
+    {buttonart::Button::RB, L"The right and the left shoulder weapon. They hit where you look", false, Join::Either, buttonart::Button::LB},
+    {buttonart::Button::A, L"Jump; hold it to rise"},
+    {buttonart::Button::X, L"Dodge: a quick boost the way your left stick points"},
+    {buttonart::Button::B, L"Boost on or off"},
+    {buttonart::Button::Y, L"Access; hold it for shift control"},
+    {buttonart::Button::L3, L"Assault boost"},
+    {buttonart::Button::R3, L"Target assist"},
+    {buttonart::Button::L3, L"Core expansion, once you have one", false, Join::Together, buttonart::Button::Y},
+    {buttonart::Button::Menu, L"The game's menu"},
+};
+
+// A line of words. `picture`: which drawing goes with it (ControlsPage.h), for the lines that have a card.
+enum class Drawn { None, Point, Look, Boost, Step, Swing, Holster, Take, Seat, Rack, Quick, Roll, Wait };
+struct WordLine {
+    const wchar_t *name, *text;
+    bool test = false;
+    Drawn picture = Drawn::None;
+};
+inline constexpr WordLine kBody[] = {
+    {L"Point your hands", L"Your AC's arms follow them, and each gun shoots where you point it", false, Drawn::Point},
+    {L"Look around", L"You see out of your AC's head. Look more than about 15 degrees to the side and your AC turns after you", false, Drawn::Look},
+    {L"Look up or down in an assault boost", L"You climb or dive", false, Drawn::Boost},
+    {L"Step around your room", L"Your view moves with you", false, Drawn::Step},
+    {L"Swing with the sword drawn",
+     L"One strike, where the blade goes. At an enemy in range the swing carries you all the way there; the harder you swing, the harder the push. "
+     L"Drawing it costs nothing, the swing does",
+     false, Drawn::Swing},
+    {L"Reach back over your shoulder and squeeze the grip", L"Stows the weapon in that hand on your back. The same again draws it", true, Drawn::Holster},
+};
+inline constexpr WordLine kSteps[] = {
+    {L"Take", L"Reach to a hip with your other hand and hold the grip.", false, Drawn::Take},
+    {L"Seat", L"Bring the magazine to the gun. Close to it, it is pulled into place. Slam it in and you get extra rounds.", false, Drawn::Seat},
+    {L"Rack", L"The part on top of the gun glows. Take it with the grip, pull it back and let go.", false, Drawn::Rack},
+};
+inline constexpr WordLine kWays[] = {
+    {L"The quick way", L"Hold the gun's own grip and bring the empty gun down onto the magazine at your hip. No extra rounds.", false, Drawn::Quick},
+    {L"Not empty yet?",
+     L"Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.", true, Drawn::Roll},
+    {L"No hand free?", L"After about 15 seconds the game loads the gun for you.", true, Drawn::Wait},
+};
+inline constexpr WordLine kAlways = {L"Single shots, energy weapons and shoulder weapons", L"Are always loaded by the game."};
+inline constexpr wchar_t kAtHip[] = L"At a hip, the grip takes a magazine only while one is needed. Everywhere else it fires your shoulder weapon.";
+inline constexpr wchar_t kAnEmptyGun[] = L"An empty gun throws its magazine out, and a magazine glows orange at each of your hips.";
+
+inline constexpr WordLine kMenus[] = {
+    {L"Left stick", L"Choose"},
+    {L"A", L"OK"},
+    {L"B", L"Back"},
+    {L"X, Y, grips, triggers, stick clicks",
+     L"What the game writes on the screen for the same button of a gamepad (grips are LB and RB, triggers LT and RT)"},
+};
+inline constexpr wchar_t kNoDrop[] = L"Dropping a weapon has no button yet.";
+inline constexpr wchar_t kChangePlaces[] =
+    L"The game still draws a gamepad's buttons. In a mission two of them change places: where it writes X (quick boost) you press B, and where it "
+    L"writes B (boost) you press X. Its D-pad up and down are your right stick up and down.";
+inline constexpr WordLine kGood[] = {
+    {L"The view sits off to one side?", L"Recentre with your headset's own button."},
+    {L"Valve Index", L"The left hand's A and B are X and Y, and Menu is a firm press on the left trackpad.", true},
+    {L"Other controllers", L"Work as far as your OpenXR software translates them to Touch.", true},
+    {L"A gamepad", L"Still works."},
+};
+
+// "Left trigger", "Right stick up", "Click the left stick"; `among`: beside another one, "Left stick click".
+inline std::wstring PressText(const buttonart::Press& p, bool among = false) {
+    using padmap::Source;
+    std::wstring s;
+    switch (p.source) {
+        case Source::LeftStick: s = L"Left stick"; break;
+        case Source::RightStick: s = L"Right stick"; break;
+        case Source::LeftTrigger: s = L"Left trigger"; break;
+        case Source::RightTrigger: s = L"Right trigger"; break;
+        case Source::LeftGrip: s = L"Left grip"; break;
+        case Source::RightGrip: s = L"Right grip"; break;
+        case Source::A: s = L"A"; break;
+        case Source::B: s = L"B"; break;
+        case Source::X: s = L"X"; break;
+        case Source::Y: s = L"Y"; break;
+        case Source::Menu: s = L"Menu, on the left controller"; break;
+        case Source::LeftStickClick: s = among ? L"Left stick click" : L"Click the left stick"; break;
+        case Source::RightStickClick: s = among ? L"Right stick click" : L"Click the right stick"; break;
+        case Source::LeftThumbRest: s = L"Left thumbrest"; break;
+        case Source::RightThumbRest: s = L"Right thumbrest"; break;
+    }
+    if (p.way == buttonart::kUp) s += L" up";
+    if (p.way == buttonart::kDown) s += L" down";
+    if (p.way == buttonart::kLeftRight) s += L", sideways";
+    return p.bound ? s : L"Nothing yet";
+}
+inline std::wstring PressText(const ControlLine& c) {
+    const buttonart::Press first = buttonart::PressFor(c.button, buttonart::Context::Play);
+    if (c.join == Join::One) return PressText(first);
+    std::wstring second = PressText(buttonart::PressFor(c.second, buttonart::Context::Play), true);
+    if (c.join == Join::Together) return PressText(first, true) + L" and " + second + L" together";
+    second[0] = static_cast<wchar_t>(second[0] | 0x20);  // "Right grip, left grip"
+    return PressText(first, true) + L", " + second;
+}
+
+}  // namespace rv::ui
