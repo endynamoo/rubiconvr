@@ -59,6 +59,7 @@
 #include "launcher/InstallUi.h"
 #include "launcher/LaunchRules.h"
 #include "launcher/Report.h"
+#include "launcher/RunRecord.h"
 #include "launcher/RunWatch.h"
 #include "launcher/SettingsStart.h"
 #include "launcher/Shell.h"
@@ -989,7 +990,7 @@ Outcome StartInVr(bool dryRun, const Status& status) {
     }
     // The last look: our game has not run a single instruction of its own yet.
     if (const std::wstring now = launch::RefusalToWake(launch::CheckProcesses(RunningPrograms())); !now.empty()) {
-        TerminateProcess(pi.hProcess, 1);
+        TerminateProcess(pi.hProcess, run::kRefusedExit);
         WaitForSingleObject(pi.hProcess, 10000);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);

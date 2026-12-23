@@ -67,11 +67,23 @@ struct IniCache {
     ULONGLONG lookedAt = 0;
     bool looked = false;
     FILETIME time{};
+    DWORD size = 0;
+    bool young = false;  // read soon after its last write (Young)
     std::shared_ptr<const std::string> text = std::make_shared<const std::string>();
 };
 inline IniCache& TheIni() {
     static IniCache* const cache = new IniCache;  // never freed: threads of the mod may still read while the process ends
     return *cache;
+}
+
+// Two writes within one tick of the file system's clock (up to 16 ms; 2 s on FAT) bear the same time, and so may a file half written and the
+// whole one: what was read less than 3 s from its time is read again at the next look.
+inline bool Young(const FILETIME& written) {
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const auto whole = [](const FILETIME& t) { return static_cast<long long>((static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime); };
+    const long long age = whole(now) - whole(written);  // 100 ns each
+    return age > -30'000'000 && age < 30'000'000;
 }
 
 // launcher.ini as it is now, at most 250 ms old. Never null.
@@ -87,12 +99,15 @@ inline std::shared_ptr<const std::string> Ini() {
     else if (!TryAcquireSRWLockExclusive(&c.lock)) return text;  // another thread looks just now
     WIN32_FILE_ATTRIBUTE_DATA d{};
     const bool there = GetFileAttributesExW(IniPath().c_str(), GetFileExInfoStandard, &d) != 0;
-    if (!there) d.ftLastWriteTime = {};
-    if (!c.looked || CompareFileTime(&d.ftLastWriteTime, &c.time) != 0) {
+    if (!there) d = {};
+    if (!c.looked || c.young || d.nFileSizeLow != c.size || CompareFileTime(&d.ftLastWriteTime, &c.time) != 0) {
+        const bool young = there && Young(d.ftLastWriteTime);  // asked before it is read
         std::string read;
         const Got got = there ? ReadWhole(IniPath(), &read) : Got::Absent;
         if (got != Got::Busy) {  // else: as it was, and again at the next look
             c.time = d.ftLastWriteTime;
+            c.size = d.nFileSizeLow;
+            c.young = young;
             c.text = std::make_shared<const std::string>(got == Got::Text ? read : std::string());
         }
     }

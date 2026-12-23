@@ -98,6 +98,10 @@ int main() {
     Check(run::Judge(f) == End::NoMod, "the mod never wrote: said");
     f = Ended(0), f.seen.frames = 0;
     Check(run::Judge(f) == End::NoPicture, "no frame at all: said");
+    const uint32_t ended = f.exitCode;
+    f.exitCode = run::kRefusedExit;
+    Check(run::Judge(f) == End::Closed && !run::Bad(run::Judge(f)), "... but the launcher itself closed it before it ran: nothing to report");
+    f.exitCode = ended;
     Check(run::Says(End::Crashed, Ended(0xC0000005)) == "The game crashed after 12 minutes.", "the sentence");
     crumb::Seen black;
     black.readable = true, black.xrState = 5, black.xrFrames = 900;

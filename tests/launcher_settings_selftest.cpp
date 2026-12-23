@@ -274,6 +274,29 @@ void Disk() {
     write(ini, Choose("scale=90\r\n", reload, parts, 0));
     Sleep(300);
     Check(switches::Read(game + L"rubiconvr_reload.txt", &text) && text == "on\nheight 180\n", "Hands again: the file as it is");
+    // The same again with the very time of the write before, as two writes within one tick of the clock have it (GitHub's machine, 2026-12-22):
+    // first longer, then as long as before.
+    auto at = [&](const FILETIME& time) {
+        HANDLE f = CreateFileW(ini.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        const bool ok = f != INVALID_HANDLE_VALUE && SetFileTime(f, nullptr, nullptr, &time);
+        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        return ok;
+    };
+    FILETIME same{};
+    GetSystemTimeAsFileTime(&same);
+    const std::string off = Choose("scale=90\r\n", reload, parts, 1);
+    bool set = at(same);
+    Sleep(300);
+    Check(set && switches::Read(game + L"rubiconvr_reload.txt", &text) && text == "on\nheight 180\n", "a time of its own: as it was");
+    write(ini, off);
+    set = at(same);
+    Sleep(300);
+    Check(set && switches::Read(game + L"rubiconvr_reload.txt", &text) && text == "on\nheight 180\noff\n", "another choice at the very same time: read");
+    write(ini, "scale=90\r\n" + std::string(off.size() - 10, '#'));
+    set = at(same);
+    Sleep(300);
+    Check(set && switches::Read(game + L"rubiconvr_reload.txt", &text) && text == "on\nheight 180\n", "... and as long as the one before: read too");
+    write(ini, "scale=90\r\n");
     Check(SizeOf(ini) == 10 && SizeOf(root + L"\\none") == 0, "a file's size");
     for (const std::wstring& f : {game + L"rubiconvr_reload.txt", game + L"rubiconvr_holsters.txt.off", game + L"rubiconvr_flat.txt", ini}) DeleteFileW(f.c_str());
     Check(RemoveDirectoryW(game.c_str()) && RemoveDirectoryW(data.c_str()) && RemoveDirectoryW(root.c_str()), "nothing else was written");

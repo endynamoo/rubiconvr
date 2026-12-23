@@ -62,6 +62,9 @@ struct Facts {
 
 constexpr uint64_t kFrozenMs = 10000;  // no frame for this long, and nobody asked it to close
 
+// The launcher's own: it closed the game before it ran, and has said why (Easy Anti-Cheat came up). Nothing to report.
+constexpr uint32_t kRefusedExit = 0x52564E4F;
+
 // An exit code Windows gives a program that died of an error. -1 is not one: programs end themselves with it.
 inline bool CrashCode(uint32_t code) {
     if (code == 0xFFFFFFFFu || code == 0xC000013Au) return false;  // ... nor is a console's Ctrl+C
@@ -92,6 +95,7 @@ inline bool InPlay(const crumb::Seen& s) {
 inline End Judge(const Facts& f) {
     const crumb::Seen& s = f.seen;
     if (!f.ended) return End::Running;
+    if (f.exitCode == kRefusedExit) return End::Closed;
     const bool crash = CrashCode(f.exitCode);
     const bool closing = s.closeAsked || s.windowGone || s.exitCalled;
     if (crash) return closing ? End::CrashedClosing : End::Crashed;
