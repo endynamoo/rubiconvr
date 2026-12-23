@@ -2,6 +2,7 @@
 // (and again when their colours change) and shown from then on: a swapchain's last released image stays the one
 // submitted (OpenXR 1.0, 10.1).
 #include "xr/XrAimDots.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -83,21 +84,18 @@ void Reload(uint64_t nowMs) {
     if (g_checkMs && nowMs - g_checkMs < 1000) return;
     g_checkMs = nowMs;
     WIN32_FILE_ATTRIBUTE_DATA d{};
-    const bool has = GetFileAttributesExW(FilePath().c_str(), GetFileExInfoStandard, &d) != 0;
+    const bool has = switches::Attributes(FilePath(), &d);
     if (has == g_hadFile && (!has || CompareFileTime(&d.ftLastWriteTime, &g_fileTime) == 0)) return;
     g_hadFile = has;
     g_fileTime = d.ftLastWriteTime;
     aim::DotParse p;
     if (has) {
-        FILE* f = _wfopen(FilePath().c_str(), L"rb");
-        if (!f) {
+        std::string text;
+        if (!switches::Read(FilePath(), &text)) {
             g_fileTime = {};  // being saved: again in a second
             return;
         }
-        char buf[1024];
-        const size_t n = fread(buf, 1, sizeof(buf), f);
-        fclose(f);
-        p = aim::ParseDots(std::string_view(buf, n));
+        p = aim::ParseDots(text);
     }
     g_config = p.config;
     Log("aim dots: %ls %s: %s, a dot %s, %.2f deg across, %.0f m along each barrel, a line of %.0f m from the muzzle at %.0f %%, drawn %s after its solve, "

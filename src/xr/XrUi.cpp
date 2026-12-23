@@ -3,6 +3,7 @@
 // BLEND_TEXTURE_SOURCE_ALPHA, sized from the headset, a filtered image rather than the game's full size); written
 // here for Rubicon's ring (ui/UiSplit.h) and follow (xr/PanelFollow.h).
 #include "xr/XrUi.h"
+#include "common/Switches.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -449,15 +450,13 @@ void ReloadLive(uint64_t nowMs) {
     g_cfgCheckMs = nowMs;
     const std::wstring& path = uisplit::ConfigPath();
     WIN32_FILE_ATTRIBUTE_DATA d{};
-    if (path.empty() || !GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &d)) return;
+    if (path.empty() || !switches::Attributes(path, &d)) return;
     if (CompareFileTime(&d.ftLastWriteTime, &g_cfgTime) == 0) return;
     g_cfgTime = d.ftLastWriteTime;
     std::string text;
-    if (FILE* f = _wfopen(path.c_str(), L"rb")) {
-        char buf[2048];
-        const size_t n = fread(buf, 1, sizeof(buf), f);
-        text.assign(buf, n);
-        fclose(f);
+    if (!switches::Read(path, &text)) {
+        g_cfgTime = {};  // being saved: again in a second
+        return;
     }
     const ui::Config c = ui::ParseConfig(text, true);
     if (c.curve == g_live.curve && c.radiusM == g_live.radiusM && c.angleDeg == g_live.angleDeg &&
@@ -511,7 +510,7 @@ void Begin(const SessionInfo& info) {
     {
         WIN32_FILE_ATTRIBUTE_DATA d{};
         const std::wstring& path = uisplit::ConfigPath();
-        if (!path.empty() && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &d)) g_cfgTime = d.ftLastWriteTime;
+        if (!path.empty() && switches::Attributes(path, &d)) g_cfgTime = d.ftLastWriteTime;
     }
     uisplit::SetReadFence(info.fence);
     const char* shape = !g_live.curve ? "a flat quad (`curve off`)"
