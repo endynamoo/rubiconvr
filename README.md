@@ -298,10 +298,9 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   each of them turned by one frame of your head's movement. It now tells them apart ([docs/CAMERA-GUARD.md](docs/CAMERA-GUARD.md)).
 - 🧪 **The flicker meter also finds whole flashes (untested in the headset):** with `jumps` in `rubiconvr_flicker.txt` it says when a
   picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)).
-- 🧪 **Smooth edges, for each eye on its own:** `edges smaa` in `rubiconvr_upscale.txt`, or **Edges** on the launcher's Graphics page, takes
-  the stairs off slanted edges and leaves small text crisp; off until we have played with it (untested in the headset;
+- ✅ **Smooth edges, for each eye on its own:** `edges smaa` in `rubiconvr_upscale.txt`, or **Edges** on the launcher's Graphics page, takes
+  the stairs off slanted edges and leaves small text crisp; on now, in place of the game's own anti-aliasing, which mixed your two eyes (
   [docs/UPSCALE.md](docs/UPSCALE.md#smooth-edges-2026-12-23-featedge-aa)).
-- 📣 **An anti-aliasing hotfix is on the way:** smoother edges and calmer thin lines, for each eye on its own (#56).
 - 🧪 **The Steam Frame's own controllers:** buttons where they are written, and X and Y under your left thumb as well. If SteamVR does not
   know them, they work as Touch controllers, as before (nobody has tried it on a Frame yet).
 - 🧪 **Your weapons have a weight, and your hands are steadier:** a gun turns a little after your hand, the heavier the later, and its

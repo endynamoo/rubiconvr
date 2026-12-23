@@ -27,16 +27,17 @@ struct Shipped {
 // owner chose after run79 (smoothing off: "too jagged"; the small spots: grabbing and shoulder fire both good).
 inline constexpr Shipped kShipped[] = {
     // Both eyes out of one frame. The `gamesetting` lines are the launcher's (launcher/SettingsStart.h). DISABLE, not OFF: the game knows
-    // no OFF and went back to HIGH after every run up to 77; run78 kept DISABLE and LOW. Antialiasing stays HIGH.
+    // no OFF and went back to HIGH after every run up to 77; run78 kept DISABLE and LOW. Antialiasing: ours, `edges smaa` below, instead of
+    // the game's, whose history the two eyes share.
     {L"rubiconvr_native.txt",
      "eyes\nfit width\nfovscale 1.16\nnopause\ngamesetting QualitySetting CUSTOM\ngamesetting MotionBlur DISABLE\n"
      "gamesetting DepthOfField DISABLE\ngamesetting ReflectionQuality LOW\ngamesetting SSAO LOW\ngamesetting WaterSurfaceQuality LOW\n"
-     "gamesetting Antialiasing HIGH\n"},
+     "gamesetting Antialiasing DISABLE\n"},
     {L"rubiconvr_cam_head.txt", "anchor ac\nsource body\neye_forward 1.0\neye_up 0.35\n"},
     {L"rubiconvr_vrik.txt",
      "arms on\nat pose\naim_offset -22 0 0\narm_length 1.1\narm_stretch 0.4\ntorso_limit 180\nmuzzle 3.6 0.37 0\n"},
     {L"rubiconvr_vr_ui.txt", "on\ntilt 0\n"},
-    {L"rubiconvr_upscale.txt", "spatial\nsharpness 1\n"},
+    {L"rubiconvr_upscale.txt", "spatial\nsharpness 1\nedges smaa\n"},
     {L"rubiconvr_pace.txt", "on\nbuffer\n"},
     {L"rubiconvr_body_lock.txt", "on\n"},
     {L"rubiconvr_boost_steer.txt", "on\n"},

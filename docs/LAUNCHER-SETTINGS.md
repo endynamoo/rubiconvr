@@ -57,7 +57,7 @@ the game (`GraphicsSession.h`).
 | a card picked on the Graphics page | the tested block and that card, over any of the above but `.off` |
 
 The tested block: window, `FpsType` Type3, V-sync off, finding its own values off; `QualitySetting` CUSTOM; textures, shadows, lighting, effects, shade,
-volumetric effects, GI, SSAO, reflections and water LOW; decals HIGH; antialiasing HIGH (the owner, run79, without it: "too jagged"); motion blur, depth
+volumetric effects, GI, SSAO, reflections and water LOW; decals HIGH; antialiasing DISABLE (ours instead, `edges smaa`); motion blur, depth
 of field and ray tracing DISABLE. The words are LOW, HIGH and DISABLE: the game takes `OFF` for a quality as HIGH.
 
 | Card | Over the tested block | |
@@ -79,7 +79,7 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 | Graphics | Quality: Speed, Balanced, Quality | the tested block | `quality` | above |
 | Graphics | Scale, 50 to 200 % | 100 | `scale` | from the next start on |
 | Graphics | Sharpness | 100 | `upscale.sharpness` | |
-| Graphics | Edges: smooths the stairs of slanted edges | off | `upscale.edges` | 🧪 [UPSCALE.md](UPSCALE.md) |
+| Graphics | Edges: smooths the stairs of slanted edges | on | `upscale.edges` | 🧪 [UPSCALE.md](UPSCALE.md) |
 | Headset | Height, 100 to 230 cm | 175 | `reload.height` | where your hips are |
 | Headset | Interface, 50 to 150 % | 100 | `vr_ui.scale` | 🧪 |
 | Headset | World, 50 to 200 % | 100 | `native.scale` | 🧪 |
@@ -110,7 +110,7 @@ lost, and the next reload takes its full time (`weapon_ammo_selftest`, switched 
 | `cam_head` | `anchor ac`, `source body`, `eye_forward 1.0`, `eye_up 0.35` | `src/camwrite/CamConfig.h` |
 | `vrik` | `arms on`, `at pose`, `aim_offset -22 0 0`, `arm_length 1.1`, `arm_stretch 0.4`, `torso_limit 180`, `muzzle 3.6 0.37 0` | [VRIK-BODIES.md](VRIK-BODIES.md) |
 | `vr_ui` | `on`, `tilt 0` | [VR-UI.md](VR-UI.md) |
-| `upscale` | `spatial`, `sharpness 1` | [UPSCALE.md](UPSCALE.md) |
+| `upscale` | `spatial`, `sharpness 1`, `edges smaa` | [UPSCALE.md](UPSCALE.md) |
 | `pace` | `on`, `buffer` | [FRAME-PACING.md](FRAME-PACING.md) |
 | `body_lock` | `on` | [BODY-LOCK.md](BODY-LOCK.md) |
 | `boost_steer` | `on` | [BOOST-STEER.md](BOOST-STEER.md) |

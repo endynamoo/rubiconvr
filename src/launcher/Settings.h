@@ -66,7 +66,7 @@ inline constexpr Setting kSettings[] = {
     {On::Graphics, Kind::Number, L"Sharpness", L"How crisp the edges are.", {}, 0, 100, 10, L" %", As::Percent, false,
      {{L"rubiconvr_upscale.txt", "sharpness", "sharpness"}}, 50},
     {On::Graphics, Kind::Switch, L"Edges", L"Smooths the small stairs along slanted edges.", {}, 0, 1, 1, L"", As::Named, true,
-     {{L"rubiconvr_upscale.txt", "edges", "edges", "smaa"}}, 0},
+     {{L"rubiconvr_upscale.txt", "edges", "edges", "smaa"}}},
     {On::Headset, Kind::Number, L"World", L"How large the world around you looks. 100 is its true size.", {}, 50, 200, 10, L" %", As::Inverse, true,
      {{L"rubiconvr_native.txt", "scale", "scale"}}, 100},
     {On::Headset, Kind::Number, L"Interface", L"How large the game's display hangs in front of you.", {}, 50, 150, 10, L" %", As::Percent, true,

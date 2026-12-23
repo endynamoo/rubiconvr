@@ -226,7 +226,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     SetEnvironmentVariableW(L"LOCALAPPDATA", g_dir.c_str());
-    WriteSwitch("spatial\nsharpness 1\n");
+    WriteSwitch("spatial\nsharpness 1\nedges off\n");
     eyes::Configure(g_dir);
 
     Path path;
@@ -241,12 +241,12 @@ int main(int argc, char** argv) {
               path.Images(DXGI_FORMAT_R8G8B8A8_UNORM);
     Check(ok && eyes::On(), "the path is ready");
 
-    // --- Without the word, and with `edges off`: today's picture ---
+    // --- With `edges off`: the picture as it was ---
     const Out unsaid = path.Frame();
     Check(unsaid.ok && unsaid.plan[1].srcX > kEdgeBorder && unsaid.plan[0].srcX < kEdgeBorder && unsaid.plan[0].srcW < W,
           "each eye keeps its own part: the right one's begins far inside the image, the left one's near its border");
     Check(unsaid.ok && unsaid.px[0] == path.Before(0, unsaid.plan[0], 1) && unsaid.px[1] == path.Before(1, unsaid.plan[1], 1),
-          "a file that does not say `edges`: byte for byte EASU and RCAS of the image, both eyes");
+          "`edges off`: byte for byte EASU and RCAS of the image, both eyes");
     size_t at = g_log.size();
     const Out off = path.With("spatial\nsharpness 1\nedges off\n");
     Check(off.ok && off.px[0] == unsaid.px[0] && off.px[1] == unsaid.px[1], "`edges off`: the same bytes");
@@ -254,7 +254,7 @@ int main(int argc, char** argv) {
 
     // --- With it ---
     at = g_log.size();
-    const Out smaa = path.With("spatial\nsharpness 1\nedges smaa\n");
+    const Out smaa = path.With("spatial\nsharpness 1\n");  // a file from before the word
     Check(Logged("edges: smaa, from a step of 0.050", at) && Logged("edges: smaa runs on each eye's image", at), "`edges smaa`, live: the log says so");
     for (int e = 0; e < 2; ++e) {
         const Differs d = Compare(smaa, off, e);
@@ -284,7 +284,7 @@ int main(int argc, char** argv) {
     Check(both.ok && Logged("calmer lines: per second", at) && Logged("of that edges", at) && !Logged("history in 0 of", at),
           "with calm, soften and steady: all of them run, with a history");
     {
-        path.With("spatial\nsharpness 1\nsteady 0.85\n");
+        path.With("spatial\nsharpness 1\nsteady 0.85\nedges off\n");
         for (int i = 0; i < 3; ++i) path.Frame();
         const Out still = path.Frame();
         // The calm pass knows no pixels beyond the kept part (as before the edges came): not at the rim.

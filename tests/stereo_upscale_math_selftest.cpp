@@ -52,7 +52,7 @@ int main() {
                   p.settings.outH == 3200 && !p.settings.crop && Near(p.settings.marginDeg, 10, 1e-6) &&
                   p.settings.dll == "my_ffx-4.dll" && p.errors.empty() && p.notes.size() == 6,
               "every word, CRLF lines and comments");
-        Check(p.settings.edges == Edges::Off, "the edges stay as they are unless asked for");
+        Check(p.settings.edges == Edges::Smaa, "a file from before the word: the edges are smoothed");
         Check(p.settings.calm == 0 && p.settings.soften == 0 && p.settings.steady == 0 && p.settings.farM == kDefaultFarM &&
                   !p.settings.depthProbe,
               "calmer lines: off unless asked for");

@@ -71,7 +71,7 @@ struct EyeOutSettings {
     bool crop = true;                     // keep only what the eye sees (plus the margin)
     float marginDeg = kDefaultMarginDeg;  // around the eye's view, each side, 0..30
     std::string dll;                      // `dll <file>`: another FidelityFX-API DLL beside the mod ("": AMD's)
-    Edges edges = Edges::Off;
+    Edges edges = Edges::Smaa;             // also for a file from before the word: `edges off` leaves them as they are
     float edgeStep = kDefaultEdgeStep;
     // Calmer fine lines, with `spatial` (docs/UPSCALE.md "The shimmer"); 0: off.
     float calm = 0;            // 0..1: RCAS sharpens strong edges less
@@ -157,8 +157,8 @@ inline bool DllName(const std::string& s) {
 //   margin <0..30>               degrees kept around the eye's view (default 5)
 //   dll <file.dll>               `fsr` loads this FidelityFX-API DLL from beside the mod instead of AMD's
 //   edges smaa [<0.02..0.5>]     each eye's edges smoothed before the upscale, with `spatial` and `fsr`; the number: the
-//                                smallest step that counts as an edge (default 0.05)
-//   edges off                    not (the default)
+//                                smallest step that counts as an edge (the default, 0.05)
+//   edges off                    not
 //   calm <0..1>                  RCAS sharpens strong edges (thin bright lines) less (default 0: as always)
 //   soften <0..1>                lines one pixel thin are softened before the upscale (default 0: off)
 //   steady <0..0.95>             each eye's image is mixed with its own last ones, turned with the camera (default 0)

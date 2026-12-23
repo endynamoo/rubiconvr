@@ -80,12 +80,12 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_native.txt",
      "eyes\r\nfit width\r\nfovscale 1.16\r\nnopause\r\ngamesetting QualitySetting CUSTOM\r\ngamesetting MotionBlur DISABLE\r\n"
      "gamesetting DepthOfField DISABLE\r\ngamesetting ReflectionQuality LOW\r\ngamesetting SSAO LOW\r\ngamesetting WaterSurfaceQuality LOW\r\n"
-     "gamesetting Antialiasing HIGH\r\n"},
+     "gamesetting Antialiasing DISABLE\r\n"},
     {L"rubiconvr_cam_head.txt", "anchor ac\nsource body\neye_forward 1.0\neye_up 0.35\n"},
     {L"rubiconvr_vrik.txt",
      "arms on\nat pose\nprobe\naim_offset -22 0 0\narm_length 1.1\narm_stretch 0.4\ntorso_limit 180\nmuzzle 3.6 0.37 0\n"},
     {L"rubiconvr_vr_ui.txt", "on\ntilt 0\n"},
-    {L"rubiconvr_upscale.txt", "spatial\nsharpness 1\n"},
+    {L"rubiconvr_upscale.txt", "spatial\nsharpness 1\nedges smaa\n"},
     {L"rubiconvr_pace.txt", "on\nlog\nbuffer\nlong\n"},
     {L"rubiconvr_body_lock.txt", "on\n"},
     {L"rubiconvr_boost_steer.txt", "probe\n"},
@@ -221,8 +221,9 @@ void Parsers() {
     }
     {
         const upscale::EyeOutParse p = upscale::ParseEyeOut(Ships(L"rubiconvr_upscale.txt"));
-        Check(p.errors.empty() && p.settings.mode == upscale::EyeMode::Spatial && p.settings.sharpness == 1.0f && !p.settings.depthProbe,
-              "upscale: spatial, sharpest: " + All(p.errors));
+        Check(p.errors.empty() && p.settings.mode == upscale::EyeMode::Spatial && p.settings.sharpness == 1.0f &&
+                  p.settings.edges == upscale::Edges::Smaa && !p.settings.depthProbe,
+              "upscale: spatial, smooth edges, sharpest: " + All(p.errors));
     }
     {
         const pace::Settings p = pace::Parse(true, Ships(L"rubiconvr_pace.txt")), t = pace::Parse(true, TestedText(L"rubiconvr_pace.txt"));
@@ -327,7 +328,7 @@ void AtTheStart() {
     using settings::Values;
     const Values mine = settings::ValuesFrom("", TestedText(L"rubiconvr_native.txt"), false);
     const Values want = {{L"QualitySetting", L"CUSTOM"}, {L"MotionBlur", L"DISABLE"},       {L"DepthOfField", L"DISABLE"}, {L"ReflectionQuality", L"LOW"},
-                         {L"SSAO", L"LOW"},              {L"WaterSurfaceQuality", L"LOW"}, {L"Antialiasing", L"HIGH"}};
+                         {L"SSAO", L"LOW"},              {L"WaterSurfaceQuality", L"LOW"}, {L"Antialiasing", L"DISABLE"}};
     Check(mine == want, "a file written by hand: its own pairs, in its order, and nothing else");
     Check(settings::ValuesFrom("gamesetting SSAO HIGH\n", "gamesetting SSAO LOW\n", false) == Values{{L"SSAO", L"HIGH"}, {L"SSAO", L"LOW"}},
           "the alternating-eye file's lines first, native stereo's after them, as before");
@@ -345,7 +346,7 @@ void AtTheStart() {
                            {"Auto-detectBestRenderingSettings", "ON", "OFF"},
                            {"QualitySetting", "MAX", "CUSTOM"},
                            {"TextureQuality", "MAX", "LOW"},
-                           {"Antialiasing", "DISABLE", "HIGH"},
+                           {"Antialiasing", "HIGH", "DISABLE"},
                            {"SSAO", "MAX", "LOW"},
                            {"DepthOfField", "MAX", "DISABLE"},
                            {"MotionBlur", "HIGH", "DISABLE"},
