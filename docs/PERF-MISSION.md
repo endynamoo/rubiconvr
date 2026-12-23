@@ -153,6 +153,25 @@ Also unknown: the left eye's time on the GPU. The left eye, the wait for the sca
 follow each other on one queue. With the budget above the last four take 7.5 ms with their wake-ups, so the left eye has
 about 6.
 
+### Reading it off a run
+
+`tools/mission_budget.py` prints the budget beside what a run's log says:
+
+    python -I tools/mission_budget.py D:/RubiconVR-recordings/run79/rubiconvr.log                 its mission
+    python -I tools/mission_budget.py run78/rubiconvr.log run79/rubiconvr.log                     two runs
+    python -I tools/mission_budget.py run79/rubiconvr.log --slotmap                               `slotmap old` against new
+    python -I tools/mission_budget.py run79/rubiconvr.log 19:20:00 19:20:30 19:21:00 19:21:30     two stretches
+
+"now" is the slowest third of the seconds. Two stretches are also compared by the seconds that draw about as much, with how sure
+that is. Run77 against run78 (measured): the chain got 2.8 ms longer, since the right eye was then patched in every frame, and
+a frame at the same number of tables took 0.1 ms less (+-0.5). Once more: the chain is not what the frame waits for.
+
+The `frames:` line counts every frame of the game, each second with `log` in `rubiconvr_pace.txt`, else every 5 s: median, the
+slowest tenth, the worst, how many were over 13.9 ms, all without our hold too (a fast game waits there for the headset). It is
+written with native stereo hooked or not and says which, so **the game without our hooks** is a start without
+`rubiconvr_native.txt`, the same mission, and `mission_budget.py <that log> <from> <to> <the other log>`. It is not written with
+`rubiconvr_flat.txt`: nothing of the VR side runs then.
+
 ## The other candidates
 
 | Candidate | What it would save | Judgement |

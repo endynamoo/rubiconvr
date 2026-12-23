@@ -294,6 +294,9 @@ target_sources(rubiconvr PRIVATE src/render/FramePace.cpp)
 rv_selftest(pace_selftest)
 # The one-pair buffer (`buffer`) against the pacing before it, on run61's timings.
 rv_selftest(pace_replay_selftest)
+# How long every frame of the game took (the `frames:` line, src/pace/FrameTimes.h); tools/mission_budget.py reads it
+# (its own tests: python -I tests/mission_budget_test.py).
+rv_selftest(frame_times_selftest)
 # Long frames (`long`): which part was late, counts a second (src/pace/LongFrame.h; pipelines made: ShaderWatch).
 target_sources(rubiconvr PRIVATE src/render/LongFrameLive.cpp src/render/ShaderWatch.cpp)
 rv_selftest(long_frame_selftest)
