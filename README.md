@@ -320,6 +320,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- 🧪 **Your gun no longer shifts aside while you strafe (untested in the headset):** the picture showed your arms as they stood one frame before, on a body that had turned on since; now they are
+  set for the very frame they are drawn in ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#15-the-facing-the-frame-is-drawn-with-2026-12-23-settled-after-run91)).
 - ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
   eyes needs some tuning (#59). On four legs and tank treads the arms moved and aimed by the game at first; now they follow your hands there too (#60):
   those ACs have more bones than the mod had room for ([docs/LEGS.md](docs/LEGS.md#5-what-run90-showed-and-what-it-did-not-2026-12-23)).
