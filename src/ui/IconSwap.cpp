@@ -20,6 +20,7 @@
 
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "common/Switches.h"
 #include "render/ListMirror.h"
 #include "ui/IconProbe.h"
 #include "ui/IconTable.h"
@@ -436,26 +437,20 @@ void Write(Live& l, Pass& pass, bool on, bool play) {
 
 std::wstring g_path;  // set once in Start
 
-std::string ReadWords() {
-    std::string text;
-    if (FILE* f = _wfopen(g_path.c_str(), L"rb")) {
-        char buf[4096];
-        for (size_t n; text.size() < (1u << 20) && (n = fread(buf, 1, sizeof(buf), f)) > 0;) text.append(buf, n);
-        fclose(f);
-    }
-    return text;
-}
-
 DWORD WINAPI FileThread(void*) {
     const exiting::ThreadScope scope("icons file");
     WIN32_FILE_ATTRIBUTE_DATA d{};
     FILETIME last{};
-    if (GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &d)) last = d.ftLastWriteTime;
+    if (switches::Attributes(g_path, &d)) last = d.ftLastWriteTime;
     while (!exiting::Leaving()) {
         Sleep(500);
-        if (!GetFileAttributesExW(g_path.c_str(), GetFileExInfoStandard, &d) || CompareFileTime(&d.ftLastWriteTime, &last) == 0) continue;
+        d = {};
+        std::string text;
+        switches::Attributes(g_path, &d);  // not there any more, and nothing ships: no words, so off
+        if (CompareFileTime(&d.ftLastWriteTime, &last) == 0) continue;
+        if (!switches::Read(g_path, &text) && switches::There(g_path)) continue;  // being saved just now
         last = d.ftLastWriteTime;
-        const Settings s = ParseSettings(ReadWords());
+        const Settings s = ParseSettings(text);
         Log("icons: %ls changed: %s%s", kFile, s.on ? "on" : "off", s.probe ? (s.dump ? ", probe dump" : ", probe") : "");
         Use(s);
         iconprobe::OnFileSaved();
@@ -466,7 +461,7 @@ DWORD WINAPI FileThread(void*) {
 void Tell(const Settings& s) {
     size_t places = 0;
     for (const Atlas& a : s.atlases) places += a.places.size();
-    Log("icons: %ls is next to the game: %s%s; %zu places in %zu textures are known%s", kFile, s.on ? "on" : "off", s.probe ? (s.dump ? ", probe dump" : ", probe") : "", places,
+    Log("icons: %ls%s: %s%s; %zu places in %zu textures are known%s", kFile, GetFileAttributesW(g_path.c_str()) == INVALID_FILE_ATTRIBUTES ? " is not next to the game, so what ships" : " is next to the game", s.on ? "on" : "off", s.probe ? (s.dump ? ", probe dump" : ", probe") : "", places,
         s.atlases.size(), places ? "" : ": nothing is replaced before the probe has been run (docs/BUTTON-ICONS.md)");
     for (const std::string& u : s.unknown) Log("icons: not understood: %s", u.c_str());
 }
@@ -520,8 +515,13 @@ void Start() {
     if (const size_t slash = g_path.find_last_of(L"\\/"); slash != std::wstring::npos) g_path.resize(slash + 1);
     const std::wstring dir = g_path;
     g_path += kFile;
-    if (GetFileAttributesW(g_path.c_str()) == INVALID_FILE_ATTRIBUTES) return;
-    const Settings s = ParseSettings(ReadWords());
+    std::string text;
+    if (!switches::Read(g_path, &text)) return;
+    const Settings s = ParseSettings(text);
+    if (!s.on && !s.probe) {
+        Log("icons: off (%ls)", kFile);
+        return;
+    }
     StartWith(s);
     Tell(Now());
     iconprobe::Start(dir);

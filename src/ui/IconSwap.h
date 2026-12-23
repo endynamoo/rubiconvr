@@ -12,8 +12,9 @@
 // Only the texture in the graphics card's memory: no file of the game's, nothing in its exe. The game's own bytes are kept, and put
 // back when the switch says `off`.
 //
-// Switch: rubiconvr_icons.txt next to the game (ui/IconFind.h ParseSettings), there as the game starts, its words read live: `on`, `off`,
-// `probe` and `dump` (ui/IconProbe.h), `menu` / `play` (one meaning always), and places of its own. Without the file nothing here runs.
+// Switch: rubiconvr_icons.txt next to the game (ui/IconFind.h ParseSettings), its words read live: `on`, `off`, `probe` and `dump`
+// (ui/IconProbe.h), `menu` / `play` (one meaning always), and places of its own. Without the file it is on (common/ShippedSwitches.h); with
+// `off` in it, or named rubiconvr_icons.txt.off, as the game starts nothing here runs.
 // Needs native stereo's hooks (rubiconvr_native.txt): they tell of textures, barriers and copies.
 
 #include <d3d12.h>
@@ -26,7 +27,7 @@
 
 namespace rv::icons {
 
-// Asked on the thread of the Present: whether the game's buttons mean what they mean in play now, and which controllers there are.
+// Asked on the thread of the Present: whether the buttons the game shows are play's now (ui/IconContext.h), and which controllers there are.
 void SetSources(bool (*play)(), buttonart::Family (*family)());
 
 bool PlayNow();  // the first of the two, asked now

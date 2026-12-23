@@ -45,6 +45,8 @@
 #include "reload/SoundWatch.h"
 #include "reload/WellMath.h"
 #include "slash/SlashConfig.h"
+#include "ui/IconFind.h"
+#include "ui/IconTable.h"
 #include "ui/UiPass.h"
 #include "upscale/StereoUpscaleMath.h"
 #include "xr/HandTrack.h"
@@ -95,6 +97,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_sword.txt", "hits kill\nenemies\nswing_from 55\nswing_sweep 6\nslowmo on\n"},
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},
     {L"rubiconvr_sword_slash.txt", ""},
+    {L"rubiconvr_icons.txt", "on\n"},  // not run78's: from the evening of that day
 };
 
 // Beside the game too, and nothing ships for them. `same`: without the file it is as with it. `ours`: it only looks and writes for us.
@@ -261,6 +264,11 @@ void Parsers() {
         Check(!s.watch && !s.all && s.error.empty(), "reload: the game's sounds are not logged");
         const reload::SoundWord v = reload::ParseSoundWord(mine);
         Check(v.seen && !v.made && v.volume == sound::kPackVolume && v.error.empty(), "reload: the recorded sounds");
+    }
+    {
+        const icons::Settings p = icons::ParseSettings(Ships(L"rubiconvr_icons.txt")), t = icons::ParseSettings(icons::kPlaces);
+        Check(p.unknown.empty() && p.on && !p.probe && !p.dump && p.side == icons::Side::Auto, "icons: on, no probe");
+        Check(p.atlases.empty() && t.unknown.empty() && t.atlases.size() == 1 && t.atlases[0].places.size() == 58, "icons: the places are the table's own");
     }
     {
         const carry::ConfigParse p = carry::ParseConfig(Ships(L"rubiconvr_holsters.txt"));

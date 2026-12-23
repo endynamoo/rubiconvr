@@ -118,6 +118,7 @@ lost, and the next reload takes its full time (`weapon_ammo_selftest`, switched 
 | `holsters` | `on` | [HOLSTERS.md](HOLSTERS.md) |
 | `sword` | `hits kill`, `swing_from 55`, `swing_sweep 6` | [GAME-SWORD.md](GAME-SWORD.md) |
 | `sword_push`, `sword_slash` | `on`; empty, which is enough | [SWORD-PUSH.md](SWORD-PUSH.md), [SWORD-SLASH.md](SWORD-SLASH.md) |
+| `icons` | `on` | [BUTTON-ICONS.md](BUTTON-ICONS.md) |
 
 `hits kill` lets the sword take an enemy's last point; `hits on` leaves it, as every run up to 79 did.
 

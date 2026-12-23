@@ -48,6 +48,8 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_sword.txt", "hits kill\nswing_from 55\nswing_sweep 6\nslowmo on\n"},
     {L"rubiconvr_sword_push.txt", "on\n"},
     {L"rubiconvr_sword_slash.txt", ""},
+    // The controllers' buttons where the game shows an Xbox pad's. Later than the rest: made after run83.
+    {L"rubiconvr_icons.txt", "on\n"},
 };
 
 // Null: nothing ships for it.

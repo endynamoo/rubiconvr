@@ -4,12 +4,23 @@ The owner, 2026-12-22: "We need to change the button icons to the icons of the O
 should see the button of your VR controller that does it. [BUTTONS.md](BUTTONS.md) says which one that is and draws it; this page is about getting it
 into the game's picture.
 
-**State: off for everybody.** Without `rubiconvr_icons.txt` next to the game nothing of it runs. The table of places (`src/ui/IconTable.h`) is still empty: it
-needs one run of the probe, below. Nothing here has been seen in the game yet.
+**State: on for everybody, not seen in the headset yet.** The probe ran in run83 (2026-12-22); its numbers are the table in `src/ui/IconTable.h`, and all 58 of them
+fit the sheet the game loaded there. Our pictures have not stood in the running game before the next run.
 
-## Where the pictures probably are
+## What the probe found
 
-What is known, and from where:
+- **One ordinary sheet**: 1024 x 512, BC7, one mip, written once. Every button of an Xbox pad stands in it twice, byte for byte the same, and the PlayStation pads' too, each
+  in a cell of 60 x 60. No font, no loose shapes.
+- Each button on the screen is a draw of its own with the whole cell. A menu's line shows it about 30 pixels wide at 2560 x 1440. The sheet has the colours in it (B is red there).
+- **A training's window uses the same cells as the menus.** It stops the game and writes "X: Quick Boost" (play's X, which is B on your controller), so whether the game stands
+  still does not answer what a picture has to say. `src/ui/IconContext.h` has the rule: such a window plays a small clip, and the game calls that its full-screen movie, with the AC
+  there and no scene. The game said so four times in run81 and run83; for two of them we have the window in a picture, one of them "Quick Boost".
+- We replace both copies of the Xbox buttons: 56 of 58 places in a menu, 48 in play. View has nothing on the controllers, nor have the D-pad's left and right in play: there the game's
+  own stays. The PlayStation pictures stay too: the game sees an Xbox pad.
+
+Open: a message **without** a clip that stops the game would show a menu's B and X. The page where you change the game's buttons names play's actions in a menu, and shows a menu's B and X.
+
+## What was known before
 
 - The game's UI is Scaleform (the name stands in the exe, [RE-NOTES.md](RE-NOTES.md)). It draws into a target of its own, which the VR UI already finds ([VR-UI.md](VR-UI.md)).
 - Each of its draws is one instance and binds two descriptor tables and two constant buffers of its own (counted in the probe log of our run 6).
@@ -18,8 +29,7 @@ What is known, and from where:
   [3](https://www.nexusmods.com/eldenring/mods/2070)); another page names BC7 without mips as the format of UI textures ([4](https://nexusmods.com/eldenring/mods/2743)). We read the
   pages, not the mods.
 
-So the likely answer is a BC7 sheet, and a button in a line of text is a quad of the same sheet. That is a guess until the probe has run. It could also be: letters of a font, a
-sheet that Scaleform packs anew while the game runs, or shapes without a texture. The probe shows which.
+So a BC7 sheet was the likely answer, and it was the right one.
 
 ## How it is replaced
 
@@ -32,25 +42,24 @@ sheet that Scaleform packs anew while the game runs, or shapes without a texture
 4. At the next Present they are copied over the places. From then on every draw shows them: flat menus, the curved HUD, both eyes.
 
 B and X trade places in play ([BUTTONS.md](BUTTONS.md)). When play begins or ends, the few places whose picture differs are copied again.
-"In play" is one function, `xrinput::ButtonsInPlay()`, asked by the buttons themselves and by their pictures: the two cannot disagree. Back is B in every menu,
+"In play" is `xrinput::ButtonsInPlay()`, asked by the buttons themselves and by their pictures, and for the pictures a training's window as well. Back is B in every menu,
 the pause menu too. Other controllers in your hands: the same way. `off` copies the game's own bytes back.
 
 When the game frees a texture we let go at the next Present; when it loads it again it starts at 1.
 
 What it costs, measured by `icon_swap_selftest`: 0.1 microseconds a frame while nothing changes, 3 nanoseconds for a barrier of another texture. Without the file: one load.
 
-**Not solved: both meanings on one screen.** A tutorial window may show play's X above a menu line with B. If both come from the same rectangle, one texture cannot be
-right for both. Then the picture has to be chosen draw by draw: a second copy of the texture, and its descriptor put in at that draw. Since each draw binds its own tables, that should
-be possible. The probe's files answer it: `quads.csv` lists each draw with its rectangle, its place on the screen, its order and its table.
+**Both meanings on one screen** would need the picture chosen draw by draw. Not needed so far: the only button of a menu's in a training's window is Menu, the same either way.
 
 ## The switch
 
-`rubiconvr_icons.txt` next to the game's exe. It must be there when the game starts; its words are read again each time it is saved.
+Without a file it is on (`src/common/ShippedSwitches.h`). `rubiconvr_icons.txt` next to the game's exe says otherwise; its words are read again each time it is saved. With `off` in it as the
+game starts, or named `rubiconvr_icons.txt.off`, nothing of this runs until the next start.
 
 | Word | What it does |
 |---|---|
 | `on` | our pictures stand in the game's textures |
-| `off` | the game's own are put back |
+| `off` | the game's own are put back; `on` brings ours again |
 | `menu`, `play` | one meaning always, whatever the game is doing |
 | `probe` | writes to the log what the UI draws with (only read at the start) |
 | `probe dump` | the same, and the textures and screens as files (only read at the start) |
@@ -99,12 +108,17 @@ icons: probe: screen 3: 41 UI draws with 5 textures, not in play
 3. Write `labels.txt`: a line for each button, `LB #41` or `LB 640 128 48 48`.
 4. `python tools/icon_sheet.py table <texture>.dds labels.txt` prints the lines. Try them in `rubiconvr_icons.txt` with `on`; when they are right they go into `src/ui/IconTable.h`.
 
-The log then says `icons: a texture of 2048x1024 BC7: 24 of 24 places are the ones expected, 23 get a picture of ours (Touch)`. One gets none when there is nothing on the
-controllers for it ([BUTTONS.md](BUTTONS.md)): the game's own picture stays.
+The log then says `icons: a texture of 1024x512 BC7: 58 of 58 places are the ones expected, 56 get a picture of ours (Touch)`. A place gets none when there is nothing on the
+controllers for it ([BUTTONS.md](BUTTONS.md)): the game's own picture stays. A second texture of that size (the HUD has one) says `none of the 58 places holds the bytes expected` after a
+while; that is right.
+
+`icon_find_selftest --sheet <texture>.dds <out>.dds menu` tries the table on a sheet of the probe's without the game, and writes it with our pictures in it to look at. Both files stay out
+of the repository.
 
 ## The tests
 
 - `icon_find_selftest`: the words, the numbers, the blocks read back by the formats' own rules.
 - `icon_hooks_selftest`: what the list hooks tell, on real command lists.
+- `director_selftest`: a training's window by the game's own word. `shipped_switches_selftest`: what ships, and that the table is read whole.
 - `icon_swap_selftest`: a software Direct3D device with its debug layer. Textures brought up in three ways, replaced, put back, written again, freed at every stage; a draw that
   shows our picture; and the probe's files for a made-up menu, from whose bytes the test works out each draw's rectangle.

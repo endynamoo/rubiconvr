@@ -1,6 +1,7 @@
 // The pure half of the button icons (src/ui/IconFind.h, src/ui/BlockCode.h, docs/BUTTON-ICONS.md): the words of rubiconvr_icons.txt, the
 // places' whole blocks and numbers, our pictures as BC7, BC3 and BC1 blocks (read back here by the formats' own rules), and which state a
 // texture of the game's is in. Run: build\bin\icon_find_selftest.exe
+//   --sheet <texture.dds of the probe> <out.dds> menu|play     the table tried on the game's own sheet
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -335,9 +336,57 @@ void StatesTest() {
     Check(s.Last() == 0x4, "a slice we do not follow changes nothing");
 }
 
+// The table against a sheet as the probe wrote it: every number, and our pictures in its bytes, to look at with tools/icon_sheet.py. The files are
+// pictures of the game: never in the repository.
+int Sheet(const char* from, const char* to, bool play) {
+    std::vector<uint8_t> f;
+    FILE* in = nullptr;
+    if (fopen_s(&in, from, "rb") == 0) {
+        uint8_t buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), in)) > 0;) f.insert(f.end(), buf, buf + n);
+        std::fclose(in);
+    }
+    constexpr size_t kHead = 148;  // a DDS file's with the newer header
+    if (f.size() <= kHead) return std::printf("%s cannot be read\n", from), 2;
+    uint32_t width = 0, height = 0, format = 0;
+    std::memcpy(&height, &f[12], 4), std::memcpy(&width, &f[16], 4), std::memcpy(&format, &f[128], 4);
+    size_t same = 0, places = 0, ours = 0;
+    for (const Atlas& a : ParseSettings(kPlaces).atlases) {
+        if (!Fits(a, width, height, format)) continue;
+        const Format b = FormatOf(format);
+        const size_t pitch = static_cast<size_t>(width / b.block) * b.bytes;
+        for (const Place& p : a.places) {
+            const Rect w = Whole(p.at, b.block);
+            const size_t row = static_cast<size_t>(w.w / b.block) * b.bytes, rows = w.h / b.block;
+            uint8_t* const at = &f[kHead] + w.y / b.block * pitch + static_cast<size_t>(w.x / b.block) * b.bytes;
+            ++places;
+            if (HashRows(at, static_cast<uint32_t>(pitch), static_cast<uint32_t>(row), static_cast<uint32_t>(rows)) != p.hash) {
+                std::printf("%s at %u,%u: other bytes\n", art::Name(p.button), p.at.x, p.at.y);
+                continue;
+            }
+            ++same;
+            const std::vector<uint8_t> mine = Paint(p, format, play ? art::Context::Play : art::Context::Menu, art::Family::Touch);
+            if (mine.size() != row * rows) {
+                std::printf("%s at %u,%u: nothing on the controllers does it, the game's stays\n", art::Name(p.button), p.at.x, p.at.y);
+                continue;
+            }
+            ++ours;
+            for (size_t y = 0; y < rows; ++y) std::memcpy(at + y * pitch, &mine[y * row], row);
+        }
+    }
+    std::printf("%s: %zu of %zu places hold the bytes expected, %zu get a picture of ours\n", play ? "play" : "menu", same, places, ours);
+    FILE* out = nullptr;
+    if (fopen_s(&out, to, "wb") == 0) {
+        std::fwrite(f.data(), 1, f.size(), out);
+        std::fclose(out);
+    }
+    return same == places && places ? 0 : 1;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 5 && std::string(argv[1]) == "--sheet") return Sheet(argv[2], argv[3], std::string(argv[4]) == "play");
     Words();
     Places();
     Blocks();
