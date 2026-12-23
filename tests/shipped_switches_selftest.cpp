@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -32,6 +33,7 @@
 #include "camwrite/StereoConfig.h"
 #include "carry/CarryConfig.h"
 #include "common/Switches.h"
+#include "launcher/GraphicsConfig.h"
 #include "launcher/SettingsStart.h"
 #include "pace/PaceMath.h"
 #include "push/PushConfig.h"
@@ -289,6 +291,26 @@ void Parsers() {
     }
 }
 
+// ---- Reload: Hands / Auto ---------------------------------------------------------------------------------------------------------------
+
+// The launcher's word goes under what ships, or under a file written by hand: with `off` every part that reads the file lets the game reload.
+void HandsOrAuto() {
+    const wchar_t* const file = L"rubiconvr_reload.txt";
+    const std::string byHand[] = {"", "on\nhold on\nparts on\n", "off\nparts trace\n", "# mine\r\nhold left\r\nparts write on"};
+    for (const std::string& mine : byHand) {
+        for (const bool hands : {true, false}) {
+            std::string text;
+            switches::Compose(file, {!mine.empty(), false}, mine, hands ? "reload.mode=on\r\n" : "reload.mode=off\r\n", &text);
+            const std::string what = std::string(hands ? "Hands" : "Auto") + (mine.empty() ? " on what ships" : " on a file by hand");
+            Check(reload::hands::ParseConfig(text).config.on == hands, what + ": the hands");
+            Check(weaponammo::ParseConfig(text).config.Holds() == hands, what + ": the game's reload is " + (hands ? "held" : "its own"));
+            Check(reload::parthold::ParseConfig(text).config.on == hands, what + ": the weapon's parts");
+            Check(reload::ParsePicture(text).config.off == !hands, what + ": the magazines at the hips");
+            Check(reload::watch::ParseWords(text).off == !hands, what + ": the parts' watch");
+        }
+    }
+}
+
 // ---- What the launcher sets in the game's file -----------------------------------------------------------------------------------------
 
 void AtTheStart() {
@@ -300,11 +322,63 @@ void AtTheStart() {
     Check(settings::ValuesFrom("gamesetting SSAO HIGH\n", "gamesetting SSAO LOW\n", false) == Values{{L"SSAO", L"HIGH"}, {L"SSAO", L"LOW"}},
           "the alternating-eye file's lines first, native stereo's after them, as before");
     Check(settings::ValuesFrom("", "", false).empty(), "no lines: nothing is set");
-    Values ships = settings::ValuesFrom("", Ships(L"rubiconvr_native.txt"), true);
-    Check(ships.size() == want.size() + 2 && ships[0] == Values::value_type(L"VSync", L"OFF") && ships[1] == Values::value_type(L"FpsType", L"Type3"),
-          "a new player: VSync off and the frame rate type too");
-    ships.erase(ships.begin(), ships.begin() + 2);
-    Check(ships == want, "a new player: and the tested pairs");
+
+    // A stranger's game, on the most of everything and finding its own values: after START it is the file of run78 but for the size.
+    std::string stranger = "<config>\r\n", run78 = stranger;
+    struct Element {
+        const char *name, *theirs, *ours;
+    };
+    const Element all[] = {{"ScreenMode", "BORDERLESS", "WINDOW"},
+                           {"FpsType", "Type1", "Type3"},
+                           {"VSync", "ON", "OFF"},
+                           {"Resolution-WindowScreenWidth", "3840", "3840"},
+                           {"Auto-detectBestRenderingSettings", "ON", "OFF"},
+                           {"QualitySetting", "MAX", "CUSTOM"},
+                           {"TextureQuality", "MAX", "LOW"},
+                           {"Antialiasing", "HIGH", "DISABLE"},
+                           {"SSAO", "MAX", "LOW"},
+                           {"DepthOfField", "MAX", "DISABLE"},
+                           {"MotionBlur", "HIGH", "DISABLE"},
+                           {"ShadowQuality", "MAX", "LOW"},
+                           {"LightingQuality", "MAX", "LOW"},
+                           {"EffectsQuality", "MAX", "LOW"},
+                           {"DecalQuality", "LOW", "HIGH"},
+                           {"ReflectionQuality", "MAX", "LOW"},
+                           {"WaterSurfaceQuality", "HIGH", "LOW"},
+                           {"ShadeQuality", "HIGH", "LOW"},
+                           {"VolumetricEffectQuality", "MAX", "LOW"},
+                           {"RaytracingQuality", "HIGH", "DISABLE"},
+                           {"GIDataQuality", "HIGH", "LOW"}};
+    auto line = [](const Element& e, const char* value) { return std::string("<") + e.name + ">" + value + "</" + e.name + ">\r\n"; };
+    for (const Element& e : all) stranger += line(e, e.theirs), run78 += line(e, e.ours);
+    stranger += "</config>\r\n", run78 += "</config>\r\n";
+    const std::string native = Ships(L"rubiconvr_native.txt");
+    auto started = [&](const Values& v) {
+        const gfx::ValuesEdit e = gfx::SetValues(stranger, v);
+        Check(e.ok && e.missing.empty(), "START: every value has its place in the game's file");
+        return e.bytes;
+    };
+    Check(started(settings::ValuesFrom("", native, true)) == run78, "a new player: the game's file becomes the tested one, whatever stood there");
+
+    // The three cards.
+    using settings::Preset;
+    using settings::PresetFrom;
+    Check(PresetFrom("scale=100\r\nQuality = Balanced\r\n") == Preset::Balanced && PresetFrom("quality=speed") == Preset::Speed &&
+              PresetFrom("quality=quality") == Preset::Quality,
+          "launcher.ini: the card");
+    Check(PresetFrom("") == Preset::None && PresetFrom("quality=best") == Preset::None && PresetFrom("scale=100") == Preset::None, "... none, or a word we do not know");
+    auto with = [&](std::initializer_list<const char*> high) {
+        std::string s = "<config>\r\n";
+        for (const Element& e : all) s += line(e, std::any_of(high.begin(), high.end(), [&](const char* h) { return std::string(h) == e.name; }) ? "HIGH" : e.ours);
+        return s + "</config>\r\n";
+    };
+    const std::string cards[] = {run78, with({"TextureQuality", "ShadowQuality"}),
+                                 with({"TextureQuality", "ShadowQuality", "SSAO", "ReflectionQuality", "WaterSurfaceQuality"})};
+    for (int i = 0; i < 3; ++i) {
+        const Preset p = static_cast<Preset>(i);
+        Check(started(settings::ValuesFrom("", native, true, p)) == cards[i], std::string("the card ") + settings::kPresetWord[i] + " for a new player");
+        Check(started(settings::ValuesFrom("", "eyes\ngamesetting SSAO HIGH\n", false, p)) == cards[i], "... and over a file by hand, once it was picked");
+    }
 }
 
 // ---- Who wins --------------------------------------------------------------------------------------------------------------------------
@@ -327,6 +401,8 @@ void Rules() {
     std::string text;
     Check(Compose(reload, {true, false}, "on\nzone_size 50", "", &text) && text == "on\nzone_size 50", "a file: wholly itself");
     Check(Compose(reload, {true, false}, "", "", &text) && text.empty(), "an empty file is a file: nothing ships into it");
+    Check(Compose(reload, {true, false}, "\xEF\xBB\xBFoff\r\n", "", &text) && text == "off\r\n" && !rv::reload::hands::ParseConfig(text).config.on,
+          "a file with an editor's mark at its start: its first word counts for every part");
     Check(Compose(reload, {true, false}, "on\nzone_size 50", ini, &text) && text == "on\nzone_size 50\noff\nhaptics 0.5\n",
           "a file and choices: the choices under it, on lines of their own");
     Check(!Compose(reload, {false, true}, "", ini, &text) && text.empty(), "renamed to .off: off, whatever was chosen");
@@ -365,7 +441,7 @@ void Disk() {
         Check(switches::There(game + s.file) && switches::Read(game + s.file, &text) && text == s.text, Narrow(s.file) + ": on in an empty folder");
     const switches::State bare = switches::Look(game);
     Check(bare.files.empty() && bare.off.empty() && bare.chosen.empty() && bare.shipped.find("native, cam_head, vrik") == 0, "the log's line: all as shipped");
-    Check(settings::StartValues(game).size() == 9, "START, an empty folder: nine settings of the game's");
+    Check(settings::StartValues(game) == settings::ValuesFrom("", switches::ShippedText(L"rubiconvr_native.txt"), true), "START, an empty folder: the tested values");
 
     WriteText(reload, "on\nzone_size 50\n");
     Check(switches::Read(reload, &text) && text == "on\nzone_size 50\n", "a file by hand: wholly itself");
@@ -397,6 +473,12 @@ void Disk() {
         DeleteFileW(native.c_str());
         WriteText(native + L".off", "eyes\n");
         Check(settings::StartValues(game).empty(), "START, native renamed to .off: nothing is set");
+        WriteText(ini, "quality=quality\r\n");
+        Check(settings::StartValues(game).empty(), "... whatever card was picked");
+        DeleteFileW((native + L".off").c_str());
+        Check(settings::StartValues(game) == settings::ValuesFrom("", switches::ShippedText(L"rubiconvr_native.txt"), true, settings::Preset::Quality),
+              "START, a card picked this very moment: it counts");
+        DeleteFileW(ini.c_str());
         DeleteFileW((native + L".off").c_str());
     }
     const std::string big(20000, '#');
@@ -456,6 +538,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 3 && std::wstring(argv[1]) == L"--against") return Against(argv[2]);
     SameAsTested();
     Parsers();
+    HandsOrAuto();
     AtTheStart();
     Rules();
     Disk();
