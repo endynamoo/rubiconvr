@@ -618,7 +618,7 @@ void ShoulderTests() {
         Check(Passes(led.aim.point, e[0], 800) < 1 && Passes(lock.aim.point, e[1], 800) < 1 && led.bend.leadM > 15, "80 m/s across at 200 m: led, under the reticle and locked, and met");
         Check(Passes(not_.aim.point, e[0], 800) > 10, "`shoulder lead off`: behind it");
         const ShoulderOut near_ = Shot(Look(Toward(10), e, 1, 0)), wide = Shot(Look(Toward(-30), e, 2, 0));
-        Check(near_.to == ShoulderTo::Game && near_.why[0], "the shells' speed not known, the target moves and is within the weapon's limits: this shot is the game's, which leads");
+        Check(near_.to == ShoulderTo::Game && near_.why[0], "the shells' speed not known, the target moves and is within the weapon's limits: this shot is the game's, and shows it");
         Check(wide.to == ShoulderTo::Lock && wide.bend.leadM == 0, "... past its limits: ours, at the target");
         ShoulderIn beam = Look(Toward(10), e, 1, 0);
         beam.learning = false;
