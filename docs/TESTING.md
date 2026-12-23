@@ -29,7 +29,7 @@ If you feel sick, stop. That is worth a report as well.
 **Alpha release candidate 1, "Grid 135 Cleanup" (v0.1.0-rc1):**
 
 - We finished Grid 135 Cleanup, reached the boss of Illegal Entry, played Destroy Artillery Installations and lost Destroy the Transport Helicopters. What comes after them we have not seen in VR.
-- We flew one AC, on two legs. On four legs, tank treads and reverse joints the height of your eyes and the arms are untested: tell us how they look.
+- We mostly fly one AC, on two legs. Reverse joints, four legs and tank treads play too, but the height of your eyes needs tuning on them, and on four legs and tank treads the arms move and aim by the game, not by your hands.
 - Only Quest Touch controllers are tested, over Virtual Desktop.
 - Far objects can jitter when you turn your head, now and then the whole picture flashes, and edges can look jagged. The hotfix is on the way.
 - The help with aiming does not see walls: a shot can go to an enemy behind one.

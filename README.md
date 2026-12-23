@@ -108,6 +108,26 @@ The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 Newest first. Everything here was watched in the headset. Unless a caption says otherwise, a clip is the flat game window,
 recorded on the PC; the pilot name is blurred.
 
+**Every kind of legs plays in VR.** These three clips are from the game's own training lessons, one eye's view, in the build we are testing now.
+
+<p align="center">
+  <img src="assets/legs-tank.gif" width="600" alt="From the head of a tank AC in yellow and green camouflage: both big arm guns fire side by side again and again and light up the floor">
+</p>
+
+*Tank treads (day two): low, heavy, and both guns at once.*
+
+<p align="center">
+  <img src="assets/legs-four.gif" width="600" alt="From the head of a four-legged AC: a long rifle comes up, crackles and fires down a long hall, and an explosion goes off at its end">
+</p>
+
+*Four legs (day two): a long rifle, a long hall, and something at the end of it that blows up.*
+
+<p align="center">
+  <img src="assets/legs-reverse-joint.gif" width="600" alt="From the head of a yellow AC on reverse joints: a rifle in each hand, a boost past a red wall of light through an explosion, and tracers passing on both sides">
+</p>
+
+*Reverse joints (day two): a rifle in each hand, both pointed by the player's own arms.*
+
 The next six clips are from real missions: the first four from Illegal Entry, the last two from Grid 135 Cleanup. They show
 the build we are testing now, one eye's view.
 
@@ -296,6 +316,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- ✅ **All leg types play in VR:** two legs, reverse joints, four legs and tank treads, tried in the game's own training lessons. The height of your
+  eyes needs some tuning. On four legs and tank treads the arms still move and aim by the game, not by your hands; that is being fixed (#59).
 - 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
   and weight for your guns come with it (#56, #57, #58).
 - ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
