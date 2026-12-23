@@ -112,7 +112,7 @@ Newest first. Everything here was watched in the headset. Unless a caption says 
 recorded on the PC; the pilot name is blurred.
 
 **Out of rounds? Slam the gun down on your hip.** An empty gun throws its magazine out, and fresh ones glow orange at your hips. Bring the gun
-down onto one of them and it is loaded, in less than half a second. By hand, with a magazine in your other hand, works too, and brings extra rounds.
+down onto one of them and it is loaded, in less than half a second. (In today's download you hold the gun's grip while you do it; the hotfix needs no button.) By hand, with a magazine in your other hand, works too, and brings extra rounds.
 
 <p align="center">
   <img src="assets/quick-reload.gif" width="600" alt="Magazines glow orange at both hips of the AC; the player lifts the empty rifle, slams it down onto the one on the right, comes up again and fires at once">
