@@ -6,6 +6,9 @@
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight with your
 hands: point the gun, swing the sword, load the magazine. The HUD and menus are on a curved screen in front of you.
 
+**[⬇ Download](https://github.com/endynamoo/rubiconvr/releases)** · **[🌐 The mod's page](https://endynamoo.github.io/poiesis/armored-core-6-vr/)** ·
+**[▶ A full mission](https://www.youtube.com/watch?v=WuAktipH0Jk)** · **[▶ Shorts](https://www.youtube.com/@sudosecretformula/shorts)**
+
 - **Can you play Armored Core 6 in VR?** Yes, with this mod, your own copy of the game on Steam and a PC VR headset. It is an early
   test version: expect jank.
 - **Which headsets?** It runs through OpenXR. We play it on a Quest 3 over Virtual Desktop; no other headset has been tried yet, so tell
@@ -36,6 +39,11 @@ It is for offline play only, and it is not signed yet, so Windows will warn you 
 **[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/acqev5nc0qg071nfcnm6b/ABbO-K3FdzSnSDMcTueWSOc?rlkey=qbtbiqemf8oyvfamqqiugg2pb&dl=0)**: the full first mission, a reel and ten short clips in 1080p with the game's own sound, 16 stills, key art in three sizes, a fact sheet
 and texts to use. Everything is real play, one eye of the headset's view, and has bright flashes. Feel free to use any GIF or clip from this page
 as well. A link back to the repo is appreciated.
+
+**Making a video?**
+- Start in the AC test to find your hands, then fly Grid 135 Cleanup, the mission we finished ourselves.
+- Read [what we know is broken](docs/TESTING.md#already-known) first, and please say that it is an early test version.
+- If something breaks on camera, the launcher's **Report** page packs what we need to fix it.
 
 ## Not a one-to-one conversion
 
@@ -68,11 +76,10 @@ Windows warns you, the game is not found, you want to do it by hand or take it o
 
 Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md)**. The launcher's **Controls** page shows the same.
 
-## Developer preview: the alpha is planned for Friday, December 25
+## Where it stands: the alpha is planned for Friday, December 25
 
-Rubicon Eyes is now a **developer preview**. The game's AC test plays in VR from inside your AC, and we test it in the
-headset every day (Quest 3 over Virtual Desktop). The first release candidate is out, and the **alpha is planned for Friday,
-December 25, 2026**.
+The first release candidate is out: the AC test and four missions play in VR from inside your AC. We test it in the headset
+every day (Quest 3 over Virtual Desktop), and the **alpha is planned for Friday, December 25, 2026**.
 
 **Working in the headset today:**
 - True native stereo: both eyes are drawn from the same moment of the game, not one after the other.
@@ -83,8 +90,7 @@ December 25, 2026**.
 - You reload by hand, with a magazine from your hip.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
-**Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions: four are fully playable in VR, and the next ones have to be tried.
+**Before the alpha:** what the first testers find, ACs that are not like ours (other legs, arms and weapons), and more missions.
 
 The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -281,6 +287,8 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-23, day two**
+- 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
+  full mission and how to get in. This README says where the mod stands today, and has a few tips for a video (#55).
 - 📣 **This page says what people look for:** Armored Core 6 in VR, and answers to the first questions (#54).
 
 **2026-12-22, day one**
