@@ -71,6 +71,10 @@ int main() {
         Check(k.errors.empty() && k.config.zeroShift && k.config.noPause && k.config.listTable && k.config.skipFirst == 12 &&
                   k.config.skipLast == 20,
               "run41's kit: zeroshift, nopause, lists, skiplists A B");
+        Check(ParseStereoConfig("eyes\nslotmap old\n").config.slotMapOld && !ParseStereoConfig("eyes\nslotmap new\n").config.slotMapOld &&
+                  !ParseStereoConfig("eyes\n").config.slotMapOld && !ParseStereoConfig("slotmap\n").errors.empty() &&
+                  !ParseStereoConfig("slotmap maybe\n").errors.empty(),
+              "slotmap: how the game's descriptors are noted (new by default)");
         Check(ParseStereoConfig("eyes\nunbound\n").config.unbound && !ParseStereoConfig("eyes\nunbound off\n").config.unbound &&
                   !ParseStereoConfig("eyes\n").config.unbound && !ParseStereoConfig("unbound maybe\n").errors.empty(),
               "unbound: the places nothing of the right eye binds (off by default)");

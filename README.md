@@ -211,6 +211,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   the AC's hand along and seats it with a thump. A thumb that just rests takes nothing. An empty weapon's trigger is kept
   from the game. Both controllers vibrate. `rubiconvr_reload.txt`; `sim` in it tries the gesture with made-up magazines
   ([docs/RELOAD.md](docs/RELOAD.md)) (#?).
+- 🧪 **True 3D in the missions:** a mission holds more camera values than the test arena, and a safety limit threw half of its frames back to a
+  flat picture. The limit now fits, and the search for those values runs on four threads instead of one (#?).
 - 🧪 **The hitch three times a second:** the mod's own safety check of the game's memory held the whole game up for about 15 ms, three times a second.
   Frames were lost, and the game's own arms flashed up in exactly those frames. It now takes a millionth of a second (#?).
 - 🧪 **The whole upper body is yours:** the chest stands upright under your head and the shoulders hold still on it. The game's own lean, recoil and
