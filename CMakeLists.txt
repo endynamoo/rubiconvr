@@ -531,6 +531,13 @@ rv_selftest(calm_selftest)
 rv_selftest(spatial_pass_selftest SOURCES src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp src/common/Log.cpp)
 target_compile_definitions(spatial_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
+# Each eye's own temporal inputs (docs/EYE-TEMPORAL.md), off by default: motion vectors from the eye's depth and its two
+# cameras, the jitter, the mask (upscale/TemporalMath.h), and the same on the GPU against the C++ on WARP.
+target_sources(rubiconvr PRIVATE src/upscale/TemporalPass.cpp)
+rv_selftest(temporal_math_selftest)
+rv_selftest(temporal_pass_selftest SOURCES src/upscale/TemporalPass.cpp src/common/Log.cpp)
+target_compile_definitions(temporal_pass_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(temporal_pass_selftest PRIVATE d3d12 dxgi)
 # --- end FSR per eye --------------------------------------------------------------------------
 # --- Flicker meter ------------------------------------------------------------------------------
 # Every pair of eye images looked at as it goes to the headset, both eyes at the full rate, and what the mod knows about
