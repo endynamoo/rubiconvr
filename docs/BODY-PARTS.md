@@ -39,7 +39,7 @@ and look askew. Both are to be measured for each weapon.
 
 `bare_hands off`: an empty hand points like a gun, as before. `any_parts off`: other lengths are refused and no arm is ever left alone,
 as before. `arms on` by itself now means the values the owner plays with: `at pose`, `aim_offset -22 0 0`, `arm_length 1.1`,
-`arm_stretch 0.4`, `torso_limit 180`, `muzzle 3.6 0.37 0`. Without the file the arms are off, as before.
+`arm_stretch 0.4`, `torso_limit 180`, `muzzle 3.6 0.37 0`: the same as what ships without a file (`src/common/ShippedSwitches.h`).
 
 ## The log
 
