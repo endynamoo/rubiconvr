@@ -465,8 +465,10 @@ struct Plan {
     int bone = -1;  // the one `why` is about
 };
 
-// How far from 1 the scale of a bone that is moved may be. The game's own animations go up to 1.11 (58 seconds of runs 75 to 81
-// named one: 1.1001 to 1.1102, none above); with 0.1 the arms stood still through the top of each.
+// How far from 1 the scale of a bone that is moved may be. With 0.1 the arms stood still in up to 97 frames of a second. The log
+// named 1.100 to 1.111 then (runs 76 to 82), but only the first bone past the limit, and each adds a hundredth at most (WholeQs):
+// further down it may be more, 1.22 at a hand (20 bones) and 1.26 at a finger's end at the very most. Where it comes from is not
+// settled: in runs 58 to 63 no arm bone was scaled in 3534 looks; since then it is on the bones we write, and stays for seconds.
 inline constexpr float kScaleOff = 0.2f;
 
 // The bone writes that turn the game's pose (`baseModel`, and `baseLocal` when the local array is there)

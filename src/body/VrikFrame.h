@@ -306,6 +306,7 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
 class ArmOffsets {
 public:
     static constexpr float kSameM = 0.0005f;
+    static constexpr float kOursShare = 0.01f;  // of its length: so near a place we wrote is ours (Wrote)
     static constexpr int kLooks = 5;          // a new length is believed after this many equal looks in a row
     static constexpr int kLongLooks = 60;     // ... a longer one after so many
     static constexpr double kGone = 1.0;      // seconds after the last longer arm until every length is the game's again
@@ -348,9 +349,11 @@ public:
                 const bool ownNow = !asked_ || (k < 2 && c.armLength >= 1.0f && Len(t) < Len(o.t));
                 const bool another = told_ && o.looks >= kLongLooks && !Wrote(o, t);
                 if (!o.have || (o.looks >= kLooks && ownNow) || another) {
-                    // The very first look may have ours in it already: the AC was found again in the same arrays.
+                    // The very first look may have ours in it already: the AC was found again in the same arrays. But as the
+                    // arms fade out ours comes down to the arm's own length: what is still as long as it was before is the game's.
                     const V3 rest = rig.restLocal[bone[k]].t;
-                    o.t = !o.have && told_ && Wrote(o, t) && Len(t - rest) > 0.001f ? rest : t;
+                    const bool before = Len(t - o.t) < Slack(o.t) && !Wrote(o, t, true);
+                    o.t = !o.have && told_ && Wrote(o, t) && !before && Len(t - rest) > 0.001f ? rest : t;
                     o.have = true;
                 }
                 if (!asked_ || Len(t - o.t) < kSameM) continue;
@@ -368,7 +371,7 @@ public:
     }
 
     // What was just put into the pose for these bones (their places in their parents), kept through Reset: what the game leaves
-    // standing is one of the last few of these, to the byte. Without a word of it the lengths are judged as before.
+    // standing is one of the last few of these, or nearly (Wrote). Without a word of it the lengths are judged as before.
     void Told(const BodyRig& rig, const std::vector<Qs>& posed) {
         if (!rig.Usable() || posed.size() != static_cast<size_t>(rig.n)) return;
         told_ = true;
@@ -391,9 +394,12 @@ private:
         V3 wrote[kWrites];
         uint32_t writes = 0;
     };
-    static bool Wrote(const Own& o, V3 t) {
+    // Ours is left standing a little changed: run65 had 2.860 and 2.558 m where we wrote 2.853 and 2.552. With half a millimetre to
+    // spare it was taken for another, longer part and made longer again: 1.21 times the arm (run65; run80 for 179 s, run81).
+    static float Slack(V3 t) { return std::max(kSameM, kOursShare * Len(t)); }
+    static bool Wrote(const Own& o, V3 t, bool exact = false) {
         for (uint32_t i = 0; i < std::min<uint32_t>(o.writes, kWrites); ++i)
-            if (Len(o.wrote[i] - t) < kSameM) return true;
+            if (Len(o.wrote[i] - t) < (exact ? kSameM : Slack(o.wrote[i]))) return true;
         return false;
     }
     static constexpr int kOwn = 3;  // the forearm's, the wrist's, the shoulder joint's

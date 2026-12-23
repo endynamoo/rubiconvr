@@ -289,6 +289,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   also where your AC does not face. What launches upward stays the game's; `assist shoulders off` leaves it out ([docs/AIM-ASSIST.md](docs/AIM-ASSIST.md)) (#50).
 - 🧪 **Your eyes at the right height on every AC (untested in the headset):** on four legs, tank treads and reverse joints the camera finds its own
   place from how the AC really stands; on two legs nothing changes ([docs/LEGS.md](docs/LEGS.md)) (#50).
+- 🧪 **Your arms keep their length (untested in the headset):** now and then one arm grew a tenth too long and stayed so, because the mod took
+  its own longer arm for a new part (#50).
 - 🧪 **Your arms stay yours on uneven ground (untested in the headset):** standing on a slope they let go to the game's animation and came
   back about once a second ([docs/LEGS.md](docs/LEGS.md)) (#50).
 - 🧪 **Hints in one piece (untested in the headset):** the mission's hint box was cut in two where the reticle's own layer began (#50).
