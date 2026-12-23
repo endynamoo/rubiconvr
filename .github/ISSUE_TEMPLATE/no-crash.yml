@@ -1,0 +1,50 @@
+name: It did not crash
+description: It ran. All went well, or something was wrong. Both help.
+title: "[Tested] "
+labels: ["tested"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A good run counts as much as a bad one: it tells us which PCs and headsets work. This page is public.
+  - type: dropdown
+    id: how
+    attributes:
+      label: How did it go?
+      options:
+        - All went well
+        - It ran, but something was wrong
+        - I could not play it (sick, too slow, controls)
+    validations:
+      required: true
+  - type: textarea
+    id: played
+    attributes:
+      label: What did you play, and for how long?
+      placeholder: "Garage, AC test, and the first mission twice. About an hour."
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What was wrong, if anything?
+      description: What you saw or felt, where, and whether it happens again.
+  - type: input
+    id: headset
+    attributes:
+      label: Headset, controllers, and how it is connected
+      placeholder: "Quest 3 with its own controllers, Virtual Desktop over Wi-Fi"
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card
+      placeholder: "RTX 4070"
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: The report (if you like)
+      description: Press Report in the launcher and drag the zip in here. With something wrong it helps a lot.

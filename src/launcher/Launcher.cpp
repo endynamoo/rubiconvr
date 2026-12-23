@@ -58,6 +58,8 @@
 #include "launcher/Ini.h"
 #include "launcher/InstallUi.h"
 #include "launcher/LaunchRules.h"
+#include "launcher/Report.h"
+#include "launcher/RunWatch.h"
 #include "launcher/SettingsStart.h"
 #include "launcher/Shell.h"
 #include "launcher/Start.h"
@@ -943,6 +945,13 @@ Outcome StartInVr(bool dryRun, const Status& status) {
     }
     Log("start: game process %lu created suspended, SteamAppId/SteamGameId 1888160", pi.dwProcessId);
 
+    // From here on a watcher outside the game sees how it ends (docs/CRASH-REPORT.md). The start never depends on it.
+    if (report::KnowsWords()) {
+        runwatch::Begin(pi.hProcess, pi.dwProcessId,
+                        {g_dataDir, L"", std::string(RUBICONVR_VERSION) + " (" + RUBICONVR_COMMIT + ")", report::StartedFromWindow(),
+                         [](const std::string& line) { Log("%s", line.c_str()); }});
+    }
+
     status(L"Loading Rubicon Eyes into the game...");
     // The mod sets this once its early hooks are in (the render size's monitor answers); the game
     // stays suspended until then, at most kReadyWaitMs.
@@ -990,6 +999,11 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
     }
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    // First of all: this may be the watcher beside the game (--watch), which is no launcher and opens no window.
+    if (int code = 0; report::ReportWords(argc, argv, code, [] { PutBackGraphics(); })) {
+        LocalFree(argv);
+        return code;
+    }
     bool dryRun = false, start = false, restore = false, scaleGiven = false, scaleBad = false;
     int scale = 0;
     ui::ShellWords words;

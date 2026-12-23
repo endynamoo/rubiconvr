@@ -22,8 +22,8 @@ enum class Where { Installed, Development, Unpacked, Alone };
 
 // `here`: the launcher's folder as Verify() saw it.
 inline Where WhereAmI(bool inModFolder, const install::Report& here) {
-    if (inModFolder) return Where::Installed;
     const bool list = here.list || !here.listError.empty();
+    if (inModFolder && (list || here.modThere)) return Where::Installed;  // else only the launcher is left there, after an uninstall
     if (!list) return here.modThere ? Where::Development : Where::Alone;
     const bool whole = here.list && here.Bad().empty();
     return whole ? Where::Unpacked : Where::Alone;  // damaged: as good as alone, Install gets a fresh one

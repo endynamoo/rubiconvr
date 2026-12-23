@@ -214,7 +214,7 @@ void Stages() {
     broken.files[0].state = install::State::Missing;
     unread.listError = "x";
     unread.modThere = true;
-    Check(WhereAmI(true, none) == Where::Installed && WhereAmI(false, dev) == Where::Development && WhereAmI(false, zip) == Where::Unpacked && WhereAmI(false, none) == Where::Alone &&
+    Check(WhereAmI(true, none) == Where::Alone && WhereAmI(true, zip) == Where::Installed && WhereAmI(true, unread) == Where::Installed && WhereAmI(false, dev) == Where::Development && WhereAmI(false, zip) == Where::Unpacked && WhereAmI(false, none) == Where::Alone &&
               WhereAmI(false, broken) == Where::Alone && WhereAmI(false, unread) == Where::Alone,
           "where the launcher lies: installed, a development build, an unpacked zip, alone");
     Check(setup::HandOver(Where::Unpacked, "0.1.0-rc1", zip) && setup::HandOver(Where::Alone, "0.1.0-rc0", zip), "the installed one, the same or newer, takes over");

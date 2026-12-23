@@ -240,16 +240,13 @@ bool WaitForOld() {
     return so;
 }
 
-bool PutAway(const std::wstring& exe) {
+bool ShowSelected(const std::wstring& path) {
     const Com com;
-    ComPtr<IFileOperation> operation;
-    ComPtr<IShellItem> item;
-    BOOL stopped = TRUE;
-    const bool done = SUCCEEDED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&operation))) &&
-                      SUCCEEDED(operation->SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOFX_RECYCLEONDELETE)) &&
-                      SUCCEEDED(SHCreateItemFromParsingName(exe.c_str(), nullptr, IID_PPV_ARGS(&item))) && SUCCEEDED(operation->DeleteItem(item.Get(), nullptr)) &&
-                      SUCCEEDED(operation->PerformOperations()) && SUCCEEDED(operation->GetAnyOperationsAborted(&stopped));
-    return done && !stopped && GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES;
+    PIDLIST_ABSOLUTE id = nullptr;
+    if (FAILED(SHParseDisplayName(Bare(path).c_str(), nullptr, &id, 0, nullptr))) return false;
+    const bool shown = SUCCEEDED(SHOpenFolderAndSelectItems(id, 0, nullptr, 0));
+    CoTaskMemFree(id);
+    return shown;
 }
 
 }  // namespace rv::install

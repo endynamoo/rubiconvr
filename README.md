@@ -217,6 +217,13 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **One button from the download to the game (untested in the headset):** the launcher has its own window now. The big button on its
+  first page says the next thing to do: Install, then Play, and Repair or Browse when something is missing, with one sentence on why. System
+  shows every check of your PC and takes the mod off again; Update asks GitHub only when you tell it to. Your own graphics settings
+  come back after each session ([docs/INSTALL.md](docs/INSTALL.md), [docs/LAUNCHER-DESIGN.md](docs/LAUNCHER-DESIGN.md)) (#?).
+- 🧪 **A crash leaves a report you can send (untested in the headset):** the launcher watches from outside how a run ends, and says so. Report
+  makes one zip of the logs with your name, PC and Steam account taken out; nothing is sent until you attach it yourself
+  ([docs/TESTING.md](docs/TESTING.md), [docs/CRASH-REPORT.md](docs/CRASH-REPORT.md)) (#?).
 - 🧪 **Nothing to set up, and pages for the rest (untested in the headset):** everything we play with is on from the first start, without a
   single file by hand. The launcher has pages for it: Graphics, Headset, Comfort, Combat and Controls, the guide with a picture for each
   movement. Reload on **Auto** gives you the game's own reload back, also in the middle of a mission. Switch files you wrote yourself still

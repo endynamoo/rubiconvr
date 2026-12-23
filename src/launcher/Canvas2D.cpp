@@ -60,7 +60,7 @@ struct Canvas2D::Parts {
     ComPtr<ID2D1RenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<ID2D1StrokeStyle> round;
-    // The file last drawn. A GIF's frames are often only what changed, so each is laid over the ones before it.
+    // The last eight files drawn, each kept open. A GIF's frames are often only what changed, so each is laid over the ones before it.
     struct Film {
         std::wstring file;
         ComPtr<IWICBitmapDecoder> decoder;
