@@ -36,6 +36,9 @@
 //   shot_start <ahead>       metres from the weapon bone: where on the barrel's line the bullet starts (never past the muzzle)
 //   wrist on|off, wrist_offset <pitch> <yaw> <roll> (with aim off), elbow <out> <down> <back>, hinge auto|x|y|z|-x|-y|-z
 //   limit <elbow min deg> <elbow max deg> <shoulder cone deg>, joint_speed <deg per second> (0: no limit)
+//   bare_hands on|off        a hand without a weapon follows the grip and has no ray (off: as if it held a gun)
+//   any_parts on|off         an arm part that is not as long as the skeleton says is learned, what is no arm is left to the game
+//                            (off: both are refused as torn looks); docs/BODY-PARTS.md
 //   fingers on|off, finger_deg <deg>, finger_flip on|off
 
 #include <cstdint>
@@ -77,7 +80,7 @@ inline const char* SpaceWord(Space s) { return s == Space::Local ? "local" : s =
 
 struct Config {
     bool probe = false, test = false, arms = false;
-    Hook at = Hook::Camera;
+    Hook at = Hook::Pose;
     bool write = true;  // `at none`: solve and publish, write nothing
     Space space = Space::Both;
     // test raise
@@ -92,8 +95,8 @@ struct Config {
     bool autoScale = true;
     float scale = 6.0f;
     float humanArm = 0.60f;  // the player's shoulder to grip, metres
-    float armLength = 1.0f;   // the AC's arm against the game's
-    float armStretch = 0.0f;  // and what it may add to that when the hand is out of reach
+    float armLength = 1.1f;   // the AC's arm against the game's [the owner's, run 63 on]
+    float armStretch = 0.4f;  // and what it may add to that when the hand is out of reach (`reach eased` only)
     bool freeReach = true;    // the hand on its goal, the body gives way (`reach`)
     float shoulderGive = 0.45f;  // metres
     float chestLeanDeg = 10;
@@ -117,7 +120,9 @@ struct Config {
     float torsoSlackDeg = 20;     // the head turns this far before the chest follows at once
     float wristOffset[3] = {};    // pitch, yaw, roll of the hand on the grip, degrees (the left hand mirrored)
     bool aim = true;              // the barrel along the controller's aim ray (needs wrist on)
-    float aimOffset[2][3] = {};   // by hand: pitch up, yaw right, roll clockwise, degrees
+    // By hand: pitch up, yaw right, roll clockwise, degrees. Between the controller's aim pose and how a hand holds a gun, so the
+    // same for every weapon [the owner's, run63].
+    float aimOffset[2][3] = {{-22, 0, 0}, {-22, 0, 0}};
     float steadyHz = 10.0f;       // the aim's One-Euro filter: the cutoff at rest (0: off) ...
     float steadyBeta = 2.0f;      // ... and what each degree per second adds to it (docs/HAND-RAY.md 3: why so little)
     float wristLimitDeg = 125.0f;  // the barrel's most angle from the forearm
@@ -129,6 +134,8 @@ struct Config {
     float muzzle[3] = {3.6f, 0.37f, 0.0f};
     float shotStart = 1.3f;  // where the bullet starts on that line: inside the gun (aim/BarrelAim.h ShotStart)
     float jointSpeed = 900;       // a bone's fastest turn as the player sees it, deg/s (0: no limit)
+    bool bareHands = true;        // a hand without a weapon follows the grip and points nowhere (off: as if it held a gun)
+    bool anyParts = true;         // other lengths than the rest pose's are learned, an arm that is none is left to the game
     bool fingers = false;
     float fingerDeg = 60.0f;
     bool fingerFlip = false;
@@ -355,6 +362,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
                 error("muzzle takes three distances in metres (ahead, up, right), each -20 to 20");
             }
         } else if (key == "shot_start") ranged(&c.shotStart, -5.0f, 20.0f);
+        else if (key == "bare_hands") onOff(&c.bareHands);
+        else if (key == "any_parts") onOff(&c.anyParts);
         else if (key == "fingers") onOff(&c.fingers);
         else if (key == "finger_deg") ranged(&c.fingerDeg, 0.0f, 120.0f);
         else if (key == "finger_flip") onOff(&c.fingerFlip);
@@ -407,6 +416,8 @@ inline ConfigParse ParseConfig(std::string_view text) {
         } else {
             r.notes += "; aim off: the hands lie as the grips are held";
         }
+        r.notes += c.bareHands ? "; a hand without a weapon follows the grip" : "; bare_hands off: an empty hand points like a gun";
+        if (!c.anyParts) r.notes += "; any_parts off";
         if (c.yawFromView && std::fabs(c.yawOffsetDeg) > 90 && std::fabs(c.yawOffsetDeg) < 270)
             r.notes += "; NOTE: that yaw_offset puts the hands behind the AC (0 is right: the body's yaw is its back's)";
     } else {

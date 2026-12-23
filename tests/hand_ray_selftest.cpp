@@ -220,7 +220,7 @@ int main() {
     const AcRig ac = MakeAc();
     const BodyRig rig = MakeBodyRig(ac.names, ac.parents, ac.rest);
     Check(rig.Usable(), "the AC's rig is usable");
-    const Config c = ParseConfig("arms on\nat pose\naim_steady off\n").config;
+    const Config c = ParseConfig("arms on\nat pose\naim_offset 0 0 0\narm_length 1\narm_stretch 0\naim_steady off\n").config;
     Check(c.aim && c.wrist, "aim is on with the arms unless the file says otherwise");
     const int weapon[2] = {FindBone(ac.names, "L_Weapon_00"), FindBone(ac.names, "R_Weapon_00")};
 
@@ -335,7 +335,7 @@ int main() {
 
     // ---- The offset, one hand at a time, live ----
     {
-        const Config k = ParseConfig("arms on\nat pose\naim_steady off\naim_offset right 10 -5 90\n").config;
+        const Config k = ParseConfig("arms on\nat pose\naim_offset 0 0 0\narm_length 1\narm_stretch 0\naim_steady off\naim_offset right 10 -5 90\n").config;
         Player p;
         Run run;
         for (int s = 0; s < 2; ++s) p.Point(s, 0, 0);
@@ -344,7 +344,7 @@ int main() {
         CheckUnder(Apart(l, {0, 0, 1}), 0.05, "aim_offset right: the left gun stays, degrees");
         Check(std::fabs(Deg(std::asin(r.y)) - 10) < 0.05f && std::fabs(Deg(std::atan2(r.x, r.z)) + 5) < 0.1f, "... the right one points 10 degrees higher and 5 to the left");
         Check(WorldUp(run.posed, weapon[1], 1, moments[0]).x > 0.98f, "... rolled a quarter turn clockwise: its upper side to the right");
-        const Config b = ParseConfig("arms on\nbarrel z -y\n").config;
+        const Config b = ParseConfig("arms on\naim_offset 0 0 0\narm_length 1\narm_stretch 0\nbarrel z -y\n").config;
         const Quat right = aim::BarrelInBone(b.barrel, b.barrelUp, 1), left = aim::BarrelInBone(b.barrel, b.barrelUp, 0);
         Check(Len(Rot(right, {1, 0, 0}) - V3{0, 0, 1}) < 1e-4f && Len(Rot(right, {0, 1, 0}) - V3{0, -1, 0}) < 1e-4f &&
                   Len(Rot(left, {1, 0, 0}) - V3{0, 0, 1}) < 1e-4f && Len(Rot(left, {0, 1, 0}) - V3{0, 1, 0}) < 1e-4f,
@@ -352,7 +352,7 @@ int main() {
         const Quat own = aim::BarrelInBone(c.barrel, c.barrelUp, 1);
         CheckUnder(Deg(QAngle(own, Quat{})), 0.01, "the default is the right weapon bone's own frame");
         const ConfigParse bad = ParseConfig("arms on\nbarrel x -x\naim_offset 1 2\nmuzzle 1\naim_steady 3\nwrist_limit 5\n");
-        Check(bad.config.barrel == 1 && bad.config.aimOffset[1][0] == 0 && bad.errors.find("line 2") != std::string::npos &&
+        Check(bad.config.barrel == 1 && bad.config.aimOffset[1][0] == -22 && bad.errors.find("line 2") != std::string::npos &&
                   bad.errors.find("line 3") != std::string::npos && bad.errors.find("line 4") != std::string::npos &&
                   bad.errors.find("line 5") != std::string::npos && bad.errors.find("line 6") != std::string::npos,
               "half a word is said and ignored");
@@ -361,7 +361,7 @@ int main() {
     // ---- Without an aim pose, and with aim off: the hand as the grip is held, whatever the game does with its own ----
     {
         for (int way = 0; way < 2; ++way) {
-            const Config k = way == 0 ? c : ParseConfig("arms on\nat pose\naim off\n").config;
+            const Config k = way == 0 ? c : ParseConfig("arms on\nat pose\naim_offset 0 0 0\narm_length 1\narm_stretch 0\naim off\n").config;
             Player p;
             for (int s = 0; s < 2; ++s) p.Point(s, 10, 5);
             V3 fingers[2];
@@ -557,7 +557,7 @@ int main() {
         g.Step(XrToward(-170, 0), 1.0f / 90, hz, beta);
         CheckUnder(Deg(QAngle(g.q, XrToward(-170, 0))), 0.01, "a jump (a recentre) is taken at once");
         // Through the whole solve: the gun is as steady as the filter.
-        const Config k = ParseConfig("arms on\nat pose\naim_steady 4 0.6\n").config;
+        const Config k = ParseConfig("arms on\nat pose\naim_offset 0 0 0\narm_length 1\narm_stretch 0\naim_steady 4 0.6\n").config;
         Player p;
         Run run;
         float swing = 0;
