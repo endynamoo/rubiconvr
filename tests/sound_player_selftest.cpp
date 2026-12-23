@@ -1,10 +1,11 @@
 // The mod's one sound thread (src/sound/Player.h), run for a few seconds with sources that play SILENCE: who gets a
 // turn and when, making only while nothing plays, the output opened, stopped and left alone, the vibrations, the end.
-// Without a sound output (a build server) the parts that need one are skipped. Run: build\bin\sound_player_selftest.exe
+// Without a sound output (a build server) the parts that need one are skipped, with --no-output here too. Run: build\bin\sound_player_selftest.exe
 #include <windows.h>
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "common/Exiting.h"
@@ -62,9 +63,9 @@ bool Until(const std::atomic<int>& n, int atLeast, int ms) {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     char text[128];
-    const bool device = rv::sound::TryOutput(text, sizeof(text));
+    const bool device = rv::sound::TryOutput(text, sizeof(text)) && !(argc > 1 && std::strcmp(argv[1], "--no-output") == 0);
     std::printf("      the default output: %s\n", text);
 
     rv::sound::ConnectPlaying(&Playing);
@@ -119,6 +120,10 @@ int main() {
         Check(Until(g_a.rendered, stopped + 4800, 2000), "it starts again");
     } else {
         std::printf("      no output here: its part is skipped\n");
+        // The thread asks a source once a second whether it is audible; it must have seen that it was, or there is nothing to silence. The
+        // second look counts: the first may have asked before.
+        const int looks = g_a.settings, turns = g_a.steps;
+        Check(Until(g_a.settings, looks + 2, 5000) && g_a.steps > turns, "audible: its turns go on without an output");
     }
     const int silenced = g_a.silenced;
     g_a.audible = false;
