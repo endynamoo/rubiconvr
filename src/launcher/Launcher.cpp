@@ -1,5 +1,5 @@
 // RubiconVR.exe: the Rubicon Eyes launcher. This file is the start itself and the command line; the window is Shell.cpp,
-// its pages Pages.cpp (docs/LAUNCHER-DESIGN.md). START, or --start:
+// its pages Pages.cpp (docs/LAUNCHER-DESIGN.md). Play, or --start:
 //   1. finds the game through Steam's libraries (Vdf.h);
 //   2. refuses while Easy Anti-Cheat, the game itself, or no Steam is running (detection only:
 //      it never stops, changes or blocks Easy Anti-Cheat; LaunchRules.h);
@@ -27,7 +27,7 @@
 // printing each step. The log: %LOCALAPPDATA%\RubiconVR\launcher.log.
 // Other switches: --scale N (saves the percentage, 50..200 in steps of 10; with --dry-run only used
 // for that run), --restore-graphics (puts the first GraphicsConfig.xml backup back), --page NAME (opens the window there),
-// --shot NAME FILE.png [--percent 150] (draws that page into a picture, with example values; starts, reads and changes nothing).
+// --shot NAME FILE.png [--percent 150] [--tall] (draws that page into a picture, with example values; starts, reads and changes nothing).
 //
 // Small patterns follow Genkō: Fallen Tsushima's launcher (endynamoo/tsushimavr, MIT, same author),
 // src/launcher/Launcher.cpp at commit 088f0ed6b: the Steam folder search (FindGame), the process
@@ -138,6 +138,9 @@ std::atomic<int> g_scale{100};  // the game's resolution in percent of the heads
 
 std::wstring DataDir() { return g_dataDir; }
 
+static std::atomic<bool> g_logStopped{false};
+void StopLog() { g_logStopped = true; }
+
 void Log(_Printf_format_string_ const char* fmt, ...) {
     char line[2048];
     va_list args;
@@ -150,7 +153,7 @@ void Log(_Printf_format_string_ const char* fmt, ...) {
     const size_t n = logformat::Stamp(stamped, sizeof(stamped), now.wHour, now.wMinute, now.wSecond,
                                       now.wMilliseconds, line);
     OutputDebugStringA(stamped);
-    if (g_dataDir.empty()) return;
+    if (g_dataDir.empty() || g_logStopped) return;
     const std::wstring path = g_dataDir + L"launcher.log";
     WIN32_FILE_ATTRIBUTE_DATA info{};
     if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) && info.nFileSizeLow > (1u << 20)) {
@@ -191,7 +194,7 @@ void OpenOutput() {
 
 // --- Finding the game ---------------------------------------------------------------------
 
-Game FindGame() {
+static Game FindInSteam() {
     Game game;
     wchar_t steamPath[MAX_PATH]{};
     DWORD size = sizeof(steamPath);
@@ -220,6 +223,19 @@ Game FindGame() {
         }
         Log("find: but %s is missing", Utf8(dir + launch::kGameExe).c_str());
     }
+    return game;
+}
+
+// The folder the player chose (launcher.ini "game_dir"), when Steam's own lists do not name the game.
+Game FindGame() {
+    Game game = FindInSteam();
+    if (!game.dir.empty()) return game;
+    const std::wstring chosen = Wide(ini::Get(ReadText(g_dataDir + L"launcher.ini"), "game_dir").value_or(""));
+    if (chosen.empty()) return game;
+    const std::wstring dir = WithSlash(chosen);
+    const bool there = Exists(dir + launch::kGameExe);
+    Log("find: launcher.ini's game_dir %s: %s", Utf8(dir).c_str(), there ? "the game is there" : "no game there");
+    if (there) game.dir = dir, game.exe = dir + launch::kGameExe;
     return game;
 }
 
@@ -947,8 +963,8 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool dryRun = false, start = false, restore = false, scaleGiven = false, scaleBad = false;
-    int scale = 0, percent = 100;
-    std::wstring page, picture;
+    int scale = 0;
+    ui::ShellWords words;
     for (int i = 1; argv && i < argc; ++i) {
         if (launch::IEquals(argv[i], L"--dry-run")) {
             dryRun = true;
@@ -964,12 +980,14 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
             scale = static_cast<int>(n < 0 ? 0 : (n > 1000 ? 1000 : n));
             ++i;
         } else if (launch::IEquals(argv[i], L"--page") && i + 1 < argc) {
-            page = argv[++i];
+            words.page = argv[++i];
         } else if (launch::IEquals(argv[i], L"--shot") && i + 2 < argc) {
-            page = argv[i + 1], picture = argv[i + 2];
+            words.page = argv[i + 1], words.picture = argv[i + 2];
             i += 2;
         } else if (launch::IEquals(argv[i], L"--percent") && i + 1 < argc) {
-            percent = _wtoi(argv[++i]);
+            words.percent = _wtoi(argv[++i]);
+        } else if (launch::IEquals(argv[i], L"--tall")) {
+            words.tall = true;
         }
     }
     LocalFree(argv);
@@ -1005,12 +1023,11 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         Print(outcome.message);
         return outcome.started ? 0 : 2;
     }
-    ui::ShellWords words;
-    words.page = page, words.picture = picture, words.percent = percent;
-    if (!picture.empty()) {
+    if (!words.picture.empty()) {
+        StopLog();  // it changes nothing, not even the log
         OpenOutput();
         const std::wstring said = ui::ShotPage(words);
-        Print(said.empty() ? L"Drawn: " + picture : said);
+        Print(said.empty() ? L"Drawn: " + words.picture : said);
         return said.empty() ? 0 : 1;
     }
     return ui::RunShell(instance, words);

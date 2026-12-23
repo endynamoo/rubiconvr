@@ -88,6 +88,7 @@ struct Host {
     virtual void KeepOpen(std::wstring why) = 0;
 
     virtual const Places& Where() const = 0;
+    virtual void FindAgain() = 0;                         // the game's folder, after launcher.ini's game_dir was written
     virtual bool GameRunning() = 0;                       // asks Windows each time: not in Show()
     virtual bool Open(const std::wstring& what) = 0;      // a folder, a file or an https:// address
     virtual bool Copy(const std::wstring& text) = 0;      // to the clipboard

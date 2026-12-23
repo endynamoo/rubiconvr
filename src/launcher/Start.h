@@ -21,6 +21,7 @@ bool Exists(const std::wstring& path);
 std::string ReadText(const std::wstring& path);                             // empty when missing or over 16 MB
 bool WriteWhole(const std::wstring& path, const std::string& bytes);        // never a half-written file
 void Log(_Printf_format_string_ const char* fmt, ...);                                             // %LOCALAPPDATA%\RubiconVR\launcher.log
+void StopLog();                                                             // after an uninstall: nothing writes it again
 
 std::wstring ExeDir();   // the launcher's own folder, with its backslash
 std::wstring DataDir();  // %LOCALAPPDATA%\RubiconVR\ (empty when Windows does not tell)
@@ -31,7 +32,7 @@ struct Game {
     std::wstring exe;  // dir + armoredcore6.exe
     size_t librariesSearched = 0;
 };
-Game FindGame();
+Game FindGame();  // Steam's libraries; else launcher.ini's game_dir, the folder the player chose
 std::vector<std::wstring> RunningPrograms();
 bool GameRunning();
 
