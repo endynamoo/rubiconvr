@@ -187,6 +187,16 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **Flicker in missions, the last of it (untested in the headset as a build):** a thread of ours sat on processors the game keeps for its own
+  threads, so now and then its own camera got through and the picture jumped. Moved off them in the running game, a whole mission held 72 pictures a
+  second without a hitch; the build now does that by itself ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+- 🧪 **Cutscenes, menus and the garage on a curved screen (untested in the headset):** bent round you like the HUD; `curve off` in
+  `rubiconvr_vr_ui.txt` flattens both ([docs/VR-UI.md](docs/VR-UI.md)) (#?).
+- 🧪 **A sword worth swinging (untested in the headset):** a full swing now takes 5000 AP instead of 1000 ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)) (#?).
+- 🧪 **The rifle never leaves you waiting (untested in the headset):** if you do not rack it after the magazine, it racks itself after 1.5 s, not
+  4. By hand, and quickly, still brings the extra rounds ([docs/RELOAD-PARTS.md](docs/RELOAD-PARTS.md)) (#?).
+- 🧪 **Hints in one piece (untested in the headset):** the mission's hint box was cut in two where the reticle's own layer began (#?).
+- ✅ **Repair kit and scan from the headset:** right stick up and down (#?).
 - 🧪 **Your right eye in every frame of a mission (untested in the headset):** the mod took the game's long pauses for waiting, and in the
   first mission 2 to 9 of 100 frames came without a new right eye. It now looks at how long the game really waits
   ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).

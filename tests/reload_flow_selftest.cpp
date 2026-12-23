@@ -45,9 +45,16 @@ const char* Name(Event e) {
 
 // A player and an AC: hands in cm from the neck (x right, y up, z ahead), fists upright; the AC somewhere in the world,
 // turned, maybe moving. Each arm's well is under its own fist, as `sim`'s is.
+// The hands here take their time: a part waits 4 s for them. The default has a test of its own (PartsTrouble).
+Config Slow() {
+    Config c;
+    c.partsWait = 4;
+    return c;
+}
+
 struct Play {
     ReloadFlow flow;
-    Config c;
+    Config c = Slow();
     Mode mode = Mode::Play;
     V3 hand[2];
     bool rest[2] = {}, trigger[2] = {}, tracked[2] = {true, true}, well[2] = {true, true};
@@ -297,7 +304,7 @@ void Words() {
     Check(wrong == 7 && p.config.quick == 0.3f && p.config.slam == 120 && p.config.bonus == 0.15f && p.config.flick == 0 && p.config.pair == 0.3f,
           "... and each wrong value is refused");
     p = ParseConfig("");
-    Check(p.config.parts && p.config.partsZone == 14 && p.config.gripRoom == 10 && p.config.slide && p.config.partsWait == 4 && p.config.perfectParts == 1.2f && Has(p.notes, "a cover is a slide: pulled back and let go, 14 cm") &&
+    Check(p.config.parts && p.config.partsZone == 14 && p.config.gripRoom == 10 && p.config.slide && p.config.partsWait == 1.5f && p.config.perfectParts == 1.2f && Has(p.notes, "a cover is a slide: pulled back and let go, 14 cm") &&
               Has(p.notes, "within 1.2 s"),
           "the weapon's own parts are worked by hand without a word");
     p = ParseConfig("parts off\nparts_zone 12\ngrip_room 4\nslide off\nparts_wait 6\nperfect_parts off\nparts_haptics 0.5");
@@ -311,7 +318,7 @@ void Words() {
     Check(ParseConfig("").config.learn && !p.config.learn && p.errors.empty() && p.others.empty() && Has(p.notes, "learn off"),
           "`learn off`: no reload ever runs by itself, not even to learn from");
     p = ParseConfig("parts_zone 90\nparts_wait 0\nperfect_parts soon");
-    Check(Has(p.errors, "line 1: ") && Has(p.errors, "line 2: ") && Has(p.errors, "line 3: ") && p.config.partsZone == 14 && p.config.partsWait == 4 &&
+    Check(Has(p.errors, "line 1: ") && Has(p.errors, "line 2: ") && Has(p.errors, "line 3: ") && p.config.partsZone == 14 && p.config.partsWait == 1.5f &&
               p.config.perfectParts == 1.2f,
           "... wrong values are refused: a part always shuts by itself in the end");
     p = ParseConfig("reach lots\nzone neck\nmagazine 4\nlock 9\nwithhold maybe\n");
@@ -3145,6 +3152,7 @@ void PartsTrouble() {
     {
         // Nobody comes.
         Play p;
+        p.c.partsWait = Config{}.partsWait;
         Ready(&p, 1, Cover(1));
         const float at = p.now;
         float took = 0;
@@ -3153,7 +3161,7 @@ void PartsTrouble() {
             if (p.loads[1] == 0) took = p.now - at;
         };
         p.Run(5);
-        Check(p.loads[1] == 1 && !p.Last().byHand && !p.Last().perfect && took > 3.9f && took < 4.2f, "nobody comes: after 4 s it shuts by itself, loaded");
+        Check(p.loads[1] == 1 && !p.Last().byHand && !p.Last().perfect && took > 1.4f && took < 1.7f, "nobody comes: after 1.5 s it shuts by itself, loaded");
         Play q;
         Ready(&q, 1, Cover(1));
         Over(&q, 1);

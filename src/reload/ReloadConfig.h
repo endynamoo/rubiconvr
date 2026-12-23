@@ -79,7 +79,7 @@ struct Config {
     float partsZone = 14;            // cm beside a part's way in which a hand is on it; more where the plan is not sure
     float gripRoom = 10;             // cm past that in which the hand's grip is the part's, not its shoulder weapon's
     bool slide = true;               // a cover the game lifts off the gun stays on it and is pulled back instead (PartSlide.h)
-    float partsWait = 4;             // s until a part nobody comes to shuts by itself
+    float partsWait = 1.5f;          // s until a part nobody comes to shuts by itself (run81: with 4 the gun was dead that long in a fight, 5 times in 15)
     float perfectParts = 1.2f;       // s after the slam in which a part has to be struck shut for the bonus; 0: the slam alone
     float partsHaptics = 1;          // 0..2: the parts' vibrations, on top of `haptics`
     // The rest.
