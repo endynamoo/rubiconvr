@@ -4,19 +4,22 @@
 first-person head camera with 6DOF head tracking and room scale, the HUD and menus in front of you, and
 motion controls to fly and fight with your hands.
 
-## 🚀 The first version comes out tonight: alpha release candidate 1
+## 🚀 Tonight: "Grid 135 Cleanup", the first version you can download
 
-**Tonight, December 22, 2026, you can download Rubicon Eyes for the first time**, as an alpha **release candidate**. It will
-be on the [releases page](https://github.com/endynamoo/rubiconvr/releases).
+**A job offer, pilot.** The mod cleared its first mission in VR today, Grid 135 Cleanup, and the update is named after it. Now we
+hire you to clean up after us.
 
-**We are looking for testers.** Expect crashes, and please go and find them: play the AC test and the first missions, bring
-your own AC with its legs and weapons, take the headset off and on, tab out, play for a long time.
+- **The job:** alpha release candidate 1 of Rubicon Eyes, out tonight, December 22, 2026, on the
+  [releases page](https://github.com/endynamoo/rubiconvr/releases).
+- **The area:** the whole game. It should be fully playable, but expect jank at the moment. We have finished one mission in the
+  headset ourselves; everything behind it is open ground.
+- **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
+  and on, tab out, play for a long time.
+- **The report:** open an [issue](https://github.com/endynamoo/rubiconvr/issues) with what you did, your headset and your graphics
+  card. It did not crash for you? Tell us that too.
+- **The pay:** a cleaner grid for everyone who comes after you, and our thanks.
 
-- **It crashed or something looked wrong?** Tell us in an [issue](https://github.com/endynamoo/rubiconvr/issues): what you
-  did, your headset and your graphics card.
-- **It did not crash?** Tell us that too, with what you played and on what.
-
-It is unfinished, it is for offline play only, and it is not signed yet, so Windows will warn you before it starts.
+It is for offline play only, and it is not signed yet, so Windows will warn you before it starts.
 
 ## Not a one-to-one conversion
 
@@ -44,7 +47,7 @@ planned for Friday, December 25, 2026**.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions: the first one loads and plays in VR, but not smoothly yet.
+then the missions: the first one is finished in VR, and the next ones have to follow.
 
 Until the release candidate is up there is nothing to download yet. Its code lands here in a pull request first. The plan is
 in [docs/DESIGN.md](docs/DESIGN.md).
@@ -203,6 +206,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 **2026-12-22, day one**
 
 The ✅ lines were seen in the headset on the day-one test build; their code lands in pull requests still to come.
+- 📣 **The first version is called "Grid 135 Cleanup"**, after the first mission finished in VR. The whole game should be playable; expect
+  jank. (#47)
+- ✅ **The first mission is finished in the headset, from its start to its end.** It ran at about 75 to 100 frames a second, up from about 45,
+  with short hitches that we are working on. (#47)
 - 📣 **The first version comes out tonight, as an alpha release candidate, and we are looking for testers.** (#46)
 - ✅ **The flicker is gone, in the build being tested now.** One of the mod's own safety checks held the whole game up three times a second, and in
   exactly those frames the game's own arms flashed up. It now takes next to no time, and your arms stay with your hands. (#45)
