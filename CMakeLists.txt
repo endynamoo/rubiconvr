@@ -567,7 +567,7 @@ target_link_libraries(spatial_pass_selftest PRIVATE d3d12 dxgi)
 rv_selftest(edges_pass_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/common/Log.cpp)
 rv_selftest(eye_upscale_selftest SOURCES src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
     src/upscale/StereoUpscale.cpp src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp
-    src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp)
+    src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp src/upscale/DlssStereo.cpp src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp)
 # The same passes on the PC's own GPU: figures against a supersampled made-up scene, pictures of the headset's image from raw eye
 # images, and the time each pass takes (tools/edge_tune.cpp); built only when asked for.
 add_executable(edge_tune EXCLUDE_FROM_ALL tools/edge_tune.cpp src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp
@@ -598,7 +598,8 @@ target_compile_definitions(eye_temporal_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINM
 target_link_libraries(eye_temporal_proof PRIVATE d3d12 dxgi version wintrust crypt32)
 # The same scene through the real stereo path (upscale/StereoUpscale.cpp): every word, both eyes, and whether their histories mix.
 rv_selftest(eye_path_proof SOURCES src/upscale/StereoUpscale.cpp src/upscale/EdgesPass.cpp src/upscale/SpatialPass.cpp src/upscale/CalmPass.cpp
-    src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp)
+    src/upscale/EyeTemporal.cpp src/upscale/TemporalPass.cpp src/upscale/EyeUpscaler.cpp src/upscale/FfxLoader.cpp src/upscale/CheckedDll.cpp
+    src/upscale/DlssStereo.cpp src/upscale/DlssEyes.cpp src/upscale/DlssLoad.cpp)
 set_target_properties(eye_path_proof PROPERTIES EXCLUDE_FROM_ALL ON)
 target_include_directories(eye_path_proof PRIVATE third_party/fidelityfx/include ${RV_SMAA_INCLUDES})
 target_compile_definitions(eye_path_proof PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
