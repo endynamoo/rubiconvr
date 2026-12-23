@@ -84,10 +84,14 @@ int main() {
             all = all && p.errors.empty() && p.settings.dlssPreset == preset;
         }
         Check(all, "each mode and preset by its name");
-        p = ParseEyeOut("dlss 2\ndlss_mode ultra\ndlss_mode\ndlss_preset E\ndlss_preset 11\ndlss_single maybe\n");
-        Check(p.errors.size() == 6 && p.settings.mode == EyeMode::Off && p.settings.dlssMode == DlssMode::Auto &&
+        const EyeOutSettings none = ParseEyeOut("dlss_flip none").settings, x = ParseEyeOut("dlss_flip x").settings,
+                             y = ParseEyeOut("dlss_flip Y").settings, xy = ParseEyeOut("dlss_flip xy").settings;
+        Check(!none.dlssFlipX && !none.dlssFlipY && x.dlssFlipX && !x.dlssFlipY && !y.dlssFlipX && y.dlssFlipY && xy.dlssFlipX && xy.dlssFlipY,
+              "the jitter's signs");
+        p = ParseEyeOut("dlss 2\ndlss_mode ultra\ndlss_mode\ndlss_preset E\ndlss_preset 11\ndlss_single maybe\ndlss_flip z\n");
+        Check(p.errors.size() == 7 && !p.settings.dlssFlipX && p.settings.mode == EyeMode::Off && p.settings.dlssMode == DlssMode::Auto &&
                   p.settings.dlssPreset == kDlssPresetK && !p.settings.dlssSingle,
-              "six wrong lines: six errors, nothing changed");
+              "seven wrong lines: seven errors, nothing changed");
         p = ParseEyeOut("dlss\nspatial\n");
         Check(p.settings.mode == EyeMode::Spatial, "the last mode wins");
         Check(std::string(EyeModeName(EyeMode::Dlss)) == "dlss", "its name");

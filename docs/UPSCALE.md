@@ -186,7 +186,7 @@ change nothing.
 | `steady <0..0.95>` | With `spatial`: each eye's image is mixed with its own last ones, turned with the camera | 0 |
 | `far <10..1000>` | `steady`: metres; while the camera travels, nearer things keep no history | 100 |
 | `depth probe` | Logs what the game does with the scene's depth target (read-only; "Each eye's depth" below) | off |
-| `dlss_mode`, `dlss_preset`, `dlss_single` | With `dlss`: [DLSS.md](DLSS.md) | `auto`, `K`, `off` |
+| `dlss_mode`, `dlss_preset`, `dlss_single`, `dlss_flip` | With `dlss`: [DLSS.md](DLSS.md) | `auto`, `K`, `off`, `none` |
 
 ### Offline results (2026-12-22)
 

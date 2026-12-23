@@ -421,8 +421,9 @@ int main(int argc, char** argv) {
     Check(DebugErrors() == 0, "no error from the debug layer");
 
     // --- DLAA ---
-    NewWords("dlss\ndlss_mode dlaa\ndlss_preset L\nsharpness 0\n");
+    NewWords("dlss\ndlss_mode dlaa\ndlss_preset L\ndlss_flip y\nsharpness 0\n");
     Pair(kW, kH);
+    Check(g_dlss.seen[0].back().jitter.x == -0.25f && g_dlss.seen[0].back().jitter.y == -0.375f, "dlss_flip y: only the jitter's y has the other sign");
     Check(Shows(Pair(kW, kH), kBlue, kBlueRight) && g_dlss.makes == 2 && g_dlss.out == g_dlss.render && g_dlss.preset == kDlssPresetL,
           "DLAA and another preset, live: made again, the output the render's size, no RCAS");
 

@@ -185,8 +185,9 @@ void ReadSettings(const char* why) {
             static_cast<double>(g_set.soften), static_cast<double>(g_set.steady), static_cast<double>(g_set.farM),
             g_set.mode == EyeMode::Spatial ? "" : "; they work with `spatial` only");
     if (g_set.mode == EyeMode::Dlss)
-        Log("upscale: `dlss`: mode %s, preset %s%s", DlssModeName(g_set.dlssMode), DlssPresetName(g_set.dlssPreset),
-            g_set.dlssSingle ? ", single frames as a test" : "");
+        Log("upscale: `dlss`: mode %s, preset %s%s%s%s", DlssModeName(g_set.dlssMode), DlssPresetName(g_set.dlssPreset),
+            g_set.dlssSingle ? ", single frames as a test" : "", g_set.dlssFlipX ? ", jitter x flipped" : "",
+            g_set.dlssFlipY ? ", jitter y flipped" : "");
     SayDlss();
     depthprobe::SetOn(g_set.depthProbe);
 }
@@ -808,6 +809,8 @@ void Record(ID3D12GraphicsCommandList* list, int listIndex, const stereo::EyeIma
                 x.frame.gameReset = false;
                 have = g_scene.fill(list, e, pair[e], plans[e], &x);
             }
+            if (byDlss && g_set.dlssFlipX) x.jitter.x = -x.jitter.x;
+            if (byDlss && g_set.dlssFlipY) x.jitter.y = -x.jitter.y;
             const uint32_t code = !have ? 0u : byDlss ? dlss::path::Dispatch(e, x) : g_fsr->Dispatch(e, x);
             // Nothing for this image, or DLSS's very first one: EASU for it, and all goes on.
             const bool show = have && code == 0 && (!byDlss || dlss::path::Show(e));

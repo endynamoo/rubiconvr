@@ -71,7 +71,8 @@ An example from the self-test: an eye keeps 1118 x 1207 pixels and the headset w
 2234 x 2414. NGX itself is asked which render sizes a mode takes (3.2.2); if ours is not among them the next mode is tried, and then `spatial`.
 
 Other words: `dlss_preset K` (default), `J`, `L`, `M` or `default`, NVIDIA's models. K is their default for all modes but Performance, and lighter than L and M.
-`dlss_single on` is the test above. All of them are read again while you play; `dlss` itself has to be in the file when the game starts.
+`dlss_single on` is the test above. `dlss_flip x`, `y` or `xy` tells DLSS the jitter with the other sign, for a picture that shakes: by the guide's words (3.7.3)
+ours is right as it is, but nobody could look. All of them are read again while you play; `dlss` itself has to be in the file when the game starts.
 
 ## In the code
 
@@ -152,14 +153,14 @@ fetch the public files.
 
 ## Tested, 2026-12-23
 
-On a PC with an AMD card, with Direct3D's debug layer.
+On a PC without an NVIDIA card, with Direct3D's debug layer.
 
 | Test | What it shows |
 |---|---|
 | `dlss_math_selftest` | The words, the fallback, modes and sizes, flags, what inputs must be, and every reason why not |
 | `dlss_eyes_selftest` | Against a stand-in for the table: two features, each eye its own textures, jitter, vectors and new starts, never both mixed; NGX not touched without an NVIDIA card, file or folder; features released before NGX stops |
 | `stereo_upscale_selftest` | The stereo path itself on the graphics card, with a stand-in that paints one colour: each eye gets its own picture, `spatial` whenever DLSS has nothing or refuses, live changes, no error from the debug layer. With AMD's DLL beside it, `fsr` runs through the same place for real |
-| `dlss_ngx_selftest` (only with `RUBICONVR_DLSS=ON`) | NVIDIA's real library linked in. Its helpers write our values under the right names; on this PC the mod says "not NVIDIA's (vendor 0x1002)" within a millisecond, with nothing of NVIDIA's loaded. Asked all the same, NGX answers "platform error" and "feature not supported" and comes back at once |
+| `dlss_ngx_selftest` (only with `RUBICONVR_DLSS=ON`) | NVIDIA's real library linked in. Its helpers write our values under the right names; on this PC the mod says "the graphics card is not NVIDIA's" within a millisecond, with nothing of NVIDIA's loaded. Asked all the same, NGX answers "platform error" and "feature not supported" and comes back at once |
 
 The last one makes two features and draws eight frames if it finds an RTX card and `nvngx_dlss.dll` beside it. That part has never run.
 
@@ -169,6 +170,6 @@ The last one makes two features and draws eight frames if it finds an RTX card a
   game's process.
 - That NGX takes our project id, and that it finds the DLL in the mod's folder.
 - The render sizes a mode really takes. Ours have to be at least half of the output; the guide does not promise that for every mode.
-- The signs of the jitter and of the vectors. A wrong one shakes or smears the picture, and only looking at it shows which.
+- The signs of the jitter and of the vectors. A wrong one shakes or smears the picture, and only looking at it shows which (`dlss_flip`).
 - Whether the first picture is really bad, whether K is the best model for this game, and the picture in motion.
 - The answers for an old driver, an old card and a denied program: the texts are tested, the cases are not.

@@ -111,6 +111,7 @@ struct EyeOutSettings {
     DlssMode dlssMode = DlssMode::Auto;     // by the size the headset asks for
     uint32_t dlssPreset = kDlssPresetK;     // the model
     bool dlssSingle = false;                // a test: DLSS on the finished image alone, without depth or motion
+    bool dlssFlipX = false, dlssFlipY = false;  // the jitter told to DLSS with the other sign (nobody could try which is right)
 };
 
 struct EyeOutParse {
@@ -196,6 +197,7 @@ inline bool DllName(const std::string& s) {
 //   dlss_mode auto|dlaa|quality|balanced|performance   `dlss`: how far it stretches (default auto: what the headset asks for)
 //   dlss_preset K|J|L|M|default  `dlss`: the model (default K)
 //   dlss_single on|off           `dlss`: a test, on the finished image alone (default off: spatial until depth and motion come)
+//   dlss_flip none|x|y|xy        `dlss`: a test, for a picture that shakes: the jitter it is told, with the other sign (default none)
 inline EyeOutParse ParseEyeOut(std::string_view text) {
     using namespace eyeoutdetail;
     EyeOutParse r;
@@ -306,6 +308,15 @@ inline EyeOutParse ParseEyeOut(std::string_view text) {
             }
             if (known) r.notes.push_back("dlss_preset " + o);
             else error("dlss_preset takes K, J, L, M or default");
+        } else if (key == "dlss_flip") {
+            const std::string o = w.size() == 2 ? Lower(w[1]) : std::string();
+            if (o == "none" || o == "x" || o == "y" || o == "xy") {
+                s.dlssFlipX = o[0] == 'x';
+                s.dlssFlipY = o.back() == 'y';
+                r.notes.push_back("dlss_flip " + o);
+            } else {
+                error("dlss_flip takes none, x, y or xy");
+            }
         } else if (key == "dlss_single") {
             const std::string o = w.size() == 2 ? Lower(w[1]) : std::string();
             if (o == "on" || o == "off") {
