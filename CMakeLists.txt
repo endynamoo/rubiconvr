@@ -765,6 +765,11 @@ rv_selftest(settings_pages_selftest)
 target_compile_definitions(settings_pages_selftest PRIVATE RV_GUIDE="${CMAKE_SOURCE_DIR}/CONTROLS.md")
 # The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
 rv_selftest(launcher_shell_selftest)
+# The canvas that really draws (src/launcher/Canvas2D.cpp), in memory.
+rv_selftest(launcher_canvas_selftest)
+target_sources(launcher_canvas_selftest PRIVATE src/launcher/Canvas2D.cpp)
+target_compile_definitions(launcher_canvas_selftest PRIVATE NOMINMAX UNICODE _UNICODE RV_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
+target_link_libraries(launcher_canvas_selftest PRIVATE d2d1 dwrite windowscodecs ole32)
 # Installing, updating and removing the mod, and the checks before a start (src/launcher/Install.h, Update.h,
 # Preflight.h, Setup.h): files in memory, a made-up GitHub.
 rv_selftest(install_selftest)

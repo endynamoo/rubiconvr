@@ -7,8 +7,6 @@
 #include "mod_version.h"
 
 1 ICON "rubiconvr.ico"
-// The mark on the first page (Canvas2D::Mark).
-2 RCDATA "eye.png"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION RUBICONVR_RC_VERSION

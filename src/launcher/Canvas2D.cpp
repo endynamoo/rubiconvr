@@ -60,27 +60,69 @@ struct Canvas2D::Parts {
     ComPtr<ID2D1RenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<ID2D1StrokeStyle> round;
-    ComPtr<IWICBitmapSource> mark;       // the drawn eye out of our own resources (Launcher.rc), as it is
-    ComPtr<ID2D1BitmapBrush> markBrush;  // the same in the size last asked for, for `target`
-    UINT markPixels = 0;
-
-    bool LoadMark() {
-        if (mark) return true;
-        HMODULE self = GetModuleHandleW(nullptr);
-        HRSRC found = FindResourceW(self, MAKEINTRESOURCEW(2), RT_RCDATA);
-        HGLOBAL held = found ? LoadResource(self, found) : nullptr;
-        void* bytes = held ? LockResource(held) : nullptr;
-        ComPtr<IWICStream> stream;
+    // The file last drawn. A GIF's frames are often only what changed, so each is laid over the ones before it.
+    struct Film {
+        std::wstring file;
         ComPtr<IWICBitmapDecoder> decoder;
+        UINT count = 0, width = 0, height = 0;
+        int at = -1;  // the frame `pixels` shows
+        std::vector<uint32_t> pixels;
+    };
+    std::vector<Film> films;
+
+    static UINT Number(IWICMetadataQueryReader* reader, const wchar_t* name) {
+        PROPVARIANT v;
+        PropVariantInit(&v);
+        const UINT n = !reader || FAILED(reader->GetMetadataByName(name, &v)) ? 0 : v.vt == VT_UI2 ? v.uiVal : v.vt == VT_UI1 ? v.bVal : 0;
+        PropVariantClear(&v);
+        return n;
+    }
+    Film* Open(const std::wstring& file) {
+        for (Film& film : films) {
+            if (film.file == file) return film.count ? &film : nullptr;
+        }
+        if (films.size() >= 8) films.erase(films.begin());
+        films.emplace_back();
+        Film& film = films.back();
+        film.file = file;
+        ComPtr<IWICMetadataQueryReader> reader;
+        ComPtr<IWICBitmapFrameDecode> first;
+        UINT count = 0;
+        if (FAILED(wic->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &film.decoder)) ||
+            FAILED(film.decoder->GetFrameCount(&count)) || !count || FAILED(film.decoder->GetFrame(0, &first)) ||
+            FAILED(first->GetSize(&film.width, &film.height)))
+            return nullptr;
+        if (SUCCEEDED(film.decoder->GetMetadataQueryReader(&reader))) {  // a GIF's whole picture may be larger than its first frame
+            film.width = std::max(film.width, Number(reader.Get(), L"/logscrdesc/Width"));
+            film.height = std::max(film.height, Number(reader.Get(), L"/logscrdesc/Height"));
+        }
+        if (film.width > 4096 || film.height > 4096) return nullptr;
+        film.count = count;
+        return &film;
+    }
+    // Lays the next frame over what is there.
+    bool Next(Film& film) {
         ComPtr<IWICBitmapFrameDecode> frame;
-        ComPtr<IWICFormatConverter> pixels;
-        return bytes && SUCCEEDED(wic->CreateStream(&stream)) &&
-               SUCCEEDED(stream->InitializeFromMemory(static_cast<BYTE*>(bytes), SizeofResource(self, found))) &&
-               SUCCEEDED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder)) &&
-               SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&pixels)) &&
-               SUCCEEDED(pixels->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
-                                            WICBitmapPaletteTypeCustom)) &&
-               SUCCEEDED(pixels.As(&mark));
+        ComPtr<IWICMetadataQueryReader> reader;
+        ComPtr<IWICFormatConverter> plain;
+        UINT w = 0, h = 0;
+        const UINT next = static_cast<UINT>(film.at + 1);
+        if (next == 0) film.pixels.assign(static_cast<size_t>(film.width) * film.height, 0);
+        if (FAILED(film.decoder->GetFrame(next, &frame)) || FAILED(frame->GetSize(&w, &h)) || FAILED(wic->CreateFormatConverter(&plain)) ||
+            FAILED(plain->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+            return false;
+        frame->GetMetadataQueryReader(&reader);  // none in a PNG or a JPG: at 0, 0
+        const UINT left = Number(reader.Get(), L"/imgdesc/Left"), top = Number(reader.Get(), L"/imgdesc/Top");
+        if (left + w > film.width || top + h > film.height) return false;
+        std::vector<uint32_t> part(static_cast<size_t>(w) * h);
+        if (FAILED(plain->CopyPixels(nullptr, w * 4, static_cast<UINT>(part.size() * 4), reinterpret_cast<BYTE*>(part.data())))) return false;
+        for (UINT y = 0; y < h; ++y) {
+            for (UINT x = 0; x < w; ++x) {
+                if (const uint32_t pixel = part[static_cast<size_t>(y) * w + x]; pixel >> 24) film.pixels[static_cast<size_t>(top + y) * film.width + left + x] = pixel;
+            }
+        }
+        film.at = static_cast<int>(next);
+        return true;
     }
     std::vector<uint8_t> pixels;
     int width = 0, height = 0;
@@ -191,7 +233,7 @@ bool Canvas2D::Start(int width, int height, float scale, Color ground) {
     if (!Ready() || width <= 0 || height <= 0) return false;
     Parts& p = *p_;
     if (!p.bitmap || p.width != width || p.height != height || !p.target) {
-        p.target.Reset(), p.brush.Reset(), p.markBrush.Reset(), p.bitmap.Reset();
+        p.target.Reset(), p.brush.Reset(), p.bitmap.Reset();
         p.width = width, p.height = height;
         const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                                                         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
@@ -216,7 +258,7 @@ bool Canvas2D::Finish() {
     Parts& p = *p_;
     if (!p.target) return false;
     if (FAILED(p.target->EndDraw())) {
-        p.target.Reset(), p.markBrush.Reset();  // made again at the next Start
+        p.target.Reset();  // made again at the next Start
         return false;
     }
     const UINT stride = static_cast<UINT>(p.width) * 4;
@@ -320,27 +362,26 @@ void Canvas2D::Solid(const Shape& shape, Color color) {
     }
 }
 
-void Canvas2D::Mark(Point center, float radius, float strength) {
+bool Canvas2D::Picture(const std::wstring& file, int frame, const Rect& box) {
     Parts& p = *p_;
-    if (!p.target || radius <= 0 || !p.LoadMark()) return;
-    const UINT pixels = static_cast<UINT>(std::ceil(2 * radius * p.scale));
-    if (!p.markBrush || p.markPixels != pixels) {
-        // Made smaller by averaging, once for each size: the drawing's fine lines would flicker otherwise.
-        ComPtr<IWICBitmapScaler> scaler;
-        ComPtr<ID2D1Bitmap> bitmap;
-        const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
-        p.markBrush.Reset(), p.markPixels = pixels;
-        if (FAILED(p.wic->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(p.mark.Get(), pixels, pixels, WICBitmapInterpolationModeFant)) ||
-            FAILED(p.target->CreateBitmapFromWicBitmap(scaler.Get(), &props, &bitmap)) ||
-            FAILED(p.target->CreateBitmapBrush(bitmap.Get(), &p.markBrush))) {
-            p.markBrush.Reset();
-            return;
+    if (!p.target || box.w <= 0 || box.h <= 0) return false;
+    Parts::Film* film = p.Open(file);
+    if (!film) return false;
+    const int want = std::max(0, frame) % static_cast<int>(film->count);
+    if (want < film->at) film->at = -1;  // from the start again
+    while (film->at < want) {
+        if (!p.Next(*film)) {
+            film->count = 0;  // damaged: not tried again
+            return false;
         }
     }
-    const float unit = 2 * radius / static_cast<float>(pixels);  // of the picture's pixels, in ours
-    p.markBrush->SetTransform(D2D1::Matrix3x2F::Scale(unit, unit) * D2D1::Matrix3x2F::Translation(center.x - radius, center.y - radius));
-    p.markBrush->SetOpacity(std::clamp(strength, 0.0f, 1.0f));
-    p.target->FillEllipse({{center.x, center.y}, radius, radius}, p.markBrush.Get());
+    ComPtr<ID2D1Bitmap> bitmap;
+    const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    if (FAILED(p.target->CreateBitmap({film->width, film->height}, film->pixels.data(), film->width * 4, props, &bitmap))) return false;
+    const float w = static_cast<float>(film->width), h = static_cast<float>(film->height), fit = std::min(box.w / w, box.h / h);
+    const Point c = box.Center();
+    p.target->DrawBitmap(bitmap.Get(), p.OnPixels({c.x - w * fit / 2, c.y - h * fit / 2, w * fit, h * fit}), 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    return true;
 }
 
 void Canvas2D::PushClip(const Rect& box) {
