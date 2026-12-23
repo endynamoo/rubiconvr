@@ -177,7 +177,7 @@ std::vector<Pending> g_pending;
 uint32_t g_shots = 0, g_shotLines = 0, g_shotLinesCut = 0;
 SlotTally g_tally[bridge::kSlots];
 FlightScan g_flight(layout::kBulletSize);
-vrik::Solution g_solution;  // 23 KB: the thread's, not its stack's
+vrik::Solution g_solution;  // 63 KB: the thread's, not its stack's
 
 // The emitters as last looked at: a shot's is the one that is new, or was filled again.
 struct SeenEmitter {

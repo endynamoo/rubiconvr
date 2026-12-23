@@ -67,9 +67,15 @@ struct Off {
     int refused = 0, torn = 0;
 };
 
-// The made-up AC, with the helpers a sword or the armour hangs on.
+// The made-up AC, with the helpers a sword or the armour hangs on. Another one while `g_made` says so: as many bones as run90's four legs and
+// tank had in play, its parts' before the arms' (so that those have the numbers over 255).
+struct Made {
+    rv::legs::Kind kind = rv::legs::Kind::Two;
+    size_t bones = 0;
+};
+Made g_made;
 rv::legged::Ac MakeAc() {
-    rv::legged::Ac a = rv::legged::Make(rv::legs::Kind::Two);
+    rv::legged::Ac a = rv::legged::Make(g_made.kind, g_made.bones ? rv::legged::Near(g_made.kind) : rv::legged::Shape{}, g_made.bones ? g_made.bones - 4 : 0, g_made.bones > 0);
     for (const char* p : {"L_", "R_"}) {
         const Qs w = a.model[a.Find(std::string(p) + "Wrist")], u = a.model[a.Find(std::string(p) + "UpperArm")];
         a.Add(std::string(p) + "HandTwist", std::string(p) + "ForeArm", w.t, w.q);
@@ -416,6 +422,23 @@ int main() {
         const float seen = std::max(was.seen[0].gunM, was.seen[1].gunM), quiet = std::max(is.seen[0].gunM, is.seen[1].gunM);
         if (k.breaks) Check(seen > 0.3f, "the log's look at the drawn hand and gun tells the old fault");
         CheckUnder(quiet, 0.002, "... and says nothing now, metres");
+    }
+    for (const auto& [kind, bones] : {std::pair{rv::legs::Kind::Four, 264}, std::pair{rv::legs::Kind::Tank, 304}, std::pair{rv::legs::Kind::Tank, kMostBones}}) {
+        std::printf("---- %s with %d bones ----\n", rv::legs::KindText(kind), bones);
+        g_made = {kind, static_cast<size_t>(bones)};
+        for (const Fire how : {Fire::Some, Fire::Left, Fire::Jump}) {
+            Stage was("grip game\n"), is("");
+            if (how == Fire::Some) Check(is.rig.Usable() && is.rig.n == bones && is.rig.arm[1].finger[4][2] > 255, "(the right hand's bones have numbers over 255)");
+            const Played a = Play(&was, how), b = Play(&is, how);
+            Say("until run89, the burst", a.burst);
+            Say("now, the burst", b.burst);
+            Check(a.burst.gunM > 0.3f && b.learned, "(the old way takes the gun out of the hand; now its hold is learned)");
+            together(b);
+            CheckUnder(std::max(b.burst.ray, b.after.ray), 1.0, "the barrel off the controller's ray, deg");
+        }
+        const Swung is = Turning(true, false);
+        Check(is.worst < 0.1f && is.again == 8, "a facing that snaps to the side: solved again each time, the arms stay where the pilot has them");
+        g_made = {};
     }
     {
         std::printf("---- light weapon weight, as it ships ----\n");

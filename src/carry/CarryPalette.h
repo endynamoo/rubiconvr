@@ -7,10 +7,11 @@
 // a wrist of its own (Solution::awayHand, awayWrist), and every bone below the elbow goes along with one of the two.
 // The arm's own palettes are never touched by this. Pure: carry_pose_selftest.
 
+#include <algorithm>
 #include <cstdint>
-#include <cstring>
 
 #include "body/PaletteMath.h"
+#include "body/PerBone.h"
 #include "body/VrikMath.h"
 #include "body/VrikSolution.h"
 
@@ -19,14 +20,17 @@ namespace rv::carry {
 // One answer's stowed weapons, by bone.
 struct Carried {
     bool any = false;
-    uint8_t of[vrik::kMostBones] = {};  // 1: goes with the left arm's weapon, 2: the right's, 0: neither is away, or not below an elbow
-    body::Qs to[vrik::kMostBones];      // model space
+    int n = 0;                   // the skeleton's bones, while a weapon is away: `of` is theirs
+    body::PerBone<uint8_t> of;   // 1: goes with the left arm's weapon, 2: the right's, 0: neither is away, or not below an elbow
+    body::PerBone<body::Qs> to;  // model space, of those that go with one
 };
 
 inline void CarriedBones(const vrik::Solution& s, Carried* out) {
     out->any = false;
-    std::memset(out->of, 0, sizeof(out->of));
+    out->n = 0;
     if (s.bones <= 0 || s.bones > vrik::kMostBones || (!s.away[0] && !s.away[1])) return;
+    out->n = s.bones;
+    std::fill_n(&out->of[0], out->n, uint8_t{0});
     // Every bone keeps its place against the hand (or the wrist) as the game's own pose has it.
     for (int side = 0; side < 2; ++side) {
         const int hand = s.handBone[side], wrist = s.wristBone[side];
@@ -61,7 +65,7 @@ inline int WeaponOf(const palette::Learned& l, const Carried& c) {
     for (int i = 0; i < l.count && static_cast<size_t>(i) < l.bone.size(); ++i) {
         const int b = l.bone[i];
         if (b < 0) continue;
-        if (b >= vrik::kMostBones || !c.of[b] || (side && c.of[b] != side)) return 0;
+        if (b >= c.n || !c.of[b] || (side && c.of[b] != side)) return 0;
         side = c.of[b];
     }
     return side;
@@ -70,8 +74,9 @@ inline int WeaponOf(const palette::Learned& l, const Carried& c) {
 // palette::MovesTo for such a palette. `drawn`: the snapshot the palette was made from.
 inline void CarriedMoves(const palette::Pose& drawn, const Carried& c, int side, int n, palette::Moves* out) {
     uint8_t moved[vrik::kMostBones];
-    for (int b = 0; b < vrik::kMostBones; ++b) moved[b] = c.of[b] == side ? 1 : 0;
-    palette::MovesTo(drawn, c.to, moved, n < vrik::kMostBones ? n : vrik::kMostBones, out);
+    n = std::min(n, c.n);
+    for (int b = 0; b < n; ++b) moved[b] = c.of[b] == side ? 1 : 0;
+    palette::MovesTo(drawn, c.to, moved, n, out);
 }
 
 }  // namespace rv::carry

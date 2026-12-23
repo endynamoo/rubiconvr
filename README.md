@@ -321,6 +321,8 @@ headset; 🧪 means built and tested but not tried in the headset yet.
 - 📣 **The flicker hotfix is on the way:** we found what made far objects jitter and the picture flash, and it is gone in the headset. Smoother edges
   and weight for your guns come with it (#56, #57, #58).
 - ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed
+- 🧪 **Your own arms on four legs and tank treads (untested in the headset):** those ACs have more bones than the mod had room for, 264 and 304;
+  now there is room for 512, and the log says which reason it is when an AC keeps the game's arms ([docs/LEGS.md](docs/LEGS.md#5-what-run90-showed-and-what-it-did-not-2026-12-23)).
 - 🧪 **Your gun stays in your hand while you fire on the move (untested in the headset):** in a long burst the game rewrites only part of the arm, and the gun and the fingers slid off
   the hand; now each weapon has one hold, learned once. And a quick step to the side no longer swings your arms round you for one picture
   ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#14-the-hold-of-a-weapon-2026-12-23-after-runs-88-and-89)).

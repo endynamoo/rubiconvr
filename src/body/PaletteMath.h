@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "body/BodyPose.h"
+#include "body/PerBone.h"
 
 namespace rv::palette {
 
@@ -46,7 +47,7 @@ using body::Qs;
 using body::Xf;
 using camwrite::V3;
 
-inline constexpr int kBones = 256;        // the AC's skeletons have 133 to 136 [live, run32]
+inline constexpr int kBones = body::kMostAcBones;
 inline constexpr int kMostEntries = 256;  // entries of one palette
 inline constexpr float kDeg = 57.29577951308232f;
 
@@ -243,7 +244,7 @@ inline void LoadRun(const float* f, size_t n, const Run& r, std::vector<Xf>* out
 
 // ---- A pose, and the spaces a palette can be in --------------------------------------------------------------
 
-struct Pose {
+struct PoseHead {
     uint64_t frame = 0;  // a counter of the snapshots
     int64_t qpc = 0;
     int n = 0;           // bones
@@ -252,7 +253,16 @@ struct Pose {
     bool hasCam = false;
     V3 cam;              // the camera's place (for a camera-relative palette)
     Xf world;            // the physics module: its quaternion and its position (the model's origin)
-    Xf model[kBones];
+};
+struct Pose : PoseHead {
+    body::PerBone<Xf> model;  // its `n` bones; what is behind them is nothing
+    Pose() = default;
+    Pose(const Pose& o) : PoseHead(o) { model.Take(o.model, o.n); }
+    Pose& operator=(const Pose& o) {
+        PoseHead::operator=(o);
+        if (this != &o) model.Take(o.model, o.n);
+        return *this;
+    }
 };
 
 enum class Space : uint8_t {
@@ -1043,7 +1053,7 @@ inline Learned LearnStatic(const std::vector<Xf>& e, const Run& r, const StaticM
     l.ib.resize(e.size());
     l.how.assign(e.size(), How::None);
     l.set = m.set;
-    l.at.assign(p.model, p.model + p.n);
+    l.at.assign(&p.model[0], &p.model[0] + p.n);
     const Xf v = SpaceXf(m.space, p, found);
     auto bind = [&](int i, int b) { return Mul(e[i], Inverse(Mul(p.model[b], v))); };
     for (size_t i = 0; i < e.size(); ++i) {
@@ -1069,7 +1079,7 @@ inline Learned LearnMoving(const Track& t, const Run& r, const Xf* refInv, const
     l.count = t.Entries();
     l.space = t.Fixed();
     l.moving = true;
-    l.at.assign(t.First().model, t.First().model + t.First().n);
+    l.at.assign(&t.First().model[0], &t.First().model[0] + t.First().n);
     l.bone.assign(static_cast<size_t>(l.count), -1);
     l.ib.resize(static_cast<size_t>(l.count));
     l.how.assign(static_cast<size_t>(l.count), How::None);
@@ -1495,7 +1505,7 @@ template <class EntryOf>
 inline void PoseOf(const Learned& l, const Xf& v, const std::vector<int16_t>& parents, EntryOf entry, Pose* p, BoneSet* measured) {
     const int n = std::min(p->n, static_cast<int>(parents.size()));
     const Xf back = Inverse(v);
-    const std::vector<Xf> old(p->model, p->model + n);
+    const std::vector<Xf> old(&p->model[0], &p->model[0] + n);
     std::vector<uint8_t> done(static_cast<size_t>(n), 0);
     std::vector<Xf> first(static_cast<size_t>(n));
     *measured = BoneSet{};
@@ -1618,14 +1628,30 @@ inline int PickPose(const Fit* fits, int n) {
 }
 
 // One frame's moved bones: where each goes in model space (M'), and the change that is (D = M^-1 x M').
-struct Moves {
+struct MovesHead {
     bool ok = false;
     int n = 0;
     int moved = 0;
-    uint8_t on[kBones] = {};
-    Xf to[kBones];
-    Xf d[kBones];
     uint8_t curled = 0;  // the left hand's fingers (1), the right's (2) are bent by the answer: else they go with the hand as drawn
+};
+struct Moves : MovesHead {
+    // Its `n` bones; what is behind them is nothing.
+    body::PerBone<uint8_t> on;
+    body::PerBone<Xf> to, d;
+    Moves() = default;
+    Moves(const Moves& o) : MovesHead(o) { Take(o); }
+    Moves& operator=(const Moves& o) {
+        MovesHead::operator=(o);
+        if (this != &o) Take(o);
+        return *this;
+    }
+
+private:
+    void Take(const Moves& o) {
+        on.Take(o.on, o.n);
+        to.Take(o.to, o.n);
+        d.Take(o.d, o.n);
+    }
 };
 // From the pose an arm solve started from and the pose it made (both in model space).
 inline void MakeMoves(const Qs* source, const Qs* solved, int n, Moves* out) {

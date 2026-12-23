@@ -3,6 +3,7 @@
 // The palette self-tests' synthetic AC: a small skeleton with the names the code looks for, poses of it, parts with
 // binds of their own, and their palettes' entries as the theory has them (body/PaletteMath.h).
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -169,6 +170,26 @@ inline Rig MakeAcRig() {
         r.refInv.push_back(Inverse(rv::body::FromQs(model[i])));
     }
     return r;
+}
+
+// The same AC with its parts' own bones, `most` in all, on its hips and numbered before the chest: the arms have the numbers above them
+// (run90's tank in play has 304).
+inline Rig WithParts(const Rig& r, int most) {
+    const int more = std::max(0, most - r.N()), at = r.Find("Root_Rot_XYZ") >= 0 ? r.Find("Root_Rot_XYZ") : r.Find("Spine1");
+    Rig big;
+    const auto moved = [&](int b) { return b >= at ? b + more : b; };
+    for (int i = 0; i < r.N(); ++i) {
+        for (int k = 0; i == at && k < more; ++k)
+            big.Add(("AP_LG_1510_" + std::to_string(100 + k)).c_str(), r.Find("Pelvis"), {0.7f + 0.01f * k, 0.3f * (k % 7), 0.2f * (k % 5)}, Turn({0, 0.6f, 0.8f}, 3.0f * k));
+        const Qs& x = r.rest[i];
+        big.Add(r.names[i].c_str(), r.parents[i] < 0 ? -1 : moved(r.parents[i]), x.t, x.q);
+    }
+    std::vector<Qs> model(big.rest.size());
+    for (int i = 0; i < big.N(); ++i) {
+        vrik::ModelFromLocal(big.rest, big.parents, i, &model[i]);
+        big.refInv.push_back(Inverse(rv::body::FromQs(model[i])));
+    }
+    return big;
 }
 
 // A pose: every joint turned from its rest by up to `amount` degrees (the fingers only when `fingers`), at a place.

@@ -69,7 +69,7 @@ inline BackRig MakeBackRig(const std::vector<std::string>& names, const std::vec
     using namespace vrik;
     BackRig h;
     if (!rig.Usable() || names.size() != parents.size() || static_cast<size_t>(rig.n) != names.size() || rig.chest < 0 || rig.chest >= rig.n) {
-        h.why = "the skeleton has no chest with two arms and a head";
+        h.why = rig.Usable() ? "the skeleton has no chest that carries both arms" : rig.why;
         return h;
     }
     h.fwd = UnitOr({rig.front.x, 0, rig.front.z}, h.fwd);
@@ -319,7 +319,8 @@ public:
     // there and leaves its place (run64 [live], body/VrikFrame.h ArmOffsets), so the weapon would hang beside its hand for
     // good once we let go. The model array the game composes anew each frame. Nothing hangs from these bones.
     void Put(const BackRig& h, const vrik::BodyRig& rig, vrik::Solution* out) const {
-        std::memset(out->below, 0, sizeof(out->below));
+        const size_t n = static_cast<size_t>(std::clamp(rig.n, 0, vrik::kMostBones));
+        std::fill_n(out->below, n, uint8_t{0});
         for (int w = 0; w < kWeapons; ++w) {
             out->away[w] = s_[w].shown ? 1 : 0;
             if (!s_[w].shown) continue;
@@ -332,7 +333,7 @@ public:
             if (s_[w].extra >= 0) out->moved[s_[w].extra] &= static_cast<uint8_t>(~vrik::kMovedLocal);
         }
         if (!out->away[0] && !out->away[1]) return;
-        for (size_t b = 0; b < h.below.size() && b < static_cast<size_t>(vrik::kMostBones); ++b) out->below[b] = h.below[b];
+        for (size_t b = 0; b < h.below.size() && b < n; ++b) out->below[b] = h.below[b];
     }
 
     // The bone `carrier` names, when it may be moved: below that arm's elbow, and the hand does not hang from it. -1: none.

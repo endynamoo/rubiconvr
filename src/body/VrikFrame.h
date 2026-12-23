@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "aim/BarrelAim.h"
@@ -64,6 +65,9 @@ struct BodyRig {
     V3 hinge[2];                             // the elbow's hinge in the upper arm's own frame
     V3 coneLocal[2];                         // the rest upper arm's direction in the shoulder joint's frame
     int coneBone[2] = {-1, -1};
+    // Why no arms can be put on it ("": they can): in a few words that stay, and all of it with the names and the numbers.
+    const char* why = "no skeleton was looked at yet";
+    std::string whyAll = why;
 
     bool Usable() const { return n > 0 && n <= kMostBones && arm[0].Usable() && arm[1].Usable() && head >= 0; }
 };
@@ -82,16 +86,54 @@ inline V3 RestHinge(const std::vector<Qs>& rest, const ArmBones& a) {
     return {0, 0, h.z < 0 ? -1.0f : 1.0f};
 }
 
+// What an arm lacks ("": nothing): FindArm's rule (body/VrikMath.h) in words.
+inline std::string ArmLacks(const std::vector<std::string>& names, const std::vector<int16_t>& parents, int side) {
+    const std::string p = side == 0 ? "L_" : "R_";
+    const int upper = FindBone(names, p + "UpperArm"), fore = FindBone(names, p + "ForeArm"), hand = FindBone(names, p + "Hand");
+    if (upper < 0) return "no " + p + "UpperArm";
+    if (fore < 0) return "no " + p + "ForeArm";
+    if (hand < 0) return "no " + p + "Hand";
+    if (!IsUnder(parents, fore, upper)) return p + "ForeArm does not hang from " + p + "UpperArm";
+    if (!IsUnder(parents, hand, fore)) return p + "Hand does not hang from " + p + "ForeArm";
+    return FindArm(names, parents, side).Usable() ? "" : p + "Wrist is not between " + p + "ForeArm and " + p + "Hand";
+}
+
+// Each reason for itself: run90's log named four at once, and the one it was could only be guessed from the bone count.
+inline void SayWhyNot(const std::vector<std::string>& names, const std::vector<int16_t>& parents, BodyRig* r) {
+    r->why = "";
+    r->whyAll.clear();
+    const auto add = [&](const char* why, const std::string& all) {
+        if (!r->why[0]) r->why = why;
+        r->whyAll += (r->whyAll.empty() ? "" : "; ") + all;
+    };
+    if (r->n > kMostBones)
+        add("the skeleton has more bones than there is room for", "it has " + std::to_string(r->n) + " bones, and there is room for " + std::to_string(kMostBones));
+    if (r->head < 0) add("the skeleton has no Head bone", "it has no Head bone");
+    for (int side = 0; side < 2; ++side) {
+        const std::string lacks = ArmLacks(names, parents, side);
+        if (!lacks.empty()) add(side == 0 ? "the skeleton has no whole left arm" : "the skeleton has no whole right arm", std::string(side == 0 ? "its left" : "its right") + " arm is not whole: " + lacks);
+    }
+}
+
 inline BodyRig MakeBodyRig(const std::vector<std::string>& names, const std::vector<int16_t>& parents, const std::vector<Qs>& rest) {
     BodyRig r;
     const int n = static_cast<int>(std::min({names.size(), parents.size(), rest.size()}));
-    if (n <= 0 || static_cast<size_t>(n) != parents.size()) return r;
+    if (n <= 0 || static_cast<size_t>(n) != parents.size()) {
+        r.why = parents.empty() ? "the skeleton has no bones" : "the skeleton's rest pose or its bones' names could not be read";
+        r.whyAll = "of its " + std::to_string(parents.size()) + " bones the rest pose has " + std::to_string(rest.size()) + ", and " + std::to_string(names.size()) + " have a name";
+        return r;
+    }
     r.parents = parents;
     r.restLocal.assign(rest.begin(), rest.begin() + n);
     r.restModel.resize(static_cast<size_t>(n));
     std::vector<int> depth(static_cast<size_t>(n), 0);
     for (int i = 0; i < n; ++i) {
-        if (!ModelFromLocal(r.restLocal, parents, i, &r.restModel[i])) return BodyRig{};  // a loop or a bad parent
+        if (!ModelFromLocal(r.restLocal, parents, i, &r.restModel[i])) {  // a loop or a bad parent
+            BodyRig none;
+            none.why = "the skeleton's bones are no tree";
+            none.whyAll = "bone " + std::to_string(i) + " of its " + std::to_string(n) + " hangs from no other, or from itself";
+            return none;
+        }
         for (int p = parents[i]; p >= 0; p = parents[p]) ++depth[i];
         r.order.push_back(i);
     }
@@ -99,6 +141,7 @@ inline BodyRig MakeBodyRig(const std::vector<std::string>& names, const std::vec
     r.n = n;
     r.head = FindBone(names, "Head");
     for (int side = 0; side < 2; ++side) r.arm[side] = FindArm(names, parents, side);
+    SayWhyNot(names, parents, &r);
     if (!r.Usable()) return r;
     auto tree = [&](int root) {
         std::vector<int> t;
@@ -1120,7 +1163,7 @@ inline bool MakeSolution(const BodyRig& rig, const GamePose& pose, const std::ve
     s->tickMs = tickMs;
     ++s->count;
     s->bones = plan.ok ? rig.n : 0;
-    std::memset(s->moved, 0, sizeof(s->moved));
+    std::memset(s->moved, 0, static_cast<size_t>(rig.n));
     for (int i = 0; i < rig.n; ++i) {
         s->game[i] = s->solved[i] = pose.model[i];
         s->local[i] = pose.local[i];
