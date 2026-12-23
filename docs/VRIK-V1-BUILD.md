@@ -440,7 +440,7 @@ between two frames 2.1 deg (R_Hand, 250 deg/s); held back by joint_speed 0`
 ### 12.8 Known and open
 
 - A write at `pose` is last frame's answer on this frame's body: one frame late when the game moves the body. Since 2026-12-23 a
-  body that has turned away meanwhile gets the arms solved again for its new facing ([section 15](#15-the-facing-the-frame-is-drawn-with-2026-12-23)).
+  body that has turned away meanwhile gets the arms solved again for its new facing ([section 15](#15-the-facing-the-frame-is-drawn-with-2026-12-23-settled-after-run91)).
 - The chest's turn uses the physics body's yaw only, not a tilt of the whole body, if the game ever gives it one.
 - Weapons, back units and hit places that hang from the upper body turn with it on screen; what the game itself
   aims and fires from is not changed.
@@ -469,7 +469,7 @@ shoulder cone and, unless the file has the word, no `wrist_limit`: each took the
 it. `hand wrist`: the hand bone, as before.
 
 `vrik_frame_selftest <rubiconvr_hand_trace.csv>` plays a run's own hands against a moving AC. It assumes that the frame is drawn with
-the answer and the matrix of its own camera write. Open: whether `at pose` draws last frame's answer (the test prints what that
+the answer and the matrix of its own camera write. (It does draw last frame's answer `at pose`: section 15.) Until then open: whether `at pose` draws last frame's answer (the test prints what that
 costs), and arm snaps of up to 45 deg a frame when the body drops 3 m in a quarter of a second with the hand at the shoulder.
 
 ## 14. The hold of a weapon (2026-12-23, after runs 88 and 89)
@@ -532,18 +532,36 @@ vrik: grip: L the drawn weapon at most 0.000 m and 0.0 deg off its place in the 
 (Made-up numbers.) It reads the hand and the weapon back from the game's model array at every camera write, before the new answer goes in: not what was
 solved but what stands there. In the old way it tells the fault by the metre [test]. It cannot see the weapon's own model, which hangs on that bone.
 
-## 15. The facing the frame is drawn with (2026-12-23)
+## 15. The facing the frame is drawn with (2026-12-23, settled after run91)
 
-**The fault** (docs/FLICKER-METER.md, kind 3): for one picture the arms, the guns and a shoulder weapon stand turned round the pilot. The answer of the last camera
-write is in the pose while the game makes its next frame (12.8). When the AC's facing snaps to the side in that frame, the whole upper body is turned with it. Run86:
-from -123 to 145 degrees [log]; in the replay a snap by 91 degrees swings the arms by 92 [test].
+The owner, run91: "it still jumps when I turn while shooting"; by the left stick, left or right, with shots and without, the gun and the hand, in both eyes: "It shifts".
 
-**Now** (`facing drawn`, `src/body/FacingNow.h`): with every quick look the pose thread also reads the rotation of the AC's physics body. When the arms would stand more than 4
-degrees off, the same solve is made again for the new facing (the same hands, the same pose of the game's, the same moment) and written at once.
+**The cause, seen in the picture.** The answer of the last camera write stands in the pose while the game makes its next frame (12.8), and that frame's body is drawn with it. Strafing
+turns the AC's body by 2.50 degrees in every frame (180 a second) until it stands where the stick says: in 68 % of the frames of the owner's first test the arms, the guns and the
+chest were turned round the pilot by one frame of that.
 
-- **The eyes** stay where they are in the world: they do not follow the body's own front when it is thrown aside [log, runs 86 and 88].
-- **A stick that turns view and body together** is no reason: the view is carried on by what it turned last. In the first frame of such a turn that is not known yet, hence the 4
-  degrees (a turn of 200 deg/s is 2.8 a frame).
-- **Open [guess]:** that the new rotation is there before the game has taken the pose for its picture. The place is there 0.9 to 1.1 ms before the camera write (`path csv`, yesterday's file). The log's line says
-  when the turn was seen: `solved again 1 time(s), up to 84.0 deg off, 12.9 to 12.9 ms after the camera write` (made-up numbers).
+| The body turns, a frame | The gun in the recorded picture (640 px to the middle, 6.8 px a degree) | One frame late would be |
+|---|---|---|
+| 2.5 deg one way | 20.4 px to the left (663) | 20.6 |
+| not at all | 684 | 0 |
+| 2.5 deg the other way | 22.0 px to the right (707) | 20.8 |
+
+Over 286 pictures with the hand held still within 0.7 cm: the gun is off by 1.02 times what one frame's lateness makes, and 0.7 px are left over (median). The solve's own numbers are right all the
+time, so the log saw nothing. A snap by a quarter turn (docs/FLICKER-METER.md, kind 3: run86, -123 to 145 degrees) is the same fault at its worst.
+
+**What was tried in between.** The first cure (2026-12-23, morning) solved again only from 4 degrees on, because of the stick that turns the view: it let the 2.5 of strafing through. Where it did act
+it came in time: in six recorded turns of 12 to 38 degrees a frame the gun was 0 to 6 px off, late it is 97 to 403. **`torso off` is no cure:** it seemed so in the owner's test, but the gun was off by as much in it (0.95 times a
+frame); the pilot strafed one way for 5.8 s and then stood and shot, so it changed sides once a second and not four times.
+
+**Now** (`facing drawn`, `src/body/FacingNow.h`): with every quick look the pose thread reads the rotation of the AC's physics body. Whenever it has turned, the same solve is made again for the new
+facing (the same hands, the same pose of the game's, the same moment) and written at once: 35 us with 512 bones [test].
+
+- **The eyes** hang on the AC's own head by 0.106 m, which turns with the body, and stand 0.998 m ahead of it by the way the pilot looks [log: fitted to run91's 8834 frames]. The new solve moves them so.
+- **A stick that turns the view**, with the body or on the spot, is the same lateness: the view is carried on by what it turned last. What is left is the first picture of such a turn. On the spot nothing of the
+  body tells of the next frame, so the solve is made again when the game begins to write its next pose. [test; the view did not turn once in run91]
+- **On run91's own facings** (`arm_grip_selftest <rubiconvr_arm_trace.csv>`, hands and head held still): the gun beside the pilot's hand by over a quarter of a degree in 5135 of 8771 pictures before, in none now.
+- **What still moves in the arm while strafing:** the shoulders stand 0.04 m further left or right and 0.14 m nearer or further by the way the hips point, and sink by about 0.3 m as the AC begins to glide [log, run91]; the hand and the gun do
+  not. In a whip of 63 degrees the elbow follows at its own speed, up to 0.19 m beside for two pictures [test].
 - `facing solved` is the old way.
+
+`vrik: grip:` says how often: `solved again 50 time(s), up to 2.5 deg off, 12.1 to 13.2 ms after the camera write` (made-up numbers).

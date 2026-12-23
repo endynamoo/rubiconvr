@@ -3,10 +3,14 @@
 // bones"): a game that fires on the move, writes only some of the arm's bones again, keeps the places it finds, and holds the weapon
 // another way meanwhile. It runs the way it was until run89 (`grip game`) through the same replay, to show the replay is hard enough.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "body/ArmGrip.h"
@@ -18,6 +22,7 @@ using rv::stereo::Pose;
 
 namespace {
 int g_failures = 0;
+bool g_tell = false;  // a second argument: every picture whose arm is not where its own solve has it
 void Check(bool ok, const char* what) {
     std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_failures;
@@ -296,83 +301,169 @@ void Say(const char* what, const Off& o) {
                 what, o.gunM, o.gunDeg, o.finger, o.ray, o.palm, o.step, o.refused, o.torn);
 }
 
-// An AC whose facing snaps to the side for a while, and one that turns with the stick and the view. How far the picture's arms stand from where the
-// pilot has them, deg: last frame's answer on this frame's body, as the pose is drawn.
-struct Swung {
-    float worst = 0;
-    int again = 0;
+// The picture draws last frame's answer on the body and before the eyes of this frame. How far its arms then stand from where a solve
+// for this very frame has them: the shoulder, the elbow, the wrist and the hand seen from the eye, metres, the hand's and the gun's turn,
+// deg, and how far the drawn grip is from the pilot's hand, deg.
+struct Moment {
+    Quat body;           // the AC's rotation
+    float view = kPi;    // the view base's yaw in the world, radians
+    Player player;
+    V3 eye;              // from the AC's place, world axes
+    double now = 0;
 };
-Swung Turning(bool drawn, bool stick) {
-    const rv::legged::Ac ac = MakeAc();
+struct Shifted {
+    double places = 0, elbow = 0, turns = 0, seen = 0;  // the most
+    int off = 0, pictures = 0, again = 0;    // pictures with the grip over a quarter of a degree off; solved again
+};
+// The eyes: the AC's head as its body stands, and a metre ahead of it by the way the pilot looks (acEyes::EyeBase; run91's trace).
+V3 HeadAt(const BodyRig& rig) { return {rig.restModel[rig.head].t.x, 0, rig.restModel[rig.head].t.z}; }
+V3 EyesAhead(const BodyRig& rig, Quat body, float view) {
+    MapSettings ahead;
+    ahead.yawRad = view;
+    return V3{0, rig.restModel[rig.head].t.y + 0.35f, 0} + Rot(body, HeadAt(rig)) + BaseToModel({0, 0, 1.0f}, ahead);
+}
+template <class At>
+Shifted Drawn(const rv::legged::Ac& ac, bool drawn, int frames, At&& at) {
     const BodyRig rig = MakeBodyRig(ac.names, ac.parents, ac.rest);
     const Config c = ParseConfig("arms on\nat pose\n").config;
     BodySolver solver, before;
     FacingWatch watch;
     SolveInput in;
-    std::vector<Qs> m;
+    std::vector<Qs> m, now;
     SolveReport r;
     GamePose pose;
     pose.ok = true;
     pose.local = ac.rest;
     pose.model = rv::legged::Composed(ac.rest, ac.parents);
-    Swung o;
-    const auto body = [&](int i) {  // the AC's back at yaw 0 faces where the player looks: view yaw 180
-        const float t = i / 72.0f;
-        if (stick) return Yaw(120 * std::max(0.0f, t - 1));
-        const bool aside = i % 100 >= 72 && i % 100 < 90;
-        return Yaw(aside ? 91.0f : 0.0f);
-    };
-    const auto view = [&](int i) { return WrapPi(kPi + (stick ? 120 * std::max(0.0f, i / 72.0f - 1) * kRad : 0.0f)); };
-    for (int i = 0; i < 400; ++i) {
-        // The game has turned the body for this frame, a millisecond before its camera write; last frame's answer is in the pose.
-        const Quat now = body(i);
-        if (drawn && i > 0) {
-            float v = 0, off = 0;
-            if (watch.Turned(now, &v, &off)) {
+    Shifted o;
+    double was = 0;
+    for (int i = 0; i < frames; ++i) {
+        const Moment f = at(i);
+        if (drawn && i > 0) {  // the game has turned the body for this frame; its camera comes a millisecond later
+            Facing to;
+            float off = 0;
+            if (watch.Turned(f.body, true, &to, &off)) {
                 BodySolver again = before;
                 SolveInput turned = in;
-                Face(c, rig.frontYaw, watch.SolvedBody(), now, v, &turned);
+                Face(c, rig.frontYaw, HeadAt(rig), watch.SolvedFor(), to, &turned);
                 SolveReport rr;
                 again.Step(rig, c, turned, &m, &rr);
                 ++o.again;
             }
         }
-        const Player p = HandsAt(1.0f, true);
-        // The eyes: over the AC's middle and a metre ahead by the heading, which the snap leaves alone (acEyes::EyeBase).
-        MapSettings heading;
-        heading.yawRad = view(i);
-        const V3 eye = V3{0, rig.restModel[rig.head].t.y + 0.35f, 0} + BaseToModel({0, 0, 1.0f}, heading);
-        if (i > 60 && !m.empty())
-            for (int s = 0; s < 2; ++s) {
-                // Seen from the camera that is written now, which stands in the body: the drawn grip, and where the pilot has it.
-                MapSettings map;
-                map.yawRad = view(i);
-                const V3 at = Rot(now, m[rig.arm[s].weapon].t) - eye;
-                const V3 want = BaseToModel(rv::camwrite::InStartFrame(p.ref, rv::stereo::Sub(p.grip[s].p, p.head.p)), map);
-                o.worst = std::max(o.worst, AngleBetween(at, want) / kRad);
-            }
+        const std::vector<Qs> picture = m;
         in = SolveInput{};
-        in.now = pose.at = i / 72.0;
+        in.now = pose.at = f.now;
         in.pose = &pose;
         in.haveView = in.haveHead = in.haveEye = true;
-        in.ref = p.ref;
-        in.head = p.head;
-        in.eye = Rot(QConj(now), eye);
+        in.ref = f.player.ref;
+        in.head = f.player.head;
+        in.eye = Rot(QConj(f.body), f.eye);
         for (int s = 0; s < 2; ++s) {
             in.hand[s] = in.aiming[s] = true;
-            in.grip[s] = p.grip[s];
-            in.aim[s] = p.aim[s];
+            in.grip[s] = f.player.grip[s];
+            in.aim[s] = f.player.aim[s];
         }
-        Face(c, rig.frontYaw, now, now, view(i), &in);
-        watch.Solved(now, view(i));
+        Face(c, rig.frontYaw, HeadAt(rig), {f.body, f.view}, {f.body, f.view}, &in);
+        watch.Solved({f.body, f.view});
         before = solver;
         solver.Step(rig, c, in, &m, &r);
+        const bool gap = f.now - was > 0.05;  // (a trace has pauses)
+        was = f.now;
+        if (i < 60 || picture.empty() || gap) continue;
+        ++o.pictures;
+        MapSettings map;
+        map.yawRad = f.view;
+        map.scale = r.arm[0].scale;
+        double most = 0;
+        for (int s = 0; s < 2; ++s) {
+            const ArmBones& a = rig.arm[s];
+            for (int b : {a.upper, a.fore, a.wrist, a.hand, a.weapon}) {
+                const double d = Len(picture[b].t - m[b].t);
+                if (d > 1e-3 && drawn && g_tell) std::printf("        frame %d %s %.4f m, shoulder gives %.3f, lean %.2f\n", i, ac.names[b].c_str(), d, r.arm[s].give, r.leanDeg);
+                (b == a.fore ? o.elbow : o.places) = std::max(b == a.fore ? o.elbow : o.places, d);
+            }
+            for (int b : {a.hand, a.weapon}) o.turns = std::max(o.turns, static_cast<double>(QAngle(picture[b].q, m[b].q) / kRad));
+            const V3 grip = Rot(f.body, picture[a.weapon].t) - f.eye, mine = Rot(f.body, r.arm[s].palm) - f.eye;
+            most = std::max(most, static_cast<double>(AngleBetween(grip, mine) / kRad));
+        }
+        o.seen = std::max(o.seen, most);
+        o.off += most > 0.25;
     }
     return o;
 }
+// The hands still, the body and the view turned so far.
+Moment Still(const BodyRig& rig, int i, float body, float view) {
+    Moment m;
+    m.now = i / 72.0;
+    m.body = Yaw(body);
+    m.view = WrapPi(kPi + view * kRad);
+    m.player = HandsAt(1.0f, true);
+    m.eye = EyesAhead(rig, m.body, m.view);
+    return m;
+}
+void Say(const char* what, const Shifted& o) {
+    std::printf("      %-22s shoulder and hand up to %.4f m, the elbow %.4f m, the hand's turn %.3f deg from this frame's own; the gun up to %.2f deg beside the pilot's hand, %d of %d pictures over a quarter of a degree; solved again %d times\n",
+                what, o.places, o.elbow, o.turns, o.seen, o.off, o.pictures, o.again);
+}
+
+// A run's own trace (rubiconvr_arm_trace.csv, docs/ARM-TRUTH.md): its facings, eyes, head and hands, frame by frame.
+bool Traced(const char* path, std::vector<Moment>* out) {
+    FILE* f = nullptr;
+    if (fopen_s(&f, path, "r") != 0 || !f) return false;
+    std::vector<char> line(1 << 14);
+    std::vector<std::string> names;
+    int col[40];
+    const char* want[40] = {"qpc", "ref_x", "ref_y", "ref_z", "ref_qx", "ref_qy", "ref_qz", "ref_qw", "head_x", "head_y", "head_z", "head_qx", "head_qy", "head_qz", "head_qw",
+                            "eye_x", "eye_y", "eye_z", "ac_x", "ac_y", "ac_z", "ac_qx", "ac_qy", "ac_qz", "ac_qw", "view_yaw", "l_used_x", "l_used_y", "l_used_z", "l_aim_qx", "l_aim_qy",
+                            "l_aim_qz", "l_aim_qw", "r_used_x", "r_used_y", "r_used_z", "r_aim_qx", "r_aim_qy", "r_aim_qz", "r_aim_qw"};
+    double first = 0;
+    while (std::fgets(line.data(), static_cast<int>(line.size()), f)) {
+        if (line[0] == '#') continue;
+        std::vector<std::string> v(1);
+        for (const char* p = line.data(); *p && *p != '\n' && *p != '\r'; ++p)
+            if (*p == ',') v.push_back({});
+            else v.back() += *p;
+        if (names.empty()) {
+            names = v;
+            for (int i = 0; i < 40; ++i) {
+                col[i] = static_cast<int>(std::find(names.begin(), names.end(), want[i]) - names.begin());
+                if (col[i] == static_cast<int>(names.size())) {
+                    std::fclose(f);
+                    return false;
+                }
+            }
+            continue;
+        }
+        if (v.size() < names.size()) continue;
+        double qpc = std::atof(v[static_cast<size_t>(col[0])].c_str());
+        float x[40];
+        for (int i = 1; i < 40; ++i) x[i] = static_cast<float>(std::atof(v[static_cast<size_t>(col[i])].c_str()));
+        const auto turn = [&](int i) { return QNorm({x[i], x[i + 1], x[i + 2], x[i + 3]}); };
+        if (out->empty()) first = qpc;
+        Moment m;
+        m.now = (qpc - first) / 1e7;
+        m.player.ref = Pose{turn(4), {x[1], x[2], x[3]}};
+        m.player.head = Pose{turn(11), {x[8], x[9], x[10]}};
+        // The eye's place is absolute and large there: the difference first, in double.
+        m.eye = {static_cast<float>(std::atof(v[static_cast<size_t>(col[15])].c_str()) - std::atof(v[static_cast<size_t>(col[18])].c_str())),
+                 static_cast<float>(std::atof(v[static_cast<size_t>(col[16])].c_str()) - std::atof(v[static_cast<size_t>(col[19])].c_str())),
+                 static_cast<float>(std::atof(v[static_cast<size_t>(col[17])].c_str()) - std::atof(v[static_cast<size_t>(col[20])].c_str()))};
+        m.body = turn(21);
+        m.view = x[25];
+        m.player.grip[0].p = m.player.aim[0].p = {x[26], x[27], x[28]};
+        m.player.grip[1].p = m.player.aim[1].p = {x[33], x[34], x[35]};
+        m.player.grip[0].q = m.player.aim[0].q = turn(29);
+        m.player.grip[1].q = m.player.aim[1].q = turn(36);
+        out->push_back(m);
+    }
+    std::fclose(f);
+    return out->size() > 100;
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    g_tell = argc > 2;
     {
         const Stage s("");
         Check(s.rig.Usable() && s.rig.loose[1].size() > 15 && s.rig.inHand[s.rig.arm[1].weapon] && s.rig.inHand[s.rig.arm[0].finger[2][2]] &&
@@ -436,8 +527,10 @@ int main() {
             together(b);
             CheckUnder(std::max(b.burst.ray, b.after.ray), 1.0, "the barrel off the controller's ray, deg");
         }
-        const Swung is = Turning(true, false);
-        Check(is.worst < 0.1f && is.again == 8, "a facing that snaps to the side: solved again each time, the arms stay where the pilot has them");
+        const rv::legged::Ac many = MakeAc();
+        const BodyRig manyRig = MakeBodyRig(many.names, many.parents, many.rest);
+        const Shifted is = Drawn(many, true, 200, [&](int i) { return Still(manyRig, i, 2.5f * i + (i % 50 < 20 ? 91.0f : 0.0f), 0); });
+        Check(is.places < 1e-3 && is.seen < 0.05 && is.again > 190, "a facing that turns and snaps to the side: solved again each time, the arms stay where the pilot has them");
         g_made = {};
     }
     {
@@ -498,13 +591,104 @@ int main() {
     }
     {
         std::printf("---- the facing the frame is drawn with ----\n");
-        const Swung was = Turning(false, false), is = Turning(true, false), stickWas = Turning(false, true), stick = Turning(true, true);
-        std::printf("      the AC's facing snaps by 91 deg: the arms swing %.1f deg round the pilot for one picture until run89, %.1f now (solved again %d times in 400 frames)\n",
-                    was.worst, is.worst, is.again);
-        Check(was.worst > 60 && is.again == 8, "(the replay shows the swing of run86, and every snap is met once)");
-        CheckUnder(is.worst, 0.1, "a facing that snaps to the side: the arms stay where the pilot has them, deg");
-        std::printf("      stick and view turn together, 120 deg/s: %.2f deg off as it was, %.2f now, solved again %d times\n", stickWas.worst, stick.worst, stick.again);
-        Check(stick.worst < stickWas.worst + 0.1f && stick.again <= 1, "a turn of view and body together is no reason to solve again");
+        // The hands still, the AC strafing left and right as in run91: its body turns by 2.5 degrees in every frame, and at a change of the stick by up to 63.
+        const auto strafe = [](int i) { return 2.5f * static_cast<float>(i % 144 < 72 ? i % 144 : 144 - i % 144); };
+        const auto whip = [&](int i) { return strafe(i) + 63.0f * static_cast<float>(i / 40); };
+        const auto stick = [](int i) { return 120.0f * std::max(0.0f, i / 72.0f - 1); };
+        const std::pair<rv::legs::Kind, const char*> kinds2[] = {{rv::legs::Kind::Two, "two legs"}, {rv::legs::Kind::Reverse, "reverse joints"}, {rv::legs::Kind::Four, "four legs"}, {rv::legs::Kind::Tank, "a tank"}};
+        for (const auto& [kind, name] : kinds2) {
+            const rv::legged::Ac ac = rv::legged::Make(kind, rv::legged::Near(kind));
+            const BodyRig rig = MakeBodyRig(ac.names, ac.parents, ac.rest);
+            for (const bool hard : {false, true}) {
+                const auto at = [&](int i) { return Still(rig, i, hard ? whip(i) : strafe(i), 0); };
+                const Shifted was = Drawn(ac, false, 600, at), is = Drawn(ac, true, 600, at);
+                std::printf("      %s, %s\n", name, hard ? "whipped round by 63 deg now and then" : "strafing left and right");
+                Say("the last answer", was);
+                Say("solved again", is);
+                Check(was.seen > (hard ? 40 : 2) && was.off > was.pictures * 9 / 10, "(the replay shows the shift the owner saw: in nearly every picture)");
+                CheckUnder(is.places * 1000, 1.0, "the shoulder, wrist, hand and gun are where this frame's own solve has them, mm");
+                // (In a whip of 63 degrees the shoulders come to stand elsewhere before the eyes, and the elbow follows them at its own speed.)
+                CheckUnder(is.elbow * 1000, hard ? 250.0 : 1.0, "... and the elbow, mm");
+                CheckUnder(is.turns, 0.1, "... and turned as there, deg");
+                CheckUnder(is.seen, 0.05, "the gun beside the pilot's hand, deg");
+            }
+        }
+        const rv::legged::Ac ac = MakeAc();
+        const BodyRig rig = MakeBodyRig(ac.names, ac.parents, ac.rest);
+        for (const bool alone : {false, true}) {  // the stick turns the view: with the body, and on the spot
+            const auto at = [&](int i) { return Still(rig, i, alone ? 0.0f : stick(i), stick(i)); };
+            const Shifted was = Drawn(ac, false, 400, at), is = Drawn(ac, true, 400, at);
+            std::printf("      the stick turns the view by 120 deg/s, %s\n", alone ? "the body stands" : "the body with it");
+            Say("the last answer", was);
+            Say("solved again", is);
+            Check(is.off <= 1 && is.seen < 2, alone ? "the arms stay with the pilot but for the turn's first picture (they were beside in all of them)" : "nothing lost but in the turn's first picture");
+            Check(alone ? was.off > 300 : was.off == 0, "(as it was)");
+        }
+        {
+            const auto at = [&](int i) { return Still(rig, i, 0, 0); };
+            const Shifted is = Drawn(ac, true, 200, at);
+            Check(is.again == 0 && is.seen < 0.05, "nothing turns: nothing is solved again");
+        }
+        {
+            // What one more solve costs the pose thread, on the most bones there are.
+            const rv::legged::Ac many = rv::legged::Make(rv::legs::Kind::Tank, rv::legged::Near(rv::legs::Kind::Tank), static_cast<size_t>(kMostBones));
+            const BodyRig all = MakeBodyRig(many.names, many.parents, many.rest);
+            const Config c = ParseConfig("arms on\n").config;
+            GamePose pose;
+            pose.ok = true;
+            pose.local = many.rest;
+            pose.model = rv::legged::Composed(many.rest, many.parents);
+            BodySolver solver, again;
+            std::vector<Qs> m;
+            SolveReport rep;
+            auto answer = std::make_unique<Solution>();
+            const char* why = "";
+            const auto from = std::chrono::steady_clock::now();
+            constexpr int kTimes = 2000;
+            for (int i = 0; i < kTimes; ++i) {
+                const Moment f = Still(all, i, 2.5f * i, 0);
+                SolveInput in;
+                in.now = pose.at = f.now;
+                in.pose = &pose;
+                in.haveView = in.haveHead = in.haveEye = true;
+                in.ref = f.player.ref;
+                in.head = f.player.head;
+                in.eye = Rot(QConj(f.body), f.eye);
+                for (int s = 0; s < 2; ++s) in.hand[s] = in.aiming[s] = true, in.grip[s] = f.player.grip[s], in.aim[s] = f.player.aim[s];
+                Face(c, all.frontYaw, HeadAt(all), {f.body, f.view}, {f.body, f.view}, &in);
+                again = solver;
+                solver.Step(all, c, in, &m, &rep);
+                MakeSolution(all, pose, m, static_cast<uint64_t>(i), 0, answer.get(), &why);
+            }
+            const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - from).count() / kTimes;
+            std::printf("      a solve and its answer, %d bones: %.0f us\n", all.n, us);
+        }
+        std::vector<Moment> run;
+        if (argc > 1) {
+            if (Traced(argv[1], &run)) {
+                const int all = static_cast<int>(run.size());
+                // Its facings alone: the hands and the head held still.
+                const auto facings = [&](int i) {
+                    Moment m = Still(rig, 0, 0, 0);
+                    const Moment& t = run[static_cast<size_t>(i)];
+                    m.now = t.now, m.body = t.body, m.view = t.view;
+                    m.eye = EyesAhead(rig, m.body, m.view);
+                    return m;
+                };
+                const auto moved = [&](int i) { return run[static_cast<size_t>(i)]; };
+                const Shifted was = Drawn(ac, false, all, facings), is = Drawn(ac, true, all, facings);
+                std::printf("      %s: the facings of its %d frames, hands and head held still\n", argv[1], all);
+                Say("the last answer", was);
+                Say("solved again", is);
+                CheckUnder(is.places * 1000, 1.0, "the shoulder, wrist, hand and gun are where each frame's own solve has them, mm");
+                CheckUnder(is.seen, 0.1, "the gun beside the pilot's hand, deg");
+                std::printf("      the same with the hands and the head as they moved (their own frame's lateness is the hand lead's: docs/HAND-LEAD.md)\n");
+                Say("the last answer", Drawn(ac, false, all, moved));
+                Say("solved again", Drawn(ac, true, all, moved));
+            } else {
+                Check(false, "the trace could be read");
+            }
+        }
     }
     std::printf("%s\n", g_failures ? "FAILED" : "all ok");
     return g_failures ? 1 : 0;

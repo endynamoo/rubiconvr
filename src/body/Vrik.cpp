@@ -94,6 +94,8 @@ std::atomic<uint64_t> g_kickFrame{0};  // the present count of the newest kick
 std::atomic<uint32_t> g_busy[kHooks];  // visits skipped because the lock was taken
 HANDLE g_kick = nullptr;
 std::atomic<int64_t> g_kickQpc{0};      // when: the game's newest camera write
+std::atomic<int64_t> g_frameQpc{0};     // ... the first of its frame (it writes three)
+std::atomic<int64_t> g_frameLong{0};    // ... and how long after the frame before
 HANDLE g_poseWake = nullptr;            // there is an answer again: the pose thread's
 std::atomic<bool> g_poseIdle{false};    // no answer and nothing of ours in the pose
 std::atomic<bool> g_poseThread{false};
@@ -644,7 +646,7 @@ SolveInput Inputs(uint64_t frame, double nowSec) {
     const Quat body = QNorm({turned[0], turned[1], turned[2], turned[3]});
     g_physics = rigOk ? rig.physics : 0;
     g_physicsVt = rig.physicsVt;
-    if (g_stats.haveYaw) g_facing.Solved(body, viewYaw);
+    if (g_stats.haveYaw) g_facing.Solved({body, viewYaw});
     else g_facing.Reset();
     in.haveView = !g_cfg.yawFromView || g_stats.haveYaw;
     in.yawRad = WrapPi(g_cfg.yawOffsetDeg * kRad + (g_cfg.yawFromView ? viewYaw - rig.place.yawDeg * kRad : g_rig.frontYaw));
@@ -788,13 +790,16 @@ void HoldGrips(double now, GamePose* pose) {
 
 // The body has turned since the solve (body/FacingNow.h): the same solve for its new facing, into the pose at once. Nothing else of the
 // frame hears of it: the next camera write is about a millisecond away.
-void SolveAgain(Quat body, float viewYaw, float offDeg) {
+void SolveAgain(const Facing& to, float offDeg) {
     static BodySolver again;
     static carry::CarryPoser carried;
     static std::vector<Qs> posed;
     again = g_before;
     SolveInput in = g_in;
-    Face(g_cfg, g_rig.frontYaw, g_facing.SolvedBody(), body, viewYaw, &in);
+    // Where the eyes hang on the body: over the axis the chest turns on where the camera has them there, else at the resting head.
+    V3 head = g_fit.ok && g_fit.own ? g_fit.at : g_rig.restModel[static_cast<size_t>(g_rig.head)].t;
+    head.y = 0;
+    Face(g_cfg, g_rig.frontYaw, head, g_facing.SolvedFor(), to, &in);
     SolveReport r;
     if (!g_pose.ok || !again.Step(g_rig, g_cfg, in, &posed, &r)) return;
     carried = g_carryBefore;
@@ -813,19 +818,23 @@ void SolveAgain(Quat body, float viewYaw, float offDeg) {
     g_stats.againToMs = std::max(g_stats.againToMs, ms);
 }
 
-// The pose thread, with every quick look: one read of the body's rotation; the rest only when it has changed.
-void FollowFacing() {
+// The pose thread, with every quick look: one read of the body's rotation; the rest only when it has changed, or when the game has begun
+// to write its next frame's pose (`taken`) while the view is turning.
+void FollowFacing(bool taken) {
     if (!g_cfg.facingDrawn || !g_cfg.arms || !g_cfg.yawFromView || !g_physics || !g_answer.bones) return;
     Memory& m = bridge::Mem();
     float q[4];
-    if (!m.ReadBytes(static_cast<uintptr_t>(g_physics + liveplace::kRotAt), q, sizeof(q)) || std::memcmp(q, g_rotSeen, sizeof(q)) == 0) return;
+    if (!m.ReadBytes(static_cast<uintptr_t>(g_physics + liveplace::kRotAt), q, sizeof(q)) || (!taken && std::memcmp(q, g_rotSeen, sizeof(q)) == 0)) return;
     std::memcpy(g_rotSeen, q, sizeof(q));
     uint64_t vt = 0;
     const float norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
     if (!m.Read(static_cast<uintptr_t>(g_physics), &vt) || vt != g_physicsVt || !(std::fabs(norm - 1.0f) < 0.02f)) return;
     const Quat body = QNorm({q[0], q[1], q[2], q[3]});
-    float view = 0, off = 0;
-    if (g_facing.Turned(body, &view, &off)) SolveAgain(body, view, off);
+    Facing to;
+    float off = 0;
+    // The game writes its pose late in its frame: what it takes back in the first half of one is still of the frame just solved.
+    const bool next = taken && Qpc() - g_frameQpc.load(std::memory_order_relaxed) > g_frameLong.load(std::memory_order_relaxed) / 2;
+    if (g_facing.Turned(body, next, &to, &off)) SolveAgain(to, off);
 }
 
 // Once per game frame, at the camera write (again for the same frame only after a torn look): the arrays as just
@@ -1110,11 +1119,12 @@ bool StillOurs() {
 
 void VisitLocked(Hook hook, uint64_t frame) {
     const int h = static_cast<int>(hook);
-    if (hook == Hook::Pose) FollowFacing();
+    if (hook == Hook::Pose) FollowFacing(false);
     if (hook == Hook::Pose && StillOurs()) {
         ++g_stats.polls;
         return;
     }
+    if (hook == Hook::Pose) FollowFacing(true);
     ++g_stats.visits[h];
     // A new layout is copied on our own threads only (it allocates): the game's threads skip until then.
     if (hook == Hook::Camera || hook == Hook::Pose) RefreshLayout();
@@ -1924,8 +1934,10 @@ void Start() {
 
 void Kick(uint64_t frame) {
     if (!g_any.load(std::memory_order_relaxed)) return;
-    g_kickFrame.store(frame, std::memory_order_relaxed);
-    g_kickQpc.store(Qpc(), std::memory_order_relaxed);
+    const int64_t now = Qpc();
+    if (g_kickFrame.exchange(frame, std::memory_order_relaxed) != frame)
+        g_frameLong.store(now - g_frameQpc.exchange(now, std::memory_order_relaxed), std::memory_order_relaxed);
+    g_kickQpc.store(now, std::memory_order_relaxed);
     g_kicked.store(true, std::memory_order_release);
     if (g_kick) SetEvent(g_kick);
 }
