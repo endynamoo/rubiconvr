@@ -26,6 +26,13 @@ If you feel sick, stop. That is worth a report as well.
 
 <!-- Filled in by the maintainers for each test version. -->
 
+**Alpha release candidate 1, "Grid 135 Cleanup" (v0.1.0-rc1):**
+
+- We played three missions: Grid 135 Cleanup to the end, Illegal Entry to its boss, and most of Destroy Artillery Installations. What comes after them we have not seen in VR.
+- We flew one AC, on two legs. On four legs, tank treads and reverse joints the height of your eyes and the arms are untested: tell us how they look.
+- Only Quest Touch controllers are tested, over Virtual Desktop.
+- The help with aiming does not see walls: a shot can go to an enemy behind one.
+- A page that lists play's buttons in a menu can show B and X the wrong way round. In play B dodges and X switches the boost.
 - After you close the game, it stands still for up to 20 seconds before it is gone. That is no crash; let it finish.
 
 ## How to report
