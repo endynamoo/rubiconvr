@@ -146,6 +146,12 @@ Newest first. Every pull request that lands something adds its line here. ✅ me
 headset; 🧪 means built and tested but not tried in the headset yet.
 
 **2026-12-22, day one**
+- 🧪 **More of the processor left to the game (untested in the headset):** the thread that watches the game's camera rests for the part of
+  each frame in which the game cannot write it, and the one that holds your arms in place takes less from the game's threads
+  beside it; files and the log are written by threads no frame waits for. `rest off` in
+  `rubiconvr_native.txt` lets the first one watch all the time, as before ([docs/FRAME-PACING.md](docs/FRAME-PACING.md)) (#?).
+- 🧪 **Reading the game's memory never makes it wait (untested in the headset):** what the mod knows of the game's memory is now kept page by
+  page, without a lock; one page that is gone no longer costs a look at gigabytes of it (#?).
 - 🧪 **Slam it in, then press the gun shut (untested in the headset):** the part that springs up on an empty gun waits for your
   hand: magazine in, press it down, loaded. Nothing is made by hand for each weapon: the mod watches the game reload a weapon
   once, twice at most, and works out its magazine, its parts and their way by itself. A part nobody presses shuts after four
@@ -328,6 +334,10 @@ headset; 🧪 means built and tested but not tried in the headset yet.
   Now a slow frame in play stays in stereo; without a new pair of images the last pair stays up, for 2 s at most, and
   a load is told by other signs. `loadrule`, `stallwatch` and `pairhold` in `rubiconvr_native.txt` compare it with how
   it was ([docs/DROPOUTS.md](docs/DROPOUTS.md)) (#?).
+- 🧪 **Less of each frame spent on the second eye (untested in the headset):** boosting fell from 120 to 105-118 fps
+  partly because the graphics card waits while the mod writes the right eye's values into the frame and takes them out
+  again. Both are now done eight places at a time with faster reads; `fastpatch off` in `rubiconvr_native.txt` is the
+  old way ([docs/NATIVE-STEREO-SPEED.md](docs/NATIVE-STEREO-SPEED.md)) (#?).
 - 🧪 **The arms written into the picture itself, against the flicker (its first run showed the game's arms for seconds and a hand without its gun; mended since, untested):** about 1 frame in 15
   still showed the game's own arms, because the pose was written in a race with its animation. The mod can now find
   the bones each part is drawn with, in the memory the graphics card reads, and put your arms in there just before
