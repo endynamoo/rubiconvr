@@ -714,6 +714,10 @@ add_executable(rubiconvr_launcher WIN32
     src/launcher/Canvas2D.cpp
     src/launcher/Pages.cpp
     src/launcher/Shell.cpp
+    src/launcher/InstallUi.cpp
+    src/launcher/InstallWin.cpp
+    src/launcher/SystemInfoWin.cpp
+    src/launcher/UpdateWin.cpp
     src/launcher/Launcher.rc
     "${CMAKE_BINARY_DIR}/generated/RubiconVR.manifest"
 )
@@ -727,7 +731,7 @@ target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
 # The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
 target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)
 target_link_libraries(rubiconvr_launcher PRIVATE shell32 ole32 advapi32 user32 gdi32
-    d2d1 dwrite windowscodecs dwmapi openxr_loader)
+    d2d1 dwrite windowscodecs dwmapi version winhttp openxr_loader)
 set_property(TARGET rubiconvr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set_target_properties(rubiconvr_launcher PROPERTIES
     OUTPUT_NAME "RubiconVR"
@@ -748,6 +752,7 @@ rv_selftest(launcher_shell_selftest)
 rv_selftest(install_selftest)
 rv_selftest(update_selftest)
 rv_selftest(preflight_selftest)
+rv_selftest(install_flow_selftest)
 # The same with real files in a made-up folder under the temp directory; and, only by hand, a look at GitHub.
 rv_selftest(install_disk_selftest SOURCES src/launcher/InstallWin.cpp src/launcher/UpdateWin.cpp src/launcher/SystemInfoWin.cpp)
 target_link_libraries(install_disk_selftest PRIVATE winhttp version)
