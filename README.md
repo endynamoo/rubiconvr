@@ -70,7 +70,7 @@ December 25, 2026**.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Before the alpha:** the hands and guns that can look mangled in a fight, the holsters, better reloads, and
-then the missions: three are fully playable in VR, and the next ones have to be tried.
+then the missions: four are fully playable in VR, and the next ones have to be tried.
 
 The plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
