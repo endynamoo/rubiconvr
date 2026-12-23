@@ -52,7 +52,6 @@ public:
         kit.Space(14);
         kit.Row();
         if (kit.Button(L"Source")) host_.Open(source);
-        if (kit.Button(L"Trust")) host_.Open(source + L"/blob/main/docs/TRUST.md");
         if (kit.Button(L"Licences") && !host_.Open(host_.Where().launcher + L"licences")) {  // the release has them beside it
             host_.Open(source + L"/blob/main/THIRD_PARTY_NOTICES.md");
         }

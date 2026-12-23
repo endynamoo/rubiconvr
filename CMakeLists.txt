@@ -791,6 +791,7 @@ rv_selftest(settings_pages_selftest)
 target_compile_definitions(settings_pages_selftest PRIVATE RV_GUIDE="${CMAKE_SOURCE_DIR}/CONTROLS.md")
 # The launcher's drawing kit without a window (src/launcher/Kit.h, Page.h).
 rv_selftest(launcher_shell_selftest)
+target_compile_definitions(launcher_shell_selftest PRIVATE RV_SOURCE_DIR=L"${CMAKE_SOURCE_DIR}")
 # The canvas that really draws (src/launcher/Canvas2D.cpp), in memory.
 rv_selftest(launcher_canvas_selftest)
 target_sources(launcher_canvas_selftest PRIVATE src/launcher/Canvas2D.cpp)
