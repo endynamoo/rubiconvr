@@ -1,9 +1,11 @@
 // The player's pages without a window (src/launcher/SettingsPages.h, ControlsPage.h): each setting is pressed by its name and lands in
 // launcher.ini, Default takes it out again, nothing is cut off in a small, a normal or a wide window, one word stands on each button, and
-// the Controls page says for each button what the mod's own mapping gives the game. Run:
+// the Controls page says for each button what the mod's own mapping gives the game, and all of it in the words of CONTROLS.md. Run:
 //   build\bin\settings_pages_selftest.exe
 #include <cstdio>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -190,14 +192,14 @@ void Controls() {
     Bench b;
     b.page = std::make_unique<ControlsPage>(b.host, b.Desk());
     b.page->Open();
-    for (const wchar_t* tab : {L"Buttons", L"Hands", L"Reload"}) {
-        b.Press(tab);
+    for (const wchar_t* tab : {L"Buttons", L"Hands", L"Menus", L"Reload"}) {
+        Check(b.Press(tab), "the tab " + Narrow(tab));
         b.Tidy("Controls, " + Narrow(tab));
     }
     Check(b.Press(L"Combat") && b.host.went == L"Combat", "from the reload to its setting");
-    b.ini = kMine + "reload.mode=off\r\nsword.mode=off\r\nholsters.mode=off\r\n";
+    b.ini = kMine + "reload.mode=off\r\nsword.mode=off\r\nholsters.mode=off\r\nbody_lock.mode=off\r\nboost_steer.mode=off\r\n";
     b.page->Open();
-    for (const wchar_t* tab : {L"Hands", L"Reload"}) {
+    for (const wchar_t* tab : {L"Buttons", L"Hands", L"Reload"}) {
         b.Press(tab);
         b.Tidy("Controls with the game's own ways, " + Narrow(tab));
     }
@@ -209,8 +211,8 @@ void Controls() {
                                                            {art::Button::Y, L"Y"},
                                                            {art::Button::LT, L"Left trigger"},
                                                            {art::Button::RB, L"Right grip"},
-                                                           {art::Button::L3, L"Click left stick"},
-                                                           {art::Button::RLeftRight, L"Right stick sideways"},
+                                                           {art::Button::L3, L"Click the left stick"},
+                                                           {art::Button::RLeftRight, L"Right stick, sideways"},
                                                            {art::Button::DUp, L"Right stick up"},
                                                            {art::Button::DDown, L"Right stick down"},
                                                            {art::Button::DLeft, L"Nothing yet"}};
@@ -219,6 +221,128 @@ void Controls() {
     bool all = true;
     for (const ControlLine& c : kControls) all &= art::PressFor(c.button, art::Context::Play).bound;
     Check(all, "every line of the table has a button");
+}
+
+// ---- The page and CONTROLS.md -------------------------------------------------------------------------------------------------------------
+
+// One line of the guide: what you do, what it does, and whether it has the flask.
+struct GuideLine {
+    std::string name, text;
+    bool test = false;
+    bool operator==(const GuideLine&) const = default;
+};
+std::string Utf8(std::wstring_view w) {
+    std::string s;
+    for (const wchar_t c : w) {  // the page's words need nothing above U+FFFF
+        if (c < 0x80) s += static_cast<char>(c);
+        else if (c < 0x800) s += static_cast<char>(0xC0 | c >> 6), s += static_cast<char>(0x80 | (c & 0x3F));
+        else s += static_cast<char>(0xE0 | c >> 12), s += static_cast<char>(0x80 | (c >> 6 & 0x3F)), s += static_cast<char>(0x80 | (c & 0x3F));
+    }
+    return s;
+}
+std::string Trim(std::string s) {
+    s.erase(0, s.find_first_not_of(" \r\n"));
+    s.erase(s.find_last_not_of(" \r\n") + 1);
+    return s;
+}
+// Without bold and without the flask, which is remembered.
+std::string Plain(std::string s, bool* test) {
+    constexpr const char* kFlask = "\xF0\x9F\xA7\xAA";
+    for (size_t at; (at = s.find("**")) != std::string::npos;) s.erase(at, 2);
+    for (size_t at; (at = s.find(kFlask)) != std::string::npos;) s.erase(at, 4), *test = true;
+    return Trim(s);
+}
+std::string Capital(std::string s) {
+    if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = static_cast<char>(s[0] - 0x20);
+    return s;
+}
+struct Section {
+    std::string words;              // its paragraphs, each on a line
+    std::vector<GuideLine> lines;   // its table, its numbered steps and its points
+};
+std::vector<std::pair<std::string, Section>> Guide(const std::string& text) {
+    std::vector<std::pair<std::string, Section>> all(1);
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find('\n', at), text.size());
+        const std::string line = Trim(text.substr(at, end - at));
+        at = end + 1;
+        Section& s = all.back().second;
+        if (line.starts_with("## ")) {
+            all.push_back({line.substr(3), {}});
+        } else if (line.starts_with("|")) {
+            const size_t mid = line.find('|', 1), last = line.rfind('|');
+            GuideLine g;
+            g.name = Trim(line.substr(1, mid - 1));
+            g.text = Plain(line.substr(mid + 1, last - mid - 1), &g.test);
+            if (g.text != "It does" && !g.name.starts_with("---")) s.lines.push_back(g);
+        } else if (line.starts_with("- **") || (line.size() > 5 && line.substr(1, 4) == ". **")) {
+            const size_t from = line.find("**") + 2, to = line.find("**", from);
+            GuideLine g;
+            g.name = line.substr(from, to - from);
+            if (g.name.ends_with(":")) g.name.pop_back();
+            g.text = Capital(Plain(line.substr(to + 2), &g.test));
+            s.lines.push_back(g);
+        } else if (!line.empty()) {
+            bool none = false;
+            s.words += Plain(line, &none) + "\n";
+        }
+    }
+    return all;
+}
+
+void SameAsTheGuide() {
+    std::ifstream in(RV_GUIDE, std::ios::binary);
+    const std::string file((std::istreambuf_iterator<char>(in)), {});
+    Check(!file.empty(), "CONTROLS.md is there");
+    const auto guide = Guide(file);
+    auto section = [&](const char* name) {
+        for (const auto& [n, s] : guide)
+            if (n == name) return s;
+        Check(false, std::string("CONTROLS.md has a part \"") + name + "\"");
+        return Section{};
+    };
+    auto same = [](const std::vector<GuideLine>& page, const std::vector<GuideLine>& there, const std::string& what) {
+        Check(!page.empty() && page.size() == there.size(), what + ": as many lines on the page as in CONTROLS.md");
+        for (size_t i = 0; i < std::min(page.size(), there.size()); ++i) {
+            const bool ok = page[i] == there[i];
+            Check(ok, what + ": " + page[i].name +
+                          (ok ? "" : "\n      page:  " + page[i].name + " | " + page[i].text + (page[i].test ? " | test" : "") + "\n      guide: " + there[i].name + " | " + there[i].text + (there[i].test ? " | test" : "")));
+        }
+    };
+    auto words = [](std::initializer_list<const WordLine*> from, std::initializer_list<size_t> count) {
+        std::vector<GuideLine> v;
+        auto n = count.begin();
+        for (const WordLine* w : from) {
+            for (size_t i = 0; i < *n; ++i) v.push_back({Utf8(w[i].name), Utf8(w[i].text), w[i].test});
+            ++n;
+        }
+        return v;
+    };
+
+    const Section buttons = section("In a mission: the buttons");
+    std::vector<GuideLine> mine;
+    for (const ControlLine& c : kControls) mine.push_back({Utf8(PressText(c)), Utf8(c.what), c.test});
+    same(mine, buttons.lines, "Buttons");
+    Check(buttons.words.find(Utf8(kNoDrop)) != std::string::npos, "Buttons: dropping a weapon");
+
+    same(words({kBody}, {std::size(kBody)}), section("In a mission: your body").lines, "Hands");
+
+    Section reload = section("Reload with your hands");
+    Check(!reload.lines.empty() && reload.lines.back().name == "Rather not?", "Reload: the guide's last point is Auto, which has a button on the page");
+    if (!reload.lines.empty()) reload.lines.pop_back();
+    same(words({kSteps, kWays, &kAlways}, {std::size(kSteps), std::size(kWays), 1}), reload.lines, "Reload");
+    Check(reload.words.find(Utf8(kAnEmptyGun)) != std::string::npos && reload.words.find(Utf8(kAtHip)) != std::string::npos, "Reload: how it begins, and the grip at a hip");
+
+    const Section menus = section("In menus, the garage and briefings");
+    same(words({kMenus}, {std::size(kMenus)}), menus.lines, "Menus");
+    std::string flat = menus.words;
+    std::replace(flat.begin(), flat.end(), '\n', ' ');
+    Check(flat.find(Utf8(kChangePlaces)) != std::string::npos, "Menus: the two buttons that change places");
+    same(words({kGood}, {std::size(kGood)}), section("Good to know").lines, "Good to know");
+
+    // The angle in the guide is the one that ships, and the page follows the one that is set.
+    const set::Shown angle = set::Look(set::Of(set::Id::Angle), {}, "");
+    Check(std::wstring(kBody[1].text).find(std::to_wstring(angle.normal) + L" degrees") != std::wstring::npos, "the guide's angle is the one that ships");
 }
 
 // `--shot` draws the pages with example values: no disk, no headset.
@@ -252,6 +376,7 @@ int main() {
     Graphics();
     Headset();
     Controls();
+    SameAsTheGuide();
     Pictures();
     std::printf("%d failure(s)\n", g_failures);
     return g_failures ? 1 : 0;
