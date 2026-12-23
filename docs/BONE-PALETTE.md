@@ -335,7 +335,7 @@ was its own, because the VRIK body's write was held back. So that write is never
 | a new AC in the middle of a frame | the rest of that frame the game's | the frame ends as it began, then learning starts; the pose write has the arms |
 | a part found while they are on (or a mesh of a known part with no bones yet) | the game's until known | looked at again within 12 frames; until then the pose write's |
 | a gun that slides at a shot, 5 cm against the hand | another mech's, so the game's | the player's: what is held is told by where the arm's palette has the bone that carries it (0.6 m, 60 degrees) |
-| the frame before's bones | written as this frame's | that frame's arms (section 6) |
+| the frame before's bones | written as this frame's | that frame's arms (section 6), by the names the entries had in that frame |
 | the legs' bones in a palette about to be written | off | off, and the pose write has the arms |
 
 **What a hand holds goes with the hand.** A palette with three bones at most, all of the upper body, is a held part. It is written

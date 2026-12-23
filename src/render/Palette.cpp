@@ -868,8 +868,28 @@ struct ArmsDrawn {  // one frame's
     Xf root;
     Moves moves;  // the player's in it
     bool wrote = false;
+    bool whole = false;  // the pose is g_frameWhole, not only the nearest snapshot
+    uint32_t at = 0;     // the Present it was drawn before
 };
 ArmsDrawn g_thisArms, g_lastArms;
+// ... and by the names each palette's entries had when it was written: one renamed since (Prove) was still drawn by the old name, and
+// what the game builds again of that frame has to lie where it was drawn. (Known ones are never freed.)
+struct WrittenAs {
+    uint32_t at = 0;
+    const Known* as = nullptr;
+};
+WrittenAs g_writtenAs[kMostPalettes][2];  // the last frame it was written in, the one before
+void NoteWritten(uint16_t palette, uint32_t present, const Known* as) {
+    WrittenAs* w = g_writtenAs[palette];
+    if (w[0].at != present) w[1] = w[0];
+    w[0] = {present, as};
+}
+// The names of the frame g_lastArms is of.
+const Known* NamesBefore(uint16_t palette, const Known* now) {
+    for (const WrittenAs& w : g_writtenAs[palette])
+        if (w.as && w.at == g_lastArms.at && w.as->l.count == now->l.count && w.as->l.layout == now->l.layout && w.as->l.stride == now->l.stride) return w.as;
+    return now;
+}
 
 // The head palettes of the frame being recorded, and the passes that use each.
 SRWLOCK g_headLock = SRWLOCK_INIT;
@@ -2512,6 +2532,7 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
     }
 
     // All the new entries first, then the writes: an entry that cannot be written leaves the palette whole.
+    if (before_) known = NamesBefore(ref.palette, known);
     const Learned& now = known->l;  // (Prove may have renamed entries)
     static std::vector<std::pair<int, Xf>> out;
     out.clear();
@@ -2581,17 +2602,24 @@ void WriteOne(const Ref& ref, uint32_t present, bool writing) {
         Add(kLastMade);
     } else if (moves) {
         g_frameWrote = true;
+        NoteWritten(ref.palette, present, known);
         if (!known->minor) g_partsWrote.set(static_cast<size_t>(ref.palette));
         if (known->hands == 3 && !before_) {
             g_armsAt.store(present, std::memory_order_relaxed);
-            if (!g_thisArms.wrote && g_frameWhole) {
-                g_thisArms.pose = g_frameWhole;
-                g_thisArms.made = g_frameMade;
-                g_thisArms.measured = g_frameMeasured;
-                g_thisArms.root = g_frameRoot;
+            // Every frame they are written in, also one that has no pose from them (Prove leaves without one where it gives an entry
+            // another name): else the frame after it takes the arms of an older one for this one's. Then the nearest snapshot is the pose.
+            if (!g_thisArms.wrote) {
+                g_thisArms.root = g_frameRooted ? g_frameRoot : v;
                 g_thisArms.moves = *moves;
-                g_thisArms.wrote = true;
+                g_thisArms.at = present;
             }
+            if (!g_thisArms.wrote || (!g_thisArms.whole && g_frameWhole)) {
+                g_thisArms.whole = g_frameWhole != nullptr;
+                g_thisArms.pose = g_frameWhole ? g_frameWhole : g_latched[k].pose;
+                g_thisArms.made = g_frameWhole && g_frameMade;
+                g_thisArms.measured = g_frameMeasured;
+            }
+            g_thisArms.wrote = true;
         }
         if (known->l.held && known->side && !known->minor && ref.pass == static_cast<uint8_t>(Pass::View)) g_heldNow[known->side - 1] |= before_ ? 0 : 2;
         ++g_diags[ref.palette].wrote;
