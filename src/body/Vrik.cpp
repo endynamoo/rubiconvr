@@ -184,6 +184,9 @@ struct Stats {
     const char* why = "";  // the last reason nothing was written (a constant)
     // The solve.
     uint32_t frames = 0, solves = 0;       // game frames seen at the camera write; solves
+    uint32_t footing = 0;                  // whole looks with the legs or the hips elsewhere in the model array alone
+    int legsApart = 0;                     // ... how many leg bones at most, and how far the hips
+    float hipsApart = 0;
     uint32_t torn = 0, kept = 0;           // looks that were not a whole pose; answers kept because a new one was no good
     const char* tornWhy = "";
     int tornBone = -1;
@@ -686,7 +689,12 @@ void SolveFrame(uint64_t frame) {
     g_look.frame = frame;
     g_look.at = now;
     if (TakePose(g_rig, g_bytes[static_cast<int>(Array::Model)], g_localTrusted ? g_bytes[static_cast<int>(Array::Local)] : none, g_ledger,
-                 &g_pose, &g_look)) {
+                 &g_pose, &g_look, g_cfg.footing)) {
+        if (g_look.apart || g_look.hipsApart > 0) {
+            ++g_stats.footing;
+            g_stats.legsApart = std::max(g_stats.legsApart, g_look.apart);
+            g_stats.hipsApart = std::max(g_stats.hipsApart, g_look.hipsApart);
+        }
         if (g_offsets.Hold(g_rig, g_cfg, now, &g_look)) ++g_stats.ownLength;
         std::swap(g_pose, g_look);
         g_solvedFrame = frame;
@@ -1425,6 +1433,10 @@ void Second() {
                                 tornAt.c_str(), st.torn ? ")" : "", st.kept,
                                 r.arm[0].fade, r.arm[1].fade, r.torsoFade, r.twistDeg, r.wantDeg, r.frontDeg, st.spinDeg,
                                 spinAt.c_str(), st.spinRate, st.slowed, st.ownLength));
+            if (st.footing)
+                lines.push_back(Fmt("vrik: footing: in %u look(s) the game had the legs elsewhere in the model array alone (uneven ground): at most %d "
+                                    "leg bone(s), the hips by %.2f m; no torn look, the arms stay yours",
+                                    st.footing, st.legsApart, st.hipsApart));
             if (st.kept)
                 lines.push_back(Fmt("vrik: %u frame(s) kept the last answer, the arms stood still in them: %s, at %s (its scale %.4f %.4f %.4f)",
                                     st.kept, st.keptWhy, keptAt.c_str(), st.keptScale.x,

@@ -33,6 +33,7 @@ One skeleton per kind of legs, read from the game's memory in our own runs (rest
 | all | the eyes began on the first skeleton found, often a tank's (head at 6.84 m), until the AC's own was known, up to a second later | the AC's own is asked for first |
 | legs that slide (springs, folding) | the pose's place was refused when fewer than 80 % of ALL bones sat at their rest length | then everything from the chest up has to fit (`FitBody`) |
 | all | one missed read of the physics module put the eyes 6 m up for that frame (`source body`) | a missed read: the camera holds its last place, brought along with the AC |
+| two legs on uneven ground (run77 to run81) | the arms went to the game's and back once to twice a second, most of all standing still. The game sets the feet down in the model array alone, legs and hips; that was taken for a torn look, since everything above the hips is ours by then and only the legs were left to ask | the legs are not asked, and the hips are taken where they are drawn (`TakePose`; `footing off` in `rubiconvr_vrik.txt` is the old way) |
 | a point not 6 m over the feet | the game's point on the AC (+0x5F0) would look like a target that never goes away | its height over the feet is measured (`AcPlace::Learn`) |
 
 A body that cannot be used (no arms found, more than 256 bones, no pose) keeps the game's own arms; the camera sits at the head

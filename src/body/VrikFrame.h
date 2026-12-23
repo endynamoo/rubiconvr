@@ -174,6 +174,8 @@ struct GamePose {
     int bone = -1;          // the bone that gave it away
     uint64_t frame = 0;
     double at = 0;          // seconds, when it was read
+    int apart = 0;          // leg bones that stand in the model array where the local one does not put them
+    float hipsApart = 0;    // ... and by how many metres the hips do (the most one of them)
     std::vector<Qs> local, model;
 };
 
@@ -187,10 +189,17 @@ inline constexpr float kHipsMove = 8.0f;
 // than a tenth of the others not whole, or two arrays that are not one pose. A bone's length is a coarse test only
 // (half to one and a half times the rest pose's): the equipped parts decide it, not the skeleton's rest pose. What carries
 // the chest goes up and down with the legs instead, by metres (kHipsMove).
+//
+// `footing`: on uneven ground the game sets the feet down in the model array alone, legs and hips, for as long as the AC stands
+// there. That is no torn look. It was taken for one until run81: everything above the hips is ours by then, so the legs were all
+// that was left to ask; a quarter of a second later the arms went to the game's, the game's own upper body then agreed, they
+// came back, and so on, once to twice a second. So the legs are not asked, and the hips are where they are drawn.
 inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, const std::vector<uint8_t>& local, const Ledger& ledger,
-                     const GamePose* last, GamePose* out) {
+                     const GamePose* last, GamePose* out, bool footing = true) {
     out->ok = false;
     out->bone = -1;
+    out->apart = 0;
+    out->hipsApart = 0;
     const size_t n = static_cast<size_t>(rig.n), size = n * kQs;
     if (!rig.Usable() || model.size() < size || (!local.empty() && local.size() < size)) {
         out->why = "the arrays are not the skeleton's";
@@ -250,6 +259,16 @@ inline bool TakePose(const BodyRig& rig, const std::vector<uint8_t>& model, cons
             if (!whole[i]) continue;
             const QsDiff d = Diff(p >= 0 ? Mul(m[p], l[i]) : l[i], m[i]);
             const bool same = d.metres < 0.02f && d.radians < 1.0f * kRad;
+            if (footing && (!rig.need[i] || (rig.hips[i] && i != rig.spine))) {
+                if (same || ours[i]) continue;
+                if (!rig.need[i]) {
+                    ++out->apart;
+                } else if (WholeQs(m[i]) && (p < 0 || WholeQs(m[p]))) {
+                    out->hipsApart = std::max(out->hipsApart, d.metres);
+                    l[i] = p >= 0 ? LocalFromModel(m[p], m[i]) : m[i];
+                }
+                continue;
+            }
             if (!ours[i]) {
                 ++checked;
                 if (same) ++agree;

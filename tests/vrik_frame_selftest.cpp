@@ -1276,12 +1276,130 @@ int main(int argc, char** argv) {
         Check(now.notOurs == 0, "every drawn frame has the kept answer's bytes");
     }
 
+    // ---- run81: standing on uneven ground, the arms went to the game's and back ----
+    //
+    // The game sets the feet down in the model array alone, and the hips with them (run78's probe: 0.65 m). 20 s of an AC that
+    // stands so, 72 frames a second, a player who holds both hands still.
+    {
+        constexpr int kHz = 72, kSeconds = 20;
+        constexpr float kDrop = 0.3f;
+        // The real skeleton has 133 bones and more of them above the hips than this test's: legs and hips are under a tenth of it.
+        AcRig full = MakeAc();
+        for (int i = 0; i < 40; ++i) full.Add("Armour" + std::to_string(i), "Spine1", {0.1f * (i - 20), 8.0f, 0.5f});
+        const BodyRig wide = MakeBodyRig(full.names, full.parents, full.rest);
+        struct Outcome {
+            int torn = 0, back = 0, let = 0;  // looks refused; how often the fade turned round; frames that are not all the player's
+            float leastFade = 1, handMoved = 0, hipsOff = 0;
+        };
+        auto stand = [&](bool footing, bool slope, bool blend) {
+            Outcome o;
+            std::vector<uint8_t> mem[kArrays] = {Bytes(full.rest), Bytes(full.model)};
+            Ledger ledger;
+            BodySolver solver;
+            GamePose pose;
+            Solution answer;
+            Player p;
+            float last = 1;
+            int way = 0;
+            V3 hand{};
+            bool have = false;
+            auto write = [&](Array a, int first, const uint8_t* bytes, int count) {
+                std::memcpy(mem[static_cast<int>(a)].data() + first * kQs, bytes, count * kQs);
+                return true;
+            };
+            auto look = [&](std::vector<uint8_t> read[kArrays]) {
+                for (int a = 0; a < kArrays; ++a) {
+                    read[a] = mem[a];
+                    ledger.Look(static_cast<Array>(a), Hook::Pose, read[a].data(), static_cast<size_t>(wide.n));
+                }
+            };
+            for (int frame = 0; frame < kHz * kSeconds; ++frame) {
+                const double t = frame / static_cast<double>(kHz);
+                std::vector<Qs> local = full.rest;
+                local[bone("Spine")].t.y += 0.05f * std::sin(static_cast<float>(t) * 2);  // it breathes
+                std::vector<Qs> model = Composed(local, wide.parents);
+                if (slope) {
+                    for (int i = 0; i < wide.n; ++i)
+                        if (i != bone("Master") && i != bone("Root")) model[i].t.y -= kDrop;  // the hips lower, and all they carry
+                    for (const char* leg : {"L_Thigh", "L_Calf", "L_Foot", "R_Thigh", "R_Calf", "R_Foot"}) {
+                        Qs& x = model[bone(leg)];
+                        x.q = QNorm(QMul(x.q, AxisAngle({1, 0, 0}, (leg[2] == 'C' ? -24.0f : 12.0f) * kRad)));
+                        x.t.y += leg[2] == 'F' ? kDrop : 0;
+                    }
+                }
+                mem[0] = Bytes(blend && frame % 5 == 0 ? Weighted(local, 0.35f) : local);  // (a real torn look, one in five)
+                mem[1] = Bytes(blend && frame % 5 == 0 ? Weighted(model, 0.35f) : model);
+                std::vector<uint8_t> read[kArrays];
+                std::vector<Kept> stale;
+                look(read);
+                if (answer.bones) ApplySolution(answer, Space::Both, read, &ledger, &stale, write);
+                look(read);
+                GamePose got;
+                got.at = t;
+                got.frame = static_cast<uint64_t>(frame);
+                if (TakePose(wide, read[1], read[0], ledger, &pose, &got, footing)) {
+                    pose = got;
+                    if (frame > 0) o.hipsOff = std::max(o.hipsOff, Len(pose.model[bone("BD_Root")].t - model[bone("BD_Root")].t));
+                } else {
+                    ++o.torn;
+                }
+                std::vector<Qs> posed;
+                SolveReport r;
+                const char* why = "";
+                if (solver.Step(wide, defaults, In(p, &pose, t, wide.frontYaw), &posed, &r)) {
+                    if (MakeSolution(wide, pose, posed, static_cast<uint64_t>(frame), 0, &answer, &why)) {
+                        look(read);
+                        ApplySolution(answer, Space::Both, read, &ledger, &stale, write);
+                    }
+                } else {
+                    answer = Solution{};  // the fade is out: the game's own arms
+                }
+                if (t < 2) continue;  // (the first fade in)
+                const float fade = r.arm[0].fade;
+                if (fade != last) {
+                    const int now = fade > last ? 1 : -1;
+                    o.back += now != way;
+                    way = now;
+                }
+                last = fade;
+                o.leastFade = std::min({o.leastFade, fade, r.arm[1].fade, r.torsoFade});
+                o.let += fade < 0.98f;
+                const V3 drawn = rv::body::LoadQs(mem[1].data() + wide.arm[1].hand * kQs).t;
+                if (have) o.handMoved = std::max(o.handMoved, Len(drawn - hand));
+                else hand = drawn;
+                have = true;
+            }
+            return o;
+        };
+        const Outcome before = stand(false, true, false), after = stand(true, true, false), flat = stand(true, false, false), blends = stand(true, true, true);
+        std::printf("      (20 s on uneven ground, before: %d looks refused, the fade turned round %d times down to %.2f, the hand up to %.2f m from its place; "
+                    "now: %d, %d, %.2f, %.2f m; on flat ground %.2f m)\n",
+                    before.torn, before.back, before.leastFade, before.handMoved, after.torn, after.back, after.leastFade, after.handMoved,
+                    flat.handMoved);
+        Check(before.back >= 10 && before.leastFade < 0.1f && before.handMoved > 1, "`footing off` does what run81 did: the arms go to the game's and back, over and over");
+        Check(after.torn == 0 && after.back == 0 && after.leastFade == 1 && after.let == 0, "now: no look is refused, the arms stay the player's all the time");
+        CheckUnder(after.handMoved, flat.handMoved + 0.01, "... a hand held still stands as still as on flat ground, m");
+        CheckUnder(after.hipsOff, 1e-3, "... and the chest is carried by the hips as they are drawn, m off");
+        Check(flat.torn == 0 && flat.back == 0 && flat.leastFade == 1, "on flat ground nothing changes");
+        Check(blends.torn > 200 && blends.back == 0 && blends.leastFade == 1, "a look that is really torn is still refused there, and moves no fade");
+
+        // On flat ground the two ways take the very same pose.
+        GamePose a, b;
+        const Ledger none;
+        const std::vector<uint8_t> local = Bytes(full.rest), model = Bytes(full.model);
+        Check(TakePose(wide, model, local, none, nullptr, &a, false) && TakePose(wide, model, local, none, nullptr, &b, true) && b.apart == 0 && b.hipsApart == 0 &&
+                  Bytes(a.local) == Bytes(b.local) && Bytes(a.model) == Bytes(b.model),
+              "two arrays that are one pose give the same pose either way, to the byte");
+    }
+
     // ---- The new words ----
     {
         ConfigParse p = ParseConfig("arms on\n");
         Check(p.config.torso && p.config.torsoLimitDeg == 180 && p.config.torsoSmooth == 0.15f && p.config.torsoSlackDeg == 20 &&
                   p.config.jointSpeed == 900 && p.config.write && p.errors.empty(),
               "arms on alone: the chest follows, limit 100 deg, 900 deg/s");
+        Check(p.config.footing && !ParseConfig("arms on\nfooting off\n").config.footing && ParseConfig("arms on\nfooting off\n").errors.empty(),
+              "footing on by itself, `footing off` by the word");
         p = ParseConfig("arms on\nat none\ntorso off\ntorso_limit 60\ntorso_smooth 0.3\ntorso_slack 5\njoint_speed 0\nwrist_offset 10 -20 30\n");
         Check(!p.config.write && p.config.Writes() && !p.config.torso && p.config.torsoLimitDeg == 60 && p.config.torsoSmooth == 0.3f &&
                   p.config.torsoSlackDeg == 5 && p.config.jointSpeed == 0 && p.config.wristOffset[0] == 10 && p.config.wristOffset[1] == -20 &&
