@@ -198,7 +198,9 @@ The newest changes in short. ✅ means seen working in the headset. **[Every cha
 - A head camera from the AC's head, with your own head tracking and room scale on top.
 - The AC's own head hidden from your view, so nothing blocks it.
 - The HUD on one flat panel, and comfort options for the game's speed.
-- **Motion controls**, a priority for the first release: your hands drive the AC. A gamepad still works.
+- **Motion controls**, a priority for the first release: your hands drive the AC.
+- **Without motion controls, if you like it better** (players asked for it, and it is next on our list): the headset for the view, your
+  gamepad for everything else, and one switch in the launcher.
 - **A VR body for your AC:** its arms follow your hands. Weapons in holsters you reach for, real
   hand-to-hand melee in place of the boost kick, and lock-on that picks targets around where you aim.
 - **Everything else stays the game's own,** on a theater screen: menus, the garage, briefings and cutscenes.
