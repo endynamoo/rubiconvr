@@ -10,8 +10,8 @@ This is how the mod plays now. 🧪 means built, but not tried in the headset ye
 |---|---|
 | Left stick | Move. Pulled back, you walk backwards and keep facing forward |
 | Right stick, sideways | Turn |
-| Right stick up | 🧪 Repair kit. Push it straight up from the middle and hold it for a moment |
-| Right stick down | 🧪 Scan |
+| Right stick up | Repair kit. Push it straight up from the middle and hold it for a moment |
+| Right stick down | Scan |
 | Right trigger | The weapon in your right arm |
 | Left trigger | The weapon in your left arm. With a sword: draw it, or put it away |
 | Right grip, left grip | The right and the left shoulder weapon. They hit where you look |
@@ -35,7 +35,7 @@ Dropping a weapon has no button yet.
 | Look up or down in an assault boost | You climb or dive |
 | Step around your room | Your view moves with you |
 | Swing with the sword drawn | One strike, where the blade goes. At an enemy in range the swing carries you all the way there; the harder you swing, the harder the push. Drawing it costs nothing, the swing does |
-| Reach back over your shoulder and squeeze the grip | 🧪 Stows the weapon in that hand on your back. The same again draws it |
+| Reach back over your shoulder and squeeze the grip | Stows the weapon in that hand on your back. The same again draws it |
 
 ## Reload with your hands
 
@@ -46,7 +46,7 @@ An empty gun throws its magazine out, and a magazine glows orange at each of you
 3. **Rack:** the part on top of the gun glows. Take it with the grip, pull it back and let go.
 
 - **The quick way:** bring the empty gun down onto the magazine at your hip, no button needed. No extra rounds.
-- **Not empty yet?** 🧪 Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.
+- **Not empty yet?** Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.
 - **No hand free?** 🧪 After about 15 seconds the game loads the gun for you.
 - **Single shots, energy weapons and shoulder weapons** are always loaded by the game.
 - **Rather not?** Set **Reload** to **Auto** in the launcher, and the game reloads everything.

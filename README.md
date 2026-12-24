@@ -1,6 +1,6 @@
 # Rubicon Eyes: the Armored Core 6 VR mod
 
-**The Alpha (v0.1.0), December 24, 2026** · Total working hours: **27.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 2026)
+**The Alpha (v0.1.0), "Another Fried Merc", December 24, 2026** · Total working hours: **27.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 2026)
 
 **Armored Core 6 in full VR, on PC, and you can download it now.** Rubicon Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight your
@@ -15,7 +15,7 @@ way: look to aim with the game's own controls, or point the gun, swing the sword
   us how yours does.
 - **Is it free? Can I play online?** It is free, and for offline play only.
 
-## 🎮 The Alpha is out, with two ways to play
+## 🎮 The Alpha is out: "Another Fried Merc", with two ways to play
 
 You choose your **Play mode** on the launcher's front page, also while you play:
 
@@ -44,8 +44,8 @@ hire you to clean up after us.
 
 - **The job:** the Alpha of Rubicon Eyes. **[Download it here](https://github.com/endynamoo/rubiconvr/releases)**.
 - **The area:** the whole game. **Four missions out of four are fully playable: Grid 135 Cleanup, Illegal Entry, Destroy Artillery
-  Installations and Destroy the Transport Helicopters**, and most likely the whole game is already; expect jank at the moment. We finished the first one
-  in the headset, fought our way to the boss of the second, who won, played the third, and lost the fourth. Everything behind them is open ground.
+  Installations and Destroy the Transport Helicopters**, and most likely the whole game is already; expect jank at the moment. We finished the first two
+  in the headset, boss and all, played the third, and lost the fourth. Everything behind them is open ground.
 - **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
   and on, tab out, play for a long time.
 - **The report:** press **Report** in the launcher, it makes the file and opens
@@ -115,7 +115,7 @@ every day (Quest 3 over Virtual Desktop).
 - **Motion mode:** your arms are the AC's arms. The right gun shoots where you point it, and the shoulder weapons hit where you look.
 - You swing the AC's green sword yourself, and a swing at an enemy in range carries you all the way there and hits.
 - Your head steers the assault boost: look up to climb, look down to dive.
-- You reload by hand, with a magazine from your hip.
+- You reload by hand, with a magazine from your hip, and stow a gun over your shoulder.
 - You walk where you face, backwards too, with your upper body still facing forward.
 
 **Next:** a clear sign on each weapon that it needs a reload, what the first players find, ACs that are not like ours (other legs, arms and weapons), and more missions.
@@ -182,7 +182,9 @@ The newest changes in short. ✅ means seen working in the headset. **[Every cha
 **December 24, 2026: the Alpha, v0.1.0**
 - ✅ **Hybrid mode:** the game's own controls, one to one, in full VR. You look to aim. Best to begin with.
 - 🧪 **Hybrid with an Xbox pad, flight sticks, or keyboard and mouse:** built, and not tried in the headset yet.
-- ✅ **Your gun stays put** while you fire and strafe.
+- ✅ **Your gun stays put** while you fire and strafe, and you can stow it over your shoulder and draw it again.
+- ✅ **The repair kit, the scan,** and a magazine that drops out when you roll the gun.
+- ✅ **Illegal Entry is finished:** this time the boss lost.
 
 <details>
 <summary><b>The days before</b></summary>

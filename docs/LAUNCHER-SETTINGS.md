@@ -97,7 +97,7 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 | Combat | Reload: Hands or Auto | Hands | `reload.mode` | Auto: self-tests only, not run in the game yet |
 | Combat | Volume of your reload | 50 | `reload.sound` | |
 | Combat | Sword: Swing or Button | Swing | `sword.mode` | |
-| Combat | Holsters | on | `holsters.mode` | 🧪 |
+| Combat | Holsters | on | `holsters.mode` | ✅ |
 | Combat | Line at the gun | on | `aim_dots.mode` | |
 | Combat | Weight: Off, Light, Heavy | Light | `weight.mode` | [WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) |
 | Combat | Vibration, 0 to 200 % | 100 | `reload.haptics`, `holsters.haptics`, `sword.haptics` | |

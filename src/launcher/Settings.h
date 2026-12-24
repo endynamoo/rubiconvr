@@ -104,7 +104,7 @@ inline constexpr Setting kSettings[] = {
      {{L"rubiconvr_reload.txt", "sound", "sound"}}, 50},
     {On::Combat, Kind::Choice, L"Sword", L"Swing: the trigger brings it out, then you strike. Button: the trigger strikes.", {L"Swing", L"Button"}, 0, 1, 1, L"",
      As::OnOff, false, {{L"rubiconvr_sword.txt", "mode"}}, 0},
-    {On::Combat, Kind::Switch, L"Holsters", L"Reach over your shoulder and squeeze the grip to stow a weapon or draw it.", {}, 0, 1, 1, L"", As::OnOff, true,
+    {On::Combat, Kind::Switch, L"Holsters", L"Reach over your shoulder and squeeze the grip to stow a weapon or draw it.", {}, 0, 1, 1, L"", As::OnOff, false,
      {{L"rubiconvr_holsters.txt", "mode"}}},
     {On::Combat, Kind::Switch, L"Line", L"A short line shows where each gun points.", {}, 0, 1, 1, L"", As::OnOff, false,
      {{L"rubiconvr_aim_dots.txt", "mode"}}, 0},

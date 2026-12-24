@@ -6,7 +6,7 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ## 2026-12-24, day three
 
-**The Alpha, v0.1.0.**
+**The Alpha, v0.1.0, "Another Fried Merc".**
 
 - ✅ **Hybrid mode: the game's own controls, one to one, in full VR.** You look to aim, and reloads and the sword are the game's own. Choose it as your **Play mode** on the launcher's front
   page, with your VR controllers as a gamepad. We recommend it to begin with, and **Motion**, with reloads by hand, for advanced pilots ([docs/HYBRID.md](docs/HYBRID.md)).
@@ -15,6 +15,11 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
   move what you want instead.
 - ✅ **Your gun stays put while you fire and strafe:** while you fire, the AC keeps its facing and its hips turn under you, and your arms went along for a moment with every turn
   ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#16-the-chest-on-the-hips-that-turn-while-you-fire-on-the-move-2026-12-23-after-run93)).
+- ✅ **Holsters, seen in the headset:** reach back over your shoulder and squeeze the grip, and the gun is on your back; the same again draws it ([docs/HOLSTERS.md](docs/HOLSTERS.md)).
+- ✅ **The repair kit and the scan, seen in the headset:** the right stick straight up, and down.
+- ✅ **A magazine that is not empty drops out, seen in the headset:** thumb on the thumbrest, and roll the gun sharply to one side.
+- ✅ **Illegal Entry is finished in VR, boss and all.**
+- ✅ **Clips run at 60 pictures a second,** and recordings keep every picture (`tools/cut_clip.py`, `tools/record_run.ps1`).
 - ✅ **The launcher's front page names the right version,** out of the version number itself.
 - 🧪 **FSR can gather finer detail (off until it has been tried):** with `jitter on` in `rubiconvr_upscale.txt` the camera moves by less than a pixel from picture to
   picture. The mod gave the first try up by itself; the fault we found is mended ([docs/EYE-TEMPORAL.md](docs/EYE-TEMPORAL.md#c-the-jitter)).

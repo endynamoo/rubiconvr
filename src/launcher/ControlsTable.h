@@ -36,8 +36,8 @@ struct ControlLine {
 inline constexpr ControlLine kControls[] = {
     {buttonart::Button::LStick, L"Move. Pulled back, you walk backwards and keep facing forward"},
     {buttonart::Button::RLeftRight, L"Turn"},
-    {buttonart::Button::DUp, L"Repair kit. Push it straight up from the middle and hold it for a moment", true},
-    {buttonart::Button::DDown, L"Scan", true},
+    {buttonart::Button::DUp, L"Repair kit. Push it straight up from the middle and hold it for a moment"},
+    {buttonart::Button::DDown, L"Scan"},
     {buttonart::Button::RT, L"The weapon in your right arm"},
     {buttonart::Button::LT, L"The weapon in your left arm. With a sword: draw it, or put it away"},
     {buttonart::Button::RB, L"The right and the left shoulder weapon. They hit where you look", false, Join::Either, buttonart::Button::LB},
@@ -67,7 +67,7 @@ inline constexpr WordLine kBody[] = {
      L"One strike, where the blade goes. At an enemy in range the swing carries you all the way there; the harder you swing, the harder the push. "
      L"Drawing it costs nothing, the swing does",
      false, Drawn::Swing},
-    {L"Reach back over your shoulder and squeeze the grip", L"Stows the weapon in that hand on your back. The same again draws it", true, Drawn::Holster},
+    {L"Reach back over your shoulder and squeeze the grip", L"Stows the weapon in that hand on your back. The same again draws it", false, Drawn::Holster},
 };
 inline constexpr WordLine kSteps[] = {
     {L"Take", L"Reach to a hip with your other hand and hold the grip.", false, Drawn::Take},
@@ -77,7 +77,7 @@ inline constexpr WordLine kSteps[] = {
 inline constexpr WordLine kWays[] = {
     {L"The quick way", L"Bring the empty gun down onto the magazine at your hip, no button needed. No extra rounds.", false, Drawn::Quick},
     {L"Not empty yet?",
-     L"Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.", true, Drawn::Roll},
+     L"Rest your thumb on the thumbrest and roll the gun sharply to one side: its magazine falls out, and the rounds are not lost.", false, Drawn::Roll},
     {L"No hand free?", L"After about 15 seconds the game loads the gun for you.", true, Drawn::Wait},
 };
 inline constexpr WordLine kAlways = {L"Single shots, energy weapons and shoulder weapons", L"Are always loaded by the game."};
