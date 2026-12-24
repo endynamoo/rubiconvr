@@ -222,10 +222,15 @@ target_sources(rubiconvr PRIVATE
     src/xr/HandTrackLive.cpp
     src/input/InputHooks.cpp
     src/input/RealPad.cpp
+    src/input/StickReader.cpp
 )
-target_link_libraries(rubiconvr PRIVATE dxguid)
+target_link_libraries(rubiconvr PRIVATE dxguid dinput8)  # dinput8.lib: only for c_dfDIJoystick2; the DLL is loaded from System32
 rv_selftest(pad_map_selftest)
-rv_selftest(real_pad_selftest SOURCES src/input/RealPad.cpp src/common/Log.cpp)
+rv_selftest(real_pad_selftest SOURCES src/input/RealPad.cpp src/input/StickReader.cpp src/common/Log.cpp)
+target_link_libraries(real_pad_selftest PRIVATE dinput8 dxguid user32)
+# Flight sticks: which button does what (pure), and `--live`: what is plugged into this PC.
+rv_selftest(stick_map_selftest SOURCES src/input/StickReader.cpp)
+target_link_libraries(stick_map_selftest PRIVATE dinput8 dxguid user32)
 # The right stick's up and down in play: the game's D-pad, and never by accident (input/StickDpad.h).
 rv_selftest(stick_dpad_selftest)
 # A controller the headset does not see, and the hands' words (xr/HandTrack.h).
@@ -953,6 +958,7 @@ add_executable(rubiconvr_launcher WIN32
     src/launcher/InstallWin.cpp
     src/launcher/SystemInfoWin.cpp
     src/launcher/UpdateWin.cpp
+    src/input/StickReader.cpp
     src/launcher/Launcher.rc
     "${CMAKE_BINARY_DIR}/generated/RubiconVR.manifest"
 )
@@ -966,7 +972,7 @@ target_compile_options(rubiconvr_launcher PRIVATE /permissive- /utf-8 /W3 /MP)
 # The OpenXR loader (the block above), only to read the headset's per-eye size (no session).
 target_include_directories(rubiconvr_launcher PRIVATE ${openxr_SOURCE_DIR}/include)
 target_link_libraries(rubiconvr_launcher PRIVATE shell32 ole32 advapi32 user32 gdi32
-    d2d1 dwrite windowscodecs dwmapi version winhttp dxgi openxr_loader)
+    d2d1 dwrite windowscodecs dwmapi version winhttp dxgi openxr_loader dinput8 dxguid)
 set_property(TARGET rubiconvr_launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set_target_properties(rubiconvr_launcher PROPERTIES
     OUTPUT_NAME "RubiconVR"

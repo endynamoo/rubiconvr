@@ -527,7 +527,8 @@ bool HelpShoulder(int side, uint64_t lock, uint64_t now, SlotAim* a, const char*
     in.speed = g_shells[side].Speed(g_weapon[side].row);
     if (!(in.speed > 0)) in.speed = g_shells[side].Speed(g_row[side].Row());
     in.learning = WantsSpeed(2 + side);
-    if (lock && in.learning) bridge::TurnLimits(bridge::Mem(), bridge::Table(), k.player, 2 + side, &in.gameYaw, &in.gamePitch);
+    if (g_cfg.armsLook) in.lock = LockWhenLooking(lock, in.speed, in.learning);   // without motion controls
+    if (in.lock && in.learning) bridge::TurnLimits(bridge::Mem(), bridge::Table(), k.player, 2 + side, &in.gameYaw, &in.gamePitch);
     h.out = h.hand.Step(in, g_cfg.assist, g_cfg.shoulderLead, g_cfg.reticle);
     *why = h.out.why;
     *ours = h.out.to != ShoulderTo::Game;
@@ -556,7 +557,7 @@ bool ShoulderAim(int slot, uint64_t now, SlotAim* a, const char** why) {
     if (g_weapon[side].launch != bridge::kLaunchBarrelTurned && g_weapon[side].launch != bridge::kLaunchLook) return false;
     if (bool ours = false; HelpShoulder(side, locked ? lock : 0, now, a, why, &ours)) return ours;
     *why = "a target is locked: the game aims at it";
-    if (locked) return false;
+    if (locked && !g_cfg.armsLook) return false;
     *why = "its muzzle is not known yet: its next shot is the game's, and shows it";
     if (!k.havePlace || !MuzzleKnown(side)) return false;
     *why = g_sight.why;
@@ -593,9 +594,9 @@ bool ArmByLook(int side, uint64_t now, SlotAim* a, const char** why) {
         in.front = AcFront(k);
         in.enemies = g_enemies->data();
         in.count = static_cast<int>(g_enemies->size());
-        in.lock = locked ? lock : 0;
         in.speed = arm.speed.Speed();
         in.learning = WantsSpeed(side);
+        in.lock = LockWhenLooking(locked ? lock : 0, in.speed, in.learning);
         if (in.lock && in.learning) bridge::TurnLimits(bridge::Mem(), bridge::Table(), k.player, side, &in.gameYaw, &in.gamePitch);
         const ShoulderOut o = arm.look.Step(in, g_cfg.assist, true, g_cfg.reticle);  // led: nobody leads with the head
         *why = o.why;
@@ -604,8 +605,6 @@ bool ArmByLook(int side, uint64_t now, SlotAim* a, const char** why) {
         return true;
     }
     arm.look.Reset();
-    *why = "a target is locked: the game aims at it";
-    if (locked) return false;
     *why = "the reticle is straight behind the AC";
     ReticleAim r;
     if (!AimAtReticle(g_sight.ray, muzzle, AcFront(k), 0, g_cfg.reticle, &r)) return false;

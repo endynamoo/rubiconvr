@@ -708,6 +708,9 @@ void ShoulderTests() {
 }  // namespace
 
 int main() {
+    // Without motion controls the head aims: a lock draws only what homes on it, or what is not known yet
+    Check(LockWhenLooking(7, 600, false) == 0 && LockWhenLooking(7, 0, false) == 0 && LockWhenLooking(7, 90, false) == 7 && LockWhenLooking(7, 0, true) == 7 && LockWhenLooking(0, 90, true) == 0 && LockWhenLooking(7, 600, true) == 0, "without motion controls: a lock draws no bullet and no beam to itself, only what homes");
+
     BendTests();
     LeadTests();
     ChoiceTests();

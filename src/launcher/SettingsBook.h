@@ -9,6 +9,7 @@
 #include <string_view>
 #include <utility>
 
+#include "input/StickMap.h"
 #include "launcher/Page.h"
 #include "launcher/Settings.h"
 #include "ui/ButtonArt.h"
@@ -22,6 +23,8 @@ struct SettingsDesk {
     std::function<bool(const std::function<std::string(std::string)>&)> change;
     // The mod's log of the last time you played; empty: none. May be some megabytes: not on the window's thread.
     std::function<std::string(const std::wstring& game)> log;      // `game`: the folder of the game's exe
+    // The flight sticks as they are now. At once: they are read on another thread, which begins with the first call and ends when nobody asks any more.
+    std::function<std::vector<sticks::Live>()> sticks;
 };
 
 class Book {
@@ -53,14 +56,18 @@ private:
 
 // --- What the player plays with -----------------------------------------------------------------------------------------------------------
 
-// One drop-down for two things: whose buttons are shown (Settings.h Controllers), and last in it a gamepad, which is motion controls off. That is a line
-// of launcher.ini that page and mod read with the same words (common/ShippedSwitches.h MotionOff, and kWithoutMotion for what it does).
-inline constexpr int kGamepad = 4;
-inline int PlaysWith(const Book& b) { return switches::MotionOff(b.ini) ? kGamepad : b.Now(settings::Id::Controllers).value; }
+// One drop-down for two things: whose buttons are shown (Settings.h Controllers), and last in it what one plays with instead of motion controls. Those are
+// lines of launcher.ini that page and mod read with the same words (common/ShippedSwitches.h PlaysWith, and kWithoutMotion for what they do).
+inline constexpr int kGamepad = 4, kSticks = 5, kKeyboard = 6;
+inline int PlaysWith(const Book& b) {
+    const switches::With with = switches::PlaysWith(b.ini);
+    return with == switches::With::Motion ? b.Now(settings::Id::Controllers).value : kGamepad + static_cast<int>(with) - 1;
+}
 inline bool PlayWith(Book& b, int picked) {
     return b.Change([&](std::string ini) {
-        if (picked == kGamepad) return ini::Set(ini, switches::kMotionKey, "off");
-        return settings::Choose(settings::Unset(ini, switches::kMotionKey), settings::Of(settings::Id::Controllers), b.parts, picked);
+        if (picked >= kGamepad) return ini::Set(ini::Set(ini, switches::kMotionKey, "off"), switches::kWithKey, switches::kWithWords[picked - kGamepad + 1]);
+        ini = settings::Unset(settings::Unset(ini, switches::kMotionKey), switches::kWithKey);
+        return settings::Choose(std::move(ini), settings::Of(settings::Id::Controllers), b.parts, picked);
     });
 }
 

@@ -159,21 +159,44 @@ public:
                        host_.Redraw();
                    });
     }
+    bool Tick() override { return Fly(); }
+    void Leave() override {
+        learning_ = -1;
+        SettingsPage::Leave();
+    }
     bool Example(std::wstring_view name) override {
-        if (name == L"Gamepad") return ini_ = ini::Set({}, switches::kMotionKey, "off"), true;
+        for (const switches::With w : {switches::With::Gamepad, switches::With::Sticks, switches::With::Keyboard}) {
+            const std::string word = switches::kWithWords[static_cast<int>(w)];
+            std::wstring same;
+            for (const wchar_t c : name) same += static_cast<wchar_t>(c >= L'A' && c <= L'Z' ? c + 32 : c);
+            if (same != Wide(word)) continue;
+            ini_ = ini::Set(ini::Set({}, switches::kMotionKey, "off"), switches::kWithKey, word);
+            const sticks::Device left{{0x231D, 0x0201, 1}, "VKBsim Gladiator EVO L", 0x3F, 32, 1}, right{{0x231D, 0x0200, 1}, "VKBsim Gladiator EVO R", 0x3F, 32, 1};
+            live_ = {{left, {}}, {right, {}}};
+            return true;
+        }
         const int value = name == L"Touch" ? 1 : name == L"Index" ? 2 : name == L"Frame" ? 3 : -1;
         if (value > 0) ini_ = settings::Choose({}, settings::Of(settings::Id::Controllers), parts_, value);
         return value > 0;
     }
 
     void Show(Kit& kit) override {
-        const bool pad = switches::MotionOff(ini_);
-        kit.Title(L"Controls", pad ? L"The headset is your view, and a gamepad does the rest." : L"Your hands are your AC's hands: each gun points where you point it.");
+        const int with = PlaysWith(book_);
+        kit.Title(L"Controls", with == kGamepad    ? L"The headset is your view, and a gamepad does the rest."
+                               : with == kSticks   ? L"The headset is your view, and flight sticks do the rest."
+                               : with == kKeyboard ? L"The headset is your view, and keyboard and mouse do the rest."
+                                                   : L"Your hands are your AC's hands: each gun points where you point it.");
         Whose(kit);
         kit.Space(12);
-        if (pad) {
-            kit.Head(L"With a gamepad");
-            for (const WordLine& w : kPad) Line(kit, w.name, w.text, w.test);
+        if (with >= kGamepad) {
+            if (with == kSticks) Sticks(kit);
+            const auto lines = [&](const wchar_t* head, const WordLine* first, size_t many) {
+                kit.Head(head);
+                for (size_t i = 0; i < many; ++i) Line(kit, first[i].name, first[i].text, first[i].test);
+            };
+            if (with == kGamepad) lines(L"With a gamepad", kPad, std::size(kPad));
+            else if (with == kSticks) lines(L"With flight sticks", kFly, std::size(kFly));
+            else lines(L"With keyboard and mouse", kKeys, std::size(kKeys));
             return;
         }
         kit.Tabs(tab_, {L"Buttons", L"Hands", L"Reload", L"Menus"});
@@ -192,12 +215,114 @@ private:
         int picked = PlaysWith(book_);
         kit.Enable(!is.off);
         const std::wstring hint = is.off ? std::wstring(L"Switched off by hand, by a file in the game's folder.")
-                                         : picked == kGamepad ? std::wstring(L"No motion controls. Your own settings for them come back with the others.")
+                                         : picked >= kGamepad ? std::wstring(L"No motion controls. Your own settings for them come back with the others.")
                                          : L"Whose buttons this page and the pictures in the game show. " + ControllersShort(picked, last_);
         if (kit.Drop(s.name, picked, ControllerOptions(), hint, picked > 1 ? Mark::Test : Mark::None)) {
             PlayWith(book_, picked);
         }
         kit.Enable(true);
+    }
+
+    // --- Flight sticks: which are there, what each part of them does, and setting it by moving it ------------------------------------------------
+    struct ActWord {
+        const wchar_t *name, *ask;
+    };
+    static constexpr ActWord kActNames[sticks::kActs] = {
+        {L"Forward", L"Push it forward now."},     {L"Sideways", L"Push it to the right now."}, {L"Turn", L"Push or twist it to the right now."},
+        {L"Right gun", nullptr},                   {L"Left gun", nullptr},                      {L"Right shoulder", nullptr},
+        {L"Left shoulder", nullptr},               {L"Jump", nullptr},                          {L"Dodge", nullptr},
+        {L"Boost", nullptr},                       {L"Assault boost", nullptr},                 {L"Access", nullptr},
+        {L"Target assist", nullptr},               {L"Repair kit", nullptr},                    {L"Scan", nullptr},
+        {L"Menu", nullptr}};
+    static std::wstring Wide(const std::string& s) {
+        std::wstring w;
+        for (const char c : s) w += static_cast<unsigned char>(c) < 128 ? static_cast<wchar_t>(c) : L'?';
+        return w;
+    }
+    std::vector<sticks::Device> Devices() const {
+        std::vector<sticks::Device> d;
+        for (const sticks::Live& l : live_) d.push_back(l.device);
+        return d;
+    }
+    // "Left stick, button 3"
+    static std::wstring Say(const sticks::Bind& b, const std::vector<sticks::Device>& devices, const std::array<int, 2>& hands) {
+        using sticks::Control;
+        if (b.control.kind == Control::None) return L"Not set";
+        std::wstring who = L"A stick that is not plugged in";
+        for (size_t i = 0; i < devices.size(); ++i)
+            if (devices[i].id == b.id) who = static_cast<int>(i) == hands[0] ? L"Left stick" : static_cast<int>(i) == hands[1] ? hands[0] < 0 ? L"Stick" : L"Right stick" : Wide(devices[i].name);
+        static constexpr const wchar_t* kAxis[] = {L"sideways", L"forward and back", L"Z axis", L"X turn", L"Y turn", L"twist", L"slider 1", L"slider 2"};
+        static constexpr const wchar_t* kWays[] = {L"up", L"right", L"down", L"left"};
+        if (b.control.kind == Control::Axis) return who + L", " + kAxis[b.control.index & 7];
+        if (b.control.kind == Control::Button) return who + L", button " + std::to_wstring(b.control.index + 1);
+        return who + L", hat " + (b.control.index ? std::to_wstring(b.control.index + 1) + L" " : L"") + kWays[b.control.way & 3];
+    }
+    void Sticks(Kit& kit) {
+        const std::vector<sticks::Device> devices = Devices();
+        const sticks::Loaded now = sticks::Load(ini_, devices);
+        const std::array<int, 2> hands = sticks::Hands(devices, now.swap);
+        kit.Head(L"Your sticks");
+        if (devices.empty()) kit.Fact(Level::Wait, L"Sticks", L"None found. Plug them in: they show up here by themselves.");
+        for (size_t i = 0; i < devices.size(); ++i) {
+            const int at = static_cast<int>(i);
+            kit.Fact(Level::Good, at == hands[0] ? L"Left" : at == hands[1] ? hands[0] < 0 ? L"Stick" : L"Right" : L"More", devices[i].name.empty() ? L"A stick without a name" : Wide(devices[i].name));
+        }
+        kit.Space(12);
+        kit.Row();
+        kit.Enable(hands[0] >= 0);
+        if (kit.Button(L"Swap")) Change([&](std::string ini) { return now.swap ? settings::Unset(ini, sticks::kSwapKey) : ini::Set(ini, sticks::kSwapKey, "on"); });
+        kit.Enable(true);
+        if (kit.Button(L"Default")) {
+            learning_ = -1;
+            Change([&](std::string ini) {
+                for (int a = 0; a < sticks::kActs; ++a) ini = settings::Unset(ini, sticks::KeyOf(static_cast<sticks::Act>(a)));
+                return settings::Unset(ini, sticks::kSwapKey);
+            });
+        }
+        kit.EndRow();
+        kit.Head(L"What does what", L"Press Set, then move or press what you want on your stick. A point shows what you hold right now.");
+        kit.Enable(!devices.empty());
+        for (int a = 0; a < sticks::kActs; ++a) {
+            const sticks::Act act = static_cast<sticks::Act>(a);
+            const bool mine = learning_ == a;
+            const std::wstring text = mine ? std::wstring(kActNames[a].ask ? kActNames[a].ask : L"Press it now.") : Say(now.map[static_cast<size_t>(a)], devices, hands) + ((held_ >> a & 1) ? L"  \u25CF" : L"");
+            if (kit.Deed(kActNames[a].name, text, mine ? L"Stop" : L"Set")) {
+                learning_ = mine ? -1 : a;
+                before_ = live_;
+                learnBeats_ = 0;
+            }
+            (void)act;
+        }
+        kit.Enable(true);
+        kit.Space(16);
+    }
+    // Ten times a second while the page is in view
+    bool Fly() {
+        if (host_.Picture() || !book_.desk().sticks || PlaysWith(book_) != kSticks) return false;
+        std::vector<sticks::Live> now = book_.desk().sticks();
+        bool changed = now.size() != live_.size();
+        for (size_t i = 0; !changed && i < now.size(); ++i) changed = !(now[i].device.id == live_[i].device.id);
+        live_ = std::move(now);
+        if (changed) learning_ = -1;
+        if (learning_ >= 0) {
+            const sticks::Act act = static_cast<sticks::Act>(learning_);
+            sticks::Bind b;
+            if (sticks::Moved(before_, live_, sticks::WantsAxis(act), &b)) {
+                learning_ = -1;
+                Change([&](std::string ini) { return ini::Set(ini, sticks::KeyOf(act), sticks::TextOf(b)); });
+                changed = true;
+            } else if (++learnBeats_ > 150) {   // fifteen seconds: nobody is there
+                learning_ = -1;
+                changed = true;
+            }
+        }
+        uint32_t held = 0;
+        const sticks::Map map = sticks::Load(ini_, Devices()).map;
+        for (int a = 0; a < sticks::kActs; ++a)
+            if (std::fabs(sticks::Value(map[static_cast<size_t>(a)], live_)) > 0.3f) held |= 1u << a;
+        changed |= held != held_;
+        held_ = held;
+        return changed;
     }
 
     void Buttons(Kit& kit) {
@@ -339,6 +464,9 @@ private:
 
     static constexpr float kFlask = 24;
     int tab_ = 0;
+    std::vector<sticks::Live> live_, before_;  // the flight sticks now, and as they were when Set was pressed
+    int learning_ = -1, learnBeats_ = 0;       // which act waits for a movement
+    uint32_t held_ = 0;                        // a bit for each act that is held now
     buttonart::Family family_ = buttonart::Family::Touch;  // whose words, in this run of Show
     LastGame last_;
 };

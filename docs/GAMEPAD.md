@@ -1,13 +1,16 @@
-# Playing with a gamepad, without motion controls
+# Playing without motion controls: gamepad, flight sticks, keyboard and mouse
 
-Players asked for it on 2026-12-23: the headset for the view, and no motion controls. Built the same day, **not tried in the headset yet**.
+Players asked for it on 2026-12-23: the headset for the view, and no motion controls. The gamepad was built the same day, sticks and keyboard on 2026-12-24. **An experiment.**
 
-**To switch it on:** Controllers on the launcher's front page, **Gamepad**. It also works while you play. Any other choice there brings motion controls back, with the
-reload, sword and weight settings you had.
+**To switch it on:** Controllers on the launcher's front page, **Gamepad**, **Sticks** or **Keyboard**. It also works while you play. Any other choice there brings motion controls back,
+with the reload, sword and weight settings you had.
+
+**The head aims, and nothing else does** (the owner, 2026-12-24: "make sure you aim with the head and nothing else or else it will surely break"). Sticks and mouse turn the AC. A lock draws
+no shot to itself; only what homes, slow missiles, still needs one, and the first shot of a weapon may follow it, until its speed is known.
 
 ## What it changes
 
-One line in `launcher.ini`, `motion.mode=off`. It goes over everything else, your own choices and switch files beside the game too (`src/common/ShippedSwitches.h`,
+Two lines in `launcher.ini`, `motion.mode=off` and `motion.with=gamepad`, `sticks` or `keyboard`. They go over everything else, your own choices and switch files beside the game too (`src/common/ShippedSwitches.h`,
 `kWithoutMotion`); a part switched off with a `.off` name stays off.
 
 | Part | Without motion controls |
@@ -38,14 +41,34 @@ second, and `src/xr/XrInput.cpp` lays it over the VR pad in each headset frame. 
 paths, not gamepad etc." ([action.cpp](https://github.com/mbucchia/VirtualDesktop-OpenXR/blob/main/virtualdesktop-openxr/action.cpp), read on 2026-12-23). SteamVR's and Meta's were not
 looked at. For software that does deliver it, the bindings would be one more profile in `src/xr/XrBindings.h`.
 
+## Flight sticks
+
+Who plays this game with sticks has two of them, one for each hand: VKB's Gladiator NXT (often the Omni Throttle on the left), Thrustmaster's T.16000M, Virpil's Constellation Alpha
+(players' videos, looked at on 2026-12-24). They all put a program in between, AntiMicroX or Joystick Gremlin, since the game knows no sticks. Here none is needed.
+
+- `src/input/StickReader.cpp` reads them through DirectInput, in the game and in the launcher, beside whatever else has them open. Any stick Windows knows works, up to eight axes,
+  128 buttons and four hats each. Xbox pads are left out: those are **Gamepad**.
+- `src/input/StickMap.h` has the layout: the left stick walks and has the left weapons, the right one turns and has the right ones. Which is which comes from the name (L, R) or the
+  order; **Swap** turns it round. A single stick walks, and its twist turns.
+- The launcher's Controls page shows each act and what does it; **Set**, then move or press. A line each in `launcher.ini`: `sticks.jump=231d-0200-1 b3`. **Default** takes them all out.
+- Pedals and throttles do nothing until they are set.
+- With Joystick Gremlin or a virtual pad running, switch that off, or choose **Gamepad**.
+
+To see what is there: `stick_map_selftest.exe --live`.
+
+## Keyboard and mouse
+
+The game reads both by itself (`GetAsyncKeyState`, DirectInput). What we add: the view goes along with every turn the mouse makes (`follow all` in the body lock), and in a mission the mouse's
+up and down is held back (`src/input/InputHooks.cpp`, `DState`). The game's window has to be in front, else it hears no key ([BACKGROUND-FOCUS.md](BACKGROUND-FOCUS.md)).
+
 ## Not there yet
 
-- The gamepad does not rumble.
+- Nothing rumbles.
 - PlayStation and other pads: only if Steam or another program shows them as an Xbox pad.
 
 ## What the log says
 
-`pad: motion controls OFF`, then `pad: a gamepad in slot 0`, or `pad: no gamepad yet`. In the `aim:` lines, `THE ARMS TOO: without motion controls`.
+`pad: motion controls OFF` and with what, then `pad: a gamepad in slot 0`, or `pad: no gamepad yet`. In the `aim:` lines, `THE ARMS TOO: without motion controls`.
 
 ## To try first
 

@@ -3,12 +3,18 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstdio>
+#include <memory>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/Switches.h"
 #include "input/PadSnapshot.h"
+#include "input/StickMap.h"
+#include "input/StickReader.h"
 
 namespace rv::realpad {
 namespace {
@@ -22,46 +28,117 @@ constexpr DWORD kReadEveryMs = 4;    // 250 times a second
 constexpr DWORD kLookEveryMs = 1000; // for a pad that is not there
 
 padsnapshot::SeqSnapshot<Held> g_held;
-std::atomic<bool> g_off{false};
+std::atomic<switches::With> g_with{switches::With::Motion};
 std::atomic<bool> g_running{false};
 std::thread g_thread;
 
+// The XInput pad. False: none there.
+class Pad {
+public:
+    explicit Pad(Reader read) : read_(read) {}
+    bool Read(padmap::XPad* out) {
+        if (slot_ >= 0) {
+            if (read_(static_cast<unsigned>(slot_), out)) return true;
+            Log("pad: the gamepad in slot %d is gone", slot_);
+            slot_ = -1;
+        }
+        for (int i = 0; i < 4; ++i) {
+            if (!read_(static_cast<unsigned>(i), out)) continue;
+            slot_ = i;
+            Log("pad: a gamepad in slot %d", i);
+            return true;
+        }
+        return false;
+    }
+    void Forget() { slot_ = -1; }
+
+private:
+    Reader read_;
+    int slot_ = -1;
+};
+
+// The flight sticks. False: none there.
+class Flight {
+public:
+    bool Read(const std::string& ini, uint64_t now, padmap::XPad* out) {
+        bool again = ini != ini_;
+        if (!reader_) reader_ = std::make_unique<sticks::Reader>();
+        if (!lookedAt_ || now - lookedAt_ >= 1000) {
+            lookedAt_ = now;
+            again |= reader_->Look();
+        }
+        const std::vector<sticks::Device> devices = again ? reader_->Devices() : std::vector<sticks::Device>();
+        if (again) {
+            ini_ = ini;
+            const sticks::Loaded l = sticks::Load(ini, devices);
+            map_ = l.map;
+            count_ = devices.size();
+            std::string text;
+            for (const sticks::Device& d : devices) {
+                char one[140];
+                std::snprintf(one, sizeof(one), "%s%04x-%04x-%d \"%s\", axes 0x%02X, %d button(s), %d hat(s)", text.empty() ? "" : "; ", d.id.vendor, d.id.product, d.id.nth, d.name.c_str(), d.axes, d.buttons, d.hats);
+                text += one;
+            }
+            Log("pad: flight sticks: %zu device(s)%s%s", devices.size(), text.empty() ? "" : ": ", text.c_str());
+            text.clear();
+            for (int a = 0; a < sticks::kActs; ++a) text += std::string(a ? ", " : "") + sticks::kActWords[a] + " " + sticks::TextOf(map_[static_cast<size_t>(a)]);
+            if (!devices.empty()) Log("pad: flight sticks: %s%s%s", text.c_str(), l.errors.empty() ? "" : "; NOT understood: ", l.errors.c_str());
+        }
+        if (!count_) return false;
+        *out = sticks::ToPad(map_, reader_->Read());
+        return true;
+    }
+    void Forget() {
+        reader_.reset();
+        lookedAt_ = 0;
+        ini_.clear();
+        count_ = 0;
+    }
+
+private:
+    std::unique_ptr<sticks::Reader> reader_;
+    sticks::Map map_{};
+    std::string ini_;
+    uint64_t lookedAt_ = 0;
+    size_t count_ = 0;
+};
+
 void Main(Reader read) {
+    using switches::With;
     const exiting::ThreadScope scope("pad");
-    int slot = -1;  // the pad's; -1: none
-    bool saidOff = false, saidNone = false;
+    Pad pad(read);
+    Flight flight;
+    With was = With::Motion;
+    bool saidNone = false;
     uint64_t askedAt = 0;
+    std::shared_ptr<const std::string> ini;
     while (g_running.load(std::memory_order_relaxed) && !exiting::Leaving()) {
         const uint64_t now = GetTickCount64();
         if (!askedAt || now - askedAt >= 250) {
             askedAt = now;
-            const bool off = switches::MotionOff(*switches::detail::Ini());
-            if (off != saidOff) {
-                saidOff = off;
+            ini = switches::detail::Ini();
+            const With with = switches::PlaysWith(*ini);
+            if (with != was) {
+                was = with;
                 saidNone = false;
-                Log("pad: motion controls %s (launcher.ini motion.mode)", off ? "OFF: a gamepad plays, you aim by looking, and the VR controllers are a gamepad too" : "on");
+                g_held.Write(Held{});
+                pad.Forget();
+                flight.Forget();
+                Log("pad: motion controls %s (launcher.ini motion.mode, motion.with)",
+                    with == With::Motion ? "on" : with == With::Gamepad ? "OFF: a gamepad plays, you aim by looking, and the VR controllers are a gamepad too"
+                    : with == With::Sticks ? "OFF: flight sticks play, you aim by looking, and the VR controllers are a gamepad too"
+                                           : "OFF: keyboard and mouse play, you aim by looking, and the VR controllers are a gamepad too");
             }
-            g_off.store(off, std::memory_order_relaxed);
+            g_with.store(with, std::memory_order_relaxed);
         }
-        if (!saidOff) {
-            if (slot >= 0) g_held.Write(Held{});
-            slot = -1;
+        if (was == With::Motion || was == With::Keyboard) {
             Sleep(250);
             continue;
         }
         Held h;
-        if (slot >= 0 && !read(static_cast<unsigned>(slot), &h.pad)) {
-            Log("pad: the gamepad in slot %d is gone", slot);
-            slot = -1;
+        if (!(was == With::Gamepad ? pad.Read(&h.pad) : flight.Read(*ini, now, &h.pad))) {
             g_held.Write(Held{});
-        }
-        for (int i = 0; slot < 0 && i < 4; ++i) {
-            if (!read(static_cast<unsigned>(i), &h.pad)) continue;
-            slot = i;
-            Log("pad: a gamepad in slot %d", i);
-        }
-        if (slot < 0) {
-            if (!saidNone) Log("pad: no gamepad yet: looking every second");
+            if (!saidNone) Log("pad: no %s yet: looking every second", was == With::Gamepad ? "gamepad" : "flight stick");
             saidNone = true;
             for (DWORD ms = 0; ms < kLookEveryMs && g_running.load(std::memory_order_relaxed) && !exiting::Leaving(); ms += 100) Sleep(100);
             continue;
@@ -85,7 +162,7 @@ void Stop() {
     if (g_thread.joinable()) g_thread.join();
 }
 
-bool Off() { return g_off.load(std::memory_order_relaxed); }
+switches::With Plays() { return g_with.load(std::memory_order_relaxed); }
 
 padmap::XPad Now() {
     Held h;

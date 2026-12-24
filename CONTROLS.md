@@ -81,8 +81,8 @@ The headset's software says which controllers you hold. If the launcher's Contro
 
 ## With a gamepad
 
-Rather without motion controls? Choose **Gamepad** under **Controllers** on the launcher's front page. Your own settings for reloads, sword and holsters come back when you
-choose your controllers again. ([How it works](docs/GAMEPAD.md))
+Rather without motion controls? Choose **Gamepad**, **Sticks** or **Keyboard** under **Controllers** on the launcher's front page. Your own settings for reloads, sword and holsters
+come back when you choose your controllers again. ([How it works](docs/GAMEPAD.md))
 
 | Use | It does |
 |---|---|
@@ -94,10 +94,34 @@ choose your controllers again. ([How it works](docs/GAMEPAD.md))
 | Reload and sword | Are the game's own. Holsters need motion controls 🧪 |
 | Your VR controllers | Work as a gamepad too, each button as it is written 🧪 |
 
+## With flight sticks
+
+You need no other program for them. The launcher's Controls page shows your sticks and what each part of them does: press **Set** and move what you want instead.
+
+| Use | It does |
+|---|---|
+| Look | Your guns and shoulder weapons shoot where you look, in the middle of the display 🧪 |
+| Look to the side | Your AC turns after you 🧪 |
+| Left stick | You walk, and forward is where you look. The left weapons are on it 🧪 |
+| Right stick | Turns your AC. The right weapons are on it 🧪 |
+| One stick only | Walks, and its twist turns your AC 🧪 |
+| In a menu | The left stick chooses, Jump is OK, and Boost goes back 🧪 |
+| Pedals and throttles | Do nothing until you set them 🧪 |
+
+## With keyboard and mouse
+
+| Use | It does |
+|---|---|
+| Look | Your guns and shoulder weapons shoot where you look, in the middle of the display 🧪 |
+| Look to the side | Your AC turns after you 🧪 |
+| Mouse | Turns your AC to the left and right. Up and down is your head 🧪 |
+| Keys and mouse buttons | Are the game's own, and you can change them in its options 🧪 |
+| The game's window | Has to be in front on your monitor, or it hears no key 🧪 |
+
 ## Good to know
 
 - **The view sits off to one side?** Recentre with your headset's own button.
 - **Valve Index:** the left hand's A and B are X and Y, and Menu is a firm press on the left trackpad. 🧪
 - **Steam Frame:** A, B, X and Y are where they are written, on the right controller; X and Y are also down and up on the left D-pad. Menu is the View button. To drop a magazine that is not empty, hold the bumper instead of the thumbrest. 🧪
 - **Other controllers** work as far as your OpenXR software translates them to Touch. 🧪
-- **A gamepad:** choose Gamepad under Controllers, and you play without motion controls. 🧪
+- **No motion controls?** Choose Gamepad, Sticks or Keyboard under Controllers. 🧪

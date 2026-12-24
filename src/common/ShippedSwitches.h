@@ -121,23 +121,33 @@ inline std::string ValuesOf(std::string_view ini, const std::string& name) {
 // ... for one switch file.
 inline std::string ChosenFor(std::string_view ini, std::wstring_view file) { return ValuesOf(ini, ShortName(file)); }
 
-// The player plays without motion controls: launcher.ini says so, and nothing else can (there is no switch file for it).
+// What the player plays with: launcher.ini says so, and nothing else can (there is no switch file for it). `motion.mode=off` is without motion controls,
+// and `motion.with` says with what instead: `gamepad` (also when it is not there), `sticks` or `keyboard`.
 inline constexpr const char* kMotionKey = "motion.mode";
-inline bool MotionOff(std::string_view ini) {
+inline constexpr const char* kWithKey = "motion.with";
+enum class With { Motion, Gamepad, Sticks, Keyboard };
+inline constexpr const char* kWithWords[] = {"motion", "gamepad", "sticks", "keyboard"};
+inline With PlaysWith(std::string_view ini) {
     const std::string said = ValuesOf(ini, "motion");
     bool off = false;
+    With with = With::Gamepad;
     for (size_t at = 0; at < said.size();) {
         const size_t end = said.find('\n', at);
         std::string word = said.substr(at, end - at);
         for (char& c : word) c = detail::Low(c);
         if (word == "on" || word == "off") off = word == "off";
+        for (const With w : {With::Gamepad, With::Sticks, With::Keyboard})
+            if (word == kWithWords[static_cast<int>(w)]) with = w;
         at = end + 1;
     }
-    return off;
+    return off ? with : With::Motion;
 }
+inline bool MotionOff(std::string_view ini) { return PlaysWith(ini) != With::Motion; }
 
-// What that says for one switch file; "" when it leaves it alone, and with motion controls.
+// What that says for one switch file; "" when it leaves it alone, and with motion controls. With the mouse the game turns the AC by itself, so the
+// view has to go along with every turn, not only with a stick's.
 inline std::string_view WithoutMotion(std::string_view ini, std::wstring_view file) {
+    if (file == L"rubiconvr_body_lock.txt") return PlaysWith(ini) == With::Keyboard ? "follow all\n" : "";
     for (const Shipped& s : kWithoutMotion)
         if (file == s.file) return MotionOff(ini) ? s.text : "";
     return "";

@@ -430,6 +430,14 @@ void Rules() {
     Check(!MotionOff("") && !MotionOff("motion.mode=on\n") && MotionOff("scale=100\r\nMotion.Mode = OFF\r\n") && !MotionOff("motion.mode=off\nmotion.mode=on\n") &&
               !MotionOff("#motion.mode=off\n") && !MotionOff("reload.mode=off\n") && !MotionOff("motion.mode=perhaps\n"),
           "motion.mode=off, and nothing else, is without motion controls");
+    using switches::With;
+    Check(switches::PlaysWith("") == With::Motion && switches::PlaysWith("motion.with=sticks\n") == With::Motion && switches::PlaysWith("motion.mode=off\n") == With::Gamepad &&
+              switches::PlaysWith("motion.mode=off\nmotion.with=Sticks\n") == With::Sticks && switches::PlaysWith("motion.with=keyboard\nmotion.mode=off\n") == With::Keyboard &&
+              switches::PlaysWith("motion.mode=off\nmotion.with=wheel\n") == With::Gamepad,
+          "... with a gamepad, sticks or the keyboard");
+    Check(bodylock::ParseConfig(std::string(switches::ShippedText(L"rubiconvr_body_lock.txt")) + ChoicesFor("motion.mode=off\nmotion.with=keyboard\n", L"rubiconvr_body_lock.txt")).config.followAll &&
+              ChoicesFor("motion.mode=off\nmotion.with=sticks\n", L"rubiconvr_body_lock.txt").empty(),
+          "with the mouse the view goes along with every turn; with sticks it is as with a gamepad");
     const std::string mine = "reload.mode=on\nreload.hold=hold on\nsword.mode=on\nholsters.mode=on\naim_dots.mode=on\nweight.mode=heavy\nboost_steer.gain=gain 1\n", pad = mine + "motion.mode=off\n";
     const auto now = [&](const wchar_t* file, const std::string& choices, const char* byHand = nullptr) {
         std::string t;

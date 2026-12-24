@@ -861,7 +861,7 @@ void RememberDevice(void* self, int kind) {
         void* expected = nullptr;
         if (!d && g_dDevices[i].compare_exchange_strong(expected, self)) {
             g_dKinds[i].store(kind, std::memory_order_relaxed);
-            Log("input probe: DirectInput device %p reads %s", self,
+            Log("input: DirectInput device %p reads %s", self,
                 kind == 0 ? "a keyboard (256 bytes)" : kind == 1 ? "a mouse" : "something else (a joystick?)");
             return;
         }
@@ -873,7 +873,15 @@ template <int I> HRESULT STDMETHODCALLTYPE DState(void* self, DWORD size, void* 
     const int kind = size == 256 ? 0 : (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) ? 1 : 2;
     Bump(kDKeyboardState + kind);
     RememberDevice(self, kind);
-    return call(self, size, data);
+    const HRESULT r = call(self, size, data);
+    // With keyboard and mouse, in play: the mouse turns the AC and does not tilt a camera nobody sees. The head looks up and down, and aims.
+    if (kind == 1 && SUCCEEDED(r) && data && realpad::Plays() == switches::With::Keyboard && xrinput::ButtonsInPlay()) {
+        auto* m = static_cast<DIMOUSESTATE*>(data);  // DIMOUSESTATE2 begins the same
+        static std::atomic<bool> logged{false};
+        if (m->lY && !logged.exchange(true)) Log("input: the mouse's up and down is held back in play (first %ld): the head aims", static_cast<long>(m->lY));
+        m->lY = 0;
+    }
+    return r;
 }
 
 template <int I> HRESULT STDMETHODCALLTYPE DData(void* self, DWORD size, void* data, DWORD* count, DWORD flags) {
@@ -979,7 +987,7 @@ void ThreadMain() {
             TryHookSteam();
             if (g_inject && (++pass % 4) == 0) FetchActionHandles();
         }
-        if (g_probe) TryHookDInput();
+        if (g_probe || (g_inject && realpad::Plays() == switches::With::Keyboard)) TryHookDInput();
 
         const uint64_t now = GetTickCount64();
         if (now - secondAt >= 1000) {

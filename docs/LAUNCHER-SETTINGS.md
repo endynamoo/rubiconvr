@@ -81,7 +81,8 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 | Home, Graphics | Resolution: Auto, or a headset's | Auto | `resolution`, `upscale.out` | the others 🧪, [below](#resolution-and-scale) |
 | Home, Graphics | Scale, 50 to 200 % | 100 | `scale` | [below](#resolution-and-scale) |
 | Home, Controls | Controllers: Auto, Touch, Index, Frame | Auto | `icons.buttons` | Index and Frame 🧪, [below](#controllers) |
-| Home, Controls | Controllers: Gamepad | not chosen | `motion.mode=off` | 🧪, no motion controls: [GAMEPAD.md](GAMEPAD.md) |
+| Home, Controls | Controllers: Gamepad, Sticks, Keyboard | not chosen | `motion.mode=off`, `motion.with` | 🧪, no motion controls: [GAMEPAD.md](GAMEPAD.md) |
+| Controls | what each part of a flight stick does | a layout for one and for two sticks | `sticks.*` | 🧪 |
 | Graphics | Quality: Speed, Balanced, Quality | the tested block | `quality` | above |
 | Graphics | Sharpness | 100 | `upscale.sharpness` | |
 | Graphics | Edges: smooths the stairs of slanted edges | on | `upscale.edges` | [UPSCALE.md](UPSCALE.md) |

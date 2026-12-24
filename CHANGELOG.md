@@ -6,8 +6,10 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ## 2026-12-24, day three
 
-- 🧪 **Play without motion controls (untested in the headset):** choose **Gamepad** under Controllers on the launcher's front page. You aim by looking, an Xbox gamepad
-  does the rest, and reloads and the sword are the game's own ([docs/GAMEPAD.md](docs/GAMEPAD.md)).
+- 🧪 **Play without motion controls (an experiment, untested in the headset):** choose **Gamepad**, **Sticks** or **Keyboard** under Controllers on the launcher's front page. You aim by
+  looking, and reloads and the sword are the game's own ([docs/GAMEPAD.md](docs/GAMEPAD.md)).
+- 🧪 **Flight sticks, without any other program (untested with real ones):** one for each hand, or a single one. The Controls page shows what each button does; press **Set** and move what you
+  want instead.
 - 🧪 **The launcher's front page names the right release candidate:** in rc2 it still said 1, beside the right version number.
 - 🧪 **Your gun stays put while you fire and strafe (untested in the headset):** while you fire, the AC keeps its facing and its hips turn under you, and your arms went along for a moment with every new direction. The likely cause
   is met; the next run says whether it was the one ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#16-the-chest-on-the-hips-that-turn-while-you-fire-on-the-move-2026-12-23-after-run93)).
