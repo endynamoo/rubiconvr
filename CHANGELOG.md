@@ -52,7 +52,7 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 - 🧪 **The flicker meter also finds whole flashes:** with `jumps` in `rubiconvr_flicker.txt` it says when a
   picture does not sit where its pose says, for one frame or for good ([docs/FLICKER-METER.md](docs/FLICKER-METER.md)) (#64).
 - 📣 **Release candidate 2, the flicker hotfix, is out,** as announced (#56, #57, #58, #62, #64).
-- 📣 **Planned, because players asked for it:** a switch to play in the headset without motion controls, on a gamepad (#68).
+- 📣 **Planned, because players asked for it:** a switch to play in the headset without motion controls, on a gamepad (#68), and with keyboard and mouse or flight sticks (#71).
 - 📣 **A shorter README:** six clips and the newest changes. Everything else is in [CLIPS.md](CLIPS.md) and on this page (#67).
 - 📣 **The mod has a page of its own:** [Armored Core 6 in VR](https://endynamoo.github.io/poiesis/armored-core-6-vr/), with clips, the
   full mission and how to get in. The README says where the mod stands today, and has a few tips for a video (#55).
