@@ -130,7 +130,7 @@ Six clips, newest first, all watched in the headset. A clip is one eye's view fr
 **Hybrid mode: the game's own controls, in full VR.** You look at the enemy and pull the trigger. The guns, the shoulder beam and the sword do the rest.
 
 <p align="center">
-  <img src="assets/hybrid-mode.gif" width="600" alt="From the AC's head in Hybrid mode: the rifle fires, a blue beam from the right shoulder crosses the hall, then the AC rushes at an enemy and the green sword strikes it twice in a shower of sparks">
+  <img src="assets/hybrid-mode.webp" width="640" alt="From the AC's head in Hybrid mode: the rifle fires, a blue beam from the right shoulder crosses the hall, then the AC rushes at an enemy and the green sword strikes it twice in a shower of sparks">
 </p>
 
 *The AC test in Hybrid mode (day three), played with the VR controllers as a gamepad.*

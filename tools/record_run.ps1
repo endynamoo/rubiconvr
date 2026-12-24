@@ -57,7 +57,7 @@ switch ($Action) {
         $log = Join-Path $dir "run${n}_ffmpeg.log"
         # The captured frames are downloaded to ordinary ones (the AMD encoder rejects the capture's
         # D3D11 frames directly: "SubmitInput() failed with error 18", 2026-12-21); h264_amf at
-        # 12 Mbit/s; fragmented, so stopping ffmpeg at any moment leaves a playable file.
+        # 24 Mbit/s; fragmented, so stopping ffmpeg at any moment leaves a playable file.
         # The game's window only (the owner, 2026-12-21: "record an app's specific video and audio so
         # that nothing else comes in"): gfxcapture by the exe's name, without the cursor or border. It
         # needs the window to exist: wait for it (the launcher starts the game; up to 3 minutes).
@@ -66,9 +66,11 @@ switch ($Action) {
             if ((Get-Date) -gt $deadline) { Remove-Item -LiteralPath $dir -Recurse -Force; throw 'The game window did not appear within 3 minutes: nothing recorded.' }
             Start-Sleep -Milliseconds 500
         }
+        # 144, not 60: with 60 it takes no picture that comes sooner than a 60th of a second after the last one, and of a game at 72 that is
+        # every other one: 36 a second (measured 2026-12-24 in runs 92 to 95). Clips are cut to 60 out of this (tools/cut_clip.py).
         $args = @('-hide_banner', '-loglevel', 'warning', '-f', 'lavfi', '-i',
-                  'gfxcapture=window_exe=(?i)armoredcore6\.exe:capture_cursor=0:max_framerate=60,hwdownload,format=bgra',
-                  '-c:v', 'h264_amf', '-b:v', '12M', '-g', '60', '-movflags', '+frag_keyframe+empty_moov', $video)
+                  'gfxcapture=window_exe=(?i)armoredcore6\.exe:capture_cursor=0:max_framerate=144,hwdownload,format=bgra',
+                  '-c:v', 'h264_amf', '-b:v', '24M', '-g', '60', '-movflags', '+frag_keyframe+empty_moov', $video)
         # -g 60: a keyframe (and so a fragment on disk) every second: a stop loses at most the last second.
         # Both recorders' output goes to files, so they never hold the caller's pipe open.
         $ff = Start-Process -FilePath $Ffmpeg -ArgumentList $args -WindowStyle Hidden -RedirectStandardError $log `
