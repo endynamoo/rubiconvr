@@ -33,6 +33,11 @@ second, and `src/xr/XrInput.cpp` lays it over the VR pad in each headset frame. 
 - Only with motion controls off. Some headset software shows its controllers as an Xbox gamepad too, and each press would come twice.
 - Like the VR controllers, it counts while the headset has the game in front: not while the headset's own menu is open.
 
+**Why the pad does not come through OpenXR.** The VR controllers do, in this mode too. For a gamepad OpenXR has a way of its own (`/user/gamepad`,
+`/interaction_profiles/microsoft/xbox_controller`), but the headset's software has to deliver it. Virtual Desktop's takes the bindings and never gives a value: "We only support hands
+paths, not gamepad etc." ([action.cpp](https://github.com/mbucchia/VirtualDesktop-OpenXR/blob/main/virtualdesktop-openxr/action.cpp), read on 2026-12-23). SteamVR's and Meta's were not
+looked at. For software that does deliver it, the bindings would be one more profile in `src/xr/XrBindings.h`.
+
 ## Not there yet
 
 - The gamepad does not rumble.
