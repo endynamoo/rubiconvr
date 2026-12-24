@@ -1,9 +1,14 @@
-# Playing without motion controls: gamepad, flight sticks, keyboard and mouse
+# Hybrid mode: the game's own controls, in full VR
 
-Players asked for it on 2026-12-23: the headset for the view, and no motion controls. The gamepad was built the same day, sticks and keyboard on 2026-12-24. **An experiment.**
+**The game one to one, with our VR systems hooked in:** the headset is your view, from your AC's real head and in true stereo, with the curved display, and you play with the game's own
+controls. You aim by looking. The other play mode is **Motion**, where your hands are the AC's arms and you reload yourself. We recommend Hybrid to begin with, and Motion
+for advanced pilots.
 
-**To switch it on:** Controllers on the launcher's front page, **Gamepad**, **Sticks** or **Keyboard**. It also works while you play. Any other choice there brings motion controls back,
-with the reload, sword and weight settings you had.
+Players asked for it on 2026-12-23. **Tried in the headset on 2026-12-24, with the VR controllers as a gamepad: "It feels great!"** (run95). An Xbox pad, flight sticks, and keyboard and mouse
+are built and untested 🧪.
+
+**To switch it on:** **Play mode** on the launcher's front page, **Hybrid**; beside it, under **Controllers**, what you play with. It also works while you play. **Motion** brings motion
+controls back, with the reload, sword and weight settings you had.
 
 **The head aims, and nothing else does** (the owner, 2026-12-24: "make sure you aim with the head and nothing else or else it will surely break"). Sticks and mouse turn the AC. A lock draws
 no shot to itself; only what homes, slow missiles, still needs one, and the first shot of a weapon may follow it, until its speed is known.
@@ -68,7 +73,7 @@ up and down is held back (`src/input/InputHooks.cpp`, `DState`). The game's wind
 
 ## What the log says
 
-`pad: motion controls OFF` and with what, then `pad: a gamepad in slot 0`, or `pad: no gamepad yet`. In the `aim:` lines, `THE ARMS TOO: without motion controls`.
+`pad: HYBRID mode` and with what, then `pad: a gamepad in slot 0`, or `pad: no gamepad yet`. In the `aim:` lines, `THE ARMS TOO: without motion controls`.
 
 ## To try first
 

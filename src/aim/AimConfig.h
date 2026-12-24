@@ -7,7 +7,7 @@
 //                         the reticle)
 //   shoulder reticle | shoulder game   both shoulder weapons' shots to where the reticle is seen while nothing is
 //                         locked (docs/SHOULDER-AIM.md), whatever `aim` says of the arms; or the game's own aim
-//   arms reticle | arms hand   without motion controls (docs/GAMEPAD.md): the arm weapons' shots go where the reticle is seen too, with the shoulders' help;
+//   arms reticle | arms hand   without motion controls (docs/HYBRID.md): the arm weapons' shots go where the reticle is seen too, with the shoulders' help;
 //                         or along the hands' rays (default)
 //   shoulder distance N   metres: where those shots cross the line of sight (20..2000, default 150)
 //   shoulder limit N      degrees: the most a shoulder weapon turns off the AC's front (5..90, default 60)

@@ -222,11 +222,15 @@ void Front() {
     controls.Open(), b.Jobs();
     Check(on(controls, L"Controllers") && b.kit.ListAt() == 3 && on(controls, L"Auto") && b.ini == kMine, "which shows the same; Auto again: no line stays");
     b.page->Open(), b.Jobs();
-    Check(b.Press(L"Controllers") && b.Press(L"Index") && b.Press(L"Controllers") && b.Press(L"Gamepad") && b.ini == kMine + "icons.buttons=buttons index\r\nmotion.mode=off\r\nmotion.with=gamepad\r\n",
-          "Controllers: a gamepad, and what was chosen before stays");
-    b.Tidy("Home with a gamepad");
+    Check(b.Press(L"Controllers") && b.Press(L"Index") && b.Press(L"Play mode") && b.Press(L"Hybrid") && b.ini == kMine + "icons.buttons=buttons index\r\nmotion.mode=off\r\nmotion.with=gamepad\r\n",
+          "Play mode: Hybrid, with a gamepad, and what was chosen before stays");
+    b.Tidy("Home in Hybrid");
+    Check(b.Press(L"Controllers") && !b.Press(L"Touch") && b.Press(L"Keyboard") && b.ini == kMine + "icons.buttons=buttons index\r\nmotion.mode=off\r\nmotion.with=keyboard\r\n", "... Controllers: only Hybrid's, the keyboard");
+    Check(b.Press(L"Play mode") && b.Press(L"Motion") && b.ini == kMine + "icons.buttons=buttons index\r\n", "Motion: the controllers chosen before are back");
+    b.Press(L"Play mode"), b.Press(L"Hybrid");
     controls.Open(), b.Jobs();
-    Check(on(controls, L"Controllers") && b.kit.ListAt() == kGamepad && on(controls, L"Auto") && b.ini == kMine, "the Controls page shows it too; Auto: motion controls again, no line stays");
+    Check(on(controls, L"Play mode") && b.kit.ListAt() == 1 && on(controls, L"Motion") && on(controls, L"Controllers") && b.kit.ListAt() == 2 && on(controls, L"Auto") && b.ini == kMine,
+          "the Controls page shows it too; Motion and Auto: no line stays");
     b.writable = false, b.host.said.clear();
     b.page->Open(), b.Jobs();
     Check(b.Press(L"Upscaling") && b.Press(L"FSR") && b.ini == kMine && b.host.said.find(L"could not") != std::wstring::npos, "a folder that takes no file: it says so");
@@ -289,7 +293,7 @@ void Controls() {
             b.Tidy("Controls of " + Narrow(who) + ", " + Narrow(tab));
         }
     }
-    b.Press(L"Controllers"), b.Press(L"Gamepad");
+    b.Press(L"Play mode"), b.Press(L"Hybrid");
     b.Tidy("Controls with a gamepad");
     Check(!b.Press(L"Hands") && !b.Press(L"Reload"), "with a gamepad: one page, no hands and no reload to learn");
     b.Press(L"Controllers"), b.Press(L"Keyboard");
@@ -304,7 +308,7 @@ void Controls() {
         b.page.reset(page);
         b.page->Open();
         Check(!b.page->Tick(), "with motion controls nobody looks for sticks");
-        b.Press(L"Controllers"), b.Press(L"Sticks");
+        b.Press(L"Play mode"), b.Press(L"Hybrid"), b.Press(L"Controllers"), b.Press(L"Sticks");
         Check(b.ini == kMine + "motion.mode=off\r\nmotion.with=sticks\r\n", "Controllers: flight sticks");
         b.Tidy("Controls with sticks, none there");
         Check(!b.Press(L"Set") && !b.Press(L"Swap"), "... nothing to set without one");
@@ -334,7 +338,7 @@ void Controls() {
         here[1].now.axis[0] = 1;
         b.page->Tick();
         Check(b.ini == none, "nobody moved anything for a while: it no longer waits");
-        b.Press(L"Controllers"), b.Press(L"Auto");
+        b.Press(L"Play mode"), b.Press(L"Motion");
         Check(b.ini == kMine, "motion controls again: no line stays");
         b.page = std::make_unique<ControlsPage>(b.host, b.Desk());
         b.page->Open();

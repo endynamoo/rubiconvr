@@ -79,20 +79,25 @@ The game still draws a gamepad's buttons. In a mission two of them change places
 The headset's software says which controllers you hold. If the launcher's Controls page, or the button pictures in the game 🧪, show the wrong ones, pick yours under
 **Controllers** in the launcher. That changes pictures and words only: what each button does stays the same.
 
-## With a gamepad
+## Hybrid mode
 
-Rather without motion controls? Choose **Gamepad**, **Sticks** or **Keyboard** under **Controllers** on the launcher's front page. Your own settings for reloads, sword and holsters
-come back when you choose your controllers again. ([How it works](docs/GAMEPAD.md))
+**New here? Begin with this one.** Choose **Hybrid** as your **Play mode** on the launcher's front page: the game's own controls, one to one, in full VR, and you aim by looking.
+**Motion**, with your hands as the AC's arms and reloads by hand, is for advanced pilots: everything above this line is about it. Beside it, under
+**Controllers**, choose what you play with. Your settings for reloads, sword and holsters come back with **Motion**. ([How it works](docs/HYBRID.md))
+
+## With a gamepad
 
 | Use | It does |
 |---|---|
-| Look | Your guns and shoulder weapons shoot where you look, in the middle of the display 🧪 |
-| Look to the side | Your AC turns after you 🧪 |
-| Left stick | You walk, and forward is where you look 🧪 |
-| Right stick | Turns your AC. Up and down is your head 🧪 |
-| Every other button | Does what the game writes on the screen, and you can change it in the game's own options 🧪 |
-| Reload and sword | Are the game's own. Holsters need motion controls 🧪 |
-| Your VR controllers | Work as a gamepad too, each button as it is written 🧪 |
+| Look | Your guns and shoulder weapons shoot where you look, in the middle of the display |
+| Look to the side | Your AC turns after you |
+| Left stick | You walk, and forward is where you look |
+| Right stick | Turns your AC. Up and down is your head |
+| Every other button | Does what the game writes on the screen, and you can change it in the game's own options |
+| Reload | An empty gun loads by itself, as in the game |
+| Sword | Strikes with its trigger, as in the game |
+| Your VR controllers | Are the gamepad, each button as it is written |
+| An Xbox pad | Works too, also beside them 🧪 |
 
 ## With flight sticks
 
@@ -124,4 +129,4 @@ You need no other program for them. The launcher's Controls page shows your stic
 - **Valve Index:** the left hand's A and B are X and Y, and Menu is a firm press on the left trackpad. 🧪
 - **Steam Frame:** A, B, X and Y are where they are written, on the right controller; X and Y are also down and up on the left D-pad. Menu is the View button. To drop a magazine that is not empty, hold the bumper instead of the thumbrest. 🧪
 - **Other controllers** work as far as your OpenXR software translates them to Touch. 🧪
-- **No motion controls?** Choose Gamepad, Sticks or Keyboard under Controllers. 🧪
+- **New here?** Begin in Hybrid, your play mode on the front page: the game's own controls, and you aim by looking.

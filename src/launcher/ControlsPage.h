@@ -182,10 +182,8 @@ public:
 
     void Show(Kit& kit) override {
         const int with = PlaysWith(book_);
-        kit.Title(L"Controls", with == kGamepad    ? L"The headset is your view, and a gamepad does the rest."
-                               : with == kSticks   ? L"The headset is your view, and flight sticks do the rest."
-                               : with == kKeyboard ? L"The headset is your view, and keyboard and mouse do the rest."
-                                                   : L"Your hands are your AC's hands: each gun points where you point it.");
+        kit.Title(L"Controls", with >= kGamepad ? L"Hybrid: the game's own controls, one to one, and our VR around them. You aim by looking."
+                                                : L"Your hands are your AC's hands: each gun points where you point it.");
         Whose(kit);
         kit.Space(12);
         if (with >= kGamepad) {
@@ -212,13 +210,18 @@ private:
         const settings::Setting& s = settings::Of(settings::Id::Controllers);
         const settings::Shown is = book_.Now(settings::Id::Controllers);
         family_ = ShownFamily(is.value, last_);
-        int picked = PlaysWith(book_);
-        kit.Enable(!is.off);
-        const std::wstring hint = is.off ? std::wstring(L"Switched off by hand, by a file in the game's folder.")
-                                         : picked >= kGamepad ? std::wstring(L"No motion controls. Your own settings for them come back with the others.")
+        const bool hybrid = IsHybrid(book_);
+        int mode = hybrid ? 1 : 0;
+        if (kit.Drop(kPlayMode, mode, PlayModes(), hybrid ? L"Your settings for motion controls come back with Motion." : L"New here? Begin in Hybrid: the game's own controls, and you aim by looking.")) SetHybrid(book_, mode == 1);
+        const int first = hybrid ? kGamepad : 0;
+        int picked = PlaysWith(book_) - first;
+        if (hybrid != IsHybrid(book_)) return;  // just changed: the list below is the other one's from the next picture on
+        kit.Enable(hybrid || !is.off);
+        const std::wstring hint = hybrid ? ControllersShort(picked + first, last_)
+                                         : is.off ? std::wstring(L"Switched off by hand, by a file in the game's folder.")
                                          : L"Whose buttons this page and the pictures in the game show. " + ControllersShort(picked, last_);
-        if (kit.Drop(s.name, picked, ControllerOptions(), hint, picked > 1 ? Mark::Test : Mark::None)) {
-            PlayWith(book_, picked);
+        if (kit.Drop(s.name, picked, ControllerOptions(hybrid), hint, picked > (hybrid ? 0 : 1) ? Mark::Test : Mark::None)) {
+            PlayWith(book_, picked + first);
         }
         kit.Enable(true);
     }

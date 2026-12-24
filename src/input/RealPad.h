@@ -1,6 +1,6 @@
 #pragma once
 
-// A real gamepad, or flight sticks (input/StickMap.h), for those who play without motion controls (docs/GAMEPAD.md; launcher.ini: `motion.mode=off`,
+// A real gamepad, or flight sticks (input/StickMap.h), for those who play without motion controls (docs/HYBRID.md; launcher.ini: `motion.mode=off`,
 // `motion.with=gamepad`, `sticks` or `keyboard`). Keyboard and mouse the game reads by itself: nothing is read here then.
 //
 // The game cannot see a pad by itself here: it asks Steam Input for its controller, Steam knows of none when the launcher starts the game, and we say

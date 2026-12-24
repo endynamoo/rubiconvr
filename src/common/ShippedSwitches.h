@@ -60,7 +60,7 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_spectator.txt", "off\n"},
 };
 
-// Without motion controls (docs/GAMEPAD.md): the arms are the game's, every weapon shoots where the player looks, reloads, the sword and the button
+// Without motion controls (docs/HYBRID.md): the arms are the game's, every weapon shoots where the player looks, reloads, the sword and the button
 // pictures are the game's own, and its camera goes up and down with the head all the time, so that its arms point there too.
 inline constexpr Shipped kWithoutMotion[] = {
     {L"rubiconvr_vrik.txt", "arms off\n"},     {L"rubiconvr_aim.txt", "arms reticle\n"}, {L"rubiconvr_aim_dots.txt", "off\n"},

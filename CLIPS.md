@@ -3,6 +3,16 @@
 Every clip of [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest first. Everything here was watched in the headset. Unless a caption says
 otherwise, a clip is the flat game window, recorded on the PC; the pilot name is blurred. Many clips on one page: give it a moment to load.
 
+## 2026-12-24, day three
+
+**Hybrid mode: the game's own controls, in full VR.** You look at the enemy and pull the trigger. The guns, the shoulder beam and the sword do the rest.
+
+<p align="center">
+  <img src="assets/hybrid-mode.gif" width="600" alt="From the AC's head in Hybrid mode: the rifle fires, a blue beam from the right shoulder crosses the hall, then the AC rushes at an enemy and the green sword strikes it twice in a shower of sparks">
+</p>
+
+*The AC test in Hybrid mode (day three), played with the VR controllers as a gamepad.*
+
 ## 2026-12-23, day two
 
 **This is what you see in there.** With the new spectator view the game's window shows it all: your guns, the reticle with its gauges, and the display.

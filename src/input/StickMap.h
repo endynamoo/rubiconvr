@@ -1,6 +1,6 @@
 #pragma once
 
-// Flight sticks, for those who play without motion controls (docs/GAMEPAD.md, "Flight sticks"): which button and which way of a stick does what, and the
+// Flight sticks, for those who play without motion controls (docs/HYBRID.md, "Flight sticks"): which button and which way of a stick does what, and the
 // game's pad made of it. The game knows no sticks; players of the flat game put programs in between.
 //
 // A layout stands from the start, for two sticks (one in each hand, as most who play this game with sticks have them) and for one. What the player chose in

@@ -56,7 +56,8 @@ private:
 
 // --- What the player plays with -----------------------------------------------------------------------------------------------------------
 
-// One drop-down for two things: whose buttons are shown (Settings.h Controllers), and last in it what one plays with instead of motion controls. Those are
+// Two ways to play, as the owner named them on 2026-12-24. Motion: your hands are the AC's arms. Hybrid: the game's own controls, one to one, with our VR
+// around them, and you aim by looking. Beside it Controllers: in Motion whose buttons are shown (Settings.h), in Hybrid what one plays with. Hybrid's are
 // lines of launcher.ini that page and mod read with the same words (common/ShippedSwitches.h PlaysWith, and kWithoutMotion for what they do).
 inline constexpr int kGamepad = 4, kSticks = 5, kKeyboard = 6;
 inline int PlaysWith(const Book& b) {
@@ -69,6 +70,13 @@ inline bool PlayWith(Book& b, int picked) {
         ini = settings::Unset(settings::Unset(ini, switches::kMotionKey), switches::kWithKey);
         return settings::Choose(std::move(ini), settings::Of(settings::Id::Controllers), b.parts, picked);
     });
+}
+
+inline bool IsHybrid(const Book& b) { return PlaysWith(b) >= kGamepad; }
+inline bool SetHybrid(Book& b, bool on) {
+    if (on == IsHybrid(b)) return true;
+    if (on) return PlayWith(b, kGamepad);
+    return b.Change([](std::string ini) { return settings::Unset(settings::Unset(std::move(ini), switches::kMotionKey), switches::kWithKey); });
 }
 
 // --- What the mod's last log tells ------------------------------------------------------------------------------------------------------

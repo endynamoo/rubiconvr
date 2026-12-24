@@ -460,7 +460,7 @@ void Pages() {
             Kit kit;
             PlainCanvas canvas;
             const Kit::Show show = [&](Kit& k) { home.Show(k); };
-            for (const wchar_t* open : {L"", L"Upscaling", L"Resolution", L"Controllers"}) {
+            for (const wchar_t* open : {L"", L"Play mode", L"Upscaling", L"Resolution", L"Controllers"}) {
                 if (*open) kit.Press(canvas, window, open, show);
                 kit.Run(canvas, window, Kit::Pass::Draw, {}, show);
                 for (const std::wstring& w : kit.buttons()) one = one && !w.empty() && w.find(L' ') == std::wstring::npos;
@@ -481,7 +481,8 @@ void Pages() {
         p.kit.Run(p.canvas, {1000, 752}, Kit::Pass::Event, in, [&](Kit& kit) { p.home.Show(kit); });
         p.host.Run();
     };
-    key(Key::Tab), key(Key::Tab), key(Key::Enter);  // Play, then Upscaling
+    for (int i = 0; i < 5; ++i) key(Key::Tab);  // Play, Play mode, Controllers, Buttons, then Upscaling
+    key(Key::Enter);
     Check(p.kit.ListAt() == 0, "by the keyboard: Upscaling opens on what is chosen");
     key(Key::Down), key(Key::Down), key(Key::Enter);
     Check(p.host.asked.size() == 1, "down, down, Enter: DLSS, and its terms");

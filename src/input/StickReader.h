@@ -1,6 +1,6 @@
 #pragma once
 
-// The flight sticks, pedals and throttles on this PC, through Windows' DirectInput (docs/GAMEPAD.md). The mod reads them for the game, and the launcher to
+// The flight sticks, pedals and throttles on this PC, through Windows' DirectInput (docs/HYBRID.md). The mod reads them for the game, and the launcher to
 // show and set what each does (input/StickMap.h). A device of our own, beside whatever the game has open: nothing of the game's is touched.
 //
 // Xbox pads are left out: those come through XInput (input/RealPad.h). One thread at a time.

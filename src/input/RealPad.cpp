@@ -129,10 +129,10 @@ void Main(Reader read) {
                 g_held.Write(Held{});
                 pad.Forget();
                 flight.Forget();
-                Log("pad: motion controls %s (launcher.ini motion.mode, motion.with)",
-                    with == With::Motion ? "on" : with == With::Gamepad ? "OFF: a gamepad plays, you aim by looking, and the VR controllers are a gamepad too"
-                    : with == With::Sticks ? "OFF: flight sticks play, you aim by looking, and the VR controllers are a gamepad too"
-                                           : "OFF: keyboard and mouse play, you aim by looking, and the VR controllers are a gamepad too");
+                Log("pad: %s (launcher.ini motion.mode, motion.with)",
+                    with == With::Motion ? "Motion mode: motion controls on" : with == With::Gamepad ? "HYBRID mode: a gamepad plays, you aim by looking, and the VR controllers are a gamepad too"
+                    : with == With::Sticks ? "HYBRID mode: flight sticks play, you aim by looking, and the VR controllers are a gamepad too"
+                                           : "HYBRID mode: keyboard and mouse play, you aim by looking, and the VR controllers are a gamepad too");
             }
             g_with.store(with, std::memory_order_relaxed);
         }
