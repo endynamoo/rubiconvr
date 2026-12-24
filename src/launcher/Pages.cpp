@@ -13,8 +13,6 @@
 namespace rv::ui {
 namespace {
 
-// This release's name: shown under the title of Home and in Help. Its stage comes out of the version (Update.h StageOf).
-constexpr wchar_t kReleaseName[] = L"Grid 135 Cleanup";
 
 constexpr wchar_t kSource[] = L"https://github.com/endynamoo/rubiconvr";
 
@@ -46,7 +44,7 @@ public:
 
         kit.Head(L"About");
         kit.Space(8);
-        kit.Say(L"Rubicon Eyes " + Version() + L", \"" + kReleaseName + L"\", is a fan-made VR mod, free and open source (MIT licence). It plays offline only, "
+        kit.Say(L"Rubicon Eyes " + Version() + Named() + L" is a fan-made VR mod, free and open source (MIT licence). It plays offline only, "
                 L"without the anti-cheat, and never touches it. Steam's own Play button still starts the normal game. "
                 L"The mod is not made or supported by the makers of the game.");
         kit.Space(14);
@@ -75,6 +73,15 @@ public:
         const std::string commit = RUBICONVR_COMMIT;
         const std::string text = std::string(RUBICONVR_VERSION) + (commit.empty() ? "" : " (" + commit.substr(0, 7) + ")");
         return std::wstring(text.begin(), text.end());  // plain letters only
+    }
+    // ", "Another Fried Merc"," in Help's sentence
+    static std::wstring Named() {
+        const std::wstring name = update::ReleaseName(RUBICONVR_VERSION);
+        return name.empty() ? L"" : L", \"" + name + L"\",";
+    }
+    static std::wstring Build() {
+        const std::string commit = std::string(RUBICONVR_COMMIT).substr(0, 7);
+        return commit.empty() ? L"" : L"   \u00B7   " + std::wstring(commit.begin(), commit.end());
     }
 
 private:
@@ -117,8 +124,8 @@ Pages MakePages(Host& host, std::function<void()> beforeStart) {
     };
     parts.ended = [] { start::PutBackGraphics(); };
     parts.beforeStart = std::move(beforeStart);
-    parts.name = kReleaseName;
-    parts.version = update::StageOf(RUBICONVR_VERSION) + L"   \u00B7   " + HelpPage::Version();
+    parts.name = update::TitleOf(RUBICONVR_VERSION);
+    parts.version = update::StageOf(RUBICONVR_VERSION) + HelpPage::Build();
     parts.front = MakeFrontParts(host);
 
     Pages pages;

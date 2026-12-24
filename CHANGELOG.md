@@ -6,6 +6,10 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ## 2026-12-24, day three
 
+**After the Alpha, for v0.1.1:**
+
+- ✅ **The launcher's front page has the release's name,** out of the version number: "v0.1.0: Another Fried Merc". The Alpha itself still says "Grid 135 Cleanup" there.
+
 **The Alpha, v0.1.0, "Another Fried Merc".**
 
 - ✅ **Hybrid mode: the game's own controls, one to one, in full VR.** You look to aim, and reloads and the sword are the game's own. Choose it as your **Play mode** on the launcher's front

@@ -107,6 +107,21 @@ inline std::wstring StageOf(std::string_view version) {
     return s;
 }
 
+// The releases' names, as the owner gives them, by their first two numbers: 0.1.1 is still "Another Fried Merc", and 0.2 has none until it gets its own here.
+inline std::wstring ReleaseName(std::string_view version) {
+    const Version v = ParseVersion(version);
+    if (v.ok && v.part[0] == 0 && v.part[1] == 1) return L"Another Fried Merc";
+    return {};
+}
+// "v0.1.0: Another Fried Merc", for the front page (the owner, 2026-12-24)
+inline std::wstring TitleOf(std::string_view version) {
+    std::wstring s;
+    for (const char c : Plain(version)) s += static_cast<wchar_t>(static_cast<unsigned char>(c));
+    if (ParseVersion(version).ok) s = L"v" + s;
+    const std::wstring name = ReleaseName(version);
+    return name.empty() ? s : s + L": " + name;
+}
+
 // -1, 0 or 1. A final version comes after its candidates; "rc10" after "rc9".
 inline int Compare(const Version& a, const Version& b) {
     for (int i = 0; i < 3; ++i) {
