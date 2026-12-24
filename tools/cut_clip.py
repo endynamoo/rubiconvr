@@ -55,7 +55,7 @@ def main():
         "-compression_level", 5, "-loop", 0, out)
     n, ms = pictures(out)
     size = os.path.getsize(out)
-    print(f"{out}: {size / 1e6:.1f} MB, {n} pictures in {ms / 1000:.2f} s = {n * 1000 / ms:.1f} a second; the recording has {real} of them, the others are calculated")
+    print(f"{out}: {size / 1e6:.1f} MB, {n} pictures in {ms / 1000:.2f} s = {n * 1000 / ms:.1f} a second" + (f"; the recording has {real} of them, the others are calculated" if real < want * 0.95 else ""))
     if size > MOST:
         sys.exit("too large: make it shorter, or give a smaller --width or --quality")
 

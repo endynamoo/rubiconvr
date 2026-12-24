@@ -2,17 +2,65 @@
 
 Every clip of [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest first. Everything here was watched in the headset. Unless a caption says
 otherwise, a clip is the flat game window, recorded on the PC; the pilot name is blurred. Many clips on one page: give it a moment to load.
-From December 24, 2026 on they run at 60 pictures a second; where the recording has fewer, those in between are calculated.
+From December 24, 2026 on they run at 60 pictures a second, and hard flicker is softened.
 
 ## 2026-12-24, day three
 
-**Hybrid mode: the game's own controls, in full VR.** You look at the enemy and pull the trigger. The guns, the shoulder beam and the sword do the rest.
+**Took it down.** This boss beat us on day one. On day three it lost, to a sword you swing yourself.
 
 <p align="center">
-  <img src="assets/hybrid-mode.webp" width="640" alt="From the AC's head in Hybrid mode: the rifle fires, a blue beam from the right shoulder crosses the hall, then the AC rushes at an enemy and the green sword strikes it twice in a shower of sparks">
+  <img src="assets/boss-goes-down.webp" width="640" alt="From the AC's head: the green sword cuts across a huge combat helicopter, it burns in several places, comes apart in the sky and blows up overhead">
+</p>
+
+*Illegal Entry, the boss (day three), in Motion mode. [▶ The whole mission on YouTube](https://www.youtube.com/watch?v=22GZhOotOgs)*
+
+**Hybrid mode: the game's own controls, in full VR.** You look at the enemy and pull the trigger. The guns, the shoulder beam and the sword are the game's own.
+
+<p align="center">
+  <img src="assets/hybrid-mode.webp" width="640" alt="Hybrid mode, with the round reticle and its gauges: a blue beam from the shoulder, rifle fire, then the AC boosts at an enemy and strikes with the sword">
 </p>
 
 *The AC test in Hybrid mode (day three), played with the VR controllers as a gamepad.*
+
+**Every sword kill slows the world down for a moment.** You swing, and the swing carries you there.
+
+<p align="center">
+  <img src="assets/slow-motion-kill.webp" width="640" alt="The sword is drawn, one swing carries the AC to the enemy, and the enemy falls apart in slow motion with lightning and sparks">
+</p>
+
+*The AC test in Motion mode (day three).*
+
+**Out of rounds? Slam the gun down on your hip.** An empty gun throws its magazine out, and fresh ones glow orange at your hips. Bring the gun down onto one of them, and it is loaded.
+
+<p align="center">
+  <img src="assets/quick-reload-60.webp" width="640" alt="Fresh magazines glow orange at both hips; the empty rifle comes down onto one of them and fires again at once, twice in a row">
+</p>
+
+*The quick reload, twice in a row (day three).*
+
+**Dodge at full speed.** The lock warning turns red, you dodge, and the shot goes past.
+
+<p align="center">
+  <img src="assets/boost-dodge.webp" width="640" alt="At full assault boost a red lock warning appears, and an orange shot goes past">
+</p>
+
+*A quick boost in the middle of an assault boost (day three).*
+
+**Look down, dive, strike.** Your head steers the assault boost, and your arm does the rest.
+
+<p align="center">
+  <img src="assets/dive-kill.webp" width="640" alt="The AC dives at an enemy on the floor of the hall, and the sword kill plays in slow motion with lightning and purple light">
+</p>
+
+*A dive and its end (day three).*
+
+**Put the gun on your back.** Reach over your shoulder and squeeze the grip. The same again draws it.
+
+<p align="center">
+  <img src="assets/holster.webp" width="640" alt="The hand brings the rifle back over the right shoulder, comes back empty, reaches over the shoulder again and has the rifle in it">
+</p>
+
+*A holster behind the shoulder (day three).*
 
 ## 2026-12-23, day two
 
