@@ -163,6 +163,25 @@ int main() {
         Check(m.lx == 1000 && m.rx == -5000, "each stick from whichever is off centre");
         Check(m.rightTrigger == 200, "triggers: the larger");
     }
+    // A real pad for those who play without motion controls.
+    {
+        XPad p;
+        p.lx = 5000, p.ly = -5000, p.rx = -6000, p.ry = 6000, p.leftTrigger = 30, p.rightTrigger = 12;
+        Check(IsNeutral(Rested(p)), "a pad that rests a little beside zero is at rest");
+        p = {};
+        p.lx = 32767, p.ry = -32768, p.leftTrigger = 255, p.buttons = kX | kDpadUp;
+        XPad r = Rested(p);
+        Check(r.lx == 32767 && r.ry <= -32766 && r.leftTrigger == 255 && r.buttons == p.buttons && !r.ly && !r.rx, "... all the way is all the way, and the buttons are as they are");
+        p = {};
+        p.lx = 20000, p.ly = 20000;
+        r = Rested(p);
+        Check(r.lx == r.ly && r.lx > 15000 && r.lx < 20000, "... the direction stays");
+        p.ry = 20000, p.rx = 9000;
+        Check(PadInPlay(p, true).ry == 0 && PadInPlay(p, true).rx == 9000 && PadInPlay(p, false).ry == 20000, "in play the right stick only turns; in a menu it is whole");
+        XPad vr;
+        vr.buttons = kB;
+        Check(Merge(p, vr).buttons == kB && Merge(p, vr).lx == 20000, "the VR controllers work beside it");
+    }
     // Steam Input: the manifest's names and values.
     {
         Check(kSteamActionCount == 18, "18 actions: 2 sticks, 2 triggers, 14 buttons (the manifest)");

@@ -208,7 +208,7 @@ private:
         const float w = (kit.Width() - look::kGapWide * static_cast<float>(across - 1)) / static_cast<float>(across);
         constexpr const wchar_t* kMore = L"Buttons";  // to the Controls page
         const float more = std::ceil(kit.canvas().Measure(kMore, Type::Button).w) + 2 * look::kGap;
-        const std::wstring lines[] = {rows_.BaseLine(), rows_.EyeLine(), is.off ? std::wstring(L"Switched off by hand.") : ControllersShort(is.value, rows_.Last())};
+        const std::wstring lines[] = {rows_.BaseLine(), rows_.EyeLine(), is.off ? std::wstring(L"Switched off by hand.") : ControllersShort(PlaysWith(book_), rows_.Last())};
         const float wide[] = {w, w, w - more};
         float under = 17;
         for (int i = 0; i < 3; ++i) under = std::max(under, kit.canvas().Measure(lines[i], Type::Small, wide[i]).h);
@@ -220,11 +220,9 @@ private:
             } else if (i == 1) {
                 rows_.ScaleTile(kit, tile);
             } else {
-                int picked = is.value;
+                int picked = PlaysWith(book_);
                 kit.Enable(!is.off);
-                if (kit.DropAt(controllers.name, picked, ControllerOptions(), tile, {.test = picked > 1})) {
-                    book_.Change([&](std::string ini) { return settings::Choose(std::move(ini), controllers, book_.parts, picked); });
-                }
+                if (kit.DropAt(controllers.name, picked, ControllerOptions(), tile, {.test = picked > 1})) PlayWith(book_, picked);
                 kit.Enable(true);
             }
             const float y = tile.Bottom() + 6;

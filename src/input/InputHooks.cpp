@@ -27,6 +27,7 @@
 #include "input/PadMap.h"
 #include "input/PadSnapshot.h"
 #include "input/PitchInject.h"
+#include "input/RealPad.h"
 #include "input/SteamVirtual.h"
 #include "input/StickFrame.h"
 #include "input/TriggerHold.h"
@@ -327,6 +328,19 @@ DWORD OnGetCaps(int slot, DWORD user, DWORD flags, XINPUT_CAPABILITIES* caps) {
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) Log("input: XInput slot 0 had no pad: the VR controller is reported there");
     return ERROR_SUCCESS;
+}
+
+// A real pad as Windows has it, for input/RealPad.h: past our own detour, which would lay the VR pad over it.
+bool ReadRealPad(unsigned slot, XPad* out) {
+    static const auto get = [] {
+        HMODULE m = LoadLibraryExW(kXInputDlls[0], nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return m ? reinterpret_cast<PFN_XGetState>(GetProcAddress(m, "XInputGetState")) : nullptr;
+    }();
+    XINPUT_STATE state{};
+    XScope scope;  // the detour passes a call from inside another through untouched
+    if (!get || get(slot, &state) != ERROR_SUCCESS) return false;
+    *out = padmap::Rested(FromXInput(state.Gamepad));
+    return true;
 }
 
 template <int I> DWORD WINAPI XDetourState(DWORD user, XINPUT_STATE* state) { return OnGetState(I, user, state); }
@@ -658,6 +672,8 @@ AnalogData* SteamGetAnalog(void* self, AnalogData* out, uint64_t input, uint64_t
     const bool trigger = index == static_cast<int>(SteamAction::LeftTrigger) ||
                          index == static_cast<int>(SteamAction::RightTrigger);
     call(self, out, input, action);
+    // Without motion controls, a pad that Steam itself hands to the game: its right stick only turns in play, as input/PadMap.h PadInPlay says.
+    if (index == static_cast<int>(SteamAction::RightStick) && realpad::Off() && xrinput::ButtonsInPlay()) out->y = 0.0f;
     if (!live) return out;
     bool served = false;
     if (x != 0.0f || y != 0.0f) {
@@ -1030,10 +1046,12 @@ void Start(bool vrScreenOn) {
     if (!g_inject && !g_probe) return;
     g_running.store(true);
     g_thread = std::thread(ThreadMain);
+    if (g_inject) realpad::Start(&ReadRealPad);
 }
 
 void Stop() {
     if (!g_running.exchange(false)) return;
+    realpad::Stop();
     if (g_thread.joinable()) g_thread.join();
 }
 

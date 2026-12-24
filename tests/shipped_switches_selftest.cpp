@@ -425,6 +425,42 @@ void Rules() {
     Check(!Compose(reload, {false, true}, "", ini, &text) && text.empty(), "renamed to .off: off, whatever was chosen");
     Check(Compose(reload, {}, "", ini, &text) && text == std::string(switches::ShippedText(reload)) + "off\nhaptics 0.5\n", "no file: what ships, then the choices");
     Check(!Compose(L"rubiconvr_flat.txt", {}, "", "flat.on=on\n", &text) && text.empty(), "nothing ships: a choice alone switches nothing on");
+    // Without motion controls: each part as its own parser understands it, over what ships and over the player's own choices.
+    using switches::MotionOff;
+    Check(!MotionOff("") && !MotionOff("motion.mode=on\n") && MotionOff("scale=100\r\nMotion.Mode = OFF\r\n") && !MotionOff("motion.mode=off\nmotion.mode=on\n") &&
+              !MotionOff("#motion.mode=off\n") && !MotionOff("reload.mode=off\n") && !MotionOff("motion.mode=perhaps\n"),
+          "motion.mode=off, and nothing else, is without motion controls");
+    const std::string mine = "reload.mode=on\nreload.hold=hold on\nsword.mode=on\nholsters.mode=on\naim_dots.mode=on\nweight.mode=heavy\nboost_steer.gain=gain 1\n", pad = mine + "motion.mode=off\n";
+    const auto now = [&](const wchar_t* file, const std::string& choices, const char* byHand = nullptr) {
+        std::string t;
+        Check(Compose(file, {byHand != nullptr, false}, byHand ? byHand : "", choices, &t), Narrow(file) + " is there");
+        return t;
+    };
+    for (const char* byHand : {static_cast<const char*>(nullptr), "on\nhold on\nbonus 5\n"}) {
+        const std::string with = now(reload, mine, byHand), without = now(reload, pad, byHand);
+        Check(weaponammo::ParseConfig(with).config.Holds() && rv::reload::hands::ParseConfig(with).config.on, "motion controls: the reload is the hands'");
+        Check(!weaponammo::ParseConfig(without).config.Holds() && !rv::reload::hands::ParseConfig(without).config.on && weaponammo::ParseConfig(without).errors.empty(),
+              "without: NOTHING of ours holds a reload, whatever was chosen or written by hand");
+    }
+    {
+        const vrik::ConfigParse v = vrik::ParseConfig(now(L"rubiconvr_vrik.txt", pad));
+        Check(!v.config.arms && v.errors.empty(), "... the arms are the game's");
+        const shots::ConfigParse a = shots::ParseConfig(now(L"rubiconvr_aim.txt", pad)), b = shots::ParseConfig(now(L"rubiconvr_aim.txt", mine));
+        Check(a.config.ArmsLook() && a.config.Shoulders() && a.config.Assists(0) && a.config.Assists(3) && a.errors.empty() && !b.config.ArmsLook(), "... all four weapons shoot where the player looks, with the help");
+        const booststeer::ConfigParse s = booststeer::ParseConfig(now(L"rubiconvr_boost_steer.txt", pad));
+        Check(s.config.on && s.config.always && s.config.gain == 1 && s.errors.empty(), "... the game's camera goes up and down with the head");
+        Check(!booststeer::ParseConfig(now(L"rubiconvr_boost_steer.txt", pad + "boost_steer.mode=off\n")).config.on, "... unless Steer is off");
+        Check(!carry::ParseConfig(now(L"rubiconvr_holsters.txt", pad)).config.on && !blade::sword::ParseWords(now(L"rubiconvr_sword.txt", pad)).config.on &&
+                  !icons::ParseSettings(now(L"rubiconvr_icons.txt", pad)).on,
+              "... no holsters, the game's own sword, the game's own button pictures");
+    }
+    for (const switches::Shipped& w : switches::kWithoutMotion) {
+        Check(switches::ShippedText(w.file) != nullptr, Narrow(w.file) + " ships: else there is nothing to change");
+        Check(!Compose(w.file, {false, true}, "", pad, &text), "... and renamed to .off it stays off");
+        Check(ChoicesFor(mine, w.file) == switches::ChosenFor(mine, w.file) && ChoicesFor(pad, w.file) == switches::ChosenFor(mine, w.file) + w.text, "... under the player's own, which come back");
+        Check(switches::Stamp(ChoicesFor(mine, w.file)) != switches::Stamp(ChoicesFor(pad, w.file)), "... and the part sees the change while the game runs");
+    }
+    Check(ChoicesFor(pad, L"rubiconvr_native.txt").empty() && ChoicesFor(pad, L"rubiconvr_body_lock.txt").empty(), "the picture and the turning are left alone");
     Check(switches::Stamp("") == 0 && switches::Stamp("off\n") != 0 && switches::Stamp("off\n") != switches::Stamp("on\n"), "the stamps differ");
 }
 

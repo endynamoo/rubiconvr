@@ -2,7 +2,7 @@
 
 For the Quest 3's Touch controllers; [what others call these buttons](#on-other-controllers) is near the end. The launcher's **Controls** page shows the same, in the words of the controllers you pick there. Back to the [README](README.md).
 
-This is how alpha release candidate 1 plays. 🧪 means built, but not tried in the headset yet.
+This is how the mod plays now. 🧪 means built, but not tried in the headset yet.
 
 ## In a mission: the buttons
 
@@ -79,10 +79,25 @@ The game still draws a gamepad's buttons. In a mission two of them change places
 The headset's software says which controllers you hold. If the launcher's Controls page, or the button pictures in the game 🧪, show the wrong ones, pick yours under
 **Controllers** in the launcher. That changes pictures and words only: what each button does stays the same.
 
+## With a gamepad
+
+Rather without motion controls? Choose **Gamepad** under **Controllers** on the launcher's front page. Your own settings for reloads, sword and holsters come back when you
+choose your controllers again. ([How it works](docs/GAMEPAD.md))
+
+| Use | It does |
+|---|---|
+| Look | Your guns and shoulder weapons shoot where you look, in the middle of the display 🧪 |
+| Look to the side | Your AC turns after you 🧪 |
+| Left stick | You walk, and forward is where you look 🧪 |
+| Right stick | Turns your AC. Up and down is your head 🧪 |
+| Every other button | Does what the game writes on the screen, and you can change it in the game's own options 🧪 |
+| Reload and sword | Are the game's own. Holsters need motion controls 🧪 |
+| Your VR controllers | Work as a gamepad too, each button as it is written 🧪 |
+
 ## Good to know
 
 - **The view sits off to one side?** Recentre with your headset's own button.
 - **Valve Index:** the left hand's A and B are X and Y, and Menu is a firm press on the left trackpad. 🧪
 - **Steam Frame:** A, B, X and Y are where they are written, on the right controller; X and Y are also down and up on the left D-pad. Menu is the View button. To drop a magazine that is not empty, hold the bumper instead of the thumbrest. 🧪
 - **Other controllers** work as far as your OpenXR software translates them to Touch. 🧪
-- **A gamepad** still works.
+- **A gamepad:** choose Gamepad under Controllers, and you play without motion controls. 🧪

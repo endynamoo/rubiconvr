@@ -132,6 +132,34 @@ inline uint8_t TriggerToByte(float v) {
     return static_cast<uint8_t>(t * 255.0f + 0.5f);
 }
 
+// A real gamepad's sticks and triggers rest a little beside zero: Microsoft's own dead zones (XInput.h), round, the rest from 0 to full.
+inline constexpr float kPadLeftDead = 7849.0f / 32767.0f, kPadRightDead = 8689.0f / 32767.0f;
+inline constexpr uint8_t kPadTriggerDead = 30;
+inline void PadStick(int16_t* x, int16_t* y, float dead) {
+    const float fx = static_cast<float>(*x) / 32767.0f, fy = static_cast<float>(*y) / 32767.0f, m = std::sqrt(fx * fx + fy * fy);
+    if (m <= dead) {
+        *x = *y = 0;
+        return;
+    }
+    const float to = Clamp((m - dead) / (kStickOuter - dead), 0.0f, 1.0f) / m;
+    *x = ToShort(fx * to);
+    *y = ToShort(fy * to);
+}
+inline XPad Rested(XPad p) {
+    PadStick(&p.lx, &p.ly, kPadLeftDead);
+    PadStick(&p.rx, &p.ry, kPadRightDead);
+    const auto trigger = [](uint8_t v) { return static_cast<uint8_t>(v <= kPadTriggerDead ? 0 : (v - kPadTriggerDead) * 255 / (255 - kPadTriggerDead)); };
+    p.leftTrigger = trigger(p.leftTrigger);
+    p.rightTrigger = trigger(p.rightTrigger);
+    return p;
+}
+// In play the game gets none of its right stick's up and down, as none of the VR stick's (input/StickDpad.h): the head looks up and down, and it would
+// tilt a camera nobody sees.
+inline XPad PadInPlay(XPad p, bool play) {
+    if (play) p.ry = 0;
+    return p;
+}
+
 // One source's value: analogue ones 0..1 (a stick's length), digital ones 0 or 1.
 inline float Value(const VrControls& c, Source s) {
     switch (s) {

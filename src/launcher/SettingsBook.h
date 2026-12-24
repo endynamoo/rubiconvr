@@ -51,6 +51,19 @@ private:
     SettingsDesk desk_;
 };
 
+// --- What the player plays with -----------------------------------------------------------------------------------------------------------
+
+// One drop-down for two things: whose buttons are shown (Settings.h Controllers), and last in it a gamepad, which is motion controls off. That is a line
+// of launcher.ini that page and mod read with the same words (common/ShippedSwitches.h MotionOff, and kWithoutMotion for what it does).
+inline constexpr int kGamepad = 4;
+inline int PlaysWith(const Book& b) { return switches::MotionOff(b.ini) ? kGamepad : b.Now(settings::Id::Controllers).value; }
+inline bool PlayWith(Book& b, int picked) {
+    return b.Change([&](std::string ini) {
+        if (picked == kGamepad) return ini::Set(ini, switches::kMotionKey, "off");
+        return settings::Choose(settings::Unset(ini, switches::kMotionKey), settings::Of(settings::Id::Controllers), b.parts, picked);
+    });
+}
+
 // --- What the mod's last log tells ------------------------------------------------------------------------------------------------------
 
 struct LastGame {

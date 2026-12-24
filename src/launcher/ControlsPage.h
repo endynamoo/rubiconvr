@@ -160,15 +160,22 @@ public:
                    });
     }
     bool Example(std::wstring_view name) override {
+        if (name == L"Gamepad") return ini_ = ini::Set({}, switches::kMotionKey, "off"), true;
         const int value = name == L"Touch" ? 1 : name == L"Index" ? 2 : name == L"Frame" ? 3 : -1;
         if (value > 0) ini_ = settings::Choose({}, settings::Of(settings::Id::Controllers), parts_, value);
         return value > 0;
     }
 
     void Show(Kit& kit) override {
-        kit.Title(L"Controls", L"Your hands are your AC's hands: each gun points where you point it.");
+        const bool pad = switches::MotionOff(ini_);
+        kit.Title(L"Controls", pad ? L"The headset is your view, and a gamepad does the rest." : L"Your hands are your AC's hands: each gun points where you point it.");
         Whose(kit);
         kit.Space(12);
+        if (pad) {
+            kit.Head(L"With a gamepad");
+            for (const WordLine& w : kPad) Line(kit, w.name, w.text, w.test);
+            return;
+        }
         kit.Tabs(tab_, {L"Buttons", L"Hands", L"Reload", L"Menus"});
         if (tab_ == 0) Buttons(kit);
         else if (tab_ == 1) Hands(kit);
@@ -182,12 +189,13 @@ private:
         const settings::Setting& s = settings::Of(settings::Id::Controllers);
         const settings::Shown is = book_.Now(settings::Id::Controllers);
         family_ = ShownFamily(is.value, last_);
-        int picked = is.value;
+        int picked = PlaysWith(book_);
         kit.Enable(!is.off);
         const std::wstring hint = is.off ? std::wstring(L"Switched off by hand, by a file in the game's folder.")
+                                         : picked == kGamepad ? std::wstring(L"No motion controls. Your own settings for them come back with the others.")
                                          : L"Whose buttons this page and the pictures in the game show. " + ControllersShort(picked, last_);
         if (kit.Drop(s.name, picked, ControllerOptions(), hint, picked > 1 ? Mark::Test : Mark::None)) {
-            Change([&](std::string ini) { return settings::Choose(std::move(ini), s, parts_, picked); });
+            PlayWith(book_, picked);
         }
         kit.Enable(true);
     }

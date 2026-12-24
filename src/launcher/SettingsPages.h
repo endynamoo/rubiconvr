@@ -34,11 +34,11 @@ protected:
     int One(Kit& kit, settings::Id id, bool enabled = true) {
         const settings::Setting& s = settings::Of(id);
         const settings::Shown now = settings::Look(s, parts_, ini_);
-        const std::wstring hint = now.off ? L"Switched off by hand, by a file in the game's folder." : s.line;
+        const std::wstring hint = now.off ? L"Switched off by hand, by a file in the game's folder." : now.idle ? L"Only with motion controls: you play with a gamepad now." : s.line;
         const Mark mark = s.test ? Mark::Test : Mark::None;
         int value = now.value;
         bool changed = false;
-        kit.Enable(enabled && !now.off);
+        kit.Enable(enabled && !now.off && !now.idle);
         if (s.kind == settings::Kind::Switch) {
             bool on = value != 0;
             changed = kit.Switch(s.name, on, hint, mark);

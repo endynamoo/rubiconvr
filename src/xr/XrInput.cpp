@@ -19,6 +19,7 @@
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
 #include "input/PlayButtons.h"
+#include "input/RealPad.h"
 #include "input/StickDpad.h"
 #include "bridge/LifeObjects.h"
 #include "render/CamWrite.h"
@@ -391,8 +392,10 @@ void Sync(XrSession session) {
     g_touchBox.Write(touch);
     padmap::XPad mine = pad;
     const bool play = ButtonsInPlay();
-    mine.buttons = g_playButtons.Step(pad.buttons, play);  // B dodges in play
+    const bool noMotion = realpad::Off();  // the game shows its own letters then, and each button is what it says
+    mine.buttons = g_playButtons.Step(pad.buttons, play && !noMotion);  // B dodges in play
     StickAsDpad(right, c.rightStickClick, play, &mine);
+    if (noMotion) mine = padmap::Merge(padmap::PadInPlay(realpad::Now(), play), mine);
     Publish(mine, true);
 
     // The first button and trigger changes, for the first test's log (then quiet).

@@ -7,14 +7,14 @@
 #include "launcher/ReportPage.h"
 #include "launcher/Report.h"
 #include "launcher/Start.h"
+#include "launcher/Update.h"
 #include "mod_version.h"
 
 namespace rv::ui {
 namespace {
 
-// This release's name and stage: shown under the title of Home and in Help.
+// This release's name: shown under the title of Home and in Help. Its stage comes out of the version (Update.h StageOf).
 constexpr wchar_t kReleaseName[] = L"Grid 135 Cleanup";
-constexpr wchar_t kReleaseStage[] = L"Alpha release candidate 1";
 
 constexpr wchar_t kSource[] = L"https://github.com/endynamoo/rubiconvr";
 
@@ -118,7 +118,7 @@ Pages MakePages(Host& host, std::function<void()> beforeStart) {
     parts.ended = [] { start::PutBackGraphics(); };
     parts.beforeStart = std::move(beforeStart);
     parts.name = kReleaseName;
-    parts.version = std::wstring(kReleaseStage) + L"   \u00B7   " + HelpPage::Version();
+    parts.version = update::StageOf(RUBICONVR_VERSION) + L"   \u00B7   " + HelpPage::Version();
     parts.front = MakeFrontParts(host);
 
     Pages pages;

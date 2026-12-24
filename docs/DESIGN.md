@@ -168,7 +168,7 @@ The owner, 2026-12-21: "motion controls are first". The design, to be made concr
   weapon aimed where its hand points (if the game's aim can be driven per arm), a lean or throttle gesture
   for boost. Each one tried in the headset before it stays; a button binding always remains.
 - **Comfort:** smooth or snap turning, as in Genkō's COMFORT.md.
-- **A gamepad still works** throughout, for players who prefer it.
+- **A gamepad instead of motion controls,** for players who prefer it ([GAMEPAD.md](GAMEPAD.md)).
 
 ## 5d. AMD FSR per eye (the owner, 2026-12-21: "AMD neural rendering … whichever one can fit an MIT license")
 

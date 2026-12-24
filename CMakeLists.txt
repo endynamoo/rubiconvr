@@ -221,9 +221,11 @@ target_sources(rubiconvr PRIVATE
     src/xr/XrInput.cpp
     src/xr/HandTrackLive.cpp
     src/input/InputHooks.cpp
+    src/input/RealPad.cpp
 )
 target_link_libraries(rubiconvr PRIVATE dxguid)
 rv_selftest(pad_map_selftest)
+rv_selftest(real_pad_selftest SOURCES src/input/RealPad.cpp src/common/Log.cpp)
 # The right stick's up and down in play: the game's D-pad, and never by accident (input/StickDpad.h).
 rv_selftest(stick_dpad_selftest)
 # A controller the headset does not see, and the hands' words (xr/HandTrack.h).

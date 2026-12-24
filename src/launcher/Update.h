@@ -99,6 +99,14 @@ inline std::string Plain(std::string_view tag) {
     return std::string(tag);
 }
 
+// How far the mod is, out of the version, so that it cannot say another number: "0.1.0-rc2" is "Alpha release candidate 2".
+inline std::wstring StageOf(std::string_view version) {
+    const Version v = ParseVersion(version);
+    std::wstring s = L"Alpha";
+    if (v.pre.size() > 2 && v.pre.starts_with("rc")) s += L" release candidate " + std::wstring(v.pre.begin() + 2, v.pre.end());
+    return s;
+}
+
 // -1, 0 or 1. A final version comes after its candidates; "rc10" after "rc9".
 inline int Compare(const Version& a, const Version& b) {
     for (int i = 0; i < 3; ++i) {

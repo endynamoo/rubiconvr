@@ -132,6 +132,7 @@ struct ArmHelp {
     AssistHand hand;
     SpeedBook speed;
     Bend bend;                // of what was written last
+    ShoulderHand look;        // `arms reticle`: the help by the line of sight, as a shoulder's
     bool muzzle = true;       // the help is given at the muzzle; else on the bullet's way, or not at all (`bend`)
     uint64_t lock = 0;
     // This second.
@@ -568,13 +569,58 @@ bool ShoulderAim(int slot, uint64_t now, SlotAim* a, const char** why) {
     return true;
 }
 
-// Where a slot's shots are to go now. An arm's: the hand's ray. A shoulder's: the reticle.
+// `arms reticle`: an arm's shot to where the player looks, with a shoulder's help (aim/ShoulderAssist.h). The game moves the arm; the shot starts at
+// the muzzle of the gun as it stands there.
+constexpr float kMuzzleAhead = 3.6f;  // m along the barrel from the weapon bone, until a shot of the game's has shown it (body/VrikPlan.h `muzzle`)
+bool ArmByLook(int side, uint64_t now, SlotAim* a, const char** why) {
+    const Look& k = g_look;
+    ArmHelp& arm = g_help[side];
+    *why = "no gun in that hand (a sword, a shield, nothing): the game's";
+    if (g_helping && !arm.gun) return arm.look.Reset(), false;
+    *why = "the weapon bone or the AC's place is not read: the game's";
+    if (!k.haveBone[side] || !k.havePlace) return arm.look.Reset(), false;
+    *why = g_sight.why;
+    if (!g_sight.have) return arm.look.Reset(), false;
+    V3 at{};
+    const V3 muzzle = KnownMuzzle(side, &at) ? body::Apply(k.bone[side], at) : k.bone[side].t + AxisInWorld(k.bone[side], aim::BarrelAxisOf(side)) * kMuzzleAhead;
+    uint64_t lock = 0;
+    bool own = false;
+    const bool locked = bridge::LockTarget(bridge::Mem(), k.player, side, &lock, &own);
+    if (g_helping && g_enemies && g_cfg.Assists(side)) {
+        ShoulderIn in;
+        in.sight = g_sight.ray;
+        in.muzzle = muzzle;
+        in.front = AcFront(k);
+        in.enemies = g_enemies->data();
+        in.count = static_cast<int>(g_enemies->size());
+        in.lock = locked ? lock : 0;
+        in.speed = arm.speed.Speed();
+        in.learning = WantsSpeed(side);
+        if (in.lock && in.learning) bridge::TurnLimits(bridge::Mem(), bridge::Table(), k.player, side, &in.gameYaw, &in.gamePitch);
+        const ShoulderOut o = arm.look.Step(in, g_cfg.assist, true, g_cfg.reticle);  // led: nobody leads with the head
+        *why = o.why;
+        if (o.to == ShoulderTo::Game) return false;
+        *a = {true, true, muzzle, o.aim.point, now};
+        return true;
+    }
+    arm.look.Reset();
+    *why = "a target is locked: the game aims at it";
+    if (locked) return false;
+    *why = "the reticle is straight behind the AC";
+    ReticleAim r;
+    if (!AimAtReticle(g_sight.ray, muzzle, AcFront(k), 0, g_cfg.reticle, &r)) return false;
+    *a = {true, true, muzzle, r.point, now};
+    return true;
+}
+
+// Where a slot's shots are to go now. An arm's: the hand's ray, or with `arms reticle` as a shoulder's. A shoulder's: the reticle.
 bool AimFor(int slot, uint64_t now, SlotAim* a, const char** why) {
     carry::Carry held;
     *why = "its weapon is in its holster";
     if (bridge::IsArmSlot(slot) && carry::Latest(&held) && !carry::Ready(held, slot & 1)) return false;
     if (g_cfg.testDeg > 0) return TestAim(slot, now, a, why);
     if (!bridge::IsArmSlot(slot)) return ShoulderAim(slot, now, a, why);
+    if (g_cfg.armsLook) return ArmByLook(slot & 1, now, a, why);
     HandRay r{};
     *why = "no ray from the hand";
     if (!LatestRay(slot & 1, &r) || !r.valid) return false;
@@ -1224,7 +1270,7 @@ DWORD WINAPI Thread(void*) {
         }
         Memory& m = bridge::Mem();
         const bridge::AddressTable& t = bridge::Table();
-        TakeLook(m, t, g_cfg.probe || g_cfg.testDeg > 0);
+        TakeLook(m, t, g_cfg.probe || g_cfg.testDeg > 0 || g_cfg.ArmsLook());
         const bridge::ShootModule module = bridge::ShootModule::Find(m, t, g_look.player);
         for (int side = 0; side < 2; ++side) {
             g_weapon[side] = bridge::ShoulderWeapon{};
@@ -1233,7 +1279,7 @@ DWORD WINAPI Thread(void*) {
             g_row[side].See(g_weapon[side].row, now);
             if (g_look.gate) SayWeapon(side);
         }
-        if (g_look.gate && (g_cfg.Shoulders() || g_cfg.probe)) TakeSight();
+        if (g_look.gate && (g_cfg.Shoulders() || g_cfg.ArmsLook() || g_cfg.probe)) TakeSight();
         else g_sight = Sight{};
         // The shots first: what was held when they left is what the writer wrote last.
         CountShots(m, t, module, now);

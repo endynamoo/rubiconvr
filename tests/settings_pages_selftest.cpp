@@ -221,6 +221,12 @@ void Front() {
     Check(b.Press(L"Buttons") && b.host.went == L"Controls", "... and on to the Controls page");
     controls.Open(), b.Jobs();
     Check(on(controls, L"Controllers") && b.kit.ListAt() == 3 && on(controls, L"Auto") && b.ini == kMine, "which shows the same; Auto again: no line stays");
+    b.page->Open(), b.Jobs();
+    Check(b.Press(L"Controllers") && b.Press(L"Index") && b.Press(L"Controllers") && b.Press(L"Gamepad") && b.ini == kMine + "icons.buttons=buttons index\r\nmotion.mode=off\r\n",
+          "Controllers: a gamepad, and what was chosen before stays");
+    b.Tidy("Home with a gamepad");
+    controls.Open(), b.Jobs();
+    Check(on(controls, L"Controllers") && b.kit.ListAt() == kGamepad && on(controls, L"Auto") && b.ini == kMine, "the Controls page shows it too; Auto: motion controls again, no line stays");
     b.writable = false, b.host.said.clear();
     b.page->Open(), b.Jobs();
     Check(b.Press(L"Upscaling") && b.Press(L"FSR") && b.ini == kMine && b.host.said.find(L"could not") != std::wstring::npos, "a folder that takes no file: it says so");
@@ -283,6 +289,9 @@ void Controls() {
             b.Tidy("Controls of " + Narrow(who) + ", " + Narrow(tab));
         }
     }
+    b.Press(L"Controllers"), b.Press(L"Gamepad");
+    b.Tidy("Controls with a gamepad");
+    Check(!b.Press(L"Hands") && !b.Press(L"Reload"), "with a gamepad: one page, no hands and no reload to learn");
     LastGame none, index;
     index.controllers = true, index.family = pic::Family::Index;
     Check(ShownFamily(0, none) == pic::Family::Touch && ShownFamily(0, index) == pic::Family::Index && ShownFamily(1, index) == pic::Family::Touch && ShownFamily(3, index) == pic::Family::Frame,
@@ -462,6 +471,7 @@ void SameAsTheGuide() {
     std::replace(flat.begin(), flat.end(), '\n', ' ');
     Check(flat.find(Utf8(kChangePlaces)) != std::string::npos, "Menus: the two buttons that change places");
     same(words({kGood}, {std::size(kGood)}), section("Good to know").lines, "Good to know");
+    same(words({kPad}, {std::size(kPad)}), section("With a gamepad").lines, "With a gamepad");
 
     // "On other controllers": a row for each button that is called something else there.
     using rv::padmap::Source;
