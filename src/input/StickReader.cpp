@@ -67,7 +67,9 @@ struct Reader::Parts {
     ComPtr<IDirectInput8W> input;
     HWND window = nullptr;  // DirectInput wants one; it is never seen, and gets no messages but its own
     bool tried = false, lost = false, looked = false;
+    uint64_t reopened = 0;  // when a stick that could not be read made us open them all again
     std::vector<std::wstring> paths;
+    std::vector<GUID> instances;  // every game controller Windows has, ours or not, as it lists them
     std::vector<One> open;
     std::vector<Live> live;
 
@@ -98,6 +100,7 @@ struct Reader::Parts {
         Live l;
         l.device.id = {vendor, product, 0};
         l.device.name = Utf8(it.tszProductName);
+        l.device.gamepad = (it.wUsagePage == 1 && it.wUsage == 5) || GET_DIDEVICE_TYPE(it.dwDevType) == DI8DEVTYPE_GAMEPAD;
         DIDEVCAPS caps{sizeof(DIDEVCAPS)};
         if (SUCCEEDED(o.device->GetCapabilities(&caps))) {
             l.device.buttons = static_cast<int>((std::min<DWORD>)(caps.dwButtons, kButtons));
@@ -150,16 +153,34 @@ Reader::~Reader() {
 bool Reader::Look() {
     Parts& p = *parts_;
     std::vector<std::wstring> paths = HidPaths();
-    if (p.looked && !p.lost && paths == p.paths) return false;
+    // One that is there and cannot be read (a driver, another program) must not have all of them opened anew every second: once in ten
+    const uint64_t t = GetTickCount64();
+    const bool again = p.lost && (!p.reopened || t - p.reopened >= 10000);
+    if (p.looked && !again && paths == p.paths) return false;
+    if (p.looked && !again && p.input) {   // a mouse or a headset came or went: the sticks stay open, and nothing on them is let go
+        std::vector<GUID> there;
+        p.input->EnumDevices(
+            DI8DEVCLASS_GAMECTRL,
+            [](const DIDEVICEINSTANCEW* it, void* to) -> BOOL {
+                static_cast<std::vector<GUID>*>(to)->push_back(it->guidInstance);
+                return DIENUM_CONTINUE;
+            },
+            &there, DIEDFL_ATTACHEDONLY);
+        const bool same = there.size() == p.instances.size() && std::equal(there.begin(), there.end(), p.instances.begin(), [](const GUID& a, const GUID& b) { return IsEqualGUID(a, b) != 0; });
+        if (same) return p.paths = std::move(paths), false;
+    }
+    if (again) p.reopened = t;
     p.looked = true;
     p.lost = false;
     p.paths = std::move(paths);
     if (!p.Ready()) return false;
     const std::vector<Device> before = Devices();
     p.Close();
+    p.instances.clear();
     p.input->EnumDevices(
         DI8DEVCLASS_GAMECTRL,
         [](const DIDEVICEINSTANCEW* it, void* self) -> BOOL {
+            static_cast<Parts*>(self)->instances.push_back(it->guidInstance);
             static_cast<Parts*>(self)->Open(*it);
             return DIENUM_CONTINUE;
         },

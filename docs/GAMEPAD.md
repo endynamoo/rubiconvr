@@ -51,7 +51,7 @@ Who plays this game with sticks has two of them, one for each hand: VKB's Gladia
 - `src/input/StickMap.h` has the layout: the left stick walks and has the left weapons, the right one turns and has the right ones. Which is which comes from the name (L, R) or the
   order; **Swap** turns it round. A single stick walks, and its twist turns.
 - The launcher's Controls page shows each act and what does it; **Set**, then move or press. A line each in `launcher.ini`: `sticks.jump=231d-0200-1 b3`. **Default** takes them all out.
-- Pedals and throttles do nothing until they are set.
+- Pedals, throttles and boxes do nothing until they are set. A gamepad of another make, or vJoy, is only taken when there is no real stick.
 - With Joystick Gremlin or a virtual pad running, switch that off, or choose **Gamepad**.
 
 To see what is there: `stick_map_selftest.exe --live`.

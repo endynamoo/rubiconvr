@@ -32,29 +32,34 @@ std::atomic<switches::With> g_with{switches::With::Motion};
 std::atomic<bool> g_running{false};
 std::thread g_thread;
 
-// The XInput pad. False: none there.
+// The XInput pads. False: none there. All that are there play, laid over each other: headset software and drivers put pads of their own beside the player's,
+// often in the first slot, where they lie still. An empty slot is slow to ask, so it is asked once a second.
 class Pad {
 public:
     explicit Pad(Reader read) : read_(read) {}
-    bool Read(padmap::XPad* out) {
-        if (slot_ >= 0) {
-            if (read_(static_cast<unsigned>(slot_), out)) return true;
-            Log("pad: the gamepad in slot %d is gone", slot_);
-            slot_ = -1;
+    bool Read(uint64_t now, padmap::XPad* out) {
+        const bool look = !lookedAt_ || now - lookedAt_ >= kLookEveryMs;
+        if (look) lookedAt_ = now;
+        *out = {};
+        bool any = false;
+        for (unsigned i = 0; i < 4; ++i) {
+            if (!there_[i] && !look) continue;
+            padmap::XPad one;
+            const bool answers = read_(i, &one);
+            if (answers != there_[i]) Log(answers ? "pad: a gamepad in slot %u" : "pad: the gamepad in slot %u is gone", i);
+            there_[i] = answers;
+            if (!answers) continue;
+            *out = any ? padmap::Merge(*out, one) : one;
+            any = true;
         }
-        for (int i = 0; i < 4; ++i) {
-            if (!read_(static_cast<unsigned>(i), out)) continue;
-            slot_ = i;
-            Log("pad: a gamepad in slot %d", i);
-            return true;
-        }
-        return false;
+        return any;
     }
-    void Forget() { slot_ = -1; }
+    void Forget() { *this = Pad(read_); }
 
 private:
     Reader read_;
-    int slot_ = -1;
+    bool there_[4] = {};
+    uint64_t lookedAt_ = 0;
 };
 
 // The flight sticks. False: none there.
@@ -136,7 +141,7 @@ void Main(Reader read) {
             continue;
         }
         Held h;
-        if (!(was == With::Gamepad ? pad.Read(&h.pad) : flight.Read(*ini, now, &h.pad))) {
+        if (!(was == With::Gamepad ? pad.Read(now, &h.pad) : flight.Read(*ini, now, &h.pad))) {
             g_held.Write(Held{});
             if (!saidNone) Log("pad: no %s yet: looking every second", was == With::Gamepad ? "gamepad" : "flight stick");
             saidNone = true;

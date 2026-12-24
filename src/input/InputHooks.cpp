@@ -78,6 +78,16 @@ bool ModuleOf(const void* address, char* name, size_t size) {
     return true;
 }
 
+// In a DLL out of Windows' own folder. By its name alone a mod's dinput8.dll beside the game would pass for Windows'.
+bool InSystem32(const void* address) {
+    HMODULE m = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(address), &m) || !m) return false;
+    wchar_t path[MAX_PATH]{}, system[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(m, path, MAX_PATH);
+    const UINT s = GetSystemDirectoryW(system, MAX_PATH);
+    return n > s && n < MAX_PATH && s > 0 && s < MAX_PATH && _wcsnicmp(path, system, s) == 0 && path[s] == L'\\';
+}
+
 bool InsideGameExe(const void* address) {
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     if (!base) return false;
@@ -92,7 +102,7 @@ bool HookAt(SafetyHookInline& hook, std::atomic<void*>& original, void* target, 
     if (!target) return false;
     char name[MAX_PATH]{};
     const bool inModule = ModuleOf(target, name, sizeof(name));
-    if (InsideGameExe(target) || !inModule || !hooktarget::AllowedInputModule(name)) {
+    if (InsideGameExe(target) || !inModule || !hooktarget::AllowedInputModule(name) || (hooktarget::SameModule(name, "dinput8.dll") && !InSystem32(target))) {
         Log("input hooks: %s at %p is in %s: NOT hooked (only system input and Steam DLLs; never the game's exe)",
             what, target, inModule ? name : "no module");
         return false;
@@ -897,7 +907,7 @@ void* WindowsOwnDevice(void* device) {
         void* table = nullptr;
         SIZE_T got = 0;
         char name[MAX_PATH]{};
-        return d && ReadProcessMemory(GetCurrentProcess(), d, &table, sizeof(table), &got) && got == sizeof(table) && ModuleOf(table, name, sizeof(name)) && hooktarget::SameModule(name, "dinput8.dll");
+        return d && ReadProcessMemory(GetCurrentProcess(), d, &table, sizeof(table), &got) && got == sizeof(table) && ModuleOf(table, name, sizeof(name)) && hooktarget::SameModule(name, "dinput8.dll") && InSystem32(table);
     };
     if (inWindows(device)) return device;
     void* inner = nullptr;

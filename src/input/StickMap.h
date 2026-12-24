@@ -39,6 +39,7 @@ struct Device {
     std::string name;     // as it calls itself
     uint32_t axes = 0;    // a bit for each of kAxisWords
     int buttons = 0, hats = 0;
+    bool gamepad = false; // it calls itself a gamepad (a PlayStation's, say), not a joystick
     bool HasAxis(int a) const { return (axes >> a & 1) != 0; }
 };
 struct State {
@@ -121,10 +122,12 @@ inline bool Parse(std::string_view text, Bind* out) {
 
 // ---- The layout it starts with -----------------------------------------------------------------------------------------------------------
 
-// Something one holds: two axes and a button. Pedals and throttles without a button are left for the player to set.
-inline bool IsStick(const Device& d) { return d.HasAxis(0) && d.HasAxis(1) && d.buttons > 0; }
-
 namespace detail {
+inline bool Says(const std::string& name, std::initializer_list<const char*> words) {
+    std::string low;
+    for (const char c : name) low += switches::detail::Low(c);
+    return std::any_of(words.begin(), words.end(), [&](const char* w) { return low.find(w) != std::string::npos; });
+}
 // 'l' or 'r' when the name says for which hand it is ("VKBsim Gladiator EVO  R", "L-VPC Stick", "Left ..."), else 0
 inline char Hand(const std::string& name) {
     std::string word;
@@ -143,15 +146,33 @@ inline char Hand(const std::string& name) {
 }
 }  // namespace detail
 
+// How likely it is that the player holds it as a stick: 0 its name says for which hand, 1 a joystick, 2 a gamepad, 3 vJoy, which other programs fill (and leave
+// behind); -1 no: pedals, throttles and boxes are left for the player to set, whatever small sticks are on them.
+inline int Rank(const Device& d) {
+    if (!d.HasAxis(0) || !d.HasAxis(1) || d.buttons <= 0) return -1;
+    if (d.id.vendor == 0x1234 && d.id.product == 0xBEAD) return 3;
+    const bool hand = detail::Hand(d.name) != 0;
+    if (detail::Says(d.name, {"pedal", "rudder", "quadrant", "panel"}) || (!hand && detail::Says(d.name, {"throttle", "twcs"}))) return -1;
+    return hand ? 0 : d.gamepad ? 2 : 1;
+}
+
 // The two that are held, as indices into `devices`: [0] the left hand's, [1] the right hand's. Only one: that is [1], and [0] is -1.
 inline std::array<int, 2> Hands(const std::vector<Device>& devices, bool swap) {
     std::vector<int> held;
+    const auto rank = [&](int i) { return Rank(devices[static_cast<size_t>(i)]); };
+    const auto hand = [&](int i) { return detail::Hand(devices[static_cast<size_t>(i)].name); };
     for (size_t i = 0; i < devices.size(); ++i)
-        if (IsStick(devices[i])) held.push_back(static_cast<int>(i));
+        if (rank(static_cast<int>(i)) >= 0) held.push_back(static_cast<int>(i));
     if (held.empty()) return {-1, -1};
+    std::stable_sort(held.begin(), held.end(), [&](int a, int b) { return rank(a) < rank(b); });
+    // One real stick is not paired with a gamepad or vJoy; two of those are a pair.
+    const int most = (std::max)(1, rank(held[0]));
+    while (rank(held.back()) > most) held.pop_back();
     if (held.size() == 1) return {-1, held[0]};
+    // A left and a right one by name belong together, whatever third one is there.
+    for (size_t i = 2; i < held.size() && rank(held[i]) == 0 && hand(held[0]) == hand(held[1]); ++i) std::swap(held[1], held[i]);
     std::array<int, 2> h = {held[0], held[1]};
-    const char a = detail::Hand(devices[static_cast<size_t>(h[0])].name), b = detail::Hand(devices[static_cast<size_t>(h[1])].name);
+    const char a = hand(h[0]), b = hand(h[1]);
     if ((a == 'r' && b != 'r') || (b == 'l' && a != 'l')) std::swap(h[0], h[1]);
     if (swap) std::swap(h[0], h[1]);
     return h;

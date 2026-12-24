@@ -53,7 +53,18 @@ void Layouts() {
     Check(all, "everything has a place, and no two things the same one");
     m = Defaults({}, false);
     Check(At(m, Act::Forward).control.kind == Control::None && padmap::IsNeutral(ToPad(m, {})), "no stick: nothing");
-    Check(Hands({kThrottle, kVkbR}, false)[1] == 1, "a throttle and a right stick: the stick is the right hand's");
+    // A third one that is no stick for a hand, first in the list or last
+    const Device vjoy = Make(0x1234, 0xBEAD, 1, "vJoy Device", 0xFF, 32, 0), box = Make(0x231D, 0x0100, 1, "Button box", 0x03, 40, 0);
+    Device sony = Make(0x054C, 0x0CE6, 1, "Wireless Controller", 0x3F, 15, 1);
+    sony.gamepad = true;
+    using Two = std::array<int, 2>;
+    Check(Hands({kThrottle, kThrust1}, false) == Two{-1, 1}, "a stick and its throttle: the stick alone, and the throttle waits to be set");
+    Check(Hands({vjoy, kVkbL, kVkbR}, false) == Two{1, 2} && Hands({sony, kVkbR, kVkbL}, false) == Two{2, 1} && Hands({box, kVkbL, kVkbR}, false) == Two{1, 2}, "vJoy, a PlayStation pad or a box beside two sticks: the two sticks");
+    Check(Hands({vjoy, kThrust1}, false) == Two{-1, 1} && Hands({sony, kThrust1}, false) == Two{-1, 1}, "... beside one stick: that one alone");
+    Check(Hands({kThrust1, kVkbR}, false) == Two{0, 1} && Hands({kThrust1, kVkbL}, false) == Two{1, 0}, "two makes, and one says its hand: the other has the other hand");
+    Check(Hands({kVkbR, Make(0x231D, 0x0200, 2, "VKBsim Gladiator EVO R", 0x3F, 32, 1), kVkbL}, false) == Two{2, 0}, "two right ones and a left one: a left and a right");
+    Check(Hands({vjoy}, false) == Two{-1, 0} && Hands({sony}, false) == Two{-1, 0} && Hands({kThrottle}, false) == Two{-1, -1}, "only vJoy, as when the real ones are hidden, or only a pad: it plays. Only a throttle: nothing");
+    Check(Hands({vjoy, Make(0x1234, 0xBEAD, 2, "vJoy Device", 0xFF, 32, 0)}, false) == Two{0, 1}, "two of vJoy: a pair");
 }
 
 void Text() {

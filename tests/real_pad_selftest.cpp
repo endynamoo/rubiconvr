@@ -20,8 +20,10 @@ void Check(bool ok, const char* what) {
 
 std::atomic<int> g_slot{-1};  // where the made-up pad is; -1: unplugged
 std::atomic<int> g_asked{0};
+std::atomic<bool> g_still{false};  // another pad in slot 0 that lies still, as headset software has one
 bool Read(unsigned slot, padmap::XPad* out) {
     ++g_asked;
+    if (slot == 0 && g_still) return *out = {}, true;
     if (static_cast<int>(slot) != g_slot.load()) return false;
     out->buttons = padmap::kA;
     out->rightTrigger = 255;
@@ -64,6 +66,14 @@ int main() {
     Check(Soon(Rests, 1000), "unplugged with a button down: at rest");
     g_slot = 2;
     Check(Soon(Down, 3000), "plugged in again, in another slot: found");
+    g_still = true;
+    Sleep(1300);
+    Check(Down(), "another pad in the first slot that lies still: the player's goes on");
+    g_slot = -1;
+    Check(Soon(Rests, 1000), "... the player's unplugged: at rest");
+    g_slot = 1;
+    Check(Soon(Down, 3000), "... and found again behind the still one");
+    g_still = false;
     Write(ini, "scale=100\r\n");
     Check(Soon([] { return !realpad::Off() && Rests(); }, 3000), "motion controls again with a button down: at rest");
     Write(ini, "motion.mode=off\r\n");

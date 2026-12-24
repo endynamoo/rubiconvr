@@ -24,9 +24,12 @@ std::wstring IniPath() { return start::DataDir() + L"launcher.ini"; }
 // The flight sticks for the Controls page, read on a thread of its own: looking for them can take a tenth of a second. It ends when nobody asked for two.
 class StickWatch {
 public:
-    ~StickWatch() {
+    // The launcher closes. A driver that hangs must not keep it in the task list: a second, then without it.
+    void End() {
         stop_ = true;
-        if (thread_.joinable()) thread_.join();
+        if (!thread_.joinable()) return;
+        if (WaitForSingleObject(thread_.native_handle(), 1000) == WAIT_OBJECT_0) thread_.join();
+        else thread_.detach();
     }
     std::vector<sticks::Live> Now() {
         asked_ = GetTickCount64();
@@ -59,7 +62,10 @@ private:
     std::atomic<bool> runs_{false}, stop_{false};
     std::thread thread_;
 };
-StickWatch g_sticks;
+StickWatch& g_sticks = *new StickWatch;  // never taken down: its thread may outlive the window by that second
+struct AtTheEnd {
+    ~AtTheEnd() { g_sticks.End(); }
+} g_atTheEnd;
 
 SettingsDesk Desk(Host& host) {
     SettingsDesk desk;
