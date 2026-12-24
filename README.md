@@ -240,6 +240,8 @@ finished mod, not as sound files on their own. If you want them, get the bundle 
 
 ## Reviews and listings
 
+- [UnflatVR: Rubicon Eyes](https://unflatvr.com/game/pcvr/rubicon-eyes-endynamoo/), graded **B (80/100)**, listed on 2026-12-23
+- [Game Mashups: "Rubicon Eyes RC1 Ships Full PC VR for Armored Core VI"](https://game-mashups.com/blog/rubicon-eyes-ac6-vr-rc1/), article (2026-12-23)
 - [VR Xtrem: "God of War Ragnarök Is Now First-Person in VR + Armored Core 6 VR | PCVR Mod News #13"](https://www.youtube.com/watch?v=CSdEMPD6a-c&t=95s), video by
   [VR Xtrem](https://www.youtube.com/@VRXtrem) (2026-12-23), Rubicon Eyes from 1:35
 
