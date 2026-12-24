@@ -7,6 +7,8 @@
 //                         the reticle)
 //   shoulder reticle | shoulder game   both shoulder weapons' shots to where the reticle is seen while nothing is
 //                         locked (docs/SHOULDER-AIM.md), whatever `aim` says of the arms; or the game's own aim
+//   arms reticle | arms hand   without motion controls (docs/HYBRID.md): the arm weapons' shots go where the reticle is seen too, with the shoulders' help;
+//                         or along the hands' rays (default)
 //   shoulder distance N   metres: where those shots cross the line of sight (20..2000, default 150)
 //   shoulder limit N      degrees: the most a shoulder weapon turns off the AC's front (5..90, default 60)
 //   assist F N | assist off   an arm's shot that leaves within F degrees of an enemy goes to it, from N degrees on it goes where the
@@ -44,13 +46,15 @@ struct Config {
     bool probe = false;
     bool slot[4] = {};  // which slots we aim, in the game's order (bridge/AimObjects.h)
     float testDeg = 0;
-    ReticleSettings reticle;  // the shoulders'
+    bool armsLook = false;    // `arms reticle`
+    ReticleSettings reticle;  // the shoulders', and the arms' with `arms reticle`
     AssistSettings assist;    // the arms', and the shoulders' but for the lead
     bool assistShoulders = true, shoulderLead = true;
     BendBy bend = BendBy::Muzzle;  // the arms'
     bool bendProbe = false;
-    bool Follows() const { return (Assists(0) || Assists(1)) && (bend == BendBy::Flight || bendProbe); }  // the arms' bullets are watched on their way
+    bool Follows() const { return !armsLook && (Assists(0) || Assists(1)) && (bend == BendBy::Flight || bendProbe); }  // the arms' bullets are watched on their way
     bool Shoulders() const { return slot[2] || slot[3]; }
+    bool ArmsLook() const { return armsLook && (slot[0] || slot[1]); }
     bool Assists(int s) const { return assist.on && slot[s] && !(testDeg > 0) && (s < 2 || assistShoulders); }
     bool Assists() const { return Assists(0) || Assists(1) || Assists(2) || Assists(3); }
     bool Slots() const { return slot[0] || slot[1] || slot[2] || slot[3]; }
@@ -112,6 +116,10 @@ inline ConfigParse ParseConfig(const std::string& text) {
             error("aim " + w[1] + " is not built (docs/SHOT-AIM.md 1): aim slots");
         } else if (w[0] == "aim") {
             error("aim takes slots or off");
+        } else if (w[0] == "arms" && w.size() == 2 && (w[1] == "reticle" || w[1] == "hand")) {
+            c.armsLook = w[1] == "reticle";
+        } else if (w[0] == "arms") {
+            error("arms takes reticle or hand");
         } else if (w[0] == "shoulder" && w.size() == 2 && (w[1] == "reticle" || w[1] == "game")) {
             shoulders = w[1] == "reticle" ? 1 : 0;
         } else if (w[0] == "shoulder" && w.size() == 3 && (w[1] == "distance" || w[1] == "limit")) {
@@ -176,6 +184,7 @@ inline ConfigParse ParseConfig(const std::string& text) {
         else if (!c.Shoulders()) std::snprintf(s, sizeof(s), "aim slots%s, the arms along the hands' rays", who.c_str());
         else std::snprintf(s, sizeof(s), "aim slots%s, the shoulders to the reticle (%.0f m, at most %.0f deg)", who.c_str(), c.reticle.distanceM, c.reticle.limitDeg);
         r.notes += (r.notes.empty() ? "" : " + ") + std::string(s);
+        if (c.ArmsLook()) r.notes += ", THE ARMS TOO: without motion controls";
     }
     if (c.assist.on) {
         char s[400];

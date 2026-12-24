@@ -102,7 +102,38 @@ inline constexpr WordLine kGood[] = {
      L"A, B, X and Y are where they are written, on the right controller; X and Y are also down and up on the left D-pad. "
      L"Menu is the View button. To drop a magazine that is not empty, hold the bumper instead of the thumbrest.", true},
     {L"Other controllers", L"Work as far as your OpenXR software translates them to Touch.", true},
-    {L"A gamepad", L"Still works."},
+    {L"New here?", L"Begin in Hybrid, your play mode on the front page: the game's own controls, and you aim by looking."},
+};
+
+// Hybrid: all of the page.
+inline constexpr WordLine kPad[] = {
+    {L"Look", L"Your guns and shoulder weapons shoot where you look, in the middle of the display"},
+    {L"Look to the side", L"Your AC turns after you"},
+    {L"Left stick", L"You walk, and forward is where you look"},
+    {L"Right stick", L"Turns your AC. Up and down is your head"},
+    {L"Every other button", L"Does what the game writes on the screen, and you can change it in the game's own options"},
+    {L"Reload", L"An empty gun loads by itself, as in the game"},
+    {L"Sword", L"Strikes with its trigger, as in the game"},
+    {L"Your VR controllers", L"Are the gamepad, each button as it is written"},
+    {L"An Xbox pad", L"Works too, also beside them", true},
+};
+// ... with flight sticks: what each part of them does is on the page above it, for the sticks that are there
+inline constexpr WordLine kFly[] = {
+    {L"Look", L"Your guns and shoulder weapons shoot where you look, in the middle of the display", true},
+    {L"Look to the side", L"Your AC turns after you", true},
+    {L"Left stick", L"You walk, and forward is where you look. The left weapons are on it", true},
+    {L"Right stick", L"Turns your AC. The right weapons are on it", true},
+    {L"One stick only", L"Walks, and its twist turns your AC", true},
+    {L"In a menu", L"The left stick chooses, Jump is OK, and Boost goes back", true},
+    {L"Pedals and throttles", L"Do nothing until you set them", true},
+};
+// ... with keyboard and mouse
+inline constexpr WordLine kKeys[] = {
+    {L"Look", L"Your guns and shoulder weapons shoot where you look, in the middle of the display", true},
+    {L"Look to the side", L"Your AC turns after you", true},
+    {L"Mouse", L"Turns your AC to the left and right. Up and down is your head", true},
+    {L"Keys and mouse buttons", L"Are the game's own, and you can change them in its options", true},
+    {L"The game's window", L"Has to be in front on your monitor, or it hears no key", true},
 };
 
 // --- Whose buttons --------------------------------------------------------------------------------------------------------------------------
@@ -114,12 +145,20 @@ inline buttonart::Family ShownFamily(int choice, const LastGame& last) {
     return f == Family::Index || f == Family::Frame ? f : Family::Touch;  // the others have no words of their own
 }
 
-// In the order of Settings.h's Controllers.
-inline std::vector<Option> ControllerOptions() {
-    return {{L"Auto", L"As your headset's software says. Right for nearly everyone."},
-            {L"Touch", L"Meta's, and most others: A and B on the right, X and Y on the left."},
-            {L"Index", L"Valve Index: X and Y are the left hand's A and B.", true},
-            {L"Frame", L"Steam Frame: A, B, X and Y on the right, X and Y on the left D-pad too.", true}};
+// In the order of Settings.h's Controllers, and after them SettingsBook.h's kGamepad, kSticks and kKeyboard.
+inline std::vector<Option> ControllerOptions(bool hybrid) {
+    if (hybrid)
+        return {{L"Gamepad", L"Your VR controllers as one, or an Xbox pad."},
+                {L"Sticks", L"Flight sticks: one for each hand, or a single one.", true},
+                {L"Keyboard", L"Keyboard and mouse.", true}};
+    return {{L"Auto", L"What your headset's software says."},
+            {L"Touch", L"Meta's, and most others."},
+            {L"Index", L"Valve Index.", true},
+            {L"Frame", L"Steam Frame.", true}};
+}
+inline constexpr const wchar_t* kPlayMode = L"Play mode";
+inline std::vector<Option> PlayModes() {
+    return {{L"Motion", L"For advanced pilots. Your hands are your AC's arms: you aim, reload and swing the sword yourself."}, {L"Hybrid", L"Best to begin with. The game's own controls, one to one, in full VR: you aim by looking."}};
 }
 // What sits where, for the small line under the choice.
 inline std::wstring ControllersShort(int choice, const LastGame& last) {
@@ -127,6 +166,9 @@ inline std::wstring ControllersShort(int choice, const LastGame& last) {
         case 1: return L"A and B right, X and Y left.";
         case 2: return L"X and Y are the left A and B.";
         case 3: return L"X and Y right, and left D-pad.";
+        case kGamepad: return L"Your VR controllers, or an Xbox pad.";
+        case kSticks: return L"One for each hand, or a single one.";
+        case kKeyboard: return L"Keep the game's window in front.";
         default: break;
     }
     if (!last.controllers) return L"As your headset says.";

@@ -26,12 +26,15 @@ If you feel sick, stop. That is worth a report as well.
 
 <!-- Filled in by the maintainers for each test version. -->
 
-**Alpha release candidate 2, the flicker hotfix (v0.1.0-rc2):**
+**The Alpha (v0.1.0):**
 
 - We finished Grid 135 Cleanup, reached the boss of Illegal Entry, played Destroy Artillery Installations and lost Destroy the Transport Helicopters. What comes after them we have not seen in VR.
 - We mostly fly one AC, on two legs. Reverse joints, four legs and tank treads play too, with your own arms, but the height of your eyes needs tuning on them.
-- Only Quest Touch controllers are tested, over Virtual Desktop.
-- If you fire while you strafe with your arm stretched out, your gun moves a little to the side. We are on it.
+- A mission or the AC test begins with your AC seen from behind. Walk or boost a few steps, and you are in its head.
+- Only Quest Touch controllers are tested, over Virtual Desktop, in both play modes. In Hybrid mode nobody has tried an Xbox pad, flight sticks, or keyboard and mouse yet.
+  With keyboard and mouse the game's window must be in front.
+- **In Motion mode it is hard to see which weapon needs a reload.** A clear sign on each weapon is next on our list. Until then: an empty gun throws its magazine out, and fresh ones glow
+  orange at your hips. Or set Reload to Auto on the launcher's Combat page.
 - We have only seen FSR 4 itself. FSR 3.1, which cards without FSR 4 get, is untested: tell us how it looks.
 - DLSS is not in the download yet: we wait for NVIDIA's approval.
 - The help with aiming does not see walls: a shot can go to an enemy behind one.

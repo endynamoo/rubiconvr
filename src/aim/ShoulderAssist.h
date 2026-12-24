@@ -63,6 +63,11 @@ struct ShoulderOut {
     bool lockTooFar = false; // the lock's target is past the limit
 };
 
+// Without motion controls the head aims and nothing else (the owner, 2026-12-24: "make sure you aim with the head and nothing else"). So a lock's target
+// draws no shot to itself: `ShoulderIn::lock` is what this gives. Two exceptions: what leaves slowly homes on the lock and is nothing without it, and until
+// one shot has shown how fast a weapon's shells are, it may be one of those.
+inline uint64_t LockWhenLooking(uint64_t lock, float speed, bool learning) { return (speed > 0 && speed < kSlowShell) || (learning && !(speed > 0)) ? lock : 0; }
+
 class ShoulderHand {
 public:
     void Reset() { hand_.Reset(); }

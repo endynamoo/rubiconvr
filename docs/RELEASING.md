@@ -18,10 +18,11 @@ none: the mod works, and is silent where they belong. The maintainer adds them o
 It is not out yet. NVIDIA's licence asks for their written approval first ([DLSS.md](DLSS.md#nvidias-licence), "What a human has to decide"), so the box "dlss" of the workflow is
 off: then nothing of NVIDIA's is built, uploaded or drafted, and the launcher tells those who pick DLSS that it is not out yet.
 
-**With a new release**, once there is approval: tick the box. The draft then has `RubiconVR-v<version>-DLSS.zip` as well, and a second line in `SHA256SUMS.txt`.
+**With a new release**, once there is approval: put the words of supplement 7.1 b back into the launcher's About ([DLSS.md](DLSS.md#nvidias-licence)), then tick the box. The
+draft then has `RubiconVR-v<version>-DLSS.zip` as well, and a second line in `SHA256SUMS.txt`.
 
-**Added to a release that is out already**, without a new version. The mod takes any add-on of its own version, so this works for every release from the first one with DLSS in the
-launcher on:
+**Added to a release that is out already**, without a new version. The mod takes any add-on of its own version, so it would work for every release from the first one with DLSS in the
+launcher on. But only do it for one whose About has those words. **v0.1.0-rc2's does not**: its players get DLSS with the next version.
 
 1. In a clean checkout of the release's tag: build the add-on with that very version and pack it.
 

@@ -245,6 +245,7 @@ struct Shown {
     int normal = 0;       // as we ship it
     bool off = false;     // its file was renamed to .off by hand: nothing chosen here comes through
     bool byHand = false;  // there is a file beside the game
+    bool idle = false;    // its part rests while the player has motion controls off; `value` is what it is then
 };
 
 inline bool TextOf(const Place& at, const Parts& parts, std::string_view ini, std::string* text) {
@@ -264,6 +265,7 @@ inline Shown Look(const Setting& s, const Parts& parts, std::string_view ini) {
     r.value = !r.off ? ValueIn(s, at, text) : s.none < 0 ? s.none : s.as == As::Word ? 0 : s.as == As::OnOff ? (s.kind == Kind::Choice ? 1 : 0) : r.normal;
     const auto it = parts.find(at.file);
     r.byHand = it != parts.end() && it->second.found.file;
+    r.idle = switches::WithoutMotion(ini, at.file) == "off\n";
     return r;
 }
 

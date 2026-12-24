@@ -9,6 +9,7 @@
 #include <string_view>
 #include <utility>
 
+#include "input/StickMap.h"
 #include "launcher/Page.h"
 #include "launcher/Settings.h"
 #include "ui/ButtonArt.h"
@@ -22,6 +23,8 @@ struct SettingsDesk {
     std::function<bool(const std::function<std::string(std::string)>&)> change;
     // The mod's log of the last time you played; empty: none. May be some megabytes: not on the window's thread.
     std::function<std::string(const std::wstring& game)> log;      // `game`: the folder of the game's exe
+    // The flight sticks as they are now. At once: they are read on another thread, which begins with the first call and ends when nobody asks any more.
+    std::function<std::vector<sticks::Live>()> sticks;
 };
 
 class Book {
@@ -50,6 +53,31 @@ private:
     Host& host_;
     SettingsDesk desk_;
 };
+
+// --- What the player plays with -----------------------------------------------------------------------------------------------------------
+
+// Two ways to play, as the owner named them on 2026-12-24. Motion: your hands are the AC's arms. Hybrid: the game's own controls, one to one, with our VR
+// around them, and you aim by looking. Beside it Controllers: in Motion whose buttons are shown (Settings.h), in Hybrid what one plays with. Hybrid's are
+// lines of launcher.ini that page and mod read with the same words (common/ShippedSwitches.h PlaysWith, and kWithoutMotion for what they do).
+inline constexpr int kGamepad = 4, kSticks = 5, kKeyboard = 6;
+inline int PlaysWith(const Book& b) {
+    const switches::With with = switches::PlaysWith(b.ini);
+    return with == switches::With::Motion ? b.Now(settings::Id::Controllers).value : kGamepad + static_cast<int>(with) - 1;
+}
+inline bool PlayWith(Book& b, int picked) {
+    return b.Change([&](std::string ini) {
+        if (picked >= kGamepad) return ini::Set(ini::Set(ini, switches::kMotionKey, "off"), switches::kWithKey, switches::kWithWords[picked - kGamepad + 1]);
+        ini = settings::Unset(settings::Unset(ini, switches::kMotionKey), switches::kWithKey);
+        return settings::Choose(std::move(ini), settings::Of(settings::Id::Controllers), b.parts, picked);
+    });
+}
+
+inline bool IsHybrid(const Book& b) { return PlaysWith(b) >= kGamepad; }
+inline bool SetHybrid(Book& b, bool on) {
+    if (on == IsHybrid(b)) return true;
+    if (on) return PlayWith(b, kGamepad);
+    return b.Change([](std::string ini) { return settings::Unset(settings::Unset(std::move(ini), switches::kMotionKey), switches::kWithKey); });
+}
 
 // --- What the mod's last log tells ------------------------------------------------------------------------------------------------------
 

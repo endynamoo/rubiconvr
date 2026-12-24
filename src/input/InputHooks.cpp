@@ -27,6 +27,7 @@
 #include "input/PadMap.h"
 #include "input/PadSnapshot.h"
 #include "input/PitchInject.h"
+#include "input/RealPad.h"
 #include "input/SteamVirtual.h"
 #include "input/StickFrame.h"
 #include "input/TriggerHold.h"
@@ -77,6 +78,16 @@ bool ModuleOf(const void* address, char* name, size_t size) {
     return true;
 }
 
+// In a DLL out of Windows' own folder. By its name alone a mod's dinput8.dll beside the game would pass for Windows'.
+bool InSystem32(const void* address) {
+    HMODULE m = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(address), &m) || !m) return false;
+    wchar_t path[MAX_PATH]{}, system[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(m, path, MAX_PATH);
+    const UINT s = GetSystemDirectoryW(system, MAX_PATH);
+    return n > s && n < MAX_PATH && s > 0 && s < MAX_PATH && _wcsnicmp(path, system, s) == 0 && path[s] == L'\\';
+}
+
 bool InsideGameExe(const void* address) {
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     if (!base) return false;
@@ -91,7 +102,7 @@ bool HookAt(SafetyHookInline& hook, std::atomic<void*>& original, void* target, 
     if (!target) return false;
     char name[MAX_PATH]{};
     const bool inModule = ModuleOf(target, name, sizeof(name));
-    if (InsideGameExe(target) || !inModule || !hooktarget::AllowedInputModule(name)) {
+    if (InsideGameExe(target) || !inModule || !hooktarget::AllowedInputModule(name) || (hooktarget::SameModule(name, "dinput8.dll") && !InSystem32(target))) {
         Log("input hooks: %s at %p is in %s: NOT hooked (only system input and Steam DLLs; never the game's exe)",
             what, target, inModule ? name : "no module");
         return false;
@@ -327,6 +338,19 @@ DWORD OnGetCaps(int slot, DWORD user, DWORD flags, XINPUT_CAPABILITIES* caps) {
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) Log("input: XInput slot 0 had no pad: the VR controller is reported there");
     return ERROR_SUCCESS;
+}
+
+// A real pad as Windows has it, for input/RealPad.h: past our own detour, which would lay the VR pad over it.
+bool ReadRealPad(unsigned slot, XPad* out) {
+    static const auto get = [] {
+        HMODULE m = LoadLibraryExW(kXInputDlls[0], nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return m ? reinterpret_cast<PFN_XGetState>(GetProcAddress(m, "XInputGetState")) : nullptr;
+    }();
+    XINPUT_STATE state{};
+    XScope scope;  // the detour passes a call from inside another through untouched
+    if (!get || get(slot, &state) != ERROR_SUCCESS) return false;
+    *out = padmap::Rested(FromXInput(state.Gamepad));
+    return true;
 }
 
 template <int I> DWORD WINAPI XDetourState(DWORD user, XINPUT_STATE* state) { return OnGetState(I, user, state); }
@@ -658,6 +682,8 @@ AnalogData* SteamGetAnalog(void* self, AnalogData* out, uint64_t input, uint64_t
     const bool trigger = index == static_cast<int>(SteamAction::LeftTrigger) ||
                          index == static_cast<int>(SteamAction::RightTrigger);
     call(self, out, input, action);
+    // Without motion controls, a pad that Steam itself hands to the game: its right stick only turns in play, as input/PadMap.h PadInPlay says.
+    if (index == static_cast<int>(SteamAction::RightStick) && realpad::Off() && xrinput::ButtonsInPlay()) out->y = 0.0f;
     if (!live) return out;
     bool served = false;
     if (x != 0.0f || y != 0.0f) {
@@ -845,7 +871,7 @@ void RememberDevice(void* self, int kind) {
         void* expected = nullptr;
         if (!d && g_dDevices[i].compare_exchange_strong(expected, self)) {
             g_dKinds[i].store(kind, std::memory_order_relaxed);
-            Log("input probe: DirectInput device %p reads %s", self,
+            Log("input: DirectInput device %p reads %s", self,
                 kind == 0 ? "a keyboard (256 bytes)" : kind == 1 ? "a mouse" : "something else (a joystick?)");
             return;
         }
@@ -857,7 +883,15 @@ template <int I> HRESULT STDMETHODCALLTYPE DState(void* self, DWORD size, void* 
     const int kind = size == 256 ? 0 : (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)) ? 1 : 2;
     Bump(kDKeyboardState + kind);
     RememberDevice(self, kind);
-    return call(self, size, data);
+    const HRESULT r = call(self, size, data);
+    // With keyboard and mouse, in play: the mouse turns the AC and does not tilt a camera nobody sees. The head looks up and down, and aims.
+    if (kind == 1 && SUCCEEDED(r) && data && realpad::Plays() == switches::With::Keyboard && xrinput::ButtonsInPlay()) {
+        auto* m = static_cast<DIMOUSESTATE*>(data);  // DIMOUSESTATE2 begins the same
+        static std::atomic<bool> logged{false};
+        if (m->lY && !logged.exchange(true)) Log("input: the mouse's up and down is held back in play (first %ld): the head aims", static_cast<long>(m->lY));
+        m->lY = 0;
+    }
+    return r;
 }
 
 template <int I> HRESULT STDMETHODCALLTYPE DData(void* self, DWORD size, void* data, DWORD* count, DWORD flags) {
@@ -866,8 +900,24 @@ template <int I> HRESULT STDMETHODCALLTYPE DData(void* self, DWORD size, void* d
     return call(self, size, data, count, flags);
 }
 
+// Steam's overlay hands out devices of its own, which hold Windows' in their second word and call on to it (seen live, 2026-12-24). Theirs stays untouched:
+// the methods to hook are Windows' own, and the calls of all come through them. `device` itself when it is Windows' already, or nothing is found.
+void* WindowsOwnDevice(void* device) {
+    const auto inWindows = [](void* d) {
+        void* table = nullptr;
+        SIZE_T got = 0;
+        char name[MAX_PATH]{};
+        return d && ReadProcessMemory(GetCurrentProcess(), d, &table, sizeof(table), &got) && got == sizeof(table) && ModuleOf(table, name, sizeof(name)) && hooktarget::SameModule(name, "dinput8.dll") && InSystem32(table);
+    };
+    if (inWindows(device)) return device;
+    void* inner = nullptr;
+    SIZE_T got = 0;
+    if (ReadProcessMemory(GetCurrentProcess(), static_cast<void**>(device) + 1, &inner, sizeof(inner), &got) && got == sizeof(inner) && inWindows(inner)) return inner;
+    return device;
+}
+
 void HookDeviceVtable(void* device, int stateSlot, int dataSlot, const char* which) {
-    void** vtable = *static_cast<void***>(device);
+    void** vtable = *static_cast<void***>(WindowsOwnDevice(device));
     void* state = vtable[9];   // IDirectInputDevice8::GetDeviceState
     void* data = vtable[10];  // IDirectInputDevice8::GetDeviceData
     char what[96];
@@ -963,7 +1013,7 @@ void ThreadMain() {
             TryHookSteam();
             if (g_inject && (++pass % 4) == 0) FetchActionHandles();
         }
-        if (g_probe) TryHookDInput();
+        if (g_probe || (g_inject && realpad::Plays() == switches::With::Keyboard)) TryHookDInput();
 
         const uint64_t now = GetTickCount64();
         if (now - secondAt >= 1000) {
@@ -1030,10 +1080,12 @@ void Start(bool vrScreenOn) {
     if (!g_inject && !g_probe) return;
     g_running.store(true);
     g_thread = std::thread(ThreadMain);
+    if (g_inject) realpad::Start(&ReadRealPad);
 }
 
 void Stop() {
     if (!g_running.exchange(false)) return;
+    realpad::Stop();
     if (g_thread.joinable()) g_thread.join();
 }
 

@@ -4,6 +4,21 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-24, day three
+
+**The Alpha, v0.1.0.**
+
+- ✅ **Hybrid mode: the game's own controls, one to one, in full VR.** You look to aim, and reloads and the sword are the game's own. Choose it as your **Play mode** on the launcher's front
+  page, with your VR controllers as a gamepad. We recommend it to begin with, and **Motion**, with reloads by hand, for advanced pilots ([docs/HYBRID.md](docs/HYBRID.md)).
+- 🧪 **Hybrid mode with an Xbox pad, or with keyboard and mouse (untested in the headset).**
+- 🧪 **Hybrid mode with flight sticks, without any other program (untested with real ones):** one for each hand, or a single one. The Controls page shows what each button does; press **Set** and
+  move what you want instead.
+- ✅ **Your gun stays put while you fire and strafe:** while you fire, the AC keeps its facing and its hips turn under you, and your arms went along for a moment with every turn
+  ([docs/VRIK-V1-BUILD.md](docs/VRIK-V1-BUILD.md#16-the-chest-on-the-hips-that-turn-while-you-fire-on-the-move-2026-12-23-after-run93)).
+- ✅ **The launcher's front page names the right version,** out of the version number itself.
+- 🧪 **FSR can gather finer detail (off until it has been tried):** with `jitter on` in `rubiconvr_upscale.txt` the camera moves by less than a pixel from picture to
+  picture. The mod gave the first try up by itself; the fault we found is mended ([docs/EYE-TEMPORAL.md](docs/EYE-TEMPORAL.md#c-the-jitter)).
+
 ## 2026-12-23, day two
 
 - ✅ **No more flashes and no more jitter on far objects:** our own check for bad frames took good ones for bad when little was in view, and showed

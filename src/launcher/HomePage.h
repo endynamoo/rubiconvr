@@ -116,7 +116,11 @@ public:
         example_ = stage;
         rows_.ExampleInstalled(ExampleStand(stage).Installed());
     }
-    bool Example(std::wstring_view name) override { return rows_.Example(name); }
+    bool Example(std::wstring_view name) override {
+        if (name != L"Hybrid") return rows_.Example(name);
+        book_.ini = ini::Set(ini::Set({}, switches::kMotionKey, "off"), switches::kWithKey, switches::kWithWords[1]);
+        return true;
+    }
 
     Stand Now() { return host_.Picture() || !parts_.stand ? ExampleStand(example_) : parts_.stand(host_); }
     bool Quiet() { return !Now().Installed(); }
@@ -197,43 +201,55 @@ public:
 private:
     bool Front() const { return host_.Picture() || parts_.front.desk.read; }
 
-    // The large Upscaling, and under it three tiles, each with a line of what comes of it; in a narrow window one under the other.
+    // How you play, the picture, and its size: two tiles, the large Upscaling, two tiles. In a narrow window one under the other.
     void Settings(Kit& kit) {
         kit.Space(20);
+        const settings::Shown is = book_.Now(settings::Id::Controllers);
+        const bool hybrid = IsHybrid(book_), off = is.off && !hybrid;
+        const int first = hybrid ? kGamepad : 0;
+        constexpr const wchar_t* kMore = L"Buttons";  // to the Controls page
+        const std::wstring playing[] = {hybrid ? L"Look to aim. Best to begin with." : L"Your hands do it all. New here? Try Hybrid.",
+                                        off ? std::wstring(L"Switched off by hand.") : ControllersShort(PlaysWith(book_), rows_.Last())};
+        const bool more = Tiles(kit, playing, kMore, [&](int i, const Rect& tile) {
+            if (i == 0) {
+                int mode = hybrid ? 1 : 0;
+                if (kit.DropAt(kPlayMode, mode, PlayModes(), tile)) SetHybrid(book_, mode == 1);
+                return;
+            }
+            if (hybrid != IsHybrid(book_)) return;  // just changed: the other one's list comes with the next picture
+            int picked = PlaysWith(book_) - first;
+            kit.Enable(!off);
+            if (kit.DropAt(settings::Of(settings::Id::Controllers).name, picked, ControllerOptions(hybrid), tile, {.test = picked > (hybrid ? 0 : 1)})) PlayWith(book_, picked + first);
+            kit.Enable(true);
+        });
+        if (more) host_.Go(L"Controls");
+        kit.Space(look::kGapWide);
         rows_.Upscaling(kit);
         kit.Space(look::kGapWide);
-        const settings::Setting& controllers = settings::Of(settings::Id::Controllers);
-        const settings::Shown is = book_.Now(settings::Id::Controllers);
-        const int across = kit.Width() < 600 ? 1 : 3;
-        const float w = (kit.Width() - look::kGapWide * static_cast<float>(across - 1)) / static_cast<float>(across);
-        constexpr const wchar_t* kMore = L"Buttons";  // to the Controls page
-        const float more = std::ceil(kit.canvas().Measure(kMore, Type::Button).w) + 2 * look::kGap;
-        const std::wstring lines[] = {rows_.BaseLine(), rows_.EyeLine(), is.off ? std::wstring(L"Switched off by hand.") : ControllersShort(is.value, rows_.Last())};
-        const float wide[] = {w, w, w - more};
-        float under = 17;
-        for (int i = 0; i < 3; ++i) under = std::max(under, kit.canvas().Measure(lines[i], Type::Small, wide[i]).h);
-        kit.Grid(across);
-        for (int i = 0; i < 3; ++i) {
-            const Rect cell = kit.Cell(Kit::TileH() + 6 + under), tile{cell.x, cell.y, cell.w, Kit::TileH()};
-            if (i == 0) {
-                rows_.ResolutionTile(kit, tile);
-            } else if (i == 1) {
-                rows_.ScaleTile(kit, tile);
-            } else {
-                int picked = is.value;
-                kit.Enable(!is.off);
-                if (kit.DropAt(controllers.name, picked, ControllerOptions(), tile, {.test = picked > 1})) {
-                    book_.Change([&](std::string ini) { return settings::Choose(std::move(ini), controllers, book_.parts, picked); });
-                }
-                kit.Enable(true);
-            }
-            const float y = tile.Bottom() + 6;
-            kit.Write(lines[i], Type::Small, {cell.x, y, wide[i], kit.canvas().Measure(lines[i], Type::Small, wide[i]).h}, look::kDim, Align::Left, true);
-            if (i == 2 && kit.ButtonAt(kMore, {cell.Right() - more, tile.Bottom() + 1, more, 28}, ButtonKind::Quiet)) host_.Go(L"Controls");
-        }
-        kit.EndGrid();
+        const std::wstring size[] = {rows_.BaseLine(), rows_.EyeLine()};
+        Tiles(kit, size, nullptr, [&](int i, const Rect& tile) { i ? rows_.ScaleTile(kit, tile) : rows_.ResolutionTile(kit, tile); });
         kit.Space(12);
         kit.Say(L"Upscaling, resolution and scale count from the next start on.", look::kDim, Type::Small);
+    }
+    // Two tiles, each with a line of what comes of it; beside the second one's a quiet button. True: it was pressed.
+    template <class Draw>
+    bool Tiles(Kit& kit, const std::wstring (&lines)[2], const wchar_t* button, Draw&& draw) {
+        const int across = kit.Width() < 600 ? 1 : 2;
+        const float w = (kit.Width() - look::kGapWide * static_cast<float>(across - 1)) / static_cast<float>(across);
+        const float more = button ? std::ceil(kit.canvas().Measure(button, Type::Button).w) + 2 * look::kGap : 0.0f;
+        const float wide[] = {w, w - more};
+        float under = 17;
+        for (int i = 0; i < 2; ++i) under = std::max(under, kit.canvas().Measure(lines[i], Type::Small, wide[i]).h);
+        bool pressed = false;
+        kit.Grid(across);
+        for (int i = 0; i < 2; ++i) {
+            const Rect cell = kit.Cell(Kit::TileH() + 6 + under), tile{cell.x, cell.y, cell.w, Kit::TileH()};
+            draw(i, tile);
+            kit.Write(lines[i], Type::Small, {cell.x, tile.Bottom() + 6, wide[i], kit.canvas().Measure(lines[i], Type::Small, wide[i]).h}, look::kDim, Align::Left, true);
+            if (i == 1 && button) pressed = kit.ButtonAt(button, {cell.Right() - more, tile.Bottom() + 1, more, 28}, ButtonKind::Quiet);
+        }
+        kit.EndGrid();
+        return pressed;
     }
     void Lamps(Kit& kit, const Stand& s) {
         if (s.findings.empty()) return;

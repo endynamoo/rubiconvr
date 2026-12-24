@@ -2,7 +2,7 @@
 
 For the Quest 3's Touch controllers; [what others call these buttons](#on-other-controllers) is near the end. The launcher's **Controls** page shows the same, in the words of the controllers you pick there. Back to the [README](README.md).
 
-This is how alpha release candidate 1 plays. 🧪 means built, but not tried in the headset yet.
+This is how the mod plays now. 🧪 means built, but not tried in the headset yet.
 
 ## In a mission: the buttons
 
@@ -79,10 +79,54 @@ The game still draws a gamepad's buttons. In a mission two of them change places
 The headset's software says which controllers you hold. If the launcher's Controls page, or the button pictures in the game 🧪, show the wrong ones, pick yours under
 **Controllers** in the launcher. That changes pictures and words only: what each button does stays the same.
 
+## Hybrid mode
+
+**New here? Begin with this one.** Choose **Hybrid** as your **Play mode** on the launcher's front page: the game's own controls, one to one, in full VR, and you aim by looking.
+**Motion**, with your hands as the AC's arms and reloads by hand, is for advanced pilots: everything above this line is about it. Beside it, under
+**Controllers**, choose what you play with. Your settings for reloads, sword and holsters come back with **Motion**. ([How it works](docs/HYBRID.md))
+
+## With a gamepad
+
+| Use | It does |
+|---|---|
+| Look | Your guns and shoulder weapons shoot where you look, in the middle of the display |
+| Look to the side | Your AC turns after you |
+| Left stick | You walk, and forward is where you look |
+| Right stick | Turns your AC. Up and down is your head |
+| Every other button | Does what the game writes on the screen, and you can change it in the game's own options |
+| Reload | An empty gun loads by itself, as in the game |
+| Sword | Strikes with its trigger, as in the game |
+| Your VR controllers | Are the gamepad, each button as it is written |
+| An Xbox pad | Works too, also beside them 🧪 |
+
+## With flight sticks
+
+You need no other program for them. The launcher's Controls page shows your sticks and what each part of them does: press **Set** and move what you want instead.
+
+| Use | It does |
+|---|---|
+| Look | Your guns and shoulder weapons shoot where you look, in the middle of the display 🧪 |
+| Look to the side | Your AC turns after you 🧪 |
+| Left stick | You walk, and forward is where you look. The left weapons are on it 🧪 |
+| Right stick | Turns your AC. The right weapons are on it 🧪 |
+| One stick only | Walks, and its twist turns your AC 🧪 |
+| In a menu | The left stick chooses, Jump is OK, and Boost goes back 🧪 |
+| Pedals and throttles | Do nothing until you set them 🧪 |
+
+## With keyboard and mouse
+
+| Use | It does |
+|---|---|
+| Look | Your guns and shoulder weapons shoot where you look, in the middle of the display 🧪 |
+| Look to the side | Your AC turns after you 🧪 |
+| Mouse | Turns your AC to the left and right. Up and down is your head 🧪 |
+| Keys and mouse buttons | Are the game's own, and you can change them in its options 🧪 |
+| The game's window | Has to be in front on your monitor, or it hears no key 🧪 |
+
 ## Good to know
 
 - **The view sits off to one side?** Recentre with your headset's own button.
 - **Valve Index:** the left hand's A and B are X and Y, and Menu is a firm press on the left trackpad. 🧪
 - **Steam Frame:** A, B, X and Y are where they are written, on the right controller; X and Y are also down and up on the left D-pad. Menu is the View button. To drop a magazine that is not empty, hold the bumper instead of the thumbrest. 🧪
 - **Other controllers** work as far as your OpenXR software translates them to Touch. 🧪
-- **A gamepad** still works.
+- **New here?** Begin in Hybrid, your play mode on the front page: the game's own controls, and you aim by looking.

@@ -9,6 +9,8 @@
 //      switching a part off for a test, stays off: nothing ships for it then, and no choice counts.
 //   2. under it, what the player chose in the launcher. That lies in launcher.ini, beside `scale`, never in a switch file: the launcher
 //      never writes one (AGENTS.md). `reload.mode=off` puts the line `off` under rubiconvr_reload.txt.
+// And under those, while motion controls are off (`motion.mode=off`), what the parts are then (kWithoutMotion): the player's choices stay as they
+// are in launcher.ini, and count again with motion controls.
 //
 // Pure (no Windows code): shipped_switches_selftest sends every text through the real parsers. Reading the disk: common/Switches.h.
 
@@ -58,6 +60,14 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_spectator.txt", "off\n"},
 };
 
+// Without motion controls (docs/HYBRID.md): the arms are the game's, every weapon shoots where the player looks, reloads, the sword and the button
+// pictures are the game's own, and its camera goes up and down with the head all the time, so that its arms point there too.
+inline constexpr Shipped kWithoutMotion[] = {
+    {L"rubiconvr_vrik.txt", "arms off\n"},     {L"rubiconvr_aim.txt", "arms reticle\n"}, {L"rubiconvr_aim_dots.txt", "off\n"},
+    {L"rubiconvr_reload.txt", "off\n"},        {L"rubiconvr_holsters.txt", "off\n"},     {L"rubiconvr_sword.txt", "off\n"},
+    {L"rubiconvr_weight.txt", "off\n"},        {L"rubiconvr_icons.txt", "off\n"},        {L"rubiconvr_boost_steer.txt", "always on\n"},
+};
+
 // Null: nothing ships for it.
 inline const char* ShippedText(std::wstring_view file) {
     for (const Shipped& s : kShipped)
@@ -87,9 +97,9 @@ inline std::string_view Trim(std::string_view s) {
 inline char Low(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 }  // namespace detail
 
-// launcher.ini's lines for one switch file, in their order: the values of the keys "reload.<anything>", each a line. "" when there are none.
-inline std::string ChoicesFor(std::string_view ini, std::wstring_view file) {
-    const std::string before = ShortName(file) + ".";
+// launcher.ini's values of the keys "reload.<anything>" (`name`: "reload"), in their order, each a line. "" when there are none.
+inline std::string ValuesOf(std::string_view ini, const std::string& name) {
+    const std::string before = name + ".";
     std::string out;
     if (before.size() < 2) return out;
     if (ini.substr(0, 3) == "\xEF\xBB\xBF") ini.remove_prefix(3);
@@ -107,6 +117,44 @@ inline std::string ChoicesFor(std::string_view ini, std::wstring_view file) {
     }
     return out;
 }
+
+// ... for one switch file.
+inline std::string ChosenFor(std::string_view ini, std::wstring_view file) { return ValuesOf(ini, ShortName(file)); }
+
+// What the player plays with: launcher.ini says so, and nothing else can (there is no switch file for it). `motion.mode=off` is without motion controls,
+// and `motion.with` says with what instead: `gamepad` (also when it is not there), `sticks` or `keyboard`.
+inline constexpr const char* kMotionKey = "motion.mode";
+inline constexpr const char* kWithKey = "motion.with";
+enum class With { Motion, Gamepad, Sticks, Keyboard };
+inline constexpr const char* kWithWords[] = {"motion", "gamepad", "sticks", "keyboard"};
+inline With PlaysWith(std::string_view ini) {
+    const std::string said = ValuesOf(ini, "motion");
+    bool off = false;
+    With with = With::Gamepad;
+    for (size_t at = 0; at < said.size();) {
+        const size_t end = said.find('\n', at);
+        std::string word = said.substr(at, end - at);
+        for (char& c : word) c = detail::Low(c);
+        if (word == "on" || word == "off") off = word == "off";
+        for (const With w : {With::Gamepad, With::Sticks, With::Keyboard})
+            if (word == kWithWords[static_cast<int>(w)]) with = w;
+        at = end + 1;
+    }
+    return off ? with : With::Motion;
+}
+inline bool MotionOff(std::string_view ini) { return PlaysWith(ini) != With::Motion; }
+
+// What that says for one switch file; "" when it leaves it alone, and with motion controls. With the mouse the game turns the AC by itself, so the
+// view has to go along with every turn, not only with a stick's.
+inline std::string_view WithoutMotion(std::string_view ini, std::wstring_view file) {
+    if (file == L"rubiconvr_body_lock.txt") return PlaysWith(ini) == With::Keyboard ? "follow all\n" : "";
+    for (const Shipped& s : kWithoutMotion)
+        if (file == s.file) return MotionOff(ini) ? s.text : "";
+    return "";
+}
+
+// All that goes under a switch file.
+inline std::string ChoicesFor(std::string_view ini, std::wstring_view file) { return ChosenFor(ini, file).append(WithoutMotion(ini, file)); }
 
 // What was found on the disk for one switch file.
 struct Found {

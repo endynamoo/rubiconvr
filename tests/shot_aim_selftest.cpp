@@ -65,6 +65,12 @@ void ConfigTests() {
     Check(Slots(p.config, true, false, true, true), "file: shoulder reticle stands whatever aim says of the arms");
     p = ParseConfig("aim slots left-shoulder\nshoulder game");
     Check(!p.config.Any() && p.errors.empty(), "file: shoulder game: the game's own aim");
+    p = ParseConfig("aim slots\nassist 5 12\nshoulder reticle\narms reticle\nbend flight");
+    Check(p.config.ArmsLook() && Slots(p.config, true, true, true, true) && p.config.Assists(0) && !p.config.Follows() && p.errors.empty() && p.notes.find("THE ARMS TOO") != std::string::npos,
+          "file: arms reticle: the arms as the shoulders");
+    p = ParseConfig("aim slots\narms reticle\narms hand");
+    Check(!p.config.ArmsLook() && p.config.slot[0] && p.errors.empty(), "file: arms hand: the hands' rays again");
+    Check(!ParseConfig("aim off\nshoulder reticle\narms reticle").config.ArmsLook() && !ParseConfig("arms up").errors.empty(), "file: no arm to aim, and a word it does not know");
     p = ParseConfig("shoulder reticle\noff");
     Check(!p.config.Any(), "file: off ends the shoulders' too");
     p = ParseConfig("shoulder reticle\nshoulder distance 80\nshoulder limit 45.5");

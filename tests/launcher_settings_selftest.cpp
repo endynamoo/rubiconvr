@@ -282,6 +282,13 @@ void WhatShips() {
     std::string text;
     TextOf(Of(Id::Reload).at[0], none, Choose("", Of(Id::Reload), none, 1), &text);
     Check(!weaponammo::ParseConfig(text).config.Holds() && !reload::hands::ParseConfig(text).config.on, "Auto: the game's own reload");
+    // Without motion controls: what rests, and that the player's own choices are still there afterwards.
+    const std::string own = Choose("", Of(Id::Weight), none, 2), pad = ini::Set(own, switches::kMotionKey, "off");
+    Check(Unset(pad, switches::kMotionKey) == own && pad != own && switches::MotionOff(pad) && !switches::MotionOff(own), "a gamepad is one line, and gone without a trace");
+    for (const Id id : {Id::Reload, Id::Sword, Id::Holsters, Id::Weight, Id::Line, Id::Height, Id::Volume})
+        Check(Look(Of(id), none, pad).idle && !Look(Of(id), none, own).idle, Narrow(Of(id).name) + ": rests");
+    for (const Id id : {Id::Follow, Id::Angle, Id::Steer, Id::Sharpness, Id::Spectator, Id::World}) Check(!Look(Of(id), none, pad).idle, Narrow(Of(id).name) + ": goes on");
+    Check(Look(Of(Id::Reload), none, pad).value == 1 && Look(Of(Id::Weight), none, pad).value == 0 && Look(Of(Id::Weight), none, own).value == 2, "the pages show what is so: Auto, no weight");
     // Renamed to .off by hand.
     Parts off;
     off[L"rubiconvr_reload.txt"] = {{false, true}, ""};

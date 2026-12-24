@@ -63,7 +63,7 @@ The side bar's icons are thin lines from code too.
 
 | Page | What is on it | Whose |
 |---|---|---|
-| Home | the big button, its sentence; Upscaling, Resolution, Scale and Controllers; a lamp for each thing the start needs | shell (`HomePage.h`), stages from the installer, settings LAUNCHER-SETTINGS.md |
+| Home | the big button, its sentence; Play mode, Controllers, Upscaling, Resolution and Scale; a lamp for each thing the start needs | shell (`HomePage.h`), stages from the installer, settings LAUNCHER-SETTINGS.md |
 | Graphics, Headset, Comfort, Combat, Controls | the settings | LAUNCHER-SETTINGS.md |
 | System | every check with its button; Repair, Uninstall | INSTALL.md |
 | Update | this version, what is new, Update | INSTALL.md |
@@ -120,7 +120,7 @@ scroll, Escape leaves a question. **Scaling:** 100 % to 400 %, also when the win
     RubiconVR.exe --shot Home.NotInstalled new.png           Home at a stage
     RubiconVR.exe --shot Home.Getting dlss.png               Home with made-up values: Nvidia, Other, Fsr, Asking, Getting, Waiting, Failed, Terms, Dlss, Missing
     RubiconVR.exe --shot Home.Other+Upscaling list.png       the same once "Upscaling" was pressed: its list is open
-    RubiconVR.exe --shot Controls.Frame frame.png            Controls for other controllers: Touch, Index, Frame
+    RubiconVR.exe --shot Controls.Frame frame.png            Controls for other controllers: Touch, Index, Frame, or Hybrid with Gamepad, Sticks, Keyboard
     RubiconVR.exe --shot Home small.png --size 720x480       in a window of that size
     RubiconVR.exe --shot Graphics g.png --percent 150 --tall all of a long page, at 150 %
     RubiconVR.exe --shot all <folder>                        every page and stage at 100, 150 and 200 %

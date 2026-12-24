@@ -47,6 +47,7 @@
 #include "body/ArmTrace.h"
 #include "body/VrikMath.h"
 #include "body/VrikPlan.h"
+#include "body/WaistNow.h"
 #include "body/WeaponWeight.h"
 #include "bridge/Bridge.h"
 #include "bridge/MoveObjects.h"
@@ -168,6 +169,7 @@ Solution g_turnedAnswer;
 bool g_turned = false;           // it stands in the pose instead of g_answer, until the next solve
 uint64_t g_physics = 0, g_physicsVt = 0;  // the AC's physics module, checked at the solve
 float g_rotSeen[4] = {};         // its rotation at the last quick look
+uint8_t g_hipsSeen[kMostHips][kQs] = {};  // the bones the chest hangs from, in the local array, as the last write found them
 uint64_t g_lastFrame = ~0ull;
 
 // What the hands' rays need beside the solve (aim/HandRay.h): the AC's own matrix as the solve read it, and the head
@@ -230,6 +232,8 @@ struct Stats {
     bool haveYaw = false;
     float viewYawDeg = 0, bodyYawDeg = 0, usedYawDeg = 0;
     GripSeen grip[2];                      // the hands and what they hold, as they stood in the pose at the camera write
+    int made = 0;                          // the hands as the game would make them from the local array, after each of our writes ...
+    float madeOffM = 0, madeOffDeg = 0, madeTurnDeg = 0;  // ... from where they were solved, at most; and how far the hips had turned since the solve
     uint32_t again = 0;                    // solved again for another facing ...
     float againDeg = 0, againFromMs = 1e9f, againToMs = 0;  // ... how far off it was at most, and when (after the last camera write)
 };
@@ -1024,6 +1028,12 @@ void TraceArms(uint64_t frame) {
         t.fade = a.fade;
         if (pulled) t.trigger = (side == 0 ? pad.pad.leftTrigger : pad.pad.rightTrigger) / 255.0f;
     }
+    if (g_pose.ok && g_rig.spine >= 0 && g_rig.parents[g_rig.spine] >= 0) {
+        const Qs& hips = g_pose.model[static_cast<size_t>(g_rig.parents[g_rig.spine])];
+        r.hips = hips.t;
+        r.hipsTurn = hips.q;
+        r.chestTurn = g_pose.model[static_cast<size_t>(g_rig.chest)].q;
+    }
     armtrace::Solved(r);
 }
 
@@ -1042,6 +1052,26 @@ void TraceLook(Hook hook) {
         ours[side] = s.bones > bone && (s.moved[bone] & kMovedModel) && Len(found.t - s.solved[bone].t) < 0.001f;
     }
     armtrace::Looked(hook == Hook::Render, Qpc(), ours, hand);
+}
+
+// The hands as the game would make them from the local array as it stands now (g_bytes, after our write), for the log and the trace: what is seen
+// if the picture is made from it (docs/VRIK-V1-BUILD.md 16).
+void LookAtMade(const Qs& hips) {
+    const Solution& s = Standing();
+    const std::vector<uint8_t>& local = g_bytes[static_cast<int>(Array::Local)];
+    V3 hand[2];
+    for (int side = 0; side < 2; ++side) {
+        const int b = g_rig.arm[side].hand;
+        Qs made;
+        if (!g_stats.body.arm[side].posed || g_answer.fade[side] < 1 || b >= s.bones || !MadeOf(g_rig, local.data(), local.size(), b, &made)) return;
+        const V3 palm = g_stats.body.arm[side].palmInHand;
+        hand[side] = made.t + Rot(made.q, palm);
+        g_stats.madeOffM = std::max(g_stats.madeOffM, Len(hand[side] - s.solved[b].t - Rot(s.solved[b].q, palm)));
+        g_stats.madeOffDeg = std::max(g_stats.madeOffDeg, QAngle(made.q, s.solved[b].q) / kRad);
+    }
+    ++g_stats.made;
+    if (g_pose.ok) g_stats.madeTurnDeg = std::max(g_stats.madeTurnDeg, QAngle(hips.q, g_pose.model[static_cast<size_t>(g_rig.parents[g_rig.spine])].q) / kRad);
+    if (armtrace::On()) armtrace::Made(hand, hips.q);
 }
 
 Space SpaceNow(const Buffers& b) { return b.local && g_localTrusted ? g_cfg.space : Space::Model; }
@@ -1067,6 +1097,15 @@ void WriteAnswer(Hook hook, const Buffers& b) {
         return;
     }
     Memory& m = bridge::Mem();
+    // The chest on the hips the game has just written (body/WaistNow.h).
+    const std::vector<uint8_t>& local = g_bytes[static_cast<int>(Array::Local)];
+    Qs hips;
+    const bool onHips = SpaceNow(b) != Space::Model && HipsNow(g_rig, local.data(), local.size(), &hips);
+    if (onHips && g_cfg.waistDrawn && !g_cfg.test) StandOn(g_rig, hips, g_turned ? &g_turnedAnswer : &g_answer);
+    if (g_rig.spine >= 0 && local.size() >= static_cast<size_t>(g_rig.n) * kQs) {  // (seen, also when they were no whole transforms: the next change is looked at again)
+        int n = 0;
+        for (int p = g_rig.parents[g_rig.spine]; p >= 0 && n < kMostHips; p = g_rig.parents[p]) std::memcpy(g_hipsSeen[n++], local.data() + static_cast<size_t>(p) * kQs, kQs);
+    }
     std::vector<Kept> stale;
     const Applied done = ApplySolution(Standing(), SpaceNow(b), g_bytes, &g_ledger, &stale, [&](Array a, int first, const uint8_t* bytes, int count) {
         const uint64_t data = a == Array::Local ? b.local : b.model;
@@ -1079,6 +1118,7 @@ void WriteAnswer(Hook hook, const Buffers& b) {
         if (k.sane && static_cast<size_t>(k.bone + 1) * kQs <= now.size()) std::memcpy(now.data() + k.bone * kQs, k.game, kQs);
     }
     g_stats.refused += static_cast<uint32_t>(done.refused);
+    if (onHips && hook == Hook::Pose && !g_cfg.test) LookAtMade(hips);
     if (!done.model && !done.local) return;
     for (int a = 0; a < kArrays; ++a)
         if (!g_bytes[a].empty()) g_clock.Left(static_cast<Array>(a), WatchHash(g_bytes[a]));
@@ -1114,6 +1154,14 @@ bool StillOurs() {
     if (g_cfg.test) return holds(Array::Local, g_testBone) && holds(Array::Model, g_testBone);
     for (int bone : g_sentinels)
         if (!holds(Array::Local, bone) || !holds(Array::Model, bone)) return false;
+    // The hips are the game's own; the chest's turn in the local array stands on them.
+    if (g_cfg.waistDrawn && g_fast.local && space != Space::Model && g_rig.spine >= 0 && g_rig.spine < answer.bones && (answer.moved[g_rig.spine] & kMovedLocal)) {
+        int n = 0;
+        for (int p = g_rig.parents[g_rig.spine]; p >= 0 && n < kMostHips; p = g_rig.parents[p], ++n) {
+            uint8_t now[kQs];
+            if (!bridge::Mem().ReadBytes(static_cast<uintptr_t>(g_fast.local + static_cast<uint64_t>(p) * kQs), now, kQs) || std::memcmp(now, g_hipsSeen[n], kQs) != 0) return false;
+        }
+    }
     return true;
 }
 
@@ -1289,6 +1337,9 @@ std::string GripText(const Config& c, const Stats& st, const GripNow now[2]) {
         s += Fmt("; the game's own weapon up to %.3f m off it, left out", n.gameOff);
     }
     if (!c.gripFixed) s += " | `grip game`: the hold as the game's arrays have it";
+    if (st.made)
+        s += Fmt(" | the game's hips turned by up to %.1f deg between a solve and its frame; made from the local array the hands would stand %.3f m and %.1f deg off at most, in %d looks%s",
+                 st.madeTurnDeg, st.madeOffM, st.madeOffDeg, st.made, c.waistDrawn ? "" : " (`waist solved`)");
     if (!c.facingDrawn) return s + " | `facing solved`";
     if (!st.again) return s + " | the body never turned away between a solve and its picture";
     return s + Fmt(" | the body turned away between a solve and its picture: solved again %u time(s), up to %.1f deg off, %.1f to %.1f ms after the camera write", st.again,

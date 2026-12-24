@@ -50,6 +50,37 @@ inline LensShift ShiftOf(Jitter j, uint32_t imgH) {
     if (!imgH) return {};
     return {-j.x / static_cast<float>(imgH), j.y / static_cast<float>(imgH)};
 }
+// What we put into the game's cameras, to tell it from the game's own shift. The game copies its cameras from one another in every frame,
+// our shift with them (slot 3 into 1, 1 into 0, and 0 is drawn: docs/CAMERA-PATH.md), so a slot may hold ours though we wrote it into
+// another. Taken for the game's own, it was added to a second and a third time (run92: "NOT as asked").
+class ShiftBook {
+public:
+    void Note(LensShift ours, LensShift games) {
+        if (Find(ours) < 0) kept_[next_++ % kKept] = {ours, games, true};
+    }
+    bool Ours(LensShift there) const { return Find(there) >= 0; }
+    // The game's own value under what stands there.
+    LensShift Games(LensShift there) const {
+        const int i = Find(there);
+        return i < 0 ? there : kept_[i].games;
+    }
+
+private:
+    struct Kept {
+        LensShift ours, games;
+        bool used = false;
+    };
+    // To the bit: a copy of ours is exact.
+    int Find(LensShift s) const {
+        for (int i = 0; i < kKept; ++i)
+            if (kept_[i].used && kept_[i].ours.x == s.x && kept_[i].ours.y == s.y) return i;
+        return -1;
+    }
+    static constexpr int kKept = 32;  // a jitter's phases, and more
+    Kept kept_[kKept];
+    unsigned next_ = 0;
+};
+
 // Back from the projection drawn (column vectors, row 3 = 0 0 1 0): its [0][2] and [1][2], on an imgW x imgH image.
 inline Jitter JitterOf(float p02, float p12, uint32_t imgW, uint32_t imgH) {
     return {p02 * 0.5f * static_cast<float>(imgW), -p12 * 0.5f * static_cast<float>(imgH)};

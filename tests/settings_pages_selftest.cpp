@@ -221,6 +221,16 @@ void Front() {
     Check(b.Press(L"Buttons") && b.host.went == L"Controls", "... and on to the Controls page");
     controls.Open(), b.Jobs();
     Check(on(controls, L"Controllers") && b.kit.ListAt() == 3 && on(controls, L"Auto") && b.ini == kMine, "which shows the same; Auto again: no line stays");
+    b.page->Open(), b.Jobs();
+    Check(b.Press(L"Controllers") && b.Press(L"Index") && b.Press(L"Play mode") && b.Press(L"Hybrid") && b.ini == kMine + "icons.buttons=buttons index\r\nmotion.mode=off\r\nmotion.with=gamepad\r\n",
+          "Play mode: Hybrid, with a gamepad, and what was chosen before stays");
+    b.Tidy("Home in Hybrid");
+    Check(b.Press(L"Controllers") && !b.Press(L"Touch") && b.Press(L"Keyboard") && b.ini == kMine + "icons.buttons=buttons index\r\nmotion.mode=off\r\nmotion.with=keyboard\r\n", "... Controllers: only Hybrid's, the keyboard");
+    Check(b.Press(L"Play mode") && b.Press(L"Motion") && b.ini == kMine + "icons.buttons=buttons index\r\n", "Motion: the controllers chosen before are back");
+    b.Press(L"Play mode"), b.Press(L"Hybrid");
+    controls.Open(), b.Jobs();
+    Check(on(controls, L"Play mode") && b.kit.ListAt() == 1 && on(controls, L"Motion") && on(controls, L"Controllers") && b.kit.ListAt() == 2 && on(controls, L"Auto") && b.ini == kMine,
+          "the Controls page shows it too; Motion and Auto: no line stays");
     b.writable = false, b.host.said.clear();
     b.page->Open(), b.Jobs();
     Check(b.Press(L"Upscaling") && b.Press(L"FSR") && b.ini == kMine && b.host.said.find(L"could not") != std::wstring::npos, "a folder that takes no file: it says so");
@@ -282,6 +292,56 @@ void Controls() {
             b.Press(tab);
             b.Tidy("Controls of " + Narrow(who) + ", " + Narrow(tab));
         }
+    }
+    b.Press(L"Play mode"), b.Press(L"Hybrid");
+    b.Tidy("Controls with a gamepad");
+    Check(!b.Press(L"Hands") && !b.Press(L"Reload"), "with a gamepad: one page, no hands and no reload to learn");
+    b.Press(L"Controllers"), b.Press(L"Keyboard");
+    b.Tidy("Controls with keyboard and mouse");
+    {   // flight sticks: found, set by moving, and back
+        namespace st = rv::sticks;
+        std::vector<st::Live> here;
+        SettingsDesk desk = b.Desk();
+        desk.sticks = [&] { return here; };
+        b.ini = kMine;
+        ControlsPage* page = new ControlsPage(b.host, desk);
+        b.page.reset(page);
+        b.page->Open();
+        Check(!b.page->Tick(), "with motion controls nobody looks for sticks");
+        b.Press(L"Play mode"), b.Press(L"Hybrid"), b.Press(L"Controllers"), b.Press(L"Sticks");
+        Check(b.ini == kMine + "motion.mode=off\r\nmotion.with=sticks\r\n", "Controllers: flight sticks");
+        b.Tidy("Controls with sticks, none there");
+        Check(!b.Press(L"Set") && !b.Press(L"Swap"), "... nothing to set without one");
+        const st::Device left{{0x231D, 0x0201, 1}, "VKBsim Gladiator EVO OT L", 0x3F, 32, 1}, right{{0x231D, 0x0200, 1}, "VKBsim Gladiator EVO R", 0x3F, 32, 1};
+        here = {{left, {}}, {right, {}}};
+        Check(b.page->Tick() && !b.page->Tick(), "two are plugged in: the page shows them, once");
+        b.Tidy("Controls with two sticks");
+        const std::string none = b.ini;
+        Check(b.Press(L"Set") && b.ini == none, "Set, the first one: Forward");
+        b.Tidy("Controls, waiting for a movement");
+        here[0].now.button[0] = 1;
+        b.page->Tick();
+        Check(b.ini == none, "... a button is no way to walk");
+        here[0].now.button[0] = 0, here[1].now.axis[1] = -0.9f;
+        Check(b.page->Tick() && b.ini == none + "sticks.forward=231d-0200-1 y-\r\n", "... pushed forward: that is it, one line");
+        here[1].now = {};
+        Check(b.Press(L"Swap") && b.ini == none + "sticks.forward=231d-0200-1 y-\r\nsticks.swap=on\r\n", "Swap");
+        Check(b.Press(L"Set") && b.Press(L"Stop"), "Set and Stop");
+        here[1].now.axis[1] = -0.9f;
+        b.page->Tick();
+        Check(b.ini.find("sticks.forward=231d-0200-1 y-\r\nsticks.swap") != std::string::npos, "... nothing is set any more");
+        Check(b.Press(L"Default") && b.ini == none, "Default: the layout it came with, and nothing else is lost");
+        b.Press(L"Set");
+        for (int i = 0; i < 160; ++i) b.page->Tick();
+        here[1].now = {};
+        b.page->Tick();
+        here[1].now.axis[0] = 1;
+        b.page->Tick();
+        Check(b.ini == none, "nobody moved anything for a while: it no longer waits");
+        b.Press(L"Play mode"), b.Press(L"Motion");
+        Check(b.ini == kMine, "motion controls again: no line stays");
+        b.page = std::make_unique<ControlsPage>(b.host, b.Desk());
+        b.page->Open();
     }
     LastGame none, index;
     index.controllers = true, index.family = pic::Family::Index;
@@ -462,6 +522,9 @@ void SameAsTheGuide() {
     std::replace(flat.begin(), flat.end(), '\n', ' ');
     Check(flat.find(Utf8(kChangePlaces)) != std::string::npos, "Menus: the two buttons that change places");
     same(words({kGood}, {std::size(kGood)}), section("Good to know").lines, "Good to know");
+    same(words({kPad}, {std::size(kPad)}), section("With a gamepad").lines, "With a gamepad");
+    same(words({kFly}, {std::size(kFly)}), section("With flight sticks").lines, "With flight sticks");
+    same(words({kKeys}, {std::size(kKeys)}), section("With keyboard and mouse").lines, "With keyboard and mouse");
 
     // "On other controllers": a row for each button that is called something else there.
     using rv::padmap::Source;

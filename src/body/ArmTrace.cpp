@@ -72,6 +72,13 @@ void WriteNames(FILE* f) {
         for (const char* n : {"_goal", "_shoulder", "_hand", "_muzzle", "_barrel"}) Names3(f, s, n);
         std::fprintf(f, ",%s_longer,%s_off_deg,%s_fade,%s_trigger,%s_err_up,%s_err_right,%s_err", s, s, s, s, s, s, s);
     }
+    Names3(f, "hips", "");
+    Names4(f, "hips", "");
+    Names4(f, "chest", "");
+    std::fprintf(f, ",made");
+    Names3(f, "made", "_l");
+    Names3(f, "made", "_r");
+    Names4(f, "made", "_hips");
     std::fputc('\n', f);
 }
 
@@ -110,6 +117,13 @@ void WriteRow(FILE* f, const Row& r) {
         for (const V3& v : {a.goal, a.shoulder, a.hand, a.muzzle, a.barrel}) Put(f, v);
         std::fprintf(f, ",%.4f,%.3f,%.2f,%.2f,%.3f,%.3f,%.3f", a.longer, a.offDeg, a.fade, a.trigger, o.up, o.right, o.whole);
     }
+    Put(f, r.hips);
+    Put(f, r.hipsTurn);
+    Put(f, r.chestTurn);
+    std::fprintf(f, ",%u", r.made);
+    Put(f, r.madeHand[0]);
+    Put(f, r.madeHand[1]);
+    Put(f, r.madeHips);
     std::fputc('\n', f);
 }
 
@@ -196,6 +210,14 @@ void Solved(const Row& r) {
     }
     g_have = On();
     g_next = r;
+}
+
+void Made(const V3 hand[2], Quat hips) {
+    if (!g_have) return;
+    ++g_next.made;
+    g_next.madeHand[0] = hand[0];
+    g_next.madeHand[1] = hand[1];
+    g_next.madeHips = hips;
 }
 
 void Looked(bool render, int64_t qpc, const bool ours[2], const V3 hand[2]) {

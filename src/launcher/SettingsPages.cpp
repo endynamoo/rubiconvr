@@ -1,9 +1,14 @@
 // The settings pages with the real disk and the real headset (SettingsPages.h, ControlsPage.h, docs/LAUNCHER-SETTINGS.md).
 // Written: %LOCALAPPDATA%\RubiconVR\launcher.ini. Read only: the switch files beside the game, and its last log.
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
+#include "input/StickReader.h"
 #include "launcher/ControlsPage.h"
 #include "launcher/InstallUi.h"
 #include "launcher/MakeSettingsPages.h"
@@ -15,6 +20,52 @@ namespace rv::ui {
 namespace {
 
 std::wstring IniPath() { return start::DataDir() + L"launcher.ini"; }
+
+// The flight sticks for the Controls page, read on a thread of its own: looking for them can take a tenth of a second. It ends when nobody asked for two.
+class StickWatch {
+public:
+    // The launcher closes. A driver that hangs must not keep it in the task list: a second, then without it.
+    void End() {
+        stop_ = true;
+        if (!thread_.joinable()) return;
+        if (WaitForSingleObject(thread_.native_handle(), 1000) == WAIT_OBJECT_0) thread_.join();
+        else thread_.detach();
+    }
+    std::vector<sticks::Live> Now() {
+        asked_ = GetTickCount64();
+        if (!runs_.exchange(true)) {
+            if (thread_.joinable()) thread_.join();
+            thread_ = std::thread([this] { Run(); });
+        }
+        const std::lock_guard<std::mutex> hold(lock_);
+        return now_;
+    }
+
+private:
+    void Run() {
+        sticks::Reader reader;
+        ULONGLONG looked = 0;
+        while (!stop_ && GetTickCount64() - asked_ < 2000) {
+            if (const ULONGLONG t = GetTickCount64(); !looked || t - looked > 1000) looked = t, reader.Look();
+            std::vector<sticks::Live> now = reader.Read();
+            {
+                const std::lock_guard<std::mutex> hold(lock_);
+                now_ = std::move(now);
+            }
+            Sleep(15);
+        }
+        runs_ = false;
+    }
+    std::mutex lock_;
+    std::vector<sticks::Live> now_;
+    std::atomic<ULONGLONG> asked_{0};
+    std::atomic<bool> runs_{false}, stop_{false};
+    std::thread thread_;
+};
+StickWatch& g_sticks = *new StickWatch;  // never taken down: its thread may outlive the window by that second
+struct AtTheEnd {
+    ~AtTheEnd() { g_sticks.End(); }
+} g_atTheEnd;
 
 SettingsDesk Desk(Host& host) {
     SettingsDesk desk;
@@ -31,6 +82,7 @@ SettingsDesk Desk(Host& host) {
         return now == was || start::WriteWhole(IniPath(), now);
     };
     desk.log = [](const std::wstring& game) { return game.empty() ? std::string{} : start::ReadText(game + L"rubiconvr.log"); };
+    desk.sticks = [] { return g_sticks.Now(); };
     return desk;
 }
 
