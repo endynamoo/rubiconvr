@@ -92,7 +92,7 @@ The headset's software says which controllers you hold. If the launcher's Contro
 | Look | Your guns and shoulder weapons shoot where you look, in the middle of the display |
 | Look to the side | Your AC turns after you |
 | Left stick | You walk, and forward is where you look |
-| Right stick | Turns your AC. Up and down is your head |
+| Right stick | Turns your AC. On your VR controllers, up is the repair kit and down is the scan |
 | Every other button | Does what the game writes on the screen, and you can change it in the game's own options |
 | Reload | An empty gun loads by itself, as in the game |
 | Sword | Strikes with its trigger, as in the game |
