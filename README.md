@@ -15,6 +15,14 @@ hands: point the gun, swing the sword, load the magazine. The HUD and menus are 
   us how yours does.
 - **Is it free? Can I play online?** It is free, and for offline play only.
 
+## 🎮 On the way today: play without motion controls
+
+**You want the headset for the view, and your own controls for the rest? The next update adds it, as an experiment:** the AC in full VR with a **gamepad**, with **keyboard and mouse**, or with
+**flight sticks**, one for each hand if you like. Your guns shoot where you look. Motion controls stay as they are, and you switch in the launcher.
+
+**When?** Planned for today, December 24, 2026, at around 2 PM US Eastern time. If something shows up when we test it in the headset, we fix it first and say so here. The launcher's
+**Update** page will find it. Do you fly with sticks? [Tell us which ones](https://github.com/endynamoo/rubiconvr/issues/new/choose).
+
 ## 🔧 Out now: the flicker hotfix (release candidate 2)
 
 **The flicker is gone.** Far objects that jitter when you turn your head, and flashes of the whole picture: that was a safety check of
