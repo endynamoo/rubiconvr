@@ -7,7 +7,7 @@ Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D wit
 way: look to aim with the game's own controls, or point the gun, swing the sword and load the magazine with your own hands. The HUD and menus are on a curved screen in front of you.
 
 **[⬇ Download](https://github.com/endynamoo/rubiconvr/releases)** · **[🌐 The mod's page](https://endynamoo.github.io/poiesis/armored-core-6-vr/)** ·
-**[▶ A full mission](https://www.youtube.com/watch?v=WuAktipH0Jk)** · **[▶ Shorts](https://www.youtube.com/@sudosecretformula/shorts)**
+**[▶ A full mission, boss and all](https://www.youtube.com/watch?v=22GZhOotOgs)** · **[▶ Shorts](https://www.youtube.com/@sudosecretformula/shorts)**
 
 - **Can you play Armored Core 6 in VR?** Yes, with this mod, your own copy of the game on Steam and a PC VR headset. It is an early
   test version: expect jank.
@@ -26,6 +26,8 @@ You choose your **Play mode** on the launcher's front page, also while you play:
 | **Reloading** | By itself, as in the game | By hand: slam the empty gun down onto the magazine at your hip, or seat it yourself |
 | **The sword** | On its trigger, as in the game | You swing it |
 | **You play with** | Your VR controllers as a gamepad. An Xbox pad 🧪, flight sticks 🧪 or keyboard and mouse 🧪 | Your VR controllers |
+
+**[▶ Watch the Alpha in Motion mode: "We Went Back for the Boss"](https://www.youtube.com/watch?v=22GZhOotOgs)**, the whole mission Illegal Entry in ten minutes.
 
 Both have the same VR: your AC's real head as the camera, true stereo, and the curved display. **New here? Begin with Hybrid**, and try Motion once you know your way around.
 
