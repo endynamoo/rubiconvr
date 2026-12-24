@@ -890,8 +890,24 @@ template <int I> HRESULT STDMETHODCALLTYPE DData(void* self, DWORD size, void* d
     return call(self, size, data, count, flags);
 }
 
+// Steam's overlay hands out devices of its own, which hold Windows' in their second word and call on to it (seen live, 2026-12-24). Theirs stays untouched:
+// the methods to hook are Windows' own, and the calls of all come through them. `device` itself when it is Windows' already, or nothing is found.
+void* WindowsOwnDevice(void* device) {
+    const auto inWindows = [](void* d) {
+        void* table = nullptr;
+        SIZE_T got = 0;
+        char name[MAX_PATH]{};
+        return d && ReadProcessMemory(GetCurrentProcess(), d, &table, sizeof(table), &got) && got == sizeof(table) && ModuleOf(table, name, sizeof(name)) && hooktarget::SameModule(name, "dinput8.dll");
+    };
+    if (inWindows(device)) return device;
+    void* inner = nullptr;
+    SIZE_T got = 0;
+    if (ReadProcessMemory(GetCurrentProcess(), static_cast<void**>(device) + 1, &inner, sizeof(inner), &got) && got == sizeof(inner) && inWindows(inner)) return inner;
+    return device;
+}
+
 void HookDeviceVtable(void* device, int stateSlot, int dataSlot, const char* which) {
-    void** vtable = *static_cast<void***>(device);
+    void** vtable = *static_cast<void***>(WindowsOwnDevice(device));
     void* state = vtable[9];   // IDirectInputDevice8::GetDeviceState
     void* data = vtable[10];  // IDirectInputDevice8::GetDeviceData
     char what[96];
