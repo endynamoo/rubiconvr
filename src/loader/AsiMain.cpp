@@ -19,6 +19,7 @@
 #include "body/Vrik.h"
 #include "blade/BladeDraw.h"
 #include "slash/SwordSlash.h"
+#include "sparks/Sparks.h"
 #include "bridge/Bridge.h"
 #include "carry/Carry.h"
 #include "carry/CarrySound.h"
@@ -217,6 +218,7 @@ DWORD WINAPI MainThread(LPVOID) {
         // In both eyes (blade/BladeDraw.h); the word `test` in the same file draws one without a melee weapon.
         rv::blade::draw::Start(&rv::blade::Latest);
         rv::slash::Start();  // the slash along the real cut, behind rubiconvr_sword_slash.txt (docs/SWORD-SLASH.md)
+        rv::sparks::Start();  // the sword's sparks, behind rubiconvr_sparks.txt (docs/SPARKS.md)
     }
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).

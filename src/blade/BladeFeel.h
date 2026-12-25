@@ -2,6 +2,7 @@
 // What the hand with the blade feels (docs/BLADE.md "Sound and feel"); the times are the sounds' (BladeSynth.h).
 // Pure: carry_sound_selftest.
 #include <algorithm>
+#include <cmath>
 
 #include "blade/BladeRide.h"
 #include "blade/BladeSynth.h"
@@ -41,6 +42,14 @@ inline reload::Pattern FeelOf(synth::Cue c) {
 inline float HumFeel(const HumTarget& h) {
     if (!h.alive || h.lit <= 0) return 0;
     return std::min(1.0f, h.lit * (0.055f + 0.45f * h.swing * h.swing) + 0.30f * h.burn);
+}
+
+// The blade held in something, an enemy or the ground: it saws. A shake that comes and goes 11 times a second, never evenly, in the hand
+// with the blade; `grind` 0..1 how hard (sparks/SparkStory.h). It never stops while the blade is in, so it is not taken for a hit.
+inline float GrindFeel(float grind, uint64_t now) {
+    if (!(grind > 0)) return 0;
+    const float t = static_cast<float>(now % 60000) * 0.001f, saw = 0.5f + 0.5f * std::sin(69.1f * t + 1.6f * std::sin(17.0f * t));
+    return std::min(grind, 1.0f) * (0.24f + 0.42f * saw);
 }
 
 // Both hands while a swing carries the AC to the enemy: it grows with the way, so the hit comes at its top; and the assault
