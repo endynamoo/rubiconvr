@@ -1264,13 +1264,16 @@ private:
             if (parted) continue;
             tree.Join(ra, rb);
             for (size_t c = 0; c < blades_.size(); ++c) side[tree.Of(ra)][c] = side[ra][c] ? side[ra][c] : side[rb][c];
-            const V3 at = e.at * (1 / e.strength);
-            if (gun) {
-                const float off = Len(at - at_) / size_;
-                if (dice_.Share() < power * 1.5f - 0.15f + 0.5f * (1 - off / 0.6f)) continue;
-            }
             // The pieces are numbered by mass: the smaller number is the heavier one.
-            o_->joints.push_back({e.a, e.b, at});
+            o_->joints.push_back({e.a, e.b, e.at * (1 / e.strength)});
+        }
+        if (gun) {  // the joints nearest to the hit give, and the more of them the stronger it was
+            std::vector<std::pair<float, Joint>> held;
+            for (const Joint& j : o_->joints) held.push_back({Len(j.at - at_) / size_ + dice_.Share() * 0.3f, j});
+            std::stable_sort(held.begin(), held.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            held.resize(static_cast<size_t>(std::lround(static_cast<float>(held.size()) * std::clamp(1.15f - 1.3f * power, 0.0f, 1.0f))));
+            o_->joints.clear();
+            for (const auto& h : held) o_->joints.push_back(h.second);
         }
         detail::Sets s;
         s.Reset(static_cast<size_t>(pieces_));
