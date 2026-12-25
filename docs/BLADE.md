@@ -333,7 +333,11 @@ The light wavers by 5 % along the blade; its place never does.
 **It never comes to your eyes.** The sword's glow reaches 3 m, and in the wind-up over the shoulder the sword passes 1 to 2 m beside the head.
 The eye then stood in the glow, so the whole view was green, and dark at once when the beam went behind the eye: a flash over everything, twice in
 a swing (run81). Now the glow ends half the way to the eyes and the core at three tenths of it, by one number for both eyes. From 6.4 m on nothing
-is changed. `blade_draw_selftest` swings the sword past the head at 0.1, 0.9, 1.6 and 2.6 m and fails if there is a veil.
+is changed.
+
+**In the ground, or half behind something** (2026-12-25): the glow comes from what is *seen* of the blade. Each of 64 places along it is held against the scene at its own pixel, and
+the first and the last seen part shine on all around them, the ground before the place it goes in too. Until then a pixel asked only whether the blade's nearest point was hidden, and a
+tip in the ground stood in a hard dark disc. `blade_draw_selftest` swings the sword past the head at 0.1, 0.9, 1.6 and 2.6 m and fails if there is a veil.
 
 ### When the light is gone for a moment
 

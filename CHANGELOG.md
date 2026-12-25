@@ -15,6 +15,8 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 - 🧪 **Sparks fly where your sword meets metal (untested in the headset):** along your cut at a hit, all around at a kill, where they hang in the slow motion, and back along the blade at a stab. A stream of them
   follows the blade while it is in an enemy, or drags along the ground or a wall, and your hand feels it grind. Brought over from Genkō, and made for a machine 10 m tall. Behind `rubiconvr_sparks.txt`
   ([docs/SPARKS.md](docs/SPARKS.md)).
+- 🧪 **The sword's light in the ground (untested in the headset).** With the tip in the ground or in a wall, a hard dark disc stood around the buried part. Now only what you see of the blade
+  shines, softly, on everything around it ([docs/BLADE.md](docs/BLADE.md)).
 
 ## 2026-12-24, day three
 
