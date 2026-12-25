@@ -48,6 +48,7 @@ struct Death {
     V3 normal;              // the sword: unit, across the cut's plane through `at`; 0: a stab, or not known
     bool stab = false;
     float strength = 1;     // 0..1
+    V3 speed;               // m/s: how it went when it died (a boosting AC); its pieces go on with it
 };
 
 // One draw of the enemy: one mesh with one material.
@@ -65,7 +66,8 @@ struct Body {
     std::vector<Part> parts;
 };
 
-// A vertex the cut made: every lane of `a` and `b` (same part) mixed by `t`.
+// A vertex the cut made: every lane of `a` and `b` (same part) mixed by `t`, a + (b - a) * t. The PLACES as posed at the death, not the
+// ones in the bind pose: only those lie on the cut. `a` and `b` may be earlier ones of this list (a torso torn twice).
 struct NewVertex {
     uint32_t a = 0, b = 0;
     float t = 0;
@@ -78,19 +80,30 @@ struct PartPieces {
 struct Cap {
     int piece = 0;
     std::vector<V3> at;
-    std::vector<uint32_t> index;
-    V3 normal;
+    std::vector<uint32_t> index;                    // turned as the enemy's own triangles are
+    V3 normal;                                      // out of the piece
+    std::vector<float> edge;                        // one a point: metres to the face's own rim
+    int cut = 0;                                    // which cut made it; the two sides of one have the same
+    bool wound = false;                             // not a cut's: where the blade went in or came out (a stab), on the hull
 };
 struct Piece {
     V3 middle;                                      // of its mass, from Body::origin
     V3 half;                                        // its box about `middle`
     float share = 0;                                // 0..1 of the whole
+    std::vector<V3> hull;                           // its outermost points (20 at most), from Body::origin: what lands on the ground
+    int body = 0;                                   // pieces with the same number still hang together by `joints`
+};
+// Two pieces that still hold together: an arm at its shoulder. The motion lets it bend, and give way.
+struct Joint {
+    int a = 0, b = 0;                               // pieces; `a` is the heavier one
+    V3 at;                                          // from Body::origin
 };
 struct Broken {
     uint64_t handle = 0;
     std::vector<Piece> pieces;
     std::vector<PartPieces> parts;                  // as Body::parts
     std::vector<Cap> caps;
+    std::vector<Joint> joints;
 };
 
 }  // namespace rv::wreck

@@ -849,6 +849,11 @@ rv_selftest(sword_slash_selftest SOURCES src/slash/SlashPass.cpp src/common/Log.
 target_compile_definitions(sword_slash_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(sword_slash_selftest PRIVATE d3d12 dxgi)
 # --- end The slash along the real cut ---------------------------------------------------------
+# --- A killed enemy comes apart: the break, the motion, who died (docs/WRECK.md) ----------------------------------------
+# Pure: wreck/ShellPrep.h (what is known of a mesh before the death), CapFill.h and Break.h (the pieces), PieceMotion.h (their fall),
+# PieceConfig.h (the words). The tests use a made-up mech (tests/wreck_test_mech.h); --png <folder> writes pictures.
+rv_selftest(wreck_break_selftest)
+# --- end A killed enemy comes apart: the break ---
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,
