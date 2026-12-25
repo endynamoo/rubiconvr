@@ -32,6 +32,13 @@ std::atomic<void (*)(const Death&)> g_died{nullptr};
 std::atomic<void (*)(uint64_t)> g_rose{nullptr};
 std::wstring g_file;
 
+// The trail as others may read it: copied out of the watch's own a few times a second.
+SRWLOCK g_trailLock = SRWLOCK_INIT;
+GroundTrail& TheTrail() {  // under g_trailLock; never destroyed
+    static GroundTrail& t = *new GroundTrail;
+    return t;
+}
+
 V3 Of(blade::P3 p) { return {p.x, p.y, p.z}; }
 template <class T>  // slash's own vector
 V3 From(const T& v) { return {v.x, v.y, v.z}; }
@@ -76,6 +83,12 @@ public:
         Kills(now);
         out_.clear();
         rule_.Step(f, looks_, &out_);
+        if (!out_.empty() || now - shared_ >= 250) {
+            shared_ = now;
+            AcquireSRWLockExclusive(&g_trailLock);
+            TheTrail() = reader_.trail;
+            ReleaseSRWLockExclusive(&g_trailLock);
+        }
         for (const Death& d : out_) {
             if (say) Say(d, f);
             if (const auto fn = g_died.load(std::memory_order_acquire); fn && d.by != By::Other) fn(d);
@@ -85,10 +98,12 @@ public:
             if (const auto fn = g_rose.load(std::memory_order_acquire)) fn(handle);
         }
     }
-    void Reset() {
+    // `forget`: the ground too. A pause keeps it; a load may bring another place.
+    void Reset(bool forget) {
         rule_.Reset();
         reader_.Reset();
         swing_ = {};
+        if (forget) reader_.trail.Clear();
     }
 
 private:
@@ -147,10 +162,10 @@ private:
     }
 
     static void Say(const Death& d, const DeathFrame& f) {
-        Log("deaths: enemy %08X by %s%s, told %llu ms after it was seen: at (%.1f, %.1f, %.1f), %.1f m up of %.1f; the blow went (%.2f, %.2f, %.2f)%s; strength %.2f; it went at %.0f m/s",
+        Log("deaths: enemy %08X by %s%s, told %llu ms after it was seen: at (%.1f, %.1f, %.1f), %.1f m up of %.1f; the blow went (%.2f, %.2f, %.2f)%s; strength %.2f; it went at %.0f m/s%s",
             static_cast<unsigned>(d.handle), d.by == By::Sword ? "the sword" : d.by == By::Gun ? "a gun of the player's" : "others", d.stab ? ", a stab" : "",
             static_cast<unsigned long long>(f.nowMs - d.tickMs), d.at.x, d.at.y, d.at.z, d.at.y - d.place.y, d.height, d.dir.x, d.dir.y, d.dir.z,
-            d.by == By::Sword && !d.stab ? Len2(d.normal) > 0.5f ? ", its plane known" : ", its plane NOT known" : "", d.strength, Len(d.speed));
+            d.by == By::Sword && !d.stab ? Len2(d.normal) > 0.5f ? ", its plane known" : ", its plane NOT known" : "", d.strength, Len(d.speed), d.flying ? ", in the air" : "");
     }
 
     DeathRule rule_;
@@ -158,6 +173,7 @@ private:
     std::vector<DeathLook> looks_;
     std::vector<Death> out_;
     Swing swing_;
+    uint64_t shared_ = 0;
 };
 
 DWORD WINAPI Thread(void*) {
@@ -165,7 +181,7 @@ DWORD WINAPI Thread(void*) {
     Watch& watch = *new Watch;  // never destroyed: the game may end under us
     std::string text;
     bool word = false, was = false, playing = false;
-    uint64_t filed = 0;
+    uint64_t filed = 0, closed = 0;
     while (!exiting::Leaving()) {
         const uint64_t now = GetTickCount64();
         if (now - filed >= 250) {
@@ -178,11 +194,15 @@ DWORD WINAPI Thread(void*) {
         }
         const bool open = was && !exiting::Quiet() && camwrite::AcEyesOn();
         if (!open) {
-            if (playing) watch.Reset();
+            if (playing) {
+                watch.Reset(false);
+                closed = now;
+            }
             playing = false;
             Sleep(was ? 50 : 250);
             continue;
         }
+        if (!playing && now - closed > 15000) watch.Reset(true);
         playing = true;
         watch.Step(now, word);
         Sleep(kEachMs);
@@ -207,6 +227,12 @@ void Want(bool on) { g_want.store(on, std::memory_order_relaxed); }
 void Listen(const Listener& l) {
     g_died.store(l.died, std::memory_order_release);
     g_rose.store(l.rose, std::memory_order_release);
+}
+
+void GroundNear(V3 about, float range, std::vector<V3>* out) {
+    AcquireSRWLockShared(&g_trailLock);
+    TheTrail().Near(about, range, out);
+    ReleaseSRWLockShared(&g_trailLock);
 }
 
 float WorldSpeed() { return blade::slow::WorldSpeed(); }

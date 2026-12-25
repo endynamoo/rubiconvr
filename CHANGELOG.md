@@ -12,6 +12,9 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
   kick in the hand: a lance along the blade, a ring that bursts around the point, and sparks that come back at you out of the wound ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
 - 🧪 **Enemies that come apart, step one: a look at how the game draws them (untested in the headset).** Behind `rubiconvr_wreck.txt`, for our own tests: it writes to the log
   which draws are an enemy's, what its mesh is made of, and what goes on being drawn after it dies. Nothing in the picture changes ([docs/WRECK.md](docs/WRECK.md)).
+- 🧪 **... step two: how they come apart (not in the picture yet, untested in the headset).** The sword's cut goes through the whole mech along your real swing, the top slides off
+  and the legs buckle; a stabbed one stands with a glowing hole and folds; one shot down bursts into its own parts. Worked out and tested on a made-up mech
+  ([docs/WRECK.md](docs/WRECK.md#the-break-and-the-motion)).
 
 ## 2026-12-24, day three
 

@@ -49,6 +49,7 @@ struct Death {
     bool stab = false;
     float strength = 1;     // 0..1
     V3 speed;               // m/s: how it went when it died (a boosting AC); its pieces go on with it
+    bool flying = false;    // its feet were not on the ground: their height says nothing about where the ground is
 };
 
 // One draw of the enemy: one mesh with one material.

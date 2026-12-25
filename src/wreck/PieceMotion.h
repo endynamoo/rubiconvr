@@ -33,7 +33,7 @@
 namespace rv::wreck {
 
 // The ground under a place, both from Body::origin: its height there and its normal (up). False: not known there; the enemy's own feet
-// give the height then.
+// give the height then, unless it was flying. GroundTrail.h has one for the game.
 using GroundFn = bool (*)(void* user, V3 at, float* height, V3* normal);
 
 class PieceMotion {
@@ -51,6 +51,8 @@ public:
         if (!n) return false;
         feet_ = Finite(d.place) ? d.place.y - origin.y : 0;
         if (!(std::fabs(feet_) < 1000)) feet_ = 0;
+        // Killed in the air over ground nobody knows: it falls out of sight rather than onto a floor that is not there.
+        if (d.flying) feet_ -= kNoGround;
         dice_ = Dice(d.handle ^ 0x5EED);
         Solids(b);
         Links(b);
@@ -108,6 +110,7 @@ public:
 
 private:
     static constexpr float kH = static_cast<float>(kStep);
+    static constexpr float kNoGround = 400;    // m under one that died in the air
     static constexpr float kPush = 1.2f;       // m/s: how fast what lies in each other is brought apart
     static constexpr uint8_t kTogether = 1;
 
@@ -129,6 +132,7 @@ private:
         bool held = true, asleep = false, touched = false;
         V3 startV, startW;      // what it gets when it is let go
         V3 lean;                // m/s2: what keeps tipping one that stood, until it is down
+        V3 drift;               // m/s: how it goes on through the beat, when it did not stand
         V3 groundAt, groundN{0, 1, 0};
         float still = 0, awakeFor = 0;
         int asked = -100;       // the step the ground was asked for last
@@ -312,11 +316,13 @@ private:
         const float steep = std::clamp(slope / 0.35f, 0.0f, 1.0f);
         const V3 slide = Unit(along * (1 - 0.75f * steep) + downhill * (1.25f * steep), along);
         const V3 at = Finite(d.at) ? d.at - origin : all;
-        std::vector<V3> v(lot.size()), w(lot.size());
+        // Each body's speed, its spin and the point it spins about; one that stands gets the speed at its top and none at its feet.
+        std::vector<V3> v(lot.size()), w(lot.size()), about(lot.size());
         std::vector<float> wake(lot.size(), 0.0f);
         for (size_t i = 0; i < lot.size(); ++i) {
             const Lot& l = lot[i];
             const bool minor = l.mass < 0.05f * mass;
+            about[i] = l.stands && !burst ? V3{l.mid.x, l.low, l.mid.z} : l.mid;
             if (burst) {
                 Thrown(l.mid, l.mass / mass, i == 0, l.stands && l.mass > 0.12f * mass, at, all, dir, power, tall, &v[i], &w[i]);
             } else if (!cut) {
@@ -328,8 +334,9 @@ private:
                 // Both halves lean out, about the foot each still has.
                 const V3 out = Unit(Flat(n), {1, 0, 0}) * static_cast<float>(l.side ? l.side : 1);
                 wake[i] = c_.beat;
+                about[i] = {l.mid.x, low, l.mid.z};
                 w[i] = Cross({0, 1, 0}, out) * (c_.apart * 8 / tall);
-                v[i] = Cross(w[i], l.mid - V3{l.mid.x, low, l.mid.z}) + out * (0.3f * c_.apart);
+                v[i] = out * (0.3f * c_.apart);
             } else if (l.side >= 0) {
                 wake[i] = c_.beat;
                 v[i] = slide * (c_.slip * (1 - 0.35f * steep) * (minor ? 1.4f : 1.0f)) + n * (0.25f * c_.apart);
@@ -347,14 +354,13 @@ private:
             const Lot& l = lot[i];
             s.wake = wake[i];
             s.held = s.wake > 0;
-            const V3 foot{l.mid.x, l.low, l.mid.z};
-            // One that stands is tipped from its feet: its top faster than its knees.
-            const float share = l.stands && !burst && !upright ? std::clamp((s.home.y - l.low) / std::max(l.high - l.low, 0.1f), 0.0f, 1.0f) : 1.0f;
-            s.startV = v[i] * share + Cross(w[i], s.home - (l.stands && !burst ? foot : l.mid)) * (upright ? 0.0f : 1.0f) + drift;
-            if (upright) s.startV = Cross(w[i], s.home - V3{l.mid.x, low, l.mid.z}) + Unit(Flat(n), {1, 0, 0}) * (0.3f * c_.apart * static_cast<float>(l.side)) + drift;
+            const bool tipped = l.stands && !burst && !upright;
+            const float share = tipped ? std::clamp((s.home.y - l.low) / std::max(l.high - l.low, 0.1f), 0.0f, 1.0f) : 1.0f;
+            s.startV = v[i] * share + Cross(w[i], s.home - about[i]) + drift;
             s.startW = w[i];
+            if (!l.stands) s.drift = drift;
             // Squatting on two flat feet is no way to lie dead: it goes on over.
-            if (l.stands && !burst && !upright) s.lean = Unit(Flat(v[i])) * (4.5f * c_.nudge);
+            if (tipped) s.lean = Unit(Flat(v[i])) * (4.5f * c_.nudge);
             if (!s.held) s.v = s.startV, s.w = s.startW;
         }
         for (Link& l : l_) l.limp = s_[static_cast<size_t>(l.a)].wake;
@@ -365,8 +371,8 @@ private:
         const V3 out = Unit(mid - Mix(at, all, 0.6f), {0, 1, 0});
         const V3 way = Unit(Unit(Flat(out), {1, 0, 0}) * 0.8f + out * 0.4f + dir * c_.along + V3{0, c_.up, 0} + dice_.Way() * 0.3f, {0, 1, 0});
         const float size = std::clamp(std::pow(0.05f / std::max(share, 1e-4f), 0.3f), 0.45f, 1.7f);
-        const float near_ = 1.15f - 0.5f * std::clamp(Len(mid - at) / tall, 0.0f, 1.0f);
-        float speed = c_.burst * (0.35f + 0.65f * power) * size * near_ * dice_.Between(0.75f, 1.2f);
+        const float close = 1.15f - 0.5f * std::clamp(Len(mid - at) / tall, 0.0f, 1.0f);
+        float speed = c_.burst * (0.35f + 0.65f * power) * size * close * dice_.Between(0.75f, 1.2f);
         if (heaviest) speed *= c_.torso;
         if (stands) speed *= 0.15f + 0.5f * power * power;
         *v = way * speed;
@@ -450,6 +456,7 @@ private:
                 s.v += s.startV;
                 s.w += s.startW;
             }
+            if (s.held) s.x += s.drift * kH;
             s.xWas = s.x;
             s.qWas = s.q;
             if (Fixed(s)) {

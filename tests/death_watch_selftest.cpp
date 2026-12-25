@@ -324,6 +324,49 @@ void PlaneTests() {
     Check(!PlaneOfTurn(root0, root0, root0, tip0, &dir, &normal) && !PlaneOfTurn(root0, {NAN, 0, 0}, root0, tip0, &dir, &normal), "no blade");
 }
 
+void GroundTests() {
+    // An AC walks up a slope of 0.2 along x and back, 12 m aside.
+    GroundTrail t;
+    for (int i = 0; i < 400; ++i) {
+        const float x = 0.2f * static_cast<float>(i);
+        t.Stand({x, 100 + 0.2f * x, 0});
+        t.Stand({80 - x, 100 + 0.2f * (80 - x), 12});
+    }
+    Check(t.Count() > 40 && t.Count() < 60, "ground: a place every few metres: " + Num(static_cast<double>(t.Count())));
+    const V3 origin{40, 108, 6};
+    GroundPatch g;
+    t.Near(origin, 60, &g.at);
+    float h = 0;
+    V3 n;
+    Check(GroundPatch::Fn(&g, {0, 5, 0}, &h, &n) && std::fabs(h) < 0.15f && std::fabs(n.x + 0.19f) < 0.03f && std::fabs(n.z) < 0.02f, "ground: between two trails: " + Num(h) + ", leaning " + Num(n.x));
+    Check(g.Under({12, 9, 3}, &h, &n) && std::fabs(h - 2.4f) < 0.25f, "ground: 12 m up the slope: " + Num(h));
+    Check(!g.Under({0, 5, 60}, &h, &n), "ground: where nobody was nothing is known");
+    // Feet in one row say nothing of the slope across.
+    GroundTrail row;
+    for (int i = 0; i < 20; ++i) row.Stand({4.0f * static_cast<float>(i), 0.05f * static_cast<float>(i % 2), 0});
+    row.Near({40, 0, 0}, 60, &g.at);
+    Check(g.Under({0, 2, 8}, &h, &n) && std::fabs(h) < 0.2f && n.y > 0.995f, "ground: beside a single row: level");
+    // A bridge 20 m over a road.
+    GroundTrail two;
+    for (int i = 0; i < 10; ++i) {
+        two.Stand({4.0f * static_cast<float>(i), 0, 0});
+        two.Stand({20, 20, 4.0f * static_cast<float>(i) - 20});
+    }
+    two.Near({20, 0, 0}, 60, &g.at);
+    Check(g.Under({0.5f, 22, 1}, &h, &n) && std::fabs(h - 20) < 0.3f && n.y > 0.99f, "ground: on the bridge: " + Num(h));
+    Check(g.Under({1, 6, 1}, &h, &n) && std::fabs(h) < 0.3f, "ground: under the bridge: " + Num(h));
+    for (int i = 0; i < 6000; ++i) two.Stand({static_cast<float>(i) * 5, 0, 900});
+    two.Stand({NAN, 0, 0});
+    Check(two.Count() == GroundTrail::kMost, "ground: the oldest go");
+
+    Fight f;
+    f.foe.air = 2;
+    f.Run(100);
+    f.Die(kPlayer);
+    f.Run(100);
+    Check(f.dead.size() == 1 && f.dead[0].flying, "ground: killed in the air: said");
+}
+
 // ---- Over the game's memory ---------------------------------------------------------------------------------------------------
 
 struct World {
@@ -362,6 +405,8 @@ struct World {
         space.Put<uint64_t>(kSet + L::kSetPlaces, kPlaces);
         space.Put<uint64_t>(kPlaces, player);
         space.Put<uint64_t>(kPlaces + L::kSetPlaceSize, enemy);
+        Air(player, 0);
+        Air(enemy, 0.5f);
     }
     uint64_t Add(uint32_t vt, uint8_t team, int ap, V3 at) {
         const uint64_t c = kFirst + 0x8000ull * static_cast<uint64_t>(count++);
@@ -393,6 +438,10 @@ struct World {
         for (int i = 0; i < 3; ++i) space.Put<float>(physics + L::kPhysicsPos + i * 4ull, p[i]);
         return c;
     }
+    void Air(uint64_t c, float s) {
+        space.Put<float>(c + 0x2000 + L::kPhysicsAirTime, s);
+        space.Put<uint8_t>(c + 0x2000 + L::kPhysicsTouches, s > 0 ? 0 : 1);
+    }
     void Ap(uint64_t c, int ap) { space.Put<int32_t>(c + 0x1400 + L::kDataAp, ap); }
 };
 
@@ -414,6 +463,8 @@ void ReaderTests() {
         run(400);
         Check(looks.size() == 1 && looks[0].handle == kFoe && looks[0].ap == 470 && !looks[0].dead && f.player == kPlayer && Near(looks[0].place, {0, 0, 30}),
               "memory: the enemy is seen, the player is not one");
+        // Only the player touches the ground: that is the only ground known.
+        Check(reader.trail.Count() == 1 && looks[0].air == 0.5f, "memory: who stands on the ground, and who flies: " + Num(static_cast<double>(reader.trail.Count())));
         const auto before = w.space.regions[2].bytes;
         run(24);
         Check(w.space.regions[2].bytes == before, "memory: nothing is written");
@@ -449,6 +500,7 @@ int main() {
     SwordTests();
     SpeedTests();
     PlaneTests();
+    GroundTests();
     ReaderTests();
     std::printf(bridgetest::g_failures ? "\n%d FAILED\n" : "\nall ok\n", bridgetest::g_failures);
     return bridgetest::g_failures ? 1 : 0;

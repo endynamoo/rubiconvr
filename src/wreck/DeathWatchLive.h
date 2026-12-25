@@ -4,6 +4,7 @@
 // wants it: the word `deaths` in rubiconvr_wreck.txt (it then writes each death to the log), or `Want(true)`. It only reads.
 
 #include <cstdint>
+#include <vector>
 
 #include "wreck/WreckTypes.h"
 
@@ -21,6 +22,10 @@ struct Listener {
     void (*rose)(uint64_t handle) = nullptr;
 };
 void Listen(const Listener& l);
+
+// Where anybody stood on the ground within `range` metres of `about`, seen from there: GroundPatch::at (wreck/GroundTrail.h), for the pieces
+// of a body whose origin is `about`. Any thread; a few microseconds.
+void GroundNear(V3 about, float range, std::vector<V3>* out);
 
 // The world's seconds a real one has now: for the pieces' motion (slow motion at a sword's kill).
 float WorldSpeed();

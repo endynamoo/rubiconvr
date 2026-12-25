@@ -91,3 +91,133 @@ mission has some 20,000 calls a frame on up to eight threads, of which about hal
 `src/wreck/EnemyDraws.h` (matrices, whose, vertices; pure), `Roster.h` (who is in the world; pure), `EnemyMesh.cpp` (the module), `MeshCopy.cpp`; the calls come from
 `render/ListMirror.h SetWreckEvent`, `render/NsProbe.cpp HkEcl`, `render/PresentHook.cpp`. `effect/PipelineBook.*` keeps the input layouts. Self-test:
 `enemy_mesh_selftest`, with a made-up game on Windows' software device (`tests/wreck_rig.h`).
+
+# The break and the motion
+
+How a killed enemy's mesh comes apart, how the pieces move, and who says that somebody died. **Status: built and self-tested on a made-up mech; it has not run in
+the game, and nothing draws the pieces yet.** The tags are those of the top of this page.
+
+| | |
+|---|---|
+| The sword | one clean cut through everything by the blade's real plane; a beat, then the top slides off along the cut and tips over; the legs stand a moment and buckle |
+| ... straight down | the halves peel apart, each on the leg it has |
+| A stab | it stays whole: a glowing hole where the blade went in and one where it came out. It stands a moment, sinks to its knees and falls over |
+| A gun | limbs, torn halves of the torso and small plates fly away from the shot. A weak shot leaves part of it hanging together, and that part falls where it stood |
+
+## For whoever joins it
+
+```cpp
+Prepared p;  Prepare(body, &p);                                   // when a mesh is captured, on our own thread (50 ms for 150,000 triangles)
+deaths::Listen({&Died, &Rose});  deaths::Want(true);              // DeathWatchLive.h
+// Died(d), with that moment's palettes in body:
+breaker.Break(p, body, d, config, &broken, &say);                 // 1 to 12 ms; false: leave the enemy to the game
+deaths::GroundNear(body.origin, 60, &patch.at);                   // GroundTrail.h; the patch must live as long as the motion
+motion.Begin(broken, d, body.origin, config, &GroundPatch::Fn, &patch);
+// each frame:
+motion.Step(seconds * deaths::WorldSpeed());                      // 0 in a pause
+draw piece i at motion.Now()[i];  if (motion.Over()) let go;
+```
+
+- A new vertex is mixed from its two ends' **posed** places at the death, not the bind pose's; its ends may be earlier new ones (a torso torn twice).
+- Draw the pieces **from both sides**: most shells are open at the back.
+- A cut's faces lie in `Broken::caps`, with each point's distance to the rim (`Cap::edge`: the rim is brightest). `Cap::wound` is a stab's hole, 3 cm off the hull.
+- `Rose(handle)`: one we called dead has AP again. Let the game draw it at once.
+- `Broken::pieces` with the same `Piece::body` hang together by `Broken::joints`. That is the motion's business only.
+
+## The break
+
+`ShellPrep.h` learns what it can while the enemy lives, `Break.h` does the rest at the death, `CapFill.h` closes the cut.
+
+**A mech is not one skin.** It is hundreds of hard shells, stuck into each other or laid over one another, many open at the back. Cut by its connections alone it falls into
+forty loose plates. So what hangs together is decided by touch: two shells touch where both have surface in one cube of about 5 cm, in the **bind** pose, where no arm
+rests on a hip. After the cut a touch counts only where both sides of it are on the same side of the blade. Then shells of one bone side by side are one (a chest's front and
+back plate), and what is too small for a piece goes with its nearest. A waist cut gives the trunk, the legs, and the hands that hung below the blade.
+
+**Bones without names.** Each draw has a palette of its own. Rows with the same matrix are one bone, whatever draw they are in. When most of a palette is the same (nothing is
+bent), the row's number is all there is; and what follows one matrix in two places, like both feet of one that stands straight, is two bones.
+
+**Limbs.** Each part is then divided at its bones, small ones with their neighbour, into 12 pieces at most with joints between them: hips, knees, shoulders, elbows.
+
+**The faces.** A line the plane draws through a shell often does not close. Nothing asks whether it does: every triangle of the plane asks how far all lines together go round it
+(the generalized winding number, [Jacobson and others, 2013](https://igl.ethz.ch/projects/winding-number/)), and more than half round is metal. So closed shells fill, shells in shells
+fill once, a hollow wall stays hollow, a bent plate alone gets a face as deep as it is bent, and a chest made of a front and a back plate is closed between them. A sheet that is hardly
+bent stays a sheet. `BreakReport` counts each kind.
+
+**A graze.** The smaller side of a cut has at least 12 % of the surface (`least`): a blade that only touched a shoulder is brought nearer to the middle, and the log's `moved` says how far.
+
+**Bad input** (an index out of range, a place that is no number, weights that do not add up) is left out and counted. A bone that is nowhere at the death: nothing is broken.
+
+## The motion
+
+`PieceMotion.h`: rigid bodies in steps of 1/240 s of the **world's** time, whatever the frame rate; shown is what lies between the last two steps. The same death falls the same way
+at 30 and at 144 frames. Real gravity: something eight metres high falls slowly to the eye. The two faces of a clean cut lie on each other with little friction; other pieces meet box against
+box once they have been apart. Everything lies still within 7 s, and sinks away after 20.
+
+## The ground
+
+We do not have the game's collision.
+
+| Way | | |
+|---|---|---|
+| The enemy's own feet, flat | solid for one that stood | built in, without a `GroundFn` |
+| Where anybody stood: the game says of each character how long ago it was on the ground (physics `+0x248`, `+0x271`) and where | [live] for the player's AC, [guess] that it is as good for enemies: the same class | `GroundTrail.h`: slopes and steps that somebody walked on, the ground under one shot down in the air |
+| The scene's depth, read back a frame late | later | everything in view, walls too; needs a small copy on the card |
+| The game's own rays | not from our threads (PHYSICAL-WORLD.md 1.1) | would need a place on the game's thread |
+| Havok's shapes read out of memory | not worth it | the map's compressed meshes would have to be decoded |
+
+One that dies in the air over ground nobody knows falls out of sight.
+
+## Who died
+
+`DeathWatch.h` (the rule), `DeathWatch.cpp` (the thread): in play each character near is looked at every 12 ms, about twenty small guarded reads each; nothing is written.
+
+| | |
+|---|---|
+| Dead | no AP, or the game's "it is to die" bit, and it was seen alive before |
+| By the sword | the sword's hits say so (`blade::hits::LastKilled`). Its plane: the slash's own, a frame after the touch; 60 ms later the blade's own turning |
+| By a gun | who hit it last (`+0x310`) is the player, and the sword says nothing. The way: the gun's ray when it points at the enemy, else from the gun to the enemy |
+| By others, an ally, a boss between two halves of its fight | `By::Other`: nothing is broken |
+| How strong | the largest loss of the last second against its whole AP: a rifle on an AC 0.4, a bazooka 0.7, a small machine by one shot 1 |
+
+Not told apart: the game's **own** sword (Hybrid mode) kills like a gun.
+
+## The words
+
+In `rubiconvr_wreck.txt`, read by `ParsePieces` (`PieceConfig.h`). `deaths`: each death in the log.
+
+| Word | Default | |
+|---|---|---|
+| `stab fold\|tear\|burst` | fold | what a deadly stab does; `tear`: it breaks in two at the wound |
+| `parts`, `crumb`, `least` | 8, 0.012, 0.12 | a cut: parts at most; a smaller share goes with its neighbour; the smaller side's share at least |
+| `limb`, `limbs` | 0.022, 12 | a bone with less goes with the next; pieces at most |
+| `chunks`, `plates`, `rough` | 14, 20, 0.05 | a gun's kill at full strength; how rough a tear is |
+| `fold` | 0 | a shot weaker than this leaves it whole, and it folds and falls |
+| `hole` | 0.32 | m, a stab's |
+| `beat`, `slip`, `apart` | 0.07, 2.1, 0.35 | s, m/s, m/s: the sword's moment |
+| `stand`, `give`, `nudge` | 0.75, 0.35, 0.7 | s until the legs go, s for a joint to give way, m/s |
+| `burst`, `up`, `along`, `torso`, `spin` | 8.5, 0.55, 0.75, 0.35, 5 | m/s; shares of it; rad/s |
+| `keep` | 0.75 | of its own speed when it died |
+| `gravity`, `friction`, `hot`, `bounce`, `stiff`, `bend`, `snap` | 9.81, 0.65, 0.1, 0.18, 2.5, 75, 9 | `hot`: friction on the fresh cut; `snap`: m/s, landing so hard a limb comes off |
+| `life`, `sink` | 20, 2 | s |
+
+## Measured
+
+[offline, Release, this machine with other builds running]
+
+| | |
+|---|---|
+| Preparing, once a mesh | 21 ms at 21,000 triangles, 51 at 163,000; 54 at 132,000 in 4,092 shells |
+| A sword's cut | 1 to 2 ms at 21,000, 3 to 10 at 163,000, 5 to 11 with 4,092 shells |
+| A gun's kill | 2 to 3, 7 to 9, 10 to 13 ms |
+| The motion, 12 to 34 pieces | 0.020 to 0.030 ms a frame at 72 a second while they move, 0.1 at the most; then nothing |
+
+Self-tests: `wreck_break_selftest`, `wreck_motion_selftest`, `death_watch_selftest`. The first two draw contact sheets with `--png <folder>`, on a made-up mech
+(`tests/wreck_test_mech.h`), and measure with `--time`.
+
+## The live test
+
+1. `rubiconvr_wreck.txt` with the word `deaths`. Kill an MT with the sword across, one with a stab, one with the rifle, one with a rocket; an AC the same.
+2. For each the log must have one line within 100 ms: `deaths: enemy ... by the sword, told 24 ms after it was seen: ... its plane known`, `by a gun of the player's`. Let an ally or a wall
+   kill one: `by others`.
+3. `... has AP again`: note which enemy that was.
+4. One shot out of the air: `in the air` at the end of the line.

@@ -316,10 +316,21 @@ void TestGround(const Mech& m, const Prepared& p) {
     for (int f = 0; f < 72 * 9; ++f) r.motion.Step(1.0f / 72);
     Check(r.motion.Deepest() < 0.05f && Middle(r, 0).y < -25, "and lands 30 m below");
 
+    // In the air over ground nobody knows: it falls, and does not land on a floor at its feet.
+    Death up = Cases(m)[kBazooka].death;
+    up.flying = true;
+    Go(m, p, up, {}, &r);
+    for (int f = 0; f < 72 * 4; ++f) r.motion.Step(1.0f / 72);
+    float highest = -1e9f;
+    for (size_t i = 0; i < r.broken.pieces.size(); ++i) highest = std::max(highest, Middle(r, i).y);
+    Check(highest < -10, "flying, the ground not known: all of it falls on: " + Num(highest));
+
     // Boosting at 80 m/s: its pieces go on with it.
     Death fast = Cases(m)[kWaistCut].death;
     fast.speed = {0, 0, 80};
     Go(m, p, fast, {}, &r);
+    r.motion.Step(0.05f);
+    Check(Middle(r, 0).z - r.broken.pieces[0].middle.z > 2, "the beat does not stop it in its flight: " + Num(Middle(r, 0).z));
     for (int f = 0; f < 36; ++f) r.motion.Step(1.0f / 72);
     Check(Middle(r, 0).z > 15, "killed at 80 m/s it goes on: " + Num(Middle(r, 0).z));
     for (int f = 0; f < 72 * 12; ++f) r.motion.Step(1.0f / 72);

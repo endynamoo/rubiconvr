@@ -23,8 +23,10 @@
 #include <vector>
 
 #include "bridge/LifeObjects.h"
+#include "bridge/MoveObjects.h"
 #include "bridge/Objects.h"
 #include "bridge/TargetObjects.h"
+#include "wreck/GroundTrail.h"
 #include "wreck/Roster.h"
 #include "wreck/WreckMath.h"
 #include "wreck/WreckTypes.h"
@@ -42,6 +44,7 @@ struct DeathLook {
     uint64_t attacker = 0;      // who hit it last; only asked for when it is dead
     V3 place;                   // its feet, world
     float radius = 0, height = 0;
+    float air = 0;              // s since it stood on the ground
 };
 
 // The sword's hits have killed one.
@@ -89,6 +92,7 @@ public:
     static constexpr uint64_t kKillMs = 400;    // so old a sword's kill still belongs to a death
     static constexpr uint64_t kHitMs = 1000;    // the largest loss of so long
     static constexpr uint64_t kForgetMs = 30000;
+    static constexpr float kAir = 0.15f;        // s off the ground: longer than a step or a small bump
 
     void Reset() {
         all_.clear();
@@ -219,6 +223,7 @@ private:
         d.radius = Wide(o->l);
         d.height = High(o->l);
         d.speed = Speed(*o, f);
+        d.flying = o->l.air > kAir;
         if (o->l.rises) d.at = d.place + V3{0, d.height * 0.6f, 0};
         else if (k) BySword(f, *o, *k, &d);
         else if (f.player && o->l.attacker == f.player && o->l.hostile) ByGun(f, *o, &d);
@@ -291,9 +296,12 @@ private:
     uint64_t last_ = 0;
 };
 
-// The looks themselves, over the bridge: who is in the world comes from Roster.h, slowly; whether each still lives is five small reads.
+// The looks themselves, over the bridge: who is in the world comes from Roster.h, slowly; whether each still lives is a few small reads.
+// Whoever stands on the ground leaves the place in `trail`.
 class DeathReader {
 public:
+    GroundTrail trail;
+
     // False: not in play. `f`: the player's handle and place are filled in.
     bool Look(bridge::Memory& m, const bridge::AddressTable& t, float range, DeathFrame* f, std::vector<DeathLook>* out) {
         out->clear();
@@ -301,6 +309,10 @@ public:
         if (people.empty()) return false;
         f->player = people[0].c.handle;
         f->playerAt = people[0].c.at;
+        // Ten times a second is often enough for feet.
+        feet_ = f->nowMs - trailed_ >= 100;
+        if (feet_) trailed_ = f->nowMs;
+        Air(m, people[0]);
         for (size_t i = 1; i < people.size(); ++i) {
             const Person& p = people[i];
             DeathLook l;
@@ -315,6 +327,7 @@ public:
                 l.ap = now.ap;
                 // Once dead for the roster it stays dead there; here it may get up again.
                 l.dead = now.ok ? now.Down() : p.deadMs != 0;
+                l.air = Air(m, p);
             } else {
                 l.dead = p.deadMs != 0;
             }
@@ -333,7 +346,18 @@ public:
     void Reset() { roster_.Reset(); }
 
 private:
+    // Seconds since it stood on the ground; where it does, that is the ground.
+    float Air(bridge::Memory& m, const Person& p) {
+        float s = 0;
+        uint8_t touches = 0;
+        if (!bridge::detail::At(m, p.physics, bridge::layout::kPhysicsAirTime, &s) || !std::isfinite(s) || s < 0) return 0;
+        if (feet_ && s < 0.01f && bridge::detail::At(m, p.physics, bridge::layout::kPhysicsTouches, &touches) && touches == 1) trail.Stand(p.c.at);
+        return s;
+    }
+
     Roster roster_;
+    uint64_t trailed_ = 0;
+    bool feet_ = false;
 };
 
 }  // namespace rv::wreck

@@ -574,6 +574,43 @@ void TestOther() {
     Check(breaker.Break(p, still.body, Cases(still)[0].death, c, &b, &r) && Shares(b).size() <= 5 && Shares(b)[1] > 0.2f, "prepared standing, cut fighting");
 }
 
+// Not a mech at all: a tank whose turret never turned, all of it one bone, and a box that is one shell.
+void TestTank() {
+    Mech m;
+    m.body.handle = 77;
+    m.body.parts.resize(kDrawCount);
+    rv::wrecktest::detail::Maker k{&m, 5};
+    k.Box(kArmour, kPelvis, {0, 1.2f, 0}, {1.6f, 0.5f, 3}, 0.9f);
+    k.Box(kFrame, kPelvis, {1.7f, 0.6f, 0}, {0.4f, 0.6f, 3.2f});
+    k.Box(kFrame, kPelvis, {-1.7f, 0.6f, 0}, {0.4f, 0.6f, 3.2f});
+    k.Box(kArmour, kPelvis, {0, 2.2f, -0.4f}, {1.1f, 0.5f, 1.4f}, 0.8f);
+    k.Tube(kFrame, kPelvis, {0, 2.2f, 0.8f}, {0, 2.3f, 4.6f}, 0.14f, 0.12f);
+    for (int i = 0; i < 8; ++i) k.Box(kTrim, kPelvis, {i & 1 ? 1.0f : -1.0f, 1.8f, 2.4f - 0.6f * i}, {0.2f, 0.12f, 0.2f});
+    PoseMech(&m, Stance::Fight);
+    Mech box;
+    box.body.handle = 78;
+    box.body.parts.resize(1);
+    rv::wrecktest::detail::Maker one{&box, 5};
+    one.Box(kFrame, kPelvis, {0, 2, 0}, {1, 2, 1});
+    box.body.parts[0].palette.assign(kBoneCount, M34{});
+    Breaker breaker;
+    for (const Mech* body : {&m, &box}) {
+        Prepared p;
+        const std::string name = body == &m ? "tank" : "box";
+        Check(Prepare(body->body, &p) && p.bones <= 3, name + ": prepared, bones " + Num(p.bones));
+        for (const Death& d : {Kill(*body, By::Sword, {0, 1.6f, 0}, {1, 0, 0}, {0.3f, 1, 0}), Kill(*body, By::Sword, {0, 1.6f, 0}, {0, 0, -1}), Kill(*body, By::Gun, {0, 1.5f, 2}, {0, 0, -1}, {}, 1),
+                               Kill(*body, By::Gun, {0, 1.5f, 2}, {0, 0, -1}, {}, 0.3f)}) {
+            Broken b;
+            BreakReport r;
+            Check(breaker.Break(p, body->body, d, {}, &b, &r), name + ": breaks: " + r.why);
+            Sound(*body, b, r, name);
+            int big = 0;
+            for (const Piece& q : b.pieces) big += q.share > 0.04f;
+            Check(d.by == By::Gun ? big >= 4 : d.stab ? b.pieces.size() >= 1 && r.newVertices == 0 : big >= 2, name + ": pieces " + Num(big));
+        }
+    }
+}
+
 // A model with thousands of loose little shells: they stay with what they sit on.
 void TestRivets() {
     const Mech m = MakeMech(1, false, 1500);
@@ -672,6 +709,7 @@ int main(int argc, char** argv) {
     TestGun(m, p);
     TestBad(MakeMech(0.6f));
     TestRivets();
+    TestTank();
     TestOther();
     if (time) Times();
     if (!folder.empty()) Pictures(folder);
