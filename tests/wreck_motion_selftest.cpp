@@ -164,6 +164,12 @@ void TestSword(const Mech& m, const Prepared& p) {
     run(5);
     Check(BodyAt(r, legs).y < legs0.y * 0.75f, "waist: the legs have buckled: " + Num(BodyAt(r, legs).y) + " of " + Num(legs0.y));
 
+    float tilt = 0;
+    for (size_t i = 0; i < r.broken.pieces.size(); ++i)
+        if (r.broken.pieces[i].body == legs && r.broken.pieces[i].middle.y < 1.7f)
+            tilt = std::max(tilt, std::acos(std::clamp(Rotate(r.motion.Now()[i].turn, {0, 1, 0}).y, -1.0f, 1.0f)) * 57.3f);
+    Check(tilt > 40, "waist: and do not go on squatting on their feet: a shin leans by " + Num(tilt));
+
     // Without the faces to rest on the top would fall through the legs.
     Go(m, p, Cases(m)[kDiagonal].death, c, &r);
     const int upper = r.broken.pieces[0].middle.y > r.broken.pieces[1].middle.y ? r.broken.pieces[0].body : r.broken.pieces[1].body;
@@ -260,15 +266,18 @@ void TestFrames(const Mech& m, const Prepared& p) {
 
 // Ground that is not flat, that is not known, an enemy killed in the air and one on its way.
 void TestGround(const Mech& m, const Prepared& p) {
-    // A slope of 14 degrees with a step in it.
-    static const GroundFn slope = [](void*, V3 at, float* h, V3* n) {
-        *h = -0.25f * at.x - (at.z < -6 ? 1.5f : 0.0f);
+    // A slope of 14 degrees; `user`: with a step in it.
+    static const GroundFn slope = [](void* user, V3 at, float* h, V3* n) {
+        *h = -0.25f * at.x - (user && at.z < -6 ? 1.5f : 0.0f);
         *n = Unit(V3{0.25f, 1, 0});
         return true;
     };
-    for (const int i : {kWaistCut, kBazooka}) {
+    int step = 1;
+    for (const int go : {0, 1, 2, 3}) {
+        const int i = go & 1 ? kBazooka : kWaistCut;
+        void* user = go > 1 ? &step : nullptr;
         Run r;
-        Go(m, p, Cases(m)[static_cast<size_t>(i)].death, {}, &r, slope);
+        Go(m, p, Cases(m)[static_cast<size_t>(i)].death, {}, &r, slope, user);
         for (int f = 0; f < 72 * 12; ++f) r.motion.Step(1.0f / 72);
         float under = 0;
         for (size_t q = 0; q < r.broken.pieces.size(); ++q)
@@ -276,11 +285,11 @@ void TestGround(const Mech& m, const Prepared& p) {
                 const V3 at = Apply(r.motion.Now()[q], h);
                 float y = 0;
                 V3 up;
-                slope(nullptr, at, &y, &up);
+                slope(user, at, &y, &up);
                 under = std::max(under, y - at.y);
             }
         // Under a piece the ground is taken to be a plane: a step's edge is seen only as the piece's middle passes it.
-        Check(under < 1.6f && r.motion.Deepest() < 0.05f && r.motion.Asleep(), "on a slope with a step: " + Num(under));
+        Check(under < (user ? 1.6f : 0.06f) && r.motion.Deepest() < 0.05f && r.motion.Asleep(), user ? "on a slope with a step: " + Num(under) : "on a slope: " + Num(under));
     }
     static const GroundFn unknown = [](void*, V3, float* h, V3* n) {
         *h = NAN;

@@ -44,6 +44,11 @@ HANDLE g_wake = nullptr;
 std::wstring g_dir;
 stereo::SeqBox<Blade> g_blades[kArms];
 stereo::SeqBox<Seen> g_seen[kArms];
+struct KilledList {
+    int count = 0;
+    Killed last[kMostKilled];
+};
+stereo::SeqBox<KilledList> g_killed;
 
 // Swings that arrived: one writer (Land), one reader (our thread).
 constexpr uint32_t kMostArrivals = 8;
@@ -172,7 +177,14 @@ void OnEvent(const HitEvent& e, uint64_t now, const Arrival* came = nullptr) {
         l.taken = e.written;
         g_seen[e.arm].Write(l);
     }
-    if (e.written && e.done.killed) slow::Kill();  // slow motion (KillSlow.h)
+    if (e.written && e.done.killed) {
+        static KilledList k;  // this thread's own
+        for (int i = kMostKilled - 1; i > 0; --i) k.last[i] = k.last[i - 1];
+        k.last[0] = {now, e.handle, e.contact.at, e.swing, e.arm};
+        if (k.count < kMostKilled) ++k.count;
+        g_killed.Write(k);
+        slow::Kill();  // slow motion (KillSlow.h)
+    }
     if (e.pay.kind != HitKind::Cut && !e.done.killed) return;  // in the second's line
     const char* what = e.written ? (e.done.killed ? "KILLED" : "HIT") : good ? (e.done.killed ? "would have KILLED" : "would have hit") : "hit NOTHING of";
     char how[80] = "by the sweep";
@@ -308,6 +320,13 @@ bool Land(const Arrival& a) {
     g_arrived.store(put + 1, std::memory_order_release);
     SetEvent(g_wake);
     return true;
+}
+
+int LastKilled(Killed out[kMostKilled]) {
+    KilledList k;
+    if (!g_killed.Read(&k)) return 0;
+    for (int i = 0; i < k.count; ++i) out[i] = k.last[i];
+    return k.count;
 }
 
 bool Latest(int arm, Seen* out) { return arm >= 0 && arm < kArms && out && g_seen[arm].Read(out); }

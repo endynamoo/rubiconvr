@@ -50,4 +50,16 @@ struct Seen {
 };
 bool Latest(int arm, Seen* out);
 
+// The last enemies the blade has killed, the newest first: `Latest` keeps one hit an arm, and a swing can go through two enemies at once.
+// For wreck/DeathWatch.cpp. Any thread, never waits. How many.
+struct Killed {
+    uint64_t tickMs = 0;
+    uint64_t handle = 0;
+    P3 at;                // on the beam, in the world
+    float level = 0;      // Blade::swing at the hit
+    int arm = 0;
+};
+inline constexpr int kMostKilled = 4;
+int LastKilled(Killed out[kMostKilled]);
+
 }  // namespace rv::blade::hits

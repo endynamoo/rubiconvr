@@ -270,6 +270,12 @@ void TestSword(const Mech& m, const Prepared& p) {
         for (const Piece& q : b.pieces) legs += q.middle.y < 4.0f && q.half.y > 0.5f;
         Check(legs >= 4, "waist: the legs have joints to buckle at: " + Num(legs) + " pieces below");
     }
+    // Across the chest: two bodies, the rifle (a model with a space of its own) still in its hand.
+    {
+        Broken b;
+        breaker.Break(p, m.body, Cases(m)[1].death, c, &b, nullptr);
+        Check(Shares(b).size() == 2, "diagonal: two bodies and no loose rifle: " + Num(static_cast<double>(Shares(b).size())));
+    }
     // A blade that only grazed the shoulder still takes something off.
     {
         Broken b;
@@ -543,6 +549,24 @@ void TestOther() {
     PoseMech(&still, Stance::Fight);
     Check(breaker.Break(p, still.body, Cases(still)[0].death, c, &b, &r) && Shares(b).size() <= 5, "prepared in one pose, cut in another");
     Sound(still, b, r, "another pose");
+    // Both feet with one matrix, as when nothing of the legs is bent: two bones all the same.
+    {
+        Mech feet = MakeMech(0.6f);
+        for (Part& part : feet.body.parts)
+            if (part.palette.size() == kBoneCount) {
+                const bool turned = &part == &feet.body.parts[kTrim];
+                auto row = [&](int bone) -> M34& { return part.palette[static_cast<size_t>(turned ? kBoneCount - 1 - bone : bone)]; };
+                row(kFootR) = row(kToeR) = row(kToeL) = row(kFootL);
+            }
+        Prepare(feet.body, &p);
+        uint32_t left = kNone, right = kNone;
+        for (const Prepared::Cell& cell : p.cells) {
+            if (cell.hi.y > 1.1f || cell.part >= kWeapon) continue;
+            uint32_t& foot = cell.middle.x > 0 ? left : right;
+            if (cell.middle.y < 0.6f) foot = foot == kNone || foot == cell.bone ? cell.bone : kNone - 1;
+        }
+        Check(left < 1000 && right < 1000 && left != right, "two feet with one matrix are two bones: " + Num(left) + " and " + Num(right));
+    }
     // Prepared standing, killed fighting: the arm that hung at the hip then is no part of the hip now.
     PoseMech(&still, Stance::Stand);
     Check(Prepare(still.body, &p), "prepared standing");
@@ -561,6 +585,7 @@ void TestRivets() {
         BreakReport r;
         Check(breaker.Break(p, m.body, k.death, {}, &b, &r), std::string("rivets, ") + k.name);
         Sound(m, b, r, std::string("rivets, ") + k.name);
+        if (k.death.by == By::Sword) Check(Shares(b).back() >= PieceConfig{}.crumb * 0.99f, std::string("rivets, ") + k.name + ": a crumb of its own: " + Num(Shares(b).back()));
         Check(b.pieces.size() <= 36 && (k.death.by == By::Gun || Shares(b).size() <= 8), std::string("rivets, ") + k.name + ": pieces " + Num(static_cast<double>(b.pieces.size())));
     }
 }

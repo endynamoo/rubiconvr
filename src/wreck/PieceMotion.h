@@ -354,7 +354,7 @@ private:
             if (upright) s.startV = Cross(w[i], s.home - V3{l.mid.x, low, l.mid.z}) + Unit(Flat(n), {1, 0, 0}) * (0.3f * c_.apart * static_cast<float>(l.side)) + drift;
             s.startW = w[i];
             // Squatting on two flat feet is no way to lie dead: it goes on over.
-            if (l.stands && !burst && !upright) s.lean = Unit(Flat(v[i])) * (4 * c_.nudge * share);
+            if (l.stands && !burst && !upright) s.lean = Unit(Flat(v[i])) * (4.5f * c_.nudge);
             if (!s.held) s.v = s.startV, s.w = s.startW;
         }
         for (Link& l : l_) l.limp = s_[static_cast<size_t>(l.a)].wake;
@@ -461,7 +461,7 @@ private:
             Ask(s);
             s.v.y -= c_.gravity * kH;
             if (s.lean.x != 0 || s.lean.z != 0) {
-                if (now > s.wake + 2.5f || Above(s, s.x) < 0.45f * (s.home.y - feet_)) s.lean = {};
+                if (now > s.wake + 1.5f || Above(s, s.x) < 0.4f * (s.home.y - feet_)) s.lean = {};
                 s.v += s.lean * kH;
             }
             s.v = s.v * (1 / (1 + s.thin * Len(s.v) * kH));
@@ -480,10 +480,10 @@ private:
         for (Link& l : l_) Hold(l, now);
         for (const Face& f : f_) OnFace(f);
         Meetings();
+        // The joints twice, and the ground has the last word: a joint may gape by a hair, but nothing sinks in.
+        for (Link& l : l_) Hold(l, now);
         for (size_t i = 0; i < s_.size(); ++i)
             if (!Fixed(s_[i])) OnGround(static_cast<int>(i));
-        // Twice for the joints: the ground moved what they hold.
-        for (Link& l : l_) Hold(l, now);
         for (Solid& s : s_) {
             if (Fixed(s)) continue;
             s.v = (s.x - s.xWas) * (1 / kH);
