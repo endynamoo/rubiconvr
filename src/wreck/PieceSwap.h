@@ -37,6 +37,7 @@ struct Group {
     int rows = 0;                     // written: up to the last one in use
     std::vector<float> now, before;   // `rows` x 12, for this frame and the last (g_swapLock)
     std::atomic<float> at[3];         // where the game's own first row was last: the body goes on moving under its pieces
+    V3 fromFeet;                      // ... and from the body's feet, as it was taken
     V3 At() const { return {at[0].load(std::memory_order_relaxed), at[1].load(std::memory_order_relaxed), at[2].load(std::memory_order_relaxed)}; }
     void Put(V3 p) {
         at[0].store(p.x, std::memory_order_relaxed), at[1].store(p.y, std::memory_order_relaxed), at[2].store(p.z, std::memory_order_relaxed);
@@ -110,6 +111,8 @@ struct SwapNote {
     Group* group = nullptr;
     uint64_t own = 0, before = 0;         // where its bones stand, and those of the frame before (0: not read)
     uint32_t ownBytes = 0, beforeBytes = 0;
+    uint64_t ownRoot = 0, beforeRoot = 0;  // the tables they are named by and their places: told at the submit, they are looked up again there
+    uint16_t ownPlace = 0, beforePlace = 0;
     bool view = false;                    // in the picture itself
     int game = -1, ours = -1;             // the conditions of the game's draw and of ours; -1: it was told as it was recorded
 };
@@ -127,7 +130,8 @@ WrittenAt g_written[kWrittenAt];
 const WrittenAt* WrittenThere(uint64_t va, uint32_t frame) {  // in this frame or the last
     for (size_t i = 0, at = static_cast<size_t>(Mix(va)) & (kWrittenAt - 1); i < 16; ++i, at = (at + 1) & (kWrittenAt - 1)) {
         const WrittenAt& w = g_written[at];
-        if (w.va.load(std::memory_order_acquire) == va && frame - w.frame.load(std::memory_order_relaxed) <= 1) return &w;
+        // (Or the next one's: a Present may lie between this thread's look at the count and now.)
+        if (w.va.load(std::memory_order_acquire) == va && frame + 1 - w.frame.load(std::memory_order_relaxed) <= 2) return &w;
     }
     return nullptr;
 }
@@ -192,15 +196,23 @@ int WhichOf(const Scene& scene, int first, uint64_t key, const M34* rows, int n)
         const float d = VLen(VSub(at, m.live->group[static_cast<size_t>(m.group)]->At()));
         if (d < off) off = d, best = static_cast<int>(i);
     }
-    if (best < 0 || off > 12) return -1;
-    const SwapMesh& m = scene.mesh[static_cast<size_t>(best)];
-    if (off > 0.5f) {  // it went far since the last frame, or it is one beside it
+    if (best < 0) return -1;
+    if (off > 0.5f) {  // it went far since it was taken or since the last frame, or it is one beside it: who is where says it
         Chars all;
         if (!g_chars.Read(&all)) return -1;
         const Whose w = WhoseAre(rows, n, all.c, all.n);
-        if (w.who < 0 || all.c[w.who].handle != m.live->handle) return -1;
+        if (w.who < 0) return -1;
+        best = -1, off = 1e9f;
+        for (size_t i = static_cast<size_t>(first); i < scene.mesh.size() && scene.mesh[i].key == key; ++i) {
+            const SwapMesh& m = scene.mesh[i];
+            if (m.live->handle != all.c[w.who].handle) continue;
+            const float d = VLen(VSub(at, VAdd(all.c[w.who].at, m.live->group[static_cast<size_t>(m.group)]->fromFeet)));
+            if (d < off) off = d, best = static_cast<int>(i);
+        }
+        if (best < 0) return -1;
     }
-    m.live->group[static_cast<size_t>(m.group)]->Put(at);
+    const SwapMesh& m = scene.mesh[static_cast<size_t>(best)];
+    if (m.there) m.live->group[static_cast<size_t>(m.group)]->Put(at);  // (one that could not be read has no bones of its own here)
     return best;
 }
 
@@ -233,7 +245,7 @@ struct Timed {
     ~Timed() { sum.fetch_add(static_cast<uint64_t>(Ticks() - t0), std::memory_order_relaxed); }
 };
 
-void AddSwap(ListState* l, void* list, const SwapMesh& m, uint64_t own, uint32_t ownBytes, uint64_t before, uint32_t beforeBytes, int game, int ours) {
+void AddSwap(ListState* l, void* list, const SwapMesh& m, uint64_t own, uint32_t ownBytes, uint64_t before, uint32_t beforeBytes, uint16_t ownPlace, uint16_t beforePlace, int game, int ours) {
     uint32_t serial = g_swapSerial.fetch_add(1, std::memory_order_relaxed) + 1;
     if (!serial) serial = g_swapSerial.fetch_add(1, std::memory_order_relaxed) + 1;
     SwapNote& s = g_swap[serial & (kSwaps - 1)];
@@ -246,6 +258,8 @@ void AddSwap(ListState* l, void* list, const SwapMesh& m, uint64_t own, uint32_t
     s.group = m.live->group[static_cast<size_t>(m.group)].get();
     s.own = own, s.ownBytes = ownBytes;
     s.before = before, s.beforeBytes = beforeBytes;
+    s.ownPlace = IsTable(ownPlace) ? ownPlace : 0, s.ownRoot = l->b.root[RootOf(ownPlace)];
+    s.beforePlace = IsTable(beforePlace) ? beforePlace : 0, s.beforeRoot = l->b.root[RootOf(beforePlace)];
     s.game = game, s.ours = ours;
     s.view = l->b.pass == Pass::View && l->b.targets >= m.targets;
     s.serial.store(serial, std::memory_order_release);
@@ -270,23 +284,26 @@ bool Swap(ListState* l, const lm::IconArgs& a, uint64_t key, int site, const Sce
     }
     uint64_t own = 0, before = 0;
     uint32_t ownBytes = 0, beforeBytes = 0;
-    if (!BufferAt(b, static_cast<uint16_t>(places), &own, &ownBytes)) return false;
+    const uint16_t ownPlace = static_cast<uint16_t>(places);
+    uint16_t beforePlace = 0;
+    const bool atSubmit = g_atSubmit.load(std::memory_order_relaxed);
+    if (!BufferAt(b, ownPlace, &own, &ownBytes) && !(atSubmit && IsTable(ownPlace) && b.kind[RootOf(ownPlace)] == kTable)) return false;
     const uint8_t old = s.notNow.load(std::memory_order_relaxed);
     for (int i = 1; i < 3; ++i)
-        if (old & 1u << i) BufferAt(b, static_cast<uint16_t>(places >> i * 16), &before, &beforeBytes);
+        if (old & 1u << i && (BufferAt(b, static_cast<uint16_t>(places >> i * 16), &before, &beforeBytes) || atSubmit)) beforePlace = static_cast<uint16_t>(places >> i * 16);
     uint8_t* cpu = nullptr;
     size_t avail = 0;
-    if (!nsprobe::UploadCpu(own, &cpu, &avail)) return false;  // its bones cannot be written: the game's
+    if (!atSubmit && !nsprobe::UploadCpu(own, &cpu, &avail)) return false;  // its bones cannot be written: the game's
     auto* list = static_cast<ID3D12GraphicsCommandList*>(l->list.load(std::memory_order_relaxed));
     const uint32_t instances = static_cast<uint32_t>(a.b), firstInstance = static_cast<uint32_t>(a.e);
     auto can = [&](const SwapMesh& m) {  // else that pass is without it
         const Group& g = *m.live->group[static_cast<size_t>(m.group)];
-        const bool ok = m.there && m.count && !m.live->hidden.load(std::memory_order_relaxed) && SameVertices(b, m) && std::min<size_t>(ownBytes ? ownBytes : avail, avail) >= static_cast<size_t>(g.rows) * 48;
+        const bool ok = m.there && m.count && !m.live->hidden.load(std::memory_order_relaxed) && SameVertices(b, m) && (atSubmit || std::min<size_t>(ownBytes ? ownBytes : avail, avail) >= static_cast<size_t>(g.rows) * 48);
         if (!ok) g_leftOut.fetch_add(1, std::memory_order_relaxed);
         return ok;
     };
 
-    if (!g_atSubmit.load(std::memory_order_relaxed)) {
+    if (!atSubmit) {
         // (a) The bones are there: whose they are can be seen now.
         int which = -1;
         if (const WrittenAt* w = WrittenThere(own, frame)) {
@@ -304,7 +321,7 @@ bool Swap(ListState* l, const lm::IconArgs& a, uint64_t key, int site, const Sce
             const lm::PassOn on;
             RecordOurs(list, b, m, instances, firstInstance);
             PutBack(list, b, m);
-            AddSwap(l, list, m, own, ownBytes, before, beforeBytes, -1, -1);
+            AddSwap(l, list, m, own, ownBytes, before, beforeBytes, ownPlace, beforePlace, -1, -1);
         }
         g_swapped.fetch_add(1, std::memory_order_relaxed);
         return true;
@@ -327,7 +344,7 @@ bool Swap(ListState* l, const lm::IconArgs& a, uint64_t key, int site, const Sce
             RecordOurs(list, b, m, instances, firstInstance);
             changed = &m;
         }
-        AddSwap(l, list, m, own, ownBytes, before, beforeBytes, game, ours);
+        AddSwap(l, list, m, own, ownBytes, before, beforeBytes, ownPlace, beforePlace, game, ours);
     }
     list->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
     if (changed) PutBack(list, b, *changed);
@@ -371,6 +388,12 @@ bool WriteSwaps(ListState* l, void* list, uint32_t frame) {
         if (s.serial.load(std::memory_order_acquire) != serial || s.list != list) break;
         const uint32_t next = s.next;
         serial = next;
+        if (s.game >= 0) {
+            // What the tables name may have been written after the draw was recorded, as the bones were.
+            if (s.ownPlace) nsreplay::TableCbv(s.ownRoot, static_cast<unsigned>(DescOf(s.ownPlace)), &s.own, &s.ownBytes);
+            if (s.beforePlace) nsreplay::TableCbv(s.beforeRoot, static_cast<unsigned>(DescOf(s.beforePlace)), &s.before, &s.beforeBytes);
+            if (!s.own) continue;
+        }
         const WrittenAt* there = WrittenThere(s.own, frame);
         bool stands = false;  // ours of the last frame, and the game has built nothing here since (it is paused)
         if (there && there->frame.load(std::memory_order_relaxed) != frame) {
@@ -391,6 +414,12 @@ bool WriteSwaps(ListState* l, void* list, uint32_t frame) {
                 his = which >= 0 && scene->mesh[static_cast<size_t>(which)].live->group[static_cast<size_t>(scene->mesh[static_cast<size_t>(which)].group)].get() == s.group;
             }
             if (!his) continue;
+            uint8_t* cpu = nullptr;
+            size_t avail = 0;
+            if (s.ours >= 0 && (!nsprobe::UploadCpu(s.own, &cpu, &avail) || std::min<size_t>(s.ownBytes ? s.ownBytes : avail, avail) < s.group->now.size() * 4)) {
+                g_leftOut.fetch_add(1, std::memory_order_relaxed);
+                s.ours = -1;  // no room for its rows: that pass is without it
+            }
             uint64_t* c = g_conditionAt.load(std::memory_order_relaxed);
             _mm_stream_si64(reinterpret_cast<long long*>(c + s.game), 0);
             if (s.ours >= 0) _mm_stream_si64(reinterpret_cast<long long*>(c + s.ours), 1);

@@ -142,7 +142,7 @@ public:
         // Who died since the last look, and who is worth writing down: the nearest few.
         for (const Person& p : now) {
             if (!p.deadMs || std::any_of(deaths_.begin(), deaths_.end(), [&](const DeathStory& d) { return d.who.c.handle == p.c.handle && d.who.deadMs == p.deadMs; })) continue;
-            if (std::find(told_.begin(), told_.end(), p.c.handle) != told_.end() || p.away > words.range || nowMs - p.deadMs > 3000) continue;
+            if (std::find(told_.begin(), told_.end(), p.c.handle) != told_.end() || p.away > words.range || Since(nowMs, p.deadMs) > 3000) continue;
             Died(p);
         }
         for (DeathStory& d : deaths_)
@@ -202,12 +202,19 @@ public:
     void Tell(uint64_t nowMs) {
         for (size_t i = 0; i < kinds_.size(); ++i) {
             KindStory& k = kinds_[i];
-            if (words.probe && k.times < 4 && k.mesh.size() > k.said && nowMs - k.firstMs > 3000 && k.enemyFrames >= 24 && nowMs - saidMs_ > 500) SayKind(i, nowMs);
+            if (words.probe && k.times < 4 && k.mesh.size() > k.said && Since(nowMs, k.firstMs) > 3000 && k.enemyFrames >= 24 && nowMs - saidMs_ > 500) SayKind(i, nowMs);
+        }
+        if (words.pieces && !deaths_.empty()) {  // drawn in pieces: its draws are ours and are not noted, but the game goes on with them
+            Kept& k = Keep();
+            std::lock_guard lock(k.mutex);
+            for (const auto& l : k.live)
+                for (DeathStory& d : deaths_)
+                    if (l->handle == d.who.c.handle) d.lastMs = std::max(d.lastMs, l->drawnMs.load(std::memory_order_relaxed));
         }
         for (size_t i = 0; i < deaths_.size();) {
             const DeathStory& d = deaths_[i];
-            const uint64_t age = nowMs - d.who.deadMs;
-            if (age > 20000 || (age > 7000 && nowMs - d.lastMs > 3000)) {
+            const uint64_t age = Since(nowMs, d.who.deadMs);
+            if (age > 20000 || (age > 7000 && Since(nowMs, d.lastMs) > 3000)) {
                 if (words.probe) SayDeath(d);
                 deaths_.erase(deaths_.begin() + static_cast<ptrdiff_t>(i));
             } else {
@@ -233,6 +240,11 @@ public:
                 return &s;
             }
         return nullptr;
+    }
+    void CopyAgain() {
+        for (KindStory& k : kinds_)
+            for (MeshStory& m : k.mesh)
+                if (m.copied == Copied::Yes) m.copied = Copied::No, m.tries = 0;
     }
     MeshStory* Find(uint64_t key, int* kind, int* number) {
         for (size_t i = 0; i < kinds_.size(); ++i)
@@ -373,7 +385,7 @@ private:
         if (!m) return;
         ++m->looks;
         m->instances = std::max(m->instances, s.instances);
-        if (s.hot && nowMs - k.firstMs > 1000) {  // (a frame in which all of them are noted, their other passes too by then)
+        if (s.hot && Since(nowMs, k.firstMs) > 1000) {  // (a frame in which all of them are noted, their other passes too by then)
             uint32_t& last = frames_[c.handle];
             if (last != s.frame) last = s.frame, ++k.enemyFrames;
             ++k.drawn;
@@ -671,6 +683,13 @@ private:
             gone = t;
         }
         Log("wreck: AFTER THE DEATH of %08X (kind %zu): %s", static_cast<unsigned>(d.who.c.handle), d.kind + 1, gone.c_str());
+        {
+            Kept& k = Keep();
+            std::lock_guard lock(k.mutex);
+            for (const auto& l : k.live)
+                if (l->handle == d.who.c.handle)
+                    Log("wreck:   in pieces: the game drew them for us in %u frames, till %+.2f s (the lines below are of the time before)", l->frames.load(), at(l->drawnMs.load()));
+        }
         // Its own meshes, those that ended together in one line.
         std::vector<const Life*> own, fresh;
         for (const Life& l : d.lives) (l.mesh >= 0 ? own : fresh).push_back(&l);

@@ -64,7 +64,9 @@ struct Kept {
     std::vector<Old> old;                // scenes that lists may still name
     std::unique_ptr<const Scene> scene;  // the one that is there
     PieceBuffers buffers;
+    size_t bytes = 0;                    // of the meshes
 };
+constexpr size_t kMostKept = 192u << 20;
 Kept& Keep() {
     static Kept* const k = new Kept;  // never freed: threads of ours may still use it at the end
     return *k;
@@ -102,6 +104,7 @@ void ForgetKept() {
     Kept& k = Keep();
     std::lock_guard lock(k.mutex);
     k.mesh.clear();
+    k.bytes = 0;
     k.pose.clear();
     k.failed.clear();
     k.taken.clear();

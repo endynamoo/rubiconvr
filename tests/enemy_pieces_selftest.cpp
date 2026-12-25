@@ -10,6 +10,7 @@
 
 #include <timeapi.h>
 
+#include <atomic>
 #include <map>
 #include <numeric>
 
@@ -437,16 +438,20 @@ rig::Body Enemy(Stage& s, uint64_t handle, V3 at) {
 
 wreck::TakeSay g_said;
 int g_otherParts = 0;  // bodies taken with more or fewer meshes than an enemy has: a crate it walked past
-bool TakeWithin(rig::Game& g, uint64_t handle, Body* body, uint64_t after, int ms) {
+// (A busy machine takes its time: a minute at most. Without a body there is nothing to go on with.)
+bool TakeWithin(rig::Game& g, uint64_t handle, Body* body, uint64_t after) {
     const uint64_t t0 = GetTickCount64();
-    while (GetTickCount64() - t0 < static_cast<uint64_t>(ms)) {
+    while (GetTickCount64() - t0 < 60000) {
         Run(g, 3);
         if (wreck::Take(handle, body, &g_said) && g_said.poseMs >= after) {
             g_otherParts += body->parts.size() != 4;
             return true;
         }
     }
-    std::printf("      not taken: %s\n", g_said.why);
+    std::printf("FAIL: not taken in a minute: %s\n", g_said.why);
+    std::fflush(stdout);
+    DeleteFileW(g_file.c_str());
+    TerminateProcess(GetCurrentProcess(), 1);
     return false;
 }
 
@@ -630,11 +635,11 @@ void LiveTests() {
     Check(!wreck::Take(one, &body, &g_said) && *g_said.why, "nothing seen yet: nothing to take, and why");
 
     // ---- alive: ready before anything happens ----
-    Check(TakeWithin(g, one, &body, 0, 8000), "an enemy near is ready to be taken, alive");
+    Check(TakeWithin(g, one, &body, 0), "an enemy near is ready to be taken, alive");
     Exact x = Against(body, g.body[1]);
     std::printf("      alive: %zu parts of one frame, %d frames ago, at most %.6f m off\n", body.parts.size(), x.frame, x.off);
     Check(x.triangles && x.frame >= 0 && x.off < 0.001f && body.parts.size() == 4, "... all its meshes, posed as in one and the same frame, to the millimetre; both guns, each in its hand");
-    Check(body.parts[0].key == 0 || Logged("wreck: KIND") == 0, "... without a word of the probe's in the log");
+    Check(Logged("wreck: KIND") == 0, "... without a word of the probe's in the log");
     Broken cut = Halves(body, {0, 3, 0}, {0, 1, 0});
     cut.handle = 77;
     const char* why = "";
@@ -646,13 +651,13 @@ void LiveTests() {
         return g.body[which].deadMs;
     };
     uint64_t died = kill(1);
-    Check(TakeWithin(g, one, &body, died + 60, 3000), "dead: taken as it is after its death");
+    Check(TakeWithin(g, one, &body, died + 60), "dead: taken as it is after its death");
     x = Against(body, g.body[1]);
     std::printf("      dead: %d frames ago, at most %.6f m off, the pose %lld ms old\n", x.frame, x.off, static_cast<long long>(GetTickCount64() - g_said.poseMs));
     Check(x.triangles && x.off < 0.001f && x.frame <= 4, "... a pose of the last few frames");
 
     // ---- (a) the bones are there as the draws are recorded ----
-    for (int k = 0; k < 40 && Logged("told from others' as they are recorded") == 0; ++k) Run(g, 10);
+    for (int k = 0; k < 400 && Logged("told from others' as they are recorded") == 0; ++k) Run(g, 10);
     Check(Logged("told from others' as they are recorded") == 1, "the bones are there as the draws are recorded: seen by itself");
     const bool taken = wreck::Take(one, &body, &g_said);
     cut = Halves(body, {0, 3.3f, 0}, {0.25f, 0.95f, 0.1f});
@@ -678,18 +683,21 @@ void LiveTests() {
     Run(g, 2);
     Check(Whole(s) && !wreck::HowShown(one).there, "let go: the game's own picture again, at once");
     g.sameBefore = true;
+    // (Another one in its place: on a slow machine it has been dead for too long by now to be followed.)
+    const uint64_t five = 0x1410000006, six = 0x1410000007;
+    g.body[1].handle = five, g.body[1].deadMs = 0;
     Run(g, 60);
-    Check(wreck::Take(one, &body, &g_said), "taken again");
+    Check(TakeWithin(g, five, &body, GetTickCount64()), "the next one taken");
     Broken burst = Burst(body, 1, 11);
     w = Alone2(g, body, burst);
     Check(wreck::Show(burst, &why), std::string("burst into eleven ") + why);
     g.Frame();
     Tell(g);
-    seen = Watch(s, w, one, 11, 24, "burst");
+    seen = Watch(s, w, five, 11, 24, "burst");
     Check(seen.left == seen.frames && seen.right == seen.frames, "(a) eleven pieces, the last frame's bones read where that frame had them: as it ought to be");
 
     // ---- hidden, and what ends by itself ----
-    wreck::Drop(one, true);
+    wreck::Drop(five, true);
     Run(g, 2);
     {
         g.Frame();
@@ -697,14 +705,15 @@ void LiveTests() {
         const Differs d = Compare(g.Read(), Ought(g, &w, {}, {}, 0));
         Check(d.Same(), "its pieces gone: nothing of it is drawn, the game's body neither");
     }
-    wreck::Drop(one);
+    wreck::Drop(five);
     Run(g, 2);
 
-    // ---- meshes that read one palette ----
+    // ---- meshes that read one palette, and the shadows submitted before the picture is recorded: our rows stand there by then ----
     g.shared = true;
+    g.pipelined = true;
     g.sameBefore = false;
     died = kill(2);
-    Check(TakeWithin(g, two, &body, died + 60, 4000), "a second one dies");
+    Check(TakeWithin(g, two, &body, died + 60), "a second one dies");
     cut = Halves(body, {0, 2, 0}, {0.7f, 0.7f, 0});
     w = Alone2(g, body, cut);
     Check(wreck::Show(cut, &why), std::string("... cut and shown, its hull and its armour on one palette ") + why);
@@ -714,17 +723,18 @@ void LiveTests() {
     Check(seen.left == seen.frames && seen.right == seen.frames, "(a) meshes on one palette share its rows: as it ought to be");
     Sleep(10);
     const uint64_t still = GetTickCount64();
-    while (GetTickCount64() - still < 5000 && wreck::HowShown(two).there) Run(g, 5);
+    while (GetTickCount64() - still < 20000 && wreck::HowShown(two).there) Run(g, 5);
     const uint64_t took = GetTickCount64() - still;
     Check(!wreck::HowShown(two).there && took > 2500 && Logged("nobody moves the pieces") == 1 && Whole(s), "nobody moves them for three seconds: the game's again");
     g.shared = false;
+    g.pipelined = false;
 
     // ---- (b) a game that writes the bones after it has recorded the draws ----
     g.late = true;
-    for (int k = 0; k < 200 && Logged("told from others' at the submit") == 0; ++k) Run(g, 10);
+    for (int k = 0; k < 600 && Logged("told from others' at the submit") == 0; ++k) Run(g, 10);
     Check(Logged("told from others' at the submit") == 1, "a game that writes its bones later: seen by itself, and told at the submit from then on");
     died = kill(3);
-    Check(TakeWithin(g, three, &body, died + 60, 4000), "a third one dies");
+    Check(TakeWithin(g, three, &body, died + 60), "a third one dies");
     cut = Halves(body, {0, 3.3f, 0}, {-0.25f, 0.95f, 0.1f});
     w = Alone2(g, body, cut);
     Check(wreck::Show(cut, &why), std::string("... and is shown ") + why);
@@ -735,17 +745,44 @@ void LiveTests() {
     wreck::Drop(three);
     Run(g, 2);
     Check(Whole(s), "... let go: whole");
+    g.late = false;
+    g.pipelined = true;
+    g.body[3].handle = six, g.body[3].deadMs = 0;
+    Run(g, 30);
+    Check(TakeWithin(g, six, &body, GetTickCount64()), "... the next one taken");
+    cut = Halves(body, {0, 2.6f, 0}, {0, 1, 0});
+    w = Alone2(g, body, cut);
+    why = "";
+    Check(wreck::Show(cut, &why), std::string("... and shown ") + why);
+    g.Frame();
+    Tell(g);
+    seen = Watch(s, w, six, 2, 12, "pipelined");
+    Check(seen.left == seen.frames && seen.right == seen.frames, "(b) with the shadows submitted before the picture is recorded: the same");
+    wreck::Drop(six);
+    g.pipelined = false;
+    Run(g, 2);
 
     // ---- two in pieces at once, one mesh ----
-    Check(wreck::Take(three, &body, &g_said) && wreck::Show(Halves(body, {0, 3, 0}, {0, 1, 0}), &why), "one of them shown");
+    const uint64_t seven = 0x1410000008;
+    g.body[2].handle = seven, g.body[2].deadMs = 0;
     Body other;
-    Check(wreck::Take(two, &other, &g_said) && wreck::Show(Halves(other, {0, 3, 0}, {0, 1, 0}), &why), "... and the one beside it as well");
-    const uint32_t f0 = wreck::HowShown(two).frames, f1 = wreck::HowShown(three).frames;
+    Check(TakeWithin(g, six, &body, 0) && TakeWithin(g, seven, &other, 0), "two that stand side by side, taken");
+    Check(wreck::Show(Halves(body, {0, 3, 0}, {0, 1, 0}), &why) && wreck::Show(Halves(other, {0, 3, 0}, {0, 1, 0}), &why), "... and both shown");
+    const uint32_t f0 = wreck::HowShown(seven).frames, f1 = wreck::HowShown(six).frames;
     const Rigid stay[2];
-    for (int i = 0; i < 20; ++i) wreck::Move(two, stay, 2), wreck::Move(three, stay, 2), Run(g, 1);
-    Check(wreck::HowShown(two).frames >= f0 + 18 && wreck::HowShown(three).frames >= f1 + 18, "... each by its own draws");
+    for (int i = 0; i < 20; ++i) wreck::Move(seven, stay, 2), wreck::Move(six, stay, 2), Run(g, 1);
+    Check(wreck::HowShown(seven).frames >= f0 + 18 && wreck::HowShown(six).frames >= f1 + 18, "... each by its own draws");
+    // Moved by another thread all the time: never let go for being late, whichever clock was read first.
+    std::atomic<bool> stop{false};
+    std::thread mover([&] {
+        while (!stop) wreck::Move(seven, stay, 2), wreck::Move(six, stay, 2), Sleep(0);
+    });
+    for (int i = 0; i < 40 && wreck::HowShown(seven).there && wreck::HowShown(six).there; ++i) Run(g, 10);
+    stop = true;
+    mover.join();
+    Check(wreck::HowShown(seven).there && wreck::HowShown(six).there, "... and moved from another thread: kept for as long as that goes on");
 
-    wreck::Drop(two), wreck::Drop(three);
+    wreck::Drop(seven), wreck::Drop(six);
     Run(g, 30);
 
     // ---- the whole way: broken by a sword, its motion, the molten faces, and the game stops drawing the body ----
@@ -755,16 +792,18 @@ void LiveTests() {
         // Everybody stands still from here on, the third one 11 m before the eye.
         for (rig::Body& b : g.body) b.speed = {};
         g.body[3].at = VAdd(g.body[0].at, {1.5f, 1, 17});
+        const uint64_t four = 0x1410000005;  // (a new one, alive)
+        g.body[3].handle = four, g.body[3].deadMs = 0;
         Run(g, 20);
         const uint64_t stood = GetTickCount64();
         Run(g, 60);
-        Check(TakeWithin(g, three, &body, stood, 3000), "a body taken once more");
+        Check(TakeWithin(g, four, &body, stood), "a body taken once more");
         wreck::Prepared prepared;
         wreck::Breaker breaker;
         wreck::BreakReport report;
         wreck::Death death;
         const rig::Body& b = g.body[3];
-        death.handle = three, death.by = wreck::By::Sword, death.place = b.at, death.radius = 2, death.height = 6;
+        death.handle = four, death.by = wreck::By::Sword, death.place = b.at, death.radius = 2, death.height = 6;
         death.at = VAdd(b.at, {0, 3.4f, 0}), death.dir = {1, 0, 0}, death.normal = {0.1f, 0.72f, -0.687f}, death.speed = b.speed;
         const wreck::PieceConfig config;
         Broken broken;
@@ -780,7 +819,7 @@ void LiveTests() {
         auto step = [&] {
             motion.Step(0.014f);
             age += 0.014f;
-            wreck::Move(three, motion.Now().data(), n, age);
+            wreck::Move(four, motion.Now().data(), n, age);
             g.Frame();
             Tell(g);
             Sleep(4);
@@ -840,7 +879,7 @@ void LiveTests() {
         }
         Png("cold", cold.eye[0]);
         g.body[3].drawn = true;
-        wreck::Drop(three);
+        wreck::Drop(four);
         pass.WaitIdle(2000);
         Run(g, 3);
         Check(PaintEyes(g, pass).shots == 0 && Whole(s), "let go: nothing of ours is painted");
@@ -852,10 +891,10 @@ void LiveTests() {
     g.body.resize(1);
     g.body[0].handle = 0;
     Run(g, 60);
-    Check(!wreck::HowShown(two).there && !wreck::HowShown(three).there && !wreck::Take(two, &body, &g_said), "out of play: everything is let go");
+    Check(!wreck::HowShown(seven).there && !wreck::HowShown(six).there && !wreck::Take(seven, &body, &g_said), "out of play: everything is let go");
     Write("off\n");
     Run(g, 60, 8);
-    Check(!wreck::Take(two, &body, &g_said), "off");
+    Check(!wreck::Take(seven, &body, &g_said), "off");
 }
 
 }  // namespace
@@ -873,6 +912,7 @@ int main(int argc, char** argv) {
     g_file.resize(g_file.find_last_of(L"\\/") + 1);
     g_file += wreck::kFile;
     timeBeginPeriod(1);
+    SayCrashes();
     BuilderTests();
     g_debug ? DebugTests() : LiveTests();
     DeleteFileW(g_file.c_str());

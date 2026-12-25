@@ -32,7 +32,7 @@ namespace {
 
 // ---- The recording threads ------------------------------------------------------------------------------------------------
 
-void NoteDraw(ListState* l, const lm::IconArgs& a, const DrawId& id, uint64_t key, int at);
+void NoteDraw(ListState* l, const lm::IconArgs& a, const DrawId& id, uint64_t key, int at, bool shown);
 
 // True: the draw is left out of the game's list; what is there instead is recorded already.
 bool Drew(ListState* l, const lm::IconArgs& a) {
@@ -45,12 +45,15 @@ bool Drew(ListState* l, const lm::IconArgs& a) {
         g_full.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    if (const Scene* scene = g_scene.load(std::memory_order_acquire); scene && scene->Has(key) && Swap(l, a, key, at, *scene)) return true;
-    NoteDraw(l, a, id, key, at);
+    const Scene* scene = g_scene.load(std::memory_order_acquire);
+    const bool shown = scene && scene->Has(key);
+    if (shown && Swap(l, a, key, at, *scene)) return true;
+    NoteDraw(l, a, id, key, at, shown);
     return false;
 }
 
-void NoteDraw(ListState* l, const lm::IconArgs& a, const DrawId& id, uint64_t key, int at) {
+// `shown`: a mesh of an enemy in pieces: a pass of it that is not known yet is looked at in any case.
+void NoteDraw(ListState* l, const lm::IconArgs& a, const DrawId& id, uint64_t key, int at, bool shown) {
     const Bound& b = l->b;
     Site& s = g_store->site[at];
     const uint32_t frame = g_frame.load(std::memory_order_relaxed), drawn = s.drawn.load(std::memory_order_relaxed);
@@ -70,7 +73,7 @@ void NoteDraw(ListState* l, const lm::IconArgs& a, const DrawId& id, uint64_t ke
         if (s.looking.load(std::memory_order_relaxed) != frame) {
             if (s.due.load(std::memory_order_relaxed) > frame) return;
             // A mesh is first looked at where the picture is drawn; its other passes only once it is known to be an enemy's.
-            if ((b.pass != Pass::View || !b.targets) && !KeyHot(key, frame)) return s.due.store(frame + 20, std::memory_order_relaxed);
+            if ((b.pass != Pass::View || !b.targets) && !shown && !KeyHot(key, frame)) return s.due.store(frame + 20, std::memory_order_relaxed);
             if (g_looks.load(std::memory_order_relaxed) <= 0) return;
             s.looking.store(frame, std::memory_order_relaxed);
             s.due.store(frame + 30, std::memory_order_relaxed);  // our thread sets the real one
@@ -350,6 +353,14 @@ void ReadCopy(Study& study) {
         c->number = std::move(places);
         Kept& k = Keep();
         std::lock_guard lock(k.mutex);
+        size_t n16 = c->part.bind.size() * (sizeof(V3) + 24) + c->part.index.size() * 4 + c->number.size() * 4;
+        for (const auto& r : c->raw) n16 += r.size();
+        if ((k.bytes += n16) > kMostKept) {  // a long mission with many kinds: from the beginning, those near first
+            k.mesh.clear();
+            k.bytes = n16;
+            study.CopyAgain();
+            m->copied = Copied::Yes;
+        }
         k.mesh[m->key] = std::move(c);
     }
     if (!study.words.copy || m->palette.empty()) return;
@@ -445,8 +456,8 @@ void Upkeep(Study& study, uint64_t now) {
     std::lock_guard lock(k.mutex);
     const size_t had = k.live.size();
     std::erase_if(k.live, [&](const std::shared_ptr<Live>& l) {
-        const bool late = !l->hidden.load(std::memory_order_relaxed) && now - l->movedMs.load(std::memory_order_relaxed) > 3000;
-        const bool gone = l->hidden.load(std::memory_order_relaxed) && now - l->movedMs.load(std::memory_order_relaxed) > 120000;
+        const bool late = !l->hidden.load(std::memory_order_relaxed) && Since(now, l->movedMs.load(std::memory_order_relaxed)) > 3000;
+        const bool gone = l->hidden.load(std::memory_order_relaxed) && Since(now, l->movedMs.load(std::memory_order_relaxed)) > 120000;
         if (late) Log("wreck: nobody moves the pieces of %08X any more: its draws are the game's again", static_cast<unsigned>(l->handle));
         return late || gone;
     });
@@ -657,8 +668,8 @@ void OnEcl(ID3D12CommandQueue* queue, unsigned n, ID3D12CommandList* const* list
     if (any) ReleaseSRWLockExclusive(&g_takeLock);
     if (swaps) {
         const Timed timed{g_writeTicks};
-        const uint32_t frame = g_frame.load(std::memory_order_relaxed);
         AcquireSRWLockExclusive(&g_swapLock);
+        const uint32_t frame = g_frame.load(std::memory_order_relaxed);
         for (unsigned i = 0; i < n; ++i)
             if (ListState* l = lists[i] ? ListOf(lists[i], false) : nullptr; l && l->epoch == epoch && l->swap) WriteSwaps(l, lists[i], frame);
         ReleaseSRWLockExclusive(&g_swapLock);
@@ -864,6 +875,7 @@ bool Show(const Broken& broken, const char** why) {
         g->now.assign(static_cast<size_t>(g->rows) * 12, 0);
         g->before = g->now;
         g->Put(VPlace(pose.rows[0]));
+        g->fromFeet = VSub(VPlace(pose.rows[0]), t->pose->feet);
         for (size_t x = 0; x < member.size(); ++x) {
             const CachedMesh& c = *t->mesh[member[x]];
             const PieceMesh& mesh = made[x];
@@ -903,6 +915,7 @@ bool Show(const Broken& broken, const char** why) {
         live->mesh.push_back(m);
     }
 
+    if (live->mesh.size() > 96) return no("it has too many meshes");  // (four of them must fit into Scene's table)
     // For our own painter: the pieces as they stood at the death, and the faces of the cuts.
     std::vector<PaintVertex> paint;
     std::vector<uint32_t> painted;

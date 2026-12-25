@@ -176,6 +176,9 @@ uint64_t g_startCycles = 0;
 // What it costs, and what was lost.
 std::atomic<uint64_t> g_calls{0}, g_callTicks{0}, g_eclTicks{0}, g_eclMost{0}, g_frames{0}, g_noted{0}, g_lost{0}, g_full{0};
 
+// Milliseconds since `then`. Another thread may have noted its moment after this one looked at the clock: that is 0, not the end of time.
+uint64_t Since(uint64_t now, uint64_t then) { return now > then ? now - then : 0; }
+
 int64_t Ticks() {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);

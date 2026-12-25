@@ -408,7 +408,7 @@ void LiveTests() {
     Until(g, [] { return !LineWith("wreck: KIND", "+0x3844444").empty(); });
     Run(g, 10);
     const std::string lateBones = LineWith("wreck:     bones: root table 1, descriptor 1", "11 x 3x4");
-    Check(Number(lateBones, "not yet in ") > 10 && Number(lateBones, "they were there in ") == 0, "a game that writes the bones after it has recorded the draws: said, and they are read all the same");
+    Check(Number(lateBones, "not yet in ") + Number(lateBones, "bound elsewhere in ") > 10 && Number(lateBones, "they were there in ") == 0, "a game that writes the bones after it has recorded the draws: said, and they are read all the same");
     g.late = false;
     // ---- out of play ----
     g.body.resize(1);
@@ -433,6 +433,7 @@ int main(int argc, char** argv) {
     g_file.resize(g_file.find_last_of(L"\\/") + 1);
     g_file += wreck::kFile;
     timeBeginPeriod(1);
+    SayCrashes();
     WordTests();
     MatrixTests();
     WhoseTests();

@@ -40,6 +40,32 @@ inline void Check(bool ok, const std::string& what) {
     if (!ok) ++g_failures;
 }
 
+// A crash says where: the module and the way there, as offsets for the linker's map or a debugger.
+inline LONG WINAPI Crashed(EXCEPTION_POINTERS* e) {
+    std::printf("CRASHED: %08lX at ", e->ExceptionRecord->ExceptionCode);
+    void* at[24] = {};
+    auto say = [](void* p) {
+        HMODULE m = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(p), &m) && m) GetModuleFileNameA(m, name, MAX_PATH);
+        const char* s = std::strrchr(name, '\\');
+        std::printf("%s+0x%llX ", s ? s + 1 : name, static_cast<unsigned long long>(reinterpret_cast<uint64_t>(p) - reinterpret_cast<uint64_t>(m)));
+    };
+    say(e->ExceptionRecord->ExceptionAddress);
+    if (e->ExceptionRecord->NumberParameters > 1) std::printf("(%s 0x%llX)", e->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading", static_cast<unsigned long long>(e->ExceptionRecord->ExceptionInformation[1]));
+    std::printf("\n  by way of ");
+    const USHORT n = CaptureStackBackTrace(0, 24, at, nullptr);
+    for (USHORT i = 0; i < n; ++i) say(at[i]);
+    std::printf("\n");
+    std::fflush(stdout);
+    TerminateProcess(GetCurrentProcess(), 3);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+inline void SayCrashes() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    SetUnhandledExceptionFilter(&Crashed);
+}
+
 // ---- The stand-ins ---------------------------------------------------------------------------------------------------------
 
 inline bool g_verbose = false;
@@ -247,6 +273,7 @@ struct Game {
     ComPtr<ID3D12CommandAllocator> ownAlloc;
     ComPtr<ID3D12GraphicsCommandList> ownList;
     bool sameBefore = false;  // the last frame's bones are bound where that frame had them, not copied anew
+    bool pipelined = false;   // the shadows' list is submitted before the picture's is recorded
     bool shared = false;      // all meshes of a body with as many bones read one palette
     uint64_t sceneVa = 0;
     V3 head{0, 8, 0};         // the eye, from the player's feet
@@ -264,6 +291,7 @@ struct Game {
     double t = 0;
     bool late = false;    // the bones are written after the lists are recorded, just before they are submitted
     std::vector<std::pair<uint64_t, std::vector<uint8_t>>> owed;
+    std::vector<std::pair<UINT, Cbv>> owedSlots;
     std::function<void()> beforeSubmit;
 
     ComPtr<ID3D12Resource> Buffer(D3D12_HEAP_TYPE type, uint64_t bytes) {
@@ -651,7 +679,8 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = float4(i.wen
         for (UINT i = 0; i < 4; ++i) {
             const D3D12_CONSTANT_BUFFER_VIEW_DESC d{c[i].va, c[i].size};
             device->CreateConstantBufferView(&d, {heap->GetCPUDescriptorHandleForHeapStart().ptr + static_cast<SIZE_T>(slotAt + i) * step});
-            slots[slotAt + i] = c[i];
+            if (late) owedSlots.push_back({slotAt + i, c[i]});  // (the module's view of the heap; the card's is there)
+            else slots[slotAt + i] = c[i];
         }
         slotAt += 4;
         return slotAt - 4;
@@ -695,18 +724,28 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = float4(i.wen
             for (const Work& x : work) Draw(l, *x.mesh, x.slot);
             l->Close();
         };
-        std::thread other(record, 0);
-        record(1);
-        other.join();
-        for (const auto& o : owed) std::memcpy(ringCpu + (o.first - ringVa), o.second.data(), o.second.size());
-        owed.clear();
-        if (beforeSubmit) beforeSubmit();
-        for (int k = 0; k < 2; ++k) {
+        auto submit = [&](int k) {
             ID3D12CommandList* lists[] = {list[k].Get()};
             rv::wreck::OnEcl(queue.Get(), 1, lists, &RawSubmit, &RawSignal);
             order.push_back(k);
             queue->ExecuteCommandLists(1, lists);
+        };
+        if (pipelined) {
+            record(0);
+            submit(0);
+            record(1);
+        } else {
+            std::thread other(record, 0);
+            record(1);
+            other.join();
         }
+        for (const auto& o : owed) std::memcpy(ringCpu + (o.first - ringVa), o.second.data(), o.second.size());
+        owed.clear();
+        for (const auto& o : owedSlots) slots[o.first] = o.second;
+        owedSlots.clear();
+        if (beforeSubmit) beforeSubmit();
+        if (!pipelined) submit(0);
+        submit(1);
         Wait();
         rv::wreck::OnPresent();
     }
