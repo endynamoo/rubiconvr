@@ -55,6 +55,7 @@
 #include "blade/BladeDraw.h"
 #include "common/Switches.h"
 #include "slash/SwordSlash.h"
+#include "sparks/Sparks.h"
 #include "carry/Carry.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
@@ -771,6 +772,7 @@ void TellSword(const Solution& s) {
                                          {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
     blade::draw::AfterSolve(s, blocks);
     slash::AfterSolve(s);  // where its cut is (docs/SWORD-SLASH.md)
+    sparks::AfterSolve(s, blocks);  // what flies from it (docs/SPARKS.md)
 }
 
 inline constexpr double kCalmSeconds = 1.0;  // after a shot, a slash or a reload

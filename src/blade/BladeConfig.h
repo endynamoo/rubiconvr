@@ -44,6 +44,12 @@ struct Config {
     float swingRest = 0;                  // s after a swing: a stroke that starts sooner is part of it (0: each counts)
     float swingMost = 0.9f;               // s: ... for so long after it was counted, and no longer
     float swingWait = 0;                  // s after the sword's last swing: it waits for a cut that belongs to it
+    // The stab: the hand against the AC's eyes, along the blade, the game's metres (8.19 of them are one of the player's).
+    bool stab = false;
+    float stabFrom = 10, stabEnd = 4;     // m/s: starts, ends
+    float stabFull = 25;                  // m/s: a full one, 3 m/s of the player's hand
+    float stabReach = 1.5f;               // metres the hand goes that way before it counts, 18 cm of the player's
+    float stabStray = 0.6f;               // of its way ahead: so much may go aside (31 degrees)
     float handMost = 15;                  // the PLAYER's hand, m/s: faster is the tracking, not an arm
     bool log = true;                      // the line a second
     sword::Config sword;                  // the game's sword: its own rules over all this (blade/Sword.h)
@@ -102,13 +108,16 @@ inline ConfigParse ParseConfig(std::string_view text) {
         {"swing_full", &c.swingFull, 1, 2000},      {"swing_sweep", &c.swingSweep, 0, 100},
         {"swing_rest", &c.swingRest, 0, 3},         {"swing_most", &c.swingMost, 0.1f, 5},
         {"swing_wait", &c.swingWait, 0, 3},
+        {"stab_from", &c.stabFrom, 1, 200},         {"stab_end", &c.stabEnd, 0, 200},
+        {"stab_full", &c.stabFull, 2, 400},         {"stab_reach", &c.stabReach, 0, 20},
+        {"stab_stray", &c.stabStray, 0.05f, 3},
         {"hand_most", &c.handMost, 1, 100},
     };
     struct Switch {
         const char* word;
         bool* to;
     };
-    const Switch switches[] = {{"sim", &c.sim}, {"always", &c.always}, {"any", &c.any}, {"log", &c.log}};
+    const Switch switches[] = {{"sim", &c.sim}, {"always", &c.always}, {"any", &c.any}, {"log", &c.log}, {"stab", &c.stab}};
     struct Way {
         const char* word;
         float v[3];
@@ -180,11 +189,16 @@ inline ConfigParse ParseConfig(std::string_view text) {
     }
     if (c.swingEnd > c.swingFrom) c.swingEnd = c.swingFrom;
     if (c.swingFull < c.swingFrom + 1) c.swingFull = c.swingFrom + 1;
+    if (c.stabEnd > c.stabFrom) c.stabEnd = c.stabFrom;
+    if (c.stabFull < c.stabFrom + 1) c.stabFull = c.stabFrom + 1;
     if (!c.on) {
         r.notes = "off";
         return r;
     }
-    char s[1100], hold[64], type[48] = "";
+    char s[1300], hold[64], type[48] = "", stab[160] = "no stabs";
+    if (c.stab)
+        std::snprintf(stab, sizeof(stab), "a stab from %g m/s of the hand along the blade, over under %g, full at %g, counted after %g m", c.stabFrom,
+                      c.stabEnd, c.stabFull, c.stabReach);
     if (c.slashHold < 0) std::snprintf(hold, sizeof(hold), "no hold reaches the game");
     else std::snprintf(hold, sizeof(hold), "held %g s is the game's own slash", c.slashHold);
     if (c.type >= 0) std::snprintf(type, sizeof(type), " and type %d", c.type);
@@ -192,11 +206,11 @@ inline ConfigParse ParseConfig(std::string_view text) {
     std::snprintf(s, sizeof(s),
                   "on; %s %s%s; a pull (past %.2f, back under %.2f) switches it, %s; %g m long, %g wide, out along (%.2f ahead, %.2f up, "
                   "%.2f right) from (%.2f, %.2f, %.2f) of the weapon bone, out in %g s, in in %g s; costs %g %% of the energy a second and "
-                  "%g %% to light; damage x%g; a swing from %g m/s, over under %g, full at %g, counted after %g m, the next one %g s after its end; a hand over %g m/s is the "
+                  "%g %% to light; damage x%g; a swing from %g m/s, over under %g, full at %g, counted after %g m, the next one %g s after its end; %s; a hand over %g m/s is the "
                   "tracking; a controller gone %g s puts it out%s%s",
                   which, c.any ? "weapon, ANY weapon" : "melee weapon", type, c.press, c.release, hold, c.tuning.length, c.tuning.width,
                   c.axis[0], c.axis[1], c.axis[2], c.root[0], c.root[1], c.root[2], c.outTime, c.inTime, c.tuning.drainShare * 100,
-                  c.tuning.igniteShare * 100, c.tuning.damage, c.swingFrom, c.swingEnd, c.swingFull, c.swingSweep, c.swingRest, c.handMost, c.lost,
+                  c.tuning.igniteShare * 100, c.tuning.damage, c.swingFrom, c.swingEnd, c.swingFull, c.swingSweep, c.swingRest, stab, c.handMost, c.lost,
                   c.sim ? "; SIM: no energy taken, nothing hit" : "", c.always ? "; ALWAYS lit" : "");
     r.notes = c.sword.on ? "the GAME'S SWORD: " + sword::Notes(c.sword) + "; " + s : s;
     return r;

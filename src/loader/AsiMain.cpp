@@ -19,6 +19,7 @@
 #include "body/Vrik.h"
 #include "blade/BladeDraw.h"
 #include "slash/SwordSlash.h"
+#include "sparks/Sparks.h"
 #include "bridge/Bridge.h"
 #include "carry/Carry.h"
 #include "carry/CarrySound.h"
@@ -28,6 +29,7 @@
 #include "common/Switches.h"
 #include "director/DirectorLive.h"
 #include "effect/SwordEffect.h"
+#include "wreck/DeathWatchLive.h"
 #include "wreck/EnemyMesh.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
@@ -220,6 +222,7 @@ DWORD WINAPI MainThread(LPVOID) {
         // In both eyes (blade/BladeDraw.h); the word `test` in the same file draws one without a melee weapon.
         rv::blade::draw::Start(&rv::blade::Latest);
         rv::slash::Start();  // the slash along the real cut, behind rubiconvr_sword_slash.txt (docs/SWORD-SLASH.md)
+        rv::sparks::Start();  // the sword's sparks, behind rubiconvr_sparks.txt (docs/SPARKS.md)
     }
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
@@ -266,6 +269,8 @@ DWORD WINAPI MainThread(LPVOID) {
     // The energy blade's hits (docs/BLADE.md): what the swung blade goes through, and the AP it takes; only while
     // rubiconvr_blade.txt next to the game's exe says so (blade/BladeHits.h; re-read live). Data through the bridge only.
     rv::blade::hits::Start();
+    // Who died, by what, from where (wreck/DeathWatchLive.h, docs/WRECK.md): the word `deaths` in rubiconvr_wreck.txt. It only reads.
+    rv::wreck::deaths::Start((ExeDir() + rv::wreck::kFile).c_str());
     // The momentum behind a sword swing (push/SwordPush.h, docs/SWORD-PUSH.md): each one moves the AC at the enemy; only while
     // rubiconvr_sword_push.txt is next to the game's exe (re-read live). Data through the bridge only.
     rv::swordpush::Start();

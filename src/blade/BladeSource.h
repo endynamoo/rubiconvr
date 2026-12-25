@@ -53,6 +53,9 @@ public:
         fresh_ = b && t.now - b->tickMs < 2000;
         if (b) arm_ = ArmOf(*b);
         Heard h = watch_.Step(b, refused, t.now, t.playing);
+        // In something without a hit that counts: it fries, and the hand feels it saw (blade/BladeRide.h Grind).
+        const float grind = t.playing && h.hum.lit > 0 ? ride.grind : 0.0f;
+        h.hum.burn = std::max(h.hum.burn, 0.85f * grind);
 
         // Where the beam is: along the controller's ray, as long as it is out.
         const sound::Where& w = *t.where;
@@ -80,7 +83,7 @@ public:
         for (int i = 0; i < h.count; ++i) {
             const Heard::One& o = h.one[i];
             if (heard) {
-                const bool out = o.cue == synth::Cue::Swing || o.cue == synth::Cue::Hit;  // out on the beam, or in the hand
+                const bool out = o.cue == synth::Cue::Swing || o.cue == synth::Cue::Stab || o.cue == synth::Cue::Hit;  // out on the beam, or in the hand
                 mixer_.Play(pcm_[static_cast<int>(o.cue)][takes_.Next(static_cast<int>(o.cue))], out ? 1 : 0, static_cast<int>(o.cue),
                             takes_.Rate() * o.rate, o.gain * Group(cfg, o.cue));
             }
@@ -88,7 +91,7 @@ public:
             t.hands->Start(arm_, hit && killed ? reload::feel::Of(feel::kKill) : FeelOf(o.cue), cfg.haptics * o.gain, t.now);
             if (hit) t.hands->Start(arm_ ^ 1, reload::feel::Of(feel::kHitOther), cfg.haptics * o.gain, t.now);
         }
-        t.hands->Hum(arm_, cfg.haptics * HumFeel(h.hum));
+        t.hands->Hum(arm_, cfg.haptics * std::max(HumFeel(h.hum), GrindFeel(grind, t.now)));
         const bool boost = ride.boost && t.playing;
         const float carried = t.playing ? std::max(cfg.haptics * PullFeel(ride.pull), boost ? cfg.hapticsBoost * kBoostFeel : 0.0f) : 0.0f;
         for (int hand = 0; hand < 2; ++hand) {
@@ -123,7 +126,7 @@ public:
 
 private:
     static float Group(const SoundConfig& c, synth::Cue cue) {
-        return cue == synth::Cue::Swing ? c.swing : cue == synth::Cue::Hit ? c.hit : c.power;
+        return cue == synth::Cue::Swing || cue == synth::Cue::Stab ? c.swing : cue == synth::Cue::Hit ? c.hit : c.power;
     }
     sound::Pcm pcm_[synth::kCues][synth::kTakes];
     int made_ = 0, arm_ = 0;

@@ -47,7 +47,28 @@ struct Seen {
     P3 at;                // on the beam, in the world
     bool killed = false;
     bool taken = false;   // AP was taken; false: `hits log`, or it was refused
+    P3 in;                // where the beam goes into the enemy, toward its root
 };
 bool Latest(int arm, Seen* out);
+
+// The last enemies the blade has killed, the newest first: `Latest` keeps one hit an arm, and a swing can go through two enemies at once.
+// For wreck/DeathWatch.cpp. Any thread, never waits. How many.
+struct Killed {
+    uint64_t tickMs = 0;
+    uint64_t handle = 0;
+    P3 at;                // on the beam, in the world
+    float level = 0;      // Blade::swing at the hit
+    int arm = 0;
+};
+inline constexpr int kMostKilled = 4;
+int LastKilled(Killed out[kMostKilled]);
+
+// The lit blade is in an enemy's capsule now, whether that takes AP or not: the newest such look, for the sparks (sparks/Sparks.cpp).
+struct Touch {
+    uint64_t tickMs = 0;
+    P3 at, in;            // as in Seen
+    float depth = 0;      // 0 grazed .. 1 through the middle
+};
+bool Touching(int arm, Touch* out);
 
 }  // namespace rv::blade::hits

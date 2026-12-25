@@ -1046,6 +1046,33 @@ void Drawing(const std::string& folder) {
         Check(Red(g, cut, l.x, l.y) == 0 && Red(g, cut, r.x, r.y) > 250 && Red(g, beyond, l.x, l.y) > 250, "without a depth the AC's own arm before it hides it, one behind it does not");
     }
     {
+        // Its tip in the ground (seen on 2026-12-25 with the sparks: a hard dark disc where the buried part was): what is above the ground
+        // shines all around the place it goes in, without an edge.
+        const Eye& e = eyes[0];
+        const float down = 3;  // metres, the ground under the eye
+        const V3 root = seen(-1.0f, -1.2f, 6.5f), tip = seen(0.8f, -4.8f, 9.5f), in = seen(-0.1f, -3.0f, 8.0f);
+        Scene ground = black;
+        for (UINT y = 0; y < g.h; ++y)
+            for (UINT x = 0; x < g.w; ++x) {
+                const float up = (1 - 2 * (static_cast<float>(y) + 0.5f) / static_cast<float>(g.h)) / e.p11;
+                if (up < -1e-3f) ground.metres[static_cast<size_t>(y) * g.w + x] = std::min(9000.0f, down / -up);
+            }
+        const std::vector<uint8_t> s = Draw(g, pass, ground, e, One(root, tip)), air = Draw(g, pass, black, e, One(root, tip));
+        const Px c = Where(g, e, in), t = Where(g, e, seen(0.45f, -4.1f, 8.92f));
+        if (!folder.empty()) WriteRow(folder + "/blade_in_the_ground.png", g, {s, air});
+        int step = 0, dark = 255;
+        for (int y = static_cast<int>(c.y) - 60; y <= static_cast<int>(c.y) + 60; ++y)
+            for (int x = static_cast<int>(c.x) - 60; x <= static_cast<int>(c.x) + 60; ++x) {
+                const uint8_t* i = &s[(static_cast<size_t>(y) * g.w + static_cast<size_t>(x)) * 4];
+                if (i[0] > 40 || i[4] > 40 || i[g.w * 4] > 40) continue;  // the core has an edge of its own
+                step = std::max({step, std::abs(i[2] - i[6]), std::abs(i[2] - i[g.w * 4 + 2])});
+                if (std::hypot(static_cast<float>(x) - c.x, static_cast<float>(y) - c.y) < 25) dark = std::min<int>(dark, i[2]);
+            }
+        const int buried = s[(static_cast<size_t>(t.y) * g.w + static_cast<size_t>(t.x)) * 4], open = air[(static_cast<size_t>(t.y) * g.w + static_cast<size_t>(t.x)) * 4];
+        std::printf("      its tip in the ground: from pixel to pixel at most %d of blue, the darkest place around it %d; the buried core %d, without the ground %d\n", step, dark, buried, open);
+        Check(step < 32 && dark > 20 && buried < 40 && open > 200, "with its tip in the ground: the core ends there, and its light goes all the way round without an edge");
+    }
+    {
         // The trail: as wide as the swing, brighter with it; two blades; the flash.
         const Eye& e = eyes[0];
         auto fan = [&](float swing) {
