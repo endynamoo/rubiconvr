@@ -38,8 +38,11 @@ inline V3 VPlace(const M34& m) { return {m.m[0][3], m.m[1][3], m.m[2][3]}; }
 struct Words {
     bool probe = false;   // look and write to the log
     bool copy = false;    // ... and copy each kind's meshes out of the card's memory once, and say what they are
+    bool pieces = false;  // the meshes and the poses of the enemies near are kept ready (Take), and pieces can be drawn (Show)
+    int way = 0;          // how a dead one's draws are told from others': 0 what the draws themselves say, 1 as they are recorded, 2 at the submit
     float range = 200;    // metres: enemies further off are not looked at
     std::string unknown;  // the first word not understood
+    bool Any() const { return probe || pieces; }
 };
 inline Words ParseWords(std::string_view text) {
     Words w;
@@ -60,7 +63,9 @@ inline Words ParseWords(std::string_view text) {
     for (size_t i = 0; i < word.size(); ++i) {
         if (word[i] == "probe") w.probe = true;
         else if (word[i] == "copy") w.copy = true;
-        else if (word[i] == "off") w.probe = w.copy = false;
+        else if (word[i] == "pieces") w.pieces = true;
+        else if (word[i] == "way" && i + 1 < word.size()) w.way = word[i + 1] == "recorded" ? 1 : word[i + 1] == "submitted" ? 2 : 0, ++i;
+        else if (word[i] == "off") w.probe = w.copy = w.pieces = false;
         else if (word[i] == "range" && i + 1 < word.size()) {
             char* stop = nullptr;
             const float v = std::strtof(word[++i].c_str(), &stop);
@@ -248,6 +253,29 @@ inline void ReadLanes(const FormatInfo& f, const uint8_t* p, float out[4]) {
     }
 }
 
+// Joints: whole numbers, also where the format is one that a shader would read as 0..1.
+inline float JointScale(const FormatInfo& f) { return f.kind != 'n' ? 1.0f : f.bits == 8 ? 255.0f : f.bits == 16 ? 65535.0f : 1.0f; }
+inline void ReadJoints(const FormatInfo& f, const uint8_t* p, float out[4]) {
+    ReadLanes(f, p, out);
+    for (int i = 0; i < f.lanes; ++i) out[i] = std::floor(out[i] * JointScale(f) + 0.5f);
+}
+inline void WriteJoints(const FormatInfo& f, const float in[4], uint8_t* p) {
+    for (int i = 0; i < f.lanes; ++i) {
+        const uint32_t v = static_cast<uint32_t>(in[i]);
+        if (f.bits == 8) p[i] = static_cast<uint8_t>(v);
+        else if (f.bits == 16 && f.kind != 'f') {
+            const uint16_t s = static_cast<uint16_t>(v);
+            std::memcpy(p + i * 2, &s, 2);
+        } else if (f.bits == 32 && f.kind != 'f') {
+            std::memcpy(p + i * 4, &v, 4);
+        } else if (f.bits == 32) {
+            std::memcpy(p + i * 4, &in[i], 4);
+        }
+    }
+}
+// Whether joints can be read and written in it.
+inline bool JointFormat(const FormatInfo& f) { return f.lanes && f.bits != 10 && !(f.bits == 16 && f.kind == 'f') && f.kind != 's'; }
+
 inline constexpr int kSlots = 4;     // vertex buffers looked at
 struct Lane {
     bool there = false;
@@ -293,6 +321,8 @@ inline bool FormOf(const InputElement* e, int n, VertexForm* out) {
         if (e[i].index < 2 && (NameIs(e[i].name, "BLENDWEIGHT") || NameIs(e[i].name, "BLENDWEIGHTS"))) v.weights[e[i].index] = l;
     }
     *out = v;
+    for (const Lane& l : v.joints)
+        if (l.there && !JointFormat(l.info)) return false;
     return v.place.there && v.place.info.lanes >= 3;
 }
 
@@ -396,7 +426,7 @@ inline bool Decode(const MeshBytes& b, const VertexForm& v, Part* part, MeshFact
             for (int k = 0; k < 2; ++k) {
                 if (!v.joints[k].there) continue;
                 float j[4], g[4] = {1, 0, 0, 0};
-                lanes(v.joints[k], j);
+                ReadJoints(v.joints[k].info, b.vertex[v.joints[k].slot] + static_cast<size_t>(x) * b.stride[v.joints[k].slot] + v.joints[k].offset, j);
                 if (v.weights[k].there) lanes(v.weights[k], g);
                 else if (k) continue;
                 if (v.weights[k].there && v.weights[k].info.lanes == 3) g[3] = 1 - g[0] - g[1] - g[2];
