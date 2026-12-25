@@ -46,6 +46,7 @@ struct Contact {
     float when = 0;    // 0..1 of the sweep: the first touch
     float depth = 0;   // 0 grazed .. 1 through the middle
     P3 at;             // on the beam, in the world, at the deepest
+    P3 in;             // ... and where the beam goes into the body, toward its root: the wound the pilot sees (sparks/)
 };
 
 inline constexpr float kTouch = 0.02f;       // metres: nearer than this is a touch
@@ -169,7 +170,17 @@ inline Contact Cut(const Stroke& k, const Body& b) {
         }
     }
     c.depth = std::clamp(1 - least / touch, 0.0f, 1.0f);
-    c.at = on + (k.swept ? b.before + (b.now - b.before) * at : b.now);
+    const P3 place = k.swept ? b.before + (b.now - b.before) * at : b.now;
+    c.at = on + place;
+    // A line only goes further from a round body once it has come out of it: halve the way from the deepest place to the root.
+    P3 inside = on, outside, tip;
+    path.At(at, &outside, &tip);
+    if (SegmentGap(outside, outside, q0, q1, nullptr, nullptr) <= touch) inside = outside;  // the root itself is in it
+    for (int i = 0; i < 10; ++i) {
+        const P3 m = (inside + outside) * 0.5f;
+        (SegmentGap(m, m, q0, q1, nullptr, nullptr) <= touch ? inside : outside) = m;
+    }
+    c.in = inside + place;
     return c;
 }
 

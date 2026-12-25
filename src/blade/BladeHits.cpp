@@ -49,6 +49,7 @@ struct KilledList {
     Killed last[kMostKilled];
 };
 stereo::SeqBox<KilledList> g_killed;
+stereo::SeqBox<Touch> g_touch[kArms];
 
 // Swings that arrived: one writer (Land), one reader (our thread).
 constexpr uint32_t kMostArrivals = 8;
@@ -172,6 +173,7 @@ void OnEvent(const HitEvent& e, uint64_t now, const Arrival* came = nullptr) {
     if (e.pay.kind != HitKind::Burn || e.done.killed) {
         l.tickMs = now;
         l.at = e.contact.at;
+        l.in = e.contact.in;
         l.share = e.pay.share > l.share ? e.pay.share : l.share;
         l.killed = l.killed || (e.written && e.done.killed);
         l.taken = e.written;
@@ -269,6 +271,7 @@ DWORD WINAPI Thread(void*) {
             }
             const int n = g_engine.Step(m, t, g_cfg, a, b, now, events, kMostEvents);
             for (int i = 0; i < n; ++i) OnEvent(events[i], now);
+            if (const Contact& c = g_engine.TouchOf(a); c.hit) g_touch[a].Write({now, c.at, c.in, c.depth});
         }
         Arrivals(open, now);
         if (g_cfg.enemies && now - lastLook >= kLookMs) {
@@ -329,6 +332,7 @@ int LastKilled(Killed out[kMostKilled]) {
     return k.count;
 }
 
+bool Touching(int arm, Touch* out) { return arm >= 0 && arm < kArms && out && g_touch[arm].Read(out); }
 bool Latest(int arm, Seen* out) { return arm >= 0 && arm < kArms && out && g_seen[arm].Read(out); }
 
 }  // namespace rv::blade::hits

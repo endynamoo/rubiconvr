@@ -98,6 +98,7 @@ public:
         const bool cuts = tracker_[arm].Next(b, cfg.width * 0.5f + cfg.reach, &k, &restarted);
         const uint64_t gap = last_[arm] && nowMs > last_[arm] ? nowMs - last_[arm] : 0;
         last_[arm] = nowMs;
+        touch_[arm] = Contact{};
         if (!cuts) {
             for (Near& n : near_) n.have[arm] = false;
             return 0;
@@ -128,6 +129,7 @@ public:
             n.have[arm] = true;
             const Contact c = Cut(s, body);
             if (!c.hit) continue;
+            if (!touch_[arm].hit || c.depth > touch_[arm].depth) touch_[arm] = c;
             const HitPay p = book_[arm].Step(rules, b, n.g.handle, c, dt, nowMs);
             if (p.kind == HitKind::None || p.ap <= 0 || count >= most) continue;
             HitEvent e;
@@ -164,7 +166,7 @@ public:
         e->classRva = n->g.classRva;
         e->contact.hit = true;
         e->contact.depth = 1;
-        e->contact.at = at;
+        e->contact.at = e->contact.in = at;
         e->swing = level;
         e->number = number;
         e->landed = true;
@@ -179,6 +181,7 @@ public:
         for (int a = 0; a < kArms; ++a) {
             tracker_[a].Reset();
             book_[a].Reset();
+            touch_[a] = Contact{};
             last_[a] = 0;
         }
     }
@@ -191,6 +194,8 @@ public:
     };
     const std::vector<Near>& Enemies() const { return near_; }
     const bridge::Target* Mine() const { return haveMine_ ? &mine_ : nullptr; }
+    // What the blade of that arm was in at the last Step, the deepest; paid for or not (`hit` false: nothing).
+    const Contact& TouchOf(int arm) const { return touch_[arm & 1]; }
 
 private:
     // The AP: taken, or only named.
@@ -216,6 +221,7 @@ private:
     bool haveMine_ = false;
     StrokeTracker tracker_[kArms];
     HitBook book_[kArms];
+    Contact touch_[kArms];
     uint64_t last_[kArms] = {};
 };
 

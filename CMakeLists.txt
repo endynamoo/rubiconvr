@@ -864,6 +864,15 @@ rv_selftest(wreck_break_selftest)
 rv_selftest(wreck_motion_selftest)
 rv_selftest(death_watch_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end A killed enemy comes apart: the break ---
+# --- The sword's sparks (docs/SPARKS.md) ------------------------------------------------------
+# Behind rubiconvr_sparks.txt (src/sparks/Sparks.h). Pure parts: where a spark is and what a hit throws (SparkMath.h), where the blade is
+# in what the picture shows (SparkContact.h), what happens when (SparkStory.h), the words (SparkConfig.h). sparks_selftest also draws on
+# WARP; --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/sparks/SparkPass.cpp src/sparks/Sparks.cpp)
+rv_selftest(sparks_selftest SOURCES src/sparks/SparkPass.cpp src/slash/SlashPass.cpp src/blade/BladePass.cpp src/common/Log.cpp)
+target_compile_definitions(sparks_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(sparks_selftest PRIVATE d3d12 dxgi)
+# --- end The sword's sparks -------------------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,

@@ -47,6 +47,7 @@ struct Seen {
     P3 at;                // on the beam, in the world
     bool killed = false;
     bool taken = false;   // AP was taken; false: `hits log`, or it was refused
+    P3 in;                // where the beam goes into the enemy, toward its root
 };
 bool Latest(int arm, Seen* out);
 
@@ -61,5 +62,13 @@ struct Killed {
 };
 inline constexpr int kMostKilled = 4;
 int LastKilled(Killed out[kMostKilled]);
+
+// The lit blade is in an enemy's capsule now, whether that takes AP or not: the newest such look, for the sparks (sparks/Sparks.cpp).
+struct Touch {
+    uint64_t tickMs = 0;
+    P3 at, in;            // as in Seen
+    float depth = 0;      // 0 grazed .. 1 through the middle
+};
+bool Touching(int arm, Touch* out);
 
 }  // namespace rv::blade::hits
