@@ -142,7 +142,7 @@ public:
         // Who died since the last look, and who is worth writing down: the nearest few.
         for (const Person& p : now) {
             if (!p.deadMs || std::any_of(deaths_.begin(), deaths_.end(), [&](const DeathStory& d) { return d.who.c.handle == p.c.handle && d.who.deadMs == p.deadMs; })) continue;
-            if (std::find(told_.begin(), told_.end(), p.c.handle) != told_.end() || p.away > words.range || nowMs - p.deadMs > 1000) continue;
+            if (std::find(told_.begin(), told_.end(), p.c.handle) != told_.end() || p.away > words.range || nowMs - p.deadMs > 3000) continue;
             Died(p);
         }
         for (DeathStory& d : deaths_)

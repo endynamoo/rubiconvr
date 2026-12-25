@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "wreck/PieceConfig.h"
 #include "wreck/WreckTypes.h"
 
 namespace rv::wreck::draws {
@@ -44,22 +45,35 @@ struct Words {
     std::string unknown;  // the first word not understood
     bool Any() const { return probe || pieces; }
 };
+// The file is shared: a line that begins with a word of the break, the motion or the watch on deaths is theirs.
+inline bool OthersWord(const std::string& word) {
+    if (word == "deaths" || word == "stab") return true;
+    for (const PieceWord& p : kPieceWords)
+        if (word == p.word) return true;
+    return false;
+}
 inline Words ParseWords(std::string_view text) {
     Words w;
-    std::vector<std::string> word;
+    std::vector<std::string> word, line;
     std::string now;
     bool comment = false;
     auto end = [&] {
-        if (!now.empty()) word.push_back(now);
+        if (!now.empty()) line.push_back(now);
         now.clear();
     };
+    auto lineEnd = [&] {
+        end();
+        if (!line.empty() && !OthersWord(line[0])) word.insert(word.end(), line.begin(), line.end());
+        line.clear();
+        comment = false;
+    };
     for (const char c : text) {
-        if (c == '\n') comment = false;
+        if (c == '\n') lineEnd();
         if (c == '#') comment = true;
         if (comment || static_cast<unsigned char>(c) <= ' ' || static_cast<unsigned char>(c) >= 0x80) end();
         else now += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
     }
-    end();
+    lineEnd();
     for (size_t i = 0; i < word.size(); ++i) {
         if (word[i] == "probe") w.probe = true;
         else if (word[i] == "copy") w.copy = true;

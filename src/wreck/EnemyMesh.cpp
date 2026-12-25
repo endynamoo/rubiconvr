@@ -419,7 +419,9 @@ void StepCopy(Study& study, uint32_t frame, bool wanted) {
             const int landed = g_copy->Landed();
             if (landed < 0) broken = true;
             if (landed <= 0) return;
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             ReadCopy(study);
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
             g_copy->Done();
             return;
         }
@@ -596,8 +598,7 @@ void Start() {
     g_armed.store(true, std::memory_order_release);
     Log("wreck: %ls is there: the enemies' draws can be looked at (needs native stereo's hooks: rubiconvr_native.txt)", kFile);
     std::thread([] {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        Main();
+        Main();  // at the usual priority: it sleeps nearly always, but set aside for a second it would miss a death (decoding a mesh is below it)
     }).detach();
 }
 
