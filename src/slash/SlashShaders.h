@@ -48,10 +48,103 @@ struct Pixel {
 
 static const float3 kNo = float3(0, 0, 0);
 
+// A stab (docs/SWORD-SLASH.md "A stab"): L is the way the blade went in. A lance of light along it, a ring that opens around the
+// point, and what flies goes ahead in the air, or back out of the wound.
+Strip StabPiece(uint i, float t, float arm, float k, float thick, float3 C, float3 L, float3 N, float3 A) {
+    Strip s;
+    s.a = s.b = kNo;
+    s.core = 0;
+    s.glow = s.white = s.green = 0;
+    s.hot = 1;
+    s.ends = 0;
+    s.left = 1;
+    float front = lerp(-1.0, 1.0, saturate(t / 0.045)), hit = sDown.w;
+    if (i == 0) {  // the lance: broad in its middle, a point ahead
+        float on = 1.0 - smoothstep(0.05, 0.20, t);
+        s.a = C - L * arm * 0.8;
+        s.b = C + L * arm * front;
+        s.core = float2(0.12, 0.30) * thick * (0.3 + 0.7 * on);
+        s.glow = 1.3 * thick;
+        s.white = 3.2 * on;
+        s.green = 0.9 * on;
+        s.ends = float2(0.55, 0.35);
+        return s;
+    }
+    if (i == 1) {  // what stays of it: a hairline
+        s.a = C - L * arm * 0.8;
+        s.b = C + L * arm * front;
+        s.core = thick * (0.014 + 0.10 * exp(-t / 0.09));
+        s.glow = thick * (0.28 + 0.9 * exp(-t / 0.12));
+        s.white = 2.6 * exp(-t / 0.36);
+        s.green = 1.2 * exp(-t / 0.16) + 0.08;
+        s.hot = 1.0 - 0.60 * smoothstep(0.15, 0.80, t);
+        s.ends = 0.35;
+        s.left = float2(1.0 - smoothstep(0.35, 0.70, t), 1.0 - smoothstep(0.62, 0.90, t));
+        return s;
+    }
+    if (i == 2) {
+        float on = hit * (1.0 - smoothstep(0.04, 0.26, t));
+        s.a = s.b = C;
+        s.core = 0.46 * k * (0.4 + 0.6 * on);
+        s.glow = 3.6 * k;
+        s.white = 4.0 * on;
+        s.green = 1.3 * on;
+        return s;
+    }
+    i -= 3;
+    if (i < 26) {  // the ring: each part fades into the next over half its length, so no joint is seen
+        // Plasma, not a hoop: broken, ragged, and gone before it is a circle one could look at.
+        float on = (1.0 - smoothstep(0.07, 0.34, t)) * (0.12 + 1.1 * Rnd(i, 45) * Rnd(i / 4, 46)), open = 1.0 - exp(-t / 0.11);
+        float r = k * (0.35 + (3.0 + 1.4 * hit) * open) * (1.0 + 0.10 * Way(i / 3, 47) * open), step1 = 6.2831853 / 26.0;
+        float a0 = (float(i) - 0.5) * step1, a1 = (float(i) + 1.5) * step1;
+        float3 mid = C - L * k * 0.5 * open * hit;
+        s.a = mid + (N * cos(a0) + A * sin(a0)) * r;
+        s.b = mid + (N * cos(a1) + A * sin(a1)) * r;
+        s.core = thick * (0.03 + 0.12 * exp(-t / 0.08));
+        s.glow = thick * (0.35 + 0.5 * open);
+        s.white = 2.4 * on;
+        s.green = 1.3 * on;
+        s.hot = 0.55 * saturate(on);
+        s.ends = 0.5;
+        return s;
+    }
+    i -= 26;
+    if (i < 110) {  // sparks: a narrow cone ahead, or a wide one back out of the wound
+        float life = 0.18 + 0.50 * Rnd(i, 11), age = t - 0.02, on = saturate(1.0 - age / life) * step(0.0, age) * step(Rnd(i, 12), sColour.w * (0.45 + 0.55 * hit));
+        float turn = 6.2831853 * Rnd(i, 15), wide = lerp(0.22, 0.85, hit) * sqrt(Rnd(i, 16));
+        float3 way = normalize(L * lerp(1.0, -1.0, hit) + (N * cos(turn) + A * sin(turn)) * wide);
+        float far = (5.0 + 26.0 * Rnd(i, 17)) * (1.0 - exp(-3.5 * max(age, 0.0))) / 3.5;
+        float3 p = C + way * far * k + sDown.xyz * 1.6 * age * age * k;
+        s.a = p - way * k * (0.15 + 1.5 * Rnd(i, 20) * Rnd(i, 33)) * (0.25 + 0.75 * on);
+        s.b = p;
+        s.core = k * 0.017;
+        s.glow = k * 0.10;
+        s.white = 3.0 * sqrt(on);
+        s.green = 0.3 * on;
+        s.ends = float2(0.6, 0.05);
+        return s;
+    }
+    i -= 110;
+    if (i < 70) {  // glowing balls out of the wound, falling; in the air only a few
+        float life = 0.28 + 0.45 * Rnd(i, 21), age = t - 0.045, on = saturate(1.0 - age / life) * step(0.0, age) * step(Rnd(i, 22), sColour.w * (0.2 + 0.8 * hit));
+        float turn = 6.2831853 * Rnd(i, 24);
+        float3 way = normalize(L * lerp(1.0, -0.8, hit) + (N * cos(turn) + A * sin(turn)) * (0.3 + 0.9 * Rnd(i, 26)));
+        float far = (3.0 + 30.0 * Rnd(i, 27) * Rnd(i, 28)) * (1.0 - exp(-4.0 * max(age, 0.0))) / 4.0;
+        s.a = s.b = C + way * far * k + sDown.xyz * (2.6 * age * age + 0.2 * age) * k;
+        s.core = k * (0.026 + 0.105 * Rnd(i, 30) * Rnd(i, 31)) * sqrt(on);
+        s.glow = s.core.x * 2.6 + 0.10 * k;
+        s.white = 3.0 * (on > 0.0 ? 1.0 : 0.0);
+        s.green = 0.9 * on;
+        return s;
+    }
+    return s;  // no lightning: the ring is enough
+}
+
 Strip Piece(uint i) {
     Strip s;
     float t = sNormal.w, arm = sCentre.w, k = sSeed.y, thick = sLine.w;  // arm: half its length
     float3 C = sCentre.xyz, L = sLine.xyz, N = sNormal.xyz, A = sAway.xyz;
+    if (sSeed.z > 0.5) return StabPiece(i, t, arm, k, thick, C, L, N, A);
     // It runs along its line in the first moment.
     float front = lerp(-1.0, 1.0, saturate(t / 0.055));
     s.a = s.b = kNo;
@@ -187,7 +280,7 @@ Pixel SlashVS(uint id : SV_VertexID, uint piece : SV_InstanceID) {
     o.pos = float4(p.x * lens.x, p.y * lens.y, 0.5 * p.z, p.z);
     o.at = float3(c.y * most, c.x > 0.5 ? whole + most : -most, p.z);
     o.size = float4(whole, s.glow, s.core);
-    o.light = float4(s.white, s.green, s.hot, piece == 0 ? 1.0 : 0.0);
+    o.light = float4(s.white, s.green, s.hot, piece == 0 && sSeed.z < 0.5 ? 1.0 : 0.0);
     o.ends = float4(s.ends, s.left);
     return o;
 }

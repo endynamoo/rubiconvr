@@ -219,7 +219,9 @@ void Scrapes() {
     }
     Check(fresh >= 18 && fresh <= 25 && total >= 138 && total <= 148 && stream.Touches() == 1, "a touch: some at once, then its trickle, whatever the frames are");
     t.real -= 0.02;
-    Check(!stream.Step(t, {}, &what, &n), "an older answer that comes late is nothing");
+    t.at.x = 3;
+    Check(!stream.Step(t, {}, &what, &n) && n == 0, "an older answer that comes late is nothing");
+    t.at.x = 0;
     t.real = 2.05;
     t.on = false;
     stream.Step(t, {}, &what, &n);
@@ -449,7 +451,10 @@ struct Sim {
     Told Step() {
         ++in.frame;
         in.at += 1 / static_cast<double>(hz);
-        in.seat.at = in.seat.at + travel * (1 / hz);
+        const V3 way = travel * (1 / hz);
+        in.seat.at = in.seat.at + way;
+        in.b.root = P(V(in.b.root) + way);  // the sword goes with the AC
+        in.b.tip = P(V(in.b.tip) + way);
         const Told t = story.Step(in, c);
         in.hit = in.killed = false;
         if (t.burst) told.push_back(t);
@@ -511,7 +516,8 @@ void Happens() {
         double away = 0;
         for (int i = 0; i < s->shown.count; ++i) away = std::max(away, static_cast<double>(Len(PlaceOf(s->shown.spark[i], s->shown.clock - s->shown.spark[i].born) - where)));
         Check(s->shown.count > 80 && away < 28 && Len(s->in.seat.at - where) > 40, "at 200 m/s they stay where the enemy was hit, 40 m behind the pilot");
-        Check(s->told.size() == 1 && s->told[0].speed < 200, "the AC's own way does not count as the blade's");
+        std::printf("      %zu told, the blade at %.0f m/s\n", s->told.size(), static_cast<double>(s->told.empty() ? 0 : s->told[0].speed));
+        Check(s->told.size() == 1 && s->told[0].speed > 40 && s->told[0].speed < 90, "the AC's own way does not count as the blade's");
         Check(s->Show(s->in.frame + 1) && s->shown.count > 0 && !s->Show(s->in.frame + 9), "a picture one frame ahead of the arms has them; one that no frame belongs to has none");
     }
     {
@@ -578,16 +584,13 @@ void Happens() {
         Check(good, "no numbers in: none out");
     }
     {
-        // A stab: known by the hand's word, else by the blade's own way.
-        struct Tomorrow : blade::Blade {
-            bool stab = true;
-        } word;
-        Check(!SaidStab(blade::Blade{}) && SaidStab(word), "the hand's word `stab` is taken as soon as its Blade has it");
+        // A stab, by the hand's word.
         auto s = std::make_unique<Sim>();
         for (int i = 0; i < 12; ++i) {
             s->Blade({-1, 7, 0.4f * static_cast<float>(i)}, {0.05f, 0, 1});
             s->Step();
         }
+        s->in.b.stab = true;
         s->Struck({0, 7, 12}, 0.8f);
         const Told t = s->Step();
         for (int i = 0; i < 9; ++i) s->Step();
@@ -598,7 +601,7 @@ void Happens() {
             ++all;
             back += s->in.seat.DirIn(Of(s->shown.spark[i].way)).z < 0;
         }
-        Check(t.stab && all > 100 && back > all * 9 / 10, "a thrust along the blade is a stab, and they come back out of the wound");
+        Check(t.stab && all > 100 && back > all * 9 / 10, "a stab: they come back out of the wound");
     }
     {
         // In the ground, by the scene's depth, two frames late.
@@ -640,6 +643,21 @@ void Happens() {
             s->story.Take(AnswerOf(w, e, s->shown.ask), s->c);
         }
         Check(s->story.Thrown() == before && s->story.Grind(s->in.at, &enemy) < 0, "`world off`: nothing of the ground");
+        // Swung away from there: what glowed stays behind and goes out, nothing glows on the blade in the air.
+        s->c.world = true;
+        for (int i = 0; i < 6; ++i) {
+            s->Step();
+            s->Now();
+            s->story.Take(AnswerOf(w, e, s->shown.ask), s->c);
+        }
+        int glows = 0, gone = 0;
+        for (int i = 0; i < s->shown.count; ++i) glows += s->shown.spark[i].kind == 3;
+        s->Blade({3, 8, 3}, {0.6f, 0.2f, 0.7f});
+        s->Step();
+        s->Now();
+        for (int i = 0; i < s->shown.count; ++i) gone += s->shown.spark[i].kind == 3;
+        Check(glows == 1 && gone == 0, "a blade that has swung on does not take the glow along");
+        s->Blade({3, 5.5f, 3}, {0.1f, -0.85f, 0.5f});
         // The same place, but an enemy's capsule is there: it is the enemy.
         s->in.touching = true;
         s->in.touchIn = s->in.seat.Out({3, 0, 6});
@@ -905,6 +923,7 @@ void Picture() {
             for (int i = 0; i < 90; ++i) sim->Blade({-2, 7, 2}, {0.1f, 0, 1}), sim->Step();
             for (int i = 0; i < 9; ++i) sim->Blade({-2, 7, 2 + 0.2f * static_cast<float>(i)}, {0.1f, 0, 1}), sim->Step();
         }
+        sim->in.b.stab = stab;
         sim->Struck(at, 0.8f, killed);
         sim->Step();
         for (int i = 0; i < static_cast<int>(age * 200); ++i) sim->Step();
@@ -986,7 +1005,7 @@ void Picture() {
             for (size_t i = 0; i < flash.size(); i += 4) much += Luminance(&flash[i]) - Luminance(&hall.rgba[i]) > 0.1;
             const double share = static_cast<double>(much) * 4 / static_cast<double>(flash.size());
             std::printf("      a kill %.0f m away, its first picture: %.1f %% of the view gets a tenth of white brighter; its mean light goes from %.3f to %.3f\n", static_cast<double>(z), share * 100, Mean(hall.rgba), Mean(flash));
-            Check(share < 0.20 && Mean(flash) - Mean(hall.rgba) < 0.10, "a flash stays a small thing in the view");
+            Check(share < 0.14 && Mean(flash) - Mean(hall.rgba) < 0.07, "a flash stays a small thing in the view");
         }
         // A touch burns steadily.
         auto sim = std::make_unique<Sim>();
@@ -1017,7 +1036,7 @@ void Picture() {
         const rig::Scene scene = w.Of(g, e);
         std::mt19937 rng(9);
         std::uniform_real_distribution<float> u(0, 1);
-        int same = 0, both = 0;
+        int same = 0, both = 0, outside = 0, wrong = 0;
         double off = 0;
         for (int i = 0; i < 40; ++i) {
             *s = Shown{};
@@ -1026,13 +1045,14 @@ void Picture() {
             q.frame = 77;
             for (int k = 0; k < kLines; ++k) {
                 q.a[k] = {-3 + 6 * u(rng), 4 + 4 * u(rng), 1.5f + 2 * u(rng)};
-                q.b[k] = q.a[k] + UnitOr({u(rng) * 2 - 1, u(rng) * 1.2f - 0.9f, 0.4f + u(rng)}, {}) * 8.0f;
+                q.b[k] = q.a[k] + UnitOr({u(rng) * 3 - 1.5f, u(rng) * 1.2f - 0.9f, 0.4f + u(rng)}, {}) * 8.0f;
             }
             Answer card;
             const std::vector<uint8_t> after = Draw(g, pass, scene, e, *s, {}, true, &card);
             if (after != scene.rgba || card.ask.frame != 77) break;
             const Answer rays = AnswerOf(w, e, q, static_cast<float>(g.w), static_cast<float>(g.h));
             for (int k = 0; k < kLines; ++k) {
+                for (int n = 0; n < kSamples; ++n) outside += rays.z[k][n][3] < 0.5f, wrong += (rays.z[k][n][3] > 0.5f) != (card.z[k][n][3] > 0.5f);
                 const Entry a = EnterAt(card, k), b = EnterAt(rays, k);
                 same += a.on == b.on;
                 if (a.on && b.on) {
@@ -1042,7 +1062,8 @@ void Picture() {
             }
         }
         std::printf("      160 blades asked of the card: %d judged as by the rays, %d of them in something, at most %.3f m apart\n", same, both, off);
-        Check(same >= 158 && both > 40 && off < 0.05, "the card reads the scene along the blade, and leaves the picture alone");
+        std::printf("      %d of the 15360 places are out of the picture; %d taken for the other\n", outside, wrong);
+        Check(same >= 158 && both > 20 && off < 0.05 && outside > 1000 && wrong < 30, "the card reads the scene along the blade, and leaves the picture alone");
     }
     {
         // Around the pilot, behind them, nonsense: no storm of light, no error.
@@ -1137,7 +1158,15 @@ Shot Moment(const char* what, float after, const World& w, const rig::Eye& e, co
         r.slash.number = 4;
     } else if (kind == "stab") {
         for (int i = 0; i < 14; ++i) s.Blade({-1.6f, 7.2f, -0.6f + 0.13f * static_cast<float>(i)}, {0.24f, -0.09f, 1}), step();
+        s.in.b.stab = true;
         s.Struck({0.4f, 6.5f, 8.75f}, 0.85f);
+        r.slashAge = after;
+        slash::MakeAxes({0.24f, -0.09f, 1}, {0, 1, 0}, &r.slash.axes);
+        r.slash.centre = {0.4f, 6.5f, 8.75f};
+        r.slash.age = after;
+        r.slash.half = 6;
+        r.slash.touched = r.slash.stab = true;
+        r.slash.number = 4;
         for (int i = 0; i <= n; ++i) s.Blade({-1.6f, 7.2f, 1.25f}, {0.24f, -0.09f, 1}), step();
     } else {  // a touch: "contact" in the enemy, "ground" along the ground
         const bool ground = kind == "ground";

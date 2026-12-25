@@ -115,6 +115,7 @@ std::atomic<PaletteEvent> g_paletteEvent{nullptr};  // the AC's bone palettes (S
 std::atomic<PaletteEvent> g_watchEvent{nullptr};    // the sword's effect (SetWatchEvent)
 std::atomic<TextureWritten> g_textureWritten{nullptr};  // the button icons (SetTextureWritten)
 std::atomic<IconEvent> g_iconEvent{nullptr};            // their probe (SetIconEvent)
+std::atomic<WreckEvent> g_wreckEvent{nullptr};          // the enemies' draws (SetWreckEvent)
 // SetCut: written into the next slot by one thread, then named here (0: none). A reader copies its slot at a list's Reset.
 constexpr uint32_t kCuts = 64;
 nstereo::EyeCut g_cuts[kCuts];
@@ -348,6 +349,8 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             watch(self, kPalTargets, n, n && rtvs ? static_cast<uint64_t>(rtvs[0].ptr) : 0, dsv ? static_cast<uint64_t>(dsv->ptr) : 0);
         if (const PaletteEvent fn = g_paletteEvent.load(std::memory_order_relaxed))
             fn(self, kPalTargets, n, n && rtvs ? static_cast<uint64_t>(rtvs[0].ptr) : 0, dsv ? static_cast<uint64_t>(dsv->ptr) : 0);
+        if (const WreckEvent fn = g_wreckEvent.load(std::memory_order_relaxed))
+            fn(self, kWreckTargets, {n, n && rtvs ? static_cast<uint64_t>(rtvs[0].ptr) : 0, dsv ? static_cast<uint64_t>(dsv->ptr) : 0});
         Forward(self, n, rtvs, range, dsv);
         CutTargets(self, !t_toUi && CutSized(self, n && rtvs ? rtvs[0].ptr : (dsv ? dsv->ptr : 0)));
         t_toUi = false;
@@ -477,6 +480,31 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
         }
     }
 
+    // The enemies' draws (SetWreckEvent). True: a draw left out of the game's list and of its mirror.
+    static bool WreckEvents(List* self, A... a) {
+        const WreckEvent fn = g_wreckEvent.load(std::memory_order_relaxed);
+        if (!fn) return false;
+        const auto args = std::forward_as_tuple(a...);
+        if constexpr (Slot == kSlotDrawIndexed) {
+            return fn(self, kWreckDrawIndexed, {std::get<0>(args), std::get<1>(args), std::get<2>(args),
+                                                static_cast<uint64_t>(static_cast<int64_t>(std::get<3>(args))), std::get<4>(args)});
+        } else if constexpr (Slot == kSlotPipeline || Slot == kSlotGfxRootSig) {
+            fn(self, Slot == kSlotPipeline ? kWreckPipeline : kWreckRootSig, {reinterpret_cast<uint64_t>(std::get<0>(args))});
+        } else if constexpr (Slot == kSlotGfxCbv || Slot == kSlotGfxSrv) {
+            fn(self, Slot == kSlotGfxCbv ? kWreckCbv : kWreckSrv, {std::get<0>(args), static_cast<uint64_t>(std::get<1>(args))});
+        } else if constexpr (Slot == kSlotGfxTable) {
+            fn(self, kWreckTable, {std::get<0>(args), std::get<1>(args).ptr});
+        } else if constexpr (Slot == kSlotSetVb) {
+            fn(self, kWreckVertexBuffers, {std::get<0>(args), std::get<1>(args), reinterpret_cast<uint64_t>(std::get<2>(args))});
+        } else if constexpr (Slot == kSlotSetIb) {
+            const D3D12_INDEX_BUFFER_VIEW* v = std::get<0>(args);
+            fn(self, kWreckIndexBuffer, {v ? v->BufferLocation : 0, v ? v->SizeInBytes : 0, v ? static_cast<uint64_t>(v->Format) : 0});
+        } else if constexpr (Slot == kSlotTopology) {
+            fn(self, kWreckTopology, {static_cast<uint64_t>(std::get<0>(args))});
+        }
+        return false;
+    }
+
     // ClearRenderTargetView: the game's clear and its mirror's first, then the VR UI's look at it (its own clear of
     // our texture goes through `self`'s vtable, so it comes back here and is mirrored too).
     static void ClearTarget(List* self, D3D12_CPU_DESCRIPTOR_HANDLE h, const FLOAT* color, UINT rects,
@@ -494,6 +522,12 @@ struct Fwd<Slot, R(STDMETHODCALLTYPE*)(List*, A...)> {
             ClearTarget(self, a...);
         } else {
             IconEvents(self, a...);  // (most methods: nothing is compiled in)
+            if constexpr (Slot == kSlotDrawIndexed) {
+                if (WreckEvents(self, a...)) return;  // an enemy's draw: recorded nowhere
+            } else if constexpr (Slot == kSlotPipeline || Slot == kSlotGfxRootSig || Slot == kSlotGfxCbv || Slot == kSlotGfxSrv || Slot == kSlotGfxTable ||
+                                 Slot == kSlotSetVb || Slot == kSlotSetIb || Slot == kSlotTopology) {
+                WreckEvents(self, a...);
+            }
             if constexpr (Slot == kSlotScissors) {
                 if (GameList* g = GameOf(self); g && g->cut.On()) {
                     const auto args = std::forward_as_tuple(a...);
@@ -663,6 +697,7 @@ HRESULT STDMETHODCALLTYPE HkReset(List* self, ID3D12CommandAllocator* alloc, ID3
     if (t_mine.ownLists > 0) return hr;
     if (const PaletteEvent watch = g_watchEvent.load(std::memory_order_relaxed)) watch(self, kPalReset, reinterpret_cast<uint64_t>(pso), 0, 0);
     if (const IconEvent icons = g_iconEvent.load(std::memory_order_relaxed)) icons(self, kIconReset, {reinterpret_cast<uint64_t>(pso)});
+    if (const WreckEvent wreck = g_wreckEvent.load(std::memory_order_relaxed)) wreck(self, kWreckReset, {reinterpret_cast<uint64_t>(pso)});
     if (const PaletteEvent fn = g_paletteEvent.load(std::memory_order_relaxed)) {
         fn(self, kPalReset, 0, 0, 0);
         fn(self, kPalPipeline, reinterpret_cast<uint64_t>(pso), 0, 0);
@@ -876,6 +911,7 @@ void SetPaletteEvent(PaletteEvent fn) { g_paletteEvent.store(fn, std::memory_ord
 void SetWatchEvent(PaletteEvent fn) { g_watchEvent.store(fn, std::memory_order_release); }
 void SetTextureWritten(TextureWritten fn) { g_textureWritten.store(fn, std::memory_order_release); }
 void SetIconEvent(IconEvent fn) { g_iconEvent.store(fn, std::memory_order_release); }
+void SetWreckEvent(WreckEvent fn) { g_wreckEvent.store(fn, std::memory_order_release); }
 
 void SetCut(const nstereo::EyeCut& cut, TargetSizeFn size) {
     g_targetSize.store(size, std::memory_order_release);

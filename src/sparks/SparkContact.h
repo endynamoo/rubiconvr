@@ -68,8 +68,7 @@ inline Entry EnterAt(const Answer& r, int line, float from = 0) {
     for (int i = first; i + 1 < kSamples; ++i) {
         if (!seen(i - 1) || !seen(i) || !seen(i + 1)) continue;
         const float g0 = gap(i), g1 = gap(i + 1);
-        if (!(g0 >= 0 && g1 < 0) || g0 > close || g1 < -close) continue;
-        if (std::fabs(r.z[line][i + 1][0] - r.z[line][i][0]) > close) continue;  // two different things beside each other
+        if (!(g0 >= 0 && g1 < 0) || g0 > close || g1 < -close) continue;  // the depth jumps: two things beside each other, and the line passes behind one
         // One pixel of noise crosses nothing: before it, it was before the surface, and behind it, it stays behind.
         if (gap(i - 1) < 0 || (seen(i + 2) && gap(i + 2) >= 0)) continue;
         const float x = g0 / std::max(g0 - g1, 1e-6f);

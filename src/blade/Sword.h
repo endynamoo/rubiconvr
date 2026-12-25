@@ -38,6 +38,7 @@ inline constexpr char kPreset[] =
     "swing_from 55\n"    // a swing is paid for: hands at rest reached 28 (run65); with 45 and 2 m half strokes counted (run66)
     "swing_sweep 6\n"
     "swing_rest 0.25\n"  // the way back is no second swing (BladeFlow.h, run66)
+    "stab on\n"         // the hand drives it ahead along itself: a swing like another (BladeFlow.h)
     "swing_wait 0.6\n"   // after the last swing: if it was the wind-up, the cut still comes, and is part of it
     "hits kill\n"
     "slowmo on\n"        // the world slows for 1.5 s at a kill (KillSlow.h; the owner, run82: good)

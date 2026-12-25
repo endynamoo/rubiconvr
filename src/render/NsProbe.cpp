@@ -45,6 +45,7 @@
 #include "render/ListMirror.h"
 #include "render/NsReplay.h"
 #include "render/Palette.h"
+#include "wreck/EnemyMesh.h"
 #include "render/PresentHook.h"
 #include "render/ShaderWatch.h"
 #include "ui/IconProbe.h"
@@ -948,6 +949,7 @@ void STDMETHODCALLTYPE HkEcl(ID3D12CommandQueue* self, UINT n, ID3D12CommandList
     camwrite::OnExecuteCommandLists(self);  // M2 P2's frame timing (off: returns at once)
     nsreplay::OnEcl(self, n, lists);        // native stereo: the frame's lists (off: returns at once)
     palette::OnEcl(n, lists);               // the AC's bones, written before the GPU reads them (off: returns at once)
+    if (wreck::Armed()) wreck::OnEcl(self, n, lists, call, g_hSignal.fn.load(std::memory_order_acquire));  // the enemies' draws (docs/WRECK.md)
     g_eclCalls.fetch_add(1, std::memory_order_relaxed);
     g_listsSubmitted.fetch_add(n, std::memory_order_relaxed);
     const DWORD tid = GetCurrentThreadId();

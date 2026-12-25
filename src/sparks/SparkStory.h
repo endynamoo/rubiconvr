@@ -21,13 +21,6 @@ namespace rv::sparks {
 
 using slash::Seat;
 
-// The swing that hit was a stab: the hand's part says so where its Blade has the word (feat/after-alpha, 2026-12-25).
-template <class B>
-bool SaidStab(const B& b) {
-    if constexpr (requires { b.stab; }) return b.stab;
-    else return false;
-}
-
 // A part of the AC itself, as a rounded stick: what the blade touches there is no touch.
 struct Own {
     V3 a, b;
@@ -338,7 +331,7 @@ private:
         const bool fresh = in.at - fast_.at < 0.5 && fast_.speed > 1.0f;
         const V3 way = fresh ? in.seat.DirOut(fast_.way) : in.seat.Right();
         const V3 line = UnitOr(way, in.seat.Right());
-        b.stab = SaidStab(in.b) || (fresh && std::fabs(Dot(line, u)) > 0.82f);
+        b.stab = in.b.stab;  // the hand's part knows (blade/BladeFlow.h "THE STAB")
         b.killed = in.killed;
         b.power = std::clamp(in.share, 0.15f, 1.0f);
         // Where the blade goes in, a little deeper: the enemy's shape is thinner than what it is hit by.

@@ -4,6 +4,7 @@
 //
 //   Ignite    a hard electric crack, then a roar that climbs with the beam and leaves the hum behind
 //   Swing     over the hum's own swell: the air torn open
+//   Stab      the same air, driven through one hole: short, climbing, a crack at its end
 //   Hit       a huge hissing cut: the thump, the plasma's tear, sparks raining off
 //   Out       the roar falls, a fizz over it
 //   Refused   no energy: a dry click
@@ -20,16 +21,16 @@ namespace rv::blade::synth {
 
 using namespace rv::sound::synth;
 
-enum class Cue : int { Ignite, Swing, Hit, Out, Refused, Count };
+enum class Cue : int { Ignite, Swing, Hit, Out, Refused, Stab, Count };
 inline constexpr int kCues = static_cast<int>(Cue::Count);
 inline constexpr int kTakes = 3;
 
 inline const char* Name(Cue c) {
-    static constexpr const char* kNames[kCues] = {"ignite", "swing", "hit", "out", "refused"};
+    static constexpr const char* kNames[kCues] = {"ignite", "swing", "hit", "out", "refused", "stab"};
     return c < Cue::Count ? kNames[static_cast<int>(c)] : "none";
 }
 inline float PeakOf(Cue c) {
-    static constexpr float kPeaks[kCues] = {0.62f, 0.30f, 0.68f, 0.38f, 0.26f};
+    static constexpr float kPeaks[kCues] = {0.62f, 0.30f, 0.68f, 0.38f, 0.26f, 0.36f};
     return kPeaks[static_cast<int>(c)];
 }
 
@@ -121,6 +122,19 @@ inline sound::Pcm Render(Cue cue, int take) {
                  }, bell, 88.0, 0.95);
             Plasma(&c, 0.0, 0.60, [&, top](double t) { return 74.0 + 58.0 * bell(t); }, bell, 1.8, 0.42);
             return c.Finish(0.25, 0.4, PeakOf(cue));
+        }
+        case Cue::Stab: {
+            Canvas c(0.50, 1.0, 1.0, seed);
+            const double top = 0.075 * c.Vary(0.10);
+            const auto push = [&, top](double t) { return t < top ? std::pow(t / top, 1.3) : std::exp(-(t - top) / 0.060); };
+            Tear(&c, 0.0, 0.48, [&, top](double x) {
+                     const double t = x * 0.48;
+                     return t < top ? 700.0 + 3000.0 * (t / top) : 900.0 + 2800.0 * std::exp(-(t - top) / 0.07);
+                 }, push, 132.0, 0.95);
+            Plasma(&c, 0.0, 0.40, [&, top](double t) { return 88.0 + 96.0 * push(t); }, push, 2.2, 0.50);
+            Arc(&c, top, 0.0040, 6200, 0.80);
+            c.Thump(top, 150, 62, 0.07, 0.70);
+            return c.Finish(0.22, 0.4, PeakOf(cue));
         }
         case Cue::Hit: {
             Canvas c(1.45, 1.0, 1.0, seed);

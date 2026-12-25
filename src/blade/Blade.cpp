@@ -236,7 +236,7 @@ void SwordRule(const Input& in, const Output& out, const ArmsNow& a, const Confi
         } else if (c.sword.price <= 0) {
             std::snprintf(paid, sizeof(paid), "free");
         }
-        Log("blade: the sword: swing %d of %d at %.0f m/s: %s", g_sword.Used(), c.sword.swings, out.blade.tipSpeed, paid);
+        Log("blade: the sword: %s %d of %d at %.0f m/s: %s", out.blade.stab ? "STAB" : "swing", g_sword.Used(), c.sword.swings, out.blade.tipSpeed, paid);
     }
     if (o.cool && !c.sim) {
         g_cool.Ask();
@@ -380,7 +380,8 @@ void Step(const ArmsNow& a) {
         in.own = arm.posed && arm.fade >= 0.99f;
         // The swing is the hand's: from this frame's solve, also when the arm kept its last answer.
         const Solved s{arm.solved.elbow, arm.solved.grip, arm.barrel, arm.muzzle, arm.viewMuzzle};
-        in.tip = arm.posed && arm.solved.ok && HandTip(s, c.sword.on && c.sword.forearm, a.lean, a.yawRad, a.flipX, c, &in.line.viewTip);
+        in.tip = arm.posed && arm.solved.ok && HandTip(s, c.sword.on && c.sword.forearm, a.lean, a.yawRad, a.flipX, c, &in.line.viewTip,
+                                                                         &in.line.viewHand);
     }
 
     in.end = g_swordEnd && c.sword.on;

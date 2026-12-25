@@ -15,7 +15,7 @@ halo that turn gold, orange and red, embers, and a flash that lights what is aro
 |---|---|
 | **A hit** | 60 to 190 sparks with the hit's share, most along the way the blade went, a fifth kicked back, the rest out of the wound. A pop, a flash |
 | **A kill** | 420, further, a larger flash. The world's slow motion holds them in the air: they go by the world's clock, the flash by the headset's |
-| **A stab** | back out of the wound along the blade, in a hollow cone: the blade stays seen, and few fly at the eyes. It is one when the hand's Blade says `stab`, or when the blade's own way was along itself |
+| **A stab** | back out of the wound along the blade, in a hollow cone: the blade stays seen, and few fly at the eyes. The hand's part says which swing is one (`Blade::stab`) |
 | **A touch** | while the lit blade is in an enemy: a stream from the place it goes in, thrown the way it moves: 140 a second at rest, 20 for each metre it scrapes. The place glows, without a flicker |
 | **The ground, a wall** | the same, a little less. They jump off the ground |
 

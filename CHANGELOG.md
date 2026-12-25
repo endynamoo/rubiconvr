@@ -6,6 +6,12 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ## 2026-12-25, day four
 
+**For v0.1.1:**
+
+- 🧪 **Stabs (untested in the headset).** Drive the sword straight ahead with your own arm: it counts as a strike, like a swing, and carries you to the enemy in range. It has its own light, sound and
+  kick in the hand: a lance along the blade, a ring that bursts around the point, and sparks that come back at you out of the wound ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
+- 🧪 **Enemies that come apart, step one: a look at how the game draws them (untested in the headset).** Behind `rubiconvr_wreck.txt`, for our own tests: it writes to the log
+  which draws are an enemy's, what its mesh is made of, and what goes on being drawn after it dies. Nothing in the picture changes ([docs/WRECK.md](docs/WRECK.md)).
 - 🧪 **Sparks fly where your sword meets metal (untested in the headset):** along your cut at a hit, all around at a kill, where they hang in the slow motion, and back along the blade at a stab. A stream of them
   follows the blade while it is in an enemy, or drags along the ground or a wall, and your hand feels it grind. Brought over from Genkō, and made for a machine 10 m tall. Behind `rubiconvr_sparks.txt`
   ([docs/SPARKS.md](docs/SPARKS.md)).
