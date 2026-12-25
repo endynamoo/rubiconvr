@@ -16,6 +16,7 @@ inline constexpr Pulse kIgnite[] = {{0, 50, 1.00f, 0}, {58, 90, 0.50f, 70}, {155
 // After run67 (the owner: "it needs to feel more satisfying, maybe some vibration"): the swing kicks as it is counted, a hit is a
 // thump, a gap and a second thump that rolls out, and the other hand gets its share of it. A kill rolls on.
 inline constexpr Pulse kSwing[] = {{0, 45, 0.90f, 120}};
+inline constexpr Pulse kStab[] = {{0, 28, 0.55f, 0}, {30, 50, 1.00f, 90}, {85, 70, 0.35f, 90}};  // the push, then the arm's stop
 inline constexpr Pulse kHit[] = {{0, 70, 1.00f, 50}, {95, 110, 1.00f, 50}, {205, 110, 0.60f, 70}, {315, 170, 0.28f, 80}};
 inline constexpr Pulse kHitOther[] = {{0, 70, 0.70f, 50}, {95, 110, 0.55f, 60}, {205, 110, 0.25f, 80}};
 inline constexpr Pulse kKill[] = {{0, 80, 1.00f, 50}, {110, 130, 1.00f, 50}, {270, 180, 0.85f, 60}, {450, 220, 0.50f, 70}, {670, 280, 0.24f, 80}};
@@ -29,6 +30,7 @@ inline reload::Pattern FeelOf(synth::Cue c) {
     switch (c) {
         case synth::Cue::Ignite: return Of(feel::kIgnite);
         case synth::Cue::Swing: return Of(feel::kSwing);
+        case synth::Cue::Stab: return Of(feel::kStab);
         case synth::Cue::Hit: return Of(feel::kHit);
         case synth::Cue::Out: return Of(feel::kOut);
         case synth::Cue::Refused: return Of(feel::kRefused);

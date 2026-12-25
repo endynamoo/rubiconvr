@@ -37,10 +37,11 @@ struct Blade {
     P3 root, tip;            // where the beam is this frame
     P3 rootBefore, tipBefore;  // ... and was the frame before: the swept quad is what it cut
     float dt = 0;            // seconds between the two
-    float tipSpeed = 0;      // m/s against the AC's body: its own travel taken out
+    float tipSpeed = 0;      // m/s against the AC's body: its own travel taken out; in a stab, the swing's speed it is worth
     float swing = 0;         // 0 at rest .. 1 a full swing: the damage, the sound and the trail follow it
     uint32_t swings = 0;     // counts each swing
     float swingTop = 0;      // m/s: the fastest the tip has been in the swing that `swings` counts, so far
+    bool stab = false;       // ... that one is a stab: the hand drove the blade ahead along itself. A stab is a swing in all else
     double swungAt = -1;     // when that one was counted (seconds of QueryPerformanceCounter): for whoever looks late
     uint32_t hits = 0;       // counts each hit (the hits' part)
     float energyShare = -1;  // 0..1 of the AC's energy left; -1: not read

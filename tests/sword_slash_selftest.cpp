@@ -72,7 +72,7 @@ struct Sim {
         seat.at = seat.at + travel * dt;
         seat.yaw += turning * kDeg * dt;
         blade::Blade& b = in.swing.b;
-        swing.Step(tip, dt, dt, 400, hand);
+        swing.Step(tip, root, dt, dt, 400, hand);
         b.frame = frame;
         b.tickMs = static_cast<uint64_t>(at * 1000);
         b.there = true;
@@ -82,8 +82,9 @@ struct Sim {
         b.root = {r.x, r.y, r.z};
         b.tip = {t.x, t.y, t.z};
         b.dt = dt;
-        b.tipSpeed = swing.speed;
-        b.swing = !swing.Counted() ? 0.0f : swing.level;
+        b.tipSpeed = swing.Worth(hand);
+        b.swing = swing.Counted();
+        b.stab = swing.stab;
         b.swings = swing.count;
         in.swing.contact = touch != nullptr;
         if (touch) in.swing.at = seat.Out(*touch);
@@ -235,7 +236,7 @@ void Cuts() {
         // A stab: straight ahead, the blade nearly along its way.
         Sim s;
         for (int i = -20; i <= 40; ++i) {
-            const float k = std::clamp(static_cast<float>(i) / 14, 0.0f, 1.0f), x = 9 * k * k * (3 - 2 * k);
+            const float k = std::clamp(static_cast<float>(i) / 14, 0.0f, 1.0f), x = 3.3f * k * k * (3 - 2 * k);  // 40 cm of the player's arm
             const V3 d{0.05f, 0.1f, 0.99f}, root = V3{-2, 6, 1} + d * x;
             s.Step(root, root + d * 8);
         }
@@ -243,7 +244,8 @@ void Cuts() {
         const int n = s.Seen(p, -0.2);
         const bool stab = s.born.size() == 1 && s.born[0].cut.kind == Kind::Stab;
         std::printf("      a stab: %s, its line falls %.0f degrees, %.1f m long\n", stab ? "known for one" : "NOT KNOWN", stab ? Falls(s.born[0].cut.axes) : 0, n ? 2 * p[0].half : 0);
-        Check(stab && std::fabs(Falls(s.born[0].cut.axes) - 30) < 6 && n == 1 && p[0].half < 4, "a stab has no plane: the game's own angle, and short");
+        Check(stab && s.born[0].cut.axes.line.z > 0.95f && n == 1 && p[0].stab && p[0].half < 7 && std::fabs(Dot(p[0].axes.line, p[0].axes.normal)) < 1e-3f,
+              "a stab has no plane: its line is the way the blade went in, and it is short");
     }
     {
         // Held still, trembling, carried about, turned with the AC: none.
@@ -814,6 +816,23 @@ void Picture(const std::string& folder) {
             Place up = cut(90, 0.12f);
             row = {Draw(b, big, hall, e, {touch}), Draw(b, big, hall, e, {up}), Draw(b, big, hall, e, {cut(0, 0.12f)})};
             rig::WriteRow(folder + "/slash_4_other_angles.png", b, row);
+            // A stab, a little to the left of where one looks and below the eyes: in the air, and into something.
+            for (const bool hit : {false, true}) {
+                row.clear();
+                for (float age : {0.03f, 0.08f, 0.15f, 0.25f, 0.4f, 0.6f}) {
+                    Place s = cut(0, age);
+                    MakeAxes(seat.Ahead() + seat.Right() * 0.12f + V3{0, 0.05f, 0}, {0, 1, 0}, &s.axes);
+                    s.centre = seat.Out({-0.6f, 7.9f, 10.5f});
+                    s.half = 6;
+                    s.stab = true;
+                    s.touched = hit;
+                    row.push_back(Draw(b, big, hall, e, {s}));
+                    if (row.size() == 3) {
+                        rig::WriteRow(folder + (hit ? "/slash_6_stab_hit_" : "/slash_5_stab_air_") + (age < 0.2f ? "1" : "2") + ".png", b, row);
+                        row.clear();
+                    }
+                }
+            }
         }
     }
     pass.Release();

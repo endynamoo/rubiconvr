@@ -30,7 +30,7 @@ boosting AC goes 2 m a frame, and its way and its turning would count as the swi
   arm being drawn back [guess]. What counts is the sword's rule; each leaves a slash, and the second one's is free of the first.
 - **A swing that turns:** when the tip's last 3 m go about 52 degrees or more off the plane so far, or back, the cut begins anew.
 - **The line** lies in the plane, across the blade as it was at the touch, or where the blade pointed most straight ahead.
-- **A stab** sweeps no plane. It gets the angle of the game's own slash, short, at the blade's point.
+- **A stab** sweeps no plane. Its line is the way the blade went in, 12 m of it through the blade's point, or through the place it touched.
 
 ## Its life
 
@@ -56,6 +56,11 @@ recording's frames by eye, on a made-up hall of about the same light; not in the
 
 It costs the GPU at most 0.24 ms for both eyes at 2944x3216, two at once 0.51 ms, after 0.3 s a quarter of that (RX 9070 XT, without
 the game).
+
+### A stab
+
+🧪 Built 2026-12-25, not yet seen in the headset. The same 257 pieces in another order (`StabPiece`): a lance of light along the blade for 0.2 s, a ragged ring that opens
+around the point and is gone after a third of a second, and sparks. In the air a few fly on ahead; out of a wound they come back at you in a wide cone and fall. No lightning.
 
 ## The words
 
