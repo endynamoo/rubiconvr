@@ -34,6 +34,7 @@
 #include "render/NsProbe.h"
 #include "render/NsReplay.h"
 #include "render/Palette.h"
+#include "wreck/EnemyMesh.h"
 #include "render/RenderSize.h"
 #include "render/VTable.h"
 #include "spectator/Spectator.h"
@@ -176,6 +177,7 @@ void OnPresent(IDXGISwapChain* self, UINT flags) {
     drawhide::OnPresent();    // the head's draws: the next frame's looks (one store)
     palette::OnPresent();     // the AC's bone palettes: the frame ends, before its lists run again (off: returns)
     effect::OnPresent();      // the sword's own effect (off: one load)
+    wreck::OnPresent();       // the enemies' draws (off: one load)
     headxf::OnPresent();      // the head's transform from the draws (off: one load)
     static std::atomic<bool> firstLogged{false};
     if (!firstLogged.exchange(true)) Log("present: the game's first frame");

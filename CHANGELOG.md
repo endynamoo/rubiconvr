@@ -4,6 +4,13 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-25, day four
+
+**For v0.1.1:**
+
+- 🧪 **Enemies that come apart, step one: a look at how the game draws them (untested in the headset).** Behind `rubiconvr_wreck.txt`, for our own tests: it writes to the log
+  which draws are an enemy's, what its mesh is made of, and what goes on being drawn after it dies. Nothing in the picture changes ([docs/WRECK.md](docs/WRECK.md)).
+
 ## 2026-12-24, day three
 
 **After the Alpha, for v0.1.1:**

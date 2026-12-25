@@ -28,6 +28,7 @@
 #include "common/Switches.h"
 #include "director/DirectorLive.h"
 #include "effect/SwordEffect.h"
+#include "wreck/EnemyMesh.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/BackgroundFocus.h"
@@ -162,6 +163,8 @@ DWORD WINAPI MainThread(LPVOID) {
     // The game's own sword effect (effect/SwordEffect.h, docs/SWORD-EFFECT.md): only with rubiconvr_sword_effect.txt next to the
     // game's exe at start (it listens to the list mirror and notes the pipelines). `probe` only reads.
     rv::effect::Start();
+    // The enemies' draws (wreck/EnemyMesh.h, docs/WRECK.md): only with rubiconvr_wreck.txt next to the game's exe at start. `probe` only reads.
+    rv::wreck::Start();
     // The VR controllers' buttons where the game draws an Xbox button (ui/IconSwap.h, docs/BUTTON-ICONS.md): on
     // without a file, by rubiconvr_icons.txt, and with native stereo's hooks. In play or not: what the buttons themselves ask, and
     // a training's window, which stops the game to tell of play's.
