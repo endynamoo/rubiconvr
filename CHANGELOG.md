@@ -4,6 +4,13 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-25, day four
+
+**For v0.1.1:**
+
+- 🧪 **Stabs (untested in the headset).** Drive the sword straight ahead with your own arm: it counts as a strike, like a swing, and carries you to the enemy in range. It has its own light, sound and
+  kick in the hand: a lance along the blade, a ring that bursts around the point, and sparks that come back at you out of the wound ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
+
 ## 2026-12-24, day three
 
 **After the Alpha, for v0.1.1:**

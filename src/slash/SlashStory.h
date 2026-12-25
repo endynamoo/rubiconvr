@@ -28,6 +28,7 @@ struct Place {
     float size = 1;      // times everything
     float age = 0, life = 0.9f;  // seconds
     bool touched = false;
+    bool stab = false;    // `axes.line` is the way the blade went in
     uint32_t number = 0;  // one more with each slash that is born, from 1
 };
 
@@ -178,6 +179,7 @@ public:
             o.age = static_cast<float>(std::max(age, 0.0));
             o.life = c.last;
             o.touched = s.touched;
+            o.stab = s.stab;
             o.number = s.number;
         }
         std::sort(out, out + n, [](const Place& a, const Place& b) { return a.number > b.number; });
@@ -199,7 +201,7 @@ private:
     static constexpr int kSeats = 16;
     static constexpr float kFaster = 1.15f;  // so much faster is a later stroke of a swing the one that counts
     struct One {
-        bool on = false, left = false, touched = false;
+        bool on = false, left = false, touched = false, stab = false;
         double born = 0;
         uint32_t number = 0, swing = 0, stroke = 0;
         Axes raw;         // in the seat's space, before the words
@@ -238,7 +240,8 @@ private:
         s.stroke = stroke;
         s.raw = cut.axes;
         s.centre = cut.centre;
-        s.share = cut.kind == Kind::Stab ? 0.22f : 0.7f + 0.3f * std::clamp(cut.across / 10.0f, 0.0f, 1.0f);
+        s.stab = cut.kind == Kind::Stab;
+        s.share = s.stab ? 0.4f : 0.7f + 0.3f * std::clamp(cut.across / 10.0f, 0.0f, 1.0f);
         *to = s;
         if (swing) born_ = swing, stroke_ = stroke;
         if (swing && touched) touched_ = swing;

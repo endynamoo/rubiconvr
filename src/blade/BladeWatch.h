@@ -3,7 +3,7 @@
 // player's thread; out, each event once, and what the hum is to be. Pure: carry_sound_selftest.
 //
 //   on going up, going down   Ignite, Out
-//   `swings`, `hits`          Swing, Hit: each count once; several since the last turn are one sound
+//   `swings`, `hits`          Swing (or Stab, `stab`), Hit: each count once; several since the last turn are one sound
 //   `refused`                 Refused (counted by who hears blade/Blade.h's Parts::event say NoPower); also when `why`
 //                             turns to NoEnergy with the blade already off
 //   a slow blade held in something (hits, one after another, no swing)   the burn, not a hit each time
@@ -72,7 +72,7 @@ public:
             clickAt_ = now;
         }
         refused_ = refused;
-        if (on && b->swings != last_.swings) h.Say(synth::Cue::Swing, 0.45f + 0.55f * go, 0.94f + 0.14f * go);
+        if (on && b->swings != last_.swings) h.Say(b->stab ? synth::Cue::Stab : synth::Cue::Swing, 0.45f + 0.55f * go, 0.94f + 0.14f * go);
         if (b->hits != last_.hits) {
             const bool held = go < 0.25f && hitAt_ && now - hitAt_ < 400;
             burnUntil_ = now + 220;

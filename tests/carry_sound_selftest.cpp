@@ -495,6 +495,11 @@ void TestBladeWatch() {
     ++b.swings;
     h = step();
     Check(h.count == 1 && Count(h, Cue::Swing) == 1 && step().count == 0, "watch: a swing, once");
+    ++b.swings;
+    b.stab = true;
+    h = step();
+    Check(h.count == 1 && Count(h, Cue::Stab) == 1 && step().count == 0, "watch: a stab has a sound of its own, once");
+    b.stab = false;
     b.hits += 3;
     b.swing = 0.8f;
     h = step();

@@ -80,7 +80,7 @@ public:
         for (int i = 0; i < h.count; ++i) {
             const Heard::One& o = h.one[i];
             if (heard) {
-                const bool out = o.cue == synth::Cue::Swing || o.cue == synth::Cue::Hit;  // out on the beam, or in the hand
+                const bool out = o.cue == synth::Cue::Swing || o.cue == synth::Cue::Stab || o.cue == synth::Cue::Hit;  // out on the beam, or in the hand
                 mixer_.Play(pcm_[static_cast<int>(o.cue)][takes_.Next(static_cast<int>(o.cue))], out ? 1 : 0, static_cast<int>(o.cue),
                             takes_.Rate() * o.rate, o.gain * Group(cfg, o.cue));
             }
@@ -123,7 +123,7 @@ public:
 
 private:
     static float Group(const SoundConfig& c, synth::Cue cue) {
-        return cue == synth::Cue::Swing ? c.swing : cue == synth::Cue::Hit ? c.hit : c.power;
+        return cue == synth::Cue::Swing || cue == synth::Cue::Stab ? c.swing : cue == synth::Cue::Hit ? c.hit : c.power;
     }
     sound::Pcm pcm_[synth::kCues][synth::kTakes];
     int made_ = 0, arm_ = 0;

@@ -26,6 +26,10 @@ swing back; the two rows marked (2) are for that.
 - **A swing** is the player's arm, not the AC's: the tip at 55 m/s or more over 6 m. Hands at rest reached 28 m/s in run65. Drawing back and the cut
   after it are one swing: the sword waits 0.6 s for the cut before it goes (`swing_wait`), also when the controller is lost for a moment. What
   is not counted as a swing cuts nothing and makes no sound, so a sword held out does no damage for free.
+- **A stab counts as a swing** (🧪 since 2026-12-25). It is told by the hand, not by the tip, which hardly moves across: the hand goes along the blade
+  at 10 m/s or more (1.2 m/s of your own hand) over 1.5 m (18 cm of yours), and at most 31 degrees aside. A full one is 25 m/s, 3 of yours. Drawing back, before and after,
+  is nothing. It is paid, pulls you to the enemy, hits and slows the world down as a swing does; it has a sound, a kick in the hand and a picture of its own. One motion is
+  one of the two: a thrust that comes round into a cut is a cut. In two minutes of real aiming and reloading no motion of the hand came near one.
 - **A miss is paid as well** (`pay swing`). With `pay hit` only swings that hit count.
 - **A pause** does not use up the 3 seconds. Death, a menu, the garage or a loading screen end it without anything written.
 - **Too little energy:** the swing takes what is left. With none left the sword does not come out. What the game's attack does
@@ -93,8 +97,11 @@ and write again, four times at most. Which code of the game sets the heat was no
 | `kind <2000..2009> swing\|game` | 2001 swing | this kind of melee weapon is swung, or keeps the game's own attack; one line for each |
 
 All words of [BLADE.md](BLADE.md) work too, over these: `colour 3CDCA0`, `shape flame`, `length 8`, `width 1.1`, `root 1.2 0.5 -0.6` (from the
-wrist: ahead, up, right), `swing_from 55`, `swing_sweep 6`, `swing_rest 0.25`, `swing_wait 0.6`, `hits kill`, `damage 5` (5000 AP for a full swing, a choice and not the
+wrist: ahead, up, right), `swing_from 55`, `swing_sweep 6`, `swing_rest 0.25`, `stab on`, `swing_wait 0.6`, `hits kill`, `damage 5` (5000 AP for a full swing, a choice and not the
 game's number), `burn 0`, `again 0.2`, `drain 0`, `ignite 0`, `slash_hold off`.
+
+The stab's own words: `stab on|off`, `stab_from 10`, `stab_end 4`, `stab_full 25` (the hand along the blade, the game's metres a second), `stab_reach 1.5` (metres before it counts),
+`stab_stray 0.6` (of its way ahead: so much may go aside).
 
 ## Which weapon is a sword
 

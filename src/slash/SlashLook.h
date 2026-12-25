@@ -23,7 +23,7 @@ struct SlashConstants {  // cbuffer Slash
     float away[4];    // w: how bright
     float colour[4];  // linear; w: the share of the sparks
     float down[4];    // the way things fall, in the eye's axes; w: 1 for one that touched something
-    float seed[4];    // a whole number; times everything
+    float seed[4];    // a whole number; times everything; 1: a stab
 };
 static_assert(sizeof(SlashConstants) == 112);
 
@@ -44,7 +44,8 @@ inline bool MakeSlash(const Place& s, const Config& c, const blade::Eye& eye, Sl
     blade::Put(k->down, reload::DirToView(eye, {0, -1, 0}), s.touched ? 1.0f : 0.0f);
     k->seed[0] = static_cast<float>(s.number % 4096);
     k->seed[1] = s.size;
-    k->seed[2] = k->seed[3] = 0;
+    k->seed[2] = s.stab ? 1.0f : 0.0f;
+    k->seed[3] = 0;
     return true;
 }
 
