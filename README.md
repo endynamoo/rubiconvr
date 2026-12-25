@@ -1,13 +1,13 @@
 # Rubicon Eyes: the Armored Core 6 VR mod
 
-**The Alpha (v0.1.0), "Another Fried Merc", December 24, 2026** · Total working hours: **27.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 2026)
+**The Alpha (v0.1.0), "Another Fried Merc", December 24, 2026** · Total working hours: **33.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 2026)
 
 **Armored Core 6 in full VR, on PC, and you can download it now.** Rubicon Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight your
 way: look to aim with the game's own controls, or point the gun, swing the sword and load the magazine with your own hands. The HUD and menus are on a curved screen in front of you.
 
 **[⬇ Download](https://github.com/endynamoo/rubiconvr/releases)** · **[🌐 The mod's page](https://endynamoo.github.io/poiesis/armored-core-6-vr/)** ·
-**[▶ A full mission](https://www.youtube.com/watch?v=WuAktipH0Jk)** · **[▶ Shorts](https://www.youtube.com/@sudosecretformula/shorts)**
+**[▶ A full mission, boss and all](https://www.youtube.com/watch?v=22GZhOotOgs)** · **[▶ Shorts](https://www.youtube.com/@sudosecretformula/shorts)**
 
 - **Can you play Armored Core 6 in VR?** Yes, with this mod, your own copy of the game on Steam and a PC VR headset. It is an early
   test version: expect jank.
@@ -17,142 +17,71 @@ way: look to aim with the game's own controls, or point the gun, swing the sword
 
 ## 🎮 The Alpha is out: "Another Fried Merc", with two ways to play
 
-You choose your **Play mode** on the launcher's front page, also while you play:
+**Do you want the game as it is, in VR? Or a game made for VR?** You choose your **Play mode** on the launcher's front page, also while you play:
 
-| | **Hybrid**, best to begin with | **Motion**, for advanced pilots |
+| | **Hybrid**, one to one, best to begin with | **Motion**, made for VR, for advanced pilots |
 |---|---|---|
-| **What it is** | The game's own controls, one to one, with our VR around them | Your hands are your AC's arms |
+| **What it is** | The game's own controls, one to one, with our VR around them | Your hands are your AC's arms, and you perform the motions yourself |
 | **Aiming** | You look, and your guns shoot there | You point each gun yourself |
 | **Reloading** | By itself, as in the game | By hand: slam the empty gun down onto the magazine at your hip, or seat it yourself |
 | **The sword** | On its trigger, as in the game | You swing it |
 | **You play with** | Your VR controllers as a gamepad. An Xbox pad 🧪, flight sticks 🧪 or keyboard and mouse 🧪 | Your VR controllers |
 
-Both have the same VR: your AC's real head as the camera, true stereo, and the curved display. **New here? Begin with Hybrid**, and try Motion once you know your way around.
+Both have the same VR: your AC's real head as the camera, true stereo 3D, and the display, menus and cutscenes on a curved screen.
 
-🧪 means that it is built, and nobody has tried it in the headset yet. For flight sticks, one for each hand or a single one, you need no other program: the launcher shows what each button
-does, and you press **Set** to change it. [Tell us which ones you have, and how it goes](https://github.com/endynamoo/rubiconvr/issues/new/choose).
+**[▶ Watch a whole mission in ten minutes: "We Went Back for the Boss"](https://www.youtube.com/watch?v=22GZhOotOgs)**
 
-**Since the release candidates, too:** the flicker is gone, FSR 4 for each eye, smoother edges, your own arms on every leg type, a gun that stays put while you fire and strafe, and a
-spectator view for streams. Everything is in the [changelog](CHANGELOG.md).
+**You have the mod already?** Open the launcher's **Update** page. New here? **[Download it](https://github.com/endynamoo/rubiconvr/releases)**, and begin with Hybrid.
 
-**You have the mod already?** Open the launcher's **Update** page. New here? **[Download it](https://github.com/endynamoo/rubiconvr/releases)**.
+🧪 means that it is built, and nobody has tried it in the headset yet. **Do you fly with sticks?** You need no other program for them: the launcher shows what each button does, and you
+press **Set** to change it. [Tell us which ones you have, and how it goes](https://github.com/endynamoo/rubiconvr/issues/new/choose).
 
-## 🚀 The job: "Grid 135 Cleanup"
+## Seen in the headset
 
-**A job offer, pilot.** The mod cleared its first mission in VR on December 22, 2026, Grid 135 Cleanup, and the first version is named after it. Now we
-hire you to clean up after us.
+Six clips, all watched in the headset: one eye's view from the game's window, recorded on the PC. Bright flashes are softened.
+**[▶ All 39 clips and pictures: CLIPS.md](CLIPS.md)**
 
-- **The job:** the Alpha of Rubicon Eyes. **[Download it here](https://github.com/endynamoo/rubiconvr/releases)**.
-- **The area:** the whole game. **Four missions out of four are fully playable: Grid 135 Cleanup, Illegal Entry, Destroy Artillery
-  Installations and Destroy the Transport Helicopters**, and most likely the whole game is already; expect jank at the moment. We finished the first two
-  in the headset, boss and all, played the third, and lost the fourth. Everything behind them is open ground.
-- **The targets:** crashes, glitches and everything that feels wrong. Bring your own AC, legs and weapons, take the headset off
-  and on, tab out, play for a long time.
-- **The report:** press **Report** in the launcher, it makes the file and opens
-  [the form](https://github.com/endynamoo/rubiconvr/issues/new?template=crash.yml). It did not crash for you?
-  [Tell us that too](https://github.com/endynamoo/rubiconvr/issues/new?template=no-crash.yml). What we know already is in
-  [docs/TESTING.md](docs/TESTING.md).
-- **The pay:** a cleaner grid for everyone who comes after you, and our thanks.
-
-It is for offline play only, and it is not signed yet, so Windows will warn you before it starts.
-
-## YouTubers and press
-
-**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/acqev5nc0qg071nfcnm6b/ABbO-K3FdzSnSDMcTueWSOc?rlkey=qbtbiqemf8oyvfamqqiugg2pb&dl=0)**: the full first mission, a reel and ten short clips in 1080p with the game's own sound, 16 stills, key art in three sizes, a fact sheet
-and texts to use. Everything is real play, one eye of the headset's view, and has bright flashes. Feel free to use any GIF or clip from this page or [CLIPS.md](CLIPS.md)
-as well. A link back to the repo is appreciated.
-
-**Making a video?**
-- Start in the AC test to find your hands, then fly Grid 135 Cleanup, the mission we finished ourselves.
-- Read [what we know is broken](docs/TESTING.md#already-known) first, and please say that it is an early test version.
-- **Show what you see:** switch on **Spectator** on the launcher's Graphics page, then record the game's window. It shows one eye's view with the curved
-  display, the reticle and the menus, as you have them in the headset (new; words for the field of view and more in
-  [docs/VR-UI.md](docs/VR-UI.md#8-the-spectator-view-the-window-as-the-pilot-sees-it-2026-12-23-featspectator)).
-- If something breaks on camera, the launcher's **Report** page packs what we need to fix it.
-
-## Not a one-to-one conversion
-
-Would you rather have the game one to one? That is **Hybrid mode**. This part is about **Motion**.
-
-This will not be a true one-to-one VR conversion. We tweak the game, and reinvent some of its features where that suits VR
-better, so that it feels like a game made for VR.
-
-- **You perform the motion.** You swing the sword, take the magazine and seat it, and point the gun yourself, instead of
-  pressing a button that plays an animation. A button stays only for what really needs one.
-- **A modern character controller.** You walk where you face, your AC's arms are your arms, and your head steers the
-  assault boost. How your AC moves and answers you is built for VR, not carried over from a gamepad.
-
-## Install
-
-1. Download the zip from [the releases page](https://github.com/endynamoo/rubiconvr/releases) and unpack it.
-2. Open `RubiconVR.exe` and press **Install**.
-3. Connect your headset and press **Play**.
-
-Windows warns you, the game is not found, you want to do it by hand or take it out again: [docs/INSTALL.md](docs/INSTALL.md).
-
-## Controls
-
-| | |
-|---|---|
-| **Your hands** | Your AC's arms. Triggers fire what they hold, grips fire the shoulder weapons |
-| **Left stick, right stick** | Move, turn. Click the left one for the assault boost and steer it with your head |
-| **B, A, X** | Dodge, jump, boost on or off |
-| **Right stick up, down** | Repair kit, scan |
-| **Sword** | Left trigger draws it, your swing strikes |
-| **Reload** | Quick: slam the empty gun down onto the magazine at your hip. By hand: take the magazine, seat it, pull back the part on top. Or set it to Auto in the launcher |
-
-Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md)**. The launcher's **Controls** page shows the same.
-
-## Where it stands: the Alpha is out, a day early
-
-We planned the Alpha for Friday, December 25, 2026, and it came out on December 24. The AC test and four missions play in VR from inside your AC, and we test it in the headset
-every day (Quest 3 over Virtual Desktop).
-
-**Working in the headset today:**
-- True native stereo: both eyes are drawn from the same moment of the game, not one after the other.
-- The camera sits at your AC's real head, with head tracking, and stays there in a turbo boost.
-- **Hybrid mode:** the game's own controls, and you aim by looking.
-- **Motion mode:** your arms are the AC's arms. The right gun shoots where you point it, and the shoulder weapons hit where you look.
-- You swing the AC's green sword yourself, and a swing at an enemy in range carries you all the way there and hits.
-- Your head steers the assault boost: look up to climb, look down to dive.
-- You reload by hand, with a magazine from your hip, and stow a gun over your shoulder.
-- You walk where you face, backwards too, with your upper body still facing forward.
-
-**Next:** a clear sign on each weapon that it needs a reload, what the first players find, ACs that are not like ours (other legs, arms and weapons), and more missions.
-
-The plan is in [docs/DESIGN.md](docs/DESIGN.md).
-
-### Seen in the headset
-
-Six clips, newest first, all watched in the headset. A clip is one eye's view from the game's window, recorded on the PC; the pilot name is blurred.
-**[▶ All 33 clips and pictures: CLIPS.md](CLIPS.md)**
-
-**Hybrid mode: the game's own controls, in full VR.** You look at the enemy and pull the trigger. The guns, the shoulder beam and the sword do the rest.
+**Took it down.** This boss beat us on day one. On day three it lost, to a sword you swing yourself.
 
 <p align="center">
-  <img src="assets/hybrid-mode.webp" width="640" alt="From the AC's head in Hybrid mode: the rifle fires, a blue beam from the right shoulder crosses the hall, then the AC rushes at an enemy and the green sword strikes it twice in a shower of sparks">
+  <img src="assets/boss-goes-down.webp" width="640" alt="From the AC's head: the green sword cuts across a huge combat helicopter, it burns in several places, comes apart in the sky and blows up overhead">
+</p>
+
+*Illegal Entry, the boss (day three), in Motion mode. [▶ The whole mission on YouTube](https://www.youtube.com/watch?v=22GZhOotOgs)*
+
+**Hybrid mode: the game's own controls, in full VR.** You look at the enemy and pull the trigger. The guns, the shoulder beam and the sword are the game's own.
+
+<p align="center">
+  <img src="assets/hybrid-mode.webp" width="640" alt="Hybrid mode, with the round reticle and its gauges: a blue beam from the shoulder, rifle fire, then the AC boosts at an enemy and strikes with the sword">
 </p>
 
 *The AC test in Hybrid mode (day three), played with the VR controllers as a gamepad.*
 
-**This is what you see in there.** With the new spectator view the game's window shows it all: your guns, the reticle with its gauges, and the display.
+**Every sword kill slows the world down for a moment.** You swing, and the swing carries you there.
 
 <p align="center">
-  <img src="assets/spectator-view.gif" width="640" alt="One eye's view with the round reticle, its gauges and the display in it: the rifle fires, then the AC boosts along a wall and a blue beam from a shoulder cannon crosses the hall">
+  <img src="assets/slow-motion-kill.webp" width="640" alt="The sword is drawn, one swing carries the AC to the enemy, and the enemy falls apart in slow motion with lightning and sparks">
 </p>
 
-*The AC test through the spectator view (day two): reticle, gauges and display as the pilot has them.*
+*The AC test in Motion mode (day three).*
 
-**Out of rounds? Slam the gun down on your hip.** An empty gun throws its magazine out, and fresh ones glow orange at your hips. Bring the gun
-down onto one of them and it is loaded, in less than half a second. No button needed. By hand, with a magazine in your other hand, works too, and brings extra rounds.
+**Out of rounds? Slam the gun down on your hip.** An empty gun throws its magazine out, and fresh ones glow orange at your hips. Bring the gun down onto one of them, and it is loaded.
 
 <p align="center">
-  <img src="assets/quick-reload.gif" width="600" alt="Magazines glow orange at both hips of the AC; the player lifts the empty rifle, slams it down onto the one on the right, comes up again and fires at once">
+  <img src="assets/quick-reload-60.webp" width="640" alt="Fresh magazines glow orange at both hips; the empty rifle comes down onto one of them and fires again at once, twice in a row">
 </p>
 
-*The quick reload (day two): up, down onto the glowing magazine, and firing again.*
+*The quick reload, twice in a row (day three).*
 
-**Every kind of legs plays in VR, and on every one the arms are yours.**
+**Dodge at full speed.** The lock warning turns red, you dodge, and the shot goes past.
+
+<p align="center">
+  <img src="assets/boost-dodge.webp" width="640" alt="At full assault boost a red lock warning appears, and an orange shot goes past">
+</p>
+
+*A quick boost in the middle of an assault boost (day three).*
+
+**Every kind of legs plays in VR, and in Motion mode the arms are yours on every one.**
 
 <p align="center">
   <img src="assets/legs-tank.gif" width="600" alt="From the head of a tank AC in yellow and green camouflage: the left gun comes up while the right one fires, both fire, then both guns are lifted and turned, each on its own">
@@ -160,31 +89,74 @@ down onto one of them and it is loaded, in less than half a second. No button ne
 
 *Tank treads (day two): each gun goes where the player's own hand goes.*
 
-<p align="center">
-  <img src="assets/illegal-entry-boss.gif" width="600" alt="From the AC's head: a huge flying boss with a bright lamp comes at you firing, the green sword sweeps across it in a line of sparks, and missiles streak past">
-</p>
+## Install
 
-*Illegal Entry, the boss (day one): it comes at you firing, and one swing of your arm draws the sword
-right across it.*
+1. Download the zip from [the releases page](https://github.com/endynamoo/rubiconvr/releases) and unpack it.
+2. Open `RubiconVR.exe` and press **Install**.
+3. Connect your headset, choose your **Play mode**, and press **Play**.
 
-<p align="center">
-  <img src="assets/grid-135-shoulder-guns.gif" width="600" alt="From the AC's head in a dark underground railway: a blue beam from the right shoulder gun hits an enemy far away, an explosion goes off on the right, and a beam from the left shoulder gun hits it again">
-</p>
+The mod is not signed yet, so Windows warns you before it starts. What to do then, or when the game is not found, or to take the mod out again: [docs/INSTALL.md](docs/INSTALL.md).
 
-*Grid 135 Cleanup (day one): one shoulder gun, then the other, at an enemy far down the line.*
+## Controls
 
-**[▶ More: every leg type, more sword fights, reloads, and how it all began](CLIPS.md)**
+| | **Hybrid** | **Motion** |
+|---|---|---|
+| **Look** | Aims every weapon | Aims the shoulder weapons |
+| **Your hands** | Nothing to do | Your AC's arms: each gun shoots where you point it |
+| **Triggers, grips** | The arm weapons, the shoulder weapons | The same |
+| **Left stick, right stick** | Move, turn. Click the left one for the assault boost, and steer it with your head | The same |
+| **A, B, X** | Jump, boost on or off, dodge: as the game writes them | Jump, dodge, boost on or off |
+| **Repair kit, scan** | Right stick up, and down | The same |
+| **Sword** | Its trigger strikes | The left trigger draws it, your swing strikes |
+| **Reload** | By itself | Slam the empty gun onto the magazine at your hip, or seat a magazine by hand for extra rounds. Or set it to Auto in the launcher |
+| **Holsters** | None | Reach over your shoulder and squeeze the grip |
+
+Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md)**. The launcher's **Controls** page shows the same.
+
+## Where it stands
+
+An alpha, three days after its first commit. We test it in the headset every day, on a Quest 3 over Virtual Desktop.
+
+- **Played:** the AC test and four missions. We finished Grid 135 Cleanup and Illegal Entry, boss and all, played Destroy Artillery Installations, and lost Destroy the Transport
+  Helicopters. Most likely the whole game plays already, but nobody has looked.
+- **Next:** a clear sign on each weapon that needs a reload, missions that begin in your AC's head right away, what the first players find, and more missions.
+- **Later:** room scale 🧪, FSR frame generation, a proper backward walk, and enemies you can cut apart.
+- **Not planned:** a cockpit. The game has no cockpit model, and building one is a project of its own. If your team wants to take that on, fork this repo; we'd be glad to link to it.
+
+What we know is broken: [docs/TESTING.md](docs/TESTING.md#already-known). How it all fits together: [docs/DESIGN.md](docs/DESIGN.md).
+
+## 🚀 Pilots wanted
+
+The Alpha's name is a warning: you may be the next fried merc. **Fly it, break it, and tell us:**
+
+- **What to try:** your own AC, with your legs and weapons. Another headset than ours. The missions nobody has seen in VR yet. Long sessions, lost fights, the headset off and on again.
+- **How to tell us:** press **Report** in the launcher. It makes the file and opens [the form](https://github.com/endynamoo/rubiconvr/issues/new?template=crash.yml). It did not crash for
+  you? [Tell us that too](https://github.com/endynamoo/rubiconvr/issues/new?template=no-crash.yml).
+
+## YouTubers and press
+
+**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/acqev5nc0qg071nfcnm6b/ABbO-K3FdzSnSDMcTueWSOc?rlkey=qbtbiqemf8oyvfamqqiugg2pb&dl=0)**, with a folder for each version: two full missions, 16 short clips
+in 1080p with the game's own sound, 24 stills, key art, fact sheets and texts to use. Everything is real play, one eye of the headset's view, and has bright flashes. Feel free to use any clip
+from this page or [CLIPS.md](CLIPS.md) as well. A link back to the repo is appreciated.
+
+**Making a video?**
+- Begin in Hybrid mode in the AC test, then switch to Motion to find your hands. Grid 135 Cleanup and Illegal Entry are the missions we finished ourselves.
+- Read [what we know is broken](docs/TESTING.md#already-known) first, and please say that it is an early test version.
+- **Show what you see:** switch on **Spectator** on the launcher's Graphics page, then record the game's window. It shows one eye's view with the curved
+  display, the reticle and the menus, as you have them in the headset (more in
+  [docs/VR-UI.md](docs/VR-UI.md#8-the-spectator-view-the-window-as-the-pilot-sees-it-2026-12-23-featspectator)).
+- If something breaks on camera, the launcher's **Report** page packs what we need to fix it.
 
 ## Changelog
 
 The newest changes in short. ✅ means seen working in the headset. **[Every change, with how it works: CHANGELOG.md](CHANGELOG.md)**
 
-**December 24, 2026: the Alpha, v0.1.0**
+**December 24, 2026: the Alpha, v0.1.0, "Another Fried Merc"**
 - ✅ **Hybrid mode:** the game's own controls, one to one, in full VR. You look to aim. Best to begin with.
 - 🧪 **Hybrid with an Xbox pad, flight sticks, or keyboard and mouse:** built, and not tried in the headset yet.
-- ✅ **Your gun stays put** while you fire and strafe, and you can stow it over your shoulder and draw it again.
-- ✅ **The repair kit, the scan,** and a magazine that drops out when you roll the gun.
+- ✅ **Motion mode:** your gun stays put while you fire and strafe, holsters over your shoulders, the repair kit and the scan, and a magazine that drops out when you roll the gun.
 - ✅ **Illegal Entry is finished:** this time the boss lost.
+- ✅ **The Update page works:** it took release candidate 2 to the Alpha.
 
 <details>
 <summary><b>The days before</b></summary>
@@ -210,21 +182,6 @@ The newest changes in short. ✅ means seen working in the headset. **[Every cha
 
 </details>
 
-## What it will be
-
-- The whole game in a PC VR headset (OpenXR): missions, the garage, menus, briefings and cutscenes.
-- A head camera from the AC's head, with your own head tracking and room scale on top.
-- The AC's own head hidden from your view, so nothing blocks it.
-- The HUD on one flat panel, and comfort options for the game's speed.
-- **Motion controls**, a priority for the first release: your hands drive the AC.
-- **Without motion controls, if you like it better** (players asked for it): Hybrid mode, with the game's own controls and the headset for the view.
-- **A VR body for your AC:** its arms follow your hands. Weapons in holsters you reach for, real
-  hand-to-hand melee in place of the boost kick, and lock-on that picks targets around where you aim.
-- **Everything else stays the game's own,** on a theater screen: menus, the garage, briefings and cutscenes.
-- **Sharp at the headset's rate:** native stereo with AMD FSR per eye (FSR 4's ML upscaling on RX 9000 cards).
-- No cockpit: the game has no cockpit model, and building one is a project of its own. If your team wants
-  to take that on, fork this repo; we'd be glad to link to it.
-
 ## Offline only
 
 Rubicon Eyes runs **only when the game is started without Easy Anti-Cheat**, for offline play. It never
@@ -242,7 +199,7 @@ conversion for another PC game: its OpenXR and DirectX 12 plumbing, launcher, CI
 
 ## Sound credits
 
-The reload sounds coming with the alpha are layered from real recordings in the
+The reload sounds are layered from real recordings in the
 [Sonniss GDC 2026 Game Audio Bundle](https://sonniss.com/gameaudiogdc/), which Sonniss gives away to game makers
 every year. Thank you to Sonniss, and to the people whose recordings you will hear:
 
@@ -257,7 +214,8 @@ finished mod, not as sound files on their own. If you want them, get the bundle 
 
 ## Reviews and listings
 
-- [UnflatVR: Rubicon Eyes](https://unflatvr.com/game/pcvr/rubicon-eyes-endynamoo/), graded **B (80/100)**, listed on 2026-12-23
+- [UnflatVR: Rubicon Eyes](https://unflatvr.com/game/pcvr/rubicon-eyes-endynamoo/), graded **B (80/100)**, listed on 2026-12-23, and **number 4 in its [Hot 10](https://unflatvr.com/hot/)** on 2026-12-25
+- [Owl3D: "Armored Core 6 VR: Can You Play It in a Headset?"](https://www.owl3d.com/guides/armored-core-6-vr), guide with a section on Rubicon Eyes (updated on 2026-12-25)
 - [Game Mashups: "Rubicon Eyes RC1 Ships Full PC VR for Armored Core VI"](https://game-mashups.com/blog/rubicon-eyes-ac6-vr-rc1/), article (2026-12-23)
 - [VR Xtrem: "God of War Ragnarök Is Now First-Person in VR + Armored Core 6 VR | PCVR Mod News #13"](https://www.youtube.com/watch?v=CSdEMPD6a-c&t=95s), video by
   [VR Xtrem](https://www.youtube.com/@VRXtrem) (2026-12-23), Rubicon Eyes from 1:35

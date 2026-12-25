@@ -24,6 +24,9 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 - ✅ **A magazine that is not empty drops out, seen in the headset:** thumb on the thumbrest, and roll the gun sharply to one side.
 - ✅ **Illegal Entry is finished in VR, boss and all.**
 - ✅ **Clips run at 60 pictures a second,** and recordings keep every picture (`tools/cut_clip.py`, `tools/record_run.ps1`).
+- ✅ **The launcher's Update page works, tried on the published files:** release candidate 2 asked GitHub, found the Alpha, checked it and installed it.
+- ✅ **The Alpha has its film:** ["We Went Back for the Boss"](https://www.youtube.com/watch?v=22GZhOotOgs), the whole mission Illegal Entry in ten minutes, and seven new clips in [CLIPS.md](CLIPS.md).
+- ✅ **A new front page:** the README begins with the two ways to play, one to one or made for VR, and says what is true today.
 - ✅ **The launcher's front page names the right version,** out of the version number itself.
 - 🧪 **FSR can gather finer detail (off until it has been tried):** with `jitter on` in `rubiconvr_upscale.txt` the camera moves by less than a pixel from picture to
   picture. The mod gave the first try up by itself; the fault we found is mended ([docs/EYE-TEMPORAL.md](docs/EYE-TEMPORAL.md#c-the-jitter)).

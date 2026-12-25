@@ -110,7 +110,7 @@ inline constexpr WordLine kPad[] = {
     {L"Look", L"Your guns and shoulder weapons shoot where you look, in the middle of the display"},
     {L"Look to the side", L"Your AC turns after you"},
     {L"Left stick", L"You walk, and forward is where you look"},
-    {L"Right stick", L"Turns your AC. Up and down is your head"},
+    {L"Right stick", L"Turns your AC. On your VR controllers, up is the repair kit and down is the scan"},
     {L"Every other button", L"Does what the game writes on the screen, and you can change it in the game's own options"},
     {L"Reload", L"An empty gun loads by itself, as in the game"},
     {L"Sword", L"Strikes with its trigger, as in the game"},
