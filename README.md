@@ -1,6 +1,6 @@
 # Rubicon Eyes: the Armored Core 6 VR mod
 
-**The Alpha (v0.1.0), "Another Fried Merc", December 24, 2026** · Total working hours: **33.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 2026)
+**The Alpha (v0.1.0), "Another Fried Merc", December 24, 2026** · Total working hours: **34.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 2026)
 
 **Armored Core 6 in full VR, on PC, and you can download it now.** Rubicon Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight your
