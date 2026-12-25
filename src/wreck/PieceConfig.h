@@ -31,6 +31,7 @@ struct PieceConfig {
     float plates = 20;       // ... and small plates
     float rough = 0.05f;     // how rough a torn face is, of the torso's size
     float hole = 0.32f;      // m: a stab's glowing hole, its radius
+    float fold = 0;          // a shot weaker than this (Death::strength) leaves it whole: it folds and falls. 0: every shot bursts it
 
     // The sword's kill, in the world's seconds (slow motion makes them longer).
     float beat = 0.07f;      // it stands as if nothing had happened
@@ -41,7 +42,7 @@ struct PieceConfig {
     float nudge = 0.7f;      // m/s: what tips the one that stands
 
     // A gun's kill.
-    float burst = 11.0f;     // m/s: a middling piece, at full strength
+    float burst = 8.5f;      // m/s: a middling piece, at full strength
     float up = 0.55f;        // how much of that goes up
     float along = 0.75f;     // ... and along the shot
     float torso = 0.35f;     // the torso's share of that speed
@@ -69,6 +70,7 @@ inline constexpr PieceWord kPieceWords[] = {
     {"parts", &PieceConfig::most, 2, 16},      {"crumb", &PieceConfig::crumb, 0, 0.2f},      {"least", &PieceConfig::least, 0, 0.45f},
     {"limb", &PieceConfig::limb, 0, 0.3f},      {"limbs", &PieceConfig::limbs, 1, 20},        {"chunks", &PieceConfig::chunks, 2, 20},
     {"plates", &PieceConfig::plates, 0, 40},    {"rough", &PieceConfig::rough, 0, 0.3f},      {"hole", &PieceConfig::hole, 0.02f, 3},
+    {"fold", &PieceConfig::fold, 0, 1.01f},
     {"beat", &PieceConfig::beat, 0, 2},         {"slip", &PieceConfig::slip, 0, 20},          {"apart", &PieceConfig::apart, 0, 10},
     {"stand", &PieceConfig::stand, 0, 10},      {"give", &PieceConfig::give, 0.02f, 5},       {"nudge", &PieceConfig::nudge, 0, 10},
     {"burst", &PieceConfig::burst, 0, 60},      {"up", &PieceConfig::up, 0, 3},               {"along", &PieceConfig::along, 0, 3},

@@ -74,8 +74,12 @@ public:
         dice_ = Dice(death.handle ? death.handle : body.handle);
         Begin();
         const bool sword = death.by == By::Sword;
-        if (sword && (!death.stab || config.stab == StabDoes::Tear)) Slash();
-        else if (sword && config.stab == StabDoes::Fold) Fold();
+        power_ = std::clamp(std::isfinite(death.strength) ? death.strength : 1.0f, 0.0f, 1.0f);
+        if (sword && (!death.stab || config.stab == StabDoes::Tear)) out->fall = Fall::Cut;
+        else if (sword ? config.stab == StabDoes::Fold : power_ < config.fold) out->fall = Fall::Fold;
+        else out->fall = Fall::Burst;
+        if (out->fall == Fall::Cut) Slash();
+        else if (out->fall == Fall::Fold) Fold(sword);
         else Burst();
         if (frags_.empty() || pieces_ < 1) return no("nothing came of it");
         Finish();
@@ -502,11 +506,8 @@ private:
             for (size_t c = 0; c < blades_.size() && in; ++c)
                 if (f.side[c]) in = (blades_[c](at) > 0) == (f.side[c] > 0);
             if (!in) continue;
-            float d = 0;
-            if (!f.whole) {
-                d = 1e18f;
-                Triangles(f, [&](const Tri& t) { d = std::min(d, Len2(posed_[WeldOf(t.part, t.v[0])] - at)); });
-            }
+            // The one whose box it is in, and of those the nearest: a cell is seldom cut into more than two on one side.
+            const float d = Len2(Most(Most(f.lo - at, at - f.hi), {})) * 100 + Len2(f.middle - at);
             if (d < least) {
                 least = d;
                 best = i;
@@ -806,14 +807,14 @@ private:
         if (tear) Wounds();
     }
 
-    void Fold() {
+    void Fold(bool stabbed) {
         r_->bodies = Gather(All(), -1, 1, 0, c_->crumb * p_->mass);
         Limbs(1, static_cast<int>(c_->limbs), c_->limb);
-        Wounds();
+        if (stabbed) Wounds();
     }
 
     void Burst() {
-        const float power = std::clamp(std::isfinite(d_->strength) ? d_->strength : 1.0f, 0.0f, 1.0f);
+        const float power = power_;
         r_->bodies = Gather(All(), -1, 1, 0, c_->crumb * p_->mass);
         const int want = std::max(2, static_cast<int>(std::lround(Mixed(0.5f, 1, power) * c_->chunks)));
         const int tears = power > 0.65f ? 3 : power > 0.3f ? 2 : 1;
@@ -860,7 +861,7 @@ private:
             const V3 s = f.hi - f.lo;
             const float longest = std::max({s.x, s.y, s.z});
             const Prepared::Cell& cell = p_->cells[f.cell];
-            if (!f.whole || p_->cellsOfShell[cell.shell] > 1 || longest > 0.22f * size_ || longest < 0.015f * size_ || f.mass > 0.015f * p_->mass) continue;
+            if (!f.whole || p_->cellsOfShell[cell.shell] > 1 || longest > 0.18f * size_ || longest < 0.015f * size_ || f.mass > 0.015f * p_->mass) continue;
             plate.push_back({Len(f.middle - at_) / size_ + dice_.Share() * 0.8f, static_cast<int>(i)});
         }
         std::sort(plate.begin(), plate.end());
@@ -1203,9 +1204,9 @@ private:
 
     // The strongest touches between the pieces, a tree for each body; a gun's shot breaks some of them.
     void Joints(const std::vector<uint8_t>& loose) {
-        if (d_->by != By::Sword || (d_->stab && c_->stab == StabDoes::Burst)) Link();
-        const bool gun = d_->by == By::Gun || (d_->stab && c_->stab == StabDoes::Burst);
-        const float power = gun ? std::clamp(std::isfinite(d_->strength) ? d_->strength : 1.0f, 0.0f, 1.0f) : 0;
+        const bool gun = o_->fall == Fall::Burst;
+        const float power = gun ? power_ : 0;
+        if (gun) Link();
         std::vector<Edge> link;
         pair_.Clear(256);
         for (const Edge& e : edges_) {
@@ -1291,7 +1292,7 @@ private:
     BreakReport* r_ = nullptr;
     Dice dice_{0};
     V3 at_, dir_, middle_, lo_, hi_;
-    float size_ = 1;
+    float size_ = 1, power_ = 1;
     int pieces_ = 0;
 
     std::vector<V3> posed_;    // by weld, the new ones after the old

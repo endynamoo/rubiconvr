@@ -853,6 +853,7 @@ target_link_libraries(sword_slash_selftest PRIVATE d3d12 dxgi)
 # Pure: wreck/ShellPrep.h (what is known of a mesh before the death), CapFill.h and Break.h (the pieces), PieceMotion.h (their fall),
 # PieceConfig.h (the words). The tests use a made-up mech (tests/wreck_test_mech.h); --png <folder> writes pictures.
 rv_selftest(wreck_break_selftest)
+rv_selftest(wreck_motion_selftest)
 # --- end A killed enemy comes apart: the break ---
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless

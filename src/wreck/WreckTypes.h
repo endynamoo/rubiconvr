@@ -98,8 +98,11 @@ struct Joint {
     int a = 0, b = 0;                               // pieces; `a` is the heavier one
     V3 at;                                          // from Body::origin
 };
+// Cut: in two or more by the sword. Fold: whole, its joints give way. Burst: apart, thrown by a shot.
+enum class Fall : uint8_t { Cut, Fold, Burst };
 struct Broken {
     uint64_t handle = 0;
+    Fall fall = Fall::Cut;
     std::vector<Piece> pieces;
     std::vector<PartPieces> parts;                  // as Body::parts
     std::vector<Cap> caps;
