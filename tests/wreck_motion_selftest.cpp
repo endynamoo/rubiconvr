@@ -164,11 +164,20 @@ void TestSword(const Mech& m, const Prepared& p) {
     run(5);
     Check(BodyAt(r, legs).y < legs0.y * 0.75f, "waist: the legs have buckled: " + Num(BodyAt(r, legs).y) + " of " + Num(legs0.y));
 
-    float tilt = 0;
-    for (size_t i = 0; i < r.broken.pieces.size(); ++i)
-        if (r.broken.pieces[i].body == legs && r.broken.pieces[i].middle.y < 1.7f)
-            tilt = std::max(tilt, std::acos(std::clamp(Rotate(r.motion.Now()[i].turn, {0, 1, 0}).y, -1.0f, 1.0f)) * 57.3f);
-    Check(tilt > 40, "waist: and do not go on squatting on their feet: a shin leans by " + Num(tilt));
+    // Cut at some other heights and ways: the legs never go on squatting on their two flat feet.
+    float least = 180;
+    for (int k = 0; k < 8; ++k) {
+        Run q;
+        const float way = 0.785f * static_cast<float>(k);
+        Go(m, p, Kill(m, By::Sword, {0, 4.35f + 0.05f * static_cast<float>(k), 0.4f}, {std::cos(way), 0, std::sin(way)}, {0.02f, 1, 0.03f}), c, &q);
+        for (int f = 0; f < 72 * 6; ++f) q.motion.Step(1.0f / 72);
+        float tilt = 0;
+        for (size_t i = 0; i < q.broken.pieces.size(); ++i)
+            if (q.broken.pieces[i].middle.y < 1.7f) tilt = std::max(tilt, std::acos(std::clamp(Rotate(q.motion.Now()[i].turn, {0, 1, 0}).y, -1.0f, 1.0f)) * 57.3f);
+        least = std::min(least, tilt);
+    }
+    Check(least > 30, "waist: the legs lie, however they were cut: a shin leans by " + Num(least) + " at least");
+    std::printf("legs: a shin leans by %.0f degrees at least\n", least);
 
     // Without the faces to rest on the top would fall through the legs.
     Go(m, p, Cases(m)[kDiagonal].death, c, &r);
@@ -191,6 +200,18 @@ void TestSword(const Mech& m, const Prepared& p) {
         if (q.middle.x < -0.4f) left = std::min(left, x);
     }
     Check(right > 0.3f && left < -0.3f, "upright: the halves peel apart: " + Num(left) + " and " + Num(right));
+}
+
+// A stabbed one does not end on its knees.
+void TestStab(const Mech& m, const Prepared& p) {
+    Run r;
+    Go(m, p, Cases(m)[kStabbed].death, {}, &r);
+    for (int f = 0; f < 72 * 7; ++f) r.motion.Step(1.0f / 72);
+    size_t torso = 0;
+    for (size_t i = 0; i < r.broken.pieces.size(); ++i)
+        if (r.broken.pieces[i].middle.y > 5 && r.broken.pieces[i].share > r.broken.pieces[torso].share * (r.broken.pieces[torso].middle.y > 5 ? 1.0f : 0.0f)) torso = i;
+    const float tilt = std::acos(std::clamp(Rotate(r.motion.Now()[torso].turn, {0, 1, 0}).y, -1.0f, 1.0f)) * 57.3f;
+    Check(tilt > 45 && Middle(r, torso).y < 2.2f, "stab: its trunk lies: leaning " + Num(tilt) + ", " + Num(Middle(r, torso).y) + " m up");
 }
 
 // A weak shot, when the words ask for it: whole, and then it folds. And a stab that bursts is a burst.
@@ -262,6 +283,34 @@ void TestFrames(const Mech& m, const Prepared& p) {
         Check(worst < 0.1f, std::string(k.name) + ": at another frame rate a piece lies " + Num(worst) + " m elsewhere");  // one step of a fast one
         Check(std::memcmp(end[1].data(), end[3].data(), end[1].size() * sizeof(V3)) == 0, std::string(k.name) + ": the same twice, to the bit");
     }
+}
+
+// Two boxes by hand, a small one dropped on a large one: it comes to rest up there and sleeps, though it never saw the ground.
+void TestOnTop() {
+    Broken b;
+    b.fall = Fall::Burst;
+    auto box = [&](V3 at, V3 h, float share) {
+        Piece p;
+        p.middle = at;
+        p.half = h;
+        p.share = share;
+        p.body = static_cast<int>(b.pieces.size());
+        for (int k = 0; k < 8; ++k) p.hull.push_back(at + V3{k & 1 ? h.x : -h.x, k & 2 ? h.y : -h.y, k & 4 ? h.z : -h.z});
+        b.pieces.push_back(p);
+    };
+    box({0, 0.51f, 0}, {2, 0.5f, 2}, 0.95f);
+    box({0, 2.5f, 0}, {0.4f, 0.4f, 0.4f}, 0.05f);
+    PieceConfig c;
+    c.burst = 0;
+    PieceMotion m;
+    Check(m.Begin(b, Death{}, {}, c), "two boxes");
+    int asleep = -1;
+    for (int f = 0; f < 72 * 6 && asleep < 0; ++f) {
+        m.Step(1.0f / 72);
+        if (m.Asleep()) asleep = f;
+    }
+    const float y = b.pieces[1].middle.y + m.Now()[1].move.y;
+    Check(asleep > 0 && asleep < 72 * 4 && y > 1.2f && y < 1.6f, "a small box lies still on a large one: " + Num(y) + " m up, after " + Num(asleep / 72.0) + " s");
 }
 
 // Ground that is not flat, that is not known, an enemy killed in the air and one on its way.
@@ -444,9 +493,11 @@ int main(int argc, char** argv) {
     TestWords();
     TestEach(m, p);
     TestSword(m, p);
+    TestStab(m, p);
     TestFold(m, p);
     TestGun(m, p);
     TestFrames(m, p);
+    TestOnTop();
     TestGround(m, p);
     TestEdges(m, p);
     if (time) Times(m, p);

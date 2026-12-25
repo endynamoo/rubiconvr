@@ -343,7 +343,7 @@ void GroundTests() {
     Check(!g.Under({0, 5, 60}, &h, &n), "ground: where nobody was nothing is known");
     // Feet in one row say nothing of the slope across.
     GroundTrail row;
-    for (int i = 0; i < 20; ++i) row.Stand({4.0f * static_cast<float>(i), 0.05f * static_cast<float>(i % 2), 0});
+    for (int i = 0; i < 20; ++i) row.Stand({4.0f * static_cast<float>(i), 0.05f * static_cast<float>(i % 2), 0.3f * static_cast<float>(i % 2)});
     row.Near({40, 0, 0}, 60, &g.at);
     Check(g.Under({0, 2, 8}, &h, &n) && std::fabs(h) < 0.2f && n.y > 0.995f, "ground: beside a single row: level");
     // A bridge 20 m over a road.
@@ -354,7 +354,8 @@ void GroundTests() {
     }
     two.Near({20, 0, 0}, 60, &g.at);
     Check(g.Under({0.5f, 22, 1}, &h, &n) && std::fabs(h - 20) < 0.3f && n.y > 0.99f, "ground: on the bridge: " + Num(h));
-    Check(g.Under({1, 6, 1}, &h, &n) && std::fabs(h) < 0.3f, "ground: under the bridge: " + Num(h));
+    Check(g.Under({1, 6, 1}, &h, &n) && std::fabs(h) < 0.3f, "ground: under the bridge");
+    Check(g.Under({1, 14, 1}, &h, &n) && std::fabs(h) < 0.3f, "ground: just under the bridge it is still the road");
     for (int i = 0; i < 6000; ++i) two.Stand({static_cast<float>(i) * 5, 0, 900});
     two.Stand({NAN, 0, 0});
     Check(two.Count() == GroundTrail::kMost, "ground: the oldest go");
@@ -465,6 +466,10 @@ void ReaderTests() {
               "memory: the enemy is seen, the player is not one");
         // Only the player touches the ground: that is the only ground known.
         Check(reader.trail.Count() == 1 && looks[0].air == 0.5f, "memory: who stands on the ground, and who flies: " + Num(static_cast<double>(reader.trail.Count())));
+        // Carried by something (a lift, a scene) is not standing.
+        w.space.Put<float>(w.enemy + 0x2000 + L::kPhysicsAirTime, 0);
+        run(240);
+        Check(reader.trail.Count() == 1, "memory: one that is carried says nothing of the ground");
         const auto before = w.space.regions[2].bytes;
         run(24);
         Check(w.space.regions[2].bytes == before, "memory: nothing is written");
