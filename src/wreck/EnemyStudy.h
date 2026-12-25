@@ -490,10 +490,13 @@ private:
     void KeepPoses(uint64_t nowMs) {
         Kept& k = Keep();
         for (auto& [handle, p] : posing_) {
-            auto& lately = counts_[handle];
-            lately.push_back(static_cast<int>(p.item.size()));
-            if (lately.size() > 6) lately.erase(lately.begin());
-            if (static_cast<int>(p.item.size()) < *std::max_element(lately.begin(), lately.end())) continue;
+            Counts& c = counts_[handle];
+            if (!c.sinceMs) c.sinceMs = nowMs;
+            c.lately.push_back(static_cast<int>(p.item.size()));
+            if (c.lately.size() > 6) c.lately.erase(c.lately.begin());
+            if (static_cast<int>(p.item.size()) < *std::max_element(c.lately.begin(), c.lately.end())) continue;
+            // An enemy that has just come: not all of its meshes are known to be its own yet.
+            if (nowMs - c.sinceMs < 1000 || c.lately.size() < 4 || *std::min_element(c.lately.end() - 3, c.lately.end()) != static_cast<int>(p.item.size())) continue;
             std::lock_guard lock(k.mutex);
             bool whole = true;
             for (PoseItem& i : p.item) {
@@ -711,7 +714,11 @@ private:
     std::unordered_map<int, int> misses_;
     std::unordered_set<uint64_t> elsewhere_;                 // meshes that are also drawn where nobody is
     std::unordered_map<uint64_t, Pose> posing_;             // this frame's, by handle
-    std::unordered_map<uint64_t, std::vector<int>> counts_;  // draws of the last poses
+    struct Counts {
+        std::vector<int> lately;  // draws of the last poses
+        uint64_t sinceMs = 0;     // the first one
+    };
+    std::unordered_map<uint64_t, Counts> counts_;
     std::vector<M34> matrices_;
     int watched_ = 0;
     uint64_t saidMs_ = 0;

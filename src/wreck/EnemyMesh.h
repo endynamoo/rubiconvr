@@ -55,8 +55,9 @@ struct TakeSay {
 bool Take(uint64_t handle, Body* out, TakeSay* say = nullptr);
 // What was cut from the body last taken of that enemy: its draws are the pieces from the next frame on. False: `why`; the enemy stays whole.
 bool Show(const Broken& broken, const char** why = nullptr);
-// The pieces' places now, as many as Broken has. Without a call for three seconds the game's draws are its own again.
-void Move(uint64_t handle, const Rigid* piece, int n);
+// The pieces' places now, as many as Broken has, and the world's seconds since the death (slow motion counts slowly): the cuts cool by it.
+// Without a call for three seconds the game's draws are its own again.
+void Move(uint64_t handle, const Rigid* piece, int n, float age = 0);
 // `keepHidden`: nothing of it is drawn any more, for as long as its character is in the world (its pieces are gone).
 void Drop(uint64_t handle, bool keepHidden = false);
 
@@ -66,6 +67,14 @@ struct Showing {
     uint64_t lastMs = 0;       // ... and when it did last (GetTickCount64). Long ago: the game has stopped drawing that enemy
 };
 Showing HowShown(uint64_t handle);
+
+// For our own painter (WreckDraw.cpp), at Present after OnPresent: every enemy in pieces as the frame that has just ended shows it. How many.
+struct WreckShot;
+struct Measured;
+int FrameShots(WreckShot* out, int most);
+void Colour(const Measured& m);
+// ... and who makes and frees what it needs, on our slow thread (WreckDraw.h Keep). Before Start.
+void SetKeeper(void (*keep)(bool on));
 
 // What it has cost since the start, all together: for the log and the self-test.
 struct PieceCosts {

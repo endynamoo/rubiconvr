@@ -148,7 +148,8 @@ struct PieceSay {
 class PieceBuilder {
 public:
     // `rows`: the bones at the death (Part::palette of these meshes); `capacity`: rows the game's buffer has room for. False: `say->why`.
-    bool Build(const std::vector<PieceSource>& mesh, const std::vector<M34>& rows, int pieces, int capacity, std::vector<RowOf>* row, std::vector<PieceMesh>* out, PieceSay* say) {
+    // `bothSides`: every triangle once more, turned round: the game leaves out what is seen from behind, and most shells of a mech are open there.
+    bool Build(const std::vector<PieceSource>& mesh, const std::vector<M34>& rows, int pieces, int capacity, std::vector<RowOf>* row, std::vector<PieceMesh>* out, PieceSay* say, bool bothSides = false) {
         *say = PieceSay{};
         auto no = [&](const char* why) {
             say->why = why;
@@ -226,6 +227,12 @@ public:
         out->assign(mesh.size(), {});
         for (size_t m = 0; m < mesh.size(); ++m)
             if (!Emit(mesh[m], made_[m], main, fixed, &(*out)[m], say)) return no(say->why);
+        for (size_t m = 0; bothSides && m < mesh.size(); ++m) {
+            std::vector<uint32_t>& x = (*out)[m].index;
+            const size_t n = x.size();
+            x.reserve(n * 2);
+            for (size_t i = 0; i + 2 < n; i += 3) x.push_back(x[i]), x.push_back(x[i + 2]), x.push_back(x[i + 1]);
+        }
         *row = row_;
         return true;
     }

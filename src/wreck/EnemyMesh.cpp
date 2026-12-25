@@ -334,6 +334,7 @@ void ReadCopy(Study& study) {
         c->form = form;
         c->facts = f;
         c->part = part;
+        c->culled = page.cull != D3D12_CULL_MODE_NONE;
         const int n = Study::Elements(page, e);
         for (int i = 0; i < n; ++i) {
             e[i].name = "";
@@ -466,6 +467,8 @@ void Listen(bool on) {
     g_listen.store(on, std::memory_order_release);
 }
 
+std::atomic<void (*)(bool)> g_keeper{nullptr};
+
 void Main() {
     const exiting::ThreadScope scope("enemy draws");
     auto study = std::make_unique<Study>();
@@ -499,6 +502,7 @@ void Main() {
                     w.pieces ? "; the enemies near are kept ready to come apart" : "", w.unknown.empty() ? "" : "; not understood: ", w.unknown.c_str(), w.Any() ? "" : " (nothing is listened to)");
             }
         }
+        if (const auto keep = g_keeper.load(std::memory_order_acquire)) keep(study->words.pieces);
         if (!study->words.Any()) {
             Listen(false);
             continue;
@@ -572,6 +576,7 @@ void Main() {
 }  // namespace
 
 bool Armed() { return g_armed.load(std::memory_order_acquire); }
+void SetKeeper(void (*keep)(bool)) { g_keeper.store(keep, std::memory_order_release); }
 void SetPeople(PeopleFn fn) { g_people.store(fn, std::memory_order_release); }
 
 void Start() {
@@ -733,6 +738,61 @@ bool Take(uint64_t handle, Body* out, TakeSay* say) {
     return true;
 }
 
+namespace {
+void Normal(V3 n, int8_t out[4]) {
+    const float l = VLen(n), s = l > 1e-12f ? 127 / l : 0;
+    out[0] = static_cast<int8_t>(std::lrint(n.x * s)), out[1] = static_cast<int8_t>(std::lrint(n.y * s)), out[2] = static_cast<int8_t>(std::lrint(n.z * s)), out[3] = 0;
+}
+void Paint(const Taken& t, const Broken& broken, std::vector<PaintVertex>* v, std::vector<uint32_t>* index, WreckShot* shot) {
+    std::vector<V3> at, normal;
+    std::vector<uint32_t> is;
+    for (size_t i = 0; i < t.mesh.size(); ++i) {
+        const Part& p = t.mesh[i]->part;
+        const PartPieces& q = broken.parts[i];
+        const std::vector<M34>& rows = t.pose->item[static_cast<size_t>(t.item[i])].rows;
+        at.assign(p.bind.size() + q.added.size(), {});
+        normal.assign(at.size(), {});
+        for (size_t k = 0; k < p.bind.size(); ++k) {
+            V3 o;
+            for (int j = 0; j < 4; ++j)
+                if (p.weight[k][j] > 0 && p.joint[k][j] < rows.size()) o = VAdd(o, VMul(VApply(rows[p.joint[k][j]], p.bind[k]), p.weight[k][j]));
+            at[k] = VSub(o, t.origin);
+        }
+        for (size_t k = 0; k < q.added.size(); ++k) at[p.bind.size() + k] = VAdd(at[q.added[k].a], VMul(VSub(at[q.added[k].b], at[q.added[k].a]), q.added[k].t));
+        for (const auto& list : q.index)
+            for (size_t k = 0; k + 2 < list.size(); k += 3) {
+                const V3 a = VSub(at[list[k + 1]], at[list[k]]), b = VSub(at[list[k + 2]], at[list[k]]);
+                const V3 n{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+                for (int j = 0; j < 3; ++j) normal[list[k + static_cast<size_t>(j)]] = VAdd(normal[list[k + static_cast<size_t>(j)]], n);
+            }
+        for (size_t piece = 0; piece < q.index.size(); ++piece) {
+            is.assign(at.size(), ~0u);
+            for (const uint32_t x : q.index[piece]) {
+                if (is[x] == ~0u) {
+                    is[x] = static_cast<uint32_t>(v->size());
+                    PaintVertex w{{at[x].x, at[x].y, at[x].z}, {}, 0, static_cast<uint32_t>(piece)};
+                    Normal(normal[x], w.normal);
+                    v->push_back(w);
+                }
+                index->push_back(is[x]);
+            }
+        }
+    }
+    shot->bodyCount = static_cast<uint32_t>(index->size());
+    for (const Cap& c : broken.caps) {
+        const auto first = static_cast<uint32_t>(v->size());
+        if (c.piece < 0 || c.piece >= static_cast<int>(broken.pieces.size()) || std::any_of(c.index.begin(), c.index.end(), [&](uint32_t x) { return x >= c.at.size(); })) continue;
+        for (size_t k = 0; k < c.at.size(); ++k) {
+            PaintVertex w{{c.at[k].x, c.at[k].y, c.at[k].z}, {}, k < c.edge.size() ? c.edge[k] : 0, static_cast<uint32_t>(c.piece) | (c.wound ? kWound : 0)};
+            Normal(c.normal, w.normal);
+            v->push_back(w);
+        }
+        for (const uint32_t x : c.index) index->push_back(first + x);
+    }
+    shot->capCount = static_cast<uint32_t>(index->size()) - shot->bodyCount;
+}
+}  // namespace
+
 bool Show(const Broken& broken, const char** why) {
     const char* none = "";
     const char*& say = why ? *why : none;
@@ -767,6 +827,7 @@ bool Show(const Broken& broken, const char** why) {
         if (groupOf[i] >= 0) continue;
         const PoseItem& pose = t->pose->item[static_cast<size_t>(t->item[i])];
         std::vector<size_t> member;
+        bool culled = false;
         std::vector<PieceSource> source;
         std::vector<M34> rows;
         for (size_t j = i; j < t->mesh.size(); ++j) {
@@ -785,6 +846,7 @@ bool Show(const Broken& broken, const char** why) {
             s.number = c.number.data();
             source.push_back(s);
             member.push_back(j);
+            culled |= c.culled;
             groupOf[j] = static_cast<int>(live->group.size());
             if (other.rows.size() > rows.size()) rows = other.rows;
         }
@@ -793,7 +855,7 @@ bool Show(const Broken& broken, const char** why) {
         std::vector<PieceMesh> made;
         PieceSay said;
         PieceBuilder builder;
-        if (!builder.Build(source, rows, live->pieces, static_cast<int>(pose.room), &g->row, &made, &said)) return no(said.why);
+        if (!builder.Build(source, rows, live->pieces, static_cast<int>(pose.room), &g->row, &made, &said, culled)) return no(said.why);
         for (size_t r = 0; r < g->row.size(); ++r)
             if (g->row[r].used) g->rows = static_cast<int>(r) + 1;
         g->frozen.resize(static_cast<size_t>(g->rows));
@@ -810,6 +872,7 @@ bool Show(const Broken& broken, const char** why) {
             m.live = live.get();
             m.group = static_cast<int>(live->group.size());
             m.there = true;
+            m.targets = std::max<uint8_t>(c.b.targets, 1);
             m.count = static_cast<uint32_t>(mesh.index.size());
             auto add = [&](const void* from, size_t n) {
                 const size_t at = bytes.size();
@@ -840,6 +903,21 @@ bool Show(const Broken& broken, const char** why) {
         live->mesh.push_back(m);
     }
 
+    // For our own painter: the pieces as they stood at the death, and the faces of the cuts.
+    std::vector<PaintVertex> paint;
+    std::vector<uint32_t> painted;
+    Paint(*t, broken, &paint, &painted, &live->shot);
+    const size_t paintAt = bytes.size(), paintedAt = paintAt + ((paint.size() * sizeof(PaintVertex) + 15) & ~size_t{15});
+    bytes.resize(paintedAt + painted.size() * 4);
+    if (!paint.empty()) std::memcpy(bytes.data() + paintAt, paint.data(), paint.size() * sizeof(PaintVertex));
+    if (!painted.empty()) std::memcpy(bytes.data() + paintedAt, painted.data(), painted.size() * 4);
+    live->shot.handle = broken.handle;
+    live->shot.origin = t->origin;
+    std::vector<int> largest(broken.pieces.size());
+    for (size_t i = 0; i < largest.size(); ++i) largest[i] = static_cast<int>(i);
+    std::stable_sort(largest.begin(), largest.end(), [&](int a, int b) { return broken.pieces[static_cast<size_t>(a)].share > broken.pieces[static_cast<size_t>(b)].share; });
+    for (size_t i = 0; i < largest.size() && i < 8; ++i) live->spot.push_back(broken.pieces[static_cast<size_t>(largest[i])].middle), live->spotOf.push_back(largest[i]);
+
     std::lock_guard lock(k.mutex);
     Microsoft::WRL::ComPtr<ID3D12Device> device;
     if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device)))) return no("no device");
@@ -852,6 +930,8 @@ bool Show(const Broken& broken, const char** why) {
             if (m.game[slot].BufferLocation) m.ours[slot].BufferLocation += base;
         m.ib.BufferLocation += base;
     }
+    live->shot.vb = {base + paintAt, static_cast<UINT>(paint.size() * sizeof(PaintVertex)), sizeof(PaintVertex)};
+    live->shot.ib = {base + paintedAt, static_cast<UINT>(painted.size() * 4), DXGI_FORMAT_R32_UINT};
     if (!g_conditions) {
         void* at = nullptr;
         const D3D12_RANGE nothing{0, 0};
@@ -868,7 +948,7 @@ bool Show(const Broken& broken, const char** why) {
     return true;
 }
 
-void Move(uint64_t handle, const Rigid* piece, int n) {
+void Move(uint64_t handle, const Rigid* piece, int n, float age) {
     Kept& k = Keep();
     std::lock_guard lock(k.mutex);
     for (const auto& l : k.live) {
@@ -876,7 +956,36 @@ void Move(uint64_t handle, const Rigid* piece, int n) {
         AcquireSRWLockExclusive(&l->motionLock);  // Present only tries it
         l->motion.assign(piece, piece + n);
         ReleaseSRWLockExclusive(&l->motionLock);
+        l->age.store(age, std::memory_order_relaxed);
         l->movedMs.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+}
+
+int FrameShots(WreckShot* out, int most) {
+    const Scene* scene = g_scene.load(std::memory_order_acquire);
+    if (!scene) return 0;
+    const uint32_t ended = g_frame.load(std::memory_order_relaxed) - 1;
+    int n = 0;
+    for (const auto& l : scene->live) {
+        const uint32_t from = l->from.load(std::memory_order_acquire);
+        if (n >= most || from == kNever || ended < from || l->hidden.load(std::memory_order_relaxed) || l->placedBefore.empty()) continue;
+        WreckShot& s = out[n++] = l->shot;
+        s.piece = l->placedBefore.data();
+        s.pieces = static_cast<int>(l->placedBefore.size());
+        s.age = l->age.load(std::memory_order_relaxed);
+        s.body = l->viewFrame.load(std::memory_order_relaxed) != ended;
+        for (size_t i = 0; !s.body && i < l->spot.size() && s.spots < static_cast<int>(std::size(s.spot)); ++i)
+            s.spot[s.spots++] = VAdd(VApply(l->placedBefore[static_cast<size_t>(l->spotOf[i])], l->spot[i]), l->origin);
+    }
+    return n;
+}
+void Colour(const Measured& m) {
+    const Scene* scene = g_scene.load(std::memory_order_acquire);
+    for (size_t i = 0; scene && i < scene->live.size(); ++i) {
+        Live& l = *scene->live[i];
+        if (l.handle != m.handle) continue;
+        for (int k = 0; k < 3; ++k) l.shot.colour[k] += (m.colour[k] - l.shot.colour[k]) * (l.measured ? 0.15f : 1.0f);
+        l.measured = true;
     }
 }
 

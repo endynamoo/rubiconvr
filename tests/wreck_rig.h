@@ -252,6 +252,8 @@ struct Game {
     V3 head{0, 8, 0};         // the eye, from the player's feet
     V3 eyeAt;
     uint64_t mirrored = 0;
+    bool culled = false;      // the pipelines leave out what is seen from behind (before Open)
+    ComPtr<ID3D12Resource> finished;  // the picture as it goes to the headset, in the PRESENT state
     ComPtr<ID3D12Fence> fence;
     uint64_t value = 0;
     uint64_t frame = 0;
@@ -288,10 +290,30 @@ struct Game {
         return r;
     }
 
+    bool hardware = false;    // this PC's own card instead of the software device
+    bool debug = false;       // Direct3D's debug layer
+    // What the debug layer had to say: errors, the first few written out.
+    int Errors() {
+        ComPtr<ID3D12InfoQueue> q;
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&q)))) return -1;
+        int errors = 0;
+        for (UINT64 i = 0; i < q->GetNumStoredMessages(); ++i) {
+            SIZE_T size = 0;
+            q->GetMessage(i, nullptr, &size);
+            std::vector<char> buf(size);
+            auto* m = reinterpret_cast<D3D12_MESSAGE*>(buf.data());
+            if (FAILED(q->GetMessage(i, m, &size)) || (m->Severity != D3D12_MESSAGE_SEVERITY_ERROR && m->Severity != D3D12_MESSAGE_SEVERITY_CORRUPTION)) continue;
+            if (errors++ < 12) std::printf("      D3D12 debug layer: %s\n", m->pDescription);
+        }
+        return errors;
+    }
+
     bool Open() {
         ComPtr<IDXGIFactory4> factory;
         ComPtr<IDXGIAdapter> warp;
-        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))) || FAILED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))))
+        ComPtr<ID3D12Debug> layer;
+        if (debug && SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&layer)))) layer->EnableDebugLayer();
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || (!hardware && FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)))) || FAILED(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))))
             return false;
         const D3D12_COMMAND_QUEUE_DESC qd{D3D12_COMMAND_LIST_TYPE_DIRECT, 0, D3D12_COMMAND_QUEUE_FLAG_NONE, 0};
         if (FAILED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue))) || FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) return false;
@@ -350,7 +372,7 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = float4(i.wen
         d.SampleMask = ~0u;
         d.SampleDesc.Count = 1;
         d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        d.RasterizerState.CullMode = culled ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
         d.RasterizerState.DepthClipEnable = TRUE;
         for (auto& b : d.BlendState.RenderTarget) b.RenderTargetWriteMask = 15;
         d.DepthStencilState.DepthEnable = TRUE;
@@ -384,11 +406,15 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = float4(i.wen
             device->CreateRenderTargetView(colour[k].Get(), nullptr, at);
             targets[k] = {at.ptr, 320, 180, DXGI_FORMAT_R8G8B8A8_UNORM};
         }
-        depth = Texture(DXGI_FORMAT_D32_FLOAT, 320, 180, true);
-        shadowMap = Texture(DXGI_FORMAT_D32_FLOAT, 256, 256, true);
+        depth = Texture(DXGI_FORMAT_R32_TYPELESS, 320, 180, true);
+        shadowMap = Texture(DXGI_FORMAT_R32_TYPELESS, 256, 256, true);
         const SIZE_T d0 = dsvs->GetCPUDescriptorHandleForHeapStart().ptr;
-        device->CreateDepthStencilView(depth.Get(), nullptr, {d0});
-        device->CreateDepthStencilView(shadowMap.Get(), nullptr, {d0 + ds});
+        D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
+        dv.Format = DXGI_FORMAT_D32_FLOAT;
+        dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+        device->CreateDepthStencilView(depth.Get(), &dv, {d0});
+        device->CreateDepthStencilView(shadowMap.Get(), &dv, {d0 + ds});
+        finished = Texture(DXGI_FORMAT_R8G8B8A8_UNORM, 320, 180, false);
         targets[3] = {d0, 320, 180, DXGI_FORMAT_D32_FLOAT};
         targets[4] = {d0 + ds, 256, 256, DXGI_FORMAT_D32_FLOAT};
         UINT64 total = 0;
@@ -404,6 +430,39 @@ Targets PSMain(Out i) { Targets t; t.a = float4(abs(i.n), 1); t.b = float4(i.wen
         ownList->Close();
         return colour[2] && depth && shadowMap && readback && ownList;
     }
+
+    // The first target as a finished picture; `paint` draws onto it; and what is on it then.
+    template <class Fn>
+    Picture Finish(Fn&& paint) {
+        auto one = [&](ID3D12Resource* from, ID3D12Resource* to, D3D12_RESOURCE_STATES fromIs, D3D12_RESOURCE_STATES toIs, D3D12_RESOURCE_STATES after) {
+            const lm::OwnLists own;
+            ownAlloc->Reset();
+            ownList->Reset(ownAlloc.Get(), nullptr);
+            D3D12_RESOURCE_BARRIER b[2]{};
+            b[0].Transition = {from, 0, fromIs, D3D12_RESOURCE_STATE_COPY_SOURCE}, b[1].Transition = {to, 0, toIs, D3D12_RESOURCE_STATE_COPY_DEST};
+            ownList->ResourceBarrier(2, b);
+            ownList->CopyResource(to, from);
+            b[0].Transition = {from, 0, D3D12_RESOURCE_STATE_COPY_SOURCE, fromIs}, b[1].Transition = {to, 0, D3D12_RESOURCE_STATE_COPY_DEST, after};
+            ownList->ResourceBarrier(2, b);
+            ownList->Close();
+            ID3D12CommandList* lists[] = {ownList.Get()};
+            queue->ExecuteCommandLists(1, lists);
+            Wait();
+        };
+        one(colour[0].Get(), finished.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, began ? D3D12_RESOURCE_STATE_PRESENT : D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+        began = true;
+        {
+            const lm::OwnLists own;
+            paint(finished.Get());
+            Wait();
+        }
+        const Picture was = Read();  // (the motion is the game's)
+        one(finished.Get(), colour[0].Get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        Picture p = Read();
+        p.motion = was.motion;
+        return p;
+    }
+    bool began = false;
 
     // What stands in the targets.
     Picture Read() {

@@ -15,6 +15,7 @@
 
 #include "wreck/DrawsHeard.h"
 #include "wreck/PieceMesh.h"
+#include "wreck/WreckPass.h"
 #include "xr/StereoPose.h"
 
 namespace rv::wreck {
@@ -50,6 +51,7 @@ struct SwapMesh {
     D3D12_VERTEX_BUFFER_VIEW game[kSlots]{}, ours[kSlots]{};
     D3D12_INDEX_BUFFER_VIEW ib{};
     uint32_t count = 0;
+    uint8_t targets = 1;                 // of the pass it is drawn into the picture with
 };
 struct Live {
     uint64_t handle = 0;
@@ -63,6 +65,14 @@ struct Live {
     std::atomic<uint64_t> movedMs{0}, drawnMs{0};
     std::atomic<uint32_t> from{kNever};  // the first frame whose draws are ours
     std::atomic<uint32_t> frames{0}, drawnFrame{0};
+    std::atomic<uint32_t> viewFrame{0};  // the last frame in which the game's picture itself had it, not only a shadow
+    // For our own painter (WreckPass.h), on the Present thread:
+    WreckShot shot;
+    std::vector<M34> placed, placedBefore;  // each piece for the coming frame, and for the one that has just ended
+    std::vector<V3> spot;                   // the middles of the largest pieces, as at the death
+    std::vector<int> spotOf;
+    std::atomic<float> age{0};
+    bool measured = false;                  // shot.colour is the game's
     std::atomic<bool> hidden{false};     // nothing of it is drawn any more
 };
 struct Scene {
@@ -100,6 +110,7 @@ struct SwapNote {
     Group* group = nullptr;
     uint64_t own = 0, before = 0;         // where its bones stand, and those of the frame before (0: not read)
     uint32_t ownBytes = 0, beforeBytes = 0;
+    bool view = false;                    // in the picture itself
     int game = -1, ours = -1;             // the conditions of the game's draw and of ours; -1: it was told as it was recorded
 };
 SwapNote g_swap[kSwaps];
@@ -236,6 +247,7 @@ void AddSwap(ListState* l, void* list, const SwapMesh& m, uint64_t own, uint32_t
     s.own = own, s.ownBytes = ownBytes;
     s.before = before, s.beforeBytes = beforeBytes;
     s.game = game, s.ours = ours;
+    s.view = l->b.pass == Pass::View && l->b.targets >= m.targets;
     s.serial.store(serial, std::memory_order_release);
     l->swap = serial;
 }
@@ -385,6 +397,7 @@ bool WriteSwaps(ListState* l, void* list, uint32_t frame) {
         }
         any = true;
         s.live->drawnMs.store(GetTickCount64(), std::memory_order_relaxed);
+        if (s.view) s.live->viewFrame.store(frame, std::memory_order_relaxed);
         if (s.live->drawnFrame.exchange(frame, std::memory_order_relaxed) != frame) s.live->frames.fetch_add(1, std::memory_order_relaxed);
         if (s.game >= 0 && s.ours < 0) continue;
         if (!there) WriteRows(s.own, s.ownBytes, s.group->now, s.group, false, frame);
@@ -407,10 +420,14 @@ void MakeRows(uint32_t frame) {
         const int n = std::min(l->pieces, 256);
         if (!TryAcquireSRWLockShared(&l->motionLock)) {
             for (auto& g : l->group) g->before = g->now;  // they stand still for a frame
+            l->placedBefore = l->placed;
             continue;
         }
         for (int i = 0; i < n; ++i) piece[i] = VMatrix(static_cast<size_t>(i) < l->motion.size() ? l->motion[static_cast<size_t>(i)] : Rigid{});
         ReleaseSRWLockShared(&l->motionLock);
+        std::swap(l->placed, l->placedBefore);
+        l->placed.assign(piece, piece + n);
+        if (first) l->placedBefore = l->placed;
         for (auto& g : l->group) {
             std::swap(g->now, g->before);
             for (int r = 0; r < g->rows; ++r) {

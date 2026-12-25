@@ -3,6 +3,8 @@
 // and bones to the millimetre; the pictures of both eyes, and how far each point of them says it went since the last frame, against pictures of
 // the pieces drawn by themselves. Run:
 //   build\bin\enemy_pieces_selftest.exe          (`-v`: the module's log too; `--png <folder>`: pictures)
+// `--gpu`: on this PC's own card, some twenty seconds; `--debug`: only what we do with Direct3D ourselves, under its debug layer (which the
+// list hooks refuse).
 // It writes rubiconvr_wreck.txt next to itself and deletes it again.
 #include "wreck_rig.h"
 
@@ -13,7 +15,12 @@
 
 #include "bridge_fake.h"
 #include "nstereo/PngWrite.h"
+#include "wreck/Break.h"
+#include "wreck/PieceBuffers.h"
 #include "wreck/PieceMesh.h"
+#include "wreck/PieceMotion.h"
+#include "wreck/ShellPrep.h"
+#include "wreck/WreckPass.h"
 
 namespace wreck = rv::wreck;
 using namespace rv::wreck::draws;
@@ -36,6 +43,7 @@ Memory& Mem() {
 namespace {
 
 std::string g_png;
+bool g_hardware = false, g_debug = false;
 
 Rigid Moved(V3 axis, float degrees, V3 about, V3 move) {
     const float a = degrees / 57.29578f / 2, l = VLen(axis);
@@ -324,8 +332,11 @@ Wanted Alone2(rig::Game& g, const Body& body, const Broken& broken) {
                 out.v.push_back(x);
             }
     }
-    for (rig::Mesh& m : w.piece)
-        if (!m.i.empty()) g.Load(m);
+    for (rig::Mesh& m : w.piece) {
+        const size_t n = m.i.size();  // from behind as well
+        for (size_t i = 0; i + 2 < n; i += 3) m.i.push_back(m.i[i]), m.i.push_back(m.i[i + 2]), m.i.push_back(m.i[i + 1]);
+        if (n) g.Load(m);
+    }
     return w;
 }
 rig::Picture Ought(rig::Game& g, const Wanted* w, const std::vector<Rigid>& now, const std::vector<Rigid>& before, float aside) {
@@ -366,6 +377,48 @@ Differs Compare(const rig::Picture& a, const rig::Picture& b) {
         if (m > 0.002f) ++d.motion;
     }
     return d;
+}
+
+// Our own painter over the finished pictures of both eyes, as WreckDraw.cpp has it.
+struct Painted {
+    rig::Picture bare[2], eye[2];
+    int shots = 0;
+    bool body = false;
+    float colour[3] = {};
+};
+Painted PaintEyes(rig::Game& g, wreck::WreckPass& pass) {
+    Painted p;
+    wreck::Measured m;
+    while (pass.Take(&m)) wreck::Colour(m);
+    wreck::WreckShot shot[4];
+    p.shots = wreck::FrameShots(shot, 4);
+    if (p.shots) p.body = shot[0].body, std::copy(shot[0].colour, shot[0].colour + 3, p.colour);
+    for (int e = 0; e < 2; ++e) {
+        p.bare[e] = e ? g.OtherEye(0.6f) : g.Read();
+        rv::blade::EyePicture to;
+        to.eye.pos = {g.eyeAt.x + (e ? 0.6f : 0), g.eyeAt.y, g.eyeAt.z};
+        to.eye.right = {1, 0, 0}, to.eye.up = {0, 1, 0}, to.eye.forward = {0, 0, 1};
+        to.eye.p00 = 0.8f, to.eye.p11 = 1.4f;
+        to.lens = {0, 0.1f};
+        to.depth = g.depth.Get();
+        to.timed = true;
+        to.depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+        p.eye[e] = g.Finish([&](ID3D12Resource* image) {
+            to.image = image;
+            if (!pass.Draw(g.queue.Get(), to, shot, p.shots, e == 0)) std::printf("      not painted: %s\n", pass.Why());
+        });
+    }
+    return p;
+}
+// Points where the picture changed; `where`: only there.
+int Changed(const rig::Picture& a, const rig::Picture& b, const std::function<bool(size_t, const uint8_t*)>& where = nullptr) {
+    int n = 0;
+    for (size_t i = 0; i < 320 * 180; ++i) {
+        int d = 0;
+        for (size_t k = 0; k < 3; ++k) d = std::max(d, std::abs(a.rgba[i * 4 + k] - b.rgba[i * 4 + k]));
+        n += d > 6 && (!where || where(i, b.rgba.data() + i * 4));
+    }
+    return n;
 }
 
 struct Stage {
@@ -451,10 +504,95 @@ bool Whole(Stage& s) {
     return d.Same();
 }
 
+// Our own lists, one by one, under the debug layer: a mesh copied out, buffers made, a draw under a condition, the painter.
+void DebugTests() {
+    rig::Game g;
+    g.debug = true;
+    g.hardware = g_hardware;
+    if (!g.Open()) return Check(false, "a device with the debug layer");
+    rig::Mesh hull = rig::Tower(11, 3, 6, 40);
+    g.Load(hull);
+    wreck::MeshCopy copy;
+    wreck::MeshCopy::Want want;
+    want.key = 1;
+    want.part[0] = {hull.ibv.BufferLocation, hull.ibv.SizeInBytes};
+    want.part[1] = {hull.vbv.BufferLocation, hull.vbv.SizeInBytes};
+    const char* why = "";
+    Check(copy.Prepare(g.device.Get(), want, &why) && copy.Submit(g.queue.Get(), copy.Turn(), &rig::Game::RawSubmit, &rig::Game::RawSignal), std::string("a mesh is copied out ") + why);
+    g.Wait();
+    Check(copy.Landed() == 1 && std::memcmp(copy.Bytes(0), hull.i.data(), hull.i.size() * 2) == 0 && std::memcmp(copy.Bytes(1), hull.v.data(), hull.v.size() * 32) == 0, "... byte for byte");
+    copy.Done();
+    wreck::PieceBuffers buffers;
+    std::vector<wreck::PaintVertex> v;
+    std::vector<uint32_t> index;
+    for (const rig::Vertex& x : hull.v) v.push_back({{x.place[0], x.place[1], x.place[2]}, {x.normal[0], x.normal[1], x.normal[2], 0}, 0.1f, 0});
+    for (size_t i = hull.first; i < hull.i.size(); ++i) index.push_back(static_cast<uint32_t>(hull.i[i] + hull.base));
+    std::vector<uint8_t> bytes(v.size() * sizeof(wreck::PaintVertex) + index.size() * 4);
+    std::memcpy(bytes.data(), v.data(), v.size() * sizeof(wreck::PaintVertex));
+    std::memcpy(bytes.data() + v.size() * sizeof(wreck::PaintVertex), index.data(), index.size() * 4);
+    const ComPtr<ID3D12Resource> card = buffers.Make(g.device.Get(), bytes.data(), bytes.size(), &rig::Game::RawSubmit, &rig::Game::RawSignal, &why);
+    Check(card != nullptr, std::string("vertices of ours on the card ") + why);
+    // The condition as PieceSwap.h sets it: eight bytes in upload memory; nothing but 0 leaves the draw out.
+    const ComPtr<ID3D12Resource> condition = wreck::MakeBuffer(g.device.Get(), D3D12_HEAP_TYPE_UPLOAD, 64);
+    uint64_t* c = nullptr;
+    condition->Map(0, nullptr, reinterpret_cast<void**>(&c));
+    c[0] = 0, c[1] = 1;
+    g.eyeAt = {0, 3, -14};
+    float scene[64] = {};
+    scene[0] = 0.8f, scene[5] = 1.4f, scene[11] = 1, scene[14] = 0.1f;
+    g.sceneVa = g.Put(scene, sizeof(scene));
+    g.Eye(0);
+    const std::vector<M34> still(11);
+    const UINT slot = g.Bind(still, still, {});
+    int drawn[2] = {};
+    for (int k = 0; k < 2; ++k) {
+        g.ownAlloc->Reset();
+        g.ownList->Reset(g.ownAlloc.Get(), g.view.Get());
+        g.Begin(g.ownList.Get(), 1);
+        g.ownList->SetPredication(condition.Get(), static_cast<UINT64>(k) * 8, D3D12_PREDICATION_OP_EQUAL_ZERO);
+        g.Draw(g.ownList.Get(), hull, slot);
+        g.ownList->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+        g.ownList->Close();
+        ID3D12CommandList* lists[] = {g.ownList.Get()};
+        g.queue->ExecuteCommandLists(1, lists);
+        g.Wait();
+        const rig::Picture p = g.Read();
+        for (size_t i = 0; i < 320 * 180; ++i) drawn[k] += p.motion[i * 4 + 3] > 0;
+    }
+    Check(drawn[0] == 0 && drawn[1] > 1000, "a draw under a condition: 0 leaves it out, 1 lets it through");
+    wreck::WreckPass pass;
+    Check(pass.Make(g.device.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, 320, 180), "the painter is made");
+    wreck::WreckShot shot;
+    const M34 place = rig::Turned({0, 1, 0}, 40, {0, 0, 0}, {4, 0, 0});
+    shot.vb = {card->GetGPUVirtualAddress(), static_cast<UINT>(v.size() * sizeof(wreck::PaintVertex)), sizeof(wreck::PaintVertex)};
+    shot.ib = {card->GetGPUVirtualAddress() + v.size() * sizeof(wreck::PaintVertex), static_cast<UINT>(index.size() * 4), DXGI_FORMAT_R32_UINT};
+    shot.bodyCount = static_cast<uint32_t>(index.size()) - 48, shot.capCount = 48;
+    shot.piece = &place, shot.pieces = 1, shot.body = true;
+    shot.spots = 1, shot.spot[0] = {0, 3, 0};  // on what the game has drawn there
+    rv::blade::EyePicture to;
+    to.eye.pos = {0, 3, -14}, to.eye.right = {1, 0, 0}, to.eye.up = {0, 1, 0}, to.eye.forward = {0, 0, 1}, to.eye.p00 = 0.8f, to.eye.p11 = 1.4f;
+    to.lens = {0, 0.1f};
+    to.depth = g.depth.Get(), to.depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE, to.timed = true;
+    const rig::Picture before = g.Read();
+    const rig::Picture after = g.Finish([&](ID3D12Resource* image) {
+        to.image = image;
+        pass.Draw(g.queue.Get(), to, &shot, 1, true);
+    });
+    wreck::Measured m;
+    const bool measured = pass.Take(&m);
+    const uint8_t* middle = before.rgba.data() + (90 * 320 + 160) * 4;
+    Check(Changed(before, after) > 800, "... and paints");
+    Check(measured && std::fabs(m.colour[2] - middle[2] / 255.0f) < 0.1f && std::fabs(m.colour[0] - middle[0] / 255.0f) < 0.1f, "... and tells the colour the game has there");
+    pass.WaitIdle(1000);
+    Check(g.Errors() == 0, "the debug layer has nothing to say");
+}
+
 void LiveTests() {
     Stage s;
     rig::Game& g = s.g;
     rv::effect::book::SetWanted(true);
+    g.culled = true;
+    g.hardware = g_hardware;
     if (!g.Open()) {
         std::printf("SKIP: no software Direct3D 12 device\n");
         return;
@@ -607,6 +745,107 @@ void LiveTests() {
     for (int i = 0; i < 20; ++i) wreck::Move(two, stay, 2), wreck::Move(three, stay, 2), Run(g, 1);
     Check(wreck::HowShown(two).frames >= f0 + 18 && wreck::HowShown(three).frames >= f1 + 18, "... each by its own draws");
 
+    wreck::Drop(two), wreck::Drop(three);
+    Run(g, 30);
+
+    // ---- the whole way: broken by a sword, its motion, the molten faces, and the game stops drawing the body ----
+    {
+        wreck::WreckPass pass;
+        Check(wreck::WreckPass::Compile() && pass.Make(g.device.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, 320, 180), "the painter is made");
+        // Everybody stands still from here on, the third one 11 m before the eye.
+        for (rig::Body& b : g.body) b.speed = {};
+        g.body[3].at = VAdd(g.body[0].at, {1.5f, 1, 17});
+        Run(g, 20);
+        const uint64_t stood = GetTickCount64();
+        Run(g, 60);
+        Check(TakeWithin(g, three, &body, stood, 3000), "a body taken once more");
+        wreck::Prepared prepared;
+        wreck::Breaker breaker;
+        wreck::BreakReport report;
+        wreck::Death death;
+        const rig::Body& b = g.body[3];
+        death.handle = three, death.by = wreck::By::Sword, death.place = b.at, death.radius = 2, death.height = 6;
+        death.at = VAdd(b.at, {0, 3.4f, 0}), death.dir = {1, 0, 0}, death.normal = {0.1f, 0.72f, -0.687f}, death.speed = b.speed;
+        const wreck::PieceConfig config;
+        Broken broken;
+        Check(wreck::Prepare(body, &prepared) && breaker.Break(prepared, body, death, config, &broken, &report) && !broken.caps.empty(), std::string("... broken by the sword: ") + report.why);
+        std::printf("      %zu pieces, %zu faces\n", broken.pieces.size(), broken.caps.size());
+        why = "";
+        const bool shown = wreck::Show(broken, &why);
+        Check(shown, std::string("... and shown ") + why);
+        wreck::PieceMotion motion;
+        motion.Begin(broken, death, body.origin, config);
+        const int n = static_cast<int>(broken.pieces.size());
+        float age = 0;
+        auto step = [&] {
+            motion.Step(0.014f);
+            age += 0.014f;
+            wreck::Move(three, motion.Now().data(), n, age);
+            g.Frame();
+            Tell(g);
+            Sleep(4);
+        };
+        for (int i = 0; i < 30; ++i) step();
+        const Painted hot = PaintEyes(g, pass);
+        auto molten = [](size_t, const uint8_t* c) { return c[0] > 190 && c[0] > c[2] + 30; };
+        const int left = Changed(hot.bare[0], hot.eye[0], molten), right = Changed(hot.bare[1], hot.eye[1], molten);
+        std::printf("      after %.2f s: %d and %d molten points in the two eyes\n", age, left, right);
+        Check(hot.shots == 1 && !hot.body && left > 60 && right > 60 && std::abs(left - right) < 0.4 * (left + right), "the faces of the cut glow in both eyes, while the game draws the pieces");
+        for (int i = 0; i < 10; ++i) step(), PaintEyes(g, pass);  // the game's colour is looked at meanwhile
+        const Painted last = PaintEyes(g, pass);
+        g.body[3].drawn = false;  // the explosion: the game draws it no more
+        for (int i = 0; i < 3; ++i) step();
+        const Painted own = PaintEyes(g, pass);
+        const Wanted ought = Alone2(g, body, broken);
+        // Where the pieces are, by their own picture; ours must cover it and little else.
+        const std::vector<Rigid> before(static_cast<size_t>(n));
+        for (int e = 0; e < 2; ++e) {
+            // The frame that has just ended shows the motion handed over the frame before.
+            const std::vector<Rigid> at(motion.Now().begin(), motion.Now().end());
+            const rig::Picture want = Ought(g, &ought, at, at, e ? 0.6f : 0);
+            int both = 0, wantOnly = 0, oursOnly = 0;
+            float sum[3] = {};
+            for (size_t i = 0; i < 320 * 180; ++i) {
+                int d = 0, w0 = 0;
+                for (size_t k = 0; k < 3; ++k) d = std::max(d, std::abs(own.bare[e].rgba[i * 4 + k] - own.eye[e].rgba[i * 4 + k])), w0 = std::max(w0, std::abs(own.bare[e].rgba[i * 4 + k] - want.rgba[i * 4 + k]));
+                both += d > 4 && w0 > 4, wantOnly += d <= 4 && w0 > 4, oursOnly += d > 4 && w0 <= 4;
+                if (d > 4 && w0 > 4)
+                    for (size_t k = 0; k < 3; ++k) sum[k] += own.eye[e].rgba[i * 4 + k] / 255.0f;
+            }
+            std::printf("      the game has stopped: %d points covered by the pieces and by ours, %d by the pieces alone, %d by ours alone; its colour was %.2f %.2f %.2f, ours is %.2f %.2f %.2f\n", both, wantOnly, oursOnly,
+                        own.colour[0], own.colour[1], own.colour[2], sum[0] / std::max(both, 1), sum[1] / std::max(both, 1), sum[2] / std::max(both, 1));
+            // (one step of the motion lies between the two: some points at the rims)
+            Check(own.body && both > 500 && wantOnly * 8 < both && oursOnly * 8 < both, e ? "... in the other eye as well" : "the game stops drawing the body: from that frame on we draw the pieces, in the same place");
+        }
+        Check(std::fabs(own.colour[0] - 0.16f) + std::fabs(own.colour[2] - 0.17f) > 0.05f, "... in the colour the game showed them in last");
+        Png("hot_left", hot.eye[0]), Png("hot_right", hot.eye[1]), Png("last_game", last.eye[0]), Png("own_left", own.eye[0]), Png("own_right", own.eye[1]);
+        for (int i = 0; i < 260; ++i) step();
+        const Painted cold = PaintEyes(g, pass);
+        const int glow = Changed(cold.bare[0], cold.eye[0], molten);
+        const int faces = Changed(cold.bare[0], cold.eye[0]);
+        std::printf("      after %.2f s: %d points painted, %d of them molten; the painter %.3f ms of the software device an eye\n", age, faces, glow, pass.GpuMs());
+        Check(faces > 200 && glow * 10 < left, "... and cool: dark after some seconds");
+        {
+            const std::vector<Rigid> at(motion.Now().begin(), motion.Now().end());
+            const rig::Picture want = Ought(g, &ought, at, at, 0);
+            Png("cold_ought", want);
+            int both = 0, wantOnly = 0;
+            for (size_t i = 0; i < 320 * 180; ++i) {
+                int d = 0, w0 = 0;
+                for (size_t k = 0; k < 3; ++k) d = std::max(d, std::abs(cold.bare[0].rgba[i * 4 + k] - cold.eye[0].rgba[i * 4 + k])), w0 = std::max(w0, std::abs(cold.bare[0].rgba[i * 4 + k] - want.rgba[i * 4 + k]));
+                both += d > 4 && w0 > 4, wantOnly += d <= 4 && w0 > 4;
+            }
+            std::printf("      lying there: %d points covered by the pieces and by ours, %d by the pieces alone\n", both, wantOnly);
+            Check(both > 500 && wantOnly * 8 < both, "... lying where they fell");
+        }
+        Png("cold", cold.eye[0]);
+        g.body[3].drawn = true;
+        wreck::Drop(three);
+        pass.WaitIdle(2000);
+        Run(g, 3);
+        Check(PaintEyes(g, pass).shots == 0 && Whole(s), "let go: nothing of ours is painted");
+    }
+
     Check(g_otherParts == 0, "nothing that only stood near an enemy was ever taken for a part of it");
 
     // ---- the end of a sortie ----
@@ -624,6 +863,8 @@ void LiveTests() {
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "-v") == 0) g_verbose = true;
+        if (std::strcmp(argv[i], "--gpu") == 0) g_hardware = true;
+        if (std::strcmp(argv[i], "--debug") == 0) g_debug = true;
         if (std::strcmp(argv[i], "--png") == 0 && i + 1 < argc) g_png = argv[++i];
     }
     wchar_t path[MAX_PATH]{};
@@ -633,7 +874,7 @@ int main(int argc, char** argv) {
     g_file += wreck::kFile;
     timeBeginPeriod(1);
     BuilderTests();
-    LiveTests();
+    g_debug ? DebugTests() : LiveTests();
     DeleteFileW(g_file.c_str());
     std::printf(g_failures ? "\n%d FAILED\n" : "\nall passed\n", g_failures);
     std::fflush(stdout);

@@ -28,6 +28,7 @@ struct CachedMesh {
     std::vector<uint8_t> raw[kSlots];    // the vertices `least`..`most` of the game's buffers
     std::vector<uint32_t> number;        // the part's vertex -> its place in `raw`
     Part part;                           // without a palette
+    bool culled = false;                 // the game leaves out what is seen from behind
     MeshFacts facts;
 };
 struct PoseItem {
