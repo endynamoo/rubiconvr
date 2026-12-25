@@ -162,7 +162,10 @@ struct Row {
     int most = 0, count = 0;
     bool full = false;
     bool Add(const Spark& s) {
-        if (count >= most) return !(full = true);
+        if (count >= most) {
+            full = true;
+            return false;
+        }
         to[count++] = s;
         return true;
     }

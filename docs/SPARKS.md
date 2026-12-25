@@ -59,7 +59,7 @@ and none where there was nothing.
 # Light, and eyes that are sensitive to it
 
 - **Never more than three flashes a second** (WCAG 2.3.1), however small: two are at least 0.4 s apart, by the headset's clock. A hit in between has its sparks without one.
-- A flash is small in the view: at a kill 9 m away 4 % of it gets a tenth of white brighter, 4 m away 12 % (the rule's own limit is a quarter of the middle of the
+- A flash is small in the view: at a kill 9 m away 3 % of it gets a tenth of white brighter, 4 m away 9 % (the rule's own limit is a quarter of the middle of the
   view, for flashes that come again and again). The nearer to the eyes, the weaker.
 - A touch glows evenly: the light of a whole view changed by less than 0.0002 from one picture to the next.
 - The light falls on what the depth shows, by its slope, for 5 m, and brings out its own colours.

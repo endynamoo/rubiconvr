@@ -198,10 +198,10 @@ public:
             // Three plumb lines before the wound, as the pilot sees it: the enemy itself hides the ground right under it.
             const V3 to = UnitOr({eye.x - f.at.x, 0, eye.z - f.at.z}, {0, 0, 1}), side = Cross({0, 1, 0}, to);
             const float turn = static_cast<float>((frame % 3) + 1);  // other places in the next pictures
-            const V3 at[3] = {f.at + to * (1.2f * turn), f.at + side * (2.0f + 1.4f * turn) + to, f.at - side * (2.0f + 1.4f * turn) + to};
+            const V3 from[3] = {f.at + to * (1.2f * turn), f.at + side * (2.0f + 1.4f * turn) + to, f.at - side * (2.0f + 1.4f * turn) + to};
             for (int n = 0; n < 3; ++n) {
-                out->ask.a[1 + n] = at[n];
-                out->ask.b[1 + n] = at[n] - V3{0, 22.0f, 0};
+                out->ask.a[1 + n] = from[n];
+                out->ask.b[1 + n] = from[n] - V3{0, 22.0f, 0};
             }
             out->ask.lines = kLines;
             out->ask.burst = i;
