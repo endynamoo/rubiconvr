@@ -73,6 +73,7 @@ struct Anchor {
     // from bodyFwd (the mech's front, which still places the eyes): the auto-turn turns the mech, not the view.
     bool hasViewYaw = false;
     float viewYaw = 0;
+    int stepped = 0;  // --- Comfort: the snap turns' steps in it so far, degrees (comfort/Turning.h StepLatch) ---
     // --- Cam trace (camtrace/CamTrace.h): what this read was made of, for the per-frame trace. Filled on
     // every read (a few stores); nothing else uses it. ---
     struct Trace {

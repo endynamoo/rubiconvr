@@ -46,6 +46,7 @@ struct Config {
     int crosses = 0;            // 0 off, 1 while moving, 2 always
     int horizon = 0;            // the same
     int snap = 0;               // degrees a flick of the stick; 0: smooth
+    bool repeat = false;        // a stick held to the side steps again every 0.35 s
     bool blink = false;         // a short dark at a snap, and at a quick boost
     float turnSpeed = 1;        // times the stick's own
     bool steady = false;        // no shake, no dips, soft landings

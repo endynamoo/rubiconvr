@@ -272,6 +272,13 @@ XPad FromXInput(const XINPUT_GAMEPAD& g) {
     return p;
 }
 
+// Snap turns and the turning speed, for a gamepad that the game reads by itself (docs/COMFORT.md).
+XPad HeldReal(XPad p) {
+    float x = 0;
+    if (stickframe::RealX(static_cast<uint32_t>(GetTickCount64()), &x)) p.rx = padmap::ToShort(x), p.ry = 0;
+    return p;
+}
+
 DWORD OnGetState(int slot, DWORD user, XINPUT_STATE* state) {
     const auto call = reinterpret_cast<PFN_XGetState>(WaitFor(g_x[slot].original));
     XScope scope;
@@ -283,7 +290,7 @@ DWORD OnGetState(int slot, DWORD user, XINPUT_STATE* state) {
     uint32_t packet = 0;  // the VR pad's change count: a new packet number whenever it changes
     if (user != 0 || !state || !Injecting(Route::XInput) || !VrPadForGame(vr, &packet)) return result;
     if (result == ERROR_SUCCESS) {
-        const XPad merged = padmap::Merge(FromXInput(state->Gamepad), vr);
+        const XPad merged = padmap::Merge(HeldReal(FromXInput(state->Gamepad)), vr);
         ToXInput(merged, state->Gamepad);
         state->dwPacketNumber += packet;
     } else {
@@ -684,6 +691,7 @@ AnalogData* SteamGetAnalog(void* self, AnalogData* out, uint64_t input, uint64_t
     call(self, out, input, action);
     // Without motion controls, a pad that Steam itself hands to the game: its right stick only turns in play, as input/PadMap.h PadInPlay says.
     if (index == static_cast<int>(SteamAction::RightStick) && realpad::Off() && xrinput::ButtonsInPlay()) out->y = 0.0f;
+    if (index == static_cast<int>(SteamAction::RightStick) && stickframe::RealX(static_cast<uint32_t>(GetTickCount64()), &out->x)) out->y = 0.0f;  // --- Comfort ---
     if (!live) return out;
     bool served = false;
     if (x != 0.0f || y != 0.0f) {

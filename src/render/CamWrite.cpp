@@ -38,6 +38,7 @@
 #include "camwrite/FaceLook.h"
 #include "camwrite/OwnCores.h"
 #include "camwrite/StereoConfig.h"
+#include "comfort/Turning.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "director/DirectorLive.h"  // --- The director ---
@@ -341,6 +342,7 @@ struct TakenPlace {
     float yawDeg = 0;
 };
 TakenPlace g_taken;
+comfort::StepLatch g_stepLatch;  // --- Comfort: the snap turns' steps this frame shows ---
 acpath::MoveWatch g_moveWatch;  // `path csv`: when the place changes
 
 bool ReadPlace(const liveplace::Source& src, body::Xf* at) {
@@ -373,6 +375,8 @@ void PlaceAnchor(const Settings& s) {
         const double age = src.qpc && !src.baseFollows ? static_cast<double>(Qpc() - src.qpc) / (g_qpcPerMs * 1000.0) : 0.0;
         g_ac.viewYaw = liveplace::BaseNow(src, g_acRead.viewYaw, src.physics && g_taken.physics == src.physics && g_taken.hasYaw, g_taken.yawDeg, age);
     }
+    // --- Comfort: a snap turn taken between this frame's cameras waits for the next frame (comfort/Turning.h) ---
+    if (g_ac.hasViewYaw) g_ac.viewYaw -= g_stepLatch.Early(g_acRead.stepped) * kDegToRad;
     g_trStep = g_ac.acPos - g_acRead.acPos;  // Cam trace
 }
 
@@ -382,6 +386,7 @@ void TakePlace(const Settings& s) {
     if (!s.head || !s.headCfg.anchorAc || !g_haveAc || s.headCfg.step != static_cast<int>(liveplace::Step::Live)) return;
     const liveplace::Source& src = g_acRead.live;
     g_taken.physics = ReadPlace(src, &g_taken.at) ? src.physics : 0;
+    g_stepLatch.Write(g_acRead.stepped, static_cast<double>(Qpc()) / g_qpcPerMs);  // --- Comfort ---
     g_taken.hasYaw = false;
     if (g_taken.physics) {
         uint64_t vt = 0;

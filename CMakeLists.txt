@@ -871,6 +871,10 @@ rv_selftest(death_watch_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end A killed enemy comes apart: the break ---
 # --- Comfort (docs/COMFORT.md): the words; each part adds itself below ------------------------------------------------
 rv_selftest(comfort_config_selftest)
+# Snap turns and the turning speed (docs/COMFORT.md, "Turning"). Pure parts: comfort/Turning.h, comfort/TurnStick.h, and what the body lock
+# (body/BodyLock.h) does with them, against a made-up game that turns the AC with its own inertia.
+target_sources(rubiconvr PRIVATE src/comfort/TurningLive.cpp)
+rv_selftest(turning_selftest)
 # The measure: what moves the view (comfort/MotionLevel.h); --trace <csv> runs it over a recorded flight.
 rv_selftest(comfort_motion_selftest)
 target_sources(rubiconvr PRIVATE src/comfort/MotionLive.cpp)

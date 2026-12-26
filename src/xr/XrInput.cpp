@@ -19,6 +19,7 @@
 #include "input/HolsterHold.h"
 #include "input/PadMap.h"
 #include "input/PlayButtons.h"
+#include "comfort/TurnStick.h"
 #include "input/RealPad.h"
 #include "input/StickDpad.h"
 #include "bridge/LifeObjects.h"
@@ -395,6 +396,8 @@ void Sync(XrSession session) {
     const bool noMotion = realpad::Off();  // the game shows its own letters then, and each button is what it says
     mine.buttons = g_playButtons.Step(pad.buttons, play && !noMotion);  // B dodges in play
     StickAsDpad(right, c.rightStickClick, play, &mine);
+    // --- Comfort: the whole right stick, its up and down too, for the snap turns (comfort/TurnStick.h) ---
+    comfort::turnstick::Publish(noMotion ? padmap::Merge(realpad::Now(), pad) : pad, static_cast<uint32_t>(GetTickCount64()));
     if (noMotion) mine = padmap::Merge(padmap::PadInPlay(realpad::Now(), play), mine);
     Publish(mine, true);
 
