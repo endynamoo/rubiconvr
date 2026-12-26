@@ -399,7 +399,7 @@ they never contradict each other. With both guns empty each has its own step.
 
 ### How it comes and goes
 
-It is whole within 0.17 s of the last shot and gone 0.15 s after the last step, always eased. In between, a step of the reload shows at once; going back
+It is whole within 0.2 s of the last shot and gone within 0.2 s of the last step, always eased. In between, a step of the reload shows at once; going back
 (a magazine dropped) waits until the picture before was there for a third of a second, so nothing flickers, whatever the counts do. A gun that is
 not read for a moment keeps its sign for half a second. Between the last step and the game's count of the rounds (0.36 s in run91) a loaded gun reads 0: no sign.
 When the hands say nothing for a tenth of a second, it goes out by itself.
@@ -410,11 +410,11 @@ When the hands say nothing for a tenth of a second, it goes out by itself.
   depth, both eyes; it goes with the gun of the very frame, and not with the head.
 - **Never in the way.** In the middle 20 degrees of the view it fades, all of it over 5 degrees, and also where either gun is aimed at.
 - **Never out of sight.** Hands that rest hold the guns 50 to 75 degrees down, and the game's picture ends at 42. In the arm traces of runs 91 and 96 the right gun's sign
-  would have been out of the picture 4 % and 56 % of the time, and the left one's nearly always. So the sign of such a gun waits at the picture's edge nearest to it, some 28 degrees down and 28 to 33 to the
+  would have been out of the picture 4 % and 56 % of the time, and the left one's nearly always. So the sign of such a gun waits at the picture's edge nearest to it, some 28 degrees down and 30 to the
   side, whole in both eyes' pictures. There it goes with the head. It gets there softly.
 - **Behind the gun or an arm** a fifth of it stays to be seen. Behind a pillar too: it is an arm away.
 
-With the hands of three recorded flights (`reload_sign_selftest --trace`) it is wholly there 97 % of the time and more, on average 24 to 35 degrees to the side and 11 to 28 down.
+With the hands of three recorded flights (`reload_sign_selftest --trace`) it is wholly there 97 % of the time and more, on average 24 to 31 degrees to the side and 11 to 28 down.
 
 ### The tick
 
@@ -423,8 +423,8 @@ soft tick as the gun gets **low**, once a magazine, and never over another vibra
 
 ### What it costs
 
-Nothing without the file; with it, a few numbers a frame on the arms' thread, without a lock, and nothing at Present while no sign is there. With one: a short list
-an eye, two squares, no texture. `reload_sign_selftest --gpu`, both guns, on the PC of 2026-12-22 and without the game: 0.014 ms for both eyes at 2560x1440 (0.021 at 2944x3216), and some 35 us of the Present thread for both. In the game the log says it every 5 s.
+Nothing without the file; with it, a few numbers a frame on the arms' thread, without a lock, and as little at Present; the card gets
+nothing to do while no sign is there. With one: a short list an eye, two squares, no texture. `reload_sign_selftest --gpu`, both guns, on the PC of 2026-12-26 and without the game: 0.014 ms for both eyes at 2560x1440 (0.021 at 2944x3216), and some 35 us of the Present thread for both. In the game the log says it every 5 s.
 
 ### The words
 
@@ -446,7 +446,7 @@ an eye, two squares, no texture. `reload_sign_selftest --gpu`, both guns, on the
 
 `src/reload/SignFlow.h` (what it says, when), `SignPlace.h` (where), `SignConfig.h` (the words), `SignShaders.h` (the pictures), `SignPass.cpp` (the drawing), `SignLive.cpp` (between the
 threads). It is drawn last of all, over the cockpit and a closing view, because it is nearer than both. `reload_sign_selftest`: the shipped reload with the hands' own flow for either gun and for both, ten reloads with the times of
-run91 and run96, quick turns, silence, 40,000 places of both hands, and the drawing on Windows' software device; `--png <folder> --back <folder>` writes pictures over frames of a recording.
+runs 91 and 96, quick turns, silence, 40,000 places of both hands, and the drawing on Windows' software device; `--png <folder> --back <folder>` writes pictures over frames of a recording.
 
 **Guesses**, to be tuned in the headset: how large, how far out from the gun, how solid behind it, where the edge is, the share that is low. No recording has a left gun that is reloaded by hand, so two signs at
 once have only been drawn, never flown.

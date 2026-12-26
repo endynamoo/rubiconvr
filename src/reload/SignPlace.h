@@ -41,9 +41,8 @@ inline constexpr float kNearer = 0.90f;                  // of the gun's distanc
 inline constexpr float kLeastDeg = 4.2f, kMostDeg = 6.2f;  // half its height as the pilot sees it, whatever the arm does
 inline constexpr float kNearest = 2.0f, kFarthest = 5.0f;  // from the eyes: a quarter of a metre and 60 cm, for the pilot
 // The edge: as far out as it goes, and how softly it stops there.
-inline constexpr float kSideDeg = 33, kDownDeg = 30, kUpDeg = 24, kSoftDeg = 4;
+inline constexpr float kSideDeg = 31, kDownDeg = 30, kUpDeg = 24, kSoftDeg = 4;
 inline constexpr float kInside = 0.95f;                  // of the picture: all of it is in there
-inline constexpr float kRestDeg = 28;                    // where the sign of a gun that hangs straight down is: sideways
 // What must stay free.
 inline constexpr float kMiddleDeg = 10;                  // the middle 20 degrees
 inline constexpr float kFadeDeg = 5;                     // ... over which it goes
@@ -81,9 +80,6 @@ inline Where PlaceOf(const GunAt gun[kArms], int arm, const Sight& s, float scal
     if (across < -90) across += 360;  // behind the pilot, on whatever side: its own edge
     const float distance = std::clamp(far_ * kNearer, kNearest, kFarthest);
     const float halfDeg = std::clamp(std::atan(kHalf / distance) / vrik::kRad, kLeastDeg, kMostDeg) * scale * words;
-    // Straight under the eyes sideways means nothing.
-    const float hangs = SmoothTo(50, 74, -up);
-    across += (kRestDeg - across) * hangs;
     const float sideMost = std::min(kSideDeg, std::atan(kInside * s.tanH) / vrik::kRad - halfDeg);
     const float held = across < 0 ? -Held(-across, sideMost, kSoftDeg) : Held(across, sideMost, kSoftDeg);
     // A flat picture's lower corners are nearer than its lower edge.

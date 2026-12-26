@@ -628,7 +628,7 @@ void Steady() {
         turns = std::max(turns, here);
     }
     std::printf("      low and empty in quick turns: at most %d changes of the picture in 4 s, never under %.2f solid\n", turns, least);
-    Check(turns <= 2 * 4 / kBackAfter && least > 0.75f && step < 0.2f, "low and empty in quick turns: the sign stays, and no picture is shorter than a third of a second");
+    Check(turns <= 12 && least > 0.75f && step < 0.2f, "low and empty in quick turns: the sign stays, and no picture is shorter than a third of a second");
     int seen = 0;
     {
         GunSign s;
@@ -1102,7 +1102,9 @@ void Trace(const std::string& path) {
             o.out += !(there.z > 0.2f && std::fabs(there.x / there.z) < s.tanH && std::fabs(there.y / there.z) < s.tanV);
             o.faded += p.keep < 0.9f;
             o.gone += p.keep < 0.1f;
-            const V3 v = ToView(EyeOf(s, false), p.at);
+            Eye middle = EyeOf(s, false);
+            middle.pos = s.eye;
+            const V3 v = ToView(middle, p.at);
             o.across += std::atan2(v.x, v.z) / kDeg;
             o.up += std::atan2(v.y, std::hypot(v.x, v.z)) / kDeg;
         }
