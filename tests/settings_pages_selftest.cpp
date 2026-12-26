@@ -138,6 +138,19 @@ void Comfort() {
     b.Tidy("Comfort");
     Check(b.Press(L"Follow") && b.ini == kMine + "body_lock.mode=off\r\n" && !b.Press(L"Angle"), "Follow off: its angle rests");
     Check(b.Press(L"Follow") && b.Press(L"Steer") && b.ini == kMine + "boost_steer.mode=off\r\n", "Follow on again, Steer off");
+    Check(b.Press(L"Default") && b.ini == kMine && !b.Press(L"Shape"), "Default; without a vignette its shape rests");
+    Check(b.Press(L"Light") && b.ini == kMine + "comfort.preset=preset light\r\n", "the card Light: one line");
+    b.Tidy("Comfort with Light");
+    Check(b.Press(L"Strong") && b.ini == kMine + "comfort.preset=preset strong\r\n", "Strong in its place");
+    Check(!b.Press(L"Speed"), "... which turns in steps: the stick's speed rests");
+    Check(b.Press(L"Steady") && b.ini == kMine + "comfort.preset=preset strong\r\ncomfort.steady=steady off\r\n", "one choice over it: a line after the card's");
+    b.Tidy("Comfort, a mix");
+    Check(b.Press(L"Strong") && b.ini == kMine + "comfort.preset=preset strong\r\n", "and the card again: only its own");
+    Check(b.Press(L"Off") && b.ini == kMine, "Off: nothing of it stays");
+    b.parts[L"rubiconvr_comfort.txt"] = {{false, true}, ""};
+    b.page->Open();
+    Check(!b.Press(L"Light") && !b.Press(L"Vignette") && b.Press(L"Follow"), "switched off by a .off name: not to be pressed, the rest is");
+    b.Tidy("Comfort, switched off by hand");
 }
 
 void Graphics() {
@@ -569,6 +582,7 @@ void Pictures() {
 }  // namespace
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // a crash still tells how far it came
     Combat();
     Comfort();
     Graphics();

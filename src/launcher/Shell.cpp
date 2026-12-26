@@ -505,6 +505,7 @@ std::wstring ShotPage(const ShellWords& words) {
         names.push_back(std::wstring(L"Home.") + stage);
     }
     names.push_back(L"Controls.Index"), names.push_back(L"Controls.Frame");
+    names.push_back(L"Comfort.Strong"), names.push_back(L"Comfort.Mix");
     for (const std::wstring& name : names) {
         for (int percent : {100, 150, 200}) {
             said += ShotOne(shell, name, folder + name + L"-" + std::to_wstring(percent) + L".png", words, percent);

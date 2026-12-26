@@ -121,6 +121,7 @@ scroll, Escape leaves a question. **Scaling:** 100 % to 400 %, also when the win
     RubiconVR.exe --shot Home.Getting dlss.png               Home with made-up values: Nvidia, Other, Fsr, Asking, Getting, Waiting, Failed, Terms, Dlss, Missing
     RubiconVR.exe --shot Home.Other+Upscaling list.png       the same once "Upscaling" was pressed: its list is open
     RubiconVR.exe --shot Controls.Frame frame.png            Controls for other controllers: Touch, Index, Frame, or Hybrid with Gamepad, Sticks, Keyboard
+    RubiconVR.exe --shot Comfort.Strong c.png --tall         Comfort with a card lit: Light, Strong, or Mix (a choice of your own over a card)
     RubiconVR.exe --shot Home small.png --size 720x480       in a window of that size
     RubiconVR.exe --shot Graphics g.png --percent 150 --tall all of a long page, at 150 %
     RubiconVR.exe --shot all <folder>                        every page and stage at 100, 150 and 200 %

@@ -6,9 +6,11 @@
 //   vignette off|light|medium|strong     shape round|sides|floor     narrow <0..30 degrees a side>
 //   around none|visor|cockpit    clear <0..1>    crosses off|moving|always    horizon off|moving|always
 //   snap <0, 15..90 degrees>     blink on|off    turnspeed <0.2..2>           steady on|off    rumble <0..1>
+//   test <0..1>                  holds how far everything has come out (Motion::amount), to look at it
 //   off
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
 #include <string>
@@ -95,10 +97,54 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (a == "turnspeed") range(0.2f, 2, &c.turnSpeed);
         else if (a == "steady") pick({"off", "on"}, [&](int i) { c.steady = i == 1; });
         else if (a == "rumble") range(0, 1, &c.rumble);
+        else if (a == "test") range(0, 1, &c.test);
         else good = false;
         if (!good) r.errors += (r.errors.empty() ? "line " : "; line ") + std::to_string(line) + ": " + a + (b.empty() ? "" : " " + b);
     }
     return r;
+}
+
+// Whether anything is asked for at all: with every word at off nothing has to run.
+inline bool Asks(const Config& c) {
+    return c.vignette || c.narrow > 0 || c.around != Around::None || c.crosses || c.horizon || c.snap || c.blink || c.turnSpeed != 1 || c.steady || c.rumble > 0 || c.test >= 0;
+}
+
+// Every word as the file has it, each followed by `end`: a preset spelled out. For the launcher's page and the log.
+inline std::string Words(const Config& c, const char* end = "\n") {
+    static constexpr const char* kVignette[] = {"off", "light", "medium", "strong"};
+    static constexpr const char* kShape[] = {"round", "sides", "floor"};
+    static constexpr const char* kAround[] = {"none", "visor", "cockpit"};
+    static constexpr const char* kWhen[] = {"off", "moving", "always"};
+    std::string r;
+    auto word = [&](const char* name, const char* is) { r.append(name).append(" ").append(is).append(end); };
+    auto number = [&](const char* name, float is) {
+        char s[32];
+        std::snprintf(s, sizeof(s), "%.4g", is);
+        word(name, s);
+    };
+    word("vignette", kVignette[c.vignette & 3]);
+    word("shape", kShape[static_cast<int>(c.shape) % 3]);
+    number("narrow", c.narrow);
+    word("around", kAround[static_cast<int>(c.around) % 3]);
+    number("clear", c.aroundLight);
+    word("crosses", kWhen[c.crosses % 3]);
+    word("horizon", kWhen[c.horizon % 3]);
+    number("snap", static_cast<float>(c.snap));
+    word("blink", c.blink ? "on" : "off");
+    number("turnspeed", c.turnSpeed);
+    word("steady", c.steady ? "on" : "off");
+    number("rumble", c.rumble);
+    return r;
+}
+
+// The words in force, for the log.
+inline std::string ConfigText(const Config& c) {
+    std::string r = Words(c, ", ");
+    r.resize(r.size() - 2);
+    if (c.test < 0) return r;
+    char s[48];
+    std::snprintf(s, sizeof(s), ", TEST: held at %.4g", c.test);
+    return r + s;
 }
 
 }  // namespace rv::comfort

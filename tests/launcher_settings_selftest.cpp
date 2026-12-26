@@ -25,6 +25,7 @@
 #include "body/BoostSteer.h"
 #include "body/WeaponWeight.h"
 #include "camwrite/StereoConfig.h"
+#include "comfort/ComfortConfig.h"
 #include "carry/CarryConfig.h"
 #include "carry/CarrySource.h"
 #include "launcher/EyeSize.h"
@@ -130,6 +131,24 @@ int AsTheModReads(Id id, int place, const std::string& text, std::string* errors
             *errors = p.errors;
             return id == Id::Follow ? p.config.on : Whole(p.config.threshold);
         }
+        case Id::Vignette: case Id::Shape: case Id::Narrow: case Id::Blink: case Id::Frame: case Id::Crosses: case Id::Horizon: case Id::Turn: case Id::TurnSpeed: case Id::Steady: case Id::Rumble: {
+            const comfort::ConfigParse p = comfort::ParseConfig(text);
+            *errors = p.errors;
+            const comfort::Config& c = p.config;
+            switch (id) {
+                case Id::Vignette: return c.vignette;
+                case Id::Shape: return static_cast<int>(c.shape);
+                case Id::Narrow: return Whole(c.narrow);
+                case Id::Blink: return c.blink;
+                case Id::Frame: return static_cast<int>(c.around);
+                case Id::Crosses: return c.crosses;
+                case Id::Horizon: return c.horizon;
+                case Id::Turn: return c.snap == 0 ? 0 : c.snap == 30 ? 1 : c.snap == 45 ? 2 : c.snap == 60 ? 3 : c.snap == 90 ? 4 : -1;
+                case Id::TurnSpeed: return Whole(c.turnSpeed * 100);
+                case Id::Steady: return c.steady;
+                default: return Whole(c.rumble * 100);
+            }
+        }
         case Id::Steer: {
             const booststeer::ConfigParse p = booststeer::ParseConfig(text);
             *errors = p.errors;
@@ -189,6 +208,7 @@ Parts ByHand() {
     put(L"rubiconvr_aim_dots.txt", "line 14\n");
     put(L"rubiconvr_spectator.txt", "On\r\nleft eye\r\nmenus window # the whole of them\r\nhide off\r\n");
     put(L"rubiconvr_holsters.txt", "off\nhaptics 0.2");
+    put(L"rubiconvr_comfort.txt", "horizon always\r\nPreset Strong  # and of our own:\r\nvignette = medium\r\nturnspeed 0.7\r\nnarrow 10\r\n");
     put(L"rubiconvr_weight.txt", "Heavy # as a bazooka\r\nsteady off\r\nlag 50\r\n");
     put(L"rubiconvr_sword.txt", "off # today\nhaptics 0\n");
     put(L"rubiconvr_icons.txt", "on\nbuttons index\n");
@@ -260,7 +280,8 @@ void WhatShips() {
     const struct {
         Id id;
         int value;
-    } ships[] = {{Id::Upscaling, kStandard}, {Id::FsrMode, -1}, {Id::DlssMode, -1}, {Id::Controllers, 0}, {Id::Sharpness, 100}, {Id::Edges, 1}, {Id::Spectator, 0}, {Id::World, 100}, {Id::Interface, 100}, {Id::Height, 175}, {Id::Follow, 1}, {Id::Angle, 15}, {Id::Steer, 1},
+    } ships[] = {{Id::Upscaling, kStandard}, {Id::FsrMode, -1}, {Id::DlssMode, -1}, {Id::Controllers, 0}, {Id::Sharpness, 100}, {Id::Edges, 1}, {Id::Spectator, 0}, {Id::World, 100}, {Id::Interface, 100}, {Id::Height, 175}, {Id::Vignette, 0}, {Id::Shape, 0}, {Id::Narrow, 0}, {Id::Blink, 0}, {Id::Frame, 0}, {Id::Crosses, 0},
+                 {Id::Horizon, 0}, {Id::Turn, 0}, {Id::TurnSpeed, 100}, {Id::Steady, 0}, {Id::Rumble, 0}, {Id::Follow, 1}, {Id::Angle, 15}, {Id::Steer, 1},
                  {Id::Reload, 0},      {Id::Volume, 50}, {Id::Sword, 0},       {Id::Holsters, 1}, {Id::Line, 1},   {Id::Weight, 1},
                  {Id::Vibration, 100}};
     static_assert(std::size(ships) == static_cast<size_t>(Id::Count));
@@ -287,7 +308,7 @@ void WhatShips() {
     Check(Unset(pad, switches::kMotionKey) == own && pad != own && switches::MotionOff(pad) && !switches::MotionOff(own), "a gamepad is one line, and gone without a trace");
     for (const Id id : {Id::Reload, Id::Sword, Id::Holsters, Id::Weight, Id::Line, Id::Height, Id::Volume})
         Check(Look(Of(id), none, pad).idle && !Look(Of(id), none, own).idle, Narrow(Of(id).name) + ": rests");
-    for (const Id id : {Id::Follow, Id::Angle, Id::Steer, Id::Sharpness, Id::Spectator, Id::World}) Check(!Look(Of(id), none, pad).idle, Narrow(Of(id).name) + ": goes on");
+    for (const Id id : {Id::Follow, Id::Angle, Id::Steer, Id::Sharpness, Id::Spectator, Id::World, Id::Vignette, Id::Turn, Id::Rumble}) Check(!Look(Of(id), none, pad).idle, Narrow(Of(id).name) + ": goes on");
     Check(Look(Of(Id::Reload), none, pad).value == 1 && Look(Of(Id::Weight), none, pad).value == 0 && Look(Of(Id::Weight), none, own).value == 2, "the pages show what is so: Auto, no weight");
     // Renamed to .off by hand.
     Parts off;
@@ -328,6 +349,56 @@ void Upscalers() {
     Parts off;
     off[L"rubiconvr_upscale.txt"] = {{true, false}, "off\n"};
     Check(Look(Of(Id::Upscaling), off, "").value == -1 && Look(Of(Id::Upscaling), off, Upscale("", off, kStandard)).value == kStandard, "switched off in a file by hand: shown as such, and a choice goes over it");
+}
+
+// The Comfort page's cards: one word for the mod, `preset light`, and single choices over it.
+void Cards() {
+    const Parts none;
+    const std::string mine = "; mine\r\nscale=120\r\n";
+    const auto mod = [&](const std::string& ini, const Parts& parts) {
+        std::string text;
+        TextOf(Of(Id::Vignette).at[0], parts, ini, &text);
+        const comfort::ConfigParse p = comfort::ParseConfig(text);
+        Check(p.errors.empty(), "comfort: the mod knows every word: " + p.errors);
+        return p.config;
+    };
+    Check(ComfortCard(none, mine) == 0 && !comfort::Asks(mod(mine, none)), "as it ships: the card Off, and nothing runs");
+    for (const int card : {1, 2, 0, 2, 1}) {
+        const std::string ini = PickComfort(mine, none, card);
+        Check(ComfortCard(none, ini) == card && comfort::Words(mod(ini, none)) == comfort::Words(comfort::Preset(card)), "a card is lit, and the mod has all of it");
+        Check(card || ini == mine, "Off leaves no line");
+    }
+    const std::string light = PickComfort(mine, none, 1);
+    Check(light == mine + "comfort.preset=preset light\r\n", "a card is one line");
+    // Every single choice over a card, to every value, and back.
+    for (size_t i = 0; i < std::size(kSettings); ++i) {
+        const Setting& s = kSettings[i];
+        if (!IsComfort(s.at[0])) continue;
+        const int was = Look(s, none, light).value;
+        for (int v = s.least; v <= s.most; v += s.step) {
+            const std::string ini = Choose(light, s, none, v);
+            const comfort::Config c = mod(ini, none);
+            Check(Look(s, none, ini).value == v && (ComfortCard(none, ini) == 1) == (v == was), Narrow(s.name) + " over Light: shown, and the card goes out");
+            std::string rest = comfort::Words(c), card = comfort::Words(comfort::Preset(1));
+            const std::string line = LineFor(s, s.at[0], v) + "\n", old = LineFor(s, s.at[0], was) + "\n";
+            const size_t at = rest.find(line);
+            Check(at != std::string::npos && rest.replace(at, line.size(), old) == card, Narrow(s.name) + " over Light: nothing else changes");
+            Check(Choose(ini, s, none, was) == light, Narrow(s.name) + " back: the card again, no line stays");
+        }
+    }
+    const std::string mix = Choose(Choose(light, Of(Id::Vignette), none, 0), Of(Id::Turn), none, 1);
+    Check(!mod(mix, none).vignette && mod(mix, none).snap == 30 && mod(mix, none).steady && ComfortCard(none, mix) == -1, "Light without its vignette: a mix of one's own, and off is off");
+    Check(PickComfort(mix, none, 2) == mine + "comfort.preset=preset strong\r\n" && PickComfort(mix, none, 0) == mine, "another card takes the single choices away");
+    Check(Defaults(mix, On::Comfort) == mine, "Default too");
+    // A file by hand.
+    Parts hand = ByHand();
+    Check(ComfortCard(hand, "") == -1 && ComfortCard(hand, PickComfort("", hand, 0)) == 0 && !comfort::Asks(mod(PickComfort("", hand, 0), hand)), "over a file by hand, Off is off");
+    hand[L"rubiconvr_comfort.txt"].text = "preset strong\n";
+    Check(ComfortCard(hand, "") == 2 && PickComfort("", hand, 2).empty(), "a preset by hand lights its card");
+    hand[L"rubiconvr_comfort.txt"].text = "preset strong\noff\n";
+    Check(ComfortCard(hand, "") == 0 && Look(Of(Id::Vignette), hand, "").value == 0, "off by hand: Off");
+    hand[L"rubiconvr_comfort.txt"] = {{false, true}, ""};
+    Check(ComfortCard(hand, light) == 0 && Look(Of(Id::Vignette), hand, light).off, "comfort.txt.off: off, whatever was chosen");
 }
 
 // Resolution and Scale: two settings, one size, and the mod makes the same of it as the page says.
@@ -424,6 +495,7 @@ int main() {
     EveryValue();
     WhatShips();
     Upscalers();
+    Cards();
     Sizes();
     TheIni();
     Disk();

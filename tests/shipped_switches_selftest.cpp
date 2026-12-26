@@ -32,6 +32,7 @@
 #include "camwrite/CamConfig.h"
 #include "camwrite/StereoConfig.h"
 #include "carry/CarryConfig.h"
+#include "comfort/ComfortConfig.h"
 #include "common/Switches.h"
 #include "launcher/GraphicsConfig.h"
 #include "launcher/SettingsStart.h"
@@ -101,6 +102,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_weight.txt", "light\n"},  // not in run78: the owner's choice after run89
     {L"rubiconvr_icons.txt", "on\n"},  // not run78's: from the evening of that day
     {L"rubiconvr_spectator.txt", "off\n"},  // newer than run78, and off: as it was then
+    {L"rubiconvr_comfort.txt", "preset off\n"},  // the same
 };
 
 // Beside the game too, and nothing ships for them. `same`: without the file it is as with it. `ours`: it only looks and writes for us.
@@ -277,6 +279,10 @@ void Parsers() {
     {
         const spectator::Parse p = spectator::ParseConfig(Ships(L"rubiconvr_spectator.txt"));
         Check(p.errors.empty() && !p.config.on, "spectator: the window is the game's own until somebody asks");
+    }
+    {
+        const comfort::ConfigParse p = comfort::ParseConfig(Ships(L"rubiconvr_comfort.txt"));
+        Check(p.errors.empty() && !comfort::Asks(p.config), "comfort: the view is as it was until somebody asks");
     }
     {
         const carry::ConfigParse p = carry::ParseConfig(Ships(L"rubiconvr_holsters.txt"));
