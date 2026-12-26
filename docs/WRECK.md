@@ -187,7 +187,7 @@ the pictures and the motion of both eyes against the pieces drawn by themselves;
 - **The mover** wakes with each of the game's frames and moves all that lies about by the world's own seconds: slowly in the slow motion, not at all in the pause menu.
 - **Eight at once.** The oldest gives way. After `life` seconds the pieces sink away; while the game still draws that body it stays hidden.
 - **AP again** (the test hangar's AC comes back): the game draws it whole at once. **Not in play** any more: everything is let go.
-- **Left to the game**, with the reason in the log: killed by others, taller than `tallest` (22 m: the great bosses), not in sight when it died, a mesh that cannot be read.
+- **Left to the game**, with the reason in the log: killed by others, taller than `tallest` (120 m), not in sight when it died, a mesh that cannot be read.
 
 **Whose draw is it, once more.** Small mechs share one mesh, and who is where lags a frame behind the draws. One that had just come beside a dead one was taken for it, for good. Now a claim has to be
 possible (that character stands within its own height of there) and must not be better explained by somebody who lives; and a palette that we wrote in the last frame counts as ours only while what we wrote

@@ -21,7 +21,7 @@ inline const char* StabText(StabDoes s) { return s == StabDoes::Fold ? "folds" :
 struct PieceConfig {
     StabDoes stab = StabDoes::Fold;
 
-    float tallest = 22;      // m: a taller one is left to the game (the great bosses, whose end is a scene of its own)
+    float tallest = 120;     // m: a taller one is left to the game. (22 until the owner beat the boss of the Wall, 55 m, on 2026-12-26: "Bosses should be slicable too")
 
     // The break.
     float most = 8;          // parts a sword cuts it into, at most
