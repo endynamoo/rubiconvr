@@ -34,6 +34,7 @@
 #include "wreck/WreckDraw.h"
 #include "spectator/Spectator.h"
 #include "camwrite/StereoConfig.h"
+#include "comfort/VignetteLive.h"
 #include "common/Crumb.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
@@ -1252,7 +1253,9 @@ void UpdateCut(bool on) {
     if (on && border >= 0 && upscale::eyes::Kept(kKeptFreshMs, kept) && kept[0].imgW == g_screenW.load(std::memory_order_relaxed) &&
         kept[0].imgH == g_screenH.load(std::memory_order_relaxed))
         cut = nstereo::MakeCut(kept, border);
-    listmirror::SetCut(cut, &nsprobe::TargetSize);
+    // With the narrower view (comfort) both eyes would leave out the far sides: they are drawn in turns.
+    static uint64_t turn = 0;
+    listmirror::SetCut(nstereo::InTurns(cut, ++turn), &nsprobe::TargetSize);
     static nstereo::EyeCut said;
     static uint64_t saidMs = 0;
     if (cut.Same(said) || (saidMs && GetTickCount64() - saidMs < 1000)) return;
@@ -2924,7 +2927,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         }
         // The reload's magazines and the energy blade, into each finished eye before it is copied out. The depth target is
         // touched only when this frame's own lists drew with it and say what state they left it in: then it is alive.
-        if (reload::view::Wants() || blade::draw::Wants() || slash::Wants() || sparks::Wants() || wreck::draw::Wants()) {
+        if (reload::view::Wants() || blade::draw::Wants() || slash::Wants() || sparks::Wants() || wreck::draw::Wants() || comfort::view::Wants()) {
             magazine.image = backbuffer;
             magazine.queue = queue;
             magazine.tag = &leftTag;
@@ -2940,6 +2943,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             blade::draw::DrawEye(magazine);
             slash::DrawEye(magazine);
             sparks::DrawEye(magazine);
+            comfort::view::DrawEye(magazine);  // the edges close over all of the above; what must stay in sight comes after it
         }
         // Each eye's temporal inputs: the scene's depth goes with the image, under the magazines' own rule (above).
         eyeinputs::Live().Tick(GetTickCount64());
@@ -3083,6 +3087,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             blade::draw::DrawEye(magazine);
             slash::DrawEye(magazine);
             sparks::DrawEye(magazine);
+            comfort::view::DrawEye(magazine);
         }
         {
             const int64_t t0 = Qpc();

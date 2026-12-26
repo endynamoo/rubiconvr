@@ -8,6 +8,7 @@
 //   snap <0, 15..90 degrees>     repeat on|off (a held stick steps on)        blink on|off     turnspeed <0.2..2>
 //   steady on|off                rumble <0..1>
 //   test <0..1>                  holds how far everything has come out (Motion::amount), to look at it
+//   tint picture|grey|black      blinkhold <20..300 ms>    blinkdark <0.3..1>    (tuning of the view, not on the page)
 //   off
 #include <algorithm>
 #include <cmath>
@@ -100,6 +101,9 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (a == "steady") pick({"off", "on"}, [&](int i) { c.steady = i == 1; });
         else if (a == "rumble") range(0, 1, &c.rumble);
         else if (a == "test") range(0, 1, &c.test);
+        else if (a == "tint") pick({"picture", "grey", "black"}, [&](int i) { c.tint = static_cast<uint8_t>(i); });
+        else if (a == "blinkhold") range(20, 300, &c.blinkHold);
+        else if (a == "blinkdark") range(0.3f, 1, &c.blinkDark);
         else good = false;
         if (!good) r.errors += (r.errors.empty() ? "line " : "; line ") + std::to_string(line) + ": " + a + (b.empty() ? "" : " " + b);
     }

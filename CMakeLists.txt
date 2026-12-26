@@ -881,6 +881,12 @@ target_sources(rubiconvr PRIVATE src/comfort/MotionLive.cpp)
 # The camera's own movement: soft landings, the push in the hands, the button before the push (SteadyEye.h, SteadyRumble.h, SteadyExpect.h).
 rv_selftest(comfort_steady_selftest)
 target_sources(rubiconvr PRIVATE src/comfort/SteadyLive.cpp)
+# The view (comfort/VignetteLive.h): the edges close, the fixed narrower view, the short dark. Pure parts: where it is dark (VignetteShape.h), when
+# (VignetteStory.h). comfort_view_selftest also draws on WARP; --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/comfort/VignettePass.cpp src/comfort/VignetteLive.cpp)
+rv_selftest(comfort_view_selftest SOURCES src/comfort/VignettePass.cpp src/common/Log.cpp)
+target_compile_definitions(comfort_view_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(comfort_view_selftest PRIVATE d3d12 dxgi)
 # --- end Comfort ---
 # --- The sword's sparks (docs/SPARKS.md) ------------------------------------------------------
 # Behind rubiconvr_sparks.txt (src/sparks/Sparks.h). Pure parts: where a spark is and what a hit throws (SparkMath.h), where the blade is

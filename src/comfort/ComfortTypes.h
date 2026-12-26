@@ -52,6 +52,10 @@ struct Config {
     bool steady = false;        // no shake, no dips, soft landings
     float rumble = 0;           // 0..1 the push of a boost, felt in the hand it comes from
     float test = -1;            // 0..1: Motion::amount held there, to look at the pictures; under 0: as measured
+    // For tuning the view (comfort/VignetteLive.h); not on the launcher's page.
+    uint8_t tint = 0;           // what the edges close to: 0 a dim tone of the picture's own, 1 grey, 2 black
+    float blinkHold = 60;       // milliseconds the short dark stays
+    float blinkDark = 1;        // times how dark the moment asks for (a snap 1, a boost 0.85)
 };
 
 }  // namespace rv::comfort

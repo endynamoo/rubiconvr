@@ -54,6 +54,9 @@ bool On();
 // eyeW x eyeH: the per-eye size. False: show the images as they are (copied).
 bool Plan(const stereo::EyeImage pair[2], const stereo::Fov headset[2], uint32_t eyeW, uint32_t eyeH,
           EyePlan out[2]);
+// Any thread: both eyes' pictures are black, and stay so, past this many radians to either side of straight ahead (`narrow`, comfort/VignetteLive.h):
+// from the next pair on they are neither upscaled nor sent there. 0: there is no such place. A change makes the swapchains anew.
+void SetSideLimit(float radians);
 // After the swapchains are made at the plans' size in `chainFormat`: everything Record needs. False (logged
 // once per cause): copy this pair instead.
 bool Prepare(const EyePlan plans[2], int64_t imageFormat, int64_t chainFormat);

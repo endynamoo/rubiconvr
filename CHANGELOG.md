@@ -14,6 +14,8 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
   where it is. Walking goes where you look from the first moment. Or keep turning smoothly, slower or faster. Both are off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#turning)).
 - 🧪 **Softer landings for your eyes, and the push of a boost in your hands (untested in the headset).** `steady` lets a fall end softly instead of in a single picture, `rumble` is a soft hum in the
   hand a push comes from, and the view that closes now begins with your button, before the boost. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
+- 🧪 **A view that closes while the AC throws you about (untested in the headset).** Light, medium or strong; round, only the sides, or with the ground left in sight. Your own head never closes it. You can also take up to 30
+  degrees off either side for good, which spares the graphics card work, and have a short dark at snap turns and quick boosts ([docs/COMFORT.md](docs/COMFORT.md#the-view)).
 
 ## 2026-12-25, day four
 

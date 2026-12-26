@@ -23,6 +23,7 @@
 #include "bridge/Bridge.h"
 #include "carry/Carry.h"
 #include "carry/CarrySound.h"
+#include "comfort/VignetteLive.h"
 #include "common/Crumb.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
@@ -227,6 +228,7 @@ DWORD WINAPI MainThread(LPVOID) {
         rv::blade::draw::Start(&rv::blade::Latest);
         rv::slash::Start();  // the slash along the real cut, behind rubiconvr_sword_slash.txt (docs/SWORD-SLASH.md)
         rv::sparks::Start();  // the sword's sparks, behind rubiconvr_sparks.txt (docs/SPARKS.md)
+        rv::comfort::view::Start();  // the closing view, behind rubiconvr_comfort.txt (docs/COMFORT.md)
     }
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
