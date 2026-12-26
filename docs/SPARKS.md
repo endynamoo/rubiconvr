@@ -3,7 +3,7 @@
 The owner, 2026-12-25: "Let's add a similar spark effect ... like we have in genko", and to a viewer: "I will add stabs and more visual feedback in
 the next update".
 
-**Status: built and self-tested. Nothing of it has been seen in the running game or the headset yet.** Off without its file, `rubiconvr_sparks.txt`.
+**Status: seen and liked in the headset on 2026-12-26 (hits, two kills, the blade along the floor), at up to 0.09 ms for both eyes.** On as shipped; `off` in `rubiconvr_sparks.txt` turns them off.
 
 Genkō: Fallen Tsushima's sparks (ours, MIT, `src/render/SparkMath.h`, `SparkLook.h`, `shaders/sparks.hlsl`, `src/game/ContactSparks.h` there, as of
 2026-12-25), made anew for a pilot whose eyes are 10 m up: a white pop with a star where the blade meets, white-hot sparks with a wide faint

@@ -46,6 +46,7 @@
 #include "reload/SoundWatch.h"
 #include "reload/WellMath.h"
 #include "slash/SlashConfig.h"
+#include "sparks/SparkConfig.h"
 #include "spectator/SpectatorConfig.h"
 #include "ui/IconFind.h"
 #include "ui/IconTable.h"
@@ -99,6 +100,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_sword.txt", "hits kill\nenemies\nswing_from 55\nswing_sweep 6\nslowmo on\n"},
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},
     {L"rubiconvr_sword_slash.txt", ""},
+    {L"rubiconvr_sparks.txt", ""},
     {L"rubiconvr_weight.txt", "light\n"},  // not in run78: the owner's choice after run89
     {L"rubiconvr_icons.txt", "on\n"},  // not run78's: from the evening of that day
     {L"rubiconvr_spectator.txt", "off\n"},  // newer than run78, and off: as it was then
@@ -305,6 +307,10 @@ void Parsers() {
     {
         const slash::ConfigParse p = slash::ParseConfig(Ships(L"rubiconvr_sword_slash.txt"));
         Check(p.errors.empty() && p.config.on, "sword_slash: on with an empty text");
+    }
+    {
+        const sparks::ConfigParse p = sparks::ParseConfig(Ships(L"rubiconvr_sparks.txt"));
+        Check(p.errors.empty() && p.config.on, "sparks: on with an empty text");
     }
     {
         std::string errors;

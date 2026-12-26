@@ -33,8 +33,8 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 - 🧪 **... step two: how they come apart (not in the picture yet, untested in the headset).** The sword's cut goes through the whole mech along your real swing, the top slides off
   and the legs buckle; a stabbed one stands with a glowing hole and folds; one shot down bursts into its own parts. Worked out and tested on a made-up mech
   ([docs/WRECK.md](docs/WRECK.md#the-break-and-the-motion)).
-- 🧪 **Sparks fly where your sword meets metal (untested in the headset):** along your cut at a hit, all around at a kill, where they hang in the slow motion, and back along the blade at a stab. A stream of them
-  follows the blade while it is in an enemy, or drags along the ground or a wall, and your hand feels it grind. Brought over from Genkō, and made for a machine 10 m tall. Behind `rubiconvr_sparks.txt`
+- ✅ **Sparks fly where your sword meets metal:** along your cut at a hit, all around at a kill, where they hang in the slow motion, and back along the blade at a stab. A stream of them
+  follows the blade while it is in an enemy, or drags along the ground or a wall, and your hand feels it grind. Brought over from Genkō, and made for a machine 10 m tall. On from the start; `off` in `rubiconvr_sparks.txt` turns them off
   ([docs/SPARKS.md](docs/SPARKS.md)).
 - 🧪 **The sword's light in the ground (untested in the headset).** With the tip in the ground or in a wall, a hard dark disc stood around the buried part. Now only what you see of the blade
   shines, softly, on everything around it ([docs/BLADE.md](docs/BLADE.md)).
