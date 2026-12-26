@@ -222,6 +222,7 @@ DWORD WINAPI MainThread(LPVOID) {
         parts.energy = &rv::blade::TakeEnergy;
         parts.cost = &rv::blade::SetEnergyCost;
         parts.charge = &rv::blade::ChargeEnergy;  // rubiconvr_sword.txt (docs/GAME-SWORD.md)
+        parts.burning = &rv::blade::hits::Burning;
         parts.hits = [](const rv::blade::Blade& b) { return rv::blade::hits::Give(b.arm, b); };
         parts.event = &rv::bladesound::Tell;
         parts.inHand = [](int arm) {  // a stowed sword is not lit, and goes out on its way behind the shoulder

@@ -2,7 +2,8 @@
 
 **Parked since 2026-12-22:** the owner wants the game's own green sword, not a second one beside it. The same parts now carry
 that one by its own rules, behind `rubiconvr_sword.txt`: [GAME-SWORD.md](GAME-SWORD.md). While that file is there it is read instead
-of `rubiconvr_blade.txt`; without it everything below works as before.
+of `rubiconvr_blade.txt`; without it everything below works as before. Since 2026-12-26 that sword cuts by how fast it meets an enemy, burns while it is in, and
+costs energy by the clock (`rules contact`): the energy below is taken in just this way, and the hits are written in just this way.
 
 The owner, 2026-12-22: "the sword we will make a toggle that cost energy over time, super awesome and overpowered, we'll
 tune it a little later". What the parts tell each other: `src/blade/BladeTypes.h`.

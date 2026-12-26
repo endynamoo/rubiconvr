@@ -493,6 +493,8 @@ rv_selftest(game_sword_selftest SOURCES src/bridge/Addresses.cpp)
 # bridge's bridge/TargetObjects.h and TargetWrite.h.
 target_sources(rubiconvr PRIVATE src/blade/BladeHits.cpp)
 rv_selftest(blade_sweep_selftest SOURCES src/bridge/Addresses.cpp)
+# `rules contact` of the sword (docs/GAME-SWORD.md): the force of a touch, the burn, what being out costs. Pure parts: the same, and blade/Upkeep.h.
+rv_selftest(blade_contact_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end the blade's hits ---
 # --- Slow motion at the sword's kills (docs/KILL-SLOWMO.md): the game's own speed for its world, for a moment; `slowmo on` in
 # rubiconvr_sword.txt. Pure parts: blade/KillSlow.h and the bridge's bridge/ClockObjects.h.

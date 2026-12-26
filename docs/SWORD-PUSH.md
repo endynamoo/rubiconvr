@@ -28,6 +28,9 @@ not yet seen in the running game.** Facts about the game are marked **[live]** (
   the cut comes half a second later.
 - It never stacks. While the AC already goes as fast that way (a boost, the game's own dash), the swing adds nothing.
 - Only the AC moves. The view is not turned.
+- **A pull of the magnet costs 150 units of energy** (🧪 2026-12-26, `lunge` in `rubiconvr_sword.txt`), since swings themselves are free by the sword's new rules
+  ([GAME-SWORD.md](GAME-SWORD.md)). With less than that left there is none. The plain pushes are free, and with `rules swing` the pull is too: there the swing has its
+  price. A mere contact of the blade never pushes.
 - It ends at once at a wall, when the enemy dies or is passed, and in a menu, a scene, a loading screen or at your own death. Putting the sword
   away ends it too; the sword going in by itself after its last swing does not.
 

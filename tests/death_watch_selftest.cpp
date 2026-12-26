@@ -322,6 +322,16 @@ void PlaneTests() {
     Check(PlaneOfTurn(root1, tip1, root0, tip0, &dir, &normal) && std::fabs(normal.y) > 0.999f && dir.x > 0.9f, "a level swing out of a boost: normal " + Num(normal.y));
     Check(!PlaneOfTurn(root0 + travel, tip0 + travel, root0, tip0, &dir, &normal), "a blade that is only carried along cuts no plane");
     Check(!PlaneOfTurn(root0, root0, root0, tip0, &dir, &normal) && !PlaneOfTurn(root0, {NAN, 0, 0}, root0, tip0, &dir, &normal), "no blade");
+
+    // The same blade carried along cuts all the same when it meets somebody (`rules contact`): the plane is its own and that of its way through them.
+    const V3 blade = Unit(V3{0.8f, 0.2f, 0.6f});
+    Check(PlaneOfWay({3, 0, 150}, blade, false, &dir, &normal) && std::fabs(Len(normal) - 1) < 1e-3f && std::fabs(Dot(normal, blade)) < 1e-3f && std::fabs(Dot(normal, dir)) < 1e-3f &&
+              std::fabs(Dot(dir, blade)) < 1e-3f && dir.z > 0.7f,
+          "carried through somebody at 150 m/s: a plane, with the blade and its way in it");
+    Check(PlaneOfWay(blade * 90, blade, true, &dir, &normal) && Len(normal) == 0 && Dot(dir, blade) > 0.999f, "the point first: no plane, and the way is the blade's");
+    Check(!PlaneOfWay({}, blade, false, &dir, &normal) && !PlaneOfWay({0, 0, 90}, {}, false, &dir, &normal) && !PlaneOfWay(blade * 90, blade, false, &dir, &normal) &&
+              !PlaneOfWay({NAN, 0, 0}, blade, false, &dir, &normal),
+          "its way not known, or along itself: none");
 }
 
 void GroundTests() {

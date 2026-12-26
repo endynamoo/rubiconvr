@@ -85,6 +85,22 @@ inline bool PlaneOfTurn(V3 root, V3 tip, V3 rootBefore, V3 tipBefore, V3* dir, V
     return true;
 }
 
+// ... and when no swing made the cut, but the AC's or the enemy's own way with the blade held still (`rules contact`, blade/BladeHits.h
+// Killed): `way`, m/s, is how the blade went through the enemy. The plane is that of the blade and this way. A blade that went in along
+// itself has none: `stab`, and the way is the blade's. False: neither is known.
+inline bool PlaneOfWay(V3 way, V3 blade, bool stab, V3* dir, V3* normal) {
+    blade = Unit(blade);
+    if (Len2(blade) < 0.5f || !Finite(way) || Len(way) < 1) return false;
+    *normal = {};
+    *dir = blade;
+    if (stab) return true;
+    const V3 across = way - blade * Dot(way, blade);
+    if (Len(across) < 0.05f * Len(way)) return false;
+    *dir = Unit(across);
+    *normal = Unit(Cross(blade, *dir));
+    return true;
+}
+
 class DeathRule {
 public:
     static constexpr uint64_t kPlaneMs = 60;    // a sword's kill waits so long for its plane

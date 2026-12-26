@@ -23,6 +23,7 @@
 
 #include "aim/ReticleRay.h"
 #include "blade/Blade.h"
+#include "blade/BladeEnergy.h"
 #include "blade/BladeHits.h"
 #include "blade/BladeRide.h"
 #include "blade/BladeWeapon.h"
@@ -240,6 +241,18 @@ float EnergyNow(bridge::Memory& m, const bridge::AddressTable& t, uint64_t playe
     return e.Valid() && e.Read(&s, &why) ? s.Gauge() : -1;
 }
 
+// The price of a lunge (`lunge` in the sword's file: `rules contact`, where a swing itself is free). False: there is not so much energy left, and
+// nothing is taken: the last drops would only empty the generator. What cannot be read or taken is free, as the blade is.
+bool PayLunge(bridge::Memory& m, const bridge::AddressTable& t, uint64_t player) {
+    blade::Tuning price;
+    if (!blade::LatestTuning(&price) || !(price.lunge > 0)) return true;
+    const float left = EnergyNow(m, t, player);
+    if (left >= 0 && left < price.lunge) return false;
+    const char* why = "";
+    blade::ChargeEnergy(price.lunge, &why);
+    return true;
+}
+
 struct Running {
     Push push;
     Aim aim;
@@ -406,6 +419,8 @@ private:
                 pulls ? runs ? "PULLED to it: " : "in reach already: " : runs ? "" : "NONE, too near: ", runs ? r.push.Distance() : 0.0f,
                 runs ? r.push.Seconds() : 0.0f, r.push.Base(), WayText(r.way), r.sim ? ", SIM: not moved" : "", r.soft ? ", SOFTLY" : "");
         }
+        // Only the way to an enemy has a price: the step a swing in the empty air gives is part of the swing.
+        if (runs && pulls && !r.sim && !PayLunge(m, t, w.mover.player())) return no("too little energy is left for a lunge");
         if (r.way == Way::Boost) {
             const bool fits = runs && r.aim.reaches && r.aim.room >= g_cfg.quickRoom;
             if (!fits) return no("a quick boost needs an enemy, and more room (quick_room)");
@@ -441,6 +456,7 @@ private:
         if (r_.haveFoe && !(runs && r_.push.Pulling()) && r_.way == Way::Velocity && bridge::StillUp(m, r_.foe) && Reaim(m, w) &&
             Pulls(g_cfg, r_.aim, r_.air, strength) && r_.push.Pull(g_cfg, strength, r_.air, r_.aim, w.frame.own, now, s)) {
             Again(now, runs);
+            if (!r_.sim) PayLunge(m, bridge::Table(), w.mover.player());  // it was none until now
             if (g_cfg.log)
                 Log("push: swing %u is at %.0f m/s now (strength %.2f): PULLED to %08X: %.1f m in %.2f s", r_.swing, trigger_.Peak(), strength,
                     Name(r_.foe.handle), r_.push.Distance(), r_.push.Seconds());

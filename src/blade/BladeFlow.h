@@ -620,7 +620,7 @@ private:
                 b_.tipBefore = b_.tip;
             }
             haveLine_ = true;
-            lineAt_ = in.now;
+            b_.at = lineAt_ = in.now;
             if (in.fresh) armAt_ = in.now;
             b_.frame = in.frame;
         }
@@ -648,6 +648,12 @@ private:
             if (swing_.wild) hand_.Settle();
         }
         if (unswung_ > 0) owed_ += poseDt;
+        // For the force of a touch: an arm that was lost for a while comes back to its hand in one go, and that is no blow.
+        if (in.mode == Mode::Play && in.tracked && in.own) {
+            if (!(in.now - ownAt_ <= kFlicker)) backAt_ = in.now;
+            ownAt_ = in.now;
+        }
+        b_.steady = in.mode == Mode::Play && hand_.Settled() && in.now - ownAt_ <= kFlicker && in.now - backAt_ >= kSettle;
         b_.tipSpeed = swing_.Worth(c);
         // The sword is paid by the counted swing: one that is not (yet) counted neither cuts nor sounds.
         b_.swing = c.sword.on ? swing_.Counted() : swing_.level;
@@ -666,6 +672,7 @@ private:
     Mode mode_ = Mode::Away;
     bool have_ = false, there_ = false, haveSeen_ = false, haveLine_ = false, litByPull_ = false;
     double last_ = 0, weaponAt_ = -1e9, seenAt_ = 0, lineAt_ = 0, armAt_ = 0;
+    double ownAt_ = -1e9, backAt_ = -1e9;  // the arm was last the player's; ... again, after a while without
     float unswung_ = 0, owed_ = 0;
     TriggerPull pull_;
     HandSense hand_;

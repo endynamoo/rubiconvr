@@ -112,7 +112,8 @@ private:
         if (!blade::Latest(&b) || !b.there || !b.on || now > b.tickMs + 250) return;
         const V3 root = Of(b.root), tip = Of(b.tip);
         f->blade = Mix(root, tip, 0.5f);
-        f->swinging = b.swing > 0;
+        blade::Tuning rules;
+        f->swinging = b.swing > 0 || (blade::LatestTuning(&rules) && rules.contact);  // then it needs no swing to kill
         if (!(b.swing > 0) || b.tickMs == swing_.tickMs) return;
         Swing s;
         s.tickMs = b.tickMs;
@@ -140,6 +141,13 @@ private:
             k.tickMs = h.tickMs;
             k.handle = h.handle;
             k.at = Of(h.at);
+            k.level = h.level;
+            if (h.contact) {  // no swing made it, and none before it says anything of it
+                k.stab = blade::hits::Pierces(h.way, h.along);
+                k.planed = PlaneOfWay(Of(h.way), Of(h.along), k.stab, &k.dir, &k.normal);
+                rule_.Sword(k);
+                continue;
+            }
             k.level = std::max(h.level, swing_.any ? swing_.level : 0.0f);
             // The slash of that very touch, once the arms' thread has it: not the one of the swing before, which still hangs there.
             const float since = static_cast<float>(now - std::min(now, h.tickMs)) * 0.001f;

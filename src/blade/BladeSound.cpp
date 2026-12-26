@@ -3,6 +3,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 
 #if __has_include("blade/Blade.h")  // the hand's part (feat/blade-hand)
@@ -79,11 +80,14 @@ public:
         Blade b;
         const bool have = Newest(&b);
         bool killed = false;
+        float blow = 0;
 #if RV_BLADE_HAND
         hits::Seen seen;
-        killed = have && hits::Latest(b.arm & 1, &seen) && seen.killed && t.now - seen.tickMs < 500;
+        const bool hit = have && hits::Latest(b.arm & 1, &seen) && t.now - seen.tickMs < 500;
+        killed = hit && seen.killed;
+        blow = hit && seen.contact ? std::max(seen.level, killed ? 0.5f : 0.0f) : 0.0f;
 #endif
-        const bool busy = voices_.Step(t, have ? &b : nullptr, g_refused.load(std::memory_order_acquire), cfg_, ride::Latest(static_cast<uint32_t>(t.now)), killed);
+        const bool busy = voices_.Step(t, have ? &b : nullptr, g_refused.load(std::memory_order_acquire), cfg_, ride::Latest(static_cast<uint32_t>(t.now)), killed, blow);
         if (busy && !said_) {
             said_ = true;
             Log("blade sound: the first one plays (the %s hand)", ArmOf(b) == 0 ? "left" : "right");

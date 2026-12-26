@@ -48,11 +48,11 @@ public:
         return ++made_ < synth::kCues * synth::kTakes;
     }
 
-    // `ride`: what carries the AC (blade/BladeRide.h); `killed`: the newest hit was the enemy's last.
-    bool Step(const sound::Turn& t, const Blade* b, uint32_t refused, const SoundConfig& cfg, const ride::Now& ride = {}, bool killed = false) {
+    // `ride`: what carries the AC (blade/BladeRide.h); `killed`: the newest hit was the enemy's last; `blow`: BladeWatch.h.
+    bool Step(const sound::Turn& t, const Blade* b, uint32_t refused, const SoundConfig& cfg, const ride::Now& ride = {}, bool killed = false, float blow = 0) {
         fresh_ = b && t.now - b->tickMs < 2000;
         if (b) arm_ = ArmOf(*b);
-        Heard h = watch_.Step(b, refused, t.now, t.playing);
+        Heard h = watch_.Step(b, refused, t.now, t.playing, blow);
         // In something without a hit that counts: it fries, and the hand feels it saw (blade/BladeRide.h Grind).
         const float grind = t.playing && h.hum.lit > 0 ? ride.grind : 0.0f;
         h.hum.burn = std::max(h.hum.burn, 0.85f * grind);
