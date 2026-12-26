@@ -288,6 +288,7 @@ inline constexpr ModFile kModFiles[] = {
     {L"rubiconvr_reload_plans.old.txt", Kind::Setting},
     {L"rubiconvr_reload_plans.txt", Kind::Setting},
     {L"rubiconvr_reload_probe.txt", Kind::Setting},
+    {L"rubiconvr_reload_sign.txt", Kind::Setting},
     {L"rubiconvr_render_size.txt", Kind::Setting},
     {L"rubiconvr_roomscale.txt", Kind::Setting},
     {L"rubiconvr_screen_fixed.txt", Kind::Setting},

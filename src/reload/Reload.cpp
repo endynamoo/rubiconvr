@@ -32,6 +32,8 @@
 #include "reload/ReloadFlow.h"
 #include "reload/ReloadSim.h"
 #include "reload/ReloadSound.h"
+#include "reload/SignFlow.h"
+#include "reload/SignLive.h"
 #include "sound/Player.h"
 #include "render/CamWrite.h"
 #include "xr/GameEyeSource.h"
@@ -510,6 +512,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
     wanted.tickMs = ms;
     g_partsBox.Write(wanted);
     ShowRacks(in, out, c, rack, racked, dt, ms);
+    const unsigned low = sign::AfterStep(in, out, g_racks.Wave());  // the sign at each gun (reload/SignLive.h)
     TellQuickFar(out, c, dt);
     g_forGrips = g_flow.Grips(c);
     if (in.mode == Mode::Away) g_forGrips.on = false;
@@ -560,6 +563,7 @@ void Step(double nowSec, const vrik::SolveReport& r) {
             sound::HoldHand(i, static_cast<uint32_t>(pull.ms));  // a lit blade's hum in that hand waits
             Buzz(i, pull.strength * c.partsHaptics, pull.ms, pull.hz, c);
         }
+        else if ((low >> i & 1) && !g_felt[i].Busy(nowSec)) Buzz(i, sign::kTickStrength, sign::kTickMs, 0, c);  // this gun gets low (`tick`)
         else if (out.hint[i] && c.hint) Buzz(i, 0.5f, 25, 0, c);  // Genkō's "near" (src/xr/HeadTracking.cpp), felt in a fight: a grip now has it
     }
     if (out.miss != Miss::None && nowSec - g_missAt > 0.5) {

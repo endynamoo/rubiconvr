@@ -64,6 +64,7 @@
 #include "reload/MagazineView.h"
 #include "reload/PartFind.h"
 #include "reload/Reload.h"
+#include "reload/SignLive.h"
 #include "render/CamWrite.h"
 #include "render/FramePace.h"
 #include "xr/HandPose.h"
@@ -765,6 +766,7 @@ void WatchStance(double now) {
 // one that kept the last answer: without a word of a frame, and of the next, its light went out (run81: 24 frames at 20:22:00).
 void TellPictures(const Solution& s) {
     reload::view::AfterSolve(s, g_rig.arm[0].weapon, g_rig.arm[1].weapon);
+    reload::sign::AfterSolve(s, g_rig.arm[0].weapon, g_rig.arm[1].weapon);  // the sign at each gun
 }
 void TellSword(const Solution& s) {
     // The blade's picture: this frame's Blade, just made, on this frame's AC.

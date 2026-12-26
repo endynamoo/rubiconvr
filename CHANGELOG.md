@@ -19,6 +19,9 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 - ✅ **Things that stand still with you while the world flies past.** A cockpit around your seat, or a helmet's visor (🧪 closer now, with a line of light: it was taken for the headset's own edge); thin crosses in the air, and a level horizon. They stay with your room, not with the
   AC, come up while you fly, and leave the middle of your view free wherever you look. 🧪 When you turn your head and the mech comes round after you, the cockpit now comes round with it
   ([docs/COMFORT.md](docs/COMFORT.md#the-anchors)).
+- 🧪 **A sign at each gun that wants a reload (untested in the headset).** A small picture beside the gun, for the corner of your eye: how many rounds are left when it gets low, an amber ring when it is
+  empty, and what to do next, the magazine and then the part on top. Each gun has its own; it goes at once when the gun is loaded, never stands in your line of fire, and waits at the edge of your view when
+  your arm hangs down. Behind `rubiconvr_reload_sign.txt` for now ([docs/RELOAD.md](docs/RELOAD.md#the-sign-at-the-gun)).
 
 ## 2026-12-25, day four
 
