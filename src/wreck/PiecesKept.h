@@ -31,6 +31,7 @@ struct CachedMesh {
     bool culled = false;                 // the game leaves out what is seen from behind
     MeshFacts facts;
 };
+constexpr uint64_t kNoAddress = 1ull << 63;
 struct PoseItem {
     uint64_t key = 0, va = 0;
     uint32_t room = 0;                   // rows of the game's buffer
@@ -40,6 +41,7 @@ struct Pose {
     uint64_t ms = 0;
     uint32_t frame = 0;
     V3 feet;
+    int filled = 0;                      // parts that were not drawn in this frame: from the pose before
     std::vector<PoseItem> item;
 };
 struct Taken {

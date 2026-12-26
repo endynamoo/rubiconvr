@@ -746,6 +746,7 @@ bool Take(uint64_t handle, Body* out, TakeSay* say) {
     r.meshes = static_cast<int>(t->mesh.size());
     r.missing = static_cast<int>(t->missing.size());
     r.poseMs = t->pose->ms;
+    r.filled = t->pose->filled;
     std::lock_guard lock(k.mutex);
     if (k.taken.size() > 16) k.taken.clear();
     k.taken[handle] = std::move(t);

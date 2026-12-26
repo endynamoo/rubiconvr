@@ -189,7 +189,11 @@ private:
         Body body;
         TakeSay say;
         if (!Take(d.handle, &body, &say)) return leave(say.why);
-        if (say.poseMs + kPoseOldMs < d.tickMs) return leave("it was not in sight when it died");
+        if (say.poseMs + kPoseOldMs < d.tickMs) {
+            char old[96];
+            std::snprintf(old, sizeof(old), "its last whole pose is of %llu ms before it died", static_cast<unsigned long long>(d.tickMs - say.poseMs));
+            return leave(old);
+        }
         const double t1 = Seconds();
         bool fresh = false;
         const auto known = Known(body, &fresh);
@@ -223,9 +227,9 @@ private:
         g_broken.fetch_add(1, std::memory_order_relaxed);
         const char* fall = broken.fall == Fall::Cut ? "cut" : broken.fall == Fall::Fold ? "folds" : "burst";
         Log("breakup: enemy %08X %s: %zu pieces in %d bodies, %d joints, %zu glowing faces (%d closed, %d filled, %d open), %d plates; the plane moved %.2f m, the smaller side %.0f %%; its pose is of %+lld ms "
-            "from the death, %d meshes (%d too small to read), %u triangles; waited %.0f ms, %s %.0f, broke in %.1f, shown after %.0f ms; ground known in %zu places",
+            "from the death, %d meshes (%d from the pose before, %d too small to read), %u triangles; waited %.0f ms, %s %.0f, broke in %.1f, shown after %.0f ms; ground known in %zu places",
             static_cast<unsigned>(d.handle), fall, broken.pieces.size(), report.bodies, report.joints, broken.caps.size(), report.closed, report.filled, report.open, report.plates, report.moved, report.smaller * 100,
-            static_cast<long long>(say.poseMs) - static_cast<long long>(d.tickMs), say.meshes, say.missing, say.triangles, (t1 - t0) * 1000, fresh ? "learnt it only now in" : "knew it,", (t2 - t1) * 1000,
+            static_cast<long long>(say.poseMs) - static_cast<long long>(d.tickMs), say.meshes, say.filled, say.missing, say.triangles, (t1 - t0) * 1000, fresh ? "learnt it only now in" : "knew it,", (t2 - t1) * 1000,
             (t3 - t2) * 1000, (Seconds() - t0) * 1000, known_ground);
     }
 

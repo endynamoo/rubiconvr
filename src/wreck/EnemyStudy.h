@@ -498,20 +498,41 @@ private:
         LoadRun(reinterpret_cast<const float*>(t.data + hit.blob->at), hit.blob->got / 4, hit.run, &i.rows);
         p.item.push_back(std::move(i));
     }
-    // The poses that are whole: as many draws as the enemy had lately, and of each mesh all its bones.
+    struct Counts {
+        std::vector<std::vector<uint64_t>> lately;  // the meshes of its last frames, sorted
+        uint64_t sinceMs = 0;                       // the first one
+    };
+    // The poses that are whole: every part the enemy had in most of its last frames, each with all its bones.
+    //
+    // A fight never gives a calm frame: shots flash over the hull (its meshes drawn once more), boosters burn, and at a sword's length half of the mech is
+    // out of the picture. Asking for as many draws as in the frames before left five of six kills in the first live flight without a pose
+    // ("not in sight when it died", run100). So what is there twice counts once, what is there now and then is left out, and a part missing in this
+    // frame is where the one that shares its bones is, or else as it was in the last pose, brought along with the enemy.
     void KeepPoses(uint64_t nowMs) {
         Kept& k = Keep();
         for (auto& [handle, p] : posing_) {
             Counts& c = counts_[handle];
             if (!c.sinceMs) c.sinceMs = nowMs;
-            c.lately.push_back(static_cast<int>(p.item.size()));
-            if (c.lately.size() > 6) c.lately.erase(c.lately.begin());
-            if (static_cast<int>(p.item.size()) < *std::max_element(c.lately.begin(), c.lately.end())) continue;
+            for (size_t i = 0; i < p.item.size(); ++i)
+                std::erase_if(p.item, [&, n = size_t{0}](const PoseItem& o) mutable {
+                    const size_t at = n++;
+                    const PoseItem& one = p.item[i];
+                    return at > i && o.key == one.key && (o.va == one.va || (!o.rows.empty() && !one.rows.empty() && std::memcmp(&o.rows[0], &one.rows[0], sizeof(M34)) == 0));
+                });
+            std::vector<uint64_t> keys;
+            for (const PoseItem& i : p.item) keys.push_back(i.key);
+            std::sort(keys.begin(), keys.end());
+            c.lately.push_back(std::move(keys));
+            if (c.lately.size() > 8) c.lately.erase(c.lately.begin());
             // An enemy that has just come: not all of its meshes are known to be its own yet.
-            if (nowMs - c.sinceMs < 1000 || c.lately.size() < 4 || *std::min_element(c.lately.end() - 3, c.lately.end()) != static_cast<int>(p.item.size())) continue;
+            if (nowMs - c.sinceMs < 1000 || c.lately.size() < 4) continue;
             std::lock_guard lock(k.mutex);
+            const auto had = k.pose.find(handle);
+            const Pose* last = had == k.pose.end() ? nullptr : had->second.get();
+            Pose q;
+            if (!Compose(c, p, last, k, &q)) continue;
             bool whole = true;
-            for (PoseItem& i : p.item) {
+            for (PoseItem& i : q.item) {
                 const auto mesh = k.mesh.find(i.key);
                 if (mesh == k.mesh.end()) continue;  // not read yet, or it cannot be: Take says so
                 const size_t rows = static_cast<size_t>(std::max(mesh->second->facts.mostJoint, 0)) + 1;
@@ -520,11 +541,82 @@ private:
                 if (!i.room) i.room = static_cast<uint32_t>(rows);
             }
             if (!whole) continue;
-            p.ms = nowMs;
-            k.pose[handle] = std::make_shared<const Pose>(std::move(p));
+            q.ms = nowMs;
+            k.pose[handle] = std::make_shared<const Pose>(std::move(q));
         }
         posing_.clear();
         if (counts_.size() > 256) counts_.clear();
+    }
+    // The parts it had in more than half of its last frames, in the order of the pose before (what was learnt of a mech holds for one order). False:
+    // too much of it is missing.
+    static bool Compose(const Counts& c, Pose& p, const Pose* last, const Kept& k, Pose* q) {
+        std::vector<uint64_t> want, all;
+        for (const auto& f : c.lately) all.insert(all.end(), f.begin(), f.end());
+        std::sort(all.begin(), all.end());
+        all.erase(std::unique(all.begin(), all.end()), all.end());
+        for (const uint64_t key : all) {
+            std::vector<ptrdiff_t> n;
+            for (const auto& f : c.lately) n.push_back(std::count(f.begin(), f.end(), key));
+            std::sort(n.begin(), n.end());
+            want.insert(want.end(), static_cast<size_t>(n[(n.size() - 1) / 2]), key);
+        }
+        if (want.empty()) return false;
+        q->frame = p.frame;
+        q->feet = p.feet;
+        const V3 way = last ? VSub(p.feet, last->feet) : V3{};
+        auto weight = [&](uint64_t key) {
+            const auto m = k.mesh.find(key);
+            return m == k.mesh.end() ? 1.0f : 1.0f + static_cast<float>(m->second->facts.triangles);
+        };
+        std::vector<bool> used(p.item.size());
+        auto take = [&](uint64_t key, const PoseItem* was) {  // of two with one mesh (a gun in each hand) the one that is where it was
+            int best = -1;
+            float off = 1e30f;
+            for (size_t i = 0; i < p.item.size(); ++i) {
+                if (used[i] || p.item[i].key != key || p.item[i].rows.empty()) continue;
+                const float d = was && !was->rows.empty() ? VLen(VSub(VSub(VPlace(p.item[i].rows[0]), way), VPlace(was->rows[0]))) : static_cast<float>(i);
+                if (d < off) off = d, best = static_cast<int>(i);
+            }
+            if (best >= 0) used[static_cast<size_t>(best)] = true;
+            return best;
+        };
+        struct Slot {
+            uint64_t key;
+            const PoseItem* was;
+            int now;
+        };
+        std::vector<Slot> slot;
+        std::vector<uint64_t> left = want;
+        for (size_t i = 0; last && i < last->item.size(); ++i)
+            if (const auto w = std::find(left.begin(), left.end(), last->item[i].key); w != left.end()) slot.push_back({*w, &last->item[i], -1}), left.erase(w);
+        for (const uint64_t key : left) slot.push_back({key, nullptr, -1});
+        float there = 0, missing = 0;
+        for (Slot& s : slot) {
+            s.now = take(s.key, s.was);
+            (s.now >= 0 ? there : missing) += weight(s.key);
+        }
+        if (missing > there) return false;
+        for (const Slot& s : slot) {
+            if (s.now >= 0) {
+                q->item.push_back(p.item[static_cast<size_t>(s.now)]);
+                continue;
+            }
+            if (!s.was) continue;  // never seen in a pose yet: it is not there
+            PoseItem i = *s.was;
+            const Slot* kin = nullptr;  // one that read the same bones, and is here
+            for (const Slot& o : slot)
+                if (o.now >= 0 && o.was && o.was->va == s.was->va) kin = &o;
+            if (kin) {
+                const PoseItem& n = p.item[static_cast<size_t>(kin->now)];
+                i.va = n.va, i.room = n.room, i.rows = n.rows;
+            } else {
+                i.va = s.was->va | kNoAddress;  // no draw of this frame: only those that shared it then share it now
+                for (M34& m : i.rows) m.m[0][3] += way.x, m.m[1][3] += way.y, m.m[2][3] += way.z;
+            }
+            q->item.push_back(std::move(i));
+            ++q->filled;
+        }
+        return !q->item.empty();
     }
 
     void Died(const Person& p) {
@@ -733,10 +825,6 @@ private:
     std::unordered_map<int, int> misses_;
     std::unordered_set<uint64_t> elsewhere_;                 // meshes that are also drawn where nobody is
     std::unordered_map<uint64_t, Pose> posing_;             // this frame's, by handle
-    struct Counts {
-        std::vector<int> lately;  // draws of the last poses
-        uint64_t sinceMs = 0;     // the first one
-    };
     std::unordered_map<uint64_t, Counts> counts_;
     std::vector<M34> matrices_;
     int watched_ = 0;

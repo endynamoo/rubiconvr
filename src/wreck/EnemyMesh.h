@@ -49,6 +49,7 @@ void OnEcl(ID3D12CommandQueue* queue, unsigned n, ID3D12CommandList* const* list
 struct TakeSay {
     const char* why = "";      // when there is nothing to take (a literal)
     uint64_t poseMs = 0;       // GetTickCount64 of the frame the pose is from: before the death or after it
+    int filled = 0;            // meshes not drawn in that frame: as they were a moment before
     int meshes = 0, missing = 0;  // in the body, and those too small to matter that could not be read: they vanish when it breaks
     uint32_t triangles = 0;
 };

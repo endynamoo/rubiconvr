@@ -706,6 +706,34 @@ void Joined(Stage& s) {
     dies(wreck::By::Sword, {}, true);
     Check(until([&] { return FallenNow(stabbed).there; }), "stabbed: it folds");
     const uint32_t left = bu::SoFar().left;
+    // In a fight there is no calm frame: hits flash over the hull (it is drawn once more), and now and then a part is out of the picture.
+    const uint64_t fought = alive();
+    {
+        rig::Body& e = g.body[3];
+        const auto mesh = e.mesh;
+        const auto aside = e.aside;
+        int turn = 0;
+        auto under = [&](int frames) {
+            for (int i = 0; i < frames; ++i, ++turn) {
+                e.mesh = mesh, e.aside = aside;
+                // (Only the last one comes and goes: the made-up game keeps the bones of the frame before by the mesh's number.)
+                if (turn % 5 == 1) e.mesh.pop_back(), e.aside.pop_back();
+                else if (turn % 3 != 2) e.mesh.push_back(&s.hull), e.aside.push_back({});
+                Run(g, 1);
+            }
+        };
+        under(200);
+        Body b;
+        const bool got = wreck::Take(fought, &b, &g_said);
+        const uint64_t age = GetTickCount64() - g_said.poseMs;
+        std::printf("      under fire: %zu parts, %llu ms old, %d of them from the pose before\n", b.parts.size(), static_cast<unsigned long long>(got ? age : 0), g_said.filled);
+        Check(got && b.parts.size() == 4 && age < 250, "under fire its pose is still known, whole, and new");
+        dies(wreck::By::Gun, {}, false);
+        for (int i = 0; i < 100 && !FallenNow(fought).there; ++i) under(1);
+        Check(FallenNow(fought).there && FallenNow(fought).pieces > 4, "... and shot down there, it bursts");
+        e.mesh = mesh, e.aside = aside;
+    }
+    bu::Rose(fought);
     const uint64_t other = alive();
     // The two before have left the world, and their pieces lie there still. Those who live, some beside them and with the same meshes, keep all of theirs.
     const uint32_t drawn1 = wreck::HowShown(shot).frames, drawn2 = wreck::HowShown(stabbed).frames;
