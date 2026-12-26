@@ -8,8 +8,8 @@ what is its mesh, and can it be drawn in pieces. A hook in the game's exe is not
 
 Tags: **[live]** seen in our own run logs, **[static]** read in the exe on disk, **[offline]** proven by `enemy_mesh_selftest`, **[guess]** none of these.
 
-**Status: the probe, the taking of a body and the drawing in pieces are built and self-tested. None of it has run in the game yet.** `probe` is for the first live run;
-`pieces` switches the taking and drawing on, and nothing calls it yet but the self-test.
+**Status: `probe`, `copy` and `pieces` ran in the game on 2026-12-26 (runs 97 and 99, an AC in the test hangar): its 20 solid parts, 62,000 points, were read whole, each point hangs on ONE bone,
+the bones are there as a draw is recorded (way a), the picture did not change, and a kill went by without a hitch. `break` joins it all and is self-tested only.**
 
 ## What is known
 
@@ -178,10 +178,27 @@ Self-tests, both with a made-up game on Windows' software device (`tests/wreck_r
 the pictures and the motion of both eyes against the pieces drawn by themselves; the whole way from `Take` through the real break and motion to the cold faces). The second one with `--png <folder>`,
 `--gpu` on this PC's card, `--debug` for our own lists under Direct3D's debug layer.
 
+# Joined: `break`
+
+`BreakUp.*` ties the parts together, on two threads of ours. The word `break` in `rubiconvr_wreck.txt` switches it on (and `pieces` and the watch on deaths with it).
+
+- **While they live**, the maker learns each kind of mech once (`Prepare`, some 50 ms, below the game's priority).
+- **At a kill of the pilot's** it waits for the first pose from after the death (160 ms at most; else the last one alive), breaks, and shows. [offline] 47 ms from the death to the pieces.
+- **The mover** wakes with each of the game's frames and moves all that lies about by the world's own seconds: slowly in the slow motion, not at all in the pause menu.
+- **Eight at once.** The oldest gives way. After `life` seconds the pieces sink away; while the game still draws that body it stays hidden.
+- **AP again** (the test hangar's AC comes back): the game draws it whole at once. **Not in play** any more: everything is let go.
+- **Left to the game**, with the reason in the log: killed by others, taller than `tallest` (22 m: the great bosses), not in sight when it died, a mesh that cannot be read.
+
+**Whose draw is it, once more.** Small mechs share one mesh, and who is where lags a frame behind the draws. One that had just come beside a dead one was taken for it, for good. Now a claim has to be
+possible (that character stands within its own height of there) and must not be better explained by somebody who lives; and a palette that we wrote in the last frame counts as ours only while what we wrote
+still stands there (`WhichOf`, `OursThere` in `PieceSwap.h`).
+
+The log: `breakup: learnt a mech while it lives`, `breakup: enemy X cut: 12 pieces in 4 bodies ...`, `... is left to the game: <why>`, `... pieces are gone after 22.0 s of the world`.
+
 # The break and the motion
 
 How a killed enemy's mesh comes apart, how the pieces move, and who says that somebody died. **Status: built and self-tested on a made-up mech; it has not run in
-the game, and nothing draws the pieces yet.** The tags are those of the top of this page.
+the game.** The tags are those of the top of this page.
 
 | | |
 |---|---|

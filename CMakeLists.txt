@@ -845,7 +845,7 @@ rv_selftest(enemy_mesh_selftest SAFETYHOOK SOURCES src/wreck/EnemyMesh.cpp src/w
 target_compile_definitions(enemy_mesh_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(enemy_mesh_selftest PRIVATE d3d12 dxgi dxguid winmm d3dcompiler)
 # One of them taken, and drawn in pieces by the game's own draws (wreck/PieceMesh.h): against its mesh and bones, and the pictures of both eyes.
-rv_selftest(enemy_pieces_selftest SAFETYHOOK SOURCES src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp src/wreck/PieceBuffers.cpp src/wreck/WreckPass.cpp src/effect/PipelineBook.cpp
+rv_selftest(enemy_pieces_selftest SAFETYHOOK SOURCES src/wreck/BreakUp.cpp src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp src/wreck/PieceBuffers.cpp src/wreck/WreckPass.cpp src/effect/PipelineBook.cpp
     src/render/ListMirror.cpp src/bridge/Addresses.cpp)
 target_compile_definitions(enemy_pieces_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(enemy_pieces_selftest PRIVATE d3d12 dxgi dxguid winmm d3dcompiler)
@@ -864,7 +864,7 @@ target_link_libraries(sword_slash_selftest PRIVATE d3d12 dxgi)
 # --- A killed enemy comes apart: the break, the motion, who died (docs/WRECK.md) ----------------------------------------
 # Pure: wreck/ShellPrep.h (what is known of a mesh before the death), CapFill.h and Break.h (the pieces), PieceMotion.h (their fall),
 # PieceConfig.h (the words), DeathWatch.h (the rule). The tests use a made-up mech (tests/wreck_test_mech.h); --png <folder> writes pictures.
-target_sources(rubiconvr PRIVATE src/wreck/DeathWatch.cpp)
+target_sources(rubiconvr PRIVATE src/wreck/DeathWatch.cpp src/wreck/BreakUp.cpp)
 rv_selftest(wreck_break_selftest)
 rv_selftest(wreck_motion_selftest)
 rv_selftest(death_watch_selftest SOURCES src/bridge/Addresses.cpp)

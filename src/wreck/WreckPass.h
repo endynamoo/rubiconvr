@@ -49,7 +49,7 @@ struct Measured {
 class WreckPass {
 public:
     static constexpr int kSlots = 8;       // two eyes, up to four frames on their way
-    static constexpr int kMostShots = 4, kMostPieces = 256;
+    static constexpr int kMostShots = 8, kMostPieces = 256;
 
     static bool Compile();
     bool Make(ID3D12Device* device, DXGI_FORMAT format, uint32_t width, uint32_t height);

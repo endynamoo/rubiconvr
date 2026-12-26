@@ -15,6 +15,7 @@
 //     Move(handle, rigid, n);           // where each piece is; every frame
 //     Drop(handle);                     // the game's draws are its own again
 //
+//   break        ... and whoever is killed comes apart (wreck/BreakUp.h)
 //   way recorded | submitted            for tests: how that enemy's draws are told from those of others with the same mesh (docs/WRECK.md)
 //   off
 //
@@ -60,6 +61,12 @@ bool Show(const Broken& broken, const char** why = nullptr);
 void Move(uint64_t handle, const Rigid* piece, int n, float age = 0);
 // `keepHidden`: nothing of it is drawn any more, for as long as its character is in the world (its pieces are gone).
 void Drop(uint64_t handle, bool keepHidden = false);
+
+// Who could be taken now: seen whole, and not in pieces. And the frame a body's pose is from (GetTickCount64; 0: none).
+void WholeOnes(std::vector<uint64_t>* handles);
+uint64_t PoseTime(uint64_t handle);
+// Set at each of the game's frames, for one waiting thread of ours. Null before Start.
+HANDLE FrameBeat();
 
 struct Showing {
     bool there = false;        // shown, or about to be

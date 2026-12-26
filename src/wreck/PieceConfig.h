@@ -21,6 +21,8 @@ inline const char* StabText(StabDoes s) { return s == StabDoes::Fold ? "folds" :
 struct PieceConfig {
     StabDoes stab = StabDoes::Fold;
 
+    float tallest = 22;      // m: a taller one is left to the game (the great bosses, whose end is a scene of its own)
+
     // The break.
     float most = 8;          // parts a sword cuts it into, at most
     float crumb = 0.012f;    // a smaller part goes with its neighbour
@@ -70,7 +72,7 @@ inline constexpr PieceWord kPieceWords[] = {
     {"parts", &PieceConfig::most, 2, 16},      {"crumb", &PieceConfig::crumb, 0, 0.2f},      {"least", &PieceConfig::least, 0, 0.45f},
     {"limb", &PieceConfig::limb, 0, 0.3f},      {"limbs", &PieceConfig::limbs, 1, 20},        {"chunks", &PieceConfig::chunks, 2, 20},
     {"plates", &PieceConfig::plates, 0, 40},    {"rough", &PieceConfig::rough, 0, 0.3f},      {"hole", &PieceConfig::hole, 0.02f, 3},
-    {"fold", &PieceConfig::fold, 0, 1.01f},
+    {"fold", &PieceConfig::fold, 0, 1.01f},      {"tallest", &PieceConfig::tallest, 0, 500},
     {"beat", &PieceConfig::beat, 0, 2},         {"slip", &PieceConfig::slip, 0, 20},          {"apart", &PieceConfig::apart, 0, 10},
     {"stand", &PieceConfig::stand, 0, 10},      {"give", &PieceConfig::give, 0.02f, 5},       {"nudge", &PieceConfig::nudge, 0, 10},
     {"burst", &PieceConfig::burst, 0, 60},      {"up", &PieceConfig::up, 0, 3},               {"along", &PieceConfig::along, 0, 3},

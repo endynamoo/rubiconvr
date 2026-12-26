@@ -26,6 +26,7 @@
 #include "wreck/EnemyStudy.h"
 #include "wreck/PieceSwap.h"
 #include "wreck/PiecesKept.h"
+#include "wreck/WreckPass.h"
 
 namespace rv::wreck {
 namespace {
@@ -604,7 +605,8 @@ void Start() {
     g_startTicks = Ticks();
     g_startCycles = __rdtsc();
     g_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_wake) return;
+    g_beat = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_wake || !g_beat) return;
     g_store = new Store;    // never freed: the game's threads may be in it at the end
     g_copy = new MeshCopy;
     g_take = &g_store->take[0];
@@ -621,6 +623,7 @@ void Start() {
 void OnPresent() {
     if (!Armed()) return;
     const uint32_t frame = g_frame.fetch_add(1, std::memory_order_acq_rel) + 1;
+    if (g_scene.load(std::memory_order_relaxed)) SetEvent(g_beat);
     if (g_listen.load(std::memory_order_relaxed)) {
         MakeRows(frame);
         g_frames.fetch_add(1, std::memory_order_relaxed);
@@ -821,7 +824,7 @@ bool Show(const Broken& broken, const char** why) {
         const auto i = k.taken.find(broken.handle);
         if (i == k.taken.end()) return no("its body was not taken");
         t = i->second;
-        if (k.live.size() >= 4) return no("four are in pieces already");
+        if (std::count_if(k.live.begin(), k.live.end(), [](const auto& l) { return !l->hidden.load(std::memory_order_relaxed); }) >= WreckPass::kMostShots) return no("as many as can be shown are in pieces already");
         for (const auto& l : k.live)
             if (l->handle == broken.handle) return no("it is in pieces already");
     }
@@ -1019,6 +1022,21 @@ PieceCosts CostsSoFar() {
     c.presentMs = static_cast<double>(g_makeTicks.load()) / g_ticksPerMs;
     return c;
 }
+
+void WholeOnes(std::vector<uint64_t>* handles) {
+    handles->clear();
+    Kept& k = Keep();
+    std::lock_guard lock(k.mutex);
+    for (const auto& p : k.pose)
+        if (std::none_of(k.live.begin(), k.live.end(), [&](const auto& l) { return l->handle == p.first; })) handles->push_back(p.first);
+}
+uint64_t PoseTime(uint64_t handle) {
+    Kept& k = Keep();
+    std::lock_guard lock(k.mutex);
+    const auto p = k.pose.find(handle);
+    return p == k.pose.end() ? 0 : p->second->ms;
+}
+HANDLE FrameBeat() { return g_beat; }
 
 Showing HowShown(uint64_t handle) {
     Kept& k = Keep();

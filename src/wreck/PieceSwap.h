@@ -125,7 +125,20 @@ struct WrittenAt {
     std::atomic<uint32_t> frame{0};
     std::atomic<Group*> group{nullptr};
     std::atomic<bool> old{false};         // the frame before's bones
+    std::atomic<uint64_t> print{0};       // of the first row that stood there then
 };
+uint64_t PrintOf(const float* row) {
+    uint64_t v[6], h = 0x9E3779B97F4A7C15ull;
+    std::memcpy(v, row, sizeof(v));
+    for (const uint64_t x : v) h = Mix(h ^ x);
+    return h | 1;
+}
+uint64_t PrintAt(uint64_t va) {  // 0: it cannot be read
+    alignas(16) float f[12];
+    uint8_t* cpu = nullptr;
+    size_t avail = 0;
+    return !(va & 15) && nsprobe::UploadCpu(va, &cpu, &avail) && avail >= 48 && !(reinterpret_cast<uintptr_t>(cpu) & 15) && StreamRead(f, cpu, 48) ? PrintOf(f) : 0;
+}
 WrittenAt g_written[kWrittenAt];
 const WrittenAt* WrittenThere(uint64_t va, uint32_t frame) {  // in this frame or the last
     for (size_t i = 0, at = static_cast<size_t>(Mix(va)) & (kWrittenAt - 1); i < 16; ++i, at = (at + 1) & (kWrittenAt - 1)) {
@@ -135,7 +148,13 @@ const WrittenAt* WrittenThere(uint64_t va, uint32_t frame) {  // in this frame o
     }
     return nullptr;
 }
-void NoteWritten(uint64_t va, uint32_t frame, Group* group, bool old) {  // g_swapLock held
+// ... and what we wrote is still there. The game builds its palettes in the same memory over and over: what was ours in the last frame may be another
+// enemy's by now, and one in pieces whose character had left the world went on taking the draws of the living.
+const WrittenAt* OursThere(uint64_t va, uint32_t frame) {
+    const WrittenAt* w = WrittenThere(va, frame);
+    return w && (w->frame.load(std::memory_order_relaxed) == frame || PrintAt(va) == w->print.load(std::memory_order_relaxed)) ? w : nullptr;
+}
+void NoteWritten(uint64_t va, uint32_t frame, Group* group, bool old, uint64_t print) {  // g_swapLock held
     WrittenAt* free_ = nullptr;
     for (size_t i = 0, at = static_cast<size_t>(Mix(va)) & (kWrittenAt - 1); i < 16; ++i, at = (at + 1) & (kWrittenAt - 1)) {
         WrittenAt& w = g_written[at];
@@ -149,6 +168,7 @@ void NoteWritten(uint64_t va, uint32_t frame, Group* group, bool old) {  // g_sw
     free_->frame.store(frame, std::memory_order_relaxed);
     free_->group.store(group, std::memory_order_relaxed);
     free_->old.store(old, std::memory_order_relaxed);
+    free_->print.store(print, std::memory_order_relaxed);
     free_->va.store(va, std::memory_order_release);
 }
 
@@ -186,32 +206,54 @@ int ReadRows(uint64_t va, uint32_t bytes, M34* rows, int most) {
 }
 
 // Which of the bodies shown with this mesh a draw is of, by the bones the game has for it. -1: none, another enemy's.
+//
+// A body goes on where it was in the last frame. That alone is not enough: who is where lags a frame behind the draws, so one that had just come
+// beside a dead one was taken for it, and stayed so for good, as from then on it was "where it was". So a claim has to be possible (the character
+// stands within its own height of there), and must not be better explained by somebody who lives.
 int WhichOf(const Scene& scene, int first, uint64_t key, const M34* rows, int n) {
     if (n < 1) return -1;
     const V3 at = VPlace(rows[0]);
-    int best = -1;
+    Chars all;
+    const bool know = g_chars.Read(&all);
+    auto charOf = [&](uint64_t handle) {
+        for (int i = 0; know && i < all.n; ++i)
+            if (all.c[i].handle == handle) return i;
+        return -1;
+    };
+    auto groupOf = [&](size_t i) -> const Group& { return *scene.mesh[i].live->group[static_cast<size_t>(scene.mesh[i].group)]; };
+    // How far these bones are from where that body's stood when it was taken, as its character stands now. Under 0: it has none any more.
+    auto astray = [&](size_t i, int c) { return c < 0 ? -1.0f : VLen(VSub(at, VAdd(all.c[c].at, groupOf(i).fromFeet))); };
+    int best = -1, bestChar = -1;
     float off = 1e9f;
     for (size_t i = static_cast<size_t>(first); i < scene.mesh.size() && scene.mesh[i].key == key; ++i) {
-        const SwapMesh& m = scene.mesh[i];
-        const float d = VLen(VSub(at, m.live->group[static_cast<size_t>(m.group)]->At()));
-        if (d < off) off = d, best = static_cast<int>(i);
+        const int c = charOf(scene.mesh[i].live->handle);
+        if (c >= 0 && astray(i, c) > std::max(3.0f, all.c[c].height)) continue;
+        const float d = VLen(VSub(at, groupOf(i).At()));
+        if (d < off) off = d, best = static_cast<int>(i), bestChar = c;
     }
     if (best < 0) return -1;
     if (off > 0.5f) {  // it went far since it was taken or since the last frame, or it is one beside it: who is where says it
-        Chars all;
-        if (!g_chars.Read(&all)) return -1;
+        if (!know) return -1;
         const Whose w = WhoseAre(rows, n, all.c, all.n);
         if (w.who < 0) return -1;
         best = -1, off = 1e9f;
         for (size_t i = static_cast<size_t>(first); i < scene.mesh.size() && scene.mesh[i].key == key; ++i) {
-            const SwapMesh& m = scene.mesh[i];
-            if (m.live->handle != all.c[w.who].handle) continue;
-            const float d = VLen(VSub(at, VAdd(all.c[w.who].at, m.live->group[static_cast<size_t>(m.group)]->fromFeet)));
-            if (d < off) off = d, best = static_cast<int>(i);
+            if (scene.mesh[i].live->handle != all.c[w.who].handle) continue;
+            const float d = astray(i, w.who);
+            if (d < off && d <= std::max(3.0f, all.c[w.who].height)) off = d, best = static_cast<int>(i), bestChar = w.who;
         }
         if (best < 0) return -1;
     }
     const SwapMesh& m = scene.mesh[static_cast<size_t>(best)];
+    if (const float d = astray(static_cast<size_t>(best), bestChar); d < 0 || d > 0.5f) {  // it lies elsewhere than it stood: is it one who stands there?
+        const V3 from = groupOf(static_cast<size_t>(best)).fromFeet;
+        const float side = std::hypot(from.x, from.z);
+        for (int i = 0; know && i < all.n; ++i) {
+            const Char& c = all.c[i];
+            if (c.dead || c.mine || c.handle == m.live->handle) continue;
+            if (std::hypot(std::hypot(at.x - c.at.x, at.z - c.at.z) - side, at.y - c.at.y - from.y) < 0.35f) return -1;
+        }
+    }
     if (m.there) m.live->group[static_cast<size_t>(m.group)]->Put(at);  // (one that could not be read has no bones of its own here)
     return best;
 }
@@ -306,7 +348,7 @@ bool Swap(ListState* l, const lm::IconArgs& a, uint64_t key, int site, const Sce
     if (!atSubmit) {
         // (a) The bones are there: whose they are can be seen now.
         int which = -1;
-        if (const WrittenAt* w = WrittenThere(own, frame)) {
+        if (const WrittenAt* w = OursThere(own, frame)) {
             const Group* g = w->group.load(std::memory_order_relaxed);
             for (size_t i = static_cast<size_t>(first); i < scene.mesh.size() && scene.mesh[i].key == key; ++i)
                 if (scene.mesh[i].live->group[static_cast<size_t>(scene.mesh[i].group)].get() == g) which = static_cast<int>(i);
@@ -374,7 +416,7 @@ void WriteRows(uint64_t va, uint32_t bytes, const std::vector<float>& rows, Grou
     } else if (!TryWrite(cpu, rows.data(), n)) {
         return;
     }
-    NoteWritten(va, frame, g, old);
+    NoteWritten(va, frame, g, old, fresh ? PrintAt(va) : PrintOf(rows.data()));
     g_rowsWritten.fetch_add(rows.size() / 12, std::memory_order_relaxed);
 }
 
@@ -432,7 +474,7 @@ bool WriteSwaps(ListState* l, void* list, uint32_t frame) {
         if (!there) WriteRows(s.own, s.ownBytes, s.group->now, s.group, false, frame);
         // The bones of the frame before. Where the game reads that frame's own buffer they are ours already. In the first frame they are the
         // game's, which fit, but for the rows it had no use for; those alone are written: the card may still be reading the others for that frame.
-        if (s.before && !WrittenThere(s.before, frame)) WriteRows(s.before, s.beforeBytes, s.group->before, s.group, true, frame, frame == s.live->from.load(std::memory_order_relaxed));
+        if (s.before && !OursThere(s.before, frame)) WriteRows(s.before, s.beforeBytes, s.group->before, s.group, true, frame, frame == s.live->from.load(std::memory_order_relaxed));
     }
     return any;
 }

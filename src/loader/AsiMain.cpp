@@ -30,6 +30,7 @@
 #include "common/Switches.h"
 #include "director/DirectorLive.h"
 #include "effect/SwordEffect.h"
+#include "wreck/BreakUp.h"
 #include "wreck/DeathWatchLive.h"
 #include "wreck/EnemyMesh.h"
 #include "wreck/WreckDraw.h"
@@ -279,6 +280,15 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::blade::hits::Start();
     // Who died, by what, from where (wreck/DeathWatchLive.h, docs/WRECK.md): the word `deaths` in rubiconvr_wreck.txt. It only reads.
     rv::wreck::deaths::Start((ExeDir() + rv::wreck::kFile).c_str());
+    // ... and the word `break`: whoever the pilot kills comes apart (wreck/BreakUp.h). Two threads of ours, asleep without it.
+    rv::wreck::breakup::World world;
+    world.speed = &rv::wreck::deaths::WorldSpeed;
+    world.play = &rv::camwrite::AcEyesOn;
+    world.still = &rv::camwrite::GameCameraQuiet;
+    world.ground = &rv::wreck::deaths::GroundNear;
+    world.want = &rv::wreck::deaths::Want;
+    rv::wreck::deaths::Listen({&rv::wreck::breakup::Died, &rv::wreck::breakup::Rose});
+    rv::wreck::breakup::Start((ExeDir() + rv::wreck::kFile).c_str(), world);
     // The momentum behind a sword swing (push/SwordPush.h, docs/SWORD-PUSH.md): each one moves the AC at the enemy; only while
     // rubiconvr_sword_push.txt is next to the game's exe (re-read live). Data through the bridge only.
     rv::swordpush::Start();

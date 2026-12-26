@@ -201,8 +201,10 @@ conversion for another PC game: its OpenXR and DirectX 12 plumbing, launcher, CI
 
 Some of the best ideas come from the people who watch and play:
 
-- **[joeyohannes](https://www.youtube.com/@joeyohannes), game designer:** asked on 2026-12-25 whether you can stab with the pulse blade.
-  The next day you could: built, tested in the headset, and coming with the next update ([watch it](https://www.youtube.com/watch?v=rRpw-FAcHdU)).
+- **[joeyohannes](https://www.youtube.com/@joeyohannes), game designer:**
+  - **Stabs with the pulse blade** (asked on 2026-12-25, built and tested in the headset the next day: [watch it](https://www.youtube.com/watch?v=rRpw-FAcHdU)).
+  - **A blade that cuts what it touches:** "If I turn on the blade without swinging it then just go to the enemy, will it deal damage?" Now it does: fly into
+    somebody with the blade out and it cuts, burns for as long as it stays in, and costs energy while it is out instead of a cooldown.
 
 Got an idea? Write it under one of [our videos](https://www.youtube.com/@sudosecretformula) or [open an issue](https://github.com/endynamoo/rubiconvr/issues/new/choose).
 

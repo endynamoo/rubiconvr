@@ -40,6 +40,7 @@ struct Words {
     bool probe = false;   // look and write to the log
     bool copy = false;    // ... and copy each kind's meshes out of the card's memory once, and say what they are
     bool pieces = false;  // the meshes and the poses of the enemies near are kept ready (Take), and pieces can be drawn (Show)
+    bool breaks = false;  // ... and the killed come apart (BreakUp.h)
     int way = 0;          // how a dead one's draws are told from others': 0 what the draws themselves say, 1 as they are recorded, 2 at the submit
     float range = 200;    // metres: enemies further off are not looked at
     std::string unknown;  // the first word not understood
@@ -78,8 +79,9 @@ inline Words ParseWords(std::string_view text) {
         if (word[i] == "probe") w.probe = true;
         else if (word[i] == "copy") w.copy = true;
         else if (word[i] == "pieces") w.pieces = true;
+        else if (word[i] == "break") w.breaks = w.pieces = true;
         else if (word[i] == "way" && i + 1 < word.size()) w.way = word[i + 1] == "recorded" ? 1 : word[i + 1] == "submitted" ? 2 : 0, ++i;
-        else if (word[i] == "off") w.probe = w.copy = w.pieces = false;
+        else if (word[i] == "off") w.probe = w.copy = w.pieces = w.breaks = false;
         else if (word[i] == "range" && i + 1 < word.size()) {
             char* stop = nullptr;
             const float v = std::strtof(word[++i].c_str(), &stop);

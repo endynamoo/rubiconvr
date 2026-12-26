@@ -8,7 +8,9 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 **For v0.1.1:**
 
-- 🧪 **Comfort for fast flight (untested in the headset).** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you
+- 🧪 **Enemies come apart (untested in the headset, behind `rubiconvr_wreck.txt`).** Kill one with the sword, and the cut goes through its own mesh along your real swing: the top slides off, the legs buckle.
+  Stab it, and it stands with a glowing hole and folds; shoot it down, and it bursts into its own parts. In the slow motion they fall slowly too ([docs/WRECK.md](docs/WRECK.md#joined-break)).
+- ✅ **Comfort for fast flight.** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you
   play. The mod now measures how much your view is moved by anything but your own head: a start, a stop or a turn counts much, a long steady boost little ([docs/COMFORT.md](docs/COMFORT.md)).
 - ✅ **Snap turns, and 🧪 a turning speed of your own (untested in the headset).** Flick the right stick, and your view turns by a step at once; your AC comes after it while your view stays
   where it is. Walking goes where you look from the first moment. Or keep turning smoothly, slower or faster. Both are off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#turning)).

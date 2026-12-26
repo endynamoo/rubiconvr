@@ -17,6 +17,7 @@
 #include "bridge_fake.h"
 #include "nstereo/PngWrite.h"
 #include "wreck/Break.h"
+#include "wreck/BreakUp.h"
 #include "wreck/PieceBuffers.h"
 #include "wreck/PieceMesh.h"
 #include "wreck/PieceMotion.h"
@@ -444,7 +445,11 @@ bool TakeWithin(rig::Game& g, uint64_t handle, Body* body, uint64_t after) {
     while (GetTickCount64() - t0 < 60000) {
         Run(g, 3);
         if (wreck::Take(handle, body, &g_said) && g_said.poseMs >= after) {
-            g_otherParts += body->parts.size() != 4;
+            if (body->parts.size() != 4) ++g_otherParts, std::printf("      %08X was taken with %zu parts, %d missing\n", static_cast<unsigned>(handle), body->parts.size(), g_said.missing);
+            if (body->parts.size() != 4 && g_verbose) {
+                for (const wreck::Part& part : body->parts) std::printf("        a part of %zu vertices, its first bone at %.1f %.1f %.1f from its feet\n", part.bind.size(), part.palette[0].m[0][3], part.palette[0].m[1][3], part.palette[0].m[2][3]);
+                for (const rig::Body& b : g.body) std::printf("        %08X stands at %.1f %.1f %.1f, dead %d\n", static_cast<unsigned>(b.handle), b.at.x, b.at.y, b.at.z, b.deadMs != 0);
+            }
             return true;
         }
     }
@@ -590,6 +595,148 @@ void DebugTests() {
     Check(measured && std::fabs(m.colour[2] - middle[2] / 255.0f) < 0.1f && std::fabs(m.colour[0] - middle[0] / 255.0f) < 0.1f, "... and tells the colour the game has there");
     pass.WaitIdle(1000);
     Check(g.Errors() == 0, "the debug layer has nothing to say");
+}
+
+// ---- Joined: who died in, pieces in the game's draws out (wreck/BreakUp.h) ------------------------------------------------------------
+
+std::atomic<float> g_speed{1};
+std::atomic<bool> g_play{true}, g_still{false}, g_wanted{false};
+// The one in pieces as this frame shows it: how old its death is, and how far its pieces have gone in all.
+struct Fallen {
+    bool there = false;
+    int pieces = 0;
+    float age = 0, gone = 0;
+};
+Fallen FallenNow(uint64_t handle) {
+    wreck::WreckShot shot[wreck::WreckPass::kMostShots];
+    const int n = wreck::FrameShots(shot, wreck::WreckPass::kMostShots);
+    Fallen f;
+    for (int i = 0; i < n; ++i) {
+        if (shot[i].handle != handle) continue;
+        f.there = true, f.pieces = shot[i].pieces, f.age = shot[i].age;
+        for (int k = 0; k < shot[i].pieces; ++k) {
+            const wreck::M34& m = shot[i].piece[k];
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c) f.gone += std::fabs(m.m[r][c] - (r == c ? 1.0f : 0.0f));
+        }
+    }
+    return f;
+}
+void Joined(Stage& s) {
+    namespace bu = wreck::breakup;
+    rig::Game& g = s.g;
+    bu::World world;
+    world.speed = [] { return g_speed.load(); };
+    world.play = [] { return g_play.load(); };
+    world.still = [] { return g_still.load(); };
+    world.want = [](bool on) { g_wanted = on; };
+    bu::Start(g_file.c_str(), world);
+    uint64_t next = 0x1410000020;
+    wreck::Death d;
+    // Somebody new stands there, alive; and dies of it.
+    // (Each 8 m beyond the last on its side, where it is one of ours that lies in pieces there; and not in the arms of the two that walk ahead.)
+    int place = 0;
+    auto alive = [&] {
+        g.body[3].handle = next++, g.body[3].deadMs = 0, g.body[3].drawn = true, g.body[3].speed = {};
+        g.body[3].at = VAdd(g.body[0].at, {place % 2 ? 17.0f : -15.0f, 1, 17 + 8.0f * static_cast<float>(place / 2)});
+        ++place;
+        const uint32_t learnt = bu::SoFar().learnt;
+        Body b;
+        const uint64_t now = GetTickCount64();
+        Run(g, 20);
+        TakeWithin(g, g.body[3].handle, &b, now);
+        for (int i = 0; i < 400 && !learnt && !bu::SoFar().learnt; ++i) Run(g, 1);
+        return g.body[3].handle;
+    };
+    auto dies = [&](wreck::By by, V3 normal, bool stab) {
+        rig::Body& b = g.body[3];
+        d = {};
+        b.deadMs = d.tickMs = GetTickCount64();
+        d.handle = b.handle, d.by = by, d.place = b.at, d.radius = 2, d.height = 6, d.at = VAdd(b.at, {0, 3.4f, 0}), d.dir = {1, 0, 0}, d.normal = normal, d.stab = stab;
+        bu::Died(d);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        for (int i = 0; i < 600; ++i) {
+            if (done()) return true;
+            Run(g, 1);
+        }
+        return false;
+    };
+    const uint64_t first = alive();
+    dies(wreck::By::Gun, {}, false);
+    Run(g, 40);
+    Check(bu::SoFar().died == 0 && !wreck::HowShown(first).there && !g_wanted, "joined, without the word `break`: nobody is broken, and nobody watches the deaths");
+
+    Write("break\n");
+    Check(until([] { return g_wanted.load(); }), "the word `break`: the watch on deaths is asked for");
+    alive();
+    Check(bu::SoFar().learnt >= 1, "a mech is learnt while it lives");
+    const uint64_t cut = g.body[3].handle;
+    dies(wreck::By::Sword, {0.1f, 0.72f, -0.687f}, false);
+    const uint64_t t0 = GetTickCount64();
+    Check(until([&] { return FallenNow(cut).there; }), "killed by the sword: it is in pieces");
+    std::printf("      shown %llu ms after the death; %d pieces\n", static_cast<unsigned long long>(GetTickCount64() - t0), FallenNow(cut).pieces);
+    Run(g, 60);
+    const Fallen a = FallenNow(cut);
+    Run(g, 60);
+    const Fallen b = FallenNow(cut);
+    Check(a.there && b.there && a.age > 0.1f && b.age > a.age + 0.1f && b.gone > a.gone + 0.3f && wreck::HowShown(cut).frames > 60, "... they fall, in the game's own draws");
+    g_speed = 0.3f;
+    const uint64_t slowFrom = GetTickCount64();
+    const float slowAge = FallenNow(cut).age;
+    Run(g, 80);
+    const float went = FallenNow(cut).age - slowAge, real = static_cast<float>(GetTickCount64() - slowFrom) / 1000;
+    Check(went > 0.15f * real && went < 0.45f * real, "... slowly in the slow motion");
+    g_speed = 1;
+    g_still = true;
+    Run(g, 10);
+    const Fallen p = FallenNow(cut);
+    Run(g, 700);  // more than three seconds
+    const Fallen q = FallenNow(cut);
+    Check(p.there && q.there && q.age == p.age && std::fabs(q.gone - p.gone) < 1e-4f, "... not at all in the pause menu, and are still there after it");
+    g_still = false;
+    bu::Rose(cut);
+    Run(g, 3);
+    Check(!wreck::HowShown(cut).there && bu::SoFar().rose == 1 && bu::SoFar().lying == 0, "it has AP again: the game draws it whole");
+
+    const uint64_t shot = alive();
+    dies(wreck::By::Gun, {}, false);
+    Check(until([&] { return FallenNow(shot).there; }) && FallenNow(shot).pieces > 4, "shot down: it bursts");
+    const uint64_t stabbed = alive();
+    dies(wreck::By::Sword, {}, true);
+    Check(until([&] { return FallenNow(stabbed).there; }), "stabbed: it folds");
+    const uint32_t left = bu::SoFar().left;
+    const uint64_t other = alive();
+    // The two before have left the world, and their pieces lie there still. Those who live, some beside them and with the same meshes, keep all of theirs.
+    const uint32_t drawn1 = wreck::HowShown(shot).frames, drawn2 = wreck::HowShown(stabbed).frames;
+    Run(g, 100);
+    const uint32_t more1 = wreck::HowShown(shot).frames - drawn1, more2 = wreck::HowShown(stabbed).frames - drawn2;
+    std::printf("      the two that are gone took somebody's draws in %u and %u of 100 frames\n", more1, more2);
+    Check(wreck::HowShown(shot).there && wreck::HowShown(stabbed).there && more1 == 0 && more2 == 0, "one that has left the world takes nobody's draws");
+    dies(wreck::By::Other, {}, false);
+    Run(g, 60);
+    Check(!wreck::HowShown(other).there && bu::SoFar().left == left, "one that somebody else killed is the game's");
+    const uint64_t tall = alive();
+    Write("break\ntallest 5\n");
+    Run(g, 80);
+    dies(wreck::By::Gun, {}, false);
+    Check(until([&] { return bu::SoFar().left == left + 1; }) && !wreck::HowShown(tall).there, "a taller one than `tallest` is left to the game");
+    Write("break\nlife 1\nsink 0.2\n");
+    const uint64_t brief = alive();
+    Run(g, 80);
+    dies(wreck::By::Gun, {}, false);
+    Check(until([&] { return FallenNow(brief).there; }) && until([&] { return !FallenNow(brief).there; }) && wreck::HowShown(brief).there, "its pieces sink away; the body the game still draws stays hidden");
+    const uint64_t last = alive();
+    dies(wreck::By::Gun, {}, false);
+    until([&] { return FallenNow(last).there; });
+    g_play = false;
+    Run(g, 200);
+    Check(bu::SoFar().lying == 0 && !FallenNow(last).there, "out of play: all is let go");
+    g_play = true;
+    Write("pieces\n");
+    Check(until([] { return !g_wanted.load(); }), "without the word: off");
+    g.body[3].deadMs = 0;
+    Run(g, 5);
 }
 
 void LiveTests() {
@@ -884,6 +1031,8 @@ void LiveTests() {
         Run(g, 3);
         Check(PaintEyes(g, pass).shots == 0 && Whole(s), "let go: nothing of ours is painted");
     }
+
+    Joined(s);
 
     Check(g_otherParts == 0, "nothing that only stood near an enemy was ever taken for a part of it");
 

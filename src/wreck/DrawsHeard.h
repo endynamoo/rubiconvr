@@ -168,6 +168,7 @@ std::atomic<bool> g_jobBusy{false};
 std::atomic<ID3D12CommandQueue*> g_queue{nullptr};  // the one the enemies are drawn on (held)
 MeshCopy* g_copy = nullptr;
 HANDLE g_wake = nullptr;
+HANDLE g_beat = nullptr;  // BreakUp.h's mover: each frame, while something is in pieces
 std::wstring g_dir;
 double g_ticksPerMs = 1;
 int64_t g_startTicks = 0;
