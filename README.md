@@ -103,8 +103,6 @@ Six clips, all watched in the headset: one eye's view from the game's window, re
 
 *The quick reload, twice in a row (day three).*
 
-*Tank treads (day two): each gun goes where the player's own hand goes.*
-
 ## Install
 
 1. Download the zip from [the releases page](https://github.com/endynamoo/rubiconvr/releases) and unpack it.
