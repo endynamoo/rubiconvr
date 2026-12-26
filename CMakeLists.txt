@@ -869,6 +869,9 @@ rv_selftest(wreck_break_selftest)
 rv_selftest(wreck_motion_selftest)
 rv_selftest(death_watch_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end A killed enemy comes apart: the break ---
+# --- Comfort (docs/COMFORT.md): the words; each part adds itself below ------------------------------------------------
+rv_selftest(comfort_config_selftest)
+# --- end Comfort ---
 # --- The sword's sparks (docs/SPARKS.md) ------------------------------------------------------
 # Behind rubiconvr_sparks.txt (src/sparks/Sparks.h). Pure parts: where a spark is and what a hit throws (SparkMath.h), where the blade is
 # in what the picture shows (SparkContact.h), what happens when (SparkStory.h), the words (SparkConfig.h). sparks_selftest also draws on
