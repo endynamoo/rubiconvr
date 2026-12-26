@@ -6,6 +6,11 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ## 2026-12-26, day five
 
+**For v0.1.2:**
+
+- 🧪 **The game keeps its sound while its window is minimized (untested in the headset).** It was never the focus: the game goes silent when its window goes down to the taskbar. With `sound on` in
+  `rubiconvr_focus.txt` you go on hearing it for as long as you wear the headset ([docs/BACKGROUND-FOCUS.md](docs/BACKGROUND-FOCUS.md#the-sound)).
+
 **For v0.1.1:**
 
 - 🧪 **Enemies come apart (untested in the headset, behind `rubiconvr_wreck.txt`).** Kill one with the sword, and the cut goes through its own mesh along your real swing: the top slides off, the legs buckle.
