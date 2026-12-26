@@ -874,6 +874,12 @@ rv_selftest(comfort_config_selftest)
 # The measure: what moves the view (comfort/MotionLevel.h); --trace <csv> runs it over a recorded flight.
 rv_selftest(comfort_motion_selftest)
 target_sources(rubiconvr PRIVATE src/comfort/MotionLive.cpp)
+# The anchors: the cockpit, the visor, the crosses and the horizon. Pure parts: the shapes (AnchorsShape.h), when and where (AnchorsFlow.h).
+# comfort_anchors_selftest also draws on WARP; --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/comfort/AnchorsPass.cpp src/comfort/AnchorsLive.cpp)
+rv_selftest(comfort_anchors_selftest SOURCES src/comfort/AnchorsPass.cpp src/common/Log.cpp)
+target_compile_definitions(comfort_anchors_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(comfort_anchors_selftest PRIVATE d3d12 dxgi)
 # --- end Comfort ---
 # --- The sword's sparks (docs/SPARKS.md) ------------------------------------------------------
 # Behind rubiconvr_sparks.txt (src/sparks/Sparks.h). Pure parts: where a spark is and what a hit throws (SparkMath.h), where the blade is

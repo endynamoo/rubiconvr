@@ -4,6 +4,13 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-26, day five
+
+**For v0.1.1:**
+
+- 🧪 **Things that stand still with you while the world flies past (untested in the headset).** A cockpit around your seat, or a helmet's visor; thin crosses in the air, and a level horizon. They stay with your room, not with the
+  AC, come up while you fly, and leave the middle of your view free wherever you look ([docs/COMFORT.md](docs/COMFORT.md#the-anchors)).
+
 ## 2026-12-25, day four
 
 **For v0.1.1:**
