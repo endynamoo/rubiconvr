@@ -9,8 +9,8 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 **v0.1.2: Rubicon Eyes is now Coral Eyes.**
 
 - ✅ **Enemies come apart.** Kill one with the sword, and the cut goes through its own mesh along your real swing. Stab it, and it falls in two around the hole. Shoot it down, and it bursts into its own
-  parts. Seen on mechs small and large, a rolling tank, the great gun turrets of the Wall, and a boss: the gunship of Illegal Entry, [cut in half by hand](https://www.youtube.com/watch?v=8yv4SR4pVdc).
-  🧪 In a crowded mission about every third small mech still blew up in one piece: mended, and the mending is untested in the headset ([docs/WRECK.md](docs/WRECK.md#joined-break)).
+  parts. Seen on mechs small and large, a rival AC, a rolling tank, the great gun turrets of the Wall, and a boss: the gunship of Illegal Entry, [cut in half by hand](https://www.youtube.com/watch?v=8yv4SR4pVdc).
+  In our last flight 34 of 39 enemies came apart; now and then one still blows up in one piece ([docs/WRECK.md](docs/WRECK.md#joined-break)).
 - ✅ **A sword that cuts whatever it goes through.** Hold it out and boost through an enemy: how fast the blade meets them is what counts, your arm, your AC or theirs. No more waiting after a
   swing: the sword costs energy while it is out instead, so put it away when you are done. Leave it in, and it burns them until you pull it out. An idea by joeyohannes, game designer; `rules swing` in
   `rubiconvr_sword.txt` brings the old rules back ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).

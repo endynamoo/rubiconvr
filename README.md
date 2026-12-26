@@ -166,7 +166,7 @@ from this page or [CLIPS.md](CLIPS.md) as well. A link back to the repo is appre
 The newest changes in short. ✅ means seen working in the headset. **[Every change, with how it works: CHANGELOG.md](CHANGELOG.md)**
 
 **December 26, 2026: v0.1.2, and a new name**
-- ✅ **Enemies come apart:** cut in two along your swing, broken by a stab, burst by your guns. Bosses too. 🧪 Every small mech in a crowded mission: mended today, not flown yet.
+- ✅ **Enemies come apart:** cut in two along your swing, broken by a stab, burst by your guns. Mechs, rival ACs and bosses alike.
 - ✅ **A sword that cuts what it touches,** burns while it stays in, costs energy instead of a cooldown, and stabs too.
 - ✅ **Bigger explosions, and sparks** where your sword meets metal.
 - ✅ **A sign at each gun** that wants a reload.

@@ -212,6 +212,8 @@ In the AC test every enemy came apart; on the Wall 16 of 40, at the dam 18 of 38
 - **Which place holds the bones** is the same for all draws with one root signature. Meshes with many bones say it for those with one, which had been told by the place in the world beside it.
 - **Too far off.** Guns kill at 300 m; enemies were looked at up to 200 m. The shipped words say `range 400`.
 
+With all of that the dam again (run105): 34 of 39; at least one of the other five is a metre-high thing of the mission that never stirs.
+
 `enemy_pieces_selftest --many` runs only the crowded street and the mech of 36 parts, in ten seconds. It should pass every time: one run in two failed while the last two faults were in.
 
 # The break and the motion
