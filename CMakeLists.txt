@@ -816,6 +816,13 @@ rv_selftest(magazine_selftest)
 rv_selftest(magazine_draw_selftest SOURCES src/reload/MagDraw.cpp src/common/Log.cpp)
 target_compile_definitions(magazine_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
+# The sign at each gun (docs/RELOAD.md "The sign at the gun"): behind rubiconvr_reload_sign.txt (src/reload/SignLive.h). Pure parts: the words
+# (SignConfig.h), what it says and how it comes and goes (SignFlow.h), where it stands (SignPlace.h). reload_sign_selftest also draws on WARP;
+# --png <folder> writes pictures, --gpu times it on this PC's own card, --trace <csv> walks through a recorded flight.
+target_sources(rubiconvr PRIVATE src/reload/SignPass.cpp src/reload/SignLive.cpp)
+rv_selftest(reload_sign_selftest SOURCES src/reload/SignPass.cpp src/common/Log.cpp)
+target_compile_definitions(reload_sign_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(reload_sign_selftest PRIVATE d3d12 dxgi)
 # --- end Reload picture -----------------------------------------------------------------------
 # --- Reload parts: the plan --------------------------------------------------------------------
 # A weapon's plan from one watched reload (docs/RELOAD-PARTS.md; src/reload/PartPlan.h, pure), learned once and kept on

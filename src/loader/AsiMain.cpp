@@ -48,6 +48,7 @@
 #include "reload/PartWatch.h"
 #include "reload/Reload.h"
 #include "reload/ReloadSound.h"
+#include "reload/SignLive.h"
 #include "reload/WeaponAmmo.h"
 #include "render/CamWrite.h"
 #include "render/FaceLook.h"
@@ -211,6 +212,7 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::carry::Start();
     // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
     rv::reload::view::Start(&rv::weaponammo::Latest);
+    rv::reload::sign::Start();  // the sign at a gun that wants a reload, behind rubiconvr_reload_sign.txt (reload/SignLive.h)
     // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
     // rubiconvr_blade.txt is next to the game's exe (re-read live; rubiconvr_sword.txt goes before it: docs/GAME-SWORD.md). It runs right after the arms above, spends the AC's
     // energy, and hands each blade to the hits and the picture.
