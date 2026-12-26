@@ -2,6 +2,7 @@
 // Run: build\\bin\\comfort_motion_selftest.exe
 //      --trace <csv>   any other flight, a line a frame (present, seconds, the AC x y z, the eyes x y z, the view's yaw): what came of it, a line a frame
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -182,9 +183,9 @@ void Clock() {
     Pilot m;
     m.Fly(3, {0, 0, 200});
     const double t = m.l.at;
-    m.Go(2.0 / 72, {0, 0, 200.0f / 72 * 2}, 0, 2);
+    for (int i = 0; i < 10; ++i) m.Go(2.0 / 72, {0, 0, 200.0f / 72 * 2}, 0, 2);
     m.Fly(0.3, {0, 0, 200});
-    Check(m.Most(t, 1e9, &Motion::pushing) < 0.05f, "a frame that nobody saw: no push");
+    Check(m.Most(t, 1e9, &Motion::pushing) < 0.05f, "ten times a frame that nobody saw: no push");
     const size_t count = m.out.size();
     const Motion twice = m.level.Tick(m.l, 1);
     Check(twice.tickMs == m.out[count - 1].m.tickMs, "the same frame again says nothing new");
@@ -331,6 +332,16 @@ void Shakes() {
     Check(s.Most(0, 1e9, &Motion::shake) < 0.2f, "a boost that comes up evenly does not shake");
 }
 
+void Cost() {
+    Pilot p;
+    p.out.reserve(400000);
+    const auto from = std::chrono::steady_clock::now();
+    p.Fly(4000, {30, 0, 90}, 20);
+    const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - from).count() / static_cast<double>(p.out.size());
+    std::printf("      a look costs about %.0f ns\n", ns);
+    Check(ns < 5000, "one look a frame is nothing");
+}
+
 int Trace(const char* path) {
     std::FILE* f = nullptr;
     if (fopen_s(&f, path, "r") || !f) return 2;
@@ -361,6 +372,7 @@ int main(int argc, char** argv) {
     Own();
     Breaks();
     Shakes();
+    Cost();
     std::printf(g_failures ? "FAILED (%d failures)\n" : "all passed (%d failures)\n", g_failures);
     return g_failures != 0;
 }

@@ -4,6 +4,13 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-26, day five
+
+**For v0.1.1:**
+
+- 🧪 **Comfort for fast flight (untested in the headset).** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you
+  play. The mod now measures how much your view is moved by anything but your own head: a start, a stop or a turn counts much, a long steady boost little ([docs/COMFORT.md](docs/COMFORT.md)).
+
 ## 2026-12-25, day four
 
 **For v0.1.1:**

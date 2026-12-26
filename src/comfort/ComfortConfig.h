@@ -109,19 +109,42 @@ inline bool Asks(const Config& c) {
     return c.vignette || c.narrow > 0 || c.around != Around::None || c.crosses || c.horizon || c.snap || c.blink || c.turnSpeed != 1 || c.steady || c.rumble > 0 || c.test >= 0;
 }
 
-// The words in force, for the log.
-inline std::string ConfigText(const Config& c) {
+// Every word as the file has it, each followed by `end`: a preset spelled out. For the launcher's page and the log.
+inline std::string Words(const Config& c, const char* end = "\n") {
     static constexpr const char* kVignette[] = {"off", "light", "medium", "strong"};
     static constexpr const char* kShape[] = {"round", "sides", "floor"};
     static constexpr const char* kAround[] = {"none", "visor", "cockpit"};
     static constexpr const char* kWhen[] = {"off", "moving", "always"};
-    char s[320];
-    std::snprintf(s, sizeof(s), "vignette %s, shape %s, narrow %g, around %s, clear %g, crosses %s, horizon %s, snap %d, blink %s, turnspeed %g, steady %s, rumble %g", kVignette[c.vignette & 3],
-                  kShape[static_cast<int>(c.shape) % 3], c.narrow, kAround[static_cast<int>(c.around) % 3], c.aroundLight, kWhen[c.crosses % 3], kWhen[c.horizon % 3], c.snap, c.blink ? "on" : "off",
-                  c.turnSpeed, c.steady ? "on" : "off", c.rumble);
-    std::string r = s;
-    if (c.test >= 0) std::snprintf(s, sizeof(s), ", TEST: held at %g", c.test), r += s;
+    std::string r;
+    auto word = [&](const char* name, const char* is) { r.append(name).append(" ").append(is).append(end); };
+    auto number = [&](const char* name, float is) {
+        char s[32];
+        std::snprintf(s, sizeof(s), "%.4g", is);
+        word(name, s);
+    };
+    word("vignette", kVignette[c.vignette & 3]);
+    word("shape", kShape[static_cast<int>(c.shape) % 3]);
+    number("narrow", c.narrow);
+    word("around", kAround[static_cast<int>(c.around) % 3]);
+    number("clear", c.aroundLight);
+    word("crosses", kWhen[c.crosses % 3]);
+    word("horizon", kWhen[c.horizon % 3]);
+    number("snap", static_cast<float>(c.snap));
+    word("blink", c.blink ? "on" : "off");
+    number("turnspeed", c.turnSpeed);
+    word("steady", c.steady ? "on" : "off");
+    number("rumble", c.rumble);
     return r;
+}
+
+// The words in force, for the log.
+inline std::string ConfigText(const Config& c) {
+    std::string r = Words(c, ", ");
+    r.resize(r.size() - 2);
+    if (c.test < 0) return r;
+    char s[48];
+    std::snprintf(s, sizeof(s), ", TEST: held at %.4g", c.test);
+    return r + s;
 }
 
 }  // namespace rv::comfort
