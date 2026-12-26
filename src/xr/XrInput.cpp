@@ -20,6 +20,7 @@
 #include "input/PadMap.h"
 #include "input/PlayButtons.h"
 #include "comfort/TurnStick.h"
+#include "comfort/SteadyLive.h"
 #include "input/RealPad.h"
 #include "input/StickDpad.h"
 #include "bridge/LifeObjects.h"
@@ -400,6 +401,7 @@ void Sync(XrSession session) {
     comfort::turnstick::Publish(noMotion ? padmap::Merge(realpad::Now(), pad) : pad, static_cast<uint32_t>(GetTickCount64()));
     if (noMotion) mine = padmap::Merge(padmap::PadInPlay(realpad::Now(), play), mine);
     Publish(mine, true);
+    comfort::steady::OnPad(mine, play);  // a boost's button: the view closes before the push
 
     // The first button and trigger changes, for the first test's log (then quiet).
     constexpr int kLogChanges = 40;

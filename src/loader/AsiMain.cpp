@@ -55,6 +55,7 @@
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
 #include "comfort/MotionLive.h"
+#include "comfort/SteadyLive.h"
 #include "roomscale/RoomScaleLive.h"
 #include "sound/Player.h"
 #include "spectator/Spectator.h"
@@ -307,6 +308,8 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::sound::ConnectHeadset();
     rv::carrysound::Start();
     rv::bladesound::Start();
+    // Comfort's hum in the hands (comfort/SteadyLive.h, docs/COMFORT.md), in the same player: off until the word `rumble`.
+    rv::comfort::steady::Start();
     // Background focus: while the headset shows the game, clicking the desktop does not pause it
     // (platform/BackgroundFocus.h; user32 hooks and a subclass of the game's window, in-process).
     // rubiconvr_focus.txt `off` turns it off; on without the file.

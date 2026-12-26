@@ -12,6 +12,8 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
   play. The mod now measures how much your view is moved by anything but your own head: a start, a stop or a turn counts much, a long steady boost little ([docs/COMFORT.md](docs/COMFORT.md)).
 - 🧪 **Snap turns, and a turning speed of your own (untested in the headset).** Flick the right stick, and your view turns by a step at once; your AC comes after it while your view stays
   where it is. Walking goes where you look from the first moment. Or keep turning smoothly, slower or faster. Both are off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#turning)).
+- 🧪 **Softer landings for your eyes, and the push of a boost in your hands (untested in the headset).** `steady` lets a fall end softly instead of in a single picture, `rumble` is a soft hum in the
+  hand a push comes from, and the view that closes now begins with your button, before the boost. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
 
 ## 2026-12-25, day four
 
