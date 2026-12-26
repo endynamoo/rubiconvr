@@ -59,6 +59,7 @@ struct Source {
     float yawOffset = 0;                  // degrees added to it (the facing file's offset and flip)
     float yawDeg = 0;                     // that yaw as this read had it, the offset in it (BaseNow)
     bool baseFollows = false;             // the body lock's view base goes with that yaw (the player's stick turns both) ...
+    float baseShare = 1;                  // ... times this (comfort/Turning.h `turnspeed` over 1) ...
     float baseTurn = 0;                   // ... or turns by itself, degrees a second (under Target Assist)
     V3 vel;                               // the AC's velocity by Travel, m/s
     int64_t qpc = 0;                      // the camera write this read came after (0: unknown)
@@ -124,7 +125,7 @@ inline constexpr float kMostTurn = 45.0f;  // degrees: a reset or a teleport, fo
 inline float BaseNow(const Source& s, float baseRad, bool haveNow, float nowDeg, double ageS) {
     float turned = 0;
     if (s.baseFollows) {
-        if (haveNow && std::isfinite(nowDeg)) turned = std::remainder(nowDeg - s.yawDeg, 360.0f);
+        if (haveNow && std::isfinite(nowDeg)) turned = std::remainder(nowDeg - s.yawDeg, 360.0f) * s.baseShare;
     } else if (ageS >= kOneFrame && ageS <= kMostAge) {
         turned = s.baseTurn * static_cast<float>(ageS);
     }

@@ -5,7 +5,8 @@
 //   preset off|light|strong      a set of the words below; words after it change single ones
 //   vignette off|light|medium|strong     shape round|sides|floor     narrow <0..30 degrees a side>
 //   around none|visor|cockpit    clear <0..1>    crosses off|moving|always    horizon off|moving|always
-//   snap <0, 15..90 degrees>     blink on|off    turnspeed <0.2..2>           steady on|off    rumble <0..1>
+//   snap <0, 15..90 degrees>     repeat on|off (a held stick steps on)        blink on|off     turnspeed <0.2..2>
+//   steady on|off                rumble <0..1>
 //   off
 #include <algorithm>
 #include <cmath>
@@ -91,6 +92,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (a == "crosses") pick({"off", "moving", "always"}, [&](int i) { c.crosses = i; });
         else if (a == "horizon") pick({"off", "moving", "always"}, [&](int i) { c.horizon = i; });
         else if (a == "snap" && num && (v == 0 || (v >= 15 && v <= 90))) c.snap = static_cast<int>(std::lround(v));
+        else if (a == "repeat") pick({"off", "on"}, [&](int i) { c.repeat = i == 1; });
         else if (a == "blink") pick({"off", "on"}, [&](int i) { c.blink = i == 1; });
         else if (a == "turnspeed") range(0.2f, 2, &c.turnSpeed);
         else if (a == "steady") pick({"off", "on"}, [&](int i) { c.steady = i == 1; });

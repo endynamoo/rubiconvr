@@ -40,6 +40,7 @@
 #include "bridge/LifeObjects.h"
 #include "bridge/Objects.h"
 #include "camwrite/FaceLook.h"
+#include "comfort/TurningLive.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/NewestBox.h"
@@ -1038,6 +1039,7 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, const LockReads& lr,
         in.align = (vrPad.buttons & padmap::kLeftThumb) != 0;
         in.haveFrame = lr.frameOk;
         in.frame = lr.frame;
+        comfort::turning::Before(now, lockon::Locked(g_steer.by()), &in);  // --- Comfort: snap turns, the turning speed (docs/COMFORT.md) ---
         lockon::SteerIn si;
         si.flagOk = lr.flagOk;
         si.flag = lr.flag;
@@ -1061,6 +1063,7 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, const LockReads& lr,
     const bool down = player && life.Look(player, bridge::ReadLife(bridge::Mem(), player)) == 1;
     if (bridge::g_playerDown.exchange(down, std::memory_order_relaxed) != down && down) Log("turn: the AC is destroyed: the sticks are the game's own again");
     if (down) o = bodylock::LetGo(o);
+    comfort::turning::After(now, mechDeg, in, o, g_bl);  // --- Comfort ---
     turninject::Publish(o.inject, static_cast<uint32_t>(now));
     stickframe::PublishMove(o.move, static_cast<uint32_t>(now));
     stickframe::PublishHold(o.hold, o.pass, static_cast<uint32_t>(now));
@@ -1146,6 +1149,7 @@ void PollFiles() {
     PollFaceTune();
     PollBodyLock(now);
     booststeer::Poll(now);
+    comfort::turning::Poll(now);
 }
 
 // ---- The anchor thread -----------------------------------------------------------------------------------
@@ -1455,7 +1459,9 @@ DWORD WINAPI AnchorThread(void*) {
                             s.anchor.hasViewYaw = true;
                             s.anchor.viewYaw = lockYawDeg * 0.017453292f;
                             s.anchor.live.yawDeg = tunedYaw;
+                            s.anchor.stepped = comfort::turning::Stepped();  // --- Comfort ---
                             s.anchor.live.baseFollows = g_bl.follows();
+                            s.anchor.live.baseShare = g_bl.share();
                             s.anchor.live.baseTurn = g_bl.turning();
                         }
                     } else {
