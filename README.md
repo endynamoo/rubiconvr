@@ -1,6 +1,6 @@
 # Coral Eyes: the Armored Core 6 VR mod
 
-**The Alpha, v0.1.2, December 26, 2026** · Total working hours: **34.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 2026)
+**The Alpha, v0.1.2, "Coral Convergence", December 26, 2026** · Total working hours: **34.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 2026)
 
 **Armored Core 6 in full VR, on PC, and you can download it now.** Coral Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight your
@@ -166,7 +166,7 @@ from this page or [CLIPS.md](CLIPS.md) as well. A link back to the repo is appre
 
 The newest changes in short. ✅ means seen working in the headset. **[Every change, with how it works: CHANGELOG.md](CHANGELOG.md)**
 
-**December 26, 2026: v0.1.2, and a new name**
+**December 26, 2026: v0.1.2, "Coral Convergence", and a new name for the mod**
 - ✅ **Enemies come apart:** burst by your guns, and, still experimental, cut in two along your swing or broken by a stab. Mechs, rival ACs and bosses alike.
 - ✅ **A sword that cuts what it touches,** burns while it stays in, costs energy instead of a cooldown, and stabs too.
 - ✅ **Bigger explosions, and sparks** where your sword meets metal.

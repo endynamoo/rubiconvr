@@ -6,7 +6,7 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 
 ## 2026-12-26, day five
 
-**v0.1.2: Rubicon Eyes is now Coral Eyes.**
+**v0.1.2, "Coral Convergence": Rubicon Eyes is now Coral Eyes.**
 
 - ✅ **Enemies come apart.** Kill one with the sword, and the cut goes through its own mesh along your real swing. Stab it, and it falls in two around the hole. Shoot it down, and it bursts into its own
   parts. Seen on mechs small and large, a rival AC, a rolling tank, the great gun turrets of the Wall, and a boss: the gunship of Illegal Entry, [cut in half by hand](https://www.youtube.com/watch?v=8yv4SR4pVdc).
