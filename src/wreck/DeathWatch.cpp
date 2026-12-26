@@ -17,9 +17,11 @@
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/Switches.h"
+#include "input/PadSnapshot.h"
 #include "render/CamWrite.h"
 #include "slash/SwordSlash.h"
 #include "wreck/DeathWatch.h"
+#include "xr/XrInput.h"
 
 namespace rv::wreck::deaths {
 namespace {
@@ -80,6 +82,7 @@ public:
             rule_.Reset();
             return;
         }
+        Slash(now, &f);
         Kills(now);
         out_.clear();
         rule_.Step(f, looks_, &out_);
@@ -107,6 +110,17 @@ public:
     }
 
 private:
+    // The game's own sword, in Hybrid mode: a melee weapon's trigger on the pad that goes to the game.
+    void Slash(uint64_t now, DeathFrame* f) {
+        blade::Blade ours;
+        if (blade::Latest(&ours)) return void(slashAt_ = 0);
+        padsnapshot::Published pad;
+        if (xrinput::NewestPad(pad) && padsnapshot::Live(pad, now, 250) && (pad.flags & padsnapshot::kFocused) &&
+            ((f->melee[0] && pad.pad.leftTrigger > 100) || (f->melee[1] && pad.pad.rightTrigger > 100)))
+            slashAt_ = now;
+        f->slash = slashAt_ && now - slashAt_ < DeathRule::kSlashMs;
+    }
+    uint64_t slashAt_ = 0;
     void Blade(uint64_t now, DeathFrame* f) {
         blade::Blade b;
         if (!blade::Latest(&b) || !b.there || !b.on || now > b.tickMs + 250) return;

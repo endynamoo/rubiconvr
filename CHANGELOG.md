@@ -6,6 +6,11 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 
 ## 2026-12-26, day five
 
+**After v0.1.2:**
+
+- 🧪 **The sword slices in Hybrid mode too (untested in the headset).** There the game swings its own sword: an enemy that dies beside you of a heavy blow, just after you pulled that trigger, is cut across instead of
+  burst ([docs/WRECK.md](docs/WRECK.md#who-died)).
+
 **v0.1.2, "Coral Convergence": Rubicon Eyes is now Coral Eyes.**
 
 - ✅ **Enemies come apart.** Kill one with the sword, and the cut goes through its own mesh along your real swing. Stab it, and it falls in two around the hole. Shoot it down, and it bursts into its own
