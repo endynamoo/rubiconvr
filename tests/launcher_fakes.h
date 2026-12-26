@@ -132,7 +132,7 @@ inline std::string ListText(const std::string& version, const std::vector<std::p
     std::string t = "Rubicon Eyes " + version + " (https://github.com/endynamoo/rubiconvr): every file in this download.\r\nHow to check them: TRUST.md.\r\n\r\n";
     for (const auto& [name, data] : files) {
         t += name + "\r\n    SHA-256   " + archive::Sha256Hex(data) + "\r\n";
-        if (name.ends_with(".exe")) t += "    what      Rubicon Eyes launcher, " + version + ", Rubicon Eyes\r\n    signature UNSIGNED\r\n";
+        if (name.ends_with(".exe")) t += "    what      Coral Eyes launcher, " + version + ", Coral Eyes\r\n    signature UNSIGNED\r\n";
     }
     return t;
 }

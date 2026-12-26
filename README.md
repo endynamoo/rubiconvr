@@ -1,8 +1,8 @@
-# Rubicon Eyes: the Armored Core 6 VR mod
+# Coral Eyes: the Armored Core 6 VR mod
 
 **The Alpha (v0.1.0), "Another Fried Merc", December 24, 2026** · Total working hours: **34.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 2026)
 
-**Armored Core 6 in full VR, on PC, and you can download it now.** Rubicon Eyes is a free VR mod for Armored Core VI: Fires of
+**Armored Core 6 in full VR, on PC, and you can download it now.** Coral Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight your
 way: look to aim with the game's own controls, or point the gun, swing the sword and load the magazine with your own hands. The HUD and menus are on a curved screen in front of you.
 
@@ -14,6 +14,14 @@ way: look to aim with the game's own controls, or point the gun, swing the sword
 - **Which headsets?** It runs through OpenXR. We play it on a Quest 3 over Virtual Desktop; no other headset has been tried yet, so tell
   us how yours does.
 - **Is it free? Can I play online?** It is free, and for offline play only.
+
+## 🪸 New name, new team
+
+**Rubicon Eyes is now Coral Eyes.** We have teamed up with the maker of **Coral Vision**, the graphics mod that brings NVIDIA DLSS to Armored Core 6 on a screen. They bring the
+vision, we bring the eyes: two mods, one crew. Nothing changes for you: the same mod, the same download, and your launcher updates as before. (Coral Vision is for playing on a
+screen. Nobody has tried both at once yet.)
+
+**Next stop: the beta, in about two weeks.**
 
 ## 🎮 The Alpha is out: "Another Fried Merc", with two ways to play
 
@@ -184,7 +192,7 @@ The newest changes in short. ✅ means seen working in the headset. **[Every cha
 
 ## Offline only
 
-Rubicon Eyes runs **only when the game is started without Easy Anti-Cheat**, for offline play. It never
+Coral Eyes runs **only when the game is started without Easy Anti-Cheat**, for offline play. It never
 patches, disables or works around the anti-cheat, and it refuses to load when the anti-cheat is running.
 Online play and PvP are never touched. Back up your saves; the launcher will do this for you before the first
 VR start.

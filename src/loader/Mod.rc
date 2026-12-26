@@ -19,13 +19,13 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "Rubicon Eyes"
-            VALUE "FileDescription", "Rubicon Eyes VR mod"
+            VALUE "CompanyName", "Coral Eyes"
+            VALUE "FileDescription", "Coral Eyes VR mod"
             VALUE "FileVersion", RUBICONVR_VERSION
             VALUE "InternalName", "rubiconvr"
             VALUE "LegalCopyright", "Copyright (c) 2026 endynamoo and contributors. MIT License."
             VALUE "OriginalFilename", "rubiconvr.asi"
-            VALUE "ProductName", "Rubicon Eyes (RubiconVR)"
+            VALUE "ProductName", "Coral Eyes (RubiconVR)"
             VALUE "ProductVersion", RUBICONVR_VERSION
             VALUE "Comments", "Open source: https://github.com/endynamoo/rubiconvr (commit " RUBICONVR_COMMIT ")"
         END

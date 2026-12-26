@@ -1423,7 +1423,7 @@ bool OpenProbeLog() {
         Log("ns: cannot write %ls", kProbeLogFile);
         return false;
     }
-    P("Rubicon Eyes native-stereo probe (M2 P1). Read-only: D3D12 hooks in the system runtime, camera reads as "
+    P("Coral Eyes native-stereo probe (M2 P1). Read-only: D3D12 hooks in the system runtime, camera reads as "
       "data.\nMatrices: stored as in the buffer; 'T' = stored transposed (HLSL column-major). Jitter in NDC "
       "units and pixels.\n");
     return true;

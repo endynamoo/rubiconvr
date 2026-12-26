@@ -276,7 +276,7 @@ bool TryCreateSession() {
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
     createInfo.enabledExtensionCount = enabledCount;
     createInfo.enabledExtensionNames = enabled;
-    std::snprintf(createInfo.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Rubicon Eyes");
+    std::snprintf(createInfo.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Coral Eyes");
     createInfo.applicationInfo.applicationVersion = 1;
     std::snprintf(createInfo.applicationInfo.engineName, XR_MAX_ENGINE_NAME_SIZE, "RubiconVR");
     createInfo.applicationInfo.engineVersion = 1;

@@ -64,7 +64,7 @@ bool MeshCopy::Make(ID3D12Device* device, const char** why) {
         *why = "Direct3D refused its pipeline or its list";
         return false;
     }
-    list_->SetName(L"Rubicon Eyes: a mesh copied out");
+    list_->SetName(L"Coral Eyes: a mesh copied out");
     device_ = device;
     tried_ = false;
     return true;

@@ -4,7 +4,7 @@
 // libraries and the apps in each; appmanifest_<appid>.acf names an app's folder under
 // steamapps\common. A small parser and the two lookups the launcher needs, with no Windows code so
 // tests/launcher_selftest.cpp covers them. Strings stay UTF-8, as Steam writes them.
-// Written for Rubicon Eyes; the search order (Steam's own folder, then every "path" of
+// Written for Coral Eyes; the search order (Steam's own folder, then every "path" of
 // libraryfolders.vdf, then each library's appmanifest "installdir") follows Genkō: Fallen Tsushima's
 // launcher (endynamoo/tsushimavr, MIT, same author), src/launcher/Launcher.cpp FindGame at
 // commit 088f0ed6b.

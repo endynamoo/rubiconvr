@@ -1,4 +1,4 @@
-// Smooth edges, the GPU side (upscale/EdgesPass.h). Written new for Rubicon Eyes around the SMAA reference (third_party/smaa, MIT).
+// Smooth edges, the GPU side (upscale/EdgesPass.h). Written new for Coral Eyes around the SMAA reference (third_party/smaa, MIT).
 #include "upscale/EdgesPass.h"
 
 #include <windows.h>

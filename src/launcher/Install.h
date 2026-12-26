@@ -1,6 +1,6 @@
 #pragma once
 
-// Installing, checking, repairing, replacing and removing Rubicon Eyes' files (docs/INSTALL.md). Rules kept here,
+// Installing, checking, repairing, replacing and removing Coral Eyes' files (docs/INSTALL.md). Rules kept here,
 // each with a check in tests/install_selftest.cpp:
 // - Nothing is written before the zip matches its release's SHA-256 and every file in it matches the
 //   zip's own FILES.txt, with nothing missing and nothing extra.
@@ -10,7 +10,7 @@
 //   one of ours in the mod's folder but other contents is left, unless the name can only be ours.
 // - Never an older version over a newer one, never into a development build's folder (it has no FILES.txt).
 // - The game's own files are never touched. Of the player's, only the game's graphics settings, and
-//   those only to put back what they were before Rubicon Eyes.
+//   those only to put back what they were before Coral Eyes.
 // No Windows code: the files and the log are behind small interfaces (InstallWin.h has the real ones).
 //
 // The order of an install (stage, set aside, place, roll back) is adapted from Genkō: Fallen Tsushima
@@ -149,7 +149,7 @@ inline Package OpenPackage(const std::string& zip, const std::string& expectSha2
     }
     if (p.bytes.size() != p.list.files.size() + 1) return fail("the zip holds a file its list does not name");
     if (!p.list.Find(kLauncherFile) || !p.list.Find(launch::kModFile)) {
-        return fail("the zip is not Rubicon Eyes (no RubiconVR.exe or rubiconvr.asi)");
+        return fail("the zip is not Coral Eyes (no RubiconVR.exe or rubiconvr.asi)");
     }
     p.ok = true;
     return p;
@@ -177,7 +177,7 @@ inline Package OpenFolder(Files& fs, const std::wstring& dir) {
     }
     p.bytes[Lower(kListFile)] = text;
     p.names[Lower(kListFile)] = kListFile;
-    if (!p.list.Find(kLauncherFile) || !p.list.Find(launch::kModFile)) return fail("it is not Rubicon Eyes (no RubiconVR.exe or rubiconvr.asi)");
+    if (!p.list.Find(kLauncherFile) || !p.list.Find(launch::kModFile)) return fail("it is not Coral Eyes (no RubiconVR.exe or rubiconvr.asi)");
     p.ok = true;
     return p;
 }
@@ -317,7 +317,7 @@ struct Places {
     std::wstring game;      // beside the game's program; empty when the game was not found
     std::wstring data;      // %LOCALAPPDATA%\RubiconVR
     std::wstring saves;     // %APPDATA%\ArmoredCore6: only GraphicsConfig.xml in it is ever written
-    std::wstring shortcut;  // "Rubicon Eyes.lnk" in the Start menu, a whole path; empty: none was made
+    std::wstring shortcut;  // "Coral Eyes.lnk" in the Start menu, a whole path; empty: none was made
 };
 
 struct Keep {
@@ -505,7 +505,7 @@ inline std::wstring Count(size_t n, const wchar_t* one, const wchar_t* many) {
 inline std::wstring RemovalLine(const Removal& r) {
     std::wstring line = L"Your save games are not touched. ";
     line += r.ledger.empty() ? L"The game is as it was. " : L"The game's own graphics settings come back. ";
-    line += L"Goes: " + Count(r.files.size() + r.trees.size(), L"item", L"items") + L" of Rubicon Eyes";
+    line += L"Goes: " + Count(r.files.size() + r.trees.size(), L"item", L"items") + L" of Coral Eyes";
     if (r.beside) line += L", " + std::to_wstring(r.beside) + L" of them beside the game";
     line += L".";
     if (!r.kept.empty()) line += L" Stays: " + Count(r.kept.size(), L"recording, log or save backup", L"recordings, logs and save backups") + L".";
@@ -520,7 +520,7 @@ inline std::wstring RemovalLine(const Removal& r) {
 
 // After it. The running launcher is what is left: it cannot delete itself.
 inline std::wstring RemovedLine(const Removed& r, const Removal& plan) {
-    std::wstring line = r.ok ? L"Rubicon Eyes is off your PC." : L"Not everything could be removed.";
+    std::wstring line = r.ok ? L"Coral Eyes is off your PC." : L"Not everything could be removed.";
     if (!r.graphicsBack) line += L" The game's graphics settings could not be put back: set them in the game.";
     if (!r.stuck.empty()) {
         const std::wstring& first = r.stuck.front();

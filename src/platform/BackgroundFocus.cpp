@@ -1,4 +1,4 @@
-// Background focus (platform/BackgroundFocus.h, docs/BACKGROUND-FOCUS.md). New for Rubicon Eyes; the
+// Background focus (platform/BackgroundFocus.h, docs/BACKGROUND-FOCUS.md). New for Coral Eyes; the
 // hook guard, the trampoline wait and the install log follow render/RenderSize.cpp.
 //
 // What is changed, only while the switch is on (rubiconvr_focus.txt; ON without one):

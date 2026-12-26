@@ -78,7 +78,7 @@ Until the mod is installed, the other pages' names are faint. They still open.
 |---|---|---|
 | Looking | Play, off | Looking for the game. |
 | NoGame | Browse | Armored Core VI was not found. Choose the folder it is in. |
-| NotInstalled | Install | Puts Rubicon Eyes on this PC. The game's own files are not changed. |
+| NotInstalled | Install | Puts Coral Eyes on this PC. The game's own files are not changed. |
 | Installing | Install, off, with a bar | Checking the files. |
 | Ready | Play | Ready. Put your headset on and press Play. |
 | UpdateThere | Play, and a small Update | Version 0.1.1 is out. |

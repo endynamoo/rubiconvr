@@ -2,7 +2,7 @@
 <!-- RubiconVR.exe: runs as the user (never elevated), themed controls, sharp text on any DPI, long paths. CMakeLists.txt fills in the version. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="endynamoo.RubiconVR" version="@RV_MANIFEST_VERSION@" processorArchitecture="amd64"/>
-  <description>Rubicon Eyes launcher</description>
+  <description>Coral Eyes launcher</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

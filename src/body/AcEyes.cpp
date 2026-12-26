@@ -1566,7 +1566,7 @@ void Start() {
     g_probe = g_probeLog != nullptr;
     Log("body: %ls is there: the body probe %s (read-only, %ls)", kProbeFile, g_probe ? "ON" : "could not open its log",
         kProbeLog);
-    PLog("Rubicon Eyes body probe (docs/VRIK-BODIES.md 6, V1; docs/AC-EYES.md). Read-only.");
+    PLog("Coral Eyes body probe (docs/VRIK-BODIES.md 6, V1; docs/AC-EYES.md). Read-only.");
     StartThreads();
 }
 

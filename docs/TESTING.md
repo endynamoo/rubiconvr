@@ -1,4 +1,4 @@
-# Testing Rubicon Eyes
+# Testing Coral Eyes
 
 This is an early test version. **It will crash for some of you. Finding out where is the point.** If it doesn't crash for
 you, tell us that too: then we know your PC and headset work.

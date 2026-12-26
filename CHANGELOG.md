@@ -1,6 +1,6 @@
 # Changelog
 
-Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest first. Every pull request that lands something adds its line here.
+Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first (until December 26, 2026 it was called Rubicon Eyes, and the older entries still say so). Every pull request that lands something adds its line here.
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 

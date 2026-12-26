@@ -142,7 +142,7 @@ inline std::string AddressLine(const AddressDef& d, const Resolved& r) {
 // The status file's text: the build, then every feature (on/off and why), then every address.
 inline std::string StatusText(const AddressTable& t, const AddressDef* defs, const char* versionText,
                               const char* modVersion) {
-    std::string s = "Rubicon Eyes game bridge\n";
+    std::string s = "Coral Eyes game bridge\n";
     char line[256];
     std::snprintf(line, sizeof(line), "mod %s\ngame %s: %s\n", modVersion, versionText,
                   t.knownBuild ? "the known build (1.9.0.0)" : "NOT the known build: signatures decide, writes off");

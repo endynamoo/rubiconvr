@@ -34,7 +34,7 @@ bool PieceBuffers::Open(ID3D12Device* device) {
         queue_.Reset();
         return false;
     }
-    queue_->SetName(L"Rubicon Eyes: pieces to the card");
+    queue_->SetName(L"Coral Eyes: pieces to the card");
     return true;
 }
 

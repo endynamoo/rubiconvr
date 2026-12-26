@@ -48,7 +48,7 @@ struct UpscalerDesk {
 inline Question DlssQuestion(const std::wstring& size, std::wstring terms, std::function<void()> then) {
     Question q;
     q.title = L"DLSS from NVIDIA";
-    q.text = L"DLSS is NVIDIA's own software, not part of Rubicon Eyes, and has terms of its own. If you accept them, " + size +
+    q.text = L"DLSS is NVIDIA's own software, not part of Coral Eyes, and has terms of its own. If you accept them, " + size +
              L" are fetched from our release on GitHub, checked and turned on.";
     q.yes = L"Accept";
     q.then = std::move(then);

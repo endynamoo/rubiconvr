@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
     }
     const std::string dir = std::string(argv[1]) + "/";
     std::string html =
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Rubicon Eyes: the VR buttons</title><style>"
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Coral Eyes: the VR buttons</title><style>"
         "body{background:#161a20;color:#e6e6e6;font:16px/1.45 'Segoe UI',sans-serif;margin:32px auto;max-width:1240px;padding:0 20px}"
         "h1{font-size:26px;margin:0 0 6px}h2{font-size:20px;margin:36px 0 8px}h3{font-size:15px;margin:18px 0 6px;color:#aab4c0;font-weight:600}"
         "table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #303844;padding:6px 10px;text-align:left}th{color:#aab4c0;font-weight:600}"

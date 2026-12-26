@@ -44,7 +44,7 @@ public:
 
         kit.Head(L"About");
         kit.Space(8);
-        kit.Say(L"Rubicon Eyes " + Version() + Named() + L" is a fan-made VR mod, free and open source (MIT licence). It plays offline only, "
+        kit.Say(L"Coral Eyes " + Version() + Named() + L" is a fan-made VR mod, free and open source (MIT licence). It plays offline only, "
                 L"without the anti-cheat, and never touches it. Steam's own Play button still starts the normal game. "
                 L"The mod is not made or supported by the makers of the game.");
         kit.Space(14);

@@ -235,7 +235,7 @@ inline std::string CardText(const Card& c) {
 
 inline std::string BookText(const std::vector<Card>& cards) {
     std::string s =
-        "# How your weapons are reloaded by hand. Rubicon Eyes learned this on this PC from the game's own reload.\n"
+        "# How your weapons are reloaded by hand. Coral Eyes learned this on this PC from the game's own reload.\n"
         "# Every number may be corrected here; it counts within a second. Places and ways are metres in the weapon bone's frame:\n"
         "# x along the barrel, y up (down for the left arm's guns), z across; the four numbers after a place are its turn (a\n"
         "# quaternion). starts_at, open_at, closes_at and shut_at are shares of the game's reload: a part begins to open, is open,\n"

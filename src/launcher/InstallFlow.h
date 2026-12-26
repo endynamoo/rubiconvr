@@ -106,8 +106,8 @@ inline std::string ToUtf8(const std::wstring& s) {
 // Why an install, an update or a repair did not work, for the player. The log has the whole reason.
 inline std::wstring WhyNot(const std::string& error, bool cannotWrite) {
     const auto has = [&](const char* part) { return error.find(part) != std::string::npos; };
-    if (cannotWrite) return L"Windows does not let Rubicon Eyes write to its folder. Is the disk full, or does a virus scanner guard it?";
-    if (has("virus scanner")) return L"A virus scanner took a file of the mod away. Allow Rubicon Eyes in it, then try again.";
+    if (cannotWrite) return L"Windows does not let Coral Eyes write to its folder. Is the disk full, or does a virus scanner guard it?";
+    if (has("virus scanner")) return L"A virus scanner took a file of the mod away. Allow Coral Eyes in it, then try again.";
     if (has("in use") || has("set aside")) return L"A file of the mod is in use. Close the game, then try again.";
     if (has("disk full")) return L"A file could not be written. Is the disk full?";
     if (has("limit for questions")) return L"GitHub has had too many questions from here. Try again in an hour.";
@@ -355,7 +355,7 @@ public:
         auto plan = std::make_shared<install::Removal>();
         host_.Work([this, at, keep, plan] { *plan = install::PlanRemoval(pc_.Files(), at, keep); },
                    [this, at, plan] {
-                       host_.Ask({L"Uninstall Rubicon Eyes?", install::RemovalLine(*plan), L"Uninstall", L"Cancel", [this, at, plan] { RemoveNow(at, plan); }});
+                       host_.Ask({L"Uninstall Coral Eyes?", install::RemovalLine(*plan), L"Uninstall", L"Cancel", [this, at, plan] { RemoveNow(at, plan); }});
                        host_.Redraw();
                    });
     }
@@ -365,7 +365,7 @@ public:
     std::wstring ReportText() {
         const setup::Now now = Known();
         sysinfo::Lines lines;
-        lines.emplace_back(L"Rubicon Eyes", install::WidenAscii(pc_.Version()));
+        lines.emplace_back(L"Coral Eyes", install::WidenAscii(pc_.Version()));
         {
             const std::lock_guard<std::mutex> lock(lock_);
             lines.insert(lines.end(), system_.begin(), system_.end());
@@ -638,7 +638,7 @@ private:
                         host_.Close();
                     } else {
                         host_.Log("install: the installed launcher could not be started");
-                        failed_ = L"It is installed. Close this window and start Rubicon Eyes from the Start menu.";
+                        failed_ = L"It is installed. Close this window and start Coral Eyes from the Start menu.";
                     }
                 }
                 host_.Redraw();
@@ -647,7 +647,7 @@ private:
 
     void RemoveNow(const install::Places& at, const std::shared_ptr<install::Removal>& plan) {
         if (!MayStart()) return;
-        Begin(L"Uninstall", L"Taking Rubicon Eyes off this PC.");
+        Begin(L"Uninstall", L"Taking Coral Eyes off this PC.");
         host_.Log("remove: " + std::to_string(plan->files.size()) + " file(s) and " + std::to_string(plan->trees.size()) + " folder(s) to go; this log may be one of them");
         pc_.StopLog();
         auto done = std::make_shared<install::Removed>();

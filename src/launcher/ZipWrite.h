@@ -1,7 +1,7 @@
 #pragma once
 
 // A zip of a few text files, written in memory: DEFLATE (RFC 1951) with the fixed code, the ZIP format's local headers
-// and directory. Small rather than clever: a log shrinks to about an eighth. Written for Rubicon Eyes.
+// and directory. Small rather than clever: a log shrinks to about an eighth. Written for Coral Eyes.
 //
 // Pure (no Windows code): zip_write_selftest, which unpacks with a reader of its own.
 

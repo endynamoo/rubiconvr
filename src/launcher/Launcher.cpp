@@ -1,4 +1,4 @@
-// RubiconVR.exe: the Rubicon Eyes launcher. This file is the start itself and the command line; the window is Shell.cpp,
+// RubiconVR.exe: the Coral Eyes launcher. This file is the start itself and the command line; the window is Shell.cpp,
 // its pages Pages.cpp (docs/LAUNCHER-DESIGN.md). Play, or --start:
 //   1. finds the game through Steam's libraries (Vdf.h);
 //   2. refuses while Easy Anti-Cheat, the game itself, or no Steam is running (detection only:
@@ -58,6 +58,7 @@
 #include "launcher/GraphicsSession.h"
 #include "launcher/Ini.h"
 #include "launcher/InstallUi.h"
+#include "launcher/InstallWin.h"
 #include "launcher/LaunchRules.h"
 #include "launcher/Report.h"
 #include "launcher/RunRecord.h"
@@ -409,7 +410,7 @@ bool SaveScale(int percent) {
     if (g_dataDir.empty()) return false;
     percent = res::ClampScale(percent);
     std::string text = ReadText(IniPath());
-    if (text.empty()) text = "; Rubicon Eyes launcher settings. scale: the game's resolution in percent of the headset's (50..200)\r\n";
+    if (text.empty()) text = "; Coral Eyes launcher settings. scale: the game's resolution in percent of the headset's (50..200)\r\n";
     // With a resolution picked, the size in pixels goes with it (EyeSize.h).
     const bool ok = WriteWhole(IniPath(), eyesize::Write(text, {eyesize::From(text).preset, percent}));
     Log("settings: scale %d%% %s %s", percent, ok ? "saved to" : "NOT saved to", Utf8(IniPath()).c_str());
@@ -427,7 +428,7 @@ std::string XrVersion(XrVersion v) {
 Headset ReadHeadset() {
     Headset h;
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
-    std::snprintf(createInfo.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Rubicon Eyes launcher");
+    std::snprintf(createInfo.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "Coral Eyes launcher");
     std::snprintf(createInfo.applicationInfo.engineName, XR_MAX_ENGINE_NAME_SIZE, "RubiconVR");
     createInfo.applicationInfo.applicationVersion = 1;
     createInfo.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
@@ -715,12 +716,12 @@ bool BackupGraphics() {
     return true;
 }
 
-// Puts the very first backup (the settings from before Rubicon Eyes ever changed them) back.
+// Puts the very first backup (the settings from before Coral Eyes ever changed them) back.
 std::wstring RestoreGraphics() {
     const std::vector<std::wstring> backups = GraphicsBackups();
     if (backups.empty()) {
         Log("graphics: restore: no backup in %s", Utf8(GraphicsBackupsFolder()).c_str());
-        return L"There is no graphics backup yet: Rubicon Eyes has not changed your graphics settings.";
+        return L"There is no graphics backup yet: Coral Eyes has not changed your graphics settings.";
     }
     if (GameRunning()) {
         Log("graphics: restore refused: the game is running");
@@ -734,7 +735,7 @@ std::wstring RestoreGraphics() {
     }
     DeleteFileW(LedgerPath().c_str());  // everything is the player's again
     Log("graphics: restored %s from %s (%zu bytes)", Utf8(GraphicsFile()).c_str(), Utf8(from).c_str(), bytes.size());
-    return L"Your graphics settings from before Rubicon Eyes (" + backups.front() + L") are back.";
+    return L"Your graphics settings from before Coral Eyes (" + backups.front() + L") are back.";
 }
 
 // --- Loading the mod into the suspended game ------------------------------------------------
@@ -841,7 +842,7 @@ Outcome WatchStart(const PROCESS_INFORMATION& pi, const Game& game) {
     }
     Log("watch: the game is running after 15 s (process %lu), no Easy Anti-Cheat", pi.dwProcessId);
     out.started = true;
-    out.message = L"The game is running with Rubicon Eyes, offline. You can close this window. The mod's log: " +
+    out.message = L"The game is running with Coral Eyes, offline. You can close this window. The mod's log: " +
                   game.dir + L"rubiconvr.log";
     return out;
 }
@@ -864,7 +865,7 @@ Outcome StartInVr(bool dryRun, const Status& status) {
 
     const std::wstring dll = ExeDir() + launch::kModFile;
     if (!Exists(dll)) {
-        out.message = L"rubiconvr.asi is missing next to RubiconVR.exe (" + dll + L"). Reinstall Rubicon Eyes.";
+        out.message = L"rubiconvr.asi is missing next to RubiconVR.exe (" + dll + L"). Reinstall Coral Eyes.";
         Log("start: %s is missing", Utf8(dll).c_str());
         return out;
     }
@@ -973,7 +974,7 @@ Outcome StartInVr(bool dryRun, const Status& status) {
                          [](const std::string& line) { Log("%s", line.c_str()); }});
     }
 
-    status(L"Loading Rubicon Eyes into the game...");
+    status(L"Loading Coral Eyes into the game...");
     // The mod sets this once its early hooks are in (the render size's monitor answers); the game
     // stays suspended until then, at most kReadyWaitMs.
     constexpr DWORD kReadyWaitMs = 5000;
@@ -985,7 +986,7 @@ Outcome StartInVr(bool dryRun, const Status& status) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
         Log("start: the mod did not load (%s): the game was closed before it ran", Utf8(why).c_str());
-        out.message = L"Rubicon Eyes could not be loaded into the game: " + why +
+        out.message = L"Coral Eyes could not be loaded into the game: " + why +
                       L". The game was closed before it ran, so it never ran without the mod. See the "
                       L"launcher's log.";
         return out;
@@ -1010,7 +1011,7 @@ Outcome StartInVr(bool dryRun, const Status& status) {
     }
     const DWORD count = ResumeThread(pi.hThread);
     Log("start: the game resumed (suspend count was %lu)", count);
-    status(L"The game is starting with Rubicon Eyes...");
+    status(L"The game is starting with Coral Eyes...");
     out = WatchStart(pi, game);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
@@ -1035,6 +1036,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         LocalFree(argv);
         return code;
     }
+    install::ShortcutPath();  // until v0.1.2 the mod was called Rubicon Eyes: an old shortcut gets the new name
     bool dryRun = false, start = false, restore = false, scaleGiven = false, scaleBad = false;
     int scale = 0;
     ui::ShellWords words;

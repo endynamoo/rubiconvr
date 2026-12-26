@@ -122,9 +122,9 @@ public:
 
         kit.Head(L"Your own");
         if (kit.Deed(L"Your graphics settings",
-                     L"The game gets its own settings back after each session. If something is left over, this brings back those from before Rubicon Eyes.",
+                     L"The game gets its own settings back after each session. If something is left over, this brings back those from before Coral Eyes.",
                      L"Restore")) {
-            host_.Ask({L"Restore your graphics settings?", L"The game's settings file is put back as it was before you first used Rubicon Eyes.", L"Restore",
+            host_.Ask({L"Restore your graphics settings?", L"The game's settings file is put back as it was before you first used Coral Eyes.", L"Restore",
                        L"Cancel", [this] { host_.Say(do_.restore()); }});
         }
         if (Foot(kit, settings::On::Graphics) && !host_.Picture()) {

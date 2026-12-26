@@ -1,6 +1,6 @@
 # Clips
 
-Every clip of [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest first. Everything here was watched in the headset. Unless a caption says
+Every clip of [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first. Everything here was watched in the headset. Unless a caption says
 otherwise, a clip is the flat game window, recorded on the PC; the pilot name is blurred. Many clips on one page: give it a moment to load.
 From December 24, 2026 on they run at 60 pictures a second, and hard flicker is softened.
 
@@ -286,8 +286,8 @@ itself happened behind the system menu, so this is a cut from just before to jus
 angle and a 15° turn. Our values reach the game's camera.*
 
 <p align="center">
-  <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Rubicon Eyes loaded">
+  <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Coral Eyes loaded">
 </p>
 
-*The title screen running with Rubicon Eyes, the first evening of the project: captured on the PC during the
+*The title screen running with Coral Eyes, the first evening of the project: captured on the PC during the
 first headset session; in the headset it plays on the big M1 screen, 2560 x 1440 at 90 Hz.*

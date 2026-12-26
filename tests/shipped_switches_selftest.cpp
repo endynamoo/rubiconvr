@@ -420,7 +420,7 @@ void Rules() {
     Check(ShortName(reload) == "reload" && ShortName(L"rubiconvr_sword_push.txt") == "sword_push", "the short names");
     Check(ShortName(L"rubiconvr_.txt").empty() && ShortName(L"other.txt").empty() && ShortName(L"rubiconvr_reload.txt.off").empty(), "no other name has one");
 
-    const char* const ini = "; Rubicon Eyes launcher\r\nscale=120\r\nreload.mode = off\r\nReload.haptics=haptics 0.5\r\nreloader.x=no\r\n"
+    const char* const ini = "; Coral Eyes launcher\r\nscale=120\r\nreload.mode = off\r\nReload.haptics=haptics 0.5\r\nreloader.x=no\r\n"
                             "holsters.on=on\r\nreload.=none\r\nreload.empty=\r\n#reload.no=no\r\n";
     Check(ChoicesFor(ini, reload) == "off\nhaptics 0.5\n", "the choices for one file, each a line: " + ChoicesFor(ini, reload));
     Check(ChoicesFor(ini, L"rubiconvr_holsters.txt") == "on\n", "another file's are its own");

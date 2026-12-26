@@ -952,7 +952,7 @@ bool Show(const Broken& broken, const char** why) {
     if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device)))) return no("no device");
     live->buffer = k.buffers.Make(device.Get(), bytes.data(), bytes.size(), g_submit.load(), g_signal.load(), &say);
     if (!live->buffer) return false;
-    live->buffer->SetName(L"Rubicon Eyes: an enemy in pieces");
+    live->buffer->SetName(L"Coral Eyes: an enemy in pieces");
     const uint64_t base = live->buffer->GetGPUVirtualAddress();
     for (SwapMesh& m : live->mesh) {
         for (int slot = 0; slot < kSlots; ++slot)

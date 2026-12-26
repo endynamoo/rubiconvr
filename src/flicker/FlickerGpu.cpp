@@ -1,4 +1,4 @@
-// The flicker meter's GPU side (flicker/FlickerGpu.h). Written new for Rubicon Eyes; the shaders' compiler is loaded as
+// The flicker meter's GPU side (flicker/FlickerGpu.h). Written new for Coral Eyes; the shaders' compiler is loaded as
 // upscale/SpatialPass.cpp does.
 #include "flicker/FlickerGpu.h"
 

@@ -1,4 +1,4 @@
-# Prior work: AC6-VR (the owner's earlier, abandoned VR project), harvested for Rubicon Eyes
+# Prior work: AC6-VR (the owner's earlier, abandoned VR project), harvested for Coral Eyes
 
 Written 2026-12-21. Source: `D:\AC6VR-old\` (read only). `AC6VR\` is its git repo (7 commits, all dated
 2026-11-17, an import of work done 2026-10-28 to 2026-11-04); `Game\AC6VR\` is its installed build, with logs
@@ -10,7 +10,7 @@ with a mono or depth-reprojected image (never true stereo). It reached a working
 session and a menu walk, but never a first-person camera or native stereo.
 
 **Left out on purpose.** The old project also had an EOS proxy, EAC notes, a multiplayer plan with network
-messages and relays, and a replay recorder for that plan: Rubicon Eyes is offline only and never touches the
+messages and relays, and a replay recorder for that plan: Coral Eyes is offline only and never touches the
 anti-cheat or online layers, so none of that is carried over or summarised here. Its procedural cockpit
 (`cockpit.cpp`) is also left out: a cockpit is left to a fork (`docs/DESIGN.md` §2).
 
@@ -31,7 +31,7 @@ docs without log evidence; **[guess]** marked unverified in the old docs.
 **The bytes are identical**, so every RVA and file offset the old notes give applies to today's exe as is
 (the file's date is new, from the fresh download; the content is not). The old title screen read
 `App Ver. 90`, `Regulation Ver. 1.00.1` while offline (`GAME_STRUCTURE.md:151`) [live, from a frame read].
-Still: Rubicon Eyes finds addresses by signature (DESIGN §4), so these offsets are starting points, not
+Still: Coral Eyes finds addresses by signature (DESIGN §4), so these offsets are starting points, not
 constants.
 
 PE facts [static] (`GAME_STRUCTURE.md`, 2026-10-31, `tools/pe_scan.py`): image base `0x140000000`, entry RVA
@@ -210,7 +210,7 @@ the old notes never name it.
   the d-pad comes from the stick, because in a sortie the d-pad is the option group.
 - Delivery history: injected keys and `SendInput` (removed 2026-11-01), then a served DirectInput keyboard
   for menus, then a ViGEm pad through Virtual Desktop's `VirtualDesktop.GamepadEmulation.dll`. **All three
-  are ruled out for Rubicon Eyes** (no ViGEm, no injected input; DESIGN §5 item 7).
+  are ruled out for Coral Eyes** (no ViGEm, no injected input; DESIGN §5 item 7).
 
 ## 5. Crashes and protection
 

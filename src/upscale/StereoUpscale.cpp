@@ -1,4 +1,4 @@
-// Each eye's image upscaled on its way to the headset (upscale/StereoUpscale.h). Written new for Rubicon Eyes.
+// Each eye's image upscaled on its way to the headset (upscale/StereoUpscale.h). Written new for Coral Eyes.
 #include "upscale/StereoUpscale.h"
 #include "common/Switches.h"
 

@@ -227,7 +227,7 @@ void EveryValue() {
         const char* name;
         Parts parts;
     } worlds[] = {{"no files", {}}, {"files by hand", ByHand()}, {"empty files", Empties()}};
-    const std::string others = "; Rubicon Eyes launcher\r\nscale=120\r\nupdate_check=on\r\n";
+    const std::string others = "; Coral Eyes launcher\r\nscale=120\r\nupdate_check=on\r\n";
     std::string errors;
     for (const auto& world : worlds) {
         for (size_t i = 0; i < std::size(kSettings); ++i) {

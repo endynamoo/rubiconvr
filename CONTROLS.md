@@ -1,4 +1,4 @@
-# Controls: Rubicon Eyes
+# Controls: Coral Eyes
 
 For the Quest 3's Touch controllers; [what others call these buttons](#on-other-controllers) is near the end. The launcher's **Controls** page shows the same, in the words of the controllers you pick there. Back to the [README](README.md).
 

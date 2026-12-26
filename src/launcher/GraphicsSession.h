@@ -51,7 +51,7 @@ inline std::string LedgerText(const std::vector<LedgerLine>& lines, res::Size mo
         }
     };
     if (lines.empty()) return "";
-    std::string out = "# Rubicon Eyes: your own graphics settings, to put back after the game (the name, yours, ours)\n";
+    std::string out = "# Coral Eyes: your own graphics settings, to put back after the game (the name, yours, ours)\n";
     if (monitor.width > 0 && monitor.height > 0) {
         out += std::string(kMonitorLine) + std::to_string(monitor.width) + ' ' + std::to_string(monitor.height) + '\n';
     }

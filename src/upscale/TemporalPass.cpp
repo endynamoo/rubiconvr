@@ -1,4 +1,4 @@
-// The temporal pass's GPU side (upscale/TemporalPass.h). Written new for Rubicon Eyes.
+// The temporal pass's GPU side (upscale/TemporalPass.h). Written new for Coral Eyes.
 #include "upscale/TemporalPass.h"
 
 #include <windows.h>

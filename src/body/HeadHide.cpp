@@ -178,7 +178,7 @@ bool OpenProbeLog() {
         Log("headhide: cannot write %ls", kProbeLogFile);
         return false;
     }
-    P("Rubicon Eyes head probe (M3, docs/HEAD-HIDE.md). Read-only: the player's objects through the game bridge.\n"
+    P("Coral Eyes head probe (M3, docs/HEAD-HIDE.md). Read-only: the player's objects through the game bridge.\n"
       "Part entities: CSModelDispEntity objects (exporter +0x210 named CSModelDispEntity(<model>)). Fields:\n"
       "translucent +0x141, state[4] +0x142, cat +0x160 (hi lo), colour +0x170, dirty +0x208/+0x209, flags +0x230,\n"
       "fade +0x234, groups +0x250 (last..first qword). HD_M_ head, BD_M_ core, AM_M_ arms, LG_M_ legs.\n\n");

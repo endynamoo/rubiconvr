@@ -1,4 +1,4 @@
-// Each eye's temporal inputs on the headset's queue (upscale/EyeTemporal.h). Written new for Rubicon Eyes.
+// Each eye's temporal inputs on the headset's queue (upscale/EyeTemporal.h). Written new for Coral Eyes.
 #include "upscale/EyeTemporal.h"
 
 #include <windows.h>
