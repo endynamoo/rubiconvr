@@ -1,13 +1,13 @@
 # Coral Eyes: the Armored Core 6 VR mod
 
-**The Alpha, v0.1.2, "Coral Convergence", December 26, 2026** · Total working hours: **34.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 2026)
+**The Alpha, v0.1.2, "Coral Convergence", December 26, 2026** · Total working hours: **40.3** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 5.5 on December 26, 2026)
 
 **Armored Core 6 in full VR, on PC, and you can download it now.** Coral Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight your
 way: look to aim with the game's own controls, or point the gun, swing the sword and load the magazine with your own hands. The HUD and menus are on a curved screen in front of you.
 
 **[⬇ Download](https://github.com/endynamoo/rubiconvr/releases)** · **[🌐 The mod's page](https://endynamoo.github.io/poiesis/armored-core-6-vr/)** ·
-**[▶ A full mission, boss and all](https://www.youtube.com/watch?v=22GZhOotOgs)** · **[▶ Shorts](https://www.youtube.com/@sudosecretformula/shorts)**
+**[▶ New: we took the Wall](https://www.youtube.com/watch?v=rKw64yasUok)** · **[▶ Two mechs, one pass](https://www.youtube.com/watch?v=eJwFgOfJ76s)** · **[▶ Shorts](https://www.youtube.com/@sudosecretformula/shorts)**
 
 - **Can you play Armored Core 6 in VR?** Yes, with this mod, your own copy of the game on Steam and a PC VR headset. It is an early
   test version: expect jank.
@@ -31,6 +31,8 @@ screen. Nobody has tried both at once yet.)
 - **Stabs, sparks and much bigger explosions.**
 - **A small sign beside each gun** says when it is empty, and what to do.
 - **Motion sick?** The new **Comfort** page has snap turns, a view that closes while you boost, a cockpit or visor that stands still with you, and more. They can help; try what works for you.
+
+**[▶ "We Took the Wall", seven minutes](https://www.youtube.com/watch?v=rKw64yasUok)** · **[▶ "Two Mechs, One Pass", the dam](https://www.youtube.com/watch?v=eJwFgOfJ76s)**: both are played with this version's sword.
 
 **You have the mod already?** Open the launcher's **Update** page.
 
@@ -136,13 +138,13 @@ An alpha, five days after its first commit. We test it in the headset every day,
   Installations, and lost Destroy the Transport Helicopters. Most likely the whole game plays already, but nobody has looked.
 - **Next:** dual wielding, and parrying with the sword. And the beta, in about two weeks: missions that begin in your AC's head right away, what the first players find, and more missions.
 - **Later:** room scale 🧪, FSR frame generation, and a proper backward walk.
-- **Not planned:** a cockpit. The game has no cockpit model, and building one is a project of its own. If your team wants to take that on, fork this repo; we'd be glad to link to it.
+- **Not planned:** a real cockpit to sit in (the Comfort page has a simple frame around you). The game has no cockpit model, and building one is a project of its own. If your team wants to take that on, fork this repo; we'd be glad to link to it.
 
 What we know is broken: [docs/TESTING.md](docs/TESTING.md#already-known). How it all fits together: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## 🚀 Pilots wanted
 
-The Alpha's name is a warning: you may be the next fried merc. **Fly it, break it, and tell us:**
+The Alpha was called "Another Fried Merc", and that is still a warning: you may be the next one. **Fly it, break it, and tell us:**
 
 - **What to try:** your own AC, with your legs and weapons. Another headset than ours. The missions nobody has seen in VR yet. Long sessions, lost fights, the headset off and on again.
 - **How to tell us:** press **Report** in the launcher. It makes the file and opens [the form](https://github.com/endynamoo/rubiconvr/issues/new?template=crash.yml). It did not crash for
@@ -150,12 +152,12 @@ The Alpha's name is a warning: you may be the next fried merc. **Fly it, break i
 
 ## YouTubers and press
 
-**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/acqev5nc0qg071nfcnm6b/ABbO-K3FdzSnSDMcTueWSOc?rlkey=qbtbiqemf8oyvfamqqiugg2pb&dl=0)**, with a folder for each version: two full missions, 16 short clips
-in 1080p with the game's own sound, 24 stills, key art, fact sheets and texts to use. Everything is real play, one eye of the headset's view, and has bright flashes. Feel free to use any clip
+**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/acqev5nc0qg071nfcnm6b/ABbO-K3FdzSnSDMcTueWSOc?rlkey=qbtbiqemf8oyvfamqqiugg2pb&dl=0)**, with a folder for each version: four mission films, more than 20 short clips
+in 1080p with the game's own sound, stills, key art, fact sheets and texts to use. Everything is real play, one eye of the headset's view, and has bright flashes. Feel free to use any clip
 from this page or [CLIPS.md](CLIPS.md) as well. A link back to the repo is appreciated.
 
 **Making a video?**
-- Begin in Hybrid mode in the AC test, then switch to Motion to find your hands. Grid 135 Cleanup and Illegal Entry are the missions we finished ourselves.
+- Begin in Hybrid mode in the AC test, then switch to Motion to find your hands. Destroy the Tester AC, Attack the Dam Complex and Illegal Entry are short, and we finished them ourselves.
 - Read [what we know is broken](docs/TESTING.md#already-known) first, and please say that it is an early test version.
 - **Show what you see:** switch on **Spectator** on the launcher's Graphics page, then record the game's window. It shows one eye's view with the curved
   display, the reticle and the menus, as you have them in the headset (more in
@@ -247,7 +249,7 @@ finished mod, not as sound files on their own. If you want them, get the bundle 
 
 ## Reviews and listings
 
-- [UnflatVR: Rubicon Eyes](https://unflatvr.com/game/pcvr/rubicon-eyes-endynamoo/), graded **B (80/100)**, listed on 2026-12-23, and **number 4 in its [Hot 10](https://unflatvr.com/hot/)** on 2026-12-25
+- [UnflatVR: Rubicon Eyes](https://unflatvr.com/game/pcvr/rubicon-eyes-endynamoo/), graded **B (80/100)**, listed on 2026-12-23, and **number 1 in its [Hot 10](https://unflatvr.com/hot/)**, the ten mods most visited in three days, on 2026-12-26 (still under our old name)
 - [Owl3D: "Armored Core 6 VR: Can You Play It in a Headset?"](https://www.owl3d.com/guides/armored-core-6-vr), guide with a section on Rubicon Eyes (updated on 2026-12-25)
 - [Game Mashups: "Rubicon Eyes RC1 Ships Full PC VR for Armored Core VI"](https://game-mashups.com/blog/rubicon-eyes-ac6-vr-rc1/), article (2026-12-23)
 - [VR Xtrem: "God of War Ragnarök Is Now First-Person in VR + Armored Core 6 VR | PCVR Mod News #13"](https://www.youtube.com/watch?v=CSdEMPD6a-c&t=95s), video by

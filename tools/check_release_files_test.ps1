@@ -1,5 +1,6 @@
 # The checker's own test: takes the built files, spoils a copy in one way at a time, and expects
 # tools\check_release_files.ps1 to say so. Usage: tools\check_release_files_test.ps1 [-Bin build\bin]
+# Leave it to GitHub: a copy full of noise looks like malware to a virus scanner, and it says so on the PC it runs on (2026-12-26).
 param([string]$Bin = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -38,7 +39,10 @@ try {
     Test-Case 'a renamed section' 'unknown: UPX0' { param($d)
         Edit-Bytes "$d\RubiconVR.exe" { param($b, $nt) $at = $nt + 24 + [BitConverter]::ToUInt16($b, $nt + 20); [Text.Encoding]::ASCII.GetBytes("UPX0`0`0`0`0").CopyTo($b, $at); , $b } }
     Test-Case 'packed code' 'plain code, not packed' { param($d)
-        Edit-Bytes "$d\rubiconvr.asi" { param($b, $nt) $noise = New-Object byte[] 1500000; (New-Object Random 1).NextBytes($noise); $noise.CopyTo($b, 0x1000); , $b } }
+        # Nine tenths of the code, whatever its size: 1.5 MB were too little once the mod had grown (2026-12-26).
+        Edit-Bytes "$d\rubiconvr.asi" { param($b, $nt) $at = $nt + 24 + [BitConverter]::ToUInt16($b, $nt + 20)
+            $noise = New-Object byte[] ([int]([BitConverter]::ToUInt32($b, $at + 16) * 0.9)); (New-Object Random 1).NextBytes($noise)
+            $noise.CopyTo($b, [int][BitConverter]::ToUInt32($b, $at + 20)); , $b } }
     Test-Case 'one byte changed after the build' 'checksum' { param($d)
         Edit-Bytes "$d\rubiconvr.asi" { param($b, $nt) $b[0x2000] = $b[0x2000] -bxor 1; , $b } }
     Test-Case 'something attached, with a path of the build machine' 'paths of the machine' { param($d)
