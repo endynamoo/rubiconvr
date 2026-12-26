@@ -8,6 +8,8 @@
 // user32.dll, never in the game's exe). Keys typed and the mouse moved on the desktop are kept from
 // the game meanwhile (GetAsyncKeyState answers "up"; ClipCursor and SetCursorPos are not done;
 // GetCursorPos holds still). Switch: rubiconvr_focus.txt (`on` / `off`), ON when there is none.
+// With `sound on` it is not told either that its window was minimized: that, and not the focus, is what it goes
+// silent at.
 // The rules are pure: platform/FocusRules.h, tests/focus_rules_selftest.cpp.
 
 namespace rv::bgfocus {

@@ -10,6 +10,8 @@
 // - The game's window procedure, subclassed in-process with SetWindowLongPtrW(GWLP_WNDPROC) once its
 //   swap chain is made: the four "losing the focus to another process" messages go to DefWindowProcW
 //   instead of the game while it is kept focused. Nothing in the game's exe is patched.
+// - With `sound on`: WM_SIZE saying "minimized" as well, for that is what the game goes silent at. The game gets
+//   it later if the headset stops showing it (focus::SoundKeeper).
 #include "platform/BackgroundFocus.h"
 
 #include <windows.h>
@@ -24,6 +26,7 @@
 
 #include "common/Exiting.h"
 #include "common/Log.h"
+#include "common/Switches.h"
 #include "platform/CleanExit.h"
 #include "platform/FocusRules.h"
 #include "render/CamWrite.h"
@@ -66,6 +69,9 @@ std::atomic<DWORD> g_windowThread{0};
 std::atomic<WNDPROC> g_next{nullptr};      // the window procedure we chain to
 std::atomic<bool> g_acting{false};         // focus::Decide(...) == Acting
 std::atomic<bool> g_desktopFront{false};   // another process has the desktop's focus
+std::atomic<bool> g_sound{false};          // the words `sound on`
+std::atomic<int> g_shade{static_cast<int>(focus::Window::Up)};  // focus::Window; written on the window's thread only
+UINT g_doMessage = 0;                      // ours, registered: the watcher asks the window's thread for a focus::Do (wParam)
 
 SRWLOCK g_holdLock = SRWLOCK_INIT;
 focus::CursorHold g_hold;
@@ -133,6 +139,10 @@ bool GameCall(void* ra) {
     return focus::GameCall(frames, count);
 }
 
+bool KeepSound() { return g_acting.load(std::memory_order_relaxed) && g_sound.load(std::memory_order_relaxed); }
+focus::Window Shade() { return static_cast<focus::Window>(g_shade.load(std::memory_order_relaxed)); }
+void SetShade(focus::Window w) { g_shade.store(static_cast<int>(w), std::memory_order_relaxed); }
+
 bool OursWindow(HWND w) {
     if (!w) return false;
     DWORD pid = 0;
@@ -142,8 +152,32 @@ bool OursWindow(HWND w) {
 
 // ---- The window procedure -----------------------------------------------------------------------
 
+// The message the game missed, as Windows sends it: a minimized window is 0 by 0.
+void TellMinimized(WNDPROC next, HWND window) {
+    SetShade(focus::Window::Told);
+    if (next) CallWindowProcW(next, window, WM_SIZE, SIZE_MINIMIZED, 0);
+}
+
 LRESULT CALLBACK FocusProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) {
     const WNDPROC next = g_next.load(std::memory_order_acquire);
+    if (msg == WM_SIZE) {
+        const bool hide = focus::HideMinimized(KeepSound(), msg, wParam);
+        SetShade(focus::AfterSize(wParam, hide));
+        if (hide) return DefWindowProcW(window, msg, wParam, lParam);
+    }
+    if (g_doMessage && msg == g_doMessage) {
+        const auto what = static_cast<focus::Do>(static_cast<int>(wParam));
+        if (!focus::StillDue(what, Shade(), KeepSound(), IsIconic(window) != 0)) return 0;
+        if (what == focus::Do::Tell) {
+            TellMinimized(next, window);
+        } else {
+            // Not activated and behind the others: whoever types on the desktop goes on typing.
+            ShowWindow(window, SW_SHOWNOACTIVATE);
+            SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+        return 0;
+    }
+    if (msg == WM_CLOSE && focus::TellAtClose(Shade()) && IsIconic(window)) TellMinimized(next, window);
     // The mod's exit (docs/EXIT.md), before the game hears of it: nothing of the game's is written from here on.
     if (msg == WM_CLOSE || msg == WM_DESTROY) {
         g_acting.store(false, std::memory_order_relaxed);
@@ -199,6 +233,7 @@ LRESULT CALLBACK FocusProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) 
         }
         g_window.store(nullptr, std::memory_order_release);
         g_acting.store(false, std::memory_order_relaxed);
+        SetShade(focus::Window::Up);
     }
     return result;
 }
@@ -314,21 +349,6 @@ std::wstring ExeDir() {
     return dir;
 }
 
-// The whole file (at most 64 KB); `found` tells an empty file from none.
-std::string ReadSwitch(const std::wstring& path, bool* found) {
-    *found = false;
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return {};
-    *found = true;
-    std::string bytes;
-    char buf[4096];
-    DWORD got = 0;
-    while (ReadFile(f, buf, sizeof(buf), &got, nullptr) && got && bytes.size() < (64u << 10)) bytes.append(buf, got);
-    CloseHandle(f);
-    return bytes;
-}
-
 // The game's window, subclassed: our procedure first, the one it had (the game's, or whoever
 // subclassed it before us) called for everything else.
 bool Subclass(HWND window) {
@@ -347,6 +367,7 @@ bool Subclass(HWND window) {
         return false;
     }
     if (was != before) g_next.store(was, std::memory_order_release);  // changed between the two calls
+    if (IsIconic(window)) SetShade(focus::Window::Told);  // minimized before we were there
     g_windowThread.store(GetWindowThreadProcessId(window, nullptr), std::memory_order_relaxed);
     g_window.store(window, std::memory_order_release);
     Log("focus: the game's window %p (thread %lu, %s) subclassed; its procedure %p is called for everything else",
@@ -389,8 +410,45 @@ bool KeepFineTimer(bool keep) {
     return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof(s)) != 0;
 }
 
+// `sound` counts while the game runs, for a comparison in one flight; every other word from the next start on.
+void ReadSoundWord(std::string* last) {
+    const std::wstring path = ExeDir() + focus::kSwitchFile;
+    std::string text;
+    if (!switches::Read(path, &text) && switches::There(path)) return;  // an editor has it open just now
+    if (text == *last) return;
+    *last = text;
+    const bool sound = focus::Parse(text).config.sound;
+    if (sound == g_sound.exchange(sound, std::memory_order_relaxed)) return;
+    Log("focus: `sound %s`: %s", sound ? "on" : "off",
+        sound ? "in the headset the game keeps its sound while its window is minimized"
+              : "a minimized game is silent, in the headset too, as without the mod");
+}
+
+// One line each time the window goes down, comes back, or the game learns of it.
+void SayShade(focus::Window was, focus::Window is, uint64_t downAt, uint64_t now) {
+    const double s = static_cast<double>(now - downAt) / 1000.0;
+    const bool closing = exiting::Quiet(), acting = g_acting.load(std::memory_order_relaxed);
+    if (is == focus::Window::Up) {
+        Log("focus: the game's window is back after %.1f s minimized (%s)", s,
+            was == focus::Window::NotTold ? "the game never knew: its sound went on" : "the game knew: it was silent, and is heard again");
+    } else if (is == focus::Window::NotTold) {
+        Log("focus: the game's window is minimized; the game is not told, so its sound goes on");
+    } else if (was == focus::Window::NotTold) {
+        Log("focus: the game now knows that its window is minimized, after %.1f s, and is silent (%s)", s,
+            closing ? "it is closing" : acting ? "`sound off`" : "the headset does not show it any more");
+    } else {
+        Log("focus: the game's window is minimized and the game knows: it is SILENT until its window is back (%s)",
+            closing ? "it is closing" : acting ? "`sound on` in rubiconvr_focus.txt would keep its sound" : "as always outside the headset");
+    }
+}
+
 DWORD WINAPI Watcher(LPVOID) {
     const exiting::ThreadScope scope("focus");
+    std::string words;          // the switch file as last read
+    uint64_t wordsAt = 0;
+    focus::SoundKeeper keeper;
+    focus::Window shade = focus::Window::Up;
+    uint64_t downAt = 0;
     bool subclassed = false;
     HWND refused = nullptr;  // a window Subclass refused (or a gone one), not tried again
     bool replacedLogged = false;
@@ -469,6 +527,21 @@ DWORD WINAPI Watcher(LPVOID) {
             raised = raiseTried = false;
         }
         g_acting.store(why == focus::Why::Acting, std::memory_order_relaxed);
+        if (now >= wordsAt) {
+            wordsAt = now + 1000;
+            ReadSoundWord(&words);
+        }
+        if (const focus::Window is = Shade(); is != shade) {
+            if (shade == focus::Window::Up) downAt = now;
+            SayShade(shade, is, downAt, now);
+            shade = is;
+        }
+        if (const focus::Do what = keeper.Look(shade, KeepSound(), exiting::Quiet(), now); what != focus::Do::Nothing && window && g_doMessage) {
+            if (what == focus::Do::Show)
+                Log("focus: the headset shows the game, its window is minimized and it knows: the window is put back, behind the others, "
+                    "so that it is heard");
+            PostMessageW(window, g_doMessage, static_cast<WPARAM>(what), 0);
+        }
         // The held cursor: from where it was when the holding starts, then only where the game itself puts it, so the
         // game never sees the mouse move. It is not started again at a tab-out: that new place was the jerk.
         {
@@ -555,11 +628,12 @@ void Start(bool vrScreen) {
             Log("focus: off (the VR screen is off: the game plays flat and pauses as it always does)");
             return;
         }
-        bool found = false;
-        const std::string text = ReadSwitch(ExeDir() + focus::kSwitchFile, &found);
+        std::string text;
+        const bool found = switches::Read(ExeDir() + focus::kSwitchFile, &text);
         const focus::ParseResult parsed = focus::Parse(text);
         for (const std::string& e : parsed.errors) Log("focus: %ls %s (ignored)", focus::kSwitchFile, e.c_str());
         g_mouseAllowed.store(parsed.config.mouse, std::memory_order_relaxed);
+        g_sound.store(parsed.config.sound, std::memory_order_relaxed);
         if (!parsed.config.on) {
             Log("focus: off (%ls says off): the game pauses when the desktop takes the focus, as without the mod",
                 focus::kSwitchFile);
@@ -569,6 +643,10 @@ void Start(bool vrScreen) {
             "focus",
             found ? (parsed.sawWord ? L"rubiconvr_focus.txt says on" : L"rubiconvr_focus.txt has no word: the default")
                   : L"no rubiconvr_focus.txt: the default");
+        Log("focus: `sound %s`: %s", parsed.config.sound ? "on" : "off",
+            parsed.config.sound ? "in the headset the game keeps its sound while its window is minimized"
+                                : "a minimized game is silent, in the headset too, as without the mod");
+        g_doMessage = RegisterWindowMessageW(L"rubiconvr.focus.do");
         g_pid = GetCurrentProcessId();
         g_exeBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(g_exeBase);

@@ -6,6 +6,11 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ## 2026-12-26, day five
 
+**For v0.1.2:**
+
+- 🧪 **The game keeps its sound while its window is minimized (untested in the headset).** It was never the focus: the game goes silent when its window goes down to the taskbar. With `sound on` in
+  `rubiconvr_focus.txt` you go on hearing it for as long as you wear the headset ([docs/BACKGROUND-FOCUS.md](docs/BACKGROUND-FOCUS.md#the-sound)).
+
 **For v0.1.1:**
 
 - 🧪 **Comfort for fast flight (untested in the headset).** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you
