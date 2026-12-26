@@ -33,7 +33,7 @@ inline Config Preset(int strength) {  // 0 off, 1 light, 2 strong
     Config c;
     c.on = true;
     if (strength >= 1) c.vignette = 1, c.shape = Shape::Floor, c.horizon = 1, c.steady = true, c.rumble = 0.4f;
-    if (strength >= 2) c.vignette = 3, c.shape = Shape::Round, c.crosses = 1, c.around = Around::Cockpit, c.snap = 45, c.blink = true, c.rumble = 0.6f;
+    if (strength >= 2) c.vignette = 3, c.crosses = 1, c.around = Around::Cockpit, c.snap = 45, c.blink = true, c.rumble = 0.6f;
     return c;
 }
 

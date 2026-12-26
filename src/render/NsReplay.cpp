@@ -36,6 +36,7 @@
 #include "camwrite/StereoConfig.h"
 #include "comfort/VignetteLive.h"
 #include "common/Crumb.h"
+#include "comfort/AnchorsLive.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "flicker/FrameNotes.h"
@@ -1319,7 +1320,7 @@ void NoteTargets(void* mirror, nstereo::ListNotes* notes, unsigned count, uint64
     if (depth && nsprobe::LookAtTarget(depth, &d)) {
         shadow = count == 0 && nstereo::ShadowTarget(d.width, d.height, sw, sh);
         scene = d.width == sw && d.height == sh;
-        if ((reload::view::Wants() || blade::draw::Wants() || slash::Wants() || sparks::Wants() || wreck::draw::Wants() || eyeinputs::Live().WantsDepth()) && reload::PictureShaped(d.width, d.height, sw, sh))
+        if ((reload::view::Wants() || blade::draw::Wants() || slash::Wants() || sparks::Wants() || comfort::anchors::Wants() || wreck::draw::Wants() || eyeinputs::Live().WantsDepth()) && reload::PictureShaped(d.width, d.height, sw, sh))
             notes->depths.Bound(d.id, static_cast<int>(count));
         nsprobe::TargetLook c;
         if (target0 && nsprobe::LookAtTarget(target0, &c) &&
@@ -2927,7 +2928,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
         }
         // The reload's magazines and the energy blade, into each finished eye before it is copied out. The depth target is
         // touched only when this frame's own lists drew with it and say what state they left it in: then it is alive.
-        if (reload::view::Wants() || blade::draw::Wants() || slash::Wants() || sparks::Wants() || wreck::draw::Wants() || comfort::view::Wants()) {
+        if (reload::view::Wants() || blade::draw::Wants() || slash::Wants() || sparks::Wants() || wreck::draw::Wants() || comfort::view::Wants() || comfort::anchors::Wants()) {
             magazine.image = backbuffer;
             magazine.queue = queue;
             magazine.tag = &leftTag;
@@ -2944,6 +2945,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             slash::DrawEye(magazine);
             sparks::DrawEye(magazine);
             comfort::view::DrawEye(magazine);  // the edges close over all of the above; what must stay in sight comes after it
+            comfort::anchors::DrawEye(magazine);  // last: nearest to the eye, and seen where a vignette closes
         }
         // Each eye's temporal inputs: the scene's depth goes with the image, under the magazines' own rule (above).
         eyeinputs::Live().Tick(GetTickCount64());
@@ -3088,6 +3090,7 @@ bool OnPresent(ID3D12Resource* backbuffer, ID3D12CommandQueue* queue) {
             slash::DrawEye(magazine);
             sparks::DrawEye(magazine);
             comfort::view::DrawEye(magazine);
+            comfort::anchors::DrawEye(magazine);  // last: nearest to the eye, and seen where a vignette closes
         }
         {
             const int64_t t0 = Qpc();

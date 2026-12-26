@@ -16,6 +16,8 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
   hand a push comes from, and the view that closes now begins with your button, before the boost. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
 - 🧪 **A view that closes while the AC throws you about (untested in the headset).** Light, medium or strong; round, only the sides, or with the ground left in sight. Your own head never closes it. You can also take up to 30
   degrees off either side for good, which spares the graphics card work, and have a short dark at snap turns and quick boosts ([docs/COMFORT.md](docs/COMFORT.md#the-view)).
+- 🧪 **Things that stand still with you while the world flies past (untested in the headset).** A cockpit around your seat, or a helmet's visor; thin crosses in the air, and a level horizon. They stay with your room, not with the
+  AC, come up while you fly, and leave the middle of your view free wherever you look ([docs/COMFORT.md](docs/COMFORT.md#the-anchors)).
 
 ## 2026-12-25, day four
 
