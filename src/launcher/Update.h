@@ -107,10 +107,11 @@ inline std::wstring StageOf(std::string_view version) {
     return s;
 }
 
-// The releases' names, as the owner gives them, by their first two numbers: 0.1.1 is still "Another Fried Merc", and 0.2 has none until it gets its own here.
+// The releases' names, as the owner gives them: the Alpha was "Another Fried Merc", and 0.1.2 is where Coral Eyes and Coral Vision came together. A later 0.1 keeps
+// the last one, and 0.2 has none until it gets its own here.
 inline std::wstring ReleaseName(std::string_view version) {
     const Version v = ParseVersion(version);
-    if (v.ok && v.part[0] == 0 && v.part[1] == 1) return L"Another Fried Merc";
+    if (v.ok && v.part[0] == 0 && v.part[1] == 1) return v.part[2] >= 2 ? L"Coral Convergence" : L"Another Fried Merc";
     return {};
 }
 // "v0.1.0: Another Fried Merc", for the front page (the owner, 2026-12-24)
