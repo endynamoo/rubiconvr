@@ -44,6 +44,7 @@ double Seconds() {
 std::atomic<uint32_t> g_landings{0}, g_pushes{0};
 std::atomic<float> g_hardest{0}, g_lowest{0}, g_pushAfterMs{0};
 std::atomic<uint8_t> g_asked{0};  // BoostButtons::Asks of the newest button
+constexpr uint8_t kLunge = 100;   // ... or this: a lunge of ours
 
 // The camera write's only.
 SteadyEye g_eye;
@@ -120,7 +121,7 @@ float EyeUp(V3 ac, bool play) {
         return 0;
     }
     const double now = Seconds();
-    if (const float ms = g_clock.Step(now, GetTickCount(), ac, LatestExpected()); ms >= 0) {
+    if (const float ms = g_clock.Step(now, GetTickCount(), ac, LatestExpected()); ms >= 0 && g_asked.load(std::memory_order_relaxed) != kLunge) {
         g_pushAfterMs.store(ms, std::memory_order_relaxed);
         g_pushes.fetch_add(1, std::memory_order_acq_rel);
     }
@@ -139,6 +140,11 @@ float EyeUp(V3 ac, bool play) {
     }
     if (up < g_lowest.load(std::memory_order_relaxed)) g_lowest.store(up, std::memory_order_relaxed);
     return up;
+}
+
+void OnLunge() {
+    g_asked.store(kLunge, std::memory_order_relaxed);
+    Expect({}, GetTickCount(), 0);
 }
 
 void OnPad(const padmap::XPad& pad, bool play) {

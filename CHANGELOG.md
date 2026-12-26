@@ -10,9 +10,8 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 - 🧪 **The game keeps its sound while its window is minimized (untested in the headset).** It was never the focus: the game goes silent when its window goes down to the taskbar. With `sound on` in
   `rubiconvr_focus.txt` you go on hearing it for as long as you wear the headset ([docs/BACKGROUND-FOCUS.md](docs/BACKGROUND-FOCUS.md#the-sound)).
-
-**For v0.1.1:**
-
+- 🧪 **A sword lunge that begins and ends softly (untested in the headset).** While `steady` is on, the lunge to an enemy gathers speed over a few frames and slows down the same way: at most 3 m/s
+  of yours from one picture to the next, where it was up to 27, and the blow lands a few hundredths of a second later. With `steady` off it is exactly the lunge you know ([docs/COMFORT.md](docs/COMFORT.md#the-swords-lunge)).
 - 🧪 **Enemies come apart (untested in the headset, behind `rubiconvr_wreck.txt`).** Kill one with the sword, and the cut goes through its own mesh along your real swing: the top slides off, the legs buckle.
   Stab it, and it stands with a glowing hole and folds; shoot it down, and it bursts into its own parts. In the slow motion they fall slowly too ([docs/WRECK.md](docs/WRECK.md#joined-break)).
 - ✅ **Comfort for fast flight.** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you
@@ -29,7 +28,7 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ## 2026-12-25, day four
 
-**For v0.1.1:**
+**For v0.1.2:**
 
 - ✅ **Stabs.** Drive the sword straight ahead with your own arm: it counts as a strike, like a swing, and carries you to the enemy in range. It has its own light, sound and
   kick in the hand: a lance along the blade, a ring that bursts around the point, and sparks that come back at you out of the wound ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).

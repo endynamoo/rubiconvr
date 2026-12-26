@@ -50,6 +50,7 @@ struct Config {
     bool blink = false;         // a short dark at a snap, and at a quick boost
     float turnSpeed = 1;        // times the stick's own
     bool steady = false;        // no shake, no dips, soft landings
+    int lunge = 0;              // the sword's lunge (push/SoftLunge.h): 0 softly while `steady` is on, 1 softly, 2 as it is without any of this
     float rumble = 0;           // 0..1 the push of a boost, felt in the hand it comes from
     float test = -1;            // 0..1: Motion::amount held there, to look at the pictures; under 0: as measured
     // For tuning the view (comfort/VignetteLive.h); not on the launcher's page.
@@ -57,5 +58,8 @@ struct Config {
     float blinkHold = 60;       // milliseconds the short dark stays
     float blinkDark = 1;        // times how dark the moment asks for (a snap 1, a boost 0.85)
 };
+
+// The sword's lunge begins and ends softly.
+inline bool SoftLunge(const Config& c) { return c.on && (c.lunge == 1 || (c.lunge == 0 && c.steady)); }
 
 }  // namespace rv::comfort

@@ -14,6 +14,7 @@
 
 #include "camwrite/CamMath.h"
 #include "push/PushConfig.h"
+#include "push/SoftLunge.h"
 
 namespace rv::swordpush {
 
@@ -287,6 +288,14 @@ struct PushIn {
     V3 own, real;       // m/s: the AC's velocity without the push, and what it really travelled
     V3 way;             // to the enemy now, unit
     float room = 1e9f;
+    // For a soft one only (SoftLunge.h).
+    V3 foe;             // m/s: how fast the enemy moves
+    float world = 1;    // the world's speed: under 1 in slow motion
+};
+// A push that begins and ends softly: what the AC is doing as it begins, and the world's speed.
+struct Softly {
+    V3 push;            // m/s: what a push before this one still does
+    float world = 1;
 };
 struct PushOut {
     V3 ask;             // m/s to put on the AC's own, for the game's next frame
@@ -298,6 +307,8 @@ struct PushOut {
 // Pull: all of the room to an enemy, wherever it goes meanwhile. The same shape, worked out again each frame from the room
 // that is left: r(t) = D (1 - t / T)^2 has the speed 2 r / (T - t). It counts the AC's own speed that way in, and holds
 // up what the AC does aside, so that a strafe or a fall does not carry it past.
+// Softly: the same way, to the same end and as good as in the same time, by the curve of SoftLunge.h. All of that is in Soften and SoftStep: without it not a
+// bit of the two above changes.
 class Push {
 public:
     static constexpr float kBrake = 0.08f;       // seconds: never so fast that the room is gone within them
@@ -308,17 +319,21 @@ public:
     static constexpr float kPullLeast = 0.15f, kPullTail = 0.06f, kPullOver = 0.3f;  // s: the shortest; its last bit; how late it may get there
     static constexpr float kThere = 0.3f;        // metres
     static constexpr float kAside = 60;          // m/s: more than this aside is not held up
+    static constexpr float kSoftOver = 0.1f;     // s: a soft one may take so much longer than it reckons, and be so much later than the other before it gives up
+    static constexpr float kSoftOff = 15, kSoftSlow = 0.15f;  // m/s of the AC's own or the enemy's, and of the world's speed: further off, and it reckons again
+    static constexpr float kSoftHeld = 4;        // m/s: a soft push that does less than half of so much is held by something
 
     // False: too near to push at all.
-    bool Start(const Config& c, float strength, bool air, const Aim& aim, V3 own, double now) {
-        Begin(air, aim, own, now);
+    bool Start(const Config& c, float strength, bool air, const Aim& aim, V3 own, double now, const Softly* softly = nullptr) {
+        Begin(air, aim, own, now, softly);
+        most_ = c.most;
         share_ = aim.reaches ? 1.0f : c.free;
         Raise(c, strength, aim.room, now);
         run_ = distance_ >= kLeast;
         return run_;
     }
-    bool Pull(const Config& c, float strength, bool air, const Aim& aim, V3 own, double now) {
-        Begin(air, aim, own, now);
+    bool Pull(const Config& c, float strength, bool air, const Aim& aim, V3 own, double now, const Softly* softly = nullptr) {
+        Begin(air, aim, own, now, softly);
         pull_ = true;
         most_ = c.most;
         Raise(c, strength, aim.room, now);
@@ -334,15 +349,20 @@ public:
         if (pull_) {
             const float t = static_cast<float>(now - t0_), to = t + std::max(kPullLeast, 2 * std::max(0.0f, room) / c.magnetSpeed.At(strength));
             seconds_ = first ? to : std::min(seconds_, to);
+            if (soft_) {
+                hard_ = first ? to : std::min(hard_, to);
+                Soften(std::max(0.0f, room), hard_ - t);
+            }
             return;
         }
         distance_ = std::min((air_ ? c.air : c.ground).At(strength) * share_, distance_);
         seconds_ = std::max((air_ ? c.airTime : c.groundTime).At(strength), 2 * distance_ / c.most);
+        if (soft_) Soften(distance_ - done_, seconds_ - static_cast<float>(now - t0_));
     }
 
     // A plain push that is over, and its swing got faster (the wind-up was counted, and now comes the cut): what the stronger
     // one would have gone further. False: nothing to add.
-    bool More(const Config& c, float strength, float room, V3 own, double now) {
+    bool More(const Config& c, float strength, float room, V3 own, double now, const Softly* softly = nullptr) {
         if (run_ || pull_ || strength <= strength_) return false;
         const float left = std::min((air_ ? c.air : c.ground).At(strength) * share_ - gave_ - done_, room);
         if (left < kLeast) return false;
@@ -353,6 +373,11 @@ public:
         strength_ = strength;
         distance_ = left;
         seconds_ = std::max((air_ ? c.airTime : c.groundTime).At(strength), 2 * left / c.most);
+        if (soft_ && softly) {
+            gone_ = 0;
+            Doing(own, *softly);
+            Soften(left, seconds_);
+        }
         return run_ = true;
     }
 
@@ -361,6 +386,7 @@ public:
     End Step(const PushIn& in, PushOut* out) {
         *out = PushOut{};
         if (!run_) return End::Done;
+        if (soft_) return SoftStep(in, out);
         const float dt = std::clamp(in.dt, 0.001f, 0.05f), t = static_cast<float>(in.now - t0_);
         // What the last frames gave, against what was asked of them.
         asked_ += added_ * dt;
@@ -407,21 +433,110 @@ public:
     float Given() const { return done_; }  // metres the push itself has asked for
     float Gone() const { return got_; }    // metres the AC went that way meanwhile
     bool Air() const { return air_; }
+    bool Soft() const { return soft_; }
+    const soft::Ease& Easing() const { return ease_; }  // for what lets go of it (soft::LetGo)
 
 private:
-    void Begin(bool air, const Aim& aim, V3 own, double now) {
+    // The curve for what is left, so that it is there when the present push would be. `left`: that one's seconds.
+    void Soften(float room, float left) {
+        soft::Way w;
+        w.room = room;
+        w.world = world_;
+        w.most = most_;
+        if (pull_) {
+            w.now = own_ + did_, w.own = own_, w.foe = foe_;
+            w.reach = room > 2 * kMeet ? kMeet : room * 0.5f;  // the blow lands from there on
+        } else {
+            w.now = did_, w.reach = 0.1f * room;  // the push by itself, whatever the AC does besides
+        }
+        const float hard = pull_ ? soft::HardBy(w, std::max(left, kPullTail), kPullTail) + soft::kLater : 0.75f * std::max(left, 0.05f);  // (its last tenth is slow)
+        const soft::Curve c = soft::Plan(w, hard);
+        curve_.a = std::max(planned_ ? curve_.a : 0.0f, c.a);  // a swing that got faster takes nothing back
+        curve_.top = std::max(planned_ ? curve_.top : 0.0f, c.top);
+        planned_ = true;
+        seconds_ = gone_ + soft::TimesOf(curve_, w, kThere).end + kSoftOver;
+        ownThen_ = own_, foeThen_ = foe_, worldThen_ = world_;
+    }
+
+    // One frame of a soft one. What the game really did is `real`, and all that is new goes on from there.
+    End SoftStep(const PushIn& in, PushOut* out) {
+        const float dt = std::clamp(in.dt, 0.001f, 0.05f);
+        world_ = std::clamp(in.world, soft::kSlowest, 1.0f);
+        const float real = dt / world_;
+        const V3 push = in.real - in.own;  // an ask the game did not take, and a wall, are in it
+        own_ = Dot(in.own, in.way);
+        did_ = Dot(push, in.way);
+        foe_ = Dot(in.foe, in.way);
+        if (stepped_) {
+            gone_ += real * std::min(1.0f, world_ / worldThen_);  // while the world has got slower since, it has longer
+            asked_ += added_ * dt;
+            got_ += std::max(0.0f, Dot(in.real, in.way)) * dt;
+            done_ += std::max(0.0f, did_) * dt;
+        }
+        stepped_ = true;
+        if (added_ < kSoftHeld || did_ >= 0.5f * added_) moved_ = in.now;
+        const bool stuck = pull_ ? in.now - moved_ > kPullStuck : gone_ > kStuckAfter && asked_ > kStuckLeast && got_ < kStuckShare * asked_;
+        const float left = pull_ ? in.room : distance_ - done_;
+        End end = End::None;
+        if (Dot(in.way, first_) < 0) end = End::Past;
+        else if (in.room <= (!pull_ ? 0.0f : gone_ < seconds_ ? kThere : kMeet)) end = End::Close;
+        else if (gone_ >= (pull_ ? hard_ + kPullOver + kSoftOver : seconds_) || (!pull_ && left <= 0.1f)) end = pull_ ? End::Away : End::Done;
+        else if (stuck) end = End::Stuck;
+        if (end != End::None) {
+            run_ = false;
+            return end;
+        }
+        // The boost it came on has ended, the enemy has begun to run, the world has got slow: not as reckoned any more.
+        if (pull_ && (std::fabs(own_ - ownThen_) > kSoftOff || std::fabs(foe_ - foeThen_) > kSoftOff || std::fabs(world_ - worldThen_) > kSoftSlow))
+            Soften(in.room, hard_ - static_cast<float>(in.now - t0_));
+        V3 want;
+        if (pull_) {
+            const float u = std::max(own_, std::min(foe_ + soft::SpeedFor(curve_, left, own_ + did_ - foe_, dt, world_), most_));
+            V3 aside = in.own - in.way * own_;
+            if (!(std::fabs(in.way.y) > 1e-3f) && !air_) aside.y = 0;  // on the ground, up and down are the floor's
+            want = in.way * (u - own_) - soft::Within(aside, kAside);
+        } else {
+            const float v = std::min(soft::SpeedFor(curve_, left, did_, dt, world_), most_);
+            const float most = std::max(0.0f, soft::Toward(in.room, curve_.a) / world_ - std::max(0.0f, own_));
+            want = in.way * std::min(std::clamp(base_ + v - own_, 0.0f, v), most);  // it does not stack
+        }
+        out->ask = ease_.Next(push, want, in.way, curve_.a, dt, world_);
+        added_ = std::max(0.0f, Dot(out->ask, in.way));
+        out->add = added_;
+        out->total = own_ + added_;
+        return End::None;
+    }
+
+    void Begin(bool air, const Aim& aim, V3 own, double now, const Softly* softly) {
         *this = Push{};
         air_ = air;
         first_ = aim.way;
         base_ = std::max(0.0f, Dot(own, aim.way));
         t0_ = moved_ = now;
         strength_ = -1;
+        if (!softly) return;
+        soft_ = true;
+        Doing(own, *softly);
+    }
+    void Doing(V3 own, const Softly& s) {
+        world_ = std::clamp(s.world, soft::kSlowest, 1.0f);
+        own_ = Dot(own, first_);
+        did_ = Dot(s.push, first_);
     }
     bool run_ = false, air_ = false, pull_ = false;
     float share_ = 1, strength_ = 0, distance_ = 0, seconds_ = 1, base_ = 0, most_ = 0;
     float added_ = 0, done_ = 0, asked_ = 0, got_ = 0, gave_ = 0;  // gave_: before More
     double t0_ = 0, moved_ = 0;  // moved_: when the AC last did what was asked
     V3 first_;
+    // A soft one's.
+    bool soft_ = false, planned_ = false, stepped_ = false;
+    soft::Curve curve_;
+    soft::Ease ease_;
+    float own_ = 0, did_ = 0, foe_ = 0;       // m/s along the way: the AC's own, what the push did in the last frame, the enemy's
+    float world_ = 1;                         // the world's speed
+    float ownThen_ = 0, foeThen_ = 0, worldThen_ = 1;  // the three when the curve was made
+    float hard_ = 0;                          // seconds the present pull would take
+    float gone_ = 0;                          // seconds it runs
 };
 
 // ---- The swing lands ----------------------------------------------------------------------------------------------------

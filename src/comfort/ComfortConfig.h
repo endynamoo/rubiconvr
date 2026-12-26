@@ -7,6 +7,7 @@
 //   around none|visor|cockpit    clear <0..1>    crosses off|moving|always    horizon off|moving|always
 //   snap <0, 15..90 degrees>     repeat on|off (a held stick steps on)        blink on|off     turnspeed <0.2..2>
 //   steady on|off                rumble <0..1>
+//   lunge auto|soft|hard         the sword's lunge: auto goes by `steady` (push/SoftLunge.h; not on the page)
 //   test <0..1>                  holds how far everything has come out (Motion::amount), to look at it
 //   tint picture|grey|black      blinkhold <20..300 ms>    blinkdark <0.3..1>    (tuning of the view, not on the page)
 //   off
@@ -99,6 +100,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (a == "blink") pick({"off", "on"}, [&](int i) { c.blink = i == 1; });
         else if (a == "turnspeed") range(0.2f, 2, &c.turnSpeed);
         else if (a == "steady") pick({"off", "on"}, [&](int i) { c.steady = i == 1; });
+        else if (a == "lunge") pick({"auto", "soft", "hard"}, [&](int i) { c.lunge = i; });
         else if (a == "rumble") range(0, 1, &c.rumble);
         else if (a == "test") range(0, 1, &c.test);
         else if (a == "tint") pick({"picture", "grey", "black"}, [&](int i) { c.tint = static_cast<uint8_t>(i); });
@@ -112,7 +114,7 @@ inline ConfigParse ParseConfig(std::string_view text) {
 
 // Whether anything is asked for at all: with every word at off nothing has to run.
 inline bool Asks(const Config& c) {
-    return c.vignette || c.narrow > 0 || c.around != Around::None || c.crosses || c.horizon || c.snap || c.blink || c.turnSpeed != 1 || c.steady || c.rumble > 0 || c.test >= 0;
+    return c.vignette || c.narrow > 0 || c.around != Around::None || c.crosses || c.horizon || c.snap || c.blink || c.turnSpeed != 1 || c.steady || c.lunge == 1 || c.rumble > 0 || c.test >= 0;
 }
 
 // Every word as the file has it, each followed by `end`: a preset spelled out. For the launcher's page and the log.
@@ -140,6 +142,7 @@ inline std::string Words(const Config& c, const char* end = "\n") {
     word("blink", c.blink ? "on" : "off");
     number("turnspeed", c.turnSpeed);
     word("steady", c.steady ? "on" : "off");
+    if (c.lunge) word("lunge", c.lunge == 1 ? "soft" : "hard");
     number("rumble", c.rumble);
     return r;
 }

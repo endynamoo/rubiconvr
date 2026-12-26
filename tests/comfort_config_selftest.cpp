@@ -41,6 +41,16 @@ int main() {
     Check(ConfigText(c) == "vignette medium, shape sides, narrow 12, around visor, clear 0.3, crosses moving, horizon always, snap 45, blink on, turnspeed 0.8, steady on, rumble 0.7" &&
               ConfigText(held).find("TEST: held at 0.6") != std::string::npos,
           "the words for the log");
+    // The sword's lunge: by `steady`, or by its own word. A preset takes the word back, as it does every other.
+    const Config soft = ParseConfig("lunge soft").config, hard = ParseConfig("preset light\nlunge hard").config, back = ParseConfig("lunge hard\npreset light").config;
+    Check(!SoftLunge(Config{}) && !SoftLunge(none.config) && !SoftLunge(Preset(0)) && SoftLunge(Preset(1)) && SoftLunge(Preset(2)) && SoftLunge(c) && !SoftLunge(ParseConfig("steady on\noff").config),
+          "the lunge is soft while steady is on, and only then");
+    Check(SoftLunge(soft) && Asks(soft) && !soft.steady && hard.steady && !SoftLunge(hard) && SoftLunge(back) && SoftLunge(ParseConfig("steady on\nlunge hard\nlunge auto").config) &&
+              !Asks(ParseConfig("lunge hard").config) && !Asks(ParseConfig("lunge auto").config),
+          "... or by its own word, either way; `hard` alone asks for nothing");
+    Check(ParseConfig("lunge fast\nlunge").errors == "line 1: lunge fast; line 2: lunge" && Words(Preset(1)).find("lunge") == std::string::npos && Words(hard).find("steady on\nlunge hard\n") != std::string::npos &&
+              Words(ParseConfig(Words(hard)).config) == Words(hard) && Words(ParseConfig(Words(soft)).config) == Words(soft),
+          "... and it is spelled out only when it is set, so the launcher's page keeps it and its cards stay as they were");
     std::printf(g_failures ? "FAILED (%d failures)\n" : "all passed (%d failures)\n", g_failures);
     return g_failures != 0;
 }

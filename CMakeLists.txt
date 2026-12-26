@@ -503,6 +503,8 @@ rv_selftest(kill_slowmo_selftest SOURCES src/bridge/Addresses.cpp)
 # push/PushConfig.h, PushMath.h and PushPad.h, and the bridge's bridge/MoveObjects.h.
 target_sources(rubiconvr PRIVATE src/push/SwordPush.cpp)
 rv_selftest(sword_push_selftest SOURCES src/bridge/Addresses.cpp)
+# The lunge that begins and ends softly while the comfort setting `steady` is on (push/SoftLunge.h); --csv <file> writes both, a line a frame.
+rv_selftest(soft_lunge_selftest)
 # --- end the sword's push ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------

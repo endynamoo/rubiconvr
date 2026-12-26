@@ -17,6 +17,9 @@ void Start();
 // to the bit without `steady on`, outside play, and whenever the AC stands or goes level. `ac`: where the AC is. No lock, no log, no game memory.
 float EyeUp(V3 ac, bool play);
 
+// The sword's push (push/SwordPush.cpp), as a soft lunge begins: the view may begin to close with it. Any thread.
+void OnLunge();
+
 // The headset's thread, once a frame: the pad as the game gets it.
 void OnPad(const padmap::XPad& pad, bool play);
 
