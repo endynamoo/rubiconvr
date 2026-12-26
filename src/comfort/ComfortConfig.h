@@ -6,10 +6,12 @@
 //   vignette off|light|medium|strong     shape round|sides|floor     narrow <0..30 degrees a side>
 //   around none|visor|cockpit    clear <0..1>    crosses off|moving|always    horizon off|moving|always
 //   snap <0, 15..90 degrees>     blink on|off    turnspeed <0.2..2>           steady on|off    rumble <0..1>
+//   test <0..1>                  holds how far everything has come out (Motion::amount), to look at it
 //   tint picture|grey|black      blinkhold <20..300 ms>    blinkdark <0.3..1>    (tuning of the view, not on the page)
 //   off
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
 #include <string>
@@ -96,12 +98,33 @@ inline ConfigParse ParseConfig(std::string_view text) {
         else if (a == "turnspeed") range(0.2f, 2, &c.turnSpeed);
         else if (a == "steady") pick({"off", "on"}, [&](int i) { c.steady = i == 1; });
         else if (a == "rumble") range(0, 1, &c.rumble);
+        else if (a == "test") range(0, 1, &c.test);
         else if (a == "tint") pick({"picture", "grey", "black"}, [&](int i) { c.tint = static_cast<uint8_t>(i); });
         else if (a == "blinkhold") range(20, 300, &c.blinkHold);
         else if (a == "blinkdark") range(0.3f, 1, &c.blinkDark);
         else good = false;
         if (!good) r.errors += (r.errors.empty() ? "line " : "; line ") + std::to_string(line) + ": " + a + (b.empty() ? "" : " " + b);
     }
+    return r;
+}
+
+// Whether anything is asked for at all: with every word at off nothing has to run.
+inline bool Asks(const Config& c) {
+    return c.vignette || c.narrow > 0 || c.around != Around::None || c.crosses || c.horizon || c.snap || c.blink || c.turnSpeed != 1 || c.steady || c.rumble > 0 || c.test >= 0;
+}
+
+// The words in force, for the log.
+inline std::string ConfigText(const Config& c) {
+    static constexpr const char* kVignette[] = {"off", "light", "medium", "strong"};
+    static constexpr const char* kShape[] = {"round", "sides", "floor"};
+    static constexpr const char* kAround[] = {"none", "visor", "cockpit"};
+    static constexpr const char* kWhen[] = {"off", "moving", "always"};
+    char s[320];
+    std::snprintf(s, sizeof(s), "vignette %s, shape %s, narrow %g, around %s, clear %g, crosses %s, horizon %s, snap %d, blink %s, turnspeed %g, steady %s, rumble %g", kVignette[c.vignette & 3],
+                  kShape[static_cast<int>(c.shape) % 3], c.narrow, kAround[static_cast<int>(c.around) % 3], c.aroundLight, kWhen[c.crosses % 3], kWhen[c.horizon % 3], c.snap, c.blink ? "on" : "off",
+                  c.turnSpeed, c.steady ? "on" : "off", c.rumble);
+    std::string r = s;
+    if (c.test >= 0) std::snprintf(s, sizeof(s), ", TEST: held at %g", c.test), r += s;
     return r;
 }
 

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <utility>
 
+#include "comfort/MotionLive.h"
 #include "comfort/VignettePass.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
@@ -22,10 +23,6 @@
 #include "xr/XrStereo.h"
 
 namespace rv::comfort {
-
-// comfort/MotionLive.cpp
-bool LatestMotion(Motion* out);
-bool LatestConfig(Config* out);
 
 namespace view {
 namespace {

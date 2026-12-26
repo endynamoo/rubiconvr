@@ -871,6 +871,9 @@ rv_selftest(death_watch_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end A killed enemy comes apart: the break ---
 # --- Comfort (docs/COMFORT.md): the words; each part adds itself below ------------------------------------------------
 rv_selftest(comfort_config_selftest)
+# The measure: what moves the view (comfort/MotionLevel.h); --trace <csv> runs it over a recorded flight.
+rv_selftest(comfort_motion_selftest)
+target_sources(rubiconvr PRIVATE src/comfort/MotionLive.cpp)
 # The view (comfort/VignetteLive.h): the edges close, the fixed narrower view, the short dark. Pure parts: where it is dark (VignetteShape.h), when
 # (VignetteStory.h). comfort_view_selftest also draws on WARP; --png <folder> writes pictures, --gpu times it on this PC's own card.
 target_sources(rubiconvr PRIVATE src/comfort/VignettePass.cpp src/comfort/VignetteLive.cpp)
