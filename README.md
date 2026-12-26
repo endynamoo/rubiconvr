@@ -25,8 +25,8 @@ screen. Nobody has tried both at once yet.)
 
 ## ⚔ New in v0.1.2: cut them in half
 
-- **Enemies come apart where you hit them, bosses too.** Swing the sword, and the cut goes through the mech along your own swing: [watch the gunship](https://www.youtube.com/watch?v=8yv4SR4pVdc). Stab it, and it breaks around the hole. Shoot it down, and it bursts into its parts. The slicing is experimental:
-  it works, and it will get better with the next updates.
+- **Enemies come apart where you hit them, bosses too.** Swing the sword, and the cut goes through the mech along your own swing: [watch the gunship](https://www.youtube.com/watch?v=8yv4SR4pVdc). Stab it, and it breaks around the hole. Shoot it down, and it bursts into its parts. The slicing is experimental,
+  and for Motion mode only so far: it works, and it will get better with the next updates.
 - **The sword cuts what it touches.** Hold it out and fly through somebody. No cooldown any more: it costs energy while it is out.
 - **Stabs, sparks and much bigger explosions.**
 - **A small sign beside each gun** says when it is empty, and what to do.
