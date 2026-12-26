@@ -47,6 +47,10 @@
 #include "reload/WellMath.h"
 #include "slash/SlashConfig.h"
 #include "sparks/SparkConfig.h"
+#include "platform/FocusRules.h"
+#include "reload/SignConfig.h"
+#include "wreck/EnemyDraws.h"
+#include "wreck/PieceConfig.h"
 #include "spectator/SpectatorConfig.h"
 #include "ui/IconFind.h"
 #include "ui/IconTable.h"
@@ -101,6 +105,9 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},
     {L"rubiconvr_sword_slash.txt", ""},
     {L"rubiconvr_sparks.txt", ""},
+    {L"rubiconvr_wreck.txt", "break\nstab tear\nslip 5.5\napart 1.2\nstand 0.45\nnudge 1.6\nburst 13\n"},
+    {L"rubiconvr_reload_sign.txt", ""},
+    {L"rubiconvr_focus.txt", "sound on\n"},
     {L"rubiconvr_weight.txt", "light\n"},  // not in run78: the owner's choice after run89
     {L"rubiconvr_icons.txt", "on\n"},  // not run78's: from the evening of that day
     {L"rubiconvr_spectator.txt", "off\n"},  // newer than run78, and off: as it was then
@@ -311,6 +318,19 @@ void Parsers() {
     {
         const sparks::ConfigParse p = sparks::ParseConfig(Ships(L"rubiconvr_sparks.txt"));
         Check(p.errors.empty() && p.config.on, "sparks: on with an empty text");
+    }
+    {
+        const wreck::PieceParse p = wreck::ParsePieces(Ships(L"rubiconvr_wreck.txt"));
+        const wreck::draws::Words w = wreck::draws::ParseWords(Ships(L"rubiconvr_wreck.txt"));
+        Check(p.errors.empty() && w.unknown.empty() && w.breaks && w.pieces && !w.probe && !w.copy && p.config.stab == wreck::StabDoes::Tear, "wreck: enemies come apart, no probe: " + p.errors + w.unknown);
+    }
+    {
+        const reload::sign::ConfigParse p = reload::sign::ParseConfig(Ships(L"rubiconvr_reload_sign.txt"));
+        Check(p.errors.empty() && p.config.test == reload::sign::Picture::None, "reload_sign: on with an empty text");
+    }
+    {
+        const focus::ParseResult p = focus::Parse(Ships(L"rubiconvr_focus.txt"));
+        Check(p.errors.empty() && p.config.on && p.config.sound, "focus: on, and the sound stays");
     }
     {
         std::string errors;

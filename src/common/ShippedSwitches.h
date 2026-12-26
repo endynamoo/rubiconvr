@@ -53,6 +53,9 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_sword_push.txt", "on\n"},
     {L"rubiconvr_sword_slash.txt", ""},
     {L"rubiconvr_sparks.txt", ""},  // seen in run97
+    {L"rubiconvr_wreck.txt", "break\nstab tear\nslip 5.5\napart 1.2\nstand 0.45\nnudge 1.6\nburst 13\n"},  // run101: a cut, a burst and a stab
+    {L"rubiconvr_reload_sign.txt", ""},  // run101
+    {L"rubiconvr_focus.txt", "sound on\n"},
     // Steady hands and the weapons' weight (docs/WEAPON-WEIGHT.md): the owner felt off, light and heavy in run89 and chose light.
     {L"rubiconvr_weight.txt", "light\n"},
     // The controllers' buttons where the game shows an Xbox pad's. Later than the rest: made after run83.
