@@ -51,6 +51,7 @@ struct Config {
     float turnSpeed = 1;        // times the stick's own
     bool steady = false;        // no shake, no dips, soft landings
     float rumble = 0;           // 0..1 the push of a boost, felt in the hand it comes from
+    float test = -1;            // 0..1: Motion::amount held there, to look at the pictures; under 0: as measured
 };
 
 }  // namespace rv::comfort

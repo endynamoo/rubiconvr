@@ -110,6 +110,7 @@ struct DrawnEye {
     uint64_t frame = 0;    // the Present count
     int64_t qpc = 0;       // QueryPerformanceCounter at the write
     V3 centre;             // between the two eyes, in the world: the head's own movement is in it, the stereo offset is not
+    V3 base;               // the same without the head's own movement (comfort/MotionLevel.h: what moves the view that is not the player)
     body::Xf at;           // the AC's matrix it was made on: the one the renderer draws this frame's body with
     float yaw = 0;         // the view base's yaw (LastFacingYaw's), radians
     stereo::Pose ref, head;  // the head's reference, and the head pose the camera was written from

@@ -97,9 +97,9 @@ public:
         const bool live = play && in->active && s.live;
         if (!snap || !live) stick_.Forget();
         if (!live || speed == 1.0f || snap) share_ = 1;
+        if (snap) in->stick = 0;  // it never turns the mech, so the view never follows it; not for the moment after a menu either
         if (!live) return;
         if (snap) {
-            in->stick = 0;
             in->mine = true;
             if (const int way = stick_.Look(s.x, s.y, s.click, c.repeat, ms)) {
                 in->snap = static_cast<float>(way * c.snap);

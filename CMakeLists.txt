@@ -875,6 +875,9 @@ rv_selftest(comfort_config_selftest)
 # (body/BodyLock.h) does with them, against a made-up game that turns the AC with its own inertia.
 target_sources(rubiconvr PRIVATE src/comfort/TurningLive.cpp)
 rv_selftest(turning_selftest)
+# The measure: what moves the view (comfort/MotionLevel.h); --trace <csv> runs it over a recorded flight.
+rv_selftest(comfort_motion_selftest)
+target_sources(rubiconvr PRIVATE src/comfort/MotionLive.cpp)
 # --- end Comfort ---
 # --- The sword's sparks (docs/SPARKS.md) ------------------------------------------------------
 # Behind rubiconvr_sparks.txt (src/sparks/Sparks.h). Pure parts: where a spark is and what a hit throws (SparkMath.h), where the blade is

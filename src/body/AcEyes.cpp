@@ -1149,7 +1149,6 @@ void PollFiles() {
     PollFaceTune();
     PollBodyLock(now);
     booststeer::Poll(now);
-    comfort::turning::Poll(now);
 }
 
 // ---- The anchor thread -----------------------------------------------------------------------------------

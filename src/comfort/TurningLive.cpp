@@ -4,13 +4,11 @@
 
 #include <atomic>
 #include <cmath>
-#include <string>
 
 #include "bridge/LifeObjects.h"
-#include "comfort/ComfortConfig.h"
+#include "comfort/MotionLive.h"
 #include "comfort/Turning.h"
 #include "common/Log.h"
-#include "common/Switches.h"
 #include "input/RealPad.h"
 #include "input/StickFrame.h"
 #include "xr/XrInput.h"
@@ -18,28 +16,17 @@
 namespace rv::comfort::turning {
 namespace {
 
-std::atomic<ConfigFn> g_config{nullptr};
 std::atomic<BlinkFn> g_blink{nullptr};
 
 // The anchor thread's own from here on.
 Turner g_turner;
 ComesAfter g_after;
 JumpWatch g_jump;
-Config g_words;      // this tick's
-Config g_file;       // Poll's
-std::string g_text;  // the file as last read
-bool g_had = false;
-int g_said = 0;      // what the log last said is on: the snap's degrees, or -turnspeed in hundredths; 0: as always
+Config g_words;  // this tick's
+int g_said = 0;  // what the log last said is on: the snap's degrees, or -turnspeed in hundredths; 0: as always
 
 void Blink() {
     if (const BlinkFn blink = g_words.blink ? g_blink.load(std::memory_order_acquire) : nullptr) blink(1.0f);
-}
-
-std::wstring File() {
-    wchar_t path[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring p = path;
-    return p.substr(0, p.find_last_of(L"\\/") + 1) + kFile;
 }
 
 void SayWhatIsOn() {
@@ -59,17 +46,14 @@ void SayWhatIsOn() {
 
 }  // namespace
 
-void Join(ConfigFn config, BlinkFn blink) {
-    g_config.store(config, std::memory_order_release);
+void SetBlink(BlinkFn blink) {
     g_blink.store(blink, std::memory_order_release);
 }
 
 int Stepped() { return g_turner.stepped(); }
 
 void Before(uint64_t now, bool locked, bodylock::Inputs* in) {
-    const ConfigFn from = g_config.load(std::memory_order_acquire);
-    if (!from) g_words = g_file;
-    else if (!from(&g_words)) g_words = Config{};
+    LatestConfig(&g_words);  // false: all of it off
     SayWhatIsOn();
     const bool play = !in->still && !bridge::g_playerDown.load(std::memory_order_relaxed);
     g_turner.Look(g_words, turnstick::Now(static_cast<uint32_t>(now)), play, locked, now, in);
@@ -77,7 +61,8 @@ void Before(uint64_t now, bool locked, bodylock::Inputs* in) {
 
 void After(uint64_t now, float mech, const bodylock::Inputs& in, const bodylock::Outputs& o, const bodylock::Controller& lock) {
     // Without motion controls the gamepad may reach the game by itself as well (Steam's own handles, XInput): it gets the same.
-    stickframe::PublishReal(o.hold && in.mine && realpad::Off(), o.pass, static_cast<uint32_t>(now));
+    const switches::With with = realpad::Plays();
+    stickframe::PublishReal(o.hold && in.mine && (with == switches::With::Gamepad || with == switches::With::Sticks), o.pass, static_cast<uint32_t>(now));
     if (!in.active) g_turner.Forget();
 
     const bool stepped = o.view && in.snap != 0;
@@ -111,22 +96,6 @@ void After(uint64_t now, float mech, const bodylock::Inputs& in, const bodylock:
             break;
         default: break;
     }
-}
-
-void Poll(uint64_t now) {
-    if (g_config.load(std::memory_order_acquire)) return;
-    static uint64_t last = 0;
-    if (last && now - last < 250) return;
-    last = now;
-    static const std::wstring file = File();
-    std::string text;
-    const bool has = switches::Read(file, &text);
-    if (has == g_had && text == g_text) return;
-    g_had = has;
-    g_text = text;
-    const ConfigParse p = has ? ParseConfig(text) : ConfigParse{};
-    g_file = p.config;
-    if (!p.errors.empty()) Log("turn: %ls: IGNORED: %s", kFile, p.errors.c_str());
 }
 
 }  // namespace rv::comfort::turning

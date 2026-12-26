@@ -56,6 +56,7 @@
 #include "render/Palette.h"
 #include "render/PresentHook.h"
 #include "body/Vrik.h"  // --- VRIK ---
+#include "comfort/MotionLive.h"  // --- Comfort ---
 #include "roomscale/RoomScaleLive.h"  // --- Room scale ---
 #include "xr/AerTag.h"
 #include "xr/EyeInputsLive.h"  // --- Each eye's temporal inputs ---
@@ -437,6 +438,7 @@ bool g_eyeNoted = false;            // g_camLock: noted in this pass
 void NoteEye(const Settings& s, const CamPose& base, V3 moved) {
     if (!s.head || !s.headCfg.anchorAc || !g_haveAc || !g_haveSnap || !g_haveRef || !g_ac.live.physics) return;
     g_eyeNow.centre = base.pos + base.right * moved.x + base.up * moved.y + base.fwd * moved.z;
+    g_eyeNow.base = base.pos;
     g_eyeNow.at = g_ac.live.at;
     g_eyeNow.at.t = g_ac.acPos + (g_acRead.live.at.t - g_acRead.acPos);  // (`step ahead` moves the place alone)
     g_eyeNow.yaw = facelook::YawOf(base.fwd);
@@ -453,6 +455,7 @@ void PublishEye() {
     g_eyeNow.frame = g_presentSeq.load(std::memory_order_relaxed);
     g_eyeNow.qpc = Qpc();
     g_eyePub.Write(g_eyeNow);
+    comfort::OnEye(g_eyeNow, AcEyesOn());  // --- Comfort: what moves the view (docs/COMFORT.md) ---
 }
 // --- end VRIK ---
 

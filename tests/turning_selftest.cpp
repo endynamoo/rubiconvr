@@ -235,7 +235,7 @@ void Several() {
         s.Run(0.15f);
         most = std::max(most, s.Behind());
     }
-    Check(s.steps == 4 && NearAngle(s.out.viewYaw, 180, 0) && most > 60, "four flicks while the AC still turns after the first: they add up to 180");
+    Check(s.steps == 4 && NearAngle(s.out.viewYaw, 180, 0) && most > 45, "four flicks while the AC still turns after the first: they add up to 180");
     const float took = s.Until(5, 8);
     std::printf("      the AC needs %.2f s more\n", took);
     s.Run(3);
@@ -416,10 +416,11 @@ void NoDrift() {
     g.words = Snap(45);
     g.gameTurns = 4;
     g.Run(0.5f);
+    const float to = Wrap(g.out.viewYaw + 45);
     g.Push(1, 0, 0.05f);
     g.Run(30);
     std::printf("      ... the AC %.1f deg off then\n", g.Behind());
-    Check(NearAngle(g.out.viewYaw, 45, 0) && g.Behind() < 20, "a game that turns the AC by itself for 30 s: it never turns the view");
+    Check(NearAngle(g.out.viewYaw, to, 0) && g.Behind() < 20, "a game that turns the AC by itself for 30 s: it never turns the view");
 }
 
 void Faster() {

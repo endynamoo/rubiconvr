@@ -4,6 +4,13 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-26, day five
+
+**For v0.1.1:**
+
+- 🧪 **Snap turns, and a turning speed of your own (untested in the headset).** Flick the right stick, and your view turns by a step at once; your AC comes after it while your view stays
+  where it is. Walking goes where you look from the first moment. Or keep turning smoothly, slower or faster. Both are off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#turning)).
+
 ## 2026-12-25, day four
 
 **For v0.1.1:**
