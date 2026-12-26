@@ -48,7 +48,11 @@ bool Drew(ListState* l, const lm::IconArgs& a) {
     }
     const Scene* scene = g_scene.load(std::memory_order_acquire);
     const bool shown = scene && scene->Has(key);
-    if (shown && Swap(l, a, key, at, *scene)) return true;
+    if (shown && Swap(l, a, key, at, *scene)) {
+        // Told at the submit, it may be anybody's with that mesh: the living go on being looked at, or the next of them to die has no pose (run101).
+        if (g_atSubmit.load(std::memory_order_relaxed)) NoteDraw(l, a, id, key, at, shown);
+        return true;
+    }
     NoteDraw(l, a, id, key, at, shown);
     return false;
 }
@@ -452,7 +456,7 @@ void BridgePeople(uint64_t nowMs, float range, std::vector<Person>* out) {
 }
 
 // The pieces that nobody moves any more, whose enemy is gone, and what lists may no longer name; and which way the draws are told.
-void Upkeep(Study& study, uint64_t now) {
+void Upkeep(Study& study, uint64_t now, const std::vector<Person>& people) {
     Kept& k = Keep();
     std::lock_guard lock(k.mutex);
     const size_t had = k.live.size();
@@ -460,14 +464,22 @@ void Upkeep(Study& study, uint64_t now) {
         const bool late = !l->hidden.load(std::memory_order_relaxed) && Since(now, l->movedMs.load(std::memory_order_relaxed)) > 3000;
         const bool gone = l->hidden.load(std::memory_order_relaxed) && Since(now, l->movedMs.load(std::memory_order_relaxed)) > 120000;
         if (late) Log("wreck: nobody moves the pieces of %08X any more: its draws are the game's again", static_cast<unsigned>(l->handle));
-        return late || gone;
+        // It lives: brought back by the game under the same handle, with nobody having told us. Kept hidden, the pilot fought someone unseen (run101).
+        const auto who = std::find_if(people.begin(), people.end(), [&](const Person& p) { return p.c.handle == l->handle && !p.goneMs; });
+        const bool lives = who != people.end() && !who->c.dead;
+        l->dead |= who != people.end() && who->c.dead;
+        l->lives = lives && l->dead ? l->lives + 1 : 0;
+        const bool back = l->lives >= kLivesFor && Since(now, l->shownMs) > 1000;
+        if (back) Log("wreck: enemy %08X lives again: its draws are the game's", static_cast<unsigned>(l->handle));
+        return late || gone || back;
     });
     if (k.live.size() != had) Publish(k);
     ThrowAway(k);
     const int told = study.AtSubmit();
     const int way = study.words.way ? study.words.way : told;
     static int was = 0;
-    if (!way || way == was) return;
+    // Once some of the bones came later than their draws, it stays with the way that is right in either case: the other is only cheaper.
+    if (!way || way == was || (was == 2 && !study.words.way)) return;
     was = way;
     g_atSubmit.store(way == 2, std::memory_order_release);
     Log("wreck: an enemy's draws are told from others' %s", way == 2 ? "at the submit" : "as they are recorded");
@@ -540,7 +552,7 @@ void Main() {
         }
         study->Tell(now);
         StepCopy(*study, g_frame.load(std::memory_order_relaxed), study->words.copy || study->words.pieces);
-        if (study->words.pieces) Upkeep(*study, now);
+        if (study->words.pieces) Upkeep(*study, now, people);
         if (listening) {
             const double ms = static_cast<double>(Ticks() - t0) / g_ticksPerMs;
             workMs += ms;
@@ -827,7 +839,7 @@ bool Show(const Broken& broken, const char** why) {
         t = i->second;
         if (std::count_if(k.live.begin(), k.live.end(), [](const auto& l) { return !l->hidden.load(std::memory_order_relaxed); }) >= WreckPass::kMostShots) return no("as many as can be shown are in pieces already");
         for (const auto& l : k.live)
-            if (l->handle == broken.handle) return no("it is in pieces already");
+            if (l->handle == broken.handle && Since(GetTickCount64(), l->shownMs) < 1000) return no("it is in pieces already");
     }
     if (broken.parts.size() != t->mesh.size() || broken.pieces.empty() || broken.pieces.size() > 256) return no("it was not cut from that body");
 
@@ -958,8 +970,8 @@ bool Show(const Broken& broken, const char** why) {
         g_conditionAt.store(static_cast<uint64_t*>(at), std::memory_order_release);
     }
     live->movedMs.store(GetTickCount64(), std::memory_order_relaxed);
-    for (const auto& l : k.live)
-        if (l->handle == broken.handle) return no("it is in pieces already");
+    live->shownMs = GetTickCount64();
+    std::erase_if(k.live, [&](const auto& l) { return l->handle == broken.handle; });  // of a life before this one
     k.live.push_back(std::move(live));
     Publish(k);
     return true;

@@ -22,6 +22,7 @@ struct Person {
     uint64_t goneMs = 0;               // when its object was no longer there (it died before); 0: there
     uint64_t chr = 0, data = 0, physics = 0;
     uint32_t pass = 0;                 // the count of characters it was last in
+    int up = 0;                        // looks in a row at which one that was dead had AP again
 };
 
 class Roster {
@@ -80,6 +81,9 @@ private:
                 p->deadMs = nowMs;
                 p->c.dead = true;
             }
+        } else if (p->deadMs) {  // brought back (the test hangar's AC)
+            p->up = bridge::ReadLife(m, p->chr).Down() ? 0 : p->up + 1;
+            if (p->up >= 8) p->deadMs = 0, p->up = 0, p->c.dead = false;
         }
         float at[3];
         if (bridge::ReadPlace(m, p->physics, p->chr, at)) p->c.at = {at[0], at[1], at[2]};

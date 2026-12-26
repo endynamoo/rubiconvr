@@ -29,6 +29,7 @@ constexpr uint32_t kSwaps = 4096;       // a power of two: draws made ours, some
 constexpr uint32_t kWrittenAt = 1024;   // a power of two: palettes written, some frames of them
 constexpr uint32_t kConditions = 8192;  // eight bytes each, a power of two
 constexpr uint32_t kNever = 0xFFFFFFF0u;
+constexpr int kLivesFor = 8;             // looks: some tenth of a second
 
 // The bones of one palette of its body: which of its rows are whose, and what goes into them.
 struct Group {
@@ -64,6 +65,9 @@ struct Live {
     SRWLOCK motionLock = SRWLOCK_INIT;
     std::vector<Rigid> motion;
     std::atomic<uint64_t> movedMs{0}, drawnMs{0};
+    uint64_t shownMs = 0;                // (with `lives`, our own threads' only)
+    bool dead = false;                   // its character was seen dead ...
+    int lives = 0;                       // ... and since then so many looks in a row with AP
     std::atomic<uint32_t> from{kNever};  // the first frame whose draws are ours
     std::atomic<uint32_t> frames{0}, drawnFrame{0};
     std::atomic<uint32_t> viewFrame{0};  // the last frame in which the game's picture itself had it, not only a shadow

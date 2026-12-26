@@ -217,6 +217,7 @@ private:
         bool rose = false;
         {
             std::lock_guard lock(S().mutex);
+            std::erase_if(S().lying, [&](const auto& o) { return o->handle == d.handle; });  // of a life before this one
             for (const auto& r : S().rose) rose |= r.first == d.handle && r.second >= d.tickMs;
             if (!rose) S().lying.push_back(std::move(l)), g_lying.store(static_cast<int>(S().lying.size()), std::memory_order_relaxed);
         }
@@ -265,6 +266,7 @@ void MoveAll() {
         bool over;
     };
     std::vector<Moved> now;
+    uint64_t asked = 0;
     HANDLE beat = FrameBeat();
     while (!exiting::Leaving()) {
         const bool some = g_lying.load(std::memory_order_relaxed) > 0;
@@ -289,6 +291,17 @@ void MoveAll() {
             }
             std::erase_if(S().lying, [&](const auto& l) { return away || off || l->motion.Over(); });
             g_lying.store(static_cast<int>(S().lying.size()), std::memory_order_relaxed);
+        }
+        // Whom the game has again (it lives, or left the world): nothing to move any more.
+        if (ms - asked >= 200) {
+            asked = ms;
+            for (const Moved& m : now) {
+                if (m.over || HowShown(m.handle).there) continue;
+                std::lock_guard lock(S().mutex);
+                if (std::erase_if(S().lying, [&](const auto& l) { return l->handle == m.handle && ms - l->sinceMs > 1000; }))
+                    Log("breakup: enemy %08X's pieces are let go of: the game draws it again", static_cast<unsigned>(m.handle));
+                g_lying.store(static_cast<int>(S().lying.size()), std::memory_order_relaxed);
+            }
         }
         for (const Moved& m : now) {
             if (!m.over) {

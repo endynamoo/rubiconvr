@@ -754,6 +754,23 @@ void Joined(Stage& s) {
     Run(g, 80);
     dies(wreck::By::Gun, {}, false);
     Check(until([&] { return FallenNow(brief).there; }) && until([&] { return !FallenNow(brief).there; }) && wreck::HowShown(brief).there, "its pieces sink away; the body the game still draws stays hidden");
+    // Brought back under the same handle, and nobody says so (run101: the pilot fought someone unseen for a quarter of a minute).
+    g.body[3].deadMs = 0;
+    Check(until([&] { return !wreck::HowShown(brief).there; }), "one that lives again is the game's, though nobody told of it");
+    Write("break\n");
+    Run(g, 350);  // (new words: all that was known of the living is learnt anew)
+    dies(wreck::By::Sword, {0.1f, 0.72f, -0.687f}, false);
+    Check(until([&] { return FallenNow(brief).there; }), "... and killed again it comes apart again");
+    // One lies in pieces, and all draws are told at the submit: those with the same meshes who live must be learnt all the same.
+    Write("break\nway submitted\n");
+    Run(g, 350);
+    Check(FallenNow(brief).there, "(one lies in pieces meanwhile)");
+    const uint64_t seen = g.body[1].handle;
+    Body live;
+    const bool known = wreck::Take(seen, &live, &g_said);
+    std::printf("      beside one in pieces, told at the submit: the pose of a living one is %llu ms old, %zu parts\n", static_cast<unsigned long long>(known ? GetTickCount64() - g_said.poseMs : 0), live.parts.size());
+    Check(known && live.parts.size() == 4 && GetTickCount64() - g_said.poseMs < 250, "... the living with the same meshes are still known");
+    Write("break\nlife 1\nsink 0.2\n");
     const uint64_t last = alive();
     dies(wreck::By::Gun, {}, false);
     until([&] { return FallenNow(last).there; });
