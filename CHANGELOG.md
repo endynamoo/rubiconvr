@@ -19,6 +19,8 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 - ✅ **Things that stand still with you while the world flies past.** A cockpit around your seat, or a helmet's visor (🧪 closer now, with a line of light: it was taken for the headset's own edge); thin crosses in the air, and a level horizon. They stay with your room, not with the
   AC, come up while you fly, and leave the middle of your view free wherever you look. 🧪 When you turn your head and the mech comes round after you, the cockpit now comes round with it
   ([docs/COMFORT.md](docs/COMFORT.md#the-anchors)).
+- ðŸ§ª **Bigger explosions when an enemy dies (untested in the headset).** Around the game's own: a rolling ball of fire with real depth in both eyes that turns to black smoke, dust that runs out along the
+  ground, glowing splinters that draw smoke and jump off the floor. A cut or a stab gets a small one at the wound, then the big one. Never more than three flashes a second. Off until you ask for it ([docs/BOOM.md](docs/BOOM.md)).
 
 ## 2026-12-25, day four
 

@@ -903,6 +903,14 @@ rv_selftest(sparks_selftest SOURCES src/sparks/SparkPass.cpp src/slash/SlashPass
 target_compile_definitions(sparks_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(sparks_selftest PRIVATE d3d12 dxgi)
 # --- end The sword's sparks -------------------------------------------------------------------
+# --- The explosion of a dying enemy (docs/BOOM.md) --------------------------------------------
+# Behind rubiconvr_boom.txt (src/boom/Boom.h). Pure parts: what blew up and the way in (BoomTypes.h), its life (BoomStory.h), the noise (BoomNoise.h),
+# the words (BoomConfig.h). boom_selftest also draws on WARP; --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/boom/BoomPass.cpp src/boom/Boom.cpp)
+rv_selftest(boom_selftest SOURCES src/boom/BoomPass.cpp src/common/Log.cpp)
+target_compile_definitions(boom_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(boom_selftest PRIVATE d3d12 dxgi)
+# --- end The explosion of a dying enemy --------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,

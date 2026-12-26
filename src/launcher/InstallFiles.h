@@ -302,6 +302,7 @@ inline constexpr ModFile kModFiles[] = {
     {L"rubiconvr_sword_push.txt", Kind::Setting},
     {L"rubiconvr_sword_slash.txt", Kind::Setting},
     {L"rubiconvr_sparks.txt", Kind::Setting},
+    {L"rubiconvr_boom.txt", Kind::Setting},
     {L"rubiconvr_wreck.txt", Kind::Setting},
     {L"rubiconvr_comfort.txt", Kind::Setting},
     {L"rubiconvr_upscale.txt", Kind::Setting},
