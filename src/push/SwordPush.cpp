@@ -6,6 +6,10 @@
 // one velocity for each; otherwise it sleeps 50 ms, and 250 without the file. When it stops, the game drops the push by
 // itself. Who is near is another thread's: one look at everybody in the world takes some 80 ms in the running game (run66),
 // and a short swing was over in that time.
+//
+// A soft lunge (push/SoftLunge.h) needs each of its asks taken. The game's step looks for one early in its frame and clears the flag late (+0x84F8BF, +0x851050),
+// so an ask written in between is lost, and the last one's velocity goes on: in run71 up to eight frames at a time. So while a soft one runs, the thread looks for
+// the game's step all the time around the moment it is due (World::Await), and the log says how many asks came in time.
 #include "push/SwordPush.h"
 #include "common/Switches.h"
 
@@ -22,17 +26,21 @@
 #include "blade/BladeHits.h"
 #include "blade/BladeRide.h"
 #include "blade/BladeWeapon.h"
+#include "blade/KillSlowLive.h"
 #include "bridge/WeaponRows.h"
 #include "blade/HitEngine.h"
 #include "bridge/Bridge.h"
 #include "bridge/EnergyObjects.h"
 #include "bridge/MoveObjects.h"
 #include "body/LockOn.h"
+#include "comfort/MotionLive.h"
+#include "comfort/SteadyLive.h"
 #include "common/Log.h"
 #include "input/StickFrame.h"
 #include "push/PushConfig.h"
 #include "push/PushMath.h"
 #include "push/PushPad.h"
+#include "push/SoftLunge.h"
 #include "render/CamWrite.h"
 #include "xr/StereoPose.h"
 #include "xr/XrStereo.h"
@@ -53,6 +61,8 @@ constexpr float kReticleUp = 2.2f;     // degrees over straight ahead (docs/SHOU
 constexpr double kStillFor = 0.1;      // seconds without a step of the game's: it stands still
 constexpr double kBoostFor = 0.12;     // how long `way boost` holds the button
 constexpr double kEnergyAfter = 0.4;   // when `way boost` looks at what it cost
+constexpr double kAwaitFrom = 0.004, kAwaitTo = 0.004;  // seconds around the game's next step in which a soft lunge looks for it all the time
+constexpr float kViewFrom = 8;         // metres: a shorter soft lunge does not close the view beforehand
 
 std::atomic<bool> g_started{false};
 std::wstring g_dir;
@@ -126,6 +136,7 @@ struct World {
     uint32_t step = 0;
     bool haveFrame = false;
     double frameAt = 0;
+    double beat = 0;         // real seconds from one step to the next, evened
     std::string why;
 
     void Look(bridge::Memory& m, const bridge::AddressTable& t) {
@@ -148,12 +159,24 @@ struct World {
         uint32_t s = 0;
         MoveFrame f;
         if (!mover.Step(&s) || (haveFrame && s == step) || !mover.Read(&f)) return false;
+        if (haveFrame && f.step == step + 1) beat = beat > 0 ? beat + (std::clamp(now - frameAt, beat * 0.5, beat * 2.0) - beat) * 0.125 : std::min(now - frameAt, 0.05);
         step = f.step;
         frame = f;
         haveFrame = true;
         frameAt = now;
         proof.Step(f.step, f.at, f.real, f.dt);
         air.Step({f.airTime, f.real, f.dt});
+        return true;
+    }
+    // Right before the game's next step is due: looks for it until it is there, or is late. False: not so near yet, or not known.
+    bool Await() const {
+        const double due = frameAt + beat;
+        double now = Now();
+        if (!haveFrame || !(beat > 0) || now < due - kAwaitFrom || now > due + kAwaitTo) return false;
+        for (uint32_t s = 0; now <= due + kAwaitTo; now = Now()) {
+            if (!mover.Step(&s) || s != step) return true;
+            for (int i = 0; i < 32; ++i) YieldProcessor();
+        }
         return true;
     }
     bool Locked(V3* at) {
@@ -225,12 +248,52 @@ struct Running {
     bool air = false;
     Way way = Way::Velocity;
     bool sim = false;
+    bool soft = false;       // begins and ends softly (push/SoftLunge.h)
+    soft::Pace pace;         // the enemy's speed, for that
     uint32_t swing = 0;
     float strength = 0;
     float peak = 0;          // m/s the AC went that way
     int frames = 0, given = 0, waited = 0, set = 0;  // set: the game set the velocity itself in that many
     uint8_t setHow = 0;
     double from = 0, looked = 0;
+};
+
+// What the pilot's eyes get of one push: the AC's change of speed from frame to frame, in the pilot's own metres; and whether the game took the asks. For the log.
+struct Felt {
+    bool on = false, soft = false, waits = false;
+    uint32_t swing = 0;
+    V3 last, asked;
+    float way = 0, end = 0;  // at the most, m/s: while it ran, and after it
+    int asks = 0, taken = 0, after = 0;
+    void Begin(uint32_t number, bool softly, V3 sees) {
+        *this = Felt{};
+        on = true;
+        soft = softly;
+        swing = number;
+        last = sees;
+    }
+    void Asked(V3 v) {
+        ++asks;
+        asked = v;
+        waits = true;
+    }
+    // One step of the game's. False: over.
+    bool Step(const MoveFrame& f, float world, bool runs, bool ends) {
+        const V3 sees = f.real * (world / soft::kYours);
+        float& most = runs ? way : end;
+        most = std::max(most, Len(sees - last));
+        last = sees;
+        if (waits) taken += Len(f.added - asked) < 0.01f;
+        waits = false;
+        after = runs || ends ? 0 : after + 1;
+        return after < 3;
+    }
+    void Say() {
+        on = false;
+        if (g_cfg.log)
+            Log("push: swing %u: felt: %.1f m/s of yours from one frame to the next at the most, %.1f as it ended (%s); the game took %d of %d asks in time", swing, way, end,
+                soft ? "SOFTLY" : "hard", taken, asks);
+    }
 };
 
 class Pusher {
@@ -245,8 +308,9 @@ public:
             act = trigger_.Step({out, b->swings, b->swingTop, b->swungAt, now}, g_cfg, &strength);
             meet_.Level(b->swings, b->swing);
         }
+        if (felt_.on && fresh && !felt_.Step(w.frame, blade::slow::WorldSpeed(), r_.push.Runs(), letGo_.On())) felt_.Say();
         if (!out) {
-            if (r_.push.Runs()) Finish(End::Shut, now, w);
+            if (r_.push.Runs()) Finish(End::Shut, now, w, open);
             meet_.Clear();
         }
         if (r_.push.Runs() && !r_.sim && !w.proof.Proven()) Finish(End::Gone, now, w);  // another AC, or not its velocity after all
@@ -260,12 +324,17 @@ public:
             if (fresh) Go(m, t, now, w);
             else if (now - w.frameAt > kStillFor) Finish(End::Late, now, w);
         }
+        if (letGo_.On()) LettingGo(m, t, now, w, open, fresh);
         if (fresh && meet_.Any()) Meet(m, now, w, b);
         Boost(m, t, now, w, out);
     }
-    bool Busy() const { return r_.push.Runs() || meet_.Any() || boostUntil_ > 0 || costAt_ > 0; }
+    bool Busy() const { return r_.push.Runs() || letGo_.On() || felt_.on || meet_.Any() || boostUntil_ > 0 || costAt_ > 0; }
+    // A soft one runs: every step of the game's counts.
+    bool Tight() const { return (r_.soft && r_.push.Runs()) || letGo_.On(); }
     void Drop(double now, World& w) {
         if (r_.push.Runs()) Finish(End::Shut, now, w);
+        if (letGo_.On()) Rest(w);
+        felt_.on = false;
         meet_.Clear();
         pad::Publish(false, 0, GetTickCount());
         boostUntil_ = costAt_ = 0;
@@ -273,7 +342,7 @@ public:
 
 private:
     void Begin(bridge::Memory& m, const bridge::AddressTable& t, double now, World& w, const blade::Blade& b, float strength) {
-        if (r_.push.Runs()) Finish(End::Next, now, w);
+        if (r_.push.Runs()) Finish(End::Next, now, w, true);  // a soft one lets go, unless this one goes on from it below
         auto no = [&](const char* why) {
             if (g_cfg.log) Log("push: swing %u at %.0f m/s: no push: %s", b.swings, trigger_.Peak(), why);
         };
@@ -318,7 +387,11 @@ private:
         if (r.haveFoe) r.foe = index_[r.aim.foe];
         const MoveFrame& f = w.frame;
         const bool pulls = r.way == Way::Velocity && Pulls(g_cfg, r.aim, a.air, strength);
-        const bool runs = pulls ? r.push.Pull(g_cfg, strength, a.air, r.aim, f.own, now) : r.push.Start(g_cfg, strength, a.air, r.aim, f.own, now);
+        comfort::Config words;
+        r.soft = r.way == Way::Velocity && !r.sim && comfort::LatestConfig(&words) && comfort::SoftLunge(words);
+        const Softly softly = Doing(w);
+        const Softly* const s = r.soft ? &softly : nullptr;
+        const bool runs = pulls ? r.push.Pull(g_cfg, strength, a.air, r.aim, f.own, now, s) : r.push.Start(g_cfg, strength, a.air, r.aim, f.own, now, s);
         if (g_cfg.log) {
             char whom[200];
             if (r.haveFoe)
@@ -328,10 +401,10 @@ private:
                 std::snprintf(whom, sizeof(whom), " (%d enemies known, a look for them took %.0f ms; the reticle is %s%s)", n, near1->took * 1000, reticle,
                               r.aim.at == At::Locked ? "; the lock is on none of them" : "");
             Log("push: swing %u at %.0f m/s (strength %.2f), %s (%.2f s off the ground, up %.1f m/s, movement %u), at %s%s: %s%.1f m in %.2f s, on "
-                "%.0f m/s of its own that way; way %s%s",
+                "%.0f m/s of its own that way; way %s%s%s",
                 b.swings, trigger_.Peak(), strength, a.air ? "in the AIR" : "on the ground", f.airTime, f.real.y, f.state, AtText(r.aim.at), whom,
                 pulls ? runs ? "PULLED to it: " : "in reach already: " : runs ? "" : "NONE, too near: ", runs ? r.push.Distance() : 0.0f,
-                runs ? r.push.Seconds() : 0.0f, r.push.Base(), WayText(r.way), r.sim ? ", SIM: not moved" : "");
+                runs ? r.push.Seconds() : 0.0f, r.push.Base(), WayText(r.way), r.sim ? ", SIM: not moved" : "", r.soft ? ", SOFTLY" : "");
         }
         if (r.way == Way::Boost) {
             const bool fits = runs && r.aim.reaches && r.aim.room >= g_cfg.quickRoom;
@@ -346,8 +419,15 @@ private:
         }
         r_ = r;
         if (pulls) Owe(now, b);
-        if (runs) Go(m, t, now, w);
+        if (!runs) return;
+        letGo_.Stop();  // it goes on from what the last one still does
+        if (felt_.on) felt_.Say();
+        if (!r.sim) felt_.Begin(r.swing, r.soft, f.real * (softly.world / soft::kYours));
+        if (r.soft && r.push.Distance() >= kViewFrom) comfort::steady::OnLunge();
+        Go(m, t, now, w);
     }
+    // What a push of ours still does to the AC, and how fast the world runs.
+    static Softly Doing(const World& w) { return {w.frame.real - w.frame.own, blade::slow::WorldSpeed()}; }
 
     // The same swing got faster. A stronger one reaches further: one that was too weak for the magnet may be strong enough now.
     // And when the wind-up has had its way already, the cut has its own.
@@ -356,8 +436,10 @@ private:
         r_.strength = strength;
         const bool runs = r_.push.Runs();
         if (!runs && !w.haveFrame) return;
+        const Softly softly = Doing(w);
+        const Softly* const s = r_.soft ? &softly : nullptr;
         if (r_.haveFoe && !(runs && r_.push.Pulling()) && r_.way == Way::Velocity && bridge::StillUp(m, r_.foe) && Reaim(m, w) &&
-            Pulls(g_cfg, r_.aim, r_.air, strength) && r_.push.Pull(g_cfg, strength, r_.air, r_.aim, w.frame.own, now)) {
+            Pulls(g_cfg, r_.aim, r_.air, strength) && r_.push.Pull(g_cfg, strength, r_.air, r_.aim, w.frame.own, now, s)) {
             Again(now, runs);
             if (g_cfg.log)
                 Log("push: swing %u is at %.0f m/s now (strength %.2f): PULLED to %08X: %.1f m in %.2f s", r_.swing, trigger_.Peak(), strength,
@@ -365,7 +447,7 @@ private:
             Owe(now, b);
         } else if (runs) {
             r_.push.Raise(g_cfg, strength, r_.aim.room, now);
-        } else if (r_.way != Way::Boost && r_.push.More(g_cfg, strength, r_.aim.at == At::Ahead ? 1e9f : r_.aim.room, w.frame.own, now)) {
+        } else if (r_.way != Way::Boost && r_.push.More(g_cfg, strength, r_.aim.at == At::Ahead ? 1e9f : r_.aim.room, w.frame.own, now, s)) {
             Again(now, false);
             if (g_cfg.log)
                 Log("push: swing %u is at %.0f m/s now (strength %.2f): another %.1f m in %.2f s", r_.swing, trigger_.Peak(), strength, r_.push.Distance(),
@@ -374,6 +456,7 @@ private:
     }
     void Again(double now, bool ran) {
         r_.from = r_.looked = now;
+        letGo_.Stop();
         if (!ran) r_.frames = r_.given = r_.waited = r_.set = 0, r_.setHow = 0, r_.peak = 0;
     }
 
@@ -416,9 +499,10 @@ private:
         const MoveFrame& f = w.frame;
         if (now - r_.looked > 0.03) {  // the AC and the enemy: alive, and still the same ones
             r_.looked = now;
-            if (!w.Alive(m, t) || (r_.haveFoe && !bridge::StillUp(m, r_.foe))) return Finish(End::Gone, now, w);
+            const bool alive = w.Alive(m, t);
+            if (!alive || (r_.haveFoe && !bridge::StillUp(m, r_.foe))) return Finish(End::Gone, now, w, alive);
         }
-        if (r_.aim.at != At::Ahead && !Reaim(m, w)) return Finish(End::Gone, now, w);
+        if (r_.aim.at != At::Ahead && !Reaim(m, w)) return Finish(End::Gone, now, w, true);
         ++r_.frames;
         r_.set += f.set != 0;
         r_.setHow |= f.set;
@@ -430,15 +514,20 @@ private:
         in.real = f.real;
         in.way = r_.aim.way;
         in.room = r_.aim.room;
+        if (r_.soft) {
+            if (r_.haveFoe) in.foe = r_.pace.Step(FoeOf(r_.foe).at, f.step, f.dt);
+            in.world = blade::slow::WorldSpeed();
+            if (Meetings::One* one = meet_.Find(r_.swing)) one->until = std::max(one->until, now + 0.5);  // in slow motion it takes longer
+        }
         PushOut o;
         const End e = r_.push.Step(in, &o);
-        if (e != End::None) return Finish(e, now, w);
+        if (e != End::None) return Finish(e, now, w, e != End::Stuck);
         // For the hands: how far along to the enemy (blade/BladeRide.h). A plain push has nobody at its end.
         if (r_.push.Pulling() && !r_.sim) blade::ride::Pull(r_.push.Gone() / std::max(r_.push.Gone() + r_.aim.room, 1.0f), static_cast<uint32_t>(GetTickCount64()));
         const V3 ask = r_.way == Way::Carry ? r_.aim.way * o.total : o.ask;
         if (r_.sim || Len(ask) <= 0.05f) return;
         const AskNo no = w.mover.Ask(r_.way == Way::Carry ? Channel::Carry : Channel::Add, ask);
-        if (no == AskNo::None) ++r_.given;
+        if (no == AskNo::None) ++r_.given, felt_.Asked(ask);
         else if (no == AskNo::NotTaken) ++r_.waited;
         else if (no == AskNo::Others) Finish(End::Taken, now, w);
         else {
@@ -447,9 +536,13 @@ private:
         }
     }
 
-    void Finish(End e, double now, World& w) {
+    // `softly`: a soft one may let go of the AC bit by bit. Not at a wall, in a menu, or with another AC: there it ends at once, as the others do.
+    void Finish(End e, double now, World& w, bool softly = false) {
         r_.push.Stop();
-        if (!r_.sim && r_.given && e != End::Next) {
+        if (softly && r_.soft && r_.given) {
+            letGo_.Begin(r_.push.Easing(), r_.aim.way, now);
+            looked_ = now;
+        } else if (!r_.sim && r_.given && e != End::Next) {
             // What still waits is taken back, and the last one is not said twice (the game keeps it for one frame more).
             w.mover.Withdraw();
             if (r_.way == Way::Velocity && e != End::Taken) w.mover.Rest();
@@ -462,6 +555,26 @@ private:
                 "%.1f m to the enemy's hull%s",
                 r_.swing, EndText(e), r_.push.Given(), r_.push.Distance(), now - r_.from, r_.frames, r_.given, r_.waited, r_.set, r_.setHow, r_.push.Gone(), r_.peak,
                 r_.aim.at == At::Ahead ? -1.0f : r_.aim.gap, r_.sim ? " (SIM)" : "");
+    }
+
+    // What is left of a soft push, a frame at a time (soft::LetGo), and then nothing.
+    void LettingGo(bridge::Memory& m, const bridge::AddressTable& t, double now, World& w, bool open, bool fresh) {
+        if (!open || !w.proof.Proven() || now - w.frameAt > kStillFor) return Rest(w);
+        if (!fresh || r_.push.Runs()) return;
+        if (now - looked_ > 0.03) {
+            looked_ = now;
+            if (!w.Alive(m, t)) return Rest(w);
+        }
+        V3 ask;
+        if (!letGo_.Step(w.frame.real - w.frame.own, w.frame.dt, blade::slow::WorldSpeed(), now, &ask)) return Rest(w);
+        const AskNo no = w.mover.Ask(Channel::Add, ask);
+        if (no == AskNo::None) felt_.Asked(ask);
+        else if (no != AskNo::NotTaken) letGo_.Stop();  // the game moves the AC itself now
+    }
+    void Rest(World& w) {
+        letGo_.Stop();
+        w.mover.Withdraw();
+        w.mover.Rest();
     }
 
     // ---- The swing lands
@@ -541,6 +654,9 @@ private:
 
     SwingTrigger trigger_;
     Running r_;
+    soft::LetGo letGo_;
+    Felt felt_;
+    double looked_ = 0;      // while it lets go: when the AC was last seen alive
     Meetings meet_;
     bridge::Target owed_[Meetings::kMost];  // the enemies of meet_'s
     Around around_;
@@ -627,7 +743,7 @@ DWORD WINAPI Thread(void*) {
     for (;;) {
         const uint64_t ms = GetTickCount64();
         double now = Now();
-        if (ms - lastPoll >= kPollMs) {
+        if (ms - lastPoll >= kPollMs && !p.Tight()) {  // not in the middle of a soft lunge: half a second at the most
             lastPoll = ms;
             PollFile(p, w, now);
         }
@@ -662,6 +778,7 @@ DWORD WINAPI Thread(void*) {
             if (g_cfg.probe) Probe(w, now, w.step != step);
         }
         wasOn = lit;
+        if (p.Tight() && w.Await()) continue;
         const bool fast = p.Busy() || (open && (lit || g_cfg.probe || !w.proof.Proven()));
         if (fast && timer) {
             LARGE_INTEGER due;

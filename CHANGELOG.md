@@ -6,6 +6,11 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ## 2026-12-26, day five
 
+**For v0.1.2:**
+
+- 🧪 **A sword lunge that begins and ends softly (untested in the headset).** While `steady` is on, the lunge to an enemy gathers speed over a few frames and slows down the same way: at most 3 m/s
+  of yours from one picture to the next, where it was up to 27, and the blow lands a few hundredths of a second later. With `steady` off it is exactly the lunge you know ([docs/COMFORT.md](docs/COMFORT.md#the-swords-lunge)).
+
 **For v0.1.1:**
 
 - 🧪 **Comfort for fast flight (untested in the headset).** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you

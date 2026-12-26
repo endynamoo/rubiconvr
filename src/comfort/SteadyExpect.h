@@ -4,6 +4,7 @@
 //
 //   quick boost    the push comes some frames after the button; how many is not known yet: PushClock measures it, the log says it
 //   assault boost  it winds up: 0.39 to 0.51 s from the click to the kick (ten of them, runs 71 to 95)
+//   the sword's lunge  ours (push/SwordPush.cpp): a soft one says so as it begins, and is fast some 0.1 s later
 //
 // A press that brings nothing (no energy, a menu that nobody told us of) closes the view for half a second, once. Nothing here says where the AC is or
 // how fast: `push` and `velocity` stay as measured. Pure but for the atomic word: comfort_steady_selftest.

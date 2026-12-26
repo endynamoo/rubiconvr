@@ -74,12 +74,38 @@ The game counts the seconds since the AC stood on the ground: physics `+0x248`, 
 (`+0x271`) [static]. Over 0.05 s is the air. The game also says "carries" while nothing pulls the AC down, so steep rising or falling
 counts as the air as well. In run66 it was right at the lift-offs and landings in the log, and hovering counted as the air [live].
 
+### An ask that comes too late
+
+The game's step looks for an ask at its beginning (`+0x84F8BF`), and clears the flag at its end (`+0x851050`, called from `+0x84FCB0`), right before it counts the step (`+0x8CC2BE`) [static]. An ask written in
+between is lost without a trace, and the velocity of the last one goes on. Our thread looks once a millisecond or so, and that is often too late. It shows in the recordings: in run71 the AC goes on at one speed
+for two to eight frames and then drops by a quarter, and one lunge began five frames after its swing; in run97 swing 9 it went 25.7 m in 0.12 s, at full speed all the way, and stopped dead. (That the
+lost asks are why is worked out from the two, not measured. The log's `the game took N of M asks in time` measures it from now on.) So the lunge is harder and quicker than its rule. The owner flew it like that
+and loves it, so it stays; the soft one cannot live with it, see below.
+
 ### When the game does not take it
 
 The step may throw its sum away, our ask with it, and set the velocity itself: byte `+0x3DD` (probably an action's own animation [guess]), the
 counter `+0x3E8`, byte `+0x470` [static]. In run66 two pushes on the ground, from standing, came short: 1.4 m of 4.3 (swing 14, half a second after a
 landing) and 0 of 2.9 (swing 16), while those from walking and in the air were mostly followed [live]. Whether this is why is not known. The line at
 the end of each push now counts such frames, and the magnet tries for 0.3 s before it gives up.
+
+## The soft lunge
+
+While the comfort setting `steady` is on ([COMFORT.md](COMFORT.md#the-swords-lunge); `lunge soft|hard|auto` there), `src/push/SoftLunge.h` takes the place of the shape above. All else is the same: at whom, from how
+far, when the swing lands, what ends it.
+
+- **The curve goes by the room, not by the clock:** speed up evenly, go on, brake evenly (`v = sqrt(2 a r)`), and the last 3 m run out like a spring's. It is worked out anew each frame from where the AC is and from
+  what the push really did in the last one (the game's velocity less the AC's own. In 660 of 664 probe lines of runs 66 to 70 that is what was added, within 1 m/s, and within 0.1 in the eleven with a push in them [live]). So a missed frame, a lost ask, an attack
+  of the game's that holds the AC or an enemy that runs makes no jump. Two frames or more that our thread does not see still do: the game then drops the push.
+- **How soft:** the least change of speed that still lands the blow 0.03 s after the hard one's rule would. Never more than 1600 m/s² (2.7 m/s of the pilot's in a frame at 72 a second), braking a quarter more. Short, strong
+  lunges reach that limit and take up to 0.09 s longer than the rule.
+- **A fall or a strafe is held up at the same pace,** and given back at the same pace.
+- **An enemy that moves:** its own speed is measured and added. One that runs at 80 m/s is met; the hard lunge stays 2.4 m short of its stop and misses by 0.4 m (both in the self-test).
+- **It reckons again** when the AC's own speed or the enemy's is 15 m/s off, or the world has changed its speed. In slow motion all limits are those of the pilot's eyes.
+- **At the end** what is left of the push goes at the same pace (`LetGo`), in 0.05 to 0.15 s. At a wall, in a menu, or when the game moves the AC itself, it ends at once.
+- **Each ask has to be in time** (above). So while a soft one runs, the thread looks for the game's step without a pause from 4 ms before it is due until it is there. That keeps one core of the processor busy for about a third
+  of the lunge's half second [reckoned, not measured].
+- Only `way velocity`. A plain push, with nobody in reach, is softened the same way.
 
 ## The words
 
@@ -126,8 +152,8 @@ swing of each attack was lost without a word: looking for enemies held the threa
 
 ## In the code
 
-`src/push/PushMath.h` (which swing, at whom, the push, the proof; pure), `PushConfig.h` (words), `PushPad.h` (`way boost`), `SwordPush.cpp` (the thread), `src/bridge/MoveObjects.h` (the
-game's two modules, the ask). Self-test: `sword_push_selftest`, with a fake game that plays the four steps above. The two class tables have signatures in
+`src/push/PushMath.h` (which swing, at whom, the push, the proof; pure), `SoftLunge.h` (the soft one's curve; pure), `PushConfig.h` (words), `PushPad.h` (`way boost`), `SwordPush.cpp` (the thread), `src/bridge/MoveObjects.h` (the
+game's two modules, the ask). Self-tests: `sword_push_selftest`, with a fake game that plays the four steps above, and `soft_lunge_selftest`, which flies the lunges of run97 with both. The two class tables have signatures in
 `bridge/Addresses.h`. For other parts: `Mover::Read` gives the AC's own velocity, the travelled one and the time off the ground.
 
 While the sword is out the thread looks for the game's next frame about every millisecond, one small read. Otherwise it sleeps.
@@ -154,4 +180,5 @@ few seconds first: the log must say `the velocity is the AC's`.
 - Why a push from standing on the ground came short twice in run66 (above), and whether the ask takes in an assault boost.
 - Which of the AC's actions uses `+0x6C0` itself. While it runs, the push ends with a line in the log. If ours is there when it starts, it may skip one height it stores [guess].
 - The energy a quick boost costs.
-- Whether a way of up to 220 m/s is comfortable. The view does not turn, but it is fast. `magnet_speed 80 140` is gentler.
+- Whether a way of up to 220 m/s is comfortable. The view does not turn, but it is fast. `steady on` makes it softer, `magnet_speed 80 140` slower.
+- How long the game leaves between counting a step and looking for the next ask. If it is next to nothing, soft asks get lost too: the lunge is then a little late, and no harder.

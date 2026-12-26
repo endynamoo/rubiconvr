@@ -51,6 +51,7 @@ The last word on a thing counts.
 | `repeat` | `on`, `off`: a stick held to the side steps on | `off` | no |
 | `turnspeed` | 0.2 to 2, times the stick's own | 1 | Speed |
 | `steady` | `on`, `off` | `off` | Steady |
+| `lunge` | `auto`, `soft`, `hard` | `auto`: soft while `steady` is on | no, for comparing the two |
 | `rumble` | 0 to 1 | 0 | Rumble |
 | `test` | 0 to 1: holds how far everything has come out | not set | no, for looking at the pictures |
 | `off` | nothing of it | | |
@@ -248,7 +249,7 @@ Eleven flights of the owner's (runs 71 to 95), 33 minutes, every frame. "Yours" 
 | A quick boost, or another way in a boost (some 460) | little | 8 m/s of yours **in one frame**, 14 in one of ten, 35 at the most |
 | An assault boost begins (15) | 1.5 m/s of yours | 18 m/s of yours in one frame |
 | ... and ends, or any fast stop (88) | nothing, then a fall | 6 m/s of yours in one frame, 16 at the most |
-| The sword's lunge (8; `src/push`, ours) | little | **up to 27 m/s of yours in one frame**: the hardest of all |
+| The sword's lunge (8; `src/push`, ours) | little | **up to 27 m/s of yours in one frame**: the hardest of all. With `steady on` at most 3 (below) |
 | The slow motion at a kill | the same way as the AC | see below |
 | Being staggered | **not seen**: no stagger falls into a recorded flight | |
 
@@ -279,6 +280,30 @@ spring alone would pass the limit (`src/comfort/SteadyEye.h`).
 - You do not get to see your AC from inside: its own head goes down after a landing too, and the sunk eye was 0.9 m over it in the middle of the 52. In two it was under it, where the
   AC lifts its (hidden) head to the eye's own place anyway.
 - A pause, a load, another place: it waits, or begins at home. `off`: the camera as before, to the bit.
+
+### The sword's lunge
+
+🧪 Built and self-tested (`soft_lunge_selftest`), **not flown yet**. The lunge is ours, so it need not be hidden: with `steady on` it begins and ends softly. It gathers speed evenly over the first third of the
+way, goes on, and slows down over the last third, with rounded corners; [SWORD-PUSH.md](SWORD-PUSH.md#the-soft-lunge) has how.
+
+| The lunges of run97 and others, at 72 pictures a second | The hardest change in one frame, m/s of yours | The blow lands after |
+|---|---|---|
+| | before, now | recorded, before, now |
+| run97 swing 8: 25 m, a light swing | 14.4, 1.5 | 0.22 s, 0.24, 0.28 |
+| run97 swing 9: 27 m, the kill | 20.6, 3.0 | 0.12 s, 0.19, 0.23 |
+| run97 swing 11: 61 m, out of a boost and a fall | 12.7, 2.7 | 0.33 s, 0.38, 0.43 |
+| run71 swing 1: 57 m, from walking | 23.4, 1.6 | 0.40 s, 0.41, 0.45 |
+| from standing: 10, 25, 60, 84 m | 16.3 to 26.9, 1.2 to 2.7 | -, 0.08 0.16 0.44 0.64, 0.13 0.24 0.47 0.68 |
+
+("Recorded" is the log's. "Before" and "now" are the present rule and the soft one in the self-test's made-up game, which gives the recorded lunges' 23 m/s to within 2.)
+
+- **Same enemy, same range, same damage**, a swing or a stab. The limit is 195 m/s² of yours, a third of a usual quick boost's push.
+- **It lets go softly too:** when the blow kills, when the enemy dies on the way, when you put the sword away. A wall stops the AC as it always did.
+- **`steady off`, or `lunge hard`: the lunge as it was, to the bit.** 23,000 made-up flights with both gave the same asks.
+- **The view knows before.** As a soft lunge of 8 m or more begins, the vignette begins to close (`OnLunge`), and not when the measure has seen it.
+
+**Trying it:** `steady on` and `lunge hard` in `rubiconvr_comfort.txt`, an enemy 40 to 60 m off, a few swings; then `lunge soft` and the same. The file is read while you play. The log says for each swing
+`push: swing 9: felt: 2.9 m/s of yours from one frame to the next at the most, 1.3 as it ended (SOFTLY); the game took 17 of 18 asks in time` (made-up numbers).
 
 ### A push that is coming
 
