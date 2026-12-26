@@ -871,6 +871,9 @@ rv_selftest(death_watch_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end A killed enemy comes apart: the break ---
 # --- Comfort (docs/COMFORT.md): the words; each part adds itself below ------------------------------------------------
 rv_selftest(comfort_config_selftest)
+# The measure: what moves the view (comfort/MotionLevel.h); --trace <csv> runs it over a recorded flight.
+rv_selftest(comfort_motion_selftest)
+target_sources(rubiconvr PRIVATE src/comfort/MotionLive.cpp)
 # --- end Comfort ---
 # --- The sword's sparks (docs/SPARKS.md) ------------------------------------------------------
 # Behind rubiconvr_sparks.txt (src/sparks/Sparks.h). Pure parts: where a spark is and what a hit throws (SparkMath.h), where the blade is

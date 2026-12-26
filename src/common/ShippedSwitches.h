@@ -58,6 +58,8 @@ inline constexpr Shipped kShipped[] = {
     {L"rubiconvr_icons.txt", "on\n"},
     // The window as the pilot sees it, for recordings and streams: off, the launcher's Spectator switches it on.
     {L"rubiconvr_spectator.txt", "off\n"},
+    // Comfort (docs/COMFORT.md): nothing of it, the launcher's Comfort page asks for what a pilot wants.
+    {L"rubiconvr_comfort.txt", "preset off\n"},
 };
 
 // Without motion controls (docs/HYBRID.md): the arms are the game's, every weapon shoots where the player looks, reloads, the sword and the button

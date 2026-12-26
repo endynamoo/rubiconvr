@@ -30,6 +30,13 @@ int main() {
               !wrong.config.steady,
           "what it does not know it names, and leaves as it was");
     Check(!ParseConfig("preset light\noff").config.on, "off");
+    const Config held = ParseConfig("test 0.6").config;
+    Check(held.test == 0.6f && none.config.test < 0 && ParseConfig("test 2").config.test < 0, "test holds the level");
+    Check(!Asks(none.config) && !Asks(Preset(0)) && Asks(Preset(1)) && Asks(Preset(2)) && Asks(held) && Asks(ParseConfig("preset off\nsnap 30").config) && !Asks(ParseConfig("shape floor\nclear 1").config),
+          "nothing runs until something is asked for; a shape alone asks for nothing");
+    Check(ConfigText(c) == "vignette medium, shape sides, narrow 12, around visor, clear 0.3, crosses moving, horizon always, snap 45, blink on, turnspeed 0.8, steady on, rumble 0.7" &&
+              ConfigText(held).find("TEST: held at 0.6") != std::string::npos,
+          "the words for the log");
     std::printf(g_failures ? "FAILED (%d failures)\n" : "all passed (%d failures)\n", g_failures);
     return g_failures != 0;
 }

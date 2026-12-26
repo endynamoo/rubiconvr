@@ -54,6 +54,7 @@
 #include "render/Palette.h"
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
+#include "comfort/MotionLive.h"
 #include "roomscale/RoomScaleLive.h"
 #include "sound/Player.h"
 #include "spectator/Spectator.h"
@@ -292,6 +293,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3: room scale's log thread (roomscale/RoomScaleLive.h); room scale itself is off unless the head file
     // says `roomscale on`: the head's place inside the AC, and the AC walking after the player (left stick).
     rv::roomscale::Start();
+    // Comfort (comfort/MotionLive.h, docs/COMFORT.md): the words of rubiconvr_comfort.txt and what moves the pilot's view, for the vignette, the
+    // anchors, the turning and the steady camera. Off until the file or the launcher's Comfort page asks for something.
+    rv::comfort::Start();
     // Manual reloads' sounds (reload/ReloadSound.h, docs/RELOAD.md): only while rubiconvr_reload.txt is next to the
     // game's exe. A thread of ours and Windows' sound output; nothing of the game's.
     rv::reloadsound::Start();
