@@ -76,6 +76,7 @@ int main() {
               Order("0.9.0", "0.10.0") < 0 && Order("v1.0.0", "1.0.0") == 0,
           "versions in order: rc1, rc2, rc10, the final one, the next");
     Check(StageOf("0.1.0-rc2") == L"Alpha release candidate 2" && StageOf("0.1.0-rc12") == L"Alpha release candidate 12" && StageOf("0.1.0") == L"Alpha" && StageOf("dev") == L"Alpha", "the stage comes out of the version");
+    Check(TitleOf("0.1.0") == L"v0.1.0: Another Fried Merc" && TitleOf("v0.1.1") == L"v0.1.1: Another Fried Merc" && TitleOf("0.2.0") == L"v0.2.0" && TitleOf("dev") == L"dev", "the front page's title: the version and its name, and none of an older one");
     Check(!ParseVersion("nightly").ok && !ParseVersion("v1.2").ok && !ParseVersion("v1.2.3-").ok && !ParseVersion("v1.2.3-a/b").ok, "a tag that is no version is none");
     Check(HostAllowed("release-assets.githubusercontent.com") && !HostAllowed("github.com.evil.example") && !HostAllowed("raw.githubusercontent.com"), "only GitHub's hosts for releases");
     Check(HttpsHost("https://github.com/x") == "github.com" && HttpsHost("http://github.com/x").empty() && HttpsHost("https://github.com@evil.example/").empty(),

@@ -1,4 +1,4 @@
-// Slow things made aside (upscale/MadeAside.h). Written new for Rubicon Eyes.
+// Slow things made aside (upscale/MadeAside.h). Written new for Coral Eyes.
 #include "upscale/MadeAside.h"
 
 #include <wrl/client.h>

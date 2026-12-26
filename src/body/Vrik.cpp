@@ -55,6 +55,7 @@
 #include "blade/BladeDraw.h"
 #include "common/Switches.h"
 #include "slash/SwordSlash.h"
+#include "sparks/Sparks.h"
 #include "carry/Carry.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
@@ -63,6 +64,7 @@
 #include "reload/MagazineView.h"
 #include "reload/PartFind.h"
 #include "reload/Reload.h"
+#include "reload/SignLive.h"
 #include "render/CamWrite.h"
 #include "render/FramePace.h"
 #include "xr/HandPose.h"
@@ -764,6 +766,7 @@ void WatchStance(double now) {
 // one that kept the last answer: without a word of a frame, and of the next, its light went out (run81: 24 frames at 20:22:00).
 void TellPictures(const Solution& s) {
     reload::view::AfterSolve(s, g_rig.arm[0].weapon, g_rig.arm[1].weapon);
+    reload::sign::AfterSolve(s, g_rig.arm[0].weapon, g_rig.arm[1].weapon);  // the sign at each gun
 }
 void TellSword(const Solution& s) {
     // The blade's picture: this frame's Blade, just made, on this frame's AC.
@@ -771,6 +774,7 @@ void TellSword(const Solution& s) {
                                          {g_rig.arm[1].upper, g_rig.arm[1].fore, g_rig.arm[1].wrist}};
     blade::draw::AfterSolve(s, blocks);
     slash::AfterSolve(s);  // where its cut is (docs/SWORD-SLASH.md)
+    sparks::AfterSolve(s, blocks);  // what flies from it (docs/SPARKS.md)
 }
 
 inline constexpr double kCalmSeconds = 1.0;  // after a shot, a slash or a reload

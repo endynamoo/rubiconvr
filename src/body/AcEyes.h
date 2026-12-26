@@ -73,6 +73,7 @@ struct Anchor {
     // from bodyFwd (the mech's front, which still places the eyes): the auto-turn turns the mech, not the view.
     bool hasViewYaw = false;
     float viewYaw = 0;
+    int stepped = 0;  // --- Comfort: the snap turns' steps in it so far, degrees (comfort/Turning.h StepLatch) ---
     // --- Cam trace (camtrace/CamTrace.h): what this read was made of, for the per-frame trace. Filled on
     // every read (a few stores); nothing else uses it. ---
     struct Trace {
@@ -212,5 +213,12 @@ bool Peek(Anchor* out, const char** why = nullptr);
 // The head file's `source` word (0 rest, 1 pose, 2 draw, 3 body: headxf::Source), from the camera write: what the
 // anchor bone is taken from, from the anchor thread's next read. An atomic store.
 void SetSource(int source);
+
+// Whether the mech turns after the pilot's head (the body lock), from how many degrees off its front, and to within how many. From any thread.
+struct HeadTurn {
+    bool on = false;
+    float start = 15, done = 3;
+};
+HeadTurn TurnsAfterHead();
 
 }  // namespace rv::acEyes

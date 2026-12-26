@@ -1,4 +1,4 @@
-// The flicker meter's threads, log and pictures (flicker/FlickerMeter.h). Written new for Rubicon Eyes.
+// The flicker meter's threads, log and pictures (flicker/FlickerMeter.h). Written new for Coral Eyes.
 #include "flicker/FlickerMeter.h"
 
 #include <windows.h>

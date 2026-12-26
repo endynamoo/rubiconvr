@@ -122,9 +122,9 @@ public:
 
         kit.Head(L"Your own");
         if (kit.Deed(L"Your graphics settings",
-                     L"The game gets its own settings back after each session. If something is left over, this brings back those from before Rubicon Eyes.",
+                     L"The game gets its own settings back after each session. If something is left over, this brings back those from before Coral Eyes.",
                      L"Restore")) {
-            host_.Ask({L"Restore your graphics settings?", L"The game's settings file is put back as it was before you first used Rubicon Eyes.", L"Restore",
+            host_.Ask({L"Restore your graphics settings?", L"The game's settings file is put back as it was before you first used Coral Eyes.", L"Restore",
                        L"Cancel", [this] { host_.Say(do_.restore()); }});
         }
         if (Foot(kit, settings::On::Graphics) && !host_.Picture()) {
@@ -224,13 +224,49 @@ public:
     ComfortPage(Host& host, SettingsDesk desk) : SettingsPage(host, std::move(desk)) {}
     const wchar_t* Name() const override { return L"Comfort"; }
 
+    // For --shot: a card lit, or a mix of one's own.
+    bool Example(std::wstring_view name) override {
+        const int card = name == L"Light" || name == L"Mix" ? 1 : name == L"Strong" ? 2 : -1;
+        if (card < 0) return false;
+        ini_ = settings::PickComfort({}, parts_, card);
+        if (name == L"Mix") ini_ = settings::Choose(ini_, settings::Of(settings::Id::Turn), parts_, 1);
+        return true;
+    }
+
     void Show(Kit& kit) override {
-        kit.Title(L"Comfort", L"How your AC moves with your head. You can change this while you play.");
+        using settings::Id;
+        kit.Title(L"Comfort", L"Can help if fast movement makes you uneasy. You can change all of it while you play.");
+        kit.Space(16);
+        int card = settings::ComfortCard(parts_, ini_);
+        kit.Enable(!settings::Look(settings::Of(Id::Vignette), parts_, ini_).off);
+        if (kit.Cards(card, {{L"Off", L"The view as it is.", L""},
+                             {L"Light", L"The edges darken a little while you move, a level line shows, and shakes are taken out.", L"Not tested yet"},
+                             {L"Strong", L"The edges close further, a cockpit stands around you, and you turn in steps.", L"Not tested yet"}})) {
+            Change([&](std::string ini) { return settings::PickComfort(std::move(ini), parts_, card); });
+        }
+        kit.Enable(true);
+        kit.Space(12);
+        kit.Say(std::wstring(card < 0 ? L"Custom: your own mix of the choices below." : L"New to fast VR? Begin with Strong and short flights.") +
+                L" Take breaks, and stop as soon as you feel unwell.");
+
+        kit.Head(L"View");
+        const bool closes = One(kit, Id::Vignette) != 0;
+        One(kit, Id::Shape, closes);
+        One(kit, Id::Narrow);
+        One(kit, Id::Blink);
+        kit.Head(L"Anchors", L"Your eyes hold on to what stays still while the world flies by.");
+        One(kit, Id::Frame);
+        One(kit, Id::Crosses);
+        One(kit, Id::Horizon);
         kit.Head(L"Turning");
-        const bool follows = One(kit, settings::Id::Follow) != 0;
-        One(kit, settings::Id::Angle, follows);
-        kit.Head(L"Boost");
-        One(kit, settings::Id::Steer);
+        const bool smooth = One(kit, Id::Turn) == 0;
+        One(kit, Id::TurnSpeed, smooth);
+        const bool follows = One(kit, Id::Follow) != 0;
+        One(kit, Id::Angle, follows);
+        kit.Head(L"Camera");
+        One(kit, Id::Steady);
+        One(kit, Id::Rumble);
+        One(kit, Id::Steer);
         Foot(kit, settings::On::Comfort);
     }
 };

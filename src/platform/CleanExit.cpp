@@ -1,4 +1,4 @@
-// The mod's exit (platform/CleanExit.h, docs/EXIT.md). New for Rubicon Eyes; the hook's guard and install log
+// The mod's exit (platform/CleanExit.h, docs/EXIT.md). New for Coral Eyes; the hook's guard and install log
 // follow platform/BackgroundFocus.cpp.
 #include "platform/CleanExit.h"
 

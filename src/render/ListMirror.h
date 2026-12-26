@@ -155,6 +155,23 @@ struct IconArgs {
 using IconEvent = void (*)(void* gameList, int kind, const IconArgs& args);
 void SetIconEvent(IconEvent fn);
 
+// The enemies' draws (wreck/EnemyMesh.h, docs/WRECK.md): everything a list binds for its draws, and each draw before it is recorded, on the
+// thread that records it. True from a draw leaves it out of the game's list and of its mirror. nullptr: none.
+enum WreckEventKind : int {
+    kWreckReset = 0,      // a = the pipeline state's pointer
+    kWreckTargets,        // a = the number of render targets, b = the first one's CPU descriptor, c = the depth target's
+    kWreckPipeline,       // a = the pipeline state's pointer
+    kWreckRootSig,        // a = the graphics root signature's pointer
+    kWreckCbv, kWreckSrv, kWreckTable,  // a = the root index, b = the GPU address or the table's GPU handle (graphics)
+    kWreckVertexBuffers,  // a = the first slot, b = how many, c = the views (const D3D12_VERTEX_BUFFER_VIEW*; may be null)
+    kWreckIndexBuffer,    // a = the GPU address, b = the bytes, c = the DXGI_FORMAT
+    kWreckTopology,       // a = the primitive topology
+    kWreckPredication,    // a = the predicate's buffer (0: none)
+    kWreckDrawIndexed,    // a = the index count, b = the instances, c = the first index, d = the base vertex (signed), e = the first instance
+};
+using WreckEvent = bool (*)(void* gameList, int kind, const IconArgs& args);
+void SetWreckEvent(WreckEvent fn);
+
 // While one is alive, what this thread records goes straight to Direct3D: a list of OURS drawn at Present (the reload's
 // magazines) is not mirrored, not redirected by the VR UI and not looked at for the head or the palettes. Every use of
 // that list, its Reset and Close included, must be inside one.
@@ -164,6 +181,16 @@ public:
     ~OwnLists();
     OwnLists(const OwnLists&) = delete;
     OwnLists& operator=(const OwnLists&) = delete;
+};
+
+// While one is alive, what this thread records into one of the game's lists goes into it and its mirror as always, and nobody who listens to
+// the lists is told: the pieces of an enemy, drawn where its own draw was (SetWreckEvent). Drawing only: no targets, no clears.
+class PassOn {
+public:
+    PassOn();
+    ~PassOn();
+    PassOn(const PassOn&) = delete;
+    PassOn& operator=(const PassOn&) = delete;
 };
 
 struct Stats {

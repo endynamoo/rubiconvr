@@ -42,7 +42,7 @@ last minute: 72/14 71/15 31/210 72/14\r
 [19:10:17.400] d: \x1b[2Jfour\r
 """
 LOG = "[18:58:18.000] hooks: FAILED to hook x at 00AB\r\n[18:58:19.000] hooks: FAILED to hook x at 00CD\r\n[18:58:20.000] fine: all well\r\n"
-REPORT = "Rubicon Eyes, a tester's report\r\n\r\ngame: 1.9.0.0\r\nWindows: build 26300.1 25H2\r\nGraphics card: Test card\r\nheadset: VirtualDesktopXR 1.0.9, headset Quest 3\r\n"
+REPORT = "Coral Eyes, a tester's report\r\n\r\ngame: 1.9.0.0\r\nWindows: build 26300.1 25H2\r\nGraphics card: Test card\r\nheadset: VirtualDesktopXR 1.0.9, headset Quest 3\r\n"
 
 
 class ReadReport(unittest.TestCase):

@@ -25,7 +25,8 @@ the mod's own counters tell it live (section "Log").
 | `GetForegroundWindow` [5] | **yes** | the desktop's foreground window, any thread | the game's calls get **the game's window** |
 | `GetActiveWindow` [6] | **yes** | the calling thread's active window (NULL when the app is not active) | the game's calls **on the window's thread** get its window; other threads keep NULL, as when focused |
 | `GetFocus` [7] | no (hooked anyway: a run-time `GetProcAddress` would not show in the imports) | the thread's focus window | as `GetActiveWindow` |
-| `IsIconic` | yes | minimized | not touched: **do not minimize the game** (a minimized window does not present) |
+| `IsIconic` | yes | minimized | not touched. A minimized game goes on at full speed in the headset (run96: 72 frames a second for minutes) [live], but silent: next row |
+| `WM_SIZE` (`SIZE_MINIMIZED`) [17] | the window procedure | the window is minimized | **with `sound on`: hidden**, for the game goes silent at it: "The sound" below |
 | DXGI occlusion (`DXGI_STATUS_OCCLUDED` from Present) [8] | `dxgi.dll` | windowed flip-model swap chains are occluded only when minimized or fully hidden by the system | not touched (the launcher writes `ScreenMode WINDOW`; the log says `windowed=1`) |
 | `XInputEnable` [9] | **no** | the old way to stop pads on focus loss | nothing to do. On Windows 10+, "game controller input is automatically enabled/disabled by the system based on the application window focus" [9] |
 | Steam Input (`SteamInput006`) | via `SteamInternal_FindOrCreateUserInterface` | Steam switches to the **desktop configuration** while the game is not in the foreground [10] | outside the process: untouched (see "Input") |
@@ -92,6 +93,73 @@ the fine timer and full speed (`SetProcessInformation`, `ProcessPowerThrottling`
 window is covered the coarse timer of 15.6 ms. In run79's mission 172 of 209 seconds with another window in front had a frame of
 about 100 ms, against 10 of 125 with the game in front. Untested in the headset.
 
+## The sound
+
+**The game does not go silent because another window has the focus. It goes silent because its own window is minimized.** Going to the
+desktop often does both at once (a click on the game's button in the taskbar, Win+D, Win+M), which is why it looked like the focus.
+
+### What the recordings say [live]
+
+The recorder takes the game's own window and the game's own sound, so both can be held against the `focus:` lines of the same run. All
+runs with a sound to hear, 67 to 99 (up to run 66 the game was muted in Windows' volume mixer the whole time):
+
+| | times | the game's sound | the game's window in the recording | the log's line |
+|---|---|---|---|---|
+| another window took the focus, the game kept focused, something to hear | 54 | goes on, every time | goes on (looked at in 9 of them, runs 89 and 93) | "4 messages filtered" |
+| the same, in run96 at 10:20:47, 10:21:42 and 10:21:55 | 3 | gone 0.2 s later, every time | **no picture at all, until it comes back: minimized** | "3 messages filtered" |
+
+- The third silence shows that the focus is not it: the game had the focus again after 141 s (10:24:16.5), and stayed silent for another
+  18.5 s. Its picture came back at 10:24:34.3, its sound at 10:24:35.0.
+- All that time, a load aside, the game ran on in the headset at 72 frames a second.
+- "3 messages filtered" is a mark of the minimizing, not the cause. The first of the four messages comes while the game's window is still
+  the front one, so it passes for a change inside the game. A window of our own, minimized, gets `WM_KILLFOCUS` first, then `WM_SIZE`,
+  then the rest, so it is most likely that one [guess]. The game's window procedure does nothing at it that we can see.
+
+### What the game does [static, 1.9.0.0]
+
+Read in the plain code of the exe on disk, and nowhere near the packer's second section. The window procedure (`+0x1777970`, the address the
+log names) hands `WM_SIZE` to `+0x1775A60`. That puts "is it `SIZE_MINIMIZED`?" into one byte of the sound's (`+0x4E29CD9`), and into one of
+the movies' (`CSMovie`, `+0x16EF3C0`). The sound's update looks at the byte each time: set, it moves one factor of the master volume to
+one end, not set, to the other (`+0x163FEDC`). So it is a state and not an event: the next `WM_SIZE` of any other kind brings the sound back.
+The volumes of the game's options are other values, and are left alone by it. `WM_ACTIVATE`, `WM_NCACTIVATE` and `WM_KILLFOCUS` have no case in
+the handlers that could be followed; `WM_ACTIVATEAPP` has one only for getting the focus back.
+
+Nothing speaks for Windows (another program's call, the volume mixer): the silence comes and goes with the game's window alone, and with a fade
+of about 0.2 s, as when the game closes. `unmute_game.exe`, our helper beside the recorder, takes off a mute in the volume mixer, which
+was why the runs up to 66 are silent, and is another thing.
+
+### What the mod does, with `sound on`
+
+- **In the headset the game is not told that its window is minimized.** `FocusProc` gives that one `WM_SIZE` to `DefWindowProcW` instead. Every other `WM_SIZE` passes.
+  The window stays down, where the player put it.
+- **The headset goes off meanwhile:** after 2 s (a session that only blinks changes nothing) the game gets the message it missed, and is as silent
+  as any minimized game on the flat screen.
+- **The headset comes on, and the game was minimized before:** its window is put back, not activated and behind all others, so that Windows itself tells the game. Once for
+  each time in the headset. Telling it "restored" while its window is down would be simpler, but it then measures its window [static], and a minimized one has no size.
+- **The game closes meanwhile:** it hears of its window just before `WM_CLOSE`, then everything passes.
+- **No volume is touched**, neither the game's nor Windows', so what the player turned down or muted stays so. A game minimized without the headset is left alone.
+
+No hook is added. It costs one comparison for each message to the window, and the watcher, a thread of ours, reads the switch file once a second.
+
+**Untested in the headset.** Tried: the rules in `focus_rules_selftest`, and the same rules on a window of our own, on a desktop nobody sees (minimized, told, put back
+behind another window, closed). What we do not know: whether the game brings its window to the front when it is put back; on its way back it
+asks for that (`SetForegroundWindow` [static]), and Windows mostly refuses it to a program in the background.
+
+### The live test
+
+1. `rubiconvr_focus.txt` beside the game with the line `sound on`. Start as always, recording, headset on, and go into the AC test or a mission. In the log:
+   `focus: `sound on`: in the headset the game keeps its sound while its window is minimized`.
+2. On the desktop, click the game's button in the taskbar, so that its window goes down. Stay 20 s and play on.
+   **To be heard:** no change at all. The log: `focus: the game's window is minimized; the game is not told, so its sound goes on`.
+3. Click the button again. The log: `focus: the game's window is back after 20.1 s minimized (the game never knew: its sound went on)`.
+4. Click any other window, without minimizing the game, 10 s. To be heard: no change. This always worked.
+5. The comparison: write `sound off` into the file (it counts within a second) and do step 2 again. **To be heard:** silence after a moment. The log: `... it is SILENT until its window is back`.
+   Write `sound on` with the window still down: the window comes back behind the others, and the sound with it (`the window is put back, behind the others`).
+6. Minimized once more, take the headset off for 10 s. The log, if the runtime says that the headset is off: `standing by`, 2 s later
+   `the game now knows that its window is minimized`; with the headset on again `the window is put back`, and it is heard.
+
+If it is silent in step 2 although the log says that the game is not told, then the game looks at `IsIconic` as well: that answer is the next one to give it.
+
 ## The switch
 
 `rubiconvr_focus.txt` next to the game's exe, one word: `on` or `off` (`#` comments). **No file means ON**:
@@ -99,6 +167,9 @@ the feature only ever acts while the headset shows the game, which is exactly wh
 focus is not the player's, so there is nothing for a flat player to turn off (with `rubiconvr_flat.txt`
 nothing is hooked at all). `off` gives the game the truth: it pauses as it always did. The mod does not
 write the file.
+
+More words, each beside `on`: `sound on` / `sound off` (off without it; the only word that also counts while the game runs), and `mouse`: the
+desktop's mouse may steer the game while its window is in front.
 
 ## Log
 
@@ -111,6 +182,7 @@ focus: in 10 s with the game in front, the game called GetForegroundWindow N, Ge
 focus: the desktop took focus; the game is kept focused (4 messages filtered, 0 calls answered)
 focus: the desktop took focus; the game is kept focused (4 messages filtered, 120 calls answered; in 1.0 s: the game asked ...; messages seen: ACTIVATEAPP 1, ACTIVATE 1, KILLFOCUS 1, NCACTIVATE 1)   (each second)
 focus: the game has the focus again after 31.4 s (4 messages filtered, 3720 calls answered, ...)
+focus: the game's window is minimized and the game knows: it is SILENT until its window is back (`sound on` in rubiconvr_focus.txt would keep its sound)
 ```
 
 The "in 10 s" line and the per-second "the game asked" counts are the evidence of **what the game polls**;
@@ -166,5 +238,6 @@ The "in 10 s" line and the per-second "the game asked" counts are the evidence o
 14. OpenXR 1.0, session states: https://registry.khronos.org/OpenXR/specs/1.0/html/xrspec.html#session-states
 15. Subclassing controls (SetWindowLongPtr, CallWindowProc): https://learn.microsoft.com/en-us/windows/win32/controls/subclassing-overview
 16. SetWindowLongPtrW: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowlongptrw
+17. WM_SIZE: https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-size
 
 No other mod's code was read; public facts only (AGENTS.md, clean room).

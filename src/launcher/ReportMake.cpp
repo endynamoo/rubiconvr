@@ -343,7 +343,7 @@ Made Make(const Folders& folders, const Lines& system) {
     }
 
     // How it was, in one page; the rest of the zip is where it comes from.
-    std::string t = "Rubicon Eyes, a tester's report\r\n\r\n";
+    std::string t = "Coral Eyes, a tester's report\r\n\r\n";
     auto line = [&t](const std::string& name, const std::string& value) { t += name + ": " + (value.empty() ? "unknown" : value) + "\r\n"; };
     char stamp[32];
     std::snprintf(stamp, sizeof(stamp), "%04u-%02u-%02u %02u:%02u:%02u", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);

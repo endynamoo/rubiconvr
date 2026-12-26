@@ -25,7 +25,7 @@
 // Pure: no Windows code, so a test can run a page without a window (tests/launcher_shell_selftest.cpp shows how):
 //     Kit kit; PlainCanvas canvas; kit.Press(canvas, size, L"Default", show);
 //
-// Written for Rubicon Eyes. What Genkō's launcher taught it (endynamoo/tsushimavr, MIT, same author, src/launcher/
+// Written for Coral Eyes. What Genkō's launcher taught it (endynamoo/tsushimavr, MIT, same author, src/launcher/
 // Launcher.cpp): one word per button, a problem's button beside the problem, the focused row scrolled into view.
 
 #include <algorithm>

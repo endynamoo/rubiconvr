@@ -1,4 +1,4 @@
-// The spatial upscaler's GPU side (upscale/SpatialPass.h). Written new for Rubicon Eyes.
+// The spatial upscaler's GPU side (upscale/SpatialPass.h). Written new for Coral Eyes.
 #include "upscale/SpatialPass.h"
 
 #include <windows.h>

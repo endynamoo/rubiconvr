@@ -128,7 +128,7 @@ void All(const std::wstring& root) {
     Check(first.ok && Verify(fs, mod).Bad().empty() && Verify(fs, mod).version == "0.1.0-rc1", "installed, whole");
     Check(Picture(fs, mod) == Picture(fs, zip), "the installed folder holds the zip's files and nothing else");
     Check(Picture(fs, game) == gameBefore, "nothing in the game's folder has changed");
-    const std::wstring link = player + L"Rubicon Eyes.lnk";
+    const std::wstring link = player + L"Coral Eyes.lnk";
     Check(MakeShortcut(mod + kLauncherFile, link) && launch::IEquals(LinkTarget(link), mod + kLauncherFile), "the shortcut points at the installed launcher");
 
     // An update while the launcher itself runs.

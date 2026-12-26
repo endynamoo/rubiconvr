@@ -1,7 +1,8 @@
 // The game's sword in the hand (src/blade/Sword.h, docs/GAME-SWORD.md): out and away for nothing, paid once by the first
 // real swing, used up after the last, and its weapon overheated as the game's own attack leaves it. The swings are the
 // blade's own (BladeFlow.h) from a hand on an AC boosting at 200 m/s; the heat plays against the game's own cooling,
-// written here as the exe has it (+0x908810), on a fake memory. Run:
+// written here as the exe has it (+0x908810), on a fake memory. All of this is `rules swing`; the other rule has
+// blade_contact_selftest. Run:
 //   build\bin\game_sword_selftest.exe
 #include <algorithm>
 #include <cmath>
@@ -33,7 +34,7 @@ bool Near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps;
 
 std::string Text(const std::string& own) {
     std::string t;
-    sw::Effective(true, own, true, "colour FF0000\n", &t);
+    sw::Effective(true, own + (own.empty() || own.back() == '\n' ? "" : "\n") + "rules swing\n", true, "colour FF0000\n", &t);
     return t;
 }
 
@@ -276,7 +277,7 @@ void File() {
           "an error names the line of the file, not of the preset");
     for (const char* s : {"swings 0", "swings 2.5", "swings", "price -1", "price nan", "pay later", "attack", "cool maybe", "mount foot", "wait 0"})
         Check(!ParseConfig(Text(s)).errors.empty(), s);
-    Check(sw::OwnText(bare).empty() && sw::OwnText("volume 1\n") == "volume 1\n", "the sound reads the file without the preset");
+    Check(sw::OwnText(bare) == "rules swing\n" && sw::OwnText("volume 1\n") == "volume 1\n", "the sound reads the file without the preset");
 }
 
 void FreeToggle() {

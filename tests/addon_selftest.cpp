@@ -281,7 +281,7 @@ void Failures() {
     const std::string zip = FakeWeb::Folder(kV) + "RubiconVR-v0.1.0-rc1-DLSS.zip";
     bad("a wrong hash: not used, said", [&](FakePc& pc) { pc.web.pages[zip][70] ^= 4; }, L"not the file we published");
     bad("no room: said before anything is fetched", [](FakePc& pc) { pc.freeBytes = 1 << 20; }, L"not enough room on C:");
-    bad("no right to write: said", [](FakePc& pc) { pc.files.unwritable.insert(install::Lower(kMod + install::kDlssStaging)); }, L"does not let Rubicon Eyes write");
+    bad("no right to write: said", [](FakePc& pc) { pc.files.unwritable.insert(install::Lower(kMod + install::kDlssStaging)); }, L"does not let Coral Eyes write");
     bad("a scanner takes a file: said", [](FakePc& pc) { pc.files.eaten.insert(install::Lower(kTheirs)); }, L"virus scanner");
     {
         FakePc pc = Installed();

@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "blade/BladeSweep.h"
 #include "blade/BladeTypes.h"
 #include "blade/Sword.h"
 
@@ -46,9 +47,26 @@ struct Config {
     float burn = 0.05f;      // of the full hit a second: a still blade that touches
     float radius = 3.5f, height = 10;  // an enemy whose size is not read, metres
     float range = 400;       // enemies further from the AC are not looked at
+    // `rules contact` of the sword's file (docs/GAME-SWORD.md): how fast the blade meets an enemy cuts, and `burn` is of a blade that went in with force.
+    bool contact = false;
+    float blow = 0.65f;      // of the full hit: the hardest contact
+    float from = 50, hard = 120;  // m/s into the enemy: the least, and a full one
+    float rest = 0.5f;       // seconds out of an enemy before a contact cuts it anew
     bool Any() const { return mode != Mode::Off || enemies; }
     bool Writes() const { return mode == Mode::On || mode == Mode::Kill; }
     float Full() const { return slash * damage; }
+    HitRules Rules() const {
+        HitRules r;
+        r.full = Full();
+        r.least = graze;
+        r.againMs = static_cast<uint32_t>(again * 1000);
+        r.burn = burn;
+        r.contact = blow;
+        r.from = from;
+        r.hard = hard;
+        r.restMs = static_cast<uint32_t>(rest * 1000);
+        return r;
+    }
 };
 
 struct ConfigParse {
@@ -76,7 +94,10 @@ inline ConfigParse ParseConfig(std::string_view text) {
     };
     const Ranged numbers[] = {{"slash", &c.slash, 1, 100000}, {"damage", &c.damage, 0, 1000}, {"width", &c.width, 0.01f, 10},
                               {"reach", &c.reach, 0, 20},     {"graze", &c.graze, 0, 1},      {"again", &c.again, 0, 10},
-                              {"burn", &c.burn, 0, 10},       {"range", &c.range, 10, 5000}};
+                              {"burn", &c.burn, 0, 10},       {"range", &c.range, 10, 5000},  {"contact", &c.blow, 0, 1},
+                              {"contact_from", &c.from, 5, 500}, {"contact_full", &c.hard, 6, 1000}, {"contact_rest", &c.rest, 0, 5}};
+    const sword::Config game = sword::ParseWords(text).config;
+    c.contact = game.on && game.contact;
     int lineNo = -sword::LinesBefore(text);
     while (!text.empty()) {
         const size_t end = text.find('\n');
@@ -138,7 +159,18 @@ inline ConfigParse ParseConfig(std::string_view text) {
     }
     if (!on) c.mode = Mode::Off, c.enemies = false;
     if (sim && c.Writes()) c.mode = Mode::Log;  // `sim`: nothing is hit
-    char s[400];
+    if (c.hard < c.from + 1) c.hard = c.from + 1;
+    char s[700];
+    if (c.contact) {
+        std::snprintf(s, sizeof(s),
+                      "%s%s%s; CONTACT CUTS: a full swing takes %.0f AP (%g x %g), a graze %g of it, again after %g s; the blade going into an enemy at %g m/s or more "
+                      "%g to %g of a swing's, full at %g m/s, anew once it was out for %g s; under that nothing; in there it burns %.0f AP a second, %.0f with the tip; "
+                      "%g m wide and %g m around; an enemy is %g m thick and %g m high unless read",
+                      ModeText(c.mode), sim ? " (sim)" : "", c.enemies ? ", enemies' AP logged" : "", c.Full(), c.slash, c.damage, c.graze, c.again, c.from, c.blow * c.graze, c.blow,
+                      c.hard, c.rest, c.Full() * c.burn, c.Full() * c.burn * BurnShare(0), c.width, c.reach, c.radius * 2, c.height);
+        r.notes = c.Any() ? s : "off";
+        return r;
+    }
     std::snprintf(s, sizeof(s),
                   "%s%s%s; a full swing takes %.0f AP (%g x %g), a graze %g of it, a still blade %g of it a second; again after %g s; "
                   "%g m wide and %g m around; an enemy is %g m thick and %g m high unless read",

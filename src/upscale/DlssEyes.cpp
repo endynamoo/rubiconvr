@@ -1,4 +1,4 @@
-// DLSS per eye: is it there, and the two features (upscale/DlssEyes.h). Written new for Rubicon Eyes from NVIDIA's DLSS
+// DLSS per eye: is it there, and the two features (upscale/DlssEyes.h). Written new for Coral Eyes from NVIDIA's DLSS
 // Programming Guide 310.6.0; no NVIDIA code here.
 #include "upscale/DlssEyes.h"
 

@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "comfort/ComfortConfig.h"
 #include "common/ShippedSwitches.h"
 #include "launcher/Ini.h"
 
@@ -52,18 +53,19 @@ struct Setting {
     Kind kind;
     const wchar_t* name;
     const wchar_t* line;               // one short sentence
-    const wchar_t* words[4] = {};      // a choice's, two to four
+    const wchar_t* words[5] = {};      // a choice's, two to five
     int least = 0, most = 1, step = 1;
     const wchar_t* unit = L"";
     As as = As::OnOff;
     bool test = false;                 // not proven in the headset yet
     Place at[3] = {};                  // one value, written to each
     int none = 1;                      // what a file means that does not say the word; -1: none of ours
-    const char* in[4] = {};            // the words as the file has them, where they are not the page's in small letters
+    const char* in[5] = {};            // the words as the file has them, where they are not the page's in small letters
 };
 
 enum class Id {
-    Upscaling, FsrMode, DlssMode, Sharpness, Edges, Spectator, World, Interface, Height, Follow, Angle, Steer, Reload, Volume, Sword, Holsters, Line, Weight, Vibration,
+    Upscaling, FsrMode, DlssMode, Sharpness, Edges, Spectator, World, Interface, Height, Vignette, Shape, Narrow, Blink, Frame, Crosses, Horizon, Turn, TurnSpeed, Steady, Rumble,
+    Follow, Angle, Steer, Reload, Volume, Sword, Holsters, Line, Weight, Vibration,
     Controllers, Count
 };
 
@@ -92,6 +94,29 @@ inline constexpr Setting kSettings[] = {
      {{L"rubiconvr_vr_ui.txt", "scale", "scale"}}, 100},
     {On::Headset, Kind::Number, L"Height", L"How tall you are, so that the magazines hang at your hips.", {}, 100, 230, 1, L" cm", As::Whole, false,
      {{L"rubiconvr_reload.txt", "height", "height"}}, 175},
+    // Comfort (docs/COMFORT.md): the words of comfort/ComfortConfig.h. The page's three cards are sets of them (kComfortKey).
+    {On::Comfort, Kind::Choice, L"Vignette", L"The edges darken while you move. It can help many, not all.", {L"Off", L"Light", L"Medium", L"Strong"}, 0, 3, 1, L"", As::Pick, true,
+     {{L"rubiconvr_comfort.txt", "vignette", "vignette"}}, 0},
+    {On::Comfort, Kind::Choice, L"Shape", L"Where the edges close. Floor keeps the ground in sight.", {L"Round", L"Sides", L"Floor"}, 0, 2, 1, L"", As::Pick, true,
+     {{L"rubiconvr_comfort.txt", "shape", "shape"}}, 0},
+    {On::Comfort, Kind::Number, L"Narrow", L"Takes this much off the left and the right of your view, all the time.", {}, 0, 30, 5, L"\u00B0", As::Whole, true,
+     {{L"rubiconvr_comfort.txt", "narrow", "narrow"}}, 0},
+    {On::Comfort, Kind::Switch, L"Blink", L"A short dark moment when you turn in steps or boost to the side.", {}, 0, 1, 1, L"", As::Named, true,
+     {{L"rubiconvr_comfort.txt", "blink", "blink", "on"}}, 0},
+    {On::Comfort, Kind::Choice, L"Frame", L"Something near you that holds still. It can help some, not all.", {L"None", L"Visor", L"Cockpit"}, 0, 2, 1, L"", As::Pick, true,
+     {{L"rubiconvr_comfort.txt", "around", "around"}}, 0},
+    {On::Comfort, Kind::Choice, L"Crosses", L"Small crosses that hang still in your room.", {L"Off", L"Moving", L"Always"}, 0, 2, 1, L"", As::Pick, true,
+     {{L"rubiconvr_comfort.txt", "crosses", "crosses"}}, 0},
+    {On::Comfort, Kind::Choice, L"Horizon", L"A thin level line all around you.", {L"Off", L"Moving", L"Always"}, 0, 2, 1, L"", As::Pick, true,
+     {{L"rubiconvr_comfort.txt", "horizon", "horizon"}}, 0},
+    {On::Comfort, Kind::Choice, L"Turn", L"The stick turns you smoothly, or in steps. Steps can help.", {L"Smooth", L"30\u00B0", L"45\u00B0", L"60\u00B0", L"90\u00B0"}, 0, 4, 1, L"", As::Pick, true,
+     {{L"rubiconvr_comfort.txt", "snap", "snap"}}, 0, {"0", "30", "45", "60", "90"}},
+    {On::Comfort, Kind::Number, L"Speed", L"How fast the stick turns you.", {}, 20, 200, 10, L" %", As::Percent, true,
+     {{L"rubiconvr_comfort.txt", "turnspeed", "turnspeed"}}, 100},
+    {On::Comfort, Kind::Switch, L"Steady", L"Takes shakes and hard landings out of your view.", {}, 0, 1, 1, L"", As::Named, true,
+     {{L"rubiconvr_comfort.txt", "steady", "steady", "on"}}, 0},
+    {On::Comfort, Kind::Number, L"Rumble", L"How strongly your hands feel the push of a boost.", {}, 0, 100, 10, L" %", As::Percent, true,
+     {{L"rubiconvr_comfort.txt", "rumble", "rumble"}}, 0},
     {On::Comfort, Kind::Switch, L"Follow", L"Your AC turns with you when you look far enough to the side.", {}, 0, 1, 1, L"", As::OnOff, false,
      {{L"rubiconvr_body_lock.txt", "mode"}}, 0},
     {On::Comfort, Kind::Number, L"Angle", L"How far to the side you look before it does.", {}, 5, 60, 5, L"\u00B0", As::Whole, false,
@@ -165,9 +190,19 @@ inline std::string SmallWord(const wchar_t* w) {
 // The `i`th word of a choice as the file has it.
 inline std::string FileWord(const Setting& s, int i) { return s.in[i] ? std::string(s.in[i]) : SmallWord(s.words[i]); }
 
+// rubiconvr_comfort.txt has a word for many, `preset light`. Here as the single ones it stands for; the last word counts, as in the mod.
+inline constexpr std::wstring_view kComfortFile = L"rubiconvr_comfort.txt";
+inline bool IsComfort(const Place& at) { return at.file && at.file == kComfortFile; }
+inline std::string SpellComfort(std::string_view text) {
+    const comfort::Config c = comfort::ParseConfig(text).config;
+    return comfort::Words(c.on ? c : comfort::Config{});
+}
+
 // What the file's text says, as the setting counts it: the last word on it. The text must be there (a part whose switch is not there is off).
 inline int ValueIn(const Setting& s, const Place& at, std::string_view text) {
     int value = s.none;
+    std::string spelled;
+    if (IsComfort(at)) text = spelled = SpellComfort(text);
     if (s.as == As::OnOff) {
         detail::Lines(text, [&](const std::vector<std::string>& w) {
             if (w.size() != 1 || (w[0] != "on" && w[0] != "off")) return;
@@ -291,7 +326,8 @@ inline std::string Choose(std::string ini, const Setting& s, const Parts& parts,
     for (const Place& at : s.at) {
         if (!at.file) continue;
         std::string without;
-        const bool there = TextOf(at, parts, "", &without);
+        // Without this choice. Of the others in the same file only a preset says anything about it.
+        const bool there = TextOf(at, parts, IsComfort(at) ? Unset(ini, KeyOf(at)) : std::string(), &without);
         if (there && ValueIn(s, at, without) == value) ini = Unset(ini, KeyOf(at));
         else ini = ini::Set(ini, KeyOf(at), LineFor(s, at, value));
     }
@@ -310,6 +346,9 @@ inline std::string Upscale(std::string ini, const Parts& parts, int to) {
     return ini;
 }
 
+inline constexpr const char* kComfortKey = "comfort.preset";
+inline constexpr const char* kComfortCard[] = {"off", "light", "strong"};
+
 // ... and once they pressed Default on a page.
 inline std::string Defaults(std::string ini, On page) {
     for (const Setting& s : kSettings) {
@@ -317,7 +356,25 @@ inline std::string Defaults(std::string ini, On page) {
         for (const Place& at : s.at)
             if (at.file) ini = Unset(ini, KeyOf(at));
     }
-    return ini;
+    return page == On::Comfort ? Unset(ini, kComfortKey) : ini;
+}
+
+// The Comfort page's three cards: 0 Off, 1 Light, 2 Strong (comfort::Preset); -1: a mix of the pilot's own. The page shows a card as lit when everything
+// under it is as the card has it, whoever wrote it.
+inline int ComfortCard(const Parts& parts, std::string_view ini) {
+    std::string text;
+    if (!TextOf(Of(Id::Vignette).at[0], parts, ini, &text)) return 0;
+    const std::string now = SpellComfort(text);
+    for (int i = 0; i < 3; ++i)
+        if (now == comfort::Words(comfort::Preset(i))) return i;
+    return -1;
+}
+// ... and one of them picked: one line, before any single choice that comes after it.
+inline std::string PickComfort(std::string ini, const Parts& parts, int card) {
+    for (const Setting& s : kSettings)
+        if (IsComfort(s.at[0])) ini = Unset(ini, KeyOf(s.at[0]));
+    ini = Unset(ini, kComfortKey);
+    return ComfortCard(parts, ini) == card ? ini : ini::Set(ini, kComfortKey, std::string("preset ") + kComfortCard[card]);
 }
 
 }  // namespace rv::settings

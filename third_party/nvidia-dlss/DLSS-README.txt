@@ -1,6 +1,6 @@
 NVIDIA DLSS FOR RUBICON EYES (A TEST)
 
-This is an optional add-on for the VR mod Rubicon Eyes. It lets an NVIDIA RTX card draw the picture for your headset with
+This is an optional add-on for the VR mod Coral Eyes. It lets an NVIDIA RTX card draw the picture for your headset with
 NVIDIA DLSS or DLAA. Without it, and on every other card, the mod works as ever.
 
 
@@ -23,8 +23,8 @@ In rubiconvr.log, the line that begins with "upscaling:" says whether DLSS draws
 
 WHOSE IT IS
 
-Rubicon Eyes is free and open source (MIT licence). This add-on is not. NVIDIA's software belongs to NVIDIA Corporation and
-is here under the NVIDIA RTX SDKs License. You may use it with Rubicon Eyes on a PC with an NVIDIA graphics card. You may
+Coral Eyes is free and open source (MIT licence). This add-on is not. NVIDIA's software belongs to NVIDIA Corporation and
+is here under the NVIDIA RTX SDKs License. You may use it with Coral Eyes on a PC with an NVIDIA graphics card. You may
 not pass it on, use it by itself, change it, take it apart, or remove its notices. NVIDIA may update it over the internet.
 
 This software contains source code provided by NVIDIA Corporation.

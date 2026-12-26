@@ -40,6 +40,7 @@
 #include "bridge/LifeObjects.h"
 #include "bridge/Objects.h"
 #include "camwrite/FaceLook.h"
+#include "comfort/TurningLive.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/NewestBox.h"
@@ -913,6 +914,14 @@ lockon::Steer g_steerWas = lockon::Steer::None;
 bool g_stillWas = false, g_targetWas = false;
 // --- end Lock-on ---
 
+std::atomic<bool> g_blOn{false};  // for TurnsAfterHead
+std::atomic<float> g_blStart{15}, g_blDone{3};
+void TellBodyLock() {
+    g_blStart.store(g_blCfg.threshold, std::memory_order_relaxed);
+    g_blDone.store(g_blCfg.release, std::memory_order_relaxed);
+    g_blOn.store(g_blCfg.on, std::memory_order_release);
+}
+
 void PollBodyLock(uint64_t now) {
     static uint64_t lastCheck = 0;
     if (now - lastCheck < 250) return;
@@ -924,11 +933,13 @@ void PollBodyLock(uint64_t now) {
     g_blText = text;
     if (!has) {
         g_blCfg = bodylock::Config{};
+        TellBodyLock();
         Log("turn: %ls is gone: body lock OFF (the view turns from the mech's front again)", bodylock::kFile);
         return;
     }
     const bodylock::ConfigParse p = bodylock::ParseConfig(text);
     g_blCfg = p.config;
+    TellBodyLock();
     Log("turn: %ls: %s%s%s", bodylock::kFile, p.notes.c_str(), p.errors.empty() ? "" : "; IGNORED: ", p.errors.c_str());
 }
 
@@ -1038,6 +1049,7 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, const LockReads& lr,
         in.align = (vrPad.buttons & padmap::kLeftThumb) != 0;
         in.haveFrame = lr.frameOk;
         in.frame = lr.frame;
+        comfort::turning::Before(now, lockon::Locked(g_steer.by()), &in);  // --- Comfort: snap turns, the turning speed (docs/COMFORT.md) ---
         lockon::SteerIn si;
         si.flagOk = lr.flagOk;
         si.flag = lr.flag;
@@ -1061,6 +1073,7 @@ bool BodyLockTick(uint64_t now, bool mechOk, float mechDeg, const LockReads& lr,
     const bool down = player && life.Look(player, bridge::ReadLife(bridge::Mem(), player)) == 1;
     if (bridge::g_playerDown.exchange(down, std::memory_order_relaxed) != down && down) Log("turn: the AC is destroyed: the sticks are the game's own again");
     if (down) o = bodylock::LetGo(o);
+    comfort::turning::After(now, mechDeg, in, o, g_bl);  // --- Comfort ---
     turninject::Publish(o.inject, static_cast<uint32_t>(now));
     stickframe::PublishMove(o.move, static_cast<uint32_t>(now));
     stickframe::PublishHold(o.hold, o.pass, static_cast<uint32_t>(now));
@@ -1455,7 +1468,9 @@ DWORD WINAPI AnchorThread(void*) {
                             s.anchor.hasViewYaw = true;
                             s.anchor.viewYaw = lockYawDeg * 0.017453292f;
                             s.anchor.live.yawDeg = tunedYaw;
+                            s.anchor.stepped = comfort::turning::Stepped();  // --- Comfort ---
                             s.anchor.live.baseFollows = g_bl.follows();
+                            s.anchor.live.baseShare = g_bl.share();
                             s.anchor.live.baseTurn = g_bl.turning();
                         }
                     } else {
@@ -1551,7 +1566,7 @@ void Start() {
     g_probe = g_probeLog != nullptr;
     Log("body: %ls is there: the body probe %s (read-only, %ls)", kProbeFile, g_probe ? "ON" : "could not open its log",
         kProbeLog);
-    PLog("Rubicon Eyes body probe (docs/VRIK-BODIES.md 6, V1; docs/AC-EYES.md). Read-only.");
+    PLog("Coral Eyes body probe (docs/VRIK-BODIES.md 6, V1; docs/AC-EYES.md). Read-only.");
     StartThreads();
 }
 
@@ -1650,6 +1665,10 @@ bool Peek(Anchor* out, const char** why) {
     }
     *out = s.anchor;
     return true;
+}
+
+HeadTurn TurnsAfterHead() {
+    return {g_blOn.load(std::memory_order_acquire), g_blStart.load(std::memory_order_relaxed), g_blDone.load(std::memory_order_relaxed)};
 }
 
 }  // namespace rv::acEyes

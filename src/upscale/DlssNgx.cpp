@@ -1,7 +1,7 @@
 // NVIDIA NGX behind the table of upscale/DlssApi.h (docs/DLSS.md). Only in the add-on rubiconvr_dlss.dll (RUBICONVR_DLSS=ON), against NVIDIA's own
 // headers and static library, which lie outside this repository (tools/fetch_dlss_sdk.ps1) and are under NVIDIA's licence.
 // The calls and their order are the DLSS Programming Guide 310.6.0's (sections named), the parameters go through NVIDIA's
-// own helpers (nvsdk_ngx_helpers.h). Written new for Rubicon Eyes.
+// own helpers (nvsdk_ngx_helpers.h). Written new for Coral Eyes.
 #include "upscale/DlssNgx.h"
 
 #ifndef RUBICONVR_DLSS

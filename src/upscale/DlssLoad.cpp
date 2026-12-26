@@ -1,4 +1,4 @@
-// The DLSS add-on from the mod's side (upscale/DlssLoad.h). Written new for Rubicon Eyes; no NVIDIA code here.
+// The DLSS add-on from the mod's side (upscale/DlssLoad.h). Written new for Coral Eyes; no NVIDIA code here.
 #include "upscale/DlssLoad.h"
 
 #include "common/Guarded.h"

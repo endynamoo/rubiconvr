@@ -31,8 +31,8 @@ $Dir = (Resolve-Path $Dir).Path
 if (-not $Repo) { $Repo = $root }
 
 # --- What we ship -----------------------------------------------------------------------------
-$product = 'Rubicon Eyes (RubiconVR)'
-$company = 'Rubicon Eyes'
+$product = 'Coral Eyes (RubiconVR)'
+$company = 'Coral Eyes'
 $ours = [ordered]@{
     'RubiconVR.exe' = @{
         Dll = $false; Icon = $true; Cet = $true

@@ -44,7 +44,7 @@ class Shell final : public Host {
 public:
     explicit Shell(bool picture) : picture_(picture) {
         if (picture_) {
-            places_ = {L"Rubicon Eyes\\", L"Game\\", L"Data\\"};  // no drive: the release check looks for the build PC's folders
+            places_ = {L"Coral Eyes\\", L"Game\\", L"Data\\"};  // no drive: the release check looks for the build PC's folders
         } else {
             places_.launcher = start::ExeDir();
             places_.data = start::DataDir();
@@ -384,7 +384,7 @@ int Shell::Run(HINSTANCE instance, const std::wstring& page) {
     if (!canvas.Ready()) {
         start::Log("window: Direct2D or DirectWrite is missing");
         MessageBoxW(nullptr, L"This PC has no Direct2D, which this window is drawn with. Install the newest Windows updates, then try again.",
-                    L"Rubicon Eyes", MB_ICONINFORMATION);
+                    L"Coral Eyes", MB_ICONINFORMATION);
         return 1;
     }
 
@@ -402,7 +402,7 @@ int Shell::Run(HINSTANCE instance, const std::wstring& page) {
     MONITORINFO monitor{sizeof(monitor)};
     GetMonitorInfoW(MonitorFromPoint(pointer, MONITOR_DEFAULTTOPRIMARY), &monitor);
     const RECT& free = monitor.rcWork;
-    if (!CreateWindowExW(0, name.c_str(), L"Rubicon Eyes", WS_OVERLAPPEDWINDOW, free.left, free.top, 100, 100, nullptr, nullptr, instance, this)) {
+    if (!CreateWindowExW(0, name.c_str(), L"Coral Eyes", WS_OVERLAPPEDWINDOW, free.left, free.top, 100, 100, nullptr, nullptr, instance, this)) {
         start::Log("window: CreateWindowExW failed (error %lu)", GetLastError());
         return 1;
     }
@@ -505,6 +505,7 @@ std::wstring ShotPage(const ShellWords& words) {
         names.push_back(std::wstring(L"Home.") + stage);
     }
     names.push_back(L"Controls.Index"), names.push_back(L"Controls.Frame");
+    names.push_back(L"Comfort.Strong"), names.push_back(L"Comfort.Mix");
     for (const std::wstring& name : names) {
         for (int percent : {100, 150, 200}) {
             said += ShotOne(shell, name, folder + name + L"-" + std::to_wstring(percent) + L".png", words, percent);

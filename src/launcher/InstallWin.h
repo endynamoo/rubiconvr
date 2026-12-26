@@ -31,7 +31,7 @@ public:
 // %LOCALAPPDATA%\Programs\RubiconVR\. Empty when Windows does not tell.
 std::wstring ModFolder();
 std::wstring SavesFolder();   // %APPDATA%\ArmoredCore6\ .
-std::wstring ShortcutPath();  // "Rubicon Eyes.lnk" in this user's Start menu
+std::wstring ShortcutPath();  // "Coral Eyes.lnk" in this user's Start menu
 
 std::wstring StampNow();  // "20261224-120000"
 

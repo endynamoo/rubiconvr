@@ -1,6 +1,6 @@
 # Can I trust these files?
 
-Rubicon Eyes is open source. Both our programs are built by GitHub from the public code, never on someone's PC, and
+Coral Eyes is open source. Both our programs are built by GitHub from the public code, never on someone's PC, and
 you can check that yours are that build. One file is not: the recorded sounds, which hold no program.
 
 ## What the files are

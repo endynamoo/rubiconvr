@@ -1,4 +1,4 @@
-# Controls: Rubicon Eyes
+# Controls: Coral Eyes
 
 For the Quest 3's Touch controllers; [what others call these buttons](#on-other-controllers) is near the end. The launcher's **Controls** page shows the same, in the words of the controllers you pick there. Back to the [README](README.md).
 
@@ -34,7 +34,7 @@ Dropping a weapon has no button yet.
 | Look around | You see out of your AC's head. Look more than about 15 degrees to the side and your AC turns after you |
 | Look up or down in an assault boost | You climb or dive |
 | Step around your room | Your view moves with you |
-| Swing with the sword drawn | One strike, where the blade goes. At an enemy in range the swing carries you all the way there; the harder you swing, the harder the push. Drawing it costs nothing, the swing does |
+| Swing or stab with the sword drawn | One strike, where the blade goes: cut with it, or drive it straight ahead. At an enemy in range the swing carries you all the way there; the harder you swing, the harder the push. Drawing it costs nothing, the swing does |
 | Reach back over your shoulder and squeeze the grip | Stows the weapon in that hand on your back. The same again draws it |
 
 ## Reload with your hands

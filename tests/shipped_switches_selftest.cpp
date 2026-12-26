@@ -32,6 +32,7 @@
 #include "camwrite/CamConfig.h"
 #include "camwrite/StereoConfig.h"
 #include "carry/CarryConfig.h"
+#include "comfort/ComfortConfig.h"
 #include "common/Switches.h"
 #include "launcher/GraphicsConfig.h"
 #include "launcher/SettingsStart.h"
@@ -45,6 +46,12 @@
 #include "reload/SoundWatch.h"
 #include "reload/WellMath.h"
 #include "slash/SlashConfig.h"
+#include "sparks/SparkConfig.h"
+#include "boom/BoomConfig.h"
+#include "platform/FocusRules.h"
+#include "reload/SignConfig.h"
+#include "wreck/EnemyDraws.h"
+#include "wreck/PieceConfig.h"
 #include "spectator/SpectatorConfig.h"
 #include "ui/IconFind.h"
 #include "ui/IconTable.h"
@@ -98,9 +105,15 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_sword.txt", "hits kill\nenemies\nswing_from 55\nswing_sweep 6\nslowmo on\n"},
     {L"rubiconvr_sword_push.txt", "on\nlog\nprobe\n"},
     {L"rubiconvr_sword_slash.txt", ""},
+    {L"rubiconvr_sparks.txt", ""},
+    {L"rubiconvr_wreck.txt", "break\nstab tear\nslip 5.5\napart 1.2\nstand 0.45\nnudge 1.6\nburst 13\n"},
+    {L"rubiconvr_boom.txt", ""},
+    {L"rubiconvr_reload_sign.txt", ""},
+    {L"rubiconvr_focus.txt", "sound on\n"},
     {L"rubiconvr_weight.txt", "light\n"},  // not in run78: the owner's choice after run89
     {L"rubiconvr_icons.txt", "on\n"},  // not run78's: from the evening of that day
     {L"rubiconvr_spectator.txt", "off\n"},  // newer than run78, and off: as it was then
+    {L"rubiconvr_comfort.txt", "preset off\n"},  // the same
 };
 
 // Beside the game too, and nothing ships for them. `same`: without the file it is as with it. `ours`: it only looks and writes for us.
@@ -279,6 +292,10 @@ void Parsers() {
         Check(p.errors.empty() && !p.config.on, "spectator: the window is the game's own until somebody asks");
     }
     {
+        const comfort::ConfigParse p = comfort::ParseConfig(Ships(L"rubiconvr_comfort.txt"));
+        Check(p.errors.empty() && !comfort::Asks(p.config), "comfort: the view is as it was until somebody asks");
+    }
+    {
         const carry::ConfigParse p = carry::ParseConfig(Ships(L"rubiconvr_holsters.txt"));
         Check(p.errors.empty() && p.others.empty() && p.config.on && !p.config.sim, "holsters: on");
     }
@@ -299,6 +316,27 @@ void Parsers() {
     {
         const slash::ConfigParse p = slash::ParseConfig(Ships(L"rubiconvr_sword_slash.txt"));
         Check(p.errors.empty() && p.config.on, "sword_slash: on with an empty text");
+    }
+    {
+        const sparks::ConfigParse p = sparks::ParseConfig(Ships(L"rubiconvr_sparks.txt"));
+        Check(p.errors.empty() && p.config.on, "sparks: on with an empty text");
+    }
+    {
+        const wreck::PieceParse p = wreck::ParsePieces(Ships(L"rubiconvr_wreck.txt"));
+        const wreck::draws::Words w = wreck::draws::ParseWords(Ships(L"rubiconvr_wreck.txt"));
+        Check(p.errors.empty() && w.unknown.empty() && w.breaks && w.pieces && !w.probe && !w.copy && p.config.stab == wreck::StabDoes::Tear, "wreck: enemies come apart, no probe: " + p.errors + w.unknown);
+    }
+    {
+        const boom::ConfigParse p = boom::ParseConfig(Ships(L"rubiconvr_boom.txt"));
+        Check(p.errors.empty() && p.config.on && !p.config.deaths && p.config.test == boom::Test::No, "boom: on, and it waits for the breaking bodies to call");
+    }
+    {
+        const reload::sign::ConfigParse p = reload::sign::ParseConfig(Ships(L"rubiconvr_reload_sign.txt"));
+        Check(p.errors.empty() && p.config.test == reload::sign::Picture::None, "reload_sign: on with an empty text");
+    }
+    {
+        const focus::ParseResult p = focus::Parse(Ships(L"rubiconvr_focus.txt"));
+        Check(p.errors.empty() && p.config.on && p.config.sound, "focus: on, and the sound stays");
     }
     {
         std::string errors;
@@ -408,7 +446,7 @@ void Rules() {
     Check(ShortName(reload) == "reload" && ShortName(L"rubiconvr_sword_push.txt") == "sword_push", "the short names");
     Check(ShortName(L"rubiconvr_.txt").empty() && ShortName(L"other.txt").empty() && ShortName(L"rubiconvr_reload.txt.off").empty(), "no other name has one");
 
-    const char* const ini = "; Rubicon Eyes launcher\r\nscale=120\r\nreload.mode = off\r\nReload.haptics=haptics 0.5\r\nreloader.x=no\r\n"
+    const char* const ini = "; Coral Eyes launcher\r\nscale=120\r\nreload.mode = off\r\nReload.haptics=haptics 0.5\r\nreloader.x=no\r\n"
                             "holsters.on=on\r\nreload.=none\r\nreload.empty=\r\n#reload.no=no\r\n";
     Check(ChoicesFor(ini, reload) == "off\nhaptics 0.5\n", "the choices for one file, each a line: " + ChoicesFor(ini, reload));
     Check(ChoicesFor(ini, L"rubiconvr_holsters.txt") == "on\n", "another file's are its own");

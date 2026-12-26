@@ -49,7 +49,7 @@ inline Stand ExampleStand(Stage stage) {
             s.findings[3].level = Level::Wait, s.findings[3].text = L"Not installed yet";
             break;
         case Stage::NotInstalled:
-            s.line = L"Puts Rubicon Eyes on this PC. The game's own files are not changed, and your saves are backed up before each start.";
+            s.line = L"Puts Coral Eyes on this PC. The game's own files are not changed, and your saves are backed up before each start.";
             s.big = {L"Install", nothing};
             s.findings[3].level = Level::Wait, s.findings[3].text = L"Not installed yet";
             break;
@@ -95,7 +95,7 @@ public:
         std::function<Start(const std::function<void(const std::wstring&)>& say)> start;
         std::function<void()> beforeStart;  // the pages save
         std::function<void()> ended;        // the game has ended
-        std::wstring name, version;         // "Grid 135 Cleanup", "Alpha release candidate 1  ·  0.1.0"
+        std::wstring name, version;         // "v0.1.0: Another Fried Merc", "Alpha  ·  2eda438"
         FrontParts front;
     };
 
@@ -159,9 +159,9 @@ public:
         }
 
         kit.Begin(L"stand", {top.x - 8, top.y - 8, text + 16, top.h + 16}, false, 8, 8);
-        kit.Say(L"Rubicon Eyes", look::kText, Type::Title);
+        kit.Say(L"Coral Eyes", look::kText, Type::Title);
         kit.Space(6);
-        kit.Say(parts_.name, look::kText, Type::Head);
+        kit.Say(parts_.name, look::kText, Type::Strong);  // as it is written, not in capitals
         kit.Space(4);
         kit.Say(parts_.version, look::kDim, Type::Small);
         kit.Space(30);

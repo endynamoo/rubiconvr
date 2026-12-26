@@ -1,5 +1,5 @@
 // rubiconvr_dlss.dll: NVIDIA's NGX behind one table (upscale/DlssAddon.h, docs/DLSS.md "The add-on"). Only with RUBICONVR_DLSS=ON, and never in
-// the mod itself. Written new for Rubicon Eyes; NVIDIA's library is linked in and is under NVIDIA's licence.
+// the mod itself. Written new for Coral Eyes; NVIDIA's library is linked in and is under NVIDIA's licence.
 #include "upscale/DlssAddon.h"
 
 #include <windows.h>

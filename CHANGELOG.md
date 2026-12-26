@@ -1,10 +1,61 @@
 # Changelog
 
-Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest first. Every pull request that lands something adds its line here.
+Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first (until December 26, 2026 it was called Rubicon Eyes, and the older entries still say so). Every pull request that lands something adds its line here.
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-26, day five
+
+**v0.1.2: Rubicon Eyes is now Coral Eyes.**
+
+- ✅ **Enemies come apart.** Kill one with the sword, and the cut goes through its own mesh along your real swing. Stab it, and it falls in two around the hole. Shoot it down, and it bursts into its own
+  parts. Seen on mechs, a rolling tank and the great gun turrets of the Wall. 🧪 In that mission most of the small mechs still blew up in one piece, and so did the boss: both are mended, and
+  the mending is untested in the headset ([docs/WRECK.md](docs/WRECK.md#joined-break)).
+- ✅ **A sword that cuts whatever it goes through.** Hold it out and boost through an enemy: how fast the blade meets them is what counts, your arm, your AC or theirs. No more waiting after a
+  swing: the sword costs energy while it is out instead, so put it away when you are done. 🧪 Leave it in, and it burns them until you pull it out. An idea by joeyohannes, game designer; `rules swing` in
+  `rubiconvr_sword.txt` brings the old rules back ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
+- ✅ **Bigger explosions when an enemy dies.** Around the game's own: a rolling ball of fire with real depth in both eyes that turns to black smoke, dust that runs out along the ground, and glowing
+  splinters that draw smoke and jump off the floor. A cut or a stab gets a small one at the wound, then the big one. Never more than three flashes a second ([docs/BOOM.md](docs/BOOM.md)).
+- ✅ **A sign at each gun that wants a reload.** A small picture beside the gun, for the corner of your eye: how many rounds are left when it gets low, an amber ring when it is empty, and what to do
+  next, the magazine and then the part on top. It goes at once when the gun is loaded, and never stands in your line of fire ([docs/RELOAD.md](docs/RELOAD.md#the-sign-at-the-gun)).
+- ✅ **Comfort for fast flight.** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you play. The mod measures how much
+  your view is moved by anything but your own head: a start, a stop or a turn counts much, a long steady boost little ([docs/COMFORT.md](docs/COMFORT.md)).
+- ✅ **A view that closes while the AC throws you about.** Light, medium or strong; round, only the sides, or with the ground left in sight. Your own head never closes it. You can also take up to 30
+  degrees off either side for good, and have a short dark at snap turns and quick boosts ([docs/COMFORT.md](docs/COMFORT.md#the-view)).
+- ✅ **Things that stand still with you while the world flies past.** A cockpit around your seat, or a helmet's visor; thin crosses in the air, and a level horizon. They come up while you fly, and leave
+  the middle of your view free. Turn your head until the mech comes round after you, and the cockpit comes round with it ([docs/COMFORT.md](docs/COMFORT.md#the-anchors)).
+- ✅ **Snap turns, and 🧪 a turning speed of your own (untested in the headset).** Flick the right stick, and your view turns by a step at once; your AC comes after it while your view stays
+  where it is. Or keep turning smoothly, slower or faster. Both are off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#turning)).
+- 🧪 **Softer landings for your eyes, a sword lunge that begins and ends softly, and the push of a boost in your hands (untested in the headset).** `steady` lets a fall end softly instead of in a single
+  picture, and the lunge gather speed over a few frames; `rumble` is a soft hum in the hand a push comes from. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
+- 🧪 **The game keeps its sound while its window is minimized (untested in the headset).** You go on hearing it for as long as you wear the headset ([docs/BACKGROUND-FOCUS.md](docs/BACKGROUND-FOCUS.md#the-sound)).
+- ✅ **The Wall is finished in VR, boss and all.** The fifth mission we played, and the third we won. The boss fell to the sword.
+- **A new name, and a new team.** Coral Eyes works together with [Coral Vision](https://www.nexusmods.com/armoredcore6firesofrubicon/mods/392). Your settings stay, and your launcher updates as before.
+
+## 2026-12-25, day four
+
+**For v0.1.2:**
+
+- ✅ **Stabs.** Drive the sword straight ahead with your own arm: it counts as a strike, like a swing, and carries you to the enemy in range. It has its own light, sound and
+  kick in the hand: a lance along the blade, a ring that bursts around the point, and sparks that come back at you out of the wound ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
+- 🧪 **Enemies that come apart, step one: a look at how the game draws them (untested in the headset).** Behind `rubiconvr_wreck.txt`, for our own tests: it writes to the log
+  which draws are an enemy's, what its mesh is made of, and what goes on being drawn after it dies. Nothing in the picture changes ([docs/WRECK.md](docs/WRECK.md)).
+- 🧪 **... step two: an enemy drawn in pieces (untested in the headset, and nothing breaks one yet).** Its own meshes, with the game's materials, light and shadows in both eyes, the cuts
+  glowing and cooling; when the game stops drawing the body, the pieces stay ([docs/WRECK.md](docs/WRECK.md#a-body-taken-and-drawn-in-pieces)).
+- 🧪 **... step two: how they come apart (not in the picture yet, untested in the headset).** The sword's cut goes through the whole mech along your real swing, the top slides off
+  and the legs buckle; a stabbed one stands with a glowing hole and folds; one shot down bursts into its own parts. Worked out and tested on a made-up mech
+  ([docs/WRECK.md](docs/WRECK.md#the-break-and-the-motion)).
+- ✅ **Sparks fly where your sword meets metal:** along your cut at a hit, all around at a kill, where they hang in the slow motion, and back along the blade at a stab. A stream of them
+  follows the blade while it is in an enemy, or drags along the ground or a wall, and your hand feels it grind. Brought over from Genkō, and made for a machine 10 m tall. On from the start; `off` in `rubiconvr_sparks.txt` turns them off
+  ([docs/SPARKS.md](docs/SPARKS.md)).
+- 🧪 **The sword's light in the ground (untested in the headset).** With the tip in the ground or in a wall, a hard dark disc stood around the buried part. Now only what you see of the blade
+  shines, softly, on everything around it ([docs/BLADE.md](docs/BLADE.md)).
+
 ## 2026-12-24, day three
+
+**After the Alpha, for v0.1.2:**
+
+- ✅ **The launcher's front page has the release's name,** out of the version number: "v0.1.0: Another Fried Merc". The Alpha itself still says "Grid 135 Cleanup" there.
 
 **The Alpha, v0.1.0, "Another Fried Merc".**
 

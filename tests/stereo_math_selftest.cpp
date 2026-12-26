@@ -94,7 +94,7 @@ int main() {
 
     // ---- Eye size
     {
-        Check(ScaleFromIni("; Rubicon Eyes launcher\nscale=120\n") == 120, "ini: scale=120");
+        Check(ScaleFromIni("; Coral Eyes launcher\nscale=120\n") == 120, "ini: scale=120");
         Check(ScaleFromIni("  # c\r\nother=5\r\n scale = 70 \r\n") == 70, "ini: spaces, CRLF, other keys");
         Check(ScaleFromIni("scale=85") == 90, "ini: 85 to the nearest 10");
         Check(ScaleFromIni("scale=300") == 200 && ScaleFromIni("scale=10") == 50, "ini: clamped to 50..200");

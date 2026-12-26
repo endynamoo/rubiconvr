@@ -4,7 +4,7 @@
 // without case, ';' or '#' comments, [sections] ignored (one flat list). Writing a value keeps every
 // other line as it was. No Windows code: tests/launcher_selftest.cpp covers it.
 //
-//   ; Rubicon Eyes launcher
+//   ; Coral Eyes launcher
 //   scale=100
 
 #include <cctype>

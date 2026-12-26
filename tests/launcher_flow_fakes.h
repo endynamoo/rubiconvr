@@ -97,7 +97,7 @@ struct FakePc : Pc {
     std::string Version() override { return version; }
     std::wstring ModFolder() override { return kMod; }
     std::wstring SavesFolder() override { return kSaves; }
-    std::wstring Shortcut() override { return L"C:\\Menu\\Rubicon Eyes.lnk"; }
+    std::wstring Shortcut() override { return L"C:\\Menu\\Coral Eyes.lnk"; }
     std::wstring Stamp() override { return L"20261224-120000"; }
     std::wstring Profile() override { return L"C:\\Users\\Ana Mar\u00EDa"; }
     void Gather(const ui::Places& at, preflight::Facts* f) override {

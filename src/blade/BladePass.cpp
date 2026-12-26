@@ -175,7 +175,7 @@ bool Pass::MakeAll(ID3D12Device* device, const char** what) {
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].DescriptorTable.NumDescriptorRanges = 1;
     params[1].DescriptorTable.pDescriptorRanges = &range;
-    params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;  // the beam's corners look which part of it is seen
     D3D12_ROOT_SIGNATURE_DESC rd{};
     rd.NumParameters = 2;
     rd.pParameters = params;
@@ -324,7 +324,7 @@ void Pass::Record(Slot& s, int index, const EyePicture& to, const BeamShot* shot
     if (to.timed) list->EndQuery(times_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, query);
 
     // The picture becomes the target; the scene's depth becomes readable, unless it is already.
-    constexpr uint32_t kReadable = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    constexpr uint32_t kReadable = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     const bool turnDepth = to.depth && !(to.depthState & kReadable);
     D3D12_RESOURCE_BARRIER bars[2];
     UINT n = 0;

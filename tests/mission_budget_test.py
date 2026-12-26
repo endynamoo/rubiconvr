@@ -54,7 +54,7 @@ def run(logs, *args):
         for name, lines in logs.items():
             os.mkdir(os.path.join(folder, name))
             with open(os.path.join(folder, name, "rubiconvr.log"), "w", encoding="utf-8") as f:
-                f.write("Rubicon Eyes (RubiconVR)\n" + "\n".join(lines) + "\n")
+                f.write("Coral Eyes (RubiconVR)\n" + "\n".join(lines) + "\n")
         code = budget.main([os.path.join(folder, a, "rubiconvr.log") if a in logs else a for a in args], out.append)
     return code, "\n".join(out)
 

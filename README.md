@@ -1,8 +1,8 @@
-# Rubicon Eyes: the Armored Core 6 VR mod
+# Coral Eyes: the Armored Core 6 VR mod
 
-**The Alpha (v0.1.0), "Another Fried Merc", December 24, 2026** · Total working hours: **34.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 2026)
+**The Alpha, v0.1.2, December 26, 2026** · Total working hours: **34.8** (4 on December 21, 16.5 on December 22, 7.3 on December 23, 6 on December 24, 1 on December 25, 2026)
 
-**Armored Core 6 in full VR, on PC, and you can download it now.** Rubicon Eyes is a free VR mod for Armored Core VI: Fires of
+**Armored Core 6 in full VR, on PC, and you can download it now.** Coral Eyes is a free VR mod for Armored Core VI: Fires of
 Rubicon (AC6). You see the planet from your AC's own head, in true stereo 3D with 6DOF head tracking, and you fight your
 way: look to aim with the game's own controls, or point the gun, swing the sword and load the magazine with your own hands. The HUD and menus are on a curved screen in front of you.
 
@@ -15,7 +15,25 @@ way: look to aim with the game's own controls, or point the gun, swing the sword
   us how yours does.
 - **Is it free? Can I play online?** It is free, and for offline play only.
 
-## 🎮 The Alpha is out: "Another Fried Merc", with two ways to play
+## 🪸 New name, new team
+
+**Rubicon Eyes is now Coral Eyes.** We have teamed up with the maker of **[Coral Vision](https://www.nexusmods.com/armoredcore6firesofrubicon/mods/392)**, the graphics mod that brings NVIDIA DLSS to Armored Core 6 on a screen. They bring the
+vision, we bring the eyes: two mods, one crew. Nothing changes for you: the same mod, the same download, and your launcher updates as before. (Coral Vision is for playing on a
+screen. Nobody has tried both at once yet.)
+
+**Next stop: the beta, in about two weeks.**
+
+## ⚔ New in v0.1.2: cut them in half
+
+- **Enemies come apart where you hit them.** Swing the sword, and the cut goes through the mech along your own swing. Stab it, and it breaks around the hole. Shoot it down, and it bursts into its parts.
+- **The sword cuts what it touches.** Hold it out and fly through somebody. No cooldown any more: it costs energy while it is out.
+- **Stabs, sparks and much bigger explosions.**
+- **A small sign beside each gun** says when it is empty, and what to do.
+- **Motion sick?** The new **Comfort** page has snap turns, a view that closes while you boost, a cockpit or visor that stands still with you, and more. They can help; try what works for you.
+
+**You have the mod already?** Open the launcher's **Update** page.
+
+## 🎮 Two ways to play
 
 **Do you want the game as it is, in VR? Or a game made for VR?** You choose your **Play mode** on the launcher's front page, also while you play:
 
@@ -31,7 +49,7 @@ Both have the same VR: your AC's real head as the camera, true stereo 3D, and th
 
 **[▶ Watch a whole mission in ten minutes: "We Went Back for the Boss"](https://www.youtube.com/watch?v=22GZhOotOgs)**
 
-**You have the mod already?** Open the launcher's **Update** page. New here? **[Download it](https://github.com/endynamoo/rubiconvr/releases)**, and begin with Hybrid.
+New here? **[Download it](https://github.com/endynamoo/rubiconvr/releases)**, and begin with Hybrid.
 
 🧪 means that it is built, and nobody has tried it in the headset yet. **Do you fly with sticks?** You need no other program for them: the launcher shows what each button does, and you
 press **Set** to change it. [Tell us which ones you have, and how it goes](https://github.com/endynamoo/rubiconvr/issues/new/choose).
@@ -39,7 +57,19 @@ press **Set** to change it. [Tell us which ones you have, and how it goes](https
 ## Seen in the headset
 
 Six clips, all watched in the headset: one eye's view from the game's window, recorded on the PC. Bright flashes are softened.
-**[▶ All 39 clips and pictures: CLIPS.md](CLIPS.md)**
+**[▶ All 41 clips and pictures: CLIPS.md](CLIPS.md)**
+
+**Cut it in half.** One swing in the AC test, and the cut goes through the mech's own armour. The top slides off, the legs fold, and the pieces lie there until it all blows up.
+
+<p align="center">
+  <img src="assets/cut-in-half.webp" width="640" alt="A white mech in the test hall is cut through the middle in a shower of sparks; the upper half slides off, the glowing cut cools, the legs fold, and what lies on the ground blows up">
+</p>
+
+**Fly through a tank.** No swing: the sword is held out, and the AC boosts straight through. A viewer asked whether that would work. Now it does.
+
+<p align="center">
+  <img src="assets/cut-by-contact.webp" width="640" alt="From the AC's head, at the foot of the Wall: a rolling artillery tank comes closer, the green sword is held out, and the AC flies through it; the tank is cut in two in a great ball of fire">
+</p>
 
 **Took it down.** This boss beat us on day one. On day three it lost, to a sword you swing yourself.
 
@@ -73,22 +103,6 @@ Six clips, all watched in the headset: one eye's view from the game's window, re
 
 *The quick reload, twice in a row (day three).*
 
-**Dodge at full speed.** The lock warning turns red, you dodge, and the shot goes past.
-
-<p align="center">
-  <img src="assets/boost-dodge.webp" width="640" alt="At full assault boost a red lock warning appears, and an orange shot goes past">
-</p>
-
-*A quick boost in the middle of an assault boost (day three).*
-
-**Every kind of legs plays in VR, and in Motion mode the arms are yours on every one.**
-
-<p align="center">
-  <img src="assets/legs-tank.gif" width="600" alt="From the head of a tank AC in yellow and green camouflage: the left gun comes up while the right one fires, both fire, then both guns are lifted and turned, each on its own">
-</p>
-
-*Tank treads (day two): each gun goes where the player's own hand goes.*
-
 ## Install
 
 1. Download the zip from [the releases page](https://github.com/endynamoo/rubiconvr/releases) and unpack it.
@@ -115,12 +129,12 @@ Everything else, with the reload step by step, is in **[CONTROLS.md](CONTROLS.md
 
 ## Where it stands
 
-An alpha, three days after its first commit. We test it in the headset every day, on a Quest 3 over Virtual Desktop.
+An alpha, five days after its first commit. We test it in the headset every day, on a Quest 3 over Virtual Desktop.
 
-- **Played:** the AC test and four missions. We finished Grid 135 Cleanup and Illegal Entry, boss and all, played Destroy Artillery Installations, and lost Destroy the Transport
-  Helicopters. Most likely the whole game plays already, but nobody has looked.
-- **Next:** a clear sign on each weapon that needs a reload, missions that begin in your AC's head right away, what the first players find, and more missions.
-- **Later:** room scale 🧪, FSR frame generation, a proper backward walk, and enemies you can cut apart.
+- **Played:** the AC test and five missions. We finished Grid 135 Cleanup, and Illegal Entry and the Wall with their bosses, played Destroy Artillery Installations, and lost Destroy the
+  Transport Helicopters. Most likely the whole game plays already, but nobody has looked.
+- **Next:** the beta, in about two weeks: missions that begin in your AC's head right away, what the first players find, and more missions.
+- **Later:** room scale 🧪, FSR frame generation, and a proper backward walk.
 - **Not planned:** a cockpit. The game has no cockpit model, and building one is a project of its own. If your team wants to take that on, fork this repo; we'd be glad to link to it.
 
 What we know is broken: [docs/TESTING.md](docs/TESTING.md#already-known). How it all fits together: [docs/DESIGN.md](docs/DESIGN.md).
@@ -151,15 +165,22 @@ from this page or [CLIPS.md](CLIPS.md) as well. A link back to the repo is appre
 
 The newest changes in short. ✅ means seen working in the headset. **[Every change, with how it works: CHANGELOG.md](CHANGELOG.md)**
 
+**December 26, 2026: v0.1.2, and a new name**
+- ✅ **Enemies come apart:** cut in two along your swing, broken by a stab, burst by your guns. 🧪 Small mechs in a crowded mission, and bosses: mended today, not flown yet.
+- ✅ **A sword that cuts what it touches,** costs energy instead of a cooldown, and stabs too. 🧪 It burns while it stays in.
+- ✅ **Bigger explosions, and sparks** where your sword meets metal.
+- ✅ **A sign at each gun** that wants a reload.
+- ✅ **The Comfort page:** snap turns, a view that closes, a cockpit, a visor, crosses and a horizon.
+
+<details>
+<summary><b>The days before</b></summary>
+
 **December 24, 2026: the Alpha, v0.1.0, "Another Fried Merc"**
 - ✅ **Hybrid mode:** the game's own controls, one to one, in full VR. You look to aim. Best to begin with.
 - 🧪 **Hybrid with an Xbox pad, flight sticks, or keyboard and mouse:** built, and not tried in the headset yet.
 - ✅ **Motion mode:** your gun stays put while you fire and strafe, holsters over your shoulders, the repair kit and the scan, and a magazine that drops out when you roll the gun.
 - ✅ **Illegal Entry is finished:** this time the boss lost.
 - ✅ **The Update page works:** it took release candidate 2 to the Alpha.
-
-<details>
-<summary><b>The days before</b></summary>
 
 **December 23, 2026: release candidate 2**
 - ✅ **No more flicker:** far objects stay still when you turn your head, and the picture no longer flashes.
@@ -184,7 +205,7 @@ The newest changes in short. ✅ means seen working in the headset. **[Every cha
 
 ## Offline only
 
-Rubicon Eyes runs **only when the game is started without Easy Anti-Cheat**, for offline play. It never
+Coral Eyes runs **only when the game is started without Easy Anti-Cheat**, for offline play. It never
 patches, disables or works around the anti-cheat, and it refuses to load when the anti-cheat is running.
 Online play and PvP are never touched. Back up your saves; the launcher will do this for you before the first
 VR start.
@@ -201,8 +222,10 @@ conversion for another PC game: its OpenXR and DirectX 12 plumbing, launcher, CI
 
 Some of the best ideas come from the people who watch and play:
 
-- **[joeyohannes](https://www.youtube.com/@joeyohannes), game designer:** asked on 2026-12-25 whether you can stab with the pulse blade.
-  The next day you could: built, tested in the headset, and coming with the next update ([watch it](https://www.youtube.com/watch?v=rRpw-FAcHdU)).
+- **[joeyohannes](https://www.youtube.com/@joeyohannes), game designer:**
+  - **Stabs with the pulse blade** (asked on 2026-12-25, built and tested in the headset the next day: [watch it](https://www.youtube.com/watch?v=rRpw-FAcHdU)).
+  - **A blade that cuts what it touches:** "If I turn on the blade without swinging it then just go to the enemy, will it deal damage?" Now it does: fly into
+    somebody with the blade out and it cuts, burns for as long as it stays in, and costs energy while it is out instead of a cooldown.
 
 Got an idea? Write it under one of [our videos](https://www.youtube.com/@sudosecretformula) or [open an issue](https://github.com/endynamoo/rubiconvr/issues/new/choose).
 

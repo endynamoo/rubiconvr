@@ -1,4 +1,4 @@
-// Each eye's image upscaled on its way to the headset (upscale/StereoUpscale.h). Written new for Rubicon Eyes.
+// Each eye's image upscaled on its way to the headset (upscale/StereoUpscale.h). Written new for Coral Eyes.
 #include "upscale/StereoUpscale.h"
 #include "common/Switches.h"
 
@@ -777,6 +777,11 @@ void Poll() {
 
 bool On() { return g_sessionOk && g_fileThere && Effective() != EyeMode::Off; }
 
+namespace {
+std::atomic<float> g_sideLimit{0};  // SetSideLimit
+}  // namespace
+void SetSideLimit(float radians) { g_sideLimit.store(radians, std::memory_order_release); }
+
 bool Plan(const stereo::EyeImage pair[2], const stereo::Fov headset[2], uint32_t eyeW, uint32_t eyeH, EyePlan out[2]) {
     if (!On()) return false;
     if (pair[0].format != pair[1].format || !UpscalableImage(pair[0].format)) {
@@ -787,6 +792,7 @@ bool Plan(const stereo::EyeImage pair[2], const stereo::Fov headset[2], uint32_t
         }
         return false;
     }
+    const float sideLimit = g_sideLimit.load(std::memory_order_acquire);
     for (int e = 0; e < kEyes; ++e) {
         // A frame without tracking keeps the eye's last view (the headset's field of view does not change).
         if (ValidFov(headset[e])) {
@@ -794,7 +800,7 @@ bool Plan(const stereo::EyeImage pair[2], const stereo::Fov headset[2], uint32_t
             g_haveHeadset[e] = true;
         }
         if (!g_haveHeadset[e]) return false;
-        out[e] = PlanEye(pair[e].width, pair[e].height, pair[e].view.fov, g_headset[e], eyeW, eyeH, g_set);
+        out[e] = PlanEye(pair[e].width, pair[e].height, pair[e].view.fov, g_headset[e], eyeW, eyeH, g_set, sideLimit);
     }
     if (!UnifyOut(out)) {
         if (!g_loggedPlan) {

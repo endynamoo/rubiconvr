@@ -110,7 +110,7 @@ void LogInit() {
         SYSTEMTIME st{};
         GetLocalTime(&st);
         std::fprintf(g_file,
-                     "Rubicon Eyes (RubiconVR)\n"
+                     "Coral Eyes (RubiconVR)\n"
                      "started %04u-%02u-%02u %02u:%02u:%02u\n"
                      "------------------------------------------------------------\n",
                      st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);

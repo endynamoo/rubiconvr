@@ -189,7 +189,7 @@ void TheReport(const std::wstring& root) {
     // Planted: this PC's own user, name and folders, and ids and addresses made up.
     const std::string planted = "find: " + Narrow(game) + "x.dll\r\nload " + Narrow(profile) + "\\Pictures\\a.png\r\nby " + Narrow(user) + " on " + Narrow(pc) +
                                 "\r\nsave 76561198012345678 [U:1:52079950] from 192.168.7.31 and fe80::1c2d:3e4f mail raven@example.com\r\nload Q:\\Privatkram\\Fotos\\hook.dll\r\n";
-    std::string log = "Rubicon Eyes (RubiconVR)\r\n[18:58:17.499] loader: host armoredcore6.exe, file version 1.9.0.0, process " + std::to_string(g_pid) +
+    std::string log = "Coral Eyes (RubiconVR)\r\n[18:58:17.499] loader: host armoredcore6.exe, file version 1.9.0.0, process " + std::to_string(g_pid) +
                       "\r\n[18:58:17.500] bridge: game 1.9.0.0, the known build" +
                       "\r\n[18:58:18.630] xr: runtime VirtualDesktopXR 1.0.9, headset Quest 3, up to 16 layers a frame\r\n" + planted;
     Write(game + L"rubiconvr.log", log);

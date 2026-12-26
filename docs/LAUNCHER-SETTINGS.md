@@ -91,6 +91,17 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 | Headset | Height, 100 to 230 cm | 175 | `reload.height` | where your hips are |
 | Headset | Interface, 50 to 150 % | 100 | `vr_ui.scale` | 🧪 |
 | Headset | World, 50 to 200 % | 100 | `native.scale` | 🧪 |
+| Comfort | Cards: Off, Light, Strong | Off | `comfort.preset` | 🧪 sets of the choices below, [COMFORT.md](COMFORT.md#the-cards) |
+| Comfort | Vignette: Off, Light, Medium, Strong | Off | `comfort.vignette` | 🧪 |
+| Comfort | Shape: Round, Sides, Floor | Round | `comfort.shape` | 🧪 |
+| Comfort | Narrow, 0 to 30 degrees a side | 0 | `comfort.narrow` | 🧪 |
+| Comfort | Blink | off | `comfort.blink` | 🧪 |
+| Comfort | Frame: None, Visor, Cockpit | None | `comfort.around` | 🧪 |
+| Comfort | Crosses, Horizon: Off, Moving, Always | Off | `comfort.crosses`, `comfort.horizon` | 🧪 |
+| Comfort | Turn: Smooth, 30, 45, 60, 90 degrees | Smooth | `comfort.snap` | 🧪 |
+| Comfort | Speed of the stick's turn, 20 to 200 % | 100 | `comfort.turnspeed` | 🧪 only with Smooth |
+| Comfort | Steady | off | `comfort.steady` | 🧪 |
+| Comfort | Rumble, 0 to 100 % | 0 | `comfort.rumble` | 🧪 |
 | Comfort | Follow: the AC turns after your head | on | `body_lock.mode` | |
 | Comfort | Angle, 5 to 60 degrees | 15 | `body_lock.threshold` | |
 | Comfort | Steer: look up and down in a boost | on | `boost_steer.mode` | |
@@ -105,8 +116,10 @@ One list, `kSettings` in `src/launcher/Settings.h`. `launcher_settings_selftest`
 The settings on Home are the very same ones as on their own pages: one piece of code draws them (`PictureRows.h`) and one place keeps them
 (`SettingsBook.h`), so the two cannot show different values. `settings_pages_selftest` changes each on one page and looks on the other.
 
-**Not there, because the mod does not have them:** snap turning, a vignette. The headset's rate is only shown: you set it in the headset's own app, and
-nothing of ours lowers it.
+**A card of the Comfort page** is one line, `comfort.preset=preset light`, and a single choice over it another one after it. So a better Light reaches everybody who picked Light.
+The card is lit while everything under it is as the card has it, and the page says Custom otherwise. Picking a card takes the single choices away.
+
+**The headset's rate** is only shown: you set it in the headset's own app, and nothing of ours lowers it.
 
 **Reload on Auto** gives the game its own reload back at any moment, also in the middle of one: the magazine is loaded by the game, no round is made or
 lost, and the next reload takes its full time (`weapon_ammo_selftest`, switched at every 4 ms of seven kinds of reload).
@@ -186,6 +199,7 @@ Only controllers with a set of bindings of their own are in the list. On the Ste
 | `weight` | `light` | [WEAPON-WEIGHT.md](WEAPON-WEIGHT.md) |
 | `icons` | `on` | [BUTTON-ICONS.md](BUTTON-ICONS.md); `buttons` is the launcher's Controllers |
 | `spectator` | `off`: the launcher's **Spectator** switches it on | [VR-UI.md](VR-UI.md) 8 |
+| `comfort` | `preset off`: the launcher's **Comfort** page asks for what you want | [COMFORT.md](COMFORT.md) |
 
 `hits kill` lets the sword take an enemy's last point; `hits on` leaves it, as every run up to 79 did.
 

@@ -81,8 +81,53 @@ float4 Finish(float3 light, float2 at) {
 
 // ---- The beam -------------------------------------------------------------------------------------------------------
 
+// How far the scene is at a place of the picture (pixels), metres along the look. No depth: far off.
+float SceneAt(float2 at) {
+    if (depth.z < 0.5) return 1e6;
+    return depth.y / max(sceneDepth.Load(int3(clamp(floor(at * pixel.xy), 0.0, pixel.zw), 0)) - depth.x, 1e-7);
+}
+
+// Which parts of the blade are seen, metres from its root: each place by the scene at its own pixel. At most two: the first, and the last.
+float4 SeenOf() {
+    float L = along.w;
+    if (depth.z < 0.5) return float4(0.0, L, 0.0, 0.0);
+    static const int kSteps = 64;
+    float4 runs = 0.0;
+    int count = 0;
+    float before = 0.0, from = 0.0;
+    bool open = false;
+    for (int k = 0; k <= kSteps; ++k) {
+        float s = L * float(k) / float(kSteps);
+        float3 p = root.xyz + along.xyz * s;
+        // Behind the eye, or right before it: nothing is before that. A hand's breadth of the ground hides nothing yet.
+        float free = 1.0;
+        if (p.z > 0.4) free = SceneAt(float2((p.x * lens.x / p.z + 1.0) / lens.z, (1.0 - p.y * lens.y / p.z) / lens.w)) - p.z + 0.12;
+        free = clamp(free, -1.0, 1.0);
+        float cross0 = k ? L * (float(k) - free / (abs(free - before) > 1e-5 ? free - before : 1.0)) / float(kSteps) : 0.0;
+        if (free > 0.0 && !open) {
+            open = true;
+            from = cross0;
+        } else if (free <= 0.0 && open) {
+            open = false;
+            if (count++ == 0) runs.xy = float2(from, cross0);
+            else runs.zw = float2(from, cross0);
+        }
+        before = free;
+    }
+    if (open) {
+        if (count == 0) runs.xy = float2(from, L);
+        else runs.zw = float2(from, L);
+    }
+    return runs;
+}
+
+struct BeamOut {
+    float4 pos : SV_Position;
+    nointerpolation float4 seen : SEEN;
+};
+
 // A stick with eight sides around it, its faces turned inward: its far sides are drawn, each pixel once, also from inside.
-float4 BeamVS(uint id : SV_VertexID) : SV_Position {
+BeamOut BeamVS(uint id : SV_VertexID) {
     static const uint kSide[6] = {0, 1, 2, 2, 1, 3};
     float most = max(max(reach.x, root.w * 1.5), times.y > 0.0 ? reach.y : 0.0);  // the core is whole also where the glow is narrow
     uint side = id / 12, n = id % 12;
@@ -105,10 +150,14 @@ float4 BeamVS(uint id : SV_VertexID) : SV_Position {
     float3 w = cross(u, v);
     float3 p = root.xyz + u * lerp(-most, along.w + most, far) + v * at.x + w * at.y;
     // No depth buffer: always inside the near and far planes, cut only where it is behind the eye.
-    return float4(p.x * lens.x, p.y * lens.y, 0.5 * p.z, p.z);
+    BeamOut o;
+    o.pos = float4(p.x * lens.x, p.y * lens.y, 0.5 * p.z, p.z);
+    o.seen = SeenOf();
+    return o;
 }
 
-float4 BeamPS(float4 pos : SV_Position) : SV_Target {
+float4 BeamPS(BeamOut i) : SV_Target {
+    float4 pos = i.pos;
     float3 r = normalize(float3((pos.x * lens.z - 1.0) / lens.x, (1.0 - pos.y * lens.w) / lens.y, 1.0));
     float3 p = cross(root.xyz, r), q = cross(along.xyz, r);
     float A = dot(q, q), B = dot(p, q), length2 = dot(p, p), L = along.w;
@@ -131,17 +180,23 @@ float4 BeamPS(float4 pos : SV_Position) : SV_Target {
     float x = h / (wide * 0.78);  // seen white to about its radius: it fades out over the last of it
     float hot = exp(-x * x * x * x) * saturate(size / wide * 1.3) * runs;
 
-    // The glow: the whole line's light along this ray.
-    float C = length2 + colour.w * colour.w;
-    float D = sqrt(A * colour.w * colour.w + dot(cross(p, q), cross(p, q)));
-    float E = C + L * B;
-    float sum = D > 1e-4 ? atan2(L * D, E) / D : L / max(E, 1e-6);
-    float edge = saturate(1.0 - (h * h) / (reach.x * reach.x));
-    float glow = sum * colour.w * 0.3183099 * edge * edge * runs;
-    glow *= 0.3 + 0.7 * flame;
+    // The glow: the light along this ray of what is seen of the blade (Runs that BeamVS found). It falls on everything around it, also on the
+    // ground before the place it goes in, by how near that is; a pillar metres before the blade gets nothing.
+    float D = sqrt(A * colour.w * colour.w + dot(cross(p, q), cross(p, q))), Z = SceneAt(pos.xy), glow = 0.0;
+    for (int part = 0; part < 2; ++part) {
+        float s0 = part ? i.seen.z : i.seen.x, s1 = part ? i.seen.w : i.seen.y;
+        if (s1 - s0 < 1e-4) continue;
+        float x0 = A * s0 + B, x1 = A * s1 + B;
+        float sum = D > 1e-4 ? atan2(A * (s1 - s0) * D, D * D + x0 * x1) / D : (s1 - s0) * A / max(x0 * x1, 1e-6);
+        float place = clamp(s, s0, s1), beside = length(p + q * place), gap = 0.45 * max(root.z + along.z * place - Z, 0.0);  // the ground runs away from under one: less than its metres
+        float far2 = beside * beside + gap * gap, edge = saturate(1.0 - far2 / (reach.x * reach.x)), near2 = beside * beside + colour.w * colour.w;
+        float lit = depth.w > 0.5 ? Flame(saturate((place + reach.z) / max(reach.w, 0.001))) : 1.0;
+        glow += sum * near2 / (near2 + gap * gap) * edge * edge * (1.0 + core.w * Runs(place + reach.z, times.x)) * (0.3 + 0.7 * lit);
+    }
+    glow *= colour.w * 0.3183099;
     glow *= lerp(0.35, 1.0, glow / (glow + 0.25));  // tighter around the core, and still a wide faint rest
 
-    float2 keep = Keep(pos.xy, at.z, reach.x * 0.8);
+    float2 keep = float2(Keep(pos.xy, at.z, reach.x * 0.8).x, 1.0);  // the glow has looked at the scene above
     if (times.z > 0.5) {
         float u = dot(at, r);
         keep *= float2(Clear(r, u, 0.08), Clear(r, u, reach.x * 0.8));

@@ -281,16 +281,16 @@ inline std::vector<Check> Checks(const Facts& f) {
             const bool older = b.versionMS != kKnown.versionMS ? b.versionMS < kKnown.versionMS : b.versionLS < kKnown.versionLS;
             const std::wstring now = VersionText(b), known = VersionText(kKnown);
             if (same && b.timestamp == kKnown.timestamp && b.imageSize == kKnown.imageSize) {
-                add(Id::Version, Level::Ready, L"Version", now + L", the one Rubicon Eyes knows.");
+                add(Id::Version, Level::Ready, L"Version", now + L", the one Coral Eyes knows.");
             } else if (same) {
-                add(Id::Version, Level::Warn, L"Version", now + L", but its program is not the one Rubicon Eyes knows. Much of VR stays off.",
+                add(Id::Version, Level::Warn, L"Version", now + L", but its program is not the one Coral Eyes knows. Much of VR stays off.",
                     L"Let Steam verify the game's files.");
             } else if (older) {
-                add(Id::Version, Level::Warn, L"Version", L"The game is " + now + L"; Rubicon Eyes knows " + known + L". Much of VR stays off.",
+                add(Id::Version, Level::Warn, L"Version", L"The game is " + now + L"; Coral Eyes knows " + known + L". Much of VR stays off.",
                     L"Update the game in Steam.");
             } else {
-                add(Id::Version, Level::Warn, L"Version", L"The game is " + now + L", newer than the " + known + L" Rubicon Eyes knows. Much of VR stays off.",
-                    L"Look for a newer Rubicon Eyes.", Mend::Update);
+                add(Id::Version, Level::Warn, L"Version", L"The game is " + now + L", newer than the " + known + L" Coral Eyes knows. Much of VR stays off.",
+                    L"Look for a newer Coral Eyes.", Mend::Update);
             }
         }
         if (f.steam == SteamState::Busy) {
@@ -359,7 +359,7 @@ inline std::vector<Check> Checks(const Facts& f) {
     } else {
         add(Id::Disk, Level::Ready, L"Disk", L"Room enough.");
     }
-    if (f.anotherCopy) add(Id::Copy, Level::Warn, L"Launcher", L"Another Rubicon Eyes window is open.", L"Close one of them.", Mend::Recheck);
+    if (f.anotherCopy) add(Id::Copy, Level::Warn, L"Launcher", L"Another Coral Eyes window is open.", L"Close one of them.", Mend::Recheck);
     if (!f.overlays.empty()) {
         const bool one = f.overlays.size() == 1;
         add(Id::Overlays, Level::Warn, L"Overlays", Join(f.overlays, 2) + (one ? L" draws" : L" draw") + L" over games.",

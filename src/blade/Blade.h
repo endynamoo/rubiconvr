@@ -44,6 +44,8 @@ struct Parts {
     bool (*inHand)(int arm) = nullptr;
     // The sword's price, once at its first swing (BladeEnergy.h ChargeEnergy). Without it the sword costs nothing.
     float (*charge)(float amount, const char** why) = nullptr;
+    // The blade of that arm burns in an enemy now (`rules contact`; BladeHits.h Burning): that costs more, and is felt.
+    bool (*burning)(int arm) = nullptr;
 };
 void Use(const Parts& parts);
 

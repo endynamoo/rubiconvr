@@ -75,6 +75,23 @@ inline EyeCut MakeCut(const KeptPart kept[2], int border) {
     return c;
 }
 
+// What NEITHER eye draws would show the passes that read the whole image (bloom, the exposure) a picture from long ago, or whatever else the
+// memory held. That is so with the narrower view (comfort/VignetteStory.h), which takes the far left from the left eye and the far right from
+// the right one. So each draws its side out to the end in every other frame, in turns: what stands there is two frames old at most, and every
+// frame costs the same.
+inline EyeCut InTurns(EyeCut c, uint64_t frame) {
+    if (!c.On()) return c;
+    if (frame & 1) {
+        if (c.eye[0].right >= c.width && c.eye[1].right >= c.width) return c;
+        CutRect& wide = c.eye[c.eye[1].right >= c.eye[0].right ? 1 : 0];
+        wide.right = c.width;
+    } else {
+        CutRect& wide = c.eye[c.eye[0].left <= c.eye[1].left ? 0 : 1];
+        wide.left = 0;
+    }
+    return c;
+}
+
 // One command list's scissors while it is recorded: what the game asked for, and what each eye's list gets. The cut is
 // taken once, at the list's Reset, so a recording is cut throughout or not at all.
 class CutState {
