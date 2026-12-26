@@ -11,8 +11,8 @@
 // degrees out, 40 in on a Quest 3) would be 14 degrees apart in the two: never do that.
 //
 // How far it closes, half angles. A Quest 3 shows 54 degrees to the outside, 40 to the nose, and the game's picture ends 42 up and down.
-//   light   clear to 40, to be closed at 62: the middle where both eyes see is untouched, the outermost quarter is dimmed by a half at most.
-//           The subtle restrictor of Fernandes and Feiner (3DUI 2016) went unnoticed by most who had it: outside where one looks, soft, slow.
+//   light   34 to 54: where both eyes see it only begins, and at the far edge it is nine tenths dark. It was 40 to 62 after the subtle
+//           restrictor of Fernandes and Feiner (3DUI 2016), which most did not notice: nor did the owner (2026-12-26), in the headset or in the recording.
 //   medium  30 to 48: all of the far edge is gone, the hands and the enemy ahead are not.
 //   strong  20 to 35. Wu and Suma Rosenberg (VRST 2022, doi 10.1145/3562939.3565611) closed theirs between 55 and 60 degrees, "similar to
 //           those used in commercial applications": across, as we read it, so 30 to a side, where ours is three quarters closed. Nothing
@@ -33,7 +33,7 @@ struct Ring {
     float clear, closed;  // degrees: nothing within the first, all it does from the second on
     float most;           // how dark it is there, 0..1
 };
-inline constexpr Ring kRings[4] = {{85, 85, 0}, {40, 62, 0.85f}, {30, 48, 1}, {20, 35, 1}};
+inline constexpr Ring kRings[4] = {{85, 85, 0}, {34, 54, 0.90f}, {30, 48, 1}, {20, 35, 1}};
 inline constexpr float kTravel = 26;  // degrees the ring comes in from, as the motion grows
 
 // `floor`: the ground stays open. Sines: of the angle below the horizon (closed at the first, open from the second on), and of the angle to

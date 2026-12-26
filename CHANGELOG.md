@@ -10,20 +10,21 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 - 🧪 **Comfort for fast flight (untested in the headset).** The launcher's Comfort page has three cards, **Off**, **Light** and **Strong**, and every choice in them by itself; all of it works while you
   play. The mod now measures how much your view is moved by anything but your own head: a start, a stop or a turn counts much, a long steady boost little ([docs/COMFORT.md](docs/COMFORT.md)).
-- 🧪 **Snap turns, and a turning speed of your own (untested in the headset).** Flick the right stick, and your view turns by a step at once; your AC comes after it while your view stays
+- ✅ **Snap turns, and 🧪 a turning speed of your own (untested in the headset).** Flick the right stick, and your view turns by a step at once; your AC comes after it while your view stays
   where it is. Walking goes where you look from the first moment. Or keep turning smoothly, slower or faster. Both are off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#turning)).
 - 🧪 **Softer landings for your eyes, and the push of a boost in your hands (untested in the headset).** `steady` lets a fall end softly instead of in a single picture, `rumble` is a soft hum in the
   hand a push comes from, and the view that closes now begins with your button, before the boost. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
-- 🧪 **A view that closes while the AC throws you about (untested in the headset).** Light, medium or strong; round, only the sides, or with the ground left in sight. Your own head never closes it. You can also take up to 30
+- ✅ **A view that closes while the AC throws you about.** Light, medium or strong (🧪 the light one was too faint in the headset and came closer); round, only the sides, or with the ground left in sight. Your own head never closes it. You can also take up to 30
   degrees off either side for good, which spares the graphics card work, and have a short dark at snap turns and quick boosts ([docs/COMFORT.md](docs/COMFORT.md#the-view)).
-- 🧪 **Things that stand still with you while the world flies past (untested in the headset).** A cockpit around your seat, or a helmet's visor; thin crosses in the air, and a level horizon. They stay with your room, not with the
-  AC, come up while you fly, and leave the middle of your view free wherever you look ([docs/COMFORT.md](docs/COMFORT.md#the-anchors)).
+- ✅ **Things that stand still with you while the world flies past.** A cockpit around your seat, or a helmet's visor (🧪 closer now, with a line of light: it was taken for the headset's own edge); thin crosses in the air, and a level horizon. They stay with your room, not with the
+  AC, come up while you fly, and leave the middle of your view free wherever you look. 🧪 When you turn your head and the mech comes round after you, the cockpit now comes round with it
+  ([docs/COMFORT.md](docs/COMFORT.md#the-anchors)).
 
 ## 2026-12-25, day four
 
 **For v0.1.1:**
 
-- 🧪 **Stabs (untested in the headset).** Drive the sword straight ahead with your own arm: it counts as a strike, like a swing, and carries you to the enemy in range. It has its own light, sound and
+- ✅ **Stabs.** Drive the sword straight ahead with your own arm: it counts as a strike, like a swing, and carries you to the enemy in range. It has its own light, sound and
   kick in the hand: a lance along the blade, a ring that bursts around the point, and sparks that come back at you out of the wound ([docs/GAME-SWORD.md](docs/GAME-SWORD.md)).
 - 🧪 **Enemies that come apart, step one: a look at how the game draws them (untested in the headset).** Behind `rubiconvr_wreck.txt`, for our own tests: it writes to the log
   which draws are an enemy's, what its mesh is made of, and what goes on being drawn after it dies. Nothing in the picture changes ([docs/WRECK.md](docs/WRECK.md)).

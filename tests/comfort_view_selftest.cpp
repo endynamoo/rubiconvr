@@ -130,8 +130,11 @@ void Shapes() {
     std::printf("      dark at 30, 40, 48, 54 degrees to the side: light %.2f %.2f %.2f %.2f, medium %.2f %.2f %.2f %.2f, strong %.2f %.2f %.2f %.2f; 42 up: %.2f %.2f %.2f\n",
                 AtDeg(light, 30, 0), AtDeg(light, 40, 0), AtDeg(light, 48, 0), AtDeg(light, kOut, 0), AtDeg(medium, 30, 0), AtDeg(medium, 40, 0), AtDeg(medium, 48, 0), AtDeg(medium, kOut, 0),
                 AtDeg(strong, 30, 0), AtDeg(strong, 40, 0), AtDeg(strong, 48, 0), AtDeg(strong, kOut, 0), AtDeg(light, 0, 41.9f), AtDeg(medium, 0, 41.9f), AtDeg(strong, 0, 41.9f));
-    Check(AtDeg(light, kNose, 0) < 0.01f && AtDeg(light, 0, 41.9f) < 0.01f && AtDeg(light, kOut, 0) > 0.25f && AtDeg(light, kOut, 0) < 0.55f,
-          "light: untouched where both eyes see, at most half dark at the outermost edge");
+    Check(AtDeg(light, 34, 0) < 0.001f && AtDeg(light, kNose, 0) < 0.2f && AtDeg(light, 48, 0) > 0.6f && AtDeg(light, kOut, 0) > 0.85f && AtDeg(light, kOut, 0) <= 0.9f,
+          "light: only begins where both eyes see, and is plainly there at the outermost edge");
+    bool less = true;
+    for (float r = 0; r <= 60; r += 1) less = less && AtDeg(light, r, 0) <= AtDeg(medium, r, 0) + 1e-6f && AtDeg(medium, r, 0) <= AtDeg(strong, r, 0) + 1e-6f;
+    Check(less, "light is nowhere darker than medium, medium nowhere than strong");
     Check(AtDeg(medium, 30, 0) < 0.001f && AtDeg(medium, 48, 0) > 0.99f && AtDeg(strong, 35, 0) > 0.99f && AtDeg(strong, 25, 0) < 0.35f, "medium: closed at 48 degrees; strong: at 35");
     const Look sides = Full(2, Shape::Sides);
     Check(AtDeg(sides, 0, 41.9f) == 0 && AtDeg(sides, 25, 41) == 0 && AtDeg(sides, 48, 0) > 0.99f && AtDeg(sides, 48, 0) == AtDeg(sides, 48, 30) && AtDeg(sides, -48, 0) == AtDeg(sides, 48, 0),
@@ -586,10 +589,12 @@ void Picture() {
         Check(worst <= 0 && alpha, "the shader does what the sums say, and leaves the picture's own alpha");
         Check(twins, "the second eye gets exactly what the first has");
     }
-    // No rings: over an even picture the mean of small patches goes down as evenly as the sums, not in steps.
+    // No rings: over an even picture the mean of small patches goes down as evenly as the sums, not in steps: never half of one of the display's own
+    // steps off, in any strength, and less than without the pattern wherever that would show some.
+    for (const int strength : {1, 2, 3})
     for (float grey : {0.78f, 0.16f}) {
         const rig::Scene sky = rig::Flat(g, grey, grey, grey);
-        const Look k = Full(1, Shape::Round);
+        const Look k = Full(strength, Shape::Round);
         const std::vector<uint8_t> p = Draw(g, pass, sky, k);
         double steps = 0, plainSteps = 0, off = 0, last = 0, lastPlain = 0;
         for (UINT x = g.w / 2; x + 8 <= g.w; x += 8) {
@@ -608,8 +613,8 @@ void Picture() {
             last = e;
             lastPlain = r;
         }
-        std::printf("      an even picture of %d: from patch to patch at most %.2f of a step off an even ramp (without the pattern %.2f); %.2f off in all\n", sky.rgba[0], steps, plainSteps, off);
-        Check(steps < 0.35 && off < 0.7, "no rings in the ramp");
+        std::printf("      strength %d, an even picture of %d: from patch to patch at most %.2f of a step off an even ramp (without the pattern %.2f); %.2f off in all\n", strength, sky.rgba[0], steps, plainSteps, off);
+        Check(steps < 0.5 && (steps < plainSteps || plainSteps < 0.4) && off < 0.7, "no rings in the ramp");
     }
     {
         Look k = Full(3, Shape::Round);

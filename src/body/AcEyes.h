@@ -214,4 +214,11 @@ bool Peek(Anchor* out, const char** why = nullptr);
 // anchor bone is taken from, from the anchor thread's next read. An atomic store.
 void SetSource(int source);
 
+// Whether the mech turns after the pilot's head (the body lock), from how many degrees off its front, and to within how many. From any thread.
+struct HeadTurn {
+    bool on = false;
+    float start = 15, done = 3;
+};
+HeadTurn TurnsAfterHead();
+
 }  // namespace rv::acEyes

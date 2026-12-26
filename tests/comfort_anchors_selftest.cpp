@@ -293,6 +293,54 @@ void Where() {
     Check(Near(s.At().p.y, 1.2, 1e-5) && s.There() < 0.2f, "a recentre: taken anew, and it comes up softly");
 }
 
+// The cockpit comes round after the head as the mech does; the seat, with the crosses and the horizon, does not.
+void CockpitFollows() {
+    const Follow with{true, 15, 3};
+    const float dt = 1.0f / 72;
+    struct Way {
+        float most = 0, jolt = 0, past = 0;  // degrees a second; its change in one frame; beyond the head, degrees
+        bool out = false, seat = true;
+    };
+    const stereo::Pose at{Turned(30, 0), {1, 1.2f, 2}};
+    auto turnTo = [&](Seat& s, float right, double seconds, const Follow& f, Way* w) {
+        const stereo::Pose head{Turned(30 + right, -10, 5), at.p};
+        float speed = 0;
+        for (double t = 0; t < seconds; t += dt) {
+            const float was = s.Turned();
+            s.Step(at, 1, head, dt, f);
+            const float now = std::remainder(s.Turned() - was, 6.28318531f) / kDeg / dt;
+            if (!w) continue;
+            w->most = std::max(w->most, std::fabs(now));
+            w->jolt = std::max(w->jolt, std::fabs(now - speed));
+            speed = now;
+            const float off = std::remainder(-right - s.Turned() / kDeg, 360.0f);  // left positive; what the head is still ahead of it
+            w->past = std::max(w->past, right > 0 ? off : -off);
+            w->out |= s.There() < 1;
+            w->seat &= std::fabs(std::remainder(YawOf(s.At().q) / kDeg + 30, 360.0f)) < 0.01f;
+        }
+    };
+    Seat s;
+    s.Step(at, 1, at, dt, with);
+    turnTo(s, 0, 1, with, nullptr);
+    Way w;
+    turnTo(s, 14, 3, with, &w);
+    Check(s.Turned() == 0 && w.most == 0, "a glance of 14 degrees: the cockpit stands still, as the mech does");
+    turnTo(s, 60, 3, with, &w);
+    std::printf("      the head 60 degrees round: the cockpit at %.1f, up to %.0f degrees a second, at most %.0f more from one frame to the next, %.1f past the head\n", static_cast<double>(-s.Turned() / kDeg), static_cast<double>(w.most), static_cast<double>(w.jolt), static_cast<double>(w.past));
+    Check(std::fabs(-s.Turned() / kDeg - 60) <= 3.6f && w.most <= 180.5f && w.jolt < 25 && w.past < 1 && w.seat && !w.out, "60 degrees: it comes round to within 3, softly, and the seat of the crosses and the horizon stays");
+    const float held = s.Turned();
+    turnTo(s, 60 + 11, 2, with, &w);
+    Check(std::fabs(s.Turned() - held) < 1e-4f, "it is at rest again until the head is 15 degrees off its front");
+    w = {};
+    turnTo(s, -150, 5, with, &w);
+    Check(std::fabs(std::remainder(-s.Turned() / kDeg + 150, 360.0f)) <= 3.6f && !w.out && w.seat, "the chair turned right round: it follows, and nothing goes out");
+    Seat off;
+    off.Step(at, 1, at, dt);
+    turnTo(off, 0, 1, {}, nullptr);
+    turnTo(off, 60, 3, {}, nullptr);
+    Check(off.Turned() == 0, "the mech does not turn after the head (no body lock): neither does the cockpit");
+}
+
 void Light() {
     V3 way[kPatches], colour[kPatches];
     for (int i = 0; i < kPatches; ++i) {
@@ -478,6 +526,27 @@ void Drawn() {
         }
         std::printf("      with everything on: %d pixels changed in the middle, %d elsewhere\n", inMiddle, elsewhere);
         Check(inMiddle == 0 && elsewhere > 200000 && alpha == 0, "the middle 40 degrees are the game's own picture, to the bit, in both eyes");
+    }
+    {
+        // The cockpit turned by as much as the head is where it was; the crosses and the horizon are not turned with it.
+        const Levels others{0, 1, 1, 0};
+        for (const bool right : {false, true}) {
+            EyePicture straight = PictureOf(g, View{}, right, frame), round_ = PictureOf(g, View{Turned(24, 0), {}}, right, frame);
+            round_.turned = -24 * kDeg;
+            const std::vector<uint8_t> a = Draw(g, pass, black, straight), b = Draw(g, pass, black, round_);
+            EyePicture same = PictureOf(g, View{}, right, others), turned = same;
+            turned.turned = -24 * kDeg;
+            const std::vector<uint8_t> c = Draw(g, pass, black, same), d = Draw(g, pass, black, turned);
+            int moved = 0, seen = 0, marks = 0, lit = 0;
+            for (size_t i = 0; i < a.size() / 4; ++i) {
+                moved += Differs(a, b, i) > 6;
+                seen += Differs(a, black.rgba, i) > 6;
+                marks += Differs(c, d, i) > 0;
+                lit += Differs(c, black.rgba, i) > 6;
+            }
+            std::printf("      %s eye: %d of the cockpit's %d pixels elsewhere, %d of the marks' %d\n", right ? "right" : "left", moved, seen, marks, lit);
+            Check(seen > 20000 && moved < seen / 100 && lit > 500 && marks == 0, right ? "the right eye the same" : "the cockpit turns with the mech, the crosses and the horizon stay in the room");
+        }
     }
     {
         // The light in the struts, measured in the picture, against the maths: the head still, turned, leaning.
@@ -694,6 +763,7 @@ int main(int argc, char** argv) {
     Shapes();
     When();
     Where();
+    CockpitFollows();
     Light();
     Drawn();
     std::printf(g_failures ? "%d FAILED\n" : "all passed\n", g_failures);

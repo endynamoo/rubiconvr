@@ -343,12 +343,12 @@ Half angles, from straight ahead of your head. A Quest 3 shows 54 degrees to the
 
 | | Clear to | Closed from | Dark at 40 / 48 / 54 degrees to the side |
 |---|---|---|---|
-| light | 40 | 62 (never more than 85 %) | 0 / 10 % / 45 % |
+| light | 34 | 54 (never more than 90 %) | 8 % / 65 % / 90 % |
 | medium | 30 | 48 | 48 % / 100 % / 100 % |
 | strong | 20 | 35 | 100 % / 100 % / 100 % |
 
-- **Light** leaves all that both eyes see as it was. In a study with subtle restrictors most of those who had them did not notice
-  ([Fernandes and Feiner 2016, the university's own report](https://www.eurekalert.org/news-releases/825213)).
+- **Light** only begins where both eyes see. It was 40 to 62 degrees at first, after a study with subtle restrictors which most of those who had them did not notice
+  ([Fernandes and Feiner 2016, the university's own report](https://www.eurekalert.org/news-releases/825213)). In the headset on 2026-12-26 it could not be told from none, so it came closer.
 - **Strong** is three quarters closed at 30 degrees, where the restrictors of [Wu and Suma Rosenberg 2022](https://doi.org/10.1145/3562939.3565611) were closed (60 degrees across, as we read it).
 - **The middle 40 degrees are never touched**, with any of it.
 - **It comes from outside and out of nothing**, over at least 0.16 s, and goes over at least 0.35 s; the measure (Motion) is slower still. Half the motion closes it about half way.
@@ -421,8 +421,8 @@ disagree on how much, and an earth-fixed horizon has the best evidence of them
 
 | Words in `rubiconvr_comfort.txt` | What you see |
 |---|---|
-| `around cockpit` | The inside of a machine's head, in metres of your own size: two struts at 36 to 39 degrees, a low rim with a thin light in it, an arch over your eyes, rails past your shoulders. Fixed to your seat |
-| `around visor` | A helmet's soft dark rim at the outermost of the view, with a faint line and a small scale. Fixed to your **head**: a frame for the eye, no rest for the ear |
+| `around cockpit` | The inside of a machine's head, in metres of your own size: two struts at 36 to 39 degrees, a low rim with a thin light in it, an arch over your eyes, rails past your shoulders. Fixed to your seat, and it comes round with the mech when that turns after your head |
+| `around visor` | A helmet's soft dark rim, 40 degrees to a side, 33 up and 36 down, with a thin line of light and a small scale. Fixed to your **head**: a frame for the eye, no rest for the ear |
 | `clear <0..1>` | How clearly either of them is seen at rest. In flight it comes up to all of it. From about 0.4 on the cockpit is solid metal, and its lamps come up with the flight; at 0 it is there only while the AC moves you |
 | `crosses moving` or `always` | Small thin crosses, 5 m around you, about 15 degrees apart, more of them below than above |
 | `horizon moving` or `always` | A fine level line at the height of your eyes, 12 m around you, a tick every 15 degrees and a longer one every 45 |
@@ -439,6 +439,10 @@ disagree on how much, and an earth-fixed horizon has the best evidence of them
 
 The seat is taken where your head is when the view is (a mission's start, a recentre). Lean, look round, tilt your head: it stays. If you stand up, sit down elsewhere or turn your chair round for more
 than 2.5 s (over 0.42 m to a side, 0.28 m up or down, or 75 degrees), all of it goes out, the seat is taken anew, and it comes back. You never see it move.
+
+**The cockpit faces where the mech faces.** The mech comes round after your head once you look more than 15 degrees off its front ([BODY-LOCK.md](BODY-LOCK.md)), and so does the cockpit, by the same
+rule: softly, to within 3 degrees, never past your head. It follows your head itself and not the mech, so no jolt of the game's gets into it. When the stick turns the mech, it stands still under you as
+before. The crosses and the horizon never follow: they stay with the room. Without the body lock the cockpit stays with the room too.
 
 ### How it is made
 

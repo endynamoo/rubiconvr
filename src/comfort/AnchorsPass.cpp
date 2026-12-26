@@ -302,7 +302,7 @@ bool AnchorsPass::MakeAll(ID3D12Device* device, const char** what) {
     }
     shapesUp_->Unmap(0, nullptr);
 
-    if (!ok("the upload buffer", Buffer(device, D3D12_HEAP_TYPE_UPLOAD, UINT64{kNumbersBytes} * kSlots, &upload_)) || !ok("the upload buffer", upload_->Map(0, &none, &m))) return false;
+    if (!ok("the upload buffer", Buffer(device, D3D12_HEAP_TYPE_UPLOAD, UINT64{kNumbersBytes} * 2 * kSlots, &upload_)) || !ok("the upload buffer", upload_->Map(0, &none, &m))) return false;
     mapped_ = static_cast<uint8_t*>(m);
     D3D12_QUERY_HEAP_DESC qd{};
     qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
@@ -485,7 +485,7 @@ void AnchorsPass::Record(Slot& s, int index, const EyePicture& to) {
 
     EyeNumbers& k = s.numbers;
     k = EyeNumbers{};
-    Place(to.eye, to.seat, to.reference, &k);
+    Place(to.eye, TurnedSeat(to.seat, to.turned), to.reference, &k);
     k.lens[2] = 2 / w;
     k.lens[3] = 2 / h;
     k.depth[0] = to.depthA;
@@ -506,8 +506,12 @@ void AnchorsPass::Record(Slot& s, int index, const EyePicture& to) {
     k.visor[1] = v.top;
     k.visor[2] = v.below;
     k.visor[3] = std::max(1.0f, k.lens[0] * w * 0.5f / 800.0f);  // about 0.07 degrees, and at least a pixel
-    const UINT64 at = static_cast<UINT64>(index) * kNumbersBytes;
+    // Two sets: the cockpit's, turned with the mech, and that of what stays with the room.
+    const UINT64 at = static_cast<UINT64>(index) * 2 * kNumbersBytes, room = at + kNumbersBytes;
     std::memcpy(mapped_ + at, &k, sizeof(k));
+    EyeNumbers still = k;
+    Place(to.eye, to.seat, to.reference, &still);
+    std::memcpy(mapped_ + room, &still, sizeof(still));
 
     list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     const D3D12_VIEWPORT viewport{0, 0, w, h, 0, 1};
@@ -526,11 +530,13 @@ void AnchorsPass::Record(Slot& s, int index, const EyePicture& to) {
     // The farthest first.
     if (to.levels.horizon > 0 || to.levels.crosses > 0) {
         list->SetPipelineState(marks_.Get());
+        list->SetGraphicsRootConstantBufferView(0, upload_->GetGPUVirtualAddress() + room);
         if (to.levels.horizon > 0) list->DrawInstanced(6, horizonCount_, 0, 0);
         if (to.levels.crosses > 0) {
             list->SetGraphicsRootShaderResourceView(2, shapes + marksAt_ + horizonCount_ * sizeof(Mark));
             list->DrawInstanced(6, crossCount_, 0, 0);
         }
+        list->SetGraphicsRootConstantBufferView(0, upload_->GetGPUVirtualAddress() + at);
     }
     if (to.levels.cockpit > 0) {
         list->SetPipelineState(frame_.Get());

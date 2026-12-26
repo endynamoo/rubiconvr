@@ -18,6 +18,7 @@ struct EyePicture {
     ID3D12Resource* image = nullptr;  // the finished picture, in the PRESENT state; left in it
     EyeIn eye;
     stereo::Pose seat, reference;     // both in LOCAL
+    float turned = 0;                 // the cockpit against the seat, radians, left positive; the crosses and the horizon stay with the seat
     Levels levels;
     Daylight light;
     // The game's depth as drawn, d = a + b / z in the game's metres, the texture and the state its depth plane is in (left in it). Null: nothing hides ours.
@@ -66,7 +67,7 @@ private:
         ComPtr<ID3D12GraphicsCommandList> list;
         uint64_t value = 0;  // the fence's when it is done; 0: never used
         bool timed = false, patches = false;
-        EyeNumbers numbers;  // of the eye the patches are from
+        EyeNumbers numbers;  // of the eye the patches are from: the cockpit's
     };
 
     bool MakeAll(ID3D12Device* device, const char** what);

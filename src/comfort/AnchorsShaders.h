@@ -493,11 +493,11 @@ float4 VisorPS(VisorOut i) : SV_Target {
     float3 n = toView[0].xyz * nv.x + toView[1].xyz * nv.y + toView[2].xyz * nv.z;
     float3 to = normalize(-i.v);
     float3 V = toView[0].xyz * to.x + toView[1].xyz * to.y + toView[2].xyz * to.z;
-    float3 lit = SkyAt(n) * (0.040 + 0.05 * turn * turn) + SkyAt(reflect(-V, n)) * 0.05 * turn;
+    float3 lit = SkyAt(n) * (0.060 + 0.16 * turn * turn) + SkyAt(reflect(-V, n)) * 0.12 * turn;
     lit *= 1.0 - smoothstep(0.03, 0.155, o);
     lit += kVisorDark;
     // A faint line round it, open here and there, and a small scale to either side.
-    float bright = lerp(0.12, 0.42, saturate(sky[1].w * 3.5)), wide = max(0.0013, 0.55 * visor.w * px);
+    float bright = lerp(0.34, 0.80, saturate(sky[1].w * 3.5)), wide = max(0.0018, 0.75 * visor.w * px);
     float az = degrees(atan2(i.v.x, kVisorFar)), el = degrees(atan2(i.v.y, kVisorFar)), side = step(visor.x * kVisorFar * 0.90, abs(i.v.x));
     float gap = side > 0.5 ? smoothstep(0.35, 0.60, abs(abs(el) - 13.0) / 1.0) : smoothstep(0.35, 0.60, abs(abs(az) - 16.0) / 1.0);
     float ring = saturate((wide - abs(o - 0.026)) / px + 0.5) * gap;

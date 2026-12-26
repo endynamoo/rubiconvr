@@ -12,6 +12,7 @@
 #include <cmath>
 #include <utility>
 
+#include "body/AcEyes.h"
 #include "comfort/AnchorsPass.h"
 #include "comfort/MotionLive.h"
 #include "common/Exiting.h"
@@ -73,6 +74,7 @@ struct Picture {
     bool ok = false;  // the left eye has it: the right one gets the same
     Levels levels;
     stereo::Pose seat, reference;
+    float turned = 0;
 };
 Picture g_picture;
 Flow g_flow;
@@ -108,6 +110,8 @@ bool Prepare(const reload::view::EyeShot& e, AnchorsPass& pass) {
     in.haveMotion = LatestMotion(&in.motion);
     LatestConfig(&in.config);
     in.generation = generation;
+    const acEyes::HeadTurn turn = acEyes::TurnsAfterHead();
+    in.follow = {turn.on, turn.start, turn.done};
     const float scale = camwrite::EyeScale();
     // The head this picture was drawn for: between its eyes, back from the scale into the pilot's own metres.
     const stereo::Pose& left = e.tag->view.pose;
@@ -116,6 +120,7 @@ bool Prepare(const reload::view::EyeShot& e, AnchorsPass& pass) {
     const stereo::Vec3 was = g_flow.Where().At().p;
     p.levels = g_flow.Step(in);
     p.seat = g_flow.Where().At();
+    p.turned = g_flow.Where().Turned();
     p.reference = in.reference;
     if (stereo::Length(stereo::Sub(was, p.seat.p)) > 0.01f) Count(g_seats);
     if (!p.levels.Any()) return false;
@@ -150,6 +155,7 @@ bool DrawOne(const reload::view::EyeShot& e, AnchorsPass& pass) {
     to.eye.p11 = 1 / v;
     to.eye.scale = camwrite::EyeScale();
     to.seat = g_picture.seat;
+    to.turned = g_picture.turned;
     to.reference = g_picture.reference;
     to.levels = g_picture.levels;
     to.light = g_light;

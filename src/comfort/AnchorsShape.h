@@ -326,12 +326,14 @@ inline std::vector<Mark> Marks(int* horizon) {
 // ---- The visor -------------------------------------------------------------------------------------------------------------------
 
 // The rim of a helmet, fixed to the head, `kVisorFar` ahead: near enough to be a frame, far enough that its marks are not seen double. A rounded opening:
-// |x / a|^p + |y / b|^p = 1. How far it goes is set by what the headset shows, so that a broad edge of it is always in sight.
+// |x / a|^p + |y / b|^p = 1. How far it goes is set by what the headset shows, so that a broad edge of it is always in sight:
+// with the game's picture (58 degrees to a side, 42 up and down) at 40 to a side, 33 up, 36 down. A Quest 3 shows 54 of the 58, and at 50, 37 and 39 the rim
+// was taken for the headset's own edge (the owner, 2026-12-26).
 inline constexpr float kVisorFar = 1.2f, kVisorRound = 3.4f;
 inline constexpr int kVisorParts = 160;  // the shader has the same three
 struct VisorSize {
     float side = 1.15f, top = 0.74f, below = 0.80f;  // tangents
 };
-inline VisorSize VisorFor(float tanH, float tanV) { return {std::min(1.18f, 0.74f * tanH), std::min(0.95f, 0.83f * tanV), std::min(1.10f, 0.90f * tanV)}; }
+inline VisorSize VisorFor(float tanH, float tanV) { return {std::min(0.84f, 0.56f * tanH), std::min(0.80f, 0.72f * tanV), std::min(0.92f, 0.80f * tanV)}; }
 
 }  // namespace rv::comfort::anchors

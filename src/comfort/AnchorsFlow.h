@@ -53,6 +53,36 @@ inline stereo::Pose Upright(const stereo::Pose& p) {
     return {n > 1e-4f ? stereo::Quat{0, p.q.y / n, 0, p.q.w / n} : stereo::Quat{}, p.p};
 }
 
+// Which way the cockpit faces: with the mech. The mech comes round after the pilot's head (body/BodyLock.h: from `start` degrees off its front, to within
+// `done`), and a cockpit that stayed behind had a strut before the nose and the mech looking out of its side (the owner, 2026-12-26). So it follows the
+// head by the same rule, by itself and softly: the mech's own turning, with its jolts and its lateness after a snap turn, is not in it. The stick turns the
+// mech and the view's base together, so for the pilot the cockpit stands still under it, as before. The crosses and the horizon do not follow.
+struct Follow {
+    bool on = false;
+    float start = 15, done = 3;  // degrees
+};
+class Front {
+public:
+    static constexpr float kPull = 5.5f, kMost = 180 * kDeg;  // a second; radians a second
+    void Set(float yaw) { yaw_ = yaw, speed_ = 0, chase_ = false; }
+    void Step(float head, const Follow& f, float dt) {
+        const float off = std::remainder(head - yaw_, 6.28318531f), far_ = std::fabs(off), done = f.done * kDeg;
+        if (!f.on || (far_ <= done + 0.5f * kDeg && std::fabs(speed_) < 3 * kDeg)) chase_ = false;
+        if (f.on && far_ > f.start * kDeg) chase_ = true;
+        // A spring that never swings over, solved for the whole step: to `done` short of the head, or to rest where it is.
+        const float x = chase_ ? -std::copysign(std::max(0.0f, far_ - done), off) : 0.0f, e = std::exp(-kPull * dt), t = (speed_ + kPull * x) * dt;
+        const float go = std::clamp((x + t) * e - x, -kMost * dt, kMost * dt);
+        speed_ = std::clamp((speed_ - kPull * t) * e, -kMost, kMost);
+        if (!chase_ && std::fabs(speed_) < 0.05f * kDeg) speed_ = 0;
+        yaw_ = std::remainder(yaw_ + go, 6.28318531f);
+    }
+    float Yaw() const { return yaw_; }
+
+private:
+    float yaw_ = 0, speed_ = 0;
+    bool chase_ = false;
+};
+
 // Where the pilot sits. Taken with the view's own reference (a mission's start, a recentre). Someone who then sits down elsewhere, or stands up, or turns the
 // chair round, would have a strut before the nose for good: when the head has been out of the seat for a while, everything goes out, the seat is taken
 // anew, and everything comes back. Nothing is ever seen to move.
@@ -63,34 +93,40 @@ public:
     static constexpr float kWait = 2.5f;                 // seconds
 
     // `reference`: the view's, and its number; `head`: between the eyes. Both in LOCAL, the pilot's metres.
-    void Step(const stereo::Pose& reference, uint32_t generation, const stereo::Pose& head, float dt) {
+    void Step(const stereo::Pose& reference, uint32_t generation, const stereo::Pose& head, float dt, const Follow& follow = {}) {
         if (!have_ || generation != generation_) {
             have_ = true;
             generation_ = generation;
             at_ = Upright(reference);
+            front_.Set(YawOf(at_.q));
             out_ = 0;
             there_ = 0;  // comes up softly in its new place
             moving_ = false;
             return;
         }
+        const float headYaw = YawOf(Upright(head).q);
+        front_.Step(headYaw, follow, dt);
         const V3 off = Of(stereo::ToLocal(at_, head.p));
-        const float turned = std::fabs(std::remainder(YawOf(Upright(head).q) - YawOf(at_.q), 6.28318531f));
+        const float turned = std::fabs(std::remainder(headYaw - front_.Yaw(), 6.28318531f));
         const bool out = std::hypot(off.x, off.z) > kAside || std::fabs(off.y) > kUp || turned > kTurned;
         out_ = out ? out_ + dt : 0;
         if (out_ > kWait) moving_ = true;
         there_ = std::clamp(there_ + (moving_ ? -dt : dt) / kFade, 0.0f, 1.0f);
         if (moving_ && there_ <= 0) {
             at_ = Upright(head);
+            front_.Set(YawOf(at_.q));
             moving_ = false;
             out_ = 0;
         }
     }
     const stereo::Pose& At() const { return at_; }
+    float Turned() const { return std::remainder(front_.Yaw() - YawOf(at_.q), 6.28318531f); }  // the cockpit's front against the seat's: radians, left positive
     float There() const { return there_; }
     bool Have() const { return have_; }
 
 private:
     stereo::Pose at_;
+    Front front_;
     uint32_t generation_ = 0;
     bool have_ = false, moving_ = false;
     float out_ = 0, there_ = 0;
@@ -107,6 +143,7 @@ struct FrameIn {
     Motion motion;
     stereo::Pose reference, head;
     uint32_t generation = 0;
+    Follow follow;
 };
 
 class Flow {
@@ -119,7 +156,7 @@ public:
             now_ = {};
             return {};
         }
-        seat_.Step(in.reference, in.generation, in.head, dt);
+        seat_.Step(in.reference, in.generation, in.head, dt, in.follow);
         const Levels to = Wanted(in.config, !in.still, in.haveMotion ? &in.motion : nullptr, in.nowMs);
         auto go = [&](float* v, float want) { *v += std::clamp(want - *v, -dt / kFade, dt / kFade); };
         go(&now_.cockpit, to.cockpit);
@@ -204,6 +241,13 @@ struct EyeIn {
     float p00 = 1, p11 = 1;
     float scale = 1;
 };
+
+// An upright seat, turned by `yaw` radians (left positive) about its own place.
+inline stereo::Pose TurnedSeat(const stereo::Pose& seat, float yaw) {
+    if (yaw == 0) return seat;
+    const float half = 0.5f * (YawOf(seat.q) + yaw);
+    return {{0, std::sin(half), 0, std::cos(half)}, seat.p};
+}
 
 // The seat as the eye's picture has it: `reference` is where the view's movements are counted from, and with a scale they are longer there.
 inline void Place(const EyeIn& e, const stereo::Pose& seat, const stereo::Pose& reference, EyeNumbers* k) {
