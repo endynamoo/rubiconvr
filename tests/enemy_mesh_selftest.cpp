@@ -4,6 +4,7 @@
 //   build\bin\enemy_mesh_selftest.exe          (`-v`: the module's log too)
 // It writes rubiconvr_wreck.txt next to itself and deletes it again.
 #include "wreck_rig.h"
+#include "common/Switches.h"
 
 #include <timeapi.h>
 
@@ -284,9 +285,16 @@ void LiveTests() {
         return;
     }
     if (!lm::Install(g.device.Get())) return Check(false, "the list hooks");
+    // It ships switched on (common/ShippedSwitches.h): without a file it would be armed. Our way to keep a part off is a file renamed to .off.
     DeleteFileW(g_file.c_str());
+    Check(rv::switches::There(g_file), "without a file it is on, as it ships");
+    const std::wstring off = g_file + L".off", file = g_file;
+    g_file = off;
+    Write("");
+    g_file = file;
     wreck::Start();
-    Check(!wreck::Armed(), "without the file: nothing armed");
+    Check(!wreck::Armed(), "with the file renamed to .off: nothing armed");
+    DeleteFileW(off.c_str());
     Write("off\n");
     wreck::SetPeople(&People);
     wreck::Start();
