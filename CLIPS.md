@@ -1,8 +1,26 @@
 # Clips
 
-Every clip of [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest first. Everything here was watched in the headset. Unless a caption says
+Every clip of [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first. Everything here was watched in the headset. Unless a caption says
 otherwise, a clip is the flat game window, recorded on the PC; the pilot name is blurred. Many clips on one page: give it a moment to load.
 From December 24, 2026 on they run at 60 pictures a second, and hard flicker is softened.
+
+## 2026-12-26, day five
+
+**Cut it in half.** One swing in the AC test, and the cut goes through the mech's own armour. The top slides off, the legs fold, and the pieces lie there until it all blows up.
+
+<p align="center">
+  <img src="assets/cut-in-half.webp" width="640" alt="A white mech in the test hall is cut through the middle in a shower of sparks; the upper half slides off, the glowing cut cools, the legs fold, and what lies on the ground blows up">
+</p>
+
+*The AC test (day five), in Motion mode.*
+
+**Fly through a tank.** No swing: the sword is held out, and the AC boosts straight through. A viewer asked whether that would work. Now it does.
+
+<p align="center">
+  <img src="assets/cut-by-contact.webp" width="640" alt="From the AC's head, at the foot of the Wall: a rolling artillery tank comes closer, the green sword is held out, and the AC flies through it; the tank is cut in two in a great ball of fire">
+</p>
+
+*The Wall (day five), in Motion mode. The idea is by joeyohannes, game designer.*
 
 ## 2026-12-24, day three
 
@@ -286,8 +304,8 @@ itself happened behind the system menu, so this is a cut from just before to jus
 angle and a 15° turn. Our values reach the game's camera.*
 
 <p align="center">
-  <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Rubicon Eyes loaded">
+  <img src="assets/m1-title-screen.gif" width="640" alt="The game's title screen, the mech coming out of the dark behind the logo, running with Coral Eyes loaded">
 </p>
 
-*The title screen running with Rubicon Eyes, the first evening of the project: captured on the PC during the
+*The title screen running with Coral Eyes, the first evening of the project: captured on the PC during the
 first headset session; in the headset it plays on the big M1 screen, 2560 x 1440 at 90 Hz.*

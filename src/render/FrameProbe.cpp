@@ -1,4 +1,4 @@
-// `temporal probe` (render/FrameProbe.h). Written new for Rubicon Eyes.
+// `temporal probe` (render/FrameProbe.h). Written new for Coral Eyes.
 #include "render/FrameProbe.h"
 
 #include <windows.h>

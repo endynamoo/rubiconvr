@@ -1,7 +1,7 @@
-# Rubicon Eyes: a VR mod for Armored Core VI: Fires of Rubicon (design)
+# Coral Eyes: a VR mod for Armored Core VI: Fires of Rubicon (design)
 
 Status: design (2026-12-21). No code yet. Owner: endynamoo. Repo: `endynamoo/rubiconvr`; files and
-binaries keep the `rubiconvr` / RubiconVR name, the public name is **Rubicon Eyes** (the owner, 2026-12-21). Built with what we learned on Genkō: Fallen
+binaries keep the `rubiconvr` / RubiconVR name, the public name is **Coral Eyes** (the owner, 2026-12-21). Built with what we learned on Genkō: Fallen
 Tsushima (TsushimaVR, `C:\Apps\tsushimavr`; its rules in `AGENTS.md`, its lessons in
 `docs/AI-RESEARCH.md`).
 
@@ -279,6 +279,6 @@ The README keeps one line of status and a short known-issues list from M0 on.
 
 1. Third person as an option too (a VR camera behind the AC), or first person only?
 2. Which headsets to test on beyond the Quest 3 over Virtual Desktop?
-3. ~~The name~~: decided 2026-12-21, **Rubicon Eyes** (repo `rubiconvr`). Marketing names neither the
+3. ~~The name~~: decided 2026-12-21, **Coral Eyes** (repo `rubiconvr`). Marketing names neither the
    game's publisher nor its developer, as Genkō's never names its base game; the README's description
    says which game it is for.

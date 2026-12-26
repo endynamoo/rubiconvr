@@ -2,7 +2,7 @@
 
 // The calm pass's shader (HLSL, compiled at run time as upscale/SpatialShaders.h's): the kept part of the game's
 // image, its thin lines softened (`soften`) and mixed with this eye's last result (`steady`), into a half-float
-// texture EASU then reads. Written new for Rubicon Eyes. What each step is for, and the same steps in C++
+// texture EASU then reads. Written new for Coral Eyes. What each step is for, and the same steps in C++
 // (CalmPixel): upscale/CalmMath.h; keep the two alike (tests/calm_pass_selftest.cpp compares them on WARP).
 // The Catmull-Rom filter in five linear taps and the clamp by mean and deviation are well-known published
 // techniques of temporal antialiasing (Jimenez, SIGGRAPH 2016; Salvi, GDC 2016), written from their description.

@@ -134,7 +134,7 @@ inline Package Fetch(update::Http& http, install::Log& log, const update::Releas
 
 // As FILES.txt is written (tools/make_package.ps1), so that the same reader takes it.
 inline std::string RecordText(const Package& p) {
-    std::string t = "Rubicon Eyes " + p.version + " (https://github.com/endynamoo/rubiconvr): the DLSS add-on. RubiconVR.exe wrote this list when it put the files in.\r\n\r\n";
+    std::string t = "Coral Eyes " + p.version + " (https://github.com/endynamoo/rubiconvr): the DLSS add-on. RubiconVR.exe wrote this list when it put the files in.\r\n\r\n";
     for (const wchar_t* const name : install::kDlssFiles) t += install::NarrowAscii(name) + "\r\n    SHA-256   " + archive::Sha256Hex(p.bytes.at(name)) + "\r\n";
     return t;
 }

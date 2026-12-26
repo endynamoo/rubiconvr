@@ -150,7 +150,7 @@ void Sentences() {
     closed.files.unwritable.insert(install::Lower(kMod));
     Player q(closed, kZip);
     q.Press(L"Install");
-    Check(!q.host.closed && q.Now().line.find(L"does not let Rubicon Eyes write") != std::wstring::npos && q.Now().big.word == L"Install", "no right to write there: said, and Install stays");
+    Check(!q.host.closed && q.Now().line.find(L"does not let Coral Eyes write") != std::wstring::npos && q.Now().big.word == L"Install", "no right to write there: said, and Install stays");
     // A development build is ready where it lies.
     FakePc dev;
     dev.files.Put(L"C:\\dev\\bin\\RubiconVR.exe", "x");

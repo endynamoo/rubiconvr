@@ -39,7 +39,7 @@ template <class D> void TakeDepth(Page* p, const D& d) {
 }
 void Take(Page* p, const D3D12_INPUT_LAYOUT_DESC& l) {
     p->elements = static_cast<uint8_t>(std::min<UINT>(l.NumElements, 255));
-    for (UINT i = 0; l.pInputElementDescs && i < std::min<UINT>(l.NumElements, 8); ++i) {
+    for (UINT i = 0; l.pInputElementDescs && i < std::min<UINT>(l.NumElements, 16); ++i) {
         const D3D12_INPUT_ELEMENT_DESC& e = l.pInputElementDescs[i];
         Page::Element& o = p->element[i];
         strncpy_s(o.name, e.SemanticName ? e.SemanticName : "", _TRUNCATE);

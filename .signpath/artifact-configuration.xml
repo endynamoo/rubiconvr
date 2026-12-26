@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What SignPath may sign for Rubicon Eyes: these two files of ours and nothing else in the archive, and only when they
+<!-- What SignPath may sign for Coral Eyes: these two files of ours and nothing else in the archive, and only when they
      say the right product and version (docs/SIGNING.md). Paste it into the project's artifact configuration on
      SignPath.io; this copy keeps it under review. AMD's DLL is not in the archive: it keeps AMD's signature. -->
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
@@ -7,11 +7,11 @@
     <parameter name="version" required="true" />
   </parameters>
   <zip-file>
-    <pe-file path="RubiconVR.exe" product-name="Rubicon Eyes (RubiconVR)" product-version="${version}">
-      <authenticode-sign hash-algorithm="sha256" description="Rubicon Eyes launcher" description-url="https://github.com/endynamoo/rubiconvr" />
+    <pe-file path="RubiconVR.exe" product-name="Coral Eyes (RubiconVR)" product-version="${version}">
+      <authenticode-sign hash-algorithm="sha256" description="Coral Eyes launcher" description-url="https://github.com/endynamoo/rubiconvr" />
     </pe-file>
-    <pe-file path="rubiconvr.asi" product-name="Rubicon Eyes (RubiconVR)" product-version="${version}">
-      <authenticode-sign hash-algorithm="sha256" description="Rubicon Eyes VR mod" description-url="https://github.com/endynamoo/rubiconvr" />
+    <pe-file path="rubiconvr.asi" product-name="Coral Eyes (RubiconVR)" product-version="${version}">
+      <authenticode-sign hash-algorithm="sha256" description="Coral Eyes VR mod" description-url="https://github.com/endynamoo/rubiconvr" />
     </pe-file>
   </zip-file>
 </artifact-configuration>

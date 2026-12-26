@@ -21,11 +21,11 @@ struct Page {
     uint8_t compute = 0, mesh = 0, geometry = 0;
     uint32_t rtv = 0, dsv = 0;          // DXGI_FORMAT
     struct Element {
-        char name[12];
+        char name[16];
         uint8_t index, slot, perInstance;
         uint16_t offset;
         uint32_t format;
-    } element[8];
+    } element[16];
 };
 
 // Whether the book is kept: asked once, when the game's device is made.

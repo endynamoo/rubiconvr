@@ -236,7 +236,7 @@ jobs:
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
-          description: Rubicon Eyes
+          description: Coral Eyes
           description-url: https://github.com/endynamoo/rubiconvr
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -294,7 +294,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'the package is not as it should be' }
           $said = if ($env:SIGN_WITH) { "Signed ($env:SIGN_WITH)." } else { 'UNSIGNED: no certificate is set up (docs/SIGNING.md). Windows will say that it does not know the publisher.' }
           "signed=$said" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
-          "## Rubicon Eyes $env:VERSION`n$said" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "## Coral Eyes $env:VERSION`n$said" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       # Beside the package's folder, never in it: only for its line in SHA256SUMS.txt, and to go into the same draft.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

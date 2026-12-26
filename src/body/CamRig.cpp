@@ -418,7 +418,7 @@ void CamRig::Switch(bool on) {
         started = true;
         g_log = _wfopen((ExeDir() + kLogFile).c_str(), L"w");
         Log("rig: %ls is there: the camera-rig probe runs (read-only, %ls %s)", kSwitchFile, kLogFile, g_log ? "open" : "NOT OPEN");
-        PLog("Rubicon Eyes camera-rig probe (docs/AC-PLACE-CAMRIG.md): the AC's place as the chase camera reads it. Read-only.");
+        PLog("Coral Eyes camera-rig probe (docs/AC-PLACE-CAMRIG.md): the AC's place as the chase camera reads it. Read-only.");
         g_on.store(true, std::memory_order_release);
         if (HANDLE th = CreateThread(nullptr, 0, RigThread, nullptr, 0, nullptr)) CloseHandle(th);
         return;

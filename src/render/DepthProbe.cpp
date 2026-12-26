@@ -1,4 +1,4 @@
-// `depth probe` (render/DepthProbe.h). Written new for Rubicon Eyes.
+// `depth probe` (render/DepthProbe.h). Written new for Coral Eyes.
 #include "render/DepthProbe.h"
 
 #include <windows.h>

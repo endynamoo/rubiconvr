@@ -3,10 +3,12 @@
 // player's thread; out, each event once, and what the hum is to be. Pure: carry_sound_selftest.
 //
 //   on going up, going down   Ignite, Out
-//   `swings`, `hits`          Swing, Hit: each count once; several since the last turn are one sound
+//   `swings`, `hits`          Swing (or Stab, `stab`), Hit: each count once; several since the last turn are one sound
 //   `refused`                 Refused (counted by who hears blade/Blade.h's Parts::event say NoPower); also when `why`
 //                             turns to NoEnergy with the blade already off
 //   a slow blade held in something (hits, one after another, no swing)   the burn, not a hit each time
+//   `burns` (`rules contact`)  the burn, for as long as it is so. `blow`: how hard the newest hit was when no swing made it: the
+//                             AC's own speed did, with the arm held still
 //   a value older than 0.25 s, or the AC not in play   nothing: the hum is gone in 30 ms, and what is counted
 //                             meanwhile is not played afterwards. Nor is anything from before the first look.
 #include <algorithm>
@@ -47,7 +49,7 @@ struct Heard {
 class BladeWatch {
 public:
     // `b`: the newest value, null when there is none. `refused`: counts each switching on that had no energy.
-    Heard Step(const Blade* b, uint32_t refused, uint64_t now, bool playing) {
+    Heard Step(const Blade* b, uint32_t refused, uint64_t now, bool playing, float blow = 0) {
         Heard h;
         const bool fresh = b && playing && (now <= b->tickMs || now - b->tickMs <= kStaleMs);
         if (!playing) known_ = false;  // a menu: what is counted there is nobody's
@@ -72,17 +74,19 @@ public:
             clickAt_ = now;
         }
         refused_ = refused;
-        if (on && b->swings != last_.swings) h.Say(synth::Cue::Swing, 0.45f + 0.55f * go, 0.94f + 0.14f * go);
+        if (on && b->swings != last_.swings) h.Say(b->stab ? synth::Cue::Stab : synth::Cue::Swing, 0.45f + 0.55f * go, 0.94f + 0.14f * go);
         if (b->hits != last_.hits) {
-            const bool held = go < 0.25f && hitAt_ && now - hitAt_ < 400;
+            const float hard = std::max(go, Share(blow));
+            const bool held = hard < 0.25f && hitAt_ && now - hitAt_ < 400;
             burnUntil_ = now + 220;
             // Harder is louder and deeper.
             if (!held && (!cutAt_ || now - cutAt_ >= 90)) {
-                h.Say(synth::Cue::Hit, 0.60f + 0.40f * go, 1.08f - 0.16f * go);
+                h.Say(synth::Cue::Hit, 0.60f + 0.40f * hard, 1.08f - 0.16f * hard);
                 cutAt_ = now;
             }
             hitAt_ = now;
         }
+        if (on && b->burns) burnUntil_ = std::max(burnUntil_, now + 60);
         last_ = *b;
 
         h.hum.alive = true;

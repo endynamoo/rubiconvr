@@ -1,4 +1,4 @@
-# Building Rubicon Eyes yourself
+# Building Coral Eyes yourself
 
 Written down from a fresh clone in an empty folder, on 2026-12-22. You do not need the game to build the mod or to run its tests.
 

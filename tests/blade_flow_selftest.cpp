@@ -99,7 +99,7 @@ struct Play {
         p.viewMuzzle = s.viewMuzzle;
         in.line = LineOf(p, c);
         in.fresh = !kept;
-        in.tip = HandTip(s, true, p.lean, p.yawRad, p.flipX, c, &in.line.viewTip);
+        in.tip = HandTip(s, true, p.lean, p.yawRad, p.flipX, c, &in.line.viewTip, &in.line.viewHand);
         in.line.viewTip = in.line.viewTip + nudge;
         in.now = now;
         ++in.frame;
@@ -633,18 +633,196 @@ void KeptArm() {
     Check(p.out.blade.dt > 0 && Dist(p.out.blade.tip, p.out.blade.tipBefore) < 60, "kept: what it sweeps as it catches up is an arm's way");
 }
 
+// The stab: the hand drives the blade ahead along itself. The hand's way in the player's metres, slow at both ends.
+void Thrust(Play* p, float metres, float seconds, float turn = 0) {
+    const V3 h = p->hand, w = p->way;
+    const float from = std::atan2(w.x, w.z);
+    p->Run(seconds, [&](float t) {
+        const float k = 0.5f * (1 - std::cos(vr::kPi * t)), a = from + turn * vr::kRad * k;
+        if (turn != 0) p->way = {std::sin(a), 0, std::cos(a)};
+        p->hand = h + w * (metres * k);
+    });
+}
+
+void Stabs() {
+    auto sword = [](float hz) {
+        Play p = Lit(hz);
+        p.c.stab = true;
+        p.c.swingFrom = 55, p.c.swingSweep = 6, p.c.swingRest = 0.25f;  // the sword's (Sword.h)
+        p.way = {0, 0, 1};
+        p.hand = {-0.2f, -0.3f, 0.25f};
+        p.Run(0.6f);
+        p.Fresh();
+        return p;
+    };
+    for (float hz : {45.0f, 72.0f, 90.0f, 144.0f}) {
+        Play p = sword(hz);
+        p.speed = {140, 20, -180};
+        p.viewTurn = 1.5f;
+        p.acTurn = -2;
+        p.Run(0.3f);
+        Check(p.Count(Event::Swung) == 0, "stab: boosting and turning with the blade held out is none");
+        Thrust(&p, 0.35f, 0.2f);
+        const float level = p.peakSwing;
+        Check(p.Count(Event::Swung) == 1 && p.out.blade.stab && p.out.blade.swings == 1, "stab: 35 cm ahead in 0.2 s is one, boosting and turning");
+        Check(level > 0.8f && p.out.blade.swingTop > 85 && p.out.blade.swingTop < 160, "stab: ... nearly a full one, and worth as much as a full swing");
+        Thrust(&p, -0.35f, 0.25f);
+        p.Run(0.3f);
+        Check(p.Count(Event::Swung) == 1 && p.out.blade.swing == 0, "stab: ... the way back is nothing, and it is over after");
+        std::printf("      %g Hz: level %.2f, worth %.0f m/s\n", hz, level, p.out.blade.swingTop);
+        p.Fresh();
+        for (int i = 0; i < 4; ++i) Thrust(&p, 0.3f, 0.18f), Thrust(&p, -0.3f, 0.3f);
+        Check(p.Count(Event::Swung) == 4 && p.out.blade.stab, "stab: four of them are four");
+        p.Fresh();
+        Thrust(&p, 0.3f, 0.18f, 35);
+        Check(p.Count(Event::Swung) == 1 && p.out.blade.stab, "stab: with the forearm coming round by 35 degrees it is one too");
+    }
+    {
+        Play p = sword(90);
+        Thrust(&p, -0.2f, 0.25f);
+        Check(p.Count(Event::Swung) == 0, "stab: drawing back for it is none");
+        Thrust(&p, 0.45f, 0.2f);
+        Check(p.Count(Event::Swung) == 1 && p.peakSwing > 0.95f, "stab: ... and the thrust after it is a full one");
+        p.Run(0.5f);
+        p.Fresh();
+        Thrust(&p, -0.35f, 0.7f);
+        Thrust(&p, 0.35f, 0.7f);
+        Check(p.Count(Event::Swung) == 0 && p.peakSwing == 0, "stab: reaching out slowly is none");
+        Thrust(&p, -0.3f, 0.5f);
+        Thrust(&p, 0.1f, 0.06f);
+        Check(p.Count(Event::Swung) == 0, "stab: a twitch of 10 cm is none");
+    }
+    {
+        Play p = sword(90);
+        p.c.swingSweep = 3;  // the blade's own (BladeConfig.h): the tip alone would do for a cut
+        Thrust(&p, 0.8f, 0.15f);  // 8.4 m/s
+        Check(p.peakSpeed > 60 && p.Count(Event::Swung) == 1 && p.out.blade.stab, "stab: the hardest thrust there is stays a stab");
+    }
+    {
+        Play p = sword(90);
+        p.way = {0, 1, 0};  // the blade upright, and the hand punches ahead
+        p.Run(0.3f);
+        p.Fresh();
+        const V3 h = p.hand;
+        p.Run(0.2f, [&](float t) { p.hand = h + V3{0, 0, 0.35f * 0.5f * (1 - std::cos(vr::kPi * t))}; });
+        Check(p.Count(Event::Swung) == 0, "stab: a punch across the blade is none");
+        p.way = {0, 0.7071f, 0.7071f};  // ... nor with it half upright: as much aside as ahead
+        p.hand = h;
+        p.Run(0.5f);
+        p.Fresh();
+        p.Run(0.2f, [&](float t) { p.hand = h + V3{0, 0, 0.45f * 0.5f * (1 - std::cos(vr::kPi * t))}; });
+        Check(p.Count(Event::Swung) == 0, "stab: ... nor one with the blade half upright");
+    }
+    {
+        Play p = sword(90);
+        p.way = {-0.8f, 0, 0.6f};
+        p.Run(0.4f);
+        p.Fresh();
+        p.Sweep(120, 0.3f);
+        Check(p.Count(Event::Swung) == 1 && !p.out.blade.stab, "stab: a cut stays a cut");
+        // An overhead chop with the arm going out: ahead at its end, and a cut all the same.
+        p.way = {0, 0.94f, -0.34f};
+        p.hand = {-0.2f, 0.25f, 0.1f};
+        p.Run(0.6f);
+        p.Fresh();
+        p.Run(0.28f, [&](float t) {
+            const float k = 0.5f * (1 - std::cos(vr::kPi * t)), a = (110 - 125 * k) * vr::kRad;
+            p.way = {0, std::sin(a), std::cos(a)};
+            p.hand = {-0.2f, 0.25f - 0.5f * k, 0.1f + 0.45f * k};
+        });
+        p.Run(0.1f);
+        Check(p.Count(Event::Swung) == 1 && !p.out.blade.stab, "stab: neither does a chop with the arm going out become one");
+        // Ahead and round at once: as soon as the tip goes across as fast as a cut, it is one.
+        for (float turn : {110.0f, 150.0f}) {
+            p.way = {0, 0, 1};
+            p.hand = {-0.2f, -0.3f, 0.15f};
+            p.Run(0.6f);
+            p.Fresh();
+            const V3 h2 = p.hand;
+            p.Run(0.3f, [&](float s) {  // the hand goes where the blade points, all the way round
+                const float a = turn * vr::kRad * std::max(0.0f, s - 0.35f) / 0.65f;
+                p.way = {std::sin(a), 0, std::cos(a)};
+                p.hand = p.hand + p.way * (0.6f / 27);
+            });
+            Check(h2.z < p.hand.z + 1 && p.Count(Event::Swung) == 1 && !p.out.blade.stab, "stab: a thrust that comes round into a cut, still driving, is a cut");
+        }
+        // A thrust that turns into a cut: one motion, one swing, and a cut in the end.
+        p.way = {0, 0, 1};
+        p.hand = {-0.2f, -0.3f, 0.2f};
+        p.Run(0.6f);
+        p.Fresh();
+        Thrust(&p, 0.3f, 0.14f);
+        Check(p.out.blade.stab, "stab: a thrust ...");
+        p.Sweep(110, 0.25f);
+        Check(p.Count(Event::Swung) == 1 && !p.out.blade.stab, "stab: ... that goes on as a cut is one swing, and a cut");
+    }
+    {
+        // The sword's one swing is spent: what comes now is part of it, a stab after its cut or a cut after its stab.
+        Play p = sword(90);
+        p.c.sword.on = true;
+        p.c.swingWait = 0.6f;
+        Thrust(&p, 0.35f, 0.2f);
+        p.in.last = true;
+        Thrust(&p, -0.35f, 0.25f);
+        Check(p.out.swinging, "stab: the sword waits after its last one, as after a swing");
+        p.peakSwing = 0;
+        Thrust(&p, 0.35f, 0.2f);
+        Check(p.Count(Event::Swung) == 1 && p.peakSwing > 0.8f && p.out.blade.stab, "stab: ... and a second thrust belongs to it");
+        p.Run(0.9f);
+        Check(!p.out.swinging, "stab: ... until it has waited enough");
+    }
+    {
+        Play p = sword(90);
+        p.c.sword.on = true;
+        const V3 h = p.hand;
+        bool early = false;
+        p.Run(0.2f, [&](float t) {
+            p.hand = h + V3{0, 0, 0.35f * 0.5f * (1 - std::cos(vr::kPi * t))};
+            early |= p.out.blade.swing > 0 && p.out.blade.swings == 0;
+        });
+        Check(!early && p.out.blade.swings == 1, "stab: the sword neither cuts nor sounds before it is counted");
+        p.c.stab = false;
+        p.Run(0.5f);
+        Thrust(&p, -0.35f, 0.4f);
+        p.Fresh();
+        Thrust(&p, 0.35f, 0.2f);
+        Check(p.Count(Event::Swung) == 0 && p.peakSwing == 0, "stab: `stab off`: none");
+    }
+    {
+        // The tracking finds the hand 60 cm further ahead: not a thrust.
+        Play p = sword(90);
+        p.hand.z += 0.6f;
+        p.Run(0.5f);
+        Check(p.Count(Event::Swung) == 0, "stab: a jump of the tracking is none");
+        p.tracked = false;
+        p.Run(0.05f);
+        p.hand.z -= 0.2f;
+        p.tracked = true;
+        p.Run(0.4f);
+        Check(p.Count(Event::Swung) == 0, "stab: nor is a controller that is lost and found");
+    }
+    const ConfigParse w = ParseConfig("stab on\nstab_from 12\nstab_full 5\nstab_reach 2\nstab_stray 0.5\nstab_end 20");
+    Check(w.errors.empty() && w.others.empty() && w.config.stab && w.config.stabFrom == 12 && w.config.stabFull == 13 && w.config.stabReach == 2 &&
+              w.config.stabStray == 0.5f && w.config.stabEnd == 12,
+          "stab: its words, in their order");
+    std::string text;
+    sword::Effective(true, "", false, "", &text);
+    Check(ParseConfig(text).config.stab && !ParseConfig("").config.stab, "stab: on for the sword, off for the blade");
+}
+
 void HandsTip() {
     Config c;
     c.tuning.length = 8;
+    V3 held;
     Solved s;
     s.elbow = {1, 5, 2}, s.hand = {1, 5, 6}, s.barrel = {0, 1, 0}, s.muzzle = {1, 6, 6}, s.viewMuzzle = {10, 20, 30};
     V3 tip;
-    Check(HandTip(s, true, {}, 0, false, c, &tip) && Near(Len(tip - V3{10, 19, 38}), 0, 0.01f), "tip: along the forearm, from the hand bone");
-    Check(HandTip(s, false, {}, 0, false, c, &tip) && Near(Len(tip - V3{10, 27, 30}), 0, 0.01f), "tip: along the barrel");
+    Check(HandTip(s, true, {}, 0, false, c, &tip, &held) && Near(Len(tip - V3{10, 19, 38}), 0, 0.01f), "tip: along the forearm, from the hand bone");
+    Check(HandTip(s, false, {}, 0, false, c, &tip, &held) && Near(Len(tip - V3{10, 27, 30}), 0, 0.01f), "tip: along the barrel");
     s.hand = s.elbow;
-    Check(!HandTip(s, true, {}, 0, false, c, &tip), "tip: no forearm, none");
+    Check(!HandTip(s, true, {}, 0, false, c, &tip, &held), "tip: no forearm, none");
     s.hand.x = std::numeric_limits<float>::quiet_NaN();
-    Check(!HandTip(s, false, {}, 0, false, c, &tip), "tip: no number, none");
+    Check(!HandTip(s, false, {}, 0, false, c, &tip, &held), "tip: no number, none");
 }
 
 void TrackingJumps() {
@@ -1044,6 +1222,7 @@ int main() {
     NoSwing();
     Swings();
     KeptArm();
+    Stabs();
     HandsTip();
     TrackingJumps();
     OddNumbers();

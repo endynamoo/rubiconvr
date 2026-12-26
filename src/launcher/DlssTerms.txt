@@ -1,7 +1,7 @@
 In our words, what you agree to:
 
-- DLSS is NVIDIA's own software. It is not part of Rubicon Eyes and not under our licence, but under the NVIDIA RTX SDKs License. Its full text comes with the files, as licences\NVIDIA-DLSS-SDK.txt, and what it says counts, not this summary.
-- You may use it only with Rubicon Eyes, and only on an NVIDIA RTX graphics card.
+- DLSS is NVIDIA's own software. It is not part of Coral Eyes and not under our licence, but under the NVIDIA RTX SDKs License. Its full text comes with the files, as licences\NVIDIA-DLSS-SDK.txt, and what it says counts, not this summary.
+- You may use it only with Coral Eyes, and only on an NVIDIA RTX graphics card.
 - You may not pass the files on, sell them, change them, take them apart or remove their notices.
 - NVIDIA gives it as it is, without any warranty, and does not answer for damage. NVIDIA may update it over the internet.
 - NVIDIA has neither made nor checked this mod, and does not sponsor or endorse it.

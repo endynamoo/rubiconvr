@@ -1,4 +1,4 @@
-# Rubicon Eyes: RE notes, armoredcore6.exe (static, first look)
+# Coral Eyes: RE notes, armoredcore6.exe (static, first look)
 
 Date: 2026-12-21. Build: `armoredcore6.exe` **1.9.0.0**, 111 413 272 bytes,
 SHA-256 `e003771e5548bca91882c1d7dfe2df3de97cee05c2c989d0c0e34b036ea610d6`.

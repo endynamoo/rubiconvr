@@ -19,15 +19,22 @@
 #include "body/Vrik.h"
 #include "blade/BladeDraw.h"
 #include "slash/SwordSlash.h"
+#include "boom/Boom.h"
+#include "sparks/Sparks.h"
 #include "bridge/Bridge.h"
 #include "carry/Carry.h"
 #include "carry/CarrySound.h"
+#include "comfort/VignetteLive.h"
 #include "common/Crumb.h"
 #include "common/Log.h"
 #include "common/LogFormat.h"
 #include "common/Switches.h"
 #include "director/DirectorLive.h"
 #include "effect/SwordEffect.h"
+#include "wreck/BreakUp.h"
+#include "wreck/DeathWatchLive.h"
+#include "wreck/EnemyMesh.h"
+#include "wreck/WreckDraw.h"
 #include "input/InputHooks.h"
 #include "mod_version.h"
 #include "platform/BackgroundFocus.h"
@@ -42,6 +49,7 @@
 #include "reload/PartWatch.h"
 #include "reload/Reload.h"
 #include "reload/ReloadSound.h"
+#include "reload/SignLive.h"
 #include "reload/WeaponAmmo.h"
 #include "render/CamWrite.h"
 #include "render/FaceLook.h"
@@ -50,6 +58,10 @@
 #include "render/Palette.h"
 #include "render/RenderSize.h"
 #include "render/RenderSizeMath.h"
+#include "comfort/AnchorsLive.h"
+#include "comfort/MotionLive.h"
+#include "comfort/SteadyLive.h"
+#include "comfort/TurningLive.h"
 #include "roomscale/RoomScaleLive.h"
 #include "sound/Player.h"
 #include "spectator/Spectator.h"
@@ -162,6 +174,9 @@ DWORD WINAPI MainThread(LPVOID) {
     // The game's own sword effect (effect/SwordEffect.h, docs/SWORD-EFFECT.md): only with rubiconvr_sword_effect.txt next to the
     // game's exe at start (it listens to the list mirror and notes the pipelines). `probe` only reads.
     rv::effect::Start();
+    // The enemies' draws (wreck/EnemyMesh.h, docs/WRECK.md): only with rubiconvr_wreck.txt next to the game's exe at start. `probe` only reads.
+    rv::wreck::SetKeeper(&rv::wreck::draw::Keep);
+    rv::wreck::Start();
     // The VR controllers' buttons where the game draws an Xbox button (ui/IconSwap.h, docs/BUTTON-ICONS.md): on
     // without a file, by rubiconvr_icons.txt, and with native stereo's hooks. In play or not: what the buttons themselves ask, and
     // a training's window, which stops the game to tell of play's.
@@ -198,6 +213,7 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::carry::Start();
     // The magazines in both eyes, and where each arm weapon's magazine well is (reload/MagazineView.h); the same file.
     rv::reload::view::Start(&rv::weaponammo::Latest);
+    rv::reload::sign::Start();  // the sign at a gun that wants a reload, behind rubiconvr_reload_sign.txt (reload/SignLive.h)
     // The energy blade (blade/Blade.h, docs/BLADE.md): a melee weapon's trigger switches a blade in the AC's hand; only while
     // rubiconvr_blade.txt is next to the game's exe (re-read live; rubiconvr_sword.txt goes before it: docs/GAME-SWORD.md). It runs right after the arms above, spends the AC's
     // energy, and hands each blade to the hits and the picture.
@@ -206,6 +222,7 @@ DWORD WINAPI MainThread(LPVOID) {
         parts.energy = &rv::blade::TakeEnergy;
         parts.cost = &rv::blade::SetEnergyCost;
         parts.charge = &rv::blade::ChargeEnergy;  // rubiconvr_sword.txt (docs/GAME-SWORD.md)
+        parts.burning = &rv::blade::hits::Burning;
         parts.hits = [](const rv::blade::Blade& b) { return rv::blade::hits::Give(b.arm, b); };
         parts.event = &rv::bladesound::Tell;
         parts.inHand = [](int arm) {  // a stowed sword is not lit, and goes out on its way behind the shoulder
@@ -217,6 +234,8 @@ DWORD WINAPI MainThread(LPVOID) {
         // In both eyes (blade/BladeDraw.h); the word `test` in the same file draws one without a melee weapon.
         rv::blade::draw::Start(&rv::blade::Latest);
         rv::slash::Start();  // the slash along the real cut, behind rubiconvr_sword_slash.txt (docs/SWORD-SLASH.md)
+        rv::sparks::Start();  // the sword's sparks, behind rubiconvr_sparks.txt (docs/SPARKS.md)
+        rv::comfort::view::Start();  // the closing view, behind rubiconvr_comfort.txt (docs/COMFORT.md)
     }
     // M5, where the shots go (docs/SHOT-AIM.md): the arm weapons' shots where the hands' guns point, the shoulders by the
     // game's reticle; only while rubiconvr_aim.txt next to the game's exe says so (aim/ShotAim.h; re-read live).
@@ -263,6 +282,20 @@ DWORD WINAPI MainThread(LPVOID) {
     // The energy blade's hits (docs/BLADE.md): what the swung blade goes through, and the AP it takes; only while
     // rubiconvr_blade.txt next to the game's exe says so (blade/BladeHits.h; re-read live). Data through the bridge only.
     rv::blade::hits::Start();
+    // Who died, by what, from where (wreck/DeathWatchLive.h, docs/WRECK.md): the word `deaths` in rubiconvr_wreck.txt. It only reads.
+    rv::wreck::deaths::Start((ExeDir() + rv::wreck::kFile).c_str());
+    // ... and the word `break`: whoever the pilot kills comes apart (wreck/BreakUp.h). Two threads of ours, asleep without it.
+    rv::wreck::breakup::World world;
+    world.speed = &rv::wreck::deaths::WorldSpeed;
+    world.play = &rv::camwrite::AcEyesOn;
+    world.still = &rv::camwrite::GameCameraQuiet;
+    world.ground = &rv::wreck::deaths::GroundNear;
+    world.want = &rv::wreck::deaths::Want;
+    world.blast = &rv::boom::ShotDown;
+    rv::wreck::deaths::Listen({&rv::wreck::breakup::Died, &rv::wreck::breakup::Rose});
+    rv::wreck::breakup::Start((ExeDir() + rv::wreck::kFile).c_str(), world);
+    // The explosion around a dying enemy, ours on top of the game's (boom/Boom.h, docs/BOOM.md), behind rubiconvr_boom.txt.
+    rv::boom::Start();
     // The momentum behind a sword swing (push/SwordPush.h, docs/SWORD-PUSH.md): each one moves the AC at the enemy; only while
     // rubiconvr_sword_push.txt is next to the game's exe (re-read live). Data through the bridge only.
     rv::swordpush::Start();
@@ -282,6 +315,12 @@ DWORD WINAPI MainThread(LPVOID) {
     // M3: room scale's log thread (roomscale/RoomScaleLive.h); room scale itself is off unless the head file
     // says `roomscale on`: the head's place inside the AC, and the AC walking after the player (left stick).
     rv::roomscale::Start();
+    // Comfort (comfort/MotionLive.h, docs/COMFORT.md): the words of rubiconvr_comfort.txt and what moves the pilot's view, for the vignette, the
+    // anchors, the turning and the steady camera. Off until the file or the launcher's Comfort page asks for something.
+    rv::comfort::Start();
+    rv::comfort::anchors::Start();  // the cockpit, the visor, the crosses, the horizon
+    rv::comfort::turning::SetBlink(&rv::comfort::Blink);  // the short dark: at a snap turn, and at a boost
+    rv::comfort::steady::SetBlink(&rv::comfort::Blink);
     // Manual reloads' sounds (reload/ReloadSound.h, docs/RELOAD.md): only while rubiconvr_reload.txt is next to the
     // game's exe. A thread of ours and Windows' sound output; nothing of the game's.
     rv::reloadsound::Start();
@@ -293,6 +332,8 @@ DWORD WINAPI MainThread(LPVOID) {
     rv::sound::ConnectHeadset();
     rv::carrysound::Start();
     rv::bladesound::Start();
+    // Comfort's hum in the hands (comfort/SteadyLive.h, docs/COMFORT.md), in the same player: off until the word `rumble`.
+    rv::comfort::steady::Start();
     // Background focus: while the headset shows the game, clicking the desktop does not pause it
     // (platform/BackgroundFocus.h; user32 hooks and a subclass of the game's window, in-process).
     // rubiconvr_focus.txt `off` turns it off; on without the file.

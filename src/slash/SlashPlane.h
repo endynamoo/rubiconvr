@@ -117,16 +117,17 @@ public:
         return true;
     }
 
-    // The cut so far. `contact`: a point the blade met something at, or null. `falls`: the game's slash, for a stab.
-    Cut Now(const V3* contact = nullptr, float falls = kGameFalls) const {
+    // The cut so far. `contact`: a point the blade met something at, or null. `stab`: the hand's part says it is one (Blade::stab).
+    Cut Now(const V3* contact = nullptr, bool stab = false) const {
         Cut c;
         c.samples = n_;
         c.way = way_;
         if (n_ < 2) return c;
+        if (stab) return Stabbed(c, contact);
         const float sum = Len(sum_);
         c.whole = way_ > 1e-3f ? sum / way_ : 0;
         // Along the blade and hardly across it: a stab.
-        if (along_ > kLeastWay && sum < 0.4f * along_) return Stabbed(c, contact, falls);
+        if (along_ > kLeastWay && sum < 0.4f * along_) return Stabbed(c, contact);
         if (sum < kLeastWay) return c;
         const int at = Middle(contact);
         V3 blade = tip_[at] - root_[at];
@@ -220,15 +221,10 @@ private:
         }
         return Foremost();
     }
-    Cut Stabbed(Cut c, const V3* contact, float falls) const {
+    // A stab has no plane: its line is the blade's own, and the other two only stand across it.
+    Cut Stabbed(Cut c, const V3* contact) const {
         const V3 blade = tip_[n_ - 1] - root_[n_ - 1];
-        // The game's line, turned as little as it takes to stand across this blade.
-        const Axes g = GameAxes(falls);
-        V3 b = blade, line = g.line;
-        if (!Unit(&b)) return c;
-        line = line - b * Dot(line, b);
-        if (!Unit(&line, 0.2f)) line = Cross(g.normal, b);
-        if (!MakeAxes(line, b, &c.axes)) return c;
+        if (!MakeAxes(blade, {0, 1, 0}, &c.axes) && !MakeAxes(blade, {1, 0, 0}, &c.axes)) return c;
         c.centre = contact ? *contact : tip_[n_ - 1];
         c.kind = Kind::Stab;
         return c;
@@ -314,7 +310,7 @@ public:
                 o.touched = contact_ = true;
                 at_ = in.seat.In(in.at);
             }
-            const Cut c = stroke_.Now(contact_ ? &at_ : nullptr);
+            const Cut c = stroke_.Now(contact_ ? &at_ : nullptr, b.stab);
             if (c.kind != Kind::None) kept_ = c;
         }
         if (blade) Keep(root, tip);

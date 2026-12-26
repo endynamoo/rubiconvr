@@ -16,13 +16,13 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "Rubicon Eyes"
-            VALUE "FileDescription", "Rubicon Eyes: the optional NVIDIA DLSS add-on"
+            VALUE "CompanyName", "Coral Eyes"
+            VALUE "FileDescription", "Coral Eyes: the optional NVIDIA DLSS add-on"
             VALUE "FileVersion", RUBICONVR_VERSION
             VALUE "InternalName", "rubiconvr_dlss"
             VALUE "LegalCopyright", "Our part: copyright (c) 2026 endynamoo and contributors. NVIDIA NGX in it: copyright (c) NVIDIA Corporation, NVIDIA RTX SDKs License."
             VALUE "OriginalFilename", "rubiconvr_dlss.dll"
-            VALUE "ProductName", "Rubicon Eyes (RubiconVR)"
+            VALUE "ProductName", "Coral Eyes (RubiconVR)"
             VALUE "ProductVersion", RUBICONVR_VERSION
             VALUE "Comments", "https://github.com/endynamoo/rubiconvr (commit " RUBICONVR_COMMIT "). This software contains source code provided by NVIDIA Corporation."
         END

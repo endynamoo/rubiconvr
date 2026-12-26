@@ -38,6 +38,7 @@
 #include "camwrite/FaceLook.h"
 #include "camwrite/OwnCores.h"
 #include "camwrite/StereoConfig.h"
+#include "comfort/Turning.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "director/DirectorLive.h"  // --- The director ---
@@ -55,6 +56,8 @@
 #include "render/Palette.h"
 #include "render/PresentHook.h"
 #include "body/Vrik.h"  // --- VRIK ---
+#include "comfort/MotionLive.h"  // --- Comfort ---
+#include "comfort/SteadyLive.h"  // --- Comfort ---
 #include "roomscale/RoomScaleLive.h"  // --- Room scale ---
 #include "xr/AerTag.h"
 #include "xr/EyeInputsLive.h"  // --- Each eye's temporal inputs ---
@@ -340,6 +343,7 @@ struct TakenPlace {
     float yawDeg = 0;
 };
 TakenPlace g_taken;
+comfort::StepLatch g_stepLatch;  // --- Comfort: the snap turns' steps this frame shows ---
 acpath::MoveWatch g_moveWatch;  // `path csv`: when the place changes
 
 bool ReadPlace(const liveplace::Source& src, body::Xf* at) {
@@ -372,6 +376,8 @@ void PlaceAnchor(const Settings& s) {
         const double age = src.qpc && !src.baseFollows ? static_cast<double>(Qpc() - src.qpc) / (g_qpcPerMs * 1000.0) : 0.0;
         g_ac.viewYaw = liveplace::BaseNow(src, g_acRead.viewYaw, src.physics && g_taken.physics == src.physics && g_taken.hasYaw, g_taken.yawDeg, age);
     }
+    // --- Comfort: a snap turn taken between this frame's cameras waits for the next frame (comfort/Turning.h) ---
+    if (g_ac.hasViewYaw) g_ac.viewYaw -= g_stepLatch.Early(g_acRead.stepped) * kDegToRad;
     g_trStep = g_ac.acPos - g_acRead.acPos;  // Cam trace
 }
 
@@ -381,6 +387,7 @@ void TakePlace(const Settings& s) {
     if (!s.head || !s.headCfg.anchorAc || !g_haveAc || s.headCfg.step != static_cast<int>(liveplace::Step::Live)) return;
     const liveplace::Source& src = g_acRead.live;
     g_taken.physics = ReadPlace(src, &g_taken.at) ? src.physics : 0;
+    g_stepLatch.Write(g_acRead.stepped, static_cast<double>(Qpc()) / g_qpcPerMs);  // --- Comfort ---
     g_taken.hasYaw = false;
     if (g_taken.physics) {
         uint64_t vt = 0;
@@ -432,6 +439,7 @@ bool g_eyeNoted = false;            // g_camLock: noted in this pass
 void NoteEye(const Settings& s, const CamPose& base, V3 moved) {
     if (!s.head || !s.headCfg.anchorAc || !g_haveAc || !g_haveSnap || !g_haveRef || !g_ac.live.physics) return;
     g_eyeNow.centre = base.pos + base.right * moved.x + base.up * moved.y + base.fwd * moved.z;
+    g_eyeNow.base = base.pos;
     g_eyeNow.at = g_ac.live.at;
     g_eyeNow.at.t = g_ac.acPos + (g_acRead.live.at.t - g_acRead.acPos);  // (`step ahead` moves the place alone)
     g_eyeNow.yaw = facelook::YawOf(base.fwd);
@@ -448,6 +456,7 @@ void PublishEye() {
     g_eyeNow.frame = g_presentSeq.load(std::memory_order_relaxed);
     g_eyeNow.qpc = Qpc();
     g_eyePub.Write(g_eyeNow);
+    comfort::OnEye(g_eyeNow, AcEyesOn());  // --- Comfort: what moves the view (docs/COMFORT.md) ---
 }
 // --- end VRIK ---
 
@@ -997,6 +1006,13 @@ const float* BodyLockYaw(const Settings& s) {
     return s.head && s.headCfg.anchorAc && g_haveAc && g_ac.hasViewYaw ? &g_ac.viewYaw : nullptr;
 }
 
+// Comfort's `steady` (comfort/SteadyEye.h): the eye alone, up or down, by some decimetres of the AC at most. After NoteEye: the hands, the guns and the
+// measure of what moves the view keep the eye's own place.
+V3 SteadyUp(const Settings& s) {
+    if (!s.head || !s.headCfg.anchorAc || !g_haveAc) return {};
+    return {0, comfort::steady::EyeUp({g_ac.acPos.x, g_ac.acPos.y, g_ac.acPos.z}, g_acGateOn), 0};
+}
+
 CamMatrix Compose(const CamMatrix& base, const Settings& s) {
     const CamPose game = FromMatrix(base);
     CamPose p = game;
@@ -1012,6 +1028,7 @@ CamMatrix Compose(const CamMatrix& base, const Settings& s) {
         V3 room;
         g_trRoomOn = RoomView(s, game, p, &room);  // --- Room scale --- (kept for the cam trace)
         NoteEye(s, p, g_trRoomOn ? room : h.pos * s.headCfg.scale);  // --- VRIK ---
+        p.pos = p.pos + SteadyUp(s);  // --- Comfort ---
         if (g_trRoomOn) {
             g_trRoom = room;
             p = RoomCamera(p, h.q, room, V3{});
@@ -1168,6 +1185,7 @@ CamMatrix ComposeEye(const CamMatrix& base, const StereoPass& sp, const Settings
     V3 room;  // --- Room scale ---
     g_trRoomOn = RoomView(s, game, p, &room);  // (kept for the cam trace)
     NoteEye(s, p, g_trRoomOn ? room : s.st.position ? g_head.pos * s.st.scale : V3{});  // --- VRIK ---
+    p.pos = p.pos + SteadyUp(s);  // --- Comfort ---
     if (g_trRoomOn) {
         g_trRoom = room;
         return ToMatrix(RoomCamera(p, eye.q, room, InStartFrame(g_ref, sp.eyeOffset)), base);

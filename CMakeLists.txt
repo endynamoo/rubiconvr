@@ -493,6 +493,8 @@ rv_selftest(game_sword_selftest SOURCES src/bridge/Addresses.cpp)
 # bridge's bridge/TargetObjects.h and TargetWrite.h.
 target_sources(rubiconvr PRIVATE src/blade/BladeHits.cpp)
 rv_selftest(blade_sweep_selftest SOURCES src/bridge/Addresses.cpp)
+# `rules contact` of the sword (docs/GAME-SWORD.md): the force of a touch, the burn, what being out costs. Pure parts: the same, and blade/Upkeep.h.
+rv_selftest(blade_contact_selftest SOURCES src/bridge/Addresses.cpp)
 # --- end the blade's hits ---
 # --- Slow motion at the sword's kills (docs/KILL-SLOWMO.md): the game's own speed for its world, for a moment; `slowmo on` in
 # rubiconvr_sword.txt. Pure parts: blade/KillSlow.h and the bridge's bridge/ClockObjects.h.
@@ -503,6 +505,8 @@ rv_selftest(kill_slowmo_selftest SOURCES src/bridge/Addresses.cpp)
 # push/PushConfig.h, PushMath.h and PushPad.h, and the bridge's bridge/MoveObjects.h.
 target_sources(rubiconvr PRIVATE src/push/SwordPush.cpp)
 rv_selftest(sword_push_selftest SOURCES src/bridge/Addresses.cpp)
+# The lunge that begins and ends softly while the comfort setting `steady` is on (push/SoftLunge.h); --csv <file> writes both, a line a frame.
+rv_selftest(soft_lunge_selftest)
 # --- end the sword's push ---
 # --- end AC eyes -----------------------------------------------------------------------------
 # --- FSR per eye ------------------------------------------------------------------------------
@@ -814,6 +818,13 @@ rv_selftest(magazine_selftest)
 rv_selftest(magazine_draw_selftest SOURCES src/reload/MagDraw.cpp src/common/Log.cpp)
 target_compile_definitions(magazine_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(magazine_draw_selftest PRIVATE d3d12 dxgi)
+# The sign at each gun (docs/RELOAD.md "The sign at the gun"): behind rubiconvr_reload_sign.txt (src/reload/SignLive.h). Pure parts: the words
+# (SignConfig.h), what it says and how it comes and goes (SignFlow.h), where it stands (SignPlace.h). reload_sign_selftest also draws on WARP;
+# --png <folder> writes pictures, --gpu times it on this PC's own card, --trace <csv> walks through a recorded flight.
+target_sources(rubiconvr PRIVATE src/reload/SignPass.cpp src/reload/SignLive.cpp)
+rv_selftest(reload_sign_selftest SOURCES src/reload/SignPass.cpp src/common/Log.cpp)
+target_compile_definitions(reload_sign_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(reload_sign_selftest PRIVATE d3d12 dxgi)
 # --- end Reload picture -----------------------------------------------------------------------
 # --- Reload parts: the plan --------------------------------------------------------------------
 # A weapon's plan from one watched reload (docs/RELOAD-PARTS.md; src/reload/PartPlan.h, pure), learned once and kept on
@@ -837,6 +848,18 @@ target_sources(rubiconvr PRIVATE src/blade/BladePass.cpp src/blade/BladeDraw.cpp
 # object's numbers are judged, and the pipeline streams' walk.
 target_sources(rubiconvr PRIVATE src/effect/SwordEffect.cpp src/effect/PipelineBook.cpp)
 rv_selftest(sword_effect_selftest SOURCES src/effect/PipelineBook.cpp src/bridge/Addresses.cpp)
+# The enemies' draws (docs/WRECK.md): behind rubiconvr_wreck.txt. Pure parts: whose a draw is, a vertex by its input layout, who is in the
+# world (wreck/EnemyDraws.h, Roster.h). The running module on WARP, on the list mirror's own hooks, against a made-up game.
+target_sources(rubiconvr PRIVATE src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp src/wreck/PieceBuffers.cpp src/wreck/WreckPass.cpp src/wreck/WreckDraw.cpp)
+rv_selftest(enemy_mesh_selftest SAFETYHOOK SOURCES src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp src/wreck/PieceBuffers.cpp src/effect/PipelineBook.cpp src/render/ListMirror.cpp
+    src/bridge/Addresses.cpp)
+target_compile_definitions(enemy_mesh_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(enemy_mesh_selftest PRIVATE d3d12 dxgi dxguid winmm d3dcompiler)
+# One of them taken, and drawn in pieces by the game's own draws (wreck/PieceMesh.h): against its mesh and bones, and the pictures of both eyes.
+rv_selftest(enemy_pieces_selftest SAFETYHOOK SOURCES src/wreck/BreakUp.cpp src/wreck/EnemyMesh.cpp src/wreck/MeshCopy.cpp src/wreck/PieceBuffers.cpp src/wreck/WreckPass.cpp src/effect/PipelineBook.cpp
+    src/render/ListMirror.cpp src/bridge/Addresses.cpp)
+target_compile_definitions(enemy_pieces_selftest PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(enemy_pieces_selftest PRIVATE d3d12 dxgi dxguid winmm d3dcompiler)
 rv_selftest(blade_draw_selftest SOURCES src/blade/BladePass.cpp src/common/Log.cpp)
 target_compile_definitions(blade_draw_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(blade_draw_selftest PRIVATE d3d12 dxgi)
@@ -849,6 +872,56 @@ rv_selftest(sword_slash_selftest SOURCES src/slash/SlashPass.cpp src/common/Log.
 target_compile_definitions(sword_slash_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
 target_link_libraries(sword_slash_selftest PRIVATE d3d12 dxgi)
 # --- end The slash along the real cut ---------------------------------------------------------
+# --- A killed enemy comes apart: the break, the motion, who died (docs/WRECK.md) ----------------------------------------
+# Pure: wreck/ShellPrep.h (what is known of a mesh before the death), CapFill.h and Break.h (the pieces), PieceMotion.h (their fall),
+# PieceConfig.h (the words), DeathWatch.h (the rule). The tests use a made-up mech (tests/wreck_test_mech.h); --png <folder> writes pictures.
+target_sources(rubiconvr PRIVATE src/wreck/DeathWatch.cpp src/wreck/BreakUp.cpp)
+rv_selftest(wreck_break_selftest)
+rv_selftest(wreck_motion_selftest)
+rv_selftest(death_watch_selftest SOURCES src/bridge/Addresses.cpp)
+# --- end A killed enemy comes apart: the break ---
+# --- Comfort (docs/COMFORT.md): the words; each part adds itself below ------------------------------------------------
+rv_selftest(comfort_config_selftest)
+# Snap turns and the turning speed (docs/COMFORT.md, "Turning"). Pure parts: comfort/Turning.h, comfort/TurnStick.h, and what the body lock
+# (body/BodyLock.h) does with them, against a made-up game that turns the AC with its own inertia.
+target_sources(rubiconvr PRIVATE src/comfort/TurningLive.cpp)
+rv_selftest(turning_selftest)
+# The measure: what moves the view (comfort/MotionLevel.h); --trace <csv> runs it over a recorded flight.
+rv_selftest(comfort_motion_selftest)
+target_sources(rubiconvr PRIVATE src/comfort/MotionLive.cpp)
+# The camera's own movement: soft landings, the push in the hands, the button before the push (SteadyEye.h, SteadyRumble.h, SteadyExpect.h).
+rv_selftest(comfort_steady_selftest)
+target_sources(rubiconvr PRIVATE src/comfort/SteadyLive.cpp)
+# The view (comfort/VignetteLive.h): the edges close, the fixed narrower view, the short dark. Pure parts: where it is dark (VignetteShape.h), when
+# (VignetteStory.h). comfort_view_selftest also draws on WARP; --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/comfort/VignettePass.cpp src/comfort/VignetteLive.cpp)
+rv_selftest(comfort_view_selftest SOURCES src/comfort/VignettePass.cpp src/common/Log.cpp)
+target_compile_definitions(comfort_view_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(comfort_view_selftest PRIVATE d3d12 dxgi)
+# The anchors: the cockpit, the visor, the crosses and the horizon. Pure parts: the shapes (AnchorsShape.h), when and where (AnchorsFlow.h).
+# comfort_anchors_selftest also draws on WARP; --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/comfort/AnchorsPass.cpp src/comfort/AnchorsLive.cpp)
+rv_selftest(comfort_anchors_selftest SOURCES src/comfort/AnchorsPass.cpp src/common/Log.cpp)
+target_compile_definitions(comfort_anchors_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(comfort_anchors_selftest PRIVATE d3d12 dxgi)
+# --- end Comfort ---
+# --- The sword's sparks (docs/SPARKS.md) ------------------------------------------------------
+# Behind rubiconvr_sparks.txt (src/sparks/Sparks.h). Pure parts: where a spark is and what a hit throws (SparkMath.h), where the blade is
+# in what the picture shows (SparkContact.h), what happens when (SparkStory.h), the words (SparkConfig.h). sparks_selftest also draws on
+# WARP; --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/sparks/SparkPass.cpp src/sparks/Sparks.cpp)
+rv_selftest(sparks_selftest SOURCES src/sparks/SparkPass.cpp src/slash/SlashPass.cpp src/blade/BladePass.cpp src/common/Log.cpp)
+target_compile_definitions(sparks_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(sparks_selftest PRIVATE d3d12 dxgi)
+# --- end The sword's sparks -------------------------------------------------------------------
+# --- The explosion of a dying enemy (docs/BOOM.md) --------------------------------------------
+# Behind rubiconvr_boom.txt (src/boom/Boom.h). Pure parts: what blew up and the way in (BoomTypes.h), its life (BoomStory.h), the noise (BoomNoise.h),
+# the words (BoomConfig.h). boom_selftest also draws on WARP; --png <folder> writes pictures, --gpu times it on this PC's own card.
+target_sources(rubiconvr PRIVATE src/boom/BoomPass.cpp src/boom/Boom.cpp)
+rv_selftest(boom_selftest SOURCES src/boom/BoomPass.cpp src/common/Log.cpp)
+target_compile_definitions(boom_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_link_libraries(boom_selftest PRIVATE d3d12 dxgi)
+# --- end The explosion of a dying enemy --------------------------------------------------------
 # --- Room scale -------------------------------------------------------------------------------
 # M3 (docs/ROOM-SCALE.md): the head's place inside the AC and the AC walking after the player, off unless
 # rubiconvr_cam_head.txt says `roomscale on`. Pure parts: roomscale/RoomScale.h (the room, the follow,

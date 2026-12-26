@@ -3,7 +3,7 @@
 // The launcher's decisions, with no Windows code so tests/launcher_selftest.cpp covers them:
 // which running programs make it refuse to start (Easy Anti-Cheat, the game itself, no Steam),
 // the game's environment block (the app id instead of a steam_appid.txt in the game folder), and
-// the save backups' folder names and pruning. Written for Rubicon Eyes (docs/DESIGN.md section 3,
+// the save backups' folder names and pruning. Written for Coral Eyes (docs/DESIGN.md section 3,
 // docs/RESEARCH-AC6.md section 8).
 
 #include <algorithm>
@@ -24,7 +24,7 @@ constexpr wchar_t kEacPrefix[] = L"easyanticheat";               // EasyAntiChea
 constexpr wchar_t kSteamExe[] = L"steam.exe";
 constexpr wchar_t kModFile[] = L"rubiconvr.asi";
 // Save backups kept besides the very first one (which is never pruned: the saves from before
-// Rubicon Eyes ever started).
+// Coral Eyes ever started).
 constexpr size_t kBackupsKept = 10;
 
 inline wchar_t Lower(wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); }
@@ -75,7 +75,7 @@ inline std::wstring Refusal(const ProcessCheck& check) {
         std::wstring names;
         for (const std::wstring& n : check.eac) names += (names.empty() ? L"" : L", ") + n;
         return L"Easy Anti-Cheat is running (" + names +
-               L"). Rubicon Eyes plays offline only, without it, and never touches it. Close the game, "
+               L"). Coral Eyes plays offline only, without it, and never touches it. Close the game, "
                L"wait for Easy Anti-Cheat to exit, then press Play again. Steam's Play button "
                L"still starts the normal game with Easy Anti-Cheat.";
     }

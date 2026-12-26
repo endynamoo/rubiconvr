@@ -1,4 +1,4 @@
-# Rubicon Eyes: public research on Armored Core VI (2026-12-21)
+# Coral Eyes: public research on Armored Core VI (2026-12-21)
 
 Clean room: public sources only (news, Steam forum posts, wikis, mod pages' descriptions and READMEs).
 No other mod's code was read; no decompiled code; nothing about defeating EAC. Every fact has a link.
@@ -219,7 +219,7 @@ Move (LS), camera (RS), **Boost** (○), **Quick Boost** (□), **Assault Boost*
 
 ---
 
-## 8. What this means for Rubicon Eyes
+## 8. What this means for Coral Eyes
 
 ### M0 recommendations
 1. **Start method:** never rename or replace `start_protected_game.exe`. The launcher starts

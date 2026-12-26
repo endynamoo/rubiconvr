@@ -192,7 +192,14 @@ std::wstring SavesFolder() {
 }
 std::wstring ShortcutPath() {
     const std::wstring menu = Known(FOLDERID_Programs);
-    return menu.empty() ? menu : menu + L"Rubicon Eyes.lnk";
+    if (menu.empty()) return menu;
+    // Until v0.1.2 the mod was called Rubicon Eyes: its shortcut takes the new name, wherever the player has put it to (it points at the same file).
+    const std::wstring link = menu + L"Coral Eyes.lnk", old = menu + L"Rubicon Eyes.lnk";
+    if (GetFileAttributesW(old.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (GetFileAttributesW(link.c_str()) == INVALID_FILE_ATTRIBUTES) MoveFileW(old.c_str(), link.c_str());
+        else DeleteFileW(old.c_str());
+    }
+    return link;
 }
 
 std::wstring StampNow() {

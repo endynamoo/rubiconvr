@@ -490,9 +490,10 @@ struct EyePlan {
 };
 
 // `image`: what the game's imgW x imgH image covers; `eye`: the headset's own view for this eye, drawn by
-// the runtime at eyeW x eyeH (the per-eye size); `s`: crop, margin and the `out` size.
+// the runtime at eyeW x eyeH (the per-eye size); `s`: crop, margin and the `out` size. `sideLimit`: radians to either side of straight ahead
+// past which the picture is black anyway (StereoUpscale.h SetSideLimit; 0: none): cropped there, without a margin.
 inline EyePlan PlanEye(uint32_t imgW, uint32_t imgH, const stereo::Fov& image, const stereo::Fov& eye, uint32_t eyeW,
-                       uint32_t eyeH, const EyeOutSettings& s) {
+                       uint32_t eyeH, const EyeOutSettings& s, float sideLimit = 0) {
     EyePlan p;
     if (!imgW || !imgH || imgW > kOutMaxSide || imgH > kOutMaxSide) return p;
     if (!ValidFov(image) || !ValidFov(eye)) return p;
@@ -507,6 +508,11 @@ inline EyePlan PlanEye(uint32_t imgW, uint32_t imgH, const stereo::Fov& image, c
         const Tan4 W = Widened(eye, s.marginDeg);
         const Tan4 X{std::fmax(I.l, W.l), std::fmin(I.r, W.r), std::fmin(I.u, W.u), std::fmax(I.d, W.d)};
         if (ValidTan(X)) C = X;  // no overlap at all: the whole image (logged by the caller as not cropped)
+        if (sideLimit > 0.2f && sideLimit < 1.4f) {
+            const double most = std::tan(static_cast<double>(sideLimit));
+            const Tan4 N{std::fmax(C.l, -most), std::fmin(C.r, most), C.u, C.d};
+            if (ValidTan(N)) C = N;
+        }
     }
     // The kept part in the image's pixels (y down), widened to whole pixels; the tolerance keeps a
     // float's last bit from adding a pixel.

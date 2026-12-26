@@ -1,6 +1,6 @@
 # Third-party notices
 
-Rubicon Eyes (RubiconVR) is MIT-licensed (see [LICENSE](LICENSE)). It vendors or adapts the
+Coral Eyes (RubiconVR) is MIT-licensed (see [LICENSE](LICENSE)). It vendors or adapts the
 following third-party work. Full licence texts are beside the vendored source.
 
 ## Vendored source

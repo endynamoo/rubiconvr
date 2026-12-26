@@ -2,7 +2,7 @@
 
 // The temporal pass's shader (HLSL, compiled at run time as upscale/CalmShaders.h's): for each pixel of an eye's kept
 // part, its motion vector against that eye's own last image, the mask of what has none that fits, and its depth, kept
-// for the next image and handed to the upscaler. Written new for Rubicon Eyes. What each step is for, and the same
+// for the next image and handed to the upscaler. Written new for Coral Eyes. What each step is for, and the same
 // steps in C++ (Pixel): upscale/TemporalMath.h; keep the two alike (tests/temporal_pass_selftest.cpp compares them).
 
 namespace rv::upscale {

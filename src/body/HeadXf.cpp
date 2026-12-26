@@ -299,7 +299,7 @@ void PollFile(uint64_t now) {
         Log("headxf: %ls is there: the head transform probe %s (read-only -> %ls)", kProbeFile,
             g_log ? "ON" : "could not open its log", kProbeLog);
         if (!g_log) return;
-        P("Rubicon Eyes head transform probe (docs/HEAD-TRANSFORM.md). Read-only. Every candidate for the head bone in the "
+        P("Coral Eyes head transform probe (docs/HEAD-TRANSFORM.md). Read-only. Every candidate for the head bone in the "
           "world, side by side, once a second.");
         P("today = on PlayerIns +0x5F0, the bone's height only (the eyes until now: `source rest`); chr = on the character's own "
           "matrix (the physics module's quaternion at the camera rig's latched copy of its position, else at the position "

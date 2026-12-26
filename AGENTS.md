@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rules for AI coding agents (and humans) working on Rubicon Eyes (repo `rubiconvr`). They come from how
+Rules for AI coding agents (and humans) working on Coral Eyes (repo `rubiconvr`). They come from how
 Genkō: Fallen Tsushima (`endynamoo/tsushimavr`) was run; follow them unless the maintainer says otherwise.
 The design is [docs/DESIGN.md](docs/DESIGN.md).
 

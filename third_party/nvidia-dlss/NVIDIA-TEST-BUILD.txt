@@ -2,7 +2,7 @@ RUBICON EYES: A PRIVATE TEST BUILD FOR NVIDIA RTX CARDS AND THE STEAM FRAME
 
 This is for you alone. Please do not pass it on and do not upload it anywhere.
 
-It is Rubicon Eyes with its NVIDIA DLSS add-on already in the folder. We have no NVIDIA card here: nobody has ever seen
+It is Coral Eyes with its NVIDIA DLSS add-on already in the folder. We have no NVIDIA card here: nobody has ever seen
 DLSS run in it. You are the first. It may do nothing, look wrong or crash, and what we need most is your eyes and the log.
 
 It also has controls made for the Steam Frame. We have no Frame either: you are the first there too.
@@ -11,7 +11,7 @@ It also has controls made for the Steam Frame. We have no Frame either: you are 
 BEFORE YOU START
 
 1. Bring NVIDIA's driver up to date.
-2. Is Rubicon Eyes installed already? Open it, go to System and press Uninstall. Keep your saves. (Both have the same version
+2. Is Coral Eyes installed already? Open it, go to System and press Uninstall. Keep your saves. (Both have the same version
    number, and with the old one still there the old one would open.)
 
 
@@ -80,7 +80,7 @@ It does not start any more: Uninstall, and take the public version again. That i
 
 WHOSE IS WHAT
 
-Rubicon Eyes is free and open source (LICENSE.txt, MIT). NVIDIA's parts in this folder are not: nvngx_dlss.dll, and NVIDIA's
+Coral Eyes is free and open source (LICENSE.txt, MIT). NVIDIA's parts in this folder are not: nvngx_dlss.dll, and NVIDIA's
 NGX library, which is inside rubiconvr_dlss.dll. They belong to NVIDIA Corporation and are here under the NVIDIA RTX SDKs
 License (licences\NVIDIA-DLSS-SDK.txt), which holds for you as well: you may use them with this mod on an NVIDIA graphics
 card. You may not pass them on, take them apart, change them, or remove their notices. NVIDIA may update them over the

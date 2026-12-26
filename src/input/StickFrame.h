@@ -101,6 +101,13 @@ inline void HoldRight(padmap::XPad* vr, uint32_t nowMs) {
     vr->ry = 0;
 }
 
+// --- Comfort (comfort/Turning.h): without motion controls a gamepad may reach the game by itself too, past the VR pad: it gets the same X. ---
+inline TimedFloat g_real;  // NaN: its own
+inline void PublishReal(bool held, float pass, uint32_t nowMs) {
+    if (g_real.Set(held && std::isfinite(pass) ? pass : std::nanf(""), nowMs)) g_changes.fetch_add(1, std::memory_order_relaxed);
+}
+inline bool RealX(uint32_t nowMs, float* x) { return g_real.Get(nowMs, x); }  // false: its own, both ways of it
+
 inline uint32_t Changes() { return g_changes.load(std::memory_order_relaxed); }
 inline uint32_t Turned() { return g_turned.load(std::memory_order_relaxed); }
 

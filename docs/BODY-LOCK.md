@@ -159,6 +159,7 @@ follow stick       # only the player's stick turns the view; all: the game's own
 
 ## Known limits
 
+- Snap turns, and a stick that turns slower or faster, are between the stick and this controller, off unless a pilot asks for them: [COMFORT.md](COMFORT.md#turning).
 - Target Assist and the pause menu: [LOCK-ON.md](LOCK-ON.md). Without native stereo the pause is only guessed from Start
   and nothing moving.
 - Switching the lock off (or the gate closing) puts the view back on the mech's front: the view jumps by

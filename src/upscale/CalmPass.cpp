@@ -1,4 +1,4 @@
-// The calm pass's GPU side (upscale/CalmPass.h). Written new for Rubicon Eyes.
+// The calm pass's GPU side (upscale/CalmPass.h). Written new for Coral Eyes.
 #include "upscale/CalmPass.h"
 
 #include <windows.h>

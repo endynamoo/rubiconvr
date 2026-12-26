@@ -1,6 +1,6 @@
 #pragma once
 
-// Which files are Rubicon Eyes' own (docs/INSTALL.md), so that repairing, updating and taking it off
+// Which files are Coral Eyes' own (docs/INSTALL.md), so that repairing, updating and taking it off
 // touch those and nothing else. Three places have files of ours:
 //   1. the mod's own folder, %LOCALAPPDATA%\Programs\RubiconVR: what FILES.txt lists, each with its SHA-256
 //      (tools/make_package.ps1 writes it; read here), and the two folders an update works in;
@@ -142,7 +142,7 @@ struct FileList {
     }
 };
 
-// tools/make_package.ps1's FILES.txt: "Rubicon Eyes <version> (...", then after an empty line each file's path at
+// tools/make_package.ps1's FILES.txt: "Coral Eyes <version> (...", then after an empty line each file's path at
 // the start of a line and "    SHA-256   <hex>" under it (other indented lines are for people). FILES.txt itself is not in it.
 inline FileList ParseFileList(std::string_view text) {
     FileList list;
@@ -161,7 +161,8 @@ inline FileList ParseFileList(std::string_view text) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
         if (first) {
             first = false;
-            constexpr std::string_view head = "Rubicon Eyes ";
+            // The mod was called so until v0.1.2, and the installed v0.1.0 takes no other word here: tools/make_package.ps1 goes on writing it.
+            const std::string_view head = line.starts_with("Coral Eyes ") ? "Coral Eyes " : "Rubicon Eyes ";
             const size_t close = line.find(" (");
             if (!line.starts_with(head) || close == std::string_view::npos || close <= head.size()) {
                 return fail("FILES.txt does not begin with the version");
@@ -288,6 +289,7 @@ inline constexpr ModFile kModFiles[] = {
     {L"rubiconvr_reload_plans.old.txt", Kind::Setting},
     {L"rubiconvr_reload_plans.txt", Kind::Setting},
     {L"rubiconvr_reload_probe.txt", Kind::Setting},
+    {L"rubiconvr_reload_sign.txt", Kind::Setting},
     {L"rubiconvr_render_size.txt", Kind::Setting},
     {L"rubiconvr_roomscale.txt", Kind::Setting},
     {L"rubiconvr_screen_fixed.txt", Kind::Setting},
@@ -301,6 +303,10 @@ inline constexpr ModFile kModFiles[] = {
     {L"rubiconvr_sword_effect.txt", Kind::Setting},
     {L"rubiconvr_sword_push.txt", Kind::Setting},
     {L"rubiconvr_sword_slash.txt", Kind::Setting},
+    {L"rubiconvr_sparks.txt", Kind::Setting},
+    {L"rubiconvr_boom.txt", Kind::Setting},
+    {L"rubiconvr_wreck.txt", Kind::Setting},
+    {L"rubiconvr_comfort.txt", Kind::Setting},
     {L"rubiconvr_upscale.txt", Kind::Setting},
     {L"rubiconvr_vr_ui.txt", Kind::Setting},
     {L"rubiconvr_vrik.txt", Kind::Setting},

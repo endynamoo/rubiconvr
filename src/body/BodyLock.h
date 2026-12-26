@@ -77,6 +77,9 @@ inline constexpr float kSettle = 0.25f;        // seconds after a lock or a paus
 inline constexpr float kStallTime = 0.6f;      // seconds of injected stick ...
 inline constexpr float kStallTurn = 1.0f;      // ... that turned M less than this: it is not turning it (a menu)
 inline constexpr float kStallWait = 4.0f;      // seconds until it is tried again (or something moves)
+// The game's own camera (run53's trace picture by picture, the logs of runs 63 to 96; one pilot's settings): a stick up to kGameDead turns nothing, from
+// there on it is in proportion, 4 deg/s at 0.51, 17 at 0.57, 42 at 0.66, and about kGameFull at 1.
+inline constexpr float kGameDead = 0.49f, kGameFull = 117.0f;
 
 // To (-180, 180]. Not finite: 0.
 inline float Wrap(float deg) {
@@ -254,6 +257,14 @@ private:
     float time_ = 0, pulse_ = 0, sign_ = 0;
 };
 
+// A view that turns faster than the mech (Inputs::share) goes ahead of it, but not out of its reach: from 80 degrees on less and less, at 110 no
+// farther. A half turn at twice the speed is just within that.
+inline constexpr float kLeadFrom = 80.0f, kLeadMost = 110.0f;
+inline float LeadShare(float share, float off, float turned) {
+    if (!(share > 1.0f) || off * turned <= 0) return share;
+    return 1.0f + (share - 1.0f) * Clamp((kLeadMost - std::fabs(off)) / (kLeadMost - kLeadFrom), 0.0f, 1.0f);
+}
+
 // ---- The controller ----------------------------------------------------------------------------------------
 
 enum class State : uint8_t { Waiting, Idle, Turning, Locked, Still };
@@ -285,6 +296,11 @@ struct Inputs {
     bool still = false;     // the game stands still (its pause menu)
     bool moving = true;     // the AC moved since the last tick
     bool align = false;     // the assault boost's button: it flies along M, so M comes to the head now
+    // --- Comfort (comfort/Turning.h, docs/COMFORT.md): as they stand here nothing is changed. ---
+    float snap = 0;         // degrees the base steps now; M comes after it as it does after the head
+    float share = 1;        // the view turns this much for each degree the player's stick turns M (under lock: times `turnrate`)
+    bool mine = false;      // the right stick is withheld from the game, which gets ...
+    float pass = 0;         // ... this for X
 };
 
 struct Outputs {
@@ -368,6 +384,7 @@ public:
         if (player && !locked) tail_ = kPlayerTail;
         const bool theirs = !locked && (player || tail_ > 0);
         follows_ = theirs;
+        share_ = theirs && !jump ? LeadShare(in.share, off_, turned) : 1.0f;  // (off_: the last tick's)
         const By who = theirs                                      ? By::Player
                        : still                                     ? By::Still
                        : state_ == State::Turning || coast_ > 0    ? By::Auto
@@ -376,7 +393,7 @@ public:
         if (locked) {
             // The player turns the view itself: the game's stick does not turn its camera under Target Assist.
             const float want = player ? (stick > 0 ? 1.0f : -1.0f) * (std::fabs(stick) - kPlayerStick) / (1.0f - kPlayerStick) *
-                                            c.turnRate * static_cast<float>(Sign(c))
+                                            c.turnRate * in.share * static_cast<float>(Sign(c))
                                       : 0.0f;
             const float step = c.turnRate / kTurnRamp * dt;
             turnVel_ = want == 0.0f || want * turnVel_ < 0 ? 0.0f : turnVel_;
@@ -387,7 +404,13 @@ public:
             const bool resumed = still || state_ == State::Still || state_ == State::Locked || sinceQuiet_ < kPlayerTail;
             const bool all = c.followAll && state_ == State::Idle && coast_ <= 0 && !resumed;
             follows_ = theirs || all;
-            if (follows_ || (jump && !resumed)) base_ = Wrap(base_ + turned);
+            if (follows_ || (jump && !resumed)) base_ = Wrap(base_ + turned * share_);
+            if (share_ != 1.0f) chase_ = true;
+        }
+        if (in.snap != 0 && std::isfinite(in.snap)) {
+            base_ = Wrap(base_ + in.snap);
+            chase_ = true;
+            stalled_ = 0;
         }
 
         haveHead_ = in.haveHead && std::isfinite(in.head);
@@ -412,11 +435,13 @@ public:
                 coast_ = player ? 0 : kCoast;
             }
         } else if (state_ == State::Idle) {
-            const float from = in.align ? c.release : c.threshold;
+            if (std::fabs(off_) <= c.release) chase_ = false;
+            const bool now = in.align || chase_;
+            const float from = now ? c.release : c.threshold;
             // How long the head has been past the threshold on this side, signed; the assault boost does not wait.
             if (std::fabs(off_) <= from) past_ = 0;
             else past_ = (off_ > 0) == (past_ > 0) ? past_ + (off_ > 0 ? dt : -dt) : (off_ > 0 ? 1e-6f : -1e-6f);
-            if (std::fabs(off_) > from && (in.align || std::fabs(past_) >= c.wait || c.wait <= 0) && tail_ <= 0 && stalled_ <= 0 && sinceQuiet_ >= kSettle) {
+            if (std::fabs(off_) > from && (now || std::fabs(past_) >= c.wait || c.wait <= 0) && tail_ <= 0 && stalled_ <= 0 && sinceQuiet_ >= kSettle) {
                 state_ = State::Turning;
                 past_ = 0;
                 pushTime_ = pushTurn_ = 0;
@@ -424,6 +449,7 @@ public:
         } else if (std::fabs(off_) < c.release) {
             state_ = State::Idle;
             coast_ = kCoast;
+            chase_ = false;
         } else if (std::fabs(inject_) >= kMeasureStick) {
             // The stick turns nothing: a menu nobody told us of. It lets go until something moves.
             pushTime_ += dt;
@@ -440,7 +466,10 @@ public:
             const float want = Clamp(c.gain * std::fabs(off_), 0.0f, c.speed);  // deg/s
             const float ramp = c.gentle > 0 ? Clamp((sinceQuiet_ - kSettle) / c.gentle, 0.0f, 1.0f) : 1.0f;
             const float most = c.minStick + (c.maxStick - c.minStick) * ramp;
-            const float mag = Clamp(want / FullRate(c), c.minStick, most);
+            float mag = want / FullRate(c);
+            // After a step of the view the mech is to be there soon: past the dead zone, where the line above lets it hang some 8 degrees off.
+            if (chase_) mag = std::fmax(mag, kGameDead + want * (1.0f - kGameDead) / (c.rate > 0 ? c.rate : kGameFull));
+            mag = Clamp(mag, c.minStick, most);
             inject_ = (off_ > 0 ? 1.0f : -1.0f) * static_cast<float>(Sign(c)) * mag;
         }
 
@@ -452,9 +481,9 @@ public:
         o.view = true;
         o.viewYaw = base_;
         o.inject = inject_;
-        o.hold = locked;
+        o.hold = locked || in.mine;
         const float flick = flick_.Tick(locked ? stick : 0.0f, dt);
-        o.pass = locked && c.flick ? flick : 0;
+        o.pass = locked ? (c.flick ? flick : 0.0f) : in.pass;
         o.move = moveShare_ * Wrap(base_ + head_ - frame);
         move_ = o.move;
         pass_ = o.pass;
@@ -463,7 +492,9 @@ public:
 
     State state() const { return state_; }
     float base() const { return base_; }
-    bool follows() const { return follows_; }   // the base goes with what the mech turns (liveplace::BaseNow)
+    bool follows() const { return follows_; }   // the base goes with what the mech turns (liveplace::BaseNow) ...
+    float share() const { return share_; }      // ... times this
+    bool chasing() const { return chase_; }     // the mech is to come after a step or a faster turn of the view
     float turning() const { return turnVel_; }  // deg/s it turns by itself (under lock)
     float off() const { return off_; }      // the head against the mech's front (+: toward a larger yaw)
     float head() const { return head_; }
@@ -492,7 +523,8 @@ public:
 private:
     State state_ = State::Waiting;
     float base_ = 0, lastMech_ = 0, head_ = 0, off_ = 0, inject_ = 0;
-    bool haveHead_ = false, follows_ = false;
+    bool haveHead_ = false, follows_ = false, chase_ = false;
+    float share_ = 1;
     float tail_ = 0, coast_ = 0;
     bool known_ = false;
     float slope_ = 0, sxr_ = 0, sxx_ = 0;

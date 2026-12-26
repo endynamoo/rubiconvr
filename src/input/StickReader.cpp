@@ -81,7 +81,7 @@ struct Reader::Parts {
         using Make = HRESULT(WINAPI*)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
         const auto make = m ? reinterpret_cast<Make>(GetProcAddress(m, "DirectInput8Create")) : nullptr;
         if (!make || FAILED(make(GetModuleHandleW(nullptr), DIRECTINPUT_VERSION, IID_IDirectInput8W, reinterpret_cast<void**>(input.GetAddressOf()), nullptr))) return false;
-        window = CreateWindowExW(0, L"STATIC", L"Rubicon Eyes sticks", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+        window = CreateWindowExW(0, L"STATIC", L"Coral Eyes sticks", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
         return true;
     }
 

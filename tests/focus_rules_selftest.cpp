@@ -1,5 +1,5 @@
 // Background focus: the switch, when the mod acts, the messages hidden from the game and the calls
-// answered (src/platform/FocusRules.h). Run: build\bin\focus_rules_selftest.exe
+// answered (src/platform/FocusRules.h), and the sound of a minimized game. Run: build\bin\focus_rules_selftest.exe
 #include <cstdio>
 
 #include "platform/FocusRules.h"
@@ -12,6 +12,76 @@ void Check(bool ok, const char* what) {
     std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_failures;
 }
+
+// The game as run96 showed it and as its window procedure reads: silent from WM_SIZE "minimized" to the next other WM_SIZE, and deaf
+// to the four focus messages. Between Windows and it the mod: the messages through its rules, and its watcher every 50 ms.
+struct Desk {
+    bool acting = true, soundOn = true, closing = false;
+    bool iconic = false;            // Windows' own state
+    bool silent = false;            // the game's
+    int passed = 0;                 // focus messages that reached the game
+    int told = 0, shown = 0;        // what the mod did of itself
+    Window window = Window::Up;
+    SoundKeeper keeper;
+    uint64_t now = 1000;
+
+    void Game(uint32_t msg, uint64_t wParam) {
+        if (msg == kWmSize) silent = wParam == kSizeMinimized;
+        else ++passed;
+    }
+    void Send(uint32_t msg, uint64_t wParam, bool otherIsOurs = false) {
+        if (msg == kWmSize) {
+            const bool hide = HideMinimized(acting && soundOn, msg, wParam);
+            window = AfterSize(wParam, hide);
+            if (hide) return;
+        }
+        if (!HideMessage(acting, msg, wParam, otherIsOurs)) Game(msg, wParam);
+    }
+    // Another window is clicked: the four of them, every one hidden ("4 messages filtered").
+    void LoseFocus() {
+        Send(kWmNcActivate, 0);
+        Send(kWmActivate, 0);
+        Send(kWmActivateApp, 0);
+        Send(kWmKillFocus, 0);
+    }
+    // The order a real window gets them in when it is minimized from the front (tried with one of our own). At the first of them it is
+    // the front window still, so that one passes: the "3 messages filtered" of run96's three silences.
+    void Minimize() {
+        Send(kWmKillFocus, 0, true);
+        iconic = true;
+        Send(kWmSize, kSizeMinimized);
+        Send(kWmNcActivate, 0);
+        Send(kWmActivate, 0x00200000);
+        Send(kWmActivateApp, 0);
+    }
+    void Restore() {
+        iconic = false;
+        Send(kWmSize, 0);
+    }
+    void Wait(uint64_t ms) {
+        for (const uint64_t end = now + ms; now < end;) {
+            now += 50;
+            const Do what = keeper.Look(window, acting && soundOn, closing, now);
+            if (what == Do::Nothing || !StillDue(what, window, acting && soundOn, iconic)) continue;
+            if (what == Do::Tell) {
+                ++told;
+                window = Window::Told;
+                Game(kWmSize, kSizeMinimized);
+            } else {
+                ++shown;
+                Restore();
+            }
+        }
+    }
+    void Close() {
+        if (TellAtClose(window) && iconic) {
+            window = Window::Told;
+            Game(kWmSize, kSizeMinimized);
+        }
+        acting = false;
+        closing = true;
+    }
+};
 }  // namespace
 
 int main() {
@@ -119,6 +189,139 @@ int main() {
         h.End();
         Check(!h.held, "the game in front again: the real cursor");
     }
+
+    // ---- The words `sound on` / `sound off`.
+    {
+        Check(!Parse("").config.sound && !Parse("on").config.sound && !Parse("on mouse").config.sound, "sound: off until it is asked for");
+        const ParseResult r = Parse("on\nsound on\n");
+        Check(r.config.on && r.config.sound && r.errors.empty(), "sound on, in a line of its own");
+        Check(Parse("sound on").config.sound && !Parse("sound on").sawWord && Parse("sound on").config.on, "`sound on` alone: the focus stays at its default");
+        Check(Parse("sound off").config.on && !Parse("sound off").config.sound, "`sound off` does not switch the focus off");
+        Check(!Parse("off\nsound on").config.on && Parse("off\nsound on").config.sound, "off, then sound on: the focus stays off");
+        Check(Parse("on sound off mouse").config.on && Parse("on sound off mouse").config.mouse, "all in one line");
+        Check(Parse("Sound\r\noff\r\n").config.sound && !Parse("Sound\r\noff\r\n").config.on, "`sound` at the end of a line is on; the next line's off is the focus'");
+        Check(!Parse("sound on\nsound off\n").config.sound, "the last one wins");
+    }
+
+    // ---- The minimized window: which message is kept from the game.
+    Check(HideMinimized(true, kWmSize, kSizeMinimized), "WM_SIZE minimized, in the headset with `sound on`: hidden");
+    Check(!HideMinimized(false, kWmSize, kSizeMinimized), "without the headset or without the word: the game is told");
+    Check(!HideMinimized(true, kWmSize, 0) && !HideMinimized(true, kWmSize, 2), "WM_SIZE restored and maximized: always passed");
+    Check(!HideMinimized(true, kWmActivate, 1) && !HideMinimized(true, 0x0003 /*WM_MOVE*/, 1), "no other message is touched by it");
+
+    // ---- run96, 10:20:47 and 10:25:03: the same tab-out with the window minimized, and with it up.
+    {
+        Desk d;
+        d.soundOn = false;
+        d.LoseFocus();
+        d.Wait(10000);
+        Check(!d.silent && d.passed == 0, "another window in front, ours still up: the game's sound goes on, all four messages hidden");
+        d.Minimize();
+        Check(d.silent && d.passed == 1, "without `sound on` a minimized game is silent, and one message of the four passes, as in run96");
+        d.Wait(140700);
+        Check(d.silent, "... for as long as its window is down");
+        d.Restore();
+        Check(!d.silent && d.told == 0 && d.shown == 0, "... and heard again when it is back; the mod did nothing");
+    }
+    {
+        Desk d;
+        d.Minimize();
+        Check(!d.silent && d.window == Window::NotTold && d.passed == 1, "`sound on`: minimized, and its sound goes on");
+        d.Wait(159200);
+        Check(!d.silent && d.told == 0 && d.shown == 0, "... for the 159 s of run96's third time, the window left where the player put it");
+        d.Restore();
+        Check(!d.silent && d.window == Window::Up, "... and back");
+    }
+
+    // ---- The headset goes off in the middle.
+    {
+        Desk d;
+        d.Minimize();
+        d.acting = false;
+        d.Wait(1900);
+        d.acting = true;
+        d.Wait(5000);
+        Check(!d.silent && d.told == 0 && d.shown == 0, "the session blinks for 1.9 s: nothing happens");
+        d.acting = false;
+        d.Wait(1900);
+        Check(!d.silent, "headset off for 1.9 s: not told yet");
+        d.Wait(200);
+        Check(d.silent && d.told == 1, "2 s: the game is told, and a minimized game on the flat screen is silent, as always");
+        d.Wait(60000);
+        Check(d.told == 1, "... once");
+        d.acting = true;
+        d.Wait(100);
+        Check(!d.silent && d.shown == 1 && !d.iconic, "the headset on again: the window comes back, and the game is heard");
+        d.Minimize();
+        d.Wait(60000);
+        Check(!d.silent && d.iconic && d.shown == 1, "minimized again in the headset: heard, and the window left alone");
+    }
+    {
+        Desk d;
+        d.Minimize();
+        d.acting = false;
+        d.Restore();
+        d.Wait(10000);
+        Check(!d.silent && d.told == 0, "headset off, the window back before the 2 s: nothing to tell");
+    }
+
+    // ---- Minimized on the flat screen: that is the player's own silence.
+    {
+        Desk d;
+        d.acting = false;
+        d.Minimize();
+        d.Wait(60000);
+        Check(d.silent && d.shown == 0 && d.told == 0 && d.iconic, "minimized without the headset: silent and left alone");
+        d.acting = true;
+        d.soundOn = false;
+        d.Wait(10000);
+        Check(d.silent && d.shown == 0, "the headset on, without `sound on`: still left alone");
+        d.soundOn = true;
+        d.Wait(100);
+        Check(!d.silent && d.shown == 1, "`sound on` written while it runs: heard");
+        d.Minimize();
+        d.soundOn = false;
+        d.Wait(2100);
+        Check(d.silent && d.told == 1, "`sound off` written while it runs: silent again, for the comparison");
+    }
+
+    // ---- A window that does not come back is asked for once, not twenty times a second.
+    {
+        SoundKeeper k;
+        int asked = 0;
+        for (uint64_t t = 1000; t < 61000; t += 50) asked += k.Look(Window::Told, true, false, t) == Do::Show;
+        Check(asked == 1, "the window put back once in one time in the headset");
+        asked = 0;
+        for (uint64_t t = 61000; t < 71000; t += 50) asked += k.Look(Window::NotTold, false, false, t) == Do::Tell;
+        Check(asked == 4, "a game whose thread hangs is told every 2 s, not at each look");
+    }
+
+    // ---- The game closes in the middle.
+    {
+        Desk d;
+        d.Minimize();
+        d.Close();
+        Check(d.silent && d.window == Window::Told, "WM_CLOSE while minimized: the game hears of the window first, as without the mod");
+        const int told = d.told;
+        d.Wait(20000);
+        Check(d.told == told && d.shown == 0, "... and nothing is asked of it while it closes");
+        Desk up;
+        up.Close();
+        Check(!up.silent, "WM_CLOSE with the window up: nothing told");
+        up.Minimize();
+        Check(up.silent, "... and the minimize that is part of its own end reaches it");
+        SoundKeeper k;
+        Check(k.Look(Window::Told, true, true, 1000) == Do::Nothing, "closing: no window is put back");
+    }
+
+    // ---- What was asked for, and is no longer so when the window's thread gets to it.
+    Check(StillDue(Do::Tell, Window::NotTold, false, true) && StillDue(Do::Show, Window::Told, true, true), "still so: done");
+    Check(!StillDue(Do::Tell, Window::NotTold, true, true) && !StillDue(Do::Show, Window::Told, false, true), "the headset came or went meanwhile: not done");
+    Check(!StillDue(Do::Tell, Window::Up, false, false) && !StillDue(Do::Show, Window::Up, true, false) &&
+              !StillDue(Do::Tell, Window::NotTold, false, false),
+          "the window came back meanwhile: not done");
+    Check(!StillDue(Do::Nothing, Window::Told, true, true) && !StillDue(static_cast<Do>(7), Window::Told, true, true),
+          "a message of ours that asks for nothing known: nothing done");
 
     std::printf("focus_rules_selftest: %d failure(s)\n", g_failures);
     return g_failures == 0 ? 0 : 1;

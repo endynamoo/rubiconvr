@@ -248,7 +248,8 @@ private:
         const settings::Setting& s = settings::Of(id);
         int value = book_.Now(id).value;
         std::vector<std::wstring> words;
-        for (const wchar_t* w : s.words) words.emplace_back(w);
+        for (const wchar_t* w : s.words)
+            if (w) words.emplace_back(w);
         kit.Enable(!off);
         const bool changed = kit.Choice(s.name, value, words, ModeLine(value));
         kit.Enable(true);

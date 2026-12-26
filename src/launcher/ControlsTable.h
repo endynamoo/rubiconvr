@@ -63,8 +63,8 @@ inline constexpr WordLine kBody[] = {
     {L"Look around", L"You see out of your AC's head. Look more than about 15 degrees to the side and your AC turns after you", false, Drawn::Look},
     {L"Look up or down in an assault boost", L"You climb or dive", false, Drawn::Boost},
     {L"Step around your room", L"Your view moves with you", false, Drawn::Step},
-    {L"Swing with the sword drawn",
-     L"One strike, where the blade goes. At an enemy in range the swing carries you all the way there; the harder you swing, the harder the push. "
+    {L"Swing or stab with the sword drawn",
+     L"One strike, where the blade goes: cut with it, or drive it straight ahead. At an enemy in range the swing carries you all the way there; the harder you swing, the harder the push. "
      L"Drawing it costs nothing, the swing does",
      false, Drawn::Swing},
     {L"Reach back over your shoulder and squeeze the grip", L"Stows the weapon in that hand on your back. The same again draws it", false, Drawn::Holster},

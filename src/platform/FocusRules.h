@@ -21,6 +21,7 @@ inline constexpr const wchar_t* kSwitchFile = L"rubiconvr_focus.txt";
 struct Config {
     bool on = true;
     bool mouse = false;  // `mouse`: the desktop mouse may steer the game while its window is in front
+    bool sound = false;  // `sound on`: the game keeps its sound while its window is minimized (the keeper below)
 };
 
 struct ParseResult {
@@ -34,6 +35,7 @@ inline ParseResult Parse(std::string_view text) {
     int lineNo = 0;
     size_t pos = 0;
     while (pos <= text.size()) {
+        bool afterSound = false;  // the last word of this line was `sound`: `on` or `off` behind it is the sound's
         size_t end = text.find('\n', pos);
         if (end == std::string_view::npos) end = text.size();
         std::string_view line = text.substr(pos, end - pos);
@@ -56,13 +58,21 @@ inline ParseResult Parse(std::string_view text) {
             for (char& c : word) {
                 if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
             }
-            if (word == "on" || word == "off") {
+            if (afterSound && (word == "on" || word == "off")) {
+                r.config.sound = word == "on";
+                afterSound = false;
+                continue;
+            }
+            afterSound = word == "sound";
+            if (afterSound) {
+                r.config.sound = true;
+            } else if (word == "on" || word == "off") {
                 r.config.on = word == "on";
                 r.sawWord = true;
             } else if (word == "mouse") {
                 r.config.mouse = true;
             } else {
-                r.errors.push_back("line " + std::to_string(lineNo) + ": unknown word '" + word + "' (on or off)");
+                r.errors.push_back("line " + std::to_string(lineNo) + ": unknown word '" + word + "' (on, off, mouse, sound on, sound off)");
             }
         }
         if (end == text.size()) break;
@@ -136,6 +146,77 @@ inline bool HideMessage(bool acting, uint32_t msg, uint64_t wParam, bool otherIs
 
 // Whether a message tells the game it got the focus back (WM_ACTIVATEAPP TRUE): always passed on.
 inline bool GainingApp(uint32_t msg, uint64_t wParam) { return msg == kWmActivateApp && wParam != 0; }
+
+// ---- The minimized window ------------------------------------------------------------------------
+// The game takes its whole sound down while its window is minimized, never because another window has the
+// focus. Seen in run96 (2026-12-24): silent three times, each time with the window minimized (no picture of it
+// in the recording); in runs 67 to 98 the focus went 54 other times while it could be heard: not once. All it goes by is
+// WM_SIZE: SIZE_MINIMIZED sets a flag, its sound's master goes to 0, and any other WM_SIZE takes that back.
+// In the headset the window's size on the desktop means nothing, so that one message is kept from it. Nobody's
+// volume is touched: what the player turned down or muted stays so.
+inline constexpr uint32_t kWmSize = 0x0005;       // WM_SIZE: wParam says what became of the window
+inline constexpr uint64_t kSizeMinimized = 1;     // SIZE_MINIMIZED
+
+// What the game believes of its window.
+enum class Window : int {
+    Up,       // not minimized
+    NotTold,  // minimized, and the game does not know
+    Told,     // minimized, and it knows: silent
+};
+
+// `keep`: the mod acts (Why::Acting) and `sound` is on.
+inline bool HideMinimized(bool keep, uint32_t msg, uint64_t wParam) {
+    return keep && msg == kWmSize && wParam == kSizeMinimized;
+}
+inline Window AfterSize(uint64_t wParam, bool hidden) {
+    return wParam != kSizeMinimized ? Window::Up : hidden ? Window::NotTold : Window::Told;
+}
+
+// What has to be put right when the headset, the switch or the game's end comes while the window is minimized.
+enum class Do : int {
+    Nothing,
+    Tell,  // the game gets the message it missed: on the flat screen a minimized game is silent, as always
+    Show,  // the window is put back behind the others: Windows then tells the game itself, and it is heard
+};
+
+// The headset has to be off this long before the game is told: a session that only blinks changes nothing.
+inline constexpr uint64_t kTellAfterMs = 2000;
+
+// Looked at by the watcher, some 20 times a second.
+struct SoundKeeper {
+    uint64_t restSince = 0;
+    bool shown = false;  // asked for once in this time in the headset: a window that does not come back is not pulled at again
+
+    Do Look(Window w, bool keep, bool closing, uint64_t now) {
+        if (closing) return Do::Nothing;  // the game's own end; what it missed it got at WM_CLOSE (TellAtClose)
+        if (keep) {
+            restSince = 0;
+            if (w != Window::Told || shown) return Do::Nothing;
+            shown = true;
+            return Do::Show;
+        }
+        shown = false;
+        if (w != Window::NotTold) {
+            restSince = 0;
+            return Do::Nothing;
+        }
+        if (!restSince) restSince = now ? now : 1;
+        if (now - restSince < kTellAfterMs) return Do::Nothing;
+        restSince = now;  // should the window's thread not get to it, again in 2 s
+        return Do::Tell;
+    }
+};
+
+// WM_CLOSE with the message still withheld: the game hears it first, and closes as it would without the mod.
+inline bool TellAtClose(Window w) { return w == Window::NotTold; }
+
+// What the watcher asked for may be old by the time the window's thread gets to it: only what is still so is done.
+inline bool StillDue(Do what, Window w, bool keep, bool iconic) {
+    if (!iconic) return false;
+    if (what == Do::Tell) return w == Window::NotTold && !keep;
+    if (what == Do::Show) return w == Window::Told && keep;
+    return false;
+}
 
 // ---- Who called -------------------------------------------------------------------------------
 // Each return address on the stack above a hook, nearest first: in the game's exe, in an overlay that

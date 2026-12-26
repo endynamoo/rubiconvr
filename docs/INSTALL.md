@@ -1,4 +1,4 @@
-# Installing Rubicon Eyes
+# Installing Coral Eyes
 
 1. Download `RubiconVR-v<version>.zip` from [the releases page](https://github.com/endynamoo/rubiconvr/releases) and unpack all of it.
 2. Open `RubiconVR.exe` and press **Install**. Windows may warn you first: [what that means](#windows-warns-you).
@@ -20,7 +20,7 @@ You need your own copy of the game on Steam, a PC VR headset and Windows 10 or 1
 
 | Button | What happens |
 |---|---|
-| **Install** | Puts the mod into a folder of its own, `%LOCALAPPDATA%\Programs\RubiconVR`, and a shortcut "Rubicon Eyes" into the Start menu. It puts nothing into the game's folder and changes no file of the game; only while you play the mod keeps its log there. |
+| **Install** | Puts the mod into a folder of its own, `%LOCALAPPDATA%\Programs\RubiconVR`, and a shortcut "Coral Eyes" into the Start menu. It puts nothing into the game's folder and changes no file of the game; only while you play the mod keeps its log there. |
 | **Play** | Backs up your saves, sets the game's graphics for VR (the resolution your headset wants, motion blur off and the like), starts the game offline and loads the mod into it. Your own graphics settings come back after you play. |
 | **Browse** | Only there when the game was not found: choose the folder that has `armoredcore6.exe` in it. |
 | **Update** | Shows what is new in a newer version, and gets it if you say yes. |
@@ -73,7 +73,7 @@ If something goes wrong on the way, one sentence says what, and the upscaler you
 
 ## Headsets and controllers
 
-Rubicon Eyes talks to your headset through OpenXR. Your headset's program has to be the PC's **active OpenXR runtime**; you set that once, in that
+Coral Eyes talks to your headset through OpenXR. Your headset's program has to be the PC's **active OpenXR runtime**; you set that once, in that
 program's own settings.
 
 | Runtime | State |
@@ -162,7 +162,7 @@ beside the game does nothing, and we have not tried it with another mod's loader
   is given to that one start only; no `steam_appid.txt` is written.
 - It loads `rubiconvr.asi` before the game runs its first line. If that fails, it closes the game again.
 
-**What to check:** the last line says `The game is running with Rubicon Eyes, offline.` Beside `armoredcore6.exe` there is now a `rubiconvr.log`. The mod
+**What to check:** the last line says `The game is running with Coral Eyes, offline.` Beside `armoredcore6.exe` there is now a `rubiconvr.log`. The mod
 writes there while you play, always in files whose names begin with `rubiconvr`.
 
 Two more switches: `--scale 90` sets the game's resolution to 90 % of your headset's (50 to 200, in steps of 10), and `--restore-graphics` puts back the
@@ -182,7 +182,7 @@ shown to you.
 1. In the mod's folder: `.\RubiconVR.exe --restore-graphics | Out-Host`. Do this first: it needs the backup that step 4 deletes.
 2. Beside `armoredcore6.exe`, delete everything whose name begins with `rubiconvr`. In Steam: right-click the game, *Manage*, *Browse local files*, then the
    folder `Game`.
-3. Delete the folder you unpacked. If you pressed **Install**, also delete `%LOCALAPPDATA%\Programs\RubiconVR` and the shortcut "Rubicon Eyes" in the Start menu
+3. Delete the folder you unpacked. If you pressed **Install**, also delete `%LOCALAPPDATA%\Programs\RubiconVR` and the shortcut "Coral Eyes" in the Start menu
    (right-click it, *Open file location*).
 4. Delete `%LOCALAPPDATA%\RubiconVR`. **The backups of your saves are in it**, in `save-backups`: move that folder somewhere else if you want to keep them.
 

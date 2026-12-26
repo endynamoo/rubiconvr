@@ -1,4 +1,4 @@
-// The FidelityFX API DLL from beside the mod (upscale/FfxLoader.h). Written new for Rubicon Eyes.
+// The FidelityFX API DLL from beside the mod (upscale/FfxLoader.h). Written new for Coral Eyes.
 #include "upscale/FfxLoader.h"
 
 #include "common/Guarded.h"

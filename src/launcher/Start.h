@@ -51,7 +51,7 @@ void ReadRenderSizeSwitch(const std::wstring& gameDir);  // which mode HeadsetLi
 // --- The resolution's percentage (launcher.ini "scale") and the game's graphics settings ---
 extern std::atomic<int> g_scale;  // read from launcher.ini at the start of the program
 bool SaveScale(int percent);      // writes it there; does not set g_scale
-std::vector<std::wstring> GraphicsBackups();  // oldest first; the first is from before Rubicon Eyes
+std::vector<std::wstring> GraphicsBackups();  // oldest first; the first is from before Coral Eyes
 std::wstring RestoreGraphics();   // puts that first one back; the sentence for the player
 
 void PutBackGraphics();           // the player's own values back after the game; nothing while it runs or when nothing is ours

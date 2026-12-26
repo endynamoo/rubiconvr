@@ -994,7 +994,7 @@ void Havok::Switch(bool on) {
         g_log = _wfopen((dir + kHavokProbeLog).c_str(), L"w");
         Log("havok place: %ls is there: the AC's place from the physics world (read-only, %ls %s)", kHavokProbeFile,
             kHavokProbeLog, g_log ? "open" : "COULD NOT BE OPENED");
-        PLog("Rubicon Eyes: the AC's place from Havok's world (docs/PLACE-HAVOK.md). Read-only. [CSHavokMan +0x%X] +0x78 "
+        PLog("Coral Eyes: the AC's place from Havok's world (docs/PLACE-HAVOK.md). Read-only. [CSHavokMan +0x%X] +0x78 "
              "-> wrapper +0x10 -> hknpWorld (vt +0x%X); bodies at +0x38 (0x%X each), motions at +0x168 (0x%X each)",
              rva1900::kCSHavokMan, rva1900::kHknpWorldVtable, kBodySize, kMotionSize);
         if (HANDLE t = CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr)) CloseHandle(t);

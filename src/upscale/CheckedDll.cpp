@@ -1,4 +1,4 @@
-// A DLL from beside the mod, loaded only if it is what it says it is (upscale/CheckedDll.h). Written new for Rubicon Eyes.
+// A DLL from beside the mod, loaded only if it is what it says it is (upscale/CheckedDll.h). Written new for Coral Eyes.
 #include "upscale/CheckedDll.h"
 
 #include <softpub.h>

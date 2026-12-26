@@ -1,4 +1,4 @@
-// DLSS in the stereo path (upscale/DlssStereo.h). Written new for Rubicon Eyes; nothing of NVIDIA's is in here.
+// DLSS in the stereo path (upscale/DlssStereo.h). Written new for Coral Eyes; nothing of NVIDIA's is in here.
 #include "upscale/DlssStereo.h"
 
 #include <windows.h>

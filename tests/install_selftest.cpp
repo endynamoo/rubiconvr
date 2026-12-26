@@ -31,7 +31,7 @@ const std::wstring kZipDir = L"C:\\Users\\J\u00FCrgen W\\Downloads\\RubiconVR v0
 const std::wstring kGame = L"D:\\Spiele \u0438\u0433\u0440\u044B\\steamapps\\common\\AC VI\\Game\\";
 const std::wstring kData = L"C:\\Users\\J\u00FCrgen W\\AppData\\Local\\RubiconVR\\";
 const std::wstring kSaves = L"C:\\Users\\J\u00FCrgen W\\AppData\\Roaming\\ArmoredCore6\\";
-const std::wstring kLink = L"C:\\Users\\J\u00FCrgen W\\Start Menu\\Rubicon Eyes.lnk";
+const std::wstring kLink = L"C:\\Users\\J\u00FCrgen W\\Start Menu\\Coral Eyes.lnk";
 const std::wstring kStamp = L"20261224-120000";
 
 void PutRelease(FakeFiles& fs, const std::wstring& dir, const std::vector<std::pair<std::string, std::string>>& files) {
@@ -53,6 +53,11 @@ void Lists() {
     const FileList list = ParseFileList(files.back().second);
     Check(list.ok && list.version == "0.1.0-rc1" && list.files.size() == 4, "FILES.txt reads, a candidate's version too");
     Check(list.Find(L"RUBICONVR.EXE") != nullptr, "a file is found whatever its letters' case");
+    {
+        const std::string rest = " 0.1.2 (x)\n\na.txt\n    SHA-256   " + std::string(64, 'a') + "\n";
+        Check(ParseFileList("Rubicon Eyes" + rest).version == "0.1.2" && ParseFileList("Coral Eyes" + rest).version == "0.1.2" && !ParseFileList("Other Eyes" + rest).ok,
+              "the list of either name is ours: the mod was called Rubicon Eyes until v0.1.2");
+    }
     Check(!ParseFileList("").ok && !ParseFileList("Rubicon Eyes 0.1.0 (x)\n\n").ok, "an empty list is none");
     Check(!ParseFileList("Rubicon Eyes 0.1.0 (x)\n\na.txt\nb.txt\n    SHA-256   " + std::string(64, 'a') + "\n").ok, "a file without a hash is refused");
     Check(!ParseFileList("Rubicon Eyes 0.1.0 (x)\n\n../a.txt\n    SHA-256   " + std::string(64, 'a') + "\n").ok, "a path out of the folder is refused");
