@@ -197,6 +197,15 @@ What we learned making [Genkō: Fallen Tsushima](https://github.com/endynamoo/ts
 conversion for another PC game: its OpenXR and DirectX 12 plumbing, launcher, CI and self-tests carry over
 (MIT, credited in each file they come from).
 
+## Game design credits
+
+Some of the best ideas come from the people who watch and play:
+
+- **[joeyohannes](https://www.youtube.com/@joeyohannes), game designer:** asked on 2026-12-25 whether you can stab with the pulse blade.
+  The next day you could: built, tested in the headset, and coming with the next update ([watch it](https://www.youtube.com/watch?v=rRpw-FAcHdU)).
+
+Got an idea? Write it under one of [our videos](https://www.youtube.com/@sudosecretformula) or [open an issue](https://github.com/endynamoo/rubiconvr/issues/new/choose).
+
 ## Sound credits
 
 The reload sounds are layered from real recordings in the
