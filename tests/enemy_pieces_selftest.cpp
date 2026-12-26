@@ -601,6 +601,7 @@ void DebugTests() {
 
 std::atomic<float> g_speed{1};
 std::atomic<bool> g_play{true}, g_still{false}, g_wanted{false};
+std::atomic<int> g_blasts{0};
 // The one in pieces as this frame shows it: how old its death is, and how far its pieces have gone in all.
 struct Fallen {
     bool there = false;
@@ -630,6 +631,7 @@ void Joined(Stage& s) {
     world.play = [] { return g_play.load(); };
     world.still = [] { return g_still.load(); };
     world.want = [](bool on) { g_wanted = on; };
+    world.blast = [](const wreck::Death&) { ++g_blasts; };
     bu::Start(g_file.c_str(), world);
     uint64_t next = 0x1410000020;
     wreck::Death d;
@@ -701,10 +703,11 @@ void Joined(Stage& s) {
 
     const uint64_t shot = alive();
     dies(wreck::By::Gun, {}, false);
-    Check(until([&] { return FallenNow(shot).there; }) && FallenNow(shot).pieces > 4, "shot down: it bursts");
+    Check(g_blasts == 0, "(no fire of ours at a sword's kill)");
+    Check(until([&] { return FallenNow(shot).there; }) && FallenNow(shot).pieces > 4 && g_blasts == 1, "shot down: it bursts, and its fire is called for once");
     const uint64_t stabbed = alive();
     dies(wreck::By::Sword, {}, true);
-    Check(until([&] { return FallenNow(stabbed).there; }), "stabbed: it folds");
+    Check(until([&] { return FallenNow(stabbed).there; }) && g_blasts == 1, "stabbed: it folds, without a fire of ours");
     const uint32_t left = bu::SoFar().left;
     // In a fight there is no calm frame: hits flash over the hull (it is drawn once more), and now and then a part is out of the picture.
     const uint64_t fought = alive();
@@ -747,8 +750,9 @@ void Joined(Stage& s) {
     const uint64_t tall = alive();
     Write("break\ntallest 5\n");
     Run(g, 80);
+    const int blasts = g_blasts;
     dies(wreck::By::Gun, {}, false);
-    Check(until([&] { return bu::SoFar().left == left + 1; }) && !wreck::HowShown(tall).there, "a taller one than `tallest` is left to the game");
+    Check(until([&] { return bu::SoFar().left == left + 1; }) && !wreck::HowShown(tall).there && g_blasts == blasts, "a taller one than `tallest` is left to the game, its end as well");
     Write("break\nlife 1\nsink 0.2\n");
     const uint64_t brief = alive();
     Run(g, 80);

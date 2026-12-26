@@ -19,6 +19,7 @@
 #include "body/Vrik.h"
 #include "blade/BladeDraw.h"
 #include "slash/SwordSlash.h"
+#include "boom/Boom.h"
 #include "sparks/Sparks.h"
 #include "bridge/Bridge.h"
 #include "carry/Carry.h"
@@ -289,8 +290,11 @@ DWORD WINAPI MainThread(LPVOID) {
     world.still = &rv::camwrite::GameCameraQuiet;
     world.ground = &rv::wreck::deaths::GroundNear;
     world.want = &rv::wreck::deaths::Want;
+    world.blast = &rv::boom::ShotDown;
     rv::wreck::deaths::Listen({&rv::wreck::breakup::Died, &rv::wreck::breakup::Rose});
     rv::wreck::breakup::Start((ExeDir() + rv::wreck::kFile).c_str(), world);
+    // The explosion around a dying enemy, ours on top of the game's (boom/Boom.h, docs/BOOM.md), behind rubiconvr_boom.txt.
+    rv::boom::Start();
     // The momentum behind a sword swing (push/SwordPush.h, docs/SWORD-PUSH.md): each one moves the AC at the enemy; only while
     // rubiconvr_sword_push.txt is next to the game's exe (re-read live). Data through the bridge only.
     rv::swordpush::Start();

@@ -175,6 +175,7 @@ private:
         auto leave = [&](const char* why) {
             g_left.fetch_add(1, std::memory_order_relaxed);
             Log("breakup: enemy %08X is left to the game: %s", static_cast<unsigned>(d.handle), why);
+            if (d.by == By::Gun && g_world.blast && from - std::min(from, d.tickMs) <= kStaleMs) g_world.blast(d);
         };
         if (!g_on.load(std::memory_order_relaxed)) return;
         if (from - std::min(from, d.tickMs) > kStaleMs) return leave("it waited too long");
@@ -183,7 +184,11 @@ private:
             std::lock_guard lock(S().mutex);
             config = S().config;
         }
-        if (d.height > config.tallest) return leave("it is taller than `tallest`");
+        if (d.height > config.tallest) {  // its end is a scene of its own: no fire of ours either
+            g_left.fetch_add(1, std::memory_order_relaxed);
+            Log("breakup: enemy %08X is left to the game: it is taller than `tallest` (%.0f m)", static_cast<unsigned>(d.handle), d.height);
+            return;
+        }
         // Its pose as it dies, not as it stood a moment before.
         while (PoseTime(d.handle) < d.tickMs && GetTickCount64() - from < kPoseWaitMs && !exiting::Leaving()) Sleep(4);
         Body body;
@@ -213,6 +218,8 @@ private:
         if (!l->motion.Begin(broken, d, body.origin, config, &GroundPatch::Fn, &l->ground)) return leave("its pieces do not move");
         if (!Show(broken, &why)) return leave(why);
         Move(d.handle, l->motion.Now().data(), l->pieces, 0);
+        // (Not at a sword's kill: the fire would lie over the cut, and the game's own comes some seconds later.)
+        if (d.by == By::Gun && g_world.blast) g_world.blast(d);
         const size_t known_ground = l->ground.at.size();
         bool rose = false;
         {

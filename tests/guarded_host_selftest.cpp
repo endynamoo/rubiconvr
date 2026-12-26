@@ -215,7 +215,7 @@ void NewPlayer(const std::wstring& bin) {
     file.close();
     const int before = g_failures;
     Check(log.find("switches: from a file: - | as shipped: native, cam_head, vrik, vr_ui, upscale, pace, body_lock, boost_steer, aim, aim_dots, "
-                   "reload, holsters, sword, sword_push, sword_slash, sparks, wreck, reload_sign, focus, weight, icons, spectator, comfort | off by a .off name: - | chosen in the launcher: -") != std::string::npos,
+                   "reload, holsters, sword, sword_push, sword_slash, sparks, wreck, boom, reload_sign, focus, weight, icons, spectator, comfort | off by a .off name: - | chosen in the launcher: -") != std::string::npos,
           "the log says that all of it is as shipped");
     Check(log.find("native stereo is ARMED") != std::string::npos, "true stereo is armed");
     Check(log.find("NATIVE STEREO on a projection layer") != std::string::npos, "... and goes to its own layer");

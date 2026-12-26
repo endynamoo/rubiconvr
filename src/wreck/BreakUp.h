@@ -23,6 +23,7 @@ struct World {
     bool (*still)() = nullptr;                                // the game stands still (its pause menu)
     void (*ground)(V3, float, std::vector<V3>*) = nullptr;    // DeathWatchLive.h GroundNear
     void (*want)(bool) = nullptr;                             // ... Want
+    void (*blast)(const Death&) = nullptr;                    // shot down: its fire, in the moment its pieces are there (or it is left to the game)
 };
 // Once, at the mod's start, after wreck::Start and deaths::Start. `file`: the switch file's whole path.
 void Start(const wchar_t* file, const World& world);

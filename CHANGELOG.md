@@ -28,6 +28,8 @@ Every change to [Coral Eyes](README.md), the Armored Core 6 VR mod, newest first
 - 🧪 **A sign at each gun that wants a reload (untested in the headset).** A small picture beside the gun, for the corner of your eye: how many rounds are left when it gets low, an amber ring when it is
   empty, and what to do next, the magazine and then the part on top. Each gun has its own; it goes at once when the gun is loaded, never stands in your line of fire, and waits at the edge of your view when
   your arm hangs down. Behind `rubiconvr_reload_sign.txt` for now ([docs/RELOAD.md](docs/RELOAD.md#the-sign-at-the-gun)).
+- ðŸ§ª **Bigger explosions when an enemy dies (untested in the headset).** Around the game's own: a rolling ball of fire with real depth in both eyes that turns to black smoke, dust that runs out along the
+  ground, glowing splinters that draw smoke and jump off the floor. A cut or a stab gets a small one at the wound, then the big one. Never more than three flashes a second. Off until you ask for it ([docs/BOOM.md](docs/BOOM.md)).
 
 ## 2026-12-25, day four
 

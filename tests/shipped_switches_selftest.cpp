@@ -47,6 +47,7 @@
 #include "reload/WellMath.h"
 #include "slash/SlashConfig.h"
 #include "sparks/SparkConfig.h"
+#include "boom/BoomConfig.h"
 #include "platform/FocusRules.h"
 #include "reload/SignConfig.h"
 #include "wreck/EnemyDraws.h"
@@ -106,6 +107,7 @@ constexpr Tested kTested[] = {
     {L"rubiconvr_sword_slash.txt", ""},
     {L"rubiconvr_sparks.txt", ""},
     {L"rubiconvr_wreck.txt", "break\nstab tear\nslip 5.5\napart 1.2\nstand 0.45\nnudge 1.6\nburst 13\n"},
+    {L"rubiconvr_boom.txt", ""},
     {L"rubiconvr_reload_sign.txt", ""},
     {L"rubiconvr_focus.txt", "sound on\n"},
     {L"rubiconvr_weight.txt", "light\n"},  // not in run78: the owner's choice after run89
@@ -323,6 +325,10 @@ void Parsers() {
         const wreck::PieceParse p = wreck::ParsePieces(Ships(L"rubiconvr_wreck.txt"));
         const wreck::draws::Words w = wreck::draws::ParseWords(Ships(L"rubiconvr_wreck.txt"));
         Check(p.errors.empty() && w.unknown.empty() && w.breaks && w.pieces && !w.probe && !w.copy && p.config.stab == wreck::StabDoes::Tear, "wreck: enemies come apart, no probe: " + p.errors + w.unknown);
+    }
+    {
+        const boom::ConfigParse p = boom::ParseConfig(Ships(L"rubiconvr_boom.txt"));
+        Check(p.errors.empty() && p.config.on && !p.config.deaths && p.config.test == boom::Test::No, "boom: on, and it waits for the breaking bodies to call");
     }
     {
         const reload::sign::ConfigParse p = reload::sign::ParseConfig(Ships(L"rubiconvr_reload_sign.txt"));
