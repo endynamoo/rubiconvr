@@ -17,7 +17,7 @@ way: look to aim with the game's own controls, or point the gun, swing the sword
 
 ## 🪸 New name, new team
 
-**Rubicon Eyes is now Coral Eyes.** We have teamed up with the maker of **Coral Vision**, the graphics mod that brings NVIDIA DLSS to Armored Core 6 on a screen. They bring the
+**Rubicon Eyes is now Coral Eyes.** We have teamed up with the maker of **[Coral Vision](https://www.nexusmods.com/armoredcore6firesofrubicon/mods/392)**, the graphics mod that brings NVIDIA DLSS to Armored Core 6 on a screen. They bring the
 vision, we bring the eyes: two mods, one crew. Nothing changes for you: the same mod, the same download, and your launcher updates as before. (Coral Vision is for playing on a
 screen. Nobody has tried both at once yet.)
 
