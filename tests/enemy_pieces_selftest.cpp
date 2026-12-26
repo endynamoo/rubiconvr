@@ -736,6 +736,41 @@ void Joined(Stage& s) {
         g_still = false;
         Run(g, 60);
         Check(wreck::Take(g.body[1].handle, &live, &g_said) && live.parts.size() == 4 && GetTickCount64() - g_said.poseMs < 250, "after a pause in which nobody stirred the living are still known");
+        // It flies on past six hundred other houses, and then another of its kind comes, with parts nobody has seen.
+        static std::vector<rig::Mesh> street(600), other(3);
+        for (size_t i = 0; i < street.size(); ++i) street[i] = rig::Tower(1, 1.5f + 0.001f * static_cast<float>(i), 2, 0);
+        for (size_t i = 0; i < other.size(); ++i) other[i] = rig::Tower(3, 2, 3 + static_cast<float>(i), 0);
+        for (size_t at = 0; at < street.size(); at += 100) {
+            std::vector<rig::Mesh> block(std::make_move_iterator(street.begin() + static_cast<ptrdiff_t>(at)), std::make_move_iterator(street.begin() + static_cast<ptrdiff_t>(at + 100)));
+            g.LoadTogether(block);
+            std::move(block.begin(), block.end(), street.begin() + static_cast<ptrdiff_t>(at));
+        }
+        g.LoadTogether(other);
+        g.body[3].handle = next++, g.body[3].deadMs = 0, g.body[3].drawn = true, ++place;
+        for (size_t at = 0; at < street.size(); at += 100) {
+            g.scenery.resize(before);
+            g.body[3].at = VAdd(g.body[0].at, {-15, 1, 60});  // (the player flies on)
+            for (size_t i = 0; i < 100; ++i) {
+                rig::Body b;
+                const float turn = 6.2832f * static_cast<float>(i) / 100, far_ = 4 + static_cast<float>(i % 5);
+                b.mesh = {&street[at + i]}, b.at = VAdd(g.body[3].at, {far_ * std::cos(turn), 0, far_ * std::sin(turn)}), b.still = true;
+                g.scenery.push_back(b);
+            }
+            Run(g, 40);
+        }
+        const std::vector<const rig::Mesh*> had(g.body[3].mesh.begin(), g.body[3].mesh.end());
+        g.body[3].mesh = {&other[0], &other[1], &other[2]};
+        g.body[3].now.clear(), g.body[3].before.clear(), g.body[3].nowVa.clear();
+        g.body[3].handle = next++, g.body[3].at = VAdd(g.body[0].at, {-15, 1, 60});
+        int frames = 0;
+        while (++frames < 400 && !(wreck::Take(g.body[3].handle, &live, &g_said) && live.parts.size() == 3)) Run(g, 1);
+        std::printf("      another of its kind after six hundred houses: %zu parts after %d frames%s%s\n", live.parts.size(), frames, *g_said.why ? "; " : "", g_said.why);
+        Check(live.parts.size() == 3 && frames < 200, "after a street full of houses a mech with new parts is known as quickly");
+        const uint64_t later = g.body[3].handle;
+        dies(wreck::By::Gun, {}, false);
+        Check(until([&] { return FallenNow(later).there; }) && FallenNow(later).pieces > 2, "... and comes apart");
+        g.body[3].mesh.assign(had.begin(), had.end());
+        g.body[3].now.clear(), g.body[3].before.clear(), g.body[3].nowVa.clear();
         g.scenery.resize(before);
         g.body[3].ap = 470;
     };

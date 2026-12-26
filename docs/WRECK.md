@@ -206,6 +206,10 @@ In the AC test every enemy came apart; on the Wall 16 of 40, at the dam 18 of 38
 - **A gun of the player's for the enemy's.** The same part hangs on several mechs. Once it is known where a mesh reads its bones, only those say whose a draw is.
 - **The wrong place for its bones.** Beside a mesh's bones other numbers are bound that can look like bones. Now only bones near the mech count, and a place that has too few for the mesh is forgotten and looked for anew. Before, the
   mech's pose stood still from then on.
+- **The lists were full** (Illegal Entry, run104: 24 of 39 came apart). A kind of enemy remembers 400 meshes, and those were the houses it had stood beside: nothing of a mech seen for the first time later on had room.
+  What does not belong and is out of sight is let go of now, once a second, also while somebody has just died. And the constants behind a wall's one place in the world changed from frame to frame, so walls seemed
+  alive: only bones are compared now.
+- **Which place holds the bones** is the same for all draws with one root signature. Meshes with many bones say it for those with one, which had been told by the place in the world beside it.
 - **Too far off.** Guns kill at 300 m; enemies were looked at up to 200 m. The shipped words say `range 400`.
 
 `enemy_pieces_selftest --many` runs only the crowded street and the mech of 36 parts, in ten seconds. It should pass every time: one run in two failed while the last two faults were in.
