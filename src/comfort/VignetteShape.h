@@ -15,7 +15,7 @@
 //           The subtle restrictor of Fernandes and Feiner (3DUI 2016) went unnoticed by most who had it: outside where one looks, soft, slow.
 //   medium  30 to 48: all of the far edge is gone, the hands and the enemy ahead are not.
 //   strong  20 to 35. Wu and Suma Rosenberg (VRST 2022, doi 10.1145/3562939.3565611) closed theirs between 55 and 60 degrees, "similar to
-//           those used in commercial applications": across, as we read it, so 30 to a side, which is where ours is two thirds closed. Nothing
+//           those used in commercial applications": across, as we read it, so 30 to a side, where ours is three quarters closed. Nothing
 //           ever reaches into the middle 40 degrees.
 // The ramps are wide (15 to 22 degrees): a sharp rim is a thing one looks at.
 #include <algorithm>
@@ -37,14 +37,14 @@ inline constexpr Ring kRings[4] = {{85, 85, 0}, {40, 62, 0.85f}, {30, 48, 1}, {2
 inline constexpr float kTravel = 26;  // degrees the ring comes in from, as the motion grows
 
 // `floor`: the ground stays open. Sines: of the angle below the horizon (closed at the first, open from the second on), and of the angle to
-// the side of straight ahead (open to the first, closed from the second on).
-inline constexpr float kGround[4] = {0.052f, 0.259f, 0.500f, 0.819f};  // 3 and 15 degrees down; 30 and 55 to the side
+// the side of straight ahead (open to the first, closed from the second on). Wide ramps here too: 3 to 15 degrees down looked like a shelf.
+inline constexpr float kGround[4] = {0, 0.375f, 0.440f, 0.866f};  // the horizon and 22 degrees down; 26 and 60 to the side
 
 // What both eyes' shaders get, but for the picture's own size and lens.
 struct Look {
     Shape shape = Shape::Round;
     float ringClear = 0, ringClosed = 0, ringMost = 0;               // tangents; most 0: no ring
-    float sideClear = 0, sideClosed = 0, sideBlack = 0;              // the fixed narrower view: tangents; closed 0: none
+    float sideClear = 0, sideClosed = 0;                             // the fixed narrower view: tangents; closed 0: none
     float blink = 0;                                                 // the whole view
     float edge[3] = {0.05f, 0.055f, 0.065f};                         // what it closes to, as the display takes it
     V3 down{0, -1, 0}, across{1, 0, 0};                              // the world's down, and level to the side, in the picture's axes
@@ -65,8 +65,10 @@ inline float GroundOpen(const Look& k, float x, float y) {
     return Ease((below - kGround[0]) / (kGround[1] - kGround[0])) * (1 - Ease((aside - kGround[2]) / (kGround[3] - kGround[2])));
 }
 
-// How dark it is at the tangents x (right), y (up) from straight ahead, 0..1.
-inline float Dark(const Look& k, float x, float y) {
+// How dark it is at the tangents x (right), y (up) from straight ahead, 0..1. `tone`: how much of that is the edge's tone; the rest is black.
+// The narrower view closes to black, for it is always there and ends where the headset's own view would end: in black. A dim tone there was a
+// band between the picture and the dark.
+inline float Dark(const Look& k, float x, float y, float* tone = nullptr) {
     float ring = 0, side = 0;
     if (k.Ringed()) {
         const float off = k.shape == Shape::Sides ? std::fabs(x) : std::sqrt(x * x + y * y);
@@ -74,11 +76,9 @@ inline float Dark(const Look& k, float x, float y) {
         if (k.shape == Shape::Floor) ring *= 1 - GroundOpen(k, x, y);
     }
     if (k.Sided()) side = Ease((std::fabs(x) - k.sideClear) / std::max(k.sideClosed - k.sideClear, 1e-4f));
-    return 1 - (1 - ring) * (1 - side) * (1 - k.blink);
-}
-// Past the narrower view's end the edge's own colour goes to black, as what the headset shows where there is no picture at all.
-inline float Black(const Look& k, float x) {
-    return k.Sided() ? Ease((std::fabs(x) - k.sideClosed) / std::max(k.sideBlack - k.sideClosed, 1e-4f)) : 0.0f;
+    const float closed = 1 - (1 - ring) * (1 - k.blink);
+    if (tone) *tone = closed * (1 - side);
+    return 1 - (1 - closed) * (1 - side);
 }
 
 // The world's down and its level to the side, from the camera's rows (right, up, ahead; the game's y is up).
@@ -96,7 +96,8 @@ inline void SetGround(const float world[16], Look* k) {
 
 // ---- The colour it closes to --------------------------------------------------------------------------------------------------------------
 // Black looks like a hole in the headset, and every dark line that runs into it flickers. So it is a dim, calm tone: a quarter of the picture's
-// own brightness and a hint of its colour, over a blue-grey. Display values.
+// own brightness and a hint of its colour, over a blue-grey; never more than half as bright as the picture, or the dark would shine in a dark
+// place. Display values.
 enum class Tint : uint8_t { Picture, Grey, Black };
 
 struct Rgb {
@@ -108,7 +109,7 @@ inline Rgb EdgeOf(const Rgb& mean, Tint t) {
     if (t == Tint::Black) return {};
     constexpr Rgb cool{0.88f, 1.0f, 1.24f};
     if (t == Tint::Grey) return {0.055f * cool.r, 0.055f * cool.g, 0.055f * cool.b};
-    const float l = std::max(Bright(mean), 1e-3f), level = std::clamp(0.012f + 0.24f * l, 0.018f, 0.13f);
+    const float l = std::max(Bright(mean), 1e-3f), level = std::min({0.012f + 0.24f * l, 0.45f * l, 0.13f});
     auto one = [&](float m, float c) { return level * std::clamp(0.5f * c + 0.5f * m / l, 0.5f, 1.6f); };
     return {one(mean.r, cool.r), one(mean.g, cool.g), one(mean.b, cool.b)};
 }
@@ -117,7 +118,7 @@ inline Rgb EdgeOf(const Rgb& mean, Tint t) {
 struct Constants {  // comfort/VignetteShaders.h, cbuffer View
     float size[4];    // the lens's tangents to the right and up; one over the picture's width and height
     float ring[4];    // clear, closed, most, shape
-    float side[4];    // clear, closed (0: none), black, the picture's steps (255; 1023)
+    float side[4];    // clear, closed (0: none), the picture's steps (255; 1023), 0
     float edge[4];    // rgb, blink
     float down[4];    // xyz; w 1: the target blends in linear light
     float across[4];  // xyz, 0
@@ -129,7 +130,7 @@ inline Constants Fill(const Look& k, float tanH, float tanV, uint32_t w, uint32_
     c.size[0] = tanH, c.size[1] = tanV, c.size[2] = 1.0f / static_cast<float>(w), c.size[3] = 1.0f / static_cast<float>(h);
     c.ring[0] = k.ringClear, c.ring[1] = std::max(k.ringClosed, k.ringClear + 1e-4f), c.ring[2] = k.Ringed() ? k.ringMost : 0;
     c.ring[3] = static_cast<float>(k.shape);
-    c.side[0] = k.sideClear, c.side[1] = k.sideClosed, c.side[2] = std::max(k.sideBlack, k.sideClosed + 1e-4f), c.side[3] = steps;
+    c.side[0] = k.sideClear, c.side[1] = k.sideClosed, c.side[2] = steps;
     for (int i = 0; i < 3; ++i) c.edge[i] = k.edge[i];
     c.edge[3] = k.blink > 0.002f ? k.blink : 0;
     c.down[0] = k.down.x, c.down[1] = k.down.y, c.down[2] = k.down.z, c.down[3] = linear ? 1.0f : 0.0f;

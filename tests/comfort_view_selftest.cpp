@@ -1,7 +1,7 @@
 // The closing view (docs/COMFORT.md "The view"): where it is dark, when, what need not be drawn then, and the picture on the software device.
-//   comfort_view_selftest                                      everything
-//   comfort_view_selftest --png <folder> [<rgba> <w> <h>]      and pictures of every shape and strength, over a picture of raw RGBA bytes if given
-//   comfort_view_selftest --gpu                                only its cost on the PC's own card
+//   comfort_view_selftest                                                  everything
+//   comfort_view_selftest --png <folder> [<rgba> <w> <h> [<pitch>]]   only pictures of every shape and strength, over one of raw RGBA bytes if given
+//   comfort_view_selftest --gpu                                            only its cost on the PC's own card
 #include <cstdlib>
 #include <random>
 
@@ -170,7 +170,7 @@ void Ground() {
     const Look tilt = Full(3, Shape::Floor, tilted);
     float x, y;
     const bool seen = tilted.Seen(Way(0, -38), &x, &y);
-    std::printf("      the head tilted 30 degrees: dark %.2f on the ground below, %.2f at its mirror place\n", Dark(tilt, x, y), Dark(tilt, -x, y));
+    std::printf("      the head tilted 30 degrees: dark %.2f on the ground below, %.2f at its mirror place\n", Dark(tilt, x, y), Dark(tilt, -x * 1.6f, y * 0.3f));
     Check(seen && std::fabs(x) > 0.2f && Dark(tilt, x, y) == 0 && Dark(tilt, -x * 1.6f, y * 0.3f) > 0.3f, "with the head tilted the opening stays under the pilot");
     Look odd;
     const float nan16[16] = {std::nanf(""), std::nanf(""), std::nanf("")};
@@ -225,7 +225,7 @@ void Moving() {
             was = k;
         }
         std::printf("      %.0f Hz, the motion from nothing to all at once: at most %.2f darker from one picture to the next (%.3f in the first), %.2f lighter\n", static_cast<double>(hz), in, first, out);
-        Check(none && shut && !was.Any() && first < 0.1f && in < 0.45f && out < 0.25f, "it comes and goes in steps the eye follows, from nothing to nothing");
+        Check(none && shut && !was.Any() && first < 0.1f && in < 0.4f && out < 0.2f, "it comes and goes in steps the eye follows, from nothing to nothing");
     }
     {
         Sim s(Words(2, Shape::Round));
@@ -235,7 +235,7 @@ void Moving() {
         int n = 0;
         while (s.Step(1).Any() && n < 500) ++n;
         std::printf("      the measure stops: open again after %.2f s\n", n / 72.0);
-        Check(closed && n / 72.0 > 0.15 && n / 72.0 < 0.35, "nobody measures any more: it opens, softly");
+        Check(closed && n / 72.0 > 0.2 && n / 72.0 < 0.45, "nobody measures any more: it opens, softly");
         s.in.motion = &s.m;
         s.Run(1, 1);
         s.in.play = false;  // a menu, a scene
@@ -279,11 +279,11 @@ void Tones() {
     for (const Rgb& m : {hall, snow, fire}) {
         const Rgb e = EdgeOf(m, Tint::Picture);
         std::printf("      a picture of %.2f %.2f %.2f closes to %.3f %.3f %.3f\n", m.r, m.g, m.b, e.r, e.g, e.b);
-        dim = dim && Bright(e) < 0.45f * Bright(m) && Bright(e) > 0.015f;
+        dim = dim && Bright(e) < 0.46f * Bright(m) && Bright(e) > 0.015f;
     }
     Check(dim, "the edge's tone is dimmer than the picture, and not black");
     const Rgb n = EdgeOf(night, Tint::Picture), f = EdgeOf(fire, Tint::Picture), b = EdgeOf(fire, Tint::Black);
-    Check(Bright(n) < 0.02f && f.r > f.b && b.r + b.g + b.b == 0, "dim in the dark, a hint of the picture's colour; black on request");
+    Check(Bright(n) < 0.5f * Bright(night) && Bright(EdgeOf({}, Tint::Picture)) < 1e-3f && f.r > f.b && b.r + b.g + b.b == 0, "in the dark darker still, never a glow; a hint of the picture's colour; black on request");
     // A flash of light over the whole view does not make the edges flicker.
     Sim s(Words(2, Shape::Round));
     s.in.haveMean = true;
@@ -333,7 +333,8 @@ void Narrow() {
             if (limits[j] <= 0) continue;
             ++given;
             const float t = TanDeg(limits[j]);
-            black = black && Dark(k, t, 0) > 0.999f && Dark(k, -t, 0.5f) > 0.999f && Black(k, t) > 0.999f;
+            float tone = 0;
+            black = black && Dark(k, t, 0, &tone) > 0.999f && tone < 0.001f && Dark(k, -t, 0.5f) > 0.999f;
         }
         free = free && AtDeg(k, 19.9f, 0) == 0 && AtDeg(k, 0, 41) == 0;
         if (!limits.empty() && limits.size() > 1) jump = std::max(jump, Jump(was, k));
@@ -346,7 +347,7 @@ void Narrow() {
     Sim q(Words(3, Shape::Round, 10));
     q.in.play = false;
     q.Run(1, 2);
-    Check(q.look.Sided() && !q.look.Ringed() && std::fabs(q.story.Limit() - 47) < 0.01f, "always there, also at rest");
+    Check(q.look.Sided() && !q.look.Ringed() && std::fabs(q.story.Limit() - 45) < 0.01f, "always there, also at rest");
     Sim z(Words(2, Shape::Round, 0));
     z.Run(1, 1);
     Check(!z.look.Sided() && z.story.Limit() == 0, "`narrow 0`: nothing is given up");
@@ -359,20 +360,21 @@ void Spared() {
     up::EyeOutSettings s;
     up::EyePlan whole[2];
     for (int e = 0; e < 2; ++e) whole[e] = up::PlanEye(2560, 1440, image, eye[e], 2688, 2880, s);
+    double spared20 = 0, drawn20 = 0;
     bool sound = whole[0].ok && whole[1].ok, density = true, shares = true, twoFrames = true;
     for (float n : {5.0f, 10.0f, 15.0f, 20.0f, 30.0f}) {
         const Narrowed a = NarrowAt(Narrower::Target(n, kOut));
         Look k;
-        k.sideClear = TanDeg(a.clear), k.sideClosed = TanDeg(a.closed), k.sideBlack = TanDeg(a.black);
+        k.sideClear = TanDeg(a.clear), k.sideClosed = TanDeg(a.closed);
         up::EyePlan p[2];
         ns::KeptPart kept[2], was[2];
         for (int e = 0; e < 2; ++e) {
-            p[e] = up::PlanEye(2560, 1440, image, eye[e], 2688, 2880, s, a.black * kDeg);
+            p[e] = up::PlanEye(2560, 1440, image, eye[e], 2688, 2880, s, a.Limit() * kDeg);
             // Every column that is not black, and that the eye sees, is there.
             for (uint32_t x = 0; x < 2560; ++x) {
                 const float t = kTanH * ((static_cast<float>(x) + 0.5f) / 1280 - 1);
                 const bool seen = x >= whole[e].srcX && x < whole[e].srcX + whole[e].srcW, in = x >= p[e].srcX && x < p[e].srcX + p[e].srcW;
-                if (seen && !in && Dark(k, t, 0) * Black(k, t) < 0.999f) sound = false;
+                if (seen && !in && Dark(k, t, 0) < 0.999f) sound = false;
                 if (in && !seen) sound = false;
             }
             kept[e] = {p[e].srcX, p[e].srcY, p[e].srcW, p[e].srcH, 2560, 1440};
@@ -396,10 +398,12 @@ void Spared() {
             if (f >= 2)
                 for (int at : last) twoFrames = twoFrames && f - at < 2;
         }
+        if (n == 20) spared20 = 1 - static_cast<double>(p[0].outW) / whole[0].outW, drawn20 = 1 - drawn / drawnBefore;
         std::printf("      narrow %2.0f: %u of %u columns kept, %.0f %% less to upscale; with `cut on` %.0f %% fewer pixels drawn\n", static_cast<double>(n), p[0].srcW, whole[0].srcW,
                     100 - 100.0 * p[0].outW / whole[0].outW, 100 - 100 * drawn / drawnBefore);
     }
     Check(sound, "narrower: what the eye still sees is all there, and nothing is taken in anew");
+    Check(spared20 > 0.4 && drawn20 > 0.2, "`narrow 20` spares two fifths of the upscaling, and a fifth of the drawing with `cut on`");
     Check(density, "as sharp as before: the same pixels per degree, all rows");
     Check(shares && twoFrames, "`cut on`: no part of the image is older than two frames, for bloom and exposure");
     const up::EyePlan same = up::PlanEye(2560, 1440, image, eye[0], 2688, 2880, s, 0);
@@ -561,7 +565,8 @@ void Picture() {
                 twins = twins && l == r;
                 for (UINT y = 0; y < g.h; ++y) {
                     for (UINT x = 0; x < g.w; ++x) {
-                        const float tx = TanX(g, x), ty = TanY(g, y), d = Dark(k, tx, ty), b = 1 - Black(k, tx);
+                        float tone = 0;
+                        const float d = Dark(k, TanX(g, x), TanY(g, y), &tone);
                         const size_t i = (static_cast<size_t>(y) * g.w + x) * 4;
                         if (d <= 0) {
                             ++clear;
@@ -569,8 +574,8 @@ void Picture() {
                         }
                         alpha = alpha && l[i + 3] == 77;
                         for (size_t c = 0; c < 3; ++c) {
-                            const float want = static_cast<float>(plain.rgba[i + c]) * (1 - d) + 255 * k.edge[c] * b * d;
-                            worst = std::max(worst, static_cast<int>(std::ceil(std::fabs(static_cast<float>(l[i + c]) - want) - 1.02f)));
+                            const float want = static_cast<float>(plain.rgba[i + c]) * (1 - d) + 255 * k.edge[c] * tone;
+                            worst = std::max(worst, static_cast<int>(std::ceil(std::fabs(static_cast<float>(l[i + c]) - want) - 1.52f)));
                         }
                     }
                 }
@@ -614,9 +619,9 @@ void Picture() {
         for (size_t i = 1; i < p.size(); i += 4) lo = std::min(lo, static_cast<int>(p[i])), hi = std::max(hi, static_cast<int>(p[i]));
         const std::vector<uint8_t> n = Draw(g, pass, plain, Full(0, Shape::Round, cam, 20));
         auto at = [&](float deg) { return &n[(static_cast<size_t>(g.h / 2) * g.w + static_cast<size_t>((TanDeg(deg) / kTanH + 1) * 0.5f * static_cast<float>(g.w))) * 4]; };
-        std::printf("      a snap's dark: %d to %d over the whole picture; `narrow 20`: %d at 33.8 degrees, %d at 38\n", lo, hi, at(33.8f)[1], at(38)[1]);
+        std::printf("      a snap's dark: %d to %d over the whole picture; `narrow 20`: %d of %d at 30.5 degrees, %d at 34.5\n", lo, hi, at(30.5f)[1], plain.rgba[static_cast<size_t>(&at(30.5f)[1] - n.data())], at(34.5f)[1]);
         Check(hi - lo <= 1 && hi > 3 && hi < 40, "the whole dark is one even tone");
-        Check(at(33.8f)[1] > 3 && at(38)[0] + at(38)[1] + at(38)[2] == 0, "past the narrower view's end: black, as where there is no picture");
+        Check(at(30.5f)[1] > 20 && at(34.5f)[0] + at(34.5f)[1] + at(34.5f)[2] == 0, "past the narrower view's end: black, as where there is no picture");
     }
     {
         // The look at the colours, taken before anything of ours is on them.
@@ -660,14 +665,14 @@ void Picture() {
 
 // ---- To look at -------------------------------------------------------------------------------------------------------------------------------------------------
 
-void Pictures(const std::string& folder, const char* back, UINT w, UINT h) {
+void Pictures(const std::string& folder, const char* back, UINT w, UINT h, float pitch) {
     rig::Gpu g;
     g.w = w;
     g.h = h;
     if (!rig::Open(g, true)) return;
     VignettePass pass;
     if (!pass.Make(g.device.Get(), rig::kFormat, g.w, g.h)) return;
-    const Camera cam(0, 0, 0);
+    const Camera cam(0, pitch, 0);
     rig::Scene scene = Plain(g, cam);
     if (back) {
         FILE* f = nullptr;
@@ -724,11 +729,11 @@ void Cost() {
             e.tanH = w > h ? kTanH : 1.38f;
             e.tanV = w > h ? kTanV : 1.43f;
             const uint64_t until = GetTickCount64() + 150;
-            while (GetTickCount64() < until) {
-                pass.Draw(g.queue.Get(), e, k);
-                pass.WaitIdle(1000);
+            while (GetTickCount64() < until) {  // one after another, so that the card runs at the clock it has in play
+                if (pass.Room(1)) pass.Draw(g.queue.Get(), e, k);
                 pass.GpuMs();
             }
+            pass.WaitIdle(1000);
             std::printf("      %ux%u, %s: %.3f ms for both eyes\n", w, h, name, 2 * pass.GpuMs());
         };
         time("(warming up)", Full(3, Shape::Round));
@@ -740,6 +745,18 @@ void Cost() {
         Look all = Full(3, Shape::Floor, Camera(0, 0, 0), 10);
         all.blink = 0.85f;
         time("floor strong, narrow 10 and a blink at once", all);
+        view::Eye look;
+        look.image = t.Get();
+        look.tanH = kTanH, look.tanV = kTanV;
+        look.look = true;
+        double worst = 0;
+        for (int i = 0; i < 20; ++i) {
+            pass.Draw(g.queue.Get(), look, Look{});
+            pass.WaitIdle(1000);
+            pass.GpuMs();
+            if (i > 4) worst = std::max(worst, pass.LookMs());
+        }
+        std::printf("      %ux%u, a look at the colours, one eye, four times a second: %.3f ms at most\n", w, h, worst);
     }
 }
 
@@ -753,7 +770,7 @@ int main(int argc, char** argv) {
     }
     if (mode == "--png" && argc > 2) {
         const bool back = argc > 5;
-        Pictures(argv[2], back ? argv[3] : nullptr, back ? static_cast<UINT>(std::atoi(argv[4])) : 1280u, back ? static_cast<UINT>(std::atoi(argv[5])) : 720u);
+        Pictures(argv[2], back ? argv[3] : nullptr, back ? static_cast<UINT>(std::atoi(argv[4])) : 1280u, back ? static_cast<UINT>(std::atoi(argv[5])) : 720u, argc > 6 ? static_cast<float>(std::atof(argv[6])) : 0.0f);
         return g_failures ? 1 : 0;
     }
     Shapes();

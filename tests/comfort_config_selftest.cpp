@@ -30,6 +30,10 @@ int main() {
               !wrong.config.steady,
           "what it does not know it names, and leaves as it was");
     Check(!ParseConfig("preset light\noff").config.on, "off");
+    const Config view = ParseConfig("tint grey\nblinkhold 90\nblinkdark 0.5").config;
+    Check(view.tint == 1 && view.blinkHold == 90 && view.blinkDark == 0.5f && none.config.tint == 0 && none.config.blinkHold == 60 && none.config.blinkDark == 1 && !Asks(view) &&
+              ParseConfig("tint red\nblinkhold 5\nblinkdark 0").errors == "line 1: tint red; line 2: blinkhold 5; line 3: blinkdark 0",
+          "the view's tuning words; alone they ask for nothing");
     const Config held = ParseConfig("test 0.6").config;
     Check(held.test == 0.6f && none.config.test < 0 && ParseConfig("test 2").config.test < 0, "test holds the level");
     Check(!Asks(none.config) && !Asks(Preset(0)) && Asks(Preset(1)) && Asks(Preset(2)) && Asks(held) && Asks(ParseConfig("preset off\nsnap 30").config) && !Asks(ParseConfig("shape floor\nclear 1").config),

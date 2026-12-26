@@ -206,8 +206,8 @@ void PollWords() {
     static const char* const kShapes[] = {"round", "sides", "floor"};
     static const char* const kTints[] = {"the picture's own, dim", "grey", "black"};
     const float half = g_halfDeg.load(std::memory_order_relaxed) > 0 ? g_halfDeg.load(std::memory_order_relaxed) : 54.0f;
-    const Narrowed n = c.narrow > 0 ? NarrowAt(Narrower::Target(c.narrow, half)) : Narrowed{half, half, half};
-    Log("comfort view: vignette %s, shape %s; narrow %.0f: always clear to %.0f degrees a side, closed at %.0f; blink %s (held %.0f ms, times %.2f as dark); "
+    const Narrowed n = c.narrow > 0 ? NarrowAt(Narrower::Target(c.narrow, half)) : Narrowed{half, half};
+    Log("comfort view: vignette %s, shape %s; narrow %.0f: always clear to %.0f degrees a side, black from %.0f; blink %s (held %.0f ms, times %.2f as dark); "
         "its colour: %s",
         kStrengths[std::clamp(c.vignette, 0, 3)], kShapes[std::min<int>(static_cast<int>(c.shape), 2)], c.narrow, n.clear, n.closed, c.blink ? "on" : "off", c.blinkHold,
         c.blinkDark, kTints[std::min<int>(c.tint, 2)]);

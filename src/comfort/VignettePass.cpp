@@ -114,7 +114,7 @@ void VignettePass::Release() {
     device_.Reset();
     readMapped_ = nullptr;
     lastValue_ = frequency_ = 0;
-    gpuMs_ = 0;
+    gpuMs_ = lookMs_ = 0;
 }
 
 bool VignettePass::Make(ID3D12Device* device, DXGI_FORMAT format, uint32_t width, uint32_t height) {
@@ -257,7 +257,8 @@ double VignettePass::GpuMs() {
         std::memcpy(t, readMapped_ + static_cast<size_t>(i) * kSlotBytes + kSpots * kSpotBytes, sizeof(t));
         if (!frequency_ || t[1] < t[0]) continue;
         const double ms = static_cast<double>(t[1] - t[0]) * 1000.0 / static_cast<double>(frequency_);
-        gpuMs_ = gpuMs_ > 0 ? gpuMs_ * 0.8 + ms * 0.2 : ms;
+        if (s.withLook) lookMs_ = ms;
+        else gpuMs_ = gpuMs_ > 0 ? gpuMs_ * 0.8 + ms * 0.2 : ms;
     }
     return gpuMs_;
 }
@@ -378,7 +379,8 @@ bool VignettePass::Draw(ID3D12CommandQueue* queue, const Eye& to, const Look& k)
     queue->ExecuteCommandLists(1, lists);
     s.value = ++lastValue_;
     queue->Signal(fence_.Get(), s.value);
-    s.timed = k.Any() && !s.looked;  // the time of a draw alone
+    s.timed = true;
+    s.withLook = s.looked;
     return true;
 }
 

@@ -4,6 +4,13 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-26, day five
+
+**For v0.1.1:**
+
+- 🧪 **A view that closes while the AC throws you about (untested in the headset).** Light, medium or strong; round, only the sides, or with the ground left in sight. Your own head never closes it. You can also take up to 30
+  degrees off either side for good, which spares the graphics card work, and have a short dark at snap turns and quick boosts ([docs/COMFORT.md](docs/COMFORT.md#the-view)).
+
 ## 2026-12-25, day four
 
 **For v0.1.1:**

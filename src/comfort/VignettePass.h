@@ -44,6 +44,8 @@ public:
     bool Mean(Rgb* out);
     // The GPU's time for the draws, evened out, milliseconds an eye (0: none yet).
     double GpuMs();
+    // ... of a look at the colours together with its draw, the last one.
+    double LookMs() const { return lookMs_; }
     // False: the GPU is still using something after `ms`.
     bool WaitIdle(unsigned ms) const;
     // Why the last Draw drew nothing (a literal).
@@ -56,7 +58,7 @@ private:
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<ID3D12GraphicsCommandList> list;
         uint64_t value = 0;  // the fence's when it is done; 0: never used
-        bool timed = false, looked = false;
+        bool timed = false, looked = false, withLook = false;  // withLook: its time is a look's
     };
     bool MakeAll(ID3D12Device* device, const char** what);
     int FreeSlot() const;
@@ -76,7 +78,7 @@ private:
     UINT rtvStep_ = 0;
     Slot slots_[kSlots];
     uint64_t lastValue_ = 0, frequency_ = 0;
-    double gpuMs_ = 0;
+    double gpuMs_ = 0, lookMs_ = 0;
     const char* why_ = "";
 };
 

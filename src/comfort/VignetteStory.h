@@ -68,44 +68,45 @@ private:
 };
 
 // ---- The fixed narrower view (`narrow`) ------------------------------------------------------------------------------------------------------
-// Closed from (the headset's own edge - the degrees asked for) outwards, soft over the 7 degrees before that, black 3 degrees on. The middle
-// 40 degrees stay free: on a headset of 54 degrees to a side, 30 is as 28.
-// What lies past the black need not be drawn (Limit). It is only given up once the dark stands there, and it is wanted back a while before the
+// Black from (the headset's own edge - the degrees asked for) outwards, soft over the 7 degrees before that. The middle 40 degrees stay free: on
+// a headset of 54 degrees to a side, 30 is as 28.
+// What lies a degree past that need not be drawn (Limit). It is only given up once the dark stands there, and it is wanted back a while before the
 // dark goes: pictures are on their way to the headset for some frames.
 struct Narrowed {
-    float clear = 0, closed = 0, black = 0;  // degrees; closed 0: none
+    float clear = 0, closed = 0;  // degrees; closed 0: none
+    float Limit() const { return closed + 1; }
 };
-inline Narrowed NarrowAt(float closed) { return {std::max(20.0f, closed - 7), closed, closed + 3}; }
+inline Narrowed NarrowAt(float closed) { return {std::max(20.0f, closed - 7), closed}; }
 
 class Narrower {
 public:
     static constexpr float kSpeed = 40;    // degrees a second
-    static constexpr double kFirst = 0.3;  // seconds between wanting the picture back and opening
+    static constexpr double kFirst = 0.3;  // seconds between wanting more of the picture back and opening
+    static constexpr float kOutside = 12;  // degrees past the headset's own edge: where it comes in from, and is gone
     static float Target(float narrow, float half) { return std::max(half - narrow, 26.0f); }
 
     // `narrow`: degrees a side (0: none); `half`: the headset's own edge, degrees.
     void Step(double now, float dt, float narrow, float half) {
-        const float rest = half + 8, to = narrow > 0.05f ? Target(narrow, half) : rest;
+        const float rest = half + kOutside, to = narrow > 0.05f ? Target(narrow, half) : rest;
         if (closed_ <= 0) {
             if (to >= rest) return;
             closed_ = rest;
         }
         if (to > closed_ + 0.01f) {  // opening: the picture first
-            limit_ = to >= rest ? 0 : NarrowAt(to).black;
-            if (opens_ < 0) opens_ = now;
-            if (now - opens_ >= kFirst) closed_ = std::min(to, closed_ + kSpeed * dt);
+            const float limit = to >= rest ? 0 : NarrowAt(to).Limit();
+            if (limit_ > 0 && (limit <= 0 || limit > limit_)) limit_ = limit, back_ = now;  // also on the way to a place less far
+            if (now - back_ >= kFirst) closed_ = std::min(to, closed_ + kSpeed * dt);
             if (closed_ >= rest) closed_ = 0;
             stood_ = -1;
             return;
         }
-        opens_ = -1;
         if (closed_ > to + 0.01f) {
             closed_ = std::max(to, closed_ - kSpeed * dt);
             stood_ = -1;
             return;
         }
         if (stood_ < 0) stood_ = now;
-        if (now - stood_ >= 0.1) limit_ = NarrowAt(to).black;
+        if (now - stood_ >= 0.1) limit_ = NarrowAt(to).Limit();
     }
     Narrowed Now() const { return closed_ > 0 ? NarrowAt(closed_) : Narrowed{}; }
     // Degrees to a side past which nothing need be drawn; 0: everything.
@@ -113,7 +114,7 @@ public:
 
 private:
     float closed_ = 0, limit_ = 0;
-    double opens_ = -1, stood_ = -1;
+    double back_ = -1e9, stood_ = -1;  // when more of the picture was wanted back; since when it stands
 };
 
 // ---- All of it --------------------------------------------------------------------------------------------------------------------------------
@@ -133,8 +134,9 @@ struct In {
 
 class Story {
 public:
-    // How fast the edges may go at most, whatever the measure says: a tenth of a second to close, a quarter to open. The measure is slower.
-    static constexpr float kIn = 0.10f, kOut = 0.25f;
+    // How fast the edges may go at most, whatever the measure says, seconds from open to closed and back. At 72 pictures a second no place gets
+    // darker by more than two fifths from one to the next. (Wu's restrictors took 0.25 both ways.)
+    static constexpr float kIn = 0.16f, kOut = 0.35f;
     static constexpr float kColour = 4;  // seconds the edge's colour takes to follow the picture's
 
     Look Step(const Config& c, const In& in) {
@@ -146,7 +148,7 @@ public:
         float to = in.play && in.motion && in.motion->play && std::isfinite(in.motion->amount) ? std::clamp(in.motion->amount, 0.0f, 1.0f) : 0.0f;
         if (swap) to = 0;
         if (swap && amount_ <= 0) strength_ = want, shape_ = c.shape;
-        amount_ = to > amount_ ? std::min(to, amount_ + dt / kIn) : std::max(to, amount_ - dt / (in.play ? kOut : 0.5f * kOut));
+        amount_ = to > amount_ ? std::min(to, amount_ + dt / kIn) : std::max(to, amount_ - dt / (in.play ? kOut : 0.35f * kOut));
 
         Look k;
         k.shape = shape_;
@@ -162,7 +164,6 @@ public:
         if (const Narrowed n = narrow_.Now(); n.closed > 0) {
             k.sideClear = TanDeg(n.clear);
             k.sideClosed = TanDeg(n.closed);
-            k.sideBlack = TanDeg(n.black);
         }
         if (!c.on || !c.blink || !in.play) blink_.Stop();
         else if (in.asked > 0) blink_.Ask(in.now, in.asked, in.blink);
