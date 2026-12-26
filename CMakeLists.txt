@@ -874,6 +874,9 @@ rv_selftest(comfort_config_selftest)
 # The measure: what moves the view (comfort/MotionLevel.h); --trace <csv> runs it over a recorded flight.
 rv_selftest(comfort_motion_selftest)
 target_sources(rubiconvr PRIVATE src/comfort/MotionLive.cpp)
+# The camera's own movement: soft landings, the push in the hands, the button before the push (SteadyEye.h, SteadyRumble.h, SteadyExpect.h).
+rv_selftest(comfort_steady_selftest)
+target_sources(rubiconvr PRIVATE src/comfort/SteadyLive.cpp)
 # --- end Comfort ---
 # --- The sword's sparks (docs/SPARKS.md) ------------------------------------------------------
 # Behind rubiconvr_sparks.txt (src/sparks/Sparks.h). Pure parts: where a spark is and what a hit throws (SparkMath.h), where the blade is

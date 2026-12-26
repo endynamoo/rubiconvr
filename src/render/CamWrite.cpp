@@ -56,6 +56,7 @@
 #include "render/PresentHook.h"
 #include "body/Vrik.h"  // --- VRIK ---
 #include "comfort/MotionLive.h"  // --- Comfort ---
+#include "comfort/SteadyLive.h"  // --- Comfort ---
 #include "roomscale/RoomScaleLive.h"  // --- Room scale ---
 #include "xr/AerTag.h"
 #include "xr/EyeInputsLive.h"  // --- Each eye's temporal inputs ---
@@ -1000,6 +1001,13 @@ const float* BodyLockYaw(const Settings& s) {
     return s.head && s.headCfg.anchorAc && g_haveAc && g_ac.hasViewYaw ? &g_ac.viewYaw : nullptr;
 }
 
+// Comfort's `steady` (comfort/SteadyEye.h): the eye alone, up or down, by some decimetres of the AC at most. After NoteEye: the hands, the guns and the
+// measure of what moves the view keep the eye's own place.
+V3 SteadyUp(const Settings& s) {
+    if (!s.head || !s.headCfg.anchorAc || !g_haveAc) return {};
+    return {0, comfort::steady::EyeUp({g_ac.acPos.x, g_ac.acPos.y, g_ac.acPos.z}, g_acGateOn), 0};
+}
+
 CamMatrix Compose(const CamMatrix& base, const Settings& s) {
     const CamPose game = FromMatrix(base);
     CamPose p = game;
@@ -1015,6 +1023,7 @@ CamMatrix Compose(const CamMatrix& base, const Settings& s) {
         V3 room;
         g_trRoomOn = RoomView(s, game, p, &room);  // --- Room scale --- (kept for the cam trace)
         NoteEye(s, p, g_trRoomOn ? room : h.pos * s.headCfg.scale);  // --- VRIK ---
+        p.pos = p.pos + SteadyUp(s);  // --- Comfort ---
         if (g_trRoomOn) {
             g_trRoom = room;
             p = RoomCamera(p, h.q, room, V3{});
@@ -1171,6 +1180,7 @@ CamMatrix ComposeEye(const CamMatrix& base, const StereoPass& sp, const Settings
     V3 room;  // --- Room scale ---
     g_trRoomOn = RoomView(s, game, p, &room);  // (kept for the cam trace)
     NoteEye(s, p, g_trRoomOn ? room : s.st.position ? g_head.pos * s.st.scale : V3{});  // --- VRIK ---
+    p.pos = p.pos + SteadyUp(s);  // --- Comfort ---
     if (g_trRoomOn) {
         g_trRoom = room;
         return ToMatrix(RoomCamera(p, eye.q, room, InStartFrame(g_ref, sp.eyeOffset)), base);

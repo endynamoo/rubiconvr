@@ -11,6 +11,7 @@
 
 #include "comfort/ComfortConfig.h"
 #include "comfort/MotionLevel.h"
+#include "comfort/SteadyExpect.h"
 #include "common/Exiting.h"
 #include "common/Log.h"
 #include "common/NewestBox.h"
@@ -150,7 +151,8 @@ bool LatestMotion(Motion* out) {
         *out = Motion{};
         return false;
     }
-    *out = Held(Aged(*out, GetTickCount64()), c.test);
+    const uint64_t now = GetTickCount64();
+    *out = Held(WithExpected(Aged(*out, now), LatestExpected(), static_cast<uint32_t>(now)), c.test);  // with the pilot's own button (SteadyExpect.h)
     return true;
 }
 

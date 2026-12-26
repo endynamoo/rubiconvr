@@ -4,6 +4,13 @@ Every change to [Rubicon Eyes](README.md), the Armored Core 6 VR mod, newest fir
 
 ✅ means seen working in the headset; 🧪 means built and tested, but not tried in the headset yet, or not by us.
 
+## 2026-12-26, day five
+
+**For v0.1.1:**
+
+- 🧪 **Softer landings for your eyes, and the push of a boost in your hands (untested in the headset).** `steady` lets a fall end softly instead of in a single picture, `rumble` is a soft hum in the
+  hand a push comes from, and the view that closes now begins with your button, before the boost. All off until you ask for them ([docs/COMFORT.md](docs/COMFORT.md#the-cameras-own-movement)).
+
 ## 2026-12-25, day four
 
 **For v0.1.1:**
